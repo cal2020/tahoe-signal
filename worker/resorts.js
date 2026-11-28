@@ -47,7 +47,10 @@ export async function recordResortData(env,result,cfg){
  const states=new Map(prior.map(s=>[s.road,s])),statements=[],candidates=[],failed=[],relayUpdates=new Map(),cacheEntries=new Map(),seedResorts=[];let changes=0;
  for(const r of resorts){
   const config=RESORTS[r.id],key='resort:'+r.id,old=states.get(key),relayKey=key+':relay',relayOld=states.get(relayKey);
-  if(r.lift.ok){
+  // A cached copy issued before the stored snapshot is older news, not a change.
+  let oldReport=null;try{oldReport=old?.report?JSON.parse(old.report):null}catch{}
+  const staleLift=r.lift.ok&&Date.parse(r.lift.issuedAt)<Date.parse(oldReport?.issuedAt);
+  if(staleLift){}else if(r.lift.ok){
    const snapshot={...r.lift,id:r.id,source:config.liftSource,observedAt:r.observedAt};delete snapshot.ok;
    const report=JSON.stringify(snapshot),hash=await rsHash(JSON.stringify(r.lift.lifts)),id=crypto.randomUUID();
    if(old?.hash!==hash){
