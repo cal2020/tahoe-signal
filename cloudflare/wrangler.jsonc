@@ -1,0 +1,19 @@
+{
+  "name": "tahoe-signal-monitor",
+  "main": "../dist/background/index.js",
+  "compatibility_date": "2026-11-27",
+  "triggers": {
+    "crons": [
+      "* * * * *"
+    ]
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "tahoe-signal-monitor",
+      "database_id": "5f275dbf-a8d3-44cd-af9c-beb4a2bba042",
+      "migrations_dir": "../drizzle"
+    }
+  ],
+  "account_id": "f0190511ab635dd7f7609e3935be29ca"
+}

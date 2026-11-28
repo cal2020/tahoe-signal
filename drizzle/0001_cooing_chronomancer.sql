@@ -1,0 +1,1 @@
+CREATE INDEX `monitor_runs_started` ON `monitor_runs` (`started`);

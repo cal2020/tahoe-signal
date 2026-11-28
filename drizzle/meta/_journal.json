@@ -8,6 +8,13 @@
       "when": 1795832788993,
       "tag": "0000_nasty_captain_america",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "6",
+      "when": 1795834108045,
+      "tag": "0001_cooing_chronomancer",
+      "breakpoints": true
     }
   ]
 }
