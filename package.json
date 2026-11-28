@@ -6,6 +6,11 @@
     "build": "node build.mjs",
     "validate": "node scripts/validate-artifact.mjs",
     "test": "node --experimental-vm-modules --test tests/*.test.mjs",
-    "dev": "node preview.mjs"
+    "dev": "node preview.mjs",
+    "db:generate": "drizzle-kit generate"
+  },
+  "devDependencies": {
+    "drizzle-kit": "^0.31.0",
+    "drizzle-orm": "^0.44.0"
   }
 }
