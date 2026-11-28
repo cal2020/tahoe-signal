@@ -15,6 +15,13 @@
       "when": 1795834108045,
       "tag": "0001_cooing_chronomancer",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1795836479249,
+      "tag": "0002_daffy_whiplash",
+      "breakpoints": true
     }
   ]
 }
