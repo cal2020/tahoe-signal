@@ -1,0 +1,11 @@
+{
+  "name": "tahoe-signal",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "validate": "node scripts/validate-artifact.mjs",
+    "test": "node --experimental-vm-modules --test tests/*.test.mjs",
+    "dev": "node preview.mjs"
+  }
+}

@@ -1,0 +1,13 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
+import vm from 'node:vm';
+import worker from '../dist/server/index.js';
+const nativeFetch=globalThis.fetch;
+const call=path=>worker.fetch(new Request('https://tahoe.test'+path));
+test('frontend module parses',async()=>{let h=await readFile('app.html','utf8');let js=h.match(/<script type="module">([\s\S]*?)<\/script>/)[1];new vm.SourceTextModule(js)});
+test('Caltrans reports preserve real restrictions and exclude unrelated Bay Area section',async()=>{globalThis.fetch=async url=>{let n=new URL(url).searchParams.get('roadnumber');let body=({'80':'Chains are required on all vehicles except four-wheel drive.','50':'Is closed from Meyers to Twin Bridges.','88':'No traffic restrictions are reported for this area.','89':'One-way traffic control is in effect.','267':'No traffic restrictions are reported for this area.'})[n];return new Response('<p>latest reported as of Friday at 6 PM.</p><p>[IN THE SAN FRANCISCO BAY AREA]</p><p>Is closed at the Bay Bridge.</p><p>[IN THE NORTHERN CALIFORNIA AREA &amp; SIERRA NEVADA]</p><p>'+body+'</p>')};try{let r=await call('/api/roads'),d=await r.json();assert.deepEqual(d.roads.map(x=>x.status),['chains','closure','clear','advisory','clear']);assert.ok(d.roads.every(x=>!x.report.includes('Bay Bridge')));assert.ok(d.roads.every(x=>x.fetchedAt));}finally{globalThis.fetch=nativeFetch}});
+test('failed and malformed feeds never turn into clear reports',async()=>{globalThis.fetch=async()=>new Response('<h1>Temporarily unavailable</h1>');try{let d=await(await call('/api/roads')).json();assert.ok(d.roads.every(x=>x.status==='unavailable'&&!x.fetchedAt))}finally{globalThis.fetch=nativeFetch}});
+test('weather failure returns 502, not sample weather',async()=>{globalThis.fetch=async()=>{throw Error('offline')};try{let r=await call('/api/weather');assert.equal(r.status,502);assert.equal((await r.json()).error,'Feed unavailable')}finally{globalThis.fetch=nativeFetch}});
+test('camera feed is constrained to Tahoe coordinates',async()=>{globalThis.fetch=async()=>Response.json({data:[{cctv:{location:{latitude:'39.1',longitude:'-120.2',route:'US-50'}}},{cctv:{location:{latitude:'34.1',longitude:'-118.2',route:'I-5'}}}]});try{let d=await(await call('/api/cameras')).json();assert.equal(d.cameras.length,1)}finally{globalThis.fetch=nativeFetch}});
+test('unknown endpoints return 404 and homepage serves dashboard',async()=>{assert.equal((await call('/api/unknown')).status,404);let r=await call('/');assert.match(await r.text(),/Know before you go/);assert.match(r.headers.get('Content-Type'),/text\/html/)});
