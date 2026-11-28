@@ -1,0 +1,23 @@
+name: Tahoe Signal checks
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci
+      - run: npm run build
+      - run: npm test
+      - run: npm run validate
+      - name: Verify published read-only dashboard and unattended checks
+        if: github.event_name != 'pull_request'
+        run: node scripts/check-live.mjs

@@ -1,0 +1,13 @@
+Tahoe Signal public viewing notice
+Copyright (c) 2026 Tahoe Signal contributors. All rights reserved.
+
+You may view and share links to the public dashboard and inspect this repository
+through GitHub's standard platform features. You may copy and redistribute the
+unmodified public demonstration, guide and diagrams with this notice intact.
+No additional license to modify, sublicense or commercially redistribute the
+application source is granted by this notice. Contact the repository owner for
+other permissions. Public availability does not make upstream resort or agency
+content part of this license; those sources retain their respective rights.
+
+The dashboard is provided as-is, without warranties. It does not guarantee safe
+travel, lift operation, road access, parking availability or email delivery.
