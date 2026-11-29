@@ -37,10 +37,12 @@ export function resortWindowOpen(p,value=Date.now()){
  if(!p.quietResorts)return true;const t=pacificParts(value),clock=t.hour+':'+t.minute;return clock>=p.hours.start&&clock<p.hours.end;
 }
 function ssSameDay(a,b){const x=pacificParts(a),y=pacificParts(b);return x.year===y.year&&x.month===y.month&&x.day===y.day}
-export function selectedLiftChanges(event,choice){
+export // Only what an alert shows counts; a resort rewording a status that still reads the same is not a change.
+const shown=l=>l&&{status:l.status,openTime:l.openTime,closeTime:l.closeTime};
+function selectedLiftChanges(event,choice){
  let next,old;try{next=JSON.parse(event.report).lifts||[];old=JSON.parse(event.old_report||'{"lifts":[]}').lifts||[]}catch{return []}
  const before=new Map(old.map(l=>[l.id,l])),after=new Map(next.map(l=>[l.id,l]));
- return [...new Set([...before.keys(),...after.keys()])].filter(id=>(choice==='all'||choice.includes(id))&&JSON.stringify(before.get(id))!==JSON.stringify(after.get(id)));
+ return [...new Set([...before.keys(),...after.keys()])].filter(id=>(choice==='all'||choice.includes(id))&&JSON.stringify(shown(before.get(id)))!==JSON.stringify(shown(after.get(id))));
 }
 export function eventDecision(p,event,now=Date.now()){
  if(!event)return {selected:false,reason:'removed'};
