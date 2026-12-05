@@ -22,6 +22,10 @@ A separate Cloudflare Worker checks sources every minute using a Cron Trigger an
 
 Initial snapshots and imported posts are silent. Changes are queued once, with frozen email payloads and stable Resend idempotency keys. Uncertain sends retry inside a 23-hour window, then require review. Provider acceptance is distinct from inbox delivery. No automatic data deletion is configured.
 
+The delivery policy combines routine report edits and resort changes into one message at most every 30 minutes when updates exist. Highway status transitions (including chain controls) bypass that wait. A digest preserves each included event, source and observation time; it does not collapse the history into a latest-only snapshot. New sends reserve at most 80 messages per rolling 24 hours, 48 routine messages per rolling 24 hours, and 2,400 messages per rolling 31 days. These conservative limits count attempted messages as well as accepted ones and cover this monitor only; other applications share the Resend account quota. Existing uncertain sends retain their frozen payload and original idempotency key. Budget-deferred events remain archived and queued. Limits apply to test messages too. A delivery lock prevents overlapping drains. Provider quota errors back off rather than discarding queued changes.
+
+Deploy both the dashboard Worker and the separate Cloudflare background Worker to enable this policy in production; building or publishing dashboard source alone does not update the cron runner. The status endpoint reports the active background service policy and reservations. X ingestion is not connected yet.
+
 Source failures retain the last valid snapshot and are recorded. Observations over ten minutes old are marked stale. Polling cannot recover transitions between checks, relay delays, or nights before activation. Overnight closure-report hours are estimates and include local/scheduled restrictions; they do not establish end-to-end route availability.
 
 ## Public access and owner controls
