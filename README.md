@@ -2,8 +2,12 @@
 
 Live Tahoe highway and mountain reports with durable change history and background email alerts.
 
+**[Open the live Tahoe Signal dashboard](https://tahoe-signal.escape4242.chatgpt.site/)** — public reports, weather, road cameras and change history. Owner email settings remain protected.
+
 ## Live sources
 
+- NWS point forecast for South Lake Tahoe, with source issue time; forecast temperatures are not current observations.
+- Caltrans District 3 still cameras along Tahoe approaches, with source image timestamps where supplied. Image availability and age vary by camera.
 - Five official Caltrans reports: I-80, US-50, SR-88, SR-89 and SR-267.
 - Heavenly, Kirkwood and Northstar: structured official lift reports.
 - Palisades Tahoe, including Alpine: official mountain feed with lift and published parking-lot statuses. Empty road reports remain unknown.
@@ -39,3 +43,7 @@ Runtime secrets are configured through the hosting tools, never committed: Site 
 Sites identity is in `.openai/hosting.json`. `build.mjs` emits `dist/server/index.js` for Sites and `dist/background/index.js` for the separate scheduled Worker. Apply additive D1 migrations before backend changes. Publish the compatible dashboard before a backend introduces new event types. Verify the actual scheduled receipt after deployment, not only trigger configuration. GitHub source, Site deployment and background Worker version are separate revisions.
 
 Development transfer routes in `preview.mjs` serve only generated deployment source and migration SQL on localhost; they are not part of either production Worker. Local preview databases, credentials and build output are ignored.
+
+## Weather and cameras
+
+Weather and camera reads fetch their official sources even when the hosting platform denies access to its optional cache. Cache read/write failures do not prevent source retrieval or replace real data with samples. Use the Sources links when an upstream feed is unavailable. These read-only feeds do not generate emails or change background alert quotas.
