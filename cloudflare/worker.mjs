@@ -16,12 +16,16 @@ function publicReadURL(input){
 }
 export default {
   async scheduled(controller,env,ctx){
-    ctx.waitUntil(runMonitor({...env,MONITOR_TRIGGER:'scheduled'},()=>data('roads'),()=>fetchResortData(url=>remote(url))).finally(clearPublicReads));
+    ctx.waitUntil(runStatelessSchedule(env));
   },
   async fetch(request,env){
     const url=new URL(request.url);
     if(url.pathname==='/health')return Response.json({service:'Tahoe Signal background monitor'});
     if(!env.MONITOR_SERVICE_TOKEN||request.headers.get('Authorization')!=='Bearer '+env.MONITOR_SERVICE_TOKEN)return new Response('Unauthorized',{status:401});
+    if(['/api/monitor/email-config','/api/monitor/email-relay'].includes(url.pathname))return handleEmailRelay(request,env);
+    // Once this Worker schedules the managed Site, its old archive is a frozen
+    // migration source. Deny legacy mutations before import or schema/D1 work.
+    if(env.SITE_MONITOR_URL&&url.pathname.startsWith('/api/monitor/')&&!['GET','HEAD','OPTIONS'].includes(request.method))return Response.json({error:'Legacy monitor writes are frozen during managed-primary cutover',code:'LEGACY_WRITES_FROZEN'},{status:503,headers:{'Cache-Control':'private, no-store','Retry-After':'60'}});
     if(url.pathname==='/api/monitor/import'&&request.method==='POST')return importArchive(request,env);
     if(!url.pathname.startsWith('/api/monitor/'))return new Response('Not found',{status:404});
     if(cacheDatabase!==env.DB){clearPublicReads();cacheDatabase=env.DB}
@@ -30,7 +34,7 @@ export default {
     const key=readURL.pathname+readURL.search,readRequest=cacheable?new Request(readURL,request):request;
     if(request.method!=='GET')clearPublicReads();
     if(cacheable){const entry=publicReadCache.get(key);if(entry&&entry.expires>Date.now())return (await entry.promise).clone();publicReadCache.delete(key)}
-    const run=async()=>{try{await ensureMonitorSchema(env.DB);return await monitorAPI(readRequest,env,()=>data('roads'),()=>fetchResortData(url=>remote(url)))}catch(error){return serviceFailure(error)}};
+    const run=async()=>{try{if(!env.SITE_MONITOR_URL)await ensureMonitorSchema(env.DB);return await monitorAPI(readRequest,env,()=>data('roads'),()=>fetchResortData(url=>remote(url)))}catch(error){return serviceFailure(error)}};
     if(!cacheable)return run();
     // Single-flight and short bounded lifetime prevent each open dashboard from
     // repeating the same archive scans. Identity and write routes never cache.

@@ -16,7 +16,7 @@ const feed=(id='heavenly')=>({id,name:'Heavenly',lifts:{open:1,total:2,holds:0,i
 test('public application has no simulation control, payload or persisted-mode activation',()=>{
  assert.doesNotMatch(html,/state\.demo|toggleDemo|sampleHistory|SAMPLE REPORT|DEMO MODE|Explore demo|data-action="demo"|id="modeButton"/);
  const context=vm.createContext({load:(key,fallback)=>key==='demo'?true:fallback,ids:['80']});const declaration=html.slice(html.indexOf('let state='),html.indexOf('\nconst labels='));const storageHelper=html.slice(html.indexOf('function savedList('),html.indexOf('\nconst resorts='));vm.runInContext(storageHelper+'\n'+declaration,context);const state=vm.runInContext('state',context);assert.equal(state.demo,undefined);assert.equal(state.roads[0].status,'loading');assert.equal(state.roads[0].fetchedAt,undefined);
- assert.match(html,/<span class="mode"[^>]*>Official reports<\/span>/);
+ assert.match(html,/<a class="mode"[^>]*data-go="sources"[^>]*>Official reports<\/a>/);
 });
 test('failed initial resort reads finish with explicit unavailable state and official links',async()=>{
  const h=harness([{status:503,body:{error:'Unavailable'}}]);await h.load();assert.equal(h.state.resortLoadState,'error');assert.match(h.node('#resortNotice').textContent,/unavailable right now/);assert.match(h.node('#mountainDetails').innerHTML,/https:\/\/www.skiheavenly.com/);assert.match(h.node('#mountainDetails').innerHTML,/palisadestahoe.com/);assert.doesNotMatch(h.node('#mountainDetails').innerHTML,/Connecting|Loading/);assert.doesNotMatch(h.node('#resortCards').innerHTML,/Connecting|CHECKING OPERATIONS/);

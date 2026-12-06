@@ -20,4 +20,4 @@ jobs:
       - run: npm run validate
       - name: Verify accepted live-report scope and disclose storage outage
         if: github.event_name != 'pull_request'
-        run: node scripts/check-live.mjs --allow-storage-outage
+        run: node scripts/check-live.mjs

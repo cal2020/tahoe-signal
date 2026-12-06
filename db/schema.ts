@@ -1,5 +1,5 @@
 import {sql} from 'drizzle-orm';
-import {sqliteTable,text,integer,index} from 'drizzle-orm/sqlite-core';
+import {sqliteTable,text,integer,index,primaryKey} from 'drizzle-orm/sqlite-core';
 export const locks=sqliteTable('monitor_locks',{name:text('name').primaryKey(),token:text('token').notNull(),expires:integer('expires').notNull()});
 export const runs=sqliteTable('monitor_runs',{id:text('id').primaryKey(),started:text('started').notNull(),finished:text('finished'),status:text('status').notNull(),detail:text('detail')},t=>[index('monitor_runs_started').on(t.started)]);
 export const roads=sqliteTable('road_state',{road:text('road').primaryKey(),hash:text('hash').notNull(),status:text('status').notNull(),report:text('report').notNull(),observed:text('observed').notNull(),changed:text('changed').notNull(),source:text('source').notNull()});
@@ -10,3 +10,8 @@ export const settings=sqliteTable('monitor_settings',{id:text('id').primaryKey()
 export const subscribers=sqliteTable('subscribers',{id:text('id').primaryKey(),userKey:text('user_key').unique(),email:text('email').notNull(),enabled:integer('enabled').notNull().default(1),preferences:text('preferences').notNull(),cursor:integer('cursor').notNull().default(0),created:text('created').notNull(),updated:text('updated').notNull(),version:integer('version').notNull().default(1),lastScanned:text('last_scanned'),lastDelivered:text('last_delivered')},t=>[index('subscribers_dispatch').on(t.enabled,t.lastScanned)]);
 
 export const deliverySchedule=sqliteTable('delivery_schedule',{subscriberId:text('subscriber_id').primaryKey(),lastPrepared:integer('last_prepared').notNull().default(0),nextPrepare:integer('next_prepare')},t=>[index('delivery_schedule_due').on(t.nextPrepare,t.lastPrepared,t.subscriberId)]);
+
+// Durable proof and resumable page receipts for explicit private maintenance.
+// Product requests never create these migration-owned tables.
+export const storageMigration=sqliteTable('monitor_storage_migration',{id:text('id').primaryKey().notNull(),header:text('header').notNull(),manifest:text('manifest'),proof:text('proof'),state:text('state').notNull()});
+export const storageMigrationPages=sqliteTable('monitor_storage_migration_pages',{migrationId:text('migration_id').notNull(),tableName:text('table_name').notNull(),pageNumber:integer('page_number').notNull(),digest:text('digest').notNull(),receipt:text('receipt').notNull()},t=>[primaryKey({columns:[t.migrationId,t.tableName,t.pageNumber]})]);
