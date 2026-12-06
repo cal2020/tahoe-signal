@@ -2,7 +2,9 @@
 
 Live Tahoe highway and mountain reports with durable change history and background email alerts.
 
-**[Open the live Tahoe Signal dashboard](https://tahoe-signal.escape4242.chatgpt.site/)** — public reports, weather, road cameras and change history. Sign in to choose your own email updates.
+**[Open the live Tahoe Signal dashboard](https://tahoe-signal.escape4242.chatgpt.site/)** — public live reports, weather and road cameras.
+
+**Current launch scope: live reports only.** The owner chose to keep Cloudflare Free after the account exhausted its daily D1 read allowance. Durable history, overnight tracking, saved email preferences and background email alerts are blocked during the storage outage. Existing data has not been deleted. Direct official reports continue to work; do not treat this release as an operational unattended alert service until storage and scheduled receipts recover.
 
 ## Live sources
 
@@ -19,6 +21,8 @@ Palisades feed configuration is read from the integration publicly embedded on i
 ## Run and verify
 
 Node.js 24 or newer. Run `npm install`, `npm run build`, `npm test`, `npm run validate`, then `npm run dev`. Preview opens at http://localhost:4173. Recorded fixtures are tests, not live fallback data.
+
+`node scripts/check-live.mjs` is the strict production check and requires fresh scheduled receipts, available history and configured background email. `node scripts/check-live.mjs --allow-storage-outage` is the explicitly accepted live-report launch check used by CI while the owner keeps Free. It permits only a structured `503 STORAGE_LIMIT` for durable service/history; five fresh highways, four fresh resort lift feeds, weather, cameras, identity isolation and blocked public writes must still pass. Its output reports `expected_storage_outage`, `live_reports_only`, and the blocked features. Any other outage still fails.
 
 ## Background service
 
@@ -51,3 +55,17 @@ Development transfer routes in `preview.mjs` serve only generated deployment sou
 ## Weather and cameras
 
 Weather and camera reads fetch their official sources even when the hosting platform denies access to its optional cache. Cache read/write failures do not prevent source retrieval or replace real data with samples. Use the Sources links when an upstream feed is unavailable. These read-only feeds do not generate emails or change background alert quotas.
+
+## Launch reliability and outages
+
+The background monitor needs a database plan sized for sustained polling and public traffic. D1 Free blocks every database query once the account-wide daily allowance is exhausted; successful deployment and a passing short smoke check do not prove remaining capacity. Confirm Workers/D1 usage and plan before launch. The paid Workers plan removes the free daily D1 cap; review current account pricing and usage before enabling billing.
+
+Migration `0004_launch_read_indexes.sql` adds indexes without deleting history. Highway cards use a small snapshot endpoint; history baselines use bounded indexed lookups. The background service coalesces identical public reads for 20 seconds and clears them after checks and mutations. Private subscription responses never share that cache. Sender preparation uses bounded joins/batches and processes every selected delivery target, so another subscriber's digest cooldown does not block urgent road alerts.
+
+If background storage is unavailable, APIs return an explicit retryable 503. Highway cards can still read live Caltrans reports, labeled separately from unavailable durable history. Email choices retry automatically and have a manual Retry control; saves are disabled until settings can be confirmed. Existing edits stay visible during transient failures. No successful save, archive coverage, or email delivery is inferred from a storage error.
+
+The production dashboard has no simulation mode and ignores older saved demo preferences. Resort loading runs independently of archive health. If storage is blocked, the dashboard can still retrieve official resort lift reports and supported operations sources directly, with a visible notice that history and email alerts are unavailable. Missing source reports stay unknown; a loading placeholder is never used as a permanent error state.
+
+Returning visitors’ malformed legacy browser snapshots/history cannot suppress current official road reports. Live data renders independently from optional device storage and archive rendering. Road reads have bounded timeouts and automatic retries; the dashboard distinguishes loading from unavailable rather than reporting a misleading 0/5. HTML is not cached so reloads retrieve the current release.
+
+Cold direct highway reads retry each failed official source once, within the dashboard request timeout. Concurrent visitors share that bounded read; successful reports cache for 60 seconds and incomplete results only for two seconds. Persistent failures stay unavailable and trigger the dashboard’s recovery flow.
