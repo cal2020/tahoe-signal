@@ -4,8 +4,8 @@ import fs from 'node:fs';
 import vm from 'node:vm';
 import {database,ownerAllHours} from './database.mjs';
 import {flushOutbox} from '../worker/delivery.js';
-import {runMonitor} from '../worker/monitor.js';
-import {handleEmailRelay,handleSiteScheduled,runStatelessSchedule,resolveRelayConfiguration,emailDeliveryReady} from '../worker/scheduler.js';
+import {runMonitor,proxyMonitor} from '../worker/monitor.js';
+import {handleEmailRelay,handleSiteScheduled,runStatelessSchedule,resolveRelayConfiguration,emailDeliveryReady,sendAlertTransport} from '../worker/scheduler.js';
 const site='https://tahoe-signal.escape4242.chatgpt.site',relay='https://tahoe-signal-monitor.registration-f01.workers.dev',token='fixture-service-token';
 const provider={MONITOR_SERVICE_TOKEN:token,RESEND_API_KEY:'fixture-private-api-key',ALERT_FROM_EMAIL:'Tahoe Signal <tahoe@example.test>',ALERT_TO_EMAIL:'owner@example.test'};
 const payload={from:provider.ALERT_FROM_EMAIL,to:['person@example.test'],subject:'[Tahoe Signal] I-80 clear → closure',text:'A real archived fixture change.'};
@@ -15,7 +15,7 @@ async function background(overrides={}){const context=vm.createContext({URL,URLS
 const noDB=new Proxy({},{get(){throw Error('Cloudflare D1 must not be accessed')}});
 
 test('Cloudflare cron calls only the fixed protected Site writer and never touches D1',()=>mocked(async(url,options)=>{
- assert.equal(String(url),site+'/api/monitor/scheduled');assert.equal(options.method,'POST');assert.equal(options.headers.Authorization,'Bearer '+token);assert.equal(options.redirect,'error');assert.equal(Object.keys(options.headers).some(k=>k.startsWith('oai-authenticated')),false);return Response.json({state:'ok',changes:2});
+ assert.equal(String(url),site+'/api/monitor/scheduled');assert.equal(options.method,'POST');assert.equal(options.headers.Authorization,'Bearer '+token);assert.equal(options.redirect,'manual');assert.equal(Object.keys(options.headers).some(k=>k.startsWith('oai-authenticated')),false);return Response.json({state:'ok',changes:2});
 },async()=>{const worker=await background();let pending;await worker.scheduled({}, {DB:noDB,SITE_MONITOR_URL:site,MONITOR_SERVICE_TOKEN:token},{waitUntil:p=>pending=p});assert.deepEqual(await pending,{state:'ok',changes:2})}));
 test('missing or redirected scheduler configuration fails without a legacy database fallback',()=>mocked(async()=>{throw Error('No outbound request permitted')},async()=>{
  for(const target of [undefined,relay,site+'/wrong',site+'/?secret=bad','https://evil.test',site.replace('https:','http:')])await assert.rejects(runStatelessSchedule({DB:noDB,SITE_MONITOR_URL:target,MONITOR_SERVICE_TOKEN:token}),/target is not configured/);
@@ -25,7 +25,7 @@ test('relay sender configuration is private, authenticated and independent of st
  const response=await worker.fetch(request('/api/monitor/email-config'),env),body=await response.json();assert.deepEqual(body,{configured:true,from:provider.ALERT_FROM_EMAIL,to:provider.ALERT_TO_EMAIL});assert.match(response.headers.get('Cache-Control'),/private, no-store/);assert.equal(JSON.stringify(body).includes(provider.RESEND_API_KEY),false);assert.equal(JSON.stringify(body).includes(token),false);
 });
 test('relay forwards frozen plain-text payload exactly once with its existing provider key',()=>mocked(async(url,options)=>{
- assert.equal(String(url),'https://api.resend.com/emails');assert.equal(options.headers.Authorization,'Bearer '+provider.RESEND_API_KEY);assert.equal(options.headers['Idempotency-Key'],'tahoe-alert/digest-urgent-frozen');assert.deepEqual(JSON.parse(options.body),payload);assert.equal(options.redirect,'error');return Response.json({id:'provider-accepted'});
+ assert.equal(String(url),'https://api.resend.com/emails');assert.equal(options.headers.Authorization,'Bearer '+provider.RESEND_API_KEY);assert.equal(options.headers['Idempotency-Key'],'tahoe-alert/digest-urgent-frozen');assert.deepEqual(JSON.parse(options.body),payload);assert.equal(options.redirect,'manual');return Response.json({id:'provider-accepted'});
 },async()=>{const worker=await background(),response=await worker.fetch(request('/api/monitor/email-relay',{id:'digest-urgent-frozen',payload}),{...provider,DB:noDB});assert.equal(response.status,200);assert.deepEqual(await response.json(),{id:'provider-accepted'})}));
 test('relay denies browser requests, unauthorized credentials, arbitrary fields and recipients before sending',()=>mocked(async()=>{throw Error('Invalid input must never send')},async()=>{
  const unauthorized=new Request(relay+'/api/monitor/email-relay',{method:'POST',body:'{}'});assert.equal((await handleEmailRelay(unauthorized,provider)).status,401);
@@ -90,4 +90,32 @@ test('configured managed scheduler freezes every legacy mutation before import o
 test('frozen legacy reads never run schema upgrades or queue backfills',async()=>{
  let upgrades=0,reads=0;const worker=await background({ensureMonitorSchema(){upgrades++;throw Error('Frozen source must not be upgraded')},async monitorAPI(){reads++;return Response.json({available:true})}});
  const response=await worker.fetch(request('/api/monitor/status'),{...provider,DB:noDB,SITE_MONITOR_URL:site});assert.equal(response.status,200);assert.deepEqual(await response.json(),{available:true});assert.equal(reads,1);assert.equal(upgrades,0);
+});
+
+
+test('legacy Worker runtime supports every authenticated fetch with manual redirect mode',()=>mocked(async(url,options)=>{
+ if(options.redirect==='error')throw TypeError('Unsupported redirect mode: error');assert.equal(options.redirect,'manual');
+ if(String(url).endsWith('/api/monitor/email-config'))return Response.json({configured:true,from:provider.ALERT_FROM_EMAIL,to:provider.ALERT_TO_EMAIL});
+ if(String(url).endsWith('/api/monitor/scheduled'))return Response.json({state:'ok'});
+ return Response.json({id:'accepted-fixture'});
+},async()=>{
+ const configured=await resolveRelayConfiguration({BACKGROUND_MONITOR_URL:relay,MONITOR_SERVICE_TOKEN:'legacy-runtime-fixture'});assert.equal(configured.EMAIL_RELAY_CONFIGURED,true);
+ assert.equal((await sendAlertTransport(provider,'legacy-direct',payload)).status,200);
+ assert.equal((await sendAlertTransport({...configured,MAIL_LEDGER_VERIFIED:true},'legacy-relay',payload)).status,200);
+ assert.equal((await handleEmailRelay(request('/api/monitor/email-relay',{id:'legacy-provider',payload}),provider)).status,200);
+ assert.deepEqual(await runStatelessSchedule({SITE_MONITOR_URL:site,MONITOR_SERVICE_TOKEN:token}),{state:'ok'});
+}));
+test('redirects from every authenticated endpoint stop after one request without consuming or forwarding',async()=>{
+ const operations=[
+  ['config',()=>resolveRelayConfiguration({BACKGROUND_MONITOR_URL:relay,MONITOR_SERVICE_TOKEN:'redirect-fixture'}),relay+'/api/monitor/email-config'],
+  ['direct',()=>sendAlertTransport(provider,'redirect-direct',payload),'https://api.resend.com/emails'],
+  ['relay',()=>sendAlertTransport({EMAIL_RELAY_URL:relay,EMAIL_RELAY_CONFIGURED:true,MAIL_LEDGER_VERIFIED:true,MONITOR_SERVICE_TOKEN:token},'redirect-relay',payload),relay+'/api/monitor/email-relay'],
+  ['provider',()=>handleEmailRelay(request('/api/monitor/email-relay',{id:'redirect-provider',payload}),provider),'https://api.resend.com/emails'],
+  ['schedule',()=>runStatelessSchedule({SITE_MONITOR_URL:site,MONITOR_SERVICE_TOKEN:token}),site+'/api/monitor/scheduled']
+ ];
+ for(const [name,operation,expectedURL]of operations){let calls=0,parsed=0;await mocked(async(url,options)=>{calls++;assert.equal(String(url),expectedURL);assert.equal(options.redirect,'manual');assert.ok(options.headers.Authorization);const response=new Response('private redirect body',{status:302,headers:{Location:'https://untrusted.example.test/collect'}});response.json=async()=>{parsed++;throw Error('Redirect body must not be parsed')};return response},async()=>{if(name==='config'){const result=await operation();assert.equal(result.EMAIL_RELAY_CONFIGURED,false);assert.deepEqual(result.EMAIL_RELAY_DIAGNOSTIC,{code:'redirect_rejected',status:302})}else if(name==='provider'){assert.equal((await operation()).status,502)}else await assert.rejects(operation(),/redirect rejected/)});assert.equal(calls,1,name);assert.equal(parsed,0,name)}
+});
+
+test('legacy authenticated monitor proxy rejects redirects without forwarding credentials or visitor identity',async()=>{
+ for(const method of ['GET','POST']){let calls=0,parsed=0;await mocked(async(url,options)=>{calls++;assert.equal(String(url),relay+'/api/monitor/status');assert.equal(options.redirect,'manual');assert.equal(options.headers.get('Authorization'),'Bearer '+token);assert.equal(options.headers.get('oai-authenticated-user-id'),'fixture-person');const response=new Response('redirect body',{status:302,headers:{Location:'https://untrusted.example.test/collect'}});response.json=async()=>{parsed++;throw Error('Redirect must not be parsed')};return response},async()=>{const response=await proxyMonitor(new Request(site+'/api/monitor/status',{method,headers:{'oai-authenticated-user-id':'fixture-person'},...(method==='POST'?{body:'{}'}:{})}),{BACKGROUND_MONITOR_URL:relay,MONITOR_SERVICE_TOKEN:token});assert.equal(response.status,502);assert.deepEqual(await response.json(),{error:'Background monitor redirect rejected'})});assert.equal(calls,1);assert.equal(parsed,0)}
 });

@@ -22,7 +22,7 @@ export async function storageControl(request,env){
  const continuity=readiness.relayConfigured&&readiness.serviceTokenPresent&&readiness.ownerPresent&&readiness.recipientMatches;
  if(body?.action==='readiness'){
   const diagnostic=configured.EMAIL_RELAY_DIAGNOSTIC;
-  const relayCode=['ok','direct_provider','relay_not_configured','service_token_missing','http_error','invalid_response','sender_not_configured','network_error','timeout'].includes(diagnostic?.code)?diagnostic.code:'unknown';
+  const relayCode=['ok','direct_provider','relay_not_configured','service_token_missing','http_error','invalid_response','sender_not_configured','network_error','timeout','redirect_rejected'].includes(diagnostic?.code)?diagnostic.code:'unknown';
   const relayStatus=Number.isInteger(diagnostic?.status)&&diagnostic.status>=100&&diagnostic.status<=599?diagnostic.status:null;
   return Response.json({ok:true,readiness:{...readiness,relayCode,relayStatus}},{headers:{'Cache-Control':'private, no-store'}});
  }

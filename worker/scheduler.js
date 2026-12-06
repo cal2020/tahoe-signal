@@ -5,6 +5,13 @@ const EMAIL_RELAY_ORIGIN='https://tahoe-signal-monitor.registration-f01.workers.
 const RELAY_BODY_BYTES=2200000;
 const relayConfigurationCache=new Map();
 const serviceJSON=(data,status=200)=>Response.json(data,{status,headers:{'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'}});
+// Older Worker compatibility dates reject redirect:"error" before any I/O.
+// Manual works on both runtimes; never follow or forward credentials to Location.
+async function schedulerFetch(url,init){
+ const response=await fetch(url,{...init,redirect:'manual'});
+ if(response.status>=300&&response.status<400){try{await response.body?.cancel()}catch{}throw Object.assign(Error('Authenticated endpoint redirect rejected'),{relayCode:'redirect_rejected',relayStatus:response.status})}
+ return response;
+}
 export function monitorServiceAuthorized(request,env){
  const secret=env.MONITOR_SERVICE_TOKEN;if(typeof secret!=='string'||!secret)return false;
  const expected='Bearer '+secret,received=request.headers.get('Authorization')||'';let difference=expected.length^received.length;
@@ -26,7 +33,7 @@ export async function resolveRelayConfiguration(env){
  if(cached&&cached.token===env.MONITOR_SERVICE_TOKEN&&cached.expires>Date.now())promise=cached.promise;
  else{
   promise=(async()=>{
-   let response;try{response=await fetch(origin+'/api/monitor/email-config',{headers:{Authorization:'Bearer '+env.MONITOR_SERVICE_TOKEN},redirect:'error',signal:AbortSignal.timeout(10000)})}catch(error){throw Object.assign(Error('Email relay request failed'),{relayCode:['AbortError','TimeoutError'].includes(error?.name)?'timeout':'network_error'})}
+   let response;try{response=await schedulerFetch(origin+'/api/monitor/email-config',{headers:{Authorization:'Bearer '+env.MONITOR_SERVICE_TOKEN},redirect:'manual',signal:AbortSignal.timeout(10000)})}catch(error){if(error?.relayCode==='redirect_rejected')throw error;throw Object.assign(Error('Email relay request failed'),{relayCode:['AbortError','TimeoutError'].includes(error?.name)?'timeout':'network_error'})}
    const status=Number.isInteger(response.status)&&response.status>=100&&response.status<=599?response.status:null;
    if(!response.ok)throw Object.assign(Error('Email relay configuration unavailable'),{relayCode:'http_error',relayStatus:status});
    let data;try{data=await response.json()}catch{throw Object.assign(Error('Invalid email relay response'),{relayCode:'invalid_response',relayStatus:status})}
@@ -35,12 +42,12 @@ export async function resolveRelayConfiguration(env){
   })();
   const entry={token:env.MONITOR_SERVICE_TOKEN,expires:Date.now()+60000,promise};relayConfigurationCache.set(origin,entry);if(relayConfigurationCache.size>8)relayConfigurationCache.delete(relayConfigurationCache.keys().next().value);promise.catch(()=>{if(relayConfigurationCache.get(origin)===entry)relayConfigurationCache.delete(origin)});
  }
- try{return {...env,...await promise}}catch(error){const code=['http_error','invalid_response','sender_not_configured','network_error','timeout'].includes(error?.relayCode)?error.relayCode:'network_error';return {...env,EMAIL_RELAY_CONFIGURED:false,EMAIL_RELAY_URL:origin,EMAIL_RELAY_DIAGNOSTIC:{code,status:Number.isInteger(error?.relayStatus)&&error.relayStatus>=100&&error.relayStatus<=599?error.relayStatus:null}}};
+ try{return {...env,...await promise}}catch(error){const code=['http_error','invalid_response','sender_not_configured','network_error','timeout','redirect_rejected'].includes(error?.relayCode)?error.relayCode:'network_error';return {...env,EMAIL_RELAY_CONFIGURED:false,EMAIL_RELAY_URL:origin,EMAIL_RELAY_DIAGNOSTIC:{code,status:Number.isInteger(error?.relayStatus)&&error.relayStatus>=100&&error.relayStatus<=599?error.relayStatus:null}}};
 }
 export async function sendAlertTransport(env,id,payload){
- if(env.RESEND_API_KEY)return fetch('https://api.resend.com/emails',{method:'POST',headers:{Authorization:'Bearer '+env.RESEND_API_KEY,'Content-Type':'application/json','Idempotency-Key':'tahoe-alert/'+id},body:JSON.stringify(payload),redirect:'error',signal:AbortSignal.timeout(10000)});
+ if(env.RESEND_API_KEY)return schedulerFetch('https://api.resend.com/emails',{method:'POST',headers:{Authorization:'Bearer '+env.RESEND_API_KEY,'Content-Type':'application/json','Idempotency-Key':'tahoe-alert/'+id},body:JSON.stringify(payload),redirect:'manual',signal:AbortSignal.timeout(10000)});
  const origin=relayOrigin(env);if(!origin||!env.MONITOR_SERVICE_TOKEN||env.EMAIL_RELAY_CONFIGURED!==true||env.MAIL_LEDGER_VERIFIED!==true)throw Error('Verified email relay is not ready');
- return fetch(origin+'/api/monitor/email-relay',{method:'POST',headers:{Authorization:'Bearer '+env.MONITOR_SERVICE_TOKEN,'Content-Type':'application/json'},body:JSON.stringify({id,payload}),redirect:'error',signal:AbortSignal.timeout(15000)});
+ return schedulerFetch(origin+'/api/monitor/email-relay',{method:'POST',headers:{Authorization:'Bearer '+env.MONITOR_SERVICE_TOKEN,'Content-Type':'application/json'},body:JSON.stringify({id,payload}),redirect:'manual',signal:AbortSignal.timeout(15000)});
 }
 export async function handleEmailRelay(request,env){
  if(!monitorServiceAuthorized(request,env))return serviceJSON({error:'Unauthorized'},401);
@@ -65,7 +72,7 @@ export async function handleEmailRelay(request,env){
  try{
   // Forward once. An uncertain result is retried by the durable Site outbox,
   // retaining its frozen payload and the original provider idempotency key.
-  const response=await fetch('https://api.resend.com/emails',{method:'POST',headers:{Authorization:'Bearer '+env.RESEND_API_KEY,'Content-Type':'application/json','Idempotency-Key':'tahoe-alert/'+body.id},body:JSON.stringify(p),redirect:'error',signal:AbortSignal.timeout(10000)}),data=await response.json().catch(()=>({}));
+  const response=await schedulerFetch('https://api.resend.com/emails',{method:'POST',headers:{Authorization:'Bearer '+env.RESEND_API_KEY,'Content-Type':'application/json','Idempotency-Key':'tahoe-alert/'+body.id},body:JSON.stringify(p),redirect:'manual',signal:AbortSignal.timeout(10000)}),data=await response.json().catch(()=>({}));
   if(response.ok&&typeof data.id==='string'&&data.id)return serviceJSON({id:data.id},response.status);
   return serviceJSON({error:'Email provider returned '+response.status},response.ok?502:response.status);
  }catch{return serviceJSON({error:'Email provider result uncertain'},502)}
@@ -73,7 +80,7 @@ export async function handleEmailRelay(request,env){
 export async function runStatelessSchedule(env){
  let target;try{target=new URL(env.SITE_MONITOR_URL||'')}catch{throw Error('Site scheduler target is not configured')}
  if(target.origin!==SCHEDULER_SITE_ORIGIN||!['','/'].includes(target.pathname)||target.search||target.hash||target.username||target.password||!env.MONITOR_SERVICE_TOKEN)throw Error('Site scheduler target is not configured');
- const response=await fetch(target.origin+'/api/monitor/scheduled',{method:'POST',headers:{Authorization:'Bearer '+env.MONITOR_SERVICE_TOKEN,'Content-Type':'application/json'},body:'{}',redirect:'error',signal:AbortSignal.timeout(90000)});
+ const response=await schedulerFetch(target.origin+'/api/monitor/scheduled',{method:'POST',headers:{Authorization:'Bearer '+env.MONITOR_SERVICE_TOKEN,'Content-Type':'application/json'},body:'{}',redirect:'manual',signal:AbortSignal.timeout(90000)});
  const data=await response.json().catch(()=>null);if(!response.ok||!data||!['ok','partial','already_running','recently_checked','paused'].includes(data.state))throw Error('Protected Site scheduled check failed');return data;
 }
 export async function handleSiteScheduled(request,env,runLocal){
