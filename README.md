@@ -2,7 +2,7 @@
 
 Live Tahoe highway and mountain reports with durable change history and background email alerts.
 
-**[Open the live Tahoe Signal dashboard](https://tahoe-signal.escape4242.chatgpt.site/)** — public reports, weather, road cameras and change history. Owner email settings remain protected.
+**[Open the live Tahoe Signal dashboard](https://tahoe-signal.escape4242.chatgpt.site/)** — public reports, weather, road cameras and change history. Sign in to choose your own email updates.
 
 ## Live sources
 
@@ -22,25 +22,29 @@ Node.js 24 or newer. Run `npm install`, `npm run build`, `npm test`, `npm run va
 
 ## Background service
 
-A separate Cloudflare Worker checks sources every minute using a Cron Trigger and stores immutable events, snapshots, run receipts, settings and the email outbox in D1. The dashboard forwards reads and authorized owner actions to this service. It runs without an open dashboard or this computer.
+A separate Cloudflare Worker checks sources every minute using a Cron Trigger and stores immutable events, snapshots, run receipts, settings and the email outbox in D1. The dashboard forwards public reads, private personal subscription requests, and authorized owner service actions to this service. It runs without an open dashboard or this computer.
 
 Initial snapshots and imported posts are silent. Changes are queued once, with frozen email payloads and stable Resend idempotency keys. Uncertain sends retry inside a 23-hour window, then require review. Provider acceptance is distinct from inbox delivery. No automatic data deletion is configured.
 
-The delivery policy combines routine report edits and resort changes into one message at most every 30 minutes when updates exist. Highway status transitions (including chain controls) bypass that wait. A digest preserves each included event, source and observation time; it does not collapse the history into a latest-only snapshot. New sends reserve at most 80 messages per rolling 24 hours, 48 routine messages per rolling 24 hours, and 2,400 messages per rolling 31 days. These conservative limits count attempted messages as well as accepted ones and cover this monitor only; other applications share the Resend account quota. Existing uncertain sends retain their frozen payload and original idempotency key. Budget-deferred events remain archived and queued. Limits apply to test messages too. A delivery lock prevents overlapping drains. Provider quota errors back off rather than discarding queued changes.
+Each subscriber chooses highways, resorts, access/parking categories, and optionally individual lifts. Routine updates are combined into one message at most every 30 minutes by default, adjustable to 60 or 180 minutes. Highway status transitions (including chain controls) bypass that wait by default. Resort emails default to 6 AM–4 PM Pacific, adjustable per subscriber; highways remain available 24/7. Tracking and history continue after hours, while quieted resort changes are not replayed the next morning. A digest preserves each included event, source and observation time; it does not collapse the history into a latest-only snapshot. New sends reserve at most 80 messages per rolling 24 hours, 48 routine messages per rolling 24 hours, and 2,400 messages per rolling 31 days. These conservative limits are shared across all subscribers, count attempted messages as well as accepted ones, and cover this monitor only; other applications share the Resend account quota. Existing uncertain sends retain their frozen payload and original idempotency key. Budget-deferred events remain archived and queued. Limits apply to test messages too. A delivery lock prevents overlapping drains. Provider quota errors back off rather than discarding queued changes.
 
 Deploy both the dashboard Worker and the separate Cloudflare background Worker to enable this policy in production; building or publishing dashboard source alone does not update the cron runner. The status endpoint reports the active background service policy and reservations. X ingestion is not connected yet.
 
 Source failures retain the last valid snapshot and are recorded. Observations over ten minutes old are marked stale. Polling cannot recover transitions between checks, relay delays, or nights before activation. Overnight closure-report hours are estimates and include local/scheduled restrictions; they do not establish end-to-end route availability.
 
-## Public access and owner controls
+## Personal email signup and owner controls
 
-Conditions and history are public. Background settings, manual checks, test emails and MCP requests require the owner's platform-authenticated identity. Public status responses omit the recipient; visitors cannot alter the owner's subscription or send email. This is an owner alert service, not an open subscriber signup.
+Conditions and history are public. In My alerts, use the built-in ChatGPT sign-in, select a quick preset or individual data points, and explicitly opt in. Delivery uses only the platform-verified account email; there is no arbitrary recipient field. Follow buttons beside live road, resort, lift, access and parking reports update a subscriber’s own preferences immediately. New subscriptions and resumed subscriptions start with future changes. Manual selections use Save my choices. Each subscriber can pause/resume, adjust delivery timing, or use the signed unsubscribe link in an email; opening that link alone does not unsubscribe.
+
+Individual lift choices filter structured official lift changes. Free-text lift posts require following all lifts; access and parking notices follow their selected categories. Forecasts and camera images remain view-only. A shared provider budget can delay delivery.
+
+Subscription records and settings are private to the signed-in platform identity. Background service settings, manual checks, test emails and MCP requests remain owner-only. Anonymous visitors cannot subscribe, choose another recipient, or change service settings. Public status responses omit recipient addresses. Subscription writes require same-origin requests and version checks prevent stale-tab overwrites.
 
 Runtime secrets are configured through the hosting tools, never committed: Site `BACKGROUND_MONITOR_URL`, `MONITOR_SERVICE_TOKEN`, `ALERT_OWNER_EMAIL`; background Worker `MONITOR_SERVICE_TOKEN`, `RESEND_API_KEY`, `ALERT_FROM_EMAIL`, `ALERT_TO_EMAIL`. Preserve existing bindings and schedule during updates.
 
 ## Publish
 
-Sites identity is in `.openai/hosting.json`. `build.mjs` emits `dist/server/index.js` for Sites and `dist/background/index.js` for the separate scheduled Worker. Apply additive D1 migrations before backend changes. Publish the compatible dashboard before a backend introduces new event types. Verify the actual scheduled receipt after deployment, not only trigger configuration. GitHub source, Site deployment and background Worker version are separate revisions.
+Sites identity is in `.openai/hosting.json`. `build.mjs` emits `dist/server/index.js` for Sites and `dist/background/index.js` for the separate scheduled Worker. Apply additive D1 migrations through `0003_personal_subscriptions.sql` before deploying the new background Worker, then publish the dashboard subscription UI. Preserve the background Worker’s existing secrets, D1 binding and every-minute cron. Verify the actual scheduled receipt after deployment, not only trigger configuration. GitHub source, Site deployment and background Worker version are separate revisions.
 
 Development transfer routes in `preview.mjs` serve only generated deployment source and migration SQL on localhost; they are not part of either production Worker. Local preview databases, credentials and build output are ignored.
 

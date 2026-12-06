@@ -1,3 +1,7 @@
 import {DatabaseSync} from 'node:sqlite';
 import {readFileSync,readdirSync} from 'node:fs';
 export function database(){let sql=new DatabaseSync(':memory:');for(let f of readdirSync('drizzle').filter(x=>x.endsWith('.sql')))sql.exec(readFileSync('drizzle/'+f,'utf8'));return {sql,prepare(query){return {bind(...args){return {async run(){let r=sql.prepare(query).run(...args);return {meta:{changes:r.changes}}},async first(){return sql.prepare(query).get(...args)||null},async all(){return {results:sql.prepare(query).all(...args)}}}}}},async batch(statements){sql.exec('BEGIN');try{let results=[];for(let s of statements)results.push(await s.run());sql.exec('COMMIT');return results}catch(e){sql.exec('ROLLBACK');throw e}}}}
+
+// Sender tests unrelated to quiet hours opt out explicitly, so they are stable
+// at every wall-clock time. Quiet-hour behavior has dedicated boundary tests.
+export function ownerAllHours(DB){const p={roads:['80','50','88','89','267'],resorts:Object.fromEntries(['heavenly','kirkwood','palisades','northstar'].map(id=>[id,{lifts:'all',access:true,parking:true,operations:false}])),cadenceMinutes:30,urgentRoads:true,quietResorts:false,hours:{start:'06:00',end:'16:00'}};DB.sql.prepare('INSERT OR REPLACE INTO subscribers(id,email,enabled,preferences,cursor,created,updated,version) VALUES(?,?,?,?,?,?,?,?)').run('owner','to@example.test',1,JSON.stringify(p),0,new Date().toISOString(),new Date().toISOString(),1);return p}
