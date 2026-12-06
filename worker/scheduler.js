@@ -20,15 +20,22 @@ function relayOrigin(env){
 export function emailTransportConfigured(env){return !!(env.ALERT_FROM_EMAIL&&env.ALERT_TO_EMAIL&&(env.RESEND_API_KEY||(env.EMAIL_RELAY_CONFIGURED===true&&env.MONITOR_SERVICE_TOKEN&&relayOrigin(env))))}
 export function emailDeliveryReady(env){return emailTransportConfigured(env)&&(!(env.MAIL_LEDGER_REQUIRED===true||(!env.RESEND_API_KEY&&env.EMAIL_RELAY_CONFIGURED===true))||env.MAIL_LEDGER_VERIFIED===true)}
 export async function resolveRelayConfiguration(env){
- if(env.RESEND_API_KEY)return env;
- const origin=relayOrigin(env);if(!origin||!env.MONITOR_SERVICE_TOKEN)return env;
+ if(env.RESEND_API_KEY)return {...env,EMAIL_RELAY_DIAGNOSTIC:{code:'direct_provider',status:null}};
+ const origin=relayOrigin(env);if(!origin||!env.MONITOR_SERVICE_TOKEN)return {...env,EMAIL_RELAY_DIAGNOSTIC:{code:!origin?'relay_not_configured':'service_token_missing',status:null}};
  const cached=relayConfigurationCache.get(origin);let promise;
  if(cached&&cached.token===env.MONITOR_SERVICE_TOKEN&&cached.expires>Date.now())promise=cached.promise;
  else{
-  promise=(async()=>{const response=await fetch(origin+'/api/monitor/email-config',{headers:{Authorization:'Bearer '+env.MONITOR_SERVICE_TOKEN},redirect:'error',signal:AbortSignal.timeout(10000)});if(!response.ok)throw Error('Email relay configuration unavailable');const data=await response.json();if(data?.configured!==true||typeof data.from!=='string'||typeof data.to!=='string'||!data.from||!/^\S+@\S+\.\S+$/.test(data.to))throw Error('Email relay sender is not configured');return {ALERT_FROM_EMAIL:data.from,ALERT_TO_EMAIL:data.to,EMAIL_RELAY_CONFIGURED:true,EMAIL_RELAY_URL:origin}})();
+  promise=(async()=>{
+   let response;try{response=await fetch(origin+'/api/monitor/email-config',{headers:{Authorization:'Bearer '+env.MONITOR_SERVICE_TOKEN},redirect:'error',signal:AbortSignal.timeout(10000)})}catch(error){throw Object.assign(Error('Email relay request failed'),{relayCode:['AbortError','TimeoutError'].includes(error?.name)?'timeout':'network_error'})}
+   const status=Number.isInteger(response.status)&&response.status>=100&&response.status<=599?response.status:null;
+   if(!response.ok)throw Object.assign(Error('Email relay configuration unavailable'),{relayCode:'http_error',relayStatus:status});
+   let data;try{data=await response.json()}catch{throw Object.assign(Error('Invalid email relay response'),{relayCode:'invalid_response',relayStatus:status})}
+   if(data?.configured!==true||typeof data.from!=='string'||typeof data.to!=='string'||!data.from||!/^\S+@\S+\.\S+$/.test(data.to))throw Object.assign(Error('Email relay sender is not configured'),{relayCode:'sender_not_configured',relayStatus:status});
+   return {ALERT_FROM_EMAIL:data.from,ALERT_TO_EMAIL:data.to,EMAIL_RELAY_CONFIGURED:true,EMAIL_RELAY_URL:origin,EMAIL_RELAY_DIAGNOSTIC:{code:'ok',status}};
+  })();
   const entry={token:env.MONITOR_SERVICE_TOKEN,expires:Date.now()+60000,promise};relayConfigurationCache.set(origin,entry);if(relayConfigurationCache.size>8)relayConfigurationCache.delete(relayConfigurationCache.keys().next().value);promise.catch(()=>{if(relayConfigurationCache.get(origin)===entry)relayConfigurationCache.delete(origin)});
  }
- try{return {...env,...await promise}}catch{return {...env,EMAIL_RELAY_CONFIGURED:false,EMAIL_RELAY_URL:origin}};
+ try{return {...env,...await promise}}catch(error){const code=['http_error','invalid_response','sender_not_configured','network_error','timeout'].includes(error?.relayCode)?error.relayCode:'network_error';return {...env,EMAIL_RELAY_CONFIGURED:false,EMAIL_RELAY_URL:origin,EMAIL_RELAY_DIAGNOSTIC:{code,status:Number.isInteger(error?.relayStatus)&&error.relayStatus>=100&&error.relayStatus<=599?error.relayStatus:null}}};
 }
 export async function sendAlertTransport(env,id,payload){
  if(env.RESEND_API_KEY)return fetch('https://api.resend.com/emails',{method:'POST',headers:{Authorization:'Bearer '+env.RESEND_API_KEY,'Content-Type':'application/json','Idempotency-Key':'tahoe-alert/'+id},body:JSON.stringify(payload),redirect:'error',signal:AbortSignal.timeout(10000)});
