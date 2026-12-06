@@ -69,3 +69,11 @@ The production dashboard has no simulation mode and ignores older saved demo pre
 Returning visitors’ malformed legacy browser snapshots/history cannot suppress current official road reports. Live data renders independently from optional device storage and archive rendering. Road reads have bounded timeouts and automatic retries; the dashboard distinguishes loading from unavailable rather than reporting a misleading 0/5. HTML is not cached so reloads retrieve the current release.
 
 Cold direct highway reads retry each failed official source once, within the dashboard request timeout. Concurrent visitors share that bounded read; successful reports cache for 60 seconds and incomplete results only for two seconds. Persistent failures stay unavailable and trigger the dashboard’s recovery flow.
+
+## Public navigation and camera images
+
+The four Overview cards are keyboard- and touch-accessible shortcuts. Roads, cameras and the on-screen watchlist open their corresponding views; weather opens the forecast. Shared section paths such as `/cameras`, `/roads`, `/mountains`, `/weather`, `/history`, `/alerts` and `/sources` redirect to the matching dashboard view.
+
+Camera directory requests have a bounded timeout and coalesce overlapping refreshes. Image frames refresh each minute while the camera view is visible, and Refresh cameras requests new frames. Each image has an explicit source link and route filters include SR-267 and SR-28. Caltrans can publish an offline placeholder even when its directory says the camera is in service; source image time and usability must be checked in the image itself. Directory retrieval time is not image capture time.
+
+During a storage outage, archive export and owner-only manual checks remain disabled; no empty-file export success is reported. Trip checklists validate legacy browser data and preserve keyboard focus after building a brief.
