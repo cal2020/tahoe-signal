@@ -51,3 +51,11 @@ Development transfer routes in `preview.mjs` serve only generated deployment sou
 ## Weather and cameras
 
 Weather and camera reads fetch their official sources even when the hosting platform denies access to its optional cache. Cache read/write failures do not prevent source retrieval or replace real data with samples. Use the Sources links when an upstream feed is unavailable. These read-only feeds do not generate emails or change background alert quotas.
+
+## Launch reliability and outages
+
+The background monitor needs a database plan sized for sustained polling and public traffic. D1 Free blocks every database query once the account-wide daily allowance is exhausted; successful deployment and a passing short smoke check do not prove remaining capacity. Confirm Workers/D1 usage and plan before launch. The paid Workers plan removes the free daily D1 cap; review current account pricing and usage before enabling billing.
+
+Migration `0004_launch_read_indexes.sql` adds indexes without deleting history. Highway cards use a small snapshot endpoint; history baselines use bounded indexed lookups. The background service coalesces identical public reads for 20 seconds and clears them after checks and mutations. Private subscription responses never share that cache. Sender preparation uses bounded joins/batches and processes every selected delivery target, so another subscriber's digest cooldown does not block urgent road alerts.
+
+If background storage is unavailable, APIs return an explicit retryable 503. Highway cards can still read live Caltrans reports, labeled separately from unavailable durable history. Email choices retry automatically and have a manual Retry control; saves are disabled until settings can be confirmed. Existing edits stay visible during transient failures. No successful save, archive coverage, or email delivery is inferred from a storage error.
