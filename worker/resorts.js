@@ -15,6 +15,28 @@ export async function fetchResortData(fetchText){let observedAt=new Date().toISO
 export function changedLifts(oldLifts,newLifts){let previous=new Map(oldLifts.map(l=>[l.id,l]));let current=new Map(newLifts.map(l=>[l.id,l]));let changes=[];for(let l of newLifts){let old=previous.get(l.id);if(!old)changes.push({name:l.name,before:'not listed',after:l.status});else if(JSON.stringify(old)!==JSON.stringify(l))changes.push({name:l.name,before:old.status,after:l.status,hoursChanged:old.openTime!==l.openTime||old.closeTime!==l.closeTime})}for(let l of oldLifts)if(!current.has(l.id))changes.push({name:l.name,before:l.status,after:'not listed'});return changes}
 export function resortSubscribed(cfg,resort,kinds){let selected=JSON.parse(cfg.resorts||'["heavenly","kirkwood","palisades","northstar"]'),categories=JSON.parse(cfg.resort_kinds||'["lifts","access","parking"]');return selected.includes(resort)&&kinds.some(k=>categories.includes(k))}
 export function resortEmail(env,event){let resort=event.road.split(':')[1],name=RESORTS[resort]?.name||resort,data=JSON.parse(event.report),isLift=event.kind==='lift-change',old=isLift?JSON.parse(event.old_report||'{"lifts":[]}'):null;let changes=isLift?changedLifts(old.lifts||[],data.lifts||[]):[];let detail=isLift?changes.map(c=>c.name+': '+c.before+' → '+c.after+(c.hoursChanged?' (hours updated)':'')).join('\n'):data.text;return {from:env.ALERT_FROM_EMAIL,to:[env.ALERT_TO_EMAIL],subject:'[Tahoe Signal] '+name+' · '+(isLift?changes.length+' lift updates':data.categories.join(' / ')+' update'),text:name+' operations update\n\n'+detail+'\n\nSource: '+(isLift?'Official resort lift status':data.sourceLabel)+'\n'+event.source+'\nPublished: '+(event.published||data.issuedAt||data.publishedAt||'not supplied')+'\nObserved: '+event.time+'\n\nDashboard: https://tahoe-signal.escape4242.chatgpt.site/#mountains\n\nSources may publish late or omit an update. Parking statuses are published labels, not a count of available spaces. A previous access-road or parking post is not confirmation of current access or available spaces. Check official sources before travel. Manage or stop alerts in My alerts.'}}
+const PUBLIC_POST_CACHE_VERSION=1,PUBLIC_POST_CACHE_BYTES=1800000;
+const publicPostOrder=(a,b)=>b.sortTime.localeCompare(a.sortTime)||b.order-a.order;
+function relayMetadata(row){try{return row?JSON.parse(row.report):null}catch{return null}}
+function publicPostCache(meta){
+ const cache=meta?.publicPosts;
+ if(cache?.version!==PUBLIC_POST_CACHE_VERSION||cache.unseeded||!Array.isArray(cache.entries)||cache.entries.length>100)return null;
+ if(cache.entries.some(e=>!e||typeof e.eventId!=='string'||typeof e.sortTime!=='string'||!Number.isFinite(e.order)||!Array.isArray(e.categories)||e.categories.some(c=>typeof c!=='string')||(e.post!==null&&(!e.post||typeof e.post.text!=='string'||e.post.eventId!==e.eventId||typeof e.post.observedAt!=='string'||!Array.isArray(e.post.categories)))))return null;
+ const seen=new Set();if(cache.entries.some((e,i)=>{if(seen.has(e.eventId)||(i&&publicPostOrder(cache.entries[i-1],e)>0)||(e.post&&JSON.stringify(e.categories)!==JSON.stringify(e.post.categories)))return true;seen.add(e.eventId);return false}))return null;
+ if(cache.entries.some(e=>e.post===null)&&cache.limited!==true)return null;
+ for(const kind of ['access','parking'])if(cache.entries.find(e=>e.categories.includes(kind))?.post===null)return null;
+ return cache;
+}
+function publicPostEntry(event,order){const post={...JSON.parse(event.report),eventId:event.id,observedAt:event.time};return {eventId:event.id,sortTime:event.published??event.time,order,categories:post.categories||[],post}}
+function packPublicPosts(meta,entries){
+ const ordered=[...new Map(entries.map(e=>[e.eventId,e])).values()].sort(publicPostOrder).slice(0,100).map(e=>({...e}));
+ const cache={version:PUBLIC_POST_CACHE_VERSION,entries:ordered,limited:ordered.some(e=>e.post===null)},bytes=value=>new TextEncoder().encode(JSON.stringify(value)).length;let size=bytes({...meta,publicPosts:cache});
+ const required=new Set(['access','parking'].map(kind=>ordered.find(e=>e.categories.includes(kind))?.eventId).filter(Boolean));
+ for(let i=ordered.length-1;size>PUBLIC_POST_CACHE_BYTES&&i>=0;i--)if(ordered[i].post&&!required.has(ordered[i].eventId)){size-=bytes(ordered[i].post)-4;ordered[i].post=null;if(!cache.limited){cache.limited=true;size--}}
+ if(size>PUBLIC_POST_CACHE_BYTES)return {version:PUBLIC_POST_CACHE_VERSION,entries:[],limited:true,unseeded:true};
+ return cache;
+}
+const recentPublicPostsSQL="SELECT * FROM road_events WHERE road=? AND kind IN ('operations-post','operations-baseline') ORDER BY COALESCE(published,time) DESC LIMIT 100";
 export async function recordResortData(env,result,cfg){
  const db=env.DB,resorts=result.resorts.filter(r=>RESORTS[r.id]),keys=new Set();
  for(const r of resorts){const key='resort:'+r.id;keys.add(key);keys.add(key+':relay');for(const p of r.relay?.posts||[])if(p.snapshot)keys.add(key+':snapshot:'+(p.snapshotKey||p.categories.join(',')))}
@@ -22,7 +44,7 @@ export async function recordResortData(env,result,cfg){
  // Primary-key seeks are independent of retained history size. One JSON bind
  // also keeps large feeds below D1's bound-parameter limit.
  const prior=await rsRows(db,'SELECT * FROM road_state WHERE road IN (SELECT value FROM json_each(?))',JSON.stringify([...keys]));
- const states=new Map(prior.map(s=>[s.road,s])),statements=[],candidates=[],failed=[];let changes=0;
+ const states=new Map(prior.map(s=>[s.road,s])),statements=[],candidates=[],failed=[],relayUpdates=new Map(),cacheEntries=new Map(),seedResorts=[];let changes=0;
  for(const r of resorts){
   const config=RESORTS[r.id],key='resort:'+r.id,old=states.get(key),relayKey=key+':relay',relayOld=states.get(relayKey);
   if(r.lift.ok){
@@ -39,7 +61,14 @@ export async function recordResortData(env,result,cfg){
   const source=r.relay.source,posts=r.relay.posts;
   // Source observation/issue timestamps alone do not change an operations post.
   // Preserve the same messageId+text identity as the historical importer.
-  const hash='posts-v1:'+await rsHash(JSON.stringify(posts.map(p=>[p.messageId,p.text,p.snapshot?(p.snapshotKey||p.categories.join(',')):null])));
+  const hash='posts-v2:'+await rsHash(JSON.stringify(posts.map(p=>[p.messageId,p.text,p.snapshot?(p.snapshotKey||p.categories.join(',')):null])));
+  if(relayOld?.hash===hash){
+   // A ready snapshot is immutable until source content changes. Do not parse or
+   // serialize its post texts just to advance the source-check timestamp.
+   statements.push(db.prepare('UPDATE road_state SET observed=?,source=? WHERE road=?').bind(r.observedAt,source,relayKey));continue;
+  }
+  const previousCache=publicPostCache(relayMetadata(relayOld));
+  if(previousCache)cacheEntries.set(r.id,previousCache.entries.map(e=>({...e})));else seedResorts.push(r.id);
   if(relayOld?.hash!==hash){
    for(const original of posts){
     let post=original,checkpoint=null;
@@ -54,21 +83,36 @@ export async function recordResortData(env,result,cfg){
    }
   }
   const meta={source,latestPublishedAt:posts.at(-1)?.publishedAt||null,observedAt:r.observedAt};
-  statements.push(db.prepare('INSERT INTO road_state(road,hash,status,report,observed,changed,source) VALUES(?,?,?,?,?,?,?) ON CONFLICT(road) DO UPDATE SET hash=excluded.hash,report=excluded.report,observed=excluded.observed,changed=CASE WHEN road_state.hash<>excluded.hash THEN excluded.changed ELSE road_state.changed END,source=excluded.source').bind(relayKey,hash,'connected',JSON.stringify(meta),r.observedAt,r.observedAt,source));
+  relayUpdates.set(r.id,{meta,relayKey,hash,observedAt:r.observedAt,source});
  }
- const ids=[...new Set(candidates.map(p=>p.id))],known=new Set(ids.length?(await rsRows(db,'SELECT id FROM road_events WHERE id IN (SELECT value FROM json_each(?))',JSON.stringify(ids))).map(p=>p.id):[]);
+ const ids=[...new Set(candidates.map(p=>p.id))];let existing=[];
+ if(seedResorts.length){
+  // Seed legacy metadata and look up candidate identities in one D1 call.
+  const queries=seedResorts.map(id=>db.prepare(recentPublicPostsSQL).bind('resort:'+id));if(ids.length)queries.push(db.prepare('SELECT id FROM road_events WHERE id IN (SELECT value FROM json_each(?))').bind(JSON.stringify(ids)));
+  const seeded=await db.batch(queries);for(let i=0;i<seedResorts.length;i++){const rows=seeded[i]?.results||[];cacheEntries.set(seedResorts[i],rows.map((e,index)=>publicPostEntry(e,rows.length-index)))}if(ids.length)existing=seeded.at(-1)?.results||[];
+ }else if(ids.length)existing=await rsRows(db,'SELECT id FROM road_events WHERE id IN (SELECT value FROM json_each(?))',JSON.stringify(ids));
+ const known=new Set(existing.map(p=>p.id)),orders=new Map([...cacheEntries].map(([id,entries])=>[id,Math.max(0,...entries.map(e=>e.order))]));
  for(const candidate of candidates){
   const {id,event,post,checkpoint,relayOld,resort}=candidate;
   if(!known.has(id)){
-   known.add(id);
+   known.add(id);const order=(orders.get(resort)||0)+1;orders.set(resort,order);cacheEntries.get(resort).push(publicPostEntry(event,order));
    statements.push(db.prepare('INSERT OR IGNORE INTO road_events(id,road,time,previous_time,old_status,new_status,old_report,report,source,kind,published) VALUES(?,?,?,?,?,?,?,?,?,?,?)').bind(...Object.values(event)));
    if(relayOld){changes++;if(cfg.email_enabled&&resortSubscribed(cfg,resort,post.categories))statements.push(db.prepare("INSERT OR IGNORE INTO email_outbox(id,event_id,payload,state,created) SELECT ?,?,?,?,? WHERE EXISTS (SELECT 1 FROM road_events WHERE id=? AND kind='operations-post')").bind(id,id,'','queued',event.time,id))}
   }
   if(checkpoint)statements.push(checkpoint);
  }
+ for(const [id,update] of relayUpdates){const {meta,relayKey,hash,observedAt,source}=update;meta.publicPosts=packPublicPosts(meta,cacheEntries.get(id)||[]);statements.push(db.prepare('INSERT INTO road_state(road,hash,status,report,observed,changed,source) VALUES(?,?,?,?,?,?,?) ON CONFLICT(road) DO UPDATE SET hash=excluded.hash,report=excluded.report,observed=excluded.observed,changed=CASE WHEN road_state.hash<>excluded.hash THEN excluded.changed ELSE road_state.changed END,source=excluded.source').bind(relayKey,hash,'connected',JSON.stringify(meta),observedAt,observedAt,source))}
  // The relay hash, snapshot checkpoints, immutable events and notices commit
  // together. A failed batch cannot hide an unrecorded post on the next check.
  if(statements.length)await db.batch(statements);
  return {changes,failed};
 }
-export async function resortStatus(env){const keys=Object.keys(RESORTS).flatMap(id=>['resort:'+id,'resort:'+id+':relay']);let states=await rsRows(env.DB,'SELECT * FROM road_state WHERE road IN ('+keys.map(()=>'?').join(',')+')',...keys);let resorts=await Promise.all(Object.entries(RESORTS).map(async([id,c])=>{let lift=states.find(s=>s.road==='resort:'+id),relay=states.find(s=>s.road==='resort:'+id+':relay');let posts=await rsRows(env.DB,"SELECT * FROM road_events WHERE road=? AND kind IN ('operations-post','operations-baseline') ORDER BY COALESCE(published,time) DESC LIMIT 100",'resort:'+id);return {id,name:c.name,operationsLabel:c.adapter==='mtnfeed'?'OFFICIAL OPERATIONS FEED':c.adapter==='notices'?'OFFICIAL SITE NOTICES':'PUBLIC OPERATIONS RELAY',operationsNote:c.adapter==='notices'?'Northstar sitewide access and parking notices are monitored. No live parking capacity or Northstar Drive status feed is available. Check the official operations channels before arrival.':c.adapter==='mtnfeed'?'Published lot status does not guarantee a space. Empty road reports do not confirm access.':'Public conditions posts may be delayed.',liftSource:c.liftSource,parkingSource:c.parkingSource,lifts:lift?JSON.parse(lift.report):null,liftObservedAt:lift?.observed||null,liftStale:!lift||Date.now()-Date.parse(lift.observed)>600000,relay:relay?JSON.parse(relay.report):null,posts:posts.map(e=>({...JSON.parse(e.report),eventId:e.id,observedAt:e.time})),latestAccess:posts.map(e=>JSON.parse(e.report)).find(p=>p.categories.includes('access'))||null,latestParking:posts.map(e=>JSON.parse(e.report)).find(p=>p.categories.includes('parking'))||null}}));return {resorts,retrievedAt:new Date().toISOString()}}
+export async function resortStatus(env){
+ const keys=Object.keys(RESORTS).flatMap(id=>['resort:'+id,'resort:'+id+':relay']),states=await rsRows(env.DB,'SELECT * FROM road_state WHERE road IN ('+keys.map(()=>'?').join(',')+')',...keys);
+ const resorts=await Promise.all(Object.entries(RESORTS).map(async([id,c])=>{
+  const lift=states.find(s=>s.road==='resort:'+id),relay=states.find(s=>s.road==='resort:'+id+':relay'),meta=relayMetadata(relay),cache=publicPostCache(meta);
+  const entries=cache?cache.entries:(await rsRows(env.DB,recentPublicPostsSQL,'resort:'+id)).map((e,index)=>publicPostEntry(e,100-index));
+  const posts=entries.filter(e=>e.post).map(e=>e.post),category=kind=>{const p=entries.find(e=>e.categories.includes(kind))?.post;if(!p)return null;const {eventId,observedAt,...original}=p;return original};
+  return {id,name:c.name,operationsLabel:c.adapter==='mtnfeed'?'OFFICIAL OPERATIONS FEED':c.adapter==='notices'?'OFFICIAL SITE NOTICES':'PUBLIC OPERATIONS RELAY',operationsNote:c.adapter==='notices'?'Northstar sitewide access and parking notices are monitored. No live parking capacity or Northstar Drive status feed is available. Check the official operations channels before arrival.':c.adapter==='mtnfeed'?'Published lot status does not guarantee a space. Empty road reports do not confirm access.':'Public conditions posts may be delayed.',liftSource:c.liftSource,parkingSource:c.parkingSource,lifts:lift?JSON.parse(lift.report):null,liftObservedAt:lift?.observed||null,liftStale:!lift||Date.now()-Date.parse(lift.observed)>600000,relay:relay?{source:relay.source||meta?.source,latestPublishedAt:meta?.latestPublishedAt||null,observedAt:relay.observed}:null,posts,latestAccess:category('access'),latestParking:category('parking'),...(meta?.publicPosts?.limited?{postsLimited:true}:{})};
+ }));return {resorts,retrievedAt:new Date().toISOString()};
+}
