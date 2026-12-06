@@ -6,7 +6,7 @@ import vm from 'node:vm';
 // Exercise the dashboard's actual subscription controller, with transport/DOM
 // boundaries stubbed so outage recovery cannot consume email or database quota.
 const html=readFileSync('app.html','utf8');
-const controller=html.slice(html.indexOf('function emailDefaults()'),html.indexOf("document.addEventListener('click',async e=>{\n const follow="));
+const controller=html.slice(html.indexOf('function emailDefaults()'),html.indexOf("document.addEventListener('click',async e=>{",html.indexOf('function emailDefaults()')));
 const preferences=()=>({roads:['80'],resorts:{},cadenceMinutes:30,urgentRoads:true,quietResorts:true,hours:{start:'06:00',end:'16:00'}});
 const signedIn=()=>({signedIn:true,email:'person@example.test',accountEmail:'person@example.test',version:1,existing:true,saved:true,subscribed:true,deliveryReady:true,serviceEmailEnabled:true,preferences:preferences()});
 function harness(responses){
