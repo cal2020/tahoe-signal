@@ -15,7 +15,7 @@ function harness(responses){
 const feed=(id='heavenly')=>({id,name:'Heavenly',lifts:{open:1,total:2,holds:0,issuedAt:'2026-12-06T02:00:00Z',lifts:[{id:'1',name:'Actual source lift',status:'Open'}]},liftObservedAt:'2026-12-06T02:01:00Z',liftStale:false,posts:[],liftSource:'https://www.skiheavenly.com/the-mountain/mountain-conditions/terrain-and-lift-status.aspx'});
 test('public application has no simulation control, payload or persisted-mode activation',()=>{
  assert.doesNotMatch(html,/state\.demo|toggleDemo|sampleHistory|SAMPLE REPORT|DEMO MODE|Explore demo|data-action="demo"|id="modeButton"/);
- const context=vm.createContext({load:(key,fallback)=>key==='demo'?true:fallback,ids:['80']});const declaration=html.slice(html.indexOf('let state='),html.indexOf('\nconst labels='));vm.runInContext(declaration,context);const state=vm.runInContext('state',context);assert.equal(state.demo,undefined);assert.equal(state.roads[0].status,'loading');assert.equal(state.roads[0].fetchedAt,undefined);
+ const context=vm.createContext({load:(key,fallback)=>key==='demo'?true:fallback,ids:['80']});const declaration=html.slice(html.indexOf('let state='),html.indexOf('\nconst labels='));const storageHelper=html.slice(html.indexOf('function savedList('),html.indexOf('\nconst resorts='));vm.runInContext(storageHelper+'\n'+declaration,context);const state=vm.runInContext('state',context);assert.equal(state.demo,undefined);assert.equal(state.roads[0].status,'loading');assert.equal(state.roads[0].fetchedAt,undefined);
  assert.match(html,/<span class="mode"[^>]*>Official reports<\/span>/);
 });
 test('failed initial resort reads finish with explicit unavailable state and official links',async()=>{
