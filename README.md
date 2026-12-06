@@ -34,7 +34,7 @@ Each subscriber chooses highways, resorts, access/parking categories, and option
 
 Deploy both the dashboard Worker and the stateless Cloudflare scheduler/relay to enable this policy in production; building or publishing dashboard source alone does not update the cron runner. The status endpoint reports the active background service policy and reservations. X ingestion is not connected yet.
 
-Source failures retain the last valid snapshot and are recorded. Observations over ten minutes old are marked stale. Polling cannot recover transitions between checks, relay delays, or nights before activation. Overnight closure-report hours are estimates and include local/scheduled restrictions; they do not establish end-to-end route availability.
+Source failures retain the last valid snapshot and are recorded. Observations over ten minutes old are marked stale. Polling cannot recover transitions between checks, relay delays, or nights before activation. Overnight closure-report hours include only intervals bracketed by adjacent successful road checks no more than ten minutes apart. Failed road checks, larger monitoring gaps, missing report status and unbracketed window edges are excluded and shown as unknown hours. These estimates include local/scheduled restrictions and do not establish end-to-end route availability.
 
 ## Personal email signup and owner controls
 
@@ -88,7 +88,7 @@ All five road observations commit in one atomic batch. Four unchanged resort fee
 
 Fanout commits notices and version-guarded cursors together. Fair persisted delivery scheduling bounds each pass and leaves unfinished work durable; cadence- and provider-budget-deferred notices do not rescan their payloads every minute. Frozen retry payloads, provider idempotency, resort quiet hours and urgent highway eligibility are preserved. Private subscription reads do not count all retained notices.
 
-History responses bound timestamp ties and mark event, baseline and run truncation separately; truncation never deletes stored data. Incomplete event/baseline data produces an unknown overnight estimate and asks for a narrower window.
+History responses bound timestamp ties and mark event, baseline and run truncation separately; truncation never deletes stored data. Incomplete event/baseline data produces an unknown overnight estimate and asks for a narrower window. Truncated run receipts cannot bridge omitted checks; only the bounded, evidenced portion can contribute to a duration. Historical window boundaries use indexed single-receipt lookups before and after the range, without reconstructing missing observations.
 
 These fixes reduce avoidable usage. Cloudflare Free still enforces account-wide daily read/write allowances, shared with other projects. Once exhausted, real queries and index changes remain blocked until the UTC reset or an authorized plan upgrade. A low invocation count is not proof of unlimited capacity or email delivery; verify new scheduled receipts, real row-cost metrics, private saves and a provider receipt before announcing recovery.
 
