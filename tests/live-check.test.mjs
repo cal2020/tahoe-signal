@@ -56,3 +56,5 @@ test('security and healthy-service requirements cannot be weakened by the outage
 test('CLI keeps strict defaults and requires the exact explicit outage option',()=>{
  assert.deepEqual(liveCheckOptions([]),{allowStorageOutage:false});assert.deepEqual(liveCheckOptions(['--allow-storage-outage']),{allowStorageOutage:true});assert.throws(()=>liveCheckOptions(['--allow-failure']),/Unknown live-check option/);
 });
+
+test('platform authentication may deny public MCP before the owner-only Worker guard',async()=>{const f=fixture({outage:true}),fetcher=(url,options={})=>new URL(url).pathname==='/mcp'&&options.method==='POST'?Promise.resolve(new Response(null,{status:401})):f.fetcher(url,options);const r=await checkLive({fetcher,allowStorageOutage:true,now});assert.equal(r.publicWrites,'denied')});
