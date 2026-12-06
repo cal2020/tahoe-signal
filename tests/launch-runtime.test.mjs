@@ -38,3 +38,5 @@ test('database outages retain live Caltrans reports and coalesce fallback fetche
 });
 
 test('anonymous signup remains reachable without storage and cannot mutate a subscription',async()=>{const env={DB:unavailable};const r=await site.fetch(new Request('https://site.test/api/subscription'),env);assert.equal(r.status,200);assert.equal((await r.json()).signedIn,false);assert.equal((await site.fetch(new Request('https://site.test/api/subscription',{method:'POST'}),env)).status,401)});
+
+test('dashboard proxy preserves safe retry guidance for a storage outage',async()=>{globalThis.fetch=async()=>Response.json({code:'STORAGE_LIMIT'},{status:503,headers:{'Retry-After':'60'}});try{const r=await site.fetch(new Request('https://site.test/api/subscription',{headers:{'oai-authenticated-user-id':'alice','oai-authenticated-user-email':'alice@example.test'}}),{BACKGROUND_MONITOR_URL:'https://backend.test',MONITOR_SERVICE_TOKEN:'key'});assert.equal(r.status,503);assert.equal(r.headers.get('Retry-After'),'60')}finally{globalThis.fetch=before}});
