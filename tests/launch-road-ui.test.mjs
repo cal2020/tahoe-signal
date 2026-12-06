@@ -22,7 +22,7 @@ function fullDashboard(storageEntries={},roadResponses=[]){
  return {context,elements,requests,storage,intervals,timers,roadResponses,async settled(){for(let n=0;n<4;n++)await new Promise(resolve=>setImmediate(resolve))},snapshot:()=>JSON.parse(vm.runInContext('JSON.stringify(state)',context))};
 }
 test('full dashboard renders five real highway reports while independent history is unavailable',async()=>{
- const app=fullDashboard();await app.settled();assert.equal(app.elements.get('roadStat').textContent,'5/5');assert.equal(app.elements.get('snowStat').textContent,27);assert.equal(app.elements.get('camStat').textContent,50);assert.equal(app.snapshot().roads.filter(r=>r.fetchedAt).length,5);assert.equal(app.requests.filter(p=>p==='/api/roads').length,1);assert.match(app.elements.get('monitorHealth').textContent,/unavailable/);
+ const app=fullDashboard();await app.settled();assert.equal(app.elements.get('roadStat').textContent,'5/5');assert.equal(app.elements.get('snowStat').textContent,27);assert.equal(app.elements.get('camStat').textContent,50);assert.equal(app.snapshot().roads.filter(r=>r.fetchedAt).length,5);assert.equal(app.requests.filter(p=>p==='/api/roads').length,1);assert.match(app.elements.get('monitorHealth').textContent,/unavailable/);assert.match(app.elements.get('statusBanner').innerHTML,/History and email alerts are temporarily unavailable/);assert.equal(app.elements.get('activityLabel').textContent,'ARCHIVE UNAVAILABLE');assert.match(app.elements.get('latestEvents').innerHTML,/Change history is temporarily unavailable/);assert.doesNotMatch(app.elements.get('historyDescription').textContent,/Background checks run/);
 });
 for(const [label,entries] of [
  ['legacy snapshot object',{'ts-snapshot':'{}'}],
