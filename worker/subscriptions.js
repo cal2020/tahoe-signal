@@ -1,4 +1,5 @@
 import {RESORTS} from './resorts.js';
+import {emailDeliveryReady} from './scheduler.js';
 import {d1CanSpend} from './d1-budget.js';
 const SS_ROADS=['80','50','88','89','267'];
 const ssRun=(db,q,...args)=>db.prepare(q).bind(...args).run();
@@ -76,7 +77,7 @@ export async function subscriptionAPI(request,env,cfg){
  const db=env.DB,prior=await ssFirst(db,'SELECT * FROM subscribers WHERE id=?',user.id),legacy=user.id==='owner';
  if(request.method==='GET'){
   const prefs=prior?JSON.parse(prior.preferences):legacy?legacyPreferences(cfg):subscriptionDefaults();
-  return ssJSON({signedIn:true,email:prior?.email||user.email,accountEmail:user.email,emailChangePending:!!prior&&prior.email!==user.email,subscribed:prior?!!prior.enabled:legacy&&!!cfg.email_enabled,existing:!!prior||legacy,saved:!!prior,version:prior?.version||0,preferences:prefs,delivery:{resortWindowOpen:resortWindowOpen(prefs),timezone:'America/Los_Angeles',counts:[],countsAvailable:false,lastDelivered:prior?.last_delivered||null},serviceEmailEnabled:!!cfg.email_enabled,deliveryReady:!!(cfg.email_enabled&&env.RESEND_API_KEY&&env.ALERT_FROM_EMAIL)});
+  return ssJSON({signedIn:true,email:prior?.email||user.email,accountEmail:user.email,emailChangePending:!!prior&&prior.email!==user.email,subscribed:prior?!!prior.enabled:legacy&&!!cfg.email_enabled,existing:!!prior||legacy,saved:!!prior,version:prior?.version||0,preferences:prefs,delivery:{resortWindowOpen:resortWindowOpen(prefs),timezone:'America/Los_Angeles',counts:[],countsAvailable:false,lastDelivered:prior?.last_delivered||null},serviceEmailEnabled:!!cfg.email_enabled,deliveryReady:!!(cfg.email_enabled&&emailDeliveryReady(env))});
  }
  if(request.method!=='POST')return ssJSON({error:'Method not allowed'},405);
  const origin=request.headers.get('Origin');if(origin&&origin!==new URL(request.url).origin)return ssJSON({error:'Cross-origin write denied'},403);

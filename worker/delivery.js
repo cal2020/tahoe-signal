@@ -1,4 +1,5 @@
 import {resortEmail} from './resorts.js';
+import {emailTransportConfigured,sendAlertTransport} from './scheduler.js';
 import {d1CanSpend} from './d1-budget.js';
 import {deliveryTargets,eventDecision,filterEventForSubscriber,unsubscribeToken} from './subscriptions.js';
 export const DP_POLICY={routineMinutes:30,dailyLimit:80,routineDailyLimit:48,monthlyLimit:2400};
@@ -79,7 +80,7 @@ async function dpPrepare(env,targets,now,budget){
  if(statements.length)await db.batch(statements);
 }
 export async function flushOutbox(env,now=Date.now()){
- const db=env.DB;if(!env.RESEND_API_KEY||!env.ALERT_FROM_EMAIL||!env.ALERT_TO_EMAIL)return {state:'not_configured',accepted:0};
+ const db=env.DB;if((env.MAIL_LEDGER_REQUIRED===true||env.EMAIL_RELAY_CONFIGURED===true)&&env.MAIL_LEDGER_VERIFIED!==true)return {state:'ledger_verification_required',accepted:0};if(!emailTransportConfigured(env))return {state:'not_configured',accepted:0};
  if(!d1CanSpend(db,18,2))return {state:'work_deferred',accepted:0};
  const cfg=await dpFirst(db,'SELECT * FROM monitor_settings WHERE id=?','owner')||{email_enabled:1,roads:'["80","50","88","89","267"]'};if(!cfg.email_enabled)return {state:'paused',accepted:0};
  const token=crypto.randomUUID();await dpRun(db,"INSERT INTO monitor_locks(name,token,expires) VALUES('email',?,?) ON CONFLICT(name) DO UPDATE SET token=excluded.token,expires=excluded.expires WHERE monitor_locks.expires<?",token,now+180000,now);
@@ -111,7 +112,7 @@ export async function flushOutbox(env,now=Date.now()){
    if(attempts>=2)break;
    await dpRun(db,"UPDATE email_outbox SET payload=?,state='retry',attempts=attempts+1,first_attempt=COALESCE(first_attempt,?),next_attempt=? WHERE id=?",JSON.stringify(payload),new Date(first).toISOString(),now+Math.min(3600000,60000*Math.pow(2,Math.min(item.attempts,6))),item.id);attempts++;if(!item.attempts){budget.usedLast24Hours++;budget.usedLast31Days++;if(item.id.startsWith('digest-routine-'))budget.routineUsedLast24Hours++}
    try{
-    const r=await fetch('https://api.resend.com/emails',{method:'POST',headers:{Authorization:'Bearer '+env.RESEND_API_KEY,'Content-Type':'application/json','Idempotency-Key':'tahoe-alert/'+item.id},body:JSON.stringify(payload),signal:AbortSignal.timeout(10000)}),d=await r.json().catch(()=>({}));
+    const r=await sendAlertTransport(env,item.id,payload),d=await r.json().catch(()=>({}));
     if(!r.ok||!d.id){const review=r.status===409||(r.status>=400&&r.status<500&&r.status!==429);await dpRun(db,'UPDATE email_outbox SET state=?,error=? WHERE id=?',review?'review':'retry','Email provider returned '+r.status,item.id);if(r.status===429)break;continue}
     await db.batch([db.prepare("UPDATE email_outbox SET state='accepted',provider_id=?,error=NULL WHERE id=?").bind(String(d.id),item.id),...(dpMembers(item).length?[db.prepare("UPDATE email_outbox SET state='included',provider_id=?,error=NULL WHERE id IN ("+dpMembers(item).map(()=>'?').join(',')+") AND state='bundled'").bind(String(d.id),...dpMembers(item))]:[]),db.prepare('UPDATE subscribers SET last_delivered=? WHERE id=?').bind(new Date(now).toISOString(),target.id)]);accepted++;
    }catch{await dpRun(db,"UPDATE email_outbox SET error=? WHERE id=?",'Delivery result uncertain; retry uses the same provider idempotency key.',item.id)}

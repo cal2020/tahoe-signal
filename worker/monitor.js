@@ -1,3 +1,4 @@
+import {emailTransportConfigured} from './scheduler.js';
 import {ensureMonitorSchema} from './schema-maintenance.js';
 import {budgetD1} from './d1-budget.js';
 import {flushOutbox,DP_POLICY} from './delivery.js';
@@ -13,7 +14,7 @@ const firstSQL=(db,sql,...args)=>db.prepare(sql).bind(...args).first();
 async function rowsSQL(db,sql,...args){return (await db.prepare(sql).bind(...args).all()).results||[]}
 const defaults=()=>({id:'owner',enabled:1,roads:JSON.stringify(MONITORED_ROADS),email_enabled:1,updated:new Date().toISOString()});
 async function settingsFor(db){return await firstSQL(db,'SELECT * FROM monitor_settings WHERE id = ?','owner')||defaults()}
-const emailConfigured=env=>Boolean(env.RESEND_API_KEY&&env.ALERT_FROM_EMAIL&&env.ALERT_TO_EMAIL);
+const emailConfigured=env=>emailTransportConfigured(env);
 async function hashReport(report){let bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(report.replace(/\s+/g,' ').trim()));return Array.from(new Uint8Array(bytes),n=>n.toString(16).padStart(2,'0')).join('')}
 function deliveryPayload(env,e){if(e.road?.startsWith('resort:'))return resortEmail(env,e);return {from:env.ALERT_FROM_EMAIL,to:[env.ALERT_TO_EMAIL],subject:'[Tahoe Signal] '+ROAD_LABELS[e.road]+' · '+(e.old_status===e.new_status?'Report updated':e.old_status+' → '+e.new_status),text:ROAD_LABELS[e.road]+' road report changed.\n\nObserved: '+e.time+'\nPrevious observation: '+e.previous_time+'\nStatus: '+e.old_status+' → '+e.new_status+'\n\nNEW REPORT\n'+e.report+'\n\nPREVIOUS REPORT\n'+e.old_report+'\n\nOfficial source: '+e.source+'\nDashboard: https://tahoe-signal.escape4242.chatgpt.site/#history\n\nObservation times are not exact closure or reopening times. Reports may describe scheduled or local segment restrictions. Read the official report before travel.\n\nManage or stop alerts in My alerts on the dashboard.'}}
 export async function runMonitor(env,fetchRoads,fetchResorts=null){
