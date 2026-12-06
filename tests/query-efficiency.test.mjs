@@ -7,7 +7,7 @@ import {emailBudget,flushOutbox} from '../worker/delivery.js';
 
 function observed(DB){
  const queries=[];
- return {queries,prepare(query){return {bind(...args){const statement=DB.prepare(query).bind(...args);return {async all(){queries.push({query,args});return statement.all()},async first(){queries.push({query,args});return statement.first()},async run(){return statement.run()}}}}},batch:DB.batch};
+ return {queries,prepare(query){return {bind(...args){const statement=DB.prepare(query).bind(...args);return {async all(){queries.push({query,args});return statement.all()},async first(){queries.push({query,args});return statement.first()},async run(){if(/^SELECT/i.test(query))queries.push({query,args});return statement.run()}}}}},batch:DB.batch};
 }
 function event(DB,id,road,time,kind='change',published=null){
  const report=kind.startsWith('operations')?JSON.stringify({messageId:id,text:id,categories:['parking'],source:'https://example.test',publishedAt:published}):'Report '+id;
@@ -69,7 +69,7 @@ test('rolling budget scans seek the attempted-message time window and retain exa
 });
 
 
-test('subscriber queue preparation seeks a partial ordered index instead of sorting its retained outbox',async()=>{
+test('bounded subscriber queue preparation seeks its due index instead of sorting its retained outbox',async()=>{
  const DB=database(),now=Date.parse('2026-12-05T20:00:00.000Z'),at=new Date(now).toISOString(),preferences=ownerAllHours(DB);
  preferences.roads=['50'];preferences.resorts={};DB.sql.prepare('UPDATE subscribers SET preferences=? WHERE id=?').run(JSON.stringify(preferences),'owner');
  DB.sql.exec('BEGIN');
@@ -77,8 +77,9 @@ test('subscriber queue preparation seeks a partial ordered index instead of sort
  for(let i=0;i<200;i++){event(DB,'queued-event-'+i,'80',at);DB.sql.prepare("INSERT INTO email_outbox(id,event_id,payload,state,created) VALUES(?,?,?,'queued',?)").run('notice-'+i,'queued-event-'+i,'',at)}
  DB.sql.exec('COMMIT');const spy=observed(DB);
  await flushOutbox({DB:spy,RESEND_API_KEY:'fixture-only',ALERT_FROM_EMAIL:'from@example.test',ALERT_TO_EMAIL:'owner@example.test'},now);
- assert.equal(DB.sql.prepare("SELECT COUNT(*) n FROM email_outbox WHERE state='cancelled'").get().n,200);
+ assert.equal(DB.sql.prepare("SELECT COUNT(*) n FROM email_outbox WHERE state='cancelled'").get().n,40);
+ assert.equal(DB.sql.prepare("SELECT COUNT(*) n FROM email_outbox WHERE state='queued'").get().n,160,'Unvisited notices remain durable');
  const pending=spy.queries.filter(q=>q.query.includes("WHERE o.subscriber_id=? AND o.state='queued' AND o.attempts=0"));
  assert.equal(pending.length,1,'Inspect the actual joined notice query used by the sender');
- const plan=plans(DB,pending);assert.match(plan,/email_queued_order/);assert.doesNotMatch(plan,/TEMP B-TREE|SCAN (?:email_outbox|o)\b/);
+ const plan=plans(DB,pending);assert.match(plan,/email_subscriber_pending/);assert.doesNotMatch(plan,/TEMP B-TREE|SCAN (?:email_outbox|o)\b/);
 });

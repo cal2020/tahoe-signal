@@ -2,12 +2,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {database,ownerAllHours} from './database.mjs';
 import {flushOutbox} from '../worker/delivery.js';
+import {budgetD1} from '../worker/d1-budget.js';
 import {subscriptionDefaults} from '../worker/subscriptions.js';
 const now=Date.parse('2026-12-05T20:00:00Z'),at=new Date(now).toISOString();
 const envFor=DB=>({DB,RESEND_API_KEY:'fixture-only',ALERT_FROM_EMAIL:'from@example.test',ALERT_TO_EMAIL:'owner@example.test',MONITOR_SERVICE_TOKEN:'fixture-only-service'});
 function profile(DB,n,road='80'){
  const id='person-'+String(n).padStart(64,'0'),p={...subscriptionDefaults(),roads:[road],quietResorts:false,cadenceMinutes:180};
- DB.sql.prepare('INSERT INTO subscribers(id,email,enabled,preferences,cursor,created,updated,last_delivered) VALUES(?,?,1,?,0,?,?,?)').run(id,'person'+n+'@example.test',JSON.stringify(p),new Date(now-3600000+n).toISOString(),at,new Date(now-60000).toISOString());return id;
+ DB.sql.prepare('INSERT INTO subscribers(id,email,enabled,preferences,cursor,created,updated,last_delivered) VALUES(?,?,1,?,0,?,?,?)').run(id,'person'+n+'@example.test',JSON.stringify(p),new Date(now-3600000+n).toISOString(),at,new Date(now-60000).toISOString());DB.sql.prepare('INSERT INTO delivery_schedule(subscriber_id,last_prepared,next_prepare) VALUES(?,0,0)').run(id);return id;
 }
 function event(DB,id,road='80',before='clear',after='clear'){
  DB.sql.prepare('INSERT INTO road_events(id,road,time,old_status,new_status,old_report,report,source,kind) VALUES(?,?,?,?,?,?,?,?,?)').run(id,road,at,before,after,'Previous report','Report '+id,'https://source.example.test/'+id,'change');
@@ -37,12 +38,17 @@ test('cadence-ineligible older subscribers cannot starve another subscriber urge
  assert.equal(DB.sql.prepare("SELECT COUNT(*) n FROM email_outbox WHERE id LIKE 'notice-routine-%' AND state='queued'").get().n,9);
 }));
 
-test('ten thousand discarded notices stay below the D1 invocation request limit',()=>sender(async calls=>{
- const DB=database(),env=envFor(DB);for(let n=0;n<200;n++)event(DB,'discard-'+n,'80');
+test('ten thousand retained notices drain fairly in bounded Free invocations',()=>sender(async calls=>{
+ const DB=database();for(let n=0;n<200;n++)event(DB,'discard-'+n,'80');
  for(let n=1;n<=50;n++){const id=profile(DB,n,'50');for(let e=0;e<200;e++)notice(DB,'notice-'+n+'-'+e,'discard-'+e,id)}
- const count=apiCounter(DB);await flushOutbox(env,now);
+ let maxCalls=0;
+ for(let turn=0;turn<70;turn++){
+  const wrapped=budgetD1(DB,20);await flushOutbox(envFor(wrapped),now+turn*60000);maxCalls=Math.max(maxCalls,wrapped.__d1Budget.used);
+  if(turn===12)assert.equal(DB.sql.prepare("SELECT COUNT(DISTINCT subscriber_id) n FROM email_outbox WHERE state='cancelled'").get().n,50,'All recipients receive a fair turn before one queue drains');
+ }
  assert.equal(calls.length,0);assert.equal(DB.sql.prepare("SELECT COUNT(*) n FROM email_outbox WHERE state='cancelled'").get().n,10000);
- assert.ok(count()<450,'D1 API calls must remain bounded, observed '+count());
+ assert.equal(DB.sql.prepare('SELECT COUNT(*) n FROM road_events').get().n,200);
+ assert.ok(maxCalls<=18,'Every drain must fit the shared Free budget, observed '+maxCalls);
 }));
 
 test('retrying a forty-member frozen digest reads its events in one bounded join',async()=>{

@@ -1,4 +1,5 @@
 import {RESORTS} from './resorts.js';
+import {d1CanSpend} from './d1-budget.js';
 const SS_ROADS=['80','50','88','89','267'];
 const ssRun=(db,q,...args)=>db.prepare(q).bind(...args).run();
 const ssFirst=(db,q,...args)=>db.prepare(q).bind(...args).first();
@@ -54,11 +55,14 @@ export function filterEventForSubscriber(event,p){
  const filter=raw=>{let d=JSON.parse(raw||'{"lifts":[]}');d.lifts=(d.lifts||[]).filter(l=>choice?.includes(l.id));return JSON.stringify(d)};
  return {...event,report:filter(event.report),old_report:filter(event.old_report)};
 }
-export async function deliveryTargets(env,cfg){
- const records=await ssRows(env.DB,"SELECT s.* FROM subscribers s WHERE EXISTS(SELECT 1 FROM email_outbox o WHERE o.subscriber_id=s.id AND o.state IN ('queued','retry')) ORDER BY COALESCE(last_delivered,created),id LIMIT 50");
- if(!records.some(r=>r.id==='owner')){const owner=await ssFirst(env.DB,'SELECT * FROM subscribers WHERE id=?','owner');if(owner)records.unshift(owner)}
- if(!records.some(r=>r.id==='owner'))records.unshift({id:'owner',email:env.ALERT_TO_EMAIL||'',enabled:cfg.email_enabled,preferences:JSON.stringify(legacyPreferences(cfg)),version:0,created:'legacy',updated:cfg.updated,last_delivered:null});
- return records.map(r=>({...r,preferences:JSON.parse(r.preferences)}));
+export async function deliveryTargets(env,cfg,now=Date.now()){
+ const records=await ssRows(env.DB,`SELECT d.subscriber_id AS target_id,d.last_prepared,s.*,
+ EXISTS(SELECT 1 FROM (SELECT event_id,id FROM email_outbox WHERE subscriber_id=d.subscriber_id AND state='queued' AND next_attempt<=? ORDER BY next_attempt LIMIT 40) o LEFT JOIN road_events e ON e.id=o.event_id WHERE o.id LIKE 'digest-urgent-%' OR (e.road IN ('80','50','88','89','267') AND e.old_status<>e.new_status)) AS urgent_work
+ FROM (SELECT * FROM delivery_schedule WHERE next_prepare IS NOT NULL AND next_prepare<=? ORDER BY last_prepared,subscriber_id LIMIT 16) d LEFT JOIN subscribers s ON s.id=d.subscriber_id ORDER BY d.last_prepared,d.subscriber_id`,now,now);
+ // One priority slot keeps urgent roads moving. Three fair slots guarantee
+ // progress even while another recipient receives continuous urgent changes.
+ const priority=records.find(r=>r.urgent_work),chosen=priority?[priority,...records.filter(r=>r!==priority)].slice(0,4):records.slice(0,4);
+ return chosen.map(row=>{const id=row.target_id,record=row.id?row:id==='owner'?{id,email:env.ALERT_TO_EMAIL||'',enabled:cfg.email_enabled,preferences:JSON.stringify(legacyPreferences(cfg)),version:0,created:'legacy',updated:cfg.updated,last_delivered:null}:{id,email:'',enabled:0,preferences:JSON.stringify(subscriptionDefaults()),version:0};return {...record,preferences:JSON.parse(record.preferences)}});
 }
 async function ssHash(s){return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s))),n=>n.toString(16).padStart(2,'0')).join('')}
 async function ssIdentity(request,env){
@@ -72,8 +76,7 @@ export async function subscriptionAPI(request,env,cfg){
  const db=env.DB,prior=await ssFirst(db,'SELECT * FROM subscribers WHERE id=?',user.id),legacy=user.id==='owner';
  if(request.method==='GET'){
   const prefs=prior?JSON.parse(prior.preferences):legacy?legacyPreferences(cfg):subscriptionDefaults();
-  const counts=await ssRows(db,'SELECT state,COUNT(*) count FROM email_outbox WHERE subscriber_id=? GROUP BY state',user.id);
-  return ssJSON({signedIn:true,email:prior?.email||user.email,accountEmail:user.email,emailChangePending:!!prior&&prior.email!==user.email,subscribed:prior?!!prior.enabled:legacy&&!!cfg.email_enabled,existing:!!prior||legacy,saved:!!prior,version:prior?.version||0,preferences:prefs,delivery:{resortWindowOpen:resortWindowOpen(prefs),timezone:'America/Los_Angeles',counts,lastDelivered:prior?.last_delivered||null},serviceEmailEnabled:!!cfg.email_enabled,deliveryReady:!!(cfg.email_enabled&&env.RESEND_API_KEY&&env.ALERT_FROM_EMAIL)});
+  return ssJSON({signedIn:true,email:prior?.email||user.email,accountEmail:user.email,emailChangePending:!!prior&&prior.email!==user.email,subscribed:prior?!!prior.enabled:legacy&&!!cfg.email_enabled,existing:!!prior||legacy,saved:!!prior,version:prior?.version||0,preferences:prefs,delivery:{resortWindowOpen:resortWindowOpen(prefs),timezone:'America/Los_Angeles',counts:[],countsAvailable:false,lastDelivered:prior?.last_delivered||null},serviceEmailEnabled:!!cfg.email_enabled,deliveryReady:!!(cfg.email_enabled&&env.RESEND_API_KEY&&env.ALERT_FROM_EMAIL)});
  }
  if(request.method!=='POST')return ssJSON({error:'Method not allowed'},405);
  const origin=request.headers.get('Origin');if(origin&&origin!==new URL(request.url).origin)return ssJSON({error:'Cross-origin write denied'},403);
@@ -86,22 +89,30 @@ export async function subscriptionAPI(request,env,cfg){
  if(prior)result=await ssRun(db,'UPDATE subscribers SET user_key=?,email=?,enabled=?,preferences=?,updated=?,cursor=?,version=version+1 WHERE id=? AND version=?',user.key,user.email,+body.enabled,JSON.stringify(prefs),now,last.n,user.id,body.version);
  else{const last=await ssFirst(db,'SELECT COALESCE(MAX(rowid),0) n FROM road_events');result=await ssRun(db,'INSERT OR IGNORE INTO subscribers(id,user_key,email,enabled,preferences,cursor,created,updated,version) VALUES(?,?,?,?,?,?,?,?,1)',user.id,user.key,user.email,+body.enabled,JSON.stringify(prefs),last.n,now,now)}
  if(result.meta?.changes!==1)return ssJSON({error:'Preferences changed in another tab. Reload and try again.'},409);
+ await db.batch([
+  db.prepare("UPDATE email_outbox SET next_attempt=0 WHERE subscriber_id=? AND state='queued' AND attempts=0").bind(user.id),
+  db.prepare("UPDATE email_outbox SET state='review',error=? WHERE subscriber_id=? AND state IN ('queued','retry') AND attempts>0").bind('Subscription changed; frozen attempted message held for review',user.id),
+  db.prepare("INSERT INTO delivery_schedule(subscriber_id,last_prepared,next_prepare) VALUES(?,0,(SELECT MIN(next_attempt) FROM email_outbox WHERE subscriber_id=? AND state IN ('queued','retry'))) ON CONFLICT(subscriber_id) DO UPDATE SET next_prepare=excluded.next_prepare").bind(user.id,user.id)
+ ]);
  return subscriptionAPI(new Request(request.url,{headers:request.headers}),env,cfg);
 }
 export async function queueSubscriberEvents(env,cfg,now=Date.now()){
- // Bounded round-robin fanout: advance cursors only after notification rows are durable.
- const db=env.DB,targets=await ssRows(db,'SELECT * FROM subscribers WHERE enabled=1 ORDER BY COALESCE(last_scanned,created),id LIMIT 10');
- for(const t of targets){
-  const events=await ssRows(db,'SELECT rowid sequence,* FROM road_events WHERE rowid>? ORDER BY rowid LIMIT 50',t.cursor),p=JSON.parse(t.preferences);let statements=[];
-  for(const e of events){if(!['change','lift-change','operations-post'].includes(e.kind))continue;const decision=eventDecision(p,e,now);if(!decision.selected&&decision.reason!=='quiet')continue;
+ const db=env.DB;if(!d1CanSpend(db,3,2))return {state:'work_deferred',subscribers:0};
+ // Only subscribers behind the immutable event log need work. Round-robin is
+ // durable, and all notification inserts plus cursor advances commit together.
+ const targets=await ssRows(db,'SELECT * FROM subscribers WHERE enabled=1 AND cursor<(SELECT COALESCE(MAX(rowid),0) FROM road_events) ORDER BY COALESCE(last_scanned,created),id LIMIT 4');
+ if(!targets.length)return {state:'idle',subscribers:0};
+ const pages=await db.batch(targets.map(t=>db.prepare('SELECT rowid sequence,* FROM road_events WHERE rowid>? ORDER BY rowid LIMIT 50').bind(t.cursor))),statements=[];
+ for(let i=0;i<targets.length;i++){
+  const t=targets[i],events=pages[i].results||[],p=JSON.parse(t.preferences);let wake=false;
+  for(const e of events){if(!['change','lift-change','operations-post'].includes(e.kind))continue;const decision=eventDecision(p,e,now);if(!decision.selected&&decision.reason!=='quiet')continue;if(decision.selected)wake=true;
    const id=t.id==='owner'?e.id:'notice-'+await ssHash(t.id+'\n'+e.id);
-   statements.push(db.prepare('INSERT OR IGNORE INTO email_outbox(id,event_id,payload,state,created,subscriber_id) VALUES(?,?,?,?,?,?)').bind(id,e.id,'',decision.selected?'queued':'quiet',e.time,t.id));
+   statements.push(db.prepare('INSERT OR IGNORE INTO email_outbox(id,event_id,payload,state,created,subscriber_id) SELECT ?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM subscribers WHERE id=? AND version=? AND enabled=1)').bind(id,e.id,'',decision.selected?'queued':'quiet',e.time,t.id,t.id,t.version));
   }
-  for(let i=0;i<statements.length;i+=40)await db.batch(statements.slice(i,i+40));
-  // INSERT OR IGNORE makes retry after an interrupted page harmless. Advance only
-  // after the entire page is durable, so interrupted batches cannot lose events.
-  await ssRun(db,'UPDATE subscribers SET cursor=?,last_scanned=? WHERE id=? AND version=?',events.at(-1)?.sequence||t.cursor,new Date(now).toISOString(),t.id,t.version);
+  if(wake)statements.push(db.prepare('INSERT INTO delivery_schedule(subscriber_id,last_prepared,next_prepare) VALUES(?,0,0) ON CONFLICT(subscriber_id) DO UPDATE SET next_prepare=0').bind(t.id));
+  statements.push(db.prepare('UPDATE subscribers SET cursor=MAX(cursor,?),last_scanned=? WHERE id=? AND version=? AND enabled=1').bind(events.at(-1)?.sequence||t.cursor,new Date(now).toISOString(),t.id,t.version));
  }
+ await db.batch(statements);return {state:'ready',subscribers:targets.length};
 }
 export async function unsubscribeToken(env,id){
  if(!env.MONITOR_SERVICE_TOKEN)return null;

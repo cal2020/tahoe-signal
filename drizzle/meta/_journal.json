@@ -36,6 +36,13 @@
       "when": 1796526495333,
       "tag": "0004_launch_read_indexes",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "6",
+      "when": 1796543613123,
+      "tag": "0006_delivery_schedule",
+      "breakpoints": true
     }
   ]
 }
