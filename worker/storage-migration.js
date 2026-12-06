@@ -3,7 +3,7 @@
 const FORMAT='tahoe-storage-v1';
 const APP_TABLES=['delivery_schedule','email_outbox','monitor_locks','monitor_runs','monitor_schema','monitor_settings','road_events','road_state','subscribers'];
 const REQUIRED=['email_outbox','monitor_locks','monitor_runs','monitor_settings','road_events','road_state','subscribers'];
-const JOURNALS=['tahoe_migrations','d1_migrations','__drizzle_migrations'];
+const JOURNALS=['tahoe_migrations','d1_migrations','__drizzle_migrations','__appgarden_migrations'];
 const INTERNAL='monitor_storage_migration';
 const PAGES='monitor_storage_migration_pages';
 const q=s=>'"'+String(s).replaceAll('"','""')+'"';
@@ -33,7 +33,9 @@ export async function inspectStorage(db,{additionalTables=[],requireApplication=
  for(const name of requireApplication?REQUIRED:[])if(!entries.some(t=>t.name===name))throw Error('Missing source table: '+name);
  const triggers=await all(db,"SELECT name FROM sqlite_schema WHERE type='trigger'");
  if(triggers.length)throw Error('Triggers require explicit migration review');
- const tables=[];const selected=entries.filter(t=>known.has(t.name));
+ // Host migration journals stay canonical on the target. They may not have
+ // implicit rowids and must never be cloned or renamed during app promotion.
+ const tables=[];const selected=entries.filter(t=>known.has(t.name)&&(requireApplication||!JOURNALS.includes(t.name)));
  for(let offset=0;offset<selected.length;offset+=12){
   const chunk=selected.slice(offset,offset+12),queries=[];
   for(const t of chunk){cloneTable(t.sql,'validation');queries.push(statement(db,'PRAGMA table_info('+q(t.name)+')'),statement(db,"SELECT name,sql FROM sqlite_schema WHERE type='index' AND tbl_name=? AND sql IS NOT NULL ORDER BY name",[t.name]),statement(db,'SELECT CAST(COUNT(*) AS TEXT) count,CAST(MIN(rowid) AS TEXT) first,CAST(MAX(rowid) AS TEXT) last FROM '+q(t.name)))}
