@@ -40,3 +40,15 @@ test('database outages retain live Caltrans reports and coalesce fallback fetche
 test('anonymous signup remains reachable without storage and cannot mutate a subscription',async()=>{const env={DB:unavailable};const r=await site.fetch(new Request('https://site.test/api/subscription'),env);assert.equal(r.status,200);assert.equal((await r.json()).signedIn,false);assert.equal((await site.fetch(new Request('https://site.test/api/subscription',{method:'POST'}),env)).status,401)});
 
 test('dashboard proxy preserves safe retry guidance for a storage outage',async()=>{globalThis.fetch=async()=>Response.json({code:'STORAGE_LIMIT'},{status:503,headers:{'Retry-After':'60'}});try{const r=await site.fetch(new Request('https://site.test/api/subscription',{headers:{'oai-authenticated-user-id':'alice','oai-authenticated-user-email':'alice@example.test'}}),{BACKGROUND_MONITOR_URL:'https://backend.test',MONITOR_SERVICE_TOKEN:'key'});assert.equal(r.status,503);assert.equal(r.headers.get('Retry-After'),'60')}finally{globalThis.fetch=before}});
+
+
+test('cold live road fallback retries each failed source once and coalesces concurrent visitors',async()=>{
+ const {default:coldSite}=await import('../dist/server/index.js?cold-road-retry');const counts=new Map();globalThis.fetch=async url=>{
+  const u=new URL(url);if(u.hostname==='backend.test')return Response.json({code:'STORAGE_LIMIT'},{status:503});const id=u.searchParams.get('roadnumber'),count=(counts.get(id)||0)+1;counts.set(id,count);if(count===1)return new Response('Transient upstream unavailable',{status:503});return new Response('<p>[IN THE NORTHERN CALIFORNIA AREA &amp; SIERRA NEVADA]</p><p>No traffic restrictions are reported for this area.</p>');
+ };
+ try{const env={BACKGROUND_MONITOR_URL:'https://backend.test',MONITOR_SERVICE_TOKEN:'key'},results=await Promise.all(Array.from({length:5},()=>coldSite.fetch(new Request('https://site.test/api/roads'),env)));const d=await results[0].json();assert.equal(d.archiveAvailable,false);assert.ok(d.roads.every(r=>r.fetchedAt&&r.status==='clear'));assert.equal(counts.size,5);assert.ok([...counts.values()].every(count=>count===2));}finally{globalThis.fetch=before}
+});
+test('persistent source failures stop after the bounded retry and never produce verified roads',async()=>{
+ const {default:coldSite}=await import('../dist/server/index.js?persistent-road-failure');let reads=0;globalThis.fetch=async url=>{if(new URL(url).hostname==='backend.test')return Response.json({code:'STORAGE_LIMIT'},{status:503});reads++;return new Response('Unavailable',{status:503})};
+ try{const r=await coldSite.fetch(new Request('https://site.test/api/roads'),{BACKGROUND_MONITOR_URL:'https://backend.test',MONITOR_SERVICE_TOKEN:'key'}),d=await r.json();assert.equal(reads,10);assert.ok(d.roads.every(r=>r.status==='unavailable'&&!r.fetchedAt));}finally{globalThis.fetch=before}
+});

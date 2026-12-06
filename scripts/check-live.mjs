@@ -1,13 +1,36 @@
 import assert from 'node:assert/strict';
-const origin='https://tahoe-signal.escape4242.chatgpt.site';
-async function read(path){let r=await fetch(origin+path,{signal:AbortSignal.timeout(30000)});assert.equal(r.status,200,path);return r.json()}
-const [status,resorts,weather,cameras,subscription]=await Promise.all([read('/api/monitor/status'),read('/api/monitor/resorts'),read('/api/weather'),read('/api/cameras'),read('/api/subscription')]);
-assert.equal(subscription.signedIn,false);assert.equal(subscription.preferences,undefined);assert.equal(subscription.email,undefined);
-const signupDenied=await fetch(origin+'/api/subscription',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({consent:true,enabled:true}),signal:AbortSignal.timeout(10000)});assert.equal(signupDenied.status,401,'Signup requires platform identity');
-assert.ok(weather.periods?.length>0&&Number.isFinite(weather.periods[0].temperature),'NWS forecast must contain a real temperature');
-assert.ok(cameras.cameras?.length>0,'Caltrans must return Tahoe cameras');
-assert.equal(status.canManage,false);assert.equal(status.email.recipient,undefined);assert.equal(status.settings.enabled,true);
-assert.equal(status.lastScheduledRun.status,'ok');assert.ok(Date.now()-Date.parse(status.lastScheduledRun.started)<600000,'Scheduled check overdue');
-for(const id of ['heavenly','kirkwood','palisades','northstar']){let r=resorts.resorts.find(r=>r.id===id);assert.ok(r?.lifts?.total>0,id+' lift feed');assert.equal(r.liftStale,false,id+' stale lift feed');assert.ok(status.settings.resorts.includes(id),id+' subscription');}
-let denied=await fetch(origin+'/api/monitor/run',{method:'POST',signal:AbortSignal.timeout(10000)});assert.equal(denied.status,403,'Public visitors must not start checks or emails');
-console.log(JSON.stringify({status:'passed',scheduledAt:status.lastScheduledRun.started,resorts:resorts.resorts.map(r=>({id:r.id,lifts:r.lifts.total,observed:r.liftObservedAt})),publicWrite:'denied',forecastPeriods:weather.periods.length,cameras:cameras.cameras.length}));
+import {pathToFileURL} from 'node:url';
+const ORIGIN='https://tahoe-signal.escape4242.chatgpt.site';
+const ROADS=['80','50','88','89','267'];
+const RESORTS=['heavenly','kirkwood','palisades','northstar'];
+export function liveCheckOptions(args){assert.ok(args.every(arg=>arg==='--allow-storage-outage'),'Unknown live-check option');return {allowStorageOutage:args.includes('--allow-storage-outage')}}
+export async function checkLive({fetcher=fetch,origin=ORIGIN,allowStorageOutage=false,now=Date.now()}={}){
+ async function result(path,options={}){const r=await fetcher(origin+path,{signal:AbortSignal.timeout(30000),...options});return {status:r.status,body:await r.json()}}
+ const until=new Date(Math.floor(now/60000)*60000).toISOString(),since=new Date(Date.parse(until)-3600000).toISOString();
+ const historyPath='/api/monitor/history?since='+encodeURIComponent(since)+'&until='+encodeURIComponent(until);
+ const paths=['/api/monitor/status','/api/roads','/api/monitor/resorts','/api/weather','/api/cameras','/api/subscription',historyPath];
+ const responses=await Promise.all(paths.map(path=>result(path)));
+ const [monitor,roadRead,resortRead,weatherRead,cameraRead,signupRead,historyRead]=responses;
+ const storageBlocked=monitor.status===503&&monitor.body?.code==='STORAGE_LIMIT';
+ if(storageBlocked)assert.equal(allowStorageOutage,true,'Background storage is blocked; strict launch verification requires a healthy unattended service');
+ else assert.equal(monitor.status,200,'Unexpected monitor failure');
+ const expectedStorageError=(r,label)=>{assert.equal(r.status,503,label+' must report the expected storage outage');assert.equal(r.body?.code,'STORAGE_LIMIT',label+' must identify STORAGE_LIMIT, not an unrelated failure')};
+ if(storageBlocked)expectedStorageError(historyRead,'Change history');
+ else{assert.equal(historyRead.status,200,'Change history');assert.ok(Array.isArray(historyRead.body.events)&&Array.isArray(historyRead.body.runs),'History response must contain archived events and run receipts')}
+ for(const [index,label]of [[1,'Highways'],[2,'Resorts'],[3,'Weather'],[4,'Cameras'],[5,'Anonymous signup']])assert.equal(responses[index].status,200,label);
+ const roads=roadRead.body,resorts=resortRead.body,weather=weatherRead.body,cameras=cameraRead.body,subscription=signupRead.body;
+ const fresh=(value,label)=>{const at=Date.parse(value);assert.ok(Number.isFinite(at)&&now-at<600000&&at<=now+60000,label+' must be a fresh observation')};
+ for(const id of ROADS){const road=roads.roads?.find(r=>r.id===id);assert.ok(road&&typeof road.report==='string'&&road.report.length>0,id+' report');assert.ok(['clear','chains','closure','advisory','report'].includes(road.status),id+' source unavailable');fresh(road.fetchedAt,id+' highway');assert.ok(String(road.source).startsWith('https://roads.dot.ca.gov/'),id+' official source')}
+ for(const id of RESORTS){const r=resorts.resorts?.find(r=>r.id===id);assert.ok(r?.lifts?.total>0&&Array.isArray(r.lifts.lifts)&&r.lifts.lifts.length>0,id+' lift feed');assert.equal(r.liftStale,false,id+' stale lift feed');fresh(r.liftObservedAt,id+' resort')}
+ assert.ok(weather.periods?.length>0&&Number.isFinite(weather.periods[0].temperature),'NWS forecast must contain a real temperature');
+ assert.ok(cameras.cameras?.length>0,'Caltrans must return Tahoe cameras');
+ assert.equal(subscription.signedIn,false,'Anonymous signup must not claim a signed-in account');assert.ok(!Object.hasOwn(subscription,'preferences')&&!Object.hasOwn(subscription,'email'),'Anonymous signup must not expose personal settings');
+ const forbidden=[['/api/subscription',401],['/api/monitor/run',403],['/api/monitor/settings',403],['/api/monitor/test-email',403],['/mcp',403]];
+ await Promise.all(forbidden.map(async([path,status])=>{const r=await fetcher(origin+path,{method:'POST',headers:{'Content-Type':'application/json'},body:'{}',signal:AbortSignal.timeout(10000)});assert.equal(r.status,status,'Public writes must be denied: '+path)}));
+ const forged=await result('/api/subscription',{headers:{'oai-authenticated-user-id':'public-smoke-forged-identity','oai-authenticated-user-email':'smoke@example.test'}});
+ assert.equal(forged.status,200,'Public identity-header boundary');assert.equal(forged.body.signedIn,false,'Public callers must not forge platform identity');assert.ok(!Object.hasOwn(forged.body,'email')&&!Object.hasOwn(forged.body,'preferences'),'Forged identity must not expose a subscription');
+ if(storageBlocked){assert.equal(roads.archiveAvailable,false,'Fallback highways must disclose unavailable history');assert.equal(resorts.archiveAvailable,false,'Fallback resorts must disclose unavailable history')}
+ else{assert.notEqual(roads.archiveAvailable,false,'Highways report that archive storage is unavailable');assert.notEqual(resorts.archiveAvailable,false,'Resorts report that archive storage is unavailable');const status=monitor.body;assert.equal(status.canManage,false);assert.ok(!Object.hasOwn(status.email,'recipient'),'Public status must omit the recipient');assert.equal(status.settings.enabled,true);assert.equal(status.email.configured,true,'Background email sender must be configured');assert.equal(status.settings.emailEnabled,true,'Background email must be enabled');assert.equal(status.lastScheduledRun?.status,'ok');fresh(status.lastScheduledRun.started,'Scheduled background check');for(const id of RESORTS)assert.ok(status.settings.resorts.includes(id),id+' subscription')}
+ return {status:storageBlocked?'expected_storage_outage':'passed',scope:storageBlocked?'live_reports_only':'live_reports_and_unattended_monitor',liveReports:'verified',backgroundService:storageBlocked?'blocked_by_storage_limit':'verified',...(storageBlocked?{outageCode:'STORAGE_LIMIT',blockedFeatures:['durable change history','overnight closure tracking','saved subscriber preferences','background email alerts'],note:'This accepted scope does not establish alert or unattended-monitor readiness.'}:{scheduledAt:monitor.body.lastScheduledRun.started}),highways:ROADS.length,resorts:resorts.resorts.filter(r=>RESORTS.includes(r.id)).map(r=>({id:r.id,lifts:r.lifts.total,observed:r.liftObservedAt})),publicWrites:'denied',forgedIdentity:'denied',forecastPeriods:weather.periods.length,cameras:cameras.cameras.length};
+}
+if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){try{console.log(JSON.stringify(await checkLive(liveCheckOptions(process.argv.slice(2)))))}catch(error){console.error(error.message);process.exitCode=1}}

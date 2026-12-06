@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {database} from './database.mjs';
+import {database,ownerAllHours} from './database.mjs';
 import {archiveHistory,roadSnapshots,monitorAPI} from '../worker/monitor.js';
 import {resortStatus} from '../worker/resorts.js';
-import {emailBudget} from '../worker/delivery.js';
+import {emailBudget,flushOutbox} from '../worker/delivery.js';
 
 function observed(DB){
  const queries=[];
@@ -66,4 +66,19 @@ test('rolling budget scans seek the attempted-message time window and retain exa
  assert.equal(budget.usedLast24Hours,2);assert.equal(budget.usedLast31Days,2);assert.equal(budget.routineUsedLast24Hours,1);
  assert.match(plans(DB,spy.queries),/email_attempted_window/);
  assert.doesNotMatch(plans(DB,spy.queries),/SCAN email_outbox/);
+});
+
+
+test('subscriber queue preparation seeks a partial ordered index instead of sorting its retained outbox',async()=>{
+ const DB=database(),now=Date.parse('2026-12-05T20:00:00.000Z'),at=new Date(now).toISOString(),preferences=ownerAllHours(DB);
+ preferences.roads=['50'];preferences.resorts={};DB.sql.prepare('UPDATE subscribers SET preferences=? WHERE id=?').run(JSON.stringify(preferences),'owner');
+ DB.sql.exec('BEGIN');
+ for(let i=0;i<10000;i++)DB.sql.prepare("INSERT INTO email_outbox(id,event_id,payload,state,created) VALUES(?,'test','{}','accepted',?)").run('retained-'+i,at);
+ for(let i=0;i<200;i++){event(DB,'queued-event-'+i,'80',at);DB.sql.prepare("INSERT INTO email_outbox(id,event_id,payload,state,created) VALUES(?,?,?,'queued',?)").run('notice-'+i,'queued-event-'+i,'',at)}
+ DB.sql.exec('COMMIT');const spy=observed(DB);
+ await flushOutbox({DB:spy,RESEND_API_KEY:'fixture-only',ALERT_FROM_EMAIL:'from@example.test',ALERT_TO_EMAIL:'owner@example.test'},now);
+ assert.equal(DB.sql.prepare("SELECT COUNT(*) n FROM email_outbox WHERE state='cancelled'").get().n,200);
+ const pending=spy.queries.filter(q=>q.query.includes("WHERE o.subscriber_id=? AND o.state='queued' AND o.attempts=0"));
+ assert.equal(pending.length,1,'Inspect the actual joined notice query used by the sender');
+ const plan=plans(DB,pending);assert.match(plan,/email_queued_order/);assert.doesNotMatch(plan,/TEMP B-TREE|SCAN (?:email_outbox|o)\b/);
 });

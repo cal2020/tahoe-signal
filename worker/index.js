@@ -14,7 +14,7 @@ let fallbackRoadRead=null;
 async function liveRoadFallback(){
  if(fallbackRoadRead&&fallbackRoadRead.expires>Date.now())return fallbackRoadRead.promise;
  const entry={expires:Date.now()+60000,promise:null};
- entry.promise=Promise.all(ROADS.map(id=>road(id,5000))).then(roads=>({roads,retrievedAt:new Date().toISOString()})).then(result=>{entry.expires=Date.now()+(result.roads.every(r=>r.fetchedAt)?60000:2000);return {...result,archiveAvailable:false,notice:'Live Caltrans reports; background history is temporarily unavailable.'}}).catch(error=>{if(fallbackRoadRead===entry)fallbackRoadRead=null;throw error});fallbackRoadRead=entry;return entry.promise;
+ entry.promise=Promise.all(ROADS.map(async id=>{const report=await road(id,5000);return report.fetchedAt?report:road(id,5000)})).then(roads=>({roads,retrievedAt:new Date().toISOString()})).then(result=>{entry.expires=Date.now()+(result.roads.every(r=>r.fetchedAt)?60000:2000);return {...result,archiveAvailable:false,notice:'Live Caltrans reports; background history is temporarily unavailable.'}}).catch(error=>{if(fallbackRoadRead===entry)fallbackRoadRead=null;throw error});fallbackRoadRead=entry;return entry.promise;
 }
 let fallbackResortRead=null;
 async function liveResortFallback(){

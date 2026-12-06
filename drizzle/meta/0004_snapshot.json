@@ -281,6 +281,17 @@
           ],
           "isUnique": false,
           "where": "attempts > 0"
+        },
+        "email_queued_order": {
+          "name": "email_queued_order",
+          "columns": [
+            "subscriber_id",
+            "created",
+            "id",
+            "event_id"
+          ],
+          "isUnique": false,
+          "where": "state = 'queued' AND attempts = 0"
         }
       },
       "foreignKeys": {},
