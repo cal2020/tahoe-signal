@@ -3,7 +3,7 @@ fs.mkdirSync('dist/server',{recursive:true});
 fs.mkdirSync('dist/.openai',{recursive:true});
 const page=fs.readFileSync('app.html','utf8');
 const cleanModule=s=>s.replace(/^import .* from '\.\/.*\.js';\n/gm,'').replace(/^export \{[^}]+\};\n/gm,'');
-const modules=['worker/resorts.js','worker/subscriptions.js','worker/delivery.js','worker/monitor.js'].map(f=>cleanModule(fs.readFileSync(f,'utf8'))).join('\n');
+const modules=['worker/d1-budget.js','worker/schema-maintenance.js','worker/resorts.js','worker/subscriptions.js','worker/delivery.js','worker/monitor.js'].map(f=>cleanModule(fs.readFileSync(f,'utf8'))).join('\n');
 const server=modules+'\n'+fs.readFileSync('worker/index.js','utf8').replace(/^import .* from '\.\/.*\.js';\n/gm,'').replace('"__PAGE__"',JSON.stringify(page));
 fs.writeFileSync('dist/server/index.js',server);
 fs.copyFileSync('.openai/hosting.json','dist/.openai/hosting.json');

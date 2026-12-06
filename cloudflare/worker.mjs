@@ -4,6 +4,16 @@ const publicReadCache=new Map();
 let cacheDatabase=null;
 const cachedPaths=new Set(['/api/monitor/status','/api/monitor/roads','/api/monitor/resorts','/api/monitor/history']);
 function clearPublicReads(){publicReadCache.clear()}
+function publicReadURL(input){
+ const url=new URL(input),params=new URLSearchParams(url.search);url.search='';
+ if(url.pathname==='/api/monitor/history'){
+  const until=params.get('until')||new Date(Math.floor(Date.now()/60000)*60000).toISOString(),since=params.get('since')||new Date(Date.parse(until)-7*86400000).toISOString();
+  if(!Number.isFinite(Date.parse(since))||!Number.isFinite(Date.parse(until))||Date.parse(until)<=Date.parse(since))throw Error('Invalid time range');
+  url.searchParams.set('since',new Date(since).toISOString());url.searchParams.set('until',new Date(until).toISOString());
+  const road=params.get('road');if(road){if(![...ROADS,...Object.keys(RESORTS).map(id=>'resort:'+id)].includes(road))throw Error('Invalid road');url.searchParams.set('road',road)}
+ }
+ return url;
+}
 export default {
   async scheduled(controller,env,ctx){
     ctx.waitUntil(runMonitor({...env,MONITOR_TRIGGER:'scheduled'},()=>data('roads'),()=>fetchResortData(url=>remote(url))).finally(clearPublicReads));
@@ -15,10 +25,12 @@ export default {
     if(url.pathname==='/api/monitor/import'&&request.method==='POST')return importArchive(request,env);
     if(!url.pathname.startsWith('/api/monitor/'))return new Response('Not found',{status:404});
     if(cacheDatabase!==env.DB){clearPublicReads();cacheDatabase=env.DB}
-    const cacheable=request.method==='GET'&&cachedPaths.has(url.pathname),key=url.pathname+url.search;
+    const cacheable=request.method==='GET'&&cachedPaths.has(url.pathname);let readURL=url;
+    if(cacheable){try{readURL=publicReadURL(url)}catch{return Response.json({error:'Invalid public report query',code:'INVALID_QUERY'},{status:400,headers:{'Cache-Control':'no-store'}})}}
+    const key=readURL.pathname+readURL.search,readRequest=cacheable?new Request(readURL,request):request;
     if(request.method!=='GET')clearPublicReads();
     if(cacheable){const entry=publicReadCache.get(key);if(entry&&entry.expires>Date.now())return (await entry.promise).clone();publicReadCache.delete(key)}
-    const run=async()=>{try{return await monitorAPI(request,env,()=>data('roads'),()=>fetchResortData(url=>remote(url)))}catch(error){return serviceFailure(error)}};
+    const run=async()=>{try{await ensureMonitorSchema(env.DB);return await monitorAPI(readRequest,env,()=>data('roads'),()=>fetchResortData(url=>remote(url)))}catch(error){return serviceFailure(error)}};
     if(!cacheable)return run();
     // Single-flight and short bounded lifetime prevent each open dashboard from
     // repeating the same archive scans. Identity and write routes never cache.

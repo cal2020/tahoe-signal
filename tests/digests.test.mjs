@@ -19,12 +19,12 @@ test('routine updates wait thirty minutes, but highway status transitions bypass
  const DB=database(),env=envFor(DB);event(DB,'first');await flushOutbox(env);
  event(DB,'waiting');await flushOutbox(env);assert.equal(calls.length,1);
  event(DB,'closure',{road:'80',old:'clear',status:'closure',kind:'change'});await flushOutbox(env);assert.equal(calls.length,2);assert.ok(JSON.parse(calls[1].body).text.includes('Full event closure'));
- DB.sql.prepare("UPDATE email_outbox SET first_attempt=? WHERE id LIKE 'digest-routine-%'").run(new Date(Date.now()-31*60000).toISOString());await flushOutbox(env);assert.equal(calls.length,3);assert.ok(JSON.parse(calls[2].body).text.includes('Full event waiting'));
+ await flushOutbox(env,Date.now()+31*60000);assert.equal(calls.length,3);assert.ok(JSON.parse(calls[2].body).text.includes('Full event waiting'));
 }));
 test('eighty reserved messages defer new sends without deleting events or suppressing tracking',()=>withSender(async calls=>{
  const DB=database(),env=envFor(DB);for(let i=0;i<80;i++)DB.sql.prepare('INSERT INTO email_outbox(id,event_id,payload,state,attempts,created,first_attempt) VALUES(?,?,?,?,?,?,?)').run('prior-'+i,'test','{}','accepted',1,new Date().toISOString(),new Date().toISOString());
  event(DB,'new');const result=await flushOutbox(env);assert.equal(result.state,'budget_deferred');assert.equal(calls.length,0);assert.equal(DB.sql.prepare('SELECT COUNT(*) n FROM road_events').get().n,1);
- const status=await archiveStatus(env);assert.equal(status.email.policy.usedLast24Hours,80);assert.equal(status.settings.enabled,true);
+ const status=await archiveStatus(env);assert.equal(result.budget.usedLast24Hours,80);assert.equal(status.email.policy.usedLast24Hours,null);assert.equal(status.email.policy.usageAvailable,false);assert.equal(status.settings.enabled,true);
 }));
 test('routine quota preserves capacity for urgent highway changes',()=>withSender(async calls=>{
  const DB=database(),env=envFor(DB);for(let i=0;i<48;i++)DB.sql.prepare('INSERT INTO email_outbox(id,event_id,payload,state,attempts,created,first_attempt) VALUES(?,?,?,?,?,?,?)').run('digest-routine-prior-'+i,'test','{}','accepted',1,new Date().toISOString(),new Date().toISOString());
@@ -39,7 +39,7 @@ test('concurrent drains cannot double-send; digest retry retains membership, bod
 });
 test('unsent digest is rebuilt when its selected categories are removed',()=>withSender(async calls=>{
  const DB=database(),env=envFor(DB);for(let i=0;i<80;i++)DB.sql.prepare('INSERT INTO email_outbox(id,event_id,payload,state,attempts,created,first_attempt) VALUES(?,?,?,?,?,?,?)').run('prior-'+i,'test','{}','accepted',1,new Date().toISOString(),new Date().toISOString());event(DB,'removed');await flushOutbox(env);
- const changed=ownerAllHours(DB);changed.resorts={};DB.sql.prepare('UPDATE subscribers SET preferences=? WHERE id=?').run(JSON.stringify(changed),'owner');DB.sql.prepare("UPDATE email_outbox SET first_attempt=? WHERE id LIKE 'prior-%'").run(new Date(Date.now()-25*3600000).toISOString());await flushOutbox(env);assert.equal(calls.length,0);assert.equal(DB.sql.prepare('SELECT state FROM email_outbox WHERE id=?').get('removed').state,'cancelled');
+ const changed=ownerAllHours(DB);changed.resorts={};DB.sql.prepare('UPDATE subscribers SET preferences=? WHERE id=?').run(JSON.stringify(changed),'owner');DB.sql.prepare("UPDATE email_outbox SET first_attempt=? WHERE id LIKE 'prior-%'").run(new Date(Date.now()-25*3600000).toISOString());DB.sql.exec("UPDATE email_outbox SET next_attempt=0 WHERE attempts=0");await flushOutbox(env);assert.equal(calls.length,0);assert.equal(DB.sql.prepare('SELECT state FROM email_outbox WHERE id=?').get('removed').state,'cancelled');
 }));
 test('monthly reservation budget defers new messages even when the daily budget is empty',()=>withSender(async calls=>{
  const DB=database(),env=envFor(DB);const old=new Date(Date.now()-2*86400000).toISOString();DB.sql.exec('BEGIN');for(let i=0;i<2400;i++)DB.sql.prepare('INSERT INTO email_outbox(id,event_id,payload,state,attempts,created,first_attempt) VALUES(?,?,?,?,?,?,?)').run('prior-'+i,'test','{}','accepted',1,old,old);DB.sql.exec('COMMIT');event(DB,'monthly');assert.equal((await flushOutbox(env)).state,'budget_deferred');assert.equal(calls.length,0);
