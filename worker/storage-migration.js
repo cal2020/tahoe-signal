@@ -125,30 +125,45 @@ export async function verifyImport(db,envelope,options){
  await db.batch([statement(db,'UPDATE '+q(INTERNAL)+' SET manifest=?,state=? WHERE id=? AND state=?',[canonical({manifest,digest}),'verified',header.migrationId,'staging'])]);
  return {verified:true,manifestDigest:digest,tables:manifest.tables.map(({name,count})=>({name,count}))};
 }
-// Existing target rows must be contained byte-for-byte, including rowids. Conflicts require
-// an explicit offline reconciliation; no archive/subscription may be silently overwritten.
-export async function targetConflicts(db,migrationId){
- const record=await transfer(db,migrationId);if(!record)throw Error('Unknown migration');const header=JSON.parse(record.header),existing=await inspectStorage(db,{requireApplication:false});const issues=[];
+// All target state must be contained. The sole rowid exception is an audited,
+// caught-up event frontier with no native private state; original rows stay backed up.
+async function assessTarget(db,migrationId){
+ const record=await transfer(db,migrationId);if(!record)throw Error('Unknown migration');const header=JSON.parse(record.header),existing=await inspectStorage(db,{requireApplication:false});const issues=[];let nativeEventReconciliation=null;
+ const provenance=header.rowidProvenance,normalization=provenance?.receipt,verifiedManifest=record.manifest?JSON.parse(record.manifest):null;
+ const normalized=record.state==='verified'&&normalization?.mode==='caught-up-frontier-normalized'&&normalization.profiles?.length===1&&header.tables.find(t=>t.name==='subscribers')?.count==='1'&&provenance.digest===await hash(normalization)&&verifiedManifest?.manifest?.headerDigest===await hash(header)&&verifiedManifest.digest===await hash(verifiedManifest.manifest);
+ const privateEmpty=['subscribers','email_outbox','delivery_schedule'].every(name=>existing.find(t=>t.name===name)?.count==='0');
  for(const target of existing.filter(t=>!JOURNALS.includes(t.name))){const source=header.tables.find(t=>t.name===target.name);if(!source){if(target.count!=='0')issues.push({table:target.name,reason:'target-only table data'});continue}if(target.columns.some(c=>!source.columns.some(s=>s.name===c.name&&s.type.toUpperCase()===c.type.toUpperCase()))){issues.push({table:target.name,reason:'column mismatch'});continue}
-  const matches=target.columns.map(c=>'typeof(s.'+q(c.name)+')=typeof(t.'+q(c.name)+') AND s.'+q(c.name)+' IS t.'+q(c.name)).join(' AND ');
+  // Explicit BINARY avoids a future NOCASE collation treating changed text as equal.
+  const matches=target.columns.map(c=>'typeof(s.'+q(c.name)+')=typeof(t.'+q(c.name)+') AND (s.'+q(c.name)+' COLLATE BINARY IS t.'+q(c.name)+' COLLATE BINARY)').join(' AND ');
+  const sameColumns=equal(target.columns.map(c=>[c.name,c.type.toUpperCase()]),source.columns.map(c=>[c.name,c.type.toUpperCase()]));
+  if(target.name==='road_events'&&normalized&&privateEmpty&&sameColumns&&BigInt(target.count)<=1000n&&BigInt(target.count)>0n){
+   const mapping=await all(db,'SELECT t.id AS eventId,CAST(t.rowid AS TEXT) AS originalRowid,CAST(s.rowid AS TEXT) AS importedRowid FROM '+q(target.name)+' t LEFT JOIN '+q(stage(migrationId,target.name))+' s ON s.id COLLATE BINARY=t.id COLLATE BINARY AND '+matches+' ORDER BY t.rowid LIMIT 1001');
+   const missing=mapping.find(row=>row.importedRowid===null);
+   if(missing||String(mapping.length)!==target.count){issues.push({table:target.name,reason:'unmerged target record',...(missing?{rowid:missing.originalRowid}:{})});continue}
+   const mode='native-event-id-contained-after-caught-up-normalization';
+   nativeEventReconciliation={mode,count:mapping.length,sourceNormalizationDigest:provenance.digest,mappingDigest:await hash({mode,mapping}),mapping,retainedBackup:backup(migrationId,target.name)};
+   continue;
+  }
   const row=await first(db,'SELECT CAST(t.rowid AS TEXT) sequence FROM '+q(target.name)+' t WHERE NOT EXISTS(SELECT 1 FROM '+q(stage(migrationId,target.name))+' s WHERE s.rowid=t.rowid AND '+matches+') LIMIT 1');if(row)issues.push({table:target.name,reason:'unmerged target record',rowid:row.sequence});
  }
- return issues;
+ return {issues,nativeEventReconciliation};
 }
+export async function targetConflicts(db,migrationId){return (await assessTarget(db,migrationId)).issues}
+
 export async function promoteImport(db,migrationId,options){
  maintenance(options);if(options.credentialContinuityVerified!==true||!options.targetId)throw Error('Credential continuity and target identity required');
  const record=await transfer(db,migrationId);if(!record||record.state!=='verified')throw Error('Verified import required');const header=JSON.parse(record.header),envelope=JSON.parse(record.manifest);
  if(header.sourceId!==options.sourceId||header.freezeHash!==await hash(options.freezeToken))throw Error('Promotion identity mismatch');
  // Verify again immediately before promotion; writers must remain frozen until completion.
  if(options.stagingLockedAfterVerification!==true)for(let i=0;i<header.tables.length;i++)if(!equal(envelope.manifest.tables[i],await tableReceipt(db,header.tables[i],header.pageRows,stage(migrationId,header.tables[i].name))))throw Error('Verified staging data changed');
- const conflicts=await targetConflicts(db,migrationId);
+ const assessment=await assessTarget(db,migrationId),conflicts=assessment.issues;
  const quarantine=options.quarantineTargetTables||[];
  if(quarantine.some(t=>!['monitor_runs','road_state','monitor_settings','monitor_locks','monitor_schema',...JOURNALS].includes(t)))throw Error('History, subscriptions and mail may not be quarantined instead of reconciled');
  const unresolved=conflicts.filter(c=>!quarantine.includes(c.table));if(unresolved.length)throw Error('Unmerged target records prevent promotion: '+unresolved.map(x=>x.table).join(','));
  const existing=await inspectStorage(db,{requireApplication:false}),writes=[];
  for(const table of existing.filter(t=>!JOURNALS.includes(t.name))){for(const index of table.indexes)writes.push(statement(db,'DROP INDEX '+q(index.name)));writes.push(statement(db,'ALTER TABLE '+q(table.name)+' RENAME TO '+q(backup(migrationId,table.name))))}
  for(const table of header.tables){const journal=JOURNALS.includes(table.name);writes.push(statement(db,'ALTER TABLE '+q(stage(migrationId,table.name))+' RENAME TO '+q(journal?sourceArchive(migrationId,table.name):table.name)));if(!journal)for(const index of table.indexes)writes.push(statement(db,index.sql))}
- const proof={format:FORMAT,migrationId,sourceId:header.sourceId,targetId:options.targetId,manifestDigest:envelope.digest,rowidProvenance:header.rowidProvenance,sourceComplete:true,ledgerVerified:true,credentialContinuityVerified:true,sourceJournalArchives:header.tables.filter(t=>JOURNALS.includes(t.name)).map(t=>sourceArchive(migrationId,t.name)),quarantinedTargetTables:conflicts.filter(c=>quarantine.includes(c.table)).map(c=>c.table),promotedAt:new Date().toISOString()};
+ const proof={format:FORMAT,migrationId,sourceId:header.sourceId,targetId:options.targetId,manifestDigest:envelope.digest,rowidProvenance:header.rowidProvenance,nativeEventReconciliation:assessment.nativeEventReconciliation,sourceComplete:true,ledgerVerified:true,credentialContinuityVerified:true,sourceJournalArchives:header.tables.filter(t=>JOURNALS.includes(t.name)).map(t=>sourceArchive(migrationId,t.name)),quarantinedTargetTables:conflicts.filter(c=>quarantine.includes(c.table)).map(c=>c.table),promotedAt:new Date().toISOString()};
  writes.push(statement(db,'UPDATE '+q(INTERNAL)+' SET state=?,proof=? WHERE id=? AND state=?',['promoted',canonical(proof),migrationId,'verified']));
  await db.batch(writes);return proof;
 }
