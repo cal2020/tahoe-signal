@@ -44,6 +44,15 @@ test('public refresh completion reports partial and failed sources without claim
  await h.run('refreshPublicFeeds()');const result=h.notices.at(-1);assert.match(result,/1\/5 highways; 0\/4 resort lift reports; weather unavailable; camera directory unavailable/);assert.doesNotMatch(result,/updated|success/i);assert.equal(h.state.weather,null);assert.equal(h.state.cameraLoadState,'error');assert.ok(h.buttons.refresh.every(b=>!b.disabled));
 });
 
+test('a later highway retry remains part of the public refresh until it settles',async()=>{
+ const weather=deferred(),retry=deferred();let reads=0;
+ const h=controller({'/api/roads':()=>++reads===1?{roads:roads().map((r,i)=>i?{...r,fetchedAt:undefined,status:'unavailable'}:r)}:retry.promise,'/api/weather':()=>weather.promise});
+ const group=h.run('refreshPublicFeeds()');let finished=false;group.then(()=>finished=true);await h.settled();
+ const later=h.run('refresh()');await h.settled();weather.resolve({periods:[{name:'Tonight',temperature:27,shortForecast:'Clear'}]});await h.settled();
+ assert.equal(h.state.busy,true);assert.equal(finished,false);assert.ok(h.buttons.refresh.every(button=>button.disabled));assert.ok(!h.notices.some(message=>message.startsWith('Source check:')));
+ retry.resolve({roads:roads()});await Promise.all([later,group]);assert.ok(h.buttons.refresh.every(button=>!button.disabled));assert.match(h.notices.at(-1),/5\/5 highways/);
+});
+
 test('weather checks coalesce, have a bounded abort and clear an older forecast when the next read fails',async()=>{
  const wait=deferred();let calls=0;const h=controller({'/api/weather':options=>++calls===1?wait.promise:new Promise((resolve,reject)=>options.signal.addEventListener('abort',()=>reject(new Error('timeout'))))});
  const first=h.run('loadWeather()'),second=h.run('loadWeather()');assert.equal(calls,1);assert.equal(h.signals[0].ms,15000);assert.match(h.node('#weatherSource').textContent,/Checking/);wait.resolve({periods:[{name:'Tonight',temperature:27,shortForecast:'Clear'}]});await Promise.all([first,second]);assert.equal(h.state.weatherReadState,'ready');
