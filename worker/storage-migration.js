@@ -204,6 +204,7 @@ export async function storageMigrationAPI(request,env,plan){
   const joined=new Uint8Array(bytes);let position=0;for(const chunk of chunks){joined.set(chunk,position);position+=chunk.byteLength}const body=JSON.parse(new TextDecoder().decode(joined));const db=env.DB;
   const suppliedId=body.action==='begin'?body.header?.migrationId:body.action==='page'?body.envelope?.page?.migrationId:body.action==='verify'?body.envelope?.manifest?.migrationId:plan.migrationId;
   if(suppliedId!==plan.migrationId)return deny(409,'Migration ID differs from the fixed plan');
+  if(body.action==='verify'&&body.envelope?.digest!==plan.manifestDigest)return deny(409,'Manifest differs from the fixed plan');
   let result;
   if(body.action==='begin')result=await beginImport(db,body.header,plan);
   else if(body.action==='page')result=await importPage(db,body.envelope);
