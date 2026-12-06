@@ -41,11 +41,11 @@ function cameraHarness(responses=[]){
  const nodes=new Map(),signals=[],requests=[],imageHandlers=[],replacements=[];const state={cameras:[],camFilter:'all'};
  const node=selector=>{if(!nodes.has(selector))nodes.set(selector,{innerHTML:'',textContent:''});return nodes.get(selector)};
  const context=vm.createContext({state,URL,Date,Array,String,Error,Response,
-  tsq:node,tsqa:()=>[{addEventListener(event,handler){imageHandlers.push({event,handler})},replaceWith(value){replacements.push(value)}}],time:()=> '9:00 PM',
+  tsq:node,tsqa:selector=>selector==='.camera img'?[{addEventListener(event,handler){imageHandlers.push({event,handler})},replaceWith(value){replacements.push(value)}}]:[],time:()=> '9:00 PM',
   document:{createElement:()=>({className:'',textContent:''})},
   AbortSignal:{timeout(ms){const controller=new AbortController();signals.push({ms,controller});return controller.signal}},
   fetch:async(url,options)=>{requests.push({url,options});const next=responses.shift();if(next instanceof Error)throw next;return typeof next==='function'?next(url,options):Response.json(next?.body??next,{status:next?.status||200})}});
- vm.runInContext(line('const esc=')+'\n'+cameraController,context);
+ vm.runInContext(line('const esc=')+'\n'+line('function setFeedBusy(')+'\n'+cameraController,context);
  return {context,state,node,requests,signals,imageHandlers,replacements,run:code=>vm.runInContext(code,context),load:()=>vm.runInContext('loadCameras()',context)};
 }
 
@@ -84,6 +84,6 @@ test('camera rendering filters highways, refreshes image URLs and labels offline
 
 test('public archive export cannot claim success or create a download during an outage',()=>{
  for(const state of [{},{historyAvailable:false},{historyAvailable:true,roadArchiveAvailable:false}]){
-  const notices=[];const context=vm.createContext({state,toast:value=>notices.push(value),document:{createElement(){throw Error('No download may be created')}}});vm.runInContext(line('function exportCSV('),context);vm.runInContext('exportCSV()',context);assert.deepEqual(notices,['History is unavailable. Nothing has been exported.']);
+  const notices=[],dialogs=[];const context=vm.createContext({state,toast:value=>notices.push(value),modal:(title,body)=>dialogs.push({title,body}),document:{createElement(){throw Error('No download may be created')}}});vm.runInContext(line('function exportCSV('),context);vm.runInContext('exportCSV()',context);assert.deepEqual(notices,[]);assert.equal(dialogs.length,1);assert.equal(dialogs[0].title,'History export unavailable');assert.match(dialogs[0].body,/No file was downloaded/);
  }
 });
