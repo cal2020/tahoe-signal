@@ -11,7 +11,7 @@ const provider={MONITOR_SERVICE_TOKEN:token,RESEND_API_KEY:'fixture-private-api-
 const payload={from:provider.ALERT_FROM_EMAIL,to:['person@example.test'],subject:'[Tahoe Signal] I-80 clear → closure',text:'A real archived fixture change.'};
 const request=(path,body,extra={})=>new Request(relay+path,{method:body===undefined?'GET':'POST',headers:{Authorization:'Bearer '+token,...extra},...(body===undefined?{}:{body:JSON.stringify(body)})});
 async function mocked(fetcher,fn){const original=globalThis.fetch;globalThis.fetch=fetcher;try{return await fn()}finally{globalThis.fetch=original}}
-async function background(){const context=vm.createContext({URL,URLSearchParams,Response,Request,AbortSignal,Map,Set,Date,JSON,runStatelessSchedule,handleEmailRelay,ensureMonitorSchema(){throw Error('Stateless paths must not initialize D1')},serviceFailure(){throw Error('D1 fallback must not run')}}),module=new vm.SourceTextModule(fs.readFileSync('cloudflare/worker.mjs','utf8'),{context});await module.link(()=>{throw Error('No imports expected')});await module.evaluate();return module.namespace.default}
+async function background(overrides={}){const context=vm.createContext({URL,URLSearchParams,Response,Request,AbortSignal,Map,Set,Date,JSON,runStatelessSchedule,handleEmailRelay,ensureMonitorSchema(){throw Error('Stateless paths must not initialize D1')},serviceFailure(){throw Error('D1 fallback must not run')},...overrides}),module=new vm.SourceTextModule(fs.readFileSync('cloudflare/worker.mjs','utf8'),{context});await module.link(()=>{throw Error('No imports expected')});await module.evaluate();return module.namespace.default}
 const noDB=new Proxy({},{get(){throw Error('Cloudflare D1 must not be accessed')}});
 
 test('Cloudflare cron calls only the fixed protected Site writer and never touches D1',()=>mocked(async(url,options)=>{
@@ -86,3 +86,8 @@ test('configured managed scheduler freezes every legacy mutation before import o
  for(const method of ['PUT','PATCH','DELETE']){const response=await worker.fetch(new Request(relay+'/api/monitor/settings',{method,headers:{Authorization:'Bearer '+token}}),env);assert.equal(response.status,503)}
  assert.equal((await worker.fetch(request('/api/monitor/email-config'),env)).status,200,'Protected stateless configuration remains available during source freeze');
 }));
+
+test('frozen legacy reads never run schema upgrades or queue backfills',async()=>{
+ let upgrades=0,reads=0;const worker=await background({ensureMonitorSchema(){upgrades++;throw Error('Frozen source must not be upgraded')},async monitorAPI(){reads++;return Response.json({available:true})}});
+ const response=await worker.fetch(request('/api/monitor/status'),{...provider,DB:noDB,SITE_MONITOR_URL:site});assert.equal(response.status,200);assert.deepEqual(await response.json(),{available:true});assert.equal(reads,1);assert.equal(upgrades,0);
+});
