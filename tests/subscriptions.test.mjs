@@ -35,11 +35,18 @@ test('email detail levels change delivered contents without leaking other select
  const render=verbosity=>subscriberPayload(env,e,{email:'reader@example.test',preferences:{...prefs(),verbosity}}).text;
  assert.ok(!render('brief').includes(e.report));assert.ok(render('brief').includes(e.source));assert.ok(render('standard').includes(e.report));assert.ok(!render('standard').includes(e.old_report));assert.ok(render('full').includes(e.old_report));
  const lift=addEvent(DB,'detail-lifts');const full=subscriberPayload(env,lift,{email:'reader@example.test',preferences:{...prefs(['1']),verbosity:'full'}}).text;
- assert.ok(full.includes('Lift One'));assert.ok(!full.includes('Lift Two'));
+ assert.ok(full.includes('Lift One'));assert.ok(!full.includes('Lift Two'));assert.ok(!full.includes('\"lifts\":'));assert.ok(!full.includes('rawStatus'));assert.ok(full.includes('CURRENT SOURCE REPORT'));assert.ok(full.includes('PREVIOUS SOURCE REPORT'));
 });
 test('daily routine choice does not forget an earlier send after three hours',()=>sender(async calls=>{
  const DB=database(),env=envFor(DB),now=Date.now(),p={...prefs(),roads:['80'],urgentRoads:false,cadenceMinutes:1440};await signup(env,'daily',p);
  addEvent(DB,'daily-first',{road:'80',kind:'change',old:'advisory',status:'advisory',time:new Date(now).toISOString()});await queueSubscriberEvents(env,cfg,now);await flushOutbox(env,now);assert.equal(calls.length,1);
  const later=now+4*3600000;addEvent(DB,'daily-next',{road:'80',kind:'change',old:'advisory',status:'advisory',time:new Date(later).toISOString()});await queueSubscriberEvents(env,cfg,later);await flushOutbox(env,later);assert.equal(calls.length,1);
  await flushOutbox(env,now+86400001);assert.equal(calls.length,2);
+}));
+
+test('requested test preview uses saved topics and detail without changing preferences',()=>sender(async calls=>{
+ const {monitorAPI}=await import('../worker/monitor.js'),DB=database(),env=envFor(DB);const saved=await signup(env,'owner',prefs(['1']),{ });
+ addEvent(DB,'preview-heavenly');addEvent(DB,'preview-northstar',{road:'resort:northstar'});
+ const requestId=crypto.randomUUID(),request=()=>new Request('https://site.test/api/monitor/test-email',{method:'POST',headers:{...user('owner'),'Content-Type':'application/json'},body:JSON.stringify({requestId})});
+ assert.equal((await(await monitorAPI(request(),env)).json()).state,'accepted');await monitorAPI(request(),env);assert.equal(calls.length,1);assert.deepEqual(calls[0].to,['owner@example.test']);assert.ok(calls[0].text.includes('Lift One'));assert.ok(!calls[0].text.includes('Lift Two'));assert.ok(!calls[0].text.includes('Northstar'));assert.ok(!calls[0].text.includes('"lifts":'));assert.equal((await(await subscriptionAPI(req('owner'),env,cfg)).json()).version,saved.version);
 }));
