@@ -19,10 +19,21 @@ export async function emailBudget(db,now=Date.now()){
  nextDailyAt:row.daily_oldest?Date.parse(row.daily_oldest)+86400001:now,nextRoutineAt:row.routine_oldest?Date.parse(row.routine_oldest)+86400001:now,nextMonthlyAt:row.monthly_oldest?Date.parse(row.monthly_oldest)+31*86400000+1:now,
  scope:'Shared by every Tahoe Signal subscriber; other Resend senders also share the provider quota.'};
 }
-function dpPayload(env,event,target){
+function dpOriginalPayload(env,event,target){
  const e=filterEventForSubscriber(event,target.preferences),names={'80':'I-80','50':'US-50','88':'SR-88','89':'SR-89','267':'SR-267'};
  if(e.road.startsWith('resort:'))return resortEmail({...env,ALERT_TO_EMAIL:target.email},e);
  return {from:env.ALERT_FROM_EMAIL,to:[target.email],subject:'[Tahoe Signal] '+names[e.road]+' · '+(e.old_status===e.new_status?'Report updated':e.old_status+' → '+e.new_status),text:names[e.road]+' road report changed.\n\nObserved: '+e.time+'\nPrevious observation: '+e.previous_time+'\nStatus: '+e.old_status+' → '+e.new_status+'\n\nNEW REPORT\n'+e.report+'\n\nPREVIOUS REPORT\n'+e.old_report+'\n\nOfficial source: '+e.source+'\nDashboard: https://tahoe-signal.escape4242.chatgpt.site/#history\n\nObservation times are not exact closure/reopening times. Reports can describe local or scheduled restrictions. Check the official report before travel.'};
+}
+// Format only new, unattempted digests. Frozen retries retain their payload.
+export function subscriberPayload(env,event,target){
+ const original=dpOriginalPayload(env,event,target),mode=target.preferences.verbosity;
+ if(!mode)return original;
+ const e=filterEventForSubscriber(event,target.preferences);
+ const links='Official source: '+e.source+'\nHistory: https://tahoe-signal.escape4242.chatgpt.site/#history';
+ if(mode==='brief')return {...original,text:original.subject+'\nObserved: '+e.time+'\n'+links};
+ if(mode==='standard'&&!e.road.startsWith('resort:'))return {...original,text:original.subject+'\nObserved: '+e.time+'\n\n'+e.report+'\n\n'+links+'\n\nReports may describe local or scheduled restrictions. Check official sources before travel.'};
+ if(mode==='full'&&e.road.startsWith('resort:'))return {...original,text:original.text+'\n\nCURRENT SOURCE REPORT\n'+e.report+'\n\nPREVIOUS SOURCE REPORT\n'+(e.old_report||'Not recorded')};
+ return original;
 }
 async function dpEvent(db,item){return dpFirst(db,'SELECT * FROM road_events WHERE id=?',item.event_id)}
 // Read notices and their immutable source event together. A digest can contain
@@ -41,7 +52,7 @@ function dpSchedule(db,id,now){return db.prepare("UPDATE delivery_schedule SET l
 function dpBudgetDue(budget,kind,now){let due=0;if(budget.usedLast24Hours>=DP_POLICY.dailyLimit)due=Math.max(due,budget.nextDailyAt);if(budget.usedLast31Days>=DP_POLICY.monthlyLimit)due=Math.max(due,budget.nextMonthlyAt);if(kind==='routine'&&budget.routineUsedLast24Hours>=DP_POLICY.routineDailyLimit)due=Math.max(due,budget.nextRoutineAt);return due?Math.max(now+60000,due):0}
 async function dpPrepare(env,targets,now,budget){
  const db=env.DB,reads=[];
- for(const t of targets){reads.push(db.prepare(DP_JOIN+"WHERE o.subscriber_id=? AND o.state='queued' AND o.attempts=0 AND o.next_attempt<=? AND o.event_id<>'test' AND o.event_id NOT LIKE 'digest:%' ORDER BY o.next_attempt LIMIT 40").bind(t.id,now),db.prepare("SELECT * FROM email_outbox WHERE subscriber_id=? AND state IN ('queued','retry') AND event_id LIKE 'digest:%' ORDER BY created,id LIMIT 4").bind(t.id),db.prepare("SELECT MAX(first_attempt) t FROM email_outbox WHERE attempts>0 AND first_attempt>=? AND subscriber_id=? AND id LIKE 'digest-routine-%'").bind(new Date(now-180*60000).toISOString(),t.id))}
+ for(const t of targets){reads.push(db.prepare(DP_JOIN+"WHERE o.subscriber_id=? AND o.state='queued' AND o.attempts=0 AND o.next_attempt<=? AND o.event_id<>'test' AND o.event_id NOT LIKE 'digest:%' ORDER BY o.next_attempt LIMIT 40").bind(t.id,now),db.prepare("SELECT * FROM email_outbox WHERE subscriber_id=? AND state IN ('queued','retry') AND event_id LIKE 'digest:%' ORDER BY created,id LIMIT 4").bind(t.id),db.prepare("SELECT MAX(first_attempt) t FROM email_outbox WHERE attempts>0 AND first_attempt>=? AND subscriber_id=? AND id LIKE 'digest-routine-%'").bind(new Date(now-1440*60000).toISOString(),t.id))}
  const data=await db.batch(reads),digests=[];
  for(let i=0;i<targets.length;i++)for(const d of data[i*3+1].results||[])if(!d.attempts&&!d.first_attempt&&d.state==='queued')digests.push({target:targets[i],digest:d,ids:dpMembers(d)});
  let memberData=[];if(digests.length)memberData=await db.batch(digests.map(d=>db.prepare(DP_JOIN+'WHERE o.id IN ('+d.ids.map(()=>'?').join(',')+')').bind(...d.ids)));
@@ -69,7 +80,7 @@ async function dpPrepare(env,targets,now,budget){
    const waiting=existing.find(d=>d.id.startsWith('digest-'+kind+'-')),budgetDue=dpBudgetDue(budget,kind,now),cadenceDue=kind==='routine'&&last?Date.parse(last)+target.preferences.cadenceMinutes*60000:0,due=Math.max(budgetDue,cadenceDue);
    if(waiting||due>now){statements.push(...dpDue(db,groups[kind].map(x=>x.item.id),Math.max(now+60000,waiting?.next_attempt||0,due)));if(waiting)continue;if(cadenceDue>now)continue}
    const chosen=[];let size=0;
-   for(const entry of groups[kind]){const payload=dpPayload(env,entry.event,target);if(chosen.length&&(chosen.length>=40||size+payload.text.length>150000))break;size+=payload.text.length;chosen.push({...entry,payload})}
+   for(const entry of groups[kind]){const payload=subscriberPayload(env,entry.event,target);if(chosen.length&&(chosen.length>=40||size+payload.text.length>150000))break;size+=payload.text.length;chosen.push({...entry,payload})}
    const id='digest-'+kind+'-'+crypto.randomUUID(),members=chosen.map(x=>x.item.id),token=await unsubscribeToken(env,target.id);
    const payload={from:env.ALERT_FROM_EMAIL,to:[target.email],subject:chosen.length===1?chosen[0].payload.subject:'[Tahoe Signal] '+chosen.length+' '+(kind==='urgent'?'road status changes':'updates')+' · '+new Date(now).toISOString(),text:'Tahoe Signal '+(kind==='urgent'?'road alerts':'digest')+' · '+chosen.length+' update(s). All observed changes remain in the dashboard history.\n\n'+chosen.map(x=>x.payload.text).join('\n\n--------------------\n\n')+'\n\nManage your choices: https://tahoe-signal.escape4242.chatgpt.site/#alerts'+(token?'\nStop these emails: https://tahoe-signal.escape4242.chatgpt.site/unsubscribe?token='+token:'')};
    statements.push(db.prepare('INSERT INTO email_outbox(id,event_id,payload,state,created,subscriber_id,policy_stamp,next_attempt) VALUES(?,?,?,?,?,?,?,?)').bind(id,'digest:'+JSON.stringify(members),JSON.stringify(payload),'queued',new Date(now).toISOString(),target.id,JSON.stringify([target.email,target.preferences]),budgetDue),...dpState(db,members,'bundled',null," AND attempts=0 AND state='queued'"));
@@ -107,7 +118,7 @@ export async function flushOutbox(env,now=Date.now()){
    }
    const due=!item.attempts?dpBudgetDue(budget,item.id.startsWith('digest-routine-')?'routine':'urgent',now):0;
    if(due){deferred=true;updates.push(...dpDue(db,[item.id],due));continue}
-   const payload=item.payload?JSON.parse(item.payload):dpPayload(env,dpJoinedEvent((freshData[i+1].results||[])[0]),target);
+   const payload=item.payload?JSON.parse(item.payload):subscriberPayload(env,dpJoinedEvent((freshData[i+1].results||[])[0]),target);
    if(item.attempts&&!payload.to.some(address=>String(address).toLowerCase()===target.email.toLowerCase())){updates.push(...dpState(db,[item.id],'review','Verified account email changed; frozen attempted message will not be resent to the old address'));continue}
    if(attempts>=2)break;
    await dpRun(db,"UPDATE email_outbox SET payload=?,state='retry',attempts=attempts+1,first_attempt=COALESCE(first_attempt,?),next_attempt=? WHERE id=?",JSON.stringify(payload),new Date(first).toISOString(),now+Math.min(3600000,60000*Math.pow(2,Math.min(item.attempts,6))),item.id);attempts++;if(!item.attempts){budget.usedLast24Hours++;budget.usedLast31Days++;if(item.id.startsWith('digest-routine-'))budget.routineUsedLast24Hours++}
