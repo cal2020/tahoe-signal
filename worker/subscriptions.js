@@ -6,7 +6,7 @@ const ssRun=(db,q,...args)=>db.prepare(q).bind(...args).run();
 const ssFirst=(db,q,...args)=>db.prepare(q).bind(...args).first();
 const ssRows=async(db,q,...args)=>(await db.prepare(q).bind(...args).all()).results||[];
 const ssJSON=(d,status=200)=>Response.json(d,{status,headers:{'Cache-Control':'private, no-store'}});
-export const subscriptionDefaults=()=>({roads:[],resorts:{},cadenceMinutes:30,urgentRoads:true,quietResorts:true,hours:{start:'06:00',end:'16:00'}});
+export const subscriptionDefaults=()=>({roads:[],resorts:{},cadenceMinutes:30,verbosity:'standard',urgentRoads:true,quietResorts:true,hours:{start:'06:00',end:'16:00'}});
 export function validatePreferences(value){
  if(!value||typeof value!=='object'||Array.isArray(value))throw Error('Choose alert preferences');
  const p=subscriptionDefaults();
@@ -19,8 +19,10 @@ export function validatePreferences(value){
   for(const k of ['access','parking','operations'])if(typeof r[k]!=='boolean')throw Error('Invalid resort category');
   p.resorts[id]={lifts:r.lifts==='all'?'all':[...new Set(r.lifts)],access:r.access,parking:r.parking,operations:r.operations};
  }
- if(![30,60,180].includes(value.cadenceMinutes))throw Error('Choose a supported digest frequency');
+ if(![30,60,180,1440].includes(value.cadenceMinutes))throw Error('Choose a supported digest frequency');
  p.cadenceMinutes=value.cadenceMinutes;
+ if(value.verbosity!==undefined&&!['brief','standard','full'].includes(value.verbosity))throw Error('Choose a supported email detail level');
+ p.verbosity=value.verbosity??'full';
  for(const k of ['urgentRoads','quietResorts']){if(typeof value[k]!=='boolean')throw Error('Invalid delivery preference');p[k]=value[k]}
  if(!value.hours||typeof value.hours.start!=='string'||typeof value.hours.end!=='string'||!/^([01]\d|2[0-3]):[0-5]\d$/.test(value.hours.start)||!/^([01]\d|2[0-3]):[0-5]\d$/.test(value.hours.end)||value.hours.start>=value.hours.end)throw Error('Choose daytime resort alert hours');
  p.hours={start:value.hours.start,end:value.hours.end};return p;
