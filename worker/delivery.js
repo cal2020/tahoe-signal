@@ -24,6 +24,12 @@ function dpOriginalPayload(env,event,target){
  if(e.road.startsWith('resort:'))return resortEmail({...env,ALERT_TO_EMAIL:target.email},e);
  return {from:env.ALERT_FROM_EMAIL,to:[target.email],subject:'[Tahoe Signal] '+names[e.road]+' · '+(e.old_status===e.new_status?'Report updated':e.old_status+' → '+e.new_status),text:names[e.road]+' road report changed.\n\nObserved: '+e.time+'\nPrevious observation: '+e.previous_time+'\nStatus: '+e.old_status+' → '+e.new_status+'\n\nNEW REPORT\n'+e.report+'\n\nPREVIOUS REPORT\n'+e.old_report+'\n\nOfficial source: '+e.source+'\nDashboard: https://tahoe-signal.escape4242.chatgpt.site/#history\n\nObservation times are not exact closure/reopening times. Reports can describe local or scheduled restrictions. Check the official report before travel.'};
 }
+export function readableResortReport(raw){
+ if(!raw)return 'Not recorded';
+ let data;try{data=JSON.parse(raw)}catch{return 'Source report unavailable; use the official source link.'}
+ if(Array.isArray(data.lifts))return data.lifts.map(l=>String(l.name||'Unnamed lift')+': '+String(l.status||'Unknown')+(l.mountain?' · '+l.mountain:'')+(l.openTime?' · Opens '+l.openTime:'')+(l.closeTime?' · Closes '+l.closeTime:'')).join('\n')||'No selected lifts reported';
+ return typeof data.text==='string'?data.text:'No readable operations report supplied';
+}
 // Format only new, unattempted digests. Frozen retries retain their payload.
 export function subscriberPayload(env,event,target){
  const original=dpOriginalPayload(env,event,target),mode=target.preferences.verbosity;
@@ -32,7 +38,7 @@ export function subscriberPayload(env,event,target){
  const links='Official source: '+e.source+'\nHistory: https://tahoe-signal.escape4242.chatgpt.site/#history';
  if(mode==='brief')return {...original,text:original.subject+'\nObserved: '+e.time+'\n'+links};
  if(mode==='standard'&&!e.road.startsWith('resort:'))return {...original,text:original.subject+'\nObserved: '+e.time+'\n\n'+e.report+'\n\n'+links+'\n\nReports may describe local or scheduled restrictions. Check official sources before travel.'};
- if(mode==='full'&&e.road.startsWith('resort:'))return {...original,text:original.text+'\n\nCURRENT SOURCE REPORT\n'+e.report+'\n\nPREVIOUS SOURCE REPORT\n'+(e.old_report||'Not recorded')};
+ if(mode==='full'&&e.road.startsWith('resort:'))return {...original,text:original.text+'\n\nCURRENT SOURCE REPORT\n'+readableResortReport(e.report)+'\n\nPREVIOUS SOURCE REPORT\n'+readableResortReport(e.old_report)};
  return original;
 }
 async function dpEvent(db,item){return dpFirst(db,'SELECT * FROM road_events WHERE id=?',item.event_id)}
