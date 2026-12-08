@@ -18,5 +18,5 @@ test('public artifact reads anonymous live data and keeps subscription writes on
  const html=fs.readFileSync('dist/public/index.html','utf8'),script=html.match(/<script>(const nativeFetch=.*?)<\/script>/s)[1],calls=[];
  const context=vm.createContext({window:{fetch:async(...args)=>{calls.push(args);return Response.json({})}},Response,JSON});vm.runInContext(script,context);
  await vm.runInContext("window.fetch('/api/roads')",context);assert.equal(calls[0][0],base+'/api/roads');assert.equal(calls[0][1].credentials,'omit');
- const response=await vm.runInContext("window.fetch('/api/subscription')",context);assert.equal((await response.json()).signedIn,false);assert.equal(calls.length,1);assert.ok(html.includes('href="'+base+'/#alerts"'));assert.ok(!html.includes('href="/alerts"'));
+ const response=await vm.runInContext("window.fetch('/api/subscription')",context);assert.equal((await response.json()).signedIn,false);assert.equal(calls.length,1);assert.ok(html.includes('href="'+base+'/#alerts"'));assert.ok(!html.includes('href="/alerts"'));assert.ok(!html.includes('href="/roads"'));assert.ok(html.includes('id="alerts"'));assert.ok(html.includes('id="overview"'));
 });
