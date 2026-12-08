@@ -4,7 +4,7 @@ Live Tahoe highway and mountain reports with durable change history and backgrou
 
 **[Open the public Tahoe Signal dashboard](https://cal2020.github.io/hello-world-app/tahoe-signal/dashboard/)** — hosted on GitHub Pages; live reports, weather, cameras and history require no sign-in.
 
-[Manage private email alerts](https://tahoe-signal.escape4242.chatgpt.site/#alerts) on the existing alert service. Its managed database and unattended email pipeline remain in use. Account-free email-link signup is not yet implemented.
+[Manage private email alerts](https://tahoe-signal.escape4242.chatgpt.site/#alerts) on the existing alert service. Its managed database and unattended email pipeline remain in use. Anyone can subscribe using an email confirmation link, manage their private choices, and unsubscribe without a ChatGPT account.
 
 **Managed-storage recovery:** The dashboard can use its built-in Sites database after a complete, verified migration. The existing Free Cloudflare Worker schedules checks and relays email without using the exhausted account’s D1 database. No Workers Paid upgrade is required. Activation is gated by the imported history, subscription position, prior sending ledger and credential-continuity proof. Historical observation gaps remain visible; they are not reconstructed as guessed road changes.
 
@@ -104,4 +104,10 @@ Email signup exposes topic choices, frequency (30 minutes, hourly, every 3 hours
 
 ## External public dashboard
 
-`node scripts/build-public.mjs` builds `dist/public/index.html` for the GitHub Pages public dashboard. Roads, resorts, history, weather and cameras read the existing public backend without credentials. Cross-origin reads are restricted to the GitHub Pages origin and strip identity headers. Private subscription writes remain on the original alert-service origin; the public dashboard links there to manage email. This does not migrate the database or replace the pending email-link signup flow.
+`node scripts/build-public.mjs` builds `dist/public/index.html` for the GitHub Pages public dashboard. Roads, resorts, history, weather and cameras read the existing public backend without credentials. Cross-origin reads are restricted to the GitHub Pages origin and strip identity headers. The public dashboard calls the protected email API with a private email token; no ChatGPT account is required. Existing managed storage and delivery stay in place.
+
+## Email-only signup and management
+
+Choose highways, resorts, categories or individual lifts, frequency, detail and Pacific resort hours in My alerts. Enter an email and request confirmation. A new subscriber stays disabled until confirming, and confirmation starts from current history. Existing subscriptions remain unchanged until an authenticated save. Verification GETs never activate email; confirmation uses an expiring one-use POST. Private management links are scoped to one address, expire after 30 days and use URL fragments that the app removes before further navigation. Mail contains both management and unsubscribe access. Use another email ends the browser session without pausing the previous subscription.
+
+Verification mail shares the existing outbox, provider idempotency and 80/day sending cap. Requests are bounded to one per address per ten minutes, five per IP per hour, ten globally per hour and forty per day. Limited requests return a clear retry error. Expired unsent confirmations are cancelled. Pending verification records are retained for eight days with bounded cleanup. Migrations 0008 and 0009 add the indexed request table and email lookup; history, saved settings and sending-ledger proof are preserved. No new runtime secret or billing change is required.

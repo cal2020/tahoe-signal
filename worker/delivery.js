@@ -1,7 +1,7 @@
 import {resortEmail} from './resorts.js';
 import {emailTransportConfigured,sendAlertTransport} from './scheduler.js';
 import {d1CanSpend} from './d1-budget.js';
-import {deliveryTargets,eventDecision,filterEventForSubscriber,unsubscribeToken} from './subscriptions.js';
+import {deliveryTargets,eventDecision,filterEventForSubscriber,unsubscribeToken,emailManagementToken} from './subscriptions.js';
 export const DP_POLICY={routineMinutes:30,dailyLimit:80,routineDailyLimit:48,monthlyLimit:2400};
 const dpRun=(db,q,...args)=>db.prepare(q).bind(...args).run();
 const dpFirst=(db,q,...args)=>db.prepare(q).bind(...args).first();
@@ -65,7 +65,7 @@ async function dpPrepare(env,targets,now,budget){
  const statements=[],recovered=new Map(),cancelled=new Set();
  for(let i=0;i<digests.length;i++){
   const {target,digest,ids}=digests[i],members=memberData[i].results||[],decisions=members.map(item=>({item,decision:dpNoticeDecision(item,target,now)}));
-  if(digest.policy_stamp===JSON.stringify([target.email,target.preferences])&&members.length===ids.length&&decisions.every(x=>x.decision.selected))continue;
+  if(digest.policy_stamp===JSON.stringify([target.email,target.preferences,'email-links-v1'])&&members.length===ids.length&&decisions.every(x=>x.decision.selected))continue;
   cancelled.add(digest.id);statements.push(...dpState(db,[digest.id],'cancelled','Unsent digest rebuilt for current preferences and resort hours'));
   for(const [state,reason] of [['queued',null],['quiet','Resort quiet hours; archived change retained'],['cancelled','Alert no longer selected']]){
    const chosen=decisions.filter(x=>(x.decision.selected?'queued':x.decision.reason==='quiet'?'quiet':'cancelled')===state);statements.push(...dpState(db,chosen.map(x=>x.item.id),state,reason," AND state='bundled'"));
@@ -87,9 +87,9 @@ async function dpPrepare(env,targets,now,budget){
    if(waiting||due>now){statements.push(...dpDue(db,groups[kind].map(x=>x.item.id),Math.max(now+60000,waiting?.next_attempt||0,due)));if(waiting)continue;if(cadenceDue>now)continue}
    const chosen=[];let size=0;
    for(const entry of groups[kind]){const payload=subscriberPayload(env,entry.event,target);if(chosen.length&&(chosen.length>=40||size+payload.text.length>150000))break;size+=payload.text.length;chosen.push({...entry,payload})}
-   const id='digest-'+kind+'-'+crypto.randomUUID(),members=chosen.map(x=>x.item.id),token=await unsubscribeToken(env,target.id);
-   const payload={from:env.ALERT_FROM_EMAIL,to:[target.email],subject:chosen.length===1?chosen[0].payload.subject:'[Tahoe Signal] '+chosen.length+' '+(kind==='urgent'?'road status changes':'updates')+' · '+new Date(now).toISOString(),text:'Tahoe Signal '+(kind==='urgent'?'road alerts':'digest')+' · '+chosen.length+' update(s). All observed changes remain in the dashboard history.\n\n'+chosen.map(x=>x.payload.text).join('\n\n--------------------\n\n')+'\n\nManage your choices: https://tahoe-signal.escape4242.chatgpt.site/#alerts'+(token?'\nStop these emails: https://tahoe-signal.escape4242.chatgpt.site/unsubscribe?token='+token:'')};
-   statements.push(db.prepare('INSERT INTO email_outbox(id,event_id,payload,state,created,subscriber_id,policy_stamp,next_attempt) VALUES(?,?,?,?,?,?,?,?)').bind(id,'digest:'+JSON.stringify(members),JSON.stringify(payload),'queued',new Date(now).toISOString(),target.id,JSON.stringify([target.email,target.preferences]),budgetDue),...dpState(db,members,'bundled',null," AND attempts=0 AND state='queued'"));
+   const id='digest-'+kind+'-'+crypto.randomUUID(),members=chosen.map(x=>x.item.id),token=await unsubscribeToken(env,target.id),manage=await emailManagementToken(env,target);
+   const payload={from:env.ALERT_FROM_EMAIL,to:[target.email],subject:chosen.length===1?chosen[0].payload.subject:'[Tahoe Signal] '+chosen.length+' '+(kind==='urgent'?'road status changes':'updates')+' · '+new Date(now).toISOString(),text:'Tahoe Signal '+(kind==='urgent'?'road alerts':'digest')+' · '+chosen.length+' update(s). All observed changes remain in the dashboard history.\n\n'+chosen.map(x=>x.payload.text).join('\n\n--------------------\n\n')+'\n\nManage your choices: https://cal2020.github.io/hello-world-app/tahoe-signal/dashboard/?email=1'+(manage?'#manage='+manage:'#alerts')+(token?'\nStop these emails: https://tahoe-signal.escape4242.chatgpt.site/unsubscribe?token='+token:'')};
+   statements.push(db.prepare('INSERT INTO email_outbox(id,event_id,payload,state,created,subscriber_id,policy_stamp,next_attempt) VALUES(?,?,?,?,?,?,?,?)').bind(id,'digest:'+JSON.stringify(members),JSON.stringify(payload),'queued',new Date(now).toISOString(),target.id,JSON.stringify([target.email,target.preferences,'email-links-v1']),budgetDue),...dpState(db,members,'bundled',null," AND attempts=0 AND state='queued'"));
    if(chosen.length<groups[kind].length)statements.push(...dpDue(db,groups[kind].slice(chosen.length).map(x=>x.item.id),now+60000));
   }
   statements.push(dpSchedule(db,target.id,now));
@@ -115,6 +115,7 @@ export async function flushOutbox(env,now=Date.now()){
   const freshData=await db.batch(readStatements),freshById=new Map((freshData[0].results||[]).map(s=>[s.id,s])),updates=[];
   for(let i=0;i<pending.length;i++){
    const item=pending[i],target=byId.get(item.subscriber_id),fresh=freshById.get(target.id);if(fresh&&(fresh.version!==target.version||fresh.email!==target.email||fresh.enabled!==target.enabled)){if(item.attempts)updates.push(...dpState(db,[item.id],'review','Subscription changed during delivery; frozen attempted message held for review'));continue}
+   if(item.id.startsWith('auth-')&&now-Date.parse(item.created)>=86400000){updates.push(...dpState(db,[item.id],item.attempts?'review':'cancelled','Verification link expired; request a new email link'));continue}
    const first=item.first_attempt?Date.parse(item.first_attempt):now;
    if(now-first>23*3600000){updates.push(...dpState(db,[item.id],'review','Retry window expired; delivery requires review to avoid a duplicate.'));continue}
    if(item.event_id!=='test'){

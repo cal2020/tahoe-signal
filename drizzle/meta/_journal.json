@@ -50,6 +50,20 @@
       "when": 1796583419361,
       "tag": "0007_storage_migration_proof",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "6",
+      "when": 1796699541962,
+      "tag": "0008_remarkable_peter_quill",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "6",
+      "when": 1796699890920,
+      "tag": "0009_messy_komodo",
+      "breakpoints": true
     }
   ]
 }

@@ -1,7 +1,7 @@
 // Offline, authenticated maintenance tooling. Never expose this module on public routes.
 // Snapshots contain private subscriber/receipt data; callers must stream them privately.
 const FORMAT='tahoe-storage-v1';
-const APP_TABLES=['delivery_schedule','email_outbox','monitor_locks','monitor_runs','monitor_schema','monitor_settings','road_events','road_state','subscribers'];
+const APP_TABLES=['email_access_requests','delivery_schedule','email_outbox','monitor_locks','monitor_runs','monitor_schema','monitor_settings','road_events','road_state','subscribers'];
 const REQUIRED=['email_outbox','monitor_locks','monitor_runs','monitor_settings','road_events','road_state','subscribers'];
 const JOURNALS=['tahoe_migrations','d1_migrations','__drizzle_migrations','__appgarden_migrations'];
 const INTERNAL='monitor_storage_migration';
