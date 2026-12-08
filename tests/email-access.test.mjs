@@ -63,3 +63,7 @@ test('public verification daily reservations stay bounded before a recipient is 
 test('verification emails include reusable private management access scoped to the same address',async()=>{
  const DB=database(),env=envFor(DB);await signup(env);const text=JSON.parse(DB.sql.prepare('SELECT payload FROM email_outbox').get().payload).text;const manage=new URL(text.match(/https:\/\/\S+#manage=\S+/)[0]).hash.slice('#manage='.length);const read=await(await settings(env,manage)).json();assert.equal(read.email,'reader@example.test');assert.equal(read.subscribed,false);assert.match(text,/Requested choices/);assert.doesNotMatch(text,/"roads":/);assert.equal((await confirm(env,link(DB))).status,200);assert.equal((await(await settings(env,manage)).json()).subscribed,true);
 });
+
+test('the public signup page can load an anonymous email form without cookies, a token or ChatGPT',async()=>{
+ const DB={prepare(){throw Error('Anonymous form must not query private storage')}};const r=await site.fetch(new Request(base+'/api/subscription',{headers:{Origin:origin,'X-Tahoe-Email-Only':'1'}}),{DB});assert.equal(r.status,200);assert.equal((await r.json()).signedIn,false);assert.equal(r.headers.get('Access-Control-Allow-Origin'),origin);
+});
