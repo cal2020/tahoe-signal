@@ -67,3 +67,13 @@ test('verification emails include reusable private management access scoped to t
 test('the public signup page can load an anonymous email form without cookies, a token or ChatGPT',async()=>{
  const DB={prepare(){throw Error('Anonymous form must not query private storage')}};const r=await site.fetch(new Request(base+'/api/subscription',{headers:{Origin:origin,'X-Tahoe-Email-Only':'1'}}),{DB});assert.equal(r.status,200);assert.equal((await r.json()).signedIn,false);assert.equal(r.headers.get('Access-Control-Allow-Origin'),origin);
 });
+
+test('browser application token header supports private settings reads, edits and pause through the full public handler',async()=>{
+ const DB=database(),env=envFor(DB);await signup(env);const access=await(await confirm(env,link(DB))).json();
+ const headers={Origin:origin,'X-Tahoe-Email-Only':'1','X-Tahoe-Email-Token':access.token};
+ const read=await(await site.fetch(new Request(base+'/api/subscription',{headers}),env)).json();assert.equal(read.signedIn,true);
+ const update=await site.fetch(post('/api/subscription',{enabled:true,version:read.version,preferences:{...prefs(),cadenceMinutes:60,verbosity:'standard'}},headers),env);assert.equal(update.status,200);const saved=await update.json();assert.equal(saved.preferences.cadenceMinutes,60);
+ const pause=await site.fetch(post('/api/subscription',{enabled:false,version:saved.version,preferences:saved.preferences},headers),env);assert.equal(pause.status,200);assert.equal((await pause.json()).subscribed,false);
+ const forged=await site.fetch(new Request(base+'/api/subscription',{headers:{...headers,'X-Tahoe-Email-Token':'forged'}}),env);assert.equal(forged.status,401);
+ const preflight=await site.fetch(new Request(base+'/api/subscription',{method:'OPTIONS',headers:{Origin:origin}}),env);assert.match(preflight.headers.get('Access-Control-Allow-Headers'),/X-Tahoe-Email-Token/);
+});

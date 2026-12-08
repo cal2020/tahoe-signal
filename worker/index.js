@@ -51,8 +51,11 @@ const siteHandler={async fetch(request,env={},ctx){try{let u=new URL(request.url
 // Only already-public reports may be read by the external GitHub Pages UI.
 const EXTERNAL_PUBLIC_PATHS=new Set(['/api/roads','/api/weather','/api/cameras','/api/monitor/roads','/api/monitor/resorts','/api/monitor/history','/api/monitor/status']);
 export default {async fetch(request,env={},ctx){
- const path=new URL(request.url).pathname,privateEmail=['/api/subscription','/api/email-access/request','/api/email-access/confirm'].includes(path),external=request.headers.get('Origin')==='https://cal2020.github.io'&&(EXTERNAL_PUBLIC_PATHS.has(path)||privateEmail);
- if(external&&request.method==='OPTIONS')return new Response(null,{status:204,headers:{'Access-Control-Allow-Origin':'https://cal2020.github.io','Access-Control-Allow-Methods':privateEmail?'GET, POST':'GET, HEAD','Access-Control-Allow-Headers':'Content-Type, Authorization, X-Tahoe-Email-Only','Vary':'Origin'}});
+ const path=new URL(request.url).pathname;
+ // Use an application header so browser proxies do not consume email access as platform Authorization.
+ if(path==='/api/subscription'&&request.headers.has('X-Tahoe-Email-Token')){const headers=new Headers(request.headers);headers.set('Authorization','Bearer '+headers.get('X-Tahoe-Email-Token'));headers.delete('X-Tahoe-Email-Token');request=new Request(request,{headers})}
+ const privateEmail=['/api/subscription','/api/email-access/request','/api/email-access/confirm'].includes(path),external=request.headers.get('Origin')==='https://cal2020.github.io'&&(EXTERNAL_PUBLIC_PATHS.has(path)||privateEmail);
+ if(external&&request.method==='OPTIONS')return new Response(null,{status:204,headers:{'Access-Control-Allow-Origin':'https://cal2020.github.io','Access-Control-Allow-Methods':privateEmail?'GET, POST':'GET, HEAD','Access-Control-Allow-Headers':'Content-Type, Authorization, X-Tahoe-Email-Only, X-Tahoe-Email-Token','Vary':'Origin'}});
  if(!external||(!privateEmail&&!['GET','HEAD'].includes(request.method)))return siteHandler.fetch(request,env,ctx);
  const headers=new Headers(request.headers);for(const key of [...headers.keys()])if(key.startsWith('oai-')||key==='cookie'||(key==='authorization'&&!privateEmail))headers.delete(key);
  const response=await siteHandler.fetch(new Request(request,{headers}),env,ctx),out=new Headers(response.headers);out.set('Access-Control-Allow-Origin','https://cal2020.github.io');out.append('Vary','Origin');return new Response(response.body,{status:response.status,statusText:response.statusText,headers:out});
