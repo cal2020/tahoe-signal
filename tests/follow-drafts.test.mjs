@@ -62,7 +62,7 @@ test('local draft Undo and Clear change only local state, including pending unfo
 });
 
 test('real sign-out removes private account choices and display but keeps explicit device choices',async()=>{
- const h=harness([person({...defaults(),roads:['80']}),outage,{signedIn:false}]);await h.api.loadPersonalSubscription();await h.api.loadPersonalSubscription();await h.click('road','50');await h.api.loadPersonalSubscription();assert.equal(h.node('#personalEmail').textContent,'');assert.equal(h.node('#personalAlertForm').hidden,true);assert.deepEqual(h.api.snapshot().emailPreferences.roads,['50']);assert.doesNotMatch(JSON.stringify(h.storage.get('emailDraft')),/private@example|accountEmail|preferences/);assert.doesNotMatch(h.node('#localFollowDraftItems').innerHTML,/private@example/);assert.equal(h.posts().length,0);
+ const h=harness([person({...defaults(),roads:['80']}),outage,{signedIn:false}]);await h.api.loadPersonalSubscription();await h.api.loadPersonalSubscription();await h.click('road','50');await h.api.loadPersonalSubscription();assert.equal(h.node('#personalEmail').textContent,'');assert.equal(h.node('#personalAlertForm').hidden,false);assert.deepEqual(h.api.snapshot().emailPreferences.roads,['50']);assert.doesNotMatch(JSON.stringify(h.storage.get('emailDraft')),/private@example|accountEmail|preferences/);assert.doesNotMatch(h.node('#localFollowDraftItems').innerHTML,/private@example/);assert.equal(h.posts().length,0);
 });
 
 test('draft validation rejects malformed legacy storage and deduplicates bounded public actions',()=>{
@@ -98,4 +98,8 @@ test('all-lifts category replaces individual draft choices and promotes a saved 
 
 test('unsupported report identifiers produce feedback rather than a silent Follow failure',async()=>{
  const h=harness([outage]);await h.api.loadPersonalSubscription();await h.click('lift','heavenly','bad/id');assert.equal(h.api.snapshot().localFollowDraft.actions.length,0);assert.match(h.toasts.at(-1),/could not be selected/);assert.equal(h.posts().length,0);
+});
+
+test('opening an email management link never silently applies existing device drafts',async()=>{
+ const storage=new Map([['emailDraft',{version:1,actions:[{kind:'road',id:'80',point:'',selected:true}],requiresReview:false}]]),h=harness([person()],storage);h.context.window.tahoeEmailToken='private-email-link-fixture';await h.api.loadPersonalSubscription();assert.equal(h.posts().length,0);assert.equal(h.api.snapshot().localFollowDraft.requiresReview,true);assert.equal(h.api.snapshot().localDraftReviewed,false);assert.equal(h.node('#savePersonalAlerts').disabled,true);assert.deepEqual(h.api.snapshot().personalSubscription.preferences.roads,['50']);
 });

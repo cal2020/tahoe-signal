@@ -68,25 +68,45 @@ export async function deliveryTargets(env,cfg,now=Date.now()){
  return chosen.map(row=>{const id=row.target_id,record=row.id?row:id==='owner'?{id,email:env.ALERT_TO_EMAIL||'',enabled:cfg.email_enabled,preferences:JSON.stringify(legacyPreferences(cfg)),version:0,created:'legacy',updated:cfg.updated,last_delivered:null}:{id,email:'',enabled:0,preferences:JSON.stringify(subscriptionDefaults()),version:0};return {...record,preferences:JSON.parse(record.preferences)}});
 }
 async function ssHash(s){return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s))),n=>n.toString(16).padStart(2,'0')).join('')}
+export async function signEmailAccess(env,value){
+ if(!env.MONITOR_SERVICE_TOKEN)throw Error('Email access is not configured');
+ const key=await crypto.subtle.importKey('raw',new TextEncoder().encode(env.MONITOR_SERVICE_TOKEN),{name:'HMAC',hash:'SHA-256'},false,['sign']);
+ return Array.from(new Uint8Array(await crypto.subtle.sign('HMAC',key,new TextEncoder().encode(value))),n=>n.toString(16).padStart(2,'0')).join('');
+}
+export function equalEmailSignature(a,b){if(typeof a!=='string'||typeof b!=='string'||a.length!==b.length)return false;let diff=0;for(let i=0;i<a.length;i++)diff|=a.charCodeAt(i)^b.charCodeAt(i);return diff===0}
+export async function emailManagementToken(env,target,expires=Date.now()+30*86400000){
+ if(!env.MONITOR_SERVICE_TOKEN)return null;
+ const value=target.id+'.'+expires;
+ return value+'.'+await signEmailAccess(env,'manage:'+value+':'+target.email.toLowerCase());
+}
 async function ssIdentity(request,env){
+ const bearer=request.headers.get('Authorization');
+ if(bearer&&bearer!=='Bearer '+env.MONITOR_SERVICE_TOKEN){
+  const match=bearer.match(/^Bearer ((?:owner|person-[a-f0-9]{64}))\.(\d{13})\.([a-f0-9]{64})$/);
+  if(!match||Number(match[2])<=Date.now()||Number(match[2])>Date.now()+31*86400000)return null;
+  const record=await ssFirst(env.DB,'SELECT * FROM subscribers WHERE id=?',match[1]);
+  if(!record||!equalEmailSignature(match[3],await signEmailAccess(env,'manage:'+match[1]+'.'+match[2]+':'+record.email.toLowerCase())))return null;
+  return {id:record.id,key:record.user_key,email:record.email};
+ }
+ if(request.headers.get('X-Tahoe-Email-Only')==='1')return null;
  const user=request.headers.get('oai-authenticated-user-id'),email=request.headers.get('oai-authenticated-user-email')?.trim().toLowerCase();
  if(!user||user.length>300||!email||email.length>254||!/^\S+@\S+\.\S+$/.test(email))return null;
  const key='person-'+await ssHash(user),bound=await ssFirst(env.DB,'SELECT id FROM subscribers WHERE user_key=?',key);if(bound)return {id:bound.id,key,email};const owner=await ssFirst(env.DB,'SELECT user_key FROM subscribers WHERE id=?','owner');return {id:email===env.ALERT_TO_EMAIL?.toLowerCase()&&(!owner?.user_key||owner.user_key===key)?'owner':key,key,email};
 }
 export async function subscriptionAPI(request,env,cfg){
  const user=await ssIdentity(request,env);
- if(!user)return request.method==='GET'?ssJSON({signedIn:false,signInUrl:'/signin-with-chatgpt?return_to=%2F%23alerts'}):ssJSON({error:'Sign in to manage your own email alerts'},401);
+ if(!user)return request.method==='GET'&&!request.headers.has('Authorization')?ssJSON({signedIn:false}):ssJSON({error:'This email link has expired or is invalid. Request a new settings link.'},401);
  const db=env.DB,prior=await ssFirst(db,'SELECT * FROM subscribers WHERE id=?',user.id),legacy=user.id==='owner';
  if(request.method==='GET'){
   const prefs=prior?JSON.parse(prior.preferences):legacy?legacyPreferences(cfg):subscriptionDefaults();
-  return ssJSON({signedIn:true,email:prior?.email||user.email,accountEmail:user.email,emailChangePending:!!prior&&prior.email!==user.email,subscribed:prior?!!prior.enabled:legacy&&!!cfg.email_enabled,existing:!!prior||legacy,saved:!!prior,version:prior?.version||0,preferences:prefs,delivery:{resortWindowOpen:resortWindowOpen(prefs),timezone:'America/Los_Angeles',counts:[],countsAvailable:false,lastDelivered:prior?.last_delivered||null},serviceEmailEnabled:!!cfg.email_enabled,deliveryReady:!!(cfg.email_enabled&&emailDeliveryReady(env))});
+  return ssJSON({signedIn:true,email:prior?.email||user.email,accountEmail:user.email,emailChangePending:!!prior&&prior.email!==user.email,subscribed:prior?!!prior.enabled:legacy&&!!cfg.email_enabled,existing:(!!prior&&prior.version>0)||legacy,saved:!!prior,version:prior?.version||0,preferences:prefs,delivery:{resortWindowOpen:resortWindowOpen(prefs),timezone:'America/Los_Angeles',counts:[],countsAvailable:false,lastDelivered:prior?.last_delivered||null},serviceEmailEnabled:!!cfg.email_enabled,deliveryReady:!!(cfg.email_enabled&&emailDeliveryReady(env))});
  }
  if(request.method!=='POST')return ssJSON({error:'Method not allowed'},405);
- const origin=request.headers.get('Origin');if(origin&&origin!==new URL(request.url).origin)return ssJSON({error:'Cross-origin write denied'},403);
+ const origin=request.headers.get('Origin');if(origin&&origin!==new URL(request.url).origin&&!(origin==='https://cal2020.github.io'&&request.headers.has('Authorization')))return ssJSON({error:'Cross-origin write denied'},403);
  let body;try{const raw=await request.text();if(raw.length>32768)throw Error();body=JSON.parse(raw)}catch{return ssJSON({error:'Invalid preferences'},400)}
  if(typeof body.enabled!=='boolean'||!Number.isInteger(body.version)||body.version<0)return ssJSON({error:'Invalid subscription update'},400);
  if(body.version!==(prior?.version||0))return ssJSON({error:'Preferences changed in another tab. Reload and try again.'},409);
- if(!prior&&!legacy&&body.consent!==true)return ssJSON({error:'Confirm you want email updates'},400);
+ if(((!prior&&!legacy)||prior?.version===0)&&body.consent!==true)return ssJSON({error:'Confirm you want email updates'},400);
  let prefs;try{prefs=validatePreferences(body.preferences);if(body.enabled&&!hasSelections(prefs))throw Error('Choose at least one highway, resort category or lift')}catch(e){return ssJSON({error:e.message},400)}
  const now=new Date().toISOString(),last=await ssFirst(db,'SELECT COALESCE(MAX(rowid),0) n FROM road_events');let result;
  if(prior)result=await ssRun(db,'UPDATE subscribers SET user_key=?,email=?,enabled=?,preferences=?,updated=?,cursor=?,version=version+1 WHERE id=? AND version=?',user.key,user.email,+body.enabled,JSON.stringify(prefs),now,last.n,user.id,body.version);

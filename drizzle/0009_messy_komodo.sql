@@ -1,0 +1,1 @@
+CREATE INDEX `subscribers_email` ON `subscribers` (`email`);
