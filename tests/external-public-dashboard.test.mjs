@@ -1,0 +1,22 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import site from '../worker/index.js';
+import fs from 'node:fs';
+import vm from 'node:vm';
+import {execFileSync} from 'node:child_process';
+const base='https://tahoe-signal.escape4242.chatgpt.site',origin='https://cal2020.github.io';
+test('external public reads strip viewer credentials and never expose owner status',async()=>{
+ const before=globalThis.fetch;globalThis.fetch=async(url,options)=>{assert.equal(options.headers.has('oai-authenticated-user-id'),false);assert.equal(options.headers.has('oai-authenticated-user-email'),false);return Response.json({email:{recipient:'private@example.test'},settings:{enabled:true}})};
+ try{const r=await site.fetch(new Request(base+'/api/monitor/status',{headers:{Origin:origin,'oai-authenticated-user-email':'private@example.test','oai-authenticated-user-id':'owner',Cookie:'private',Authorization:'private'}}),{BACKGROUND_MONITOR_URL:'https://relay.example.test',MONITOR_SERVICE_TOKEN:'test-service',ALERT_OWNER_EMAIL:'private@example.test'});assert.equal(r.headers.get('Access-Control-Allow-Origin'),origin);assert.equal(r.headers.has('Access-Control-Allow-Credentials'),false);const d=await r.json();assert.equal(d.canManage,false);assert.equal(d.email.recipient,undefined)}finally{globalThis.fetch=before}
+});
+test('external host receives no cross-origin grant for private settings or writes',async()=>{
+ for(const path of ['/api/subscription','/api/monitor/test-email','/api/private/storage-migration']){const r=await site.fetch(new Request(base+path,{method:'POST',headers:{Origin:origin},body:'{}'}));assert.equal(r.headers.has('Access-Control-Allow-Origin'),false);assert.notEqual(r.status,200)}
+ const r=await site.fetch(new Request(base+'/api/roads',{method:'OPTIONS',headers:{Origin:origin}}));assert.equal(r.status,204);assert.equal(r.headers.get('Access-Control-Allow-Methods'),'GET, HEAD');
+});
+test('public artifact reads anonymous live data and keeps subscription writes on the original host',async()=>{
+ execFileSync(process.execPath,['scripts/build-public.mjs']);
+ const html=fs.readFileSync('dist/public/index.html','utf8'),script=html.match(/<script>(const nativeFetch=.*?)<\/script>/s)[1],calls=[];
+ const context=vm.createContext({window:{fetch:async(...args)=>{calls.push(args);return Response.json({})}},Response,JSON});vm.runInContext(script,context);
+ await vm.runInContext("window.fetch('/api/roads')",context);assert.equal(calls[0][0],base+'/api/roads');assert.equal(calls[0][1].credentials,'omit');
+ const response=await vm.runInContext("window.fetch('/api/subscription')",context);assert.equal((await response.json()).signedIn,false);assert.equal(calls.length,1);assert.ok(html.includes('href="'+base+'/#alerts"'));assert.ok(!html.includes('href="/alerts"'));
+});

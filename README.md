@@ -99,3 +99,7 @@ Both Tahoe Signal logos link home, and every non-Overview view has a clear Back 
 A successful archive response with stale or missing lifts can recover fresh official lift data without discarding historical operations context. Failed direct resort reads have a short retry cache; successful reports retain the normal bounded cache.
 
 Email signup exposes topic choices, frequency (30 minutes, hourly, every 3 hours, or at most once every 24 hours), detail (brief, standard, full reports), prompt highway alerts and Pacific resort hours before explicit opt-in. These settings remain editable in My alerts. Brief emails contain headlines and source links; standard includes current road reports or selected lift changes; full adds previous road reports or resort source snapshots. Existing subscriptions keep their choices until edited. Shared limits can delay delivery, and selecting prompt highway alerts bypasses the routine interval.
+
+## External public dashboard
+
+`node scripts/build-public.mjs` builds `dist/public/index.html` for the GitHub Pages public dashboard. Roads, resorts, history, weather and cameras read the existing public backend without credentials. Cross-origin reads are restricted to the GitHub Pages origin and strip identity headers. Private subscription writes remain on the original alert-service origin; the public dashboard links there to manage email. This does not migrate the database or replace the pending email-link signup flow.
