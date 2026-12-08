@@ -2,7 +2,9 @@
 
 Live Tahoe highway and mountain reports with durable change history and background email alerts.
 
-**[Open the live Tahoe Signal dashboard](https://tahoe-signal.escape4242.chatgpt.site/)** — public live reports, weather and road cameras.
+**[Open the public Tahoe Signal dashboard](https://cal2020.github.io/hello-world-app/tahoe-signal/dashboard/)** — hosted on GitHub Pages; live reports, weather, cameras and history require no sign-in.
+
+[Manage private email alerts](https://tahoe-signal.escape4242.chatgpt.site/#alerts) on the existing alert service. Its managed database and unattended email pipeline remain in use. Account-free email-link signup is not yet implemented.
 
 **Managed-storage recovery:** The dashboard can use its built-in Sites database after a complete, verified migration. The existing Free Cloudflare Worker schedules checks and relays email without using the exhausted account’s D1 database. No Workers Paid upgrade is required. Activation is gated by the imported history, subscription position, prior sending ledger and credential-continuity proof. Historical observation gaps remain visible; they are not reconstructed as guessed road changes.
 
