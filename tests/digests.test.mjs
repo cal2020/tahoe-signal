@@ -27,7 +27,7 @@ test('eighty reserved messages defer new sends without deleting events or suppre
  const status=await archiveStatus(env);assert.equal(result.budget.usedLast24Hours,80);assert.equal(status.email.policy.usedLast24Hours,null);assert.equal(status.email.policy.usageAvailable,false);assert.equal(status.settings.enabled,true);
 }));
 test('routine quota preserves capacity for urgent highway changes',()=>withSender(async calls=>{
- const DB=database(),env=envFor(DB);for(let i=0;i<48;i++)DB.sql.prepare('INSERT INTO email_outbox(id,event_id,payload,state,attempts,created,first_attempt) VALUES(?,?,?,?,?,?,?)').run('digest-routine-prior-'+i,'test','{}','accepted',1,new Date().toISOString(),new Date().toISOString());
+ const DB=database(),env=envFor(DB);for(let i=0;i<24;i++)DB.sql.prepare('INSERT INTO email_outbox(id,event_id,payload,state,attempts,created,first_attempt) VALUES(?,?,?,?,?,?,?)').run('digest-routine-prior-'+i,'test','{}','accepted',1,new Date().toISOString(),new Date().toISOString());
  // Last routine send is old enough for another digest, but the 24h allowance is full.
  DB.sql.exec("UPDATE email_outbox SET first_attempt=strftime('%Y-%m-%dT%H:%M:%fZ','now','-1 hour')");event(DB,'routine');event(DB,'urgent',{road:'50',old:'closure',status:'clear',kind:'change'});
  await flushOutbox(env);assert.equal(calls.length,1);assert.ok(JSON.parse(calls[0].body).text.includes('Full event urgent'));assert.ok(!JSON.parse(calls[0].body).text.includes('Full event routine'));
