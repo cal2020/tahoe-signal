@@ -45,7 +45,7 @@ test('overview radar shortcut scrolls below sticky header',()=>{
 test('outlook summary includes dated labels for snow and both freezing lists',()=>{
  assert.match(app,/function forecastPeriodLabel\(p\)/);
  assert.ok((app.match(/map\(forecastPeriodLabel\)/g)||[]).length>=3);
- const match=app.match(/function forecastPeriodLabel\(p\)\{[^\n]+?\}/);
+ const match=app.match(/^function forecastPeriodLabel\(p\).*$/m);
  assert.ok(match);
  const label=new Function(match[0]+';return forecastPeriodLabel')();
  assert.equal(label({name:'Thursday Night',startTime:'2026-12-25T02:00:00Z'}),'Thursday Night (Dec 24)');
