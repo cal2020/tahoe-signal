@@ -18,7 +18,7 @@ function harness(responses=[],storage=new Map()){
   load:(key,fallback)=>storage.has(key)?clone(storage.get(key)):fallback,save:(key,value)=>storage.set(key,clone(value)),toast:m=>toasts.push(m),navigate:v=>navigation.push(v),closeModal:()=>navigation.push('closed-modal'),
   document:{hidden:false,addEventListener:(name,fn)=>(listeners[name]??=[]).push(fn)},window:{addEventListener(){}},setTimeout:(fn,delay)=>{timers.push({fn,delay});return timers.length},clearTimeout(){}});
  vm.runInContext(controller,context);
- const api=vm.runInContext('({loadPersonalSubscription,savePersonalSubscription,renderPersonalPreferences,followControl,reviewLocalDraft,clearLocalDraft,cleanFollowDraft,snapshot:()=>JSON.parse(JSON.stringify({personalSubscription,emailPreferences,localFollowDraft,localDraftReviewed,personalLoadStatus,personalChoiceEdits}))})',context);
+ const api=vm.runInContext('({loadPersonalSubscription,savePersonalSubscription,renderPersonalPreferences,clearEmailLifts,followControl,reviewLocalDraft,clearLocalDraft,cleanFollowDraft,snapshot:()=>JSON.parse(JSON.stringify({personalSubscription,emailPreferences,localFollowDraft,localDraftReviewed,personalLoadStatus,personalChoiceEdits}))})',context);
  async function click(kind,id,point=''){
   const button={...node('follow-'+kind+'-'+id+'-'+point),dataset:{emailFollow:kind,emailId:id,emailPoint:point,emailName:kind+' '+id+' '+point}};controls.push(button);
   const event={preventDefault(){},target:{closest:selector=>selector==='[data-email-follow]'?button:null}};for(const fn of listeners.click||[])await fn(event);return button;
@@ -102,4 +102,22 @@ test('unsupported report identifiers produce feedback rather than a silent Follo
 
 test('opening an email management link never silently applies existing device drafts',async()=>{
  const storage=new Map([['emailDraft',{version:1,actions:[{kind:'road',id:'80',point:'',selected:true}],requiresReview:false}]]),h=harness([person()],storage);h.context.window.tahoeEmailToken='private-email-link-fixture';await h.api.loadPersonalSubscription();assert.equal(h.posts().length,0);assert.equal(h.api.snapshot().localFollowDraft.requiresReview,true);assert.equal(h.api.snapshot().localDraftReviewed,false);assert.equal(h.node('#savePersonalAlerts').disabled,true);assert.deepEqual(h.api.snapshot().personalSubscription.preferences.roads,['50']);
+});
+
+test('Clear lift selections supports one resort or all while preserving other preferences and requiring an explicit save',async()=>{
+ const choice={...defaults(),roads:['50'],resorts:{heavenly:{lifts:'all',access:true,parking:true,operations:false},kirkwood:{lifts:['1','3'],access:false,parking:false,operations:true}}};
+ const h=harness([person(choice)]);await h.api.loadPersonalSubscription();
+ h.api.clearEmailLifts('heavenly');let p=h.api.snapshot().emailPreferences;
+ assert.deepEqual(p.resorts.heavenly,{lifts:[],access:true,parking:true,operations:false});
+ assert.deepEqual(p.resorts.kirkwood.lifts,['1','3']);
+ h.api.clearEmailLifts('all');p=h.api.snapshot().emailPreferences;
+ assert.deepEqual(p.resorts.kirkwood,{lifts:[],access:false,parking:false,operations:true});
+ assert.deepEqual(p.roads,['50']);assert.equal(h.posts().length,0);assert.equal(h.api.snapshot().personalChoiceEdits,true);
+ assert.match(h.node('#personalResorts').innerHTML,/data-clear-email-lifts/);
+});
+test('Bulk clearing review-required lift choices retains the non-lift draft',async()=>{
+ const h=harness([outage,person()]);await h.api.loadPersonalSubscription();await h.click('resort','heavenly');await h.api.loadPersonalSubscription();h.api.reviewLocalDraft();
+ h.api.clearEmailLifts('all');const s=h.api.snapshot();
+ assert.deepEqual(s.emailPreferences.resorts.heavenly,{lifts:[],access:true,parking:true,operations:false});
+ assert.equal(s.localDraftReviewed,true);assert.equal(h.posts().length,0);
 });
