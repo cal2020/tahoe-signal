@@ -117,7 +117,8 @@ export function parseAtmosphere(body, now=Date.now()) {
  const words=description+' '+phenomena;
  const snow=/\b(snow|snowfall|snowflakes|snow showers|ice pellets|sleet)\b/i.test(words), rain=/\b(rain|drizzle|rain showers)\b/i.test(words);
  const freezing=temperature!==null&&temperature<=32||/freezing|ice pellets|frost/i.test(words);
- const mode=snow&&rain?'mixed':snow?'snow':rain?'rain':description||phenomena?'clear':'unknown';
+ const fog=/\b(fog|mist)\b/i.test(words),haze=/\b(haze|smoke)\b/i.test(words);
+ const mode=snow&&rain?'mixed':snow?'snow':rain?'rain':fog?'fog':haze?'haze':description||phenomena?'clear':'unknown';
  return {observedAt:p.timestamp,temperature,description:description||'Weather description unavailable',mode,freezing,unavailable:false};
 }
 export async function fetchAtmosphere(fetchJSON){
@@ -183,8 +184,8 @@ export function quantitativeSnowfallWindows(properties,now=Date.now()){
  const start=Math.ceil(now/(6*SNOW_HOUR))*6*SNOW_HOUR;
  const usable=Number.isFinite(issued)&&issued<=now+5*60000&&now-issued<=12*SNOW_HOUR&&!!divisor&&Array.isArray(snowfall?.values);
  const intervals=usable?snowfall.values.map(snowfallInterval).filter(Boolean).sort((a,b)=>a.start-b.start):[];
- const windows=Array.from({length:7},(_,i)=>{
-  const days=i+1,end=start+days*24*SNOW_HOUR;let cursor=start,total=0;
+ const sumWindow=(start,end,days)=>{
+  let cursor=start,total=0;
   for(const interval of intervals){
    if(interval.end<=start||interval.start>=end)continue;
    if(interval.start!==cursor||interval.end>end||interval.value===null)break;
@@ -193,8 +194,10 @@ export function quantitativeSnowfallWindows(properties,now=Date.now()){
    total+=interval.value/divisor;cursor=interval.end;
   }
   return {days,start:new Date(start).toISOString(),end:new Date(end).toISOString(),inches:cursor===end?Math.round(total*10)/10:null,coveredThrough:new Date(cursor).toISOString(),partialInches:cursor>start&&cursor<end?Math.round(total*10)/10:null};
- });
- return {issuedAt:Number.isFinite(issued)?issuedAt:null,gridElevationFt,stale:!usable,windows};
+ };
+ const windows=Array.from({length:7},(_,i)=>sumWindow(start,start+(i+1)*24*SNOW_HOUR,i+1));
+ const dailyWindows=Array.from({length:7},(_,i)=>sumWindow(start+i*24*SNOW_HOUR,start+(i+1)*24*SNOW_HOUR,i+1));
+ return {issuedAt:Number.isFinite(issued)?issuedAt:null,gridElevationFt,stale:!usable,windows,dailyWindows};
 }
 export async function fetchSnowfallGridForecasts(fetchJSON,now=Date.now()){
  const reports=await Promise.all(SNOW_FORECAST_GRIDS.map(async s=>{

@@ -81,3 +81,5 @@ test('past buttons are distinct from forecast and preserve unavailable states an
  assert.match(html,/not a separately measured/);
  assert.match(html,/Source updated /);
 });
+
+test('each daily forecast uses its own exact window, independently of missing earlier data',()=>{const r=quantitativeSnowfallWindows({...grid,snowfallAmount:{...grid.snowfallAmount,values:values.filter((_,i)=>i!==1).map((v,i)=>({...v,value:i>=3?50.8:25.4}))}},now);assert.equal(r.dailyWindows[0].inches,null);assert.equal(r.dailyWindows[1].inches,8);assert.equal(r.dailyWindows[1].start,'2026-12-24T00:00:00.000Z');assert.equal(r.dailyWindows[1].end,'2026-12-25T00:00:00.000Z');});
