@@ -8,6 +8,10 @@ test('actual NWS observations control snow, rain, mixed and freezing independent
  assert.deepEqual([parseAtmosphere(obs('Light Snow',-5),now).mode,parseAtmosphere(obs('Rain',4),now).mode,parseAtmosphere(obs('Rain and Snow',0),now).mode],['snow','rain','mixed']);
  assert.equal(parseAtmosphere(obs('Clear',-1),now).mode,'clear');assert.equal(parseAtmosphere(obs('Clear',-1),now).freezing,true);
  assert.equal(parseAtmosphere(obs('Fog',1),now).freezing,false);
+ assert.equal(parseAtmosphere(obs('Haze',4),now).mode,'haze');
+ assert.equal(parseAtmosphere(obs('Fog',1),now).mode,'fog');
+ assert.equal(parseAtmosphere(obs('Freezing Fog',null),now).mode,'fog');
+ assert.equal(parseAtmosphere(obs('Snow and Fog',0),now).mode,'snow');
  assert.equal(parseAtmosphere(obs('Freezing Fog',null),now).freezing,true);
  assert.equal(parseAtmosphere(obs('Snow',null),now).temperature,null);
 });
@@ -35,6 +39,10 @@ test('map uses embedded geographic topo map plus observed sources and motion can
  const html=fs.readFileSync('app.html','utf8');
  assert.match(html,/<svg id="snowGeoMap" viewBox="0 0 680 620"/);
  assert.match(html,/id="weatherEffectsToggle"/);
+ assert.match(html,/id="visibilityVeil" aria-hidden="true"/);
+ assert.match(html,/data-live-weather="haze"/);
+ assert.match(html,/data-live-weather="fog"/);
+ assert.match(html,/dataset.liveWeather=on\?mode:'off'/);
  assert.match(html,/prefers-reduced-motion: reduce/);
  assert.match(html,/\/api\/atmosphere/);
  assert.match(html,/Measured snow depth is local|Snow depth is local/);
