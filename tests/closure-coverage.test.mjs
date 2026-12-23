@@ -41,3 +41,10 @@ test('seasonal Monitor Pass closure does not count as a Tahoe active segment clo
  const first=history({baseline:[{road:'89',time:at(-1),new_status:'closure',report:season}]});assert.equal(overnightReport(first,'89').closureMs,0);
  first.events=[{road:'89',time:at(30),new_status:'closure',report:season+'\n[IN THE NORTHERN CALIFORNIA AREA]\nIs closed from Tahoe City to Olympic Valley'}];assert.equal(overnightReport(first,'89').closureMs,30*minute);
 });
+test('US-50 archived detached construction predicate is not counted as a Sierra closure',()=>{
+ const bad='is closed from 2300 hrs each night to 0500 hrs each morning Sunday thru Thursday thru 12/24/26 - Due to construction';
+ const h=history({baseline:[{road:'50',time:at(-1),new_status:'closure',report:bad+'\nChains are required on all vehicles from Sly Park to Meyers (El Dorado Co)'}]});
+ assert.equal(overnightReport(h,'50').closureMs,0);assert.equal(overnightReport(h,'50').coveredMs,60*minute);
+ h.baseline[0].report=bad;assert.equal(overnightReport(h,'50').unknownMs,60*minute);
+ h.baseline[0].report='Is closed from Meyers to Twin Bridges';assert.equal(overnightReport(h,'50').closureMs,60*minute);
+});

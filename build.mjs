@@ -1,9 +1,9 @@
 import fs from 'node:fs';
 fs.mkdirSync('dist/server',{recursive:true});
 fs.mkdirSync('dist/.openai',{recursive:true});
-const page=fs.readFileSync('app.html','utf8');
+const page=fs.readFileSync('app.html','utf8').replace('__TAHOE_TOPO__','data:image/jpeg;base64,'+fs.readFileSync('assets/tahoe-usgs-topo.jpg').toString('base64'));
 const cleanModule=s=>s.replace(/^import .* from '\.\/.*\.js';\n/gm,'').replace(/^export \{[^}]+\};\n/gm,'');
-const modules=['worker/road-scope.js','worker/snow.js','worker/observations.js','worker/d1-budget.js','worker/schema-maintenance.js','worker/storage-migration.js','worker/scheduler.js','worker/storage-runtime.js','worker/storage-control.js','worker/resorts.js','worker/subscriptions.js','worker/email-access.js','worker/delivery.js','worker/monitor.js'].map(f=>cleanModule(fs.readFileSync(f,'utf8'))).join('\n');
+const modules=['worker/road-scope.js','worker/snow.js','worker/observations.js','worker/d1-budget.js','worker/schema-maintenance.js','worker/storage-migration.js','worker/scheduler.js','worker/storage-runtime.js','worker/storage-control.js','worker/resorts.js','worker/lift-terrain.js','worker/subscriptions.js','worker/email-access.js','worker/delivery.js','worker/monitor.js','worker/push.js'].map(f=>cleanModule(fs.readFileSync(f,'utf8'))).join('\n');
 const server=modules+'\n'+fs.readFileSync('worker/index.js','utf8').replace(/^import .* from '\.\/.*\.js';\n/gm,'').replace('"__PAGE__"',JSON.stringify(page));
 fs.writeFileSync('dist/server/index.js',server);
 fs.copyFileSync('.openai/hosting.json','dist/.openai/hosting.json');

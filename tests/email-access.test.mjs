@@ -77,3 +77,16 @@ test('browser application token header supports private settings reads, edits an
  const forged=await site.fetch(new Request(base+'/api/subscription',{headers:{...headers,'X-Tahoe-Email-Token':'forged'}}),env);assert.equal(forged.status,401);
  const preflight=await site.fetch(new Request(base+'/api/subscription',{method:'OPTIONS',headers:{Origin:origin}}),env);assert.match(preflight.headers.get('Access-Control-Allow-Headers'),/X-Tahoe-Email-Token/);
 });
+
+test('same-origin verified email session restores every saved preference after reload and signs out privately',async()=>{
+ const DB=database(),env=envFor(DB);await signup(env);const access=await(await confirm(env,link(DB))).json();
+ const url=base+'/api/subscription',headers={'X-Tahoe-Email-Only':'1','X-Tahoe-Email-Token':access.token};
+ const first=await site.fetch(new Request(url,{headers}),env),saved=await first.json(),cookie=first.headers.get('Set-Cookie');
+ assert.equal(saved.signedIn,true);assert.match(cookie,/HttpOnly/i);assert.match(cookie,/Secure/i);assert.match(cookie,/SameSite=Lax/i);
+ const restored=await(await site.fetch(new Request(url,{headers:{'X-Tahoe-Email-Only':'1',Cookie:cookie.split(';')[0]}}),env)).json();
+ assert.equal(restored.email,saved.email);assert.equal(restored.version,saved.version);assert.deepEqual(restored.preferences,saved.preferences);
+ const anon=await(await site.fetch(new Request(url,{headers:{'X-Tahoe-Email-Only':'1'}}),env)).json();assert.equal(anon.signedIn,false);assert.equal(anon.email,undefined);
+ const cross=await(await site.fetch(new Request(url,{headers:{'X-Tahoe-Email-Only':'1',Cookie:cookie.split(';')[0],Origin:origin}}),env)).json();assert.equal(cross.signedIn,false);
+ const logout=await site.fetch(new Request(base+'/api/email-session/logout',{method:'POST',headers:{Cookie:cookie.split(';')[0]}}),env);assert.equal(logout.status,200);assert.match(logout.headers.get('Set-Cookie'),/Max-Age=0/);
+ assert.equal(DB.sql.prepare('SELECT version FROM subscribers').get().version,saved.version);
+});

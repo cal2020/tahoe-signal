@@ -124,3 +124,49 @@ The road page retains five Caltrans archived corridor reports and additionally p
 NDOT has suspended approval of developer API keys. Nevada 511 public road conditions and map remain linked for NV-431, NV-207, Nevada US-50 and Nevada I-80. Automated conditions for these Nevada segments are not asserted, and no undocumented/key-gated endpoint is called. This is an outstanding data coverage limitation.
 
 New read-only endpoints: `/api/snow-stations` (USDA hourly CSV), `/api/chain-points` (Caltrans CC JSON), `/api/mountain-forecast` (NWS point forecasts). These do not write monitor history or enqueue emails. Public source failures are independently surfaced, and partial district coverage is labeled.
+
+### Background Web Push (Home Screen and supported desktop browsers)
+
+The device watch list is independent of email subscriptions. Use **My alerts → Background notifications → Enable background push** from a supported browser; on iOS/iPadOS 16.4+ launch the Home Screen web app. Add highway or mountain watches, then use **Send background test** and close the app or lock the device. The test is persisted for the protected minute scheduler (eligible after 20 seconds); the status screen distinguishes queued, push-provider accepted, rejected and uncertain outcomes. Provider acceptance does not prove that the OS displayed the notification.
+
+- Stable P-256 VAPID public key and private JWK are runtime bindings `PUSH_VAPID_PUBLIC` and `PUSH_VAPID_PRIVATE` (the latter is a secret; never rotate it without re-enrollment). The Worker uses native WebCrypto per RFC 8291/8292. Provider HTTPS origins are allowlisted and redirects rejected.
+- The existing protected Sites-managed scheduler continues its road/resort/email cycle. Device tests are checked each successful minute; conditional push watch polling occurs at five-minute boundaries, with lift/terrain polls staggered around snow (15-minute) and forecast (30-minute) reads. Archived road/access data must be fresh. No devices or unwatched sources incur extra weather feed reads. This initial deployment supports at most 12 devices, four automatic deliveries per poll and 12 automatic attempts per device per 24-hour window; missed checks and provider errors can delay or suppress delivery. Notifications are not an emergency warning system.
+- No alert sends on first baseline, missing or stale data. A device capability is stored locally and hashed at rest; no device email or personal identity is required. Subscriptions can be disabled individually; expired endpoints are removed. The independent push tables are additive and included in maintenance export review. The push path never consumes the email outbox or provider quota. Test and routine notifications are reserved before sending, and ambiguous network results are not replayed.
+- Production verification: confirm `/api/push/config` is configured and its last poll advances, run `npm test`, and perform the installed iPhone test. Do not claim handset display from a server receipt.
+
+### Share Tahoe Signal
+The persistent top-right Share control invokes the platform's native share sheet when supported. It always shares the public homepage URL (never the current URL, private preferences or email-management tokens). If sharing is unsupported, it copies the public link or offers a selectable link when clipboard access fails. A bounded powder-and-snowflake burst plays on tap and respects reduced-motion settings.
+
+### Map: cumulative snowfall forecast
+
+The overview's geographic map now separates measured SNOTEL snowpack depth (blue)
+from NWS grid forecast new snowfall (purple). Tap 1d through 7d to compare the same
+cumulative window across all six ski areas. Each marker opens its forecast grid
+elevation, source issue time, exact Pacific time window and seven totals.
+The keyless `/api/snowfall-forecast` feed uses six independently located NWS
+Sacramento/Reno grids. It starts at the next complete six-hour UTC interval,
+sums only contiguous nonoverlapping periods in the requested window, converts
+the NWS units to inches, and reports a missing/partial window instead of zero.
+Grid elevations are not claimed to be summit measurements. Forecast data is
+cached for ten minutes and fetched only when that map layer is selected.
+Mountain map callouts use collision-aware placement with leader lines and original
+geographic anchors; road observations retain their independent reports.
+
+### Location focus and regional forecast context
+
+On Overview, manually choose a Tahoe area or explicitly request device location.
+The map centers on that point only within its covered geography. The focus tabs
+rank the nearest three tracked ski areas by straight-line distance, show their
+official snow reports, point/grid forecasts and lift states with source times,
+and highlight nearby road observations and camera links. Outside Tahoe the view
+shows tracked ski areas for trip planning, not purported local road conditions.
+Device coordinates are kept in page memory only and are not sent to the server.
+Use Update my location to refresh the device position or clear to restore the
+regional view. Nearest-mountain weather is a named NWS point, not a forecast
+for the device coordinates.
+
+Cumulative forecast markers remain direct NWS grid values. If a newer NWS
+winter storm alert from the same office overlaps the window, show an amber
+outline and the regional alert's snowfall guidance, timing, and issuance.
+Regional ranges must not overwrite the grid totals or be read as resort-specific
+measurements.

@@ -39,3 +39,20 @@ test('Cameras include actual foothill SR88 feed and avoid statewide routes',asyn
 test('Missing NWS forecast remains explicitly unavailable; no invented snowfall',async()=>{
  const r=await fetchMountainForecasts(async()=>{throw Error()});assert.equal(r.reports.length,6);assert.ok(r.reports.every(r=>r.unavailable&&!r.periods));
 });
+test('Nevada public list is scoped geographically and does not interpret No Report as clear',async()=>{
+ const {parseNevadaRoads,nevadaPublicQuery,fetchNevadaRoads}=await import('../worker/observations.js');
+ const make=(roadway,description,primaryCondition='No Report')=>({area:'Reno',roadway,description,primaryCondition,lastUpdated:'12/21/26, 3:11 AM',secondaryConditions:[]});
+ const i80=[make('I-80','From California border to Mile Marker WA-5','Chains or Snow Tires Required'),make('I-80','From Keystone Ave (Exit 12) to McCarran Blvd East (Exit 19)'),make('I-80','From McCarran Blvd East (Exit 19) to Mustang (Exit 23)'),make('I-580','From US-50 to I-80')];
+ const r=parseNevadaRoads('I-80',{recordsFiltered:i80.length,data:i80});
+ assert.equal(r.length,2);assert.equal(r[1].status,'No Report');assert.equal(new URL(nevadaPublicQuery('I-80')).pathname,'/List/GetData/RoadConditions');
+ const us50=[make('US-50','From Mile Marker CC-6 to US-395','Chains Required'),make('US-50','From River St (Dayton, Nevada) to Flowery Ave'),make('US-50','From California border to Glenbrook, Nevada')];
+ assert.equal(parseNevadaRoads('US-50',{recordsFiltered:us50.length,data:us50}).length,2);
+ assert.throws(()=>parseNevadaRoads('US-50',{recordsFiltered:1000,data:us50}));
+ const fail=await fetchNevadaRoads(async()=>{throw Error()});assert.ok(fail.groups.every(g=>g.unavailable));
+});
+test('winter warnings follow current NWS point zone IDs, retain partial coverage, and deduplicate',async()=>{
+ const {fetchWinterWarnings}=await import('../worker/observations.js');
+ const future=new Date(Date.now()+3600000).toISOString();
+ const r=await fetchWinterWarnings(async url=>{assert.match(url,/zone=CAZ[0-9]{3}$/);if(url.endsWith('CAZ999'))throw Error('Unavailable');return {features:[{properties:{id:'1',event:'Winter Storm Warning',expires:future}}]}},[{office:'STO',forecastZone:'CAZ444',name:'Sierra'},{office:'STO',forecastZone:'CAZ445',name:'Sierra 2'},{office:'STO',forecastZone:'CAZ999',name:'Sierra 3'}]);
+ assert.equal(r.groups.find(g=>g.office==='STO').alerts.length,1);assert.equal(r.groups.find(g=>g.office==='STO').unavailable,true);assert.equal(r.groups.find(g=>g.office==='REV').unavailable,true);
+});
