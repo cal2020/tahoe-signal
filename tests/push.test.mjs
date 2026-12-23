@@ -1,0 +1,67 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createECDH,createPublicKey,verify,hkdfSync,createDecipheriv} from 'node:crypto';
+import vm from 'node:vm';
+import {database} from './database.mjs';
+import {pushEncrypt,pushAuthorization,sendDevicePush,pushAPI,runPushTests,runPushCycle,pushChange,pushSnapshot,PUSH_SERVICE_WORKER} from '../worker/push.js';
+const b64=v=>Buffer.from(v).toString('base64url');
+const pair=await crypto.subtle.generateKey({name:'ECDSA',namedCurve:'P-256'},true,['sign','verify']);
+const publicKey=b64(await crypto.subtle.exportKey('raw',pair.publicKey)),privateKey=await crypto.subtle.exportKey('jwk',pair.privateKey);
+const receiver=createECDH('prime256v1');const peer=receiver.generateKeys();const auth=Buffer.alloc(16,42);
+const subscription={endpoint:'https://web.push.apple.com/example-device',keys:{p256dh:b64(peer),auth:b64(auth)}};
+function env(){return {DB:database(),PUSH_VAPID_PUBLIC:publicKey,PUSH_VAPID_PRIVATE:JSON.stringify(privateKey)}}
+const token=b64(Buffer.alloc(32,7)),other=b64(Buffer.alloc(32,9)),origin='https://tahoe-signal.escape4242.chatgpt.site';
+const watch={kind:'road',road:'80',mode:'chains'},watch2={kind:'snow',area:'heavenly',point:''};
+const req=(action,body,key=token,extra={})=>new Request(origin+'/api/push/'+action,{method:body===undefined?'GET':'POST',headers:{'X-Tahoe-Push-Key':key,Origin:origin,...extra},...(body===undefined?{}:{body:JSON.stringify(body)})});
+const register=(e,watches=[watch])=>pushAPI(req('subscribe',{subscription,watches}),e);
+const freshRoad=(now,status,report)=>[{road:'80',status,report,observed:new Date(now).toISOString()}];
+test('RFC 8291 encrypted payload decrypts through independent Node ECDH/HKDF/AES-GCM',async()=>{
+ const payload={title:'Tahoe Signal',body:'snow measured',url:'/#alerts'},record=Buffer.from(await pushEncrypt(subscription,payload));
+ const salt=record.subarray(0,16),size=record.readUInt32BE(16),server=record.subarray(21,21+record[20]),cipher=record.subarray(21+record[20]);assert.equal(size,4096);assert.equal(server.length,65);
+ const shared=receiver.computeSecret(server),ikm=Buffer.from(hkdfSync('sha256',shared,auth,Buffer.concat([Buffer.from('WebPush: info\0'),peer,server]),32)),key=hkdfSync('sha256',ikm,salt,'Content-Encoding: aes128gcm\0',16),nonce=hkdfSync('sha256',ikm,salt,'Content-Encoding: nonce\0',12);
+ const d=createDecipheriv('aes-128-gcm',key,nonce);d.setAuthTag(cipher.subarray(-16));const clear=Buffer.concat([d.update(cipher.subarray(0,-16)),d.final()]);assert.equal(clear.at(-1),2);assert.deepEqual(JSON.parse(clear.subarray(0,-1)),payload)
+});
+test('RFC 8292 VAPID signature and audience validate independently',async()=>{
+ const e=env(),header=await pushAuthorization(e,subscription.endpoint,Date.UTC(2026,11,21,22));const match=header.match(/^vapid t=([^,]+), k=(.+)$/);assert.equal(match[2],publicKey);
+ const [h,p,signature]=match[1].split('.'),claims=JSON.parse(Buffer.from(p,'base64url'));assert.equal(claims.aud,'https://web.push.apple.com');assert.equal(claims.exp,Date.UTC(2026,11,21,23)/1000);
+ const key=createPublicKey({key:{kty:'EC',crv:'P-256',x:privateKey.x,y:privateKey.y},format:'jwk'});assert.ok(verify('sha256',Buffer.from(h+'.'+p),{key,dsaEncoding:'ieee-p1363'},Buffer.from(signature,'base64url')))
+});
+test('provider HTTP request is encrypted, nonredirecting and distinguishes expiration from acceptance',async()=>{
+ const e=env();let calls=0;const payload={title:'test',body:'hello'};
+ const accepted=await sendDevicePush(e,subscription,payload,async(url,opt)=>{calls++;assert.equal(url,subscription.endpoint);assert.equal(opt.redirect,'manual');assert.equal(opt.headers['Content-Encoding'],'aes128gcm');assert.ok(opt.headers.Authorization.startsWith('vapid t='));assert.ok(opt.body.length>100);return new Response(null,{status:201})});
+ assert.equal(accepted.state,'accepted');assert.equal(calls,1);assert.equal((await sendDevicePush(e,subscription,payload,async()=>new Response(null,{status:410}))).state,'expired');assert.equal((await sendDevicePush(e,subscription,payload,async()=>{throw Error('network')})).state,'uncertain')
+});
+test('per-device enrollment, ownership isolation, duplicate endpoint protection, validation and disable',async()=>{
+ const e=env();assert.equal((await register(e)).status,200);assert.equal((await (await pushAPI(req('status'),e)).json()).watchCount,1);
+ assert.equal((await (await pushAPI(req('status',undefined,other),e)).json()).enabled,false);
+ assert.equal((await pushAPI(req('subscribe',{subscription,watches:[watch]},other),e)).status,409);
+ assert.equal((await pushAPI(req('subscribe',{subscription:{...subscription,endpoint:'https://127.0.0.1/private'},watches:[watch]},other),e)).status,400);
+ assert.equal((await pushAPI(req('subscribe',{subscription,watches:[{kind:'road',road:'99',mode:'any'}]}),e)).status,400);
+ assert.equal((await pushAPI(req('disable',{},token,{Origin:'https://evil.example'}),e)).status,403);
+ assert.equal((await pushAPI(req('disable',{},token),e)).status,200);assert.equal((await (await pushAPI(req('status'),e)).json()).enabled,false);
+ const emails=e.DB.sql.prepare('SELECT COUNT(*) n FROM email_outbox').get();assert.equal(emails.n,0)
+});
+test('delayed real test is durable, one fixed message, no immediate delivery, independent of browser',async()=>{
+ const e=env();await register(e);let sent=0;const send=async(_,sub,payload)=>{sent++;assert.equal(sub.endpoint,subscription.endpoint);assert.match(payload.title,/test/);return {state:'accepted',status:201}};
+ const queued=await pushAPI(req('test',{}),e,send);assert.equal(queued.status,202);const d=await queued.json(),due=Date.parse(d.due);assert.equal(sent,0);
+ assert.equal((await pushAPI(req('test',{}),e)).status,429);assert.equal((await runPushTests(e,due-1,send)).attempted,0);assert.equal((await runPushTests(e,due+1,send)).accepted,1);assert.equal((await runPushTests(e,due+2000,send)).attempted,0);assert.equal(sent,1);
+ const status=await (await pushAPI(req('status'),e)).json();assert.equal(status.testState,'accepted');assert.ok(status.lastAccepted)
+});
+test('routine cycle seeds without sending, detects genuine road changes, skips unrelated or stale data, avoids duplicate delivery',async()=>{
+ const e=env();await register(e);let now=Date.UTC(2026,11,21,20),status='chains',report='Chains required near Donner';let sent=0;const send=async(_,sub,payload)=>{sent++;assert.equal(sub.endpoint,subscription.endpoint);assert.match(payload.body,/I-80/);return {state:'accepted'}},read=async k=>{assert.equal(k,'roads');return freshRoad(now,status,report)};
+ assert.equal((await runPushCycle(e,read,now,send,true)).accepted,0);assert.equal(sent,0);now+=300001;status='clear';report='No restrictions';assert.equal((await runPushCycle(e,read,now,send,true)).accepted,1);assert.equal(sent,1);
+ now+=300001;assert.equal((await runPushCycle(e,read,now,send,true)).accepted,0);assert.equal(sent,1);
+ now+=300001;assert.equal((await runPushCycle(e,()=>freshRoad(now-900000,'closure','stale'),now,send,true)).accepted,0);
+ const d=await (await pushAPI(req('status'),e)).json();assert.equal(d.deliveryState,'accepted');assert.equal(d.dailyCount,1);assert.equal(e.DB.sql.prepare('SELECT COUNT(*) n FROM email_outbox').get().n,0)
+});
+test('fresh measured snow only, separate station labels, accumulated material change and stale feed rejection',()=>{
+ const now=Date.UTC(2026,11,21,20),r={id:'heavenly',issuedAt:new Date(now-3600000).toISOString(),stations:[{name:'Base',last24:'12',storm:null},{name:'Summit',last24:'14'}]};const feeds={snow:{reports:[r]}};
+ assert.deepEqual(pushSnapshot(watch2,feeds,now),{'Base 24h snow':'12″','Summit 24h snow':'14″'});assert.equal(pushChange(watch2,{'Base 24h snow':'12″'},{'Base 24h snow':'13″'}),null);assert.match(pushChange(watch2,{'Base 24h snow':'12″'},{'Base 24h snow':'15″'}).body,/15″/);
+ r.stale=true;assert.equal(pushSnapshot(watch2,feeds,now),null);
+});
+test('service worker shows an actual push notification and same-origin click navigates',async()=>{
+ const events={},shown=[],opened=[];const self={location:{origin},addEventListener:(n,f)=>events[n]=f,registration:{showNotification:async(...args)=>shown.push(args)}},clients={matchAll:async()=>[],openWindow:async u=>opened.push(u)};
+ vm.runInNewContext(PUSH_SERVICE_WORKER,{self,clients,URL,Date});let promise;events.push({data:{json:()=>({title:'Tahoe Signal',body:'I-80 chains lifted',url:'/#roads'})},waitUntil:p=>promise=p});await promise;assert.equal(shown[0][0],'Tahoe Signal');assert.equal(shown[0][1].body,'I-80 chains lifted');
+ events.notificationclick({notification:{close(){},data:shown[0][1].data},waitUntil:p=>promise=p});await promise;assert.equal(opened[0],origin+'/#roads');
+ events.push({data:{json:()=>({url:'https://evil.example'})},waitUntil:p=>promise=p});await promise;assert.equal(shown[1][1].data.url,origin+'/#alerts')
+});

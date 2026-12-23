@@ -17,3 +17,11 @@ test('a report containing only outside notices is not a verified clear road',()=
  const r=scopedRoadReport('80','[IN THE NORTHERN CALIFORNIA AREA & SIERRA NEVADA]\nThere is a dense fog advisory in effect from Solano to Yolo');
  assert.equal(r.status,'advisory');assert.doesNotMatch(r.report,/Solano|Yolo/);assert.match(r.report,/Check the full official source/);
 });
+test('wrapped Sacramento connector closure stays scoped out and old archived fragment is quarantined',()=>{
+ const notice='The westbound connector to southbound SR 99 /in Sacramento/ (Sacramento Co)\nis closed from 2300 hrs each night to 0500 hrs each morning Sunday thru Thursday thru 12/24/26 - Due to construction - Motorists are advised to use an alternate route';
+ const chains='Chains are required on all vehicles except 4-wheel-drive vehicles with snow tires on all 4 wheels from Sly Park to Meyers (El Dorado Co)';
+ for(const report of [notice+'\n'+chains,notice.split('\n')[1]+'\n'+chains]){
+  const r=scopedRoadReport('50',report);
+  assert.equal(r.status,'chains');assert.match(r.report,/Sly Park to Meyers/);assert.doesNotMatch(r.report,/2300 hrs|Sacramento|construction/);
+ }
+});

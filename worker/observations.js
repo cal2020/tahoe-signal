@@ -54,8 +54,155 @@ export async function fetchMountainForecasts(fetchJSON){
  const reports=await Promise.all(AREA_STATIONS.map(async s=>{
  const source='https://forecast.weather.gov/MapClick.php?lat='+s.lat+'&lon='+s.lon;
  try{const point=await fetchJSON('https://api.weather.gov/points/'+s.lat.toFixed(4)+','+s.lon.toFixed(4)),p=point.properties||{};if(!/^https:\/\/api\.weather\.gov\/gridpoints\//.test(p.forecast||''))throw Error();const f=(await fetchJSON(p.forecast)).properties;if(!f?.periods?.length||!Number.isFinite(Date.parse(f.updateTime)))throw Error();
- return {...s,source,office:p.gridId,issuedAt:f.updateTime,stale:Date.now()-Date.parse(f.updateTime)>12*3600000,periods:f.periods.filter(p=>Date.parse(p.endTime)>Date.now()).slice(0,4).map(({name,startTime,endTime,temperature,temperatureUnit,windSpeed,windDirection,shortForecast,detailedForecast})=>({name,startTime,endTime,temperature,temperatureUnit,windSpeed,windDirection,shortForecast,detailedForecast}))};
+ return {...s,source,office:p.gridId,forecastZone:typeof p.forecastZone==='string'&&/^https:\/\/api\.weather\.gov\/zones\/forecast\/[A-Z]{3}\d{3}$/.test(p.forecastZone)?p.forecastZone.split('/').at(-1):null,issuedAt:f.updateTime,stale:Date.now()-Date.parse(f.updateTime)>12*3600000,periods:f.periods.filter(p=>Date.parse(p.endTime)>Date.now()).slice(0,14).map(({name,startTime,endTime,temperature,temperatureUnit,windSpeed,windDirection,shortForecast,detailedForecast})=>({name,startTime,endTime,temperature,temperatureUnit,windSpeed,windDirection,shortForecast,detailedForecast}))};
  }catch{return {...s,source,unavailable:true}}
  }));
  return {reports,retrievedAt:new Date().toISOString()};
+}
+export async function fetchWinterWarnings(fetchJSON,reports=[]){
+ // NWS has revised some mountain forecast zones. Resolve zone IDs from the
+ // *current* point responses, not retired hard-coded zone numbers.
+ const zones=[...new Map(reports.filter(r=>['REV','STO'].includes(r.office)&&/^[A-Z]{3}\d{3}$/.test(r.forecastZone||'')).map(r=>[r.forecastZone,{zone:r.forecastZone,office:r.office,label:r.name}])).values()];
+ const result=await Promise.all(zones.map(async z=>{
+  const source='https://api.weather.gov/alerts/active?zone='+z.zone;
+  try{
+   const body=await fetchJSON(source);
+   if(!Array.isArray(body.features))throw Error('Invalid NWS alerts feed');
+   const alerts=body.features.map(x=>x.properties).filter(x=>x&&/winter|snow|blizzard|ice storm|high wind/i.test(x.event||'')&&Date.parse(x.expires)>Date.now()).map(x=>({id:x.id||x.headline,event:x.event,headline:x.headline,description:x.description,area:x.areaDesc,sent:x.sent,onset:x.onset||x.effective,ends:x.ends||x.expires,source:x.web||source}));
+   return {...z,source,alerts};
+  }catch{return {...z,source,unavailable:true,alerts:[]}}
+ }));
+ const groups=['REV','STO'].map(office=>{
+  const rows=result.filter(x=>x.office===office),label=office==='REV'?'Greater Lake Tahoe':'Western Sierra mountain zones';
+  const alerts=[...new Map(rows.flatMap(x=>x.alerts).map(a=>[a.id,a])).values()];
+  return {office,label,zones:rows.map(x=>x.zone),source:'https://www.weather.gov/'+office.toLowerCase()+'/',alerts,unavailable:!rows.length||rows.some(x=>x.unavailable)};
+ });
+ return {groups,retrievedAt:new Date().toISOString()};
+}
+// Nevada 511's public road-condition list uses this unauthenticated read-only
+// website query (not the developer API). Keep strict route/segment boundaries.
+const NV_ROUTES=['I-80','US-50','SR-431','SR-207'];
+const NV_SOURCE='https://www.nvroads.com/roadconditions';
+export function nevadaPublicQuery(route){
+ if(!NV_ROUTES.includes(route))throw Error('Unsupported Nevada corridor');
+ const columns=[{data:null,name:''},...['area','roadway','description','primaryCondition','secondaryConditions','lastUpdated'].map(name=>({name,s:true}))];
+ const url=new URL('https://www.nvroads.com/List/GetData/RoadConditions');
+ url.searchParams.set('query',JSON.stringify({columns,order:[{column:1,dir:'asc'}],start:0,length:100,search:{value:route}}));url.searchParams.set('lang','en');return url.href;
+}
+export function parseNevadaRoads(route,body){
+ if(!NV_ROUTES.includes(route)||!Array.isArray(body?.data)||!Number.isFinite(body.recordsFiltered)||body.recordsFiltered!==body.data.length)throw Error('Incomplete or invalid Nevada report');
+ const rows=body.data.filter(r=>r.area==='Reno'&&String(r.roadway).split(' (')[0]===route).filter(r=>{
+  const loc=String(r.description||'');
+  if(route==='I-80')return /California border|WA-5|Mogul|Robb Dr|Keystone Ave|McCarran Blvd East/i.test(loc)&&!/Mustang|USA Pkwy|Exit 2[3-9]|Exit [3-9][0-9]/i.test(loc);
+  if(route==='US-50')return /California border|Glenbrook|SR-28|Carson City line|Mile Marker CC-[16]/i.test(loc)&&!/Dayton|Fallon|Stagecoach|Arrowhead|SR-341|US-95|US-50-ALT/i.test(loc);
+  return true;
+ }).map(r=>({id:String(r.id??r.DT_RowId),segment:String(r.description),status:String(r.primaryCondition||'No Report'),lastUpdated:r.lastUpdated||null,stale:!!r.stale,secondary:Array.isArray(r.secondaryConditions)?r.secondaryConditions.filter(x=>typeof x==='string'):[]}));
+ if(!rows.length)throw Error('No verified Tahoe access segments');
+ return rows;
+}
+export async function fetchNevadaRoads(fetchJSON){
+ const groups=await Promise.all(NV_ROUTES.map(async route=>{
+  try{return {route,source:NV_SOURCE,segments:parseNevadaRoads(route,await fetchJSON(nevadaPublicQuery(route)))}}catch{return {route,source:NV_SOURCE,segments:[],unavailable:true}}
+ }));
+ return {groups,retrievedAt:new Date().toISOString(),source:NV_SOURCE};
+}
+
+// Actual conditions for atmospheric effects: do not infer precipitation from a forecast.
+export function parseAtmosphere(body, now=Date.now()) {
+ const p=body?.properties||{},at=Date.parse(p.timestamp),q=p.temperature;
+ if(!Number.isFinite(at)||at>now+300000||now-at>90*60000) return {unavailable:true,observedAt:Number.isFinite(at)?p.timestamp:null};
+ const temperature=Number.isFinite(q?.value)&&['wmoUnit:degC','unit:degC'].includes(q.unitCode)?Math.round(q.value*9/5+32):null;
+ const description=typeof p.textDescription==='string'?p.textDescription.trim():'';
+ const phenomena=Array.isArray(p.presentWeather)?p.presentWeather.map(w=>[w.weather,w.modifier,w.rawString].filter(Boolean).join(' ')).join(' '):'';
+ const words=description+' '+phenomena;
+ const snow=/\b(snow|snowfall|snowflakes|snow showers|ice pellets|sleet)\b/i.test(words), rain=/\b(rain|drizzle|rain showers)\b/i.test(words);
+ const freezing=temperature!==null&&temperature<=32||/freezing|ice pellets|frost/i.test(words);
+ const mode=snow&&rain?'mixed':snow?'snow':rain?'rain':description||phenomena?'clear':'unknown';
+ return {observedAt:p.timestamp,temperature,description:description||'Weather description unavailable',mode,freezing,unavailable:false};
+}
+export async function fetchAtmosphere(fetchJSON){
+ const source='https://api.weather.gov/stations/KTVL/observations/latest';
+ try{return {...parseAtmosphere(await fetchJSON(source)),source,station:'South Lake Tahoe Airport (KTVL)',retrievedAt:new Date().toISOString()}}catch{return {unavailable:true,source,station:'South Lake Tahoe Airport (KTVL)',retrievedAt:new Date().toISOString()}}
+}
+// NTCIP 1204 surface status: warnings are sensor reports, not continuous pavement coverage.
+// Reject failed sensors (including cut cable) and stale records, never substitute air temp.
+const PAVEMENT_STATUS={3:'Dry',4:'Trace moisture',5:'Wet',6:'Chemically wet',7:'Ice warning',8:'Ice watch',9:'Snow warning',10:'Snow watch',11:'Absorption',12:'Dew',13:'Frost',14:'Absorption at dewpoint'};
+export function parsePavement(body,now=Date.now()){
+ if(!Array.isArray(body?.data)||!body.data.length)throw Error('Invalid RWIS data');
+ return body.data.map(x=>x.rwis).filter(r=>r&&String(r.inService)==='true'&&corridorLocation(r.location)&&r.location.route!=='SR-28').map(r=>{
+  const loc=r.location;
+  // Record date/time are the provider's Pacific timestamps; epoch can be malformed.
+  const date=r.recordTimestamp?.recordDate,time=r.recordTimestamp?.recordTime;
+  const stamp=typeof date==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(date)&&typeof time==='string'&&/^\d{2}:\d{2}:\d{2}$/.test(time)?date+' '+time:null;
+  let at=NaN;if(stamp){const utc=Date.parse(stamp.replace(' ','T')+'Z');for(const offset of [7,8]){const t=utc+offset*3600000;const parts=Object.fromEntries(new Intl.DateTimeFormat('en-CA',{timeZone:'America/Los_Angeles',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'}).formatToParts(t).map(p=>[p.type,p.value]));if(parts.year+'-'+parts.month+'-'+parts.day+' '+parts.hour+':'+parts.minute+':'+parts.second===stamp&&t<=now+300000){at=t;break}}}
+  const fresh=Number.isFinite(at)&&now-at<=30*60000&&at<=now+300000;
+  const rows=(r.rwisData?.pavementSensorData?.essPavementSensorTable||[]).map(x=>x.essPavementSensorEntry).filter(x=>x&&String(x.essPavementSensorError)==='2'&&Object.hasOwn(PAVEMENT_STATUS,x.essSurfaceStatus));
+  const conditions=[...new Set(rows.map(x=>PAVEMENT_STATUS[x.essSurfaceStatus]))];
+  const precipitation=fresh?({3:'No precipitation',7:'Light snow',8:'Moderate snow',9:'Heavy snow',10:'Light rain',11:'Moderate rain',12:'Heavy rain',13:'Light frozen precipitation',14:'Moderate frozen precipitation',15:'Heavy frozen precipitation'})[r.rwisData?.humidityPrecipData?.essPrecipSituation]||null:null;
+  return {id:r.index,route:loc.route,name:loc.locationName,lat:Number(loc.latitude),lon:Number(loc.longitude),observedAt:Number.isFinite(at)?new Date(at).toISOString():null,conditions:fresh?conditions:[],precipitation,stale:!fresh,unavailable:!fresh||!conditions.length};
+ });
+}
+// CSV is the same official feed in another encoding; some district JSON is malformed.
+export function parsePavementCSV(text,now=Date.now()){
+ const lines=String(text).trim().split(/\r?\n/),csvLine=line=>{const fields=[];let v='',quoted=false;for(let i=0;i<line.length;i++){const c=line[i];if(c==='"'){if(quoted&&line[i+1]==='"'){v+='"';i++}else quoted=!quoted}else if(c===','&&!quoted){fields.push(v);v=''}else v+=c}if(quoted)throw Error('Invalid CSV row');fields.push(v);return fields};
+ const header=csvLine(lines.shift()||'').map(x=>x.trim());if(!['index','recordDate','recordTime','locationName','longitude','latitude','route','inService','essPrecipSituation','essSurfaceStatus.1','essPavementSensorError.1'].every(x=>header.includes(x)))throw Error('Invalid RWIS CSV header');
+ const data=lines.map(csvLine).filter(r=>r.length===header.length).map(r=>{const v=Object.fromEntries(header.map((k,i)=>[k,r[i].trim()]));return {rwis:{index:v.index,inService:v.inService,recordTimestamp:{recordDate:v.recordDate,recordTime:v.recordTime},location:{route:v.route,locationName:v.locationName,latitude:v.latitude,longitude:v.longitude},rwisData:{humidityPrecipData:{essPrecipSituation:v.essPrecipSituation},pavementSensorData:{essPavementSensorTable:Array.from({length:8},(_,i)=>({essPavementSensorEntry:{essSurfaceStatus:v['essSurfaceStatus.'+(i+1)],essPavementSensorError:v['essPavementSensorError.'+(i+1)]}}))}}}}});
+ return parsePavement({data},now);
+}
+export async function fetchPavement(fetchJSON,fetchText){
+ const districts=await Promise.all(CC_DISTRICTS.map(async d=>{const source=districtFeed(d,'rwis');try{return {district:d,source,points:parsePavement(await fetchJSON(source))}}catch{if(fetchText){const csv=source.replace(/\.json$/,'.csv');try{return {district:d,source:csv,points:parsePavementCSV(await fetchText(csv))}}catch{}}return {district:d,source,unavailable:true,points:[]}}}));
+ return {districts:districts.map(({points,...d})=>({...d,count:points.length})),points:districts.flatMap(d=>d.points),retrievedAt:new Date().toISOString()};
+}
+
+// Quantitative NWS snowfall at geographically matched mountain forecast grids.
+// These are grid-cell elevations, not lift summits or resort snow-stake measurements.
+const SNOW_FORECAST_GRIDS=[
+ {id:'kirkwood',name:'Kirkwood',lat:38.665,lon:-120.068,office:'STO',x:91,y:62},
+ {id:'heavenly',name:'Heavenly',lat:38.923,lon:-119.897,office:'REV',x:37,y:80},
+ {id:'northstar',name:'Northstar',lat:39.238,lon:-120.139,office:'REV',x:31,y:95},
+ {id:'alpine',name:'Alpine Meadows',lat:39.15,lon:-120.25,office:'STO',x:89,y:85},
+ {id:'palisades',name:'Palisades Olympic Valley',lat:39.181,lon:-120.27,office:'STO',x:88,y:87},
+ {id:'rose',name:'Mt. Rose',lat:39.31,lon:-119.885,office:'REV',x:41,y:97}
+];
+const SNOW_HOUR=3600000;
+function snowfallInterval(v){
+ const [timestamp,duration,extra]=String(v?.validTime||'').split('/');
+ const m=duration?.match(/^P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?$/);
+ const start=Date.parse(timestamp),ms=m?((Number(m[1]||0)*24+Number(m[2]||0))*3600+Number(m[3]||0)*60+Number(m[4]||0))*1000:0;
+ if(extra||!Number.isFinite(start)||ms<=0)return null;
+ return {start,end:start+ms,value:typeof v.value==='number'&&Number.isFinite(v.value)&&v.value>=0?v.value:null};
+}
+// Sum only fully covered, contiguous, nonoverlapping forecast intervals. No
+// proportional allocation to partial periods or treating missing values as zeros.
+export function quantitativeSnowfallWindows(properties,now=Date.now()){
+ const issuedAt=properties?.updateTime,issued=Date.parse(issuedAt);
+ const snowfall=properties?.snowfallAmount;const units={'wmoUnit:mm':25.4,'wmoUnit:cm':2.54,'wmoUnit:m':0.0254,'wmoUnit:in':1};
+ const divisor=units[snowfall?.uom],e=properties?.elevation,gridElevationFt=e?.unitCode==='wmoUnit:m'&&Number.isFinite(e.value)?Math.round(e.value/0.3048):null;
+ // Use the next complete six-hour boundary (00/06/12/18 UTC) for comparable,
+ // exact windows across all six resorts, including when the latest bucket has begun.
+ const start=Math.ceil(now/(6*SNOW_HOUR))*6*SNOW_HOUR;
+ const usable=Number.isFinite(issued)&&issued<=now+5*60000&&now-issued<=12*SNOW_HOUR&&!!divisor&&Array.isArray(snowfall?.values);
+ const intervals=usable?snowfall.values.map(snowfallInterval).filter(Boolean).sort((a,b)=>a.start-b.start):[];
+ const windows=Array.from({length:7},(_,i)=>{
+  const days=i+1,end=start+days*24*SNOW_HOUR;let cursor=start,total=0;
+  for(const interval of intervals){
+   if(interval.end<=start||interval.start>=end)continue;
+   if(interval.start!==cursor||interval.end>end||interval.value===null)break;
+   // Do not count an interval if another source interval overlaps it.
+   if(intervals.some(other=>other!==interval&&other.start<interval.end&&other.end>interval.start))break;
+   total+=interval.value/divisor;cursor=interval.end;
+  }
+  return {days,start:new Date(start).toISOString(),end:new Date(end).toISOString(),inches:cursor===end?Math.round(total*10)/10:null,coveredThrough:new Date(cursor).toISOString(),partialInches:cursor>start&&cursor<end?Math.round(total*10)/10:null};
+ });
+ return {issuedAt:Number.isFinite(issued)?issuedAt:null,gridElevationFt,stale:!usable,windows};
+}
+export async function fetchSnowfallGridForecasts(fetchJSON,now=Date.now()){
+ const reports=await Promise.all(SNOW_FORECAST_GRIDS.map(async s=>{
+  const source='https://api.weather.gov/gridpoints/'+s.office+'/'+s.x+','+s.y;
+  const pointSource='https://forecast.weather.gov/MapClick.php?lat='+s.lat+'&lon='+s.lon;
+  try{const p=(await fetchJSON(source))?.properties;if(!p)throw Error('Grid unavailable');
+   return {...s,source,pointSource,...quantitativeSnowfallWindows(p,now)};
+  }catch{return {...s,source,pointSource,unavailable:true,...quantitativeSnowfallWindows(null,now)}}
+ }));
+ return {reports,retrievedAt:new Date(now).toISOString()};
 }

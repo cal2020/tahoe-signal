@@ -1,6 +1,6 @@
-import {signEmailAccess,equalEmailSignature,emailManagementToken,validatePreferences,subscriptionDefaults,hasSelections,legacyPreferences,subscriptionAPI} from './subscriptions.js';
+import {signEmailAccess,equalEmailSignature,emailManagementToken,validatePreferences,subscriptionDefaults,hasSelections,legacyPreferences,subscriptionAPI,emailSessionCookie} from './subscriptions.js';
 const EA_PUBLIC='https://tahoe-signal.escape4242.chatgpt.site/';
-const eaJSON=(value,status=200)=>Response.json(value,{status,headers:{'Cache-Control':'private, no-store','Referrer-Policy':'no-referrer'}});
+const eaJSON=(value,status=200,headers={})=>Response.json(value,{status,headers:{'Cache-Control':'private, no-store','Referrer-Policy':'no-referrer',...headers}});
 const eaFirst=(db,sql,...args)=>db.prepare(sql).bind(...args).first();
 export async function emailAccessAPI(request,env,flush){
  const url=new URL(request.url),origin=request.headers.get('Origin');
@@ -23,7 +23,7 @@ export async function emailAccessAPI(request,env,flush){
   const token=await emailManagementToken(env,subscriber),headers=new Headers({Authorization:'Bearer '+token});
   const cfg=await eaFirst(db,'SELECT * FROM monitor_settings WHERE id=?','owner')||{email_enabled:1};
   const response=await subscriptionAPI(new Request(url.origin+'/api/subscription',{headers}),env,cfg);
-  return eaJSON({token,settings:await response.json(),message:subscriber.version===0&&row.subscribe?'Email confirmed. Your selected alerts are enabled.':'Email confirmed. Your current settings are loaded; review and save any changes.'});
+  return eaJSON({token,settings:await response.json(),message:subscriber.version===0&&row.subscribe?'Email confirmed. Your selected alerts are enabled.':'Email confirmed. Your current settings are loaded; review and save any changes.'},200,(!origin||origin===url.origin)?{'Set-Cookie':emailSessionCookie(token)}:{});
  }
  if(url.pathname!=='/api/email-access/request')return eaJSON({error:'Not found'},404);
  const email=String(body.email||'').trim().toLowerCase(),requestId=String(body.requestId||'');

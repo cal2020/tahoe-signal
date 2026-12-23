@@ -15,7 +15,9 @@ export function scopedRoadReport(id,body){
   for(let line of rest.split(/\n+/).map(l=>l.trim()).filter(Boolean)){
    const dir=line.match(/^(\*\*For (?:Eastbound|Westbound|Northbound|Southbound) Traffic:)\s*/i);
    if(dir){if(current)notices.push({direction,text:current});current='';direction=dir[1];line=line.slice(dir[0].length);if(!line)continue}
-   if(beginsNotice.test(line)&&current){notices.push({direction,text:current});current=''}
+   // Caltrans wraps notices mid-sentence (e.g. a Sacramento connector on one line,
+   // 'is closed ...' on the next). A lowercase predicate continues that notice.
+   if(beginsNotice.test(line)&&current&&!/^is closed\b/.test(line)){notices.push({direction,text:current});current=''}
    current+=(current?' ':'')+line;
   }
   if(current)notices.push({direction,text:current});
@@ -27,7 +29,9 @@ export function scopedRoadReport(id,body){
    if((outsideTahoe.test(s)&&!inTahoe.test(s))||(id==='89'&&/Sierra\/Plumas Co Line/i.test(s))){omitted++;continue}
    // Caltrans currently lists one SR-89-only chain segment under I-80.
    if(id==='80'&&/Bliss State Park/i.test(s)){omitted++;continue}
-   if(/^Please research chain control/i.test(s))continue; // source-wide boilerplate
+   if(/^Please research chain control/i.test(s))continue;
+   // A previously split construction predicate has no verified geographic location.
+   if(/^(?:is )?closed from \d{3,4} hrs/i.test(s)&&!inTahoe.test(s)){ambiguous++;continue} // source-wide boilerplate
    if(outsideTahoe.test(s)&&inTahoe.test(s)){ambiguous++;continue}
    if(item.direction!==shownDirection&&item.direction){accepted.push(item.direction);shownDirection=item.direction}
    accepted.push(s);

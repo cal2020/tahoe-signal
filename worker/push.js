@@ -1,0 +1,168 @@
+// Standards-based Web Push, independent of the email subscription and quota.
+// Public registrations are per-device capabilities, never a public send endpoint.
+const PUSH_ORIGIN='https://tahoe-signal.escape4242.chatgpt.site';
+const PUSH_LIMIT=12, PUSH_DAILY=12, PUSH_INTERVAL=300000;
+const PUSH_AREAS={heavenly:'Heavenly',kirkwood:'Kirkwood',northstar:'Northstar',alpine:'Alpine Meadows',palisades:'Palisades Olympic Valley',rose:'Mt. Rose'};
+const PUSH_ROADS={'80':'I-80','50':'US-50','88':'SR-88','89':'SR-89','267':'SR-267'};
+const PUSH_TYPES=['lifts','terrain','snow','access','parking','forecast'];
+const pushEncoder=new TextEncoder();
+const pushBytes=s=>pushEncoder.encode(s);
+const pushB64=b=>btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+function pushDecode(s){if(typeof s!=='string'||! /^[A-Za-z0-9_-]+$/.test(s))throw Error('Invalid key');return Uint8Array.from(atob(s.replace(/-/g,'+').replace(/_/g,'/')+'='.repeat((4-s.length%4)%4)),c=>c.charCodeAt(0))}
+function pushConcat(...parts){const count=parts.reduce((n,p)=>n+p.byteLength,0),out=new Uint8Array(count);let offset=0;for(const part of parts){out.set(new Uint8Array(part),offset);offset+=part.byteLength}return out}
+const pushJson=(x,status=200)=>Response.json(x,{status,headers:{'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'}});
+const pushStmt=(db,q,...v)=>db.prepare(q).bind(...v);
+const pushRow=(db,q,...v)=>pushStmt(db,q,...v).first();
+const pushRows=async(db,q,...v)=>(await pushStmt(db,q,...v).all()).results||[];
+const pushRun=(db,q,...v)=>pushStmt(db,q,...v).run();
+function pushConfigured(env){return !!(env.DB&&env.PUSH_VAPID_PUBLIC&&env.PUSH_VAPID_PRIVATE)}
+const pushSchemas=[
+ "CREATE TABLE IF NOT EXISTS push_devices (id TEXT PRIMARY KEY, endpoint TEXT UNIQUE NOT NULL, subscription TEXT NOT NULL, watches TEXT NOT NULL, baseline TEXT NOT NULL DEFAULT '{}', revision INTEGER NOT NULL DEFAULT 1, created INTEGER NOT NULL, updated INTEGER NOT NULL, last_checked INTEGER, last_accepted INTEGER, last_test INTEGER, test_due INTEGER, test_state TEXT, delivery_state TEXT, daily_window INTEGER NOT NULL DEFAULT 0, daily_count INTEGER NOT NULL DEFAULT 0)",
+ "CREATE TABLE IF NOT EXISTS push_poll (id TEXT PRIMARY KEY, next_poll INTEGER NOT NULL, lease TEXT, last_completed INTEGER, state TEXT)"
+];
+const pushSchemaCache=new WeakMap();
+async function ensurePushSchema(db){let task=pushSchemaCache.get(db);if(!task){task=db.batch(pushSchemas.map(sql=>pushStmt(db,sql))).catch(e=>{pushSchemaCache.delete(db);throw e});pushSchemaCache.set(db,task)}await task}
+function pushEndpoint(value){
+ if(typeof value!=='string'||value.length>2048)throw Error('Invalid push endpoint');const u=new URL(value);
+ const h=u.hostname,allowed=h==='web.push.apple.com'||h.endsWith('.push.apple.com')||h==='fcm.googleapis.com'||h==='updates.push.services.mozilla.com'||h.endsWith('.notify.windows.com');
+ if(!allowed||u.protocol!=='https:'||u.port||u.username||u.password||u.hash||u.pathname==='/')throw Error('Unsupported push provider');
+ return u.href;
+}
+function pushSubscription(v){const endpoint=pushEndpoint(v?.endpoint),p=pushDecode(v?.keys?.p256dh),a=pushDecode(v?.keys?.auth);if(p.length!==65||p[0]!==4||a.length!==16)throw Error('Invalid push keys');return {endpoint,keys:{p256dh:pushB64(p),auth:pushB64(a)}}}
+function pushWatches(value){
+ if(!Array.isArray(value)||value.length>150)throw Error('Choose at most 150 device watches');
+ const result=new Map();
+ for(const w of value){if(!w||typeof w!=='object')throw Error('Invalid watch');let clean;
+  if(w.kind==='road'){if(!Object.hasOwn(PUSH_ROADS,w.road)||!['any','closure','chains'].includes(w.mode))throw Error('Invalid highway watch');clean={kind:'road',road:w.road,mode:w.mode}}
+  else{if(!PUSH_TYPES.includes(w.kind)||!Object.hasOwn(PUSH_AREAS,w.area)||typeof w.point!=='string'||w.point.length>150)throw Error('Invalid mountain watch');if(w.kind==='access'&&['alpine','rose'].includes(w.area))throw Error('Watch the highway for this resort');if(!['lifts','terrain'].includes(w.kind)&&w.point)throw Error('Invalid mountain watch point');clean={kind:w.kind,area:w.area,point:w.point}}
+  result.set(JSON.stringify(clean),clean)
+ }
+ return [...result.values()].sort((a,b)=>JSON.stringify(a).localeCompare(JSON.stringify(b)));
+}
+async function pushId(token){return pushB64(await crypto.subtle.digest('SHA-256',pushBytes(token)))}
+function pushIdentity(req){const t=req.headers.get('X-Tahoe-Push-Key')?.match(/^([A-Za-z0-9_-]{43})$/)?.[1];return t||null}
+async function pushReadBody(req){if(Number(req.headers.get('Content-Length')||0)>32768)throw Error('Request too large');const r=req.body?.getReader(),parts=[];let size=0;if(r)while(true){const x=await r.read();if(x.done)break;size+=x.value.length;if(size>32768){await r.cancel();throw Error('Request too large')}parts.push(x.value)}return JSON.parse(new TextDecoder().decode(pushConcat(...parts)))}
+async function pushHKDF(ikm,salt,info,size){const key=await crypto.subtle.importKey('raw',ikm,'HKDF',false,['deriveBits']);return new Uint8Array(await crypto.subtle.deriveBits({name:'HKDF',hash:'SHA-256',salt,info},key,size*8))}
+export async function pushEncrypt(subscription,payload){
+ const peer=pushDecode(subscription.keys.p256dh),auth=pushDecode(subscription.keys.auth),pair=await crypto.subtle.generateKey({name:'ECDH',namedCurve:'P-256'},true,['deriveBits']),server=new Uint8Array(await crypto.subtle.exportKey('raw',pair.publicKey)),remote=await crypto.subtle.importKey('raw',peer,{name:'ECDH',namedCurve:'P-256'},false,[]);
+ const shared=new Uint8Array(await crypto.subtle.deriveBits({name:'ECDH',public:remote},pair.privateKey,256)),ikm=await pushHKDF(shared,auth,pushConcat(pushBytes('WebPush: info\0'),peer,server),32),salt=crypto.getRandomValues(new Uint8Array(16));
+ const key=await pushHKDF(ikm,salt,pushBytes('Content-Encoding: aes128gcm\0'),16),nonce=await pushHKDF(ikm,salt,pushBytes('Content-Encoding: nonce\0'),12),raw=pushBytes(JSON.stringify(payload));if(raw.length>3500)throw Error('Push payload too large');
+ const aes=await crypto.subtle.importKey('raw',key,'AES-GCM',false,['encrypt']),cipher=new Uint8Array(await crypto.subtle.encrypt({name:'AES-GCM',iv:nonce},aes,pushConcat(raw,new Uint8Array([2]))));
+ const header=new Uint8Array(21);header.set(salt);new DataView(header.buffer).setUint32(16,4096);header[20]=server.length;return pushConcat(header,server,cipher);
+}
+export async function pushAuthorization(env,endpoint,now=Date.now()){
+ const pub=pushDecode(env.PUSH_VAPID_PUBLIC),privateJwk=JSON.parse(env.PUSH_VAPID_PRIVATE);
+ if(pub.length!==65||pub[0]!==4||privateJwk.x!==pushB64(pub.slice(1,33))||privateJwk.y!==pushB64(pub.slice(33)))throw Error('Push key mismatch');
+ const key=await crypto.subtle.importKey('jwk',privateJwk,{name:'ECDSA',namedCurve:'P-256'},false,['sign']);
+ const header=pushB64(pushBytes(JSON.stringify({typ:'JWT',alg:'ES256'}))),claims=pushB64(pushBytes(JSON.stringify({aud:new URL(endpoint).origin,exp:Math.floor(now/1000)+3600,sub:PUSH_ORIGIN}))),msg=header+'.'+claims;
+ const sig=await crypto.subtle.sign({name:'ECDSA',hash:'SHA-256'},key,pushBytes(msg));return 'vapid t='+msg+'.'+pushB64(sig)+', k='+env.PUSH_VAPID_PUBLIC;
+}
+export async function sendDevicePush(env,subscription,payload,fetcher=fetch){
+ const endpoint=pushEndpoint(subscription.endpoint);
+ try{const [body,authorization]=await Promise.all([pushEncrypt(subscription,payload),pushAuthorization(env,endpoint)]);const response=await fetcher(endpoint,{method:'POST',redirect:'manual',headers:{Authorization:authorization,'Content-Encoding':'aes128gcm','Content-Type':'application/octet-stream',TTL:'900',Urgency:'normal',Topic:payload.title==='Tahoe Signal test'?'tahoe-test':'tahoe-watch'},body,signal:AbortSignal.timeout(8000)});try{await response.body?.cancel()}catch{}
+  if(response.ok)return {state:'accepted',status:response.status};if([404,410].includes(response.status))return {state:'expired',status:response.status};return {state:'rejected',status:response.status}
+ }catch{return {state:'uncertain'}}
+}
+function pushReceipt(row){return row?{enabled:true,watchCount:JSON.parse(row.watches).length,lastChecked:row.last_checked?new Date(row.last_checked).toISOString():null,lastAccepted:row.last_accepted?new Date(row.last_accepted).toISOString():null,lastTest:row.last_test?new Date(row.last_test).toISOString():null,testState:row.test_state||null,testDue:row.test_due?new Date(row.test_due).toISOString():null,deliveryState:row.delivery_state||'waiting',dailyCount:row.daily_count,dailyLimit:PUSH_DAILY}: {enabled:false}}
+export async function pushAPI(req,env,send=sendDevicePush){
+ const u=new URL(req.url),action=u.pathname.split('/').at(-1),method=req.method;
+ if(req.headers.has('Origin')&&req.headers.get('Origin')!==u.origin)return pushJson({error:'Cross-origin request denied'},403);
+ if(action==='config'&&method==='GET'){let poll=null;if(pushConfigured(env))try{poll=await pushRow(env.DB,"SELECT last_completed,state FROM push_poll WHERE id='push'")}catch{}return pushJson({configured:pushConfigured(env),publicKey:pushConfigured(env)?env.PUSH_VAPID_PUBLIC:null,lastPoll:poll?.last_completed?new Date(poll.last_completed).toISOString():null,pollState:poll?.state||null})}
+ if(!pushConfigured(env))return pushJson({error:'Background push is not configured'},503);
+ const token=pushIdentity(req);if(!token)return pushJson({error:'Device key required'},401);const id=await pushId(token),db=env.DB,now=Date.now();await ensurePushSchema(db);
+ if(action==='status'&&method==='GET')return pushJson(pushReceipt(await pushRow(db,'SELECT * FROM push_devices WHERE id=?',id)));
+ if(method!=='POST')return pushJson({error:'Method not allowed'},405);
+ if(action==='disable'){await pushRun(db,'DELETE FROM push_devices WHERE id=?',id);return pushJson({enabled:false})}
+ if(action==='subscribe'){
+  let subscription,watches;try{const body=await pushReadBody(req);subscription=pushSubscription(body.subscription);watches=pushWatches(body.watches);await crypto.subtle.importKey('raw',pushDecode(subscription.keys.p256dh),{name:'ECDH',namedCurve:'P-256'},false,[])}catch{return pushJson({error:'Invalid push subscription or watch selection'},400)}
+  const prior=await pushRow(db,'SELECT * FROM push_devices WHERE id=?',id);const endpoint=await pushRow(db,'SELECT id FROM push_devices WHERE endpoint=?',subscription.endpoint);if(endpoint&&endpoint.id!==id)return pushJson({error:'This browser subscription already belongs to another device key. Turn off push in browser settings then re-enable.'},409);
+  const old=prior?JSON.parse(prior.baseline):{},baseline={};for(const w of watches){const key=JSON.stringify(w);if(old[key])baseline[key]=old[key]}
+  if(prior){const update=await pushRun(db,'UPDATE push_devices SET endpoint=?,subscription=?,watches=?,baseline=?,revision=revision+1,updated=?,delivery_state=CASE WHEN endpoint<>? THEN NULL ELSE delivery_state END WHERE id=? AND revision=? AND baseline=?',subscription.endpoint,JSON.stringify(subscription),JSON.stringify(watches),JSON.stringify(baseline),now,subscription.endpoint,id,prior.revision,prior.baseline);if(!update.meta?.changes)return pushJson({error:'Device preferences changed during a check. Retry syncing.'},409)}
+  else await pushRun(db,'INSERT OR IGNORE INTO push_devices(id,endpoint,subscription,watches,baseline,created,updated) SELECT ?,?,?,?,?,?,? WHERE (SELECT COUNT(*) FROM push_devices)<?',id,subscription.endpoint,JSON.stringify(subscription),JSON.stringify(watches),'{}',now,now,PUSH_LIMIT);
+  const saved=await pushRow(db,'SELECT * FROM push_devices WHERE id=?',id);return saved?pushJson(pushReceipt(saved)):pushJson({error:'Background push capacity reached. Try again later.'},429)
+ }
+ if(action==='test'){
+  const row=await pushRow(db,'SELECT * FROM push_devices WHERE id=?',id);if(!row)return pushJson({error:'Enable background push first'},409);
+  // Reserve a fixed, delayed test for the unattended scheduler. Closing the page
+  // does not cancel it. The client never supplies notification content.
+  const due=now+20000,claim=await pushRun(db,"UPDATE push_devices SET last_test=?,test_due=?,test_state='queued' WHERE id=? AND (last_test IS NULL OR last_test<=?)",now,due,id,now-600000);
+  if(!claim.meta?.changes)return pushJson({error:'Please wait 10 minutes between tests'},429);
+  return pushJson({state:'queued',due:new Date(due).toISOString()},202)
+ }
+ return pushJson({error:'Not found'},404)
+}
+function pushFresh(t,now,age){const d=Date.parse(t);return Number.isFinite(d)&&d<=now+300000&&now-d<=age}
+function pushClean(value){return String(value||'').replace(/\s+/g,' ').trim().slice(0,500)}
+export function pushSnapshot(w,feeds,now){
+ if(w.kind==='road'){
+  const r=feeds.roads?.find(r=>r.road===w.road);if(!r||!pushFresh(r.observed,now,600000)||r.status==='unavailable')return null;
+  return {report:String(r.report||'').replace(/\s+/g,' ').trim().slice(0,15000),status:r.status}
+ }
+ const find=k=>feeds[k]?.reports?.find(r=>r.id===w.area);
+ if(['lifts','terrain'].includes(w.kind)){
+  const r=find('lift-terrain');if(!r||r.unavailable||!pushFresh(r.issuedAt,now,7200000)||!pushFresh(r.observedAt,now,600000))return null;
+  const list=w.kind==='lifts'?r.lifts:r.terrain?.trails||r.zones||[],out={};for(const l of list){if((w.point&&String(l.id||l.name)!==w.point)||!l.name||!l.status||l.status==='Unknown')continue;out[l.name]=l.status+(w.kind==='lifts'&&(l.openTime||l.closeTime)?' ('+(l.openTime||'?')+'–'+(l.closeTime||'?')+')':'')}
+  return Object.keys(out).length?out:null
+ }
+ if(w.kind==='snow'||(w.kind==='parking'&&['rose','alpine'].includes(w.area))){
+  const r=find('snow');if(!r||r.unavailable||r.stale||r.previousDay||!pushFresh(r.issuedAt,now,24*3600000))return null;
+  const out={};if(w.kind==='snow'){for(const s of r.stations||[])for(const [k,n] of [['last24','24h snow'],['overnight','Overnight'],['storm','Storm snow']])if(s[k]!=null&&/^\d+(?:\.\d+)?(?:\s*[-–]\s*\d+(?:\.\d+)?)?$/.test(String(s[k])))out[s.name+' '+n]=String(s[k])+'″'}
+  else for(const p of r.parking||[])if(p.status&&p.status!=='Unknown')out[p.name]=p.status;
+  return Object.keys(out).length?out:null
+ }
+ if(w.kind==='access'||w.kind==='parking'){const resort=feeds.resorts?.find(r=>r.id===w.area),p=w.kind==='access'?resort?.latestAccess:resort?.latestParking;return p?.text&&pushFresh(p.publishedAt,now,86400000)&&pushFresh(resort.relay?.observedAt,now,600000)?{[w.kind]:pushClean(p.text)}:null}
+ if(w.kind==='forecast'){
+  const r=find('mountain-forecast');if(!r||r.unavailable||r.stale||!pushFresh(r.issuedAt,now,12*3600000))return null;
+  const out={};for(const p of (r.periods||[]).slice(0,6)){if(!p.startTime||!p.shortForecast||!Number.isFinite(p.temperature))continue;const amount=String(p.detailedForecast||'').match(/(?:new |total )?snow accumulation of ([^.]+?)(?: possible| expected|\.|$)/i)?.[1]||'';out[p.startTime]=pushClean(p.shortForecast)+' · '+p.temperature+'°F'+(amount?' · '+amount:'')}
+  return Object.keys(out).length?out:null
+ }
+ return null;
+}
+export function pushChange(w,old,next){
+ if(!old||!next)return null;const label=w.kind==='road'?PUSH_ROADS[w.road]:PUSH_AREAS[w.area];
+ if(w.kind==='road'){if(old.report===next.report&&old.status===next.status)return null;if(w.mode==='closure'&&old.status!=='closure'&&next.status!=='closure'||w.mode==='chains'&&old.status!=='chains'&&next.status!=='chains')return null;
+  return {body:label+' · '+(old.status===next.status?'report changed ('+next.status+')':old.status+' → '+next.status),url:'/#roads'}}
+ let changes=Object.entries(next).filter(([k,v])=>Object.hasOwn(old,k)&&old[k]!==v);
+ if(w.kind==='snow')changes=changes.filter(([k,v])=>{const a=String(old[k]).match(/\d+(?:\.\d+)?/g)?.map(Number)||[],b=String(v).match(/\d+(?:\.\d+)?/g)?.map(Number)||[];return a.length&&b.length&&(Math.abs(a[0]-b[0])>=2||Math.abs(a.at(-1)-b.at(-1))>=2)});
+ if(w.kind==='forecast')changes=changes.filter(([k,v])=>{const a=old[k].match(/(-?\d+)°F/),b=v.match(/(-?\d+)°F/);return old[k].replace(/-?\d+°F/,'TEMP')!==v.replace(/-?\d+°F/,'TEMP')||a&&b&&Math.abs(+a[1]-+b[1])>=5});
+ if(!changes.length)return null;const text=changes.slice(0,2).map(([k,v])=>w.kind==='forecast'?'Forecast '+old[k]+' → '+v:k+': '+old[k]+' → '+v).join('; ');
+ return {body:label+' · '+text.slice(0,275)+(changes.length>2?' (+'+(changes.length-2)+' more)':''),url:'/#'+(['lifts','terrain'].includes(w.kind)?'lifts/':'resort/')+w.area}
+}
+export async function runPushTests(env,now=Date.now(),send=sendDevicePush){
+ if(!pushConfigured(env))return {state:'not_configured'};const db=env.DB;await ensurePushSchema(db);
+ const due=await pushRows(db,"SELECT * FROM push_devices WHERE test_state='queued' AND test_due<=? ORDER BY test_due LIMIT 2",now);let attempted=0,accepted=0;
+ for(const row of due){const claim=await pushRun(db,"UPDATE push_devices SET test_state='attempted',test_due=NULL WHERE id=? AND endpoint=? AND test_state='queued' AND test_due<=?",row.id,row.endpoint,now);if(!claim.meta?.changes)continue;attempted++;
+  const outcome=now-row.test_due>300000?{state:'expired_test'}:await send(env,JSON.parse(row.subscription),{title:'Tahoe Signal test',body:'Background push is working if you see this with Tahoe Signal closed.',url:'/#alerts'});
+  if(outcome.state==='expired')await pushRun(db,'DELETE FROM push_devices WHERE id=? AND endpoint=?',row.id,row.endpoint);else await pushRun(db,"UPDATE push_devices SET test_state=?,last_accepted=CASE WHEN ?='accepted' THEN ? ELSE last_accepted END WHERE id=? AND endpoint=?",outcome.state,outcome.state,now,row.id,row.endpoint);
+  if(outcome.state==='accepted')accepted++
+ }
+ return {state:'ok',attempted,accepted}
+}
+export async function runPushCycle(env,readFeed,now=Date.now(),send=sendDevicePush,force=false){
+ if(!pushConfigured(env))return {state:'not_configured'};const minute=new Date(now).getUTCMinutes();const tests=await runPushTests(env,now,send);if(!force&&minute%5!==0)return {state:'not_due',tests};const db=env.DB;await ensurePushSchema(db);
+ const lease=crypto.randomUUID(),claim=await pushRun(db,"INSERT INTO push_poll(id,next_poll,lease,state) VALUES('push',?,?,'checking') ON CONFLICT(id) DO UPDATE SET next_poll=excluded.next_poll,lease=excluded.lease,state='checking' WHERE push_poll.next_poll<=?",now+PUSH_INTERVAL,lease,now);
+ if(!claim.meta?.changes)return {state:'not_due'};
+ try{
+  const devices=await pushRows(db,'SELECT * FROM push_devices ORDER BY COALESCE(last_checked,created),created LIMIT ?',PUSH_LIMIT);if(!devices.length){await pushRun(db,"UPDATE push_poll SET state='idle',last_completed=? WHERE id='push' AND lease=?",now,lease);return {state:'idle',devices:0}}
+  const watches=devices.flatMap(d=>JSON.parse(d.watches)),has=k=>watches.some(w=>w.kind===k),feeds={};
+  // Shared source reads: snow and forecasts are staggered, and no feed is fetched for an unwatched category.
+  const forecastDue=force||minute%30===10,snowDue=force||minute%15===5,liftDue=force||(!forecastDue&&!snowDue);
+  const needs={roads:has('road'),resorts:has('access')||watches.some(w=>w.kind==='parking'&&!['rose','alpine'].includes(w.area)), 'lift-terrain':liftDue&&(has('lifts')||has('terrain')),snow:snowDue&&(has('snow')||watches.some(w=>w.kind==='parking'&&['rose','alpine'].includes(w.area))),'mountain-forecast':forecastDue&&has('forecast')};
+  await Promise.all(Object.entries(needs).filter(([,v])=>v).map(async([key])=>{try{feeds[key]=await readFeed(key)}catch{}}));
+  const receipts=[],claims=[],jobs=[];let accepted=0,attempted=0,checked=0;
+  for(const d of devices){let baseline=JSON.parse(d.baseline),changes=[],seen=false;for(const w of JSON.parse(d.watches)){const key=JSON.stringify(w),next=pushSnapshot(w,feeds,now);if(!next)continue;seen=true;const previous=baseline[key],change=pushChange(w,previous,next);if(change)changes.push(change);if(previous&&!change&&['snow','forecast'].includes(w.kind)){baseline[key]=Object.fromEntries(Object.entries(next).map(([k,v])=>[k,previous[k]??v]))}else baseline[key]=previous&&!['road','forecast','snow'].includes(w.kind)?{...previous,...next}:next}if(!seen)continue;
+   checked++;const activeWindow=now-d.daily_window<86400000,day=activeWindow?d.daily_window:now,count=activeWindow?d.daily_count:0;if(changes.length&&count<PUSH_DAILY&&attempted>=4)continue;const eligible=changes.length>0&&count<PUSH_DAILY;
+   if(eligible)attempted++;
+   claims.push(pushStmt(db,"UPDATE push_devices SET baseline=?,last_checked=?,daily_window=?,daily_count=?,delivery_state=CASE WHEN ? THEN 'attempted' WHEN ? THEN 'rate_limited' ELSE delivery_state END WHERE id=? AND revision=?",JSON.stringify(baseline),now,day,count+(eligible?1:0),+eligible,+(changes.length>0&&!eligible),d.id,d.revision));jobs.push({d,changes,eligible});
+  }
+  // Atomic baseline/attempt reservation, then delivery. A crash after reservation
+  // does not replay an uncertain OS notification or consume email quota.
+  const results=claims.length?await db.batch(claims):[];
+  await Promise.all(jobs.map(async({d,changes,eligible},i)=>{if(!results[i]?.meta?.changes||!eligible)return;const first=changes[0],outcome=await send(env,JSON.parse(d.subscription),{title:'Tahoe Signal',body:first.body+(changes.length>1?' · '+(changes.length-1)+' more watch changes':''),url:changes.length>1?'/#alerts':first.url});
+   if(outcome.state==='expired')receipts.push(pushStmt(db,'DELETE FROM push_devices WHERE id=? AND endpoint=?',d.id,d.endpoint));else receipts.push(pushStmt(db,"UPDATE push_devices SET delivery_state=?,last_accepted=CASE WHEN ?='accepted' THEN ? ELSE last_accepted END WHERE id=? AND endpoint=?",outcome.state,outcome.state,now,d.id,d.endpoint));if(outcome.state==='accepted')accepted++;
+  }));
+  await db.batch([...receipts,pushStmt(db,"UPDATE push_poll SET last_completed=?,state='ok' WHERE id='push' AND lease=?",now,lease)]);
+  return {state:'ok',devices:devices.length,checked,attempted,accepted,tests}
+ }catch{await pushRun(db,"UPDATE push_poll SET state='failed' WHERE id='push' AND lease=?",lease).catch(()=>{});return {state:'failed'}}
+}
+export const PUSH_SERVICE_WORKER=`self.addEventListener('install',event=>event.waitUntil(self.skipWaiting()));self.addEventListener('activate',event=>event.waitUntil(clients.claim()));self.addEventListener('push',event=>{let p={};try{p=event.data?.json()||{}}catch{}const url=new URL(typeof p.url==='string'?p.url:'/#alerts',self.location.origin);event.waitUntil(self.registration.showNotification(typeof p.title==='string'?p.title:'Tahoe Signal',{body:typeof p.body==='string'?p.body:'A watched Tahoe condition changed. Open Tahoe Signal for details.',icon:'/tahoe-icon.svg',tag:'tahoe-background-'+Date.now(),data:{url:url.origin===self.location.origin?url.href:self.location.origin+'/#alerts'}}))});self.addEventListener('notificationclick',event=>{event.notification.close();event.waitUntil((async()=>{const url=new URL(event.notification.data?.url||'/#alerts',self.location.origin);if(url.origin!==self.location.origin)return;const list=await clients.matchAll({type:'window',includeUncontrolled:true});for(const client of list){if(new URL(client.url).origin===url.origin){await client.navigate(url.href);await client.focus();return}}await clients.openWindow(url.href)})())});`;

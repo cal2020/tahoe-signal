@@ -11,3 +11,10 @@ test('parking address alone does not count as current access-road information',a
  c.feed={latestAccess:{text:'Parking is open. Chain controls required on Highway 50.'}};
  assert.match(vm.runInContext("categoryReport(feed,'access')",c),/Chain controls required/);
 });
+test('resort published forecast and narrative do not replace stale official snowfall',async()=>{
+ const {parseVailForecast}=await import('../worker/snow.js');
+ const html='<div class="c78 resort_commentary__body"><h2>Sunday, December 20<sup>th</sup> at 3:30 PM</h2><p>Expect overnight 5 to 9 inches of snow.</p><p>Monday: Expect another 1 to 3 inches.</p></div>\nFR.forecasts = [{"CurrentUpdated":null,"LastCached":"0001-01-01T00:00:00","ForecastData":[{"Date":"2026-12-21T08:00:00Z","SnowFallDayStandard":"4-8","SnowFallNightStandard":"0"}]}];\nFR.locations = [{"ElevationStandard":"8536"}];';
+ const f=parseVailForecast(html,new Date('2026-12-21T13:00:00Z'));
+ assert.equal(f.widget.days[0].snowDay,'4-8');assert.equal(f.widget.issuedAt,null);assert.equal(f.widget.elevation,'8536');
+ assert.equal(f.narrative.issuedAt,'2026-12-20T23:30:00.000Z');assert.deepEqual(f.narrative.amounts,[{period:'Overnight',snow:'5–9'},{period:'Monday',snow:'1–3'}]);
+});

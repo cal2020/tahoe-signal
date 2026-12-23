@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 const site='https://tahoe-signal.escape4242.chatgpt.site';
-let html=fs.readFileSync('app.html','utf8');
+let html=fs.readFileSync('app.html','utf8').replace('__TAHOE_TOPO__','data:image/jpeg;base64,'+fs.readFileSync('assets/tahoe-usgs-topo.jpg').toString('base64'));
 // Public reads go to the same durable backend without credentials. Subscription
 // changes stay on its original origin, where existing sessions remain private.
 const bootstrap=`<script>const nativeFetch=window.fetch.bind(window);window.fetch=(input,options={})=>{if(typeof input==='string'&&input.startsWith('/api/'))return nativeFetch('${site}'+input,{...options,credentials:'omit'});return nativeFetch(input,options)};</script>`;
