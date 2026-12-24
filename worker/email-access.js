@@ -1,6 +1,6 @@
-import {signEmailAccess,equalEmailSignature,emailManagementToken,validatePreferences,subscriptionDefaults,hasSelections,legacyPreferences,subscriptionAPI} from './subscriptions.js';
-const EA_PUBLIC='https://cal2020.github.io/hello-world-app/tahoe-signal/dashboard/?email=1';
-const eaJSON=(value,status=200)=>Response.json(value,{status,headers:{'Cache-Control':'private, no-store','Referrer-Policy':'no-referrer'}});
+import {signEmailAccess,equalEmailSignature,emailManagementToken,validatePreferences,subscriptionDefaults,hasSelections,legacyPreferences,subscriptionAPI,emailSessionCookie} from './subscriptions.js';
+const EA_PUBLIC='https://tahoe-signal.escape4242.chatgpt.site/';
+const eaJSON=(value,status=200,headers={})=>Response.json(value,{status,headers:{'Cache-Control':'private, no-store','Referrer-Policy':'no-referrer',...headers}});
 const eaFirst=(db,sql,...args)=>db.prepare(sql).bind(...args).first();
 export async function emailAccessAPI(request,env,flush){
  const url=new URL(request.url),origin=request.headers.get('Origin');
@@ -23,7 +23,7 @@ export async function emailAccessAPI(request,env,flush){
   const token=await emailManagementToken(env,subscriber),headers=new Headers({Authorization:'Bearer '+token});
   const cfg=await eaFirst(db,'SELECT * FROM monitor_settings WHERE id=?','owner')||{email_enabled:1};
   const response=await subscriptionAPI(new Request(url.origin+'/api/subscription',{headers}),env,cfg);
-  return eaJSON({token,settings:await response.json(),message:subscriber.version===0&&row.subscribe?'Email confirmed. Your selected alerts are enabled.':'Email confirmed. Your current settings are loaded; review and save any changes.'});
+  return eaJSON({token,settings:await response.json(),message:subscriber.version===0&&row.subscribe?'Email confirmed. Your selected alerts are enabled.':'Email confirmed. Your current settings are loaded; review and save any changes.'},200,(!origin||origin===url.origin)?{'Set-Cookie':emailSessionCookie(token)}:{});
  }
  if(url.pathname!=='/api/email-access/request')return eaJSON({error:'Not found'},404);
  const email=String(body.email||'').trim().toLowerCase(),requestId=String(body.requestId||'');
@@ -38,7 +38,7 @@ export async function emailAccessAPI(request,env,flush){
   const prior=await eaFirst(db,'SELECT * FROM subscribers WHERE email=? ORDER BY enabled DESC,created LIMIT 1',email),hash=await signEmailAccess(env,'email:'+email),ipHash=await signEmailAccess(env,'ip:'+Math.floor(now/86400000)+':'+(request.headers.get('CF-Connecting-IP')||'unknown'));
   const legacyOwner=!prior&&email===env.ALERT_TO_EMAIL?.toLowerCase()&&!(await eaFirst(db,'SELECT id FROM subscribers WHERE id=?','owner'));
   const id=prior?.id||(legacyOwner?'owner':'person-'+hash),expires=now+86400000;
-  await db.prepare(`INSERT OR IGNORE INTO email_access_requests(request_id,subscriber_id,email,email_hash,ip_hash,preferences,subscribe,created,expires) SELECT ?,?,?,?,?,?,?,?,? WHERE (SELECT COUNT(*) FROM email_access_requests WHERE email_hash=? AND created>?)=0 AND (SELECT COUNT(*) FROM email_access_requests WHERE ip_hash=? AND created>?)<5 AND (SELECT COUNT(*) FROM email_access_requests WHERE created>?)<40 AND (SELECT COUNT(*) FROM email_access_requests WHERE created>?)<10`).bind(requestId,id,email,hash,ipHash,JSON.stringify(preferences),+subscribe,now,expires,hash,now-600000,ipHash,now-3600000,now-86400000,now-3600000).run();
+  await db.prepare(`INSERT OR IGNORE INTO email_access_requests(request_id,subscriber_id,email,email_hash,ip_hash,preferences,subscribe,created,expires) SELECT ?,?,?,?,?,?,?,?,? WHERE (SELECT COUNT(*) FROM email_access_requests WHERE email_hash=? AND created>?)=0 AND (SELECT COUNT(*) FROM email_access_requests WHERE ip_hash=? AND created>?)<5 AND (SELECT COUNT(*) FROM email_access_requests WHERE created>?)<12 AND (SELECT COUNT(*) FROM email_access_requests WHERE created>?)<5`).bind(requestId,id,email,hash,ipHash,JSON.stringify(preferences),+subscribe,now,expires,hash,now-600000,ipHash,now-3600000,now-86400000,now-3600000).run();
   row=await eaFirst(db,'SELECT * FROM email_access_requests WHERE request_id=?',requestId);if(!row)return eaJSON({error:'A link was requested recently, or the verification sending limit is reached. Wait before requesting another; recent private settings links still work.'},429);
  }
  const confirmation=row.request_id+'.'+await signEmailAccess(env,'confirm:'+row.request_id+':'+row.expires+':'+row.email),id='auth-'+row.request_id;

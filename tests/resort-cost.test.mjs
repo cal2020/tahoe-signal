@@ -41,7 +41,7 @@ test('public status never scans retained outbox rows and legacy usage stays unkn
  const {archiveStatus}=await import('../worker/monitor.js'),DB=database();
  DB.sql.exec('BEGIN');for(let i=0;i<10000;i++)DB.sql.prepare("INSERT INTO email_outbox(id,event_id,payload,state,created) VALUES(?,'test','{}','accepted','2025-01-01')").run('retained-'+i);DB.sql.exec('COMMIT');
  const spy=measured(DB),status=await archiveStatus({DB:spy});
- assert.equal(spy.calls,3);assert.ok(spy.queries.every(q=>!q.query.includes('email_outbox')));assert.equal(status.email.policy.dailyLimit,80);assert.equal(status.email.policy.usedLast24Hours,null);assert.equal(status.email.policy.usageAvailable,false);assert.deepEqual(status.email.counts,[]);assert.equal(status.email.countsAvailable,false);
+ assert.equal(spy.calls,3);assert.ok(spy.queries.every(q=>!q.query.includes('email_outbox')));assert.equal(status.email.policy.dailyLimit,40);assert.equal(status.email.policy.usedLast24Hours,null);assert.equal(status.email.policy.usageAvailable,false);assert.deepEqual(status.email.counts,[]);assert.equal(status.email.countsAvailable,false);
  const budget={usedLast24Hours:7,usedLast31Days:12,routineUsedLast24Hours:3};DB.sql.prepare('INSERT INTO monitor_runs(id,started,finished,status,detail) VALUES(?,?,?,?,?)').run('receipt','2026-12-06T08:00:00.000Z','2026-12-06T08:00:03.000Z','ok',JSON.stringify({trigger:'scheduled',email:{state:'ready',accepted:0,budget}}));
  const fresh=await archiveStatus({DB:spy});assert.equal(fresh.email.policy.usedLast24Hours,7);assert.equal(fresh.email.policy.usedLast31Days,12);assert.equal(fresh.email.policy.routineUsedLast24Hours,3);assert.equal(fresh.email.policy.usageAvailable,true);assert.equal(fresh.email.policy.observedAt,'2026-12-06T08:00:03.000Z');
 });

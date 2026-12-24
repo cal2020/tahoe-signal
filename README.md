@@ -32,7 +32,7 @@ The existing Free Cloudflare Worker triggers a protected Site writer every minut
 
 Initial snapshots and imported posts are silent. Changes are queued once, with frozen email payloads and stable Resend idempotency keys. Uncertain sends retry inside a 23-hour window, then require review. Provider acceptance is distinct from inbox delivery. No automatic data deletion is configured.
 
-Each subscriber chooses highways, resorts, access/parking categories, and optionally individual lifts. Routine updates are combined into one message at most every 30 minutes by default, adjustable to 60 or 180 minutes. Highway status transitions (including chain controls) bypass that wait by default. Resort emails default to 6 AM–4 PM Pacific, adjustable per subscriber; highways remain available 24/7. Tracking and history continue after hours, while quieted resort changes are not replayed the next morning. A digest preserves each included event, source and observation time; it does not collapse the history into a latest-only snapshot. New sends reserve at most 80 messages per rolling 24 hours, 48 routine messages per rolling 24 hours, and 2,400 messages per rolling 31 days. These conservative limits are shared across all subscribers, count attempted messages as well as accepted ones, and cover this monitor only; other applications share the Resend account quota. Existing uncertain sends retain their frozen payload and original idempotency key. Budget-deferred events remain archived and queued. Limits apply to test messages too. A delivery lock prevents overlapping drains. Provider quota errors back off rather than discarding queued changes.
+Each subscriber chooses highways, resorts, access/parking categories, and optionally individual lifts. Routine updates are combined into one message at most every 30 minutes by default, adjustable to 60 or 180 minutes. Highway status transitions (including chain controls) bypass that wait by default. Resort emails default to 6 AM–4 PM Pacific, adjustable per subscriber; highways remain available 24/7. Tracking and history continue after hours, while quieted resort changes are not replayed the next morning. A digest preserves each included event, source and observation time; it does not collapse the history into a latest-only snapshot. New sends reserve at most 40 messages per rolling 24 hours, 24 routine messages per rolling 24 hours, and 1,000 messages per rolling 31 days. These conservative limits are shared across all subscribers, count attempted messages as well as accepted ones, and cover this monitor only; other applications share the Resend account quota. Existing uncertain sends retain their frozen payload and original idempotency key. Budget-deferred events remain archived and queued. Limits apply to test messages too. A delivery lock prevents overlapping drains. Provider quota errors back off rather than discarding queued changes.
 
 Deploy both the dashboard Worker and the stateless Cloudflare scheduler/relay to enable this policy in production; building or publishing dashboard source alone does not update the cron runner. The status endpoint reports the active background service policy and reservations. X ingestion is not connected yet.
 
@@ -110,4 +110,63 @@ Email signup exposes topic choices, frequency (30 minutes, hourly, every 3 hours
 
 Choose highways, resorts, categories or individual lifts, frequency, detail and Pacific resort hours in My alerts. Enter an email and request confirmation. A new subscriber stays disabled until confirming, and confirmation starts from current history. Existing subscriptions remain unchanged until an authenticated save. Verification GETs never activate email; confirmation uses an expiring one-use POST. Private management links are scoped to one address, expire after 30 days and use URL fragments that the app removes before further navigation. Mail contains both management and unsubscribe access. Use another email ends the browser session without pausing the previous subscription.
 
-Verification mail shares the existing outbox, provider idempotency and 80/day sending cap. Requests are bounded to one per address per ten minutes, five per IP per hour, ten globally per hour and forty per day. Limited requests return a clear retry error. Expired unsent confirmations are cancelled. Pending verification records are retained for eight days with bounded cleanup. Migrations 0008 and 0009 add the indexed request table and email lookup; history, saved settings and sending-ledger proof are preserved. No new runtime secret or billing change is required.
+Verification mail shares the existing outbox, provider idempotency and 40/day sending cap. Requests are bounded to one per address per ten minutes, five per IP per hour, ten globally per hour and forty per day. Limited requests return a clear retry error. Expired unsent confirmations are cancelled. Pending verification records are retained for eight days with bounded cleanup. Migrations 0008 and 0009 add the indexed request table and email lookup; history, saved settings and sending-ledger proof are preserved. No new runtime secret or billing change is required.
+
+### December 20 audit
+The snow page now retrieves six independent official measuring-area reports (four source systems); Northstar missing notice does not imply road or parking availability. Historic seasonal winter closures are excluded from active closure estimates. Verified email management links use the canonical Site origin and are remembered on the same browser for the token lifetime. Shared email attempt reservations are 40/rolling 24h, 24 routine/rolling 24h, and 1,000/rolling 31d; other projects use the same provider quota and are not included in the app ledger.
+
+### Independent condition coverage and source audit (December 20, 2026)
+
+The mountain view separates three observation types: official resort snow readings, hourly USDA NRCS SNOTEL snowpack depth/water equivalent, and NWS forecast text at each independent station area. Station snowpack-depth change is **not** snowfall. The reported snow stake's location and issue time are preserved; older resort reports (>12h) are explicitly labeled. Palisades Tahoe's published resort-wide storm/season totals are distinct from its six named measuring stations. Mt. Rose XML supplies parking labels, wind, chutes, terrain parks and lift states. Vail ski-trail coverage is derived from unique official ski-trail IDs when supplied. No absent station total is filled with an invented zero.
+
+The road page retains five Caltrans archived corridor reports and additionally provides read-only point controls from [Caltrans Districts 3 and 10](https://cwwp2.dot.ca.gov/chain-controls.html), restricted to the mountain routes. Individual point status and record times are shown; a no-restriction point does not establish a clear corridor. A directional traffic hold is explicitly called out even when the report also contains chain controls. The camera directory uses both districts without the previous fixed 50-row cap; the SR-88 Pine Grove camera is on the foothill approach, not at the resort. Official mountain webcam links supplement still imagery.
+
+NDOT has suspended approval of developer API keys. Nevada 511 public road conditions and map remain linked for NV-431, NV-207, Nevada US-50 and Nevada I-80. Automated conditions for these Nevada segments are not asserted, and no undocumented/key-gated endpoint is called. This is an outstanding data coverage limitation.
+
+New read-only endpoints: `/api/snow-stations` (USDA hourly CSV), `/api/chain-points` (Caltrans CC JSON), `/api/mountain-forecast` (NWS point forecasts). These do not write monitor history or enqueue emails. Public source failures are independently surfaced, and partial district coverage is labeled.
+
+### Background Web Push (Home Screen and supported desktop browsers)
+
+The device watch list is independent of email subscriptions. Use **My alerts → Background notifications → Enable background push** from a supported browser; on iOS/iPadOS 16.4+ launch the Home Screen web app. Add highway or mountain watches, then use **Send background test** and close the app or lock the device. The test is persisted for the protected minute scheduler (eligible after 20 seconds); the status screen distinguishes queued, push-provider accepted, rejected and uncertain outcomes. Provider acceptance does not prove that the OS displayed the notification.
+
+- Stable P-256 VAPID public key and private JWK are runtime bindings `PUSH_VAPID_PUBLIC` and `PUSH_VAPID_PRIVATE` (the latter is a secret; never rotate it without re-enrollment). The Worker uses native WebCrypto per RFC 8291/8292. Provider HTTPS origins are allowlisted and redirects rejected.
+- The existing protected Sites-managed scheduler continues its road/resort/email cycle. Device tests are checked each successful minute; conditional push watch polling occurs at five-minute boundaries, with lift/terrain polls staggered around snow (15-minute) and forecast (30-minute) reads. Archived road/access data must be fresh. No devices or unwatched sources incur extra weather feed reads. This initial deployment supports at most 12 devices, four automatic deliveries per poll and 12 automatic attempts per device per 24-hour window; missed checks and provider errors can delay or suppress delivery. Notifications are not an emergency warning system.
+- No alert sends on first baseline, missing or stale data. A device capability is stored locally and hashed at rest; no device email or personal identity is required. Subscriptions can be disabled individually; expired endpoints are removed. The independent push tables are additive and included in maintenance export review. The push path never consumes the email outbox or provider quota. Test and routine notifications are reserved before sending, and ambiguous network results are not replayed.
+- Production verification: confirm `/api/push/config` is configured and its last poll advances, run `npm test`, and perform the installed iPhone test. Do not claim handset display from a server receipt.
+
+### Share Tahoe Signal
+The persistent top-right Share control invokes the platform's native share sheet when supported. It always shares the public homepage URL (never the current URL, private preferences or email-management tokens). If sharing is unsupported, it copies the public link or offers a selectable link when clipboard access fails. A bounded powder-and-snowflake burst plays on tap and respects reduced-motion settings.
+
+### Map: cumulative snowfall forecast
+
+The overview's geographic map now separates measured SNOTEL snowpack depth (blue)
+from NWS grid forecast new snowfall (purple). Tap 1d through 7d to compare the same
+cumulative window across all six ski areas. Each marker opens its forecast grid
+elevation, source issue time, exact Pacific time window and seven totals.
+The keyless `/api/snowfall-forecast` feed uses six independently located NWS
+Sacramento/Reno grids. It starts at the next complete six-hour UTC interval,
+sums only contiguous nonoverlapping periods in the requested window, converts
+the NWS units to inches, and reports a missing/partial window instead of zero.
+Grid elevations are not claimed to be summit measurements. Forecast data is
+cached for ten minutes and fetched only when that map layer is selected.
+Mountain map callouts use collision-aware placement with leader lines and original
+geographic anchors; road observations retain their independent reports.
+
+### Location focus and regional forecast context
+
+On Overview, manually choose a Tahoe area or explicitly request device location.
+The map centers on that point only within its covered geography. The focus tabs
+rank the nearest three tracked ski areas by straight-line distance, show their
+official snow reports, point/grid forecasts and lift states with source times,
+and highlight nearby road observations and camera links. Outside Tahoe the view
+shows tracked ski areas for trip planning, not purported local road conditions.
+Device coordinates are kept in page memory only and are not sent to the server.
+Use Update my location to refresh the device position or clear to restore the
+regional view. Nearest-mountain weather is a named NWS point, not a forecast
+for the device coordinates.
+
+Cumulative forecast markers remain direct NWS grid values. If a newer NWS
+winter storm alert from the same office overlaps the window, show an amber
+outline and the regional alert's snowfall guidance, timing, and issuance.
+Regional ranges must not overwrite the grid totals or be read as resort-specific
+measurements.

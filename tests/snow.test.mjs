@@ -1,0 +1,20 @@
+import test from 'node:test';import assert from 'node:assert/strict';import {parseVailSnow,parsePalisadesSnow,parseRoseSnow} from '../worker/snow.js';
+test('official Epic snow numbers retain true zero, unknown and timestamp',()=>{const p=parseVailSnow('FR.snowReportSettings = {"UseSummitSnowReadings":true};\nFR.snowReportData = {"TwentyFourHourSnowfall":{"Inches":"0"},"BaseDepth":{"Inches":"29"},"LastUpdatedText":"Updated December 18, 2026 at 6:43 AM PST"};','northstar');assert.equal(p.stations[0].last24,'0');assert.equal(p.stations[0].base,'29');assert.equal(p.stations[0].last48,null);assert.equal(p.issuedAt,'2026-12-18T14:43:00.000Z')});
+test('Palisades and Alpine measurements stay separate at each elevation',()=>{const data={Resorts:[{Name:'Palisades Tahoe',SnowReport:{LastUpdate:'2026-12-20T19:02:33-0800',BaseArea:{Name:'Palisades Base, el. 6200',Last24HoursIn:'1',BaseIn:'19'},Station4:{Name:'Alpine Base, el. 6950',Last24HoursIn:'2',BaseIn:'22'}}}]};const a=parsePalisadesSnow(data);assert.equal(a[0].stations[0].last24,'1');assert.equal(a[1].stations[0].last24,'2');assert.equal(a[1].stations[0].base,'22')});
+test('Mt Rose XML distinguishes unknown snowfall from true zero and captures published lift and parking',()=>{const p=parseRoseSnow('<Skirose><Updated_Time>December 20, 2026 5:14 pm</Updated_Time><Snow_Total><New_Snow>-</New_Snow><Base_Depth>32-44"</Base_Depth><Storm_Total>0</Storm_Total></Snow_Total><Lift_Status><Northwest_Express>SCHED 9:00 AM</Northwest_Express></Lift_Status><Parking><Main_Lot_Parking>Open</Main_Lot_Parking></Parking></Skirose>');assert.equal(p.issuedAt,'2026-12-21T01:14:00.000Z');assert.equal(p.stations[0].last24,null);assert.equal(p.stations[0].storm,'0');assert.equal(p.stations[0].base,'32-44');assert.deepEqual(p.lifts,[{name:'Northwest Express',status:'SCHED 9:00 AM'}]);assert.equal(p.parking[0].status,'Open')});
+test('parking address alone does not count as current access-road information',async()=>{
+ const {readFileSync}=await import('node:fs'),vm=await import('node:vm');
+ const html=readFileSync('app.html','utf8'),f=html.split('\n').find(l=>l.startsWith('function categoryReport'));
+ const c=vm.createContext({esc:String,dateTime:String,Date});vm.runInContext(f,c);
+ c.feed={latestAccess:{text:'Parking reservations at 175 Hwy 50. Lot is open.'}};
+ assert.match(vm.runInContext("categoryReport(feed,'access')",c),/resort-road access is unknown/);
+ c.feed={latestAccess:{text:'Parking is open. Chain controls required on Highway 50.'}};
+ assert.match(vm.runInContext("categoryReport(feed,'access')",c),/Chain controls required/);
+});
+test('resort published forecast and narrative do not replace stale official snowfall',async()=>{
+ const {parseVailForecast}=await import('../worker/snow.js');
+ const html='<div class="c78 resort_commentary__body"><h2>Sunday, December 20<sup>th</sup> at 3:30 PM</h2><p>Expect overnight 5 to 9 inches of snow.</p><p>Monday: Expect another 1 to 3 inches.</p></div>\nFR.forecasts = [{"CurrentUpdated":null,"LastCached":"0001-01-01T00:00:00","ForecastData":[{"Date":"2026-12-21T08:00:00Z","SnowFallDayStandard":"4-8","SnowFallNightStandard":"0"}]}];\nFR.locations = [{"ElevationStandard":"8536"}];';
+ const f=parseVailForecast(html,new Date('2026-12-21T13:00:00Z'));
+ assert.equal(f.widget.days[0].snowDay,'4-8');assert.equal(f.widget.issuedAt,null);assert.equal(f.widget.elevation,'8536');
+ assert.equal(f.narrative.issuedAt,'2026-12-20T23:30:00.000Z');assert.deepEqual(f.narrative.amounts,[{period:'Overnight',snow:'5–9'},{period:'Monday',snow:'1–3'}]);
+});

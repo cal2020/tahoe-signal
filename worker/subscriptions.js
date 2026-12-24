@@ -5,7 +5,11 @@ const SS_ROADS=['80','50','88','89','267'];
 const ssRun=(db,q,...args)=>db.prepare(q).bind(...args).run();
 const ssFirst=(db,q,...args)=>db.prepare(q).bind(...args).first();
 const ssRows=async(db,q,...args)=>(await db.prepare(q).bind(...args).all()).results||[];
-const ssJSON=(d,status=200)=>Response.json(d,{status,headers:{'Cache-Control':'private, no-store'}});
+const ssJSON=(d,status=200,headers={})=>Response.json(d,{status,headers:{'Cache-Control':'private, no-store',...headers}});
+const SS_COOKIE='tahoe_email_session';
+export function emailSessionCookie(token=''){const expires=Number(token.split('.')[1]);const age=token&&Number.isFinite(expires)?Math.max(0,Math.floor((expires-Date.now())/1000)):0;return SS_COOKIE+'='+token+'; Path=/api; Max-Age='+age+'; Secure; HttpOnly; SameSite=Lax'}
+export function emailSessionFromCookie(request){if(request.headers.get('X-Tahoe-Ignore-Session')==='1')return null;const token=(request.headers.get('Cookie')||'').split(/;\s*/).find(v=>v.startsWith(SS_COOKIE+'='))?.slice(SS_COOKIE.length+1);return /^(?:owner|person-[a-f0-9]{64})\.\d{13}\.[a-f0-9]{64}$/.test(token||'')?token:null}
+
 export const subscriptionDefaults=()=>({roads:[],resorts:{},cadenceMinutes:30,verbosity:'standard',urgentRoads:true,quietResorts:true,hours:{start:'06:00',end:'16:00'}});
 export function validatePreferences(value){
  if(!value||typeof value!=='object'||Array.isArray(value))throw Error('Choose alert preferences');
@@ -37,9 +41,9 @@ export function resortWindowOpen(p,value=Date.now()){
  if(!p.quietResorts)return true;const t=pacificParts(value),clock=t.hour+':'+t.minute;return clock>=p.hours.start&&clock<p.hours.end;
 }
 function ssSameDay(a,b){const x=pacificParts(a),y=pacificParts(b);return x.year===y.year&&x.month===y.month&&x.day===y.day}
-export // Only what an alert shows counts; a resort rewording a status that still reads the same is not a change.
+// Only what an alert shows counts; a resort rewording a status that still reads the same is not a change.
 const shown=l=>l&&{status:l.status,openTime:l.openTime,closeTime:l.closeTime};
-function selectedLiftChanges(event,choice){
+export function selectedLiftChanges(event,choice){
  let next,old;try{next=JSON.parse(event.report).lifts||[];old=JSON.parse(event.old_report||'{"lifts":[]}').lifts||[]}catch{return []}
  const before=new Map(old.map(l=>[l.id,l])),after=new Map(next.map(l=>[l.id,l]));
  return [...new Set([...before.keys(),...after.keys()])].filter(id=>(choice==='all'||choice.includes(id))&&JSON.stringify(shown(before.get(id)))!==JSON.stringify(shown(after.get(id))));
@@ -93,15 +97,16 @@ async function ssIdentity(request,env){
  if(request.headers.get('X-Tahoe-Email-Only')==='1')return null;
  const user=request.headers.get('oai-authenticated-user-id'),email=request.headers.get('oai-authenticated-user-email')?.trim().toLowerCase();
  if(!user||user.length>300||!email||email.length>254||!/^\S+@\S+\.\S+$/.test(email))return null;
- const key='person-'+await ssHash(user),bound=await ssFirst(env.DB,'SELECT id FROM subscribers WHERE user_key=?',key);if(bound)return {id:bound.id,key,email};const owner=await ssFirst(env.DB,'SELECT user_key FROM subscribers WHERE id=?','owner');return {id:email===env.ALERT_TO_EMAIL?.toLowerCase()&&(!owner?.user_key||owner.user_key===key)?'owner':key,key,email};
+ const key='person-'+await ssHash(user),bound=await ssFirst(env.DB,'SELECT id FROM subscribers WHERE user_key=?',key);if(bound)return {id:bound.id,key,email};const byEmail=await ssFirst(env.DB,'SELECT id FROM subscribers WHERE email=? ORDER BY enabled DESC,created LIMIT 1',email);if(byEmail)return {id:byEmail.id,key,email};const owner=await ssFirst(env.DB,'SELECT user_key FROM subscribers WHERE id=?','owner');return {id:email===env.ALERT_TO_EMAIL?.toLowerCase()&&(!owner?.user_key||owner.user_key===key)?'owner':key,key,email};
 }
 export async function subscriptionAPI(request,env,cfg){
  const user=await ssIdentity(request,env);
- if(!user)return request.method==='GET'&&!request.headers.has('Authorization')?ssJSON({signedIn:false}):ssJSON({error:'This email link has expired or is invalid. Request a new settings link.'},401);
+ if(!user)return request.method==='GET'&&!request.headers.has('Authorization')?ssJSON({signedIn:false}):ssJSON({error:'This email link has expired or is invalid. Request a new settings link.'},401,{'Set-Cookie':emailSessionCookie()});
  const db=env.DB,prior=await ssFirst(db,'SELECT * FROM subscribers WHERE id=?',user.id),legacy=user.id==='owner';
  if(request.method==='GET'){
   const prefs=prior?JSON.parse(prior.preferences):legacy?legacyPreferences(cfg):subscriptionDefaults();
-  return ssJSON({signedIn:true,email:prior?.email||user.email,accountEmail:user.email,emailChangePending:!!prior&&prior.email!==user.email,subscribed:prior?!!prior.enabled:legacy&&!!cfg.email_enabled,existing:(!!prior&&prior.version>0)||legacy,saved:!!prior,version:prior?.version||0,preferences:prefs,delivery:{resortWindowOpen:resortWindowOpen(prefs),timezone:'America/Los_Angeles',counts:[],countsAvailable:false,lastDelivered:prior?.last_delivered||null},serviceEmailEnabled:!!cfg.email_enabled,deliveryReady:!!(cfg.email_enabled&&emailDeliveryReady(env))});
+  let browserHeaders={};const origin=request.headers.get('Origin');if(prior&&prior.email.toLowerCase()===user.email.toLowerCase()&&(!origin||origin===new URL(request.url).origin)){const bearer=request.headers.get('Authorization');const validToken=bearer?.match(/^Bearer ((?:owner|person-[a-f0-9]{64})\.\d{13}\.[a-f0-9]{64})$/)?.[1];const token=validToken||await emailManagementToken(env,prior);if(token)browserHeaders={'Set-Cookie':emailSessionCookie(token)}}
+  return ssJSON({signedIn:true,email:prior?.email||user.email,accountEmail:user.email,emailChangePending:!!prior&&prior.email!==user.email,subscribed:prior?!!prior.enabled:legacy&&!!cfg.email_enabled,existing:(!!prior&&prior.version>0)||legacy,saved:!!prior,version:prior?.version||0,preferences:prefs,delivery:{resortWindowOpen:resortWindowOpen(prefs),timezone:'America/Los_Angeles',counts:[],countsAvailable:false,lastDelivered:prior?.last_delivered||null},serviceEmailEnabled:!!cfg.email_enabled,deliveryReady:!!(cfg.email_enabled&&emailDeliveryReady(env))},200,browserHeaders);
  }
  if(request.method!=='POST')return ssJSON({error:'Method not allowed'},405);
  const origin=request.headers.get('Origin');if(origin&&origin!==new URL(request.url).origin&&!(origin==='https://cal2020.github.io'&&request.headers.has('Authorization')))return ssJSON({error:'Cross-origin write denied'},403);
