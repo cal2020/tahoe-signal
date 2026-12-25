@@ -755,8 +755,11 @@ const parkingRules={
       }},
       village:{always:{ // Heavenly Village, gondola
         state:'paid',price:null,
-        text:'Use the paid city garage at 1 Bellamy Ct. The resort page does not give the price.',
+        // Price: cityofslt.gov/2389, read 2026-12-24. Height: the ParkMe and Parkopedia listings, because the city page gives none.
+        text:'Use the city garage at 1 Bellamy Ct. The city charges $1.25 per 20 minutes, up to $25 a day, and double on holidays.',
         details:[
+          'The city counts Christmas and New Year\'s Eve as holidays, so plan on up to $50 a day then.',
+          'Parking directories list a height limit of 7 ft 11 in, so check the sign first with a tall truck or a roof box.',
           'The garage is for day parking only.',
           'The City of South Lake Tahoe runs the garage, not Heavenly.',
           'Stagecoach Lodge and Boulder Lodge are free every day with no reservation.'
@@ -894,6 +897,8 @@ const parkingRules={
   }
 };
 parkingRules.alpine=parkingRules.palisades; // one resort with one booking site
+// Everything above is for winter 2026-27. Outside it, even an "every day" rule has to be checked again.
+const parkingSeason=['2026-11-01','2027-05-31'];
 
 function parkingIsDay(day){
   const date=new Date(day+'T00:00:00Z');
@@ -918,8 +923,8 @@ function parkingFor(area,base,day,people,late=false){
   // A missing group size counts as 3 or fewer, so nobody is wrongly told it is free.
   const forGroup=value=>Array.isArray(value)?value[people>=4?1:0]:value;
   let rule,notes=[];
-  if(lodge.always)rule=lodge.always;
-  else if(!parkingIsDay(day)||day<resort.covers[0]||day>resort.covers[1]||resort.unsure?.[day]){
+  if(lodge.always&&!(parkingIsDay(day)&&(day<parkingSeason[0]||day>parkingSeason[1])))rule=lodge.always;
+  else if(lodge.always||!parkingIsDay(day)||day<resort.covers[0]||day>resort.covers[1]||resort.unsure?.[day]){
     rule={state:'check',price:null,text:resort.unsure?.[day]||'Check the resort parking page before you drive. There is no confirmed rule for this day.',details:[]};
   }else{
     notes=Object.entries(lodge.notes||{}).filter(([start])=>day.startsWith(start)).map(([,note])=>note);
