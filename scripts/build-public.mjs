@@ -3,7 +3,8 @@ const site='https://tahoe-signal.escape4242.chatgpt.site';
 let html=fs.readFileSync('app.html','utf8').replace('__TAHOE_TOPO__','data:image/jpeg;base64,'+fs.readFileSync('assets/tahoe-usgs-topo.jpg').toString('base64'));
 // Public reads go to the same durable backend without credentials. Subscription
 // changes stay on its original origin, where existing sessions remain private.
-const bootstrap=`<script>const nativeFetch=window.fetch.bind(window);window.fetch=(input,options={})=>{if(typeof input==='string'&&input.startsWith('/api/'))return nativeFetch('${site}'+input,{...options,credentials:'omit'});return nativeFetch(input,options)};</script>`;
+// Private email links and phone notifications belong to the main site, so this copy says where they are.
+const bootstrap=`<script>window.tahoePublicCopy=true;document.documentElement.classList.add('public-copy')</script><script>const nativeFetch=window.fetch.bind(window);window.fetch=(input,options={})=>{if(typeof input==='string'&&input.startsWith('/api/'))return nativeFetch('${site}'+input,{...options,credentials:'omit'});return nativeFetch(input,options)};</script>`;
 html=html.replace('<head>','<head>'+bootstrap).replace('href="/alerts"','href="#alerts"');
 // Preserve normal anchor fallbacks on the GitHub Pages project subpath.
 html=html.replaceAll('href="/"','href="#overview"').replaceAll('href="/sources"','href="#sources"');

@@ -18,7 +18,7 @@ function harness(){
   modal(title,body){node('modalTitle').textContent=title;node('modalBody').innerHTML=body;node('modalBackdrop').classList.add('open')},closeModal(){closed++;node('modalBackdrop').classList.remove('open')},
   fetch:async(url,options)=>{requests.push({url,options});const next=responses.shift();if(next instanceof Error)throw next;return Response.json(next)}});
  const config=source.slice(source.indexOf('const resorts='),source.indexOf('\nlet state=')),controller=source.slice(source.indexOf('function renderResorts(){'),source.indexOf('\nfunction normaliseEvent'));
- const click=source.slice(source.indexOf("document.addEventListener('click',"),source.indexOf("\ntsq('#alertForm')"));
+ const click=source.slice(source.indexOf("document.addEventListener('click',"),source.indexOf("\ntsq('#savedRules').onchange"));
  vm.runInContext([line('const esc='),config,line('function savedList('),line('function dateTime('),line('function liftRows('),line('function categoryReport('),controller,line('function navigate('),line('function historyReplace('),line('function resortDetail('),line('function roadStatusLabel('),line('function formatRoadReport('),line('function trip('),click].join('\n'),context);
  return {state,nodes,context,requests,responses,location,run:code=>vm.runInContext(code,context),get closed(){return closed},get focused(){return focused},click(dataset){let prevented=false;for(const handler of listeners.click||[])handler({preventDefault(){prevented=true},target:{closest:()=>({dataset})}});return prevented},buildTrip(index){vm.runInContext('trip()',context);node('destination').value=String(index);node('tripForm').onsubmit({preventDefault(){}});return node('modalBody').innerHTML}};
 }
