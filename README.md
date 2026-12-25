@@ -112,7 +112,7 @@ Lifts & terrain asks which lodge you are starting from, remembers it on that dev
 
 ### Plan a day
 
-The parking card also compares the lodges of a mountain for the day you pick: what each one reaches, which lifts that depends on, the National Weather Service forecast and alerts for that day, and how many open runs suit the easiest level in your group. With a lodge picked, plan B names the lodges that still get you there if a key lift closes. The plan can be shared as text.
+The parking card also compares the lodges of a mountain for the day you pick: what each one reaches, which lifts that depends on, the National Weather Service forecast and alerts for that day, the roads in, and how many open runs suit the easiest level in your group. With a lodge picked, plan B names the lodges that still get you there if a key lift closes. The plan can be shared as text.
 
 - **Lift status counts only for the day it describes:** today while lifts run or are about to, and tomorrow once the resort posts its plan. Any other day shows what each lodge depends on, never today's closures. Heavenly lists every lift as closed overnight, so tomorrow there is always planned this way until morning.
 - **"Easy blues"** means groomed blue runs. The resorts do not grade blues any further.

@@ -27,10 +27,10 @@ test('at night, when Heavenly lists every lift as closed, tomorrow is still plan
 });
 test('an evening plan posted by the resort counts for tomorrow, not for today or later',async()=>{
  const app=await at(evening,{'*':'Scheduled',2775:'Closed'});assert.match(app.words(),/The resort’s plan as of/);assert.match(rows(app)[0],/Planned: Upper California\. Not planned: Nevada side, Tamarack and Lower Nevada/);assert.match(app.words(),/Sky Express is not planned, so you lose/);
- app.press({planDay:'0'});assert.match(app.words(),/No current lift status for the rest of today/);app.run("dayPlan.pick='2026-12-26';renderDayPlan()");assert.match(app.words(),/The lift plan for this day is not out yet/);
+ app.press({planDay:'0'});assert.match(app.words(),/No lift is open right now, so this shows/);app.run("dayPlan.pick='2026-12-26';renderDayPlan()");assert.match(app.words(),/The lift plan for this day is not out yet/);
 });
 test('a stale or missing lift report never fills in the plan',async()=>{
- const old=await at(morning,skyShut,undefined,{minutesAgo:180});assert.match(old.words(),/No current lift status/);assert.doesNotMatch(old.words(),/Cut off|is closed/);
+ const old=await at(morning,skyShut,undefined,{minutesAgo:180});assert.match(old.words(),/There is no current lift report/);assert.doesNotMatch(old.words(),/Cut off|is closed/);
  const none=page({now:morning,stored:{'ts-liftBase':'{"heavenly":"ca"}'}});await none.open('heavenly');assert.match(none.words(),/Depends on .*Sky Express/);
 });
 test('runs that suit the group count only where you can ski and get back',async()=>{
@@ -47,3 +47,10 @@ test('sharing sends the plan as plain text with the source',async()=>{
  assert.doesNotMatch(text,/  /);for(const part of [/^Heavenly, Thu, Dec 24 \(1 to 3 in the car\)/,/California Lodge: /,/Plan B: Sky Express is closed/,/skiheavenly\.com/,/tahoe-signal/])assert.match(text,part);
 });
 test('without a lodge picked, every lodge is compared and a plan B is offered once you pick',async()=>{const app=await at(morning,skyShut,{});assert.equal(rows(app).length,4);assert.match(app.words(),/Pick your lodge above to see a plan B/);app.run("chooseAccessBase('ca')");assert.match(app.words(),/Plan B from California Lodge/)});
+test('the roads in are shown as they are now, for today and tomorrow only',async()=>{
+ const road=(id,status,report,at=evening)=>({id,status,report,source:'https://roads.dot.ca.gov/',fetchedAt:at}),segment=(status,secondary=[])=>({id:'1',segment:'x',status,secondary});
+ const app=page({now:evening,roads:[road('50','chains','Chains are required'),road('80','clear','No traffic restrictions are reported for this area.'),road('89','report','Something else'),road('88','clear','No traffic restrictions',new Date(Date.parse(evening)-3600000).toISOString()),road('267','closure','Is closed at Brockway Summit')],nevada:{groups:[{route:'SR-207',segments:[segment('Snow',['Chains required']),segment('No Report')]},{route:'SR-431',segments:[segment('No Report')]}]}});await app.open('heavenly');
+ assert.match(app.words(),/Roads right now: US-50, chain controls\. Kingsbury Grade \(NV-207\), the way up to Stagecoach and Boulder, snow, chains required\. Road reports/);
+ await app.open('palisades');assert.match(app.words(),/Roads right now: I-80, no restrictions\. SR-89, a report to read\./);await app.open('northstar');assert.match(app.words(),/SR-267, closure reported\./);await app.open('kirkwood');assert.match(app.words(),/SR-88, not confirmed\./,'An hour old is not now');await app.open('rose');assert.match(app.words(),/Mt\. Rose Highway \(NV-431\), no current report\./);
+ app.run("dayPlan.pick='2026-12-27';renderDayPlan()");assert.doesNotMatch(app.words(),/Roads right now/);
+});
