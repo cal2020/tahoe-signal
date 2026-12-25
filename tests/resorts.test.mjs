@@ -2,6 +2,7 @@ import test from 'node:test';import assert from 'node:assert/strict';import {rea
 import {database,ownerAllHours} from './database.mjs';
 import {parseLiftFeed,parseRelay,postCategories,recordResortData,resortStatus,resortEmail,fetchResortData,parsePalisadesFeed,parseNorthstarNotices,liftLabel,changedLifts} from '../worker/resorts.js';
 import {flushOutbox,monitorAPI,runMonitor} from '../worker/monitor.js';
+import {selectedLiftChanges} from '../worker/subscriptions.js';
 const fixture=name=>readFileSync('tests/fixtures/'+name+'-lifts.html','utf8');
 const cfg={email_enabled:1,roads:'["80"]',resorts:'["heavenly","kirkwood"]',resort_kinds:'["lifts","access","parking"]'};
 const lift=()=>({ok:true,...parseLiftFeed(fixture('heavenly'),'heavenly')});
@@ -38,4 +39,20 @@ test('an older cached lift page is not recorded as a change',async()=>{
  const DB=database(),env={DB},at=m=>new Date(Date.parse('2026-12-24T16:30:00Z')+m*60000).toISOString(),current=lift();current.lifts[0].status='Open';current.issuedAt=at(0);await recordResortData(env,result(current),cfg);
  const old=lift();old.issuedAt=at(-7);const r=await recordResortData(env,result(old),cfg);assert.equal(r.changes,0);assert.deepEqual(r.failed,[]);
  const next=lift();next.lifts[0].status='Closed';next.issuedAt=at(2);assert.equal((await recordResortData(env,result(next),cfg)).changes,1);
+});
+test('an app update that reads old wording better is not a lift change, and real changes still alert',async()=>{
+ const at=m=>new Date(Date.parse('2026-12-25T17:00:00Z')+m*60000).toISOString(),mail={ALERT_FROM_EMAIL:'from@test.invalid',ALERT_TO_EMAIL:'owner@test.invalid'};
+ const page=(m,...statuses)=>{let html=fixture('heavenly');for(const s of statuses)html=html.replace('"Status": "Scheduled"','"Status": "'+s+'"');return {ok:true,...parseLiftFeed(html,'heavenly'),issuedAt:at(m)}};
+ // The version published on December 22 stored "OnHold" as Unknown.
+ const stored=()=>{const l=page(0,'OnHold');l.lifts=l.lifts.map(x=>x.rawStatus==='OnHold'?{...x,status:'Unknown'}:x);return l};
+ assert.equal(stored().lifts.filter(l=>l.status==='Unknown').length,1);
+ const count=(DB,q)=>DB.sql.prepare('SELECT COUNT(*) n FROM '+q).get().n,changes="road_events WHERE kind='lift-change'",text=DB=>resortEmail(mail,DB.sql.prepare('SELECT * FROM '+changes+' ORDER BY rowid DESC').get()).text;
+ const quiet=database();await recordResortData({DB:quiet},result(stored()),cfg);
+ assert.equal((await recordResortData({DB:quiet},result(page(1,'OnHold')),cfg)).changes,0);assert.equal(count(quiet,changes),0);assert.equal(count(quiet,'email_outbox'),0);
+ assert.equal(JSON.parse(quiet.sql.prepare("SELECT report FROM road_state WHERE road='resort:heavenly'").get().report).holds,1,'the better reading is still stored');
+ await recordResortData({DB:quiet},result(page(2,'Open')),cfg);assert.equal(count(quiet,'email_outbox'),1);assert.match(text(quiet),/: On-Hold → Open/);
+ // A real change in the same check as the update: only that lift is listed.
+ const mixed=database();await recordResortData({DB:mixed},result(stored()),cfg);await recordResortData({DB:mixed},result(page(1,'OnHold','Open')),cfg);
+ assert.equal(count(mixed,'email_outbox'),1);assert.equal(text(mixed).match(/ → /g).length,1);assert.match(text(mixed),/: Scheduled → Open/);
+ const event=mixed.sql.prepare('SELECT * FROM '+changes).get();assert.equal(selectedLiftChanges(event,'all').length,1,'subscribers see one change too');
 });

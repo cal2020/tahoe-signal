@@ -57,13 +57,15 @@ export async function recordResortData(env,result,cfg){
   // Resort sites sometimes serve an older cached page. Older news is not a change (PR #20),
   // unless the source keeps serving it for 30 minutes or the stored time was in the future.
   let oldReport=null;try{oldReport=old?.report?JSON.parse(old.report):null}catch{}
+  // Read stored lifts the way new ones are read, so an app update on its own is not a lift change.
+  if(Array.isArray(oldReport?.lifts))oldReport.lifts=oldReport.lifts.map(l=>l.status==='Unknown'?{...l,status:liftStatus(l.rawStatus)}:l);
   const storedIssuedAt=Date.parse(oldReport?.issuedAt),recent=Date.parse(r.observedAt)-Date.parse(old?.observed)<=1800000&&storedIssuedAt<=Date.now()+300000;
   const staleLift=r.lift.ok&&recent&&Date.parse(r.lift.issuedAt)<storedIssuedAt;
   if(staleLift){}else if(r.lift.ok){
    const snapshot={...r.lift,id:r.id,source:config.liftSource,observedAt:r.observedAt};delete snapshot.ok;
    const report=JSON.stringify(snapshot),hash=await rsHash(JSON.stringify(r.lift.lifts)),id=crypto.randomUUID();
-   if(old?.hash!==hash){
-    const event={id,road:key,time:r.observedAt,previous_time:old?.observed||null,old_status:old?.status||null,new_status:'lifts',old_report:old?.report||null,report,source:config.liftSource,kind:old?'lift-change':'lift-baseline',published:r.lift.issuedAt};
+   if(old?.hash!==hash&&JSON.stringify(oldReport?.lifts)!==JSON.stringify(r.lift.lifts)){
+    const event={id,road:key,time:r.observedAt,previous_time:old?.observed||null,old_status:old?.status||null,new_status:'lifts',old_report:oldReport?JSON.stringify(oldReport):old?.report||null,report,source:config.liftSource,kind:old?'lift-change':'lift-baseline',published:r.lift.issuedAt};
     statements.push(db.prepare('INSERT INTO road_events(id,road,time,previous_time,old_status,new_status,old_report,report,source,kind,published) VALUES(?,?,?,?,?,?,?,?,?,?,?)').bind(...Object.values(event)));
     if(old){changes++;const shownChange=!oldReport||liftFacts(oldReport.lifts)!==liftFacts(r.lift.lifts);if(shownChange&&cfg.email_enabled&&resortSubscribed(cfg,r.id,['lifts']))statements.push(db.prepare('INSERT INTO email_outbox(id,event_id,payload,state,created) VALUES(?,?,?,?,?)').bind(id,id,'','queued',r.observedAt))}
    }
