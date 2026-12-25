@@ -110,6 +110,14 @@ Lifts & terrain asks which lodge you are starting from, remembers it on that dev
 - **Connections** are fixed geography in `accessMaps` in `app.html`, read from each resort's own trail map: Heavenly 2026-27, Northstar and Palisades Tahoe 2025-26, Mt. Rose 2025, Kirkwood 2022. When a resort adds or removes a lift or link, edit it there; `tests/lodge-access.test.mjs` checks that every ID still matches the feed's name for it.
 - **Left out on purpose:** expert-only runs, hiking and shuttles. Mt. Rose publishes no trail status, so a closed connecting trail there cannot be shown.
 
+### Where to park
+
+Lifts & terrain shows the parking rule for every lodge on the day you pick: whether to reserve, until what time, what it costs for the people in the car, where to book and the cancel-by time. The trip brief carries the same rule for its destination.
+
+- **Rules** are in `parkingRules` in `app.html`, copied from each resort's own page, with a link and the date they were checked. They cover the 2026-27 season.
+- **Each autumn,** update the dates, the source and the checked date there, and the matching list in `tests/parking-rules.test.mjs`. A day outside the dates a resort lists shows "Check first" instead of a guess.
+- **Not shown:** how many spaces are left. No resort publishes that.
+
 ## External public dashboard
 
 `node scripts/build-public.mjs` builds `dist/public/index.html` for the GitHub Pages public dashboard. Roads, resorts, history, weather and cameras read the existing public backend without credentials. Cross-origin reads are restricted to the GitHub Pages origin and strip identity headers. The public dashboard calls the protected email API with a private email token; no ChatGPT account is required. Existing managed storage and delivery stay in place.

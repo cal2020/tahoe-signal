@@ -1,0 +1,28 @@
+// Runs the whole page script against made-up or recorded reports, at a chosen moment.
+import {readFileSync} from 'node:fs';
+import vm from 'node:vm';
+const html=readFileSync('app.html','utf8');
+export const pageSource=html.match(/<script type="module">([\s\S]*?)<\/script>/)[1];
+export const accessBlock=pageSource.slice(pageSource.indexOf('const accessMaps='),pageSource.indexOf('const accessBases='));
+export const plain=value=>JSON.parse(JSON.stringify(value));
+export function clockAt(iso){const at={now:Date.parse(iso)};return {at,Date:class extends Date{constructor(...args){if(args.length)super(...args);else super(at.now)}static now(){return at.now}}}}
+export function page({now='2026-12-24T18:00:00Z',lifts=null,forecast=null,stored={}}={}){
+ const markup=html.slice(0,html.indexOf('<script type="module">')),storage=new Map(Object.entries(stored)),elements=new Map(),handlers={},clock=clockAt(now),feeds={lifts,forecast},shared=[];
+ const make=id=>({id,textContent:'',innerHTML:'',value:({archiveRange:'night',eventKindFilter:'all',alertRoad:'80',alertKind:'any'})[id]||'',hidden:false,checked:false,disabled:false,style:{},dataset:{},handlers:{},classList:{add(){},remove(){},contains:()=>false,toggle(){}},setAttribute(){},addEventListener(type,fn){(this.handlers[type]||=[]).push(fn)},scrollIntoView(){},focus(){},closest:()=>null});
+ for(const m of markup.matchAll(/\bid="([^"]+)"/g))elements.set(m[1],make(m[1]));
+ const document={hidden:false,addEventListener(type,fn){(handlers[type]||=[]).push(fn)},querySelector:s=>s.startsWith('#')?elements.get(s.slice(1))||null:null,querySelectorAll:()=>[],createElement:()=>make('new')};
+ const context=vm.createContext({document,window:{history:{replaceState(){}},scrollTo(){},addEventListener(){}},location:{hash:'#overview'},localStorage:{getItem:k=>storage.get(k)||null,setItem:(k,v)=>storage.set(k,v)},navigator:{clipboard:{writeText:async text=>{shared.push(text)}}},
+  fetch:async url=>url==='/api/lift-terrain'&&feeds.lifts?Response.json({reports:feeds.lifts,retrievedAt:new Date(clock.at.now).toISOString()}):url==='/api/mountain-forecast'&&feeds.forecast?Response.json(feeds.forecast):Response.json({},{status:503}),
+  setTimeout:()=>0,clearTimeout(){},setInterval:()=>0,Response,AbortSignal,URL,Blob,Intl,Date:clock.Date,JSON,Object,Array,Set,Map,Number,String,Math,encodeURIComponent});
+ vm.runInContext(pageSource,context);
+ const run=code=>vm.runInContext(code,context),settle=async()=>{for(let i=0;i<8;i++)await new Promise(setImmediate)};
+ return {elements,storage,feeds,clock:clock.at,shared,run,settle,plan:()=>elements.get('dayPlanResults').innerHTML,card:()=>elements.get('liftAccess').innerHTML,
+  words:()=>elements.get('dayPlanResults').innerHTML.replace(/<[^>]+>/g,' ').replace(/&#39;/g,"'").replace(/&amp;/g,'&').replace(/\s+/g,' ').trim(),
+  async open(area='heavenly'){await settle();run("navigate('lifts/"+area+"')");await settle()},
+  press(dataset){const button={id:'',dataset,closest:selector=>selector==='button'||selector.startsWith('button,')?button:null,classList:{toggle(){},contains:()=>false},matches:()=>false};for(const fn of handlers.click||[])fn({target:button,preventDefault(){}})}};
+}
+// A Heavenly report built from the page's own lodge map, every lift open unless said otherwise.
+export function heavenly(run,lifts={},{minutesAgo=1,now,trails=[]}={}){
+ const map=plain(run("accessMaps.heavenly")),ids=[...new Set([...map.links.map(l=>l[2]).filter(id=>!Array.isArray(id)),...map.zones.flatMap(z=>z[3]?.lifts||[])])];
+ return {id:'heavenly',source:'https://x.test',issuedAt:new Date(now-minutesAgo*60000).toISOString(),observedAt:new Date(now).toISOString(),lifts:ids.map(id=>({id,name:map.names[id]||id,area:'',status:lifts[id]||lifts['*']||'Open',openTime:null,closeTime:null})),terrain:{open:0,closed:0,unknown:0,total:trails.length,trails}};
+}
