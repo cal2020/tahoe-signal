@@ -4,30 +4,63 @@ import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
 import {accessBlock,pageSource,plain} from './page-harness.mjs';
 const block=pageSource.slice(pageSource.indexOf('const planTrailZones='),pageSource.indexOf('const dayPlanLevels='));
-const {accessMaps,planBackups,planGrade,planRuns,planRunsList,planWeather}=vm.runInNewContext(accessBlock+block+';({accessMaps,planBackups,planGrade,planRuns,planRunsList,planWeather})',{Intl,Date});
+const {accessMaps,accessFrom,planReach,planBackups,planGrade,planRuns,planRunsList,planWeather}=vm.runInNewContext(accessBlock+block+';({accessMaps,accessFrom,planReach,planBackups,planGrade,planRuns,planRunsList,planWeather})',{Intl,Date});
 const backups=(area,base,...rest)=>plain(planBackups(area,base,...rest)),find=(list,lift)=>list.find(k=>k.lift.startsWith(lift));
-const lodges=Object.entries(accessMaps).flatMap(([id,map])=>(id==='palisades'?['palisades','alpine']:[id]).flatMap(area=>Object.keys(map.bases).map(base=>[area,base,map])));
+const lodges=Object.entries(plain(accessMaps)).flatMap(([id,map])=>(id==='palisades'?['palisades','alpine']:[id]).flatMap(area=>Object.keys(map.bases).map(base=>[area,base,map])));
 const report=(map,lifts={},trails=[])=>({lifts:[...new Set([...map.links.map(l=>l[2]).filter(id=>!Array.isArray(id)),...map.zones.flatMap(z=>z[3]?.lifts||[])])].map(id=>({id,name:id,status:lifts[id]||lifts['*']||'Open'})),terrain:{trails}});
 
+// Can you ski and ride from one place to another? A plain search, written separately from the page's own solver.
+const walk=(map,from,runs)=>{const seen=new Set([from]),queue=[from];while(queue.length){const at=queue.pop();for(const [a,b,by] of map.links)if(a===at&&!seen.has(b)&&runs(by)){seen.add(b);queue.push(b)}}return seen};
+const areasOf=(area,base,map)=>map.zones.filter(([,,,o])=>!o?.on||o.on===area).map(([node,label,,o])=>({node,label,own:node===base||(o?.hide||[]).includes(base)}));
+const reachable=(area,base,map,runs)=>{const from=walk(map,base,runs),home=map.links.some(([a,,by])=>a===base&&!Array.isArray(by)&&!(map.connectors||[]).includes(by)&&runs(by));return areasOf(area,base,map).filter(z=>z.own?home:from.has(z.node)&&walk(map,z.node,runs).has(base)).map(z=>z.label)};
+
 test('losing Sky Express costs California Lodge the Nevada side, and the other three lodges still get there',()=>{
- const sky=find(backups('heavenly','ca'),'Sky');assert.deepEqual(sky.lost,['Nevada side','Tamarack','Lower Nevada']);assert.equal(sky.all,false);
- for(const base of ['stage','boulder','village'])assert.deepEqual(sky.options.find(o=>o.base===base).gets,['Nevada side','Tamarack','Lower Nevada'],base);
- const back=find(backups('heavenly','stage'),'Sky');assert.deepEqual([back.lost,back.strands],[[],['Upper California']],'From Nevada, Sky is the way home');assert.deepEqual(back.options.map(o=>o.base),['ca'],'A lodge that is stuck the same way is no plan B');
+ const sky=find(backups('heavenly','ca'),'Sky');assert.deepEqual([sky.lost,sky.all,sky.none,sky.stuck],[['Nevada side','Tamarack','Lower Nevada'],false,false,[]]);
+ assert.deepEqual(sky.options.map(o=>o.base).sort(),['boulder','stage','village']);assert.ok(sky.options.every(o=>!o.part&&o.gets.length===3));
 });
-test('with live status, a lodge whose own way up is shut is not offered',()=>{
- const reports={heavenly:report(accessMaps.heavenly,{2775:'Closed',2782:'Closed',2784:'Closed',2783:'Closed'})},sky=find(backups('heavenly','ca',reports),'Sky');
- assert.equal(sky.down,true);assert.deepEqual(sky.options.map(o=>o.base).sort(),['boulder','stage']);assert.equal(find(backups('heavenly','ca',reports),'Powderbowl').down,false);
- const night={heavenly:report(accessMaps.heavenly,{'*':'Scheduled',2775:'Closed'})};assert.deepEqual(find(backups('heavenly','ca',night,true),'Sky').options.map(o=>o.base).sort(),['boulder','stage','village']);
-});
-test('every plan B on every mountain is true when checked by hand-rolled reachability',()=>{
- let checked=0;
- for(const [area,base,map] of lodges)for(const k of backups(area,base)){
-  const reach=from=>{const seen=new Set([from]),queue=[from];while(queue.length){const at=queue.pop();for(const [a,b,by] of map.links)if(a===at&&by!==k.id&&!seen.has(b)){seen.add(b);queue.push(b)}}return seen};
-  const node=label=>map.zones.find(z=>z[1]===label&&(!z[3]?.on||z[3].on===area)),here=reach(base);
-  for(const label of k.lost)assert.ok(!here.has(node(label)[0]),area+' '+base+' '+k.lift+' '+label);for(const label of k.strands)assert.ok(here.has(node(label)[0])&&!reach(node(label)[0]).has(base));
-  for(const o of k.options){assert.notEqual(o.base,base);for(const label of o.gets){const z=node(label),own=z[0]===o.base||(z[3]?.hide||[]).includes(o.base);assert.ok(own||reach(o.base).has(z[0])&&reach(z[0]).has(o.base),area+' '+base+' '+k.lift+' → '+o.base+' '+label);checked++}for(const label of o.oneway){const z=node(label);assert.ok(reach(o.base).has(z[0])&&!reach(z[0]).has(o.base));checked++}}
+test('when only the way back is lost, the advice is to stay out of that area, never to change lodge',()=>{
+ for(const [area,base,lift,stuck] of [['heavenly','stage','Sky','Upper California'],['heavenly','boulder','Sky','Upper California'],['heavenly','village','Sky','Upper California'],['kirkwood','village','TC Express','Timber Creek'],['kirkwood','village','Iron Horse','Backside'],['rose','main','Zephyr','Slide side'],['rose','winters','Northwest','Main Lodge side'],['palisades','valley','Base to Base Gondola (to Palisades)','Alpine side'],['alpine','alpine','Base to Base Gondola (to Alpine)','Olympic Valley side']]){
+  const k=find(backups(area,base),lift);assert.deepEqual([k.lost,k.stuck,k.options,k.none],[[],[stuck],[],false],area+' '+base+' '+lift);
  }
- assert.ok(checked>40,String(checked));assert.deepEqual(backups('heavenly','nowhere'),[]);assert.deepEqual(backups('nowhere','ca'),[]);
+});
+test('losing the only lift at a lodge means you cannot get onto the mountain from there',()=>{
+ for(const [area,base,lift] of [['heavenly','village','Gondola'],['heavenly','stage','Stagecoach'],['heavenly','boulder','Boulder Chair'],['kirkwood','timber','TC Express'],['rose','main','Northwest'],['rose','winters','Zephyr']])assert.equal(find(backups(area,base),lift).none,true,area+' '+base);
+ for(const [area,base,lift] of [['heavenly','ca','Powderbowl'],['heavenly','boulder','North Bowl']]){const k=find(backups(area,base),lift);assert.deepEqual([k.none,k.all],[false,true],area+' '+base)}
+});
+test('every plan B on every mountain holds up against a separate search',()=>{
+ let checked=0;for(const [area,base,map] of lodges){
+  const all=()=>true,had=reachable(area,base,map,all),lifts=[...new Set(map.links.map(l=>l[2]).filter(id=>!Array.isArray(id)))],told=new Map(backups(area,base).map(k=>[k.id,k]));
+  for(const id of lifts){const runs=by=>by!==id,left=reachable(area,base,map,runs),gone=had.filter(z=>!left.includes(z)),from=walk(map,base,runs),k=told.get(id),where=area+' '+base+' '+id;if(!k){assert.deepEqual(gone,[],where+' should have been mentioned');continue}
+   const own=new Set(areasOf(area,base,map).filter(z=>z.own).map(z=>z.label)),stuck=gone.filter(l=>!own.has(l)&&from.has(areasOf(area,base,map).find(z=>z.label===l).node));assert.deepEqual(k.stuck,stuck,where);assert.deepEqual(k.lost,gone.filter(l=>!own.has(l)&&!stuck.includes(l)),where);
+   for(const o of k.options){const gets=reachable(area,o.base,map,runs);assert.notEqual(o.base,base);assert.ok(o.gets.length&&o.gets.every(z=>gets.includes(z)),where+' '+o.base);assert.ok(gets.length>left.length,where+': '+o.base+' must beat staying put');assert.equal(o.total,gets.length);assert.equal(o.part,o.gets.length<k.lost.length);checked++}
+   const others=Object.keys(map.bases).filter(b=>b!==base&&reachable(area,b,map,runs).some(z=>k.lost.includes(z)));if(!k.options.length)assert.deepEqual(k.elsewhere,others,where);}
+ }
+ assert.ok(checked>15,String(checked));assert.deepEqual(backups('heavenly','nowhere'),[]);assert.deepEqual(backups('nowhere','ca'),[]);
+});
+test('with random closures, holds and shut trails, there-and-back is right and agrees with the lodge card',()=>{
+ let seed=20261225,checked=0;const random=()=>(seed=(seed*1103515245+12345)%2147483648)/2147483648,states=['Open','Open','Open','Open','Scheduled','Weather risk','Hold','Closed','Closed for day','Unknown'];
+ for(const [area,base,map] of lodges)for(let round=0;round<120;round++){
+  const status={},trails=[...new Set(map.links.flatMap(l=>Array.isArray(l[2])?l[2]:[]))].map(id=>({id,area:'x',status:random()<.15?'Closed':'Open'})),ids=[...new Set(map.links.map(l=>l[2]).filter(id=>!Array.isArray(id)))];for(const id of ids)status[id]=states[Math.floor(random()*states.length)];
+  if(!ids.some(id=>status[id]==='Open'&&!(map.connectors||[]).includes(id)))continue;
+  const r=report(map,status,trails),reports=area==='palisades'||area==='alpine'?{palisades:r,alpine:r}:{[area]:r},shut=new Set(trails.filter(t=>t.status==='Closed').map(t=>t.id)),runs=by=>Array.isArray(by)?!by.length||!by.every(id=>shut.has(id)):['Open','Scheduled','Weather risk'].includes(status[by]);
+  const got=plain(planReach(area,reports)(base)),want=reachable(area,base,map,runs),where=area+' '+base+' '+round;assert.deepEqual(map.zones.filter(z=>got.both.includes(z[0])&&(!z[3]?.on||z[3].on===area)).map(z=>z[1]),want,where);
+  const card=plain(accessFrom(area,base,reports)).zones.filter(z=>['yes','planned','risk','oneway'].includes(z.kind)&&z.backTier<=2).map(z=>z.label),own=areasOf(area,base,map).filter(z=>z.own).map(z=>z.label);assert.deepEqual([...card].sort(),want.filter(z=>!own.includes(z)).sort(),where+' lodge card');checked++;
+ }
+ assert.ok(checked>1200,String(checked));
+});
+test('before opening, the plan and the lodge card agree on what the resort means to open',()=>{
+ let seed=7,checked=0;const random=()=>(seed=(seed*1103515245+12345)%2147483648)/2147483648,states=['Scheduled','Scheduled','Scheduled','Weather risk','Hold','Closed'];
+ for(const [area,base,map] of lodges)for(let round=0;round<60;round++){
+  const status={},trails=[...new Set(map.links.flatMap(l=>Array.isArray(l[2])?l[2]:[]))].map(id=>({id,area:'x',status:random()<.5?'Closed':'Open'}));for(const id of [...map.links.map(l=>l[2]).filter(id=>!Array.isArray(id)),...map.zones.flatMap(z=>z[3]?.lifts||[])])status[id]??=states[Math.floor(random()*states.length)];
+  if(!Object.values(status).some(s=>s==='Scheduled'||s==='Weather risk'))continue;const r=report(map,status,trails),reports=area==='palisades'||area==='alpine'?{palisades:r,alpine:r}:{[area]:r},got=plain(planReach(area,reports)(base)),own=areasOf(area,base,map).filter(z=>z.own).map(z=>z.node);
+  assert.deepEqual(got.both.filter(n=>!own.includes(n)).sort(),plain(accessFrom(area,base,reports)).zones.filter(z=>['yes','planned','risk','oneway'].includes(z.kind)&&z.backTier<=2).map(z=>z.node).sort(),area+' '+base+' '+round);checked++;
+ }
+ assert.ok(checked>600,String(checked));
+});
+test('a lodge whose own lifts are shut is never offered',()=>{
+ const reports={heavenly:report(accessMaps.heavenly,{2774:'Closed',2845:'Closed',2782:'Hold'})},reach=planReach('heavenly',reports);assert.deepEqual([reach('boulder').home,reach('village').home,reach('stage').home],[false,false,true]);
+ for(const k of backups('heavenly','ca',reports))assert.ok(!k.options.some(o=>['boulder','village'].includes(o.base)),k.lift);
+ const kirkwood={kirkwood:report(accessMaps.kirkwood,{3185:'Closed'})};assert.equal(planReach('kirkwood',kirkwood)('timber').home,false);assert.deepEqual(plain(planReach('kirkwood',kirkwood)('village').there),['timber']);
 });
 test('trail wording from every feed is graded, and "Very Difficult" is never an easy run',()=>{
  const grades={green:['Green','Easy','Easiest','Beginner'],blue:['Blue','Intermediate','More Difficult'],hard:['Black','DoubleBlack','Double Blue','Very Difficult','Most Difficult','Advanced','Expert','Extreme']};
