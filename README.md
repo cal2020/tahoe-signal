@@ -102,6 +102,14 @@ A successful archive response with stale or missing lifts can recover fresh offi
 
 Email signup exposes topic choices, frequency (30 minutes, hourly, every 3 hours, or at most once every 24 hours), detail (brief, standard, full reports), prompt highway alerts and Pacific resort hours before explicit opt-in. These settings remain editable in My alerts. Brief emails contain headlines and source links; standard includes current road reports or selected lift changes; full adds previous road reports or resort source snapshots. Existing subscriptions keep their choices until edited. Shared limits can delay delivery, and selecting prompt highway alerts bypasses the routine interval.
 
+### Access from your lodge
+
+Lifts & terrain asks which lodge you are starting from, remembers it on that device, and shows which parts of the mountain are reachable from there and whether you can get back. It names the lift or connecting trail responsible, marks what changed since the last check that day, and tags the key links in the lift list. The same summary appears on that resort's Mountains page. Each key link keeps the ordinary Watch on screen button.
+
+- **Status** comes only from the official lift and trail reports already on the page. Scheduled, weather-flagged and unlisted lifts are never shown as open, and a report older than two hours is labeled as last known.
+- **Connections** are fixed geography in `accessMaps` in `app.html`, read from each resort's own trail map: Heavenly 2026-27, Northstar and Palisades Tahoe 2025-26, Mt. Rose 2025, Kirkwood 2022. When a resort adds or removes a lift or link, edit it there; `tests/lodge-access.test.mjs` checks that every ID still matches the feed's name for it.
+- **Left out on purpose:** expert-only runs, hiking and shuttles. Mt. Rose publishes no trail status, so a closed connecting trail there cannot be shown.
+
 ## External public dashboard
 
 `node scripts/build-public.mjs` builds `dist/public/index.html` for the GitHub Pages public dashboard. Roads, resorts, history, weather and cameras read the existing public backend without credentials. Cross-origin reads are restricted to the GitHub Pages origin and strip identity headers. The public dashboard calls the protected email API with a private email token; no ChatGPT account is required. Existing managed storage and delivery stay in place.
