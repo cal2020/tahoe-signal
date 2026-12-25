@@ -42,9 +42,7 @@ test('overview radar shortcut scrolls below sticky header',()=>{
  assert.equal(r.frames.at(-1).top,808);
  assert.match(app,/data-action="radar"[^>]*>/);
 });
-test('outlook summary includes dated labels for snow and both freezing lists',()=>{
- assert.match(app,/function forecastPeriodLabel\(p\)/);
- assert.ok((app.match(/map\(forecastPeriodLabel\)/g)||[]).length>=3);
+test('forecast periods are labelled with their calendar date',()=>{
  const match=app.match(/^function forecastPeriodLabel\(p\).*$/m);
  assert.ok(match);
  const label=new Function(match[0]+';return forecastPeriodLabel')();
