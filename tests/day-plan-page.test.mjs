@@ -163,3 +163,11 @@ test('storm warnings that have not been checked for an hour say when they were',
  const app=page({now:evening,forecast:JSON.parse(readFileSync('tests/fixtures/forecast-evening.json','utf8'))});await app.open('heavenly');app.press({planDay:'1'});assert.doesNotMatch(app.words(),/last checked at/);
  app.clock.now+=61*60000;app.run('renderDayPlan()');assert.match(app.words(),/Storm warnings were last checked at 9:31 PM\./);
 });
+test('wording the feed leaves open is shown in the resort’s own words',async()=>{
+ // Lift states from the site’s own history: Palisades and Alpine at 9:00 AM on December 24, 2026.
+ const raw={587:'Windy Conditions',595:'Delayed',603:'Windy Conditions',613:'Windy Conditions',849:'Windy Conditions',991:'Windy Conditions',990:'Open to Mid-Station Only'},shut={589:'Closed',605:'Closed',998:'Closed',999:'Closed'};
+ const app=page({now:'2026-12-24T17:01:49Z',stored:{'ts-liftBase':'{"palisades":"valley"}'}}),t=Date.parse('2026-12-24T17:01:49Z');
+ app.feeds.lifts=['palisades','alpine'].map(id=>{const r=mountain(app.run,id,{...Object.fromEntries(Object.keys(raw).map(k=>[k,'Unknown'])),...shut},{now:t});r.lifts=r.lifts.filter(l=>alpineLifts.includes(l.id)===(id==='alpine')).map(l=>({...l,rawStatus:raw[l.id]||l.status}));return r});await app.open('palisades');
+ assert.match(rows(app)[0],/Reaches the upper mountain, High Camp and Shirley Lake\. Not confirmed: the Alpine side \(Base to Base Gondola \(to Alpine\) is listed as “Windy Conditions”\)\./);assert.match(rows(app)[0],/Upper mountain: Siberia Express is listed as “Windy Conditions”\./);assert.doesNotMatch(app.words(),/no confirmed status/);
+ app.press({accessBase:'valley'});assert.match(app.card(),/is listed as “Windy Conditions”/);
+});
