@@ -155,6 +155,10 @@ test('runs that start at the top of a shut lift, tubing, and areas that are too 
  const first=await at('2026-12-24T16:30:00Z',{'*':'Scheduled',2773:'Open'},{'ts-liftBase':'{"heavenly":"village"}'},{trails});first.press({planLevel:'green'});assert.match(rows(first)[0],/Heavenly Village .* 3 green runs once the scheduled lifts run\./);assert.doesNotMatch(rows(first)[0],/No green runs open/);
  const evening=await at('2026-12-24T23:45:00Z',{},{'ts-liftBase':'{"heavenly":"stage"}'},{trails,closeTime:'3:30 PM'});evening.press({planLevel:'green'});assert.match(rows(evening)[0],/1 green run open where you can ski and get back, 1 groomed\. 2 more are out of reach\./);
 });
+test('closing times are read as "4:00 PM" and as "16:00"',async()=>{
+ const app=page({});for(const [text,minutes] of [['11:30 AM',690],['1:00 PM',780],['12:00 PM',720],['12:15 AM',15],['4 PM',960],['16:00',960],['09:00',540],['8:30',510]])assert.equal(app.run('dayPlanMinutes('+JSON.stringify(text)+')'),minutes,text);for(const text of ['','dusk','16',null])assert.equal(app.run('dayPlanMinutes('+JSON.stringify(text)+')'),Infinity,String(text));
+ const late=await at('2026-12-24T23:45:00Z',{},{'ts-liftBase':'{"heavenly":"stage"}'},{closeTime:'15:30'});assert.match(late.words(),/Too late for Upper California and Tamarack: the last lift back was due at 15:30\./);
+});
 test('storm warnings that have not been checked for an hour say when they were',async()=>{
  const app=page({now:evening,forecast:JSON.parse(readFileSync('tests/fixtures/forecast-evening.json','utf8'))});await app.open('heavenly');app.press({planDay:'1'});assert.doesNotMatch(app.words(),/last checked at/);
  app.clock.now+=61*60000;app.run('renderDayPlan()');assert.match(app.words(),/Storm warnings were last checked at 9:31 PM\./);

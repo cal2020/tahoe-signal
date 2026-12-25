@@ -997,7 +997,7 @@ const dayPlanDay=()=>dayPlan.pick&&dayPlan.pick>=dayPlanToday()?dayPlan.pick:day
 const dayPlanTones={open:'op-open',reserve:'op-hold',paid:'op-neutral',check:'op-neutral'};
 function dayPlanBases(area){const map=accessMap(area),mine=accessBase(area),own=area==='alpine'?'alpine':'';return Object.keys(map.bases).sort((a,b)=>(b===mine)-(a===mine)||(b===own)-(a===own))}
 // A reservation stops mattering once its cut-off time has passed that day.
-const dayPlanMinutes=text=>{const [,h,m,half]=String(text).match(/^(\d+)(?::(\d+))? ?([AP]M)$/i)||[];return h?(Number(h)%12+(/p/i.test(half)?12:0))*60+Number(m||0):Infinity};
+const dayPlanMinutes=text=>{const [,h,m,half]=String(text).match(/^(\d{1,2})(?::(\d\d))? ?([AP]M)?$/i)||[];return h&&(m||half)?(half?Number(h)%12+(/p/i.test(half)?12:0):Number(h))*60+Number(m||0):Infinity}; // "4:00 PM" or "16:00"
 function dayPlanPark(area,base,day){const p=parkingFor(area,base,day,dayPlan.people);return !p?.until||day!==dayPlanToday()||dayPlanClock(Date.now())<dayPlanMinutes(p.until)?p:parkingFor(area,base,day,dayPlan.people,true)}
 function dayPlanParking(p,key){return '<small>'+esc(p.text)+'</small>'+(p.booking?'<small><a class="textlink" href="'+esc(p.booking.url)+'" target="_blank" rel="noopener">Book at '+esc(p.booking.label)+'</a></small>':'')+(p.details.length?'<details data-plan-more="'+key+'"><summary>More on parking here</summary>'+p.details.map(d=>'<small>'+esc(d)+'</small>').join('')+'</details>':'')}
 // Which part of the lodge map each trail list area belongs to. An area that is not here is never counted as reachable.
