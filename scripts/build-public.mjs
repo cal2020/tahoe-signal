@@ -9,5 +9,6 @@ html=html.replace('<head>','<head>'+bootstrap).replace('href="/alerts"','href="#
 html=html.replaceAll('href="/"','href="#overview"').replaceAll('href="/sources"','href="#sources"');
 html=html.replace(/href="\/(roads|mountains|sources|alerts|history|cameras|weather)"/g,'href="#$1"');
 html=html.replace('<body>','<body>'+['overview','roads','mountains','sources','alerts','history','cameras','weather'].map(id=>'<span hidden id="'+id+'"></span>').join(''));
+html=html.replace(/href="\/(privacy|apple-touch-icon\.png|tahoe-icon\.svg)"/g,'href="'+site+'/$1"');
 fs.mkdirSync('dist/public' ,{recursive:true});fs.writeFileSync('dist/public/index.html',html);
 console.log('Built public GitHub Pages dashboard');

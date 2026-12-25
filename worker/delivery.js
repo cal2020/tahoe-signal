@@ -1,3 +1,4 @@
+import {roadChangeWords,pacificStamp} from './road-scope.js';
 import {resortEmail} from './resorts.js';
 import {emailTransportConfigured,sendAlertTransport} from './scheduler.js';
 import {d1CanSpend} from './d1-budget.js';
@@ -22,7 +23,7 @@ export async function emailBudget(db,now=Date.now()){
 function dpOriginalPayload(env,event,target){
  const e=filterEventForSubscriber(event,target.preferences),names={'80':'I-80','50':'US-50','88':'SR-88','89':'SR-89','267':'SR-267'};
  if(e.road.startsWith('resort:'))return resortEmail({...env,ALERT_TO_EMAIL:target.email},e);
- return {from:env.ALERT_FROM_EMAIL,to:[target.email],subject:'[Tahoe Signal] '+names[e.road]+' · '+(e.old_status===e.new_status?'Report updated':e.old_status+' → '+e.new_status),text:names[e.road]+' road report changed.\n\nObserved: '+e.time+'\nPrevious observation: '+e.previous_time+'\nStatus: '+e.old_status+' → '+e.new_status+'\n\nNEW REPORT\n'+e.report+'\n\nPREVIOUS REPORT\n'+e.old_report+'\n\nOfficial source: '+e.source+'\nDashboard: https://tahoe-signal.escape4242.chatgpt.site/#history\n\nObservation times are not exact closure/reopening times. Reports can describe local or scheduled restrictions. Check the official report before travel.'};
+ return {from:env.ALERT_FROM_EMAIL,to:[target.email],subject:'[Tahoe Signal] '+names[e.road]+' · '+(e.old_status===e.new_status?'Report updated':roadChangeWords(e.old_status,e.new_status)),text:names[e.road]+' road report changed.\n\nObserved: '+pacificStamp(e.time)+'\nPrevious observation: '+pacificStamp(e.previous_time)+'\nStatus: '+roadChangeWords(e.old_status,e.new_status)+'\n\nNEW REPORT\n'+e.report+'\n\nPREVIOUS REPORT\n'+e.old_report+'\n\nOfficial source: '+e.source+'\nDashboard: https://tahoe-signal.escape4242.chatgpt.site/#history\n\nObservation times are not exact closure/reopening times. Reports can describe local or scheduled restrictions. Check the official report before travel.'};
 }
 export function readableResortReport(raw){
  if(!raw)return 'Not recorded';
@@ -36,8 +37,8 @@ export function subscriberPayload(env,event,target){
  if(!mode)return original;
  const e=filterEventForSubscriber(event,target.preferences);
  const links='Official source: '+e.source+'\nHistory: https://tahoe-signal.escape4242.chatgpt.site/#history';
- if(mode==='brief')return {...original,text:original.subject+'\nObserved: '+e.time+'\n'+links};
- if(mode==='standard'&&!e.road.startsWith('resort:'))return {...original,text:original.subject+'\nObserved: '+e.time+'\n\n'+e.report+'\n\n'+links+'\n\nReports may describe local or scheduled restrictions. Check official sources before travel.'};
+ if(mode==='brief')return {...original,text:original.subject+'\nObserved: '+pacificStamp(e.time)+'\n'+links};
+ if(mode==='standard'&&!e.road.startsWith('resort:'))return {...original,text:original.subject+'\nObserved: '+pacificStamp(e.time)+'\n\n'+e.report+'\n\n'+links+'\n\nReports may describe local or scheduled restrictions. Check official sources before travel.'};
  if(mode==='full'&&e.road.startsWith('resort:'))return {...original,text:original.text+'\n\nCURRENT SOURCE REPORT\n'+readableResortReport(e.report)+'\n\nPREVIOUS SOURCE REPORT\n'+readableResortReport(e.old_report)};
  return original;
 }
@@ -88,7 +89,7 @@ async function dpPrepare(env,targets,now,budget){
    const chosen=[];let size=0;
    for(const entry of groups[kind]){const payload=subscriberPayload(env,entry.event,target);if(chosen.length&&(chosen.length>=40||size+payload.text.length>150000))break;size+=payload.text.length;chosen.push({...entry,payload})}
    const id='digest-'+kind+'-'+crypto.randomUUID(),members=chosen.map(x=>x.item.id),token=await unsubscribeToken(env,target.id),manage=await emailManagementToken(env,target);
-   const payload={from:env.ALERT_FROM_EMAIL,to:[target.email],subject:chosen.length===1?chosen[0].payload.subject:'[Tahoe Signal] '+chosen.length+' '+(kind==='urgent'?'road status changes':'updates')+' · '+new Date(now).toISOString(),text:'Tahoe Signal '+(kind==='urgent'?'road alerts':'digest')+' · '+chosen.length+' update(s). All observed changes remain in the dashboard history.\n\n'+chosen.map(x=>x.payload.text).join('\n\n--------------------\n\n')+'\n\nManage your choices: https://tahoe-signal.escape4242.chatgpt.site/'+(manage?'#manage='+manage:'#alerts')+(token?'\nStop these emails: https://tahoe-signal.escape4242.chatgpt.site/unsubscribe?token='+token:'')};
+   const payload={from:env.ALERT_FROM_EMAIL,to:[target.email],subject:chosen.length===1?chosen[0].payload.subject:'[Tahoe Signal] '+chosen.length+' '+(kind==='urgent'?'road status changes':'updates')+' · '+pacificStamp(now),text:'Tahoe Signal '+(kind==='urgent'?'road alerts':'digest')+' · '+chosen.length+' update(s). All observed changes remain in the dashboard history.\n\n'+chosen.map(x=>x.payload.text).join('\n\n--------------------\n\n')+'\n\nManage your choices: https://tahoe-signal.escape4242.chatgpt.site/'+(manage?'#manage='+manage:'#alerts')+(token?'\nStop these emails: https://tahoe-signal.escape4242.chatgpt.site/unsubscribe?token='+token:'')};
    statements.push(db.prepare('INSERT INTO email_outbox(id,event_id,payload,state,created,subscriber_id,policy_stamp,next_attempt) VALUES(?,?,?,?,?,?,?,?)').bind(id,'digest:'+JSON.stringify(members),JSON.stringify(payload),'queued',new Date(now).toISOString(),target.id,JSON.stringify([target.email,target.preferences,'email-links-v2']),budgetDue),...dpState(db,members,'bundled',null," AND attempts=0 AND state='queued'"));
    if(chosen.length<groups[kind].length)statements.push(...dpDue(db,groups[kind].slice(chosen.length).map(x=>x.item.id),now+60000));
   }

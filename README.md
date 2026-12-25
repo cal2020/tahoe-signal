@@ -2,7 +2,7 @@
 
 Live Tahoe highway and mountain reports with durable change history and background email alerts.
 
-**[Open the public Tahoe Signal dashboard](https://cal2020.github.io/hello-world-app/tahoe-signal/dashboard/)** — hosted on GitHub Pages; live reports, weather, cameras and history require no sign-in.
+**[Open Tahoe Signal](https://tahoe-signal.escape4242.chatgpt.site/)** — live reports, weather, cameras and history require no sign-in. The older GitHub Pages copy is separately published and can lag this source.
 
 [Manage private email alerts](https://tahoe-signal.escape4242.chatgpt.site/#alerts) on the existing alert service. Its managed database and unattended email pipeline remain in use. Anyone can subscribe using an email confirmation link, manage their private choices, and unsubscribe without a ChatGPT account.
 
@@ -130,7 +130,7 @@ New read-only endpoints: `/api/snow-stations` (USDA hourly CSV), `/api/chain-poi
 The device watch list is independent of email subscriptions. Use **My alerts → Background notifications → Enable background push** from a supported browser; on iOS/iPadOS 16.4+ launch the Home Screen web app. Add highway or mountain watches, then use **Send background test** and close the app or lock the device. The test is persisted for the protected minute scheduler (eligible after 20 seconds); the status screen distinguishes queued, push-provider accepted, rejected and uncertain outcomes. Provider acceptance does not prove that the OS displayed the notification.
 
 - Stable P-256 VAPID public key and private JWK are runtime bindings `PUSH_VAPID_PUBLIC` and `PUSH_VAPID_PRIVATE` (the latter is a secret; never rotate it without re-enrollment). The Worker uses native WebCrypto per RFC 8291/8292. Provider HTTPS origins are allowlisted and redirects rejected.
-- The existing protected Sites-managed scheduler continues its road/resort/email cycle. Device tests are checked each successful minute; conditional push watch polling occurs at five-minute boundaries, with lift/terrain polls staggered around snow (15-minute) and forecast (30-minute) reads. Archived road/access data must be fresh. No devices or unwatched sources incur extra weather feed reads. This initial deployment supports at most 12 devices, four automatic deliveries per poll and 12 automatic attempts per device per 24-hour window; missed checks and provider errors can delay or suppress delivery. Notifications are not an emergency warning system.
+- The existing protected Sites-managed scheduler continues its road/resort/email cycle. Device tests are checked each successful minute; conditional push watch polling occurs at five-minute boundaries, with lift/terrain polls staggered around snow (15-minute) and forecast (30-minute) reads. Archived road/access data must be fresh. No devices or unwatched sources incur extra weather feed reads. This initial deployment supports at most 50 devices, 12 automatic deliveries per poll and 12 automatic attempts per device per 24-hour window; missed checks and provider errors can delay or suppress delivery. Notifications are not an emergency warning system.
 - No alert sends on first baseline, missing or stale data. A device capability is stored locally and hashed at rest; no device email or personal identity is required. Subscriptions can be disabled individually; expired endpoints are removed. The independent push tables are additive and included in maintenance export review. The push path never consumes the email outbox or provider quota. Test and routine notifications are reserved before sending, and ambiguous network results are not replayed.
 - Production verification: confirm `/api/push/config` is configured and its last poll advances, run `npm test`, and perform the installed iPhone test. Do not claim handset display from a server receipt.
 
@@ -170,3 +170,7 @@ winter storm alert from the same office overlaps the window, show an amber
 outline and the regional alert's snowfall guidance, timing, and issuance.
 Regional ranges must not overwrite the grid totals or be read as resort-specific
 measurements.
+
+### Release checks
+
+`/api/version` returns a content hash of the shipped source. `npm run build` writes the same hash to `dist/build-id.txt`, and `node scripts/check-live.mjs` warns when production differs. A green check alone does not mean that a merged change is live. `/privacy` describes stored data; set the optional `PRIVACY_CONTACT` runtime value to publish a deletion contact.

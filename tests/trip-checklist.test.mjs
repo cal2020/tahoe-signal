@@ -11,7 +11,7 @@ function harness(storedChecklist,checked=[]){
  const context=vm.createContext({resortReport:()=>'<section>Resort conditions unavailable</section>',modal(){},tsq:selector=>nodes[selector.slice(1)],tsqa:()=>checked.map(id=>({dataset:{checklist:id}})),document:{addEventListener:(event,fn)=>handlers[event]=fn},
   esc:value=>String(value??''),load:(key,fallback)=>{try{return JSON.parse(key==='checklist'?storedChecklist:null)??fallback}catch{return fallback}},save:(key,value)=>saved.push({key,value}),
   state:{roads:[{id:'50',status:'clear',report:'Official road report',source:'https://roads.dot.ca.gov/roadscell.php?roadnumber=50'}]},resorts:[{name:'Heavenly'},{name:'Kirkwood'},{name:'Palisades Tahoe'},{name:'Northstar'}],info:{'50':{label:'US-50'}},labels:{clear:'No restrictions'},encodeURIComponent});
- vm.runInContext(savedListSource+'\n'+tripSource+'\n'+checklistHandler,context);
+ vm.runInContext(savedListSource+'\n'+source.match(/^function roadStatusLabel[^\n]+/m)[0]+'\n'+source.match(/^function formatRoadReport[^\n]+/m)[0]+'\n'+tripSource+'\n'+checklistHandler,context);
  return {saved,handlers,focused:()=>focused,brief(){vm.runInContext('trip()',context);nodes.tripForm.onsubmit({preventDefault(){}});return nodes.modalBody.innerHTML}};
 }
 function checkedIds(html){return [...html.matchAll(/data-checklist="(\d+)" checked/g)].map(m=>Number(m[1]));}
