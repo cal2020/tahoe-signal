@@ -110,6 +110,14 @@ Lifts & terrain asks which lodge you are starting from, remembers it on that dev
 - **Connections** are fixed geography in `accessMaps` in `app.html`, read from each resort's own trail map: Heavenly 2026-27, Northstar and Palisades Tahoe 2025-26, Mt. Rose 2025, Kirkwood 2022. When a resort adds or removes a lift or link, edit it there; `tests/lodge-access.test.mjs` checks that every ID still matches the feed's name for it.
 - **Left out on purpose:** expert-only runs, hiking and shuttles. Mt. Rose publishes no trail status, so a closed connecting trail there cannot be shown.
 
+### Plan a day
+
+The parking card also compares the lodges of a mountain for the day you pick: what each one reaches, which lifts that depends on, the National Weather Service forecast and alerts for that day, and how many open runs suit the easiest level in your group. With a lodge picked, plan B names the lodges that still get you there if a key lift closes. The plan can be shared as text.
+
+- **Lift status counts only for the day it describes:** today while lifts run or are about to, and tomorrow once the resort posts its plan. Any other day shows what each lodge depends on, never today's closures. Heavenly lists every lift as closed overnight, so tomorrow there is always planned this way until morning.
+- **"Easy blues"** means groomed blue runs. The resorts do not grade blues any further.
+- **Runs** are counted only on parts of the mountain you can reach and get back from. Mt. Rose publishes no trail list.
+
 ### Where to park
 
 Lifts & terrain shows the parking rule for every lodge on the day you pick: whether to reserve, until what time, what it costs for the people in the car, where to book and the cancel-by time. The trip brief carries the same rule for its destination.
