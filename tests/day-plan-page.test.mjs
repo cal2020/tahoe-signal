@@ -35,7 +35,7 @@ test('a stale or missing lift report never fills in the plan',async()=>{
 });
 test('runs that suit the group count only where you can ski and get back',async()=>{
  const trail=(id,name,area,difficulty,groomed,status='Open')=>({id,name,area,difficulty,groomed,status}),trails=[trail('a','A','California','Green',true),trail('b','B','California','Blue',true),trail('c','C','California','Blue',false),trail('d','D','California','Black',true),trail('e','E','Nevada','Blue',true),trail('f','F','Nevada','Green',false),trail('g','G','California','Green',true,'Closed')];
- const app=await at(morning,skyShut,undefined,{trails});app.press({planLevel:'easy'});assert.equal(app.storage.get('ts-planLevel'),'"easy"');assert.match(rows(app)[0],/2 green or groomed blue runs open where you can ski and get back\. 2 more are out of reach\./);
+ const app=await at(morning,skyShut,undefined,{trails});app.press({planLevel:'easy'});assert.equal(app.storage.get('ts-planLevel'),'"easy"');assert.match(rows(app)[0],/2 green or groomed blue runs open where you can ski and get back\. Some may need a lift there that is not running\. 2 more are out of reach\./,'Sky Express serves some of the California runs');const all=await at(morning,{},undefined,{trails});all.press({planLevel:'easy'});assert.match(rows(all)[0],/4 green or groomed blue runs open where you can ski and get back\./);assert.doesNotMatch(rows(all)[0],/Some may need/);
  app.press({planLevel:'green'});assert.match(rows(app)[0],/1 green run open/);app.press({planLevel:'nonsense'});assert.equal(app.run('dayPlan.level'),'green');
 });
 test('the forecast for the chosen day is on the card, with alerts for that day only',async()=>{
@@ -93,4 +93,12 @@ test('Palisades and Alpine name the side they mean',async()=>{
 });
 test('the shared plan carries the parking details for your lodge',async()=>{
  const app=page({now:evening,stored:{'ts-liftBase':'{"palisades":"valley"}'}});await app.open('palisades');app.press({planShare:''});await app.settle();for(const part of [/Book at parkpalisadestahoe\.com\./,/Cancel by 9 AM/,/\$100 or more/,/only at Olympic Valley/])assert.match(app.shared[0],part);
+});
+test('the suitable runs are named, only the ones in reach, and never for "any run"',async()=>{
+ const live=JSON.parse(readFileSync('tests/fixtures/heavenly-evening.json','utf8')),app=page({now:evening,stored:{'ts-liftBase':'{"heavenly":"ca"}'}});
+ app.feeds.lifts=[{id:'heavenly',source:'https://x.test',issuedAt:live.issuedAt,observedAt:live.observedAt,lifts:live.lifts,terrain:{open:0,closed:0,unknown:0,total:live.trails.length,trails:live.trails}}];await app.open('heavenly');assert.doesNotMatch(app.words(),/Show these runs/);
+ app.press({planLevel:'easy'});const shown=app.plan().match(/data-plan-more="runs heavenly">.*?<\/details>/)[0],fits=t=>t.status==='Open'&&(/^green/i.test(t.difficulty)||/^blue$/i.test(t.difficulty)&&t.groomed===true);
+ const count=name=>shown.match(new RegExp('<strong>'+name+':</strong> ([^<]*)'))[1].split(', ').length;assert.deepEqual(['California','Nevada','Top of Gondola'].map(count),['California','Nevada','Top of Gondola'].map(a=>new Set(live.trails.filter(t=>t.area===a&&fits(t)).map(t=>t.name.trim())).size));
+ const trail=(name,area,difficulty,status='Open')=>({id:name,name,area,difficulty,groomed:true,status}),trails=[trail('Easy Street <b>','California','Green'),trail('Shut Run','California','Green','Closed'),trail('Steep One','California','Black'),trail('Far Away','Nevada','Green')];
+ const now=await at(morning,skyShut,undefined,{trails});now.press({planLevel:'green'});assert.match(rows(now)[0],/Show these runs California: Easy Street &lt;b&gt;/);assert.doesNotMatch(rows(now)[0],/Shut Run|Steep One|Far Away/);assert.match(rows(now)[1],/Nevada: Far Away/);
 });

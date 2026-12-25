@@ -118,7 +118,7 @@ The parking card also compares the lodges of a mountain for the day you pick: wh
 - **Another lodge is offered only when it is better:** its own lifts run, and it reaches more of the mountain, there and back, than staying put does.
 - **Nothing is left silent:** a missing forecast, storm-warning feed or lift report is said on the card. After one failed check, the last known lift status counts for half an hour and is labelled that way.
 - **"Easy blues"** means groomed blue runs. The resorts do not grade blues any further.
-- **Runs** are counted only on parts of the mountain you can reach and get back from. Mt. Rose publishes no trail list.
+- **Runs** are counted only on parts of the mountain you can reach and get back from, and for greens and easy blues the card names them. Mt. Rose publishes no trail list.
 
 ### Where to park
 
