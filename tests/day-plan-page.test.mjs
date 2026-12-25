@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {page,heavenly} from './page-harness.mjs';
+import {page,heavenly,mountain} from './page-harness.mjs';
 const morning='2026-12-24T19:48:00Z',evening='2026-12-25T05:31:00Z'; // 11:48 AM and 9:31 PM Pacific on December 24, 2026
 // Lift states from Heavenly's own feed on December 24, 2026, one minute after Sky Express closed.
 const skyShut={2782:'Closed',2783:'Closed',2784:'Closed',2775:'Closed'};
@@ -26,7 +26,7 @@ test('at night, when Heavenly lists every lift as closed, tomorrow is still plan
  app.press({planLevel:'easy'});assert.match(app.words(),/Green or groomed blue runs on the latest trail list: California 15, Nevada 11, Top of Gondola 6\./);app.run("dayPlan.pick='2026-12-28';renderDayPlan()");assert.doesNotMatch(app.words(),/latest trail list/);
 });
 test('an evening plan posted by the resort counts for tomorrow, not for today or later',async()=>{
- const app=await at(evening,{'*':'Scheduled',2775:'Closed'});assert.match(app.words(),/The resort’s plan as of/);assert.match(rows(app)[0],/Planned: Upper California\. Not planned: the Nevada side, Tamarack and Lower Nevada/);assert.match(app.words(),/From here the resort does not plan to open the Nevada side, Tamarack and Lower Nevada \(Sky Express is closed\)\. Switch to Stagecoach Lodge/);
+ const app=await at(evening,{'*':'Scheduled',2775:'Closed'});assert.match(app.words(),/The resort’s plan as of/);assert.match(rows(app)[0],/Planned: Upper California\. Out of reach in the plan: the Nevada side, Tamarack and Lower Nevada \(Sky Express is closed\)/);assert.match(app.words(),/In the resort’s plan you cannot reach the Nevada side, Tamarack and Lower Nevada from here \(Sky Express is closed\)\. Switch to Stagecoach Lodge/);
  app.press({planDay:'0'});assert.match(app.words(),/No ski lift is open right now, as of /);app.run("dayPlan.pick='2026-12-26';renderDayPlan()");assert.match(app.words(),/The lift plan for this day is not out yet/);
 });
 test('a stale or missing lift report never fills in the plan',async()=>{
@@ -85,7 +85,7 @@ test('a missing forecast or alert feed is said out loud, and an old forecast is 
  const app=page({now:evening,forecast:forecast()});await app.open('heavenly');app.run("dayPlan.pick='2026-12-26';renderDayPlan()");assert.match(app.words(),/Winter Storm Warning from Sat 4 AM until Sat 10 PM\./);app.run("dayPlan.pick='2027-01-20';renderDayPlan()");assert.match(app.words(),/The forecast does not reach this day yet\./);
 });
 test('without a lift report the lodge can still be picked on the card',async()=>{
- const app=page({now:evening});await app.open('heavenly');assert.match(app.words(),/Pick your lodge to see a plan B\./);assert.match(app.plan(),/data-access-base="stage"/);app.press({accessBase:'stage'});assert.match(app.words(),/Plan B from Stagecoach Lodge/);assert.doesNotMatch(app.plan(),/data-access-base/);
+ const app=page({now:evening});await app.open('heavenly');assert.match(app.words(),/Pick your lodge to see a plan B\./);assert.match(app.plan(),/data-access-base="stage"/);app.press({accessBase:'stage'});assert.match(app.words(),/Plan B from Stagecoach Lodge/);assert.match(app.plan(),/data-access-base="stage" class="active" aria-pressed="true"/);app.press({accessBase:'ca'});assert.match(app.words(),/Plan B from California Lodge/,'The choice can be changed');
 });
 test('Palisades and Alpine name the side they mean',async()=>{
  const app=page({now:evening,stored:{'ts-liftBase':'{"palisades":"alpine"}'}});await app.open('palisades');assert.match(app.words(),/you lose everything on the Palisades side/);assert.doesNotMatch(app.words(),/every other area/);
@@ -101,4 +101,39 @@ test('the suitable runs are named, only the ones in reach, and never for "any ru
  const count=name=>shown.match(new RegExp('<strong>'+name+':</strong> ([^<]*)'))[1].split(', ').length;assert.deepEqual(['California','Nevada','Top of Gondola'].map(count),['California','Nevada','Top of Gondola'].map(a=>new Set(live.trails.filter(t=>t.area===a&&fits(t)).map(t=>t.name.trim())).size));
  const trail=(name,area,difficulty,status='Open')=>({id:name,name,area,difficulty,groomed:true,status}),trails=[trail('Easy Street <b>','California','Green'),trail('Shut Run','California','Green','Closed'),trail('Steep One','California','Black'),trail('Far Away','Nevada','Green')];
  const now=await at(morning,skyShut,undefined,{trails});now.press({planLevel:'green'});assert.match(rows(now)[0],/Show these runs California: Easy Street &lt;b&gt;/);assert.doesNotMatch(rows(now)[0],/Shut Run|Steep One|Far Away/);assert.match(rows(now)[1],/Nevada: Far Away/);
+});
+// Any mountain, with the lift states given by id. Palisades and Alpine always report together.
+async function on(now,area,base,lifts,options={}){const app=page({now,stored:{'ts-liftBase':JSON.stringify({[area==='alpine'?'palisades':area]:base})}}),t=Date.parse(now);app.feeds.lifts=(area==='alpine'||area==='palisades'?['palisades','alpine']:[area]).map(id=>{const r=mountain(app.run,id,lifts,{now:t,...options,...options[id]});if(id==='palisades'||id==='alpine')r.lifts=r.lifts.filter(l=>alpineLifts.includes(l.id)===(id==='alpine'));return r});await app.open(area);return app}
+const alpineLifts=['988','990','991','997','998','999']; // the rest of the shared map is in the Palisades report
+const ten='2026-12-24T18:00:00Z',six='2026-12-24T14:00:00Z';
+test('once nothing runs from a lodge, no what-if repeats it',async()=>{
+ const app=await at(morning,skyShut,{'ts-liftBase':'{"heavenly":"village"}'});assert.match(app.words(),/Gondola is closed, so you cannot get onto the mountain from here\. Switch to/);assert.doesNotMatch(app.words(),/If .* closes, you cannot get onto the mountain/);
+});
+test('an area with no lift back is called out in plan B, not only in the row',async()=>{
+ const alpine=await on(ten,'palisades','alpine',{849:'Hold'});assert.match(alpine.words(),/Plan B from Alpine Lodge Stay out of the upper mountain, High Camp, Shirley Lake and the Olympic Valley side\. There is no lift back right now\./);
+ const village=await at(morning,{2775:'Closed'},{'ts-liftBase':'{"heavenly":"village"}'});assert.match(village.words(),/Stay out of Upper California\. There is no lift back right now\./);
+ const plan=await at(evening,{'*':'Scheduled',2775:'Closed'},{'ts-liftBase':'{"heavenly":"village"}'});assert.match(plan.words(),/Stay out of Upper California, because no lift back is planned\./);
+});
+test('a lift that serves only the lodge’s own side still counts as getting onto the mountain',async()=>{
+ const kt=await on(ten,'palisades','valley',{588:'Hold',587:'Hold',595:'Hold',849:'Hold',991:'Hold'});assert.match(kt.words(),/you cannot reach the upper mountain/i);assert.doesNotMatch(kt.words(),/cannot get onto the mountain/);
+ const rose=await on(ten,'rose','main',{'Northwest Express':'Hold'});assert.match(rose.words(),/Northwest Express is on hold, so you cannot reach the Slide side from here\./);assert.doesNotMatch(rose.words(),/cannot get onto the mountain/);
+});
+test('holds before opening time are said, and a hold in the plan is not called unplanned',async()=>{
+ for(const now of [six,'2026-12-24T16:30:00Z']){const app=await at(now,{'*':'Hold'});assert.match(app.words(),/No ski lift is open right now/,now);assert.doesNotMatch(app.words(),/lift plan is not out yet/)}
+ const kirkwood=await on(six,'kirkwood','village',{'*':'Scheduled',3189:'Hold'});assert.match(kirkwood.words(),/In the resort’s plan you cannot reach the Backside from here \(Caples Crest is on hold\)\. No other lodge gets there either\./);
+});
+test('when another lodge’s lifts have no confirmed status, the card says it cannot confirm them',async()=>{
+ const app=await at(ten,{2775:'Closed',2782:'Unknown',2844:'Unknown',2845:'Unknown'});assert.match(app.words(),/Sky Express is closed, so you cannot reach .* from here\. No other lodge is confirmed to get there\./);
+});
+test('a lodge you can ski away from is not called cut off from the mountain',async()=>{const app=await on(ten,'northstar','ritz',{3573:'Closed'});assert.doesNotMatch(app.words(),/cannot get onto the mountain/)});
+test('an old partner report marks the shared lodge card as last known',async()=>{
+ const app=await on(ten,'palisades','valley',{},{alpine:{minutesAgo:180}});assert.match(app.card(),/Last known, from Dec 24, 7:00 AM PT/);assert.match(app.words(),/Way back not confirmed: the Alpine side|Not confirmed: the Alpine side/);assert.doesNotMatch(app.words(),/One way only/);
+ const fresh=await on(ten,'palisades','valley',{});assert.doesNotMatch(fresh.card(),/Last known/);
+});
+test('a trail still shut while lifts start up is "not open yet", and a last lift that has gone is said',async()=>{
+ const trails=[{id:'2742',name:'Skyline Trail',area:'California',difficulty:'Blue',groomed:true,status:'Closed'}],early=await at('2026-12-24T16:35:00Z',{'*':'Scheduled',2773:'Open'},undefined,{trails});
+ assert.match(rows(early)[0],/Not open yet: the Nevada side/);assert.match(early.words(),/The way to the Nevada side.* is not open yet \(Skyline Trail is listed closed\)\. It may still open this morning\./);assert.doesNotMatch(early.words(),/Switch to/);
+ const later=await at('2026-12-24T18:35:00Z',{},undefined,{trails});assert.match(later.words(),/Skyline Trail is listed closed, so you cannot reach the Nevada side/);
+ const before=await at('2026-12-24T23:20:00Z',{},{'ts-liftBase':'{"heavenly":"stage"}'},{closeTime:'3:30 PM'});before.press({planDay:'0'});assert.match(before.words(),/Last lift back from Upper California.*: 3:30 PM\./);
+ const after=await at('2026-12-24T23:45:00Z',{},{'ts-liftBase':'{"heavenly":"stage"}'},{closeTime:'3:30 PM'});after.press({planDay:'0'});assert.match(after.words(),/The last lift back from Upper California.* was due at 3:30 PM, so it is too late to go there\./);
 });

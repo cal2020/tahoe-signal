@@ -21,8 +21,9 @@ export function page({now='2026-12-24T18:00:00Z',lifts=null,forecast=null,roads=
   async open(area='heavenly'){await settle();run("navigate('lifts/"+area+"')");await settle()},
   press(dataset){const button={id:'',dataset,closest:selector=>selector==='button'||selector.startsWith('button,')?button:null,classList:{toggle(){},contains:()=>false},matches:()=>false};for(const fn of handlers.click||[])fn({target:button,preventDefault(){}})}};
 }
-// A Heavenly report built from the page's own lodge map, every lift open unless said otherwise.
-export function heavenly(run,lifts={},{minutesAgo=1,now,trails=[]}={}){
- const map=plain(run("accessMaps.heavenly")),ids=[...new Set([...map.links.map(l=>l[2]).filter(id=>!Array.isArray(id)),...map.zones.flatMap(z=>z[3]?.lifts||[])])];
- return {id:'heavenly',source:'https://x.test',issuedAt:new Date(now-minutesAgo*60000).toISOString(),observedAt:new Date(now).toISOString(),lifts:ids.map(id=>({id,name:map.names[id]||id,area:'',status:lifts[id]||lifts['*']||'Open',openTime:null,closeTime:null})),terrain:{open:0,closed:0,unknown:0,total:trails.length,trails}};
+// A lift report built from the page's own lodge map, every lift open unless said otherwise.
+export const heavenly=(run,lifts,options)=>mountain(run,'heavenly',lifts,options);
+export function mountain(run,id,lifts={},{minutesAgo=1,now,trails=[],closeTime=null}={}){
+ const map=plain(run('accessMaps.'+(id==='alpine'?'palisades':id))),ids=[...new Set([...map.links.map(l=>l[2]).filter(id=>!Array.isArray(id)),...map.zones.flatMap(z=>z[3]?.lifts||[])])];
+ return {id,source:'https://x.test',issuedAt:new Date(now-minutesAgo*60000).toISOString(),observedAt:new Date(now).toISOString(),lifts:ids.map(id=>({id,name:map.names[id]||id,area:'',status:lifts[id]||lifts['*']||'Open',openTime:null,closeTime})),terrain:{open:0,closed:0,unknown:0,total:trails.length,trails}};
 }
