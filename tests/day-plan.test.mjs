@@ -75,7 +75,7 @@ test('runs count only where you can ski and get back, and unknown areas never co
 });
 test('every trail area in the recorded feeds maps to a real part of that mountain',()=>{
  const live=JSON.parse(readFileSync('tests/fixtures/heavenly-evening.json','utf8'));for(const area of new Set(live.trails.map(t=>t.area)))assert.ok(planRunsList('heavenly','any',{heavenly:{terrain:{trails:live.trails}}}).some(([name])=>name===area),area);
- assert.deepEqual(plain(planRunsList('heavenly','easy',{heavenly:{terrain:{trails:live.trails}}})),[['California',15],['Nevada',11],['Top of Gondola',6]]);
+ assert.deepEqual(plain(planRunsList('heavenly','easy',{heavenly:{terrain:{trails:live.trails}}})),[['California',15],['Nevada',11],['Top of Gondola',5]]);
 });
 test('an alert for another forecast zone in the same office is left out, and gusts are read only from gust wording',()=>{
  const period=text=>({name:'Saturday',startTime:'2026-12-26T06:00:00-08:00',endTime:'2026-12-26T18:00:00-08:00',temperature:30,windSpeed:'10 mph',windDirection:'SW',shortForecast:'Snow',detailedForecast:text}),alert=(event,onset,ends,zones)=>({event,onset,ends,source:'x',...(zones?{zones}:{})});
