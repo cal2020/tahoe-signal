@@ -54,5 +54,5 @@ test('winter warnings follow current NWS point zone IDs, retain partial coverage
  const {fetchWinterWarnings}=await import('../worker/observations.js');
  const future=new Date(Date.now()+3600000).toISOString();
  const r=await fetchWinterWarnings(async url=>{assert.match(url,/zone=CAZ[0-9]{3}$/);if(url.endsWith('CAZ999'))throw Error('Unavailable');return {features:[{properties:{id:'1',event:'Winter Storm Warning',expires:future}}]}},[{office:'STO',forecastZone:'CAZ444',name:'Sierra'},{office:'STO',forecastZone:'CAZ445',name:'Sierra 2'},{office:'STO',forecastZone:'CAZ999',name:'Sierra 3'}]);
- assert.equal(r.groups.find(g=>g.office==='STO').alerts.length,1);assert.equal(r.groups.find(g=>g.office==='STO').unavailable,true);assert.equal(r.groups.find(g=>g.office==='REV').unavailable,true);
+ assert.equal(r.groups.find(g=>g.office==='STO').alerts.length,1);assert.deepEqual(r.groups.find(g=>g.office==='STO').alerts[0].zones,['CAZ444','CAZ445']);assert.equal(r.groups.find(g=>g.office==='STO').unavailable,true);assert.equal(r.groups.find(g=>g.office==='REV').unavailable,true);
 });

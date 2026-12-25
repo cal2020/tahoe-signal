@@ -74,7 +74,9 @@ export async function fetchWinterWarnings(fetchJSON,reports=[]){
  }));
  const groups=['REV','STO'].map(office=>{
   const rows=result.filter(x=>x.office===office),label=office==='REV'?'Greater Lake Tahoe':'Western Sierra mountain zones';
-  const alerts=[...new Map(rows.flatMap(x=>x.alerts).map(a=>[a.id,a])).values()];
+  // One alert can cover several of our zones. Keep which ones, so a mountain only shows its own.
+  const byId=new Map();for(const x of rows)for(const a of x.alerts)byId.set(a.id,{...a,zones:[...(byId.get(a.id)?.zones||[]),x.zone]});
+  const alerts=[...byId.values()];
   return {office,label,zones:rows.map(x=>x.zone),source:'https://www.weather.gov/'+office.toLowerCase()+'/',alerts,unavailable:!rows.length||rows.some(x=>x.unavailable)};
  });
  return {groups,retrievedAt:new Date().toISOString()};
