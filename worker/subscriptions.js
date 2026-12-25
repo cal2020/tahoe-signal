@@ -1,5 +1,5 @@
 import {RESORTS} from './resorts.js';
-import {emailDeliveryReady} from './scheduler.js';
+import {emailDeliveryReady,monitorServiceAuthorized} from './scheduler.js';
 import {d1CanSpend} from './d1-budget.js';
 const SS_ROADS=['80','50','88','89','267'];
 const ssRun=(db,q,...args)=>db.prepare(q).bind(...args).run();
@@ -10,6 +10,19 @@ const SS_COOKIE='tahoe_email_session';
 export function emailSessionCookie(token=''){const expires=Number(token.split('.')[1]);const age=token&&Number.isFinite(expires)?Math.max(0,Math.floor((expires-Date.now())/1000)):0;return SS_COOKIE+'='+token+'; Path=/api; Max-Age='+age+'; Secure; HttpOnly; SameSite=Lax'}
 export function emailSessionFromCookie(request){if(request.headers.get('X-Tahoe-Ignore-Session')==='1')return null;const token=(request.headers.get('Cookie')||'').split(/;\s*/).find(v=>v.startsWith(SS_COOKIE+'='))?.slice(SS_COOKIE.length+1);return /^(?:owner|person-[a-f0-9]{64})\.\d{13}\.[a-f0-9]{64}$/.test(token||'')?token:null}
 
+// Email alerts are a premium feature: the email provider's allowance is small
+// and shared with other projects. Unless EMAIL_ALERTS_ACCESS is "open", only
+// the owner, the addresses listed in PREMIUM_EMAILS and people who already
+// subscribed may use email. On-screen watches and phone notifications stay free.
+export const emailAlertsOpen=env=>env?.EMAIL_ALERTS_ACCESS==='open';
+export function premiumEmail(env,email){
+ const address=String(email||'').trim().toLowerCase();if(!address)return false;
+ if([env?.ALERT_OWNER_EMAIL,env?.ALERT_TO_EMAIL].some(owner=>typeof owner==='string'&&owner.trim().toLowerCase()===address))return true;
+ return String(env?.PREMIUM_EMAILS||'').toLowerCase().split(/[\s,;]+/).includes(address);
+}
+// A subscriber row at version 0 is only a pending request; it has never subscribed.
+export const mayUseEmailAlerts=(env,email,subscriber)=>emailAlertsOpen(env)||(!!subscriber&&subscriber.version>0)||premiumEmail(env,email);
+export const emailAlertsMode=env=>emailAlertsOpen(env)?'open':'premium';
 export const subscriptionDefaults=()=>({roads:[],resorts:{},cadenceMinutes:30,verbosity:'standard',urgentRoads:true,quietResorts:true,hours:{start:'06:00',end:'16:00'}});
 export function validatePreferences(value){
  if(!value||typeof value!=='object'||Array.isArray(value))throw Error('Choose alert preferences');
@@ -87,7 +100,7 @@ export async function emailManagementToken(env,target,expires=Date.now()+30*8640
 }
 async function ssIdentity(request,env){
  const bearer=request.headers.get('Authorization');
- if(bearer&&bearer!=='Bearer '+env.MONITOR_SERVICE_TOKEN){
+ if(bearer&&!monitorServiceAuthorized(request,env)){
   const match=bearer.match(/^Bearer ((?:owner|person-[a-f0-9]{64}))\.(\d{13})\.([a-f0-9]{64})$/);
   if(!match||Number(match[2])<=Date.now()||Number(match[2])>Date.now()+31*86400000)return null;
   const record=await ssFirst(env.DB,'SELECT * FROM subscribers WHERE id=?',match[1]);
@@ -101,18 +114,20 @@ async function ssIdentity(request,env){
 }
 export async function subscriptionAPI(request,env,cfg){
  const user=await ssIdentity(request,env);
- if(!user)return request.method==='GET'&&!request.headers.has('Authorization')?ssJSON({signedIn:false}):ssJSON({error:'This email link has expired or is invalid. Request a new settings link.'},401,{'Set-Cookie':emailSessionCookie()});
+ if(!user)return request.method==='GET'&&!request.headers.has('Authorization')?ssJSON({signedIn:false,emailAlerts:emailAlertsMode(env)}):ssJSON({error:'This email link has expired or is invalid. Request a new settings link.'},401,{'Set-Cookie':emailSessionCookie()});
  const db=env.DB,prior=await ssFirst(db,'SELECT * FROM subscribers WHERE id=?',user.id),legacy=user.id==='owner';
  if(request.method==='GET'){
   const prefs=prior?JSON.parse(prior.preferences):legacy?legacyPreferences(cfg):subscriptionDefaults();
   let browserHeaders={};const origin=request.headers.get('Origin');if(prior&&prior.email.toLowerCase()===user.email.toLowerCase()&&(!origin||origin===new URL(request.url).origin)){const bearer=request.headers.get('Authorization');const validToken=bearer?.match(/^Bearer ((?:owner|person-[a-f0-9]{64})\.\d{13}\.[a-f0-9]{64})$/)?.[1];const token=validToken||await emailManagementToken(env,prior);if(token)browserHeaders={'Set-Cookie':emailSessionCookie(token)}}
-  return ssJSON({signedIn:true,email:prior?.email||user.email,accountEmail:user.email,emailChangePending:!!prior&&prior.email!==user.email,subscribed:prior?!!prior.enabled:legacy&&!!cfg.email_enabled,existing:(!!prior&&prior.version>0)||legacy,saved:!!prior,version:prior?.version||0,preferences:prefs,delivery:{resortWindowOpen:resortWindowOpen(prefs),timezone:'America/Los_Angeles',counts:[],countsAvailable:false,lastDelivered:prior?.last_delivered||null},serviceEmailEnabled:!!cfg.email_enabled,deliveryReady:!!(cfg.email_enabled&&emailDeliveryReady(env))},200,browserHeaders);
+  return ssJSON({signedIn:true,emailAlerts:emailAlertsMode(env),premium:mayUseEmailAlerts(env,user.email,prior)||(legacy&&!prior),email:prior?.email||user.email,accountEmail:user.email,emailChangePending:!!prior&&prior.email!==user.email,subscribed:prior?!!prior.enabled:legacy&&!!cfg.email_enabled,existing:(!!prior&&prior.version>0)||legacy,saved:!!prior,version:prior?.version||0,preferences:prefs,delivery:{resortWindowOpen:resortWindowOpen(prefs),timezone:'America/Los_Angeles',counts:[],countsAvailable:false,lastDelivered:prior?.last_delivered||null},serviceEmailEnabled:!!cfg.email_enabled,deliveryReady:!!(cfg.email_enabled&&emailDeliveryReady(env))},200,browserHeaders);
  }
  if(request.method!=='POST')return ssJSON({error:'Method not allowed'},405);
  const origin=request.headers.get('Origin');if(origin&&origin!==new URL(request.url).origin&&!(origin==='https://cal2020.github.io'&&request.headers.has('Authorization')))return ssJSON({error:'Cross-origin write denied'},403);
  let body;try{const raw=await request.text();if(raw.length>32768)throw Error();body=JSON.parse(raw)}catch{return ssJSON({error:'Invalid preferences'},400)}
  if(typeof body.enabled!=='boolean'||!Number.isInteger(body.version)||body.version<0)return ssJSON({error:'Invalid subscription update'},400);
  if(body.version!==(prior?.version||0))return ssJSON({error:'Preferences changed in another tab. Reload and try again.'},409);
+ // Starting email is premium. Someone who already subscribed keeps managing, pausing and resuming.
+ if((!prior||prior.version===0)&&!legacy&&!mayUseEmailAlerts(env,user.email,prior))return ssJSON({error:'Email alerts are a premium feature, and this address does not have them. On-screen watches and phone notifications are free.',code:'PREMIUM_REQUIRED'},403);
  if(((!prior&&!legacy)||prior?.version===0)&&body.consent!==true)return ssJSON({error:'Confirm you want email updates'},400);
  let prefs;try{prefs=validatePreferences(body.preferences);if(body.enabled&&!hasSelections(prefs))throw Error('Choose at least one highway, resort category or lift')}catch(e){return ssJSON({error:e.message},400)}
  const now=new Date().toISOString(),last=await ssFirst(db,'SELECT COALESCE(MAX(rowid),0) n FROM road_events');let result;

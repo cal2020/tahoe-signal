@@ -2,7 +2,18 @@ import fs from 'node:fs';
 import {createHash} from 'node:crypto';
 fs.mkdirSync('dist/server',{recursive:true});
 fs.mkdirSync('dist/.openai',{recursive:true});
-const page=fs.readFileSync('app.html','utf8').replace('__TAHOE_TOPO__','data:image/jpeg;base64,'+fs.readFileSync('assets/tahoe-usgs-topo.jpg').toString('base64'));
+// Every script element carries a mark that the Worker replaces with a fresh nonce
+// on each response. The page must have exactly these two script elements.
+const NONCE_MARK='__TAHOE_SCRIPT_NONCE__';
+function markScripts(html){
+ for(const [tag,marked] of [['<head><script>','<head><script nonce="'+NONCE_MARK+'">'],['<script type="module">','<script nonce="'+NONCE_MARK+'" type="module">']]){
+  if(html.split(tag).length!==2)throw Error('Expected exactly one '+tag+' in app.html');
+  html=html.replace(tag,()=>marked);
+ }
+ if(html.split(NONCE_MARK).length!==3||/\son[a-z]+="/.test(html.slice(0,html.indexOf('<script nonce="'+NONCE_MARK+'" type="module">'))))throw Error('app.html must have two marked scripts and no inline event handlers');
+ return html;
+}
+const page=markScripts(fs.readFileSync('app.html','utf8')).replace('__TAHOE_TOPO__','data:image/jpeg;base64,'+fs.readFileSync('assets/tahoe-usgs-topo.jpg').toString('base64'));
 const cleanModule=s=>s.replace(/^import .* from '\.\/.*\.js';\n/gm,'').replace(/^export \{[^}]+\};\n/gm,'');
 const modules=['worker/road-scope.js','worker/snow.js','worker/observations.js','worker/d1-budget.js','worker/schema-maintenance.js','worker/storage-migration.js','worker/scheduler.js','worker/storage-runtime.js','worker/storage-control.js','worker/resorts.js','worker/lift-terrain.js','worker/subscriptions.js','worker/email-access.js','worker/delivery.js','worker/monitor.js','worker/push.js'].map(f=>cleanModule(fs.readFileSync(f,'utf8'))).join('\n');
 // Content hash of the shipped source, so production can be compared with this checkout.

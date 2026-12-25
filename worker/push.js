@@ -3,6 +3,8 @@ import {roadChangeWords,localRoadPhrase,sameRoadReport} from './road-scope.js';
 // Public registrations are per-device capabilities, never a public send endpoint.
 const PUSH_ORIGIN='https://tahoe-signal.escape4242.chatgpt.site';
 const PUSH_LIMIT=50, PUSH_SENDS=12, PUSH_DAILY=12, PUSH_INTERVAL=300000;
+// New devices allowed from one network in a day, and how long a device that watches nothing and was never reached keeps its place.
+const PUSH_NEW_PER_NETWORK=6, PUSH_IDLE_DAYS=14;
 const PUSH_AREAS={heavenly:'Heavenly',kirkwood:'Kirkwood',northstar:'Northstar',alpine:'Alpine Meadows',palisades:'Palisades Olympic Valley',rose:'Mt. Rose'};
 const PUSH_ROADS={'80':'I-80','50':'US-50','88':'SR-88','89':'SR-89','267':'SR-267'};
 const PUSH_TYPES=['lifts','terrain','snow','access','parking','forecast'];
@@ -19,7 +21,9 @@ const pushRun=(db,q,...v)=>pushStmt(db,q,...v).run();
 function pushConfigured(env){return !!(env.DB&&env.PUSH_VAPID_PUBLIC&&env.PUSH_VAPID_PRIVATE)}
 const pushSchemas=[
  "CREATE TABLE IF NOT EXISTS push_devices (id TEXT PRIMARY KEY, endpoint TEXT UNIQUE NOT NULL, subscription TEXT NOT NULL, watches TEXT NOT NULL, baseline TEXT NOT NULL DEFAULT '{}', revision INTEGER NOT NULL DEFAULT 1, created INTEGER NOT NULL, updated INTEGER NOT NULL, last_checked INTEGER, last_accepted INTEGER, last_test INTEGER, test_due INTEGER, test_state TEXT, delivery_state TEXT, daily_window INTEGER NOT NULL DEFAULT 0, daily_count INTEGER NOT NULL DEFAULT 0)",
- "CREATE TABLE IF NOT EXISTS push_poll (id TEXT PRIMARY KEY, next_poll INTEGER NOT NULL, lease TEXT, last_completed INTEGER, state TEXT)"
+ "CREATE TABLE IF NOT EXISTS push_poll (id TEXT PRIMARY KEY, next_poll INTEGER NOT NULL, lease TEXT, last_completed INTEGER, state TEXT)",
+ "CREATE TABLE IF NOT EXISTS push_registrations (network TEXT NOT NULL, created INTEGER NOT NULL)",
+ "CREATE INDEX IF NOT EXISTS push_registrations_network ON push_registrations(network,created)"
 ];
 const pushSchemaCache=new WeakMap();
 async function ensurePushSchema(db){let task=pushSchemaCache.get(db);if(!task){task=db.batch(pushSchemas.map(sql=>pushStmt(db,sql))).catch(e=>{pushSchemaCache.delete(db);throw e});pushSchemaCache.set(db,task)}await task}
@@ -79,7 +83,13 @@ export async function pushAPI(req,env,send=sendDevicePush){
   const prior=await pushRow(db,'SELECT * FROM push_devices WHERE id=?',id);const endpoint=await pushRow(db,'SELECT id FROM push_devices WHERE endpoint=?',subscription.endpoint);if(endpoint&&endpoint.id!==id)return pushJson({error:'This browser subscription already belongs to another device key. Turn off push in browser settings then re-enable.'},409);
   const old=prior?JSON.parse(prior.baseline):{},baseline={};for(const w of watches){const key=JSON.stringify(w);if(old[key])baseline[key]=old[key]}
   if(prior){const update=await pushRun(db,'UPDATE push_devices SET endpoint=?,subscription=?,watches=?,baseline=?,revision=revision+1,updated=?,delivery_state=CASE WHEN endpoint<>? THEN NULL ELSE delivery_state END WHERE id=? AND revision=? AND baseline=?',subscription.endpoint,JSON.stringify(subscription),JSON.stringify(watches),JSON.stringify(baseline),now,subscription.endpoint,id,prior.revision,prior.baseline);if(!update.meta?.changes)return pushJson({error:'Device preferences changed during a check. Retry syncing.'},409)}
-  else await pushRun(db,'INSERT OR IGNORE INTO push_devices(id,endpoint,subscription,watches,baseline,created,updated) SELECT ?,?,?,?,?,?,? WHERE (SELECT COUNT(*) FROM push_devices)<?',id,subscription.endpoint,JSON.stringify(subscription),JSON.stringify(watches),'{}',now,now,PUSH_LIMIT);
+  else{
+   // A new device counts against its network for a day, so one caller cannot take every place. Only a keyed fingerprint of the address is kept.
+   const address=req.headers.get('CF-Connecting-IP'),network=address?await pushId('network:'+env.PUSH_VAPID_PRIVATE+':'+address):null;
+   if(network){await pushRun(db,'DELETE FROM push_registrations WHERE created<?',now-2*86400000);if((await pushRow(db,'SELECT COUNT(*) n FROM push_registrations WHERE network=? AND created>?',network,now-86400000)).n>=PUSH_NEW_PER_NETWORK)return pushJson({error:'Too many new devices from this network today. Try again tomorrow.'},429)}
+   const added=await pushRun(db,'INSERT OR IGNORE INTO push_devices(id,endpoint,subscription,watches,baseline,created,updated) SELECT ?,?,?,?,?,?,? WHERE (SELECT COUNT(*) FROM push_devices)<?',id,subscription.endpoint,JSON.stringify(subscription),JSON.stringify(watches),'{}',now,now,PUSH_LIMIT);
+   if(network&&added.meta?.changes)await pushRun(db,'INSERT INTO push_registrations(network,created) VALUES(?,?)',network,now);
+  }
   const saved=await pushRow(db,'SELECT * FROM push_devices WHERE id=?',id);return saved?pushJson(pushReceipt(saved)):pushJson({error:'Background push capacity reached. Try again later.'},429)
  }
  if(action==='test'){
@@ -146,6 +156,8 @@ export async function runPushCycle(env,readFeed,now=Date.now(),send=sendDevicePu
  const lease=crypto.randomUUID(),claim=await pushRun(db,"INSERT INTO push_poll(id,next_poll,lease,state) VALUES('push',?,?,'checking') ON CONFLICT(id) DO UPDATE SET next_poll=excluded.next_poll,lease=excluded.lease,state='checking' WHERE push_poll.next_poll<=?",now+PUSH_INTERVAL,lease,now);
  if(!claim.meta?.changes)return {state:'not_due'};
  try{
+  // A device that watches nothing and has never been reached gives its place back.
+  await pushRun(db,"DELETE FROM push_devices WHERE watches='[]' AND last_accepted IS NULL AND created<?",now-PUSH_IDLE_DAYS*86400000);
   const devices=await pushRows(db,'SELECT * FROM push_devices ORDER BY COALESCE(last_checked,created),created LIMIT ?',PUSH_LIMIT);if(!devices.length){await pushRun(db,"UPDATE push_poll SET state='idle',last_completed=? WHERE id='push' AND lease=?",now,lease);return {state:'idle',devices:0}}
   const watches=devices.flatMap(d=>JSON.parse(d.watches)),has=k=>watches.some(w=>w.kind===k),feeds={};
   // Shared source reads: snow and forecasts are staggered, and no feed is fetched for an unwatched category.
