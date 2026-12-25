@@ -1025,7 +1025,7 @@ function planWeather(area,day,forecast){
  const text=String(p.detailedForecast||''),gusts=[...text.matchAll(/\bgust(?:s|ing)?\b[^\d.]{0,40}(\d{1,3})(?:\s*(?:to|and|-|–)\s*(\d{1,3}))?\s*mph/gi)].flatMap(m=>[m[1],m[2]]).filter(Boolean).map(Number);
  // Alerts count from the drive in to the drive home. When an alert names its forecast zones, only this mountain's zone matters.
  const group=(forecast.warnings?.groups||[]).filter(g=>g.office===r.office),alerts=group.flatMap(g=>g.alerts||[]).filter(x=>Date.parse(x.onset)<at('21')&&Date.parse(x.ends)>at('05')&&(!x.zones?.length||!r.forecastZone||x.zones.includes(r.forecastZone))).map(({event,onset,ends,source})=>({event,onset,ends,source}));
- return {name:p.name,temperature:p.temperature,wind:[p.windDirection,p.windSpeed].filter(Boolean).join(' '),gust:gusts.length?Math.max(...gusts):null,short:p.shortForecast,snow:/snow|blizzard|flurr/i.test(p.shortForecast+' '+text),alerts,alertsKnown:group.length>0&&!group.some(g=>g.unavailable),stale:!!r.stale,source:r.source,issuedAt:r.issuedAt};
+ return {name:p.name,temperature:p.temperature,wind:[p.windDirection,p.windSpeed].filter(Boolean).join(' '),gust:gusts.length?Math.max(...gusts):null,short:p.shortForecast,fresh:text.match(/new snow accumulation of ([^.]{1,60}?) possible/i)?.[1]||null,snow:/snow|blizzard|flurr/i.test(p.shortForecast+' '+text),alerts,alertsKnown:group.length>0&&!group.some(g=>g.unavailable),stale:!!r.stale,source:r.source,issuedAt:r.issuedAt};
 }
 // One look at the lifts per lodge and redraw.
 let dayPlanSeen={};
@@ -1081,7 +1081,7 @@ function dayPlanWeather(area,day){
  if(!r||r.unavailable||!r.periods?.length)return plain('No current forecast for this mountain, so check the weather and any storm warnings yourself.',r?.source);
  const w=planWeather(area,day,data);if(!w)return day>dayPlanToday()?plain('The forecast does not reach this day yet.',r.source):plain('The daytime forecast for today is over.',r.source);
  const at=v=>{const d=new Date(v),o={weekday:'short',hour:'numeric',timeZone:'America/Los_Angeles'};return d.toLocaleString('en-US',d.getUTCMinutes()?{...o,minute:'2-digit'}:o)},old=w.stale||Date.now()-Date.parse(w.issuedAt)>43200000;
- return {text:w.short+'. High near '+w.temperature+'°F. Wind '+w.wind+(w.gust?', gusts to '+w.gust+' mph':'')+'.'+(old?' This forecast is more than 12 hours old.':''),alerts:[...w.alerts.map(a=>a.event+(Date.parse(a.onset)>Date.now()?' from '+at(a.onset):'')+' until '+at(a.ends)),...(w.alertsKnown?[]:['Storm warnings could not be checked'])],source:w.source};
+ return {text:w.short+'. High near '+w.temperature+'°F. Wind '+w.wind+(w.gust?', gusts to '+w.gust+' mph':'')+'.'+(w.fresh?' New snow: '+w.fresh+'.':'')+(old?' This forecast is more than 12 hours old.':''),alerts:[...w.alerts.map(a=>a.event+(Date.parse(a.onset)>Date.now()?' from '+at(a.onset):'')+' until '+at(a.ends)),...(w.alertsKnown?[]:['Storm warnings could not be checked'])],source:w.source};
 }
 // The roads in, as reported right now. They say nothing about a later day, so only today and tomorrow show them.
 const dayPlanRoads={heavenly:['50','SR-207'],kirkwood:['88'],palisades:['80','89'],alpine:['80','89'],northstar:['80','267'],rose:['SR-431']},dayPlanNevada={'SR-207':'Kingsbury Grade (NV-207), the way up to Stagecoach and Boulder','SR-431':'Mt. Rose Highway (NV-431)'};

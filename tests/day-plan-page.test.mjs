@@ -40,7 +40,7 @@ test('runs that suit the group count only where you can ski and get back',async(
 });
 test('the forecast for the chosen day is on the card, with alerts for that day only',async()=>{
  const forecast=JSON.parse(readFileSync('tests/fixtures/forecast-evening.json','utf8')),app=page({now:evening,forecast,stored:{'ts-liftBase':'{"heavenly":"ca"}'}});await app.open('heavenly');
- assert.match(app.words(),/^Fri, Dec 25 .*High near \d+°F\. Wind /);assert.match(app.plan(),/NWS forecast<\/a>/);app.run("dayPlan.pick='2027-01-20';renderDayPlan()");assert.doesNotMatch(app.words(),/High near/);
+ assert.match(app.words(),/^Fri, Dec 25 .*High near \d+°F\. Wind .*mph\. New snow: 1 to 3 inches\. NWS forecast/);assert.match(app.plan(),/NWS forecast<\/a>/);app.run("dayPlan.pick='2027-01-20';renderDayPlan()");assert.doesNotMatch(app.words(),/High near/);
 });
 test('sharing sends the plan as plain text with the source',async()=>{
  const app=await at(morning,skyShut);app.press({planShare:''});await app.settle();const text=app.shared[0];assert.ok(text);assert.doesNotMatch(text,/<|undefined|null|&#39;|&amp;/);
