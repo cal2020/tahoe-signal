@@ -1,4 +1,4 @@
-import {roadChangeWords,pacificStamp} from './road-scope.js';
+import {roadChangeWords,roadSubject,pacificStamp} from './road-scope.js';
 import {resortEmail} from './resorts.js';
 import {emailTransportConfigured,sendAlertTransport} from './scheduler.js';
 import {d1CanSpend} from './d1-budget.js';
@@ -23,7 +23,7 @@ export async function emailBudget(db,now=Date.now()){
 function dpOriginalPayload(env,event,target){
  const e=filterEventForSubscriber(event,target.preferences),names={'80':'I-80','50':'US-50','88':'SR-88','89':'SR-89','267':'SR-267'};
  if(e.road.startsWith('resort:'))return resortEmail({...env,ALERT_TO_EMAIL:target.email},e);
- return {from:env.ALERT_FROM_EMAIL,to:[target.email],subject:'[Tahoe Signal] '+names[e.road]+' · '+(e.old_status===e.new_status?'Report updated':roadChangeWords(e.old_status,e.new_status)),text:names[e.road]+' road report changed.\n\nObserved: '+pacificStamp(e.time)+'\nPrevious observation: '+pacificStamp(e.previous_time)+'\nStatus: '+roadChangeWords(e.old_status,e.new_status)+'\n\nNEW REPORT\n'+e.report+'\n\nPREVIOUS REPORT\n'+e.old_report+'\n\nOfficial source: '+e.source+'\nDashboard: https://tahoe-signal.escape4242.chatgpt.site/#history\n\nObservation times are not exact closure/reopening times. Reports can describe local or scheduled restrictions. Check the official report before travel.'};
+ return {from:env.ALERT_FROM_EMAIL,to:[target.email],subject:'[Tahoe Signal] '+names[e.road]+' · '+roadSubject(e,names[e.road]),text:names[e.road]+' road report changed.\n\nObserved: '+pacificStamp(e.time)+'\nPrevious observation: '+pacificStamp(e.previous_time)+'\nStatus: '+roadChangeWords(e.old_status,e.new_status,names[e.road],e.old_report,e.report)+'\n\nNEW REPORT\n'+e.report+'\n\nPREVIOUS REPORT\n'+e.old_report+'\n\nOfficial source: '+e.source+'\nDashboard: https://tahoe-signal.escape4242.chatgpt.site/#history\n\nObservation times are not exact closure/reopening times. Reports can describe local or scheduled restrictions. Check the official report before travel.'};
 }
 export function readableResortReport(raw){
  if(!raw)return 'Not recorded';
