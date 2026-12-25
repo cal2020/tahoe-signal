@@ -188,6 +188,10 @@ official snow reports, point/grid forecasts and lift states with source times,
 and highlight nearby road observations and camera links. Outside Tahoe the view
 shows tracked ski areas for trip planning, not purported local road conditions.
 Device coordinates are kept in page memory only and are not sent to the server.
+After a refusal the page says what to change on the device. WebKit refuses every
+later request on a page that was refused once, so the next try reloads the page
+and then asks, once, because of that tap. The mark that carries the tap over the
+reload holds a time, never a position. An ordinary visit never asks.
 Use Update my location to refresh the device position or clear to restore the
 regional view. Nearest-mountain weather is a named NWS point, not a forecast
 for the device coordinates.
