@@ -17,8 +17,9 @@ const lodges=[
   ['heavenly','stage','open','open','open'],
   ['heavenly','boulder','open','open','open'],
   ['heavenly','village','paid','paid','paid'],
-  ['kirkwood','village','reserve','open','reserve'],
-  ['kirkwood','timber','reserve','open','reserve'],
+  // Kirkwood's date list skips December 25, but its page also counts holidays as peak days.
+  ['kirkwood','village','reserve','check','reserve'],
+  ['kirkwood','timber','reserve','check','reserve'],
   ['palisades','valley','reserve','reserve','reserve'],
   ['palisades','alpine','reserve','reserve','reserve'],
   ['alpine','valley','reserve','reserve','reserve'],
@@ -186,7 +187,7 @@ test('every printed date list matches the list typed here',()=>{
 test('the state is right on every day from November to June',()=>{
   for(const [area,base] of lodges)for(const day of allDays){
     const listed=day>='2026-12-05'&&day<=facts[area].last;
-    const expected=everyDayState[`${area} ${base}`]??(!listed?'check':needsReservation(area,day)?'reserve':'open');
+    const expected=day>'2027-05-31'?'check':everyDayState[`${area} ${base}`]??(!listed?'check':area==='kirkwood'&&day==='2026-12-25'?'check':needsReservation(area,day)?'reserve':'open');
     assert.equal(ask(area,base,day).state,expected,`${area} ${base} on ${day}`);
   }
 });
@@ -229,12 +230,12 @@ test('the details carry the facts a driver needs at each lodge',()=>{
     [details('heavenly','ca','2026-12-26'),/Stagecoach Lodge and Boulder Lodge are free every day/,/8 AM that day for a refund/],
     [details('heavenly','ca','2026-12-25'),/December 25 is not a reservation day/],
     [details('heavenly','stage','2026-12-26'),/no street parking/],
-    [details('heavenly','boulder','2026-12-26'),/no street parking/,/free shuttle .*Stagecoach/],
-    [details('heavenly','village','2026-12-26'),/day parking only/,/not Heavenly/],
+    [details('heavenly','boulder','2026-12-26'),/no street parking/,/Kingsbury shuttle links Boulder, Stagecoach/],
+    [details('heavenly','village','2026-12-26'),/day parking only/,/not Heavenly/,/Christmas and New Year's Eve.*\$50 a day/,/height limit of 7 ft 11 in, .*tall truck/],
     [details('kirkwood','village','2026-12-26'),/Village lot is .*paid at all times/,/Lower Chair 7.*Kirkwood Inn.*north of Loop Rd.*reservation/,/8 AM that day/],
-    [details('kirkwood','village','2026-12-25'),/Village lot is .*paid at all times/],
+    [details('kirkwood','village','2027-01-05'),/Village lot is .*paid at all times/],
     [details('kirkwood','timber','2026-12-26'),/Lower Chair 7 is free but still needs a reservation/,/Chair 9 is for drop-off only/,/8 AM that day/],
-    [details('kirkwood','timber','2026-12-25'),/Chair 9 is for drop-off only/],
+    [details('kirkwood','timber','2027-01-05'),/Chair 9 is for drop-off only/],
     [details('palisades','valley','2026-12-25'),/only at Olympic Valley.*Alpine Lodge needs its own/,/Tuesdays at noon and 7 PM/,/9 AM/,/\$100 or more/,/Trailers and campers are not allowed/],
     [details('palisades','alpine','2026-12-25'),/only at Alpine Lodge.*Olympic Valley needs its own/],
     [details('palisades','valley','2027-03-09'),/Trailers and campers are not allowed/],
@@ -244,7 +245,7 @@ test('the details carry the facts a driver needs at each lodge',()=>{
   ];
   for(const [text,...patterns] of expected)for(const pattern of patterns)assert.match(text,pattern);
   assert.match(ask('heavenly','stage','2026-12-26').text,/^Come early\. .*limited/);
-  assert.match(ask('heavenly','village','2026-12-26').text,/1 Bellamy Ct.*price/);
+  assert.match(ask('heavenly','village','2026-12-26').text,/1 Bellamy Ct.*\$1\.25 per 20 minutes, up to \$25 a day, and double on holidays/);
   assert.match(ask('northstar','ritz','2026-12-26').text,/Ritz-Carlton.*valet/);
   assert.match(ask('northstar','village','2026-12-26').text,/^Reserve Village View /);
   assert.match(ask('palisades','valley','2026-12-26',4).text,/carpool/);
