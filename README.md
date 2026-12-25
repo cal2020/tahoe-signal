@@ -4,7 +4,7 @@ Live Tahoe highway and mountain reports with durable change history and backgrou
 
 **[Open Tahoe Signal](https://tahoe-signal.escape4242.chatgpt.site/)** — live reports, weather, cameras and history require no sign-in. The older GitHub Pages copy is separately published and can lag this source.
 
-[Manage private email alerts](https://tahoe-signal.escape4242.chatgpt.site/#alerts) on the existing alert service. Its managed database and unattended email pipeline remain in use. Anyone can subscribe using an email confirmation link, manage their private choices, and unsubscribe without a ChatGPT account.
+[Manage private email alerts](https://tahoe-signal.escape4242.chatgpt.site/#alerts) on the existing alert service. Its managed database and unattended email pipeline remain in use. Email alerts are a premium feature (see [Premium email alerts](#premium-email-alerts)); on-screen watches and phone notifications are free. Subscribers manage their private choices and unsubscribe without a ChatGPT account.
 
 **Managed-storage recovery:** The dashboard can use its built-in Sites database after a complete, verified migration. The existing Free Cloudflare Worker schedules checks and relays email without using the exhausted account’s D1 database. No Workers Paid upgrade is required. Activation is gated by the imported history, subscription position, prior sending ledger and credential-continuity proof. Historical observation gaps remain visible; they are not reconstructed as guessed road changes.
 
@@ -46,7 +46,7 @@ Individual lift choices filter structured official lift changes. Free-text lift 
 
 Subscription records and settings are private to the signed-in platform identity. Background service settings, manual checks, test emails and MCP requests remain owner-only. Anonymous visitors cannot subscribe, choose another recipient, or change service settings. Public status responses omit recipient addresses. Subscription writes require same-origin requests and version checks prevent stale-tab overwrites.
 
-Runtime secrets are configured through the hosting tools, never committed: Site `MONITOR_SERVICE_TOKEN` and `ALERT_OWNER_EMAIL`; Cloudflare Worker `MONITOR_SERVICE_TOKEN`, `RESEND_API_KEY`, `ALERT_FROM_EMAIL`, `ALERT_TO_EMAIL`. The Site keeps the existing Cloudflare URL as its email relay and uses `MONITOR_STORAGE_MODE=sites-managed` with the verified migration ID/digest. The Cloudflare scheduler has the fixed `SITE_MONITOR_URL`. Preserve the existing service/HMAC secret, sender, bindings and schedule. Temporary `TAHOE_MIGRATION_*` settings are restricted to operator maintenance and removed at activation.
+Runtime secrets are configured through the hosting tools, never committed: Site `MONITOR_SERVICE_TOKEN` and `ALERT_OWNER_EMAIL`, and optionally `PREMIUM_EMAILS`, `EMAIL_ALERTS_ACCESS` and `CONTENT_SECURITY_POLICY`; Cloudflare Worker `MONITOR_SERVICE_TOKEN`, `RESEND_API_KEY`, `ALERT_FROM_EMAIL`, `ALERT_TO_EMAIL`. The Site keeps the existing Cloudflare URL as its email relay and uses `MONITOR_STORAGE_MODE=sites-managed` with the verified migration ID/digest. The Cloudflare scheduler has the fixed `SITE_MONITOR_URL`. Preserve the existing service/HMAC secret, sender, bindings and schedule. Temporary `TAHOE_MIGRATION_*` settings are restricted to operator maintenance and removed at activation.
 
 ## Publish
 
@@ -201,6 +201,23 @@ winter storm alert from the same office overlaps the window, show an amber
 outline and the regional alert's snowfall guidance, timing, and issuance.
 Regional ranges must not overwrite the grid totals or be read as resort-specific
 measurements.
+
+### Premium email alerts
+
+The email provider's allowance is small (100 messages a day on the free plan) and shared with other projects, so email alerts are not open to everyone. On-screen watches and phone notifications use none of it and stay free.
+
+- **Who has email:** the owner (`ALERT_OWNER_EMAIL`, `ALERT_TO_EMAIL`), every address in the `PREMIUM_EMAILS` runtime value (separated by commas, spaces or new lines), and anyone who already subscribed. They can still get their private link, change, pause, resume and unsubscribe.
+- **Everyone else:** asking for a link sends no email, stores nothing and uses none of the sending allowance. The reply is the same for every address, so it never shows who has email alerts. A signed-in visitor without email alerts cannot start a subscription either; the service answers `PREMIUM_REQUIRED`.
+- **Opening sign-up to everyone:** set the runtime value `EMAIL_ALERTS_ACCESS` to exactly `open`. Any other value, or none, keeps email premium.
+- **On the page:** My alerts says email is premium, keeps the private-link request for people who have it, and hides the sign-up form and the Follow buttons. The page learns the mode from `/api/subscription` (`emailAlerts`: `premium` or `open`).
+- One address can ask for at most three links a day, so a known address cannot use up the shared daily link allowance.
+
+### Page and link safety
+
+- **Scripts:** every document is sent with a Content-Security-Policy. A script runs only with the nonce of its own response, so markup that arrives in a report cannot run script. The build marks the page's two script elements and fails if the page gains another or an inline event handler. Only this site and ChatGPT, which hosts it, may frame a page.
+- **After publishing, load the live site once and look at the browser console.** The policy was checked against this build in a browser, but not on the hosting platform, which adds a script of its own and takes the nonce from the header. If something is blocked, set the runtime value `CONTENT_SECURITY_POLICY` to `report` (nothing is blocked, the console lists what would be) or `off`, without a new build.
+- **Links:** a link that arrived with a report never runs as a script or data address, and every value the page puts into a link or attribute is escaped.
+- **Phone notifications:** one network can enable at most six new devices a day (only a keyed fingerprint of its address is kept, for two days), and a device that watches nothing and has never been reached gives its place back after two weeks. Both keep one caller from taking all 50 places.
 
 ### Release checks
 
