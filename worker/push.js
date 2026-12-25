@@ -119,6 +119,8 @@ export function pushSnapshot(w,feeds,now){
  }
  return null;
 }
+// The report a device was last told about stays the one to compare with. The same text saved without line breaks is replaced.
+const lastToldReport=(told,next)=>String(told).replace(/\s+/g,' ')===next.replace(/\s+/g,' ')?next:told;
 export function pushChange(w,old,next){
  if(!old||!next)return null;const label=w.kind==='road'?PUSH_ROADS[w.road]:PUSH_AREAS[w.area];
  if(w.kind==='road'){if(old.status===next.status&&sameRoadReport(old.report,next.report,old.observed))return null;if(w.mode==='closure'&&old.status!=='closure'&&next.status!=='closure'||w.mode==='chains'&&old.status!=='chains'&&next.status!=='chains')return null;
@@ -151,7 +153,7 @@ export async function runPushCycle(env,readFeed,now=Date.now(),send=sendDevicePu
   const needs={roads:has('road'),resorts:has('access')||watches.some(w=>w.kind==='parking'&&!['rose','alpine'].includes(w.area)), 'lift-terrain':liftDue&&(has('lifts')||has('terrain')),snow:snowDue&&(has('snow')||watches.some(w=>w.kind==='parking'&&['rose','alpine'].includes(w.area))),'mountain-forecast':forecastDue&&has('forecast')};
   await Promise.all(Object.entries(needs).filter(([,v])=>v).map(async([key])=>{try{feeds[key]=await readFeed(key)}catch{}}));
   const receipts=[],claims=[],jobs=[];let accepted=0,attempted=0,checked=0;
-  for(const d of devices){let baseline=JSON.parse(d.baseline),changes=[],seen=false;for(const w of JSON.parse(d.watches)){const key=JSON.stringify(w),next=pushSnapshot(w,feeds,now);if(!next)continue;seen=true;const previous=baseline[key],change=pushChange(w,previous,next);if(change)changes.push(change);if(previous&&!change&&['snow','forecast'].includes(w.kind)){baseline[key]=Object.fromEntries(Object.entries(next).map(([k,v])=>[k,previous[k]??v]))}else baseline[key]=previous&&!['road','forecast','snow'].includes(w.kind)?{...previous,...next}:next}if(!seen)continue;
+  for(const d of devices){let baseline=JSON.parse(d.baseline),changes=[],seen=false;for(const w of JSON.parse(d.watches)){const key=JSON.stringify(w),next=pushSnapshot(w,feeds,now);if(!next)continue;seen=true;const previous=baseline[key],change=pushChange(w,previous,next);if(change)changes.push(change);if(previous&&!change&&['snow','forecast'].includes(w.kind)){baseline[key]=Object.fromEntries(Object.entries(next).map(([k,v])=>[k,previous[k]??v]))}else if(previous&&!change&&w.kind==='road')baseline[key]={...next,report:lastToldReport(previous.report,next.report)};else baseline[key]=previous&&!['road','forecast','snow'].includes(w.kind)?{...previous,...next}:next}if(!seen)continue;
    checked++;const activeWindow=now-d.daily_window<86400000,day=activeWindow?d.daily_window:now,count=activeWindow?d.daily_count:0;if(changes.length&&count<PUSH_DAILY&&attempted>=PUSH_SENDS)continue;const eligible=changes.length>0&&count<PUSH_DAILY;
    if(eligible)attempted++;
    claims.push(pushStmt(db,"UPDATE push_devices SET baseline=?,last_checked=?,daily_window=?,daily_count=?,delivery_state=CASE WHEN ? THEN 'attempted' WHEN ? THEN 'rate_limited' ELSE delivery_state END WHERE id=? AND revision=?",JSON.stringify(baseline),now,day,count+(eligible?1:0),+eligible,+(changes.length>0&&!eligible),d.id,d.revision));jobs.push({d,changes,eligible});

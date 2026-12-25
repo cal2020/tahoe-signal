@@ -167,3 +167,36 @@ test('push baselines saved before this change do not alert again on the same rep
  const report=[timed(connector),timed(lane),trucks].join('\n'),watch={kind:'road',road:'80',mode:'any'},now=Date.parse('2026-12-24T19:00:00Z'),next=pushSnapshot(watch,{roads:[{road:'80',status:'advisory',report,observed:new Date(now).toISOString()}]},now);
  assert.equal(pushChange(watch,{report:report.replace(/\s+/g,' '),status:'advisory'},next),null);
 });
+test('offline replay: a second closure is told even when the start time was dropped in between',async()=>{
+ const again=timed(connector,'1130 hrs on 12/24/26'),{shown}=await replay([clear,timed(connector),connector,again,connector,again]);
+ assert.deepEqual(shown.map(s=>s.queued),[0,2,0,2,0,0]);assert.deepEqual(shown.map(s=>s.pushed.length),[0,1,0,1,0,0]);
+});
+test('a highway closed including, with or plus its ramps is a closed highway',()=>{for(const words of ['including all ramps','with all ramps','plus ramps','as well as the ramps']){const line='Westbound I 80 '+words+' is closed at Nyack (Placer Co)';assert.equal(routeStatus(line),'closure',line);assert.equal(scope.localRoadPhrase(line,'I-80'),'',line)}});
+test('every kind of chain requirement counts, and a chain line is never dropped silently',()=>{
+ for(const line of ['Chains or traction devices are required on all vehicles from Kingvale to Truckee (Nevada Co)','Chains or traction tires are required from Kingvale to Truckee','Chains or snow tires are required from Kingvale to Truckee','Chains required from Kingvale to Truckee']){assert.equal(routeStatus(line),'chains',line);assert.equal(scope.localRoadPhrase(connector+'\n'+line,'I-80'),'chain controls, '+closedWords,line)}
+ assert.equal(scope.localRoadPhrase(connector+'\nChains are recommended from Kingvale to Truckee','I-80'),closedWords+', chain notice');
+ for(const line of ['Chains are no longer required from Kingvale to Truckee','Chains are not required at Nyack'])assert.notEqual(routeStatus(line),'chains',line);assert.equal(scope.localRoadPhrase(connector+'\nChains are no longer required from Kingvale to Truckee','I-80'),closedWords);
+});
+test('on and off ramps and an exit number stay local',()=>{
+ for(const [line,want] of [['The eastbound on and off ramps at Kingvale are closed','eastbound on and off ramps at Kingvale closed'],['The westbound off-ramp at Kingvale, exit 171, is closed','westbound off-ramp at Kingvale (exit 171) closed']]){assert.equal(routeStatus(line),'advisory',line);assert.equal(scope.localRoadPhrase(line,'I-80'),want)}
+ for(const line of ['The westbound off-ramp at Kingvale, I 80 is closed','I 80, exit 171, and the ramps are closed'])assert.equal(routeStatus(line),'closure',line);
+});
+test('a connector on its own line is its own notice, not the end of the one before',()=>{
+ const r=scopedRoadReport('80',heading+'**For Westbound Traffic:\nTraffic is reduced to 1 lane at the Jct of SR 20 (Nevada Co)\nThe connector to SR 20 (Nevada Co) is closed');assert.equal(r.status,'advisory');assert.equal(scope.localRoadPhrase(r.report,'I-80'),closedWords+', '+laneWords);
+ assert.equal(scopedRoadReport('80',heading+'Motorists at Truckee are advised to use\nthe connector to SR 20').report.split('\n').length,1,'A wrapped sentence stays whole');
+});
+test('a nightly ramp closure does not give a full closure its direction on the card',()=>{
+ const p=page(),r={id:'80',status:'closure',report:'The westbound off-ramp at Kingvale is closed from 2300 hrs to 0500 hrs\nIs closed from Colfax to the Nevada State Line'};assert.equal(routeStatus(r.report),'closure');
+ assert.equal(p.run('roadStatusLabel('+JSON.stringify(r)+')'),'Closure reported');assert.match(p.run('routeNoticeSummary('+JSON.stringify(r)+').lines[0]'),/^Closed from Colfax/);
+});
+test('an area line ends the traffic heading',()=>{
+ const body='[IN THE NORTHERN CALIFORNIA AREA]\n**For Eastbound Traffic:\nTraffic is reduced to 1 lane at Nyack (Placer Co)\n[IN THE SIERRA NEVADA]\nThe connector to SR 20 (Nevada Co) is closed',want='connector to SR 20 closed, eastbound I-80 reduced to one lane',p=page();
+ const scoped=scopedRoadReport('80',body),pageSays=text=>p.run('localRoadPhrase('+JSON.stringify(text)+',"I-80","advisory")');for(const text of [body,scoped.report]){assert.equal(scope.localRoadPhrase(text,'I-80'),want);assert.equal(pageSays(text),want)}
+ assert.equal(scopedRoadReport('80',scoped.report).report,scoped.report,'Reading a stored report again changes nothing');assert.equal(scoped.report.startsWith('['),false);
+ assert.doesNotMatch(p.run('routeNoticeSummary('+JSON.stringify({id:'80',status:'advisory',report:scoped.report})+').lines.join("|")'),/Eastbound: The connector|\[/);assert.doesNotMatch(p.run('formatRoadReport('+JSON.stringify(scoped.report)+')'),/\[/);
+ assert.equal(scope.sameRoadReport(scoped.report.replace('[IN THE SIERRA NEVADA]\n',''),scoped.report),true,'The area line alone is not news');
+});
+test('a very long line gets no phrase and is read quickly',()=>{
+ const long='The westbound connector to SR 20 is closed - '+'Motorists are advised to use caution and '.repeat(370),fastest=Math.min(...[1,2,3].map(()=>{const t=performance.now();routeStatus(long);scope.localRoadPhrase(long,'I-80');return performance.now()-t}));
+ assert.ok(long.length>15000);assert.equal(routeStatus(long),'advisory');assert.equal(scope.localRoadPhrase(long,'I-80'),'');assert.ok(fastest<100,'took '+Math.round(fastest)+' ms');
+});
