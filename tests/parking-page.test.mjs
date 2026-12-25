@@ -22,9 +22,14 @@ test('the date box, the number of people and the lodge change the answer',async(
  for(const fn of date.handlers.change)fn({target:{value:''}});assert.match(app.words(),/^Sat, Dec 26 /,'Clearing the box keeps the last day');
  app.run("accessBases.heavenly='stage';renderDayPlan()");assert.match(app.plan().split('op-row')[1],/Stagecoach Lodge<\/strong> <span class="access-detail">Your lodge/);
 });
+test('a day that has passed is refused, and one that passes while the page is open is dropped',async()=>{
+ const app=page({now:evening}),date=app.elements.get('dayPlanDate'),change=value=>{const target={value};for(const fn of date.handlers.change)fn({target});return target.value};await app.open('heavenly');
+ assert.equal(change('2026-12-20'),'2026-12-25');assert.match(app.words(),/^Fri, Dec 25 /);assert.equal(app.elements.get('toast').textContent,'Pick today or a later day.');
+ change('2026-12-26');app.clock.now=Date.parse('2026-12-28T16:00:00Z');app.run('renderDayPlan()');assert.match(app.words(),/^Mon, Dec 28 /);
+});
 test('each mountain shows its own rule, and Palisades differs from Heavenly on the same day',async()=>{
  const app=page({now:evening});
- for(const [area,state] of [['palisades','Reserve first'],['alpine','Reserve first'],['northstar','Reserve first'],['kirkwood','No reservation'],['rose','No reservation']]){await app.open(area);assert.ok(app.words().includes(state),area+': '+app.words().slice(0,300));assert.match(app.plan(),/resort’s own <a[^>]*href="https:\/\//)}
+ for(const [area,state] of [['palisades','Reserve first'],['alpine','Reserve first'],['northstar','Reserve first'],['kirkwood','Check first'],['rose','No reservation']]){await app.open(area);assert.ok(app.words().includes(state),area+': '+app.words().slice(0,300));assert.match(app.plan(),/resort’s own <a[^>]*href="https:\/\//)}
  await app.open('alpine');assert.match(app.plan().split('op-row')[1],/Alpine Lodge/,'The mountain you picked comes first');
 });
 test('the clocks changing does not skip a day',async()=>{
