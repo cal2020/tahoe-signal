@@ -77,11 +77,11 @@ export function localRoadPhrase(report,label,status=routeStatus(report)){
  for(const line of String(report||'').split('\n')){
   const direction=line.match(/^\*\*For (\w+bound) Traffic:/i);if(direction){heading=direction[1].toLowerCase()+' ';continue}
   for(const [i,raw] of line.split(/;\s*|\s+-\s+/).entries()){
-   const part=raw.replace(/\s*\([^)]*\)|\s+\/[^/\d][^/]*\/(?!\S)|\s+(?:at|as of|since) \d{3,4} hrs on [\d/]+|\s+until further notice|\s+to all traffic/gi,'').trim();
+   const part=raw.replace(/\s*\([^)]*\)|\s+\/[^/\d][^/]*\/(?!\S)|\s+(?:at|as of|since) \d{3,4} hrs on [\d/]+|\s+until further notice|\s+to all traffic/gi,'').replace(/\s+/g,' ').trim();
    const place=part.match(/^(?:the |all )?((?:(?!\b(?:is|are|but|while|however)\b).)+) (?:is|are|remains?) (closed|reopened|no longer closed)( at (?!\d)[^,]+)?$/i),lane=part.match(/^(?:the |all )?(?:(\w+bound) )?traffic is (no longer )?reduced to (1|one|2|two) lanes?(?: (?:at|near|from|between)(?: (?!(?:\d+ )?hrs\b|each\b|until\b|daily\b)\S+)+)?$/i);
    if(place&&localSubject(part.slice(0,part.indexOf(place[1])+place[1].length))){
     const name=((/bound\b.*\b(?:connector|ramp|area|point|lane)/i.test(place[1])?'':heading)+place[1].replace(/^(?:\w+bound|connectors?|(?:on|off)?[- ]?ramps?|number|right|left|center|middle|one|two)\b/i,w=>w.toLowerCase())).replace(/^(\w+bound) (connectors?|(?:on|off)?[- ]?ramps?) to (?:\1 )?((?:I|US|SR)[- ]\d+)$/i,'$1 $3 $2'),ended=!/^closed$/i.test(place[2]);
-    if(name.length>90)return '';(ended?back:shut).push(name+(ended?' reopened':' closed')+(place[3]||''));
+    (ended?back:shut).push(name+(ended?' reopened':' closed')+(place[3]||''));
    }else if(/\b(?:expected|estimated|will|to be)\b.*\breopen/i.test(part)&&!/\bclos/i.test(part))continue;
    else if(/\bclos(?:ed?|ure|ing)\b|\breopen/i.test(part))return '';
    else if(lane)(lane[2]?freed:lanes).push((lane[1]?lane[1].toLowerCase()+' ':heading)+label+(lane[2]?' no longer':'')+' reduced to '+(/^(?:1|one)$/i.test(lane[3])?'one lane':'two lanes'));
@@ -93,7 +93,8 @@ export function localRoadPhrase(report,label,status=routeStatus(report)){
  }
  if(!shut.length&&!back.length)return '';
  const some=(list,word)=>{const all=[...new Set(list)],n=all.length-2;return n>0?[...all.slice(0,2),n+' more local '+word+(n===1?'':'s')]:all};
- return [held&&'traffic held',status==='chains'&&'chain controls',...some(shut,'closure'),...new Set(lanes),...some(back,'reopening'),...new Set(freed),...other].filter(Boolean).join(', ');
+ const phrase=[held&&'traffic held',status==='chains'&&'chain controls',...some(shut,'closure'),...new Set(lanes),...some(back,'reopening'),...new Set(freed),...other].filter(Boolean).join(', ');
+ return phrase.length>300?'':phrase; // it has to fit an email subject
 }
 // The earlier wording is spelled out only when a local closure ended without a word about it, so its end does not read as the highway reopening.
 export function roadChangeWords(before,after,label,oldReport,report){

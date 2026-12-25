@@ -58,7 +58,7 @@ const general=[
  [reopened,'I 80 is reopened from Colfax to the Nevada State Line at 1108 hrs on 12/24/26'],
  ['The westbound connector to SR 20 is closed to trucks'],['The westbound connector to SR 20 will be closed at 2200 hrs on 12/26/26'],
  ['The westbound off-ramp at Kingvale is closed from 2300 hrs each night to 0500 hrs each morning'],['The westbound off-ramp at Kingvale is closed at 2200 hrs each night'],
- ['The westbound connector to SR 20 is open but the off-ramp at Kingvale is closed'],['The westbound connector to SR 20 is closed and traffic is reduced to 1 lane at Nyack'],['The '+'very '.repeat(4)+'l'+'o'.repeat(90)+'ng ramp is closed'],
+ ['The westbound connector to SR 20 is open but the off-ramp at Kingvale is closed'],['The westbound connector to SR 20 is closed and traffic is reduced to 1 lane at Nyack'],
  [lane],[trucks],[chains],[clear],[''],
 ];
 // The road and a ramp can share one sentence. That is a closed road.
@@ -66,6 +66,12 @@ const shared=['All lanes and ramps are closed at Truckee (Nevada Co)','Westbound
 for(const [name,lines,want] of phrases)test('names what is closed: '+name,()=>assert.equal(scope.localRoadPhrase(lines.join('\n'),'I-80'),want));
 test('a mainline closure, or wording that is not understood, gets no phrase',()=>{for(const lines of general)assert.equal(scope.localRoadPhrase(lines.join('\n'),'I-80'),'',lines.join(' | '));assert.equal(scope.localRoadPhrase(undefined,'I-80'),'');assert.equal(scope.localRoadPhrase(null,'I-80'),'')});
 test('a named place that shares its noun is not a closed highway',()=>{for(const line of ['The Donner Summit and Gold Run rest areas are closed','The SR 89 and SR 267 ramps are closed','Traffic held at Nyack and ramps closed at Kingvale','The shoulder and right lane are closed at Baxter'])assert.equal(routeStatus(line),'advisory',line)});
+test('the wording always fits an email subject, which the relay limits to 998 characters on one line',()=>{
+ for(const line of ['The westbound off-ramp is closed at '+'Emigrant Gap '.repeat(80),'The '+'long'.repeat(300)+' ramp is closed'])assert.equal(scope.localRoadPhrase(line,'I-80'),'');
+ assert.equal(scope.localRoadPhrase('The westbound off-ramp at\r\tKingvale is closed','I-80'),'westbound off-ramp at Kingvale closed');
+ const all=['East','West','North','South'].flatMap(d=>[1,2].flatMap(n=>[d+'bound traffic is reduced to '+n+' lanes',d+'bound traffic is no longer reduced to '+n+' lanes'])).concat(Array.from({length:9},(_,i)=>'The eastbound off-ramp '+i+' to Donner Pass Rd is closed at Soda Springs')).join('\n');
+ assert.ok(scope.roadSubject({old_status:'closure',new_status:'clear',old_report:all,report:clear},'US-50').length<700);assert.ok(scope.roadSubject({old_status:'clear',new_status:'advisory',old_report:clear,report:all},'US-50').length<700);
+});
 test('a rewording is never picked for an email, also not in a settings preview',()=>{const road={road:'80',time:new Date().toISOString()},p={roads:['80'],resorts:{}};assert.equal(eventDecision(p,{...road,kind:'change'}).selected,true);assert.equal(eventDecision(p,{...road,kind:'rewording'}).selected,false)});
 test('a highway that shares its closure with a ramp stays closed',()=>{for(const line of shared){assert.equal(routeStatus(line),'closure',line);assert.equal(scope.localRoadPhrase(line,'I-80'),'',line)}});
 test('the road card gives the same answer as the alerts',()=>{
