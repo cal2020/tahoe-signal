@@ -6,12 +6,15 @@ const beginsNotice=/^(?:\*\*For (?:Eastbound|Westbound|Northbound|Southbound) Tr
 // Classify clause by clause: one notice can reopen one place and close another.
 // Only a clause whose own subject is a connector, ramp, roadside facility or
 // numbered lane is local. Anything less certain stays a highway closure.
-const noticeClauses=line=>String(line).split(/;\s*|\s+(?:but|however|and|while|except that)\s+/i);
+const noticeClauses=line=>String(line).split(/;\s*|\s+-\s+|\s+(?:but|however|and|while|except that)\s+/i);
 const closedClause=/\b(?:is|are|remains?) closed\b|closed to all|closed from|closed at/i;
-const localFacility=/^(?:(?!(?:from|at|to|near|of|between|via|traffic|highway|interstate|freeway|closed)\b)\S+\s+){0,6}?(?:connectors?|(?:on|off)[- ]?ramps?|ramps?|rest areas?|vista points?)\b/i;
+const localFacility=/^(?:(?!(?:from|at|to|near|of|between|via|past|beyond|by|before|after|traffic|highway|interstate|freeway|closed)\b)\S+\s+){0,6}?(?:connectors?|(?:on|off)[- ]?ramps?|ramps?|rest areas?|vista points?)\b/i;
 const numberedLane=/^(?:the\s+)?(?:(?:east|west|north|south)bound\s+)?(?:number\s+)?(?:\d|one|two|right|left|center|middle)\s+(?:(?:east|west|north|south)bound\s+|right\s+|left\s+|center\s+)?lanes?\b/i;
-const localClause=c=>closedClause.test(c)&&(localFacility.test(c)||numberedLane.test(c));
-const resolvedClause=c=>/\bno longer\b/i.test(c)||(/\breopened\b/i.test(c)&&!/reopened\s+(?:to|with)\b|one[- ]way|controlled/i.test(c));
+// Two closures in one clause can include the highway itself, so that is not local either.
+const localClause=c=>closedClause.test(c)&&c.match(/\bclosed\b/gi).length===1&&(localFacility.test(c)||numberedLane.test(c));
+// A clause that still states a closure or a requirement is active, even if it also gives a reopening time.
+const activeClause=/\b(?:is|are|remains?) closed\b|^\W*closed\b|\bare required\b/i;
+const resolvedClause=c=>!activeClause.test(c)&&(/\bno longer\b/i.test(c)||(/\breopened\b/i.test(c)&&!/reopened\s+(?:to|with)\b|one[- ]way|controlled/i.test(c)));
 const seasonalLine=/(?:for the winter|seasonal closure|closed for (?:the )?season)/i;
 export const isLocalClosure=line=>{const closed=noticeClauses(line).filter(c=>closedClause.test(c)&&!resolvedClause(c));return closed.length>0&&closed.every(localClause)};
 export function routeStatus(input){

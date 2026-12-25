@@ -56,3 +56,20 @@ test('classification is per clause and an uncertain subject stays a closure',()=
 test('alert wording is readable and in Pacific time',()=>{
  assert.equal(roadChangeWords('clear','closure'),'closure reported (was no restrictions)');assert.equal(pacificStamp('2026-12-24T19:12:50.278Z'),'Dec 24, 2026, 11:12 AM PT');assert.equal(pacificStamp(null).includes('1970'),false);
 });
+test('a reopening time or an ended restriction does not hide a closure or chain control in the same notice',()=>{
+ for(const [line,status] of [
+  ['Is closed from Colfax (Placer Co) to the Nevada State Line - Due to snow - Expected to be reopened at 1800 hrs','closure'],
+  ['Is closed from Kirkwood to the Carson Spur (Alpine Co) for avalanche control, to be reopened at 0700 hrs','closure'],
+  ['Eastbound I 80 is closed at Applegate (Placer Co) - Westbound I 80 reopened at 1108 hrs','closure'],
+  ['Is closed to all traffic at Echo Summit (El Dorado Co) - Trucks are no longer being held at Placerville','closure'],
+  ['Closed to all traffic at Nyack (Placer Co) - Will be reopened after avalanche control','closure'],
+  ['The highway is closed at Emerald Bay (El Dorado Co) until reopened by Caltrans','closure'],
+  ['SR 89 past the ramp to SR 267 is closed','closure'],
+  ['The westbound connector to SR 20 is closed, I 80 is closed at Nyack','closure'],
+  ['Is reopened at 0900 hrs - Chains are required on all vehicles from Kingvale to Truckee','chains'],
+  ['Chains are required from Kingvale to Truckee, no longer required west of Kingvale','chains'],
+  ['Traffic is being held at Nyack - The westbound connector is no longer closed','advisory'],
+  ['US 50 is no longer closed at Meyers','report'],
+  ['I 80, closed from Colfax to Truckee, is reopened','report'],
+  ['Chains are no longer required from Kingvale to Truckee','report']])assert.equal(routeStatus(line),status,line);
+});
