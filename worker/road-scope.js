@@ -6,12 +6,15 @@ const beginsNotice=/^(?:\*\*For (?:Eastbound|Westbound|Northbound|Southbound) Tr
 // Classify clause by clause: one notice can reopen one place and close another.
 // Only a clause whose own subject is a connector, ramp, roadside facility or
 // numbered lane is local. Anything less certain stays a highway closure.
-const noticeClauses=line=>String(line).split(/;\s*|\s+-\s+|\s+(?:but|however|and|while|except that)\s+/i);
+// "All lanes and ramps are closed" is one subject: "and" only starts a new clause after a verb.
+const noticeClauses=line=>String(line).split(/;\s*|\s+-\s+|\s+(?:but|however|while|except that)\s+|(?<=\b(?:is|are|was|were|has|have|remains?|closed|reopened)\b.*)\s+and\s+/i);
 const closedClause=/\b(?:is|are|remains?) closed\b|closed to all|closed from|closed at/i;
 const localFacility=/^(?:(?!(?:from|at|to|near|of|between|via|past|beyond|by|before|after|traffic|highway|interstate|freeway|closed)\b)\S+\s+){0,6}?(?:connectors?|(?:on|off)[- ]?ramps?|ramps?|rest areas?|vista points?)\b/i;
 const numberedLane=/^(?:the\s+)?(?:(?:east|west|north|south)bound\s+)?(?:number\s+)?(?:\d|one|two|right|left|center|middle)\s+(?:(?:east|west|north|south)bound\s+|right\s+|left\s+|center\s+)?lanes?\b/i;
+// Each part of a shared subject has to be local: "I 80 and the ramps" is not.
+const localSubject=s=>{const parts=s.trim().split(/\s*(?:,|&|\band\b)\s*/i).filter(Boolean);return parts.length>0&&parts.every(p=>/^(?:the\s+)?(?:east|west|north|south)bound$/i.test(p)||localFacility.test(p)||numberedLane.test(p))};
 // Two closures in one clause can include the highway itself, so that is not local either.
-const localClause=c=>closedClause.test(c)&&c.match(/\bclosed\b/gi).length===1&&(localFacility.test(c)||numberedLane.test(c));
+const localClause=c=>closedClause.test(c)&&c.match(/\bclosed\b/gi).length===1&&localSubject(c.slice(0,c.search(closedClause)));
 // A clause that still states a closure or a requirement is active, even if it also gives a reopening time.
 const activeClause=/\b(?:is|are|remains?) closed\b|^\W*closed\b|\bare required\b/i;
 const resolvedClause=c=>!activeClause.test(c)&&(/\bno longer\b/i.test(c)||(/\breopened\b/i.test(c)&&!/reopened\s+(?:to|with)\b|one[- ]way|controlled/i.test(c)));
@@ -62,5 +65,50 @@ export function scopedRoadReport(id,body){
 }
 
 export const roadStatusWords={clear:'no restrictions',chains:'chain controls',closure:'closure reported',advisory:'advisory',report:'report updated',unavailable:'unavailable'};
-export const roadChangeWords=(before,after)=>(roadStatusWords[after]||after||'unknown')+' (was '+(roadStatusWords[before]||before||'unknown')+')';
+// Names a closed connector, ramp or lane and what is left of the highway, such as
+// "westbound SR 20 connector closed, westbound I-80 reduced to one lane". Every mention of a closure
+// has to be understood; otherwise this returns '' and the general status word stays.
+// app.html holds the same rule, because the page cannot import this file.
+export function localRoadPhrase(report,label,status=routeStatus(report)){
+ if(!['chains','advisory','report'].includes(status))return '';
+ const shut=[],lanes=[],back=[],freed=[],other=new Set();let heading='',held=false;
+ for(const line of String(report||'').split('\n')){
+  const direction=line.match(/^\*\*For (\w+bound) Traffic:/i);if(direction){heading=direction[1].toLowerCase()+' ';continue}
+  for(const [i,raw] of line.split(/;\s*|\s+-\s+/).entries()){
+   const part=raw.replace(/\s*\([^)]*\)|\s+\/[^/\d][^/]*\/(?!\S)|\s+(?:at|as of|since) \d{3,4} hrs on [\d/]+|\s+until further notice|\s+to all traffic/gi,'').replace(/^(?:the|all) /i,'').trim();
+   const place=part.match(/^((?:(?!\b(?:is|are|but|while|however)\b).)+) (?:is|are|remains?) (closed|reopened|no longer closed)( at (?!\d)[^,]+)?$/i),lane=part.match(/^(?:(\w+bound) )?traffic is (no longer )?reduced to (1|one|2|two) lanes?(?: (?:at|near|from|between)(?: (?!(?:\d+ )?hrs\b|each\b|until\b|daily\b)\S+)+)?$/i);
+   if(place&&localSubject(place[1])){
+    const name=((/bound\b.*\b(?:connector|ramp|area|point|lane)/i.test(place[1])?'':heading)+place[1].replace(/^\w+bound\b/i,d=>d.toLowerCase())).replace(/^(\w+bound) (connectors?|(?:on|off)?[- ]?ramps?) to (?:\1 )?((?:I|US|SR)[- ]\d+)$/i,'$1 $3 $2'),ended=!/^closed$/i.test(place[2]);
+    if(name.length>90)return '';(ended?back:shut).push(name+(ended?' reopened':' closed')+(place[3]||''));
+   }else if(/\b(?:expected|estimated|will|to be)\b.*\breopen/i.test(part)&&!/\bclos/i.test(part))continue;
+   else if(/\bclos(?:ed?|ure|ing)\b|\breopen/i.test(part))return '';
+   else if(lane)(lane[2]?freed:lanes).push((lane[1]?lane[1].toLowerCase()+' ':heading)+label+(lane[2]?' no longer':'')+' reduced to '+(/^(?:1|one)$/i.test(lane[3])?'one lane':'two lanes'));
+   else if(/traffic is being held/i.test(part))held=true;
+   else if(!part||/^(?:no traffic restrictions|please research|chains?\b)|\bchain control/i.test(part)||/\bno longer\b(?!.*\b(?:but|however|while|and)\b)/i.test(part))continue;
+   else if((i||/^(?:due to|motorists|expect|use|to)\b/i.test(part))&&!/\b(?:required|held|controlled|advisory|restricted|prohibited|reduced to|one[- ]way)\b/i.test(part))continue;
+   else other.add(/\btrucks?\b|commercial vehicle/i.test(part)?'truck restrictions':'other notices');
+  }
+ }
+ if(!shut.length&&!back.length)return '';
+ const some=(list,word)=>{const all=[...new Set(list)],n=all.length-2;return n>0?[...all.slice(0,2),n+' more local '+word+(n===1?'':'s')]:all};
+ return [held&&'traffic held',status==='chains'&&'chain controls',...some(shut,'closure'),...new Set(lanes),...some(back,'reopening'),...new Set(freed),...other].filter(Boolean).join(', ');
+}
+// The earlier wording is spelled out only when a local closure ended without a word about it, so its end does not read as the highway reopening.
+export function roadChangeWords(before,after,label,oldReport,report){
+ const word=s=>roadStatusWords[s]||s||'unknown',ended=['clear','report'],now=localRoadPhrase(report,label),was=!now&&ended.includes(after)&&!ended.includes(before)&&localRoadPhrase(oldReport,label);
+ return (now||word(after))+' (was '+(was||word(before))+')';
+}
+export function roadSubject(e,label){const local=localRoadPhrase(e.report,label);return e.old_status===e.new_status?'Report updated'+(local&&': '+local):roadChangeWords(e.old_status,e.new_status,label,e.old_report,e.report)}
+// Caltrans adds, drops and rephrases "at 1019 hrs on 12/24/26" while a restriction stands. That is not news if the
+// time had already passed at the previous check. A different time, a later one, or a planned one is.
+const startTime=/\s*\b(?:at|as of|since|effective(?: at| as of)?)\s+(\d{3,4})\s*hrs?\s+on\s+(\d{1,2})\/(\d{1,2})\/(\d{2,4})/gi,plannedTime=/\b(?:expected|estimated|scheduled|anticipated|will|to be|until(?! further notice)|till|next update)\b|\b(?:from|to|thru|through|between)\s+\d{1,4}(?:\s*hrs|\/)/i;
+const flatReport=s=>String(s||'').replace(/\s+/g,' ').trim(),two=n=>n.padStart(2,'0');
+function pacificClock(value){const at=new Date(value??NaN);if(!Number.isFinite(+at))return '';const p=Object.fromEntries(new Intl.DateTimeFormat('en-US',{timeZone:'America/Los_Angeles',year:'2-digit',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).formatToParts(at).map(x=>[x.type,x.value]));return p.year+p.month+p.day+p.hour+p.minute}
+function timedNotices(report,seen){
+ return String(report||'').split(/\n|;\s*|\s+-\s+/).map(n=>{const times=[];return {text:flatReport(plannedTime.test(n)?n:n.replace(startTime,(all,hour,month,day,year)=>{const time=year.slice(-2)+two(month)+two(day)+hour.padStart(4,'0');if(time>seen)return all;times.push(time);return ''})).toLowerCase(),times:times.join()}});
+}
+export function sameRoadReport(before,after,observed){
+ if(flatReport(before)===flatReport(after))return true;const seen=pacificClock(observed),old=timedNotices(before,seen),next=timedNotices(after,seen);
+ return old.length===next.length&&next.every((n,i)=>n.text===old[i].text&&(!n.times||!old[i].times||n.times===old[i].times));
+}
 export function pacificStamp(value){const at=new Date(value??NaN);return Number.isFinite(+at)?at.toLocaleString('en-US',{timeZone:'America/Los_Angeles',month:'short',day:'numeric',year:'numeric',hour:'numeric',minute:'2-digit'})+' PT':'not supplied'}
