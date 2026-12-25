@@ -974,9 +974,12 @@ const planTrailZones={
 // Trail lists that put the runs down by a lodge under the same name as the runs higher up.
 const planHomeRuns={heavenly:{ca:'California',stage:'Nevada',boulder:'Nevada'},northstar:{village:'Village at Northstar'}};
 const planZones=(area,base)=>accessMap(area).zones.filter(([node,,,o])=>node!==base&&!(o?.hide||[]).includes(base)&&(!o?.on||o.on===area));
+// Answers are kept with the set of reports they came from, because one redraw asks the same question many times.
+const planKept=new WeakMap(),planNone={},planKeep=(reports,key,make)=>{const kept=planKept.get(reports||planNone)||new Map();planKept.set(reports||planNone,kept);if(!kept.has(key))kept.set(key,make());return kept.get(key)};
 // Which areas a lodge gets you to and back from. With no reports, every lift and trail counts as running. With reports they count as they are now, or as the resort plans them before opening.
 // The answer is a function of the lodge and, for "what if", the id of one lift to treat as closed.
-function planReach(area,reports=null){
+const planReach=(area,reports=null)=>planKeep(reports,'reach '+area,()=>planReachFrom(area,reports));
+function planReachFrom(area,reports){
  const map=accessMap(area),sources=!reports?[]:area==='alpine'||area==='palisades'?[reports.palisades,reports.alpine]:[reports[area]],status=new Map(sources.flatMap(r=>r?.lifts||[]).map(l=>[String(l.id),l.status])),shut=new Set(sources.flatMap(r=>r?.terrain?.trails||[]).filter(t=>String(t.status).startsWith('Closed')).map(t=>String(t.id)));
  const link=id=>(map.connectors||[]).includes(id),before=!!reports&&![...status].some(([id,s])=>s==='Open'&&!link(id)),lift=(id,gone)=>id===gone?5:!reports?0:(t=>t<3?0:t)(accessTiers[status.get(id)]??3),trail=ids=>ids.length&&ids.every(id=>shut.has(id))?5:0;
  const seen=new Map(),solve=(at,gone,listed)=>{const key=at+' '+gone+' '+listed;if(!seen.has(key))seen.set(key,accessSolve(map,at,l=>Array.isArray(l[2])?before&&!listed?0:trail(l[2]):lift(l[2],gone)));return seen.get(key)};
@@ -990,11 +993,13 @@ function planReach(area,reports=null){
   return {home,both,there};
  };
 }
+const planAccess=(area,base,reports)=>planKeep(reports,'access '+area+' '+base,()=>accessFrom(area,base,reports));
 const planLabels=(area,nodes)=>accessMap(area).zones.filter(z=>nodes.includes(z[0])).map(z=>z[1]);
 // Other lodges that get you to and back from at least one of these areas, and to more of the mountain than staying put does. Best first.
 function planOptions(area,base,reach,wanted,stay,gone=null){const map=accessMap(area);return Object.keys(map.bases).filter(b=>b!==base).map(b=>{const r=reach(b,gone),gets=wanted.filter(n=>r.both.includes(n));return {base:b,name:map.bases[b],total:r.both.length,part:gets.length<wanted.length,gets:planLabels(area,gets)}}).filter(o=>o.gets.length&&o.total>stay).sort((a,b)=>b.total-a.total||b.gets.length-a.gets.length)}
 // If one more lift closes, what does this lodge lose, where would you be stuck, and which other lodge is better then?
-function planBackups(area,base,reports=null){
+const planBackups=(area,base,reports=null)=>planKeep(reports,'backups '+area+' '+base,()=>planBackupsFrom(area,base,reports));
+function planBackupsFrom(area,base,reports){
  const map=accessMap(area);if(!map||!Object.hasOwn(map.bases,base))return [];
  const reach=planReach(area,reports),now=reach(base),others=planZones(area,base).map(z=>z[0]);
  return [...new Set(map.links.map(l=>l[2]).filter(id=>!Array.isArray(id)))].map(id=>{
@@ -1010,7 +1015,7 @@ function planRunsList(area,level,reports){const table=planTrailZones[area],areas
 // The names behind those counts, area by area. `where` keeps only the areas a lodge reaches.
 function planRunNames(area,level,reports,where=null){const table=planTrailZones[area],areas=new Map();for(const t of table&&reports?.[area]?.terrain?.trails||[])if(table[t.area]&&t.status==='Open'&&planFits(t,level)&&(!where||where.includes(t.area)))areas.set(t.area,[...(areas.get(t.area)||[]),String(t.name||'').trim()].filter(Boolean));return [...areas].map(([name,runs])=>[name,[...new Set(runs)].sort((a,b)=>a.localeCompare(b))]).sort((a,b)=>b[1].length-a[1].length)}
 function planRuns(area,base,level,reports){
- const none={published:false,open:0,groomed:0,areas:[],elsewhere:0,near:null},table=planTrailZones[area],trails=reports?.[area]?.terrain?.trails,a=table&&trails?.length?accessFrom(area,base,reports):null;if(!a)return none;
+ const none={published:false,open:0,groomed:0,areas:[],elsewhere:0,near:null},table=planTrailZones[area],trails=reports?.[area]?.terrain?.trails,a=table&&trails?.length?planAccess(area,base,reports):null;if(!a)return none;
  const reach=new Set(),home=planReach(area,reports)(base).home;if(home)reach.add(base);for(const z of a.zones)if(a.anyOpen?z.kind==='yes':a.scheduled&&['planned','risk'].includes(z.kind)&&z.backTier<=2)reach.add(z.node);
  const out={...none,published:true},areas=new Map(),mixed=home?planHomeRuns[area]?.[base]:null;
  for(const t of trails){const zone=table[t.area];if(!zone||t.status!=='Open'||!planFits(t,level))continue;if(!reach.has(zone)){if(t.area===mixed)out.near={name:t.area,open:(out.near?.open||0)+1};else out.elsewhere++;continue}
@@ -1032,7 +1037,7 @@ let dayPlanSeen={};
 // Reports that still speak for now. When the latest check failed, the last one counts for half an hour and is called last known.
 const dayPlanFresh=r=>!!r?.lifts?.length&&(!liftOlder(r)||!!r.failedRefresh&&Date.now()-Date.parse(r.observedAt)<1800000&&Date.now()-Date.parse(r.issuedAt)<7200000);
 const dayPlanReports=()=>dayPlanSeen.reports??=Object.fromEntries(Object.entries(liftView.reports).filter(([,r])=>dayPlanFresh(r)));
-const dayPlanAccess=(area,base)=>dayPlanSeen[area+' '+base]??=accessFrom(area,base,dayPlanReports());
+const dayPlanAccess=(area,base)=>planAccess(area,base,dayPlanReports());
 const dayPlanLevels={green:'Greens',easy:'Easy blues',any:'Any run'};
 // Live lift status only speaks for the day it describes: today, or tomorrow once the resort has closed and posted its plan.
 function dayPlanBasis(area,day){
