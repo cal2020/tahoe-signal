@@ -1,6 +1,7 @@
 // A closed connector, ramp or lane is named, so an alert never reads as if the highway itself were closed.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
 import {database,ownerAllHours} from './database.mjs';
 import {page,pageSource} from './page-harness.mjs';
 import * as scope from '../worker/road-scope.js';
@@ -78,6 +79,7 @@ test('the road card gives the same answer as the alerts',()=>{
  const p=page(),pageSays=(text,status)=>p.run('localRoadPhrase('+JSON.stringify(text)+',"I-80",'+JSON.stringify(status)+')');
  for(const lines of [...phrases.map(x=>x[1]),...general,...shared.map(x=>[x])]){const text=lines.join('\n');assert.equal(pageSays(text,routeStatus(text)),scope.localRoadPhrase(text,'I-80'),text)}
  assert.equal(p.run('localRoadPhrase.toString()'),scope.localRoadPhrase.toString().replace('=routeStatus(report)',''),'The page and the worker hold the same rule');
+ const worker=readFileSync('worker/road-scope.js','utf8');for(const name of ['localFacility','numberedLane','roadItself','localSubject'])assert.ok(pageSource.includes(worker.match(new RegExp('^const '+name+'=.*$','m'))[0]),name+' is the same in both');
  assert.doesNotMatch(pageSource,/\(\?<[=!]/,'Older Safari versions cannot load a page that uses lookbehind');
 });
 test('beside a real closure, a connector neither sets the direction on the card nor hides the closure',()=>{
