@@ -956,8 +956,8 @@ const dayPlanDate=at=>new Date(at).toLocaleDateString('en-CA',{timeZone:'America
 // Minutes since midnight, Pacific.
 const dayPlanClock=at=>{const [h,m]=new Intl.DateTimeFormat('en-US',{timeZone:'America/Los_Angeles',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(new Date(at)).split(':').map(Number);return h*60+m},dayPlanHour=()=>Math.floor(dayPlanClock(Date.now())/60);
 const dayPlanLabel=day=>new Date(day+'T12:00:00Z').toLocaleDateString('en-US',{weekday:'short',month:'short',day:'numeric',timeZone:'UTC'});
-// From mid-afternoon the next useful day is tomorrow. A picked day that has passed is dropped.
-const dayPlanDay=()=>dayPlan.pick&&dayPlan.pick>=dayPlanToday()?dayPlan.pick:dayPlanShift(dayPlanToday(),dayPlanHour()>=14?1:0);
+// People on the mountain need today until the lifts close at 4 PM. After that the next useful day is tomorrow. A picked day that has passed is dropped.
+const dayPlanDay=()=>dayPlan.pick&&dayPlan.pick>=dayPlanToday()?dayPlan.pick:dayPlanShift(dayPlanToday(),dayPlanHour()>=16?1:0);
 const dayPlanTones={open:'op-open',reserve:'op-hold',paid:'op-neutral',check:'op-neutral'};
 function dayPlanBases(area){const map=accessMap(area),mine=accessBase(area),own=area==='alpine'?'alpine':'';return Object.keys(map.bases).sort((a,b)=>(b===mine)-(a===mine)||(b===own)-(a===own))}
 // A reservation stops mattering once its cut-off time has passed that day.
@@ -990,7 +990,7 @@ function planReachFrom(area,reports,hopeful){
   const home=map.links.some(l=>l[0]===base&&!Array.isArray(l[2])&&!link(l[2])&&!lift(l[2],gone))||map.zones.some(z=>z[0]===base&&(z[3]?.lifts||[]).some(id=>!lift(id,gone))),both=[],there=[];
   for(const [node,,,o] of map.zones){
    if(o?.on&&o.on!==area)continue;if(node===base||(o?.hide||[]).includes(base)){if(home)both.push(node);continue}
-   const dormant=before&&o?.lifts?.length&&o.lifts.every(id=>lift(id,gone)>3)&&solve(base,gone,true)[node].tier===5;if(dormant||solve(base,gone,false)[node].tier)continue;(solve(node,gone,false)[base].tier?there:both).push(node);
+   const dormant=before&&o?.lifts?.length&&o.lifts.every(id=>lift(id)>3)&&solve(base,gone,true)[node].tier===5;if(dormant||solve(base,gone,false)[node].tier)continue;(solve(node,gone,false)[base].tier?there:both).push(node);
   }
   return {home,both,there};
  };
@@ -1097,7 +1097,7 @@ const dayPlanRoads={heavenly:['50','SR-207'],kirkwood:['88'],palisades:['80','89
 function dayPlanRoad(area,day){
  if(day>dayPlanShift(dayPlanToday(),1))return '';
  return 'Roads right now: '+dayPlanRoads[area].map(id=>{
-  if(info[id]){const r=(state.roads||[]).find(r=>r.id===id),fresh=r&&Date.now()-Date.parse(r.fetchedAt)<1800000;return info[id].label+', '+(fresh&&r.status!=='unavailable'?({report:'a report to read'})[r.status]||roadStatusLabel(r).replace(/^[A-Z](?=[a-z])/,c=>c.toLowerCase()):'not confirmed')}
+  if(info[id]){const r=(state.roads||[]).find(r=>r.id===id),known=r&&Date.now()-Date.parse(r.fetchedAt)<1800000&&r.status!=='unavailable',label=known?roadStatusLabel(r):'';return info[id].label+', '+(!known?'not confirmed':label===labels.report?'a report to read':label.replace(/^[A-Z](?=[a-z])/,c=>c.toLowerCase()))}
   const g=supplementalState.nevada?.data?.groups?.find(g=>g.route===id),said=[...new Set((g?.unavailable?[]:g?.segments||[]).filter(x=>!x.stale).flatMap(x=>[x.status,...(x.secondary||[])]).filter(x=>x&&x!=='No Report'))];
   return dayPlanNevada[id]+', '+(said.length?said.join(', ').toLowerCase():'no current report');
  }).join('. ')+'.';

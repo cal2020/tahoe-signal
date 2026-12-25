@@ -137,3 +137,7 @@ test('a trail still shut while lifts start up is "not open yet", and a last lift
  const before=await at('2026-12-24T23:20:00Z',{},{'ts-liftBase':'{"heavenly":"stage"}'},{closeTime:'3:30 PM'});before.press({planDay:'0'});assert.match(before.words(),/Last lift back from Upper California.*: 3:30 PM\./);
  const after=await at('2026-12-24T23:45:00Z',{},{'ts-liftBase':'{"heavenly":"stage"}'},{closeTime:'3:30 PM'});after.press({planDay:'0'});assert.match(after.words(),/The last lift back from Upper California.* was due at 3:30 PM, so it is too late to go there\./);
 });
+test('before opening, the what-ifs do not blame an area’s own lift for a trail that is only shut overnight',async()=>{
+ const trails=[{id:'2742',name:'Skyline Trail',area:'California',difficulty:'Blue',groomed:true,status:'Closed'}],app=await at(six,{'*':'Scheduled'},undefined,{trails});
+ assert.match(app.words(),/If Powderbowl Express closes.*If Sky Express closes.*Either way, start from/);assert.doesNotMatch(app.words(),/If Tamarack Express closes/);
+});
