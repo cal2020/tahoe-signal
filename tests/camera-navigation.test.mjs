@@ -31,7 +31,7 @@ test('overview summary cards are real buttons whose clicks open cameras and the 
  const views=['overview','roads','mountains','cameras','history','alerts','sources'].map(id=>({id:'view-'+id,classList:{toggle(name,on){this[name]=on}}}));
  let cameraLoads=0,forecastScrolls=0;const location={hash:'#overview'},state={view:'overview',cameras:[]};
  const context=vm.createContext({state,location,tsq:selector=>selector==='#mountainForecast'?{scrollIntoView(){forecastScrolls++}}:views.find(view=>'#'+view.id===selector),tsqa:selector=>selector==='.view'?views:[],loadCameras:()=>cameraLoads++,window:{scrollTo(){},history:{replaceState(a,b,hash){location.hash=hash}}},document:{addEventListener(event,handler){assert.equal(event,'click');this.click=handler}}});
- const clickController=html.slice(html.indexOf("document.addEventListener('click',"),html.indexOf("\ntsq('#alertForm')"));
+ const clickController=html.slice(html.indexOf("document.addEventListener('click',"),html.indexOf("\ntsq('#savedRules').onchange"));
  vm.runInContext(line('function navigate(')+'\n'+line('function historyReplace(')+'\n'+clickController,context);
  for(const destination of ['cameras','weather'])vm.runInContext("document.click({target:{closest:()=>({dataset:{go:'"+destination+"'}})}})",context);
  assert.equal(cameraLoads,1);assert.equal(forecastScrolls,1);assert.equal(state.view,'overview');assert.equal(location.hash,'#weather');assert.equal(views.find(view=>view.id==='view-overview').classList.active,true);
