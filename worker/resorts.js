@@ -8,6 +8,8 @@ export function extractVailLiftFeed(html,resort){if(html.length>2500000)throw Er
 // Resorts name holds and closures many ways. Conditions we cannot place (for example "Windy Conditions") stay Unknown with the source wording.
 export function liftStatus(value){const key=String(value??'').toLowerCase().replace(/[\s_-]+/g,'');if(key==='open')return 'Open';if(key==='scheduled')return 'Scheduled';if(/^(?:on)?hold$|^(?:wind|weather|mechanical|patrol)hold$/.test(key))return 'On-Hold';if(/^closed(?:fortheday|forday|today)?$|^(?:wind|weather|patrol)closure$/.test(key))return 'Closed';return 'Unknown'}
 export const liftLabel=l=>l.status==='Unknown'&&l.rawStatus?l.rawStatus:l.status;
+// What can trigger an alert. New wording for a lift that is still Unknown goes in the history but does not send one.
+const liftFacts=lifts=>JSON.stringify((lifts||[]).map(l=>[l.id,l.status,l.openTime,l.closeTime]));
 export function parseLiftFeed(html,resort){const feed=extractVailLiftFeed(html,resort);let ids=new Set();let lifts=feed.Lifts.map(l=>{let id=String(l.Id);if(!id||!l.Name||ids.has(id))throw Error('Invalid or duplicate lift');ids.add(id);let rawStatus=String(l.Status),status=liftStatus(rawStatus);return {id,name:String(l.Name),status,rawStatus,mountain:String(l.Mountain||''),openTime:l.OpenTime||null,closeTime:l.CloseTime||null}}).sort((a,b)=>a.id.localeCompare(b.id));let date=String(feed.Date||''),ms=date.match(/\/Date\((\d+)\)\//);let issuedAt=ms?new Date(Number(ms[1])).toISOString():new Date(date).toISOString();const trails=[...new Map((feed.GroomingAreas||[]).flatMap(a=>(a.Trails||[]).filter(t=>t.Id!=null&&t.TrailType==='Skiing').map(t=>[String(t.Id),t]))).values()];const terrain=trails.length?{open:trails.filter(t=>t.IsOpen===true).length,closed:trails.filter(t=>t.IsOpen===false).length,unknown:trails.filter(t=>typeof t.IsOpen!=='boolean').length,groomed:trails.filter(t=>t.IsGroomed===true).length,total:trails.length}:undefined;return {lifts,issuedAt,open:lifts.filter(l=>l.status==='Open').length,total:lifts.length,holds:lifts.filter(l=>l.status==='On-Hold').length,...(terrain?{terrain}:{})}}
 export function relayMonth(html){const months=['January','February','March','April','May','June','July','August','September','October','November','December'];let matches=[...html.matchAll(/href=["'](\d{4})-([A-Za-z]+)\/(?:date|thread|subject|author)\.html/gi)].map(m=>({path:m[1]+'-'+m[2],order:Number(m[1])*12+months.findIndex(v=>v.toLowerCase()===m[2].toLowerCase())})).filter(m=>m.order%12>=0);matches.sort((a,b)=>b.order-a.order);if(!matches.length)throw Error('Archive month not found');return matches[0].path}
 export function postCategories(text){let kinds=[];if(/\bparking\b|\blots?\b|\bcarpark\b/i.test(text))kinds.push('parking');if(/\broads?\b|\bhighways?\b|\bhwy\b|\bchain\s*controls?\b|\bchains?\s+(?:are\s+)?required\b|kirkwood meadows drive|kingsbury grade|\bspur\b/i.test(text))kinds.push('access');if(/\blifts?\b|\bchairs?\b|\bgondola\b|\btram\b|\bwind hold\b/i.test(text))kinds.push('lifts');return kinds.length?kinds:['operations']}
@@ -54,15 +56,16 @@ export async function recordResortData(env,result,cfg){
   const config=RESORTS[r.id],key='resort:'+r.id,old=states.get(key),relayKey=key+':relay',relayOld=states.get(relayKey);
   // Resort sites sometimes serve an older cached page. Older news is not a change (PR #20),
   // unless the source keeps serving it for 30 minutes or the stored time was in the future.
-  let storedIssuedAt=NaN;try{storedIssuedAt=Date.parse(JSON.parse(old?.report||'{}').issuedAt)}catch{}
-  const recent=Date.parse(r.observedAt)-Date.parse(old?.observed)<=1800000&&storedIssuedAt<=Date.now()+300000;
-  if(r.lift.ok&&recent&&Date.parse(r.lift.issuedAt)<storedIssuedAt){}else if(r.lift.ok){
+  let oldReport=null;try{oldReport=old?.report?JSON.parse(old.report):null}catch{}
+  const storedIssuedAt=Date.parse(oldReport?.issuedAt),recent=Date.parse(r.observedAt)-Date.parse(old?.observed)<=1800000&&storedIssuedAt<=Date.now()+300000;
+  const staleLift=r.lift.ok&&recent&&Date.parse(r.lift.issuedAt)<storedIssuedAt;
+  if(staleLift){}else if(r.lift.ok){
    const snapshot={...r.lift,id:r.id,source:config.liftSource,observedAt:r.observedAt};delete snapshot.ok;
    const report=JSON.stringify(snapshot),hash=await rsHash(JSON.stringify(r.lift.lifts)),id=crypto.randomUUID();
    if(old?.hash!==hash){
     const event={id,road:key,time:r.observedAt,previous_time:old?.observed||null,old_status:old?.status||null,new_status:'lifts',old_report:old?.report||null,report,source:config.liftSource,kind:old?'lift-change':'lift-baseline',published:r.lift.issuedAt};
     statements.push(db.prepare('INSERT INTO road_events(id,road,time,previous_time,old_status,new_status,old_report,report,source,kind,published) VALUES(?,?,?,?,?,?,?,?,?,?,?)').bind(...Object.values(event)));
-    if(old){changes++;if(cfg.email_enabled&&resortSubscribed(cfg,r.id,['lifts']))statements.push(db.prepare('INSERT INTO email_outbox(id,event_id,payload,state,created) VALUES(?,?,?,?,?)').bind(id,id,'','queued',r.observedAt))}
+    if(old){changes++;const shownChange=!oldReport||liftFacts(oldReport.lifts)!==liftFacts(r.lift.lifts);if(shownChange&&cfg.email_enabled&&resortSubscribed(cfg,r.id,['lifts']))statements.push(db.prepare('INSERT INTO email_outbox(id,event_id,payload,state,created) VALUES(?,?,?,?,?)').bind(id,id,'','queued',r.observedAt))}
    }
    statements.push(db.prepare('INSERT INTO road_state(road,hash,status,report,observed,changed,source) VALUES(?,?,?,?,?,?,?) ON CONFLICT(road) DO UPDATE SET hash=excluded.hash,status=excluded.status,report=excluded.report,observed=excluded.observed,changed=CASE WHEN road_state.hash<>excluded.hash THEN excluded.changed ELSE road_state.changed END,source=excluded.source').bind(key,hash,r.lift.open+'/'+r.lift.total,report,r.observedAt,r.observedAt,config.liftSource));
   }else failed.push(r.id+':lifts');
