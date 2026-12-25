@@ -18,7 +18,7 @@ test('an all-stale pavement JSON snapshot falls back to a fresh CSV, and is kept
 test('version, icon and privacy routes respond, and privacy contact is optional and validated',async()=>{
  assert.equal((await (await get('/api/version')).json()).build,readFileSync('dist/build-id.txt','utf8').trim());
  const icon=await get('/apple-touch-icon.png');assert.equal(icon.headers.get('Content-Type'),'image/png');assert.equal(Buffer.from(await icon.arrayBuffer()).subarray(1,4).toString(),'PNG');
- assert.doesNotMatch(await (await get('/privacy')).text(),/mailto:/);assert.match(await (await get('/privacy',{PRIVACY_CONTACT:'privacy@example.test'})).text(),/mailto:privacy@example\.test/);assert.doesNotMatch(await (await get('/privacy',{PRIVACY_CONTACT:'"><script>@x.y'})).text(),/<script>/);
+ assert.doesNotMatch(await (await get('/privacy')).text(),/mailto:/);assert.match(await (await get('/privacy')).text(),/fingerprint of your IP address/,'The page names everything an email request stores');assert.match(await (await get('/privacy',{PRIVACY_CONTACT:'privacy@example.test'})).text(),/mailto:privacy@example\.test/);assert.doesNotMatch(await (await get('/privacy',{PRIVACY_CONTACT:'"><script>@x.y'})).text(),/<script>/);
 });
 test('the live check can tell a stale deployment from a current one',async()=>{
  const f=build=>async()=>Response.json({build});assert.equal((await buildState({fetcher:f('abc'),expected:'abc'})).current,true);assert.equal((await buildState({fetcher:f('old'),expected:'abc'})).current,false);assert.equal((await buildState({fetcher:async()=>new Response('',{status:404}),expected:'abc'})).deployed,null);
