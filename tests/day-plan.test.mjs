@@ -4,7 +4,7 @@ import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
 import {accessBlock,pageSource,plain} from './page-harness.mjs';
 const block=pageSource.slice(pageSource.indexOf('const planTrailZones='),pageSource.indexOf('const dayPlanLevels='));
-const {accessMaps,accessFrom,planReach,planBackups,planGrade,planRuns,planRunsList,planWeather}=vm.runInNewContext(accessBlock+block+';({accessMaps,accessFrom,planReach,planBackups,planGrade,planRuns,planRunsList,planWeather})',{Intl,Date});
+const {accessMaps,accessFrom,planReach,planBackups,planGrade,planRuns,planRunsList,planWeather}=vm.runInNewContext("'use strict';"+accessBlock+block+';({accessMaps,accessFrom,planReach,planBackups,planGrade,planRuns,planRunsList,planWeather})',{Intl,Date});
 const backups=(area,base,...rest)=>plain(planBackups(area,base,...rest)),find=(list,lift)=>list.find(k=>k.lift.startsWith(lift));
 const lodges=Object.entries(plain(accessMaps)).flatMap(([id,map])=>(id==='palisades'?['palisades','alpine']:[id]).flatMap(area=>Object.keys(map.bases).map(base=>[area,base,map])));
 const report=(map,lifts={},trails=[])=>({lifts:[...new Set([...map.links.map(l=>l[2]).filter(id=>!Array.isArray(id)),...map.zones.flatMap(z=>z[3]?.lifts||[])])].map(id=>({id,name:id,status:lifts[id]||lifts['*']||'Open'})),terrain:{trails}});
