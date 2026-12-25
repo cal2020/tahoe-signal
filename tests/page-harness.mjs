@@ -14,7 +14,7 @@ export function page({now='2026-12-24T18:00:00Z',lifts=null,forecast=null,roads=
  const context=vm.createContext({document,window:{history:{replaceState(){}},scrollTo(){},addEventListener(){}},location:{hash:'#overview'},localStorage:{getItem:k=>storage.get(k)||null,setItem:(k,v)=>storage.set(k,v)},navigator:{clipboard:{writeText:async text=>{shared.push(text)}}},
   fetch:async url=>url==='/api/lift-terrain'&&feeds.lifts?Response.json({reports:feeds.lifts,retrievedAt:new Date(clock.at.now).toISOString()}):url==='/api/mountain-forecast'&&feeds.forecast?Response.json(feeds.forecast):url==='/api/nevada-roads'&&feeds.nevada?Response.json(feeds.nevada):url==='/api/roads'&&feeds.roads?Response.json({roads:feeds.roads,retrievedAt:new Date(clock.at.now).toISOString()}):Response.json({},{status:503}),
   setTimeout:()=>0,clearTimeout(){},setInterval:()=>0,Response,AbortSignal,URL,Blob,Intl,Date:clock.Date,JSON,Object,Array,Set,Map,Number,String,Math,encodeURIComponent});
- vm.runInContext(pageSource,context);
+ vm.runInContext("'use strict';"+pageSource,context); // the page is a module, and modules are always strict
  const run=code=>vm.runInContext(code,context),settle=async()=>{for(let i=0;i<8;i++)await new Promise(setImmediate)};
  return {elements,storage,feeds,clock:clock.at,shared,run,settle,plan:()=>elements.get('dayPlanResults').innerHTML,card:()=>elements.get('liftAccess').innerHTML,
   words:()=>elements.get('dayPlanResults').innerHTML.replace(/<[^>]+>/g,' ').replace(/&#39;/g,"'").replace(/&amp;/g,'&').replace(/\s+/g,' ').trim(),
