@@ -18,7 +18,7 @@ test('in the morning the card opens on today, and moves on by itself after midni
 test('the date box, the number of people and the lodge change the answer',async()=>{
  const app=page({now:evening}),date=app.elements.get('dayPlanDate');await app.open('heavenly');
  for(const fn of date.handlers.change)fn({target:{value:'2026-12-26'}});assert.match(app.words(),/^Sat, Dec 26 /);assert.match(app.words(),/\$20/);
- app.press({planPeople:'4'});assert.equal(app.storage.get('ts-planPeople'),'4');const lodge=app.plan().split('op-row')[1];assert.doesNotMatch(lodge,/costs \$20|\$20 for/i);assert.match(lodge,/free/i);assert.match(lodge,/Reserve first/);
+ app.press({planPeople:'4'});assert.equal(app.storage.get('ts-planPeople'),'4');const lodge=app.plan().split('op-row').find(row=>row.includes('California Lodge'));assert.doesNotMatch(lodge,/costs \$20|\$20 for/i);assert.match(lodge,/free/i);assert.match(lodge,/Reserve first/);
  for(const fn of date.handlers.change)fn({target:{value:''}});assert.match(app.words(),/^Sat, Dec 26 /,'Clearing the box keeps the last day');
  app.run("accessBases.heavenly='stage';renderDayPlan()");assert.match(app.plan().split('op-row')[1],/Stagecoach Lodge<\/strong> <span class="access-detail">Your lodge/);
 });
