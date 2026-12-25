@@ -12,7 +12,7 @@ const report=(map,lifts={},trails=[])=>({lifts:[...new Set([...map.links.map(l=>
 // Can you ski and ride from one place to another? A plain search, written separately from the page's own solver.
 const walk=(map,from,runs)=>{const seen=new Set([from]),queue=[from];while(queue.length){const at=queue.pop();for(const [a,b,by] of map.links)if(a===at&&!seen.has(b)&&runs(by)){seen.add(b);queue.push(b)}}return seen};
 const areasOf=(area,base,map)=>map.zones.filter(([,,,o])=>!o?.on||o.on===area).map(([node,label,,o])=>({node,label,own:node===base||(o?.hide||[]).includes(base)}));
-const reachable=(area,base,map,runs)=>{const from=walk(map,base,runs),home=map.links.some(([a,,by])=>a===base&&!Array.isArray(by)&&!(map.connectors||[]).includes(by)&&runs(by));return areasOf(area,base,map).filter(z=>z.own?home:from.has(z.node)&&walk(map,z.node,runs).has(base)).map(z=>z.label)};
+const reachable=(area,base,map,runs)=>{const from=walk(map,base,runs),home=map.links.some(([a,,by])=>a===base&&!Array.isArray(by)&&!(map.connectors||[]).includes(by)&&runs(by))||map.zones.some(z=>z[0]===base&&(z[3]?.lifts||[]).some(runs));return areasOf(area,base,map).filter(z=>z.own?home:from.has(z.node)&&walk(map,z.node,runs).has(base)).map(z=>z.label)};
 
 test('losing Sky Express costs California Lodge the Nevada side, and the other three lodges still get there',()=>{
  const sky=find(backups('heavenly','ca'),'Sky');assert.deepEqual([sky.lost,sky.all,sky.none,sky.stuck],[['Nevada side','Tamarack','Lower Nevada'],false,false,[]]);
@@ -24,7 +24,8 @@ test('when only the way back is lost, the advice is to stay out of that area, ne
  }
 });
 test('losing the only lift at a lodge means you cannot get onto the mountain from there',()=>{
- for(const [area,base,lift] of [['heavenly','village','Gondola'],['heavenly','stage','Stagecoach'],['heavenly','boulder','Boulder Chair'],['kirkwood','timber','TC Express'],['rose','main','Northwest'],['rose','winters','Zephyr']])assert.equal(find(backups(area,base),lift).none,true,area+' '+base);
+ for(const [area,base,lift] of [['heavenly','village','Gondola'],['heavenly','stage','Stagecoach'],['heavenly','boulder','Boulder Chair'],['kirkwood','timber','TC Express'],['rose','winters','Zephyr']])assert.equal(find(backups(area,base),lift).none,true,area+' '+base);
+ const rose=find(backups('rose','main'),'Northwest');assert.deepEqual([rose.none,rose.lost,rose.options,rose.elsewhere],[false,['Slide side'],[],['winters']],'Lakeview still runs at Main Lodge');
  for(const [area,base,lift] of [['heavenly','ca','Powderbowl'],['heavenly','boulder','North Bowl']]){const k=find(backups(area,base),lift);assert.deepEqual([k.none,k.all],[false,true],area+' '+base)}
 });
 test('every plan B on every mountain holds up against a separate search',()=>{
@@ -40,7 +41,7 @@ test('every plan B on every mountain holds up against a separate search',()=>{
 test('with random closures, holds and shut trails, there-and-back is right and agrees with the lodge card',()=>{
  let seed=20261225,checked=0;const random=()=>(seed=(seed*1103515245+12345)%2147483648)/2147483648,states=['Open','Open','Open','Open','Scheduled','Weather risk','Hold','Closed','Closed for day','Unknown'];
  for(const [area,base,map] of lodges)for(let round=0;round<120;round++){
-  const status={},trails=[...new Set(map.links.flatMap(l=>Array.isArray(l[2])?l[2]:[]))].map(id=>({id,area:'x',status:random()<.15?'Closed':'Open'})),ids=[...new Set(map.links.map(l=>l[2]).filter(id=>!Array.isArray(id)))];for(const id of ids)status[id]=states[Math.floor(random()*states.length)];
+  const status={},trails=[...new Set(map.links.flatMap(l=>Array.isArray(l[2])?l[2]:[]))].map(id=>({id,area:'x',status:random()<.15?'Closed':'Open'})),ids=[...new Set([...map.links.map(l=>l[2]).filter(id=>!Array.isArray(id)),...map.zones.flatMap(z=>z[3]?.lifts||[])])];for(const id of ids)status[id]=states[Math.floor(random()*states.length)];
   if(!ids.some(id=>status[id]==='Open'&&!(map.connectors||[]).includes(id)))continue;
   const r=report(map,status,trails),reports=area==='palisades'||area==='alpine'?{palisades:r,alpine:r}:{[area]:r},shut=new Set(trails.filter(t=>t.status==='Closed').map(t=>t.id)),runs=by=>Array.isArray(by)?!by.length||!by.every(id=>shut.has(id)):['Open','Scheduled','Weather risk'].includes(status[by]);
   const got=plain(planReach(area,reports)(base)),want=reachable(area,base,map,runs),where=area+' '+base+' '+round;assert.deepEqual(map.zones.filter(z=>got.both.includes(z[0])&&(!z[3]?.on||z[3].on===area)).map(z=>z[1]),want,where);
@@ -74,7 +75,7 @@ test('runs count only where you can ski and get back, and unknown areas never co
 });
 test('every trail area in the recorded feeds maps to a real part of that mountain',()=>{
  const live=JSON.parse(readFileSync('tests/fixtures/heavenly-evening.json','utf8'));for(const area of new Set(live.trails.map(t=>t.area)))assert.ok(planRunsList('heavenly','any',{heavenly:{terrain:{trails:live.trails}}}).some(([name])=>name===area),area);
- assert.deepEqual(plain(planRunsList('heavenly','easy',{heavenly:{terrain:{trails:live.trails}}})),[['California',15],['Nevada',11],['Top of Gondola',6]]);
+ assert.deepEqual(plain(planRunsList('heavenly','easy',{heavenly:{terrain:{trails:live.trails}}})),[['California',15],['Nevada',11],['Top of Gondola',5]]);
 });
 test('an alert for another forecast zone in the same office is left out, and gusts are read only from gust wording',()=>{
  const period=text=>({name:'Saturday',startTime:'2026-12-26T06:00:00-08:00',endTime:'2026-12-26T18:00:00-08:00',temperature:30,windSpeed:'10 mph',windDirection:'SW',shortForecast:'Snow',detailedForecast:text}),alert=(event,onset,ends,zones)=>({event,onset,ends,source:'x',...(zones?{zones}:{})});
@@ -85,7 +86,7 @@ test('an alert for another forecast zone in the same office is left out, and gus
 });
 test('the forecast is picked by time, not by name, and alerts must overlap the day',()=>{
  const real=JSON.parse(readFileSync('tests/fixtures/forecast-evening.json','utf8')),on=day=>plain(planWeather('heavenly',day,real));
- assert.deepEqual([on('2026-12-25').name,on('2026-12-25').temperature,on('2026-12-25').gust,on('2026-12-25').snow],['Christmas Day',30,55,true]);assert.deepEqual(on('2026-12-25').alerts.map(a=>a.event),['Winter Weather Advisory']);assert.deepEqual(on('2026-12-26').alerts.map(a=>a.event),['Winter Storm Warning']);assert.deepEqual(on('2026-12-27').alerts,[],'The Sacramento office warning is for other mountains');
+ assert.deepEqual([on('2026-12-25').name,on('2026-12-25').temperature,on('2026-12-25').gust,on('2026-12-25').snow,on('2026-12-25').fresh],['Christmas Day',30,55,true,'1 to 3 inches']);assert.deepEqual(on('2026-12-25').alerts.map(a=>a.event),['Winter Weather Advisory']);assert.deepEqual(on('2026-12-26').alerts.map(a=>a.event),['Winter Storm Warning']);assert.deepEqual(on('2026-12-27').alerts,[],'The Sacramento office warning is for other mountains');
  assert.equal(on('2027-01-20'),null);assert.equal(on('2026-12-24'),null,'Only the night is left');for(const bad of [undefined,null,{},{reports:[{id:'heavenly',unavailable:true}]}])assert.equal(planWeather('heavenly','2026-12-25',bad),null);
  const spring={reports:[{id:'heavenly',office:'REV',periods:[{name:'Sunday',startTime:'2027-03-14T06:00:00-07:00',endTime:'2027-03-14T18:00:00-07:00',temperature:40,windSpeed:'10 mph',windDirection:'W',shortForecast:'Sunny',detailedForecast:'Sunny.'}]}]};assert.equal(planWeather('heavenly','2027-03-14',spring).gust,null);assert.equal(planWeather('heavenly','2027-03-13',spring),null);
 });

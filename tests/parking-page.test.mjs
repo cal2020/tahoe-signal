@@ -23,6 +23,9 @@ test('the date box, the number of people and the lodge change the answer',async(
  for(const fn of date.handlers.change)fn({target:{value:''}});assert.match(app.words(),/^Sat, Dec 26 /,'Clearing the box keeps the last day');
  app.run("accessBases.heavenly='stage';renderDayPlan()");assert.match(app.plan().split('op-row')[1],/Stagecoach Lodge<\/strong> <span class="access-detail">Your lodge/);
 });
+test('the card stays on today until the lifts close at 4 PM',async()=>{
+ for(const [now,day] of [['2026-12-24T22:30:00Z','Thu, Dec 24'],['2026-12-24T23:59:00Z','Thu, Dec 24'],['2026-12-25T00:00:00Z','Fri, Dec 25']]){const app=page({now});await app.open('heavenly');assert.ok(app.words().startsWith(day),now+' '+app.words().slice(0,20))}
+});
 test('once the cut-off time has passed, nobody is told to book',async()=>{
  const lodge=(app,name)=>app.plan().split('op-row').find(row=>row.includes(name)).replace(/<[^>]+>/g,' ').replace(/\s+/g,' '),at=async(time,area)=>{const app=page({now:time});await app.open(area);return app};
  for(const [area,name,before,after] of [['heavenly','California Lodge','2026-12-24T19:29:00Z','2026-12-24T19:30:00Z'],['kirkwood','Mountain Village','2026-12-24T19:29:00Z','2026-12-24T19:30:00Z'],['northstar','The Village','2026-12-24T20:59:00Z','2026-12-24T21:00:00Z'],['palisades','Olympic Valley','2026-12-24T20:59:00Z','2026-12-24T21:00:00Z']]){
