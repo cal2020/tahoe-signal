@@ -1,5 +1,5 @@
 import test from 'node:test';import assert from 'node:assert/strict';
-import {page,heavenly} from './page-harness.mjs';
+import fs from 'node:fs';import {page,heavenly} from './page-harness.mjs';
 const now='2026-12-25T17:08:00Z',said=amount=>'Snow. Cloudy, with a high near 39. New snow accumulation of '+amount+' possible.';
 const period=(name,startTime,temperature,detailedForecast,shortForecast='Snow')=>({name,startTime,endTime:new Date(Date.parse(startTime)+43200000).toISOString(),temperature,temperatureUnit:'F',detailedForecast,shortForecast});
 const words=html=>html.replace(/<[^>]+>/g,' ').replace(/&lt;/g,'<').replace(/&amp;/g,'&').replace(/\s+/g,' ').trim();
@@ -36,4 +36,10 @@ test('open lift and trail lists stay open when the reports refresh, and close on
  const {app,html}=await mountainPage(),root=app.elements.get('mountainLiveOps'),lists=()=>[...html().matchAll(/<details class="op-mountain-list"( open)?>/g)].map(m=>!!m[1]);
  assert.deepEqual(lists(),[false,false]);root.querySelectorAll=()=>[{open:true},{open:false}];app.run('renderMountainOperations()');assert.deepEqual(lists(),[true,false]);
  root.dataset.area='kirkwood';app.run('renderMountainOperations()');assert.deepEqual(lists(),[false,false]);
+});
+// The table of six resorts is wider than a phone. It has its own sideways scroll, and these rules keep it from widening the whole page.
+test('the resort snow table scrolls inside its card instead of widening the page on phones and tablets',()=>{
+ const css=fs.readFileSync('app.html','utf8').match(/<style>([\s\S]*?)<\/style>/)[1],phone=css.slice(css.indexOf('@media(max-width:720px)'));
+ assert.match(css,/\.forecast-table-scroll\{overflow-x:auto;/);assert.match(css,/\.right-stack,\.right-stack>\*\{min-width:0\}/);
+ assert.match(phone,/\.right-stack\{display:flex;align-items:stretch\}/);assert.match(css,/\.heading\{align-items:start;flex-wrap:wrap\}/);
 });
