@@ -3,7 +3,27 @@
 const outsideTahoe=/\b(?:West Sacramento|Sacramento|Yolo|Solano|Vacaville|Fairfield|Davis|Vallejo|Richmond|Oakland|San Francisco|Bay Bridge|Carquinez|Crockett|Berkeley|Emeryville|Plumas|Shasta|Siskiyou|Crescent Mills|Greenville|Graeagle|Canyon Dam|Bartle|Dead Horse Summit|Lake Almanor|Quincy|Sierra\/Plumas|Jct of SR 36|Jct of SR 299)\b/i;
 const inTahoe=/\b(?:Truckee|Donner|Nyack|Baxter|Gold Run|Applegate|Colfax|Reno|Mogul|Meyers|Twin Bridges|Echo Summit|Pollock Pines|Placerville|Kirkwood|Peddler Hill|Picketts|Carson Pass|Hope Valley|Olympic Valley|Bliss State Park|Kings Beach|Tahoe|El Dorado|Alpine Co|Placer Co|Nevada Co)\b/i;
 const beginsNotice=/^(?:\*\*For (?:Eastbound|Westbound|Northbound|Southbound) Traffic:|Chains? (?:are|or snow tires|or traction)|(?:Is |Remains )?closed\b|There (?:is|are)\b|(?:All |The )?(?:eastbound|westbound|northbound|southbound)\b|(?:All |The )?trucks?\b|One[- ]way\b|No traffic restrictions\b|Please research\b|Motorists\b|Traffic\b|(?:Lane|Long[- ]term|Intermittent)\b|A (?:road|lane|high wind|wind|traffic)\b)/i;
-export function routeStatus(report){const active=String(report).split('\n').filter(line=>!/(?:for the winter|seasonal closure|closed for (?:the )?season)/i.test(line)).join('\n');return /\bis closed\b|closed to all|closed from|closed at/i.test(active)?'closure':/chains are required|chains or snow tires are required|chain control/i.test(report)?'chains':/advisory|traffic control|traffic is being held|trucks are required|construction|restricted|not recommended|not verified|for the winter|seasonal closure|closed for (?:the )?season/i.test(report)?'advisory':/no traffic restrictions/i.test(report)?'clear':'report'}
+// Classify clause by clause: one notice can reopen one place and close another.
+// Only a clause whose own subject is a connector, ramp, roadside facility or
+// numbered lane is local. Anything less certain stays a highway closure.
+const noticeClauses=line=>String(line).split(/;\s*|\s+-\s+|\s+(?:but|however|and|while|except that)\s+/i);
+const closedClause=/\b(?:is|are|remains?) closed\b|closed to all|closed from|closed at/i;
+const localFacility=/^(?:(?!(?:from|at|to|near|of|between|via|past|beyond|by|before|after|traffic|highway|interstate|freeway|closed)\b)\S+\s+){0,6}?(?:connectors?|(?:on|off)[- ]?ramps?|ramps?|rest areas?|vista points?)\b/i;
+const numberedLane=/^(?:the\s+)?(?:(?:east|west|north|south)bound\s+)?(?:number\s+)?(?:\d|one|two|right|left|center|middle)\s+(?:(?:east|west|north|south)bound\s+|right\s+|left\s+|center\s+)?lanes?\b/i;
+// Two closures in one clause can include the highway itself, so that is not local either.
+const localClause=c=>closedClause.test(c)&&c.match(/\bclosed\b/gi).length===1&&(localFacility.test(c)||numberedLane.test(c));
+// A clause that still states a closure or a requirement is active, even if it also gives a reopening time.
+const activeClause=/\b(?:is|are|remains?) closed\b|^\W*closed\b|\bare required\b/i;
+const resolvedClause=c=>!activeClause.test(c)&&(/\bno longer\b/i.test(c)||(/\breopened\b/i.test(c)&&!/reopened\s+(?:to|with)\b|one[- ]way|controlled/i.test(c)));
+const seasonalLine=/(?:for the winter|seasonal closure|closed for (?:the )?season)/i;
+export const isLocalClosure=line=>{const closed=noticeClauses(line).filter(c=>closedClause.test(c)&&!resolvedClause(c));return closed.length>0&&closed.every(localClause)};
+export function routeStatus(input){
+ const lines=String(input).split('\n'),live=lines.flatMap(noticeClauses).filter(c=>!resolvedClause(c)),report=live.join('\n');
+ if(lines.filter(l=>!seasonalLine.test(l)).flatMap(noticeClauses).some(c=>closedClause.test(c)&&!resolvedClause(c)&&!localClause(c)))return 'closure';
+ if(/chains are required|chains or snow tires are required|chain control/i.test(report))return 'chains';
+ if(live.some(localClause)||/advisory|traffic control|controlled traffic|one[- ]way traffic|traffic is being held|reduced to (?:\d|one|two) lanes?|trucks are required|construction|restricted|not recommended|not verified|for the winter|seasonal closure|closed for (?:the )?season/i.test(report))return 'advisory';
+ return /no traffic restrictions/i.test(report)?'clear':'report';
+}
 export function scopedRoadReport(id,body){
  const blocks=String(body).split(/(?=\[(?:IN|BUSINESS|CAPITAL))/i).filter(Boolean);
  const accepted=[];let omitted=0, ambiguous=0;
@@ -40,3 +60,7 @@ export function scopedRoadReport(id,body){
  const report=accepted.join('\n')||(omitted||ambiguous?'No Tahoe segment restriction is verified from this report. Check the full official source and QuickMap.':'No traffic restrictions are reported for this area.');
  return {report:ambiguous?report+'\nSome mixed-region notices were not verified for Tahoe; check the full official source.':report,status:routeStatus(report+((ambiguous||!accepted.length&&omitted)?' not verified':'')),omitted,ambiguous};
 }
+
+export const roadStatusWords={clear:'no restrictions',chains:'chain controls',closure:'closure reported',advisory:'advisory',report:'report updated',unavailable:'unavailable'};
+export const roadChangeWords=(before,after)=>(roadStatusWords[after]||after||'unknown')+' (was '+(roadStatusWords[before]||before||'unknown')+')';
+export function pacificStamp(value){const at=new Date(value??NaN);return Number.isFinite(+at)?at.toLocaleString('en-US',{timeZone:'America/Los_Angeles',month:'short',day:'numeric',year:'numeric',hour:'numeric',minute:'2-digit'})+' PT':'not supplied'}

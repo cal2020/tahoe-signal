@@ -1,13 +1,17 @@
 import fs from 'node:fs';
+import {createHash} from 'node:crypto';
 fs.mkdirSync('dist/server',{recursive:true});
 fs.mkdirSync('dist/.openai',{recursive:true});
 const page=fs.readFileSync('app.html','utf8').replace('__TAHOE_TOPO__','data:image/jpeg;base64,'+fs.readFileSync('assets/tahoe-usgs-topo.jpg').toString('base64'));
 const cleanModule=s=>s.replace(/^import .* from '\.\/.*\.js';\n/gm,'').replace(/^export \{[^}]+\};\n/gm,'');
 const modules=['worker/road-scope.js','worker/snow.js','worker/observations.js','worker/d1-budget.js','worker/schema-maintenance.js','worker/storage-migration.js','worker/scheduler.js','worker/storage-runtime.js','worker/storage-control.js','worker/resorts.js','worker/lift-terrain.js','worker/subscriptions.js','worker/email-access.js','worker/delivery.js','worker/monitor.js','worker/push.js'].map(f=>cleanModule(fs.readFileSync(f,'utf8'))).join('\n');
-const server=modules+'\n'+fs.readFileSync('worker/index.js','utf8').replace(/^import .* from '\.\/.*\.js';\n/gm,'').replace('"__PAGE__"',JSON.stringify(page)).replace('"__LABS_PAGE__"',JSON.stringify(fs.readFileSync('labs.html','utf8')));
+// Content hash of the shipped source, so production can be compared with this checkout.
+const buildId=createHash('sha256').update(modules).update(fs.readFileSync('worker/index.js')).update(page).digest('hex').slice(0,12);
+fs.writeFileSync('dist/build-id.txt',buildId+'\n');
+const server=modules+'\n'+fs.readFileSync('worker/index.js','utf8').replace(/^import .* from '\.\/.*\.js';\n/gm,'').replace('"__PAGE__"',JSON.stringify(page)).replace('"__BUILD_ID__"',JSON.stringify(buildId)).replace('"__LABS_PAGE__"',JSON.stringify(fs.readFileSync('labs.html','utf8')));
 fs.writeFileSync('dist/server/index.js',server);
 fs.copyFileSync('.openai/hosting.json','dist/.openai/hosting.json');
-console.log('Built Tahoe Signal Worker');
+console.log('Built Tahoe Signal Worker '+buildId);
 
 // Prepared direct-Cloudflare background runner; Sites deployment is unchanged.
 fs.mkdirSync('dist/background',{recursive:true});

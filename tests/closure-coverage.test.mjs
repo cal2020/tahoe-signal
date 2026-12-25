@@ -48,3 +48,9 @@ test('US-50 archived detached construction predicate is not counted as a Sierra 
  h.baseline[0].report=bad;assert.equal(overnightReport(h,'50').unknownMs,60*minute);
  h.baseline[0].report='Is closed from Meyers to Twin Bridges';assert.equal(overnightReport(h,'50').closureMs,60*minute);
 });
+
+test('archived connector closures do not count as highway closure hours',()=>{
+ const local='The westbound connector to westbound SR 20 (Nevada Co) is closed - Due to a traffic collision\nWestbound traffic is reduced to 1 lane at the Jct of SR 20 (Nevada Co)';
+ const closed=report=>overnightReport(history({baseline:[{road:'80',time:at(-1),new_status:'closure',report}]}),'80');
+ assert.equal(closed(local).closureMs,0);assert.equal(closed(local).coveredMs,60*minute);assert.equal(closed('Is closed from Colfax to Truckee').closureMs,60*minute);
+});

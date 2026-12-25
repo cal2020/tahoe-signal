@@ -1,4 +1,4 @@
-import {scopedRoadReport,routeStatus} from './road-scope.js';
+import {scopedRoadReport,routeStatus,isLocalClosure,roadChangeWords,pacificStamp} from './road-scope.js';
 import {emailTransportConfigured} from './scheduler.js';
 import {ensureMonitorSchema} from './schema-maintenance.js';
 import {budgetD1} from './d1-budget.js';
@@ -17,7 +17,7 @@ const defaults=()=>({id:'owner',enabled:1,roads:JSON.stringify(MONITORED_ROADS),
 async function settingsFor(db){return await firstSQL(db,'SELECT * FROM monitor_settings WHERE id = ?','owner')||defaults()}
 const emailConfigured=env=>emailTransportConfigured(env);
 async function hashReport(report){let bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(report.replace(/\s+/g,' ').trim()));return Array.from(new Uint8Array(bytes),n=>n.toString(16).padStart(2,'0')).join('')}
-function deliveryPayload(env,e){if(e.road?.startsWith('resort:'))return resortEmail(env,e);return {from:env.ALERT_FROM_EMAIL,to:[env.ALERT_TO_EMAIL],subject:'[Tahoe Signal] '+ROAD_LABELS[e.road]+' · '+(e.old_status===e.new_status?'Report updated':e.old_status+' → '+e.new_status),text:ROAD_LABELS[e.road]+' road report changed.\n\nObserved: '+e.time+'\nPrevious observation: '+e.previous_time+'\nStatus: '+e.old_status+' → '+e.new_status+'\n\nNEW REPORT\n'+e.report+'\n\nPREVIOUS REPORT\n'+e.old_report+'\n\nOfficial source: '+e.source+'\nDashboard: https://tahoe-signal.escape4242.chatgpt.site/#history\n\nObservation times are not exact closure or reopening times. Reports may describe scheduled or local segment restrictions. Read the official report before travel.\n\nManage or stop alerts in My alerts on the dashboard.'}}
+function deliveryPayload(env,e){if(e.road?.startsWith('resort:'))return resortEmail(env,e);return {from:env.ALERT_FROM_EMAIL,to:[env.ALERT_TO_EMAIL],subject:'[Tahoe Signal] '+ROAD_LABELS[e.road]+' · '+(e.old_status===e.new_status?'Report updated':roadChangeWords(e.old_status,e.new_status)),text:ROAD_LABELS[e.road]+' road report changed.\n\nObserved: '+pacificStamp(e.time)+'\nPrevious observation: '+pacificStamp(e.previous_time)+'\nStatus: '+roadChangeWords(e.old_status,e.new_status)+'\n\nNEW REPORT\n'+e.report+'\n\nPREVIOUS REPORT\n'+e.old_report+'\n\nOfficial source: '+e.source+'\nDashboard: https://tahoe-signal.escape4242.chatgpt.site/#history\n\nObservation times are not exact closure or reopening times. Reports may describe scheduled or local segment restrictions. Read the official report before travel.\n\nManage or stop alerts in My alerts on the dashboard.'}}
 export async function runMonitor(env,fetchRoads,fetchResorts=null){
  if(env.BACKGROUND_MONITOR_URL)return (await proxyMonitor(new Request('https://site.internal/api/monitor/run',{method:'POST'}),env)).json();
  if(!env.DB)throw Error('Archive database is not connected');
@@ -87,6 +87,8 @@ export function overnightReport(history,road){
   // Older US-50 observations contain a detached Sacramento construction predicate.
   // Re-evaluate only that known malformed notice; preserve the stored reports.
   if(road==='50'&&/(?:^|\n)is closed from \d{4} hrs each night/i.test(e.report)){const scoped=scopedRoadReport(road,e.report);return scoped.status==='closure'||scoped.status==='chains'||scoped.status==='clear'?scoped.status:'unavailable'}
+  // Connector and lane closures were archived as highway closures before December 24, 2026. Stored rows are untouched.
+  if(!e.report.startsWith('[')&&e.report.split('\n').some(isLocalClosure))return routeStatus(e.report);
   return /(?:for the winter|seasonal closure|closed for (?:the )?season)/i.test(e.report)?(e.report.startsWith('[')?scopedRoadReport(road,e.report).status:routeStatus(e.report)):e.new_status;
  };
  const segments=[];let cursor=start,status=effective(baseline);
@@ -115,7 +117,7 @@ export async function archiveHistory(env,url){
  const edges=await env.DB.batch([env.DB.prepare('SELECT started,finished,status,detail FROM monitor_runs WHERE started < ? ORDER BY started DESC LIMIT 1').bind(since),env.DB.prepare('SELECT started,finished,status,detail FROM monitor_runs WHERE started > ? ORDER BY started ASC LIMIT 1').bind(until)]);
  // Preserve normal timestamp ties, but a large first-import batch must not make
  // a public history response grow with the entire retained archive.
- const pages=await Promise.all([...MONITORED_ROADS,...Object.keys(RESORTS).map(id=>'resort:'+id)].map(id=>rowsSQL(env.DB,'SELECT * FROM road_events WHERE road=? AND time=(SELECT time FROM road_events WHERE road=? AND time<? ORDER BY time DESC LIMIT 1) ORDER BY rowid LIMIT 101',id,id,since)));
+ const pages=await Promise.all((args.length>2?[road]:[...MONITORED_ROADS,...Object.keys(RESORTS).map(id=>'resort:'+id)]).map(id=>rowsSQL(env.DB,'SELECT * FROM road_events WHERE road=? AND time=(SELECT time FROM road_events WHERE road=? AND time<? ORDER BY time DESC LIMIT 1) ORDER BY rowid LIMIT 101',id,id,since)));
  const eventsTruncated=events.length>1000,runsTruncated=runs.length>2000,baselineTruncated=pages.some(page=>page.length>100);
  const latest=await rowsSQL(env.DB,"SELECT * FROM road_events WHERE kind <> 'operations-baseline' ORDER BY time DESC LIMIT 3");
  const history={events:events.slice(0,1000),latest,baseline:pages.flatMap(page=>page.slice(0,100)),runs:runs.slice(0,2000),runBefore:edges[0].results?.[0]||null,runAfter:edges[1].results?.[0]||null,eventsTruncated,runsTruncated,baselineTruncated,truncated:eventsTruncated||runsTruncated||baselineTruncated,since,until,road:road||null};

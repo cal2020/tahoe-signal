@@ -151,7 +151,10 @@ export function parsePavementCSV(text,now=Date.now()){
  return parsePavement({data},now);
 }
 export async function fetchPavement(fetchJSON,fetchText){
- const districts=await Promise.all(CC_DISTRICTS.map(async d=>{const source=districtFeed(d,'rwis');try{return {district:d,source,points:parsePavement(await fetchJSON(source))}}catch{if(fetchText){const csv=source.replace(/\.json$/,'.csv');try{return {district:d,source:csv,points:parsePavementCSV(await fetchText(csv))}}catch{}}return {district:d,source,unavailable:true,points:[]}}}));
+ const districts=await Promise.all(CC_DISTRICTS.map(async d=>{const source=districtFeed(d,'rwis');let points=null;try{points=parsePavement(await fetchJSON(source))}catch{}
+ // Caltrans intermittently serves a months-old JSON snapshot. Ask for the CSV encoding before accepting an all-stale read.
+ if(points&&(!points.length||points.some(p=>!p.stale)||!fetchText))return {district:d,source,points};
+ {if(fetchText){const csv=source.replace(/\.json$/,'.csv');try{return {district:d,source:csv,points:parsePavementCSV(await fetchText(csv))}}catch{}}return points?{district:d,source,points}:{district:d,source,unavailable:true,points:[]}}}));
  return {districts:districts.map(({points,...d})=>({...d,count:points.length})),points:districts.flatMap(d=>d.points),retrievedAt:new Date().toISOString()};
 }
 

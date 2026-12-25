@@ -93,3 +93,16 @@ test('an optional Follow renderer error cannot erase newly retrieved highway rep
 
 test('overview shows restrictions rather than an uninformative retrieval count',async()=>{const app=fullDashboard({},[roads=>Response.json({roads:roads.map(r=>r.id==='88'?{...r,status:'chains',report:'Chains are required from 5 mi east of Peddler Hill to Kirkwood'}:r),retrievedAt:new Date().toISOString()})]);await app.settled();assert.equal(app.elements.get('roadStat').textContent,'1');assert.match(app.elements.get('roadStatNote').textContent,/Chains: SR-88/);assert.match(app.elements.get('routeCards').innerHTML,/Chains are required from 5 mi east of Peddler Hill to Kirkwood/);});
 test('archived update content is visible without opening a comparison',async()=>{const app=fullDashboard();await app.settled();const rendered=vm.runInContext(`eventMarkup(normaliseEvent({road:'resort:heavenly',kind:'lift-change',id:'event',report:JSON.stringify({lifts:[{id:'1',name:'Gunbarrel',status:'Open'}]}),old_report:JSON.stringify({lifts:[{id:'1',name:'Gunbarrel',status:'Hold'}]}),time:new Date().toISOString()}))`,app.context);assert.match(rendered,/Gunbarrel: Hold → Open/);assert.match(rendered,/Full comparison/);});
+test('restricted corridors lead the overview and road cards never open with a contradictory all-clear',async()=>{
+ const report='No traffic restrictions are reported for this area.\nChains are required from Bliss State Park (El Dorado Co) to Truckee (Nevada Co)';
+ const app=fullDashboard({},[roads=>Response.json({roads:roads.map(r=>['89','267'].includes(r.id)?{...r,status:'chains',report}:r),retrievedAt:new Date().toISOString()})]);await app.settled();
+ const tiles=[...app.elements.get('routeCards').innerHTML.matchAll(/data-road="(\d+)"/g)].map(m=>m[1]);assert.deepEqual(tiles.slice(0,2),['89','267']);
+ const card=app.elements.get('allRoads').innerHTML.split('<article').find(x=>x.includes('SR-89'));assert.match(card,/Bliss State Park/);assert.doesNotMatch(card,/No traffic restrictions/);
+});
+test('active NWS storm alerts surface on the overview, warnings first, and ended alerts do not',async()=>{
+ const app=fullDashboard();await app.settled();const at=h=>new Date(Date.now()+h*3600000).toISOString(),alert=(id,event,onset,ends)=>({id,event,onset:at(onset),ends:at(ends),sent:at(-1),description:'x'});
+ const show=alerts=>{app.context.__warnings={warnings:{groups:[{office:'REV',label:'Greater Lake Tahoe',alerts}]}};vm.runInContext('renderStormAlerts(__warnings)',app.context);return app.elements.get('overviewStormAlerts')};
+ let el=show([alert('a','Winter Weather Advisory',4,22),alert('w','Winter Storm Warning',40,58),alert('old','High Wind Warning',-9,-1)]);
+ assert.equal(el.hidden,false);assert.ok(el.innerHTML.indexOf('Winter Storm Warning')<el.innerHTML.indexOf('Winter Weather Advisory'));assert.doesNotMatch(el.innerHTML,/High Wind/);
+ assert.equal(show([]).hidden,true);
+});

@@ -1,6 +1,6 @@
 import test from 'node:test';import assert from 'node:assert/strict';import {readFileSync} from 'node:fs';
 import {database,ownerAllHours} from './database.mjs';
-import {parseLiftFeed,parseRelay,postCategories,recordResortData,resortStatus,resortEmail,fetchResortData,parsePalisadesFeed,parseNorthstarNotices} from '../worker/resorts.js';
+import {parseLiftFeed,parseRelay,postCategories,recordResortData,resortStatus,resortEmail,fetchResortData,parsePalisadesFeed,parseNorthstarNotices,liftLabel,changedLifts} from '../worker/resorts.js';
 import {flushOutbox,monitorAPI,runMonitor} from '../worker/monitor.js';
 const fixture=name=>readFileSync('tests/fixtures/'+name+'-lifts.html','utf8');
 const cfg={email_enabled:1,roads:'["80"]',resorts:'["heavenly","kirkwood"]',resort_kinds:'["lifts","access","parking"]'};
@@ -26,3 +26,16 @@ test('operations snapshots record returning states and deduplicate unchanged che
 
 test('Palisades keyed road reports retain restriction summaries and chain-only changes',()=>{let d=JSON.parse(readFileSync('tests/fixtures/palisades.json'));d.Resorts[0].Roads={road1:{Name:'Olympic Valley Road',Status:'Open with Restrictions',Summary:'Escort traffic',ChainsRequired:'Yes'}};let first=parsePalisadesFeed(d).posts.find(p=>p.categories.includes('access'));assert.match(first.text,/Escort traffic/);assert.match(first.text,/Chains required: Yes/);d.Resorts[0].Roads.road1.ChainsRequired='No';let next=parsePalisadesFeed(d).posts.find(p=>p.categories.includes('access'));assert.notEqual(first.text,next.text);assert.notEqual(first.messageId,next.messageId)});
 test('Northstar verified lift page without legacy alert script has unknown access and parking, not a broken feed',()=>{const noNotice=fixture('northstar').replace(/FR\.sitewideAlertData\s*=\s*[^\n]+;/,'');assert.match(parseNorthstarNotices(noNotice)[0].text,/unknown/);assert.throws(()=>parseNorthstarNotices('<html>blocked</html>'))});
+
+test('Palisades wind holds count as holds and unplaced conditions keep the source wording',()=>{
+ const d=JSON.parse(readFileSync('tests/fixtures/palisades.json')),ls=d.Resorts.find(r=>r.Name==='Palisades Tahoe').MountainAreas.flatMap(a=>a.Lifts||[]),wording=['Wind Hold','Wind Hold','Mechanical Hold','Patrol Closure','Windy Conditions','Download Only'];
+ for(const l of ls){l.Status='Open';l.StatusEnglish='open'}wording.forEach((w,i)=>{ls[i].Status=w;ls[i].StatusEnglish=w.toLowerCase().replace(' ','_')});
+ const p=parsePalisadesFeed(d).lift,by=i=>p.lifts.find(l=>l.id===String(ls[i].Id));
+ assert.deepEqual([0,1,2,3,4,5].map(i=>by(i).status),['On-Hold','On-Hold','On-Hold','Closed','Unknown','Unknown']);assert.equal(p.holds,3);assert.equal(liftLabel(by(4)),'Windy Conditions');
+ assert.deepEqual(changedLifts([{...by(4),status:'Open',rawStatus:'Open'}],[by(4)]).map(c=>c.before+' → '+c.after),['Open → Windy Conditions']);
+});
+test('an older cached lift page is not recorded as a change',async()=>{
+ const DB=database(),env={DB},at=m=>new Date(Date.parse('2026-12-24T16:30:00Z')+m*60000).toISOString(),current=lift();current.lifts[0].status='Open';current.issuedAt=at(0);await recordResortData(env,result(current),cfg);
+ const old=lift();old.issuedAt=at(-7);const r=await recordResortData(env,result(old),cfg);assert.equal(r.changes,0);assert.deepEqual(r.failed,[]);
+ const next=lift();next.lifts[0].status='Closed';next.issuedAt=at(2);assert.equal((await recordResortData(env,result(next),cfg)).changes,1);
+});
