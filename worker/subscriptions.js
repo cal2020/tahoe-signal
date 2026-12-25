@@ -50,7 +50,7 @@ export function selectedLiftChanges(event,choice){
 }
 export function eventDecision(p,event,now=Date.now()){
  if(!event)return {selected:false,reason:'removed'};
- if(SS_ROADS.includes(event.road))return {selected:p.roads.includes(event.road),reason:'selection'};
+ if(SS_ROADS.includes(event.road))return {selected:p.roads.includes(event.road)&&event.kind!=='rewording',reason:'selection'};
  if(!event.road.startsWith('resort:'))return {selected:false,reason:'selection'};
  const r=p.resorts[event.road.split(':')[1]];if(!r)return {selected:false,reason:'selection'};
  let selected=event.kind==='lift-change'?selectedLiftChanges(event,r.lifts).length>0:event.new_status.split(',').some(k=>k==='lifts'?r.lifts==='all':r[k]===true);

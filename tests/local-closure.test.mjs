@@ -2,10 +2,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {database,ownerAllHours} from './database.mjs';
-import {page} from './page-harness.mjs';
+import {page,pageSource} from './page-harness.mjs';
 import * as scope from '../worker/road-scope.js';
 import {runMonitor,archiveHistory} from '../worker/monitor.js';
 import {flushOutbox,subscriberPayload} from '../worker/delivery.js';
+import {eventDecision} from '../worker/subscriptions.js';
 import {runPushCycle,pushAPI,pushChange,pushSnapshot} from '../worker/push.js';
 const {scopedRoadReport,routeStatus}=scope;
 // Notices archived from the live Caltrans I-80 report on December 24, 2026.
@@ -31,11 +32,16 @@ const phrases=[
  ['direction given by the heading',['**For Westbound Traffic:','The connector to SR 20 (Nevada Co) is closed','Traffic is reduced to 1 lane at the Jct of SR 20 (Nevada Co)'],closedWords+', '+laneWords],
  ['no direction or lane stated',['The connector to SR 20 (Nevada Co) is closed'],'connector to SR 20 closed'],
  ['ramp',['The eastbound off-ramp at Kingvale is closed'],'eastbound off-ramp at Kingvale closed'],
+ ['generic words in lower case, names as written',[chains,'Ramps are closed at Nyack','Gold Run rest area is closed'],'chain controls, ramps closed at Nyack, Gold Run rest area closed'],
  ['lane reduction over a stretch',[connector,'Westbound traffic is reduced to 1 lane from 2.3 mi east of Gold Run to Baxter (Placer Co)'],closedWords+', '+laneWords],
  ['lane work with hours',[connector,'Westbound traffic is reduced to 1 lane at Nyack (Placer Co) from 0900 hrs to 1500 hrs'],closedWords+', other notices'],
  ['one lane on the connector, not the highway',['The westbound off-ramp at Kingvale is closed','The westbound connector to SR 20 is reduced to 1 lane'],'westbound off-ramp at Kingvale closed, other notices'],
  ['on and off ramps with slashes',['The eastbound/westbound on/off ramps at Kingvale are closed'],'eastbound/westbound on/off ramps at Kingvale closed'],
  ['both directions',['The eastbound and westbound ramps at Kingvale are closed'],'eastbound and westbound ramps at Kingvale closed'],
+ ['names that share one noun',['The Donner Summit and Gold Run rest areas are closed'],'Donner Summit and Gold Run rest areas closed'],
+ ['routes that share one noun',['The SR 89 and SR 267 ramps are closed'],'SR 89 and SR 267 ramps closed'],
+ ['two places in one sentence',['The westbound connector to SR 20 and the off-ramp at Kingvale are closed'],'westbound connector to SR 20 and the off-ramp at Kingvale closed'],
+ ['numbered lanes in a list',['The number 1 and 2 lanes are closed at Baxter'],'number 1 and 2 lanes closed at Baxter'],
  ['numbered lanes',['The 2 right lanes are closed at Baxter'],'2 right lanes closed at Baxter'],
  ['rest area',['The Donner Summit rest area is closed until further notice'],'Donner Summit rest area closed'],
  ['expected reopening',[connector+' - Expected to be reopened at 1800 hrs on 12/24/26'],closedWords],
@@ -56,15 +62,23 @@ const general=[
  [lane],[trucks],[chains],[clear],[''],
 ];
 // The road and a ramp can share one sentence. That is a closed road.
-const shared=['All lanes and ramps are closed at Truckee (Nevada Co)','Westbound I 80 and the connector to SR 20 are closed at Nyack (Placer Co)','I 80 & all ramps are closed at Truckee','The highway and ramps are closed at Kingvale','All lanes, including ramps, are closed at Truckee','The number 1, 2 and 3 lanes are closed at Truckee'];
+const shared=['All lanes and ramps are closed at Truckee (Nevada Co)','Westbound I 80 and the connector to SR 20 are closed at Nyack (Placer Co)','I 80 & all ramps are closed at Truckee','The highway and ramps are closed at Kingvale','All lanes, including ramps, are closed at Truckee','Donner Summit and the Kingvale ramps are closed','I 80 and westbound ramps are closed at Nyack','The eastbound lanes and Kingvale ramps are closed'];
 for(const [name,lines,want] of phrases)test('names what is closed: '+name,()=>assert.equal(scope.localRoadPhrase(lines.join('\n'),'I-80'),want));
 test('a mainline closure, or wording that is not understood, gets no phrase',()=>{for(const lines of general)assert.equal(scope.localRoadPhrase(lines.join('\n'),'I-80'),'',lines.join(' | '));assert.equal(scope.localRoadPhrase(undefined,'I-80'),'');assert.equal(scope.localRoadPhrase(null,'I-80'),'')});
+test('a named place that shares its noun is not a closed highway',()=>{for(const line of ['The Donner Summit and Gold Run rest areas are closed','The SR 89 and SR 267 ramps are closed','Traffic held at Nyack and ramps closed at Kingvale','The shoulder and right lane are closed at Baxter'])assert.equal(routeStatus(line),'advisory',line)});
+test('a rewording is never picked for an email, also not in a settings preview',()=>{const road={road:'80',time:new Date().toISOString()},p={roads:['80'],resorts:{}};assert.equal(eventDecision(p,{...road,kind:'change'}).selected,true);assert.equal(eventDecision(p,{...road,kind:'rewording'}).selected,false)});
 test('a highway that shares its closure with a ramp stays closed',()=>{for(const line of shared){assert.equal(routeStatus(line),'closure',line);assert.equal(scope.localRoadPhrase(line,'I-80'),'',line)}});
 test('the road card gives the same answer as the alerts',()=>{
  const p=page(),pageSays=(text,status)=>p.run('localRoadPhrase('+JSON.stringify(text)+',"I-80",'+JSON.stringify(status)+')');
  for(const lines of [...phrases.map(x=>x[1]),...general,...shared.map(x=>[x])]){const text=lines.join('\n');assert.equal(pageSays(text,routeStatus(text)),scope.localRoadPhrase(text,'I-80'),text)}
- const body=(source,from)=>{const at=source.indexOf(from);return source.slice(source.indexOf('{',source.indexOf(')',at)),source.indexOf('\n}',at))};
- assert.equal(body(p.run('localRoadPhrase.toString()')+'\n}','localRoadPhrase').split('\n').slice(0,-1).join('\n'),body(scope.localRoadPhrase.toString().replace('=routeStatus(report)','')+'\n}','localRoadPhrase').split('\n').slice(0,-1).join('\n'),'The page and the worker hold the same rule');
+ assert.equal(p.run('localRoadPhrase.toString()'),scope.localRoadPhrase.toString().replace('=routeStatus(report)',''),'The page and the worker hold the same rule');
+ assert.doesNotMatch(pageSource,/\(\?<[=!]/,'Older Safari versions cannot load a page that uses lookbehind');
+});
+test('beside a real closure, a connector neither sets the direction on the card nor hides the closure',()=>{
+ const p=page(),card=(...lines)=>JSON.parse(p.run('JSON.stringify((r=>({label:roadStatusLabel(r),lines:routeNoticeSummary(r).lines}))('+JSON.stringify({id:'80',status:'closure',report:lines.join('\n')})+'))'));
+ assert.equal(card(connector,mainline).label,'Closure reported','Both directions are closed, not only westbound');assert.equal(card(connector,'Eastbound traffic is closed at Applegate (Placer Co)').label,'Eastbound closure');
+ assert.match(card(connector,'The westbound off-ramp at Kingvale is closed',mainline).lines[0],/^Closed from Colfax/);
+ const chained=JSON.parse(p.run('JSON.stringify(routeNoticeSummary('+JSON.stringify({id:'80',status:'chains',report:[trucks,connector,'The westbound off-ramp at Kingvale is closed',chains].join('\n')})+').lines)'));assert.match(chained[0],/^Chains required/);assert.match(chained[1],/connector/);
 });
 
 const heading='[IN THE NORTHERN CALIFORNIA AREA & SIERRA NEVADA]\n';
@@ -140,6 +154,7 @@ test('start times are compared with the previous check in Pacific time',()=>{
  const same=(before,after,observed)=>scope.sameRoadReport(before,after,observed),at=timed(connector);
  assert.equal(same(connector,at,'2026-12-24T18:20:00Z'),true,'10:20 AM PT is after 1019 hrs');assert.equal(same(connector,at,'2026-12-24T18:18:00Z'),false,'10:18 AM PT is before it');assert.equal(same(at,connector,'2026-12-24T18:18:00Z'),false);
  assert.equal(same(at,connector,undefined),false,'Without a previous check nothing is assumed');assert.equal(same(at,at.replace('1019 hrs','1019  hrs'),undefined),true);
+ const own=connector.replace(' - Due',' - Effective 1019 hrs on 12/24/26 - Due');assert.equal(same(own,connector,'2026-12-24T20:00:00Z'),true,'A time in its own segment can go too');assert.equal(same(own,own.replace('1019','1130'),'2026-12-24T20:00:00Z'),false);
  assert.equal(same(at,timed(connector,'1020 hrs on 12/24/26'),'2026-12-24T20:00:00Z'),false,'Another time is a change');assert.equal(same(timed(connector,'919 hrs on 1/5/27'),connector,'2027-01-05T17:20:00Z'),true);
 });
 test('push baselines saved before this change do not alert again on the same report',()=>{

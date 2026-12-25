@@ -7,12 +7,14 @@ const beginsNotice=/^(?:\*\*For (?:Eastbound|Westbound|Northbound|Southbound) Tr
 // Only a clause whose own subject is a connector, ramp, roadside facility or
 // numbered lane is local. Anything less certain stays a highway closure.
 // "All lanes and ramps are closed" is one subject: "and" only starts a new clause after a verb.
-const noticeClauses=line=>String(line).split(/;\s*|\s+-\s+|\s+(?:but|however|while|except that)\s+|(?<=\b(?:is|are|was|were|has|have|remains?|closed|reopened)\b.*)\s+and\s+/i);
+const noticeClauses=line=>String(line).split(/;\s*|\s+-\s+|\s+(?:but|however|while|except that)\s+|(?<=\b(?:is|are|was|were|be|has|have|will|remains?|closed|reopened|held|reduced|required)\b.*)\s+and\s+/i);
 const closedClause=/\b(?:is|are|remains?) closed\b|closed to all|closed from|closed at/i;
 const localFacility=/^(?:(?!(?:from|at|to|near|of|between|via|past|beyond|by|before|after|traffic|highway|interstate|freeway|closed)\b)\S+\s+){0,6}?(?:connectors?|(?:on|off)[- ]?ramps?|ramps?|rest areas?|vista points?)\b/i;
 const numberedLane=/^(?:the\s+)?(?:(?:east|west|north|south)bound\s+)?(?:number\s+)?(?:\d|one|two|right|left|center|middle)\s+(?:(?:east|west|north|south)bound\s+|right\s+|left\s+|center\s+)?lanes?\b/i;
-// Each part of a shared subject has to be local: "I 80 and the ramps" is not.
-const localSubject=s=>{const parts=s.trim().split(/\s*(?:,|&|\band\b)\s*/i).filter(Boolean);return parts.length>0&&parts.every(p=>/^(?:the\s+)?(?:east|west|north|south)bound$/i.test(p)||localFacility.test(p)||numberedLane.test(p))};
+// Every part of a shared subject has to be local, or only a name in front of the last one: "The Donner Summit and
+// Gold Run rest areas" is local, "All lanes and ramps" and "I 80 and the ramps" are not.
+const roadItself=/\b(?:lanes?|traffic|highway|road|roadway|freeway|interstate|route|mainline)\b|^(?!the (?:I|US|SR)[- ]?\d+$).*\b(?:I|US|SR)[- ]?\d/i;
+const localSubject=s=>{const parts=s.trim().split(/\s*(?:,|&|\band\b)\s*/i).filter(Boolean),last=parts[parts.length-1]||'',local=p=>localFacility.test(p)||numberedLane.test(p),named=!/^(?:the|all|both|connectors?|(?:on|off)?[- ]?ramps?)\b/i.test(last);return local(last)&&parts.every(p=>local(p)||/^(?:the\s+)?(?:east|west|north|south)bound$/i.test(p)||named&&!roadItself.test(p))};
 // Two closures in one clause can include the highway itself, so that is not local either.
 const localClause=c=>closedClause.test(c)&&c.match(/\bclosed\b/gi).length===1&&localSubject(c.slice(0,c.search(closedClause)));
 // A clause that still states a closure or a requirement is active, even if it also gives a reopening time.
@@ -75,10 +77,10 @@ export function localRoadPhrase(report,label,status=routeStatus(report)){
  for(const line of String(report||'').split('\n')){
   const direction=line.match(/^\*\*For (\w+bound) Traffic:/i);if(direction){heading=direction[1].toLowerCase()+' ';continue}
   for(const [i,raw] of line.split(/;\s*|\s+-\s+/).entries()){
-   const part=raw.replace(/\s*\([^)]*\)|\s+\/[^/\d][^/]*\/(?!\S)|\s+(?:at|as of|since) \d{3,4} hrs on [\d/]+|\s+until further notice|\s+to all traffic/gi,'').replace(/^(?:the|all) /i,'').trim();
-   const place=part.match(/^((?:(?!\b(?:is|are|but|while|however)\b).)+) (?:is|are|remains?) (closed|reopened|no longer closed)( at (?!\d)[^,]+)?$/i),lane=part.match(/^(?:(\w+bound) )?traffic is (no longer )?reduced to (1|one|2|two) lanes?(?: (?:at|near|from|between)(?: (?!(?:\d+ )?hrs\b|each\b|until\b|daily\b)\S+)+)?$/i);
-   if(place&&localSubject(place[1])){
-    const name=((/bound\b.*\b(?:connector|ramp|area|point|lane)/i.test(place[1])?'':heading)+place[1].replace(/^\w+bound\b/i,d=>d.toLowerCase())).replace(/^(\w+bound) (connectors?|(?:on|off)?[- ]?ramps?) to (?:\1 )?((?:I|US|SR)[- ]\d+)$/i,'$1 $3 $2'),ended=!/^closed$/i.test(place[2]);
+   const part=raw.replace(/\s*\([^)]*\)|\s+\/[^/\d][^/]*\/(?!\S)|\s+(?:at|as of|since) \d{3,4} hrs on [\d/]+|\s+until further notice|\s+to all traffic/gi,'').trim();
+   const place=part.match(/^(?:the |all )?((?:(?!\b(?:is|are|but|while|however)\b).)+) (?:is|are|remains?) (closed|reopened|no longer closed)( at (?!\d)[^,]+)?$/i),lane=part.match(/^(?:the |all )?(?:(\w+bound) )?traffic is (no longer )?reduced to (1|one|2|two) lanes?(?: (?:at|near|from|between)(?: (?!(?:\d+ )?hrs\b|each\b|until\b|daily\b)\S+)+)?$/i);
+   if(place&&localSubject(part.slice(0,part.indexOf(place[1])+place[1].length))){
+    const name=((/bound\b.*\b(?:connector|ramp|area|point|lane)/i.test(place[1])?'':heading)+place[1].replace(/^(?:\w+bound|connectors?|(?:on|off)?[- ]?ramps?|number|right|left|center|middle|one|two)\b/i,w=>w.toLowerCase())).replace(/^(\w+bound) (connectors?|(?:on|off)?[- ]?ramps?) to (?:\1 )?((?:I|US|SR)[- ]\d+)$/i,'$1 $3 $2'),ended=!/^closed$/i.test(place[2]);
     if(name.length>90)return '';(ended?back:shut).push(name+(ended?' reopened':' closed')+(place[3]||''));
    }else if(/\b(?:expected|estimated|will|to be)\b.*\breopen/i.test(part)&&!/\bclos/i.test(part))continue;
    else if(/\bclos(?:ed?|ure|ing)\b|\breopen/i.test(part))return '';
@@ -105,10 +107,15 @@ const startTime=/\s*\b(?:at|as of|since|effective(?: at| as of)?)\s+(\d{3,4})\s*
 const flatReport=s=>String(s||'').replace(/\s+/g,' ').trim(),two=n=>n.padStart(2,'0');
 function pacificClock(value){const at=new Date(value??NaN);if(!Number.isFinite(+at))return '';const p=Object.fromEntries(new Intl.DateTimeFormat('en-US',{timeZone:'America/Los_Angeles',year:'2-digit',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).formatToParts(at).map(x=>[x.type,x.value]));return p.year+p.month+p.day+p.hour+p.minute}
 function timedNotices(report,seen){
- return String(report||'').split(/\n|;\s*|\s+-\s+/).map(n=>{const times=[];return {text:flatReport(plannedTime.test(n)?n:n.replace(startTime,(all,hour,month,day,year)=>{const time=year.slice(-2)+two(month)+two(day)+hour.padStart(4,'0');if(time>seen)return all;times.push(time);return ''})).toLowerCase(),times:times.join()}});
+ const notices=[];
+ for(const n of String(report||'').split(/\n|;\s*|\s+-\s+/)){
+  const times=[],text=flatReport(plannedTime.test(n)?n:n.replace(startTime,(all,hour,month,day,year)=>{const time=year.slice(-2)+two(month)+two(day)+hour.padStart(4,'0');if(time>seen)return all;times.push(time);return ''})).toLowerCase();
+  if(text)notices.push({text,times});else notices.at(-1)?.times.push(...times); // a time in a segment of its own belongs to the notice before it
+ }
+ return notices;
 }
 export function sameRoadReport(before,after,observed){
  if(flatReport(before)===flatReport(after))return true;const seen=pacificClock(observed),old=timedNotices(before,seen),next=timedNotices(after,seen);
- return old.length===next.length&&next.every((n,i)=>n.text===old[i].text&&(!n.times||!old[i].times||n.times===old[i].times));
+ return old.length===next.length&&next.every((n,i)=>n.text===old[i].text&&(!n.times.length||!old[i].times.length||n.times.join()===old[i].times.join()));
 }
 export function pacificStamp(value){const at=new Date(value??NaN);return Number.isFinite(+at)?at.toLocaleString('en-US',{timeZone:'America/Los_Angeles',month:'short',day:'numeric',year:'numeric',hour:'numeric',minute:'2-digit'})+' PT':'not supplied'}
