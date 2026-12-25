@@ -110,11 +110,22 @@ Lifts & terrain asks which lodge you are starting from, remembers it on that dev
 - **Connections** are fixed geography in `accessMaps` in `app.html`, read from each resort's own trail map: Heavenly 2026-27, Northstar and Palisades Tahoe 2025-26, Mt. Rose 2025, Kirkwood 2022. When a resort adds or removes a lift or link, edit it there; `tests/lodge-access.test.mjs` checks that every ID still matches the feed's name for it.
 - **Left out on purpose:** expert-only runs, hiking and shuttles. Mt. Rose publishes no trail status, so a closed connecting trail there cannot be shown.
 
+### Plan a day
+
+The parking card also compares the lodges of a mountain for the day you pick: what each one reaches, which lifts that depends on, the National Weather Service forecast and alerts for that day, the roads in, and how many open runs suit the easiest level in your group. With a lodge picked, plan B says what you lose if a key lift closes, which areas to stay out of because there would be no lift back, and which lodge is better then. The plan can be shared as text.
+
+- **Lift status counts only for the day it describes:** today while lifts run or are about to, and tomorrow once the resort posts its plan. Any other day shows what each lodge depends on, never today's closures. Heavenly lists every lift as closed overnight, so tomorrow there is always planned this way until morning.
+- **The day:** the card opens on today, and from 4 PM, when the lifts close, on tomorrow. A day you pick stays picked until it has passed.
+- **Another lodge is offered only when it is better:** its own lifts run, and it reaches more of the mountain, there and back, than staying put does. After 3 PM nobody is told to drive to another lodge.
+- **Nothing is left silent:** a missing forecast, storm-warning feed or lift report is said on the card. After one failed check, the last known lift status counts for half an hour and is labelled that way.
+- **"Easy blues"** means groomed blue runs. The resorts do not grade blues any further.
+- **Runs** are counted only on parts of the mountain you can reach and get back from, and for greens and easy blues the card names them. Mt. Rose publishes no trail list.
+
 ### Where to park
 
 Lifts & terrain shows the parking rule for every lodge on the day you pick: whether to reserve, until what time, what it costs for the people in the car, where to book and the cancel-by time. The trip brief carries the same rule for its destination.
 
-- **Rules** are in `parkingRules` in `app.html`, copied from each resort's own page, with a link and the date they were checked. They cover the 2026-27 season.
+- **Rules** are in `parkingRules` in `app.html`, copied from each resort's own page, with a link and the date they were checked. The Heavenly Village garage price comes from the city, and its height limit from parking directories. They cover the 2026-27 season.
 - **Each autumn,** update the dates, the source and the checked date there, and the matching list in `tests/parking-rules.test.mjs`. A day outside the dates a resort lists shows "Check first" instead of a guess.
 - **Not shown:** how many spaces are left. No resort publishes that.
 
