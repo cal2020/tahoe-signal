@@ -209,6 +209,10 @@ outline and the regional alert's snowfall guidance, timing, and issuance.
 Regional ranges must not overwrite the grid totals or be read as resort-specific
 measurements.
 
+### App icon
+
+The icon is a snowy peak that sends a signal over the lake. The files are in `assets/icon`: an SVG for browser tabs (one bold arc below 48 px, two arcs and the lake's ripples above), a 180 px PNG for the Home Screen and for browsers without SVG icons, and `favicon.ico` for anything that asks for that address. `worker/index.js` holds copies of them, and `tests/app-icon.test.mjs` fails if a copy differs. A Home Screen icon is copied when it is added, so an existing one keeps the old picture until it is added again.
+
 ### Release checks
 
 `/api/version` returns a content hash of the shipped source. `npm run build` writes the same hash to `dist/build-id.txt`, and `node scripts/check-live.mjs` warns when production differs. A green check alone does not mean that a merged change is live. `/privacy` describes stored data; set the optional `PRIVACY_CONTACT` runtime value to publish a deletion contact.
