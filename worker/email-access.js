@@ -18,7 +18,7 @@ export async function emailAccessAPI(request,env,flush){
   // A request made before email became premium confirms the address but starts no emails.
   const start=row.subscribe&&mayUseEmailAlerts(env,row.email,subscriber)?1:0;
   const result=await db.batch([
-   db.prepare('UPDATE subscribers SET preferences=?,enabled=1,version=version+1,updated=?,cursor=(SELECT COALESCE(MAX(rowid),0) FROM road_events) WHERE id=? AND version=0 AND user_key IS NULL AND ?=1 AND '+active).bind(row.preferences,new Date(now).toISOString(),subscriber.id,start,row.request_id,now),
+   db.prepare('UPDATE subscribers SET preferences=?,enabled=1,version=version+1,updated=?,created=?,cursor=(SELECT COALESCE(MAX(rowid),0) FROM road_events) WHERE id=? AND version=0 AND user_key IS NULL AND ?=1 AND '+active).bind(row.preferences,new Date(now).toISOString(),new Date(now).toISOString(),subscriber.id,start,row.request_id,now),
    db.prepare('UPDATE email_access_requests SET used=1 WHERE request_id=? AND used=0 AND expires>?').bind(row.request_id,now)
   ]);
   if(result[1].meta?.changes!==1)return eaJSON({error:'This link was already used. Request another email.'},400);
@@ -36,7 +36,7 @@ export async function emailAccessAPI(request,env,flush){
  const generic=()=>eaJSON({requested:true,message:'If this address has email alerts and sending limits allow, your private email link will arrive shortly. Check spam too. Confirmation links expire after 24 hours. Repeated requests are limited.'},202);
  await db.prepare('DELETE FROM email_access_requests WHERE request_id IN (SELECT request_id FROM email_access_requests WHERE created<? ORDER BY created LIMIT 100)').bind(now-8*86400000).run();
  // Premium gate: an address without email alerts gets no link and no email, and uses none of the sending allowance.
- if(!mayUseEmailAlerts(env,email,await eaFirst(db,'SELECT version FROM subscribers WHERE email=? ORDER BY version DESC LIMIT 1',email)))return generic();
+ if(!mayUseEmailAlerts(env,email,await eaFirst(db,'SELECT id,version,created FROM subscribers WHERE email=? ORDER BY version DESC LIMIT 1',email)))return generic();
  let row=await eaFirst(db,'SELECT * FROM email_access_requests WHERE request_id=?',requestId);
  if(row&&(row.email!==email||row.used||row.expires<=now))return generic();
  if(!row){

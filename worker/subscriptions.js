@@ -12,16 +12,21 @@ export function emailSessionFromCookie(request){if(request.headers.get('X-Tahoe-
 
 // Email alerts are a premium feature: the email provider's allowance is small
 // and shared with other projects. Unless EMAIL_ALERTS_ACCESS is "open", only
-// the owner, the addresses listed in PREMIUM_EMAILS and people who already
-// subscribed may use email. On-screen watches and phone notifications stay free.
+// the owner, the addresses listed in PREMIUM_EMAILS and people who subscribed
+// before email became premium may use email. On-screen watches and phone notifications stay free.
 export const emailAlertsOpen=env=>env?.EMAIL_ALERTS_ACCESS==='open';
 export function premiumEmail(env,email){
  const address=String(email||'').trim().toLowerCase();if(!address)return false;
  if([env?.ALERT_OWNER_EMAIL,env?.ALERT_TO_EMAIL].some(owner=>typeof owner==='string'&&owner.trim().toLowerCase()===address))return true;
  return String(env?.PREMIUM_EMAILS||'').toLowerCase().split(/[\s,;]+/).includes(address);
 }
+// Email became premium at this moment. Subscriptions started before it keep email.
+// Later ones have it only while their address is listed, so taking an address
+// off PREMIUM_EMAILS stops its emails; its choices stay saved.
+export const EMAIL_PREMIUM_SINCE=Date.parse('2026-12-27T00:00:00Z');
+const subscribedBeforePremium=s=>s.id==='owner'||!(Date.parse(s.created)>=EMAIL_PREMIUM_SINCE);
 // A subscriber row at version 0 is only a pending request; it has never subscribed.
-export const mayUseEmailAlerts=(env,email,subscriber)=>emailAlertsOpen(env)||(!!subscriber&&subscriber.version>0)||premiumEmail(env,email);
+export const mayUseEmailAlerts=(env,email,subscriber)=>emailAlertsOpen(env)||premiumEmail(env,email)||(!!subscriber&&subscriber.version>0&&subscribedBeforePremium(subscriber));
 export const emailAlertsMode=env=>emailAlertsOpen(env)?'open':'premium';
 export const subscriptionDefaults=()=>({roads:[],resorts:{},cadenceMinutes:30,verbosity:'standard',urgentRoads:true,quietResorts:true,hours:{start:'06:00',end:'16:00'}});
 export function validatePreferences(value){
@@ -84,7 +89,7 @@ export async function deliveryTargets(env,cfg,now=Date.now()){
  // One priority slot keeps urgent roads moving. Three fair slots guarantee
  // progress even while another recipient receives continuous urgent changes.
  const priority=records.find(r=>r.urgent_work),chosen=priority?[priority,...records.filter(r=>r!==priority)].slice(0,4):records.slice(0,4);
- return chosen.map(row=>{const id=row.target_id,record=row.id?row:id==='owner'?{id,email:env.ALERT_TO_EMAIL||'',enabled:cfg.email_enabled,preferences:JSON.stringify(legacyPreferences(cfg)),version:0,created:'legacy',updated:cfg.updated,last_delivered:null}:{id,email:'',enabled:0,preferences:JSON.stringify(subscriptionDefaults()),version:0};return {...record,preferences:JSON.parse(record.preferences)}});
+ return chosen.map(row=>{const id=row.target_id,record=row.id?row:id==='owner'?{id,email:env.ALERT_TO_EMAIL||'',enabled:cfg.email_enabled,preferences:JSON.stringify(legacyPreferences(cfg)),version:0,created:'legacy',updated:cfg.updated,last_delivered:null}:{id,email:'',enabled:0,preferences:JSON.stringify(subscriptionDefaults()),version:0};return {...record,allowed:mayUseEmailAlerts(env,record.email,{...record,version:1}),preferences:JSON.parse(record.preferences)}});
 }
 async function ssHash(s){return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s))),n=>n.toString(16).padStart(2,'0')).join('')}
 export async function signEmailAccess(env,value){
@@ -115,23 +120,23 @@ async function ssIdentity(request,env){
 export async function subscriptionAPI(request,env,cfg){
  const user=await ssIdentity(request,env);
  if(!user)return request.method==='GET'&&!request.headers.has('Authorization')?ssJSON({signedIn:false,emailAlerts:emailAlertsMode(env)}):ssJSON({error:'This email link has expired or is invalid. Request a new settings link.'},401,{'Set-Cookie':emailSessionCookie()});
- const db=env.DB,prior=await ssFirst(db,'SELECT * FROM subscribers WHERE id=?',user.id),legacy=user.id==='owner';
+ const db=env.DB,prior=await ssFirst(db,'SELECT * FROM subscribers WHERE id=?',user.id),legacy=user.id==='owner',allowed=legacy||mayUseEmailAlerts(env,user.email,prior);
  if(request.method==='GET'){
   const prefs=prior?JSON.parse(prior.preferences):legacy?legacyPreferences(cfg):subscriptionDefaults();
   let browserHeaders={};const origin=request.headers.get('Origin');if(prior&&prior.email.toLowerCase()===user.email.toLowerCase()&&(!origin||origin===new URL(request.url).origin)){const bearer=request.headers.get('Authorization');const validToken=bearer?.match(/^Bearer ((?:owner|person-[a-f0-9]{64})\.\d{13}\.[a-f0-9]{64})$/)?.[1];const token=validToken||await emailManagementToken(env,prior);if(token)browserHeaders={'Set-Cookie':emailSessionCookie(token)}}
-  return ssJSON({signedIn:true,emailAlerts:emailAlertsMode(env),premium:mayUseEmailAlerts(env,user.email,prior)||(legacy&&!prior),email:prior?.email||user.email,accountEmail:user.email,emailChangePending:!!prior&&prior.email!==user.email,subscribed:prior?!!prior.enabled:legacy&&!!cfg.email_enabled,existing:(!!prior&&prior.version>0)||legacy,saved:!!prior,version:prior?.version||0,preferences:prefs,delivery:{resortWindowOpen:resortWindowOpen(prefs),timezone:'America/Los_Angeles',counts:[],countsAvailable:false,lastDelivered:prior?.last_delivered||null},serviceEmailEnabled:!!cfg.email_enabled,deliveryReady:!!(cfg.email_enabled&&emailDeliveryReady(env))},200,browserHeaders);
+  return ssJSON({signedIn:true,emailAlerts:emailAlertsMode(env),premium:allowed,accessEnded:!!prior&&prior.version>0&&!allowed,email:prior?.email||user.email,accountEmail:user.email,emailChangePending:!!prior&&prior.email!==user.email,subscribed:prior?!!prior.enabled&&allowed:legacy&&!!cfg.email_enabled,existing:(!!prior&&prior.version>0)||legacy,saved:!!prior,version:prior?.version||0,preferences:prefs,delivery:{resortWindowOpen:resortWindowOpen(prefs),timezone:'America/Los_Angeles',counts:[],countsAvailable:false,lastDelivered:prior?.last_delivered||null},serviceEmailEnabled:!!cfg.email_enabled,deliveryReady:!!(cfg.email_enabled&&emailDeliveryReady(env))},200,browserHeaders);
  }
  if(request.method!=='POST')return ssJSON({error:'Method not allowed'},405);
  const origin=request.headers.get('Origin');if(origin&&origin!==new URL(request.url).origin&&!(origin==='https://cal2020.github.io'&&request.headers.has('Authorization')))return ssJSON({error:'Cross-origin write denied'},403);
  let body;try{const raw=await request.text();if(raw.length>32768)throw Error();body=JSON.parse(raw)}catch{return ssJSON({error:'Invalid preferences'},400)}
  if(typeof body.enabled!=='boolean'||!Number.isInteger(body.version)||body.version<0)return ssJSON({error:'Invalid subscription update'},400);
  if(body.version!==(prior?.version||0))return ssJSON({error:'Preferences changed in another tab. Reload and try again.'},409);
- // Starting email is premium. Someone who already subscribed keeps managing, pausing and resuming.
- if((!prior||prior.version===0)&&!legacy&&!mayUseEmailAlerts(env,user.email,prior))return ssJSON({error:'Email alerts are a premium feature, and this address does not have them. On-screen watches and phone notifications are free.',code:'PREMIUM_REQUIRED'},403);
+ // Starting or resuming email is premium. Anyone who has subscribed can still pause.
+ if(!allowed&&(body.enabled||!prior||prior.version===0))return ssJSON({error:'Email alerts are a premium feature, and this address does not have them. On-screen watches and phone notifications are free.',code:'PREMIUM_REQUIRED'},403);
  if(((!prior&&!legacy)||prior?.version===0)&&body.consent!==true)return ssJSON({error:'Confirm you want email updates'},400);
  let prefs;try{prefs=validatePreferences(body.preferences);if(body.enabled&&!hasSelections(prefs))throw Error('Choose at least one highway, resort category or lift')}catch(e){return ssJSON({error:e.message},400)}
  const now=new Date().toISOString(),last=await ssFirst(db,'SELECT COALESCE(MAX(rowid),0) n FROM road_events');let result;
- if(prior)result=await ssRun(db,'UPDATE subscribers SET user_key=?,email=?,enabled=?,preferences=?,updated=?,cursor=?,version=version+1 WHERE id=? AND version=?',user.key,user.email,+body.enabled,JSON.stringify(prefs),now,last.n,user.id,body.version);
+ if(prior)result=await ssRun(db,'UPDATE subscribers SET user_key=?,email=?,enabled=?,preferences=?,updated=?,cursor=?,created=CASE WHEN version=0 THEN ? ELSE created END,version=version+1 WHERE id=? AND version=?',user.key,user.email,+body.enabled,JSON.stringify(prefs),now,last.n,now,user.id,body.version);
  else{const last=await ssFirst(db,'SELECT COALESCE(MAX(rowid),0) n FROM road_events');result=await ssRun(db,'INSERT OR IGNORE INTO subscribers(id,user_key,email,enabled,preferences,cursor,created,updated,version) VALUES(?,?,?,?,?,?,?,?,1)',user.id,user.key,user.email,+body.enabled,JSON.stringify(prefs),last.n,now,now)}
  if(result.meta?.changes!==1)return ssJSON({error:'Preferences changed in another tab. Reload and try again.'},409);
  await db.batch([
@@ -150,7 +155,8 @@ export async function queueSubscriberEvents(env,cfg,now=Date.now()){
  const pages=await db.batch(targets.map(t=>db.prepare('SELECT rowid sequence,* FROM road_events WHERE rowid>? ORDER BY rowid LIMIT 50').bind(t.cursor))),statements=[];
  for(let i=0;i<targets.length;i++){
   const t=targets[i],events=pages[i].results||[],p=JSON.parse(t.preferences);let wake=false;
-  for(const e of events){if(!['change','lift-change','operations-post'].includes(e.kind))continue;const decision=eventDecision(p,e,now);if(!decision.selected&&decision.reason!=='quiet')continue;if(decision.selected)wake=true;
+  // An address without email alerts moves past these changes, so none pile up for later.
+  if(mayUseEmailAlerts(env,t.email,{...t,version:1}))for(const e of events){if(!['change','lift-change','operations-post'].includes(e.kind))continue;const decision=eventDecision(p,e,now);if(!decision.selected&&decision.reason!=='quiet')continue;if(decision.selected)wake=true;
    const id=t.id==='owner'?e.id:'notice-'+await ssHash(t.id+'\n'+e.id);
    statements.push(db.prepare('INSERT OR IGNORE INTO email_outbox(id,event_id,payload,state,created,subscriber_id) SELECT ?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM subscribers WHERE id=? AND version=? AND enabled=1)').bind(id,e.id,'',decision.selected?'queued':'quiet',e.time,t.id,t.id,t.version));
   }
