@@ -187,12 +187,14 @@ rank the nearest three tracked ski areas by straight-line distance, show their
 official snow reports, point/grid forecasts and lift states with source times,
 and highlight nearby road observations and camera links. Outside Tahoe the view
 shows tracked ski areas for trip planning, not purported local road conditions.
-Device coordinates are kept in page memory only and are not sent to the server.
-After a refusal the page says what to change on the device. WebKit refuses every
-later request on a page that was refused once, so the next try reloads the page
-and then asks, once, because of that tap. The mark that carries the tap over the
-reload holds a time, never a position. An ordinary visit never asks.
-Use Update my location to refresh the device position or clear to restore the
+The browser keeps a device fix in tab session storage for up to 30 minutes.
+Expiry is checked again on resume. Only a nearby named area is remembered
+locally across sessions. The app sends no coordinates to the server.
+If location fails, choose a town, route or resort in the same dialog. On iOS,
+**Reload & retry** requests a fresh page because WebKit can retain a denial.
+A one-use marker carries the tap and snow range for less than a minute. Regular
+visits do not ask. Permission settings remain under device and browser control.
+Use Update location to refresh the fix or All Tahoe to restore the
 regional view. Nearest-mountain weather is a named NWS point, not a forecast
 for the device coordinates.
 
