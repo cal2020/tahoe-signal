@@ -6,12 +6,13 @@ const html=readFileSync('app.html','utf8'),source=html.match(/<script type="modu
 const resortIds=['heavenly','kirkwood','palisades','northstar'];
 const names=['Heavenly','Kirkwood','Palisades Tahoe','Northstar'];
 const feed=(id,index)=>({id,name:names[index],lifts:{open:1,holds:1,total:3,issuedAt:'2026-12-06T18:00:00Z',lifts:[{id:'1',name:names[index]+' Chair One',status:'Open',mountain:names[index]},{id:'2',name:'Wind Hold',status:'On-Hold'},{id:'3',name:'Closed Chair',status:'Closed'}]},liftStale:false,liftObservedAt:'2026-12-06T18:01:00Z',operationsLabel:'OFFICIAL OPERATIONS FEED',relay:{observedAt:'2026-12-06T18:01:00Z',latestPublishedAt:'2026-12-06T18:00:00Z'},posts:[],latestAccess:{text:names[index]+' access source report',publishedAt:'2026-12-06T18:00:00Z'},latestParking:{text:names[index]+' parking source report',publishedAt:'2026-12-06T18:00:00Z'}});
+const roadHelpers=source.slice(source.indexOf('const roadRecordTimes='),source.indexOf('function roadStatusLabel('));
 function harness(){
  const nodes=new Map(),listeners={},requests=[],responses=[];let closed=0,focused=null;
  const state={view:'overview',roads:['80','50','88','89','267'].map(id=>({id,status:'clear',report:'Official corridor '+id,source:'https://roads.dot.ca.gov/?roadnumber='+id,fetchedAt:'2026-12-06T18:01:00Z'})),rules:[],resortLoadState:'ready',resortFeeds:resortIds.map(feed),weather:{updated:'2026-12-06T18:00:00Z'},cameraRetrievedAt:'2026-12-06T18:01:00Z',cameras:[]};
  function node(id){if(!nodes.has(id)){let content='';const classes=new Set();nodes.set(id,{id,textContent:'',value:id==='origin'?'San Francisco, CA':id==='destination'?'0':'',hidden:false,disabled:false,dataset:{},classList:{add:value=>classes.add(value),remove:value=>classes.delete(value),contains:value=>classes.has(value),toggle(value,on){if(on)classes.add(value);else classes.delete(value)}},get innerHTML(){return content},set innerHTML(value){content=value;for(const match of String(value).matchAll(/\bid="([^"]+)"/g))node(match[1])},setAttribute(){},scrollIntoView(){},focus(){focused=id}})}return nodes.get(id)}
  for(const match of html.slice(0,html.indexOf('<script type="module">')).matchAll(/\bid="([^"]+)"/g))node(match[1]);
- const location={hash:'#overview'},context=vm.createContext({state,location,Response,AbortSignal,URL,Date,Intl,Array,Number,String,Object,JSON,Math,encodeURIComponent,
+ const location={hash:'#overview'},context=vm.createContext({supplementalState:{},mapFresh:()=>true,state,location,Response,AbortSignal,URL,Date,Intl,Array,Number,String,Object,JSON,Math,encodeURIComponent,
   tsq:selector=>selector.startsWith('#')?nodes.get(selector.slice(1))||null:null,tsqa:()=>[],document:{querySelector:selector=>nodes.get(selector.slice(1))||null,addEventListener:(name,callback)=>(listeners[name]??=[]).push(callback)},
   window:{scrollTo(){},history:{replaceState(a,b,hash){location.hash=hash}}},mountainArt:()=>'<svg></svg>',followControl:()=>'',time:()=> '10:01 AM',loadMonitor:async()=>{},loadCameras:async()=>{},toast(){},load:(key,fallback)=>fallback,save(){},
   info:Object.fromEntries(['80','50','88','89','267'].map(id=>[id,{label:id==='50'?'US-50':id==='80'?'I-80':'SR-'+id}])),labels:{clear:'No restrictions'},
@@ -19,12 +20,12 @@ function harness(){
   fetch:async(url,options)=>{requests.push({url,options});const next=responses.shift();if(next instanceof Error)throw next;return Response.json(next)}});
  const config=source.slice(source.indexOf('const resorts='),source.indexOf('\nlet state=')),controller=source.slice(source.indexOf('function renderResorts(){'),source.indexOf('\nfunction normaliseEvent'));
  const click=source.slice(source.indexOf("document.addEventListener('click',"),source.indexOf("\ntsq('#savedRules').onchange"));
- vm.runInContext([line('const esc='),config,line('function savedList('),line('function dateTime('),line('function liftRows('),line('function categoryReport('),controller,line('function navigate('),line('function historyReplace('),line('function resortDetail('),line('function roadStatusLabel('),line('function formatRoadReport('),line('function trip('),click].join('\n'),context);
+ vm.runInContext([roadHelpers,line('const esc='),config,line('function savedList('),line('function dateTime('),line('function liftRows('),line('function categoryReport('),controller,line('function navigate('),line('function historyReplace('),line('function resortDetail('),line('function roadStatusLabel('),line('function formatRoadReport('),line('function trip('),click].join('\n'),context);
  return {state,nodes,context,requests,responses,location,run:code=>vm.runInContext(code,context),get closed(){return closed},get focused(){return focused},click(dataset){let prevented=false;for(const handler of listeners.click||[])handler({preventDefault(){prevented=true},target:{closest:()=>({dataset})}});return prevented},buildTrip(index){vm.runInContext('trip()',context);node('destination').value=String(index);node('tripForm').onsubmit({preventDefault(){}});return node('modalBody').innerHTML}};
 }
 
-test('mobile and desktop logos are real home links, and every secondary view offers Back to overview',()=>{
- assert.match(html,/<a class="mobile-brand" href="\/" data-go="overview"/);assert.match(html,/<a class="brand" href="\/" data-go="overview"/);assert.match(html,/id="backOverview"[^>]*><a href="\/" data-go="overview">← Back to overview/);
+test('mobile and desktop logos are real home links, and every secondary view offers Back to Today',()=>{
+ assert.match(html,/<a class="mobile-brand" href="\/" data-go="overview"/);assert.match(html,/<a class="brand" href="\/" data-go="overview"/);assert.match(html,/id="backOverview"[^>]*><a href="\/" data-go="overview">← Back to Today/);
  const h=harness();h.run("navigate('cameras')");assert.equal(h.nodes.get('backOverview').hidden,false);assert.equal(h.click({go:'overview'}),true);assert.equal(h.state.view,'overview');assert.equal(h.location.hash,'#overview');assert.equal(h.nodes.get('backOverview').hidden,true);
 });
 test('Heavenly overview card opens only its embedded full report with a stable selected-resort deep link',()=>{

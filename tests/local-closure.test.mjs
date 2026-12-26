@@ -97,7 +97,7 @@ async function replay(steps){
  const network=globalThis.fetch,DB=database(),pair=await crypto.subtle.generateKey({name:'ECDSA',namedCurve:'P-256'},true,['sign','verify']),b64=v=>Buffer.from(v).toString('base64url');
  const env={DB,PUSH_VAPID_PUBLIC:b64(await crypto.subtle.exportKey('raw',pair.publicKey)),PUSH_VAPID_PRIVATE:JSON.stringify(await crypto.subtle.exportKey('jwk',pair.privateKey))};
  const receiver=await crypto.subtle.generateKey({name:'ECDH',namedCurve:'P-256'},true,['deriveBits']),p256dh=b64(await crypto.subtle.exportKey('raw',receiver.publicKey));
- const preferences=ownerAllHours(DB),target=verbosity=>({email:'reader@example.test',preferences:{...preferences,verbosity}}),app=page(),shown=[];
+ const preferences=ownerAllHours(DB),target=verbosity=>({email:'reader@example.test',preferences:{...preferences,verbosity}}),app=page({now:new Date().toISOString()}),shown=[];
  DB.sql.prepare("INSERT INTO subscribers(id,email,enabled,preferences,cursor,created,updated) VALUES(?,?,1,?,0,?,?)").run('person-'+'1'.repeat(64),'reader@example.test',JSON.stringify(preferences),new Date().toISOString(),new Date().toISOString());
  globalThis.fetch=refuse;
  try{
