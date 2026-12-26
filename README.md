@@ -162,7 +162,7 @@ The device watch list is independent of email subscriptions. Use **My alerts →
 - Production verification: confirm `/api/push/config` is configured and its last poll advances, run `npm test`, and perform the installed iPhone test. Do not claim handset display from a server receipt.
 
 ### Share Tahoe Signal
-The persistent top-right Share control invokes the platform's native share sheet when supported. It always shares the public homepage URL (never the current URL, private preferences or email-management tokens). If sharing is unsupported, it copies the public link or offers a selectable link when clipboard access fails. A bounded powder-and-snowflake burst plays on tap and respects reduced-motion settings.
+The persistent top-right Share control invokes the platform's native share sheet when supported. It always shares the public address, https://huckfinn.ai/tahoe/ (never the current URL, private preferences or email-management tokens). If sharing is unsupported, it copies the public link or offers a selectable link when clipboard access fails. A bounded powder-and-snowflake burst plays on tap and respects reduced-motion settings.
 
 ### Map: cumulative snowfall forecast
 

@@ -44,7 +44,7 @@ test('the forecast for the chosen day is on the card, with alerts for that day o
 });
 test('sharing sends the plan as plain text with the source',async()=>{
  const app=await at(morning,skyShut);app.press({planShare:''});await app.settle();const text=app.shared[0];assert.ok(text);assert.doesNotMatch(text,/<|undefined|null|&#39;|&amp;/);
- assert.doesNotMatch(text,/  /);for(const part of [/^Heavenly, Thu, Dec 24 \(1 to 3 in the car\)/,/California Lodge: /,/Plan B: Sky Express is closed/,/skiheavenly\.com/,/tahoe-signal/])assert.match(text,part);
+ assert.doesNotMatch(text,/  /);for(const part of [/^Heavenly, Thu, Dec 24 \(1 to 3 in the car\)/,/California Lodge: /,/Plan B: Sky Express is closed/,/skiheavenly\.com/,/https:\/\/huckfinn\.ai\/tahoe\/#lifts\/heavenly$/])assert.match(text,part);
 });
 test('without a lodge picked, every lodge is compared and a plan B is offered once you pick',async()=>{const app=await at(morning,skyShut,{});assert.equal(rows(app).length,4);assert.match(app.words(),/Pick your lodge above to see a plan B/);app.run("chooseAccessBase('ca')");assert.match(app.words(),/Plan B from California Lodge/)});
 test('the roads in are shown as they are now, for today and tomorrow only',async()=>{

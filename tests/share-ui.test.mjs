@@ -26,7 +26,7 @@ test('share is a single accessible global control in the persistent, sticky top 
 test('native share is invoked immediately with only the public app URL, not account parameters',async()=>{
  const h=harness({native:async()=>{}});
  const promise=h.listeners.click();
- assert.equal(h.shares.length,1);assert.equal(h.shares[0].url,'https://tahoe-signal.escape4242.chatgpt.site/');
+ assert.equal(h.shares.length,1);assert.equal(h.shares[0].url,'https://huckfinn.ai/tahoe/');
  assert.doesNotMatch(JSON.stringify(h.shares),/PRIVATE|token|alerts/);await promise;
  assert.equal(h.writes.length,0);assert.equal(h.dialogs.length,0);
 });
@@ -35,11 +35,11 @@ test('native cancel does not copy a link or show a dialog',async()=>{
  await h.listeners.click();assert.equal(h.writes.length,0);assert.equal(h.dialogs.length,0);assert.equal(h.notices.length,0);
 });
 test('unsupported native sharing or other native failure copies the public URL',async()=>{
- for(const native of [undefined,async()=>{throw Error('Unsupported')}]){const h=harness({native,clipboard:async()=>{}});await h.listeners.click();assert.deepEqual(h.writes,['https://tahoe-signal.escape4242.chatgpt.site/']);assert.match(h.notices[0],/copied/)}
+ for(const native of [undefined,async()=>{throw Error('Unsupported')}]){const h=harness({native,clipboard:async()=>{}});await h.listeners.click();assert.deepEqual(h.writes,['https://huckfinn.ai/tahoe/']);assert.match(h.notices[0],/copied/)}
 });
 test('when clipboard is unavailable, offer a selected public link for manual copy',async()=>{
  const h=harness({clipboard:async()=>{throw Error('Denied')}});await h.listeners.click();
- assert.equal(h.dialogs.length,1);assert.match(h.dialogs[0].body,/https:\/\/tahoe-signal.escape4242.chatgpt.site\//);assert.doesNotMatch(h.dialogs[0].body,/PRIVATE/);assert.equal(h.field.selected,true);assert.equal(typeof h.select.onclick,'function');
+ assert.equal(h.dialogs.length,1);assert.match(h.dialogs[0].body,/https:\/\/huckfinn\.ai\/tahoe\//);assert.doesNotMatch(h.dialogs[0].body,/PRIVATE/);assert.equal(h.field.selected,true);assert.equal(typeof h.select.onclick,'function');
 });
 test('powder is bounded, decorative, cleaned up and does not delay sharing',async()=>{
  const h=harness({native:async()=>{}});h.listeners.pointerdown();assert.equal(h.particles.length,112);assert.equal(h.particles.filter(x=>x.className.endsWith('puff')).length,28);
