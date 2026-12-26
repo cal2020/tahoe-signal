@@ -34,20 +34,37 @@ test('The button in the help does the same, and an old mark is not used',()=>{
  const late=refusing();late.open({session,now:'2026-12-24T18:05:00Z'});
  assert.equal(late.asked.length,0);assert.equal(session.has('tahoeLocationAgain'),false);
 });
-test('A Home Screen app that was refused without a question names the two iPhone settings and Safari',()=>{
- const view=refusing({userAgent:IPHONE+' Mobile/15E148',standalone:true}).open();tap(view);
- assert.equal(notice(view).textContent,'Your iPhone refused location without asking you.');
- assert.match(words(view),/Privacy & Security › Location Services \(on\) › Safari Websites: While Using the App/);
- assert.match(words(view),/Settings › Apps › Safari › Location: Ask/);
- assert.match(words(view),/Open this page in Safari instead of from the Home Screen/);
- assert.match(words(view),/two refusals for 24 hours/);
+const HOME={userAgent:IPHONE+' Mobile/15E148',standalone:true};
+test('A refused Home Screen app offers the areas and an icon that opens in Safari, not settings that may already be right',()=>{
+ const phone=refusing(HOME),view=phone.open();tap(view);
+ assert.equal(notice(view).textContent,'Your iPhone refused location for this Home Screen app.');
+ assert.match(words(view),/even when every setting is right\. Tap where you are: South Lake Tahoe Truckee Heavenly Kirkwood Northstar Palisades Alpine Meadows Mt\. Rose/);
+ assert.match(words(view),/Turn Open as Web App off/);assert.doesNotMatch(words(view),/Privacy & Security/);
+ assert.match(words(view),/Phone notifications need the Home Screen app/);
  assert.equal(view.elements.get('locationDialogHelp').innerHTML,help(view).innerHTML);
+ view.press({locationArea:'heavenly'});assert.equal(view.run('geoMap.focus.id'),'heavenly');assert.equal(help(view).hidden,true);
+});
+test('A Home Screen app that was refused leaves the iPhone alone for 24 hours unless asked',()=>{
+ const stored=new Map(),first=refusing(HOME),view=first.open({stored:Object.fromEntries(stored)});tap(view);assert.equal(first.asked.length,1);
+ tap(view);tap(view);assert.equal(first.asked.length,1,'more taps show the help and ask nothing');assert.equal(view.reloads.length,0);
+ const kept=Object.fromEntries(view.storage);
+ const evening=refusing(HOME),later=evening.open({stored:kept,now:'2026-12-25T17:59:00Z'});tap(later);
+ assert.equal(evening.asked.length,0);assert.equal(help(later).hidden,false);
+ later.press({locationAgain:''});assert.equal(later.reloads.length,1,'Ask again still asks');
+ const after=refusing(HOME),fresh=after.open({stored:kept,session:later.session,now:'2026-12-25T17:59:03Z'});assert.equal(after.asked.length,1);
+ const next=refusing(HOME),day=next.open({stored:Object.fromEntries(fresh.storage),now:'2026-12-26T18:00:00Z'});assert.equal(next.asked.length,0);
+ tap(day);assert.equal(next.asked.length,1,'after a quiet day the iPhone may ask again');
+});
+test('Location that works in a Home Screen app clears the refusal',()=>{
+ const device={...HOME,geolocation:{getCurrentPosition(yes){yes({coords:{latitude:38.93,longitude:-119.96,accuracy:20},timestamp:Date.parse('2026-12-26T18:00:00Z')})}}};
+ const view=page({device,stored:{tahoeHomeLocationRefused:String(Date.parse('2026-12-24T18:00:00Z'))},now:'2026-12-26T18:00:00Z'});
+ tap(view);assert.equal(view.run('geoMap.focus.kind'),'device');assert.equal(view.storage.has('tahoeHomeLocationRefused'),false);
 });
 test('Safari, another app’s browser and a computer each get advice that fits',()=>{
  const safari=refusing({userAgent:SAFARI}).open();tap(safari);
  assert.match(words(safari),/Safari Websites/);assert.doesNotMatch(words(safari),/Home Screen/);
  const inApp=refusing({userAgent:IPHONE+' Mobile/15E148'}).open();tap(inApp);
- assert.match(words(inApp),/another app’s built-in browser\. Open this page in Safari/);assert.doesNotMatch(words(inApp),/Safari Websites/);
+ assert.match(words(inApp),/another app’s built-in browser\. Open this page in Safari/);assert.match(words(inApp),/Or tap where you are: South Lake Tahoe/);assert.doesNotMatch(words(inApp),/Safari Websites/);
  const ipad=refusing({userAgent:'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.2 Safari/605.1.15',platform:'MacIntel',maxTouchPoints:5}).open();tap(ipad);
  assert.equal(notice(ipad).textContent,'Your iPad refused location without asking you.');
  const mac=refusing({userAgent:'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Chrome/143.0',platform:'MacIntel',maxTouchPoints:0}).open();tap(mac);

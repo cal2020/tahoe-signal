@@ -192,6 +192,13 @@ After a refusal the page says what to change on the device. WebKit refuses every
 later request on a page that was refused once, so the next try reloads the page
 and then asks, once, because of that tap. The mark that carries the tap over the
 reload holds a time, never a position. An ordinary visit never asks.
+
+An iPhone can refuse a page opened from a Home Screen icon although every setting
+is right, while the same page works in Safari. So the Home Screen app offers the
+areas as buttons and explains how to add an icon that opens in Safari (Open as Web
+App off). WebKit can also keep two refusals for 24 hours, counted from the latest
+try, so after a refusal the Home Screen app does not ask again for 24 hours unless
+someone taps Ask again. It keeps the time of the refusal in this browser only.
 Use Update my location to refresh the device position or clear to restore the
 regional view. Nearest-mountain weather is a named NWS point, not a forecast
 for the device coordinates.

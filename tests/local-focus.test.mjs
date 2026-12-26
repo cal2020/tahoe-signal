@@ -35,7 +35,7 @@ test('Newer overlapping watch is marked only for its office and forecast window,
 test('Device location is explicitly requested, permission failure is usable, and GPS is not transmitted',()=>{
  const source=html.slice(html.indexOf('function requestLocalPosition('),html.indexOf('const mapStationLabels='));
  const status={},button={},geoMap={locRequest:0};let result;
- const ctx={geoMap,Date,locationMessage:()=>{},locationRefusal:()=>({message:'Location permission was not granted.',help:''}),tsq:id=>id==='#localFocusStatus'?status:button,navigator:{geolocation:{getCurrentPosition:(yes,no)=>no({code:1})}},setLocalFocus:v=>result=v};
+ const ctx={geoMap,Date,homeLocationQuiet:()=>false,homeScreenApp:()=>false,noteHomeRefusal:()=>{},locationMessage:()=>{},locationRefusal:()=>({message:'Location permission was not granted.',help:''}),tsq:id=>id==='#localFocusStatus'?status:button,navigator:{geolocation:{getCurrentPosition:(yes,no)=>no({code:1})}},setLocalFocus:v=>result=v};
  const fn=vm.runInNewContext(source+'\nrequestLocalPosition',ctx);
  fn();assert.match(status.textContent,/permission was not granted/);assert.equal(button.disabled,false);
  geoMap.locRefused=false; // a fresh page

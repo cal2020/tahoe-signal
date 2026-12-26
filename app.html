@@ -170,6 +170,7 @@ html[data-live-weather="fog"] .topbar{background:linear-gradient(115deg,#f6f9fb,
 .location-help{padding:0 38px 10px;font-size:.85rem;line-height:1.45;background:#ffefcf;color:#674014;max-height:45vh;overflow:auto}
 .location-help p{margin:4px 0}.location-help summary{cursor:pointer;padding:6px 0;font-weight:700}.location-help ol{margin:4px 0;padding-left:20px}.location-help li{margin:3px 0}
 .location-help-actions{display:flex;flex-wrap:wrap;gap:8px;margin:9px 0 6px}.location-help-actions button{min-height:42px;padding:8px 13px;border:1px solid #c9a565;border-radius:9px;background:#fff;color:#5a3710;font-weight:750;font-size:.84rem}.location-help-actions button:first-child{background:#6b4212;border-color:#6b4212;color:#fff}
+.location-areas{display:flex;flex-wrap:wrap;gap:7px;margin:8px 0}.location-areas button{min-height:40px;padding:7px 12px;border:1px solid #c9a565;border-radius:20px;background:#fff;color:#5a3710;font-weight:700;font-size:.84rem}
 #locationDialog .location-help{padding:10px 12px;border-radius:10px;max-height:none}#locationDialog .location-help [data-location-dismiss]{display:none}
 .location-help[hidden],#globalLocationNotice[hidden],.page-focus-context[hidden],#localRoadDetails[hidden],#locationDialog:not([open]){display:none!important}
 #locationDialog{border:1px solid #b7cbbb;border-radius:16px;color:var(--ink);max-width:480px;width:calc(100% - 28px);padding:22px;box-shadow:0 18px 70px #183e3544;z-index:100}
@@ -1691,12 +1692,20 @@ function locationMessage(message='',help=''){
 }
 // After one refusal an iPhone refuses every later request on the same page without asking, so asking
 // again needs a fresh page. It can also keep two refusals for 24 hours, counted from the latest try.
+// A Home Screen app can be refused although every setting is right. So it offers the areas, and leaves
+// the iPhone alone for 24 hours unless someone taps Ask again.
+const HOME_LOCATION_QUIET=24*3600000,QUICK_AREAS=[['south-lake','South Lake Tahoe'],['truckee','Truckee'],['heavenly','Heavenly'],['kirkwood','Kirkwood'],['northstar','Northstar'],['palisades','Palisades'],['alpine','Alpine Meadows'],['rose','Mt. Rose']];
+const homeScreenApp=()=>navigator.standalone===true;
+function homeLocationQuiet(){if(!homeScreenApp())return false;try{const age=Date.now()-Number(localStorage.getItem('tahoeHomeLocationRefused')||NaN);return age>=0&&age<HOME_LOCATION_QUIET}catch{return false}}
+function noteHomeRefusal(refused){try{if(refused)localStorage.setItem('tahoeHomeLocationRefused',String(Date.now()));else localStorage.removeItem('tahoeHomeLocationRefused')}catch{}}
 function locationRefusal(unasked){
- const agent=navigator.userAgent||'',device=/iPhone|iPod/.test(agent)?'iPhone':/iPad/.test(agent)||navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1?'iPad':'',homeScreen=navigator.standalone===true,inApp=device&&!homeScreen&&!/Safari\//.test(agent);
- const message=!unasked?'Location permission was not granted.':device?'Your '+device+' refused location without asking you.':'Your browser blocks location for this site.';
- const steps=!unasked?'':inApp?'<p>This looks like another app’s built-in browser. Open this page in Safari and tap Use my location there.</p>':device?'<p>Check these two settings, then reload:</p><ol><li>Settings › Privacy &amp; Security › Location Services (on) › Safari Websites: While Using the App</li><li>Settings › Apps › Safari › Location: Ask</li></ol>':'<p>Allow it in the site settings next to the address, then reload.</p>';
- const still=unasked&&device&&!inApp?'<details><summary>Refused again?</summary><p>'+(homeScreen?'Open this page in Safari instead of from the Home Screen. ':'')+'Your '+device+' can keep two refusals for 24 hours, and every new try starts the 24 hours again. Choosing an area always works.</p></details>':'';
- return {message,help:steps+'<div class="location-help-actions"><button type="button" data-location-again>Reload and ask again</button><button type="button" data-location-dismiss>Close</button></div>'+still};
+ const agent=navigator.userAgent||'',device=/iPhone|iPod/.test(agent)?'iPhone':/iPad/.test(agent)||navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1?'iPad':'',homeScreen=homeScreenApp(),inApp=device&&!homeScreen&&!/Safari\//.test(agent);
+ const message=!unasked?'Location permission was not granted.':homeScreen?'Your '+(device||'device')+' refused location for this Home Screen app.':device?'Your '+device+' refused location without asking you.':'Your browser blocks location for this site.';
+ const areas='<div class="location-areas" role="group" aria-label="Choose where you are">'+QUICK_AREAS.map(([id,name])=>'<button type="button" data-location-area="'+id+'">'+name+'</button>').join('')+'</div>';
+ const address=esc((location.host||'this page')+(location.pathname||'').replace(/\/$/,''));
+ const steps=!unasked?'':homeScreen?'<p>That can happen even when every setting is right. Tap where you are:</p>'+areas+'<details><summary>Make an icon that can use location</summary><ol><li>Delete this icon from the Home Screen.</li><li>Open '+address+' in Safari and tap Share › Add to Home Screen.</li><li>Turn Open as Web App off, then tap Add.</li></ol><p>The new icon opens in Safari, which can ask for your location.'+(window.tahoePublicCopy?'':' Phone notifications need the Home Screen app, so keep it if you use them.')+'</p></details>':inApp?'<p>This looks like another app’s built-in browser. Open this page in Safari and tap Use my location there. Or tap where you are:</p>'+areas:device?'<p>Check these two settings, then reload:</p><ol><li>Settings › Privacy &amp; Security › Location Services (on) › Safari Websites: While Using the App</li><li>Settings › Apps › Safari › Location: Ask</li></ol>':'<p>Allow it in the site settings next to the address, then reload.</p>';
+ const still=unasked&&device&&!inApp&&!homeScreen?'<details><summary>Refused again?</summary><p>Your '+device+' can keep two refusals for 24 hours, and every new try starts the 24 hours again. Choosing an area always works.</p></details>':'';
+ return {message,help:steps+'<div class="location-help-actions"><button type="button" data-location-again>'+(homeScreen?'Ask again':'Reload and ask again')+'</button><button type="button" data-location-dismiss>Close</button></div>'+still};
 }
 function highlightAlertChoices(){
  for(const input of tsqa('[data-personal-road]'))input.closest('label')?.classList.toggle('focus-relevant',focusRouteIds().includes(input.dataset.personalRoad));
@@ -1771,11 +1780,12 @@ function setLocalFocus(focus,{restore=false}={}){
  if(focus){loadSnowReports();loadMapSnowfall();loadSupplemental('forecast');loadLiftTerrainIfNeeded();loadCameras();refreshGeoMap()}
 }
 function askLocationAgain(){markLocationAgain();location.reload()}
-function requestLocalPosition(){
+function requestLocalPosition(again){
+ if(again!==true&&homeLocationQuiet()){const known=locationRefusal(true);tsq('#localFocusStatus').textContent=known.message;locationMessage(known.message,known.help);return}
  if(geoMap.locRefused){askLocationAgain();return}
  const status=tsq('#localFocusStatus'),button=tsq('#localUsePosition'),dialogButton=tsq('#dialogUsePosition'),request=++geoMap.locRequest,askedAt=Date.now();
  const fail=(message,help)=>{if(request!==geoMap.locRequest)return;button.disabled=false;dialogButton.disabled=false;geoMap.locMessage=message;status.textContent=message;locationMessage(message,help)};
- const refused=()=>{geoMap.locRefused=true;const r=locationRefusal(Date.now()-askedAt<1200);fail(r.message,r.help)};
+ const refused=()=>{geoMap.locRefused=true;const unasked=Date.now()-askedAt<1200;if(unasked&&homeScreenApp())noteHomeRefusal(true);const r=locationRefusal(unasked);fail(r.message,r.help)};
  if(typeof window!=='undefined'&&window.isSecureContext===false){fail('Location needs a secure page. Open Tahoe Signal in Safari over HTTPS, or choose an area.');return}
  const policy=typeof document!=='undefined'&&(document.permissionsPolicy||document.featurePolicy);
  if(policy?.allowsFeature?.('geolocation')===false){fail('Location is blocked in this view. Open Tahoe Signal directly in Safari and tap Use my location, or choose an area.');return}
@@ -1784,7 +1794,7 @@ function requestLocalPosition(){
  navigator.geolocation.getCurrentPosition(pos=>{
   if(request!==geoMap.locRequest)return;
   const c=pos.coords;if(!Number.isFinite(c.latitude)||!Number.isFinite(c.longitude)||Math.abs(c.latitude)>90||Math.abs(c.longitude)>180){fail('Location unavailable. Select an area instead.');return}
-  setLocalFocus({kind:'device',name:'Current device location',lat:c.latitude,lon:c.longitude,accuracy:c.accuracy,at:new Date(pos.timestamp).toISOString()});if(tsq('#locationDialog').open)tsq('#locationDialog').close();
+  noteHomeRefusal(false);setLocalFocus({kind:'device',name:'Current device location',lat:c.latitude,lon:c.longitude,accuracy:c.accuracy,at:new Date(pos.timestamp).toISOString()});if(tsq('#locationDialog').open)tsq('#locationDialog').close();
  },error=>error.code===1?refused():fail(error.code===3?'Location request timed out. Try again with a clearer view of the sky, or choose an area.':'Device location is currently unavailable. Try again or choose an area.'),{enableHighAccuracy:false,timeout:20000,maximumAge:60000});
 }
 function bindAppLocation(){
@@ -1792,9 +1802,9 @@ function bindAppLocation(){
  tsq('#globalLocationPicker').onclick=open;tsqa('[data-location-picker]').forEach(b=>b.onclick=open);
  tsq('#closeLocationDialog').onclick=()=>dialog.close();tsq('#localUsePosition').onclick=requestLocalPosition;tsq('#dialogUsePosition').onclick=requestLocalPosition;
  tsq('#localClearPosition').onclick=()=>{setLocalFocus(null);dialog.close()};tsq('#localAreaSelect').onchange=e=>{setLocalFocus(focusArea(e.target.value));dialog.close()};
- document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;if('locationAgain' in b.dataset)askLocationAgain();if('locationDismiss' in b.dataset)locationMessage()});
+ document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;if('locationAgain' in b.dataset)askLocationAgain();if('locationDismiss' in b.dataset)locationMessage();if(b.dataset.locationArea){setLocalFocus(focusArea(b.dataset.locationArea));if(dialog.open)dialog.close()}});
  const saved=readAppFocus();if(saved)setLocalFocus(saved,{restore:true});else renderGlobalFocus();
- if(takeLocationAgain())requestLocalPosition();
+ if(takeLocationAgain())requestLocalPosition(true);
 }
 const mapStationLabels={kirkwood:'Carson Pass',heavenly:'Heavenly Vly',northstar:'Truckee #2',alpine:'Ward Creek',palisades:'Palisades',rose:'Mt. Rose'};
 const mapForecastLabels={kirkwood:'Kirkwood',heavenly:'Heavenly',northstar:'Northstar',alpine:'Alpine Meadows',palisades:'Olympic Valley',rose:'Mt. Rose'};
