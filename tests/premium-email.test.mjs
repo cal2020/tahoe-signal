@@ -98,7 +98,8 @@ test('one address cannot use up the daily link allowance',async()=>{
  const DB=database(),env=envFor(DB,{PREMIUM_EMAILS:'member@example.test other@example.test'});
  // Three links in a day for one address, however the ten-minute spacing is met.
  for(let i=0;i<3;i++){assert.equal((await ask(env,'member@example.test')).status,202);DB.sql.prepare('UPDATE email_access_requests SET created=created-?').run(700000)}
- assert.equal((await ask(env,'member@example.test')).status,429);assert.equal(count(DB,'email_access_requests'),3);
+ const over=await ask(env,'member@example.test'),stranger=await ask(env,'nobody@example.test');
+ assert.deepEqual([over.status,await over.text()],[stranger.status,await stranger.text()],'a limit must not show who has email alerts');assert.equal(count(DB,'email_access_requests'),3);
  DB.sql.prepare('UPDATE email_access_requests SET created=created-?').run(3600000);
  assert.equal((await ask(env,'other@example.test')).status,202,'another address still gets its link');
 });
@@ -107,4 +108,13 @@ test('an address that could carry markup is refused before anything is stored',a
  const DB=database(),env=envFor(DB,{EMAIL_ALERTS_ACCESS:'open'});
  for(const email of ['<svg/onload=alert(1)>@x.test','a"b@x.test',"a'b@x.test",'a@x.te<st','a`b@x.test'])assert.equal((await ask(env,email)).status,400,email);
  assert.equal(count(DB,'email_access_requests'),0);assert.equal(count(DB,'subscribers'),0);
+});
+
+test('asking twice, or while sending fails or is slow, looks the same as asking for an unknown address',async()=>{
+ const answer=async r=>[r.status,await r.text()],DB=database(),env=envFor(DB,{PREMIUM_EMAILS:'member@example.test'}),unknown=await answer(await ask(env,'nobody@example.test'));
+ assert.deepEqual(await answer(await ask(env,'member@example.test')),unknown);assert.deepEqual(await answer(await ask(env,'member@example.test')),unknown);
+ assert.equal(count(DB,'email_outbox'),1,'the second request sends nothing');
+ const open=envFor(database(),{EMAIL_ALERTS_ACCESS:'open'});await ask(open,'a@example.test');assert.equal((await ask(open,'a@example.test')).status,429,'open sign-up still explains the wait');
+ const waiting=[],served=await site.fetch(new Request(base+'/api/email-access/request',{method:'POST',headers:{Origin:base,'Content-Type':'application/json'},body:JSON.stringify({requestId:crypto.randomUUID(),email:'member@example.test',subscribe:false})}),envFor(database(),{PREMIUM_EMAILS:'member@example.test'}),{waitUntil:p=>waiting.push(p)});
+ assert.deepEqual(await answer(served),unknown);assert.equal(waiting.length,1,'sending happens after the reply');await Promise.all(waiting);
 });

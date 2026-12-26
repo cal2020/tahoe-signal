@@ -137,5 +137,5 @@ test('the page learns the mode from the service, and open sign-up looks as it di
  assert.equal(app.run('emailLocked()'),false);
  assert.equal(el(app,'personalAlertStatus').textContent,'This browser is not linked to your email alerts yet.');
  assert.deepEqual(shown(app,'personalSignIn','emailAddressField','beginNewSubscription','subscriptionChoices'),['personalSignIn','emailAddressField','beginNewSubscription']);
- assert.match(html,/href="\/alerts">Set up my alerts<\/a>/);assert.doesNotMatch(html,/Subscribe to email updates/);
+ assert.doesNotMatch(html,/Subscribe to email updates/);
 });

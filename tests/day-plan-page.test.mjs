@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {page,heavenly,mountain} from './page-harness.mjs';
+import {page,heavenly,mountain,checkpoints} from './page-harness.mjs';
 const morning='2026-12-24T19:48:00Z',evening='2026-12-25T05:31:00Z'; // 11:48 AM and 9:31 PM Pacific on December 24, 2026
 // Lift states from Heavenly's own feed on December 24, 2026, one minute after Sky Express closed.
 const skyShut={2782:'Closed',2783:'Closed',2784:'Closed',2775:'Closed'};
@@ -49,8 +49,8 @@ test('sharing sends the plan as plain text with the source',async()=>{
 test('without a lodge picked, every lodge is compared and a plan B is offered once you pick',async()=>{const app=await at(morning,skyShut,{});assert.equal(rows(app).length,4);assert.match(app.words(),/Pick your lodge above to see a plan B/);app.run("chooseAccessBase('ca')");assert.match(app.words(),/Plan B from California Lodge/)});
 test('the roads in are shown as they are now, for today and tomorrow only',async()=>{
  const road=(id,status,report,at=evening)=>({id,status,report,source:'https://roads.dot.ca.gov/',fetchedAt:at}),segment=(status,secondary=[])=>({id:'1',segment:'x',status,secondary});
- const app=page({now:evening,roads:[road('50','chains','Chains are required'),road('80','clear','No traffic restrictions are reported for this area.'),road('89','report','Something else'),road('88','clear','No traffic restrictions',new Date(Date.parse(evening)-3600000).toISOString()),road('267','closure','Is closed at Brockway Summit')],nevada:{groups:[{route:'SR-207',segments:[segment('Snow',['Chains required']),segment('No Report')]},{route:'SR-431',segments:[segment('No Report')]}]}});await app.open('heavenly');
- assert.match(app.words(),/Roads right now: US-50, chain controls\. Kingsbury Grade \(NV-207\), the way up to Stagecoach and Boulder, snow, chains required\. Road reports/);
+ const app=page({now:evening,chains:checkpoints(evening),roads:[road('50','chains','Chains are required'),road('80','clear','No traffic restrictions are reported for this area.'),road('89','report','Something else'),road('88','clear','No traffic restrictions',new Date(Date.parse(evening)-3600000).toISOString()),road('267','closure','Is closed at Brockway Summit')],nevada:{retrievedAt:evening,groups:[{route:'SR-207',segments:[segment('Snow',['Chains required']),segment('No Report')]},{route:'SR-431',segments:[segment('No Report')]}]}});await app.open('heavenly');
+ assert.match(app.words(),/Roads right now: US-50, chain controls\. Kingsbury Grade \(NV-207\), the way up to Stagecoach and Boulder, snow, chains required · some segments unknown\. Road reports/);
  await app.open('palisades');assert.match(app.words(),/Roads right now: I-80, no restrictions\. SR-89, a report to read\./);await app.open('northstar');assert.match(app.words(),/SR-267, closure reported\./);await app.open('kirkwood');assert.match(app.words(),/SR-88, not confirmed\./,'An hour old is not now');await app.open('rose');assert.match(app.words(),/Mt\. Rose Highway \(NV-431\), no current report\./);
  app.run("dayPlan.pick='2026-12-27';renderDayPlan()");assert.doesNotMatch(app.words(),/Roads right now/);
 });
