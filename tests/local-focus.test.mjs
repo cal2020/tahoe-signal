@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
+import {page} from './page-harness.mjs';
 const html=fs.readFileSync('app.html','utf8');
 const helpers=html.slice(html.indexOf('function focusDistance('),html.indexOf('function mapAdvisoriesFor('));
 const watch=html.slice(html.indexOf('function newerRegionalWatch('),html.indexOf('function mapAdvisoryMarkup('));
@@ -34,13 +35,16 @@ test('Newer overlapping watch is marked only for its office and forecast window,
 });
 test('Device location is explicitly requested, permission failure is usable, and GPS is not transmitted',()=>{
  const source=html.slice(html.indexOf('function requestLocalPosition('),html.indexOf('const mapStationLabels='));
- const status={},button={},geoMap={locRequest:0};let result;
- const ctx={geoMap,Date,locationMessage:()=>{},locationRefusal:()=>({message:'Location permission was not granted.',help:''}),tsq:id=>id==='#localFocusStatus'?status:button,navigator:{geolocation:{getCurrentPosition:(yes,no)=>no({code:1})}},setLocalFocus:v=>result=v};
- const fn=vm.runInNewContext(source+'\nrequestLocalPosition',ctx);
- fn();assert.match(status.textContent,/permission was not granted/);assert.equal(button.disabled,false);
- geoMap.locRefused=false; // a fresh page
- ctx.navigator.geolocation.getCurrentPosition=yes=>yes({coords:{latitude:38.94,longitude:-119.98,accuracy:30},timestamp:now});
- fn();assert.equal(result.lat,38.94);assert.equal(result.lon,-119.98);assert.equal(result.accuracy,30);
+ const view=page({device:{geolocation:{getCurrentPosition:(yes,no)=>no({code:1})}}});
+ const button=view.elements.get('localUsePosition');
+ button.onclick();
+ assert.match(view.elements.get('locationDialogStatus').textContent,/access is blocked/);
+ assert.equal(button.disabled,false);
+ view.run("navigator.geolocation.getCurrentPosition=yes=>yes({coords:{latitude:38.94,longitude:-119.98,accuracy:30},timestamp:Date.now()})");
+ view.elements.get('dialogUsePosition').onclick();
+ const result=view.run('geoMap.focus');
+ assert.equal(result.lat,38.94);assert.equal(result.lon,-119.98);assert.equal(result.accuracy,30);
+ assert.equal(view.elements.get('locationDialog').open,false);
  assert.doesNotMatch(source,/fetch\(|localStorage|sessionStorage|sendBeacon/);
  assert.match(html,/localUsePosition'\).onclick=requestLocalPosition/);
 });
