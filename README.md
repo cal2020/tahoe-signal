@@ -208,9 +208,10 @@ measurements.
 
 The email provider's allowance is small (100 messages a day on the free plan) and shared with other projects, so email alerts are not open to everyone. On-screen watches and phone notifications use none of it and stay free.
 
-- **Who has email:** the owner (`ALERT_OWNER_EMAIL`, `ALERT_TO_EMAIL`), every address in the `PREMIUM_EMAILS` runtime value (separated by commas, spaces or new lines), and anyone who already subscribed. They can still get their private link, change, pause, resume and unsubscribe.
+- **Who has email:** the owner (`ALERT_OWNER_EMAIL`, `ALERT_TO_EMAIL`), every address in the `PREMIUM_EMAILS` runtime value (separated by commas, spaces or new lines), and anyone who subscribed before email became premium (`EMAIL_PREMIUM_SINCE` in `worker/subscriptions.js`, 4:00 PM Pacific on December 26, 2026). They can still get their private link, change, pause, resume and unsubscribe.
+- **Taking someone off:** remove the address from `PREMIUM_EMAILS`. Its alert emails stop at the next delivery run, waiting ones are cancelled, and My alerts says the address no longer has email. The choices stay saved, so adding the address back starts new alerts again without a backlog. This does not apply to the owner or to people who subscribed before email became premium; they pause or unsubscribe themselves.
 - **Everyone else:** asking for a link sends no email, stores nothing and uses none of the sending allowance. The reply is the same for every address, so it never shows who has email alerts. A signed-in visitor without email alerts cannot start a subscription either; the service answers `PREMIUM_REQUIRED`.
-- **Opening sign-up to everyone:** set the runtime value `EMAIL_ALERTS_ACCESS` to exactly `open`. Any other value, or none, keeps email premium.
+- **Opening sign-up to everyone:** set the runtime value `EMAIL_ALERTS_ACCESS` to exactly `open`. Any other value, or none, keeps email premium. People who join while sign-up is open need to be listed to keep email once it is premium again.
 - **On the page:** My alerts says email is premium, keeps the private-link request for people who have it, and hides the sign-up form and the Follow buttons. The page learns the mode from `/api/subscription` (`emailAlerts`: `premium` or `open`).
 - One address can ask for at most three links a day, so a known address cannot use up the shared daily link allowance.
 

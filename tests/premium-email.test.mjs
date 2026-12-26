@@ -6,7 +6,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {database} from './database.mjs';
 import {emailAccessAPI} from '../worker/email-access.js';
-import {subscriptionAPI,subscriptionDefaults,emailManagementToken,mayUseEmailAlerts,premiumEmail} from '../worker/subscriptions.js';
+import {subscriptionAPI,subscriptionDefaults,emailManagementToken,mayUseEmailAlerts,premiumEmail,queueSubscriberEvents,EMAIL_PREMIUM_SINCE} from '../worker/subscriptions.js';
+import {flushOutbox} from '../worker/delivery.js';
 import site from '../worker/index.js';
 const base='https://tahoe-signal.escape4242.chatgpt.site';
 const envFor=(DB,extra={})=>({DB,MONITOR_SERVICE_TOKEN:'test-premium-secret',RESEND_API_KEY:'test-only',ALERT_FROM_EMAIL:'Tahoe <from@example.test>',ALERT_TO_EMAIL:'owner@example.test',...extra});
@@ -56,7 +57,7 @@ test('a premium address confirms and receives its chosen alerts',async()=>{
 });
 
 test('someone who already subscribed can still get a link, manage, pause and resume',async()=>{
- const DB=database(),env=envFor(DB),now=new Date().toISOString();
+ const DB=database(),env=envFor(DB),now='2026-12-01T18:00:00.000Z';
  DB.sql.prepare('INSERT INTO subscribers(id,email,enabled,preferences,cursor,created,updated,version) VALUES(?,?,?,?,?,?,?,?)').run('person-'+'a'.repeat(64),'early@example.test',0,JSON.stringify(prefs()),0,now,now,2);
  assert.equal((await ask(env,'early@example.test',{subscribe:false})).status,202);assert.equal(count(DB,'email_outbox'),1);
  const token=await emailManagementToken(env,{id:'person-'+'a'.repeat(64),email:'early@example.test'});
@@ -117,4 +118,43 @@ test('asking twice, or while sending fails or is slow, looks the same as asking 
  const open=envFor(database(),{EMAIL_ALERTS_ACCESS:'open'});await ask(open,'a@example.test');assert.equal((await ask(open,'a@example.test')).status,429,'open sign-up still explains the wait');
  const waiting=[],served=await site.fetch(new Request(base+'/api/email-access/request',{method:'POST',headers:{Origin:base,'Content-Type':'application/json'},body:JSON.stringify({requestId:crypto.randomUUID(),email:'member@example.test',subscribe:false})}),envFor(database(),{PREMIUM_EMAILS:'member@example.test'}),{waitUntil:p=>waiting.push(p)});
  assert.deepEqual(await answer(served),unknown);assert.equal(waiting.length,1,'sending happens after the reply');await Promise.all(waiting);
+});
+
+const after=new Date(EMAIL_PREMIUM_SINCE+86400000).toISOString(),before=new Date(EMAIL_PREMIUM_SINCE-86400000).toISOString();
+const addSubscriber=(DB,letter,email,created)=>{const id='person-'+letter.repeat(64);DB.sql.prepare('INSERT INTO subscribers(id,email,enabled,preferences,cursor,created,updated,version) VALUES(?,?,1,?,0,?,?,1)').run(id,email,JSON.stringify({...prefs(),cadenceMinutes:30}),created,created);return id};
+const addEvent=(DB,id,at)=>DB.sql.prepare("INSERT INTO road_events(id,road,time,previous_time,old_status,new_status,old_report,report,source,kind) VALUES(?,'50',?,?,'clear','closure','Open','Closed','https://roads.dot.ca.gov/','change')").run(id,at,at);
+async function deliver(DB,env,now){
+ const sent=[],original=globalThis.fetch;globalThis.fetch=async(url,options)=>{sent.push(...JSON.parse(options.body).to);return Response.json({id:crypto.randomUUID()})};
+ try{await queueSubscriberEvents(env,cfg,now);for(let i=0;i<4;i++)await flushOutbox(env,now+i*61000)}finally{globalThis.fetch=original}
+ return sent.sort();
+}
+test('taking an address off the list stops its emails; early subscribers and listed addresses keep theirs',async()=>{
+ const DB=database(),now=EMAIL_PREMIUM_SINCE+2*86400000,listed={PREMIUM_EMAILS:'member@example.test removed@example.test'};
+ addSubscriber(DB,'a','early@example.test',before);addSubscriber(DB,'b','member@example.test',after);addSubscriber(DB,'c','removed@example.test',after);
+ addEvent(DB,'one',new Date(now).toISOString());
+ assert.deepEqual(await deliver(DB,envFor(DB,listed),now),['early@example.test','member@example.test','removed@example.test']);
+ // The next change is already waiting to be sent when the address is taken off.
+ addEvent(DB,'two',new Date(now+3600000).toISOString());await queueSubscriberEvents(envFor(DB,listed),cfg,now+3600000);
+ const off=envFor(DB,{PREMIUM_EMAILS:'member@example.test'});
+ assert.deepEqual(await deliver(DB,off,now+3600000),['early@example.test','member@example.test']);
+ addEvent(DB,'three',new Date(now+7200000).toISOString());
+ assert.deepEqual(await deliver(DB,off,now+7200000),['early@example.test','member@example.test']);
+ // Added back: nothing from the time away arrives, only what happens next.
+ assert.deepEqual(await deliver(DB,envFor(DB,listed),now+10800000),[]);
+ addEvent(DB,'four',new Date(now+14400000).toISOString());
+ assert.deepEqual(await deliver(DB,envFor(DB,listed),now+14400000),['early@example.test','member@example.test','removed@example.test']);
+});
+test('a removed address is told, can pause, and cannot resume or get a new link',async()=>{
+ const DB=database(),env=envFor(DB),id=addSubscriber(DB,'c','removed@example.test',after),token=await emailManagementToken(env,{id,email:'removed@example.test'});
+ const call=body=>subscriptionAPI(new Request(base+'/api/subscription',{method:body?'POST':'GET',headers:{Origin:base,Authorization:'Bearer '+token,...(body?{'Content-Type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{})}),env,cfg);
+ const seen=await(await call()).json();assert.deepEqual([seen.premium,seen.accessEnded,seen.subscribed,seen.preferences.roads],[false,true,false,['50']]);
+ assert.equal((await call({enabled:true,version:1,preferences:prefs()})).status,403);
+ assert.equal((await call({enabled:false,version:1,preferences:prefs()})).status,200);
+ assert.equal((await ask(env,'removed@example.test',{subscribe:false})).status,202);assert.equal(count(DB,'email_outbox'),0);
+ const early=addSubscriber(DB,'a','early@example.test',before);assert.equal(mayUseEmailAlerts(env,'early@example.test',DB.sql.prepare('SELECT * FROM subscribers WHERE id=?').get(early)),true);
+});
+test('an old unconfirmed request counts from the day it starts, not the day it was asked for',async()=>{
+ const DB=database(),env=envFor(DB,{PREMIUM_EMAILS:'member@example.test'});assert.equal((await ask(env,'member@example.test')).status,202);
+ DB.sql.prepare('UPDATE subscribers SET created=?').run(before);const started=Date.now();assert.equal((await confirm(env,confirmToken(DB))).status,200);
+ assert.ok(Date.parse(DB.sql.prepare('SELECT created FROM subscribers').get().created)>=started);
 });

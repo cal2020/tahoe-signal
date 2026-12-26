@@ -50,7 +50,7 @@ function dpJoinedEvent(row){
  if(!row.joined_event_id)return null;
  return Object.fromEntries(['id','road','time','previous_time','old_status','new_status','old_report','report','source','kind','published'].map(k=>[k,row['joined_'+(k==='id'?'event_id':k)]]));
 }
-const dpNoticeDecision=(row,target,now)=>target.enabled?eventDecision(target.preferences,dpJoinedEvent(row),now):{selected:false,reason:'paused'};
+const dpNoticeDecision=(row,target,now)=>target.enabled&&target.allowed!==false?eventDecision(target.preferences,dpJoinedEvent(row),now):{selected:false,reason:'paused'};
 function dpState(db,ids,state,error,condition=""){
  const statements=[];for(let i=0;i<ids.length;i+=80){const part=ids.slice(i,i+80);statements.push(db.prepare('UPDATE email_outbox SET state=?,error=? WHERE id IN ('+part.map(()=>'?').join(',')+')'+condition).bind(state,error,...part))}return statements;
 }
@@ -120,7 +120,7 @@ export async function flushOutbox(env,now=Date.now()){
    const first=item.first_attempt?Date.parse(item.first_attempt):now;
    if(now-first>23*3600000){updates.push(...dpState(db,[item.id],'review','Retry window expired; delivery requires review to avoid a duplicate.'));continue}
    if(item.event_id!=='test'){
-    const ids=dpMembers(item).length?dpMembers(item):[item.id],rows=freshData[i+1].results||[];let allowed=!!target.enabled&&rows.length===ids.length,quiet=false;
+    const ids=dpMembers(item).length?dpMembers(item):[item.id],rows=freshData[i+1].results||[];let allowed=!!target.enabled&&target.allowed!==false&&rows.length===ids.length,quiet=false;
     for(const row of rows){const d=dpNoticeDecision(row,target,now);if(!d.selected)allowed=false;if(d.reason==='quiet')quiet=true}
     if(!allowed){updates.push(...dpState(db,[item.id],item.attempts?'review':quiet?'quiet':'cancelled',quiet?'Resort quiet hours; frozen attempted message held rather than replayed after closing':'Preferences changed; frozen attempted message held rather than reshaped'));continue}
    }
