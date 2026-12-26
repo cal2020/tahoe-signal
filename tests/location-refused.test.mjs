@@ -1,83 +1,148 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {page} from './page-harness.mjs';
-// An iPhone answers every request after a refusal with another refusal until the page is loaded again.
+
 const IPHONE='Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko)';
 const SAFARI=IPHONE+' Version/26.2 Mobile/15E148 Safari/604.1';
-function refusing({wait=0,...device}={}){
- const asked=[];let view;
- device.geolocation={getCurrentPosition(yes,no){asked.push(view?.clock.now);if(view)view.clock.now+=wait;no({code:1})}};
- return {asked,open:options=>view=page({...options,device})};
+const el=(v,id)=>v.elements.get(id);
+const dialog=v=>el(v,'locationDialog'),status=v=>el(v,'locationDialogStatus').textContent;
+const help=v=>el(v,'locationDialogHelp').innerHTML;
+const tap=v=>el(v,'localUsePosition').onclick();
+const retry=v=>el(v,'dialogUsePosition').onclick();
+const select=(v,value)=>el(v,'localAreaSelect').onchange({target:{value}});
+const fix=timestamp=>({coords:{latitude:38.9416,longitude:-119.9772,accuracy:22},timestamp});
+function phone(opts={},device={}){
+ const calls=[];
+ const v=page({...opts,device:{userAgent:SAFARI,geolocation:{getCurrentPosition(yes,no){calls.push({yes,no})}},...device}});
+ return Object.assign(v,{calls});
 }
-const notice=view=>view.elements.get('globalLocationNotice'),help=view=>view.elements.get('locationHelp');
-const words=view=>help(view).innerHTML.replace(/<[^>]+>/g,' ').replace(/&amp;/g,'&').replace(/\s+/g,' ').trim();
-const tap=view=>view.elements.get('localUsePosition').onclick();
-
-test('After a refusal the next try loads the page again, and only then asks',()=>{
- const session=new Map(),first=refusing(),view=first.open({session});
- assert.equal(first.asked.length,0,'opening the page must not ask for location');
- tap(view);assert.equal(first.asked.length,1);assert.equal(view.reloads.length,0);
- assert.equal(notice(view).hidden,false);assert.equal(help(view).hidden,false);
- tap(view);assert.equal(first.asked.length,1,'a second request on a refused page can only be refused');
- assert.equal(view.reloads.length,1);
- const again=refusing(),fresh=again.open({session,now:'2026-12-24T18:00:03Z'});
- assert.equal(again.asked.length,1,'the fresh page asks once, because of the tap before');
+function refuse(v){
+ tap(v);
+ v.calls.at(-1).no({code:1});
+ assert.equal(dialog(v).open,true);
+ assert.equal(el(v,'localUsePosition').disabled,false);
+}
+test('On iPhone the explicit retry loads a fresh document once and retains the four-day forecast',()=>{
+ const session=new Map(),v=phone({session});
+ assert.equal(v.calls.length,0);
+ v.run('geoMap.snowDays=4');
+ refuse(v);
+ assert.match(status(v),/access is blocked/);
+ assert.match(help(v),/Website Settings/);
+ assert.equal(el(v,'dialogUsePosition').textContent,'Reload & retry');
+ assert.equal(v.reloads.length,0);
+ retry(v);assert.equal(v.calls.length,1);assert.equal(v.reloads.length,1);
+ assert.deepEqual(Object.keys(JSON.parse(session.get('tahoeLocationAgain'))),['at','snowDays','pastDays']);
+ const fresh=phone({session,navigation:'reload',now:'2026-12-24T18:00:03Z'});
+ assert.equal(fresh.calls.length,1);
+ assert.equal(fresh.run('geoMap.snowDays'),4);
  assert.equal(session.has('tahoeLocationAgain'),false);
- const later=refusing();later.open({session,now:'2026-12-24T18:00:09Z'});
- assert.equal(later.asked.length,0,'an ordinary visit never asks');
- assert.equal(fresh.reloads.length,0);
+ fresh.calls[0].yes(fix(fresh.clock.now));
+ assert.equal(fresh.run('geoMap.focus.kind'),'device');
+ assert.equal(fresh.run('closestFocusMountain()'),'heavenly');
+ assert.equal(el(fresh,'localUsePosition').textContent,'Update location');
+ assert.equal(dialog(fresh).open,false);
+ assert.equal(phone({session,navigation:'reload'}).calls.length,0);
 });
-test('The button in the help does the same, and an old mark is not used',()=>{
- const session=new Map(),first=refusing(),view=first.open({session});
- tap(view);assert.match(help(view).innerHTML,/data-location-again/);
- view.press({locationAgain:''});assert.equal(view.reloads.length,1);
- const late=refusing();late.open({session,now:'2026-12-24T18:05:00Z'});
- assert.equal(late.asked.length,0);assert.equal(session.has('tahoeLocationAgain'),false);
+test('A second refusal never retries on its own and a manual choice survives a normal visit',()=>{
+ const v=phone();v.run('geoMap.pastDays=2');refuse(v);retry(v);
+ const fresh=phone({session:v.session,navigation:'reload'});
+ assert.equal(fresh.run('geoMap.pastDays'),2);
+ fresh.calls[0].no({code:1});
+ assert.equal(fresh.calls.length,1);assert.equal(fresh.reloads.length,0);
+ select(fresh,'south-lake');
+ assert.equal(dialog(fresh).open,false);assert.equal(help(fresh),'');assert.equal(status(fresh),'');
+ const later=phone({stored:Object.fromEntries(fresh.storage),session:fresh.session});
+ assert.equal(el(later,'globalFocusLabel').textContent,'South Lake Tahoe');
+ assert.equal(later.calls.length,0);
 });
-const HOME={userAgent:IPHONE+' Mobile/15E148',standalone:true};
-test('A refused Home Screen app offers the areas and an icon that opens in Safari, not settings that may already be right',()=>{
- const phone=refusing(HOME),view=phone.open();tap(view);
- assert.equal(notice(view).textContent,'Your iPhone refused location for this Home Screen app.');
- assert.match(words(view),/even when every setting is right\. Tap where you are: South Lake Tahoe Truckee Heavenly Kirkwood Northstar Palisades Alpine Meadows Mt\. Rose/);
- assert.match(words(view),/Turn Open as Web App off/);assert.doesNotMatch(words(view),/Privacy & Security/);
- assert.match(words(view),/Phone notifications need the Home Screen app/);
- assert.equal(view.elements.get('locationDialogHelp').innerHTML,help(view).innerHTML);
- view.press({locationArea:'heavenly'});assert.equal(view.run('geoMap.focus.id'),'heavenly');assert.equal(help(view).hidden,true);
+test('Expired, unrelated and malformed retry markers do not ask on startup',()=>{
+ for(const [navigation,now,raw] of [['reload','2026-12-24T18:01:00Z'],['navigate'],['back_forward'],['reload',undefined,'{']]){
+  const session=new Map([['tahoeLocationAgain',raw||JSON.stringify({at:Date.parse('2026-12-24T18:00:00Z')})]]);
+  const v=phone({session,now,navigation});
+  assert.equal(v.calls.length,0);assert.equal(session.has('tahoeLocationAgain'),false);
+ }
 });
-test('A Home Screen app that was refused leaves the iPhone alone for 24 hours unless asked',()=>{
- const stored=new Map(),first=refusing(HOME),view=first.open({stored:Object.fromEntries(stored)});tap(view);assert.equal(first.asked.length,1);
- tap(view);tap(view);assert.equal(first.asked.length,1,'more taps show the help and ask nothing');assert.equal(view.reloads.length,0);
- const kept=Object.fromEntries(view.storage);
- const evening=refusing(HOME),later=evening.open({stored:kept,now:'2026-12-25T17:59:00Z'});tap(later);
- assert.equal(evening.asked.length,0);assert.equal(help(later).hidden,false);
- later.press({locationAgain:''});assert.equal(later.reloads.length,1,'Ask again still asks');
- const after=refusing(HOME),fresh=after.open({stored:kept,session:later.session,now:'2026-12-25T17:59:03Z'});assert.equal(after.asked.length,1);
- const next=refusing(HOME),day=next.open({stored:Object.fromEntries(fresh.storage),now:'2026-12-26T18:00:00Z'});assert.equal(next.asked.length,0);
- tap(day);assert.equal(next.asked.length,1,'after a quiet day the iPhone may ask again');
+test('No timing guess, duplicate errors or persistent denial after dismissal',()=>{
+ for(const wait of [5,3500]){
+  const v=phone();tap(v);v.clock.now+=wait;v.calls[0].no({code:1});
+  assert.match(help(v),/Website Settings/);
+  assert.match(help(v),/Safari Websites/);
+  assert.doesNotMatch(help(v)+status(v),/without asking|24 hours|Home Screen/);
+  el(v,'closeLocationDialog').onclick();
+  assert.equal(dialog(v).open,false);assert.equal(status(v),'');assert.equal(help(v),'');
+  assert.doesNotMatch(el(v,'localFocusStatus').textContent,/blocked|refused|permission/i);
+  assert.equal(el(v,'globalLocationNotice'),undefined);
+ }
 });
-test('Location that works in a Home Screen app clears the refusal',()=>{
- const device={...HOME,geolocation:{getCurrentPosition(yes){yes({coords:{latitude:38.93,longitude:-119.96,accuracy:20},timestamp:Date.parse('2026-12-26T18:00:00Z')})}}};
- const view=page({device,stored:{tahoeHomeLocationRefused:String(Date.parse('2026-12-24T18:00:00Z'))},now:'2026-12-26T18:00:00Z'});
- tap(view);assert.equal(view.run('geoMap.focus.kind'),'device');assert.equal(view.storage.has('tahoeHomeLocationRefused'),false);
+test('Home Screen and built-in browsers offer Safari with a clean, shareable URL',async()=>{
+ for(const standalone of [true,false]){
+  const v=phone({},{userAgent:IPHONE+' Mobile/15E148',standalone});
+  refuse(v);assert.match(help(v),/Safari/);assert.match(help(v),/Copy site link/);
+  if(standalone)assert.match(help(v),/Home Screen/);
+  const button={};await el(v,'locationDialogHelp').onclick({target:{closest:()=>button}});
+  assert.deepEqual(v.shared,['https://huckfinn.ai/tahoe/']);
+  assert.equal(button.textContent,'Link copied');
+ }
 });
-test('Safari, another app’s browser and a computer each get advice that fits',()=>{
- const safari=refusing({userAgent:SAFARI}).open();tap(safari);
- assert.match(words(safari),/Safari Websites/);assert.doesNotMatch(words(safari),/Home Screen/);
- const inApp=refusing({userAgent:IPHONE+' Mobile/15E148'}).open();tap(inApp);
- assert.match(words(inApp),/another app’s built-in browser\. Open this page in Safari/);assert.match(words(inApp),/Or tap where you are: South Lake Tahoe/);assert.doesNotMatch(words(inApp),/Safari Websites/);
- const ipad=refusing({userAgent:'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.2 Safari/605.1.15',platform:'MacIntel',maxTouchPoints:5}).open();tap(ipad);
- assert.equal(notice(ipad).textContent,'Your iPad refused location without asking you.');
- const mac=refusing({userAgent:'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Chrome/143.0',platform:'MacIntel',maxTouchPoints:0}).open();tap(mac);
- assert.equal(notice(mac).textContent,'Your browser blocks location for this site.');assert.doesNotMatch(words(mac),/iPhone|iPad|Settings ›/);
+test('iPad with desktop UA gets mobile help and desktop Chrome can try again on the current page',()=>{
+ const ipad=phone({},{userAgent:'Macintosh Version/26 Safari/605',platform:'MacIntel',maxTouchPoints:5});
+ refuse(ipad);assert.match(help(ipad),/Safari Websites/);
+ const chrome=phone({},{userAgent:'Macintosh Chrome/143 Safari/605',platform:'MacIntel',maxTouchPoints:0});
+ refuse(chrome);assert.doesNotMatch(help(chrome),/Safari/);
+ retry(chrome);assert.equal(chrome.calls.length,2);assert.equal(chrome.reloads.length,0);
 });
-test('Someone who chose Don’t Allow can simply be asked again, without a list of settings',()=>{
- const view=refusing({userAgent:SAFARI,wait:3000}).open();tap(view);
- assert.equal(notice(view).textContent,'Location permission was not granted.');
- assert.equal(words(view),'Reload and ask again Close');
+test('An embedding policy, insecure page and missing API do not masquerade as a denied prompt',()=>{
+ for(const [setup,expected] of [
+  ['document.featurePolicy={allowsFeature:()=>false}',/view blocks/],
+  ['window.isSecureContext=false',/secure page/],
+  ['delete navigator.geolocation',/browser cannot/]
+ ]){
+  const v=phone();v.run(setup);tap(v);
+  assert.match(status(v),expected);assert.equal(v.calls.length,0);
+  assert.equal(el(v,'dialogUsePosition').hidden,true);
+  select(v,'heavenly');assert.equal(v.run('geoMap.focus.id'),'heavenly');
+ }
+ const framed=phone();framed.run('window.top={}');refuse(framed);
+ assert.match(help(framed),/Copy site link/);assert.equal(el(framed,'dialogUsePosition').hidden,true);
 });
-test('Choosing an area or closing the message takes the help away',()=>{
- const view=refusing({userAgent:SAFARI}).open();tap(view);
- view.press({locationDismiss:''});assert.equal(help(view).hidden,true);assert.equal(notice(view).hidden,true);
- const other=refusing({userAgent:SAFARI}).open();tap(other);assert.equal(help(other).hidden,false);
- other.run("setLocalFocus(focusArea('heavenly'))");assert.equal(help(other).hidden,true);assert.equal(help(other).innerHTML,'');
+test('A late denial or success cannot replace a choice, reopen the dialog or force the next tap to reload',()=>{
+ const v=phone();tap(v);tap(v);assert.equal(v.calls.length,1);
+ el(v,'globalLocationPicker').onclick();select(v,'northstar');
+ v.calls[0].no({code:1});v.calls[0].yes(fix(v.clock.now));
+ assert.equal(v.run('geoMap.focus.id'),'northstar');assert.equal(dialog(v).open,false);
+ tap(v);assert.equal(v.calls.length,2);assert.equal(v.reloads.length,0);
+ v.calls[1].yes(fix(v.clock.now));assert.equal(v.run('geoMap.focus.kind'),'device');
+});
+test('Closing the dialog cancels a pending request and a stalled request cannot lock controls',()=>{
+ const v=phone();el(v,'globalLocationPicker').onclick();retry(v);
+ el(v,'closeLocationDialog').onclick();v.calls[0].no({code:1});assert.equal(dialog(v).open,false);
+ v.run('setTimeout=(fn,ms)=>{if(ms===30000)window.timeout=fn}');
+ tap(v);assert.equal(el(v,'localUsePosition').disabled,true);
+ v.run('window.timeout()');assert.match(status(v),/timed out/);
+ assert.equal(el(v,'localUsePosition').disabled,false);
+ retry(v);assert.equal(v.calls.length,3);v.calls[1].yes(fix(v.clock.now));
+ assert.equal(v.run('geoMap.focus'),null);
+ v.calls[2].no({code:2});assert.match(status(v),/couldn’t get/);
+});
+test('Timeout, invalid positions, exceptions and storage failures leave an accessible area picker',()=>{
+ const v=phone();tap(v);v.calls[0].no({code:3});assert.match(status(v),/timed out/);
+ retry(v);v.calls[1].yes({coords:{latitude:95,longitude:5},timestamp:v.clock.now});assert.match(status(v),/couldn’t get/);
+ v.run("navigator.geolocation.getCurrentPosition=()=>{throw {name:'SecurityError'}};sessionStorage.setItem=()=>{throw Error('blocked')}");
+ retry(v);assert.match(status(v),/blocked/);retry(v);assert.match(status(v),/After reloading/);
+ assert.equal(v.reloads.length,0);retry(v);assert.equal(v.reloads.length,1);
+ assert.equal(v.session.has('tahoeLocationAgain'),false);
+});
+test('A resumed tab or revoked permission drops the precise fix but keeps the nearest named area',()=>{
+ for(const reason of ['resume','denied']){
+  const v=phone();tap(v);v.calls[0].yes(fix(v.clock.now));
+  assert.equal(v.session.has('tahoeFocusGPS'),true);
+  if(reason==='resume'){v.clock.now+=31*60000;v.dispatch('visibilitychange')}
+  else refuse(v);
+  assert.equal(v.session.has('tahoeFocusGPS'),false);
+  assert.equal(v.run('geoMap.focus.kind'),'area');
+  assert.equal(v.run('geoMap.focus.id'),'south-lake');
+  assert.equal(v.run('geoMap.focus.fromDevice'),true);
+  assert.doesNotMatch(v.storage.get('tahoeFocusArea'),/lat|lon|38\.94/);
+ }
 });

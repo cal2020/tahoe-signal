@@ -1,0 +1,128 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {page,plain} from './page-harness.mjs';
+import {fetchNevadaRoads,parseNevadaRoads} from '../worker/observations.js';
+import {scopedRoadReport} from '../worker/road-scope.js';
+
+const now='2026-12-26T20:38:07Z';
+const active='Traffic is being held from 5 mi south of Truckee to Truckee (Placer Co) - Due to spinouts';
+const release='Traffic is no longer being held from 5 mi south of Truckee to Truckee (Placer Co) at 1232 hrs on 12/26/26';
+const clear='No traffic restrictions are reported for this area.';
+const point=(status,at='12:36:02',extra={})=>({route:'SR-267',name:'Northstar Rd',direction:'South',status,recordTime:{recordDate:'2026-12-26',recordTime:at},...extra});
+async function check(text,points=[],opts={}){
+ const roads=['80','50','88','89','267'].map(id=>({id,source:'https://roads.dot.ca.gov/?roadnumber='+id,fetchedAt:now,...scopedRoadReport(id,id==='267'?text:'Chains are required from one checkpoint to another')}));
+ const a=page({now,roads});await a.settle();
+ a.run('supplementalState.chains='+JSON.stringify({data:{points,retrievedAt:now},...opts})+';renderRoads();drawDecisionViews()');
+ return a;
+}
+const trip=a=>a.run("tripRoadMarkup('267')");
+const text=s=>s.replace(/<[^>]+>/g,' ').replace(/\s+/g,' ');
+test('traffic hold leads Today and is urgent in Plan, without reclassifying the stored highway report',async()=>{
+ const a=await check(active);
+ assert.equal(a.run('overviewRoads()[0].id'),'267');
+ assert.match(text(a.elements.get('routeCards').innerHTML),/SR-267 Traffic held.*spinouts/);
+ assert.match(a.elements.get('roadStatNote').textContent,/Traffic held: SR-267/);
+ assert.match(trip(a),/trip-urgent.*Traffic held.*spinouts/);
+ assert.equal(a.run("state.roads.find(r=>r.id==='267').status"),'advisory');
+});
+test('R-2 checkpoints prevent a conflicting all-clear across Today, Roads, Plan and the resort table',async()=>{
+ const a=await check(clear,Array.from({length:5},(_,i)=>point('R-2',undefined,{id:String(i)})));
+ assert.match(trip(a),/R-2 at 5 checkpoints · reports differ/);assert.match(trip(a),/Checkpoint reports \(5\)/);
+ assert.equal(a.elements.get('roadStat').textContent,'5');
+ a.run("state.roadFilter='restrictions';renderRoads();roadDetail('267')");
+ for(const s of [a.elements.get('routeCards').innerHTML,a.elements.get('statusBanner').innerHTML,a.elements.get('roadStatNote').textContent,a.elements.get('allRoads').innerHTML,a.elements.get('roadScopeGrid').innerHTML,trip(a),a.run("sixAreaTable('today')"),a.elements.get('modalBody').innerHTML]){
+  assert.match(text(s),/SR-267.*R-2|R-2 at 5 checkpoints/);
+  assert.match(text(s),/reports differ/);assert.doesNotMatch(text(s),/No restrictions|No traffic restrictions/i);
+ }
+ assert.match(trip(a),/quickmap.dot.ca.gov.*Northstar Rd.*12:36 PM PT/);
+ assert.equal(a.run("state.roads.find(r=>r.id==='267').status"),'clear');
+});
+test('a timed hold release supersedes earlier HT and keeps independently updated controls',async()=>{
+ const a=await check(release,[point('HT','12:30:00',{name:'Truckee'}),point('R-2')]);
+ assert.match(trip(a),/Hold lifted.*R-2/);assert.doesNotMatch(trip(a),/Traffic held|Check hold/);
+ const b=await check(release,[point('HT')]);assert.match(trip(b),/Check hold.*reports differ/);
+});
+test('a fresh point hold or closure identifies the checkpoint and direction without closing the whole highway',async()=>{
+ for(const [code,word] of [['HT','Traffic held at'],['RC','Closed at']]){
+  const a=await check('Chains are required from Truckee to Kings Beach',[point(code)]);
+  assert.equal(a.run('overviewRoads()[0].id'),'267');
+  assert.ok(text(trip(a)).includes(word+' South · Northstar Rd'));
+  assert.match(trip(a),/trip-urgent/);
+ }
+});
+test('stale, future, failed, wrong-route and cleared points cannot manufacture a current hold',async()=>{
+ for(const [points,opts] of [[[point('HT','11:30:00')]],[[point('HT','13:30:00')]],[[point('HT','99:99:99')]],[[point('HT')],{failed:true}],[[point('HT','12:36:02',{route:'SR-89'})]],[[point('R-0')]],[[point('HT')],{data:{retrievedAt:'2026-12-26T19:00:00Z',points:[point('HT')]}}]]){
+  const a=await check(release,points,opts);assert.match(trip(a),/Hold lifted/);assert.doesNotMatch(trip(a),/Check hold|Traffic held/);
+ }
+});
+test('a stale highway bulletin cannot erase a current checkpoint or masquerade as clear',async()=>{
+ const a=await check(clear,[point('R-2')]);a.run("state.roads.find(r=>r.id==='267').fetchedAt='2026-12-26T19:00:00Z'");
+ assert.match(trip(a),/R-2.*highway report unavailable/);assert.doesNotMatch(trip(a),/No restrictions/i);
+ a.clock.now+=31*60000;assert.match(trip(a),/Status unknown/);assert.doesNotMatch(trip(a),/\bR-2\b/);
+});
+test('an earlier hold in the opposite direction survives a directional release',async()=>{
+ const a=await check(release.replace('held from','held northbound from'),[point('HT','12:30:00',{name:'Truckee'})]);
+ assert.match(trip(a),/Check hold at South · Truckee · reports differ/);
+});
+test('chain levels use the stronger report in either direction and truck checks remain truck-specific',async()=>{
+ for(const [bulletin,checkpoint] of [['R-1','R-2'],['R-2','R-1']]){
+  const a=await check('Chains are required at '+bulletin+' from Truckee to Northstar',[point(checkpoint)]);
+  assert.match(trip(a),/R-2 (at 1 checkpoint|in bulletin) · reports differ/);
+ }
+ const a=await check(clear,[point('MAX')]);
+ assert.match(trip(a),/Truck restrictions at checkpoints · reports differ/);
+ assert.doesNotMatch(trip(a),/No restrictions|\bR-2\b/);
+});
+test('both SR-89 closures lead chains even with Bliss first and competing I-80 and SR-267 restrictions',async()=>{
+ const sr89=(status,name,direction)=>point(status,undefined,{route:'SR-89',name,direction});
+ const a=await check(clear,[point('R-2'),point('HT',undefined,{route:'I-80'}),sr89('R-2','Luther Pass','North'),sr89('RC','Bliss State Park','South'),sr89('RC','Emerald Bay','North')]);
+ for(const s of ['routeCards','allRoads','roadScopeGrid','statusBanner','roadStatNote','resortCards'].map(id=>a.elements.get(id).innerHTML||a.elements.get(id).textContent).concat(a.run("tripRoadMarkup('89')"))){
+  assert.match(text(s),/Closed at South · Bliss State Park \/ North · Emerald Bay · reports differ/);
+ }
+ assert.match(text(a.elements.get('routeCards').innerHTML),/SR-267 R-2 at 1 checkpoint · reports differ/);
+ assert.match(a.run("tripRoadMarkup('89')"),/R-2.*Luther Pass/);
+});
+const nv=(route,...statuses)=>({route,segments:statuses.map((status,i)=>({segment:route+' #'+i,status}))});
+const today=a=>['statusBanner','roadStatNote','routeCards'].map(id=>text(a.elements.get(id).innerHTML||a.elements.get(id).textContent));
+test('Nevada updates recompute the Today banner, count and routes, with no double counting or inferred all-clear',async()=>{
+ const a=await check(clear);
+ a.feeds.nevada={retrievedAt:now,groups:[nv('I-80','No Report'),nv('US-50','No Report','Chains Required','Chains Required'),nv('SR-431','Closed'),nv('SR-207','Chains Required'),nv('SR-28','Chains Required')]};
+ await a.run("loadSupplemental('nevada',true)");
+ assert.equal(a.elements.get('roadStat').textContent,'8');
+ assert.match(a.elements.get('statusBanner').innerHTML,/8 of 10/);
+ for(const s of today(a)){
+  for(const name of ['I-80 · NV','US-50 · NV','NV-431','NV-207','NV-28'])assert.ok(s.includes(name),name+' missing in '+s);
+  assert.match(s,/Unknown: I-80 · NV|I-80 · NV Unknown/);
+  assert.match(s,/Chain notice · 1 unknown: US-50 · NV|US-50 · NV Chain notice · 1 unknown/);
+ }
+ assert.match(a.run("tripRoadMarkup('I-80')"),/Status unknown/);
+ assert.match(a.run("tripRoadMarkup('US-50')"),/Chains Required · Some segments unknown/);
+ assert.deepEqual(plain(a.run("tripCorridors('rose','main','west')")),['80','267','SR-28','SR-431']);
+ a.clock.now+=31*60000;a.run('renderRoads()');
+ for(const s of today(a)){assert.match(s,/Unknown/);assert.doesNotMatch(s,/Chain notice|Closure notice/)}
+});
+test('failed Nevada refresh and No Report keep conditions unknown on all three Today surfaces',async()=>{
+ const a=await check(clear);
+ a.feeds.nevada={retrievedAt:now,groups:[nv('I-80','Chains Required'),nv('US-50','No Report'),nv('SR-431','No Report'),nv('SR-207','No Report'),nv('SR-28','No Report')]};
+ await a.run("loadSupplemental('nevada',true)");
+ assert.equal(a.elements.get('roadStat').textContent,'5');
+ a.feeds.nevada=null;await a.run("loadSupplemental('nevada',true)");
+ assert.equal(a.elements.get('roadStat').textContent,'4');
+ for(const s of today(a))assert.match(s,/Unknown: I-80 · NV, US-50 · NV, NV-431, NV-207, NV-28|I-80 · NV Unknown.*US-50 · NV Unknown.*NV-431 Unknown.*NV-207 Unknown.*NV-28 Unknown/);
+});
+test('Nevada 511 SR-28 query accepts only Reno-area SR-28, excluding California, SR-289 and cross streets',async()=>{
+ const rows=['From US-50 to Secret Harbor','From Secret Harbor to Memorial Point','From Memorial Point to SR-431','From SR-431 to Crystal Bay'].map((description,id)=>({id,description,area:'Reno',roadway:'SR-28',primaryCondition:'Chains Required'}));
+ const unrelated=[{area:'California',roadway:'SR-28'},{area:'Reno',roadway:'SR-289'},{area:'Reno',roadway:'US-50',description:'From SR-28 to Carson City line'}];
+ const response=data=>({data,recordsFiltered:data.length});
+ const fetched=await fetchNevadaRoads(async url=>JSON.parse(new URL(url).searchParams.get('query')).search.value==='SR-28'?response([...unrelated,...rows]):response([]));
+ const segments=fetched.groups.find(g=>g.route==='SR-28').segments;
+ assert.deepEqual(segments.map(s=>s.segment),rows.map(r=>r.description));
+ assert.throws(()=>parseNevadaRoads('SR-28',response(unrelated)),/No verified Tahoe/);
+ const absent=await fetchNevadaRoads(async()=>response(unrelated));
+ assert.equal(absent.groups.find(g=>g.route==='SR-28').unavailable,true);
+});
+test('a failed refresh cannot turn recently observed restrictions into an all-clear',async()=>{
+ const a=await check(clear,[point('R-2')],{failed:true});
+ assert.match(text(a.elements.get('routeList').innerHTML),/SR-267.*Unknown · checkpoint refresh failed/);
+ assert.match(trip(a),/Status unknown/);
+});

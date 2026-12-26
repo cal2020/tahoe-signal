@@ -4,7 +4,8 @@ import {database,ownerAllHours} from './database.mjs';
 import {subscriptionDefaults,subscriptionAPI,queueSubscriberEvents,eventDecision,unsubscribeToken,unsubscribeAPI} from '../worker/subscriptions.js';
 import {flushOutbox} from '../worker/monitor.js';
 const cfg={enabled:1,email_enabled:1,roads:'["80","50","88","89","267"]',resorts:'["heavenly","kirkwood","palisades","northstar"]',resort_kinds:'["lifts","access","parking"]'};
-const envFor=DB=>({DB,RESEND_API_KEY:'test-only',ALERT_FROM_EMAIL:'from@example.test',ALERT_TO_EMAIL:'owner@example.test',MONITOR_SERVICE_TOKEN:'private-test-key'});
+// Open sign-up: these tests are about settings and delivery. tests/premium-email.test.mjs covers who may start.
+const envFor=DB=>({DB,EMAIL_ALERTS_ACCESS:'open',RESEND_API_KEY:'test-only',ALERT_FROM_EMAIL:'from@example.test',ALERT_TO_EMAIL:'owner@example.test',MONITOR_SERVICE_TOKEN:'private-test-key'});
 function prefs(lifts='all'){return {...subscriptionDefaults(),quietResorts:false,resorts:{heavenly:{lifts,access:true,parking:true,operations:false}}}}
 const user=(name,email=name+'@example.test')=>({'oai-authenticated-user-id':name,'oai-authenticated-user-email':email});
 function req(name,body,email){return new Request('https://site.test/api/monitor/subscription',{method:body?'POST':'GET',headers:{...user(name,email),'Content-Type':'application/json',Origin:'https://site.test'},...(body?{body:JSON.stringify(body)}:{})})}

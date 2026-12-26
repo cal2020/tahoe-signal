@@ -1,0 +1,66 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {page, plain, mountain} from './page-harness.mjs';
+
+const now='2026-12-26T19:00:00Z';
+const set=(app,key,value)=>app.run('tripWorkspaceChange('+JSON.stringify(key)+','+JSON.stringify(value)+')');
+const brief=(app,area='heavenly',base='ca')=>app.run("tripBriefMarkup('"+area+"','"+base+"',dayPlanDay())");
+
+test('Plan offers six mountains and names the right ski-area lodge, highway segment, and directions',async()=>{
+ const app=page({now});await app.settle();
+ const form=app.run("tripPlannerFields('heavenly','ca',dayPlanDay())"),select=form.match(/data-trip-input="area">(.+?)<\/select>/)[1];
+ assert.equal((select.match(/<option /g)||[]).length,6);
+ for(const [area,lodge,name,route] of [['heavenly','ca','California Lodge','US-50'],['kirkwood','village','Mountain Village','SR-88'],['palisades','valley','Olympic Valley','SR-89'],['alpine','alpine','Alpine Lodge','SR-89'],['northstar','village','The Village','SR-267'],['rose','main','Main Lodge','NV-431']]){
+  assert.ok(select.includes('value="'+area+'"'));
+  const html=brief(app,area,lodge);
+  assert.ok(html.includes('<h2>'+name+'</h2>'));assert.ok(html.includes(route));
+  assert.ok(html.includes('data-go="resort/'+area+'"'));assert.match(html,/Directions in Google Maps/);
+  assert.match(html,/parking page/);assert.match(html,/data-trip-lifts/);
+ }
+});
+test('Arrival is Pacific time for the selected ski day, including the reservation cutoff minute and carpool rules',async()=>{
+ const app=page({now});await app.settle();
+ set(app,'date','2026-12-27');set(app,'arrival','11:29');
+ assert.match(brief(app),/11:29 AM PT.*Reserve parking.*\$20.*parkheavenly\.com/);
+ set(app,'party','4');assert.match(brief(app),/free for 4 or more people, but you still need the reservation/);
+ set(app,'arrival','11:30');const late=brief(app);assert.match(late,/No reservation.*11:30 AM PT.*free/);assert.doesNotMatch(late,/You no longer need a reservation today|Book at ParkHeavenly/);
+ assert.match(brief(app,'alpine','alpine'),/Reserve first/);set(app,'arrival','13:00');assert.match(brief(app,'alpine','alpine'),/No reservation/);
+ assert.equal(set(app,'arrival','24:30'),false);assert.equal(set(app,'arrival','11:90'),false);assert.equal(set(app,'date','2026-02-30'),false);assert.equal(set(app,'date','2026-12-25'),false);
+ assert.equal(app.run('dayPlanDay()'),'2026-12-27');
+});
+test('Plan and Lifts reuse arrival, lodging, skills and car size; clearing arrival restores current time',async()=>{
+ const app=page({now});await app.open('heavenly');
+ set(app,'area','heavenly');set(app,'base','ca');set(app,'skill','green');set(app,'party','4');set(app,'arrival','12:00');app.run('renderDayPlan()');
+ assert.equal(app.run('dayPlan.level'),'green');assert.equal(app.run('accessBase("heavenly")'),'ca');assert.equal(app.run('dayPlan.people'),4);
+ assert.match(app.words(),/Arrival 12:00 PM PT.*California Lodge Your lodge No reservation/);
+ assert.match(app.run("dayPlanText('heavenly')"),/Arrival 12:00 PM PT/);
+ const edit=app.elements.get('dayPlanArrival');edit.handlers.change[0]({target:{value:''}});
+ assert.match(brief(app),/Reserve first.*Now · 11:00 AM PT/);
+});
+test('Plan keeps California and Nevada approaches distinct, labels partial reports and suppresses old clear data',async()=>{
+ const app=page({now});await app.settle();
+ set(app,'approach','east');
+ assert.deepEqual(plain(app.run("tripCorridors('northstar','village','east')")),['I-80','80','267']);
+ assert.deepEqual(plain(app.run("tripCorridors('heavenly','stage','east')")),['US-50','SR-207']);
+ assert.deepEqual(plain(app.run("tripCorridors('kirkwood','timber','lake')")),['89','88']);
+ app.run("supplementalState.nevada={data:{retrievedAt:'2026-12-26T18:58:00Z',groups:[{route:'SR-431',segments:[{status:'No Report',segment:'A'},{status:'Chains Required',segment:'B'},{status:'No restrictions',segment:'C',stale:true}]}]}}");
+ const rose=brief(app,'rose','main');
+ assert.match(rose,/NV-431.*Chains Required.*Some segments unknown/);assert.match(rose,/No report · unknown/);assert.doesNotMatch(rose,/No restrictions/);
+ app.clock.now+=3600000;assert.match(brief(app,'rose','main'),/NV-431.*Status unknown/);
+ app.run("state.roads=[{id:'50',status:'clear',fetchedAt:'2026-12-26T18:59:00Z',report:'No restrictions'}]");set(app,'approach','west');
+ assert.match(brief(app),/US-50 · CA.*Status unknown/);assert.doesNotMatch(brief(app),/No restrictions/);
+});
+test('Directions are escaped and clearly separated from the corridor list, and invalid departure timing is flagged',async()=>{
+ const app=page({now});await app.settle();
+ set(app,'origin','A & B <script>');set(app,'arrival','11:20');set(app,'departure','2026-12-26T12:01');
+ const html=brief(app,'heavenly','stage');
+ assert.match(html,/A%20%26%20B%20%3Cscript%3E/);assert.doesNotMatch(html,/<script>/);assert.match(html,/Stagecoach%20Lodge%2C%20Heavenly%2C%20NV/);assert.match(html,/departure is later than your arrival/);
+ set(app,'departure','2026-12-26T09:01');assert.match(brief(app),/9:01 AM PT.*No drive time is calculated/);
+ assert.equal(set(app,'departure','2027-02-31T12:11'),false);
+});
+test('Current lift status has a timestamp and cannot populate a future ski day as open',async()=>{
+ const app=page({now});app.feeds.lifts=[mountain(app.run,'heavenly',{2775:'Hold'},{now:Date.parse(now)})];await app.open('heavenly');
+ assert.match(brief(app),/Lift status now, updated Dec 26, 10:59 AM PT.*lifts open.*1 on hold/);
+ set(app,'date','2026-12-28');const future=brief(app);
+ assert.match(future,/lift plan for this day is not out yet/);assert.doesNotMatch(future,/lifts open/);
+});

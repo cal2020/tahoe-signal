@@ -6,7 +6,8 @@ import {subscriptionAPI,subscriptionDefaults,emailManagementToken} from '../work
 import {flushOutbox} from '../worker/delivery.js';
 import site from '../worker/index.js';
 const base='https://tahoe-signal.escape4242.chatgpt.site',origin='https://cal2020.github.io';
-const envFor=DB=>({DB,MONITOR_SERVICE_TOKEN:'test-email-secret',RESEND_API_KEY:'test-only',ALERT_FROM_EMAIL:'Tahoe <from@example.test>',ALERT_TO_EMAIL:'owner@example.test'});
+// Open sign-up: these tests are about links, limits and sessions. tests/premium-email.test.mjs covers who may start.
+const envFor=DB=>({DB,EMAIL_ALERTS_ACCESS:'open',MONITOR_SERVICE_TOKEN:'test-email-secret',RESEND_API_KEY:'test-only',ALERT_FROM_EMAIL:'Tahoe <from@example.test>',ALERT_TO_EMAIL:'owner@example.test'});
 const prefs=()=>({...subscriptionDefaults(),roads:['50'],cadenceMinutes:180,verbosity:'brief'});
 const post=(path,body,extra={})=>new Request(base+path,{method:'POST',headers:{Origin:origin,'Content-Type':'application/json',...extra},body:JSON.stringify(body)});
 const signup=(env,email='reader@example.test',extra={},flush)=>emailAccessAPI(post('/api/email-access/request',{requestId:crypto.randomUUID(),email,subscribe:true,consent:true,preferences:prefs(),...extra}),env,flush);

@@ -2,7 +2,7 @@ import fs from 'node:fs';
 // The blog's posts are in blog/posts.json, newest first, and their pictures in blog/pictures.
 // A post that names a screen, a picture or a block the app does not have stops the build.
 const here=path=>new URL('../blog/'+path,import.meta.url);
-const SCREENS=/^(?:overview|roads|mountains|lifts|cameras|history|alerts|sources|weather|(?:lifts|resort)\/(?:heavenly|kirkwood|northstar|palisades|alpine|rose))$/;
+const SCREENS=/^(?:overview|roads|mountains|plan|lifts|cameras|history|alerts|sources|weather|(?:lifts|resort)\/(?:heavenly|kirkwood|northstar|palisades|alpine|rose))$/;
 const TEXT=['p','h','small','icon'];
 function webpSize(name){
  const file=fs.readFileSync(here('pictures/'+name+'.webp'));

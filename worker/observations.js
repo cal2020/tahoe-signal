@@ -83,7 +83,7 @@ export async function fetchWinterWarnings(fetchJSON,reports=[]){
 }
 // Nevada 511's public road-condition list uses this unauthenticated read-only
 // website query (not the developer API). Keep strict route/segment boundaries.
-const NV_ROUTES=['I-80','US-50','SR-431','SR-207'];
+const NV_ROUTES=['I-80','US-50','SR-431','SR-207','SR-28'];
 const NV_SOURCE='https://www.nvroads.com/roadconditions';
 export function nevadaPublicQuery(route){
  if(!NV_ROUTES.includes(route))throw Error('Unsupported Nevada corridor');
@@ -214,3 +214,4 @@ export async function fetchSnowfallGridForecasts(fetchJSON,now=Date.now()){
  }));
  return {reports,retrievedAt:new Date(now).toISOString()};
 }
+export {SNOW_FORECAST_GRIDS,snowfallInterval};
