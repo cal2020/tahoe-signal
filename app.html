@@ -494,6 +494,23 @@ function localRoadPhrase(report,label,status){
 }
 // True when every closure in a line is of a connector, ramp or numbered lane, also at set hours.
 const onlyLocalClosure=line=>{const closed=line.split(/;\s*|\s+-\s+/).filter(c=>/\bclosed\b/i.test(c));return closed.length>0&&closed.every(c=>c.match(/\bclosed\b/gi).length===1&&localSubject(c.slice(0,c.search(/\b(?:(?:is|are|remains?|will be) )?(?:no longer )?closed\b/i))))};
+// Caltrans adds, drops and rephrases "at 1019 hrs on 12/24/26" while a restriction stands. That is not news if the
+// time had already passed at the previous check. A different time, a later one, or a planned one is.
+const startTime=/\s*\b(?:at|as of|since|effective(?: at| as of)?)\s+(\d{3,4})\s*hrs?\s+on\s+(\d{1,2})\/(\d{1,2})\/(\d{2,4})/gi,plannedTime=/\b(?:expected|estimated|scheduled|anticipated|will|to be|until(?! further notice)|till|next update)\b|\b(?:from|to|thru|through|between)\s+\d{1,4}(?:\s*hrs|\/)/i;
+const flatReport=s=>String(s||'').replace(/^\[[^\]\n]*\]$/gm,'').replace(/\s+/g,' ').trim(),two=n=>n.padStart(2,'0');
+function pacificClock(value){const at=new Date(value??NaN);if(!Number.isFinite(+at))return '';const p=Object.fromEntries(new Intl.DateTimeFormat('en-US',{timeZone:'America/Los_Angeles',year:'2-digit',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).formatToParts(at).map(x=>[x.type,x.value]));return p.year+p.month+p.day+p.hour+p.minute}
+function timedNotices(report,seen){
+ const notices=[];
+ for(const n of String(report||'').replace(/^\[[^\]\n]*\]\n?/gm,'').split(/\n|;\s*|\s+-\s+/)){
+  const times=[],text=flatReport(plannedTime.test(n)?n:n.replace(startTime,(all,hour,month,day,year)=>{const time=year.slice(-2)+two(month)+two(day)+hour.padStart(4,'0');if(time>seen)return all;times.push(time);return ''})).toLowerCase();
+  if(text)notices.push({text,times});else notices.at(-1)?.times.push(...times); // a time in a segment of its own belongs to the notice before it
+ }
+ return notices;
+}
+function sameRoadReport(before,after,observed){
+ if(flatReport(before)===flatReport(after))return true;const seen=pacificClock(observed),old=timedNotices(before,seen),next=timedNotices(after,seen);
+ return old.length===next.length&&next.every((n,i)=>n.text===old[i].text&&(!n.times.length||!old[i].times.length||n.times.join()===old[i].times.join()));
+}
 // Reconcile checkpoint observations for display only. The original corridor
 // snapshot still drives history, watches and notifications unchanged.
 const roadRecordTimes=new WeakMap();
@@ -504,6 +521,15 @@ function checkpointTime(point){
  return roadRecordTimes.get(stamp);
 }
 function checkpointPlace(p){return [p.direction,p.name].filter(Boolean).join(' · ')||'Checkpoint'}
+// Caltrans districts whose checkpoints cover each highway.
+const checkpointDistricts={'80':[3],'50':[3],'88':[3,10],'89':[3,10],'267':[3]};
+function checkpointsVerified(id,feed){
+ const data=feed?.data;if(!mapFresh(data?.retrievedAt,30)||!Array.isArray(data.points))return false;
+ if((data.districts||[]).some(d=>d.unavailable&&checkpointDistricts[id].includes(d.district)))return false;
+ const points=data.points.filter(p=>p?.route===info[id].label);
+ const known=points.filter(p=>p.status);
+ return known.length>0&&known.every(p=>/^(R-[0-3]|HT|RC|MIN|MAX|TTSD)$/.test(p.status)&&mapFresh(checkpointTime(p),30));
+}
 function roadDisplay(r){
  if(!r||r.displayReady)return r;
  const current=!r.failedRefresh&&!r.stale&&!['unavailable','loading'].includes(r.status)&&mapFresh(r.fetchedAt,30);
@@ -511,13 +537,15 @@ function roadDisplay(r){
  const feed=supplementalState.chains,points=feed?.data?.points;
  const released=/traffic is no longer being held/i.test(base.report);
  const hold=/traffic is being held/i.test(base.report);
- if(base.status==='clear'&&feed?.pending&&!feed.failed&&!feed.data)return {...base,status:'loading',report:'Checking Caltrans checkpoints…'};
+ if(base.status==='clear'&&(!feed||feed.pending&&!feed.failed&&!feed.data))return {...base,status:'loading',report:'Checking Caltrans checkpoints…'};
  const matches=mapFresh(feed?.data?.retrievedAt,30)&&Array.isArray(points)?
   points.filter(p=>p?.route===info[r.id]?.label&&/^(HT|RC|R-[123]|MIN|MAX|TTSD)$/.test(p.status)&&mapFresh(checkpointTime(p),30)):[];
  // A dated release supersedes a prior hold, never an independent chain control.
  const release=base.report?.match(/traffic is no longer being held[^\n]*?at (\d{2})(\d{2}) hrs on (\d{1,2})\/(\d{1,2})\/(\d{2}|\d{4})\b/i);
  const ended=release?mapFreshTimestamp({recordDate:[release[5].padStart(4,'20'),release[3].padStart(2,'0'),release[4].padStart(2,'0')].join('-'),recordTime:release[1]+':'+release[2]+':00'}):null;
  if(feed?.failed&&matches.length&&base.status==='clear')return {...base,status:'unavailable',displayLabel:'Unknown · checkpoint refresh failed',report:'The last checkpoint report included restrictions. Verify with Caltrans.'};
+ // The bulletin can miss controls that checkpoints show, so alone it is no all-clear.
+ if(base.status==='clear'&&!checkpointsVerified(r.id,feed))return {...base,status:'report',displayReady:true,displayLabel:'Checkpoints not verified',report:'The highway bulletin lists no restrictions, but current Caltrans checkpoint data is missing. Chain controls may be active. Check QuickMap.'};
  const active=feed?.failed?[]:matches.filter(p=>{
   if(p.status!=='HT'||!ended||Date.parse(checkpointTime(p))>Date.parse(ended))return true;
   const direction=release[0].match(/\b(north|south|east|west)bound\b/i)?.[1];
@@ -742,13 +770,17 @@ function renderNVWatches(){
  node.innerHTML=Object.entries(nvCorridors).map(([route,place])=>'<label class="check"><input type="checkbox" data-nv-toggle="'+route+'" '+(nvWatches.has(route)?'checked':'')+'>'+nvLabel(route)+' · '+place+'</label>').join('');
  node.onchange=e=>setNvWatch(e.target.dataset.nvToggle,e.target.checked);
 }
+// "No" only cancels the words next to it: "Road Closed - No detour" is still a closure.
+const nvEnded='\\b[^.;,]{0,30}\\b(?:lifted|removed|ended|cancell?ed|not required|no longer|not in effect)\\b';
+const nvStands=(text,word)=>{const left=String(text).replace(new RegExp('\\b(?:no|not|without|no longer)\\s+(?:[a-z]+\\s+){0,2}?(?:'+word+')\\b','gi'),' ').replace(new RegExp('\\b(?:'+word+')'+nvEnded,'gi'),' ');return new RegExp('\\b(?:'+word+')\\b','i').test(left)};
+const nvClosed=text=>nvStands(text,'closed|closures?'),nvChains=text=>nvStands(text,'chains?');
 function nvHeadline(group,failed){
  if(failed||group?.unavailable||!group?.segments?.length)return {label:'Unknown',tone:'unavailable',attention:true};
  const current=group.segments.filter(r=>!r.stale&&r.status&&r.status!=='No Report'),missing=group.segments.length-current.length;
  const reports=current.flatMap(r=>[r.status,...(r.secondary||[])]),partial=missing?' · '+missing+' unknown':'';
  if(!reports.length)return {label:'Unknown',tone:'unavailable',attention:true};
- if(reports.some(t=>/\b(?:closed|closure)\b/i.test(t)&&!/\b(?:no|without|lifted|reopened)\b/i.test(t)))return {label:'Closure notice'+partial,tone:'closure',attention:true};
- if(reports.some(t=>/\bchains?\b/i.test(t)&&!/\b(?:no|without|lifted|removed|not required)\b/i.test(t)))return {label:'Chain notice'+partial,tone:'chains',attention:true};
+ if(reports.some(nvClosed))return {label:'Closure notice'+partial,tone:'closure',attention:true};
+ if(reports.some(nvChains))return {label:'Chain notice'+partial,tone:'chains',attention:true};
  return {label:'Read report'+partial,tone:'report',attention:!!missing||!reports.every(t=>/^(?:dry|clear|normal)$/i.test(t))};
 }
 function openNevadaRoad(route){
@@ -939,7 +971,7 @@ async function refreshRoadReports(){
   state.liveRoads=roads;state.roads=roads;state.lastRefresh=data.retrievedAt||new Date().toISOString();state.roadArchiveAvailable=data.archiveAvailable!==false;state.backgroundUnavailable=state.roadArchiveAvailable===false||state.resortArchiveAvailable===false||state.monitorUnavailable===true;state.roadReadState=roads.some(r=>r.fetchedAt)?'ready':'error';roadsReady=true;renderRoads();if(typeof renderDayPlan==='function')renderDayPlan();try{refreshFollowControls()}catch{}
   if(roads.filter(r=>r.fetchedAt).length<ids.length)scheduleRoadRetry();else roadRetryAttempt=0;
   try{const old=savedList('snapshot',r=>r&&ids.includes(r.id)&&typeof r.report==='string');state.history=Array.isArray(state.history)?state.history.filter(e=>e&&typeof e==='object'):[];
-   for(const road of roads){if(!road.fetchedAt)continue;const previous=old.find(x=>x.id===road.id);if(!previous||previous.report!==road.report){const event={id:road.id,from:previous?.status||null,to:road.status,time:road.fetchedAt,initial:!previous,text:info[road.id].label+' · '+(previous?labels[road.status]+' — report updated':'First report observed: '+labels[road.status])};state.history.unshift(event);if(previous&&state.rules.some(a=>a.road===road.id&&(a.kind==='any'||a.kind==='closure'&&(road.status==='closure'||previous.status==='closure')||a.kind==='chains'&&(road.status==='chains'||previous.status==='chains'))))(typeof watchEmit==='function'?watchEmit(info[road.id].label+' · '+roadStatusLabel(roadDisplay(road))+' — report updated',event.time):toast('Watchlist update: '+event.text))}}
+   for(const road of roads){if(!road.fetchedAt)continue;const previous=old.find(x=>x.id===road.id);if(!previous||previous.report!==road.report){const event={id:road.id,from:previous?.status||null,to:road.status,time:road.fetchedAt,initial:!previous,text:info[road.id].label+' · '+(previous?labels[road.status]+' — report updated':'First report observed: '+labels[road.status])};state.history.unshift(event);if(previous&&!(previous.status===road.status&&sameRoadReport(previous.report,road.report,previous.fetchedAt))&&state.rules.some(a=>a.road===road.id&&(a.kind==='any'||a.kind==='closure'&&(road.status==='closure'||previous.status==='closure')||a.kind==='chains'&&(road.status==='chains'||previous.status==='chains'))))(typeof watchEmit==='function'?watchEmit(info[road.id].label+' · '+roadStatusLabel(roadDisplay(road))+' — report updated',event.time):toast('Watchlist update: '+event.text))}}
    state.history=state.history.slice(0,250);save('history',state.history);save('snapshot',roads.filter(r=>r.fetchedAt));renderHistory();
   }catch{ /* Optional device storage or archive rendering cannot erase live reports. */ }
  }catch{
