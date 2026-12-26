@@ -213,6 +213,14 @@ measurements.
 
 The icon is a snowy peak that sends a signal over the lake. The files are in `assets/icon`: an SVG for browser tabs (one bold arc below 48 px, two arcs and the lake's ripples above), a 180 px PNG for the Home Screen and for browsers without SVG icons, and `favicon.ico` for anything that asks for that address. `worker/index.js` holds copies of them, and `tests/app-icon.test.mjs` fails if a copy differs. A Home Screen icon is copied when it is added, so an existing one keeps the old picture until it is added again.
 
+### Blog
+
+`blog/posts.json` holds the posts, newest first: what changed and how to use it, in plain words. A post has a slug, a date, a title, a summary and a body made of these blocks: `p` (a paragraph), `h` (a heading), `steps` (a numbered list), `picture` with `alt` (a WebP file in `blog/pictures`, 720 px wide), `go` with `label` and `note` (a button to a screen of the app), `icon` and `small`. `pin` puts one post on top.
+
+`scripts/blog.mjs` checks the posts and the build puts them into the page, so a post that names a missing picture or screen stops the build. The addresses are `#blog` and `#blog/<slug>`; `/blog` and `/blog/<slug>` lead there. The pictures are served at `/blog/<name>.webp`, and the other addresses of this app load them from there. A line at the top of the overview names the newest posts until the visitor opens the blog or hides the line, and for 45 days at most. That choice stays on the device (`ts-blogSeen`).
+
+This repository is public: a post names no person, no lodging and no plans.
+
 ### Release checks
 
 `/api/version` returns a content hash of the shipped source. `npm run build` writes the same hash to `dist/build-id.txt`, and `node scripts/check-live.mjs` warns when production differs. A green check alone does not mean that a merged change is live. `/privacy` describes stored data; set the optional `PRIVACY_CONTACT` runtime value to publish a deletion contact.

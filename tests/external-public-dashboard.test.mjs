@@ -19,4 +19,5 @@ test('public artifact uses live email endpoints and anonymous reports without a 
  const context=vm.createContext({window:{fetch:async(...args)=>{calls.push(args);return Response.json({})}},Response,JSON});vm.runInContext(script,context);
  await vm.runInContext("window.fetch('/api/roads')",context);assert.equal(calls[0][0],base+'/api/roads');assert.equal(calls[0][1].credentials,'omit');
  await vm.runInContext("window.fetch('/api/subscription')",context);assert.equal(calls[1][0],base+'/api/subscription');assert.equal(calls[1][1].credentials,'omit');assert.equal(calls.length,2);assert.ok(html.includes('id="signupEmail"'));assert.ok(!html.includes('Continue with ChatGPT</a>'));assert.ok(!html.includes('href="/alerts"'));assert.ok(!html.includes('href="/roads"'));assert.ok(html.includes('id="alerts"'));assert.ok(html.includes('id="overview"'));
+ assert.ok(!html.includes('__BLOG_POSTS__'));assert.match(html,/const BLOG_POSTS=\[\{"slug":/);assert.ok(html.includes('<span hidden id="blog"></span>'));
 });

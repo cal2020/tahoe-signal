@@ -1,0 +1,93 @@
+[
+ {
+  "slug": "huckfinn-address-and-icon",
+  "date": "2026-12-26",
+  "title": "Tahoe Signal is at HuckFinn.ai/tahoe",
+  "summary": "A shorter address, a new icon and this blog.",
+  "body": [
+   {"p": "You can now open Tahoe Signal at huckfinn.ai/tahoe. It has the same live reports: roads, lifts, snow, weather, cameras and history. You don’t need an account."},
+   {"p": "Email choices and phone notifications stay on the main site. On huckfinn.ai/tahoe, My alerts links to it."},
+   {"h": "A new icon"},
+   {"icon": "The new icon: a snowy peak that sends a signal over the lake"},
+   {"p": "A snowy peak that sends a signal over the lake. If Tahoe Signal is already on your Home Screen, it keeps the old picture until you delete the icon and add it again."},
+   {"h": "This blog"},
+   {"p": "New features and fixes are described here in plain words, each with a link to try it."}
+  ]
+ },
+ {
+  "slug": "when-your-iphone-refuses-location",
+  "date": "2026-12-26",
+  "title": "When your iPhone refuses location",
+  "summary": "A Home Screen app can be refused although every setting is right. Two things help.",
+  "body": [
+   {"p": "Use my location puts the mountains, roads and cameras near you first. Your position stays in your browser."},
+   {"p": "An iPhone can refuse location to an app opened from the Home Screen, even when every setting is right. People who reported this could still use location in Safari. A web page can’t change that, but two things help."},
+   {"h": "Tap where you are"},
+   {"p": "When the iPhone refuses, Tahoe Signal now shows a button for each area. Tap Heavenly and everything near Heavenly comes first. Your device remembers it."},
+   {"go": "overview", "label": "Choose your area", "note": "Tap the area at the top of the page. It says All Tahoe until you choose one."},
+   {"h": "Or make an icon that opens in Safari"},
+   {"steps": ["Delete the Tahoe Signal icon.", "Open the site in Safari and tap Share › Add to Home Screen.", "Turn Open as Web App off, then tap Add."]},
+   {"p": "The new icon opens in Safari, which can ask for your location."},
+   {"small": "In Safari, two settings matter: Settings › Privacy & Security › Location Services › Safari Websites (While Using the App), and Settings › Apps › Safari › Location (Ask). On an iPhone, phone notifications need the Home Screen app of the main site, so keep that one if you use them."}
+  ]
+ },
+ {
+  "slug": "plan-a-ski-day-around-parking",
+  "date": "2026-12-25",
+  "pin": true,
+  "title": "Plan a ski day around parking",
+  "summary": "Pick a mountain and a day. Tahoe Signal tells you where to park, what you can reach from there, and what to do if a lift closes.",
+  "body": [
+   {"h": "See where to park before you leave"},
+   {"p": "Pick a mountain, a day, how many are in the car and the easiest level in your group. You get that day’s weather and storm warnings, the roads right now, and the parking rule for every lodge: whether to reserve, until what time, and the price."},
+   {"p": "Rules change by lodge and by day. On December 26, California Lodge at Heavenly needs a reservation before 11:30 AM, while Stagecoach and Boulder are free without one."},
+   {"picture": "planner", "alt": "Plan a day for Saturday, December 26 at Heavenly: heavy snow, a winter storm warning, chain controls, and California Lodge marked Reserve first"},
+   {"go": "lifts/heavenly", "label": "Plan a day at Heavenly", "note": "Scroll to Plan a day and tap Tomorrow. For another mountain, use the buttons at the top."},
+   {"h": "Know what you can reach from your lodge"},
+   {"p": "Choose your lodge once and your device remembers it. The page lists each part of the mountain with the lifts that take you there and the way back, using the resort’s live lift status. If a closed lift cuts something off, it names the lift. When something changes during the day, it says when and what it was before."},
+   {"picture": "lodge-reach", "alt": "From California Lodge, every area is connected there and back, with the route to each area and the time of the last change"},
+   {"h": "Have a plan B when a lift closes"},
+   {"p": "The plan names the lifts your day depends on, what you lose if one closes, and which lodge is better then. Another lodge is suggested only if its own lifts run and it reaches more of the mountain, there and back."},
+   {"picture": "plan-b", "alt": "Plan B from California Lodge: what you lose if Powderbowl Express or Sky Express closes, and which lodges to start from instead"},
+   {"p": "Tap Share this plan at the end to send it all as a text."},
+   {"small": "Parking rules are for winter 2026-27 and were read on December 24, 2026. Any lot can fill up, so check with the resort before you drive. Lift reports come from the resorts and can lag. Routes leave out expert-only runs, hiking and shuttles."}
+  ]
+ },
+ {
+  "slug": "watch-one-lift-or-one-road",
+  "date": "2026-12-25",
+  "title": "Watch one lift, one trail or one road",
+  "summary": "Every lift, every trail and every highway has its own watch. Turn off the ones you don’t need.",
+  "body": [
+   {"h": "One lift or one trail"},
+   {"p": "On a mountain’s page, every lift and every trail now has its own watch button. While Tahoe Signal is open, a message tells you when that one changes."},
+   {"picture": "watch-lifts", "alt": "Heavenly’s lifts, each with its status and its own Watch on screen button"},
+   {"go": "resort/heavenly", "label": "Open Heavenly’s lifts", "note": "Open Individual lift statuses & hours and tap Watch on screen beside Sky."},
+   {"h": "Change or stop highway alerts"},
+   {"p": "My alerts lists all five highways. Each has its own setting: Off, any change, closures, chains, or closures and chains. Off stops it."},
+   {"picture": "highways", "alt": "The five highways in My alerts, with US-50 set to closures and chains and SR-89 set to any change"},
+   {"go": "alerts", "label": "Open My alerts", "note": "Scroll to Highways and set US-50 to Closures + chains."}
+  ]
+ },
+ {
+  "slug": "snow-in-inches-first",
+  "date": "2026-12-25",
+  "title": "Read the snow in inches first",
+  "summary": "Each forecast row starts with the new snow. The temperature comes second.",
+  "body": [
+   {"p": "Each forecast row now starts with the new snow, such as 5–9 in, with the temperature under it. The paragraph that repeated the rows is gone. The amounts are the National Weather Service’s own."},
+   {"picture": "snow-inches", "alt": "Forecast rows for South Lake Tahoe with 1–3 in, 2–4 in and 5–9 in of new snow in large type and the temperature below"},
+   {"go": "weather", "label": "Open the forecast", "note": "Tap All forecast periods to see the coming week."}
+  ]
+ },
+ {
+  "slug": "road-alerts-that-say-what-is-closed",
+  "date": "2026-12-25",
+  "title": "Road alerts that say what is closed",
+  "summary": "A closed ramp no longer reads as a closed highway.",
+  "body": [
+   {"p": "When only a connector ramp closes, the road card and the alerts name that ramp. They used to read as if the whole highway were closed. Storm warnings and restricted highways now come first on the overview."},
+   {"go": "roads", "label": "Open the road reports", "note": "Tap a highway for Caltrans’ full text and the time it was checked."}
+  ]
+ }
+]
