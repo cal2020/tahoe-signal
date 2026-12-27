@@ -98,7 +98,7 @@ async function replay(steps){
  const env={DB,PUSH_VAPID_PUBLIC:b64(await crypto.subtle.exportKey('raw',pair.publicKey)),PUSH_VAPID_PRIVATE:JSON.stringify(await crypto.subtle.exportKey('jwk',pair.privateKey))};
  const receiver=await crypto.subtle.generateKey({name:'ECDH',namedCurve:'P-256'},true,['deriveBits']),p256dh=b64(await crypto.subtle.exportKey('raw',receiver.publicKey));
  const preferences=ownerAllHours(DB),target=verbosity=>({email:'reader@example.test',preferences:{...preferences,verbosity}}),app=page({now:new Date().toISOString(),chains:checkpoints(new Date().toISOString())}),shown=[];
- DB.sql.prepare("INSERT INTO subscribers(id,email,enabled,preferences,cursor,created,updated) VALUES(?,?,1,?,0,?,?)").run('person-'+'1'.repeat(64),'reader@example.test',JSON.stringify(preferences),new Date().toISOString(),new Date().toISOString());
+ DB.sql.prepare("INSERT INTO subscribers(id,email,enabled,preferences,cursor,created,updated) VALUES(?,?,1,?,0,?,?)").run('person-'+'1'.repeat(64),'reader@example.test',JSON.stringify(preferences),'2026-12-01T18:00:00.000Z','2026-12-01T18:00:00.000Z'); // subscribed before email became premium
  globalThis.fetch=refuse;
  try{
   const saved=await pushAPI(new Request('https://site.test/api/push/subscribe',{method:'POST',headers:{'X-Tahoe-Push-Key':key},body:JSON.stringify({subscription:{endpoint:'https://web.push.apple.com/replay',keys:{p256dh,auth:b64(Buffer.alloc(16,1))}},watches:[{kind:'road',road:'80',mode:'any'}]})}),env);assert.equal(saved.status,200);
