@@ -168,16 +168,37 @@ async function stormDiscussion(office,fetchJSON,now){
  }catch{return empty}
 }
 
+// The point narrative uses the resort grid too. Its day/night periods have
+// their own issue time and boundaries, independent of quantitative buckets.
+async function stormPointSnow(source,fetchJSON,now){
+ const url=source+'/forecast';
+ const missing={source:url,unavailable:true,periods:[]};
+ try{
+  const p=(await fetchJSON(url))?.properties,issuedAt=stormDate(p?.updateTime);
+  if(!issuedAt||Date.parse(issuedAt)>now+300000||now-Date.parse(issuedAt)>12*STORM_HOUR||!Array.isArray(p?.periods)||!p.periods.length)return missing;
+  const e=p.elevation;
+  const elevationFt=e?.unitCode==='wmoUnit:m'&&Number.isFinite(e.value)?Math.round(e.value/0.3048):null;
+  const periods=p.periods.map(v=>({
+   startTime:stormDate(v?.startTime),endTime:stormDate(v?.endTime),
+   detailedForecast:stormText(v?.detailedForecast,2000)
+  })).filter(v=>v.startTime&&v.endTime&&Date.parse(v.startTime)<Date.parse(v.endTime)&&Date.parse(v.endTime)>now)
+    .sort((a,b)=>Date.parse(a.startTime)-Date.parse(b.startTime));
+  if(!periods.length||periods.some((v,i)=>i&&Date.parse(v.startTime)<Date.parse(periods[i-1].endTime)))return missing;
+  return {source:url,issuedAt,elevationFt,periods:periods.filter(v=>/\bnew snow accumulation of\b/i.test(v.detailedForecast))};
+ }catch{return missing}
+}
+
 export async function fetchStormBrief(fetchJSON,now=Date.now()){
  const [reports,discussions]=await Promise.all([
   Promise.all(SNOW_FORECAST_GRIDS.map(async s=>{
    const source='https://api.weather.gov/gridpoints/'+s.office+'/'+s.x+','+s.y;
    const pointSource='https://forecast.weather.gov/MapClick.php?lat='+s.lat+'&lon='+s.lon;
-   const [p,alerts]=await Promise.all([
+   const [p,alerts,pointSnow]=await Promise.all([
     Promise.resolve().then(()=>fetchJSON(source)).then(data=>data?.properties).catch(()=>null),
-    stormAlerts(s,fetchJSON,now)
+    stormAlerts(s,fetchJSON,now),
+    stormPointSnow(source,fetchJSON,now)
    ]);
-   return {...s,source,pointSource,unavailable:!p?.snowfallAmount,...alerts,...stormWindows(p,alerts.event,now)};
+   return {...s,source,pointSource,pointSnow,unavailable:!p?.snowfallAmount,...alerts,...stormWindows(p,alerts.event,now)};
   })),
   Promise.all(['REV','STO'].map(office=>stormDiscussion(office,fetchJSON,now)))
  ]);
