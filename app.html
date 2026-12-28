@@ -613,7 +613,7 @@ function roadDisplay(r){
  if(feed?.failed&&matches.length&&base.status==='clear')return {...base,status:'unavailable',displayLabel:'Unknown · checkpoint refresh failed',report:'The last checkpoint report included restrictions. Verify with Caltrans.'};
  // The bulletin can miss controls that checkpoints show, so alone it is no all-clear.
  if(feed?.failed&&matches.some(p=>p.status==='RC'||p.status==='HT')&&base.status!=='closure')
-  return {...base,displayReady:true,displayLabel:roadStatusLabel(base)+' · prior closure or hold unverified',report:base.report+'\nCheckpoint refresh failed. Check QuickMap before travel.'};
+  return {...base,displayReady:true,displayLabel:(released&&base.status==='report'?'Hold lifted in bulletin':roadStatusLabel(base))+' · prior closure or hold unverified',report:base.report+'\nCheckpoint refresh failed. Check QuickMap before travel.'};
  const active=feed?.failed?[]:matches.filter(p=>{
   if(p.status!=='HT'||!ended||Date.parse(checkpointTime(p))>Date.parse(ended))return true;
   const direction=release[0].match(/\b(north|south|east|west)bound\b/i)?.[1];

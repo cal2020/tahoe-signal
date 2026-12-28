@@ -20,6 +20,8 @@ test('an unavailable district cannot hide an active closure reported by another 
   assert.match(words(row),/Closed at North · Emerald Bay · reports differ/);
  app.run("supplementalState.chains.failed=true");
  assert.doesNotMatch(app.run("tripRoadMarkup('89')"),/No restrictions/);
+ app.run("Object.assign(state.roads.find(r=>r.id==='89'),{status:'chains',report:'Chains required'})");
+ assert.match(words(app.run("tripRoadMarkup('89')")),/Chain controls · prior closure or hold unverified/);
 });
 test('Caltrans CA-28 supplement is distinct from Nevada in the Mt. Rose plan, routes, and road board',async()=>{
  const entry={inService:'true',index:7,location:{route:'SR-28',locationName:'Kings Beach',latitude:39.24,longitude:-120.02,direction:'East'},
@@ -29,10 +31,10 @@ test('Caltrans CA-28 supplement is distinct from Nevada in the Mt. Rose plan, ro
  assert.equal(data.points.length,1);
  const app=await state(data);
  for(const row of ['statusBanner','routeCards','roadScopeGrid','resortCards'])
-  assert.match(words(app.elements.get(row).innerHTML),/SR-28 · CA.*R-2/);
+  assert.match(words(app.elements.get(row).innerHTML),/SR-28 · CA.*\bR-2\b/);
  assert.match(words(app.run("tripRoadMarkup('CA-28')")),/R-2 · East · Kings Beach/);
- assert.doesNotMatch(words(app.run("tripRoadMarkup('SR-28')")),/R-2/);
+ assert.doesNotMatch(words(app.run("tripRoadMarkup('SR-28')")),/\bR-2\b/);
  app.clock.now+=31*60000;
  assert.match(words(app.run("tripRoadMarkup('CA-28')")),/Checkpoints unknown/);
- assert.doesNotMatch(app.run("tripRoadMarkup('CA-28')"),/R-2|No restrictions/);
+ assert.doesNotMatch(app.run("tripRoadMarkup('CA-28')"),/\bR-2\b|No restrictions/);
 });
