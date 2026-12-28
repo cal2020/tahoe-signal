@@ -612,7 +612,8 @@ function roadDisplay(r){
  const ended=release?mapFreshTimestamp({recordDate:[release[5].padStart(4,'20'),release[3].padStart(2,'0'),release[4].padStart(2,'0')].join('-'),recordTime:release[1]+':'+release[2]+':00'}):null;
  if(feed?.failed&&matches.length&&base.status==='clear')return {...base,status:'unavailable',displayLabel:'Unknown · checkpoint refresh failed',report:'The last checkpoint report included restrictions. Verify with Caltrans.'};
  // The bulletin can miss controls that checkpoints show, so alone it is no all-clear.
- if(base.status==='clear'&&!checkpointsVerified(r.id,feed))return {...base,status:'report',displayReady:true,displayLabel:'Checkpoints not verified',report:'The highway bulletin lists no restrictions, but current Caltrans checkpoint data is missing. Chain controls may be active. Check QuickMap.'};
+ if(feed?.failed&&matches.some(p=>p.status==='RC'||p.status==='HT')&&base.status!=='closure')
+  return {...base,displayReady:true,displayLabel:roadStatusLabel(base)+' · prior closure or hold unverified',report:base.report+'\nCheckpoint refresh failed. Check QuickMap before travel.'};
  const active=feed?.failed?[]:matches.filter(p=>{
   if(p.status!=='HT'||!ended||Date.parse(checkpointTime(p))>Date.parse(ended))return true;
   const direction=release[0].match(/\b(north|south|east|west)bound\b/i)?.[1];
@@ -641,6 +642,7 @@ function roadDisplay(r){
  }
  if(status==='advisory'&&trucks.length)label='Truck restrictions at checkpoints';
  if(conflict)label+=' · reports differ';
+ if(base.status==='clear'&&!first&&(feed?.failed||!checkpointsVerified(r.id,feed)))return {...base,status:'report',displayReady:true,displayLabel:'Checkpoints not verified',report:'The highway bulletin lists no restrictions, but current Caltrans checkpoint data is missing. Chain controls may be active. Check QuickMap.'};
  if(!label&&!first)return base;
  const pointTime=first?checkpointTime(first):null;
  const stamp=current?base.fetchedAt:pointTime;
@@ -703,10 +705,11 @@ function resortForecastMarkup(r){
 }
 function drawSnowReports(data,failed=false){
  const root=tsq('#snowReports');if(!root)return;
- root.innerHTML=(failed?'<div class="notice">Latest snow refresh failed. Any measurements below are previous reports, not current storm totals.</div>':'')+(typeof mountainReportIds==='function'?mountainReportIds():Object.keys(areaNames)).map(id=>{
+ const markup=(failed?'<div class="notice">Latest snow refresh failed. Any measurements below are previous reports, not current storm totals.</div>':'')+(typeof mountainReportIds==='function'?mountainReportIds():Object.keys(areaNames)).map(id=>{
  const r=data?.reports?.find(x=>x.id===id),old=r?.stale||r?.previousDay||failed||snowFocusFailed||!mapFresh(r?.issuedAt,720);
  return '<article class="card large-pad"><h3>'+esc(areaNames[id])+'</h3>'+(!r||r.unavailable?'<p>Official snow report unavailable. No snow inferred.</p>':'<p class="more">'+(old?'PRIOR REPORT · ':'')+'Source updated '+dateTime(r.issuedAt)+'</p>'+(old?'<p class="wx-older">Last published measurements. Awaiting a current report.</p>':'')+r.stations.map(t=>'<div class="category-report"><h4>'+esc(t.name)+'</h4>'+(t.locationsNote?'<small>'+esc(t.locationsNote)+'</small>':'')+(t.newSnow!=null?'<p>New snow · window unspecified <strong>'+snowValue(t.newSnow)+'</strong></p>':'')+'<p>24h <strong>'+snowValue(t.last24)+'</strong> · Snowpack depth <strong>'+snowValue(t.base)+'</strong></p><p class="more">Overnight '+(wxNightReset(id,t,old)?'Awaiting update':snowValue(t.overnight))+' · Since lifts closed '+snowValue(t.sinceLiftsClosed)+' · 48h '+snowValue(t.last48)+' · 72h '+snowValue(t.last72)+' · 7 days '+snowValue(t.last7)+' · Storm '+snowValue(t.storm)+' · Season '+snowValue(t.season)+'</p></div>').join('')+(r.combinedTotals?'<div class="category-report"><h4>Combined Palisades Tahoe report</h4><p>Storm '+snowValue(r.combinedTotals.storm)+' · Season '+snowValue(r.combinedTotals.season)+' · Base range '+snowValue(r.combinedTotals.baseRange)+'</p><small>Combined resort totals; not assigned to individual stations.</small></div>':'')+(r.current?'<h4>Published mountain conditions</h4><p>'+esc(r.current.temperature?r.current.temperature+'°F':'Temperature not reported')+' · '+esc(r.current.weather||'Weather not reported')+' · Wind '+esc(r.current.wind||'Not reported')+' '+esc(r.current.windDirection||'')+'</p>':'')+(r.chutes?.status?'<h4>Chutes</h4><p>'+esc(r.chutes.status)+' · '+esc(r.chutes.notes||'')+'</p>':'')+(r.terrainParks?.length?'<h4>Terrain parks</h4>'+r.terrainParks.map(l=>'<p>'+esc(l.name)+' · '+esc(l.status)+'</p>').join(''):'')+(r.parking?.length?'<h4>Published parking status</h4>'+r.parking.map(p=>'<p>'+esc(p.name)+' · '+esc(p.status)+(p.note?'<br><small>'+esc(p.note)+'</small>':'')+'</p>').join('')+(r.parkingTimestampNote?'<small>'+esc(r.parkingTimestampNote)+' Feed retrieved '+dateTime(r.observedAt)+'</small>':''):'') )+'<h4>Projected snow by period</h4>'+wxProjection(id)+(r?.forecast&&(r.forecast.widget||r.forecast.narrative)?'<details><summary>Official resort forecast</summary>'+resortForecastMarkup(r)+'</details>':'')+(r?.source?'<a class="textlink" href="'+esc(r.source)+'" target="_blank" rel="noopener">Official source</a>':'')+'</article>'
  }).join('');
+ wxSet('snowReports',markup);
 }
 async function loadSnowReports(force=false){
  const root=tsq('#snowReports');if(!root)return;if(snowRead)return snowRead;if(!force&&Date.now()-snowLast<300000)return;
@@ -733,7 +736,7 @@ function renderSupplemental(kind,data,root,failed=false){
  const periodMarkup=p=>'<div class="category-report"><h4>'+esc(periodDated(p))+'</h4><p>'+esc(p.detailedForecast||p.shortForecast||'No forecast text supplied')+'</p><small>'+dateTime(p.startTime)+' – '+dateTime(p.endTime)+'</small></div>';
  root.innerHTML=notice+(typeof mountainReportIds==='function'?mountainReportIds():Object.keys(areaNames)).map(id=>{const r=data.reports?.find(x=>x.id===id);return '<article class="card large-pad"><h3>'+esc(areaNames[id])+'</h3><p>'+esc(r?.name||'Forecast area unavailable')+(r?.elevation?' · nearby station elevation '+esc(r.elevation)+' ft':'')+'</p>'+(r?.unavailable||!r?'<p>Forecast unavailable.</p>':'<small>'+(r.stale||failed?'OLDER FORECAST · ':'')+'Issued '+dateTime(r.issuedAt)+' · NWS '+esc(r.office||'')+'</small>'+(r.periods||[]).slice(0,3).map(periodMarkup).join('')+((r.periods||[]).length>3?'<details><summary>Later forecasts · up to 7 days</summary>'+r.periods.slice(3).map(periodMarkup).join('')+'</details>':''))+(r?.source?'<a class="textlink" href="'+esc(r.source)+'" target="_blank" rel="noopener">NWS point forecast</a>':'')+'</article>'}).join('');return}
  if(kind==='nevada'){if(!failed)sampleNevada(data);renderNevadaGroups(data,root,failed);renderRoadScope();return}
- const districts=data.districts||[],points=(data.points||[]).filter(p=>p.status&&p.status!=='R-0'),corridorChains=route=>state.roads.some(r=>info[r.id]?.label===route&&r.status==='chains');root.innerHTML=notice+'<p class="more">Retrieved '+dateTime(data.retrievedAt)+' · '+districts.map(d=>'District '+d.district+': '+(d.unavailable?'unavailable':d.count+' points')).join(' · ')+'</p>'+(['I-80','US-50','SR-88','SR-89','SR-267'].map(route=>{const list=points.filter(p=>p.route===route);return '<details class="category-report"><summary><strong>'+route+'</strong> · '+list.length+' non-clear point reports'+(!list.length&&corridorChains(route)?' · differs from corridor report':'')+'</summary>'+(!list.length&&corridorChains(route)?'<div class="notice">The Caltrans corridor report lists chain controls here, but no control point does. Follow the corridor report until Caltrans clears it.</div>':'')+ (list.length?list.map(p=>'<p><strong>'+esc(p.name)+'</strong> · '+esc(p.direction||'Direction not supplied')+' · '+esc(p.status)+'</p><small>'+esc(p.description||'')+' · Status changed '+esc([p.issueTime?.statusDate,p.issueTime?.statusTime].filter(Boolean).join(' ')||'Not reported')+' PT · Data record '+esc([p.recordTime?.recordDate,p.recordTime?.recordTime].filter(Boolean).join(' ')||'Not reported')+' PT</small>').join(''):'<p>No non-clear point supplied. This does not verify an unrestricted highway.</p>')+'</details>'}).join(''))+'<p><a class="textlink" href="https://quickmap.dot.ca.gov/" target="_blank" rel="noopener">Verify official QuickMap</a></p>'
+ const districts=data.districts||[],points=(data.points||[]).filter(p=>p.status&&p.status!=='R-0'),corridorChains=route=>state.roads.some(r=>info[r.id]?.label===route&&r.status==='chains');root.innerHTML=notice+'<p class="more">Retrieved '+dateTime(data.retrievedAt)+' · '+districts.map(d=>'District '+d.district+': '+(d.unavailable?'unavailable':d.count+' points')).join(' · ')+'</p>'+(['I-80','US-50','SR-88','SR-89','SR-267','SR-28'].map(route=>{const list=points.filter(p=>p.route===route);return '<details class="category-report"><summary><strong>'+route+'</strong> · '+list.length+' non-clear point reports'+(!list.length&&corridorChains(route)?' · differs from corridor report':'')+'</summary>'+(!list.length&&corridorChains(route)?'<div class="notice">The Caltrans corridor report lists chain controls here, but no control point does. Follow the corridor report until Caltrans clears it.</div>':'')+ (list.length?list.map(p=>'<p><strong>'+esc(p.name)+'</strong> · '+esc(p.direction||'Direction not supplied')+' · '+esc(p.status)+'</p><small>'+esc(p.description||'')+' · Status changed '+esc([p.issueTime?.statusDate,p.issueTime?.statusTime].filter(Boolean).join(' ')||'Not reported')+' PT · Data record '+esc([p.recordTime?.recordDate,p.recordTime?.recordTime].filter(Boolean).join(' ')||'Not reported')+' PT</small>').join(''):'<p>No non-clear point supplied. This does not verify an unrestricted highway.</p>')+'</details>'}).join(''))+'<p><a class="textlink" href="https://quickmap.dot.ca.gov/" target="_blank" rel="noopener">Verify official QuickMap</a></p>'
 }
 function renderResorts(){
  const feeds=state.resortFeeds||[],loading=state.resortLoadState==='loading',failed=state.resortLoadState==='error';
@@ -859,6 +862,21 @@ function openNevadaRoad(route){
  }
  const target=tsq('#nvDetail-'+route)||tsq('#nevadaRoads');target?.focus?.({preventScroll:true});target?.scrollIntoView({block:'start'});
 }
+// California SR-28 supplement. A checkpoint can establish a restriction
+// but cannot establish that the entire highway is clear.
+function ca28Check(){
+ const feed=supplementalState.chains,data=feed?.data;
+ const points=!feed?.failed&&mapFresh(data?.retrievedAt,30)&&Array.isArray(data.points)?
+  data.points.filter(p=>p?.route==='SR-28'&&mapFresh(checkpointTime(p),30)):[];
+ const codes=['RC','HT','R-3','R-2','R-1','MIN','MAX','TTSD'];
+ const active=points.filter(p=>codes.includes(p.status)).sort((a,b)=>codes.indexOf(a.status)-codes.indexOf(b.status));
+ const p=active[0],status=p?.status;
+ const restriction=status==='RC'?'Closed':status==='HT'?'Traffic held':status?.startsWith('R-')?status:'Truck restriction';
+ const label=p?restriction+' · '+checkpointPlace(p):points.length&&points.every(x=>x.status==='R-0')?'No controls at reported points · verify route':'Checkpoints unknown';
+ return {active:!!p,label,tone:status==='RC'?'closure':status==='HT'?'hold':status?.startsWith('R-')?'chains':p?'advisory':'report',
+  link:'<a class="textlink" href="https://roads.dot.ca.gov/?roadnumber=28" target="_blank" rel="noopener">SR-28 · CA</a>',
+  at:p?checkpointTime(p):null};
+}
 function renderRoadScope(){
  const panel=tsq('#roadScopeGrid');if(!panel)return;
  const nv=supplementalState.nevada||{},groups=nv.data?.groups||[];
@@ -870,7 +888,9 @@ function renderRoadScope(){
   if(state.roadFilter==='saved'&&!nvWatches.has(route)||state.roadFilter==='restrictions'&&!h.attention)return '';
   return chip(nvDisplay(route),!nv.data&&!nv.failed?'Checking…':h.label,nvCorridors[route],h.tone,'data-nv-detail="'+route+'"');
  }).join('');
- panel.innerHTML=california+nevada||'<p>No corridors match this filter.</p>';
+ const extra=ca28Check();
+ const ca28=state.roadFilter==='saved'||!extra.active?'':'<div class="scope-chip '+extra.tone+'">'+extra.link+'<span>'+esc(extra.label)+'</span><small>Caltrans checkpoints'+(extra.at?' · '+esc(dateTime(extra.at)):'')+'</small></div>';
+ panel.innerHTML=california+ca28+nevada||'<p>No corridors match this filter.</p>';
  panel.onclick=e=>openNevadaRoad(e.target.closest('[data-nv-detail]')?.dataset.nvDetail);
 }
 function renderNevadaGroups(data,root,failed=false){
@@ -940,9 +960,10 @@ function renderTodayRoads(roads){
   return {route,name:nvDisplay(route),...nvHeadline(group,failed)};
  });
  const ca=overviewRoads(roads).map(r=>({name:info[r.id].label+(['80','50'].includes(r.id)?' · CA':''),tone:r.status,label:roadStatusLabel(r),road:r}));
+ const ca28=ca28Check();
  const routes=[...ca,...nevada],known=routes.filter(r=>!['unavailable','loading'].includes(r.tone));
  const restricted=routes.filter(r=>['closure','hold','chains','advisory'].includes(r.tone));
- const urgent=restricted.some(r=>r.tone==='closure'||r.tone==='hold');
+ const urgent=restricted.some(r=>r.tone==='closure'||r.tone==='hold')||['closure','hold'].includes(ca28.tone);
  const groups=new Map();
  for(const r of routes){
   if(r.tone==='clear')continue;
@@ -952,19 +973,21 @@ function renderTodayRoads(roads){
   groups.get(heading).push(r.name);
  }
  const notes=[...groups].map(([label,names])=>label+': '+names.join(', '));
+ if(ca28.active)notes.unshift('Additional SR-28 · CA checkpoint · '+ca28.label);
  const count=restricted.length+' of '+routes.length+' CA and NV routes have restrictions or advisories.';
  tsq('#roadStat').textContent=known.length?String(restricted.length):state.roadReadState==='error'?'Unavailable':'Loading';
  tsq('#roadStatSuffix').textContent=known.length?'of '+routes.length+' with restrictions or advisories':'';
  tsq('#roadStatNote').textContent=notes.join('\n');
  const tile=tsq('#roadStat').closest?.('.stat');
- if(tile)tile.dataset.severity=urgent?'closure':restricted.length||known.length<routes.length?'attention':'normal';
+ if(tile)tile.dataset.severity=urgent?'closure':restricted.length||ca28.active||known.length<routes.length?'attention':'normal';
  tsq('#mapFreshness').textContent='Caltrans · '+(state.lastRefresh?'retrieved '+time(state.lastRefresh)+' PT':'waiting for reports');
  const headline=known.length?count:state.roadReadState==='error'?'Road reports unavailable. Retrying automatically.':'Checking Caltrans and Nevada 511…';
  tsq('#statusBanner').innerHTML='<strong>'+esc(headline)+'</strong> '+esc(notes.join(' • '))+(state.roadArchiveAvailable===false?' History and email alerts are temporarily unavailable.':'');
  const cards=tsq('#routeCards');
  cards.innerHTML=ca.map(({road},i)=>i<3||road.conflict||roadSeverity[road.status]===0?routeTile(road):
   '<button class="scope-chip '+road.status+'" data-road="'+road.id+'"><b>'+info[road.id].label+'</b><span>'+esc(roadStatusLabel(road))+'</span></button>').join('')+
-  nevada.map(r=>'<button class="scope-chip '+r.tone+'" data-nv-detail="'+r.route+'"><b>'+r.name+'</b><span>'+esc(r.label)+'</span><small>'+nvCorridors[r.route]+'</small></button>').join('');
+  nevada.map(r=>'<button class="scope-chip '+r.tone+'" data-nv-detail="'+r.route+'"><b>'+r.name+'</b><span>'+esc(r.label)+'</span><small>'+nvCorridors[r.route]+'</small></button>').join('')+
+  (ca28.active?'<div class="scope-chip '+ca28.tone+'">'+ca28.link+'<span>'+esc(ca28.label)+'</span><small>Additional checkpoint · '+esc(dateTime(ca28.at))+'</small></div>':'');
  cards.onclick=e=>openNevadaRoad(e.target.closest('[data-nv-detail]')?.dataset.nvDetail);
 }
 function renderRoads(){const roads=state.roads.map(roadDisplay);if(typeof renderRoadScope==='function'){renderRoadScope();const nv=supplementalState.nevada;if(nv?.data)renderNevadaGroups(nv.data,tsq('#nevadaRoads'),nv.failed)}renderTodayRoads(roads);tsq('#routeList').innerHTML=focusRoadOrder(roads).map(r=>'<button class="list-route'+(focusRouteIds().includes(r.id)?' focus-relevant':'')+'" data-road="'+r.id+'"><span><b>'+info[r.id].label+'</b> · '+info[r.id].name+'<small class="more" style="display:block">'+esc(freshness(r.fetchedAt))+'</small></span><span class="pill '+r.status+'">'+esc(roadStatusLabel(r))+'</span></button>').join('');let filtered=roads.filter(r=>state.roadFilter==='all'||state.roadFilter==='saved'&&state.rules.some(a=>a.road===r.id)||state.roadFilter==='restrictions'&&['closure','hold','chains','advisory'].includes(r.status));tsq('#allRoads').innerHTML=focusRoadOrder(filtered).map(r=>'<article class="card'+(focusRouteIds().includes(r.id)?' focus-relevant':'')+'"><div class="road-top"><span class="shield">'+info[r.id].label+'</span><span class="pill '+r.status+'">'+esc(roadStatusLabel(r))+'</span></div><h3>'+info[r.id].name+'</h3>'+roadCardReport(r)+'<button class="btn light" data-road="'+r.id+'">Read full report</button><div class="more">'+esc(freshness(r.fetchedAt))+'</div></article>').join('')||'<div class="card empty">No California routes match this filter.</div>';tsqa('.road-line').forEach(e=>{let r=roads.find(r=>r.id===e.dataset.road);e.setAttribute('stroke',({hold:'#ed9482',closure:'#ed9482',chains:'#e4bf73',advisory:'#e4bf73',unavailable:'#81958a',loading:'#81958a'})[r?.status]||'#bdd493')});if(typeof renderSourceFreshness==='function')renderSourceFreshness();if(typeof supplementalState!=='undefined'&&supplementalState.chains?.data&&tsq('#chainPoints'))renderSupplemental('chains',supplementalState.chains.data,tsq('#chainPoints'),supplementalState.chains.failed)}
@@ -974,7 +997,7 @@ function forecastPeriodLabel(p){const at=Date.parse(p?.startTime);return (p?.nam
 function snowPeriods(p){return (p||[]).filter(x=>/\bsnow(?:fall|ing|ers)?\b/i.test(x.shortForecast||'')||/\bsnow accumulation\b|\bchance of snow\b/i.test(x.detailedForecast||''))}
 // The amount from NWS's own sentence, short enough to lead a row: "3 to 7 inches" becomes "3–7 in". Nothing is estimated.
 const periodSnowSaid=/\s*\bnew snow accumulation of ((?:[^.]|\.(?=\d)){1,60}?) possible\.?/i;
-function periodSnow(p){const said=String(p?.detailedForecast||'').match(periodSnowSaid)?.[1]||'';return said.replace(/^less than (?:an? |one )?half (?:of )?(?:an? )?inch$/i,'<½ in').replace(/^less than (?:one|an) inch$/i,'<1 in').replace(/^(?:around|about) /i,'~').replace(/\b(?:one|an)\b/i,'1').replace(/(\d) to (\d)/,'$1–$2').replace(/\s*inch(?:es)?$/i,' in')}
+function periodSnow(p){const said=String(p?.detailedForecast||'').match(periodSnowSaid)?.[1]||'';return said.replace(/^between (\d+(?:\.\d+)?) and (\d+(?:\.\d+)?)/i,'$1–$2').replace(/^less than (?:an? |one )?half (?:of )?(?:an? )?inch$/i,'<½ in').replace(/^less than (?:one|an) inch$/i,'<1 in').replace(/^(?:around|about) /i,'~').replace(/\b(?:one|an)\b/i,'1').replace(/(\d) to (\d)/,'$1–$2').replace(/\s*inch(?:es)?$/i,' in')}
 const periodDated=p=>forecastPeriodLabel(p)+(periodSnow(p)?', '+periodSnow(p):'');
 function periodTemp(p){return Number.isFinite(p.temperature)?p.temperature+'°'+(p.temperatureUnit||'F'):'Not reported'}
 function forecastGridMarkup(brief=null){
@@ -1103,6 +1126,10 @@ function tripCorridors(area,base,approach){
  }
 }
 function tripRoadMarkup(id){
+ if(id==='CA-28'){
+  const extra=ca28Check();
+  return '<details data-check-road="CA-28"><summary><strong>SR-28 · CA</strong> <span'+(extra.active?' class="trip-urgent"':'')+'>'+esc(extra.label)+'</span></summary><p>Caltrans checkpoint coverage only'+(extra.at?' · '+esc(dateTime(extra.at)):'')+'. Verify the Kings Beach to state line segment.</p>'+extra.link+'</details>';
+ }
  const ca=Object.hasOwn(info,id),row=ca?roadDisplay(state.roads?.find(r=>r.id===id)):null,nv=supplementalState.nevada,group=nv?.data?.groups?.find(g=>g.route===id),
   stamp=ca?row?.fetchedAt:nv?.data?.retrievedAt,source=ca?'https://roads.dot.ca.gov/?roadnumber='+id:'https://www.nvroads.com/roadconditions',
   label=ca?info[id].label+' · CA':id.startsWith('SR-')?id.replace('SR-','NV-'):id+' · NV';
@@ -1179,7 +1206,7 @@ function tripBriefMarkup(area,base,day){
   (backups.length?'<details data-check-road="fallback"><summary>Alternatives from '+esc(lodge)+'</summary>'+backups.map(b=>'<p>'+esc(b.text)+'</p>').join('')+'</details>':'')+
   '<div class="op-actions"><button type="button" data-trip-lifts class="btn light">Lifts &amp; terrain</button><button type="button" class="textlink" data-go="resort/'+area+'">Mountain report</button></div></article></div>'+
   '<div><article class="card trip-box"><div class="eyebrow">Roads now</div><h2>Approach to '+esc(lodge)+'</h2>'+tripTravelTime(day)+'<p class="op-note">These are current reports for selected corridors. Check the segments and direction for your drive. Other connecting roads may be unmonitored.</p>'+
-  roads.map(tripRoadMarkup).join('')+
+  roads.flatMap(id=>id==='SR-28'?['CA-28',id]:[id]).map(tripRoadMarkup).join('')+
   '<div class="op-actions"><a class="btn" data-trip-directions href="'+esc(route)+'" target="_blank" rel="noopener">Directions in Google Maps</a><button class="textlink" type="button" data-go="roads">All road reports</button></div>'+
   '<small>Changing the map origin only affects directions. Select an approach above to change these road reports.</small>'+
   '<div class="op-actions"><a class="textlink" href="https://quickmap.dot.ca.gov/" target="_blank" rel="noopener">Caltrans QuickMap</a><a class="textlink" href="https://www.nvroads.com/roadconditions" target="_blank" rel="noopener">Nevada 511</a></div></article></div></div>';
@@ -1951,7 +1978,7 @@ function renderMountainOperations(){const root=tsq('#mountainLiveOps');if(!root)
 function refreshMountainFocus(){
  const root=tsq('#mountainAreaTabs');if(!root)return;mountainArea=focusedMountain();if(typeof resortShortcuts==='function')tsq('#mountainJumps').innerHTML=resortShortcuts(mountainArea,false);root.innerHTML=focusMountainPairs(Object.entries(liftAreas)).map(([id,n])=>'<button type="button" class="'+(id===mountainArea?'active':'')+(isNearbyMountain(id)?' focus-relevant':'')+'" data-mountain-area="'+id+'" aria-pressed="'+(id===mountainArea)+'">'+esc(n)+'</button>').join('');tsq('#mountainHeading').textContent=liftAreas[mountainArea]+' mountain report';tsq('#mountainLiftLink').href='/#lifts/'+mountainArea;tsq('#mountainLiftLink').dataset.go='lifts/'+mountainArea;
  tsqa('[data-mountain-panel]').forEach(b=>{const active=b.dataset.mountainPanel===mountainPanel;b.classList.toggle('active',active);b.setAttribute('aria-pressed',String(active))});tsqa('[data-mountain-content]').forEach(p=>p.hidden=p.dataset.mountainContent!==mountainPanel);
- renderOperationsHeadlines();renderMountainOperations();if(snowSnapshot)drawSnowReports(snowSnapshot);for(const k of ['stations','forecast'])if(supplementalState[k]?.data)renderSupplemental(k,supplementalState[k].data,tsq(k==='stations'?'#snowStations':'#mountainForecasts'));renderMountainAccess();tsq('#mountainSnowWatch').innerHTML=watchButton('snow',mountainArea,'',liftAreas[mountainArea]+' snow');tsq('#mountainForecastWatch').innerHTML=watchButton('forecast',mountainArea,'',liftAreas[mountainArea]+' forecast');loadOperationsNews();loadLiftTerrainIfNeeded();
+ renderOperationsHeadlines();renderMountainOperations();if(snowSnapshot||snowFocusFailed)drawSnowReports(snowSnapshot,snowFocusFailed);for(const k of ['stations','forecast'])if(supplementalState[k]?.data)renderSupplemental(k,supplementalState[k].data,tsq(k==='stations'?'#snowStations':'#mountainForecasts'));renderMountainAccess();tsq('#mountainSnowWatch').innerHTML=watchButton('snow',mountainArea,'',liftAreas[mountainArea]+' snow');tsq('#mountainForecastWatch').innerHTML=watchButton('forecast',mountainArea,'',liftAreas[mountainArea]+' forecast');loadOperationsNews();loadLiftTerrainIfNeeded();
 }
 function renderMountainAccess(){const root=tsq('#mountainAccessCompact');if(!root)return;const id=focusedMountain(),feed=state.resortFeeds?.find(f=>f.id===(id==='alpine'?'palisades':id)),snow=snowSnapshot?.reports?.find(r=>r.id===id);
  if(id==='rose'||id==='alpine'){root.innerHTML='<h3>Published parking</h3>'+(snow?.parking?.length?snow.parking.map(p=>'<p><strong>'+esc(p.name)+'</strong> · '+esc(p.status)+(p.note?' · '+esc(p.note):'')+'</p>').join('')+'<small>Feed retrieved '+esc(dateTime(snow.observedAt))+'</small>':'<p>No verified parking report.</p>')+'<p>Individual access-road status not supplied by this resort feed.</p>'}else root.innerHTML=categoryReport(feed||{},'access')+categoryReport(feed||{},'parking');
@@ -2828,7 +2855,8 @@ function bindGeoMap(){if(!geoSupported)return;window.addEventListener('resize',r
 // Only official snowfall fields enter the comparison. Sensor data stays separate.
 const wxState={mode:'measured',busy:false,failed:false,fetched:0,data:null,ledger:[],saved:true};
 const wxTime=value=>value&&Number.isFinite(Date.parse(value))?dateTime(value).replace(' PT',''):'Time unavailable';
-const wxPeriod=w=>w?.start&&w?.end?wxTime(w.start)+' – '+(wxTime(w.start).split(',')[0]===wxTime(w.end).split(',')[0]?time(w.end):wxTime(w.end))+' PT':'Window unavailable';
+const wxDay=ts=>new Date(ts).toLocaleDateString('en-US',{timeZone:'America/Los_Angeles'});
+const wxPeriod=w=>w?.start&&w?.end?wxTime(w.start)+' – '+(wxDay(w.start)===wxDay(w.end)?time(w.end):wxTime(w.end))+' PT':'Window unavailable';
 const wxInches=v=>v!==null&&v!==undefined&&/^\d+(?:\.\d+)?(?:\s*[–-]\s*\d+(?:\.\d+)?)?$/.test(String(v))?esc(v)+'″':'—';
 const wxCams={heavenly:'https://www.skiheavenly.com/the-mountain/mountain-conditions/mountain-cams.aspx',kirkwood:'https://www.kirkwood.com/the-mountain/mountain-conditions/mountain-cams.aspx',northstar:'https://www.northstarcalifornia.com/the-mountain/mountain-conditions/mountain-cams.aspx',alpine:'https://www.palisadestahoe.com/mountain-information/webcams',palisades:'https://www.palisadestahoe.com/mountain-information/webcams',rose:'https://skirose.com/the-mountain-web-cams/'};
 const wxLink=(url,label)=>/^https:\/\//.test(url||'')?'<a target="_blank" rel="noopener" href="'+esc(url)+'">'+esc(label)+'</a>':esc(label);
@@ -2840,7 +2868,7 @@ function wxInfo(id){
  const wx=wxState.data?.reports?.find(r=>r.id===id),grid=wx||geoMap.forecast?.reports?.find(r=>r.id===id);
  const missing=!snow||snow.unavailable||!snow.stations?.length;
  const old=!missing&&(snow.stale||snowFocusFailed||snow.previousDay||!mapFresh(snow.issuedAt,720));
- const before=!missing&&wx?.event?.startVerified&&Date.parse(wx.event.start)<=Date.now()&&Date.parse(snow.issuedAt)<Date.parse(wx.event.start);
+ const before=!missing&&!wxState.failed&&mapFresh(wxState.data?.retrievedAt,15)&&wx?.event?.startVerified&&Date.parse(wx.event.end)>Date.now()&&Date.parse(wx.event.start)<=Date.now()&&Date.parse(snow.issuedAt)<Date.parse(wx.event.start);
  const station=missing?null:snow.stations.find(s=>/\bbase\b/i.test(s.name))||snow.stations[0];
  const freshGrid=!!grid&&!grid.stale&&!grid.unavailable&&mapFresh(grid.issuedAt,720)&&(wx?!wxState.failed&&mapFresh(wxState.data.retrievedAt,15):!geoMap.forecastFailed);
  return {id,snow,lift,point,sensor,grid,missing,old,before,station,freshGrid};
@@ -2856,7 +2884,7 @@ function wxLiftCell(id,r,compact=false){
  const open=liftCount(r,'Open'),held=liftCount(r,'Hold'),old=liftOlder(r);
  const partial=r.lifts.filter(l=>/mid.station only|partially open|open to mid|partial access/i.test(l.rawStatus||'')).length;
  const html='<button data-go="lifts/'+id+'">'+open+'/'+r.lifts.length+'</button>'+wxSmall((old?'Previous · ':'')+held+' held'+(partial?' · '+partial+' partial':''),old||held?'wx-older':'');
- const today=mapFresh(r.issuedAt,1440)&&wxTime(r.issuedAt).split(',')[0]===wxTime(new Date().toISOString()).split(',')[0];
+ const today=mapFresh(r.issuedAt,1440)&&wxDay(r.issuedAt)===wxDay(Date.now());
  return html+wxSmall(compact&&today?time(r.issuedAt):wxTime(r.issuedAt),old?'wx-older':'');
 }
 function wxAreaCell(c,name,grid=false){
@@ -2904,6 +2932,7 @@ function sixAreaTable(mode='today'){
    const nvSummary=nv?.failed||!mapFresh(nv?.data?.retrievedAt,30)||g?.unavailable||!segments.length?'Unverified':nvHeadline(g,false).label;
    return '<button data-go="roads">NV-'+k+'</button> '+nvSummary;
   }).join(' · ');
+  if(id==='rose'){const extra=ca28Check();if(extra.active)approach+=' · '+extra.link+' '+esc(extra.label)}
   if(compare)approach+='<small><button data-plan-resort="'+id+'">Check arrival &amp; parking</button></small>';
   return [wxAreaCell(c,name),wxReported(c,'last24'),wxLiftCell(id,r,true),trails,windText,approach];
  });
@@ -2952,7 +2981,8 @@ function wxWindowCell(r,w,caption='',compare=true){
 }
 function wxStormReading(c){
  const event=c.grid?.event,at=c.snow?.issuedAt;
- if(!event)return wxSmall(c.grid?.alertsUnavailable?'Alerts unavailable':'No verified storm window');
+ if(wxState.failed||!mapFresh(wxState.data?.retrievedAt,15)||c.grid?.alertsUnavailable)return wxSmall('Alerts unavailable');
+ if(!event||!(Date.parse(event.end)>Date.now())||!(Date.parse(event.start)<Date.parse(event.end)))return wxSmall('No verified storm window');
  if(!event.startVerified)return wxSmall('Storm start unverified');
  if(Date.parse(event.start)>Date.now())return wxSmall('Window starts '+wxTime(event.start));
  if(c.missing)return wxSmall(snowRead?'Checking report…':'Report unavailable');
@@ -3093,7 +3123,7 @@ function drawDecisionViews(){
   const detail=!!state.selectedResort;
   tsq('#mountainComparison').hidden=detail;tsq('#mountainDetailPane').hidden=!detail;
   if(!detail)wxSet('mountainComparisonRows',sixAreaTable('compare'));
-  else if(snowSnapshot)drawSnowReports(snowSnapshot,snowFocusFailed);
+  else if(snowSnapshot||snowFocusFailed)drawSnowReports(snowSnapshot,snowFocusFailed);
  }
  if(state.view==='plan')renderPlanWorkspace();
 }

@@ -53,6 +53,10 @@ test('a future alert excludes the previous storm and shows the next complete 24h
  assert.doesNotMatch(table,/44″|— Next full period/);
  a.run('wxState.data.reports[0].event.start="2026-12-28T08:00:00Z"');
  assert.match(words(a.run("wxStormReading(wxInfo('kirkwood'))")),/44″ Resort storm total/);
+ a.run('wxState.failed=true');
+ assert.doesNotMatch(a.run("wxStormReading(wxInfo('kirkwood'))"),/44″/);
+ a.run('wxState.failed=false;wxState.data.reports[0].event.end="2026-12-28T09:30:00Z"');
+ assert.doesNotMatch(a.run("wxStormReading(wxInfo('kirkwood'))"),/44″/);
 });
 
 const periods=[
@@ -75,6 +79,18 @@ test('all six resorts use their own point forecast periods even when quantitativ
  assert.equal((a.run('wxForecastTable(false)').match(/3–5 in/g)||[]).length,6);
  a.clock.now+=16*60000;
  assert.doesNotMatch(a.run('wxForecastTable(true)'),/3–5 in/);
+});
+
+test('a failed first snow check leaves the selected mountain’s forecast usable',async()=>{
+ const a=await setup();
+ brief(a,[{id:'kirkwood',pointSnow:{periods,issuedAt}}]);
+ a.run("state.view='mountains';state.selectedResort='kirkwood';snowFocusFailed=true;snowSnapshot=null;drawDecisionViews()");
+ const report=()=>words(a.elements.get('snowReports').innerHTML);
+ assert.match(report(),/Official snow report unavailable.*3–5 in/);
+ a.run("state.selectedResort='heavenly';drawDecisionViews()");
+ assert.match(report(),/Heavenly/);
+ assert.doesNotMatch(report(),/3–5 in/);
+ assert.match(a.run("periodSnow({detailedForecast:'New snow accumulation of between 1.5 and 3 inches possible.'})"),/1.5–3 in/);
 });
 
 test('unavailable, stale and overlapping point periods cannot create ranges or suppress a valid grid',async()=>{
