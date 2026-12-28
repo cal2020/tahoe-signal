@@ -5,8 +5,9 @@ import vm from 'node:vm';
 import worker from '../dist/server/index.js';
 
 const html=readFileSync('app.html','utf8'),line=prefix=>html.split('\n').find(value=>value.startsWith(prefix));
-const roadIds=['80','50','88','89','267'];
+const roadIds=['80','50','88','89','267','28'];
 const resortIds=['heavenly','kirkwood','palisades','northstar'];
+const liftReports=()=>[...resortIds,'alpine','rose'].map(id=>({id,lifts:[{id:'1',name:'Lift',status:'Open'}],issuedAt:new Date().toISOString(),observedAt:new Date().toISOString()}));
 const roads=()=>roadIds.map(id=>({id,status:'clear',report:'Verified '+id,source:'https://roads.dot.ca.gov/?roadnumber='+id,fetchedAt:new Date().toISOString()}));
 const resort=id=>({id,name:id,lifts:{open:1,total:1,holds:0,lifts:[{id:'1',name:'Lift',status:'Open'}]},liftStale:false,liftObservedAt:new Date().toISOString(),posts:[]});
 const camera={location:{route:'I-80',locationName:'Donner'},imageData:{static:{currentImageURL:'https://cwwp2.dot.ca.gov/donner.jpg'}}};
@@ -16,32 +17,49 @@ function controller(overrides={}){
  const state={roads:[],liveRoads:[],history:[],rules:[],resortFeeds:[],resortLoadState:'loading',cameras:[],camFilter:'all'};
  function makeNode(textContent=''){return {textContent,innerHTML:'',disabled:false,dataset:{},attributes:{},setAttribute(key,value){this.attributes[key]=value}}}
  const node=id=>{if(!nodes.has(id))nodes.set(id,makeNode());return nodes.get(id)};
- const defaults={ '/api/roads':()=>({roads:roads(),retrievedAt:new Date().toISOString()}),'/api/weather':()=>({periods:[{name:'Tonight',temperature:27,shortForecast:'Clear'}]}),'/api/cameras':()=>({cameras:[camera]}),'/api/monitor/resorts':()=>({resorts:resortIds.map(resort),archiveAvailable:false})};
+ const defaults={ '/api/lift-terrain':()=>({reports:liftReports()}),'/api/incidents':()=>({incidents:[],coverage:['TKCC','SACC','GGCC','STCC'].map(center=>({center,status:'ok'})),retrievedAt:new Date().toISOString()}),'/api/roads':()=>({roads:roads(),retrievedAt:new Date().toISOString()}),'/api/weather':()=>({periods:[{name:'Tonight',temperature:27,shortForecast:'Clear'}]}),'/api/cameras':()=>({cameras:[camera]}),'/api/monitor/resorts':()=>({resorts:resortIds.map(resort),archiveAvailable:false})};
  const context=vm.createContext({state,ids:roadIds,labels:{clear:'Clear',closure:'Closure',chains:'Chains',advisory:'Advisory',report:'Report',unavailable:'Unavailable'},info:Object.fromEntries(roadIds.map(id=>[id,{label:id}])),document:{hidden:false,createElement:()=>makeNode()},
   tsq:node,tsqa:selector=>buttons[selector.match(/^\[data-action="([^"]+)"\]$/)?.[1]]||[],
-  toast:value=>notices.push(value),loadMonitor:async()=>{},renderRoads(){node('#road-count').textContent=state.roads.filter(r=>r.fetchedAt).length},renderHistory(){},savedList:()=>[],save(){},
+  renderLiftTerrain(){},trackAccess(){},renderMountainOperations(){},processLiftWatches(){},toast:value=>notices.push(value),loadMonitor:async()=>{},renderRoads(){node('#road-count').textContent=state.roads.filter(r=>r.fetchedAt).length},renderHistory(){},savedList:()=>[],save(){},
   mountainArt:()=>'<svg></svg>',followControl:()=>'',liftRows:()=>'',categoryReport:()=>'',time:()=> '9:00 PM',dateTime:value=>value||'Not supplied',icon:()=>'',
   setTimeout:()=>1,clearTimeout(){},URL,Response,Date,Array,Number,Object,String,Error,JSON,Math,
   AbortSignal:{timeout(ms){const controller=new AbortController();signals.push({ms,controller});return controller.signal}},
   fetch:async(url,options)=>{requests.push({url,options});const read=overrides[url]||defaults[url];if(!read)throw Error('Unexpected fetch '+url);const result=await read(options);if(result instanceof Error)throw result;return result instanceof Response?result:Response.json(result)}});
+ const lifts=[line('const liftAreas='),line('const liftSources='),line('function liftStamp('),line('const liftView='),line('function liftOlder('),html.slice(html.indexOf('async function loadLiftTerrain(){'),html.indexOf('function openLiftView('))].join('\n');
+ vm.runInContext(lifts,context);
  const config=html.slice(html.indexOf('const resorts='),html.indexOf('\nlet state='));
  const resorts=html.slice(html.indexOf('function renderResorts(){'),html.indexOf('\nfunction normaliseEvent'));
  const refresh=html.slice(html.indexOf('let roadRetryTimer='),html.indexOf('\nfunction maybeRefreshRoads'));
  const feeds=html.slice(html.indexOf('let weatherLoadPromise='),html.indexOf('\nfunction roadDetail'));
- vm.runInContext(line('const esc=')+'\n'+config+'\n'+resorts+'\n'+refresh+'\n'+line('function forecastPeriodLabel(')+'\n'+line('function renderWeather(')+'\n'+feeds,context);
+ vm.runInContext(line('function mapFresh(')+'\n'+line('const esc=')+'\n'+config+'\n'+resorts+'\n'+refresh+'\n'+line('function forecastPeriodLabel(')+'\n'+line('function renderWeather(')+'\n'+feeds,context);
  return {context,state,node,requests,signals,notices,buttons,run:value=>vm.runInContext(value,context),async settled(){for(let n=0;n<3;n++)await new Promise(done=>setImmediate(done))}};
 }
 
 test('public refresh stays busy until an already-running highway read completes and performs only reads',async()=>{
  const wait=deferred(),h=controller({'/api/roads':()=>wait.promise});
  const initial=h.run('refresh()'),publicRead=h.run('refreshPublicFeeds()');let finished=false;publicRead.then(()=>finished=true);await h.settled();
- assert.equal(h.requests.filter(r=>r.url==='/api/roads').length,1);assert.equal(finished,false);assert.ok(h.buttons.refresh.every(b=>b.disabled&&b.attributes['aria-busy']==='true'));assert.match(h.buttons.refresh[0].textContent,/Checking/);assert.match(h.notices[0],/Checking highway/);
- wait.resolve({roads:roads()});await Promise.all([initial,publicRead]);assert.ok(h.buttons.refresh.every(b=>!b.disabled&&b.attributes['aria-busy']==='false'));assert.match(h.notices.at(-1),/5\/5 highways; 4\/4 resort lift reports; weather available; 1 camera entries/);assert.ok(h.requests.every(r=>!r.options?.method||r.options.method==='GET'));
+ assert.equal(h.requests.filter(r=>r.url==='/api/roads').length,1);assert.equal(h.requests.filter(r=>r.url==='/api/incidents').length,1);assert.equal(finished,false);assert.ok(h.buttons.refresh.every(b=>b.disabled&&b.attributes['aria-busy']==='true'));assert.match(h.buttons.refresh[0].textContent,/Checking/);assert.match(h.notices[0],/Checking highway/);
+ wait.resolve({roads:roads()});await Promise.all([initial,publicRead]);assert.ok(h.buttons.refresh.every(b=>!b.disabled&&b.attributes['aria-busy']==='false'));assert.match(h.notices.at(-1),/6\/6 highways; 6\/6 current lift reports; weather available; 1 camera entries/);assert.ok(h.requests.every(r=>!r.options?.method||r.options.method==='GET'));
+});
+
+test('CHP return-trip reports include westbound and unknown-direction pass hazards but exclude eastbound incidents',async()=>{
+ const reportedAt=new Date().toISOString();
+ const h=controller({'/api/incidents':()=>({retrievedAt:reportedAt,coverage:[{name:'Stockton',status:'unknown'}],incidents:[
+  {id:'261228TK0049',road:'50',type:'SLIDE-Mud/Dirt/Rock',direction:'unknown',location:'Us50 / Johnson Pass Rd',scope:'mountain',reportedAt},
+  {id:'261228GG0746',road:'80',type:'1183-Trfc Collision-Unkn Inj',direction:'WB',location:'I80 W / Cordelia Cvef Ofr',scope:'return',reportedAt},
+  {id:'261228TK0003',road:'80',type:'1125-Traffic Hazard',direction:'EB',location:'I80 E / Blue Canyon',scope:'mountain',reportedAt}
+ ]})});
+ await h.run('refresh()');await h.settled();
+ const mountain=h.node('#mountainIncidents').innerHTML,trip=h.node('#returnIncidents').innerHTML;
+ assert.match(mountain,/Johnson Pass/);assert.match(mountain,/Blue Canyon/);assert.doesNotMatch(mountain,/Cordelia/);
+ assert.match(trip,/Johnson Pass/);assert.match(trip,/Direction unknown/);assert.match(trip,/Cordelia/);assert.doesNotMatch(trip,/Blue Canyon/);
+ assert.match(mountain,/Incomplete coverage for Stockton/);
+ assert.match(trip,/https:\/\/m\.chp\.ca\.gov\/incident\.aspx\?id=261228GG0746/);
 });
 
 test('public refresh completion reports partial and failed sources without claiming they updated',async()=>{
- const h=controller({'/api/roads':()=>({roads:roads().map((r,i)=>i?{...r,fetchedAt:undefined,status:'unavailable'}:r)}),'/api/weather':()=>new Error('NWS unavailable'),'/api/cameras':()=>({cameras:[]}),'/api/monitor/resorts':()=>new Error('Resorts unavailable')});
- await h.run('refreshPublicFeeds()');const result=h.notices.at(-1);assert.match(result,/1\/5 highways; 0\/4 resort lift reports; weather unavailable; camera directory unavailable/);assert.doesNotMatch(result,/updated|success/i);assert.equal(h.state.weather,null);assert.equal(h.state.cameraLoadState,'error');assert.ok(h.buttons.refresh.every(b=>!b.disabled));
+ const h=controller({'/api/roads':()=>({roads:roads().map((r,i)=>i?{...r,fetchedAt:undefined,status:'unavailable'}:r)}),'/api/weather':()=>new Error('NWS unavailable'),'/api/cameras':()=>({cameras:[]}),'/api/monitor/resorts':()=>new Error('Resorts unavailable'),'/api/lift-terrain':()=>new Error('Offline')});
+ await h.run('refreshPublicFeeds()');const result=h.notices.at(-1);assert.match(result,/1\/6 highways; 0\/6 current lift reports; weather unavailable; camera directory unavailable/);assert.doesNotMatch(result,/updated|success/i);assert.equal(h.state.weather,null);assert.equal(h.state.cameraLoadState,'error');assert.ok(h.buttons.refresh.every(b=>!b.disabled));
 });
 
 test('a later highway retry remains part of the public refresh until it settles',async()=>{
@@ -50,7 +68,7 @@ test('a later highway retry remains part of the public refresh until it settles'
  const group=h.run('refreshPublicFeeds()');let finished=false;group.then(()=>finished=true);await h.settled();
  const later=h.run('refresh()');await h.settled();weather.resolve({periods:[{name:'Tonight',temperature:27,shortForecast:'Clear'}]});await h.settled();
  assert.equal(h.state.busy,true);assert.equal(finished,false);assert.ok(h.buttons.refresh.every(button=>button.disabled));assert.ok(!h.notices.some(message=>message.startsWith('Source check:')));
- retry.resolve({roads:roads()});await Promise.all([later,group]);assert.ok(h.buttons.refresh.every(button=>!button.disabled));assert.match(h.notices.at(-1),/5\/5 highways/);
+ retry.resolve({roads:roads()});await Promise.all([later,group]);assert.ok(h.buttons.refresh.every(button=>!button.disabled));assert.match(h.notices.at(-1),/6\/6 highways/);
 });
 
 test('weather checks coalesce, have a bounded abort and clear an older forecast when the next read fails',async()=>{
@@ -60,20 +78,55 @@ test('weather checks coalesce, have a bounded abort and clear an older forecast 
 });
 
 test('camera and resort refreshes expose pending state immediately and finish with truthful failure feedback',async()=>{
- const cameraWait=deferred(),resortWait=deferred(),h=controller({'/api/cameras':()=>cameraWait.promise,'/api/monitor/resorts':()=>resortWait.promise});h.state.resortFeeds=resortIds.map(resort);h.state.resortArchiveAvailable=false;
+ const cameraWait=deferred(),resortWait=deferred(),h=controller({'/api/cameras':()=>cameraWait.promise,'/api/monitor/resorts':()=>resortWait.promise,'/api/lift-terrain':()=>new Error('Offline')});h.state.resortFeeds=resortIds.map(resort);h.state.resortArchiveAvailable=false;
  const cameras=h.run('refreshCameraReports()'),mountains=h.run('refreshMountainReports()');assert.ok(h.buttons.cameras[0].disabled);assert.ok(h.buttons.resorts[0].disabled);assert.match(h.node('#cameraFreshness').textContent,/Checking/);assert.match(h.node('#resortNotice').textContent,/Refreshing official resort reports/);
- cameraWait.resolve(new Error('Offline'));resortWait.resolve(new Error('Offline'));await Promise.all([cameras,mountains]);assert.ok(!h.buttons.cameras[0].disabled&&!h.buttons.resorts[0].disabled);assert.ok(h.state.resortFeeds.every(r=>r.liftStale));assert.match(h.node('#resortNotice').textContent,/older observations/);assert.ok(h.notices.some(n=>/Camera directory could not be refreshed/.test(n)));assert.ok(h.notices.some(n=>/Mountain reports could not be refreshed/.test(n)));assert.ok(h.signals.every(s=>s.ms===15000));
+ cameraWait.resolve(new Error('Offline'));resortWait.resolve(new Error('Offline'));await Promise.all([cameras,mountains]);assert.ok(!h.buttons.cameras[0].disabled&&!h.buttons.resorts[0].disabled);assert.ok(h.state.resortFeeds.every(r=>r.liftStale));assert.match(h.node('#resortNotice').textContent,/older observations/);assert.ok(h.notices.some(n=>/Camera directory could not be refreshed/.test(n)));assert.ok(h.notices.some(n=>/0\/6 current lift reports/.test(n)));assert.ok(h.signals.every(s=>s.ms===15000||s.ms===25000));
 });
 
 const originalFetch=globalThis.fetch;
 const snapshot=stale=>({roads:roadIds.map(id=>({road:id,status:id==='80'?'chains':'clear',report:'Archived '+id,source:'https://archive.example/'+id,observed:stale.includes(id)?'2020-01-01T00:00:00Z':new Date().toISOString()}))});
 const sourceReport='<p>[IN THE NORTHERN CALIFORNIA AREA &amp; SIERRA NEVADA]</p><p>No traffic restrictions are reported for this area.</p>';
 test('a healthy archive response with stale rows directly refreshes only those roads without inventing a storage outage',async()=>{
- const reads=[];globalThis.fetch=async(url)=>{url=String(url);reads.push(url);return url.startsWith('https://refresh-one.backend.test')?Response.json(snapshot(['50'])):new Response(sourceReport)};
- try{const response=await worker.fetch(new Request('https://tahoe.test/api/roads'),{BACKGROUND_MONITOR_URL:'https://refresh-one.backend.test',MONITOR_SERVICE_TOKEN:'test'});const body=await response.json();assert.equal(response.status,200);assert.equal(body.liveSourceFallback,true);assert.equal(body.archiveAvailable,undefined);assert.equal(body.code,undefined);assert.equal(body.roads[0].report,'Archived 80');assert.equal(body.roads[0].status,'chains');assert.ok(body.roads[1].fetchedAt);assert.equal(body.roads[1].liveSourceFallback,true);assert.match(body.roads[1].report,/No traffic restrictions/);assert.deepEqual(reads.filter(u=>u.includes('roadscell.php')).map(u=>new URL(u).searchParams.get('roadnumber')),['50'])}finally{globalThis.fetch=originalFetch}
+ const reads=[];globalThis.fetch=async(url)=>{url=String(url);reads.push(url);if(url.startsWith('https://refresh-one.backend.test'))return Response.json(snapshot(['50']));return url.includes('roadscell.php')?new Response(sourceReport):new Response('Unavailable',{status:503})};
+ try{const response=await worker.fetch(new Request('https://tahoe.test/api/roads'),{BACKGROUND_MONITOR_URL:'https://refresh-one.backend.test',MONITOR_SERVICE_TOKEN:'test'});const body=await response.json();assert.equal(response.status,200);assert.equal(body.liveSourceFallback,true);assert.equal(body.archiveAvailable,undefined);assert.equal(body.code,undefined);assert.equal(body.roads[0].report,'Archived 80');assert.equal(body.roads[0].status,'chains');assert.ok(body.roads[1].fetchedAt);assert.equal(body.roads[1].liveSourceFallback,true);assert.equal(body.roads[1].status,'report');assert.match(body.roads[1].report,/checkpoint data is missing/);assert.deepEqual(reads.filter(u=>u.includes('roadscell.php')).map(u=>new URL(u).searchParams.get('roadnumber')),['50'])}finally{globalThis.fetch=originalFetch}
 });
 
 test('failed bounded direct reads retain fresh archive rows and mark stale rows unavailable',async()=>{
- const reads=[];globalThis.fetch=async(url,options)=>{url=String(url);reads.push({url,options});if(url.startsWith('https://refresh-failure.backend.test'))return Response.json(snapshot(['89','267']));if(url.includes('roadnumber=89'))throw Error('Caltrans unavailable');return new Response(sourceReport)};
- try{const body=await (await worker.fetch(new Request('https://tahoe.test/api/roads'),{BACKGROUND_MONITOR_URL:'https://refresh-failure.backend.test',MONITOR_SERVICE_TOKEN:'test'})).json();const good=body.roads.find(r=>r.id==='80'),failed=body.roads.find(r=>r.id==='89'),recovered=body.roads.find(r=>r.id==='267');assert.equal(good.report,'Archived 80');assert.ok(good.fetchedAt);assert.equal(failed.status,'unavailable');assert.equal(failed.fetchedAt,undefined);assert.match(failed.report,/Archived report is over 10 minutes old/);assert.ok(recovered.fetchedAt);assert.equal(reads.filter(r=>r.url.includes('roadnumber=89')).length,2);assert.ok(reads.filter(r=>r.url.includes('roadscell.php')).every(r=>r.options.signal));assert.equal(body.archiveAvailable,undefined)}finally{globalThis.fetch=originalFetch}
+ const reads=[];globalThis.fetch=async(url,options)=>{url=String(url);reads.push({url,options});if(url.startsWith('https://refresh-failure.backend.test'))return Response.json(snapshot(['89','267']));if(url.includes('roadnumber=89'))throw Error('Caltrans unavailable');return url.includes('roadscell.php')?new Response(sourceReport):new Response('Offline',{status:503})};
+ try{const body=await (await worker.fetch(new Request('https://tahoe.test/api/roads'),{BACKGROUND_MONITOR_URL:'https://refresh-failure.backend.test',MONITOR_SERVICE_TOKEN:'test'})).json();const good=body.roads.find(r=>r.id==='80'),failed=body.roads.find(r=>r.id==='89'),recovered=body.roads.find(r=>r.id==='267');assert.equal(good.report,'Archived 80');assert.ok(good.fetchedAt);assert.equal(failed.status,'unavailable');assert.equal(failed.fetchedAt,undefined);assert.match(failed.report,/Archived report is over 10 minutes old/);assert.ok(recovered.fetchedAt);assert.equal(recovered.status,'report');assert.equal(reads.filter(r=>r.url.includes('roadnumber=89')).length,2);assert.ok(reads.filter(r=>r.url.includes('roadscell.php')).every(r=>r.options.signal));assert.equal(body.archiveAvailable,undefined)}finally{globalThis.fetch=originalFetch}
+});
+
+test('public and mountain refresh wait for the same live lift read and count only current reports',async()=>{
+ const wait=deferred(),h=controller({'/api/lift-terrain':()=>wait.promise});
+ const current=h.run('loadLiftTerrain()'),all=h.run('refreshPublicFeeds()'),mountains=h.run('refreshMountainReports()');
+ await h.settled();
+ assert.equal(h.requests.filter(r=>r.url==='/api/lift-terrain').length,1);
+ assert.ok(h.buttons.refresh.every(b=>b.disabled));
+ assert.ok(!h.notices.some(n=>n.includes('current lift reports')));
+ const reports=liftReports();
+ reports[0].issuedAt=new Date(Date.now()-3*3600000).toISOString();
+ reports[1].observedAt=new Date(Date.now()-11*60000).toISOString();
+ reports[2].failedRefresh=true;
+ reports[3].observedAt=new Date(Date.now()+10*60000).toISOString();
+ wait.resolve({reports});
+ await Promise.all([current,all,mountains]);
+ assert.equal(h.notices.filter(n=>n.includes('2/6 current lift reports')).length,2);
+ assert.ok(h.buttons.refresh.every(b=>!b.disabled));
+});
+test('a failed six-resort refresh cannot report cached lifts or substitute the four archive feeds',async()=>{
+ let reads=0;
+ const h=controller({'/api/lift-terrain':()=>++reads===1?{reports:liftReports()}:new Error('Offline')});
+ await h.run('refreshMountainReports()');assert.match(h.notices.at(-1),/6\/6 current lift reports/);
+ await h.run('refreshMountainReports()');assert.match(h.notices.at(-1),/0\/6 current lift reports/);
+ assert.ok(h.run('Object.values(liftView.reports).every(r=>r.failedRefresh)'));
+});
+
+test('public and mountain refresh both await snow, forecast grids, operations and station sources even without a map',async()=>{
+ for(const action of ['refreshPublicFeeds','refreshMountainReports']){
+  const h=controller(),calls=[],wait=deferred();
+  for(const name of ['loadSnowReports','loadOperationsNews','loadStormBrief','loadSupplemental'])h.context[name]=(...args)=>{calls.push([name,...args]);if(name==='loadStormBrief')return wait.promise};
+  let done=false;const p=h.run(action+'()').then(()=>done=true);await h.settled();
+  assert.deepEqual(calls,[['loadStormBrief',true],['loadOperationsNews',true],['loadSnowReports',true],['loadSupplemental','stations',true],['loadSupplemental','forecast',true]]);
+  assert.equal(done,false);wait.resolve();await p;assert.equal(done,true);
+ }
 });

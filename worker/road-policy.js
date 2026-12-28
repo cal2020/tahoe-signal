@@ -1,0 +1,96 @@
+// These functions also run inline in the standalone browser page. The parity
+// test compares their source to keep display and background decisions identical.
+function mapFreshTimestamp(o){
+ const d=o?.recordDate,t=o?.recordTime;if(!/^\d{4}-\d{2}-\d{2}$/.test(d||'')||!/^\d{2}:\d{2}:\d{2}$/.test(t||''))return null;
+ const utc=Date.parse(d+'T'+t+'Z');if(!Number.isFinite(utc))return null;for(const offset of [7,8]){const at=utc+offset*3600000;const f=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Los_Angeles',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'});const v=Object.fromEntries(f.formatToParts(at).map(x=>[x.type,x.value]));if(v.year+'-'+v.month+'-'+v.day===d&&v.hour+':'+v.minute+':'+v.second===t&&at<=Date.now()+300000)return new Date(at).toISOString()}return null;
+}
+function mapFresh(at,max){const value=Date.parse(at);return Number.isFinite(value)&&value<=Date.now()+300000&&Date.now()-value<=max*60000}
+const roadRecordTimes=new WeakMap();
+function checkpointTime(point){
+ const stamp=point.recordTime;
+ if(!stamp||typeof stamp!=='object')return null;
+ if(!roadRecordTimes.has(stamp))roadRecordTimes.set(stamp,mapFreshTimestamp(stamp));
+ return roadRecordTimes.get(stamp);
+}
+function checkpointPlace(p){return [p.direction,p.name].filter(Boolean).join(' · ')||'Checkpoint'}
+// Caltrans districts whose checkpoints cover each highway.
+const checkpointDistricts={'80':[3],'50':[3],'88':[3,10],'89':[3,10],'267':[3],'28':[3]};
+function checkpointsVerified(id,feed,route){
+ const data=feed?.data;if(!Array.isArray(data?.points)||!mapFresh(data.retrievedAt,30))return false;
+ if((data.districts||[]).some(d=>d.unavailable&&checkpointDistricts[id].includes(d.district)))return false;
+ const points=data.points.filter(p=>p?.route===route);
+ return points.length>0&&points.every(p=>/^(R-[0-3]|HT|RC|MIN|MAX|TTSD)$/.test(p.status)&&mapFresh(checkpointTime(p),30));
+}
+function reconcileCheckpointStatus(r,feed,route,closureLabel,showTime){
+ if(!r||r.displayReady)return r;
+ const current=!r.failedRefresh&&!r.stale&&!['unavailable','loading'].includes(r.status)&&mapFresh(r.fetchedAt,30);
+ const base=current||r.status==='loading'?r:{...r,status:'unavailable',report:'Current highway report unavailable. Verify with Caltrans.'};
+ const points=feed?.data?.points;
+ const released=/traffic is no longer being held/i.test(base.report);
+ const hold=base.status==='hold'||/traffic is being held/i.test(base.report);
+ if(base.status==='clear'&&(!feed||feed.pending&&!feed.failed&&!feed.data))return {...base,status:'loading',report:'Checking Caltrans checkpoints…'};
+ const matches=mapFresh(feed?.data?.retrievedAt,30)&&Array.isArray(points)?
+  points.filter(p=>p?.route===route&&/^(HT|RC|R-[123]|MIN|MAX|TTSD)$/.test(p.status)&&mapFresh(checkpointTime(p),30)):[];
+ // A dated release supersedes a prior hold, never an independent chain control.
+ const release=base.report?.match(/traffic is no longer being held[^\n]*?at (\d{2})(\d{2}) hrs on (\d{1,2})\/(\d{1,2})\/(\d{2}|\d{4})\b/i);
+ const ended=release?mapFreshTimestamp({recordDate:[release[5].padStart(4,'20'),release[3].padStart(2,'0'),release[4].padStart(2,'0')].join('-'),recordTime:release[1]+':'+release[2]+':00'}):null;
+ if(feed?.failed&&matches.length&&base.status==='clear')return {...base,status:'unavailable',displayLabel:'Unknown · checkpoint refresh failed',report:'The last checkpoint report included restrictions. Verify with Caltrans.'};
+ if(feed?.failed&&matches.some(p=>p.status==='RC'||p.status==='HT')&&base.status!=='closure'){
+  const status=hold?'hold':base.status;
+  const label=hold?'Traffic held':released?'Hold lifted in bulletin':status==='chains'?'Chain controls':'Check bulletin';
+  return {...base,status,displayReady:true,displayLabel:label+' · prior closure or hold unverified',report:base.report+'\nCheckpoint refresh failed. Check QuickMap before travel.'};
+ }
+ // The bulletin can miss controls that checkpoints show, so alone it is no all-clear.
+ if(base.status==='clear'&&!matches.length&&!checkpointsVerified(r.id,feed,route))return {...base,status:'report',displayReady:true,displayLabel:'Checkpoints not verified',report:'The highway bulletin lists no restrictions, but current Caltrans checkpoint data is missing. Chain controls may be active. Check QuickMap.'};
+ const active=feed?.failed?[]:matches.filter(p=>{
+  if(p.status!=='HT'||!ended||Date.parse(checkpointTime(p))>Date.parse(ended))return true;
+  const direction=release[0].match(/\b(north|south|east|west)bound\b/i)?.[1];
+  if(direction&&!p.direction?.toLowerCase().startsWith(direction.toLowerCase()))return true;
+  return !p.name||!release[0].toLowerCase().includes(p.name.toLowerCase());
+ });
+ const stops=active.filter(p=>p.status==='HT'),closed=active.filter(p=>p.status==='RC');
+ const controls=active.filter(p=>p.status.startsWith('R-')).sort((a,b)=>b.status.localeCompare(a.status));
+ const trucks=active.filter(p=>['MIN','MAX','TTSD'].includes(p.status));
+ const facts=[...closed,...stops,...controls,...trucks],first=facts[0];
+ const level=controls[0]?.status,printed=Math.max(0,...Array.from(String(base.report).matchAll(/\bR-?([123])\b/gi),m=>Number(m[1])));
+ const levelDiff=!!(level&&printed&&Number(level[2])!==printed);
+ const status=base.status==='closure'||closed.length?'closure':hold||stops.length?'hold':level||base.status==='chains'?'chains':trucks.length?'advisory':base.status;
+ const stronger=status!==base.status&&!(status==='hold'&&hold);
+ const releasedPoints=base.status==='chains'&&(r.id==='28'||points?.some(p=>p.route===route&&p.name&&String(base.report).toLowerCase().includes(p.name.toLowerCase())))&&!controls.length&&!first&&checkpointsVerified(r.id,feed,route)&&points.filter(p=>p.route===route).every(p=>p.status==='R-0');
+ const conflict=!!(releasedPoints||first&&current&&(levelDiff||stronger||base.status==='clear'));
+ const places=points=>[...new Set(points.map(checkpointPlace))].sort((a,b)=>b.localeCompare(a)).join(' / ');
+ let label='';
+ if(closed.length)label='Closed at '+places(closed);
+ else if(base.status==='closure')label=closureLabel(base);
+ else if(stops.length)label=(released?'Check hold at ':'Traffic held at ')+places(stops);
+ else if(hold)label='Traffic held';
+ else if(released)label='Hold lifted';
+ if(status==='chains'&&level){
+  const count=controls.filter(p=>p.status===level).length;
+  label+=(label?' · ':'')+(printed>Number(level[2])?'R-'+printed+' in bulletin':level+' at '+count+' checkpoint'+(count===1?'':'s'));
+ }
+ if(status==='advisory'&&trucks.length)label='Truck restrictions at checkpoints';
+ if(releasedPoints)label='Chains in bulletin · checkpoints R-0';
+ if(conflict)label+=' · reports differ';
+ if(!label&&!first)return base;
+ const pointTime=first?checkpointTime(first):null;
+ const stamp=current?base.fetchedAt:pointTime;
+ const pointNote=first?'Caltrans QuickMap · '+(first.status==='HT'?'Hold':first.status==='RC'?'Closure':level||'Truck restrictions')+' · '+checkpointPlace(first)+(facts.length>1?' · '+(facts.length-1)+' more points':'')+' · '+showTime(pointTime):'';
+ return {...base,status,displayReady:true,displayLabel:label,pointNote,points:facts,conflict,corridorStatus:base.status,corridorAt:base.fetchedAt,fetchedAt:stamp,pointOnly:!current&&!!first};
+}
+// "No" only cancels the words next to it: "Road Closed - No detour" is still a closure.
+const nvEnded='\\b[^.;,]{0,30}\\b(?:lifted|removed|ended|cancell?ed|not required|no longer|not in effect)\\b';
+const nvStands=(text,word)=>{const left=String(text).replace(new RegExp('\\b(?:no|not|without|no longer)\\s+(?:[a-z]+\\s+){0,2}?(?:'+word+')\\b','gi'),' ').replace(new RegExp('\\b(?:'+word+')'+nvEnded,'gi'),' ');return new RegExp('\\b(?:'+word+')\\b','i').test(left)};
+const nvClosed=text=>nvStands(text,'closed|closures?'),nvChains=text=>nvStands(text,'chains?');
+function nvStale(r){return !!r.stale||!mapFresh(r.observedAt,30)}
+function nvUnknown(r){return !r.status||/^\s*(?:no report|unknown|unavailable)\s*$/i.test(r.status)}
+function nvHeadline(group,failed){
+ if(failed||group?.unavailable||!group?.segments?.length)return {label:'Unknown',tone:'unavailable',attention:true};
+ const current=group.segments.filter(r=>!nvStale(r)&&!nvUnknown(r)),missing=group.segments.length-current.length;
+ const reports=current.flatMap(r=>[r.status,...(r.secondary||[])]),partial=missing?' · '+missing+' unknown':'';
+ if(!reports.length)return {label:'Unknown',tone:'unavailable',attention:true};
+ if(reports.some(nvClosed))return {label:'Closure notice'+partial,tone:'closure',attention:true};
+ if(reports.some(nvChains))return {label:'Chain notice'+partial,tone:'chains',attention:true};
+ return {label:'Read report'+partial,tone:'report',attention:!!missing||!reports.every(t=>/^(?:dry|clear|normal)$/i.test(t))};
+}
+export {reconcileCheckpointStatus,nvHeadline,checkpointTime,checkpointPlace,mapFresh,checkpointsVerified};

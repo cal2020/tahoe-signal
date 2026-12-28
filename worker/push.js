@@ -1,4 +1,5 @@
-import {roadChangeWords,localRoadPhrase,sameRoadReport} from './road-scope.js';
+import {CORRIDOR_NAMES,coverageOnly} from './road-snapshot.js';
+import {roadAlertSummary,roadChangeWords,localRoadPhrase,sameRoadReport} from './road-scope.js';
 // Standards-based Web Push, independent of the email subscription and quota.
 // Public registrations are per-device capabilities, never a public send endpoint.
 const PUSH_ORIGIN='https://tahoe-signal.escape4242.chatgpt.site';
@@ -6,7 +7,7 @@ const PUSH_LIMIT=50, PUSH_SENDS=12, PUSH_DAILY=12, PUSH_INTERVAL=300000;
 // New devices allowed from one network in a day, and how long a device that watches nothing and was never reached keeps its place.
 const PUSH_NEW_PER_NETWORK=6, PUSH_IDLE_DAYS=14;
 const PUSH_AREAS={heavenly:'Heavenly',kirkwood:'Kirkwood',northstar:'Northstar',alpine:'Alpine Meadows',palisades:'Palisades Olympic Valley',rose:'Mt. Rose'};
-const PUSH_ROADS={'80':'I-80','50':'US-50','88':'SR-88','89':'SR-89','267':'SR-267'};
+const PUSH_ROADS=CORRIDOR_NAMES;
 const PUSH_TYPES=['lifts','terrain','snow','access','parking','forecast'];
 const pushEncoder=new TextEncoder();
 const pushBytes=s=>pushEncoder.encode(s);
@@ -117,7 +118,11 @@ export function pushSnapshot(w,feeds,now){
  }
  if(w.kind==='snow'||(w.kind==='parking'&&['rose','alpine'].includes(w.area))){
   const r=find('snow');if(!r||r.unavailable||r.stale||r.previousDay||!pushFresh(r.issuedAt,now,24*3600000))return null;
-  const out={};if(w.kind==='snow'){for(const s of r.stations||[])for(const [k,n] of [['last24','24h snow'],['overnight','Overnight'],['storm','Storm snow']])if(s[k]!=null&&/^\d+(?:\.\d+)?(?:\s*[-–]\s*\d+(?:\.\d+)?)?$/.test(String(s[k])))out[s.name+' '+n]=String(s[k])+'″'}
+  const out={};if(w.kind==='snow'){for(const s of r.stations||[]){
+   // Older Rose snapshots put New_Snow in last24 without a published window.
+   const snow=r.id==='rose'?[Object.hasOwn(s,'newSnow')?s.newSnow:s.last24,'New snow (period unspecified)']:[s.last24,'24h snow'];
+   for(const [v,n] of [snow,[s.overnight,'Overnight'],[s.storm,'Storm snow']])if(v!=null&&/^\d+(?:\.\d+)?(?:\s*[-–]\s*\d+(?:\.\d+)?)?$/.test(String(v)))out[s.name+' '+n]=String(v)+'″';
+  }}
   else for(const p of r.parking||[])if(p.status&&p.status!=='Unknown')out[p.name]=p.status;
   return Object.keys(out).length?out:null
  }
@@ -133,7 +138,8 @@ export function pushSnapshot(w,feeds,now){
 const lastToldReport=(told,next)=>String(told).replace(/\s+/g,' ')===next.replace(/\s+/g,' ')?next:told;
 export function pushChange(w,old,next){
  if(!old||!next)return null;const label=w.kind==='road'?PUSH_ROADS[w.road]:PUSH_AREAS[w.area];
- if(w.kind==='road'){if(old.status===next.status&&sameRoadReport(old.report,next.report,old.observed))return null;if(w.mode==='closure'&&old.status!=='closure'&&next.status!=='closure'||w.mode==='chains'&&old.status!=='chains'&&next.status!=='chains')return null;
+ if(w.kind==='road'){if(coverageOnly(old,{...next,id:w.road})||old.status===next.status&&sameRoadReport(old.report,next.report,old.observed))return null;if(w.mode==='closure'&&old.status!=='closure'&&next.status!=='closure'||w.mode==='chains'&&old.status!=='chains'&&next.status!=='chains')return null;
+  const summary=roadAlertSummary(next.report,next.status);if(summary)return {body:label+' · '+summary,url:'/#roads'};
   const local=localRoadPhrase(next.report,label);return {body:label+' · '+(old.status===next.status?'report updated'+(local?': '+local:' ('+roadChangeWords(null,next.status).replace(/ \(was.*/,'')+')'):roadChangeWords(old.status,next.status,label,old.report,next.report)),url:'/#roads'}}
  let changes=Object.entries(next).filter(([k,v])=>Object.hasOwn(old,k)&&old[k]!==v);
  if(w.kind==='snow')changes=changes.filter(([k,v])=>{const a=String(old[k]).match(/\d+(?:\.\d+)?/g)?.map(Number)||[],b=String(v).match(/\d+(?:\.\d+)?/g)?.map(Number)||[];return a.length&&b.length&&(Math.abs(a[0]-b[0])>=2||Math.abs(a.at(-1)-b.at(-1))>=2)});

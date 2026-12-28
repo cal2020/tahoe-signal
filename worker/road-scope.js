@@ -69,7 +69,7 @@ export function scopedRoadReport(id,body){
  return {report:ambiguous?report+'\nSome mixed-region notices were not verified for Tahoe; check the full official source.':report,status:routeStatus(report+((ambiguous||!accepted.length&&omitted)?' not verified':'')),omitted,ambiguous};
 }
 
-export const roadStatusWords={clear:'no restrictions',chains:'chain controls',closure:'closure reported',advisory:'advisory',report:'report updated',unavailable:'unavailable'};
+export const roadStatusWords={hold:'traffic held',clear:'no restrictions',chains:'chain controls',closure:'closure reported',advisory:'advisory',report:'report updated',unavailable:'unavailable'};
 // Names a closed connector, ramp or lane and what is left of the highway, such as
 // "westbound SR 20 connector closed, westbound I-80 reduced to one lane". Every mention of a closure
 // has to be understood; otherwise this returns '' and the general status word stays.
@@ -106,7 +106,27 @@ export function roadChangeWords(before,after,label,oldReport,report){
  const word=s=>roadStatusWords[s]||s||'unknown',ended=['clear','report'],now=localRoadPhrase(report,label),was=!now&&ended.includes(after)&&!ended.includes(before)&&localRoadPhrase(oldReport,label);
  return (now||word(after))+' (was '+(was||word(before))+')';
 }
-export function roadSubject(e,label){const local=localRoadPhrase(e.report,label);return e.old_status===e.new_status?'Report updated'+(local&&': '+local):roadChangeWords(e.old_status,e.new_status,label,e.old_report,e.report)}
+export function oneWayControl(report,status){
+ if(status!=='advisory')return '';
+ for(const row of String(report||'').split('\n')){
+  if(/^(?:CHP |Prior |Caltrans QuickMap)|\b(?:ended|lifted|removed|cancelled|canceled|no longer|will be|scheduled|from [0-9]+ hrs|all lanes (?:are )?open|unrestricted|both lanes (?:are )?open)\b/i.test(row))continue;
+  const match=row.match(/\b(?:1|one)[ -]way (?:controlled traffic|traffic control)\b/i);
+  if(!match)continue;
+  const where=row.slice(match.index+match[0].length).match(/^\s+(?:is in effect )?at\s+([A-Za-z0-9 .’'/-]{1,60}?)(?=\s*(?:\(| - | at \d{3,4} hrs|$))/i);
+  return 'One-way traffic control'+(where?' at '+where[1].trim():'');
+ }
+ return '';
+}
+export function roadAlertSummary(report,status){
+ const quick=String(report||'').match(/^Caltrans QuickMap · (.+)$/m)?.[1];
+ if(quick)return quick.slice(0,205);
+ const incident=String(report||'').match(/^CHP [A-Z0-9]+ · (.+?) · https:/m)?.[1];
+ const control=oneWayControl(report,status);
+ if(control)return control+(incident?' · CHP incident':'');
+ if(incident)return (status==='advisory'?'':(roadStatusWords[status]||'Check route')+' · ')+'CHP · '+incident.slice(0,155);
+ return '';
+}
+export function roadSubject(e,label){const summary=roadAlertSummary(e.report,e.new_status);if(summary)return summary;const local=localRoadPhrase(e.report,label);return e.old_status===e.new_status?'Report updated'+(local&&': '+local):roadChangeWords(e.old_status,e.new_status,label,e.old_report,e.report)}
 // Caltrans adds, drops and rephrases "at 1019 hrs on 12/24/26" while a restriction stands. That is not news if the
 // time had already passed at the previous check. A different time, a later one, or a planned one is.
 const startTime=/\s*\b(?:at|as of|since|effective(?: at| as of)?)\s+(\d{3,4})\s*hrs?\s+on\s+(\d{1,2})\/(\d{1,2})\/(\d{2,4})/gi,plannedTime=/\b(?:expected|estimated|scheduled|anticipated|will|to be|until(?! further notice)|till|next update)\b|\b(?:from|to|thru|through|between)\s+\d{1,4}(?:\s*hrs|\/)/i;

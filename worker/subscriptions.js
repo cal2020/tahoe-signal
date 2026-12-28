@@ -1,7 +1,8 @@
+import {CORRIDOR_NAMES} from './road-snapshot.js';
 import {RESORTS} from './resorts.js';
 import {emailDeliveryReady,monitorServiceAuthorized} from './scheduler.js';
 import {d1CanSpend} from './d1-budget.js';
-const SS_ROADS=['80','50','88','89','267'];
+const SS_ROADS=Object.keys(CORRIDOR_NAMES);
 const ssRun=(db,q,...args)=>db.prepare(q).bind(...args).run();
 const ssFirst=(db,q,...args)=>db.prepare(q).bind(...args).first();
 const ssRows=async(db,q,...args)=>(await db.prepare(q).bind(...args).all()).results||[];
@@ -32,7 +33,7 @@ export const subscriptionDefaults=()=>({roads:[],resorts:{},cadenceMinutes:30,ve
 export function validatePreferences(value){
  if(!value||typeof value!=='object'||Array.isArray(value))throw Error('Choose alert preferences');
  const p=subscriptionDefaults();
- if(!Array.isArray(value.roads)||value.roads.length>5||value.roads.some(r=>!SS_ROADS.includes(r)))throw Error('Invalid highway selection');
+ if(!Array.isArray(value.roads)||value.roads.length>SS_ROADS.length||value.roads.some(r=>!SS_ROADS.includes(r)))throw Error('Invalid highway selection');
  p.roads=[...new Set(value.roads)];
  if(!value.resorts||typeof value.resorts!=='object'||Array.isArray(value.resorts)||Object.keys(value.resorts).some(id=>!Object.hasOwn(RESORTS,id)))throw Error('Invalid resort selection');
  for(const [id,r]of Object.entries(value.resorts)){

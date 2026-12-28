@@ -1,0 +1,56 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {page,checkpoints} from './page-harness.mjs';
+
+const now='2026-12-28T22:19:00Z',old='2026-05-19T19:56:01Z';
+async function sources({pavement=null,chains=null,nevada=null,chp=null}={}){
+ const app=page({now});await app.settle();
+ app.run('geoMap.pavement='+JSON.stringify(pavement)+';state.chp='+JSON.stringify(chp)+';Object.assign(supplementalState,'+JSON.stringify({chains,nevada})+')');
+ return {app,show(){
+  app.run('renderSourceFreshness()');
+  return app.elements.get('sourceFreshness').innerHTML.replace(/<[^>]+>/g,' ').replace(/\s+/g,' ');
+ }};
+}
+
+test('a newly retrieved 10-station Caltrans feed with May observations has no current pavement coverage',async()=>{
+ const pavement={retrievedAt:now,districts:[{district:3,count:10},{district:10,count:0}],
+  points:Array.from({length:10},(_,i)=>({id:String(i+1),observedAt:old,conditions:[],stale:true,unavailable:true}))};
+ const {app,show}=await sources({pavement});
+ assert.match(show(),/Caltrans pavement sensors 0\/10 pavement stations current · 10 unknown · Unknown for District 10 · retrieved Dec 28/);
+ const point={observedAt:now,conditions:['Dry'],stale:false,unavailable:false};
+ app.run('geoMap.pavement.points.splice(0,4,...'+JSON.stringify([point,{...point,observedAt:old},{...point,conditions:[],precipitation:'Heavy snow'},{...point,unavailable:true}])+')');
+ assert.match(show(),/1\/10 pavement stations current · 9 unknown/);
+ app.clock.now+=31*60000;
+ assert.match(show(),/0\/10 pavement stations current/);
+});
+
+test('Caltrans district outages and stale checkpoint records are distinct from a successful fetch',async()=>{
+ const data=checkpoints(now,[{route:'I-80',status:'R-0'},{route:'SR-89',status:'RC'},{route:'US-50',status:'?' }]);
+ data.points[0].recordTime={...data.points[0].recordTime,recordDate:'2026-05-19'};
+ data.districts[1].unavailable=true;
+ const {app,show}=await sources({chains:{data}});
+ assert.match(show(),/1\/3 checkpoints current · 2 unknown · Unknown for District 10 · Unknown for I-80, US-50, SR-88, SR-267, SR-28/);
+ app.run('supplementalState.chains.failed=true');
+ assert.match(show(),/0\/3 checkpoints current · 3 unknown.*refresh failed/);
+});
+
+test('a current zero-incident CHP list counts as coverage, but missing and partial dispatch centers do not',async()=>{
+ const chp={retrievedAt:now,incidents:[],coverage:['TKCC','SACC','GGCC','STCC'].map(center=>({center,status:'ok',count:0}))};
+ const {app,show}=await sources({chp});
+ assert.match(show(),/4\/4 dispatch centers current · retrieved/);
+ app.run("state.chp.coverage.pop();state.chp.coverage[1].status='partial'");
+ assert.match(show(),/2\/4 dispatch centers current · 2 unknown · Unknown for Sacramento, Stockton/);
+ app.clock.now+=16*60000;
+ assert.match(show(),/0\/4 dispatch centers current · 4 unknown/);
+});
+
+test('Nevada coverage requires dated, available segments even if the envelope and stale flags look good',async()=>{
+ const segment={status:'Dry',observedAt:now,stale:false};
+ const data={retrievedAt:now,groups:[{route:'I-80',segments:[segment,{...segment,status:'No Report'}]},
+  {route:'US-50',segments:[{...segment,observedAt:old}]},{route:'SR-431',segments:[{status:'Dry',stale:false}]},
+  {route:'SR-207',unavailable:true,segments:[segment]}]};
+ const {app,show}=await sources({nevada:{data}});
+ assert.match(show(),/1\/5 reported segments current · 4 unknown · Unknown for I-80, US-50, NV-431, NV-207, NV-28/);
+ app.run('supplementalState.nevada.failed=true');
+ assert.match(show(),/0\/5 reported segments current · 5 unknown.*refresh failed/);
+});

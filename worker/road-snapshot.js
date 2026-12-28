@@ -1,0 +1,148 @@
+import {reconcileCheckpointStatus,nvHeadline,checkpointTime,checkpointPlace,mapFresh,checkpointsVerified} from './road-policy.js';
+import {pacificStamp} from './road-scope.js';
+import {nevadaObservation} from './observations.js';
+
+export const CA_IDS=['80','50','88','89','267','28'];
+export const CORRIDOR_NAMES={'80':'I-80','50':'US-50','88':'SR-88','89':'SR-89','267':'SR-267','28':'SR-28',
+ 'nv:I-80':'I-80 · NV','nv:US-50':'US-50 · NV','nv:SR-431':'NV-431','nv:SR-207':'NV-207','nv:SR-28':'NV-28',
+ 'return:80':'I-80 · Valley to Vallejo (CHP)','return:50':'US-50 · Valley to Sacramento (CHP)'};
+const quickMap='https://quickmap.dot.ca.gov/';
+const chpHome='https://m.chp.ca.gov/';
+export const restrictionRank={closure:4,hold:3,chains:2,advisory:1,report:0,clear:0};
+export const priorRestriction='Prior restriction unverified · ';
+const controlRow=/^(?:RC|HT|R-[123]|MIN|MAX|TTSD) · (.+)$/;
+// Preserve the place and direction across polls, including a prior omission
+// recorded alongside a newer restriction. Only a reading there can resolve it.
+export function missingRestrictions(old,road){
+ const e=road.evidence;
+ if(!old?.report||!road.report||!e)return [];
+ const previous=old.report.split('\n').map(s=>s.startsWith(priorRestriction)?s.slice(priorRestriction.length):s);
+ const current=road.report.split('\n');
+ if(road.id.startsWith('nv:')){
+  const known=new Set(current.slice(1).filter(s=>!s.endsWith(' · Unknown')).map(s=>s.split(' · ')[0]));
+  return previous.slice(1).filter(s=>{
+   const [place,...details]=s.split(' · ');
+   return !known.has(place)&&/\b(?:closed|closures?|chains?)\b/i.test(details.join(' '));
+  });
+ }
+ const checked=new Set(e.checkedPlaces||[]);
+ return previous.filter(s=>{
+  const point=s.match(controlRow);
+  return point&&!checked.has(point[1])&&!current.includes(s);
+ });
+}
+export const priorIncident='Prior incident unverified · ';
+const chpGap='CHP coverage incomplete. Check QuickMap.';
+const clearWithGap='No chain or closure restriction reported. '+chpGap;
+const chpOnlyGap='Incomplete CHP coverage. Lane status and clearance unknown.';
+const chpOnlyReady='CHP incident list only. Lane status and clearance unknown.';
+// A missing dispatch list cannot establish that an incident disappeared.
+// Retain only absent IDs from the affected centers, never a second copy
+// of an incident for which we just obtained a fresh listing.
+export function withChpCoverage(old,road){
+ const e=road?.evidence;
+ if(!old?.report||!road?.report||e?.chpCovered!==false)return road;
+ const incidentID=line=>line.match(/^CHP ([A-Za-z0-9]+) · /)?.[1];
+ const current=new Set(road.report.split('\n').map(incidentID).filter(Boolean));
+ const missing=new Map();
+ for(const raw of old.report.split('\n')){
+  const line=raw.startsWith(priorIncident)?raw.slice(priorIncident.length):raw;
+  const id=incidentID(line);
+  if(!id||current.has(id))continue;
+  const center=id.match(/^\d{6}([A-Z]{2})\d+$/)?.[1];
+  if(center&&e.chpMissing?.length&&!e.chpMissing.includes(center+'CC'))continue;
+  missing.set(id,priorIncident+line);
+ }
+ if(!missing.size)return road;
+ return {...road,report:[road.report,...[...missing.values()].sort()].join('\n')};
+}
+// Compare the independent road facts and CHP listings. Loss or return of
+// source coverage alone must not become a traffic or reopening alert.
+export function coverageOnly(old,road){
+ if(!old?.report||!road?.report)return false;
+ const reports=[old.report,road.report];
+ const restrictionGap=reports.some(s=>s.includes(priorRestriction));
+ const incidentGap=reports.some(s=>s.includes(priorIncident)||s.includes(chpGap)||s.includes(chpOnlyGap));
+ if(!restrictionGap&&!incidentGap)return false;
+ const nv=(road.id||road.road||'').startsWith('nv:');
+ const canonical=r=>{
+  const lines=r.report.split('\n');
+  if(incidentGap&&r.status==='clear')return ['report','No chain or closure restriction reported.'];
+  const facts=lines.filter((line,i)=>{
+   if(restrictionGap&&(nv?i===0||line.endsWith(' · Unknown'):line.startsWith('Caltrans QuickMap · ')))return false;
+   return !incidentGap||![chpGap,chpOnlyGap,chpOnlyReady,'Lane impact and clearance unconfirmed.'].includes(line);
+  }).map(line=>line===clearWithGap?'No chain or closure restriction reported.':
+   line.startsWith(priorRestriction)?line.slice(priorRestriction.length):
+   line.startsWith(priorIncident)?line.slice(priorIncident.length):line).sort();
+  const chpOnly=incidentGap&&r.status==='advisory'&&facts.some(line=>line.startsWith('CHP '))&&facts.includes('No chain or closure restriction reported.');
+  return [chpOnly?'report':r.status,...facts];
+ };
+ return JSON.stringify(canonical(old))===JSON.stringify(canonical(road));
+}
+const chpNotices=rows=>rows.map(i=>'CHP '+i.id+' · '+pacificStamp(i.reportedAt)+' · '+(i.direction==='unknown'?'direction unknown':i.direction)+' · '+i.location+' · '+i.type+' · '+i.sourceUrl).sort();
+function missingCenters(chp,centers){
+ const fresh=mapFresh(chp?.retrievedAt,15)&&Array.isArray(chp?.incidents);
+ return centers.filter(center=>!fresh||!chp.coverage?.some(c=>c.center===center&&c.status==='ok'));
+}
+// Keep timestamps in the observation receipt. The stable report text is also
+// the event fingerprint, so a new retrieval alone must never trigger an alert.
+function californiaSnapshot(bulletin,feed,chp){
+ const {id}=bulletin,route=CORRIDOR_NAMES[id];
+ const match=reconcileCheckpointStatus(bulletin,feed,route,()=>'Closure reported',pacificStamp);
+ const facts=match.points||[],verified=checkpointsVerified(id,feed,route);
+ const incidents=mapFresh(chp?.retrievedAt,15)?chp.incidents.filter(i=>i.road===id&&i.scope==='mountain'):[];
+ const chpMissing=missingCenters(chp,id==='88'?['STCC','TKCC']:['TKCC','SACC']),covered=!chpMissing.length;
+ const lines=chpNotices(incidents);
+ const observedPoints=match.conflict&&!facts.length?feed.data.points.filter(p=>p.route===route):facts;
+ const pointTimes=Object.fromEntries(observedPoints.map(p=>[p.id||checkpointPlace(p),checkpointTime(p)]));
+ const current=!bulletin.failedRefresh&&!bulletin.stale&&!['unavailable','loading'].includes(bulletin.status)&&mapFresh(bulletin.fetchedAt,30);
+ const checkedPlaces=verified?feed.data.points.filter(p=>p.route===route).map(checkpointPlace):[];
+ const evidence={bulletinAt:current?bulletin.fetchedAt:null,bulletinAsOf:bulletin.sourceTime||null,pointsVerified:verified,checkedPlaces,pointTimes,
+  chpCovered:covered,chpMissing,incidentIds:incidents.map(i=>i.id),conflict:!!match.conflict};
+ let status=match.status,source=bulletin.source,text=match.report;
+ if(facts.length||match.conflict){
+  // Limit each restriction to its named place and direction. Preserve other
+  // restrictions in the bulletin, including a stricter bulletin after R-0.
+  const places=[...new Set(facts.map(p=>p.status+' · '+checkpointPlace(p)))].sort();
+  if(facts.length)source=quickMap;
+  text=['Caltrans QuickMap · '+match.displayLabel,...places,bulletin.status==='clear'?'Bulletin omitted these controls.':text].join('\n');
+ }
+ if(lines.length){
+  if(['clear','report','unavailable'].includes(status))status='advisory';
+  if(bulletin.status==='clear'&&!facts.length)text=verified?'No chain or closure restriction reported.':'Checkpoints unverified.';
+  text=[...lines,'Lane impact and clearance unconfirmed.',text].join('\n');
+ }else if(!covered&&status==='clear'){
+  status='report';text=clearWithGap;
+ }
+ if(!covered&&text!==clearWithGap)text+='\n'+chpGap;
+ const observed=match.fetchedAt|| (lines.length?chp.retrievedAt:null);
+ return {id,report:text,status,source,...(observed?{fetchedAt:observed}:{}),evidence};
+}
+function nevadaSnapshot(group,at){
+ const now=Date.now(),segments=(group.segments||[]).map(row=>nevadaObservation(row,now));
+ const {route,source}=group,id='nv:'+route,headline=nvHeadline({...group,segments},!mapFresh(at,30));
+ const rows=segments.map(s=>{
+  const unknown=headline.tone==='unavailable'||s.stale||!s.status||/^\s*(?:no report|unknown|unavailable)\s*$/i.test(s.status);
+  return s.segment+' · '+(unknown?'Unknown':[s.status,...(s.secondary||[]).slice().sort()].join(' · '));
+ });
+ return {id,source,status:headline.tone,report:[headline.label,...rows.sort()].join('\n'),fetchedAt:at,
+  evidence:{segments:segments.map(s=>[s.id,s.observedAt]),incomplete:headline.tone==='unavailable'||headline.label.includes('unknown')}};
+}
+export function roadSnapshot(bulletins,checkpoints,chp,nevada=null){
+ const roads=bulletins.map(r=>californiaSnapshot(r,{data:checkpoints},chp));
+ if(nevada){
+  for(const group of nevada.groups)roads.push(nevadaSnapshot(group,nevada.retrievedAt));
+  // Downstream CHP reports have separate subscription keys. They cannot
+  // become a resort restriction, or be sent to an existing mountain watch.
+  for(const road of ['80','50']){
+   const chpMissing=missingCenters(chp,road==='80'?['SACC','GGCC']:['SACC']),ready=!chpMissing.length;
+   const incidents=mapFresh(chp?.retrievedAt,15)?chp.incidents.filter(i=>i.scope==='return'&&i.road===road&&i.direction!=='EB'):[];
+   const report=[...chpNotices(incidents),ready?chpOnlyReady:chpOnlyGap].join('\n');
+   roads.push({id:'return:'+road,source:chpHome,status:incidents.length?'advisory':ready?'report':'unavailable',fetchedAt:chp.retrievedAt,report,evidence:{chpCovered:ready,chpMissing,incidentIds:incidents.map(i=>i.id),incomplete:!ready}});
+  }
+ }
+ const coverage={checkpointsAt:checkpoints.retrievedAt,chpAt:chp.retrievedAt,centers:chp.coverage,nevadaAt:nevada?.retrievedAt,
+  byRoad:Object.fromEntries(roads.map(r=>[r.id,r.evidence]))};
+ const incomplete=roads.filter(r=>r.evidence.incomplete||r.evidence.pointsVerified===false||r.evidence.chpCovered===false||!r.fetchedAt||r.status==='unavailable'||r.evidence.bulletinAt===null).map(r=>r.id);
+ return {roads,retrievedAt:new Date().toISOString(),coverage,incomplete};
+}

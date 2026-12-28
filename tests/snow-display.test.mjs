@@ -17,15 +17,15 @@ test('after midnight the last dated readings remain visible across views, includ
   stations:[{name:'Resort stake',overnight:'0',last24:'18',last48:'20',last7:'48',base:'52'}]}]);
  for(const mode of ['today','compare','measured']){
   const table=words(a.run("sixAreaTable('"+mode+"')"));
-  assert.match(table,/Prior · Dec 27.*5:36 AM/);
-  assert.match(table,/Resort stake 18″|Resort stake Awaiting update 18″/);
+  assert.match(table,/Last reported · Dec 27.*5:36 AM/);
+  assert.match(table,/Resort stake (?:Awaiting update )?Prior 18″/);
  }
- assert.match(words(a.run("sixAreaTable('measured')")),/18″ 20″ Not reported 52″ 48″/);
+ assert.match(words(a.run("sixAreaTable('measured')")),/Prior 18″ Prior 20″ Not published Prior 52″ Prior 48″/);
  assert.equal(a.run("wxMeasured(wxInfo('kirkwood'),'last24')"),'—');
  a.run("state.selectedResort='kirkwood';drawSnowReports(snowSnapshot)");
  assert.match(words(a.elements.get('snowReports').innerHTML),/PRIOR REPORT.*24h 18″/);
- const badge=a.run("geoMap.pastDays=7;geoMarkerShape({kind:'pastSnowfall',displayValue:'48″',known:true,older:true})");
- assert.match(badge,/7D PRIOR/);
+ const badge=a.run("geoMap.pastDays=7;geoMarkerShape({kind:'pastSnowfall',displayValue:'48″',known:true,older:true,at:'2026-12-27T13:36:00Z'})");
+ assert.match(badge,/Dec 27/);
  assert.doesNotMatch(badge,/7D OLD/);
 });
 
@@ -36,10 +36,10 @@ test('a shared storm report and an undated new snow window never populate a loca
  assert.equal(rose.stations[0].last24,null);
  snap(a,[rose,{id:'alpine',issuedAt,stations:[{name:'Alpine Base',last24:'15'}],combinedTotals:{storm:'39'}}]);
  assert.equal(a.run("pastSnowWindows(wxInfo('rose').station)[6].range"),null);
- assert.match(words(a.run("wxReported(wxInfo('rose'),'last24')")),/Not reported/);
- assert.match(words(a.run("wxReported(wxInfo('alpine'),'storm')")),/39″ Shared/);
- assert.match(words(a.run("wxReported(wxInfo('alpine'),'last7')")),/Not reported/);
- assert.match(words(a.run("sixAreaTable('measured')")),/New snow 30-32″ · window unspecified/);
+ assert.match(words(a.run("wxMeasured(wxInfo('rose'),'last24',true)")),/Not published/);
+ assert.match(words(a.run("wxMeasured(wxInfo('alpine'),'storm',true)")),/Not published/);
+ assert.match(words(a.run("wxMeasured(wxInfo('alpine'),'last7',true)")),/Not published/);
+ assert.match(words(a.run("sixAreaTable('measured')")),/New snow 30-32″ · period unspecified/);
 });
 
 test('a future alert excludes the previous storm and shows the next complete 24h without a leading dash',async()=>{
@@ -48,15 +48,15 @@ test('a future alert excludes the previous storm and shows the next complete 24h
  brief(a,[{id:'kirkwood',issuedAt,event:{start:'2026-12-28T18:00:00Z',end,startVerified:true},
   next24:{inches:null},complete24:{start,end,inches:4.7}}]);
  const table=words(a.run('wxForecastTable(false)'));
- assert.match(table,/Window starts Dec 28.*10:00 AM/);
+ assert.match(table,/Warning has not started Starts Dec 28.*10:00 AM/);
  assert.match(table,/Next full period 4.7″ Dec 28.*4:00 AM .*Dec 29.*4:00 AM PT/);
  assert.doesNotMatch(table,/44″|— Next full period/);
  a.run('wxState.data.reports[0].event.start="2026-12-28T08:00:00Z"');
- assert.match(words(a.run("wxStormReading(wxInfo('kirkwood'))")),/44″ Resort storm total/);
+ assert.match(words(a.run("wxStormReport(wxInfo('kirkwood'))")),/44″ Resort report/);
  a.run('wxState.failed=true');
- assert.doesNotMatch(a.run("wxStormReading(wxInfo('kirkwood'))"),/44″/);
+ assert.doesNotMatch(a.run("wxStormReport(wxInfo('kirkwood'))"),/44″/);
  a.run('wxState.failed=false;wxState.data.reports[0].event.end="2026-12-28T09:30:00Z"');
- assert.doesNotMatch(a.run("wxStormReading(wxInfo('kirkwood'))"),/44″/);
+ assert.doesNotMatch(a.run("wxStormReport(wxInfo('kirkwood'))"),/44″/);
 });
 
 const periods=[
@@ -66,30 +66,32 @@ const periods=[
 const gridData=url=>url.endsWith('/forecast')?{properties:{periods,updateTime:issuedAt,elevation:{unitCode:'wmoUnit:m',value:2616}}}:{};
 test('all six resorts use their own point forecast periods even when quantitative totals are missing',async()=>{
  const a=await setup(),data=await fetchStormBrief(gridData,Date.parse(now));
- assert.equal(new Set(data.reports.map(r=>r.pointSnow.source)).size,6);
+ assert.equal(new Set(data.reports.map(r=>r.snowRanges.source)).size,6);
  brief(a,data.reports);
  for(const r of data.reports){
-  assert.equal(r.pointSnow.source,r.source+'/forecast');
+  assert.equal(r.snowRanges.source,r.source+'/forecast');
   const view=a.run("wxProjection('"+r.id+"')");
   assert.match(view,/&lt;½ in/);
-  assert.match(view,/3–5 in/);
+  assert.match(view,/3–5″/);
   assert.match(view,/8,583 ft/);
+  assert.ok(view.includes('href="'+r.snowRanges.source+'">NWS forecast · 8,583 ft'));
+  assert.match(view,/Compare nearby NWS point forecast/);
   assert.equal(r.complete24.inches,null);
  }
- assert.equal((a.run('wxForecastTable(false)').match(/3–5 in/g)||[]).length,6);
+ assert.equal((a.run('wxForecastTable(false)').match(/3–5″/g)||[]).length,6);
  a.clock.now+=16*60000;
- assert.doesNotMatch(a.run('wxForecastTable(true)'),/3–5 in/);
+ assert.doesNotMatch(a.run('wxForecastTable(true)'),/3–5″/);
 });
 
 test('a failed first snow check leaves the selected mountain’s forecast usable',async()=>{
  const a=await setup();
- brief(a,[{id:'kirkwood',pointSnow:{periods,issuedAt}}]);
+ brief(a,(await fetchStormBrief(gridData,Date.parse(now))).reports.filter(r=>r.id==='kirkwood'));
  a.run("state.view='mountains';state.selectedResort='kirkwood';snowFocusFailed=true;snowSnapshot=null;drawDecisionViews()");
  const report=()=>words(a.elements.get('snowReports').innerHTML);
- assert.match(report(),/Official snow report unavailable.*3–5 in/);
+ assert.match(report(),/3–5″.*Snow widget unavailable/);
  a.run("state.selectedResort='heavenly';drawDecisionViews()");
  assert.match(report(),/Heavenly/);
- assert.doesNotMatch(report(),/3–5 in/);
+ assert.doesNotMatch(report(),/3–5″/);
  assert.match(a.run("periodSnow({detailedForecast:'New snow accumulation of between 1.5 and 3 inches possible.'})"),/1.5–3 in/);
 });
 
@@ -102,6 +104,56 @@ test('unavailable, stale and overlapping point periods cannot create ranges or s
  },Date.parse(now));
  for(const r of data.reports){
   assert.equal(r.complete24.inches,5);
-  assert.equal(r.pointSnow.unavailable,true);
+  assert.equal(r.snowRanges.unavailable,true);
  }
+});
+
+test('Dec 28 pre-warning rows retain the published zero, 48h and depth with independent station names',async()=>{
+ const a=page({now:'2026-12-28T19:42:00Z'});await a.settle();
+ const reports=['kirkwood','alpine','palisades'].map((id,i)=>({id,issuedAt:i?'2026-12-28T17:48:09Z':'2026-12-28T12:39:00Z',stations:[{name:['Resort reporting station','Alpine Base','Palisades Base'][i],last24:'0',last48:i?null:'18',base:['51','43','40'][i]}]}));
+ snap(a,reports);
+ a.run('wxState.data='+JSON.stringify({retrievedAt:'2026-12-28T19:42:00Z',reports:reports.map(({id})=>({id,event:{startVerified:true,start:'2026-12-28T18:00:00Z',end}}))}));
+ for(const mode of ['today','compare','measured']){
+  const rows=a.run("sixAreaTable('"+mode+"')").split('<tr>');
+  for(const r of reports){
+   const row=words(rows.find(t=>t.includes('data-go="resort/'+r.id+'"')));
+   assert.ok(row.includes(r.stations[0].name));assert.match(row,/Before warning/);assert.match(row,/Prior 0″/);
+   if(mode==='measured'){
+    assert.ok(row.includes(r.stations[0].base+'″'));
+    assert.match(row,r.id==='kirkwood'?/Prior 18″/:/Prior 0″ Not published/);
+   }
+  }
+ }
+});
+test('cached range needs verified and identical event boundaries even when period projections remain valid',async()=>{
+ const a=await setup(),r=(await fetchStormBrief(gridData,Date.parse(now))).reports[0];
+ r.event={start,end,startVerified:false};
+ r.snowRanges.eventRange={startTime:start,endTime:end,lowInches:10,highInches:20};
+ brief(a,[r]);
+ const table=()=>words(a.run('wxForecastTable(false)'));
+ assert.doesNotMatch(table(),/10–20″/);assert.match(table(),/3–5″/);
+ a.run('wxState.data.reports[0].event.startVerified=true');
+ assert.match(table(),/10–20″/);
+ a.run("wxState.data.reports[0].event.end='2026-12-29T14:00:00Z'");
+ assert.doesNotMatch(table(),/10–20″/);
+});
+test('a secondary lift headline cannot turn Heavenly holds into running lifts, or override Northstar inventory',async()=>{
+ const a=await setup();
+ const r={lifts:[...Array(11).fill({status:'Open'}),...Array(11).fill({status:'Hold'}),...Array(5).fill({status:'Closed'})],issuedAt,observedAt:now,terrain:{open:95,total:113},publishedSummary:{lifts:{open:22,total:27},matchesOpenPlusHolds:true}};
+ a.run('liftView.reports.heavenly='+JSON.stringify(r));
+ const html=words(a.run("wxLiftCell('heavenly',liftView.reports.heavenly)"));
+ assert.match(html,/11\/27 11 held/);assert.match(html,/Counts differ.*time unknown.*22\/27 lifts.*excluded from the running count/);
+ snap(a,[{id:'northstar',writtenSnow:{reportDate:'2026-12-28',operations:{lifts:{open:15,total:20},trails:{open:94,total:100}}}}]);
+ const north={lifts:[...Array(13).fill({status:'Open'}),...Array(6).fill({status:'Closed'})],issuedAt,observedAt:now,terrain:{open:91,total:105}};
+ assert.match(words(a.run("wxLiftCell('northstar',"+JSON.stringify(north)+")")),/13\/19.*Provisional report.*15\/20 lifts, 94\/100 trails/);
+});
+
+test('mid-station service counts for operating lifts without promising access to upper terrain',async()=>{
+ const a=await setup();
+ const r={lifts:[{id:'990',name:'Treeline Cirque',status:'Open',rawStatus:'Open to Mid-Station Only'},
+  {id:'993',name:'Kangaroo',status:'Open',rawStatus:'Windy Conditions'}],issuedAt,observedAt:now};
+ a.run('liftView.reports.alpine='+JSON.stringify(r));
+ assert.match(words(a.run("wxLiftCell('alpine',liftView.reports.alpine)")),/2\/2.*1 partial/);
+ const zones=a.run("accessFrom('alpine','alpine',liftView.reports).zones");
+ assert.equal(zones.find(x=>x.node==='sherwood').kind,'unsure');
 });

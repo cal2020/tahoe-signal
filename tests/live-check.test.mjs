@@ -6,7 +6,7 @@ const ids=['heavenly','kirkwood','palisades','northstar'];
 function fixture({outage=false,overrides={},publicWriteStatus=null,forgedIdentity=false}={}){
  const bodies={
   '/api/monitor/status':{canManage:false,settings:{enabled:true,emailEnabled:true,resorts:ids},email:{configured:true},lastScheduledRun:{status:'ok',started:stamp}},
-  '/api/roads':{roads:['80','50','88','89','267'].map(id=>({id,status:'clear',report:'Official report',source:'https://roads.dot.ca.gov/?roadnumber='+id,fetchedAt:stamp}))},
+  '/api/roads':{roads:['80','50','88','89','267','28'].map(id=>({id,status:'clear',report:'Official report',source:'https://roads.dot.ca.gov/?roadnumber='+id,fetchedAt:stamp}))},
   '/api/monitor/resorts':{resorts:ids.map(id=>({id,lifts:{total:1,lifts:[{id:'1',status:'Open'}]},liftStale:false,liftObservedAt:stamp}))},
   '/api/weather':{periods:[{temperature:27}]},'/api/cameras':{cameras:[{location:{route:'I-80'}}]},'/api/subscription':{signedIn:false},'/api/monitor/history':{events:[],runs:[]},
  };
@@ -17,7 +17,7 @@ function fixture({outage=false,overrides={},publicWriteStatus=null,forgedIdentit
  return {fetcher,calls};
 }
 test('strict default verifies live sources, scheduled recording and private identity boundaries',async()=>{
- const f=fixture(),r=await checkLive({fetcher:f.fetcher,now});assert.equal(r.status,'passed');assert.equal(r.scope,'live_reports_and_unattended_monitor');assert.equal(r.backgroundService,'verified');assert.equal(r.scheduledAt,stamp);assert.equal(r.highways,5);assert.equal(r.resorts.length,4);assert.equal(r.forgedIdentity,'denied');assert.ok(f.calls.some(c=>c.options.headers?.['oai-authenticated-user-id']));assert.equal(f.calls.filter(c=>c.options.method==='POST').length,5);
+ const f=fixture(),r=await checkLive({fetcher:f.fetcher,now});assert.equal(r.status,'passed');assert.equal(r.scope,'live_reports_and_unattended_monitor');assert.equal(r.backgroundService,'verified');assert.equal(r.scheduledAt,stamp);assert.equal(r.highways,6);assert.equal(r.resorts.length,4);assert.equal(r.forgedIdentity,'denied');assert.ok(f.calls.some(c=>c.options.headers?.['oai-authenticated-user-id']));assert.equal(f.calls.filter(c=>c.options.method==='POST').length,5);
 });
 test('strict check fails on STORAGE_LIMIT unless the narrower scope is explicitly accepted',async()=>{
  const f=fixture({outage:true});await assert.rejects(checkLive({fetcher:f.fetcher,now}),/strict launch verification/);

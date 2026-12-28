@@ -1,3 +1,4 @@
+import {CORRIDOR_NAMES,coverageOnly,withChpCoverage,missingRestrictions,priorRestriction,restrictionRank} from './road-snapshot.js';
 import {scopedRoadReport,routeStatus,isLocalClosure,roadChangeWords,roadSubject,sameRoadReport,pacificStamp} from './road-scope.js';
 import {emailTransportConfigured} from './scheduler.js';
 import {ensureMonitorSchema} from './schema-maintenance.js';
@@ -7,15 +8,23 @@ export {flushOutbox};
 import {subscriptionAPI,unsubscribeAPI,queueSubscriberEvents,eventDecision} from './subscriptions.js';
 import {RESORTS,resortEmail,resortSubscribed,recordResortData,resortStatus} from './resorts.js';
 export async function proxyMonitor(request,env){let u=new URL(request.url);if(request.method==='POST'&&request.headers.get('Origin')&&request.headers.get('Origin')!==u.origin)return json({error:'Cross-origin write denied'},403);let target=new URL(env.BACKGROUND_MONITOR_URL);if(target.protocol!=='https:'||!env.MONITOR_SERVICE_TOKEN)throw Error('Invalid backend configuration');let headers=new Headers({'Authorization':'Bearer '+env.MONITOR_SERVICE_TOKEN,'Content-Type':'application/json'});let user=request.headers.get('oai-authenticated-user-id');if(user)headers.set('oai-authenticated-user-id',user);let email=request.headers.get('oai-authenticated-user-email');if(email)headers.set('oai-authenticated-user-email',email);let result=await fetch(new URL(u.pathname+u.search,target),{method:request.method,headers,redirect:'manual',...(request.method==='POST'?{body:await request.text()}:{}),signal:AbortSignal.timeout(request.method==='GET'?(u.pathname==='/api/monitor/roads'?3000:10000):90000)});if(result.status>=300&&result.status<400){try{await result.body?.cancel()}catch{}return json({error:'Background monitor redirect rejected'},502)}return new Response(result.body,{status:result.status,headers:{'Content-Type':'application/json','Cache-Control':'private, no-store',...(result.headers.get('Retry-After')?{'Retry-After':result.headers.get('Retry-After')}:{})}})}
-const MONITORED_ROADS=['80','50','88','89','267'];
-const ROAD_LABELS={'80':'I-80','50':'US-50','88':'SR-88','89':'SR-89','267':'SR-267'};
+const MONITORED_ROADS=Object.keys(CORRIDOR_NAMES);
+const roadSlots=MONITORED_ROADS.map(()=>'?').join(',');
+const ROAD_LABELS=CORRIDOR_NAMES;
 const json=(value,status=200)=>Response.json(value,{status,headers:{'Cache-Control':'private, no-store'}});
 const runSQL=(db,sql,...args)=>db.prepare(sql).bind(...args).run();
 const firstSQL=(db,sql,...args)=>db.prepare(sql).bind(...args).first();
 async function rowsSQL(db,sql,...args){return (await db.prepare(sql).bind(...args).all()).results||[]}
-const defaults=()=>({id:'owner',enabled:1,roads:JSON.stringify(MONITORED_ROADS),email_enabled:1,updated:new Date().toISOString()});
+const defaults=()=>({id:'owner',enabled:1,roads:JSON.stringify(['80','50','88','89','267']),email_enabled:1,updated:new Date().toISOString()});
 async function settingsFor(db){return await firstSQL(db,'SELECT * FROM monitor_settings WHERE id = ?','owner')||defaults()}
 const emailConfigured=env=>emailTransportConfigured(env);
+function unverifiedDowngrade(old,road,missing){
+ const e=road.evidence;
+ if(!old||!e||(restrictionRank[road.status]??0)>=(restrictionRank[old.status]??0))return false;
+ // A weaker surviving source cannot release a restriction from a lost source.
+ // Incident coverage is independent of verified chain and closure changes.
+ return missing.length>0||e.incomplete||e.bulletinAt===null||e.pointsVerified===false||old.status==='advisory'&&e.chpCovered===false&&!coverageOnly(old,road);
+}
 async function hashReport(report){let bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(report.replace(/\s+/g,' ').trim()));return Array.from(new Uint8Array(bytes),n=>n.toString(16).padStart(2,'0')).join('')}
 function deliveryPayload(env,e){if(e.road?.startsWith('resort:'))return resortEmail(env,e);return {from:env.ALERT_FROM_EMAIL,to:[env.ALERT_TO_EMAIL],subject:'[Tahoe Signal] '+ROAD_LABELS[e.road]+' · '+roadSubject(e,ROAD_LABELS[e.road]),text:ROAD_LABELS[e.road]+' road report changed.\n\nObserved: '+pacificStamp(e.time)+'\nPrevious observation: '+pacificStamp(e.previous_time)+'\nStatus: '+roadChangeWords(e.old_status,e.new_status,ROAD_LABELS[e.road],e.old_report,e.report)+'\n\nNEW REPORT\n'+e.report+'\n\nPREVIOUS REPORT\n'+e.old_report+'\n\nOfficial source: '+e.source+'\nDashboard: https://tahoe-signal.escape4242.chatgpt.site/#history\n\nObservation times are not exact closure or reopening times. Reports may describe scheduled or local segment restrictions. Read the official report before travel.\n\nManage or stop alerts in My alerts on the dashboard.'}}
 export async function runMonitor(env,fetchRoads,fetchResorts=null){
@@ -35,13 +44,34 @@ export async function runMonitor(env,fetchRoads,fetchResorts=null){
   await runSQL(db,'INSERT INTO monitor_runs(id,started,status) VALUES(?,?,?)',id,new Date(now).toISOString(),'running');
   const [roadResult,resortResult]=await Promise.allSettled([fetchRoads(),fetchResorts?fetchResorts():Promise.resolve(null)]);
   if(roadResult.status!=='fulfilled')throw roadResult.reason;
-  const result=roadResult.value,oldRoads=new Map((await rowsSQL(db,'SELECT * FROM road_state WHERE road IN (?,?,?,?,?)',...MONITORED_ROADS)).map(r=>[r.road,r])),writes=[];
+  // During outages only the public status changes. Recover the last verified
+  // status from the matching event, even after several incomplete polls.
+  const previousRoads=await rowsSQL(db,`SELECT s.*,CASE WHEN s.status='unavailable' THEN
+   (SELECT new_status FROM road_events WHERE road=s.road AND time=s.changed ORDER BY rowid DESC LIMIT 1)
+   END AS verified_status FROM road_state s WHERE s.road IN (${roadSlots})`,...MONITORED_ROADS);
+  const result=roadResult.value,oldRoads=new Map(previousRoads.map(r=>[r.road,{...r,status:r.verified_status||r.status}])),writes=[];
   let changes=0;const failed=[];
-  for(const road of result.roads){
-   if(!road.fetchedAt||road.status==='unavailable'){failed.push(road.id);continue}
-   const hash=await hashReport(road.report),old=oldRoads.get(road.id);
+  for(let road of result.roads){
+   if(!Object.hasOwn(CORRIDOR_NAMES,road.id))continue;
+   const old=oldRoads.get(road.id);
+   road=withChpCoverage(old,road);
+   const missing=missingRestrictions(old,road);
+   if(!road.fetchedAt||road.status==='unavailable'||unverifiedDowngrade(old,road,missing)){
+    failed.push(road.id);
+    // Suppress stale current status immediately. No outage or recovery alert.
+    // Preserve the last verified report, observation time and event baseline.
+    if(road.evidence&&oldRoads.has(road.id))writes.push(db.prepare("UPDATE road_state SET status='unavailable' WHERE road=?").bind(road.id));
+    continue
+   }
+   if(missing.length){
+    // A different verified restriction remains active. Keep it visible and
+    // carry the unresolved directions through future polls and restarts.
+    road={...road,report:[road.report,...missing.map(s=>priorRestriction+s)].join('\n')};
+    if(!result.incomplete?.includes(road.id))result.incomplete=[...(result.incomplete||[]),road.id];
+   }
+   const hash=await hashReport(road.report);
    const previousScoped=old?.report?.startsWith('[')?scopedRoadReport(road.id,old.report):null;
-   if(previousScoped&&await hashReport(previousScoped.report)===hash){writes.push(db.prepare('UPDATE road_state SET hash=?,status=?,report=?,observed=?,source=? WHERE road=?').bind(hash,road.status,road.report,road.fetchedAt,road.source,road.id));continue}
+   if(coverageOnly(old,road)||previousScoped&&await hashReport(previousScoped.report)===hash){writes.push(db.prepare('UPDATE road_state SET hash=?,status=?,report=?,observed=?,source=? WHERE road=?').bind(hash,road.status,road.report,road.fetchedAt,road.source,road.id));continue}
    if(old?.hash===hash){writes.push(db.prepare('UPDATE road_state SET observed=?,source=?,status=? WHERE road=?').bind(road.fetchedAt,road.source,road.status,road.id));continue}
    // A start time that is only added, dropped or rephrased is archived, but nobody is alerted again.
    let reworded=!!old&&old.status===road.status&&sameRoadReport(previousScoped?.report||old.report,road.report,old.observed);
@@ -51,22 +81,22 @@ export async function runMonitor(env,fetchRoads,fetchResorts=null){
    writes.push(db.prepare('INSERT INTO road_events(id,road,time,previous_time,old_status,new_status,old_report,report,source,kind) VALUES(?,?,?,?,?,?,?,?,?,?)').bind(...Object.values(event)),db.prepare('INSERT INTO road_state(road,hash,status,report,observed,changed,source) VALUES(?,?,?,?,?,?,?) ON CONFLICT(road) DO UPDATE SET hash=excluded.hash,status=excluded.status,report=excluded.report,observed=excluded.observed,changed=excluded.changed,source=excluded.source').bind(road.id,hash,road.status,road.report,road.fetchedAt,road.fetchedAt,road.source));
    if(old&&!reworded){changes++;if(cfg.email_enabled&&JSON.parse(cfg.roads).includes(road.id)){const payload=emailConfigured(env)?JSON.stringify(deliveryPayload(env,event)):'';writes.push(db.prepare('INSERT INTO email_outbox(id,event_id,payload,state,created) VALUES(?,?,?,?,?)').bind(event.id,event.id,payload,'queued',event.time))}}
   }
-  // All five road observations commit together in one D1 subrequest. Events and
+  // All road observations commit together in one D1 subrequest. Events and
   // their snapshots/outbox rows remain atomic; batching never skips a change.
   if(writes.length)await db.batch(writes);
   const resortSummary=resortResult.status==='fulfilled'&&resortResult.value?await recordResortData(env,resortResult.value,cfg):{changes:0,failed:resortResult.status==='rejected'?['resort-sources']:[]};
   changes+=resortSummary.changes;
-  const partial=failed.length||resortSummary.failed.length;
+  const partial=failed.length||result.incomplete?.length||resortSummary.failed.length;
   await queueSubscriberEvents(env,cfg);
   const mail=await flushOutbox(env);
-  const detail=JSON.stringify({changes,unavailableRoads:failed,resorts:resortSummary,trigger:env.MONITOR_TRIGGER||'manual',email:{state:mail.state,accepted:mail.accepted,budget:mail.budget||null},storage:{requests:db.__d1Budget.used+2,requestLimit:db.__d1Budget.limit,measured:db.__d1Budget.measured,rowsRead:db.__d1Budget.measured?db.__d1Budget.rowsRead:null,rowsWritten:db.__d1Budget.measured?db.__d1Budget.rowsWritten:null,measurementScope:'Source, fanout and delivery work; row totals exclude final receipt and lease cleanup'}});
+  const detail=JSON.stringify({changes,unavailableRoads:failed,coverage:result.coverage,incomplete:result.incomplete,resorts:resortSummary,trigger:env.MONITOR_TRIGGER||'manual',email:{state:mail.state,accepted:mail.accepted,budget:mail.budget||null},storage:{requests:db.__d1Budget.used+2,requestLimit:db.__d1Budget.limit,measured:db.__d1Budget.measured,rowsRead:db.__d1Budget.measured?db.__d1Budget.rowsRead:null,rowsWritten:db.__d1Budget.measured?db.__d1Budget.rowsWritten:null,measurementScope:'Source, fanout and delivery work; row totals exclude final receipt and lease cleanup'}});
   await runSQL(db,'UPDATE monitor_runs SET finished=?,status=?,detail=? WHERE id=?',new Date().toISOString(),partial?'partial':'ok',detail,id);
-  return {state:partial?'partial':'ok',changes,unavailableRoads:failed,resorts:resortSummary,email:mail};
+  return {state:partial?'partial':'ok',changes,unavailableRoads:failed,...(result.incomplete?{incomplete:result.incomplete}:{}),resorts:resortSummary,email:mail};
  }catch(e){
   await runSQL(db,'UPDATE monitor_runs SET finished=?,status=?,detail=? WHERE id=?',new Date().toISOString(),'failed','Source check or database operation failed',id);throw e;
  }finally{await runSQL(db,"DELETE FROM monitor_locks WHERE name='poll' AND token=?",id)}
 }
-export async function roadSnapshots(env){if(env.BACKGROUND_MONITOR_URL)return (await proxyMonitor(new Request('https://site.internal/api/monitor/roads'),env)).json();if(!env.DB)return {available:false,error:'Archive database not connected'};const roads=await rowsSQL(env.DB,'SELECT * FROM road_state WHERE road IN (?,?,?,?,?) ORDER BY road',...MONITORED_ROADS);return {available:true,roads,retrievedAt:new Date().toISOString()}}
+export async function roadSnapshots(env){if(env.BACKGROUND_MONITOR_URL)return (await proxyMonitor(new Request('https://site.internal/api/monitor/roads'),env)).json();if(!env.DB)return {available:false,error:'Archive database not connected'};const roads=await rowsSQL(env.DB,'SELECT * FROM road_state WHERE road IN ('+roadSlots+') ORDER BY road',...MONITORED_ROADS);return {available:true,roads,retrievedAt:new Date().toISOString()}}
 export async function archiveStatus(env,privateAudit=false){
  if(env.BACKGROUND_MONITOR_URL)return (await proxyMonitor(new Request('https://site.internal/api/monitor/status'),env)).json();
  if(!env.DB)return {available:false,error:'Archive database not connected'};
@@ -92,6 +122,7 @@ export function overnightReport(history,road){
   // Re-evaluate only that known malformed notice; preserve the stored reports.
   if(road==='50'&&/(?:^|\n)is closed from \d{4} hrs each night/i.test(e.report)){const scoped=scopedRoadReport(road,e.report);return scoped.status==='closure'||scoped.status==='chains'||scoped.status==='clear'?scoped.status:'unavailable'}
   // Connector and lane closures were archived as highway closures before December 24, 2026. Stored rows are untouched.
+  if(e.report.includes('Caltrans QuickMap · ')||road.startsWith('nv:'))return e.new_status;
   if(!e.report.startsWith('[')&&e.report.split('\n').some(isLocalClosure))return routeStatus(e.report);
   return /(?:for the winter|seasonal closure|closed for (?:the )?season)/i.test(e.report)?(e.report.startsWith('[')?scopedRoadReport(road,e.report).status:routeStatus(e.report)):e.new_status;
  };
@@ -100,7 +131,7 @@ export function overnightReport(history,road){
  const receipts=[...(history.runs||[]),...(!history.runsTruncated&&history.runBefore?[history.runBefore]:[]),...(history.runAfter?[history.runAfter]:[])].map(run=>{
   const begun=Date.parse(run.started),at=Date.parse(run.finished);let detail;try{detail=typeof run.detail==='string'?JSON.parse(run.detail):run.detail}catch{}
   const unavailable=detail?.unavailableRoads,good=(run.status==='ok'&&(!Array.isArray(unavailable)||!unavailable.includes(road)))||(run.status==='partial'&&Array.isArray(unavailable)&&!unavailable.includes(road));
-  return {begun,at,good:good&&Number.isFinite(begun)&&Number.isFinite(at)&&at>=begun&&at-begun<=maxGap};
+  return {begun,at,good:good&&!detail?.incomplete?.includes(road)&&Number.isFinite(begun)&&Number.isFinite(at)&&at>=begun&&at-begun<=maxGap};
  }).sort((a,b)=>a.begun-b.begun);
  if(receipts.some(r=>!Number.isFinite(r.begun)))return {road,closureMs:0,coveredMs:0,unknownMs:total,incompleteHistory:false};
  // Overlapping runs do not prove a clean observation boundary.

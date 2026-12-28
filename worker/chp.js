@@ -1,0 +1,182 @@
+// CHP lists incidents, not road availability. A listing may outlive a delay,
+// and its disappearance does not establish that a road or lane reopened.
+const CHP_CENTERS={TKCC:'Truckee',SACC:'Sacramento',GGCC:'Bay Area',STCC:'Stockton'};
+const CHP_URL='https://m.chp.ca.gov/incident.aspx';
+const CHP_DISPATCH='https://media.chp.ca.gov/sa_xml/sa.xml';
+const chpPacific=new Intl.DateTimeFormat('en-US',{timeZone:'America/Los_Angeles',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',hourCycle:'h23',minute:'2-digit'});
+function chpTime(match){
+ const [,mon,day,year,h,m,ampm]=match;
+ const month='jan feb mar apr may jun jul aug sep oct nov dec'.split(' ').indexOf(mon.toLowerCase());
+ if(month<0||+h<1||+h>12||+m>59)return null;
+ const hour=+h%12+(/pm/i.test(ampm)?12:0);
+ // Round trip through both Pacific offsets. Reject impossible dates and
+ // ambiguous times around the clock changes instead of guessing an offset.
+ const possible=[7,8].map(offset=>Date.UTC(+year,month,+day,hour+offset,+m)).filter(t=>{
+  const p=Object.fromEntries(chpPacific.formatToParts(t).map(x=>[x.type,x.value]));
+  return +p.year===+year&&+p.month===month+1&&+p.day===+day&&+p.hour===hour&&+p.minute===+m;
+ });
+ return possible.length===1?new Date(possible[0]).toISOString():null;
+}
+function chpScope(center,area,road,location){
+ const segment=area+' '+location;
+ if(center==='GGCC')return road==='80'&&/^(?:Solano|Vallejo|Fairfield|Vacaville|Cordelia)\b/i.test(area)&&!/\b(?:Carquinez|Crockett|Richmond|Oakland|Berkeley)\b/i.test(location)?'return':null;
+ if(center==='STCC')return road==='88'&&/\b(?:Amador|Kirkwood)\b/i.test(area)&&/\b(?:Pine Grove|Pioneer|Hams Station|Cook'?s Station|Peddler Hill|Silver Lake|Caples|Kirkwood|Carson (?:Spur|Pass)|Tragedy Spring|Bear River|Iron (?:Mt|Mtn|Mountain))\b/i.test(segment)?'mountain':null;
+ if(/\b(?:Plumas|Sierraville|Sattley|Graeagle|Canyon Dam|Loyalton|Blairsden|Lake Almanor|Markleeville|Monitor Pass)\b/i.test(segment))return null;
+ if(center==='TKCC')return 'mountain';
+ if(road==='80')return /\b(?:Applegate|Colfax|Gold Run|Blue Canyon|Emigrant Gap|Cisco Grove|Kingvale|Baxter|Nyack|Donner|Truckee)\b/i.test(segment)?'mountain':'return';
+ if(road==='50')return /\b(?:Placerville|Camino|Pollock Pines|Kyburz|Meyers|Echo Summit|Twin Bridges|Tahoe|South Lake)\b/i.test(segment)?'mountain':'return';
+ return /\b(?:Tahoe|Truckee|Emerald Bay|Kings Beach|Kirkwood|Olympic Valley|Alpine Meadows)\b/i.test(segment)?'mountain':null;
+}
+function chpText(html){
+ return html.replace(/<[^>]+>/g,' ').replace(/&(?:nbsp|#160);/gi,' ').replace(/&amp;/gi,'&').replace(/&(?:apos|#39);/gi,"'").replace(/\s+/g,' ').trim();
+}
+function chpFields(body,description){
+ const parts=body.split(/<br\b[^>]*>|<\/(?:h[1-6]|p|div|span|strong|b)>/i).map(chpText).filter(Boolean);
+ if(parts.length>=3){
+  const prefix=parts[0]+' '+parts[1]+' ';
+  if(description.startsWith(prefix))return [parts[0],parts[1],description.slice(prefix.length)];
+ }
+ // Some mobile responses expose the whole link as a single line.
+ const flat=description.match(/^(.+?)\s+(South Lake(?: Tahoe)?|Truckee|Gold Run|Donner Pass|Auburn|Placerville|Grass Valley|(?:East|North|South|West) Sac(?:ramento)?|Sacramento|Woodland|Solano|Vallejo|Vacaville|Fairfield|Cordelia|Amador|Kirkwood)\s+(.+)$/i);
+ return flat?.slice(1);
+}
+function chpRoute(location){
+ // The primary route is before the slash. A cross street, connector,
+ // JWO (just west of) or JEO does not establish a travel direction.
+ const main=location.split('/')[0].trim();
+ const match=main.match(/^(?:\d+\s+)?(?:(WB|EB|NB|SB|Westbound|Eastbound|Northbound|Southbound)\s+)?(I[- ]?80|US[- ]?50|(?:SR|CA)[- ]?(?:28|88|89|267)|(?:Hwy|Highway)\s*(?:28|50|80|88|89|267))\b(?:\s+(W|E|N|S|WB|EB|NB|SB|Westbound|Eastbound|Northbound|Southbound)\b)?/i);
+ if(!match)return null;
+ const [,before,route,after]=match;
+ const direction=before&&after&&before[0].toUpperCase()!==after[0].toUpperCase()?'unknown':(before||after)?(before||after)[0].toUpperCase()+'B':'unknown';
+ return {road:route.replace(/\D/g,''),direction};
+}
+function chpParse(html,center,now){
+ const name=CHP_CENTERS[center];
+ if(html.length>1500000||!chpText(html).includes('Traffic for '+name))return {status:'unknown',reason:'Unrecognized CHP list',rows:[]};
+ const entries=new Map();
+ let malformed=0,valid=0;
+ for(const [,attrs,body] of html.matchAll(/<a\b([^>]*)>([\s\S]*?)<\/a\s*>/gi)){
+  const href=attrs.match(/\bhref\s*=\s*["']?([^"'\s>]+)/i)?.[1];
+  if(!href||!/[?&]id=/i.test(href)){
+   if(/incident\.aspx\?/i.test(href||''))malformed++;
+   continue;
+  }
+  // CHP mobile uses ?id= links relative to this exact incident list page.
+  // Accept only that query or the known CHP incident path, never another origin.
+  const id=href.match(/^(?:(?:(?:https:\/\/m\.chp\.ca\.gov)?\/|\.\/)?incident\.aspx)?\?id=(\d{6}[A-Z]{2}\d{4,6})$/i)?.[1]?.toUpperCase();
+  if(!id||id.slice(6,8)!==center.slice(0,2)){malformed++;continue}
+  const text=chpText(body),date=text.match(/\b([A-Z]{3})\s+(\d{1,2}),?\s+(\d{4})\s+(\d{1,2}):(\d{2})\s*(AM|PM)$/i);
+  const reportedAt=date&&chpTime(date);
+  if(!reportedAt||Date.parse(reportedAt)>now+300000){malformed++;continue}
+  // Preserve field boundaries from the original tags, stripping the timestamp.
+  const fields=chpFields(body,text.slice(0,date.index).trim());
+  if(!fields){if(/\b(?:I[- ]?80|US[- ]?50|(?:SR|CA)[- ]?(?:28|88|89|267))\b/i.test(text))malformed++;else valid++;continue}
+  const [type,area,location]=fields;
+  valid++;
+  const route=chpRoute(location);
+  if(!route)continue;
+  const scope=chpScope(center,area,route.road,location);
+  if(!scope)continue;
+  entries.set(id,{id,center,area,...route,location,type,reportedAt,scope,sourceUrl:CHP_URL+'?id='+id});
+ }
+ if(!valid&&(malformed||!/<li\b[^>]*>\s*<\/li>/i.test(html)||!/Back to Top/i.test(html)))return {status:'unknown',reason:'No verifiable CHP rows',rows:[]};
+ return {status:malformed?'partial':'ok',...(malformed?{reason:'Some CHP rows could not be verified'}:{}),rows:[...entries.values()]};
+}
+// Return bounded operational facts only. Dispatch prose may contain names,
+// phone numbers, plates and unrelated incidents. Never copy it into a response.
+function dispatchSummary(note,incident){
+ const text=note.toUpperCase().replace(/\s+/g,' ').trim()
+  .replace(/^(?:\[(?:\d+|APPENDED, \d{2}:\d{2}:\d{2})\]\s*)+/,'')
+  .replace(/^[A-Z]\d{1,3}-\d{1,4}\s+/,'').replace(/ \[SHARED\]$/,'');
+ if(/^(?:UNK|UNKNOWN) (?:WHAT |WHICH )?(?:LNS|LANES) (?:ARE )?(?:BLOCKED|BLKD)$/.test(text))return 'Lane blockage unknown';
+ const semi=text.match(/^SEMI IN (?:THE )?#?([1-8]) (?:LN|LANE)$/);
+ if(semi)return 'Semi reported in lane '+semi[1];
+ const block=text.match(/^#?([1-8]) (?:LN|LANE) (?:BLOCKED|BLKD)$/);
+ if(block)return 'Lane '+block[1]+' reported blocked';
+ const stop=text.match(/^(?:TRAFFIC )?BREAK IN PLACE(?: - (WB|EB|NB|SB)(?: AT (LYNCH))?)?$/);
+ if(stop&&(!stop[1]||incident.direction==='unknown'||incident.direction===stop[1])){
+  return 'Traffic break reported'+(stop[1]?' '+stop[1]:'')+(stop[2]?' at Lynch':'');
+ }
+ const held=text.match(/^(?:CALTRANS IS )?HOLDING TRAFFIC IN BOTH DIRECTIONS ON (I[- ]?80|US[- ]?50|SR[- ]?(?:28|88|89|267))\b/);
+ if(held&&held[1].replace(/\D/g,'')===incident.road&&!/\b(?:OPEN|RELEASED|CANCELLED|LIFTED|ENDED|NO LONGER)\b/.test(text))return 'Traffic held in both directions';
+}
+function dispatchTime(text){
+ const match=text?.trim().match(/^([A-Z]{3})\s+(\d{1,2})\s+(\d{4})\s+(\d{1,2}):(\d{2})\s*(AM|PM)$/i);
+ return match&&chpTime(match);
+}
+function dispatchDetail(log,incident,now){
+ const location=log.match(/<Location>"([^<]+)"<\/Location>/i)?.[1],route=location&&chpRoute(location);
+ if(route?.road!==incident.road||route.direction!==incident.direction)return;
+ if(dispatchTime(log.match(/<LogTime>"([^<]+)"<\/LogTime>/i)?.[1])!==incident.reportedAt)return;
+ // A newer, unsupported update may supersede an earlier obstruction.
+ // Never fall back to an older lane note or interpret disappearance as release.
+ let latest='',conflict=false;
+ const facts=new Set();
+ for(const [,entry] of log.matchAll(/<details>([\s\S]*?)<\/details>/gi)){
+  const time=dispatchTime(entry.match(/<DetailTime>"([^<]+)"<\/DetailTime>/i)?.[1]);
+  if(!time||Date.parse(time)>now+300000)return;
+  if(time<latest||time<incident.reportedAt||now-Date.parse(time)>7200000)continue;
+  if(time>latest){facts.clear();latest=time;conflict=false}
+  const note=entry.match(/<IncidentDetail>"([^<]*)"<\/IncidentDetail>/i)?.[1];
+  if(!note||note.length>2000)return;
+  if(/\b(?:OPEN(?:ED)?|CLEARED|REOPEN(?:ED)?|RELEASED|CANCELLED|LIFTED|ENDED|NO LONGER|RHS|SHOULDER)\b/i.test(note))conflict=true;
+  const fact=dispatchSummary(note,incident);
+  if(fact)facts.add(fact);
+ }
+ if(!conflict&&facts.size===1)return {summary:[...facts][0],reportedAt:latest,sourceUrl:CHP_DISPATCH};
+}
+// Freshness belongs to the list, not the age of a still-listed incident.
+function freshChpResponse(response,now,requireDate){
+ const age=response.headers.get('age');
+ if(age!==null&&(!/^\d+$/.test(age)||Number(age)>900))return false;
+ const dates=['date','last-modified'].map(k=>response.headers.get(k)).filter(v=>v!==null).map(Date.parse);
+ if(!dates.length)return !requireDate;
+ return dates.every(t=>Number.isFinite(t)&&now-t<=900000&&t-now<=300000);
+}
+async function addChpDetails(incidents,fetcher,now){
+ if(!incidents.length)return;
+ try{
+  const r=await fetcher(CHP_DISPATCH,{headers:{Accept:'application/xml, text/xml','Cache-Control':'no-cache'},signal:AbortSignal.timeout(3000)});
+  if(!r.ok||Number(r.headers.get('content-length'))>3000000||!freshChpResponse(r,now,true))return;
+  const xml=await r.text();
+  if(xml.length>3000000||!/<State>[\s\S]*<\/State>\s*$/i.test(xml))return;
+  const byId=new Map(incidents.map(i=>[i.id,i])),seen=new Set();
+  for(const [,id,log] of xml.matchAll(/<Log\s+ID\s*=\s*"(\d{6}[A-Z]{2}\d{4,6})"\s*>([\s\S]*?)<\/Log>/g)){
+   const incident=byId.get(id);
+   if(!incident)continue;
+   if(seen.has(id)){delete incident.detail;continue}
+   seen.add(id);
+   const detail=dispatchDetail(log,incident,now);
+   if(detail)incident.detail=detail;
+  }
+ }catch{ /* A missing dispatch supplement does not invalidate the mobile listing. */ }
+}
+export async function fetchChpIncidents(fetcher=fetch,now=Date.now(),withDetails=false){
+ const retrievedAt=new Date(now).toISOString();
+ const groups=await Promise.all(Object.entries(CHP_CENTERS).map(async([center,name])=>{
+  const sourceUrl=CHP_URL+'?DispatchId='+center;
+  const unknown=reason=>({center,name,sourceUrl,status:'unknown',reason,rows:[]});
+  // Four centers run concurrently. Reserve 3s for optional dispatch details
+  // within the 13s web deadline. Never retry an HTTP or policy refusal.
+  for(const timeout of [6000,withDetails?3000:5000]){
+   let html;
+   try{
+    const response=await fetcher(sourceUrl,{headers:{Accept:'text/html','Cache-Control':'no-cache'},signal:AbortSignal.timeout(timeout)});
+    if(!response.ok)return unknown('CHP HTTP '+response.status);
+    if(!freshChpResponse(response,now,!!response.url))return unknown('Stale or invalid CHP response time');
+    html=await response.text();
+   }catch(error){
+    if(/NotAllowedError|SecurityError|denied|blocked|not allowed|forbidden|unauthorized|restricted|EACCES|EPERM/i.test(String(error)))break;
+    if(!/TimeoutError|AbortError|NetworkError|TypeError/.test(error?.name)&&!/timed? ?out|network|socket|fetch failed|ECONN|EAI_AGAIN|ETIMEDOUT/i.test(String(error)))break;
+    continue;
+   }
+   try{return {center,name,sourceUrl,...chpParse(html,center,+now)}}
+   catch{return unknown('Unrecognized CHP list')}
+  }
+  return unknown('CHP request failed');
+ }));
+ const coverage=groups.map(({rows,...source})=>({...source,count:rows.length}));
+ const incidents=groups.flatMap(g=>g.rows).sort((a,b)=>b.reportedAt.localeCompare(a.reportedAt));
+ if(withDetails)await addChpDetails(incidents,fetcher,+now);
+ return {retrievedAt,incidents,coverage,partial:coverage.some(c=>c.status!=='ok'),unavailable:coverage.every(c=>c.status==='unknown')};
+}

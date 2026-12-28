@@ -30,13 +30,13 @@ test('history baseline seeks each supported stream instead of rescanning the ent
  assert.ok(history.baseline.every(e=>e.time==='2026-12-04T23:00:00.000Z'));
  assert.equal(history.baseline.find(e=>e.road==='80').id,'latest-80');
  const baseline=spy.queries.filter(q=>q.query.includes('time=(SELECT'));
- assert.equal(baseline.length,9);
+ assert.equal(baseline.length,17);
  const plan=plans(DB,baseline);
  assert.doesNotMatch(plan,/CORRELATED|SCAN road_events/);
  assert.match(plan,/SEARCH road_events USING (?:COVERING )?INDEX events_road_time/);
 });
 
-test('public road snapshots read only five state keys, regardless of history and subscriber count',async()=>{
+test('public road snapshots read only road state keys, regardless of history and subscriber count',async()=>{
  const DB=database(),now=new Date().toISOString();
  for(const road of ['80','50','88','89','267','resort:heavenly','resort:heavenly:relay'])DB.sql.prepare('INSERT INTO road_state VALUES(?,?,?,?,?,?,?)').run(road,'hash','clear','report',now,now,'https://example.test');
  const spy=observed(DB),response=await monitorAPI(new Request('https://test/api/monitor/roads'),{DB:spy});

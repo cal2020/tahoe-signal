@@ -91,14 +91,43 @@ export function nevadaPublicQuery(route){
  const url=new URL('https://www.nvroads.com/List/GetData/RoadConditions');
  url.searchParams.set('query',JSON.stringify({columns,order:[{column:1,dir:'asc'}],start:0,length:100,search:{value:route}}));url.searchParams.set('lang','en');return url.href;
 }
-export function parseNevadaRoads(route,body){
+// Nevada 511's web list prints local wall time. Never parse that text in the
+// server's time zone. Round-trip both offsets to reject DST gaps and folds.
+const nvPacificTime=new Intl.DateTimeFormat('en-US',{timeZone:'America/Los_Angeles',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',hourCycle:'h23',minute:'2-digit'});
+function nevadaObservedAt(value){
+ if(typeof value!=='string')return null;
+ const text=value.trim();
+ const iso=text.match(/^(\d{4})-(\d{2})-(\d{2})T(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/);
+ if(iso){
+  const t=Date.parse(text),date=new Date(Date.UTC(+iso[1],+iso[2]-1,+iso[3]));
+  return Number.isFinite(t)&&date.toISOString().slice(0,10)===text.slice(0,10)?new Date(t).toISOString():null;
+ }
+ const local=text.match(/^(\d{1,2})\/(\d{1,2})\/(\d{2}|\d{4}),?\s+(\d{1,2}):([0-5]\d)\s*(AM|PM)(?:\s+(PST|PDT|PT))?$/i);
+ if(!local)return null;
+ const [,month,day,y,h,minute,ampm,zone]=local;
+ if(+h<1||+h>12)return null;
+ const year=y.length===2?2000+(+y):+y,hour=+h%12+(/^pm$/i.test(ampm)?12:0);
+ const offsets=/^pst$/i.test(zone)?[8]:/^pdt$/i.test(zone)?[7]:[7,8];
+ const times=offsets.map(offset=>Date.UTC(year,+month-1,+day,hour+offset,+minute)).filter(t=>{
+  const p=Object.fromEntries(nvPacificTime.formatToParts(t).map(x=>[x.type,x.value]));
+  return +p.year===year&&+p.month===+month&&+p.day===+day&&+p.hour===hour&&+p.minute===+minute;
+ });
+ return times.length===1?new Date(times[0]).toISOString():null;
+}
+export function nevadaObservation(row,now=Date.now()){
+ const observedAt=nevadaObservedAt(row.lastUpdated),age=now-Date.parse(observedAt);
+ // Use the same 30-minute validity and 5-minute clock tolerance as the
+ // road feed. A successful retrieval cannot extend a segment's lifetime.
+ return {...row,observedAt,stale:!!row.stale||!Number.isFinite(age)||age>30*60000||age< -5*60000};
+}
+export function parseNevadaRoads(route,body,now=Date.now()){
  if(!NV_ROUTES.includes(route)||!Array.isArray(body?.data)||!Number.isFinite(body.recordsFiltered)||body.recordsFiltered!==body.data.length)throw Error('Incomplete or invalid Nevada report');
  const rows=body.data.filter(r=>r.area==='Reno'&&String(r.roadway).split(' (')[0]===route).filter(r=>{
   const loc=String(r.description||'');
   if(route==='I-80')return /California border|WA-5|Mogul|Robb Dr|Keystone Ave|McCarran Blvd East/i.test(loc)&&!/Mustang|USA Pkwy|Exit 2[3-9]|Exit [3-9][0-9]/i.test(loc);
   if(route==='US-50')return /California border|Glenbrook|SR-28|Carson City line|Mile Marker CC-[16]/i.test(loc)&&!/Dayton|Fallon|Stagecoach|Arrowhead|SR-341|US-95|US-50-ALT/i.test(loc);
   return true;
- }).map(r=>({id:String(r.id??r.DT_RowId),segment:String(r.description),status:String(r.primaryCondition||'No Report'),lastUpdated:r.lastUpdated||null,stale:!!r.stale,secondary:Array.isArray(r.secondaryConditions)?r.secondaryConditions.filter(x=>typeof x==='string'):[]}));
+ }).map(r=>nevadaObservation({id:String(r.id??r.DT_RowId),segment:String(r.description),status:String(r.primaryCondition||'No Report').trim()||'No Report',lastUpdated:typeof r.lastUpdated==='string'?r.lastUpdated:null,stale:!!r.stale,secondary:Array.isArray(r.secondaryConditions)?r.secondaryConditions.filter(x=>typeof x==='string'):[]},now));
  if(!rows.length)throw Error('No verified Tahoe access segments');
  return rows;
 }

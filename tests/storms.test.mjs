@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {fetchStormBrief,stormWindows} from '../worker/storms.js';
 import worker from '../worker/index.js';
+import {page} from './page-harness.mjs';
 
 const base=Date.parse('2026-12-26T12:00:00Z'),hour=3600000;
 const at=h=>new Date(base+hour*h).toISOString();
@@ -66,9 +67,66 @@ const active={status:'Actual',event:'Winter Storm Warning',sent:at(3),onset:at(3
 const original={...active,sent:at(-6),onset:at(0),ends:at(24),messageType:'Alert',
  parameters:{VTEC:['/O.NEW.KREV.WS.W.0007.261226T1200Z-261227T1200Z/']}};
 const alerts=(...features)=>({features:features.map(properties=>({properties}))});
+// Fixture with the Dec 29–Jan 2 warning windows and one inch per six-hour bucket.
+function splitWarnings(url){
+ if(!url.includes('/alerts/active?'))return sample(url);
+ const west=/point=(?:38\.665|39\.15|39\.181),/.test(url);
+ const warning={status:'Actual',event:'Blizzard Warning',sent:at(3),messageType:'Alert',
+  onset:at(west?72:78),ends:at(168),expires:at(70)};
+ const advisory={...warning,event:'Winter Weather Advisory',onset:at(west?6:12),ends:at(72)};
+ return west?alerts(advisory,warning):alerts(warning,advisory);
+}
+test('shared blizzard comparison isolates identical hours without replacing any local advisory, warning or remaining estimate',async()=>{
+ const b=await fetchStormBrief(splitWarnings,base+7*hour),w=b.sharedWarning;
+ assert.equal(w.event,'Blizzard Warning');
+ assert.equal(w.start,at(78));assert.equal(w.end,at(168));assert.equal(w.partial,true);
+ assert.equal(w.rows.length,6);
+ assert.ok(w.rows.every(row=>row.inches===15));
+ assert.equal(w.rows.find(r=>r.id==='kirkwood').start,at(72));
+ assert.equal(w.rows.find(r=>r.id==='heavenly').start,at(78));
+ assert.equal(b.reports[0].event.event,'Winter Weather Advisory');
+ assert.equal(b.reports[0].full.inches,11);
+ assert.equal(b.reports[0].remainingComplete.inches,10);
+ assert.equal(b.reports[1].event.event,'Blizzard Warning');
+ assert.equal(b.reports[1].remaining.inches,15);
+ const a=page({now:at(7)});await a.settle();
+ a.run('wxState.failed=false;wxState.data='+JSON.stringify(b));
+ const html=a.run('wxForecastTable(false)');
+ assert.match(html,/Blizzard Warning · Partial forecast/);
+ assert.match(html,/Dec 29, 10:00 AM – Jan 2, 4:00 AM PT/);
+ assert.match(html,/Dec 29, 4:00 AM – Jan 2, 4:00 AM PT/);
+ assert.match(html,/Do not add these estimates/);
+ assert.equal((a.run('wxSharedWarning()').match(/15″/g)||[]).length,6);
+ assert.doesNotMatch(a.run('wxForecastTable(true)'),/Blizzard Warning · Partial forecast/);
+ a.run('wxState.data.sharedWarning.expires=wxState.data.retrievedAt');
+ assert.equal(a.run('wxSharedWarning()'),'');
+});
+test('unverified onsets, disjoint warnings and duplicated bulletins cannot create a shared period',async()=>{
+ const b=await fetchStormBrief(url=>{
+  if(!url.includes('/alerts/active?'))return sample(url);
+  const warning=splitWarnings(url).features.find(f=>f.properties.event==='Blizzard Warning').properties;
+  if(url.includes('point=38.665,'))return alerts(warning,warning);
+  if(url.includes('point=38.923,'))return alerts({...warning,onset:at(168),ends:at(180)});
+  if(url.includes('point=39.15,'))return alerts({...warning,...active,event:warning.event,ends:at(168)});
+  return alerts({...warning,effective:warning.onset,onset:null});
+ },base+7*hour);
+ assert.equal(b.sharedWarning,null);
+});
+test('shared estimates preserve zero, suppress stale, partial or missing coverage and exclude unverified points',async()=>{
+ const b=await fetchStormBrief(url=>{
+  if(url.includes('point=39.31,'))return alerts({...active,ends:at(168),event:'Blizzard Warning'});
+  if(url.endsWith('91,62'))return {properties:grid(values.filter((_,i)=>i!==15))};
+  if(url.endsWith('37,80'))return {properties:{...grid(),updateTime:at(-13)}};
+  if(url.endsWith('31,95'))return {properties:grid(values.map(v=>({...v,value:0})))};
+  if(url.endsWith('89,85'))return {properties:grid([{validTime:at(72)+'/PT12H',value:25.4},...values.slice(14)])};
+  return splitWarnings(url);
+ },base+7*hour);
+ assert.deepEqual(Object.fromEntries(b.sharedWarning.rows.map(r=>[r.id,r.inches])),
+  {kirkwood:null,heavenly:null,northstar:0,alpine:null,palisades:15});
+});
 function sample(url){
  if(url.includes('/products/')){
-  const office=url.includes('/REV/')?'REV':'STO';
+  const office=url.includes('/REV/')?'REV':url.includes('/MTR/')?'MTR':'STO';
   return {issuingOffice:'K'+office,productCode:'AFD',issuanceTime:at(2),productText:'.KEY MESSAGES...\n* Heavy snow\n  in the Sierra.\n\n&&\n.DISCUSSION...\nSnow Probabilities:\n* 50-70% of 4+ feet in the Tahoe Basin\n* 80+% of 4+ feet for the passes.\n\n.AVIATION...\nOther details.'};
  }
  if(url.includes('/alerts/active?'))return alerts({...active,event:'High Wind Warning'}, {...active,status:'Test'},{...active,expires:at(4)},active);
@@ -76,7 +134,7 @@ function sample(url){
  if(url.includes('/gridpoints/'))return {properties:grid()};
  throw Error(url);
 }
-test('all six separate grids, direct point-matched alerts and both NWS discussions',async()=>{
+test('all six separate grids, direct point-matched alerts and all three NWS discussions',async()=>{
  const r=await fetchStormBrief(sample,base+7*hour);
  assert.deepEqual(r.reports.map(row=>row.id),['kirkwood','heavenly','northstar','alpine','palisades','rose']);
  assert.equal(r.reports[3].source,'https://api.weather.gov/gridpoints/STO/89,85');
@@ -89,7 +147,7 @@ test('all six separate grids, direct point-matched alerts and both NWS discussio
   assert.equal(row.event.originalEnd,at(24));assert.equal(row.event.sent,at(3));
   assert.equal(row.full.inches,3);assert.equal(row.remainingComplete.inches,1);
  }
- assert.deepEqual(r.discussions.map(x=>x.office),['REV','STO']);
+ assert.deepEqual(r.discussions.map(x=>x.office),['REV','STO','MTR']);
  for(const item of r.discussions){
   assert.equal(item.summary,'Heavy snow in the Sierra.');
   assert.match(item.outlook,/50-70%.*Tahoe Basin.*80\+%/);
@@ -122,7 +180,7 @@ test('GET route is public and read-only, alternatives route to existing views',a
  assert.equal((await call('/api/storm-brief/private')).status,404);
  const res=await call('/api/storm-brief');
  assert.equal(res.status,200);assert.match(res.headers.get('Cache-Control'),/public, max-age=120/);
- const data=await res.json();assert.equal(data.reports.length,6);assert.equal(data.discussions.length,2);
+ const data=await res.json();assert.equal(data.reports.length,6);assert.equal(data.discussions.length,3);
  for(const [link,dest] of [['/weather','weather'],['/storms','weather'],['/today','overview'],['/plan','plan'],['/more','more']]){
   assert.equal((await call(link)).headers.get('Location'),'https://example.org/#'+dest);
  }
@@ -133,7 +191,7 @@ test('a newly issued update never inherits the previous discussion under a curre
   return sample(url);
  },base+7*hour);
  for(const d of r.discussions){
-  assert.equal(d.summary,'Heavy Sierra snow through tonight.');
+  assert.equal(d.summary,d.office==='MTR'?'Fog in the valley. '.repeat(6).trim():'Heavy Sierra snow through tonight.');
   assert.equal(d.outlook,'');
  }
 });
