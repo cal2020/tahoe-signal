@@ -5,9 +5,9 @@ const listed=app=>[...el(app,'savedRules').innerHTML.matchAll(/<select id="highw
 const choose=(app,road,value)=>el(app,'savedRules').onchange({target:{dataset:{highwayWatch:road},value}});
 test('My alerts lists every highway with its own setting, and Off removes it',async()=>{
  const app=page({now,stored:{'ts-rules':JSON.stringify([{road:'80',kind:'closure'},{road:'80',kind:'chains'},{road:'267',kind:'any'}])}});await app.settle();
- assert.deepEqual(listed(app),[['80','chains+closure'],['50','off'],['88','off'],['89','off'],['267','any']],'rules saved by the earlier form are kept');
+ assert.deepEqual(listed(app),[['80','chains+closure'],['50','off'],['88','off'],['89','off'],['267','any'],['28','off']],'rules saved by the earlier form are kept');
  choose(app,'80','off');assert.deepEqual(rules(app),['267 any']);choose(app,'50','chains');choose(app,'267','closure');assert.deepEqual(rules(app),['50 chains','267 closure']);
- choose(app,'89','chains+closure');assert.deepEqual(rules(app).slice(-2),['89 chains','89 closure']);app.run('renderRules()');assert.deepEqual(listed(app).map(r=>r[1]),['off','chains','off','chains+closure','closure']);
+ choose(app,'89','chains+closure');assert.deepEqual(rules(app).slice(-2),['89 chains','89 closure']);app.run('renderRules()');assert.deepEqual(listed(app).map(r=>r[1]),['off','chains','off','chains+closure','closure','off']);
  choose(app,'89','everything');choose(app,'5','any');assert.equal(rules(app).length,4,'unknown roads and settings are ignored');
  assert.deepEqual(app.run('JSON.stringify(pushWatchConfig().filter(w=>w.kind==="road"&&w.road==="89").map(w=>w.mode))'),'["chains","closure"]','phone notifications use the same list');
 });

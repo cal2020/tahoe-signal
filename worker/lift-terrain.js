@@ -1,5 +1,5 @@
 // Public operational reports, independent of storage, subscriptions and email delivery.
-import {RESORTS,extractVailLiftFeed} from './resorts.js';
+import {RESORTS,extractVailLiftFeed,withVailSummary,palisadesOperating} from './resorts.js';
 import {parseRoseSnow} from './snow.js';
 const OPS_ROSE='https://skirose.com/feed/snow-report-xml';
 const OPS_PAL=RESORTS.palisades.liftSource;
@@ -19,13 +19,13 @@ export function parseVailOperations(html,id){
  const trails=opsUnique((feed.GroomingAreas||[]).flatMap(a=>(a.Trails||[]).filter(t=>t.Id!=null&&t.TrailType==='Skiing').map(t=>({id:String(t.Id),name:String(t.Name),area:opsText(a.Name),status:t.IsOpen===true?'Open':t.IsOpen===false?'Closed':'Unknown',difficulty:opsText(t.Difficulty),groomed:t.IsGroomed===true}))));
  const hours=opsText(html.match(/class="[^"]*terrain_summary__hours_body[^"]*"[^>]*>([\s\S]*?)<\/div>/i)?.[1]).replace(/^OPEN\s*/i,'')||null;
  let notice=null;try{const a=JSON.parse(html.match(/FR\.sitewideAlertData\s*=\s*([^\n]+);/)?.[1]||'{}').SitewideAlert;const msg=opsText(a?.TitleAndBody);if(msg)notice={text:msg.slice(0,1200),source:RESORTS[id].liftSource,issuedAt:null}}catch{}
- return opsReport(id,RESORTS[id].liftSource,issuedAt,lifts,trails.length?trails:null,{notice,hours,hoursSource:RESORTS[id].liftSource,terrainNote:'Counts from the resort’s listed skiing trails (not lift availability).'});
+ return withVailSummary(opsReport(id,RESORTS[id].liftSource,issuedAt,lifts,trails.length?trails:null,{notice,hours,hoursSource:RESORTS[id].liftSource,terrainNote:'Counts from the resort’s listed skiing trails (not lift availability).'}),html);
 }
 export function parsePalOperations(data,now=new Date()){
  const r=data.Resorts?.find(x=>x.Name==='Palisades Tahoe');if(!r||!Array.isArray(r.MountainAreas))throw Error('Invalid Palisades feed');
  const day=new Intl.DateTimeFormat('en-US',{timeZone:'America/Los_Angeles',weekday:'long'}).format(now);
  return Object.entries(OPS_AREAS).map(([id,names])=>{
-  const areas=r.MountainAreas.filter(a=>names.includes(a.Name)),lifts=opsUnique(areas.flatMap(a=>(a.Lifts||[]).filter(l=>l.Id!=null&&l.Name).map(l=>({id:String(l.Id),name:l.Name,area:a.Name,status:opsStatus(l.StatusEnglish||l.Status),rawStatus:opsText(l.Status),openTime:opsTime(l.Hours?.[day]?.Open),closeTime:opsTime(l.Hours?.[day]?.Close),updatedAt:opsDate(l.UpdateDate)}))));
+  const areas=r.MountainAreas.filter(a=>names.includes(a.Name)),lifts=opsUnique(areas.flatMap(a=>(a.Lifts||[]).filter(l=>l.Id!=null&&l.Name).map(l=>({id:String(l.Id),name:l.Name,area:a.Name,status:palisadesOperating(l)?'Open':opsStatus(l.StatusEnglish||l.Status),rawStatus:opsText(l.Status),openTime:opsTime(l.Hours?.[day]?.Open),closeTime:opsTime(l.Hours?.[day]?.Close),updatedAt:opsDate(l.UpdateDate)}))));
   const trails=opsUnique(areas.flatMap(a=>(a.Trails||[]).filter(t=>t.Id!=null&&t.Name).map(t=>({id:String(t.Id),name:t.Name,area:a.Name,status:opsStatus(t.StatusEnglish||t.Status),difficulty:opsText(t.Difficulty),groomed:t.Grooming==='Yes',updatedAt:opsDate(t.UpdateDate)}))));
   const report=opsReport(id,OPS_PAL,opsDate(r.LastUpdate||data.LastUpdate),lifts,trails.length?trails:null,{hours:null,terrainNote:'Individual ski-area trails; shared resort-wide totals are not used.'});
   // The source has explicit aggregate counts; if the named trails differ show both rather than hiding the discrepancy.

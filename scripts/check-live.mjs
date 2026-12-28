@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {existsSync,readFileSync} from 'node:fs';
 import {pathToFileURL} from 'node:url';
 const ORIGIN='https://tahoe-signal.escape4242.chatgpt.site';
-const ROADS=['80','50','88','89','267'];
+const ROADS=['80','50','88','89','267','28'];
 // Reports whether production runs this checkout. Publishing is a separate step, so a mismatch warns instead of failing.
 export async function buildState({fetcher=fetch,origin=ORIGIN,expected}={}){let deployed=null;try{const r=await fetcher(origin+'/api/version',{signal:AbortSignal.timeout(15000)});if(r.status===200)deployed=(await r.json()).build||null}catch{}return {deployed,expected:expected||null,current:!!expected&&deployed===expected}}
 const RESORTS=['heavenly','kirkwood','palisades','northstar'];
@@ -23,7 +23,7 @@ export async function checkLive({fetcher=fetch,origin=ORIGIN,allowStorageOutage=
  for(const [index,label]of [[1,'Highways'],[2,'Resorts'],[3,'Weather'],[4,'Cameras'],[5,'Anonymous signup']])assert.equal(responses[index].status,200,label);
  const roads=roadRead.body,resorts=resortRead.body,weather=weatherRead.body,cameras=cameraRead.body,subscription=signupRead.body;
  const fresh=(value,label)=>{const at=Date.parse(value);assert.ok(Number.isFinite(at)&&now-at<600000&&at<=now+60000,label+' must be a fresh observation')};
- for(const id of ROADS){const road=roads.roads?.find(r=>r.id===id);assert.ok(road&&typeof road.report==='string'&&road.report.length>0,id+' report');assert.ok(['clear','chains','closure','advisory','report'].includes(road.status),id+' source unavailable');fresh(road.fetchedAt,id+' highway');assert.ok(String(road.source).startsWith('https://roads.dot.ca.gov/'),id+' official source')}
+ for(const id of ROADS){const road=roads.roads?.find(r=>r.id===id);assert.ok(road&&typeof road.report==='string'&&road.report.length>0,id+' report');assert.ok(['clear','chains','closure','hold','advisory','report'].includes(road.status),id+' source unavailable');fresh(road.fetchedAt,id+' highway');assert.ok(['https://roads.dot.ca.gov/','https://quickmap.dot.ca.gov/'].some(prefix=>String(road.source).startsWith(prefix)),id+' official source')}
  for(const id of RESORTS){const r=resorts.resorts?.find(r=>r.id===id);assert.ok(r?.lifts?.total>0&&Array.isArray(r.lifts.lifts)&&r.lifts.lifts.length>0,id+' lift feed');assert.equal(r.liftStale,false,id+' stale lift feed');fresh(r.liftObservedAt,id+' resort')}
  assert.ok(weather.periods?.length>0&&Number.isFinite(weather.periods[0].temperature),'NWS forecast must contain a real temperature');
  assert.ok(cameras.cameras?.length>0,'Caltrans must return Tahoe cameras');

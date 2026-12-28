@@ -30,11 +30,55 @@ test('backend mutations invalidate read snapshots and failed requests are not ca
  assert.equal((await(await background.fetch(request(),env)).json()).settings.enabled,false);
  const bad=envFor(unavailable);assert.equal((await background.fetch(request(),bad)).status,503);bad.DB=DB;assert.equal((await background.fetch(request(),bad)).status,200);
 });
-test('database outages retain live Caltrans reports and coalesce fallback fetches without claiming archived coverage',async()=>{
- let reads=0;globalThis.fetch=async url=>{
-  if(new URL(url).hostname==='backend.test')return Response.json({code:'STORAGE_LIMIT'},{status:503});reads++;return new Response('<p>[IN THE NORTHERN CALIFORNIA AREA &amp; SIERRA NEVADA]</p><p>No traffic restrictions are reported for this area.</p>');
+const caRoads=['80','50','88','89','267','28'];
+const dispatches={TKCC:'Truckee',SACC:'Sacramento',GGCC:'Bay Area',STCC:'Stockton'};
+const roadEnv={BACKGROUND_MONITOR_URL:'https://backend.test',MONITOR_SERVICE_TOKEN:'key'};
+function checkpointFixture(district){
+ const stamp=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Los_Angeles',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',hourCycle:'h23',minute:'2-digit',second:'2-digit'});
+ const p=Object.fromEntries(stamp.formatToParts(Date.now()).map(v=>[v.type,v.value]));
+ const recordTimestamp={recordDate:[p.year,p.month,p.day].join('-'),recordTime:[p.hour,p.minute,p.second].join(':')};
+ const points=district==='10'?[['SR-88','Kirkwood',38.70,-120.07]]:[
+  ['I-80','Donner Summit',39.34,-120.33],['US-50','Meyers',38.85,-120.02],
+  ['SR-89','Emerald Bay',38.95,-120.10],['SR-267','Northstar',39.28,-120.11],['SR-28','Kings Beach',39.24,-120.03]
+ ];
+ return Response.json({data:points.map(([route,locationName,latitude,longitude],index)=>({cc:{
+  inService:'true',index:district+'-'+index,recordTimestamp,statusData:{status:'R-0'},
+  location:{route,locationName,latitude,longitude,direction:['SR-89','SR-267'].includes(route)?'North':'West'}
+ }}))});
+}
+function roadSources(mode){
+ const counts=new Map();
+ globalThis.fetch=async url=>{
+  const u=new URL(url);
+  if(u.hostname==='backend.test')return Response.json({code:'STORAGE_LIMIT'},{status:503});
+  const key=u.hostname==='roads.dot.ca.gov'?'road:'+u.searchParams.get('roadnumber'):
+   u.hostname==='cwwp2.dot.ca.gov'?'checkpoint:'+u.pathname.match(/\/d(\d+)\/cc\//)?.[1]:
+   u.hostname==='m.chp.ca.gov'?'dispatch:'+u.searchParams.get('DispatchId'):'unexpected';
+  const count=(counts.get(key)||0)+1;
+  counts.set(key,count);
+  if(mode==='persistent'||mode==='transient'&&key.startsWith('road:')&&count===1)return new Response('Unavailable',{status:503});
+  if(key.startsWith('checkpoint:'))return checkpointFixture(key.split(':')[1]);
+  if(key.startsWith('dispatch:'))return new Response('<h2>Traffic for '+dispatches[key.split(':')[1]]+'</h2><ul><li></li></ul><a>Back to Top</a>');
+  return new Response('<p>[IN THE NORTHERN CALIFORNIA AREA &amp; SIERRA NEVADA]</p><p>No traffic restrictions are reported for this area.</p>');
  };
- try{const env={BACKGROUND_MONITOR_URL:'https://backend.test',MONITOR_SERVICE_TOKEN:'key'};const responses=await Promise.all(Array.from({length:10},()=>site.fetch(new Request('https://site.test/api/roads'),env)));const d=await responses[0].json();assert.equal(d.archiveAvailable,false);assert.equal(d.roads.length,5);assert.ok(d.roads.every(r=>r.fetchedAt&&r.status==='clear'));assert.equal(reads,5)}finally{globalThis.fetch=before}
+ return attempts=>{
+  const expected=new Map(caRoads.map(id=>['road:'+id,attempts]));
+  for(const district of [3,10])expected.set('checkpoint:'+district,1);
+  for(const id of Object.keys(dispatches))expected.set('dispatch:'+id,1);
+  assert.deepEqual(counts,expected);
+ };
+}
+test('database outages retain live Caltrans reports and coalesce fallback fetches without claiming archived coverage',async()=>{
+ const verifyReads=roadSources();
+ try{
+  const responses=await Promise.all(Array.from({length:10},()=>site.fetch(new Request('https://site.test/api/roads'),roadEnv)));
+  for(const response of responses){
+   const d=await response.json();assert.equal(d.archiveAvailable,false);
+   assert.deepEqual(d.roads.map(r=>r.id),caRoads);
+   assert.ok(d.roads.every(r=>r.fetchedAt&&r.status==='clear'&&r.evidence.pointsVerified&&r.evidence.chpCovered));
+  }
+  verifyReads(1);
+ }finally{globalThis.fetch=before}
 });
 
 test('anonymous signup remains reachable without storage and cannot mutate a subscription',async()=>{const env={DB:unavailable};const r=await site.fetch(new Request('https://site.test/api/subscription'),env);assert.equal(r.status,200);assert.equal((await r.json()).signedIn,false);assert.equal((await site.fetch(new Request('https://site.test/api/subscription',{method:'POST'}),env)).status,401)});
@@ -42,13 +86,24 @@ test('anonymous signup remains reachable without storage and cannot mutate a sub
 test('dashboard proxy preserves safe retry guidance for a storage outage',async()=>{globalThis.fetch=async()=>Response.json({code:'STORAGE_LIMIT'},{status:503,headers:{'Retry-After':'60'}});try{const r=await site.fetch(new Request('https://site.test/api/subscription',{headers:{'oai-authenticated-user-id':'alice','oai-authenticated-user-email':'alice@example.test'}}),{BACKGROUND_MONITOR_URL:'https://backend.test',MONITOR_SERVICE_TOKEN:'key'});assert.equal(r.status,503);assert.equal(r.headers.get('Retry-After'),'60')}finally{globalThis.fetch=before}});
 
 
-test('cold live road fallback retries each failed source once and coalesces concurrent visitors',async()=>{
- const {default:coldSite}=await import('../dist/server/index.js?cold-road-retry');const counts=new Map();globalThis.fetch=async url=>{
-  const u=new URL(url);if(u.hostname==='backend.test')return Response.json({code:'STORAGE_LIMIT'},{status:503});const id=u.searchParams.get('roadnumber'),count=(counts.get(id)||0)+1;counts.set(id,count);if(count===1)return new Response('Transient upstream unavailable',{status:503});return new Response('<p>[IN THE NORTHERN CALIFORNIA AREA &amp; SIERRA NEVADA]</p><p>No traffic restrictions are reported for this area.</p>');
- };
- try{const env={BACKGROUND_MONITOR_URL:'https://backend.test',MONITOR_SERVICE_TOKEN:'key'},results=await Promise.all(Array.from({length:5},()=>coldSite.fetch(new Request('https://site.test/api/roads'),env)));const d=await results[0].json();assert.equal(d.archiveAvailable,false);assert.ok(d.roads.every(r=>r.fetchedAt&&r.status==='clear'));assert.equal(counts.size,5);assert.ok([...counts.values()].every(count=>count===2));}finally{globalThis.fetch=before}
+test('cold live road fallback retries each failed bulletin once and coalesces supplemental reads for concurrent visitors',async()=>{
+ const {default:coldSite}=await import('../dist/server/index.js?cold-road-retry');
+ const verifyReads=roadSources('transient');
+ try{
+  const results=await Promise.all(Array.from({length:5},()=>coldSite.fetch(new Request('https://site.test/api/roads'),roadEnv)));
+  const d=await results[0].json();assert.equal(d.archiveAvailable,false);
+  assert.deepEqual(d.roads.map(r=>r.id),caRoads);
+  assert.ok(d.roads.every(r=>r.fetchedAt&&r.status==='clear'));
+  verifyReads(2);
+ }finally{globalThis.fetch=before}
 });
 test('persistent source failures stop after the bounded retry and never produce verified roads',async()=>{
- const {default:coldSite}=await import('../dist/server/index.js?persistent-road-failure');let reads=0;globalThis.fetch=async url=>{if(new URL(url).hostname==='backend.test')return Response.json({code:'STORAGE_LIMIT'},{status:503});reads++;return new Response('Unavailable',{status:503})};
- try{const r=await coldSite.fetch(new Request('https://site.test/api/roads'),{BACKGROUND_MONITOR_URL:'https://backend.test',MONITOR_SERVICE_TOKEN:'key'}),d=await r.json();assert.equal(reads,10);assert.ok(d.roads.every(r=>r.status==='unavailable'&&!r.fetchedAt));}finally{globalThis.fetch=before}
+ const {default:coldSite}=await import('../dist/server/index.js?persistent-road-failure');
+ const verifyReads=roadSources('persistent');
+ try{
+  const r=await coldSite.fetch(new Request('https://site.test/api/roads'),roadEnv),d=await r.json();
+  verifyReads(2);
+  assert.deepEqual(d.roads.map(r=>r.id),caRoads);
+  assert.ok(d.roads.every(r=>r.status==='unavailable'&&!r.fetchedAt));
+ }finally{globalThis.fetch=before}
 });

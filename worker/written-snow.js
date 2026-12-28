@@ -1,0 +1,74 @@
+// Northstar's dated report precedes the operations and forecast sections.
+// Do not infer an observation time, a snow stake, or a 12-hour amount from "overnight".
+const writtenSnowDate=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Los_Angeles',year:'numeric',month:'2-digit',day:'2-digit'});
+const writtenSnowHeader=/\b(January|February|March|April|May|June|July|August|September|October|November|December) (\d{1,2})(?:st|nd|rd|th)?,? (20\d{2})(?: (?:at )?(\d{1,2}):(\d\d) ([AP]M) (P[SD]T))?(?: (?:Reporting )?Station: (Summit reporting|Summit|Base|Mid-mountain))? (?=Snowfall in the past )/gi;
+const writtenSnowLabel=/Snowfall in the past (12 hours?|24 hours?|7 days?)\s*:\s*(\d{1,3}(?:\.\d+)?\s*(?:inch(?:es)?\b|["″])|[-–—]|n\/a\b)\s*/iy;
+function northstarHeader(match){
+ const [,month,day,year,hour,minute,ampm,zone,station]=match;
+ const date=new Date(month+' '+day+', '+year+' UTC');
+ if(!Number.isFinite(+date)||date.getUTCDate()!==Number(day))return null;
+ const reportDate=date.toISOString().slice(0,10);
+ let issuedAt=null;
+ if(hour){
+  if(Number(hour)<1||Number(hour)>12||Number(minute)>59)return null;
+  const h=Number(hour)%12+(/^p/i.test(ampm)?12:0),offset=/PST/i.test(zone)?8:7;
+  const at=+date+(h+offset)*3600000+Number(minute)*60000;
+  const local=new Intl.DateTimeFormat('en-US',{timeZone:'America/Los_Angeles',hour:'2-digit',hourCycle:'h23'}).format(at);
+  if(writtenSnowDate.format(at)!==reportDate||Number(local)!==h)return null;
+  issuedAt=new Date(at).toISOString();
+ }
+ return {reportDate,issuedAt,station:station||null};
+}
+
+function northstarDifferences(written,widget){
+ const differences=[];
+ const t=Date.parse(widget?.issuedAt);
+ const widgetDate=Number.isFinite(t)?writtenSnowDate.format(t):null;
+ for(const station of widget?.stations||[]){
+  for(const field of ['last12','last24','last7']){
+   const value=station?.[field];
+   if(written[field]===null||value==null||value===''||Number(written[field])===Number(value))continue;
+   let reason='unmatched';
+   if(widgetDate&&widgetDate!==written.reportDate)reason='different-date';
+   else if(written.station&&station.name&&station.name!=='Resort reporting station'){
+    const key=name=>name.toLowerCase().replace(/ reporting$/,'');
+    if(key(written.station)!==key(station.name))reason='different-station';
+    else if(written.issuedAt&&Date.parse(written.issuedAt)===t&&Number.isFinite(Number(value)))reason='conflict';
+   }
+   differences.push({field,written:written[field],widget:String(value),widgetStation:station.name||null,widgetIssuedAt:widget.issuedAt||null,reason});
+  }
+ }
+ return differences;
+}
+
+export function northstarWrittenSnow(html,widget=null,now=Date.now()){
+ if(typeof html!=='string'||!Number.isFinite(+now))return null;
+ const text=html.replace(/<!--[\s\S]*?-->|<(script|style)\b[^>]*>[\s\S]*?<\/\1>/gi,' ')
+  .replace(/<[^>]+>/g,' ').replace(/&nbsp;|&#160;/gi,' ').replace(/&quot;|&#34;/gi,'"').replace(/\s+/g,' ').trim();
+ const matches=[...text.matchAll(writtenSnowHeader)];
+ if(matches.length!==1)return null;
+ const match=matches[0],header=northstarHeader(match),today=writtenSnowDate.format(+now);
+ if(!header||header.reportDate>today||Date.parse(header.issuedAt)>+now+300000)return null;
+ const data={...header,previousDay:header.reportDate<today,last12:null,last24:null,last7:null};
+ const fields=new Set();
+ writtenSnowLabel.lastIndex=match.index+match[0].length;
+ let row;
+ while((row=writtenSnowLabel.exec(text))){
+  const field='last'+parseInt(row[1],10);
+  if(fields.has(field))return null;
+  fields.add(field);
+  data[field]=row[2].match(/^\d+(?:\.\d+)?/)?.[0]??null;
+ }
+ if(!fields.size)return null;
+ // This is a provisional narrative, separate from the individual lift feed.
+ const section=text.slice(match.index+match[0].length).split(/\bMountain Operations &(?:amp;)? Terrain\b/i);
+ if(section.length===2){
+  const summary=section[1].split(/\b(?:Snow Conditions|Weather Forecast|Village Events)\b/i)[0];
+  const entries=[...summary.matchAll(/\bCurrently there are (\d{1,3}) of (\d{1,3}) trails and (\d{1,3}) of (\d{1,3}) lifts open\. These figures are provisional\b/gi)];
+  if(entries.length===1){
+   const [t,n,l,m]=entries[0].slice(1).map(Number);
+   if(n>0&&m>0&&t<=n&&l<=m)data.operations={trails:{open:t,total:n},lifts:{open:l,total:m},provisional:true};
+  }
+ }
+ return {...data,differences:northstarDifferences(data,widget)};
+}

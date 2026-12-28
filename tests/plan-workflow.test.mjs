@@ -43,7 +43,7 @@ test('Plan keeps California and Nevada approaches distinct, labels partial repor
  assert.deepEqual(plain(app.run("tripCorridors('northstar','village','east')")),['I-80','80','267']);
  assert.deepEqual(plain(app.run("tripCorridors('heavenly','stage','east')")),['US-50','SR-207']);
  assert.deepEqual(plain(app.run("tripCorridors('kirkwood','timber','lake')")),['89','88']);
- app.run("supplementalState.nevada={data:{retrievedAt:'2026-12-26T18:58:00Z',groups:[{route:'SR-431',segments:[{status:'No Report',segment:'A'},{status:'Chains Required',segment:'B'},{status:'No restrictions',segment:'C',stale:true}]}]}}");
+ app.run("supplementalState.nevada={data:{retrievedAt:'2026-12-26T18:58:00Z',groups:[{route:'SR-431',segments:[{status:'No Report',segment:'A'},{status:'Chains Required',observedAt:'2026-12-26T18:58:00Z',segment:'B'},{status:'No restrictions',segment:'C',stale:true}]}]}}");
  const rose=brief(app,'rose','main');
  assert.match(rose,/NV-431.*Chains Required.*Some segments unknown/);assert.match(rose,/No report · unknown/);assert.doesNotMatch(rose,/No restrictions/);
  app.clock.now+=3600000;assert.match(brief(app,'rose','main'),/NV-431.*Status unknown/);

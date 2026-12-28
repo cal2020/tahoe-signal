@@ -13,9 +13,9 @@ test('an environment flag cannot replace promoted storage proof or create a fres
  try{await assert.rejects(managedStorageEnvironment({...envFor(DB),MAIL_LEDGER_VERIFIED:true}),/not been verified/);assert.equal(network,0)}finally{globalThis.fetch=before}
 });
 test('managed public road reads use the verified local archive and never recurse through Cloudflare',async()=>{
- const DB=database();proof(DB);const now=new Date().toISOString();for(const id of ['80','50','88','89','267'])DB.sql.prepare('INSERT INTO road_state VALUES(?,?,?,?,?,?,?)').run(id,'h','clear','Local verified report',now,now,'https://roads.dot.ca.gov/');
+ const DB=database();proof(DB);const now=new Date().toISOString();for(const id of ['80','50','88','89','267','28'])DB.sql.prepare('INSERT INTO road_state VALUES(?,?,?,?,?,?,?)').run(id,'h','clear','Local verified report',now,now,'https://roads.dot.ca.gov/');
  const calls=[];globalThis.fetch=async input=>{calls.push(String(input));assert.equal(new URL(input).pathname,'/api/monitor/email-config');return Response.json({configured:true,from:'Tahoe <sender@example.test>',to:'owner@example.test'})};
- try{const r=await site.fetch(new Request(base+'/api/roads'),envFor(DB)),body=await r.json();assert.equal(r.status,200);assert.equal(body.roads.length,5);assert.ok(body.roads.every(r=>r.report==='Local verified report'));assert.ok(calls.length<=1);const prepared=await managedStorageEnvironment(envFor(DB));assert.equal(prepared.BACKGROUND_MONITOR_URL,'');assert.equal(prepared.MAIL_LEDGER_VERIFIED,true);assert.equal(prepared.RESEND_API_KEY,undefined)}finally{globalThis.fetch=before}
+ try{const r=await site.fetch(new Request(base+'/api/roads'),envFor(DB)),body=await r.json();assert.equal(r.status,200);assert.deepEqual(body.roads.map(r=>r.id),['80','50','88','89','267','28']);assert.ok(body.roads.every(r=>r.report==='Local verified report'));assert.ok(calls.length<=1);const prepared=await managedStorageEnvironment(envFor(DB));assert.equal(prepared.BACKGROUND_MONITOR_URL,'');assert.equal(prepared.MAIL_LEDGER_VERIFIED,true);assert.equal(prepared.RESEND_API_KEY,undefined)}finally{globalThis.fetch=before}
 });
 test('migration maintenance is disabled outside migrating mode and neither anonymous nor scheduler identity grants import',async()=>{
  const DB={prepare(){throw Error('unauthorized database access')}};
@@ -33,8 +33,20 @@ test('a managed proof outage preserves anonymous sign-in and denies writes witho
  try{const anonymous=await site.fetch(new Request(base+'/api/subscription'),env);assert.equal(anonymous.status,200);assert.equal((await anonymous.json()).signedIn,false);for(const path of ['/api/subscription','/api/monitor/run','/api/monitor/test-email','/mcp']){const r=await site.fetch(new Request(base+path,{method:'POST',body:'{}'}),env);assert.equal(r.status,path==='/api/subscription'?401:403)}assert.equal(calls,0)}finally{globalThis.fetch=before}
 });
 test('public managed road fallback does not depend on proof reads or the email relay',async()=>{
- const env=envFor({prepare(){throw Error('managed database temporarily unavailable')}});let calls=0;globalThis.fetch=async input=>{assert.equal(new URL(input).hostname,'roads.dot.ca.gov');calls++;return new Response('[IN THE NORTHERN CALIFORNIA AREA &amp; SIERRA NEVADA] No traffic restrictions are reported for this area.')};
- try{const r=await site.fetch(new Request(base+'/api/roads'),env),d=await r.json();assert.equal(r.status,200);assert.equal(d.archiveAvailable,false);assert.equal(d.roads.length,5);assert.ok(d.roads.every(road=>road.fetchedAt));assert.equal(calls,5)}finally{globalThis.fetch=before}
+ const env=envFor({prepare(){throw Error('managed database temporarily unavailable')}}),calls=[];
+ globalThis.fetch=async input=>{
+  const host=new URL(input).hostname;
+  calls.push(host);
+  if(host!=='roads.dot.ca.gov')return new Response('Unavailable',{status:503});
+  return new Response('[IN THE NORTHERN CALIFORNIA AREA &amp; SIERRA NEVADA] No traffic restrictions are reported for this area.');
+ };
+ try{
+  const r=await site.fetch(new Request(base+'/api/roads'),env),d=await r.json();
+  assert.equal(r.status,200);assert.equal(d.archiveAvailable,false);
+  assert.deepEqual(d.roads.map(r=>r.id),['80','50','88','89','267','28']);
+  assert.ok(d.roads.every(road=>road.fetchedAt&&road.status==='report'));
+  assert.deepEqual(calls.sort(),[...Array(2).fill('cwwp2.dot.ca.gov'),...Array(4).fill('m.chp.ca.gov'),...Array(6).fill('roads.dot.ca.gov')]);
+ }finally{globalThis.fetch=before}
 });
 test('proof-only public reads never wait for email configuration even when that relay is down',async()=>{
  const DB=database();proof(DB);let calls=0;globalThis.fetch=async()=>{calls++;throw Error('relay is unavailable')};

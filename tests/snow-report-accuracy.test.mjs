@@ -1,0 +1,127 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {page,plain} from './page-harness.mjs';
+import {parseRoseSnow,parseVailSnow,fetchSnowReports} from '../worker/snow.js';
+import {pushSnapshot,pushChange} from '../worker/push.js';
+
+const now='2026-12-28T09:31:00Z',prior='2026-12-27T14:44:00Z';
+const text=s=>s.replace(/<[^>]+>/g,' ').replace(/\s+/g,' ').trim();
+const area=(html,id)=>text(html.split('<tbody>')[1].split('</tr>').find(r=>r.includes('data-go="resort/'+id+'"')));
+async function setup(reports,at=now){
+ const a=page({now:at});await a.settle();
+ a.run('snowFocusFailed=false;snowSnapshot='+JSON.stringify({reports}));
+ return a;
+}
+test('overnight after midnight PT, the last report remains visible without implying current snowfall',async()=>{
+ const a=await setup([{id:'heavenly',issuedAt:prior,stations:[{name:'Reporting stake',overnight:null,last24:'0',last48:7,base:'48–60'}]}]);
+ for(const mode of ['today','compare','measured']){
+  const row=area(a.run("sixAreaTable('"+mode+"')"),'heavenly');
+  assert.match(row,/Last reported · Dec 27, 6:44 AM/);
+  assert.match(row,/Prior 0″/);
+  if(mode==='measured')assert.match(row,/Not published Prior 0″ Prior 7″ Not published Prior 48–60″/);
+ }
+ assert.equal(a.run("wxMeasured(wxInfo('heavenly'),'last24')"),'—');
+ a.run("snowSnapshot.reports[0].issuedAt='2026-12-28T07:59:00Z'");
+ assert.match(area(a.run('sixAreaTable()'),'heavenly'),/Last reported · Dec 27, 11:59 PM/);
+ a.run("snowSnapshot.reports[0].issuedAt='"+now+"'");
+ const updated=area(a.run("sixAreaTable('measured')"),'heavenly');
+ assert.match(updated,/Not published 0″ 7″ Not published 48–60″/);
+ assert.doesNotMatch(updated,/Prior/);
+ a.run('snowFocusFailed=true');
+ assert.match(area(a.run('sixAreaTable()'),'heavenly'),/Prior 0″/);
+});
+test('a missing station, missing amount and real zero remain distinct for shared resort feeds',async()=>{
+ const a=await setup([{id:'alpine',unavailable:true,stations:[]},{id:'palisades',issuedAt:now,stations:[{name:'Palisades Base',sinceLiftsClosed:0,last24:null}],combinedTotals:{storm:42}}]);
+ const table=a.run("sixAreaTable('measured')");
+ assert.match(area(table,'alpine'),/Unavailable/);
+ assert.match(area(table,'palisades'),/0″ Since close Not published/);
+ assert.doesNotMatch(text(table),/42″/);
+});
+test('an older seven-day map marker uses its Pacific report date, not the duration as its age',async()=>{
+ const a=await setup([{id:'kirkwood',issuedAt:'2026-12-28T07:00:00Z',stations:[{name:'Resort',last7:48}]}]);
+ a.run("geoMap.pastDays=7;geoMap.snowDays=0;window.pin=buildGeoRecords().find(r=>r.area==='kirkwood')");
+ assert.match(a.run('window.pin.label'),/48″ · Past 7 days · prior report dated Dec 27, 11:00 PM PT/);
+ assert.match(text(a.run('geoMarkerShape(window.pin,1)')),/48″ Dec 27/);
+ a.run('geoMap.pastDays=5');
+ assert.equal(a.run("buildGeoRecords().find(r=>r.area==='kirkwood').known"),false);
+});
+test('outside-hours wording requires a reliable schedule, a fresh report and zero open or held lifts',async()=>{
+ const a=await setup([]),r={issuedAt:now,observedAt:now,hours:'9AM - 4PM',lifts:[{status:'Closed'},{status:'Scheduled'}]};
+ const lift=patch=>text(a.run("wxLiftCell('heavenly',"+JSON.stringify({...r,...patch})+")"));
+ assert.match(lift({}),/0\/2 Outside operating hours/);
+ assert.match(lift({hours:null,lifts:[{status:'Scheduled',openTime:'8:30 AM',closeTime:'4:00 PM'}]}),/Outside operating hours/);
+ for(const patch of [{hours:null},{hours:'9 - 4'},{hours:'1 AM - 3 AM'},{failedRefresh:true},{lifts:[{status:'Open'}]},{lifts:[{status:'Hold'}]}])assert.doesNotMatch(lift(patch),/Outside operating hours/);
+});
+test('Rose XML leaves the rolling 24h field empty, including true zero, and keeps published ranges',t=>{
+ t.mock.method(Date,'now',()=>Date.parse('2026-12-28T17:30:00Z'));
+ for(const [value,expected] of [['-',null],['0','0'],['3-5"','3-5']]){
+  const xml='<Skirose><Updated_Time>December 28, 2026 6:47 AM PST</Updated_Time><New_Snow>'+value+'</New_Snow><Storm_Total>30–32"</Storm_Total><Base_Depth>48-60"</Base_Depth></Skirose>';
+  const s=parseRoseSnow(xml).stations[0];
+  assert.equal(s.newSnow,expected);assert.equal(s.last24,null);
+  assert.equal(s.storm,'30–32');assert.equal(s.base,'48-60');
+ }
+});
+test('new and cached Rose reports keep unspecified snowfall off the past-24h map and watches identify the window',async()=>{
+ const w={kind:'snow',area:'rose'};
+ for(const station of [{last24:'5'},{newSnow:'5',last24:null}]){
+  const r={id:'rose',issuedAt:now,stations:[{name:'Resort',...station,storm:'30–32',base:'48–60'}]};
+  const a=await setup([r]);
+  const row=area(a.run("sixAreaTable('measured')"),'rose');
+  assert.match(row,/New snow 5″ · period unspecified Not published Not published Not published 30–32″ 48–60″/);
+  assert.match(text(a.run("wxEvidence(wxInfo('rose'),'Mt. Rose')")),/New snow \(period unspecified\) 5″/);
+  a.run('geoMap.pastDays=1;geoMap.snowDays=0');
+  assert.equal(a.run("buildGeoRecords().find(r=>r.area==='rose').known"),false);
+  const snapshot=pushSnapshot(w,{snow:{reports:[r]}},Date.parse(now));
+  assert.deepEqual(snapshot,{'Resort New snow (period unspecified)':'5″','Resort Storm snow':'30–32″'});
+  const previous={...snapshot,'Resort New snow (period unspecified)':'1″'};
+  assert.match(pushChange(w,previous,snapshot).body,/New snow \(period unspecified\)/);
+  a.run("extraWatches=[{kind:'snow',area:'rose'}];watchCompare=(w,x)=>window.changed=x;processSnowWatches(snowSnapshot)");
+  assert.deepEqual(plain(a.run('window.changed')),snapshot);
+ }
+});
+test('forecast identifies future warning, earlier resort total, next complete grid day and Days 3–7 separately',async()=>{
+ const a=await setup([{id:'rose',issuedAt:prior,stations:[{name:'Resort',storm:'30–32'}]}]);
+ const w={start:'2026-12-28T18:00:00Z',end:'2026-12-29T12:00:00Z'};
+ const grid={id:'rose',issuedAt:now,gridElevationFt:9416,event:{...w,startVerified:true},remaining:{...w,inches:4.7},next24:{start:now,end:'2026-12-29T09:31:00Z',inches:null},complete24:{start:'2026-12-28T12:00:00Z',end:w.end,inches:5},nextStorm:{start:'2026-12-30T12:00:00Z',end:'2027-01-04T12:00:00Z',inches:62}};
+ a.run('wxState.failed=false;wxState.data='+JSON.stringify({retrievedAt:now,reports:[grid]}));
+ const row=()=>area(a.run('wxForecastTable(false)'),'rose');
+ assert.match(row(),/Warning has not started Starts Dec 28, 10:00 AM PT/);assert.doesNotMatch(row(),/30–32″/);
+ assert.match(area(a.run("sixAreaTable('measured')"),'rose'),/Prior 30–32″/);
+ assert.match(row(),/4.7″ From warning start Dec 28, 10:00 AM – Dec 29, 4:00 AM PT/);
+ assert.match(row(),/Exact 24h unavailable Next full period 5″ Dec 28, 4:00 AM – Dec 29, 4:00 AM PT/);
+ assert.match(row(),/62″ Dec 30, 4:00 AM – Jan 4, 4:00 AM PT/);
+ a.run('wxState.data.reports[0].next24.inches=0');
+ assert.match(row(),/0″ From check time/);assert.doesNotMatch(row(),/Next full period/);
+});
+const written='<h2>December 28, 2026</h2><p>Snowfall in the past 12 hours: 0 inches</p><p>Snowfall in the past 24 hours: 0 inches</p><p>Snowfall in the past 7 days: 28 inches</p>';
+test('Northstar compares a dated written report and a prior widget without asserting a same-window conflict',async t=>{
+ t.mock.method(Date,'now',()=>Date.parse('2026-12-28T17:30:00Z'));
+ const report=parseVailSnow(written+'\nFR.snowReportData = {"TwentyFourHourSnowfall":{"Inches":"20"},"LastUpdatedText":"Updated December 27, 2026 at 6:56 AM PST"};','northstar');
+ const a=await setup([report],'2026-12-28T17:30:00Z');
+ const row=area(a.run("sixAreaTable('measured')"),'northstar');
+ assert.match(row,/Written report · Dec 28 · time unknown 12h 0″ · 24h 0″ · 7d 28″/);
+ assert.match(row,/Different report dates · 24h written 0″ vs widget 20″/);
+ assert.doesNotMatch(row,/Reports conflict/);
+ report.writtenSnow.differences[0].reason='conflict';
+ a.run('snowSnapshot.reports[0]='+JSON.stringify(report));
+ assert.match(area(a.run("sixAreaTable('measured')"),'northstar'),/Reports conflict/);
+});
+test('Northstar retains its dated written report if the numerical widget fails',async t=>{
+ t.mock.method(Date,'now',()=>Date.parse('2026-12-28T17:30:00Z'));
+ const data=await fetchSnowReports(async url=>{if(url.includes('northstar'))return written;throw Error('offline')});
+ const a=await setup(data.reports,'2026-12-28T17:30:00Z');
+ const row=area(a.run("sixAreaTable('measured')"),'northstar');
+ assert.match(row,/Snow widget unavailable Written report · Dec 28/);
+ assert.match(row,/24h 0″ · 7d 28″/);
+ assert.match(text(a.run("wxEvidence(wxInfo('northstar'),'Northstar')")),/Written report only/);
+});
+test('a fresh written report and an archived widget retain independent timestamps on a failed refresh',async()=>{
+ const a=await setup([{id:'northstar',issuedAt:prior,stations:[{name:'Summit',last24:'20'}]}],'2026-12-28T17:30:00Z');
+ const next={id:'northstar',unavailable:true,stations:[],writtenSnow:{reportDate:'2026-12-28',issuedAt:null,last24:'0',differences:[]}};
+ await a.run("fetch=async()=>Response.json({reports:["+JSON.stringify(next)+"]});loadSnowReports(true)");
+ const row=area(a.run("sixAreaTable('measured')"),'northstar');
+ assert.match(row,/Last reported · Dec 27, 6:44 AM/);
+ assert.match(row,/Written report · Dec 28 · time unknown 24h 0″/);
+ assert.match(row,/Different report dates · 24h written 0″ vs widget 20″/);
+ assert.match(row,/Prior 20″/);
+});

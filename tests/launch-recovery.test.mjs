@@ -14,7 +14,7 @@ function harness(responses){
  function node(id){if(!nodes.has(id))nodes.set(id,{hidden:false,disabled:false,textContent:'',value:'',checked:false,dataset:{},setAttribute(){}});return nodes.get(id)}
  const controls=[node('#savePersonalAlerts'),node('#pausePersonalAlerts'),node('#roadInput')];
  const context=vm.createContext({fetch:async(...args)=>{requests++;const next=responses.shift();if(next instanceof Error)throw next;return typeof next==='function'?next(...args):Response.json(next?.body??next,{status:next?.status||200})},Response,AbortSignal,Intl,Date,JSON,Set,Object,Array,Number,String,Math,
-  tsq:node,tsqa:selector=>selectorNodes[selector]||(selector.includes('#personalAlertForm ')?controls:[]),ids:['80'],info:{80:{label:'I-80'}},resorts:[],state:{demo:false,rules:[],resortFeeds:[]},esc:String,
+  extraRoadNames:{},tsq:node,tsqa:selector=>selectorNodes[selector]||(selector.includes('#personalAlertForm ')?controls:[]),ids:['80'],info:{80:{label:'I-80'}},resorts:[],state:{demo:false,rules:[],resortFeeds:[]},esc:String,
   load:(k,fallback)=>saved.has(k)?saved.get(k):fallback,save:(k,v)=>saved.set(k,v),toast:m=>toasts.push(m),navigate(){},
   setTimeout:(fn,delay)=>{const timer={fn,delay,cleared:false};timers.push(timer);return timer},clearTimeout:t=>{if(t)t.cleared=true},
   document:{hidden:false,addEventListener:(name,fn)=>listeners[name]=fn},window:{addEventListener:(name,fn)=>listeners[name]=fn}});

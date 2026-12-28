@@ -10,7 +10,7 @@ function publicReadURL(input){
   const until=params.get('until')||new Date(Math.floor(Date.now()/60000)*60000).toISOString(),since=params.get('since')||new Date(Date.parse(until)-7*86400000).toISOString();
   if(!Number.isFinite(Date.parse(since))||!Number.isFinite(Date.parse(until))||Date.parse(until)<=Date.parse(since))throw Error('Invalid time range');
   url.searchParams.set('since',new Date(since).toISOString());url.searchParams.set('until',new Date(until).toISOString());
-  const road=params.get('road');if(road){if(![...ROADS,...Object.keys(RESORTS).map(id=>'resort:'+id)].includes(road))throw Error('Invalid road');url.searchParams.set('road',road)}
+  const road=params.get('road');if(road){if(![...MONITORED_ROADS,...Object.keys(RESORTS).map(id=>'resort:'+id)].includes(road))throw Error('Invalid road');url.searchParams.set('road',road)}
  }
  return url;
 }
@@ -34,7 +34,7 @@ export default {
     const key=readURL.pathname+readURL.search,readRequest=cacheable?new Request(readURL,request):request;
     if(request.method!=='GET')clearPublicReads();
     if(cacheable){const entry=publicReadCache.get(key);if(entry&&entry.expires>Date.now())return (await entry.promise).clone();publicReadCache.delete(key)}
-    const run=async()=>{try{if(!env.SITE_MONITOR_URL)await ensureMonitorSchema(env.DB);return await monitorAPI(readRequest,env,()=>data('roads'),()=>fetchResortData(url=>remote(url)))}catch(error){return serviceFailure(error)}};
+    const run=async()=>{try{if(!env.SITE_MONITOR_URL)await ensureMonitorSchema(env.DB);return await monitorAPI(readRequest,env,()=>backgroundRoadReports(),()=>fetchResortData(url=>remote(url)))}catch(error){return serviceFailure(error)}};
     if(!cacheable)return run();
     // Single-flight and short bounded lifetime prevent each open dashboard from
     // repeating the same archive scans. Identity and write routes never cache.

@@ -34,7 +34,7 @@ test('missing checkpoints never hide or soften a restriction in the bulletin',as
  assert.equal(label(await shown({failed:true},'Chains are required from Truckee to Kings Beach')),'Chain controls');
 });
 test('Nevada: a word like "No" only cancels the words next to it',()=>{
- const a=page({now}),tone=(...s)=>a.run('nvHeadline('+JSON.stringify({segments:s.map(status=>({segment:'x',status}))})+',false).tone');
+ const a=page({now}),tone=(...s)=>a.run('nvHeadline('+JSON.stringify({segments:s.map(status=>({segment:'x',observedAt:now,status}))})+',false).tone');
  for(const s of ['Road Closed - No detour','Closed to all traffic','Closed, no access','Closure in effect, no estimated reopening','Road Closed without notice','Reopened, then closed at Mt. Rose summit','Road Closed. Restrictions lifted at Incline'])assert.equal(tone(s),'closure',s);
  for(const s of ['Chains Required, no trailers','Chains Required, All Vehicles except 4-wheel drive with Snow tires','Chains or Snow Tires Required','No parking. Chains required'])assert.equal(tone(s),'chains',s);
  for(const s of ['No closures','No road closures','No chains required','Chains not required','Chain controls lifted','Closure lifted','Closure has been removed','Reopened','Chains are no longer required','Without chain controls'])assert.equal(tone(s),'report',s);
