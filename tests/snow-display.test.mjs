@@ -74,8 +74,8 @@ test('all six resorts use their own point forecast periods even when quantitativ
   assert.match(view,/&lt;½ in/);
   assert.match(view,/3–5″/);
   assert.match(view,/8,583 ft/);
-  assert.ok(view.includes('href="'+r.snowRanges.source+'">NWS forecast · 8,583 ft'));
-  assert.match(view,/Compare nearby NWS point forecast/);
+  assert.ok(view.includes('href="'+r.pointSource.replaceAll('&','&amp;')+'">Nearby NWS forecast'));
+  assert.doesNotMatch(view,/api\.weather\.gov|Compare nearby NWS point forecast/);
   assert.equal(r.complete24.inches,null);
  }
  assert.equal((a.run('wxForecastTable(false)').match(/3–5″/g)||[]).length,6);

@@ -46,7 +46,41 @@ export function withVailSummary(report,html){
 export function parseLiftFeed(html,resort){const feed=extractVailLiftFeed(html,resort);let ids=new Set();let lifts=feed.Lifts.map(l=>{let id=String(l.Id);if(!id||!l.Name||ids.has(id))throw Error('Invalid or duplicate lift');ids.add(id);let rawStatus=String(l.Status),status=liftStatus(rawStatus);return {id,name:String(l.Name),status,rawStatus,mountain:String(l.Mountain||''),openTime:l.OpenTime||null,closeTime:l.CloseTime||null}}).sort((a,b)=>a.id.localeCompare(b.id));let date=String(feed.Date||''),ms=date.match(/\/Date\((\d+)\)\//);let issuedAt=ms?new Date(Number(ms[1])).toISOString():new Date(date).toISOString();const trails=[...new Map((feed.GroomingAreas||[]).flatMap(a=>(a.Trails||[]).filter(t=>t.Id!=null&&t.TrailType==='Skiing').map(t=>[String(t.Id),t]))).values()];const terrain=trails.length?{open:trails.filter(t=>t.IsOpen===true).length,closed:trails.filter(t=>t.IsOpen===false).length,unknown:trails.filter(t=>typeof t.IsOpen!=='boolean').length,groomed:trails.filter(t=>t.IsGroomed===true).length,total:trails.length}:undefined;return withVailSummary({lifts,issuedAt,open:lifts.filter(l=>l.status==='Open').length,total:lifts.length,holds:lifts.filter(l=>l.status==='On-Hold').length,...(terrain?{terrain}:{})},html)}
 export function relayMonth(html){const months=['January','February','March','April','May','June','July','August','September','October','November','December'];let matches=[...html.matchAll(/href=["'](\d{4})-([A-Za-z]+)\/(?:date|thread|subject|author)\.html/gi)].map(m=>({path:m[1]+'-'+m[2],order:Number(m[1])*12+months.findIndex(v=>v.toLowerCase()===m[2].toLowerCase())})).filter(m=>m.order%12>=0);matches.sort((a,b)=>b.order-a.order);if(!matches.length)throw Error('Archive month not found');return matches[0].path}
 export function postCategories(text){let kinds=[];if(/\bparking\b|\blots?\b|\bcarpark\b/i.test(text))kinds.push('parking');if(/\broads?\b|\bhighways?\b|\bhwy\b|\bchain\s*controls?\b|\bchains?\s+(?:are\s+)?required\b|kirkwood meadows drive|kingsbury grade|\bspur\b/i.test(text))kinds.push('access');if(/\blifts?\b|\bchairs?\b|\bgondola\b|\btram\b|\bwind hold\b/i.test(text))kinds.push('lifts');return kinds.length?kinds:['operations']}
-export function parseRelay(mbox,source){if(mbox.length>2500000)throw Error('Operations archive exceeds size limit');let chunks=mbox.split(/^From .+\d{4}\r?$/m),posts=[];for(let chunk of chunks){let split=chunk.search(/\r?\n\r?\n/);if(split<0)continue;let headers=chunk.slice(0,split),body=chunk.slice(split).trim(),mid=headers.match(/^Message-ID:\s*(.+)$/mi)?.[1]?.trim(),date=headers.match(/^Date:\s*(.+)$/mi)?.[1]?.trim();if(!mid||!body||!Number.isFinite(Date.parse(date)))continue;let payload=body.replace(/^\[[^\]]+\]\s*/, '').replace(/\|\s*$/,'').trim(),text=payload;try{let o=JSON.parse(payload);if(o&&typeof o==='object'&&!Array.isArray(o)){let entries=Object.entries(o).sort((a,b)=>Number(/^(Heavenly|Kirkwood)/i.test(b[0]))-Number(/^(Heavenly|Kirkwood)/i.test(a[0])));text=entries.flatMap(([k,v])=>[k,typeof v==='string'?v:'']).filter(Boolean).join('\n')}}catch{}posts.push({messageId:mid,publishedAt:new Date(date).toISOString(),text,source,sourceLabel:'Marc Merlin conditions relay',categories:postCategories(text)})}return posts.sort((a,b)=>a.publishedAt.localeCompare(b.publishedAt)).slice(-500)}
+// The relay sometimes leaves a second layer of JSON escapes, or loses the
+// backslash entirely. A bare n is ambiguous, so recover it only after a
+// heading or sentence boundary and before the start of a new statement.
+function relayReportText(text){
+ return text.replace(/(?:\\{1,2}r)?\\{1,2}n|\r\n?/g,'\n')
+  .replace(/(\b(?:Update|Alert|Report|Notice|Conditions)|[.!?])n(?=[A-Z0-9])/g,'$1\n');
+}
+// Keep the old deduplication key without copying the unformatted text to
+// the public feed or the stored JSON. Formatting alone must not send alerts.
+const relaySourceText=Symbol('relaySourceText');
+const relayIdentityText=post=>post[relaySourceText]??post.text;
+export function parseRelay(mbox,source){
+ if(mbox.length>2500000)throw Error('Operations archive exceeds size limit');
+ const chunks=mbox.split(/^From .+\d{4}\r?$/m),posts=[];
+ for(const chunk of chunks){
+  const split=chunk.search(/\r?\n\r?\n/);
+  if(split<0)continue;
+  const headers=chunk.slice(0,split),body=chunk.slice(split).trim(),mid=headers.match(/^Message-ID:\s*(.+)$/mi)?.[1]?.trim(),date=headers.match(/^Date:\s*(.+)$/mi)?.[1]?.trim();
+  if(!mid||!body||!Number.isFinite(Date.parse(date)))continue;
+  const payload=body.replace(/^\[[^\]]+\]\s*/, '').replace(/\|\s*$/,'').trim();
+  let raw=payload;
+  try{
+   const o=JSON.parse(payload);
+   if(o&&typeof o==='object'&&!Array.isArray(o)){
+    const entries=Object.entries(o).sort((a,b)=>Number(/^(Heavenly|Kirkwood)/i.test(b[0]))-Number(/^(Heavenly|Kirkwood)/i.test(a[0])));
+    raw=entries.flatMap(([k,v])=>[k,typeof v==='string'?v:'']).filter(Boolean).join('\n');
+   }
+  }catch{}
+  const text=relayReportText(raw);
+  const post={messageId:mid,publishedAt:new Date(date).toISOString(),text,source,sourceLabel:'Marc Merlin conditions relay',categories:postCategories(text)};
+  if(text!==raw)post[relaySourceText]=raw;
+  posts.push(post);
+ }
+ return posts.sort((a,b)=>a.publishedAt.localeCompare(b.publishedAt)).slice(-500);
+}
 function sourceDate(value){let normalized=String(value||'').replace(/([+-]\d{2})(\d{2})$/,'$1:$2');let d=new Date(normalized);if(!Number.isFinite(d.getTime()))throw Error('Source timestamp unavailable');return d.toISOString()}
 function cleanReport(value){return String(value||'').replace(/<[^>]*>/g,' ').replace(/&nbsp;/g,' ').replace(/&amp;/g,'&').replace(/\s+/g,' ').trim()}
 export function parsePalisadesFeed(data){let r=data.Resorts?.find(r=>r.Name==='Palisades Tahoe');if(!r||!Array.isArray(r.MountainAreas))throw Error('Unverified Palisades feed');let seen=new Set(),lifts=[];for(let area of r.MountainAreas)for(let l of area.Lifts||[]){let id=String(l.Id);if(seen.has(id))continue;seen.add(id);let rawStatus=String(l.Status||'Unknown'),english=liftStatus(l.StatusEnglish),qualifiedOpen=palisadesOperating(l),status=qualifiedOpen?'Open':english==='Unknown'?liftStatus(rawStatus):english;lifts.push({id,name:String(l.Name),status,rawStatus,mountain:area.Name||'',openTime:null,closeTime:null,...(qualifiedOpen?{qualifiedOpen}:{})})}if(!lifts.length)throw Error('No verified lifts');lifts.sort((a,b)=>a.id.localeCompare(b.id));let issuedAt=sourceDate(r.LastUpdate||data.LastUpdate),posts=[];for(let [kind,items] of [['parking',r.ParkingLots],['access',r.Roads]]){if(items&&typeof items==='object'&&!Array.isArray(items))items=Object.values(items);if(!Array.isArray(items)||!items.length)continue;let entries=items.map(v=>({name:cleanReport(v.Name),status:cleanReport(v.Status),message:cleanReport(v.Summary||v.Message||v.Description),chains:kind==='access'?cleanReport(v.ChainsRequired):'',policy:kind==='parking'?cleanReport(v.Price):''})).sort((a,b)=>a.name.localeCompare(b.name));let text=entries.map(v=>v.name+': '+(v.status||'Not supplied')+(v.message&&v.message!=='--'?' — '+v.message:'')+(v.chains?' · Chains required: '+v.chains:'')+(v.policy&&v.policy!=='0'?' · '+v.policy:'')).join('\n');posts.push({snapshot:true,messageId:'palisades-'+kind+'-'+JSON.stringify(entries),publishedAt:issuedAt,text,source:RESORTS.palisades.liftSource,sourceLabel:'Official Palisades mountain report',categories:[kind]})}return {lift:{lifts,issuedAt,open:lifts.filter(l=>l.status==='Open').length,total:lifts.length,holds:lifts.filter(l=>l.status==='On-Hold').length},posts}}
@@ -115,7 +149,7 @@ export async function recordResortData(env,result,cfg){
   const source=r.relay.source,posts=r.relay.posts;
   // Source observation/issue timestamps alone do not change an operations post.
   // Preserve the same messageId+text identity as the historical importer.
-  const hash='posts-v2:'+await rsHash(JSON.stringify(posts.map(p=>[p.messageId,p.text,p.snapshot?(p.snapshotKey||p.categories.join(',')):null])));
+  const hash='posts-v2:'+await rsHash(JSON.stringify(posts.map(p=>[p.messageId,relayIdentityText(p),p.snapshot?(p.snapshotKey||p.categories.join(',')):null])));
   if(relayOld?.hash===hash){
    // A ready snapshot is immutable until source content changes. Do not parse or
    // serialize its post texts just to advance the source-check timestamp.
@@ -132,7 +166,7 @@ export async function recordResortData(env,result,cfg){
      post={...post,messageId:post.messageId+'@'+r.observedAt};
      checkpoint=db.prepare('INSERT INTO road_state(road,hash,status,report,observed,changed,source) VALUES(?,?,?,?,?,?,?) ON CONFLICT(road) DO UPDATE SET hash=excluded.hash,report=excluded.report,observed=excluded.observed,changed=excluded.changed,source=excluded.source').bind(checkpointKey,fingerprint,'snapshot',JSON.stringify(post),r.observedAt,r.observedAt,post.source);
     }
-    const id='resort-post-'+r.id+'-'+await rsHash(post.messageId+'\n'+post.text);
+    const id='resort-post-'+r.id+'-'+await rsHash(post.messageId+'\n'+relayIdentityText(post));
     candidates.push({id,post,checkpoint,relayOld,resort:r.id,event:{id,road:key,time:r.observedAt,previous_time:null,old_status:null,new_status:post.categories.join(','),old_report:null,report:JSON.stringify(post),source:post.source,kind:relayOld?'operations-post':'operations-baseline',published:post.publishedAt}});
    }
   }
