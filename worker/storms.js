@@ -1,6 +1,6 @@
 import {nwsRangeTime,publishedSnowRanges,sumPublishedSnowRanges} from './forecast-ranges.js';
 // Read-only public NWS data. No subscriptions, local observations or database access.
-import {SNOW_FORECAST_GRIDS,snowfallInterval,quantitativeSnowfallWindows} from './observations.js';
+import {SNOW_FORECAST_GRIDS,gridForecastPage,snowfallInterval,quantitativeSnowfallWindows} from './observations.js';
 
 const STORM_HOUR=3600000, STORM_DAY=24*STORM_HOUR;
 const stormISO=ms=>new Date(ms).toISOString();
@@ -224,15 +224,17 @@ export async function fetchStormBrief(fetchJSON,now=Date.now(),locations=SNOW_FO
   Promise.all(locations.map(async s=>{
    const source='https://api.weather.gov/gridpoints/'+s.office+'/'+s.x+','+s.y;
    const pointSource='https://forecast.weather.gov/MapClick.php?lat='+s.lat+'&lon='+s.lon;
-   const [raw,alerts,point]=await Promise.all([
-    Promise.resolve().then(()=>fetchJSON(source)).then(data=>data?.properties).catch(()=>null),
+   const [rawFeature,alerts,pointFeature]=await Promise.all([
+    Promise.resolve().then(()=>fetchJSON(source)).catch(()=>null),
     stormAlerts(s,fetchJSON,now),
-    Promise.resolve().then(()=>fetchJSON(source+'/forecast')).then(data=>data?.properties).catch(()=>null)
+    Promise.resolve().then(()=>fetchJSON(source+'/forecast')).catch(()=>null)
    ]);
+   const raw=rawFeature?.properties,point=pointFeature?.properties;
    const mismatched=raw&&((raw.gridId!=null&&raw.gridId!==s.office)||(raw.gridX!=null&&raw.gridX!==s.x)||(raw.gridY!=null&&raw.gridY!==s.y));
    const p=mismatched?null:raw;
    grids.set(s.id,p);
-   const snowRanges={...publishedSnowRanges(point,now),source:source+'/forecast'};
+   const gridPointSource=gridForecastPage(rawFeature,s);
+   const snowRanges={...publishedSnowRanges(point,now),source:source+'/forecast',gridPointSource:gridForecastPage(pointFeature,s)};
    // Publish individual point periods even if a continuation lacks its original
    // onset. Only a verified event can receive a sum of those periods.
    snowRanges.eventRange=alerts.event?.startVerified===true?sumPublishedSnowRanges(snowRanges,alerts.event.start,alerts.event.end):null;
@@ -247,7 +249,7 @@ export async function fetchStormBrief(fetchJSON,now=Date.now(),locations=SNOW_FO
    });
    const gust=forecast.stale?null:stormCondition(p?.windGust,{'wmoUnit:km_h-1':1/1.609344,'wmoUnit:m_s-1':2.236936,'wmoUnit:mi_h-1':1},now);
    const snowLevel=forecast.stale?null:stormCondition(p?.snowLevel,{'wmoUnit:m':1/0.3048,'wmoUnit:ft':1},now);
-   return {...s,source,pointSource,snowRanges,unavailable:!p?.snowfallAmount,...alerts,...forecast,events,gust,snowLevel};
+   return {...s,source,pointSource,gridPointSource,snowRanges,unavailable:!p?.snowfallAmount,...alerts,...forecast,events,gust,snowLevel};
   })),
   includeDiscussions?Promise.all(['REV','STO','MTR'].map(office=>stormDiscussion(office,fetchJSON,now))):[]
  ]);

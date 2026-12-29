@@ -64,7 +64,7 @@ test('weather tabs use distinct full, partial, measured and subsequent periods i
  assert.match(tbl(),/2″ First saved/);assert.match(tbl(),/Partial window 1″ Dec 26, 4:00 PM – 10:00 PM PT/);
  assert.match(tbl(),/Next full period 4″ Dec 26, 4:00 PM – Dec 27, 4:00 PM PT/);
  assert.match(tbl(),/20″ Dec 28, 4:00 PM – Jan 2, 4:00 PM PT/);
- a.press({wxMode:'sequence'});assert.match(tbl(),/Days 2–7 total/);assert.match(tbl(),/24″ Dec 27, 4:00 PM – Jan 2, 4:00 PM PT/);
+ a.press({wxMode:'sequence'});assert.match(tbl(),/Days 2–7 total/);assert.match(tbl(),/24″ Dec 27 4 PM – Jan 2 4 PM PT/);
  a.press({wxMode:'measured'});assert.match(tbl(),/Night 24h 48h Storm Depth/);assert.doesNotMatch(tbl(),/20″/);
 });
 test('original forecast survives refresh and reload and revisions require identical grid, elevation and bounds',async()=>{

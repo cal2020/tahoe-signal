@@ -233,12 +233,34 @@ export function quantitativeSnowfallWindows(properties,now=Date.now()){
  const dailyWindows=Array.from({length:7},(_,i)=>sumWindow(start+i*24*SNOW_HOUR,start+(i+1)*24*SNOW_HOUR,i+1));
  return {issuedAt:Number.isFinite(issued)?issuedAt:null,gridElevationFt,stale:!usable,windows,dailyWindows};
 }
+// MapClick can round a point near the edge into the neighboring cell.
+// Use the four distinct corners of the NWS grid, never the closing vertex
+// twice. Only a small, closed, convex cell for the requested grid qualifies.
+export function gridForecastPage(feature,site){
+ const geom=feature?.geometry,props=feature?.properties;
+ if(!props||geom?.type!=='Polygon'||geom.coordinates?.length!==1)return null;
+ for(const [field,expected] of [['gridId',site.office],['gridX',site.x],['gridY',site.y]]){
+  if(props[field]!=null&&props[field]!==expected)return null;
+ }
+ const ring=geom.coordinates[0];
+ if(!Array.isArray(ring)||ring.length!==5||!ring.every(v=>Array.isArray(v)&&
+    Number.isFinite(v[0])&&Number.isFinite(v[1])&&Math.abs(v[0]-site.lon)<0.09&&Math.abs(v[1]-site.lat)<0.09))return null;
+ if(ring[0][0]!==ring[4][0]||ring[0][1]!==ring[4][1])return null;
+ const corners=ring.slice(0,4);
+ const turns=corners.map(([x,y],i)=>{
+  const [u,v]=corners[(i+1)%4],[a,b]=corners[(i+2)%4];
+  return (u-x)*(b-y)-(v-y)*(a-x);
+ });
+ if(!turns.every(t=>t>0)&&!turns.every(t=>t<0))return null;
+ const center=axis=>(corners.reduce((n,c)=>n+c[axis],0)/4).toFixed(5);
+ return 'https://forecast.weather.gov/MapClick.php?lat='+center(1)+'&lon='+center(0);
+}
 export async function fetchSnowfallGridForecasts(fetchJSON,now=Date.now()){
  const reports=await Promise.all(SNOW_FORECAST_GRIDS.map(async s=>{
   const source='https://api.weather.gov/gridpoints/'+s.office+'/'+s.x+','+s.y;
   const pointSource='https://forecast.weather.gov/MapClick.php?lat='+s.lat+'&lon='+s.lon;
-  try{const p=(await fetchJSON(source))?.properties;if(!p)throw Error('Grid unavailable');
-   return {...s,source,pointSource,...quantitativeSnowfallWindows(p,now)};
+  try{const feature=await fetchJSON(source),p=feature?.properties;if(!p)throw Error('Grid unavailable');
+   return {...s,source,pointSource,gridPointSource:gridForecastPage(feature,s),...quantitativeSnowfallWindows(p,now)};
   }catch{return {...s,source,pointSource,unavailable:true,...quantitativeSnowfallWindows(null,now)}}
  }));
  return {reports,retrievedAt:new Date(now).toISOString()};

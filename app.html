@@ -294,9 +294,20 @@ html{scroll-padding-top:145px}
 .wx-table tr:hover>*{background-color:#f6f9f3}.wx-table button,.wx-link{border:0;background:transparent;padding:3px 0;text-align:left;color:#28573e;font-weight:700;text-decoration:underline;text-decoration-color:#b1cbb7;text-underline-offset:4px;font-size:inherit}.wx-table .wx-value{font-size:1.04rem;font-weight:700;white-space:nowrap}
 .wx-table .wx-older,.wx-older{color:#925423;font-weight:650}.wx-table .wx-faded{color:#66776d}
 .wx-table .wx-flag{color:#90411f}.wx-changes{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:12px;margin:15px 0}
-.wx-changes article{border-left:3px solid #7ca260;padding:3px 10px;font-size:.91rem;line-height:1.42;overflow-wrap:anywhere}.wx-changes small{margin:0 0 3px}
+.wx-changes article{border-left:3px solid #7ca260;padding:3px 10px;font-size:.91rem;line-height:1.42;overflow-wrap:anywhere}.wx-changes header{display:grid;gap:3px;margin-bottom:5px}
+.wx-changes header strong{font-size:1rem;line-height:1.35}
+.wx-changes .wx-update,.signal-update>div{white-space:pre-line}
+.wx-changes .wx-update+.wx-update{margin-top:4px}
+.wx-changes .wx-link,.wx-changes summary{min-height:44px;padding-block:10px;font-size:.92rem}
+.wx-changes details{color:#315d46}.wx-changes details .wx-update{color:var(--ink)}
+.wx-changes article{min-width:0;font-size:1rem;line-height:1.45}
+.wx-changes small{font-size:.875rem}
 .wx-warn{border:1px solid #ebcdaa;background:#fff7ec;border-radius:10px;margin-bottom:15px;padding:12px 16px}
-.wx-warn summary{cursor:pointer;line-height:1.5;color:#753619;font-weight:700}.wx-warn summary span{font-weight:500}.wx-warn p{white-space:pre-line;line-height:1.5}.wx-warn a{color:#724217}
+.wx-warn summary{cursor:pointer;line-height:1.5;color:#753619;font-weight:700}.wx-warn summary span{display:block;margin-left:1.15rem;font-weight:500;font-size:.9rem;line-height:1.4}
+.wx-warn summary span+span{margin-top:2px;font-weight:650}
+.wx-warn section{margin-top:12px;padding-top:12px;border-top:1px solid #ebcdaa;overflow-wrap:anywhere}
+.wx-warn section small{display:block;margin-top:4px}
+.wx-warn section p{margin:8px 0}.wx-warn p{white-space:pre-line;line-height:1.5}.wx-warn a{color:#724217}
 .wx-coverage{display:grid;grid-template-columns:1fr 1fr;gap:14px}.wx-regional{background:#e7efdf;border-color:#d6e4cd}
 .wx-regional p{margin:.55em 0;white-space:pre-line;overflow-wrap:anywhere}.wx-regional strong{display:block}.wx-regional summary{font-size:.95rem}
 .wx-row{border-top:1px solid #dee6dc;margin-top:10px;padding-top:6px;overflow-wrap:anywhere}.wx-row summary>span{font-weight:500;font-size:.9rem;color:#54675b}
@@ -346,6 +357,39 @@ html{scroll-padding-top:145px}
 .lift-source-note summary{color:#86440e;font-weight:700;cursor:pointer}
 .lift-source-note small{display:block;margin-top:.3rem}
 .wx-grid td:last-child{min-width:10.5rem;overflow-wrap:anywhere}
+.wx-periods{margin-top:8px}.wx-periods td,.wx-periods th{vertical-align:top}
+.wx-periods td:last-child{min-width:13rem}
+.wx-range,.wx-point-source{display:flex;flex-wrap:wrap;gap:2px 10px;align-items:baseline;justify-content:space-between}
+.wx-range{padding:6px 0;border-bottom:1px solid #e3e8e1}
+.wx-range strong{font-size:1rem}.wx-range small,.wx-point-source small{margin:0}
+.wx-point-source{margin-top:6px}.wx-point-source a{font-size:.94rem;font-weight:650;padding-block:6px}
+.wx-ranges summary{min-height:44px;color:#28573e;font-size:.94rem;padding-block:11px}
+.wx-periods .wx-revision{font-weight:500;color:#465d51}
+.wx-sequence td[data-label="Days 2–7 total"]{background:#eef5ef;border-radius:6px}
+@media(max-width:900px){
+ html{scroll-padding-top:calc(var(--wx-header,122px) + 10px);scroll-padding-bottom:calc(74px + env(safe-area-inset-bottom))}
+ .wx-section,#stormTimeline,#roadCameraPanel,#resortCameraPanel,#wxStations details{scroll-margin-top:0}
+ .wx-periods tr{position:relative}
+ .wx-table.wx-periods th[scope=row]{position:sticky;top:var(--wx-header,122px);background:white;z-index:1;padding:6px 0;gap:2px 8px;box-shadow:0 1px 0 #dce4da}
+ .wx-periods th[scope=row] button{font-size:1.05rem;min-height:38px}
+ .wx-periods th[scope=row] small{font-size:.875rem;margin-top:0}
+ .wx-periods th[scope=row] small:first-of-type{order:2;flex-basis:100%}
+ .wx-periods th[scope=row] .wx-revision{order:3;flex-basis:100%}
+ .wx-periods td:last-child{grid-column:1/-1;min-width:0;padding-top:10px;border-top:1px solid #dce4da}
+ .wx-periods td:last-child:before,.wx-periods .wx-range small{font-size:.875rem}
+ .wx-periods td:last-child:before{font-weight:700;color:var(--ink);margin:0}
+ .wx-table.wx-sequence tr{grid-template-columns:minmax(0,1fr);gap:0;padding:6px 0 16px}
+ .wx-table.wx-sequence td:not(:last-child){display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:baseline;gap:2px 8px;padding:7px 6px}
+ .wx-table.wx-sequence td:not(:last-child):before{font-size:.94rem;margin:0;color:var(--ink);font-weight:550}
+ .wx-table.wx-sequence td small{margin:0;font-size:.875rem}
+ .wx-sequence td .wx-value{text-align:right}
+ .wx-sequence .wx-window,.wx-sequence td .wx-revision{grid-column:1/-1}
+ .wx-table.wx-sequence td:last-child{margin-top:9px}
+ .wx-table.wx-sequence td .wx-faded{grid-column:1/-1}
+ .wx-changes{margin-bottom:8px}.wx-warn{padding:10px 12px;margin-bottom:9px}
+}
+@media(max-height:540px){.wx-table.wx-periods th[scope=row]{position:static}}
+
 @media(max-width:760px){.wx-grid td:last-child{min-width:0;grid-column:1/-1}}
 .ski-context{border:1px solid var(--line);background:var(--card,#f6faf8);border-radius:14px;padding:13px 15px;margin:10px 0 14px;line-height:1.45;font-size:14px}.ski-context small{display:block;font-size:13px;margin-top:5px}.ski-numbers{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(133px,100%),1fr));gap:6px 14px;margin:6px 0}.ski-numbers strong{font-size:18px;color:var(--ink,#143a2c)}.ski-context .textlink{padding:0;margin-top:5px}</style></head><body><div id="visibilityVeil" aria-hidden="true"></div><canvas id="atmosphereCanvas" aria-hidden="true" hidden></canvas><canvas id="frostCanvas" aria-hidden="true" hidden></canvas><span id="powderEffects" class="powder-effects" aria-hidden="true"></span>
 <svg style="display:none" xmlns="http://www.w3.org/2000/svg"><symbol id="i-mountain" viewBox="0 0 24 24"><path d="m2 20 8-15 5 9 3-5 5 11H2Z"/><path d="m7 11 3 2 3-2"/></symbol><symbol id="i-grid" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></symbol><symbol id="i-road" viewBox="0 0 24 24"><path d="m7 3-4 18M17 3l4 18M12 4v3m0 4v3m0 4v3"/></symbol><symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l4 2"/></symbol><symbol id="i-camera" viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="14" rx="2"/><path d="m8 6 2-3h4l2 3"/><circle cx="12" cy="13" r="4"/></symbol><symbol id="i-bell" viewBox="0 0 24 24"><path d="M5 17h14l-2-3V9a5 5 0 0 0-10 0v5l-2 3Zm5 4h4M12 2v2"/></symbol><symbol id="i-pin" viewBox="0 0 24 24"><path d="M19 10c0 5-7 11-7 11S5 15 5 10a7 7 0 0 1 14 0Z"/><circle cx="12" cy="10" r="2"/></symbol><symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 1v2m0 18v2M1 12h2m18 0h2M4 4l2 2m12 12 2 2M4 20l2-2M18 6l2-2"/></symbol><symbol id="i-snow" viewBox="0 0 24 24"><path d="M12 2v20M3.3 7l17.4 10M3.3 17 20.7 7M9 4l3 3 3-3M9 20l3-3 3 3M4 10l4-1-1-4M20 14l-4 1 1 4M4 14l4 1-1 4M20 10l-4-1 1-4"/></symbol><symbol id="i-cloud" viewBox="0 0 24 24"><path d="M6 19a5 5 0 0 1-1-10 7 7 0 0 1 13-2 6 6 0 0 1 0 12H6Z"/></symbol><symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 7a9 9 0 1 0 1 8M20 2v6h-6"/></symbol><symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></symbol><symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v6m0-10v.1"/></symbol><symbol id="i-route" viewBox="0 0 24 24"><circle cx="6" cy="5" r="2"/><circle cx="18" cy="19" r="2"/><path d="M8 5h8a4 4 0 0 1 0 8H8a4 4 0 0 0 0 8h8M6 7v2"/></symbol><symbol id="i-x" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol><symbol id="i-link" viewBox="0 0 24 24"><path d="m10 13 4-4M8 16l-1 1a4 4 0 0 1-6-6l4-4a4 4 0 0 1 6 0m2 0 1-1a4 4 0 0 1 6 6l-4 4a4 4 0 0 1-6 0"/></symbol></svg>
@@ -364,7 +408,7 @@ html{scroll-padding-top:145px}
  <button type="button" id="dialogUsePosition" class="btn">Use my location</button>
  <p class="local-privacy">You can choose an area without sharing your location. This device remembers the area. Coordinates stay in this tab for up to 30 minutes. Your alerts stay the same.</p>
 </dialog>
-<div class="content"><div class="weather-scene"><span class="scene-icon" id="liveSceneIcon" aria-hidden="true">☁</span><span><strong id="liveSceneLabel">Current weather · checking</strong><small><span id="liveSceneDetail">South Lake Tahoe Airport · NWS observation</span> · <a href="https://api.weather.gov/stations/KTVL/observations/latest" target="_blank" rel="noopener">NWS</a></small></span><button type="button" id="weatherEffectsToggle" aria-pressed="true">Effects on</button></div><div class="back-nav" id="backOverview" hidden><a href="/" data-go="overview">← Back to Today</a></div><section class="view active" id="view-overview"><div class="blog-strip" id="blogStrip" hidden></div><div class="heading"><h1>Today in Tahoe</h1><button class="btn" data-action="trip">Plan my trip</button></div><div id="todaySkiDay" hidden></div><div id="todayShortcuts" class="wx-tools"><button data-go="weather">Weather &amp; storms</button><button data-go="lifts">Lifts &amp; terrain</button><button type="button" class="radar-shortcut" data-action="radar">Storm radar</button><button data-go="alerts">My alerts</button></div><div class="banner"><svg class="ico signal"><use href="#i-info"/></svg><p id="statusBanner"><strong>Your mountain briefing, in one place.</strong> Connecting to official road and weather reports.</p></div><div id="overviewStormAlerts" class="storm-alerts" role="status" hidden></div><div id="todayAreaWarnings"></div><section class="wx-section"><div class="wx-head"><h2>Mountain conditions</h2><button class="wx-link" data-go="weather">Full storm report</button></div><div id="todayChanges"></div><div id="resortCards"></div></section><div class="summary"><button type="button" class="stat" data-go="roads"><div class="stat-label">California &amp; Nevada roads<svg class="ico" style="width:16px"><use href="#i-road"/></svg></div><div class="stat-main"><strong id="roadStat">—</strong><span id="roadStatSuffix">restrictions</span></div><div class="stat-note" id="roadStatNote">Checking Caltrans and Nevada 511</div></button><button type="button" class="stat" data-go="weather"><div class="stat-label">Local forecast<svg class="ico" style="width:16px"><use href="#i-snow"/></svg></div><div class="stat-main"><strong id="snowStat">—</strong><span id="snowSuffix">°F forecast</span></div><div class="stat-note" id="snowNote">National Weather Service</div></button><button type="button" class="stat" data-go="cameras"><div class="stat-label">Road cameras<svg class="ico" style="width:16px"><use href="#i-camera"/></svg></div><div class="stat-main"><strong id="camStat">—</strong><span>listed</span></div><div class="stat-note" id="camStatNote">Checking Caltrans camera directory</div></button><button type="button" class="stat" data-go="alerts"><div class="stat-label">Your watchlist<svg class="ico" style="width:16px"><use href="#i-bell"/></svg></div><div class="stat-main"><strong id="watchStat">—</strong><span id="watchStatSuffix">email choices</span></div><div class="stat-note" id="watchStatNote">Loading email and device watches</div></button></div>
+<div class="content"><div class="weather-scene"><span class="scene-icon" id="liveSceneIcon" aria-hidden="true">☁</span><span><strong id="liveSceneLabel">Current weather · checking</strong><small><span id="liveSceneDetail">South Lake Tahoe Airport · NWS observation</span> · <a href="https://forecast.weather.gov/data/obhistory/KTVL.html" target="_blank" rel="noopener">NWS</a></small></span><button type="button" id="weatherEffectsToggle" aria-pressed="true">Effects on</button></div><div class="back-nav" id="backOverview" hidden><a href="/" data-go="overview">← Back to Today</a></div><section class="view active" id="view-overview"><div class="blog-strip" id="blogStrip" hidden></div><div class="heading"><h1>Today in Tahoe</h1><button class="btn" data-action="trip">Plan my trip</button></div><div id="todaySkiDay" hidden></div><div id="todayShortcuts" class="wx-tools"><button data-go="weather">Weather &amp; storms</button><button data-go="lifts">Lifts &amp; terrain</button><button type="button" class="radar-shortcut" data-action="radar">Storm radar</button><button data-go="alerts">My alerts</button></div><div class="banner"><svg class="ico signal"><use href="#i-info"/></svg><p id="statusBanner"><strong>Your mountain briefing, in one place.</strong> Connecting to official road and weather reports.</p></div><div id="overviewStormAlerts" class="storm-alerts" role="status" hidden></div><div id="todayAreaWarnings"></div><section class="wx-section"><div class="wx-head"><h2>Mountain conditions</h2><button class="wx-link" data-go="weather">Full storm report</button></div><div id="todayChanges"></div><div id="resortCards"></div></section><div class="summary"><button type="button" class="stat" data-go="roads"><div class="stat-label">California &amp; Nevada roads<svg class="ico" style="width:16px"><use href="#i-road"/></svg></div><div class="stat-main"><strong id="roadStat">—</strong><span id="roadStatSuffix">restrictions</span></div><div class="stat-note" id="roadStatNote">Checking Caltrans and Nevada 511</div></button><button type="button" class="stat" data-go="weather"><div class="stat-label">Local forecast<svg class="ico" style="width:16px"><use href="#i-snow"/></svg></div><div class="stat-main"><strong id="snowStat">—</strong><span id="snowSuffix">°F forecast</span></div><div class="stat-note" id="snowNote">National Weather Service</div></button><button type="button" class="stat" data-go="cameras"><div class="stat-label">Road cameras<svg class="ico" style="width:16px"><use href="#i-camera"/></svg></div><div class="stat-main"><strong id="camStat">—</strong><span>listed</span></div><div class="stat-note" id="camStatNote">Checking Caltrans camera directory</div></button><button type="button" class="stat" data-go="alerts"><div class="stat-label">Your watchlist<svg class="ico" style="width:16px"><use href="#i-bell"/></svg></div><div class="stat-main"><strong id="watchStat">—</strong><span id="watchStatSuffix">email choices</span></div><div class="stat-note" id="watchStatNote">Loading email and device watches</div></button></div>
 <section class="card local-focus" id="localFocusCard" aria-labelledby="localFocusTitle"><div class="local-focus-head"><div><h2 id="localFocusTitle">Focus by location</h2><p id="localFocusStatus" role="status" aria-live="polite">All Tahoe · choose an area or use your current location.</p></div><button type="button" class="btn light" data-location-picker>Change location</button></div><p class="local-privacy" id="localPrivacy">The location selected above focuses nearby reports throughout Tahoe Signal.</p><div class="local-focus-tabs" id="localFocusTabs" hidden role="group" aria-label="Nearby reports"><button type="button" data-local-tab="mountains" aria-pressed="true">Mountains &amp; weather</button><button type="button" data-local-tab="roads" aria-pressed="false">Roads</button><button type="button" data-local-tab="cameras" aria-pressed="false">Cameras</button><button type="button" id="localViewMap" class="local-map-jump">View map</button></div><div id="localFocusBody" hidden></div></section><div class="workbench"><div><div class="card"><div class="card-head"><h2>The way to Tahoe</h2><div class="tabs" aria-label="Road view"><button class="active" id="mapTab">Map view</button><button id="listTab">List view</button></div></div><div class="map-mode-row"><button id="mapGeoMode" aria-pressed="true">Snow &amp; roads map</button><button id="mapSchematicMode" aria-pressed="false">Route overview</button></div><div id="mapSnowControls"><strong>Mountain snow · map layer</strong><div class="snow-horizons"><button type="button" data-snow-days="0" aria-pressed="true">Snow depth</button></div><div class="snow-horizons" role="group" aria-label="Past cumulative new snowfall"><span class="horizon-label" style="color:#087b75">Past snow:</span><button type="button" data-past-days="1" aria-pressed="false" aria-label="Past 1 day cumulative new snowfall">1d</button><button type="button" data-past-days="2" aria-pressed="false" aria-label="Past 2 days cumulative new snowfall">2d</button><button type="button" data-past-days="3" aria-pressed="false" aria-label="Past 3 days cumulative new snowfall">3d</button><button type="button" data-past-days="4" aria-pressed="false" aria-label="Past 4 days cumulative new snowfall">4d</button><button type="button" data-past-days="5" aria-pressed="false" aria-label="Past 5 days cumulative new snowfall">5d</button><button type="button" data-past-days="6" aria-pressed="false" aria-label="Past 6 days cumulative new snowfall">6d</button><button type="button" data-past-days="7" aria-pressed="false" aria-label="Past 7 days cumulative new snowfall">7d</button></div><div class="snow-horizons" role="group" aria-label="Future cumulative snowfall forecast"><span class="horizon-label" style="color:#5945a0">Forecast:</span><button type="button" data-snow-days="1" aria-pressed="false" aria-label="Next 1 day cumulative snowfall">1d</button><button type="button" data-snow-days="2" aria-pressed="false" aria-label="Next 2 days cumulative snowfall">2d</button><button type="button" data-snow-days="3" aria-pressed="false" aria-label="Next 3 days cumulative snowfall">3d</button><button type="button" data-snow-days="4" aria-pressed="false" aria-label="Next 4 days cumulative snowfall">4d</button><button type="button" data-snow-days="5" aria-pressed="false" aria-label="Next 5 days cumulative snowfall">5d</button><button type="button" data-snow-days="6" aria-pressed="false" aria-label="Next 6 days cumulative snowfall">6d</button><button type="button" data-snow-days="7" aria-pressed="false" aria-label="Next 7 days cumulative snowfall">7d</button></div><p id="mapSnowWindow">Measured snowpack at named stations · not new snowfall.</p><div id="mapForecastAdvisories" hidden></div></div><div class="map geo-active" id="roadMap"><svg id="snowGeoMap" viewBox="0 0 680 620" role="group" aria-label="Geographic map of measured snowpack, roadside sensors and chain restrictions"><image href="__TAHOE_TOPO__" x="0" y="0" width="680" height="620"/><rect width="680" height="620" fill="#dae7f1" opacity=".12" pointer-events="none"/><g id="geoObservations"></g></svg><svg class="base" id="mapSvg" viewBox="0 0 680 410" role="img" aria-label="Schematic of Tahoe highways and mountain locations. Select a highway to read its report."><defs><pattern id="contour" width="180" height="140" patternUnits="userSpaceOnUse" patternTransform="rotate(-20)"><path d="M-30 15Q30-30 90 15T210 15M-30 30Q30-15 90 30T210 30M-30 45Q30 0 90 45T210 45M-30 60Q30 15 90 60T210 60M-30 75Q30 30 90 75T210 75M-30 90Q30 45 90 90T210 90M-30 105Q30 60 90 105T210 105M-30 120Q30 75 90 120T210 120" fill="none" stroke="#779680" stroke-width=".6" opacity=".17"/></pattern><radialGradient id="terrain"><stop stop-color="#3b5342"/><stop offset="1" stop-color="#213b34"/></radialGradient><linearGradient id="water" x2="1" y2="1"><stop stop-color="#537c75"/><stop offset="1" stop-color="#345b56"/></linearGradient></defs><rect width="680" height="410" fill="url(#terrain)"/><rect width="680" height="410" fill="url(#contour)"/><path d="M441-20 418 430" stroke="#97a38d" stroke-width="1" stroke-dasharray="4 5" opacity=".35"/><text x="465" y="31" fill="#809487" font-size="9" letter-spacing="3">NEVADA</text><text x="325" y="31" fill="#809487" font-size="9" letter-spacing="3">CALIFORNIA</text><path d="M370 109Q389 91 424 105Q450 99 461 116Q465 143 481 157Q492 185 476 204Q477 242 455 271Q440 291 416 291Q386 290 374 275Q358 250 363 225Q351 198 363 172Q354 140 370 109Z" fill="url(#water)" stroke="#73958b" stroke-width="1.2"/><path d="M377 116Q394 103 423 114M375 122Q396 111 425 120M372 132Q397 122 425 131" stroke="#96b6a0" opacity=".13" fill="none"/><text x="415" y="195" text-anchor="middle" fill="#b4c7bc" font-family="Manrope,sans-serif" font-size="15" letter-spacing="3">LAKE</text><text x="415" y="216" text-anchor="middle" fill="#b4c7bc" font-family="Manrope,sans-serif" font-size="15" letter-spacing="3">TAHOE</text><path d="M-20 102Q90 112 135 86Q190 45 252 65Q289 76 307 60Q347 48 369 66Q397 77 418 69L510-20" fill="none" stroke="#111f1c" stroke-width="8"/><path class="road-line" data-road="80" d="M-20 102Q90 112 135 86Q190 45 252 65Q289 76 307 60Q347 48 369 66Q397 77 418 69L510-20" fill="none" stroke="#a8c88b" stroke-width="3"/><path d="M-20 336Q84 317 146 335T255 321Q293 322 311 304Q333 289 363 305Q397 326 431 309Q470 296 500 305L700 254" stroke="#15291f" stroke-width="8" fill="none"/><path class="road-line" data-road="50" d="M-20 336Q84 317 146 335T255 321Q293 322 311 304Q333 289 363 305Q397 326 431 309Q470 296 500 305L700 254" stroke="#c0d697" stroke-width="3" fill="none"/><path class="road-line" data-road="89" d="M320 67Q343 80 351 106Q346 125 353 142Q336 173 343 196Q335 219 348 245Q336 275 363 305Q332 335 324 370L331 420" stroke="#b8c99b" stroke-width="2.5" fill="none"/><path class="road-line" data-road="88" d="M-20 410Q93 360 167 381T279 373Q315 362 324 370L407 403" stroke="#a7be87" stroke-width="2.5" fill="none"/><path class="road-line" data-road="267" d="M347 65Q350 82 379 101" stroke="#b4c995" stroke-width="2.5" fill="none"/><path d="M379 101Q424 79 461 116Q492 138 505 174Q509 218 486 261Q472 279 457 297" stroke="#708a73" stroke-width="2" fill="none"/><g fill="#9caf9e" font-family="DM Sans,sans-serif" font-size="9"><text x="60" y="86">AUBURN</text><text x="310" y="47">TRUCKEE</text><text x="367" y="89">KINGS BEACH</text><text x="282" y="147">TAHOE CITY</text><text x="464" y="102">INCLINE VILLAGE</text><text x="427" y="339">SOUTH LAKE TAHOE</text><text x="33" y="354">PLACERVILLE</text><text x="530" y="290">CARSON CITY</text><text x="177" y="307">ECHO SUMMIT</text></g><g fill="#d0dfb5" stroke="#d0dfb5"><circle cx="320" cy="67" r="3"/><circle cx="353" cy="142" r="3"/><circle cx="431" cy="309" r="3"/><circle cx="379" cy="101" r="3"/></g><g class="route-pin" role="button" tabindex="0" data-road="80" aria-label="Interstate 80 report"><rect x="194" y="48" width="35" height="26" rx="6" fill="#e1ecc8"/><text x="211.5" y="66" text-anchor="middle" font-size="13" font-weight="700" fill="#294336">80</text></g><g class="route-pin" role="button" tabindex="0" data-road="50" aria-label="US 50 report"><rect x="213" y="310" width="35" height="26" rx="6" fill="#e1ecc8"/><text x="230.5" y="328" text-anchor="middle" font-size="13" font-weight="700" fill="#294336">50</text></g><g class="route-pin" role="button" tabindex="0" data-road="89" aria-label="SR 89 report"><rect x="319" y="208" width="30" height="24" rx="5" fill="#e1ecc8"/><text x="334" y="225" text-anchor="middle" font-size="12" font-weight="700" fill="#294336">89</text></g><g class="route-pin" role="button" tabindex="0" data-road="88" aria-label="SR 88 report"><rect x="228" y="361" width="30" height="24" rx="5" fill="#e1ecc8"/><text x="243" y="378" text-anchor="middle" font-size="12" font-weight="700" fill="#294336">88</text></g><g class="route-pin" role="button" tabindex="0" data-road="267" aria-label="SR 267 report"><rect x="360" y="69" width="30" height="24" rx="5" fill="#e1ecc8"/><text x="375" y="86" text-anchor="middle" font-size="10" font-weight="700" fill="#294336">267</text></g><g fill="#e2dfbd" font-family="DM Sans" font-size="9"><path d="m281 111 6-10 6 10Z"/><text x="241" y="125">PALISADES</text><path d="m368 72 5-9 5 9Z"/><text x="392" y="63">NORTHSTAR</text><path d="m466 293 6-10 6 10Z"/><text x="488" y="309">HEAVENLY</text><path d="m276 348 6-10 6 10Z"/><text x="230" y="346">KIRKWOOD</text></g></svg><div class="map-tools"><button id="zoomIn" aria-label="Zoom in">+</button><button id="zoomOut" aria-label="Zoom out">−</button><button id="zoomReset" aria-label="Reset map"><svg class="ico" style="width:14px"><use href="#i-pin"/></svg></button></div><div class="map-legend"><span><i></i>Report available</span><span><i class="amber"></i>Restrictions</span><span><i class="red"></i>Closure reported</span></div><div class="map-note">SCHEMATIC · NOT FOR NAVIGATION</div></div><div id="mapObservationLegend"><div class="map-keys"><span><b class="snow-key" id="mapSnowKey">❄</b><span id="mapSnowKeyText">Measured snowpack depth</span></span><span><b class="pavement-key">❄</b>Observed roadside snow</span><span><b class="chain-key">⛓</b>Road restriction</span><span><b class="pavement-key">●</b>Road sensor</span><span><b class="unknown-key">?</b>Unknown or older</span></div><div class="map-mode-row" style="padding:0;border:0;background:none;margin-bottom:8px"><button id="mapSnowToggle" aria-pressed="true">Mountain snow</button><button id="mapRoadToggle" aria-pressed="true">Road observations</button></div><strong id="geoMapStatus">Checking sources…</strong><p id="geoMapUnavailable" class="more"></p><p><span id="mapSnowExplanation">Snow depth is local to each named station (locations approximate).</span> Road symbols mark actual reports, not a continuous snow-covered road. <a href="https://quickmap.dot.ca.gov/" target="_blank" rel="noopener">Caltrans</a> · <a href="https://www.nvroads.com/roadconditions" target="_blank" rel="noopener">Nevada 511</a> · <a href="https://www.usgs.gov/programs/national-geospatial-program/national-map" target="_blank" rel="noopener">USGS basemap</a></p><details><summary>Observation details and timestamps</summary><div id="mapReportList"></div></details><details><summary>Nevada access reports · listed segments</summary><div id="mapNevadaConditions"></div><p>These official Nevada 511 reports identify named segments without coordinates. They are listed rather than drawn as unverified map lines.</p></details></div><div id="routeList" class="hidden"></div><div class="map-foot"><span id="mapFreshness">Official sources · checking for updates</span><button data-action="refresh"><svg class="ico" style="width:13px;height:13px"><use href="#i-refresh"/></svg>Refresh feeds</button></div></div>
 <div class="card routes"><div class="card-head"><h2>Your main routes</h2><button class="textlink" data-go="roads">All highways</button></div><div class="route-grid" id="routeCards"></div></div></div>
 <div class="right-stack"><div class="card weather-card" id="mountainForecast" style="scroll-margin-top:24px"><div class="weather-top"><div><div class="weather-location" id="weatherFocusLabel">SOUTH LAKE TAHOE</div><h2 id="weatherFocusTitle">South Lake Tahoe forecast</h2></div><svg class="ico"><use id="weatherIcon" href="#i-cloud"/></svg></div><div class="weather-now"><strong id="weatherTemp">—°</strong><span id="weatherDescription">Fetching forecast<br>National Weather Service</span></div><div class="forecast" id="forecastDays"></div><div class="weather-source" id="weatherSource">Forecast period, not a live observation.</div><div id="weatherOutlook" class="outlook"></div></div><details class="card"><summary class="card-head"><strong>Archived changes</strong><span class="live-state" id="activityLabel">THIS DEVICE</span></summary><div class="event-list" id="latestEvents"></div><div class="card-bottom"><span>Latest recorded changes</span><button class="textlink" data-go="history">View activity log</button></div></details></div></div>
@@ -380,7 +424,7 @@ html{scroll-padding-top:145px}
   <div class="wx-switch" role="group" aria-label="Storm report">
    <button type="button" data-wx-mode="measured" aria-pressed="true">Snow &amp; lifts</button>
    <button type="button" data-wx-mode="forecast" aria-pressed="false">Storm forecast</button>
-   <button type="button" data-wx-mode="sequence" aria-pressed="false">Days&nbsp;2–7</button>
+   <button type="button" data-wx-mode="sequence" aria-pressed="false">Days&nbsp;1–7</button>
   </div>
   <div id="wxTable"></div>
  </section>
@@ -883,10 +927,21 @@ function setFeedBusy(action,busy,label){tsqa('[data-action="'+action+'"]').forEa
 let resortLoadPromise=null;
 async function loadResorts(){
  if(resortLoadPromise)return resortLoadPromise;
- const request=(async()=>{state.resortLoadState='loading';setFeedBusy('resorts',true,'Checking mountain reports…');try{renderResorts();const r=await fetch('/api/monitor/resorts',{signal:AbortSignal.timeout(15000)});if(!r.ok)throw Error('Resort reports unavailable');const data=await r.json(),feeds=Array.isArray(data.resorts)?data.resorts.filter(f=>f&&resorts.some(r=>r.id===f.id)):[];if(!feeds.length||!feeds.some(f=>(f.lifts&&Array.isArray(f.lifts.lifts)&&f.lifts.lifts.length>0)||(Array.isArray(f.posts)&&f.posts.length>0)))throw Error('No resort reports returned');state.resortFeeds=feeds.map(f=>({...f,posts:Array.isArray(f.posts)?f.posts:[]}));state.resortArchiveAvailable=data.archiveAvailable!==false;state.backgroundUnavailable=state.roadArchiveAvailable===false||state.resortArchiveAvailable===false||state.monitorUnavailable===true;state.resortLoadState='ready';if(typeof renderOperationsHeadlines==='function'){renderOperationsHeadlines();renderMountainAccess();processAccessWatches()}}catch{state.resortLoadState='error';state.resortFeeds=(state.resortFeeds||[]).map(f=>({...f,liftStale:true}))}finally{renderResorts();setFeedBusy('resorts',false)}return state.resortFeeds})();
+ const request=(async()=>{state.resortLoadState='loading';setFeedBusy('resorts',true,'Checking mountain reports…');try{renderResorts();const r=await fetch('/api/monitor/resorts',{signal:AbortSignal.timeout(15000)});if(!r.ok)throw Error('Resort reports unavailable');const data=await r.json(),feeds=Array.isArray(data.resorts)?data.resorts.filter(f=>f&&resorts.some(r=>r.id===f.id)):[];if(!feeds.length||!feeds.some(f=>(f.lifts&&Array.isArray(f.lifts.lifts)&&f.lifts.lifts.length>0)||(Array.isArray(f.posts)&&f.posts.length>0)))throw Error('No resort reports returned');const formatPost=p=>p?.text?{...p,text:relayDisplay(p.text)}:p;
+ state.resortFeeds=feeds.map(f=>({...f,posts:Array.isArray(f.posts)?f.posts.map(formatPost):[],latestAccess:formatPost(f.latestAccess),latestParking:formatPost(f.latestParking)}));state.resortArchiveAvailable=data.archiveAvailable!==false;state.backgroundUnavailable=state.roadArchiveAvailable===false||state.resortArchiveAvailable===false||state.monitorUnavailable===true;state.resortLoadState='ready';if(typeof renderOperationsHeadlines==='function'){renderOperationsHeadlines();renderMountainAccess();processAccessWatches()}}catch{state.resortLoadState='error';state.resortFeeds=(state.resortFeeds||[]).map(f=>({...f,liftStale:true}))}finally{renderResorts();setFeedBusy('resorts',false)}return state.resortFeeds})();
  resortLoadPromise=request;try{return await request}finally{if(resortLoadPromise===request)resortLoadPromise=null;if(typeof drawDecisionViews==='function')drawDecisionViews()}
 }
-function eventChangeLines(e,detail){const lines=[];if(e.road?.startsWith('resort:')){if(e.kind?.startsWith('lift-')){let prior;try{prior=JSON.parse(e.old_report)}catch{}const previous=new Map((prior?.lifts||[]).map(l=>[l.id||l.name,l]));for(const l of detail?.lifts||[]){const old=previous.get(l.id||l.name);const status=l.status||'Status not reported',hours=[l.openTime,l.closeTime].filter(Boolean).join('–');if(!old||old.status!==l.status||old.openTime!==l.openTime||old.closeTime!==l.closeTime)lines.push((l.name||l.id||'Lift')+': '+(old&&old.status!==l.status?(old.status||'Unknown')+' → ':'')+status+(hours?' · '+hours+' PT':'')+(old&&old.status===l.status&&(old.openTime!==l.openTime||old.closeTime!==l.closeTime)?' (hours updated)':''));}if(!lines.length&&detail?.lifts?.length)lines.push('Reported list changed; see comparison for details.');}else if(detail?.text)lines.push(detail.text);}else{const directional=report=>{
+// Render older relay messages without rewriting the archive or triggering watches.
+function relayDisplay(text){
+ return String(text||'').replace(/(?:\\{1,2}r)?\\{1,2}n|\r\n?/g,'\n')
+  .replace(/(\b(?:Update|Alert|Report|Notice|Conditions)|[.!?])n(?=[A-Z0-9])/g,'$1\n');
+}
+function operationTitle(categories){
+ const labels={lifts:'Lift',access:'Access',parking:'Parking',operations:'Operations'};
+ const names=[...new Set((Array.isArray(categories)?categories:[]).map(k=>labels[k]).filter(Boolean))];
+ return (names.join(' / ')||'Operations')+' update';
+}
+function eventChangeLines(e,detail){const lines=[];if(e.road?.startsWith('resort:')){if(e.kind?.startsWith('lift-')){let prior;try{prior=JSON.parse(e.old_report)}catch{}const previous=new Map((prior?.lifts||[]).map(l=>[l.id||l.name,l]));for(const l of detail?.lifts||[]){const old=previous.get(l.id||l.name);const status=l.status||'Status not reported',hours=[l.openTime,l.closeTime].filter(Boolean).join('–');if(!old||old.status!==l.status||old.openTime!==l.openTime||old.closeTime!==l.closeTime)lines.push((l.name||l.id||'Lift')+': '+(old&&old.status!==l.status?(old.status||'Unknown')+' → ':'')+status+(hours?' · '+hours+' PT':'')+(old&&old.status===l.status&&(old.openTime!==l.openTime||old.closeTime!==l.closeTime)?' (hours updated)':''));}if(!lines.length&&detail?.lifts?.length)lines.push('Reported list changed; see comparison for details.');}else if(detail?.text)lines.push(relayDisplay(detail.text));}else{const directional=report=>{
  let direction='';const notices=[];
  for(const line of String(report||'').split('\n').map(x=>x.trim()).filter(Boolean)){
   if(line.startsWith('[')){direction='';continue}
@@ -895,7 +950,7 @@ function eventChangeLines(e,detail){const lines=[];if(e.road?.startsWith('resort
  }
  return notices;
 };const before=new Set(directional(e.old_report));lines.push(...directional(e.report).filter(x=>!before.has(x)));if(!lines.length&&e.old_status!==e.new_status)lines.push('Status: '+(labels[e.old_status]||e.old_status||'Unknown')+' → '+(labels[e.new_status]||e.new_status||'Unknown'));}return lines;}
-function normaliseEvent(e){let isResort=e.road.startsWith('resort:'),kind=e.kind,detail;try{detail=JSON.parse(e.report)}catch{}let scopeCorrection=e.road==='50'&&/is closed from \d{4} hrs each night/i.test(e.old_report||'')&&!/is closed from \d{4} hrs each night/i.test(e.report||'');let text=scopeCorrection?'Geographic-filter correction · verify current road status':isResort?(kind==='lift-baseline'?'Initial lift report':kind==='lift-change'?'Lift status or hours changed':kind==='operations-baseline'?'Imported operations post':(detail?.categories||[]).join(' / ')+' operations update'):(kind==='baseline'?'Initial archived report':e.old_status===e.new_status?'Report text updated':labels[e.new_status]);return {id:e.road,from:e.old_status,to:e.new_status,time:e.time,text:resortLabel(e.road)+' · '+text,initial:['baseline','lift-baseline','operations-baseline'].includes(kind),serverId:e.id,published:e.published,updates:eventChangeLines(e,detail),source:e.source,sourceLabel:isResort?(kind.startsWith('lift-')?'Official resort lift feed':'Public operations relay'):e.road.startsWith('nv:')?'Nevada 511':e.road.startsWith('return:')?'CHP':e.source==='https://quickmap.dot.ca.gov/'?'Caltrans QuickMap':'Caltrans report',categories:isResort?(kind.startsWith('lift-')?['lifts']:detail?.categories||['operations']):['roads']}}
+function normaliseEvent(e){let isResort=e.road.startsWith('resort:'),kind=e.kind,detail;try{detail=JSON.parse(e.report)}catch{}let scopeCorrection=e.road==='50'&&/is closed from \d{4} hrs each night/i.test(e.old_report||'')&&!/is closed from \d{4} hrs each night/i.test(e.report||'');let text=scopeCorrection?'Geographic-filter correction · verify current road status':isResort?(kind==='lift-baseline'?'Initial lift report':kind==='lift-change'?'Lift status or hours changed':kind==='operations-baseline'?'Imported operations post':operationTitle(detail?.categories)):(kind==='baseline'?'Initial archived report':e.old_status===e.new_status?'Report text updated':labels[e.new_status]);return {id:e.road,from:e.old_status,to:e.new_status,time:e.time,text:resortLabel(e.road)+' · '+text,initial:['baseline','lift-baseline','operations-baseline'].includes(kind),serverId:e.id,published:e.published,updates:eventChangeLines(e,detail),source:e.source,sourceLabel:isResort?(kind.startsWith('lift-')?'Official resort lift feed':'Public operations relay'):e.road.startsWith('nv:')?'Nevada 511':e.road.startsWith('return:')?'CHP':e.source==='https://quickmap.dot.ca.gov/'?'Caltrans QuickMap':'Caltrans report',categories:isResort?(kind.startsWith('lift-')?['lifts']:detail?.categories||['operations']):['roads']}}
 
 function eventMarkup(e){const near=typeof focusEventMatch==='function'&&focusEventMatch(e);return '<div class="event'+(near?' focus-relevant':'')+'"><span class="event-dot '+(e.to==='closure'?'red':e.to==='chains'||e.to==='advisory'?'amber':'')+'"></span><div class="event-body"><p>'+esc(e.text)+'</p>'+(e.updates?.length?'<div class="signal-update">'+e.updates.slice(0,6).map(line=>'<div>'+esc(line)+'</div>').join('')+(e.updates.length>6?e.serverId?'<small>+'+(e.updates.length-6)+' more in full comparison</small>':'<details><summary>Show '+(e.updates.length-6)+' more</summary>'+e.updates.slice(6).map(line=>'<div>'+esc(line)+'</div>').join('')+'</details>':'')+'</div>':'')+(near?'<span class="focus-marker">Focus area</span>':'')+'<small>'+(e.initial?'Initial archived reference':e.sourceLabel||'Caltrans report changed')+' · '+time(e.time)+' PT'+(e.published?' · published '+dateTime(e.published):'')+'</small>'+(e.serverId?'<br><button class="textlink" data-compare="'+esc(e.serverId)+'">Full comparison</button>':'')+'</div><span class="event-time">'+ago(e.time)+'</span></div>'}
 let latestRead=null;
@@ -1138,7 +1193,7 @@ function forecastGridMarkup(brief=null){
  const reference=columns.find(c=>c.fresh&&c.r?.dailyWindows?.length)?.r.dailyWindows;
  if(!reference)return select+'<p class="more">Current daily snowfall accumulation unavailable.</p>';
  const day=d=>new Date(d).toLocaleDateString('en-US',{weekday:'short',month:'short',day:'numeric',timeZone:'America/Los_Angeles'});
- return select+'<p class="more">Forecast new snow · exact 24-hour windows. NWS grid elevations may differ from summits.</p><div class="forecast-table-scroll"><table class="forecast-snow-table"><thead><tr><th>Window (PT)</th>'+columns.map(({name,r})=>'<th scope="col">'+esc(name)+'<small>'+(r?.gridElevationFt?esc(r.gridElevationFt)+' ft grid':'Grid elevation unknown')+'</small></th>').join('')+'</tr></thead><tbody>'+reference.map(w=>'<tr><th scope="row">'+esc(day(w.start))+'<small>'+esc(time(w.start))+' – '+esc(day(w.end))+' '+esc(time(w.end))+'</small></th>'+columns.map(c=>{const v=c.fresh?c.r.dailyWindows?.find(x=>x.start===w.start&&x.end===w.end):null;return '<td>'+(Number.isFinite(v?.inches)?esc(String(v.inches))+'″':'—')+'</td>'}).join('')+'</tr>').join('')+'</tbody></table></div><small>— = complete current grid accumulation unavailable. No overlap or inferred snowfall.</small><p class="forecast-grid-sources">'+columns.map(({name,r,fresh})=>'<span>'+(r?.source?'<a href="'+esc(r.source)+'" target="_blank" rel="noopener">'+esc(name)+' NWS</a>':esc(name))+' · '+(fresh?esc(freshness(r.issuedAt,'Issued',180)):'Unavailable or older forecast')+'</span>').join('')+'</p>';
+ return select+'<p class="more">Forecast new snow · exact 24-hour windows. NWS grid elevations may differ from summits.</p><div class="forecast-table-scroll"><table class="forecast-snow-table"><thead><tr><th>Window (PT)</th>'+columns.map(({name,r})=>'<th scope="col">'+esc(name)+'<small>'+(r?.gridElevationFt?esc(r.gridElevationFt)+' ft grid':'Grid elevation unknown')+'</small></th>').join('')+'</tr></thead><tbody>'+reference.map(w=>'<tr><th scope="row">'+esc(day(w.start))+'<small>'+esc(time(w.start))+' – '+esc(day(w.end))+' '+esc(time(w.end))+'</small></th>'+columns.map(c=>{const v=c.fresh?c.r.dailyWindows?.find(x=>x.start===w.start&&x.end===w.end):null;return '<td>'+(Number.isFinite(v?.inches)?esc(String(v.inches))+'″':'—')+'</td>'}).join('')+'</tr>').join('')+'</tbody></table></div><small>— = complete current grid accumulation unavailable. No overlap or inferred snowfall.</small><p class="forecast-grid-sources">'+columns.map(({name,r,fresh})=>'<span>'+(wxPoint(r)?'<a href="'+esc(wxPoint(r))+'" target="_blank" rel="noopener">'+esc(name)+(r.gridPointSource?' NWS':' nearby NWS forecast')+'</a>':esc(name))+' · '+(fresh?esc(freshness(r.issuedAt,'Issued',180)):'Unavailable or older forecast')+'</span>').join('')+'</p>';
 }
 function renderOutlook(data,failed=false){const display=typeof focusedWeather==='function'?(focusedWeather()||state.weather):state.weather,p=display?.periods||[],summary=tsq('#weatherOutlook');if(summary){const snow=snowPeriods(p),listOpen=summary.querySelector?.('details')?.open;summary.innerHTML=p.length?'<h3>Next snow &amp; temperatures</h3><p><strong>'+ (snow.length?'Next snow: '+esc(periodDated(snow[0]))+(snow.length>1?' · snow in '+snow.length+' of '+p.length+' forecast periods':''):'No snow in the available NWS forecast periods')+'</strong></p>'+'<details'+(listOpen?' open':'')+'><summary>All forecast periods · new snow, highs &amp; lows</summary>'+p.map(x=>'<div class="weather-period"><span><b>'+esc(forecastPeriodLabel(x))+'</b><small>'+esc(String(x.detailedForecast||x.shortForecast||'Forecast text unavailable').replace(periodSnowSaid,''))+'</small></span><span class="period-amounts">'+(periodSnow(x)?'<strong>'+esc(periodSnow(x))+'</strong>':'')+'<span>'+esc(periodTemp(x))+'</span></span></div>').join('')+'<p class="more">'+esc(freshness(display?.updated,'NWS issued',180))+'</p></details>':'<p>Local forecast unavailable.</p>';summary.innerHTML+='<button class="wx-link" data-go="weather">Open Weather &amp; storms</button>';}const root=tsq('#resortOutlook');if(!root||!data)return;const wasOpen=root.querySelector?.('.outlook-fold')?.open??(window.innerWidth||1280)>720;root.innerHTML='<details class="outlook-fold"'+(wasOpen?' open':'')+'><summary><h3>Mountain snow outlook · next 7 days</h3></summary><p class="more">NWS point forecasts, not measured snowfall. Temperatures are for the forecast location and elevation. Above 32°F may allow melting; freezing periods favor retention or refreezing. '+(failed?'Refresh failed; previous forecast shown.':'')+'</p>'+(typeof focusMountainPairs==='function'?focusMountainPairs(Object.entries(areaNames)):Object.entries(areaNames)).map(([id,name])=>{const r=data.reports?.find(x=>x.id===id),periods=r?.periods||[],snow=snowPeriods(periods),temps=periods.map(x=>x.temperature).filter(Number.isFinite);return '<details class="category-report'+(typeof isNearbyMountain==='function'&&isNearbyMountain(id)?' focus-relevant':'')+'"><summary><strong>'+esc(name)+'</strong> · '+(r?.unavailable||!periods.length?'Forecast unavailable':snow.length?'Snow: '+esc(periodDated(snow[0])):'No snow indicated')+'</summary>'+(periods.length?'<p>'+esc(freshness(r.issuedAt,'NWS issued',180))+' · '+esc(r.elevation||'Unknown')+' ft · '+(temps.length?Math.min(...temps)+'–'+Math.max(...temps)+'°F':'Temperatures unavailable')+'</p>'+periods.map(x=>'<div class="category-report"><h4>'+esc(periodDated(x))+' · '+esc(periodTemp(x))+'</h4><small>'+esc(dateTime(x.startTime))+' – '+esc(dateTime(x.endTime))+'</small><p>'+esc(x.detailedForecast||x.shortForecast||'Not supplied')+'</p></div>').join(''):'<p>No verified forecast periods.</p>')+(r?.source?'<a class="textlink" href="'+esc(r.source)+'" target="_blank" rel="noopener">Official point forecast</a>':'')+'</details>'}).join('')+'</details>'}
 
@@ -1555,7 +1610,7 @@ async function loadArchive(){if(document.hidden||state.view!=='history')return;c
 async function readArchiveWindow(w){const sequence=++archiveSequence;tsq('#nightWindow').textContent='Loading selected history…';const r=await fetch('/api/monitor/history?since='+encodeURIComponent(w.since)+'&until='+encodeURIComponent(w.until),{signal:AbortSignal.timeout(15000)});if(!r.ok)throw Error();let d=await r.json();if(sequence!==archiveSequence)return null;state.archiveLoadedAt=Date.now();state.historyAvailable=true;state.archive=d;state.latestServerEvents=(d.latest||[]).filter(e=>!['baseline','lift-baseline','operations-baseline'].includes(e.kind)).map(normaliseEvent);state.latestRaw=d.latest||[];state.serverEvents=d.events.map(normaliseEvent);tsq('#nightWindow').textContent=dateTime(w.since)+' – '+dateTime(w.until);let failed=d.runs.filter(r=>r.status!=='ok').length,ordered=[...d.runs].sort((a,b)=>a.started.localeCompare(b.started)),gaps=0;for(let i=1;i<ordered.length;i++)if(Date.parse(ordered[i].started)-Date.parse(ordered[i-1].started)>600000)gaps++;if(!ordered.length||Date.parse(ordered[0].started)-Date.parse(d.since)>600000)gaps++;if(!ordered.length||Date.parse(d.until)-Date.parse(ordered.at(-1).started)>600000)gaps++;const incompleteEstimates=d.eventsTruncated===true||d.baselineTruncated===true||(d.truncated===true&&!Object.hasOwn(d,'eventsTruncated')&&!Object.hasOwn(d,'baselineTruncated')),truncatedKinds=[d.eventsTruncated?'events':null,d.runsTruncated?'run receipts':null,d.baselineTruncated?'baselines':null].filter(Boolean);tsq('#coverageHealth').textContent=failed+' failed/partial checks · '+gaps+' coverage gaps over 10 min'+(d.truncated?' · '+(truncatedKinds.length?truncatedKinds.join(', ')+' truncated':'Results truncated')+'; narrow the selected time window.':'')+(incompleteEstimates?' Closure estimates are unknown because source history is incomplete.':'');tsq('#overnightSummary').innerHTML=ids.map(id=>{const events=d.events.filter(e=>e.road===id),coverage=d.coverage?.roads?.find(r=>r.road===id),known=!incompleteEstimates&&coverage?.coveredMs>0&&Number.isFinite(coverage.closureMs),unknown=Number.isFinite(coverage?.unknownMs)?coverage.unknownMs:Date.parse(w.until)-Date.parse(w.since),unknownHours=unknown>0&&unknown<360000?'&lt;0.1':(unknown/3600000).toFixed(1),duration=known?(coverage.closureMs===0?'No closure recorded':coverage.closureMs<360000?'Under 6 min':(coverage.closureMs/3600000).toFixed(1)+'h'):'—',live=roadDisplay(state.roads.find(r=>r.id===id));return '<div class="night-road"><span class="shield">'+info[id].label+'</span><b>'+duration+'</b><small>'+(incompleteEstimates?'Estimate unknown · narrow the time window':known?'Estimated active segment closure · monitored intervals only · seasonal closures excluded':'Estimate unknown · no bracketed road observations')+'<br>'+((coverage?.coveredMs||0)/3600000).toFixed(1)+'h monitored · '+unknownHours+'h unknown coverage<br>'+events.filter(e=>e.kind==='change').length+(incompleteEstimates?' visible report changes · Incomplete history':' report changes')+'</small><small class="current-road"><strong>Current: '+esc(live?roadStatusLabel(live):'Not loaded')+'</strong><br>'+esc(freshness(live?.fetchedAt))+'</small></div>'}).join('');renderHistory()}
 async function checkMonitor(){toast('Checking and archiving official reports…');try{let r=await fetch('/api/monitor/run',{method:'POST'}),d=await r.json();if(!r.ok)throw Error();toast(d.state==='ok'||d.state==='partial'?'Check recorded · '+d.changes+' report changes':d.state==='paused'?'Monitoring is paused':'A check is already running or just completed');await loadMonitor()}catch{toast('Background check failed. Review monitor health.')}}
 function showResortPost(id){let post=state.resortFeeds?.flatMap(r=>r.posts).find(p=>p.eventId===id);if(!post)return;modal('Operations relay post','<p>Published '+dateTime(post.publishedAt)+' · observed '+dateTime(post.observedAt)+'</p><div class="full-report">'+esc(post.text)+'</div><p>Source: '+esc(post.sourceLabel)+'. This relay may lag the operator. A previous post does not confirm current access or parking availability.</p><a class="btn" href="'+esc(post.source)+'" target="_blank" rel="noopener">Open source archive</a>')}
-function compareEvent(id){let e=[...(state.archive?.events||[]),...(state.archive?.latest||[]),...(state.latestRaw||[])].find(e=>e.id===id);if(!e)return;if(e.road.startsWith('resort:')){let data;try{data=JSON.parse(e.report)}catch{data={}};modal(resortLabel(e.road)+' · '+(e.kind.startsWith('lift-')?'Lift report':'Operations post'),'<p>Observed '+dateTime(e.time)+(e.published?' · published '+dateTime(e.published):'')+'</p>'+(e.kind.startsWith('lift-')?'<h3>After this observation</h3>'+liftRows(data.lifts||[])+(e.old_report?'<h3>Before this observation</h3>'+liftRows(JSON.parse(e.old_report).lifts||[]):''):'<div class="full-report">'+esc(data.text||e.report)+'</div><p>Public conditions relay · this is a timestamped report, not a current availability guarantee.</p>')+'<a class="btn" href="'+esc(e.source)+'" target="_blank" rel="noopener">Open source</a>');return}modal(resortLabel(e.road)+' · What changed','<p>Observed '+time(e.time)+' PT'+(e.previous_time?' · previous observation '+time(e.previous_time)+' PT':' · initial archived report')+'</p><div class="report-comparison"><div><h3>Previous report</h3><div class="full-report">'+esc(e.old_report||'No earlier report recorded.')+'</div></div><div><h3>New report</h3><div class="full-report">'+esc(e.report)+'</div></div></div><a class="btn" href="'+esc(e.source)+'" target="_blank" rel="noopener">Official source</a>')}
+function compareEvent(id){let e=[...(state.archive?.events||[]),...(state.archive?.latest||[]),...(state.latestRaw||[])].find(e=>e.id===id);if(!e)return;if(e.road.startsWith('resort:')){let data;try{data=JSON.parse(e.report)}catch{data={}};modal(resortLabel(e.road)+' · '+(e.kind.startsWith('lift-')?'Lift report':'Operations post'),'<p>Observed '+dateTime(e.time)+(e.published?' · published '+dateTime(e.published):'')+'</p>'+(e.kind.startsWith('lift-')?'<h3>After this observation</h3>'+liftRows(data.lifts||[])+(e.old_report?'<h3>Before this observation</h3>'+liftRows(JSON.parse(e.old_report).lifts||[]):''):'<div class="full-report">'+esc(relayDisplay(data.text||e.report))+'</div><p>Public conditions relay · this is a timestamped report, not a current availability guarantee.</p>')+'<a class="btn" href="'+esc(e.source)+'" target="_blank" rel="noopener">Open source</a>');return}modal(resortLabel(e.road)+' · What changed','<p>Observed '+time(e.time)+' PT'+(e.previous_time?' · previous observation '+time(e.previous_time)+' PT':' · initial archived report')+'</p><div class="report-comparison"><div><h3>Previous report</h3><div class="full-report">'+esc(e.old_report||'No earlier report recorded.')+'</div></div><div><h3>New report</h3><div class="full-report">'+esc(e.report)+'</div></div></div><a class="btn" href="'+esc(e.source)+'" target="_blank" rel="noopener">Official source</a>')}
 
 let testEmailRequestId;tsq('#testEmailButton').onclick=async()=>{testEmailRequestId ||= crypto.randomUUID();let button=tsq('#testEmailButton');button.disabled=true;try{let r=await fetch('/api/monitor/test-email',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({requestId:testEmailRequestId})}),d=await r.json();if(!r.ok)throw Error(d.error||'Test could not be queued');toast(d.state==='accepted'?'Test accepted by Resend. Check your inbox.':'Test '+d.state+'; review delivery status.');if(d.state==='accepted')testEmailRequestId=null;await loadMonitor()}catch(e){toast(e.message)}finally{button.disabled=false}};
 tsq('#eventKindFilter').onchange=()=>{renderHistory();if(state.view==='history')loadArchive().catch(()=>toast('History could not be refreshed'))};
@@ -2321,7 +2376,7 @@ const watchWhole={lifts:'all lifts',terrain:'all terrain',snow:'snow',forecast:'
 const watchLabel=(kind,point,on)=>(on?'Watching ':'Watch ')+(point?'':watchWhole[kind]+' ')+'on screen';
 function watchButton(kind,area,point='',name=''){const selected=extraSelected(kind,area,point);return '<button type="button" class="btn light watch-extra" data-watch-kind="'+esc(kind)+'" data-watch-area="'+esc(area)+'" data-watch-point="'+esc(point)+'" data-watch-name="'+esc(name||liftAreas[area]+' '+extraWatchKinds[kind])+'"'+(point?' aria-label="'+esc(watchLabel(kind,point,selected)+': '+name)+'"':'')+' aria-pressed="'+selected+'">'+watchLabel(kind,point,selected)+'</button>'}
 function watchEmit(text,stamp,link='#alerts'){const event={text:String(text).slice(0,400),time:stamp||new Date().toISOString(),link};watchInbox.unshift(event);watchInbox=watchInbox.slice(0,100);save('watchInbox',watchInbox);toast('Watchlist: '+event.text);renderExtraWatches()}
-function watchCompare(w,next,stamp){if(!next||!Object.keys(next).length)return;const key=extraKey(w),old=watchBaselines[key];if(old){const changes=Object.entries(next).filter(([id,value])=>Object.hasOwn(old,id)&&old[id]!==value);if(changes.length){const examples=changes.slice(0,3).map(([id,v])=>id+': '+old[id]+' → '+v).join('; ');watchEmit(liftAreas[w.area]+' · '+examples+(changes.length>3?' (+ '+(changes.length-3)+' more)':''),stamp,'#'+(['lifts','terrain'].includes(w.kind)?'lifts/':'resort/')+w.area)}}watchBaselines[key]=next;save('watchBaselines',watchBaselines)}
+function watchCompare(w,next,stamp){if(!next||!Object.keys(next).length)return;const key=extraKey(w),old=watchBaselines[key];if(old){const changes=Object.entries(next).filter(([id,value])=>Object.hasOwn(old,id)&&old[id]!==value&&(!['parking','access'].includes(w.kind)||typeof value!=='string'||typeof old[id]!=='string'||relayDisplay(old[id])!==relayDisplay(value)));if(changes.length){const examples=changes.slice(0,3).map(([id,v])=>id+': '+old[id]+' → '+v).join('; ');watchEmit(liftAreas[w.area]+' · '+examples+(changes.length>3?' (+ '+(changes.length-3)+' more)':''),stamp,'#'+(['lifts','terrain'].includes(w.kind)?'lifts/':'resort/')+w.area)}}watchBaselines[key]=next;save('watchBaselines',watchBaselines)}
 function processLiftWatches(reports){if(typeof sampleRose==='function')sampleRose(reports);for(const w of extraWatches.filter(w=>['lifts','terrain'].includes(w.kind))){const r=reports.find(p=>p.id===w.area);if(!r?.lifts?.length||liftOlder(r))continue;const list=w.kind==='lifts'?r.lifts:r.terrain?.trails||r.zones||[];const rows=list.filter(l=>(!w.point||String(l.id||l.name)===w.point)&&l.status!=='Unknown');watchCompare(w,Object.fromEntries(rows.map(l=>[l.name,l.status+(w.kind==='lifts'&&(l.openTime||l.closeTime)?' ('+liftHours(l)+')':'')])),r.issuedAt||r.observedAt)}}
 function processSnowWatches(data){for(const w of extraWatches.filter(w=>['snow','parking'].includes(w.kind))){const r=data?.reports?.find(x=>x.id===w.area);if(!r||r.unavailable||snowIsPrior(r))continue;if(w.kind==='snow'){const next={};for(const s of snowStations(r))for(const [k,label] of [['newSnow','New snow (period unspecified)'],['last24','24h snow'],['overnight','Overnight'],['storm','Storm snow']])if(s[k]!=null)next[s.name+' '+label]=s[k]+'″';watchCompare(w,next,r.issuedAt)}else if(['rose','alpine'].includes(w.area)&&r.parking?.length)watchCompare(w,Object.fromEntries(r.parking.map(p=>[p.name,p.status])),r.issuedAt)}}
 function processAccessWatches(){for(const w of extraWatches.filter(w=>['access','parking'].includes(w.kind)&&!['alpine','rose'].includes(w.area))){const f=state.resortFeeds?.find(r=>r.id===w.area),p=w.kind==='access'?f?.latestAccess:f?.latestParking;if(p?.text&&p.publishedAt&&Date.now()-Date.parse(p.publishedAt)<86400000)watchCompare(w,{[extraWatchKinds[w.kind]]:p.text.slice(0,300)},p.publishedAt)}}
@@ -3045,7 +3100,7 @@ function buildGeoRecords(){
   const w=s.windows?.find(w=>w.days===geoMap.snowDays),fresh=mapForecastFresh(s),known=fresh&&Number.isFinite(w?.inches);
   const newer=known&&newerRegionalWatch(s,w,mapAdvisoriesFor(w));
   const partial=fresh&&Number.isFinite(w?.partialInches)?'Only '+mapInches(w.partialInches)+' forecast through '+dateTime(w.coveredThrough)+'; full window unavailable.':'';
-  records.push({kind:'snowfall',name:s.name,short:mapForecastLabels[s.id]||s.name,label:known?mapInches(w.inches)+' forecast new snow · '+geoMap.snowDays+'d':fresh?'Full forecast unavailable':'Forecast unavailable or older',value:known?w.inches:null,known,fresh,at:s.issuedAt,extra:partial,source:s.source,pointSource:s.pointSource,window:w,windows:s.windows,elevation:s.gridElevationFt,newer,office:s.office,area:s.id,lat:s.lat,lon:s.lon,color:known?'#5945a0':'#546c75'});
+  records.push({kind:'snowfall',name:s.name,short:mapForecastLabels[s.id]||s.name,label:known?mapInches(w.inches)+' forecast new snow · '+geoMap.snowDays+'d':fresh?'Full forecast unavailable':'Forecast unavailable or older',value:known?w.inches:null,known,fresh,at:s.issuedAt,extra:partial,source:s.source,pointSource:s.pointSource,gridPointSource:s.gridPointSource,window:w,windows:s.windows,elevation:s.gridElevationFt,newer,office:s.office,area:s.id,lat:s.lat,lon:s.lon,color:known?'#5945a0':'#546c75'});
  }
  for(const p of chain?.points||[]){
   if(!p.status||p.status==='R-0')continue;const at=mapFreshTimestamp(p.recordTime),fresh=!supplementalState.chains?.failed&&mapFresh(at,30);
@@ -3072,10 +3127,10 @@ function showGeoDetail(indices){
  const rows=indices.map(i=>geoMap.records[i]).filter(Boolean);if(!rows.length)return;
  modal(rows.length===1?rows[0].name:'Observations at this map location',rows.map(r=>{
   const description=r.kind==='snowfall'?'NWS quantitative forecast · not measured snowfall':r.kind==='pastSnowfall'?'Official resort new snowfall · report-relative rolling windows':r.kind==='station'?'USDA SNOTEL snowpack depth · not new snowfall':r.kind==='pavement'?'Caltrans RWIS sensor observation · not a corridor-wide road guarantee':'Caltrans QuickMap chain-control point · not proof of snow-covered pavement';
-  let shown='<div class="category-report"><h3>'+esc(r.name)+'</h3><p><strong>'+esc(r.label)+'</strong></p>'+(r.extra?'<p>'+esc(r.extra)+'</p>':'')+'<p class="more">'+description+'<br>'+(r.kind==='snowfall'?'Issued ':r.kind==='pastSnowfall'?'Source updated ':'Measured / recorded ')+esc(dateTime(r.at))+'</p>'+(r.source?'<a class="textlink" href="'+esc(r.source)+'" target="_blank" rel="noopener">Official source</a>':'');
+  let shown='<div class="category-report"><h3>'+esc(r.name)+'</h3><p><strong>'+esc(r.label)+'</strong></p>'+(r.extra?'<p>'+esc(r.extra)+'</p>':'')+'<p class="more">'+description+'<br>'+(r.kind==='snowfall'?'Issued ':r.kind==='pastSnowfall'?'Source updated ':'Measured / recorded ')+esc(dateTime(r.at))+'</p>'+(r.kind!=='snowfall'&&r.source?'<a class="textlink" href="'+esc(r.source)+'" target="_blank" rel="noopener">Official source</a>':'');
   if(r.kind==='snowfall'){
    shown+=mapAdvisoryMarkup(mapAdvisoriesFor(r.window),r.window);
-   shown+='<p>'+esc(mapWindow(r.window))+' · '+(Number.isFinite(r.elevation)?esc(r.elevation.toLocaleString('en-US'))+' ft NWS grid elevation':'Grid elevation unavailable')+'</p><p class="more">Forecast at this grid point, not a resort-wide or summit measurement. The window begins at the next full forecast interval.</p><a class="textlink" href="'+esc(r.pointSource)+'" target="_blank" rel="noopener">NWS point forecast</a>';
+   shown+='<p>'+esc(mapWindow(r.window))+' · '+(Number.isFinite(r.elevation)?esc(r.elevation.toLocaleString('en-US'))+' ft NWS grid elevation':'Grid elevation unavailable')+'</p><p class="more">Forecast at this grid point, not a resort-wide or summit measurement. The window begins at the next full forecast interval.</p>'+wxLink(wxPoint(r),r?.gridPointSource?'NWS point forecast':'Nearby NWS forecast');
    shown+='<div class="category-report"><h4>Cumulative forecast · 1–7 days</h4>'+ (r.windows||[]).map(w=>'<p><strong>'+w.days+'d: '+(r.fresh?Number.isFinite(w.inches)?esc(mapInches(w.inches)):'Not fully covered':'Unavailable')+'</strong> · '+esc(mapWindow(w))+'</p>').join('')+'</div>';
   }
   if(r.kind==='pastSnowfall'){
@@ -3179,12 +3234,36 @@ function bindGeoMap(){if(!geoSupported)return;window.addEventListener('resize',r
 }
 
 // Only official snowfall fields enter the comparison. Sensor data stays separate.
+// Keep the active mountain in view under the location bar, including at
+// larger text sizes and when the iPhone header wraps.
+const wxHeader=tsq('.app-header');
+if(wxHeader&&typeof ResizeObserver!=='undefined'){
+ const positionHeader=()=>document.documentElement.style.setProperty('--wx-header',Math.ceil(wxHeader.getBoundingClientRect().height)+'px');
+ positionHeader();
+ new ResizeObserver(positionHeader).observe(wxHeader);
+}
 const wxState={mode:'measured',busy:false,failed:false,fetched:0,data:null,ledger:[],saved:true};
 const wxTime=value=>value&&Number.isFinite(Date.parse(value))?dateTime(value).replace(' PT',''):'Time unavailable';
-const wxPeriod=w=>w?.start&&w?.end?wxTime(w.start)+' – '+(wxTime(w.start).split(',')[0]===wxTime(w.end).split(',')[0]?time(w.end):wxTime(w.end))+' PT':'Window unavailable';
+const wxDay=new Intl.DateTimeFormat('en-US',{timeZone:'America/Los_Angeles',month:'short',day:'numeric'});
+function wxPeriod(w,compact=false){
+ const start=Date.parse(w?.start),end=Date.parse(w?.end);
+ if(!(start<end))return 'Window unavailable';
+ const day=wxDay.format(start),last=wxDay.format(end);
+ const hour=v=>time(v).replace(/:00(?=\s)/,'');
+ if(compact)return day+' '+hour(start)+' – '+(day===last?'':last+' ')+hour(end)+' PT';
+ return wxTime(w.start)+' – '+(day===last?time(w.end):wxTime(w.end))+' PT';
+}
 const wxInches=v=>v!==null&&v!==undefined&&/^\d+(?:\.\d+)?(?:\s*[–-]\s*\d+(?:\.\d+)?)?$/.test(String(v))?esc(v)+'″':'—';
 const wxCams={heavenly:'https://www.skiheavenly.com/the-mountain/mountain-conditions/mountain-cams.aspx',kirkwood:'https://www.kirkwood.com/the-mountain/mountain-conditions/mountain-cams.aspx',northstar:'https://www.northstarcalifornia.com/the-mountain/mountain-conditions/mountain-cams.aspx',alpine:'https://www.palisadestahoe.com/mountain-information/webcams',palisades:'https://www.palisadestahoe.com/mountain-information/webcams',rose:'https://skirose.com/the-mountain-web-cams/'};
-const wxLink=(url,label)=>/^https:\/\//.test(url||'')?'<a target="_blank" rel="noopener" href="'+esc(url)+'">'+esc(label)+'</a>':esc(label);
+// NWS grid, CAP and product endpoints are machine-readable. Keep those
+// URLs as evidence in the data, and navigate to the matching public page.
+function wxPoint(r,forAlert=false){
+ if(!forAlert&&/^https:\/\/forecast\.weather\.gov\/MapClick\.php\?/i.test(r?.gridPointSource||''))return r.gridPointSource;
+ if(/^https:\/\/forecast\.weather\.gov\/MapClick\.php\?/i.test(r?.pointSource||''))return r.pointSource;
+ if(Number.isFinite(r?.lat)&&Number.isFinite(r?.lon))return 'https://forecast.weather.gov/MapClick.php?lat='+r.lat+'&lon='+r.lon;
+ return '';
+}
+const wxLink=(url,label)=>/^https:\/\//.test(url||'')&&!/^https:\/\/api\.weather\.gov(?:[/:]|$)/i.test(url)?'<a target="_blank" rel="noopener" href="'+esc(url)+'">'+esc(label)+'</a>':esc(label);
 function resortShortcuts(id,lifts){
  return '<button data-go="'+(lifts?'resort/':'lifts/')+id+'">'+(lifts?'Snow report':'Lifts &amp; terrain')+'</button><button data-go="plan">Plan &amp; parking</button><button data-wx-area="'+id+'">Storm forecast</button>'+wxLink(wxCams[id],'Resort webcams');
 }
@@ -3245,7 +3324,7 @@ function wxLiftCell(id,r,compact=false){
 function wxAreaCell(c,name,grid=false){
  const r=grid?c.grid:c.snow;
  const mark=grid?(c.freshGrid?'Issued ':'Unverified · '):c.old?'Last reported · ':c.before?'Before warning · ':!c.missing?'Snow · ':'';
- return '<button data-go="resort/'+c.id+'">'+esc(name)+'</button>'+wxSmall(r?.issuedAt?mark+wxTime(r.issuedAt):!grid&&r?.writtenSnow?'Snow widget unavailable':'Time unavailable',grid?!c.freshGrid?'wx-older':'':c.old||c.before?'wx-older':'')+(grid?wxSmall(Number.isFinite(r?.gridElevationFt)?r.gridElevationFt.toLocaleString('en-US')+' ft grid':'Grid height unknown'):wxSmall(c.station?.name)+(!c.old&&!c.missing&&!c.before&&!mapFresh(c.snow?.issuedAt,240)?wxSmall('Over 4h old','wx-older'):''));
+ return '<button data-go="resort/'+c.id+'">'+esc(name)+'</button>'+wxSmall(r?.issuedAt?mark+(grid?dateTime(r.issuedAt):wxTime(r.issuedAt)):!grid&&r?.writtenSnow?'Snow widget unavailable':'Time unavailable',grid?!c.freshGrid?'wx-older':'':c.old||c.before?'wx-older':'')+(grid?wxSmall(Number.isFinite(r?.gridElevationFt)?r.gridElevationFt.toLocaleString('en-US')+' ft grid':'Grid height unknown'):wxSmall(c.station?.name)+(!c.old&&!c.missing&&!c.before&&!mapFresh(c.snow?.issuedAt,240)?wxSmall('Over 4h old','wx-older'):''));
 }
 // A zero in the overnight widget can reset while the dated Vail report is unchanged.
 function wxNightReset(id,station,old){
@@ -3345,23 +3424,27 @@ function wxProjection(id){
  const r=wxState.data?.reports?.find(x=>x.id===id);
  return '<strong>Projected snow by period</strong>'+wxRanges(r)+wxElevationTable(id,areaNames[id]);
 }
-function wxRanges(r){
+function wxRanges(r,withGrid=false){
  const f=r?.snowRanges;
  const current=f&&!f.unavailable&&!f.stale&&wxBandFresh(r?.band)&&mapFresh(f.issuedAt,720)&&Number.isFinite(f.gridElevationFt);
  const rows=current?(f.periods||[]).filter(p=>p.wording&&Date.parse(p.endTime)>Date.now()):[];
- if(!rows.length)return wxSmall(current?'No amount published':'NWS range unavailable','wx-faded')+(r?.pointSource?wxLink(r.pointSource,'NWS point forecast'):'');
+ if(!rows.length)return wxSmall(current?'No amount published':'NWS range unavailable','wx-faded')+(wxPoint(r)?wxLink(wxPoint(r),r?.gridPointSource?'NWS point forecast':'Nearby NWS forecast'):'');
  const range=p=>{
   const bounded=Number.isFinite(p.lowInches)&&Number.isFinite(p.highInches);
   const short=periodSnow({detailedForecast:p.wording});
   const amount=bounded?p.lowInches+'–'+p.highInches+'″':(/^<(?:½|1) in$/.test(short)?short:p.wording);
-  return '<div><strong>'+esc(amount)+'</strong>'+wxSmall(wxTime(p.startTime)+' – '+dateTime(p.endTime))+'</div>';
+  const window=wxPeriod({start:p.startTime,end:p.endTime},true);
+  return '<div class="wx-range"><strong>'+esc(amount)+'</strong>'+wxSmall(window)+'</div>';
  };
  const e=r.event,b=f.eventRange;
  const exact=e?.startVerified===true&&b&&Date.parse(e.start)===Date.parse(b.startTime)&&Date.parse(e.end)===Date.parse(b.endTime)&&Date.parse(e.end)>Date.now();
- return (exact?wxSmall('Alert window · sum of period bounds')+range(b):'')+
+ const sameIssue=withGrid&&Date.parse(f.issuedAt)===Date.parse(r.issuedAt);
+ const point=wxPoint(f)||(f.gridElevationFt===r.gridElevationFt&&r.gridPointSource?wxPoint(r):'');
+ const foot=wxLink(point||wxPoint(r,true),point?'NWS point forecast':'Nearby NWS forecast')+
+  wxSmall(f.gridElevationFt.toLocaleString('en-US')+' ft grid'+(sameIssue?'':' · Issued '+dateTime(f.issuedAt)));
+ return '<div class="wx-ranges">'+(exact?wxSmall('Alert window · sum of period bounds')+range(b):'')+
   rows.slice(0,2).map(range).join('')+(rows.length>2?'<details><summary>Later periods ('+(rows.length-2)+')</summary>'+rows.slice(2).map(range).join('')+'</details>':'')+
-  wxLink(f.source,'NWS forecast · '+f.gridElevationFt.toLocaleString('en-US')+' ft')+wxSmall('Issued '+dateTime(f.issuedAt))+(r.pointSource?wxLink(r.pointSource,'Compare nearby NWS point forecast'):'')+
-  wxSmall('Only published periods are shown. Do not add overlapping windows.');
+  '<div class="wx-point-source">'+foot+'</div>'+(!withGrid?wxSmall('Only published periods are shown. Do not add overlapping windows.'):'')+'</div>';
 }
 function wxSharedWarning(){
  const w=wxState.data?.sharedWarning;
@@ -3373,28 +3456,44 @@ function wxSharedWarning(){
   if(!a)continue;
   const c=wxInfo(id),r=c.grid;
   const grid=r?.gridElevationFt?wxSmall(r.gridElevationFt.toLocaleString('en-US')+' ft grid'):'';
-  rows.push([wxLink(r?.source,name)+grid,
+  rows.push([(r?.gridPointSource?wxLink(wxPoint(r),name):esc(name))+grid,
    c.freshGrid&&Number.isFinite(a.inches)?wxValue(a.inches)+wxSmall('Issued '+dateTime(r.issuedAt)):wxSmall('Estimate unavailable'),
-   wxLink(a.source,wxPeriod(a))]);
+   esc(wxPeriod(a))]);
  }
  if(!rows.length)return '';
  return '<h3>'+esc(w.event)+' · '+(w.partial?'Partial forecast':'Shared forecast')+'</h3><p class="wx-note"><strong>'+esc(wxPeriod(w))+'</strong> · Only hours shared by the listed warnings count. Do not add these estimates to the forecasts below.</p>'+
   wxTable(['Resort · NWS grid','Snow in shared hours','Local warning period'],rows,'wx-grid')+
   '<h3>Individual resort forecasts</h3><p class="wx-note">The selected alert and its dates can differ by resort.</p>';
 }
+function wxSequenceRow(c,base){
+ const r=c.grid;
+ const windows=[r?.complete24||r?.dailyWindows?.[0],r?.dailyWindows?.[1],r?.nextStorm,r?.days2to7];
+ const previous=windows.map(w=>c.freshGrid&&wxNumber(w)?wxPrevious(r,w):null);
+ // A common revision note is valid only for matching periods, grids and issues.
+ const unchanged=previous.every(p=>p&&p.diff===0&&Date.parse(p.issue)===Date.parse(previous[0].issue));
+ const note=unchanged?wxSmall('Grid totals unchanged vs '+dateTime(previous[0].issue),'wx-revision'):'';
+ const amounts=windows.map((w,i)=>{
+  if(!c.freshGrid||!wxNumber(w))return wxSmall(c.freshGrid?'No exact total':'Forecast unavailable','wx-faded');
+  const p=previous[i];
+  const change=!unchanged&&p?wxSmall((p.diff===0?'Unchanged':(p.diff>0?'+':'')+p.diff+'″')+' vs '+dateTime(p.issue),'wx-revision'):'';
+  return wxValue(w.inches)+wxSmall(wxPeriod(w,true),'wx-window')+change;
+ });
+ return [base+note,...amounts,wxRanges(r,c.freshGrid)];
+}
 function wxForecastTable(sequence){
  const head=sequence?['NWS forecast','First full 24h','Day 2','Days 3–7','Days 2–7 total']:['Resort · PT','Original full storm','Measured storm','Remaining','Next 24h','Days 3–7'];
  const rows=wxPairs().map(([id,name])=>{
-  const c=wxInfo(id),r=c.grid,base=wxAreaCell(c,name,true),original=wxOriginal(r),event=r?.event;
+  const c=wxInfo(id),r=c.grid,base=wxAreaCell(c,name,true);
+  if(sequence)return wxSequenceRow(c,base);
+  const original=wxOriginal(r),event=r?.event;
   const exact=c.freshGrid&&wxNumber(r.next24),day=c.freshGrid?(exact?r.next24:r.complete24||r.dailyWindows?.[0]):null;
   const first=exact?wxWindowCell(r,day,'From check time'):wxSmall(c.freshGrid?'Exact 24h unavailable':'Forecast unavailable','wx-faded')+(wxNumber(day)?wxSmall('Next full period')+wxWindowCell(r,day):'');
   const value=w=>wxWindowCell(r,c.freshGrid?w:null);
-  if(sequence)return [base,value(r?.complete24||r?.dailyWindows?.[0]),value(r?.dailyWindows?.[1]),value(r?.nextStorm),value(r?.days2to7),wxRanges(r)];
   const full=original?wxWindowCell(r,original.original,'First saved · '+wxTime(original.issue)+(original.shared?' · shared':' · this device'),false):wxSmall(event?'Pre-storm issue unavailable':r?.alertsUnavailable?'Warning feed unavailable':'No verified window');
   const current=c.freshGrid&&event&&Date.parse(event.end)>Date.now()?wxNumber(r.remaining)?wxWindowCell(r,r.remaining,Date.parse(event.start)>Date.now()?'From warning start':'From check time'):wxNumber(r.remainingComplete)?wxSmall('Partial window')+wxWindowCell(r,r.remainingComplete):wxSmall('No exact total to '+wxTime(event.end)):wxSmall('No verified window');
-  return [base,full,wxStormReport(c),current,first,value(r?.nextStorm),wxRanges(r)];
+  return [base,full,wxStormReport(c),current,first,value(r?.nextStorm),wxRanges(r,c.freshGrid)];
  });
- return (sequence?'':wxSharedWarning())+wxTable([...head,'Projected snow by period'],rows,'wx-grid')+'<p class="wx-note">'+(sequence?'Days 2–7 is the combined total of Day 2 and Days 3–7. The day count starts at the first complete grid day.':'The original is the earliest complete pre-storm forecast saved for that NWS alert window. Shared records survive clearing this browser. Each resort defines its own measured storm period. Remaining and next 24h can overlap. Partial windows include only complete forecast intervals. Days 3–7 may span multiple storms.')+' Amounts are in inches. The next full period starts at the next complete forecast interval.</p>';
+ return (sequence?'':wxSharedWarning())+wxTable([...head,'NWS ranges by period'],rows,sequence?'wx-grid wx-periods wx-sequence':'wx-grid wx-periods')+'<p class="wx-note">'+(sequence?'The first full day starts at the next complete grid interval.':'The original is the earliest complete pre-storm forecast saved for that NWS alert window. Shared records survive clearing this browser. Each resort defines its own measured storm period. Remaining and next 24h can overlap. Partial windows include only complete forecast intervals. Days 3–7 may span multiple storms.')+' Amounts are in inches.</p>';
 }
 function wxEvidence(c,name){
  const {id,snow,lift,point,sensor,grid:r}=c;
@@ -3405,13 +3504,13 @@ function wxEvidence(c,name){
  const observation=c.missing?(snow?.writtenSnow?'Written report only':'Official new snow unavailable'):(c.old?'Earlier report only · ':c.before?'Before the warning began · ':'Report issued ')+dateTime(snow.issuedAt);
  const forecastIssue=point?.stale||supplementalState.forecast?.failed?'Prior forecast':'Forecast';
  return '<details class="wx-row" id="wxStation-'+id+'"><summary>'+esc(name)+' <span> · '+esc(observation)+'</span></summary>'+
- '<div class="wx-source-links">'+wxLink(snow?.source,'Snow report')+wxLink(wxCams[id],'Webcams')+wxLink(liftSources[id],'Lift status')+wxLink(r?.source,'NWS grid')+'<button data-go="resort/'+id+'">Mountain details</button><button data-plan-resort="'+id+'">Plan</button></div>'+
+ '<div class="wx-source-links">'+wxLink(snow?.source,'Snow report')+wxLink(wxCams[id],'Webcams')+wxLink(liftSources[id],'Lift status')+wxLink(wxPoint(r),r?.gridPointSource?'NWS point forecast':'Nearby NWS forecast')+'<button data-go="resort/'+id+'">Mountain details</button><button data-plan-resort="'+id+'">Plan</button></div>'+
  writtenSnowMarkup(snow)+(facts?'<div class="wx-facts">'+facts+'</div><small>These are the resort’s reporting windows. Exact stake clearing times may be unpublished. Snow after the report is excluded.</small>':'')+
  (totals?.storm!=null?'<p>Shared Palisades Tahoe storm total '+wxInches(totals.storm)+'. Individual mountain totals are unavailable.</p>':'')+
  (snow?.current?'<p>'+esc([snow.current.weather,snow.current.temperature?snow.current.temperature+'°F':'',snow.current.wind?'Wind '+snow.current.wind+' '+(snow.current.windDirection||''):''].filter(Boolean).join(' · '))+'</p>':'')+
  (wind.length?'<p><strong>Holds and weather impacts</strong> · '+esc(dateTime(lift.issuedAt))+(liftOlder(lift)?' · prior report':'')+'</p><p>'+wind.map(l=>esc(l.name)+' · '+esc(l.rawStatus||l.status)).join(' / ')+'</p>':'')+
  (lift?.terrain?.publishedOpen!=null&&lift.terrain.publishedOpen!==lift.terrain.open?'<p>Resort aggregate and named trail counts differ. '+esc(lift.terrain.publishedOpen)+' open in the aggregate, '+esc(lift.terrain.open)+' named open.</p>':'')+
- (r?.event?'<p><strong>'+esc(r.event.event)+'</strong> · '+esc(r.event.startVerified?wxPeriod(r.event):'Start unverified · ends '+dateTime(r.event.end))+' · '+wxLink(r.event.source,'NWS alert')+'</p>':'')+
+ (r?.event?'<p><strong>'+esc(r.event.event)+'</strong> · '+esc(r.event.startVerified?wxPeriod(r.event):'Start unverified · ends '+dateTime(r.event.end))+' · '+wxLink(wxPoint(r,true),'Current NWS alerts')+'</p>':'')+
  (c.freshGrid&&wxNumber(r?.full)?'<p>Current grid estimate for the full warning period · '+wxInches(r.full.inches)+' · '+esc(wxPeriod(r.full))+'</p>':'')+
  (c.freshGrid&&r.intervals?.length?'<details><summary>NWS forecast intervals · '+esc(r.gridElevationFt||'Unknown')+' ft</summary>'+wxSmall('Issued '+dateTime(r.issuedAt))+(r.intervals||[]).map(w=>'<div class="wx-head"><span>'+esc(wxPeriod(w))+'</span><b>'+wxInches(wxNumber(w)?Math.round(w.inches*10)/10:null)+'</b></div>').join('')+'</details>':'')+
  (p.length?'<div class="category-report"><h3>'+wxLink(point.source,forecastIssue+' · '+point.name)+'</h3>'+wxSmall('Nearby station '+point.elevation+' ft · NWS issued '+dateTime(point.issuedAt))+
@@ -3421,20 +3520,47 @@ function wxEvidence(c,name){
  operationHeadline(id)+'</details>';
 }
 function wxAlertList(useFallback=true){
- const grouped=new Map(),missing=[];
+ const groups=new Map(),missing=new Set(),now=Date.now();
  for(const r of wxState.data?.reports||[]){
-  if(r.alertsUnavailable)missing.push(areaNames[r.id]);
+  const name=areaNames[r.id];if(!name)continue;
+  if(r.alertsUnavailable)missing.add(name);
   for(const a of r.alerts||[]){
-   if(Date.parse(a.expires)<=Date.now()||Date.parse(a.ends)<=Date.now())continue;
+   if(!Number.isFinite(Date.parse(a.expires))){missing.add(name);continue}
+   if(Date.parse(a.expires)<=now||Date.parse(a.ends)<=now)continue;
    const match=r.event?.source===a.source&&r.event?.event===a.event&&r.event?.sent===a.sent;
-   const key=JSON.stringify([a.event,a.sent,a.description,a.ends,match?r.event.start:a.onset]);
-   if(!grouped.has(key))grouped.set(key,{...a,areas:[],window:match?r.event:null});
-   grouped.get(key).areas.push(areaNames[r.id]);
+   const window=match&&r.event.startVerified?r.event:null;
+   const start=window?.start||a.onset,pending=Date.parse(start)>now;
+   const ends=Number.isFinite(Date.parse(a.ends))?a.ends:null;
+   const backcountry=/avalanche/i.test(a.event)&&/\bbackcountry avalanche (watch|warning)\b/i.test(a.description||a.headline||'');
+   // Share a heading only. Never merge upcoming warnings into active ones,
+   // or use the bulletin expiration as the end of a weather hazard.
+   const key=JSON.stringify([a.event,backcountry,ends||null,ends?null:a.expires,pending?start:null]);
+   if(!groups.has(key))groups.set(key,{event:a.event,backcountry,ends,expires:a.expires,pending:pending?start:null,areas:new Set(),bulletins:new Map()});
+   const group=groups.get(key);
+   group.areas.add(name);
+   const identity=JSON.stringify([a.source,a.sent,start,a.expires,a.headline,a.description,a.area,window?.start]);
+   if(!group.bulletins.has(identity))group.bulletins.set(identity,{...a,window,areas:new Set(),point:wxPoint(r,true)});
+   group.bulletins.get(identity).areas.add(name);
   }
  }
- const note=wxState.failed||wxState.data&&!mapFresh(wxState.data.retrievedAt,15)?'Earlier warning data only. Verify with NWS.':missing.length?'Warning coverage incomplete for '+missing.join(', ')+'.':'';
+ const note=wxState.failed||wxState.data&&!mapFresh(wxState.data.retrievedAt,15)?'Earlier warning data only. Verify with NWS.':missing.size?'Warning coverage incomplete for '+[...missing].join(', ')+'.':'';
  const fallback=tsq('#overviewStormAlerts');
- const alerts=[...grouped.values()].map(a=>'<details class="wx-warn"><summary>'+esc(a.event)+' <span>· '+esc(a.areas.join(', '))+(a.ends?' · until '+esc(dateTime(a.ends)):'')+'</span></summary><p>'+esc(a.description||a.headline)+'</p><p>'+esc(a.window?.startVerified?wxPeriod(a.window)+' · ':'')+wxLink(a.source,'NWS bulletin')+' · '+esc(dateTime(a.sent))+'</p></details>').join('');
+ const priority=g=>/warning/i.test(g.event)?0:/watch/i.test(g.event)?1:2;
+ const alerts=[...groups.values()].sort((a,b)=>priority(a)-priority(b)).map(g=>{
+  const all=Object.values(areaNames).every(name=>g.areas.has(name));
+  const scope=all?'All six resort areas':[...g.areas].join(', ');
+  const title=(g.backcountry&&!/backcountry/i.test(g.event)?'Backcountry ':'')+g.event;
+  const when=(g.pending?'Starts '+dateTime(g.pending)+' · ':'')+(g.ends?'Until '+dateTime(g.ends):'Bulletin expires '+dateTime(g.expires));
+  const details=[...g.bulletins.values()].map(a=>{
+   const office=a.headline?.match(/\bby (NWS [^,]+)$/i)?.[1]||'NWS';
+   return '<section><strong>'+esc(office)+' · '+esc([...a.areas].join(', '))+'</strong>'+
+    wxSmall('Issued '+dateTime(a.sent))+
+    (a.window?wxSmall(wxPeriod(a.window)):!g.ends?wxSmall('No separate hazard end time supplied'):'')+
+    '<p>'+esc(a.description||a.headline||'No description supplied')+'</p>'+
+    (a.point?wxLink(a.point,'Current NWS alerts · '+[...a.areas][0]):'')+'</section>';
+  }).join('');
+  return '<details class="wx-warn"><summary>'+esc(title)+'<span>'+esc(scope)+'</span><span>'+esc(when)+'</span></summary>'+details+'</details>';
+ }).join('');
  return (note?'<p class="notice">'+esc(note)+' '+wxLink('https://www.weather.gov/rev/','Reno')+' · '+wxLink('https://www.weather.gov/sto/','Sacramento')+'</p>':'')+(alerts||(useFallback&&!wxState.data&&!fallback?.hidden?fallback?.innerHTML:'')||'');
 }
 function wxSeparateSources(){
@@ -3446,7 +3572,7 @@ function wxSeparateSources(){
    (tiers?'<p>By '+esc(tiers.through)+' · '+tiers.tiers.map(([lo,hi],i)=>['Base','Mid','Upper'][i]+' '+wxInches(lo+'–'+hi)).join(' · ')+'</p>'+wxSmall('Combined resort forecast. No exact start hour verified. Do not add to NWS estimates.'):''):wxSmall('Weather blog unavailable'))+'</article>';
  const local=['REV','STO'].map(office=>{
   const report=data?.localReports?.find(x=>x.office===office);
-  const title=wxLink(report?.source||'https://api.weather.gov/products/types/LSR/locations/'+office+'/latest','NWS '+(office==='REV'?'Reno':'Sacramento')+' · local reports');
+  const title=wxLink('https://forecast.weather.gov/product.php?site=NWS&issuedby='+office+'&product=LSR&format=CI&version=1&glossary=0','NWS '+(office==='REV'?'Reno':'Sacramento')+' · local reports');
   return '<article class="wx-regional"><h3>'+title+'</h3>'+(!report||report.unavailable?wxSmall('Source unavailable'):wxSmall((stale||report.stale?'Previous bulletin · ':'Issued ')+dateTime(report.issuedAt))+
    (report.observations.length?'<details><summary>Nearby snowfall ('+report.observations.length+')</summary>'+report.observations.map(v=>'<p><strong>'+esc(v.place)+'</strong> · '+wxInches(v.inches)+(v.estimated?' estimate':' measured')+wxSmall((stale||v.stale?'Prior · ':'')+dateTime(v.observedAt)+' · '+v.provider+(v.elevationFt?' · '+v.elevationFt+' ft':''))+'</p>').join('')+'</details>'+wxSmall('Local observations only. Accumulation windows unverified. Resort totals are separate.'):wxSmall('No matching nearby snowfall in this bulletin.')))+'</article>';
  }).join('');
@@ -3465,7 +3591,23 @@ function wxRecent(){
  const events=[...(state.latestServerEvents||[]),...coverageChanges].filter(e=>!e.initial&&e.time&&mapFresh(e.time,180)).sort((a,b)=>Date.parse(b.time)-Date.parse(a.time)).slice(0,3);
  const status=state.latestError?'Recent changes could not be checked':state.latestLoading||!state.latestCheckedAt?'Checking recent changes…':!state.latestObserved?'Waiting for a completed background check':!mapFresh(state.latestObserved,10)||state.latestStatus!=='ok'?'Archive coverage incomplete · '+dateTime(state.latestObserved):'No changes recorded in the past three hours · checked '+dateTime(state.latestObserved);
  if(!events.length)return '<p class="wx-note">'+esc(status)+' · <button class="wx-link" data-go="history">Activity log</button></p>';
- return '<div class="wx-changes">'+events.map(e=>'<article>'+wxSmall((!e.serverId?'On this device · ':state.latestError?'Previous · ':'')+dateTime(e.time))+'<strong>'+esc(e.text)+'</strong>'+(e.updates?.length?'<div>'+esc(e.updates.slice(0,2).join(' · ').slice(0,230))+(e.updates.slice(0,2).join(' · ').length>230?'…':'')+(e.updates.length>2?' · +'+(e.updates.length-2)+' more':'')+'</div>':'')+(e.serverId?'<button class="wx-link" data-compare="'+esc(e.serverId)+'">See change</button>':'<button class="wx-link" data-go="history">Activity log</button>')+'</article>').join('')+'</div>';
+ return '<div class="wx-changes">'+events.map(e=>{
+  const stamp=(!e.serverId?'On this device · ':state.latestError?'Previous · ':'')+dateTime(e.time);
+  const lines=(e.updates||[]).filter(Boolean);
+  const line=value=>'<div class="wx-update">'+esc(value)+'</div>';
+  // Count report lines, not checkpoints. A summary, two controls and a
+  // bulletin may all belong to the same single change.
+  const first=lines.slice(0,2).map(v=>{
+   // A relay header can repeat the heading and the same time. Keep differing
+   // publication times and the full original report in the comparison.
+   const heading=v.match(/^(.+?) Conditions\s*[–-]\s*(\d{1,2}:\d{2})\s*\|\s*Lift Update\n(?=\S)/i);
+   if(heading&&e.text===heading[1]+' · Lift update'&&time(e.time).split(/\s/)[0]===heading[2])v=v.slice(heading[0].length);
+   return line(v.length>230?v.slice(0,230)+'…':v);
+  }).join('');
+  const more=lines.length>2?'<details><summary>+'+(lines.length-2)+' more report '+(lines.length===3?'line':'lines')+'</summary>'+lines.slice(2).map(line).join('')+'</details>':'';
+  const action=e.serverId?'<button class="wx-link" data-compare="'+esc(e.serverId)+'">See change</button>':'<button class="wx-link" data-go="history">Activity log</button>';
+  return '<article><header><small>'+esc(stamp)+'</small> <strong>'+esc(e.text)+'</strong></header>'+first+more+action+'</article>';
+ }).join('')+'</div>';
 }
 const wxBandLabels={base:'Base',mid:'Mid-mountain',upper:'Upper mountain'};
 const wxBands={base:null,mid:null};
@@ -3507,7 +3649,7 @@ function wxElevationTable(id,name){
   }
   const key=wxGridKey(r),shared=cells.get(key),fresh=!r.unavailable&&!r.stale&&mapFresh(r.issuedAt,720)&&r.gridElevationFt>0;
   if(fresh&&!shared)cells.set(key,label);
-  const title=wxLink(r.source,label)+wxSmall(r.gridElevationFt>0?r.gridElevationFt.toLocaleString('en-US')+' ft grid':'Elevation unavailable')+
+  const title=(r.gridPointSource?wxLink(wxPoint(r),label):esc(label))+wxSmall(r.gridElevationFt>0?r.gridElevationFt.toLocaleString('en-US')+' ft grid':'Elevation unavailable')+
    wxSmall(shared?'Same grid as '+shared:'')+wxSmall(fresh?'Issued '+dateTime(r.issuedAt):'Grid unavailable')+wxSmall(d.historyAvailable?'':'Shared history unavailable');
   const first=fresh?(wxNumber(r.next24)?wxWindowCell(r,r.next24,'Next 24h'):wxWindowCell(r,r.complete24,wxNumber(r.complete24)?'Next full period':'No complete day')):fallback;
   const later=fresh?wxWindowCell(r,r.days2to7):fallback;
@@ -3515,7 +3657,7 @@ function wxElevationTable(id,name){
   const point=(compare&&Date.parse(compare.startTime)>=Date.now()&&mapFresh(compare.issuedAt,720)?'<strong>'+wxInches(compare.lowInches+'–'+compare.highInches)+'</strong>'+
    wxSmall('Shared hours · '+wxPeriod({start:compare.startTime,end:compare.endTime}))+wxSmall('Sum of published bounds'):'')+wxRanges(r);
   const events=(r.events||[]).filter(t=>Date.parse(t.event.expires)>Date.now()&&Date.parse(t.event.end)>Date.now()).map(t=>{
-   const e=t.event,source=wxLink(e.source,e.event),local={...r,event:e},old=wxOriginal(local);
+   const e=t.event,source=wxLink(wxPoint(r,true),e.event),local={...r,event:e},old=wxOriginal(local);
    if(!e.startVerified)return source+wxSmall('Start unverified');
    const range=t.eventRange&&Date.parse(e.start)===Date.parse(t.eventRange.startTime)&&Date.parse(e.end)===Date.parse(t.eventRange.endTime)?t.eventRange:null;
    return '<div>'+source+wxSmall(wxPeriod(e))+
@@ -3536,6 +3678,10 @@ function wxElevationTable(id,name){
 function wxElevations(){
  return '<h3>Forecasts by elevation</h3>'+wxPairs().map(([id,name])=>wxElevationTable(id,name)).join('');
 }
+function wxHistoryLink(e){
+ const r=wxBandData(e.band||'upper')?.reports?.find(p=>p.id===e.id&&wxGridKey(p)===e.key);
+ return wxPoint(r)?wxLink(wxPoint(r),r.gridPointSource?'Current NWS forecast':'Nearby NWS forecast'):'';
+}
 function wxHistory(){
  const all=Object.keys(wxBandLabels).map(wxBandData);
  const shared=all.flatMap(d=>(d?.reports||[]).flatMap(r=>(r.history||[]).map(e=>({...e,shared:true}))));
@@ -3544,7 +3690,7 @@ function wxHistory(){
  if(!entries.length)return note+'<p>No saved forecasts available.</p>';
  return note+(!wxState.saved?'<p class="notice">Device storage unavailable.</p>':'')+wxPairs().map(([id,name])=>{
   const issues=entries.filter(e=>e.id===id);
-  return '<details class="wx-row" id="wxArchive-'+id+'"><summary>'+esc(name)+' · '+issues.length+' saved</summary>'+issues.map(e=>'<details><summary>'+esc(wxBandLabels[e.band||'upper'])+' · '+esc(dateTime(e.issue))+' · '+esc(e.key)+(e.shared?' · shared':' · this device')+'</summary>'+wxSmall(e.eventName)+(e.start?wxSmall(wxPeriod(e)):'')+(e.source?wxLink(e.source,'NWS grid'):'')+(e.alertSource?' · '+wxLink(e.alertSource,'Alert'):'')+e.windows.filter(wxNumber).map(w=>'<p>'+esc(wxPeriod(w))+' · '+wxInches(w.inches)+(wxSame(e.original,w)?' · pre-storm forecast':'')+'</p>').join('')+'</details>').join('')+'</details>';
+  return '<details class="wx-row" id="wxArchive-'+id+'"><summary>'+esc(name)+' · '+issues.length+' saved</summary>'+issues.map(e=>'<details><summary>'+esc(wxBandLabels[e.band||'upper'])+' · '+esc(dateTime(e.issue))+' · '+esc(e.key)+(e.shared?' · shared':' · this device')+'</summary>'+wxSmall(e.eventName)+(e.start?wxSmall(wxPeriod(e)):'')+wxHistoryLink(e)+e.windows.filter(wxNumber).map(w=>'<p>'+esc(wxPeriod(w))+' · '+wxInches(w.inches)+(wxSame(e.original,w)?' · pre-storm forecast':'')+'</p>').join('')+'</details>').join('')+'</details>';
  }).join('');
 }
 function wxSet(id,html){
@@ -3562,7 +3708,7 @@ function wxPaint(){
  tsq('#wxRefresh').disabled=wxState.busy;
  tsq('#wxStamp').textContent=wxState.busy?'Checking NWS…':wxState.failed?'Latest check unavailable':wxState.data&&!mapFresh(wxState.data.retrievedAt,15)?'Previous check '+dateTime(wxState.data.retrievedAt):wxState.data?.retrievedAt?'NWS checked '+dateTime(wxState.data.retrievedAt):'Waiting for grid data';
  wxSet('wxWarnings',wxAlertList());wxSet('wxChanges',wxRecent());
- wxSet('wxTable',mode==='measured'?sixAreaTable(mode):'<p class="wx-note"><strong>Days 3–7 cover five days.</strong> Snow can fall in several storms. Timing, snow levels and amounts are less certain farther out. Each NWS grid gives one estimate, not a guaranteed total.</p>'+wxForecastTable(mode==='sequence')+wxElevations()+'<p class="wx-note">Regional probabilities below apply only to the areas and amounts stated by NWS.</p>');
+ wxSet('wxTable',mode==='measured'?sixAreaTable(mode):'<p class="wx-note">'+(mode==='sequence'?'<strong>The shaded total excludes the first day.</strong> ':'')+'Grid estimates and NWS ranges can cover different hours. Don’t add overlapping periods. Forecasts are less certain farther out.</p>'+wxForecastTable(mode==='sequence')+wxElevations()+'<p class="wx-note">Regional probabilities below apply only to the areas and amounts stated by NWS.</p>');
  wxSet('wxOutlook',wxDiscussion()+wxSeparateSources());
  wxSet('wxDailyBody',forecastGridMarkup(wxState.data).replaceAll('snowForecastResort','weatherGridSelect'));
  const pick=tsq('#weatherGridSelect');if(pick)pick.onchange=()=>{state.snowForecastSelection=pick.value;renderOutlook(supplementalState.forecast?.data,supplementalState.forecast?.failed);wxPaint()};
@@ -3698,7 +3844,11 @@ document.addEventListener('click',e=>{
  const b=e.target.closest('button');if(!b)return;const d=b.dataset;
  if(d.wxMode){wxState.mode=d.wxMode;wxPaint()}
  if(d.wxJump)tsq('#'+d.wxJump)?.scrollIntoView({block:'start'});
- if(d.wxArea&&Object.hasOwn(liftAreas,d.wxArea)){wxState.mode='forecast';state.snowForecastSelection=d.wxArea;navigate('weather');const el=tsq('#wxStation-'+d.wxArea);if(el)el.open=true}
+ if(d.wxArea&&Object.hasOwn(liftAreas,d.wxArea)){
+  wxState.mode='forecast';state.snowForecastSelection=d.wxArea;navigate('weather');
+  const el=tsq('#wxStation-'+d.wxArea);if(el)el.open=true;
+  tsq('#wxTable .wx-periods [data-go="resort/'+d.wxArea+'"]')?.closest('tr')?.scrollIntoView({block:'start'});
+ }
  if(d.planResort&&Object.hasOwn(liftAreas,d.planResort)){navigate('plan');renderPlanWorkspace(d.planResort)}
  if(d.cameraPage)wxCameraPage(d.cameraPage);
  if(d.routeCameras&&ids.includes(d.routeCameras)){closeModal();wxCameraPage('road');state.cameraIncident=d.camIncident&&mapFresh(state.chp?.retrievedAt,15)?state.chp?.incidents?.find(i=>i.id===d.camIncident&&i.road===d.routeCameras):null;state.camFilter=d.routeCameras;navigate('cameras');tsqa('[data-cam]').forEach(c=>c.classList.toggle('active',c.dataset.cam===state.camFilter));renderCameras()}

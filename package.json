@@ -5,7 +5,7 @@
   "scripts": {
     "build": "node build.mjs",
     "validate": "node scripts/validate-artifact.mjs",
-    "test": "node --experimental-vm-modules --test tests/*.test.mjs",
+    "test": "node --import ./tests/offline.mjs --experimental-vm-modules --test tests/*.test.mjs",
     "dev": "node preview.mjs",
     "db:generate": "drizzle-kit generate"
   },
