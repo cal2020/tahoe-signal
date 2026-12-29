@@ -43,7 +43,7 @@ test('the pictures are served whole to every address of the app, and nothing els
 
 test('the overview names the newest posts until the blog is opened',()=>{
  const p=blog(),strip=p.elements.get('blogStrip');
- assert.equal(strip.hidden,false);assert.match(words(strip.innerHTML),/^What’s new Plan a ski day around parking, and 5 more/);assert.match(strip.innerHTML,/href="#blog"/);
+ assert.equal(strip.hidden,false);assert.match(words(strip.innerHTML),/^What’s new Plan a ski day around parking, and 6 more/);assert.match(strip.innerHTML,/href="#blog"/);
  p.run("navigate('blog')");assert.equal(strip.hidden,true);
  assert.equal(blog({stored:Object.fromEntries(p.storage)}).elements.get('blogStrip').hidden,true,'the next visit stays quiet');
 });
