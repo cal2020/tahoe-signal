@@ -19,7 +19,7 @@ function checkpointsVerified(id,feed,route){
  const data=feed?.data;if(!Array.isArray(data?.points)||!mapFresh(data.retrievedAt,30))return false;
  if((data.districts||[]).some(d=>d.unavailable&&checkpointDistricts[id].includes(d.district)))return false;
  const points=data.points.filter(p=>p?.route===route);
- return points.length>0&&points.every(p=>/^(R-[0-3]|HT|RC|MIN|MAX|TTSD)$/.test(p.status)&&mapFresh(checkpointTime(p),30));
+ return points.length>0&&points.every(p=>/^(R-[0-3]|HT|RC|MIN|MAX|TTSD|TS)$/.test(p.status)&&mapFresh(checkpointTime(p),30));
 }
 function reconcileCheckpointStatus(r,feed,route,closureLabel,showTime){
  if(!r||r.displayReady)return r;
@@ -30,7 +30,7 @@ function reconcileCheckpointStatus(r,feed,route,closureLabel,showTime){
  const hold=base.status==='hold'||/traffic is being held/i.test(base.report);
  if(base.status==='clear'&&(!feed||feed.pending&&!feed.failed&&!feed.data))return {...base,status:'loading',report:'Checking Caltrans checkpoints…'};
  const matches=mapFresh(feed?.data?.retrievedAt,30)&&Array.isArray(points)?
-  points.filter(p=>p?.route===route&&/^(HT|RC|R-[123]|MIN|MAX|TTSD)$/.test(p.status)&&mapFresh(checkpointTime(p),30)):[];
+  points.filter(p=>p?.route===route&&/^(HT|RC|R-[123]|MIN|MAX|TTSD|TS)$/.test(p.status)&&mapFresh(checkpointTime(p),30)):[];
  // A dated release supersedes a prior hold, never an independent chain control.
  const release=base.report?.match(/traffic is no longer being held[^\n]*?at (\d{2})(\d{2}) hrs on (\d{1,2})\/(\d{1,2})\/(\d{2}|\d{4})\b/i);
  const ended=release?mapFreshTimestamp({recordDate:[release[5].padStart(4,'20'),release[3].padStart(2,'0'),release[4].padStart(2,'0')].join('-'),recordTime:release[1]+':'+release[2]+':00'}):null;
@@ -50,7 +50,7 @@ function reconcileCheckpointStatus(r,feed,route,closureLabel,showTime){
  });
  const stops=active.filter(p=>p.status==='HT'),closed=active.filter(p=>p.status==='RC');
  const controls=active.filter(p=>p.status.startsWith('R-')).sort((a,b)=>b.status.localeCompare(a.status));
- const trucks=active.filter(p=>['MIN','MAX','TTSD'].includes(p.status));
+ const trucks=active.filter(p=>['MIN','MAX','TTSD','TS'].includes(p.status));
  const facts=[...closed,...stops,...controls,...trucks],first=facts[0];
  const level=controls[0]?.status,printed=Math.max(0,...Array.from(String(base.report).matchAll(/\bR-?([123])\b/gi),m=>Number(m[1])));
  const levelDiff=!!(level&&printed&&Number(level[2])!==printed);
@@ -84,13 +84,18 @@ const nvStands=(text,word)=>{const left=String(text).replace(new RegExp('\\b(?:n
 const nvClosed=text=>nvStands(text,'closed|closures?'),nvChains=text=>nvStands(text,'chains?');
 function nvStale(r){return !!r.stale||!mapFresh(r.observedAt,30)}
 function nvUnknown(r){return !r.status||/^\s*(?:no report|unknown|unavailable)\s*$/i.test(r.status)}
+function nvActiveEvents(group,failed){
+ if(failed||!mapFresh(group?.incidentsAt,15))return [];
+ return (group.incidents||[]).filter(i=>!i.stale&&mapFresh(i.observedAt,30)&&(!i.starts||Date.parse(i.starts)<=Date.now())&&(!i.ends||Date.parse(i.ends)>Date.now()));
+}
 function nvHeadline(group,failed){
- if(failed||group?.unavailable||!group?.segments?.length)return {label:'Unknown',tone:'unavailable',attention:true};
- const current=group.segments.filter(r=>!nvStale(r)&&!nvUnknown(r)),missing=group.segments.length-current.length;
- const reports=current.flatMap(r=>[r.status,...(r.secondary||[])]),partial=missing?' · '+missing+' unknown':'';
+ const events=nvActiveEvents(group,failed),segments=failed||group?.unavailable?[]:group?.segments||[];
+ const current=segments.filter(r=>!nvStale(r)&&!nvUnknown(r)),missing=segments.length-current.length;
+ const reports=current.flatMap(r=>[r.status,...(r.secondary||[])]),partial=missing?' · '+missing+' unknown':!segments.length?' · restrictions unknown':'';
+ if(events.some(i=>i.fullClosure)||reports.some(nvClosed))return {label:'Closure notice'+partial,tone:'closure',attention:true};
+ if(reports.some(nvChains))return {label:'Chain notice'+(events.length?' · incident':'')+partial,tone:'chains',attention:true};
+ if(events.length)return {label:'Traffic incident'+partial,tone:'advisory',attention:true};
  if(!reports.length)return {label:'Unknown',tone:'unavailable',attention:true};
- if(reports.some(nvClosed))return {label:'Closure notice'+partial,tone:'closure',attention:true};
- if(reports.some(nvChains))return {label:'Chain notice'+partial,tone:'chains',attention:true};
  return {label:'Read report'+partial,tone:'report',attention:!!missing||!reports.every(t=>/^(?:dry|clear|normal)$/i.test(t))};
 }
-export {reconcileCheckpointStatus,nvHeadline,checkpointTime,checkpointPlace,mapFresh,checkpointsVerified};
+export {reconcileCheckpointStatus,nvActiveEvents,nvHeadline,checkpointTime,checkpointPlace,mapFresh,checkpointsVerified};

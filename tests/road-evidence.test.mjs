@@ -1,0 +1,82 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {nvList,fetchNVEvidence,fetchRoadPavement,parseNVEvents,parseNVWeather} from '../worker/road-evidence.js';
+import {roadSnapshot} from '../worker/road-snapshot.js';
+import {page} from './page-harness.mjs';
+import {database} from './database.mjs';
+
+const now=Date.parse('2026-12-29T02:05:00Z');
+const pt='12/28/26, 5:49 PM';
+// Dec 28 Nevada 511, I-580 northbound near S Virginia. Reduced public fixture.
+const crash={DT_RowId:'346000',region:'Reno',state:'Nevada',roadwayName:'I-580',direction:'North',locationDescription:'S Virginia St',laneDescription:'2 Right Lanes Closed',description:'Crash blocking lanes on I-580 Northbound Near S Virginia St. 2 Right Lanes Closed.',eventSubType:'accidentBlockingLanes',layerName:'Incidents',isFullClosure:false,lastUpdated:pt,startDate:'12/28/26, 5:48 PM'};
+const road={id:1,area:'Reno',roadway:'I-580',description:'From US-395 to Eastlake Blvd',lastUpdated:'12/22/26, 10:15 AM',primaryCondition:'No Report',stale:false};
+const wx={DT_RowId:'182213',region:'Reno',state:'Nevada',source:'NV-ATMS-RWIS',name:'SR-431 Mt Rose Summit',lastUpdated:'12/28/26, 5:57 PM',status:'Ok',airTemperature:'24.8 °F',windGust:'12.8 mph'};
+const mock=(RoadConditions=[road],traffic=[crash],WeatherStations=[wx])=>async url=>{
+ const data=({RoadConditions,traffic,WeatherStations})[new URL(url).pathname.split('/').at(-1)];
+ return {recordsFiltered:data.length,data};
+};
+test('NV pages include later stations and reject repeated or lost rows',async()=>{
+ const pieces=[road,{...road,id:2}];
+ const fetch=async url=>({recordsFiltered:2,data:[pieces[JSON.parse(new URL(url).searchParams.get('query')).start]]});
+ assert.equal((await nvList(fetch,'RoadConditions')).length,2);
+ await assert.rejects(nvList(async()=>({recordsFiltered:2,data:[road]}),'RoadConditions'));
+ await assert.rejects(nvList(async()=>({data:[]}), 'traffic'));
+});
+test('the Reno–Carson crash and station remain separate when 511 reports no road conditions',async t=>{
+ t.mock.method(Date,'now',()=>now);
+ const nv=await fetchNVEvidence(mock(),null,now),g=nv.groups.find(g=>g.route==='I-580');
+ assert.deepEqual(g.counts,{current:0,unreported:1,expired:0});
+ assert.equal(nv.coverage.weather.current,1);assert.equal(nv.coverage.incidents.current,1);
+ const summary=roadSnapshot([],{},{},nv).roads.find(r=>r.id==='nv:I-580');
+ assert.equal(summary.status,'advisory');assert.ok(summary.evidence.incomplete);
+ assert.match(summary.report,/North · S Virginia St · 2 Right Lanes Closed/);
+ assert.match(summary.report,/Eastlake Blvd · Unknown/);
+ const app=page({now:new Date(now).toISOString()});await app.settle();
+ app.run('supplementalState.nevada={data:'+JSON.stringify(nv)+'};renderRoads()');
+ assert.match(app.elements.get('nevadaRoads').innerHTML,/2 Right Lanes Closed/);
+ assert.match(app.run("tripRoadMarkup('I-580')"),/Traffic incident · 1 unknown/);
+ assert.match(app.elements.get('nevadaRoads').innerHTML,/24.8°F/);
+});
+test('incident scope, source dates and lane closure vs mainline closure survive parsing',()=>{
+ const list=parseNVEvents([crash,{...crash,roadwayName:'I-80',locationDescription:'Wadsworth'},{...crash,startDate:'12/30/26, 9:00 PM'},
+  {...crash,endDate:'12/28/26, 6:04 PM'},{...crash,lastUpdated:null},{...crash,isFullClosure:true,laneDescription:'All Ramps Closed'},{...crash,isFullClosure:true,laneDescription:'All Lanes Closed'}],now);
+ assert.equal(list.length,4);assert.equal(list[1].stale,true);assert.ok(!list[2].fullClosure);assert.ok(list[3].fullClosure);
+ assert.ok(parseNVEvents([crash],now+900000)[0].stale);
+ assert.equal(parseNVWeather([wx,{...wx,name:'I-80 Lovelock'}],now).length,1);
+ assert.ok(parseNVWeather([{...wx,status:'Not in Service'}],now)[0].stale);
+});
+test('NV prior observation is dated history only when a No Report replaces it',async()=>{
+ const db=database();
+ await fetchNVEvidence(mock([{...road,lastUpdated:pt,primaryCondition:'Chains required'}]),db,now);
+ const nv=await fetchNVEvidence(mock(),db,now+60000),g=nv.groups.find(g=>g.route==='I-580');
+ assert.equal(g.counts.current,0);assert.equal(g.previous[0].status,'Chains required');assert.equal(g.previous[0].observedAt,'2026-12-29T01:49:00.000Z');
+});
+const csv='index,recordDate,recordTime,locationName,longitude,latitude,route,inService,essSurfaceStatus.1,essPavementSensorError.1,essSurfaceTemperature.1,essAirTemperature.1\n'+
+ '1,2026-12-28,18:03:01,"Hwy 80 at Blue Canyon",-120.70311,39.2834,I-80,true,3,4,0,3\n'+
+ '2,2026-12-28,18:03:04,50EB at Riverton Barn,-120.47116,38.77388,US-50,true,4,2,16,47';
+const fail=async()=>{throw Error('unavailable')};
+test('Dec 28 failed sensors retain air observations only. Dated surface values cannot carry forward as current',async()=>{
+ const db=database();
+ const data=await fetchRoadPavement(fail,url=>url.includes('/d3/')?csv:fail(),db,now);
+ assert.deepEqual(data.coverage,{current:1,total:2,expired:0,failed:1,roadsideWeather:2});
+ const [a,b]=data.points;
+ assert.equal(a.airF,32.5);assert.deepEqual(a.surfaceF,[]);assert.equal(a.reason,'sensor error');assert.deepEqual(a.conditions,[]);
+ assert.deepEqual(b.surfaceF,[34.9]);assert.deepEqual(b.conditions,['Trace moisture']);
+ const lost=await fetchRoadPavement(fail,fail,db,now+300000);
+ assert.equal(lost.coverage.current,0);assert.equal(lost.points[0].unavailable,true);assert.deepEqual(lost.points[0].conditions,[]);
+ assert.equal(lost.points[0].previous.observedAt,'2026-12-29T02:03:04.000Z');
+ const old=await fetchRoadPavement(fail,url=>url.includes('/d3/')?csv:fail(),db,now+1800000);
+ assert.equal(old.coverage.expired,2);assert.equal(old.coverage.roadsideWeather,0);assert.equal(old.coverage.current,0);
+});
+test('XML can rescue an expired CSV independently of the observed source time',async()=>{
+ const xml='<data><rwis><index>2</index><locationName>50EB at Riverton Barn</locationName><route>US-50</route><latitude>38.77388</latitude><longitude>-120.47116</longitude><inService>true</inService><recordDate>2026-12-28</recordDate><recordTime>18:04:04</recordTime><essPavementSensorEntry><essPavementSensorError>2</essPavementSensorError><essSurfaceStatus>4</essSurfaceStatus><essSurfaceTemperature>16</essSurfaceTemperature></essPavementSensorEntry></rwis></data>';
+ const snapshot=await fetchRoadPavement(fail,url=>url.includes('/d10/')?fail():url.endsWith('.xml')?xml:csv.replaceAll('2026-12-28','2026-05-19'),null,now);
+ assert.equal(snapshot.coverage.current,1);assert.equal(snapshot.coverage.expired,1);
+ const r=snapshot.points.find(p=>!p.stale);assert.match(r.source,/\.xml$/);assert.equal(r.observedAt,'2026-12-29T02:04:04.000Z');
+});
+test('the Applegate TS screening code remains truck-specific on a passenger route',t=>{
+ t.mock.method(Date,'now',()=>now);
+ const time=new Date(now).toISOString(),fields={retrievedAt:time,points:[{route:'I-80',id:1,direction:'East',name:'Applegate',status:'TS',recordTime:{recordDate:'2026-12-28',recordTime:'18:04:00'}}]};
+ const report=roadSnapshot([{id:'80',fetchedAt:time,status:'clear',report:'No traffic restrictions are reported.'}],fields,{retrievedAt:time,incidents:[],coverage:[{center:'TKCC',status:'ok'},{center:'SACC',status:'ok'}]});
+ assert.equal(report.roads[0].status,'advisory');assert.match(report.roads[0].report,/Truck restrictions.*\nTS · East · Applegate/);assert.ok(report.roads[0].evidence.pointsVerified);
+});

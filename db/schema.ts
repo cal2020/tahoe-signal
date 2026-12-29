@@ -17,3 +17,6 @@ export const storageMigration=sqliteTable('monitor_storage_migration',{id:text('
 export const storageMigrationPages=sqliteTable('monitor_storage_migration_pages',{migrationId:text('migration_id').notNull(),tableName:text('table_name').notNull(),pageNumber:integer('page_number').notNull(),digest:text('digest').notNull(),receipt:text('receipt').notNull()},t=>[primaryKey({columns:[t.migrationId,t.tableName,t.pageNumber]})]);
 
 export const emailAccessRequests=sqliteTable('email_access_requests',{requestId:text('request_id').primaryKey().notNull(),subscriberId:text('subscriber_id').notNull(),email:text('email').notNull(),emailHash:text('email_hash').notNull(),ipHash:text('ip_hash').notNull(),preferences:text('preferences').notNull(),subscribe:integer('subscribe').notNull().default(0),created:integer('created').notNull(),expires:integer('expires').notNull(),used:integer('used').notNull().default(0)},t=>[index('email_access_created').on(t.created),index('email_access_address').on(t.emailHash,t.created),index('email_access_ip').on(t.ipHash,t.created)]);
+
+// Public, timestamped operational evidence. No personal data.
+export const evidenceCache=sqliteTable('evidence_cache',{cacheKey:text('cache_key').primaryKey().notNull(),payload:text('payload').notNull(),observed:text('observed').notNull()});

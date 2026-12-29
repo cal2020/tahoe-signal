@@ -1,0 +1,135 @@
+import {SNOW_FORECAST_GRIDS} from './observations.js';
+import {fetchStormBrief,stormSources} from './storms.js';
+import {nwsRangeTime,comparableSnowRanges} from './forecast-ranges.js';
+
+// NWS /points response grid IDs at the representative coordinates. A grid's
+// elevation comes from the current response. It is not a physical summit height.
+// Two target locations can fall in one cell; retain separate point alerts.
+const forecastLocations={
+ kirkwood:[[38.685,-120.065,'STO',91,63],[38.677,-120.069,'STO',91,63]],
+ heavenly:[[38.929,-119.960,'REV',35,81],[38.931,-119.916,'REV',36,80]],
+ northstar:[[39.274,-120.121,'REV',32,97],[39.257,-120.130,'REV',32,96]],
+ alpine:[[39.164,-120.238,'REV',27,93],[39.154,-120.239,'REV',27,92]],
+ palisades:[[39.196,-120.235,'REV',28,94],[39.190,-120.251,'STO',89,87]],
+ rose:[[39.328,-119.885,'REV',41,98],[39.320,-119.886,'REV',41,97]]
+};
+const forecastBands=['base','mid','upper'];
+export function forecastPoints(band){
+ const index=forecastBands.indexOf(band);
+ if(index<0)throw Error('Unknown forecast elevation');
+ return SNOW_FORECAST_GRIDS.map(s=>{
+  const [lat,lon,office,x,y]=forecastLocations[s.id][index]||[s.lat,s.lon,s.office,s.x,s.y];
+  return {...s,lat,lon,office,x,y,band};
+ });
+}
+
+const forecastGridKey=r=>[r.office,r.x,r.y,r.gridElevationFt].join('/');
+const forecastScope=r=>'forecast:'+r.id+':'+r.band+':'+forecastGridKey(r)+':';
+const forecastExact=w=>Number.isFinite(w?.inches)&&w.inches>=0&&nwsRangeTime(w.start)<nwsRangeTime(w.end);
+const forecastEqual=(a,b)=>a.start===b.start&&a.end===b.end;
+
+function forecastCaptures(r){
+ if(r.stale||r.unavailable||!(r.gridElevationFt>0)||!Number.isFinite(nwsRangeTime(r.issuedAt)))return [];
+ const issue=new Date(r.issuedAt).toISOString(),key=forecastGridKey(r);
+ const captures=[];
+ for(const {event,full,remaining,eventRange} of r.events.length?r.events:[{}]){
+  // Each alert keeps its own verified bounds, even while the UI leads with a
+  // different alert. Do not convert a late first observation into an original.
+  const windows=[full,remaining,...(event===r.event?[r.fullComplete,r.remainingComplete]:[]),
+   r.next24,r.complete24,r.days2to7,r.nextStorm,...r.dailyWindows].filter(forecastExact)
+   .filter((w,i,all)=>all.findIndex(other=>forecastEqual(w,other))===i)
+   .map(({start,end,inches})=>({start,end,inches}));
+  if(!windows.length)continue;
+  const isOriginal=event?.startVerified&&forecastExact(full)&&forecastEqual(event,full)&&
+   event.originalStart===event.start&&event.originalEnd===event.end&&Date.parse(issue)<=Date.parse(event.start);
+  const entry={id:r.id,band:r.band,key,issue,eventId:event?.id||null,eventName:event?.event||null,
+   start:event?.startVerified?event.start:null,end:event?.end||null,windows,
+   source:r.source,alertSource:event?.source||null,
+   original:isOriginal?full:null,range:eventRange||null};
+  captures.push(entry);
+ }
+ return captures;
+}
+
+// Only server-fetched public forecasts enter the ledger. An issue row is
+// immutable, so concurrent readers and a slower scheduled fetch cannot replace
+// a newer forecast. The first complete forecast has its own durable key.
+async function forecastArchive(db,brief){
+ const writes=[],queries=[],owners=[];
+ for(const r of brief.reports){
+  r.history=[];
+  if(!db||!Number.isFinite(r.gridElevationFt)||r.gridElevationFt<=0)continue;
+  const scope=forecastScope(r);
+  for(const e of forecastCaptures(r)){
+   const suffix=[e.start,e.end,e.eventId].join('|'),record=JSON.stringify(e);
+   writes.push(db.prepare('INSERT OR IGNORE INTO evidence_cache(cache_key,payload,observed) VALUES(?,?,?)')
+    .bind(scope+'issue:'+e.issue+'|'+suffix,record,brief.retrievedAt));
+   if(e.original)writes.push(db.prepare(`INSERT INTO evidence_cache(cache_key,payload,observed) VALUES(?,?,?)
+    ON CONFLICT(cache_key) DO UPDATE SET payload=excluded.payload,observed=excluded.observed
+    WHERE json_extract(excluded.payload,'$.issue')<json_extract(evidence_cache.payload,'$.issue')`)
+    .bind(scope+'original:'+suffix,record,brief.retrievedAt));
+  }
+  // Match the 45-day device horizon, pruning by ISO issue date or alert
+  // onset during rotation. Never evict a long-running event until it ends.
+  if(brief.reports.length===1){
+   const horizon=new Date(Date.parse(brief.retrievedAt)-45*86400000).toISOString();
+   for(const kind of ['issue:','original:']){
+    const prefix=scope+kind;
+    writes.push(db.prepare(`DELETE FROM evidence_cache WHERE cache_key IN (
+     SELECT cache_key FROM evidence_cache WHERE cache_key>=? AND cache_key<?
+      AND coalesce(json_extract(payload,'$.end'),'')<? LIMIT 50)`)
+     .bind(prefix,prefix+horizon,brief.retrievedAt));
+   }
+  }
+  // Bounded primary-key reads. Never scan the entire shared cache.
+  queries.push(db.prepare('SELECT payload FROM evidence_cache WHERE cache_key>=? AND cache_key<? ORDER BY cache_key DESC LIMIT 12')
+   .bind(scope+'issue:',scope+'issue;'));
+  owners.push(r);
+  for(const {event} of r.events){
+   if(!event.startVerified)continue;
+   const suffix=[event.originalStart||event.start,event.originalEnd||event.end,event.id].join('|');
+   queries.push(db.prepare('SELECT payload FROM evidence_cache WHERE cache_key=?').bind(scope+'original:'+suffix));
+   owners.push(r);
+  }
+ }
+ if(!queries.length)return false;
+ if(writes.length)await db.batch(writes);
+ const results=await db.batch(queries);
+ for(const [i,batch] of results.entries()){
+  const r=owners[i];
+  for(const row of batch.results){
+   const e=JSON.parse(row.payload);
+   if(e.id!==r.id||e.key!==forecastGridKey(r)||e.band!==r.band||!Array.isArray(e.windows)||!Number.isFinite(nwsRangeTime(e.issue)))continue;
+   const found=r.history.find(v=>v.issue===e.issue&&v.eventId===e.eventId&&v.start===e.start&&v.end===e.end);
+   if(!found)r.history.push(e);
+   else if(e.original&&!found.original)found.original=e.original;
+  }
+ }
+ return true;
+}
+
+async function forecastReadPoints(db,fetchJSON,now,points,discussions){
+ const brief=await fetchStormBrief(fetchJSON,now,points,discussions);
+ try{brief.historyAvailable=await forecastArchive(db,brief)}
+ catch{brief.historyAvailable=false;for(const r of brief.reports)r.history=[]}
+ return brief;
+}
+
+export async function fetchForecastBand(db,fetchJSON,band='upper',now=Date.now(),fetchText=null){
+ const [result,sources]=await Promise.all([
+  forecastReadPoints(db,fetchJSON,now,forecastPoints(band),band==='upper'),
+  band==='upper'?stormSources(fetchJSON,fetchText,now):{}
+ ]);
+ return {...result,...sources,band,comparison:comparableSnowRanges(result.reports,now)};
+}
+
+// One point per one-minute monitor tick, at most four NWS requests. The point
+// selection never depends on a browser being open or an external request body.
+export async function captureForecastSweep(db,fetchJSON,now=Date.now()){
+ const tick=Math.floor(now/60000),band=forecastBands[tick%3];
+ const point=forecastPoints(band)[Math.floor(tick/3)%SNOW_FORECAST_GRIDS.length];
+ const brief=await forecastReadPoints(db,fetchJSON,now,[point],false);
+ const r=brief.reports[0];
+ return {id:r.id,band,issuedAt:r.issuedAt,events:r.events.length,
+  state:!brief.historyAvailable||!forecastCaptures(r).length?'unavailable':r.alertsUnavailable||r.snowRanges.unavailable?'partial':'ok'};
+}

@@ -59,3 +59,29 @@ export function sumPublishedSnowRanges(forecast,startTime,endTime){
  return cursor===end?{startTime,endTime,lowInches:low/100,highInches:high/100,periodCount,
   issuedAt:forecast.issuedAt,gridElevationFt:forecast.gridElevationFt}:null;
 }
+
+// Pick one continuous future point-forecast comparison window per elevation.
+// Maximize the number of participating resorts, then the duration. Individual
+// sums must exactly span that window. This is independent of any alert window.
+export function comparableSnowRanges(reports,now){
+ const bounds=new Map();
+ for(const {snowRanges:f} of reports){
+  if(f?.unavailable||f?.stale)continue;
+  const periods=f.periods.filter(p=>nwsRangeTime(p.startTime)>=now);
+  for(let i=0;i<periods.length;i++){
+   const startTime=periods[i].startTime;
+   for(let j=i;j<periods.length;j++){
+    const endTime=periods[j].endTime;
+    if(!sumPublishedSnowRanges(f,startTime,endTime))break;
+    const start=nwsRangeTime(startTime),end=nwsRangeTime(endTime),key=start+'/'+end;
+    const row=bounds.get(key)||{start,end,count:0};
+    row.count++;
+    bounds.set(key,row);
+   }
+  }
+ }
+ const best=[...bounds.values()].filter(r=>r.count>1).sort((a,b)=>b.count-a.count||(b.end-b.start)-(a.end-a.start)||a.start-b.start)[0];
+ if(!best)return null;
+ const startTime=new Date(best.start).toISOString(),endTime=new Date(best.end).toISOString();
+ return {startTime,endTime,rows:reports.map(r=>({id:r.id,range:sumPublishedSnowRanges(r.snowRanges,startTime,endTime)}))};
+}

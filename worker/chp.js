@@ -1,5 +1,6 @@
 // CHP lists incidents, not road availability. A listing may outlive a delay,
 // and its disappearance does not establish that a road or lane reopened.
+import {cameraDispatchPoint} from './camera-source.js';
 const CHP_CENTERS={TKCC:'Truckee',SACC:'Sacramento',GGCC:'Bay Area',STCC:'Stockton'};
 const CHP_URL='https://m.chp.ca.gov/incident.aspx';
 const CHP_DISPATCH='https://media.chp.ca.gov/sa_xml/sa.xml';
@@ -108,6 +109,8 @@ function dispatchDetail(log,incident,now){
  const location=log.match(/<Location>"([^<]+)"<\/Location>/i)?.[1],route=location&&chpRoute(location);
  if(route?.road!==incident.road||route.direction!==incident.direction)return;
  if(dispatchTime(log.match(/<LogTime>"([^<]+)"<\/LogTime>/i)?.[1])!==incident.reportedAt)return;
+ const point=cameraDispatchPoint(log);
+ if(point)incident.point=point;
  // A newer, unsupported update may supersede an earlier obstruction.
  // Never fall back to an older lane note or interpret disappearance as release.
  let latest='',conflict=false;
@@ -144,7 +147,7 @@ async function addChpDetails(incidents,fetcher,now){
   for(const [,id,log] of xml.matchAll(/<Log\s+ID\s*=\s*"(\d{6}[A-Z]{2}\d{4,6})"\s*>([\s\S]*?)<\/Log>/g)){
    const incident=byId.get(id);
    if(!incident)continue;
-   if(seen.has(id)){delete incident.detail;continue}
+   if(seen.has(id)){delete incident.detail;delete incident.point;continue}
    seen.add(id);
    const detail=dispatchDetail(log,incident,now);
    if(detail)incident.detail=detail;

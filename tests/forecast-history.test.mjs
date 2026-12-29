@@ -1,0 +1,81 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {database} from './database.mjs';
+import {page} from './page-harness.mjs';
+import {captureForecastSweep,fetchForecastBand,forecastPoints} from '../worker/forecast-history.js';
+import {localSnowReports,palisadesWeatherRSS} from '../worker/storms.js';
+
+const now=Date.parse('2026-12-28T18:00Z'),hour=3600000,at=h=>new Date(now+h*hour).toISOString();
+const warning={status:'Actual',event:'Blizzard Warning',messageType:'Alert',sent:at(-2),onset:at(12),ends:at(36),expires:at(24),
+ parameters:{VTEC:['/O.NEW.KREV.BZ.W.0001.261229T0600Z-261230T0600Z/']}};
+const advisory={...warning,event:'Winter Weather Advisory',onset:at(0),ends:at(12),parameters:{}};
+const feed=(issue=0,amount=1,alerts=[advisory,warning])=>url=>{
+ if(url.includes('/alerts/active?'))return {features:alerts.map(properties=>({properties}))};
+ if(url.includes('/alerts?'))return {features:[]};
+ if(!url.includes('/gridpoints/'))return {};
+ const elevation={value:2520,unitCode:'wmoUnit:m'},updateTime=at(issue);
+ if(url.endsWith('/forecast'))return {properties:{elevation,updateTime,periods:[0,1].map(i=>({
+  startTime:at(12+i*12),endTime:at(24+i*12),detailedForecast:'New snow accumulation of 3 to 5 inches possible.'
+ }))}};
+ return {properties:{elevation,updateTime,snowfallAmount:{uom:'wmoUnit:in',values:
+  Array.from({length:30},(_,i)=>({validTime:at(i*6)+'/PT6H',value:amount}))},
+  windGust:{uom:'wmoUnit:km_h-1',values:[{validTime:at(0)+'/PT6H',value:100}]} }};
+};
+test('all 18 targets, real cell elevations, independent sources and identical point windows',async()=>{
+ const locations=['base','mid','upper'].flatMap(forecastPoints);
+ assert.equal(new Set(locations.map(p=>[p.lat,p.lon].join())).size,18);
+ assert.equal(new Set(locations.map(p=>[p.office,p.x,p.y].join())).size,16);
+ assert.deepEqual(forecastPoints('base').map(p=>[p.office,p.x,p.y].join('/')),['STO/91/63','REV/35/81','REV/32/97','REV/27/93','REV/28/94','REV/41/98']);
+ const db=database();let requests=0;
+ const result=await fetchForecastBand(db,url=>{requests++;return url.endsWith('89,85/forecast')?{}:feed()(url)},'upper',now);
+ assert.ok(requests<=29);assert.equal(result.historyAvailable,true);
+ assert.equal(result.reports[0].gust.value,62);assert.equal(result.reports[0].gridElevationFt,8268);
+ assert.equal(result.comparison.rows[3].range,null);assert.equal(result.comparison.rows[0].range.lowInches,6);
+ assert.equal(result.comparison.rows[0].range.highInches,10);
+ assert.equal(result.reports[0].history.length,2);
+});
+test('server original survives out-of-order issues, repeated fetches and another device while the advisory leads',async()=>{
+ const db=database();
+ for(const h of [1,0,1])await fetchForecastBand(db,feed(h,1+h),'upper',now+hour);
+ const brief=await fetchForecastBand(db,feed(1,2),'upper',now+hour),r=brief.reports[0];
+ assert.equal(r.event.event,'Winter Weather Advisory');assert.equal(r.history.length,4);
+ const app=page({now:at(1)});await app.settle();
+ app.run('wxState.data='+JSON.stringify(brief)+';wxState.failed=false');
+ const html=app.run("wxElevationTable('kirkwood','Kirkwood')");
+ assert.match(html,/Blizzard Warning/);assert.match(html,/4″/);assert.match(html,/\+4″ vs/);
+ assert.match(app.run('wxHistory()'),/shared/);
+ const unverified={...warning,onset:null,effective:at(12)};
+ const base=await fetchForecastBand(db,feed(1,2,[unverified]),'base',now+hour);
+ assert.equal(base.reports[0].history.length,1);
+ assert.equal(base.reports[0].history[0].original,null);assert.equal(base.reports[0].events[0].eventRange,null);
+});
+test('monitor rotation covers every band, prunes expired data and a D1 outage leaves forecasts available',async()=>{
+ const db=database(),seen=new Set();
+ const expires=at(-46*24);
+ db.sql.prepare('INSERT INTO evidence_cache VALUES(?,?,?)').run('forecast:heavenly:base:REV/35/81/8268:issue:'+expires,'{}',expires);
+ for(let i=0;i<18;i++){
+  let calls=0;
+  const r=await captureForecastSweep(db,url=>{calls++;return feed()(url)},now+i*60000);
+  assert.equal(r.state,'ok');assert.ok(calls<=4);seen.add(r.id+r.band);
+ }
+ assert.equal(seen.size,18);assert.equal(db.sql.prepare('SELECT * FROM evidence_cache WHERE observed=?').get(expires),undefined);
+ const out=await fetchForecastBand({prepare(){throw Error('storage')}} ,feed(),'mid',now);
+ assert.equal(out.historyAvailable,false);assert.equal(out.reports[0].full.inches,2);
+});
+const xml='<item><title>Here We Go!</title><link>https://blog.palisadestahoe.com/weather/here-we-go/</link><pubDate>Mon, 28 Dec 2026 16:56:20 +0000</pubDate><content:encoded>Storm totals by Saturday morning could be around 53-63 inches at the base, 81-93 inches near mid-mountain, and 99-113 inches up top.</content:encoded></item>';
+const lsr={issuanceTime:at(-18),productCode:'LSR',issuingOffice:'KREV',productText:'400 PM PST Sun Dec 27 2026\n0140 PM     Snow             1 W Heavenly Ski Base   38.93N 119.96W\n12/27/2026  M5.0 inch        El Dorado          CA   CoCoRaHS\n\n            Elevation: 6325 feet\n'};
+test('dated Palisades forecast and local observers never become resort measurements',async()=>{
+ const post=palisadesWeatherRSS(xml,now);assert.deepEqual(post.projection.tiers,[[53,63],[81,93],[99,113]]);
+ assert.equal(palisadesWeatherRSS(xml.replace('53-63','75-63'),now).projection,null);
+ assert.equal(palisadesWeatherRSS(xml.replace('weather/','operations/'),now),null);
+ const reports=localSnowReports(lsr,'REV',now);
+ assert.equal(reports.observations[0].observedAt,'2026-12-27T21:40:00.000Z');
+ assert.equal(reports.observations[0].provider,'CoCoRaHS');assert.equal(reports.observations[0].elevationFt,6325);
+ assert.equal(localSnowReports(lsr,'STO',now).unavailable,true);
+ assert.equal(localSnowReports({...lsr,productText:lsr.productText.replace('38.93N','37.43N')},'REV',now).observations.length,0);
+ const app=page({now:at(0)});await app.settle();
+ app.run('wxState.data='+JSON.stringify({localReports:[reports],palisadesWeather:post,retrievedAt:at(0)})+';wxState.failed=false');
+ const html=app.run('wxSeparateSources()');
+ assert.match(html,/53–63″/);assert.match(html,/5″ measured/);assert.match(html,/CoCoRaHS/);
+ assert.doesNotMatch(app.run("sixAreaTable('measured')"),/53–63″|5″ measured/);
+});

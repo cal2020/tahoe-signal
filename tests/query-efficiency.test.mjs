@@ -30,7 +30,7 @@ test('history baseline seeks each supported stream instead of rescanning the ent
  assert.ok(history.baseline.every(e=>e.time==='2026-12-04T23:00:00.000Z'));
  assert.equal(history.baseline.find(e=>e.road==='80').id,'latest-80');
  const baseline=spy.queries.filter(q=>q.query.includes('time=(SELECT'));
- assert.equal(baseline.length,17);
+ assert.equal(baseline.length,18);
  const plan=plans(DB,baseline);
  assert.doesNotMatch(plan,/CORRELATED|SCAN road_events/);
  assert.match(plan,/SEARCH road_events USING (?:COVERING )?INDEX events_road_time/);
