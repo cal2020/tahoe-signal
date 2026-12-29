@@ -1,16 +1,16 @@
-import {reconcileCheckpointStatus,nvHeadline,checkpointTime,checkpointPlace,mapFresh,checkpointsVerified} from './road-policy.js';
+import {reconcileCheckpointStatus,nvActiveEvents,nvHeadline,checkpointTime,checkpointPlace,mapFresh,checkpointsVerified} from './road-policy.js';
 import {pacificStamp} from './road-scope.js';
 import {nevadaObservation} from './observations.js';
 
 export const CA_IDS=['80','50','88','89','267','28'];
 export const CORRIDOR_NAMES={'80':'I-80','50':'US-50','88':'SR-88','89':'SR-89','267':'SR-267','28':'SR-28',
- 'nv:I-80':'I-80 · NV','nv:US-50':'US-50 · NV','nv:SR-431':'NV-431','nv:SR-207':'NV-207','nv:SR-28':'NV-28',
+ 'nv:I-80':'I-80 · NV','nv:US-50':'US-50 · NV','nv:SR-431':'NV-431','nv:SR-207':'NV-207','nv:SR-28':'NV-28','nv:I-580':'I-580 / US-395 · NV',
  'return:80':'I-80 · Valley to Vallejo (CHP)','return:50':'US-50 · Valley to Sacramento (CHP)'};
 const quickMap='https://quickmap.dot.ca.gov/';
 const chpHome='https://m.chp.ca.gov/';
 export const restrictionRank={closure:4,hold:3,chains:2,advisory:1,report:0,clear:0};
 export const priorRestriction='Prior restriction unverified · ';
-const controlRow=/^(?:RC|HT|R-[123]|MIN|MAX|TTSD) · (.+)$/;
+const controlRow=/^(?:RC|HT|R-[123]|MIN|MAX|TTSD|TS) · (.+)$/;
 // Preserve the place and direction across polls, including a prior omission
 // recorded alongside a newer restriction. Only a reading there can resolve it.
 export function missingRestrictions(old,road){
@@ -22,6 +22,7 @@ export function missingRestrictions(old,road){
   const known=new Set(current.slice(1).filter(s=>!s.endsWith(' · Unknown')).map(s=>s.split(' · ')[0]));
   return previous.slice(1).filter(s=>{
    const [place,...details]=s.split(' · ');
+   if(place.startsWith('NV 511 #'))return e.incidentCovered===false&&!known.has(place);
    return !known.has(place)&&/\b(?:closed|closures?|chains?)\b/i.test(details.join(' '));
   });
  }
@@ -125,8 +126,11 @@ function nevadaSnapshot(group,at){
   const unknown=headline.tone==='unavailable'||s.stale||!s.status||/^\s*(?:no report|unknown|unavailable)\s*$/i.test(s.status);
   return s.segment+' · '+(unknown?'Unknown':[s.status,...(s.secondary||[]).slice().sort()].join(' · '));
  });
- return {id,source,status:headline.tone,report:[headline.label,...rows.sort()].join('\n'),fetchedAt:at,
-  evidence:{segments:segments.map(s=>[s.id,s.observedAt]),incomplete:headline.tone==='unavailable'||headline.label.includes('unknown')}};
+ const events=nvActiveEvents(group,!mapFresh(at,30));
+ const notices=events.map(i=>['NV 511 #'+i.id,i.roadway,i.direction,i.location,i.lanes,i.description,i.source].filter(Boolean).join(' · ')).sort();
+ const incidentCovered=group.incidentsAt===undefined?undefined:mapFresh(group.incidentsAt,15)&&!group.incidents?.some(i=>i.stale&&i.fullClosure);
+ return {id,source:events.length?'https://www.nvroads.com/list/events/traffic':source,status:headline.tone,report:[headline.label,...notices,...rows.sort()].join('\n'),fetchedAt:at,
+  evidence:{segments:segments.map(s=>[s.id,s.observedAt]),incidentCovered,incidentIds:events.map(i=>i.id),incidentTimes:Object.fromEntries(events.map(i=>[i.id,i.observedAt])),incomplete:incidentCovered===false||headline.tone==='unavailable'||headline.label.includes('unknown')}};
 }
 export function roadSnapshot(bulletins,checkpoints,chp,nevada=null){
  const roads=bulletins.map(r=>californiaSnapshot(r,{data:checkpoints},chp));
@@ -141,7 +145,7 @@ export function roadSnapshot(bulletins,checkpoints,chp,nevada=null){
    roads.push({id:'return:'+road,source:chpHome,status:incidents.length?'advisory':ready?'report':'unavailable',fetchedAt:chp.retrievedAt,report,evidence:{chpCovered:ready,chpMissing,incidentIds:incidents.map(i=>i.id),incomplete:!ready}});
   }
  }
- const coverage={checkpointsAt:checkpoints.retrievedAt,chpAt:chp.retrievedAt,centers:chp.coverage,nevadaAt:nevada?.retrievedAt,
+ const coverage={checkpointsAt:checkpoints.retrievedAt,chpAt:chp.retrievedAt,centers:chp.coverage,nevadaAt:nevada?.retrievedAt,nevadaEvidence:nevada?.coverage,
   byRoad:Object.fromEntries(roads.map(r=>[r.id,r.evidence]))};
  const incomplete=roads.filter(r=>r.evidence.incomplete||r.evidence.pointsVerified===false||r.evidence.chpCovered===false||!r.fetchedAt||r.status==='unavailable'||r.evidence.bulletinAt===null).map(r=>r.id);
  return {roads,retrievedAt:new Date().toISOString(),coverage,incomplete};

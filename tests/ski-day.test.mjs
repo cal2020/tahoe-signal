@@ -1,0 +1,48 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {database} from './database.mjs';
+import {skiSample,summarizeSkiDay,withSkiDay,captureSkiDay} from '../worker/ski-day.js';
+import {page} from './page-harness.mjs';
+const at=(h,m=0)=>new Date(Date.UTC(2026,11,28,h+8,m)).toISOString();
+const live=(time,counts=['Open','Hold','Scheduled','Closed'])=>({id:'heavenly',issuedAt:time,observedAt:time,lifts:counts.map((status,i)=>({status,id:i+'',name:'Chair '+i})),terrain:{open:2,total:3,unknown:0,trails:[]}});
+test('daytime, sunset, overnight, no-report and unknown inventory stay distinct',()=>{
+ const now=Date.parse(at(13)),r=live(at(13)),s=skiSample(r,now);
+ assert.equal(s.lifts.open,1);assert.equal(s.lifts.percent,25);assert.equal(s.trails.percent,67);
+ assert.equal(skiSample(live(at(18)),Date.parse(at(18))),null);
+ assert.equal(skiSample(live(at(13),['Unknown']),now).lifts,null);
+ assert.equal(skiSample(live(at(13),['Hold']),now).lifts.open,0);
+ assert.equal(skiSample({...r,issuedAt:at(10)},now),null);
+ assert.equal(skiSample({...r,issuedAt:at(14)},now),null);
+ assert.equal(summarizeSkiDay([r],[s],Date.parse(at(29))).overall.lifts.open,1);
+ assert.equal(summarizeSkiDay([r],[s],Date.parse(at(33))).overall.lifts,null);
+});
+test('after-hours counts are weighted, dated and visible, without filling missing trails',async()=>{
+ const db=database(),now=at(18),reports=['heavenly','kirkwood','northstar','alpine','palisades','rose'].map(id=>({...live(now,['Closed']),id}));
+ const d=await withSkiDay(db,{reports,retrievedAt:now},Date.parse(now));
+ assert.deepEqual(d.overall.lifts,{open:51,total:104,resorts:6,percent:49});
+ assert.deepEqual(d.overall.trails,{open:403,total:624,resorts:5,percent:65});
+ assert.equal(d.reports[1].skiDay.latest.lifts.open,10);
+ assert.equal(d.reports[1].skiDay.high.lifts.open,11);
+ const a=page({now});await a.settle();a.run('Object.assign(liftView,{attempted:true,selected:"kirkwood",archive:true,overall:'+JSON.stringify(d.overall)+',reports:'+JSON.stringify(Object.fromEntries(d.reports.map(r=>[r.id,r])))+'}); renderLiftTerrain()');
+ assert.match(a.elements.get('todaySkiDay').innerHTML,/49%.*51\/104.*65%.*403\/624.*5\/6 resorts/);
+ assert.match(a.elements.get('liftSummary').innerHTML,/11\/12 lifts · 92%.*109\/110 trails · 99%.*10\/12 lifts/);
+ assert.match(a.elements.get('liftComparison').innerHTML,/Daytime high/);
+ assert.match(a.run("wxLiftCell('kirkwood',liftView.reports.kirkwood)"),/11\/12.*0 running/);
+});
+test('scheduled capture works with no open browser and does not overwrite earlier samples',async()=>{
+ const db=database(),load=async time=>({retrievedAt:time,reports:[live(time)]}),time=at(11);
+ for(let i=0;i<2;i++)assert.equal((await captureSkiDay(db,()=>load(time),Date.parse(time))).count,1);
+ assert.equal(db.sql.prepare("SELECT count(*) AS n FROM evidence_cache WHERE cache_key='ski:2026-12-28:0660'").get().n,1);
+ assert.equal((await captureSkiDay(db,()=>{throw Error('unwanted fetch')},Date.parse(at(17)))).state,'idle');
+ const d=await withSkiDay(null,await load(at(17)),Date.parse(at(17)));
+ assert.equal(d.archive,false);assert.equal(d.overall.lifts,null);
+});
+import {archiveSnowHour,withSnowHistory} from '../worker/ski-day.js';
+test('central hourly archive retains sourced zeros and leaves gaps marked unavailable',async()=>{
+ const db=database(),r={id:'alpine',issuedAt:at(6),stations:[{name:'Alpine Base',last24:'0'}]},gap={id:'alpine',unavailable:true,stations:[]};
+ for(const [h,report] of [[7,r],[8,gap]])await archiveSnowHour(db,{reports:[report],retrievedAt:at(h)},Date.parse(at(h)));
+ const d=await withSnowHistory(db,{reports:[gap]},Date.parse(at(9)));
+ assert.equal(d.historyHours,2);assert.equal(d.reports[0].unavailable,true);
+ assert.equal(d.reports[0].previousReport.stations[0].last24,'0');
+ assert.equal(d.reports[0].previousReport.issuedAt,at(6));
+});

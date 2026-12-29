@@ -82,7 +82,7 @@ function stormAlertSource(p,fallback){
 async function stormAlerts(s,fetchJSON,now){
  const point=s.lat+','+s.lon;
  const alertsSource='https://api.weather.gov/alerts/active?point='+point;
- const result={alertsSource,alerts:[],alertsUnavailable:false,event:null};
+ const result={alertsSource,alerts:[],events:[],alertsUnavailable:false,event:null};
  try{
   const data=await fetchJSON(alertsSource);
   if(!Array.isArray(data?.features))throw Error('Bad alerts response');
@@ -105,31 +105,33 @@ async function stormAlerts(s,fetchJSON,now){
    // CAP effective is the bulletin time. It cannot verify the storm onset.
    const startVerified=!!explicitOnset&&(vtec?vtec.knownStart||vtec.action==='NEW':p.messageType!=='Update'||Date.parse(onset)>Date.parse(sent));
    alert.startVerified=startVerified;
-   if(result.event&&rank<=result.event.rank)continue;
-   result.event={event:alert.event,start:onset,end,source,sent,rank,startVerified,
+   const entry={event:alert.event,start:onset,end,source,sent,rank,startVerified,expires,
     id:vtec?.code||[s.id,alert.event,onset].join(':'),originalEnd:startVerified&&(vtec?vtec.action==='NEW':p.messageType==='Alert')?end:null};
+   if(entry.originalEnd)Object.assign(entry,{originalStart:onset,originalSent:sent,originalSource:source});
+   // Overlapping advisory, watch and warning forecasts are separate histories.
+   // Prefer the newest CAP revision of the same operational event.
+   const ix=result.events.findIndex(e=>e.id===entry.id);
+   if(ix===-1)result.events.push(entry);
+   else if(entry.sent>result.events[ix].sent)result.events[ix]=entry;
   }
  }catch{return {...result,alertsUnavailable:true}}
- const current=result.event;
- if(!current)return result;
- delete current.rank;
- if(current.originalEnd){
-  current.originalStart=current.start;
-  current.originalSent=current.sent;
-  current.originalSource=current.source;
- }
- // CAP continuations often use the latest bulletin time as onset. Only restore
- // the original period from the same operational event code at this exact point.
- if(!current.originalEnd&&/^[A-Z]{4}\.[A-Z]{2}\.[A-Z]\.\d{4}$/.test(current.id)){
-  const historySource='https://api.weather.gov/alerts?point='+point+'&event='+encodeURIComponent(current.event)+'&limit=20';
+ result.events.sort((a,b)=>b.rank-a.rank||b.sent.localeCompare(a.sent));
+ result.event=result.events[0]||null;
+ for(const e of result.events)delete e.rank;
+ // Recover the original window for all continuations with one point-scoped
+ // lookup. Never infer the start from an effective time or from another zone.
+ const pending=result.events.filter(e=>!e.originalEnd&&/^[A-Z]{4}\.[A-Z]{2}\.[A-Z]\.\d{4}$/.test(e.id));
+ if(pending.length){
+  const historySource='https://api.weather.gov/alerts?point='+point+'&limit=40';
   try{
    const prior=await fetchJSON(historySource);
-   const origin=prior.features.map(x=>x.properties).find(p=>{
-    const m=stormIdentity(p);
-    return m?.code===current.id&&m.action==='NEW'&&(!p.status||p.status==='Actual')&&
-     p.event===current.event&&nwsRangeTime(p.sent)<=Date.parse(current.sent)&&nwsRangeTime(p.onset)<nwsRangeTime(p.ends);
-   });
-   if(origin){
+   for(const current of pending){
+    const origin=prior.features.map(x=>x.properties).find(p=>{
+     const m=stormIdentity(p);
+     return m?.code===current.id&&m.action==='NEW'&&(!p.status||p.status==='Actual')&&
+      p.event===current.event&&nwsRangeTime(p.sent)<=Date.parse(current.sent)&&nwsRangeTime(p.onset)<nwsRangeTime(p.ends);
+    });
+    if(!origin)continue;
     current.originalStart=stormDate(origin.onset);
     current.originalEnd=stormDate(origin.ends);
     current.originalSent=stormDate(origin.sent);
@@ -139,7 +141,7 @@ async function stormAlerts(s,fetchJSON,now){
      current.startVerified=true;
     }
    }
-  }catch{} // Preserve the active report even if the separate history request failed.
+  }catch{} // An unverified start still cannot receive a full-event total.
  }
  return result;
 }
@@ -205,25 +207,112 @@ function sharedWarning(reports,grids){
   expires:stormISO(Math.min(...group.map(a=>Date.parse(a.expires))))};
 }
 
-export async function fetchStormBrief(fetchJSON,now=Date.now()){
+// Wind and snow level are states, not accumulations. Only display a complete
+// provider interval containing the check time, with its own boundaries.
+function stormCondition(metric,scale,now){
+ const multiplier=scale[metric?.uom];
+ if(!Number.isFinite(multiplier)||!Array.isArray(metric?.values))return null;
+ const rows=metric.values.map(snowfallInterval).filter(r=>r&&r.start<=now&&now<r.end);
+ if(rows.length!==1||!Number.isFinite(rows[0].value))return null;
+ const {start,end,value}=rows[0];
+ return {start:stormISO(start),end:stormISO(end),value:Math.round(value*multiplier)};
+}
+
+export async function fetchStormBrief(fetchJSON,now=Date.now(),locations=SNOW_FORECAST_GRIDS,includeDiscussions=true){
  const grids=new Map();
  const [reports,discussions]=await Promise.all([
-  Promise.all(SNOW_FORECAST_GRIDS.map(async s=>{
+  Promise.all(locations.map(async s=>{
    const source='https://api.weather.gov/gridpoints/'+s.office+'/'+s.x+','+s.y;
    const pointSource='https://forecast.weather.gov/MapClick.php?lat='+s.lat+'&lon='+s.lon;
-   const [p,alerts,point]=await Promise.all([
+   const [raw,alerts,point]=await Promise.all([
     Promise.resolve().then(()=>fetchJSON(source)).then(data=>data?.properties).catch(()=>null),
     stormAlerts(s,fetchJSON,now),
     Promise.resolve().then(()=>fetchJSON(source+'/forecast')).then(data=>data?.properties).catch(()=>null)
    ]);
+   const mismatched=raw&&((raw.gridId!=null&&raw.gridId!==s.office)||(raw.gridX!=null&&raw.gridX!==s.x)||(raw.gridY!=null&&raw.gridY!==s.y));
+   const p=mismatched?null:raw;
    grids.set(s.id,p);
    const snowRanges={...publishedSnowRanges(point,now),source:source+'/forecast'};
    // Publish individual point periods even if a continuation lacks its original
    // onset. Only a verified event can receive a sum of those periods.
    snowRanges.eventRange=alerts.event?.startVerified===true?sumPublishedSnowRanges(snowRanges,alerts.event.start,alerts.event.end):null;
-   return {...s,source,pointSource,snowRanges,unavailable:!p?.snowfallAmount,...alerts,...stormWindows(p,alerts.event,now)};
+   const forecast=stormWindows(p,alerts.event,now);
+   const events=alerts.events.map(event=>{
+    const start=Date.parse(event.start),end=Date.parse(event.end);
+    const rows=stormBuckets(p,forecast.stale);
+    const full=event.startVerified?exactStormAmount(rows,start,end):null;
+    const remaining=event.startVerified?exactStormAmount(rows,Math.max(start,now),end):null;
+    const eventRange=event.startVerified?sumPublishedSnowRanges(snowRanges,event.start,event.end):null;
+    return {event,full,remaining,eventRange};
+   });
+   const gust=forecast.stale?null:stormCondition(p?.windGust,{'wmoUnit:km_h-1':1/1.609344,'wmoUnit:m_s-1':2.236936,'wmoUnit:mi_h-1':1},now);
+   const snowLevel=forecast.stale?null:stormCondition(p?.snowLevel,{'wmoUnit:m':1/0.3048,'wmoUnit:ft':1},now);
+   return {...s,source,pointSource,snowRanges,unavailable:!p?.snowfallAmount,...alerts,...forecast,events,gust,snowLevel};
   })),
-  Promise.all(['REV','STO','MTR'].map(office=>stormDiscussion(office,fetchJSON,now)))
+  includeDiscussions?Promise.all(['REV','STO','MTR'].map(office=>stormDiscussion(office,fetchJSON,now))):[]
  ]);
  return {reports,discussions,retrievedAt:stormISO(now),sharedWarning:sharedWarning(reports,grids)};
+}
+
+// First-party commentary is a dated forecast for both Palisades mountains.
+// Never use the forecast to populate either resort's snow measurements.
+export function palisadesWeatherRSS(xml,now=Date.now()){
+ const item=xml?.match(/<item>([\s\S]*?)<\/item>/i)?.[1];
+ if(!item)return null;
+ const field=tag=>String(item.split('<'+tag+'>')[1]?.split('</'+tag+'>')[0]||'')
+  .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g,'$1').replace(/<[^>]+>/g,' ')
+  .replace(/&#8211;|&ndash;/g,'–').replace(/&#8217;/g,'’').replace(/&amp;/g,'&').replace(/&nbsp;/g,' ').replace(/\s+/g,' ').trim();
+ const title=field('title').slice(0,140),source=field('link'),date=Date.parse(field('pubDate'));
+ if(!/^https:\/\/blog\.palisadestahoe\.com\/weather\/[a-z0-9-]+\/$/.test(source)||!title||!Number.isFinite(date)||date>now+300000)return null;
+ const text=field('content:encoded');
+ // Accept the published three-tier sentence as a unit. Reject varying
+ // periods, precipitation inches, model examples and isolated tier amounts.
+ const matches=[...text.matchAll(/Storm totals by ((?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)(?: morning| afternoon| evening| night)?) could be (?:around )?(\d{1,3})[-–](\d{1,3}) inches at the base(?: \([^)]{1,30}\))?, (\d{1,3})[-–](\d{1,3}) inches near mid-mountain(?: \([^)]{1,30}\))?, and (\d{1,3})[-–](\d{1,3}) inches up top(?: \([^)]{1,30}\))?\./gi)];
+ const m=matches.length===1?matches[0]:null;
+ const tiers=m?[2,4,6].map(i=>[Number(m[i]),Number(m[i+1])]):[];
+ const projection=m&&tiers.every(([lo,hi])=>lo<=hi)?{through:m[1],tiers}:null;
+ return {title,source,issuedAt:stormISO(date),stale:now-date>36*STORM_HOUR,projection};
+}
+
+// The latest NWS LSR can be for an unrelated event or a prior day. Extract
+// timestamped, named nearby snow reports only. No assumption of a 24h window.
+export function localSnowReports(product,office,now=Date.now()){
+ const source='https://api.weather.gov/products/types/LSR/locations/'+office+'/latest';
+ const empty={office,source,unavailable:true,observations:[]};
+ const issuedAt=stormDate(product?.issuanceTime);
+ if(product?.productCode!=='LSR'||product.issuingOffice!=='K'+office||!issuedAt||Date.parse(issuedAt)>now+300000||typeof product.productText!=='string')return empty;
+ const text=product.productText.replace(/\r/g,'');
+ const zone=text.match(/\b(?:AM|PM) (P[SD]T)\b/i)?.[1]?.toUpperCase();
+ if(!zone)return empty;
+ const observations=[];
+ const blocks=text.split(/(?=^\d{4}\s+(?:AM|PM)\s+)/m);
+ for(const block of blocks){
+  const lines=block.split('\n');
+  const first=lines[0].match(/^(\d{2})(\d{2})\s+(AM|PM)\s+Snow\s+(.+?)\s+(\d{2}\.\d+)N\s+(\d{3}\.\d+)W\s*$/i);
+  const second=lines[1]?.match(/^(\d{2})\/(\d{2})\/(\d{4})\s+([ME])(\d+(?:\.\d+)?)\s+inch(?:es)?\s+.+?\s+(?:CA|NV)\s+(.+?)\s*$/i);
+  if(!first||!second||Number(first[1])<1||Number(first[1])>12)continue;
+  const lat=+first[5],lon=-first[6];
+  if(lat<38.5||lat>39.75||lon< -120.55||lon> -119.65)continue;
+  const hour=Number(first[1])%12+(first[3].toUpperCase()==='PM'?12:0);
+  const observedAt=stormDate(second[3]+'-'+second[1]+'-'+second[2]+'T'+String(hour).padStart(2,'0')+':'+first[2]+(zone==='PST'?'-08:00':'-07:00'));
+  if(!observedAt||observedAt>issuedAt||Date.parse(observedAt)>now||now-Date.parse(observedAt)>3*STORM_DAY)continue;
+  const elevation=block.match(/Elevation:\s*([\d,]+) feet/i)?.[1];
+  observations.push({place:stormText(first[4],80),provider:stormText(second[6],80),observedAt,
+   elevationFt:elevation?Number(elevation.replaceAll(',','')):null,inches:Number(second[5]),
+   estimated:second[4].toUpperCase()==='E',stale:now-Date.parse(observedAt)>STORM_DAY});
+ }
+ return {office,source:/^[a-f0-9-]{36}$/i.test(product.id)?'https://api.weather.gov/products/'+product.id:source,issuedAt,
+  stale:now-Date.parse(issuedAt)>STORM_DAY,unavailable:false,observations:observations.sort((a,b)=>b.observedAt.localeCompare(a.observedAt)).slice(0,12)};
+}
+
+export async function stormSources(fetchJSON,fetchText,now){
+ const [palisadesWeather,localReports]=await Promise.all([
+  Promise.resolve().then(()=>fetchText('https://blog.palisadestahoe.com/category/weather/feed/')).then(xml=>palisadesWeatherRSS(xml,now)).catch(()=>null),
+  Promise.all(['REV','STO'].map(async office=>{
+   let data;
+   try{data=await fetchJSON('https://api.weather.gov/products/types/LSR/locations/'+office+'/latest')}catch{}
+   return localSnowReports(data,office,now);
+  }))
+ ]);
+ return {palisadesWeather,localReports};
 }

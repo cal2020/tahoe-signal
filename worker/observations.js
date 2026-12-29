@@ -161,7 +161,7 @@ export async function fetchAtmosphere(fetchJSON){
 const PAVEMENT_STATUS={3:'Dry',4:'Trace moisture',5:'Wet',6:'Chemically wet',7:'Ice warning',8:'Ice watch',9:'Snow warning',10:'Snow watch',11:'Absorption',12:'Dew',13:'Frost',14:'Absorption at dewpoint'};
 export function parsePavement(body,now=Date.now()){
  if(!Array.isArray(body?.data)||!body.data.length)throw Error('Invalid RWIS data');
- return body.data.map(x=>x.rwis).filter(r=>r&&String(r.inService)==='true'&&corridorLocation(r.location)&&r.location.route!=='SR-28').map(r=>{
+ return body.data.map(x=>x.rwis).filter(r=>r&&String(r.inService)==='true'&&corridorLocation(r.location)).map(r=>{
   const loc=r.location;
   // Record date/time are the provider's Pacific timestamps; epoch can be malformed.
   const date=r.recordTimestamp?.recordDate,time=r.recordTimestamp?.recordTime;

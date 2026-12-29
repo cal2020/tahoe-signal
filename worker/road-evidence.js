@@ -1,0 +1,229 @@
+// Independent evidence layers. A weather station, traffic event or receipt time
+// must never fill in a missing road restriction or pavement observation.
+import {parseNevadaRoads,nevadaObservation,parsePavement,corridorLocation} from './observations.js';
+const nvRoadSite='https://www.nvroads.com/roadconditions';
+const nvEventSite='https://www.nvroads.com/list/events/traffic';
+const nvWeatherSite='https://www.nvroads.com/list/weatherstations';
+const evidenceRoutes=['I-80','US-50','SR-431','SR-207','SR-28','I-580'];
+const evidenceDate=value=>nevadaObservation({lastUpdated:value}).observedAt;
+const evidenceValid=(at,now,minutes=30)=>Number.isFinite(Date.parse(at))&&Date.parse(at)<=now+300000&&now-Date.parse(at)<=minutes*60000;
+const evidenceText=value=>typeof value==='string'?value.replace(/<[^>]*>/g,' ').replace(/&nbsp;/gi,' ').replace(/&amp;/gi,'&').replace(/\s+/g,' ').trim().slice(0,450):'';
+
+// The public list API caps each page at 100. The Reno dispatch region is wider
+// than the trip area, so the route filters apply after collecting both pages.
+export async function nvList(fetchJSON,name){
+ if(!['traffic','RoadConditions','WeatherStations'].includes(name))throw Error('Unsupported Nevada list');
+ const rows=[],seen=new Set();let total;
+ for(let page=0;page<4;page++){
+  const query={columns:[],order:[],start:rows.length,length:100,search:{value:name==='RoadConditions'?'Reno':''}};
+  const url=new URL('https://www.nvroads.com/List/GetData/'+name);
+  url.searchParams.set('query',JSON.stringify(query));url.searchParams.set('lang','en');
+  const result=await fetchJSON(url.href);
+  if(!Number.isInteger(result?.recordsFiltered)||!Array.isArray(result.data)||result.recordsFiltered<0||result.recordsFiltered>400||total!=null&&total!==result.recordsFiltered)throw Error('Invalid or changed Nevada page');
+  total=result.recordsFiltered;
+  for(const row of result.data){
+   const id=row?.DT_RowId??row?.id,key=(row?.layerName||name)+':'+id;
+   if(id==null||seen.has(key))throw Error('Unstable Nevada list');
+   rows.push(row);seen.add(key);
+  }
+  if(rows.length===total)return rows;
+  if(!result.data.length||rows.length>total)break;
+ }
+ throw Error('Partial Nevada list');
+}
+
+function evidenceSegments(route,rows,now){
+ if(route!=='I-580')return parseNevadaRoads(route,{data:rows,recordsFiltered:rows.length},now);
+ // Nevada lists the shared I-580 / US-395 freeway under I-580 only.
+ // Do not add the parallel US-395-ALT or US-395 north of I-80 or south of Carson.
+ const shared=rows.filter(r=>r.area==='Reno'&&['I-580','US-395'].includes(r.roadway)&&
+   /Eastlake Blvd|SR-431|Washoe Valley|Bowers Mansion|Pleasant Valley|Damonte Ranch|Mt\.? Rose/i.test(r.description)&&
+   !/Red Rock|Gardnerville|Minden|Sunridge|Stephanie Way/i.test(r.description));
+ return shared.map(r=>nevadaObservation({id:String(r.id??r.DT_RowId),segment:evidenceText(r.description),status:evidenceText(r.primaryCondition)||'No Report',lastUpdated:r.lastUpdated,stale:!!r.stale,secondary:Array.isArray(r.secondaryConditions)?r.secondaryConditions.map(evidenceText):[]},now));
+}
+
+function nvEventRoute(row,place){
+ const route=String(row.roadwayName||'').replace(/^NV-/,'SR-');
+ if(row.region!=='Reno'||row.state!=='Nevada'||!place)return null;
+ if(['SR-28','SR-431','SR-207'].includes(route))return route;
+ if(route==='I-580')return route;
+ // No lane on a connector or ramp can imply a mainline closure.
+ if(route==='US-395'&&/Washoe Valley|Eastlake|Damonte|Bowers Mansion|S\.? Virginia|Mt\.? Rose|Steamboat|Neil Rd|Meadowood|Moana|Plumb|Mill St|Reno Tahoe|Arrowhead|Carson City|Fairview|US-50|I-580/i.test(place)&&!/Gardnerville|Minden|Stead|Red Rock|Sun Valley|Sutro|Oddie/i.test(place))return 'I-580';
+ if(route==='I-80'&&/\b(California|CA state|Verdi|Gold Ranch|Boomtown|Garson|Mogul|Robb|McCarran|Keystone|Virginia St|Wells Ave|West Reno|Downtown Reno|I-580|US-395|4th St|Exit (?:[1-9]|1[0-5])\b|WA-0?(?:[1-9]|1[0-5])\b)/i.test(place)&&!/Fernley|Wadsworth|Sparks|Mustang|Lovelock|USA Pkwy/i.test(place))return 'I-80';
+ if(route==='US-50'&&/Tahoe|Stateline|Kingsbury|Zephyr|Glenbrook|Spooner|Cave Rock|Kahle|Carson City|Carson St|SR-28|SR-207|US-395|California border|CC-[1-6]\b/i.test(place)&&!/Dayton|Fallon|Stagecoach|Silver Springs|Arrowhead|SR-341|US-95|US-50-ALT/i.test(place))return 'US-50';
+ if(/^W\.? 4th St$/i.test(route)&&/I-80 Westbound/i.test(place)&&/ramp/i.test(row.laneDescription))return 'I-80';
+ return null;
+}
+export function parseNVEvents(rows,now=Date.now()){
+ const result=[];
+ for(const row of rows){
+  const location=evidenceText(row.locationDescription),route=nvEventRoute(row,location),id=String(row.DT_RowId??row.id);
+  if(!route||!/^\d+$/.test(id)||!['Incidents','Closures','Construction','Roadwork','SpecialEvents','RoadConditions'].includes(row.layerName)||row.showOnMap===false)continue;
+  const starts=evidenceDate(row.startDate),ends=evidenceDate(row.endDate),observedAt=evidenceDate(row.lastUpdated);
+  if(starts&&Date.parse(starts)>now||ends&&Date.parse(ends)<=now)continue;
+  const description=evidenceText(String(row.description||'').split(/<div|<br/i)[0]),lanes=evidenceText(row.laneDescription);
+  const ramp=/\bramps?\b|\bconnector\b/i.test(lanes+' '+description);
+  const fullClosure=row.isFullClosure===true&&!ramp&&!/\b\d+\b.*lanes? (?:closed|blocked)/i.test(lanes);
+  const stale=!!row.stale||!evidenceValid(observedAt,now)||!!row.startDate&&!starts||!!row.endDate&&!ends||!!row.recurrenceDescription;
+  result.push({id,route,roadway:evidenceText(row.roadwayName),direction:evidenceText(row.direction)||'Unknown',location,
+   type:evidenceText(row.eventSubType||row.type),description,lanes,fullClosure,ramp,observedAt,starts,ends,stale,
+   source:'https://www.nvroads.com/map#'+row.layerName+'-'+id});
+ }
+ return result.sort((a,b)=>a.id.localeCompare(b.id));
+}
+
+export function parseNVWeather(rows,now=Date.now()){
+ const result=[];
+ for(const row of rows){
+  if(row.region!=='Reno'||row.state!=='Nevada'||row.source!=='NV-ATMS-RWIS')continue;
+  const name=evidenceText(row.name),road=name.split(' ')[0].replace(/^SR28$/,'SR-28');
+  const route=/^US-395\/US-50$|^US-395 Airport Rd$/i.test(name)?'I-580':road;
+  if(!evidenceRoutes.includes(route)||route==='I-80'&&!/Verdi|Gold Ranch|Boomtown|Garson|Mogul|Robb|Keystone|West Reno/i.test(name)||
+    route==='US-50'&&!/Spooner|Glenbrook|Cave Rock|Zephyr Cove|Kahle|Tahoe/i.test(name))continue;
+  const observedAt=evidenceDate(row.lastUpdated);
+  const air=/^(-?\d+(?:\.\d+)?)\s*°F$/.exec(row.airTemperature||''),gust=/^(\d+(?:\.\d+)?)\s*mph$/.exec(row.windGust||'');
+  const airF=air&&+air[1]>=-80&&+air[1]<=130?+air[1]:null,gustMph=gust&&+gust[1]<=220?+gust[1]:null;
+  const precipitation=/^(?:unknown|n\/a|not reported|none available)$/i.test(row.precipitation)?null:evidenceText(row.precipitation)||null;
+  const stale=!!row.stale||row.status!=='Ok'||!evidenceValid(observedAt,now)||airF==null&&gustMph==null&&!precipitation;
+  result.push({id:String(row.DT_RowId),route,name,airF,gustMph,precipitation,observedAt,stale,source:nvWeatherSite});
+ }
+ return result;
+}
+
+// Bounded shared cache for dated context only. A saved value never becomes a
+// fresh observation during a source outage. No database is required to fetch.
+async function previousEvidence(db,key,values,now){
+ if(!db)return {available:false,prior:[]};
+ try{
+  const stored=await db.prepare('SELECT payload, observed FROM evidence_cache WHERE cache_key=?').bind(key).first();
+  const prior=(stored?JSON.parse(stored.payload):[]).filter(p=>evidenceValid(p.observedAt,now,7*1440));
+  const best=new Map(prior.map(p=>[p.key,p]));let newer=false;
+  for(const p of values)if(evidenceValid(p.observedAt,now)&&(!best.has(p.key)||Date.parse(best.get(p.key).observedAt)<Date.parse(p.observedAt))){
+   best.set(p.key,p);newer=true;
+  }
+  if(newer&&(!stored||now-Date.parse(stored.observed)>=600000)){
+   await db.prepare('INSERT INTO evidence_cache(cache_key,payload,observed) VALUES (?,?,?) ON CONFLICT(cache_key) DO UPDATE SET payload=excluded.payload,observed=excluded.observed WHERE evidence_cache.observed<excluded.observed')
+    .bind(key,JSON.stringify([...best.values()].slice(-150)),new Date(now).toISOString()).run();
+  }
+  return {available:true,prior};
+ }catch{return {available:false,prior:[]}}
+}
+
+export async function fetchNVEvidence(fetchJSON,db=null,now=Date.now()){
+ const get=async name=>{try{return await nvList(fetchJSON,name)}catch{return null}};
+ const [rows,traffic,weather]=await Promise.all(['RoadConditions','traffic','WeatherStations'].map(get));
+ const incidents=parseNVEvents(traffic||[],now),stations=parseNVWeather(weather||[],now);
+ const retrievedAt=new Date(now).toISOString();
+ const groups=evidenceRoutes.map(route=>{
+  let segments=[];
+  try{segments=evidenceSegments(route,rows,now)}catch{}
+  const unavailable=!segments.length;
+  const counts={current:0,unreported:0,expired:0};
+  for(const s of segments){
+   if(!s.status||/^(?:no report|unknown|unavailable)$/i.test(s.status))counts.unreported++;
+   else if(s.stale)counts.expired++;
+   else counts.current++;
+  }
+  return {route,source:nvRoadSite,segments,counts,unavailable,incidents:incidents.filter(i=>i.route===route),incidentsAt:traffic?retrievedAt:null,stations:stations.filter(s=>s.route===route)};
+ });
+ const values=groups.flatMap(g=>g.segments.filter(s=>!s.stale&&!/^(?:no report|unknown|unavailable)$/i.test(s.status)).map(s=>({key:g.route+':'+s.id,route:g.route,segment:s.segment,status:s.status,observedAt:s.observedAt})));
+ const history=await previousEvidence(db,'nv:segments',values,now);
+ for(const g of groups)g.previous=history.prior.filter(p=>p.route===g.route&&!values.some(v=>v.key===p.key));
+ return {groups,retrievedAt,source:nvRoadSite,historyAvailable:history.available,coverage:{
+  incidents:{source:nvEventSite,unavailable:!traffic,current:incidents.filter(i=>!i.stale).length,unverified:incidents.filter(i=>i.stale).length},
+  weather:{source:nvWeatherSite,unavailable:!weather,current:stations.filter(s=>!s.stale).length,total:stations.length}
+ }};
+}
+
+// Read the raw NTCIP fields from either encoding. Use the same strict status
+// decoder as the map. Tenths of °C, never substitute air for surface readings.
+function evidenceCSV(text){
+ const line=s=>{
+  const fields=[];let cell='',quote=false;
+  for(let i=0;i<s.length;i++){
+   if(s[i]==='"'){
+    if(quote&&s[i+1]==='"'){cell+='"';i++}else quote=!quote;
+   }else if(s[i]===','&&!quote){fields.push(cell.trim());cell=''}else cell+=s[i];
+  }
+  if(quote)throw Error('Invalid CSV');
+  fields.push(cell.trim());return fields;
+ };
+ const lines=String(text).trim().split(/\r?\n/),header=line(lines.shift());
+ if(!['index','recordDate','recordTime','locationName','longitude','latitude','route','inService','essSurfaceStatus.1','essPavementSensorError.1'].every(k=>header.includes(k)))throw Error('Invalid RWIS CSV');
+ const data=[];
+ for(const row of lines.map(line)){
+  if(row.length!==header.length)continue;
+  const v=Object.fromEntries(header.map((k,i)=>[k,row[i]]));
+  const sensors=Array.from({length:8},(_,i)=>({essPavementSensorEntry:{essSurfaceStatus:v['essSurfaceStatus.'+(i+1)],essSurfaceTemperature:v['essSurfaceTemperature.'+(i+1)],essPavementSensorError:v['essPavementSensorError.'+(i+1)]}}));
+  data.push({rwis:{index:v.index,inService:v.inService,recordTimestamp:{recordDate:v.recordDate,recordTime:v.recordTime},location:{route:v.route,locationName:v.locationName,latitude:v.latitude,longitude:v.longitude,direction:v.direction},rwisData:{
+   humidityPrecipData:{essPrecipSituation:v.essPrecipSituation},pavementSensorData:{essPavementSensorTable:sensors},temperatureData:{essTemperatureSensorTable:[{essTemperatureSensorEntry:{essAirTemperature:v['essAirTemperature.1']}}]}}}});
+ }
+ return {data};
+}
+// When both main encodings lag, the public XML feed may have a newer sample.
+// Only accept the expected simple RWIS fields. No external entities or markup.
+function evidenceXML(text){
+ if(!/^\s*(?:<\?xml[^>]+>\s*)?<data>/i.test(text)||!/<\/data>\s*$/i.test(text))throw Error('Invalid RWIS XML');
+ const value=(block,key)=>block.match(new RegExp('<'+key+'>([^<]*)</'+key+'>'))?.[1]?.trim();
+ const fields=(block,keys)=>Object.fromEntries(keys.map(key=>[key,value(block,key)]));
+ const data=Array.from(text.matchAll(/<rwis>([\s\S]*?)<\/rwis>/g),([,block])=>{
+  const probes=Array.from(block.matchAll(/<essPavementSensorEntry>([\s\S]*?)<\/essPavementSensorEntry>/g),([,part])=>({
+   essPavementSensorEntry:fields(part,['essSurfaceStatus','essSurfaceTemperature','essPavementSensorError'])
+  }));
+  return {rwis:{...fields(block,['index','inService']),recordTimestamp:fields(block,['recordDate','recordTime']),
+   location:fields(block,['route','direction','latitude','longitude','locationName']),
+   rwisData:{humidityPrecipData:fields(block,['essPrecipSituation']),pavementSensorData:{essPavementSensorTable:probes},
+    temperatureData:{essTemperatureSensorTable:[{essTemperatureSensorEntry:fields(block,['essAirTemperature'])}]}}}};
+ });
+ return {data};
+}
+function pavementF(t){
+ if(!/^-?\d+$/.test(String(t))||Number(t)<-600||Number(t)>800)return null;
+ return Math.round((Number(t)*0.18+32)*10)/10;
+}
+export function pavementEvidence(body,district,source,now=Date.now()){
+ if(typeof body==='string')body=source.endsWith('.xml')?evidenceXML(body):evidenceCSV(body);
+ const records=new Map(body.data.map(item=>item.rwis).filter(r=>r&&corridorLocation(r.location)).map(r=>[String(r.index),r]));
+ return parsePavement(body,now).map(p=>{
+  const r=records.get(String(p.id)),raw=r.rwisData||{};
+  const sensors=(raw.pavementSensorData?.essPavementSensorTable||[]).map(x=>x.essPavementSensorEntry).filter(x=>x&&String(x.essPavementSensorError)==='2');
+  const surfaceF=p.unavailable?[]:[...new Set(sensors.filter(s=>/^([3-9]|1[0-4])$/.test(s.essSurfaceStatus)).map(s=>pavementF(s.essSurfaceTemperature)).filter(Number.isFinite))];
+  const airF=p.stale?null:pavementF(raw.temperatureData?.essTemperatureSensorTable?.[0]?.essTemperatureSensorEntry?.essAirTemperature);
+  const reason=!p.observedAt?'invalid time':p.stale?'expired':!sensors.length?'sensor error':p.unavailable?'no surface status':null;
+  return {...p,district,source,direction:r.location.direction||null,airF,surfaceF,reason,key:[district,p.route,p.name,p.lat,p.lon].join(':')};
+ });
+}
+export async function fetchRoadPavement(fetchJSON,fetchText,db=null,now=Date.now()){
+ const districts=await Promise.all([3,10].map(async district=>{
+  const source='https://cwwp2.dot.ca.gov/data/d'+district+'/rwis/rwisStatusD'+String(district).padStart(2,'0')+'.json';
+  const attempts=await Promise.all([source,source.replace('.json','.csv')].map(async (url,i)=>{
+   try{return {url,points:pavementEvidence(await (i?fetchText:fetchJSON)(url),district,url,now)}}catch{return {url,unavailable:true,points:[]}}
+  }));
+  if(attempts.every(a=>a.unavailable)||(attempts.some(a=>a.points.length)&&attempts.every(a=>a.points.every(p=>p.stale)))){
+   const url=source.replace('.json','.xml');
+   try{attempts.push({url,points:pavementEvidence(await fetchText(url),district,url,now)})}
+   catch{attempts.push({url,unavailable:true,points:[]})}
+  }
+  const merged=new Map();
+  for(const p of attempts.flatMap(a=>a.points)){
+   const existing=merged.get(p.key);
+   if(existing?.reason==='source disagreement'&&existing.observedAt===p.observedAt)continue;
+   if(!existing||!existing.observedAt||Date.parse(p.observedAt)>Date.parse(existing.observedAt)||p.observedAt===existing.observedAt&&existing.unavailable&&!p.unavailable)merged.set(p.key,p);
+   else if(existing.observedAt===p.observedAt&&!existing.unavailable&&!p.unavailable&&JSON.stringify([existing.conditions,existing.surfaceF])!==JSON.stringify([p.conditions,p.surfaceF])){
+    merged.set(p.key,{...existing,conditions:[],surfaceF:[],unavailable:true,reason:'source disagreement'});
+   }
+  }
+  return {district,source,unavailable:attempts.every(a=>a.unavailable),sources:attempts.map(a=>({url:a.url,available:!a.unavailable,count:a.points.length})),points:[...merged.values()]};
+ }));
+ const points=districts.flatMap(d=>d.points),usable=points.filter(p=>!p.unavailable&&!p.stale);
+ const history=await previousEvidence(db,'pavement:stations',usable,now);
+ const byKey=new Map(points.map(p=>[p.key,p]));
+ for(const old of history.prior){
+  const p=byKey.get(old.key);
+  if(p?.unavailable)p.previous=old;
+  else if(!p)points.push({...old,conditions:[],airF:null,precipitation:null,surfaceF:[],observedAt:null,reason:'station missing',unavailable:true,stale:true,previous:old});
+ }
+ return {districts:districts.map(({points,...d})=>({...d,count:points.length})),points,historyAvailable:history.available,
+  coverage:{current:usable.length,total:points.length,expired:points.filter(p=>p.stale).length,failed:points.filter(p=>p.unavailable&&!p.stale).length,roadsideWeather:points.filter(p=>!p.stale&&(p.airF!=null||p.precipitation)).length},
+  retrievedAt:new Date(now).toISOString()};
+}
