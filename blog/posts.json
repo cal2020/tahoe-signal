@@ -1,5 +1,64 @@
 [
  {
+  "slug": "storm-watch-dec-29-11am",
+  "date": "2026-12-29",
+  "title": "Dec 29, 11 AM PT · Blizzard warning over both Sierra crossings",
+  "summary": "Tuesday morning snapshot. Wind cut Mt. Rose to two lifts. Both Donner and Echo had chain controls.",
+  "body": [
+    {
+      "small": "Archived observations from December 29, 2026. Check live restrictions and warnings before traveling."
+    },
+    {
+      "go": "roads",
+      "label": "Check current roads",
+      "note": "Review both directions and checkpoint times."
+    },
+    {
+      "h": "Reno to Vallejo"
+    },
+    {
+      "p": "At 11 AM Caltrans reported westbound R-2 from Truckee to Nyack on I-80 and Meyers to three miles east of Kyburz on US-50. Eastbound I-80 checkpoints showed controls west of the bulletin’s Cisco boundary. SR-89 was closed for snow between Emerald Bay and Bliss State Park. Nevada 511 had gaps near Carson City and Incline Village."
+    },
+    {
+      "p": "CHP reported debris near Currey Road and a traffic break near the I-680 junction on westbound I-80. The Donner Lake crash scene was reported clear at 10:48 AM. No clearance was verified for the Solano incidents."
+    },
+    {
+      "h": "Morning snow and lift changes"
+    },
+    {
+      "p": "Official 24-hour snow and lifts running at the latest check, all times Pacific. Lift counts were sampled between 10:34 and 10:57 AM."
+    },
+    {
+      "p": "Kirkwood · 7″ at 5:33 AM. 9/12 lifts and 78/110 trails. Heavenly · 4″ at 6:43 AM. 14 → 18/27 lifts and 95/113 trails. Northstar · 3″ at 7:52 AM. 14 → 13/19 lifts and 91/105 trails."
+    },
+    {
+      "p": "Alpine Meadows · 3″ at base and 4″ at mid-mountain at 6:20 AM. 7 → 6/13 lifts including limited service and 39/109 trails. Olympic Valley · 2″ at base and 4″ at mid-mountain at 6:20 AM. 7/26 lifts and 54/187 trails. Upper mountain closed."
+    },
+    {
+      "p": "Mt. Rose · 1″ new at 10:34 AM, period unspecified. NWS Reno separately relayed a public estimate of 1″ in 24 hours at 7:16 AM. Lifts fell from 5 to 2 of 7, with Lakeview and Galena on wind hold."
+    },
+    {
+      "go": "mountains",
+      "label": "See latest mountain reports",
+      "note": "Snow and lift feeds update separately."
+    },
+    {
+      "h": "Forecast at the time"
+    },
+    {
+      "p": "NWS Reno and Sacramento blizzard warnings extended through January 2 at 4 AM PT. Both passes faced whiteout risk. No reliable crossing window was identified through Friday. Saturday daylight was the first opportunity to reassess. Another storm was possible Sunday into Monday."
+    },
+    {
+      "p": "Palisades Tahoe projected 33–41″ at base, 45–54″ mid-mountain and 58–68″ up high by Thursday morning. The resort projected another 16–23″, 23–29″ and 27–34″ respectively by Saturday morning. These ranges covered the resort generally. The morning measurements above preceded the main storm."
+    },
+    {
+      "go": "sources",
+      "label": "Official sources",
+      "note": "Check agency and resort updates directly."
+    }
+  ]
+},
+ {
   "slug": "huckfinn-address-and-icon",
   "date": "2026-12-26",
   "title": "Tahoe Signal is at HuckFinn.ai/tahoe",
