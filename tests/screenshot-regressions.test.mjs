@@ -131,3 +131,21 @@ test('map records use red only at source-reported closure coordinates, amber cha
  assert.equal(all.find(x=>x.kind==='chains'&&!x.closure).color,'#ad6a16');
  assert.equal(all.filter(x=>x.kind==='traffic').length,1);
 });
+
+test('A same-day explicitly dated resort-wide closure in the conditions relay blocks Plan and Today, not mere road closure or prior dates',async()=>{
+ const a=page({now:'2026-12-30T22:05:00Z'});await a.settle();
+ const post={source:'https://lists.merlins.org/archives/kwconditions/2026-December.txt',publishedAt:'2026-12-30T17:05:48.000Z',text:'{" Carson Pass (Red Lake) remain CLOSED w/ NO ETO.":""," slight chance of thunderstorms. SW winds 45-65mph w/ gusts to 105mph.\nHWY 88 Carson Spur (2 miles WEST of KW) ":"","Kirkwood Conditions - 9:05 | CLOSED FOR THE DAY (12/30)n24hr Snow Total: 20"nUPHILL access remains CLOSED.\nForecast @ 8,000\': Snow showers ":""}',categories:['access']};
+ const display=a.run('relayDisplay('+JSON.stringify(post.text)+')');
+ assert.match(display,/^Kirkwood Conditions - 9:05 \| CLOSED FOR THE DAY \(12\/30\)\n24hr Snow Total: 20"\nUPHILL access remains CLOSED/);
+ assert.match(display,/Carson Pass \(Red Lake\) remain CLOSED/);
+ assert.doesNotMatch(display,/":""/);
+ a.run('state.resortFeeds=[{id:"kirkwood",posts:['+JSON.stringify(post)+'],latestAccess:'+JSON.stringify(post)+'}];renderSkiSummary();drawDecisionViews()');
+ assert.equal(a.run("todaySkiClosure('kirkwood').relayed"),true);
+ assert.match(a.run("closureBanner('kirkwood')"),/Relayed closure report/);
+ assert.equal(a.run("dayPlanPark('kirkwood','village','2026-12-30').badge"),'Skiing closed');
+ assert.match(words(a.run("dayPlanBasis('kirkwood','2026-12-30').text")),/CLOSED FOR THE DAY/);
+ assert.match(words(row(a.run('sixAreaTable()'),'kirkwood')),/Closed today.*Closed to skiing/);
+ assert.equal(a.run("skiClosure('kirkwood','2026-12-31')"),null);
+ a.run('state.resortFeeds[0].posts=[];state.resortFeeds[0].latestAccess.text="Kirkwood Conditions - 9:05 | HWY 88 CLOSED FOR THE DAY (12/30)"');
+ assert.equal(a.run("todaySkiClosure('kirkwood')"),null);
+});
