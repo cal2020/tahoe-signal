@@ -14,7 +14,7 @@ test('My alerts lists every highway with its own setting, and Off removes it',as
 test('the watch button on a highway report starts a watch, and never replaces a more exact one',async()=>{
  const app=page({now,stored:{'ts-rules':JSON.stringify([{road:'50',kind:'chains'}])}});await app.settle();app.press({watch:'88'});assert.deepEqual(rules(app),['50 chains','88 any']);assert.equal(app.run('state.view'),'alerts');app.press({watch:'50'});assert.deepEqual(rules(app),['50 chains','88 any']);
 });
-const shown=(app,...ids)=>ids.filter(id=>!el(app,id).hidden),signedOut="personalSubscription={signedIn:false};personalLoadStatus='ready';state.storageUnavailable=false;state.backgroundUnavailable=false;renderPersonalPreferences()";
+const shown=(app,...ids)=>ids.filter(id=>!el(app,id).hidden),signedOut="emailAlertsMode='open';personalSubscription={signedIn:false};personalLoadStatus='ready';state.storageUnavailable=false;state.backgroundUnavailable=false;renderPersonalPreferences()";
 test('a browser that is not linked says what is missing and offers the private link first',async()=>{
  const app=page({now});await app.settle();app.run(signedOut);
  assert.equal(el(app,'personalAlertStatus').textContent,'This browser is not linked to your email alerts yet.');assert.deepEqual(shown(app,'personalSignIn','emailAddressField','beginNewSubscription','subscriptionChoices'),['personalSignIn','emailAddressField','beginNewSubscription']);

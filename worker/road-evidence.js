@@ -33,10 +33,10 @@ export async function nvList(fetchJSON,name){
 }
 
 function evidenceSegments(route,rows,now){
- if(route!=='I-580')return parseNevadaRoads(route,{data:rows,recordsFiltered:rows.length},now);
+ if(route!=='I-580'&&route!=='SR-88')return parseNevadaRoads(route,{data:rows,recordsFiltered:rows.length},now);
  // Nevada lists the shared I-580 / US-395 freeway under I-580 only.
  // Do not add the parallel US-395-ALT or US-395 north of I-80 or south of Carson.
- const shared=rows.filter(r=>r.area==='Reno'&&['I-580','US-395'].includes(r.roadway)&&
+ const shared=route==='SR-88'?rows.filter(r=>r.area==='Reno'&&r.roadway===route&&/California border to US-395/i.test(r.description)):rows.filter(r=>r.area==='Reno'&&['I-580','US-395'].includes(r.roadway)&&
    /Eastlake Blvd|SR-431|Washoe Valley|Bowers Mansion|Pleasant Valley|Damonte Ranch|Mt\.? Rose/i.test(r.description)&&
    !/Red Rock|Gardnerville|Minden|Sunridge|Stephanie Way/i.test(r.description));
  return shared.map(r=>nevadaObservation({id:String(r.id??r.DT_RowId),segment:evidenceText(r.description),status:evidenceText(r.primaryCondition)||'No Report',lastUpdated:r.lastUpdated,stale:!!r.stale,secondary:Array.isArray(r.secondaryConditions)?r.secondaryConditions.map(evidenceText):[]},now));
@@ -114,7 +114,7 @@ export async function fetchNVEvidence(fetchJSON,db=null,now=Date.now()){
  const [rows,traffic,weather]=await Promise.all(['RoadConditions','traffic','WeatherStations'].map(get));
  const incidents=parseNVEvents(traffic||[],now),stations=parseNVWeather(weather||[],now);
  const retrievedAt=new Date(now).toISOString();
- const groups=evidenceRoutes.map(route=>{
+ const groupFor=route=>{
   let segments=[];
   try{segments=evidenceSegments(route,rows,now)}catch{}
   const unavailable=!segments.length;
@@ -125,11 +125,14 @@ export async function fetchNVEvidence(fetchJSON,db=null,now=Date.now()){
    else counts.current++;
   }
   return {route,source:nvRoadSite,segments,counts,unavailable,incidents:incidents.filter(i=>i.route===route),incidentsAt:traffic?retrievedAt:null,stations:stations.filter(s=>s.route===route)};
- });
+ };
+ const groups=evidenceRoutes.map(groupFor),approach88=groupFor('SR-88');
+ approach88.incidentsAt=null;
  const values=groups.flatMap(g=>g.segments.filter(s=>!s.stale&&!/^(?:no report|unknown|unavailable)$/i.test(s.status)).map(s=>({key:g.route+':'+s.id,route:g.route,segment:s.segment,status:s.status,observedAt:s.observedAt})));
  const history=await previousEvidence(db,'nv:segments',values,now);
  for(const g of groups)g.previous=history.prior.filter(p=>p.route===g.route&&!values.some(v=>v.key===p.key));
- return {groups,retrievedAt,source:nvRoadSite,historyAvailable:history.available,coverage:{
+ return {groups,approach88,retrievedAt,source:nvRoadSite,historyAvailable:history.available,coverage:{
+  roads:Object.fromEntries(groups.map(g=>[g.route,{...g.counts,unavailable:g.unavailable,latest:g.segments.filter(s=>s.observedAt&&!/^(no report|unknown|unavailable)$/i.test(s.status)).map(s=>s.observedAt).sort().at(-1)||null}])),
   incidents:{source:nvEventSite,unavailable:!traffic,current:incidents.filter(i=>!i.stale).length,unverified:incidents.filter(i=>i.stale).length},
   weather:{source:nvWeatherSite,unavailable:!weather,current:stations.filter(s=>!s.stale).length,total:stations.length}
  }};

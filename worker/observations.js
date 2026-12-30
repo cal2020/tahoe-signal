@@ -233,7 +233,10 @@ export function quantitativeSnowfallWindows(properties,now=Date.now()){
    if(intervals.some(other=>other!==interval&&other.start<interval.end&&other.end>interval.start))break;
    total+=interval.value/divisor;cursor=interval.end;
   }
-  return {days,start:new Date(start).toISOString(),end:new Date(end).toISOString(),inches:cursor===end?Math.round(total*10)/10:null,coveredThrough:new Date(cursor).toISOString(),partialInches:cursor>start&&cursor<end?Math.round(total*10)/10:null};
+  const known=intervals.filter(i=>i.start>=start&&i.end<=end&&i.value!==null&&!intervals.some(j=>j!==i&&j.start<i.end&&j.end>i.start));
+  const hours=known.reduce((sum,i)=>sum+(i.end-i.start)/SNOW_HOUR,0);
+  const pieces=hours>(cursor-start)/SNOW_HOUR?{knownHours:hours,knownInches:Math.round(known.reduce((sum,i)=>sum+i.value/divisor,0)*10)/10}:{};
+  return {...pieces,days,start:new Date(start).toISOString(),end:new Date(end).toISOString(),inches:cursor===end?Math.round(total*10)/10:null,coveredThrough:new Date(cursor).toISOString(),partialInches:cursor>start&&cursor<end?Math.round(total*10)/10:null};
  };
  const windows=Array.from({length:7},(_,i)=>sumWindow(start,start+(i+1)*24*SNOW_HOUR,i+1));
  const dailyWindows=Array.from({length:7},(_,i)=>sumWindow(start+i*24*SNOW_HOUR,start+(i+1)*24*SNOW_HOUR,i+1));

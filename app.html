@@ -223,7 +223,10 @@ html{scroll-padding-top:145px}
 #planWorkspace{min-width:0;overflow-wrap:anywhere;line-height:1.5}
 #planWorkspace .trip-inputs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px;padding:20px;margin-bottom:18px}
 #planWorkspace .trip-leave{grid-column:1/-1;min-width:0;margin-block:-8px}
-#planWorkspace .trip-leave label{max-width:340px}
+#planWorkspace .trip-leave label{max-width:340px;margin-block:10px}
+#planWorkspace .trip-box{overflow-wrap:anywhere;margin-bottom:12px}
+#planWorkspace .trip-box button{white-space:normal;max-width:100%}
+#routeCards .scope-chip small{white-space:normal;overflow-wrap:anywhere}
 #planWorkspace .trip-inputs label{min-width:0;display:grid;gap:6px;font-size:14px;font-weight:650;color:var(--green)}
 #planWorkspace .trip-inputs :is(input,select){font:400 16px/1.3 'DM Sans',sans-serif;display:block;min-width:0;width:100%;max-width:100%;height:46px;padding:9px 10px;background:white;border:1px solid #bdcabe;border-radius:9px;color:var(--ink);text-overflow:ellipsis}
 #planWorkspace .trip-inputs select{appearance:none;padding-right:29px;background:linear-gradient(45deg,transparent 50%,var(--green) 50%) calc(100% - 17px) center / 6px 6px no-repeat,linear-gradient(135deg,var(--green) 50%,transparent 50%) calc(100% - 11px) center / 6px 6px no-repeat,#fff}
@@ -934,7 +937,7 @@ let resortLoadPromise=null;
 async function loadResorts(){
  if(resortLoadPromise)return resortLoadPromise;
  const request=(async()=>{state.resortLoadState='loading';setFeedBusy('resorts',true,'Checking mountain reports…');try{renderResorts();const r=await fetch('/api/monitor/resorts',{signal:AbortSignal.timeout(15000)});if(!r.ok)throw Error('Resort reports unavailable');const data=await r.json(),feeds=Array.isArray(data.resorts)?data.resorts.filter(f=>f&&resorts.some(r=>r.id===f.id)):[];if(!feeds.length||!feeds.some(f=>(f.lifts&&Array.isArray(f.lifts.lifts)&&f.lifts.lifts.length>0)||(Array.isArray(f.posts)&&f.posts.length>0)))throw Error('No resort reports returned');const formatPost=p=>p?.text?{...p,text:relayDisplay(p.text)}:p;
- state.resortFeeds=feeds.map(f=>({...f,posts:Array.isArray(f.posts)?f.posts.map(formatPost):[],latestAccess:formatPost(f.latestAccess),latestParking:formatPost(f.latestParking)}));state.resortArchiveAvailable=data.archiveAvailable!==false;state.backgroundUnavailable=state.roadArchiveAvailable===false||state.resortArchiveAvailable===false||state.monitorUnavailable===true;state.resortLoadState='ready';if(typeof renderOperationsHeadlines==='function'){renderOperationsHeadlines();renderMountainAccess();processAccessWatches()}}catch{state.resortLoadState='error';state.resortFeeds=(state.resortFeeds||[]).map(f=>({...f,liftStale:true}))}finally{renderResorts();setFeedBusy('resorts',false)}return state.resortFeeds})();
+ state.resortFeeds=feeds.map(f=>({...f,posts:Array.isArray(f.posts)?f.posts.map(formatPost):[],latestAccess:formatPost(f.latestAccess),latestParking:formatPost(f.latestParking)}));for(const f of state.resortFeeds)if(typeof knownLiftIds==='function'&&f.lifts?.lifts?.length)knownLiftIds(f.id);state.resortArchiveAvailable=data.archiveAvailable!==false;state.backgroundUnavailable=state.roadArchiveAvailable===false||state.resortArchiveAvailable===false||state.monitorUnavailable===true;state.resortLoadState='ready';if(typeof renderOperationsHeadlines==='function'){renderOperationsHeadlines();renderMountainAccess();processAccessWatches()}}catch{state.resortLoadState='error';state.resortFeeds=(state.resortFeeds||[]).map(f=>({...f,liftStale:true}))}finally{renderResorts();setFeedBusy('resorts',false)}return state.resortFeeds})();
  resortLoadPromise=request;try{return await request}finally{if(resortLoadPromise===request)resortLoadPromise=null;if(typeof drawDecisionViews==='function')drawDecisionViews()}
 }
 // Render older relay messages without rewriting the archive or triggering watches.
@@ -1072,13 +1075,21 @@ function renderRoadScope(){
  panel.innerHTML=california+nevada||'<p>No corridors match this filter.</p>';
  panel.onclick=e=>openNevadaRoad(e.target.closest('[data-nv-detail]')?.dataset.nvDetail);
 }
+function nvCoverageText(g,failed){
+ const rows=g?.segments||[];
+ if(!rows.length)return 'No segment data';
+ const current=rows.filter(r=>!failed&&!nvUnknown(r)&&!nvStale(r)).length,missing=rows.filter(nvUnknown).length;
+ const older=rows.filter(r=>!nvUnknown(r)&&(failed||nvStale(r))&&[r.status,...(r.secondary||[])].some(t=>nvClosed(t)||nvChains(t)));
+ const last=older.map(r=>r.observedAt).filter(Boolean).sort().at(-1);
+ return current+'/'+rows.length+' current · '+(rows.length-missing-current)+' older or unverified · '+missing+' unreported'+(older.length?' · '+(failed?'Cached':'511 lists')+' '+older.length+' earlier chain/closure notice(s)'+(last?' · latest '+dateTime(last)+' PT':'')+' · verify before travel':'');
+}
 function nvEvidenceMarkup(g,failed){
  if(!g||!Array.isArray(g.incidents))return '';
  const active=nvActiveEvents(g,failed),past=(g.incidents||[]).filter(i=>!active.includes(i)&&(!i.ends||Date.parse(i.ends)>Date.now()));
  const event=i=>'<p><strong>'+esc([i.roadway,i.direction,i.location].join(' · '))+'</strong><br>'+esc(i.description||i.lanes||i.type)+'<br><small>Updated '+esc(dateTime(i.observedAt)||'time unknown')+' PT</small></p>';
  const current=(g.stations||[]).filter(s=>!failed&&!s.stale&&mapFresh(s.observedAt,30));
  const traffic=failed||!mapFresh(g.incidentsAt,15)?'<p>Traffic list unavailable. Check Nevada 511.</p>':active.map(event).join('');
- return traffic+(past.length?'<details><summary>'+past.length+' earlier traffic listing(s) · current effect unknown</summary>'+past.map(event).join('')+'</details>':'')+
+ return '<p>'+esc(nvCoverageText(g,failed))+'</p>'+traffic+(past.length?'<details><summary>'+past.length+' earlier traffic listing(s) · current effect unknown</summary>'+past.map(event).join('')+'</details>':'')+
   '<a class="textlink" href="https://www.nvroads.com/list/events/traffic" target="_blank" rel="noopener">Nevada traffic events</a>'+
   (current.length?'<details><summary>Roadside weather · '+current.length+' current readings</summary>'+current.map(s=>'<p>'+esc([s.name,s.airF==null?'':'Air '+s.airF+'°F',s.gustMph==null?'':'Gusts '+s.gustMph+' mph',s.precipitation,dateTime(s.observedAt)+' PT'].filter(Boolean).join(' · '))+'</p>').join('')+'<small>Weather stations do not confirm pavement conditions or restrictions.</small></details>':'')+
   (g.previous?.length?'<details><summary>Last recorded segment reports · historical only</summary>'+g.previous.map(r=>'<p>'+esc([r.segment,r.status,dateTime(r.observedAt)+' PT'].join(' · '))+'</p>').join('')+'</details>':'');
@@ -1154,9 +1165,9 @@ function roadCardReport(r){if(['loading','unavailable'].includes(r.status))retur
 // Count each state corridor once. Missing segments don't erase a known restriction.
 function renderTodayRoads(roads){
  const nv=supplementalState.nevada,failed=!nv?.data||nv.failed||!mapFresh(nv.data.retrievedAt,30);
- const nevada=Object.keys(nvCorridors).filter(route=>route!=='I-580'||nv?.data?.groups?.some(g=>g.route===route)).map(route=>{
+ const nevada=Object.keys(nvCorridors).map(route=>{
   const group=nv?.data?.groups?.find(g=>g.route===route);
-  return {route,name:nvDisplay(route),...nvHeadline(group,failed)};
+  return {route,name:nvDisplay(route),context:nvCoverageText(group,failed),...nvHeadline(group,failed)};
  });
  const ca=overviewRoads(roads).map(r=>({name:info[r.id].label+(['80','50'].includes(r.id)?' · CA':''),tone:r.status,label:roadStatusLabel(r),road:r}));
  const routes=[...ca,...nevada],known=routes.filter(r=>!['unavailable','loading'].includes(r.tone));
@@ -1183,7 +1194,7 @@ function renderTodayRoads(roads){
  const cards=tsq('#routeCards');
  cards.innerHTML=ca.map(({road},i)=>i<3||road.conflict||roadSeverity[road.status]===0?routeTile(road):
   '<button class="scope-chip '+road.status+'" data-road="'+road.id+'"><b>'+info[road.id].label+'</b><span>'+esc(roadStatusLabel(road))+'</span></button>').join('')+
-  nevada.map(r=>'<button class="scope-chip '+r.tone+'" data-nv-detail="'+r.route+'"><b>'+r.name+'</b><span>'+esc(r.label)+'</span><small>'+nvCorridors[r.route]+'</small></button>').join('');
+  nevada.map(r=>'<button class="scope-chip '+r.tone+'" data-nv-detail="'+r.route+'"><b>'+r.name+'</b><span>'+esc(r.label)+'</span><small>'+nvCorridors[r.route]+' · '+esc(r.context)+'</small></button>').join('');
  cards.onclick=e=>openNevadaRoad(e.target.closest('[data-nv-detail]')?.dataset.nvDetail);
 }
 function renderRoads(){const roads=state.roads.map(roadDisplay);if(typeof renderRoadScope==='function'){renderRoadScope();const nv=supplementalState.nevada;if(nv?.data)renderNevadaGroups(nv.data,tsq('#nevadaRoads'),nv.failed)}renderTodayRoads(roads);tsq('#routeList').innerHTML=focusRoadOrder(roads).map(r=>'<button class="list-route'+(focusRouteIds().includes(r.id)?' focus-relevant':'')+'" data-road="'+r.id+'"><span><b>'+info[r.id].label+'</b> · '+info[r.id].name+'<small class="more" style="display:block">'+esc(freshness(r.fetchedAt))+'</small></span><span class="pill '+r.status+'">'+esc(roadStatusLabel(r))+'</span></button>').join('');let filtered=roads.filter(r=>state.roadFilter==='all'||state.roadFilter==='saved'&&state.rules.some(a=>a.road===r.id)||state.roadFilter==='restrictions'&&['closure','hold','chains','advisory'].includes(r.status));tsq('#allRoads').innerHTML=focusRoadOrder(filtered).map(r=>'<article class="card'+(focusRouteIds().includes(r.id)?' focus-relevant':'')+'"><div class="road-top"><span class="shield">'+info[r.id].label+'</span><span class="pill '+r.status+'">'+esc(roadStatusLabel(r))+'</span></div><h3>'+info[r.id].name+'</h3>'+roadCardReport(r)+'<button class="btn light" data-road="'+r.id+'">Read full report</button><div class="more">'+esc(freshness(r.fetchedAt))+'</div></article>').join('')||'<div class="card empty">No California routes match this filter.</div>';tsqa('.road-line').forEach(e=>{let r=roads.find(r=>r.id===e.dataset.road);e.setAttribute('stroke',({hold:'#ed9482',closure:'#ed9482',chains:'#e4bf73',advisory:'#e4bf73',unavailable:'#81958a',loading:'#81958a'})[r?.status]||'#bdd493')});if(typeof renderSourceFreshness==='function')renderSourceFreshness();if(typeof supplementalState!=='undefined'&&supplementalState.chains?.data&&tsq('#chainPoints'))renderSupplemental('chains',supplementalState.chains.data,tsq('#chainPoints'),supplementalState.chains.failed)}
@@ -1466,7 +1477,7 @@ function tripCorridors(area,base,approach){
  }
 }
 function tripRoadMarkup(id){
- const ca=Object.hasOwn(info,id),row=ca?roadDisplay(state.roads?.find(r=>r.id===id)):null,nv=supplementalState.nevada,group=nv?.data?.groups?.find(g=>g.route===id),
+ const ca=Object.hasOwn(info,id),row=ca?roadDisplay(state.roads?.find(r=>r.id===id)):null,nv=supplementalState.nevada,group=id==='SR-88'?nv?.data?.approach88:nv?.data?.groups?.find(g=>g.route===id),
   stamp=ca?row?.fetchedAt:nv?.data?.retrievedAt,source=ca?'https://roads.dot.ca.gov/?roadnumber='+id:'https://www.nvroads.com/roadconditions',
   label=ca?info[id].label+' · CA':id.startsWith('SR-')?id.replace('SR-','NV-'):id+' · NV';
  const age=Date.now()-Date.parse(stamp),current=age>=-300000&&age<(ca?600000:1800000);
@@ -1494,6 +1505,68 @@ function tripDirections(area,base,origin){
  return 'https://www.google.com/maps/dir/?api=1&travelmode=driving'+(origin?'&origin='+encodeURIComponent(origin):'')+'&destination='+encodeURIComponent(target);
 }
 function tripSelectOptions(choices,pick){return Object.entries(choices).map(([id,label])=>'<option value="'+esc(id)+'"'+(String(pick)===id?' selected':'')+'>'+esc(label)+'</option>').join('')}
+const budgetLabels={drive:'Drive to lot',delay:'Road delay',cross:'Drive to pass before delay',park:'Find parking',walk:'Walk or shuttle',queue:'First lift queue',transfer:'Return transfer',reserve:'Extra transfer buffer',first:'Earliest lift · PT',last:'Last connector · PT',exit:'Back at car · PT'};
+const tripBudget=Object.fromEntries([...Object.keys(budgetLabels),'ticket','lot'].map(k=>[k,'']));
+const budgetTime=k=>['first','last','exit'].includes(k);
+const confirmations={'':'Unconfirmed',yes:'Confirmed by me',no:'Blocked / unavailable'};
+function budgetForm(select){
+ return '<details class="trip-leave"><summary>Pass, parking and time on snow</summary><p>Check the resort’s rules for this date. Enter your own estimates in minutes. Enter 0 if a step does not apply.</p>'+
+ select('ticket','Pass or ticket valid',confirmations,tripBudget.ticket)+select('lot','Parking arranged',confirmations,tripBudget.lot)+
+ Object.entries(budgetLabels).map(([k,v])=>'<label>'+v+'<input data-trip-input="'+k+'" type="'+(budgetTime(k)?'time':'number" min="0" max="1440')+'" value="'+esc(tripBudget[k])+'"></label>').join('')+'</details>';
+}
+function tripInstant(day,t){
+ if(!t)return NaN;
+ const matches=['-08:00','-07:00'].map(z=>Date.parse(day+'T'+t+':00'+z)).filter(x=>Number.isFinite(x)&&dayPlanDate(x)===day&&dayPlanClock(x)===dayPlanMinutes(t));
+ return matches.length===1?matches[0]:NaN;
+}
+function skiBudget(day,roads){
+ const b=tripBudget,n=k=>b[k]===''?NaN:Number(b[k])*60000,stamp=t=>dayPlanDate(t)+' '+time(t)+' PT';
+ const departure=tripInstant(...tripChoices.departure.split('T')),target=tripInstant(day,dayPlan.arrival);
+ const eta=departure+n('drive')+n('delay'),arrival=Number.isFinite(eta)?eta:target;
+ const first=Math.max(arrival+n('park')+n('walk'),tripInstant(day,b.first))+n('queue');
+ const exit=tripInstant(day,b.exit),last=tripInstant(day,b.last),end=Math.min(exit-n('transfer')-n('reserve'),last);
+ const notes=['Pass · '+confirmations[b.ticket]+' / Parking · '+confirmations[b.lot]];
+ if([b.ticket,b.lot].includes('no'))notes.push('Blocked. Resolve access before relying on this plan.');
+ if(Number.isFinite(eta))notes.push('Estimated lot arrival '+stamp(eta)+(eta>target?' · Late. Recheck parking cutoffs and update Arrival.':''));
+ if(Number.isFinite(target-n('drive')-n('delay')))notes.push('Leave by '+stamp(target-n('drive')-n('delay')));
+ if(Number.isFinite(first))notes.push('Estimated first ride '+stamp(first));
+ if(Number.isFinite(end))notes.push('Start return by '+stamp(end)+' or earlier if resort limits apply.');
+ if(Number.isFinite(end-first))notes.push(end<=first?'No time left before return.':Math.floor((end-first)/60000)+' min maximum ski window before further waits or holds. Return route unverified.');
+ const crossing=departure+n('cross')+n('delay');
+ if(Number.isFinite(crossing)){
+  const road=tripChoices.approach==='west'&&roads.find(r=>['80','50'].includes(r));
+  const pass=road&&mapFresh(passPlan.data?.retrievedAt,15)&&passPlan.data.passes?.find(p=>p.road===road&&!p.unavailable);
+  const warnings=pass?.warnings?.filter(w=>w.expires>Date.now()&&w.start<crossing+3600000&&w.end>crossing)||[];
+  notes.push(crossing>eta?'Check pass time. Crossing falls after arrival.':'Estimated crossing '+stamp(crossing)+' including all delay · '+(warnings.map(w=>w.event).join(', ')||'verify warnings in pass comparison and NWS.'));
+ }
+ return notes.join(' • ');
+}
+function surfaceContext(area,day){
+ const entry=supplementalState.forecast,r=entry?.data?.reports?.find(x=>x.id===area),at=tripInstant(day,'08:00');
+ if(!r||r.stale||entry.failed||r.unavailable||!mapFresh(r.issuedAt,720))return 'Freeze history unknown.';
+ const night=r.periods?.find(p=>p.isDaytime===false&&Date.parse(p.endTime)<=at&&Date.parse(p.endTime)>at-6*3600000);
+ const high=r.periods?.find(p=>p.isDaytime===true&&Date.parse(p.startTime)<at+8*3600000&&Date.parse(p.endTime)>at);
+ if(![night,high].every(p=>Number.isFinite(p?.temperature)&&p.temperatureUnit!=='C'))return 'Overnight or daytime forecast missing. Surface unknown.';
+ return [day,r.elevation?r.elevation+' ft':'Forecast point','Night '+night.temperature+'°F','Day '+high.temperature+'°F',high.shortForecast,high.windSpeed,night.temperature<=32?(high.temperature>32?'Possible freeze and thaw':'Freezing air possible'):'Overnight low above freezing','Shade, grooming and snow temperature unverified'].filter(Boolean).join(' · ');
+}
+function decisionSummary(area,base,day,roads,parking,weather,basis,report){
+ const evidence=roads.map(id=>{
+  if(Object.hasOwn(info,id)){
+   const r=roadDisplay(state.roads?.find(x=>x.id===id));
+   return info[id].label+' CA '+(r&&!r.stale&&!r.failedRefresh&&mapFresh(r.fetchedAt,10)?roadStatusLabel(r)+' '+dateTime(r.fetchedAt):'unknown');
+  }
+  const nv=supplementalState.nevada,g=id==='SR-88'?nv?.data?.approach88:nv?.data?.groups?.find(x=>x.route===id),fail=nv?.failed||!mapFresh(nv?.data?.retrievedAt,30);
+  return id+' NV '+nvHeadline(g,fail).label+' '+nvCoverageText(g,fail);
+ });
+ return [liftAreas[area],accessMap(area).bases[base],day,tripChoices.approach,tripArrival(day),skiBudget(day,roads),parking.badge,basis.text,report?.issuedAt?dateTime(report.issuedAt):'',basis.mode==='live'?liftCount(report,'Open')+' lifts open':'',supplementalState.forecast?.failed?'Forecast unknown':weather.text,surfaceContext(area,day),...evidence].filter(Boolean).join(' · ');
+}
+function decisionPanel(area,base,day,roads,parking,weather,basis,report){
+ const legs=area==='kirkwood'&&tripChoices.approach==='east'?['SR-88',...roads]:roads;
+ const prior=load('skiDecisions',[]),items=Array.isArray(prior)?prior.filter(x=>typeof x?.text==='string'&&Array.isArray(x.legs)).slice(0,5):[];
+ const summary=decisionSummary(area,base,day,legs,parking,weather,basis,report);
+ return '<article class="card trip-box"><h3>Trip check · personal estimates</h3><p>'+esc(skiBudget(day,legs))+'</p><p>'+esc(surfaceContext(area,day))+'</p><button class="btn light" data-pin-trip="'+esc(summary)+'" data-legs="'+esc(legs.join(','))+'">Save for comparison on this device</button>'+
+ (items.length?'<details data-check-road="history"><summary>Compare '+items.length+' saved checks · historical only</summary>'+items.map(x=>'<p><strong>'+esc(dateTime(x.at))+' PT · Shared roads '+esc(legs.filter(r=>x.legs.includes(r)).join(', ')||'none modeled')+'</strong><br>'+esc(x.text)+'</p>').join('')+'<button class="textlink" data-clear-trip>Clear comparisons</button></details>':'')+'</article>';
+}
 function tripPlannerFields(area,base,day){
  const select=(key,name,options,value)=>'<label>'+name+'<select data-trip-input="'+key+'">'+tripSelectOptions(options,value)+'</select></label>';
  return '<section class="card trip-inputs" aria-label="Trip details">'+
@@ -1503,12 +1576,13 @@ function tripPlannerFields(area,base,day){
   select('party','People in car',{'2':'1 to 3 people','4':'4 or more'},dayPlan.people)+select('skill','Easiest level',dayPlanLevels,dayPlan.level)+
   select('approach','Approach',{'west':'From the west','east':'Reno / Carson','lake':'Lake Tahoe'},tripChoices.approach)+
   '<label>Map origin (optional)<input type="text" data-trip-input="origin" placeholder="Town or address" maxlength="150" value="'+esc(tripChoices.origin)+'"></label>'+
-  '<details class="trip-leave"><summary>Departure time · optional</summary><label>Leave · PT<input type="datetime-local" data-trip-input="departure" value="'+esc(tripChoices.departure)+'"></label></details></section>';
+  '<details class="trip-leave"><summary>Departure time · optional</summary><label>Leave · PT<input type="datetime-local" data-trip-input="departure" value="'+esc(tripChoices.departure)+'"></label></details>'+budgetForm(select)+'</section>';
 }
 function tripTravelTime(day){
  const departure=tripChoices.departure;
  if(!departure)return '';
  if(departure.slice(0,10)>day||dayPlan.arrival&&departure>day+'T'+dayPlan.arrival)return '<p class="trip-urgent">Your departure is later than your arrival. Adjust the date or time.</p>';
+ if(tripBudget.drive&&tripBudget.delay)return '';
  return '<p><strong>Leaving '+esc(dayPlanLabel(departure.slice(0,10)))+' · '+esc(tripArrivalLabel(departure.slice(11)))+'</strong></p><small>Recheck restrictions before leaving. No drive time is calculated.</small>';
 }
 function tripAccessUpdate(area,base){
@@ -1533,7 +1607,7 @@ function tripBriefMarkup(area,base,day){
   route=tripDirections(area,base,tripChoices.origin),older=supplementalState.forecast?.failed,
   when=tripArrival(day),past=day===dayPlanToday()&&dayPlanMinutes(dayPlan.arrival)<dayPlanClock(Date.now()),
   otherSide=area==='alpine'&&base==='valley'||area==='palisades'&&base==='alpine';
- return '<div class="trip-grid"><div><article class="card trip-box"><div class="eyebrow">Parking · '+esc(dayPlanLabel(day))+'</div><div class="plan-top"><h2>'+esc(lodge)+'</h2><span class="op-badge '+dayPlanTones[parking.state]+'">'+esc(parking.badge)+'</span></div>'+
+ return decisionPanel(area,base,day,roads,parking,weather,basis,report)+'<div class="trip-grid"><div><article class="card trip-box"><div class="eyebrow">Parking · '+esc(dayPlanLabel(day))+'</div><div class="plan-top"><h2>'+esc(lodge)+'</h2><span class="op-badge '+dayPlanTones[parking.state]+'">'+esc(parking.badge)+'</span></div>'+
   '<p><strong>'+esc(when)+'</strong> · '+(dayPlan.people>=4?'4+ people':'1 to 3 people')+'</p>'+
   (tripChoices.departure&&!dayPlan.arrival?'<small>Enter your arrival time to check the reservation cutoff.</small>':'')+
   (past?'<p class="trip-urgent">That arrival time has passed. Adjust the time to plan a later arrival.</p>':'')+
@@ -1551,12 +1625,19 @@ function tripBriefMarkup(area,base,day){
   (backups.length?'<details data-check-road="fallback"><summary>Alternatives from '+esc(lodge)+'</summary>'+backups.map(b=>'<p>'+esc(b.text)+'</p>').join('')+'</details>':'')+
   '<div class="op-actions"><button type="button" data-trip-lifts class="btn light">Lifts &amp; terrain</button><button type="button" class="textlink" data-go="resort/'+area+'">Mountain report</button></div></article></div>'+
   '<div><article class="card trip-box"><div class="eyebrow">Roads now</div><h2>Approach to '+esc(lodge)+'</h2>'+tripTravelTime(day)+'<p class="op-note">These are current reports for selected corridors. Check the segments and direction for your drive. Other connecting roads may be unmonitored.</p>'+
-  roads.map(tripRoadMarkup).join('')+
+  (roads.includes('89')&&tripChoices.approach!=='lake'?'<p>Truckee approach uses northern SR-89. Emerald Bay and Bliss are south of the ski access turnoffs. Check each restriction’s location.</p>':'')+
+  (area==='kirkwood'&&tripChoices.approach==='east'?tripRoadMarkup('SR-88'):'')+roads.map(tripRoadMarkup).join('')+
   '<div class="op-actions"><a class="btn" data-trip-directions href="'+esc(route)+'" target="_blank" rel="noopener">Directions in Google Maps</a><button class="textlink" type="button" data-go="roads">All road reports</button></div>'+
   '<small>Changing the map origin only affects directions. Select an approach above to change these road reports.</small>'+
   '<div class="op-actions"><a class="textlink" href="https://quickmap.dot.ca.gov/" target="_blank" rel="noopener">Caltrans QuickMap</a><a class="textlink" href="https://www.nvroads.com/roadconditions" target="_blank" rel="noopener">Nevada 511</a></div></article></div></div>';
 }
 function tripWorkspaceChange(key,value){
+ if(Object.hasOwn(tripBudget,key)){
+  if(value!==''&&(['ticket','lot'].includes(key)?!Object.hasOwn(confirmations,value):budgetTime(key)?!/^([01]\d|2[0-3]):[0-5]\d$/.test(value):!/^\d{1,4}$/.test(value)||Number(value)>1440))return false;
+  tripBudget[key]=value;if(key==='cross'&&value)loadPassComparison().then(()=>renderPlanWorkspace());return true;
+ }
+ if(value!==tripChoices[key]&&['area','date','base','party','arrival','approach'].includes(key)){tripBudget.ticket='';tripBudget.lot=''}
+ if(value!==tripChoices[key]&&['area','base','approach','origin'].includes(key))for(const k of Object.keys(budgetLabels))tripBudget[k]='';
  const area=tripChoices.area;
  if(key==='area'&&Object.hasOwn(liftAreas,value)){
   tripChoices.area=value;tripChoices.base='';
@@ -1577,7 +1658,7 @@ function renderPlanWorkspace(requested){
  const context=Object.hasOwn(liftAreas,requested)?requested:null,area=context||tripChoices.area||closestFocusMountain()||liftView.selected;
  if(!Object.hasOwn(liftAreas,area))return;
  if(!tripChoices.checked){tripChoices.checked=true;const origin=load('origin','');if(typeof origin==='string')tripChoices.origin=origin.slice(0,150)}
- if(area!==tripChoices.area||context&&tripChoices.base!==accessBase(area))tripChoices.base='';
+ if(area!==tripChoices.area||context&&tripChoices.base!==accessBase(area)){tripChoices.base='';for(const k of Object.keys(tripBudget))tripBudget[k]=''}
  tripChoices.area=area;
  const side={palisades:'valley',alpine:'alpine'}[area],mine=accessBase(area),base=tripChoices.base||mine||side||dayPlanBases(area)[0],day=dayPlanDay();
  tripChoices.base=base;
@@ -1591,10 +1672,17 @@ function renderPlanWorkspace(requested){
    const link=root.querySelector?.('[data-trip-directions]');if(link)link.href=tripDirections(tripChoices.area,tripChoices.base,tripChoices.origin);
   };
   root.onchange=e=>{const key=e.target.dataset.tripInput;if(!key)return;if(!tripWorkspaceChange(key,e.target.value)&&key==='date')e.target.value=dayPlanDay();if(key!=='origin')renderPlanWorkspace()};
-  root.onclick=e=>{if(!e.target.closest('[data-trip-lifts]'))return;const {area,base}=tripChoices;tripWorkspaceChange('base',base);navigate('lifts/'+area)};
+  root.onclick=e=>{
+   const pin=e.target.closest('[data-pin-trip]');
+   if(pin||e.target.closest('[data-clear-trip]')){
+    const old=load('skiDecisions',[]);
+    save('skiDecisions',pin?[{at:Date.now(),text:pin.dataset.pinTrip,legs:pin.dataset.legs.split(',')},...(Array.isArray(old)?old:[])].slice(0,5):[]);
+    renderPlanWorkspace();return;
+   }
+   if(!e.target.closest('[data-trip-lifts]'))return;const {area,base}=tripChoices;tripWorkspaceChange('base',base);navigate('lifts/'+area)};
   return;
  }
- const form=root.querySelector('.trip-inputs'),fields={area,base,date:day,arrival:dayPlan.arrival,party:String(dayPlan.people),skill:dayPlan.level,approach:tripChoices.approach,origin:tripChoices.origin,departure:tripChoices.departure};
+ const form=root.querySelector('.trip-inputs'),fields={...tripBudget,area,base,date:day,arrival:dayPlan.arrival,party:String(dayPlan.people),skill:dayPlan.level,approach:tripChoices.approach,origin:tripChoices.origin,departure:tripChoices.departure};
  for(const el of form.querySelectorAll('[data-trip-input]')){
   const key=el.dataset.tripInput;
   if(key==='base'&&el.dataset.forArea!==area){el.innerHTML=tripSelectOptions(accessMap(area).bases,base);el.dataset.forArea=area}
@@ -2520,7 +2608,7 @@ function applyToPreferences(p,kind,id,point,selected,allLiftIds){
  if(kind==='road'){p.roads=p.roads.filter(x=>x!==id);if(selected)p.roads.push(id);return}
  if(kind==='resort'){if(selected)p.resorts[id]=resortChoice();else delete p.resorts[id];return}
  const r=p.resorts[id]||{lifts:[],access:false,parking:false,operations:false};
- if(kind==='lift'){const chosen=r.lifts==='all'?(allLiftIds?.length?allLiftIds:knownLiftIds(id)):r.lifts;r.lifts=chosen.filter(x=>x!==point);if(selected&&!r.lifts.includes(point))r.lifts.push(point)}else if(point==='lifts')r.lifts=selected?'all':[];else r[point]=selected;p.resorts[id]=r;
+ if(kind==='lift'){const chosen=r.lifts==='all'?([...new Set([...(allLiftIds||[]),...knownLiftIds(id)])]):r.lifts;r.lifts=chosen.filter(x=>x!==point);if(selected&&!r.lifts.includes(point))r.lifts.push(point)}else if(point==='lifts')r.lifts=selected?'all':[];else r[point]=selected;p.resorts[id]=r;
 }
 function draftBase(){return copyEmailPreferences(personalSubscription?.signedIn?personalSubscription.preferences:emailDefaults())}
 function preferencesWithDraft(actions=localFollowDraft.actions){const p=draftBase();for(const a of actions)applyToPreferences(p,a.kind,a.id,a.point,a.selected,a.allLiftIds);return p}
@@ -2547,7 +2635,7 @@ function reviewLocalDraft(){navigate('alerts');localDraftReviewed=!personalSetti
 function personalSettingsUnavailable(){return personalLoadStatus==='error'||((state.storageUnavailable===true||state.backgroundUnavailable===true)&&!(personalLoadStatus==='ready'&&personalSubscription?.signedIn))}
 // Email alerts are premium unless the service says sign-up is open. Someone who
 // already subscribed, or whose address has email alerts, is not held back.
-let emailAlertsMode='open';
+let emailAlertsMode='premium';
 function emailLocked(){const s=personalSubscription;return emailAlertsMode==='premium'&&!(s?.signedIn&&(s.existing&&!s.accessEnded||s.premium))}
 function validPersonalSettings(s){return !!s&&typeof s.signedIn==='boolean'&&(!s.signedIn||(typeof s.email==='string'&&Number.isInteger(s.version)&&s.preferences&&Array.isArray(s.preferences.roads)&&s.preferences.resorts&&s.preferences.hours&&typeof s.preferences.hours.start==='string'&&typeof s.preferences.hours.end==='string'&&Object.values(s.preferences.resorts).every(r=>r&&(r.lifts==='all'||Array.isArray(r.lifts)))))}
 function personalErrorMessage(){return ((personalServiceIssue==='STORAGE_LIMIT'||state.storageUnavailable)?'The alert service is temporarily unavailable because its storage allowance has been reached. ':'Email settings are temporarily unavailable. ')+(personalSubscription?.signedIn?'Your last loaded choices are shown below. ':'')+'This does not mean your subscription is paused. We will retry automatically; you can also retry now.'}
@@ -2565,7 +2653,13 @@ function updateAlertBadge(){
  else{stat.textContent=device?String(device):'—';suffix.textContent=device?'device watches':'email topics';note.textContent=[unavailable?'Email settings unavailable':personalLoadStatus==='loading'?'Checking email preferences…':personalSubscription?.signedIn?'No saved email subscription':window.tahoePublicCopy?'Email choices are on the main site':'Email settings not linked',device+' device watches',localFollowDraft.actions.length?localFollowDraft.actions.length+' local email choices to review':''].filter(Boolean).join('\n')}
 }
 function hasResortChoice(r){return !!r&&(r.lifts==='all'||r.lifts.length>0||r.access||r.parking||r.operations)}
-function knownLiftIds(resort){return state.resortFeeds?.find(r=>r.id===resort)?.lifts?.lifts.map(l=>l.id)||[]}
+function knownLiftIds(resort){
+ const current=state.resortFeeds?.find(r=>r.id===resort)?.lifts?.lifts?.map(l=>l.id)||[];
+ const key='seenLifts-'+resort,seen=load(key,[]);
+ const ids=[...new Set([...(Array.isArray(seen)?seen:[]),...current])].filter(x=>typeof x==='string'&&/^[A-Za-z0-9_-]{1,80}$/.test(x)).slice(-150);
+ if(current.length&&JSON.stringify(ids)!==JSON.stringify(seen))save(key,ids);
+ return ids;
+}
 function followed(kind,id,point){return followIn(emailPreferences,kind,id,point)}
 function followControl(kind,id,point='',name='this report'){const selected=followed(kind,id,point),local=deviceFollowMode();return '<button type="button" class="follow-control" data-email-follow="'+kind+'" data-email-id="'+esc(id)+'" data-email-point="'+esc(point)+'" data-email-name="'+esc(name)+'" aria-label="'+esc((selected?'Unselect ':'Select ')+name+(local?' on this device':' for email updates'))+'" aria-pressed="'+selected+'" '+(personalPending?'disabled':'')+'>'+followLabel(selected)+'</button>'}
 function refreshFollowControls(){updateAlertBadge();tsqa('[data-email-follow]').forEach(b=>{const selected=followed(b.dataset.emailFollow,b.dataset.emailId,b.dataset.emailPoint);b.textContent=followLabel(selected);b.setAttribute('aria-pressed',String(selected));b.setAttribute('aria-label',(selected?'Unselect ':'Select ')+b.dataset.emailName+(deviceFollowMode()?' on this device':' for email updates'));b.disabled=personalPending;b.hidden=emailLocked()})}
@@ -2646,7 +2740,11 @@ function clearEmailLifts(target){
 tsq('#clearLocalFollowDraft').onclick=clearLocalDraft;tsq('#reviewLocalFollowDraft').onclick=reviewLocalDraft;
 document.addEventListener('click',async e=>{
  const remove=e.target.closest('[data-draft-remove]');if(remove){e.preventDefault();if(personalPending)return;const index=Number(remove.dataset.draftRemove);if(Number.isInteger(index)&&index>=0&&index<localFollowDraft.actions.length){localFollowDraft.actions.splice(index,1);localDraftReviewed=false;persistFollowDraft();overlayDraft();renderPersonalPreferences();toast('Local choice undone. Email settings were not changed.')}return}
- const follow=e.target.closest('[data-email-follow]');if(follow){e.preventDefault();if(personalPending)return;const {emailFollow:kind,emailId:id,emailPoint:point}=follow.dataset,selected=!followed(kind,id,point);if(!validDraftAction({kind,id,point,selected})){toast('This report could not be selected on this device. Refresh the source report and try again.');return}personalChoiceEdits=true;
+ const follow=e.target.closest('[data-email-follow]');if(follow){e.preventDefault();if(personalPending)return;const {emailFollow:kind,emailId:id,emailPoint:point}=follow.dataset,selected=!followed(kind,id,point);if(!validDraftAction({kind,id,point,selected})){toast('This report could not be selected on this device. Refresh the source report and try again.');return}if(kind==='lift'&&!selected&&emailPreferences.resorts[id]?.lifts==='all'){
+   const feed=state.resortFeeds?.find(f=>f.id===id),list=feed?.lifts?.lifts;
+   if(!list?.some(l=>l.id===point)||feed.liftStale||list.length<feed.lifts.total||list.length<knownLiftIds(id).length){toast('Lift list incomplete. All lifts remain selected. Refresh before removing one.');return}
+  }
+  personalChoiceEdits=true;
   if(deviceFollowMode()){rememberFollowDraft(kind,id,point,selected,true);renderPersonalPreferences();toast((selected?'Selected':'Unselected')+' on this device. '+(personalSettingsUnavailable()?'Email is unavailable; no email settings were changed.':'Review and save explicitly to apply email changes.'));return}
   applyEmailFollow(kind,id,point,selected);refreshFollowControls();
   if(personalSubscription?.signedIn&&personalSubscription.existing){await savePersonalSubscription(personalSubscription.subscribed&&!!anyEmailSelection(),true);if(personalSettingsUnavailable()||!personalSubscription?.signedIn){rememberFollowDraft(kind,id,point,selected,true);renderPersonalPreferences();toast((selected?'Selected':'Unselected')+' on this device. Email settings could not be confirmed; review explicitly after recovery.')}}else{rememberFollowDraft(kind,id,point,selected,false);closeModal();navigate('alerts');renderPersonalPreferences();tsq('#personalAlerts').scrollIntoView({behavior:'smooth',block:'start'})}return}
@@ -3156,7 +3254,7 @@ function buildGeoRecords(){
  if(geoMap.snowDays)for(const s of geoMap.forecast?.reports||[]){
   const w=s.windows?.find(w=>w.days===geoMap.snowDays),fresh=mapForecastFresh(s),known=fresh&&Number.isFinite(w?.inches);
   const newer=known&&newerRegionalWatch(s,w,mapAdvisoriesFor(w));
-  const partial=fresh&&Number.isFinite(w?.partialInches)?'Only '+mapInches(w.partialInches)+' forecast through '+dateTime(w.coveredThrough)+'; full window unavailable.':'';
+  const partial=fresh&&w?.knownHours?mapInches(w.knownInches)+' across '+w.knownHours+' of '+(24*w.days)+' hours · gaps, full forecast unknown':fresh&&Number.isFinite(w?.partialInches)?'Only '+mapInches(w.partialInches)+' forecast through '+dateTime(w.coveredThrough)+'; full window unavailable.':'';
   records.push({kind:'snowfall',name:s.name,short:mapForecastLabels[s.id]||s.name,label:known?mapInches(w.inches)+' forecast new snow · '+geoMap.snowDays+'d':fresh?'Full forecast unavailable':'Forecast unavailable or older',value:known?w.inches:null,known,fresh,at:s.issuedAt,extra:partial,source:s.source,pointSource:s.pointSource,gridPointSource:s.gridPointSource,window:w,windows:s.windows,elevation:s.gridElevationFt,newer,office:s.office,area:s.id,lat:s.lat,lon:s.lon,color:known?'#5945a0':'#546c75'});
  }
  for(const p of chain?.points||[]){
@@ -3310,7 +3408,7 @@ function wxPeriod(w,compact=false){
  if(compact)return day+' '+hour(start)+' – '+(day===last?'':last+' ')+hour(end)+' PT';
  return wxTime(w.start)+' – '+(day===last?time(w.end):wxTime(w.end))+' PT';
 }
-const wxInches=v=>v!==null&&v!==undefined&&/^\d+(?:\.\d+)?(?:\s*[–-]\s*\d+(?:\.\d+)?)?$/.test(String(v))?esc(v)+'″':'—';
+const wxInches=v=>v==='Trace'?'Trace':/^<(?:\d+(?:\.\d+)?|\.\d+)$/.test(v)?esc(v)+'″':v!==null&&v!==undefined&&/^\d+(?:\.\d+)?(?:\s*[–-]\s*\d+(?:\.\d+)?)?$/.test(String(v))?esc(v)+'″':'—';
 const wxCams={heavenly:'https://www.skiheavenly.com/the-mountain/mountain-conditions/mountain-cams.aspx',kirkwood:'https://www.kirkwood.com/the-mountain/mountain-conditions/mountain-cams.aspx',northstar:'https://www.northstarcalifornia.com/the-mountain/mountain-conditions/mountain-cams.aspx',alpine:'https://www.palisadestahoe.com/mountain-information/webcams',palisades:'https://www.palisadestahoe.com/mountain-information/webcams',rose:'https://skirose.com/the-mountain-web-cams/'};
 // NWS grid, CAP and product endpoints are machine-readable. Keep those
 // URLs as evidence in the data, and navigate to the matching public page.
@@ -3846,7 +3944,7 @@ function drawPassComparison(){
  root.onchange=e=>{const road=e.target.dataset.passHour;if(!['80','50'].includes(road)||!e.target.value)return;passPlan.hours[road]=Number(e.target.value);drawPassComparison();root.querySelector?.('[data-pass-hour="'+road+'"]')?.focus?.({preventScroll:true})};
 }
 async function loadPassComparison(force=false){
- if(!tsq('#returnPasses')?.open||passPlan.busy)return;
+ if((!tsq('#returnPasses')?.open&&state.view!=='plan')||passPlan.busy)return;
  if(!force&&Date.now()-passPlan.checked<300000){drawPassComparison();return}
  passPlan.busy=true;tsq('#passUpdate').disabled=true;tsq('#passUpdate').textContent='Checking NWS…';
  try{

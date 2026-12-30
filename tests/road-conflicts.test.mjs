@@ -89,9 +89,9 @@ test('Nevada updates recompute the Today banner, count and routes, with no doubl
  a.feeds.nevada={retrievedAt:now,groups:[nv('I-80','No Report'),nv('US-50','No Report','Chains Required','Chains Required'),nv('SR-431','Closed'),nv('SR-207','Chains Required'),nv('SR-28','Chains Required')]};
  await a.run("loadSupplemental('nevada',true)");
  assert.equal(a.elements.get('roadStat').textContent,'8');
- assert.match(a.elements.get('statusBanner').innerHTML,/8 of 11/);
+ assert.match(a.elements.get('statusBanner').innerHTML,/8 of 12/);
  for(const s of today(a)){
-  for(const name of ['I-80 · NV','US-50 · NV','NV-431','NV-207','NV-28'])assert.ok(s.includes(name),name+' missing in '+s);
+  for(const name of ['I-80 · NV','US-50 · NV','NV-431','NV-207','NV-28','I-580 · NV'])assert.ok(s.includes(name),name+' missing in '+s);
   assert.match(s,/Unknown: (?:SR-28, )?I-80 · NV|I-80 · NV Unknown/);
   assert.match(s,/Chain notice · 1 unknown: US-50 · NV|US-50 · NV Chain notice · 1 unknown/);
  }
