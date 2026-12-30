@@ -82,13 +82,13 @@ async function forecastArchive(db,brief){
    }
   }
   // Bounded primary-key reads. Never scan the entire shared cache.
-  queries.push(db.prepare('SELECT payload FROM evidence_cache WHERE cache_key>=? AND cache_key<? ORDER BY cache_key DESC LIMIT 12')
+  queries.push(db.prepare('SELECT payload,observed FROM evidence_cache WHERE cache_key>=? AND cache_key<? ORDER BY cache_key DESC LIMIT 12')
    .bind(scope+'issue:',scope+'issue;'));
   owners.push(r);
   for(const {event} of r.events){
    if(!event.startVerified)continue;
    const suffix=[event.originalStart||event.start,event.originalEnd||event.end,event.id].join('|');
-   queries.push(db.prepare('SELECT payload FROM evidence_cache WHERE cache_key=?').bind(scope+'original:'+suffix));
+   queries.push(db.prepare('SELECT payload,observed FROM evidence_cache WHERE cache_key=?').bind(scope+'original:'+suffix));
    owners.push(r);
   }
  }
@@ -99,6 +99,7 @@ async function forecastArchive(db,brief){
   const r=owners[i];
   for(const row of batch.results){
    const e=JSON.parse(row.payload);
+   e.capturedAt=Number.isFinite(Date.parse(row.observed))?row.observed:null;
    if(e.id!==r.id||e.key!==forecastGridKey(r)||e.band!==r.band||!Array.isArray(e.windows)||!Number.isFinite(nwsRangeTime(e.issue)))continue;
    const found=r.history.find(v=>v.issue===e.issue&&v.eventId===e.eventId&&v.start===e.start&&v.end===e.end);
    if(!found)r.history.push(e);

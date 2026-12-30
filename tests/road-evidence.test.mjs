@@ -95,3 +95,15 @@ test('Nevada retries a missing regional road list through route-specific officia
  assert.equal(g.segments[0].observedAt,'2026-12-29T01:49:00.000Z');
  assert.equal(nv.groups.find(g=>g.route==='I-80').unavailable,true);
 });
+test('retry the shorter archive and quarantine same-time source fault conflicts',async()=>{
+ const header='station,obtime,tmpf,tfs0,tfs0_text,tfs1,tfs1_text,tfs2,tfs2_text,tfs3,tfs3_text';
+ let attempts=0;
+ const data=await fetchRoadPavement(fail,url=>{
+  if(url.includes('mesonet')){if(!attempts++)throw Error('timeout');return header+'\nCD043,2026-12-29 02:03:04,40,40.1,Wet,,,,,,'}
+  if(!url.includes('/d3/'))throw Error();
+  if(url.endsWith('.csv'))return csv;
+  return '<data><rwis><index>2</index><locationName>50EB at Riverton Barn</locationName><recordDate>2026-12-28</recordDate><recordTime>18:03:04</recordTime><longitude>-120.47116</longitude><latitude>38.77388</latitude><route>US-50</route><inService>true</inService><essPavementSensorEntry><essPavementSensorError>4</essPavementSensorError><essSurfaceStatus>4</essSurfaceStatus><essSurfaceTemperature>16</essSurfaceTemperature></essPavementSensorEntry></rwis></data>';
+ },null,now);
+ assert.equal(attempts,2);assert.equal(data.points[1].reason,'source disagreement');
+ assert.equal(data.coverage.current,0);assert.equal(data.backup.rows[0].reason,'Caltrans fault');
+});

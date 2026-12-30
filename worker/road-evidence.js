@@ -252,7 +252,7 @@ export function pavementEvidence(body,district,source,now=Date.now()){
  });
 }
 export async function fetchRoadPavement(fetchJSON,fetchText,db=null,now=Date.now()){
- const sourceURL=archiveURL(now),archive=Promise.resolve().then(()=>fetchText(sourceURL)).catch(()=>null);
+ const sourceURL=archiveURL(now);const archive=Promise.resolve().then(()=>fetchText(sourceURL)).catch(()=>null);
  const districts=await Promise.all([3,10].map(async district=>{
   const source='https://cwwp2.dot.ca.gov/data/d'+district+'/rwis/rwisStatusD'+String(district).padStart(2,'0')+'.json';
   const attempts=await Promise.all([source,source.replace('.json','.csv')].map(async (url,i)=>{
@@ -267,6 +267,9 @@ export async function fetchRoadPavement(fetchJSON,fetchText,db=null,now=Date.now
   for(const p of attempts.flatMap(a=>a.points)){
    const existing=merged.get(p.key);
    if(existing?.reason==='source disagreement'&&existing.observedAt===p.observedAt)continue;
+   if(existing&&existing.observedAt&&existing.observedAt===p.observedAt&&existing.unavailable!==p.unavailable&&[existing.reason,p.reason].includes('sensor error')){
+    merged.set(p.key,{...existing,conditions:[],surfaceF:[],unavailable:true,reason:'source disagreement'});continue;
+   }
    if(!existing||!existing.observedAt||Date.parse(p.observedAt)>Date.parse(existing.observedAt)||p.observedAt===existing.observedAt&&existing.unavailable&&!p.unavailable)merged.set(p.key,p);
    else if(existing.observedAt===p.observedAt&&!existing.unavailable&&!p.unavailable&&JSON.stringify([existing.conditions,existing.surfaceF])!==JSON.stringify([p.conditions,p.surfaceF])){
     merged.set(p.key,{...existing,conditions:[],surfaceF:[],unavailable:true,reason:'source disagreement'});
@@ -283,7 +286,16 @@ export async function fetchRoadPavement(fetchJSON,fetchText,db=null,now=Date.now
   else if(!p)points.push({...old,conditions:[],airF:null,precipitation:null,surfaceF:[],observedAt:null,reason:'station missing',unavailable:true,stale:true,previous:old});
  }
  let backup={source:sourceURL,rows:[],unavailable:true};
- try{backup.rows=parseArchive(await archive,points,now);backup.unavailable=false}catch{}
+ // Retry a shorter range once if the three-hour export timed out or failed.
+ const first=await archive;
+ for(const minutes of [180,60]){
+  try{
+   const url=new URL(sourceURL);
+   if(minutes===60)url.searchParams.set('sts',new Date(now-3600000).toISOString().slice(0,16)+'Z');
+   const rows=parseArchive(minutes===180?first:await fetchText(url.href),points,now);
+   backup={source:url.href,rows,unavailable:false};break;
+  }catch{}
+ }
  return {backup,districts:districts.map(({points,...d})=>({...d,count:points.length})),points,historyAvailable:history.available,
   coverage:{current:usable.length,total:points.length,expired:points.filter(p=>p.stale).length,failed:points.filter(p=>p.unavailable&&!p.stale).length,roadsideWeather:points.filter(p=>!p.stale&&(p.airF!=null||p.precipitation)).length},
   retrievedAt:new Date(now).toISOString()};
