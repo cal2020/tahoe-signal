@@ -19,7 +19,8 @@ test('Missing, null, overlapping, unsupported and stale grid data cannot become 
  assert.equal(calc(values.slice(0,25)).windows[6].partialInches,25);
  assert.equal(calc(values.filter((_,i)=>i!==2)).windows[0].inches,null);
  assert.equal(calc(values.map((v,i)=>i===0?{...v,value:null}:v)).windows[0].inches,null);
- assert.equal(calc([...values,values[0]]).windows[0].inches,null);
+ assert.equal(calc([...values,values[0]]).windows[0].inches,4,'exact duplicate counts once');
+ assert.equal(calc([...values,{...values[0],value:12.7}]).windows[0].inches,null,'conflicting overlaps stay unknown');
  assert.equal(calc(values,{updateTime:'2026-12-21T21:00:00Z'}).windows[0].inches,null);
  assert.equal(quantitativeSnowfallWindows({...grid,snowfallAmount:{...grid.snowfallAmount,uom:'unknown'}},now).windows[0].inches,null);
  assert.equal(calc(values.map(v=>({...v,value:0}))).windows[0].inches,0);

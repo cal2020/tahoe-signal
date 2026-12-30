@@ -7,7 +7,9 @@ const block=pageSource.slice(pageSource.indexOf('const planTrailZones='),pageSou
 const {accessMaps,accessFrom,planReach,planBackups,planGrade,planRuns,planRunsList,planWeather}=vm.runInNewContext("'use strict';"+accessBlock+block+';({accessMaps,accessFrom,planReach,planBackups,planGrade,planRuns,planRunsList,planWeather})',{Intl,Date});
 const backups=(area,base,...rest)=>plain(planBackups(area,base,...rest)),find=(list,lift)=>list.find(k=>k.lift.startsWith(lift));
 const lodges=Object.entries(plain(accessMaps)).flatMap(([id,map])=>(id==='palisades'?['palisades','alpine']:[id]).flatMap(area=>Object.keys(map.bases).map(base=>[area,base,map])));
-const report=(map,lifts={},trails=[])=>({lifts:[...new Set([...map.links.map(l=>l[2]).filter(id=>!Array.isArray(id)),...map.zones.flatMap(z=>z[3]?.lifts||[])])].map(id=>({id,name:id,status:lifts[id]||lifts['*']||'Open'})),terrain:{trails}});
+const report=(map,lifts={},trails=[])=>({lifts:[...new Set([...map.links.map(l=>l[2]).filter(id=>!Array.isArray(id)),...map.zones.flatMap(z=>z[3]?.lifts||[])])].map(id=>({id,name:id,status:lifts[id]||lifts['*']||'Open'})),terrain:{trails:[
+ ...[...new Set(map.links.flatMap(l=>Array.isArray(l[2])?l[2]:[]))].filter(id=>!trails.some(t=>t.id===id)).map(id=>({id,status:'Open',difficulty:'Green',area:'connector'})),...trails
+]}});
 
 // Can you ski and ride from one place to another? A plain search, written separately from the page's own solver.
 const walk=(map,from,runs)=>{const seen=new Set([from]),queue=[from];while(queue.length){const at=queue.pop();for(const [a,b,by] of map.links)if(a===at&&!seen.has(b)&&runs(by)){seen.add(b);queue.push(b)}}return seen};
