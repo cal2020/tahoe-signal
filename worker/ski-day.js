@@ -37,9 +37,10 @@ export function summarizeSkiDay(reports,history,now){
   const high=own.filter(s=>s.lifts).reduce((a,s)=>!a||s.lifts.open>=a.lifts.open?s:a,null)||own.at(-1)||null;
   const terrainHigh=own.filter(s=>s.trails).reduce((a,s)=>!a||s.trails.open>=a.trails.open?s:a,null);
   const live=current.find(s=>s.id===report.id);
+  const prior=rows.filter(s=>s.id===report.id&&s.date<date&&s.lifts?.open>0).sort((a,b)=>b.date.localeCompare(a.date)||b.lifts.open-a.lifts.open||b.issuedAt.localeCompare(a.issuedAt))[0]||null;
   const shown=inDay?live:high;
   if(shown)display.push(shown);else if(!inDay&&terrainHigh)display.push(terrainHigh);
-  days[report.id]={date:day,inDay,high,terrainHigh,latest,shown:shown||null,samples:new Set(own.map(s=>s.issuedAt)).size};
+  days[report.id]={date:day,inDay,high,terrainHigh,latest,previousOperating:prior,shown:shown||null,samples:new Set(own.map(s=>s.issuedAt)).size};
  }
  // A common five-minute observation bucket measures simultaneous coverage,
  // independently of the sum of individual mountain peaks.

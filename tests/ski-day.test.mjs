@@ -46,3 +46,11 @@ test('central hourly archive retains sourced zeros and leaves gaps marked unavai
  assert.equal(d.reports[0].previousReport.stations[0].last24,'0');
  assert.equal(d.reports[0].previousReport.issuedAt,at(6));
 });
+test('a daytime closure preserves a dated previous operating-day sample instead of replacing it with today’s zero',()=>{
+ const yesterday='2026-12-29T20:00:00Z',today='2026-12-30T20:00:00Z';
+ const prior=skiSample({...live(yesterday,['Open','Open','Closed']),id:'alpine'},Date.parse(yesterday));
+ const data=summarizeSkiDay([{...live(today,['Closed','Closed','Closed']),id:'alpine'}],[prior],Date.parse(today));
+ assert.equal(data.days.alpine.previousOperating.date,'2026-12-29');
+ assert.equal(data.days.alpine.previousOperating.lifts.open,2);
+ assert.equal(data.days.alpine.shown.lifts.open,0);
+});

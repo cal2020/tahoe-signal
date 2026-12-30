@@ -60,3 +60,36 @@ test('Northstar conflicting 24h numbers are visibly flagged in the affected tabl
   assert.doesNotMatch(words(html),/Reports conflict/);
  }
 });
+
+test('daytime zero running lifts and contradictory terrain inventory are not displayed as verified skiable terrain',async()=>{
+ const noon='2026-12-30T20:54:00Z',a=page({now:noon});await a.settle();
+ const h={id:'heavenly',issuedAt:noon,observedAt:noon,lifts:Array.from({length:27},(_,i)=>({id:String(i),status:'Closed',name:'Lift '+i})),terrain:{open:97,total:113,unknown:0,trails:[]},skiDay:{date:'2026-12-30',inDay:true,shown:{issuedAt:noon,lifts:{open:0,total:27,percent:0},trails:{open:97,total:113,percent:86}}}};
+ a.run('Object.assign(liftView,{selected:"heavenly",reports:{heavenly:'+JSON.stringify(h)+'},overall:{date:"2026-12-30",inDay:true,lifts:{open:0,total:97,percent:0,resorts:5},trails:{open:97,total:624,percent:16,resorts:5}}});renderLiftTerrain();drawDecisionViews()');
+ const text=words(a.elements.get('todaySkiDay').innerHTML);
+ assert.match(text,/0% lifts recorded open.*Not verified lift-served terrain.*97\/624 trails listed open \(16%\).*Heavenly still lists trails open/);
+ assert.match(words(row(a.run('sixAreaTable()'),'heavenly')),/0\/27 No lifts running.*Full-day closure not confirmed.*Access unverified.*97\/113 trails listed open.*No running lifts reported/);
+ assert.match(words(a.elements.get('liftSummary').innerHTML),/No lifts running.*Full-day resort closure is not confirmed/);
+ a.run('liftView.overall.lifts.open=3;liftView.overall.lifts.percent=3;renderSkiSummary()');
+ assert.match(words(a.elements.get('todaySkiDay').innerHTML),/Some resorts report no running lifts/);
+});
+test('Northstar shows separate source publication and retrieval timestamps plus deduplicated revision in affected cell',async()=>{
+ const noon='2026-12-30T20:58:09Z',issued='2026-12-30T14:12:00Z',a=page({now:noon});await a.settle();
+ const old={issuedAt:issued,stations:[{name:'Summit',last24:'26'}]},r={id:'northstar',issuedAt:issued,observedAt:noon,stations:[{name:'Summit',last24:'23'}],sameStampRevisions:[old,old]};
+ a.run('snowSnapshot={reports:['+JSON.stringify(r)+']};snowFocusFailed=false');
+ const html=row(a.run('sixAreaTable()'),'northstar'),t=words(html);
+ assert.match(t,/Snow report · Dec 30(?: at|,) 6:12 AM.*Source report over 4h old.*Source checked Dec 30(?: at|,) 12:58 PM/);
+ assert.match(html,/<td data-label="24h snow">[\s\S]*?Snow reports differ[\s\S]*?earlier 26″ vs latest 23″/);
+ assert.equal((t.match(/Same report timestamp discrepancy/g)||[]).length,1);
+ assert.match(a.run('sixAreaTable()'),/Refresh mountain reports/);
+});
+test('a successful GPS update has persistent visible feedback even when coordinates do not change',async()=>{
+ const calls=[],a=page({now:'2026-12-30T20:54:00Z',device:{geolocation:{getCurrentPosition(yes,no,options){calls.push({yes,no,options})}}}});await a.settle();
+ const position=()=>({coords:{latitude:38.9416,longitude:-119.9772,accuracy:22},timestamp:a.clock.now});
+ const button=a.elements.get('localUsePosition'),hint=a.elements.get('globalFocusHint');
+ button.onclick();assert.match(hint.textContent,/Locating/);assert.equal(calls[0].options.maximumAge,0);calls[0].yes(position());
+ assert.match(a.elements.get('globalFocusLabel').textContent,/Near South Lake Tahoe/);assert.match(hint.textContent,/Updated 12:54:00 PM PT/);
+ assert.match(a.elements.get('toast').textContent,/Location updated/);
+ a.clock.now+=2000;button.onclick();calls[1].yes(position());assert.match(hint.textContent,/Updated 12:54:02 PM PT/);
+ button.onclick();calls[2].yes({coords:{latitude:40,longitude:-100,accuracy:20},timestamp:a.clock.now});
+ assert.equal(a.elements.get('globalFocusLabel').textContent,'Outside Tahoe');assert.match(a.elements.get('toast').textContent,/outside Tahoe coverage/i);
+});
