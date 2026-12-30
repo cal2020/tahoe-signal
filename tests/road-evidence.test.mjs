@@ -80,3 +80,18 @@ test('the Applegate TS screening code remains truck-specific on a passenger rout
  const report=roadSnapshot([{id:'80',fetchedAt:time,status:'clear',report:'No traffic restrictions are reported.'}],fields,{retrievedAt:time,incidents:[],coverage:[{center:'TKCC',status:'ok'},{center:'SACC',status:'ok'}]});
  assert.equal(report.roads[0].status,'advisory');assert.match(report.roads[0].report,/Truck restrictions.*\nTS · East · Applegate/);assert.ok(report.roads[0].evidence.pointsVerified);
 });
+
+test('Nevada retries a missing regional road list through route-specific official queries, preserving actual source time',async()=>{
+ const row={id:3,area:'Reno',roadway:'SR-207',description:'From US-50 to Daggett Pass',lastUpdated:pt,primaryCondition:'Chains Required'};
+ const nv=await fetchNVEvidence(async url=>{
+  const u=new URL(url),query=JSON.parse(u.searchParams.get('query')||'{}');
+  if(u.pathname.endsWith('/RoadConditions')&&query.search?.value==='Reno')throw Error('regional unavailable');
+  const data=query.search?.value==='SR-207'?[row]:[];
+  return {data,recordsFiltered:data.length};
+ },null,now);
+ const g=nv.groups.find(g=>g.route==='SR-207');
+ assert.equal(g.retrievalMode,'route-specific list');
+ assert.equal(g.segments[0].status,'Chains Required');
+ assert.equal(g.segments[0].observedAt,'2026-12-29T01:49:00.000Z');
+ assert.equal(nv.groups.find(g=>g.route==='I-80').unavailable,true);
+});

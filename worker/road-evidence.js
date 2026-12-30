@@ -11,11 +11,11 @@ const evidenceText=value=>typeof value==='string'?value.replace(/<[^>]*>/g,' ').
 
 // The public list API caps each page at 100. The Reno dispatch region is wider
 // than the trip area, so the route filters apply after collecting both pages.
-export async function nvList(fetchJSON,name){
+export async function nvList(fetchJSON,name,searchValue){
  if(!['traffic','RoadConditions','WeatherStations'].includes(name))throw Error('Unsupported Nevada list');
  const rows=[],seen=new Set();let total;
  for(let page=0;page<4;page++){
-  const query={columns:[],order:[],start:rows.length,length:100,search:{value:name==='RoadConditions'?'Reno':''}};
+  const query={columns:[],order:[],start:rows.length,length:100,search:{value:searchValue??(name==='RoadConditions'?'Reno':'')}};
   const url=new URL('https://www.nvroads.com/List/GetData/'+name);
   url.searchParams.set('query',JSON.stringify(query));url.searchParams.set('lang','en');
   const result=await fetchJSON(url.href);
@@ -65,7 +65,9 @@ export function parseNVEvents(rows,now=Date.now()){
   const ramp=/\bramps?\b|\bconnector\b/i.test(lanes+' '+description);
   const fullClosure=row.isFullClosure===true&&!ramp&&!/\b\d+\b.*lanes? (?:closed|blocked)/i.test(lanes);
   const stale=!!row.stale||!evidenceValid(observedAt,now)||!!row.startDate&&!starts||!!row.endDate&&!ends||!!row.recurrenceDescription;
-  result.push({id,route,roadway:evidenceText(row.roadwayName),direction:evidenceText(row.direction)||'Unknown',location,
+  const lat=Number(row.latitude??row.lat),lon=Number(row.longitude??row.lon);
+  const point=Number.isFinite(lat)&&Number.isFinite(lon)&&lat>=38.3&&lat<=39.7&&lon>=-120.2&&lon<=-119.5?{lat,lon}:{};
+  result.push({id,route,...point,roadway:evidenceText(row.roadwayName),direction:evidenceText(row.direction)||'Unknown',location,
    type:evidenceText(row.eventSubType||row.type),description,lanes,fullClosure,ramp,observedAt,starts,ends,stale,
    source:'https://www.nvroads.com/map#'+row.layerName+'-'+id});
  }
@@ -160,9 +162,16 @@ export async function fetchNVEvidence(fetchJSON,db=null,now=Date.now()){
  const [rows,traffic,weather,warnings]=await Promise.all([...['RoadConditions','traffic','WeatherStations'].map(get),Promise.resolve().then(()=>fetchJSON(warningSource)).catch(()=>null)]);
  const incidents=parseNVEvents(traffic||[],now),stations=parseNVWeather(weather||[],now);
  const retrievedAt=new Date(now).toISOString();
- const groupFor=route=>{
-  let segments=[];
+ const groupFor=async route=>{
+  let segments=[],retrievalMode='regional list';
   try{segments=evidenceSegments(route,rows,now)}catch{}
+  // If the multi-route list fails or omits an entire corridor, query that
+  // corridor independently. The same official scope and timestamps apply.
+  if(!segments.length)try{
+   const routeRows=await nvList(fetchJSON,'RoadConditions',route);
+   segments=evidenceSegments(route,routeRows,now);retrievalMode='route-specific list';
+  }catch{}
+
   const unavailable=!segments.length;
   const counts={current:0,unreported:0,expired:0};
   for(const s of segments){
@@ -170,9 +179,9 @@ export async function fetchNVEvidence(fetchJSON,db=null,now=Date.now()){
    else if(s.stale)counts.expired++;
    else counts.current++;
   }
-  return {route,regionalAlerts:roadWarnings(warnings,route,now),source:nvRoadSite,segments,counts,unavailable,incidents:incidents.filter(i=>i.route===route),incidentsAt:traffic?retrievedAt:null,stations:stations.filter(s=>s.route===route)};
+  return {route,retrievalMode,regionalAlerts:roadWarnings(warnings,route,now),source:nvRoadSite,segments,counts,unavailable,incidents:incidents.filter(i=>i.route===route),incidentsAt:traffic?retrievedAt:null,stations:stations.filter(s=>s.route===route)};
  };
- const groups=evidenceRoutes.map(groupFor),approach88=groupFor('SR-88');
+ const [groups,approach88]=await Promise.all([Promise.all(evidenceRoutes.map(groupFor)),groupFor('SR-88')]);
  approach88.incidentsAt=null;
  const values=groups.flatMap(g=>g.segments.filter(s=>!s.stale&&!/^(?:no report|unknown|unavailable)$/i.test(s.status)).map(s=>({key:g.route+':'+s.id,route:g.route,segment:s.segment,status:s.status,observedAt:s.observedAt})));
  const history=await previousEvidence(db,'nv:segments',values,now);

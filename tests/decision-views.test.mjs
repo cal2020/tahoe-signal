@@ -95,12 +95,12 @@ test('lift labels show distinct update times and partial service',async()=>{
  const r={issuedAt:now,observedAt:now,lifts:[{status:'Open'},{status:'Unknown',rawStatus:'Open to Mid-Station Only'},{status:'Hold'}]};
  assert.match(text(a.run("wxLiftCell('alpine',"+JSON.stringify(r)+",true)")),/1\/3 1 held · 1 partial 11:30 AM/);
 });
-test('recent changes include local-only events, omitted counts and directional notices. Missing archive time is not a no-change report',async()=>{
+test('recent changes include local-only events, visible report details and directional notices. Missing archive time is not a no-change report',async()=>{
  const a=await setup();
  a.run("state.latestError=false;state.latestCheckedAt=Date.now();state.latestObserved=null");
  assert.match(a.run("wxRecent()"),/Waiting for a completed/);
  a.run("coverageChanges=[{text:'Rose',time:new Date().toISOString(),updates:['A','B','C','D','E']}]");
- const m=a.run('wxRecent()');assert.match(m,/On this device/);assert.match(m,/\+3 more/);assert.doesNotMatch(m,/data-compare/);
+ const m=a.run('wxRecent()');assert.match(m,/On this device/);assert.match(m,/>A<.*>B<.*>C<.*>D<.*>E</);assert.doesNotMatch(m,/<details>/);assert.doesNotMatch(m,/data-compare/);
  const e={road:'80',old_report:'**For Eastbound Traffic:\nChains required',report:'**For Eastbound Traffic:\nChains required\n**For Westbound Traffic:\nChains required'};
  assert.deepEqual(plain(a.run('eventChangeLines('+JSON.stringify(e)+')')),['Westbound · Chains required']);
 });

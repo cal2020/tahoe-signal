@@ -61,7 +61,7 @@ test('aged Nevada restrictions stay qualified and cannot make a stale dry segmen
  await app.run("loadSupplemental('nevada',true)");
  const trip=words(app.run("tripRoadMarkup('SR-431')"));
  assert.match(trip,/Status unknown/);assert.match(trip,/Unknown · Earlier notice · Road Closed/);assert.doesNotMatch(trip,/Dry/);
- assert.match(words(app.elements.get('statusBanner').innerHTML),/Unknown:.*NV-431/);
+ assert.match(words(app.elements.get('statusBanner').innerHTML),/Earlier closure · current unknown: NV-431/);
 });
 
 test('a missing district cannot turn a checkpoint closure into a browser chain or reopening alert',async()=>{
