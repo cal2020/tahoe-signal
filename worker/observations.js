@@ -118,7 +118,7 @@ export function nevadaObservation(row,now=Date.now()){
  const observedAt=nevadaObservedAt(row.lastUpdated),age=now-Date.parse(observedAt);
  // Use the same 30-minute validity and 5-minute clock tolerance as the
  // road feed. A successful retrieval cannot extend a segment's lifetime.
- return {...row,observedAt,stale:!!row.stale||!Number.isFinite(age)||age>30*60000||age< -5*60000};
+ return {...row,sourceStale:typeof row.sourceStale==='boolean'?row.sourceStale:null,observedAt,stale:!!row.stale||!Number.isFinite(age)||age>30*60000||age< -5*60000};
 }
 export function parseNevadaRoads(route,body,now=Date.now()){
  if(!NV_ROUTES.includes(route)||!Array.isArray(body?.data)||!Number.isFinite(body.recordsFiltered)||body.recordsFiltered!==body.data.length)throw Error('Incomplete or invalid Nevada report');
@@ -127,7 +127,7 @@ export function parseNevadaRoads(route,body,now=Date.now()){
   if(route==='I-80')return /California border|WA-5|Mogul|Robb Dr|Keystone Ave|McCarran Blvd East/i.test(loc)&&!/Mustang|USA Pkwy|Exit 2[3-9]|Exit [3-9][0-9]/i.test(loc);
   if(route==='US-50')return /California border|Glenbrook|SR-28|Carson City line|Mile Marker CC-[16]/i.test(loc)&&!/Dayton|Fallon|Stagecoach|Arrowhead|SR-341|US-95|US-50-ALT/i.test(loc);
   return true;
- }).map(r=>nevadaObservation({id:String(r.id??r.DT_RowId),segment:String(r.description),status:String(r.primaryCondition||'No Report').trim()||'No Report',lastUpdated:typeof r.lastUpdated==='string'?r.lastUpdated:null,stale:!!r.stale,secondary:Array.isArray(r.secondaryConditions)?r.secondaryConditions.filter(x=>typeof x==='string'):[]},now));
+ }).map(r=>nevadaObservation({id:String(r.id??r.DT_RowId),segment:String(r.description),status:String(r.primaryCondition||'No Report').trim()||'No Report',lastUpdated:typeof r.lastUpdated==='string'?r.lastUpdated:null,sourceStale:typeof r.stale==='boolean'?r.stale:null,stale:!!r.stale,secondary:Array.isArray(r.secondaryConditions)?r.secondaryConditions.filter(x=>typeof x==='string'):[]},now));
  if(!rows.length)throw Error('No verified Tahoe access segments');
  return rows;
 }

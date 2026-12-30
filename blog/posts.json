@@ -1,4 +1,45 @@
 [
+{
+  "slug": "dec-30-clearer-roads-and-trip-plans",
+  "date": "2026-12-30",
+  "title": "Clearer roads. Smarter trip checks.",
+  "summary": "Know what is actually open, what Nevada 511 reports, and what to check before heading to Tahoe.",
+  "body": [
+    {
+      "h": "Roads you can understand"
+    },
+    {
+      "p": "The road summary separates closures, chain controls and unverified conditions. Chain rules are explained in plain language. Nevada 511 restrictions that are still listed but have not changed recently are labeled separately from fresh reports. No Report never means a clear road. The incident layer and source links help you check affected locations."
+    },
+    {
+      "go": "roads",
+      "label": "Check roads now",
+      "note": "Review official source timestamps."
+    },
+    {
+      "h": "Plan before you leave"
+    },
+    {
+      "p": "Enter a city or address, pick your mountain and lodge, and see relevant highways, parking rules, weather and lift access. Recognized cities suggest an approach; unfamiliar cities ask you to choose. Closure and coverage warnings appear automatically. Enter drive and delay estimates to calculate when to leave; Google Maps handles exact routing and live traffic."
+    },
+    {
+      "go": "plan",
+      "label": "Plan your trip",
+      "note": "Choose a resort and starting point."
+    },
+    {
+      "h": "More trustworthy mountain reports"
+    },
+    {
+      "p": "A confirmed closure takes priority over historical lift numbers. Dates distinguish earlier observations from today's operations, trail inventory is not confused with skiable terrain, and conflicting snowfall figures are flagged. Location feedback distinguishes your selected area from Tahoe forecasts."
+    },
+    {
+      "go": "mountains",
+      "label": "Compare mountains",
+      "note": "Compare dated resort reports."
+    }
+  ]
+},
  {
   "slug": "storm-watch-dec-29-11am",
   "date": "2026-12-29",

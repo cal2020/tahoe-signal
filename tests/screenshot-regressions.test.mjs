@@ -111,7 +111,7 @@ test('Vallejo GPS confirmation separates location from Tahoe weather and allows 
  assert.equal(a.run('tripChoices.approach'),'west');
  assert.match(a.run('tripOriginExplanation()'),/Recognized Vallejo/);
  a.run("useTripOrigin('Reno, NV')");assert.equal(a.run('tripChoices.approach'),'east');
- a.run("useTripOrigin('Unrecognized address')");assert.match(a.run('tripOriginExplanation()'),/selected approach/);
+ a.run("useTripOrigin('Unrecognized address')");assert.match(a.run('tripOriginExplanation()'),/City not recognized.*Choose an approach/);assert.equal(a.run('tripChoices.approach'),'');
 });
 test('recent road updates retain removed notices with no false clearance and visible linked incident details',async()=>{
  const a=page({now});await a.settle();
