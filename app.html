@@ -394,7 +394,19 @@ html{scroll-padding-top:145px}
 @media(max-height:540px){.wx-table.wx-periods th[scope=row]{position:static}}
 
 @media(max-width:760px){.wx-grid td:last-child{min-width:0;grid-column:1/-1}}
-.ski-context{border:1px solid var(--line);background:var(--card,#f6faf8);border-radius:14px;padding:13px 15px;margin:10px 0 14px;line-height:1.45;font-size:14px}.ski-context small{display:block;font-size:13px;margin-top:5px}.ski-numbers{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(133px,100%),1fr));gap:6px 14px;margin:6px 0}.ski-numbers strong{font-size:18px;color:var(--ink,#143a2c)}.ski-context .textlink{padding:0;margin-top:5px}</style></head><body><div id="visibilityVeil" aria-hidden="true"></div><canvas id="atmosphereCanvas" aria-hidden="true" hidden></canvas><canvas id="frostCanvas" aria-hidden="true" hidden></canvas><span id="powderEffects" class="powder-effects" aria-hidden="true"></span>
+.ski-context{border:1px solid var(--line);background:var(--card,#f6faf8);border-radius:14px;padding:13px 15px;margin:10px 0 14px;line-height:1.45;font-size:14px}.ski-context small{display:block;font-size:13px;margin-top:5px}.ski-numbers{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(133px,100%),1fr));gap:6px 14px;margin:6px 0}.ski-numbers strong{font-size:18px;color:var(--ink,#143a2c)}.ski-context .textlink{padding:0;margin-top:5px}</style><style>
+#routeCards>button,.trip-box,.category-report,.op-row>div,#wxHistoryRows details{min-width:0;overflow-wrap:anywhere}
+:where(button,a,input,summary,select):focus-visible{outline:3px solid #12649a;outline-offset:3px}
+@media(max-width:540px){
+ #routeCards{grid-template-columns:minmax(0,1fr)}
+ #routeCards .scope-chip small{font-size:14px;line-height:1.45}
+ .trip-box summary,.trip-box button,.trip-box .textlink,#pavementEvidence summary,.category-report summary,.op-actions .textlink{min-height:44px;line-height:1.45;padding-block:10px;white-space:normal}
+ .trip-box .textlink,.op-actions .textlink{display:inline-block;max-width:100%}
+ .op-actions{flex-wrap:wrap}
+ :where(summary,input,select,button,a){scroll-margin-block:90px}
+}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto!important;animation-duration:.001ms!important;animation-iteration-count:1!important;transition-duration:.001ms!important}}
+</style></head><body><div id="visibilityVeil" aria-hidden="true"></div><canvas id="atmosphereCanvas" aria-hidden="true" hidden></canvas><canvas id="frostCanvas" aria-hidden="true" hidden></canvas><span id="powderEffects" class="powder-effects" aria-hidden="true"></span>
 <svg style="display:none" xmlns="http://www.w3.org/2000/svg"><symbol id="i-mountain" viewBox="0 0 24 24"><path d="m2 20 8-15 5 9 3-5 5 11H2Z"/><path d="m7 11 3 2 3-2"/></symbol><symbol id="i-grid" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></symbol><symbol id="i-road" viewBox="0 0 24 24"><path d="m7 3-4 18M17 3l4 18M12 4v3m0 4v3m0 4v3"/></symbol><symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l4 2"/></symbol><symbol id="i-camera" viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="14" rx="2"/><path d="m8 6 2-3h4l2 3"/><circle cx="12" cy="13" r="4"/></symbol><symbol id="i-bell" viewBox="0 0 24 24"><path d="M5 17h14l-2-3V9a5 5 0 0 0-10 0v5l-2 3Zm5 4h4M12 2v2"/></symbol><symbol id="i-pin" viewBox="0 0 24 24"><path d="M19 10c0 5-7 11-7 11S5 15 5 10a7 7 0 0 1 14 0Z"/><circle cx="12" cy="10" r="2"/></symbol><symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 1v2m0 18v2M1 12h2m18 0h2M4 4l2 2m12 12 2 2M4 20l2-2M18 6l2-2"/></symbol><symbol id="i-snow" viewBox="0 0 24 24"><path d="M12 2v20M3.3 7l17.4 10M3.3 17 20.7 7M9 4l3 3 3-3M9 20l3-3 3 3M4 10l4-1-1-4M20 14l-4 1 1 4M4 14l4 1-1 4M20 10l-4-1 1-4"/></symbol><symbol id="i-cloud" viewBox="0 0 24 24"><path d="M6 19a5 5 0 0 1-1-10 7 7 0 0 1 13-2 6 6 0 0 1 0 12H6Z"/></symbol><symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 7a9 9 0 1 0 1 8M20 2v6h-6"/></symbol><symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></symbol><symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v6m0-10v.1"/></symbol><symbol id="i-route" viewBox="0 0 24 24"><circle cx="6" cy="5" r="2"/><circle cx="18" cy="19" r="2"/><path d="M8 5h8a4 4 0 0 1 0 8H8a4 4 0 0 0 0 8h8M6 7v2"/></symbol><symbol id="i-x" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol><symbol id="i-link" viewBox="0 0 24 24"><path d="m10 13 4-4M8 16l-1 1a4 4 0 0 1-6-6l4-4a4 4 0 0 1 6 0m2 0 1-1a4 4 0 0 1 6 6l-4 4a4 4 0 0 1-6 0"/></symbol></svg>
 <div class="shell"><aside class="sidebar"><a class="brand" href="/" data-go="overview" aria-label="Tahoe Signal home"><span class="brand-mark"><svg class="ico" style="width:27px;height:27px"><use href="#i-mountain"/></svg></span><span class="brand-name">tahoe signal<small>THE WAY TO THE LAKE</small></span></a><div class="nav-label">YOUR TAHOE, IN VIEW</div><nav class="nav" aria-label="Main navigation"><button class="active" data-view="overview"><svg class="ico"><use href="#i-grid"/></svg>Today</button><button data-view="mountains"><svg class="ico"><use href="#i-mountain"/></svg>Mountains</button><button data-view="lifts"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 5l20 5M12 8v6m-5-2v5a2 2 0 0 0 2 2h7a2 2 0 0 0 2-2v-3M7 16h11M8 19v2m9-2v2" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>Lifts</button><button data-view="roads"><svg class="ico"><use href="#i-road"/></svg>Roads</button><button data-view="weather"><svg class="ico"><use href="#i-cloud"/></svg>Weather &amp; storms</button><button data-view="plan"><svg class="ico"><use href="#i-route"/></svg>Plan</button><button data-view="alerts"><svg class="ico"><use href="#i-bell"/></svg>Alerts<span class="count" id="alertCount">0</span></button><button data-view="more"><svg class="ico" viewBox="0 0 24 24"><g fill="currentColor" stroke="none"><circle cx="4" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="20" cy="12" r="2"/></g></svg>More</button></nav><div class="side-bottom"><div class="side-card"><div class="tiny">LESS REFRESHING.</div><h4>More mountain time.</h4><p>Follow your roads. Know when something changes.</p><button data-go="alerts">Set up your alerts</button></div><footer>Built for the journey.<br>Inspired by Marc’s Tahoe roads.</footer></div></aside>
 <main class="main"><div class="app-header"><header class="topbar"><a class="mobile-brand" href="/" data-go="overview" aria-label="Tahoe Signal home">△ tahoe signal</a><div class="location"><svg class="ico" style="width:15px"><use href="#i-pin"/></svg><strong>Lake Tahoe, CA / NV</strong><span>·</span><span id="localDate"></span></div><div class="top-actions"><span class="clock" id="topClock"></span><a class="mode" href="/sources" data-go="sources" aria-label="View official sources and report freshness">Official reports</a><button class="iconbutton" data-go="alerts" aria-label="My alerts"><svg class="ico"><use href="#i-bell"/></svg></button><span class="avatar" title="Preferences are saved on this device">TS</span><button type="button" id="shareTahoe" class="share-powder" aria-label="Share Tahoe Signal" title="Share Tahoe Signal"><svg class="share-glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V3m-4 4 4-4 4 4M7 11H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-6a2 2 0 0 0-2-2h-2"/></svg><span>Share</span><svg class="ico share-flake" aria-hidden="true"><use href="#i-snow"/></svg></button></div></header>
@@ -1084,16 +1096,29 @@ function nvCoverageText(g,failed){
  const last=older.map(r=>r.observedAt).filter(Boolean).sort().at(-1);
  return current+'/'+rows.length+' current · '+(rows.length-missing-current)+' older or unverified · '+missing+' unreported'+(older.length?' · '+(failed?'Cached':'511 lists')+' '+older.length+' earlier chain/closure notice(s)'+(last?' · latest '+dateTime(last):'')+' · verify before travel':'');
 }
+function regionalTravel(g,failed){
+ const cameras={'I-80':[[7822,'Gold Ranch']],'US-50':[[7853,'Spooner Summit']],'SR-28':[[7854,'Sand Harbor']],'SR-207':[[7848,'Kingsbury Grade']],'SR-431':[[7881,'Mt. Rose ski area']],'I-580':[[7308,'Bowers Mansion'],[7785,'Galena Creek Bridge']]};
+ const links=(cameras[g.route]||[]).map(([id,name])=>'<a class="textlink" href="https://www.nvroads.com/map/Cctv/'+id+'" target="_blank" rel="noopener">Camera · '+esc(name)+'</a>').join(' ');
+ const warnings=failed?[]:(g.regionalAlerts||[]).filter(a=>Date.parse(a.expires)>Date.now()&&(!a.end||Date.parse(a.end)>Date.now()));
+ return (g.regionalAlerts===null||failed?'<p>Regional warning check unavailable. Verify with NWS Reno.</p>':'')+(warnings.length?'<p><strong>Regional NWS hazards</strong><br>'+warnings.map(a=>esc(a.event+' · '+a.area+' · '+(Date.parse(a.onset)>Date.now()?'from '+dateTime(a.onset)+' · ':'')+(a.end?'until '+dateTime(a.end):'bulletin expires '+dateTime(a.expires)))).join('<br>')+'</p>':'')+
+ '<div class="op-actions">'+links+' <a class="textlink" href="https://roadhazards.nv.gov/" target="_blank" rel="noopener">Nevada Highway Patrol incidents</a> <a class="textlink" href="https://www.weather.gov/rev/" target="_blank" rel="noopener">NWS Reno</a></div><small>Verify camera time. Regional hazards and images cannot confirm restrictions.</small>';
+}
 function nvEvidenceMarkup(g,failed){
- if(!g||!Array.isArray(g.incidents))return '';
+ if(!g)return '';if(!Array.isArray(g.incidents))return regionalTravel(g,failed);
  const active=nvActiveEvents(g,failed),past=(g.incidents||[]).filter(i=>!active.includes(i)&&(!i.ends||Date.parse(i.ends)>Date.now()));
  const event=i=>'<p><strong>'+esc([i.roadway,i.direction,i.location].join(' · '))+'</strong><br>'+esc(i.description||i.lanes||i.type)+'<br><small>Updated '+esc(dateTime(i.observedAt)||'time unknown')+'</small></p>';
  const current=(g.stations||[]).filter(s=>!failed&&!s.stale&&mapFresh(s.observedAt,30));
  const traffic=failed||!mapFresh(g.incidentsAt,15)?'<p>Traffic list unavailable. Check Nevada 511.</p>':active.map(event).join('');
- return '<p>'+esc(nvCoverageText(g,failed))+'</p>'+traffic+(past.length?'<details><summary>'+past.length+' earlier traffic listing(s) · current effect unknown</summary>'+past.map(event).join('')+'</details>':'')+
+ return '<p>'+esc(nvCoverageText(g,failed))+'</p>'+regionalTravel(g,failed)+traffic+(past.length?'<details><summary>'+past.length+' earlier traffic listing(s) · current effect unknown</summary>'+past.map(event).join('')+'</details>':'')+
   '<a class="textlink" href="https://www.nvroads.com/list/events/traffic" target="_blank" rel="noopener">Nevada traffic events</a>'+
   (current.length?'<details><summary>Roadside weather · '+current.length+' current readings</summary>'+current.map(s=>'<p>'+esc([s.name,s.airF==null?'':'Air '+s.airF+'°F',s.gustMph==null?'':'Gusts '+s.gustMph+' mph',s.precipitation,dateTime(s.observedAt)].filter(Boolean).join(' · '))+'</p>').join('')+'<small>Weather stations do not confirm pavement conditions or restrictions.</small></details>':'')+
   (g.previous?.length?'<details><summary>Last recorded segment reports · historical only</summary>'+g.previous.map(r=>'<p>'+esc([r.segment,r.status,dateTime(r.observedAt)].join(' · '))+'</p>').join('')+'</details>':'');
+}
+function pavementArchive(data){
+ const secondary=data?.backup;
+ if(!secondary)return '';
+ const lines=(secondary.rows||[]).map(r=>'<p><strong>'+esc(r.name)+'</strong> · '+esc(dateTime(r.observedAt))+' · '+esc(r.samples.map(v=>v.condition+' '+v.surfaceF+'°F').join(' / ')||'Withheld')+' · '+esc(r.reason)+'</p>');
+ return '<details><summary>California station archive · '+(secondary.unavailable?'unavailable':lines.length+' stations')+'</summary><p>Iowa Environmental Mesonet republishes Caltrans observations without all instrument quality flags. These are historical comparisons only. Ambiguous freezing-point readings and known faults are withheld.</p>'+lines.join('')+'<a class="textlink" href="https://mesonet.agron.iastate.edu/request/rwis/fe.phtml" target="_blank" rel="noopener">IEM station data</a></details>';
 }
 function renderPavementEvidence(){
  const el=tsq('#pavementEvidence');if(!el)return;
@@ -1101,7 +1126,7 @@ function renderPavementEvidence(){
  const valid=rows.filter(r=>recent(r)&&!r.unavailable&&r.conditions?.length);
  const text=r=>[r.conditions?.join(' / '),r.surfaceF?.length?r.surfaceF.join(' / ')+'°F surface':''].filter(Boolean).join(' · ');
  el.innerHTML='<h3>Caltrans pavement sensors</h3>'+(rows.length?'<p>'+valid.length+' of '+rows.length+' stations report usable pavement conditions. Air temperature alone cannot confirm ice.</p><details><summary>Surface and roadside readings</summary>'+
- rows.map(r=>'<p><strong>'+esc(r.name)+'</strong><br>'+esc([valid.includes(r)?text(r):'Surface unknown · '+(!recent(r)&&r.observedAt?'expired':r.reason||'unavailable'),recent(r)&&r.airF!=null?'Air '+r.airF+'°F':'',recent(r)?r.precipitation:'',r.observedAt?dateTime(r.observedAt):''].filter(Boolean).join(' · '))+(r.previous?'<br><small>'+esc('Prior only · '+text(r.previous)+' · '+dateTime(r.previous.observedAt))+'</small>':'')+'</p>').join('')+'</details>':'<p>No verified pavement observations available.</p>');
+ rows.map(r=>'<p><strong>'+esc(r.name)+'</strong><br>'+esc([valid.includes(r)?text(r):'Surface unknown · '+(!recent(r)&&r.observedAt?'expired':r.reason||'unavailable'),recent(r)&&r.airF!=null?'Air '+r.airF+'°F':'',recent(r)?r.precipitation:'',r.observedAt?dateTime(r.observedAt):''].filter(Boolean).join(' · '))+(r.previous?'<br><small>'+esc('Prior only · '+text(r.previous)+' · '+dateTime(r.previous.observedAt))+'</small>':'')+'</p>').join('')+'</details>':'<p>No verified pavement observations available.</p>')+pavementArchive(data);
 }
 function renderNevadaGroups(data,root,failed=false){
  const stale=failed||!mapFresh(data?.retrievedAt,30);
@@ -1511,9 +1536,9 @@ function tripDirections(area,base,origin){
  return 'https://www.google.com/maps/dir/?api=1&travelmode=driving'+(origin?'&origin='+encodeURIComponent(origin):'')+'&destination='+encodeURIComponent(target);
 }
 function tripSelectOptions(choices,pick){return Object.entries(choices).map(([id,label])=>'<option value="'+esc(id)+'"'+(String(pick)===id?' selected':'')+'>'+esc(label)+'</option>').join('')}
-const budgetLabels={drive:'Drive to lot',delay:'Road delay',cross:'Drive to pass before delay',park:'Find parking',walk:'Walk or shuttle',queue:'First lift queue',transfer:'Return transfer',reserve:'Extra transfer buffer',first:'Earliest lift · PT',last:'Last connector · PT',exit:'Back at car · PT'};
+const budgetLabels={closureAt:'Posted closure on ski date · PT',drive:'Drive to lot',delay:'Road delay',cross:'Drive to pass before delay',park:'Find parking',walk:'Walk or shuttle',queue:'First lift queue',startBack:'Start transfer · PT',transfer:'Transfer minutes to last ride',reserve:'Extra transfer buffer',first:'Earliest lift · PT',last:'Last connector · PT',exit:'Back at car · PT'};
 const tripBudget=Object.fromEntries([...Object.keys(budgetLabels),'ticket','lot'].map(k=>[k,'']));
-const budgetTime=k=>['first','last','exit'].includes(k);
+const budgetTime=k=>['first','last','exit','startBack','closureAt'].includes(k);
 const confirmations={'':'Unconfirmed',yes:'Confirmed by me',no:'Blocked / unavailable'};
 function budgetForm(select){
  return '<details class="trip-leave"><summary>Pass, parking and time on snow</summary><p>Check the resort’s rules for this date. Enter your own estimates in minutes. Enter 0 if a step does not apply.</p>'+
@@ -1530,17 +1555,27 @@ function skiBudget(day,roads){
  const departure=tripInstant(...tripChoices.departure.split('T')),target=tripInstant(day,dayPlan.arrival);
  const eta=departure+n('drive')+n('delay'),arrival=Number.isFinite(eta)?eta:target;
  const first=Math.max(arrival+n('park')+n('walk'),tripInstant(day,b.first))+n('queue');
- const exit=tripInstant(day,b.exit),last=tripInstant(day,b.last),end=Math.min(exit-n('transfer')-n('reserve'),last);
+ const exit=tripInstant(day,b.exit),last=tripInstant(day,b.last),end=Math.min(exit,last)-n('transfer')-n('reserve');
+ const startBack=tripInstant(day,b.startBack),early=startBack+n('transfer'),late=early+n('reserve');
  const notes=['Pass · '+confirmations[b.ticket]+' / Parking · '+confirmations[b.lot]];
+ if(Number.isFinite(late)&&Number.isFinite(last)){
+  notes.push('Connector arrival '+stamp(early)+' to '+stamp(late)+' · '+(early>=last?'Too late for the last ride':late>=last?'Possible missed last ride':'Before the entered cutoff')+'. No alternate return verified. Check the resort shuttle before crossing.');
+ }
  if([b.ticket,b.lot].includes('no'))notes.push('Blocked. Resolve access before relying on this plan.');
  if(Number.isFinite(eta))notes.push('Estimated lot arrival '+stamp(eta)+(eta>target?' · Late. Recheck parking cutoffs and update Arrival.':''));
  if(Number.isFinite(target-n('drive')-n('delay')))notes.push('Leave by '+stamp(target-n('drive')-n('delay')));
  if(Number.isFinite(first))notes.push('Estimated first ride '+stamp(first));
  if(Number.isFinite(end))notes.push('Start return by '+stamp(end)+' or earlier if resort limits apply.');
- if(Number.isFinite(end-first)&&dayPlanDate(first)===day&&![b.ticket,b.lot].includes('no'))notes.push(end<=first?'No time left before return.':Math.floor((end-first)/60000)+' min maximum ski window before further waits or holds. Return route unverified.');
+ if(Number.isFinite(end-first)&&!(departure+n('cross')+n('delay')>=tripInstant(day,b.closureAt))&&dayPlanDate(first)===day&&![b.ticket,b.lot].includes('no'))notes.push(end<=first?'No time left before return.':Math.floor((end-first)/60000)+' min maximum ski window before further waits or holds. Return route unverified.');
  if(Number.isFinite(first)&&dayPlanDate(first)!==day)notes.push('Arrival does not match the ski date. Check trip times.');
  const crossing=departure+n('cross')+n('delay');
  if(Number.isFinite(crossing)){
+  const cutoff=tripInstant(day,b.closureAt);
+  if(Number.isFinite(cutoff))notes.push(crossing>=cutoff?'Crossing at or after your entered closure. Stop and verify an alternative before the junction.':'Estimated crossing before your entered closure. Check for changes before the junction.');
+  for(const id of roads.filter(id=>Object.hasOwn(info,id))){
+   const r=roadDisplay(state.roads?.find(x=>x.id===id));
+   if(r&&['hold','closure'].includes(r.status)&&mapFresh(r.fetchedAt,10)&&!r.failedRefresh&&!r.stale)notes.push(info[id].label+' restriction reported now · '+roadStatusLabel(r)+'. Check your direction and junction before committing. Future passage unknown.');
+  }
   const road=tripChoices.approach==='west'&&roads.find(r=>['80','50'].includes(r));
   const pass=road&&mapFresh(passPlan.data?.retrievedAt,15)&&passPlan.data.passes?.find(p=>p.road===road&&!p.unavailable);
   const warnings=pass?.warnings?.filter(w=>w.expires>Date.now()&&w.start<crossing+3600000&&w.end>crossing)||[];
@@ -1554,9 +1589,10 @@ function surfaceContext(area,day){
  const night=r.periods?.find(p=>p.isDaytime!==true&&Date.parse(p.startTime)<at-6*3600000&&Date.parse(p.endTime)<=at&&Date.parse(p.endTime)>at-6*3600000);
  const high=r.periods?.find(p=>p.isDaytime!==false&&Date.parse(p.startTime)<at+8*3600000&&Date.parse(p.endTime)>at);
  if(![night,high].every(p=>Number.isFinite(p?.temperature)&&p.temperatureUnit!=='C'))return 'Overnight or daytime forecast missing. Surface unknown.';
- return [day,r.elevation?r.elevation+' ft':'Forecast point','Night '+night.temperature+'°F','Day '+high.temperature+'°F',high.shortForecast,high.windSpeed,night.temperature<=32?(high.temperature>32?'Possible freeze and thaw':'Freezing air possible'):'Overnight low above freezing','Shade, grooming and snow temperature unverified'].filter(Boolean).join(' · ');
+ const exposure=night.temperature<=32&&high.temperature>32?(/sunny|clear/i.test(high.shortForecast||'')?'Sunlit slopes may soften first. Shaded slopes can stay firm.':'Cloud cover may delay softening.'):night.temperature>32?'Wet snow possible if rain reaches this elevation.':'No daytime thaw indicated by this air forecast.';
+ return [day,r.elevation?r.elevation+' ft':'Forecast point','Night '+night.temperature+'°F','Day '+high.temperature+'°F',high.shortForecast,high.windSpeed,night.temperature<=32?(high.temperature>32?'Possible freeze and thaw':'Freezing air possible'):'Overnight low above freezing',exposure,'Shade, grooming and snow temperature unverified'].filter(Boolean).join(' · ');
 }
-function decisionSummary(area,base,day,roads,parking,weather,basis,report){
+function decisionSummary(area,base,day,roads,parking,weather,basis,report,advice){
  const evidence=roads.map(id=>{
   if(Object.hasOwn(info,id)){
    const r=roadDisplay(state.roads?.find(x=>x.id===id));
@@ -1565,13 +1601,16 @@ function decisionSummary(area,base,day,roads,parking,weather,basis,report){
   const nv=supplementalState.nevada,g=id==='SR-88'?nv?.data?.approach88:nv?.data?.groups?.find(x=>x.route===id),fail=nv?.failed||!mapFresh(nv?.data?.retrievedAt,30);
   return id+' NV '+nvHeadline(g,fail).label+' '+nvCoverageText(g,fail);
  });
- return [liftAreas[area],accessMap(area).bases[base],day,tripChoices.approach,tripArrival(day),skiBudget(day,roads),parking.badge,basis.text,report?.issuedAt?dateTime(report.issuedAt):'',basis.mode==='live'?liftCount(report,'Open')+' lifts open':'',supplementalState.forecast?.failed?'Forecast unknown':weather.text,...evidence].filter(Boolean).join(' · ');
+ return [liftAreas[area],accessMap(area).bases[base],day,tripChoices.approach,tripArrival(day),dayPlanLevels[dayPlan.level],dayPlan.people===4?'4+ people':'1–3 people',advice,parking.badge,basis.text,report?.issuedAt?dateTime(report.issuedAt):'',basis.mode==='live'?liftCount(report,'Open')+' lifts open':'',supplementalState.forecast?.failed?'Forecast unknown':weather.text,...evidence].filter(Boolean).join(' · ');
 }
 function decisionPanel(area,base,day,roads,parking,weather,basis,report){
  const legs=area==='kirkwood'&&tripChoices.approach==='east'?['SR-88',...roads]:roads;
  const prior=load('skiDecisions',[]),items=Array.isArray(prior)?prior.filter(x=>typeof x?.text==='string'&&Array.isArray(x.legs)).slice(0,5):[];
- const summary=decisionSummary(area,base,day,legs,parking,weather,basis,report);
- return '<article class="card trip-box"><h3>Trip check · personal estimates</h3><p>'+esc(skiBudget(day,legs))+'</p><button class="btn light" data-pin-trip="'+esc(summary)+'" data-legs="'+esc(legs.join(','))+'">Save for comparison on this device</button>'+
+
+ const blocked=basis.mode==='shut'||['Skiing closed','Lot unavailable','Check access'].includes(parking.badge);
+ const advice=blocked?'No confirmed ski access. Resolve the closure or access issue first.':skiBudget(day,legs);
+ const summary=decisionSummary(area,base,day,legs,parking,weather,basis,report,advice);
+ return '<article class="card trip-box"><h3>Trip check · personal estimates</h3><p>'+esc(advice)+'</p><button class="btn light" data-pin-trip="'+esc(summary)+'" data-legs="'+esc(legs.join(','))+'">Save for comparison on this device</button>'+
  (items.length?'<details data-check-road="history"><summary>Compare '+items.length+' saved checks · historical only</summary>'+items.map(x=>'<p><strong>'+esc(dateTime(x.at))+' · Shared roads '+esc(legs.filter(r=>x.legs.includes(r)).join(', ')||'none modeled')+'</strong><br>'+esc(x.text)+'</p>').join('')+'<button class="textlink" data-clear-trip>Clear comparisons</button></details>':'')+'</article>';
 }
 function tripPlannerFields(area,base,day){
@@ -1628,7 +1667,7 @@ function tripBriefMarkup(area,base,day){
   (basis.mode==='live'&&report?.lifts?.length?'<p><strong>'+liftCount(report,'Open')+'/'+report.lifts.length+' lifts open</strong> · '+liftCount(report,'Hold')+' on hold</p>':'')+
   (report?.notice?.text?'<p><strong>Resort notice</strong> · '+esc(report.notice.text.slice(0,500))+'</p><small>'+esc(dateTime(report.notice.issuedAt))+' · Check for changes before leaving.</small>':'')+
   '<p>'+esc(dayPlanReach(area,base,basis.mode))+'</p>'+
-  (basis.mode==='live'||basis.mode==='planned'?'<p>'+esc(dayPlanRuns(area,base,basis.mode).replace('where you can ski and get back','in potentially reachable zones'))+'</p>':'')+
+  (basis.mode==='live'||basis.mode==='planned'?'<p>'+esc(dayPlanRuns(area,base,basis.mode))+'</p>':'')+
   (backups.length?'<details data-check-road="fallback"><summary>Alternatives from '+esc(lodge)+'</summary>'+backups.map(b=>'<p>'+esc(b.text)+'</p>').join('')+'</details>':'')+
   '<div class="op-actions"><button type="button" data-trip-lifts class="btn light">Lifts &amp; terrain</button><button type="button" class="textlink" data-go="resort/'+area+'">Mountain report</button></div></article></div>'+
   '<div><article class="card trip-box"><div class="eyebrow">Roads now</div><h2>Approach to '+esc(lodge)+'</h2>'+tripTravelTime(day)+'<p class="op-note">These are current reports for selected corridors. Check the segments and direction for your drive. Other connecting roads may be unmonitored.</p>'+
@@ -1918,7 +1957,7 @@ function trailTier(ids,records,level){
  if(options.some(t=>t?.status==='Open'&&(level==='any'||planFits(t,level))))return 0;
  return options.every(t=>String(t?.status).startsWith('Closed'))?5:3;
 }
-function accessFrom(area,base,reports,level='any'){
+function accessFrom(area,base,reports,level=typeof dayPlan==='undefined'?'any':dayPlan.level){
  const map=accessMap(area);if(!map||!Object.hasOwn(map.bases,base))return null;
  const sources=(area==='alpine'||area==='palisades')?[reports.palisades,reports.alpine]:[reports[area]],lifts=new Map(),trails=new Map();
  // Mid-station service counts as operating but cannot establish access to the top.
@@ -1949,7 +1988,9 @@ function accessFrom(area,base,reports,level='any'){
   const cause=dormant?own:tier?blockers(...(viaLift?[node,base,back]:[base,node,go])):[],stuck=!dormant&&tier<3&&back.tier>tier?blockers(node,base,back):[],said=[...cause,...stuck].map(l=>String(l[2]));
   const idle=dormant||tier>2?[]:own.filter(l=>tierOf(l)>tier&&!said.includes(l[2]));
   const expired=anyOpen&&kind==='yes'&&closes&&typeof dayPlanClock==='function'&&dayPlanClock(Date.now())>=dayPlanMinutes(closes);
-  return {node,label,detail,kind:expired?'oneway':dormant?'no':kind,route:steps(go),cause,why:describe(cause),idle:describe(idle),back:expired?'Last scheduled return was '+closes:stuck.length?describe(stuck):tier?'':steps(back),backTier:expired?5:back.tier,backCloses:tier||back.tier?'':closes||''};
+  const margin=typeof tripBudget!=='undefined'&&tripChoices.area===area&&tripChoices.base===base&&dayPlanDay()===dayPlanToday()?Number(tripBudget.transfer)+Number(tripBudget.reserve):0;
+  const risk=!expired&&anyOpen&&kind==='yes'&&closes&&margin>0&&dayPlanClock(Date.now())+margin>=dayPlanMinutes(closes);
+  return {node,label,detail,kind:expired||risk?'oneway':dormant?'no':kind,route:steps(go),cause,why:describe(cause),idle:describe(idle),back:risk?'Possible missed return by '+closes+' including '+margin+' min. Verify transport with the resort.':expired?'Last scheduled return was '+closes:stuck.length?describe(stuck):tier?'':steps(back),transferRisk:!!risk,backTier:expired?5:risk?3:back.tier,backCloses:tier||back.tier?'':closes||''};
  });
  // Key lifts: with everything else running, losing this one lift alone cuts an area off or strands you there.
  for(const id of new Set(map.links.map(l=>l[2]).filter(l=>!Array.isArray(l)))){const without=l=>l[2]===id?5:0,out=accessSolve(map,base,without),cut=zones.filter(z=>out[z.node].tier).map(z=>z.label),strand=zones.filter(z=>!cut.includes(z.label)&&accessSolve(map,z.node,without)[base].tier).map(z=>z.label);if(cut.length||strand.length)key.set(id,{id,name:name(id),status:lifts.get(id)?.status||'Unknown',lift:lifts.get(id)||null,cut,strand})}
@@ -1966,7 +2007,7 @@ function accessHeadline(a){
  if(cut.length)return {tone:'cut',text:(a.sharedCause?a.sharedCause+'. ':'')+'Cut off: '+names(cut)+'.'+(one.length?' One way: '+names(one)+'.':'')};
  if(one.length)return {tone:'one',text:'One way right now: '+names(one)+'. The way back is not '+(one.every(z=>z.backTier===3)?'confirmed.':'open.')};
  if(unsure.length)return {tone:'wait',text:'Not confirmed: '+names(unsure)+'.'};
- return wait.length?{tone:'wait',text:'Not open yet: '+names(wait)+'.'}:{tone:'ok',text:'Every area is connected, there and back.'};
+ return wait.length?{tone:'wait',text:'Not open yet: '+names(wait)+'.'}:{tone:'ok',text:'Every area is connected in the reported network. Check ability, transfer time and return hours before crossing.'};
 }
 const accessWords={yes:['Yes','op-open'],oneway:['One way','op-hold'],planned:['Planned','op-neutral'],risk:['Weather risk','op-hold'],unsure:['Not confirmed','op-neutral'],hold:['On hold','op-hold'],no:['No','op-closed']};
 const accessBases=(v=>v&&typeof v==='object'&&!Array.isArray(v)?v:{})(load('liftBase',{}));
@@ -2310,7 +2351,7 @@ function planReachFrom(area,reports,upTo){
  answer.points=base=>new Set(Object.entries(solve(base,null,false)).filter(([,route])=>!route.tier).map(([node])=>node));
  return answer;
 }
-const planAccess=(area,base,reports,level=planSkill())=>planKeep(reports,'access '+area+' '+base+' '+level,()=>accessFrom(area,base,reports,level));
+const planAccess=(area,base,reports,level=planSkill())=>planKeep(reports,'access '+area+' '+base+' '+level+' '+(typeof tripBudget==='undefined'?'':[tripChoices.area,tripChoices.base,tripBudget.transfer,tripBudget.reserve,dayPlanDay(),Math.floor(Date.now()/60000)].join('/')),()=>accessFrom(area,base,reports,level));
 const planLabels=(area,nodes)=>accessMap(area).zones.filter(z=>nodes.includes(z[0])).map(z=>z[1]);
 // Other lodges that get you to and back from at least one of these areas, and to more of the mountain than staying put does. Best first.
 function planOptions(area,base,reach,wanted,stay,gone=null){const map=accessMap(area);return Object.keys(map.bases).filter(b=>b!==base).map(b=>{const r=reach(b,gone),gets=wanted.filter(n=>r.both.includes(n));return {base:b,name:map.bases[b],total:r.both.length,part:gets.length<wanted.length,gets:planLabels(area,gets)}}).filter(o=>o.gets.length&&o.total>stay).sort((a,b)=>b.total-a.total||b.gets.length-a.gets.length)}
@@ -2384,7 +2425,7 @@ const dayPlanLift=name=>/Gondola|Tram|Funitel/.test(name)?'the '+name:name,dayPl
 // First thing in the morning a connecting trail is often still listed closed while the lifts start up.
 const dayPlanEarly=a=>a.anyOpen&&dayPlanHour()<10&&a.zones.filter(z=>z.kind==='no'||z.kind==='hold').every(z=>z.cause.length&&z.cause.every(l=>Array.isArray(l[2])));
 // Areas whose last lift back was due to close by now.
-const dayPlanLate=(area,base)=>(dayPlanAccess(area,base)?.zones||[]).filter(z=>z.backCloses&&dayPlanClock(Date.now())>=dayPlanMinutes(z.backCloses)).map(z=>z.node);
+const dayPlanLate=(area,base)=>(dayPlanAccess(area,base)?.zones||[]).filter(z=>z.transferRisk||z.backCloses&&dayPlanClock(Date.now())>=dayPlanMinutes(z.backCloses)).map(z=>z.node);
 function dayPlanReach(area,base,mode){
  if(mode==='none'||mode==='shut'){
   const list=planBackups(area,base),needs=dayPlanGroup(list.filter(k=>k.none||k.lost.length),k=>dayPlanLost(k,area,base)),ways=dayPlanGroup(list.filter(k=>k.stuck.length),k=>dayPlanNames(k.stuck));
@@ -2399,7 +2440,7 @@ function dayPlanRuns(area,base,mode){
  if(mode!=='live'&&mode!=='planned')return '';const n=planRuns(area,base,dayPlan.level,dayPlanReports(),dayPlanLate(area,base));if(!n.published)return '';
  const kind={green:'green ',easy:'green or groomed blue ',any:''}[dayPlan.level],runs=k=>k+' '+kind+'run'+(k===1?'':'s'),side=dayPlanSide(area);
  const near=n.near?'The trail list has '+runs(n.near.open)+' open in '+n.near.name+' but does not say which are down by the lodge'+(n.open?'.':', the only part you can reach.'):'';
- return [n.open?runs(n.open)+' '+(mode==='planned'?'on the open list':'open')+side+' where you can ski and get back'+(dayPlan.level==='easy'||!n.groomed?'':', '+n.groomed+' groomed')+'.':near?'':n.soon?'':'No '+kind+'runs open'+side+' where you can ski and get back.',n.open&&dayPlanAccess(area,base)?.zones.some(z=>z.idle&&(z.kind==='yes'||z.kind==='planned'))?'Some may need a lift there that is not running.':'',near,n.soon?runs(n.soon).replace(/^\d+/,k=>n.open||near?k+' more':k)+' once the scheduled lifts run.':'',n.elsewhere?n.elsewhere+(n.open||near||n.soon?' more':'')+(n.elsewhere===1?' is':' are')+' out of reach.':''].filter(Boolean).join(' ');
+ return [n.open?runs(n.open)+' '+(mode==='planned'?'on the open list':'open')+side+' in zones with a mapped return'+(dayPlan.level==='easy'||!n.groomed?'':', '+n.groomed+' groomed')+'.':near?'':n.soon?'':'No '+kind+'runs open'+side+' in zones with a mapped return.',n.open&&dayPlanAccess(area,base)?.zones.some(z=>z.idle&&(z.kind==='yes'||z.kind==='planned'))?'Some may need a lift there that is not running.':'',near,n.soon?runs(n.soon).replace(/^\d+/,k=>n.open||near?k+' more':k)+' once the scheduled lifts run.':'',n.elsewhere?n.elsewhere+(n.open||near||n.soon?' more':'')+(n.elsewhere===1?' is':' are')+' out of reach.':''].filter(Boolean).join(' ');
 }
 const dayPlanKind={green:'Green',easy:'Green or groomed blue',any:'Open'};
 // Before the lift plan is out, the trail list still shows where the suitable runs are.
@@ -3868,7 +3909,14 @@ function wxHistory(){
  if(!entries.length)return note+'<p>No saved forecasts available.</p>';
  return note+(!wxState.saved?'<p class="notice">Device storage unavailable.</p>':'')+wxPairs().map(([id,name])=>{
   const issues=entries.filter(e=>e.id===id);
-  return '<details class="wx-row" id="wxArchive-'+id+'"><summary>'+esc(name)+' · '+issues.length+' saved</summary>'+issues.map(e=>'<details><summary>'+esc(wxBandLabels[e.band||'upper'])+' · '+esc(dateTime(e.issue))+' · '+esc(e.key)+(e.shared?' · shared':' · this device')+'</summary>'+wxSmall(e.eventName)+(e.start?wxSmall(wxPeriod(e)):'')+wxHistoryLink(e)+e.windows.filter(wxNumber).map(w=>'<p>'+esc(wxPeriod(w))+' · '+wxInches(w.inches)+(wxSame(e.original,w)?' · pre-storm forecast':'')+'</p>').join('')+'</details>').join('')+'</details>';
+  const leadSummary=Object.keys(wxBandLabels).map(band=>{
+   const samples=new Set();
+   for(const e of issues.filter(i=>(i.band||'upper')===band))for(const w of e.windows||[]){
+    if(Number.isFinite(w.inches)&&Date.parse(w.start)>=Date.parse(e.issue)&&Date.parse(w.end)<=Date.now())samples.add([e.key,w.start,w.end].join('/'));
+   }
+   return esc(wxBandLabels[band])+' · '+samples.size+' completed forecast windows';
+  }).join('<br>');
+  return '<details class="wx-row" id="wxArchive-'+id+'"><summary>'+esc(name)+' · '+issues.length+' saved</summary><p>'+leadSummary+'</p><small>Accuracy unscored until the same station, elevation, start and end time have measured snowfall. Snow depth changes do not qualify.</small>'+issues.map(e=>'<details><summary>'+esc(wxBandLabels[e.band||'upper'])+' · '+esc(dateTime(e.issue))+' · '+esc(e.key)+(e.shared?' · shared':' · this device')+'</summary>'+wxSmall(e.eventName)+(e.start?wxSmall(wxPeriod(e)):'')+wxHistoryLink(e)+e.windows.filter(wxNumber).map(w=>'<p>'+esc(wxPeriod(w))+' · '+wxInches(w.inches)+(wxSame(e.original,w)?' · pre-storm forecast':'')+'</p>').join('')+'</details>').join('')+'</details>';
  }).join('');
 }
 function wxSet(id,html){
