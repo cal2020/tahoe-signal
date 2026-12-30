@@ -39,7 +39,7 @@ function evidenceSegments(route,rows,now){
  const shared=route==='SR-88'?rows.filter(r=>r.area==='Reno'&&r.roadway===route&&/California border to US-395/i.test(r.description)):rows.filter(r=>r.area==='Reno'&&['I-580','US-395'].includes(r.roadway)&&
    /Eastlake Blvd|SR-431|Washoe Valley|Bowers Mansion|Pleasant Valley|Damonte Ranch|Mt\.? Rose/i.test(r.description)&&
    !/Red Rock|Gardnerville|Minden|Sunridge|Stephanie Way/i.test(r.description));
- return shared.map(r=>nevadaObservation({id:String(r.id??r.DT_RowId),segment:evidenceText(r.description),status:evidenceText(r.primaryCondition)||'No Report',lastUpdated:r.lastUpdated,stale:!!r.stale,secondary:Array.isArray(r.secondaryConditions)?r.secondaryConditions.map(evidenceText):[]},now));
+ return shared.map(r=>nevadaObservation({id:String(r.id??r.DT_RowId),segment:evidenceText(r.description),status:evidenceText(r.primaryCondition)||'No Report',lastUpdated:r.lastUpdated,sourceStale:typeof r.stale==='boolean'?r.stale:null,stale:!!r.stale,secondary:Array.isArray(r.secondaryConditions)?r.secondaryConditions.map(evidenceText):[]},now));
 }
 
 function nvEventRoute(row,place){
