@@ -109,9 +109,55 @@ async function previousEvidence(db,key,values,now){
  }catch{return {available:false,prior:[]}}
 }
 
+// A second distributor of Caltrans RWIS readings, not a second sensor.
+// IEM can omit the hardware error bit. Do not use it to override Caltrans.
+const caStationNames={CD025:'Blue Canyon',CD026:'Cisco Grove',CD027:'Donner Summit',CD028:'Donner Lake',CD029:'Echo Summit',CD030:'Brockway Summit',CD031:'Truckee Bypass',CD033:'Truckee Scales',CD034:'Floriston',CD040:'Rampart',CD041:'Dollar Point',CD043:'Riverton Barn'};
+export function archiveURL(now){
+ const u=new URL('https://mesonet.agron.iastate.edu/cgi-bin/request/rwis.py');
+ const minute=Math.floor(now/60000)*60000,iso=t=>new Date(t).toISOString().slice(0,16)+'Z';
+ for(const [k,v] of Object.entries({network:'CA_RWIS',stations:Object.keys(caStationNames).join(','),sts:iso(minute-3*3600000),ets:iso(minute),tz:'UTC',src:'atmos',delim:'comma',what:'txt'}))u.searchParams.set(k,v);
+ for(const k of ['tmpf','tfs0','tfs0_text','tfs1','tfs1_text','tfs2','tfs2_text','tfs3','tfs3_text'])u.searchParams.append('vars',k);
+ return u.href;
+}
+export function parseArchive(text,points,now){
+ const lines=text.trim().split(/\r?\n/);
+ if(lines.shift()!=='station,obtime,tmpf,tfs0,tfs0_text,tfs1,tfs1_text,tfs2,tfs2_text,tfs3,tfs3_text')throw Error('Unexpected IEM response');
+ const latest=new Map();
+ for(const line of lines){
+  const row=line.split(','),[id,t]=row;
+  if(row.length!==11||!Object.hasOwn(caStationNames,id)||!/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/.test(t))continue;
+  const ms=Date.parse(t.replace(' ','T')+'Z');
+  if(!Number.isFinite(ms)||ms>now||ms<now-10800000||latest.get(id)?.ms>ms)continue;
+  const name=caStationNames[id],primary=points.find(p=>p.name.includes(name));
+  const samples=[];
+  for(let i=3;i<11;i+=2){
+   const f=Number(row[i]),condition=row[i+1];
+   if(!/^-?\d+(\.\d+)?$/.test(row[i])||f< -76||f>176||!/^(Dry|Wet|Moist|Snow\/Ice Watch|Ice Watch|Ice Warning|Snow\/Ice Warning|Frost|Chemical Wet)$/i.test(condition))continue;
+   // Failed probes often return exactly zero C, converted to 31.999989 F.
+   if(Math.abs(f-32)<0.001)continue;
+   samples.push({surfaceF:Math.round(f*10)/10,condition});
+  }
+  const duplicate=latest.get(id);
+  if(duplicate?.ms===ms&&JSON.stringify(duplicate.samples)!==JSON.stringify(samples))samples.length=0;
+  const reason=!samples.length?'value missing, ambiguous or invalid':primary&&['sensor error','source disagreement'].includes(primary.reason)?'Caltrans fault':now-ms>1800000?'older than 30 minutes':'quality flag unavailable';
+  latest.set(id,{id,name,ms,observedAt:new Date(ms).toISOString(),reason,samples:reason==='Caltrans fault'?[]:samples});
+ }
+ return [...latest.values()].sort((a,b)=>a.id.localeCompare(b.id));
+}
+const warningSource='https://api.weather.gov/alerts/active?area=NV';
+export function roadWarnings(feed,route,now){
+ const zones=route==='SR-28'?['NVZ002']:['I-80','I-580','SR-88'].includes(route)?['NVZ003']:['NVZ002','NVZ003'];
+ if(!Array.isArray(feed?.features)||feed.pagination?.next)return null;
+ return feed.features.flatMap(({properties:p})=>{
+  const zone=zones.filter(z=>p?.geocode?.UGC?.includes(z));
+  if(!zone.length||p.status!=='Actual'||p.messageType==='Cancel'||!(Date.parse(p.sent)<=now&&Date.parse(p.expires)>now)||p.ends&&Date.parse(p.ends)<=now)return [];
+  return [{event:evidenceText(p.event),area:zone.map(z=>z==='NVZ002'?'Tahoe':'Reno / Carson').join(' and '),sent:p.sent,onset:p.onset,end:p.ends,expires:p.expires,source:/^https:\/\/api\.weather\.gov\/alerts\/[\w.:-]+$/.test(p.id)?p.id:warningSource}];
+ });
+}
+
 export async function fetchNVEvidence(fetchJSON,db=null,now=Date.now()){
  const get=async name=>{try{return await nvList(fetchJSON,name)}catch{return null}};
- const [rows,traffic,weather]=await Promise.all(['RoadConditions','traffic','WeatherStations'].map(get));
+ const [rows,traffic,weather,warnings]=await Promise.all([...['RoadConditions','traffic','WeatherStations'].map(get),Promise.resolve().then(()=>fetchJSON(warningSource)).catch(()=>null)]);
  const incidents=parseNVEvents(traffic||[],now),stations=parseNVWeather(weather||[],now);
  const retrievedAt=new Date(now).toISOString();
  const groupFor=route=>{
@@ -124,7 +170,7 @@ export async function fetchNVEvidence(fetchJSON,db=null,now=Date.now()){
    else if(s.stale)counts.expired++;
    else counts.current++;
   }
-  return {route,source:nvRoadSite,segments,counts,unavailable,incidents:incidents.filter(i=>i.route===route),incidentsAt:traffic?retrievedAt:null,stations:stations.filter(s=>s.route===route)};
+  return {route,regionalAlerts:roadWarnings(warnings,route,now),source:nvRoadSite,segments,counts,unavailable,incidents:incidents.filter(i=>i.route===route),incidentsAt:traffic?retrievedAt:null,stations:stations.filter(s=>s.route===route)};
  };
  const groups=evidenceRoutes.map(groupFor),approach88=groupFor('SR-88');
  approach88.incidentsAt=null;
@@ -197,12 +243,13 @@ export function pavementEvidence(body,district,source,now=Date.now()){
  });
 }
 export async function fetchRoadPavement(fetchJSON,fetchText,db=null,now=Date.now()){
+ const sourceURL=archiveURL(now),archive=Promise.resolve().then(()=>fetchText(sourceURL)).catch(()=>null);
  const districts=await Promise.all([3,10].map(async district=>{
   const source='https://cwwp2.dot.ca.gov/data/d'+district+'/rwis/rwisStatusD'+String(district).padStart(2,'0')+'.json';
   const attempts=await Promise.all([source,source.replace('.json','.csv')].map(async (url,i)=>{
    try{return {url,points:pavementEvidence(await (i?fetchText:fetchJSON)(url),district,url,now)}}catch{return {url,unavailable:true,points:[]}}
   }));
-  if(attempts.every(a=>a.unavailable)||(attempts.some(a=>a.points.length)&&attempts.every(a=>a.points.every(p=>p.stale)))){
+  if(attempts.some(a=>a.unavailable||a.points.some(p=>p.unavailable||p.stale))){
    const url=source.replace('.json','.xml');
    try{attempts.push({url,points:pavementEvidence(await fetchText(url),district,url,now)})}
    catch{attempts.push({url,unavailable:true,points:[]})}
@@ -226,7 +273,9 @@ export async function fetchRoadPavement(fetchJSON,fetchText,db=null,now=Date.now
   if(p?.unavailable)p.previous=old;
   else if(!p)points.push({...old,conditions:[],airF:null,precipitation:null,surfaceF:[],observedAt:null,reason:'station missing',unavailable:true,stale:true,previous:old});
  }
- return {districts:districts.map(({points,...d})=>({...d,count:points.length})),points,historyAvailable:history.available,
+ let backup={source:sourceURL,rows:[],unavailable:true};
+ try{backup.rows=parseArchive(await archive,points,now);backup.unavailable=false}catch{}
+ return {backup,districts:districts.map(({points,...d})=>({...d,count:points.length})),points,historyAvailable:history.available,
   coverage:{current:usable.length,total:points.length,expired:points.filter(p=>p.stale).length,failed:points.filter(p=>p.unavailable&&!p.stale).length,roadsideWeather:points.filter(p=>!p.stale&&(p.airF!=null||p.precipitation)).length},
   retrievedAt:new Date(now).toISOString()};
 }

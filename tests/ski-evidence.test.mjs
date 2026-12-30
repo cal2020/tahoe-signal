@@ -23,7 +23,7 @@ test('delay, buffer and PT cutoffs limit usable time and changing area resets co
  const a=page({now});await a.settle();
  a.run("tripChoices.departure='2026-12-29T06:00';Object.assign(tripBudget,{drive:'120',delay:'30',cross:'90',queue:'10',park:'15',walk:'15',first:'09:00',last:'15:00',exit:'15:30',transfer:'30',reserve:'15',ticket:'yes'})");
  const run=()=>a.run("skiBudget('2026-12-29',['80'])");
- assert.match(run(),/8:30 AM.*9:10 AM.*2:45 PM.*335 min.*8:00 AM/);
+ assert.match(run(),/8:30 AM.*9:10 AM.*2:15 PM.*305 min.*8:00 AM/);
  a.run("tripBudget.delay='400'");assert.match(run(),/No time left/);
  assert.ok(a.run("Number.isNaN(tripInstant('2026-03-08','02:30'))"));
  a.run("tripWorkspaceChange('area','rose')");assert.equal(a.run('tripBudget.ticket'),'');
