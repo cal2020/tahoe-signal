@@ -136,7 +136,7 @@ export function pushSnapshot(w,feeds,now){
 }
 // The report a device was last told about stays the one to compare with. The same text saved without line breaks is replaced.
 const lastToldReport=(told,next)=>String(told).replace(/\s+/g,' ')===next.replace(/\s+/g,' ')?next:told;
-export function pushChange(w,old,next){
+export function pushChange(w,old,next,at=Date.now()){
  if(!old||!next)return null;const label=w.kind==='road'?PUSH_ROADS[w.road]:PUSH_AREAS[w.area];
  if(w.kind==='road'){if(coverageOnly(old,{...next,id:w.road})||old.status===next.status&&sameRoadReport(old.report,next.report,old.observed))return null;if(w.mode==='closure'&&old.status!=='closure'&&next.status!=='closure'||w.mode==='chains'&&old.status!=='chains'&&next.status!=='chains')return null;
   const summary=roadAlertSummary(next.report,next.status);if(summary)return {body:label+' · '+summary,url:'/#roads'};
@@ -144,8 +144,10 @@ export function pushChange(w,old,next){
  let changes=Object.entries(next).filter(([k,v])=>Object.hasOwn(old,k)&&old[k]!==v);
  if(w.kind==='snow')changes=changes.filter(([k,v])=>{const a=String(old[k]).match(/\d+(?:\.\d+)?/g)?.map(Number)||[],b=String(v).match(/\d+(?:\.\d+)?/g)?.map(Number)||[];return a.length&&b.length&&(Math.abs(a[0]-b[0])>=2||Math.abs(a.at(-1)-b.at(-1))>=2)});
  if(w.kind==='forecast')changes=changes.filter(([k,v])=>{const a=old[k].match(/(-?\d+)°F/),b=v.match(/(-?\d+)°F/);return old[k].replace(/-?\d+°F/,'TEMP')!==v.replace(/-?\d+°F/,'TEMP')||a&&b&&Math.abs(+a[1]-+b[1])>=5});
- if(!changes.length)return null;const text=changes.slice(0,2).map(([k,v])=>w.kind==='forecast'?'Forecast '+old[k]+' → '+v:k+': '+old[k]+' → '+v).join('; ');
- return {body:label+' · '+text.slice(0,275)+(changes.length>2?' (+'+(changes.length-2)+' more)':''),url:'/#'+(['lifts','terrain'].includes(w.kind)?'lifts/':'resort/')+w.area}
+ if(!changes.length)return null;
+ if(w.kind==='lifts')changes.sort((a,b)=>Number(/^(?:Closed|Hold)/i.test(b[1]))-Number(/^(?:Closed|Hold)/i.test(a[1])));
+ const text=changes.slice(0,2).map(([k,v])=>w.kind==='forecast'?'Forecast '+old[k]+' → '+v:k+': '+old[k]+' → '+v).join('; ');
+ return {body:label+' · '+text.slice(0,275)+(changes.length>2?' (+'+(changes.length-2)+' more)':''),url:'/#'+(['lifts','terrain'].includes(w.kind)?'lifts/':'resort/')+w.area+(w.kind==='lifts'?'/event/'+at+'/'+encodeURIComponent(changes[0][0]):'')}
 }
 export async function runPushTests(env,now=Date.now(),send=sendDevicePush){
  if(!pushConfigured(env))return {state:'not_configured'};const db=env.DB;await ensurePushSchema(db);
@@ -171,7 +173,7 @@ export async function runPushCycle(env,readFeed,now=Date.now(),send=sendDevicePu
   const needs={roads:has('road'),resorts:has('access')||watches.some(w=>w.kind==='parking'&&!['rose','alpine'].includes(w.area)), 'lift-terrain':liftDue&&(has('lifts')||has('terrain')),snow:snowDue&&(has('snow')||watches.some(w=>w.kind==='parking'&&['rose','alpine'].includes(w.area))),'mountain-forecast':forecastDue&&has('forecast')};
   await Promise.all(Object.entries(needs).filter(([,v])=>v).map(async([key])=>{try{feeds[key]=await readFeed(key)}catch{}}));
   const receipts=[],claims=[],jobs=[];let accepted=0,attempted=0,checked=0;
-  for(const d of devices){let baseline=JSON.parse(d.baseline),changes=[],seen=false;for(const w of JSON.parse(d.watches)){const key=JSON.stringify(w),next=pushSnapshot(w,feeds,now);if(!next)continue;seen=true;const previous=baseline[key],change=pushChange(w,previous,next);if(change)changes.push(change);if(previous&&!change&&['snow','forecast'].includes(w.kind)){baseline[key]=Object.fromEntries(Object.entries(next).map(([k,v])=>[k,previous[k]??v]))}else if(previous&&!change&&w.kind==='road')baseline[key]={...next,report:lastToldReport(previous.report,next.report)};else baseline[key]=previous&&!['road','forecast','snow'].includes(w.kind)?{...previous,...next}:next}if(!seen)continue;
+  for(const d of devices){let baseline=JSON.parse(d.baseline),changes=[],seen=false;for(const w of JSON.parse(d.watches)){const key=JSON.stringify(w),next=pushSnapshot(w,feeds,now);if(!next)continue;seen=true;const previous=baseline[key],change=pushChange(w,previous,next,now);if(change)changes.push(change);if(previous&&!change&&['snow','forecast'].includes(w.kind)){baseline[key]=Object.fromEntries(Object.entries(next).map(([k,v])=>[k,previous[k]??v]))}else if(previous&&!change&&w.kind==='road')baseline[key]={...next,report:lastToldReport(previous.report,next.report)};else baseline[key]=previous&&!['road','forecast','snow'].includes(w.kind)?{...previous,...next}:next}if(!seen)continue;
    checked++;const activeWindow=now-d.daily_window<86400000,day=activeWindow?d.daily_window:now,count=activeWindow?d.daily_count:0;if(changes.length&&count<PUSH_DAILY&&attempted>=PUSH_SENDS)continue;const eligible=changes.length>0&&count<PUSH_DAILY;
    if(eligible)attempted++;
    claims.push(pushStmt(db,"UPDATE push_devices SET baseline=?,last_checked=?,daily_window=?,daily_count=?,delivery_state=CASE WHEN ? THEN 'attempted' WHEN ? THEN 'rate_limited' ELSE delivery_state END WHERE id=? AND revision=?",JSON.stringify(baseline),now,day,count+(eligible?1:0),+eligible,+(changes.length>0&&!eligible),d.id,d.revision));jobs.push({d,changes,eligible});
@@ -179,7 +181,9 @@ export async function runPushCycle(env,readFeed,now=Date.now(),send=sendDevicePu
   // Atomic baseline/attempt reservation, then delivery. A crash after reservation
   // does not replay an uncertain OS notification or consume email quota.
   const results=claims.length?await db.batch(claims):[];
-  await Promise.all(jobs.map(async({d,changes,eligible},i)=>{if(!results[i]?.meta?.changes||!eligible)return;const first=changes[0],outcome=await send(env,JSON.parse(d.subscription),{title:'Tahoe Signal',body:first.body+(changes.length>1?' · '+(changes.length-1)+' more watch changes':''),url:changes.length>1?'/#alerts':first.url});
+  await Promise.all(jobs.map(async({d,changes,eligible},i)=>{if(!results[i]?.meta?.changes||!eligible)return;const urgent=c=>/→\s*(?:closed|hold|on hold|blocked)|road closed/i.test(c.body);
+   changes.sort((a,b)=>Number(urgent(b))-Number(urgent(a)));
+   const first=changes[0],outcome=await send(env,JSON.parse(d.subscription),{title:'Tahoe Signal',body:first.body+(changes.length>1?' · '+(changes.length-1)+' more watch changes':''),url:changes.length>1&&!urgent(first)?'/#alerts':first.url});
    if(outcome.state==='expired')receipts.push(pushStmt(db,'DELETE FROM push_devices WHERE id=? AND endpoint=?',d.id,d.endpoint));else receipts.push(pushStmt(db,"UPDATE push_devices SET delivery_state=?,last_accepted=CASE WHEN ?='accepted' THEN ? ELSE last_accepted END WHERE id=? AND endpoint=?",outcome.state,outcome.state,now,d.id,d.endpoint));if(outcome.state==='accepted')accepted++;
   }));
   await db.batch([...receipts,pushStmt(db,"UPDATE push_poll SET last_completed=?,state='ok' WHERE id='push' AND lease=?",now,lease)]);

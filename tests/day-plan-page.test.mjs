@@ -1,7 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {page,heavenly,mountain,checkpoints} from './page-harness.mjs';
+import {page,mountain as makeMountain,checkpoints} from './page-harness.mjs';
+// These positive path tests assume open, beginner-friendly connecting runs.
+// Missing and unsuitable links have separate tests using the raw page harness.
+function mountain(run,id,lifts,opts){
+ const r=makeMountain(run,id,lifts,opts),map=run('accessMap('+JSON.stringify(id)+')');
+ for(const key of new Set(map.links.flatMap(l=>Array.isArray(l[2])?l[2]:[]))){
+  if(!r.terrain.trails.some(t=>String(t.id)===key))r.terrain.trails=[...r.terrain.trails,{id:key,status:'Open',difficulty:'Green',area:'connector'}];
+ }
+ return r;
+}
+const heavenly=(run,lifts,opts)=>mountain(run,'heavenly',lifts,opts);
 const morning='2026-12-24T19:48:00Z',evening='2026-12-25T05:31:00Z'; // 11:48 AM and 9:31 PM Pacific on December 24, 2026
 // Lift states from Heavenly's own feed on December 24, 2026, one minute after Sky Express closed.
 const skyShut={2782:'Closed',2783:'Closed',2784:'Closed',2775:'Closed'};

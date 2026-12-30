@@ -87,10 +87,11 @@ async function dpPrepare(env,targets,now,budget){
    if(!groups[kind].length)continue;
    const waiting=existing.find(d=>d.id.startsWith('digest-'+kind+'-')),budgetDue=dpBudgetDue(budget,kind,now),cadenceDue=kind==='routine'&&last?Date.parse(last)+target.preferences.cadenceMinutes*60000:0,due=Math.max(budgetDue,cadenceDue);
    if(waiting||due>now){statements.push(...dpDue(db,groups[kind].map(x=>x.item.id),Math.max(now+60000,waiting?.next_attempt||0,due)));if(waiting)continue;if(cadenceDue>now)continue}
+   groups[kind].sort((a,b)=>Date.parse(b.event.time)-Date.parse(a.event.time));
    const chosen=[];let size=0;
    for(const entry of groups[kind]){const payload=subscriberPayload(env,entry.event,target);if(chosen.length&&(chosen.length>=40||size+payload.text.length>150000))break;size+=payload.text.length;chosen.push({...entry,payload})}
    const id='digest-'+kind+'-'+crypto.randomUUID(),members=chosen.map(x=>x.item.id),token=await unsubscribeToken(env,target.id),manage=await emailManagementToken(env,target);
-   const payload={from:env.ALERT_FROM_EMAIL,to:[target.email],subject:chosen.length===1?chosen[0].payload.subject:'[Tahoe Signal] '+chosen.length+' '+(kind==='urgent'?'road status changes':'updates')+' · '+pacificStamp(now),text:'Tahoe Signal '+(kind==='urgent'?'road alerts':'digest')+' · '+chosen.length+' update(s). All observed changes remain in the dashboard history.\n\n'+chosen.map(x=>x.payload.text).join('\n\n--------------------\n\n')+'\n\nManage your choices: https://tahoe-signal.escape4242.chatgpt.site/'+(manage?'#manage='+manage:'#alerts')+(token?'\nStop these emails: https://tahoe-signal.escape4242.chatgpt.site/unsubscribe?token='+token:'')};
+   const payload={from:env.ALERT_FROM_EMAIL,to:[target.email],subject:chosen.length===1?chosen[0].payload.subject:'[Tahoe Signal] '+chosen.length+' '+(kind==='urgent'?'road status changes':'updates')+' · '+pacificStamp(now),text:'Tahoe Signal '+(kind==='urgent'?'road alerts':'digest')+' · '+chosen.length+' update(s). All observed changes remain in the dashboard history.\n\n'+chosen.map((x,i)=>(i?'Earlier historical change · ':'Latest in this batch · ')+x.payload.text).join('\n\n--------------------\n\n')+'\n\nManage your choices: https://tahoe-signal.escape4242.chatgpt.site/'+(manage?'#manage='+manage:'#alerts')+(token?'\nStop these emails: https://tahoe-signal.escape4242.chatgpt.site/unsubscribe?token='+token:'')};
    statements.push(db.prepare('INSERT INTO email_outbox(id,event_id,payload,state,created,subscriber_id,policy_stamp,next_attempt) VALUES(?,?,?,?,?,?,?,?)').bind(id,'digest:'+JSON.stringify(members),JSON.stringify(payload),'queued',new Date(now).toISOString(),target.id,JSON.stringify([target.email,target.preferences,'email-links-v2']),budgetDue),...dpState(db,members,'bundled',null," AND attempts=0 AND state='queued'"));
    if(chosen.length<groups[kind].length)statements.push(...dpDue(db,groups[kind].slice(chosen.length).map(x=>x.item.id),now+60000));
   }
@@ -130,6 +131,10 @@ export async function flushOutbox(env,now=Date.now()){
    const payload=item.payload?JSON.parse(item.payload):subscriberPayload(env,dpJoinedEvent((freshData[i+1].results||[])[0]),target);
    if(item.attempts&&!payload.to.some(address=>String(address).toLowerCase()===target.email.toLowerCase())){updates.push(...dpState(db,[item.id],'review','Verified account email changed; frozen attempted message will not be resent to the old address'));continue}
    if(attempts>=2)break;
+   if(attempts){
+    const current=await db.prepare('SELECT version,email,enabled FROM subscribers WHERE id=?').bind(target.id).first();
+    if(current?(current.version!==target.version||current.email!==target.email||current.enabled!==target.enabled):freshById.has(target.id))continue;
+   }
    await dpRun(db,"UPDATE email_outbox SET payload=?,state='retry',attempts=attempts+1,first_attempt=COALESCE(first_attempt,?),next_attempt=? WHERE id=?",JSON.stringify(payload),new Date(first).toISOString(),now+Math.min(3600000,60000*Math.pow(2,Math.min(item.attempts,6))),item.id);attempts++;if(!item.attempts){budget.usedLast24Hours++;budget.usedLast31Days++;if(item.id.startsWith('digest-routine-'))budget.routineUsedLast24Hours++}
    try{
     const r=await sendAlertTransport(env,item.id,payload),d=await r.json().catch(()=>({}));

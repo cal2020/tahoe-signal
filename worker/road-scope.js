@@ -27,7 +27,7 @@ const resolvedClause=c=>!activeClause.test(c)&&(/\bno longer\b/i.test(c)||(/\bre
 const seasonalLine=/(?:for the winter|seasonal closure|closed for (?:the )?season)/i;
 export const isLocalClosure=line=>{const closed=noticeClauses(line).filter(c=>closedClause.test(c)&&!resolvedClause(c));return closed.length>0&&closed.every(localClause)};
 export function routeStatus(input){
- const lines=String(input).split('\n').filter(l=>!unresolvedTemplate(l)),live=lines.flatMap(noticeClauses).filter(c=>!resolvedClause(c)),report=live.join('\n');
+ const lines=String(input).split(/\n|\.\s+(?=(?:the (?:rest area|office)|no traffic restrictions|chains are|is closed)\b)/i).filter(l=>!unresolvedTemplate(l)&&!/^\s*(?:the )?office (?:is )?closed\b(?!.*(?:traffic|highway|road|lanes?|routes?)\b)/i.test(l)),live=lines.flatMap(noticeClauses).filter(c=>!resolvedClause(c)),report=live.join('\n');
  if(lines.filter(l=>!seasonalLine.test(l)).flatMap(noticeClauses).some(c=>closedClause.test(c)&&!resolvedClause(c)&&!localClause(c)&&!vehicleClause(c)))return 'closure';
  if(/\b(?:chains?|traction (?:devices?|tires?)|snow tires?)\b(?:(?!\b(?:not?|no longer)\b)[^.;\n]){0,60}?\brequired\b|chain control/i.test(report))return 'chains';
  if(live.some(c=>localClause(c)||vehicleClause(c))||/advisory|traffic control|controlled traffic|one[- ]way traffic|traffic is being held|reduced to (?:\d|one|two) lanes?|trucks are required|construction|restricted|not recommended|not verified|for the winter|seasonal closure|closed for (?:the )?season/i.test(report))return 'advisory';

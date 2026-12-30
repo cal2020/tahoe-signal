@@ -85,8 +85,8 @@ export function filterEventForSubscriber(event,p){
 }
 export async function deliveryTargets(env,cfg,now=Date.now()){
  const records=await ssRows(env.DB,`SELECT d.subscriber_id AS target_id,d.last_prepared,s.*,
- EXISTS(SELECT 1 FROM (SELECT event_id,id FROM email_outbox WHERE subscriber_id=d.subscriber_id AND state='queued' AND next_attempt<=? ORDER BY next_attempt LIMIT 40) o LEFT JOIN road_events e ON e.id=o.event_id WHERE o.id LIKE 'digest-urgent-%' OR (e.road IN ('80','50','88','89','267') AND e.old_status<>e.new_status)) AS urgent_work
- FROM (SELECT * FROM delivery_schedule WHERE next_prepare IS NOT NULL AND next_prepare<=? ORDER BY last_prepared,subscriber_id LIMIT 16) d LEFT JOIN subscribers s ON s.id=d.subscriber_id ORDER BY d.last_prepared,d.subscriber_id`,now,now);
+ EXISTS(SELECT 1 FROM (SELECT event_id,id FROM email_outbox WHERE subscriber_id=d.subscriber_id AND state='queued' AND next_attempt<=? ORDER BY next_attempt LIMIT 40) o LEFT JOIN road_events e ON e.id=o.event_id WHERE o.id LIKE 'digest-urgent-%' OR (e.road IN (${SS_ROADS.map(()=>'?').join(',')}) AND e.old_status<>e.new_status)) AS urgent_work
+ FROM (SELECT * FROM delivery_schedule WHERE next_prepare IS NOT NULL AND next_prepare<=? ORDER BY last_prepared,subscriber_id LIMIT 16) d LEFT JOIN subscribers s ON s.id=d.subscriber_id ORDER BY d.last_prepared,d.subscriber_id`,now,...SS_ROADS,now);
  // One priority slot keeps urgent roads moving. Three fair slots guarantee
  // progress even while another recipient receives continuous urgent changes.
  const priority=records.find(r=>r.urgent_work),chosen=priority?[priority,...records.filter(r=>r!==priority)].slice(0,4):records.slice(0,4);

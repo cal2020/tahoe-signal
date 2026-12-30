@@ -217,7 +217,13 @@ export function quantitativeSnowfallWindows(properties,now=Date.now()){
  // exact windows across all six resorts, including when the latest bucket has begun.
  const start=Math.ceil(now/(6*SNOW_HOUR))*6*SNOW_HOUR;
  const usable=Number.isFinite(issued)&&issued<=now+5*60000&&now-issued<=12*SNOW_HOUR&&!!divisor&&Array.isArray(snowfall?.values);
- const intervals=usable?snowfall.values.map(snowfallInterval).filter(Boolean).sort((a,b)=>a.start-b.start):[];
+ // Identical retransmissions count once. Conflicting overlaps remain unverified.
+ const unique=new Map();
+ if(usable)for(const raw of snowfall.values){
+  const interval=snowfallInterval(raw);
+  if(interval)unique.set(JSON.stringify([interval.start,interval.end,interval.value]),interval);
+ }
+ const intervals=[...unique.values()].sort((a,b)=>a.start-b.start);
  const sumWindow=(start,end,days)=>{
   let cursor=start,total=0;
   for(const interval of intervals){
