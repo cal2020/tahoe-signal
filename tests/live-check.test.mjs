@@ -58,3 +58,11 @@ test('CLI keeps strict defaults and requires the exact explicit outage option',(
 });
 
 test('platform authentication may deny public MCP before the owner-only Worker guard',async()=>{const f=fixture({outage:true}),fetcher=(url,options={})=>new URL(url).pathname==='/mcp'&&options.method==='POST'?Promise.resolve(new Response(null,{status:401})):f.fetcher(url,options);const r=await checkLive({fetcher,allowStorageOutage:true,now});assert.equal(r.publicWrites,'denied')});
+test('partial receipts are strict by default and only scoped Nevada gaps can be reported separately',async()=>{
+ const roads=Object.fromEntries(['I-80','US-50','SR-431','SR-207','SR-28','I-580'].map(k=>[k,{current:0,expired:2,unreported:1}]));
+ const detail={trigger:'scheduled',resorts:{failed:[]},unavailableRoads:['nv:SR-431'],incomplete:['nv:SR-431'],coverage:{nevadaEvidence:{roads}}};
+ const run=reportNevada=>checkLive({now,reportNevada,fetcher:fixture({overrides:{'/api/monitor/status':{update:d=>Object.assign(d.lastScheduledRun,{status:'partial',finished:stamp,detail:JSON.stringify(detail)})}}}).fetcher});
+ await assert.rejects(run(false));assert.equal((await run(true)).status,'partial_nevada');
+ detail.incomplete.push('80');await assert.rejects(run(true));detail.incomplete.pop();
+ delete roads['I-580'];await assert.rejects(run(true));
+});
