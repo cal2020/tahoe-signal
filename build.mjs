@@ -2,6 +2,12 @@ import fs from 'node:fs';
 import {createCameraAnalysis} from './scripts/camera-analysis.mjs';
 import {createHash} from 'node:crypto';
 import {readPictures,withPosts} from './scripts/blog.mjs';
+// Test processes rebuild concurrently. Never expose a truncated module to import().
+function publishFile(path, data){
+ const temporary=path+'.'+process.pid+'.tmp';
+ try{fs.writeFileSync(temporary,data);fs.renameSync(temporary,path)}
+ finally{fs.rmSync(temporary,{force:true})}
+}
 fs.mkdirSync('dist/server',{recursive:true});
 fs.mkdirSync('dist/.openai',{recursive:true});
 // Every script element carries a mark that the Worker replaces with a fresh nonce
@@ -21,14 +27,14 @@ const modules=['worker/road-scope.js','worker/road-policy.js','worker/road-snaps
 // Content hash of the shipped source, so production can be compared with this checkout.
 const pictures=JSON.stringify(readPictures());
 const buildId=createHash('sha256').update(modules).update(pictures).update(fs.readFileSync('worker/index.js')).update(page).digest('hex').slice(0,12);
-fs.writeFileSync('dist/build-id.txt',buildId+'\n');
+publishFile('dist/build-id.txt',buildId+'\n');
 const server=modules+'\n'+fs.readFileSync('worker/index.js','utf8').replace(/^import .* from '\.\/.*\.js';\n/gm,'').replace('"__PAGE__"',JSON.stringify(page)).replace('"__BUILD_ID__"',JSON.stringify(buildId)).replace('"__BLOG_PICTURES__"',pictures).replace('"__LABS_PAGE__"',JSON.stringify(fs.readFileSync('labs.html','utf8')));
-fs.writeFileSync('dist/server/index.js',server);
-fs.copyFileSync('.openai/hosting.json','dist/.openai/hosting.json');
+publishFile('dist/server/index.js',server);
+publishFile('dist/.openai/hosting.json',fs.readFileSync('.openai/hosting.json'));
 console.log('Built Tahoe Signal Worker '+buildId);
 
 // Prepared direct-Cloudflare background runner; Sites deployment is unchanged.
 fs.mkdirSync('dist/background',{recursive:true});
 const feedSource=fs.readFileSync('worker/index.js','utf8').split('const ROADS=')[1].split('const siteHandler=')[0];
 const background=modules+'\nconst ROADS='+feedSource+'\n'+fs.readFileSync('cloudflare/import.mjs','utf8')+'\n'+fs.readFileSync('cloudflare/worker.mjs','utf8');
-fs.writeFileSync('dist/background/index.js',background);
+publishFile('dist/background/index.js',background);
