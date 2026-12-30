@@ -76,9 +76,10 @@ test('chain levels use the stronger report in either direction and truck checks 
 test('both SR-89 closures lead chains even with Bliss first and competing I-80 and SR-267 restrictions',async()=>{
  const sr89=(status,name,direction)=>point(status,undefined,{route:'SR-89',name,direction});
  const a=await check(clear,[point('R-2'),point('HT',undefined,{route:'I-80'}),sr89('R-2','Luther Pass','North'),sr89('RC','Bliss State Park','South'),sr89('RC','Emerald Bay','North')]);
- for(const s of ['routeCards','allRoads','roadScopeGrid','statusBanner','roadStatNote','resortCards'].map(id=>a.elements.get(id).innerHTML||a.elements.get(id).textContent).concat(a.run("tripRoadMarkup('89')"))){
+ for(const s of ['routeCards','allRoads','roadScopeGrid','statusBanner','resortCards'].map(id=>a.elements.get(id).innerHTML||a.elements.get(id).textContent).concat(a.run("tripRoadMarkup('89')"))){
   assert.match(text(s),/Closed at South · Bliss State Park \/ North · Emerald Bay · reports differ/);
  }
+ assert.match(a.elements.get('roadStatNote').textContent,/Closure reported · reports differ: SR-89/);
  assert.match(text(a.elements.get('routeCards').innerHTML),/SR-267 R-2 at 1 checkpoint · reports differ/);
  assert.match(a.run("tripRoadMarkup('89')"),/R-2.*Luther Pass/);
 });
