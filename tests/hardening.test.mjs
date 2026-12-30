@@ -129,7 +129,7 @@ test('a signed-in address without email alerts is told so and cannot save; one w
 
 test('the page learns the mode from the service, and open sign-up looks as it did',async()=>{
  const app=page({now:'2026-12-25T17:15:00Z'});await app.settle();
- assert.equal(app.run('emailAlertsMode'),'open');
+ assert.equal(app.run('emailAlertsMode'),'premium'); // Signup stays locked until the service explicitly enables it.
  app.run("personalLoadPromise=null;fetch=async()=>Response.json({signedIn:false,emailAlerts:'premium'})");await app.run('loadPersonalSubscription()');
  assert.equal(app.run('emailAlertsMode'),'premium');assert.equal(app.run('emailLocked()'),true);
  app.run("personalLoadPromise=null;fetch=async()=>Response.json({signedIn:false,emailAlerts:'open'})");await app.run('loadPersonalSubscription()');

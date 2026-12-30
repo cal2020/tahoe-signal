@@ -121,7 +121,7 @@ export function pushSnapshot(w,feeds,now){
   const out={};if(w.kind==='snow'){for(const s of r.stations||[]){
    // Older Rose snapshots put New_Snow in last24 without a published window.
    const snow=r.id==='rose'?[Object.hasOwn(s,'newSnow')?s.newSnow:s.last24,'New snow (period unspecified)']:[s.last24,'24h snow'];
-   for(const [v,n] of [snow,[s.overnight,'Overnight'],[s.storm,'Storm snow']])if(v!=null&&/^\d+(?:\.\d+)?(?:\s*[-–]\s*\d+(?:\.\d+)?)?$/.test(String(v)))out[s.name+' '+n]=String(v)+'″';
+   for(const [v,n] of [snow,[s.sinceLiftsClosed,'Since lifts closed'],[s.overnight,'Overnight'],[s.storm,'Storm snow']])if(v!=null&&/^\d+(?:\.\d+)?(?:\s*[-–]\s*\d+(?:\.\d+)?)?$/.test(String(v)))out[s.name+' '+n]=String(v)+'″';
   }}
   else for(const p of r.parking||[])if(p.status&&p.status!=='Unknown')out[p.name]=p.status;
   return Object.keys(out).length?out:null
