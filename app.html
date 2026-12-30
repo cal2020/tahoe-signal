@@ -1201,11 +1201,56 @@ function nvEvidenceMarkup(g,failed){
   (current.length?'<details><summary>Roadside weather · '+current.length+' current readings</summary>'+current.map(s=>'<p>'+esc([s.name,s.airF==null?'':'Air '+s.airF+'°F',s.gustMph==null?'':'Gusts '+s.gustMph+' mph',s.precipitation,dateTime(s.observedAt)].filter(Boolean).join(' · '))+'</p>').join('')+'<small>Weather stations do not confirm pavement conditions or restrictions.</small></details>':'')+
   (g.previous?.length?'<details><summary>Last recorded segment reports · historical only</summary>'+g.previous.map(r=>'<p>'+esc([r.segment,r.status,dateTime(r.observedAt)].join(' · '))+'</p>').join('')+'</details>':'');
 }
+// Shared with worker/road-evidence.js, checked for parity in the test suite.
+const caStationNames={CD025:'Blue Canyon',CD026:'Cisco Grove',CD027:'Donner Summit',CD028:'Donner Lake',CD029:'Echo Summit',CD030:'Brockway Summit',CD031:'Truckee Bypass',CD033:'Truckee Scales',CD034:'Floriston',CD040:'Rampart',CD041:'Dollar Point',CD043:'Riverton Barn'};
+function archiveURL(now){
+ const u=new URL('https://mesonet.agron.iastate.edu/cgi-bin/request/rwis.py');
+ const minute=Math.floor(now/60000)*60000,iso=t=>new Date(t).toISOString().slice(0,16)+'Z';
+ for(const [k,v] of Object.entries({network:'CA_RWIS',stations:Object.keys(caStationNames).join(','),sts:iso(minute-3*3600000),ets:iso(minute),tz:'UTC',src:'atmos',delim:'comma',what:'txt'}))u.searchParams.set(k,v);
+ for(const k of ['tmpf','tfs0','tfs0_text','tfs1','tfs1_text','tfs2','tfs2_text','tfs3','tfs3_text'])u.searchParams.append('vars',k);
+ return u.href;
+}
+function parseArchive(text,points,now){
+ const lines=text.trim().split(/\r?\n/);
+ if(lines.shift()!=='station,obtime,tmpf,tfs0,tfs0_text,tfs1,tfs1_text,tfs2,tfs2_text,tfs3,tfs3_text')throw Error('Unexpected IEM response');
+ const latest=new Map();
+ for(const line of lines){
+  const row=line.split(','),[id,t]=row;
+  if(row.length!==11||!Object.hasOwn(caStationNames,id)||!/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/.test(t))continue;
+  const ms=Date.parse(t.replace(' ','T')+'Z');
+  if(!Number.isFinite(ms)||ms>now||ms<now-10800000||latest.get(id)?.ms>ms)continue;
+  const name=caStationNames[id],primary=points.find(p=>p.name.includes(name));
+  const samples=[];
+  for(let i=3;i<11;i+=2){
+   const f=Number(row[i]),condition=row[i+1];
+   if(!/^-?\d+(\.\d+)?$/.test(row[i])||f< -76||f>176||!/^(Dry|Wet|Moist|Snow\/Ice Watch|Ice Watch|Ice Warning|Snow\/Ice Warning|Frost|Chemical Wet)$/i.test(condition))continue;
+   // Failed probes often return exactly zero C, converted to 31.999989 F.
+   if(Math.abs(f-32)<0.001)continue;
+   samples.push({surfaceF:Math.round(f*10)/10,condition});
+  }
+  const duplicate=latest.get(id);
+  if(duplicate?.ms===ms&&JSON.stringify(duplicate.samples)!==JSON.stringify(samples))samples.length=0;
+  const reason=!samples.length?'value missing, ambiguous or invalid':primary&&['sensor error','source disagreement'].includes(primary.reason)?'Caltrans fault':now-ms>1800000?'older than 30 minutes':'quality flag unavailable';
+  latest.set(id,{id,name,ms,observedAt:new Date(ms).toISOString(),reason,samples:reason==='Caltrans fault'?[]:samples});
+ }
+ return [...latest.values()].sort((a,b)=>a.id.localeCompare(b.id));
+}
+async function recoverStationArchive(data,request=fetch,now=Date.now()){
+ if(!data||window.tahoePublicCopy||data.backup?.rows?.length)return;
+ const source=archiveURL(now);
+ try{
+  const response=await request(source,{credentials:'omit',redirect:'error',referrerPolicy:'no-referrer',signal:AbortSignal.timeout(9000)});
+  if(!response.ok)return;
+  const rows=parseArchive(await response.text(),data.points||[],now);
+  if(rows.length)data.backup={rows,source,unavailable:false,browser:true};
+ }catch{}
+}
 function pavementArchive(data){
- const secondary=data?.backup;
- if(!secondary)return '';
+ if(!data)return '';
+ const secondary=data.backup||{unavailable:true,rows:[]};
+ const exportLink='<p><a class="textlink" href="'+esc(archiveURL(Date.now()))+'" target="_blank" rel="noopener noreferrer">Download Sierra station CSV · last 3 hours</a><br><small>Raw archive · may include failed probes. Do not use it to infer traction.</small></p>';
  const lines=(secondary.rows||[]).map(r=>'<p><strong>'+esc(r.name)+'</strong> · '+esc(dateTime(r.observedAt))+' · '+esc(r.samples.map(v=>v.condition+' '+v.surfaceF+'°F').join(' / ')||'Withheld')+' · '+esc(r.reason)+'</p>');
- return '<details><summary>California station archive · '+(secondary.unavailable?'unavailable':lines.length+' stations')+'</summary><p>Iowa Environmental Mesonet republishes Caltrans observations without all instrument quality flags. These are historical comparisons only. Ambiguous freezing-point readings and known faults are withheld.</p>'+lines.join('')+'<a class="textlink" href="https://mesonet.agron.iastate.edu/request/rwis/fe.phtml" target="_blank" rel="noopener">IEM station data</a></details>';
+ return ((!lines.length||secondary.unavailable)?exportLink:'')+'<details><summary>California station archive · '+(secondary.unavailable?'unavailable':lines.length+' stations'+(secondary.browser?' · direct read':''))+'</summary><p>Iowa Environmental Mesonet republishes Caltrans observations without all instrument quality flags. These are historical comparisons only. Ambiguous freezing-point readings and known faults are withheld.</p>'+lines.join('')+'<a class="textlink" href="https://mesonet.agron.iastate.edu/request/rwis/fe.phtml" target="_blank" rel="noopener">IEM station data</a></details>';
 }
 function renderPavementEvidence(){
  const el=tsq('#pavementEvidence');if(!el)return;
@@ -3744,6 +3789,8 @@ async function refreshGeoMap(force=false){if(!geoSupported)return;
  if(!force&&geoMap.last&&Date.now()-geoMap.last<120000)return;
  geoMap.pending=(async()=>{
   await Promise.allSettled([loadSupplemental('stations',force),loadSupplemental('chains',force),loadSupplemental('nevada',force),loadSnowReports(force),loadSupplemental('forecast',force),loadMapSnowfall(force),(async()=>{try{const res=await fetch('/api/pavement',{signal:AbortSignal.timeout(14000)});if(!res.ok)throw Error();geoMap.pavement=await res.json()}catch{geoMap.pavement={points:[],districts:[{district:3,unavailable:true},{district:10,unavailable:true}]}}})()]);
+  const snapshot=geoMap.pavement;
+  if(snapshot&&!window.tahoePublicCopy&&!snapshot.backup?.rows?.length)recoverStationArchive(snapshot).then(()=>{if(geoMap.pavement===snapshot&&snapshot.backup?.browser)renderPavementEvidence()});
   geoMap.last=Date.now();renderPavementEvidence();renderGeoMap();if(state.view==='sources')renderSourceFreshness();
  })();try{await geoMap.pending}finally{geoMap.pending=null}
 }

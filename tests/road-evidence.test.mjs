@@ -107,3 +107,19 @@ test('retry the shorter archive and quarantine same-time source fault conflicts'
  assert.equal(attempts,2);assert.equal(data.points[1].reason,'source disagreement');
  assert.equal(data.coverage.current,0);assert.equal(data.backup.rows[0].reason,'Caltrans fault');
 });
+test('direct station fallback reuses the fault filters and keeps verified coverage unchanged',async()=>{
+ const {readFileSync}=await import('node:fs');
+ const code=readFileSync('worker/road-evidence.js','utf8');
+ assert.ok(readFileSync('app.html','utf8').includes(code.slice(code.indexOf('const caStationNames='),code.indexOf('const warningSource=')).replaceAll('export function','function')));
+ const p=page({now:new Date(now).toISOString()});await p.settle();
+ const csv='station,obtime,tmpf,tfs0,tfs0_text,tfs1,tfs1_text,tfs2,tfs2_text,tfs3,tfs3_text\nCD043,2026-12-29 02:03:04,40,40.1,Wet,,,,,,';
+ p.run("window.sample={points:[{name:'Riverton Barn',reason:'sensor error'}],coverage:{current:0},backup:{unavailable:true,source:'https://invalid.example'}}");
+ await p.run("recoverStationArchive(window.sample,async(url,opts)=>{window.called=[url,opts.credentials];return new Response("+JSON.stringify(csv)+")})");
+ assert.match(p.run('window.called[0]'),/^https:\/\/mesonet\.agron\.iastate\.edu\/cgi-bin\/request\/rwis\.py\?/);
+ assert.equal(p.run('window.called[1]'),'omit');
+ assert.equal(p.run('window.sample.backup.rows[0].reason'),'Caltrans fault');assert.equal(p.run('window.sample.coverage.current'),0);
+ p.run('window.tahoePublicCopy=true;window.called=null;window.sample.backup=null');
+ await p.run("recoverStationArchive(window.sample,()=>{window.called=true})");
+ assert.equal(p.run('window.called'),null);
+ assert.match(p.run('pavementArchive(window.sample)'),/Download Sierra station CSV/);
+});
