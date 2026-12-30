@@ -943,7 +943,7 @@ async function loadResorts(){
 }
 // Render older relay messages without rewriting the archive or triggering watches.
 function relayDisplay(text){
- return String(text||'').replace(/(?:\\{1,2}r)?\\{1,2}n|\r\n?/g,'\n')
+ return String(text||'').replace(/([.!?])\s+n(?=Per Caltrans\b)/g,'$1\n').replace(/(?:\\{1,2}r)?\\{1,2}n|\r\n?/g,'\n')
   .replace(/(\b(?:Update|Alert|Report|Notice|Conditions)|[.!?])n(?=[A-Z0-9])/g,'$1\n');
 }
 function operationTitle(categories){
@@ -1082,18 +1082,18 @@ function nvCoverageText(g,failed){
  const current=rows.filter(r=>!failed&&!nvUnknown(r)&&!nvStale(r)).length,missing=rows.filter(nvUnknown).length;
  const older=rows.filter(r=>!nvUnknown(r)&&(failed||nvStale(r))&&[r.status,...(r.secondary||[])].some(t=>nvClosed(t)||nvChains(t)));
  const last=older.map(r=>r.observedAt).filter(Boolean).sort().at(-1);
- return current+'/'+rows.length+' current · '+(rows.length-missing-current)+' older or unverified · '+missing+' unreported'+(older.length?' · '+(failed?'Cached':'511 lists')+' '+older.length+' earlier chain/closure notice(s)'+(last?' · latest '+dateTime(last)+' PT':'')+' · verify before travel':'');
+ return current+'/'+rows.length+' current · '+(rows.length-missing-current)+' older or unverified · '+missing+' unreported'+(older.length?' · '+(failed?'Cached':'511 lists')+' '+older.length+' earlier chain/closure notice(s)'+(last?' · latest '+dateTime(last):'')+' · verify before travel':'');
 }
 function nvEvidenceMarkup(g,failed){
  if(!g||!Array.isArray(g.incidents))return '';
  const active=nvActiveEvents(g,failed),past=(g.incidents||[]).filter(i=>!active.includes(i)&&(!i.ends||Date.parse(i.ends)>Date.now()));
- const event=i=>'<p><strong>'+esc([i.roadway,i.direction,i.location].join(' · '))+'</strong><br>'+esc(i.description||i.lanes||i.type)+'<br><small>Updated '+esc(dateTime(i.observedAt)||'time unknown')+' PT</small></p>';
+ const event=i=>'<p><strong>'+esc([i.roadway,i.direction,i.location].join(' · '))+'</strong><br>'+esc(i.description||i.lanes||i.type)+'<br><small>Updated '+esc(dateTime(i.observedAt)||'time unknown')+'</small></p>';
  const current=(g.stations||[]).filter(s=>!failed&&!s.stale&&mapFresh(s.observedAt,30));
  const traffic=failed||!mapFresh(g.incidentsAt,15)?'<p>Traffic list unavailable. Check Nevada 511.</p>':active.map(event).join('');
  return '<p>'+esc(nvCoverageText(g,failed))+'</p>'+traffic+(past.length?'<details><summary>'+past.length+' earlier traffic listing(s) · current effect unknown</summary>'+past.map(event).join('')+'</details>':'')+
   '<a class="textlink" href="https://www.nvroads.com/list/events/traffic" target="_blank" rel="noopener">Nevada traffic events</a>'+
-  (current.length?'<details><summary>Roadside weather · '+current.length+' current readings</summary>'+current.map(s=>'<p>'+esc([s.name,s.airF==null?'':'Air '+s.airF+'°F',s.gustMph==null?'':'Gusts '+s.gustMph+' mph',s.precipitation,dateTime(s.observedAt)+' PT'].filter(Boolean).join(' · '))+'</p>').join('')+'<small>Weather stations do not confirm pavement conditions or restrictions.</small></details>':'')+
-  (g.previous?.length?'<details><summary>Last recorded segment reports · historical only</summary>'+g.previous.map(r=>'<p>'+esc([r.segment,r.status,dateTime(r.observedAt)+' PT'].join(' · '))+'</p>').join('')+'</details>':'');
+  (current.length?'<details><summary>Roadside weather · '+current.length+' current readings</summary>'+current.map(s=>'<p>'+esc([s.name,s.airF==null?'':'Air '+s.airF+'°F',s.gustMph==null?'':'Gusts '+s.gustMph+' mph',s.precipitation,dateTime(s.observedAt)].filter(Boolean).join(' · '))+'</p>').join('')+'<small>Weather stations do not confirm pavement conditions or restrictions.</small></details>':'')+
+  (g.previous?.length?'<details><summary>Last recorded segment reports · historical only</summary>'+g.previous.map(r=>'<p>'+esc([r.segment,r.status,dateTime(r.observedAt)].join(' · '))+'</p>').join('')+'</details>':'');
 }
 function renderPavementEvidence(){
  const el=tsq('#pavementEvidence');if(!el)return;
@@ -1101,7 +1101,7 @@ function renderPavementEvidence(){
  const valid=rows.filter(r=>recent(r)&&!r.unavailable&&r.conditions?.length);
  const text=r=>[r.conditions?.join(' / '),r.surfaceF?.length?r.surfaceF.join(' / ')+'°F surface':''].filter(Boolean).join(' · ');
  el.innerHTML='<h3>Caltrans pavement sensors</h3>'+(rows.length?'<p>'+valid.length+' of '+rows.length+' stations report usable pavement conditions. Air temperature alone cannot confirm ice.</p><details><summary>Surface and roadside readings</summary>'+
- rows.map(r=>'<p><strong>'+esc(r.name)+'</strong><br>'+esc([valid.includes(r)?text(r):'Surface unknown · '+(!recent(r)&&r.observedAt?'expired':r.reason||'unavailable'),recent(r)&&r.airF!=null?'Air '+r.airF+'°F':'',recent(r)?r.precipitation:'',r.observedAt?dateTime(r.observedAt)+' PT':''].filter(Boolean).join(' · '))+(r.previous?'<br><small>'+esc('Prior only · '+text(r.previous)+' · '+dateTime(r.previous.observedAt)+' PT')+'</small>':'')+'</p>').join('')+'</details>':'<p>No verified pavement observations available.</p>');
+ rows.map(r=>'<p><strong>'+esc(r.name)+'</strong><br>'+esc([valid.includes(r)?text(r):'Surface unknown · '+(!recent(r)&&r.observedAt?'expired':r.reason||'unavailable'),recent(r)&&r.airF!=null?'Air '+r.airF+'°F':'',recent(r)?r.precipitation:'',r.observedAt?dateTime(r.observedAt):''].filter(Boolean).join(' · '))+(r.previous?'<br><small>'+esc('Prior only · '+text(r.previous)+' · '+dateTime(r.previous.observedAt))+'</small>':'')+'</p>').join('')+'</details>':'<p>No verified pavement observations available.</p>');
 }
 function renderNevadaGroups(data,root,failed=false){
  const stale=failed||!mapFresh(data?.retrievedAt,30);
@@ -1537,7 +1537,8 @@ function skiBudget(day,roads){
  if(Number.isFinite(target-n('drive')-n('delay')))notes.push('Leave by '+stamp(target-n('drive')-n('delay')));
  if(Number.isFinite(first))notes.push('Estimated first ride '+stamp(first));
  if(Number.isFinite(end))notes.push('Start return by '+stamp(end)+' or earlier if resort limits apply.');
- if(Number.isFinite(end-first))notes.push(end<=first?'No time left before return.':Math.floor((end-first)/60000)+' min maximum ski window before further waits or holds. Return route unverified.');
+ if(Number.isFinite(end-first)&&dayPlanDate(first)===day&&![b.ticket,b.lot].includes('no'))notes.push(end<=first?'No time left before return.':Math.floor((end-first)/60000)+' min maximum ski window before further waits or holds. Return route unverified.');
+ if(Number.isFinite(first)&&dayPlanDate(first)!==day)notes.push('Arrival does not match the ski date. Check trip times.');
  const crossing=departure+n('cross')+n('delay');
  if(Number.isFinite(crossing)){
   const road=tripChoices.approach==='west'&&roads.find(r=>['80','50'].includes(r));
@@ -1571,7 +1572,7 @@ function decisionPanel(area,base,day,roads,parking,weather,basis,report){
  const prior=load('skiDecisions',[]),items=Array.isArray(prior)?prior.filter(x=>typeof x?.text==='string'&&Array.isArray(x.legs)).slice(0,5):[];
  const summary=decisionSummary(area,base,day,legs,parking,weather,basis,report);
  return '<article class="card trip-box"><h3>Trip check · personal estimates</h3><p>'+esc(skiBudget(day,legs))+'</p><button class="btn light" data-pin-trip="'+esc(summary)+'" data-legs="'+esc(legs.join(','))+'">Save for comparison on this device</button>'+
- (items.length?'<details data-check-road="history"><summary>Compare '+items.length+' saved checks · historical only</summary>'+items.map(x=>'<p><strong>'+esc(dateTime(x.at))+' PT · Shared roads '+esc(legs.filter(r=>x.legs.includes(r)).join(', ')||'none modeled')+'</strong><br>'+esc(x.text)+'</p>').join('')+'<button class="textlink" data-clear-trip>Clear comparisons</button></details>':'')+'</article>';
+ (items.length?'<details data-check-road="history"><summary>Compare '+items.length+' saved checks · historical only</summary>'+items.map(x=>'<p><strong>'+esc(dateTime(x.at))+' · Shared roads '+esc(legs.filter(r=>x.legs.includes(r)).join(', ')||'none modeled')+'</strong><br>'+esc(x.text)+'</p>').join('')+'<button class="textlink" data-clear-trip>Clear comparisons</button></details>':'')+'</article>';
 }
 function tripPlannerFields(area,base,day){
  const select=(key,name,options,value)=>'<label>'+name+'<select data-trip-input="'+key+'">'+tripSelectOptions(options,value)+'</select></label>';
@@ -2267,6 +2268,7 @@ function dayPlanPark(area,base,day){
  const p=parkingFor(area,base,day,dayPlan.people);
  if(!p?.until)return p;
  const arrival=dayPlan.arrival?dayPlanMinutes(dayPlan.arrival):day===dayPlanToday()?dayPlanClock(Date.now()):0;
+ if(area==='northstar'&&arrival<dayPlanMinutes(p.until))p.text='Conflicting published cutoffs (11:30 AM and 1 PM). Verify with the lot before relying on the later time. '+p.text;
  if(arrival<dayPlanMinutes(p.until))return p;
  const late=parkingFor(area,base,day,dayPlan.people,true);
  if(dayPlan.arrival)late.text=late.text.replace('You no longer need a reservation today. ','');

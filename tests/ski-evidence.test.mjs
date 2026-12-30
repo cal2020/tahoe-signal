@@ -14,6 +14,7 @@ test('all six Nevada routes separate expired chain notices from live segments an
  assert.equal(result.groups.length,6);assert.equal(result.approach88.segments.length,1);
  for(const g of result.groups){
   assert.equal(result.coverage.roads[g.route].expired,1);
+  assert.doesNotMatch(a.run("nvCoverageText("+JSON.stringify(g)+",false)"),/PT PT/);
   assert.match(a.run('nvCoverageText('+JSON.stringify(g)+',false)'),/0\/1 current.*511 lists 1 earlier/);
   assert.equal(a.run('nvHeadline('+JSON.stringify(g)+',false).tone'),'unavailable');
  }
