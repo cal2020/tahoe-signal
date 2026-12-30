@@ -482,7 +482,8 @@ const labels={hold:'Traffic held',clear:'No restrictions',chains:'Chain controls
 function getEvents(){return state.serverEvents||[]}function time(s){return new Date(s).toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit',timeZone:'America/Los_Angeles'})}function ago(s){const n=Math.max(0,Math.floor((Date.now()-new Date(s))/60000));return n<1?'just now':n<60?n+'m ago':n<2880?Math.floor(n/60)+'h ago':Math.floor(n/1440)+'d ago'}
 let toastTimer;function toast(s){tsq('#toast').textContent=s;tsq('#toast').classList.add('show');clearTimeout(toastTimer);toastTimer=setTimeout(()=>tsq('#toast').classList.remove('show'),4500)}
 let previousFocus;function modal(title,body){previousFocus=document.activeElement;tsq('#modalTitle').textContent=title;tsq('#modalBody').innerHTML=body;tsq('#modalBackdrop').classList.add('open');tsq('#closeModal').focus()}function closeModal(){tsq('#modalBackdrop').classList.remove('open');previousFocus?.focus()}
-function navigate(v){  const event=/^lifts\/([a-z]+)\/event\/(\d{13})\/([^/]{1,450})$/.exec(v);  state.liftAlertContext=null;  if(event){   v='lifts/'+event[1];   try{state.liftAlertContext={area:event[1],time:new Date(Number(event[2])).toISOString(),name:decodeURIComponent(event[3])}}catch{}  }  const post=v.startsWith('blog/')?v.slice(5):null;if(post!==null)v='blog';const prior=state.view,previousArea=prior==='lifts'&&typeof liftView!=='undefined'?liftView.selected:prior==='mountains'?state.selectedResort:null;if(v==='today')v='overview';if(v==='storms')v='weather';if(v==='lifts'&&previousArea&&prior==='mountains')v='lifts/'+previousArea;const liftDetail=v.startsWith('lifts/')?v.slice(6):null;if(liftDetail)v='lifts';const weather=v==='weather',detail=v.startsWith('resort/')?v.slice(7):null;state.selectedResort=detail&&(resorts.some(r=>r.id===detail)||['alpine','rose'].includes(detail))?detail:null;if(detail)v='mountains';if(weather&&!tsq('#view-weather'))v='overview';if(!tsq('#view-'+v))v='overview';state.view=v;if(v==='overview'&&typeof refreshGeoMap==='function')refreshGeoMap();if(v==='mountains'&&typeof loadSnowReports==='function'){loadSnowReports();loadSupplemental('stations');loadSupplemental('forecast')}if(v==='roads'&&typeof loadSupplemental==='function'){loadSupplemental('chains');loadSupplemental('nevada')}if(v==='sources'&&typeof loadSupplemental==='function'){loadSnowReports();loadSupplemental('stations');loadSupplemental('forecast');loadSupplemental('chains');loadSupplemental('nevada')}tsqa('.view').forEach(e=>e.classList.toggle('active',e.id==='view-'+v));tsqa('.nav button').forEach(e=>e.classList.toggle('active',e.dataset.view===v));const target=v==='blog'?'blog'+(blogPost(post)?'/'+post:''):v==='lifts'?'lifts'+(liftDetail&&Object.hasOwn(liftAreas,liftDetail)?'/'+liftDetail:''):weather?'weather':state.selectedResort?'resort/'+state.selectedResort:v;if(location.hash!=='#'+target)historyReplace(target);const back=tsq('#backOverview');if(back)back.hidden=v==='overview'&&!weather;window.scrollTo({top:0,behavior:window.matchMedia?.('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'});if(weather&&v==='overview')tsq('#mountainForecast').scrollIntoView({behavior:'smooth',block:'start'});if(v==='mountains'){if(!state.selectedResort&&typeof closestFocusMountain==='function'&&closestFocusMountain())mountainArea=closestFocusMountain();renderResorts();if(typeof refreshMountainFocus==='function')refreshMountainFocus()}if(v==='lifts')openLiftView(liftDetail);if(typeof decisionView==='function')decisionView(v,previousArea);if(typeof renderGlobalFocus==='function')renderGlobalFocus();document.documentElement?.classList?.remove('ts-booting');if(v==='sources')renderSourceFreshness();if(v==='blog')openBlog(post);if(v==='cameras'&&!state.cameras.length)loadCameras();if(v==='history'||v==='alerts')loadMonitor({refreshHistory:v==='history'});if(v==='overview'){if(typeof loadLatestSignal==='function')loadLatestSignal();if(typeof loadSupplemental==='function')loadSupplemental('forecast');}if(v==='alerts'&&typeof loadPersonalSubscription==='function')loadPersonalSubscription()}
+let pendingSharedDay=null;
+function navigate(v){  const shared=/^lifts\/([a-z]+)\/trip\/(\d{4}-\d\d-\d\d)\/([a-z0-9_-]+)\/(2|4)\/(green|easy|any)\/(-|(?:[01]\d|2[0-3]):[0-5]\d)$/.exec(v);  if(shared&&Object.hasOwn(liftAreas,shared[1])){   const [,area,date,base,people,level,arrival]=shared;   v='lifts/'+area;   pendingSharedDay=parkingIsDay(date)&&date>=dayPlanToday()&&(base==='none'||Object.hasOwn(accessMap(area).bases,base))?{area,date,base,people:Number(people),level,arrival:arrival==='-'?'':arrival}:{area,expired:true};  }  const event=/^lifts\/([a-z]+)\/event\/(\d{13})\/([^/]{1,450})$/.exec(v);  state.liftAlertContext=null;  if(event){   v='lifts/'+event[1];   try{state.liftAlertContext={area:event[1],time:new Date(Number(event[2])).toISOString(),name:decodeURIComponent(event[3])}}catch{}  }  const post=v.startsWith('blog/')?v.slice(5):null;if(post!==null)v='blog';const prior=state.view,previousArea=prior==='lifts'&&typeof liftView!=='undefined'?liftView.selected:prior==='mountains'?state.selectedResort:null;if(v==='today')v='overview';if(v==='storms')v='weather';if(v==='lifts'&&previousArea&&prior==='mountains')v='lifts/'+previousArea;const liftDetail=v.startsWith('lifts/')?v.slice(6):null;if(liftDetail)v='lifts';const weather=v==='weather',detail=v.startsWith('resort/')?v.slice(7):null;state.selectedResort=detail&&(resorts.some(r=>r.id===detail)||['alpine','rose'].includes(detail))?detail:null;if(detail)v='mountains';if(weather&&!tsq('#view-weather'))v='overview';if(!tsq('#view-'+v))v='overview';state.view=v;if(v==='overview'&&typeof refreshGeoMap==='function')refreshGeoMap();if(v==='mountains'&&typeof loadSnowReports==='function'){loadSnowReports();loadSupplemental('stations');loadSupplemental('forecast')}if(v==='roads'&&typeof loadSupplemental==='function'){loadSupplemental('chains');loadSupplemental('nevada')}if(v==='sources'&&typeof loadSupplemental==='function'){loadSnowReports();loadSupplemental('stations');loadSupplemental('forecast');loadSupplemental('chains');loadSupplemental('nevada')}tsqa('.view').forEach(e=>e.classList.toggle('active',e.id==='view-'+v));tsqa('.nav button').forEach(e=>e.classList.toggle('active',e.dataset.view===v));const target=v==='blog'?'blog'+(blogPost(post)?'/'+post:''):v==='lifts'?'lifts'+(liftDetail&&Object.hasOwn(liftAreas,liftDetail)?'/'+liftDetail:''):weather?'weather':state.selectedResort?'resort/'+state.selectedResort:v;if(location.hash!=='#'+target)historyReplace(target);const back=tsq('#backOverview');if(back)back.hidden=v==='overview'&&!weather;window.scrollTo({top:0,behavior:window.matchMedia?.('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'});if(weather&&v==='overview')tsq('#mountainForecast').scrollIntoView({behavior:'smooth',block:'start'});if(v==='mountains'){if(!state.selectedResort&&typeof closestFocusMountain==='function'&&closestFocusMountain())mountainArea=closestFocusMountain();renderResorts();if(typeof refreshMountainFocus==='function')refreshMountainFocus()}if(v==='lifts')openLiftView(liftDetail);if(typeof decisionView==='function')decisionView(v,previousArea);if(typeof renderGlobalFocus==='function')renderGlobalFocus();document.documentElement?.classList?.remove('ts-booting');if(v==='sources')renderSourceFreshness();if(v==='blog')openBlog(post);if(v==='cameras'&&!state.cameras.length)loadCameras();if(v==='history'||v==='alerts')loadMonitor({refreshHistory:v==='history'});if(v==='overview'){if(typeof loadLatestSignal==='function')loadLatestSignal();if(typeof loadSupplemental==='function')loadSupplemental('forecast');}if(v==='alerts'&&typeof loadPersonalSubscription==='function')loadPersonalSubscription()}
 // Site sharing is public-only: never forward query strings, account links or access tokens.
 // The public address. It shows the same reports as this site and needs no account.
 const PUBLIC_SHARE_URL='https://huckfinn.ai/tahoe/';
@@ -1236,9 +1237,9 @@ function radarControls(){const root=tsq('#stormRadar');if(!root)return;root.inne
 function radarStop(){clearTimeout(radarState.timer);radarState.playToken=(radarState.playToken||0)+1;radarState.playing=false;const b=tsq('#radarPlay');if(b)b.textContent='Play'}
 async function radarAdvance(token){if(!radarState.playing||token!==radarState.playToken)return;if(document.hidden||!['overview','weather'].includes(state.view)){radarStop();return}radarState.index=(radarState.index+1)%radarState.frames.length;await radarFrame();if(radarState.playing&&token===radarState.playToken)radarState.timer=setTimeout(()=>radarAdvance(token),1100)}
 
-async function radarLoad(){radarStop();radarState.sequence++;radarState.frames=[];radarState.meta=null;radarState.checkedAt=0;tsq('#radarLayer').innerHTML='';radarState.frameLabel='';tsq('#radarFrameTime').textContent='Checking frame times…';tsq('#radarPlay').disabled=true;tsq('#radarPanel').hidden=false;tsq('#radarLoad').hidden=true;radarPaintExtent();tsq('#radarStatus').textContent='Checking radar archive and model run metadata…';try{const r=await fetch('/api/radar-meta',{signal:AbortSignal.timeout(20000)});if(!r.ok)throw Error();const d=await r.json();radarState.meta=d;radarState.checkedAt=Date.now();radarSelect()}catch{tsq('#radarFrameTime').textContent='Frame unavailable';tsq('#radarStatus').textContent='Radar metadata unavailable. No new frame can be verified. Use official NWS radar or retry.'}}
+async function radarLoad(){radarStop();radarState.sequence++;radarState.frames=[];radarState.meta=null;radarState.checkedAt=0;tsq('#radarLayer').innerHTML='';radarState.frameLabel='';tsq('#radarFrameTime').textContent='Checking frame times…';tsq('#radarPlay').disabled=true;tsq('#radarPanel').hidden=false;tsq('#radarLoad').hidden=true;radarPaintExtent();tsq('#radarStatus').textContent='Checking radar archive and model run metadata…';try{const r=await fetch('/api/radar-meta',{signal:AbortSignal.timeout(20000)});if(!r.ok)throw Error();const d=await r.json();radarState.meta=d;radarState.checkedAt=Date.now();radarSelect();if(!radarState.frames.length)tsq('#radarLoad').hidden=false}catch{tsq('#radarLoad').hidden=false;tsq('#radarFrameTime').textContent='Frame unavailable';tsq('#radarStatus').textContent='Radar metadata unavailable. No new frame can be verified. Use official NWS radar or retry.'}}
 function radarSelect(){radarStop();radarState.frameLabel='';tsq('#radarLayer').innerHTML='';const d=radarState.meta,mode=tsq('#radarMode').value,h=Number(tsq('#radarRange').value),past=mode==='past';if(!d)return;const latest=Date.parse(d.observedAt),now=Date.now();let frames=[],run=null;
- if(past&&Number.isFinite(latest)){const step=h<=2?10:h<=6?20:h<=12?30:60;const until=Math.floor(latest/(2*60000))*2*60000,start=until-h*3600000;for(let at=start;at<=until;at+=step*60000)frames.push({at,layer:'mrms::lcref-'+radarKey(at)});if(frames.at(-1)?.at!==until)frames.push({at:until,layer:'mrms::lcref-'+radarKey(until)})}
+ if(past&&d.observedAt&&Number.isFinite(latest)){const step=h<=2?10:h<=6?20:h<=12?30:60;const until=Math.floor(latest/(2*60000))*2*60000,start=until-h*3600000;for(let at=start;at<=until;at+=step*60000)frames.push({at,layer:'mrms::lcref-'+radarKey(at)});if(frames.at(-1)?.at!==until)frames.push({at:until,layer:'mrms::lcref-'+radarKey(until)})}
  if(!past){const runs=(d.models||[]).filter(r=>Number.isFinite(Date.parse(r.init))&&Number.isFinite(Date.parse(r.validThrough))).sort((a,b)=>Date.parse(b.init)-Date.parse(a.init));const target=now+h*3600000;run=runs.find(r=>Date.parse(r.validThrough)>=target)||runs.sort((a,b)=>Date.parse(b.validThrough)-Date.parse(a.validThrough))[0];if(run){let base=Date.parse(run.init),step=h<=6?15:h<=12?30:60;if(run.minutes>1080)step=60;let start=Math.ceil((now-base)/(step*60000))*step*60000+base,end=Math.min(target,Date.parse(run.validThrough));for(let at=start;at<=end;at+=step*60000){let minute=(at-base)/60000;frames.push({at,layer:'hrrr::REFP-F'+String(minute).padStart(4,'0')+'-'+radarKey(base)})}}}
  radarState.frames=frames;radarState.index=past?Math.max(0,frames.length-1):0;radarState.run=run;tsq('#radarPlay').disabled=frames.length<2;tsq('#radarSeek').max=String(Math.max(0,frames.length-1));tsq('#radarLegend').innerHTML=past?'Reflectivity (dBZ), precipitation intensity — not snow depth. Purple/blue = weaker, green/yellow = stronger.':'Model reflectivity and precipitation type · forecast, not radar measurement.';radarFrame();tsq('#radarStatus').textContent=frames.length?(past?'Latest archived radar '+dateTime(d.observedAt)+' · '+ago(d.observedAt)+' · '+frames.length+' sampled frames.':'Model initialized '+dateTime(run.init)+' · forecast through '+dateTime(run.validThrough)+' · '+frames.length+' frames'+(Date.parse(run.validThrough)<now+h*3600000?' · requested range extends past available run.':'')):'No verified frames available for this selection.'}
 // The radar archive can take several seconds for an older image. Wait for it,
@@ -1476,7 +1477,7 @@ function tripCorridors(area,base,approach){
  default:return [];
  }
 }
-function tripRoadMarkup(id){
+function tripRoadMarkup(id,northern=false){
  const ca=Object.hasOwn(info,id),row=ca?roadDisplay(state.roads?.find(r=>r.id===id)):null,nv=supplementalState.nevada,group=id==='SR-88'?nv?.data?.approach88:nv?.data?.groups?.find(g=>g.route===id),
   stamp=ca?row?.fetchedAt:nv?.data?.retrievedAt,source=ca?'https://roads.dot.ca.gov/?roadnumber='+id:'https://www.nvroads.com/roadconditions',
   label=ca?info[id].label+' · CA':id.startsWith('SR-')?id.replace('SR-','NV-'):id+' · NV';
@@ -1485,6 +1486,11 @@ function tripRoadMarkup(id){
  if(ca){
   if(current&&row&&(row.pointOnly||!row.stale&&!row.failedRefresh)&&!['unavailable','loading'].includes(row.status)&&row.report){
    summary=roadStatusLabel(row)||summary;detail=roadEvidence(row);urgent=['chains','closure','hold'].includes(row.status);
+   if(id==='89'&&northern){
+    const local=(row.points||[]).filter(p=>/Truckee|Olympic Valley|Squaw Valley|Alpine Meadows|Tahoe City/i.test(p.name));
+    const controls=local.map(p=>p.status+' · '+checkpointPlace(p)).join(', ');
+    summary='Truckee approach · '+(controls||'local checkpoints unconfirmed')+' · Full SR-89 bulletin · '+summary+(/Emerald Bay|Bliss/i.test(summary+' '+row.report)?' (Emerald Bay and Bliss are south of this approach)':'');
+   }
   }else if(row?.status==='loading')summary='Checking Caltrans…';
  }else if(current&&!nv?.failed&&!group?.unavailable&&group?.segments?.length){
   const reports=group.segments,known=reports.filter(s=>!nvStale(s)&&!nvUnknown(s)),conditions=[...new Set(known.flatMap(s=>[s.status,...(s.secondary||[])]).filter(s=>s&&s!=='No Report'))];
@@ -1544,8 +1550,8 @@ function skiBudget(day,roads){
 function surfaceContext(area,day){
  const entry=supplementalState.forecast,r=entry?.data?.reports?.find(x=>x.id===area),at=tripInstant(day,'08:00');
  if(!r||r.stale||entry.failed||r.unavailable||!mapFresh(r.issuedAt,720))return 'Freeze history unknown.';
- const night=r.periods?.find(p=>p.isDaytime===false&&Date.parse(p.endTime)<=at&&Date.parse(p.endTime)>at-6*3600000);
- const high=r.periods?.find(p=>p.isDaytime===true&&Date.parse(p.startTime)<at+8*3600000&&Date.parse(p.endTime)>at);
+ const night=r.periods?.find(p=>p.isDaytime!==true&&Date.parse(p.startTime)<at-6*3600000&&Date.parse(p.endTime)<=at&&Date.parse(p.endTime)>at-6*3600000);
+ const high=r.periods?.find(p=>p.isDaytime!==false&&Date.parse(p.startTime)<at+8*3600000&&Date.parse(p.endTime)>at);
  if(![night,high].every(p=>Number.isFinite(p?.temperature)&&p.temperatureUnit!=='C'))return 'Overnight or daytime forecast missing. Surface unknown.';
  return [day,r.elevation?r.elevation+' ft':'Forecast point','Night '+night.temperature+'°F','Day '+high.temperature+'°F',high.shortForecast,high.windSpeed,night.temperature<=32?(high.temperature>32?'Possible freeze and thaw':'Freezing air possible'):'Overnight low above freezing','Shade, grooming and snow temperature unverified'].filter(Boolean).join(' · ');
 }
@@ -1558,13 +1564,13 @@ function decisionSummary(area,base,day,roads,parking,weather,basis,report){
   const nv=supplementalState.nevada,g=id==='SR-88'?nv?.data?.approach88:nv?.data?.groups?.find(x=>x.route===id),fail=nv?.failed||!mapFresh(nv?.data?.retrievedAt,30);
   return id+' NV '+nvHeadline(g,fail).label+' '+nvCoverageText(g,fail);
  });
- return [liftAreas[area],accessMap(area).bases[base],day,tripChoices.approach,tripArrival(day),skiBudget(day,roads),parking.badge,basis.text,report?.issuedAt?dateTime(report.issuedAt):'',basis.mode==='live'?liftCount(report,'Open')+' lifts open':'',supplementalState.forecast?.failed?'Forecast unknown':weather.text,surfaceContext(area,day),...evidence].filter(Boolean).join(' · ');
+ return [liftAreas[area],accessMap(area).bases[base],day,tripChoices.approach,tripArrival(day),skiBudget(day,roads),parking.badge,basis.text,report?.issuedAt?dateTime(report.issuedAt):'',basis.mode==='live'?liftCount(report,'Open')+' lifts open':'',supplementalState.forecast?.failed?'Forecast unknown':weather.text,...evidence].filter(Boolean).join(' · ');
 }
 function decisionPanel(area,base,day,roads,parking,weather,basis,report){
  const legs=area==='kirkwood'&&tripChoices.approach==='east'?['SR-88',...roads]:roads;
  const prior=load('skiDecisions',[]),items=Array.isArray(prior)?prior.filter(x=>typeof x?.text==='string'&&Array.isArray(x.legs)).slice(0,5):[];
  const summary=decisionSummary(area,base,day,legs,parking,weather,basis,report);
- return '<article class="card trip-box"><h3>Trip check · personal estimates</h3><p>'+esc(skiBudget(day,legs))+'</p><p>'+esc(surfaceContext(area,day))+'</p><button class="btn light" data-pin-trip="'+esc(summary)+'" data-legs="'+esc(legs.join(','))+'">Save for comparison on this device</button>'+
+ return '<article class="card trip-box"><h3>Trip check · personal estimates</h3><p>'+esc(skiBudget(day,legs))+'</p><button class="btn light" data-pin-trip="'+esc(summary)+'" data-legs="'+esc(legs.join(','))+'">Save for comparison on this device</button>'+
  (items.length?'<details data-check-road="history"><summary>Compare '+items.length+' saved checks · historical only</summary>'+items.map(x=>'<p><strong>'+esc(dateTime(x.at))+' PT · Shared roads '+esc(legs.filter(r=>x.legs.includes(r)).join(', ')||'none modeled')+'</strong><br>'+esc(x.text)+'</p>').join('')+'<button class="textlink" data-clear-trip>Clear comparisons</button></details>':'')+'</article>';
 }
 function tripPlannerFields(area,base,day){
@@ -1626,7 +1632,7 @@ function tripBriefMarkup(area,base,day){
   '<div class="op-actions"><button type="button" data-trip-lifts class="btn light">Lifts &amp; terrain</button><button type="button" class="textlink" data-go="resort/'+area+'">Mountain report</button></div></article></div>'+
   '<div><article class="card trip-box"><div class="eyebrow">Roads now</div><h2>Approach to '+esc(lodge)+'</h2>'+tripTravelTime(day)+'<p class="op-note">These are current reports for selected corridors. Check the segments and direction for your drive. Other connecting roads may be unmonitored.</p>'+
   (roads.includes('89')&&tripChoices.approach!=='lake'?'<p>Truckee approach uses northern SR-89. Emerald Bay and Bliss are south of the ski access turnoffs. Check each restriction’s location.</p>':'')+
-  (area==='kirkwood'&&tripChoices.approach==='east'?tripRoadMarkup('SR-88'):'')+roads.map(tripRoadMarkup).join('')+
+  (area==='kirkwood'&&tripChoices.approach==='east'?tripRoadMarkup('SR-88'):'')+roads.map(id=>tripRoadMarkup(id,tripChoices.approach!=='lake'||/^Truckee(?:,? CA)?$/i.test(tripChoices.origin))).join('')+
   '<div class="op-actions"><a class="btn" data-trip-directions href="'+esc(route)+'" target="_blank" rel="noopener">Directions in Google Maps</a><button class="textlink" type="button" data-go="roads">All road reports</button></div>'+
   '<small>Changing the map origin only affects directions. Select an approach above to change these road reports.</small>'+
   '<div class="op-actions"><a class="textlink" href="https://quickmap.dot.ca.gov/" target="_blank" rel="noopener">Caltrans QuickMap</a><a class="textlink" href="https://www.nvroads.com/roadconditions" target="_blank" rel="noopener">Nevada 511</a></div></article></div></div>';
@@ -2405,7 +2411,7 @@ function dayPlanWeather(area,day){
  if(!r||r.unavailable||!r.periods?.length)return plain('No current forecast for this mountain, so check the weather and any storm warnings yourself.',r?.source);
  const w=planWeather(area,day,data);if(!w)return day>dayPlanToday()?plain('The forecast does not reach this day yet.',r.source):plain('The daytime forecast for today is over.',r.source);
  const at=v=>{const d=new Date(v),o={weekday:'short',hour:'numeric',timeZone:'America/Los_Angeles'};return d.toLocaleString('en-US',d.getUTCMinutes()?{...o,minute:'2-digit'}:o)},old=w.stale||Date.now()-Date.parse(w.issuedAt)>43200000;
- return {text:w.short+'. High near '+w.temperature+'°F. Wind '+w.wind+(w.gust?', gusts to '+w.gust+' mph':'')+'.'+(w.fresh?' New snow: '+w.fresh+'.':'')+(old?' This forecast is more than 12 hours old.':''),alerts:[...w.alerts.map(a=>a.event+(Date.parse(a.onset)>Date.now()?' from '+at(a.onset):'')+' until '+at(a.ends)),...(!w.alertsKnown?['Storm warnings could not be checked']:entry.at&&Date.now()-entry.at>3600000?['Storm warnings were last checked at '+new Date(entry.at).toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit',timeZone:'America/Los_Angeles'})]:[])],source:w.source};
+ return {text:w.short+'. High near '+w.temperature+'°F. Wind '+w.wind+(w.gust?', gusts to '+w.gust+' mph':'')+'.'+(w.fresh?' New snow: '+w.fresh+'.':'')+(old?' This forecast is more than 12 hours old.':mapFresh(w.issuedAt,720)&&!entry.failed?' '+surfaceContext(area,day):''),alerts:[...w.alerts.map(a=>a.event+(Date.parse(a.onset)>Date.now()?' from '+at(a.onset):'')+' until '+at(a.ends)),...(!w.alertsKnown?['Storm warnings could not be checked']:entry.at&&Date.now()-entry.at>3600000?['Storm warnings were last checked at '+new Date(entry.at).toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit',timeZone:'America/Los_Angeles'})]:[])],source:w.source};
 }
 // The roads in, as reported right now. They say nothing about a later day, so only today and tomorrow show them.
 const dayPlanRoads={heavenly:['50','SR-207'],kirkwood:['88'],palisades:['80','89'],alpine:['80','89'],northstar:['80','267'],rose:['28','SR-28','SR-431']},dayPlanNevada={'SR-28':'NV-28','SR-207':'Kingsbury Grade (NV-207), the way up to Stagecoach and Boulder','SR-431':'Mt. Rose Highway (NV-431)'};
@@ -2454,7 +2460,8 @@ function renderDayPlan(){
  const arrival=tsq('#dayPlanArrival');if(arrival&&arrival!==document.activeElement)arrival.value=dayPlan.arrival;
  tsqa('[data-plan-level]').forEach(b=>press(b,b.dataset.planLevel===dayPlan.level));
  const basis=dayPlanBasis(area,day),weather=dayPlanWeather(area,day),mine=accessBase(area),runs=dayPlanList(area,day,basis.mode),road=dayPlanRoad(area,day),backups=mine?dayPlanBackupLines(area,mine,day,basis.mode):[];
- dayPlanShow('<h4>'+esc(dayPlanLabel(day))+(dayPlan.arrival?' · Arrival '+esc(tripArrival(day)):'')+'</h4><p class="plan-weather">'+esc(weather.text)+' <a class="textlink" href="'+esc(weather.source)+'" target="_blank" rel="noopener">NWS forecast</a></p>'+(weather.alerts.length?'<p class="access-headline access-one">'+esc(weather.alerts.join('. '))+'.</p>':'')+(road?'<p class="plan-weather">'+esc(road)+' <button type="button" class="textlink" data-go="roads">Road reports</button></p>':'')+
+ const offer=pendingSharedDay?.area===area?pendingSharedDay:null;
+ dayPlanShow((offer?offer.expired?'<p>Shared date or lodge unavailable. Showing your own plan.</p>':'<p>Shared trip · '+esc([offer.date,accessMap(area).bases[offer.base]||'No lodge',offer.arrival||'No arrival',offer.people===4?'4+ people':'1–3 people',dayPlanLevels[offer.level]].join(' · '))+'</p><button class="btn light" data-use-day>Apply shared choices</button>':'')+'<h4>'+esc(dayPlanLabel(day))+(dayPlan.arrival?' · Arrival '+esc(tripArrival(day)):'')+'</h4><p class="plan-weather">'+esc(weather.text)+' <a class="textlink" href="'+esc(weather.source)+'" target="_blank" rel="noopener">NWS forecast</a></p>'+(weather.alerts.length?'<p class="access-headline access-one">'+esc(weather.alerts.join('. '))+'.</p>':'')+(road?'<p class="plan-weather">'+esc(road)+' <button type="button" class="textlink" data-go="roads">Road reports</button></p>':'')+
   (basis.mode==='shut'?'<p class="access-headline access-cut">'+esc(basis.text)+'</p>':'<p class="op-note">'+esc(basis.text)+'</p>')+(runs?'<p class="plan-weather">'+esc(runs)+'</p>'+dayPlanNamed(area,area):'')+dayPlanRows(area,day,basis.mode,true)+
   (backups.length?'<h4>Plan B from '+esc(accessMap(area).bases[mine])+'</h4>'+backups.map(k=>'<p class="'+(k.down?'access-headline access-cut':'plan-backup')+'">'+esc(k.text)+'</p>').join(''):'')+(basis.mode==='shut'?'':dayPlanPicker(area,mine))+
   '<button type="button" class="btn light" data-plan-share>Share this plan</button>'+dayPlanSource(area));
@@ -2464,7 +2471,7 @@ function dayPlanText(area){
  dayPlanSeen={};const day=dayPlanDay(),basis=dayPlanBasis(area,day),weather=dayPlanWeather(area,day),map=accessMap(area),mine=accessBase(area),bases=mine?[mine]:dayPlanBases(area),lines=mine?dayPlanBackupLines(area,mine,day,basis.mode).map(k=>k.text).join(' '):'';
  return [liftAreas[area]+', '+dayPlanLabel(day)+(dayPlan.arrival?' · Arrival '+tripArrival(day):'')+' ('+(dayPlan.people===4?'4 or more':'1 to 3')+' in the car)',[weather.text,...weather.alerts.map(a=>a+'.')].join(' '),dayPlanRoad(area,day),basis.text,dayPlanList(area,day,basis.mode),
   ...bases.map(b=>{const p=dayPlanPark(area,b,day);return [map.bases[b]+':',p.text,p.booking?'Book at '+p.booking.label+'.':'',...(mine?p.details:[]),dayPlanReach(area,b,basis.mode),dayPlanRuns(area,b,basis.mode)].filter(Boolean).join(' ')}),
-  lines?'Plan B: '+lines:'','Check with the resort before you go: '+parkingFor(area,bases[0],day,dayPlan.people).source,PUBLIC_SHARE_URL+'#lifts/'+area].filter(Boolean).join('\n');
+  lines?'Plan B: '+lines:'','Check with the resort before you go: '+parkingFor(area,bases[0],day,dayPlan.people).source,PUBLIC_SHARE_URL+'#lifts/'+area+'/trip/'+[day,mine||'none',dayPlan.people,dayPlan.level,dayPlan.arrival||'-'].join('/')].filter(Boolean).join('\n');
 }
 async function shareDayPlan(){const text=dayPlanText(liftView.selected);if(typeof navigator.share==='function'){try{await navigator.share({title:'Plan for '+liftAreas[liftView.selected],text});return}catch(error){if(error?.name==='AbortError')return}}try{if(typeof navigator.clipboard?.writeText==='function'){await navigator.clipboard.writeText(text);toast('Plan copied. Paste it into a message.');return}}catch{}modal('Copy this plan','<p>Select the text and copy it.</p><textarea class="plan-copy" aria-label="Your plan as text" readonly rows="12">'+esc(text)+'</textarea>');const box=tsq('.plan-copy');box?.focus?.();box?.select?.()}
 // The page refreshes every minute. Leave the card alone when nothing changed, keep open what the reader opened, and keep their place.
@@ -2474,7 +2481,16 @@ function dayPlanShow(html){
 }
 // The same rules inside the trip brief, for the day the card is set to.
 function dayPlanTrip(area){return accessMap(area)?'<section id="tripParking"><h3>Parking on '+esc(dayPlanLabel(dayPlanDay()))+'</h3>'+dayPlanRows(area,dayPlanDay())+dayPlanSource(area)+'</section>':''}
-document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;if(b.dataset.planDay){dayPlan.pick=dayPlanShift(dayPlanToday(),Number(b.dataset.planDay));save('skiDate',dayPlan.pick);renderDayPlan()}if(b.dataset.planPeople){dayPlan.people=Number(b.dataset.planPeople)===4?4:2;save('planPeople',dayPlan.people);renderDayPlan()}if(Object.hasOwn(dayPlanLevels,b.dataset.planLevel||'')){dayPlan.level=b.dataset.planLevel;save('planLevel',dayPlan.level);renderDayPlan()}if('planShare' in b.dataset)shareDayPlan()});
+document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;if(b.hasAttribute?.('data-use-day')&&pendingSharedDay?.area===liftView.selected&&!pendingSharedDay.expired){
+ const {area,date,base,people,level,arrival}=pendingSharedDay;
+ if(date<dayPlanToday()){pendingSharedDay.expired=true;renderDayPlan();return}
+ pendingSharedDay=null;
+ Object.assign(dayPlan,{pick:date,people,level,arrival});
+ for(const k of Object.keys(tripBudget))tripBudget[k]='';
+ if(base!=='none'){accessBases[accessMapId(area)]=base;tripChoices.area=area;tripChoices.base=base}
+ renderLiftList();renderDayPlan();return;
+}
+if(b.dataset.planDay){dayPlan.pick=dayPlanShift(dayPlanToday(),Number(b.dataset.planDay));save('skiDate',dayPlan.pick);renderDayPlan()}if(b.dataset.planPeople){dayPlan.people=Number(b.dataset.planPeople)===4?4:2;save('planPeople',dayPlan.people);renderDayPlan()}if(Object.hasOwn(dayPlanLevels,b.dataset.planLevel||'')){dayPlan.level=b.dataset.planLevel;save('planLevel',dayPlan.level);renderDayPlan()}if('planShare' in b.dataset)shareDayPlan()});
 tsq('#dayPlanArrival')?.addEventListener('change',e=>{tripWorkspaceChange('arrival',e.target.value);renderDayPlan()});
 tsq('#dayPlanDate')?.addEventListener('change',e=>{const day=e.target.value;if(!/^\d{4}-\d{2}-\d{2}$/.test(day))return;if(day<dayPlanToday()){toast('Pick today or a later day.');e.target.value=dayPlanDay();return}dayPlan.pick=day;save('skiDate',day);renderDayPlan()});
 // Clearing the box goes back to the day the card is showing.
@@ -3020,6 +3036,7 @@ function locationFailure(reason){
  clearLocationRequest();
  const {ios,standalone,embedded,safari,webKit}=locationDevice();
  const messages={
+  imprecise:'Location uncertainty exceeds 5 km. Choose a town or resort instead.',
   denied:'Location access is blocked.',
   policy:'This view blocks location access.',
   insecure:'Location needs a secure page.',
@@ -3084,7 +3101,7 @@ function renderLocalFocus(){
  const alerts=mapAdvisoriesFor(window);
  const resortHTML=mountains.map(m=>{
   const report=snowSnapshot?.reports?.find(r=>r.id===m.id),stations=snowStations(report),fresh=report&&!report.unavailable&&!snowIsPrior(report);
-  const past=geoMap.pastDays||1,measured=fresh?stations.map(x=>({name:x.name,w:pastSnowWindows(x)[past-1]})).filter(x=>x.w.range).map(x=>esc(x.name)+': '+esc(x.w.display)+(x.w.kind==='bounded'?' (bounded)':'')).join(' · '):'';
+  const past=geoMap.pastDays||1,measured=fresh?stations.map(x=>({name:x.name,w:pastSnowWindows(x)[past-1]})).filter(x=>x.w.range||x.w.kind==='qualified').map(x=>esc(x.name)+': '+esc(x.w.display)+(x.w.kind==='bounded'?' (bounded)':'')).join(' · '):'';
   const f=geoMap.forecast?.reports?.find(r=>r.id===m.id),w=f?.windows?.find(w=>w.days===days),ok=f&&mapForecastFresh(f)&&Number.isFinite(w?.inches);
   const lift=liftView.reports[m.id],liftOK=Array.isArray(lift?.lifts)&&lift.lifts.length&&!liftOlder(lift);
   const newer=ok&&newerRegionalWatch(f,w,alerts);
@@ -3166,6 +3183,7 @@ function requestLocalPosition(){
   const c=pos?.coords,at=pos?.timestamp;
   if(!Number.isFinite(c?.latitude)||!Number.isFinite(c.longitude)||Math.abs(c.latitude)>90||Math.abs(c.longitude)>180||
      !Number.isFinite(at)||at>Date.now()+300000||Date.now()-at>=FOCUS_TTL){fail('unavailable');return}
+  if(Number.isFinite(c.accuracy)&&c.accuracy>5000){fail('imprecise');return}
   geoMap.locReload=false;
   setLocalFocus({kind:'device',name:'Current device location',lat:c.latitude,lon:c.longitude,accuracy:c.accuracy,at:new Date(at).toISOString()});
   if(dialog.open)dialog.close();
@@ -3218,6 +3236,7 @@ function pastSnowRange(value){
  const a=String(value).trim().split(/\s*[-–]\s*/).map(Number),lo=a[0],hi=a[a.length-1];
  return Number.isFinite(lo)&&Number.isFinite(hi)&&lo<=hi?{lo,hi}:null;
 }
+function snowQualifier(v){return /^(?:T|Trace)$/i.test(v)?'Trace':/^<(?:\d+(?:\.\d+)?|\.\d+)$/.test(v)?v+'″':''}
 function pastSnowAmount(r){return r?String(r.lo)+(r.hi!==r.lo?'–'+r.hi:'')+'″':'?'}
 function pastSnowWindows(station){
  const keys={1:'last24',2:'last48',3:'last72',4:'last4',5:'last5',6:'last6',7:'last7'};
@@ -3226,6 +3245,8 @@ function pastSnowWindows(station){
  const consistent=official.every(a=>official.every(b=>a.days>=b.days||a.range.lo<=b.range.hi));
  return Array.from({length:7},(_,i)=>{
   const days=i+1,exact=official.find(w=>w.days===days);
+  const display=snowQualifier(station?.[keys[days]]);
+  if(display)return {days,kind:'qualified',range:null,display,note:'Reported without an exact amount. Excluded from totals.'};
   if(exact)return {days,kind:'reported',range:exact.range,display:pastSnowAmount(exact.range),note:'Official '+days+'-day new snowfall'};
   const lower=official.filter(w=>w.days<days).at(-1),upper=official.find(w=>w.days>days);
   if(consistent&&lower&&upper&&lower.range.lo<=upper.range.hi){
@@ -3247,7 +3268,7 @@ function buildGeoRecords(){
  }
  if(geoMap.pastDays)for(const id of FOCUS_RESORT_IDS){
   const area=FOCUS_AREAS[id],report=snowSnapshot?.reports?.find(s=>s.id===id),station=pastSnowStation(report);
-  const windows=pastSnowWindows(station),w=windows[geoMap.pastDays-1],known=!!(report&&!report.unavailable&&w.range&&Date.parse(report.issuedAt)<=Date.now()+300000),older=known&&snowIsPrior(report);
+  const windows=pastSnowWindows(station),w=windows[geoMap.pastDays-1],known=!!(report&&!report.unavailable&&(w.range||w.kind==='qualified')&&Date.parse(report.issuedAt)<=Date.now()+300000),older=known&&snowIsPrior(report);
   const label=known?w.display+' · Past '+geoMap.pastDays+(geoMap.pastDays===1?' day':' days')+(w.kind==='bounded'?' · bounded':'')+(older?' · prior report':' · report')+' dated '+dateTime(report.issuedAt):snowRead?'Loading resort report…':'Not published';
   records.push({kind:'pastSnowfall',name:area.name,short:mapForecastLabels[id],label,displayValue:known?w.display:'?',known,older,bounded:w.kind==='bounded',at:report?.issuedAt,window:w,windows,station:station?.name,stationDetails:snowStations(report),extra:station?(station.name+(station.locationsNote?' · '+station.locationsNote:'')+' · '+w.note):'No verified resort snowfall report',source:report?.source||null,area:id,lat:area.lat,lon:area.lon,color:known?(older?'#526b70':'#087b75'):'#546c75'});
  }
@@ -3290,7 +3311,7 @@ function showGeoDetail(indices){
   }
   if(r.kind==='pastSnowfall'){
    shown+='<p class="more">The source report supplies rolling periods, not necessarily exact start/end timestamps. Map pin indicates the resort area, not the precise measuring stake. '+(r.older?'Older report; current totals not verified.':'')+'</p>';
-   shown+=(r.stationDetails.length?r.stationDetails.map(st=>'<div class="category-report"><h4>'+esc(st.name)+(st.name===r.station?' · map circle':'')+'</h4>'+pastSnowWindows(st).map(w=>'<p><strong>'+w.days+'d: '+(w.range?esc(w.display):'Not reported')+'</strong> · '+esc(w.note)+'</p>').join('')+'</div>').join(''):'<p>No measuring station available.</p>');
+   shown+=(r.stationDetails.length?r.stationDetails.map(st=>'<div class="category-report"><h4>'+esc(st.name)+(st.name===r.station?' · map circle':'')+'</h4>'+pastSnowWindows(st).map(w=>'<p><strong>'+w.days+'d: '+(w.range||w.kind==='qualified'?esc(w.display):'Not reported')+'</strong> · '+esc(w.note)+'</p>').join('')+'</div>').join(''):'<p>No measuring station available.</p>');
   }
   if(r.kind==='station'){const report=snowSnapshot?.reports?.find(s=>s.id===r.area);if(report&&!report.unavailable){shown+='<p><strong>Nearby resort snow report</strong> · '+esc(dateTime(report.issuedAt))+(snowIsPrior(report)?' · older report':'')+'</p>'+snowStations(report).map(v=>'<p>'+esc(v.name)+': '+(report.id==='rose'?'New snow (period unspecified) '+snowValue(v.newSnow):'24h new snow '+snowValue(v.last24))+' · depth '+esc(v.base??'Not reported')+(v.base!=null?'″':'')+'</p>').join('')+'<a class="textlink" href="'+esc(report.source)+'" target="_blank" rel="noopener">Official resort report</a>'}}
   return shown+'</div>';
@@ -3492,7 +3513,7 @@ function wxMeasured(c,key,includeHistory=false){
  if(!Number.isFinite(Date.parse(c.snow.issuedAt))||Date.parse(c.snow.issuedAt)>Date.now()+300000)return wxSmall('Time unverified','wx-older');
  if(key==='overnight'&&wxNightReset(c.id,c.station,c.old))return wxSmall('Awaiting update','wx-older');
  const v=key==='overnight'?c.station?.sinceLiftsClosed??c.station?.overnight:c.station?.[key];
- if(!pastSnowRange(v))return wxSmall(v==null||v===''?'Not published':'Unverified','wx-faded');
+ if(!pastSnowRange(v)&&!snowQualifier(v))return wxSmall(v==null||v===''?'Not published':'Unverified','wx-faded');
  return (previous?wxSmall('Prior '+wxInches(v),'wx-older'):wxValue(v))+(key==='overnight'&&c.station?.sinceLiftsClosed!=null?wxSmall('Since close'):'');
 }
 function sixAreaTable(mode='today'){

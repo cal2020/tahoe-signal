@@ -38,3 +38,24 @@ test('trace and upper bounds survive source parsing and since-close reaches phon
  const snapshot=pushSnapshot({kind:'snow',area:'alpine'},{snow:{reports:[{id:'alpine',issuedAt:now,stations:[{name:'Top',sinceLiftsClosed:7}]}]}},Date.parse(now));
  assert.equal(snapshot['Top Since lifts closed'],'7″');
 });
+test('shared choices need consent and never include the private map origin',async()=>{
+ const a=page({now});await a.settle();
+ a.run("tripChoices.origin='Private address'; dayPlan.level='green';dayPlan.arrival='09:30'");
+ const url=a.run("dayPlanText('heavenly')").split('#').at(-1);
+ assert.ok(!url.includes('Private'));assert.match(url,/green\/09:30$/);
+ a.run("dayPlan.level='any';navigate("+JSON.stringify(url)+")");
+ assert.equal(a.run('pendingSharedDay.level'),'green');assert.equal(a.run('dayPlan.level'),'any');
+});
+test('display-only snow qualifiers cannot enter computed rolling totals',async()=>{
+ const a=page({now});await a.settle();
+ for(const value of ['Trace','<0.5']){
+  const w=a.run('pastSnowWindows({last24:'+JSON.stringify(value)+'})[0]');
+  assert.equal(w.range,null);assert.ok(w.display.startsWith(value));
+ }
+});
+test('Truckee ski access highlights local checks separately from southern closures',async()=>{
+ const a=page({now});await a.settle();
+ a.run("roadDisplay=()=>({status:'closure',fetchedAt:new Date().toISOString(),report:'Emerald Bay closed',points:[{name:'Olympic Valley',status:'R-2'}]});roadEvidence=()=>'';roadStatusLabel=()=>'Closed at Emerald Bay'");
+ assert.match(a.run("tripRoadMarkup('89',true)"),/Truckee approach · R-2.*south of this approach/);
+ assert.doesNotMatch(a.run("tripRoadMarkup('89',false)"),/south of this approach/);
+});
