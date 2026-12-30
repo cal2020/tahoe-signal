@@ -13,7 +13,7 @@ async function weather(reports=[]){
  return a;
 }
 
-test('Storm watch separates timestamps, fixes archived lift text and counts hidden lines independently of checkpoints',async()=>{
+test('Storm watch separates timestamps, fixes archived lift text and displays all report lines and separates road and resort updates',async()=>{
  const a=await weather();
  const post={categories:['lifts'],text:'Kirkwood Conditions – 2:20 | Lift UpdatenChair 6 has been placed on a WIND HOLD with NO ETO.nHolds are reevaluated every 30 minutes.'};
  const event={id:'post1',road:'resort:kirkwood',kind:'operations-post',time:'2026-12-29T22:20:00Z',report:JSON.stringify(post)};
@@ -23,7 +23,7 @@ test('Storm watch separates timestamps, fixes archived lift text and counts hidd
  assert.match(html,/Chair 6 has been placed on a WIND HOLD with NO ETO\.\nHolds are reevaluated/);
  assert.doesNotMatch(html,/UpdatenChair|\.nHolds|Kirkwood Conditions/);
  assert.match(html,/PT<\/small> <strong>SR-267/);
- assert.match(html,/\+2 more report lines<\/summary>.*South.*Bulletin differs/);
+ assert.match(html,/Road updates.*R-2 at 2 checkpoints.*North.*South.*Bulletin differs/);assert.match(html,/Resort updates.*Kirkwood/);assert.doesNotMatch(html,/<details>/);
  assert.match(html,/data-compare="post1"/);
 });
 

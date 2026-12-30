@@ -93,3 +93,41 @@ test('a successful GPS update has persistent visible feedback even when coordina
  button.onclick();calls[2].yes({coords:{latitude:40,longitude:-100,accuracy:20},timestamp:a.clock.now});
  assert.equal(a.elements.get('globalFocusLabel').textContent,'Outside Tahoe');assert.match(a.elements.get('toast').textContent,/outside Tahoe coverage/i);
 });
+
+test('Vallejo GPS confirmation separates location from Tahoe weather and allows choosing a named origin privately',async()=>{
+ const calls=[],a=page({now:'2026-12-30T21:50:00Z',device:{geolocation:{getCurrentPosition(yes,no,options){calls.push({yes,no,options})}}}});await a.settle();
+ a.run("setLocalFocus(focusArea('south-lake'))");
+ a.elements.get('localUsePosition').onclick();
+ assert.match(a.elements.get('locationReceiptTitle').textContent,/Requesting/);
+ assert.equal(calls[0].options.enableHighAccuracy,true);
+ calls[0].yes({coords:{latitude:38.104,longitude:-122.256,accuracy:30},timestamp:a.clock.now});
+ assert.equal(a.elements.get('globalFocusLabel').textContent,'Near Vallejo');
+ assert.match(a.elements.get('locationReceiptTitle').textContent,/Location updated · 1:50:00 PM PT/);
+ assert.match(a.elements.get('locationReceiptDescription').textContent,/Outside Tahoe coverage.*not your location/);
+ assert.equal(a.elements.get('globalLocationReceipt').hidden,false);
+ assert.deepEqual(JSON.parse(a.storage.get('tahoeFocusArea')),{id:'vallejo',fromDevice:true});
+ assert.equal(a.run('focusRouteIds().length'),0);
+ a.run("useTripOrigin('Vallejo, CA')");
+ assert.equal(a.run('tripChoices.approach'),'west');
+ assert.match(a.run('tripOriginExplanation()'),/Recognized Vallejo/);
+ a.run("useTripOrigin('Reno, NV')");assert.equal(a.run('tripChoices.approach'),'east');
+ a.run("useTripOrigin('Unrecognized address')");assert.match(a.run('tripOriginExplanation()'),/selected approach/);
+});
+test('recent road updates retain removed notices with no false clearance and visible linked incident details',async()=>{
+ const a=page({now});await a.settle();
+ const line='CHP 261230GG0746 · Dec 30, 7:00 AM PT · WB · I80 W / Vista · 1125-Traffic Hazard · https://m.chp.ca.gov/incident.aspx?id=261230GG0746';
+ const e={road:'80',kind:'change',id:'update',old_status:'advisory',new_status:'advisory',time:now,old_report:'Chains required\n'+line,report:'Chains required'};
+ a.run('state.latestServerEvents=[normaliseEvent('+JSON.stringify(e)+')]');
+ const html=a.run('wxRecent()');
+ assert.match(html,/Road updates/);assert.match(html,/No longer listed \(not confirmation of clearance\)/);assert.match(html,/CHP source/);
+ assert.doesNotMatch(html,/more report lines|See change/);
+});
+test('map records use red only at source-reported closure coordinates, amber chain controls and actual CHP coordinates',async()=>{
+ const a=page({now});await a.settle();
+ const recordTime={recordDate:'2026-12-30',recordTime:'07:55:00'};
+ a.run('supplementalState.chains={data:{points:'+JSON.stringify([{route:'SR-89',name:'Bliss',status:'RC',lat:38.98,lon:-120.1,recordTime},{route:'I-80',name:'Donner',status:'R-2',lat:39.32,lon:-120.3,recordTime}])+'}};state.chp='+JSON.stringify({retrievedAt:now,incidents:[{id:'261230GG0746',road:'80',type:'Traffic Hazard',direction:'WB',location:'Donner',reportedAt:now,point:{lat:39.32,lon:-120.3}},{id:'nomap',road:'80',type:'Traffic Hazard',direction:'WB',location:'Unknown',reportedAt:now}]}) );
+ const all=JSON.parse(a.run('JSON.stringify(buildGeoRecords())'));
+ assert.equal(all.find(x=>x.closure).color,'#b84135');
+ assert.equal(all.find(x=>x.kind==='chains'&&!x.closure).color,'#ad6a16');
+ assert.equal(all.filter(x=>x.kind==='traffic').length,1);
+});
