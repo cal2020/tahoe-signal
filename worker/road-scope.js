@@ -10,6 +10,9 @@ const beginsNotice=/^(?:\*\*For (?:Eastbound|Westbound|Northbound|Southbound) Tr
 // A very long line gets the simple split, because looking back from every "and" takes too long there.
 const noticeClauses=line=>String(line).split(String(line).length>1500?/;\s*|\s+-\s+|\s+(?:but|however|and|while|except that)\s+/i:/;\s*|\s+-\s+|\s+(?:but|however|while|except that)\s+|(?<=\b(?:is|are|was|were|be|has|have|will|remains?|closed|reopened|held|reduced|required)\b.*)\s+and\s+/i);
 const closedClause=/\b(?:is|are|remains?) closed\b|closed to all|closed from|closed at/i;
+// An explicit tractor/trailer ban is not a passenger-car mainline closure.
+const vehicleClause=c=>/\bclosed\s+(?:(?:east|west|north|south)bound\s+)?to\s+(?:(?:all|eastbound|westbound|northbound|southbound|single|dual|drive|axle|commercial|large|heavy)\s+)*(?:tractor[- ]semitrailers?|truck[- ]trailers?|trucks?|commercial vehicles?)\b/i.test(c)&&!(/\b(?:all traffic|all vehicles|passenger (?:cars|vehicles))\b/i.test(c));
+const unresolvedTemplate=c=>/\((?:direction|location|county|reason|route|time|date)\)|\{\{[^}]+\}\}/i.test(c);
 const localFacility=/^(?:(?!(?:from|at|to|near|of|between|via|past|beyond|by|before|after|traffic|highway|interstate|freeway|closed)\b)\S+\s+){0,6}?(?:connectors?|(?:on|off)[- ]?ramps?|ramps?|rest areas?|vista points?)\b/i;
 const numberedLane=/^(?:the\s+)?(?:(?:east|west|north|south)bound\s+)?(?:number\s+)?(?:\d|one|two|right|left|center|middle)\s+(?:(?:east|west|north|south)bound\s+|right\s+|left\s+|center\s+)?lanes?\b/i;
 // Every part of a shared subject has to be local, or only a name in front of the last one: "The Donner Summit and
@@ -24,10 +27,10 @@ const resolvedClause=c=>!activeClause.test(c)&&(/\bno longer\b/i.test(c)||(/\bre
 const seasonalLine=/(?:for the winter|seasonal closure|closed for (?:the )?season)/i;
 export const isLocalClosure=line=>{const closed=noticeClauses(line).filter(c=>closedClause.test(c)&&!resolvedClause(c));return closed.length>0&&closed.every(localClause)};
 export function routeStatus(input){
- const lines=String(input).split('\n'),live=lines.flatMap(noticeClauses).filter(c=>!resolvedClause(c)),report=live.join('\n');
- if(lines.filter(l=>!seasonalLine.test(l)).flatMap(noticeClauses).some(c=>closedClause.test(c)&&!resolvedClause(c)&&!localClause(c)))return 'closure';
+ const lines=String(input).split('\n').filter(l=>!unresolvedTemplate(l)),live=lines.flatMap(noticeClauses).filter(c=>!resolvedClause(c)),report=live.join('\n');
+ if(lines.filter(l=>!seasonalLine.test(l)).flatMap(noticeClauses).some(c=>closedClause.test(c)&&!resolvedClause(c)&&!localClause(c)&&!vehicleClause(c)))return 'closure';
  if(/\b(?:chains?|traction (?:devices?|tires?)|snow tires?)\b(?:(?!\b(?:not?|no longer)\b)[^.;\n]){0,60}?\brequired\b|chain control/i.test(report))return 'chains';
- if(live.some(localClause)||/advisory|traffic control|controlled traffic|one[- ]way traffic|traffic is being held|reduced to (?:\d|one|two) lanes?|trucks are required|construction|restricted|not recommended|not verified|for the winter|seasonal closure|closed for (?:the )?season/i.test(report))return 'advisory';
+ if(live.some(c=>localClause(c)||vehicleClause(c))||/advisory|traffic control|controlled traffic|one[- ]way traffic|traffic is being held|reduced to (?:\d|one|two) lanes?|trucks are required|construction|restricted|not recommended|not verified|for the winter|seasonal closure|closed for (?:the )?season/i.test(report))return 'advisory';
  return /no traffic restrictions/i.test(report)?'clear':'report';
 }
 export function scopedRoadReport(id,body){
@@ -56,6 +59,7 @@ export function scopedRoadReport(id,body){
    // Caltrans currently lists one SR-89-only chain segment under I-80.
    if(id==='80'&&/Bliss State Park/i.test(s)){omitted++;continue}
    if(/^Please research chain control/i.test(s))continue;
+   if(unresolvedTemplate(s)){ambiguous++;continue}
    // A previously split construction predicate has no verified geographic location.
    if(/^(?:is )?closed from \d{3,4} hrs/i.test(s)&&!inTahoe.test(s)){ambiguous++;continue} // source-wide boilerplate
    if(outsideTahoe.test(s)&&inTahoe.test(s)){ambiguous++;continue}
@@ -67,6 +71,15 @@ export function scopedRoadReport(id,body){
  }
  const report=accepted.join('\n')||(omitted||ambiguous?'No Tahoe segment restriction is verified from this report. Check the full official source and QuickMap.':'No traffic restrictions are reported for this area.');
  return {report:ambiguous?report+'\nSome mixed-region notices were not verified for Tahoe; check the full official source.':report,status:routeStatus(report+((ambiguous||!accepted.length&&omitted)?' not verified':'')),omitted,ambiguous};
+}
+// Downstream return notices are not resort-access restrictions. Preserve only
+// named corridor locations on I-80 and US-50, including explicit directions.
+export function scopedReturnReport(id,body){
+ if(!['80','50'].includes(id))return null;
+ const matched=/\b(?:West Sacramento|Sacramento|Yolo|Solano|Vacaville|Fairfield|Davis|Vallejo|Roseville|Auburn|Carquinez|Cordelia|Rancho Cordova|Folsom|El Dorado Hills|Placerville|Reed Ave|Yolo\/Napa)\b/i;
+ const unrelated=/\b(?:Richmond|Oakland|Berkeley|Emeryville|San Francisco|Bay Bridge)\b/i;
+ const lines=[];let direction='';for(const raw of String(body).split(/\n+/)){let s=raw.trim();const heading=s.match(/^(\*\*For (?:Eastbound|Westbound|Northbound|Southbound) Traffic:)\s*/i);if(heading){direction=heading[1];s=s.slice(heading[0].length)}if(/^\[/.test(s)){direction='';s=s.replace(/^\[[^\]]+\]\s*/, '')}if(!matched.test(s)||unrelated.test(s)||unresolvedTemplate(s))continue;lines.push((direction?direction+' ':'')+s)}
+ return {report:lines.join('\n')||'No geographically matched downstream bulletin notice. Verify Caltrans and CHP; not an all-clear.',status:lines.length?routeStatus(lines.join('\n')):'report'};
 }
 
 export const roadStatusWords={hold:'traffic held',clear:'no restrictions',chains:'chain controls',closure:'closure reported',advisory:'advisory',report:'report updated',unavailable:'unavailable'};

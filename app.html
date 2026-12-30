@@ -638,22 +638,25 @@ function checkpointTime(point){
 function checkpointPlace(p){return [p.direction,p.name].filter(Boolean).join(' · ')||'Checkpoint'}
 // Caltrans districts whose checkpoints cover each highway.
 const checkpointDistricts={'80':[3],'50':[3],'88':[3,10],'89':[3,10],'267':[3],'28':[3]};
+function checkpointCode(value){const code=String(value||'').trim().toUpperCase();return code==='ROAD CLOSED'?'RC':code;}
+const knownCheckpoint=/^(?:R-[0-3]|R-1M|HT|RC|MIN|MAX|TTSD|TS|TTA|TTS|ESC|VM|W)$/;
 function checkpointsVerified(id,feed,route){
  const data=feed?.data;if(!Array.isArray(data?.points)||!mapFresh(data.retrievedAt,30))return false;
  if((data.districts||[]).some(d=>d.unavailable&&checkpointDistricts[id].includes(d.district)))return false;
  const points=data.points.filter(p=>p?.route===route);
- return points.length>0&&points.every(p=>/^(R-[0-3]|HT|RC|MIN|MAX|TTSD|TS)$/.test(p.status)&&mapFresh(checkpointTime(p),30));
+ return points.length>0&&points.every(p=>knownCheckpoint.test(checkpointCode(p.status))&&mapFresh(checkpointTime(p),30));
 }
 function reconcileCheckpointStatus(r,feed,route,closureLabel,showTime){
  if(!r||r.displayReady)return r;
  const current=!r.failedRefresh&&!r.stale&&!['unavailable','loading'].includes(r.status)&&mapFresh(r.fetchedAt,30);
  const base=current||r.status==='loading'?r:{...r,status:'unavailable',report:'Current highway report unavailable. Verify with Caltrans.'};
- const points=feed?.data?.points;
+ const points=feed?.data?.points?.map(p=>({...p,status:checkpointCode(p.status)}));
  const released=/traffic is no longer being held/i.test(base.report);
  const hold=base.status==='hold'||/traffic is being held/i.test(base.report);
  if(base.status==='clear'&&(!feed||feed.pending&&!feed.failed&&!feed.data))return {...base,status:'loading',report:'Checking Caltrans checkpoints…'};
  const matches=mapFresh(feed?.data?.retrievedAt,30)&&Array.isArray(points)?
-  points.filter(p=>p?.route===route&&/^(HT|RC|R-[123]|MIN|MAX|TTSD|TS)$/.test(p.status)&&mapFresh(checkpointTime(p),30)):[];
+  points.filter(p=>p?.route===route&&p.status!=='R-0'&&knownCheckpoint.test(p.status)&&mapFresh(checkpointTime(p),30)):[];
+ const unknownCodes=(points||[]).filter(p=>p?.route===route&&!knownCheckpoint.test(p.status)&&mapFresh(checkpointTime(p),30)).map(p=>p.status||'unreported');
  // A dated release supersedes a prior hold, never an independent chain control.
  const release=base.report?.match(/traffic is no longer being held[^\n]*?at (\d{2})(\d{2}) hrs on (\d{1,2})\/(\d{1,2})\/(\d{2}|\d{4})\b/i);
  const ended=release?mapFreshTimestamp({recordDate:[release[5].padStart(4,'20'),release[3].padStart(2,'0'),release[4].padStart(2,'0')].join('-'),recordTime:release[1]+':'+release[2]+':00'}):null;
@@ -664,7 +667,7 @@ function reconcileCheckpointStatus(r,feed,route,closureLabel,showTime){
   return {...base,status,displayReady:true,displayLabel:label+' · prior closure or hold unverified',report:base.report+'\nCheckpoint refresh failed. Check QuickMap before travel.'};
  }
  // The bulletin can miss controls that checkpoints show, so alone it is no all-clear.
- if(base.status==='clear'&&!matches.length&&!checkpointsVerified(r.id,feed,route))return {...base,status:'report',displayReady:true,displayLabel:'Checkpoints not verified',report:'The highway bulletin lists no restrictions, but current Caltrans checkpoint data is missing. Chain controls may be active. Check QuickMap.'};
+ if(base.status==='clear'&&!matches.length&&!checkpointsVerified(r.id,feed,route))return {...base,status:'report',displayReady:true,displayLabel:'Checkpoints not verified',report:'The highway bulletin lists no restrictions, but current Caltrans checkpoint data is missing. Chain controls may be active. Check QuickMap.'+(unknownCodes.length?' Unverified checkpoint codes: '+[...new Set(unknownCodes)].join(', ')+'.':'')};
  const active=feed?.failed?[]:matches.filter(p=>{
   if(p.status!=='HT'||!ended||Date.parse(checkpointTime(p))>Date.parse(ended))return true;
   const direction=release[0].match(/\b(north|south|east|west)bound\b/i)?.[1];
@@ -672,12 +675,13 @@ function reconcileCheckpointStatus(r,feed,route,closureLabel,showTime){
   return !p.name||!release[0].toLowerCase().includes(p.name.toLowerCase());
  });
  const stops=active.filter(p=>p.status==='HT'),closed=active.filter(p=>p.status==='RC');
- const controls=active.filter(p=>p.status.startsWith('R-')).sort((a,b)=>b.status.localeCompare(a.status));
- const trucks=active.filter(p=>['MIN','MAX','TTSD','TS'].includes(p.status));
- const facts=[...closed,...stops,...controls,...trucks],first=facts[0];
+ const controls=active.filter(p=>/^R-[123]$/.test(p.status)).sort((a,b)=>b.status.localeCompare(a.status));
+ const trucks=active.filter(p=>['MIN','MAX','TTSD','TS','TTA','TTS','R-1M'].includes(p.status));
+ const other=active.filter(p=>!closed.includes(p)&&!stops.includes(p)&&!controls.includes(p)&&!trucks.includes(p));
+ const facts=[...closed,...stops,...controls,...trucks,...other],first=facts[0];
  const level=controls[0]?.status,printed=Math.max(0,...Array.from(String(base.report).matchAll(/\bR-?([123])\b/gi),m=>Number(m[1])));
  const levelDiff=!!(level&&printed&&Number(level[2])!==printed);
- const status=base.status==='closure'||closed.length?'closure':hold||stops.length?'hold':level||base.status==='chains'?'chains':trucks.length?'advisory':base.status;
+ const status=base.status==='closure'||closed.length?'closure':hold||stops.length?'hold':level||base.status==='chains'?'chains':trucks.length||other.length?'advisory':base.status;
  const stronger=status!==base.status&&!(status==='hold'&&hold);
  const releasedPoints=base.status==='chains'&&(r.id==='28'||points?.some(p=>p.route===route&&p.name&&String(base.report).toLowerCase().includes(p.name.toLowerCase())))&&!controls.length&&!first&&checkpointsVerified(r.id,feed,route)&&points.filter(p=>p.route===route).every(p=>p.status==='R-0');
  const conflict=!!(releasedPoints||first&&current&&(levelDiff||stronger||base.status==='clear'));
@@ -693,12 +697,13 @@ function reconcileCheckpointStatus(r,feed,route,closureLabel,showTime){
   label+=(label?' · ':'')+(printed>Number(level[2])?'R-'+printed+' in bulletin':level+' at '+count+' checkpoint'+(count===1?'':'s'));
  }
  if(status==='advisory'&&trucks.length)label='Truck restrictions at checkpoints';
+ if(other.length||unknownCodes.length)label+=(label?' · ':'')+'Check checkpoint codes: '+[...new Set([...other.map(p=>p.status),...unknownCodes])].join(', ')+(unknownCodes.length?' (unverified meaning)':'');
  if(releasedPoints)label='Chains in bulletin · checkpoints R-0';
  if(conflict)label+=' · reports differ';
  if(!label&&!first)return base;
  const pointTime=first?checkpointTime(first):null;
  const stamp=current?base.fetchedAt:pointTime;
- const pointNote=first?'Caltrans QuickMap · '+(first.status==='HT'?'Hold':first.status==='RC'?'Closure':level||'Truck restrictions')+' · '+checkpointPlace(first)+(facts.length>1?' · '+(facts.length-1)+' more points':'')+' · '+showTime(pointTime):'';
+ const pointNote=first?'Caltrans QuickMap · '+(first.status==='HT'?'Hold':first.status==='RC'?'Closure':level||first.status||'Unknown code')+' · '+checkpointPlace(first)+(facts.length>1?' · '+(facts.length-1)+' more points':'')+' · '+showTime(pointTime):'';
  return {...base,status,displayReady:true,displayLabel:label,pointNote,points:facts,conflict,corridorStatus:base.status,corridorAt:base.fetchedAt,fetchedAt:stamp,pointOnly:!current&&!!first};
 }
 // A new read from a different point cannot release a previously restricted direction.
@@ -806,7 +811,8 @@ function retainPriorSnow(report,prior){
 }
 function writtenSnowMarkup(r,failed=snowFocusFailed){
  const w=r?.writtenSnow;
- if(!w?.reportDate)return '';
+ const revisions=(r?.sameStampRevisions||[]).slice(0,5).flatMap(rev=>(rev.stations||[]).flatMap(old=>{const current=r.stations?.find(s=>s.name===old.name);return current?['overnight','sinceLiftsClosed','last24','last48','last7','storm','base'].filter(k=>old[k]!=null&&current[k]!=null&&String(old[k])!==String(current[k])).map(k=>wxSmall('Same report timestamp discrepancy · '+old.name+' · '+({overnight:'overnight',sinceLiftsClosed:'since lifts closed',last24:'24h',last48:'48h',last7:'7d',storm:'storm total',base:'depth'})[k]+': earlier '+snowValue(old[k])+' vs latest '+snowValue(current[k])+' · '+dateTime(rev.issuedAt),'wx-older')):[]})).join('');
+ if(!w?.reportDate)return revisions;
  // The heading can supply just a Pacific calendar date, with no issue time.
  const date=new Date(w.reportDate+'T12:00:00-08:00');
  if(!Number.isFinite(+date))return '';
@@ -818,7 +824,7 @@ function writtenSnowMarkup(r,failed=snowFocusFailed){
   const period=({last12:'12h',last24:'24h',last7:'7d'})[d.field]||'Amount';
   return wxSmall(reason+' · '+period+' written '+wxInches(d.written)+' vs widget '+wxInches(d.widget),'wx-older');
  }).join('');
- return wxSmall((prior?'Prior written report':'Written report')+' · '+stamp+(w.station?' · '+w.station:''),prior?'wx-older':'')+wxSmall(amounts)+notes;
+ return revisions+wxSmall((prior?'Prior written report':'Written report')+' · '+stamp+(w.station?' · '+w.station:''),prior?'wx-older':'')+wxSmall(amounts)+notes;
 }
 function resortForecastMarkup(r){
  const f=r?.forecast,w=f?.widget,n=f?.narrative;
@@ -972,10 +978,15 @@ function noteCoverage(id,stamp,values){
  if(!deviceScope(id)||!Number.isFinite(at)||at<Date.now()-10*60000||at>Date.now()+60000||at<=Date.parse(prev?.stamp)||!values.length)return;
  const next=Object.fromEntries(values),changes=[];
  for(const [key,val] of Object.entries(next)){
-  const old=Date.parse(prev?.stamp)>=at-7*86400000?prev.values?.[key]:null;
+  const old=Date.parse(prev?.times?.[key]||prev?.stamp)>=at-7*86400000?prev.values?.[key]:null;
   if(typeof old==='string'&&old!==val)changes.push(key+': '+old+' → '+val);
  }
- coverageLast[id]={stamp,values:next};
+ // An omitted/stale segment must not erase its last verified value. Its own
+ // timestamp remains independent of the current retrieval and display.
+ const priorTimes=prev?.times||Object.fromEntries(Object.keys(prev?.values||{}).map(k=>[k,prev.stamp]));
+ const valuesKept={},times={};for(const [key,val] of Object.entries(prev?.values||{})){if(Date.parse(priorTimes[key])>=at-7*86400000){valuesKept[key]=val;times[key]=priorTimes[key]}}
+ for(const [key,val] of Object.entries(next)){valuesKept[key]=val;times[key]=stamp}
+ coverageLast[id]={stamp,values:valuesKept,times};
  if(changes.length){
   const name=id==='resort:rose'?'Mt. Rose lifts':nvLabel(id.slice(3))+' · Nevada';
   coverageChanges.unshift({id,time:stamp,text:name+' · observed change',updates:changes});
@@ -1649,7 +1660,7 @@ function skiContext(r){
  const facts=f?'<a class="textlink" target="_blank" rel="noopener" href="'+esc(f[2])+'">Whole mountain</a> · '+f[0].toLocaleString('en-US')+(r.id==='rose'?'+':'')+' acres (≈'+(f[0]/640).toFixed(2)+' mi²) · '+f[1].toLocaleString('en-US')+' ft '+(r.id==='northstar'?'base to peak':'vertical'):'';
  const detail=s?'<b>'+when+' · '+esc(dateTime(s.issuedAt))+'</b><div class="ski-numbers"><strong>'+dayPair(s.lifts,'lifts')+'</strong><strong>'+dayPair(s.trails,'trails')+'</strong></div>':'<b>No verified daytime sample for '+esc(d.date)+'</b>';
  const other=d.inDay?d.high:d.latest;
- const extra=other&&s&&other.issuedAt!==s.issuedAt&&other.lifts.open!==s.lifts?.open?'<small>'+(d.inDay?'High observed':'Later report')+' · '+dayPair(other.lifts,'lifts')+' at '+esc(time(other.issuedAt))+' PT</small>':'';
+ const extra=other&&s&&other.issuedAt!==s.issuedAt&&other.lifts?.open!==s.lifts?.open?'<small>'+(d.inDay?'High observed':'Later report')+' · '+dayPair(other.lifts,'lifts')+' at '+esc(time(other.issuedAt))+' PT</small>':'';
  return '<div class="ski-context">'+detail+extra+'<small>'+facts+'</small><small>Open terrain is counted by trail. Open acres and lift-served vertical are unverified.</small></div>';
 }
 function renderSkiSummary(){
@@ -1660,7 +1671,9 @@ function renderSkiSummary(){
   const count=(m,label)=>m?'<div><strong>'+m.percent+'%</strong> '+label+'<small>'+m.open+'/'+m.total+' · '+m.resorts+'/6 resorts</small></div>':'<div>'+label+'<small>Unverified</small></div>';
   const prefix=liftView.dayFailed?'Last check failed · ':'';
   const basis=o.inDay?'Latest daytime reports':'Daytime highs observed';
-  el.innerHTML='<div class="ski-context"><b>'+prefix+'All Tahoe · '+basis+' · '+esc(o.date)+'</b><div class="ski-numbers">'+count(o.lifts,'lifts open')+count(o.trails,'terrain by trail')+'</div><small>'+(o.inDay?'Running lifts only. ':'Each resort’s busiest sampled lift count and its trail count at that time. Times vary. ')+(liftView.archive?'':'History unavailable. ')+'Missing counts excluded.</small>'+(id==='todaySkiDay'?'<button class="textlink" data-go="lifts">Compare mountains →</button>':'')+'</div>';
+  const peak=o.simultaneous?.lifts,terrainPeak=o.simultaneous?.trails,union=o.distinctLifts;
+  const simultaneous=(v,key)=>v?.[key]?'<small>Same five-minute observation bucket: '+dayPair(v[key],key)+' · '+v[key].resorts+'/6 resorts · '+esc(dateTime(v.at))+'</small>':'';
+  el.innerHTML='<div class="ski-context"><b>'+prefix+'All Tahoe · '+basis+' · '+esc(o.date)+'</b><div class="ski-numbers">'+count(o.lifts,'lifts open')+count(o.trails,'terrain by trail')+'</div><small>'+(o.inDay?'Running lifts only. ':'Each resort’s busiest sampled lift count and its trail count at that time. Times vary. ')+(liftView.archive?'':'History unavailable. ')+'Missing counts excluded.</small>'+simultaneous(peak,'lifts')+simultaneous(terrainPeak,'trails')+(union?'<small>'+union.open+' distinct lifts observed open at least once · '+union.resorts+'/6 resorts with lift identity history (not simultaneous)</small>':'')+(id==='todaySkiDay'?'<button class="textlink" data-go="lifts">Compare mountains →</button>':'')+'</div>';
  }
 }
 
@@ -2113,10 +2126,14 @@ const dayPlanLabel=day=>new Date(day+'T12:00:00Z').toLocaleDateString('en-US',{w
 // People on the mountain need today until the lifts close at 4 PM. After that the next useful day is tomorrow. A picked day that has passed is dropped.
 const dayPlanDay=()=>dayPlan.pick&&dayPlan.pick>=dayPlanToday()?dayPlan.pick:dayPlanShift(dayPlanToday(),dayPlanHour()>=16?1:0);
 const dayPlanTones={open:'op-open',reserve:'op-hold',paid:'op-neutral',check:'op-neutral'};
+const datedSkiClosures=[{date:'2026-12-30',areas:['alpine','palisades'],source:'https://blog.palisadestahoe.com/operations/december-29-operations-update/',text:'All skiing and riding suspended on December 30 at Alpine and Olympic Valley. Village services limited.'},{date:'2026-12-30',areas:['rose'],source:'https://skirose.com/snow-report/',text:'Mt. Rose announced a December 30 closure due to damaging winds in its December 29, 6:18 PM report.'}];
+let downloadedSkiClosures=[];
+function skiClosure(area,day){return [...downloadedSkiClosures,...datedSkiClosures].find(c=>c.date===day&&c.areas?.includes(area)&&(c.source?.startsWith('https://blog.palisadestahoe.com/operations/')||c.source==='https://skirose.com/snow-report/'))||null;}
 function dayPlanBases(area){const map=accessMap(area),mine=accessBase(area),own=area==='alpine'?'alpine':'';return Object.keys(map.bases).sort((a,b)=>(b===mine)-(a===mine)||(b===own)-(a===own))}
 // A reservation stops mattering once its cut-off time has passed that day.
 const dayPlanMinutes=text=>{const [,h,m,half]=String(text).match(/^(\d{1,2})(?::(\d\d))? ?([AP]M)?$/i)||[];return h&&(m||half)?(half?Number(h)%12+(/p/i.test(half)?12:0):Number(h))*60+Number(m||0):Infinity}; // "4:00 PM" or "16:00"
 function dayPlanPark(area,base,day){
+ const closure=skiClosure(area,day);if(closure)return {state:'check',badge:'Skiing closed',text:'Do not book parking for skiing on this date.',details:[],booking:null,source:closure.source};
  const p=parkingFor(area,base,day,dayPlan.people);
  if(!p?.until)return p;
  const arrival=dayPlan.arrival?dayPlanMinutes(dayPlan.arrival):day===dayPlanToday()?dayPlanClock(Date.now()):0;
@@ -2210,6 +2227,7 @@ const dayPlanAccess=(area,base)=>planAccess(area,base,dayPlanReports());
 const dayPlanLevels={green:'Greens',easy:'Easy blues',any:'Any run'};
 // Live lift status only speaks for the day it describes: today, or tomorrow once the resort has closed and posted its plan.
 function dayPlanBasis(area,day){
+ const closure=skiClosure(area,day);if(closure)return {mode:'shut',text:closure.text,source:closure.source};
  const r=dayPlanReports()[area],a=r?dayPlanAccess(area,dayPlanBases(area)[0]):null,today=dayPlanToday(),hour=dayPlanHour(),none=why=>({mode:'none',text:why+', so this shows what each lodge depends on.'});
  if(!a)return none(day>today?'The lift plan for this day is not out yet':liftView.busy?'The lift report is still loading':'There is no current lift report');
  const when=dateTime(r.issuedAt),known=liftOlder(r);
@@ -2294,6 +2312,7 @@ function dayPlanBackupLines(area,base,day,mode){
  if(same&&!said)out.push(again);return out;
 }
 function dayPlanRows(area,day,mode='none',reach=false){
+ const closure=skiClosure(area,day);if(closure)return '<p class="access-headline access-cut">'+esc(closure.text)+' <a class="textlink" href="'+esc(closure.source)+'" target="_blank" rel="noopener">Official closure notice</a></p>';
  const map=accessMap(area),mine=accessBase(area),live=mode==='live'||mode==='planned',gets=reach&&live?planReach(area,dayPlanReports()):null,score=Object.fromEntries(dayPlanBases(area).map(b=>[b,gets?gets(b).both.length:0])),ease=b=>dayPlanEase[dayPlanPark(area,b,day)?.state]??9;
  const bases=reach?dayPlanBases(area).sort((a,b)=>(b===mine)-(a===mine)||score[b]-score[a]||ease(a)-ease(b)):dayPlanBases(area);
  return bases.map(base=>{const p=dayPlanPark(area,base,day),runs=reach?dayPlanRuns(area,base,mode):'';return p?'<div class="op-row plan-lodge"><div class="plan-top"><div><strong>'+esc(map.bases[base])+'</strong>'+(base===mine?' <span class="access-detail">Your lodge</span>':'')+'</div><span class="op-badge '+dayPlanTones[p.state]+'">'+esc(p.badge)+'</span></div>'+(reach?'<small class="plan-reach">'+esc(dayPlanReach(area,base,mode))+'</small>':'')+(runs?'<small>'+esc(runs)+'</small>'+dayPlanNamed(area,area+' '+base,planRuns(area,base,dayPlan.level,dayPlanReports(),dayPlanLate(area,base)).areas.map(a=>a.name),base):'')+dayPlanParking(p,(reach?'':'trip ')+area+' '+base)+'</div>':''}).join('');
@@ -2338,12 +2357,13 @@ tsq('#dayPlanDate')?.addEventListener('blur',e=>{if(!e.target.value)e.target.val
 
 const operationsChannels={heavenly:{name:'@HVconditions on X',url:'https://x.com/HVconditions'},kirkwood:{name:'@KWconditions on X',url:'https://x.com/KWconditions'},northstar:{name:'@northstarmtn on X',url:'https://x.com/northstarmtn'},palisades:{name:'Official operations blog',url:'https://blog.palisadestahoe.com/category/operations/'},alpine:{name:'Official operations blog',url:'https://blog.palisadestahoe.com/category/operations/'},rose:{name:'Official mountain notes',url:'https://skirose.com/snow-report-lite/'}};
 let operationsNews=null,operationsNewsAt=0,operationsNewsPending=null;
-async function loadOperationsNews(force=false){if(operationsNewsPending)return operationsNewsPending;if(!force&&Date.now()-operationsNewsAt<300000)return;operationsNewsPending=(async()=>{try{const res=await fetch('/api/operations-news',{signal:AbortSignal.timeout(12000)});if(!res.ok)throw Error();const d=await res.json();if(d.palisades)operationsNews=d.palisades;operationsNewsAt=Date.now()}catch{}finally{operationsNewsPending=null;renderOperationsHeadlines()}})();return operationsNewsPending}
+async function loadOperationsNews(force=false){if(operationsNewsPending)return operationsNewsPending;if(!force&&Date.now()-operationsNewsAt<300000)return;operationsNewsPending=(async()=>{try{const res=await fetch('/api/operations-news',{signal:AbortSignal.timeout(12000)});if(!res.ok)throw Error();const d=await res.json();if(d.palisades)operationsNews=d.palisades;if(Array.isArray(d.closures))downloadedSkiClosures=d.closures;operationsNewsAt=Date.now()}catch{}finally{operationsNewsPending=null;renderOperationsHeadlines();renderDayPlan();if(typeof renderPlanWorkspace==='function'&&state.view==='plan')renderPlanWorkspace()}})();return operationsNewsPending}
 function operationHeadline(id){
  const channel=operationsChannels[id],r=liftView.reports[id],feed=state.resortFeeds?.find(f=>f.id===(id==='alpine'?'palisades':id)),posts=(feed?.posts||[]).filter(p=>p.publishedAt&&/\b(?:lift|mtn|mountain|chair|opening|hold|gondola|terrain|snow)\b/i.test(p.text||'')&&p.categories?.some(c=>c==='lifts'||c==='operations')).sort((a,b)=>Date.parse(b.publishedAt)-Date.parse(a.publishedAt));
  const opening=posts.find(p=>p.categories?.includes('lifts')||/\b(?:ETO|opening|hold|closed for the day)\b/i.test(p.text));const items=[...new Set([posts[0],opening,posts[1]].filter(Boolean))].slice(0,2);let content='';
  if(items.length){content=items.map(p=>'<div class="op-message"><strong>'+esc(dateTime(p.publishedAt))+'</strong><p>'+esc(p.text.slice(0,1100))+'</p><small>'+esc(p.sourceLabel||'Published operations report')+(Date.now()-Date.parse(p.publishedAt)>7200000?' · Older message; not a confirmed current opening time':'')+'</small></div>').join('')}
  if(r?.notice?.text)content+='<div class="op-message"><strong>Official site notice</strong><p>'+esc(r.notice.text)+'</p><small>'+(r.notice.issuedAt?'Published '+esc(dateTime(r.notice.issuedAt)):'Publication time not supplied')+' · Checked '+esc(dateTime(r.observedAt))+'</small></div>';
+ const closure=skiClosure(id,dayPlanToday())||skiClosure(id,dayPlanShift(dayPlanToday(),1));if(closure)content='<div class="op-message"><strong>Official ski closure · '+esc(dayPlanLabel(closure.date))+'</strong><p>'+esc(closure.text)+'</p><a class="textlink" href="'+esc(closure.source)+'" target="_blank" rel="noopener">Read official notice</a></div>'+content;
  if(['alpine','palisades'].includes(id)&&operationsNews){const n=operationsNews;content+='<div class="op-message"><strong>'+esc(n.title)+'</strong><p>'+esc(n.excerpt)+'</p><small>Official combined resort blog · Published '+esc(dateTime(n.issuedAt))+(Date.now()-Date.parse(n.issuedAt)>7200000?' · Older update; verify today’s opening plan':'')+'</small><p><a class="textlink" href="'+esc(n.source)+'" target="_blank" rel="noopener">Read full official post</a></p></div>'}
  return '<div class="op-headline"><h3>Mountain operations updates</h3>'+(content||'<p class="op-note">'+(state.resortLoadState==='loading'?'Checking operations messages…':'No current written opening update verified. A scheduled time is not a confirmed opening.')+'</p>')+'<div class="op-actions"><a class="btn light" href="'+esc(channel.url)+'" target="_blank" rel="noopener">'+esc(channel.name)+'</a><a class="textlink" href="'+esc(liftSources[id])+'" target="_blank" rel="noopener">Official lift report</a></div></div>';
 }
