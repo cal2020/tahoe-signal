@@ -7,7 +7,19 @@ const valid=x=>Number.isFinite(x)&&x>=0;
 const key=r=>JSON.stringify([r.id,r.band,r.key,r.station,r.elevationFt,Date.parse(r.start),Date.parse(r.end)]);
 const location=r=>[r.id,r.band,r.key,r.station].every(x=>typeof x==='string'&&x.trim())&&valid(r.elevationFt)&&r.elevationFt>0&&Date.parse(r.start)<Date.parse(r.end);
 const mean=a=>a.length?Number((a.reduce((s,x)=>s+x,0)/a.length).toFixed(3)):null;
-export function score({forecasts,observations,leads=[6,24,72]},now=Date.now()){
+// Accept the app's archived issue rows alongside explicitly located observations.
+// An observation must name the exact applicable grid, elevation and measurement period.
+export function score({forecasts=[],observations=[],reports=[],leads=[6,24,72]},now=Date.now()){
+ const archive=[];
+ for(const r of reports)for(const h of r.history||[]){
+  if(!h.source||h.id!==r.id||h.band!==r.band||h.key!==[r.office,r.x,r.y,r.gridElevationFt].join('/')||!(Date.parse(h.issue)<=Date.parse(h.capturedAt)))continue;
+  for(const w of h.windows||[])for(const o of observations){
+   if(o.id!==r.id||o.key!==h.key||o.band!==r.band||o.elevationFt!==r.gridElevationFt||Date.parse(o.start)!==Date.parse(w.start)||Date.parse(o.end)!==Date.parse(w.end))continue;
+   const range=h.range&&Date.parse(h.start)===Date.parse(w.start)&&Date.parse(h.end)===Date.parse(w.end)?h.range:{};
+   archive.push({id:r.id,band:r.band,key:h.key,station:o.station,elevationFt:r.gridElevationFt,start:w.start,end:w.end,inches:w.inches,issue:h.issue,capturedAt:h.capturedAt,source:h.source,low:range.low,high:range.high});
+  }
+ }
+ forecasts=[...forecasts,...archive];
  const groups=new Map(),skipped=[],seen=new Set(),inputs=new Map();
  for(const o of observations){
   if(o.metric!=='newSnowInches'||!location(o)||!valid(o.inches)||Date.parse(o.end)>now||!o.source){skipped.push({id:o.id,reason:'unverified measurement or interval'});continue}
@@ -21,12 +33,12 @@ export function score({forecasts,observations,leads=[6,24,72]},now=Date.now()){
   for(const lead of new Set(leads.filter(valid))){
    const id=JSON.stringify([o.id,o.band,o.elevationFt,o.station,o.key,lead]);
    if(!groups.has(id))groups.set(id,{area:o.id,band:o.band,elevationFt:o.elevationFt,station:o.station,grid:o.key,leadHours:lead,missing:0,pairs:[]});
-   const g=groups.get(id),fit=all.filter(f=>Date.parse(f.issue)<=Date.parse(o.start)-lead*hour),f=fit[0];
+   const g=groups.get(id),fit=all.filter(f=>Math.max(Date.parse(f.issue),Date.parse(f.capturedAt===undefined?f.issue:f.capturedAt))<=Date.parse(o.start)-lead*hour),f=fit[0];
    const prior=f&&fit.find(x=>Date.parse(x.issue)<Date.parse(f.issue));
    const conflict=v=>v&&fit.some(x=>Date.parse(x.issue)===Date.parse(v.issue)&&[x.inches,x.low,x.high].join()!==[v.inches,v.low,v.high].join());
    if(!f||conflict(f)){g.missing++;continue}
    const interval=valid(f.low)&&valid(f.high)&&f.low<=f.high;
-   g.pairs.push({start:o.start,end:o.end,issue:f.issue,observed:o.inches,forecast:f.inches,source:f.source,observationSource:o.source,error:f.inches-o.inches,priorError:prior&&!conflict(prior)?prior.inches-o.inches:null,hit:interval?Number(f.low<=o.inches&&o.inches<=f.high):null,width:interval?f.high-f.low:null});
+   g.pairs.push({start:o.start,end:o.end,issue:f.issue,capturedAt:f.capturedAt??null,observed:o.inches,forecast:f.inches,source:f.source,observationSource:o.source,error:f.inches-o.inches,priorError:prior&&!conflict(prior)?prior.inches-o.inches:null,hit:interval?Number(f.low<=o.inches&&o.inches<=f.high):null,width:interval?f.high-f.low:null});
    seen.add(k);
   }
  }

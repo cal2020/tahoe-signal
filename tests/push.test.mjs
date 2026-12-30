@@ -65,3 +65,20 @@ test('service worker shows an actual push notification and same-origin click nav
  events.notificationclick({notification:{close(){},data:shown[0][1].data},waitUntil:p=>promise=p});await promise;assert.equal(opened[0],origin+'/#roads');
  events.push({data:{json:()=>({url:'https://evil.example'})},waitUntil:p=>promise=p});await promise;assert.equal(shown[1][1].data.url,origin+'/#alerts')
 });
+test('queued test reaches simulated browser and records display and click independently',async()=>{
+ const e=env();await register(e);
+ const queued=await (await pushAPI(req('test',{}),e)).json(),events={},entries=new Map(),opened=[];
+ let shown,work;
+ const self={location:{origin},addEventListener:(n,f)=>events[n]=f,registration:{showNotification:async(title,options)=>{shown=options}}};
+ const clients={matchAll:async()=>[],openWindow:async url=>opened.push(url)};
+ const caches={open:async()=>({match:async key=>entries.get(key)?.clone(),put:async(k,r)=>entries.set(k,r)})};
+ vm.runInNewContext(PUSH_SERVICE_WORKER,{self,clients,caches,Response,Date,URL});
+ const sent=await runPushTests(e,Date.parse(queued.due)+1,async(_,sub,payload)=>{
+  events.push({data:{json:()=>payload},waitUntil:p=>work=p});await work;
+  return {state:'accepted',status:201};
+ });
+ const read=async()=> (await entries.get('/local-push-test').clone().json()).stage;
+ assert.equal(sent.accepted,1);assert.equal(await read(),'display');assert.equal(opened.length,0);
+ events.notificationclick({notification:{close(){},data:shown.data},waitUntil:p=>work=p});await work;
+ assert.equal(await read(),'opened');assert.deepEqual(opened,[origin+'/#alerts']);
+});

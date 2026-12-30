@@ -9,11 +9,17 @@ const beginsNotice=/^(?:\*\*For (?:Eastbound|Westbound|Northbound|Southbound) Tr
 // "All lanes and ramps are closed" is one subject: "and" only starts a new clause after a verb.
 // A very long line gets the simple split, because looking back from every "and" takes too long there.
 const noticeClauses=line=>String(line).split(String(line).length>1500?/;\s*|\s+-\s+|\s+(?:but|however|and|while|except that)\s+/i:/;\s*|\s+-\s+|\s+(?:but|however|while|except that)\s+|(?<=\b(?:is|are|was|were|be|has|have|will|remains?|closed|reopened|held|reduced|required)\b.*)\s+and\s+/i);
-const closedClause=/\b(?:is|are|remains?) closed\b|closed to all|closed from|closed at/i;
+const limitedVehicles=/\b(?:trucks?|tractor[- ](?:semi)?trailers?|semi[- ]?trucks?|commercial vehicles?|high[- ]profile vehicles?|oversi[zs]e[d]? vehicles?|vehicles? (?:with trailers|towing|over \d)|trailers?|recreational vehicles?|rvs?|buses)\b/i;
+const classBan=c=>limitedVehicles.test(c)&&/\b(?:prohibited|banned|not (?:permitted|allowed)|must (?:exit|stop|turn)|no (?:trucks?|trailers?|commercial vehicles?|high[- ]profile vehicles?))\b/i.test(c);
+const closedClause=/\b(?:is|are|remains?) closed\b|\bclosed (?:to|from|at|between|near|in both directions|until)\b|^(?:all lanes|road|highway|mainline|(?:I|US|SR)[- ]?\d+) closed\b/i;
 // An explicit tractor/trailer ban is not a passenger-car mainline closure.
-const vehicleClause=c=>/\bclosed\s+(?:(?:east|west|north|south)bound\s+)?to\s+(?:(?:all|eastbound|westbound|northbound|southbound|single|dual|drive|axle|commercial|large|heavy)\s+)*(?:tractor[- ]semitrailers?|truck[- ]trailers?|trucks?|commercial vehicles?)\b/i.test(c)&&!(/\b(?:all traffic|all vehicles|passenger (?:cars|vehicles))\b/i.test(c));
+const vehicleClause=c=>{
+ if(/\b(?:all traffic|all vehicles|passenger (?:cars|vehicles)|except|only open to|other than)\b/i.test(c)||c.match(/\bclosed\b/gi)?.length!==1)return false;
+ const target=c.split(/\bclosed\s+(?:(?:east|west|north|south)bound\s+)?to\s+/i)[1];
+ return !!target&&/^(?:(?:all|eastbound|westbound|northbound|southbound|single|dual|drive|axle|commercial|large|heavy)\s+)*(?:tractor|trucks?|semi|commercial|high[- ]profile|oversi[zs]e|vehicles? (?:with trailers|towing|over \d)|trailers?|recreational vehicles?|rvs?|buses)/i.test(target)&&limitedVehicles.test(target);
+};
 const unresolvedTemplate=c=>/\((?:direction|location|county|reason|route|time|date)\)|\{\{[^}]+\}\}/i.test(c);
-const localFacility=/^(?:(?!(?:from|at|to|near|of|between|via|past|beyond|by|before|after|traffic|highway|interstate|freeway|closed)\b)\S+\s+){0,6}?(?:connectors?|(?:on|off)[- ]?ramps?|ramps?|rest areas?|vista points?)\b/i;
+const localFacility=/^(?:(?!(?:from|at|to|near|of|between|via|past|beyond|by|before|after|traffic|highway|interstate|freeway|closed)\b)\S+\s+){0,6}?(?:connectors?|(?:on|off)[- ]?ramps?|ramps?|rest areas?|vista points?|turnouts?|weigh stations?|inspection stations?|parking lots?|shoulders?|chain (?:installation|removal|control) areas?)\b/i;
 const numberedLane=/^(?:the\s+)?(?:(?:east|west|north|south)bound\s+)?(?:number\s+)?(?:\d|one|two|right|left|center|middle)\s+(?:(?:east|west|north|south)bound\s+|right\s+|left\s+|center\s+)?lanes?\b/i;
 // Every part of a shared subject has to be local, or only a name in front of the last one: "The Donner Summit and
 // Gold Run rest areas" is local, "All lanes and ramps", "I 80 and the ramps" and "I 80 including all ramps" are not.
@@ -28,9 +34,10 @@ const seasonalLine=/(?:for the winter|seasonal closure|closed for (?:the )?seaso
 export const isLocalClosure=line=>{const closed=noticeClauses(line).filter(c=>closedClause.test(c)&&!resolvedClause(c));return closed.length>0&&closed.every(localClause)};
 export function routeStatus(input){
  const lines=String(input).split(/\n|\.\s+(?=(?:the (?:rest area|office)|no traffic restrictions|chains are|is closed)\b)/i).filter(l=>!unresolvedTemplate(l)&&!/^\s*(?:the )?office (?:is )?closed\b(?!.*(?:traffic|highway|road|lanes?|routes?)\b)/i.test(l)),live=lines.flatMap(noticeClauses).filter(c=>!resolvedClause(c)),report=live.join('\n');
+ if(live.some(c=>/\b(?:no through traffic|(?:open|access) to (?:local traffic|residents|emergency vehicles) only|(?:all traffic|all vehicles|through traffic) (?:is |are )?(?:prohibited|not permitted)|(?:highway|road|mainline) (?:is )?impassable)\b/i.test(c)&&!/(?:ramp|connector|turnout|rest area)\b/i.test(c)))return 'closure';
  if(lines.filter(l=>!seasonalLine.test(l)).flatMap(noticeClauses).some(c=>closedClause.test(c)&&!resolvedClause(c)&&!localClause(c)&&!vehicleClause(c)))return 'closure';
  if(/\b(?:chains?|traction (?:devices?|tires?)|snow tires?)\b(?:(?!\b(?:not?|no longer)\b)[^.;\n]){0,60}?\brequired\b|chain control/i.test(report))return 'chains';
- if(live.some(c=>localClause(c)||vehicleClause(c))||/advisory|traffic control|controlled traffic|one[- ]way traffic|traffic is being held|reduced to (?:\d|one|two) lanes?|trucks are required|construction|restricted|not recommended|not verified|for the winter|seasonal closure|closed for (?:the )?season/i.test(report))return 'advisory';
+ if(live.some(c=>localClause(c)||vehicleClause(c)||classBan(c))||/advisory|traffic control|controlled traffic|one[- ]way traffic|traffic is being held|reduced to (?:\d|one|two) lanes?|trucks are required|construction|restricted|not recommended|not verified|for the winter|seasonal closure|closed for (?:the )?season/i.test(report))return 'advisory';
  return /no traffic restrictions/i.test(report)?'clear':'report';
 }
 export function scopedRoadReport(id,body){
@@ -62,7 +69,7 @@ export function scopedRoadReport(id,body){
    if(unresolvedTemplate(s)){ambiguous++;continue}
    // A previously split construction predicate has no verified geographic location.
    if(/^(?:is )?closed from \d{3,4} hrs/i.test(s)&&!inTahoe.test(s)){ambiguous++;continue} // source-wide boilerplate
-   if(outsideTahoe.test(s)&&inTahoe.test(s)){ambiguous++;continue}
+   if(outsideTahoe.test(s)&&inTahoe.test(s)){ambiguous++;if(!['closure','chains'].includes(routeStatus(s))&&!classBan(s))continue}
    // An area without a traffic heading must not inherit the direction of the area before it.
    if(!item.direction&&inForce&&title){accepted.push('['+title+']');inForce=''}
    if(item.direction!==shownDirection&&item.direction){accepted.push(item.direction);shownDirection=inForce=item.direction}

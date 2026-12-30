@@ -190,4 +190,15 @@ export async function runPushCycle(env,readFeed,now=Date.now(),send=sendDevicePu
   return {state:'ok',devices:devices.length,checked,attempted,accepted,tests}
  }catch{await pushRun(db,"UPDATE push_poll SET state='failed' WHERE id='push' AND lease=?",lease).catch(()=>{});return {state:'failed'}}
 }
-export const PUSH_SERVICE_WORKER=`self.addEventListener('install',event=>event.waitUntil(self.skipWaiting()));self.addEventListener('activate',event=>event.waitUntil(clients.claim()));self.addEventListener('push',event=>{let p={};try{p=event.data?.json()||{}}catch{}const url=new URL(typeof p.url==='string'?p.url:'/#alerts',self.location.origin);event.waitUntil(self.registration.showNotification(typeof p.title==='string'?p.title:'Tahoe Signal',{body:typeof p.body==='string'?p.body:'A watched Tahoe condition changed. Open Tahoe Signal for details.',icon:'/tahoe-icon.svg',tag:'tahoe-background-'+Date.now(),data:{url:url.origin===self.location.origin?url.href:self.location.origin+'/#alerts'}}))});self.addEventListener('notificationclick',event=>{event.notification.close();event.waitUntil((async()=>{const url=new URL(event.notification.data?.url||'/#alerts',self.location.origin);if(url.origin!==self.location.origin)return;const list=await clients.matchAll({type:'window',includeUncontrolled:true});for(const client of list){if(new URL(client.url).origin===url.origin){await client.navigate(url.href);await client.focus();return}}await clients.openWindow(url.href)})())});`;
+export const PUSH_SERVICE_WORKER=`async function testReceipt(stage,at){
+ if(!at||typeof caches==='undefined')return;
+ try{
+  const cache=await caches.open('tahoe-push-test'),path='/local-push-test';
+  const last=await cache.match(path),prior=last?await last.json():null;
+  if(prior?.at>at)return;
+  const receipt={at,stage,time:Date.now()};
+  await cache.put(path,new Response(JSON.stringify(receipt)));
+  for(const client of await clients.matchAll({type:'window',includeUncontrolled:true}))client.postMessage?.({type:'tahoe-test-receipt'});
+ }catch{}
+}
+self.addEventListener('install',event=>event.waitUntil(self.skipWaiting()));self.addEventListener('activate',event=>event.waitUntil(clients.claim()));self.addEventListener('push',event=>{let p={};try{p=event.data?.json()||{}}catch{}const url=new URL(typeof p.url==='string'?p.url:'/#alerts',self.location.origin);const testAt=p.title==='Tahoe Signal test'?Date.now():null;event.waitUntil(self.registration.showNotification(typeof p.title==='string'?p.title:'Tahoe Signal',{body:typeof p.body==='string'?p.body:'A watched Tahoe condition changed. Open Tahoe Signal for details.',icon:'/tahoe-icon.svg',tag:'tahoe-background-'+Date.now(),data:{testAt,url:url.origin===self.location.origin?url.href:self.location.origin+'/#alerts'}}).then(()=>testReceipt('display',testAt)))});self.addEventListener('notificationclick',event=>{event.notification.close();event.waitUntil((async()=>{await testReceipt('opened',event.notification.data?.testAt);const url=new URL(event.notification.data?.url||'/#alerts',self.location.origin);if(url.origin!==self.location.origin)return;const list=await clients.matchAll({type:'window',includeUncontrolled:true});for(const client of list){if(new URL(client.url).origin===url.origin){await client.navigate(url.href);await client.focus();return}}await clients.openWindow(url.href)})())});`;

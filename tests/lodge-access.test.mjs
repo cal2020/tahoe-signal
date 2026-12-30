@@ -63,7 +63,7 @@ test('the evening plan names what is not planned and what the weather could take
 test('Mt. Rose, which publishes no trail status, works from lifts alone',()=>{const r={lifts:['Northwest Express','Zephyr Express','Lakeview Express'].map(id=>({id,name:id,status:id==='Zephyr Express'?'Hold':'Open'})),terrain:null},a=accessFrom('rose','main',{rose:r});assert.equal(a.zones[0].kind,'oneway');assert.equal(a.trailsPublished,false)});
 
 test('every lodge connects to every other area and back when everything runs, and key lifts are named',()=>{
- for(const [id,map] of Object.entries(accessMaps))for(const area of id==='palisades'?['palisades','alpine']:[id])for(const base of Object.keys(map.bases)){const a=from(area,base);assert.ok(a.zones.length,area+base);assert.ok(a.zones.every(z=>z.kind==='yes'),area+' '+base+' '+JSON.stringify(a.zones.filter(z=>z.kind!=='yes')));assert.equal(a.head.tone,'ok')}
+ for(const [id,map] of Object.entries(accessMaps))for(const area of id==='palisades'?['palisades','alpine']:[id])for(const base of Object.keys(map.bases)){const a=from(area,base);assert.ok(a.zones.length,area+base);assert.ok(a.zones.every(z=>z.kind==='yes'),area+' '+base+' '+JSON.stringify(a.zones.filter(z=>z.kind!=='yes')));assert.equal(a.head.tone,a.zones.some(z=>z.missingCutoff)?'wait':'ok')}
  const key=from('heavenly','ca').key.map(k=>k.name);assert.deepEqual(plain(key),['Powderbowl Express','Sky Express']);assert.deepEqual(plain(from('heavenly','stage').key.find(k=>k.id==='2775').strand),['Upper California']);
 });
 test('every mapped lift and trail id is the one the resort feed uses for that name',()=>{
@@ -90,7 +90,7 @@ const live=(lifts,minutesAgo=1)=>[{id:'heavenly',issuedAt:new Date(Date.now()-mi
 test('the lifts page asks for a lodge, remembers it, and flags what changed since the last check',async()=>{
  const reports={current:live(morning)},app=page(reports);await app.settle();app.run("navigate('lifts/heavenly')");await app.settle();
  assert.equal(app.elements.get('liftAccess').hidden,false);assert.match(app.card(),/Which lodge are you starting from/);assert.match(app.card(),/data-access-base="ca"[^>]*aria-pressed="false"/);
- app.run("chooseAccessBase('ca')");assert.equal(JSON.parse(app.storage.get('ts-liftBase')).heavenly,'ca');assert.match(app.card(),/<h3>From California Lodge<\/h3>/);assert.match(app.card(),/Every area is connected in the reported network. Check ability/);assert.doesNotMatch(app.card(),/access-change/);
+ app.run("chooseAccessBase('ca')");assert.equal(JSON.parse(app.storage.get('ts-liftBase')).heavenly,'ca');assert.match(app.card(),/<h3>From California Lodge<\/h3>/);assert.match(app.card(),/Connected now. Last ride unverified/);assert.doesNotMatch(app.card(),/access-change/);
  assert.match(app.elements.get('liftList').innerHTML,/<strong>Sky Express<\/strong>[\s\S]{0,220}Key link from California Lodge/);
  reports.current=live(skyShut);app.run('loadLiftTerrain()');await app.settle();
  assert.match(app.card(),/access-cut">Sky Express is closed\. Cut off: Nevada side/);assert.match(app.card(),/<strong>Nevada side<\/strong>[\s\S]*?Changed by \d+:\d\d [AP]M PT, was Yes[\s\S]*?op-closed">No</);assert.equal(app.elements.get('toast').textContent,'Sky Express is closed. Access from California Lodge changed.');
@@ -98,7 +98,7 @@ test('the lifts page asks for a lodge, remembers it, and flags what changed sinc
  app.run("navigate('lifts/heavenly');changeAccessBase()");assert.match(app.card(),/data-access-base="ca" class="active" aria-pressed="true"/);app.run("chooseAccessBase('stage')");assert.match(app.card(),/<h3>From Stagecoach Lodge<\/h3>/);assert.match(app.card(),/access-one">One way right now: Upper California/);app.run("chooseAccessBase('ca')");
  const again=page(reports,Object.fromEntries(app.storage));await again.settle();again.run("navigate('lifts/heavenly')");await again.settle();assert.match(again.card(),/From California Lodge[\s\S]*Cut off: Nevada side/,'The lodge is remembered on the next visit');
  reports.current=live(morning,0);again.run('loadLiftTerrain()');await again.settle();
- assert.match(again.card(),/access-ok">Every area is connected/);assert.match(again.card(),/<strong>Nevada side<\/strong>[\s\S]*?was No<[\s\S]*?op-open">Yes</,'An opening is marked the same way');assert.equal(again.elements.get('toast').textContent,'From California Lodge: Every area is connected in the reported network. Check ability, transfer time and return hours before crossing.');
+ assert.match(again.card(),/access-wait">Connected now. Last ride unverified/);assert.match(again.card(),/<strong>Nevada side<\/strong>[\s\S]*?was No<[\s\S]*?op-open">Yes</,'An opening is marked the same way');assert.match(again.elements.get('toast').textContent,/From California Lodge: Connected now. Last ride unverified/);
 });
 test('an old report is shown as last known, not as current access',async()=>{
  const app=page({current:live({},180)},{'ts-liftBase':'{"heavenly":"stage"}'});await app.settle();app.run("navigate('lifts/heavenly')");await app.settle();
