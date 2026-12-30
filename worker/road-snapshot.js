@@ -10,7 +10,7 @@ const quickMap='https://quickmap.dot.ca.gov/';
 const chpHome='https://m.chp.ca.gov/';
 export const restrictionRank={closure:4,hold:3,chains:2,advisory:1,report:0,clear:0};
 export const priorRestriction='Prior restriction unverified · ';
-const controlRow=/^(?:RC|HT|R-[123]|MIN|MAX|TTSD|TS) · (.+)$/;
+const controlRow=/^(?:RC|ROAD CLOSED|HT|R-[123]|R-1M|MIN|MAX|TTSD|TS|TTA|TTS|ESC|VM|W) · (.+)$/;
 // Preserve the place and direction across polls, including a prior omission
 // recorded alongside a newer restriction. Only a reading there can resolve it.
 export function missingRestrictions(old,road){
@@ -117,7 +117,7 @@ function californiaSnapshot(bulletin,feed,chp){
  }
  if(!covered&&text!==clearWithGap)text+='\n'+chpGap;
  const observed=match.fetchedAt|| (lines.length?chp.retrievedAt:null);
- return {id,report:text,status,source,...(observed?{fetchedAt:observed}:{}),evidence};
+ return {id,report:text,status,source,...(bulletin.returnReport?{returnReport:bulletin.returnReport}:{}),...(observed?{fetchedAt:observed}:{}),evidence};
 }
 function nevadaSnapshot(group,at){
  const now=Date.now(),segments=(group.segments||[]).map(row=>nevadaObservation(row,now));
@@ -141,8 +141,10 @@ export function roadSnapshot(bulletins,checkpoints,chp,nevada=null){
   for(const road of ['80','50']){
    const chpMissing=missingCenters(chp,road==='80'?['SACC','GGCC']:['SACC']),ready=!chpMissing.length;
    const incidents=mapFresh(chp?.retrievedAt,15)?chp.incidents.filter(i=>i.scope==='return'&&i.road===road&&i.direction!=='EB'):[];
-   const report=[...chpNotices(incidents),ready?chpOnlyReady:chpOnlyGap].join('\n');
-   roads.push({id:'return:'+road,source:chpHome,status:incidents.length?'advisory':ready?'report':'unavailable',fetchedAt:chp.retrievedAt,report,evidence:{chpCovered:ready,chpMissing,incidentIds:incidents.map(i=>i.id),incomplete:!ready}});
+   const bulletin=bulletins.find(b=>b.id===road),byway=mapFresh(bulletin?.fetchedAt,30)?bulletin.returnReport:null;
+   const report=[...(byway?['Caltrans downstream bulletin · '+byway.report]:[]),...chpNotices(incidents),ready?chpOnlyReady:chpOnlyGap].join('\n');
+   const status=byway&&restrictionRank[byway.status]>restrictionRank.advisory?byway.status:incidents.length||byway?.status==='advisory'?'advisory':ready?'report':'unavailable';
+   roads.push({id:'return:'+road,source:byway?bulletin.source:chpHome,status,fetchedAt:byway?bulletin.fetchedAt:chp.retrievedAt,report,evidence:{chpCovered:ready,chpMissing,incidentIds:incidents.map(i=>i.id),incomplete:!ready||bulletin?.returnReport===null}});
   }
  }
  const coverage={checkpointsAt:checkpoints.retrievedAt,chpAt:chp.retrievedAt,centers:chp.coverage,nevadaAt:nevada?.retrievedAt,nevadaEvidence:nevada?.coverage,

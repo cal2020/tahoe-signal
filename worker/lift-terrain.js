@@ -48,11 +48,20 @@ export async function fetchLiftTerrain(fetchText){
 
 // Dated first-party operations blog. The title and short excerpt are intentionally
 // separate from current live lift status; older posts are never today's ETO.
+// A dated operator decision is not a current lift status or a village closure.
+export const verifiedSkiClosures=[{date:'2026-12-30',areas:['alpine','palisades'],activity:'skiing and riding',source:'https://blog.palisadestahoe.com/operations/december-29-operations-update/',publishedDate:'2026-12-29',text:'All skiing and riding suspended on December 30 at Alpine and Olympic Valley. Village services limited.'},{date:'2026-12-30',areas:['rose'],activity:'skiing and riding',source:'https://skirose.com/snow-report/',publishedDate:'2026-12-29',text:'Mt. Rose announced a December 30 closure due to damaging winds in its December 29, 6:18 PM report.'}];
 export function parseOperationsRSS(xml){
  const item=xml.match(/<item>([\s\S]*?)<\/item>/i)?.[1];if(!item)throw Error('No operations post');
  const tag=name=>opsText((item.match(new RegExp('<'+name+'>([\\s\\S]*?)</'+name+'>','i'))?.[1]||'').replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g,'$1').replace(/&#8217;/g,"’").replace(/&#8211;/g,'–').replace(/&#8230;/g,'…'));
  const title=tag('title'),source=tag('link'),issuedAt=opsDate(tag('pubDate'));
  if(!title||!issuedAt||!source.startsWith('https://blog.palisadestahoe.com/operations/'))throw Error('Invalid operations post');
- return {title,source,issuedAt,excerpt:tag('description').split(/\s+/).slice(0,19).join(' ')+'…',observedAt:new Date().toISOString()};
+ const body=tag('content:encoded')||tag('description');
+ const closures=[];const dated=title.match(/\b(January|February|March|April|May|June|July|August|September|October|November|December)\s+(\d{1,2})\s+Mountain Closure\b/i);
+ if(dated&&/closed for skiing and riding/i.test(body)&&/both Palisades and Alpine/i.test(body)){
+  const date=new Date(issuedAt),year=date.getUTCFullYear(),month=['january','february','march','april','may','june','july','august','september','october','november','december'].indexOf(dated[1].toLowerCase()),day=+dated[2];
+  const target=new Date(Date.UTC(year+(date.getUTCMonth()===11&&month===0?1:0),month,day));
+  if(target.getUTCDate()===day&&Math.abs(+target-+date)<8*86400000)closures.push({date:target.toISOString().slice(0,10),areas:['alpine','palisades'],activity:'skiing and riding',source,publishedDate:new Intl.DateTimeFormat('en-CA',{timeZone:'America/Los_Angeles',year:'numeric',month:'2-digit',day:'2-digit'}).format(date),text:'Official mountain closure for skiing and riding at both ski areas.'});
+ }
+ return {title,source,issuedAt,excerpt:tag('description').split(/\s+/).slice(0,19).join(' ')+'…',closures,observedAt:new Date().toISOString()};
 }
-export async function fetchOperationsNews(fetchText){try{return {palisades:parseOperationsRSS(await fetchText('https://blog.palisadestahoe.com/category/operations/feed/')),retrievedAt:new Date().toISOString()}}catch{return {palisades:null,retrievedAt:new Date().toISOString()}}}
+export async function fetchOperationsNews(fetchText){let palisades=null;try{palisades=parseOperationsRSS(await fetchText('https://blog.palisadestahoe.com/category/operations/feed/'))}catch{}return {palisades,closures:[...verifiedSkiClosures,...(palisades?.closures||[])],retrievedAt:new Date().toISOString()}}
