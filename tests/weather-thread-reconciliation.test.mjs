@@ -73,3 +73,17 @@ test('Heavenly dated reopening is a conditional intention, not a confirmed openi
  assert.equal(parseRelayReopening(mb,'heavenly',src,now+86400000)[0].date,'2026-12-31');
  assert.equal(parseRelayReopening(mb,'heavenly',src,now+2*86400000).length,0);
 });
+
+test('Mt Rose Main Lodge weekday targets stay separate from observed openings and dated closures',async()=>{
+ const {parseRoseDatedClosure}=await import('../worker/lift-terrain.js');
+ const at=Date.parse('2026-12-31T05:58Z');
+ const html='Updated: December 30, 2026 7:04 pm <h3>Mountain Notes</h3> Shooting for Main Lodge Lifts on Thursday. Zephyr Express will be delayed. Northwest Express Scheduled to open 9:00 am Lakeview Express Scheduled to open 9:00 am Wizard Scheduled to open 9:00 am';
+ const [r]=parseRoseDatedClosure(html,at);
+ assert.equal(r.date,'2026-12-31');assert.equal(r.status,'conditional');
+ assert.match(r.text,/Northwest Express.*Lakeview Express.*Wizard.*Zephyr Express delayed.*No lift opening confirmed/);
+ assert.equal(parseRoseDatedClosure(html.replace('Thursday','Sunday'),at).length,0);
+ assert.equal(parseRoseDatedClosure(html,at+86400000).length,0);
+ assert.equal(parseRoseDatedClosure(html.replace('Updated:',''),at).length,0);
+ const closed=parseRoseDatedClosure(html+' CLOSED THURSDAY DECEMBER 31',at);
+ assert.deepEqual(closed.map(x=>x.status),['closed']);
+});

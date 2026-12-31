@@ -74,3 +74,14 @@ test('in-page fallback retains source-dated event during a shared history gap, b
  a.run("window.oldNv.approach88.incidents[0].stale=true;window.newNv.approach88.incidents=[];retainNvEventContext(window.newNv,window.oldNv)");
  assert.equal(a.run('window.newNv.approach88.previousIncidents.length'),0);
 });
+
+test('vehicle-specific and shoulder closures cannot suppress an independent full blockage',()=>{
+ const parse=(description,laneDescription='')=>parseNVEvents([event(711,'I-80','Cabela Dr',{description,laneDescription})],now)[0];
+ const truck=parse('Road closed to high-profile vehicles near Verdi.');
+ assert.equal(truck.vehicleOnly,true);assert.equal(truck.fullClosure,false);
+ assert.equal(parse('Closed to trucks. Highway closed at Verdi.').fullClosure,true);
+ assert.equal(parse('Road closed to all traffic except trucks').fullClosure,true);
+ assert.equal(parse('Road closed to trucks','All lanes blocked, shoulder open').fullClosure,true);
+ assert.equal(parse('Shoulder closed','Right shoulder closed').fullClosure,false);
+ assert.equal(parse('All lanes reopened').fullClosure,false);
+});

@@ -154,3 +154,19 @@ test('switching ski date discards date-specific return timing and pickup; unchan
  for(const key of ['startBack','last','exit','ticket','lot'])assert.equal(p.run('tripBudget.'+key),'');
  assert.equal(p.run('tripChoices.returnPickup'),'');assert.equal(p.run('tripChoices.departure'),'');
 });
+
+test('last Kingsbury pickup includes remaining time and ignores a transfer start that passed',async()=>{
+ const p=page({now});await p.settle();
+ const data=await fetchShuttleTimetable(async()=>table(rows),Date.parse(now));
+ p.run('shuttleRead.data='+JSON.stringify(data));
+ p.run("tripChoices.returnPickup='transit';Object.assign(tripBudget,{startBack:'16:30',transfer:'15',reserve:'5'})");
+ const render=()=>p.run("kingsburyReturn('stage',dayPlanToday(),{mode:'live'},false)");
+ assert.match(render(),/10 min after your buffered arrival.*Last printed trip/);
+ p.run("tripBudget.exit='17:30'");
+ assert.match(render(),/at or after your car deadline/);
+ p.run("tripBudget.exit='18:00';tripBudget.toCar='15'");
+ assert.match(render(),/shorter than the printed wait and ride/);
+ p.run("tripBudget.startBack='09:55'");
+ assert.match(render(),/transfer start has passed/);
+ assert.doesNotMatch(render(),/Next printed departure/);
+});

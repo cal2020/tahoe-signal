@@ -1136,10 +1136,11 @@ function nvHeadline(group,failed){
  const blockage=events.find(i=>i.fullClosure&&i.location&&i.lanes);
  if(blockage)return {label:'Closure notice · '+blockage.direction+' · '+blockage.location+' · '+blockage.lanes+partial,tone:'closure',attention:true};
  if(events.some(i=>i.fullClosure)||reports.some(nvClosed))return {label:'Closure notice'+partial,tone:'closure',attention:true};
+ const vehicle=events.some(i=>i.vehicleOnly)?' · Check vehicle limits':'';
  const lane=events.find(i=>i.location&&i.lanes&&!i.ramp)||events.find(i=>i.location&&i.direction&&!i.ramp);
  const detail=lane?' · '+lane.direction+' · '+lane.location+(lane.lanes?' · '+lane.lanes:/partially blocking/i.test(lane.description)?' · partial blockage':''):'';
- if(reports.some(nvChains))return {label:'Chain notice'+(events.length?' · incident'+detail:'')+partial,tone:'chains',attention:true};
- if(events.length)return {label:'Traffic incident'+partial+detail,tone:'advisory',attention:true};
+ if(reports.some(nvChains))return {label:'Chain notice'+(events.length?' · incident'+detail:'')+partial+vehicle,tone:'chains',attention:true};
+ if(events.length)return {label:'Traffic incident'+partial+detail+vehicle,tone:'advisory',attention:true};
  if(!reports.length)return {label:'Unknown',tone:'unavailable',attention:true};
  return {label:'Read report'+partial,tone:'report',attention:!!missing||!reports.every(t=>/^(?:dry|clear|normal)$/i.test(t))};
 }
@@ -2250,7 +2251,9 @@ function tripRoadGate(roads,area){
    if(cautions.length||['chains','advisory','report'].includes(r.status))controls.push(name+(cautions.length?' ('+cautions.join('; ')+')':''));
   }else{
    const g=id==='SR-88'?nv?.data?.approach88:nv?.data?.groups?.find(x=>x.route===id),fail=nv?.failed||!mapFresh(nv?.data?.retrievedAt,30),h=nvHeadline(g,fail),name=id+' NV';
-   if(h.tone==='closure')urgent.push(name);else if(['chains','advisory','report'].includes(h.tone))controls.push(name);
+   const vehicle=nvActiveEvents(g,fail).some(i=>i.vehicleOnly)||(g?.segments||[]).some(r=>!nvStale(r)&&vehicleNotices({report:[r.status,...(r.secondary||[])].join(' ')}).length);
+   if(h.tone==='closure')urgent.push(name);
+   if(vehicle||['chains','advisory','report'].includes(h.tone))controls.push(name+(vehicle?' (check vehicle limits and exceptions)':''));
    if(fail||!g?.segments?.length||g.segments.some(r=>nvStale(r)||nvUnknown(r))){const listed=nvListedHeadline(g,fail);unverified.push(name+(listed?' ('+listed.label+')':''))}
   }
  }
@@ -2295,7 +2298,7 @@ function mountaineerReturn(base,day,basis,blocked){
  return title+'<p><strong>Published cross-valley window: '+esc(fmt(d.opens))+' – '+esc(fmt(close))+'</strong>'+(extra?' · New Year’s Eve extended hours':'')+'.</p><small>Schedule checked '+esc(dateTime(d.retrievedAt))+'. Not a departure time. Weather, roads and resort operations may change availability; request a ride in the operator’s app during service. No advance ride request, capacity or arrival confirmed. The operator recommends requesting about 15 minutes before pickup, or 30+ minutes during busy periods; wait until service opens. Check the exact pickup and ETA in its app.</small>'+
  (!possible?'<p>Timing comparison unavailable for closed, restricted or non-live ski access. Do not rely on this service.</p>':
  !Number.isFinite(ready)?'<p>Enter Start transfer, Transfer minutes and Extra transfer buffer above to check the published window.</p>':
- ready<dayPlanClock(Date.now())?'<p>The entered pickup readiness has passed. Update your timing.</p>':
+ start<dayPlanClock(Date.now())?'<p>The entered pickup readiness has passed or the transfer already started. Update your timing.</p>':
  ready<d.opens?'<p class="trip-urgent">Estimated pickup readiness '+esc(fmt(ready))+' is before this cross-valley service window. Arrange another verified return before crossing.</p>':
  ready>=close?'<p class="trip-urgent">Estimated pickup readiness is at or after the published closing time. Do not rely on this ride.</p>':
  '<p>Estimated pickup readiness '+esc(fmt(ready))+' falls within the published window, but no vehicle or seat is confirmed. Confirm service and return arrangements before crossing.</p>');
@@ -2313,7 +2316,16 @@ function kingsburyReturn(base,day,basis,blocked){
  if(!valid)return title+'<p>'+(shuttleRead.failed||shuttleRead.at||d?'Printed timetable unavailable or older.':'Checking published timetable…')+' Confirm service and pickup before crossing.</p>';
  const last=d.rows.at(-1),possible=day===dayPlanToday()&&basis.mode==='live'&&!basis.conditional&&!blocked;
  const start=dayPlanMinutes(tripBudget.startBack),entered=tripBudget.transfer!==''&&tripBudget.reserve!=='',ready=entered&&Number.isFinite(start)?start+Number(tripBudget.transfer)+Number(tripBudget.reserve):NaN;
- const next=possible&&chosen&&Number.isFinite(ready)&&ready>=dayPlanClock(Date.now())?d.rows.find(r=>r[chosen.from]>ready):null;
+ const nowMinute=dayPlanClock(Date.now());
+ const next=possible&&chosen&&Number.isFinite(ready)&&ready>=nowMinute&&start>=nowMinute?d.rows.find(r=>r[chosen.from]>ready):null;
+ const margin=next?next[chosen.from]-ready:null;
+ const deadline=dayPlanMinutes(tripBudget.exit);
+ const arrival=next?.[chosen?.to];
+ const missesCar=Number.isFinite(deadline)&&arrival>=deadline;
+ const missesRide=next&&next[chosen.from]>dayPlanMinutes(tripBudget.last);
+ const tooShort=next&&tripBudget.toCar!==''&&ready+Number(tripBudget.toCar)<arrival;
+ const caution=missesCar?'Printed lodge arrival is at or after your car deadline. Arrange an earlier return.':missesRide?'This departure is later than your entered last ride. Verify the schedule before relying on it.':tooShort?'Your time to the car is shorter than the printed wait and ride. Add the walk from the stop.':'';
+ const finalRun=next&&next[chosen.from]===last[chosen.from];
  const custom=tripParkingDestination('heavenly',base).kind==='custom';
  return title+'<ul class="trip-timing-list">'+Object.values(options).map(o=>'<li><strong>'+esc(o.name)+' → '+destination+'</strong> · Last printed departure: '+esc(fmt(last[o.from]))+' · '+destination+' listed at '+esc(fmt(last[o.to]))+'.</li>').join('')+'</ul>'+
  '<small>Timetable checked '+esc(dateTime(d.retrievedAt))+'. Daytime AM/PM inferred from sequence. No date-specific service, seat or arrival confirmation.</small>'+
@@ -2322,8 +2334,9 @@ function kingsburyReturn(base,day,basis,blocked){
  (!possible?'<p>Timing comparison unavailable for closed, restricted or non-live ski access. Do not rely on this shuttle.</p>':
  !chosen?'<p>Choose your pickup first. Each stop has a different last departure.</p>':
  !Number.isFinite(ready)?'<p>For '+esc(chosen.name)+', enter Start transfer, Transfer minutes and Extra transfer buffer in Pass, parking and time on snow above.</p>':
- ready<dayPlanClock(Date.now())?'<p>The entered pickup time has passed. Update your return timing.</p>':
- next?'<p>Estimated pickup readiness at '+esc(chosen.name)+': '+esc(fmt(ready))+'. Next printed departure '+esc(fmt(next[chosen.from]))+'; '+destination+' listed at '+esc(fmt(next[chosen.to]))+'. Verify the shuttle is running before crossing.</p>':
+ start<nowMinute?'<p>The entered transfer start has passed. Update it before comparing shuttle departures.</p>':
+ ready<nowMinute?'<p>The entered pickup time has passed. Update your return timing.</p>':
+ next?'<p>Estimated pickup readiness at '+esc(chosen.name)+': '+esc(fmt(ready))+'. Next printed departure '+esc(fmt(next[chosen.from]))+'; '+destination+' listed at '+esc(fmt(next[chosen.to]))+'. '+margin+' min after your buffered arrival. '+(finalRun?'<strong>Last printed trip. No later trip listed for this pickup.</strong> ':'')+(caution?'<strong class="trip-urgent">'+caution+'</strong> ':'')+'Verify the shuttle is running before crossing.</p>':
  '<p class="trip-urgent">Estimated pickup readiness at '+esc(chosen.name)+' is at or after the last printed departure. Do not rely on this shuttle for return.</p>'));
 }
 const castlePeakTarget='Castle Peak Lots, 200 Northstar Dr, Truckee, CA 96161';
@@ -2340,7 +2353,7 @@ function northstarLotReturn(base,day,basis,blocked){
  const hours=end!==null?'Published Castle Peak service until '+fmt(end)+' ('+(weekend?'Saturday/Sunday':'non-peak weekday, only when the lot is needed')+').':'Castle Peak shuttle cutoff is not confirmed for this date'+(peak&&!weekend?' (the resort omits peak weekdays in its listed shuttle windows)':'')+'.';
  const s=dayPlanMinutes(tripBudget.startBack),entered=tripBudget.transfer!==''&&tripBudget.reserve!=='',ready=entered&&Number.isFinite(s)?s+Number(tripBudget.transfer)+Number(tripBudget.reserve):null;
  const live=day===dayPlanToday()&&basis.mode==='live'&&!basis.conditional&&!blocked;
- const compare=chosen&&end!==null&&live&&ready!==null&&ready>=dayPlanClock(Date.now())&&ready<1440;
+ const compare=chosen&&end!==null&&live&&ready!==null&&s>=dayPlanClock(Date.now())&&ready<1440;
  return title+'<p><strong>'+esc(hours)+'</strong> No vehicle, pickup, seat, headway or service confirmation. Verify with the resort before relying on the shuttle.</p>'+
  (inSeason?'<button type="button" class="btn light" data-castle-peak'+(chosen?' disabled':'')+'>'+ (chosen?'Castle Peak selected':'Use Castle Peak parking address')+'</button>':'')+
  (chosen?(end===null?'<p class="trip-urgent">Return time unverified. Confirm service before parking here.</p>':!live?'<p>Timing comparison withheld for closed, conditional, restricted or non-live ski access.</p>':compare?'<p'+(ready>=end?' class="trip-urgent"':'')+'>Estimated pickup readiness '+esc(fmt(ready))+ (ready>=end?' is at or after the published cutoff. Do not rely on the shuttle.':' is before the published cutoff. This does not reserve a seat or confirm a ride.')+'</p>':ready!==null?'<p>Enter a future, same-day pickup estimate to compare with the published cutoff.</p>':'<p>Enter Start transfer, Transfer minutes and Extra transfer buffer to compare your estimate with the published cutoff.</p>'):'<p>If you park at Castle Peak, choose that destination to compare your own return timing. Do not treat the Village as the car park.</p>')+
@@ -2362,10 +2375,11 @@ function parkedReturn(area,base,day,basis,blocked=false){
  const pair=['palisades','alpine'].includes(area),reports=dayPlanReports();
  const current=basis.mode==='live'&&day===dayPlanToday()&&(pair?['palisades','alpine']:[area]).every(k=>reports[k]?.lifts?.length&&!liftOlder(reports[k])&&!skiClosure(k,day));
  const map=current?dayPlanAccess(area,base):null;
- const atRisk=z=>{const start=dayPlanMinutes(tripBudget.startBack),end=dayPlanMinutes(z.backCloses);return Number.isFinite(start)&&Number.isFinite(end)&&start+Number(tripBudget.transfer)+Number(tripBudget.reserve)>=end};
+ const timingComplete=['startBack','transfer','reserve'].every(k=>tripBudget[k]!=='');
+ const atRisk=z=>z.transferRisk||timingComplete&&dayPlanMinutes(tripBudget.startBack)+Number(tripBudget.transfer)+Number(tripBudget.reserve)>=dayPlanMinutes(z.backCloses);
  const lines=map?.zones.map(z=>{
   const late=atRisk(z);
-  const way=z.kind==='yes'?(late?'Planned return risks missing '+z.backCloses:z.missingCutoff?'Last ride unverified':(z.back||'Ski down')+(z.backCloses?' · last lift by '+z.backCloses+' PT':'')):z.kind==='oneway'?'Return not confirmed · '+(z.back||'check with patrol'):'Access not confirmed · '+(z.why||accessWords[z.kind][0]);
+  const way=z.kind==='yes'?(late?'Planned return risks missing '+z.backCloses:z.missingCutoff?'Last ride unverified':z.backCloses&&!timingComplete?'Transfer timing unverified · '+(z.back||'Return lift')+' · last lift by '+z.backCloses+' PT':(z.back||'Ski down')+(z.backCloses?' · last lift by '+z.backCloses+' PT':'')):z.kind==='oneway'?'Return not confirmed · '+(z.back||'check with patrol'):'Access not confirmed · '+(z.why||accessWords[z.kind][0]);
   return '<li><strong>'+esc(z.label)+'</strong> · '+esc(way)+'</li>';
  })||[];
  const link=area==='heavenly'?'https://www.skiheavenly.com/explore-the-resort/about-the-resort/getting-here-and-parking.aspx':pair?'https://www.palisadestahoe.com/plan-your-visit/travel-here':'';
@@ -2375,7 +2389,7 @@ function parkedReturn(area,base,day,basis,blocked=false){
  return '<h4>Back to '+esc(lodge)+'</h4>'+lotNote+'<p>'+(!lines.length?'Return unverified for this date. '+(basis.mode==='shut'?'Ski access is closed; do not rely on a ski return or shuttle. ':''):map.zones.some(atRisk)?'Planned return risks a missed lift. ':map.zones.some(z=>z.kind!=='yes'||z.missingCutoff)?'Some returns unverified. ':'Connections reported now only. ')+'Confirm last ride, download and pickup with patrol before crossing.</p>'+(lines.length?'<details data-check-road="ski-return"><summary>Return by ski area</summary><ul>'+lines.join('')+'</ul></details>':'')+'<p>'+esc(transit)+(link?' <a class="textlink" href="'+esc(link)+'" target="_blank" rel="noopener">Resort shuttle details</a> · Service hours and seats unconfirmed.':'')+'</p>'+(area==='heavenly'&&['stage','boulder'].includes(base)?kingsburyReturn(base,day,basis,blocked||custom):pair?mountaineerReturn(base,day,basis,blocked||!current||custom):area==='northstar'?northstarLotReturn(base,day,basis,blocked||!current||custom):'');
 }
 function vehicleNotices(row){
- return String(row?.report||'').split(/\n/).filter(line=>/\b(?:trucks?|commercial vehicles?|trailers?|tractor[- ](?:semi[- ]?)?trailers?|semi[- ]?trailers?|high[- ]profile|towing|except|exempt|oversize|buses|rvs?)\b/i.test(line));
+ return String(row?.report||'').split(/\n/).filter(line=>/\b(?:trucks?|commercial vehicles?|trailers?|tractor[- ](?:semi[- ]?)?trailers?|semi[- ]?trailers?|high[- ]profile|towing|except|exempt|oversi[sz]ed?|buses|rvs?|vehicles? over \d+(?:\.\d+)?|recreational vehicles?|campers?|permit loads?|four[- ]wheel drive|all[- ]wheel drive)\b/i.test(line));
 }
 function decisionPanel(area,base,day,roads,parking,weather,basis,report){
  const legs=roads;
@@ -2815,6 +2829,10 @@ function accessFrom(area,base,reports,level=typeof dayPlan==='undefined'?'any':d
  const blockers=(from,to,route)=>{if(!route.tier)return [];const fixes=route.tier<3?[]:map.links.filter((l,i)=>tierOf(l)>=3&&map.links.findIndex(x=>String(x[2])===String(l[2]))===i&&accessSolve(map,from,x=>String(x[2])===String(l[2])?0:tierOf(x))[to]?.tier<3),all=fixes.length?fixes:route.path.filter(l=>tierOf(l)===route.tier||tierOf(l)>=3),rides=all.filter(l=>!Array.isArray(l[2]));return rides.length?rides:all};
  const steps=route=>{const out=[];for(const l of route.path){const n=(Array.isArray(l[2])?(l[2].length===1?name(l[2][0]):''):name(l[2])).replace(/ \(.*\)$/,'');if(n&&out[out.length-1]!==n)out.push(n)}return out.join(' → ')};
  const there=accessSolve(map,base,tierOf),asListed=anyOpen?there:accessSolve(map,base,listed),key=new Map();
+ const selected=typeof tripBudget!=='undefined'&&tripChoices.area===area&&tripChoices.base===base&&dayPlanDay()===dayPlanToday();
+ const margin=selected?Number(tripBudget.transfer)+Number(tripBudget.reserve):0;
+ const nowMinute=anyOpen&&typeof dayPlanClock==='function'?dayPlanClock(Date.now()):NaN,planned=selected?dayPlanMinutes(tripBudget.startBack):NaN;
+ const depart=Number.isFinite(planned)?Math.max(nowMinute,planned):nowMinute;
  const zones=map.zones.filter(([node,,,o])=>node!==base&&!(o?.hide||[]).includes(base)&&(!o?.on||o.on===area)).map(([node,label,detail,o])=>{
   const go=there[node],back=accessSolve(map,node,tierOf)[base],tier=Math.max(go.tier,floor);
   const backLifts=back.path.filter(l=>!Array.isArray(l[2])).map(l=>lifts.get(l[2]));
@@ -2826,9 +2844,9 @@ function accessFrom(area,base,reports,level=typeof dayPlan==='undefined'?'any':d
   const own=(o?.lifts||[]).map(id=>['','',id]),dormant=!anyOpen&&tier<3&&own.length>0&&own.every(l=>tierOf(l)>3)&&asListed[node].tier===5;
   const cause=dormant?own:tier?blockers(...(viaLift?[node,base,back]:[base,node,go])):[],stuck=!dormant&&tier<3&&back.tier>tier?blockers(node,base,back):[],said=[...cause,...stuck].map(l=>String(l[2]));
   const idle=dormant||tier>2?[]:own.filter(l=>tierOf(l)>tier&&!said.includes(l[2]));
-  const expired=anyOpen&&kind==='yes'&&closes&&typeof dayPlanClock==='function'&&dayPlanClock(Date.now())>=dayPlanMinutes(closes);
-  const margin=typeof tripBudget!=='undefined'&&tripChoices.area===area&&tripChoices.base===base&&dayPlanDay()===dayPlanToday()?Number(tripBudget.transfer)+Number(tripBudget.reserve):0;
-  const risk=!expired&&anyOpen&&kind==='yes'&&closes&&margin>0&&dayPlanClock(Date.now())+margin>=dayPlanMinutes(closes);
+  const cutoff=closes&&typeof dayPlanMinutes==='function'?dayPlanMinutes(closes):NaN;
+  const expired=anyOpen&&kind==='yes'&&nowMinute>=cutoff;
+  const risk=!expired&&anyOpen&&kind==='yes'&&depart+margin>=cutoff;
   return {node,label,detail,kind:expired||risk?'oneway':dormant?'no':kind,route:steps(go),cause,why:describe(cause),idle:describe(idle),back:risk?'Possible missed return by '+closes+' including '+margin+' min. Verify transport with the resort.':expired?'Last scheduled return was '+closes:stuck.length?describe(stuck):tier?'':steps(back),missingCutoff,transferRisk:!!risk,backTier:expired?5:risk?3:back.tier,backCloses:tier||back.tier?'':closes||''};
  });
  // Key lifts: with everything else running, losing this one lift alone cuts an area off or strands you there.
@@ -3238,7 +3256,7 @@ function planReachFrom(area,reports,upTo){
  answer.points=base=>new Set(Object.entries(solve(base,null,false)).filter(([,route])=>!route.tier).map(([node])=>node));
  return answer;
 }
-const planAccess=(area,base,reports,level=planSkill())=>planKeep(reports,'access '+area+' '+base+' '+level+' '+(typeof tripBudget==='undefined'?'':[tripChoices.area,tripChoices.base,tripBudget.transfer,tripBudget.reserve,dayPlanDay(),Math.floor(Date.now()/60000)].join('/')),()=>accessFrom(area,base,reports,level));
+const planAccess=(area,base,reports,level=planSkill())=>planKeep(reports,'access '+area+' '+base+' '+level+' '+(typeof tripBudget==='undefined'?'':[tripChoices.area,tripChoices.base,tripBudget.startBack,tripBudget.transfer,tripBudget.reserve,dayPlanDay(),Math.floor(Date.now()/60000)].join('/')),()=>accessFrom(area,base,reports,level));
 const planLabels=(area,nodes)=>accessMap(area).zones.filter(z=>nodes.includes(z[0])).map(z=>z[1]);
 // Other lodges that get you to and back from at least one of these areas, and to more of the mountain than staying put does. Best first.
 function planOptions(area,base,reach,wanted,stay,gone=null){const map=accessMap(area);return Object.keys(map.bases).filter(b=>b!==base).map(b=>{const r=reach(b,gone),gets=wanted.filter(n=>r.both.includes(n));return {base:b,name:map.bases[b],total:r.both.length,part:gets.length<wanted.length,gets:planLabels(area,gets)}}).filter(o=>o.gets.length&&o.total>stay).sort((a,b)=>b.total-a.total||b.gets.length-a.gets.length)}
