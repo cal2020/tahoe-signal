@@ -195,7 +195,8 @@ function nvConstraint(r){
 function nvHeadline(group,failed){
  const events=nvActiveEvents(group,failed),segments=failed||group?.unavailable?[]:group?.segments||[];
  const current=segments.filter(r=>!nvStale(r)&&!nvUnknown(r)),missing=segments.length-current.length;
- const reports=current.flatMap(r=>[r.status,...(r.secondary||[])]),partial=missing?' · '+missing+' unknown':!segments.length?' · restrictions unknown':'';
+ const retained=segments.filter(r=>r.missingFromLatest).length;
+ const reports=current.flatMap(r=>[r.status,...(r.secondary||[])]),partial=missing?((missing>retained?' · '+(missing-retained)+' unknown':'')+(retained?' · '+retained+' earlier reports unverified':'')):!segments.length?' · restrictions unknown':'';
  const conflict=segments.find(r=>nvConstraint(r)==='Observe closure')||segments.find(r=>nvConstraint(r));
  const caution=conflict?' · 511 reports differ · '+nvConstraint(conflict)+' · '+[conflict.direction,conflict.segment].filter(Boolean).join(' · '):'';
  const conflictClosure=events.find(i=>i.vehicleScopeConflict&&i.fullClosure);

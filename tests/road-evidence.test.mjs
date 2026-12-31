@@ -747,3 +747,18 @@ test('IEM current distributor retries one transient source error but does not re
   assert.equal(d.coverage.current,0);
  }
 });
+test('changed Nevada listing ID keeps unresolved old closure but reports the exact latest listing denominator',async()=>{
+ const db=database(),closure={id:111,area:'Reno',roadway:'SR-431',description:'From Sunridge Dr to Douglas Fir Dr',lastUpdated:'12/28/26, 5:49 PM',primaryCondition:'Road Closed',stale:false};
+ await fetchNVEvidence(mock([closure],[],[]),db,now);
+ const later=now+60*60000,replacement={...closure,id:222,lastUpdated:'12/28/26, 6:10 PM',primaryCondition:'Chains Required',stale:false};
+ const nv=await fetchNVEvidence(mock([replacement],[],[]),db,later),g=nv.groups.find(g=>g.route==='SR-431');
+ assert.equal(g.segments.length,2);assert.equal(g.segments.find(s=>s.id==='111').missingFromLatest,true);
+ assert.deepEqual(g.inventoryCoverage,{listed:1,listedCurrent:0,retained:1,retainedReported:1});
+ assert.deepEqual(nv.coverage.roads['SR-431'].inventory,g.inventoryCoverage);
+ const a=page({now:new Date(later).toISOString()});await a.settle();
+ const listing=a.run('nvListingSummary('+JSON.stringify(g)+',false)'),coverage=a.run('nvCoverageText('+JSON.stringify(g)+',false)');
+ assert.match(listing,/1 of 1 segments/);assert.doesNotMatch(listing,/1 of 2 segments/);
+ assert.match(listing,/earlier reports no longer listed; current effect unknown/);
+ assert.match(coverage,/1 of 1 segments.*1 earlier report\(s\) no longer listed.*chain\/closure.*current effect unknown/);
+ assert.notEqual(roadSnapshot([],{},{},nv).roads.find(r=>r.id==='nv:SR-431').status,'clear');
+});

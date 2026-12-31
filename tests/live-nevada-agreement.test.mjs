@@ -36,7 +36,7 @@ test('out-of-scope closures remain excluded, new road segment identifiers requir
 });
 
 test('failed official source is unknown instead of classifying every app listing as extra; verify whole-list fallback',async()=>{
- const app=make(),seen=[];
+ const app=make(),seen=[];for(const g of [...app.groups,app.approach88])g.inventoryCoverage={listed:1,listedCurrent:0,retained:0,retainedReported:0};
  const f=async url=>{const p=new URL(url);seen.push(p.hostname);if(p.pathname==='/api/nevada-roads')return {ok:true,json:async()=>app};
  if(p.hostname==='www.nvroads.com')return {ok:false};
  return {ok:true,json:async()=>p.pathname.endsWith('/traffic')?{recordsFiltered:1,data:[row]}:{recordsFiltered:segments.length,data:segments}}};
@@ -160,4 +160,13 @@ test('public audit requests identify list reads and expose failures without logg
  await reader.read('https://example.org/api/nevada-roads');
  assert.equal(seen.at(-1).headers.referer,undefined);
  assert.equal(reader.failures.at(-1).reason,'http-503');
+});
+
+test('source listing count must not include displaced closure records, even when retained for caution',()=>{
+ const app=make(),g=app.groups[2],old={...g.segments[0],id:'888888',status:'Closed',missingFromLatest:true,stale:true};
+ g.segments.push(old);g.inventoryCoverage={listed:1,listedCurrent:0,retained:1,retainedReported:1};
+ let r=compareNevada(segments,[row],app,now);assert.equal(r.status,'nevada-listing-agreement-verified');
+ assert.equal(r.inventoryCoverage['SR-431'].retained,1);
+ g.inventoryCoverage.listed=2;r=compareNevada(segments,[row],app,now);
+ assert.equal(r.status,'nevada-listing-agreement-incomplete');assert.match(r.issues.join(' '),/Latest listing\/retained inventory mismatch SR-431/);
 });

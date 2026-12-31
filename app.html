@@ -1454,7 +1454,8 @@ function nvConstraint(r){
 function nvHeadline(group,failed){
  const events=nvActiveEvents(group,failed),segments=failed||group?.unavailable?[]:group?.segments||[];
  const current=segments.filter(r=>!nvStale(r)&&!nvUnknown(r)),missing=segments.length-current.length;
- const reports=current.flatMap(r=>[r.status,...(r.secondary||[])]),partial=missing?' · '+missing+' unknown':!segments.length?' · restrictions unknown':'';
+ const retained=segments.filter(r=>r.missingFromLatest).length;
+ const reports=current.flatMap(r=>[r.status,...(r.secondary||[])]),partial=missing?((missing>retained?' · '+(missing-retained)+' unknown':'')+(retained?' · '+retained+' earlier reports unverified':'')):!segments.length?' · restrictions unknown':'';
  const conflict=segments.find(r=>nvConstraint(r)==='Observe closure')||segments.find(r=>nvConstraint(r));
  const caution=conflict?' · 511 reports differ · '+nvConstraint(conflict)+' · '+[conflict.direction,conflict.segment].filter(Boolean).join(' · '):'';
  const conflictClosure=events.find(i=>i.vehicleScopeConflict&&i.fullClosure);
@@ -1539,14 +1540,15 @@ function nvListingSummary(group,failed){
   if(!groups.has(label))groups.set(label,[]);
   groups.get(label).push(row);
  }
+ const latestRows=group.segments.filter(r=>!r.missingFromLatest),retained=group.segments.length-latestRows.length;
  const priority=t=>nvClosed(t)?0:nvChains(t)?1:2;
  const notices=[...groups].sort(([a],[b])=>priority(a)-priority(b)).map(([label,rows])=>{
   const times=rows.map(r=>Date.parse(r.observedAt)),first=dateTime(Math.min(...times)),last=dateTime(Math.max(...times));
   const when=first===last?'Last changed '+last:'Changes by segment · '+first.replace(/ PT$/,'')+' – '+(first.split(',')[0]===last.split(',')[0]?last.split(', ').at(-1):last);
-  return label+' · '+rows.length+' of '+group.segments.length+' segments · '+when;
+  return label+' · '+rows.length+' of '+latestRows.length+' segments · '+when;
  });
- const missing=group.segments.filter(nvUnknown).length;
- return '511 lists '+notices.join(' • ')+' · Not recently confirmed'+(missing?' · '+missing+' no report':'');
+ const missing=latestRows.filter(nvUnknown).length;
+ return '511 lists '+notices.join(' • ')+' · Not recently confirmed'+(missing?' · '+missing+' no report':'')+(retained?' · '+retained+' earlier reports no longer listed; current effect unknown':'');
 }
 function nvLastListed(group,failed){
  const rows=(group?.segments||[]).filter(r=>!nvUnknown(r)&&(failed||nvStale(r))),notices=new Map();
@@ -1622,14 +1624,16 @@ function renderRoadScope(){
  panel.onclick=e=>openNevadaRoad(e.target.closest('[data-nv-detail]')?.dataset.nvDetail);
 }
 function nvCoverageText(g,failed){
- const rows=g?.segments||[];
- if(!rows.length)return 'No segment data';
+ const all=g?.segments||[],rows=all.filter(r=>!r.missingFromLatest),retained=all.filter(r=>r.missingFromLatest);
+ const retainedHazards=retained.filter(r=>!nvUnknown(r)&&[r.status,...(r.secondary||[])].some(t=>nvClosed(t)||nvChains(t)));
+ const retainedText=retained.length?' · '+retained.length+' earlier report(s) no longer listed'+(retainedHazards.length?' ('+retainedHazards.length+' chain/closure notice(s))':'')+' · current effect unknown; verify before travel':'';
+ if(!rows.length)return 'No current segment listing'+retainedText;
  const current=rows.filter(r=>!failed&&!nvUnknown(r)&&!nvStale(r)).length,missing=rows.filter(nvUnknown).length;
  const older=rows.filter(r=>!nvUnknown(r)&&!nvListedRow(r,failed)&&(failed||nvStale(r))&&[r.status,...(r.secondary||[])].some(t=>nvClosed(t)||nvChains(t)));
  const last=older.map(r=>r.observedAt).filter(Boolean).sort().at(-1);
  const listed=rows.filter(r=>nvListedRow(r,failed)).length;
- if(listed&&rows.length===listed+missing&&!older.length)return listed+' of '+rows.length+' segments with 511 notices'+(missing?' · '+missing+' unreported':'')+'. No updates in the last 30 minutes.';
- return current+'/'+rows.length+' recently updated · '+(listed?listed+' listed by 511 (not recently confirmed) · ':'')+(rows.length-missing-current-listed)+(listed?' other':'')+' older or unverified · '+missing+' unreported'+(older.length?' · '+(failed?'Cached':'511 lists')+' '+older.length+' earlier chain/closure notice(s)'+(last?' · latest '+dateTime(last):'')+' · verify before travel':'');
+ if(listed&&rows.length===listed+missing&&!older.length)return listed+' of '+rows.length+' segments with 511 notices'+(missing?' · '+missing+' unreported':'')+'. No updates in the last 30 minutes.'+retainedText;
+ return current+'/'+rows.length+' recently updated · '+(listed?listed+' listed by 511 (not recently confirmed) · ':'')+(rows.length-missing-current-listed)+(listed?' other':'')+' older or unverified · '+missing+' unreported'+(older.length?' · '+(failed?'Cached':'511 lists')+' '+older.length+' earlier chain/closure notice(s)'+(last?' · latest '+dateTime(last):'')+' · verify before travel':'')+retainedText;
 }
 function regionalTravel(g,failed){
  const cameras={'I-80':[[7822,'Gold Ranch']],'US-50':[[7853,'Spooner Summit']],'SR-28':[[7854,'Sand Harbor']],'SR-207':[[7848,'Kingsbury Grade']],'SR-431':[[7881,'Mt. Rose ski area']],'I-580':[[7308,'Bowers Mansion'],[7785,'Galena Creek Bridge']]};
@@ -4978,7 +4982,7 @@ function renderLocalFocus(){
  const cameras=inside?focusNearest(parsedCameras,focus,35,3):[];
  const cameraHTML=cameras.length?'<small>Camera directory checked '+esc(dateTime(state.cameraRetrievedAt))+' · image capture time is shown by the source.</small><div class="local-focus-cameras">'+cameras.map(({c,distance})=>'<a href="'+esc(cameraSourceURL(c))+'" target="_blank" rel="noopener"><img loading="lazy" src="'+esc(cameraFrameURL(c))+'" alt="'+esc(c.location.locationName||'Road camera')+'"><span>'+esc(c.location.locationName||'Road camera')+' · '+esc(focusMiles(distance))+(String(c.inService)==='false'?' · marked offline':'')+'</span></a>').join('')+'</div>':'<p>Nearby camera images not available'+(!inside?' outside the map area':'')+'.</p>';
  const nv=supplementalState.nevada,nearNV=inside&&focus.lon>-120.02,possibleNV=focus.lat>=39.23?['I-80','SR-431','SR-28']:['US-50','SR-207','SR-28'];
- const nvHtml=nearNV?'<div class="local-focus-list"><h4>Nevada access · named segments, not distance-ranked</h4>'+((nv?.failed||!nv?.data)?'<p>Current Nevada 511 report unavailable.</p>':(nv.data.groups||[]).filter(g=>possibleNV.includes(g.route)).map(g=>'<details><summary>'+esc(g.route)+' · '+(g.unavailable?'Report unavailable':g.segments.length+' segments')+'</summary>'+g.segments.map(r=>'<p>'+esc([r.direction,r.segment].filter(Boolean).join(' · '))+' · '+esc(nvRowText(r,!nv?.data||nv.failed||!mapFresh(nv.data.retrievedAt,30)))+'<small>'+esc(nvRowTime(r))+'</small></p>').join('')+'</details>').join(''))+'<a class="textlink" href="https://www.nvroads.com/roadconditions" target="_blank" rel="noopener">Official Nevada 511</a></div>':'';
+ const nvHtml=nearNV?'<div class="local-focus-list"><h4>Nevada access · named segments, not distance-ranked</h4>'+((nv?.failed||!nv?.data)?'<p>Current Nevada 511 report unavailable.</p>':(nv.data.groups||[]).filter(g=>possibleNV.includes(g.route)).map(g=>'<details><summary>'+esc(g.route)+' · '+(g.unavailable?'Report unavailable':g.segments.filter(r=>!r.missingFromLatest).length+' listed segments'+(g.segments.some(r=>r.missingFromLatest)?' · '+g.segments.filter(r=>r.missingFromLatest).length+' earlier reports unverified':''))+'</summary>'+g.segments.map(r=>'<p>'+esc([r.direction,r.segment].filter(Boolean).join(' · '))+' · '+esc(nvRowText(r,!nv?.data||nv.failed||!mapFresh(nv.data.retrievedAt,30)))+'<small>'+esc(nvRowTime(r))+'</small></p>').join('')+'</details>').join(''))+'<a class="textlink" href="https://www.nvroads.com/roadconditions" target="_blank" rel="noopener">Official Nevada 511</a></div>':'';
  const mountainPanel='<section><h3 class="local-focus-body-title">Three closest tracked resorts</h3>'+weatherHTML+(window?'<small>'+esc(days+'d forecast: '+mapWindow(window))+' · new snow, not depth</small>':'')+'<div class="local-focus-grid">'+resortHTML+'</div></section>';
  const roadsPanel='<section class="local-focus-list"><h4>Nearby road observations · within 35 mi</h4>'+roadsHTML+'<a class="textlink" href="/#roads" data-go="roads">All Tahoe highway reports</a> · <a class="textlink" href="https://quickmap.dot.ca.gov/" target="_blank" rel="noopener">Caltrans QuickMap</a></section>'+nvHtml;
  const localRoadDetails=tsq('#localRoadDetails');localRoadDetails.hidden=!inside;localRoadDetails.innerHTML=inside?'<h2>Near your selected location</h2>'+roadsPanel:'';
