@@ -647,7 +647,7 @@ function compareHourlyNarratives(rows,prior,history){
 }
 // A delayed scheduler tick can still capture this hour. The immutable key
 // prevents extra source polls after completion, even with no open browsers.
-export async function captureResortHour(db,loadSnow,loadLifts,now=Date.now(),clock=Date.now,loadCameras=null,loadVolunteerSnow=null,loadSnowLab=null,loadSnowStations=null,loadNarratives=null,loadTravelTimes=null,loadMountainWeather=null,loadRoadSigns=null,loadResortRelay=null){
+export async function captureResortHour(db,loadSnow,loadLifts,now=Date.now(),clock=Date.now,loadCameras=null,loadVolunteerSnow=null,loadSnowLab=null,loadSnowStations=null,loadNarratives=null,loadTravelTimes=null,loadMountainWeather=null,loadRoadSigns=null,loadResortRelay=null,loadRoadHistory=null){
  if(!db||new Date(now).getUTCMinutes()<7)return {state:'idle'};
  const slot=hourSlot(now),key='resort-hour:'+slot;
  if(await db.prepare('SELECT cache_key FROM evidence_cache WHERE cache_key=?').bind(key).first())return {state:'already-recorded'};
@@ -695,6 +695,7 @@ export async function captureResortHour(db,loadSnow,loadLifts,now=Date.now(),clo
   const read=key=>JSON.parse(res.results.find(x=>x.cache_key===key)?.payload||'null');
   const past=await db.prepare('SELECT payload FROM evidence_cache WHERE cache_key >= ? AND cache_key < ? ORDER BY cache_key DESC LIMIT 12').bind('resort-hour:'+hourSlot(now-12*3600000),'resort-hour:'+slot).all();
   const history=past.results.map(r=>JSON.parse(r.payload));
+  if(loadRoadHistory){const previous=read('resort-hour:'+prior);receipt.roadHistory=await safe(()=>loadRoadHistory(previous?.slot===prior+':00:00Z'?previous.checkedAt:null,checkedAt))||{state:'unavailable'}}
   if(loadRoadSigns){const previous=read('resort-hour:'+prior);receipt.roadSignComparison=compareHourlyRoadSigns(receipt.roadSigns,previous?.roadSigns,checkedAt,previous?.checkedAt)}
   if(loadTravelTimes){receipt.travelTimeComparison=compareTravelTimes(receipt.travelTimes,read('resort-hour:'+prior)?.travelTimes);receipt.travelTimes=reconcileTravelTimes(receipt.travelTimes,receipt.travelTimeComparison)}
   if(loadMountainWeather)receipt.mountainWeatherComparison=compareMountainObservations(receipt.mountainWeather,read('resort-hour:'+prior)?.mountainWeather,history);

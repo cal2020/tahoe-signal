@@ -14,7 +14,8 @@ function receipt(){
    roadSigns:['I-80','US-50','SR-431','SR-207','SR-28','I-580'].map(route=>({route,source:'https://www.nvroads.com/messagesigns',checkedAt:stamp,unavailable:false,rows:[]})),
    roadSignComparison:['I-80','US-50','SR-431','SR-207','SR-28','I-580'].map(route=>({route,state:'compared',previousCheckedAt:'2026-12-31T12:08:00Z',changes:[]})),
    snowForegroundArchive:'available',snowMeasurementArchive:'available',operationForegroundArchive:'available',
-   comparison:{previousSlot:'2026-12-31T12:00:00Z',state:'compared',sharedSnow:{state:'compared'},rows:ids.map(id=>({id,snowComplete:true,liftComplete:true,terrainComplete:true}))}},
+   roadHistory:{state:'compared',previousCheckedAt:'2026-12-31T12:08:00Z',checkedAt:stamp,from:'2026-12-31T12:07:00Z',through:'2026-12-31T13:07:00Z',checkCount:13,changes:0,truncated:false,events:[],rows:['80','50','88','89','267','28','nv:I-80','nv:US-50','nv:SR-431','nv:SR-207','nv:SR-28','nv:I-580','return:80','return:50'].map(road=>({road,state:'compared',changes:0}))},
+   comparison:{previousSlot:'2026-12-31T12:00:00Z',previousCheckedAt:'2026-12-31T12:08:00Z',state:'compared',sharedSnow:{state:'compared'},rows:ids.map(id=>({id,snowComplete:true,liftComplete:true,terrainComplete:true}))}},
   forecastSweep:{targets:ids.flatMap(id=>['base','mid','upper'].map(band=>({id,band,state:'ok',checkedAt:recent,issuedAt:issue}))),discussions:['REV','STO','MTR'].map(office=>({office,state:'reported',checkedAt:recent,issuedAt:issue}))}};
 }
 test('expanded receipt verifies every distinct area, band, office and adjacent comparison, without claiming a live source recheck',()=>{
@@ -144,4 +145,12 @@ test('hourly signs must have independently dated lists and adjacent comparisons 
  r.hourly.roadSigns[1].unavailable=true;r.hourly.roadSignComparison[3].previousCheckedAt=stamp;
  const d=stormWatchReceiptCoverage(r,now);assert.deepEqual(d.signCoverage,{lists:5,compared:4});assert.equal(d.status,'receipt-coverage-incomplete');
  delete r.hourly.roadSigns;assert.equal(stormWatchReceiptCoverage(r,now).signCoverage.lists,0);
+});
+
+test('a latest zero-change poll cannot certify the previous-hour roads; verify exact boundaries, coverage and events',()=>{
+ const r=receipt();delete r.hourly.roadHistory;assert.equal(stormWatchReceiptCoverage(r,now).status,'receipt-coverage-incomplete');
+ const gap=receipt();gap.hourly.roadHistory.rows.find(v=>v.road==='nv:SR-431').state='unverified';assert.equal(stormWatchReceiptCoverage(gap,now).hourlyRoads.compared,13);assert.equal(stormWatchReceiptCoverage(gap,now).status,'receipt-coverage-incomplete');
+ const wrong=receipt();wrong.hourly.roadHistory.from='2026-12-31T12:48:00Z';assert.equal(stormWatchReceiptCoverage(wrong,now).hourlyRoads.compared,0);
+ const event=receipt();event.hourly.roadHistory.events.push({id:'one',road:'267',observedAt:'2026-12-31T12:50:00Z'});event.hourly.roadHistory.changes=1;event.hourly.roadHistory.rows.find(x=>x.road==='267').changes=1;assert.equal(stormWatchReceiptCoverage(event,now).hourlyRoads.changes,1);assert.equal(stormWatchReceiptCoverage(event,now).status,'receipt-coverage-verified');
+ event.hourly.roadHistory.events.push({...event.hourly.roadHistory.events[0]});event.hourly.roadHistory.changes=2;assert.equal(stormWatchReceiptCoverage(event,now).status,'receipt-coverage-incomplete');
 });
