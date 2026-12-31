@@ -180,6 +180,9 @@ export function oneWayControl(report,status){
  return '';
 }
 export function roadAlertSummary(report,status){
+ // A planned restriction is relevant travel news, but not a closure alert.
+ const planned=String(report||'').match(/^NV 511 planned #\d+ · (.+?) · https:/m)?.[1];
+ if(planned&&status!=='closure'&&status!=='hold')return planned.slice(0,205);
  const quick=String(report||'').match(/^Caltrans QuickMap · (.+)$/m)?.[1];
  if(quick)return quick.slice(0,205);
  const incident=String(report||'').match(/^CHP [A-Z0-9]+ · (.+?) · https:/m)?.[1];

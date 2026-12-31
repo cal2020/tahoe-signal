@@ -126,7 +126,28 @@ function nvStale(r){return !!r.stale||!mapFresh(r.observedAt,30)}
 function nvUnknown(r){return !r.status||/^\s*(?:no report|unknown|unavailable)\s*$/i.test(r.status)}
 function nvActiveEvents(group,failed){
  if(failed||!mapFresh(group?.incidentsAt,15)||!Array.isArray(group?.incidents))return [];
- return group.incidents.filter(i=>!i.stale&&mapFresh(i.observedAt,30)&&(!i.starts||Date.parse(i.starts)<=Date.now())&&(!i.ends||Date.parse(i.ends)>Date.now()));
+ return group.incidents.filter(i=>!i.scheduled&&!i.stale&&mapFresh(i.observedAt,30)&&(!i.starts||Date.parse(i.starts)<=Date.now())&&(!i.ends||Date.parse(i.ends)>Date.now()));
+}
+// Never promote a cached pre-start notice to a current event just because
+// the clock crosses its start. A source refresh must check the start again.
+function nvPlannedEvents(group,failed){
+ if(failed||!mapFresh(group?.incidentsAt,15)||!Array.isArray(group?.incidents))return [];
+ return group.incidents.filter(i=>i.scheduled&&i.fullClosure&&Date.parse(i.starts)>Date.now()&&(!i.ends||Date.parse(i.ends)>Date.now()));
+}
+function nvPlanTime(at){
+ return new Date(at).toLocaleString('en-US',{timeZone:'America/Los_Angeles',month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})+' PT';
+}
+function nvPlanLabel(i,unverified=false){
+ const elapsed=Date.parse(i.starts)<=Date.now();
+ return (elapsed?'Scheduled closure start passed':'Planned closure')+' · '+[i.direction,i.location].filter(Boolean).join(' · ')+' · '+(elapsed?'scheduled start ':'starts ')+nvPlanTime(i.starts)+(i.ends?' · scheduled end '+nvPlanTime(i.ends):' · no end listed')+(unverified||i.stale||!mapFresh(i.observedAt,30)?' · listing not recently confirmed':'')+(elapsed?' · current passage unverified':' · not confirmed active');
+}
+function nvUnverifiedPlans(group,failed){
+ const active=new Set([...nvActiveEvents(group,failed),...nvPlannedEvents(group,failed)].map(i=>i.id));
+ const seen=new Set();
+ return [...(group?.incidents||[]),...(group?.previousIncidents||[])].filter(i=>{
+  if(active.has(i.id)||seen.has(i.id)||!(i.scheduled||i.scheduledStart)||!i.fullClosure||!mapFresh(i.observedAt,1440)||!Number.isFinite(Date.parse(i.starts))||i.ends&&Date.parse(i.ends)<=Date.now())return false;
+  seen.add(i.id);return true;
+ });
 }
 // A fresh list retrieval does not verify older individual incident records,
 // conflicting lane information, or a previously observed incident omitted
@@ -134,9 +155,9 @@ function nvActiveEvents(group,failed){
 function nvIncidentCoverage(group,failed){
  const available=!failed&&mapFresh(group?.incidentsAt,15)&&Array.isArray(group?.incidents);
  const confirmed=new Set(nvActiveEvents(group,failed).filter(i=>!i.laneConflict).map(i=>i.id));
- const unresolved=new Set();
+ const unresolved=new Set(),planned=new Set(nvPlannedEvents(group,failed).map(i=>i.id));
  for(const i of [...(group?.incidents||[]),...(group?.previousIncidents||[])]){
-  if(confirmed.has(i.id)||i.starts&&Date.parse(i.starts)>Date.now()||i.ends&&Date.parse(i.ends)<=Date.now())continue;
+  if(confirmed.has(i.id)||planned.has(i.id)&&!i.stale&&mapFresh(i.observedAt,30)||!i.scheduled&&i.starts&&Date.parse(i.starts)>Date.now()||i.ends&&Date.parse(i.ends)<=Date.now())continue;
   unresolved.add(i.id);
  }
  return {available,unverified:unresolved.size,complete:available&&!unresolved.size};
@@ -164,6 +185,11 @@ function nvHeadline(group,failed){
   const chain=reports.some(nvChains)||!!conflict;
   return {label:'Possible full blockage · '+[uncertain.direction,uncertain.location].filter(Boolean).join(' · ')+' · lane reports differ · verify passage'+(chain?' · Chain notice'+caution:'')+partial+vehicle,tone:chain?'chains':'advisory',attention:true,passageUnverified:true};
  }
+ const plans=nvPlannedEvents(group,failed),plan=plans.sort((a,b)=>Date.parse(a.starts)-Date.parse(b.starts))[0]||nvUnverifiedPlans(group,failed)[0];
+ if(plan){
+  const chain=reports.some(nvChains)||!!conflict;
+  return {label:nvPlanLabel(plan,!plans.includes(plan))+(chain?' · Chain notice'+caution:'')+partial+vehicle,tone:chain?'chains':'advisory',attention:true,plannedBlockage:true};
+ }
  const lane=events.find(i=>i.location&&i.lanes&&!i.ramp)||events.find(i=>i.location&&i.direction&&!i.ramp);
  const detail=lane?' · '+lane.direction+' · '+lane.location+(lane.lanes?' · '+lane.lanes:/partially blocking/i.test(lane.description)?' · partial blockage':''):'';
  if(reports.some(nvChains)||conflict)return {label:'Chain notice'+caution+(events.length?' · incident'+detail:'')+partial+vehicle,tone:'chains',attention:true};
@@ -171,4 +197,4 @@ function nvHeadline(group,failed){
  if(!reports.length)return {label:'Unknown',tone:'unavailable',attention:true};
  return {label:'Read report'+partial,tone:'report',attention:!!missing||!reports.every(t=>/^(?:dry|clear|normal)$/i.test(t))||group?.incidentsAt!==undefined&&!nvIncidentCoverage(group,failed).complete};
 }
-export {reconcileCheckpointStatus,nvActiveEvents,nvIncidentCoverage,nvHeadline,nvUnknown,nvStale,checkpointTime,checkpointPlace,mapFresh,checkpointsVerified,checkpointInRoadScope,scopeExcludedControl};
+export {reconcileCheckpointStatus,nvActiveEvents,nvPlannedEvents,nvUnverifiedPlans,nvPlanLabel,nvIncidentCoverage,nvHeadline,nvUnknown,nvStale,checkpointTime,checkpointPlace,mapFresh,checkpointsVerified,checkpointInRoadScope,scopeExcludedControl};
