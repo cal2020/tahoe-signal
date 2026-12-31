@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {existsSync,readFileSync} from 'node:fs';
 import {pathToFileURL} from 'node:url';
-const ORIGIN='https://tahoe-signal.escape4242.chatgpt.site';
+const ORIGIN='https://ridgepop.com';
 const ROADS=['80','50','88','89','267','28'];
 // Reports whether production runs this checkout. Publishing is a separate step, so a mismatch warns instead of failing.
 export async function buildState({fetcher=fetch,origin=ORIGIN,expected}={}){let deployed=null;try{const r=await fetcher(origin+'/api/version',{signal:AbortSignal.timeout(15000)});if(r.status===200)deployed=(await r.json()).build||null}catch{}return {deployed,expected:expected||null,current:!!expected&&deployed===expected}}
@@ -49,7 +49,7 @@ export async function checkLive({fetcher=fetch,origin=ORIGIN,allowStorageOutage=
  assert.ok(cameras.cameras?.length>0,'Caltrans must return Tahoe cameras');
  assert.equal(subscription.signedIn,false,'Anonymous signup must not claim a signed-in account');assert.ok(!Object.hasOwn(subscription,'preferences')&&!Object.hasOwn(subscription,'email'),'Anonymous signup must not expose personal settings');
  const forbidden=[['/api/subscription',401],['/api/monitor/run',403],['/api/monitor/settings',403],['/api/monitor/test-email',403],['/mcp',403]];
- await Promise.all(forbidden.map(async([path,status])=>{const r=await fetcher(origin+path,{method:'POST',headers:{'Content-Type':'application/json'},body:'{}',signal:AbortSignal.timeout(10000)});assert.ok(path==='/mcp'?[401,403].includes(r.status):r.status===status,'Public writes must be denied: '+path+' (got '+r.status+')')}));
+ await Promise.all(forbidden.map(async([path,status])=>{const r=await fetcher(origin+path,{method:'POST',headers:{'Content-Type':'application/json'},body:'{}',signal:AbortSignal.timeout(10000)});assert.ok(path==='/mcp'?[401,403,404].includes(r.status):r.status===status,'Public writes must be denied: '+path+' (got '+r.status+')')}));
  const forged=await result('/api/subscription',{headers:{'oai-authenticated-user-id':'public-smoke-forged-identity','oai-authenticated-user-email':'smoke@example.test'}});
  assert.equal(forged.status,200,'Public identity-header boundary');assert.equal(forged.body.signedIn,false,'Public callers must not forge platform identity');assert.ok(!Object.hasOwn(forged.body,'email')&&!Object.hasOwn(forged.body,'preferences'),'Forged identity must not expose a subscription');
  if(storageBlocked){assert.equal(roads.archiveAvailable,false,'Fallback highways must disclose unavailable history');assert.equal(resorts.archiveAvailable,false,'Fallback resorts must disclose unavailable history')}

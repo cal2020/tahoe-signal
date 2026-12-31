@@ -21,7 +21,7 @@ export async function stormRadarResponse(request,ctx,fetcher=fetch,now=Date.now(
  let cache=null;
  try{cache=globalThis.caches?.default;const hit=await cache?.match(key);if(hit)return request.method==='HEAD'?new Response(null,{headers:hit.headers,status:hit.status}):hit}catch{}
  try{
-  const upstream=await fetcher(target,{signal:AbortSignal.timeout(15000),redirect:'error',headers:{Accept:'image/png'}});
+  const upstream=await fetcher(target,{signal:AbortSignal.timeout(15000),redirect:'manual',headers:{Accept:'image/png'}});
   if(!upstream.ok||!/^image\/png(?:;|$)/i.test(upstream.headers.get('content-type')||''))throw Error('Unavailable radar image');
   const size=Number(upstream.headers.get('content-length'));
   if(size>1024*1024)throw Error('Radar image too large');

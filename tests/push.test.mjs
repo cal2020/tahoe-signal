@@ -185,3 +185,18 @@ test('public Vallejo rain watch runs with app closed and suppresses repeated or 
  assert.equal((await runPushCycle(e,read,w.expires+1,send,true)).accepted,0);
  assert.equal(calls,1);
 });
+
+test('unattended push lease catches late ticks without skipping an entire five-minute slot',async()=>{
+ const e=env(),at=Date.UTC(2026,11,31,22,6,45),read=async key=>freshRoad(at,'clear','No restrictions');
+ await register(e,[watch]);
+ const first=await runPushCycle(e,read,at,async()=>({state:'accepted'}));assert.equal(first.state,'ok');
+ const early=await runPushCycle(e,read,at+2*60000,async()=>({state:'accepted'}));assert.equal(early.state,'not_due');
+ const next=await runPushCycle(e,read,Date.UTC(2026,11,31,22,10,1),async()=>({state:'accepted'}));assert.equal(next.state,'ok');
+ const cfg=await (await pushAPI(req('config'),e)).json();assert.equal(cfg.lastCycle.state,'ok');assert.equal(cfg.lastPoll,'2026-12-31T22:10:01.000Z');assert.equal(cfg.lastCycle.feeds.roads,'read');
+});
+test('independent public radar verification continues when there are no devices',async()=>{
+ const e=env(),at=Date.UTC(2026,11,31,22,20,20),keys=[];
+ const r=await runPushCycle(e,async key=>{keys.push(key);return {state:'abstained',at,windows:[]}},at,undefined,false,{publicRadar:true});
+ assert.deepEqual(keys,['rain-break']);assert.equal(r.state,'idle');assert.equal(r.feeds['rain-break'],'abstained');
+ const cfg=await (await pushAPI(req('config'),e)).json();assert.equal(cfg.lastCycle.feeds['rain-break'],'abstained');assert.equal(cfg.lastCycle.devices,0);
+});
