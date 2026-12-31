@@ -57,3 +57,27 @@ test('independent full-closure listing comparison requires the Gold Ranch truck-
  assert.equal(result.closures.find(x=>x.id==='346983').state,'matched-source');
  assert.equal(result.closures.find(x=>x.id==='346983').vehicleScopeConflict,true);
 });
+
+test('the five newly published US-50 sections east of Fallon do not count as Tahoe coverage or weaken unknown-scope review',async()=>{
+ const {parseNevadaRoads}=await import('../worker/observations.js');
+ const eastern=[
+  [79631,'From Sand Mountain to SR-839'],
+  [79632,'From SR-839 to SR-121'],
+  [79633,'From SR-121 to Mile Marker CH-77'],
+  [79634,'From Mile Marker CH-77 to Mile Marker CH-98'],
+  [79635,'From Mile Marker CH-98 to Lander County Line']
+ ].map(([id,description])=>({id,area:'Reno',roadway:'US-50',description,lastUpdated:'12/31/26, 9:17 AM',primaryCondition:'No Report',secondaryConditions:[]}));
+ const app=make(),all=[...segments,...eastern];
+ const result=compareNevada(all,[row],app,now);
+ assert.equal(result.status,'nevada-listing-agreement-verified');
+ assert.equal(result.segmentsTotal,7);
+ // Production parser independently admits the Tahoe segment but not any newly
+ // published eastern segment (even if it has a real restriction).
+ const tahoe={...segments[1],description:'California border to Glenbrook'};
+ const data=[tahoe,...eastern.map(s=>({...s,primaryCondition:'Chains Required'}))];
+ assert.deepEqual(parseNevadaRoads('US-50',{data,recordsFiltered:data.length},now).map(s=>s.id),[String(tahoe.id)]);
+ const reused={...eastern[0],description:'California border to Glenbrook'};
+ const newId={...eastern[0],id:79636};
+ const otherRoute={...eastern[0],roadway:'I-80'};
+ for(const changed of [reused,newId,otherRoute])assert.match(compareNevada([...segments,changed],[row],app,now).issues.join(' '),/unclassified official segment/);
+});
