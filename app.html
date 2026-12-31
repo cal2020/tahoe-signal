@@ -5674,7 +5674,7 @@ function corridorWeatherMarkup(now){
   const gridFresh=h&&mapFresh(p.gridIssuedAt,720);
   const gust=gridFresh&&Number.isFinite(h.gustMph)?'Gust '+h.gustMph+' mph':'Gust unknown';
   const snowLevel=gridFresh&&Number.isFinite(h.snowLevelFt)?'Snow level '+h.snowLevelFt.toLocaleString('en-US')+' ft':'Snow level unknown';
-  const gridLink=gridFresh&&/^(?:REV|STO|MTR)\/\d{1,3},\d{1,3}$/.test(p.gridId)?' · '+wxLink('https://api.weather.gov/gridpoints/'+p.gridId,'Exact grid data (JSON)'):'';
+  const gridLink=gridFresh&&/^(?:REV|STO|MTR)\/\d{1,3},\d{1,3}$/.test(p.gridId)?' · <a target="_blank" rel="noopener" href="https://api.weather.gov/gridpoints/'+esc(p.gridId)+'">Exact grid data (JSON)</a>':'';
   return '<article><strong>'+esc(p.name)+'</strong>'+
    warnings.map(a=>'<div class="trip-urgent">'+esc(a.event)+' · '+esc(stamp(a.start))+' – '+esc(stamp(a.end))+'</div>').join('')+
    '<div>'+esc(h?[h.forecast||'Conditions unavailable',h.temperature||'Temperature unavailable',h.wind?'Wind '+h.wind:'Wind unavailable'].join(' · '):'Hourly forecast unavailable')+'</div>'+
