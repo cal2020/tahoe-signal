@@ -38,3 +38,14 @@ test('unknown approach retains monitored reports, not a falsely clear route; sta
  assert.doesNotMatch(get(),/No matching incidents in the available reports/);
  assert.match(get(),/previously reported incidents · status unknown/);
 });
+test('Reno approach separates western I-80 events and preserves unknown locations and western trips',async()=>{
+ const app=page({now});await app.settle();
+ const data={...feed,incidents:[...incidents,{...make('80','WB','Monte Vista Ave','return'),area:'Solano'},{...make('80','EB','El Camino Ave','return'),area:'North Sac'}]};
+ app.run("tripChoices.area='northstar';tripChoices.base='village';useTripOrigin('Reno');renderChp("+JSON.stringify(data)+")");
+ const get=()=>app.elements.get('returnIncidents').innerHTML;
+ const [local,west]=get().split('<details data-refresh-anchor="western-chp">');
+ assert.match(local,/Direction unknown Truckee/);assert.match(local,/Return Applegate/);assert.doesNotMatch(local,/Monte Vista Ave|El Camino Ave/);
+ assert.match(west,/2 outside the eastern approach.*Monte Vista Ave.*El Camino Ave/);
+ app.run("useTripOrigin('Vallejo');renderChpPanels(state.chp,true)");
+ assert.doesNotMatch(get(),/outside the eastern approach/);assert.match(get(),/Monte Vista Ave/);
+});
