@@ -279,3 +279,17 @@ test('Cabela Drive retains westbound lane scope across Nevada 511 revisions',()=
  assert.equal(parse({endDate:'12/30/26, 9:15 PM'}),undefined);
  assert.equal(parseNVEvents([row],now+1800000)[0].stale,true);
 });
+test('partial SR-431 coverage still checks the route and reconciles replacement IDs by directed stretch',async()=>{
+ const blank={...road,roadway:'SR-431',description:'From Timberline Dr to Thomas Creek Rd'};
+ const active={...blank,id:79503,primaryCondition:'Chains Required',lastUpdated:pt};
+ const other={...active,id:79502,description:'From Douglas Fir Dr to Timberline Dr'};
+ const regional=[blank,other,{...blank,id:3,direction:'East'},{...blank,id:4,description:'From Thomas Creek Rd to Timberline Dr'},{...blank,id:5,secondaryConditions:['Closed']}];
+ const read=url=>mock(new URL(url).searchParams.get('query')?.includes('SR-431')?[active]:regional)(url);
+ const db=database();
+ await fetchNVEvidence(mock([blank]),db,now);
+ const data=await fetchNVEvidence(read,db,now);
+ const g=data.groups.find(x=>x.route==='SR-431');
+ assert.deepEqual(g.counts,{current:2,unreported:3,expired:0});
+ assert.deepEqual(g.segments.map(s=>s.id).sort(),['3','4','5','79502','79503']);
+ assert.equal(g.segments.find(s=>s.id==='79503').status,'Chains Required');
+});

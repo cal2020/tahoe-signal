@@ -33,6 +33,14 @@ export async function nvList(fetchJSON,name,searchValue){
 }
 
 function evidenceSegments(route,rows,now){
+ const byId=new Map(rows.map(r=>[String(r.id??r.DT_RowId),r]));
+ return scopedNVRows(route,rows,now).map(s=>{
+  const row=byId.get(s.id);
+  const direction=evidenceText(row.direction||row.travelDirection||'');
+  return {...s,roadway:row.roadway,...(direction?{direction}:{})};
+ });
+}
+function scopedNVRows(route,rows,now){
  if(route!=='I-580'&&route!=='SR-88')return parseNevadaRoads(route,{data:rows,recordsFiltered:rows.length},now);
  // Nevada lists the shared I-580 / US-395 freeway under I-580 only.
  // Do not add the parallel US-395-ALT or US-395 north of I-80 or south of Carson.
@@ -330,9 +338,9 @@ export async function fetchNVEvidence(fetchJSON,db=null,now=Date.now(),developer
  const groupFor=async route=>{
   let segments=[],retrievalMode='regional list';
   try{segments=evidenceSegments(route,rows,now)}catch{}
-  // If the multi-route list fails or omits an entire corridor, query that
+  // If the multi-route list fails or leaves any segment unverified, query that
   // corridor independently. The same official scope and timestamps apply.
-  if(!segments.length||segments.every(s=>s.stale||/^(?:no report|unknown|unavailable)$/i.test(s.status)))try{
+  if(!segments.length||segments.some(s=>s.stale||/^(?:no report|unknown|unavailable)$/i.test(s.status)))try{
    const routeRows=await nvList(fetchJSON,'RoadConditions',route);
    const extra=evidenceSegments(route,routeRows,now);
    if(!segments.length){segments=extra;retrievalMode='route-specific list'}
@@ -361,6 +369,21 @@ export async function fetchNVEvidence(fetchJSON,db=null,now=Date.now(),developer
   const old=prior.listed;if(!old)continue;
   g.segments.push({...old,stale:true,sourceStale:true,missingFromLatest:true,lastListedAt:prior.observedAt});
   if(nvMissing(old))g.counts.unreported++;else g.counts.expired++;
+ }
+ // 511 can replace a blank listing under a new ID. Keep the raw inventory
+ // for history, but count that exact directed stretch once in the public view.
+ for(const g of allGroups){
+  const scope=s=>JSON.stringify([s.roadway,s.direction||'',s.segment]);
+  const recent=new Map();
+  for(const s of g.segments)if(!s.stale&&!nvMissing(s)&&s.roadway&&/^From .+ to .+$/i.test(s.segment)){
+   const key=scope(s);
+   recent.set(key,Math.max(recent.get(key)||0,Date.parse(s.observedAt)));
+  }
+  g.segments=g.segments.filter(s=>{
+   if(!/^no report$/i.test(s.status)||s.secondary?.length||s.sourceConflict||!(recent.get(scope(s))>Date.parse(s.observedAt)))return true;
+   g.counts.unreported--;
+   return false;
+  });
  }
  // Only a current, source-dated event may create a historical reference.
  // Missing/failed lists cannot prove clearance. Prior events never enter the
