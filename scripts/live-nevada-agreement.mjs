@@ -1,0 +1,115 @@
+// Independent source comparison of Nevada 511 road segment listings and
+// explicit, all-lane mainline closure notices. Do not import app parsers.
+// Agreement with stale agency reports is NOT evidence of current passage.
+import {pathToFileURL} from 'node:url';
+
+const ORIGIN='https://tahoe-signal.escape4242.chatgpt.site';
+const routes=['I-80','US-50','SR-431','SR-207','SR-28','I-580','SR-88'];
+// Reviewed against the Dec 31 official Reno road-condition listing. The
+// Keystone–McCarran row straddles Reno; keep the source's undivided extent.
+const inventory={
+ 'I-80':new Set([79278,79453,79454,79466,79467]),
+ 'US-50':new Set([79292,79293,79294,79295,79296,79297]),
+ 'I-580':new Set([79455,79456,79487,79536]),
+ 'SR-88':new Set([79546])
+};
+const excluded=new Set([79239,79241,79242,79243,79283,79284,79285,79286,79287,79288,79291,79306,79307,79308,79451,79462,79463,79464,79471,79537,79547,79548,79549,79569,79570,79571,79572,79573,79586,79587,79589,79593,79594]);
+const arr=x=>Array.isArray(x)?x:[];
+const clean=x=>typeof x==='string'?x.replace(/<[^>]*>/g,' ').replace(/&nbsp;/gi,' ').replace(/&amp;/gi,'&').replace(/\s+/g,' ').trim():'';
+const clockFormat=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Los_Angeles',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
+export function nvClock(s){
+ const m=String(s||'').match(/^(\d{1,2})\/(\d{1,2})\/(\d{2}|\d{4}),\s*(\d{1,2}):(\d{2})\s*(AM|PM)$/i);
+ if(!m||+m[4]<1||+m[4]>12)return null;
+ const year=m[3].length===2?'20'+m[3]:m[3],pad=n=>String(n).padStart(2,'0'),wall=year+'-'+pad(m[1])+'-'+pad(m[2])+'T'+pad(+m[4]%12+(m[6].toUpperCase()==='PM'?12:0))+':'+m[5];
+ const utc=Date.parse(wall+':00Z');if(!Number.isFinite(utc))return null;
+ const options=[7,8].map(h=>utc+h*3600000).filter(t=>{
+  const p=Object.fromEntries(clockFormat.formatToParts(t).map(x=>[x.type,x.value]));
+  return p.year+'-'+p.month+'-'+p.day+'T'+p.hour+':'+p.minute===wall;
+ });
+ return options.length===1?new Date(options[0]).toISOString():null;
+}
+function recent(t,now,minutes){return !!t&&Date.parse(t)<=now+300000&&now-Date.parse(t)<=minutes*60000}
+function segmentScope(r){
+ if(r.area!=='Reno')return null;
+ const route=String(r.roadway||'').split(' ')[0];
+ if(['SR-431','SR-207','SR-28'].includes(route))return route;
+ if(!['I-80','I-580','US-395','US-50','SR-88'].includes(route))return null;
+ const id=Number(r.id??r.DT_RowId);
+ for(const [key,roster] of Object.entries(inventory))if(roster.has(id))return key;
+ return excluded.has(id)?null:'review';
+}
+const allLanes=/\ball (?:\d+ )?(?:travel )?lanes (?:are )?(?:blocked|closed)\b/i;
+function closureScope(r){
+ if(r.region!=='Reno'||r.state!=='Nevada'||r.showOnMap===false)return null;
+ if(r.isFullClosure!==true&&!allLanes.test(clean(r.laneDescription)))return null;
+ const place=clean(r.locationDescription),lane=clean(r.laneDescription),route=String(r.roadwayName||'').replace(/^NV-/,'SR-');
+ if(/\b(?:ramps?|connectors?|offramps?|onramps?)\b/i.test(place+' '+lane))return null;
+ if(!allLanes.test(lane)&&/\b(?:shoulder|(?:one|two|left|right|center|\d+) [^.;]*lanes? (?:closed|blocked)|reopened|cleared)\b/i.test(lane))return null;
+ if(!allLanes.test(lane)&&/\b(?:closed|blocked) to (?:[a-z -]*vehicles?|trucks?|trailers?)\b/i.test(lane+' '+clean(r.description)))return null;
+ if(['SR-431','SR-207','SR-28','SR-88','I-580'].includes(route))return route;
+ if(route==='I-80'){
+  if(/Wadsworth|Fernley|Sparks|Mustang|Lovelock|USA Pkwy/i.test(place))return null;
+  if(/California|CA state|Verdi|Gold Ranch|Boomtown|Cabela|Mogul|Robb|McCarran|Keystone|Virginia St|Wells Ave|Reno|I-580|US-395|4th St|Exit (?:[1-9]|1[0-5])\b/i.test(place))return route;
+ }
+ if(route==='US-50'){
+  if(/Dayton|Fallon|Stagecoach|Silver Springs|Arrowhead|SR-341|US-95/i.test(place))return null;
+  if(/Tahoe|Stateline|Kingsbury|Zephyr|Glenbrook|Spooner|Cave Rock|Kahle|Carson City|Carson St|SR-28|SR-207|US-395|California border|CC-[1-6]\b/i.test(place))return route;
+ }
+ if(route==='US-395'&&/Washoe Valley|Eastlake|Damonte|Bowers Mansion|Virginia|Mt\.? Rose|Steamboat|Neil|Meadowood|Moana|Plumb|Mill St|Carson City|Fairview|I-580/i.test(place))return 'I-580';
+ return ['I-80','US-50','US-395'].includes(route)?'review':null;
+}
+export function compareNevada(segments,traffic,app,now=Date.now()){
+ const groups=[...arr(app?.groups),app?.approach88].filter(Boolean),byRoute=new Map(),issues=[],segmentResults=[],closureResults=[],expectedS=new Set(),expectedC=new Set();
+ for(const g of groups){if(byRoute.has(g.route))issues.push('duplicate app group '+g.route);byRoute.set(g.route,g)}
+ if(!Array.isArray(segments))issues.push('official road-condition list unavailable');
+ if(!Array.isArray(traffic))issues.push('official traffic list unavailable');
+ for(const route of routes){const g=byRoute.get(route);if(!g||g.unavailable||!arr(g.segments).length)issues.push('missing or unavailable app group '+route);if(!g||!recent(g.incidentsAt,now,15)||!Array.isArray(g.incidents))issues.push('app traffic list unavailable '+route)}
+ for(const r of arr(segments)){
+  const route=segmentScope(r),id=String(r.id??r.DT_RowId);
+  if(!route)continue;
+  if(route==='review'){issues.push('unclassified official segment '+id+' '+clean(r.description));continue}
+  if(expectedS.has(id)){issues.push('duplicate official segment '+id);continue}expectedS.add(id);
+  const matches=arr(byRoute.get(route)?.segments).filter(s=>s.id===id),s=matches[0],at=nvClock(r.lastUpdated);
+  const status=clean(r.primaryCondition)||'No Report',secondary=arr(r.secondaryConditions).map(clean).sort(),stale=r.stale===true||!recent(at,now,30);
+  const matchesFacts=s&&s.roadway===r.roadway&&s.segment===clean(r.description)&&clean(s.direction)===clean(r.direction??r.travelDirection)&&s.status===status&&JSON.stringify(arr(s.secondary).slice().sort())===JSON.stringify(secondary)&&s.observedAt===at&&s.stale===stale;
+  const state=matches.length!==1?'missing-or-duplicate-app-row':!matchesFacts?'different-listing-or-clock':!at?'unverified-source-clock':'matched-source';
+  segmentResults.push({id,route,segment:clean(r.description),sourceAt:at,sourceStatus:status,current:!stale&&!/^no report$/i.test(status),state});
+ }
+ for(const g of groups)for(const s of arr(g.segments))if(!expectedS.has(s.id)&&!s.missingFromLatest)issues.push('extra app segment '+g.route+' '+s.id);
+ for(const r of arr(traffic)){
+  const route=closureScope(r),id=String(r.id??r.DT_RowId),starts=nvClock(r.startDate),ends=nvClock(r.endDate),at=nvClock(r.lastUpdated);
+  if(!route||ends&&Date.parse(ends)<=now)continue;
+  const scheduled=!!starts&&Date.parse(starts)>now;
+  if(scheduled&&Date.parse(starts)>now+72*3600000)continue;
+  if(route==='review'){issues.push('unclassified full-closure scope '+id+' '+clean(r.locationDescription));continue}
+  if(expectedC.has(id)){issues.push('duplicate official closure '+id);continue}expectedC.add(id);
+  const matches=arr(byRoute.get(route)?.incidents).filter(i=>i.id===id),i=matches[0];
+  const recurrence=clean(r.recurrenceDescription),stale=r.stale===true||!recent(at,now,30)||!!r.startDate&&!starts||!!r.endDate&&!ends||!!recurrence&&!/^Mon, Tue, Wed, Thu, Fri, Sat, Sun:\s*Active all day$/i.test(recurrence);
+  const matched=i&&i.fullClosure===true&&i.location===clean(r.locationDescription)&&i.direction===(clean(r.direction)||'Unknown')&&i.lanes===clean(r.laneDescription)&&i.observedAt===at&&i.starts===starts&&i.ends===ends&&!!i.scheduled===scheduled&&i.stale===stale&&i.source==='https://www.nvroads.com/map#'+r.layerName+'-'+id;
+  closureResults.push({id,route,location:clean(r.locationDescription),sourceAt:at,starts,ends,scheduled,sourceFresh:!stale,state:matches.length!==1?'missing-or-duplicate-app-closure':!matched?'closure-or-clock-mismatch':'matched-source'});
+ }
+ for(const g of groups)for(const i of arr(g.incidents))if(i.fullClosure&&!expectedC.has(i.id))issues.push('extra or unresolved app full closure '+g.route+' '+i.id);
+ const groupCounts=Object.fromEntries(routes.map(route=>{const r=segmentResults.filter(s=>s.route===route);return [route,{listed:r.length,matched:r.filter(s=>s.state==='matched-source').length,current:r.filter(s=>s.current).length}]}));
+ const verified=recent(app?.retrievedAt,now,15)&&!issues.length&&routes.every(r=>groupCounts[r].listed>0&&groupCounts[r].matched===groupCounts[r].listed)&&closureResults.every(r=>r.state==='matched-source');
+ return {status:verified?'nevada-listing-agreement-verified':'nevada-listing-agreement-incomplete',scope:'Direct official listing values and explicit full-closure start/end only. Stale or missing segment observations remain unknown; no proof of clearance.',checkedAt:new Date(now).toISOString(),appRetrievedAt:app?.retrievedAt??null,groupCounts,segmentsMatched:segmentResults.filter(s=>s.state==='matched-source').length,segmentsTotal:segmentResults.length,closuresMatched:closureResults.filter(s=>s.state==='matched-source').length,closuresTotal:closureResults.length,closures:closureResults,issues,segmentDiscrepancies:segmentResults.filter(s=>s.state!=='matched-source')};
+}
+export async function checkLiveNevadaAgreement({fetcher=fetch,origin=ORIGIN,clock=Date.now}={}){
+ const read=async url=>{try{const r=await fetcher(url,{signal:AbortSignal.timeout(25000),headers:{accept:'application/json','user-agent':'TahoeSignalAudit/1.0 (https://huckfinn.ai/tahoe)'}});return r.ok?await r.json():null}catch{return null}};
+ // Independently check the count, pagination and duplicate identities.
+ async function list(kind,query){
+  const rows=[],ids=new Set();let count=null;
+  for(let p=0;p<6;p++){
+   const u=new URL('https://www.nvroads.com/List/GetData/'+kind);
+   u.searchParams.set('query',JSON.stringify({columns:[],order:[],start:rows.length,length:100,search:{value:query}}));u.searchParams.set('lang','en');
+   const d=await read(u);if(!Number.isSafeInteger(d?.recordsFiltered)||d.recordsFiltered<0||!Array.isArray(d.data)||count!==null&&count!==d.recordsFiltered)return null;count=d.recordsFiltered;
+   for(const r of d.data){const id=String(r.id??r.DT_RowId);if(!/^\d+$/.test(id)||ids.has(id))return null;ids.add(id);rows.push(r)}
+   if(rows.length===count)return rows;if(!d.data.length||rows.length>count)return null;
+  }
+  return null;
+ }
+ const [segments,traffic,app]=await Promise.all([list('RoadConditions','Reno'),list('traffic',''),read(origin+'/api/nevada-roads')]);
+ return compareNevada(segments,traffic,app,clock());
+}
+if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
+ const result=await checkLiveNevadaAgreement();console.log(JSON.stringify(result));if(result.status!=='nevada-listing-agreement-verified')process.exitCode=1;
+}

@@ -30,3 +30,6 @@ jobs:
       - name: Independently compare official Caltrans checkpoint scope and records
         if: ${{ always() && github.event_name != 'pull_request' }}
         run: node scripts/live-checkpoint-agreement.mjs
+      - name: Independently compare Nevada 511 segment and full-closure listings
+        if: ${{ always() && github.event_name != 'pull_request' }}
+        run: node scripts/live-nevada-agreement.mjs
