@@ -16,10 +16,10 @@ test('many routine changes become one message; history retains every event and n
  for(let i=0;i<15;i++)assert.ok(JSON.parse(calls[0].body).text.includes('Full event e'+i));
 }));
 test('routine updates wait thirty minutes, but highway status transitions bypass the wait',()=>withSender(async calls=>{
- const DB=database(),env=envFor(DB);event(DB,'first');await flushOutbox(env);
- event(DB,'waiting');await flushOutbox(env);assert.equal(calls.length,1);
- event(DB,'closure',{road:'80',old:'clear',status:'closure',kind:'change'});await flushOutbox(env);assert.equal(calls.length,2);assert.ok(JSON.parse(calls[1].body).text.includes('Full event closure'));
- await flushOutbox(env,Date.now()+31*60000);assert.equal(calls.length,2);
+ const DB=database(),env=envFor(DB),now=Date.parse('2026-12-30T18:00Z');event(DB,'first');await flushOutbox(env,now);
+ event(DB,'waiting');await flushOutbox(env,now);assert.equal(calls.length,1);
+ event(DB,'closure',{road:'80',old:'clear',status:'closure',kind:'change'});await flushOutbox(env,now);assert.equal(calls.length,2);assert.ok(JSON.parse(calls[1].body).text.includes('Full event closure'));
+ await flushOutbox(env,now+31*60000);assert.equal(calls.length,2);
  assert.match(JSON.parse(calls[1].body).text,/https:\/\/huckfinn.ai\/tahoe\//);
  assert.doesNotMatch(JSON.parse(calls[1].body).text,/chatgpt.site/);
 }));
