@@ -1,3 +1,4 @@
+import {avalancheScopeConflict} from './nws-alert-scope.js';
 import {nwsRangeTime} from './forecast-ranges.js';
 import {snowfallInterval} from './observations.js';
 
@@ -46,9 +47,11 @@ function passWarnings(response,now){
  for(const item of Array.isArray(response?.features)?response.features:[]){
   const a=item?.properties;
   if(a?.status!=='Actual'||a.messageType==='Cancel')continue;
-  const start=nwsRangeTime(a.onset||a.effective),expiry=nwsRangeTime(a.expires),end=nwsRangeTime(a.ends||a.expires);
-  if(!a.event||!(start<end)||!(expiry>now)){incomplete=true;continue}
-  if(end>now)warnings.push({event:String(a.event).slice(0,90),start,end,expires:expiry});
+  const start=nwsRangeTime(a.onset||a.effective),expiry=nwsRangeTime(a.expires),end=a.ends==null?null:nwsRangeTime(a.ends);
+  if(!a.event||!Number.isFinite(start)||end!==null&&!(start<end)||!(expiry>now)){incomplete=true;continue}
+  const scopeConflict=avalancheScopeConflict(a);
+  if(scopeConflict)incomplete=true;
+  if(end===null||end>now)warnings.push({event:String(a.event).slice(0,90),start,end,expires:expiry,...(scopeConflict?{scopeConflict}:{})});
  }
  return {warnings,incomplete};
 }
@@ -65,7 +68,7 @@ export function screenPassForecast(pass,now=Date.now()){
  for(const h of rows){
   if(h.daylight===false){finish();continue}
   if(h.daylight!==true){base.unknown++;finish();continue}
-  if(pass.warnings.some(a=>a.start<h.end&&a.end>h.start)){base.warningBlocked++;finish();continue}
+  if(pass.warnings.some(a=>a.start<h.end&&(a.end==null||a.end>h.start))){base.warningBlocked++;finish();continue}
   if(!Number.isFinite(h.temperatureF)||!Number.isFinite(h.gustMph)||!Number.isFinite(h.precipChance)||!h.forecast||!passCurrent(pass.gridIssuedAt,now)){base.unknown++;finish();continue}
   base.screened++;
   const conditions=/^(?:Sunny|Mostly Sunny|Partly Sunny|Clear|Mostly Clear|Partly Cloudy|Mostly Cloudy|Cloudy)$/i.test(h.forecast.trim());
@@ -148,7 +151,7 @@ const returnCompareFields=['temperatureF','forecast','wind','precipChance','gust
 const rawFields=new Set(['gustMph','snowLevelFt']);
 const knownReturnValue=v=>typeof v==='number'?Number.isFinite(v):typeof v==='boolean'||typeof v==='string'&&v.length>0;
 function returnWarningSignature(rows,now){
- return JSON.stringify(rows.filter(a=>a.expires>now&&a.end>now).map(a=>[a.event,a.start,a.end]).sort((a,b)=>JSON.stringify(a).localeCompare(JSON.stringify(b))));
+ return JSON.stringify(rows.filter(a=>a.expires>now&&(a.end==null||a.end>now)).map(a=>[a.event,a.start,a.end,a.scopeConflict||null]).sort((a,b)=>JSON.stringify(a).localeCompare(JSON.stringify(b))));
 }
 const equalReturnIssue=(a,b)=>Number.isFinite(Date.parse(a))&&Date.parse(a)===Date.parse(b);
 function returnIssueEvidence(current,prior){
@@ -174,7 +177,7 @@ function compareReturnWeather(current,prior,now,evidence){
   warningComparison:'unverified'};
  const elapsed=now-Date.parse(prior?.checkedAt);
  if(!prior||!(elapsed>0&&elapsed<=65*60000))return comparison;
- if(!current.incomplete&&!prior.incomplete&&Array.isArray(current.warnings)&&Array.isArray(prior.warnings)&&prior.warnings.every(a=>a.expires>now||a.end<=now)){
+ if(!current.incomplete&&!prior.incomplete&&Array.isArray(current.warnings)&&Array.isArray(prior.warnings)&&prior.warnings.every(a=>a.expires>now||a.end!=null&&a.end<=now)){
   comparison.warningComparison=returnWarningSignature(current.warnings,now)===returnWarningSignature(prior.warnings,now)?'same published alerts':'published alerts revised';
  }
  if(current.unavailable||prior.unavailable||comparison.hourlyRollback||prior.comparison?.hourlyRollback||!current.gridId||current.gridId!==prior.gridId||current.elevationFt!==prior.elevationFt||
@@ -235,7 +238,7 @@ export async function latestReturnWeatherSweep(db,group,now=Date.now()){
    const age=now-Date.parse(row.checkedAt);
    const expired=!Number.isFinite(age)||age< -60000||age>65*60000||!row.unavailable&&!passCurrent(row.issuedAt,now);
    const gridCurrent=passCurrent(row.gridIssuedAt,now)&&!row.comparison?.gridRollback&&!row.comparison?.gridConflict;
-   const warningGap=row.incomplete||row.warnings.some(a=>a.expires<=now&&a.end>now);
+   const warningGap=row.incomplete||row.warnings.some(a=>a.expires<=now&&(a.end==null||a.end>now));
    const hours=row.hours.filter(h=>h.end>now),gustHours=gridCurrent?hours.filter(h=>Number.isFinite(h.gustMph)).length:0,snowLevelHours=gridCurrent?hours.filter(h=>Number.isFinite(h.snowLevelFt)).length:0;
    const disputed=row.comparison?.hourlyConflict||row.comparison?.gridConflict;
    const sample={...t,checkedAt:row.checkedAt,issuedAt:row.issuedAt,gridIssuedAt:row.gridIssuedAt,state:expired?'stale':row.unavailable||!hours.length?'unavailable':row.comparison?.hourlyRollback||row.comparison?.gridRollback?'older-issue':disputed?'disputed':warningGap||!gridCurrent||gustHours<hours.length||snowLevelHours<hours.length?'partial':'reported',

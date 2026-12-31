@@ -1,0 +1,43 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {avalancheScopeConflict} from '../worker/nws-alert-scope.js';
+import {fetchWinterWarnings} from '../worker/observations.js';
+import {fetchPassWeather,screenPassForecast} from '../worker/pass-weather.js';
+import {page} from './page-harness.mjs';
+const now=Date.parse('2026-12-31T16:00Z'),hour=3600000,iso=t=>new Date(t).toISOString(),expiry=iso(now+23*hour);
+const eastern={id:'urn:oid:2.49.0.1.840.0.3708767c1ced301884fa039e9010b8327cd2c69d.001.1',event:'Avalanche Warning',status:'Actual',messageType:'Alert',sent:'2026-12-31T07:47:00-08:00',onset:'2026-12-31T07:47:00-08:00',ends:null,expires:expiry,
+ geocode:{UGC:['CAZ072','NVZ002']},areaDesc:'Greater Lake Tahoe Area',description:'The Eastern Sierra Avalanche Center has issued a BACKCOUNTRY AVALANCHE WARNING for the following areas:\nNWS Las Vegas NV - CA-519 (Eastern Sierra in Inyo County)\nNWS Reno NV - CA-073 (Eastern Sierra in Mono County)\n* WHAT...Avalanche danger remains HIGH.\n* WHERE...Virginia Lake to Bishop Creek.'};
+const tahoe={...eastern,id:'tahoe',description:'The Sierra Avalanche Center has issued a BACKCOUNTRY AVALANCHE WARNING for the following areas:\nNWS Reno NV - NVZ002 (Greater Lake Tahoe)...CAZ072 (Greater Lake Tahoe (CA))\n* WHAT...EXTREME danger.'};
+test('actual mis-scoped Eastern Sierra bulletin is disputed, not a Tahoe warning; the Tahoe bulletin is retained',async()=>{
+ const scope={metadataZones:['CAZ072','NVZ002'],narrativeZones:['CAZ519','CAZ073']};
+ assert.deepEqual(avalancheScopeConflict(eastern),scope);
+ assert.equal(avalancheScopeConflict(tahoe),null);
+ // Real clock is used by this endpoint; move only expiry so test never ages out.
+ const expires=iso(Date.now()+hour);
+ const out=await fetchWinterWarnings(async()=>({features:[eastern,tahoe].map(a=>({properties:{...a,expires}}))}),[{office:'REV',forecastZone:'CAZ072'},{office:'REV',forecastZone:'NVZ002'}]);
+ const g=out.groups[0];assert.equal(g.alerts.length,2);assert.equal(g.unavailable,true);
+ assert.deepEqual(g.alerts[0].scopeConflict,scope);assert.equal(g.alerts[0].ends,null);assert.equal(g.alerts[0].expires,expires);
+ assert.equal(g.alerts[1].scopeConflict,null);
+ const a=page({now:iso(now)});await a.settle();
+ const data={retrievedAt:iso(now),reports:[{id:'heavenly',alerts:[{...eastern,scopeConflict:scope},{...tahoe}]}]};
+ a.run('wxState.data='+JSON.stringify(data)+';wxState.failed=false');
+ const h=a.run('wxAlertList()');
+ assert.match(h,/Scope disputed · returned for Heavenly/);assert.match(h,/CAZ072, NVZ002; bulletin text lists CAZ519, CAZ073/);
+ assert.match(h,/Bulletin expires/);assert.doesNotMatch(h,/Until Jan 1/);
+ assert.equal((h.match(/<summary>Backcountry Avalanche Warning/g)||[]).length,2);
+});
+test('no event end is not a cleared pass when the bulletin expires',()=>{
+ const warnings=[{event:'Avalanche Warning',start:now-1000,end:null,expires:now+hour}];
+ const hours=Array.from({length:5},(_,i)=>({start:now+(i+1)*hour,end:now+(i+2)*hour,daylight:true,temperatureF:42,gustMph:3,precipChance:5,forecast:'Sunny'}));
+ const p={warnings,hours,gridElevationDifferenceFt:-44,issuedAt:iso(now),gridIssuedAt:iso(now)};
+ assert.equal(screenPassForecast(p,now).windows.length,0);
+ assert.equal(screenPassForecast(p,now).warningBlocked,5);
+});
+test('point queries preserve null end and mark conflicting warning coverage incomplete',async()=>{
+ const result=await fetchPassWeather(async url=>{
+  if(url.includes('/alerts/'))return {features:[eastern,tahoe].map(properties=>({properties}))};
+  if(url.includes('/points/'))return {properties:{gridId:'REV',gridX:34,gridY:81}};
+  return {properties:{}};
+ },now,'80');
+ const p=result.passes[0];assert.equal(p.incomplete,true);assert.equal(p.warnings.length,2);assert.equal(p.warnings[0].end,null);assert.equal(p.warnings[0].expires,Date.parse(expiry));assert.ok(p.warnings[0].scopeConflict);
+});
