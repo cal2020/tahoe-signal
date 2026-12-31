@@ -606,12 +606,18 @@ export async function fetchRoadPavement(fetchJSON,fetchText,db=null,now=Date.now
   }
   const attempts=(await Promise.all([main,Promise.all(fallback.map(read))])).flat();
   const merged=new Map(),healthReports=[];
-  for(const p of attempts.flatMap(a=>a.points).map(p=>stationIdentity(p,roster))){
+  // Compare all reports for one timestamp before a newer row can replace it.
+  const reports=attempts.flatMap(a=>a.points).map(p=>stationIdentity(p,roster))
+   .sort((a,b)=>(Date.parse(a.observedAt)||0)-(Date.parse(b.observedAt)||0));
+  for(const p of reports){
    // Blank surface rows can supersede the displayed observation, but cannot
    // erase direct evidence of a sensor fault from a different format.
    healthReports.push(p);
    const existing=merged.get(p.key);
-   if(existing?.reason==='source disagreement'&&existing.observedAt===p.observedAt)continue;
+   if(existing?.reason==='source disagreement'){
+    if(existing.observedAt===p.observedAt)continue;
+    healthReports.push(existing);
+   }
    if(existing&&existing.observedAt&&existing.observedAt===p.observedAt&&existing.unavailable!==p.unavailable&&[existing.reason,p.reason].includes('sensor error')){
     merged.set(p.key,{...existing,conditions:[],surfaceF:[],unavailable:true,reason:'source disagreement'});continue;
    }
