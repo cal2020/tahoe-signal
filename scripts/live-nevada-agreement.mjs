@@ -32,6 +32,28 @@ const reviewedEastUS50=new Map([
  [79681,'From River St (Dayton, Nevada) to Flowery Ave (Dayton, Nevada)'],
  [79682,'From I-580 to Arrowhead Dr']
 ]);
+// Nevada 511 replaces IDs as a storm evolves. For verified corridor endpoint
+// pairs, classify by the exact roadway and normalized label rather than a
+// newly allocated row ID. Unknown pairs still require review.
+const reviewedCorridorPairs=new Map([
+ ['I-580|From Eastlake Blvd to US-395-ALT','I-580'],
+ ['I-580|From US-395-ALT to SR-431 (Mt. Rose Hwy)','I-580'],
+ ['I-580|From SR-431 (Mt. Rose Hwy) to I-80','I-580'],
+ ['I-580|From US-395 to Eastlake Blvd','I-580'],
+ ['I-80|From California border to Mile Marker WA-5 (Boomtown Casino)','I-80'],
+ ['I-80|From Mile Marker WA-5 (Boomtown Casino) to Mogul, Nevada (Exit 7)','I-80'],
+ ['I-80|From Mogul, Nevada (Exit 7) to Robb Dr (Exit 9)','I-80'],
+ ['I-80|From Robb Dr (Exit 9) to Keystone Ave (Exit 12)','I-80'],
+ ['I-80|From Keystone Ave (Exit 12) to McCarran Blvd East (Exit 19)','I-80'],
+ // Beyond the Reno corridor endpoint: still official road conditions but
+ // not westbound Reno/Tahoe corridor coverage.
+ ['I-80|From McCarran Blvd East (Exit 19) to Mustang (Exit 23)',null],
+ ['I-80|From Mustang (Exit 23) to SR-439 (USA Pkwy)',null],
+ ['I-80|From SR-439 (USA Pkwy) to Wadsworth (Exit 43)',null],
+ ['I-80|From Wadsworth (Exit 43) to Nevada Pacific Pkwy (Exit 50)',null],
+ ['I-80|From Nevada Pacific Pkwy (Exit 50) to US-95/Trinity Junction (Exit 83)',null],
+ ['I-80|From US-95/Trinity Junction (Exit 83) to East Lovelock (Exit 107)',null],
+]);
 const arr=x=>Array.isArray(x)?x:[];
 const clean=x=>typeof x==='string'?x.replace(/<[^>]*>/g,' ').replace(/&nbsp;/gi,' ').replace(/&amp;/gi,'&').replace(/\s+/g,' ').trim():'';
 const clockFormat=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Los_Angeles',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
@@ -52,6 +74,8 @@ function segmentScope(r){
  const route=String(r.roadway||'').split(' ')[0];
  if(['SR-431','SR-207','SR-28'].includes(route))return route;
  if(!['I-80','I-580','US-395','US-50','SR-88'].includes(route))return null;
+ const pair=route+'|'+clean(r.description);
+ if(reviewedCorridorPairs.has(pair))return reviewedCorridorPairs.get(pair);
  const id=Number(r.id??r.DT_RowId);
  for(const [key,roster] of Object.entries(inventory))if(roster.has(id))return key;
  return excluded.has(id)||route==='US-50'&&reviewedEastUS50.get(id)===clean(r.description)?null:'review';
