@@ -110,6 +110,16 @@ const returnWeatherPoints={
 };
 export async function fetchReturnWeather(fetchJSON,group,now=Date.now()){
  const safe=async url=>{try{return await fetchJSON(url)}catch{return null}};
+ // Reuse requests if two reference locations map to the same official grid.
+ // Warnings remain point-specific. Raw grid values retain their own issue time.
+ const gridRequests=new Map();
+ const readGrid=gridId=>{
+  if(!gridRequests.has(gridId)){
+   const base='https://api.weather.gov/gridpoints/'+gridId;
+   gridRequests.set(gridId,Promise.all([safe(base+'/forecast/hourly'),safe(base)]));
+  }
+  return gridRequests.get(gridId);
+ };
  const points=await Promise.all((returnWeatherPoints[group]||[]).map(async([name,lat,lon])=>{
   const key=lat.toFixed(4)+','+lon.toFixed(4),source='https://forecast.weather.gov/MapClick.php?lat='+lat+'&lon='+lon;
   const [point,alerts]=await Promise.all([safe('https://api.weather.gov/points/'+key),safe('https://api.weather.gov/alerts/active?point='+key)]);
@@ -117,8 +127,8 @@ export async function fetchReturnWeather(fetchJSON,group,now=Date.now()){
   let forecast={unavailable:true,hours:[]};
   if(['REV','STO','MTR'].includes(p?.gridId)&&[p.gridX,p.gridY].every(v=>Number.isInteger(v)&&v>=0&&v<1000)){
    const gridId=p.gridId+'/'+p.gridX+','+p.gridY;
-   const hourly=await safe('https://api.weather.gov/gridpoints/'+gridId+'/forecast/hourly');
-   forecast={...passHours(hourly?.properties,null,+now),gridId};
+   const [hourly,grid]=await readGrid(gridId);
+   forecast={...passHours(hourly?.properties,grid?.properties,+now),gridId};
   }
   return {name,lat,lon,source,...passWarnings(alerts,now),...forecast};
  }));
