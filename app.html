@@ -407,6 +407,9 @@ html{scroll-padding-top:145px}
 
 @media(max-width:760px){.wx-grid td:last-child{min-width:0;grid-column:1/-1}}
 .ski-context{border:1px solid var(--line);background:var(--card,#f6faf8);border-radius:14px;padding:13px 15px;margin:10px 0 14px;line-height:1.45;font-size:14px}.ski-context small{display:block;font-size:13px;margin-top:5px}.ski-numbers{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(133px,100%),1fr));gap:6px 14px;margin:6px 0}.ski-numbers strong{font-size:18px;color:var(--ink,#143a2c)}.ski-context .textlink{padding:0;margin-top:5px}.snow-revision-details{margin-top:5px;font-size:inherit;max-width:100%}.snow-revision-details summary{color:#355e48;font-weight:600;cursor:pointer;white-space:normal}.snow-revision-details[open]{padding-bottom:4px}
+.incident-actions{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;margin-top:5px}
+.incident-actions a{display:inline-flex;align-items:center;min-height:42px}
+.incident-summary{display:block;margin-bottom:3px}
 </style><style>
 #routeCards>button,.trip-box,.category-report,.op-row>div,#wxHistoryRows details{min-width:0;overflow-wrap:anywhere}
 :where(button,a,input,summary,select):focus-visible{outline:3px solid #12649a;outline-offset:3px}
@@ -1600,7 +1603,7 @@ function renderChp(data){
 }
 function renderChpPanels(data,onlyPlan=false){
  const fresh=!data?.unavailable&&(!data?.coverage||data.coverage.some(c=>c.status==='ok')||data.incidents?.length>0)&&mapFresh(data?.retrievedAt,15)&&Array.isArray(data?.incidents);
- for(const [id,title] of [['mountainIncidents','Mountain incidents'],['returnIncidents','Trip incidents · California']]){
+ for(const [id,title] of [['mountainIncidents','CHP road incidents · Sierra'],['returnIncidents','Trip incidents · California']]){
   const root=tsq('#'+id);if(!root||onlyPlan&&id!=='returnIncidents')continue;
   const plan=id==='returnIncidents',routes=plan?planSelectedCorridors():[],corridors=plan?planChpCorridors(routes):[],nvOnly=routes.length>0&&!corridors.length;
   const matches=i=>plan?(!nvOnly&&(corridors.length?corridors.includes(i.road):Object.hasOwn(info,i.road))):i.scope==='mountain';
@@ -1615,7 +1618,7 @@ function renderChpPanels(data,onlyPlan=false){
    const note=i.detail;
    const dispatch=note?.summary&&mapFresh(note.reportedAt,120)&&Date.parse(note.reportedAt)>=Date.parse(i.reportedAt)
     ?'<br><span>'+esc(note.summary)+' · <a href="https://media.chp.ca.gov/sa_xml/sa.xml" target="_blank" rel="noopener">Dispatch '+esc(dateTime(note.reportedAt))+'</a></span>':'';
-   return '<p data-refresh-anchor="chp-'+esc(i.id)+'"><strong>'+esc(info[i.road]?.label)+' · '+esc(chpDirectionLabel(i.direction))+'</strong> '+esc(chpTypeLabel(i.type))+' · '+esc(chpPlaceLabel(i.location))+' · <a href="'+esc(url)+'" target="_blank" rel="noopener">CHP '+esc(dateTime(i.reportedAt))+'</a>'+dispatch+' <button class="btn light" data-route-cameras="'+esc(i.road)+'" data-cam-incident="'+esc(i.id)+'">'+(i.point?'Find nearby cameras':'Route cameras')+'</button></p>';
+   return '<p data-refresh-anchor="chp-'+esc(i.id)+'"><strong class="incident-summary">'+esc(info[i.road]?.label)+' · '+esc(chpDirectionLabel(i.direction))+' · '+esc(chpTypeLabel(i.type))+'</strong>'+esc(chpPlaceLabel(i.location))+'<span class="incident-actions"><a href="'+esc(url)+'" target="_blank" rel="noopener">CHP '+esc(dateTime(i.reportedAt))+'</a> <button class="btn light" data-route-cameras="'+esc(i.road)+'" data-cam-incident="'+esc(i.id)+'">'+(i.point?'Find nearby cameras':'Route cameras')+'</button></span>'+dispatch+'</p>';
   };
   const distant=rows.filter(western);
   const detail=rows.filter(i=>!western(i)).map(incidentLine).join('')+(distant.length?'<details data-refresh-anchor="western-chp"><summary>Farther west on I-80 · '+distant.length+' outside the eastern approach</summary>'+distant.map(incidentLine).join('')+'</details>':'');
@@ -4959,9 +4962,9 @@ function wxRecent(showLog=true){
  const seen=new Set();
  const events=[...(state.latestServerEvents||[]),...coverageChanges].filter(e=>!e.initial&&e.time&&mapFresh(e.time,180)).sort((a,b)=>Date.parse(b.time)-Date.parse(a.time)).filter(e=>{
   if(e.from!==e.to||String(e.id||'').startsWith('resort:'))return true;
-  const lines=(e.updates||[]).filter(Boolean).map(v=>v.replace(/^No longer listed \\(not confirmation of clearance\\) · /,'').replace(/^Prior incident unverified · /,'').replace(/^Last seen in a previous report · /,''));
+  const lines=(e.updates||[]).filter(Boolean).map(v=>v.replace(/^No longer listed \(not confirmation of clearance\) · /,'').replace(/^Prior incident unverified · /,'').replace(/^Last seen in a previous report · /,''));
   const incident=lines.filter(v=>/^CHP [A-Z0-9]+ · /.test(v));
-  const coverage=lines.filter(v=>/^(?:CHP coverage incomplete\\. Check QuickMap\\.|Incomplete CHP coverage\\. Lane status and clearance unknown\\.|CHP incident list only\\. Lane status and clearance unknown\\.|Lane impact and clearance unconfirmed\\.|The previous CHP coverage warning is absent from this report\\. Incident clearance remains unverified\\.)$/.test(v));
+  const coverage=lines.filter(v=>/^(?:CHP coverage incomplete\. Check QuickMap\.|Incomplete CHP coverage\. Lane status and clearance unknown\.|CHP incident list only\. Lane status and clearance unknown\.|Lane impact and clearance unconfirmed\.|The previous CHP coverage warning is absent from this report\. Incident clearance remains unverified\.)$/.test(v));
   if(!incident.length||incident.length+coverage.length!==lines.length)return true;
   const key=String(e.id)+'|'+[...new Set(incident)].sort().join('|');
   if(seen.has(key))return false;seen.add(key);return true;
