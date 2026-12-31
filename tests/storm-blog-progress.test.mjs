@@ -79,3 +79,30 @@ test('hourly evidence checks both official shared narratives and latest local st
  const receipt=html.run('wxHourlyReceipt()');for(const text of ['Written storm reports','Palisades latest operations blog','Earlier estimate','same-issue discrepancy','Earlier conflicting report','NWS Sacramento latest local storm bulletin','unavailable','not individual ski-stake measurements'])assert.ok(receipt.includes(text),text);
  assert.doesNotMatch(html.run("sixAreaTable('measured')"),/114″|24″/);
 });
+
+test('hourly corroboration displays published station amount, window and bulletin clocks, not resort totals',async()=>{
+ const now='2026-12-31T20:08:00Z',issuedAt='2026-12-31T17:23:00Z',observedAt='2026-12-31T17:09:00Z',source='https://api.weather.gov/products/ea2b1607-4995-486b-96a6-46dc0f58c43d';
+ const a=page({now});await a.settle();
+ const report={office:'REV',source,issuedAt,observations:[
+  {place:'1 E Soda Springs',elevationFt:6865,provider:'Co-Op Observer',observedAt,inches:19.5,estimated:false},
+  {place:'Local mountain',provider:'Trained Spotter',stationId:'TEST',elevationFt:7400,observedAt,range:{low:27,high:30},periodHours:24,estimated:true},
+  {place:'Unknown clock',inches:null,periodHours:24}
+ ],windDamage:[]};
+ const h={checkedAt:now,snow:[],lifts:[],narratives:[{id:'lsr-rev',source,checkedAt:now,issuedAt,state:'reported',report}],cssl:{
+  checkedAt:now,publishedAt:'2026-12-31T16:25:00Z',measuredAt:'2026-12-31T16:00:00Z',measurements:{last24:19.5,last48:39,last7:76.8,swe24:2.8},
+  windows:{last24:'2026-12-30T16:00:00Z',last48:'2026-12-29T16:00:00Z',last7:'2026-12-24T16:00:00Z'}
+ }};
+ a.run('state.latestError=false;state.latestHourly='+JSON.stringify(h));
+ const markup=a.run('wxHourlyReceipt()');
+ assert.match(markup,/1\/4 dated sources checked/);
+ const empty=structuredClone(h);empty.narratives.push({id:'lsr-sto',checkedAt:now,issuedAt,state:'no-scoped-observations',report:{office:'STO',issuedAt,observations:[]}});
+ a.run('state.latestHourly='+JSON.stringify(empty));assert.match(a.run('wxHourlyReceipt()'),/2\/4 dated sources checked/);assert.match(a.run('wxHourlyReceipt()'),/no nearby observations in latest bulletin/);
+ for(const expected of ['Official Soda Springs lab report','24h snowfall · 19.5″','48h snowfall · 39″','7-day snowfall · 76.8″','Dec 30 8 AM – Dec 31 8 AM PT','Measured Dec 31, 8:00 AM PT','Published Dec 31, 8:25 AM PT','1 E Soda Springs','19.5″ measured','6865 ft','27–30″ estimate','24h · Dec 30','period unspecified','Amount unverified','Source bulletin',source,'not a resort stake','Resort totals are separate'])assert.ok(markup.includes(expected),expected);
+ assert.doesNotMatch(a.run("sixAreaTable('measured')"),/19\.5″|76\.8″|27–30″/);
+ const disputed=structuredClone(h);disputed.cssl.disputed=true;disputed.narrativeComparison=[{id:'lsr-rev',state:'disputed',previousCheckedAt:now,previousReport:report}];
+ a.run('state.latestHourly='+JSON.stringify(disputed));
+ const alternate=a.run('wxHourlyReceipt()');
+ assert.match(alternate,/Disputed report · published 19\.5″/);assert.match(alternate,/Disputed · published 19\.5″/);assert.match(alternate,/Earlier conflicting report/);
+ a.run('state.latestError=true');assert.match(a.run('wxHourlyReceipt()'),/Prior · Observed/);
+ assert.doesNotMatch(a.run('wxLocalObservationDetails({unavailable:true,observations:[{place:"ignored",inches:99}]})'),/99″/);
+});
