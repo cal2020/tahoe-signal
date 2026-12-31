@@ -33,7 +33,7 @@ test('bounded CA and Nevada exports, independent errors and date range',async()=
  const app=page({now:new Date(now).toISOString()});await app.settle();
  app.run('wxState.data='+JSON.stringify({cocorahs:reports,retrievedAt:new Date(now).toISOString()})+';wxState.failed=false');
  const html=app.run('wxVolunteerSnow(wxState.data,false)');
- assert.match(html,/Reported 24h snow\/sleet: <strong>7″/);
+ assert.match(html,/Reported 24h snow\/sleet: <b>7″/);
  assert.match(html,/Total snowpack depth: 19″/);assert.match(html,/Source unavailable; snowfall unknown/);
  assert.match(html,/CA-ED-35/);assert.match(html,/elevation not supplied/);
  assert.doesNotMatch(app.run("sixAreaTable('measured')"),/CoCoRaHS|CA-ED-35/);

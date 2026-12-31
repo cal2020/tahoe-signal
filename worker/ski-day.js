@@ -240,12 +240,12 @@ export async function archiveSnowHour(db,feed,now=Date.now(),receipt=null){
 }
 // A delayed scheduler tick can still capture this hour. The immutable key
 // prevents extra source polls after completion, even with no open browsers.
-export async function captureResortHour(db,loadSnow,loadLifts,now=Date.now(),clock=Date.now,loadCameras=null,loadVolunteerSnow=null){
+export async function captureResortHour(db,loadSnow,loadLifts,now=Date.now(),clock=Date.now,loadCameras=null,loadVolunteerSnow=null,loadSnowLab=null){
  if(!db||new Date(now).getUTCMinutes()<7)return {state:'idle'};
  const slot=hourSlot(now),key='resort-hour:'+slot;
  if(await db.prepare('SELECT cache_key FROM evidence_cache WHERE cache_key=?').bind(key).first())return {state:'already-recorded'};
  const safe=load=>Promise.resolve().then(load).catch(()=>null);
- const [snow,lifts,cameras,volunteer]=await Promise.all([safe(loadSnow),safe(loadLifts),loadCameras?safe(loadCameras):null,loadVolunteerSnow?safe(loadVolunteerSnow):null]);
+ const [snow,lifts,cameras,volunteer,snowLab]=await Promise.all([safe(loadSnow),safe(loadLifts),loadCameras?safe(loadCameras):null,loadVolunteerSnow?safe(loadVolunteerSnow):null,loadSnowLab?safe(loadSnowLab):null]);
  const checkedAt=hourStamp(clock()),check=Date.parse(checkedAt);
  const snowDetails=hourlySnowRows(snow,check);
  const snowRows=snowDetails.map(({stations,combinedTotals,writtenSnow,narrative,sameStampRevisions,officialSnowSources,...r})=>r);
@@ -263,6 +263,7 @@ export async function captureResortHour(db,loadSnow,loadLifts,now=Date.now(),clo
    latestObservation:rows.filter(v=>v.snowfall!=null).map(v=>v.observedAt).sort().at(-1)||null,
    conflicts:rows.filter(v=>v.snowfallConflict?.length||v.depthConflict?.length).length};
  });
+ if(loadSnowLab)receipt.cssl=snowLab||{unavailable:true,checkedAt};
  try{
   const prior=hourSlot(now-3600000),res=await db.prepare('SELECT cache_key,payload FROM evidence_cache WHERE cache_key IN (?,?)').bind('resort-hour:'+prior,'snow:'+prior).all();
   const read=key=>JSON.parse(res.results.find(x=>x.cache_key===key)?.payload||'null');

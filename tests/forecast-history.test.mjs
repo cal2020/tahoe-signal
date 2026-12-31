@@ -90,7 +90,7 @@ test('newer wind bulletin retains earlier snow, newest correction wins, station 
  const r=await recentSnowReports(fetcher,'REV',now);
  assert.equal(r.observations.length,1);
  const [obs]=r.observations;
- assert.equal(obs.stationId,'ABC01');assert.equal(obs.periodHours,24);assert.equal(obs.inches,6);
+ assert.equal(obs.stationId,'ABC01');assert.equal(obs.periodHours,24);assert.equal(obs.inches,6);assert.equal(obs.revisions[0].inches,5);assert.equal(obs.revisions[0].source,'https://api.weather.gov/products/'+snow.id);
  assert.ok(obs.source.endsWith(next.id));assert.equal(obs.issuedAt,next.issuanceTime);
  const failed=await recentSnowReports(async url=>url.endsWith('/latest')?lsr:null,'REV',now);
  assert.equal(failed.partial,true);assert.equal(failed.observations[0].periodHours,null);
@@ -139,4 +139,37 @@ test('a new device can see the original after an alert ends and 12 newer issues 
  app.run('wxState.data='+JSON.stringify(brief)+';wxState.failed=false');
  assert.match(app.run('wxHistory()'),/4″ · pre-storm forecast/);
  assert.doesNotMatch(app.run('wxForecastTable(false)'),/First saved/);
+});
+
+test('large local storm bulletin retains older nearby resort corroboration and its notes',async()=>{
+ const {localSnowReports,recentSnowReports}=await import('../worker/storms.js');
+ const now=Date.parse('2026-12-31T08:52Z'),stamp='2026-12-30T17:12Z',id='af2080a0-147a-4e73-bdbe-29a986cf3299';
+ const early=Array.from({length:13},(_,i)=>`0700 AM     Snow             Tahoe Site ${i}            39.30N 120.13W\n12/30/2026  M${i}.0 inch       Placer             CA   Public\n\n`).join('');
+ const target='0612 AM     Snow             1 S Northstar Ski Base   39.26N 120.13W\n12/30/2026  M23.0 inch       Placer             CA   Public\n            Elevation: 6881 feet\n\n0600 AM     Snow             3 N Northstar Ski Base   39.32N 120.14W\n12/30/2026  M4.0 inch        Nevada             CA   Public\n\n            Truckee Tahoe Airport measured 4 inches of snow in the\n            past 24 hours.\n\n0640 AM     Snow             Palisades Tahoe Ski Bas  39.19N 120.24W\n12/30/2026  M16.0 inch       Placer             CA   Public\n\n            16 inches measured at the base and 19 inches measured at\n            the summit.\n            Elevation: 6464 feet\n';
+ const p={issuanceTime:stamp,id,productCode:'LSR',issuingOffice:'KREV',productText:'911 AM PST Wed Dec 30 2026\n'+early+target};
+ const r=localSnowReports(p,'REV',now);
+ assert.equal(r.observations.length,16);
+ assert.equal(r.observations.find(v=>v.place==='1 S Northstar Ski Base').inches,23);
+ assert.equal(r.observations.find(v=>v.place==='3 N Northstar Ski Base').periodHours,24);
+ assert.match(r.observations.find(v=>v.place==='Palisades Tahoe Ski Bas').remarks,/19 inches measured at the summit/);
+ const combined=await recentSnowReports(async url=>url.endsWith('/latest')?p:{'@graph':[p]},'REV',now);
+ assert.equal(combined.observations.length,16);assert.equal(combined.partial,false);
+ const app=page({now:new Date(now).toISOString()});await app.settle();
+ app.run('wxState.data='+JSON.stringify({localReports:[combined],retrievedAt:new Date(now).toISOString()})+';wxState.failed=false');
+ const html=app.run('wxSeparateSources()');
+ assert.match(html,/1 S Northstar Ski Base/);assert.match(html,/23″ measured/);assert.match(html,/19 inches measured at the summit/);
+ assert.doesNotMatch(app.run("sixAreaTable('measured')"),/23″ measured/);
+});
+test('same-issue LSR amounts are disputed and unlike periods remain separate',async()=>{
+ const {recentSnowReports}=await import('../worker/storms.js');
+ const row='0140 PM     Snow             1 W Heavenly Ski Base   38.93N 119.96W\n12/27/2026  M5.0 inch        El Dorado          CA   CoCoRaHS\n            Elevation: 6325 feet\n';
+ const p={...lsr,id:'af2080a0-147a-4e73-bdbe-29a986cf3299',productText:'400 PM PST\n'+row+row.replace('M5.0','M7.0')+row.replace('M5.0','M8.0')+'            24-hour snowfall total.\n'};
+ const report=await recentSnowReports(async url=>url.endsWith('/latest')?p:{'@graph':[p]},'REV',now);
+ assert.equal(report.observations.length,2);
+ const dispute=report.observations.find(x=>x.periodHours===null);
+ assert.equal(dispute.sameIssueConflict,true);assert.equal(dispute.revisions[0].inches,7);
+ assert.equal(report.observations.find(x=>x.periodHours===24).inches,8);
+ const app=page({now:at(0)});await app.settle();
+ app.run('wxState.data='+JSON.stringify({localReports:[report],retrievedAt:at(0)})+';wxState.failed=false');
+ assert.match(app.run('wxSeparateSources()'),/Disputed.*Same observation, alternate bulletins/s);
 });
