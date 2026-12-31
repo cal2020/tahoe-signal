@@ -150,29 +150,47 @@ const knownReturnValue=v=>typeof v==='number'?Number.isFinite(v):typeof v==='boo
 function returnWarningSignature(rows,now){
  return JSON.stringify(rows.filter(a=>a.expires>now&&a.end>now).map(a=>[a.event,a.start,a.end]).sort((a,b)=>JSON.stringify(a).localeCompare(JSON.stringify(b))));
 }
-function compareReturnWeather(current,prior,now){
- const comparison={previousCheckedAt:prior?.checkedAt||null,matchedHours:0,revisedHours:0,sameIssueConflicts:0,hourlyConflict:false,gridConflict:false,warningComparison:'unverified'};
+const equalReturnIssue=(a,b)=>Number.isFinite(Date.parse(a))&&Date.parse(a)===Date.parse(b);
+function returnIssueEvidence(current,prior){
+ const last=prior?.issueEvidence||(prior?.gridId&&Number.isFinite(prior.elevationFt)?{
+  gridId:prior.gridId,elevationFt:prior.elevationFt,issuedAt:prior.issuedAt,gridIssuedAt:prior.gridIssuedAt,
+  hourlyConflict:!!prior.comparison?.hourlyConflict,gridConflict:!!prior.comparison?.gridConflict
+ }:null);
+ if(current.unavailable||!current.gridId||!Number.isFinite(current.elevationFt))return last?{...last}:null;
+ const same=last?.gridId===current.gridId&&last?.elevationFt===current.elevationFt;
+ const evidence=same?{...last}:{gridId:current.gridId,elevationFt:current.elevationFt,issuedAt:null,gridIssuedAt:null,hourlyConflict:false,gridConflict:false};
+ for(const [field,flag] of [['issuedAt','hourlyConflict'],['gridIssuedAt','gridConflict']]){
+  const time=Date.parse(current[field]),old=Date.parse(evidence[field]);
+  if(Number.isFinite(time)&&(!Number.isFinite(old)||time>old)){evidence[field]=current[field];evidence[flag]=false}
+ }
+ return evidence;
+}
+function compareReturnWeather(current,prior,now,evidence){
+ const matching=evidence?.gridId===current.gridId&&evidence?.elevationFt===current.elevationFt;
+ const comparison={previousCheckedAt:prior?.checkedAt||null,matchedHours:0,revisedHours:0,sameIssueConflicts:0,
+  hourlyConflict:!!(matching&&evidence.hourlyConflict),gridConflict:!!(matching&&evidence.gridConflict),
+  hourlyRollback:!!(matching&&Date.parse(current.issuedAt)<Date.parse(evidence.issuedAt)),
+  gridRollback:!!(matching&&Date.parse(current.gridIssuedAt)<Date.parse(evidence.gridIssuedAt)),
+  warningComparison:'unverified'};
  const elapsed=now-Date.parse(prior?.checkedAt);
  if(!prior||!(elapsed>0&&elapsed<=65*60000))return comparison;
  if(!current.incomplete&&!prior.incomplete&&Array.isArray(current.warnings)&&Array.isArray(prior.warnings)&&prior.warnings.every(a=>a.expires>now||a.end<=now)){
   comparison.warningComparison=returnWarningSignature(current.warnings,now)===returnWarningSignature(prior.warnings,now)?'same published alerts':'published alerts revised';
  }
- if(current.unavailable||prior.unavailable||!current.gridId||current.gridId!==prior.gridId||current.elevationFt!==prior.elevationFt||
+ if(current.unavailable||prior.unavailable||comparison.hourlyRollback||prior.comparison?.hourlyRollback||!current.gridId||current.gridId!==prior.gridId||current.elevationFt!==prior.elevationFt||
     !(Date.parse(current.issuedAt)>=Date.parse(prior.issuedAt)))return comparison;
- comparison.hourlyConflict=!!prior.comparison?.hourlyConflict&&current.issuedAt===prior.issuedAt;
- comparison.gridConflict=!!prior.comparison?.gridConflict&&!!current.gridIssuedAt&&current.gridIssuedAt===prior.gridIssuedAt;
  const previous=new Map((prior.hours||[]).map(h=>[h.start+'|'+h.end,h]));
  for(const h of current.hours||[]){
   if(h.start<now)continue;
   const old=previous.get(h.start+'|'+h.end);if(!old)continue;
   const available=returnCompareFields.filter(f=>knownReturnValue(h[f])&&knownReturnValue(old[f])&&
-   (!rawFields.has(f)||Date.parse(current.gridIssuedAt)>=Date.parse(prior.gridIssuedAt)));
+   (!rawFields.has(f)||!comparison.gridRollback&&!prior.comparison?.gridRollback&&Date.parse(current.gridIssuedAt)>=Date.parse(prior.gridIssuedAt)));
   if(!available.length)continue;
   comparison.matchedHours++;
   const revised=available.filter(f=>h[f]!==old[f]);
   if(revised.length)comparison.revisedHours++;
-  const sameHourly=revised.some(f=>!rawFields.has(f)&&current.issuedAt===prior.issuedAt);
-  const sameGrid=revised.some(f=>rawFields.has(f)&&current.gridIssuedAt===prior.gridIssuedAt);
+  const sameHourly=revised.some(f=>!rawFields.has(f)&&equalReturnIssue(current.issuedAt,prior.issuedAt));
+  const sameGrid=revised.some(f=>rawFields.has(f)&&equalReturnIssue(current.gridIssuedAt,prior.gridIssuedAt));
   if(sameHourly||sameGrid)comparison.sameIssueConflicts++;
   if(sameHourly)comparison.hourlyConflict=true;
   if(sameGrid)comparison.gridConflict=true;
@@ -192,11 +210,16 @@ export async function captureReturnWeatherSweep(db,fetchJSON,now=Date.now(),slot
  const current={...target,checkedAt,gridId:row?.gridId||null,elevationFt:row?.elevationFt??null,issuedAt:row?.issuedAt||null,gridIssuedAt:row?.gridIssuedAt||null,
   unavailable:!row||!!row.unavailable,incomplete:!row||!!row.incomplete,warnings:row?.warnings||[],hours:row?.hours||[]};
  let prior=null;try{const p=await db.prepare('SELECT payload FROM evidence_cache WHERE cache_key=?').bind(key).first();prior=p?JSON.parse(p.payload):null}catch{}
- current.comparison=compareReturnWeather(current,prior,now);
+ current.issueEvidence=returnIssueEvidence(current,prior);
+ current.comparison=compareReturnWeather(current,prior,now,current.issueEvidence);
+ if(current.issueEvidence&&!current.unavailable){
+  current.issueEvidence.hourlyConflict=current.comparison.hourlyConflict;
+  current.issueEvidence.gridConflict=current.comparison.gridConflict;
+ }
  await db.prepare(`INSERT INTO evidence_cache(cache_key,payload,observed) VALUES(?,?,?)
  ON CONFLICT(cache_key) DO UPDATE SET payload=excluded.payload,observed=excluded.observed
  WHERE excluded.observed>evidence_cache.observed`).bind(key,JSON.stringify(current),checkedAt).run();
- return {id:target.id,group:target.group,checkedAt,state:current.unavailable?'unavailable':current.comparison.hourlyConflict||current.comparison.gridConflict?'disputed':current.incomplete||!current.gridIssuedAt||current.hours.some(h=>!Number.isFinite(h.gustMph)||!Number.isFinite(h.snowLevelFt))?'partial':'reported'};
+ return {id:target.id,group:target.group,checkedAt,state:current.unavailable?'unavailable':current.comparison.hourlyRollback||current.comparison.gridRollback?'older-issue':current.comparison.hourlyConflict||current.comparison.gridConflict?'disputed':current.incomplete||!current.gridIssuedAt||current.hours.some(h=>!Number.isFinite(h.gustMph)||!Number.isFinite(h.snowLevelFt))?'partial':'reported'};
 }
 // Public receipt exposes only dates, coverage and comparisons, not raw
 // archived forecasts presented as current. Foreground reports remain separate.
@@ -211,13 +234,31 @@ export async function latestReturnWeatherSweep(db,group,now=Date.now()){
    if(!row)return {...t,state:'missing'};
    const age=now-Date.parse(row.checkedAt);
    const expired=!Number.isFinite(age)||age< -60000||age>65*60000||!row.unavailable&&!passCurrent(row.issuedAt,now);
-   const gridCurrent=passCurrent(row.gridIssuedAt,now);
+   const gridCurrent=passCurrent(row.gridIssuedAt,now)&&!row.comparison?.gridRollback&&!row.comparison?.gridConflict;
    const warningGap=row.incomplete||row.warnings.some(a=>a.expires<=now&&a.end>now);
    const hours=row.hours.filter(h=>h.end>now),gustHours=gridCurrent?hours.filter(h=>Number.isFinite(h.gustMph)).length:0,snowLevelHours=gridCurrent?hours.filter(h=>Number.isFinite(h.snowLevelFt)).length:0;
    const disputed=row.comparison?.hourlyConflict||row.comparison?.gridConflict;
-   const sample={...t,checkedAt:row.checkedAt,issuedAt:row.issuedAt,gridIssuedAt:row.gridIssuedAt,state:expired?'stale':row.unavailable||!hours.length?'unavailable':disputed?'disputed':warningGap||!gridCurrent||gustHours<hours.length||snowLevelHours<hours.length?'partial':'reported',
-    hours:hours.length,gustHours,snowLevelHours,warningGap,gridCurrent,comparison:row.comparison};
+   const sample={...t,checkedAt:row.checkedAt,issuedAt:row.issuedAt,gridIssuedAt:row.gridIssuedAt,state:expired?'stale':row.unavailable||!hours.length?'unavailable':row.comparison?.hourlyRollback||row.comparison?.gridRollback?'older-issue':disputed?'disputed':warningGap||!gridCurrent||gustHours<hours.length||snowLevelHours<hours.length?'partial':'reported',
+    hours:hours.length,gustHours,snowLevelHours,warningGap,gridCurrent,comparison:row.comparison,issueEvidence:row.issueEvidence||null};
    return sample;
   });
  }catch{return null}
+}
+
+// A known newer or disputed issue cannot silently become a current forecast or
+// a pass-crossing recommendation when the independent foreground feed returns
+// a regressed response. Match the exact grid/elevation and product clock.
+export function attachReturnWeatherEvidence(current,background,now=Date.now()){
+ const attach=row=>{
+  const receipt=background?.find(r=>r.id===(row.road||row.name)),e=receipt?.issueEvidence;
+  if(!e||e.gridId!==row.gridId||e.elevationFt!==row.elevationFt)return row;
+  const constraint=(field,flag)=>{
+   if(!passCurrent(e[field],now)||!Number.isFinite(Date.parse(row[field])))return null;
+   return Date.parse(row[field])<Date.parse(e[field])?'older-issue':equalReturnIssue(row[field],e[field])&&e[flag]?'disputed':null;
+  };
+  const hourly=constraint('issuedAt','hourlyConflict'),grid=constraint('gridIssuedAt','gridConflict');
+  if(!hourly&&!grid)return row;
+  return {...row,archiveConstraint:{hourly,grid},...(hourly?{unavailable:true}:{}),...(row.road?{weatherScreen:{windows:[],reason:'forecast-history-unverified'}}:{})};
+ };
+ return {...current,...(Array.isArray(current.passes)?{passes:current.passes.map(attach)}:{points:(current.points||[]).map(attach)}),background};
 }
