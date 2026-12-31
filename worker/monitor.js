@@ -97,7 +97,7 @@ export async function runMonitor(env,fetchRoads,fetchResorts=null){
     road={...road,report:[road.report,...missing.map(s=>priorRestriction+s)].join('\n')};
     if(!result.incomplete?.includes(road.id))result.incomplete=[...(result.incomplete||[]),road.id];
    }
-   if(road.evidence&&Object.hasOwn(road.evidence,'bulletinPublishedAt'))bulletinSources[road.id]={observed:road.fetchedAt,publishedAt:road.evidence.bulletinPublishedAt};
+   if(road.evidence&&Object.hasOwn(road.evidence,'bulletinPublishedAt'))bulletinSources[road.id]={observed:road.fetchedAt,publishedAt:road.evidence.bulletinPublishedAt,source:road.evidence.bulletinSource||null,primarySource:road.evidence.bulletinPrimarySource||null,sourceFormat:road.evidence.bulletinSourceFormat||null};
    const previous=previousRoads.find(r=>r.road===road.id);
    if(previous&&previous.status!=='unavailable'&&!missing.length&&Number.isFinite(Date.parse(previous.observed))&&Date.parse(road.fetchedAt)>=Date.parse(previous.observed)&&Date.parse(road.fetchedAt)-Date.parse(previous.observed)<=600000)comparedRoads.add(road.id);
    const hash=await hashReport(road.report);
@@ -143,7 +143,7 @@ export async function roadSnapshots(env){
  const bulletinSources={},roads=rows.map(({bulletin_sources,...r})=>{
   const source=metadata?.[r.road],at=Date.parse(source?.publishedAt);
   if(source?.observed===r.observed&&r.status!=='unavailable'&&Object.hasOwn(source,'publishedAt')){
-   bulletinSources[r.road]={publishedAt:Number.isFinite(at)&&at<=Date.parse(r.observed)+120000?new Date(at).toISOString():null,checkedAt:source.observed};
+   bulletinSources[r.road]={publishedAt:Number.isFinite(at)&&at<=Date.parse(r.observed)+120000?new Date(at).toISOString():null,checkedAt:source.observed,source:source.source||null,primarySource:source.primarySource||null,sourceFormat:source.sourceFormat||null};
   }
   return r;
  });
