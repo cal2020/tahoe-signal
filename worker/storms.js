@@ -272,8 +272,14 @@ export function palisadesWeatherRSS(xml,now=Date.now()){
  const matches=[...text.matchAll(/Storm totals by ((?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)(?: morning| afternoon| evening| night)?) could be (?:around )?(\d{1,3})[-–](\d{1,3}) inches at the base(?: \([^)]{1,30}\))?, (\d{1,3})[-–](\d{1,3}) inches near mid-mountain(?: \([^)]{1,30}\))?, and (\d{1,3})[-–](\d{1,3}) inches up top(?: \([^)]{1,30}\))?\./gi)];
  const m=matches.length===1?matches[0]:null;
  const tiers=m?[2,4,6].map(i=>[Number(m[i]),Number(m[i+1])]):[];
- const projection=m&&tiers.every(([lo,hi])=>lo<=hi)?{through:m[1],tiers}:null;
- return {title,source,issuedAt:stormISO(date),stale:now-date>36*STORM_HOUR,projection};
+ // Additional snowfall conditional on a later storm is a different window
+ // from cumulative storm totals. Keep the author's conditional wording.
+ const conditional=[...text.matchAll(/(If the [^.]{1,120}?), we could see additional snowfall of around (\d{1,3})[-–](\d{1,3}) inches near the base ([^,.]{1,100}), (\d{1,3})[-–](\d{1,3}) inches near mid-mountain, and (\d{1,3})[-–](\d{1,3}) inches up top by ((?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)(?: morning| afternoon| evening| night)?)/gi)];
+ const c=conditional.length===1?conditional[0]:null,extra=c?[2,5,7].map(i=>[Number(c[i]),Number(c[i+1])]):[];
+ const projection=m&&tiers.every(([lo,hi])=>lo<=hi)?{through:m[1],tiers,kind:'storm-total'}:c&&extra.every(([lo,hi])=>lo<=hi)?{through:c[9],tiers:extra,kind:'additional',condition:c[1],baseWindow:c[4]}:null;
+ const observation=text.match(/storm total to (\d{1,3}(?:\.\d+)?) inches and counting/i);
+ const stormObserved=observation?{inches:Number(observation[1]),window:'storm-to-date; start time and station unspecified',issuedAt:stormISO(date),source}:null;
+ return {title,source,issuedAt:stormISO(date),stale:now-date>36*STORM_HOUR,projection,...(stormObserved?{stormObserved}:{})};
 }
 
 // The latest NWS LSR can be for an unrelated event or a prior day. Extract

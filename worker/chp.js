@@ -154,7 +154,50 @@ async function addChpDetails(incidents,fetcher,now){
   }
  }catch{ /* A missing dispatch supplement does not invalidate the mobile listing. */ }
 }
-export async function fetchChpIncidents(fetcher=fetch,now=Date.now(),withDetails=false){
+// The dispatch XML is an independent official presentation of the same CHP
+// records. Only a fresh, complete State/Dispatch block can rescue a failed
+// mobile center. Do not copy unfiltered dispatch notes or identity fields.
+export function parseChpDispatch(xml,now=Date.now()){
+ if(typeof xml!=='string'||xml.length>3000000||!/^(?:\s*<\?xml[^>]*\?>)?\s*<State>/.test(xml)||!/<\/State>\s*$/.test(xml)||/<!DOCTYPE|<!ENTITY/i.test(xml))return [];
+ const groups=[];
+ for(const [,center,body] of xml.matchAll(/<Dispatch\s+ID\s*=\s*"([A-Z]{2}CC)"\s*>([\s\S]*?)<\/Dispatch>/g)){
+  if(!Object.hasOwn(CHP_CENTERS,center))continue;
+  let malformed=0;const rows=new Map();
+  const matches=[...body.matchAll(/<Log\s+ID\s*=\s*"(\d{6}[A-Z]{2}\d{4,6})"\s*>([\s\S]*?)<\/Log>/g)];
+  if(matches.length!==(body.match(/<Log\s+ID\s*=/g)||[]).length)malformed++;
+  for(const [,id,log] of matches){
+   const field=key=>log.match(new RegExp('<'+key+'>"([^<]*)"<\\/'+key+'>','i'))?.[1]||'';
+   const location=chpText(field('Location')),type=chpText(field('LogType')),area=chpText(field('Area')),reportedAt=dispatchTime(field('LogTime'));
+   const route=chpRoute(location);if(!route)continue;
+   const owner=id.slice(6,8)+'CC',scope=chpScope(Object.hasOwn(CHP_CENTERS,owner)?owner:center,area,route.road,location);
+   if(!scope)continue;
+   if(!type||!reportedAt||Date.parse(reportedAt)>now+300000||location.length>200||type.length>100){malformed++;continue}
+   const row={id,center:Object.hasOwn(CHP_CENTERS,owner)?owner:center,area,...route,location,type,reportedAt,scope,sourceUrl:CHP_URL+'?id='+id,fallbackSource:CHP_DISPATCH};
+   const detail=dispatchDetail(log,row,now);if(detail)row.detail=detail;
+   if(rows.has(id)){malformed++;continue}rows.set(id,row);
+  }
+  groups.push({center,name:CHP_CENTERS[center],sourceUrl:CHP_DISPATCH,status:malformed?'partial':'ok',sourceMode:'dispatch XML',...(malformed?{reason:'Some dispatch rows could not be verified'}:{}),rows:[...rows.values()]});
+ }
+ return groups.filter(g=>groups.filter(x=>x.center===g.center).length===1);
+}
+async function fetchDispatchGroups(fetcher,now){
+ try{const r=await fetcher(CHP_DISPATCH,{headers:{Accept:'application/xml, text/xml','Cache-Control':'no-cache'},signal:AbortSignal.timeout(3000)});
+ if(!r.ok||Number(r.headers.get('content-length'))>3000000||!freshChpResponse(r,now,true))return [];
+ return parseChpDispatch(await r.text(),now);
+ }catch{return []}
+}
+export function reconcileChpHistory(current,prior,now=Date.now()){
+ const known=new Map(),currentIds=new Set(current.incidents.map(i=>i.id));
+ for(const i of prior||[])if(i?.id&&Number.isFinite(Date.parse(i.lastSeenAt))&&Date.parse(i.lastSeenAt)<=now&&now-Date.parse(i.lastSeenAt)<=24*3600000)known.set(i.id,i);
+ for(const i of current.incidents)known.set(i.id,{...i,lastSeenAt:current.retrievedAt});
+ // A healthy complete listing supersedes previous records but does not prove
+ // lane reopening. In partial or failed centers retain only absent known IDs;
+ // they are explicitly last seen, never active and never plotted as current.
+ for(const [id,i] of known)if(!currentIds.has(id)&&current.coverage.find(c=>c.center===i.center)?.status==='ok')known.delete(id);
+ const priorIncidents=[...known.values()].filter(i=>!currentIds.has(i.id)).map(i=>({...i,unverified:true})).sort((a,b)=>b.lastSeenAt.localeCompare(a.lastSeenAt));
+ return {snapshot:{...current,priorIncidents},history:[...known.values()].slice(-150)};
+}
+export async function fetchChpIncidents(fetcher=fetch,now=Date.now(),withDetails=false,allowFallback=false){
  const retrievedAt=new Date(now).toISOString();
  const groups=await Promise.all(Object.entries(CHP_CENTERS).map(async([center,name])=>{
   const sourceUrl=CHP_URL+'?DispatchId='+center;
@@ -178,8 +221,15 @@ export async function fetchChpIncidents(fetcher=fetch,now=Date.now(),withDetails
   }
   return unknown('CHP request failed');
  }));
- const coverage=groups.map(({rows,...source})=>({...source,count:rows.length}));
- const incidents=groups.flatMap(g=>g.rows).sort((a,b)=>b.reportedAt.localeCompare(a.reportedAt));
- if(withDetails)await addChpDetails(incidents,fetcher,+now);
+ let dispatch=[];
+ if(allowFallback&&groups.some(g=>g.status!=='ok'))dispatch=await fetchDispatchGroups(fetcher,+now);
+ const reconciled=groups.map(g=>{const d=dispatch.find(x=>x.center===g.center);if(g.status==='ok'||!d)return g;
+  // A complete fresh dispatch group is the alternative listing. Preserve
+  // mobile rows from a partial listing only if the fallback is also partial.
+  return {...d,rows:d.status==='ok'?d.rows:[...new Map([...g.rows,...d.rows].map(i=>[i.id,i])).values()],mobileStatus:g.status,mobileReason:g.reason};
+ });
+ const coverage=reconciled.map(({rows,...source})=>({...source,count:rows.length}));
+ const incidents=[...new Map(reconciled.flatMap(g=>g.rows).sort((a,b)=>Number(!!b.fallbackSource)-Number(!!a.fallbackSource)).map(i=>[i.id,i])).values()].sort((a,b)=>b.reportedAt.localeCompare(a.reportedAt));
+ if(withDetails&&!dispatch.length)await addChpDetails(incidents,fetcher,+now);
  return {retrievedAt,incidents,coverage,partial:coverage.some(c=>c.status!=='ok'),unavailable:coverage.every(c=>c.status==='unknown')};
 }

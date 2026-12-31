@@ -64,7 +64,8 @@ test('Dec 28 failed sensors retain air observations only. Dated surface values c
  assert.deepEqual(b.surfaceF,[34.9]);assert.deepEqual(b.conditions,['Trace moisture']);
  const lost=await fetchRoadPavement(fail,fail,db,now+300000);
  assert.equal(lost.coverage.current,0);assert.equal(lost.points[0].unavailable,true);assert.deepEqual(lost.points[0].conditions,[]);
- assert.equal(lost.points[0].previous.observedAt,'2026-12-29T02:03:04.000Z');
+ assert.equal(lost.points.length,2);assert.equal(lost.points.find(p=>p.previous).previous.observedAt,'2026-12-29T02:03:04.000Z');
+ assert.equal(lost.points.every(p=>p.unavailable&&p.observedAt===null),true);
  const old=await fetchRoadPavement(fail,url=>url.includes('/d3/')?csv:fail(),db,now+1800000);
  assert.equal(old.coverage.expired,2);assert.equal(old.coverage.roadsideWeather,0);assert.equal(old.coverage.current,0);
 });

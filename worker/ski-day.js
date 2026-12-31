@@ -50,6 +50,14 @@ export function summarizeSkiDay(reports,history,now){
  const liftRows=rows.filter(s=>s.date===day&&Array.isArray(s.openLiftIds));const distinct=new Set(liftRows.flatMap(s=>s.openLiftIds.map(id=>(['palisades','alpine'].includes(s.id)?'palisades':s.id)+':'+id)));
  return {days,overall:{date:day,inDay,lifts:skiRollup(display,'lifts'),trails:skiRollup(display,'trails'),represented:display.length,simultaneous:{lifts:peak('lifts'),trails:peak('trails')},distinctLifts:liftRows.length?{open:distinct.size,resorts:new Set(liftRows.map(s=>s.id)).size}:null}};
 }
+// Keep the observational archive intact. Operational access comes from dated
+// resort notices, never from assuming a zero lift sample means a day closure.
+export function withOperatingAccess(feed,ops,now=Date.now()){
+ const date=localSkiTime(now).date,closures=(ops?.closures||[]).filter(c=>c.date===date),closed=new Set(closures.flatMap(c=>c.areas));
+ const ids=['heavenly','kirkwood','northstar','palisades','alpine','rose'],areas=ids.map(id=>({id,state:closed.has(id)?'closed':'not-confirmed',notice:closures.find(c=>c.areas.includes(id))||null}));
+ const access={date,closed:areas.filter(a=>a.state==='closed').length,total:ids.length,allClosed:areas.every(a=>a.state==='closed'),areas,rawInventory:true};
+ return {...feed,closures:ops?.closures||[],plans:ops?.plans||[],overall:{...feed.overall,access},reports:feed.reports.map(r=>({...r,operatingAccess:areas.find(a=>a.id===r.id)||null}))};
+}
 export async function withSkiDay(db,feed,now=Date.now()){
  let history=[],archive=false;
  const today=localSkiTime(now).date,earliest=calendarShift(today,-1);
@@ -95,7 +103,9 @@ export async function withSnowHistory(db,feed,now=Date.now()){
    const old=history.find(p=>p.id===r.id&&!p.unavailable&&p.stations?.length&&Date.parse(p.issuedAt)<=now&&Date.parse(p.issuedAt)>now-48*3600000&&(!r.issuedAt||Date.parse(p.issuedAt)<Date.parse(r.issuedAt)));
    const revisions=history.filter(p=>p.id===r.id&&!p.unavailable&&p.issuedAt&&p.issuedAt===r.issuedAt&&p.stations?.length&&JSON.stringify(p.stations)!==JSON.stringify(r.stations));
    const unique=[...new Map(revisions.map(p=>[JSON.stringify(p.stations),p])).values()];
-   return {...r,...(old?{previousReport:old}:{}),...(unique.length?{sameStampRevisions:unique}: {})};
+   const groups=new Map();for(const p of history.filter(p=>p.id===r.id&&!p.unavailable&&p.issuedAt&&p.issuedAt!==r.issuedAt&&p.stations?.length)){const g=groups.get(p.issuedAt)||[];g.push(p);groups.set(p.issuedAt,g)}
+   const historicalRevisions=[...groups].flatMap(([issuedAt,rows])=>{const sorted=rows.sort((a,b)=>Date.parse(b.observedAt)-Date.parse(a.observedAt));const latest=sorted[0],earlier=[...new Map(sorted.slice(1).filter(p=>JSON.stringify(p.stations)!==JSON.stringify(latest.stations)).map(p=>[JSON.stringify(p.stations),p])).values()];return earlier.length?[{issuedAt,latest,earlier}]:[]}).slice(0,4);
+   return {...r,...(old?{previousReport:old}:{}),...(unique.length?{sameStampRevisions:unique}: {}),...(historicalRevisions.length?{historicalRevisions}:{})};
   })};
  }catch{return {...feed,historyHours:null}}
 }

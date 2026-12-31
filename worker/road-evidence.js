@@ -167,9 +167,16 @@ export async function fetchNVEvidence(fetchJSON,db=null,now=Date.now()){
   try{segments=evidenceSegments(route,rows,now)}catch{}
   // If the multi-route list fails or omits an entire corridor, query that
   // corridor independently. The same official scope and timestamps apply.
-  if(!segments.length)try{
+  if(!segments.length||segments.every(s=>s.stale||/^(?:no report|unknown|unavailable)$/i.test(s.status)))try{
    const routeRows=await nvList(fetchJSON,'RoadConditions',route);
-   segments=evidenceSegments(route,routeRows,now);retrievalMode='route-specific list';
+   const extra=evidenceSegments(route,routeRows,now);
+   if(!segments.length){segments=extra;retrievalMode='route-specific list'}
+   else{const merged=new Map(segments.map(s=>[s.id,s]));
+    for(const s of extra){const old=merged.get(s.id),usable=v=>v&&!v.stale&&!/^(?:no report|unknown|unavailable)$/i.test(v.status);
+     if(!old||usable(s)&&(!usable(old)||Date.parse(s.observedAt)>Date.parse(old.observedAt)))merged.set(s.id,s);
+    }
+    segments=[...merged.values()];retrievalMode='regional + route-specific list';
+   }
   }catch{}
 
   const unavailable=!segments.length;
@@ -280,6 +287,11 @@ export async function fetchRoadPavement(fetchJSON,fetchText,db=null,now=Date.now
  const points=districts.flatMap(d=>d.points),usable=points.filter(p=>!p.unavailable&&!p.stale);
  const history=await previousEvidence(db,'pavement:stations',usable,now);
  const byKey=new Map(points.map(p=>[p.key,p]));
+ const inventory=await previousEvidence(db,'pavement:inventory',points.map(p=>({key:p.key,id:p.id,route:p.route,name:p.name,lat:p.lat,lon:p.lon,district:p.district,source:p.source,observedAt:new Date(now).toISOString()})),now);
+ for(const old of inventory.prior)if(!byKey.has(old.key)){
+  const missing={...old,conditions:[],airF:null,precipitation:null,surfaceF:[],observedAt:null,lastListedAt:old.observedAt,reason:'station missing from latest lists',unavailable:true,stale:true};
+  points.push(missing);byKey.set(old.key,missing);
+ }
  for(const old of history.prior){
   const p=byKey.get(old.key);
   if(p?.unavailable)p.previous=old;

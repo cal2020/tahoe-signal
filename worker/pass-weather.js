@@ -4,8 +4,8 @@ import {snowfallInterval} from './observations.js';
 // Caltrans District 3 CCTV reference points on each highway. Elevation comes
 // from the NWS grid returned for that point, never from the camera label.
 const highwayPasses=[
- {road:'80',name:'Donner Summit',lat:39.3390,lon:-120.3477},
- {road:'50',name:'Echo Summit',lat:38.8132,lon:-120.0293}
+ {road:'80',name:'Donner Summit',lat:39.3390,lon:-120.3477,roadElevationFt:7239,elevationSource:'https://townoftruckee.com/DocumentCenter/View/969/Town-Council-Handbook-PDF#page=6'},
+ {road:'50',name:'Echo Summit',lat:38.8132,lon:-120.0293,roadElevationFt:7382,elevationSource:'https://roadsign.pictures/feature/4022/'}
 ];
 const passHour=3600000;
 function passCurrent(issued,now){
@@ -60,7 +60,7 @@ export async function fetchPassWeather(fetchJSON,now=Date.now()){
   if(!['REV','STO'].includes(p?.gridId)||![p.gridX,p.gridY].every(v=>Number.isInteger(v)&&v>=0&&v<1000))return {...out,unavailable:true,hours:[]};
   const base='https://api.weather.gov/gridpoints/'+p.gridId+'/'+p.gridX+','+p.gridY;
   const [hourly,grid]=await Promise.all([safe(base+'/forecast/hourly'),safe(base)]);
-  return {...out,...passHours(hourly?.properties,grid?.properties,+now)};
+  const forecast=passHours(hourly?.properties,grid?.properties,+now);return {...out,...forecast,gridElevationDifferenceFt:Number.isFinite(forecast.elevationFt)?forecast.elevationFt-pass.roadElevationFt:null};
  }));
  return {retrievedAt:new Date(now).toISOString(),passes};
 }
