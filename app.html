@@ -465,7 +465,7 @@ html{scroll-padding-top:145px}
  <details class="wx-section" id="wxArchive"><summary>Forecast history</summary><p class="wx-note">Each entry keeps its original grid, elevation, issue time and forecast window. Revisions compare identical intervals only. Shared history includes recent captures and the first complete pre-storm issue saved for each active alert. Older device records are labeled separately.</p><div id="wxHistoryRows"></div></details>
  <div class="card large-pad" id="resortOutlook"></div>
 </section>
-<section class="view" id="view-plan"><div class="wx-heading"><h1>Plan my trip</h1><button class="btn light" data-go="weather">Weather &amp; storms</button></div><details class="card trip-box" id="returnPasses"><summary><strong>Reno to Vallejo · compare pass weather</strong></summary><p>Choose your estimated arrival hour at each pass in Pacific time. These are forecasts at the passes. The app does not calculate drive times or certify a safe departure. See the CHP incident list for downstream conditions.</p><div id="passComparison" class="trip-grid"></div><p>Check the mountain and valley segments again before departure. Current restrictions may change before arrival.</p><div class="op-actions"><a href="https://quickmap.dot.ca.gov/" class="textlink" target="_blank" rel="noopener">Caltrans QuickMap</a><a href="https://www.nvroads.com/roadconditions" class="textlink" target="_blank" rel="noopener">Nevada 511</a><button class="btn light" id="passUpdate">Refresh pass forecasts</button></div></details><div id="planWorkspace"></div><section id="returnIncidents" class="card large-pad" hidden></section></section>
+<section class="view" id="view-plan"><div class="wx-heading"><h1>Plan my trip</h1><button class="btn light" data-go="weather">Weather &amp; storms</button></div><details class="card trip-box" id="returnPasses"><summary><strong>Compare I-80 and US-50 pass weather</strong></summary><p>Choose your estimated arrival hour at each pass in Pacific time. These are forecasts at the passes. The app does not calculate drive times or certify a safe departure. See the trip incident list for reported conditions in both directions.</p><div id="passComparison" class="trip-grid"></div><p>Check the mountain and valley segments again before departure. Current restrictions may change before arrival.</p><div class="op-actions"><a href="https://quickmap.dot.ca.gov/" class="textlink" target="_blank" rel="noopener">Caltrans QuickMap</a><a href="https://www.nvroads.com/roadconditions" class="textlink" target="_blank" rel="noopener">Nevada 511</a><button class="btn light" id="passUpdate">Refresh pass forecasts</button></div></details><div id="planWorkspace"></div><section id="returnIncidents" class="card large-pad" hidden></section></section>
 <section class="view" id="view-more"><div class="view-title"><h1>More</h1></div>
  <div class="more-list">
  <button data-go="lifts"><svg class="ico"><use href="#i-mountain"/></svg><span>Lifts &amp; terrain<small>Lift status, holds and open trails</small></span></button>
@@ -1499,17 +1499,26 @@ function sourceRoads(data){
 async function refresh(){
  if(roadLoadPromise)return roadLoadPromise;const request=refreshRoadReports();roadLoadPromise=request;try{return await request}finally{if(roadLoadPromise===request)roadLoadPromise=null}
 }
-// Keep the downstream trip separate from ski-area alerts and restrictions.
+// The Plan covers both drives, not just the old westbound Reno–Vallejo return.
+function planChpCorridors(){
+ const routes=typeof tripChoices!=='undefined'&&typeof tripCorridors==='function'&&tripChoices.area?
+  tripCorridors(tripChoices.area,tripChoices.base,tripChoices.approach,tripChoices.origin):[];
+ return [...new Set(routes.filter(id=>Object.hasOwn(info,id)))];
+}
 function renderChp(data){
  const previous=state.chp;
  if(!data&&previous)data={retrievedAt:previous.retrievedAt,unavailable:true,partial:true,incidents:[],coverage:[],priorIncidents:[...(previous.incidents||[]).map(i=>({...i,lastSeenAt:previous.retrievedAt})),...(previous.priorIncidents||[])]};
  state.chp=data;if(typeof geoMap!=='undefined'&&geoMap.showTraffic)renderGeoMap();
  if(state.view==='sources'&&typeof renderSourceFreshness==='function')renderSourceFreshness();
+ renderChpPanels(data);
+}
+function renderChpPanels(data,onlyPlan=false){
  const fresh=!data?.unavailable&&(!data?.coverage||data.coverage.some(c=>c.status==='ok')||data.incidents?.length>0)&&mapFresh(data?.retrievedAt,15)&&Array.isArray(data?.incidents);
- for(const [id,title] of [['mountainIncidents','Mountain incidents'],['returnIncidents','Reno to Vallejo · California incidents']]){
-  const root=tsq('#'+id);if(!root)continue;
-  const valley=id==='returnIncidents';
-  const rows=fresh?data.incidents.filter(i=>valley?['80','50'].includes(i.road)&&i.direction!=='EB':i.scope==='mountain'):[];
+ for(const [id,title] of [['mountainIncidents','Mountain incidents'],['returnIncidents','Trip incidents · California']]){
+  const root=tsq('#'+id);if(!root||onlyPlan&&id!=='returnIncidents')continue;
+  const plan=id==='returnIncidents',corridors=plan?planChpCorridors():[];
+  const matches=i=>plan?(corridors.length?corridors.includes(i.road):Object.hasOwn(info,i.road)):i.scope==='mountain';
+  const rows=fresh?data.incidents.filter(matches):[];
   const failed=fresh?(data.coverage||[]).filter(c=>c.status!=='ok').map(c=>c.name):[];
   const status=fresh?'Checked '+dateTime(data.retrievedAt)+(failed.length?' · Incomplete coverage for '+failed.join(', '):''):'CHP feed unavailable or stale';
   const detail=rows.map(i=>{
@@ -1517,12 +1526,14 @@ function renderChp(data){
    const note=i.detail;
    const dispatch=note?.summary&&mapFresh(note.reportedAt,120)&&Date.parse(note.reportedAt)>=Date.parse(i.reportedAt)
     ?'<br><span>'+esc(note.summary)+' · <a href="https://media.chp.ca.gov/sa_xml/sa.xml" target="_blank" rel="noopener">Dispatch '+esc(dateTime(note.reportedAt))+'</a></span>':'';
-   return '<p><strong>'+esc(info[i.road]?.label)+' · '+esc(chpDirectionLabel(i.direction))+'</strong> '+esc(chpTypeLabel(i.type))+' · '+esc(chpPlaceLabel(i.location))+' · <a href="'+esc(url)+'" target="_blank" rel="noopener">CHP '+esc(dateTime(i.reportedAt))+'</a>'+dispatch+' <button class="btn light" data-route-cameras="'+esc(i.road)+'" data-cam-incident="'+esc(i.id)+'">'+(i.point?'Find nearby cameras':'Route cameras')+'</button></p>';
+   return '<p data-refresh-anchor="chp-'+esc(i.id)+'"><strong>'+esc(info[i.road]?.label)+' · '+esc(chpDirectionLabel(i.direction))+'</strong> '+esc(chpTypeLabel(i.type))+' · '+esc(chpPlaceLabel(i.location))+' · <a href="'+esc(url)+'" target="_blank" rel="noopener">CHP '+esc(dateTime(i.reportedAt))+'</a>'+dispatch+' <button class="btn light" data-route-cameras="'+esc(i.road)+'" data-cam-incident="'+esc(i.id)+'">'+(i.point?'Find nearby cameras':'Route cameras')+'</button></p>';
   }).join('');
-  const prior=(data?.priorIncidents||[]).filter(i=>valley?['80','50'].includes(i.road)&&i.direction!=='EB':i.scope==='mountain').filter(i=>Number.isFinite(Date.parse(i.lastSeenAt))&&Date.now()-Date.parse(i.lastSeenAt)<86400000);
-  const older=prior.length?'<details><summary>'+prior.length+' previously reported incidents · status unknown</summary>'+prior.map(i=>'<p>'+esc(info[i.road]?.label)+' · '+esc(chpTypeLabel(i.type))+' · '+esc(chpPlaceLabel(i.location))+' · last seen '+esc(dateTime(i.lastSeenAt))+' · <a href="https://m.chp.ca.gov/" target="_blank" rel="noopener">Check CHP</a></p>').join('')+'</details>':'';
+  const prior=(data?.priorIncidents||[]).filter(matches).filter(i=>Number.isFinite(Date.parse(i.lastSeenAt))&&Date.now()-Date.parse(i.lastSeenAt)<86400000);
+  const older=prior.length?'<details data-refresh-anchor="chp-prior"><summary>'+prior.length+' previously reported incidents · status unknown</summary>'+prior.map(i=>'<p>'+esc(info[i.road]?.label)+' · '+esc(chpTypeLabel(i.type))+' · '+esc(chpPlaceLabel(i.location))+' · last seen '+esc(dateTime(i.lastSeenAt))+' · <a href="https://m.chp.ca.gov/" target="_blank" rel="noopener">Check CHP</a></p>').join('')+'</details>':'';
   root.hidden=false;
-  root.innerHTML='<h2>'+title+'</h2><small>'+esc(status)+'</small>'+detail+older+'<p>'+(fresh&&!failed.length&&data.coverage?.length===4&&!rows.length?'No matching incidents in the available reports. ':'')+'Confirm lane impacts and clearance on <a href="https://quickmap.dot.ca.gov/" target="_blank" rel="noopener">QuickMap</a>.'+(valley?' Check <a href="https://www.nvroads.com/" target="_blank" rel="noopener">Nevada 511</a> for the Nevada segments.':'')+'</p>';
+  const scope=plan?'<p><strong>'+(corridors.length?'Selected approach: '+esc(corridors.map(r=>info[r].label).join(' · ')):'All monitored California roads')+'</strong> · Both directions. These are corridor reports, not a calculated route; other roads and local streets may be unmonitored.</p>':'';
+  const markup='<h2>'+title+'</h2>'+scope+'<small>'+esc(status)+'</small>'+detail+older+'<p>'+(fresh&&!failed.length&&data.coverage?.length===4&&!rows.length?'No matching incidents in the available reports. ':'')+'Confirm lane impacts and clearance on <a href="https://quickmap.dot.ca.gov/" target="_blank" rel="noopener">QuickMap</a>.'+(plan?' Check <a href="https://www.nvroads.com/list/events/traffic" target="_blank" rel="noopener">Nevada traffic events</a> for Nevada segments.':'')+'</p>';
+  if(typeof replaceLiveMarkup==='function')replaceLiveMarkup(root,markup);else root.innerHTML=markup;
  }
 }
 async function refreshChp(){
@@ -2155,13 +2166,14 @@ function renderPlanWorkspace(requested){
     renderPlanWorkspace();return;
    }
    if(!e.target.closest('[data-trip-lifts]'))return;const {area,base}=tripChoices;tripWorkspaceChange('base',base);navigate('lifts/'+area)};
-  return;
+  renderChpPanels(state.chp,true);return;
  }
  const form=root.querySelector('.trip-inputs'),fields={...tripBudget,area,base,date:day,arrival:dayPlan.arrival,party:String(dayPlan.people),skill:dayPlan.level,approach:tripChoices.approach,origin:tripChoices.origin,parkingTarget:tripChoices.parkingTarget,departure:tripChoices.departure};
  const originStatus=root.querySelector?.('#tripOriginStatus'),message=tripOriginExplanation();if(originStatus&&originStatus.textContent!==message)originStatus.textContent=message;
  const shortcut=root.querySelector?.('[data-trip-map-shortcut]'),href=tripDirections(area,base,tripChoices.origin);if(shortcut&&shortcut.getAttribute?.('href')!==href)shortcut.href=href;
  for(const el of form.querySelectorAll('[data-trip-input]'))syncTripField(el,fields,area,base);
  replaceLiveMarkup(root.querySelector('#tripBriefResults'),tripBriefMarkup(area,base,day));
+ renderChpPanels(state.chp,true);
 }
 // A compact brief remains available to older shells without the Plan workspace.
 function trip(){if(typeof renderPlanWorkspace==='function'&&tsq('#planWorkspace')){navigate('plan');return}state.tripResortId=null;const areas=typeof liftAreas==='object'?Object.entries(liftAreas).map(([id,name])=>({id,name})):resorts;modal('Make the journey part of the plan.','<p>A route brief built around your mountain, with the reports you need before departure.</p><form id="tripForm"><div class="field"><label for="origin">Starting from</label><input id="origin" placeholder="e.g. San Francisco, CA" required maxlength="150" value="'+esc(load('origin','San Francisco, CA'))+'"></div><div class="field"><label for="destination">Heading to</label><select id="destination">'+areas.map((r,i)=>'<option value="'+i+'">'+esc(r.name)+'</option>').join('')+'</select></div><button class="btn" type="submit">Build my trip brief</button></form>');tsq('#tripForm').onsubmit=e=>{e.preventDefault();let origin=tsq('#origin').value.trim();if(!origin)return;save('origin',origin);const choice=areas[Number(tsq('#destination').value)];if(!choice)return;const i=resorts.findIndex(r=>r===choice||r.id===choice.id),corridors=(typeof tripCorridors==='function'?tripCorridors(choice.id,'','west'):[['50'],['88'],['80','89'],['80','267']][i]||[]).map(id=>state.roads.find(r=>r.id===id)).filter(Boolean).map(roadDisplay),name=choice.name,url='https://www.google.com/maps/dir/?api=1&origin='+encodeURIComponent(origin)+'&destination='+encodeURIComponent(name+(choice.id==='rose'?' Nevada':' California')),checklist=savedList('checklist',id=>Number.isInteger(id)&&id>=0&&id<4);state.tripResortId=choice.id;tsq('#modalBody').innerHTML='<div class="eyebrow">'+'YOUR TRIP BRIEF</div><p><strong>'+esc(origin)+'</strong> to <strong>'+name+'</strong></p><h3>'+(corridors.length>1?'Corridors':'Corridor')+' to review: '+corridors.map(r=>info[r.id].label).join(' + ')+'</h3>'+corridors.map(r=>'<div class="trip-corridor"><strong>'+info[r.id].label+'</strong> <span class="pill '+r.status+'">'+esc(roadStatusLabel(r))+'</span>'+roadEvidence(r)+'</div>').join('')+'<div class="notice">These corridors are a planning starting point from the west. They are not a routing or safety recommendation. Live traffic, travel times, closure detours, and alternative routes are available in Google Maps and Caltrans QuickMap.</div><section id="tripResortConditions">'+(i>=0?resortReport(resorts[i],i,true):'<a href="#resort/'+choice.id+'" data-go="resort/'+choice.id+'">Mountain conditions</a>')+'</section>'+(typeof dayPlanTrip==='function'?dayPlanTrip(choice.id):'')+'<h3>Before you leave</h3>'+['Read the full Caltrans report','Carry correctly sized chains and practice fitting them','Check resort access and parking reservations','Pack water, warm layers, food, and a charged phone'].map((t,i)=>'<label class="check"><input type="checkbox" data-checklist="'+i+'" '+(checklist.includes(i)?'checked':'')+'>'+t+'</label>').join('')+'<a class="btn" target="_blank" rel="noopener" href="'+esc(url)+'">Open directions in Google Maps</a> <a class="btn light" target="_blank" rel="noopener" href="'+esc(corridors[0]?.source||'https://quickmap.dot.ca.gov/')+'">Check highway report</a>';tsq('#closeModal').focus();}}
@@ -4519,6 +4531,13 @@ function refreshNodeKey(node,root){
 }
 function refreshAnchor(root){
  if(!root?.getBoundingClientRect||typeof window.scrollY!=='number'||!Number.isFinite(window.innerHeight))return null;
+ // Chromium can expose nonzero layout boxes for content inside closed details.
+ // The hidden pass-comparison table may change height without moving the page.
+ // Never use its invisible bounds to compensate the visible scroll position.
+ for(let parent=root.parentElement;parent;parent=parent.parentElement){
+  if(parent.hidden)return null;
+  if(parent.tagName==='DETAILS'&&!parent.open&&!parent.querySelector?.('summary')?.contains?.(root))return null;
+ }
  const box=root.getBoundingClientRect(),y=window.scrollY,x=window.scrollX||0;
  if(!box.width||!box.height)return null;
  const top=Math.max(0,document.querySelector?.('.app-header')?.getBoundingClientRect?.()?.bottom||0,document.querySelector?.('.global-location-bar')?.getBoundingClientRect?.()?.bottom||0);

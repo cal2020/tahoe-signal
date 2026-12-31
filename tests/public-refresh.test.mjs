@@ -42,7 +42,7 @@ test('public refresh stays busy until an already-running highway read completes 
  wait.resolve({roads:roads()});await Promise.all([initial,publicRead]);assert.ok(h.buttons.refresh.every(b=>!b.disabled&&b.attributes['aria-busy']==='false'));assert.match(h.notices.at(-1),/6\/6 highways; 6\/6 current lift reports; weather available; 1 camera entries/);assert.ok(h.requests.every(r=>!r.options?.method||r.options.method==='GET'));
 });
 
-test('CHP return-trip reports include westbound and unknown-direction pass hazards but exclude eastbound incidents',async()=>{
+test('CHP trip reports include incidents in both directions when no approach is selected',async()=>{
  const reportedAt=new Date().toISOString();
  const h=controller({'/api/incidents':()=>({retrievedAt:reportedAt,coverage:[{name:'Stockton',status:'unknown'}],incidents:[
   {id:'261228TK0049',road:'50',type:'SLIDE-Mud/Dirt/Rock',direction:'unknown',location:'Us50 / Johnson Pass Rd',scope:'mountain',reportedAt},
@@ -52,7 +52,7 @@ test('CHP return-trip reports include westbound and unknown-direction pass hazar
  await h.run('refresh()');await h.settled();
  const mountain=h.node('#mountainIncidents').innerHTML,trip=h.node('#returnIncidents').innerHTML;
  assert.match(mountain,/Johnson Pass/);assert.match(mountain,/Blue Canyon/);assert.doesNotMatch(mountain,/Cordelia/);
- assert.match(trip,/Johnson Pass/);assert.match(trip,/Direction unknown/);assert.match(trip,/Cordelia/);assert.doesNotMatch(trip,/Blue Canyon/);
+ assert.match(trip,/Johnson Pass/);assert.match(trip,/Direction unknown/);assert.match(trip,/Cordelia/);assert.match(trip,/Blue Canyon/);assert.match(trip,/Both directions/);
  assert.match(mountain,/Incomplete coverage for Stockton/);
  assert.match(trip,/https:\/\/m\.chp\.ca\.gov\/incident\.aspx\?id=261228GG0746/);
 });
