@@ -1,3 +1,4 @@
+import {sourceTransportFailure} from './source-check.js';
 import {northstarWrittenSnow,northstarWrittenForecast} from './written-snow.js';
 // Official measured snowfall only. Missing values remain unknown, never zero.
 const SNOW_VAIL={kirkwood:'https://www.kirkwood.com/the-mountain/mountain-conditions/snow-and-weather-report.aspx',heavenly:'https://www.skiheavenly.com/the-mountain/mountain-conditions/snow-and-weather-report.aspx',northstar:'https://www.northstarcalifornia.com/the-mountain/mountain-conditions/snow-and-weather-report.aspx'};
@@ -213,7 +214,7 @@ async function fetchRoseSnow(fetchText){
   for(;attempts<2;){
    attempts++;
    try{body=await fetchText(source);break}
-   catch(error){if(attempts===2||/\b4\d\d\b/.test(String(error?.message)))return {id:'rose',source,unavailable:true,reason:'source-unavailable',checkedAt:new Date().toISOString(),attempts,stations:[]}}
+   catch(error){if(attempts===2||/\b4\d\d\b/.test(String(error?.message)))return {id:'rose',source,unavailable:true,reason:'source-unavailable',checkedAt:new Date().toISOString(),attempts,...sourceTransportFailure(error),stations:[]}}
   }
   try{const report=parser(body);return {...report,checkedAt:report.observedAt,attempts}}
   catch{return {id:'rose',source,unavailable:true,reason:'dated-report-unverified',checkedAt:new Date().toISOString(),attempts,stations:[]}}
@@ -222,7 +223,7 @@ async function fetchRoseSnow(fetchText){
  const count=r=>Object.values(r.stations?.[0]||{}).filter(v=>v!=null).length;
  const valid=reports.filter(r=>!r.unavailable).sort((a,b)=>Date.parse(b.issuedAt)-Date.parse(a.issuedAt)||count(b)-count(a));
  const primary=valid[0]||reports[0],alternate=valid[1];
- return {...primary,officialSnowSources:reports.map(r=>({source:r.source,issuedAt:r.issuedAt||null,observedAt:r.observedAt||null,checkedAt:r.checkedAt||null,attempts:r.attempts??null,unavailable:!!r.unavailable,...(r.reason?{reason:r.reason}:{}),stations:r.stations})),
+ return {...primary,officialSnowSources:reports.map(r=>({source:r.source,issuedAt:r.issuedAt||null,observedAt:r.observedAt||null,checkedAt:r.checkedAt||null,attempts:r.attempts??null,unavailable:!!r.unavailable,...(r.reason?{reason:r.reason}:{}),...(r.transportFailure?{transportFailure:r.transportFailure}:{}),...(r.httpStatus?{httpStatus:r.httpStatus}:{}),stations:r.stations})),
   ...(alternate&&alternate.issuedAt===primary.issuedAt?{sameStampRevisions:[{...alternate,alternateSource:true}]}:{}),
   ...(alternate&&Date.parse(alternate.issuedAt)<Date.parse(primary.issuedAt)?{previousReport:alternate}:{})};
 }
