@@ -69,7 +69,7 @@ test('rolling budget scans seek the attempted-message time window and retain exa
 });
 
 
-test('bounded subscriber queue preparation seeks its due index instead of sorting its retained outbox',async()=>{
+test('bounded subscriber queue preparation seeks both ends of its queued-date index instead of sorting retained outbox',async()=>{
  const DB=database(),now=Date.parse('2026-12-05T20:00:00.000Z'),at=new Date(now).toISOString(),preferences=ownerAllHours(DB);
  preferences.roads=['50'];preferences.resorts={};DB.sql.prepare('UPDATE subscribers SET preferences=? WHERE id=?').run(JSON.stringify(preferences),'owner');
  DB.sql.exec('BEGIN');
@@ -80,6 +80,8 @@ test('bounded subscriber queue preparation seeks its due index instead of sortin
  assert.equal(DB.sql.prepare("SELECT COUNT(*) n FROM email_outbox WHERE state='cancelled'").get().n,40);
  assert.equal(DB.sql.prepare("SELECT COUNT(*) n FROM email_outbox WHERE state='queued'").get().n,160,'Unvisited notices remain durable');
  const pending=spy.queries.filter(q=>q.query.includes("WHERE o.subscriber_id=? AND o.state='queued' AND o.attempts=0"));
- assert.equal(pending.length,1,'Inspect the actual joined notice query used by the sender');
- const plan=plans(DB,pending);assert.match(plan,/email_subscriber_pending/);assert.doesNotMatch(plan,/TEMP B-TREE|SCAN (?:email_outbox|o)\b/);
+ assert.equal(pending.length,2,'Both oldest and newest notices are read by bounded indexed queries');
+ assert.ok(pending.every(q=>/LIMIT 20$/.test(q.query)));
+ assert.ok(pending.some(q=>q.query.includes('o.created DESC'))&&pending.some(q=>q.query.includes('o.created ASC')));
+ const plan=plans(DB,pending);assert.match(plan,/email_queued_order/);assert.doesNotMatch(plan,/TEMP B-TREE|SCAN (?:email_outbox|o)\b/);
 });

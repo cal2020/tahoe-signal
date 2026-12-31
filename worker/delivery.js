@@ -43,6 +43,43 @@ export function subscriberPayload(env,event,target){
  if(mode==='full'&&e.road.startsWith('resort:'))return {...original,text:original.text+'\n\nCURRENT SOURCE REPORT\n'+readableResortReport(e.report)+'\n\nPREVIOUS SOURCE REPORT\n'+readableResortReport(e.old_report)};
  return original;
 }
+// Every selected event stays in the dated index, with detailed comparisons
+// limited to the newest observation per source/topic. Preparation is not a
+// source refresh, and older queued notices must not read like live conditions.
+const DIGEST_POLICY='email-digest-v3',DIGEST_HISTORY='https://tahoe-signal.escape4242.chatgpt.site/#history';
+const digestTime=x=>Date.parse(x.event.time);
+const digestAge=(entry,now)=>{const t=digestTime(entry);return !Number.isFinite(t)||t>now?'unknown':now-t>=3600000?'older':'recent'};
+const digestTitle=entry=>String(entry.payload.subject||'Report changed').replace(/^\[Tahoe Signal\]\s*/,'').replace(/\s+/g,' ').slice(0,240);
+const digestSource=entry=>{try{const u=new URL(entry.event.source);return ['https:','http:'].includes(u.protocol)&&u.href.length<=800?u.href:DIGEST_HISTORY}catch{return DIGEST_HISTORY}};
+function digestDetail(text,max){
+ const copy=String(text||'').replaceAll('CURRENT SOURCE REPORT','NEWER SOURCE REPORT (at the observation time)');
+ if(copy.length<=max)return copy;
+ const cut=copy.lastIndexOf('\n',max);
+ return (cut>max/2?copy.slice(0,cut):copy.slice(0,max))+'\n[Detail shortened; use the dated History or official source link for the complete report.]';
+}
+export function formatDigest(chosen,kind,now,mode){
+ const orderTime=x=>digestAge(x,now)==='unknown'?-Infinity:digestTime(x);
+ const ordered=[...chosen].sort((a,b)=>orderTime(b)-orderTime(a));
+ const older=ordered.filter(x=>digestAge(x,now)==='older').length,unknown=ordered.filter(x=>digestAge(x,now)==='unknown').length;
+ const valid=ordered.filter(x=>digestAge(x,now)!=='unknown'),scope=kind==='urgent'?'road status changes':'observed updates';
+ const ageLabel=(older?' · '+older+' at least 1h old':'')+(unknown?' · '+unknown+' time unverified':'');
+ const subject=ordered.length===1?'[Tahoe Signal] '+(older||unknown?'Dated report · ':'')+digestTitle(ordered[0]):'[Tahoe Signal] '+ordered.length+' '+scope+ageLabel;
+ const header=['Tahoe Signal · '+ordered.length+' '+scope, 'Prepared: '+pacificStamp(now), 'Newest observation in this batch: '+pacificStamp(valid[0]?.event.time), 'Oldest observation in this batch: '+pacificStamp(valid.at(-1)?.event.time), older+' at least one hour old at preparation'+(unknown?'; '+unknown+' observation time(s) unverified':'')+'. These are dated observations, not a live conditions check. Silence does not establish that conditions are unchanged. Check official sources before travel.'];
+ const lines=ordered.map(x=>'• '+(digestAge(x,now)==='unknown'?'Time unverified: ':'')+pacificStamp(x.event.time)+' · '+digestTitle(x)+'\n  '+digestSource(x));
+ const parts=[header.join('\n'),'ALL DATED CHANGES (newest first)\n'+lines.join('\n')];
+ if(mode!=='brief'){
+  const seen=new Set(),details=[];let remaining=18000;
+  const compact=ordered.every(x=>x.payload.text.length<1800)&&ordered.reduce((sum,x)=>sum+x.payload.text.length+100,0)<=remaining;
+  for(const x of ordered){const group=x.event.road+'|'+(x.event.kind||'change');if(!compact&&seen.has(group))continue;seen.add(group);
+   if(remaining<500)continue;
+   const detail=digestDetail(x.payload.text,Math.min(mode==='full'?3500:1800,remaining-150));
+   const block='Observed '+pacificStamp(x.event.time)+'\n'+detail;details.push(block);remaining-=block.length;
+  }
+  if(details.length)parts.push((compact?'DATED REPORT DETAILS':'SELECTED REPORT DETAILS (newest per source/topic; older comparisons in History)')+'\n'+details.join('\n\n--------------------\n\n'));
+ }
+ parts.push('All observed changes and full retained comparisons: '+DIGEST_HISTORY);
+ return {subject,text:parts.join('\n\n')};
+}
 async function dpEvent(db,item){return dpFirst(db,'SELECT * FROM road_events WHERE id=?',item.event_id)}
 // Read notices and their immutable source event together. A digest can contain
 // forty members; joining once avoids two D1 subrequests for every member.
@@ -60,14 +97,17 @@ function dpSchedule(db,id,now){return db.prepare("UPDATE delivery_schedule SET l
 function dpBudgetDue(budget,kind,now){let due=0;if(budget.usedLast24Hours>=DP_POLICY.dailyLimit)due=Math.max(due,budget.nextDailyAt);if(budget.usedLast31Days>=DP_POLICY.monthlyLimit)due=Math.max(due,budget.nextMonthlyAt);if(kind==='routine'&&budget.routineUsedLast24Hours>=DP_POLICY.routineDailyLimit)due=Math.max(due,budget.nextRoutineAt);return due?Math.max(now+60000,due):0}
 async function dpPrepare(env,targets,now,budget){
  const db=env.DB,reads=[];
- for(const t of targets){reads.push(db.prepare(DP_JOIN+"WHERE o.subscriber_id=? AND o.state='queued' AND o.attempts=0 AND o.next_attempt<=? AND o.event_id<>'test' AND o.event_id NOT LIKE 'digest:%' ORDER BY o.next_attempt LIMIT 40").bind(t.id,now),db.prepare("SELECT * FROM email_outbox WHERE subscriber_id=? AND state IN ('queued','retry') AND event_id LIKE 'digest:%' ORDER BY created,id LIMIT 4").bind(t.id),db.prepare("SELECT MAX(first_attempt) t FROM email_outbox WHERE attempts>0 AND first_attempt>=? AND subscriber_id=? AND id LIKE 'digest-routine-%'").bind(new Date(now-1440*60000).toISOString(),t.id))}
+ // The oldest half continues draining delayed notices; the newest half
+ // prevents fresh observations being hidden behind an old backlog.
+ const queued=DP_JOIN.replace("email_outbox o LEFT","email_outbox o INDEXED BY email_queued_order LEFT")+"WHERE o.subscriber_id=? AND o.state='queued' AND o.attempts=0 AND o.next_attempt<=? AND o.event_id<>'test' AND o.event_id NOT LIKE 'digest:%' ";
+ for(const t of targets){reads.push(db.prepare(queued+"ORDER BY o.created DESC,o.id DESC LIMIT 20").bind(t.id,now),db.prepare(queued+"ORDER BY o.created ASC,o.id ASC LIMIT 20").bind(t.id,now),db.prepare("SELECT * FROM email_outbox WHERE subscriber_id=? AND state IN ('queued','retry') AND event_id LIKE 'digest:%' ORDER BY created,id LIMIT 4").bind(t.id),db.prepare("SELECT MAX(first_attempt) t FROM email_outbox WHERE attempts>0 AND first_attempt>=? AND subscriber_id=? AND id LIKE 'digest-routine-%'").bind(new Date(now-1440*60000).toISOString(),t.id))}
  const data=await db.batch(reads),digests=[];
- for(let i=0;i<targets.length;i++)for(const d of data[i*3+1].results||[])if(!d.attempts&&!d.first_attempt&&d.state==='queued')digests.push({target:targets[i],digest:d,ids:dpMembers(d)});
+ for(let i=0;i<targets.length;i++)for(const d of data[i*4+2].results||[])if(!d.attempts&&!d.first_attempt&&d.state==='queued')digests.push({target:targets[i],digest:d,ids:dpMembers(d)});
  let memberData=[];if(digests.length)memberData=await db.batch(digests.map(d=>db.prepare(DP_JOIN+'WHERE o.id IN ('+d.ids.map(()=>'?').join(',')+')').bind(...d.ids)));
  const statements=[],recovered=new Map(),cancelled=new Set();
  for(let i=0;i<digests.length;i++){
   const {target,digest,ids}=digests[i],members=memberData[i].results||[],decisions=members.map(item=>({item,decision:dpNoticeDecision(item,target,now)}));
-  if(digest.policy_stamp===JSON.stringify([target.email,target.preferences,'email-links-v2'])&&members.length===ids.length&&decisions.every(x=>x.decision.selected))continue;
+  if(digest.policy_stamp===JSON.stringify([target.email,target.preferences,DIGEST_POLICY])&&members.length===ids.length&&decisions.every(x=>x.decision.selected))continue;
   cancelled.add(digest.id);statements.push(...dpState(db,[digest.id],'cancelled','Unsent digest rebuilt for current preferences and resort hours'));
   for(const [state,reason] of [['queued',null],['quiet','Resort quiet hours; archived change retained'],['cancelled','Alert no longer selected']]){
    const chosen=decisions.filter(x=>(x.decision.selected?'queued':x.decision.reason==='quiet'?'quiet':'cancelled')===state);statements.push(...dpState(db,chosen.map(x=>x.item.id),state,reason," AND state='bundled'"));
@@ -75,7 +115,7 @@ async function dpPrepare(env,targets,now,budget){
   }
  }
  for(let i=0;i<targets.length;i++){
-  const target=targets[i],pending=[...(data[i*3].results||[]),...(recovered.get(target.id)||[])],existing=(data[i*3+1].results||[]).filter(d=>!cancelled.has(d.id)),last=(data[i*3+2].results||[])[0]?.t,groups={urgent:[],routine:[]},discard={quiet:[],cancelled:[],review:[]},seen=new Set();
+  const target=targets[i],pending=[...(data[i*4].results||[]),...(data[i*4+1].results||[]),...(recovered.get(target.id)||[])],existing=(data[i*4+2].results||[]).filter(d=>!cancelled.has(d.id)),last=(data[i*4+3].results||[])[0]?.t,groups={urgent:[],routine:[]},discard={quiet:[],cancelled:[],review:[]},seen=new Set();
   for(const item of pending){if(seen.has(item.id))continue;seen.add(item.id);
    if(item.first_attempt){if(now-Date.parse(item.first_attempt)>23*3600000)discard.review.push(item.id);continue}
    const event=dpJoinedEvent(item),decision=dpNoticeDecision(item,target,now);
@@ -88,11 +128,11 @@ async function dpPrepare(env,targets,now,budget){
    const waiting=existing.find(d=>d.id.startsWith('digest-'+kind+'-')),budgetDue=dpBudgetDue(budget,kind,now),cadenceDue=kind==='routine'&&last?Date.parse(last)+target.preferences.cadenceMinutes*60000:0,due=Math.max(budgetDue,cadenceDue);
    if(waiting||due>now){statements.push(...dpDue(db,groups[kind].map(x=>x.item.id),Math.max(now+60000,waiting?.next_attempt||0,due)));if(waiting)continue;if(cadenceDue>now)continue}
    groups[kind].sort((a,b)=>Date.parse(b.event.time)-Date.parse(a.event.time));
-   const chosen=[];let size=0;
-   for(const entry of groups[kind]){const payload=subscriberPayload(env,entry.event,target);if(chosen.length&&(chosen.length>=40||size+payload.text.length>150000))break;size+=payload.text.length;chosen.push({...entry,payload})}
+   const chosen=groups[kind].slice(0,40).map(entry=>({...entry,payload:subscriberPayload(env,entry.event,target)}));
    const id='digest-'+kind+'-'+crypto.randomUUID(),members=chosen.map(x=>x.item.id),token=await unsubscribeToken(env,target.id),manage=await emailManagementToken(env,target);
-   const payload={from:env.ALERT_FROM_EMAIL,to:[target.email],subject:chosen.length===1?chosen[0].payload.subject:'[Tahoe Signal] '+chosen.length+' '+(kind==='urgent'?'road status changes':'updates')+' · '+pacificStamp(now),text:'Tahoe Signal '+(kind==='urgent'?'road alerts':'digest')+' · '+chosen.length+' update(s). All observed changes remain in the dashboard history.\n\n'+chosen.map((x,i)=>(i?'Earlier historical change · ':'Latest in this batch · ')+x.payload.text).join('\n\n--------------------\n\n')+'\n\nManage your choices: https://tahoe-signal.escape4242.chatgpt.site/'+(manage?'#manage='+manage:'#alerts')+(token?'\nStop these emails: https://tahoe-signal.escape4242.chatgpt.site/unsubscribe?token='+token:'')};
-   statements.push(db.prepare('INSERT INTO email_outbox(id,event_id,payload,state,created,subscriber_id,policy_stamp,next_attempt) VALUES(?,?,?,?,?,?,?,?)').bind(id,'digest:'+JSON.stringify(members),JSON.stringify(payload),'queued',new Date(now).toISOString(),target.id,JSON.stringify([target.email,target.preferences,'email-links-v2']),budgetDue),...dpState(db,members,'bundled',null," AND attempts=0 AND state='queued'"));
+   const digest=formatDigest(chosen,kind,now,target.preferences.verbosity);
+   const payload={from:env.ALERT_FROM_EMAIL,to:[target.email],subject:digest.subject,text:digest.text+'\n\nManage your choices: https://tahoe-signal.escape4242.chatgpt.site/'+(manage?'#manage='+manage:'#alerts')+(token?'\nStop these emails: https://tahoe-signal.escape4242.chatgpt.site/unsubscribe?token='+token:'')};
+   statements.push(db.prepare('INSERT INTO email_outbox(id,event_id,payload,state,created,subscriber_id,policy_stamp,next_attempt) VALUES(?,?,?,?,?,?,?,?)').bind(id,'digest:'+JSON.stringify(members),JSON.stringify(payload),'queued',new Date(now).toISOString(),target.id,JSON.stringify([target.email,target.preferences,DIGEST_POLICY]),budgetDue),...dpState(db,members,'bundled',null," AND attempts=0 AND state='queued'"));
    if(chosen.length<groups[kind].length)statements.push(...dpDue(db,groups[kind].slice(chosen.length).map(x=>x.item.id),now+60000));
   }
   statements.push(dpSchedule(db,target.id,now));
