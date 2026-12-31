@@ -5630,13 +5630,21 @@ function wxExpectedSoFar(c,original){
  const r=c.grid,e=r?.event;
  if(!original||!e)return wxSmall('Original forecast unavailable','wx-faded');
  const now=Date.now(),report=Date.parse(c.snow?.issuedAt),start=Date.parse(original.original.start),end=Date.parse(original.original.end);
- const reportCutoff=!c.missing&&Number.isFinite(report)&&report>=start&&report<=Math.min(now,end);
- const cutoff=reportCutoff?report:Math.min(now,end);
- const asOf=(reportCutoff?'Resort report time · ':'Check time · ')+dateTime(new Date(cutoff).toISOString());
+ const cutoff=Math.min(now,end);
  if(cutoff<start)return wxSmall('Warning has not begun');
+ const asOf=wxSmall((now>end?'Warning end · ':'Check time · ')+dateTime(new Date(cutoff).toISOString()));
  const w=wxOriginalElapsed(r,original,cutoff);
- if(!w)return wxSmall(original.original.disputed?'Original issue disputed':'Original within-storm amounts not archived','wx-faded')+wxSmall(asOf);
- return wxWindowCell(r,w,'Original issue · '+wxTime(original.issue),false)+wxSmall(asOf)+(Date.parse(w.end)<cutoff?wxSmall('Through last complete archived interval; later hours excluded'):'');
+ if(!w)return wxSmall(original.original.disputed?'Original issue disputed':'Original within-storm amounts not archived','wx-faded')+asOf;
+ const current=wxWindowCell(r,w,'Original issue · '+wxTime(original.issue),false)+asOf+(Date.parse(w.end)<cutoff?wxSmall('Through last complete archived interval; later hours excluded'):'');
+ // A 24h-only widget must never freeze the elapsed forecast at its issue time.
+ // Keep an earlier storm-report cutoff separately, without interpolating.
+ if(c.missing||!(pastSnowRange(c.station?.storm)||snowQualifier(c.station?.storm))||!(report>=start&&report<cutoff))return current;
+ const earlier=wxOriginalElapsed(r,original,report);
+ const label='At resort report · '+dateTime(c.snow.issuedAt);
+ if(!earlier)return current+wxSmall(label+' · no complete archived interval');
+ if(earlier.end===w.end)return current+wxSmall(label+' · same complete interval');
+ return current+wxWindowCell(r,earlier,label,false)+(Date.parse(earlier.end)<report?wxSmall('Through last complete interval before report'):'');
+
 }
 function wxWindowCell(r,w,caption='',compare=true){
  if(w?.disputed)return wxSmall('Disputed · same issue','wx-flag')+wxSmall(caption)+wxSmall(wxPeriod(w))+wxSmall((w.variants||[]).map(v=>wxInches(v.inches)+(v.capturedAt?' · checked '+dateTime(v.capturedAt):'')).join(' / '));
