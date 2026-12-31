@@ -5303,8 +5303,19 @@ function wxHourlyReceipt(){
  const age=mapFresh(h.checkedAt,75)&&!state.latestError;
  const label=age?'Hourly source check':'Previous hourly source check (current coverage unverified)';
  const status=r=>!r?'not reported':r.previousDay?'previous day':({'reported':'reported','stale':'stale','not-reported':'not reported','time-unverified':'time unverified','missing':'missing','unavailable':'unavailable'}[r.state]||'unknown');
- const rows=h.snow.map(r=>{const l=h.lifts.find(p=>p.id===r.id);return '<div>'+esc(resortLabel('resort:'+r.id))+' · snow '+esc(status(r))+(r.issuedAt?' '+esc(dateTime(r.issuedAt)):'')+' · lifts '+esc(status(l))+(l?.issuedAt?' '+esc(dateTime(l.issuedAt)):'')+'</div>'}).join('');
- return '<details class="wx-note"><summary>'+esc(label)+' · '+esc(dateTime(h.checkedAt))+' · snow '+snow+'/6 · lifts '+lifts+'/6 · terrain '+trails+'/6'+esc(forecast)+'</summary>'+rows+'<small>Source coverage only, not proof of unchanged snowfall or ski-area opening. Forecast check times are shown separately.</small></details>';
+ const areaLabel=id=>id==='palisades'?'Palisades Olympic Valley':resortLabel('resort:'+id);
+ const rows=h.snow.map(r=>{const l=h.lifts.find(p=>p.id===r.id);return '<div>'+esc(areaLabel(r.id))+' · snow '+esc(status(r))+(r.issuedAt?' '+esc(dateTime(r.issuedAt)):'')+' · lifts '+esc(status(l))+(l?.issuedAt?' '+esc(dateTime(l.issuedAt)):'')+'</div>'}).join('');
+ const c=h.comparison;
+ const changed=c?.rows?.filter(r=>r.snowChanges?.length||r.liftChanges?.length||r.terrainChange)||[];
+ const fieldNames={overnight:'Overnight',sinceLiftsClosed:'Since lifts closed',last24:'24h',last48:'48h',last72:'72h',storm:'Storm',newSnow:'New snow',last7:'7 days',base:'Snow depth',summit:'Summit depth'};
+ const items=changed.map(r=>{
+  const entries=[...r.snowChanges.map(x=>esc(x.station+' · '+(fieldNames[x.field]||x.field)+' · '+x.from+'″ → '+x.to+'″ · '+(x.kind==='disputed'?'Same report timestamp discrepancy':'New report')+' · '+dateTime(x.issuedAt))),...r.liftChanges.map(x=>esc(x.name+' · '+x.from+' → '+x.to+' · '+dateTime(x.issuedAt)))];
+  if(r.terrainChange)entries.push(esc('Reported trail count '+r.terrainChange.from+' → '+r.terrainChange.to+' / '+r.terrainChange.total+' · '+dateTime(r.terrainChange.issuedAt)));
+  return '<div><strong>'+esc(areaLabel(r.id))+'</strong>'+entries.map(x=>'<div>'+x+'</div>').join('')+'</div>';
+ }).join('');
+ const compared=age&&c?.state==='compared',count=age&&Number.isInteger(c?.changes)?c.changes:null;
+ const comparisonNote=count===null||!c?.previousSlot?'Previous-hour comparison unavailable':count>0?count+' reported changes'+(compared?'':' · comparison incomplete'):compared?'No changes in compared resort fields':'No verified changes · comparison incomplete';
+ return '<details class="wx-note"><summary>'+esc(label)+' · '+esc(dateTime(h.checkedAt))+' · snow '+snow+'/6 · lifts '+lifts+'/6 · terrain '+trails+'/6'+esc(forecast)+'</summary><div><strong>'+esc(comparisonNote)+'</strong>'+(age&&c?.previousCheckedAt?' · vs '+esc(dateTime(c.previousCheckedAt)):'')+'</div>'+ (age?items:'')+ rows+'<small>Source coverage only, not proof of unchanged snowfall or ski-area opening. Reported snowfall windows may overlap. Forecast check times are shown separately.</small></details>';
 }
 function wxRecent(showLog=true){
  const seen=new Set();

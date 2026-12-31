@@ -140,6 +140,7 @@ export async function checkResortCameras(readPage,readImage,clock=Date.now){
 const hourSlot=ms=>new Date(ms).toISOString().slice(0,13);
 const hourStamp=ms=>new Date(ms).toISOString();
 const hourSnowFields=['overnight','sinceLiftsClosed','last24','last48','last72','storm','newSnow','last7'];
+const comparisonSnowFields=[...hourSnowFields,'base','summit'];
 function hourSourceState(report,observed,now,maxAge,hasValues){
  if(!report)return 'missing';
  if(report.unavailable)return 'unavailable';
@@ -166,8 +167,58 @@ function hourlyLiftRows(feed,now){
   return {id,source:r?.source||null,issuedAt:r?.issuedAt||null,observedAt:r?.observedAt||feed?.retrievedAt||null,state,
    lifts:known?skiCount(inventory.filter(l=>l.status==='Open').length,inventory.length):null,
    held:known?inventory.filter(l=>l.status==='Hold').length:null,
+   inventory:known?inventory.map(l=>({id:String(l.id??l.name??''),name:l.name||String(l.id??''),status:l.status})):null,
    trails:terrain&&!terrain.unknown?skiCount(terrain.open,terrain.total):null};
  });
+}
+// Compare the exact preceding scheduled hour. Raw inventory remains distinct
+// from a resort's dated day-opening announcements. Missing sources or changed
+// measurement stations cannot demonstrate unchanged conditions.
+const numericSnow=value=>typeof value==='number'&&Number.isFinite(value)&&value>=0?String(value):
+ typeof value==='string'&&/^\d+(?:\.\d+)?(?:\s*[-–]\s*\d+(?:\.\d+)?)?$/.test(value.trim())?value.trim().split(/\s*[-–]\s*/).map(x=>String(Number(x))).join('-'):null;
+const comparableRows=(a,b)=>a?.source&&a.source===b?.source&&Date.parse(a.issuedAt)>=Date.parse(b.issuedAt)&&Date.parse(a.observedAt)>Date.parse(b.observedAt);
+const stationKey=s=>JSON.stringify([s.name,s.elevationFt??null,s.locationsNote??null]);
+const keyed=(rows,key)=>{if(!Array.isArray(rows)||!rows.length)return null;const map=new Map(rows.map(r=>[key(r),r]));return map.size===rows.length&&[...map.keys()].every(k=>k)?map:null};
+const atSameStations=(a,b)=>a&&b&&a.size===b.size&&[...a.keys()].every(k=>b.has(k));
+export function compareResortHours(receipt,snow,previous,priorSnow){
+ const baseline=!!previous&&Date.parse(receipt.slot)-Date.parse(previous.slot)===3600000;
+ const rows=hourAreas.map(id=>{
+  const a=snow.find(r=>r.id===id),b=priorSnow?.find(r=>r.id===id),l=receipt.lifts.find(r=>r.id===id),p=previous?.lifts?.find(r=>r.id===id);
+  const snowChanges=[],liftChanges=[];
+  let snowComplete=false,liftComplete=false,terrainComplete=false;
+  if(baseline&&comparableRows(a,b)&&!a.unavailable&&!b.unavailable){
+   const current=keyed(a.stations,stationKey),prior=keyed(b.stations,stationKey),sameIssue=Date.parse(a.issuedAt)===Date.parse(b.issuedAt);
+   // Same-clock disputes remain useful even after the report becomes historical.
+   // A different issue compares reported windows only, never accumulation.
+   if(atSameStations(current,prior)){
+    let matched=0,missing=0;
+    for(const [key,s] of current)for(const field of comparisonSnowFields){
+     const from=numericSnow(prior.get(key)[field]),to=numericSnow(s[field]);
+     if(from===null&&to===null)continue;
+     if(from===null||to===null){missing++;continue}
+     matched++;
+     if(from!==to&&(sameIssue||(a.state==='reported'&&!a.previousDay)))snowChanges.push({station:s.name,field,from,to,kind:sameIssue?'disputed':'reported-change',issuedAt:a.issuedAt,previousIssuedAt:b.issuedAt,source:a.source});
+    }
+    snowComplete=matched>0&&!missing&&a.state==='reported'&&!a.previousDay&&b.state==='reported'&&!b.previousDay&&!snowChanges.some(x=>x.kind==='disputed');
+   }
+  }
+  if(baseline&&comparableRows(l,p)&&l.state==='reported'&&p.state==='reported'){
+   const current=keyed(l.inventory,r=>r.id),prior=keyed(p.inventory,r=>r.id);
+   if(atSameStations(current,prior)){
+    liftComplete=true;
+    for(const [key,entry] of current){
+     const from=prior.get(key).status,to=entry.status;
+     if(from!==to&&[from,to].some(status=>/open|hold|delay|risk/i.test(status)))liftChanges.push({name:entry.name,from,to,issuedAt:l.issuedAt,previousIssuedAt:p.issuedAt,source:l.source});
+    }
+   }
+   terrainComplete=!!l.trails&&!!p.trails&&l.trails.total===p.trails.total;
+  }
+  const terrainChange=terrainComplete&&l.trails.open!==p.trails.open?{from:p.trails.open,to:l.trails.open,total:l.trails.total,issuedAt:l.issuedAt,previousIssuedAt:p.issuedAt,source:l.source}:null;
+  return {id,snowComplete,liftComplete,terrainComplete,snowChanges,liftChanges,terrainChange};
+ });
+ return {previousSlot:baseline?previous.slot:null,previousCheckedAt:baseline?previous.checkedAt:null,
+  state:!baseline?'baseline-missing':rows.every(r=>r.snowComplete&&r.liftComplete&&r.terrainComplete)?'compared':'partial',
+  rows,changes:rows.reduce((n,r)=>n+r.snowChanges.length+r.liftChanges.length+Number(!!r.terrainChange),0)};
 }
 export async function archiveSnowHour(db,feed,now=Date.now(),receipt=null){
  const slot=hourSlot(now);
@@ -191,10 +242,16 @@ export async function captureResortHour(db,loadSnow,loadLifts,now=Date.now(),clo
  const safe=load=>Promise.resolve().then(load).catch(()=>null);
  const [snow,lifts,cameras]=await Promise.all([safe(loadSnow),safe(loadLifts),loadCameras?safe(loadCameras):null]);
  const checkedAt=hourStamp(clock()),check=Date.parse(checkedAt);
- const snowRows=hourlySnowRows(snow,check).map(({stations,combinedTotals,writtenSnow,narrative,...r})=>r);
+ const snowDetails=hourlySnowRows(snow,check);
+ const snowRows=snowDetails.map(({stations,combinedTotals,writtenSnow,narrative,...r})=>r);
  const liftRows=hourlyLiftRows(lifts,check);
  const receipt={slot:slot+':00:00Z',checkedAt,snow:snowRows,lifts:liftRows,scope:'Resort snow and raw lift inventories; not day-opening confirmation'};
  if(loadCameras)receipt.cameras=cameras||[];
+ try{
+  const prior=hourSlot(now-3600000),res=await db.prepare('SELECT cache_key,payload FROM evidence_cache WHERE cache_key IN (?,?)').bind('resort-hour:'+prior,'snow:'+prior).all();
+  const read=key=>JSON.parse(res.results.find(x=>x.cache_key===key)?.payload||'null');
+  receipt.comparison=compareResortHours(receipt,snowDetails,read('resort-hour:'+prior),read('snow:'+prior));
+ }catch{receipt.comparison={state:'unavailable',changes:null,rows:[]}};
  receipt.state=snowRows.every(r=>r.state==='reported'&&!r.previousDay)&&liftRows.every(r=>r.state==='reported'&&r.trails)?'ok':'partial';
  await archiveSnowHour(db,snow,now,receipt);
  return receipt;
