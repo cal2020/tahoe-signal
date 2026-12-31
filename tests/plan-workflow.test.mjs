@@ -130,3 +130,14 @@ test('parking accounts for an earlier drive estimate, exact cutoff, missing dela
  set(app,'arrival','09:30');assert.equal(read().badge,'Reserve first');
  set(app,'drive','1000');assert.equal(read().badge,'Check arrival date');
 });
+test('Plan follows location after first visit, invalidates route estimates and protects manual origins',async()=>{
+ const app=page({now});await app.settle();
+ app.run("tripChoices.checked=true;setLocalFocus(focusArea('south-lake'));tripBudget.drive='200';tripBudget.delay='10'");
+ app.run("setLocalFocus({kind:'device',lat:38.1041,lon:-122.2566,accuracy:20,at:new Date().toISOString()})");
+ assert.equal(app.run('tripChoices.origin'),'Vallejo');assert.equal(app.run('tripChoices.approach'),'west');
+ assert.equal(app.run('tripBudget.drive'),'');assert.equal(app.run('tripBudget.delay'),'');
+ set(app,'origin','Reno, NV');app.run("setLocalFocus(focusArea('vallejo'))");
+ assert.equal(app.run('tripChoices.origin'),'Reno, NV');assert.match(app.run('tripOriginExplanation()'),/typed starting point.*Vallejo/);
+ app.run('syncPlanOrigin(geoMap.focus,true)');assert.equal(app.run('tripChoices.origin'),'Vallejo');
+ app.run('setLocalFocus(null)');assert.equal(app.run('tripChoices.origin'),'');assert.equal(app.run('tripChoices.approach'),'');
+});
