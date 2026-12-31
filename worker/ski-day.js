@@ -83,16 +83,74 @@ export async function captureSkiDay(db,load,now=Date.now()){
 
 // Every hourly sample carries its own source time and original reporting
 // windows. A failed poll creates an explicit gap, never a synthetic reading.
-export async function archiveSnowHour(db,feed,now=Date.now()){
- const slot=new Date(now).toISOString().slice(0,13);
+const hourAreas=['kirkwood','heavenly','northstar','alpine','palisades','rose'];
+const hourSlot=ms=>new Date(ms).toISOString().slice(0,13);
+const hourStamp=ms=>new Date(ms).toISOString();
+const hourSnowFields=['overnight','sinceLiftsClosed','last24','last48','last72','storm','newSnow','last7'];
+function hourSourceState(report,observed,now,maxAge,hasValues){
+ if(!report)return 'missing';
+ if(report.unavailable)return 'unavailable';
+ const issue=Date.parse(report.issuedAt),read=Date.parse(observed);
+ if(!Number.isFinite(issue)||!Number.isFinite(read)||issue>read+60000||read>now+60000)return 'time-unverified';
+ if(report.stale||read-issue>maxAge||now-read>600000)return 'stale';
+ return hasValues?'reported':'not-reported';
+}
+function hourlySnowRows(feed,now){
+ return hourAreas.map(id=>{
+  const r=feed?.reports?.find(p=>p.id===id),stations=r?.stations||[];
+  const state=hourSourceState(r,r?.observedAt||feed?.retrievedAt,now,12*3600000,stations.some(st=>hourSnowFields.some(k=>st[k]!=null&&st[k]!=='')));
+  return {id,source:r?.source||null,issuedAt:r?.issuedAt||null,
+   unavailable:['missing','unavailable','time-unverified'].includes(state),stale:state==='stale',
+   previousDay:!!r?.previousDay,state,observedAt:r?.observedAt||feed?.retrievedAt||null,stations,
+   ...(r?.combinedTotals?{combinedTotals:r.combinedTotals}:{}),writtenSnow:r?.writtenSnow||null,narrative:r?.forecast?.narrative||null};
+ });
+}
+function hourlyLiftRows(feed,now){
+ return hourAreas.map(id=>{
+  const r=feed?.reports?.find(p=>p.id===id),inventory=r?.lifts||[],terrain=r?.terrain;
+  const known=inventory.length>0&&inventory.every(l=>l.status&&l.status!=='Unknown');
+  const state=hourSourceState(r,r?.observedAt||feed?.retrievedAt,now,2*3600000,known);
+  return {id,source:r?.source||null,issuedAt:r?.issuedAt||null,observedAt:r?.observedAt||feed?.retrievedAt||null,state,
+   lifts:known?skiCount(inventory.filter(l=>l.status==='Open').length,inventory.length):null,
+   held:known?inventory.filter(l=>l.status==='Hold').length:null,
+   trails:terrain&&!terrain.unknown?skiCount(terrain.open,terrain.total):null};
+ });
+}
+export async function archiveSnowHour(db,feed,now=Date.now(),receipt=null){
+ const slot=hourSlot(now);
  if(!db)return {state:'unavailable'};
- const rows=feed.reports.map(r=>({id:r.id,source:r.source,issuedAt:r.issuedAt||null,
-  unavailable:!!r.unavailable,observedAt:r.observedAt||null,stations:r.stations||[],
-  writtenSnow:r.writtenSnow||null,narrative:r.forecast?.narrative||null}));
- const list=[db.prepare('INSERT OR IGNORE INTO evidence_cache(cache_key,payload,observed) VALUES(?,?,?)').bind('snow:'+slot,JSON.stringify(rows),feed.retrievedAt)];
- if(slot.endsWith('T08'))list.push(db.prepare("DELETE FROM evidence_cache WHERE cache_key >= 'snow:' AND cache_key < ?").bind('snow:'+new Date(now-45*86400000).toISOString().slice(0,13)));
+ const checkedAt=receipt?.checkedAt||hourStamp(now),rows=hourlySnowRows(feed,Date.parse(checkedAt));
+ const list=[db.prepare('INSERT OR IGNORE INTO evidence_cache(cache_key,payload,observed) VALUES(?,?,?)').bind('snow:'+slot,JSON.stringify(rows),feed?.retrievedAt||checkedAt)];
+ if(receipt)list.push(db.prepare('INSERT OR IGNORE INTO evidence_cache(cache_key,payload,observed) VALUES(?,?,?)').bind('resort-hour:'+slot,JSON.stringify(receipt),checkedAt));
+ if(slot.endsWith('T08')){
+  const cutoff=hourSlot(now-45*86400000);
+  for(const prefix of ['snow:','resort-hour:'])list.push(db.prepare('DELETE FROM evidence_cache WHERE cache_key >= ? AND cache_key < ?').bind(prefix,prefix+cutoff));
+ }
  await db.batch(list);
- return {state:rows.some(r=>r.unavailable)?'partial':'ok'};
+ return {state:rows.every(r=>r.state==='reported'&&!r.previousDay)?'ok':'partial',count:rows.filter(r=>r.state==='reported'&&!r.previousDay).length};
+}
+// A delayed scheduler tick can still capture this hour. The immutable key
+// prevents extra source polls after completion, even with no open browsers.
+export async function captureResortHour(db,loadSnow,loadLifts,now=Date.now(),clock=Date.now){
+ if(!db||new Date(now).getUTCMinutes()<7)return {state:'idle'};
+ const slot=hourSlot(now),key='resort-hour:'+slot;
+ if(await db.prepare('SELECT cache_key FROM evidence_cache WHERE cache_key=?').bind(key).first())return {state:'already-recorded'};
+ const safe=load=>Promise.resolve().then(load).catch(()=>null);
+ const [snow,lifts]=await Promise.all([safe(loadSnow),safe(loadLifts)]);
+ const checkedAt=hourStamp(clock()),check=Date.parse(checkedAt);
+ const snowRows=hourlySnowRows(snow,check).map(({stations,combinedTotals,writtenSnow,narrative,...r})=>r);
+ const liftRows=hourlyLiftRows(lifts,check);
+ const receipt={slot:slot+':00:00Z',checkedAt,snow:snowRows,lifts:liftRows,scope:'Resort snow and raw lift inventories; not day-opening confirmation'};
+ receipt.state=snowRows.every(r=>r.state==='reported'&&!r.previousDay)&&liftRows.every(r=>r.state==='reported'&&r.trails)?'ok':'partial';
+ await archiveSnowHour(db,snow,now,receipt);
+ return receipt;
+}
+export async function latestResortHour(db){
+ if(!db)return null;
+ try{
+  const r=await db.prepare("SELECT payload FROM evidence_cache WHERE cache_key >= 'resort-hour:' AND cache_key < 'resort-hour;' ORDER BY cache_key DESC LIMIT 1").bind().first();
+  return r?JSON.parse(r.payload):null;
+ }catch{return null}
 }
 export async function withSnowHistory(db,feed,now=Date.now()){
  if(!db)return feed;

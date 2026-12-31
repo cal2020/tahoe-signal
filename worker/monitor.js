@@ -1,3 +1,5 @@
+import {latestForecastSweep} from './forecast-history.js';
+import {latestResortHour} from './ski-day.js';
 import {CORRIDOR_NAMES,coverageOnly,withChpCoverage,missingRestrictions,priorRestriction,restrictionRank} from './road-snapshot.js';
 import {scopedRoadReport,routeStatus,isLocalClosure,roadChangeWords,roadSubject,sameRoadReport,pacificStamp} from './road-scope.js';
 import {emailTransportConfigured} from './scheduler.js';
@@ -178,10 +180,10 @@ async function recentMonitorChanges(db){
  const recent=mountain=>rowsSQL(db,`SELECT * FROM road_events WHERE time BETWEEN ? AND ?
   AND kind NOT IN ('baseline','lift-baseline','operations-baseline')
   AND road ${mountain?'LIKE':'NOT LIKE'} 'resort:%' ORDER BY time DESC,id DESC LIMIT 3`,since,retrievedAt);
- const [roads,resorts,run]=await Promise.all([recent(false),recent(true),
+ const [roads,resorts,hourly,forecastSweep,run]=await Promise.all([recent(false),recent(true),latestResortHour(db),latestForecastSweep(db,now),
   firstSQL(db,'SELECT started,finished,status,detail FROM monitor_runs WHERE finished IS NOT NULL ORDER BY started DESC LIMIT 1')]);
  const latest=[...roads,...resorts].sort((a,b)=>b.time.localeCompare(a.time));
- if(!run)return {latest,lastRun:null,retrievedAt};
+ if(!run)return {latest,lastRun:null,hourly,forecastSweep,retrievedAt};
  let gaps=[],resortGaps=[],changes=null,comparisonComplete=false;
  try{
   const d=JSON.parse(run.detail);
@@ -193,5 +195,5 @@ async function recentMonitorChanges(db){
   comparisonComplete=run.status==='ok'&&!gaps.length&&!resortGaps.length&&changes!==null&&d?.comparisonComplete===true;
  }catch{}
  const {started,finished,status}=run;
- return {latest,lastRun:{started,finished,status,gaps,resortGaps,changes,comparisonComplete},retrievedAt};
+ return {latest,lastRun:{started,finished,status,gaps,resortGaps,changes,comparisonComplete},hourly,forecastSweep,retrievedAt};
 }
