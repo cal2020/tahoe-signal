@@ -115,4 +115,4 @@ function nvHeadline(group,failed){
  if(!reports.length)return {label:'Unknown',tone:'unavailable',attention:true};
  return {label:'Read report'+partial,tone:'report',attention:!!missing||!reports.every(t=>/^(?:dry|clear|normal)$/i.test(t))};
 }
-export {reconcileCheckpointStatus,nvActiveEvents,nvHeadline,checkpointTime,checkpointPlace,mapFresh,checkpointsVerified};
+export {reconcileCheckpointStatus,nvActiveEvents,nvHeadline,nvUnknown,nvStale,checkpointTime,checkpointPlace,mapFresh,checkpointsVerified};

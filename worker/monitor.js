@@ -184,10 +184,20 @@ async function recentMonitorChanges(db){
   firstSQL(db,'SELECT started,finished,status,detail FROM monitor_runs WHERE finished IS NOT NULL ORDER BY started DESC LIMIT 1')]);
  const latest=[...roads,...resorts].sort((a,b)=>b.time.localeCompare(a.time));
  if(!run)return {latest,lastRun:null,hourly,forecastSweep,retrievedAt};
- let gaps=[],resortGaps=[],changes=null,comparisonComplete=false;
+ let gaps=[],gapSources={},resortGaps=[],changes=null,comparisonComplete=false;
  try{
   const d=JSON.parse(run.detail);
   gaps=MONITORED_ROADS.filter(id=>[d?.unavailableRoads,d?.incomplete].some(list=>Array.isArray(list)&&list.includes(id)));
+  for(const id of gaps){
+   const e=d?.coverage?.byRoad?.[id];
+   const sources=[];
+   if(e?.bulletinAt===null)sources.push('Caltrans bulletin');
+   if(e?.pointsVerified===false)sources.push('QuickMap checkpoints');
+   if(e?.chpCovered===false)sources.push('CHP incidents');
+   if(e?.restrictionsIncomplete===true)sources.push('Nevada 511 restrictions');
+   if(e?.incidentCovered===false)sources.push('Nevada 511 incidents');
+   if(sources.length)gapSources[id]=sources;
+  }
   const failures=Array.isArray(d?.resorts?.failed)?d.resorts.failed:[];
   resortGaps=Object.keys(RESORTS).flatMap(id=>['lifts','operations'].filter(k=>failures.includes(id+':'+k)).map(k=>id+':'+k));
   if(failures.includes('resort-sources'))resortGaps.push('resort-sources');
@@ -195,5 +205,5 @@ async function recentMonitorChanges(db){
   comparisonComplete=run.status==='ok'&&!gaps.length&&!resortGaps.length&&changes!==null&&d?.comparisonComplete===true;
  }catch{}
  const {started,finished,status}=run;
- return {latest,lastRun:{started,finished,status,gaps,resortGaps,changes,comparisonComplete},hourly,forecastSweep,retrievedAt};
+ return {latest,lastRun:{started,finished,status,gaps,gapSources,resortGaps,changes,comparisonComplete},hourly,forecastSweep,retrievedAt};
 }
