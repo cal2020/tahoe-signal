@@ -49,6 +49,10 @@ test('Northstar undated narrative is distinct from dated 24-hour total',()=>{
  const html='<h2>December 30 2026</h2><p>Snowfall in the past 24 hours: 23 inches</p><h3>Snow Conditions</h3><p>Variable overall snow conditions are in play—including 3 inches of 24-hour snowfall, a 42-inch base, and 90 inches for the season—so ride with care.</p>';
  const result=northstarWrittenSnow(html,{issuedAt:'2026-12-30T14:12:00Z',stations:[{name:'Summit reporting',last24:'23'}]},now);
  assert.equal(result.last24,'23');assert.equal(result.narrative.last24,'3');assert.equal(result.narrative.issuedAt,null);assert.equal(result.narrativeDifferences[0].reason,'undated-narrative');
+ const expected={field:'last24',dated:'23',reportDate:'2026-12-30',issuedAt:null,station:null,undated:'3',reason:'date-or-station-unverified'};
+ assert.deepEqual(result.pageDifference,expected);
+ assert.deepEqual(northstarWrittenSnow(html,null,now).pageDifference,expected);
+ assert.equal(northstarWrittenSnow(html.replace('3 inches of 24-hour','23 inches of 24-hour'),null,now).pageDifference,undefined);
 });
 test('six official closures suppress raw trail percentages in the primary display',async()=>{
  const a=page({now:new Date(now).toISOString()});await a.settle();
