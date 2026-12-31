@@ -264,3 +264,18 @@ test('pavement refresh failure preserves dated observations but downgrades all c
  p.run('renderSourceFreshness()');
  assert.match(p.elements.get('sourceFreshness').innerHTML,/0\/12 pavement stations current/);
 });
+
+test('Cabela Drive retains westbound lane scope across Nevada 511 revisions',()=>{
+ const now=Date.parse('2026-12-31T05:19Z');
+ const row={DT_RowId:'346931',region:'Reno',state:'Nevada',layerName:'Incidents',roadwayName:'I-80',locationDescription:'Cabela Dr',direction:'West',
+  startDate:'12/30/26, 8:47 PM',lastUpdated:'12/30/26, 9:10 PM',description:'All lanes blocked',laneDescription:'1 Right lane blocked'};
+ const parse=overrides=>parseNVEvents([{...row,...overrides}],now)[0];
+ const event=parse({});
+ assert.equal(event.direction,'West');assert.equal(event.route,'I-80');assert.equal(event.stale,false);
+ assert.equal(event.fullClosure,false);
+ assert.equal(parse({laneDescription:'All lanes blocked'}).fullClosure,true);
+ assert.equal(parse({laneDescription:'All lanes blocked on ramp'}).fullClosure,false);
+ assert.equal(parse({locationDescription:'Sparks'}),undefined);
+ assert.equal(parse({endDate:'12/30/26, 9:15 PM'}),undefined);
+ assert.equal(parseNVEvents([row],now+1800000)[0].stale,true);
+});

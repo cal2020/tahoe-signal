@@ -97,9 +97,13 @@ function nvHeadline(group,failed){
  const events=nvActiveEvents(group,failed),segments=failed||group?.unavailable?[]:group?.segments||[];
  const current=segments.filter(r=>!nvStale(r)&&!nvUnknown(r)),missing=segments.length-current.length;
  const reports=current.flatMap(r=>[r.status,...(r.secondary||[])]),partial=missing?' · '+missing+' unknown':!segments.length?' · restrictions unknown':'';
+ const blockage=events.find(i=>i.fullClosure&&i.location&&i.lanes);
+ if(blockage)return {label:'Closure notice · '+blockage.direction+' · '+blockage.location+' · '+blockage.lanes+partial,tone:'closure',attention:true};
  if(events.some(i=>i.fullClosure)||reports.some(nvClosed))return {label:'Closure notice'+partial,tone:'closure',attention:true};
- if(reports.some(nvChains))return {label:'Chain notice'+(events.length?' · incident':'')+partial,tone:'chains',attention:true};
- if(events.length)return {label:'Traffic incident'+partial,tone:'advisory',attention:true};
+ const lane=events.find(i=>i.location&&i.lanes&&!i.ramp);
+ const detail=lane?' · '+lane.direction+' · '+lane.location+' · '+lane.lanes:'';
+ if(reports.some(nvChains))return {label:'Chain notice'+(events.length?' · incident'+detail:'')+partial,tone:'chains',attention:true};
+ if(events.length)return {label:'Traffic incident'+partial+detail,tone:'advisory',attention:true};
  if(!reports.length)return {label:'Unknown',tone:'unavailable',attention:true};
  return {label:'Read report'+partial,tone:'report',attention:!!missing||!reports.every(t=>/^(?:dry|clear|normal)$/i.test(t))};
 }
