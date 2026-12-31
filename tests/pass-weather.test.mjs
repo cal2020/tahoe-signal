@@ -122,3 +122,62 @@ test('corridor gust and snow level use the exact current grid and only fully mat
  assert.match(html,/Colfax.*Gust unknown.*Snow level unknown.*Auburn/s);
  assert.match(html,/https:\/\/api\.weather\.gov\/gridpoints\/REV\/5,76/);
 });
+
+import {database} from './database.mjs';
+import {captureReturnWeatherSweep,latestReturnWeatherSweep} from '../worker/pass-weather.js';
+const sweepAt=Date.parse('2026-12-29T04:00:00Z'),sweepLater=sweepAt+2*hour;
+const sweepFeed=({gust=32,failed=false,missingGrid=false,issue=sweepAt}={})=>async url=>{
+ if(failed)throw Error('source offline');
+ if(url.includes('/points/'))return {properties:{gridId:'REV',gridX:22,gridY:50}};
+ if(url.includes('/alerts/'))return {features:[]};
+ const updateTime=new Date(issue).toISOString(),validTime=new Date(sweepLater).toISOString()+'/PT5H';
+ if(url.endsWith('/forecast/hourly'))return {properties:{updateTime,elevation:{unitCode:'wmoUnit:ft',value:7000},periods:Array.from({length:5},(_,i)=>({startTime:new Date(sweepLater+i*hour).toISOString(),endTime:new Date(sweepLater+(i+1)*hour).toISOString(),isDaytime:true,temperature:35,temperatureUnit:'F',shortForecast:'Cloudy',windSpeed:'15 mph',windDirection:'SW',probabilityOfPrecipitation:{unitCode:'wmoUnit:percent',value:10}}))}};
+ if(missingGrid)throw Error('grid unavailable');
+ return {properties:{updateTime,windGust:{uom:'wmoUnit:km_h-1',values:[{validTime,value:gust}]},snowLevel:{uom:'wmoUnit:m',values:[{validTime,value:1300}]}}};
+};
+test('unattended return weather rotates both passes and all 15 city points in 51 minutes with bounded requests',async()=>{
+ const db=database(),seen=new Set();
+ for(let i=0;i<51;i++){
+  let calls=0;const at=sweepAt+i*60000,feed=sweepFeed();
+  const r=await captureReturnWeatherSweep(db,url=>{calls++;return feed(url)},at);
+  if(r.state==='not-due'){assert.equal(calls,0);continue}
+  assert.equal(r.state,'reported');assert.ok(calls<=7);
+  seen.add(r.group+'/'+r.id);
+ }
+ assert.equal(seen.size,17);
+ for(const [group,n] of [['passes',2],['80',5],['50',4],['valley',6]]){
+  const rows=await latestReturnWeatherSweep(db,group,sweepAt+51*60000);
+  assert.equal(rows.length,n);assert.ok(rows.every(r=>r.state==='reported'&&r.hours===5&&r.gustHours===5&&r.snowLevelHours===5));
+ }
+ const expired=await latestReturnWeatherSweep(db,'valley',sweepAt+117*60000);
+ assert.ok(expired.every(r=>r.state==='stale'));
+ assert.equal(await latestReturnWeatherSweep({prepare(){throw Error('D1 offline')}},'50',sweepAt),null);
+});
+test('scheduled corridor comparison uses matched windows, preserves same-issue conflicts, and discloses outages',async()=>{
+ const db=database(),due=sweepAt+((1+3-Math.floor(sweepAt/60000)%3)%3)*60000;
+ const first=await captureReturnWeatherSweep(db,sweepFeed(),due);
+ const receipt=async now=>(await latestReturnWeatherSweep(db,first.group,now)).find(r=>r.id===first.id);
+ assert.equal((await receipt(due)).comparison.matchedHours,0);
+ const second=due+51*60000;
+ await captureReturnWeatherSweep(db,sweepFeed({gust:60}),second);
+ const r=await receipt(second);
+ assert.equal(r.state,'disputed');assert.equal(r.comparison.matchedHours,5);assert.equal(r.comparison.revisedHours,5);
+ assert.equal(r.comparison.sameIssueConflicts,5);assert.equal(r.comparison.warningComparison,'same published alerts');
+ const third=second+51*60000;
+ await captureReturnWeatherSweep(db,sweepFeed({gust:60}),third);
+ const retained=await receipt(third);
+ assert.equal(retained.state,'disputed');assert.equal(retained.comparison.revisedHours,0);
+ const outage=third+51*60000;
+ await captureReturnWeatherSweep(db,sweepFeed({failed:true}),outage);
+ assert.equal((await receipt(outage)).state,'unavailable');assert.equal((await receipt(outage)).comparison.matchedHours,0);
+ const again=outage+51*60000;
+ await captureReturnWeatherSweep(db,sweepFeed({missingGrid:true,issue:again}),again);
+ const recovered=await receipt(again);
+ assert.equal(recovered.state,'partial');assert.equal(recovered.gustHours,0);assert.equal(recovered.comparison.matchedHours,0);
+ const app=page({now:new Date(second).toISOString()});await app.settle();
+ const html=app.run('returnWeatherReceipt('+JSON.stringify(r)+')');
+ assert.match(html,/Scheduled check.*same-issue forecasts differ.*5\/5 matched hours revised.*known fields only/);
+ assert.doesNotMatch(html,/road clear|no material changes/i);
+ app.clock.now+=66*60000;
+ assert.match(app.run('returnWeatherReceipt('+JSON.stringify(r)+')'),/stale.*comparison unverified/);
+});
