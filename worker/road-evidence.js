@@ -134,6 +134,51 @@ function stationIdentity(p,roster){
   name.includes(normalize(r.name))&&Math.abs(r.lat-p.lat)<.006&&Math.abs(r.lon-p.lon)<.006);
  return known?{...p,key:known.key,stationId:known.stationId,inventorySource:stationCatalog}:p;
 }
+// NOAA MADIS republishes observations from the same Caltrans instruments.
+ // RDT1–4 use Kelvin. Require V (passed levels 1–3); never interpret RDSTA
+ // or infer traction from a temperature. Primary hardware evidence wins.
+export const MADIS_PAVEMENT_SOURCE='https://madis-data.ncep.noaa.gov/public/sfcdump.shtml';
+export const MADIS_PAVEMENT_QC='https://madis.ncep.noaa.gov/madis_sfc_qc.shtml';
+export function madisPavementURL(){
+ const u=new URL('https://madis-data.ncep.noaa.gov/madisPublic/cgi-bin/madisXmlPublicDir');
+ for(const [k,v] of Object.entries({rdr:'',time:'0',minbck:'-59',minfwd:'0',recwin:'3',timefilter:'0',dfltrsel:'1',latll:'38.6',lonll:'-120.8',latur:'39.6',lonur:'-119.7',stasel:'0',pvdrsel:'0',varsel:'1'}))u.searchParams.set(k,v);
+ for(const k of ['LAT','LON','RDT1','RDT2','RDT3','RDT4'])u.searchParams.append('nvars',k);
+ for(const [k,v] of Object.entries({qctype:'1',qcsel:'0',xml:'5',csvmiss:'0'}))u.searchParams.set(k,v);
+ return u.href;
+}
+export function parseMadisPavement(text,points,now,roster=CA_PAVEMENT_ROSTER){
+ const blocks=[...String(text).matchAll(/<PRE>([\s\S]*?)<\/PRE>/gi)];
+ if(blocks.length!==1||blocks[0][1].length>400000)throw Error('Unexpected MADIS response');
+ const lines=blocks[0][1].trim().split(/\r?\n/);
+ const fields=line=>line.split(',').map(s=>s.trim());
+ const header=fields(lines.shift());
+ if(header.join(',')!=='STAID,OBDATE,OBTIME,PVDR,SUBPVDR,LAT,D,LON,D,RDT1,D,RDT2,D,RDT3,D,RDT4,D,')throw Error('Unexpected MADIS temperature fields');
+ const latest=new Map();
+ for(const line of lines){
+  const row=fields(line),[id,date,time,provider]=row,station=roster.find(r=>r.stationId===id);
+  if(row.length!==header.length||provider!=='CADOT'||!station||row.at(-1)!=='')continue;
+  const d=date.match(/^(\d{2})\/(\d{2})\/(\d{4})$/),t=time.match(/^(\d{2}):(\d{2})$/);
+  if(!d||!t)continue;
+  const iso=d[3]+'-'+d[1]+'-'+d[2]+'T'+t[1]+':'+t[2]+':00.000Z',ms=Date.parse(iso);
+  if(!Number.isFinite(ms)||new Date(ms).toISOString()!==iso||ms>now||now-ms>3600000)continue;
+  const lat=Number(row[5]),lon=Number(row[7]);
+  if(!row[5]||!row[7]||!Number.isFinite(lat)||!Number.isFinite(lon)||Math.abs(lat-station.lat)>.006||Math.abs(lon-station.lon)>.006)continue;
+  const primary=points.find(p=>p.key===station.key);
+  const fault=primary&&(['sensor error','source disagreement'].includes(primary.reason)||primary.hardwareFault&&evidenceValid(primary.observedAt,now,60));
+  const probes=[];
+  for(let i=9;i<17;i+=2){
+   if(row[i+1]!=='V'||!/^\d+(?:\.\d+)?$/.test(row[i]))continue;
+   const f=(Number(row[i])-273.15)*1.8+32;
+   if(f< -76||f>176)continue;
+   probes.push({sensor:(i-9)/2+1,surfaceF:Math.round(f*10)/10});
+  }
+  const prev=latest.get(id);
+  if(prev?.ms>ms)continue;
+  const conflict=prev?.ms===ms&&(prev.conflict||JSON.stringify(prev.probes)!==JSON.stringify(probes));
+  latest.set(id,{id,name:station.name,ms,observedAt:iso,probes,conflict,reason:fault?'Caltrans sensor fault or disagreement':conflict?'conflicting NOAA rows':now-ms>1800000?'older than 30 minutes':!probes.length?'no quality-passing temperature':'temperature only; hardware status not confirmed'});
+ }
+ return [...latest.values()].sort((a,b)=>a.id.localeCompare(b.id)).map(({ms,conflict,probes,...r})=>({...r,probes:r.reason==='temperature only; hardware status not confirmed'?probes:[]}));
+}
 // A second distributor of Caltrans RWIS readings, not a second sensor.
 // IEM can omit the hardware error bit. Do not use it to override Caltrans.
 const caStationNames={CD025:'Blue Canyon',CD026:'Cisco Grove',CD027:'Donner Summit',CD028:'Donner Lake',CD029:'Echo Summit',CD030:'Brockway Summit',CD031:'Truckee Bypass',CD033:'Truckee Scales',CD034:'Floriston',CD040:'Rampart',CD041:'Dollar Point',CD043:'Riverton Barn'};
@@ -324,11 +369,12 @@ export function pavementEvidence(body,district,source,now=Date.now()){
   const surfaceF=p.unavailable?[]:[...new Set(sensors.filter(s=>/^([3-9]|1[0-4])$/.test(s.essSurfaceStatus)).map(s=>pavementF(s.essSurfaceTemperature)).filter(Number.isFinite))];
   const airF=p.stale?null:pavementF(raw.temperatureData?.essTemperatureSensorTable?.[0]?.essTemperatureSensorEntry?.essAirTemperature);
   const reason=!p.observedAt?'invalid time':p.stale?'expired':!sensors.length?'sensor error':p.unavailable?'no surface status':null;
-  return {...p,district,source,direction:r.location.direction||null,airF,surfaceF,reason,key:[district,p.route,p.name,p.lat,p.lon].join(':')};
+  return {...p,district,source,direction:r.location.direction||null,airF,surfaceF,reason,hardwareFault:!sensors.length,key:[district,p.route,p.name,p.lat,p.lon].join(':')};
  });
 }
 export async function fetchRoadPavement(fetchJSON,fetchText,db=null,now=Date.now(),roster=CA_PAVEMENT_ROSTER){
  const sourceURL=archiveURL(now);const archive=Promise.resolve().then(()=>fetchText(sourceURL)).catch(()=>null);
+ const madisRaw=roster.length?Promise.resolve().then(()=>fetchText(madisPavementURL())).catch(()=>null):Promise.resolve(null);
  const districts=await Promise.all([3,10].map(async district=>{
   const source='https://cwwp2.dot.ca.gov/data/d'+district+'/rwis/rwisStatusD'+String(district).padStart(2,'0')+'.json';
   const attempts=await Promise.all([source,source.replace('.json','.csv')].map(async (url,i)=>{
@@ -385,7 +431,12 @@ export async function fetchRoadPavement(fetchJSON,fetchText,db=null,now=Date.now
    backup={source:url.href,rows,unavailable:false};if(rows.length)break;
   }catch{}
  }
- return {backup,districts:districts.map(({points,...d})=>({...d,count:points.length})),points,historyAvailable:history.available,
+ let madis={source:MADIS_PAVEMENT_SOURCE,qualitySource:MADIS_PAVEMENT_QC,unavailable:true,rows:[],currentTemperatureCount:0};
+ try{
+  const rows=parseMadisPavement(await madisRaw,points,now,roster);
+  madis={...madis,unavailable:false,rows,currentTemperatureCount:rows.filter(r=>r.probes.length).length};
+ }catch{}
+ return {backup,madis,districts:districts.map(({points,...d})=>({...d,count:points.length})),points,historyAvailable:history.available,
   coverage:{current:usable.length,total:points.length,expired:points.filter(p=>p.stale).length,failed:points.filter(p=>p.unavailable&&!p.stale).length,roadsideWeather:points.filter(p=>!p.stale&&(p.airF!=null||p.precipitation)).length},
   retrievedAt:new Date(now).toISOString()};
 }
