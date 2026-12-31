@@ -68,7 +68,8 @@ export function parseNVEvents(rows,now=Date.now()){
   const location=evidenceText(row.locationDescription),route=nvEventRoute(row,location),id=String(row.DT_RowId??row.id);
   if(!route||!/^\d+$/.test(id)||!['Incidents','Closures','Construction','Roadwork','SpecialEvents','RoadConditions'].includes(row.layerName)||row.showOnMap===false)continue;
   const starts=evidenceDate(row.startDate),ends=evidenceDate(row.endDate),observedAt=evidenceDate(row.lastUpdated);
-  if(starts&&Date.parse(starts)>now||ends&&Date.parse(ends)<=now)continue;
+  if(ends&&Date.parse(ends)<=now)continue;
+  const scheduled=!!starts&&Date.parse(starts)>now;
   const description=evidenceText(String(row.description||'').split(/<div|<br/i)[0]),lanes=evidenceText(row.laneDescription);
   const ramp=/\b(?:ramps?|connectors?|offramps?|onramps?)\b/i.test([location,lanes,description].join(' '));
   // Prefer the structured lane update over older free text in the description.
@@ -84,17 +85,24 @@ export function parseNVEvents(rows,now=Date.now()){
    (description.match(/\b(?:closed|blocked|closure|impassable)\b/gi)||[]).length<=1&&!/\b(?:all traffic|all vehicles(?! (?:over \d|towing|with trailers))|passenger cars?|except|no through traffic)\b/i.test(scope+' '+description)&&!all;
   const released=/\b(?:reopened|cleared|(?:road|highway|all lanes) (?:is |are |now )?open)\b/i.test(scope);
   const fullClosure=!ramp&&!vehicleOnly&&!released&&(all||row.isFullClosure===true&&!partial&&!/\bshoulder\b/i.test(scope));
+  // A future full mainline closure is a travel planning notice, not
+  // current road status. Retain only the next 72 hours.
+  if(scheduled&&(!fullClosure||Date.parse(starts)-now>72*3600000))continue;
   // One current 511 event can contain a structured partial-lane count and
   // contradictory text about every lane. The count is not proof of a full
   // closure, but neither field independently establishes passage.
   const passageUnverified=laneConflict&&!ramp&&!vehicleOnly&&!fullClosure&&allLanes.test(description)&&
    !/\b(?:not|no longer|previously|earlier)\s+all\s+(?:\d+\s+)?(?:travel\s+)?lanes\b/i.test(description);
-  const stale=!!row.stale||!evidenceValid(observedAt,now)||!!row.startDate&&!starts||!!row.endDate&&!ends||!!row.recurrenceDescription;
+  // The publisher's explicit every-day, all-day schedule introduces no
+  // additional inactive interval. Any other recurrence is unverified.
+  const recurrence=evidenceText(row.recurrenceDescription);
+  const allDay=/^Mon, Tue, Wed, Thu, Fri, Sat, Sun:\s*Active all day$/i.test(recurrence);
+  const stale=!!row.stale||!evidenceValid(observedAt,now)||!!row.startDate&&!starts||!!row.endDate&&!ends||!!recurrence&&!allDay;
   const lat=Number(row.latitude??row.lat),lon=Number(row.longitude??row.lon);
   const point=Number.isFinite(lat)&&Number.isFinite(lon)&&lat>=38.3&&lat<=39.7&&lon>=-120.2&&lon<=-119.5?{lat,lon}:{};
   result.push({id,route,...point,roadway:evidenceText(row.roadwayName),direction:evidenceText(row.direction)||'Unknown',location,
    type:evidenceText(row.eventSubType||row.type),description:laneConflict?'Conflicting lane reports. '+(passageUnverified?'Possible full blockage; passage unverified. ':'')+'Verify with Nevada 511.':description,
-   ...(laneConflict?{sourceDescription:description,laneConflict:true}:{}),...(passageUnverified?{passageUnverified:true}:{}),lanes,fullClosure,vehicleOnly,ramp,observedAt,starts,ends,stale,
+   ...(laneConflict?{sourceDescription:description,laneConflict:true}:{}),...(passageUnverified?{passageUnverified:true}:{}),lanes,fullClosure,vehicleOnly,ramp,observedAt,starts,ends,stale,...(scheduled?{scheduled:true}:{}),...(fullClosure&&starts&&row.eventSubType==='avalancheControl'?{scheduledStart:true}:{}),
    source:'https://www.nvroads.com/map#'+row.layerName+'-'+id});
  }
  return result.sort((a,b)=>a.id.localeCompare(b.id));
@@ -503,7 +511,7 @@ export async function fetchNVEvidence(fetchJSON,db=null,now=Date.now(),developer
    return false;
   });
  }
- // Only a current, source-dated event may create a historical reference.
+ // A current or upcoming source-dated event may create a historical reference.
  // Missing/failed lists cannot prove clearance. Prior events never enter the
  // current list or trigger a fresh closure, including after a successful empty list.
  const currentEvents=incidents.filter(i=>!i.stale).map(i=>({...i,key:i.route+':'+i.id}));
@@ -518,7 +526,7 @@ export async function fetchNVEvidence(fetchJSON,db=null,now=Date.now(),developer
  return {groups,approach88,retrievedAt,source:nvRoadSite,historyAvailable:history.available&&inventory.available,trafficHistoryAvailable:trafficHistory.available,developerApi:!developerKey?'not configured':developerRows?'available':'unavailable',coverage:{
   roadMirror:{attempted:mirrorNeeded,available:mirrorRows!==null,sameProvider:true},
   roads:Object.fromEntries(groups.map(g=>[g.route,{...g.counts,unavailable:g.unavailable,latest:g.segments.filter(s=>s.observedAt&&!/^(no report|unknown|unavailable)$/i.test(s.status)).map(s=>s.observedAt).sort().at(-1)||null}])),
-  incidents:{source:nvEventSite,matchedPoints,attempts:firstTraffic===null?2:1,recovered:firstTraffic===null&&traffic!==null,unavailable:!traffic,current:incidents.filter(i=>!i.stale).length,unverified:incidents.filter(i=>i.stale).length},
+  incidents:{source:nvEventSite,matchedPoints,attempts:firstTraffic===null?2:1,recovered:firstTraffic===null&&traffic!==null,unavailable:!traffic,current:incidents.filter(i=>!i.stale&&!i.scheduled).length,planned:incidents.filter(i=>i.scheduled).length,unverified:incidents.filter(i=>i.stale).length},
   weather:{source:nvWeatherSite,attempts:firstWeather===null?2:1,recovered:firstWeather===null&&weather!==null,unavailable:!weather,current:stations.filter(s=>!s.stale).length,total:stations.length}
  }};
 }

@@ -1,4 +1,4 @@
-import {reconcileCheckpointStatus,nvActiveEvents,nvIncidentCoverage,nvHeadline,nvUnknown,nvStale,checkpointTime,checkpointPlace,mapFresh,checkpointsVerified,checkpointInRoadScope,scopeExcludedControl} from './road-policy.js';
+import {reconcileCheckpointStatus,nvActiveEvents,nvPlannedEvents,nvUnverifiedPlans,nvPlanLabel,nvIncidentCoverage,nvHeadline,nvUnknown,nvStale,checkpointTime,checkpointPlace,mapFresh,checkpointsVerified,checkpointInRoadScope,scopeExcludedControl} from './road-policy.js';
 import {pacificStamp} from './road-scope.js';
 import {nevadaObservation} from './observations.js';
 
@@ -30,6 +30,7 @@ export function missingRestrictions(old,road){
   return previous.slice(1).filter(s=>{
    const [place,...details]=splitRow(s);
    if(place.startsWith('NV 511 #'))return e.incidentCovered===false&&!known.has(place);
+   if(place.startsWith('NV 511 planned #'))return e.incidentCovered===false&&!known.has(place)&&!known.has(place.replace('planned ',''));
    return !known.has(place)&&/\b(?:closed|closures?|chains?)\b/i.test(details.join(' '));
   });
  }
@@ -78,6 +79,14 @@ export function coverageOnly(old,road){
  // can change with the scoped checkpoint set.
  const id=road.id||road.road;
  const oldRows=old.report.split('\n'),newRows=road.report.split('\n');
+ // The clock passing a planned start, or loss/return of source freshness,
+ // does not prove a closure took effect or ended. Suppress repeated alerts
+ // for exactly the same schedule; a changed start/end or actual closure
+ // keeps a distinct fingerprint.
+ if(id?.startsWith('nv:')&&old.status===road.status&&oldRows.some(s=>s.startsWith('NV 511 planned #'))&&newRows.some(s=>s.startsWith('NV 511 planned #'))){
+  const canonical=rows=>rows.map((s,i)=>i===0||s.startsWith('NV 511 planned #')?s.replace(/Scheduled closure start passed/g,'Planned closure').replace(/ · scheduled start /g,' · starts ').replace(/ · listing not recently confirmed| · not confirmed active| · current passage unverified/g,''):s).sort();
+  if(JSON.stringify(canonical(oldRows))===JSON.stringify(canonical(newRows)))return true;
+ }
  if(old.status===road.status&&oldRows.some(line=>scopeExcludedControl(id,line))&&!newRows.some(line=>scopeExcludedControl(id,line))){
   const canon=rows=>rows.filter(line=>!scopeExcludedControl(id,line)).map((line,i)=>i===0||line.startsWith('Caltrans QuickMap · ')?line.replace(/(R-[123] at )\d+ checkpoints?/g,'$1[scoped checkpoints]'):line).sort();
   if(JSON.stringify(canon(oldRows))===JSON.stringify(canon(newRows)))return true;
@@ -152,11 +161,13 @@ function nevadaSnapshot(group,at){
   return [s.direction,s.segment].filter(Boolean).join(' · ')+' · '+(unknown?'Unknown':[s.status,...(s.secondary||[]).slice().sort()].join(' · '));
  });
  const events=nvActiveEvents(group,!mapFresh(at,30));
+ const plans=nvPlannedEvents(group,!mapFresh(at,30)),unverifiedPlans=nvUnverifiedPlans(group,!mapFresh(at,30));
  const notices=events.map(i=>['NV 511 #'+i.id,i.roadway,i.direction,i.location,i.lanes,i.description,i.source].filter(Boolean).join(' · ')).sort();
+ notices.push(...[...plans,...unverifiedPlans].map(i=>['NV 511 planned #'+i.id,nvPlanLabel(i,unverifiedPlans.includes(i)),i.source].join(' · ')).sort());
  const incidentCoverage=nvIncidentCoverage(group,!mapFresh(at,30));
  const incidentCovered=group.incidentsAt===undefined?undefined:incidentCoverage.complete;
- return {id,source:events.length?'https://www.nvroads.com/list/events/traffic':source,status:headline.tone,report:[headline.label,...notices,...rows.sort()].join('\n'),fetchedAt:at,
-  evidence:{segments:segments.map(s=>[s.id,s.observedAt]),incidentCovered,incidentListingChecked:incidentCoverage.available,unverifiedIncidents:incidentCoverage.unverified,restrictionsIncomplete,possibleBlockageIds:events.filter(i=>i.passageUnverified).map(i=>i.id),incidentIds:events.map(i=>i.id),incidentTimes:Object.fromEntries(events.map(i=>[i.id,i.observedAt])),incomplete:incidentCovered===false||restrictionsIncomplete}};
+ return {id,source:events.length||plans.length||unverifiedPlans.length?'https://www.nvroads.com/list/events/traffic':source,status:headline.tone,report:[headline.label,...notices,...rows.sort()].join('\n'),fetchedAt:at,
+  evidence:{segments:segments.map(s=>[s.id,s.observedAt]),incidentCovered,incidentListingChecked:incidentCoverage.available,unverifiedIncidents:incidentCoverage.unverified,restrictionsIncomplete,plannedClosureIds:plans.map(i=>i.id),plannedClosureTimes:Object.fromEntries([...plans,...unverifiedPlans].map(i=>[i.id,{starts:i.starts,ends:i.ends,observedAt:i.observedAt}])),possibleBlockageIds:events.filter(i=>i.passageUnverified).map(i=>i.id),incidentIds:events.map(i=>i.id),incidentTimes:Object.fromEntries(events.map(i=>[i.id,i.observedAt])),incomplete:incidentCovered===false||restrictionsIncomplete}};
 }
 export function roadSnapshot(bulletins,checkpoints,chp,nevada=null){
  const roads=bulletins.map(r=>californiaSnapshot(r,{data:checkpoints},chp));

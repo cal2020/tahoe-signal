@@ -86,3 +86,46 @@ test('vehicle-specific and shoulder closures cannot suppress an independent full
  assert.equal(parse('Shoulder closed','Right shoulder closed').fullClosure,false);
  assert.equal(parse('All lanes reopened').fullClosure,false);
 });
+
+test('scheduled avalanche control is visible before its start and never treated as current just because time passes',async()=>{
+ const start=Date.parse('2026-12-31T14:30:00Z'),check=start-12*60000;
+ const row=event(346963,'SR-431','Mt Rose Summit Parking Lot | Mt Rose Summit Parking Lot',{direction:'Both',description:'Avalanche control activities on SR-431 Both Directions. All lanes blocked - use other routes. Start time: 12/31/2026 6:30 AM.',laneDescription:'All lanes blocked - use other routes',eventSubType:'avalancheControl',startDate:'12/31/26, 6:30 AM',lastUpdated:'12/31/26, 5:57 AM',recurrenceDescription:'<b>Mon, Tue, Wed, Thu, Fri, Sat, Sun:</b><br/>Active all day<br/><br/>'});
+ const db=database(),d=await fetchNVEvidence(mock([row]),db,check);
+ const g=d.groups.find(g=>g.route==='SR-431');
+ assert.equal(g.incidents[0].scheduled,true);assert.equal(g.incidents[0].stale,false);
+ assert.equal(d.coverage.incidents.planned,1);assert.equal(d.coverage.incidents.current,0);
+ const a=page({now:new Date(check).toISOString()});await a.settle();a.run('supplementalState.nevada={data:'+JSON.stringify(d)+'}');
+ assert.match(a.run("tripRoadGate(['SR-431'],'rose')"),/^Passage unverified on SR-431 NV.*Planned closure.*6:30 AM PT.*not confirmed active/s);
+ assert.match(a.run("tripRoadMarkup('SR-431')"),/Planned closure.*Nevada 511 source/s);
+ assert.equal(a.run("nvActiveEvents(supplementalState.nevada.data.groups.find(g=>g.route==='SR-431'),false).length"),0);
+ const after=page({now:new Date(start).toISOString()});await after.settle();after.run('supplementalState.nevada={data:'+JSON.stringify(d)+'}');
+ assert.equal(after.run("nvActiveEvents(supplementalState.nevada.data.groups.find(g=>g.route==='SR-431'),false).length"),0);
+ assert.match(after.run("tripRoadGate(['SR-431'],'rose')"),/^Passage unverified.*Scheduled closure start passed.*current passage unverified/s);
+ const missing=await fetchNVEvidence(mock([]),db,check+60000);
+ const missingPage=page({now:new Date(check+60000).toISOString()});await missingPage.settle();missingPage.run('supplementalState.nevada={data:'+JSON.stringify(missing)+'}');
+ assert.match(missingPage.run("tripRoadGate(['SR-431'],'rose')"),/^Passage unverified.*Planned closure.*listing not recently confirmed/s);
+ assert.equal(parseNVEvents([row],start)[0].stale,true,'source publication is then 33 minutes old');
+ const refreshed={...row,lastUpdated:'12/31/26, 6:30 AM'};
+ assert.equal(parseNVEvents([refreshed],start)[0].stale,false);
+ assert.equal(parseNVEvents([refreshed],start)[0].scheduled,undefined);
+ const fresh=await fetchNVEvidence(mock([refreshed]),db,start);after.run('supplementalState.nevada={data:'+JSON.stringify(fresh)+'}');
+ assert.match(after.run("tripRoadGate(['SR-431'],'rose')"),/^Closure or hold reported on SR-431 NV/);
+ assert.equal(parseNVEvents([{...refreshed,recurrenceDescription:'Mon: 6:30 AM – 6:45 AM'}],start)[0].stale,true);
+ assert.equal(parseNVEvents([{...row,startDate:'01/04/27, 6:30 AM'}],check).length,0);
+ assert.equal(parseNVEvents([{...row,isFullClosure:false,laneDescription:'1 Lane Closed',description:'1 lane closed'}],check).length,0);
+});
+
+test('planned closure snapshots distinguish an elapsed schedule from confirmed blockage and suppress repeat alerts',async t=>{
+ const {roadSnapshot,coverageOnly,missingRestrictions}=await import('../worker/road-snapshot.js');
+ const {roadAlertSummary}=await import('../worker/road-scope.js');
+ const start=Date.parse('2026-12-31T14:30:00Z'),check=start-12*60000;
+ let clock=check;const real=Date.now;Date.now=()=>clock;t.after(()=>Date.now=real);
+ const row=event(346963,'SR-431','Mt Rose Summit Parking Lot',{direction:'Both',eventSubType:'avalancheControl',startDate:'12/31/26, 6:30 AM',lastUpdated:'12/31/26, 5:57 AM',recurrenceDescription:'<b>Mon, Tue, Wed, Thu, Fri, Sat, Sun:</b><br/>Active all day<br/><br/>'});
+ const db=database();
+ const snap=async rows=>roadSnapshot([],{},{},await fetchNVEvidence(mock(rows),db,clock)).roads.find(r=>r.id==='nv:SR-431');
+ const before=await snap([row]);assert.equal(before.status,'advisory');assert.deepEqual(before.evidence.incidentIds,[]);assert.deepEqual(before.evidence.plannedClosureIds,['346963']);
+ assert.match(roadAlertSummary(before.report,before.status),/^Planned closure.*6:30 AM PT/);
+ clock=start;const elapsed=await snap([row]);assert.equal(elapsed.status,'advisory');assert.match(elapsed.report,/Scheduled closure start passed.*current passage unverified/);assert.equal(coverageOnly(before,elapsed),true);
+ clock+=60000;const current=await snap([{...row,lastUpdated:'12/31/26, 6:31 AM'}]);assert.equal(current.status,'closure');assert.deepEqual(current.evidence.incidentIds,['346963']);assert.equal(coverageOnly(elapsed,current),false);
+ assert.equal(missingRestrictions(elapsed,current).some(s=>s.includes('346963')),false);
+});
