@@ -2423,12 +2423,12 @@ function tripBriefMarkup(area,base,day){
   when=tripArrival(day),past=day===dayPlanToday()&&dayPlanMinutes(dayPlan.arrival)<dayPlanClock(Date.now()),
   otherSide=area==='alpine'&&base==='valley'||area==='palisades'&&base==='alpine';
  return decisionPanel(area,base,day,roads,parking,weather,basis,report)+'<div class="trip-grid"><div><article class="card trip-box" data-refresh-anchor="trip-parking"><div class="eyebrow">Parking · '+esc(dayPlanLabel(day))+'</div><div class="plan-top"><h2>'+esc(lodge)+'</h2><span class="op-badge '+dayPlanTones[parking.state]+'">'+esc(parking.badge)+'</span></div>'+
-  '<p><strong>'+esc(when)+'</strong> · '+(dayPlan.people>=4?'4+ people':'1 to 3 people')+'</p>'+
+  '<p><strong>'+(dayPlan.arrival?'Target arrival · ':'')+esc(when)+'</strong> · '+(dayPlan.people>=4?'4+ people':'1 to 3 people')+'</p>'+
   (tripChoices.departure&&!dayPlan.arrival?'<small>Enter your arrival time to check the reservation cutoff.</small>':'')+
   (past?'<p class="trip-urgent">That arrival time has passed. Adjust the time to plan a later arrival.</p>':'')+
   (otherSide?'<p class="trip-urgent">This lodge is across the mountain. '+(['Skiing closed','Selected mountain closed','Lodge-side closed','Conditional opening'].includes(parking.badge)?'Ski access from this lodge is not confirmed. Do not rely on the gondola.':'Check both gondola directions before leaving.')+'</p>':'')+
   (['Skiing closed','Selected mountain closed','Lodge-side closed','Conditional opening'].includes(parking.badge)?'<p>'+esc(parking.text)+'</p>'+(parking.source?'<small><a class="textlink" href="'+esc(parking.source)+'" target="_blank" rel="noopener">Dated resort notice</a></small>':''):'')+
-  tripParkingDestinationMarkup(area,base)+tripAccessUpdate(area,base)+tripLatestParking(area,base)+(!['Skiing closed','Selected mountain closed','Lodge-side closed','Conditional opening'].includes(parking.badge)?dayPlanParking(parking,'selected'):'')+dayPlanSource(area)+'</article>'+
+(!['Skiing closed','Selected mountain closed','Lodge-side closed','Conditional opening'].includes(parking.badge)?dayPlanParking(parking,'selected'):'')+tripParkingDestinationMarkup(area,base)+tripAccessUpdate(area,base)+tripLatestParking(area,base)+dayPlanSource(area)+'</article>'+
   '<article class="card trip-box" data-refresh-anchor="trip-ski"><div class="eyebrow">Ski day · '+esc(dayPlanLabel(day))+'</div><h2>'+esc(liftAreas[area])+'</h2>'+
   (weather.alerts.length?'<p class="trip-urgent">'+esc(weather.alerts.join(' · '))+'</p>':'')+
   '<p>'+esc(older?'Forecast refresh failed. Verify any previous forecast and warnings with NWS.':weather.text)+'</p>'+
