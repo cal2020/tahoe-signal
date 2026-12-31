@@ -116,22 +116,36 @@ export function parseNVWeather(rows,now=Date.now()){
 // Bounded shared cache for dated context only. A saved value never becomes a
 // fresh observation during a source outage. No database is required to fetch.
 async function previousEvidence(db,key,values,now){
+ let prior=[];
  if(!db)return {available:false,prior:[]};
  try{
   const stored=await db.prepare('SELECT payload, observed FROM evidence_cache WHERE cache_key=?').bind(key).first();
-  const prior=(stored?JSON.parse(stored.payload):[]).filter(p=>evidenceValid(p.observedAt,now,7*1440));
-  const best=new Map(prior.map(p=>[p.key,p]));let newer=false;
+  prior=(stored?JSON.parse(stored.payload):[]).filter(p=>p&&typeof p.key==='string'&&evidenceValid(p.observedAt,now,7*1440));
+  const best=new Map(prior.map(p=>[p.key,p]));let newer=false,changedListing=false;
   for(const p of values)if(evidenceValid(p.observedAt,now)&&(!best.has(p.key)||Date.parse(best.get(p.key).observedAt)<Date.parse(p.observedAt))){
+   if(key==='nv:inventory'){
+    const old=best.get(p.key)?.listed,row=p.listed;
+    const a=Date.parse(old?.observedAt),b=Date.parse(row.observedAt);
+    // A new poll is not a new source observation. Preserve the latest
+    // dated listing across rollbacks, including an intervening outage.
+    if(old&&evidenceValid(old.observedAt,now,7*1440)){
+     if(!Number.isFinite(b)||b<a||b>now+300000)continue;
+     if(a===b&&(old.sourceConflict||row.sourceConflict||nvStatusKey(old)!==nvStatusKey(row))){
+      p.listed={...row,status:'Unknown',secondary:[],stale:true,sourceStale:true,sourceConflict:old.sourceConflict||row.sourceConflict||[old.status,...old.secondary||[],row.status,...row.secondary||[]]};
+     }
+    }
+    if(!old||old.observedAt!==p.listed.observedAt||nvStatusKey(old)!==nvStatusKey(p.listed)||!!old.sourceConflict!==!!p.listed.sourceConflict)changedListing=true;
+   }
    best.set(p.key,p);newer=true;
   }
   // A station update is already keyed by observation time. A ten-minute
   // inventory throttle here can lose the last measurement before a fault.
-  if(newer&&(!stored||key==='pavement:stations'||now-Date.parse(stored.observed)>=600000)){
+  if(newer&&(!stored||changedListing||['pavement:stations','nv:segments','nv:traffic'].includes(key)||now-Date.parse(stored.observed)>=600000)){
    await db.prepare('INSERT INTO evidence_cache(cache_key,payload,observed) VALUES (?,?,?) ON CONFLICT(cache_key) DO UPDATE SET payload=excluded.payload,observed=excluded.observed WHERE evidence_cache.observed<excluded.observed')
     .bind(key,JSON.stringify([...best.values()].slice(-150)),new Date(now).toISOString()).run();
   }
   return {available:true,prior};
- }catch{return {available:false,prior:[]}}
+ }catch{return {available:false,prior}}
 }
 
 // Known active Sierra Caltrans stations in IEM's CA_RWIS metadata. This is a
@@ -376,6 +390,19 @@ export async function fetchNVEvidence(fetchJSON,db=null,now=Date.now(),developer
  // source timestamp separately from the time it appeared in our inventory.
  const allGroups=[...groups,approach88];
  const inventory=await previousEvidence(db,'nv:inventory',allGroups.flatMap(g=>g.segments.map(s=>({key:g.route+':'+s.id,route:g.route,listed:s,observedAt:retrievedAt}))),now);
+ const lastById=new Map(inventory.prior.map(p=>[p.key,p.listed]));
+ for(const g of allGroups)for(const row of g.segments){
+  const old=lastById.get(g.route+':'+row.id);
+  if(!old||!evidenceValid(old.observedAt,now,7*1440))continue;
+  const a=Date.parse(old.observedAt),b=Date.parse(row.observedAt);
+  const rolledBack=b<a,conflict=a===b&&(old.sourceConflict||nvStatusKey(old)!==nvStatusKey(row));
+  if(!rolledBack&&!conflict)continue;
+  if(nvMissing(row))g.counts.unreported--;else if(row.stale)g.counts.expired--;else g.counts.current--;
+  if(rolledBack)row.supersededBy=old.observedAt;
+  else row.sourceConflict=old.sourceConflict||row.sourceConflict||[old.status,...old.secondary||[],row.status,...row.secondary||[]];
+  Object.assign(row,{status:'Unknown',secondary:[],stale:true,sourceStale:true});
+  g.counts.unreported++;
+ }
  for(const g of allGroups)for(const prior of inventory.prior.filter(p=>p.route===g.route&&!g.segments.some(s=>s.id===p.listed?.id))){
   const old=prior.listed;if(!old)continue;
   g.segments.push({...old,stale:true,sourceStale:true,missingFromLatest:true,lastListedAt:prior.observedAt});
@@ -408,10 +435,10 @@ export async function fetchNVEvidence(fetchJSON,db=null,now=Date.now(),developer
   const listed=new Set(g.incidents.map(i=>i.id));
   g.previousIncidents=trafficHistory.prior.filter(i=>i.route===g.route&&!listed.has(i.id)&&evidenceValid(i.observedAt,now,1440)).map(i=>({...i,stale:true,prior:true}));
  }
- const values=groups.flatMap(g=>g.segments.filter(s=>!s.stale&&!nvMissing(s)).map(s=>({key:g.route+':'+s.id,route:g.route,segment:s.segment,status:s.status,observedAt:s.observedAt})));
+ const values=allGroups.flatMap(g=>g.segments.filter(s=>!s.stale&&!nvMissing(s)).map(s=>({key:g.route+':'+s.id,route:g.route,segment:s.segment,direction:s.direction,status:s.status,secondary:s.secondary,observedAt:s.observedAt})));
  const history=await previousEvidence(db,'nv:segments',values,now);
- for(const g of groups)g.previous=history.prior.filter(p=>p.route===g.route&&!values.some(v=>v.key===p.key));
- return {groups,approach88,retrievedAt,source:nvRoadSite,historyAvailable:history.available,trafficHistoryAvailable:trafficHistory.available,developerApi:!developerKey?'not configured':developerRows?'available':'unavailable',coverage:{
+ for(const g of allGroups)g.previous=history.prior.filter(p=>p.route===g.route&&!values.some(v=>v.key===p.key));
+ return {groups,approach88,retrievedAt,source:nvRoadSite,historyAvailable:history.available&&inventory.available,trafficHistoryAvailable:trafficHistory.available,developerApi:!developerKey?'not configured':developerRows?'available':'unavailable',coverage:{
   roads:Object.fromEntries(groups.map(g=>[g.route,{...g.counts,unavailable:g.unavailable,latest:g.segments.filter(s=>s.observedAt&&!/^(no report|unknown|unavailable)$/i.test(s.status)).map(s=>s.observedAt).sort().at(-1)||null}])),
   incidents:{source:nvEventSite,unavailable:!traffic,current:incidents.filter(i=>!i.stale).length,unverified:incidents.filter(i=>i.stale).length},
   weather:{source:nvWeatherSite,unavailable:!weather,current:stations.filter(s=>!s.stale).length,total:stations.length}
