@@ -52,18 +52,20 @@ function roadSources(mode){
  globalThis.fetch=async url=>{
   const u=new URL(url);
   if(u.hostname==='backend.test')return Response.json({code:'STORAGE_LIMIT'},{status:503});
-  const key=u.hostname==='roads.dot.ca.gov'?'road:'+u.searchParams.get('roadnumber'):
+  const key=u.hostname==='roads.dot.ca.gov'?'road:'+u.searchParams.get('roadnumber')+':'+(u.pathname.includes('roadscell.php')?'mobile':'standard'):
    u.hostname==='cwwp2.dot.ca.gov'?'checkpoint:'+u.pathname.match(/\/d(\d+)\/cc\//)?.[1]+':'+u.pathname.split('.').at(-1):
    u.hostname==='m.chp.ca.gov'?'dispatch:'+u.searchParams.get('DispatchId'):u.hostname==='media.chp.ca.gov'?'dispatch-xml':'unexpected';
   const count=(counts.get(key)||0)+1;
   counts.set(key,count);
-  if(mode==='persistent'||mode==='transient'&&key.startsWith('road:')&&count===1)return new Response('Unavailable',{status:503});
+  if(mode==='persistent'||mode==='transient'&&key.startsWith('road:')&&key.endsWith(':mobile')&&count===1)return new Response('Unavailable',{status:503});
   if(key.startsWith('checkpoint:'))return checkpointFixture(key.split(':')[1]);
   if(key.startsWith('dispatch:'))return new Response('<h2>Traffic for '+dispatches[key.split(':')[1]]+'</h2><ul><li></li></ul><a>Back to Top</a>');
-  return new Response(datedBulletin('<p>[IN THE NORTHERN CALIFORNIA AREA &amp; SIERRA NEVADA]</p><p>No traffic restrictions are reported for this area.</p>'));
+  const roadID=u.searchParams.get('roadnumber'),heading=u.pathname==='/'?'<h3>'+(roadID==='80'?'I':roadID==='50'?'US':'SR')+' '+roadID+'</h3>':'';
+  return new Response(datedBulletin(heading+'<p>[IN THE NORTHERN CALIFORNIA AREA &amp; SIERRA NEVADA]</p><p>No traffic restrictions are reported for this area.</p>'));
  };
  return attempts=>{
-  const expected=new Map(caRoads.map(id=>['road:'+id,attempts]));
+  const expected=new Map(caRoads.map(id=>['road:'+id+':mobile',1]));
+  if(attempts===2)for(const id of caRoads)expected.set('road:'+id+':standard',1);
   for(const district of [3,10]){expected.set('checkpoint:'+district+':json',1);if(mode==='persistent')expected.set('checkpoint:'+district+':txt',1);}
   for(const id of Object.keys(dispatches))expected.set('dispatch:'+id,1);
   if(mode==='persistent')expected.set('dispatch-xml',1);
