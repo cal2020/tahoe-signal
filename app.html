@@ -6912,6 +6912,10 @@ function stormJourneyScope(text,scope,isPoint=false){
  if(scope==='north89')return beyondShore&&!shore?false:isPoint?shore:shore||!beyondShore;
  return true;
 }
+function stormExplicitDirections(text){
+ const tokens=text.match(/\b(?:(?:east|west|north|south)bound|[ewns]\/?b)\b/gi)||[];
+ return [...new Set(tokens.map(t=>stormJourneyDirectionCode(t.replace('/',''))))];
+}
 function stormJourneyNotices(report,direction,scope){
  let heading='unknown';const rows=[];
  for(let line of String(report||'').split('\n').map(l=>l.trim()).filter(Boolean)){
@@ -6921,7 +6925,7 @@ function stormJourneyNotices(report,direction,scope){
   else if(line.startsWith('**')){heading='unknown';continue}
   if(/^(?:Caltrans QuickMap · |(?:R-[0-3]|HT|RC|TTA|MAX) · |CHP |Prior incident unverified · |(?:Incomplete CHP|CHP coverage|CHP incident list|Lane impact)|No (?:geographically matched|Tahoe segment)|Some mixed-region)/i.test(line))continue;
   if(/^(?:No (?:traffic )?restrictions|No restrictions are reported)/i.test(line))continue;
-  const explicit=[...new Set(Array.from(line.matchAll(/\b(east|west|north|south)bound\b/gi),m=>stormJourneyDirectionCode(m[1])))];
+  const explicit=stormExplicitDirections(line);
   let actual=/\b(?:both directions|both ways)\b/i.test(line)?'both':explicit.length===1&&(heading==='unknown'||heading===explicit[0])?explicit[0]:explicit.length?'unknown':heading;
   if(!stormJourneyScope(line,scope)||!['both','unknown',direction].includes(actual))continue;
   rows.push({direction:actual,text:line});
@@ -6958,9 +6962,11 @@ function stormNevadaLeg(leg,direction){
  const scoped={...g,segments:rows,incidents:events,previousIncidents:(g?.previousIncidents||[]).filter(matches)};
  // A sign reports its posting direction; unless the message explicitly states
  // the affected direction we cannot certify that only one direction is blocked.
- if(g?.signs)scoped.signs={...g.signs,rows:(g.signs.rows||[]).filter(s=>{const message=(s.phases||[]).join(' '),explicit=[...new Set(Array.from(message.matchAll(/\b(east|west|north|south)bound\b/gi),m=>stormJourneyDirectionCode(m[1])))];return explicit.length!==1||explicit[0]===dir})};
+ if(g?.signs)scoped.signs={...g.signs,rows:(g.signs.rows||[]).filter(s=>{const message=(s.phases||[]).join(' '),explicit=stormExplicitDirections(message);return explicit.length!==1||explicit[0]===dir})};
  const headline=nvForegroundHeadline(scoped,failed);
- return '<details class="storm-trip-row"><summary><strong>'+esc(nvDisplay(road)+' · '+from+' → '+to)+'</strong> · '+esc(stormJourneyDirection[dir])+'<small style="display:block">'+esc(headline.label+' · Passage unverified')+'</small></summary><p class="more">Official corridor listings; some segments may lie outside this selected leg. Check the exact location. Unknown direction is not an assertion about both directions. Roadside signs show their posting direction, not necessarily the direction of the restriction.</p>'+
+ const older=nvListingSummary(scoped,failed)||nvLastListed(scoped,failed);
+ const summary=[headline.label,older,'Passage unverified'].filter(Boolean).join(' · ');
+ return '<details class="storm-trip-row"><summary><strong>'+esc(nvDisplay(road)+' · '+from+' → '+to)+'</strong> · '+esc(stormJourneyDirection[dir])+'<small style="display:block">'+esc(summary)+'</small></summary><p class="more">Official corridor listings; some segments may lie outside this selected leg. Check the exact location. Unknown direction is not an assertion about both directions. Roadside signs show their posting direction, not necessarily the direction of the restriction.</p>'+
  (rows.length?rows.map(r=>'<p>'+esc(stormJourneyDirection[stormJourneyDirectionCode(r.direction)]+' · '+r.segment+' · '+nvRowText(r,failed)+' · '+nvRowTime(r))+'</p>').join(''):'<p>No verified segment listing.</p>')+
  events.map(i=>'<p>'+esc((i.fullClosure?'Closure notice':i.vehicleOnly?'Vehicle restriction':'Incident notice')+' · '+stormJourneyDirection[stormJourneyDirectionCode(i.direction)]+' · '+i.location+' · '+(i.lanes||'')+' · '+dateTime(i.observedAt))+'</p>').join('')+
  plans.map(i=>'<p>'+esc(nvPlanLabel(i))+'</p>').join('')+(!nvIncidentCoverage(g,failed).complete?'<p>Incident coverage incomplete.</p>':'')+wxLink('https://www.nvroads.com/roadconditions','Nevada 511')+'</details>';
