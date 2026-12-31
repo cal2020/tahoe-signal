@@ -91,7 +91,7 @@ test('Nevada retries a missing regional road list through route-specific officia
   return {data,recordsFiltered:data.length};
  },null,now);
  const g=nv.groups.find(g=>g.route==='SR-207');
- assert.equal(g.retrievalMode,'route-specific list');
+ assert.equal(g.retrievalMode,'route-specific list + route-specific 511 production mirror');
  assert.equal(g.segments[0].status,'Chains Required');
  assert.equal(g.segments[0].observedAt,'2026-12-29T01:49:00.000Z');
  assert.equal(nv.groups.find(g=>g.route==='I-80').unavailable,true);
@@ -559,11 +559,12 @@ test('fresh Nevada list retrieval cannot verify stale hazards, conflicting lanes
  t.mock.method(Date,'now',()=>now);
  const clear={...road,primaryCondition:'Dry',lastUpdated:pt};
  const stale={...crash,lastUpdated:'12/28/26, 4:49 PM'};
- const read=async rows=>fetchNVEvidence(mock([clear],rows),null,now);
+ const inventory=[clear,...['From Eastlake Blvd to US-395-ALT','From US-395-ALT to SR-431 (Mt. Rose Hwy)','From SR-431 (Mt. Rose Hwy) to I-80'].map((description,i)=>({...clear,id:i+2,description}))];
+ const read=async rows=>fetchNVEvidence(mock(inventory,rows),null,now);
  const d=await read([stale]),g=d.groups.find(g=>g.route==='I-580');
  const snapshot=n=>roadSnapshot([],{points:[]},{incidents:[],coverage:[]},n);
  const r=snapshot(d).roads.find(r=>r.id==='nv:I-580');
- assert.equal(g.counts.current,1);
+ assert.equal(g.counts.current,4);
  assert.equal(r.evidence.restrictionsIncomplete,false);
  assert.equal(r.evidence.incidentListingChecked,true);
  assert.equal(r.evidence.incidentCovered,false);
@@ -774,4 +775,27 @@ test('Nevada route-only mirror recovers a lost corridor without promoting earlie
  const g=(await fetchNVEvidence(get,null,now)).groups.find(g=>g.route==='I-580');
  assert.match(g.retrievalMode,/route-specific 511 production mirror/);
  assert.equal(g.counts.current,0);assert.equal(g.counts.expired,1);
+});
+
+test('a stale or incomplete regional inventory cannot stop a targeted 511 mirror recovery',async t=>{
+ t.mock.method(Date,'now',()=>now);
+ const spans=['From US-395 to Eastlake Blvd','From Eastlake Blvd to US-395-ALT','From US-395-ALT to SR-431 (Mt. Rose Hwy)','From SR-431 (Mt. Rose Hwy) to I-80'];
+ const complete=spans.map((description,id)=>({...road,id,description,primaryCondition:'No restrictions',lastUpdated:pt,direction:'Both'}));
+ const load=async (initial,other)=>fetchNVEvidence(async url=>{
+  const u=new URL(url),q=JSON.parse(u.searchParams.get('query')||'{}');
+  const target=u.hostname==='prod-nv.ibi511.com'&&q.search?.value==='I-580';
+  return mock(target?other:initial,[],[])(url);
+ },null,now);
+ for(const seed of [[{...complete[0],lastUpdated:'12/28/26, 2:00 PM'}],complete.slice(0,3)]){
+  const data=await load(seed,complete),g=data.groups.find(g=>g.route==='I-580');
+  assert.deepEqual(g.missingStretches,[]);assert.equal(g.counts.current,4);assert.match(g.retrievalMode,/route-specific 511 production mirror/);
+  assert.equal(g.segments[0].observedAt,'2026-12-29T01:49:00.000Z');
+  const row=roadSnapshot([],{points:[]},{incidents:[]},data).roads.find(r=>r.id==='nv:I-580');
+  assert.ok(row.evidence.nvTripCheck.directions.includes('south'));
+ }
+ const data=await load(complete.slice(0,3),[]),g=data.groups.find(g=>g.route==='I-580');
+ assert.deepEqual(g.missingStretches,[spans[3]]);
+ const row=roadSnapshot([],{points:[]},{incidents:[]},data).roads.find(r=>r.id==='nv:I-580');
+ assert.equal(row.evidence.restrictionsIncomplete,true);assert.deepEqual(row.evidence.nvTripCheck.directions,[]);
+ assert.match(page({now:new Date(now).toISOString()}).run('nvMissingStretchDetails('+JSON.stringify(g)+')'),/Mt. Rose Hwy.*I-80/);
 });

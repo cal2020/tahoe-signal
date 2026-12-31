@@ -138,6 +138,15 @@ function californiaSnapshot(bulletin,feed,chp){
  const checkedPlaces=verified?feed.data.points.filter(p=>p.route===route&&checkpointInRoadScope(route,p.name)).map(checkpointPlace):[];
  const evidence={bulletinAt:current?(bulletin.publishedAt||bulletin.fetchedAt):null,bulletinPublishedAt:current?(bulletin.publishedAt||null):null,bulletinAsOf:bulletin.sourceTime||null,bulletinSource:bulletin.source||null,bulletinPrimarySource:bulletin.primarySource||null,bulletinSourceFormat:bulletin.sourceFormat||null,pointsVerified:verified,checkedPlaces,pointTimes,checkpointReceipts:verified?checkpointReceipts(feed.data.points,route):[],
   chpCovered:covered,chpMissing,unverifiedIncidentIds,incidentIds:incidents.map(i=>i.id),conflict:!!match.conflict};
+ // A fresh query alone does not establish coverage in either direction.
+ if(verified&&covered&&current&&match.status==='clear'&&!match.conflict&&!incidents.length){
+  const checks=evidence.checkpointReceipts;
+  const directions=['east','west','north','south'].filter(dir=>checks.some(p=>{
+   const travel=p.line.split(' · ')[1]?.toLowerCase();
+   return p.line.startsWith('R-0 · ')&&[dir,dir+'bound',dir[0]+'b','both','both directions'].includes(travel);
+  }));
+  evidence.tripCheck={directions,chpAt:chp.retrievedAt,oldestPoint:checks.map(p=>p.at).sort()[0]};
+ }
  let status=match.status,source=bulletin.source,text=match.report;
  if(facts.length||match.conflict){
   // Limit each restriction to its named place and direction. Preserve other
@@ -160,7 +169,7 @@ function californiaSnapshot(bulletin,feed,chp){
 function nevadaSnapshot(group,at){
  const now=Date.now(),segments=(group.segments||[]).map(row=>nevadaObservation(row,now));
  const {route,source}=group,id='nv:'+route,headline=nvHeadline({...group,segments},!mapFresh(at,30));
- const restrictionsIncomplete=!!group.unavailable||!mapFresh(at,30)||!segments.length||segments.some(s=>nvStale(s)||nvUnknown(s)||s.sourceConflict);
+ const restrictionsIncomplete=!!group.missingStretches?.length||!!group.unavailable||!mapFresh(at,30)||!segments.length||segments.some(s=>nvStale(s)||nvUnknown(s)||s.sourceConflict);
  const rows=segments.map(s=>{
   const unknown=headline.tone==='unavailable'||s.stale||!s.status||/^\s*(?:no report|unknown|unavailable)\s*$/i.test(s.status);
   return [s.direction,s.segment].filter(Boolean).join(' · ')+' · '+(unknown?'Unknown':[s.status,...(s.secondary||[]).slice().sort()].join(' · '));
@@ -171,8 +180,19 @@ function nevadaSnapshot(group,at){
  notices.push(...[...plans,...unverifiedPlans].map(i=>['NV 511 planned #'+i.id,nvPlanLabel(i,unverifiedPlans.includes(i)),i.source].join(' · ')).sort());
  const incidentCoverage=nvIncidentCoverage(group,!mapFresh(at,30));
  const incidentCovered=group.incidentsAt===undefined?undefined:incidentCoverage.complete;
+ // This receipt is only for weather alerts. An old report, dry surface or
+ // unspecified travel direction cannot establish current restriction coverage.
+ const allKnown=group.knownStretches>0&&group.missingStretches?.length===0;
+ const explicit=s=>/^(?:no (?:traffic )?restrictions(?: are reported)?\.?)$/i.test(s.status)&&!(s.secondary||[]).length;
+ const permitted=allKnown&&!restrictionsIncomplete&&incidentCovered&&headline.tone==='report'&&
+  segments.every(explicit)&&!group.signs?.rows?.length&&!group.regionalAlerts?.length;
+ const directions=permitted?['east','west','north','south'].filter(dir=>{
+  const scoped=segments.filter(s=>[dir,dir+'bound',dir[0]+'b','both','both directions'].includes(s.direction?.toLowerCase()));
+  return new Set(scoped.map(s=>s.segment)).size===new Set(segments.map(s=>s.segment)).size;
+ }):[];
+ const nvTripCheck={directions,incidentsAt:group.incidentsAt||null,oldestPoint:segments.map(s=>s.observedAt).sort()[0]||null};
  return {id,source:events.length||plans.length||unverifiedPlans.length?'https://www.nvroads.com/list/events/traffic':source,status:headline.tone,report:[headline.label,...notices,...rows.sort()].join('\n'),fetchedAt:at,
-  evidence:{segments:segments.map(s=>[s.id,s.observedAt]),incidentCovered,incidentListingChecked:incidentCoverage.available,unverifiedIncidents:incidentCoverage.unverified,restrictionsIncomplete,plannedClosureIds:plans.map(i=>i.id),plannedClosureTimes:Object.fromEntries([...plans,...unverifiedPlans].map(i=>[i.id,{starts:i.starts,ends:i.ends,observedAt:i.observedAt}])),possibleBlockageIds:events.filter(i=>i.passageUnverified).map(i=>i.id),incidentIds:events.map(i=>i.id),incidentTimes:Object.fromEntries(events.map(i=>[i.id,i.observedAt])),incomplete:incidentCovered===false||restrictionsIncomplete}};
+  evidence:{nvTripCheck,segments:segments.map(s=>[s.id,s.observedAt]),incidentCovered,incidentListingChecked:incidentCoverage.available,unverifiedIncidents:incidentCoverage.unverified,restrictionsIncomplete,plannedClosureIds:plans.map(i=>i.id),plannedClosureTimes:Object.fromEntries([...plans,...unverifiedPlans].map(i=>[i.id,{starts:i.starts,ends:i.ends,observedAt:i.observedAt}])),possibleBlockageIds:events.filter(i=>i.passageUnverified).map(i=>i.id),incidentIds:events.map(i=>i.id),incidentTimes:Object.fromEntries(events.map(i=>[i.id,i.observedAt])),incomplete:incidentCovered===false||restrictionsIncomplete}};
 }
 export function roadSnapshot(bulletins,checkpoints,chp,nevada=null){
  const roads=bulletins.map(r=>californiaSnapshot(r,{data:checkpoints},chp));
@@ -186,7 +206,13 @@ export function roadSnapshot(bulletins,checkpoints,chp,nevada=null){
    const bulletin=bulletins.find(b=>b.id===road),byway=!bulletin?.failedRefresh&&!bulletin?.stale&&mapFresh(bulletin?.fetchedAt,10)?bulletin.returnReport:null;
    const report=[...(byway?['Caltrans downstream bulletin · '+byway.report]:[]),...chpNotices(incidents),ready?chpOnlyReady:chpOnlyGap].join('\n');
    const status=byway&&restrictionRank[byway.status]>restrictionRank.advisory?byway.status:incidents.length||byway?.status==='advisory'?'advisory':ready?'report':'unavailable';
-   roads.push({id:'return:'+road,source:byway?bulletin.source:chpHome,status,fetchedAt:byway?bulletin.fetchedAt:chp.retrievedAt,report,evidence:{chpCovered:ready,chpMissing,unverifiedIncidentIds,incidentIds:incidents.map(i=>i.id),bulletinAt:!bulletin||bulletin.failedRefresh||bulletin.stale||!mapFresh(bulletin.fetchedAt,10)?null:(bulletin.publishedAt||bulletin.fetchedAt),bulletinPublishedAt:byway?(bulletin.publishedAt||null):null,bulletinSource:bulletin?.source||null,bulletinPrimarySource:bulletin?.primarySource||null,bulletinSourceFormat:bulletin?.sourceFormat||null,incomplete:!ready||!byway&&bulletin?.returnReport!==undefined}});
+   // The legacy return subscription only contains westbound CHP tickets.
+   // Keep independent, direction-specific checks for the departure model.
+   const blockers=[...(chp?.incidents||[]),...(chp?.priorIncidents||[]).filter(i=>i.unverified)].filter(i=>i.scope==='return'&&i.road===road);
+   const directions=byway?.allRegionsChecked&&byway.status==='clear'&&!chpMissing.length?
+    ['east','west'].filter(dir=>blockers.every(i=>i.direction===(dir==='east'?'WB':'EB'))):[];
+   const tripCheck={directions,chpAt:chp?.retrievedAt||null};
+   roads.push({id:'return:'+road,source:byway?bulletin.source:chpHome,status,fetchedAt:byway?bulletin.fetchedAt:chp.retrievedAt,report,evidence:{tripCheck,chpCovered:ready,chpMissing,unverifiedIncidentIds,incidentIds:incidents.map(i=>i.id),bulletinAt:!bulletin||bulletin.failedRefresh||bulletin.stale||!mapFresh(bulletin.fetchedAt,10)?null:(bulletin.publishedAt||bulletin.fetchedAt),bulletinPublishedAt:byway?(bulletin.publishedAt||null):null,bulletinSource:bulletin?.source||null,bulletinPrimarySource:bulletin?.primarySource||null,bulletinSourceFormat:bulletin?.sourceFormat||null,incomplete:!ready||!byway&&bulletin?.returnReport!==undefined}});
   }
  }
  // The Nevada SR-88 approach is supplemental evidence, not a seventh

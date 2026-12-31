@@ -7,6 +7,59 @@ const nvRoadSite='https://www.nvroads.com/roadconditions';
 const nvEventSite='https://www.nvroads.com/list/events/traffic';
 const nvWeatherSite='https://www.nvroads.com/list/weatherstations';
 const evidenceRoutes=['I-80','US-50','SR-431','SR-207','SR-28','I-580'];
+// Exact public 511 stretch names in the Dec 31 inventory. A match checks
+// listing coverage only. Renamed, missing or retained stretches stay unverified.
+const nvKnownStretches={
+ "I-580": [
+  "From Eastlake Blvd to US-395-ALT",
+  "From SR-431 (Mt. Rose Hwy) to I-80",
+  "From US-395 to Eastlake Blvd",
+  "From US-395-ALT to SR-431 (Mt. Rose Hwy)"
+ ],
+ "I-80": [
+  "From California border to Mile Marker WA-5 (Boomtown Casino)",
+  "From Keystone Ave (Exit 12) to McCarran Blvd East (Exit 19)",
+  "From Mile Marker WA-5 (Boomtown Casino) to Mogul, Nevada (Exit 7)",
+  "From Mogul, Nevada (Exit 7) to Robb Dr (Exit 9)",
+  "From Robb Dr (Exit 9) to Keystone Ave (Exit 12)"
+ ],
+ "SR-207": [
+  "From Dagget Pass Chain-Up Area to Mile Marker DO-7",
+  "From Mile Marker DO-7 to SR-206",
+  "From US-50 to Dagget Pass Chain-Up Area"
+ ],
+ "SR-28": [
+  "From Memorial Point Scenic Overlook to SR-431 (Mt. Rose Hwy)",
+  "From SR-431 (Mt. Rose Hwy) to Crystal Bay, Nevada",
+  "From Secret Harbor Chain Up Area to Memorial Point Scenic Overlook",
+  "From US-50 to Secret Harbor Chain Up Area"
+ ],
+ "SR-431": [
+  "From Diamond Peak to Incline Lake Recreation Area",
+  "From Douglas Fir Dr to Timberline Dr",
+  "From Fairview Blvd to Diamond Peak",
+  "From Incline Lake Recreation Area to Mt. Rose (Mile Marker 10)",
+  "From Mt. Rose (Mile Marker 10) to Old Mt. Rose Hwy",
+  "From Old Mt. Rose Hwy to Sunridge Dr",
+  "From SR-28 to Fairview Blvd",
+  "From Sunridge Dr to Douglas Fir Dr",
+  "From Thomas Creek Road to S. Virginia St",
+  "From Timberline Dr to Thomas Creek Rd",
+  "From Wedge Pkwy to US-395-ALT"
+ ],
+ "US-50": [
+  "From California border to Glenbrook, Nevada",
+  "From Carson City line to Mile Marker CC-1",
+  "From Glenbrook, Nevada to SR-28",
+  "From Mile Marker CC-1 to Mile Marker CC-6",
+  "From Mile Marker CC-6 to US-395",
+  "From SR-28 to Carson City line"
+ ]
+};
+function nvMissingStretches(route,segments){
+ const names=new Set(segments.filter(s=>!s.missingFromLatest).map(s=>s.segment));
+ return (nvKnownStretches[route]||[]).filter(s=>!names.has(s));
+}
 const evidenceDate=value=>nevadaObservation({lastUpdated:value}).observedAt;
 const evidenceValid=(at,now,minutes=30)=>Number.isFinite(Date.parse(at))&&Date.parse(at)<=now+300000&&now-Date.parse(at)<=minutes*60000;
 const evidenceText=value=>typeof value==='string'?value.replace(/<[^>]*>/g,' ').replace(/&nbsp;/gi,' ').replace(/&amp;/gi,'&').replace(/\s+/g,' ').trim().slice(0,450):'';
@@ -608,7 +661,7 @@ export async function fetchNVEvidence(fetchJSON,db=null,now=Date.now(),developer
  // data, not an independent observation. Probe it if the primary list
  // failed or cannot establish any current condition in one of our groups.
  const mirrorNeeded=[...evidenceRoutes,'SR-88'].some(route=>{
-  try{const segments=evidenceSegments(route,rows,now);return !segments.length||segments.some(s=>s.stale||nvMissing(s))}catch{return true}
+  try{const segments=evidenceSegments(route,rows,now);return !segments.length||nvMissingStretches(route,segments).length>0||segments.some(s=>s.stale||nvMissing(s))}catch{return true}
  });
  const [traffic,weather,mirrorRows]=await Promise.all([
   firstTraffic===null?get('traffic',true):Promise.resolve(firstTraffic),
@@ -627,7 +680,7 @@ export async function fetchNVEvidence(fetchJSON,db=null,now=Date.now(),developer
   }catch{}
   // If the multi-route list fails or leaves any segment unverified, query that
   // corridor independently. The same official scope and timestamps apply.
-  if(!segments.length||segments.some(s=>s.stale||nvMissing(s))){
+  if(!segments.length||nvMissingStretches(route,segments).length>0||segments.some(s=>s.stale||nvMissing(s))){
    for(const mirror of [false,true]){
     try{
      const extra=evidenceSegments(route,await nvList(fetchJSON,'RoadConditions',route,mirror),now);
@@ -638,7 +691,7 @@ export async function fetchNVEvidence(fetchJSON,db=null,now=Date.now(),developer
      }
      // A complete primary result needs no retry. A missing corridor
      // can still be recovered even when the regional lists were incomplete.
-     if(extra.length||segments.length)break;
+     if(segments.length&&!nvMissingStretches(route,segments).length&&segments.every(s=>!s.stale&&!nvMissing(s)))break;
     }catch{}
    }
   }
@@ -728,6 +781,10 @@ export async function fetchNVEvidence(fetchJSON,db=null,now=Date.now(),developer
   // part of the latest publisher listing or its coverage denominator. Keep
   // them in the safety policy inputs and expose the two counts separately.
   const listed=g.segments.filter(s=>!s.missingFromLatest),retained=g.segments.filter(s=>s.missingFromLatest);
+  if(nvKnownStretches[g.route]){
+   g.knownStretches=nvKnownStretches[g.route].length;
+   g.missingStretches=nvMissingStretches(g.route,listed);
+  }
   g.inventoryCoverage={listed:listed.length,listedCurrent:listed.filter(s=>!s.stale&&!nvMissing(s)).length,retained:retained.length,retainedReported:retained.filter(s=>!nvMissing(s)).length};
  }
  // A current or upcoming source-dated event may create a historical reference.
@@ -745,7 +802,7 @@ export async function fetchNVEvidence(fetchJSON,db=null,now=Date.now(),developer
  return {groups,approach88,retrievedAt,source:nvRoadSite,historyAvailable:history.available&&inventory.available,trafficHistoryAvailable:trafficHistory.available,developerApi:!developerKey?'not configured':developerRows?'available':'unavailable',coverage:{
   developer:{state:developer.state,requestedAt:developer.requestedAt,cached:developer.cached,roadRows:developerRows?.length??null,eventPoints:events?.length??null,roadFailure:developer.roadFailure,eventFailure:developer.eventFailure,rateGuard:!developerKey?'not configured':developer.state==='shared rate guard unavailable'?'unavailable':'shared lease'},
   roadMirror:{attempted:mirrorNeeded,available:mirrorRows!==null,sameProvider:true},
-  roads:Object.fromEntries(groups.map(g=>[g.route,{...g.counts,inventory:g.inventoryCoverage,unavailable:g.unavailable,latest:g.segments.filter(s=>s.observedAt&&!/^(no report|unknown|unavailable)$/i.test(s.status)).map(s=>s.observedAt).sort().at(-1)||null}])),
+  roads:Object.fromEntries(groups.map(g=>[g.route,{...g.counts,inventory:g.inventoryCoverage,missingStretches:g.missingStretches,unavailable:g.unavailable,latest:g.segments.filter(s=>s.observedAt&&!/^(no report|unknown|unavailable)$/i.test(s.status)).map(s=>s.observedAt).sort().at(-1)||null}])),
   incidents:{source:nvEventSite,matchedPoints,attempts:firstTraffic===null?2:1,recovered:firstTraffic===null&&traffic!==null,unavailable:!traffic,current:incidents.filter(i=>!i.stale&&!i.scheduled).length,planned:incidents.filter(i=>i.scheduled).length,unverified:incidents.filter(i=>i.stale).length},
   weather:{source:nvWeatherSite,attempts:firstWeather===null?2:1,recovered:firstWeather===null&&weather!==null,unavailable:!weather,current:stations.filter(s=>!s.stale).length,total:stations.length,unverifiedSurfaceFields:stations.filter(s=>s.surfaceFieldUnverified).length}
  }};

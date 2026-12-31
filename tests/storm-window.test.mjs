@@ -233,3 +233,83 @@ test('trip summaries retain dated 511 restrictions and filter the affected direc
  assert.match(data.failed,/Passage unverified/);
  assert.deepEqual(data.west,[]);assert.deepEqual(data.both,['west','east']);
 });
+
+test('missing 511 segments do not hide independent, direction-matched events or sign warnings',()=>{
+ const p=page({now:new Date(now).toISOString()});
+ const data=plain(p.run(`(()=>{
+  const stamp=new Date(Date.now()).toISOString(),later=new Date(Date.now()+3600000).toISOString();
+  const group={route:'I-580',unavailable:true,segments:[],incidentsAt:stamp,
+   incidents:[{id:'x',direction:'SB',fullClosure:true,observedAt:stamp,location:'Washoe Valley',lanes:'All lanes closed'}],
+   signs:{rows:[{place:'I-580 at Washoe',direction:'North',phases:['I-580 S/B CLOSED'],observedAt:stamp}]}};
+  supplementalState.nevada={data:{retrievedAt:stamp,groups:[group]}};
+  const render=(a='Reno',b='Carson City')=>{const x=stormPairRoute(a,b);return stormJourneyRoadMarkup(x.route,x.direction)};
+  const south=render(),north=render('Carson City','Reno');
+  supplementalState.nevada.failed=true;
+  const failed=render();supplementalState.nevada.failed=false;
+  group.incidentsAt=new Date(Date.now()-16*60000).toISOString();
+  const signOnly=render();
+  group.incidentsAt=stamp;group.signs.unavailable=true;
+  group.incidents[0].scheduled=true;group.incidents[0].starts=later;
+  const planned=render();
+  group.incidents[0].starts=stamp;
+  return {south,north,failed,signOnly,planned,elapsed:render()};
+ })()`));
+ assert.match(data.south,/Closure notice.*Washoe Valley.*All lanes closed.*S\/B CLOSED.*Passage unverified/);
+ assert.match(data.south,/No verified segment listing/);
+ assert.doesNotMatch(data.north,/All lanes closed|S\/B CLOSED/);
+ assert.doesNotMatch(data.failed,/All lanes closed|S\/B CLOSED/);
+ assert.match(data.signOnly,/S\/B CLOSED/);assert.doesNotMatch(data.signOnly,/All lanes closed/);
+ assert.match(data.planned.split('</summary>')[0],/Planned closure.*not confirmed active/);
+ assert.match(data.elapsed,/Scheduled closure start passed.*current passage unverified/);
+ assert.doesNotMatch(data.elapsed,/Closure notice/);
+});
+
+test('QuickMap preserves both-direction checkpoints and separates notices lacking a direction from confirmed controls',()=>{
+ const p=page({now:new Date(now).toISOString()});
+ const data=plain(p.run(`(()=>{
+  const stamp=new Date(Date.now()).toISOString(),route=stormRoutes.north;
+  const point=(name,direction,status)=>({name,direction,status,route:'I-80',recordTime:{recordDate:'2026-12-31',recordTime:'11:09:00'}});
+  const feed={retrievedAt:stamp,points:[point('Truckee','Both','RC'),point('Donner Summit','East','R-2'),point('Gold Run',null,'HT'),point('Kingvale','West','R-1')]};
+  supplementalState.chains={data:feed};
+  state.roads=[{id:'80',status:'closure',report:'Caltrans QuickMap · Closed',fetchedAt:stamp,evidence:{bulletinPublishedAt:stamp,pointsVerified:true}}];
+  const render=d=>({html:stormJourneyRoadMarkup(route,d),headline:stormJourneyHeadline(route,d),e:stormJourneyEvidence(route.legs[1],d)});
+  const east=render('east'),west=render('west');
+  feed.points=[point('Gold Run',null,'HT'),point('Donner Summit','East','R-0')];const unknown=render('east');
+  supplementalState.chains.failed=true;const prior=render('east');
+  supplementalState.chains.failed=false;feed.points=[point('Donner Summit',null,'R-0')];
+  return {east,west,unknown,prior,missing:render('east')};
+ })()`));
+ for(const result of [data.east,data.west]){
+  assert.match(result.headline,/Closure \/ hold notice/);
+  assert.match(result.html,/Both directions · RC · Truckee/);
+  assert.match(result.html,/Direction not stated · HT · Gold Run/);
+ }
+ assert.doesNotMatch(data.east.html,/Kingvale/);assert.doesNotMatch(data.west.html,/Donner Summit ·|R-2 · Donner Summit/);
+ assert.equal(data.unknown.e.checked.length,0);assert.equal(data.unknown.e.pointsUnknown,true);
+ assert.match(data.unknown.headline,/Possible closure \/ hold · direction unverified/);
+ assert.match(data.prior.html,/Prior checkpoint · Direction not stated · HT · Gold Run.*current status unknown/);
+ assert.doesNotMatch(data.prior.headline,/closure|hold/i);
+ assert.equal(data.missing.e.pointsUnknown,true);
+});
+
+test('Reno and Carson City presets scope Nevada evidence to the same direction as the selected journey',()=>{
+ const p=page({now:new Date(now).toISOString()});
+ const journeys=plain(p.run(`(()=>{
+  const stamp=new Date(Date.now()).toISOString();
+  return ['80','50'].map(key=>{
+   const route=stormRoutes[key];
+   supplementalState.nevada={data:{retrievedAt:stamp,groups:[{
+    route:route.nv,segments:[{direction:'WB',segment:'West checkpoint',status:'Chains Required',observedAt:stamp}],
+    incidentsAt:stamp,incidents:[{id:'east',direction:'EB',fullClosure:true,location:'East checkpoint',lanes:'All lanes blocked',observedAt:stamp}],
+    signs:{rows:[{place:route.nv+' sign',direction:'West',phases:[route.nv+' E/B CLOSED'],observedAt:stamp}]}
+   }]}};
+   return {east:stormJourneyRoadMarkup(route,'east'),west:stormJourneyRoadMarkup(route,'west')};
+  });
+ })()`));
+ assert.match(journeys[0].east,/Truckee → Reno.*Eastbound/);assert.match(journeys[0].west,/Reno → Truckee.*Westbound/);
+ assert.match(journeys[1].east,/South Lake Tahoe → Carson City.*Eastbound/);assert.match(journeys[1].west,/Carson City → South Lake Tahoe.*Westbound/);
+ for(const {east,west} of journeys){
+  assert.match(east,/Closure notice.*East checkpoint.*E\/B CLOSED/);assert.doesNotMatch(east,/West checkpoint|Chains Required/);
+  assert.match(west,/West checkpoint · Chains Required/);assert.doesNotMatch(west,/East checkpoint|E\/B CLOSED/);
+ }
+});

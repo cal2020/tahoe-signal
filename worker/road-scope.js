@@ -120,6 +120,14 @@ export function scopedReturnReport(id,body){
   notice+=(notice?' ':'')+s;
  }
  flush();
+ // A full regional negative is affirmative evidence only when all required
+ // mainline sections are present and explicit. Never borrow Business 80's
+ // or Capital City Freeway's all-clear, or infer one from absent notices.
+ const regions=String(body).split(/(?=\[(?:IN|BUSINESS|CAPITAL))/i).map(s=>s.trim()).filter(s=>/^\[IN /i.test(s));
+ const expected=id==='80'?[/^\[IN THE SAN FRANCISCO BAY AREA - SOLANO CO\]/i,/^\[IN THE NORTHERN CALIFORNIA AREA & SIERRA NEVADA\]/i]:[/^\[IN THE SACRAMENTO VALLEY & THE LAKE TAHOE BASIN\]/i];
+ if(!lines.length&&regions.length===expected.length&&expected.every(re=>regions.some(s=>re.test(s)))&&regions.every(s=>/^\[[^\]]+\]\s*No traffic restrictions are reported for this area\.?$/i.test(s))){
+  return {report:'No traffic restrictions are reported for all covered mainline regions.',status:'clear',allRegionsChecked:true};
+ }
  return {report:lines.join('\n')||'No geographically matched downstream bulletin notice. Verify Caltrans and CHP; not an all-clear.',status:lines.length?routeStatus(lines.join('\n')):'report'};
 }
 
