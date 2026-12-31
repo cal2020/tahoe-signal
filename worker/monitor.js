@@ -229,7 +229,7 @@ async function recentMonitorChanges(db){
  const recent=mountain=>rowsSQL(db,`SELECT * FROM road_events WHERE time BETWEEN ? AND ?
   AND kind NOT IN ('baseline','lift-baseline','operations-baseline')
   AND road ${mountain?'LIKE':'NOT LIKE'} 'resort:%' ORDER BY time DESC,id DESC LIMIT 3`,since,retrievedAt);
- const [roads,resorts,hourly,forecastSweep,run]=await Promise.all([recent(false),recent(true),latestResortHour(db),latestForecastSweep(db,now),
+ const [roads,resorts,hourly,forecastSweep,run]=await Promise.all([recent(false),recent(true),latestResortHour(db,true),latestForecastSweep(db,now),
   firstSQL(db,'SELECT started,finished,status,detail FROM monitor_runs WHERE finished IS NOT NULL ORDER BY started DESC LIMIT 1')]);
  const latest=[...roads,...resorts].sort((a,b)=>b.time.localeCompare(a.time));
  if(!run)return {latest,lastRun:null,hourly,forecastSweep,retrievedAt};
