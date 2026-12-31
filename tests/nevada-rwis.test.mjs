@@ -1,0 +1,56 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {parseDirectRWIS,fetchDirectRWIS,attachDirectRWIS,RWIS_API} from '../worker/nevada-rwis.js';
+import {roadSnapshot} from '../worker/road-snapshot.js';
+import {runMonitor,monitorAPI} from '../worker/monitor.js';
+import {database} from './database.mjs';
+import {page} from './page-harness.mjs';
+const now=Date.parse('2026-12-31T23:54:00Z'),at=new Date(now).toISOString(),stamp='2026-12-31T15:49:27-08:00',obs='2026-12-31T23:49:27.000Z';
+const raw=(param='essAirTemperature',Value=0,extra={})=>({EssId:12,DeviceDescription:'US-50 Kahle Drive (D2014)',CenterId:2,LatitudeInMicroDegs:38970460,LongitudeInMicroDegs:-119935220,Parameter:param,Value,ValueError:1001,DateTime:stamp,SensorAvailability:'SENSOR AVAILABLE',DataThere:'SENSOR AVAILABLE',IsActive:false,...extra});
+const names=['I-80','US-50','SR-431','SR-207','SR-28','I-580','SR-88'];
+const primary={name:'US-50 Kahle Drive',stale:false,airF:0,gustMph:20,observedAt:'2026-12-31T23:49:00Z'};
+const group=route=>({route,segments:[],incidents:[],incidentsAt:at,stations:route==='US-50'?[primary]:[],weatherCoverage:{current:route==='US-50'?1:0}});
+const before={retrievedAt:at,groups:names.slice(0,-1).map(group),approach88:group('SR-88')};
+const sample=[[raw(),raw('windSensorGustSpeed',20,{ValueError:65535}),raw('essVisibility',6561.7,{ValueError:1000001}),raw('essPrecipYesNo',3,{ValueError:3}),raw('essSurfaceTemperature',-2)]];
+test('direct alternate measured fields keep precise source offsets, true zero, status and scope; no surface or precip guesses',()=>{
+ const result=parseDirectRWIS([...sample,[raw('essAirTemperature',40,{EssId:34,DeviceDescription:'I-80 Sparks Blvd (D2042)'})]],now);
+ assert.equal(result.status,'partial');assert.equal(result.stations.length,1);const s=result.stations[0];assert.equal(s.activation,'inactive');assert.equal(s.fields.airF.value,0);assert.equal(s.fields.airF.observedAt,obs);assert.equal(s.fields.visibilityFt.value,6561.7);assert.equal(s.fields.gustMph.value,20);assert.ok(!('surfaceF' in s.fields));assert.ok(!('precipitation' in s.fields));assert.ok(result.issues.some(x=>x.includes('Reviewed station missing')));
+ for(const r of [raw('essAirTemperature',1001),raw('essAirTemperature',0,{DataThere:'NO DATA'}),raw('essAirTemperature',0,{SensorAvailability:'NO SENSOR'}),raw('essAirTemperature',0,{DateTime:'0001-01-01T00:00:00-08:00'}),raw('essAirTemperature',0,{DateTime:'2026-12-31T16:49:27-08:00'}),raw('essAirTemperature',0,{DateTime:'2026-12-31T14:49:27-08:00'}),raw('essAirTemperature',0,{DateTime:'2026-12-31T15:49:27'}),raw('essAirTemperature','0')]){
+   assert.equal(parseDirectRWIS([[r]],now).stations[0].fields.airF.value,null);
+ }
+ assert.equal(parseDirectRWIS([[raw(),raw('essAirTemperature',1)]],now).stations[0].fields.airF.status,'ambiguous');
+ assert.equal(parseDirectRWIS([sample[0],sample[0]],now).stations.length,0);
+ assert.equal(parseDirectRWIS([[raw('essAirTemperature',0,{DeviceDescription:'US-50 Dayton'})]],now).stations.length,0);
+ assert.equal(parseDirectRWIS([[raw(),raw('windSensorGustSpeed',20,{IsActive:true})]],now).stations.length,0);
+});
+test('source transport uses one direct public request; no-data/transport fail is unavailable, not empty verified',async()=>{
+ const seen=[];const r=await fetchDirectRWIS(async url=>{seen.push(url);return sample},()=>now);assert.deepEqual(seen,[RWIS_API]);assert.equal(r.status,'partial');
+ for(const f of [async()=>{throw Error('outage')},async()=>[],async()=>({error:true})])assert.equal((await fetchDirectRWIS(f,()=>now)).status,'unavailable');
+});
+test('all seven routes have separate receipt; only matching current 511 minute/value indicates shared distribution, not independent measurements',async()=>{
+ const d=attachDirectRWIS(before,parseDirectRWIS(sample,now)),s=d.groups[1].directRWIS.stations[0];
+ assert.equal(s.fields.airF.agreesWith511,true);assert.equal(s.fields.gustMph.agreesWith511,true);
+ assert.equal(d.directRWIS.coverage.agreesWith511,1);assert.equal(d.directRWIS.coverage.active,0);assert.equal(d.directRWIS.coverage.activationUnconfirmed,1);assert.equal(d.approach88.directRWIS.coverage.expected,0);
+ assert.deepEqual(d.groups[1].weatherCoverage,before.groups[1].weatherCoverage);assert.deepEqual(d.groups[1].stations,before.groups[1].stations);
+ const snap=n=>roadSnapshot([],{retrievedAt:at,points:[]},{retrievedAt:at,incidents:[],coverage:[]},n);
+ assert.deepEqual(snap(d).roads,snap(before).roads);assert.deepEqual(snap(d).incomplete,snap(before).incomplete);
+ const db=database();await runMonitor({DB:db},async()=>snap(d));const last=(await (await monitorAPI(new Request('https://example.test/api/monitor/latest'),{DB:db})).json()).lastRun;
+ assert.deepEqual(last.nevadaDirectRWIS,snap(d).coverage.nevadaDirectRWIS);assert.equal(last.comparisonComplete,false);
+ const stale=structuredClone(before);stale.groups[1].stations[0].stale=true;
+ assert.equal(attachDirectRWIS(stale,parseDirectRWIS(sample,now)).directRWIS.coverage.agreesWith511,0);
+ const p=page({now:at});await p.settle();
+ const render=(row,failed=false)=>p.run('nvDirectRWISMarkup('+JSON.stringify(row)+','+failed+')');
+ const html=render(d.groups[1].directRWIS);
+ assert.match(html,/listed inactive — current measurement unconfirmed/);assert.match(html,/Air 0°F/);assert.match(html,/matches current 511 value\/time/);assert.match(html,/not independent pavement measurements/);
+ assert.match(render(d.approach88.directRWIS),/No reviewed direct station/);
+ assert.doesNotMatch(render(d.groups[1].directRWIS,true),/Air 0°F/);
+ const old=structuredClone(d.groups[1].directRWIS);old.checkedAt='2026-12-31T22:00:00Z';assert.doesNotMatch(render(old),/Air 0°F/);
+});
+test('independent live gate identifies missing station, unmatched value and activation discrepancy',async()=>{
+ const {compareDirectRWIS}=await import('../scripts/live-nevada-rwis-agreement.mjs');
+ const d=attachDirectRWIS(before,parseDirectRWIS(sample,now));
+ const r=compareDirectRWIS(sample,sample,d,now);
+ assert.equal(r.status,'direct-rwis-agreement-incomplete');assert.equal(r.total,28);assert.equal(r.matched,1);
+ const mutated=structuredClone(d);mutated.groups[1].directRWIS.stations[0].fields.airF.value=5;mutated.groups[1].directRWIS.stations[0].activation='active';
+ const bad=compareDirectRWIS(sample,sample,mutated,now);assert.equal(bad.matched,0);assert.match(bad.details.find(x=>x.id===12).mismatches.join(' '),/identity\/activation.*airF source value/);
+});

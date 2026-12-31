@@ -26,12 +26,9 @@ const reviewedEastUS50=new Map([
  [79633,'From SR-121 to Mile Marker CH-77'],
  [79634,'From Mile Marker CH-77 to Mile Marker CH-98'],
  [79635,'From Mile Marker CH-98 to Lander County Line'],
- // Dec 31 1:41 PM PT: I-580 interchange east toward Dayton, not the
- // western US-50 Tahoe/Spooner/Carson approach. Keep exact ID/label pairing.
- [79679,'From Arrowhead Dr to SR-341 (Geiger Grade Rd))'],
- [79680,'From SR-341 (Geiger Grade Rd) to River St (Dayton, Nevada)'],
- [79681,'From River St (Dayton, Nevada) to Flowery Ave (Dayton, Nevada)'],
- [79682,'From I-580 to Arrowhead Dr']
+ // East-Carson segments were verified again at 3:52 PM PT; 511
+ // rotated their IDs from 79679–79682 to 79861–79864. Exact route/endpoint
+ // exclusion is recorded below, not the transient IDs.
 ]);
 // Nevada 511 replaces IDs as a storm evolves. For verified corridor endpoint
 // pairs, classify by the exact roadway and normalized label rather than a
@@ -75,6 +72,10 @@ const reviewedCorridorPairs=new Map([
  ['US-395|From SR-88 to Mile Marker 29-DO (near Stephanie Way)',null],
  ['US-395|From N Red Rock Rd to California border',null],
  ['US-395|From I-80 to N Red Rock Rd',null],
+ ['US-50|From I-580 to Arrowhead Dr',null],
+ ['US-50|From Arrowhead Dr to SR-341 (Geiger Grade Rd))',null],
+ ['US-50|From SR-341 (Geiger Grade Rd) to River St (Dayton, Nevada)',null],
+ ['US-50|From River St (Dayton, Nevada) to Flowery Ave (Dayton, Nevada)',null],
  ['US-50|From Fallon, Nevada to SR-839',null],
  ['US-50|From Flowery Ave (Dayton, Nevada) to Chaves Rd (Dayton, Nevada)',null],
  ['US-50|From Chaves Rd (Dayton, Nevada) to Break-A-Heart Rd (Stagecoach, Nevada)',null],

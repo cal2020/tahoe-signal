@@ -94,7 +94,10 @@ test('four Dec 31 east-Carson US-50 segments are excluded only for their reviewe
  assert.equal(r.status,'nevada-listing-agreement-verified');assert.equal(r.segmentsTotal,7);
  const west={...segments[1],description:'California border to Glenbrook'};
  assert.deepEqual(parseNevadaRoads('US-50',{data:[west,...eastern],recordsFiltered:5},now).map(s=>s.id),[String(west.id)]);
- for(const changed of [{...eastern[3],description:'From I-580 to Spooner Summit'},{...eastern[1],id:79683},{...eastern[0],roadway:'I-80'}])assert.match(compareNevada([...segments,changed],[row],app,now).issues.join(' '),/unclassified official segment/);
+ const replacements=eastern.map((r,i)=>({...r,id:[79862,79863,79864,79861][i]}));
+ assert.equal(compareNevada([...segments,...replacements],[row],app,now).status,'nevada-listing-agreement-verified');
+ assert.deepEqual(parseNevadaRoads('US-50',{data:[west,...replacements],recordsFiltered:5},now).map(s=>s.id),[String(west.id)]);
+ for(const changed of [{...eastern[3],description:'From I-580 to Spooner Summit'},{...replacements[1],description:'From SR-341 to unknown endpoint'},{...eastern[0],roadway:'I-80'}])assert.match(compareNevada([...segments,changed],[row],app,now).issues.join(' '),/unclassified official segment/);
 });
 
 test('a replacement Nevada 511 ID with a verified exact endpoint pair retains corridor scope, without promoting no-report or unknown pairs',()=>{
