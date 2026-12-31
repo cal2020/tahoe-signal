@@ -66,3 +66,70 @@ test('fresh official truck-closure signs surface in summaries and trip planning 
  assert.equal(get({...group,signs:{unavailable:true,rows:[truck]}}).signNotice,undefined);
  p.clock.now+=16*60000;assert.equal(get().signNotice,undefined);
 });
+
+import {fetchHourlyRoadSigns,hourlyRoadSigns,compareHourlyRoadSigns} from '../worker/road-evidence.js';
+import {captureResortHour,latestResortHour} from '../worker/ski-day.js';
+import {database} from './database.mjs';
+test('hourly sign lists are bounded, independently checked, deduplicated in the UI and never establish clearance',async()=>{
+ const db=database(),clock=()=>now;let reads=0;
+ const load=()=>fetchHourlyRoadSigns(async url=>{
+  reads++;const route=JSON.parse(new URL(url).searchParams.get('query')).search.value;
+  if(route==='I-580')throw Error('unavailable');
+  return ['US-50','SR-207'].includes(route)?list(sign):list();
+ },clock);
+ const snapshot=await captureResortHour(db,()=>null,()=>null,now,clock,null,null,null,null,null,null,null,load);
+ assert.equal(reads,6);assert.equal(snapshot.roadSigns.filter(g=>!g.unavailable).length,5);
+ assert.equal(snapshot.roadSignComparison.filter(g=>g.state==='compared').length,0);
+ assert.equal(snapshot.roadSigns.find(g=>g.route==='US-50').checkedAt,new Date(now).toISOString());
+ assert.equal((await captureResortHour(db,()=>null,()=>null,now,clock,null,null,null,null,null,null,null,load)).state,'already-recorded');
+ assert.equal(reads,6);
+ assert.deepEqual((await latestResortHour(db)).roadSigns,snapshot.roadSigns);
+ const p=page({now:new Date(now).toISOString()});await p.settle();
+ const first=p.run('wxHourlyRoadSigns('+JSON.stringify(snapshot)+',true)');
+ assert.match(first,/5\/6 lists checked · 0\/6 compared/);assert.match(first,/1 distinct qualifying messages at capture/);
+ assert.match(first,/US-50 \/ SR-207/);assert.match(first,/list unavailable/);assert.match(first,/empty list or disappearance does not establish reopening/);
+ const later=now+3600000,latest=await captureResortHour(db,()=>null,()=>null,later,()=>later,null,null,null,null,null,null,null,()=>fetchHourlyRoadSigns(async url=>{
+  const route=JSON.parse(new URL(url).searchParams.get('query')).search.value;
+  if(route==='SR-207')throw Error('unavailable');
+  if(route==='SR-431')return list({...sign,name:'SR-431 (Mt. Rose) SB',message:'TRUCKS PROHIBITED OVER SUMMIT',message2:'',lastUpdated:'12/31/26, 11:18 AM'});
+  return list();
+ },()=>later));
+ assert.equal(latest.roadSignComparison.find(g=>g.route==='US-50').changes[0].kind,'no-longer-listed');
+ assert.equal(latest.roadSignComparison.find(g=>g.route==='SR-207').state,'unverified');
+ assert.equal(latest.roadSignComparison.find(g=>g.route==='SR-431').changes[0].kind,'new-listing');
+ const html=p.run('wxHourlyRoadSigns('+JSON.stringify(latest)+',true)');
+ assert.match(html,/No longer in checked message list · clearance unverified/);assert.match(html,/Newly listed message/);
+ p.clock.now+=180*60000;const archived=p.run('wxHourlyRoadSigns('+JSON.stringify(latest)+',false)');
+ assert.match(archived,/Previous check · 5\/6 lists checked/);assert.match(archived,/TRUCKS PROHIBITED OVER SUMMIT/);assert.doesNotMatch(archived,/Newly listed message|Changes since preceding hour/);
+});
+test('hourly sign comparisons respect actual check clocks and never compare malformed or incomplete lists',async()=>{
+ const checkedAt=new Date(now).toISOString(),rows=nvSigns('US-50',list(sign),now);
+ const g={source:'https://www.nvroads.com/messagesigns',route:'US-50',rows,checkedAt,unavailable:false};
+ const valid=hourlyRoadSigns([g],checkedAt);assert.equal(valid[1].unavailable,false);
+ for(const bad of [{...g,source:'wrong'},{...g,checkedAt:new Date(now+1).toISOString()},{...g,rows:[...rows,...rows]},{...g,rows:[{...rows[0],observedAt:new Date(now-16*60000).toISOString()}]}])assert.equal(hourlyRoadSigns([bad],checkedAt)[1].unavailable,true);
+ const nextAt=new Date(now+60000).toISOString(),disputed={...g,checkedAt:nextAt,rows:[{...rows[0],phases:['CLOSED']}]};
+ const c=compareHourlyRoadSigns([disputed],[g],nextAt,checkedAt)[1];assert.equal(c.state,'disputed');assert.equal(c.changes[0].kind,'disputed');
+ assert.equal(compareHourlyRoadSigns([g],[g],checkedAt,checkedAt)[1].state,'unverified');
+ const repeated={...g,checkedAt:nextAt,rows:[{...rows[0],observedAt:nextAt}]};
+ assert.equal(compareHourlyRoadSigns([repeated],[g],nextAt,checkedAt)[1].changes.length,0);
+});
+
+test('shared physical signs disagreeing at the same observed time remain disputed across route lists',()=>{
+ const checkedAt=new Date(now).toISOString(),rows=nvSigns('US-50',list(sign),now);
+ const g={source:'https://www.nvroads.com/messagesigns',route:'US-50',rows,checkedAt,unavailable:false};
+ const other={...g,route:'SR-207',rows:[{...rows[0],phases:['US-50 AND SR-207 CLOSED']}]};
+ const result=hourlyRoadSigns([g,other],checkedAt);assert.deepEqual(result[1].sameClockConflictIds,[sign.DT_RowId]);assert.deepEqual(result[3].sameClockConflictIds,[sign.DT_RowId]);
+});
+
+test('generic eastern Nevada signs stay outside the return corridor while explicit western restrictions are preserved',()=>{
+ const east={...sign,name:'I-80 EB MM21.0 (near Lockwood)',message:'WINTER DRIVING CONDITIONS REDUCE SPEED',message2:''};
+ assert.deepEqual(nvSigns('I-80',list(east),now),[]);
+ const rock={...east,name:'I-80 EB MM16 (W of Rock)'};
+ assert.deepEqual(nvSigns('I-80',list(rock),now),[]);
+ const fernley={...east,name:'I-80 WB MM0.7 (near Fernley)',message:'I-80 CLOSED TO ALL TRUCKS AT CA/NV STATE LINE'};
+ assert.equal(nvSigns('I-80',list(fernley),now).length,1);
+ assert.equal(nvSigns('I-80',list({...east,name:'I-80 WB MM11.6 (E of McCarran)'}),now).length,1);
+ const dayton={...sign,name:'US-50 EB near Dayton',message:'WINTER DRIVING CONDITIONS REDUCE SPEED',message2:''};
+ assert.deepEqual(nvSigns('US-50',list(dayton),now),[]);
+ assert.equal(nvSigns('US-50',list({...dayton,message:'CHAINS REQUIRED US-50 OVER ECHO SUMMIT'}),now).length,1);
+});

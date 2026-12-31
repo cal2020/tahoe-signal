@@ -480,6 +480,21 @@ async function readNVDeveloper(fetchJSON,db,now,key){
 }
 // Signs can describe an intersecting road. Keep every phase and the posting
 // location together. Never use a sign to clear or refresh a segment.
+function scopedSign(route,place,text){
+ // Generic local advice applies only to the posted location. A sign farther
+ // east may explicitly describe a westbound state-line restriction; keep
+ // that message, not the weather on the unrelated eastern stretch.
+ if(route==='I-80'){
+  const namedWest=/Gold Ranch|(?:CA|California)\s*[/–-]\s*(?:NV|Nevada)\s*state line|(?:CA|California|Nevada) state line|west of Reno|Verdi|Boomtown|Donner|Truckee|Mogul|Garson|Cabela/i.test(text);
+  const postedWest=!/Fernley|Lockwood|Mustang|(?:W|E) of Rock|Sparks|Patrick|USA Parkway|Pyramid/i.test(place)&&/Verdi|Gold Ranch|Boomtown|Cabela|Garson|Mogul|Robb|Keystone|Virginia St|Wells Ave|McCarran|Stoker|Evans|I-580|Downtown Reno|West Reno|state line/i.test(place);
+  return namedWest||postedWest;
+ }
+ if(route==='US-50'){
+  return /Echo Summit|Kingsbury|Stateline|South Lake Tahoe|Spooner Summit|Glenbrook|Cave Rock|Zephyr|SR-207|SR-28/i.test(text)||
+   !/Dayton|Silver Springs|Fallon|Stagecoach|Mound House|east of Carson/i.test(place)&&/Stateline|Tahoe|Round Hill|Kingsbury|Spooner|Glenbrook|Cave Rock|Zephyr|Carson|W of US-395|US-395.*west|SR-207|SR-28|Kahle/i.test(place);
+ }
+ return true;
+}
 export function nvSigns(route,body,now){
  if(!evidenceRoutes.includes(route)||!Array.isArray(body?.data)||body.recordsFiltered!==body.data.length||body.data.length>100)throw Error('Incomplete sign list');
  const seen=new Set(),rows=[];
@@ -498,20 +513,72 @@ export function nvSigns(route,body,now){
   // a message applies. If the phases name a highway, use those references.
   const named=/(?:^|[^A-Z0-9])(?:I|US|SR|NV)[- ]?\d+(?![A-Z0-9])/i.test(text);
   const posted=new RegExp('^'+route.replace('-','[- ]?')+'(?![A-Z0-9])','i').test(place);
-  if(!place||!(target.test(text)||!named&&posted)||!/chain|snow|ice\b|icy|winter|truck|clos|block|hold|delay|wind|flood|crash|prohib|restrict|traction|tire|avalanche|fog|visibility/i.test(text))continue;
+  if(!place||!(target.test(text)||!named&&posted)||!scopedSign(route,place,text)||!/chain|snow|ice\b|icy|winter|truck|clos|block|hold|delay|wind|flood|crash|prohib|restrict|traction|tire|avalanche|fog|visibility/i.test(text))continue;
   rows.push({id,place,direction:direction==='Unknown'?'':direction,phases,observedAt});
  }
  return rows;
 }
-export async function signEvidence(route,fetchJSON,now){
+export async function signEvidence(route,fetchJSON,now,clock=null){
  const source='https://www.nvroads.com/messagesigns';
  const url=new URL('https://www.nvroads.com/List/GetData/MessageSigns');
  url.searchParams.set('query',JSON.stringify({columns:[],order:[],start:0,length:100,search:{value:route}}));
  url.searchParams.set('lang','en');
- try{return {source,rows:nvSigns(route,await fetchJSON(url.href),now),unavailable:false}}
- catch{return {source,rows:[],unavailable:true}}
+ try{const body=await fetchJSON(url.href),checked=clock?clock():now;return {source,rows:nvSigns(route,body,checked),unavailable:false,...(clock?{checkedAt:new Date(checked).toISOString()}:{})}}
+ catch{return {source,rows:[],unavailable:true,...(clock?{checkedAt:new Date(clock()).toISOString()}:{})}}
 }
 
+// Hourly signs are independent dated message evidence, not segment status.
+// The scheduled resort receipt calls this once for its immutable hour.
+export async function fetchHourlyRoadSigns(fetchJSON,clock=Date.now){
+ return Promise.all(evidenceRoutes.map(async route=>({route,...await signEvidence(route,fetchJSON,clock(),clock)})));
+}
+const signSource='https://www.nvroads.com/messagesigns';
+const signShape=v=>JSON.stringify([v.place,v.direction,v.phases]);
+function checkedSignGroup(g,checkedAt){
+ const t=Date.parse(g?.checkedAt),end=Date.parse(checkedAt);
+ if(g?.source!==signSource||g.unavailable!==false||!Number.isFinite(t)||!Number.isFinite(end)||t>end||end-t>600000||!Array.isArray(g.rows)||g.rows.length>100)return false;
+ const ids=new Set();
+ for(const r of g.rows){
+  const observed=Date.parse(r.observedAt);
+  if(!/^\d+$/.test(r.id)||ids.has(r.id)||!r.place||!Array.isArray(r.phases)||!r.phases.length||!Number.isFinite(observed)||observed>t||t-observed>900000)return false;
+  ids.add(r.id);
+ }
+ return true;
+}
+export function hourlyRoadSigns(groups,checkedAt){
+ const lists=evidenceRoutes.map(route=>{
+  const matches=Array.isArray(groups)?groups.filter(g=>g?.route===route):[];
+  const g=matches.length===1?matches[0]:null;
+  return checkedSignGroup(g,checkedAt)?{...g,sameClockConflictIds:[]}:{route,source:signSource,checkedAt:g?.checkedAt&&Number.isFinite(Date.parse(g.checkedAt))?g.checkedAt:checkedAt,unavailable:true,rows:[]};
+ });
+ const seen=new Map(),conflicts=new Set();
+ for(const g of lists)for(const v of g.rows){
+  const k=v.id+'|'+new Date(v.observedAt).toISOString(),shape=signShape(v);
+  if(seen.has(k)&&seen.get(k)!==shape)conflicts.add(k);
+  seen.set(k,shape);
+ }
+ for(const g of lists)if(!g.unavailable)g.sameClockConflictIds=g.rows.filter(v=>conflicts.has(v.id+'|'+new Date(v.observedAt).toISOString())).map(v=>v.id);
+ return lists;
+}
+export function compareHourlyRoadSigns(current,prior,checkedAt,previousCheckedAt){
+ const before=hourlyRoadSigns(prior,previousCheckedAt);
+ const after=hourlyRoadSigns(current,checkedAt);
+ return after.map(g=>{
+  const p=before.find(v=>v.route===g.route);
+  const row={route:g.route,state:'unverified',changes:[],previousCheckedAt:p?.checkedAt||null};
+  if(g.unavailable||p.unavailable||Date.parse(g.checkedAt)<=Date.parse(p.checkedAt))return row;
+  row.state=g.sameClockConflictIds?.length||p.sameClockConflictIds?.length?'disputed':'compared';
+  for(const v of g.rows){
+   const old=p.rows.find(r=>r.id===v.id);
+   if(!old)row.changes.push({kind:'new-listing',current:v});
+   else if(Date.parse(v.observedAt)<Date.parse(old.observedAt)||Date.parse(v.observedAt)===Date.parse(old.observedAt)&&signShape(v)!==signShape(old)){
+    row.state='disputed';row.changes.push({kind:'disputed',previous:old,current:v});
+   }else if(signShape(v)!==signShape(old))row.changes.push({kind:'changed-message',previous:old,current:v});
+  }
+  for(const v of p.rows)if(!g.rows.some(r=>r.id===v.id))row.changes.push({kind:'no-longer-listed',previous:v});
+  return row;
+ });
+}
 export async function fetchNVEvidence(fetchJSON,db=null,now=Date.now(),developerKey=null,signReader=null){
  const signs=signReader?Promise.all(evidenceRoutes.map(route=>signEvidence(route,signReader,now))):null;
  const get=async (name,mirror=false)=>{try{return await nvList(fetchJSON,name,undefined,mirror)}catch{return null}};

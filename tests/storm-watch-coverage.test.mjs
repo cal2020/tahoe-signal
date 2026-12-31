@@ -11,6 +11,8 @@ function receipt(){
   hourly:{slot:'2026-12-31T13:00:00Z',checkedAt:stamp,snow:rows.map(r=>({...r,measurementArchive:'matched',stations:[{name:'Fixture station',last24:'0'}],writtenCheck:{status:'empty',checkedAt:stamp}})),lifts:rows.map(r=>({...r,lifts:{open:0,total:10},trails:{open:0,total:100}})),
    cameras:ids.map(id=>({id,listed:true,checkedAt:stamp,...(['kirkwood','northstar'].includes(id)?{imageReceived:true}:{})})),
    narratives:['palisades-weather','palisades-operations','lsr-rev','lsr-sto'].map(id=>({id,state:'reported',issuedAt:issue,checkedAt:stamp})),
+   roadSigns:['I-80','US-50','SR-431','SR-207','SR-28','I-580'].map(route=>({route,source:'https://www.nvroads.com/messagesigns',checkedAt:stamp,unavailable:false,rows:[]})),
+   roadSignComparison:['I-80','US-50','SR-431','SR-207','SR-28','I-580'].map(route=>({route,state:'compared',previousCheckedAt:'2026-12-31T12:08:00Z',changes:[]})),
    snowForegroundArchive:'available',snowMeasurementArchive:'available',operationForegroundArchive:'available',
    comparison:{previousSlot:'2026-12-31T12:00:00Z',state:'compared',sharedSnow:{state:'compared'},rows:ids.map(id=>({id,snowComplete:true,liftComplete:true,terrainComplete:true}))}},
   forecastSweep:{targets:ids.flatMap(id=>['base','mid','upper'].map(band=>({id,band,state:'ok',checkedAt:recent,issuedAt:issue}))),discussions:['REV','STO','MTR'].map(office=>({office,state:'reported',checkedAt:recent,issuedAt:issue}))}};
@@ -135,4 +137,11 @@ test('independent snowpack and observer coverage never changes resort snowfall c
  assert.deepEqual(d.corroboration.stations.map(x=>[x.depth,x.swe]),[['reported','reported'],['disputed','stale'],...Array(4).fill(['missing','missing'])]);
  assert.equal(d.counts.snow,6);
  assert.doesNotMatch(JSON.stringify(d.corroboration),/Fixture/);
+});
+
+test('hourly signs must have independently dated lists and adjacent comparisons for all six groups',()=>{
+ const r=receipt();assert.deepEqual(stormWatchReceiptCoverage(r,now).signCoverage,{lists:6,compared:6});
+ r.hourly.roadSigns[1].unavailable=true;r.hourly.roadSignComparison[3].previousCheckedAt=stamp;
+ const d=stormWatchReceiptCoverage(r,now);assert.deepEqual(d.signCoverage,{lists:5,compared:4});assert.equal(d.status,'receipt-coverage-incomplete');
+ delete r.hourly.roadSigns;assert.equal(stormWatchReceiptCoverage(r,now).signCoverage.lists,0);
 });
