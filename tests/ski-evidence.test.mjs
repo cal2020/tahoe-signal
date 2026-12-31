@@ -21,9 +21,9 @@ test('all six Nevada routes separate expired chain notices from live segments an
 });
 test('delay, buffer and PT cutoffs limit usable time and changing area resets confirmations',async()=>{
  const a=page({now});await a.settle();
- a.run("tripChoices.departure='2026-12-29T06:00';Object.assign(tripBudget,{drive:'120',delay:'30',cross:'90',queue:'10',park:'15',walk:'15',first:'09:00',last:'15:00',exit:'15:30',transfer:'30',reserve:'15',ticket:'yes'})");
+ a.run("tripChoices.departure='2026-12-29T06:00';Object.assign(tripBudget,{drive:'120',delay:'30',cross:'90',queue:'10',park:'15',walk:'15',first:'09:00',last:'15:00',exit:'15:30',toCar:'20',transfer:'30',reserve:'15',ticket:'yes'})");
  const run=()=>a.run("skiBudget('2026-12-29',['80'])");
- assert.match(run(),/8:30 AM.*9:10 AM.*2:15 PM.*305 min.*8:00 AM/);
+ assert.match(run(),/8:30 AM.*9:10 AM.*2:14 PM.*304 min.*8:00 AM/);
  a.run("tripBudget.delay='400'");assert.match(run(),/No time left/);
  assert.ok(a.run("Number.isNaN(tripInstant('2026-03-08','02:30'))"));
  a.run("tripWorkspaceChange('area','rose')");assert.equal(a.run('tripBudget.ticket'),'');
@@ -74,11 +74,21 @@ test('Plan expands chain code meaning before opening details and summarizes nort
 });
 test('a posted cutoff needs a coherent crossing before showing usable ski time',async()=>{
  const a=page({now});await a.settle();
- a.run("tripChoices.departure='2026-12-29T06:00';Object.assign(tripBudget,{drive:'120',delay:'0',closureAt:'08:00',queue:'10',park:'15',walk:'15',first:'09:00',last:'15:00',exit:'15:30',transfer:'30',reserve:'15'})");
+ a.run("tripChoices.departure='2026-12-29T06:00';Object.assign(tripBudget,{drive:'120',delay:'0',closureAt:'08:00',queue:'10',park:'15',walk:'15',first:'09:00',last:'15:00',exit:'15:30',toCar:'20',transfer:'30',reserve:'15'})");
  const run=()=>a.run("skiBudget('2026-12-29',['80'])");
  for(const [cross,reason] of [['',/Closure timing unknown/],['121',/Crossing falls after arrival/],['120',/at or after your entered closure/]]){
   a.run('tripBudget.cross='+JSON.stringify(cross));
   const text=run();assert.match(text,reason);assert.doesNotMatch(text,/maximum ski window|Estimated first ride|before your entered closure/);
  }
- a.run("tripBudget.cross='119'");assert.match(run(),/305 min.*before your entered closure/);
+ a.run("tripBudget.cross='119'");assert.match(run(),/304 min.*before your entered closure/);
+});
+test('return budget includes the final leg, honors an earlier planned start and rejects missed deadlines',async()=>{
+ const a=page({now});await a.settle();
+ a.run("dayPlan.arrival='10:00';Object.assign(tripBudget,{park:'0',walk:'0',first:'09:00',queue:'0',last:'15:00',exit:'15:15',transfer:'20',reserve:'10'})");
+ const run=()=>a.run("skiBudget('2026-12-29',[])");
+ assert.match(run(),/wait, ride and walk/);assert.doesNotMatch(run(),/maximum ski window/);
+ a.run("tripBudget.toCar='45'");assert.match(run(),/2:00 PM.*240 min/);
+ a.run("tripBudget.startBack='13:30'");assert.match(run(),/2:45 PM.*210 min/);
+ a.run("tripBudget.startBack='14:01'");assert.match(run(),/too late.*After your car deadline/);assert.doesNotMatch(run(),/maximum ski window/);
+ a.run("tripBudget.toCar='0';tripBudget.startBack='14:30'");assert.match(run(),/Possible missed.*2:29 PM/);assert.doesNotMatch(run(),/maximum ski window/);
 });
