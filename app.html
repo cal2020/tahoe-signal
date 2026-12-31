@@ -4820,12 +4820,17 @@ function wxAlertList(useFallback=true){
  return (note?'<p class="notice">'+esc(note)+' '+wxLink('https://www.weather.gov/rev/','Reno')+' · '+wxLink('https://www.weather.gov/sto/','Sacramento')+'</p>':'')+(alerts||(useFallback&&!wxState.data&&!fallback?.hidden?fallback?.innerHTML:'')||'');
 }
 function wxSeparateSources(){
- const data=wxState.data,post=data?.palisadesWeather;
+ const data=wxState.data,post=data?.palisadesWeather,earlier=data?.palisadesEarlierForecast;
  const stale=!wxBandFresh('upper');
- const tiers=post?.projection;
- const blog='<article class="wx-regional"><h3>'+wxLink(post?.source||'https://blog.palisadestahoe.com/category/weather/','Palisades Tahoe weather blog')+'</h3>'+
-  (post?wxSmall((post.stale||stale?'Prior forecast · ':'Issued ')+dateTime(post.issuedAt))+'<p>'+esc(post.title)+'</p>'+
-   (tiers?'<p><strong>'+(tiers.kind==='additional'?'Additional snow':'Forecast storm total')+'</strong> by '+esc(tiers.through)+' · '+tiers.tiers.map(([lo,hi],i)=>['Base','Mid','Upper'][i]+' '+wxInches(lo+'–'+hi)).join(' · ')+'</p>'+wxSmall((tiers.condition?tiers.condition+'. ':'')+(tiers.baseWindow?'Base starts '+tiers.baseWindow+'. ':'')+'Combined resort forecast; exact start hour unverified. Do not add to NWS estimates.'):'')+(post.stormObserved?'<p>Blog storm-to-date observation · '+wxInches(post.stormObserved.inches)+' · '+esc(dateTime(post.stormObserved.issuedAt))+'<small>Station and storm start unspecified.</small></p>':''):wxSmall('Weather blog unavailable'))+'</article>';
+ const tiers=post?.projection,measured=post?.measured,cumulative=post?.conditionalTotal;
+ const tiersText=rows=>rows.map(([lo,hi],i)=>['Base','Mid','Upper'][i]+' '+wxInches(lo+'–'+hi)).join(' · ');
+ const original=earlier?'<p><strong>Earlier resort storm estimate</strong> · '+esc(earlier.window)+' · '+tiersText(earlier.tiers)+'</p>'+wxSmall('Forecast issued '+dateTime(earlier.issuedAt)+' · exact hours unpublished')+wxLink(earlier.source,'Operations forecast'):'';
+ const observed=measured?'<p><strong>Measured in 24h</strong> · Base '+wxInches(measured.base24)+' · Upper '+wxInches(measured.upper24)+'</p>'+wxSmall(wxPeriod({start:measured.windowStart,end:measured.observedAt})+' · named stakes unavailable')+'<p><strong>Storm-to-date report</strong> · '+wxInches(measured.storm)+'</p>'+wxSmall('As of '+dateTime(measured.observedAt)+' · storm start unspecified; area not separated'):post?.stormObserved?'<p>Blog storm-to-date observation · '+wxInches(post.stormObserved.inches)+' · '+esc(dateTime(post.stormObserved.issuedAt))+'<small>Publication time; station and storm start unspecified.</small></p>':'';
+ const revised=cumulative?'<p><strong>Revised conditional storm total</strong> · '+wxInches(cumulative.low+'–'+cumulative.high)+' by '+esc(cumulative.through)+'</p>'+wxSmall('Forecast, not measured; could be lower. '+cumulative.condition+'.'):'';
+ const blog='<article class="wx-regional"><h3>'+wxLink(post?.source||'https://blog.palisadestahoe.com/category/weather/','Palisades Tahoe storm progress')+'</h3>'+
+  (post?wxSmall((post.stale||stale?'Prior report · ':'Issued ')+dateTime(post.issuedAt))+'<p>'+esc(post.title)+'</p>':wxSmall('Weather blog unavailable'))+original+observed+
+  (tiers?'<p><strong>'+(tiers.kind==='additional'?'Additional snow forecast':'Forecast storm total')+'</strong> by '+esc(tiers.through)+' · '+tiersText(tiers.tiers)+'</p>'+wxSmall((tiers.condition?tiers.condition+'. ':'')+(tiers.baseWindow?'Base starts '+tiers.baseWindow+'. ':'')+'Exact start hour unverified.'):'')+revised+
+  wxSmall('Shared resort narrative; not individual Alpine or Olympic Valley measurements. Forecast windows differ; do not subtract or add overlapping amounts.')+'</article>';
  const local=['REV','STO'].map(office=>{
   const report=data?.localReports?.find(x=>x.office===office);
   const title=wxLink('https://forecast.weather.gov/product.php?site=NWS&issuedby='+office+'&product=LSR&format=CI&version=1&glossary=0','NWS '+(office==='REV'?'Reno':'Sacramento')+' · local reports');
