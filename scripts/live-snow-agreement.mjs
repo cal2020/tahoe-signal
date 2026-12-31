@@ -150,8 +150,9 @@ export function compareSnow(raw,app,now=Date.now()){
    roseSources=available.map((r,i)=>{
     const source=i===0?ROSE_XML:ROSE_PAGE;
     const matches=arr(actual?.officialSnowSources).filter(x=>x.source===source),found=matches[0];
-    if(!r)return {source,state:'official-source-unavailable-or-invalid'};
-    if(matches.length!==1||found?.unavailable)return {source,state:'missing-or-duplicate-app-source'};
+    const appCheck=found?{checkedAt:found.checkedAt,reason:found.reason,attempts:found.attempts,transportFailure:found.transportFailure,httpStatus:found.httpStatus}:null;
+    if(!r)return {source,state:'official-source-unavailable-or-invalid',appCheck};
+    if(matches.length!==1||found?.unavailable)return {source,state:'missing-or-duplicate-app-source',appCheck};
     if(r.at!==found.issuedAt)return {source,state:'different-source-issue',sourceAt:r.at,appAt:found.issuedAt};
     const issues=compareStations(r.stations,found.stations);
     return {source,sourceAt:r.at,state:issues.length?'listing-mismatch':'matched-source',issues};

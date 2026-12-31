@@ -154,7 +154,7 @@ test('Mt. Rose alternate page fetch retries transport only, reports dated-check 
    attempts++;
    if(mode==='invalid')return '<html>No dated report</html>';
    if(mode==='403')throw Error('Source returned 403');
-   if(attempts===1||mode==='failed')throw Error('network timeout');
+   if(attempts===1||mode==='failed')throw new DOMException('Connection did not complete','TimeoutError');
    return html;
   }
   throw Error('not included in fixture');
@@ -163,16 +163,16 @@ test('Mt. Rose alternate page fetch retries transport only, reports dated-check 
  assert.equal(attempts,2);assert.equal(r.officialSnowSources[1].attempts,2);assert.equal(r.officialSnowSources[1].unavailable,false);
  assert.ok(r.officialSnowSources[1].checkedAt&&r.officialSnowSources[1].observedAt);
  attempts=0;const invalid=await source('invalid');assert.equal(attempts,1);assert.equal(invalid.reports.at(-1).officialSnowSources[1].reason,'dated-report-unverified');
- attempts=0;await source('403');assert.equal(attempts,1);
+ attempts=0;const denied=await source('403');assert.equal(attempts,1);assert.equal(denied.reports.at(-1).officialSnowSources[1].httpStatus,403);
  attempts=0;const failed=await source('failed'),latest=failed.reports.at(-1);
  assert.equal(attempts,2);assert.equal(latest.stations[0].newSnow,'26-28');assert.equal(latest.stations[0].last24,null);
- assert.equal(latest.officialSnowSources[1].reason,'source-unavailable');
+ assert.equal(latest.officialSnowSources[1].reason,'source-unavailable');assert.equal(latest.officialSnowSources[1].transportFailure,'timeout');
  assert.ok(latest.officialSnowSources[1].checkedAt);assert.equal(latest.officialSnowSources[1].issuedAt,null);
  const checked=Date.parse(failed.retrievedAt),slot=Math.floor(checked/3600000)*3600000+7*60000;
  const h=await captureResortHour(database(),()=>failed,()=>null,slot,()=>checked),rose=h.snow.at(-1);
- assert.equal(rose.state,'reported');assert.equal(rose.alternateSnowIncomplete,true);assert.equal(rose.officialSnowChecks[1].state,'unavailable');
+ assert.equal(rose.state,'reported');assert.equal(rose.alternateSnowIncomplete,true);assert.equal(rose.officialSnowChecks[1].state,'unavailable');assert.equal(rose.officialSnowChecks[1].transportFailure,'timeout');assert.equal(rose.officialSnowChecks[1].attempts,2);
  const ui=page({now:failed.retrievedAt});await ui.settle();
  ui.run('state.latestError=false;state.latestHourly='+JSON.stringify(h));
- assert.match(ui.run('wxHourlyReceipt()'),/snow 0\/6.*Alternate official snow check incomplete.*Resort snow page.*unavailable.*checked/s);
+ assert.match(ui.run('wxHourlyReceipt()'),/snow 0\/6.*Alternate official snow check incomplete.*Resort snow page.*unavailable.*Timed out.*2 attempts.*checked/s);
  assert.match(ui.run('writtenSnowMarkup('+JSON.stringify(latest)+')'),/Official resort snow page.*Unavailable.*checked/s);
 });

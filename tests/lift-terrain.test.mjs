@@ -39,7 +39,7 @@ test('Mt. Rose operations retries transient transport once, records actual check
  assert.equal(recovered.report.operationCheck.checkedAt,recovered.report.observedAt);
  for(const [scenario,expected,reason] of [[()=>{throw Error('Source returned 403')},1,'source-unavailable'],[()=>'<html>service interruption</html>',1,'dated-report-unverified'],[()=>{throw Error('timeout')},2,'source-unavailable']]){
   const r=await get(scenario);assert.equal(r.reads,expected);assert.equal(r.report.unavailable,true);assert.equal(r.report.operationCheck.state,reason);assert.equal(r.report.operationCheck.attempts,expected);
-  assert.equal(r.report.lifts,undefined);assert.equal(r.report.issuedAt,undefined);
+  assert.equal(r.report.lifts,undefined);assert.equal(r.report.issuedAt,undefined);assert.equal(r.report.operationCheck.transportFailure,reason==='dated-report-unverified'?undefined:expected===1?'http-status':'timeout');if(expected===1&&reason==='source-unavailable')assert.equal(r.report.operationCheck.httpStatus,403);
  }
 });
 
@@ -90,4 +90,15 @@ test('Mt Rose HTML fallback and same-issued alternate disagreement preserve unkn
  const get=async fail=>(await fetchLiftTerrain(async url=>{if(url.endsWith('/snow-report/'))return page;if(url.endsWith('/snow-report-xml')&&!fail)return xml;throw Error('HTTP 404')})).reports.find(r=>r.id==='rose');
  let r=await get(true);assert.equal(r.lifts[0].status,'Open');assert.equal(r.officialOperationSources[0].state,'source-unavailable');assert.equal(r.terrainListing.total,5);assert.equal(r.terrain,null);
  r=await get(false);assert.equal(r.lifts[0].status,'Unknown');assert.equal(r.lifts[0].sourceConflict,true);assert.equal(r.terrainListing.total,5);assert.equal(r.terrain,null);
+});
+
+test('foreground lift inventory and written operations share one Mt. Rose page retrieval',async()=>{
+ const original=globalThis.fetch;let pageReads=0;
+ globalThis.fetch=async input=>{
+  const url=String(input);
+  if(url==='https://skirose.com/snow-report/'){pageReads++;return new Response(rosePageFixture());}
+  if(url.endsWith('/feed/snow-report-xml'))return new Response(rose);
+  return new Response('',{status:404});
+ };
+ try{const response=await site.fetch(new Request('https://site.test/api/lift-terrain'));assert.equal(response.status,200);const data=await response.json();assert.equal(pageReads,1);assert.ok(data.reports.find(r=>r.id==='rose'));}finally{globalThis.fetch=original;}
 });

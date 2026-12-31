@@ -200,7 +200,7 @@ function hourlySnowRows(feed,now){
   const sourceState=hourSourceState(r,r?.observedAt||feed?.retrievedAt,now,12*3600000,measured);
   const state=sourceState==='reported'&&conflict?'disputed':sourceState;
   const writtenDifference=writtenSnowPageDifference(r?.writtenSnow);
-  const officialSnowChecks=(r?.officialSnowSources||[]).map(p=>({source:p.source,issuedAt:p.issuedAt||null,checkedAt:p.checkedAt||null,observedAt:p.observedAt||null,reason:p.reason||null,state:hourSourceState(p,p.observedAt,now,12*3600000,p.stations?.some(st=>hourSnowFields.some(k=>numericSnow(st[k])!==null)))}));
+  const officialSnowChecks=(r?.officialSnowSources||[]).map(p=>({source:p.source,issuedAt:p.issuedAt||null,checkedAt:p.checkedAt||null,observedAt:p.observedAt||null,reason:p.reason||null,attempts:p.attempts??null,transportFailure:p.transportFailure||null,httpStatus:p.httpStatus??null,state:hourSourceState(p,p.observedAt,now,12*3600000,p.stations?.some(st=>hourSnowFields.some(k=>numericSnow(st[k])!==null)))}));
   const alternateSnowIncomplete=officialSnowChecks.length>0&&officialSnowChecks.some(p=>p.state!=='reported');
   return {id,source:r?.source||null,issuedAt:r?.issuedAt||null,
    ...(officialSnowChecks.length?{officialSnowChecks,alternateSnowIncomplete}:{}),...(writtenDifference?{writtenDifference}:{}),...(writtenConflict(r)?{writtenConflict:true}:{}),...(conflict?{sameStampConflict:true}:{}),

@@ -103,7 +103,7 @@ export function compareOperations(raw,app,now=Date.now()){
  const result=ids.map(id=>{
   const xml=id==='rose'?roseRead(raw?.roseXML):null,page=id==='rose'?rosePageRead(raw?.roseHTML):null;
   const d=Object.hasOwn(vail,id)?vailRead(raw?.[id],id):id==='rose'?[xml,page].filter(Boolean).sort((a,b)=>Date.parse(b.at)-Date.parse(a.at))[0]:palRead(raw?.pal,id);
-  const listed=reports.filter(x=>x.id===id),a=listed[0],common={id,sourceAt:d?.at??null,appAt:a?.issuedAt??null,sourceCurrent:!!d&&recent(d.at,now,7200000),appCurrent:!!a&&recent(a.issuedAt,now,7200000)&&recent(a.observedAt,now,600000)};
+  const listed=reports.filter(x=>x.id===id),a=listed[0],common={id,sourceAt:d?.at??null,appAt:a?.issuedAt??null,sourceCurrent:!!d&&recent(d.at,now,7200000),appCurrent:!!a&&recent(a.issuedAt,now,7200000)&&recent(a.observedAt,now,600000),...(id==='rose'&&a?.officialOperationSources?{appSourceChecks:a.officialOperationSources.map(({source,state,checkedAt,issuedAt,attempts,transportFailure,httpStatus})=>({source,state,checkedAt,issuedAt,attempts,transportFailure,httpStatus}))}:{})};
   if(!d)return {...common,state:'official-source-unavailable-or-invalid'};
   if(listed.length!==1||a.unavailable)return {...common,state:'app-report-missing-or-ambiguous'};
   if(a.source!==d.source)return {...common,state:'source-mismatch'};

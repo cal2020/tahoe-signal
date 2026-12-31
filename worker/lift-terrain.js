@@ -1,3 +1,4 @@
+import {sourceTransportFailure} from './source-check.js';
 // Public operational reports, independent of storage, subscriptions and email delivery.
 import {RESORTS,extractVailLiftFeed,withVailSummary,palisadesOperating,parseRelay,operationClock} from './resorts.js';
 import {parseRoseSnow,snowTime} from './snow.js';
@@ -144,7 +145,7 @@ async function readRoseOperations(fetchText,source=OPS_ROSE,parse=parseRoseOpera
   attempts++;
   try{body=await fetchText(source);break}
   catch(error){
-   if(attempts===2||roseRejected(error))return {id:'rose',source,unavailable:true,operationCheck:{state:'source-unavailable',checkedAt:new Date().toISOString(),attempts}};
+   if(attempts===2||roseRejected(error))return {id:'rose',source,unavailable:true,operationCheck:{state:'source-unavailable',checkedAt:new Date().toISOString(),attempts,...sourceTransportFailure(error)}};
   }
  }
  // A returned bad report is a schema/availability issue, not another
