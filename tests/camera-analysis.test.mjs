@@ -100,3 +100,15 @@ test('scattered bright red highlights invite a visual check without attributing 
  const cue=inspect(jpeg,stamp(10),p,now);
  assert.match(cue,/Multiple bright red areas/);assert.doesNotMatch(cue,/vehicles|brake lights|blocked|stopped|traffic jam/i);
 });
+
+test('a later file timestamp with unchanged sampled pixels explicitly flags possible frozen imagery, not roadway status',()=>{
+ const {inspect}=createCameraAnalysis();
+ inspect(jpeg,stamp(120),pixels(100),now);
+ const later=inspect(jpeg,stamp(60),pixels(100),now);
+ assert.match(later,/File updated.*No large pixel changes.*Sampled image unchanged; camera may be frozen/);
+ assert.match(later,/Check the source overlay/);
+ const next=inspect(jpeg,stamp(0),pixels(101),now);
+ assert.match(next,/No large pixel changes/);assert.doesNotMatch(next,/may be frozen/);
+ assert.match(inspect(jpeg,stamp(0),pixels(101),now),/No newer file timestamp; image may be frozen/);
+ assert.doesNotMatch(later,/road clear|traffic flowing|mph|traction|shutter time/i);
+});
