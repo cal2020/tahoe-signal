@@ -6,7 +6,7 @@ import {fetchCssl} from './cssl.js';
 import {fetchCocorahs} from './cocorahs.js';
 import {fetchLaneClosures} from './lane-closures.js';
 import {fetchTravelTimes,compareTravelTimes,reconcileTravelTimes} from './travel-times.js';
-import {fetchNVEvidence,fetchRoadPavement} from './road-evidence.js';
+import {fetchNVEvidence,fetchRoadPavement,fetchHourlyRoadSigns} from './road-evidence.js';
 import {fetchChpIncidents,reconcileChpHistory} from './chp.js';
 import {fetchReturnCameras} from './camera-source.js';
 import {fetchShuttleTimetable,fetchMountaineerSchedule} from './shuttle.js';
@@ -208,7 +208,7 @@ const siteHandler={async fetch(request,env={},ctx){const backgroundRoadReports=(
     safe(()=>captureSkiDay(managed.DB,loadHourlyLifts)),
     safe(()=>captureResortHour(managed.DB,()=>fetchSnowReports(loadHourlyText),loadHourlyLifts,Date.now(),Date.now,
      ()=>checkResortCameras(url=>remote(url,false,7000),url=>fetch(url,{headers:{Accept:'image/jpeg'},signal:AbortSignal.timeout(6000)})),
-     ()=>fetchCocorahs(url=>remote(url,false,7000)),()=>fetchCssl(url=>remote(url,false,7000)),()=>fetchSnowStations(url=>remote(url,false,10000)),()=>fetchHourlyStormNarratives(url=>remote(url,true,7000),url=>remote(url,false,7000)),()=>fetchTravelTimes(url=>remote(url,true,7000)),()=>fetchMountainObservations(url=>remote(url,true,7000))))
+     ()=>fetchCocorahs(url=>remote(url,false,7000)),()=>fetchCssl(url=>remote(url,false,7000)),()=>fetchSnowStations(url=>remote(url,false,10000)),()=>fetchHourlyStormNarratives(url=>remote(url,true,7000),url=>remote(url,false,7000)),()=>fetchTravelTimes(url=>remote(url,true,7000)),()=>fetchMountainObservations(url=>remote(url,true,7000)),()=>fetchHourlyRoadSigns(url=>remote(url,true,5500))))
    ]);
    if(new Date().getUTCMinutes()%10===3)receipt.pavement=await safe(()=>data('pavement',managed.DB).then(feed=>feed.coverage));
    receipt.returnWeather=await safe(()=>captureReturnWeatherSweep(managed.DB,url=>remote(url,true,6000),Date.now(),scheduledSlot));

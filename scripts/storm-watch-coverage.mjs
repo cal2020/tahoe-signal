@@ -1,4 +1,5 @@
 import {pathToFileURL} from 'node:url';
+import {hourlyRoadSigns} from '../worker/road-evidence.js';
 
 const ORIGIN='https://tahoe-signal.escape4242.chatgpt.site';
 const AREAS=['kirkwood','heavenly','northstar','alpine','palisades','rose'];
@@ -137,12 +138,19 @@ export function stormWatchReceiptCoverage(body,now=Date.now()){
   operations:hourFresh&&h?.operationForegroundArchive==='available'?'available':'unverified',
   sharedSnow:previousHour&&h?.comparison?.sharedSnow?.state==='compared'?'compared':h?.comparison?.sharedSnow?.state==='disputed'?'disputed':'unverified'
  };
+ const roadSigns=hourlyRoadSigns(h?.roadSigns,h?.checkedAt).map(g=>{
+  const {row,reason}=unique(h?.roadSigns,x=>x?.route===g.route),comp=unique(h?.roadSignComparison,x=>x?.route===g.route);
+  const state=reason||(!hourlyClock(g.checkedAt)?'time-unverified':g.unavailable?'unavailable':g.sameClockConflictIds?.length?'disputed':'checked');
+  const prior=comp.row?.previousCheckedAt,priorSlot=Date.parse(h?.slot)-3600000;
+  const comparison=state==='checked'&&!comp.reason&&previousHour&&Number.isFinite(Date.parse(prior))&&Date.parse(prior)>=priorSlot&&Date.parse(prior)<priorSlot+3600000&&comp.row.state==='compared'?'compared':comp.row?.state==='disputed'||state==='disputed'?'disputed':'unverified';
+  return {route:g.route,state,comparison,checkedAt:date(row?.checkedAt),messages:state==='checked'?g.rows.length:null};
+ });
  const allCameras=cameraChecks.every(x=>x.listing==='listed'&&['received','not-supported'].includes(x.stake));
  const allWritten=writtenChecks.every(x=>['calendar-snowfall','dated-snowfall','target-date','empty','no-dated-snowfall'].includes(x.state))&&narrativeChecks.every(x=>x.state==='reported'||x.id.startsWith('lsr-')&&x.state==='no-scoped-observations');
  const gaps=asArray(r?.gaps),resortGaps=asArray(r?.resortGaps);
  const roadComparison=receiptFresh&&fresh(r?.finished,now,600000)&&r?.status==='ok'&&r?.comparisonComplete===true&&Array.isArray(r.gaps)&&gaps.length===0&&Array.isArray(r.resortGaps)&&resortGaps.length===0;
  const allSnow=areas.every(a=>a.snow.state==='reported'),allLifts=areas.every(a=>a.lift.state==='reported'&&a.terrain==='reported'),allCompared=previousHour&&h?.comparison?.state==='compared'&&areas.every(a=>a.comparison==='compared');
- const full=hourFresh&&allSnow&&allLifts&&allCompared&&forecasts.every(x=>x.state==='ok')&&discussions.every(d=>d.state==='reported')&&roadComparison&&allCameras&&allWritten&&archives.snow==='available'&&archives.measurements==='available'&&archives.operations==='available'&&archives.sharedSnow==='compared';
+ const full=hourFresh&&allSnow&&allLifts&&allCompared&&forecasts.every(x=>x.state==='ok')&&discussions.every(d=>d.state==='reported')&&roadComparison&&allCameras&&allWritten&&archives.snow==='available'&&archives.measurements==='available'&&archives.operations==='available'&&archives.sharedSnow==='compared'&&roadSigns.every(r=>r.state==='checked'&&r.comparison==='compared');
  return {status:full?'receipt-coverage-verified':'receipt-coverage-incomplete',
   scope:'Stored source coverage only; independent observations, forecast accuracy, road passage and site UI still require separate verification.',
   retrievedAt:date(body?.retrievedAt),hourlyAt:date(h?.checkedAt),previousHour:previousHour?date(h.comparison.previousSlot):null,
@@ -151,7 +159,7 @@ export function stormWatchReceiptCoverage(body,now=Date.now()){
   forecastCoverage:{grids:forecasts.filter(a=>a.gridState==='ok').length,warnings:forecasts.filter(a=>a.warningState==='ok').length,pointForecasts:forecasts.filter(a=>a.pointState==='ok').length},
   cameraCoverage:{listings:cameraChecks.filter(x=>x.listing==='listed').length,stakeImages:cameraChecks.filter(x=>x.stake==='received').length,validatedFrames:0},
   writtenCoverage:{resortChecks:writtenChecks.filter(x=>['calendar-snowfall','dated-snowfall','target-date','empty','no-dated-snowfall'].includes(x.state)).length,narrativeChecks:narrativeChecks.filter(x=>x.state==='reported'||x.id.startsWith('lsr-')&&x.state==='no-scoped-observations').length},
-  archives,cameraChecks,writtenChecks,narrativeChecks,corroboration:{volunteer,snowLab,stations},areas,forecasts,discussions,mountainWeather};
+  signCoverage:{lists:roadSigns.filter(r=>r.state==='checked').length,compared:roadSigns.filter(r=>r.comparison==='compared').length},roadSigns,archives,cameraChecks,writtenChecks,narrativeChecks,corroboration:{volunteer,snowLab,stations},areas,forecasts,discussions,mountainWeather};
 }
 export async function checkStormWatchReceipt({fetcher=fetch,origin=ORIGIN,now=Date.now()}={}){
  const response=await fetcher(origin+'/api/monitor/latest',{signal:AbortSignal.timeout(15000)});
