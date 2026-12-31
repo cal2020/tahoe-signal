@@ -1256,9 +1256,10 @@ function nvPastEvents(g,failed){
  }
  return [...dedup.values()];
 }
+function nvEventText(i){return [i.description,i.lanes].filter((v,j,a)=>v&&!a.slice(0,j).some(text=>text.toLowerCase().includes(v.toLowerCase()))).join(' · ')||i.type||'Event details not supplied';}
 function nvEventMarkup(i,route){
  const where=[route?nvDisplay(route):i.roadway,i.direction||'Direction unknown',i.location].filter(Boolean).join(' · ');
- const description=[i.description,i.lanes].filter((v,j,a)=>v&&!a.slice(0,j).some(text=>text.toLowerCase().includes(v.toLowerCase()))).join(' · ')||i.type||'Event details not supplied';
+ const description=nvEventText(i);
  const source=/^https:\/\/www\.nvroads\.com\/map#[A-Za-z]+-\d+$/.test(i.source||'')?i.source:'https://www.nvroads.com/list/events/traffic';
  return '<p data-refresh-anchor="nv-event-'+esc(route||i.route||'')+'-'+esc(i.id)+'"><strong>'+esc(where)+'</strong><br>'+esc(description)+'<br><small>Updated '+esc(dateTime(i.observedAt)||'time unknown')+'</small> · <a class="textlink" href="'+esc(source)+'" target="_blank" rel="noopener">Nevada 511 source</a></p>';
 }
@@ -4294,7 +4295,7 @@ function buildGeoRecords(){
  const nv=supplementalState.nevada;
  if(!nv?.failed&&mapFresh(nv?.data?.retrievedAt,30))for(const g of [...(nv.data.groups||[]),nv.data.approach88].filter(Boolean))for(const i of nvActiveEvents(g,false)){
   if(!geoXY(i.lat,i.lon))continue;
-  records.push({kind:'traffic',name:nvDisplay(g.route)+' · '+i.location,label:i.type+' · '+i.direction,extra:i.description,known:true,at:i.observedAt,source:i.source,lat:i.lat,lon:i.lon,color:i.fullClosure?'#b84135':'#8a3b75'});
+  records.push({kind:'traffic',name:nvDisplay(g.route)+' · '+i.location,label:i.type+' · '+i.direction,extra:nvEventText(i),known:true,at:i.observedAt,source:i.source,lat:i.lat,lon:i.lon,color:i.fullClosure?'#b84135':'#8a3b75'});
  }
  return records.filter(r=>geoXY(r.lat,r.lon));
 }
@@ -4372,7 +4373,10 @@ function renderGeoMap(){if(!geoSupported)return;
  if(geoMap.showTraffic){
   const chp=state.chp,chpFresh=!!chp&&!chp.unavailable&&mapFresh(chp.retrievedAt,15),nv=supplementalState.nevada,nvFresh=!!nv?.data&&!nv.failed&&mapFresh(nv.data.retrievedAt,30);
   const ca=chpFresh?(chp.incidents||[]).map(i=>'<p><strong>'+esc(info[i.road]?.label||i.road)+' · '+esc(chpDirectionLabel(i.direction))+'</strong> '+esc(chpTypeLabel(i.type)+' · '+chpPlaceLabel(i.location))+' · '+esc(dateTime(i.reportedAt))+(i.point&&geoXY(i.point.lat,i.point.lon)?' · Mapped':' · No mapped location')+' · <a href="https://m.chp.ca.gov/incident.aspx?id='+esc(i.id)+'" target="_blank" rel="noopener">CHP source</a></p>').join(''):'';
-  const nevada=nvFresh?(nv.data.groups||[]).flatMap(g=>(g.incidents||[]).map(i=>'<p><strong>'+esc(nvDisplay(g.route))+'</strong> '+esc(i.description||i.type)+' · '+esc(i.location)+' · '+esc(dateTime(i.observedAt))+(i.stale?' · Older listing, impact unverified':'')+' · <a href="https://www.nvroads.com/list/events/traffic" target="_blank" rel="noopener">Nevada 511 source</a></p>')).join(''):'';
+  const nevada=nvFresh?[...(nv.data.groups||[]),nv.data.approach88].filter(Boolean).map(g=>{
+   const active=nvActiveEvents(g,false),older=nvPastEvents(g,false);
+   return active.map(i=>nvEventMarkup(i,g.route)).join('')+(older.length?'<details><summary>'+esc(nvDisplay(g.route))+' · '+older.length+' older listing(s), impact unverified</summary>'+older.map(i=>nvEventMarkup(i,g.route)).join('')+'</details>':'');
+  }).join(''):'';
   wxSet('mapTrafficList','<h3>Traffic &amp; incidents</h3><p>Incident pins use reported coordinates only. Other reports remain in the list. Live speed and congestion: <a href="https://quickmap.dot.ca.gov/" target="_blank" rel="noopener">Caltrans QuickMap</a> · <a href="https://www.nvroads.com/" target="_blank" rel="noopener">Nevada 511 map</a>.</p><details id="mapTrafficCA"><summary>California incidents'+(chpFresh?' · '+(chp.incidents||[]).length+' listed':' · unavailable')+'</summary>'+ (ca||'<p>No current incident details returned. Not an all-clear.</p>')+'</details><details id="mapTrafficNV"><summary>Nevada traffic events'+(nvFresh?' · check listed events':' · unavailable')+'</summary>'+(nevada||'<p>No current event details returned. Not an all-clear.</p>')+'</details>');
  }
  const list=tsq('#mapReportList');list.innerHTML=visible.map(r=>'<button type="button" data-map-reports="'+r.i+'"><strong>'+esc(r.name)+'</strong> · '+esc(r.label)+'<small>'+(r.kind==='snowfall'?'Issued ':r.kind==='pastSnowfall'?'Report updated ':'Observed ')+esc(dateTime(r.at))+(r.kind==='snowfall'?' · '+esc(mapWindow(r.window)):'')+(r.extra?' · '+esc(r.extra):'')+'</small></button>').join('')||'<p>Waiting for source observations.</p>';
