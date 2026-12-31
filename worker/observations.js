@@ -99,7 +99,7 @@ export async function fetchChainPoints(fetchJSON,fetchText=null){
     if(points.length&&(!primary?.length||(points.length===primary.length&&identities.size===points.length&&primary.every(p=>identities.has(key(p)))&&points.every(p=>mapFresh(checkpointTime(p),30)))))return {district:d,source:alternate,primarySource:source,sourceFormat:'text',points};
    }catch{}
   }
-  return primary?{district:d,source,points:primary}:{district:d,source,unavailable:true,points:[]};
+  return primary?.length?{district:d,source,points:primary}:{district:d,source,unavailable:true,points:[]};
  }));
  return {districts:groups.map(({points,...g})=>({...g,count:points.length})),points:groups.flatMap(g=>g.points),retrievedAt:new Date().toISOString()};
 }
