@@ -85,3 +85,12 @@ test('refreshing hidden content in a collapsed disclosure never adjusts the visi
  })()`));
  assert.deepEqual(out,{calls:0,scrollY:500,bounds:-300});
 });
+
+test('Nevada details count only latest listed segment identities and isolate retained risk',async()=>{
+ const p=page({now});await p.settle();
+ const groups=[{route:'SR-431',segments:[{id:'2',segment:'Current official segment',status:'Chains Required'},{id:'1',segment:'Retained closure',status:'Road Closed',missingFromLatest:true,stale:true}]}];
+ const markup=p.run('(()=>{const root={};renderNevadaGroups('+JSON.stringify({retrievedAt:now,groups})+',root);return root.innerHTML})()');
+ assert.match(markup,/Segment reports · 1 listed · 1 earlier, not listed/);
+ assert.match(markup,/Current official segment[\s\S]*1 earlier report no longer listed · current effect unknown[\s\S]*Retained closure/);
+ assert.doesNotMatch(markup,/Segment reports · 2 listed/);
+});
