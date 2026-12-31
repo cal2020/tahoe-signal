@@ -69,7 +69,7 @@ export async function sendDevicePush(env,subscription,payload,fetcher=fetch){
   if(response.ok)return {state:'accepted',status:response.status};if([404,410].includes(response.status))return {state:'expired',status:response.status};return {state:'rejected',status:response.status}
  }catch{return {state:'uncertain'}}
 }
-function pushReceipt(row){return row?{enabled:true,watchCount:JSON.parse(row.watches).length,lastChecked:row.last_checked?new Date(row.last_checked).toISOString():null,lastAccepted:row.last_accepted?new Date(row.last_accepted).toISOString():null,lastTest:row.last_test?new Date(row.last_test).toISOString():null,testState:row.test_state||null,testDue:row.test_due?new Date(row.test_due).toISOString():null,deliveryState:row.delivery_state||'waiting',dailyCount:row.daily_count,dailyLimit:PUSH_DAILY}: {enabled:false}}
+function pushReceipt(row){return row?{enabled:true,watchCount:JSON.parse(row.watches).length,lastChecked:row.last_checked?new Date(row.last_checked).toISOString():null,lastAccepted:row.last_accepted?new Date(row.last_accepted).toISOString():null,lastTest:row.test_state&&row.last_test?new Date(row.last_test).toISOString():null,testState:row.test_state||null,testDue:row.test_due?new Date(row.test_due).toISOString():null,deliveryState:row.delivery_state||'waiting',dailyCount:row.daily_count,dailyLimit:PUSH_DAILY}: {enabled:false}}
 export async function pushAPI(req,env,send=sendDevicePush){
  const u=new URL(req.url),action=u.pathname.split('/').at(-1),method=req.method;
  if(req.headers.has('Origin')&&req.headers.get('Origin')!==u.origin)return pushJson({error:'Cross-origin request denied'},403);
@@ -83,7 +83,12 @@ export async function pushAPI(req,env,send=sendDevicePush){
   let subscription,watches;try{const body=await pushReadBody(req);subscription=pushSubscription(body.subscription);watches=pushWatches(body.watches);await crypto.subtle.importKey('raw',pushDecode(subscription.keys.p256dh),{name:'ECDH',namedCurve:'P-256'},false,[])}catch{return pushJson({error:'Invalid push subscription or watch selection'},400)}
   const prior=await pushRow(db,'SELECT * FROM push_devices WHERE id=?',id);const endpoint=await pushRow(db,'SELECT id FROM push_devices WHERE endpoint=?',subscription.endpoint);if(endpoint&&endpoint.id!==id)return pushJson({error:'This browser subscription already belongs to another device key. Turn off push in browser settings then re-enable.'},409);
   const old=prior?JSON.parse(prior.baseline):{},baseline={};for(const w of watches){const key=JSON.stringify(w);if(old[key])baseline[key]=old[key]}
-  if(prior){const update=await pushRun(db,'UPDATE push_devices SET endpoint=?,subscription=?,watches=?,baseline=?,revision=revision+1,updated=?,delivery_state=CASE WHEN endpoint<>? THEN NULL ELSE delivery_state END WHERE id=? AND revision=? AND baseline=?',subscription.endpoint,JSON.stringify(subscription),JSON.stringify(watches),JSON.stringify(baseline),now,subscription.endpoint,id,prior.revision,prior.baseline);if(!update.meta?.changes)return pushJson({error:'Device preferences changed during a check. Retry syncing.'},409)}
+  if(prior){
+   // Tests and receipts belong to one endpoint/key pair. Keep device rate limits.
+   const encoded=JSON.stringify(subscription);
+   const reset=encoded===prior.subscription?'':',delivery_state=NULL,last_accepted=NULL,last_checked=NULL,test_due=NULL,test_state=NULL';
+   const update=await pushRun(db,'UPDATE push_devices SET endpoint=?,subscription=?,watches=?,baseline=?,revision=revision+1,updated=?'+reset+' WHERE id=? AND revision=? AND baseline=?',subscription.endpoint,encoded,JSON.stringify(watches),JSON.stringify(baseline),now,id,prior.revision,prior.baseline);
+   if(!update.meta?.changes)return pushJson({error:'Device preferences changed during a check. Retry syncing.'},409)}
   else{
    // A new device counts against its network for a day, so one caller cannot take every place. Only a keyed fingerprint of the address is kept.
    const address=req.headers.get('CF-Connecting-IP'),network=address?await pushId('network:'+env.PUSH_VAPID_PRIVATE+':'+address):null;
@@ -152,9 +157,9 @@ export function pushChange(w,old,next,at=Date.now()){
 export async function runPushTests(env,now=Date.now(),send=sendDevicePush){
  if(!pushConfigured(env))return {state:'not_configured'};const db=env.DB;await ensurePushSchema(db);
  const due=await pushRows(db,"SELECT * FROM push_devices WHERE test_state='queued' AND test_due<=? ORDER BY test_due LIMIT 2",now);let attempted=0,accepted=0;
- for(const row of due){const claim=await pushRun(db,"UPDATE push_devices SET test_state='attempted',test_due=NULL WHERE id=? AND endpoint=? AND test_state='queued' AND test_due<=?",row.id,row.endpoint,now);if(!claim.meta?.changes)continue;attempted++;
+ for(const row of due){const claim=await pushRun(db,"UPDATE push_devices SET test_state='attempted',test_due=NULL WHERE id=? AND subscription=? AND test_state='queued' AND test_due<=?",row.id,row.subscription,now);if(!claim.meta?.changes)continue;attempted++;
   const outcome=now-row.test_due>300000?{state:'expired_test'}:await send(env,JSON.parse(row.subscription),{title:'Tahoe Signal test',body:'Background push is working if you see this with Tahoe Signal closed.',url:'/#alerts'});
-  if(outcome.state==='expired')await pushRun(db,'DELETE FROM push_devices WHERE id=? AND endpoint=?',row.id,row.endpoint);else await pushRun(db,"UPDATE push_devices SET test_state=?,last_accepted=CASE WHEN ?='accepted' THEN ? ELSE last_accepted END WHERE id=? AND endpoint=?",outcome.state,outcome.state,now,row.id,row.endpoint);
+  if(outcome.state==='expired')await pushRun(db,'DELETE FROM push_devices WHERE id=? AND subscription=?',row.id,row.subscription);else await pushRun(db,"UPDATE push_devices SET test_state=?,last_accepted=CASE WHEN ?='accepted' THEN ? ELSE last_accepted END WHERE id=? AND subscription=?",outcome.state,outcome.state,now,row.id,row.subscription);
   if(outcome.state==='accepted')accepted++
  }
  return {state:'ok',attempted,accepted}
@@ -184,7 +189,7 @@ export async function runPushCycle(env,readFeed,now=Date.now(),send=sendDevicePu
   await Promise.all(jobs.map(async({d,changes,eligible},i)=>{if(!results[i]?.meta?.changes||!eligible)return;const urgent=c=>/→\s*(?:closed|hold|on hold|blocked)|road closed/i.test(c.body);
    changes.sort((a,b)=>Number(urgent(b))-Number(urgent(a)));
    const first=changes[0],outcome=await send(env,JSON.parse(d.subscription),{title:'Tahoe Signal',body:first.body+(changes.length>1?' · '+(changes.length-1)+' more watch changes':''),url:changes.length>1&&!urgent(first)?'/#alerts':first.url});
-   if(outcome.state==='expired')receipts.push(pushStmt(db,'DELETE FROM push_devices WHERE id=? AND endpoint=?',d.id,d.endpoint));else receipts.push(pushStmt(db,"UPDATE push_devices SET delivery_state=?,last_accepted=CASE WHEN ?='accepted' THEN ? ELSE last_accepted END WHERE id=? AND endpoint=?",outcome.state,outcome.state,now,d.id,d.endpoint));if(outcome.state==='accepted')accepted++;
+   if(outcome.state==='expired')receipts.push(pushStmt(db,'DELETE FROM push_devices WHERE id=? AND subscription=?',d.id,d.subscription));else receipts.push(pushStmt(db,"UPDATE push_devices SET delivery_state=?,last_accepted=CASE WHEN ?='accepted' THEN ? ELSE last_accepted END WHERE id=? AND subscription=?",outcome.state,outcome.state,now,d.id,d.subscription));if(outcome.state==='accepted')accepted++;
   }));
   await db.batch([...receipts,pushStmt(db,"UPDATE push_poll SET last_completed=?,state='ok' WHERE id='push' AND lease=?",now,lease)]);
   return {state:'ok',devices:devices.length,checked,attempted,accepted,tests}

@@ -82,3 +82,21 @@ test('queued test reaches simulated browser and records display and click indepe
  events.notificationclick({notification:{close(){},data:shown.data},waitUntil:p=>work=p});await work;
  assert.equal(await read(),'opened');assert.deepEqual(opened,[origin+'/#alerts']);
 });
+test('subscription rotation isolates queued tests and receipts while preserving cooldown',async()=>{
+ for(const phase of ['queued','sending','accepted']){
+  const e=env();await register(e);
+  const due=Date.parse((await (await pushAPI(req('test',{}),e)).json()).due);
+  const replacement=phase==='sending'?{...subscription,keys:{...subscription.keys,auth:b64(Buffer.alloc(16,43))}}:{...subscription,endpoint:subscription.endpoint+'-new'};
+  const rotate=async()=>assert.equal((await pushAPI(req('subscribe',{subscription:replacement,watches:[watch]}),e)).status,200);
+  if(phase==='queued')await rotate();
+  const result=await runPushTests(e,due+1,async()=>{if(phase==='sending')await rotate();return {state:'accepted'}});
+  if(phase==='queued')assert.equal(result.attempted,0);
+  if(phase==='accepted'){
+   assert.ok((await (await register(e,[watch2])).json()).lastAccepted);
+   await rotate();
+  }
+  const status=await (await pushAPI(req('status'),e)).json();
+  for(const key of ['testState','lastAccepted','lastTest','lastChecked','testDue'])assert.equal(status[key],null,key);
+  assert.equal((await pushAPI(req('test',{}),e)).status,429);
+ }
+});
