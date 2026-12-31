@@ -87,3 +87,40 @@ export function northstarWrittenSnow(html,widget=null,now=Date.now()){
  const pageDifference=writtenSnowPageDifference({...data,narrative});
  return {...data,differences:northstarDifferences(data,widget),...(narrative?{narrative,narrativeDifferences}:{}),...(pageDifference?{pageDifference}:{})};
 }
+
+// The Northstar commentary supplies calendar targets, not a publication clock.
+// Anchor the target year in the verified date heading and the explicit Today
+// weekday/month/day; do not use the download date as the forecast's issue date.
+export function northstarWrittenForecast(html,now=Date.now()){
+ const w=northstarWrittenSnow(html,null,now);
+ if(!w?.reportDate)return null;
+ const text=html.replace(/<!--[\s\S]*?-->|<(script|style)\b[^>]*>[\s\S]*?<\/\1>/gi,' ')
+  .replace(/<[^>]+>/g,' ').replace(/&nbsp;|&#160;/gi,' ').replace(/&amp;/gi,'&').replace(/&ndash;|&#8211;/gi,'–').replace(/&mdash;|&#8212;/gi,'—').replace(/\s+/g,' ');
+ const sections=text.split(/\bSnow Conditions & Weather Forecast\b/i);
+ if(sections.length!==2)return null;
+ const section=sections[1].split(/\bVillage Events(?: & Holiday Programming)?\b/i);
+ if(section.length!==2)return null;
+ const heading=/\b(Today|Tomorrow|Looking Ahead)\s*\((Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday),\s*([A-Za-z]+)\.?\s+(\d{1,2})(?:\s*[–—-][^)]{0,80})?\)\s*:/gi;
+ const headings=[...section[0].matchAll(heading)];
+ if(!headings.length||headings[0][1].toLowerCase()!=='today'||new Set(headings.map(h=>h[1].toLowerCase())).size!==headings.length)return null;
+ const anchor=Date.parse(w.reportDate+'T00:00:00Z'),months=['january','february','march','april','may','june','july','august','september','october','november','december'],weekdays=['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
+ const amounts=[],seen=new Set();
+ for(let i=0;i<headings.length;i++){
+  const h=headings[i],relation=h[1].toLowerCase();
+  const month=months.findIndex(m=>h[3].toLowerCase()===m||h[3].toLowerCase()===m.slice(0,3));
+  if(month<0)return null;
+  const offsets=relation==='today'?[0]:relation==='tomorrow'?[1]:[2,3,4,5,6,7];
+  const matches=offsets.map(n=>new Date(anchor+n*86400000)).filter(d=>d.getUTCMonth()===month&&d.getUTCDate()===Number(h[4])&&weekdays[d.getUTCDay()].toLowerCase()===h[2].toLowerCase());
+  if(matches.length!==1)return null;
+  const targetDate=matches[0].toISOString().slice(0,10);
+  if(seen.has(targetDate))return null;seen.add(targetDate);
+  const body=section[0].slice(h.index+h[0].length,headings[i+1]?.index??section[0].length);
+  for(const [period,pattern] of [['Daytime',/(\d+(?:\.\d+)?)\s*[-–]\s*(\d+(?:\.\d+)?)\s*inches of daytime (?:snow|accumulation)\b/gi],['Overnight',/(\d+(?:\.\d+)?)\s*[-–]\s*(\d+(?:\.\d+)?)\s*inches(?: of snow)? overnight\b/gi]]){
+   const entries=[...body.matchAll(pattern)];
+   if(entries.length!==1||Number(entries[0][1])>Number(entries[0][2]))continue;
+   amounts.push({targetDate,period,snow:entries[0][1]+'–'+entries[0][2]});
+  }
+ }
+ if(!amounts.length)return null;
+ return {issuedAt:null,reportDate:w.reportDate,amounts,scope:'calendar-targets',station:null};
+}
