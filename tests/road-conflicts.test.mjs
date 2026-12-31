@@ -6,7 +6,7 @@ import {scopedRoadReport} from '../worker/road-scope.js';
 
 const now='2026-12-26T20:38:07Z';
 const active='Traffic is being held from 5 mi south of Truckee to Truckee (Placer Co) - Due to spinouts';
-const release='Traffic is no longer being held from 5 mi south of Truckee to Truckee (Placer Co) at 1232 hrs on 12/26/26';
+const release='Traffic is no longer being held in both directions from 5 mi south of Truckee to Truckee (Placer Co) at 1232 hrs on 12/26/26';
 const clear='No traffic restrictions are reported for this area.';
 const point=(status,at='12:36:02',extra={})=>({route:'SR-267',name:'Northstar Rd',direction:'South',status,recordTime:{recordDate:'2026-12-26',recordTime:at},...extra});
 async function check(text,points=[],opts={}){
@@ -62,7 +62,7 @@ test('a stale highway bulletin cannot erase a current checkpoint or masquerade a
  a.clock.now+=31*60000;assert.match(trip(a),/Status unknown/);assert.doesNotMatch(trip(a),/\bR-2\b/);
 });
 test('an earlier hold in the opposite direction survives a directional release',async()=>{
- const a=await check(release.replace('held from','held northbound from'),[point('HT','12:30:00',{name:'Truckee'})]);
+ const a=await check(release.replace('held in both directions from','held northbound from'),[point('HT','12:30:00',{name:'Truckee'})]);
  assert.match(trip(a),/Check hold at South · Truckee · reports differ/);
 });
 test('chain levels use the stronger report in either direction and truck checks remain truck-specific',async()=>{
@@ -168,4 +168,29 @@ test('mountain cards and Plan both retire an expired bulletin',async()=>{
  a.run("state.roads.find(r=>r.id==='267').fetchedAt=new Date(Date.now()-15*60000).toISOString();supplementalState.chains=null");
  assert.match(text(a.run("sixAreaTable('today')")),/SR-267\s+Unverified/);
  assert.equal(a.run("tripCaCurrent(tripCaRow('267'))"),false);
+});
+
+test('a direction inherited from a Caltrans heading cannot release the opposite checkpoint',async()=>{
+ const notice='**For Northbound Traffic:\n'+release.replace(' in both directions','');
+ const north=point('HT','12:30:00',{name:'Truckee',direction:'North'}),south=point('HT','12:30:00',{name:'Truckee',direction:'South'});
+ const a=await check(notice,[north,south]);
+ assert.match(trip(a),/Check hold at South · Truckee · reports differ/);
+ assert.doesNotMatch(trip(a),/HT · North · Truckee/);
+});
+test('unknown release direction, equal observation time and place substrings cannot establish a hold release',async()=>{
+ for(const [notice,checkpoint] of [
+  [release.replace(' in both directions',''),point('HT','12:30:00',{name:'Truckee'})],
+  [release,point('HT','12:32:00',{name:'Truckee'})],
+  [release.replace('from 5 mi south of Truckee to Truckee (Placer Co)','at East Truckee'),point('HT','12:30:00',{name:'Truckee'})],
+  [release.replace('1232 hrs','1239 hrs'),point('HT','12:30:00',{name:'Truckee'})]
+ ]){
+  const a=await check(notice,[checkpoint]);
+  assert.match(trip(a),/Check hold at South · Truckee · reports differ/);
+ }
+});
+test('two dated direction-specific releases resolve their own older holds only',async()=>{
+ const notices=['**For Northbound Traffic:',release.replace(' in both directions',''),'**For Southbound Traffic:',release.replace(' in both directions','')].join('\n');
+ const a=await check(notices,[point('HT','12:30:00',{name:'Truckee',direction:'North'}),point('HT','12:30:00',{name:'Truckee',direction:'South'}),point('R-2')]);
+ assert.match(trip(a),/Hold lifted.*R-2/);
+ assert.doesNotMatch(trip(a),/Check hold|Traffic held/);
 });
