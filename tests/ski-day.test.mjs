@@ -113,3 +113,23 @@ test('camera pages and JPEG retrieval stay separate from frame times and measure
  p.run("state.latestError=true");
  assert.doesNotMatch(p.run("wxCameraNote('northstar')"),/image received|4:30 PM PT daily/);
 });
+test('a full closure yesterday does not erase the last dated day with running lifts at midnight',async()=>{
+ const db=database(),sample=async (day,h,states)=>{
+  const stamp=new Date(Date.UTC(2026,11,day,h+8)).toISOString();
+  return captureSkiDay(db,async()=>({reports:[live(stamp,states)],retrievedAt:stamp}),Date.parse(stamp));
+ };
+ await sample(28,12,['Open','Open','Open']);
+ await sample(29,10,['Open','Open','Hold']);
+ await sample(29,12,['Open','Hold','Hold']);
+ await sample(30,10,['Closed','Closed','Closed']);
+ const atMidnight=Date.parse('2026-12-31T08:01:00Z');
+ const read=now=>withSkiDay(db,{reports:[live(new Date(now).toISOString(),['Closed'])]},now);
+ const previous=await read(atMidnight),day=previous.reports[0].skiDay;
+ assert.equal(day.previousOperating.date,'2026-12-29');
+ assert.equal(day.previousOperating.lifts.open,2);
+ assert.equal(day.previousOperating.issuedAt,'2026-12-29T18:00:00.000Z');
+ assert.equal(day.high.lifts.open,0);
+ assert.equal(previous.overall.lifts.open,0);
+ assert.equal(previous.overall.distinctLifts.open,0);
+ assert.equal((await read(atMidnight+6*86400000)).reports[0].skiDay.previousOperating,null);
+});

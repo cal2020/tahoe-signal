@@ -28,7 +28,8 @@ export function summarizeSkiDay(reports,history,now){
  const {date,minute}=localSkiTime(now),inDay=minute>=510&&minute<960;
  const yesterday=calendarShift(date,-1);
  const current=reports.map(r=>skiSample(r,now)).filter(Boolean);
- const rows=[...history,...current].filter(s=>s&&[date,yesterday].includes(s.date)&&Date.parse(s.issuedAt)<=now+60000);
+ const earliest=calendarShift(date,-7);
+ const rows=[...history,...current].filter(s=>s&&s.date>=earliest&&s.date<=date&&Date.parse(s.issuedAt)<=now+60000&&localSkiTime(Date.parse(s.issuedAt)).date===s.date);
  const day=minute<510?yesterday:date;
  const display=[],days={};
  for(const report of reports){
@@ -58,6 +59,8 @@ export function withOperatingAccess(feed,ops,now=Date.now()){
  const access={date,closed:areas.filter(a=>a.state==='closed').length,total:ids.length,allClosed:areas.every(a=>a.state==='closed'),areas,rawInventory:true};
  return {...feed,closures:ops?.closures||[],plans:ops?.plans||[],overall:{...feed.overall,access},reports:feed.reports.map(r=>({...r,operatingAccess:areas.find(a=>a.id===r.id)||null}))};
 }
+// These days have finished. Reuse their small summary until Pacific midnight.
+const earlierSkiDays=new WeakMap();
 export async function withSkiDay(db,feed,now=Date.now()){
  let history=[],archive=false;
  const today=localSkiTime(now).date,earliest=calendarShift(today,-1);
@@ -65,6 +68,27 @@ export async function withSkiDay(db,feed,now=Date.now()){
   const rows=await db.prepare('SELECT payload FROM evidence_cache WHERE cache_key >= ? AND cache_key < ? ORDER BY cache_key DESC LIMIT 220').bind('ski:'+earliest,'ski:'+today+';').all();
   history=rows.results.flatMap(r=>JSON.parse(r.payload));archive=true;
  }catch{}
+ // Consecutive closures can leave yesterday with no operating sample.
+ // Only retrieve one earlier positive observation per missing area. Keep
+ // these samples out of daily totals and never fill a gap with today's data.
+ if(archive&&feed.reports.some(r=>!history.some(s=>s.id===r.id&&s.date===earliest&&s.lifts?.open>0)))try{
+  const cached=earlierSkiDays.get(db);
+  if(cached?.date===today)history.push(...cached.samples);
+  else {
+   const older=await db.prepare(`SELECT sample FROM (
+   SELECT j.value AS sample,ROW_NUMBER() OVER (
+     PARTITION BY json_extract(j.value,'$.id')
+     ORDER BY json_extract(j.value,'$.date') DESC,json_extract(j.value,'$.lifts.open') DESC,
+              json_extract(j.value,'$.issuedAt') DESC
+   ) AS position
+   FROM evidence_cache e, json_each(e.payload) j
+   WHERE e.cache_key>=? AND e.cache_key<? AND json_extract(j.value,'$.lifts.open')>0
+  ) WHERE position=1 LIMIT 6`).bind('ski:'+calendarShift(today,-7),'ski:'+earliest).all();
+   const samples=older.results.map(row=>JSON.parse(row.sample));
+   earlierSkiDays.set(db,{date:today,samples});
+   history.push(...samples);
+  }
+ }catch{} // Unavailable older records must not discard yesterday's observations.
  const {days,overall}=summarizeSkiDay(feed.reports,history,now);
  return {...feed,reports:feed.reports.map(r=>({...r,skiDay:days[r.id]})),overall,archive};
 }
