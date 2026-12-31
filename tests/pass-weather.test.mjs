@@ -46,3 +46,20 @@ test('a failed lift refresh cannot keep recommending a lodge switch or call it l
  app.run('liftView.reports.heavenly.failedRefresh=true;renderDayPlan()');
  assert.match(app.words(),/Last known lift status/);assert.doesNotMatch(app.words(),/Switch to|Lift status now/);
 });
+
+test('Echo Summit nearby elevation comparison is separate and never used as a road estimate',async()=>{
+ const read=async(url)=>{
+  if(url.includes('/points/'))return {properties:{gridId:'STO',gridX:url.includes('38.8032')?93:94,gridY:69}};
+  if(url.includes('/alerts/'))return {features:[]};
+  if(url.endsWith('/forecast/hourly'))return {properties:{updateTime:stamp(-1),elevation:{unitCode:'wmoUnit:ft',value:url.includes('/93,')?7818:6457},periods:[{...period(0),temperature:url.includes('/93,')?27:28}]}};
+  return {properties:{updateTime:stamp(-1)}};
+ };
+ const d=await fetchPassWeather(read,now),echo=d.passes[1];
+ assert.equal(echo.elevationFt,6457);assert.equal(echo.gridElevationDifferenceFt,-925);
+ assert.equal(echo.comparison.elevationFt,7818);assert.equal(echo.comparison.gridElevationDifferenceFt,436);
+ assert.equal(echo.hours[0].temperature,'28°F');assert.equal(echo.comparison.hours[0].temperature,'27°F');
+ const a=page({now:stamp(0)});await a.settle();a.run('passPlan.data='+JSON.stringify(d));
+ assert.match(a.run("passCard('50',Date.now())"),/28°F.*6,457 ft grid.*Nearby terrain comparison · not the road.*27°F.*7,818 ft grid/s);
+ const failed=await fetchPassWeather(async url=>{if(url.includes('/93,'))throw Error('outage');return read(url)},now);
+ assert.equal(failed.passes[1].comparison,null);assert.equal(failed.passes[1].hours[0].temperature,'28°F');
+});

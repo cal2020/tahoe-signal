@@ -26,3 +26,11 @@ test('historical score excludes revisions first captured after decision time',()
  const result=score({reports,observations},Date.parse(end));
  assert.deepEqual(result.groups.map(g=>g.bias),[-1,-1,-4]);assert.equal(result.groups[0].priorMAEOnPairs,4);
 });
+test('outbound and return directions reverse the exact same lot and origin, with no route clearance',async()=>{
+ const p=page({now:'2026-12-30T18:00:00Z'});await p.settle();
+ const outbound=new URL(p.run("tripDirections('heavenly','stage','Vallejo, CA')"));
+ const inbound=new URL(p.run("tripDirections('heavenly','stage','Vallejo, CA',true)"));
+ assert.equal(inbound.searchParams.get('origin'),outbound.searchParams.get('destination'));
+ assert.equal(inbound.searchParams.get('destination'),outbound.searchParams.get('origin'));
+ assert.match(p.run("parkedReturn('heavenly','stage',dayPlanToday(),{mode:'shut'})"),/Ski access is closed; do not rely on a ski return or shuttle/);
+});

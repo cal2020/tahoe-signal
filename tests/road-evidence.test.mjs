@@ -57,21 +57,21 @@ const csv='index,recordDate,recordTime,locationName,longitude,latitude,route,inS
 const fail=async()=>{throw Error('unavailable')};
 test('Dec 28 failed sensors retain air observations only. Dated surface values cannot carry forward as current',async()=>{
  const db=database();
- const data=await fetchRoadPavement(fail,url=>url.includes('/d3/')?csv:fail(),db,now);
+ const data=await fetchRoadPavement(fail,url=>url.includes('/d3/')?csv:fail(),db,now,[]);
  assert.deepEqual(data.coverage,{current:1,total:2,expired:0,failed:1,roadsideWeather:2});
  const [a,b]=data.points;
  assert.equal(a.airF,32.5);assert.deepEqual(a.surfaceF,[]);assert.equal(a.reason,'sensor error');assert.deepEqual(a.conditions,[]);
  assert.deepEqual(b.surfaceF,[34.9]);assert.deepEqual(b.conditions,['Trace moisture']);
- const lost=await fetchRoadPavement(fail,fail,db,now+300000);
+ const lost=await fetchRoadPavement(fail,fail,db,now+300000,[]);
  assert.equal(lost.coverage.current,0);assert.equal(lost.points[0].unavailable,true);assert.deepEqual(lost.points[0].conditions,[]);
  assert.equal(lost.points.length,2);assert.equal(lost.points.find(p=>p.previous).previous.observedAt,'2026-12-29T02:03:04.000Z');
  assert.equal(lost.points.every(p=>p.unavailable&&p.observedAt===null),true);
- const old=await fetchRoadPavement(fail,url=>url.includes('/d3/')?csv:fail(),db,now+1800000);
+ const old=await fetchRoadPavement(fail,url=>url.includes('/d3/')?csv:fail(),db,now+1800000,[]);
  assert.equal(old.coverage.expired,2);assert.equal(old.coverage.roadsideWeather,0);assert.equal(old.coverage.current,0);
 });
 test('XML can rescue an expired CSV independently of the observed source time',async()=>{
  const xml='<data><rwis><index>2</index><locationName>50EB at Riverton Barn</locationName><route>US-50</route><latitude>38.77388</latitude><longitude>-120.47116</longitude><inService>true</inService><recordDate>2026-12-28</recordDate><recordTime>18:04:04</recordTime><essPavementSensorEntry><essPavementSensorError>2</essPavementSensorError><essSurfaceStatus>4</essSurfaceStatus><essSurfaceTemperature>16</essSurfaceTemperature></essPavementSensorEntry></rwis></data>';
- const snapshot=await fetchRoadPavement(fail,url=>url.includes('/d10/')?fail():url.endsWith('.xml')?xml:csv.replaceAll('2026-12-28','2026-05-19'),null,now);
+ const snapshot=await fetchRoadPavement(fail,url=>url.includes('/d10/')?fail():url.endsWith('.xml')?xml:csv.replaceAll('2026-12-28','2026-05-19'),null,now,[]);
  assert.equal(snapshot.coverage.current,1);assert.equal(snapshot.coverage.expired,1);
  const r=snapshot.points.find(p=>!p.stale);assert.match(r.source,/\.xml$/);assert.equal(r.observedAt,'2026-12-29T02:04:04.000Z');
 });
@@ -104,7 +104,7 @@ test('retry the shorter archive and quarantine same-time source fault conflicts'
   if(!url.includes('/d3/'))throw Error();
   if(url.endsWith('.csv'))return csv;
   return '<data><rwis><index>2</index><locationName>50EB at Riverton Barn</locationName><recordDate>2026-12-28</recordDate><recordTime>18:03:04</recordTime><longitude>-120.47116</longitude><latitude>38.77388</latitude><route>US-50</route><inService>true</inService><essPavementSensorEntry><essPavementSensorError>4</essPavementSensorError><essSurfaceStatus>4</essSurfaceStatus><essSurfaceTemperature>16</essSurfaceTemperature></essPavementSensorEntry></rwis></data>';
- },null,now);
+ },null,now,[]);
  assert.equal(attempts,2);assert.equal(data.points[1].reason,'source disagreement');
  assert.equal(data.coverage.current,0);assert.equal(data.backup.rows[0].reason,'Caltrans fault');
 });
@@ -123,4 +123,43 @@ test('direct station fallback reuses the fault filters and keeps verified covera
  await p.run("recoverStationArchive(window.sample,()=>{window.called=true})");
  assert.equal(p.run('window.called'),null);
  assert.match(p.run('pavementArchive(window.sample)'),/Download Sierra station CSV/);
+});
+
+test('known pavement station inventory survives total outage and a valid empty archive retries',async()=>{
+ const header='station,obtime,tmpf,tfs0,tfs0_text,tfs1,tfs1_text,tfs2,tfs2_text,tfs3,tfs3_text';
+ let attempts=0;const data=await fetchRoadPavement(fail,async url=>{
+  if(url.includes('mesonet')){attempts++;return header;}
+  throw Error('outage');
+ },null,now);
+ assert.equal(attempts,2);assert.equal(data.coverage.total,12);assert.equal(data.coverage.current,0);
+ assert.ok(data.points.every(r=>r.observedAt===null&&r.unavailable&&!r.conditions.length));
+ assert.equal(data.backup.unavailable,false);
+ assert.equal(data.points.find(r=>r.stationId==='CD027').reason,'expected station not listed');
+});
+test('Caltrans FF-delimited text recovers a timestamped station while the other encodings omit it',async()=>{
+ const txt=csv.replaceAll('"','').replaceAll(',','\uFFFD');
+ const d=await fetchRoadPavement(fail,async url=>{if(url.includes('/d3/')&&url.endsWith('.txt'))return txt;throw Error('outage')},null,now);
+ assert.equal(d.coverage.total,12);assert.equal(d.coverage.current,1);
+ const r=d.points.find(p=>p.stationId==='CD043');
+ assert.equal(r.observedAt,'2026-12-29T02:03:04.000Z');assert.deepEqual(r.surfaceF,[34.9]);assert.match(r.source,/\.txt$/);
+});
+test('developer API is optional, requires documented fields and detects same-time disagreement without exposing key',async()=>{
+ const publicRow={...road,lastUpdated:pt,primaryCondition:'Chains required'};
+ const official={'Id':1,'AreaName':'Reno','RoadwayName':'I-580','LocationDescription':road.description,'Overall Status':'Dry','Secondary Conditions':[],LastUpdated:Date.parse('2026-12-29T01:49:00Z')/1000};
+ const read=async url=>url.includes('/api/v3/')?[official]:mock([publicRow])(url);
+ const d=await fetchNVEvidence(read,null,now,'TEST-SECRET');
+ const g=d.groups.find(g=>g.route==='I-580');
+ assert.equal(d.developerApi,'available');assert.equal(g.counts.current,0);assert.equal(g.segments[0].status,'Unknown');
+ assert.deepEqual(g.segments[0].sourceConflict,['Chains required','Dry']);assert.doesNotMatch(JSON.stringify(d),/TEST-SECRET/);
+ const newer=await fetchNVEvidence(async url=>url.includes('/api/v3/')?[{...official,'Overall Status':'Chains required',LastUpdated:official.LastUpdated+60}]:mock([publicRow])(url),null,now,'TEST-SECRET');
+ assert.equal(newer.groups.find(g=>g.route==='I-580').counts.current,1);
+ const failed=await fetchNVEvidence(mock([publicRow]),null,now,'TEST-SECRET');
+ assert.equal(failed.developerApi,'unavailable');assert.equal(failed.groups.find(g=>g.route==='I-580').counts.current,1);
+});
+test('missing Nevada listing keeps the previous inventory as explicitly unverified, including the source timestamp',async()=>{
+ const db=database();await fetchNVEvidence(mock([{...road,lastUpdated:pt,primaryCondition:'Chains required'}]),db,now);
+ const d=await fetchNVEvidence(mock([]),db,now+60000);
+ const g=d.groups.find(g=>g.route==='I-580');
+ assert.equal(g.unavailable,true);assert.equal(g.counts.current,0);assert.equal(g.counts.expired,1);
+ assert.equal(g.segments[0].missingFromLatest,true);assert.equal(g.segments[0].observedAt,'2026-12-29T01:49:00.000Z');
 });

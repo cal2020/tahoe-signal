@@ -1,11 +1,11 @@
 import {nwsRangeTime} from './forecast-ranges.js';
 import {snowfallInterval} from './observations.js';
 
-// Caltrans District 3 CCTV reference points on each highway. Elevation comes
-// from the NWS grid returned for that point, never from the camera label.
+// Road reference points and independent NWS grid elevations. Nearby terrain
+// is a comparison, never a corrected or measured road forecast.
 const highwayPasses=[
  {road:'80',name:'Donner Summit',lat:39.3390,lon:-120.3477,roadElevationFt:7239,elevationSource:'https://townoftruckee.com/DocumentCenter/View/969/Town-Council-Handbook-PDF#page=6'},
- {road:'50',name:'Echo Summit',lat:38.8132,lon:-120.0293,roadElevationFt:7382,elevationSource:'https://roadsign.pictures/feature/4022/'}
+ {road:'50',name:'Echo Summit',lat:38.8132,lon:-120.0299,roadElevationFt:7382,elevationSource:'https://mesonet.agron.iastate.edu/sites/site.php?network=CA_RWIS&station=CD029'}
 ];
 const passHour=3600000;
 function passCurrent(issued,now){
@@ -52,15 +52,23 @@ function passWarnings(response,now){
 }
 export async function fetchPassWeather(fetchJSON,now=Date.now()){
  const safe=async url=>{try{return await fetchJSON(url)}catch{return null}};
+ const gridAt=async(lat,lon)=>{
+  const key=lat.toFixed(4)+','+lon.toFixed(4),point=await safe('https://api.weather.gov/points/'+key),p=point?.properties;
+  if(!['REV','STO'].includes(p?.gridId)||![p.gridX,p.gridY].every(v=>Number.isInteger(v)&&v>=0&&v<1000))return {unavailable:true,hours:[]};
+  const gridId=p.gridId+'/'+p.gridX+','+p.gridY,base='https://api.weather.gov/gridpoints/'+gridId;
+  const [hourly,grid]=await Promise.all([safe(base+'/forecast/hourly'),safe(base)]);
+  return {...passHours(hourly?.properties,grid?.properties,+now),gridId};
+ };
  const passes=await Promise.all(highwayPasses.map(async pass=>{
   const {lat,lon}=pass,key=lat.toFixed(4)+','+lon.toFixed(4);
   const source='https://forecast.weather.gov/MapClick.php?lat='+lat+'&lon='+lon;
-  const [point,alerts]=await Promise.all([safe('https://api.weather.gov/points/'+key),safe('https://api.weather.gov/alerts/active?point='+key)]);
-  const p=point?.properties,out={...pass,source,...passWarnings(alerts,now)};
-  if(!['REV','STO'].includes(p?.gridId)||![p.gridX,p.gridY].every(v=>Number.isInteger(v)&&v>=0&&v<1000))return {...out,unavailable:true,hours:[]};
-  const base='https://api.weather.gov/gridpoints/'+p.gridId+'/'+p.gridX+','+p.gridY;
-  const [hourly,grid]=await Promise.all([safe(base+'/forecast/hourly'),safe(base)]);
-  const forecast=passHours(hourly?.properties,grid?.properties,+now);return {...out,...forecast,gridElevationDifferenceFt:Number.isFinite(forecast.elevationFt)?forecast.elevationFt-pass.roadElevationFt:null};
+  const nearby=pass.road==='50'?{lat:38.8032,lon:-120.0299,location:'About 0.7 mi south of the road sensor'}:null;
+  const [forecast,alerts,alternative]=await Promise.all([gridAt(lat,lon),safe('https://api.weather.gov/alerts/active?point='+key),nearby?gridAt(nearby.lat,nearby.lon):null]);
+  const delta=Number.isFinite(forecast.elevationFt)?forecast.elevationFt-pass.roadElevationFt:null;
+  const compareDelta=Number.isFinite(alternative?.elevationFt)?alternative.elevationFt-pass.roadElevationFt:null;
+  const comparison=nearby&&!alternative.unavailable&&alternative.gridId!==forecast.gridId&&compareDelta!==null&&(delta===null||Math.abs(compareDelta)<Math.abs(delta))?
+   {...nearby,...alternative,gridElevationDifferenceFt:compareDelta,source:'https://forecast.weather.gov/MapClick.php?lat='+nearby.lat+'&lon='+nearby.lon}:null;
+  return {...pass,source,...passWarnings(alerts,now),...forecast,gridElevationDifferenceFt:delta,...(nearby?{comparison}: {})};
  }));
  return {retrievedAt:new Date(now).toISOString(),passes};
 }
