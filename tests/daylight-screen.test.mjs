@@ -29,3 +29,13 @@ test('pass screen explicitly distinguishes forecast candidate from a departure o
  a.clock.now+=2*hour;
  assert.doesNotMatch(a.run('passWindowMarkup('+JSON.stringify(p)+',Date.now())'),/Earliest lower-hazard/);
 });
+
+
+test('a cached candidate stops being eligible when the independent gust grid expires, despite a fresh hourly issue',async()=>{
+ const a=page({now:new Date(now).toISOString()});await a.settle();
+ const p=pass([sample(1),sample(2),sample(3),sample(4)],{gridIssuedAt:new Date(now-12*hour+5*60000).toISOString()});
+ p.weatherScreen=screenPassForecast(p,now);
+ assert.match(a.run('passWindowMarkup('+JSON.stringify(p)+',Date.now())'),/Earliest lower-hazard daylight/);
+ a.clock.now+=6*60000;
+ assert.match(a.run('passWindowMarkup('+JSON.stringify(p)+',Date.now())'),/No verified daylight pass window.*Gust grid stale/);
+});
