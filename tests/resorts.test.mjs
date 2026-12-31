@@ -8,6 +8,16 @@ const cfg={email_enabled:1,roads:'["80"]',resorts:'["heavenly","kirkwood"]',reso
 const lift=()=>({ok:true,...parseLiftFeed(fixture('heavenly'),'heavenly')});
 const result=(l=lift(),posts=[])=>({resorts:[{id:'heavenly',observedAt:new Date().toISOString(),lift:l,relay:{ok:true,posts,source:'https://lists.merlins.org/archives/hvconditions/2026-November.txt'}}]});
 const post=(id,text)=>({messageId:'<'+id+'@test.invalid>',publishedAt:new Date().toISOString(),text,categories:postCategories(text),source:'https://lists.merlins.org/archives/hvconditions/2026-November.txt',sourceLabel:'Marc Merlin conditions relay'});
+test('a resort comparison requires every archived feed and a recent prior sample',async()=>{
+ const DB=database(),env={DB},base=Date.now()-20*60000,at=m=>new Date(base+m*60000).toISOString();
+ const sample=(m,issue=m,ids=['heavenly','kirkwood','northstar','palisades'])=>({resorts:ids.map(id=>({...result().resorts[0],id,observedAt:at(m),lift:{...lift(),issuedAt:at(issue)}}))});
+ assert.equal((await recordResortData(env,sample(0),cfg)).comparisonComplete,false);
+ assert.equal((await recordResortData(env,sample(5),cfg)).comparisonComplete,true);
+ assert.equal((await recordResortData(env,sample(6,4),cfg)).comparisonComplete,false);
+ assert.equal((await recordResortData(env,sample(20),cfg)).comparisonComplete,false);
+ assert.equal((await recordResortData(env,sample(21,21,['heavenly']),cfg)).comparisonComplete,false);
+ assert.equal(DB.sql.prepare('SELECT COUNT(*) n FROM email_outbox').get().n,0);
+});
 test('official feeds retain exact statuses and reported lift counts',()=>{let h=parseLiftFeed(fixture('heavenly'),'heavenly'),k=parseLiftFeed(fixture('kirkwood'),'kirkwood');assert.equal(h.total,27);assert.equal(k.total,6);assert.equal(h.lifts[0].status,'Scheduled');assert.throws(()=>parseLiftFeed(fixture('heavenly'),'kirkwood'));assert.throws(()=>parseLiftFeed('<h1>Access denied</h1>','heavenly'))});
 test('lift parser handles braces in JSON strings without executing script',()=>{let data={IsSuccessful:true,ResortId:7,Date:new Date().toISOString(),Lifts:[{Id:1,Name:'Lift } name',Status:'Open'}]};let parsed=parseLiftFeed('<script>FR.TerrainStatusFeed = '+JSON.stringify(data)+'; throw Error("must not execute");</script>','heavenly');assert.equal(parsed.open,1)});
 test('operations relay preserves source dates and distinguishes roads from uphill access',()=>{let mbox='From test Fri Nov 27 08:00:00 2026\nDate: Fri, 27 Nov 2026 08:00:00 -0800\nMessage-ID: <one@test.invalid>\n\n[2026-11-27 08:00:00] {"Kirkwood Conditions - Parking lot FULL; Meadows Drive road closed":""}|\n';let p=parseRelay(mbox,'https://source.test/archive.txt');assert.equal(p.length,1);assert.equal(p[0].publishedAt,'2026-11-27T16:00:00.000Z');assert.deepEqual(p[0].categories,['parking','access']);assert.deepEqual(postCategories('Uphill access is OPEN'),['operations'])});

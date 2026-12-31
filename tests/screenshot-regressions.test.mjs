@@ -80,6 +80,9 @@ test('Northstar shows separate source publication and retrieval timestamps plus 
  assert.match(t,/Snow report · Dec 30(?: at|,) 6:12 AM.*Source report over 4h old.*Source checked Dec 30(?: at|,) 12:58 PM/);
  assert.match(html,/<td data-label="24h snow">[\s\S]*?Snow reports differ[\s\S]*?earlier 26″ vs latest 23″/);
  assert.equal((t.match(/Same report timestamp discrepancy/g)||[]).length,1);
+ const evidence=a.run("wxEvidence(wxInfo('northstar'),'Northstar')");
+ assert.match(evidence,/<div>24h <strong class="wx-flag">Disputed<\/strong>.*earlier 26″ vs latest 23″/);
+ assert.doesNotMatch(evidence,/<div>24h <span class="wx-value">23″/);
  assert.match(a.run('sixAreaTable()'),/Refresh mountain reports/);
 });
 test('a successful GPS update has persistent visible feedback even when coordinates do not change',async()=>{

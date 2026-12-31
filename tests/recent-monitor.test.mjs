@@ -11,12 +11,33 @@ test('a burst of highway updates cannot displace resort changes or expose privat
  event.run('old','resort:rose',at(190),'lift-change');
  event.run('initial','resort:rose',at(2),'lift-baseline');
  const run=DB.sql.prepare('INSERT INTO monitor_runs(id,started,finished,status,detail) VALUES(?,?,?,?,?)');
- run.run('one',at(3),at(2),'partial',JSON.stringify({unavailableRoads:['nv:I-80','private'],incomplete:['nv:I-80','50'],other:'private'}));
+ run.run('one',at(3),at(2),'partial',JSON.stringify({changes:0,comparisonComplete:true,unavailableRoads:['nv:I-80','private'],incomplete:['nv:I-80','50'],resorts:{failed:['northstar:operations','private']},other:'private'}));
  run.run('two',at(1),null,'running','private');
  const d=await (await monitorAPI(new Request('https://example.org/api/monitor/latest'),{DB})).json();
  assert.deepEqual(d.latest.map(e=>e.id),['road1','road2','road3','lift']);
  assert.deepEqual(d.lastRun.gaps,['50','nv:I-80']);assert.equal(d.lastRun.status,'partial');
+ assert.deepEqual(d.lastRun.resortGaps,['northstar:operations']);assert.equal(d.lastRun.changes,0);assert.equal(d.lastRun.comparisonComplete,false);
  assert.doesNotMatch(JSON.stringify(d),/private/);
+});
+test('a completed receipt only certifies zero changes when explicitly comparable; old receipts are unknown',async()=>{
+ const DB=database(),at=n=>new Date(Date.now()-60000*n).toISOString();
+ const run=DB.sql.prepare('INSERT INTO monitor_runs(id,started,finished,status,detail) VALUES(?,?,?,?,?)');
+ const read=async()=> (await (await monitorAPI(new Request('https://example.org/api/monitor/latest'),{DB})).json()).lastRun;
+ run.run('legacy',at(5),at(4),'ok',JSON.stringify({changes:0}));
+ assert.equal((await read()).comparisonComplete,false);
+ run.run('verified',at(3),at(2),'ok',JSON.stringify({changes:0,comparisonComplete:true,resorts:{failed:[]}}));
+ assert.equal((await read()).comparisonComplete,true);
+ run.run('malformed',at(1),at(0),'ok',JSON.stringify({changes:null,comparisonComplete:true}));
+ assert.equal((await read()).comparisonComplete,false);assert.equal((await read()).changes,null);
+});
+test('zero archived changes does not mean unchanged if a source or baseline is missing',async()=>{
+ const p=page({now:'2026-12-31T04:00:00Z'});await p.settle();
+ p.run("Object.assign(state,{latestError:false,latestLoading:false,latestCheckedAt:Date.now(),latestObserved:new Date().toISOString(),latestStatus:'partial',latestGaps:['nv:I-80'],latestResortGaps:['northstar:operations'],latestChangeCount:0,latestComparisonComplete:false,latestServerEvents:[]})");
+ let html=p.run('wxRecent()');assert.match(html,/Northstar operations.*0 changes recorded.*Changes may be missing/);assert.doesNotMatch(html,/No changes in the verified/);
+ p.run("Object.assign(state,{latestStatus:'ok',latestGaps:[],latestResortGaps:[]})");
+ html=p.run('wxRecent()');assert.match(html,/Complete comparison not verified/);assert.doesNotMatch(html,/No changes in the verified/);
+ p.run('state.latestComparisonComplete=true');html=p.run('wxRecent()');assert.match(html,/No changes in the verified archive comparison/);assert.match(html,/four resort feeds.*Snow reports, forecasts and individual mountain status have separate check times/);
+ p.run('state.latestError=true');assert.doesNotMatch(p.run('wxRecent()'),/No changes in the verified/);
 });
 test('missing coverage remains visible with events and after a failed refresh',async()=>{
  const p=page({now:'2026-12-31T04:00:00Z'});await p.settle();

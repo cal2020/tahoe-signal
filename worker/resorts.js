@@ -114,11 +114,14 @@ const recentPublicPostsSQL="SELECT * FROM road_events WHERE road=? AND kind IN (
 export async function recordResortData(env,result,cfg){
  const db=env.DB,resorts=result.resorts.filter(r=>RESORTS[r.id]),keys=new Set();
  for(const r of resorts){const key='resort:'+r.id;keys.add(key);keys.add(key+':relay');for(const p of r.relay?.posts||[])if(p.snapshot)keys.add(key+':snapshot:'+(p.snapshotKey||p.categories.join(',')))}
- if(!keys.size)return {changes:0,failed:[]};
+ if(!keys.size)return {changes:0,failed:[],comparisonComplete:false};
  // Primary-key seeks are independent of retained history size. One JSON bind
  // also keeps large feeds below D1's bound-parameter limit.
  const prior=await rsRows(db,'SELECT * FROM road_state WHERE road IN (SELECT value FROM json_each(?))',JSON.stringify([...keys]));
  const states=new Map(prior.map(s=>[s.road,s])),statements=[],candidates=[],failed=[],relayUpdates=new Map(),cacheEntries=new Map(),seedResorts=[];let changes=0;
+ // A first observation, a recovered gap, or an older cached lift response
+ // cannot establish that nothing changed between two complete checks.
+ const compared=new Set();
  for(const r of resorts){
   const config=RESORTS[r.id],key='resort:'+r.id,old=states.get(key),relayKey=key+':relay',relayOld=states.get(relayKey);
   // Resort sites sometimes serve an older cached page. Older news is not a change (PR #20),
@@ -135,6 +138,8 @@ export async function recordResortData(env,result,cfg){
   }
   const storedIssuedAt=Date.parse(oldReport?.issuedAt),recent=Date.parse(r.observedAt)-Date.parse(old?.observed)<=1800000&&storedIssuedAt<=Date.now()+300000;
   const staleLift=r.lift.ok&&recent&&Date.parse(r.lift.issuedAt)<storedIssuedAt;
+  const comparable=state=>state&&Number.isFinite(Date.parse(state.observed))&&Date.parse(r.observedAt)>=Date.parse(state.observed)&&Date.parse(r.observedAt)-Date.parse(state.observed)<=600000;
+  if(r.lift.ok&&!staleLift&&r.relay.ok&&Number.isFinite(Date.parse(r.lift.issuedAt))&&Date.parse(r.lift.issuedAt)<=Date.parse(r.observedAt)+60000&&Array.isArray(oldReport?.lifts)&&comparable(old)&&comparable(relayOld))compared.add(r.id);
   if(staleLift){}else if(r.lift.ok){
    const snapshot={...r.lift,id:r.id,source:config.liftSource,observedAt:r.observedAt};delete snapshot.ok;
    const report=JSON.stringify(snapshot),hash=await rsHash(JSON.stringify(r.lift.lifts)),id=crypto.randomUUID();
@@ -193,7 +198,7 @@ export async function recordResortData(env,result,cfg){
  // The relay hash, snapshot checkpoints, immutable events and notices commit
  // together. A failed batch cannot hide an unrecorded post on the next check.
  if(statements.length)await db.batch(statements);
- return {changes,failed};
+ return {changes,failed,comparisonComplete:failed.length===0&&Object.keys(RESORTS).every(id=>compared.has(id))};
 }
 export async function resortStatus(env){
  const keys=Object.keys(RESORTS).flatMap(id=>['resort:'+id,'resort:'+id+':relay']),states=await rsRows(env.DB,'SELECT * FROM road_state WHERE road IN ('+keys.map(()=>'?').join(',')+')',...keys);
