@@ -31,3 +31,38 @@ test('alternate evidence ages off screen without promoting a sign or probe to ve
  assert.match(render(),/CHAINS OR.*SR-207/);assert.match(render(),/35.1°F/);
  p.clock.now+=31*60000;assert.doesNotMatch(render(),/CHAINS OR|35.1°F/);
 });
+test('crossroad mentions in the posting location do not assign a sign to the wrong road',()=>{
+ const crossed={...sign,name:'SR-431 (Mt. Rose) SB WA24.0 (E of I-580)',message:'TRUCKS PROHIBITED OVER SUMMIT',message2:''};
+ assert.equal(nvSigns('I-580',list(crossed),now).length,0);
+ assert.equal(nvSigns('SR-431',list(crossed),now).length,1);
+ const elsewhere={...sign,name:'I-580 SB MM17.4 (N of Damonte Ranch)',message:'SR-431 MT ROSE TRUCKS PROHIBITED',message2:''};
+ assert.equal(nvSigns('I-580',list(elsewhere),now).length,0);
+ assert.equal(nvSigns('SR-431',list(elsewhere),now).length,1);
+});
+test('fresh official truck-closure signs surface in summaries and trip planning without claiming a passenger closure',async()=>{
+ const p=page({now:new Date(now).toISOString()});await p.settle();
+ const truck={id:'70259',place:'I-80 WB MM11.6 (E of McCarran)',direction:'Westbound',phases:['I-80 CLOSED TO ALL TRUCKS AT GOLD RANCH EXIT 1'],observedAt:new Date(now-60000).toISOString()};
+ const group={route:'I-80',segments:[{status:'No Report',segment:'State line'}],signs:{unavailable:false,rows:[truck]}};
+ const get=(g=group,failed=false)=>p.run('nvForegroundHeadline('+JSON.stringify(g)+','+failed+')');
+ const h=get();assert.equal(h.tone,'advisory');assert.equal(h.passageUnverified,false);assert.match(h.label,/511 sign: I-80 CLOSED TO ALL TRUCKS AT GOLD RANCH EXIT 1.*posted I-80 WB MM11.6.*10:19 AM/i);
+ assert.match(p.run('nvBriefRoad('+JSON.stringify(group)+',false)'),/CLOSED TO ALL TRUCKS/);
+ p.run('supplementalState.nevada={data:'+JSON.stringify({retrievedAt:new Date(now).toISOString(),groups:[group]})+'}');
+ p.run('renderTodayRoads([])');
+ assert.match(p.run("tsq('#roadStatNote').textContent"),/I-80 CLOSED TO ALL TRUCKS AT GOLD RANCH EXIT 1/);
+ assert.match(p.run("tsq('#statusBanner').innerHTML"),/unverified/);
+ const gate=p.run("tripRoadGate(['I-80'],'northstar')");
+ assert.match(gate,/Restrictions or advisories: I-80 NV .*CLOSED TO ALL TRUCKS.*Unverified coverage/s);assert.doesNotMatch(gate,/Closure or hold reported|No closure flagged/);
+ const broad={...group,signs:{rows:[{...truck,phases:['I-80 CLOSED AT GOLD RANCH EXIT 1']}]}};
+ assert.equal(get(broad).passageUnverified,true);assert.notEqual(get(broad).tone,'closure');
+ p.run('supplementalState.nevada.data.groups='+JSON.stringify([broad]));
+ assert.match(p.run("tripRoadGate(['I-80'],'northstar')"),/^Passage unverified on I-80 NV/);
+ assert.equal(get({...group,segments:[{status:'Road Closed',observedAt:truck.observedAt,segment:'Reno',sourceStale:false}]}).tone,'closure');
+ const old={...group,segments:[{status:'Road Closed',observedAt:new Date(now-48*3600000).toISOString(),segment:'Reno'}]};
+ assert.match(p.run('nvBriefRoad('+JSON.stringify(old)+',false)'),/Earlier closure · current unknown/);
+ assert.equal(get({...group,signs:{rows:[{...truck,phases:['I-80 ALL LANES CLOSED','TRUCKS PROHIBITED']}]}}).passageUnverified,true);
+ assert.equal(get(group,true).signNotice,undefined);
+ assert.equal(get({...group,signs:{rows:[{...truck,observedAt:new Date(now+60000).toISOString()}]}}).signNotice,undefined);
+ assert.equal(get({...group,route:'I-580'}).signNotice,undefined);
+ assert.equal(get({...group,signs:{unavailable:true,rows:[truck]}}).signNotice,undefined);
+ p.clock.now+=16*60000;assert.equal(get().signNotice,undefined);
+});
