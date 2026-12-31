@@ -2120,7 +2120,7 @@ function tripDirections(area,base,origin,reverse=false){
  return 'https://www.google.com/maps/dir/?api=1&travelmode=driving'+(reverse?'&origin='+encodeURIComponent(target)+'&destination='+encodeURIComponent(origin):(origin?'&origin='+encodeURIComponent(origin):'')+'&destination='+encodeURIComponent(target));
 }
 function tripSelectOptions(choices,pick){return Object.entries(choices).map(([id,label])=>'<option value="'+esc(id)+'"'+(String(pick)===id?' selected':'')+'>'+esc(label)+'</option>').join('')}
-const budgetLabels={closureAt:'Posted closure on ski date · PT',drive:'Drive to lot',delay:'Road delay',cross:'Drive to pass before delay',park:'Find parking',walk:'Walk or shuttle',queue:'First lift queue',startBack:'Start transfer · PT',transfer:'Transfer minutes to last ride',reserve:'Extra transfer buffer',first:'Earliest lift · PT',last:'Last connector · PT',exit:'Back at car · PT'};
+const budgetLabels={closureAt:'Posted closure on ski date · PT',drive:'Drive to lot',delay:'Road delay',cross:'Drive to pass before delay',park:'Find parking',walk:'Walk or shuttle',queue:'First lift queue',startBack:'Start transfer · PT',transfer:'Transfer minutes to last ride',reserve:'Extra transfer buffer',first:'Earliest lift · PT',last:'Last connector · PT',toCar:'Wait, ride and walk from connector to car · minutes',exit:'Back at car · PT'};
 const tripBudget=Object.fromEntries([...Object.keys(budgetLabels),'ticket','lot'].map(k=>[k,'']));
 const budgetTime=k=>['first','last','exit','startBack','closureAt'].includes(k);
 const confirmations={'':'Unconfirmed',yes:'Confirmed by me',no:'Blocked / unavailable'};
@@ -2144,7 +2144,9 @@ function skiBudget(day,roads){
  const departure=tripInstant(...tripChoices.departure.split('T')),target=tripInstant(day,dayPlan.arrival);
  const eta=tripLotEstimate(),arrival=Number.isFinite(eta)?eta:target;
  const first=Math.max(arrival+n('park')+n('walk'),tripInstant(day,b.first))+n('queue');
- const exit=tripInstant(day,b.exit),last=tripInstant(day,b.last),end=Math.min(exit,last)-n('transfer')-n('reserve');
+ const exit=tripInstant(day,b.exit),last=tripInstant(day,b.last);
+ // Meeting the last ride at its departure minute is too late.
+ const end=Math.min(exit-n('toCar'),last-60000)-n('transfer')-n('reserve');
  const startBack=tripInstant(day,b.startBack),early=startBack+n('transfer'),late=early+n('reserve');
  const notes=['Pass · '+confirmations[b.ticket]+' / Parking · '+confirmations[b.lot]];
  if(Number.isFinite(late)&&Number.isFinite(last)){
@@ -2161,8 +2163,15 @@ function skiBudget(day,roads){
  else if(unresolved)notes.push('Closure timing unknown. Check the closure time and enter departure, drive to pass and road delay (0 if none).');
  if(withhold)notes.push('Ski-time estimate withheld. Verify the route before leaving.');
  if(!withhold&&Number.isFinite(first))notes.push('Estimated first ride '+stamp(first));
- if(Number.isFinite(end))notes.push('Start return by '+stamp(end)+' or earlier if resort limits apply.');
- if(Number.isFinite(end-first)&&!withhold&&dayPlanDate(first)===day&&![b.ticket,b.lot].includes('no'))notes.push(end<=first?'No time left before return.':Math.floor((end-first)/60000)+' min maximum ski window before further waits or holds. Return route unverified.');
+ if(Number.isFinite(exit)&&b.toCar==='')notes.push('Enter the wait, ride and walk from connector to car to calculate your return deadline. Enter 0 only if you are already at the car at that point.');
+ const missed=startBack>end,windowEnd=Number.isFinite(startBack)?Math.min(end,startBack):end;
+ if(Number.isFinite(end)){
+  if(dayPlanDate(end)!==day)notes.push('Return would need to start before the ski date. Check your times.');
+  else notes.push('Start return by '+stamp(end)+' or earlier if resort limits apply.');
+  if(missed)notes.push('Your planned transfer starts too late for the connector or car deadline. Move it earlier.');
+ }
+ if(Number.isFinite(late+n('toCar'))&&late<last)notes.push('Estimated return to car with buffer '+stamp(late+n('toCar'))+(late+n('toCar')>exit?' · After your car deadline.':'.')+' Transport unverified.');
+ if(Number.isFinite(windowEnd-first)&&!missed&&!withhold&&dayPlanDate(first)===day&&![b.ticket,b.lot].includes('no'))notes.push(windowEnd<=first?'No time left before return.':Math.floor((windowEnd-first)/60000)+' min maximum ski window before further waits or holds. Return route unverified.');
  if(Number.isFinite(first)&&dayPlanDate(first)!==day)notes.push('Arrival does not match the ski date. Check trip times.');
  if(!invalidOrder&&Number.isFinite(crossing)){
   if(Number.isFinite(cutoff))notes.push(crossing>=cutoff?'Crossing at or after your entered closure. Stop and verify an alternative before the junction.':'Estimated crossing before your entered closure. Check for changes before the junction.');
@@ -2463,7 +2472,7 @@ function tripWorkspaceChange(key,value){
   if(tripChoices.area!=='heavenly'||!['stage','boulder'].includes(tripChoices.base)||!['','transit','lodge'].includes(value))return false;
   if(value!==tripChoices.returnPickup){
    tripChoices.returnPickup=value;
-   for(const k of ['startBack','transfer','reserve','last','exit'])tripBudget[k]='';
+   for(const k of ['startBack','transfer','reserve','last','toCar','exit'])tripBudget[k]='';
   }
   return true;
  }
