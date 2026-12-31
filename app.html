@@ -672,6 +672,17 @@ function checkpointTime(point){
  return roadRecordTimes.get(stamp);
 }
 function checkpointPlace(p){return [p.direction,p.name].filter(Boolean).join(' · ')||'Checkpoint'}
+// Caltrans locates both Hobart Mills checkpoints at Nevada County SR-89
+// postmile 5, north of the Tahoe/Truckee corridor. Prosser Dam Road at
+// postmile R0.85 is the Truckee approach and remains in scope.
+function checkpointInRoadScope(route,name){
+ return route!=='SR-89'||!/^Hobart Mills(?:\s*-\s*ECC only)?$/i.test(String(name||'').trim());
+}
+function scopeExcludedControl(id,line){
+ if(id!=='89')return false;
+ const match=String(line||'').replace(/^Prior restriction unverified · /,'').match(/^(?:RC|ROAD CLOSED|HT|R-[123]|R-1M|MIN|MAX|TTSD|TS|TTA|TTS|ESC|VM|W) · (?:North|South) · (.+)$/i);
+ return !!match&&!checkpointInRoadScope('SR-89',match[1]);
+}
 // Caltrans districts whose checkpoints cover each highway.
 const checkpointDistricts={'80':[3],'50':[3],'88':[3,10],'89':[3,10],'267':[3],'28':[3]};
 function checkpointCode(value){const code=String(value||'').trim().toUpperCase();return code==='ROAD CLOSED'?'RC':code;}
@@ -679,14 +690,14 @@ const knownCheckpoint=/^(?:R-[0-3]|R-1M|HT|RC|MIN|MAX|TTSD|TS|TTA|TTS|ESC|VM|W)$
 function checkpointsVerified(id,feed,route){
  const data=feed?.data;if(!Array.isArray(data?.points)||!mapFresh(data.retrievedAt,30))return false;
  if((data.districts||[]).some(d=>d.unavailable&&checkpointDistricts[id].includes(d.district)))return false;
- const points=data.points.filter(p=>p?.route===route);
+ const points=data.points.filter(p=>p?.route===route&&checkpointInRoadScope(route,p.name));
  return points.length>0&&points.every(p=>knownCheckpoint.test(checkpointCode(p.status))&&mapFresh(checkpointTime(p),30));
 }
 function reconcileCheckpointStatus(r,feed,route,closureLabel,showTime){
  if(!r||r.displayReady)return r;
  const current=!r.failedRefresh&&!r.stale&&!['unavailable','loading'].includes(r.status)&&mapFresh(r.fetchedAt,30);
  const base=current||r.status==='loading'?r:{...r,status:'unavailable',report:'Current highway report unavailable. Verify with Caltrans.'};
- const points=feed?.data?.points?.map(p=>({...p,status:checkpointCode(p.status)}));
+ const points=feed?.data?.points?.filter(p=>checkpointInRoadScope(p?.route,p?.name)).map(p=>({...p,status:checkpointCode(p.status)}));
  const released=/traffic is no longer being held/i.test(base.report);
  const hold=base.status==='hold'||/traffic is being held/i.test(base.report);
  if(base.status==='clear'&&(!feed||feed.pending&&!feed.failed&&!feed.data))return {...base,status:'loading',report:'Checking Caltrans checkpoints…'};
@@ -768,12 +779,13 @@ function reconcileCheckpointStatus(r,feed,route,closureLabel,showTime){
 }
 // A new read from a different point cannot release a previously restricted direction.
 const deviceRoadRank={closure:4,hold:3,chains:2,advisory:1,report:0,clear:0};
-const deviceControlLines=report=>String(report||'').split('\n').map(l=>l.replace(/^Prior restriction unverified · /,'')).filter(l=>/^(RC|HT|R-[123]|MIN|MAX|TTSD|TS) · .+/.test(l));
+const deviceControlLines=(report,id)=>String(report||'').split('\n').map(l=>l.replace(/^Prior restriction unverified · /,'')).filter(l=>/^(RC|HT|R-[123]|MIN|MAX|TTSD|TS) · .+/.test(l)&&!scopeExcludedControl(id,l));
 // Keep the point's clock separate from the highway bulletin and fetch time.
 function holdEvidence(previous,feed,route,complete){
  const history={...previous?.holdTimes},released={...previous?.holdReleases};
+ for(const key of new Set([...Object.keys(history),...Object.keys(released)]))if(!checkpointInRoadScope(route,key.split(' · ').slice(1).join(' · '))){delete history[key];delete released[key]}
  if(complete){
-  const points=feed.data.points.filter(p=>p.route===route);
+  const points=feed.data.points.filter(p=>p.route===route&&checkpointInRoadScope(route,p.name));
   for(const p of points){
    const key=checkpointPlace(p),at=checkpointTime(p);
    if(!p.direction||!p.name||!at)continue;
@@ -804,11 +816,11 @@ function roadDisplayEvidence(r){
  const row=reconcileCheckpointStatus(r,feed,route,base=>roadStatusLabel(base),at=>dateTime(at));
  if(!route||!row||row.status==='loading'||row.displayLabel==='Checkpoints not verified')return row;
  const previous=feed?.lastVerified?.find(x=>x.id===r.id);
- const earlier=[...new Set([...deviceControlLines(previous?.report),...deviceControlLines(r.report)])];
+ const earlier=[...new Set([...deviceControlLines(previous?.report,r.id),...deviceControlLines(r.report,r.id)])];
  if(!earlier.length&&!previous)return row;
  const complete=!feed?.failed&&checkpointsVerified(r.id,feed,route);
  const {holdTimes,holdReleases}=holdEvidence(previous,feed,route,complete);
- const checked=new Set(complete?feed.data.points.filter(p=>p.route===route).map(checkpointPlace):[]);
+ const checked=new Set(complete?feed.data.points.filter(p=>p.route===route&&checkpointInRoadScope(route,p.name)).map(checkpointPlace):[]);
  // A repeated or older R-0 cannot resolve a later observed hold.
  for(const place of Object.keys(holdTimes))if(complete&&feed.data.points.some(p=>p.route===route&&checkpointPlace(p)===place&&p.status==='R-0'))checked.delete(place);
  const active=(row.points||[]).map(p=>p.status+' · '+checkpointPlace(p));
@@ -1859,6 +1871,16 @@ function withChpCoverage(old,road){
 // source coverage alone must not become a traffic or reopening alert.
 function coverageOnly(old,road){
  if(!old?.report||!road?.report)return false;
+ // A scope correction is not a physical reopening. Ignore only the
+ // removed, explicitly identified remote checkpoint(s), and only when
+ // road status and every other notice still match. Derived chain counts
+ // can change with the scoped checkpoint set.
+ const id=road.id||road.road;
+ const oldRows=old.report.split('\n'),newRows=road.report.split('\n');
+ if(old.status===road.status&&oldRows.some(line=>scopeExcludedControl(id,line))&&!newRows.some(line=>scopeExcludedControl(id,line))){
+  const canon=rows=>rows.filter(line=>!scopeExcludedControl(id,line)).map((line,i)=>i===0||line.startsWith('Caltrans QuickMap · ')?line.replace(/(R-[123] at )\d+ checkpoints?/g,'$1[scoped checkpoints]'):line).sort();
+  if(JSON.stringify(canon(oldRows))===JSON.stringify(canon(newRows)))return true;
+ }
  const reports=[old.report,road.report];
  const restrictionGap=reports.some(s=>s.includes(priorRestriction));
  const incidentGap=reports.some(s=>s.includes(priorIncident)||s.includes(chpGap)||s.includes(chpOnlyGap));
@@ -1895,7 +1917,7 @@ function rememberRoads(){
     // Keep the current checkpoint decisions stable when the server catches up.
     const decisions=(effective.points||[]).map(p=>p.status+' · '+checkpointPlace(p)).sort();
     const gaps=effective.missingControls||[];
-    const before=deviceControlLines(prior?.report);
+    const before=deviceControlLines(prior?.report,raw.id);
     if(prior&&gaps.length&&prior.status===effective.status&&decisions.every(d=>before.includes(d))&&
        before.every(d=>gaps.includes(d)||decisions.includes(d))&&prior.report.split('\n').filter(l=>l.startsWith('CHP ')).join('\n')===raw.report.split('\n').filter(l=>l.startsWith('CHP ')).join('\n')){
       roads.push({...prior,...times});continue;
