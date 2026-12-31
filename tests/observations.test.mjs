@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {parseSnotelCSV,corridorLocation,fetchChainPoints,parseChainText,fetchScopedCameras,fetchMountainForecasts} from '../worker/observations.js';
+import {parseSnotelCSV,corridorLocation,fetchChainPoints,parseChainText,decodeChainText,fetchScopedCameras,fetchMountainForecasts} from '../worker/observations.js';
 const ids=[1067,518,652,784,834,848];
 const header=['Date',...ids.flatMap(()=>['Snow Depth (in)','Snow Water Equivalent (in)'])].join(',');
 const csv=ids.map(id=>'#\tSNOTEL '+id+': source').join('\n')+'\n'+header+'\n2026-12-19 21:00,24,8,13,4,34,10,27,9,10,3,19,6\n2026-12-20 21:00,27,9,16,4.8,38,11.4,30,10.7,12,4,24,7.2\n2026-12-20 22:00,99,99,99,99,99,99,99,99,99,99,99,99';
@@ -134,4 +134,13 @@ test('a successfully fetched district with no scoped stations is not complete ro
  const r=await fetchChainPoints(async()=>({data:[{}]}),async()=>chainText(chainRow({route:'SR-32'})));
  assert.equal(r.points.length,0);
  assert.ok(r.districts.every(d=>d.unavailable));
+});
+
+test('official binary 0xff separators decode across chunk boundaries without UTF-8 replacement',()=>{
+ const raw=chainText(...Array.from({length:80},(_,i)=>chainRow({id:'station-'+i})));
+ const bytes=Uint8Array.from(raw,ch=>ch.charCodeAt(0));
+ assert.ok(bytes.length>8192);
+ const decoded=decodeChainText(bytes.buffer);
+ assert.equal(decoded,raw);
+ assert.equal(parseChainText(decoded,3).data.length,80);
 });
