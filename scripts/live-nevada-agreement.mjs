@@ -1,5 +1,6 @@
 // Independent source comparison of Nevada 511 road segment listings and
 // explicit, all-lane mainline closure notices. Do not import app parsers.
+import {nevadaAuditReader} from './nevada-audit-reader.mjs';
 // Agreement with stale agency reports is NOT evidence of current passage.
 import {pathToFileURL} from 'node:url';
 
@@ -167,29 +168,9 @@ export function compareNevada(segments,traffic,app,now=Date.now()){
  return {status:verified?'nevada-listing-agreement-verified':'nevada-listing-agreement-incomplete',scope:'Direct official listing values and explicit full-closure start/end only. Stale or missing segment observations remain unknown; no proof of clearance.',checkedAt:new Date(now).toISOString(),appRetrievedAt:app?.retrievedAt??null,groupCounts,segmentsMatched:segmentResults.filter(s=>s.state==='matched-source').length,segmentsTotal:segmentResults.length,closuresMatched:closureResults.filter(s=>s.state==='matched-source').length,closuresTotal:closureResults.length,closures:closureResults,issues,segmentDiscrepancies:segmentResults.filter(s=>s.state!=='matched-source')};
 }
 export async function checkLiveNevadaAgreement({fetcher=fetch,origin=ORIGIN,clock=Date.now}={}){
- const read=async url=>{try{const r=await fetcher(url,{signal:AbortSignal.timeout(25000),headers:{accept:'application/json','user-agent':'TahoeSignalAudit/1.0 (https://huckfinn.ai/tahoe)'}});return r.ok?await r.json():null}catch{return null}};
- // Independently check the count, pagination and duplicate identities.
- async function list(kind,query,hostname){
-  const rows=[],ids=new Set();let count=null;
-  for(let p=0;p<6;p++){
-   const u=new URL('https://'+hostname+'/List/GetData/'+kind);
-   u.searchParams.set('query',JSON.stringify({columns:[],order:[],start:rows.length,length:100,search:{value:query}}));u.searchParams.set('lang','en');
-   const d=await read(u);if(!Number.isSafeInteger(d?.recordsFiltered)||d.recordsFiltered<0||!Array.isArray(d.data)||count!==null&&count!==d.recordsFiltered)return null;count=d.recordsFiltered;
-   for(const r of d.data){const id=String(r.id??r.DT_RowId);if(!/^\d+$/.test(id)||ids.has(id))return null;ids.add(id);rows.push(r)}
-   if(rows.length===count)return rows;if(!d.data.length||rows.length>count)return null;
-  }
-  return null;
- }
- // The production 511 mirror is the same official publisher, not a
- // second witness. Retry only a failed whole list; never mix partial pages.
- async function official(kind,query){
-  const first=await list(kind,query,'www.nvroads.com');
-  if(first!==null)return {rows:first,host:'www.nvroads.com'};
-  const mirror=await list(kind,query,'prod-nv.ibi511.com');
-  return {rows:mirror,host:mirror!==null?'prod-nv.ibi511.com':null};
- }
+ const {read,official,failures}=nevadaAuditReader(fetcher);
  const [segments,traffic,app]=await Promise.all([official('RoadConditions','Reno'),official('traffic',''),read(origin+'/api/nevada-roads')]);
- return {...compareNevada(segments.rows,traffic.rows,app,clock()),officialHosts:{segments:segments.host,traffic:traffic.host,samePublisher:true}};
+ return {...compareNevada(segments.rows,traffic.rows,app,clock()),failures,officialHosts:{segments:segments.host,traffic:traffic.host,samePublisher:true}};
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
  const result=await checkLiveNevadaAgreement();console.log(JSON.stringify(result));if(result.status!=='nevada-listing-agreement-verified')process.exitCode=1;

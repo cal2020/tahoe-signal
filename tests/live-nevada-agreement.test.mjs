@@ -137,3 +137,27 @@ test('refreshed US-50 and SR-88 western rows are recognized, southern US-395 and
  assert.equal(r.segmentsMatched,9);
  assert.match(compareNevada([...segments,{...reviewed[3],description:'From Fallon, Nevada to unknown endpoint'}],[row],make(),now).issues.join(' '),/unclassified official segment/);
 });
+
+import {nevadaAuditReader} from '../scripts/nevada-audit-reader.mjs';
+test('public audit requests identify list reads and expose failures without logging responses or mixing hosts',async()=>{
+ const seen=[];
+ const reader=nevadaAuditReader(async(url,{headers})=>{
+  const u=new URL(url);seen.push({u,headers});
+  if(u.pathname==='/api/nevada-roads')return {ok:false,status:503};
+  const offset=JSON.parse(u.searchParams.get('query')).start;
+  if(u.hostname==='www.nvroads.com')return {ok:true,json:async()=>({recordsFiltered:2,data:[{DT_RowId:1}]})};
+  return {ok:true,json:async()=>({recordsFiltered:1,data:[{DT_RowId:3+offset}]})};
+ });
+ const result=await reader.official('WeatherStations','');
+ assert.deepEqual(result.rows,[{DT_RowId:3}]);
+ assert.equal(reader.failures[0].reason,'duplicate-id');
+ assert.equal(reader.failures[0].page,2);
+ for(const {u,headers} of seen){
+  assert.equal(headers.referer,u.origin+'/roadconditions');
+  assert.equal(headers['x-requested-with'],'XMLHttpRequest');
+  assert.equal(u.searchParams.has('key'),false);
+ }
+ await reader.read('https://example.org/api/nevada-roads');
+ assert.equal(seen.at(-1).headers.referer,undefined);
+ assert.equal(reader.failures.at(-1).reason,'http-503');
+});
