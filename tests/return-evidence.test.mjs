@@ -34,3 +34,22 @@ test('outbound and return directions reverse the exact same lot and origin, with
  assert.equal(inbound.searchParams.get('destination'),outbound.searchParams.get('origin'));
  assert.match(p.run("parkedReturn('heavenly','stage',dayPlanToday(),{mode:'shut'})"),/Ski access is closed; do not rely on a ski return or shuttle/);
 });
+
+test('published base addresses and an entered exact lot stay paired for directions without implying parking confirmation',async()=>{
+ const p=page({now:'2026-12-30T18:00:00Z'});await p.settle();
+ const dest=(a,b)=>JSON.parse(p.run('JSON.stringify(tripParkingDestination('+JSON.stringify(a)+','+JSON.stringify(b)+'))'));
+ assert.equal(dest('heavenly','stage').target,'Stagecoach Lodge, 375 Quaking Aspen Lane, Stateline, NV 89449');
+ assert.match(dest('alpine','alpine').target,/2600 Alpine Meadows Rd/);
+ assert.match(dest('rose','winters').target,/21333 NV-878/);
+ assert.equal(dest('kirkwood','timber').kind,'search');
+ assert.equal(dest('northstar','village').kind,'search');
+ p.run("tripChoices.area='heavenly';tripChoices.base='stage';tripWorkspaceChange('parkingTarget','Lot A, 39.1,-119.8')");
+ assert.equal(dest('heavenly','stage').kind,'custom');
+ const out=new URL(p.run("tripDirections('heavenly','stage','Vallejo, CA')")),back=new URL(p.run("tripDirections('heavenly','stage','Vallejo, CA',true)"));
+ assert.equal(out.searchParams.get('destination'),'Lot A, 39.1,-119.8');
+ assert.equal(back.searchParams.get('origin'),out.searchParams.get('destination'));
+ assert.match(p.run("tripParkingDestinationMarkup('heavenly','stage')"),/not a reservation or your parked-car position/);
+ p.run("tripWorkspaceChange('base','boulder')");
+ assert.equal(dest('heavenly','boulder').kind,'official');
+ assert.equal(p.run('tripChoices.parkingTarget'),'');
+});

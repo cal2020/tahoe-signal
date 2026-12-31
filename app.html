@@ -243,7 +243,7 @@ html{scroll-padding-top:145px}
 #planWorkspace .trip-grid>div{min-width:0;display:grid;gap:18px;grid-template-columns:minmax(0,1fr)}
 #planWorkspace .trip-box{min-width:0;padding:22px}
 #planWorkspace h2{font:750 20px/1.3 Manrope,sans-serif;margin:6px 0}
-#planWorkspace .trip-timing-list{padding-inline-start:20px;margin-block:8px 14px}#planWorkspace .trip-timing-list li+li{margin-top:7px}#planWorkspace .trip-road-gate{padding:10px 12px;background:#f7eee0;border-left:3px solid #b78745;border-radius:6px;line-height:1.45}#planWorkspace .trip-urgent{color:#963528;font-weight:650}
+#planWorkspace .trip-timing-list{padding-inline-start:20px;margin-block:8px 14px}#planWorkspace .trip-timing-list li+li{margin-top:7px}#planWorkspace .trip-road-gate{padding:10px 12px;background:#f7eee0;border-left:3px solid #b78745;border-radius:6px;line-height:1.45}#planWorkspace .trip-urgent{color:#963528;font-weight:650}#planWorkspace .plan-chain-guidance{display:block;font-size:13px;line-height:1.5;margin-top:5px;color:var(--ink)}
 #planWorkspace .op-badge{font-size:14px}
 #planWorkspace p{font-size:16px;margin:8px 0}
 #planWorkspace small,#planWorkspace .op-note{display:block;color:#50635b;font-size:14px;line-height:1.55;margin:6px 0}
@@ -796,6 +796,10 @@ function chainHelp(label='R-1 R-2 R-3'){
  const levels=Object.keys(chainRequirements).filter(k=>new RegExp('\\b'+k+'\\b').test(label));
  return levels.length?'<div class="chain-help">'+levels.map(k=>'<p><strong>'+k+'</strong> · '+esc(chainRequirements[k])+'</p>').join('')+'<small>Different rules apply to trucks and trailers; follow posted instructions. <a href="https://dot.ca.gov/travel/winter-driving-tips/chain-controls" target="_blank" rel="noopener">Caltrans chain requirements</a></small></div>':'';
 }
+function planChainGuidance(label){
+ const levels=Object.keys(chainRequirements).filter(k=>new RegExp('\\b'+k+'\\b').test(label));
+ return levels.map(k=>k+': '+chainRequirements[k]).join(' ');
+}
 function routeNoticeSummary(r){
  if(r.status==='loading'||r.status==='unavailable')return {lines:[r.status==='loading'?'Checking Caltrans…':'Current report unavailable'],more:0};
  if(r.status==='clear')return {lines:['No traffic restrictions reported in the scoped Caltrans report.'],more:0};
@@ -956,9 +960,9 @@ function renderSourceFreshness(){
  const coverage=(total,verified,unit)=>total?verified+'/'+total+' '+unit+' current'+(verified<total?' · '+(total-verified)+' unknown':''):'Coverage unknown';
  const gaps=names=>names.length?' · Unknown for '+names.join(', '):'';
  const districtGaps=data=>gaps([3,10].filter(id=>!list(data?.districts).some(d=>d?.district===id&&!d.unavailable&&d.count>0)).map(id=>'District '+id));
- const pavement=typeof geoMap==='undefined'?null:geoMap.pavement,stations=list(pavement?.points);
- const surfaces=stations.filter(p=>mapFresh(pavement.retrievedAt,30)&&p&&!p.stale&&!p.unavailable&&mapFresh(p.observedAt,30)&&list(p.conditions).some(Boolean));
- const sensorText=coverage(stations.length,surfaces.length,'pavement stations')+districtGaps(pavement)+stamp(pavement)+(stations.some(p=>p.inventorySource||p.lastListedAt)?' · Includes known station inventory':'');
+ const pavement=typeof geoMap==='undefined'?null:geoMap.pavement,pavementFailed=typeof geoMap!=='undefined'&&geoMap.pavementFailed,stations=list(pavement?.points);
+ const surfaces=stations.filter(p=>!pavementFailed&&mapFresh(pavement.retrievedAt,30)&&p&&!p.stale&&!p.unavailable&&mapFresh(p.observedAt,30)&&list(p.conditions).some(Boolean));
+ const sensorText=coverage(stations.length,surfaces.length,'pavement stations')+districtGaps(pavement)+stamp(pavement,pavementFailed)+(stations.some(p=>p.inventorySource||p.lastListedAt)?' · Includes known station inventory':'');
  const chains=feeds.chains,points=list(chains?.data?.points);
  const currentPoints=points.filter(p=>p&&!chains.failed&&mapFresh(chains.data.retrievedAt,30)&&/^(R-[0-3]|HT|RC|MIN|MAX|TTSD|TS)$/.test(p.status)&&mapFresh(checkpointTime(p),30));
  const routeGaps=typeof ids==='undefined'?[]:ids.map(id=>info[id].label).filter(label=>!currentPoints.some(p=>p.route===label));
@@ -1247,8 +1251,8 @@ function parseArchive(text,points,now){
   }
   const duplicate=latest.get(id);
   if(duplicate?.ms===ms&&JSON.stringify(duplicate.samples)!==JSON.stringify(samples))samples.length=0;
-  const reason=!samples.length?'value missing, ambiguous or invalid':primary&&['sensor error','source disagreement'].includes(primary.reason)?'Caltrans fault':now-ms>1800000?'older than 30 minutes':'quality flag unavailable';
-  latest.set(id,{id,name,ms,observedAt:new Date(ms).toISOString(),reason,samples:reason==='Caltrans fault'?[]:samples});
+  const reason=primary&&(['sensor error','source disagreement'].includes(primary.reason)||primary.hardwareState?.status==='fault')?'Caltrans fault':primary?.hardwareContinuityUnknown?'Caltrans hardware history unavailable':!samples.length?'value missing, ambiguous or invalid':now-ms>1800000?'older than 30 minutes':'quality flag unavailable';
+  latest.set(id,{id,name,ms,observedAt:new Date(ms).toISOString(),reason,...(primary?.hardwareState?.status==='fault'?{hardwareFaultAt:primary.hardwareState.observedAt}:{}),samples:['Caltrans fault','Caltrans hardware history unavailable'].includes(reason)?[]:samples});
  }
  return [...latest.values()].sort((a,b)=>a.id.localeCompare(b.id));
 }
@@ -1266,23 +1270,25 @@ function pavementArchive(data){
  if(!data)return '';
  const secondary=data.backup||{unavailable:true,rows:[]};
  const exportLink='<p><a class="textlink" href="'+esc(archiveURL(Date.now()))+'" target="_blank" rel="noopener noreferrer">Download Sierra station CSV · last 3 hours</a><br><small>Raw archive · may include failed probes. Do not use it to infer traction.</small></p>';
- const lines=(secondary.rows||[]).map(r=>'<p><strong>'+esc(r.name)+'</strong> · '+esc(dateTime(r.observedAt))+' · '+esc(r.samples.map(v=>v.condition+' '+v.surfaceF+'°F').join(' / ')||'Withheld')+' · '+esc(r.reason)+'</p>');
- return ((!lines.length||secondary.unavailable)?exportLink:'')+'<details><summary>California station archive · '+(secondary.unavailable?'unavailable':lines.length+' stations'+(secondary.browser?' · direct read':''))+'</summary><p>Iowa Environmental Mesonet republishes Caltrans observations without all instrument quality flags. These are historical comparisons only. Ambiguous freezing-point readings and known faults are withheld.</p>'+lines.join('')+'<a class="textlink" href="https://mesonet.agron.iastate.edu/request/rwis/fe.phtml" target="_blank" rel="noopener">IEM station data</a></details>';
+ const lines=(secondary.rows||[]).map(r=>'<p><strong>'+esc(r.name)+'</strong> · '+esc(dateTime(r.observedAt))+' · '+esc(r.samples.map(v=>v.condition+' '+v.surfaceF+'°F').join(' / ')||'Withheld')+' · '+esc(r.reason)+(r.hardwareFaultAt?' · Last Caltrans fault '+esc(dateTime(r.hardwareFaultAt)):'')+'</p>');
+ return ((!lines.length||secondary.unavailable)?exportLink:'')+'<details id="pavementArchiveReadings"><summary>California station archive · '+(secondary.unavailable?'unavailable':lines.length+' stations'+(secondary.browser?' · direct read':''))+'</summary><p>Iowa Environmental Mesonet republishes Caltrans observations without all instrument quality flags. These are historical comparisons only. Ambiguous freezing-point readings and known faults are withheld.</p>'+lines.join('')+'<a class="textlink" href="https://mesonet.agron.iastate.edu/request/rwis/fe.phtml" target="_blank" rel="noopener">IEM station data</a></details>';
 }
-function madisPavementMarkup(data){
+function madisPavementMarkup(data,failed=false){
  const d=data?.madis;if(!d)return '';
- const rows=Array.isArray(d.rows)?d.rows:[],usable=r=>mapFresh(data.retrievedAt,30)&&mapFresh(r.observedAt,30)&&r.reason==='temperature only; hardware status not confirmed'&&r.probes?.length;
+ const rows=Array.isArray(d.rows)?d.rows:[],usable=r=>!failed&&mapFresh(data.retrievedAt,30)&&mapFresh(r.observedAt,30)&&r.reason==='temperature only; hardware status not confirmed'&&r.probes?.length;
  const count=rows.filter(usable).length;
- return '<details><summary>NOAA pavement temperatures · '+(d.unavailable?'source unavailable':count+' quality-checked, '+rows.length+' stations returned')+'</summary><p>NOAA redistributes the same Caltrans instruments with meteorological quality checks. These temperatures are separate from verified pavement conditions. Instrument faults, expired and failed observations are withheld. Temperature alone does not confirm ice or traction.</p>'+
- rows.map(r=>'<p><strong>'+esc(r.name)+'</strong> · '+esc(dateTime(r.observedAt))+' · '+esc(usable(r)?r.probes.map(p=>'Probe '+p.sensor+': '+p.surfaceF+'°F').join(' / ')+' · Hardware status unconfirmed':'Withheld · '+(mapFresh(r.observedAt,30)&&mapFresh(data.retrievedAt,30)?r.reason:'expired'))+'</p>').join('')+'<a class="textlink" href="https://madis-data.ncep.noaa.gov/public/sfcdump.shtml" target="_blank" rel="noopener">NOAA MADIS source</a> · <a class="textlink" href="https://madis.ncep.noaa.gov/sfc_mesonet_variable_list.shtml" target="_blank" rel="noopener">Temperature definitions</a></details>';
+ return '<details id="pavementMadisReadings"><summary>NOAA pavement temperatures · '+(failed?'refresh failed; previous observations only':d.unavailable?'source unavailable':count+' quality-checked, '+rows.length+' stations returned')+'</summary><p>NOAA redistributes the same Caltrans instruments with meteorological quality checks. These temperatures are separate from verified pavement conditions. Known instrument faults stay withheld until a newer valid Caltrans report; expired and failed observations are withheld. Temperature alone does not confirm ice or traction.</p>'+
+ rows.map(r=>'<p><strong>'+esc(r.name)+'</strong> · '+esc(dateTime(r.observedAt))+' · '+esc(usable(r)?r.probes.map(p=>'Probe '+p.sensor+': '+p.surfaceF+'°F').join(' / ')+' · Hardware status unconfirmed':'Withheld · '+(failed?'refresh failed':mapFresh(r.observedAt,30)&&mapFresh(data.retrievedAt,30)?r.reason:'expired'))+(r.hardwareFaultAt?' · Last Caltrans fault '+esc(dateTime(r.hardwareFaultAt)):'')+'</p>').join('')+'<a class="textlink" href="https://madis-data.ncep.noaa.gov/public/sfcdump.shtml" target="_blank" rel="noopener">NOAA MADIS source</a> · <a class="textlink" href="https://madis.ncep.noaa.gov/sfc_mesonet_variable_list.shtml" target="_blank" rel="noopener">Temperature definitions</a></details>';
 }
 function renderPavementEvidence(){
  const el=tsq('#pavementEvidence');if(!el)return;
- const data=geoMap.pavement,rows=data?.points||[],recent=r=>mapFresh(data?.retrievedAt,30)&&mapFresh(r.observedAt,30)&&!r.stale;
+ const data=geoMap.pavement,rows=data?.points||[],failed=geoMap.pavementFailed,recent=r=>!failed&&mapFresh(data?.retrievedAt,30)&&mapFresh(r.observedAt,30)&&!r.stale;
  const valid=rows.filter(r=>recent(r)&&!r.unavailable&&r.conditions?.length);
  const text=r=>[r.conditions?.join(' / '),r.surfaceF?.length?r.surfaceF.join(' / ')+'°F surface':''].filter(Boolean).join(' · ');
- el.innerHTML='<h3>Caltrans pavement sensors</h3>'+(rows.length?'<p>'+valid.length+' of '+rows.length+' known or listed stations report usable pavement conditions. Coverage includes a baseline Sierra station inventory; missing stations have unknown surface conditions. Air temperature alone cannot confirm ice.</p><details><summary>Surface and roadside readings</summary>'+
- rows.map(r=>'<p><strong>'+esc(r.name)+'</strong><br>'+esc([valid.includes(r)?text(r):'Surface unknown · '+(!recent(r)&&r.observedAt?'expired':r.reason||'unavailable'),recent(r)&&r.airF!=null?'Air '+r.airF+'°F':'',recent(r)?r.precipitation:'',r.observedAt?dateTime(r.observedAt):''].filter(Boolean).join(' · '))+(r.previous?'<br><small>'+esc('Prior only · '+text(r.previous)+' · '+dateTime(r.previous.observedAt))+'</small>':'')+'</p>').join('')+'</details>':'<p>No verified pavement observations available.</p>')+madisPavementMarkup(data)+pavementArchive(data);
+ const receipt=geoMap.pavementPending?'<p class="more" role="status">Checking pavement sources…</p>':failed?'<p class="notice" role="status">Latest pavement check failed. Previous observations are dated context only; current surface conditions are unknown.</p>':data?.retrievedAt?'<p class="more">Checked '+esc(dateTime(data.retrievedAt))+'.</p>':'';
+ wxSet('pavementEvidence','<h3>Caltrans pavement sensors</h3>'+receipt+(rows.length?'<p>'+valid.length+' of '+rows.length+' known or listed stations report usable pavement conditions. Coverage includes a baseline Sierra station inventory; missing stations have unknown surface conditions. Air temperature alone cannot confirm ice.</p><details id="pavementSurfaceReadings"><summary>Surface and roadside readings</summary>'+
+ rows.map(r=>'<p><strong>'+esc(r.name)+'</strong><br>'+esc([valid.includes(r)?text(r):'Surface unknown · '+(failed?'refresh failed':!recent(r)&&r.observedAt?'expired':r.reason||'unavailable'),recent(r)&&r.airF!=null?'Air '+r.airF+'°F':'',recent(r)?r.precipitation:'',r.observedAt?dateTime(r.observedAt):''].filter(Boolean).join(' · '))+(r.hardwareState?.status==='fault'?'<br><small>'+esc('Last known Caltrans hardware fault or disagreement · '+dateTime(r.hardwareState.observedAt)+' · no newer verified recovery')+'</small>':'')+(r.previous?'<br><small>'+esc('Prior only · '+text(r.previous)+' · '+dateTime(r.previous.observedAt))+'</small>':'')+'</p>').join('')+'</details>':'<p>'+(!data&&geoMap.pavementPending?'Waiting for station observations.':'No verified pavement observations available.')+'</p>')+
+ (data?.hardwareHistoryAvailable===false?'<p class="more">Hardware history unavailable; alternate measurements without current direct hardware evidence are withheld.</p>':'')+madisPavementMarkup(data,failed)+pavementArchive(data));
 }
 function renderNevadaGroups(data,root,failed=false){
  const stale=failed||!mapFresh(data?.retrievedAt,30);
@@ -1691,7 +1697,7 @@ function roadDetail(id){const r=roadDisplay(state.roads.find(x=>x.id===id));moda
 function resortDetail(i){const r=resorts[i];if(!r)return;if(tsq('#modalBackdrop')?.classList.contains('open'))closeModal();navigate('resort/'+r.id);tsq('#mountainHeading')?.focus?.();document.querySelector('#resort-'+r.id)?.scrollIntoView({behavior:'smooth',block:'start'})}
 
 // Plan uses the same date, party, lodge, ability and parking rules as Lifts.
-const tripChoices={area:'',approach:'west',origin:'',base:'',checked:false,departure:'',approachSource:'default'};
+const tripChoices={area:'',approach:'west',origin:'',base:'',checked:false,departure:'',parkingTarget:'',approachSource:'default'};
 const tripOriginAliases={berkeley:'Berkeley',richmond:'Richmond',napa:'Napa','walnut-creek':'Walnut Creek',auburn:'Auburn',roseville:'Roseville',folsom:'Folsom',dixon:'Dixon','west-sacramento':'West Sacramento','el-dorado-hills':'El Dorado Hills',sparks:'Sparks',stateline:'Stateline',zephyr:'Zephyr Cove',minden:'Minden',gardnerville:'Gardnerville'};
 function tripOriginName(id){return FOCUS_AREAS[id]?.name||tripOriginAliases[id]||''}
 function tripOriginArea(value){
@@ -1750,7 +1756,7 @@ function tripRoadMarkup(id,northern=false){
    summary=roadStatusLabel(row)||summary;detail=roadEvidence(row);const limits=vehicleNotices(row);if(limits.length){summary+=' · Check vehicle limits';detail='<strong>Vehicle rules and exceptions</strong>'+limits.map(x=>'<p>'+esc(x)+'</p>').join('')+detail}urgent=['chains','closure','hold'].includes(row.status);
    if(id==='89'&&northern){
     const local=(row.points||[]).filter(p=>/Truckee|Olympic Valley|Squaw Valley|Alpine Meadows|Tahoe City/i.test(p.name));
-    const controls=local.map(p=>p.status+' · '+checkpointPlace(p)).join(', ');
+    const controls=[...new Set(local.map(p=>p.status))].map(code=>{const count=local.filter(p=>p.status===code).length;return code+' at '+count+' checkpoint'+(count===1?'':'s')}).join(' · ');
     summary='Truckee approach · '+(controls||'local checkpoints unconfirmed')+' · Full SR-89 bulletin · '+summary+(/Emerald Bay|Bliss/i.test(summary+' '+row.report)?' (Emerald Bay and Bliss are south of this approach)':'');
    }
   }else if(row?.status==='loading')summary='Checking Caltrans…';
@@ -1764,12 +1770,40 @@ function tripRoadMarkup(id,northern=false){
   if(nvActiveEvents(group,false).length){summary=nvHeadline(group,false).label;urgent=true}
   detail=nvEvidenceMarkup(group,false)+detail;
  }
- return '<details data-check-road="'+esc(id)+'"><summary><strong>'+esc(label)+'</strong> <span'+(urgent?' class="trip-urgent"':'')+'>'+esc(summary)+'</span></summary>'+
-  (detail||'<p>Check the official report for current restrictions.</p>')+'<small>Last retrieved '+esc(dateTime(stamp))+'</small><a class="textlink" href="'+esc(source)+'" target="_blank" rel="noopener">'+(ca?'Caltrans highway report':'Nevada 511')+'</a></details>';
+ const guidance=ca?planChainGuidance(summary):'';
+ return '<details data-check-road="'+esc(id)+'"><summary><strong>'+esc(label)+'</strong> <span'+(urgent?' class="trip-urgent"':'')+'>'+esc(summary)+'</span>'+(guidance?'<small class="plan-chain-guidance">'+esc(guidance)+' Follow posted controls; towing and truck rules differ.</small>':'')+'</summary>'+
+  (guidance?chainHelp(summary):'')+(detail||'<p>Check the official report for current restrictions.</p>')+'<small>Last retrieved '+esc(dateTime(stamp))+'</small><a class="textlink" href="'+esc(source)+'" target="_blank" rel="noopener">'+(ca?'Caltrans highway report':'Nevada 511')+'</a></details>';
+}
+// Resort-published base or parking destinations, checked Dec 30, 2026. These are not guaranteed spaces.
+const tripParkingGuides={
+ heavenly:'https://www.skiheavenly.com/explore-the-resort/about-the-resort/getting-here-and-parking.aspx',
+ palisades:'https://www.palisadestahoe.com/explore/first-timers-guide/first-time-visitors-guide',
+ alpine:'https://www.palisadestahoe.com/explore/first-timers-guide/first-time-visitors-guide',
+ kirkwood:'https://www.kirkwood.com/explore-the-resort/about-the-resort/getting-here.aspx',
+ northstar:'https://www.northstarcalifornia.com/explore-the-resort/about-the-resort/getting-here',
+ rose:'https://skirose.com/mountain-information/'
+};
+function tripParkingDestination(area,base){
+ const addresses={
+  heavenly:{ca:'California Lodge, 3860 Saddle Rd, South Lake Tahoe, CA 96150',village:'Heavenly Village Parking Garage, 1 Bellamy Ct, South Lake Tahoe, CA 96150',stage:'Stagecoach Lodge, 375 Quaking Aspen Lane, Stateline, NV 89449',boulder:'Boulder Lodge, 140 S Benjamin Drive, Stateline, NV 89449'},
+  palisades:{valley:'The Village at Palisades Tahoe, 1960 Olympic Valley Rd, Olympic Valley, CA 96146',alpine:'Alpine Lodge, 2600 Alpine Meadows Rd, Tahoe City, CA 96145'},
+  rose:{main:'Main Lodge, 22222 Mt. Rose Hwy, Reno, NV 89511',winters:'Winters Creek Lodge, 21333 NV-878, New Washoe City, NV 89704'}
+ };
+ const key=area==='alpine'?'palisades':area,official=addresses[key]?.[base];
+ const source=area==='rose'?'https://skirose.com/venue/'+(base==='winters'?'winters-creek':'main')+'-lodge/':tripParkingGuides[area];
+ if(tripChoices.area===area&&tripChoices.base===base&&tripChoices.parkingTarget)return {target:tripChoices.parkingTarget,kind:'custom',source};
+ if(official)return {target:official,kind:'official',source};
+ const lodge=accessMap(area).bases[base],resort=base==='alpine'?'Alpine Meadows':base==='valley'?'Palisades Tahoe':liftAreas[area];
+ return {target:lodge+', '+resort+', '+(area==='rose'||area==='heavenly'&&['stage','boulder'].includes(base)?'NV':'CA'),kind:'search',source};
+}
+function tripParkingDestinationMarkup(area,base){
+ const {target,kind,source}=tripParkingDestination(area,base);
+ const title=kind==='custom'?'Your entered parking destination':kind==='official'?'Resort-listed base or parking address':'Base-name map search · exact lot unverified';
+ return '<p class="op-note"><strong>'+esc(title)+'</strong><br>'+esc(target)+' · <a class="textlink" href="'+esc(source)+'" target="_blank" rel="noopener">Official parking / base information</a><br>Confirm the actual lot, parking rules and return pickup. A map destination is not a reservation or your parked-car position.</p>'+
+ (area==='northstar'&&base==='village'&&kind==='search'?'<p class="op-note">Northstar lists Castle Peak lots at 200 Northstar Dr, Truckee, CA 96161, and Village View lots off Big Springs Drive. Choose the actual lot and enter it above; confirm its shuttle.</p>':'');
 }
 function tripDirections(area,base,origin,reverse=false){
- const lodge=accessMap(area).bases[base],resort=base==='alpine'?'Alpine Meadows':base==='valley'?'Palisades Tahoe':liftAreas[area];
- const target=lodge+', '+resort+', '+(area==='rose'||area==='heavenly'&&['stage','boulder'].includes(base)?'NV':'CA');
+ const {target}=tripParkingDestination(area,base);
  return 'https://www.google.com/maps/dir/?api=1&travelmode=driving'+(reverse?'&origin='+encodeURIComponent(target)+'&destination='+encodeURIComponent(origin):(origin?'&origin='+encodeURIComponent(origin):'')+'&destination='+encodeURIComponent(target));
 }
 function tripSelectOptions(choices,pick){return Object.entries(choices).map(([id,label])=>'<option value="'+esc(id)+'"'+(String(pick)===id?' selected':'')+'>'+esc(label)+'</option>').join('')}
@@ -1833,7 +1867,7 @@ function decisionSummary(area,base,day,roads,parking,weather,basis,report,advice
  const evidence=roads.map(id=>{
   if(Object.hasOwn(info,id)){
    const r=roadDisplay(state.roads?.find(x=>x.id===id));
-   return info[id].label+' CA '+(r&&!r.stale&&!r.failedRefresh&&mapFresh(r.fetchedAt,10)?roadStatusLabel(r)+' '+dateTime(r.fetchedAt):'unknown');
+   return info[id].label+' CA '+(r&&!r.stale&&!r.failedRefresh&&mapFresh(r.fetchedAt,10)?roadStatusLabel(r)+(planChainGuidance(roadStatusLabel(r))?' · '+planChainGuidance(roadStatusLabel(r)):'')+' '+dateTime(r.fetchedAt):'unknown');
   }
   const nv=supplementalState.nevada,g=id==='SR-88'?nv?.data?.approach88:nv?.data?.groups?.find(x=>x.route===id),fail=nv?.failed||!mapFresh(nv?.data?.retrievedAt,30);
   return id+' NV '+nvDisplayLabel(g,fail)+' '+nvCoverageText(g,fail);
@@ -1956,6 +1990,7 @@ function tripPlannerFields(area,base,day){
   '<label>Starting city or address<input type="text" list="tripCitySuggestions" data-trip-input="origin" placeholder="e.g. Vallejo, CA" maxlength="150" value="'+esc(tripChoices.origin)+'"></label><datalist id="tripCitySuggestions">'+[...Object.values(FOCUS_AREAS).map(a=>a.name),...Object.values(tripOriginAliases)].map(name=>'<option value="'+esc(name)+'"></option>').join('')+'</datalist><div class="trip-origin-status" id="tripOriginStatus" role="status">'+esc(tripOriginExplanation())+'</div><button type="button" class="btn light" data-trip-origin-focus>Use selected location</button>'+
   select('approach','Approach',{'':'Choose approach','west':'From the west','east':'Reno / Carson','lake':'Lake Tahoe'},tripChoices.approach)+
   select('area','Mountain',liftAreas,area)+select('base','Starting lodge',accessMap(area).bases,base)+
+  '<label>Parking destination · optional<input type="text" data-trip-input="parkingTarget" placeholder="Exact lot, address or map coordinates" maxlength="150" value="'+esc(tripChoices.parkingTarget)+'"></label><small class="trip-origin-status">Directions use this lot for both drives. If blank, use the base address or name. Enter only after choosing your lot; not saved on this device.</small>'+
   '<label>Ski date · PT<input type="date" data-trip-input="date" min="'+dayPlanToday()+'" value="'+day+'"></label>'+
   '<label>Arrival · PT<input type="time" data-trip-input="arrival" value="'+esc(dayPlan.arrival)+'"></label>'+
   select('party','People in car',{'2':'1 to 3 people','4':'4 or more'},dayPlan.people)+select('skill','Easiest level',dayPlanLevels,dayPlan.level)+
@@ -1996,7 +2031,7 @@ function tripBriefMarkup(area,base,day){
   (tripChoices.departure&&!dayPlan.arrival?'<small>Enter your arrival time to check the reservation cutoff.</small>':'')+
   (past?'<p class="trip-urgent">That arrival time has passed. Adjust the time to plan a later arrival.</p>':'')+
   (otherSide?'<p class="trip-urgent">This lodge is across the mountain. Check both gondola directions before leaving.</p>':'')+
-  tripAccessUpdate(area,base)+tripLatestParking(area,base)+dayPlanParking(parking,'selected')+dayPlanSource(area)+'</article>'+
+  tripParkingDestinationMarkup(area,base)+tripAccessUpdate(area,base)+tripLatestParking(area,base)+dayPlanParking(parking,'selected')+dayPlanSource(area)+'</article>'+
   '<article class="card trip-box"><div class="eyebrow">Ski day · '+esc(dayPlanLabel(day))+'</div><h2>'+esc(liftAreas[area])+'</h2>'+
   (weather.alerts.length?'<p class="trip-urgent">'+esc(weather.alerts.join(' · '))+'</p>':'')+
   '<p>'+esc(older?'Forecast refresh failed. Verify any previous forecast and warnings with NWS.':weather.text)+'</p>'+
@@ -2020,19 +2055,20 @@ function tripWorkspaceChange(key,value){
   if(value!==''&&(['ticket','lot'].includes(key)?!Object.hasOwn(confirmations,value):budgetTime(key)?!/^([01]\d|2[0-3]):[0-5]\d$/.test(value):!/^\d{1,4}$/.test(value)||Number(value)>1440))return false;
   tripBudget[key]=value;if(key==='cross'&&value)loadPassComparison().then(()=>renderPlanWorkspace());return true;
  }
- if(value!==tripChoices[key]&&['area','date','base','party','arrival','approach'].includes(key)){tripBudget.ticket='';tripBudget.lot=''}
- if(value!==tripChoices[key]&&['area','base','approach','origin'].includes(key))for(const k of Object.keys(budgetLabels))tripBudget[k]='';
+ if(value!==tripChoices[key]&&['area','date','base','party','arrival','approach','parkingTarget'].includes(key)){tripBudget.ticket='';tripBudget.lot=''}
+ if(value!==tripChoices[key]&&['area','base','approach','origin','parkingTarget'].includes(key))for(const k of Object.keys(budgetLabels))tripBudget[k]='';
  const area=tripChoices.area;
  if(key==='area'&&Object.hasOwn(liftAreas,value)){
-  tripChoices.area=value;tripChoices.base='';
+  if(tripChoices.area!==value)tripChoices.parkingTarget='';tripChoices.area=value;tripChoices.base='';
  }else if(key==='base'&&Object.hasOwn(accessMap(area).bases,value)){
-  tripChoices.base=value;accessBases[accessMapId(area)]=value;accessPicking='';save('liftBase',accessBases);
- }else if(key==='date'&&parkingIsDay(value)&&value>=dayPlanToday()){dayPlan.pick=value;save('skiDate',value)}
+  if(tripChoices.base!==value)tripChoices.parkingTarget='';tripChoices.base=value;accessBases[accessMapId(area)]=value;accessPicking='';save('liftBase',accessBases);
+ }else if(key==='date'&&parkingIsDay(value)&&value>=dayPlanToday()){if(value!==dayPlanDay())tripChoices.parkingTarget='';dayPlan.pick=value;save('skiDate',value)}
  else if(key==='arrival'&&(value===''||/^([01]\d|2[0-3]):[0-5]\d$/.test(value)))dayPlan.arrival=value;
  else if(key==='party'&&['2','4'].includes(value)){dayPlan.people=Number(value);save('planPeople',dayPlan.people)}
  else if(key==='skill'&&Object.hasOwn(dayPlanLevels,value)){dayPlan.level=value;save('planLevel',value)}
  else if(key==='approach'&&['','west','east','lake'].includes(value)){tripChoices.approach=value;tripChoices.approachSource='manual'}
  else if(key==='origin')useTripOrigin(value);
+ else if(key==='parkingTarget')tripChoices.parkingTarget=String(value).trim().slice(0,150);
  else if(key==='departure'&&(value===''||/^\d{4}-\d{2}-\d{2}T([01]\d|2[0-3]):[0-5]\d$/.test(value)&&parkingIsDay(value.slice(0,10))))tripChoices.departure=value;
  else{if(key==='date')toast('Pick today or a later day.');return false}
  return true;
@@ -2042,7 +2078,7 @@ function renderPlanWorkspace(requested){
  const context=Object.hasOwn(liftAreas,requested)?requested:null,area=context||tripChoices.area||closestFocusMountain()||liftView.selected;
  if(!Object.hasOwn(liftAreas,area))return;
  if(!tripChoices.checked){tripChoices.checked=true;const id=nearestNamedArea(geoMap.focus),origin=id?FOCUS_AREAS[id].name:load('origin','');if(typeof origin==='string'&&origin)useTripOrigin(origin)}
- if(area!==tripChoices.area||context&&tripChoices.base!==accessBase(area)){tripChoices.base='';for(const k of Object.keys(tripBudget))tripBudget[k]=''}
+ if(area!==tripChoices.area||context&&tripChoices.base!==accessBase(area)){tripChoices.base='';tripChoices.parkingTarget='';for(const k of Object.keys(tripBudget))tripBudget[k]=''}
  tripChoices.area=area;
  const side={palisades:'valley',alpine:'alpine'}[area],mine=accessBase(area),base=tripChoices.base||mine||side||dayPlanBases(area)[0],day=dayPlanDay();
  tripChoices.base=base;
@@ -2073,7 +2109,7 @@ function renderPlanWorkspace(requested){
    if(!e.target.closest('[data-trip-lifts]'))return;const {area,base}=tripChoices;tripWorkspaceChange('base',base);navigate('lifts/'+area)};
   return;
  }
- const form=root.querySelector('.trip-inputs'),fields={...tripBudget,area,base,date:day,arrival:dayPlan.arrival,party:String(dayPlan.people),skill:dayPlan.level,approach:tripChoices.approach,origin:tripChoices.origin,departure:tripChoices.departure};
+ const form=root.querySelector('.trip-inputs'),fields={...tripBudget,area,base,date:day,arrival:dayPlan.arrival,party:String(dayPlan.people),skill:dayPlan.level,approach:tripChoices.approach,origin:tripChoices.origin,parkingTarget:tripChoices.parkingTarget,departure:tripChoices.departure};
  const originStatus=root.querySelector?.('#tripOriginStatus');if(originStatus)originStatus.textContent=tripOriginExplanation();const shortcut=root.querySelector?.('[data-trip-map-shortcut]');if(shortcut)shortcut.href=tripDirections(area,base,tripChoices.origin);
  for(const el of form.querySelectorAll('[data-trip-input]')){
   const key=el.dataset.tripInput;
@@ -3333,7 +3369,7 @@ atmosphere.motion.addEventListener?.('change',syncAtmosphere);
 
 // Each map marker corresponds to a source observation at supplied coordinates.
 const geoSupported=typeof tsq('#snowGeoMap')?.getScreenCTM==='function';
-const geoMap={pavement:null,pending:null,records:[],showRoads:true,showMountains:true,showTraffic:false,snowDays:0,pastDays:0,forecast:null,forecastPending:null,focus:null,locRequest:0,focusTab:"mountains"};
+const geoMap={pavement:null,pavementFailed:false,pavementPending:false,pending:null,records:[],showRoads:true,showMountains:true,showTraffic:false,snowDays:0,pastDays:0,forecast:null,forecastPending:null,focus:null,locRequest:0,focusTab:"mountains"};
 const GEO_BOUNDS={west:-121.1,east:-119.63,south:38.339852941176474,north:39.68014705882353};
 function geoXY(lat,lon){if(!Number.isFinite(lat)||!Number.isFinite(lon)||lon<GEO_BOUNDS.west||lon>GEO_BOUNDS.east||lat<GEO_BOUNDS.south||lat>GEO_BOUNDS.north)return null;return {x:(lon-GEO_BOUNDS.west)*680/(GEO_BOUNDS.east-GEO_BOUNDS.west),y:(GEO_BOUNDS.north-lat)*620/(GEO_BOUNDS.north-GEO_BOUNDS.south)}}
 function mapFreshTimestamp(o){
@@ -3777,7 +3813,7 @@ function buildGeoRecords(){
   records.push({kind:'chains',name:p.route+' · '+p.name,label:(fresh?'':'Older record: ')+(closure?'Road closed at this point':held?'Traffic held at this point':p.status)+' · '+(p.direction||'Direction not specified'),extra:p.description,known:fresh,closure,held,at,source:'https://quickmap.dot.ca.gov/',lat:p.lat,lon:p.lon,color:fresh?(closure?'#b84135':held?'#bf4e32':'#ad6a16'):'#586b70'});
  }
  for(const p of geoMap.pavement?.points||[]){
-  const fresh=mapFresh(p.observedAt,30),conditions=fresh&&!p.unavailable?p.conditions||[]:[],precip=fresh?p.precipitation:null;
+  const fresh=!geoMap.pavementFailed&&mapFresh(geoMap.pavement?.retrievedAt,30)&&!p.stale&&mapFresh(p.observedAt,30),conditions=fresh&&!p.unavailable?p.conditions||[]:[],precip=fresh?p.precipitation:null;
   const winter=conditions.some(x=>/ice|snow|frost/i.test(x)),weatherSnow=precip&&/snow|frozen/i.test(precip);
   records.push({kind:'pavement',name:p.name,label:conditions.length?conditions.join(' / '):'Pavement sensor unavailable',extra:precip?'Roadside weather: '+precip+' (not pavement coverage)':null,known:!!conditions.length,weatherSnow,surfaceSnow:conditions.some(x=>/snow warning|frost/i.test(x)),surfaceIce:conditions.some(x=>/ice warning/i.test(x)),at:p.observedAt,source:'https://cwwp2.dot.ca.gov/roadway-weather-information-systems.html',lat:p.lat,lon:p.lon,color:winter?'#375aa3':weatherSnow?'#116b91':conditions.length?'#496c75':'#586b70'});
  }
@@ -3872,7 +3908,7 @@ function renderGeoMap(){if(!geoSupported)return;
  }
  const list=tsq('#mapReportList');list.innerHTML=visible.map(r=>'<button type="button" data-map-reports="'+r.i+'"><strong>'+esc(r.name)+'</strong> · '+esc(r.label)+'<small>'+(r.kind==='snowfall'?'Issued ':r.kind==='pastSnowfall'?'Report updated ':'Observed ')+esc(dateTime(r.at))+(r.kind==='snowfall'?' · '+esc(mapWindow(r.window)):'')+(r.extra?' · '+esc(r.extra):'')+'</small></button>').join('')||'<p>Waiting for source observations.</p>';
  const st=geoMap.records.filter(r=>isGeoSnow(r)&&r.known).length,cp=geoMap.records.filter(r=>r.kind==='chains'&&r.known).length,pav=geoMap.records.filter(r=>r.kind==='pavement'&&r.known).length,unknown=geoMap.records.filter(r=>r.kind==='pavement'&&!r.known).length;
- const loading=(geoMap.pastDays?!!snowRead&&!snowSnapshot:geoMap.snowDays?geoMap.forecastPending&&!geoMap.forecast:!supplementalState.stations?.data)||!supplementalState.chains?.data||!geoMap.pavement;
+ const loading=(geoMap.pastDays?!!snowRead&&!snowSnapshot:geoMap.snowDays?geoMap.forecastPending&&!geoMap.forecast:!supplementalState.stations?.data)||!supplementalState.chains?.data||!geoMap.pavement&&!geoMap.pavementFailed;
  tsq('#geoMapStatus').textContent=(loading?'Loading sources · ':'')+(geoMap.pastDays?geoMap.records.filter(r=>r.kind==='pastSnowfall'&&r.known&&!r.bounded&&!r.older).length+'/6 current reported '+geoMap.pastDays+'d totals · '+geoMap.records.filter(r=>r.kind==='pastSnowfall'&&r.known&&r.bounded).length+' bounded':geoMap.snowDays?st+'/6 complete '+geoMap.snowDays+'d snowfall forecasts':st+' fresh snowpack stations')+' · '+cp+' fresh restriction points · '+pav+' valid pavement sensors'+(unknown?' · '+unknown+' unavailable pavement sensors':'');
  const w=geoMap.forecast?.reports?.[0]?.windows?.find(w=>w.days===geoMap.snowDays);
  tsq('#mapSnowWindow').textContent=geoMap.pastDays?'Past '+geoMap.pastDays+(geoMap.pastDays===1?' day':' days')+' of new snow. Each resort uses its own reporting window. Gray circles show prior report dates or missing totals. '+(snowFocusFailed?'Refresh failed. Older reports only. ':snowRead&&!snowSnapshot?'Loading resort reports… ':'')+'≈ or BND = bounded, not separately measured; ? = not reported.':geoMap.snowDays?(geoMap.forecastFailed?'Forecast refresh failed — no current totals verified.':w?'Cumulative forecast · '+mapWindow(w)+' · Starts at the next full forecast interval. NWS grid snowfall, not measured snow.':'Loading NWS snowfall forecasts…'):'Measured snowpack at named stations · not new snowfall.';
@@ -3883,7 +3919,7 @@ function renderGeoMap(){if(!geoSupported)return;
  tsq('#mapSnowToggle').textContent=geoMap.pastDays?'Past snowfall':geoMap.snowDays?'Snow forecast':'Mountain snow';
  tsqa('[data-snow-days]').forEach(b=>b.setAttribute('aria-pressed',String(!geoMap.pastDays&&Number(b.dataset.snowDays)===geoMap.snowDays)));
  tsqa('[data-past-days]').forEach(b=>b.setAttribute('aria-pressed',String(Number(b.dataset.pastDays)===geoMap.pastDays)));
- const district=geoMap.pavement?.districts?.filter(d=>d.unavailable).map(d=>d.district)||[];tsq('#geoMapUnavailable').textContent=district.length?'Road sensor feed unavailable for district '+district.join(', ')+'. No conditions inferred.':'';
+ const district=geoMap.pavement?.districts?.filter(d=>d.unavailable).map(d=>d.district)||[];tsq('#geoMapUnavailable').textContent=geoMap.pavementFailed?'Latest pavement check failed. Current surface conditions are unknown.':district.length?'Road sensor feed unavailable for district '+district.join(', ')+'. No conditions inferred.':'';
  const nv=supplementalState.nevada;wxSet('mapNevadaConditions',(nv?.failed?'<p>Refresh failed · older reports only</p>':'')+((nv?.data?.groups||[]).map(g=>'<details class="category-report" id="mapNevada-'+g.route+'"><summary><strong>'+esc(g.route)+'</strong> · '+esc(nvDisplayLabel(g,!mapFresh(nv.data.retrievedAt,30)||nv.failed))+'</summary>'+nvEvidenceMarkup(g,!nv?.data||nv.failed||!mapFresh(nv.data.retrievedAt,30))+(g.unavailable?'<p>Report unavailable</p>':nevadaSilent(g)?'<p>No current report · conditions unknown</p>':g.segments.map(r=>'<p>'+esc(r.segment)+' · <strong>'+esc(nvRowText(r,!nv?.data||nv.failed||!mapFresh(nv.data.retrievedAt,30)))+'</strong> · '+esc(nvRowTime(r))+'</p>').join(''))+'</details>').join('')||'<p>Waiting for Nevada 511 reports.</p>'));
  renderLocalFocus();
 }
@@ -3898,14 +3934,29 @@ async function loadMapSnowfall(force=false){if(geoMap.forecastPending)return geo
  }catch{if(before===geoMap.forecast)geoMap.forecastFailed=true}})();
  renderGeoMap();try{await geoMap.forecastPending}finally{geoMap.forecastPending=null;renderGeoMap();if(typeof drawDecisionViews==='function')drawDecisionViews();if(typeof renderOutlook==='function')renderOutlook(supplementalState.forecast?.data,supplementalState.forecast?.failed)}
 }
+async function refreshPavement(request=fetch){
+ geoMap.pavementPending=true;renderPavementEvidence();
+ try{
+  // Direct formats are hedged server-side; an archive retry can still take
+  // two 8s source budgets. Allow headroom, without blocking unrelated reports.
+  const res=await request('/api/pavement',{signal:AbortSignal.timeout(25000)});
+  if(!res.ok)throw Error();
+  const data=await res.json();
+  if(!Array.isArray(data.points)||!Array.isArray(data.districts)||!Number.isFinite(Date.parse(data.retrievedAt)))throw Error();
+  geoMap.pavement=data;geoMap.pavementFailed=false;
+ }catch{geoMap.pavementFailed=true}
+ finally{
+  geoMap.pavementPending=false;renderPavementEvidence();renderGeoMap();if(state.view==='sources')renderSourceFreshness();
+ }
+ const snapshot=geoMap.pavement;
+ if(!geoMap.pavementFailed&&snapshot&&!window.tahoePublicCopy&&!snapshot.backup?.rows?.length)recoverStationArchive(snapshot).then(()=>{if(geoMap.pavement===snapshot&&snapshot.backup?.browser)renderPavementEvidence()});
+}
 async function refreshGeoMap(force=false){if(!geoSupported)return;
  if(geoMap.pending)return geoMap.pending;
  if(!force&&geoMap.last&&Date.now()-geoMap.last<120000)return;
  geoMap.pending=(async()=>{
-  await Promise.allSettled([loadSupplemental('stations',force),loadSupplemental('chains',force),loadSupplemental('nevada',force),loadSnowReports(force),loadSupplemental('forecast',force),loadMapSnowfall(force),(async()=>{try{const res=await fetch('/api/pavement',{signal:AbortSignal.timeout(14000)});if(!res.ok)throw Error();geoMap.pavement=await res.json()}catch{geoMap.pavement={points:[],districts:[{district:3,unavailable:true},{district:10,unavailable:true}]}}})()]);
-  const snapshot=geoMap.pavement;
-  if(snapshot&&!window.tahoePublicCopy&&!snapshot.backup?.rows?.length)recoverStationArchive(snapshot).then(()=>{if(geoMap.pavement===snapshot&&snapshot.backup?.browser)renderPavementEvidence()});
-  geoMap.last=Date.now();renderPavementEvidence();renderGeoMap();if(state.view==='sources')renderSourceFreshness();
+  await Promise.allSettled([loadSupplemental('stations',force),loadSupplemental('chains',force),loadSupplemental('nevada',force),loadSnowReports(force),loadSupplemental('forecast',force),loadMapSnowfall(force),refreshPavement()]);
+  geoMap.last=Date.now();renderGeoMap();if(state.view==='sources')renderSourceFreshness();
  })();try{await geoMap.pending}finally{geoMap.pending=null}
 }
 function bindGeoMap(){if(!geoSupported)return;window.addEventListener('resize',renderGeoMap,{passive:true});
