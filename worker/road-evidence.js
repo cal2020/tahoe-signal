@@ -84,12 +84,17 @@ export function parseNVEvents(rows,now=Date.now()){
    (description.match(/\b(?:closed|blocked|closure|impassable)\b/gi)||[]).length<=1&&!/\b(?:all traffic|all vehicles(?! (?:over \d|towing|with trailers))|passenger cars?|except|no through traffic)\b/i.test(scope+' '+description)&&!all;
   const released=/\b(?:reopened|cleared|(?:road|highway|all lanes) (?:is |are |now )?open)\b/i.test(scope);
   const fullClosure=!ramp&&!vehicleOnly&&!released&&(all||row.isFullClosure===true&&!partial&&!/\bshoulder\b/i.test(scope));
+  // One current 511 event can contain a structured partial-lane count and
+  // contradictory text about every lane. The count is not proof of a full
+  // closure, but neither field independently establishes passage.
+  const passageUnverified=laneConflict&&!ramp&&!vehicleOnly&&!fullClosure&&allLanes.test(description)&&
+   !/\b(?:not|no longer|previously|earlier)\s+all\s+(?:\d+\s+)?(?:travel\s+)?lanes\b/i.test(description);
   const stale=!!row.stale||!evidenceValid(observedAt,now)||!!row.startDate&&!starts||!!row.endDate&&!ends||!!row.recurrenceDescription;
   const lat=Number(row.latitude??row.lat),lon=Number(row.longitude??row.lon);
   const point=Number.isFinite(lat)&&Number.isFinite(lon)&&lat>=38.3&&lat<=39.7&&lon>=-120.2&&lon<=-119.5?{lat,lon}:{};
   result.push({id,route,...point,roadway:evidenceText(row.roadwayName),direction:evidenceText(row.direction)||'Unknown',location,
-   type:evidenceText(row.eventSubType||row.type),description:laneConflict?'Conflicting lane reports. Verify with Nevada 511.':description,
-   ...(laneConflict?{sourceDescription:description,laneConflict:true}:{}),lanes,fullClosure,vehicleOnly,ramp,observedAt,starts,ends,stale,
+   type:evidenceText(row.eventSubType||row.type),description:laneConflict?'Conflicting lane reports. '+(passageUnverified?'Possible full blockage; passage unverified. ':'')+'Verify with Nevada 511.':description,
+   ...(laneConflict?{sourceDescription:description,laneConflict:true}:{}),...(passageUnverified?{passageUnverified:true}:{}),lanes,fullClosure,vehicleOnly,ramp,observedAt,starts,ends,stale,
    source:'https://www.nvroads.com/map#'+row.layerName+'-'+id});
  }
  return result.sort((a,b)=>a.id.localeCompare(b.id));
