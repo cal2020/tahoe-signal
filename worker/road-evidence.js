@@ -111,6 +111,29 @@ async function previousEvidence(db,key,values,now){
  }catch{return {available:false,prior:[]}}
 }
 
+// Known active Sierra Caltrans stations in IEM's CA_RWIS metadata. This is a
+// minimum inventory, not a claim that the station is reporting or in service.
+const stationCatalog='https://mesonet.agron.iastate.edu/geojson/network/CA_RWIS.geojson';
+export const CA_PAVEMENT_ROSTER=[
+ ['CD025','Blue Canyon','I-80',39.2834,-120.7031],
+ ['CD026','Cisco Grove','I-80',39.3092,-120.5444],
+ ['CD027','Donner Summit','I-80',39.3391,-120.3478],
+ ['CD028','Donner Lake','I-80',39.3319,-120.2877],
+ ['CD029','Echo Summit','US-50',38.8132,-120.0299],
+ ['CD030','Brockway Summit','SR-267',39.2608,-120.0719],
+ ['CD031','Truckee Bypass','SR-267',39.3343,-120.1633],
+ ['CD033','Truckee Scales','I-80',39.3622,-120.1301],
+ ['CD034','Floriston','I-80',39.3956,-120.0239],
+ ['CD040','Rampart','SR-89',39.1653,-120.1776],
+ ['CD041','Dollar Point','SR-28',39.1936,-120.1039],
+ ['CD043','Riverton Barn','US-50',38.7738,-120.4710]
+].map(([stationId,name,route,lat,lon])=>({stationId,name,route,lat,lon,district:3,key:'rwis:'+stationId,inventorySource:stationCatalog}));
+function stationIdentity(p,roster){
+ const normalize=v=>String(v||'').toLowerCase().replace(/[^a-z0-9]/g,'');
+ const name=normalize(p.name),known=roster.find(r=>r.district===p.district&&r.route===p.route&&
+  name.includes(normalize(r.name))&&Math.abs(r.lat-p.lat)<.006&&Math.abs(r.lon-p.lon)<.006);
+ return known?{...p,key:known.key,stationId:known.stationId,inventorySource:stationCatalog}:p;
+}
 // A second distributor of Caltrans RWIS readings, not a second sensor.
 // IEM can omit the hardware error bit. Do not use it to override Caltrans.
 const caStationNames={CD025:'Blue Canyon',CD026:'Cisco Grove',CD027:'Donner Summit',CD028:'Donner Lake',CD029:'Echo Summit',CD030:'Brockway Summit',CD031:'Truckee Bypass',CD033:'Truckee Scales',CD034:'Floriston',CD040:'Rampart',CD041:'Dollar Point',CD043:'Riverton Barn'};
@@ -157,9 +180,46 @@ export function roadWarnings(feed,route,now){
  });
 }
 
-export async function fetchNVEvidence(fetchJSON,db=null,now=Date.now()){
+// Nevada 511's documented, key-protected road-condition API. It is another
+// publication of the same provider, not independent confirmation. Never expose
+// the credential or the request URL to the public API.
+export function parseNVDeveloper(raw){
+ if(!Array.isArray(raw)||raw.length>5000)throw Error('Invalid Nevada developer response');
+ const seen=new Set(),rows=[];
+ for(const r of raw){
+  if(!Number.isSafeInteger(r?.Id)||seen.has(r.Id)||typeof r.AreaName!=='string'||typeof r.RoadwayName!=='string'||typeof r.LocationDescription!=='string'||typeof r['Overall Status']!=='string'||!Array.isArray(r['Secondary Conditions'])||!r['Secondary Conditions'].every(v=>typeof v==='string'))throw Error('Invalid Nevada developer row');
+  seen.add(r.Id);
+  const timestamp=Number.isSafeInteger(r.LastUpdated)&&r.LastUpdated>0&&r.LastUpdated<4102444800?new Date(r.LastUpdated*1000).toISOString():null;
+  rows.push({id:r.Id,area:r.AreaName,roadway:r.RoadwayName,description:r.LocationDescription,primaryCondition:r['Overall Status'],secondaryConditions:r['Secondary Conditions'],lastUpdated:timestamp});
+ }
+ return rows;
+}
+const nvMissing=r=>!r||/^(?:no report|unknown|unavailable)$/i.test(r.status||'Unknown');
+const nvStatusKey=r=>[r.status,...(r.secondary||[])].map(x=>evidenceText(x).toLowerCase()).sort().join('|');
+function mergeNVSegments(segments,extra){
+ const merged=new Map(segments.map(s=>[s.id,s]));
+ for(const s of extra){
+  const old=merged.get(s.id),a=Date.parse(old?.observedAt),b=Date.parse(s.observedAt);
+  if(!old){merged.set(s.id,s);continue}
+  if(old.sourceConflict&&a===b)continue;
+  if(Number.isFinite(a)&&a===b&&nvStatusKey(old)!==nvStatusKey(s)){
+   merged.set(s.id,{...old,status:'Unknown',secondary:[],stale:true,sourceStale:true,sourceConflict:[old.status,...old.secondary||[],s.status,...s.secondary||[]]});
+  }else if(Number.isFinite(b)&&(!Number.isFinite(a)||b>a)){
+   merged.set(s.id,s);
+  }else if(!Number.isFinite(a)&&!Number.isFinite(b)&&nvMissing(old)&&!nvMissing(s)){
+   // Undated descriptions remain unverified.
+   merged.set(s.id,{...s,stale:true});
+  }
+ }
+ return [...merged.values()];
+}
+export async function fetchNVEvidence(fetchJSON,db=null,now=Date.now(),developerKey=null){
  const get=async name=>{try{return await nvList(fetchJSON,name)}catch{return null}};
- const [rows,traffic,weather,warnings]=await Promise.all([...['RoadConditions','traffic','WeatherStations'].map(get),Promise.resolve().then(()=>fetchJSON(warningSource)).catch(()=>null)]);
+ const developer=async()=>{
+  if(!developerKey)return null;
+  try{const url=new URL('https://www.nvroads.com/api/v3/get/roadconditions');url.searchParams.set('key',developerKey);url.searchParams.set('format','json');return parseNVDeveloper(await fetchJSON(url.href))}catch{return null}
+ };
+ const [rows,traffic,weather,warnings,developerRows]=await Promise.all([...['RoadConditions','traffic','WeatherStations'].map(get),Promise.resolve().then(()=>fetchJSON(warningSource)).catch(()=>null),developer()]);
  const incidents=parseNVEvents(traffic||[],now),stations=parseNVWeather(weather||[],now);
  const retrievedAt=new Date(now).toISOString();
  const groupFor=async route=>{
@@ -171,14 +231,13 @@ export async function fetchNVEvidence(fetchJSON,db=null,now=Date.now()){
    const routeRows=await nvList(fetchJSON,'RoadConditions',route);
    const extra=evidenceSegments(route,routeRows,now);
    if(!segments.length){segments=extra;retrievalMode='route-specific list'}
-   else{const merged=new Map(segments.map(s=>[s.id,s]));
-    for(const s of extra){const old=merged.get(s.id),usable=v=>v&&!v.stale&&!/^(?:no report|unknown|unavailable)$/i.test(v.status);
-     if(!old||usable(s)&&(!usable(old)||Date.parse(s.observedAt)>Date.parse(old.observedAt)))merged.set(s.id,s);
-    }
-    segments=[...merged.values()];retrievalMode='regional + route-specific list';
-   }
+   else{segments=mergeNVSegments(segments,extra);retrievalMode='regional + route-specific list';}
   }catch{}
 
+  if(developerRows)try{
+   const extra=evidenceSegments(route,developerRows,now);
+   if(extra.length){segments=mergeNVSegments(segments,extra);retrievalMode+=' + developer API'}
+  }catch{}
   const unavailable=!segments.length;
   const counts={current:0,unreported:0,expired:0};
   for(const s of segments){
@@ -190,10 +249,19 @@ export async function fetchNVEvidence(fetchJSON,db=null,now=Date.now()){
  };
  const [groups,approach88]=await Promise.all([Promise.all(evidenceRoutes.map(groupFor)),groupFor('SR-88')]);
  approach88.incidentsAt=null;
- const values=groups.flatMap(g=>g.segments.filter(s=>!s.stale&&!/^(?:no report|unknown|unavailable)$/i.test(s.status)).map(s=>({key:g.route+':'+s.id,route:g.route,segment:s.segment,status:s.status,observedAt:s.observedAt})));
+ // A missing listing is not a clearance. Maintain its identity and previous
+ // source timestamp separately from the time it appeared in our inventory.
+ const allGroups=[...groups,approach88];
+ const inventory=await previousEvidence(db,'nv:inventory',allGroups.flatMap(g=>g.segments.map(s=>({key:g.route+':'+s.id,route:g.route,listed:s,observedAt:retrievedAt}))),now);
+ for(const g of allGroups)for(const prior of inventory.prior.filter(p=>p.route===g.route&&!g.segments.some(s=>s.id===p.listed?.id))){
+  const old=prior.listed;if(!old)continue;
+  g.segments.push({...old,stale:true,sourceStale:true,missingFromLatest:true,lastListedAt:prior.observedAt});
+  if(nvMissing(old))g.counts.unreported++;else g.counts.expired++;
+ }
+ const values=groups.flatMap(g=>g.segments.filter(s=>!s.stale&&!nvMissing(s)).map(s=>({key:g.route+':'+s.id,route:g.route,segment:s.segment,status:s.status,observedAt:s.observedAt})));
  const history=await previousEvidence(db,'nv:segments',values,now);
  for(const g of groups)g.previous=history.prior.filter(p=>p.route===g.route&&!values.some(v=>v.key===p.key));
- return {groups,approach88,retrievedAt,source:nvRoadSite,historyAvailable:history.available,coverage:{
+ return {groups,approach88,retrievedAt,source:nvRoadSite,historyAvailable:history.available,developerApi:!developerKey?'not configured':developerRows?'available':'unavailable',coverage:{
   roads:Object.fromEntries(groups.map(g=>[g.route,{...g.counts,unavailable:g.unavailable,latest:g.segments.filter(s=>s.observedAt&&!/^(no report|unknown|unavailable)$/i.test(s.status)).map(s=>s.observedAt).sort().at(-1)||null}])),
   incidents:{source:nvEventSite,unavailable:!traffic,current:incidents.filter(i=>!i.stale).length,unverified:incidents.filter(i=>i.stale).length},
   weather:{source:nvWeatherSite,unavailable:!weather,current:stations.filter(s=>!s.stale).length,total:stations.length}
@@ -202,7 +270,7 @@ export async function fetchNVEvidence(fetchJSON,db=null,now=Date.now()){
 
 // Read the raw NTCIP fields from either encoding. Use the same strict status
 // decoder as the map. Tenths of °C, never substitute air for surface readings.
-function evidenceCSV(text){
+function evidenceCSV(text,delimited=false){
  const line=s=>{
   const fields=[];let cell='',quote=false;
   for(let i=0;i<s.length;i++){
@@ -213,10 +281,11 @@ function evidenceCSV(text){
   if(quote)throw Error('Invalid CSV');
   fields.push(cell.trim());return fields;
  };
- const lines=String(text).trim().split(/\r?\n/),header=line(lines.shift());
+ const decode=delimited?s=>s.split(/[\u00ff\ufffd]/).map(x=>x.trim()):line;
+ const lines=String(text).trim().split(/\r?\n/),header=decode(lines.shift());
  if(!['index','recordDate','recordTime','locationName','longitude','latitude','route','inService','essSurfaceStatus.1','essPavementSensorError.1'].every(k=>header.includes(k)))throw Error('Invalid RWIS CSV');
  const data=[];
- for(const row of lines.map(line)){
+ for(const row of lines.map(decode)){
   if(row.length!==header.length)continue;
   const v=Object.fromEntries(header.map((k,i)=>[k,row[i]]));
   const sensors=Array.from({length:8},(_,i)=>({essPavementSensorEntry:{essSurfaceStatus:v['essSurfaceStatus.'+(i+1)],essSurfaceTemperature:v['essSurfaceTemperature.'+(i+1)],essPavementSensorError:v['essPavementSensorError.'+(i+1)]}}));
@@ -247,7 +316,7 @@ function pavementF(t){
  return Math.round((Number(t)*0.18+32)*10)/10;
 }
 export function pavementEvidence(body,district,source,now=Date.now()){
- if(typeof body==='string')body=source.endsWith('.xml')?evidenceXML(body):evidenceCSV(body);
+ if(typeof body==='string')body=source.endsWith('.xml')?evidenceXML(body):evidenceCSV(body,source.endsWith('.txt'));
  const records=new Map(body.data.map(item=>item.rwis).filter(r=>r&&corridorLocation(r.location)).map(r=>[String(r.index),r]));
  return parsePavement(body,now).map(p=>{
   const r=records.get(String(p.id)),raw=r.rwisData||{};
@@ -258,20 +327,24 @@ export function pavementEvidence(body,district,source,now=Date.now()){
   return {...p,district,source,direction:r.location.direction||null,airF,surfaceF,reason,key:[district,p.route,p.name,p.lat,p.lon].join(':')};
  });
 }
-export async function fetchRoadPavement(fetchJSON,fetchText,db=null,now=Date.now()){
+export async function fetchRoadPavement(fetchJSON,fetchText,db=null,now=Date.now(),roster=CA_PAVEMENT_ROSTER){
  const sourceURL=archiveURL(now);const archive=Promise.resolve().then(()=>fetchText(sourceURL)).catch(()=>null);
  const districts=await Promise.all([3,10].map(async district=>{
   const source='https://cwwp2.dot.ca.gov/data/d'+district+'/rwis/rwisStatusD'+String(district).padStart(2,'0')+'.json';
   const attempts=await Promise.all([source,source.replace('.json','.csv')].map(async (url,i)=>{
    try{return {url,points:pavementEvidence(await (i?fetchText:fetchJSON)(url),district,url,now)}}catch{return {url,unavailable:true,points:[]}}
   }));
-  if(attempts.some(a=>a.unavailable||a.points.some(p=>p.unavailable||p.stale))){
-   const url=source.replace('.json','.xml');
-   try{attempts.push({url,points:pavementEvidence(await fetchText(url),district,url,now)})}
-   catch{attempts.push({url,unavailable:true,points:[]})}
+  if(attempts.some(a=>a.unavailable||a.points.some(p=>p.unavailable||p.stale))||
+    roster.some(r=>r.district===district&&!attempts.some(a=>a.points.some(p=>stationIdentity(p,roster).key===r.key)))){
+   const fallback=await Promise.all(['.xml','.txt'].map(async extension=>{
+    const url=source.replace('.json',extension);
+    try{return {url,points:pavementEvidence(await fetchText(url),district,url,now)}}
+    catch{return {url,unavailable:true,points:[]}}
+   }));
+   attempts.push(...fallback);
   }
   const merged=new Map();
-  for(const p of attempts.flatMap(a=>a.points)){
+  for(const p of attempts.flatMap(a=>a.points).map(p=>stationIdentity(p,roster))){
    const existing=merged.get(p.key);
    if(existing?.reason==='source disagreement'&&existing.observedAt===p.observedAt)continue;
    if(existing&&existing.observedAt&&existing.observedAt===p.observedAt&&existing.unavailable!==p.unavailable&&[existing.reason,p.reason].includes('sensor error')){
@@ -288,24 +361,28 @@ export async function fetchRoadPavement(fetchJSON,fetchText,db=null,now=Date.now
  const history=await previousEvidence(db,'pavement:stations',usable,now);
  const byKey=new Map(points.map(p=>[p.key,p]));
  const inventory=await previousEvidence(db,'pavement:inventory',points.map(p=>({key:p.key,id:p.id,route:p.route,name:p.name,lat:p.lat,lon:p.lon,district:p.district,source:p.source,observedAt:new Date(now).toISOString()})),now);
- for(const old of inventory.prior)if(!byKey.has(old.key)){
+ for(const old of inventory.prior.map(p=>stationIdentity(p,roster)))if(!byKey.has(old.key)){
   const missing={...old,conditions:[],airF:null,precipitation:null,surfaceF:[],observedAt:null,lastListedAt:old.observedAt,reason:'station missing from latest lists',unavailable:true,stale:true};
   points.push(missing);byKey.set(old.key,missing);
  }
- for(const old of history.prior){
+ for(const r of roster)if(!byKey.has(r.key)){
+  const missing={...r,id:r.stationId,source:null,conditions:[],airF:null,precipitation:null,surfaceF:[],observedAt:null,reason:'expected station not listed',unavailable:true,stale:true};
+  points.push(missing);byKey.set(r.key,missing);
+ }
+ for(const old of history.prior.map(p=>stationIdentity(p,roster))){
   const p=byKey.get(old.key);
   if(p?.unavailable)p.previous=old;
   else if(!p)points.push({...old,conditions:[],airF:null,precipitation:null,surfaceF:[],observedAt:null,reason:'station missing',unavailable:true,stale:true,previous:old});
  }
  let backup={source:sourceURL,rows:[],unavailable:true};
- // Retry a shorter range once if the three-hour export timed out or failed.
+ // Retry a shorter range once if the three-hour export failed or is empty.
  const first=await archive;
  for(const minutes of [180,60]){
   try{
    const url=new URL(sourceURL);
    if(minutes===60)url.searchParams.set('sts',new Date(now-3600000).toISOString().slice(0,16)+'Z');
    const rows=parseArchive(minutes===180?first:await fetchText(url.href),points,now);
-   backup={source:url.href,rows,unavailable:false};break;
+   backup={source:url.href,rows,unavailable:false};if(rows.length)break;
   }catch{}
  }
  return {backup,districts:districts.map(({points,...d})=>({...d,count:points.length})),points,historyAvailable:history.available,

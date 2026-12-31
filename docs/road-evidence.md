@@ -28,3 +28,10 @@ Run the following after building the project.
 ```sh
 node --test tests/road-evidence.test.mjs tests/nv-freshness.test.mjs tests/road-data-accuracy.test.mjs tests/road-conflicts.test.mjs tests/source-freshness-coverage.test.mjs
 ```
+
+## December 30 source assurance
+
+* California: check the official fourth FF-delimited TXT encoding in parallel with XML when JSON/CSV omit expected stations or have faults. The minimum inventory of twelve named Sierra stations is cross-referenced with [IEM CA_RWIS metadata](https://mesonet.agron.iastate.edu/geojson/network/CA_RWIS.geojson). A missing station has no source observation time or conditions. Additional listed stations may increase the denominator. The IEM archive retries once with a one-hour interval after an empty or failed three-hour export; its readings still lack probe quality flags.
+* Nevada: retain the last-seen segment inventory for seven days, with the listing receipt stored separately from the unchanged source time. A missing segment is marked unknown, not cleared. The [documented Nevada 511 developer endpoint](https://www.nvroads.com/help/endpoint/roadconditions) is optional: configure a valid, authorized `NEVADA_511_API_KEY` in the server environment, never in the client or Git. No key is assumed or provisioned. It republishes conditions from the same agency; a repeated LastUpdated value is not a new measurement. Same-time conflicting statuses are withheld. No provider credential is exposed in results or error text. A source outage remains explicit.
+* CHP: archived previous incident evidence is available to direct road reads as well as incident and monitor reads. Failure to retrieve a dispatch center cannot validate clearance.
+* Plan: Echo Summit uses the 7,382-ft station elevation reference and presents a separate nearby NWS grid only when that grid is closer in elevation. The nearby location is not the highway or a correction to the road forecast. Both directions to/from a selected lodge are links to navigation rather than calculated or guaranteed routes.

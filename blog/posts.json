@@ -41,7 +41,7 @@
    {"h": "Know what hasn’t been confirmed"},
    {"p": "Caltrans and Nevada 511 reports can differ or arrive late. Older Nevada restrictions still listed by the agency are marked separately from fresh updates. If reports conflict, use the more restrictive status. Missing information does not mean a road is open. Pavement readings and delays are shown only when available."},
    {"h": "Leave with a plan"},
-   {"p": "Enter your starting point and mountain to see relevant roads, parking and forecast conditions. Allow extra time for road delays and parking. Use live routing and confirm your access road before setting out."},
+   {"p": "Enter your starting point and mountain to see relevant roads, parking and weather. Open separate directions to the lodge and back home. Echo Summit includes a nearby higher-terrain forecast for comparison, not a reading of the road. Check the exact route and return transport before setting out."},
    {"go": "plan", "label": "Plan your trip", "note": "Choose a mountain, parking lodge and departure estimate."}
   ]
  },
