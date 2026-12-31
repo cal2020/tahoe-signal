@@ -7,7 +7,7 @@ const html=fs.readFileSync('app.html','utf8'),labs=fs.readFileSync('labs.html','
 const base='https://tahoe-signal.escape4242.chatgpt.site';
 test('one global accessible Labs fold links to the public directory without passing preferences or coordinates',()=>{
   assert.equal((html.match(/class="labs-corner"/g)||[]).length,1);
-  assert.match(html,/<div class="app-header">[\s\S]*?<a class="labs-corner" href="https:\/\/tahoe-signal.escape4242.chatgpt.site\/labs\/" aria-label="Explore HuckFinn.ai Labs"/);
+  assert.match(html,/<div class="app-header">[\s\S]*?<a class="labs-corner" href="https:\/\/huckfinn\.ai\/labs\/" aria-label="Explore HuckFinn.ai Labs"/);
   assert.match(html,/\.labs-corner\{[^}]*min-height:44px/);
   assert.match(html,/\.labs-corner::after\{[^}]*clip-path:polygon/);
   assert.match(html,/id="localUsePosition"/);assert.match(html,/id="shareTahoe"/);
@@ -15,7 +15,7 @@ test('one global accessible Labs fold links to the public directory without pass
 test('Labs is a standalone public directory with a reciprocal app link and no fake listed apps',()=>{
   assert.match(labs,/<title>Labs — HuckFinn.ai<\/title>/);
   assert.equal((labs.match(/<article class="app"/g)||[]).length,1);
-  assert.ok(labs.includes('href="'+base+'/"'));assert.match(labs,/href="https:\/\/huckfinn.ai\/"/);
+  assert.ok(labs.includes('href="https://huckfinn.ai/tahoe/"'));assert.match(labs,/href="https:\/\/huckfinn.ai\/"/);
   assert.match(labs,/The jokes are still satire. The tools aren't./);
   assert.doesNotMatch(labs,/localStorage|sessionStorage|\/api\/|<script/);
 });

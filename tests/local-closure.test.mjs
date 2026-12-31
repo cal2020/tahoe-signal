@@ -110,7 +110,7 @@ async function replay(steps){
    const event=DB.sql.prepare('SELECT * FROM road_events ORDER BY rowid DESC LIMIT 1').get(),queued=DB.sql.prepare('SELECT COUNT(*) n FROM email_outbox').get().n-before,mail=verbosity=>subscriberPayload({ALERT_FROM_EMAIL:'from@example.test'},event,target(verbosity));
    await app.settle();app.run('state.roads=state.roads.map(r=>r.id==="80"?'+JSON.stringify(road)+':{...r,status:"clear",report:"",fetchedAt:"'+road.fetchedAt+'"});renderRoads();globalThis.detail="";modal=(title,html)=>{detail=html};roadDetail("80")');
    const pill=html=>html.match(/<span class="pill[^>]*>([^<]*)<\/span>/)[1],tile=app.elements.get('routeCards').innerHTML.split('<button').find(x=>x.includes('data-road="80"'));
-   shown.push({kind:event.kind,queued,pushed,subject:mail('standard').subject.replace('[Tahoe Signal] ',''),statusLine:mail('full').text.match(/^Status: (.*)$/m)?.[1],brief:mail('brief').text.split('\n')[0],card:tile&&pill(tile),detail:pill(app.run('detail')),tile});
+   shown.push({kind:event.kind,queued,pushed,subject:mail('standard').subject.replace('[Ridgepop] ',''),statusLine:mail('full').text.match(/^Status: (.*)$/m)?.[1],brief:mail('brief').text.split('\n')[0],card:tile&&pill(tile),detail:pill(app.run('detail')),tile});
   }
   assert.equal((await flushOutbox(env)).state,'not_configured');assert.equal(DB.sql.prepare('SELECT COUNT(*) n FROM email_outbox WHERE attempts>0').get().n,0);
   return {shown,DB,env};
@@ -119,7 +119,7 @@ async function replay(steps){
 test('offline replay: subject, status line, push and card name the connector and never call I-80 closed',async()=>{
  const {shown}=await replay([clear,connector+'\n'+lane,connector+'\n'+chains,reopened+'\n'+laneBack,clear,mainline]);
  assert.deepEqual(shown.map(s=>s.subject),['I-80 · no restrictions (was unknown)','I-80 · '+closedWords+', '+laneWords+' (was no restrictions)','I-80 · chain controls, '+closedWords+' (was advisory)','I-80 · westbound SR 20 connector reopened, westbound I-80 no longer reduced to one lane (was chain controls)','I-80 · no restrictions (was report updated)','I-80 · closure reported (was no restrictions)']);
- for(const s of shown.slice(1)){assert.deepEqual(s.pushed,[s.subject]);assert.equal('I-80 · '+s.statusLine,s.subject);assert.equal(s.brief,'[Tahoe Signal] '+s.subject);assert.equal(s.queued,2,'The owner and one subscriber')}
+ for(const s of shown.slice(1)){assert.deepEqual(s.pushed,[s.subject]);assert.equal('I-80 · '+s.statusLine,s.subject);assert.equal(s.brief,'[Ridgepop] '+s.subject);assert.equal(s.queued,2,'The owner and one subscriber')}
  assert.deepEqual(shown.slice(1).map(s=>s.card),['Westbound SR 20 connector closed, westbound I-80 reduced to one lane','Chain controls, westbound SR 20 connector closed','Westbound SR 20 connector reopened, westbound I-80 no longer reduced to one lane','No restrictions','Closure reported']);
  assert.deepEqual(shown.map(s=>s.detail),shown.map(s=>s.card));assert.match(shown[2].tile,/Chains required except 4WD/,'The chain notice stays on the card');
  for(const s of shown.slice(0,5))assert.doesNotMatch([s.subject,s.card,...s.pushed].join(' '),/closure reported|I-80 closed|I-80 reopened/i);

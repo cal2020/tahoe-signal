@@ -107,14 +107,14 @@
  {
   "slug": "huckfinn-address-and-icon",
   "date": "2026-12-26",
-  "title": "Tahoe Signal is at HuckFinn.ai/tahoe",
+  "title": "Ridgepop is at HuckFinn.ai/tahoe",
   "summary": "A shorter address, a new icon and this blog.",
   "body": [
-   {"p": "You can now open Tahoe Signal at huckfinn.ai/tahoe. It has the same live reports: roads, lifts, snow, weather, cameras and history. You don’t need an account."},
+   {"p": "You can now open Ridgepop at huckfinn.ai/tahoe. It has the same live reports: roads, lifts, snow, weather, cameras and history. You don’t need an account."},
    {"p": "Email choices and phone notifications stay on the main site. On huckfinn.ai/tahoe, My alerts links to it."},
    {"h": "A new icon"},
    {"icon": "The new icon: a snowy peak that sends a signal over the lake"},
-   {"p": "A snowy peak that sends a signal over the lake. If Tahoe Signal is already on your Home Screen, it keeps the old picture until you delete the icon and add it again."},
+   {"p": "A snowy peak that sends a signal over the lake. If Ridgepop is already on your Home Screen, it keeps the old picture until you delete the icon and add it again."},
    {"h": "This blog"},
    {"p": "New features and fixes are described here in plain words, each with a link to try it."}
   ]
@@ -128,10 +128,10 @@
    {"p": "Use my location puts the mountains, roads and cameras near you first. Your position stays in your browser."},
    {"p": "An iPhone can refuse location to an app opened from the Home Screen, even when every setting is right. People who reported this could still use location in Safari. A web page can’t change that, but two things help."},
    {"h": "Tap where you are"},
-   {"p": "When the iPhone refuses, Tahoe Signal opens a list of areas. Pick Heavenly and everything near Heavenly comes first. Your device remembers it."},
+   {"p": "When the iPhone refuses, Ridgepop opens a list of areas. Pick Heavenly and everything near Heavenly comes first. Your device remembers it."},
    {"go": "overview", "label": "Choose your area", "note": "Tap the area at the top of the page. It says All Tahoe until you choose one."},
    {"h": "Or make an icon that opens in Safari"},
-   {"steps": ["Delete the Tahoe Signal icon.", "Open the site in Safari and tap Share › Add to Home Screen.", "Turn Open as Web App off, then tap Add."]},
+   {"steps": ["Delete the Ridgepop icon.", "Open the site in Safari and tap Share › Add to Home Screen.", "Turn Open as Web App off, then tap Add."]},
    {"p": "The new icon opens in Safari, which can ask for your location."},
    {"small": "In Safari, two settings matter: Settings › Privacy & Security › Location Services › Safari Websites (While Using the App), and Settings › Apps › Safari › Location (Ask). On an iPhone, phone notifications need the Home Screen app of the main site, so keep that one if you use them."}
   ]
@@ -163,7 +163,7 @@
   "summary": "Every lift, every trail and every highway has its own watch. Turn off the ones you don’t need.",
   "body": [
    {"h": "One lift or one trail"},
-   {"p": "On a mountain’s page, every lift and every trail now has its own watch button. While Tahoe Signal is open, a message tells you when that one changes."},
+   {"p": "On a mountain’s page, every lift and every trail now has its own watch button. While Ridgepop is open, a message tells you when that one changes."},
    {"picture": "watch-lifts", "alt": "Heavenly’s lifts, each with its status and its own Watch on screen button"},
    {"go": "resort/heavenly", "label": "Open Heavenly’s lifts", "note": "Open Individual lift statuses & hours and tap Watch on screen beside Sky."},
    {"h": "Change or stop highway alerts"},
