@@ -390,3 +390,24 @@ test('I-580 legacy blank from Mt. Rose to I-80 retires only for a newer matching
  assert.deepEqual(g.segments.map(s=>s.id).sort(),['2','3','4','79487']);
  assert.deepEqual(g.counts,{current:0,expired:2,unreported:2});
 });
+
+test('Nevada map joins only unambiguous event points and expires traffic before road reports',async()=>{
+ const listing={...crash,sourceId:'321',source:'ERS'};
+ const point={ID:346000,SourceId:'321',Organization:'ERS',RoadwayName:'I-580',DirectionOfTravel:'Northbound',IsFullClosure:false,LastUpdated:Date.parse('2026-12-29T01:49:42Z')/1000,Latitude:39.4,Longitude:-119.76};
+ const get=events=>fetchNVEvidence(async url=>{
+  if(url.includes('/api/v2/get/event')){if(!events)throw Error('timeout');return events}
+  return mock([road],[listing])(url);
+ },null,now,'FAKE-KEY');
+ const data=await get([point]),event=data.groups.find(g=>g.route==='I-580').incidents[0];
+ assert.equal(event.lat,39.4);assert.equal(event.lon,-119.76);assert.equal(event.fullClosure,false);
+ assert.doesNotMatch(JSON.stringify(data),/FAKE-KEY/);
+ const app=page({now:new Date(now).toISOString()});await app.settle();
+ const summary=d=>app.run('nvTrafficMapSummary({data:'+JSON.stringify(d)+'})');
+ assert.equal(summary(data),'1 recent · 1 mapped · 0 list only');
+ assert.match(summary({...data,retrievedAt:new Date(now-16*60000).toISOString()}),/unavailable or stale/);
+ for(const rows of [null,[point,point],...[{ID:999},{SourceId:'999'},{Organization:'Other'},{RoadwayName:'SR-28'},{DirectionOfTravel:'Southbound'},{IsFullClosure:true},{LastUpdated:point.LastUpdated-60},{Latitude:null},{Longitude:-115}].map(o=>[{...point,...o}])]){
+  const d=await get(rows);
+  assert.equal(summary(d),'1 recent · 0 mapped · 1 list only');
+  assert.equal(d.coverage.incidents.current,1);
+ }
+});
