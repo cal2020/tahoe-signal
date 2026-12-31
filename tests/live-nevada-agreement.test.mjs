@@ -1,0 +1,36 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {compareNevada,nvClock,checkLiveNevadaAgreement} from '../scripts/live-nevada-agreement.mjs';
+
+const now=Date.parse('2026-12-31T14:23:00Z'),at='2026-12-31T13:57:00.000Z',starts='2026-12-31T14:30:00.000Z';
+const records=[['I-80',79453],['US-50',79292],['SR-431',79262],['SR-207',79274],['SR-28',79270],['I-580',79455],['SR-88',79546]];
+const segments=records.map(([roadway,id])=>({id,area:'Reno',roadway,description:'Test segment '+id,stale:false,primaryCondition:'Chains or Snow Tires Required',secondaryConditions:[],lastUpdated:'12/30/26, 5:19 PM'}));
+const groups=segments.map(s=>({route:s.roadway,segments:[{id:String(s.id),roadway:s.roadway,segment:s.description,status:s.primaryCondition,secondary:[],observedAt:'2026-12-31T01:19:00.000Z',stale:true}],incidentsAt:new Date(now).toISOString(),incidents:[]}));
+const row={id:346963,region:'Reno',state:'Nevada',roadwayName:'SR-431',layerName:'Closures',isFullClosure:true,direction:'Both',locationDescription:'Mt Rose Summit Parking Lot',laneDescription:'All lanes blocked - use other routes',startDate:'12/31/26, 6:30 AM',endDate:null,lastUpdated:'12/31/26, 5:57 AM',recurrenceDescription:'<b>Mon, Tue, Wed, Thu, Fri, Sat, Sun:</b><br/>Active all day<br/><br/>'};
+const make=()=>{const a={retrievedAt:new Date(now).toISOString(),groups:structuredClone(groups.slice(0,-1)),approach88:structuredClone(groups.at(-1))};a.groups[2].incidents.push({id:'346963',fullClosure:true,direction:'Both',location:row.locationDescription,lanes:row.laneDescription,observedAt:at,starts,ends:null,scheduled:true,stale:false,source:'https://www.nvroads.com/map#Closures-346963'});return a};
+test('independent Nevada listing and scheduled closure match without treating old conditions as current',()=>{
+ const app=make(),r=compareNevada(segments,[row],app,now);
+ assert.equal(r.status,'nevada-listing-agreement-verified');assert.equal(r.segmentsMatched,7);assert.equal(r.closuresMatched,1);
+ assert.equal(Object.values(r.groupCounts).reduce((n,g)=>n+g.current,0),0);
+ app.groups[2].incidents=[];const missing=compareNevada(segments,[row],app,now);
+ assert.equal(missing.status,'nevada-listing-agreement-incomplete');assert.equal(missing.closures[0].state,'missing-or-duplicate-app-closure');
+});
+test('clock crossing does not accept a stale pre-start record as current and mismatched status is detected',()=>{
+ const app=make(),later=Date.parse(starts);app.retrievedAt=new Date(later).toISOString();app.groups[2].incidents[0].stale=true;
+ assert.equal(compareNevada(segments,[row],app,later).closures[0].state,'closure-or-clock-mismatch');
+ delete app.groups[2].incidents[0].scheduled;
+ assert.equal(compareNevada(segments,[row],app,later).closures[0].state,'matched-source');
+ assert.equal(compareNevada(segments,[row],app,later).closures[0].sourceFresh,false);
+ app.groups[0].segments[0].status='Dry';
+ assert.equal(compareNevada(segments,[row],app,later).segmentDiscrepancies[0].state,'different-listing-or-clock');
+ assert.equal(nvClock('11/01/26, 1:30 AM'),null,'ambiguous fallback clock is not guessed');
+});
+test('out-of-scope closures remain excluded, new road segment identifiers require review and missing pages cannot pass',async()=>{
+ const app=make();
+ const others=[{...row,id:5,roadwayName:'I-80',locationDescription:'Wadsworth'},{...row,id:6,locationDescription:'Exit 1 off ramp'},{...row,id:7,isFullClosure:false,laneDescription:'1 lane closed'}];
+ assert.equal(compareNevada(segments,[row,...others],app,now).status,'nevada-listing-agreement-verified');
+ assert.match(compareNevada([...segments,{...segments[0],id:678}], [row],app,now).issues.join(' '),/unclassified official segment 678/);
+ const f=async url=>{const p=new URL(url);let data=p.pathname==='/api/nevada-roads'?app:p.pathname.endsWith('/traffic')?{recordsFiltered:1,data:[row]}:{recordsFiltered:8,data:[]};return {ok:true,json:async()=>data}};
+ const result=await checkLiveNevadaAgreement({fetcher:f,clock:()=>now});
+ assert.equal(result.status,'nevada-listing-agreement-incomplete');assert.match(result.issues.join(' '),/official road-condition list unavailable/);
+});
