@@ -38,7 +38,7 @@ test('trim only partially covered warning edges; gaps and missing early forecast
 });
 test('grid gaps, overlap, nulls, stale and unsupported units cannot turn into measured or forecast zeros',()=>{
  for(const properties of [
-  grid(values.filter((_,i)=>i!==1)),grid([...values,values[0]]),
+  grid(values.filter((_,i)=>i!==1)),grid([...values,{...values[0],value:50.8}]),
   grid([{validTime:at(-1)+'/PT2H',value:15},...values]),
   grid([{...values[0],value:null},...values.slice(1)]),
   grid([{...values[0],value:-1},...values.slice(1)]),
@@ -50,7 +50,7 @@ test('grid gaps, overlap, nulls, stale and unsupported units cannot turn into me
  }
  const zeros=grid(values.map(v=>({...v,value:0})));
  assert.equal(stormWindows(zeros,event,base).full.inches,0);
- const r=stormWindows(grid([...values,values[1]]),event,base);
+ const r=stormWindows(grid([...values,{...values[1],value:50.8}]),event,base);
  assert.ok(r.intervals.filter(row=>row.start===at(6)).every(row=>row.inches===null));
  assert.equal(r.nextStorm.inches,20);
 });
@@ -194,4 +194,16 @@ test('a newly issued update never inherits the previous discussion under a curre
   assert.equal(d.summary,d.office==='MTR'?'Fog in the valley. '.repeat(6).trim():'Heavy Sierra snow through tonight.');
   assert.equal(d.outlook,'');
  }
+});
+
+test('storm and daily grids agree on identical retransmissions, gaps and revised amounts',()=>{
+ const rows=[12.7,25.4,0,38.1].map((value,i)=>({...values[i],value}));
+ const read=items=>stormWindows(grid(items),{...event,end:at(24)},base);
+ const duplicate=read([...rows,rows[1]].reverse());
+ assert.equal(duplicate.full.inches,3);assert.equal(duplicate.complete24.inches,3);
+ assert.equal(duplicate.intervals.length,4);
+ const missing=read(rows.filter(r=>r.value!==0)).full;
+ assert.equal(missing.inches,null);assert.equal(missing.knownHours,18);assert.equal(missing.knownInches,3);
+ assert.equal(read(rows.map((r,i)=>i===1?{...r,value:50.8}:r)).full.inches,4);
+ assert.equal(read([...rows,{...rows[1],value:50.8}]).full.inches,null);
 });

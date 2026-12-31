@@ -100,8 +100,8 @@ function nvHeadline(group,failed){
  const blockage=events.find(i=>i.fullClosure&&i.location&&i.lanes);
  if(blockage)return {label:'Closure notice · '+blockage.direction+' · '+blockage.location+' · '+blockage.lanes+partial,tone:'closure',attention:true};
  if(events.some(i=>i.fullClosure)||reports.some(nvClosed))return {label:'Closure notice'+partial,tone:'closure',attention:true};
- const lane=events.find(i=>i.location&&i.lanes&&!i.ramp);
- const detail=lane?' · '+lane.direction+' · '+lane.location+' · '+lane.lanes:'';
+ const lane=events.find(i=>i.location&&i.lanes&&!i.ramp)||events.find(i=>i.location&&i.direction&&!i.ramp);
+ const detail=lane?' · '+lane.direction+' · '+lane.location+(lane.lanes?' · '+lane.lanes:/partially blocking/i.test(lane.description)?' · partial blockage':''):'';
  if(reports.some(nvChains))return {label:'Chain notice'+(events.length?' · incident'+detail:'')+partial,tone:'chains',attention:true};
  if(events.length)return {label:'Traffic incident'+partial+detail,tone:'advisory',attention:true};
  if(!reports.length)return {label:'Unknown',tone:'unavailable',attention:true};
