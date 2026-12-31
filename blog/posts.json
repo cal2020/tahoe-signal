@@ -36,7 +36,7 @@
   "summary": "Check chain controls, closures and the roads home before committing to a ski day.",
   "body": [
    {"h": "Know where the trouble is"},
-   {"p": "Road summaries explain chain rules in everyday language. See closures, traffic holds and vehicle-specific restrictions by road and direction, and expand Nevada segments only when you need them. Compare Donner (I-80) and Echo (US-50) pass weather. The trip incident list follows your selected approach, in both directions. A closure on one stretch does not mean the whole highway is closed."},
+   {"p": "Road summaries explain chain rules in everyday language. See closures, traffic holds and vehicle-specific restrictions by road and direction, and expand Nevada segments only when you need them. Compare Donner (I-80) and Echo (US-50) pass weather. The trip incident list follows your selected approach in both directions, and cross-lake trips include possible shore roads. Fresh closure checkpoints still warn you if a highway bulletin is unavailable. A closure on one stretch does not mean the whole highway is closed."},
    {"go": "roads", "label": "Check roads now", "note": "Look at official report times and both directions."},
    {"h": "Know what hasn’t been confirmed"},
    {"p": "Caltrans and Nevada 511 reports can differ or arrive late. Older Nevada restrictions still listed by the agency are marked separately from fresh updates. If reports conflict, use the more restrictive status. Missing information does not mean a road is open. Pavement readings and delays are shown only when available. Quality-checked NOAA road temperatures are separate from surface conditions; known faulty sensors stay withheld. A temperature alone cannot confirm ice or traction."},
