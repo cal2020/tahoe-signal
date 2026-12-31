@@ -1,0 +1,36 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {palisadesWeatherRSS,palisadesOperationsForecastRSS,stormSources} from '../worker/storms.js';
+import {page} from './page-harness.mjs';
+const now=Date.parse('2026-12-31T06:00:00Z');
+const item=(category,slug,issue,body)=>`<item><title>Update</title><link>https://blog.palisadestahoe.com/${category}/${slug}/</link><pubDate>${issue}</pubDate><content:encoded><![CDATA[${body}]]></content:encoded></item>`;
+// Compact source-shaped fixture: Dec 30 weather and Dec 28 operations posts.
+const weatherBody='The storm dropped another 19 inches on the upper mountain and 16 inches near the base in the past 24 hours as of 6 AM Wednesday morning. That brings the storm total to 23 inches and counting. If the Friday storm doesn’t completely miss us, we could see additional snowfall of around 30–40 inches near the base after we change back to snow on Wednesday, 40–50 inches near mid-mountain, and 50–60 inches up top by Saturday morning. With 23 inches so far, that would put the storm totals around 73–83 inches.';
+const weather=item('weather','wet-wednesday-morning-closed','Wed, 30 Dec 2026 16:45:58 GMT',weatherBody);
+const ops=item('operations','december-28-operations-update','Mon, 28 Dec 2026 20:15:00 GMT','Potential Snowfall Totals (Tuesday–Friday): Base: 4.5–6 feet Mid-Mountain: 6.5–8 feet Upper Mountain: 8–9.5 feet');
+const latestOps=item('operations','december-30-operations-update','Wed, 30 Dec 2026 23:05:28 GMT','Mountain operations update.');
+test('retain earlier resort estimate, dated measured 24h and conditional remaining/cumulative forecast independently',async()=>{
+ const data=await stormSources(async()=>null,async url=>url.includes('/weather/')?weather:latestOps+ops,now);
+ const post=data.palisadesWeather,earlier=data.palisadesEarlierForecast;
+ assert.equal(post.issuedAt,'2026-12-30T16:45:58.000Z');
+ assert.deepEqual(post.measured,{observedAt:'2026-12-30T14:00:00.000Z',windowStart:'2026-12-29T14:00:00.000Z',upper24:19,base24:16,storm:23,source:post.source,scope:'Resort weather blog; individual area and stake unspecified'});
+ assert.deepEqual(earlier.tiers,[[54,72],[78,96],[96,114]]);assert.equal(earlier.window,'Tuesday–Friday');
+ assert.deepEqual(post.projection.tiers,[[30,40],[40,50],[50,60]]);assert.equal(post.projection.kind,'additional');
+ assert.deepEqual([post.conditionalTotal.low,post.conditionalTotal.high],[73,83]);
+ const a=page({now:new Date(now).toISOString()});await a.settle();a.run('wxState.data='+JSON.stringify({...data,retrievedAt:new Date(now).toISOString()})+';wxState.failed=false');
+ const html=a.run('wxSeparateSources()');
+ for(const x of ['Earlier resort storm estimate','54–72″','78–96″','96–114″','Measured in 24h','Base 16″','Upper 19″','23″','6:00 AM','Additional snow forecast','50–60″','Revised conditional storm total','73–83″','not individual Alpine or Olympic Valley measurements'])assert.ok(html.includes(x),x);
+ assert.ok(html.includes(earlier.source));assert.ok(html.includes(post.source));
+ assert.doesNotMatch(a.run("sixAreaTable('measured')"),/73–83″|96–114″/);
+});
+test('reject mismatched weekday, future measurement, unaligned totals, reversed ranges and spoofed source',()=>{
+ const read=body=>palisadesWeatherRSS(item('weather','example','Wed, 30 Dec 2026 16:45:58 GMT',body),now);
+ assert.equal(read(weatherBody.replace('Wednesday morning','Tuesday morning')).measured,undefined);
+ assert.equal(read(weatherBody.replace('6 AM','10 AM')).measured,undefined);
+ assert.equal(read(weatherBody.replace('73–83','73–84')).conditionalTotal,undefined);
+ assert.equal(read(weatherBody.replace('With 23 inches','With 24 inches')).conditionalTotal,undefined);
+ assert.equal(palisadesOperationsForecastRSS(ops.replace('8–9.5','9.5–8'),now),null);
+ assert.equal(palisadesOperationsForecastRSS(ops.replace('blog.palisadestahoe.com','example.com'),now),null);
+ assert.equal(palisadesOperationsForecastRSS(ops,now+8*86400000),null);
+ const original=palisadesOperationsForecastRSS(ops+latestOps,now);assert.equal(original.window,'Tuesday–Friday');
+});

@@ -269,17 +269,51 @@ export async function fetchStormBrief(fetchJSON,now=Date.now(),locations=SNOW_FO
  return {reports,discussions,retrievedAt:stormISO(now),sharedWarning:sharedWarning(reports,grids)};
 }
 
+// RSS source provenance is independent of the measurement time. Only accepted
+// official dated articles enter these records; never infer per-mountain totals.
+function palBlogEntries(xml,category,now){
+ const field=(item,tag)=>String(item.split('<'+tag+'>')[1]?.split('</'+tag+'>')[0]||'')
+  .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g,'$1').replace(/<[^>]+>/g,' ')
+  .replace(/&#8211;|&ndash;/g,'–').replace(/&#8217;|&rsquo;/g,'’').replace(/&amp;/g,'&').replace(/&nbsp;/g,' ').replace(/\s+/g,' ').trim();
+ return [...String(xml||'').matchAll(/<item>([\s\S]*?)<\/item>/gi)].map(([,item])=>{
+  const title=field(item,'title').slice(0,140),source=field(item,'link'),date=Date.parse(field(item,'pubDate'));
+  if(!source.startsWith('https://blog.palisadestahoe.com/'+category+'/')||!/^https:\/\/blog\.palisadestahoe\.com\/(weather|operations)\/[a-z0-9-]+\/$/.test(source)||!title||!Number.isFinite(date)||date>now+300000)return null;
+  return {title,source,issuedAt:stormISO(date),text:field(item,'content:encoded')};
+ }).filter(Boolean).sort((a,b)=>b.issuedAt.localeCompare(a.issuedAt));
+}
+function sameMorningPT(issuedAt,hour,weekday){
+ const format=new Intl.DateTimeFormat('en-US',{timeZone:'America/Los_Angeles',year:'numeric',month:'2-digit',day:'2-digit',weekday:'long',hour:'numeric',hourCycle:'h23',timeZoneName:'shortOffset'});
+ const parts=t=>Object.fromEntries(format.formatToParts(new Date(t)).map(x=>[x.type,x.value]));
+ const p=parts(issuedAt),h=Number(hour)%12;
+ if(p.weekday.toLowerCase()!==weekday.toLowerCase()||Number(hour)<1||Number(hour)>12)return null;
+ const offset=Number(p.timeZoneName.replace('GMT',''));
+ const observed=Date.UTC(+p.year,+p.month-1,+p.day,h)-offset*STORM_HOUR;
+ const check=parts(observed);
+ return observed<=Date.parse(issuedAt)&&check.day===p.day&&+check.hour===h?stormISO(observed):null;
+}
+function palNarrativeObservation(text,issuedAt,source){
+ const rows=[...text.matchAll(/The storm dropped another (\d{1,3}) inches on the upper mountain and (\d{1,3}) inches near the base in the past 24 hours as of (\d{1,2}) AM (Sunday|Monday|Tuesday|Wednesday|Thursday|Friday|Saturday) morning\. That brings the storm total to (\d{1,3}) inches/gi)];
+ const m=rows.length===1?rows[0]:null,observedAt=m?sameMorningPT(issuedAt,m[3],m[4]):null;
+ if(!observedAt||+m[5]<+m[1])return null;
+ return {observedAt,windowStart:stormISO(Date.parse(observedAt)-STORM_DAY),upper24:+m[1],base24:+m[2],storm:+m[5],source,scope:'Resort weather blog; individual area and stake unspecified'};
+}
+export function palisadesOperationsForecastRSS(xml,now=Date.now()){
+ for(const e of palBlogEntries(xml,'operations',now)){
+  if(now-Date.parse(e.issuedAt)>7*STORM_DAY)continue;
+  const rows=[...e.text.matchAll(/Potential Snowfall Totals \(([^)]{3,40})\): Base: (\d{1,2}(?:\.\d+)?)[-–](\d{1,2}(?:\.\d+)?) feet Mid-Mountain: (\d{1,2}(?:\.\d+)?)[-–](\d{1,2}(?:\.\d+)?) feet Upper Mountain: (\d{1,2}(?:\.\d+)?)[-–](\d{1,2}(?:\.\d+)?) feet/gi)];
+  if(rows.length!==1)continue;
+  const r=rows[0],tiers=[2,4,6].map(i=>[+r[i]*12,+r[i+1]*12]);
+  if(tiers.every(([lo,hi])=>lo<=hi))return {title:e.title,source:e.source,issuedAt:e.issuedAt,window:r[1],tiers};
+ }
+ return null;
+}
+
 // First-party commentary is a dated forecast for both Palisades mountains.
 // Never use the forecast to populate either resort's snow measurements.
 export function palisadesWeatherRSS(xml,now=Date.now()){
- const item=xml?.match(/<item>([\s\S]*?)<\/item>/i)?.[1];
- if(!item)return null;
- const field=tag=>String(item.split('<'+tag+'>')[1]?.split('</'+tag+'>')[0]||'')
-  .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g,'$1').replace(/<[^>]+>/g,' ')
-  .replace(/&#8211;|&ndash;/g,'–').replace(/&#8217;/g,'’').replace(/&amp;/g,'&').replace(/&nbsp;/g,' ').replace(/\s+/g,' ').trim();
- const title=field('title').slice(0,140),source=field('link'),date=Date.parse(field('pubDate'));
- if(!/^https:\/\/blog\.palisadestahoe\.com\/weather\/[a-z0-9-]+\/$/.test(source)||!title||!Number.isFinite(date)||date>now+300000)return null;
- const text=field('content:encoded');
+ const e=palBlogEntries(xml,'weather',now)[0];
+ if(!e)return null;
+ const {title,source,text,issuedAt}=e,date=Date.parse(issuedAt);
  // Accept the published three-tier sentence as a unit. Reject varying
  // periods, precipitation inches, model examples and isolated tier amounts.
  const matches=[...text.matchAll(/Storm totals by ((?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)(?: morning| afternoon| evening| night)?) could be (?:around )?(\d{1,3})[-–](\d{1,3}) inches at the base(?: \([^)]{1,30}\))?, (\d{1,3})[-–](\d{1,3}) inches near mid-mountain(?: \([^)]{1,30}\))?, and (\d{1,3})[-–](\d{1,3}) inches up top(?: \([^)]{1,30}\))?\./gi)];
@@ -292,7 +326,13 @@ export function palisadesWeatherRSS(xml,now=Date.now()){
  const projection=m&&tiers.every(([lo,hi])=>lo<=hi)?{through:m[1],tiers,kind:'storm-total'}:c&&extra.every(([lo,hi])=>lo<=hi)?{through:c[9],tiers:extra,kind:'additional',condition:c[1],baseWindow:c[4]}:null;
  const observation=text.match(/storm total to (\d{1,3}(?:\.\d+)?) inches and counting/i);
  const stormObserved=observation?{inches:Number(observation[1]),window:'storm-to-date; start time and station unspecified',issuedAt:stormISO(date),source}:null;
- return {title,source,issuedAt:stormISO(date),stale:now-date>36*STORM_HOUR,projection,...(stormObserved?{stormObserved}:{})};
+ const measured=palNarrativeObservation(text,issuedAt,source);
+ // The blog explicitly publishes a conditional cumulative total. Keep it as a
+ // forecast, not a sum we inferred from potentially mismatched stations.
+ const totals=[...text.matchAll(/With (\d{1,3}) inches so far, that would put the storm totals around (\d{1,3})[-–](\d{1,3}) inches/gi)];
+ const t=totals.length===1?totals[0]:null;
+ const conditionalTotal=t&&measured&&projection?.kind==='additional'&&+t[1]===measured.storm&&+t[2]===measured.storm+projection.tiers[2][0]&&+t[3]===measured.storm+projection.tiers[2][1]?{low:+t[2],high:+t[3],through:projection.through,condition:projection.condition}:null;
+ return {title,source,issuedAt,stale:now-date>36*STORM_HOUR,projection,...(stormObserved?{stormObserved}:{}),...(measured?{measured}:{}),...(conditionalTotal?{conditionalTotal}:{})};
 }
 
 // The latest NWS LSR can be for an unrelated event or a prior day. Extract
@@ -328,11 +368,12 @@ export function localSnowReports(product,office,now=Date.now()){
 }
 
 export async function stormSources(fetchJSON,fetchText,now){
- const [palisadesWeather,localReports]=await Promise.all([
+ const [palisadesWeather,palisadesEarlierForecast,localReports]=await Promise.all([
   Promise.resolve().then(()=>fetchText('https://blog.palisadestahoe.com/category/weather/feed/')).then(xml=>palisadesWeatherRSS(xml,now)).catch(()=>null),
+  Promise.resolve().then(()=>fetchText('https://blog.palisadestahoe.com/category/operations/feed/')).then(xml=>palisadesOperationsForecastRSS(xml,now)).catch(()=>null),
   Promise.all(['REV','STO'].map(office=>recentSnowReports(fetchJSON,office,now)))
  ]);
- return {palisadesWeather,localReports};
+ return {palisadesWeather,palisadesEarlierForecast,localReports};
 }
 
 // Local storm bulletins cover many hazards. A later wind report should
