@@ -5694,6 +5694,28 @@ function wxSnowLab(data,stale){
  '<div>'+wxLink('https://www.weather.gov/rev/AvalancheWeather','NWS avalanche weather stations')+' · '+wxLink('https://www.sierraavalanchecenter.org/observations','Sierra Avalanche Center observations')+'</div></article>';
 }
 const lsrMagnitude=v=>v.range?wxInches(v.range.low+'–'+v.range.high):wxInches(v.inches);
+// Render independent bulletin evidence consistently in both the current
+// weather view and the immutable hourly receipt. The latest bulletin is
+// not a full storm history, and an observation is not a resort-wide total.
+function wxLocalObservationDetails(report,prior=false,disputed=false){
+ if(!report||report.unavailable)return '';
+ const observations=Array.isArray(report.observations)?report.observations:[],wind=Array.isArray(report.windDamage)?report.windDamage:[];
+ const sourceLink=v=>{
+  const source=v.source||report.source;
+  return /^https:\/\/api\.weather\.gov\/products\/[a-f0-9-]{36}$/i.test(source)?'<a target="_blank" rel="noopener" href="'+esc(source)+'">Source bulletin</a>':'';
+ };
+ const magnitude=v=>lsrMagnitude(v)==='—'?'Amount unverified':lsrMagnitude(v);
+ const snow=observations.length?'<details><summary>Nearby snowfall ('+observations.length+')</summary>'+observations.map(v=>{
+  const conflict=disputed||v.sameIssueConflict;
+  const amount=conflict?'Disputed report · published '+magnitude(v):magnitude(v)+(magnitude(v)==='Amount unverified'?'':v.multiStation?' bulletin magnitude · see elevation breakdown':v.estimated?' estimate':' measured');
+  const period=Number.isFinite(v.periodHours)&&v.periodHours>0&&v.periodHours<=168&&Number.isFinite(Date.parse(v.observedAt))?v.periodHours+'h · '+wxPeriod({start:new Date(Date.parse(v.observedAt)-v.periodHours*3600000).toISOString(),end:v.observedAt},true):'period unspecified';
+  return '<p><strong>'+esc(v.place)+'</strong> · '+amount+
+   wxSmall((prior||report.stale||v.stale?'Prior · ':'')+'Observed '+(Number.isFinite(Date.parse(v.observedAt))?dateTime(v.observedAt):'time unverified')+' · '+(v.provider||'observer unspecified')+(v.stationId?' · '+v.stationId:'')+(v.elevationFt?' · '+v.elevationFt+' ft':'')+' · '+period)+
+   ((v.issuedAt||report.issuedAt)?wxSmall('Issued '+dateTime(v.issuedAt||report.issuedAt)):'')+
+   (v.remarks?wxSmall(v.remarks):'')+(v.revisions?.length?wxSmall('Same observation, alternate bulletins: '+[...(v.sameIssueConflict?[lsrMagnitude(v)+' · '+dateTime(v.issuedAt)]:[]),...v.revisions.map(x=>lsrMagnitude(x)+' · '+dateTime(x.issuedAt)+(x.remarks?' · '+x.remarks:''))].join(' vs ')):'')+sourceLink(v)+'</p>';
+ }).join('')+'</details>'+wxSmall('Local observations only. Do not add reports together. Resort totals are separate.'):wxSmall('No nearby snow found in checked bulletin'+(report.partial?' subset':'s')+'.');
+ return snow+(wind.length?'<details><summary>Reported wind damage ('+wind.length+')</summary>'+wxSmall('Historical observations. Road status unverified.')+wind.map(v=>'<p><strong>'+esc(v.place)+'</strong> · '+esc(v.remarks||'Details not supplied')+wxSmall('Observed '+dateTime(v.observedAt)+' · '+(v.provider||'observer unspecified')+' · Issued '+dateTime(v.issuedAt||report.issuedAt))+sourceLink(v)+'</p>').join('')+'</details>':'')+(report.partial?wxSmall('Bulletin history incomplete'):'');
+}
 function wxSeparateSources(){
  const data=wxState.data,post=data?.palisadesWeather,earlier=data?.palisadesEarlierForecast;
  const stale=!wxBandFresh('upper');
@@ -5712,11 +5734,7 @@ function wxSeparateSources(){
   const report=data?.localReports?.find(x=>x.office===office);
   const title=wxLink('https://forecast.weather.gov/product.php?site=NWS&issuedby='+office+'&product=LSR&format=CI&version=1&glossary=0','NWS '+(office==='REV'?'Reno':'Sacramento')+' · local reports');
   return '<article class="wx-regional"><h3>'+title+'</h3>'+(!report||report.unavailable?wxSmall('Source unavailable'):wxSmall((stale||report.stale?'Previous bulletin · ':'Issued ')+dateTime(report.issuedAt))+
-   (report.observations.length?'<details><summary>Nearby snowfall ('+report.observations.length+')</summary>'+report.observations.map(v=>'<p><strong>'+esc(v.place)+'</strong> · '+(v.sameIssueConflict?'Disputed':lsrMagnitude(v)+(v.multiStation?' bulletin magnitude · see elevation breakdown':v.estimated?' estimate':' measured'))+wxSmall((stale||v.stale?'Prior · ':'')+dateTime(v.observedAt)+' · '+v.provider+(v.stationId?' · '+v.stationId:'')+(v.elevationFt?' · '+v.elevationFt+' ft':'')+(v.periodHours===24?' · 24h':' · period unspecified'))+(v.issuedAt?'<br>'+wxSmall('Issued '+dateTime(v.issuedAt)):'')+(v.remarks?'<br>'+wxSmall(v.remarks):'')+(v.revisions?.length?'<br>'+wxSmall('Same observation, alternate bulletins: '+[...(v.sameIssueConflict?[lsrMagnitude(v)+' · '+dateTime(v.issuedAt)]:[]),...v.revisions.map(x=>lsrMagnitude(x)+' · '+dateTime(x.issuedAt)+(x.remarks?' · '+x.remarks:''))].join(' vs ')):'')+(/^https:\/\/api\.weather\.gov\/products\/[a-f0-9-]{36}$/i.test(v.source)?'<a target="_blank" rel="noopener" href="'+esc(v.source)+'">Source bulletin</a>':'')+'</p>').join('')+'</details>'+wxSmall('Local observations only. Do not add reports together. Resort totals are separate.'):wxSmall('No nearby snow found in checked bulletins.'))
-   +(report.windDamage?.length?'<details><summary>Reported wind damage ('+report.windDamage.length+')</summary>'+wxSmall('Historical observations. Road status unverified.')+report.windDamage.map(v=>
-    '<p><strong>'+esc(v.place)+'</strong> · '+esc(v.remarks)+wxSmall(dateTime(v.observedAt)+' · '+v.provider+' · Issued '+dateTime(v.issuedAt))+
-    (/^https:\/\/api\.weather\.gov\/products\/[a-f0-9-]{36}$/i.test(v.source)?'<a target="_blank" rel="noopener" href="'+esc(v.source)+'">Source bulletin</a>':'')+'</p>').join('')+'</details>':'')
-   +(report?.partial?wxSmall('Bulletin history incomplete'):'') )+'</article>';
+   wxLocalObservationDetails(report,stale))+'</article>';
  }).join('');
  const wind=(typeof operationsNews!=='undefined'?operationsNews?.observations:[])||[];
  return '<div class="wx-coverage">'+blog+local+wxVolunteerSnow(data,stale)+wxSnowLab(data,stale)+'<article class="wx-regional">'+wxMountainStationEvidence(state.latestHourly,!state.latestError&&mapFresh(state.latestHourly?.checkedAt,75))+'</article>'+wind.map(o=>'<article class="wx-regional"><h3>Resort-observed wind</h3><p><strong>'+esc(o.mph)+' mph gust · '+esc(o.place)+'</strong></p>'+wxSmall('Published '+dateTime(o.issuedAt)+' · observation time not supplied')+wxLink(o.source,'Official operations report')+'</article>').join('')+'</div>';
@@ -5905,7 +5923,12 @@ function wxHourlyReceipt(){
   return '<div><strong>'+esc(areaLabel(r.id))+'</strong>'+entries.map(x=>'<div>'+x+'</div>').join('')+'</div>';
  }).join('');
  const volunteer=h.cocorahs?.map(r=>'<div>CoCoRaHS '+esc(r.state)+' · '+esc(r.unavailable?'source unavailable':r.recent+' recent 24h observations'+(r.partial?' · incomplete':'')+(r.conflicts?' · '+r.conflicts+' disputed':''))+(r.latestObservation?' · latest '+esc(dateTime(r.latestObservation)):'')+' · checked '+esc(dateTime(r.checkedAt))+'</div>').join('')||'';
- const snowLab=h.cssl?'<div>Central Sierra Snow Lab · '+esc(h.cssl.unavailable?'unavailable':h.cssl.previousDay?'previous daily update, no new measurement':h.cssl.disputed?'disputed':h.cssl.measurements?'daily report checked':'snowfall not reported')+(h.cssl.publishedAt?' · '+esc(dateTime(h.cssl.publishedAt)):'')+'</div>':'';
+ const lab=h.cssl,m=lab?.measurements;
+ const labStatus=!lab?'hourly check not recorded':lab.unavailable?'source unavailable':lab.disputed?'disputed daily measurements':lab.previousDay?'previous daily update, no new measurement':!m?'snowfall not reported':!age?'previous hourly check · current coverage unverified':'daily report checked';
+ const snowLab=lab?'<details><summary>Central Sierra Snow Lab · '+esc(labStatus)+'</summary>'+wxLink('https://cssl.berkeley.edu/','Official Soda Springs lab report')+
+  (lab.publishedAt?wxSmall('Published '+dateTime(lab.publishedAt)):'')+(lab.checkedAt?wxSmall('Checked '+dateTime(lab.checkedAt)):'')+(lab.measuredAt?wxSmall('Measured '+dateTime(lab.measuredAt)):'')+
+  (m&&!lab.unavailable?['last24','last48','last7'].map((k,i)=>'<div>'+esc(['24h','48h','7-day'][i])+' snowfall · '+(lab.disputed?'Disputed · published ':'')+(Number.isFinite(m[k])&&m[k]>=0?wxInches(m[k]):'Not reported')+wxSmall(wxPeriod({start:lab.windows?.[k],end:lab.measuredAt},true))+'</div>').join('')+(Number.isFinite(m.swe24)&&m.swe24>=0?wxSmall('24h snowfall water equivalent '+(lab.disputed?'disputed · published ':'')+m.swe24+' inches'):''):'')+
+  wxSmall('Independent measured snowfall, not a resort stake. Overlapping windows must not be added together.')+'</details>':'<div>Central Sierra Snow Lab hourly check not recorded.</div>';
  const pack=h.snotel;
  const snowpack=pack?'<details><summary>USDA snowpack · '+esc(pack.unavailable?'source unavailable':'checked '+dateTime(pack.retrievedAt))+'</summary>'+h.snow.map(r=>{
   const s=pack.stations?.find(v=>v.id===r.id);
@@ -5914,18 +5937,24 @@ function wxHourlyReceipt(){
  const narrativeLabel={'palisades-weather':'Palisades shared weather blog','palisades-operations':'Palisades latest operations blog','lsr-rev':'NWS Reno latest local storm bulletin','lsr-sto':'NWS Sacramento latest local storm bulletin'};
  const narrativeState={'reported':'report checked','partial':'incomplete bulletin','no-dated-report':'no dated report returned','no-snow-values':'no snow values extracted','no-scoped-observations':'no nearby observations in latest bulletin','stale':'prior report','unavailable':'unavailable'};
  const narrativeCompare={'same-values':'same reported fields as prior hour','new-report':'new source report; review its window','baseline-missing':'no verified preceding-hour comparison','older-issue':'older source publication · unverified','disputed':'same-issue discrepancy · unverified','unverified':'comparison unverified'};
- const narrativeDetail=r=>{
+ const narrativeDetail=(r,comparison)=>{
   const p=r?.report;if(!p)return '';
-  if(r.id.startsWith('lsr-'))return wxSmall((p.observations||[]).length+' scoped snowfall reports · '+(p.windDamage||[]).length+' wind-damage reports · latest bulletin only, not all reports');
+  if(r.id.startsWith('lsr-'))return wxSmall((p.observations||[]).length+' scoped snowfall reports · '+(p.windDamage||[]).length+' wind-damage reports · latest bulletin only, not all reports')+wxLocalObservationDetails(p,!age||r.state==='stale'||comparison?.state==='older-issue',comparison?.state==='disputed');
   if(r.id==='palisades-operations'){const f=p.originalForecast;return wxSmall(p.title||'Dated operations post')+(f?wxSmall('Earlier storm estimate '+f.window+' · '+f.tiers.map(([lo,hi],i)=>['Base','Mid','Upper'][i]+' '+wxInches(lo+'–'+hi)).join(' · ')+' · issued '+dateTime(f.issuedAt))+wxLink(f.source,'Earlier estimate'):'');}
   const m=p.measuredRange,exact=p.measured,forecast=p.publishedForecasts||[];
   return (m?wxSmall('Reported 24h range '+wxInches(m.range24.join('–'))+' · upper mountain '+m.stormDays+'-day '+wxInches(m.upperStorm)+' · as of '+dateTime(m.observedAt)):exact?wxSmall('Reported 24h base '+wxInches(exact.base24)+' · upper '+wxInches(exact.upper24)+' · as of '+dateTime(exact.observedAt)):p.stormObserved?wxSmall('Reported storm-to-date '+wxInches(p.stormObserved.inches)):'')+
    forecast.map(f=>wxSmall((f.kind==='next-storm'?'Next storm':'Additional forecast')+' by '+f.through+' · '+f.groups.map(g=>g.label+' '+wxInches(g.inches.join('–'))).join(' · '))).join('')+
    (p.tiers?wxSmall('Original forecast '+p.window+' · '+p.tiers.map(([lo,hi],i)=>['Base','Mid','Upper'][i]+' '+wxInches(lo+'–'+hi)).join(' · ')):p.projection?wxSmall('Published '+(p.projection.kind==='additional'?'additional forecast':'storm forecast')+' by '+p.projection.through+' · '+p.projection.tiers.map(([lo,hi],i)=>['Base','Mid','Upper'][i]+' '+wxInches(lo+'–'+hi)).join(' · ')):'');
  };
- const narratives=h.narratives?'<details><summary>Written storm reports · '+esc(h.narratives.filter(r=>r.state==='reported').length+'/'+h.narratives.length+' dated sources')+'</summary>'+h.narratives.map(r=>{
+ const datedNarrativeCount=Object.keys(narrativeLabel).filter(id=>{
+  const matches=(h.narratives||[]).filter(r=>r.id===id);
+  if(matches.length!==1)return false;
+  const r=matches[0],checked=Date.parse(r.checkedAt),issued=Date.parse(r.issuedAt);
+  return age&&mapFresh(r.checkedAt,75)&&issued<=checked&&['reported','partial','no-snow-values','no-scoped-observations'].includes(r.state);
+ }).length;
+ const narratives=h.narratives?'<details><summary>Written storm reports · '+esc(age?datedNarrativeCount+'/4 dated sources checked':'previous check · current coverage unverified')+'</summary>'+h.narratives.map(r=>{
   const cmp=h.narrativeComparison?.find(v=>v.id===r.id);
-  return '<div>'+(r.source||r.endpoint?wxLink(r.source||r.endpoint,narrativeLabel[r.id]||'Official report'):esc(narrativeLabel[r.id]||'Official report'))+' · '+esc(narrativeState[r.state]||'unknown')+(r.issuedAt?' · issued '+esc(dateTime(r.issuedAt)):'')+' · checked '+esc(dateTime(r.checkedAt))+wxSmall(age?(narrativeCompare[cmp?.state]||'comparison unverified'):'Previous hourly check · current comparison unverified')+narrativeDetail(r)+(cmp?.previousReport?'<details><summary>Earlier conflicting report · '+esc(dateTime(cmp.previousCheckedAt))+'</summary>'+narrativeDetail({id:r.id,report:cmp.previousReport})+'</details>':'')+'</div>';
+  return '<div>'+(r.source||r.endpoint?wxLink(r.source||r.endpoint,narrativeLabel[r.id]||'Official report'):esc(narrativeLabel[r.id]||'Official report'))+' · '+esc(narrativeState[r.state]||'unknown')+(r.issuedAt?' · issued '+esc(dateTime(r.issuedAt)):'')+' · checked '+esc(dateTime(r.checkedAt))+wxSmall(age?(narrativeCompare[cmp?.state]||'comparison unverified'):'Previous hourly check · current comparison unverified')+narrativeDetail(r,cmp)+(cmp?.previousReport?'<details><summary>Earlier conflicting report · '+esc(dateTime(cmp.previousCheckedAt))+'</summary>'+narrativeDetail({id:r.id,report:cmp.previousReport,state:'stale'},cmp)+'</details>':'')+'</div>';
  }).join('')+wxSmall('Shared resort narrative/independent bulletins; not individual ski-stake measurements.')+'</details>':'<div>Written storm report hourly checks not recorded.</div>';
  const shared=c?.sharedSnow,sharedDetail=shared?'<div><strong>Shared Palisades Tahoe totals</strong> · '+esc(age?shared.state==='disputed'?'disputed':shared.state==='compared'?'compared':'comparison unverified':'previous check')+(shared.issuedAt?' · '+esc(dateTime(shared.issuedAt)):'')+(shared.source?' · '+wxLink(shared.source,'Official report'):'')+(shared.combinedTotals?wxSmall('Storm '+snowValueText(sharedSnowValue(shared,'storm'))+' · season '+snowValueText(sharedSnowValue(shared,'season'))+' · base range '+snowValueText(sharedSnowValue(shared,'baseRange'))):'')+(age?(shared.changes||[]).map(x=>wxSmall(({storm:'Storm total',season:'Season total',baseRange:'Base depth range'})[x.field]+' · '+snowValueText(x.from)+' → '+snowValueText(x.to)+' · '+(x.kind==='disputed'?'same report timestamp discrepancy':'new report'))).join('')+(!shared.changes?.some(x=>x.kind==='disputed')?sharedSnowNotice(shared):''):'')+'<small>Combined resort report, never assigned to either mountain.</small></div>':'';
  const compared=age&&c?.state==='compared',count=age&&Number.isInteger(c?.changes)?c.changes:null;

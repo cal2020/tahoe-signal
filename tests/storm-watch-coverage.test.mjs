@@ -8,8 +8,11 @@ const ids=['kirkwood','heavenly','northstar','alpine','palisades','rose'];
 function receipt(){
  const rows=ids.map(id=>({id,state:'reported',issuedAt:issue,observedAt:stamp}));
  return {retrievedAt:recent,lastRun:{finished:recent,status:'ok',gaps:[],resortGaps:[],comparisonComplete:true},
-  hourly:{slot:'2026-12-31T13:00:00Z',checkedAt:stamp,snow:rows.map(r=>({...r})),lifts:rows.map(r=>({...r,lifts:{open:0,total:10},trails:{open:0,total:100}})),
-   comparison:{previousSlot:'2026-12-31T12:00:00Z',state:'compared',rows:ids.map(id=>({id,snowComplete:true,liftComplete:true,terrainComplete:true}))}},
+  hourly:{slot:'2026-12-31T13:00:00Z',checkedAt:stamp,snow:rows.map(r=>({...r,writtenCheck:{status:'empty',checkedAt:stamp}})),lifts:rows.map(r=>({...r,lifts:{open:0,total:10},trails:{open:0,total:100}})),
+   cameras:ids.map(id=>({id,listed:true,checkedAt:stamp,...(['kirkwood','northstar'].includes(id)?{imageReceived:true}:{})})),
+   narratives:['palisades-weather','palisades-operations','lsr-rev','lsr-sto'].map(id=>({id,state:'reported',issuedAt:issue,checkedAt:stamp})),
+   snowForegroundArchive:'available',operationForegroundArchive:'available',
+   comparison:{previousSlot:'2026-12-31T12:00:00Z',state:'compared',sharedSnow:{state:'compared'},rows:ids.map(id=>({id,snowComplete:true,liftComplete:true,terrainComplete:true}))}},
   forecastSweep:{targets:ids.flatMap(id=>['base','mid','upper'].map(band=>({id,band,state:'ok',checkedAt:recent,issuedAt:issue}))),discussions:['REV','STO','MTR'].map(office=>({office,state:'reported',checkedAt:recent,issuedAt:issue}))}};
 }
 test('expanded receipt verifies every distinct area, band, office and adjacent comparison, without claiming a live source recheck',()=>{
@@ -94,4 +97,41 @@ test('independent receipt reports all grids while warning checks remain incomple
  assert.equal(d.forecasts[0].gridState,'not-recorded');
  r.forecastSweep.targets[13].warningState='disputed';
  d=stormWatchReceiptCoverage(r,now);assert.equal(d.counts.forecasts,5);assert.equal(d.forecastCoverage.warnings,5);
+});
+
+test('receipt cannot certify all requested checks without cameras, written reports and both persistent ledgers',()=>{
+ const good=receipt(),d=stormWatchReceiptCoverage(good,now);
+ assert.deepEqual(d.cameraCoverage,{listings:6,stakeImages:2,validatedFrames:0});
+ assert.deepEqual(d.writtenCoverage,{resortChecks:3,narrativeChecks:4});
+ assert.deepEqual(d.archives,{snow:'available',operations:'available',sharedSnow:'compared'});
+ const old=receipt();delete old.hourly.cameras;delete old.hourly.snowForegroundArchive;
+ const missing=stormWatchReceiptCoverage(old,now);
+ assert.equal(missing.status,'receipt-coverage-incomplete');assert.equal(missing.cameraCoverage.listings,0);
+ assert.equal(missing.archives.snow,'unverified');
+ const changed=receipt();changed.hourly.cameras[0].imageReceived=false;changed.hourly.cameras[1].listed=false;
+ changed.hourly.snow[1].writtenCheck.status='section-unverified';changed.hourly.narratives[0].state='unavailable';
+ changed.hourly.narratives[3].state='no-scoped-observations';changed.hourly.comparison.sharedSnow.state='disputed';
+ const result=stormWatchReceiptCoverage(changed,now);
+ assert.equal(result.status,'receipt-coverage-incomplete');assert.deepEqual(result.cameraCoverage,{listings:5,stakeImages:1,validatedFrames:0});
+ assert.deepEqual(result.writtenCoverage,{resortChecks:2,narrativeChecks:3});assert.equal(result.archives.sharedSnow,'disputed');
+ assert.equal(result.narrativeChecks[3].state,'no-scoped-observations');
+ assert.equal(result.counts.snow,6); // camera failures do not invent snowfall.
+ changed.hourly.cameras.push({...changed.hourly.cameras[2]});
+ assert.equal(stormWatchReceiptCoverage(changed,now).cameraChecks[2].listing,'duplicate');
+ changed.hourly.cameras[3].checkedAt='2026-12-31T13:20:00Z';
+ assert.equal(stormWatchReceiptCoverage(changed,now).cameraChecks[3].listing,'time-unverified');
+});
+
+test('independent snowpack and observer coverage never changes resort snowfall coverage',()=>{
+ const r=receipt();
+ r.hourly.cocorahs=[{state:'CA',checkedAt:stamp,recent:2,latestObservation:issue},{state:'NV',checkedAt:stamp,recent:0}];
+ r.hourly.cssl={checkedAt:stamp,measuredAt:issue,measurements:{last24:12}};
+ r.hourly.snotel={retrievedAt:stamp,stations:[{id:'kirkwood',name:'Fixture',elevation:8000,measuredAt:issue,depth:70,sweMeasuredAt:issue,swe:12},
+ {id:'heavenly',name:'Fixture',elevation:8000,depth:70,measuredAt:issue,depthConflict:[70,71],sweMeasuredAt:'2026-12-30T20:00:00Z',swe:12}]};
+ const d=stormWatchReceiptCoverage(r,now);
+ assert.deepEqual(d.corroboration.volunteer.map(x=>x.state),['reported','no-recent-observations']);
+ assert.equal(d.corroboration.snowLab.state,'reported');
+ assert.deepEqual(d.corroboration.stations.map(x=>[x.depth,x.swe]),[['reported','reported'],['disputed','stale'],...Array(4).fill(['missing','missing'])]);
+ assert.equal(d.counts.snow,6);
+ assert.doesNotMatch(JSON.stringify(d.corroboration),/Fixture/);
 });

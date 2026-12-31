@@ -36,7 +36,7 @@ export function stormWatchReceiptCoverage(body,now=Date.now()){
   const comparison=unique(h?.comparison?.rows,x=>x?.id===id).row;
   if(snow.state==='reported'){
    if(sr.previousDay)snow.state='previous-day';
-   else if(sr.sameStampConflict||sr.writtenDifference||sr.writtenConflict||comparison?.snowRollback||asArray(comparison?.snowChanges).some(x=>x?.kind==='disputed'))snow.state='disputed';
+   else if(sr.sameStampConflict||sr.writtenDifference||sr.writtenConflict||comparison?.snowDisputed||comparison?.snowRollback||asArray(comparison?.snowChanges).some(x=>x?.kind==='disputed'))snow.state='disputed';
    else if(sr.alternateSnowIncomplete)snow.state='partial';
   }
   if(lift.state==='reported'&&(lr.sameStampConflict||comparison?.liftDisputed||comparison?.liftRollback))lift.state='disputed';
@@ -85,17 +85,72 @@ export function stormWatchReceiptCoverage(body,now=Date.now()){
   }
   return {station,state,checkedAt,observedAt};
  });
+ // A listing read is not a validated visual observation. The worker only
+ // downloads JPEGs for these two known stakes; never infer a calibrated frame.
+ const cameraChecks=AREAS.map(id=>{
+  const {row,reason}=unique(h?.cameras,x=>x?.id===id);
+  const checkedAt=date(row?.checkedAt);
+  const current=hourFresh&&fresh(checkedAt,now,75*60000)&&Date.parse(checkedAt)<=Date.parse(h.checkedAt)+60000;
+  const listing=reason||(!current?'time-unverified':row.pageState==='unavailable'?'unavailable':row.listed===true?'listed':'listing-unverified');
+  const supported=['kirkwood','northstar'].includes(id);
+  const stake=!supported?'not-supported':listing!=='listed'?'unverified':row.imageReceived===true?'received':row.imageReceived===false?'unavailable':'not-recorded';
+  return {id,checkedAt,listing,stake,frame:'unverified'};
+ });
+ const writtenChecks=['kirkwood','heavenly','northstar'].map(id=>{
+  const {row,reason}=unique(h?.snow,x=>x?.id===id),w=row?.writtenCheck,at=date(w?.checkedAt);
+  const state=reason||(!w?'not-recorded':!hourFresh||!fresh(at,now,75*60000)||Date.parse(at)>Date.parse(h.checkedAt)+60000?'time-unverified':
+   stateName(w.status,['calendar-snowfall','dated-snowfall','target-date','empty','no-dated-snowfall','section-unverified','source-unavailable']));
+  return {id,checkedAt:at,state};
+ });
+ const narrativeChecks=['palisades-weather','palisades-operations','lsr-rev','lsr-sto'].map(id=>{
+  const {row,reason}=unique(h?.narratives,x=>x?.id===id),checkedAt=date(row?.checkedAt),issuedAt=date(row?.issuedAt);
+  let state=reason||stateName(row.state,[...states,'no-dated-report','no-snow-values','no-scoped-observations']);
+  if(!reason&&(!hourFresh||!fresh(checkedAt,now,75*60000)||Date.parse(checkedAt)>Date.parse(h.checkedAt)+60000))state='time-unverified';
+  if(['reported','no-scoped-observations'].includes(state)&&(!issuedAt||Date.parse(issuedAt)>Date.parse(checkedAt)+60000))state='time-unverified';
+  return {id,state,checkedAt,issuedAt};
+ });
+ // Corroborating observations stay outside the resort snowfall totals.
+ // These are diagnostics, not prerequisites for a resort publishing a report.
+ const hourlyClock=at=>hourFresh&&fresh(at,now,75*60000)&&Date.parse(at)<=Date.parse(h.checkedAt)+60000;
+ const volunteer=['CA','NV'].map(id=>{
+  const {row,reason}=unique(h?.cocorahs,x=>x?.state===id),at=date(row?.checkedAt),observedAt=date(row?.latestObservation);
+  const state=reason||(!hourlyClock(at)?'time-unverified':row.unavailable?'unavailable':row.partial||row.conflicts?'partial':row.recent===0?'no-recent-observations':!Number.isInteger(row.recent)||row.recent<0||!fresh(observedAt,Date.parse(at),24*3600000)?'unverified':'reported');
+  return {id,state,checkedAt:at,observedAt};
+ });
+ const lab=h?.cssl,labCheck=date(lab?.checkedAt),labObservation=date(lab?.measuredAt);
+ const snowLab={state:!lab?'not-recorded':!hourlyClock(labCheck)?'time-unverified':lab.unavailable?'unavailable':fresh(labObservation,Date.parse(labCheck),36*3600000)&&Number.isFinite(lab.measurements?.last24)&&lab.measurements.last24>=0?'reported':'unverified',checkedAt:labCheck,observedAt:labObservation};
+ const stations=AREAS.map(id=>{
+  const {row,reason}=unique(h?.snotel?.stations,x=>x?.id===id),checkedAt=date(h?.snotel?.retrievedAt);
+  const field=(key,at,stale,conflicts)=>{
+   if(reason)return reason;
+   if(!hourlyClock(checkedAt))return 'time-unverified';
+   if(h.snotel.unavailable||row.unavailable)return 'unavailable';
+   if(asArray(row[conflicts]).length)return 'disputed';
+   if(!Number.isFinite(row[key])||row[key]<0||!row.name||!Number.isFinite(row.elevation))return 'unverified';
+   return row[stale]||!fresh(row[at],Date.parse(checkedAt),3*3600000)?'stale':'reported';
+  };
+  return {id,checkedAt,depthAt:date(row?.measuredAt),sweAt:date(row?.sweMeasuredAt),depth:field('depth','measuredAt','depthStale','depthConflict'),swe:field('swe','sweMeasuredAt','sweStale','sweConflict')};
+ });
+ const archives={
+  snow:hourFresh&&h?.snowForegroundArchive==='available'?'available':'unverified',
+  operations:hourFresh&&h?.operationForegroundArchive==='available'?'available':'unverified',
+  sharedSnow:previousHour&&h?.comparison?.sharedSnow?.state==='compared'?'compared':h?.comparison?.sharedSnow?.state==='disputed'?'disputed':'unverified'
+ };
+ const allCameras=cameraChecks.every(x=>x.listing==='listed'&&['received','not-supported'].includes(x.stake));
+ const allWritten=writtenChecks.every(x=>['calendar-snowfall','dated-snowfall','target-date','empty','no-dated-snowfall'].includes(x.state))&&narrativeChecks.every(x=>x.state==='reported'||x.id.startsWith('lsr-')&&x.state==='no-scoped-observations');
  const gaps=asArray(r?.gaps),resortGaps=asArray(r?.resortGaps);
  const roadComparison=receiptFresh&&fresh(r?.finished,now,600000)&&r?.status==='ok'&&r?.comparisonComplete===true&&Array.isArray(r.gaps)&&gaps.length===0&&Array.isArray(r.resortGaps)&&resortGaps.length===0;
  const allSnow=areas.every(a=>a.snow.state==='reported'),allLifts=areas.every(a=>a.lift.state==='reported'&&a.terrain==='reported'),allCompared=previousHour&&h?.comparison?.state==='compared'&&areas.every(a=>a.comparison==='compared');
- const full=hourFresh&&allSnow&&allLifts&&allCompared&&forecasts.every(x=>x.state==='ok')&&discussions.every(d=>d.state==='reported')&&roadComparison;
+ const full=hourFresh&&allSnow&&allLifts&&allCompared&&forecasts.every(x=>x.state==='ok')&&discussions.every(d=>d.state==='reported')&&roadComparison&&allCameras&&allWritten&&archives.snow==='available'&&archives.operations==='available'&&archives.sharedSnow==='compared';
  return {status:full?'receipt-coverage-verified':'receipt-coverage-incomplete',
   scope:'Stored source coverage only; independent observations, forecast accuracy, road passage and site UI still require separate verification.',
   retrievedAt:date(body?.retrievedAt),hourlyAt:date(h?.checkedAt),previousHour:previousHour?date(h.comparison.previousSlot):null,
   roads:{comparison:roadComparison?'compared':'unverified',finishedAt:date(r?.finished),gaps:ROADS.filter(id=>gaps.includes(id)),legacyResortFailures:resortGaps.length,unknownRoadGapCount:new Set(gaps.filter(id=>!ROADS.includes(id))).size},
   counts:{snow:areas.filter(a=>a.snow.state==='reported').length,lifts:areas.filter(a=>a.lift.state==='reported').length,terrain:areas.filter(a=>a.terrain==='reported').length,compared:areas.filter(a=>a.comparison==='compared').length,forecasts:forecasts.filter(a=>a.state==='ok').length,discussions:discussions.filter(d=>d.state==='reported').length},
   forecastCoverage:{grids:forecasts.filter(a=>a.gridState==='ok').length,warnings:forecasts.filter(a=>a.warningState==='ok').length,pointForecasts:forecasts.filter(a=>a.pointState==='ok').length},
-  areas,forecasts,discussions,mountainWeather};
+  cameraCoverage:{listings:cameraChecks.filter(x=>x.listing==='listed').length,stakeImages:cameraChecks.filter(x=>x.stake==='received').length,validatedFrames:0},
+  writtenCoverage:{resortChecks:writtenChecks.filter(x=>['calendar-snowfall','dated-snowfall','target-date','empty','no-dated-snowfall'].includes(x.state)).length,narrativeChecks:narrativeChecks.filter(x=>x.state==='reported'||x.id.startsWith('lsr-')&&x.state==='no-scoped-observations').length},
+  archives,cameraChecks,writtenChecks,narrativeChecks,corroboration:{volunteer,snowLab,stations},areas,forecasts,discussions,mountainWeather};
 }
 export async function checkStormWatchReceipt({fetcher=fetch,origin=ORIGIN,now=Date.now()}={}){
  const response=await fetcher(origin+'/api/monitor/latest',{signal:AbortSignal.timeout(15000)});
