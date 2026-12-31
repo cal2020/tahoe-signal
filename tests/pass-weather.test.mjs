@@ -78,7 +78,9 @@ test('valley weather uses geographically matched NWS points including MTR, with 
  assert.equal(d.points.at(-1).warnings[0].event,'Flood Warning');
  assert.equal(d.points[4].incomplete,true);
  assert.equal(d.points[4].hours[0].forecast,'Heavy Rain');
- assert.equal(seen.length,18);
+ assert.equal(seen.length,16); // point and alert per location, hourly and raw once per distinct grid
+ assert.equal(seen.filter(u=>u.endsWith('/forecast/hourly')).length,2);
+ assert.equal(seen.filter(u=>/gridpoints\/[^/]+\/[^/]+$/.test(u)).length,2);
  const a=page({now:stamp(0)});await a.settle();a.run('corridorPlan.data.valley='+JSON.stringify(d));
  const html=a.run('corridorWeatherMarkup(Date.now())');
  assert.match(html,/Vallejo.*Flood Warning.*Heavy Rain.*0 ft grid.*NWS forecast/s);
@@ -91,4 +93,32 @@ test('valley weather uses geographically matched NWS points including MTR, with 
  assert.ok(fail.points.every(p=>p.unavailable&&p.incomplete));
  const north=await fetchReturnWeather(()=>null,'80',now);
  assert.deepEqual(north.points.map(p=>p.name),['Reno','Truckee','Colfax','Auburn','Roseville']);
+});
+
+test('corridor gust and snow level use the exact current grid and only fully matched forecast hours',async()=>{
+ const d=await fetchReturnWeather(async url=>{
+  if(url.includes('/points/'))return {properties:{gridId:'REV',gridX:url.includes('39.5296')?5:url.includes('39.3279')?6:url.includes('39.1007')?7:8,gridY:76}};
+  if(url.includes('/alerts/'))return {features:[]};
+  if(url.endsWith('/forecast/hourly'))return {properties:{updateTime:stamp(-1),elevation:{unitCode:'wmoUnit:ft',value:4500},periods:[period(0),period(1)]}};
+  if(url.includes('/8,'))throw Error('raw grid unavailable');
+  return {properties:{updateTime:stamp(url.includes('/7,')?-15:-1),windGust:{uom:'wmoUnit:km_h-1',values:[{validTime:stamp(0)+'/PT1H',value:0},{validTime:stamp(1)+'/PT1H',value:32}]},snowLevel:{uom:'wmoUnit:m',values:[{validTime:stamp(0)+'/PT30M',value:1000},{validTime:stamp(1)+'/PT1H',value:1500},...(url.includes('/6,')?[{validTime:stamp(1)+'/PT1H',value:2000}]:[])]}}};
+ },'80',now);
+ const [reno,truckee,colfax,auburn,roseville]=d.points;
+ assert.equal(reno.hours[0].gustMph,0);
+ assert.equal(reno.hours[0].snowLevelFt,null);
+ assert.equal(reno.hours[1].gustMph,20);
+ assert.equal(reno.hours[1].snowLevelFt,4921);
+ assert.equal(reno.gridIssuedAt,stamp(-1));
+ assert.equal(truckee.hours[1].snowLevelFt,null);
+ for(const p of [colfax,auburn,roseville]){
+  assert.equal(p.gridIssuedAt,null);assert.equal(p.unavailable,false);
+  assert.ok(p.hours.every(h=>h.gustMph===null&&h.snowLevelFt===null));
+ }
+ const a=page({now:new Date(now).toISOString()});await a.settle();
+ a.run('corridorPlan.group="80";corridorPlan.hour='+Date.parse(stamp(1))+';corridorPlan.data["80"]='+JSON.stringify(d));
+ const html=a.run('corridorWeatherMarkup(Date.now())');
+ assert.match(html,/Reno.*Gust 20 mph.*Snow level 4,921 ft.*Gust \/ snow level grid issued.*Exact grid data \(JSON\)/s);
+ assert.match(html,/Truckee.*Gust 20 mph.*Snow level unknown.*Colfax/s);
+ assert.match(html,/Colfax.*Gust unknown.*Snow level unknown.*Auburn/s);
+ assert.match(html,/https:\/\/api\.weather\.gov\/gridpoints\/REV\/5,76/);
 });
