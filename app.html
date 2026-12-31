@@ -2571,9 +2571,26 @@ function tripLatestParking(area,base){
 }
 function lakeShoreOptions(area,base){
  if(tripChoices.approach!=='lake'||tripRouteAnchor(tripOriginArea(tripChoices.origin))!=='tahoe-city'||area!=='heavenly')return '';
- const nv=['stage','boulder'].includes(base);
- const routes=nv?[[ '89','50','US-50','SR-207'],['28','SR-28','US-50','SR-207']]:[['89','50'],['28','SR-28','US-50','50']];
- return routes.map((ids,i)=>'<p><strong>'+(i?'East Shore · SR-28 → US-50':'West Shore · SR-89 → US-50')+(nv?' → SR-207':'')+'</strong><br>'+esc(tripRoadGate(ids,area))+'</p>').join('');
+ const nvLodge=['stage','boulder'].includes(base);
+ const ca=id=>{
+  const r=tripCaRow(id),label=info[id].label+' CA';
+  if(!tripCaCurrent(r))return label+' · unverified';
+  const status=roadStatusLabel(r),text=plainChainLabel(status);
+  const missing=r.pointOnly||r.unverified||r.missingControls?.length;
+  const blocked=['closure','hold'].includes(r.status)&&!/clos|hold|stopped/i.test(status);
+  return label+' · '+(blocked?'Closure or hold reported · ':'')+text+(missing?' · partial report':'');
+ };
+ const source=supplementalState.nevada,failed=source?.failed||!mapFresh(source?.data?.retrievedAt,30);
+ const nv=id=>{
+  const group=source?.data?.groups?.find(g=>g.route===id);
+  const h=nvHeadline(group,failed),prior=nvListedHeadline(group,failed);
+  return id+' NV · '+(h.tone==='unavailable'?'unverified':h.label)+(prior?' · earlier report: '+prior.label:'');
+ };
+ const part=(title,...lines)=>'<p><strong>'+esc(title)+'</strong><br>'+lines.map(esc).join('<br>')+'</p>';
+ return part('West Shore via Emerald Bay',ca('89'))+
+  part('East Shore via Incline Village',ca('28'),nv('SR-28'),nv('US-50'))+
+  part('Other highway reports',ca('50'),...(nvLodge?[nv('SR-207')]:[]))+
+  '<small>Check the reported locations against your drive. See Roads for vehicle exceptions.</small>';
 }
 function tripBriefMarkup(area,base,day){
  dayPlanSeen={};
@@ -2738,7 +2755,7 @@ async function loadMonitor({refreshHistory=false}={}){if(document.hidden||!['his
 async function loadMonitorNow(refreshHistory=false){let failureCode='';try{let response=await fetch('/api/monitor/status',{signal:AbortSignal.timeout(15000)});if(!response.ok){let failure=await response.json().catch(()=>({}));failureCode=failure.code||'';throw Error();}let d=await response.json();state.storageUnavailable=false;state.monitorUnavailable=false;state.backgroundUnavailable=state.roadArchiveAvailable===false||state.resortArchiveAvailable===false;state.monitor=d;const serviceNotice=tsq('#emailServiceNotice'),policy=d.email?.policy;
  if(serviceNotice){const routine=Number.isFinite(policy?.routineUsedLast24Hours)&&policy.routineUsedLast24Hours>=policy.routineDailyLimit;
  const exhausted=Number.isFinite(policy?.usedLast24Hours)&&policy.usedLast24Hours>=policy.dailyLimit||Number.isFinite(policy?.usedLast31Days)&&policy.usedLast31Days>=policy.monthlyLimit;
- serviceNotice.textContent=(d.stale||d.lastRun?.status!=='ok'?'Background coverage is incomplete. ':'')+(exhausted?'Shared email limit reached; messages may be deferred. ':routine?'Routine email limit reached; updates may be deferred. Critical highway status transitions receive priority while sending capacity remains. ':'Email delivery is not guaranteed. ')+'No alert does not mean no change. Check official sources.'+(policy?.observedAt?' Usage observed '+dateTime(policy.observedAt)+'.':'');}
+ serviceNotice.textContent='Up to 2 alert emails per Pacific day. '+(d.stale||d.lastRun?.status!=='ok'?'Background coverage is incomplete. ':'')+(exhausted?'Shared email limit reached; messages may be deferred. ':routine?'Routine email limit reached; updates may be deferred. Critical highway status transitions receive priority while sending capacity remains. ':'Email delivery is not guaranteed. ')+'No alert does not mean no change. Check official sources.'+(policy?.observedAt?' Usage observed '+dateTime(policy.observedAt)+'.':'');}
  let canManage=d.canManage!==false;tsq('#operatorEmailDiagnostics').hidden=!canManage;tsq('#monitorAdmin').hidden=!canManage;tsqa('#backgroundForm input,#backgroundForm button').forEach(e=>e.disabled=!canManage);tsqa('[data-action=monitor]').forEach(e=>{e.disabled=!canManage;e.hidden=!canManage});let last=d.lastRun;tsq('#monitorHealth').textContent=!d.settings.enabled?'History refresh paused':!last?'Awaiting first source observation':(d.stale?'History freshness overdue · ':last.status==='partial'?'Partial source coverage · ':last.status!=='ok'?'History refresh interrupted · ':'History last checked · ')+time(last.started)+' PT';let c=Array.isArray(d.email.counts)?Object.fromEntries(d.email.counts.map(x=>[x.state,x.count])):d.email.counts||{},countsKnown=d.email.countsAvailable!==false;tsq('#emailHealth').textContent=!d.email.configured?'Sender setup required':!d.settings.emailEnabled?'Emails paused':!countsKnown?'Delivery totals unavailable in the latest receipt':(c.accepted||0)+' accepted by email provider · '+((c.queued||0)+(c.retry||0))+' queued';tsq('#backgroundStatus').textContent=(d.settings.enabled?'Background tracking requested. ':'Tracking paused. ')+(d.email.configured?(canManage?'Email sender connected. Alerts go to '+d.email.recipient+'.':'Public reports are read-only. Sign in above to manage your own email choices.'):'Email sender is not connected yet; changes can still be archived and queued.');tsq('#emailQueueSummary').textContent=(countsKnown?(c.accepted||0)+' provider-accepted · '+((c.queued||0)+(c.retry||0))+' pending · '+(c.review||0)+' need review.':'Delivery totals are unavailable in the latest receipt.')+' Provider acceptance does not confirm inbox delivery.';if(d.email.policy){let p=d.email.policy;tsq('#emailQueueSummary').textContent+=' Routine changes are combined every '+p.routineMinutes+' minutes when there are updates; highway status transitions bypass the wait. '+(Number.isFinite(p.usedLast24Hours)&&Number.isFinite(p.usedLast31Days)?p.usedLast24Hours+'/'+p.dailyLimit+' message reservations in the last 24 hours; '+p.usedLast31Days+'/'+p.monthlyLimit+' in the last 31 days. ':'Usage was not measured in the latest receipt. Shared limits are '+p.dailyLimit+' daily and '+p.monthlyLimit+' monthly reservations. ')+(countsKnown?(c.bundled||0)+' events are waiting inside digests. ':'Digest totals are unavailable. ')+'Limits cover this monitor; other senders share your Resend quota. Deferred updates remain in history. Emails wait when the sending budget is full.';}if(document.activeElement?.closest('#backgroundForm')==null){tsq('#monitorEnabled').checked=d.settings.enabled;tsq('#backgroundEmailEnabled').checked=d.settings.emailEnabled;tsqa('[name=bgRoad]').forEach(el=>el.checked=d.settings.roads.includes(el.value));tsqa('[name=bgResort]').forEach(el=>el.checked=(d.settings.resorts||['heavenly','kirkwood']).includes(el.value));tsqa('[name=bgResortKind]').forEach(el=>el.checked=(d.settings.resortKinds||['lifts','access','parking']).includes(el.value))}if(state.view==='history'&&!document.hidden&&(refreshHistory||!state.archiveLoadedAt||Date.now()-state.archiveLoadedAt>=300000))await loadArchive();if(personalSubscription&&!document.activeElement?.closest('#personalAlertForm'))renderPersonalPreferences()}catch{tsqa('[data-action=monitor]').forEach(e=>{e.disabled=true;e.hidden=true});state.historyAvailable=false;state.monitorUnavailable=true;state.backgroundUnavailable=true;const serviceNotice=tsq('#emailServiceNotice');if(serviceNotice)serviceNotice.textContent='Background delivery state unavailable. No alert does not mean no change. Check official sources.';if(failureCode==='STORAGE_LIMIT')state.storageUnavailable=true;try{renderHistory();renderPersonalPreferences()}catch{}tsq('#monitorHealth').textContent='Update history temporarily unavailable';tsq('#emailHealth').textContent='Delivery state unavailable';tsq('#backgroundStatus').textContent=failureCode==='STORAGE_LIMIT'?'The alert service has reached its storage allowance. Background recording and email delivery cannot resume until service is restored. Existing history and saved choices have not been deleted.':'Could not reach the background service. No monitoring or sending success is assumed.';tsq('#overnightSummary').innerHTML='<div class="empty" style="grid-column:1/-1">Archive unavailable. Try again later.</div>'}}
 let archiveLoadPromise=null,archiveLoadKey='',archiveSequence=0;
 async function loadArchive(){if(document.hidden||state.view!=='history')return;const w=archiveWindow(),key=JSON.stringify(w);if(archiveLoadPromise&&archiveLoadKey===key)return archiveLoadPromise;state.archiveSelection=w;state.archiveLoading=true;renderHistory();const request=readArchiveWindow(w);archiveLoadPromise=request;archiveLoadKey=key;try{return await request}catch(error){if(archiveLoadPromise===request){state.historyAvailable=false;tsq('#nightWindow').textContent='Selected history unavailable';tsq('#overnightSummary').innerHTML='<p>Unable to verify this time window.</p>'}throw error}finally{if(archiveLoadPromise===request){archiveLoadPromise=null;state.archiveLoading=false;renderHistory()}}}
@@ -3987,6 +4004,11 @@ function sceneTick(t){
  }
  atmosphere.frame=requestAnimationFrame(sceneTick);
 }
+function airportWeatherLabel(d){
+ const temp=Number.isFinite(d.temperature)?d.temperature+'°F':'';
+ const conditions=d.description&&d.description!=='Weather description unavailable'?d.description:({snow:'Snow',mixed:'Rain and snow',rain:'Rain',fog:'Fog or mist',haze:'Haze or smoke'})[d.mode];
+ return ['South Lake Tahoe Airport',temp,conditions||(!temp?'Conditions unavailable':'')].filter(Boolean).join(' · ');
+}
 function syncAtmosphere(){if(!sceneSupported)return;
  const d=atmosphere.data,observed=Date.parse(d?.observedAt),valid=!!d&&!d.unavailable&&Number.isFinite(observed)&&Date.now()-observed<=90*60000&&observed<=Date.now()+300000;
  const mode=valid?d.mode:'unknown',freeze=valid&&d.freezing===true;
@@ -3996,9 +4018,9 @@ function syncAtmosphere(){if(!sceneSupported)return;
  document.documentElement.dataset.liveWeather=on?mode:'off';document.documentElement.dataset.frozen=String(on&&freeze);
  sceneCanvas.hidden=!animated;frostCanvas.hidden=!on||!freeze;
  const label=tsq('#liveSceneLabel'),detail=tsq('#liveSceneDetail'),icon=tsq('#liveSceneIcon'),toggle=tsq('#weatherEffectsToggle');
- label.textContent=valid?('Tahoe weather · '+d.description+(Number.isFinite(d.temperature)?' · '+d.temperature+'°F':'')):'Tahoe weather not verified';
+ label.textContent=valid?airportWeatherLabel(d):'Airport weather unverified';
  icon.textContent=mode==='snow'||mode==='mixed'?'❄':mode==='rain'?'☔':mode==='haze'||mode==='fog'?'🌫️':freeze?'❄':mode==='clear'&&/^(?:clear|fair|sunny|mostly (?:clear|sunny)|a few clouds)/i.test(d.description||'')?(h=>h>=7&&h<17?'☀':'☾')(Number(new Intl.DateTimeFormat('en-US',{timeZone:'America/Los_Angeles',hour:'2-digit',hourCycle:'h23'}).format(new Date()))):'☁';
- detail.textContent=valid?'South Lake Tahoe Airport · '+dateTime(d.observedAt)+(freeze?' · freezing air / fog conditions':''):'Waiting for a fresh South Lake Tahoe Airport observation';
+ detail.textContent=valid?'Observed '+dateTime(d.observedAt)+(Number.isFinite(d.temperature)&&d.temperature<=32?' · At or below freezing':''):'Waiting for a fresh South Lake Tahoe Airport observation';
  toggle.textContent=on?'Effects on':'Effects off';toggle.setAttribute('aria-pressed',String(on));toggle.setAttribute('aria-label',on?'Turn weather effects off':'Turn weather effects on');
  if(!atmosphere.scrolling){sceneSize();drawFrost()}
  if(!animated){cancelAnimationFrame(atmosphere.frame);atmosphere.frame=0;atmosphere.last=0;sceneCtx.clearRect(0,0,atmosphere.w,atmosphere.h)}

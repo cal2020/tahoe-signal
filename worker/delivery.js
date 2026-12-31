@@ -4,7 +4,7 @@ import {resortEmail} from './resorts.js';
 import {emailTransportConfigured,sendAlertTransport} from './scheduler.js';
 import {d1CanSpend} from './d1-budget.js';
 import {deliveryTargets,eventDecision,filterEventForSubscriber,unsubscribeToken,emailManagementToken} from './subscriptions.js';
-export const DP_POLICY={routineMinutes:30,dailyLimit:40,routineDailyLimit:24,monthlyLimit:1000};
+export const DP_POLICY={recipientDailyLimit:2,routineMinutes:30,dailyLimit:40,routineDailyLimit:24,monthlyLimit:1000};
 const dpRun=(db,q,...args)=>db.prepare(q).bind(...args).run();
 const dpFirst=(db,q,...args)=>db.prepare(q).bind(...args).first();
 const dpRows=async(db,q,...args)=>(await db.prepare(q).bind(...args).all()).results||[];
@@ -197,7 +197,7 @@ export async function flushOutbox(env,now=Date.now()){
     if(item.attempts&&mailDay.format(first)!==mailDay.format(now)){
      updates.push(...dpState(db,[item.id],'review','Previous-day delivery uncertain. Check history before retrying.'));continue;
     }
-    if(!item.attempts&&used>=2){deferred=true;updates.push(...dpDue(db,[item.id],nextMailDay(now)));continue}
+    if(!item.attempts&&used>=DP_POLICY.recipientDailyLimit){deferred=true;updates.push(...dpDue(db,[item.id],nextMailDay(now)));continue}
     if(!item.attempts)counts.set(key,used+1);
    }
    if(attempts){

@@ -67,8 +67,8 @@ test('Tahoe City to California Lodge separates west and east shore checks',async
  const app=page({now});await app.settle();
  const options=app.run("useTripOrigin('Tahoe City');lakeShoreOptions('heavenly','ca')");
  const [west,east]=options.split('East Shore');
- assert.match(west,/West Shore · SR-89 → US-50/);assert.doesNotMatch(west,/NV|SR-28/);
- assert.match(east,/SR-28 → US-50/);assert.match(east,/US-50 NV/);assert.doesNotMatch(east,/SR-89/);
+ assert.match(west,/West Shore via Emerald Bay.*SR-89/);assert.doesNotMatch(west,/NV|SR-28/);
+ assert.match(east,/Incline Village.*SR-28/);assert.match(east,/US-50 NV/);assert.doesNotMatch(east,/SR-89/);
  assert.equal(app.run("useTripOrigin('Vallejo');lakeShoreOptions('heavenly','ca')"),'');
 });
 test('lift tab can be turned off and on without clearing its underlying feed',async()=>{
