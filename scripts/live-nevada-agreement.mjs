@@ -75,7 +75,7 @@ export function compareNevada(segments,traffic,app,now=Date.now()){
   const state=matches.length!==1?'missing-or-duplicate-app-row':!matchesFacts?'different-listing-or-clock':!at?'unverified-source-clock':'matched-source';
   segmentResults.push({id,route,segment:clean(r.description),sourceAt:at,sourceStatus:status,current:!stale&&!/^no report$/i.test(status),state});
  }
- for(const g of groups)for(const s of arr(g.segments))if(!expectedS.has(s.id)&&!s.missingFromLatest)issues.push('extra app segment '+g.route+' '+s.id);
+ if(Array.isArray(segments))for(const g of groups)for(const s of arr(g.segments))if(!expectedS.has(s.id)&&!s.missingFromLatest)issues.push('extra app segment '+g.route+' '+s.id);
  for(const r of arr(traffic)){
   const route=closureScope(r),id=String(r.id??r.DT_RowId),starts=nvClock(r.startDate),ends=nvClock(r.endDate),at=nvClock(r.lastUpdated);
   if(!route||ends&&Date.parse(ends)<=now)continue;
@@ -88,7 +88,7 @@ export function compareNevada(segments,traffic,app,now=Date.now()){
   const matched=i&&i.fullClosure===true&&i.location===clean(r.locationDescription)&&i.direction===(clean(r.direction)||'Unknown')&&i.lanes===clean(r.laneDescription)&&i.observedAt===at&&i.starts===starts&&i.ends===ends&&!!i.scheduled===scheduled&&i.stale===stale&&i.source==='https://www.nvroads.com/map#'+r.layerName+'-'+id;
   closureResults.push({id,route,location:clean(r.locationDescription),sourceAt:at,starts,ends,scheduled,sourceFresh:!stale,state:matches.length!==1?'missing-or-duplicate-app-closure':!matched?'closure-or-clock-mismatch':'matched-source'});
  }
- for(const g of groups)for(const i of arr(g.incidents))if(i.fullClosure&&!expectedC.has(i.id))issues.push('extra or unresolved app full closure '+g.route+' '+i.id);
+ if(Array.isArray(traffic))for(const g of groups)for(const i of arr(g.incidents))if(i.fullClosure&&!expectedC.has(i.id))issues.push('extra or unresolved app full closure '+g.route+' '+i.id);
  const groupCounts=Object.fromEntries(routes.map(route=>{const r=segmentResults.filter(s=>s.route===route);return [route,{listed:r.length,matched:r.filter(s=>s.state==='matched-source').length,current:r.filter(s=>s.current).length}]}));
  const verified=recent(app?.retrievedAt,now,15)&&!issues.length&&routes.every(r=>groupCounts[r].listed>0&&groupCounts[r].matched===groupCounts[r].listed)&&closureResults.every(r=>r.state==='matched-source');
  return {status:verified?'nevada-listing-agreement-verified':'nevada-listing-agreement-incomplete',scope:'Direct official listing values and explicit full-closure start/end only. Stale or missing segment observations remain unknown; no proof of clearance.',checkedAt:new Date(now).toISOString(),appRetrievedAt:app?.retrievedAt??null,groupCounts,segmentsMatched:segmentResults.filter(s=>s.state==='matched-source').length,segmentsTotal:segmentResults.length,closuresMatched:closureResults.filter(s=>s.state==='matched-source').length,closuresTotal:closureResults.length,closures:closureResults,issues,segmentDiscrepancies:segmentResults.filter(s=>s.state!=='matched-source')};
@@ -96,10 +96,10 @@ export function compareNevada(segments,traffic,app,now=Date.now()){
 export async function checkLiveNevadaAgreement({fetcher=fetch,origin=ORIGIN,clock=Date.now}={}){
  const read=async url=>{try{const r=await fetcher(url,{signal:AbortSignal.timeout(25000),headers:{accept:'application/json','user-agent':'TahoeSignalAudit/1.0 (https://huckfinn.ai/tahoe)'}});return r.ok?await r.json():null}catch{return null}};
  // Independently check the count, pagination and duplicate identities.
- async function list(kind,query){
+ async function list(kind,query,hostname){
   const rows=[],ids=new Set();let count=null;
   for(let p=0;p<6;p++){
-   const u=new URL('https://www.nvroads.com/List/GetData/'+kind);
+   const u=new URL('https://'+hostname+'/List/GetData/'+kind);
    u.searchParams.set('query',JSON.stringify({columns:[],order:[],start:rows.length,length:100,search:{value:query}}));u.searchParams.set('lang','en');
    const d=await read(u);if(!Number.isSafeInteger(d?.recordsFiltered)||d.recordsFiltered<0||!Array.isArray(d.data)||count!==null&&count!==d.recordsFiltered)return null;count=d.recordsFiltered;
    for(const r of d.data){const id=String(r.id??r.DT_RowId);if(!/^\d+$/.test(id)||ids.has(id))return null;ids.add(id);rows.push(r)}
@@ -107,8 +107,16 @@ export async function checkLiveNevadaAgreement({fetcher=fetch,origin=ORIGIN,cloc
   }
   return null;
  }
- const [segments,traffic,app]=await Promise.all([list('RoadConditions','Reno'),list('traffic',''),read(origin+'/api/nevada-roads')]);
- return compareNevada(segments,traffic,app,clock());
+ // The production 511 mirror is the same official publisher, not a
+ // second witness. Retry only a failed whole list; never mix partial pages.
+ async function official(kind,query){
+  const first=await list(kind,query,'www.nvroads.com');
+  if(first!==null)return {rows:first,host:'www.nvroads.com'};
+  const mirror=await list(kind,query,'prod-nv.ibi511.com');
+  return {rows:mirror,host:mirror!==null?'prod-nv.ibi511.com':null};
+ }
+ const [segments,traffic,app]=await Promise.all([official('RoadConditions','Reno'),official('traffic',''),read(origin+'/api/nevada-roads')]);
+ return {...compareNevada(segments.rows,traffic.rows,app,clock()),officialHosts:{segments:segments.host,traffic:traffic.host,samePublisher:true}};
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
  const result=await checkLiveNevadaAgreement();console.log(JSON.stringify(result));if(result.status!=='nevada-listing-agreement-verified')process.exitCode=1;
