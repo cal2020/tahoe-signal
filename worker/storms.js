@@ -356,12 +356,27 @@ export function palisadesWeatherRSS(xml,now=Date.now()){
  const observation=text.match(/storm total to (\d{1,3}(?:\.\d+)?) inches and counting/i);
  const stormObserved=observation?{inches:Number(observation[1]),window:'storm-to-date; start time and station unspecified',issuedAt:stormISO(date),source}:null;
  const measured=palNarrativeObservation(text,issuedAt,source);
+ // Dec 31: the author reports one elevation-spanning range and a three-day
+ // upper-mountain total, not independently named resort stakes. Keep the
+ // two published elevation groups intact; neither a mid nor summit value
+ // can be inferred from “on the mountain”.
+ const rangeRows=[...text.matchAll(/An additional (\d{1,3})[-–](\d{1,3}) inches fell from the base up to the upper mountain in the past 24 hours as of (\d{1,2}) AM (Sunday|Monday|Tuesday|Wednesday|Thursday|Friday|Saturday) morning\.[^.]*\. That brings the upper mountain (\d{1,2})-day storm total to [^.]*?\((\d{1,3}) inches\) so far/gi)];
+ const rm=rangeRows.length===1?rangeRows[0]:null,rangeAt=rm?sameMorningPT(issuedAt,rm[3],rm[4]):null;
+ const measuredRange=rangeAt&&+rm[1]<=+rm[2]&&+rm[5]>0&&+rm[6]>=+rm[2]?{observedAt:rangeAt,windowStart:stormISO(Date.parse(rangeAt)-STORM_DAY),range24:[+rm[1],+rm[2]],stormDays:+rm[5],upperStorm:+rm[6],source,scope:'Shared weather blog; individual area and stake unspecified'}:null;
+ const additionalRows=[...text.matchAll(/By ((?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday) morning), we could see an additional (\d{1,2})[-–](\d{1,2}) feet of snow near the base, and (\d{1,2})[-–](\d{1,2}) feet on the mountain\./gi)];
+ const am=additionalRows.length===1?additionalRows[0]:null;
+ const publishedForecasts=[];
+ if(am&&+am[2]<=+am[3]&&+am[4]<=+am[5])publishedForecasts.push({kind:'additional',through:am[1],groups:[{label:'Near base',inches:[+am[2]*12,+am[3]*12]},{label:'Mountain (elevation unspecified)',inches:[+am[4]*12,+am[5]*12]}]});
+ const nextRows=[...text.matchAll(/New totals by ((?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday) morning) could be around (\d{1,3})[-–](\d{1,3}) inches at the base, (\d{1,3})[-–](\d{1,3}) inches near mid-mountain, and (\d{1,3})[-–](\d{1,3}) inches up top\./gi)];
+ const nm=nextRows.length===1?nextRows[0]:null;
+ if(nm&&/The next storm will drag a front/i.test(text)&&[2,4,6].every(i=>+nm[i]<=+nm[i+1]))publishedForecasts.push({kind:'next-storm',through:nm[1],groups:[2,4,6].map((i,j)=>({label:['Base','Mid','Upper'][j],inches:[+nm[i],+nm[i+1]]}))});
+
  // The blog explicitly publishes a conditional cumulative total. Keep it as a
  // forecast, not a sum we inferred from potentially mismatched stations.
  const totals=[...text.matchAll(/With (\d{1,3}) inches so far, that would put the storm totals around (\d{1,3})[-–](\d{1,3}) inches/gi)];
  const t=totals.length===1?totals[0]:null;
  const conditionalTotal=t&&measured&&projection?.kind==='additional'&&+t[1]===measured.storm&&+t[2]===measured.storm+projection.tiers[2][0]&&+t[3]===measured.storm+projection.tiers[2][1]?{low:+t[2],high:+t[3],through:projection.through,condition:projection.condition}:null;
- return {title,source,issuedAt,stale:now-date>36*STORM_HOUR,projection,...(stormObserved?{stormObserved}:{}),...(measured?{measured}:{}),...(conditionalTotal?{conditionalTotal}:{})};
+ return {title,source,issuedAt,stale:now-date>36*STORM_HOUR,projection,...(stormObserved?{stormObserved}:{}),...(measured?{measured}:{}),...(measuredRange?{measuredRange}:{}),...(publishedForecasts.length?{publishedForecasts}:{}),...(conditionalTotal?{conditionalTotal}:{})};
 }
 
 // The latest NWS LSR can be for an unrelated event or a prior day. Extract

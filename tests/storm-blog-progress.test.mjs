@@ -34,3 +34,17 @@ test('reject mismatched weekday, future measurement, unaligned totals, reversed 
  assert.equal(palisadesOperationsForecastRSS(ops,now+8*86400000),null);
  const original=palisadesOperationsForecastRSS(ops+latestOps,now);assert.equal(original.window,'Tuesday–Friday');
 });
+
+test('Dec 31 shared blog preserves measured elevation range and separates the two subsequent forecast periods',async()=>{
+ const body='An additional 14-26 inches fell from the base up to the upper mountain in the past 24 hours as of 6 AM Thursday morning. Lower amounts at the base, with the rain mixing in Wednesday morning. That brings the upper mountain 3-day storm total to just over 4 feet (49 inches) so far, with 2 days to go with this storm. By Saturday morning, we could see an additional 1-2 feet of snow near the base, and 2-3 feet on the mountain. The next storm will drag a front and small AR through the Sierra. New totals by Monday morning could be around 8-13 inches at the base, 11-16 inches near mid-mountain, and 14-19 inches up top.';
+ const read=text=>palisadesWeatherRSS(item('weather','over-4-feet-2-days-to-go','Thu, 31 Dec 2026 16:42:02 GMT',text),Date.parse('2026-12-31T17:00:00Z'));
+ const r=read(body);assert.equal(r.measured,undefined);assert.equal(r.projection,null);
+ assert.deepEqual(r.measuredRange.range24,[14,26]);assert.equal(r.measuredRange.upperStorm,49);assert.equal(r.measuredRange.stormDays,3);assert.equal(r.measuredRange.observedAt,'2026-12-31T14:00:00.000Z');
+ assert.deepEqual(r.publishedForecasts,[{kind:'additional',through:'Saturday morning',groups:[{label:'Near base',inches:[12,24]},{label:'Mountain (elevation unspecified)',inches:[24,36]}]},{kind:'next-storm',through:'Monday morning',groups:[{label:'Base',inches:[8,13]},{label:'Mid',inches:[11,16]},{label:'Upper',inches:[14,19]}]}]);
+ assert.equal(read(body.replace('Thursday morning','Wednesday morning')).measuredRange,undefined);
+ assert.equal(read(body.replace('14-26','27-26')).measuredRange,undefined);
+ assert.equal(read(body.replace('1-2 feet','3-2 feet')).publishedForecasts.length,1);
+ const a=page({now:'2026-12-31T17:00:00Z'});await a.settle();a.run('wxState.data='+JSON.stringify({palisadesWeather:r,retrievedAt:'2026-12-31T17:00:00Z'})+';wxState.failed=false');
+ const html=a.run('wxSeparateSources()');for(const x of ['14–26″','49″','24–36″','Next storm forecast','14–19″','not individual Alpine or Olympic Valley measurements','individual stakes unspecified'])assert.ok(html.includes(x),x);
+ assert.doesNotMatch(a.run("sixAreaTable('measured')"),/49″|24–36″/);
+});
