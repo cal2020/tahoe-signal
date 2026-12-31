@@ -1586,6 +1586,14 @@ function nvRecentNotices(group,failed){
  if(failed||group?.unavailable)return [];
  return (group?.segments||[]).filter(r=>!nvUnknown(r)&&!nvStale(r)&&[r.status,...r.secondary||[]].some(t=>nvClosed(t)||nvChains(t))).sort((a,b)=>Date.parse(b.observedAt)-Date.parse(a.observedAt));
 }
+function signMarkup(g,failed){
+ const report=g.signs;if(!report)return '';
+ const signs=(report.rows||[]).filter(s=>!failed&&!report.unavailable&&mapFresh(s.observedAt,15)&&Date.parse(s.observedAt)<=Date.now());
+ const link='<a href="https://www.nvroads.com/messagesigns" target="_blank" rel="noopener">Nevada 511 signs</a>';
+ if(!signs.length)return '<p class="more">'+link+' · '+(failed||report.unavailable?'Sign check unavailable.':'No recent matching sign messages.')+' Restrictions may still apply.</p>';
+ const item=s=>'<p><strong>'+esc(s.phases.join(' / '))+'</strong><br>'+esc([s.place,s.direction,dateTime(s.observedAt)].filter(Boolean).join(' · '))+'</p>';
+ return '<section data-refresh-anchor="nv-signs"><h4>Roadside signs · '+signs.length+'</h4>'+item(signs[0])+(signs.length>1?'<details><summary>More signs ('+(signs.length-1)+')</summary>'+signs.slice(1).map(item).join('')+'</details>':'')+'<small>'+link+' · Locations show where signs are posted. A message can refer to another road. Check posted controls for your vehicle.</small></section>';
+}
 function nvEvidenceMarkup(g,failed,summaryShown=false){
  if(!g)return '';if(!Array.isArray(g.incidents))return regionalTravel(g,failed);
  const active=[...nvActiveEvents(g,failed),...nvPlannedEvents(g,failed)],past=nvPastEvents(g,failed),event=i=>nvEventMarkup(i);
@@ -1593,7 +1601,7 @@ function nvEvidenceMarkup(g,failed,summaryShown=false){
  const traffic=failed||!mapFresh(g.incidentsAt,15)?'<p>Traffic list unavailable. Check Nevada 511.</p>':active.map(event).join('')+(!active.length?'<p>No recently updated traffic events returned; '+past.length+' older listing(s). Not an all-clear.</p>':'');
  const recent=nvRecentNotices(g,failed).map(r=>'<p><strong>'+esc([r.direction,r.segment].filter(Boolean).join(' · '))+'</strong><br>'+esc([r.status,...r.secondary||[]].join(' / '))+' · '+esc(dateTime(r.observedAt))+'</p>').join('');
  const completeSummary=summaryShown&&nvListedHeadline(g,failed)&&g.segments.every(r=>nvListedRow(r,failed)||nvUnknown(r));
- return (completeSummary?'':'<p>'+esc(nvCoverageText(g,failed))+'</p>')+recent+regionalTravel(g,failed)+traffic+(past.length?'<details data-refresh-anchor="nv-older-incidents"><summary>'+past.length+' earlier traffic listing(s) · current effect unknown</summary>'+past.map(event).join('')+'</details>':'')+
+ return (completeSummary?'':'<p>'+esc(nvCoverageText(g,failed))+'</p>')+recent+signMarkup(g,failed)+regionalTravel(g,failed)+traffic+(past.length?'<details data-refresh-anchor="nv-older-incidents"><summary>'+past.length+' earlier traffic listing(s) · current effect unknown</summary>'+past.map(event).join('')+'</details>':'')+
   '<a class="textlink" href="https://www.nvroads.com/list/events/traffic" target="_blank" rel="noopener">Nevada traffic events</a>'+
   (current.length?'<details data-refresh-anchor="nv-roadside-weather"><summary>Roadside weather · '+current.length+' current readings</summary>'+current.map(s=>'<p>'+esc([s.name,s.airF==null?'':'Air '+s.airF+'°F',s.gustMph==null?'':'Gusts '+s.gustMph+' mph',s.precipitation,dateTime(s.observedAt)].filter(Boolean).join(' · '))+'</p>').join('')+'<small>Weather stations do not confirm pavement conditions or restrictions.</small></details>':'')+
   (g.previous?.length?'<details data-refresh-anchor="nv-history"><summary>Last recorded segment reports · historical only</summary>'+g.previous.map(r=>'<p>'+esc([r.direction,r.segment,r.status,...r.secondary||[],dateTime(r.observedAt)].filter(Boolean).join(' · '))+'</p>').join('')+'</details>':'');
@@ -1642,6 +1650,12 @@ async function recoverStationArchive(data,request=fetch,now=Date.now()){
   if(rows.length)data.backup={rows,source,unavailable:false,browser:true};
  }catch{}
 }
+function mirrorMarkup(data,failed){
+ const feed=data?.currentMirror;if(!feed)return '';
+ const rows=(feed.rows||[]).filter(r=>!failed&&!feed.unavailable&&r.samples?.length&&r.reason==='quality flag unavailable'&&mapFresh(r.observedAt,30)&&Date.parse(r.observedAt)<=Date.now());
+ const link='<a href="https://mesonet.agron.iastate.edu/api/1/currents.json?network=CA_RWIS" target="_blank" rel="noopener">Iowa State station feed</a>';
+ return '<p class="more">'+link+' · '+(failed||feed.unavailable?'Current check unavailable.':!rows.length?'No additional recent pavement measurements.':'Supplemental pavement measurements lack quality flags. Excluded from verified coverage.')+'</p>'+rows.map(r=>'<p>'+esc([r.route,r.name,dateTime(r.observedAt),...r.samples.map(s=>s.surfaceF+'°F · '+s.condition)].join(' · '))+'</p>').join('');
+}
 function pavementArchive(data){
  if(!data)return '';
  const secondary=data.backup||{unavailable:true,rows:[]};
@@ -1666,7 +1680,7 @@ function renderPavementEvidence(){
  const receipt=geoMap.pavementPending?'<p class="more" role="status">Checking pavement sources…</p>':failed?'<p class="notice" role="status">Latest pavement check failed. Previous observations are dated context only; current surface conditions are unknown.</p>':data?.retrievedAt?'<p class="more">Checked '+esc(dateTime(data.retrievedAt))+'.</p>':'';
  wxSet('pavementEvidence','<h3>Caltrans pavement sensors</h3>'+receipt+earlier+(rows.length?'<p>'+valid.length+' of '+rows.length+' known or listed stations report usable pavement conditions. Coverage includes a baseline Sierra station inventory; missing stations have unknown surface conditions. Air temperature alone cannot confirm ice.</p><details id="pavementSurfaceReadings"><summary>Surface and roadside readings</summary>'+
  rows.map(r=>'<p data-refresh-anchor="station-'+esc(r.key||r.id||r.name)+'"><strong>'+esc(r.name)+'</strong><br>'+esc([valid.includes(r)?text(r):'Surface unknown · '+(failed?'refresh failed':r.reason==='superseded observation'?'source returned an older reading':!recent(r)&&r.observedAt?'expired':r.reason||'unavailable'),recent(r)&&r.airF!=null?'Air '+r.airF+'°F':'',recent(r)?r.precipitation:'',r.observedAt?dateTime(r.observedAt):''].filter(Boolean).join(' · '))+(r.hardwareState?.status==='fault'?'<br><small>'+esc('Last known Caltrans hardware fault or disagreement · '+dateTime(r.hardwareState.observedAt)+' · no newer verified recovery')+'</small>':'')+(r.previous?'<br><small>'+esc('Last saved measurement · historical only · '+text(r.previous)+' · '+dateTime(r.previous.observedAt))+'</small>':'')+'</p>').join('')+'</details>':'<p>'+(!data&&geoMap.pavementPending?'Waiting for station observations.':'No verified pavement observations available.')+'</p>')+
- (data?.hardwareHistoryAvailable===false?'<p class="more">Hardware history unavailable; alternate measurements without current direct hardware evidence are withheld.</p>':'')+madisPavementMarkup(data,failed)+pavementArchive(data));
+ (data?.hardwareHistoryAvailable===false?'<p class="more">Hardware history unavailable; alternate measurements without current direct hardware evidence are withheld.</p>':'')+madisPavementMarkup(data,failed)+mirrorMarkup(data,failed)+pavementArchive(data));
 }
 function renderNevadaGroups(data,root,failed=false){
  const stale=failed||!mapFresh(data?.retrievedAt,30);

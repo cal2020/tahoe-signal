@@ -478,7 +478,38 @@ async function readNVDeveloper(fetchJSON,db,now,key){
  try{await db.prepare('UPDATE evidence_cache SET payload=? WHERE cache_key=? AND observed=?').bind(JSON.stringify(report),nvDeveloperCacheKey,stamp).run()}catch{}
  return report;
 }
-export async function fetchNVEvidence(fetchJSON,db=null,now=Date.now(),developerKey=null){
+// Signs can describe an intersecting road. Keep every phase and the posting
+// location together. Never use a sign to clear or refresh a segment.
+export function nvSigns(route,body,now){
+ if(!evidenceRoutes.includes(route)||!Array.isArray(body?.data)||body.recordsFiltered!==body.data.length||body.data.length>100)throw Error('Incomplete sign list');
+ const seen=new Set(),rows=[];
+ for(const r of body.data){
+  const id=String(r?.DT_RowId??'');
+  if(!/^\d+$/.test(id)||seen.has(id))throw Error('Invalid sign inventory');
+  seen.add(id);
+  if(!['Washoe','Carson City','Douglas','Storey','Lyon','Reno'].includes(r.area)||!/^ok$/i.test(r.status))continue;
+  const observedAt=evidenceDate(r.lastUpdated);
+  if(!evidenceValid(observedAt,now,15)||Date.parse(observedAt)>now)continue;
+  const place=evidenceText(r.name),direction=evidenceText(r.direction);
+  const phases=[r.message,r.message2,r.message3].map(evidenceText).filter(Boolean);
+  const text=phases.join(' ');
+  const target=new RegExp('(?:^|[^A-Z0-9])'+route.replace('-','[- ]?')+'(?![A-Z0-9])','i');
+  if(!place||!target.test(place+' '+text)||!/chain|snow|ice\b|icy|winter|truck|clos|block|hold|delay|wind|flood|crash|prohib|restrict|traction|tire|avalanche|fog|visibility/i.test(text))continue;
+  rows.push({id,place,direction:direction==='Unknown'?'':direction,phases,observedAt});
+ }
+ return rows;
+}
+export async function signEvidence(route,fetchJSON,now){
+ const source='https://www.nvroads.com/messagesigns';
+ const url=new URL('https://www.nvroads.com/List/GetData/MessageSigns');
+ url.searchParams.set('query',JSON.stringify({columns:[],order:[],start:0,length:100,search:{value:route}}));
+ url.searchParams.set('lang','en');
+ try{return {source,rows:nvSigns(route,await fetchJSON(url.href),now),unavailable:false}}
+ catch{return {source,rows:[],unavailable:true}}
+}
+
+export async function fetchNVEvidence(fetchJSON,db=null,now=Date.now(),developerKey=null,signReader=null){
+ const signs=signReader?Promise.all(evidenceRoutes.map(route=>signEvidence(route,signReader,now))):null;
  const get=async (name,mirror=false)=>{try{return await nvList(fetchJSON,name,undefined,mirror)}catch{return null}};
  const [rows,firstTraffic,firstWeather,warnings,developer]=await Promise.all([...['RoadConditions','traffic','WeatherStations'].map(name=>get(name)),Promise.resolve().then(()=>fetchJSON(warningSource)).catch(()=>null),readNVDeveloper(fetchJSON,db,now,developerKey)]);
  const {rows:developerRows,events}=developer;
@@ -530,6 +561,7 @@ export async function fetchNVEvidence(fetchJSON,db=null,now=Date.now(),developer
   return {route,retrievalMode,regionalAlerts:roadWarnings(warnings,route,now),source:nvRoadSite,segments,counts,unavailable,incidents:incidents.filter(i=>i.route===route),incidentsAt:traffic?retrievedAt:null,stations:stations.filter(s=>s.route===route)};
  };
  const [groups,approach88]=await Promise.all([Promise.all(evidenceRoutes.map(groupFor)),groupFor('SR-88')]);
+ if(signs)(await signs).forEach((report,i)=>{groups[i].signs=report});
  // A missing listing is not a clearance. Maintain its identity and previous
  // source timestamp separately from the time it appeared in our inventory.
  const allGroups=[...groups,approach88];
@@ -657,8 +689,32 @@ export function pavementEvidence(body,district,source,now=Date.now()){
   return {...p,district,source,direction:r.location.direction||null,airF,surfaceF,reason,hardwareFault:!sensors.length,key:[district,p.route,p.name,p.lat,p.lon].join(':')};
  });
 }
+// The IEM current station feed exposes surface probes independently of
+// air and subsurface temperatures. It has no per-probe quality flag.
+const currentIEM='https://mesonet.agron.iastate.edu/api/1/currents.json?network=CA_RWIS';
+export function currentProbes(body,points,now,roster=CA_PAVEMENT_ROSTER){
+ if(!Array.isArray(body?.data))throw Error('Invalid current observations');
+ const rows=['station,obtime,tmpf,tfs0,tfs0_text,tfs1,tfs1_text,tfs2,tfs2_text,tfs3,tfs3_text'];
+ for(const x of body.data){
+  const r=roster.find(r=>r.stationId===x?.station);
+  if(!r||x.network!=='CA_RWIS'||x.state!=='CA'||!Number.isFinite(x.lat)||!Number.isFinite(x.lon)||
+     Math.abs(r.lat-x.lat)>.006||Math.abs(r.lon-x.lon)>.006||!/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(x.utc_valid))continue;
+  const fields=[r.stationId,x.utc_valid.slice(0,-1).replace('T',' '),''];
+  for(let i=0;i<4;i++){
+   const f=x['tsf'+i],c=x['scond'+i];
+   fields.push(Number.isFinite(f)?f:'',typeof c==='string'&&/^[a-z /]+$/i.test(c)?c:'');
+  }
+  rows.push(fields.join(','));
+ }
+ return parseArchive(rows.join('\n'),points,now).map(x=>{
+  const r=roster.find(r=>r.stationId===x.id),p=points.find(p=>p.key===r.key);
+  const blocked=p&&(p.hardwareContinuityUnknown||p.hardwareState?.status==='fault'||['sensor error','source disagreement'].includes(p.reason)||Date.parse(p.observedAt)>=x.ms);
+  return {...x,route:r.route,...(blocked?{reason:'direct fault, unknown hardware or newer direct observation',samples:[]}:{} )};
+ });
+}
 export async function fetchRoadPavement(fetchJSON,fetchText,db=null,now=Date.now(),roster=CA_PAVEMENT_ROSTER){
  const sourceURL=archiveURL(now);
+ const currentRead=roster.length?Promise.resolve().then(()=>fetchJSON(currentIEM)).catch(()=>null):null;
  const archive=(async()=>{
   let valid=null;
   for(const minutes of [180,60]){
@@ -741,7 +797,9 @@ export async function fetchRoadPavement(fetchJSON,fetchText,db=null,now=Date.now
   const rows=parseMadisPavement(await madisRaw,points,now,roster);
   madis={...madis,unavailable:false,rows,currentTemperatureCount:rows.filter(r=>r.probes.length).length};
  }catch{}
- return {backup,madis,districts:districts.map(({points,healthReports,...d})=>({...d,count:points.length})),points,historyAvailable:history.available,hardwareHistoryAvailable:hardware.available,
+ let currentMirror={source:currentIEM,unavailable:true,rows:[]};
+ try{currentMirror={source:currentIEM,unavailable:false,rows:currentProbes(await currentRead,points,now,roster)}}catch{}
+ return {backup,madis,currentMirror,districts:districts.map(({points,healthReports,...d})=>({...d,count:points.length})),points,historyAvailable:history.available,hardwareHistoryAvailable:hardware.available,
   coverage:{current:usable.length,total:points.length,expired:points.filter(p=>p.stale).length,failed:points.filter(p=>p.unavailable&&!p.stale).length,roadsideWeather:points.filter(p=>!p.stale&&(p.airF!=null||p.precipitation)).length},
   retrievedAt:new Date(now).toISOString()};
 }

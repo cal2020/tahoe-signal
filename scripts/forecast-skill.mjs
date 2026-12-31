@@ -43,14 +43,18 @@ export function score({forecasts=[],observations=[],reports=[],leads=[6,24,72]},
    const prior=f&&fit.find(x=>Date.parse(x.issue)<Date.parse(f.issue));
    const conflict=v=>v&&fit.some(x=>Date.parse(x.issue)===Date.parse(v.issue)&&[x.inches,x.low,x.high].join()!==[v.inches,v.low,v.high].join());
    if(!f||conflict(f)){g.missing++;continue}
-   const interval=valid(f.low)&&valid(f.high)&&f.low<=f.high;
-   g.pairs.push({start:o.start,end:o.end,issue:f.issue,capturedAt:f.capturedAt??null,observed:o.inches,forecast:f.inches,source:f.source,observationSource:o.source,error:f.inches-o.inches,priorError:prior&&!conflict(prior)?prior.inches-o.inches:null,hit:interval?Number(f.low<=o.inches&&o.inches<=f.high):null,width:interval?f.high-f.low:null,rangeIssue:interval?(f.rangeIssue||f.issue):null,aboveRange:interval?Math.max(0,o.inches-f.high):null,belowRange:interval?Math.max(0,f.low-o.inches):null});
+   // A dated range may be revised after the point estimate. Only score
+   // information available at the same decision cutoff.
+   const cutoff=Date.parse(o.start)-lead*hour;
+   const interval=valid(f.low)&&valid(f.high)&&f.low<=f.high&&
+    Date.parse(f.rangeIssue??f.issue)<=cutoff&&Date.parse(f.rangeCapturedAt??f.rangeIssue??f.issue)<=cutoff;
+   g.pairs.push({start:o.start,end:o.end,issue:f.issue,capturedAt:f.capturedAt??null,observed:o.inches,forecast:f.inches,source:f.source,observationSource:o.source,error:f.inches-o.inches,priorIssue:prior&&!conflict(prior)?prior.issue:null,priorError:prior&&!conflict(prior)?prior.inches-o.inches:null,hit:interval?Number(f.low<=o.inches&&o.inches<=f.high):null,width:interval?f.high-f.low:null,rangeIssue:interval?(f.rangeIssue||f.issue):null,aboveRange:interval?Math.max(0,o.inches-f.high):null,belowRange:interval?Math.max(0,f.low-o.inches):null});
    seen.add(k);
   }
  }
  return {unpairedObservations:inputs.size-seen.size,skipped,groups:[...groups.values()].map(g=>{
   const p=g.pairs,both=p.filter(x=>x.priorError!==null),ranges=p.filter(x=>x.hit!==null);
-  return {...g,n:p.length,bias:mean(p.map(x=>x.error)),meanAbsoluteError:mean(p.map(x=>Math.abs(x.error))),intervals:ranges.length,hitRate:mean(ranges.map(x=>x.hit)),width:mean(ranges.map(x=>x.width)),matchedPrior:both.length,currentMAEOnPairs:mean(both.map(x=>Math.abs(x.error))),priorMAEOnPairs:mean(both.map(x=>Math.abs(x.priorError)))};
+  return {...g,n:p.length,bias:mean(p.map(x=>x.error)),meanAbsoluteError:mean(p.map(x=>Math.abs(x.error))),intervals:ranges.length,hitRate:mean(ranges.map(x=>x.hit)),width:mean(ranges.map(x=>x.width)),missingIntervals:p.length-ranges.length,missingPrior:p.length-both.length,matchedPrior:both.length,currentMAEOnPairs:mean(both.map(x=>Math.abs(x.error))),priorMAEOnPairs:mean(both.map(x=>Math.abs(x.priorError)))};
  })};
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href)console.log(JSON.stringify(score(JSON.parse(readFileSync(0,'utf8'))),null,2));
