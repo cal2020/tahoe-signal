@@ -92,7 +92,7 @@ test('valley weather uses geographically matched NWS points including MTR, with 
  assert.deepEqual(fail.points.map(p=>p.name),['Carson City','South Lake Tahoe','Meyers','Kyburz','Placerville']);
  assert.ok(fail.points.every(p=>p.unavailable&&p.incomplete));
  const north=await fetchReturnWeather(()=>null,'80',now);
- assert.deepEqual(north.points.map(p=>p.name),['Reno','Truckee','Colfax','Auburn','Roseville']);
+ assert.deepEqual(north.points.map(p=>p.name),['Reno','Truckee','Tahoe City','Kings Beach','Colfax','Auburn','Roseville']);
 });
 
 test('corridor gust and snow level use the exact current grid and only fully matched forecast hours',async()=>{
@@ -135,21 +135,21 @@ const sweepFeed=({gust=32,failed=false,missingGrid=false,issue=sweepAt,gridIssue
  if(missingGrid)throw Error('grid unavailable');
  return {properties:{updateTime:new Date(gridIssue).toISOString(),windGust:{uom:'wmoUnit:km_h-1',values:[{validTime,value:gust}]},snowLevel:{uom:'wmoUnit:m',values:[{validTime,value:1300}]}}};
 };
-test('unattended return weather rotates both passes and all 16 city points in 54 minutes with bounded requests',async()=>{
+test('unattended return weather rotates both passes and all 18 city points in 60 minutes with bounded requests',async()=>{
  const db=database(),seen=new Set();
- for(let i=0;i<54;i++){
+ for(let i=0;i<60;i++){
   let calls=0;const at=sweepAt+i*60000,feed=sweepFeed();
   const r=await captureReturnWeatherSweep(db,url=>{calls++;return feed(url)},at);
   if(r.state==='not-due'){assert.equal(calls,0);continue}
   assert.equal(r.state,'reported');assert.ok(calls<=7);
   seen.add(r.group+'/'+r.id);
  }
- assert.equal(seen.size,18);
- for(const [group,n] of [['passes',2],['80',5],['50',5],['valley',6]]){
-  const rows=await latestReturnWeatherSweep(db,group,sweepAt+54*60000);
+ assert.equal(seen.size,20);
+ for(const [group,n] of [['passes',2],['80',7],['50',5],['valley',6]]){
+  const rows=await latestReturnWeatherSweep(db,group,sweepAt+60*60000);
   assert.equal(rows.length,n);assert.ok(rows.every(r=>r.state==='reported'&&r.hours===5&&r.gustHours===5&&r.snowLevelHours===5));
  }
- const expired=await latestReturnWeatherSweep(db,'valley',sweepAt+120*60000);
+ const expired=await latestReturnWeatherSweep(db,'valley',sweepAt+130*60000);
  assert.ok(expired.every(r=>r.state==='stale'));
  assert.equal(await latestReturnWeatherSweep({prepare(){throw Error('D1 offline')}},'50',sweepAt),null);
 });
@@ -158,23 +158,23 @@ test('scheduled corridor comparison uses matched windows, preserves same-issue c
  const first=await captureReturnWeatherSweep(db,sweepFeed(),due);
  const receipt=async now=>(await latestReturnWeatherSweep(db,first.group,now)).find(r=>r.id===first.id);
  assert.equal((await receipt(due)).comparison.matchedHours,0);
- const second=due+54*60000;
+ const second=due+60*60000;
  await captureReturnWeatherSweep(db,sweepFeed({gust:60}),second);
  const r=await receipt(second);
  assert.equal(r.state,'disputed');assert.equal(r.comparison.matchedHours,5);assert.equal(r.comparison.revisedHours,5);
  assert.equal(r.comparison.sameIssueConflicts,5);assert.equal(r.comparison.warningComparison,'same published alerts');
- const third=second+54*60000;
+ const third=second+60*60000;
  await captureReturnWeatherSweep(db,sweepFeed({gust:60}),third);
  const retained=await receipt(third);
  assert.equal(retained.state,'disputed');assert.equal(retained.comparison.revisedHours,0);
- const outage=third+54*60000;
+ const outage=third+60*60000;
  await captureReturnWeatherSweep(db,sweepFeed({failed:true}),outage);
  assert.equal((await receipt(outage)).state,'unavailable');assert.equal((await receipt(outage)).comparison.matchedHours,0);
- const again=outage+54*60000;
+ const again=outage+60*60000;
  await captureReturnWeatherSweep(db,sweepFeed({missingGrid:true,issue:again}),again);
  const recovered=await receipt(again);
  assert.equal(recovered.state,'disputed');assert.equal(recovered.gustHours,0);assert.equal(recovered.comparison.matchedHours,0);assert.equal(recovered.issueEvidence.gridConflict,true);
- const newIssue=again+54*60000;await captureReturnWeatherSweep(db,sweepFeed({issue:newIssue}),newIssue);
+ const newIssue=again+60*60000;await captureReturnWeatherSweep(db,sweepFeed({issue:newIssue}),newIssue);
  const resolved=await receipt(newIssue);assert.equal(resolved.state,'reported');assert.equal(resolved.issueEvidence.gridConflict,false);
  const app=page({now:new Date(second).toISOString()});await app.settle();
  const html=app.run('returnWeatherReceipt('+JSON.stringify(r)+')');
@@ -185,9 +185,9 @@ test('scheduled corridor comparison uses matched windows, preserves same-issue c
 });
 
 test('return weather issue high-water marks survive older feeds and constrain foreground pass decisions',async()=>{
- const db=database(),due=sweepAt+((1+54-Math.floor(sweepAt/60000)%54)%54)*60000;
+ const db=database(),due=sweepAt+((1+60-Math.floor(sweepAt/60000)%60)%60)*60000;
  const first=await captureReturnWeatherSweep(db,sweepFeed({issue:sweepAt}),due);
- const second=due+54*60000;
+ const second=due+60*60000;
  await captureReturnWeatherSweep(db,sweepFeed({issue:sweepAt-hour}),second);
  const get=async at=>(await latestReturnWeatherSweep(db,first.group,at)).find(r=>r.id===first.id);
  const older=await get(second);
@@ -197,7 +197,7 @@ test('return weather issue high-water marks survive older feeds and constrain fo
  const constrained=attachReturnWeatherEvidence({passes:[fixture]},[older],second).passes[0];
  assert.equal(constrained.unavailable,true);assert.equal(constrained.archiveConstraint.hourly,'older-issue');
  assert.deepEqual(constrained.weatherScreen,{windows:[],reason:'forecast-history-unverified'});
- const third=second+54*60000;
+ const third=second+60*60000;
  await captureReturnWeatherSweep(db,sweepFeed({issue:third,gridIssue:sweepAt-hour}),third);
  const gridOnly=await get(third);assert.equal(gridOnly.state,'older-issue');assert.equal(gridOnly.comparison.hourlyRollback,false);assert.equal(gridOnly.comparison.gridRollback,true);assert.equal(gridOnly.gustHours,0);
  const newerHourly={...fixture,issuedAt:new Date(third).toISOString()};
@@ -237,4 +237,18 @@ test('hourly QPF only displays exact one-hour accumulation and refuses prorating
   return {properties:{updateTime:stamp(-1),quantitativePrecipitation:{uom:'wmoUnit:mm',values:[{validTime:stamp(0)+'/PT1H',value:2.54},{validTime:stamp(1)+'/PT6H',value:12.7},{validTime:stamp(8)+'/PT1H',value:0}]}}};
  },now,'80');
  assert.deepEqual(d.passes[0].hours.map(h=>h.precipAmountIn),[.1,null,0]);
+});
+test('Tahoe City and Kings Beach use their own matched NWS point queries, never Truckee or Reno',async()=>{
+ const calls=[];
+ for(const [name,coords,x] of [['Tahoe City','39.1677,-120.1452',32],['Kings Beach','39.2377,-120.0266',36]]){
+  const used=[];const data=await fetchReturnWeather(async url=>{
+   calls.push(url);used.push(url);
+   if(url.includes('/points/'))return {properties:{gridId:'REV',gridX:x,gridY:81}};
+   if(url.includes('/alerts/'))return {features:[]};
+   return {properties:{updateTime:stamp(-1),elevation:{unitCode:'wmoUnit:ft',value:6254},periods:[period(0)]}};
+  },'80',now,name);
+  assert.deepEqual(data.points.map(p=>p.name),[name]);assert.equal(data.points[0].gridId,'REV/'+x+',81');
+  assert.ok(used.includes('https://api.weather.gov/points/'+coords));assert.ok(used.includes('https://api.weather.gov/alerts/active?point='+coords));assert.equal(used.length,4);
+ }
+ assert.equal(calls.length,8);
 });
