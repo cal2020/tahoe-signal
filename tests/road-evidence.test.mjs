@@ -719,3 +719,31 @@ test('Nevada replacement IDs keep exact unchanged dated conditions in history ra
  assert.equal(unavailable.counts.current,0);
  assert.ok(unavailable.segments.some(s=>s.id==='222'&&s.missingFromLatest));
 });
+test('Caltrans pavement repeated Pacific wall hour requires an epoch matching that exact hour in every format',async()=>{
+ const {pavementEvidence}=await import('../worker/road-evidence.js');
+ const stamp='2026-11-01',time='01:30:00',first=Date.parse('2026-11-01T08:30:00Z'),second=Date.parse('2026-11-01T09:30:00Z'),at=second+60000;
+ const record=epoch=>({data:[{rwis:{index:'2',inService:'true',recordTimestamp:{recordDate:stamp,recordTime:time,recordEpoch:epoch},location:{locationName:'50EB at Riverton Barn',route:'US-50',latitude:'38.773832',longitude:'-120.471056'},rwisData:{pavementSensorData:{essPavementSensorTable:[{essPavementSensorEntry:{essSurfaceStatus:'4',essPavementSensorError:'2',essSurfaceTemperature:'16'}}]}}}}]});
+ const get=(x,fmt='json')=>pavementEvidence(x,3,'https://cwwp2.dot.ca.gov/data/d3/rwis/rwisStatusD03.'+fmt,at)[0];
+ assert.equal(get(record(undefined)).observedAt,null);assert.equal(get(record('1770000000')).unavailable,true);
+ assert.equal(get(record(String(first/1000))).stale,true);
+ assert.equal(get(record(String(second/1000))).observedAt,new Date(second).toISOString());
+ assert.equal(get(record(String(second/1000))).unavailable,false);
+ const h='index,recordDate,recordTime,recordEpoch,locationName,longitude,latitude,route,inService,essSurfaceStatus.1,essPavementSensorError.1,essSurfaceTemperature.1';
+ const r=['2',stamp,time,String(second/1000),'50EB at Riverton Barn','-120.471056','38.773832','US-50','true','4','2','16'];
+ for(const [fmt,delim] of [['csv',','],['txt','ÿ']])assert.equal(get(h.replaceAll(',',delim)+'\n'+r.join(delim),fmt).observedAt,new Date(second).toISOString());
+ const xml='<data><rwis><index>2</index><recordDate>'+stamp+'</recordDate><recordTime>'+time+'</recordTime><recordEpoch>'+second/1000+'</recordEpoch><locationName>50EB at Riverton Barn</locationName><longitude>-120.471056</longitude><latitude>38.773832</latitude><route>US-50</route><inService>true</inService><essPavementSensorEntry><essSurfaceStatus>4</essSurfaceStatus><essPavementSensorError>2</essPavementSensorError><essSurfaceTemperature>16</essSurfaceTemperature></essPavementSensorEntry></rwis></data>';
+ assert.equal(get(xml,'xml').observedAt,new Date(second).toISOString());
+});
+test('IEM current distributor retries one transient source error but does not retry a well-formed empty list',async()=>{
+ for(const failOnce of [true,false]){
+  let reads=0;
+  const d=await fetchRoadPavement(async url=>{
+   if(!url.includes('/api/1/currents.json'))throw Error('direct unavailable');
+   reads++;if(failOnce&&reads===1)throw Error('temporary timeout');
+   return {data:[]};
+  },async()=>{throw Error('source unavailable')},null,now);
+  assert.equal(reads,failOnce?2:1);
+  assert.equal(d.currentMirror.unavailable,false);
+  assert.equal(d.coverage.current,0);
+ }
+});

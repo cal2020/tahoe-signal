@@ -244,7 +244,19 @@ export function parsePavement(body,now=Date.now()){
   // Record date/time are the provider's Pacific timestamps; epoch can be malformed.
   const date=r.recordTimestamp?.recordDate,time=r.recordTimestamp?.recordTime;
   const stamp=typeof date==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(date)&&typeof time==='string'&&/^\d{2}:\d{2}:\d{2}$/.test(time)?date+' '+time:null;
-  let at=NaN;if(stamp){const utc=Date.parse(stamp.replace(' ','T')+'Z');for(const offset of [7,8]){const t=utc+offset*3600000;const parts=Object.fromEntries(new Intl.DateTimeFormat('en-CA',{timeZone:'America/Los_Angeles',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'}).formatToParts(t).map(p=>[p.type,p.value]));if(parts.year+'-'+parts.month+'-'+parts.day+' '+parts.hour+':'+parts.minute+':'+parts.second===stamp&&t<=now+300000){at=t;break}}}
+  let at=NaN;
+  if(stamp){
+   const utc=Date.parse(stamp.replace(' ','T')+'Z');
+   const candidates=Number.isFinite(utc)?[7,8].map(offset=>utc+offset*3600000).filter(t=>{
+    const parts=Object.fromEntries(new Intl.DateTimeFormat('en-CA',{timeZone:'America/Los_Angeles',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'}).formatToParts(t).map(p=>[p.type,p.value]));
+    return parts.year+'-'+parts.month+'-'+parts.day+' '+parts.hour+':'+parts.minute+':'+parts.second===stamp;
+   }):[];
+   // A fall-back hour repeats. An epoch can select the matching fold but a
+   // malformed/contradictory epoch cannot create a time from ambiguous data.
+   const raw=r.recordTimestamp?.recordEpoch,epoch=/^\d{10}$/.test(String(raw))?Number(raw)*1000:NaN;
+   if(candidates.length===1)at=candidates[0];
+   else if(candidates.includes(epoch))at=epoch;
+  }
   const fresh=Number.isFinite(at)&&now-at<=30*60000&&at<=now+300000;
   const rows=(r.rwisData?.pavementSensorData?.essPavementSensorTable||[]).map(x=>x.essPavementSensorEntry).filter(x=>x&&String(x.essPavementSensorError)==='2'&&Object.hasOwn(PAVEMENT_STATUS,x.essSurfaceStatus));
   const conditions=[...new Set(rows.map(x=>PAVEMENT_STATUS[x.essSurfaceStatus]))];
@@ -256,7 +268,7 @@ export function parsePavement(body,now=Date.now()){
 export function parsePavementCSV(text,now=Date.now()){
  const lines=String(text).trim().split(/\r?\n/),csvLine=line=>{const fields=[];let v='',quoted=false;for(let i=0;i<line.length;i++){const c=line[i];if(c==='"'){if(quoted&&line[i+1]==='"'){v+='"';i++}else quoted=!quoted}else if(c===','&&!quoted){fields.push(v);v=''}else v+=c}if(quoted)throw Error('Invalid CSV row');fields.push(v);return fields};
  const header=csvLine(lines.shift()||'').map(x=>x.trim());if(!['index','recordDate','recordTime','locationName','longitude','latitude','route','inService','essPrecipSituation','essSurfaceStatus.1','essPavementSensorError.1'].every(x=>header.includes(x)))throw Error('Invalid RWIS CSV header');
- const data=lines.map(csvLine).filter(r=>r.length===header.length).map(r=>{const v=Object.fromEntries(header.map((k,i)=>[k,r[i].trim()]));return {rwis:{index:v.index,inService:v.inService,recordTimestamp:{recordDate:v.recordDate,recordTime:v.recordTime},location:{route:v.route,locationName:v.locationName,latitude:v.latitude,longitude:v.longitude},rwisData:{humidityPrecipData:{essPrecipSituation:v.essPrecipSituation},pavementSensorData:{essPavementSensorTable:Array.from({length:8},(_,i)=>({essPavementSensorEntry:{essSurfaceStatus:v['essSurfaceStatus.'+(i+1)],essPavementSensorError:v['essPavementSensorError.'+(i+1)]}}))}}}}});
+ const data=lines.map(csvLine).filter(r=>r.length===header.length).map(r=>{const v=Object.fromEntries(header.map((k,i)=>[k,r[i].trim()]));return {rwis:{index:v.index,inService:v.inService,recordTimestamp:{recordDate:v.recordDate,recordTime:v.recordTime,recordEpoch:v.recordEpoch},location:{route:v.route,locationName:v.locationName,latitude:v.latitude,longitude:v.longitude},rwisData:{humidityPrecipData:{essPrecipSituation:v.essPrecipSituation},pavementSensorData:{essPavementSensorTable:Array.from({length:8},(_,i)=>({essPavementSensorEntry:{essSurfaceStatus:v['essSurfaceStatus.'+(i+1)],essPavementSensorError:v['essPavementSensorError.'+(i+1)]}}))}}}}});
  return parsePavement({data},now);
 }
 export async function fetchPavement(fetchJSON,fetchText){

@@ -3,7 +3,7 @@
 import {pathToFileURL} from 'node:url';
 const HOST='https://tahoe-signal.escape4242.chatgpt.site';
 const ROOT='https://cwwp2.dot.ca.gov/data/d3/rwis/rwisStatusD03.';
-const roster=[
+export const PAVEMENT_AUDIT_ROSTER=[
  ['CD025','Blue Canyon','I-80',39.2834,-120.7031],['CD026','Cisco Grove','I-80',39.3092,-120.5444],
  ['CD027','Donner Summit','I-80',39.3391,-120.3478],['CD028','Donner Lake','I-80',39.3319,-120.2877],
  ['CD029','Echo Summit','US-50',38.8132,-120.0299],['CD030','Brockway Summit','SR-267',39.2608,-120.0719],
@@ -11,6 +11,7 @@ const roster=[
  ['CD034','Floriston','I-80',39.3956,-120.0239],['CD040','Rampart','SR-89',39.1653,-120.1776],
  ['CD041','Dollar Point','SR-28',39.1936,-120.1039],['CD043','Riverton Barn','US-50',38.7738,-120.4710]
 ];
+const roster=PAVEMENT_AUDIT_ROSTER;
 const statuses=['Dry','Trace moisture','Wet','Chemically wet','Ice warning','Ice watch','Snow warning','Snow watch','Absorption','Dew','Frost','Absorption at dewpoint'];
 const fmt=new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Los_Angeles',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'});
 const uniq=a=>[...new Set(a)].sort();

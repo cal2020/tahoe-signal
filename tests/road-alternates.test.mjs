@@ -133,3 +133,28 @@ test('generic eastern Nevada signs stay outside the return corridor while explic
  assert.deepEqual(nvSigns('US-50',list(dayton),now),[]);
  assert.equal(nvSigns('US-50',list({...dayton,message:'CHAINS REQUIRED US-50 OVER ECHO SUMMIT'}),now).length,1);
 });
+test('alternate archive rejects invalid calendar timestamps and does not bind another station’s hardware fault by similar name',async()=>{
+ const {parseArchive}=await import('../worker/road-evidence.js');
+ const header='station,obtime,tmpf,tfs0,tfs0_text,tfs1,tfs1_text,tfs2,tfs2_text,tfs3,tfs3_text';
+ const current='CD043,2026-12-31 18:15:00,20,35.1,Wet,,,,,,';
+ const bad='CD043,2026-11-31 18:15:00,20,35.1,Wet,,,,,,';
+ const points=[{key:'rwis:CD041',stationId:'CD041',name:'Riverton Barn mislabeled',reason:'sensor error'},{key:'rwis:CD043',stationId:'CD043',name:'Renamed station',hardwareState:{status:'fault',observedAt:obs.utc_valid}}];
+ const rows=parseArchive(header+'\n'+current,points,now);
+ assert.equal(rows[0].reason,'Caltrans fault');assert.deepEqual(rows[0].samples,[]);
+ assert.deepEqual(parseArchive(header+'\n'+bad,[],Date.parse('2026-12-01T18:20:00Z')),[]);
+ const wrong=points.slice(0,1);
+ assert.deepEqual(parseArchive(header+'\n'+current,wrong,now)[0].samples,[{surfaceF:35.1,condition:'Wet'}]);
+ const p=page({now:new Date(now).toISOString()});await p.settle();
+ assert.equal(JSON.stringify(p.run('parseArchive('+JSON.stringify(header+'\n'+current)+','+JSON.stringify(points)+','+now+')')),JSON.stringify(rows));
+});
+test('browser recovers a failed IEM current check without credentials or promoting independent temperature to direct coverage',async()=>{
+ const p=page({now:new Date(now).toISOString()});await p.settle();
+ const data={retrievedAt:new Date(now).toISOString(),coverage:{current:0},currentMirror:{unavailable:true},points:[{stationId:'CD043',key:'rwis:CD043',name:'Riverton Barn',reason:'no surface status',observedAt:'2026-12-31T18:10:00Z'}]};
+ p.run('window.altPavement='+JSON.stringify(data));
+ await p.run('recoverCurrentMirror(window.altPavement,async(url,opts)=>{window.altRead=[url,opts.credentials,opts.redirect,opts.referrerPolicy];return new Response('+JSON.stringify(JSON.stringify({data:[obs]}))+')},'+now+')');
+ assert.equal(JSON.stringify(p.run('window.altRead')),JSON.stringify(['https://mesonet.agron.iastate.edu/api/1/currents.json?network=CA_RWIS','omit','error','no-referrer']));
+ assert.match(p.run('mirrorMarkup(window.altPavement,false)'),/browser fallback.*35.1°F/s);
+ assert.equal(p.run('window.altPavement.coverage.current'),0);
+ assert.equal(p.run('browserCurrentProbes('+JSON.stringify({data:[obs]})+',[],'+now+')[0].samples.length'),0);
+ assert.equal(p.run('browserCurrentProbes('+JSON.stringify({data:[obs]})+','+JSON.stringify([{key:'rwis:CD043',name:'Riverton Barn',hardwareState:{status:'fault'}}])+','+now+')[0].samples.length'),0);
+});
