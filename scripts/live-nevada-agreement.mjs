@@ -19,12 +19,18 @@ const excluded=new Set([79239,79241,79242,79243,79283,79284,79285,79286,79287,79
 // reviewed identities AND exact endpoint labels; Reno is a dispatch region,
 // not the western Tahoe/Carson travel corridor. New or repurposed IDs still
 // require review instead of silently dropping a possible in-scope section.
-const eastOfFallon=new Map([
+const reviewedEastUS50=new Map([
  [79631,'From Sand Mountain to SR-839'],
  [79632,'From SR-839 to SR-121'],
  [79633,'From SR-121 to Mile Marker CH-77'],
  [79634,'From Mile Marker CH-77 to Mile Marker CH-98'],
- [79635,'From Mile Marker CH-98 to Lander County Line']
+ [79635,'From Mile Marker CH-98 to Lander County Line'],
+ // Dec 31 1:41 PM PT: I-580 interchange east toward Dayton, not the
+ // western US-50 Tahoe/Spooner/Carson approach. Keep exact ID/label pairing.
+ [79679,'From Arrowhead Dr to SR-341 (Geiger Grade Rd))'],
+ [79680,'From SR-341 (Geiger Grade Rd) to River St (Dayton, Nevada)'],
+ [79681,'From River St (Dayton, Nevada) to Flowery Ave (Dayton, Nevada)'],
+ [79682,'From I-580 to Arrowhead Dr']
 ]);
 const arr=x=>Array.isArray(x)?x:[];
 const clean=x=>typeof x==='string'?x.replace(/<[^>]*>/g,' ').replace(/&nbsp;/gi,' ').replace(/&amp;/gi,'&').replace(/\s+/g,' ').trim():'';
@@ -48,7 +54,7 @@ function segmentScope(r){
  if(!['I-80','I-580','US-395','US-50','SR-88'].includes(route))return null;
  const id=Number(r.id??r.DT_RowId);
  for(const [key,roster] of Object.entries(inventory))if(roster.has(id))return key;
- return excluded.has(id)||route==='US-50'&&eastOfFallon.get(id)===clean(r.description)?null:'review';
+ return excluded.has(id)||route==='US-50'&&reviewedEastUS50.get(id)===clean(r.description)?null:'review';
 }
 const allLanes=/\ball (?:\d+ )?(?:travel )?lanes (?:are )?(?:blocked|closed)\b/i;
 function closureScope(r){
