@@ -106,7 +106,7 @@ test('Vallejo GPS confirmation separates location from Tahoe weather and allows 
  calls[0].yes({coords:{latitude:38.104,longitude:-122.256,accuracy:30},timestamp:a.clock.now});
  assert.equal(a.elements.get('globalFocusLabel').textContent,'Near Vallejo');
  assert.match(a.elements.get('locationReceiptTitle').textContent,/Location updated · 1:50:00 PM PT/);
- assert.match(a.elements.get('locationReceiptDescription').textContent,/Outside Tahoe coverage.*not your location/);
+ assert.match(a.elements.get('locationReceiptDescription').textContent,/Outside the Tahoe resort map.*Corridor forecasts include Vallejo.*resort reports remain Tahoe-specific/);
  assert.equal(a.elements.get('globalLocationReceipt').hidden,false);
  assert.deepEqual(JSON.parse(a.storage.get('tahoeFocusArea')),{id:'vallejo',fromDevice:true});
  assert.equal(a.run('focusRouteIds().length'),0);
