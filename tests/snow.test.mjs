@@ -141,3 +141,38 @@ test('leading decimal and inch mark remain valid measured numbers; unbounded num
  const r=parseVailSnow('FR.snowReportData = {"LastUpdatedText":"Updated December 31, 2026 at 5:23 AM PST","OvernightSnowfall":{"Inches":".5″"},"TwentyFourHourSnowfall":{"Inches":".5–.75"},"FortyEightHourSnowfall":{"Inches":"<0.5"}};','kirkwood');
  assert.equal(r.stations[0].overnight,'0.5');assert.equal(r.stations[0].last24,'0.5–0.75');assert.equal(r.stations[0].last48,'<0.5');
 });
+
+test('Mt. Rose alternate page fetch retries transport only, reports dated-check failure explicitly and prevents complete hourly snow coverage',async()=>{
+ const {fetchSnowReports}=await import('../worker/snow.js'),{captureResortHour}=await import('../worker/ski-day.js'),{database}=await import('./database.mjs'),{page}=await import('./page-harness.mjs');
+ const now=Date.now(),date=new Intl.DateTimeFormat('en-US',{timeZone:'America/Los_Angeles',month:'long',day:'numeric',year:'numeric',hour:'numeric',minute:'2-digit',hour12:true}).format(new Date(now)).replace(' at ',' ').replace(/, (?=\d{1,2}:)/,' ');
+ const xml='<Skirose><Updated_Time>'+date+'</Updated_Time><New_Snow>26-28</New_Snow><Storm_Total>53-58</Storm_Total><Base_Depth>64-80</Base_Depth><Season_Total>125-150</Season_Total></Skirose>';
+ const html='<div class="weather-card summary-stat">'+[['26-28','New Snow'],['53-58','Storm Total'],['64-80','Base Depth'],['125-150','Season Total']].map(([v,k])=>'<div><h2 class="stat">'+v+'</h2><p class="subtitle">'+k+'</p></div>').join('')+'</div><div class="weather-updated">Updated: '+date+'</div>';
+ let attempts=0;
+ const source=mode=>fetchSnowReports(async url=>{
+  if(url==='https://skirose.com/feed/snow-report-xml')return xml;
+  if(url==='https://skirose.com/snow-report/'){
+   attempts++;
+   if(mode==='invalid')return '<html>No dated report</html>';
+   if(mode==='403')throw Error('Source returned 403');
+   if(attempts===1||mode==='failed')throw Error('network timeout');
+   return html;
+  }
+  throw Error('not included in fixture');
+ });
+ const recovered=await source('recover'),r=recovered.reports.at(-1);
+ assert.equal(attempts,2);assert.equal(r.officialSnowSources[1].attempts,2);assert.equal(r.officialSnowSources[1].unavailable,false);
+ assert.ok(r.officialSnowSources[1].checkedAt&&r.officialSnowSources[1].observedAt);
+ attempts=0;const invalid=await source('invalid');assert.equal(attempts,1);assert.equal(invalid.reports.at(-1).officialSnowSources[1].reason,'dated-report-unverified');
+ attempts=0;await source('403');assert.equal(attempts,1);
+ attempts=0;const failed=await source('failed'),latest=failed.reports.at(-1);
+ assert.equal(attempts,2);assert.equal(latest.stations[0].newSnow,'26-28');assert.equal(latest.stations[0].last24,null);
+ assert.equal(latest.officialSnowSources[1].reason,'source-unavailable');
+ assert.ok(latest.officialSnowSources[1].checkedAt);assert.equal(latest.officialSnowSources[1].issuedAt,null);
+ const checked=Date.parse(failed.retrievedAt),slot=Math.floor(checked/3600000)*3600000+7*60000;
+ const h=await captureResortHour(database(),()=>failed,()=>null,slot,()=>checked),rose=h.snow.at(-1);
+ assert.equal(rose.state,'reported');assert.equal(rose.alternateSnowIncomplete,true);assert.equal(rose.officialSnowChecks[1].state,'unavailable');
+ const ui=page({now:failed.retrievedAt});await ui.settle();
+ ui.run('state.latestError=false;state.latestHourly='+JSON.stringify(h));
+ assert.match(ui.run('wxHourlyReceipt()'),/snow 0\/6.*Alternate official snow check incomplete.*Resort snow page.*unavailable.*checked/s);
+ assert.match(ui.run('writtenSnowMarkup('+JSON.stringify(latest)+')'),/Official resort snow page.*Unavailable.*checked/s);
+});

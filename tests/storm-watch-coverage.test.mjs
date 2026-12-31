@@ -60,3 +60,11 @@ test('a compact same-clock dispute is not successful coverage even without a pre
  assert.equal(d.status,'receipt-coverage-incomplete');assert.equal(d.counts.snow,5);
  assert.equal(d.areas[1].snow.state,'disputed');assert.equal(d.counts.compared,0);
 });
+
+test('a measured primary snow listing with unavailable alternate report cannot certify complete coverage',()=>{
+ const r=receipt();r.hourly.snow[5].alternateSnowIncomplete=true;
+ const d=stormWatchReceiptCoverage(r,now);
+ assert.equal(d.status,'receipt-coverage-incomplete');assert.equal(d.areas[5].snow.state,'partial');assert.equal(d.counts.snow,5);assert.equal(d.counts.compared,5);
+ r.hourly.snow[5].sameStampConflict=true;
+ assert.equal(stormWatchReceiptCoverage(r,now).areas[5].snow.state,'disputed');
+});

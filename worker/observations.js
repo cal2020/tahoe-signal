@@ -95,8 +95,14 @@ function chainPointsFrom(body,source){
 export async function fetchChainPoints(fetchJSON,fetchText=null){
  const groups=await Promise.all(CC_DISTRICTS.map(async d=>{
   const source=districtFeed(d,'cc'),alternate=source.replace(/\.json$/,'.txt');
-  let primary;
-  try{primary=chainPointsFrom(await fetchJSON(source),source)}catch{}
+  let primary,transportFailed=false,attempts=0;
+  const primaryRead=async()=>{
+   attempts++;let value;
+   try{value=await fetchJSON(source)}catch(e){transportFailed=!(e instanceof SyntaxError)&&!/\b4\d\d\b/.test(String(e?.message));return}
+   transportFailed=false;
+   try{primary=chainPointsFrom(value,source)}catch{}
+  };
+  await primaryRead();
   // Only retry an absent or wholly stale district. Never overwrite a fresh
   // checkpoint with a second representation of the same publisher.
   if(fetchText&&(!primary?.length||primary.every(p=>!mapFresh(checkpointTime(p),30)))){
@@ -109,7 +115,11 @@ export async function fetchChainPoints(fetchJSON,fetchText=null){
     if(points.length&&(!primary?.length||(points.length===primary.length&&identities.size===points.length&&primary.every(p=>identities.has(key(p)))&&points.every(p=>mapFresh(checkpointTime(p),30)))))return {district:d,source:alternate,primarySource:source,sourceFormat:'text',points};
    }catch{}
   }
-  return primary?.length?{district:d,source,points:primary}:{district:d,source,unavailable:true,points:[]};
+  // If both representations failed to provide a district, repeat the
+  // transient JSON transport once. Do not retry an invalid payload, an
+  // explicit 4xx, or a populated (including stale) district.
+  if(!primary?.length&&transportFailed)await primaryRead();
+  return primary?.length?{district:d,source,points:primary,sourceAttempts:attempts}:{district:d,source,unavailable:true,points:[],sourceAttempts:attempts,alternateAttempted:!!fetchText};
  }));
  return {districts:groups.map(({points,...g})=>({...g,count:points.length})),points:groups.flatMap(g=>g.points),retrievedAt:new Date().toISOString()};
 }

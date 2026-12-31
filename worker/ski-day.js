@@ -176,7 +176,7 @@ const sameStampSnowConflict=report=>{
   });
  }));
 };
-const verifiedSnowRow=r=>r.state==='reported'&&!r.previousDay&&!unresolvedWritten(r)&&!r.sameStampConflict&&!sameStampSnowConflict(r);
+const verifiedSnowRow=r=>r.state==='reported'&&!r.previousDay&&!unresolvedWritten(r)&&!r.alternateSnowIncomplete&&!r.sameStampConflict&&!sameStampSnowConflict(r);
 function hourlySnowRows(feed,now){
  return hourAreas.map(id=>{
   const r=feed?.reports?.find(p=>p.id===id),stations=r?.stations||[];
@@ -185,8 +185,10 @@ function hourlySnowRows(feed,now){
   const sourceState=hourSourceState(r,r?.observedAt||feed?.retrievedAt,now,12*3600000,measured);
   const state=sourceState==='reported'&&conflict?'disputed':sourceState;
   const writtenDifference=writtenSnowPageDifference(r?.writtenSnow);
+  const officialSnowChecks=(r?.officialSnowSources||[]).map(p=>({source:p.source,issuedAt:p.issuedAt||null,checkedAt:p.checkedAt||null,observedAt:p.observedAt||null,reason:p.reason||null,state:hourSourceState(p,p.observedAt,now,12*3600000,p.stations?.some(st=>hourSnowFields.some(k=>numericSnow(st[k])!==null)))}));
+  const alternateSnowIncomplete=officialSnowChecks.length>0&&officialSnowChecks.some(p=>p.state!=='reported');
   return {id,source:r?.source||null,issuedAt:r?.issuedAt||null,
-   ...(writtenDifference?{writtenDifference}:{}),...(writtenConflict(r)?{writtenConflict:true}:{}),...(conflict?{sameStampConflict:true}:{}),
+   ...(officialSnowChecks.length?{officialSnowChecks,alternateSnowIncomplete}:{}),...(writtenDifference?{writtenDifference}:{}),...(writtenConflict(r)?{writtenConflict:true}:{}),...(conflict?{sameStampConflict:true}:{}),
    unavailable:['missing','unavailable','time-unverified'].includes(state),stale:state==='stale',
    previousDay:!!r?.previousDay,state,observedAt:r?.observedAt||feed?.retrievedAt||null,stations,
    ...(r?.olderResponseAt&&r.newerReport?.issuedAt?{olderResponseAt:r.olderResponseAt,newerIssuedAt:r.newerReport.issuedAt}:{}),
