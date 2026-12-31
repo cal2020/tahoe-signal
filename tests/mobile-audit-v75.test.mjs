@@ -54,7 +54,7 @@ test('a recent I-80 incident keeps older 511 chain requirements visible in Plan 
  const group={route:'I-80',segments:[r,{status:'No Report'}],incidentsAt:now,incidents:[{id:'1',direction:'West',location:'Robb Drive',lanes:'2 Left Lanes Blocked',observedAt:now}]};
  a.run('supplementalState.nevada={data:'+JSON.stringify({retrievedAt:now,groups:[group]})+'}');
  for(const line of ["tripRoadMarkup('I-80').split('</summary>')[0]",'nvBrief(supplementalState.nevada.data.groups[0],false)']){
-  const s=a.run(line);assert.match(s,/2 Left Lanes Blocked/);assert.match(s,/Chains or Snow Tires/i);assert.match(s,/unverified|Not recently confirmed/);
+  const s=a.run(line);assert.doesNotMatch(s,/2 unknown/);assert.match(s,/2 Left Lanes Blocked/);assert.match(s,/Chains or Snow Tires/i);assert.match(s,/unverified|Not recently confirmed/);
  }
  for(const flag of [{missingFromLatest:true},{supersededBy:now},{sourceConflict:['Dry','Closed']},{sourceStale:true}]){
   assert.equal(a.run('nvListingSummary({segments:['+JSON.stringify({...r,...flag})+']},false)'),'');
