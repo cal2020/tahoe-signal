@@ -6,7 +6,24 @@ const roadHourIso=ms=>new Date(ms).toISOString();
 const roadHourArray=v=>Array.isArray(v)?v:[];
 const roadHourParseArray=v=>{try{const x=JSON.parse(v);return Array.isArray(x)?x:null}catch{return null}};
 const roadHourValidStatus=v=>['closure','hold','chains','advisory','report','clear','unavailable'].includes(v);
-const roadHourLines=v=>typeof v==='string'?[...new Set(v.split('\n').map(s=>s.trim()).filter(Boolean))]:[];
+// A Caltrans bulletin direction can be supplied by a heading or by the
+// same-line heading emitted by the return-corridor filter. Compare the
+// resulting directional statements, not the heading and text separately.
+function roadHourLines(v){
+ let direction='';const lines=[];
+ for(let line of String(v||'').split('\n').map(s=>s.trim()).filter(Boolean)){
+  if(line.startsWith('[')){direction='';continue}
+  const heading=line.match(/^\*\*For (North|South|East|West)bound Traffic:\s*/i);
+  if(heading){direction=heading[1][0].toUpperCase()+heading[1].slice(1).toLowerCase()+'bound';line=line.slice(heading[0].length);if(!line)continue}
+  else if(line.startsWith('**')){direction='';continue}
+  // Other source lines have independent direction/coverage and must
+  // never inherit the highway bulletin heading.
+  const independent=/^(?:CHP |Prior incident unverified · |Caltrans QuickMap · |NV 511 |(?:R-[0-3]|HT|RC|TTA|MAX) · |(?:Incomplete CHP|CHP coverage|CHP incident list|Lane impact))/i.test(line);
+  if(direction&&!independent&&!line.toLowerCase().startsWith(direction.toLowerCase()))line=direction+' · '+line;
+  lines.push(line);
+ }
+ return [...new Set(lines)];
+}
 function roadHourEventReceipt(e){
  const old=roadHourLines(e.old_report),next=roadHourLines(e.report),added=next.filter(s=>!old.includes(s)),removed=old.filter(s=>!next.includes(s));
  // Put closure/hold and incident text ahead of derived checkpoint summaries.

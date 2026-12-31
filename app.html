@@ -1301,9 +1301,13 @@ function eventChangeLines(e,detail){const lines=[];if(e.road?.startsWith('resort
  let direction='';const notices=[];
  for(const line of String(report||'').split('\n').map(x=>x.trim()).filter(Boolean)){
   if(line.startsWith('[')){direction='';continue}
-  if(/^\*\*For\s/i.test(line)){direction=line.replace(/^\*\*For\s+/i,'').replace(/\s+traffic:?\s*$/i,'');continue}
-  const chp=line.match(/\bCHP [A-Za-z0-9]+ · .+/);
-  notices.push(chp?(line.includes('Prior incident unverified · ')?'Prior incident unverified · ':'')+chp[0]:direction&&!line.toLowerCase().startsWith(direction.toLowerCase())?direction+' · '+line:line);
+  const heading=line.match(/^\*\*For (North|South|East|West)bound Traffic:\s*/i);
+  let statement=line;
+  if(heading){direction=heading[1][0].toUpperCase()+heading[1].slice(1).toLowerCase()+'bound';statement=line.slice(heading[0].length);if(!statement)continue}
+  else if(line.startsWith('**')){direction='';continue}
+  const chp=statement.match(/\bCHP [A-Za-z0-9]+ · .+/);
+  const independent=/^(?:CHP |Prior incident unverified · |Caltrans QuickMap · |NV 511 |(?:R-[0-3]|HT|RC|TTA|MAX) · |(?:Incomplete CHP|CHP coverage|CHP incident list|Lane impact))/i.test(statement);
+  notices.push(chp?(statement.includes('Prior incident unverified · ')?'Prior incident unverified · ':'')+chp[0]:direction&&!independent&&!statement.toLowerCase().startsWith(direction.toLowerCase())?direction+' · '+statement:statement);
  }
  return notices;
 };const old=[...new Set(directional(e.old_report))],after=[...new Set(directional(e.report))],before=new Set(old),next=new Set(after);
