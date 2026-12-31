@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {parseVailOperations,parsePalOperations,parseRoseOperations,opsStatus,fetchLiftTerrain} from '../worker/lift-terrain.js';
+import {rosePageFixture,expectedRoseListing} from './rose-page-fixture.mjs';
+import {parseRosePageOperations,parseVailOperations,parsePalOperations,parseRoseOperations,opsStatus,fetchLiftTerrain} from '../worker/lift-terrain.js';
 import site from '../dist/server/index.js';
 const date=new Date().toISOString();
 const vail=(id)=>'<div class="terrain_summary__hours_body">OPEN 9AM - 4PM</div> FR.TerrainStatusFeed = '+JSON.stringify({IsSuccessful:true,ResortId:id,Date:date,Lifts:[{Id:1,Name:'Tram',Status:'OnHold',OpenTime:'09:00',CloseTime:'16:00'},{Id:2,Name:'Gondola',Status:'ClosedForDay'},{Id:3,Name:'Chair',Status:'Scheduled'},{Id:4,Name:'Express',Status:'Open'}],GroomingAreas:[{Name:'California',Trails:[{Id:1,Name:'Trail one',TrailType:'Skiing',IsOpen:true},{Id:2,Name:'Trail two',TrailType:'Skiing',IsOpen:false},{Id:3,Name:'Unknown trail',TrailType:'Skiing',IsGroomed:true}]}]})+';';
@@ -75,4 +76,18 @@ test('hourly coverage preserves source reason after failed Rose transport and le
  assert.deepEqual((await latestResortHour(db)).lifts.find(r=>r.id==='rose').operationCheck,unavailable.operationCheck);
  const p=page({now:at});await p.settle();p.run('state.latestHourly='+JSON.stringify(h)+';state.latestError=false');
  const markup=p.run('wxHourlyReceipt()');assert.match(markup,/Official lift report/);assert.match(markup,/source unavailable/);assert.match(markup,/Dec 31/);
+});
+
+test('Mt Rose official page separates explicit access symbols from grooming and unverified trail update time',()=>{
+ const html=rosePageFixture(),r=parseRosePageOperations(html);const {checkedAt,...listing}=r.terrainListing;
+ assert.deepEqual(listing,expectedRoseListing('2026-12-31T03:04:00.000Z'));assert.equal(r.terrain,null);assert.equal(r.lifts[0].status,'Scheduled');
+ assert.equal(parseRosePageOperations(html.replace('<span>Closed</span>','')).terrainListing,null);
+ assert.throws(()=>parseRosePageOperations(html.replace('December 30, 2026 7:04 pm','not dated')));
+});
+test('Mt Rose HTML fallback and same-issued alternate disagreement preserve unknown access',async()=>{
+ const page=rosePageFixture('December 30, 2026 7:04 pm',[['Northwest Express','Open'],['Chuter','Closed']]);
+ const xml=rose.replace(date,'December 30, 2026 7:04 pm');
+ const get=async fail=>(await fetchLiftTerrain(async url=>{if(url.endsWith('/snow-report/'))return page;if(url.endsWith('/snow-report-xml')&&!fail)return xml;throw Error('HTTP 404')})).reports.find(r=>r.id==='rose');
+ let r=await get(true);assert.equal(r.lifts[0].status,'Open');assert.equal(r.officialOperationSources[0].state,'source-unavailable');assert.equal(r.terrainListing.total,5);assert.equal(r.terrain,null);
+ r=await get(false);assert.equal(r.lifts[0].status,'Unknown');assert.equal(r.lifts[0].sourceConflict,true);assert.equal(r.terrainListing.total,5);assert.equal(r.terrain,null);
 });

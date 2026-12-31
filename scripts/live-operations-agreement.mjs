@@ -5,7 +5,7 @@ import {realClock} from './live-snow-agreement.mjs';
 const ROOT='https://tahoe-signal.escape4242.chatgpt.site';
 const stem='/the-mountain/mountain-conditions/terrain-and-lift-status.aspx';
 const vail={kirkwood:['https://www.kirkwood.com'+stem,9],heavenly:['https://www.skiheavenly.com'+stem,7],northstar:['https://www.northstarcalifornia.com'+stem,12]};
-const pal='https://www.palisadestahoe.com/mountain-information/mountain-report',rose='https://skirose.com/feed/snow-report-xml';
+const pal='https://www.palisadestahoe.com/mountain-information/mountain-report',rose='https://skirose.com/feed/snow-report-xml',rosePage='https://skirose.com/snow-report/';
 const areas={palisades:['Palisades Peak','Emigrant Peak','High Camp','Granite Peak','Snow King Peak','KT Peak'],alpine:['Summit Peak','Scott/Lakeview Peak','Sherwood Bowl']};
 const ids=['kirkwood','heavenly','northstar','alpine','palisades','rose'];
 const asArray=x=>Array.isArray(x)?x:[];
@@ -59,6 +59,35 @@ function roseRead(xml){
  const lifts=[...body.matchAll(/<([\w]+)>([^<]*)<\/\1>/g)].map(m=>({id:m[1].replace(/_/g,' '),name:m[1].replace(/_/g,' '),status:status(m[2]),rawStatus:clean(m[2])}));
  return at&&lifts.length?{source:rose,at,lifts,trails:null}:null;
 }
+// Independent extraction of the HTML table: status icons are explicit in
+// the publisher legend; the inline checkmark is the path in its open.svg.
+function rosePageRead(html){
+ const at=clock(String(html||'').match(/class="weather-updated"[^>]*>\s*Updated:\s*([^<]+)/i)?.[1]);
+ const liftBlock=String(html||'').split('id="lift-status"')[1]?.split('id="')[0]||'';
+ const lifts=[...liftBlock.matchAll(/class="rose-name">\s*([^<]+)<\/div>[\s\S]*?class="column column-status">\s*(?:<span[^>]*>)?([^<]+)(?:<\/span>)?\s*<\/div>/g)].map(m=>({id:clean(m[1]),name:clean(m[1]),status:status(m[2]),rawStatus:clean(m[2])}));
+ const section=String(html||'').split('Grooming Report')[1]||'';
+ if(!at||!lifts.length||!['Open','Closed','Groomed'].every(x=>section.includes('<span>'+x+'</span>')))return null;
+ const path='M517.6,790.9L285.1,558.5c-65.2-65.2-171-65.2-236.2,0l0,0c-65.2,65.2-65.2,171,0,236.2l350.6,350.6c65.2,65.2,171,65.2,236.2,0l118.1-118.1l742-742c65.2-65.2,65.2-171,0-236.2l0,0c-65.2-65.2-171-65.2-236.2,0L517.6,790.9L517.6,790.9z';
+ const areas=section.split(/class="fx-column-subheader">\s*(Main Side|Slide Bowl)\s*<\/div>/),trails=[];
+ if(areas.length!==5)return null;
+ for(let i=1;i<areas.length;i+=2){
+  const area=areas[i],groups=areas[i+1].split(/<span[^>]*>\s*(Black|Blue|Green)\s+[^<]*Terrain<\/span>/g);
+  if(groups.filter((_,j)=>j%2).join(',')!==(area==='Main Side'?'Black,Blue,Green':'Black,Blue'))return null;
+  for(let j=1;j<groups.length;j+=2){
+   const difficulty=groups[j],rows=groups[j+1].split('<div class="fx-table-row fx-table-groom">').slice(1);
+   for(const row of rows){
+    const cells=[...row.matchAll(/<div class="fx-table-cell"[^>]*>([\s\S]*?)<\/div>/g)].slice(0,3).map(m=>m[1]);
+    if(cells.length!==3)return null;
+    const [s,n,g]=cells,name=clean(n),icon=s.match(/data-src="https:\/\/skirose\.com\/wp-content\/uploads\/2022\/10\/([\w-]+)\.svg"/)?.[1],d=s.match(/<path[^>]* d="([^"]+)"/)?.[1]?.replace(/\s/g,'');
+    const state=icon==='open'||d===path?'Open':icon==='closed'?'Closed':'Unknown';
+    if(!name)return null;
+    trails.push({id:area+':'+name,name,area,difficulty,status:state,groomed:!clean(g)?false:g.includes('/2022/10/groomed-v2.svg')?true:null});
+   }
+  }
+ }
+ if(!trails.length||new Set(trails.map(t=>t.id)).size!==trails.length)return null;
+ return {source:rosePage,at,lifts,trails:null,listing:trails};
+}
 function listIssues(expected,found,kind){
  const issues=[],actual=asArray(found),seen=new Set();
  for(const x of expected){
@@ -72,7 +101,8 @@ function listIssues(expected,found,kind){
 export function compareOperations(raw,app,now=Date.now()){
  const reports=asArray(app?.reports);
  const result=ids.map(id=>{
-  const d=Object.hasOwn(vail,id)?vailRead(raw?.[id],id):id==='rose'?roseRead(raw?.roseXML):palRead(raw?.pal,id);
+  const xml=id==='rose'?roseRead(raw?.roseXML):null,page=id==='rose'?rosePageRead(raw?.roseHTML):null;
+  const d=Object.hasOwn(vail,id)?vailRead(raw?.[id],id):id==='rose'?[xml,page].filter(Boolean).sort((a,b)=>Date.parse(b.at)-Date.parse(a.at))[0]:palRead(raw?.pal,id);
   const listed=reports.filter(x=>x.id===id),a=listed[0],common={id,sourceAt:d?.at??null,appAt:a?.issuedAt??null,sourceCurrent:!!d&&recent(d.at,now,7200000),appCurrent:!!a&&recent(a.issuedAt,now,7200000)&&recent(a.observedAt,now,600000)};
   if(!d)return {...common,state:'official-source-unavailable-or-invalid'};
   if(listed.length!==1||a.unavailable)return {...common,state:'app-report-missing-or-ambiguous'};
@@ -84,6 +114,18 @@ export function compareOperations(raw,app,now=Date.now()){
    for(const [k,v] of Object.entries(expected))if(a.terrain?.[k]!==v)issues.push({kind:'terrain count',field:k,state:'value-mismatch',sourceValue:v,appValue:a.terrain?.[k]??null});
    if(d.counts&&(a.terrain?.publishedOpen!==d.counts.open||a.terrain?.publishedTotal!==d.counts.total))issues.push({kind:'published terrain counts',state:'value-mismatch'});
   }else if(a.terrain!=null)issues.push({kind:'terrain count',state:'not-published-by-source'});
+  if(id==='rose'){
+   if(!xml||!page)issues.push({kind:'alternate official source',state:'unavailable-or-invalid'});
+   if(xml&&page&&xml.at===page.at)issues.push(...listIssues(xml.lifts,page.lifts,'same-issue official lift sources'));
+   if(page){
+    const t=a.terrainListing,expected=page.listing;
+    if(t?.source!==rosePage||t.pageIssuedAt!==page.at||t.issuedAt!==null||t.timeUnverified!==true)issues.push({kind:'daily trail list provenance',state:'value-mismatch'});
+    issues.push(...listIssues(expected,t?.trails,'daily listed trail'));
+    const counts={open:expected.filter(x=>x.status==='Open').length,closed:expected.filter(x=>x.status==='Closed').length,unknown:expected.filter(x=>x.status==='Unknown').length,groomed:expected.filter(x=>x.groomed).length,total:expected.length};
+    for(const [k,v] of Object.entries(counts))if(t?.[k]!==v)issues.push({kind:'daily trail list count',field:k,state:'value-mismatch',sourceValue:v,appValue:t?.[k]??null});
+    for(const e of expected){const found=t?.trails?.find(x=>x.id===e.id);if(found&&(found.groomed!==e.groomed||found.difficulty!==e.difficulty))issues.push({kind:'daily trail list detail',id:e.id,state:'value-mismatch'});}
+   }
+  }
   if(!recent(a.observedAt,now,600000))issues.push({kind:'retrieval time',state:'app-retrieval-unverified'});
   const sameIssue=d.at===a.issuedAt;
   const state=!sameIssue?'different-source-issue':issues.length?'listing-mismatch':Date.parse(d.at)>now+300000?'future-source-clock':'matched-source';
@@ -101,8 +143,8 @@ export async function checkLiveOperationsAgreement({fetcher=fetch,origin=ROOT,cl
  // disagreement. Never combine observations across attempts or use tolerance.
  const attempts=[];let result;
  for(let attempt=0;attempt<2;attempt++){
-  const [kirkwood,heavenly,northstar,roseXML,pal,app]=await Promise.all([read(vail.kirkwood[0]),read(vail.heavenly[0]),read(vail.northstar[0]),read(rose),readPal(),read(origin+'/api/lift-terrain')]);
-  result=compareOperations({kirkwood,heavenly,northstar,roseXML,pal},parsed(app),clock());
+  const [kirkwood,heavenly,northstar,roseXML,roseHTML,pal,app]=await Promise.all([read(vail.kirkwood[0]),read(vail.heavenly[0]),read(vail.northstar[0]),read(rose),read(rosePage),readPal(),read(origin+'/api/lift-terrain')]);
+  result=compareOperations({kirkwood,heavenly,northstar,roseXML,roseHTML,pal},parsed(app),clock());
   attempts.push({checkedAt:result.checkedAt,status:result.status,matched:result.matched,currentMatched:result.currentMatched,extras:result.extras,areas:result.areas});
   const clockOnly=!result.extras.length&&result.areas.some(a=>a.state==='different-source-issue')&&result.areas.every(a=>a.state==='matched-source'||(a.state==='different-source-issue'&&a.valuesMatch===true&&a.sourceCurrent&&a.appCurrent));
   if(!clockOnly)break;

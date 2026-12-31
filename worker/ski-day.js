@@ -216,9 +216,11 @@ function hourlyLiftRows(feed,now){
   const r=feed?.reports?.find(p=>p.id===id),inventory=r?.lifts||[],terrain=r?.terrain,zones=r?.zones||[];
   const valid=l=>l.status&&l.status!=='Unknown',knownCount=inventory.filter(valid).length,known=inventory.length>0&&knownCount===inventory.length;
   const sourceState=hourSourceState(r,r?.observedAt||feed?.retrievedAt,now,2*3600000,knownCount>0);
-  const state=sourceState==='reported'&&!known?'partial':sourceState;
+  const state=sourceState==='reported'&&(!known||r?.officialOperationSources?.some(s=>s.state!=='report-read'))?'partial':sourceState;
   return {id,source:r?.source||null,issuedAt:r?.issuedAt||null,observedAt:r?.observedAt||feed?.retrievedAt||null,state,
    ...(r?.operationCheck?{operationCheck:r.operationCheck}:{}),
+   ...(r?.officialOperationSources?{officialOperationSources:r.officialOperationSources}:{}),
+   ...(r?.terrainListing?{terrainListing:r.terrainListing}:{}),
    lifts:known?skiCount(inventory.filter(l=>l.status==='Open').length,inventory.length):null,
    held:known?inventory.filter(l=>l.status==='Hold').length:null,
    // Preserve the individual sourced states even when a total is unknowable.
