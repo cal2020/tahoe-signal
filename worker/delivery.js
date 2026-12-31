@@ -191,7 +191,15 @@ export async function flushOutbox(env,now=Date.now()){
    const payload=item.payload?JSON.parse(item.payload):subscriberPayload(env,dpJoinedEvent((freshData[i+1].results||[])[0]),target);
    if(item.attempts&&!payload.to.some(address=>String(address).toLowerCase()===target.email.toLowerCase())){updates.push(...dpState(db,[item.id],'review','Verified account email changed; frozen attempted message will not be resent to the old address'));continue}
    if(attempts>=2)break;
-   if(!item.attempts&&payload.text)payload.text=payload.text.replaceAll('https://tahoe-signal.escape4242.chatgpt.site/','https://huckfinn.ai/tahoe/');
+   // Never retry a stale account link or mutate a provider's frozen request.
+   const legacy='https://tahoe-signal.escape4242.chatgpt.site/';
+   if(payload.text?.includes(legacy)){
+    if(item.attempts){
+     updates.push(...dpState(db,[item.id],'review','Previous delivery uncertain. Retired link held to prevent duplicate delivery.'));
+     continue;
+    }
+    payload.text=payload.text.replaceAll(legacy,'https://huckfinn.ai/tahoe/');
+   }
    if(item.event_id!=='test'){
     const key=target.email.toLowerCase(),used=counts.get(key)||0;
     if(item.attempts&&mailDay.format(first)!==mailDay.format(now)){
