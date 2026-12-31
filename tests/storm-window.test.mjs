@@ -213,3 +213,23 @@ test('all selectable start and destination pairs support both directions and ret
  assert.deepEqual(result.shore.route.legs.map(l=>l[0]),['28','nv']);
  assert.equal(result.short.kind,'not-applicable');assert.match(result.road,/I-580.*Reno → Carson City/);assert.match(result.road,/Passage unverified/i);
 });
+
+test('trip summaries retain dated 511 restrictions and filter the affected direction independently of sign placement',()=>{
+ const p=page({now:new Date(now).toISOString()});
+ const data=plain(p.run(`(()=>{
+  const stamp=new Date(Date.now()).toISOString(),old=new Date(Date.now()-45*60000).toISOString();
+  const group={route:'I-580',segments:[{segment:'Washoe Valley',direction:'SB',status:'Chains Required',observedAt:old,sourceStale:false}],signs:{rows:[{place:'I-580 at Washoe',direction:'South',phases:['I-580 N/B CLOSED'],observedAt:stamp}]}};
+  supplementalState.nevada={data:{retrievedAt:stamp,groups:[group]}};
+  const render=(a,b)=>{const x=stormPairRoute(a,b);return stormJourneyRoadMarkup(x.route,x.direction).split('</summary>')[0]};
+  const south=render('Reno','Carson City'),north=render('Carson City','Reno');
+  supplementalState.nevada.failed=true;
+  return {south,north,failed:render('Reno','Carson City'),west:stormJourneyNotices('EB traffic held at Truckee','west','mountain'),both:stormExplicitDirections('WB and E/B')};
+ })()`));
+ assert.match(data.south,/511 lists Chains Required.*Last changed.*Not recently confirmed.*Passage unverified/);
+ assert.doesNotMatch(data.south,/N\/B CLOSED/);
+ assert.match(data.north,/N\/B CLOSED.*Passage unverified/);
+ assert.doesNotMatch(data.north,/Chains Required/);
+ assert.doesNotMatch(data.failed,/511 lists/);
+ assert.match(data.failed,/Passage unverified/);
+ assert.deepEqual(data.west,[]);assert.deepEqual(data.both,['west','east']);
+});
