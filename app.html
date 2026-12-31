@@ -157,6 +157,7 @@ html[data-live-weather="fog"] .topbar{background:linear-gradient(115deg,#f6f9fb,
 /* Shared location context; no obscuring the existing top-right Share action. */
 .app-header{position:sticky;top:0;z-index:30;box-shadow:0 3px 18px #213d3120;background:#fbfcf8}
 .app-header .topbar{position:static;box-shadow:none}
+@media(max-width:760px){.app-header .topbar{flex-wrap:wrap;height:auto;min-height:65px;row-gap:4px}.app-header .top-actions{margin-left:auto;max-width:100%;flex-wrap:wrap;justify-content:flex-end}}
 .global-location-bar{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:5px 38px;background:#eaf4ee;border-bottom:1px solid #cbded3;min-height:51px}
 .global-location-picker{display:flex;align-items:center;gap:9px;text-align:left;background:transparent;border:0;color:#174b3c;padding:3px 0;min-height:42px;min-width:0;flex:1}
 .global-location-picker .ico{width:23px;height:23px;flex:none}
@@ -1842,7 +1843,7 @@ function networkNotice(message){
 }
 function noteOffline(){
  networkGeneration++;wasOffline=true;
- networkNotice('Offline. Treat displayed conditions as last known.'+(state.lastRefresh?' Last road check '+dateTime(state.lastRefresh)+' PT.':'')+' Check again before traveling.');
+ networkNotice('Offline. Treat displayed conditions as last known.'+(state.lastRefresh?' Last road check '+dateTime(state.lastRefresh)+'.':'')+' Check again before traveling.');
  if(state.view==='plan')renderPlanWorkspace();
 }
 async function recoverConnection(){
