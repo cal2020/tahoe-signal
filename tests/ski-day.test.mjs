@@ -191,3 +191,24 @@ test('independent hourly SNOTEL receipt retains fresh SWE when depth is missing 
  const both=app.run("stationPack("+JSON.stringify({...s,depth:50,measuredAt:obs,depthStale:false,sweStale:true,sweMeasuredAt:"2026-12-30T09:00:00.000Z",sweChange24h:null,sweChange24hFrom:null})+")");
  assert.match(both,/Snow water equivalent: <strong>11.2″<\/strong> · Prior observation/);
 });
+
+
+test('hourly check cannot certify unchanged snow when dated Northstar report and undated prose differ',async()=>{
+ const db=database(),clock=Date.parse('2026-12-30T15:12Z'),ids=['kirkwood','heavenly','northstar','alpine','palisades','rose'];
+ const w={reportDate:'2026-12-30',last24:'23',narrative:{last24:'3'}};
+ const check=(i,conflict)=>{
+  const now=clock+i*3600000,stamp=new Date(now).toISOString(),source=id=>'https://example.org/'+id;
+  const snow={retrievedAt:stamp,reports:ids.map(id=>({id,source:source(id),issuedAt:stamp,observedAt:stamp,stations:[{name:'Summit',last24:'23'}],...(id==='northstar'&&conflict?{writtenSnow:w}:{})}))};
+  const lifts={retrievedAt:stamp,reports:ids.map(id=>({...live(stamp),id,source:source(id)}))};
+  return captureResortHour(db,()=>snow,()=>lifts,now,()=>now);
+ };
+ const first=await check(0,true),second=await check(1,true),resolved=await check(2,false);
+ assert.equal(first.state,'partial');assert.equal(second.state,'partial');
+ assert.equal(second.snow.find(r=>r.id==='northstar').writtenDifference.dated,'23');
+ assert.equal(second.comparison.state,'partial');assert.equal(second.comparison.changes,0);
+ assert.equal(second.comparison.rows.find(r=>r.id==='northstar').snowComplete,false);
+ assert.equal(resolved.comparison.state,'partial');assert.equal(resolved.state,'ok');
+ const app=page({now:second.checkedAt});await app.settle();app.run('state.latestError=false;state.latestHourly='+JSON.stringify(second));
+ const html=app.run('wxHourlyReceipt()');assert.match(html,/snow 5\/6/);assert.match(html,/No verified changes · comparison incomplete/);
+ assert.match(html,/Dec 30 written 23″ vs undated prose 3″/);
+});
