@@ -149,3 +149,28 @@ test('A same-day explicitly dated resort-wide closure in the conditions relay bl
  a.run('state.resortFeeds[0].posts=[];state.resortFeeds[0].latestAccess.text="Kirkwood Conditions - 9:05 | HWY 88 CLOSED FOR THE DAY (12/30)"');
  assert.equal(a.run("todaySkiClosure('kirkwood')"),null);
 });
+test('same-stamp Heavenly 4 to 0 is disputed, not a measured zero, and not used in past-snow bounds',async()=>{
+ const stamp='2026-12-30T14:43:00Z',a=page({now:'2026-12-30T20:58:09Z'});await a.settle();
+ const prior={id:'heavenly',issuedAt:stamp,stations:[{name:'Resort reporting station',last24:'4',overnight:'4',last48:'6',last7:'14'}]};
+ const latest={...prior,stations:[{...prior.stations[0],last24:'0',overnight:'0'}]};
+ a.run('snowSnapshot={reports:[retainPriorSnow('+JSON.stringify(latest)+',['+JSON.stringify(prior)+'])]};snowFocusFailed=false');
+ const t=words(row(a.run('sixAreaTable()'),'heavenly'));
+ assert.match(t,/Disputed.*earlier 4″ vs latest 0″.*neither confirmed/);
+ assert.equal(a.run('snowStations(snowSnapshot.reports[0])[0].last24'),'Disputed');
+ assert.equal(a.run('pastSnowWindows(snowStations(snowSnapshot.reports[0])[0])[0].kind'),'disputed');
+ assert.equal(a.run('pastSnowWindows(snowStations(snowSnapshot.reports[0])[0])[2].kind'),'missing');
+ assert.equal(a.run('pastSnowWindows(snowStations(snowSnapshot.reports[0])[0])[1].display'),'6″');
+ const old=a.run('snowSnapshot.reports[0]');
+ const reset={...latest,issuedAt:'2026-12-30T20:00:00Z'};
+ a.run('snowSnapshot={reports:[retainPriorSnow('+JSON.stringify(reset)+',['+JSON.stringify(old)+'])]}');
+ assert.equal(a.run('snowStations(snowSnapshot.reports[0])[0].last24'),'0');
+});
+test('failed widget retains latest independent narrative rather than silently showing old forecast',async()=>{
+ const a=page({now:'2026-12-30T20:58:09Z'});await a.settle();
+ const old={id:'heavenly',issuedAt:'2026-12-29T14:43:00Z',stations:[{name:'Resort reporting station',last24:'4'}],forecast:{narrative:{issuedAt:'2026-12-29T18:00:00Z',amounts:[{period:'Overnight',snow:'1–3'}]}}};
+ const latest={id:'heavenly',unavailable:true,stations:[],forecast:{narrative:{issuedAt:'2026-12-30T18:00:00Z',amounts:[{period:'Overnight',snow:'5–9'}]}}};
+ a.run('snowSnapshot={reports:[retainPriorSnow('+JSON.stringify(latest)+',['+JSON.stringify(old)+'])]};snowFocusFailed=false');
+ assert.equal(a.run('snowSnapshot.reports[0].forecast.narrative.amounts[0].snow'),'5–9');
+ assert.equal(a.run('snowSnapshot.reports[0].stale'),true);
+ assert.match(words(a.run('resortForecastMarkup(snowSnapshot.reports[0])')),/Overnight 5–9″/);
+});

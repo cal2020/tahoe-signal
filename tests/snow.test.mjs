@@ -18,3 +18,10 @@ test('resort published forecast and narrative do not replace stale official snow
  assert.equal(f.widget.days[0].snowDay,'4-8');assert.equal(f.widget.issuedAt,null);assert.equal(f.widget.elevation,'8536');
  assert.equal(f.narrative.issuedAt,'2026-12-20T23:30:00.000Z');assert.deepEqual(f.narrative.amounts,[{period:'Overnight',snow:'5–9'},{period:'Monday',snow:'1–3'}]);
 });
+test('independent official narrative survives a missing numeric widget',async()=>{
+ const {fetchSnowReports}=await import('../worker/snow.js');
+ const html='<div class="resort_commentary__body"><h2>Wednesday, December 30 at 3:30 PM</h2><p>Expect overnight 5 to 9 inches of snow.</p></div>';
+ const feed=await fetchSnowReports(async url=>{if(url.includes('skiheavenly.com'))return html;throw Error('unavailable')});
+ const h=feed.reports.find(r=>r.id==='heavenly');
+ assert.equal(h.unavailable,true);assert.equal(h.stations.length,0);assert.equal(h.forecast.narrative.amounts[0].snow,'5–9');
+});

@@ -100,3 +100,8 @@ test('subscription rotation isolates queued tests and receipts while preserving 
   assert.equal((await pushAPI(req('test',{}),e)).status,429);
  }
 });
+test('snow alerts ignore conflicting values under the same report timestamp',()=>{
+ const issuedAt='2026-12-30T14:43:00Z',r={id:'heavenly',issuedAt,stations:[{name:'Resort station',last24:'0',overnight:'0',storm:'10'}],sameStampRevisions:[{issuedAt,stations:[{name:'Resort station',last24:'4',overnight:'4',storm:'10'}]}]};
+ const w={kind:'snow',area:'heavenly'},v=pushSnapshot(w,{snow:{reports:[r]}},Date.parse('2026-12-30T18:00:00Z'));
+ assert.deepEqual(v,{'Resort station Storm snow':'10″'});assert.equal(pushChange(w,{'Resort station 24h snow':'4″','Resort station Overnight':'4″','Resort station Storm snow':'10″'},v),null);
+});

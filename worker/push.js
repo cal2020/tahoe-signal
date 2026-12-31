@@ -123,7 +123,13 @@ export function pushSnapshot(w,feeds,now){
  }
  if(w.kind==='snow'||(w.kind==='parking'&&['rose','alpine'].includes(w.area))){
   const r=find('snow');if(!r||r.unavailable||r.stale||r.previousDay||!pushFresh(r.issuedAt,now,24*3600000))return null;
-  const out={};if(w.kind==='snow'){for(const s of r.stations||[]){
+  const out={};if(w.kind==='snow'){for(const raw of r.stations||[]){
+   const s={...raw};
+   for(const rev of r.sameStampRevisions||[])if(rev.issuedAt===r.issuedAt){
+    const old=rev.stations?.find(t=>t.name===s.name);
+    if(old)for(const k of ['newSnow','last24','sinceLiftsClosed','overnight','storm'])if(old[k]!=null&&raw[k]!=null&&String(old[k])!==String(raw[k])&&!(Number.isFinite(Number(old[k]))&&Number(old[k])===Number(raw[k])))s[k]=null;
+   }
+   for(const d of r.writtenSnow?.differences||[])if(d.reason==='conflict'&&d.widgetStation===s.name&&d.widgetIssuedAt===r.issuedAt)s[d.field]=null;
    // Older Rose snapshots put New_Snow in last24 without a published window.
    const snow=r.id==='rose'?[Object.hasOwn(s,'newSnow')?s.newSnow:s.last24,'New snow (period unspecified)']:[s.last24,'24h snow'];
    for(const [v,n] of [snow,[s.sinceLiftsClosed,'Since lifts closed'],[s.overnight,'Overnight'],[s.storm,'Storm snow']])if(v!=null&&/^\d+(?:\.\d+)?(?:\s*[-–]\s*\d+(?:\.\d+)?)?$/.test(String(v)))out[s.name+' '+n]=String(v)+'″';
