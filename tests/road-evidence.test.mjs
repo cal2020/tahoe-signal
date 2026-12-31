@@ -330,3 +330,18 @@ test('a stale district gets one time-bucketed recheck without refreshing observa
   if(expected)assert.equal(d.points[0].observedAt,'2026-12-29T02:03:04.000Z');
  }
 });
+test('Nevada lane conflict cannot promote a ramp or one-lane incident to a mainline closure in map or alerts',async t=>{
+ t.mock.method(Date,'now',()=>now);
+ const row={...crash,description:'All lanes blocked',laneDescription:'1 Right lane blocked',isFullClosure:true};
+ const nv=await fetchNVEvidence(mock([road],[row]),null,now);
+ const event=nv.groups.find(g=>g.route==='I-580').incidents[0];
+ assert.equal(event.sourceDescription,row.description);
+ const summary=roadSnapshot([],{},{},nv).roads.find(r=>r.id==='nv:I-580');
+ assert.equal(summary.status,'advisory');
+ const app=page({now:new Date(now).toISOString()});await app.settle();
+ for(const text of [summary.report,app.run('nvEventText('+JSON.stringify(event)+')'),app.run('nvEventMarkup('+JSON.stringify(event)+')')]){
+  assert.match(text,/1 Right lane blocked/);assert.match(text,/Conflicting lane reports/);assert.doesNotMatch(text,/All lanes blocked/);
+ }
+ const ramp=parseNVEvents([{...row,locationDescription:'S Virginia St off-ramp',laneDescription:'All lanes blocked'}],now)[0];
+ assert.equal(ramp.ramp,true);assert.equal(ramp.fullClosure,false);
+});

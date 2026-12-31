@@ -70,10 +70,12 @@ export function parseNVEvents(rows,now=Date.now()){
   const starts=evidenceDate(row.startDate),ends=evidenceDate(row.endDate),observedAt=evidenceDate(row.lastUpdated);
   if(starts&&Date.parse(starts)>now||ends&&Date.parse(ends)<=now)continue;
   const description=evidenceText(String(row.description||'').split(/<div|<br/i)[0]),lanes=evidenceText(row.laneDescription);
-  const ramp=/\bramps?\b|\bconnector\b/i.test(lanes+' '+description);
+  const ramp=/\b(?:ramps?|connectors?|offramps?|onramps?)\b/i.test([location,lanes,description].join(' '));
   // Prefer the structured lane update over older free text in the description.
   const scope=lanes||description;
-  const all=/\ball (?:\d+ )?(?:travel )?lanes (?:are )?(?:closed|blocked)\b/i.test(scope);
+  const allLanes=/\ball (?:\d+ )?(?:travel )?lanes (?:are )?(?:closed|blocked)\b/i;
+  const all=allLanes.test(scope);
+  const laneConflict=!!lanes&&allLanes.test(description)!==all&&/\blanes?\b/i.test(description)&&/\b(?:blocked|closed|open|reopened)\b/i.test(description);
   const partial=/\b(?:\d+|one|left|right|center)\b[^.]*\blanes? (?:closed|blocked)\b/i.test(lanes);
   // An open shoulder does not reopen the mainline. Conversely a shoulder
   // closure or explicit vehicle-only ban is not a closure for every driver.
@@ -86,7 +88,8 @@ export function parseNVEvents(rows,now=Date.now()){
   const lat=Number(row.latitude??row.lat),lon=Number(row.longitude??row.lon);
   const point=Number.isFinite(lat)&&Number.isFinite(lon)&&lat>=38.3&&lat<=39.7&&lon>=-120.2&&lon<=-119.5?{lat,lon}:{};
   result.push({id,route,...point,roadway:evidenceText(row.roadwayName),direction:evidenceText(row.direction)||'Unknown',location,
-   type:evidenceText(row.eventSubType||row.type),description,lanes,fullClosure,vehicleOnly,ramp,observedAt,starts,ends,stale,
+   type:evidenceText(row.eventSubType||row.type),description:laneConflict?'Conflicting lane reports. Verify with Nevada 511.':description,
+   ...(laneConflict?{sourceDescription:description,laneConflict:true}:{}),lanes,fullClosure,vehicleOnly,ramp,observedAt,starts,ends,stale,
    source:'https://www.nvroads.com/map#'+row.layerName+'-'+id});
  }
  return result.sort((a,b)=>a.id.localeCompare(b.id));
