@@ -695,3 +695,27 @@ test('a duplicate raw RWIS index cannot contaminate another record surface, air 
  assert.equal(values.length,2);assert.deepEqual(values.map(v=>[v.direction,v.conditions,v.surfaceF,v.airF]),[
   ['East',['Trace moisture'],[34.9],40.5],['West',['Dry'],[51.8],53.6]]);
 });
+
+test('Nevada replacement IDs keep exact unchanged dated conditions in history rather than count a second physical stretch',async()=>{
+ const db=database(),old={...road,id:111,primaryCondition:'Chains required',lastUpdated:pt};
+ const fresh={...old,id:222,lastUpdated:'12/28/26, 6:04 PM'};
+ await fetchNVEvidence(mock([old]),db,now);
+ const g=(await fetchNVEvidence(mock([fresh]),db,now+60000)).groups.find(g=>g.route==='I-580');
+ assert.deepEqual(g.counts,{current:1,unreported:0,expired:0});
+ assert.deepEqual(g.segments.map(s=>s.id),['222']);
+ assert.equal(g.replacedInventory[0].id,'111');
+ assert.equal(g.replacedInventory[0].replacedById,'222');
+ assert.equal(g.replacedInventory[0].observedAt,'2026-12-29T01:49:00.000Z');
+ assert.ok(g.previous.some(x=>x.key==='I-580:111'));
+ // A new clock cannot erase a different condition, opposing direction or
+ // absent listing. In particular a No Report does not erase a closure.
+ for(const changed of [{primaryCondition:'No Report'},{primaryCondition:'Dry'},{direction:'East'},{lastUpdated:pt}]){
+  const other=database();await fetchNVEvidence(mock([old]),other,now);
+  const result=(await fetchNVEvidence(mock([{...fresh,...changed}]),other,now+60000)).groups.find(g=>g.route==='I-580');
+  assert.ok(result.segments.some(s=>s.id==='111'&&s.missingFromLatest),JSON.stringify(changed));
+  assert.equal(result.replacedInventory.length,0);
+ }
+ const unavailable=(await fetchNVEvidence(mock([]),db,now+120000)).groups.find(g=>g.route==='I-580');
+ assert.equal(unavailable.counts.current,0);
+ assert.ok(unavailable.segments.some(s=>s.id==='222'&&s.missingFromLatest));
+});
