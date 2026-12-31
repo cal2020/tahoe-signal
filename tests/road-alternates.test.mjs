@@ -78,11 +78,11 @@ test('hourly sign lists are bounded, independently checked, deduplicated in the 
   return ['US-50','SR-207'].includes(route)?list(sign):list();
  },clock);
  const snapshot=await captureResortHour(db,()=>null,()=>null,now,clock,null,null,null,null,null,null,null,load);
- assert.equal(reads,6);assert.equal(snapshot.roadSigns.filter(g=>!g.unavailable).length,5);
+ assert.equal(reads,7);assert.equal(snapshot.roadSigns.filter(g=>!g.unavailable).length,5);
  assert.equal(snapshot.roadSignComparison.filter(g=>g.state==='compared').length,0);
  assert.equal(snapshot.roadSigns.find(g=>g.route==='US-50').checkedAt,new Date(now).toISOString());
  assert.equal((await captureResortHour(db,()=>null,()=>null,now,clock,null,null,null,null,null,null,null,load)).state,'already-recorded');
- assert.equal(reads,6);
+ assert.equal(reads,7);
  assert.deepEqual((await latestResortHour(db)).roadSigns,snapshot.roadSigns);
  const p=page({now:new Date(now).toISOString()});await p.settle();
  const first=p.run('wxHourlyRoadSigns('+JSON.stringify(snapshot)+',true)');
@@ -157,4 +157,19 @@ test('browser recovers a failed IEM current check without credentials or promoti
  assert.equal(p.run('window.altPavement.coverage.current'),0);
  assert.equal(p.run('browserCurrentProbes('+JSON.stringify({data:[obs]})+',[],'+now+')[0].samples.length'),0);
  assert.equal(p.run('browserCurrentProbes('+JSON.stringify({data:[obs]})+','+JSON.stringify([{key:'rwis:CD043',name:'Riverton Barn',hardwareState:{status:'fault'}}])+','+now+')[0].samples.length'),0);
+});
+
+test('keyless sign fallback keeps the official timestamp and never retries a complete empty list',async()=>{
+ const seen=[];
+ const report=await signEvidence('US-50',async url=>{
+  seen.push(new URL(url).host);
+  if(seen.length===1)throw Error('outage');
+  return list(sign);
+ },now);
+ assert.deepEqual(seen,['www.nvroads.com','prod-nv.ibi511.com']);
+ assert.equal(report.rows[0].observedAt,'2026-12-31T18:17:00.000Z');
+ assert.equal(report.mirrorHost,seen[1]);
+ let count=0;
+ await signEvidence('US-50',async()=>{count++;return list()},now);
+ assert.equal(count,1);
 });

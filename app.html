@@ -5624,11 +5624,32 @@ function wxOriginalElapsed(r,original,cutoff){
  if(!original||!Number.isFinite(cutoff)||original.original.disputed)return null;
  const bounds=original.original,start=Date.parse(bounds.start),end=Date.parse(bounds.end);
  if(cutoff<start)return null;
- const entries=wxEntries(r).filter(e=>e.eventId===original.eventId&&Date.parse(e.issue)===Date.parse(original.issue)&&Date.parse(e.start)===start&&Date.parse(e.end)===end);
+ // The same grid issue can also have exact windows saved under another alert.
+ const entries=wxEntries(r).filter(e=>e.key===wxGridKey(r)&&e.id===r.id&&Date.parse(e.issue)===Date.parse(original.issue));
  const windows=entries.flatMap(e=>e.windows||[]).filter(w=>wxNumber(w)&&Date.parse(w.start)===start&&Date.parse(w.end)<=Math.min(end,cutoff)).sort((a,b)=>Date.parse(b.end)-Date.parse(a.end));
  const w=windows[0];if(!w)return null;
  const variants=wxIssueWindowValues(entries,original.issue,w);
  return variants.length>1?{...w,disputed:true,variants}:variants.length===1?w:null;
+}
+function wxEarlierForecastPeriod(r,original,cutoff){
+ const start=Date.parse(original.start),end=Date.parse(original.end);
+ const entries=wxEntries(r).filter(e=>e.key===wxGridKey(r)&&e.id===r.id);
+ const candidates=[];
+ for(const e of entries){
+  const issue=Date.parse(e.issue);
+  if(!(issue>=Date.parse(original.issue)&&issue<=start))continue;
+  if(issue!==Date.parse(original.issue)&&(e.eventId!==original.eventId||e.start!==original.start||e.end!==original.end))continue;
+  for(const w of e.windows||[]){
+   if(!wxNumber(w)||Date.parse(w.start)<start||Date.parse(w.end)>Math.min(end,cutoff))continue;
+   if(wxIssueWindowValues(entries,e.issue,w).length!==1)continue;
+   candidates.push({w,issue:e.issue,same:issue===Date.parse(original.issue),fromStart:Date.parse(w.start)===start});
+  }
+ }
+ // A partial period is useful evidence, never a replacement storm total.
+ candidates.sort((a,b)=>Number(b.same)-Number(a.same)||Number(b.fromStart)-Number(a.fromStart)||Date.parse(b.w.end)-Date.parse(a.w.end)||Date.parse(a.w.start)-Date.parse(b.w.start)||Date.parse(a.issue)-Date.parse(b.issue));
+ const pick=candidates[0];
+ if(!pick)return '';
+ return wxSmall(pick.same?'Original forecast · partial period only':'Separate pre-storm forecast · '+(pick.fromStart?'from onset':'partial period only'))+wxWindowCell(r,pick.w,'Issued '+dateTime(pick.issue),false);
 }
 function wxExpectedSoFar(c,original){
  const r=c.grid,e=r?.event;
@@ -5638,7 +5659,7 @@ function wxExpectedSoFar(c,original){
  if(cutoff<start)return wxSmall('Warning has not begun');
  const asOf=wxSmall((now>end?'Warning end · ':'Check time · ')+dateTime(new Date(cutoff).toISOString()));
  const w=wxOriginalElapsed(r,original,cutoff);
- if(!w)return wxSmall(original.original.disputed?'Original issue disputed':'Original within-storm amounts not archived','wx-faded')+asOf;
+ if(!w)return wxSmall(original.original.disputed?'Original issue disputed':'Original within-storm amounts not archived','wx-faded')+asOf+(original.original.disputed?'':wxEarlierForecastPeriod(r,original,cutoff));
  const current=wxWindowCell(r,w,'Original issue · '+wxTime(original.issue),false)+asOf+(Date.parse(w.end)<cutoff?wxSmall('Through last complete archived interval; later hours excluded'):'');
  // A 24h-only widget must never freeze the elapsed forecast at its issue time.
  // Keep an earlier storm-report cutoff separately, without interpolating.

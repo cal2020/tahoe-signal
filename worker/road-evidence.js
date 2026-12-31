@@ -529,8 +529,14 @@ export async function signEvidence(route,fetchJSON,now,clock=null){
  const url=new URL('https://www.nvroads.com/List/GetData/MessageSigns');
  url.searchParams.set('query',JSON.stringify({columns:[],order:[],start:0,length:100,search:{value:route}}));
  url.searchParams.set('lang','en');
- try{const body=await fetchJSON(url.href),checked=clock?clock():now;return {source,rows:nvSigns(route,body,checked),unavailable:false,...(clock?{checkedAt:new Date(checked).toISOString()}:{})}}
- catch{return {source,rows:[],unavailable:true,...(clock?{checkedAt:new Date(clock()).toISOString()}:{})}}
+ for(const host of ['www.nvroads.com','prod-nv.ibi511.com']){
+  url.hostname=host;
+  try{
+   const body=await fetchJSON(url.href),checked=clock?clock():now;
+   return {source,rows:nvSigns(route,body,checked),unavailable:false,...(host!=='www.nvroads.com'?{mirrorHost:host}:{}),...(clock?{checkedAt:new Date(checked).toISOString()}:{})};
+  }catch{} // Retry a missing or invalid whole list only, never a verified empty one.
+ }
+ return {source,rows:[],unavailable:true,...(clock?{checkedAt:new Date(clock()).toISOString()}:{})};
 }
 
 // Hourly signs are independent dated message evidence, not segment status.
@@ -597,8 +603,8 @@ export async function fetchNVEvidence(fetchJSON,db=null,now=Date.now(),developer
  // The public Nevada 511 production mirror publishes the same agency
  // data, not an independent observation. Probe it if the primary list
  // failed or cannot establish any current condition in one of our groups.
- const mirrorNeeded=evidenceRoutes.some(route=>{
-  try{return !evidenceSegments(route,rows,now).some(s=>!s.stale&&!nvMissing(s))}catch{return true}
+ const mirrorNeeded=[...evidenceRoutes,'SR-88'].some(route=>{
+  try{const segments=evidenceSegments(route,rows,now);return !segments.length||segments.some(s=>s.stale||nvMissing(s))}catch{return true}
  });
  const [traffic,weather,mirrorRows]=await Promise.all([
   firstTraffic===null?get('traffic',true):Promise.resolve(firstTraffic),
@@ -617,12 +623,21 @@ export async function fetchNVEvidence(fetchJSON,db=null,now=Date.now(),developer
   }catch{}
   // If the multi-route list fails or leaves any segment unverified, query that
   // corridor independently. The same official scope and timestamps apply.
-  if(!segments.length||segments.some(s=>s.stale||/^(?:no report|unknown|unavailable)$/i.test(s.status)))try{
-   const routeRows=await nvList(fetchJSON,'RoadConditions',route);
-   const extra=evidenceSegments(route,routeRows,now);
-   if(!segments.length){segments=extra;retrievalMode='route-specific list'}
-   else{segments=mergeNVSegments(segments,extra);retrievalMode+=' + route-specific list';}
-  }catch{}
+  if(!segments.length||segments.some(s=>s.stale||nvMissing(s))){
+   for(const mirror of [false,true]){
+    try{
+     const extra=evidenceSegments(route,await nvList(fetchJSON,'RoadConditions',route,mirror),now);
+     const mode=mirror?'route-specific 511 production mirror':'route-specific list';
+     if(extra.length){
+      retrievalMode=segments.length?retrievalMode+' + '+mode:mode;
+      segments=mergeNVSegments(segments,extra);
+     }
+     // A complete primary result needs no retry. A missing corridor
+     // can still be recovered even when the regional lists were incomplete.
+     if(extra.length||segments.length)break;
+    }catch{}
+   }
+  }
 
   if(developerRows)try{
    const extra=evidenceSegments(route,developerRows,now);

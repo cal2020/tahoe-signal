@@ -762,3 +762,16 @@ test('changed Nevada listing ID keeps unresolved old closure but reports the exa
  assert.match(coverage,/1 of 1 segments.*1 earlier report\(s\) no longer listed.*chain\/closure.*current effect unknown/);
  assert.notEqual(roadSnapshot([],{},{},nv).roads.find(r=>r.id==='nv:SR-431').status,'clear');
 });
+
+test('Nevada route-only mirror recovers a lost corridor without promoting earlier restrictions',async()=>{
+ const get=async url=>{
+  const u=new URL(url);
+  if(!u.pathname.endsWith('/RoadConditions'))return mock([])(url);
+  const query=JSON.parse(u.searchParams.get('query'));
+  if(query.search.value!=='I-580'||u.hostname!=='prod-nv.ibi511.com')throw Error('missing');
+  return mock([{...road,lastUpdated:'12/28/26, 2:00 PM',primaryCondition:'Chains required'}])(url);
+ };
+ const g=(await fetchNVEvidence(get,null,now)).groups.find(g=>g.route==='I-580');
+ assert.match(g.retrievalMode,/route-specific 511 production mirror/);
+ assert.equal(g.counts.current,0);assert.equal(g.counts.expired,1);
+});

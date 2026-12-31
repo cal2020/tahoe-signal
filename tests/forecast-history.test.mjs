@@ -374,3 +374,40 @@ test('elapsed forecast advances after resort reports and retains a separate stor
  assert.match(render({storm:2},25),/same complete interval/);
  assert.doesNotMatch(render({storm:2},28),/At resort report/);
 });
+
+test('opening issue sibling survives rotation and later dated forecasts stay separate from original',async()=>{
+ const db=database(),active={...warning,expires:at(36)};
+ const first=await fetchForecastBand(db,feed(0,1,[active]),'upper',now);
+ const record=first.reports[0].history[0],scope='forecast:'+record.id+':upper:'+record.key+':';
+ // Simulate a legacy aggregate with its exact first interval under another advisory.
+ db.sql.prepare("UPDATE evidence_cache SET payload=json_set(json_remove(payload,'$.originalIntervals'),'$.windows',json_array(json_extract(payload,'$.original'))) WHERE cache_key LIKE ?").run(scope+'%');
+ const sibling={...record,eventId:'another',original:null,windows:[{start:at(12),end:at(18),inches:1}]};
+ db.sql.prepare('INSERT INTO evidence_cache VALUES(?,?,?)').run(scope+'issue:'+at(0)+'|other',JSON.stringify(sibling),at(0));
+ await fetchForecastBand(db,feed(1,2,[active]),'upper',now+hour);
+ for(let i=13;i<=26;i++)await fetchForecastBand(db,feed(i,4,[active]),'upper',now+i*hour);
+ const r=(await fetchForecastBand(db,feed(26,4,[active]),'upper',now+26*hour)).reports[0];
+ const app=page({now:at(26)});await app.settle();
+ const show=grid=>app.run(`(()=>{const grid=${JSON.stringify(grid)};return wxExpectedSoFar({grid},wxOriginal(grid))})()`);
+ assert.match(show(r),/1″.*Original issue/);
+ const without={...r,history:r.history.filter(h=>h.eventId!=='another')};
+ assert.match(show(without),/Original within-storm amounts not archived.*Separate pre-storm forecast.*4″/);
+ const noEarly={...without,history:without.history.filter(h=>h.issue!==at(1))};
+ assert.doesNotMatch(show(noEarly),/Separate pre-storm forecast|4″/);
+ assert.doesNotMatch(show({...noEarly,history:[...noEarly.history,{...sibling,key:'wrong'}]}),/1″/);
+});
+
+test('unrounded opening grid recovers a lost interval index only with a complete matching source record',async()=>{
+ const db=database();
+ await fetchForecastBand(db,feed(0,0.16,[warning]),'upper',now);
+ const row=db.sql.prepare("SELECT payload FROM evidence_cache WHERE cache_key LIKE 'forecast:kirkwood:upper:%:original:%' AND json_extract(payload,'$.issue')=?").get(at(0));
+ const original=JSON.parse(row.payload),{restoreOriginalWindows}=await import('../worker/forecast-history.js');
+ assert.equal(original.originalIntervals.length,4);
+ assert.deepEqual(restoreOriginalWindows(original).map(w=>w.inches),[0.2,0.3,0.5,0.6]);
+ for(const intervals of [original.originalIntervals.slice(1),original.originalIntervals.slice(0,-1),[...original.originalIntervals].reverse(),original.originalIntervals.map(w=>({...w,inches:1}))]){
+  assert.deepEqual(restoreOriginalWindows({...original,originalIntervals:intervals}),[]);
+ }
+ db.sql.exec("UPDATE evidence_cache SET payload=json_set(payload,'$.windows',json('[]')) WHERE cache_key LIKE 'forecast:kirkwood:upper:%' AND json_type(payload,'$.originalIntervals')='array'");
+ const next=await fetchForecastBand(db,feed(1,3,[warning]),'upper',now+hour);
+ const recovered=next.reports[0].history.find(e=>e.issue===at(0));
+ assert.equal(recovered.windows.find(w=>w.end===at(24)).inches,0.3);
+});
