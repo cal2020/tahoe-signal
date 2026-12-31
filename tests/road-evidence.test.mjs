@@ -163,3 +163,41 @@ test('missing Nevada listing keeps the previous inventory as explicitly unverifi
  assert.equal(g.unavailable,true);assert.equal(g.counts.current,0);assert.equal(g.counts.expired,1);
  assert.equal(g.segments[0].missingFromLatest,true);assert.equal(g.segments[0].observedAt,'2026-12-29T01:49:00.000Z');
 });
+
+const madisHeader='STAID,OBDATE,OBTIME,PVDR,SUBPVDR,LAT,D,LON,D,RDT1,D,RDT2,D,RDT3,D,RDT4,D,';
+const madisRow=(id='CD043',date='12/29/2026',time='02:01',provider='CADOT',lat='38.7738',lon='-120.4710',kelvin='276.85',qc='V')=>[id,date,time,provider,'',lat,'Z',lon,'Z',kelvin,qc,'-99999','Z','-99999','Z','-99999','Z',''].join(',');
+const madisHTML=(...rows)=>'<html><body><PRE>'+[madisHeader,...rows].join('\n')+'</PRE></body></html>';
+test('NOAA alternate pavement temperatures require exact provider, station, time, and V quality flag',async()=>{
+ const {parseMadisPavement,madisPavementURL}=await import('../worker/road-evidence.js');
+ const url=new URL(madisPavementURL());
+ assert.deepEqual(url.searchParams.getAll('nvars'),['LAT','LON','RDT1','RDT2','RDT3','RDT4']);
+ assert.equal(url.searchParams.get('qctype'),'1');
+ const rows=parseMadisPavement(madisHTML(madisRow(),madisRow('CD041','12/29/2026','02:00','CADOT','39.1936','-120.1039','273.149994','Q'),madisRow('CD025','12/29/2026','02:00','OTHER','39.2834','-120.7031'),madisRow('CD027','12/29/2026','02:06','CADOT','39.3391','-120.3478'),madisRow('CD029','12/29/2026','02:00','CADOT','39.3391','-120.3478')),[],now);
+ assert.equal(rows.length,2);
+ assert.equal(rows[0].reason,'no quality-passing temperature');
+ assert.deepEqual(rows[1].probes,[{sensor:1,surfaceF:38.7}]);
+ assert.equal(rows[1].observedAt,'2026-12-29T02:01:00.000Z');
+ assert.equal(parseMadisPavement(madisHTML(madisRow()),[{key:'rwis:CD043',reason:'sensor error'}],now)[0].probes.length,0);
+ assert.equal(parseMadisPavement(madisHTML(madisRow()),[{key:'rwis:CD043',reason:'expired',hardwareFault:true,observedAt:'2026-12-29T01:25:00Z'}],now)[0].probes.length,0);
+ assert.equal(parseMadisPavement(madisHTML(madisRow(),madisRow('CD043','12/29/2026','02:01','CADOT','38.7738','-120.4710','275.00')),[],now)[0].reason,'conflicting NOAA rows');
+ assert.equal(parseMadisPavement(madisHTML(madisRow('CD043','12/29/2026','01:25')),[],now)[0].reason,'older than 30 minutes');
+ assert.throws(()=>parseMadisPavement('<PRE>no observations</PRE>',[],now));
+});
+test('NOAA temperatures stay outside primary pavement coverage, with explicit UI and failure states',async()=>{
+ const data=await fetchRoadPavement(fail,async url=>{if(url.includes('madis-data'))return madisHTML(madisRow());throw Error('outage')},null,now);
+ assert.equal(data.coverage.current,0);
+ assert.equal(data.coverage.total,12);
+ assert.equal(data.madis.currentTemperatureCount,1);
+ assert.ok(data.points.every(p=>p.unavailable&&!p.conditions.length));
+ const p=page();p.run('Date.now=()=>'+now+'; window.sample='+JSON.stringify(data));
+ const markup=p.run('madisPavementMarkup(window.sample)');
+ assert.match(markup,/1 quality-checked, 1 stations returned/);
+ assert.match(markup,/38\.7°F/);
+ assert.match(markup,/Hardware status unconfirmed/);
+ assert.match(markup,/does not confirm ice or traction/);
+ p.run('Date.now=()=>'+(now+1800001));
+ assert.doesNotMatch(p.run('madisPavementMarkup(window.sample)'),/38\.7°F/);
+ const lost=await fetchRoadPavement(fail,fail,null,now);
+ assert.equal(lost.madis.unavailable,true);
+ assert.equal(lost.madis.currentTemperatureCount,0);
+});

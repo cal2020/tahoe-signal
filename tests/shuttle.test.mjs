@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {parseKingsburyTimetable,fetchShuttleTimetable,HEAVENLY_SHUTTLE_SOURCE} from '../worker/shuttle.js';
+import {parseKingsburyTimetable,fetchShuttleTimetable,HEAVENLY_SHUTTLE_SOURCE,parseMountaineerSchedule,fetchMountaineerSchedule,MOUNTAINEER_SCHEDULE_SOURCE} from '../worker/shuttle.js';
 import {page} from './page-harness.mjs';
 const now='2026-12-30T18:00:00Z';
 const table=(rows)=>'<table><thead><tr>'+['Transit Center','Boulder Lodge','Stagecoach Lodge','Boulder Lodge (Return)'].map(x=>'<th>'+x+'</th>').join('')+'</tr></thead><tbody>'+rows.map(r=>'<tr>'+r.map(x=>'<td>'+x+'</td>').join('')+'</tr>').join('')+'</tbody></table>';
@@ -49,5 +49,64 @@ test('deployed Worker bundle serves the timetable endpoint, not just the importe
   const data=await response.json();
   assert.equal(data.kind,'printed-timetable');assert.equal(data.dateConfirmed,false);
   assert.deepEqual(data.rows.at(-1),[1020,1035,1050,1055]);
+ }finally{globalThis.fetch=before}
+});
+
+// Minimal representation of the official page's rendered 2026–27 columns.
+// Values are published schedule facts, not inferred trip or service status.
+const mountaineerFixture=`<h5>Winter 2026-27 Operating Schedule</h5><p>DECEMBER 5, 2026 - APRIL 18, 2027</p>
+<h4>Olympic Valley</h4><h4>Alpine Meadows</h4><h4>Between the two valleys</h4>
+<h6>Daily 7am-11pm</h6><p>Also: New Year&#39;s Eve 11pm-2am</p>
+<h6>Thurs-Monday 7am-11pm</h6><p>Also: Tues &amp; Wednesday 7am-11pm: Dec 22-23, 2026 Dec 29-30, 2026 Feb 16-17, 2027 New Year&#39;s Eve 11pm-2am</p>
+<h6>Daily 5pm-11pm</h6><p>Also: New Year&#39;s Eve 11pm-2am</p><p>Use the Base to Base Gondola daily 9am-4pm.</p>
+<h6>IMPORTANT NOTE!</h6><p>Mountaineer's Operating Schedule is subject to change without notice.</p>`;
+test('Mountaineer cross-valley published hours are distinct from within-valley service, and New Year closes next day',async()=>{
+ const value=await fetchMountaineerSchedule(async url=>{assert.equal(url,MOUNTAINEER_SCHEDULE_SOURCE);return mountaineerFixture},Date.parse(now));
+ assert.equal(value.kind,'published-service-window');assert.equal(value.liveServiceConfirmed,false);assert.equal(value.rideConfirmed,false);
+ assert.deepEqual([value.seasonStart,value.seasonEnd,value.opens,value.closes],['2026-12-05','2027-04-18',1020,1380]);
+ assert.deepEqual(value.exception,{date:'2026-12-31',closes:1560});
+});
+test('Mountaineer altered column sequence, invalid season, ambiguous duplicate or missing source notice yields no window',async()=>{
+ for(const html of [
+  mountaineerFixture.replace('<h4>Alpine Meadows</h4><h4>Between the two valleys</h4>','<h4>Between the two valleys</h4><h4>Alpine Meadows</h4>'),
+  mountaineerFixture.replace('APRIL 18','APRIL 31'),mountaineerFixture.replace('2026-27','2026-28'),
+  mountaineerFixture.replace('Daily 5pm-11pm','Daily 11pm-5pm'),
+  mountaineerFixture.replace('Daily 5pm-11pm','Daily 5pm-10pm'),
+  mountaineerFixture.replace('Operating Schedule is subject to change without notice','Other information'),
+  mountaineerFixture+mountaineerFixture,'<p>not available</p>'
+ ])assert.equal(parseMountaineerSchedule(html),null);
+ assert.equal((await fetchMountaineerSchedule(async()=>{throw Error('outage')},Date.parse(now))).unavailable,true);
+});
+test('Mountaineer UI checks direction and window; no live ride promise or closed-day comparison',async()=>{
+ const p=page({now});await p.settle();
+ const data=await fetchMountaineerSchedule(async()=>mountaineerFixture,Date.parse(now));
+ p.run('mountaineerRead.data='+JSON.stringify(data));
+ p.run("tripBudget.startBack='16:00';tripBudget.transfer='15';tripBudget.reserve='15'");
+ const render=(base='alpine',mode='live',blocked=false,day="dayPlanToday()",conditional=false)=>p.run("mountaineerReturn('"+base+"',"+day+",{mode:'"+mode+"',conditional:"+conditional+"},"+blocked+")");
+ assert.match(render(),/Olympic Valley · across from CoffeeBar → Alpine Lodge/);
+ assert.match(render('valley'),/Alpine Lodge · breezeway → Olympic Valley/);
+ assert.match(render(),/Published cross-valley window: 5:00 PM PT – 11:00 PM PT/);
+ assert.match(render(),/before this cross-valley service window/);
+ assert.match(render('alpine','conditional',false,"'2026-12-31'"),/5:00 PM PT – 2:00 AM PT next day.*New Year’s Eve/);
+ assert.doesNotMatch(render('alpine','conditional',false,"'2026-12-31'"),/falls within/);
+ p.run("tripBudget.startBack='17:15'");assert.match(render(),/falls within the published window, but no vehicle or seat is confirmed/);
+ assert.doesNotMatch(render('alpine','shut'),/falls within/);
+ assert.doesNotMatch(render('alpine','live',true),/falls within/);
+ assert.doesNotMatch(render('alpine','live',false,"dayPlanToday()",true),/falls within/);
+ p.run("tripBudget.startBack='22:45'");assert.match(render(),/at or after the published closing time/);
+ assert.match(render('valley','live',false,"'2027-04-19'"),/No published seasonal window/);
+ p.run("tripBudget.reserve=''");assert.match(render(),/Enter Start transfer/);
+ p.clock.now+=31*60000;assert.match(render(),/unavailable or older/);assert.doesNotMatch(render(),/Published cross-valley window/);
+});
+test('built Worker serves official Mountaineer service-window API',async()=>{
+ const {execFileSync}=await import('node:child_process');
+ execFileSync(process.execPath,['build.mjs']);
+ const {default:worker}=await import('../dist/server/index.js?mountaineer-bundle');
+ const before=globalThis.fetch;
+ try{
+  globalThis.fetch=async url=>{assert.equal(String(url),MOUNTAINEER_SCHEDULE_SOURCE);return new Response(mountaineerFixture)};
+  const response=await worker.fetch(new Request('https://site.test/api/mountaineer-schedule'),{});
+  assert.equal(response.status,200);
+  const data=await response.json();assert.equal(data.kind,'published-service-window');assert.equal(data.opens,1020);assert.equal(data.liveServiceConfirmed,false);
  }finally{globalThis.fetch=before}
 });
