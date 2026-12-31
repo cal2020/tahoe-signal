@@ -172,7 +172,7 @@ export function parseChpDispatch(xml,now=Date.now()){
    const owner=id.slice(6,8)+'CC',scope=chpScope(Object.hasOwn(CHP_CENTERS,owner)?owner:center,area,route.road,location);
    if(!scope)continue;
    if(!type||!reportedAt||Date.parse(reportedAt)>now+300000||location.length>200||type.length>100){malformed++;continue}
-   const row={id,center:Object.hasOwn(CHP_CENTERS,owner)?owner:center,area,...route,location,type,reportedAt,scope,sourceUrl:CHP_URL+'?id='+id,fallbackSource:CHP_DISPATCH};
+   const row={id,listedBy:center,center:Object.hasOwn(CHP_CENTERS,owner)?owner:center,area,...route,location,type,reportedAt,scope,sourceUrl:CHP_URL+'?id='+id,fallbackSource:CHP_DISPATCH};
    const detail=dispatchDetail(log,row,now);if(detail)row.detail=detail;
    if(rows.has(id)){malformed++;continue}rows.set(id,row);
   }
@@ -193,7 +193,7 @@ export function reconcileChpHistory(current,prior,now=Date.now()){
  // A healthy complete listing supersedes previous records but does not prove
  // lane reopening. In partial or failed centers retain only absent known IDs;
  // they are explicitly last seen, never active and never plotted as current.
- for(const [id,i] of known)if(!currentIds.has(id)&&current.coverage.find(c=>c.center===i.center)?.status==='ok')known.delete(id);
+ for(const [id,i] of known)if(!currentIds.has(id)&&current.coverage.find(c=>c.center===(i.listedBy||i.center))?.status==='ok')known.delete(id);
  const priorIncidents=[...known.values()].filter(i=>!currentIds.has(i.id)).map(i=>({...i,unverified:true})).sort((a,b)=>b.lastSeenAt.localeCompare(a.lastSeenAt));
  return {snapshot:{...current,priorIncidents},history:[...known.values()].slice(-150)};
 }
