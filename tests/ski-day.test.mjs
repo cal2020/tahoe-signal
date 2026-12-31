@@ -633,3 +633,32 @@ test('published trace and less-than amount remain measured qualifiers, not numer
  assert.equal(ui.run('snowStations('+JSON.stringify(report)+')')[0].last24,'Disputed');
  assert.match(ui.run('writtenSnowMarkup('+JSON.stringify(report)+')'),/Trace vs latest &lt;0.5″/);
 });
+
+test('shared Palisades Tahoe storm total revision is retained and compared once without disputing separate mountain stakes',async()=>{
+ const db=database(),start=Date.parse('2026-12-31T19:08Z'),issuedAt=new Date(start).toISOString(),source='https://www.palisadestahoe.com/mountain-information/mountain-report';
+ const raw=(m,storm,issue=issuedAt)=>{const observedAt=new Date(start+m*60000).toISOString();return {retrievedAt:observedAt,reports:['palisades','alpine'].map((id,i)=>({id,source,issuedAt:issue,observedAt,stations:[{name:i?'Alpine Base, el. 6950':'Palisades Base, el. 6200',last24:i?'17':'14'}],combinedTotals:{storm:String(storm),season:'176',baseRange:'65–78'}}))}};
+ await captureResortHour(db,()=>raw(0,71),()=>null,start,()=>start);
+ const between=await withSnowHistory(db,raw(20,73),start+20*60000);
+ for(const r of between.reports){
+  assert.equal(r.sameStampRevisions,undefined,'individual station readings did not change');
+  assert.equal(r.combinedRevisions[0].combinedTotals.storm,'71');
+ }
+ const now=start+3600000;
+ const receipt=await captureResortHour(db,()=>raw(60,73),()=>null,now,()=>now);
+ assert.equal(receipt.comparison.sharedSnow.state,'disputed');
+ assert.deepEqual(receipt.comparison.sharedSnow.changes.map(c=>[c.field,c.from,c.to]),[['storm','71','73']]);
+ assert.equal(receipt.comparison.changes,1,'shared publisher revision printed once, not twice');
+ for(const id of ['alpine','palisades']){
+  assert.equal(receipt.snow.find(r=>r.id===id).state,'reported','shared total does not dispute separately measured 24h');
+  assert.equal(receipt.comparison.rows.find(r=>r.id===id).snowChanges.length,0);
+ }
+ const ui=page({now:receipt.checkedAt});await ui.settle();
+ ui.run('state.latestError=false;state.latestHourly='+JSON.stringify(receipt));
+ const html=ui.run('wxHourlyReceipt()');assert.equal((html.match(/Shared Palisades Tahoe totals/g)||[]).length,1);assert.match(html,/Storm total · 71″ → 73″ · same report timestamp discrepancy/);
+ assert.equal(ui.run('sharedSnowValue('+JSON.stringify(between.reports[1])+',"storm")'),'Disputed');
+ assert.equal(ui.run('snowStations('+JSON.stringify(between.reports[1])+')')[0].last24,'17');
+ const failure=await withSnowHistory(db,{reports:['palisades','alpine'].map(id=>({id,source,unavailable:true,stations:[]}))},now+60000);
+ for(const r of failure.reports){assert.equal(r.previousReport.combinedTotals.storm,'73');assert.equal(r.previousReport.combinedRevisions[0].combinedTotals.storm,'71')}
+ const old=ui.run('retainPriorSnow('+JSON.stringify(failure.reports[1])+',[])');
+ assert.equal(old.stale,true);assert.equal(ui.run('sharedSnowValue('+JSON.stringify(old)+',"storm")'),'Disputed');
+});
