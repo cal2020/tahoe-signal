@@ -69,9 +69,10 @@ test('Dec 28 SR-89 missing checkpoints never release a closure over a surviving 
  const DB=database(),w={kind:'road',road:'89',mode:'closure'};
  const snap=async()=>pushSnapshot(w,await roadSnapshots({DB}),Date.now());
  const state=()=>DB.sql.prepare("SELECT * FROM road_state WHERE road='89'").get();
+ let sourceClock=Date.parse(now)-60000;
  const check=async(points,{failed=false,at=now,stale=false}={})=>{
   advance(DB);
-  const feed=checkpoints(now,points);
+  const feed=checkpoints(new Date(sourceClock+=1000).toISOString(),points);feed.retrievedAt=now;
   if(failed)feed.districts[0].unavailable=true;
   const report={...bulletin('89','chains','Chains are required from Bliss State Park to Truckee'),fetchedAt:at,stale};
   return runMonitor({DB},async()=>roadSnapshot([report],feed,chp()));
@@ -102,9 +103,10 @@ test('Dec 28 SR-89 missing checkpoints never release a closure over a surviving 
 test('one omitted SR-89 direction cannot disappear behind another closure, even across repeated polls',async t=>{
  clock(t);
  const DB=database(),[north,south]=bay;
+ let sourceClock=Date.parse(now)-60000;
  const check=points=>{
   advance(DB);
-  return runMonitor({DB},async()=>roadSnapshot([bulletin('89')],checkpoints(now,points),chp()));
+  return runMonitor({DB},async()=>roadSnapshot([bulletin('89')],checkpoints(new Date(sourceClock+=1000).toISOString(),points),chp()));
  };
  const state=()=>DB.sql.prepare("SELECT status,report FROM road_state WHERE road='89'").get();
  const open=p=>({...p,status:'R-0'});
@@ -129,9 +131,10 @@ test('a new SR-89 closure remains observable when another restricted checkpoint 
  clock(t);
  for(const status of ['RC','HT','R-2']){
   const DB=database(),[north,south]=bay;
+  let sourceClock=Date.parse(now)-60000;
   const check=points=>{
    advance(DB);
-   return runMonitor({DB},async()=>roadSnapshot([bulletin('89')],checkpoints(now,points),chp()));
+   return runMonitor({DB},async()=>roadSnapshot([bulletin('89')],checkpoints(new Date(sourceClock+=1000).toISOString(),points),chp()));
   };
   await check([{...north,status}]);
   assert.equal((await check([south])).changes,1);
@@ -490,4 +493,33 @@ test('scope-only SR-89 checkpoint removal does not produce a reopening, push or 
  assert.doesNotMatch(row(live,'89').report,/Hobart Mills/);
  assert.match(row(live,'89').report,/Prosser Dam Road/);
  assert.deepEqual(row(live,'89').evidence.checkedPlaces,['North · Prosser Dam Road - Truckee']);
+});
+
+test('Dec 31 I-80 truck turnaround keeps its own checkpoint identity, source clock and vehicle scope',async t=>{
+ clock(t);
+ const DB=database(),route='I-80',name='CA / NV Stateline - Gold Ranch',direction='West';
+ const point=(id,status)=>({id,route,name,direction,status});
+ const car=point('3-WAS-80-1-W-196','R-2'),max=point('3-WAS-80-1-W-196a','MAX'),truck=point('3-WAS-80-1-W-196b','TTSD'),other=point('3-WAS-80-1-W-196c','R-0');
+ const early='2026-12-28T19:18:00Z',later='2026-12-28T19:19:00Z';
+ const make=(at,points)=>roadSnapshot([bulletin('80','chains','Chains required')],checkpoints(at,points),chp());
+ const check=async(at,points)=>{advance(DB);return runMonitor({DB},async()=>make(at,points))};
+ await check(early,[car,max,truck,other]);
+ const confirmed=(await roadSnapshots({DB})).roads.find(r=>r.road==='80');
+ assert.ok(confirmed.checkpointReceipts.some(p=>p.id===truck.id&&p.line.startsWith('TTSD')));
+ const {missingRestrictions}=await import('../worker/road-snapshot.js');
+ assert.deepEqual(missingRestrictions(confirmed,row(make(later,[car,max,other]),'80')),['TTSD · West · '+name]);
+ assert.deepEqual(missingRestrictions(confirmed,row(make(early,[car,max,{...truck,status:'R-0'},other]),'80')),['TTSD · West · '+name]);
+ const partial=await check(later,[car,max,other]);assert.equal(partial.changes,0);assert.ok(partial.incomplete.includes('80'));
+ const stored=(await roadSnapshots({DB})).roads.find(r=>r.road==='80');
+ assert.match(stored.report,/Prior restriction unverified · TTSD/);
+ assert.ok(stored.checkpointReceipts.some(p=>p.id===truck.id));
+ const tta={...truck,status:'TTA'};
+ assert.equal((await check(now,[car,max,tta,other])).changes,1);
+ const active=(await roadSnapshots({DB})).roads.find(r=>r.road==='80');
+ assert.match(active.report,/TTA · West/);assert.doesNotMatch(active.report,/TTSD/);
+ const app=page({now,roads:[bulletin('80','chains','Chains required')],chains:checkpoints(now,[car,max,tta,other])});await app.settle();
+ const out=app.run("roadDisplay(state.roads.find(r=>r.id==='80'))");
+ assert.equal(out.status,'chains');assert.match(app.run("routeNoticeSummary(roadDisplay(state.roads.find(r=>r.id==='80'))).lines.join(' ')"),/All truck–trailer combinations turned back.*West.*Gold Ranch/);
+ assert.match(app.run("vehicleNotices(roadDisplay(state.roads.find(r=>r.id==='80'))).join(' ')"),/All truck–trailer combinations turned back/);
+ assert.match(app.run("formatRoadReport('TTA · West · Gold Ranch')"),/All truck–trailer combinations turned back/);
 });
