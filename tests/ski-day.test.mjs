@@ -678,3 +678,30 @@ test('shared Palisades Tahoe storm total revision is retained and compared once 
  const old=ui.run('retainPriorSnow('+JSON.stringify(failure.reports[1])+',[])');
  assert.equal(old.stale,true);assert.equal(ui.run('sharedSnowValue('+JSON.stringify(old)+',"storm")'),'Disputed');
 });
+
+test('public hourly readback joins only the matching archived slot and station report clocks',async()=>{
+ const {monitorAPI}=await import('../worker/monitor.js');
+ const db=database(),ms=Date.parse('2026-12-31T20:07:00Z'),checked=new Date(ms).toISOString(),issued='2026-12-31T14:00:00Z';
+ const fixture='<fixture>';
+ const reports=['kirkwood','heavenly','northstar','alpine','palisades','rose'].map((id,i)=>({id,source:'https://example.org/'+id,issuedAt:issued,observedAt:checked,stations:[{name:id==='northstar'?'Summit reporting':fixture,elevationFt:8000,last24:String(i),base:'65',...(id==='rose'?{newSnow:'26-28',last24:null}:{})}]}));
+ reports[2].sameStampRevisions=[{issuedAt:issued,observedAt:'2026-12-31T19:00:00Z',stations:[{name:'Summit reporting',elevationFt:8000,last24:'4'}]}];
+ const feed={retrievedAt:checked,reports};
+ await captureResortHour(db,()=>feed,()=>({reports:[{...live(checked),id:'kirkwood'}],retrievedAt:checked}),ms,()=>ms);
+ const read=async()=> (await (await monitorAPI(new Request('https://example.org/api/monitor/latest'),{DB:db})).json()).hourly;
+ const h=await read();assert.equal(h.snowMeasurementArchive,'available');
+ assert.equal(h.snow[0].stations[0].last24,'0');assert.equal(h.snow[2].sameStampRevisions[0].stations[0].last24,'4');assert.equal(h.snow[5].stations[0].last24,null);
+ const a=page({now:checked});await a.settle();a.run('state.latestError=false;state.latestHourly='+JSON.stringify(h));
+ const ui=a.run('wxHourlyReceipt()');
+ for(const value of ['24h · 0″','Snowpack depth · 65″','New snow (period unspecified) · 26-28″','Disputed · 4″ vs 2″','&lt;fixture&gt;','Raw lift list','not opening confirmation','official resort snow report'])assert.ok(ui.toLowerCase().includes(value.toLowerCase()),value);
+ assert.doesNotMatch(ui,/<fixture>|24h · 26-28″/);
+ // Poison only a paired archive clock and duplicate one area. The rest of
+ // the receipt must remain available; no value is borrowed from another row.
+ const row=db.sql.prepare("SELECT payload FROM evidence_cache WHERE cache_key='snow:2026-12-31T20'").get();
+ const archived=JSON.parse(row.payload);archived[0].issuedAt='2026-12-31T13:00:00Z';archived.push({...archived[1]});
+ db.sql.prepare("UPDATE evidence_cache SET payload=? WHERE cache_key='snow:2026-12-31T20'").run(JSON.stringify(archived));
+ const mismatch=await read();assert.equal(mismatch.snowMeasurementArchive,'partial');assert.equal(mismatch.snow[0].measurementArchive,'unverified');assert.equal(mismatch.snow[0].stations,undefined);assert.equal(mismatch.snow[1].measurementArchive,'unverified');assert.equal(mismatch.snow[2].measurementArchive,'matched');
+ a.run('state.latestHourly='+JSON.stringify(mismatch));assert.match(a.run('wxHourlyReceipt()'),/Archived measurement values not verified/);assert.doesNotMatch(a.run('wxHourlyReceipt()'),/24h · 0″/);
+ // A separate newer archive without a corresponding receipt cannot fill the missing measurements.
+ db.sql.prepare("UPDATE evidence_cache SET cache_key='snow:2026-12-31T21' WHERE cache_key='snow:2026-12-31T20'").run();
+ const missing=await read();assert.equal(missing.snowMeasurementArchive,'partial');assert.ok(missing.snow.every(r=>r.measurementArchive==='unverified'&&!r.stations));
+});

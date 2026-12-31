@@ -674,11 +674,29 @@ export async function captureResortHour(db,loadSnow,loadLifts,now=Date.now(),clo
  await archiveSnowHour(db,enrichedSnow,now,receipt);
  return receipt;
 }
-export async function latestResortHour(db){
+export async function latestResortHour(db,includeSnowEvidence=false){
  if(!db)return null;
  try{
-  const r=await db.prepare("SELECT payload FROM evidence_cache WHERE cache_key >= 'resort-hour:' AND cache_key < 'resort-hour;' ORDER BY cache_key DESC LIMIT 1").bind().first();
-  return r?JSON.parse(r.payload):null;
+  // The public receipt can include the measurements already stored for that
+  // exact slot. A single bounded canonical-key join, not a history scan or
+  // a source refresh, keeps readback immutable even after a later report.
+  const latest="SELECT cache_key,payload FROM evidence_cache WHERE cache_key >= 'resort-hour:' AND cache_key < 'resort-hour;' ORDER BY cache_key DESC LIMIT 1";
+  const sql=includeSnowEvidence?"SELECT h.cache_key,h.payload,s.payload AS snow_payload FROM ("+latest+") h LEFT JOIN evidence_cache s ON s.cache_key='snow:'||substr(h.cache_key,length('resort-hour:')+1)":latest;
+  const r=await db.prepare(sql).bind().first();
+  if(!r)return null;
+  const receipt=JSON.parse(r.payload);
+  if(!includeSnowEvidence)return receipt;
+  let archived=null;
+  try{if(Array.isArray(receipt.snow)&&r.cache_key==='resort-hour:'+hourSlot(Date.parse(receipt.slot)))archived=JSON.parse(r.snow_payload||'null')}catch{}
+  const unique=(rows,id)=>{const matches=Array.isArray(rows)?rows.filter(v=>v?.id===id):[];return matches.length===1?matches[0]:null};
+  if(!Array.isArray(receipt.snow))return {...receipt,snowMeasurementArchive:'unavailable'};
+  const snow=receipt.snow.map(row=>{
+   const a=unique(archived,row.id);
+   const matched=unique(receipt.snow,row.id)&&a&&a.source===row.source&&a.issuedAt===row.issuedAt&&a.observedAt===row.observedAt&&Array.isArray(a.stations);
+   if(!matched)return {...row,measurementArchive:'unverified'};
+   return {...row,measurementArchive:'matched',stations:a.stations,...(a.sameStampRevisions?.length?{sameStampRevisions:a.sameStampRevisions}:{}),...(a.writtenSnow?{writtenSnow:a.writtenSnow}:{})};
+  });
+  return {...receipt,snow,snowMeasurementArchive:snow.length===hourAreas.length&&hourAreas.every(id=>unique(snow,id)?.measurementArchive==='matched')?'available':'partial'};
  }catch{return null}
 }
 // Retain public resort measurements obtained between hourly samples. Keep

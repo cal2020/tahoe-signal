@@ -133,6 +133,7 @@ export function stormWatchReceiptCoverage(body,now=Date.now()){
  });
  const archives={
   snow:hourFresh&&h?.snowForegroundArchive==='available'?'available':'unverified',
+  measurements:hourFresh&&h?.snowMeasurementArchive==='available'&&AREAS.every(id=>{const {row}=unique(h.snow,r=>r?.id===id);return row?.measurementArchive==='matched'&&Array.isArray(row.stations)})?'available':'unverified',
   operations:hourFresh&&h?.operationForegroundArchive==='available'?'available':'unverified',
   sharedSnow:previousHour&&h?.comparison?.sharedSnow?.state==='compared'?'compared':h?.comparison?.sharedSnow?.state==='disputed'?'disputed':'unverified'
  };
@@ -141,7 +142,7 @@ export function stormWatchReceiptCoverage(body,now=Date.now()){
  const gaps=asArray(r?.gaps),resortGaps=asArray(r?.resortGaps);
  const roadComparison=receiptFresh&&fresh(r?.finished,now,600000)&&r?.status==='ok'&&r?.comparisonComplete===true&&Array.isArray(r.gaps)&&gaps.length===0&&Array.isArray(r.resortGaps)&&resortGaps.length===0;
  const allSnow=areas.every(a=>a.snow.state==='reported'),allLifts=areas.every(a=>a.lift.state==='reported'&&a.terrain==='reported'),allCompared=previousHour&&h?.comparison?.state==='compared'&&areas.every(a=>a.comparison==='compared');
- const full=hourFresh&&allSnow&&allLifts&&allCompared&&forecasts.every(x=>x.state==='ok')&&discussions.every(d=>d.state==='reported')&&roadComparison&&allCameras&&allWritten&&archives.snow==='available'&&archives.operations==='available'&&archives.sharedSnow==='compared';
+ const full=hourFresh&&allSnow&&allLifts&&allCompared&&forecasts.every(x=>x.state==='ok')&&discussions.every(d=>d.state==='reported')&&roadComparison&&allCameras&&allWritten&&archives.snow==='available'&&archives.measurements==='available'&&archives.operations==='available'&&archives.sharedSnow==='compared';
  return {status:full?'receipt-coverage-verified':'receipt-coverage-incomplete',
   scope:'Stored source coverage only; independent observations, forecast accuracy, road passage and site UI still require separate verification.',
   retrievedAt:date(body?.retrievedAt),hourlyAt:date(h?.checkedAt),previousHour:previousHour?date(h.comparison.previousSlot):null,
