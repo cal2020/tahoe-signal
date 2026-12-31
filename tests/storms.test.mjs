@@ -220,3 +220,17 @@ test('after-alert snowfall uses only complete published intervals after the exac
  assert.equal(read(short.concat(short[3])).inches,5);
  assert.equal(read([...short,{...short[3],value:55}]).inches,null);
 });
+
+test('regional discussion retains qualified travel lull and later storm outlook from the same official issue, not a previous product',async()=>{
+ const {stormDiscussion}=await import('../worker/storms.js');
+ const content={REV:'.KEY MESSAGES...\nSnow and wind ease Thursday.\n&&\n.DISCUSSION...\nThursday afternoon is a lull. Mountain travel remains severely hazardous. It will not offer much of a travel window.\n\nBut Wait... There\'s More:\n\nAnother storm arrives Sunday morning with colder temperatures.\n&&\n.PREV DISCUSSION...\nAnother storm will never arrive.',
+ STO:'.KEY MESSAGES...\nHeavy snow.\n&&\n.DISCUSSION...\nVery heavy snowfall with blizzard conditions along I-80 and Hwy 50. Mountain travel should be avoided.\n\n...Next Weekend and Beyond...\nLong term guidance suggests impactful snow with probabilities of two feet around 60 to 80 percent in the Sierra.\n&&',
+ MTR:'.KEY MESSAGES...\nRain.\n&&\n.SHORT TERM...\nNorth Bay flood advisories are in effect.\n&&\n.LONG TERM...\nConditions briefly dry out Saturday, with another system Sunday. Flooding concerns remain elevated.\n\nFrom the previous forecaster: rain forecast for June.\n&&'};
+ for(const office of Object.keys(content)){
+  const d=await stormDiscussion(office,()=>({productCode:'AFD',issuingOffice:'K'+office,issuanceTime:at(2),productText:content[office]}),base+7*hour);
+  assert.equal(d.unavailable,false);assert.equal(d.travel.length,1);assert.equal(d.later.length,1);
+  assert.doesNotMatch(JSON.stringify(d),/never arrive|rain forecast for June/);
+  assert.match(d.travel[0],office==='REV'?/not offer much of a travel window/:office==='STO'?/Mountain travel should be avoided/:/North Bay flood/);
+  assert.match(d.later[0],office==='REV'?/Sunday morning/:office==='STO'?/60 to 80 percent/:/another system Sunday/);
+ }
+});

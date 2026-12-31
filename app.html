@@ -5324,13 +5324,35 @@ function wxSeparateSources(){
  const wind=(typeof operationsNews!=='undefined'?operationsNews?.observations:[])||[];
  return '<div class="wx-coverage">'+blog+local+wxVolunteerSnow(data,stale)+wxSnowLab(data,stale)+wind.map(o=>'<article class="wx-regional"><h3>Resort-observed wind</h3><p><strong>'+esc(o.mph)+' mph gust · '+esc(o.place)+'</strong></p>'+wxSmall('Published '+dateTime(o.issuedAt)+' · observation time not supplied')+wxLink(o.source,'Official operations report')+'</article>').join('')+'</div>';
 }
+const wxOfficeName=key=>'NWS '+(key==='REV'?'Reno':key==='MTR'?'Bay Area / Monterey':'Sacramento');
+function wxDiscussionReceipt(){
+ const rows=state.latestForecastSweep?.discussions;
+ if(!Array.isArray(rows))return '<small class="wx-note">Regional discussion background checks not yet available.</small>';
+ const label=d=>d.state==='missing'?'missing':state.latestError||!mapFresh(d.checkedAt,30)?'current check unverified':({'reported':'reported','disputed':'same-issue discrepancy','missing':'missing','unavailable':'unavailable','stale':'stale'})[d.state]||'unknown';
+ const compare=d=>({'same-issue':'Same issued excerpts','new-issue-same-excerpts':'New issuance · excerpts unchanged','new-issue-revised-excerpts':'New issuance · excerpts revised','same-clock-conflict':'Same issue · reports differ'})[d.comparison]||'Prior comparison unverified';
+ const count=rows.filter(d=>label(d)==='reported').length;
+ return '<details class="wx-note"><summary>Regional discussion checks · '+count+'/3 current</summary>'+rows.map(d=>'<div><strong>'+esc(wxOfficeName(d.office))+'</strong> · '+esc(label(d))+(d.issuedAt?' · issued '+esc(dateTime(d.issuedAt)):'')+(d.checkedAt?' · checked '+esc(dateTime(d.checkedAt)):'')+(label(d)==='reported'||label(d)==='same-issue discrepancy'?' · '+esc(compare(d)):'')+(d.previousIssuedAt?' · vs '+esc(dateTime(d.previousIssuedAt)):'')+'</div>').join('')+'<small>Compares the published discussion excerpts, not a declaration of unchanged roads or snowfall.</small></details>';
+}
 function wxDiscussion(){
- const offices=wxState.data?.discussions||[];
+ const offices=wxState.data?.discussions||[],archive=state.latestForecastSweep?.discussions||[];
+ const fields=d=>JSON.stringify([d?.summary||'',d?.outlook||'',d?.travel||[],d?.travelCaution||null,d?.later||[]]);
  return '<div class="wx-coverage">'+['REV','STO','MTR'].map(key=>{
-  const d=offices.find(o=>o.office===key),name='NWS '+(key==='REV'?'Reno':key==='MTR'?'Bay Area / Monterey':'Sacramento');
-  return '<article class="wx-regional"><h2>'+wxLink(d?.source||'https://www.weather.gov/'+key.toLowerCase()+'/',name)+'</h2>'+wxSmall(d?.issuedAt?((d.stale||wxState.failed?'Earlier discussion · ':'Issued ')+dateTime(d.issuedAt)):wxState.busy?'Checking forecast discussion…':'Discussion unavailable')+
-   (d?.outlook?'<p><strong>Regional snow probabilities</strong>'+esc(d.outlook)+'</p>':'')+
-   (d?.summary?'<p>'+esc(d.summary).replace(/\s+\*\s+/g,'<br><br>')+'</p>':'')+'</article>';
+  const live=offices.find(o=>o.office===key),saved=archive.find(o=>o.office===key);
+  const savedUsable=saved?.issuedAt&&saved.summary&&!saved.unavailable;
+  const fromArchive=savedUsable&&(!live?.issuedAt||live.unavailable||wxState.failed||Date.parse(saved.issuedAt)>Date.parse(live.issuedAt));
+  const d=fromArchive?saved:live;
+  const conflict=savedUsable&&saved?.issuedAt===d?.issuedAt&&(saved.state==='disputed'||(!fromArchive&&fields(saved)!==fields(live)));
+  const competing=conflict?(saved.state==='disputed'?saved.previousExcerpts:saved):null;
+  const excerpts=(row,label)=>row?.length?'<details><summary>'+esc(label)+'</summary>'+row.map(v=>'<p>'+esc(v)+'</p>').join('')+'</details>':'';
+  const raw=d?.productSource&&/^https:\/\/api\.weather\.gov\/products\/[a-f0-9-]{36}$/i.test(d.productSource)?'<small><a target="_blank" rel="noopener" href="'+esc(d.productSource)+'">Exact issued bulletin (raw data)</a></small>':'';
+  return '<article class="wx-regional"><h2>'+wxLink(d?.source||'https://www.weather.gov/'+key.toLowerCase()+'/',wxOfficeName(key))+'</h2>'+wxSmall(d?.issuedAt?((fromArchive?'Archived discussion · ':d.stale||wxState.failed?'Earlier discussion · ':'Issued ')+dateTime(d.issuedAt)):wxState.busy?'Checking forecast discussion…':'Discussion unavailable')+
+   (d?.checkedAt?wxSmall('Source checked '+dateTime(d.checkedAt)):'')+(fromArchive?wxSmall('Live read did not verify this newer or archived issue. Check official source for updates.'):'')+
+   (conflict?'<p class="notice">Conflicting excerpts at the same issue time. Check the official bulletin; do not infer travel clearance.</p>':'')+
+   (d?.outlook?'<p><strong>Regional snow probabilities</strong> '+esc(d.outlook)+'</p>':'')+
+   (d?.summary?'<p>'+esc(d.summary).replace(/\s+\*\s+/g,'<br><br>')+'</p>':'')+
+   (d?.travelCaution?'<p><strong>Travel caution:</strong> '+esc(d.travelCaution)+'</p>':'')+excerpts(d?.travel,'Travel hazards and timing')+excerpts(d?.later,'Later storm outlook')+
+   (competing?excerpts([competing.summary,...(competing.travel||[]),...(competing.later||[])].filter(Boolean),'Competing same-issue excerpts'):'')+
+   (d?.summary?wxSmall('Regional forecast discussion, not a road report or ski-area measurement.'):'')+raw+'</article>';
  }).join('')+'</div>';
 }
 function recentCheckStatus(){
@@ -5415,7 +5437,7 @@ function wxRecent(showLog=true){
   if(seen.has(key))return false;seen.add(key);return true;
  });
  const status=recentCheckStatus();
- const note='<p class="wx-note">'+esc(status)+(showLog?' · <button class="wx-link" data-go="history">Activity log</button>':'')+'</p><small class="wx-note">The change archive tracks roads and four resort feeds (Palisades combined). Separate hourly snow and lift source checks cover all six ski areas.</small>'+wxApproach88Receipt()+wxRoadGaps()+wxHourlyReceipt()+'';
+ const note='<p class="wx-note">'+esc(status)+(showLog?' · <button class="wx-link" data-go="history">Activity log</button>':'')+'</p><small class="wx-note">The change archive tracks roads and four resort feeds (Palisades combined). Separate hourly snow and lift source checks cover all six ski areas.</small>'+wxApproach88Receipt()+wxRoadGaps()+wxHourlyReceipt()+wxDiscussionReceipt()+'';
  if(!events.length)return note;
  const mountain=e=>String(e.id||'').startsWith('resort:')||!!e.categories?.some(c=>c!=='roads');
  const card=e=>{

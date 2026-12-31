@@ -161,9 +161,9 @@ async function stormAlerts(s,fetchJSON,now){
  return result;
 }
 
-async function stormDiscussion(office,fetchJSON,now){
+export async function stormDiscussion(office,fetchJSON,now){
  const source='https://forecast.weather.gov/product.php?site='+office+'&issuedby='+office+'&product=AFD&format=CI&version=1&glossary=0';
- const empty={office,source,summary:'',outlook:'',issuedAt:null,unavailable:true,stale:true};
+ const empty={office,source,summary:'',outlook:'',travel:[],travelCaution:null,later:[],productSource:null,issuedAt:null,checkedAt:stormISO(now),unavailable:true,stale:true};
  try{
   const p=await fetchJSON('https://api.weather.gov/products/types/AFD/locations/'+office+'/latest');
   const issuedAt=stormDate(p?.issuanceTime);
@@ -171,11 +171,12 @@ async function stormDiscussion(office,fetchJSON,now){
   // Forecast offices sometimes append yesterday's key messages beneath today's
   // update. Never extract an old section under the new issuance timestamp.
   const text=p.productText.replace(/\r/g,'').split(/^\.(?:PREV(?:IOUS)?|PRIOR) DISCUSSION\b/im)[0];
-  const parts=text.split(/^\.(KEY MESSAGES|SYNOPSIS|UPDATE|DISCUSSION|SHORT TERM)\.{2,}/im);
-  const section=['KEY MESSAGES','SYNOPSIS','UPDATE','DISCUSSION','SHORT TERM'].map(name=>{
+  const parts=text.split(/^\.(KEY MESSAGES|SYNOPSIS|UPDATE|DISCUSSION|SHORT TERM|LONG TERM)\.{2,}/im);
+  const sectionFor=name=>{
    const i=parts.findIndex((value,index)=>index%2===1&&value.toUpperCase()===name);
    return i<0?'':parts[i+1].split(/^&&|^\.[A-Z]|^\$\$/m)[0].trim();
-  }).find(Boolean);
+  };
+  const section=['KEY MESSAGES','SYNOPSIS','UPDATE','DISCUSSION','SHORT TERM'].map(sectionFor).find(Boolean);
   const raw=stormText(section,12000).replace(/^[*-]\s*/,'');
   // With long-form updates preserve complete NWS sentences about the Sierra or
   // mountain snow, rather than clipping the first paragraph about valley weather.
@@ -186,7 +187,30 @@ async function stormDiscussion(office,fetchJSON,now){
   // never attach these probabilities to individual resort grids.
   const probability=text.match(/^\s*Snow Probabilities:\s*\n((?:[ \t]*[*-][^\n]*\n?)+)/im)?.[1];
   const outlook=probability?.split('\n').filter(line=>/Tahoe|Sierra|passes|crest/i.test(line)&&/%/.test(line)).map(line=>line.replace(/^\s*[*-]\s*/,'' )).join(' · ')||'';
-  return {...empty,issuedAt,summary,outlook:stormText(outlook,500),stale:now-Date.parse(issuedAt)>18*STORM_HOUR,unavailable:!summary};
+  // Preserve meaningful travel qualifications and the published later
+  // outlook from the SAME issuance, not just its headline key messages.
+  // Output complete paragraphs/sentences, never computed route guidance.
+  const paragraphs=value=>value.split(/\n\s*\n/).map(v=>stormText(v,4000).replace(/^\s*[*-]\s*/,'' )).filter(Boolean);
+  const complete=(value,max=800)=>{
+   if(value.length<=max)return value;
+   const end=[...value.matchAll(/[.!?](?=\s|$)/g)].filter(m=>m.index<max).at(-1);
+   return end?value.slice(0,end.index+1):'';
+  };
+  const short=[sectionFor('UPDATE'),sectionFor('DISCUSSION'),sectionFor('SHORT TERM')].filter(Boolean).flatMap(paragraphs);
+  const travelMatch=office==='MTR'?/North Bay|San Pablo Bay|Vallejo|Solano|Sacramento|Bay Area/i: /Sierra|Tahoe|Donner|Echo Summit|mountain travel|I-80|(?:Highway|Hwy|US-) ?50|Reno|Carson|travel window/i;
+  const hazard=/travel|snow rates?|snowfall|blizzard|near.zero|visibility|gust|wind|flood|ice|freez|hail/i;
+  const travel=short.filter(v=>travelMatch.test(v)&&hazard.test(v)).sort((a,b)=>{
+   const rank=v=>/not offer much of a travel window|mountain travel|travel.*(?:hazard|discourag|avoid|impossible)|I-80|Hwy 50|North Bay.*(?:flood|hail)/i.test(v)?1:0;
+   return rank(b)-rank(a);
+  }).slice(0,2).map(v=>complete(v)).filter(Boolean);
+  const travelCaution=travel.join(' ').split(/(?<=[.!?])\s+(?=[A-Z])/).find(v=>/not offer much of a travel window|travel.*(?:highly discouraged|should be avoided|remain severely hazardous|extremely difficult|impossible)/i.test(v)&&v.length<=350)||null;
+  const discussion=sectionFor('DISCUSSION');
+  const laterHeading=discussion.match(/(?:^|\n)(?:\.{3}[^\n]*(?:Weekend and Beyond|Long Term|Next Week)[^\n]*\.{3}|But Wait[^\n]*There's More:)[^\S\n]*\n/i);
+  const laterText=sectionFor('LONG TERM')||(laterHeading?discussion.slice(laterHeading.index+laterHeading[0].length):'');
+  const laterCandidates=laterText?paragraphs(laterText.split(/(?:^|\n)From the previous forecaster:/i)[0]):short.filter(v=>/next storm|another storm|next week|long.range outlook|weekend.*(?:system|storm|snow|rain)/i.test(v));
+  const later=laterCandidates.filter(v=>/storm|snow|rain|precipitation|wet pattern|wind|flood/i.test(v)).slice(0,2).map(v=>complete(v)).filter(Boolean);
+  const productSource=/^[a-f0-9-]{36}$/i.test(p.id||'')?'https://api.weather.gov/products/'+p.id:null;
+  return {...empty,issuedAt,summary,outlook:stormText(outlook,500),travel,travelCaution,later,productSource,stale:now-Date.parse(issuedAt)>18*STORM_HOUR,unavailable:!summary};
  }catch{return empty}
 }
 
