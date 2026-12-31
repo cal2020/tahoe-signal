@@ -1,3 +1,4 @@
+import {writtenSnowPageDifference} from './written-snow.js';
 // Ski-day observations are samples of the operator's inventory, never a
 // reconstruction of unsampled hours or a promise of access tomorrow.
 const skiPT=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Los_Angeles',year:'numeric',month:'2-digit',day:'2-digit',hourCycle:'h23',hour:'2-digit',minute:'2-digit'});
@@ -149,11 +150,16 @@ function hourSourceState(report,observed,now,maxAge,hasValues){
  if(report.stale||read-issue>maxAge||now-read>600000)return 'stale';
  return hasValues?'reported':'not-reported';
 }
+const writtenConflict=r=>!!r?.writtenSnow?.differences?.some(d=>d.reason==='conflict');
+const unresolvedWritten=r=>!!(r?.writtenDifference||writtenSnowPageDifference(r?.writtenSnow)||r?.writtenConflict||writtenConflict(r));
+const verifiedSnowRow=r=>r.state==='reported'&&!r.previousDay&&!unresolvedWritten(r);
 function hourlySnowRows(feed,now){
  return hourAreas.map(id=>{
   const r=feed?.reports?.find(p=>p.id===id),stations=r?.stations||[];
   const state=hourSourceState(r,r?.observedAt||feed?.retrievedAt,now,12*3600000,stations.some(st=>hourSnowFields.some(k=>st[k]!=null&&st[k]!=='')));
+  const writtenDifference=writtenSnowPageDifference(r?.writtenSnow);
   return {id,source:r?.source||null,issuedAt:r?.issuedAt||null,
+   ...(writtenDifference?{writtenDifference}:{}),...(writtenConflict(r)?{writtenConflict:true}:{}),
    unavailable:['missing','unavailable','time-unverified'].includes(state),stale:state==='stale',
    previousDay:!!r?.previousDay,state,observedAt:r?.observedAt||feed?.retrievedAt||null,stations,
    ...(r?.forecast?.writtenCheck?{writtenCheck:r.forecast.writtenCheck}:{}),...(r?.combinedTotals?{combinedTotals:r.combinedTotals}:{}),writtenSnow:r?.writtenSnow||null,narrative:r?.forecast?.narrative||null,
@@ -204,7 +210,7 @@ export function compareResortHours(receipt,snow,previous,priorSnow){
      const same=report.stations.find(station=>stationKey(station)===stationKey(old));
      return same&&comparisonSnowFields.some(field=>numericSnow(same[field])!==null&&numericSnow(old[field])!==null&&numericSnow(same[field])!==numericSnow(old[field]));
     })));
-    snowComplete=matched>0&&!missing&&!disputed&&a.state==='reported'&&!a.previousDay&&b.state==='reported'&&!b.previousDay&&!snowChanges.some(x=>x.kind==='disputed');
+    snowComplete=matched>0&&!missing&&!disputed&&verifiedSnowRow(a)&&verifiedSnowRow(b)&&!snowChanges.some(x=>x.kind==='disputed');
    }
   }
   if(baseline&&comparableRows(l,p)&&l.state==='reported'&&p.state==='reported'){
@@ -236,7 +242,7 @@ export async function archiveSnowHour(db,feed,now=Date.now(),receipt=null){
   for(const prefix of ['snow:','resort-hour:'])list.push(db.prepare('DELETE FROM evidence_cache WHERE cache_key >= ? AND cache_key < ?').bind(prefix,prefix+cutoff));
  }
  await db.batch(list);
- return {state:rows.every(r=>r.state==='reported'&&!r.previousDay)?'ok':'partial',count:rows.filter(r=>r.state==='reported'&&!r.previousDay).length};
+ return {state:rows.every(verifiedSnowRow)?'ok':'partial',count:rows.filter(verifiedSnowRow).length};
 }
 // A delayed scheduler tick can still capture this hour. The immutable key
 // prevents extra source polls after completion, even with no open browsers.
@@ -272,7 +278,7 @@ export async function captureResortHour(db,loadSnow,loadLifts,now=Date.now(),clo
   const read=key=>JSON.parse(res.results.find(x=>x.cache_key===key)?.payload||'null');
   receipt.comparison=compareResortHours(receipt,snowDetails,read('resort-hour:'+prior),read('snow:'+prior));
  }catch{receipt.comparison={state:'unavailable',changes:null,rows:[]}};
- receipt.state=snowRows.every(r=>r.state==='reported'&&!r.previousDay)&&liftRows.every(r=>r.state==='reported'&&r.trails)?'ok':'partial';
+ receipt.state=snowRows.every(verifiedSnowRow)&&liftRows.every(r=>r.state==='reported'&&r.trails)?'ok':'partial';
  await archiveSnowHour(db,snow,now,receipt);
  return receipt;
 }
