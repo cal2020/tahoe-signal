@@ -7,7 +7,7 @@ function fixture({outage=false,overrides={},publicWriteStatus=null,forgedIdentit
  const bodies={
   '/api/monitor/status':{canManage:false,settings:{enabled:true,emailEnabled:true,resorts:ids},email:{configured:true},lastScheduledRun:{status:'ok',started:stamp}},
   '/api/roads':{roads:['80','50','88','89','267','28'].map(id=>({id,status:'clear',report:'Official report',source:'https://roads.dot.ca.gov/?roadnumber='+id,fetchedAt:stamp}))},
-  '/api/monitor/resorts':{resorts:ids.map(id=>({id,lifts:{total:1,lifts:[{id:'1',status:'Open'}]},liftStale:false,liftObservedAt:stamp}))},
+  '/api/monitor/resorts':{resorts:ids.map(id=>({id,lifts:{total:1,issuedAt:stamp,lifts:[{id:'1',status:'Open'}]},liftStale:false,liftObservedAt:stamp}))},
   '/api/weather':{periods:[{temperature:27}]},'/api/cameras':{cameras:[{location:{route:'I-80'}}]},'/api/subscription':{signedIn:false},'/api/monitor/history':{events:[],runs:[]},
  };
  const statuses={};if(outage){for(const path of ['/api/monitor/status','/api/monitor/history']){statuses[path]=503;bodies[path]={error:'Storage limit',code:'STORAGE_LIMIT'}}bodies['/api/roads'].archiveAvailable=false;bodies['/api/monitor/resorts'].archiveAvailable=false}
@@ -40,6 +40,9 @@ test('accepted outage still rejects missing/stale roads, resort failures, and ab
   ['/api/roads',d=>d.roads[0].fetchedAt='2020-01-01T00:00:00Z'],
   ['/api/monitor/resorts',d=>d.resorts[0].lifts=null],
   ['/api/monitor/resorts',d=>d.resorts[0].liftStale=true],
+  ['/api/monitor/resorts',d=>d.resorts[0].lifts.issuedAt='2020-01-01T00:00:00Z'],
+  ['/api/monitor/resorts',d=>delete d.resorts[0].lifts.issuedAt],
+  ['/api/monitor/resorts',d=>d.resorts[0].lifts.issuedAt=new Date(now+3600000).toISOString()],
   ['/api/weather',d=>d.periods=[]],
   ['/api/cameras',d=>d.cameras=[]],
   ['/api/roads',d=>delete d.archiveAvailable],
