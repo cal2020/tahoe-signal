@@ -744,6 +744,25 @@ function reconcileCheckpointStatus(r,feed,route,closureLabel,showTime){
 // A new read from a different point cannot release a previously restricted direction.
 const deviceRoadRank={closure:4,hold:3,chains:2,advisory:1,report:0,clear:0};
 const deviceControlLines=report=>String(report||'').split('\n').map(l=>l.replace(/^Prior restriction unverified · /,'')).filter(l=>/^(RC|HT|R-[123]|MIN|MAX|TTSD|TS) · .+/.test(l));
+// Keep the point's clock separate from the highway bulletin and fetch time.
+function holdEvidence(previous,feed,route,complete){
+ const history={...previous?.holdTimes},released={...previous?.holdReleases};
+ if(complete){
+  const points=feed.data.points.filter(p=>p.route===route);
+  for(const p of points){
+   const key=checkpointPlace(p),at=checkpointTime(p);
+   if(!p.direction||!p.name||!at)continue;
+   if(p.status==='HT'){
+    if(released[key]?.end>=at||history[key]>at)continue;
+    history[key]=at;delete released[key];
+   }else if(p.status==='R-0'&&history[key]&&at>history[key]&&!points.some(q=>checkpointPlace(q)===key&&q.status!=='R-0')){
+    released[key]={start:history[key],end:at};delete history[key];
+   }
+  }
+ }
+ for(const [key,v] of Object.entries(released))if(!mapFresh(v?.end,30))delete released[key];
+ return {holdTimes:history,holdReleases:released};
+}
 function roadDisplay(r){
  const feed=supplementalState.chains,route=info[r?.id]?.label;
  const row=reconcileCheckpointStatus(r,feed,route,base=>roadStatusLabel(base),at=>dateTime(at));
@@ -752,18 +771,30 @@ function roadDisplay(r){
  const earlier=[...new Set([...deviceControlLines(previous?.report),...deviceControlLines(r.report)])];
  if(!earlier.length&&!previous)return row;
  const complete=!feed?.failed&&checkpointsVerified(r.id,feed,route);
+ const {holdTimes,holdReleases}=holdEvidence(previous,feed,route,complete);
  const checked=new Set(complete?feed.data.points.filter(p=>p.route===route).map(checkpointPlace):[]);
+ // A repeated or older R-0 cannot resolve a later observed hold.
+ for(const place of Object.keys(holdTimes))if(complete&&feed.data.points.some(p=>p.route===route&&checkpointPlace(p)===place&&p.status==='R-0'))checked.delete(place);
  const active=(row.points||[]).map(p=>p.status+' · '+checkpointPlace(p));
  const missing=earlier.filter(line=>!active.includes(line)&&!checked.has(line.slice(line.indexOf(' · ')+3)));
+ const priorNotes=missing.map(line=>{
+  const at=line.startsWith('HT · ')?holdTimes[line.slice(5)]:null;
+  return 'Prior restriction unverified · '+line+(at?' · last confirmed '+dateTime(at):'');
+ });
+ const releaseNotes=Object.entries(holdReleases).map(([place,v])=>place+' · hold observed '+dateTime(v.start)+' · R-0 observed '+dateTime(v.end)+' · exact change time unknown');
+ const evidenceNotes=[...priorNotes,...releaseNotes];
  const priorRank=Math.max(!complete?(deviceRoadRank[previous?.status]||0):0,...missing.map(line=>/^RC /.test(line)?4:/^HT /.test(line)?3:/^R-/.test(line)?2:1));
  if(priorRank>(deviceRoadRank[row.status]??0)&&priorRank>=2){
   const note='Prior restriction unverified. Check Caltrans before travel.';
-  return {...row,status:'unavailable',displayReady:true,displayLabel:'Status unknown · prior restriction unverified',report:[note,...missing].join('\n'),points:[],unverified:true};
+  return {...row,status:'unavailable',displayReady:true,displayLabel:'Status unknown · prior restriction unverified',report:[note,...evidenceNotes,...active.map(s=>'Current checkpoint · '+s)].join('\n'),points:[],unverified:true,missingControls:missing,controlGap:true};
  }
- if(!missing.length)return row;
- return {...row,missingControls:missing,displayLabel:roadStatusLabel(row)+' · other restrictions unverified'};
+ if(!evidenceNotes.length)return row;
+ return {...row,controlNotes:evidenceNotes,missingControls:missing,displayLabel:roadStatusLabel(row)+(missing.length?' · other restrictions unverified':'')};
 }
 function roadEvidence(r){
+ return (r.controlNotes||[]).map(line=>'<p>'+esc(line)+'</p>').join('')+roadEvidenceBody(r);
+}
+function roadEvidenceBody(r){
  if(!r.points?.length)return formatRoadReport(r.report);
  const detail=r.points.map(p=>'<p><strong>'+esc(p.status==='HT'?'Traffic held':p.status==='RC'?'Closed':p.description&&!p.status.startsWith('R-')?p.description:p.status)+'</strong> · '+esc(checkpointPlace(p))+'<br>'+esc(dateTime(checkpointTime(p)))+'</p>').join('');
  const text=r.corridorStatus==='clear'?'The highway bulletin lists the route as clear. QuickMap reports active checkpoints. Verify before travel.':r.report;
@@ -1697,8 +1728,10 @@ function rememberRoads(){
    supplementalState.chains.lastVerified=old;
    for(const raw of state.roads){
     const effective=roadDisplay(raw),prior=old.find(r=>r.id===raw.id);
+    const feed=supplementalState.chains,route=info[raw.id]?.label;
+    const times=holdEvidence(prior,feed,route,!!route&&checkpointsVerified(raw.id,feed,route));
     if(!effective?.fetchedAt||['loading','unavailable'].includes(effective.status)||effective.displayLabel==='Checkpoints not verified'||/prior closure or hold unverified/.test(effective.displayLabel||'')){
-     if(prior)roads.push(prior);
+     if(prior)roads.push({...prior,...times});
      continue;
     }
     const label=roadStatusLabel(effective);
@@ -1708,10 +1741,10 @@ function rememberRoads(){
     const before=deviceControlLines(prior?.report);
     if(prior&&gaps.length&&prior.status===effective.status&&decisions.every(d=>before.includes(d))&&
        before.every(d=>gaps.includes(d)||decisions.includes(d))&&prior.report.split('\n').filter(l=>l.startsWith('CHP ')).join('\n')===raw.report.split('\n').filter(l=>l.startsWith('CHP ')).join('\n')){
-      roads.push(prior);continue;
+      roads.push({...prior,...times});continue;
     }
     const report=decisions.length?[label,...decisions,...gaps.map(d=>'Prior restriction unverified · '+d),...raw.report.split('\n').filter(line=>line.startsWith('CHP ')||line.startsWith(priorIncident))].join('\n'):effective.report;
-    const item={id:raw.id,status:effective.status,report,fetchedAt:effective.fetchedAt,label};
+    const item={...times,id:raw.id,status:effective.status,report,fetchedAt:effective.fetchedAt,label};
     const checked=raw.evidence?withChpCoverage(prior,{...item,evidence:raw.evidence}):item;
     roads.push({...item,report:checked.report});
    }
@@ -2112,7 +2145,8 @@ function tripRoadMarkup(id,northern=false){
     const controls=[...new Set(local.map(p=>p.status))].map(code=>{const count=local.filter(p=>p.status===code).length;return code+' at '+count+' checkpoint'+(count===1?'':'s')}).join(' · ');
     summary='Truckee approach · '+(controls||'local checkpoints unconfirmed')+' · Full SR-89 bulletin · '+summary+(/Emerald Bay|Bliss/i.test(summary+' '+row.report)?' (Emerald Bay and Bliss are south of this approach)':'');
    }
-  }else if(row?.status==='loading')summary='Checking Caltrans…';
+  }else if(row?.controlGap){summary='Status unknown · prior restriction unverified';detail=roadEvidence(row);urgent=true}
+  else if(row?.status==='loading')summary='Checking Caltrans…';
  }else if(current&&!nv?.failed&&!group?.unavailable&&group?.segments?.length){
   const reports=group.segments,known=reports.filter(s=>!nvStale(s)&&!nvUnknown(s)),conditions=[...new Set(known.flatMap(s=>[s.status,...(s.secondary||[])]).filter(s=>s&&s!=='No Report'))];
   urgent=['closure','chains'].includes(nvHeadline(group,false).tone)||!!nvListedHeadline(group,false);const partial=reports.some(s=>nvStale(s)||nvUnknown(s));
