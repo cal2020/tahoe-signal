@@ -156,7 +156,7 @@ function hourlySnowRows(feed,now){
   return {id,source:r?.source||null,issuedAt:r?.issuedAt||null,
    unavailable:['missing','unavailable','time-unverified'].includes(state),stale:state==='stale',
    previousDay:!!r?.previousDay,state,observedAt:r?.observedAt||feed?.retrievedAt||null,stations,
-   ...(r?.combinedTotals?{combinedTotals:r.combinedTotals}:{}),writtenSnow:r?.writtenSnow||null,narrative:r?.forecast?.narrative||null,
+   ...(r?.forecast?.writtenCheck?{writtenCheck:r.forecast.writtenCheck}:{}),...(r?.combinedTotals?{combinedTotals:r.combinedTotals}:{}),writtenSnow:r?.writtenSnow||null,narrative:r?.forecast?.narrative||null,
    ...(r?.sameStampRevisions?.length?{sameStampRevisions:r.sameStampRevisions}:{}),...(r?.officialSnowSources?{officialSnowSources:r.officialSnowSources}:{})};
  });
 }
