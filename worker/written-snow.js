@@ -41,6 +41,15 @@ function northstarDifferences(written,widget){
  return differences;
 }
 
+// A dated heading and undated prose can disagree even without a widget. Do not
+// treat them as matching station/window observations, or choose one as truth.
+export function writtenSnowPageDifference(w){
+ const dated=w?.last24,undated=w?.narrative?.last24;
+ const valid=v=>typeof v==='number'?Number.isFinite(v)&&v>=0:typeof v==='string'&&/^\d+(?:\.\d+)?$/.test(v);
+ if(!/^\d{4}-\d{2}-\d{2}$/.test(w?.reportDate||'')||!valid(dated)||!valid(undated)||Number(dated)===Number(undated))return null;
+ return {field:'last24',dated:String(dated),reportDate:w.reportDate,issuedAt:w.issuedAt||null,station:w.station||null,undated:String(undated),reason:'date-or-station-unverified'};
+}
+
 export function northstarWrittenSnow(html,widget=null,now=Date.now()){
  if(typeof html!=='string'||!Number.isFinite(+now))return null;
  const text=html.replace(/<!--[\s\S]*?-->|<(script|style)\b[^>]*>[\s\S]*?<\/\1>/gi,' ')
@@ -75,5 +84,6 @@ export function northstarWrittenSnow(html,widget=null,now=Date.now()){
  const prose=[...text.matchAll(/\bVariable overall snow conditions are in play[–—-]including (\d{1,3}(?:\.\d+)?) inches of 24-hour snowfall, (?:a )?\d{1,3}(?:\.\d+)?-inch base, and \d{1,3}(?:\.\d+)? inches for the season[–—-]so ride with care/gi)];
  const narrative=prose.length===1?{last24:prose[0][1],text:prose[0][0],reportDate:null,issuedAt:null,station:null,scope:'undated prose'}:null;
  const narrativeDifferences=narrative?(widget?.stations||[]).filter(s=>s.last24!=null&&s.last24!==''&&Number(s.last24)!==Number(narrative.last24)).map(s=>({field:'last24',written:narrative.last24,widget:String(s.last24),widgetStation:s.name||null,widgetIssuedAt:widget?.issuedAt||null,reason:'undated-narrative'})):[];
- return {...data,differences:northstarDifferences(data,widget),...(narrative?{narrative,narrativeDifferences}:{})};
+ const pageDifference=writtenSnowPageDifference({...data,narrative});
+ return {...data,differences:northstarDifferences(data,widget),...(narrative?{narrative,narrativeDifferences}:{}),...(pageDifference?{pageDifference}:{})};
 }
