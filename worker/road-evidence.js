@@ -956,6 +956,9 @@ export async function fetchRoadPavement(fetchJSON,fetchText,db=null,now=Date.now
  const points=districts.flatMap(d=>d.points);
  const hardware=await pavementHardwareHistory(db,districts.flatMap(d=>[...d.healthReports,...d.points]),now,roster);
  const byKey=new Map(points.map(p=>[p.key,p]));
+ // Count distinct in-service corridor stations in the direct provider responses before adding
+ // missing baseline or historical rows. Multiple formats are not multiple stations.
+ const directInventory={listed:byKey.size,expected:roster.length,expectedListed:roster.filter(r=>byKey.has(r.key)).length,unavailableDistricts:districts.filter(d=>d.unavailable).map(d=>d.district)};
  const inventory=await previousEvidence(db,'pavement:inventory',points.map(p=>({key:p.key,id:p.id,route:p.route,name:p.name,lat:p.lat,lon:p.lon,district:p.district,source:p.source,observedAt:new Date(now).toISOString()})),now);
  for(const old of inventory.prior.map(p=>stationIdentity(p,roster)))if(!byKey.has(old.key)){
   const missing={...old,conditions:[],airF:null,precipitation:null,surfaceF:[],observedAt:null,lastListedAt:old.observedAt,reason:'station missing from latest lists',unavailable:true,stale:true};
@@ -988,7 +991,7 @@ export async function fetchRoadPavement(fetchJSON,fetchText,db=null,now=Date.now
  }catch{}
  let currentMirror={source:currentIEM,unavailable:true,rows:[]};
  try{currentMirror={source:currentIEM,unavailable:false,rows:currentProbes(await currentRead,points,now,roster)}}catch{}
- return {backup,madis,currentMirror,districts:districts.map(({points,healthReports,...d})=>({...d,count:points.length})),points,historyAvailable:history.available,hardwareHistoryAvailable:hardware.available,
+ return {backup,madis,currentMirror,districts:districts.map(({points,healthReports,...d})=>({...d,count:points.length})),points,directInventory,historyAvailable:history.available,hardwareHistoryAvailable:hardware.available,
   coverage:{current:usable.length,total:points.length,expired:points.filter(p=>p.stale).length,failed:points.filter(p=>p.unavailable&&!p.stale).length,roadsideWeather:points.filter(p=>!p.stale&&(p.airF!=null||p.precipitation)).length},
   retrievedAt:new Date(now).toISOString()};
 }

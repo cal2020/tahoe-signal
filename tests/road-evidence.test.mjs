@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {nvList,fetchNVEvidence,fetchRoadPavement,parseNVEvents,parseNVWeather} from '../worker/road-evidence.js';
+import {CA_PAVEMENT_ROSTER,nvList,fetchNVEvidence,fetchRoadPavement,parseNVEvents,parseNVWeather} from '../worker/road-evidence.js';
 import {roadSnapshot,missingRestrictions,coverageOnly} from '../worker/road-snapshot.js';
 import {page} from './page-harness.mjs';
 import {database} from './database.mjs';
@@ -798,4 +798,103 @@ test('a stale or incomplete regional inventory cannot stop a targeted 511 mirror
  const row=roadSnapshot([],{points:[]},{incidents:[]},data).roads.find(r=>r.id==='nv:I-580');
  assert.equal(row.evidence.restrictionsIncomplete,true);assert.deepEqual(row.evidence.nvTripCheck.directions,[]);
  assert.match(page({now:new Date(now).toISOString()}).run('nvMissingStretchDetails('+JSON.stringify(g)+')'),/Mt. Rose Hwy.*I-80/);
+});
+
+// R10 controlled reconstruction using the current catalog, not recovered historical observations.
+const r10Stretches={
+ "I-80": [
+  "From California border to Mile Marker WA-5 (Boomtown Casino)",
+  "From Mile Marker WA-5 (Boomtown Casino) to Mogul, Nevada (Exit 7)",
+  "From Mogul, Nevada (Exit 7) to Robb Dr (Exit 9)",
+  "From Robb Dr (Exit 9) to Keystone Ave (Exit 12)",
+  "From Keystone Ave (Exit 12) to McCarran Blvd East (Exit 19)"
+ ],
+ "US-50": [
+  "From California border to Glenbrook, Nevada",
+  "From Glenbrook, Nevada to SR-28",
+  "From SR-28 to Carson City line",
+  "From Carson City line to Mile Marker CC-1",
+  "From Mile Marker CC-1 to Mile Marker CC-6",
+  "From Mile Marker CC-6 to US-395"
+ ],
+ "SR-431": [
+  "From Douglas Fir Dr to Timberline Dr",
+  "From Sunridge Dr to Douglas Fir Dr",
+  "From Old Mt. Rose Hwy to Sunridge Dr",
+  "From Mt. Rose (Mile Marker 10) to Old Mt. Rose Hwy",
+  "From Incline Lake Recreation Area to Mt. Rose (Mile Marker 10)",
+  "From Wedge Pkwy to US-395-ALT",
+  "From Thomas Creek Road to S. Virginia St",
+  "From SR-28 to Fairview Blvd",
+  "From Fairview Blvd to Diamond Peak",
+  "From Diamond Peak to Incline Lake Recreation Area",
+  "From Timberline Dr to Thomas Creek Rd"
+ ],
+ "SR-207": [
+  "From US-50 to Dagget Pass Chain-Up Area",
+  "From Dagget Pass Chain-Up Area to Mile Marker DO-7",
+  "From Mile Marker DO-7 to SR-206"
+ ],
+ "SR-28": [
+  "From US-50 to Secret Harbor Chain Up Area",
+  "From Secret Harbor Chain Up Area to Memorial Point Scenic Overlook",
+  "From Memorial Point Scenic Overlook to SR-431 (Mt. Rose Hwy)",
+  "From SR-431 (Mt. Rose Hwy) to Crystal Bay, Nevada"
+ ],
+ "I-580": [
+  "From Eastlake Blvd to US-395-ALT",
+  "From US-395-ALT to SR-431 (Mt. Rose Hwy)",
+  "From SR-431 (Mt. Rose Hwy) to I-80",
+  "From US-395 to Eastlake Blvd"
+ ]
+};
+
+test('R10 controlled replay distinguishes absent, expired and usable stations, direction, and Nevada listing versus evidence',async()=>{
+ const p=page({now:new Date(now).toISOString()});await p.settle();
+ const db=database();
+ const stationRows=(catalog,dated,healthy)=>catalog.map((r,i)=>({rwis:{index:String(i+1),inService:'true',recordTimestamp:{recordDate:dated,recordTime:'18:03:04'},location:{route:r.route,locationName:r.stationId==='CD043'?'50EB at Riverton Barn':r.name,direction:r.stationId==='CD043'?'Eastbound':null,latitude:String(r.lat),longitude:String(r.lon)},rwisData:{pavementSensorData:{essPavementSensorTable:[{essPavementSensorEntry:{essSurfaceStatus:'4',essPavementSensorError:healthy&&r.stationId==='CD043'?'2':'4',essSurfaceTemperature:'16'}}]}}}}));
+ const read=(catalog,date,healthy)=>url=>url.includes('/d3/')&&url.includes('.json')?Promise.resolve({data:stationRows(catalog,date,healthy)}):fail();
+ const update=async(catalog,date,healthy)=>fetchRoadPavement(read(catalog,date,healthy),fail,db,now);
+ const show=data=>{p.run('geoMap.pavement='+JSON.stringify(data)+';geoMap.pavementFailed=false;renderPavementEvidence()');return p.elements.get('pavementEvidence').innerHTML};
+ const ten=await update(CA_PAVEMENT_ROSTER.slice(0,10),'2026-12-28',false);
+ assert.deepEqual(ten.directInventory,{listed:10,expected:12,expectedListed:10,unavailableDistricts:[10]});
+ assert.equal(ten.coverage.current,0);assert.equal(ten.coverage.total,12);
+ assert.match(show(ten),/0 of 12 known or listed.*10 distinct stations returned; 10 of 12 baseline stations listed · 2 baseline stations not returned/);
+ const inactive=stationRows(CA_PAVEMENT_ROSTER.slice(10),'2026-12-28',false).map(x=>({...x,rwis:{...x.rwis,inService:'false'}}));
+ const withInactive=await fetchRoadPavement(url=>url.includes('/d3/')&&url.includes('.json')?Promise.resolve({data:[...stationRows(CA_PAVEMENT_ROSTER.slice(0,10),'2026-12-28',false),...inactive]}):fail(),fail,db,now);
+ assert.equal(withInactive.directInventory.listed,10);
+ assert.match(show(withInactive),/in-service corridor records.*reported out of service/);
+ const twelve=await update(CA_PAVEMENT_ROSTER,'2026-12-28',true);
+ assert.equal(twelve.directInventory.listed,12);assert.equal(twelve.coverage.current,1);
+ const surface=show(twelve);
+ assert.match(surface,/1 of 12 known or listed/);
+ assert.match(surface,/50EB at Riverton Barn[\s\S]*Reported direction: Eastbound · Trace moisture · 34\.9°F surface/);
+ assert.match(surface,/does not establish conditions in the opposite direction or across an entire pass/);
+ const old=await update(CA_PAVEMENT_ROSTER,'2026-05-19',true);
+ assert.equal(old.directInventory.listed,12);assert.equal(old.coverage.current,0);
+ assert.match(show(old),/0 of 12 known or listed.*12 distinct stations returned/);
+ assert.match(show(old),/historical only/);
+ const gone=await fetchRoadPavement(fail,fail,db,now);
+ assert.equal(gone.directInventory.listed,0);assert.equal(gone.coverage.total,12);
+ assert.deepEqual(gone.directInventory.unavailableDistricts,[3,10]);
+ assert.match(show(gone),/0 distinct stations returned.*Source unavailable in district 3, 10/);
+ const all=Object.entries(r10Stretches).flatMap(([roadway,segments])=>segments.map(description=>({...road,roadway,description}))).map((r,i)=>({...r,id:i+1000}));
+ const subset=all.filter((_,i)=>![2,9,18,27].includes(i));
+ assert.equal(subset.length,29);
+ const missing=await fetchNVEvidence(mock(subset,[crash],[wx]),database(),now);
+ assert.equal(missing.groups.reduce((n,g)=>n+g.inventoryCoverage.listed,0),29);
+ assert.equal(missing.groups.reduce((n,g)=>n+g.inventoryCoverage.listedCurrent,0),0);
+ assert.equal(missing.groups.reduce((n,g)=>n+g.missingStretches.length,0),4);
+ assert.equal(missing.coverage.incidents.current,1);assert.equal(missing.coverage.weather.current,1);
+ const full=await fetchNVEvidence(mock(all,[crash],[wx]),database(),now);
+ assert.equal(full.groups.reduce((n,g)=>n+g.inventoryCoverage.listed,0),33);
+ assert.equal(full.groups.reduce((n,g)=>n+g.inventoryCoverage.listedCurrent,0),0);
+ assert.ok(full.groups.every(g=>g.missingStretches.length===0));
+ const closureDB=database(),closure={...all.find(r=>r.roadway==='SR-431'),primaryCondition:'Road Closed',lastUpdated:pt};
+ await fetchNVEvidence(mock([closure],[],[]),closureDB,now);
+ const replacement={...closure,id:9999,lastUpdated:'12/28/26, 6:10 PM',primaryCondition:'Chains Required'};
+ const next=await fetchNVEvidence(mock([replacement],[],[]),closureDB,now+3600000);
+ const g=next.groups.find(g=>g.route==='SR-431');
+ assert.equal(g.inventoryCoverage.listed,1);assert.equal(g.inventoryCoverage.retainedReported,1);
+ assert.notEqual(roadSnapshot([],{},{},next).roads.find(r=>r.id==='nv:SR-431').status,'clear');
 });
