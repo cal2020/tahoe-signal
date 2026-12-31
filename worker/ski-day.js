@@ -265,6 +265,28 @@ const namedCountsMatch=(row,map)=>!!row.trails&&row.trails.total===map?.size&&[.
 const trailLabel=(entry,old)=>entry[2]||old?.[2]||'Trail ID '+entry[0];
 const trailSameIdentity=(entry,old)=>old&&(!entry[2]||!old[2]||entry[2]===old[2]);
 
+// When a source sends an older publication, expose the newer observation
+// that the archive actually retained. It is historical, never live access.
+// Use both counts from one recorded row; compare all same-issue variants
+// and withhold a disputed or incomplete count instead of filling gaps.
+function newerOperationSummary(newer,prior,current){
+ const same=prior.filter(({r})=>Date.parse(r.issuedAt)===Date.parse(newer.issuedAt)&&Date.parse(r.observedAt)<=Date.parse(current.observedAt));
+ const actual=same.filter(({r})=>r.inventory?.length||r.trails).sort((a,b)=>Date.parse(b.r.observedAt)-Date.parse(a.r.observedAt));
+ const chosen=actual[0]?.r;
+ if(!chosen)return null;
+ const signature=(list,key)=>{const m=keyed(list,key);if(!m||[...m.values()].some(l=>!l.name||!knownOperationState(l.status)))return null;return JSON.stringify([...m].sort(([a],[b])=>String(a).localeCompare(String(b))).map(([id,l])=>[id,l.name,l.status]))};
+ const liftSig=signature(chosen.inventory,l=>l.id);
+ const liftDisputed=same.some(({r,comparison:c})=>r.sameStampConflict||c?.liftDisputed||r.operationCoverageTruncated)||
+  !!liftSig&&actual.some(({r})=>{const sig=signature(r.inventory,l=>l.id);return sig!==null&&sig!==liftSig});
+ const counts=r=>r.trails?skiCount(r.trails.open,r.trails.total):null;
+ const trails=counts(chosen);
+ const trailSig=rows=>{const m=trailById(rows);if(!m||[...m.values()].some(t=>!['Open','Closed','Closed for day'].includes(t[1])))return null;return JSON.stringify([...m].sort(([a],[b])=>String(a).localeCompare(String(b))).map(([id,t])=>[id,t[1]]))};
+ const selectedTrails=trailSig(chosen.trailInventory);
+ const trailDisputed=same.some(({r,comparison:c})=>historicalTrailFlag(r,c)||r.operationCoverageTruncated)||
+  !!trails&&actual.some(({r})=>{const c=counts(r),sig=trailSig(r.trailInventory);return c&&JSON.stringify(c)!==JSON.stringify(trails)||selectedTrails&&sig&&sig!==selectedTrails});
+ const lifts=liftSig&&!liftDisputed?skiCount(chosen.inventory.filter(l=>l.status==='Open').length,chosen.inventory.length):null;
+ return {source:chosen.source,issuedAt:chosen.issuedAt,observedAt:chosen.observedAt,lifts,trails:trailDisputed||chosen.trailInventory?.length&&(!selectedTrails||!namedCountsMatch(chosen,trailById(chosen.trailInventory)))?null:trails,liftDisputed,trailDisputed};
+}
 // Recover same-issue evidence across missing hours without treating an older
 // check as the preceding scheduled hour. Only compare known named readings
 // from the same source, and retain the actual read time for each discrepancy.
@@ -272,7 +294,7 @@ function operationHistoryEvidence(current,receipts){
  if(!current?.source||!Number.isFinite(Date.parse(current.issuedAt))||!Number.isFinite(Date.parse(current.observedAt)))return {conflicts:[],rollback:null,liftDisputed:false,terrainDisputed:false,trailDisputed:false,zoneDisputed:false,unidentifiedCountConflict:false,coverageTruncated:false};
  const prior=receipts.flatMap(h=>(h?.lifts||[]).filter(r=>r.id===current.id&&r.source===current.source&&['reported','partial','not-reported','disputed','stale'].includes(r.state)&&Number.isFinite(Date.parse(r.issuedAt))&&Date.parse(r.issuedAt)<=Date.parse(r.observedAt)+60000&&(Date.parse(r.observedAt)<=Date.parse(current.observedAt)||Date.parse(r.issuedAt)===Date.parse(current.issuedAt))&&(r.inventory?.length||r.trails||r.zones?.length||r.trailInventory?.length||r.publishedTrails||r.sameStampConflict||r.terrainDisputed||r.trailDisputed||r.operationCoverageTruncated)).map(r=>({r,comparison:h.comparison?.rows?.find(c=>c.id===r.id)})));
  const newer=prior.filter(({r})=>Date.parse(r.issuedAt)>Date.parse(current.issuedAt)&&Date.parse(r.observedAt)<=Date.parse(current.observedAt)).sort((a,b)=>Date.parse(b.r.issuedAt)-Date.parse(a.r.issuedAt)||Date.parse(b.r.observedAt)-Date.parse(a.r.observedAt))[0]?.r;
- const rollback=newer?{returnedAt:current.issuedAt,previousIssuedAt:newer.issuedAt,checkedAt:current.observedAt,source:current.source}:null;
+ const rollback=newer?{returnedAt:current.issuedAt,previousIssuedAt:newer.issuedAt,checkedAt:current.observedAt,source:current.source,newerRecordedOperations:newerOperationSummary(newer,prior,current)}:null;
  const same=prior.filter(({r})=>Date.parse(r.issuedAt)===Date.parse(current.issuedAt));
  const conflicts=[];let unidentifiedCountConflict=false;
  const known=value=>!!value&&value!=='Unknown';
@@ -454,7 +476,7 @@ export function reconcileOperationHistory(feed,receipts,now){
     open:trailAll?0:known?trails.filter(t=>t.status==='Open').length:0,closed:trailAll?0:known?trails.filter(t=>t.status?.startsWith('Closed')).length:0};
    terrain.unknown=terrain.total-terrain.open-terrain.closed;
   }
-  return {...r,...(evidence.rollback?{stale:true,olderResponseAt:evidence.rollback.returnedAt,newerIssuedAt:evidence.rollback.previousIssuedAt}:{}),
+  return {...r,...(evidence.rollback?{stale:true,olderResponseAt:evidence.rollback.returnedAt,newerIssuedAt:evidence.rollback.previousIssuedAt,olderResponseCheckedAt:evidence.rollback.checkedAt,newerRecordedOperations:evidence.rollback.newerRecordedOperations}:{}),
    operationDispute:{lifts:evidence.liftDisputed,terrain:evidence.terrainDisputed,terrainCount,zoneDisputed:evidence.zoneDisputed,coverageTruncated:evidence.coverageTruncated,conflicts:evidence.conflicts},
    ...(r.lifts?{lifts:r.lifts.map(l=>liftAll||disputedNames.has(l.name)?disputed(l):l)}:{}),
    ...(r.zones?{zones:r.zones.map(z=>zoneAll||zoneNames.has(z.name)?disputed(z):z)}:{}),terrain};

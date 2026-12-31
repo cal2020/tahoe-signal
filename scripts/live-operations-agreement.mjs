@@ -103,7 +103,7 @@ export function compareOperations(raw,app,now=Date.now()){
  const result=ids.map(id=>{
   const xml=id==='rose'?roseRead(raw?.roseXML):null,page=id==='rose'?rosePageRead(raw?.roseHTML):null;
   const d=Object.hasOwn(vail,id)?vailRead(raw?.[id],id):id==='rose'?[xml,page].filter(Boolean).sort((a,b)=>Date.parse(b.at)-Date.parse(a.at))[0]:palRead(raw?.pal,id);
-  const listed=reports.filter(x=>x.id===id),a=listed[0],common={id,sourceAt:d?.at??null,appAt:a?.issuedAt??null,sourceCurrent:!!d&&recent(d.at,now,7200000),appCurrent:!!a&&recent(a.issuedAt,now,7200000)&&recent(a.observedAt,now,600000),...(id==='rose'&&a?.officialOperationSources?{appSourceChecks:a.officialOperationSources.map(({source,state,checkedAt,issuedAt,attempts,transportFailure,httpStatus})=>({source,state,checkedAt,issuedAt,attempts,transportFailure,httpStatus}))}:{})};
+  const listed=reports.filter(x=>x.id===id),a=listed[0],common={id,sourceAt:d?.at??null,appAt:a?.issuedAt??null,sourceCurrent:!!d&&recent(d.at,now,7200000),appCurrent:!!a&&!a.stale&&!a.olderResponseAt&&recent(a.issuedAt,now,7200000)&&recent(a.observedAt,now,600000),...(a?.olderResponseAt?{olderResponseAt:a.olderResponseAt,newerIssuedAt:a.newerIssuedAt??null}:{}),...(id==='rose'&&a?.officialOperationSources?{appSourceChecks:a.officialOperationSources.map(({source,state,checkedAt,issuedAt,attempts,transportFailure,httpStatus})=>({source,state,checkedAt,issuedAt,attempts,transportFailure,httpStatus}))}:{})};
   if(!d)return {...common,state:'official-source-unavailable-or-invalid'};
   if(listed.length!==1||a.unavailable)return {...common,state:'app-report-missing-or-ambiguous'};
   if(a.source!==d.source)return {...common,state:'source-mismatch'};
@@ -131,7 +131,7 @@ export function compareOperations(raw,app,now=Date.now()){
   if(!recent(a.observedAt,now,600000))issues.push({kind:'retrieval time',state:'app-retrieval-unverified'});
   const sameIssue=d.at===a.issuedAt;
   if(disputed)issues.push({kind:'operation history',state:'same-issue-dispute'});
-  const state=!sameIssue?'different-source-issue':disputed?'source-disputed':issues.length?'listing-mismatch':Date.parse(d.at)>now+300000?'future-source-clock':'matched-source';
+  const state=a.olderResponseAt?'older-response':!sameIssue?'different-source-issue':disputed?'source-disputed':issues.length?'listing-mismatch':Date.parse(d.at)>now+300000?'future-source-clock':'matched-source';
   return {...common,state,valuesMatch:issues.length===0,liftCount:d.lifts.length,trailCount:d.trails?.length??null,issues};
  });
  const extras=reports.filter(r=>!ids.includes(r.id)).map(r=>r.id),matched=result.filter(x=>x.state==='matched-source').length;
@@ -149,7 +149,7 @@ export async function checkLiveOperationsAgreement({fetcher=fetch,origin=ROOT,cl
   const [kirkwood,heavenly,northstar,roseXML,roseHTML,pal,app]=await Promise.all([read(vail.kirkwood[0]),read(vail.heavenly[0]),read(vail.northstar[0]),read(rose),read(rosePage),readPal(),read(origin+'/api/lift-terrain')]);
   result=compareOperations({kirkwood,heavenly,northstar,roseXML,roseHTML,pal},parsed(app),clock());
   attempts.push({checkedAt:result.checkedAt,status:result.status,matched:result.matched,currentMatched:result.currentMatched,extras:result.extras,areas:result.areas});
-  const clockOnly=!result.extras.length&&result.areas.some(a=>a.state==='different-source-issue')&&result.areas.every(a=>a.state==='matched-source'||(a.state==='different-source-issue'&&a.valuesMatch===true&&a.sourceCurrent&&a.appCurrent));
+  const clockOnly=!result.extras.length&&result.areas.some(a=>['different-source-issue','older-response'].includes(a.state))&&result.areas.every(a=>a.state==='matched-source'||(a.valuesMatch===true&&a.sourceCurrent&&(a.state==='different-source-issue'&&a.appCurrent||a.state==='older-response'&&Number.isFinite(Date.parse(a.newerIssuedAt)))));
   if(!clockOnly)break;
  }
  return {...result,attempts};

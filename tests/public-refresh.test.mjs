@@ -152,3 +152,15 @@ test('a fresh but partial inventory does not count as a complete current lift re
  await h.run('refreshMountainReports()');
  assert.match(h.notices.at(-1),/5\/6 complete current lift reports/);
 });
+
+test('an older publication keeps the device prior, records the actual failed source clock and does not compare different sources',async()=>{
+ const now=Date.now(),stamp=t=>new Date(t).toISOString(),newer=stamp(now-60000),older=stamp(now-120000),checked=stamp(now),source='https://example.org/lifts';
+ let reads=0;
+ const r=(issuedAt,status,url=source)=>({id:'northstar',source:url,issuedAt,observedAt:checked,lifts:[{id:'1',name:'Lift',status}]});
+ const h=controller({'/api/lift-terrain':()=>({reports:[++reads===1?r(newer,'Open'):reads===2?{...r(older,'Closed'),stale:true,olderResponseAt:older,newerIssuedAt:newer,newerRecordedOperations:{source,issuedAt:newer,observedAt:checked,lifts:{open:1,total:1}}}:r(older,'Closed','https://example.org/alternate')]})});
+ await h.run('loadLiftTerrain()');await h.run('loadLiftTerrain()');
+ const retained=h.run('liftView.reports.northstar');
+ assert.equal(retained.issuedAt,newer);assert.equal(retained.lifts[0].status,'Open');assert.equal(retained.olderResponseAt,older);assert.equal(retained.olderResponseCheckedAt,checked);assert.equal(retained.newerIssuedAt,newer);assert.equal(retained.stale,true);assert.equal(retained.failedRefresh,true);assert.equal(retained.newerRecordedOperations.lifts.open,1);
+ await h.run('loadLiftTerrain()');
+ const alternate=h.run('liftView.reports.northstar');assert.equal(alternate.source,'https://example.org/alternate');assert.equal(alternate.olderResponseAt,undefined);assert.equal(alternate.lifts[0].status,'Closed');
+});

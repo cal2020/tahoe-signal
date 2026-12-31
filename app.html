@@ -3300,7 +3300,13 @@ const trailRatio=t=>!t?'Not reported':t.sourceConflict?t.reportedOpen+'/'+t.tota
 const liftBadge=s=>'<span class="op-badge '+liftClass(s)+'">'+esc(s==='Hold'?'On hold':s)+'</span>';
 function liftOlder(r){const ts=Date.parse(r?.issuedAt),check=Date.parse(r?.observedAt);return !Number.isFinite(ts)||!Number.isFinite(check)||ts>Date.now()+300000||check>Date.now()+300000||Date.now()-ts>7200000||Date.now()-check>600000||r.failedRefresh||r.stale||r.olderResponseAt}
 function liftHours(l){if(l.sourceConflict&&l.reportedStatus)return 'Reported '+l.reportedStatus+' · disputed at the same source report time';if(!l.openTime&&!l.closeTime)return 'Hours not published';return (l.openTime?'Opens '+l.openTime:'Opening time not published')+' · '+(l.closeTime?'Closes '+l.closeTime:'Closing time not published')+' PT'}
-function liftStamp(r){return (r.issuedAt?'Source updated '+dateTime(r.issuedAt):'Source update time not published')+' · '+(r.observedAt?'Checked '+dateTime(r.observedAt):'Not checked')+(r.olderResponseAt?' · Older publication returned; newer issue '+dateTime(r.newerIssuedAt):liftOlder(r)?' · Older or unverified report':'')+(r.operationDispute?.lifts||r.operationDispute?.terrain?' · Same report time discrepancy; affected states unverified':'')+(r.operationCoverageTruncated?' · Between-hour archive incomplete':'')+(r.operationForegroundArchive&&r.operationForegroundArchive!=='available'?' · Between-hour evidence archive '+(r.operationForegroundArchive==='read-only'?'read-only':'unavailable'):'')}
+function newerOperationNote(r){
+ const n=r?.newerRecordedOperations;
+ if(!n||n.source!==r.source||n.issuedAt!==r.newerIssuedAt||!Number.isFinite(Date.parse(n.observedAt))||Date.parse(n.observedAt)>Date.parse(r.olderResponseCheckedAt||r.observedAt)||Date.parse(n.issuedAt)>Date.parse(n.observedAt)+60000)return '';
+ const count=(c,label,disputed)=>!disputed&&c&&Number.isInteger(c.open)&&Number.isInteger(c.total)&&c.total>0&&c.open>=0&&c.open<=c.total?c.open+'/'+c.total+' '+label:label+(disputed?' disputed':' not verified');
+ return ' · Newer archived reading (not current): '+count(n.lifts,'lifts',n.liftDisputed)+' · '+count(n.trails,'trails',n.trailDisputed)+' · recorded '+dateTime(n.observedAt);
+}
+function liftStamp(r){return (r.issuedAt?'Source updated '+dateTime(r.issuedAt):'Source update time not published')+' · '+(r.observedAt?'Checked '+dateTime(r.observedAt):'Not checked')+(r.olderResponseAt?' · Older publication returned '+dateTime(r.olderResponseAt)+(r.olderResponseCheckedAt?' · checked '+dateTime(r.olderResponseCheckedAt):'')+'; newer issue '+dateTime(r.newerIssuedAt)+newerOperationNote(r):liftOlder(r)?' · Older or unverified report':'')+(r.operationDispute?.lifts||r.operationDispute?.terrain?' · Same report time discrepancy; affected states unverified':'')+(r.operationCoverageTruncated?' · Between-hour archive incomplete':'')+(r.operationForegroundArchive&&r.operationForegroundArchive!=='available'?' · Between-hour evidence archive '+(r.operationForegroundArchive==='read-only'?'read-only':'unavailable'):'')}
 // Whole-resort figures. Acres describe the mountain's footprint, never the
 // area served by the currently running lifts.
 const mountainExtent={
@@ -3427,8 +3433,8 @@ async function loadLiftTerrain(){
 async function readLiftTerrain(){
  liftView.busy=true;renderLiftTerrain();
  try{const response=await fetch('/api/lift-terrain',{signal:AbortSignal.timeout(25000),cache:'no-cache'});if(!response.ok)throw Error('Reports unavailable');const d=await response.json();if(!Array.isArray(d.reports))throw Error('Invalid report');if(typeof updateOperatingNotices==='function')updateOperatingNotices(d);liftView.overall=d.overall;liftView.archive=d.archive;liftView.dayFailed=false;for(const id of Object.keys(liftAreas)){const fresh=d.reports.find(p=>p.id===id),prior=liftView.reports[id];
- if(prior&&!fresh?.unavailable&&Date.parse(fresh?.issuedAt)<Date.parse(prior.issuedAt)&&Date.parse(prior.issuedAt)<=Date.now()+60000){
-  prior.failedRefresh=true;liftView.dayFailed=true;continue;
+ if(prior?.source&&prior.source===fresh?.source&&!fresh.unavailable&&Date.parse(fresh.issuedAt)<Date.parse(prior.issuedAt)&&Date.parse(prior.issuedAt)<=Date.now()+60000){
+  prior.failedRefresh=true;prior.stale=true;prior.olderResponseAt=fresh.issuedAt;prior.olderResponseCheckedAt=fresh.observedAt||d.retrievedAt;prior.newerIssuedAt=Date.parse(fresh.newerIssuedAt)>Date.parse(prior.issuedAt)?fresh.newerIssuedAt:prior.issuedAt;prior.newerRecordedOperations=fresh.newerIssuedAt===prior.newerIssuedAt?fresh.newerRecordedOperations:null;liftView.dayFailed=true;continue;
  }
  if(!fresh?.unavailable&&Array.isArray(fresh?.lifts)&&fresh.lifts.length)liftView.reports[id]=fresh;else if(liftView.reports[id]){liftView.reports[id].failedRefresh=true;if(fresh?.skiDay)liftView.reports[id].skiDay=fresh.skiDay}else if(fresh?.skiDay)liftView.reports[id]=fresh}liftView.lastAttempt=d.retrievedAt||new Date().toISOString()}catch{liftView.dayFailed=true;for(const p of Object.values(liftView.reports))p.failedRefresh=true;liftView.lastAttempt=new Date().toISOString()}finally{liftView.busy=false;liftView.attempted=true;Object.keys(liftAreas).forEach(trackAccess);renderLiftTerrain();renderMountainOperations();processLiftWatches(Object.values(liftView.reports));if(state.view==='sources')renderSourceFreshness();if(typeof drawDecisionViews==='function')drawDecisionViews();if(typeof renderLocalFocus==='function'&&geoMap.focus)renderLocalFocus()}
 }
@@ -5366,7 +5372,7 @@ function wxLiftCell(id,r,compact=false){
  const outside=!old&&!open&&!held&&!partial&&!unknown&&dayPlanDate(r.issuedAt)===dayPlanToday()&&wxOutsideHours(r);
  const html='<button data-go="lifts/'+id+'">'+esc(unknown?open+' listed open':open+'/'+r.lifts.length)+'</button>'+(unknown?wxSmall(unknown+' of '+r.lifts.length+' unverified · running count unknown','wx-older'):!open&&!outside?wxSmall(old?'Prior report: no lifts running':'No lifts running','wx-flag')+wxSmall('Full-day closure not confirmed'):'')+wxSmall(outside?'Outside operating hours':(old?'Previous · ':'')+held+' held'+(partial?' · '+partial+' partial':''),old||held?'wx-older':'');
  const today=mapFresh(r.issuedAt,1440)&&wxTime(r.issuedAt).split(',')[0]===wxTime(new Date().toISOString()).split(',')[0];
- return html+wxSmall(compact&&today&&!old?time(r.issuedAt):wxTime(r.issuedAt),old?'wx-older':'')+liftSourceNote(id,r);
+ return html+wxSmall(compact&&today&&!old?time(r.issuedAt):wxTime(r.issuedAt),old?'wx-older':'')+(r.olderResponseAt?'<details class="lift-source-note"><summary>Older source response</summary>'+wxSmall(liftStamp(r),'wx-older')+'</details>':'')+liftSourceNote(id,r);
 }
 function wxAreaCell(c,name,grid=false){
  const r=grid?c.grid:c.snow;

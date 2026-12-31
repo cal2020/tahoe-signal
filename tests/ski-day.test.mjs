@@ -705,3 +705,23 @@ test('public hourly readback joins only the matching archived slot and station r
  db.sql.prepare("UPDATE evidence_cache SET cache_key='snow:2026-12-31T21' WHERE cache_key='snow:2026-12-31T20'").run();
  const missing=await read();assert.equal(missing.snowMeasurementArchive,'partial');assert.ok(missing.snow.every(r=>r.measurementArchive==='unverified'&&!r.stations));
 });
+
+test('a rollback exposes the newer archived lift and trail counts as historical, with exact clocks and dispute handling',async()=>{
+ const db=database(),at=Date.parse('2026-12-31T17:01Z'),stamp=t=>new Date(t).toISOString(),source='https://example.org/northstar';
+ const newIssue=at+300000;
+ const feed=(read,issue,states,trailStates)=>({retrievedAt:stamp(read),reports:[{id:'northstar',source,issuedAt:stamp(issue),observedAt:stamp(read),lifts:states.map((status,i)=>({id:String(i),name:'Chair '+i,status})),...(trailStates?{terrain:{open:trailStates.filter(s=>s==='Open').length,total:trailStates.length,unknown:0,trails:trailStates.map((status,i)=>({id:String(i),name:'Run '+i,status}))}}:{})}]});
+ await withSkiDay(db,feed(newIssue+1000,newIssue,['Open','Hold'],['Open','Closed','Open']),newIssue+1000);
+ const older=feed(newIssue+2000,at,['Closed','Closed'],['Closed','Closed','Open']);
+ const r=(await withSkiDay(db,older,newIssue+2000)).reports[0];
+ assert.equal(r.issuedAt,stamp(at));assert.equal(r.stale,true);assert.equal(r.olderResponseCheckedAt,stamp(newIssue+2000));assert.deepEqual(r.newerRecordedOperations,{source,issuedAt:stamp(newIssue),observedAt:stamp(newIssue+1000),lifts:{open:1,total:2,percent:50},trails:{open:2,total:3,percent:67},liftDisputed:false,trailDisputed:false});
+ const ui=page({now:stamp(newIssue+2000)});await ui.settle();ui.run('liftView.reports.northstar='+JSON.stringify(r));
+ assert.match(ui.run("liftStamp(liftView.reports.northstar)"),/Newer archived reading \(not current\): 1\/2 lifts · 2\/3 trails · recorded/);
+ assert.match(ui.run("wxLiftCell('northstar',liftView.reports.northstar,true)"),/Older source response.*Newer archived reading \(not current\): 1\/2 lifts · 2\/3 trails/);
+ assert.equal(ui.run("!!liftOlder(liftView.reports.northstar)"),true);assert.equal(skiSample(r,newIssue+2000),null);
+ await withSkiDay(db,feed(newIssue+3000,newIssue,['Closed','Hold'],['Open','Closed','Open']),newIssue+3000);
+ const disputed=(await withSkiDay(db,feed(newIssue+4000,at,['Closed','Closed'],['Closed','Closed','Open']),newIssue+4000)).reports[0];
+ assert.equal(disputed.newerRecordedOperations.lifts,null);assert.equal(disputed.newerRecordedOperations.liftDisputed,true);assert.equal(disputed.newerRecordedOperations.trails.open,2);
+ await withSkiDay(db,feed(newIssue+5000,newIssue+5000,['Open','Open'],null),newIssue+5000);
+ const partial=(await withSkiDay(db,feed(newIssue+6000,at,['Closed','Closed'],['Closed','Closed','Open']),newIssue+6000)).reports[0];
+ assert.equal(partial.newerRecordedOperations.lifts.open,2);assert.equal(partial.newerRecordedOperations.trails,null);
+});
