@@ -293,3 +293,13 @@ test('partial SR-431 coverage still checks the route and reconciles replacement 
  assert.deepEqual(g.segments.map(s=>s.id).sort(),['3','4','5','79502','79503']);
  assert.equal(g.segments.find(s=>s.id==='79503').status,'Chains Required');
 });
+test('legacy SR-431 inventory does not resurrect superseded blank stretches on refresh',async()=>{
+ const db=database(),segment='From Thomas Creek Road to S. Virginia St';
+ const listed={segment,id:'79217',status:'No Report',observedAt:'2026-12-28T19:36:00Z',secondary:[]};
+ const prior=[listed,{...listed,id:'79218',status:'Chains required'}].map(s=>({key:'SR-431:'+s.id,route:'SR-431',listed:s,observedAt:new Date(now-3600000).toISOString()}));
+ await db.prepare('INSERT INTO evidence_cache(cache_key,payload,observed) VALUES (?,?,?)').bind('nv:inventory',JSON.stringify(prior),prior[0].observedAt).run();
+ const fresh={...road,id:79505,description:segment,roadway:'SR-431 (Mt. Rose Hwy)',primaryCondition:'Chains required',lastUpdated:pt};
+ const g=(await fetchNVEvidence(mock([fresh]),db,now)).groups.find(g=>g.route==='SR-431');
+ assert.deepEqual(g.counts,{current:1,expired:1,unreported:0});
+ assert.deepEqual(g.segments.map(s=>s.id),['79505','79218']);
+});
