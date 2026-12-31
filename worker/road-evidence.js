@@ -115,7 +115,9 @@ async function previousEvidence(db,key,values,now){
   for(const p of values)if(evidenceValid(p.observedAt,now)&&(!best.has(p.key)||Date.parse(best.get(p.key).observedAt)<Date.parse(p.observedAt))){
    best.set(p.key,p);newer=true;
   }
-  if(newer&&(!stored||now-Date.parse(stored.observed)>=600000)){
+  // A station update is already keyed by observation time. A ten-minute
+  // inventory throttle here can lose the last measurement before a fault.
+  if(newer&&(!stored||key==='pavement:stations'||now-Date.parse(stored.observed)>=600000)){
    await db.prepare('INSERT INTO evidence_cache(cache_key,payload,observed) VALUES (?,?,?) ON CONFLICT(cache_key) DO UPDATE SET payload=excluded.payload,observed=excluded.observed WHERE evidence_cache.observed<excluded.observed')
     .bind(key,JSON.stringify([...best.values()].slice(-150)),new Date(now).toISOString()).run();
   }
@@ -514,13 +516,18 @@ export async function fetchRoadPavement(fetchJSON,fetchText,db=null,now=Date.now
   points.push(missing);byKey.set(r.key,missing);
  }
  applyPavementHardwareHistory(points,hardware,now,roster);
- const usable=points.filter(p=>!p.unavailable&&!p.stale);
- const history=await previousEvidence(db,'pavement:stations',usable,now);
+ const history=await previousEvidence(db,'pavement:stations',points.filter(p=>!p.unavailable&&!p.stale),now);
  for(const old of history.prior.map(p=>stationIdentity(p,roster))){
   const p=byKey.get(old.key);
-  if(p?.unavailable)p.previous=old;
+  // A lagging mirror can still be within the freshness window. Do not
+  // present its superseded surface state as the latest station observation.
+  if(p&&!p.unavailable&&Date.parse(old.observedAt)>Date.parse(p.observedAt)){
+   p.stale=true;p.unavailable=true;p.conditions=[];p.surfaceF=[];p.airF=null;p.precipitation=null;p.reason='superseded observation';
+  }
+  if(p?.unavailable&&!(p.reason==='source disagreement'&&old.observedAt===p.observedAt))p.previous=old;
   else if(!p)points.push({...old,conditions:[],airF:null,precipitation:null,surfaceF:[],observedAt:null,reason:'station missing',unavailable:true,stale:true,previous:old});
  }
+ const usable=points.filter(p=>!p.unavailable&&!p.stale);
  let backup={source:sourceURL,rows:[],unavailable:true};
  const archived=await archive;
  try{if(archived)backup={source:archived.url,rows:parseArchive(archived.raw,points,now),unavailable:false}}catch{}

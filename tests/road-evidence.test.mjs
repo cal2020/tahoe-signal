@@ -303,3 +303,16 @@ test('legacy SR-431 inventory does not resurrect superseded blank stretches on r
  assert.deepEqual(g.counts,{current:1,expired:1,unreported:0});
  assert.deepEqual(g.segments.map(s=>s.id),['79505','79218']);
 });
+test('rapid pavement changes survive mirror rollback, sensor failure and outage without becoming current',async()=>{
+ const db=database(),read=(input,min)=>fetchRoadPavement(fail,rwisRead(input),db,now+min*60000);
+ const first=riverton('18:02:00','2'),latest=riverton('18:04:00','2');
+ await read(first,0);await read(latest,1);
+ for(const [input,min] of [[first,2],[riverton('18:06:00','4'),3],[null,4]]){
+  const d=await read(input,min),p=d.points.find(r=>r.stationId==='CD043');
+  assert.equal(d.coverage.current,0);assert.equal(p.unavailable,true);
+  assert.equal(p.previous.observedAt,'2026-12-29T02:04:00.000Z');
+  assert.deepEqual(p.previous.surfaceF,[34.9]);
+  if(min===2){assert.equal(p.reason,'superseded observation');assert.deepEqual(p.conditions,[])}
+ }
+ assert.equal((await read(riverton('18:09:00','2'),5)).coverage.current,1);
+});
