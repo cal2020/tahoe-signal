@@ -37,7 +37,7 @@ function forecastCaptures(r){
   // different alert. Do not convert a late first observation into an original.
   const windows=[full,remaining,...(event===r.event?[r.fullComplete,r.remainingComplete,r.afterAlert]:[]),
    r.next24,r.complete24,r.days2to7,r.nextStorm,...r.dailyWindows].filter(forecastExact)
-   .filter((w,i,all)=>all.findIndex(other=>forecastEqual(w,other))===i)
+   .filter((w,i,all)=>all.findIndex(other=>forecastEqual(w,other)&&other.inches===w.inches)===i)
    .map(({start,end,inches})=>({start,end,inches}));
   if(!windows.length)continue;
   const isOriginal=event?.startVerified&&forecastExact(full)&&forecastEqual(event,full)&&
@@ -51,9 +51,63 @@ function forecastCaptures(r){
  return captures;
 }
 
-// Only server-fetched public forecasts enter the ledger. An issue row is
-// immutable, so concurrent readers and a slower scheduled fetch cannot replace
-// a newer forecast. The first complete forecast has its own durable key.
+// Preserve every distinct exact window seen for an issue. An issued grid can
+// outlive several checks whose exact remaining/24h windows differ. Keep the
+// first observation clock for each amount, including same-clock variants.
+const issueEarlier="json_extract(excluded.payload,'$.issue')<json_extract(evidence_cache.payload,'$.issue')";
+const issueSame="json_extract(excluded.payload,'$.issue')=json_extract(evidence_cache.payload,'$.issue')";
+const novelWindow=`EXISTS (SELECT 1 FROM json_each(excluded.payload,'$.windows') n
+ WHERE NOT EXISTS (SELECT 1 FROM json_each(evidence_cache.payload,'$.windows') o
+ WHERE json_extract(o.value,'$.start')=json_extract(n.value,'$.start')
+ AND json_extract(o.value,'$.end')=json_extract(n.value,'$.end')
+ AND json_extract(o.value,'$.inches')=json_extract(n.value,'$.inches')))`;
+const mergeWindows=`json_set(evidence_cache.payload,'$.windows',json((
+ SELECT json_group_array(json_object('start',a,'end',b,'inches',v,'capturedAt',seen))
+ FROM (SELECT a,b,v,min(seen) AS seen FROM (
+   SELECT json_extract(value,'$.start') a,json_extract(value,'$.end') b,json_extract(value,'$.inches') v,
+    coalesce(json_extract(value,'$.capturedAt'),evidence_cache.observed) seen
+   FROM json_each(evidence_cache.payload,'$.windows')
+   UNION ALL
+   SELECT json_extract(value,'$.start'),json_extract(value,'$.end'),json_extract(value,'$.inches'),
+    coalesce(json_extract(value,'$.capturedAt'),excluded.observed)
+   FROM json_each(excluded.payload,'$.windows')
+ ) GROUP BY a,b,v ORDER BY a,b,v)
+)))`;
+const distinctWindows=rows=>{
+ const unique=new Map();
+ for(const w of rows.filter(forecastExact)){
+  const k=JSON.stringify([w.start,w.end,w.inches]),old=unique.get(k);
+  if(!old||Date.parse(w.capturedAt)<Date.parse(old.capturedAt))unique.set(k,w);
+ }
+ return [...unique.values()];
+};
+// Match the same location, elevation, issue and interval only. Changes in
+// the forecast's rolling boundaries are not conflicts.
+function issueDisputes(entries,issue){
+ const groups=new Map();
+ for(const e of entries.filter(e=>Date.parse(e.issue)===Date.parse(issue)))for(const w of e.windows.filter(forecastExact)){
+  const key=JSON.stringify([w.start,w.end]),g=groups.get(key)||{start:w.start,end:w.end,variants:[]};
+  if(!g.variants.some(v=>v.inches===w.inches))g.variants.push({inches:w.inches,capturedAt:w.capturedAt||e.capturedAt||null});
+  groups.set(key,g);
+ }
+ return [...groups.values()].filter(g=>g.variants.length>1);
+}
+function markGridDisputes(brief){
+ for(const r of brief.reports){
+  const disputes=issueDisputes(r.history||[],r.issuedAt);
+  if(!disputes.length)continue;
+  r.gridDisputes=disputes;
+  // All calculated totals from this issue are unverified until a newer issue
+  // resolves the contradiction. Preserve the original numbers as evidence,
+  // but do not treat them as a current usable forecast.
+  r.stale=true;
+  if(brief.sharedWarning?.rows)for(const row of brief.sharedWarning.rows)if(row.id===r.id)row.inches=null;
+ }
+ return brief;
+}
+
+// Only server-fetched public forecasts enter the ledger. Each distinct amount
+// and the earliest original are retained; merge is atomic for concurrent reads.
 async function forecastArchive(db,brief){
  const writes=[],queries=[],owners=[];
  for(const r of brief.reports){
@@ -61,12 +115,15 @@ async function forecastArchive(db,brief){
   if(!db||!Number.isFinite(r.gridElevationFt)||r.gridElevationFt<=0)continue;
   const scope=forecastScope(r);
   for(const e of forecastCaptures(r)){
-   const suffix=[e.start,e.end,e.eventId].join('|'),record=JSON.stringify(e);
-   writes.push(db.prepare('INSERT OR IGNORE INTO evidence_cache(cache_key,payload,observed) VALUES(?,?,?)')
+   const suffix=[e.start,e.end,e.eventId].join('|'),record=JSON.stringify({...e,windows:e.windows.map(w=>({...w,capturedAt:brief.retrievedAt}))});
+   writes.push(db.prepare(`INSERT INTO evidence_cache(cache_key,payload,observed) VALUES(?,?,?)
+    ON CONFLICT(cache_key) DO UPDATE SET payload=${mergeWindows} WHERE ${novelWindow}`)
     .bind(scope+'issue:'+e.issue+'|'+suffix,record,brief.retrievedAt));
    if(e.original)writes.push(db.prepare(`INSERT INTO evidence_cache(cache_key,payload,observed) VALUES(?,?,?)
-    ON CONFLICT(cache_key) DO UPDATE SET payload=excluded.payload,observed=excluded.observed
-    WHERE json_extract(excluded.payload,'$.issue')<json_extract(evidence_cache.payload,'$.issue')`)
+    ON CONFLICT(cache_key) DO UPDATE SET
+     payload=CASE WHEN ${issueEarlier} THEN excluded.payload ELSE ${mergeWindows} END,
+     observed=CASE WHEN ${issueEarlier} THEN excluded.observed ELSE evidence_cache.observed END
+     WHERE ${issueEarlier} OR (${issueSame} AND ${novelWindow})`)
     .bind(scope+'original:'+suffix,record,brief.retrievedAt));
   }
   // Match the 45-day device horizon, pruning by ISO issue date or alert
@@ -109,7 +166,7 @@ async function forecastArchive(db,brief){
    if(e.id!==r.id||e.key!==forecastGridKey(r)||e.band!==r.band||!Array.isArray(e.windows)||!Number.isFinite(nwsRangeTime(e.issue)))continue;
    const found=r.history.find(v=>v.issue===e.issue&&v.eventId===e.eventId&&v.start===e.start&&v.end===e.end);
    if(!found)r.history.push(e);
-   else if(e.original&&!found.original)found.original=e.original;
+   else {found.windows=distinctWindows([...found.windows,...e.windows]);if(e.original&&!found.original)found.original=e.original;}
   }
  }
  return true;
@@ -139,7 +196,7 @@ async function forecastReadPoints(db,fetchJSON,now,points,discussions){
    reads.push(db.prepare('SELECT payload,observed FROM evidence_cache WHERE cache_key=?').bind(key));
    targets.push(r);
   }
-  if(!targets.length)return brief;
+  if(!targets.length)return markGridDisputes(brief);
   const results=await db.batch([...writes,...reads]);
   const replaced=new Map();
   for(const [i,r] of targets.entries()){
@@ -156,10 +213,10 @@ async function forecastReadPoints(db,fetchJSON,now,points,discussions){
     r.history=brief.reports[i].history;
     if(replaced.has(r.id))r.olderResponseAt=replaced.get(r.id);
    }
-   return {...current,historyAvailable:true};
+   return markGridDisputes({...current,historyAvailable:true});
   }
  }catch{brief.historyAvailable=false;for(const r of brief.reports)r.history=[]}
- return brief;
+ return markGridDisputes(brief);
 }
 
 export async function fetchForecastBand(db,fetchJSON,band='upper',now=Date.now(),fetchText=null){
@@ -201,7 +258,7 @@ export async function captureForecastSweep(db,fetchJSON,now=Date.now(),slot=now)
   const brief=await forecastReadPoints(db,fetchJSON,now,[point],false);
   const r=brief.reports[0];
   result={...result,issuedAt:r.issuedAt||null,events:r.events.length,
-   state:!brief.historyAvailable||!forecastCaptures(r).length?'unavailable':r.alertsUnavailable||r.snowRanges.unavailable?'partial':'ok'};
+   state:r.gridDisputes?.length?'disputed':!brief.historyAvailable||!forecastCaptures(r).length?'unavailable':r.alertsUnavailable||r.snowRanges.unavailable?'partial':'ok'};
  }catch{}
  if(regional){
   const d=await regional;
