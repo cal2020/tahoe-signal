@@ -34,3 +34,14 @@ test('out-of-scope closures remain excluded, new road segment identifiers requir
  const result=await checkLiveNevadaAgreement({fetcher:f,clock:()=>now});
  assert.equal(result.status,'nevada-listing-agreement-incomplete');assert.match(result.issues.join(' '),/official road-condition list unavailable/);
 });
+
+test('failed official source is unknown instead of classifying every app listing as extra; verify whole-list fallback',async()=>{
+ const app=make(),seen=[];
+ const f=async url=>{const p=new URL(url);seen.push(p.hostname);if(p.pathname==='/api/nevada-roads')return {ok:true,json:async()=>app};
+ if(p.hostname==='www.nvroads.com')return {ok:false};
+ return {ok:true,json:async()=>p.pathname.endsWith('/traffic')?{recordsFiltered:1,data:[row]}:{recordsFiltered:segments.length,data:segments}}};
+ const r=await checkLiveNevadaAgreement({fetcher:f,clock:()=>now});
+ assert.equal(r.status,'nevada-listing-agreement-verified');assert.equal(r.officialHosts.segments,'prod-nv.ibi511.com');assert.equal(r.officialHosts.samePublisher,true);
+ const missing=compareNevada(null,null,app,now);
+ assert.equal(missing.status,'nevada-listing-agreement-incomplete');assert.ok(missing.issues.every(i=>!/extra app|extra or unresolved app/.test(i)));
+});
