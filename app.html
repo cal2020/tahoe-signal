@@ -2134,10 +2134,15 @@ function tripInstant(day,t){
  const matches=['-08:00','-07:00'].map(z=>Date.parse(day+'T'+t+':00'+z)).filter(x=>Number.isFinite(x)&&dayPlanDate(x)===day&&dayPlanClock(x)===dayPlanMinutes(t));
  return matches.length===1?matches[0]:NaN;
 }
+function tripLotEstimate(){
+ const {drive,delay}=tripBudget;
+ if(drive===''||delay==='')return NaN;
+ return tripInstant(...tripChoices.departure.split('T'))+(Number(drive)+Number(delay))*60000;
+}
 function skiBudget(day,roads){
  const b=tripBudget,n=k=>b[k]===''?NaN:Number(b[k])*60000,stamp=t=>dayPlanDate(t)+' '+time(t)+' PT';
  const departure=tripInstant(...tripChoices.departure.split('T')),target=tripInstant(day,dayPlan.arrival);
- const eta=departure+n('drive')+n('delay'),arrival=Number.isFinite(eta)?eta:target;
+ const eta=tripLotEstimate(),arrival=Number.isFinite(eta)?eta:target;
  const first=Math.max(arrival+n('park')+n('walk'),tripInstant(day,b.first))+n('queue');
  const exit=tripInstant(day,b.exit),last=tripInstant(day,b.last),end=Math.min(exit,last)-n('transfer')-n('reserve');
  const startBack=tripInstant(day,b.startBack),early=startBack+n('transfer'),late=early+n('reserve');
@@ -2333,7 +2338,7 @@ function northstarLotReturn(base,day,basis,blocked){
  '<small><a class="textlink" href="https://tahoetruckeetransit.com/tart-connect/" target="_blank" rel="noopener">TART Connect</a> links Northstar to neighboring communities in the evening; no rides within Northstar. It is not a verified substitute for the Castle Peak shuttle.</small>';
 }
 function tripSelectedParking(area,base,day){
- const usual=dayPlanPark(area,base,day);
+ const usual=dayPlanPark(area,base,day,tripLotEstimate());
  if(['Skiing closed','Selected mountain closed','Lodge-side closed','Conditional opening','Lot unavailable','Check access'].includes(usual.badge))return usual;
  if(!castlePeakSelected(area,base)){
   if(tripChoices.area===area&&tripChoices.base===base&&tripChoices.parkingTarget)return {...usual,state:'check',badge:'Check exact lot',price:null,booking:null,text:'Published policy for the selected base, not verified for your entered lot: '+usual.text};
@@ -3145,7 +3150,8 @@ function upcomingOperatingMarkup(){const list=upcomingOperatingHeads();return li
 function dayPlanBases(area){const map=accessMap(area),mine=accessBase(area),own=area==='alpine'?'alpine':'';return Object.keys(map.bases).sort((a,b)=>(b===mine)-(a===mine)||(b===own)-(a===own))}
 // A reservation stops mattering once its cut-off time has passed that day.
 const dayPlanMinutes=text=>{const [,h,m,half]=String(text).match(/^(\d{1,2})(?::(\d\d))? ?([AP]M)?$/i)||[];return h&&(m||half)?(half?Number(h)%12+(/p/i.test(half)?12:0):Number(h))*60+Number(m||0):Infinity}; // "4:00 PM" or "16:00"
-function dayPlanPark(area,base,day){
+function dayPlanPark(area,base,day,estimatedLot=undefined){
+ if(estimatedLot===undefined)estimatedLot=typeof tripChoices!=='undefined'&&tripChoices.area===area&&tripChoices.base===base&&tripChoices.timingDay===day&&!tripChoices.parkingTarget?tripLotEstimate():NaN;
  const lodgeArea=base==='valley'?'palisades':base==='alpine'?'alpine':area,other=lodgeArea!==area;
  const selectedClosure=skiClosure(area,day),lodgeClosure=skiClosure(lodgeArea,day),conditional=skiConditional(area,day),lodgeConditional=skiConditional(lodgeArea,day);
  const closure=selectedClosure||lodgeClosure;
@@ -3172,8 +3178,17 @@ function dayPlanPark(area,base,day){
  const p=parkingFor(area,base,day,dayPlan.people);
  if(!p?.until)return p;
  const arrival=dayPlan.arrival?dayPlanMinutes(dayPlan.arrival):day===dayPlanToday()?dayPlanClock(Date.now()):0;
- if(area==='northstar'&&arrival<dayPlanMinutes(p.until))p.text='Conflicting published cutoffs (11:30 AM and 1 PM). Verify with the lot before relying on the later time. '+p.text;
- if(arrival<dayPlanMinutes(p.until))return p;
+ const cutoff=dayPlanMinutes(p.until);
+ if(Number.isFinite(estimatedLot)){
+  if(dayPlanDate(estimatedLot)!==day)return {...p,state:'check',badge:'Check arrival date',price:null,text:'Estimated lot arrival falls outside the ski date. Correct your departure or drive time before relying on parking rules.'};
+  const estimate=dayPlanClock(estimatedLot);
+  if((estimate<cutoff)!==(arrival<cutoff)){
+   p.text='Estimated lot arrival '+time(estimatedLot)+' PT and '+(dayPlan.arrival?'your target arrival':'the default arrival')+' fall on opposite sides of the '+p.until+' cutoff. Plan for the earlier time. '+p.text;
+  }
+ }
+ const earliest=Number.isFinite(estimatedLot)?Math.min(arrival,dayPlanClock(estimatedLot)):arrival;
+ if(area==='northstar'&&earliest<cutoff)p.text='Conflicting published cutoffs (11:30 AM and 1 PM). Verify with the lot before relying on the later time. '+p.text;
+ if(earliest<cutoff)return p;
  const late=parkingFor(area,base,day,dayPlan.people,true);
  if(dayPlan.arrival)late.text=late.text.replace('You no longer need a reservation today. ','');
  return late;

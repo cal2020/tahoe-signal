@@ -117,3 +117,16 @@ test('Census recognition never silently guesses an ambiguous or distant city or 
  assert.deepEqual(plain(app.run("tripCorridors('northstar','village',tripChoices.approach)")),[]);
  set(app,'origin','Bend, OR');assert.match(app.run('tripOriginExplanation()'),/City not recognized/);
 });
+test('parking accounts for an earlier drive estimate, exact cutoff, missing delay and different ski date',async()=>{
+ const app=page({now});await app.settle();
+ const read=()=>app.run("tripSelectedParking('heavenly','ca','2026-12-26')");
+ set(app,'area','heavenly');set(app,'base','ca');set(app,'arrival','14:00');set(app,'departure','2026-12-26T08:00');set(app,'drive','120');
+ assert.equal(read().badge,'No reservation');
+ set(app,'delay','0');
+ assert.equal(read().badge,'Reserve first');assert.match(read().text,/10:00 AM.*opposite sides/);
+ assert.equal(app.run("dayPlanPark('heavenly','ca','2026-12-26').badge"),'Reserve first');
+ assert.equal(app.run("dayPlanPark('northstar','village','2026-12-26').badge"),'No reservation');
+ set(app,'drive','210');assert.equal(read().badge,'No reservation');
+ set(app,'arrival','09:30');assert.equal(read().badge,'Reserve first');
+ set(app,'drive','1000');assert.equal(read().badge,'Check arrival date');
+});
