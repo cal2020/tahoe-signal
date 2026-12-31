@@ -1095,6 +1095,7 @@ function noteCoverage(id,stamp,values){
  if(changes.length&&state.view==='history')renderHistory();
 }
 function nvRowText(r,failed=false){
+ if(r.supersededBy)return '511 returned an older report. Current status unknown. Newer record from '+dateTime(r.supersededBy)+'.';
  if(r.sourceConflict)return 'Conflicting 511 reports · current condition unknown: '+r.sourceConflict.join(' / ');
  if(r.missingFromLatest)return 'Not in latest list · current status unknown'+(nvUnknown(r)?'':' · Earlier: '+[r.status,...(r.secondary||[])].join(' · '));
  if(nvUnknown(r))return 'No report · unknown';
@@ -1232,10 +1233,10 @@ function nvCoverageText(g,failed){
  const rows=g?.segments||[];
  if(!rows.length)return 'No segment data';
  const current=rows.filter(r=>!failed&&!nvUnknown(r)&&!nvStale(r)).length,missing=rows.filter(nvUnknown).length;
- const older=rows.filter(r=>!nvUnknown(r)&&(failed||nvStale(r))&&[r.status,...(r.secondary||[])].some(t=>nvClosed(t)||nvChains(t)));
+ const older=rows.filter(r=>!nvUnknown(r)&&!nvListedRow(r,failed)&&(failed||nvStale(r))&&[r.status,...(r.secondary||[])].some(t=>nvClosed(t)||nvChains(t)));
  const last=older.map(r=>r.observedAt).filter(Boolean).sort().at(-1);
  const listed=rows.filter(r=>nvListedRow(r,failed)).length;
- return current+'/'+rows.length+' recently updated · '+(listed?listed+' listed by 511 (not recently confirmed) · ':'')+(rows.length-missing-current-listed)+(listed?' other':'')+' older or unverified · '+missing+' unreported'+(older.length>listed?' · '+(failed?'Cached':'511 lists')+' '+(older.length-listed)+' earlier chain/closure notice(s)'+(last?' · latest '+dateTime(last):'')+' · verify before travel':'');
+ return current+'/'+rows.length+' recently updated · '+(listed?listed+' listed by 511 (not recently confirmed) · ':'')+(rows.length-missing-current-listed)+(listed?' other':'')+' older or unverified · '+missing+' unreported'+(older.length?' · '+(failed?'Cached':'511 lists')+' '+older.length+' earlier chain/closure notice(s)'+(last?' · latest '+dateTime(last):'')+' · verify before travel':'');
 }
 function regionalTravel(g,failed){
  const cameras={'I-80':[[7822,'Gold Ranch']],'US-50':[[7853,'Spooner Summit']],'SR-28':[[7854,'Sand Harbor']],'SR-207':[[7848,'Kingsbury Grade']],'SR-431':[[7881,'Mt. Rose ski area']],'I-580':[[7308,'Bowers Mansion'],[7785,'Galena Creek Bridge']]};
@@ -1304,7 +1305,7 @@ function nvEvidenceMarkup(g,failed){
  return '<p>'+esc(nvCoverageText(g,failed))+'</p>'+recent+regionalTravel(g,failed)+traffic+(past.length?'<details data-refresh-anchor="nv-older-incidents"><summary>'+past.length+' earlier traffic listing(s) · current effect unknown</summary>'+past.map(event).join('')+'</details>':'')+
   '<a class="textlink" href="https://www.nvroads.com/list/events/traffic" target="_blank" rel="noopener">Nevada traffic events</a>'+
   (current.length?'<details data-refresh-anchor="nv-roadside-weather"><summary>Roadside weather · '+current.length+' current readings</summary>'+current.map(s=>'<p>'+esc([s.name,s.airF==null?'':'Air '+s.airF+'°F',s.gustMph==null?'':'Gusts '+s.gustMph+' mph',s.precipitation,dateTime(s.observedAt)].filter(Boolean).join(' · '))+'</p>').join('')+'<small>Weather stations do not confirm pavement conditions or restrictions.</small></details>':'')+
-  (g.previous?.length?'<details data-refresh-anchor="nv-history"><summary>Last recorded segment reports · historical only</summary>'+g.previous.map(r=>'<p>'+esc([r.segment,r.status,dateTime(r.observedAt)].join(' · '))+'</p>').join('')+'</details>':'');
+  (g.previous?.length?'<details data-refresh-anchor="nv-history"><summary>Last recorded segment reports · historical only</summary>'+g.previous.map(r=>'<p>'+esc([r.direction,r.segment,r.status,...r.secondary||[],dateTime(r.observedAt)].filter(Boolean).join(' · '))+'</p>').join('')+'</details>':'');
 }
 // Shared with worker/road-evidence.js, checked for parity in the test suite.
 const caStationNames={CD025:'Blue Canyon',CD026:'Cisco Grove',CD027:'Donner Summit',CD028:'Donner Lake',CD029:'Echo Summit',CD030:'Brockway Summit',CD031:'Truckee Bypass',CD033:'Truckee Scales',CD034:'Floriston',CD040:'Rampart',CD041:'Dollar Point',CD043:'Riverton Barn'};
@@ -1380,7 +1381,7 @@ function renderNevadaGroups(data,root,failed=false){
  const shown=(data?.groups||[]).filter(g=>validNV(g.route)&&(state.roadFilter==='all'||(state.roadFilter==='saved'?nvWatches.has(g.route):nvHeadline(g,stale).attention)));
  replaceLiveMarkup(root,notice+(shown.map(g=>{
   const h=nvHeadline(g,stale),watched=nvWatches.has(g.route);
-  const detail=!g.segments?.length?'<p>Road feed unavailable. Restrictions are unknown.</p>':(nevadaSilent(g)&&!g.segments.some(r=>r.sourceConflict||r.missingFromLatest)?'<p>Nevada 511 has no report for any of these '+g.segments.length+' segments. Current conditions are unknown, not clear.</p>':'')+g.segments.map(r=>'<div class="category-report"><h4>'+esc(r.segment)+'</h4><p>'+esc(nvUnknown(r)&&!r.sourceConflict&&!r.missingFromLatest?'Not reported — current condition unknown':nvRowText(r,stale))+'</p><small>Source update '+esc(nvRowTime(r))+'</small>'+'</div>').join('');
+  const detail=!g.segments?.length?'<p>Road feed unavailable. Restrictions are unknown.</p>':(nevadaSilent(g)&&!g.segments.some(r=>r.sourceConflict||r.supersededBy||r.missingFromLatest)?'<p>Nevada 511 has no report for any of these '+g.segments.length+' segments. Current conditions are unknown, not clear.</p>':'')+g.segments.map(r=>'<div class="category-report"><h4>'+esc(r.segment)+'</h4><p>'+esc(nvUnknown(r)&&!r.sourceConflict&&!r.supersededBy&&!r.missingFromLatest?'Not reported — current condition unknown':nvRowText(r,stale))+'</p><small>Source update '+esc(nvRowTime(r))+'</small>'+'</div>').join('');
   return '<article class="card large-pad" id="nvDetail-'+g.route+'" tabindex="-1"><h3>'+nvLabel(g.route)+' · '+nvCorridors[g.route]+'</h3><p><strong>'+esc(nvDisplayLabel(g,stale))+'</strong> · Source checked '+esc(dateTime(data.retrievedAt))+'</p><button type="button" class="btn light" data-nv-watch="'+g.route+'" aria-pressed="'+watched+'">'+(watched?'Stop watching ':'Watch ')+nvLabel(g.route)+' on screen</button>'+nvEvidenceMarkup(g,stale)+'<details id="nvSegments-'+g.route+'"><summary>Segment reports · '+(g.segments?.length||0)+' listed</summary>'+detail+'</details><a class="textlink" href="https://www.nvroads.com/roadconditions" target="_blank" rel="noopener">Official Nevada 511 list</a> <button type="button" class="textlink" data-road-top>Back to road summaries</button></article>';
  }).join('')||'<p>No Nevada reports match this filter.</p>'));
  root.onclick=e=>{if(e.target.closest('[data-road-top]')){const top=tsq('#roadScopeGrid');top?.focus?.({preventScroll:true});top?.scrollIntoView?.({block:'start'});return}const route=e.target.closest('[data-nv-watch]')?.dataset.nvWatch;if(validNV(route))setNvWatch(route,!nvWatches.has(route))};

@@ -348,3 +348,34 @@ test('Nevada lane conflict cannot promote a ramp or one-lane incident to a mainl
  const ramp=parseNVEvents([{...row,locationDescription:'S Virginia St off-ramp',laneDescription:'All lanes blocked'}],now)[0];
  assert.equal(ramp.ramp,true);assert.equal(ramp.fullClosure,false);
 });
+
+test('rapid Nevada revisions survive a rollback, missing listing and conflicting reissue',async()=>{
+ const db=database(),dry={...road,primaryCondition:'Dry',lastUpdated:pt},closed={...dry,primaryCondition:'Closed',secondaryConditions:['High winds'],lastUpdated:'12/28/26, 6:04 PM'};
+ const get=async(rows,m)=>(await fetchNVEvidence(mock(rows,[]),db,now+m*60000)).groups.find(g=>g.route==='I-580');
+ assert.equal((await get([dry],0)).counts.current,1);
+ assert.equal((await get([closed],1)).counts.current,1);
+ const rollback=await get([dry],2);
+ assert.equal(rollback.segments[0].supersededBy,'2026-12-29T02:04:00.000Z');
+ assert.equal(rollback.previous[0].status,'Closed');assert.deepEqual(rollback.previous[0].secondary,['High winds']);
+ assert.equal(rollback.counts.current,0);
+ const missing=await get([],3);
+ assert.equal(missing.segments[0].status,'Closed');assert.equal(missing.segments[0].missingFromLatest,true);
+ for(const [row,min] of [[{...closed,primaryCondition:'Dry',secondaryConditions:[]},4],[closed,5]]){
+  const g=await get([row],min);
+  assert.deepEqual(g.counts,{current:0,expired:0,unreported:1});
+  assert.deepEqual(g.segments[0].sourceConflict,['Closed','High winds','Dry']);
+ }
+ const fresh=await get([{...dry,lastUpdated:'12/28/26, 6:10 PM'}],6);
+ assert.equal(fresh.counts.current,1);assert.equal(fresh.segments[0].status,'Dry');
+});
+test('a listed wind advisory cannot hide a separate historical chain restriction',async()=>{
+ const p=page({now:new Date(now).toISOString()});await p.settle();
+ const g={segments:[{status:'High winds',sourceStale:false,stale:true,observedAt:new Date(now-3600000).toISOString()},{status:'Chains required',sourceStale:true,stale:true,observedAt:new Date(now-7200000).toISOString()}]};
+ assert.match(p.run('nvCoverageText('+JSON.stringify(g)+',false)'),/1 listed by 511.*1 earlier chain/);
+});
+test('Roads shows the newer timestamp when a Nevada list regresses',async()=>{
+ const p=page({now:new Date(now).toISOString()});await p.settle();
+ const html=p.run(`(()=>{const root={};renderNevadaGroups({retrievedAt:new Date().toISOString(),groups:[{route:'I-80',segments:[{segment:'Gold Ranch',status:'Unknown',stale:true,supersededBy:'2026-12-29T02:04:00Z',observedAt:'2026-12-29T01:49:00Z'}]}]},root);return root.innerHTML})()`);
+ assert.match(html,/511 returned an older report.*Newer record from .*6:04 PM PT/);
+ assert.doesNotMatch(html,/Not reported — current condition unknown/);
+});
