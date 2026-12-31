@@ -654,6 +654,7 @@ test('authorized Nevada developer polls are shared across simultaneous requests 
  await fetchNVEvidence(get,DB,now+65000,'PRIVATE-KEY');assert.equal(n,4);
  const app=page({now:new Date(now+2000).toISOString()});await app.settle();
  assert.match(app.run('nvDeveloperSourceNote('+JSON.stringify(shared)+')'),/listing received.*requested.*shared response/);
+ assert.match(app.run('nvDeveloperSourceNote({developerApi:"not configured"})'),/NDOT paused new developer key approvals/);
 });
 test('developer rate guard fails closed without storage and caches a 429/invalid payload without leaking the key',async()=>{
  const DB=database();let n=0;
