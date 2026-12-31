@@ -16,6 +16,11 @@ test('Stagecoach return requires a verified, suitable Skyline Trail and last rid
   const counts=p.run("planRuns('heavenly','stage','green',"+reports+")");
   return {zone:a.zones.find(z=>z.node==='sky'),count:counts.open};
  }
+ p.run("Object.assign(tripChoices,{area:'heavenly',base:'stage'}); Object.assign(tripBudget,{startBack:'14:45',transfer:'10',reserve:'5'})");
+ const atCutoff=stage('Open','Green','3:00 PM');
+ assert.equal(atCutoff.zone.transferRisk,true);assert.equal(atCutoff.count,0);
+ p.run("tripBudget.startBack='14:35'");
+ assert.equal(stage('Open','Green','3:00 PM').zone.kind,'yes');
  assert.equal(stage('Open','Green').zone.kind,'yes');
  for(const s of [stage(null,'Green'),stage('Unknown','Green'),stage('Open','Double Black Diamond'),stage('Closed','Green'),stage('Open','Green','2:30 PM')]){
   assert.notEqual(s.zone.kind,'yes');assert.equal(s.count,0);

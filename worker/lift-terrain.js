@@ -1,6 +1,6 @@
 // Public operational reports, independent of storage, subscriptions and email delivery.
 import {RESORTS,extractVailLiftFeed,withVailSummary,palisadesOperating,parseRelay} from './resorts.js';
-import {parseRoseSnow} from './snow.js';
+import {parseRoseSnow,snowTime} from './snow.js';
 const OPS_ROSE='https://skirose.com/feed/snow-report-xml';
 const OPS_PAL=RESORTS.palisades.liftSource;
 const OPS_AREAS={palisades:['Palisades Peak','Emigrant Peak','High Camp','Granite Peak','Snow King Peak','KT Peak'],alpine:['Summit Peak','Scott/Lakeview Peak','Sherwood Bowl']};
@@ -121,11 +121,33 @@ export function mergeOperatingNotices(notices){
  const groups=new Map();for(const n of notices){if(!n?.date||!n.areas?.length)continue;for(const id of n.areas){const k=n.date+':'+id,existing=groups.get(k);if(!existing)groups.set(k,{...n,areas:[id]})}}
  return [...groups.values()];
 }
+// Weekday-only plans need the operator's publication date, never the fetch date.
+// The lift table can describe a target opening without proving a lift ran.
+export function roseLodgePlan(text,now){
+ const stamp=text.match(/\bUpdated:\s*([A-Z][a-z]+ \d{1,2}, 20\d\d \d{1,2}:\d\d [AP]M)\b/i);
+ const m=text.match(/\bMountain Notes\s+Shooting for Main Lodge Lifts on (Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)\.(\s+Zephyr Express will be delayed\.)?/i);
+ if(!stamp||!m)return [];
+ const issuedAt=snowTime(stamp[1]),issued=Date.parse(issuedAt);
+ if(!Number.isFinite(issued)||issued>now||now-issued>24*3600000)return [];
+ const published=nearbyOperatingDate(stamp[1].replace(/ \d+:.*/,''),issued);
+ if(!published||published!==ptDay(issued))return [];
+ const start=Date.parse(published+'T12:00:00Z');
+ const next=[start,start+86400000].find(t=>new Date(t).toLocaleDateString('en-US',{weekday:'long',timeZone:'UTC'}).toLowerCase()===m[1].toLowerCase());
+ if(!next||ptDay(next)<ptDay(now))return [];
+ const proposed=[];
+ for(const [,name,hour,minute,half] of text.matchAll(/\b(Northwest Express|Lakeview Express|Wizard|Galena|Chuter|Magic)\s+Scheduled to open (1[0-2]|0?[1-9]):([0-5]\d) ([AP]M)\b/gi)){
+  proposed.push(name+' '+hour+':'+minute+' '+half.toUpperCase());
+ }
+ const labels=new Set(proposed);
+ const summary='Main Lodge lifts tentatively planned for '+m[1]+'. '+(labels.size?'Scheduled (PT): '+[...labels].join(', ')+'. ':'')+(m[2]?'Zephyr Express delayed. ':'')+'No lift opening confirmed. Check the resort before departure.';
+ return [notice(ptDay(next),['rose'],'conditional','https://skirose.com/snow-report/',summary,{kind:'main-lodge',issuedAt,openingTime:null})];
+}
 export function parseRoseDatedClosure(html,now=Date.now()){
  const text=opsText(String(html).replace(/<!--[\s\S]*?-->|<(script|style|template|noscript)\b[^>]*>[\s\S]*?<\/\1\s*>/gi,' '));
  const m=text.match(/\bCLOSED\s+(?:(?:MONDAY|TUESDAY|WEDNESDAY|THURSDAY|FRIDAY|SATURDAY|SUNDAY)\s*[-–]?\s*)?(?:Dec(?:ember)?|Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?)\s+\d{1,2}\b/i);
- if(!m)return [];const d=m[0].match(/([A-Za-z]+)\s+(\d{1,2})$/),month=MONTHS.find(x=>x.toLowerCase().startsWith(d[1].toLowerCase()));
- const date=nearbyOperatingDate(month+' '+d[2],now);return date?[notice(date,['rose'],'closed','https://skirose.com/snow-report/',m[0],{observedAt:new Date(now).toISOString()})]:[];
+ const plans=roseLodgePlan(text,now);
+ if(!m)return plans;const d=m[0].match(/([A-Za-z]+)\s+(\d{1,2})$/),month=MONTHS.find(x=>x.toLowerCase().startsWith(d[1].toLowerCase()));
+ const date=nearbyOperatingDate(month+' '+d[2],now);return date?[notice(date,['rose'],'closed','https://skirose.com/snow-report/',m[0],{observedAt:new Date(now).toISOString()}),...plans.filter(p=>p.date!==date)]:plans;
 }
 // The relay is secondary evidence, explicitly dated and never called an
 // official source. Only a named resort closure for that exact day qualifies.
