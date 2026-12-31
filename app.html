@@ -6019,7 +6019,7 @@ function passWindowMarkup(p,now){
 }
 // Match complete departure and pass hours; lead time is explicitly entered by
 // the traveler, never inferred from road miles, current speed or an alert.
-const departureOrigins={'80':{'Reno':'80','Truckee':'80'},'50':{'Reno':'80','Carson City':'50','Meyers':'50'}};
+const departureOrigins={'80':{'Reno':'80','Truckee':'80'},'50':{'Reno':'80','Carson City':'50','South Lake Tahoe':'50','Meyers':'50'}};
 const departureLeads=Array.from({length:24},(_,i)=>(i+1)*30);
 function departureForecastWindows(pass,origin,minutes,now){
  const step=3600000,lead=Number(minutes)*60000,earliest=Math.ceil(now/step)*step,latest=now+72*step;
