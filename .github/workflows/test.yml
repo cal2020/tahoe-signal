@@ -42,3 +42,6 @@ jobs:
       - name: Independently verify California pavement sensor freshness and exact direct observations
         if: ${{ always() && github.event_name != 'pull_request' }}
         run: node scripts/live-pavement-agreement.mjs
+      - name: Independently verify alternate pavement rows and quarantine (not direct surface coverage)
+        if: ${{ always() && github.event_name != 'pull_request' }}
+        run: node scripts/live-pavement-alternates.mjs

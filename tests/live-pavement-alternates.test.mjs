@@ -1,0 +1,38 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {independentArchive,independentCurrent,independentMadis,compareAlternatePavement} from '../scripts/live-pavement-alternates.mjs';
+const now=Date.parse('2026-12-31T22:10:00Z'),at='2026-12-31T22:05:00.000Z';
+const h='station,obtime,tmpf,tfs0,tfs0_text,tfs1,tfs1_text,tfs2,tfs2_text,tfs3,tfs3_text';
+const csv=(value='35.1',condition='Wet')=>'CD043,2026-12-31 22:05:00,22,'+value+','+condition+',,,,,,';
+const current={station:'CD043',network:'CA_RWIS',state:'CA',lat:38.7738,lon:-120.471,utc_valid:at.replace('.000',''),tmpf:20,rwis_subf:50,tsf0:35.1,scond0:'Wet'};
+const mh='STAID,OBDATE,OBTIME,PVDR,SUBPVDR,LAT,D,LON,D,RDT1,D,RDT2,D,RDT3,D,RDT4,D,';
+const mrow=(k='274.95',qc='V')=>'CD043,12/31/2026,22:05,CADOT,,38.7738,Z,-120.471,Z,'+k+','+qc+',-99999,Z,-99999,Z,-99999,Z,';
+const madis=(...rows)=>'<PRE>'+[mh,...rows].join('\n')+'</PRE>';
+test('independent alternate parser rejects invalid clock, false zero probe, wrong identity, and contradictory duplicate',()=>{
+ assert.deepEqual(independentArchive(h+'\n'+csv(),now).get('CD043').values,[{surfaceF:35.1,condition:'Wet'}]);
+ for(const x of [csv('31.999989'),csv('35','unknown')])assert.deepEqual(independentArchive(h+'\n'+x,now).get('CD043').values,[]);
+ assert.equal(independentArchive([h,csv(),csv('36'),csv()].join('\n'),now).get('CD043').conflict,true);
+ assert.equal(independentArchive(h+'\n'+csv().replace('12-31','11-31'),Date.parse('2026-12-01T22:10:00Z')).size,0);
+ assert.deepEqual(independentCurrent({data:[{...current,lat:0},{...current,network:'NV_RWIS'}]},now).size,0);
+ assert.deepEqual(independentCurrent({data:[{...current,tsf0:null}]},now).get('CD043').values,[]);
+ assert.deepEqual(independentMadis(madis(mrow()),now).get('CD043').values,[{sensor:1,surfaceF:35.2}]);
+ assert.deepEqual(independentMadis(madis(mrow('274.95','Q')),now).get('CD043').values,[]);
+ assert.equal(independentMadis(madis(mrow(),mrow('276'),mrow()),now).get('CD043').conflict,true);
+});
+const sources=()=>({backup:{rows:independentArchive(h+'\n'+csv(),now)},currentMirror:{rows:independentCurrent({data:[current]},now)},madis:{rows:independentMadis(madis(mrow()),now)}});
+const app=()=>({retrievedAt:new Date(now).toISOString(),coverage:{current:0},points:[{stationId:'CD043',key:'rwis:CD043',unavailable:true,stale:false,conditions:[],reason:'sensor error'}],...Object.fromEntries(['backup','currentMirror','madis'].map(key=>[key,{unavailable:false,rows:[{id:'CD043',observedAt:at,reason:'Caltrans fault',[key==='madis'?'probes':'samples']:[]}]}]))});
+test('quality-passing alternate is withheld during a direct instrument fault, not counted as verified pavement',()=>{
+ const a=app(),s=sources();let r=compareAlternatePavement(a,s,now);
+ assert.equal(r.status,'alternate-listing-agreement-verified');assert.equal(r.primaryCurrent,0);
+ assert.equal(r.sources.madis.sourceCandidateStations,1);assert.equal(r.sources.madis.withheld,1);
+ a.madis.rows[0].probes=[{sensor:1,surfaceF:35.2}];r=compareAlternatePavement(a,s,now);
+ assert.equal(r.sources.madis.rows[0].state,'unsafe-alternate-claim');
+ a.madis.rows[0].probes=[];a.coverage.current=1;assert.equal(compareAlternatePavement(a,s,now).primaryCoverageConsistent,false);
+});
+test('different issue times, missing records and unaccounted withholding are not passed',()=>{
+ const a=app(),s=sources();a.points[0].reason='no surface status';a.backup.rows[0].reason='unknown';
+ let r=compareAlternatePavement(a,s,now);assert.equal(r.sources.backup.rows[0].state,'unexplained-withholding');
+ a.backup.rows[0].observedAt='2026-12-31T22:04:00.000Z';
+ assert.equal(compareAlternatePavement(a,s,now).sources.backup.rows[0].state,'different-source-clock');
+ a.backup.rows=[];assert.equal(compareAlternatePavement(a,s,now).sources.backup.rows[0].state,'missing-app-row');
+});

@@ -314,8 +314,9 @@ export function parseArchive(text,points,now){
   const row=line.split(','),[id,t]=row;
   if(row.length!==11||!Object.hasOwn(caStationNames,id)||!/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/.test(t))continue;
   const ms=Date.parse(t.replace(' ','T')+'Z');
-  if(!Number.isFinite(ms)||ms>now||ms<now-10800000||latest.get(id)?.ms>ms)continue;
-  const name=caStationNames[id],primary=points.find(p=>p.name.includes(name));
+  if(!Number.isFinite(ms)||new Date(ms).toISOString()!==t.replace(' ','T')+'.000Z'||ms>now||ms<now-10800000||latest.get(id)?.ms>ms)continue;
+  const name=caStationNames[id],primary=points.find(p=>p.stationId===id||p.key==='rwis:'+id)||
+   points.find(p=>!p.stationId&&!String(p.key||'').startsWith('rwis:')&&typeof p.name==='string'&&p.name.includes(name));
   const samples=[];
   for(let i=3;i<11;i+=2){
    const f=Number(row[i]),condition=row[i+1];
@@ -740,7 +741,7 @@ function evidenceCSV(text,delimited=false){
   if(row.length!==header.length)continue;
   const v=Object.fromEntries(header.map((k,i)=>[k,row[i]]));
   const sensors=Array.from({length:8},(_,i)=>({essPavementSensorEntry:{essSurfaceStatus:v['essSurfaceStatus.'+(i+1)],essSurfaceTemperature:v['essSurfaceTemperature.'+(i+1)],essPavementSensorError:v['essPavementSensorError.'+(i+1)]}}));
-  data.push({rwis:{index:v.index,inService:v.inService,recordTimestamp:{recordDate:v.recordDate,recordTime:v.recordTime},location:{route:v.route,locationName:v.locationName,latitude:v.latitude,longitude:v.longitude,direction:v.direction},rwisData:{
+  data.push({rwis:{index:v.index,inService:v.inService,recordTimestamp:{recordDate:v.recordDate,recordTime:v.recordTime,recordEpoch:v.recordEpoch},location:{route:v.route,locationName:v.locationName,latitude:v.latitude,longitude:v.longitude,direction:v.direction},rwisData:{
    humidityPrecipData:{essPrecipSituation:v.essPrecipSituation},pavementSensorData:{essPavementSensorTable:sensors},temperatureData:{essTemperatureSensorTable:[{essTemperatureSensorEntry:{essAirTemperature:v['essAirTemperature.1']}}]}}}});
  }
  return {data};
@@ -755,7 +756,7 @@ function evidenceXML(text){
   const probes=Array.from(block.matchAll(/<essPavementSensorEntry>([\s\S]*?)<\/essPavementSensorEntry>/g),([,part])=>({
    essPavementSensorEntry:fields(part,['essSurfaceStatus','essSurfaceTemperature','essPavementSensorError'])
   }));
-  return {rwis:{...fields(block,['index','inService']),recordTimestamp:fields(block,['recordDate','recordTime']),
+  return {rwis:{...fields(block,['index','inService']),recordTimestamp:fields(block,['recordDate','recordTime','recordEpoch']),
    location:fields(block,['route','direction','latitude','longitude','locationName']),
    rwisData:{humidityPrecipData:fields(block,['essPrecipSituation']),pavementSensorData:{essPavementSensorTable:probes},
     temperatureData:{essTemperatureSensorTable:[{essTemperatureSensorEntry:fields(block,['essAirTemperature'])}]}}}};
@@ -806,7 +807,15 @@ export function currentProbes(body,points,now,roster=CA_PAVEMENT_ROSTER){
 }
 export async function fetchRoadPavement(fetchJSON,fetchText,db=null,now=Date.now(),roster=CA_PAVEMENT_ROSTER){
  const sourceURL=archiveURL(now);
- const currentRead=roster.length?Promise.resolve().then(()=>fetchJSON(currentIEM)).catch(()=>null):null;
+ const currentRead=roster.length?(async()=>{
+  // A bounded retry recovers a transient distributor failure. A valid
+  // empty result is still a valid missing-data result, not a reason to retry.
+  for(let attempt=0;attempt<2;attempt++)try{
+   const data=await fetchJSON(currentIEM);
+   if(Array.isArray(data?.data))return data;
+  }catch{}
+  return null;
+ })():null;
  const archive=(async()=>{
   let valid=null;
   for(const minutes of [180,60]){
