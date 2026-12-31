@@ -53,3 +53,25 @@ test('natural hourly capture stores read-only comparison, does not repeat it wit
  change(db,'closure','267','2026-12-31T20:50:50.000Z','hold','closure','HT · South · Northstar Rd',closure);
  const h=await capture(check);assert.equal(h.roadHistory.changes,1);assert.equal(h.roadHistory.previousCheckedAt,prior);assert.equal((await latestResortHour(db,true)).roadHistory.changes,1);assert.equal((await capture('2026-12-31T21:09:00.000Z')).state,'already-recorded');assert.equal(calls,2);assert.equal(db.sql.prepare('SELECT COUNT(*) n FROM email_outbox').get().n,0);assert.equal(db.sql.prepare('SELECT COUNT(*) n FROM road_events').get().n,1);
 });
+test('same wording assigned to a different bulletin direction is a directional change, not a heading-only delta',async()=>{
+ const db=fixture(),sample='Chains are required between Gold Run and the Nevada State Line';
+ change(db,'direction','80','2026-12-31T20:50:50.000Z','chains','chains','**For Eastbound Traffic:\n'+sample,'**For Eastbound Traffic:\n'+sample+'\n**For Westbound Traffic:\n'+sample);
+ change(db,'return-inline','return:80','2026-12-31T20:51:50.000Z','closure','closure','**For Westbound Traffic: I-80 is closed at Fairfield','**For Eastbound Traffic: I-80 is closed at Fairfield\n[IN THE BAY AREA]\nA high wind advisory is in effect\n'+collision);
+ const h=await readHourlyRoadHistory(db,prior,check);
+ assert.deepEqual(h.events[0].added,['Westbound · '+sample]);assert.deepEqual(h.events[0].removed,[]);
+ assert.ok(h.events[1].added.includes('Eastbound · I-80 is closed at Fairfield'));
+ assert.ok(h.events[1].added.includes('A high wind advisory is in effect'));
+ assert.ok(h.events[1].added.includes(collision));assert.deepEqual(h.events[1].removed,['Westbound · I-80 is closed at Fairfield']);
+ const p=page({now:check});await p.settle();
+ const e={road:'return:80',old_status:'closure',new_status:'closure',old_report:'**For Westbound Traffic: I-80 is closed at Fairfield',report:'**For Eastbound Traffic: I-80 is closed at Fairfield\n[IN THE BAY AREA]\n'+collision};
+ const lines=JSON.parse(JSON.stringify(p.run('eventChangeLines('+JSON.stringify(e)+')')));
+ assert.ok(lines.includes('Eastbound · I-80 is closed at Fairfield'));
+ assert.ok(lines.includes('No longer listed (not confirmation of clearance) · Westbound · I-80 is closed at Fairfield'));
+ assert.ok(lines.includes(collision));
+});
+test('archived Dec 31 westbound high-wind notice keeps its content when the return corridor writes the heading inline',async()=>{
+ const db=fixture(),notice='A high wind advisory is in effect from the Sacramento/Yolo Line to the Placer/Nevada Co line - Travel is not recommended for campers, trailers, or permit loads';
+ change(db,'wind','return:80','2026-12-31T20:50:50.000Z','report','advisory','No restrictions are reported','**For Westbound Traffic: '+notice);
+ const h=await readHourlyRoadHistory(db,prior,check);assert.deepEqual(h.events[0].added,['Westbound · '+notice]);
+ const p=page({now:check});await p.settle();assert.match(p.run('eventChangeLines('+JSON.stringify({road:'return:80',old_status:'report',new_status:'advisory',old_report:'No restrictions are reported',report:'**For Westbound Traffic: '+notice})+')').join(' '),/Westbound · A high wind advisory.*permit loads/);
+});
