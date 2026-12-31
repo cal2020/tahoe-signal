@@ -1,3 +1,4 @@
+import {checkpointTime,mapFresh} from './road-policy.js';
 // Independent public, keyless sources. These are not replacements for resort measurements.
 const AREA_STATIONS=[
  {id:'kirkwood',station:1067,state:'CA',name:'Carson Pass',elevation:8360,lat:38.69,lon:-120.00},
@@ -61,8 +62,45 @@ export function corridorLocation(l){
  route==='SR-267'?lat>=39.20&&lat<=39.37&&lon>=-120.23&&lon<=-119.99:
  route==='SR-28'?lat>=39.12&&lat<=39.29&&lon>=-120.18&&lon<=-119.95:false;
 }
-export async function fetchChainPoints(fetchJSON){
- const groups=await Promise.all(CC_DISTRICTS.map(async d=>{const source=districtFeed(d,'cc');try{const body=await fetchJSON(source);if(!Array.isArray(body.data)||!body.data.length)throw Error();const points=body.data.map(x=>x.cc).filter(c=>c&&String(c.inService)==='true'&&corridorLocation(c.location)).map(c=>({id:c.index,route:c.location.route,name:c.location.locationName,direction:c.location.direction,lat:Number(c.location.latitude),lon:Number(c.location.longitude),status:c.statusData?.status||null,description:c.statusData?.statusDescription||null,issueTime:c.statusData?.statusTimestamp||null,recordTime:c.recordTimestamp||null,source}));return {district:d,source,points}}catch{return {district:d,source,unavailable:true,points:[]}}}));
+// Caltrans publishes the same checkpoints in JSON and ISO-8859-1 text.
+// Text is a transport fallback, not a second independent observing agency.
+const CHAIN_TEXT_HEADER='indexÿrecordDateÿrecordTimeÿdistrictÿlocationNameÿnearbyPlaceÿlongitudeÿlatitudeÿelevationÿdirectionÿcountyÿrouteÿrouteSuffixÿpostmilePrefixÿpostmileÿalignmentÿmilepostÿinServiceÿstatusDateÿstatusTimeÿstatusÿstatusDescription';
+export function parseChainText(text,district){
+ const lines=String(text).replace(/^\uFEFF/,'').trimEnd().split(/\r?\n/);
+ if(lines.shift()!==CHAIN_TEXT_HEADER||!lines.length)throw Error('Invalid Caltrans chain text header');
+ const seen=new Set();
+ return {data:lines.map(line=>{
+  const fields=line.split('ÿ');
+  if(fields.length!==22)throw Error('Incomplete Caltrans chain text row');
+  const [index,recordDate,recordTime,d,locationName,,longitude,latitude,,direction,,route,,,,,,inService,statusDate,statusTime,status,statusDescription]=fields;
+  if(!index||seen.has(index)||d!==String(district)||!['true','false'].includes(inService)||!route||!locationName||!latitude||!longitude||!Number.isFinite(Number(latitude))||!Number.isFinite(Number(longitude))||!/^\d{4}-\d{2}-\d{2}$/.test(recordDate)||!/^\d{2}:\d{2}:\d{2}$/.test(recordTime))throw Error('Invalid Caltrans chain text row');
+  seen.add(index);
+  return {cc:{index,inService,location:{route,locationName,direction,latitude,longitude},recordTimestamp:{recordDate,recordTime},statusData:{status,statusDescription,statusTimestamp:statusDate&&statusTime?{statusDate,statusTime}:null}}};
+ })};
+}
+function chainPointsFrom(body,source){
+ if(!Array.isArray(body?.data)||!body.data.length)throw Error('No Caltrans checkpoint data');
+ return body.data.map(x=>x.cc).filter(c=>c&&String(c.inService)==='true'&&corridorLocation(c.location)).map(c=>({id:c.index,route:c.location.route,name:c.location.locationName,direction:c.location.direction,lat:Number(c.location.latitude),lon:Number(c.location.longitude),status:c.statusData?.status||null,description:c.statusData?.statusDescription||null,issueTime:c.statusData?.statusTimestamp||null,recordTime:c.recordTimestamp||null,source}));
+}
+export async function fetchChainPoints(fetchJSON,fetchText=null){
+ const groups=await Promise.all(CC_DISTRICTS.map(async d=>{
+  const source=districtFeed(d,'cc'),alternate=source.replace(/\.json$/,'.txt');
+  let primary;
+  try{primary=chainPointsFrom(await fetchJSON(source),source)}catch{}
+  // Only retry an absent or wholly stale district. Never overwrite a fresh
+  // checkpoint with a second representation of the same publisher.
+  if(fetchText&&(!primary?.length||primary.every(p=>!mapFresh(checkpointTime(p),30)))){
+   try{
+    const points=chainPointsFrom(parseChainText(await fetchText(alternate),d),alternate);
+    // A stale but populated primary can only be replaced by an entirely
+    // fresh alternate with the same scoped stations and directions.
+    const key=p=>JSON.stringify([String(p.id),p.route,p.direction,p.name,p.lat,p.lon]);
+    const identities=new Set(points.map(key));
+    if(points.length&&(!primary?.length||(points.length===primary.length&&identities.size===points.length&&primary.every(p=>identities.has(key(p)))&&points.every(p=>mapFresh(checkpointTime(p),30)))))return {district:d,source:alternate,primarySource:source,sourceFormat:'text',points};
+   }catch{}
+  }
+  return primary?{district:d,source,points:primary}:{district:d,source,unavailable:true,points:[]};
+ }));
  return {districts:groups.map(({points,...g})=>({...g,count:points.length})),points:groups.flatMap(g=>g.points),retrievedAt:new Date().toISOString()};
 }
 export async function fetchScopedCameras(fetchJSON){
