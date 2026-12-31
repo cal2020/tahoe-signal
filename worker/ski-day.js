@@ -152,14 +152,28 @@ function hourSourceState(report,observed,now,maxAge,hasValues){
 }
 const writtenConflict=r=>!!r?.writtenSnow?.differences?.some(d=>d.reason==='conflict');
 const unresolvedWritten=r=>!!(r?.writtenDifference||writtenSnowPageDifference(r?.writtenSnow)||r?.writtenConflict||writtenConflict(r));
-const verifiedSnowRow=r=>r.state==='reported'&&!r.previousDay&&!unresolvedWritten(r);
+// A same-clock correction is not a new snowfall observation. Preserve both
+// values in detailed history and carry the dispute into the compact receipt.
+const sameStampSnowConflict=report=>{
+ if(!Number.isFinite(Date.parse(report?.issuedAt)))return false;
+ return (report.sameStampRevisions||[]).some(other=>Date.parse(other.issuedAt)===Date.parse(report.issuedAt)&&other.stations?.some(old=>{
+  const same=report.stations?.find(station=>stationKey(station)===stationKey(old));
+  return same&&comparisonSnowFields.some(field=>{
+   const a=numericSnow(same[field]),b=numericSnow(old[field]);return a!==null&&b!==null&&a!==b;
+  });
+ }));
+};
+const verifiedSnowRow=r=>r.state==='reported'&&!r.previousDay&&!unresolvedWritten(r)&&!r.sameStampConflict&&!sameStampSnowConflict(r);
 function hourlySnowRows(feed,now){
  return hourAreas.map(id=>{
   const r=feed?.reports?.find(p=>p.id===id),stations=r?.stations||[];
-  const state=hourSourceState(r,r?.observedAt||feed?.retrievedAt,now,12*3600000,stations.some(st=>hourSnowFields.some(k=>st[k]!=null&&st[k]!=='')));
+  const conflict=sameStampSnowConflict(r);
+  const measured=stations.some(st=>hourSnowFields.some(k=>numericSnow(st[k])!==null));
+  const sourceState=hourSourceState(r,r?.observedAt||feed?.retrievedAt,now,12*3600000,measured);
+  const state=sourceState==='reported'&&conflict?'disputed':sourceState;
   const writtenDifference=writtenSnowPageDifference(r?.writtenSnow);
   return {id,source:r?.source||null,issuedAt:r?.issuedAt||null,
-   ...(writtenDifference?{writtenDifference}:{}),...(writtenConflict(r)?{writtenConflict:true}:{}),
+   ...(writtenDifference?{writtenDifference}:{}),...(writtenConflict(r)?{writtenConflict:true}:{}),...(conflict?{sameStampConflict:true}:{}),
    unavailable:['missing','unavailable','time-unverified'].includes(state),stale:state==='stale',
    previousDay:!!r?.previousDay,state,observedAt:r?.observedAt||feed?.retrievedAt||null,stations,
    ...(r?.forecast?.writtenCheck?{writtenCheck:r.forecast.writtenCheck}:{}),...(r?.combinedTotals?{combinedTotals:r.combinedTotals}:{}),writtenSnow:r?.writtenSnow||null,narrative:r?.forecast?.narrative||null,
@@ -181,8 +195,12 @@ function hourlyLiftRows(feed,now){
 // Compare the exact preceding scheduled hour. Raw inventory remains distinct
 // from a resort's dated day-opening announcements. Missing sources or changed
 // measurement stations cannot demonstrate unchanged conditions.
-const numericSnow=value=>typeof value==='number'&&Number.isFinite(value)&&value>=0?String(value):
- typeof value==='string'&&/^\d+(?:\.\d+)?(?:\s*[-–]\s*\d+(?:\.\d+)?)?$/.test(value.trim())?value.trim().split(/\s*[-–]\s*/).map(x=>String(Number(x))).join('-'):null;
+const numericSnow=value=>{
+ if(typeof value==='number')return Number.isFinite(value)&&value>=0?String(value):null;
+ if(typeof value!=='string'||!/^\d+(?:\.\d+)?(?:\s*[-–]\s*\d+(?:\.\d+)?)?$/.test(value.trim()))return null;
+ const values=value.trim().split(/\s*[-–]\s*/).map(Number);
+ return values.every(x=>Number.isFinite(x)&&x>=0)&&(values.length===1||values[0]<=values[1])?values.join('-'):null;
+};
 const comparableRows=(a,b)=>a?.source&&a.source===b?.source&&Date.parse(a.issuedAt)>=Date.parse(b.issuedAt)&&Date.parse(a.observedAt)>Date.parse(b.observedAt);
 const stationKey=s=>JSON.stringify([s.name,s.elevationFt??null,s.locationsNote??null]);
 const keyed=(rows,key)=>{if(!Array.isArray(rows)||!rows.length)return null;const map=new Map(rows.map(r=>[key(r),r]));return map.size===rows.length&&[...map.keys()].every(k=>k)?map:null};
@@ -193,7 +211,7 @@ export function compareResortHours(receipt,snow,previous,priorSnow){
   const a=snow.find(r=>r.id===id),b=priorSnow?.find(r=>r.id===id),l=receipt.lifts.find(r=>r.id===id),p=previous?.lifts?.find(r=>r.id===id);
   const snowChanges=[],liftChanges=[];
   const snowRollback=baseline&&a?.source&&a.source===b?.source&&Date.parse(a.observedAt)>Date.parse(b.observedAt)&&Date.parse(a.issuedAt)<Date.parse(b.issuedAt)?{returnedAt:a.issuedAt,previousIssuedAt:b.issuedAt,checkedAt:a.observedAt,source:a.source}:null;
-  let snowComplete=false,liftComplete=false,terrainComplete=false;
+  let snowComplete=false,liftComplete=false,terrainComplete=false,snowDisputed=false;
   if(baseline&&comparableRows(a,b)&&!a.unavailable&&!b.unavailable){
    const current=keyed(a.stations,stationKey),prior=keyed(b.stations,stationKey),sameIssue=Date.parse(a.issuedAt)===Date.parse(b.issuedAt);
    // Same-clock disputes remain useful even after the report becomes historical.
@@ -207,10 +225,8 @@ export function compareResortHours(receipt,snow,previous,priorSnow){
      matched++;
      if(from!==to&&(sameIssue||(a.state==='reported'&&!a.previousDay)))snowChanges.push({station:s.name,field,from,to,kind:sameIssue?'disputed':'reported-change',issuedAt:a.issuedAt,previousIssuedAt:b.issuedAt,source:a.source});
     }
-    const disputed=[a,b].some(report=>(report.sameStampRevisions||[]).some(other=>other.issuedAt===report.issuedAt&&other.stations?.some(old=>{
-     const same=report.stations.find(station=>stationKey(station)===stationKey(old));
-     return same&&comparisonSnowFields.some(field=>numericSnow(same[field])!==null&&numericSnow(old[field])!==null&&numericSnow(same[field])!==numericSnow(old[field]));
-    })));
+    const disputed=[a,b].some(report=>report.sameStampConflict||sameStampSnowConflict(report));
+    snowDisputed=snowChanges.some(x=>x.kind==='disputed')||(sameIssue&&disputed);
     snowComplete=matched>0&&!missing&&!disputed&&verifiedSnowRow(a)&&verifiedSnowRow(b)&&!snowChanges.some(x=>x.kind==='disputed');
    }
   }
@@ -226,7 +242,7 @@ export function compareResortHours(receipt,snow,previous,priorSnow){
    terrainComplete=!!l.trails&&!!p.trails&&l.trails.total===p.trails.total;
   }
   const terrainChange=terrainComplete&&l.trails.open!==p.trails.open?{from:p.trails.open,to:l.trails.open,total:l.trails.total,issuedAt:l.issuedAt,previousIssuedAt:p.issuedAt,source:l.source}:null;
-  return {id,snowComplete,liftComplete,terrainComplete,snowChanges,liftChanges,terrainChange,...(snowRollback?{snowRollback}:{})};
+  return {id,snowComplete,liftComplete,terrainComplete,snowChanges,liftChanges,terrainChange,...(snowDisputed?{snowDisputed:true}:{}),...(snowRollback?{snowRollback}:{})};
  });
  return {previousSlot:baseline?previous.slot:null,previousCheckedAt:baseline?previous.checkedAt:null,
   state:!baseline?'baseline-missing':rows.every(r=>r.snowComplete&&r.liftComplete&&r.terrainComplete)?'compared':'partial',
@@ -236,6 +252,7 @@ export async function archiveSnowHour(db,feed,now=Date.now(),receipt=null){
  const slot=hourSlot(now);
  if(!db)return {state:'unavailable'};
  const checkedAt=receipt?.checkedAt||hourStamp(now),rows=hourlySnowRows(feed,Date.parse(checkedAt));
+ for(const row of rows)if(receipt?.snow?.some(r=>r.id===row.id&&r.issuedAt===row.issuedAt&&r.sameStampConflict)){row.sameStampConflict=true;if(row.state==='reported')row.state='disputed'}
  const list=[db.prepare('INSERT OR IGNORE INTO evidence_cache(cache_key,payload,observed) VALUES(?,?,?)').bind('snow:'+slot,JSON.stringify(rows),feed?.retrievedAt||checkedAt)];
  if(receipt)list.push(db.prepare('INSERT OR IGNORE INTO evidence_cache(cache_key,payload,observed) VALUES(?,?,?)').bind('resort-hour:'+slot,JSON.stringify(receipt),checkedAt));
  if(slot.endsWith('T08')){
@@ -279,6 +296,14 @@ export async function captureResortHour(db,loadSnow,loadLifts,now=Date.now(),clo
   const read=key=>JSON.parse(res.results.find(x=>x.cache_key===key)?.payload||'null');
   receipt.comparison=compareResortHours(receipt,snowDetails,read('resort-hour:'+prior),read('snow:'+prior));
  }catch{receipt.comparison={state:'unavailable',changes:null,rows:[]}};
+ // The adjacent hourly archive may reveal another same-clock discrepancy
+ // even when the source did not return its earlier revision directly.
+ for(const row of receipt.comparison?.rows||[]){
+  if(row.snowDisputed){
+   const current=snowRows.find(r=>r.id===row.id);
+   if(current){current.sameStampConflict=true;if(current.state==='reported')current.state='disputed'}
+  }
+ }
  receipt.state=!receipt.comparison?.rows?.some(r=>r.snowRollback)&&snowRows.every(verifiedSnowRow)&&liftRows.every(r=>r.state==='reported'&&r.trails)?'ok':'partial';
  await archiveSnowHour(db,snow,now,receipt);
  return receipt;
