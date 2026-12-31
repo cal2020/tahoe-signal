@@ -73,3 +73,19 @@ test('escaped single-key morning conditions relay preserves inch quote, wind ran
  assert.match(resortEmail({},event).text,/received 17" of fresh snow/);assert.doesNotMatch(resortEmail({},event).text,/\\"/);
  const other=readPost(String.raw`{\"Unrelated Conditions\":\"\"}`);assert.equal(other.text,String.raw`{\"Unrelated Conditions\":\"\"}`);
 });
+
+test('actual archived single-key malformed wrapper and named boundary separators are display repairs, not new reports',async()=>{
+ const malformed='{"'+cleanedPost.replace('Heavenly Conditions','HeavenlyConditions')+'":""}';
+ const post=readPost(malformed);assert.equal(post.text,cleanedPost);
+ const raw="Kirkwood Conditions - 7:10 | 24hr Snow Total: 22?\nHWY 88 remains CLOSED in BOTH DIRECTIONSnroads.dot.ca.gov/?roadnumber\n88?\nFrcst @ 8,000': Cloudy skies\nsnow. L25, H31. SW winds 30-45mph w/gusts to 70mphnBLIZZARD WARNING IN EFFECT UNTIL 4AM SATURDAYnUphill Access- CLOSED- 209-258-7444ntinyurl.com/KW-LIFT-STATUS";
+ const cleaned=readPost(raw).text;
+ assert.match(cleaned,/DIRECTIONS\nroads\.dot\.ca\.gov/);
+ assert.match(cleaned,/70mph\nBLIZZARD WARNING/);
+ assert.match(cleaned,/7444\ntinyurl\.com/);
+ assert.match(cleaned,/24hr Snow Total: 22\?/);
+ const DB=database(),cfg={email_enabled:1,resorts:'["heavenly"]',resort_kinds:'["operations"]'};
+ const save=posts=>recordResortData({DB},{resorts:[{id:'heavenly',observedAt:'2026-12-31T15:05:00Z',lift:{ok:false},relay:{ok:true,source,posts}}]},cfg);
+ await save([{...JSON.parse(JSON.stringify(post)),text:malformed}]);
+ assert.equal((await save([post])).changes,0);
+ assert.equal(DB.sql.prepare('SELECT COUNT(*) n FROM email_outbox').get().n,0);
+});

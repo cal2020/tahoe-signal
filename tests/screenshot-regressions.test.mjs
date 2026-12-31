@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {page} from './page-harness.mjs';
+import {page,checkpoints} from './page-harness.mjs';
 const prior='2026-12-29T19:10:00Z',now='2026-12-30T15:55:00Z';
 const sample={issuedAt:prior,observedAt:prior,lifts:{open:7,total:13,percent:54},trails:{open:13,total:109,percent:12},held:0};
 const report=id=>({id,issuedAt:prior,observedAt:prior,lifts:[{id:'1',name:'Chair',status:'Open'}],terrain:{open:13,total:109,unknown:0,trails:[]},skiDay:{date:'2026-12-29',inDay:false,shown:sample,high:sample}});
@@ -128,7 +128,7 @@ test('recent road updates retain removed notices with no false clearance and vis
 test('map records use red only at source-reported closure coordinates, amber chain controls and actual CHP coordinates',async()=>{
  const a=page({now});await a.settle();
  const recordTime={recordDate:'2026-12-30',recordTime:'07:55:00'};
- a.run('supplementalState.chains={data:{points:'+JSON.stringify([{route:'SR-89',name:'Bliss',status:'RC',lat:38.98,lon:-120.1,recordTime},{route:'I-80',name:'Donner',status:'R-2',lat:39.32,lon:-120.3,recordTime}])+'}};state.chp='+JSON.stringify({retrievedAt:now,incidents:[{id:'261230GG0746',road:'80',type:'Traffic Hazard',direction:'WB',location:'Donner',reportedAt:now,point:{lat:39.32,lon:-120.3}},{id:'nomap',road:'80',type:'Traffic Hazard',direction:'WB',location:'Unknown',reportedAt:now}]}) );
+ a.run('supplementalState.chains={data:{retrievedAt:'+JSON.stringify(now)+',points:'+JSON.stringify([{route:'SR-89',name:'Bliss',status:'RC',lat:38.98,lon:-120.1,recordTime},{route:'I-80',name:'Donner',status:'R-2',lat:39.32,lon:-120.3,recordTime}])+'}};state.chp='+JSON.stringify({retrievedAt:now,incidents:[{id:'261230GG0746',road:'80',type:'Traffic Hazard',direction:'WB',location:'Donner',reportedAt:now,point:{lat:39.32,lon:-120.3}},{id:'nomap',road:'80',type:'Traffic Hazard',direction:'WB',location:'Unknown',reportedAt:now}]}) );
  const all=JSON.parse(a.run('JSON.stringify(buildGeoRecords())'));
  assert.equal(all.find(x=>x.closure).color,'#b84135');
  assert.equal(all.find(x=>x.kind==='chains'&&!x.closure).color,'#ad6a16');
@@ -234,4 +234,35 @@ test('the archived Heavenly 7 AM escaped relay is readable with its original inc
  const raw=String.raw`{\"HeavenlyConditions - 7:00 AM | MTN UPDATE: Good morning, Heavenly! Overnight we received 17\" of fresh snow! Weather at 9000: L24 H28, SW Winds 25-45 MPH, Gusts 53-70 MPH, heavy snow.\":\"\"}`;
  const cleaned=a.run('relayDisplay('+JSON.stringify(raw)+')');assert.equal(cleaned,'Heavenly Conditions - 7:00 AM | MTN UPDATE: Good morning, Heavenly! Overnight we received 17" of fresh snow! Weather at 9000: L24 H28, SW Winds 25-45 MPH, Gusts 53-70 MPH, heavy snow.');
  assert.equal(a.run('relayDisplay('+JSON.stringify(cleaned)+')'),cleaned);
+});
+
+test('Dec 31 live dashboard map excludes cached out-of-scope checkpoints; current truck-only record and unverified code have distinct labels',async()=>{
+ const a=page({now});await a.settle();
+ const pair=[
+  {route:'SR-89',name:'Hobart Mills',direction:'North',status:'R-2',lat:39.397970,lon:-120.187730},
+  {route:'SR-89',name:'Prosser Dam Road - Truckee',direction:'North',status:'R-2',lat:39.35,lon:-120.18},
+  {route:'I-80',name:'Gold Ranch',direction:'West',status:'TTA',lat:39.52,lon:-120.02},
+  {route:'I-80',name:'Truckee',direction:'East',status:'FUTURE-CODE',lat:39.33,lon:-120.18}
+ ];
+ const feed=checkpoints(now,pair);
+ a.run('supplementalState.chains={data:'+JSON.stringify(feed)+'};renderSupplemental("chains",supplementalState.chains.data,tsq("#chainPoints"));renderSourceFreshness()');
+ const records=JSON.parse(a.run('JSON.stringify(buildGeoRecords())')).filter(r=>r.kind==='chains');
+ assert.ok(!records.some(p=>p.name.includes('Hobart Mills')));
+ assert.match(a.elements.get('chainPoints').innerHTML,/Prosser Dam Road/);
+ assert.doesNotMatch(a.elements.get('chainPoints').innerHTML,/Hobart Mills/);
+ assert.match(a.elements.get('sourceFreshness').innerHTML,/2\/3 checkpoints current/);
+ const truck=records.find(p=>p.name.includes('Gold Ranch')),unknown=records.find(p=>p.name.includes('Truckee')&&p.name.includes('I-80'));
+ assert.equal(truck.vehicleOnly,true);assert.equal(truck.closure,false);assert.match(truck.label,/All truck–trailer combinations turned back · West/);
+ assert.equal(unknown.known,false);assert.match(unknown.label,/Current status unknown/);
+ a.run('supplementalState.chains.data.retrievedAt="2026-12-30T00:00:00Z"');
+ assert.ok(JSON.parse(a.run('JSON.stringify(buildGeoRecords())')).filter(r=>r.kind==='chains').every(r=>!r.known));
+});
+test('Dec 31 truck code changes in recent archive are readable without asserting a general reopening',async()=>{
+ const a=page({now});await a.settle();
+ const e={road:'80',kind:'change',id:'truck-update',old_status:'chains',new_status:'chains',time:now,old_report:'TTSD · East · Applegate',report:'TTA · East · Applegate'};
+ a.run('state.latestServerEvents=[normaliseEvent('+JSON.stringify(e)+')]');
+ const html=a.run('wxRecent()');
+ assert.match(html,/All truck–trailer combinations turned back · East · Applegate/);
+ assert.match(html,/No longer listed \(not confirmation of clearance\) · Single-axle trucks towing doubles turned back · East · Applegate/);
+ assert.doesNotMatch(html,/>TTA · /);
 });
