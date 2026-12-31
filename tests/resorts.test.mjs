@@ -66,3 +66,32 @@ test('an app update that reads old wording better is not a lift change, and real
  assert.equal(count(mixed,'email_outbox'),1);assert.equal(text(mixed).match(/ → /g).length,1);assert.match(text(mixed),/: Scheduled → Open/);
  const event=mixed.sql.prepare('SELECT * FROM '+changes).get();assert.equal(selectedLiftChanges(event,'all').length,1,'subscribers see one change too');
 });
+
+test('current Pacific month relay can be read without an archive index; cached and non-mbox pages fail independently',async()=>{
+ const now=new Date('2027-01-01T04:00:00Z'),url='https://lists.merlins.org/archives/hvconditions/2026-December.txt',mbox='From test Thu Dec 31 19:00:00 2026\nDate: Thu, 31 Dec 2026 19:00:00 -0800\nMessage-ID: <test@source.invalid>\n\nChair wind hold\n';
+ let observed=[];
+ const fetch=body=>async source=>{observed.push(source);if(source===url)return body;if(source.includes('skiheavenly.com/the-mountain'))return fixture('heavenly');throw Error('Source unavailable')};
+ const heavenly=async body=>(await fetchResortData(fetch(body),now)).resorts.find(r=>r.id==='heavenly');
+ const fresh=await heavenly(mbox);assert.equal(fresh.relay.ok,true);assert.equal(fresh.relay.posts[0].source,url);assert.equal(fresh.relay.posts[0].publishedAt,'2027-01-01T03:00:00.000Z');assert.ok(fresh.lift.ok);
+ assert.equal(observed.includes('https://lists.merlins.org/archives/hvconditions/'),false);
+ for(const body of ['<html>Access unavailable</html>',mbox.replaceAll('Thu Dec 31','Mon Nov 30').replaceAll('Thu, 31 Dec','Mon, 30 Nov'),mbox.replaceAll('19:00:00','23:00:00')]){
+  const bad=await heavenly(body);assert.equal(bad.relay.ok,false);assert.equal(bad.lift.ok,true);
+ }
+});
+test('older lift reports cannot roll back the last report after a long source outage',async()=>{
+ const DB=database(),env={DB},base=Date.now()-60*60000,at=m=>new Date(base+m*60000).toISOString();
+ const sample=(observed,issue,status)=>{const l=lift();l.issuedAt=at(issue);l.lifts[0]={...l.lifts[0],status,rawStatus:status};const x=result(l);x.resorts[0].observedAt=at(observed);return x};
+ await recordResortData(env,sample(0,0,'Open'),cfg);
+ const r=await recordResortData(env,sample(45,-5,'Closed'),cfg);
+ assert.equal(r.changes,0);assert.equal(r.comparisonComplete,false);
+ let prior=JSON.parse(DB.sql.prepare("SELECT report FROM road_state WHERE road='resort:heavenly'").get().report);assert.equal(prior.issuedAt,at(0));assert.equal(prior.lifts[0].status,'Open');
+ assert.equal(DB.sql.prepare('SELECT COUNT(*) n FROM email_outbox').get().n,0);
+ assert.equal((await recordResortData(env,sample(46,46,'Closed'),cfg)).changes,1);
+});
+test('recent retrieval does not make a day-old publication current or verify a no-change comparison',async()=>{
+ const DB=database(),env={DB},base=Date.now()-2*60000,at=m=>new Date(base+m*60000).toISOString();
+ const sample=m=>({resorts:['heavenly','kirkwood','northstar','palisades'].map(id=>({...result().resorts[0],id,observedAt:at(m),lift:{...lift(),issuedAt:at(-1500)}}))});
+ await recordResortData(env,sample(0),cfg);assert.equal((await recordResortData(env,sample(1),cfg)).comparisonComplete,false);
+ const h=(await resortStatus(env)).resorts.find(r=>r.id==='heavenly');assert.equal(h.liftObservedAt,at(1));assert.equal(h.lifts.issuedAt,at(-1500));assert.equal(h.liftStale,true);
+ assert.equal(DB.sql.prepare('SELECT COUNT(*) n FROM email_outbox').get().n,0);
+});
