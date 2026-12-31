@@ -298,14 +298,15 @@ export function localSnowReports(product,office,now=Date.now()){
   const lines=block.split('\n');
   const first=lines[0].match(/^(\d{2})(\d{2})\s+(AM|PM)\s+Snow\s+(.+?)\s+(\d{2}\.\d+)N\s+(\d{3}\.\d+)W\s*$/i);
   const second=lines[1]?.match(/^(\d{2})\/(\d{2})\/(\d{4})\s+([ME])(\d+(?:\.\d+)?)\s+inch(?:es)?\s+.+?\s+(?:CA|NV)\s+(.+?)\s*$/i);
-  if(!first||!second||Number(first[1])<1||Number(first[1])>12)continue;
+  if(!first||!second||Number(first[1])<1||Number(first[1])>12||Number(first[2])>59)continue;
   const lat=+first[5],lon=-first[6];
   if(lat<38.5||lat>39.75||lon< -120.55||lon> -119.65)continue;
   const hour=Number(first[1])%12+(first[3].toUpperCase()==='PM'?12:0);
   const observedAt=stormDate(second[3]+'-'+second[1]+'-'+second[2]+'T'+String(hour).padStart(2,'0')+':'+first[2]+(zone==='PST'?'-08:00':'-07:00'));
   if(!observedAt||observedAt>issuedAt||Date.parse(observedAt)>now||now-Date.parse(observedAt)>3*STORM_DAY)continue;
   const elevation=block.match(/Elevation:\s*([\d,]+) feet/i)?.[1];
-  observations.push({place:stormText(first[4],80),provider:stormText(second[6],80),observedAt,
+  observations.push({place:stormText(first[4],80),stationId:block.match(/Observation Site ID:\s*([\w-]+)/i)?.[1]||null,
+   periodHours:/\b24[- ](?:hr|hour) snowfall total\b/i.test(block)?24:null,provider:stormText(second[6],80),observedAt,
    elevationFt:elevation?Number(elevation.replaceAll(',','')):null,inches:Number(second[5]),
    estimated:second[4].toUpperCase()==='E',stale:now-Date.parse(observedAt)>STORM_DAY});
  }
@@ -316,11 +317,34 @@ export function localSnowReports(product,office,now=Date.now()){
 export async function stormSources(fetchJSON,fetchText,now){
  const [palisadesWeather,localReports]=await Promise.all([
   Promise.resolve().then(()=>fetchText('https://blog.palisadestahoe.com/category/weather/feed/')).then(xml=>palisadesWeatherRSS(xml,now)).catch(()=>null),
-  Promise.all(['REV','STO'].map(async office=>{
-   let data;
-   try{data=await fetchJSON('https://api.weather.gov/products/types/LSR/locations/'+office+'/latest')}catch{}
-   return localSnowReports(data,office,now);
-  }))
+  Promise.all(['REV','STO'].map(office=>recentSnowReports(fetchJSON,office,now)))
  ]);
  return {palisadesWeather,localReports};
+}
+
+// Local storm bulletins cover many hazards. A later wind report should
+// not erase snow observations. Bound fan-out and preserve each issue time.
+export async function recentSnowReports(fetchJSON,office,now){
+ const url='https://api.weather.gov/products/types/LSR/locations/'+office;
+ const get=async path=>{try{return await fetchJSON(path)}catch{return null}};
+ const [latest,index]=await Promise.all([get(url+'/latest'),get(url)]);
+ const graph=index?.['@graph'];
+ const ids=[...new Set((Array.isArray(graph)?graph:[]).filter(p=>
+  p?.productCode==='LSR'&&p.issuingOffice==='K'+office&&p.id!==latest?.id&&
+  /^[a-f0-9-]{36}$/i.test(p.id)&&Date.parse(p.issuanceTime)<=now&&Date.parse(p.issuanceTime)>=now-STORM_DAY
+ ).sort((a,b)=>Date.parse(b.issuanceTime)-Date.parse(a.issuanceTime)).map(p=>p.id))].slice(0,4);
+ const previous=await Promise.all(ids.map(async id=>{
+  const product=await get('https://api.weather.gov/products/'+id);
+  return product?.id===id?product:null;
+ }));
+ const reports=[latest,...previous].map(p=>localSnowReports(p,office,now)).filter(r=>!r.unavailable).sort((a,b)=>b.issuedAt.localeCompare(a.issuedAt));
+ const seen=new Set(),observations=[];
+ for(const r of reports)for(const v of r.observations){
+  const key=JSON.stringify([v.stationId||[v.place,v.provider,v.elevationFt],v.observedAt]);
+  if(seen.has(key))continue;
+  seen.add(key);
+  observations.push({...v,issuedAt:r.issuedAt,source:r.source});
+ }
+ return {...(reports[0]||localSnowReports(null,office,now)),partial:!Array.isArray(graph)||reports.length!==1+ids.length,
+  observations:observations.sort((a,b)=>b.observedAt.localeCompare(a.observedAt)).slice(0,32)};
 }

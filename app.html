@@ -1133,9 +1133,13 @@ function nvHeadline(group,failed){
  const events=nvActiveEvents(group,failed),segments=failed||group?.unavailable?[]:group?.segments||[];
  const current=segments.filter(r=>!nvStale(r)&&!nvUnknown(r)),missing=segments.length-current.length;
  const reports=current.flatMap(r=>[r.status,...(r.secondary||[])]),partial=missing?' · '+missing+' unknown':!segments.length?' · restrictions unknown':'';
+ const blockage=events.find(i=>i.fullClosure&&i.location&&i.lanes);
+ if(blockage)return {label:'Closure notice · '+blockage.direction+' · '+blockage.location+' · '+blockage.lanes+partial,tone:'closure',attention:true};
  if(events.some(i=>i.fullClosure)||reports.some(nvClosed))return {label:'Closure notice'+partial,tone:'closure',attention:true};
- if(reports.some(nvChains))return {label:'Chain notice'+(events.length?' · incident':'')+partial,tone:'chains',attention:true};
- if(events.length)return {label:'Traffic incident'+partial,tone:'advisory',attention:true};
+ const lane=events.find(i=>i.location&&i.lanes&&!i.ramp);
+ const detail=lane?' · '+lane.direction+' · '+lane.location+' · '+lane.lanes:'';
+ if(reports.some(nvChains))return {label:'Chain notice'+(events.length?' · incident'+detail:'')+partial,tone:'chains',attention:true};
+ if(events.length)return {label:'Traffic incident'+partial+detail,tone:'advisory',attention:true};
  if(!reports.length)return {label:'Unknown',tone:'unavailable',attention:true};
  return {label:'Read report'+partial,tone:'report',attention:!!missing||!reports.every(t=>/^(?:dry|clear|normal)$/i.test(t))};
 }
@@ -1162,6 +1166,12 @@ function nvLastListed(group,failed){
  return notices.size?'Last reported: '+[...notices].map(([label,dates])=>label+' · '+[...dates].join(' / ')).join('; ')+' · current status unverified':'';
 }
 function nvDisplayLabel(group,failed){
+ const label=nvCurrentLabel(group,failed);
+ if(failed||!mapFresh(group?.incidentsAt,15))return label;
+ const prior=(group.incidents||[]).filter(i=>!mapFresh(i.observedAt,30)&&mapFresh(i.observedAt,1440)&&i.location&&i.lanes&&(!i.ends||Date.parse(i.ends)>Date.now()));
+ return label+prior.map(i=>' · Earlier incident · '+dateTime(i.observedAt)+' · '+i.direction+' · '+i.location+' · '+i.lanes+' · unverified').join('');
+}
+function nvCurrentLabel(group,failed){
  const h=nvHeadline(group,failed);
  const no=group?.segments?.length&&group.segments.every(nvUnknown);
  const last=nvLastListed(group,failed),listed=nvListedHeadline(group,failed);
@@ -4567,6 +4577,9 @@ function wxStormReport(c){
  const when=c.missing||!(Date.parse(c.snow.issuedAt)<=Date.now()+300000)?'':wxTime(c.snow.issuedAt);
  // Resort totals have their own windows. Never assign one to a future warning.
  if(upcoming)return wxSmall('Warning has not started')+wxSmall('Starts '+dateTime(event.start));
+ if(when&&!pastSnowRange(c.station?.storm)&&pastSnowRange(c.station?.last24)&&Date.parse(c.snow.issuedAt)>=Date.parse(event.start)&&Date.parse(c.snow.issuedAt)<=Date.parse(event.end)){
+  return wxSmall('Storm total unavailable')+wxSmall('Separate 24h report · '+when+(c.old||c.before?' · older report':''))+wxMeasured(c,'last24',true);
+ }
  if(c.old||c.before||Date.parse(c.snow?.issuedAt)<Date.parse(event.start)||Date.parse(c.snow?.issuedAt)>Date.parse(event.end))return wxSmall('Awaiting report for this window')+wxSmall(when?'Last report · '+when:'','wx-older');
  return report+wxSmall(when?'Resort report · '+when:'')+(pastSnowRange(c.station?.storm)?wxSmall('Resort period may differ'):'');
 }
@@ -4726,7 +4739,7 @@ function wxSeparateSources(){
   const report=data?.localReports?.find(x=>x.office===office);
   const title=wxLink('https://forecast.weather.gov/product.php?site=NWS&issuedby='+office+'&product=LSR&format=CI&version=1&glossary=0','NWS '+(office==='REV'?'Reno':'Sacramento')+' · local reports');
   return '<article class="wx-regional"><h3>'+title+'</h3>'+(!report||report.unavailable?wxSmall('Source unavailable'):wxSmall((stale||report.stale?'Previous bulletin · ':'Issued ')+dateTime(report.issuedAt))+
-   (report.observations.length?'<details><summary>Nearby snowfall ('+report.observations.length+')</summary>'+report.observations.map(v=>'<p><strong>'+esc(v.place)+'</strong> · '+wxInches(v.inches)+(v.estimated?' estimate':' measured')+wxSmall((stale||v.stale?'Prior · ':'')+dateTime(v.observedAt)+' · '+v.provider+(v.elevationFt?' · '+v.elevationFt+' ft':''))+'</p>').join('')+'</details>'+wxSmall('Local observations only. Accumulation windows unverified. Resort totals are separate.'):wxSmall('No matching nearby snowfall in this bulletin.')))+'</article>';
+   (report.observations.length?'<details><summary>Nearby snowfall ('+report.observations.length+')</summary>'+report.observations.map(v=>'<p><strong>'+esc(v.place)+'</strong> · '+wxInches(v.inches)+(v.estimated?' estimate':' measured')+wxSmall((stale||v.stale?'Prior · ':'')+dateTime(v.observedAt)+' · '+v.provider+(v.stationId?' · '+v.stationId:'')+(v.elevationFt?' · '+v.elevationFt+' ft':'')+(v.periodHours===24?' · 24h':' · period unspecified'))+(v.issuedAt?wxSmall('Issued '+dateTime(v.issuedAt)):'')+(/^https:\/\/api\.weather\.gov\/products\/[a-f0-9-]{36}$/i.test(v.source)?'<a target="_blank" rel="noopener" href="'+esc(v.source)+'">Source bulletin</a>':'')+'</p>').join('')+'</details>'+wxSmall('Local observations only. Do not add reports together. Resort totals are separate.'):wxSmall('No nearby snow found in checked bulletins.'))+(report?.partial?wxSmall('Bulletin history incomplete'):'') )+'</article>';
  }).join('');
  const wind=(typeof operationsNews!=='undefined'?operationsNews?.observations:[])||[];
  return '<div class="wx-coverage">'+blog+local+wind.map(o=>'<article class="wx-regional"><h3>Resort-observed wind</h3><p><strong>'+esc(o.mph)+' mph gust · '+esc(o.place)+'</strong></p>'+wxSmall('Published '+dateTime(o.issuedAt)+' · observation time not supplied')+wxLink(o.source,'Official operations report')+'</article>').join('')+'</div>';

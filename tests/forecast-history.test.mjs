@@ -79,3 +79,19 @@ test('dated Palisades forecast and local observers never become resort measureme
  assert.match(html,/53–63″/);assert.match(html,/5″ measured/);assert.match(html,/CoCoRaHS/);
  assert.doesNotMatch(app.run("sixAreaTable('measured')"),/53–63″|5″ measured/);
 });
+
+test('newer wind bulletin retains earlier snow, newest correction wins, station and period retained',async()=>{
+ const {recentSnowReports}=await import('../worker/storms.js');
+ const id=i=>'585ab476-419e-4b04-a9ed-eaf0e859464'+i;
+ const snow={...lsr,id:id(1),productText:lsr.productText+' Observation Site ID: ABC01\n 24-hr snowfall total.'};
+ const next={...snow,id:id(2),issuanceTime:at(-15),productText:snow.productText.replace('M5.0','M6.0')};
+ const wind={...lsr,id:id(3),issuanceTime:at(-1),productText:lsr.productText.replace('Snow','Wind')};
+ const fetcher=async url=>url.endsWith('/latest')?wind:url.endsWith('/REV')?{'@graph':[snow,next,wind]}:url.endsWith(next.id)?next:snow;
+ const r=await recentSnowReports(fetcher,'REV',now);
+ assert.equal(r.observations.length,1);
+ const [obs]=r.observations;
+ assert.equal(obs.stationId,'ABC01');assert.equal(obs.periodHours,24);assert.equal(obs.inches,6);
+ assert.ok(obs.source.endsWith(next.id));assert.equal(obs.issuedAt,next.issuanceTime);
+ const failed=await recentSnowReports(async url=>url.endsWith('/latest')?lsr:null,'REV',now);
+ assert.equal(failed.partial,true);assert.equal(failed.observations[0].periodHours,null);
+});

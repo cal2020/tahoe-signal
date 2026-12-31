@@ -49,7 +49,7 @@ function nvEventRoute(row,place){
  if(route==='I-580')return route;
  // No lane on a connector or ramp can imply a mainline closure.
  if(route==='US-395'&&/Washoe Valley|Eastlake|Damonte|Bowers Mansion|S\.? Virginia|Mt\.? Rose|Steamboat|Neil Rd|Meadowood|Moana|Plumb|Mill St|Reno Tahoe|Arrowhead|Carson City|Fairview|US-50|I-580/i.test(place)&&!/Gardnerville|Minden|Stead|Red Rock|Sun Valley|Sutro|Oddie/i.test(place))return 'I-580';
- if(route==='I-80'&&/\b(California|CA state|Verdi|Gold Ranch|Boomtown|Garson|Mogul|Robb|McCarran|Keystone|Virginia St|Wells Ave|West Reno|Downtown Reno|I-580|US-395|4th St|Exit (?:[1-9]|1[0-5])\b|WA-0?(?:[1-9]|1[0-5])\b)/i.test(place)&&!/Fernley|Wadsworth|Sparks|Mustang|Lovelock|USA Pkwy/i.test(place))return 'I-80';
+ if(route==='I-80'&&/\b(California|CA state|Verdi|Gold Ranch|Boomtown|Cabela(?:['’]?s)?\b|Garson|Mogul|Robb|McCarran|Keystone|Virginia St|Wells Ave|West Reno|Downtown Reno|I-580|US-395|4th St|Exit (?:[1-9]|1[0-5])\b|WA-0?(?:[1-9]|1[0-5])\b)/i.test(place)&&!/Fernley|Wadsworth|Sparks|Mustang|Lovelock|USA Pkwy/i.test(place))return 'I-80';
  if(route==='US-50'&&/Tahoe|Stateline|Kingsbury|Zephyr|Glenbrook|Spooner|Cave Rock|Kahle|Carson City|Carson St|SR-28|SR-207|US-395|California border|CC-[1-6]\b/i.test(place)&&!/Dayton|Fallon|Stagecoach|Silver Springs|Arrowhead|SR-341|US-95|US-50-ALT/i.test(place))return 'US-50';
  if(/^W\.? 4th St$/i.test(route)&&/I-80 Westbound/i.test(place)&&/ramp/i.test(row.laneDescription))return 'I-80';
  return null;
@@ -63,7 +63,11 @@ export function parseNVEvents(rows,now=Date.now()){
   if(starts&&Date.parse(starts)>now||ends&&Date.parse(ends)<=now)continue;
   const description=evidenceText(String(row.description||'').split(/<div|<br/i)[0]),lanes=evidenceText(row.laneDescription);
   const ramp=/\bramps?\b|\bconnector\b/i.test(lanes+' '+description);
-  const fullClosure=row.isFullClosure===true&&!ramp&&!/\b\d+\b.*lanes? (?:closed|blocked)/i.test(lanes);
+  // Prefer the structured lane update over older free text in the description.
+  const scope=lanes||description;
+  const all=/\ball (?:\d+ )?(?:travel )?lanes (?:are )?(?:closed|blocked)\b/i.test(scope);
+  const partial=/\b(?:\d+|one|left|right|center)\b[^.]*\blanes? (?:closed|blocked)\b/i.test(lanes);
+  const fullClosure=!ramp&&!/\b(?:shoulder|reopened|open|cleared)\b/i.test(scope)&&(all||row.isFullClosure===true&&!partial);
   const stale=!!row.stale||!evidenceValid(observedAt,now)||!!row.startDate&&!starts||!!row.endDate&&!ends||!!row.recurrenceDescription;
   const lat=Number(row.latitude??row.lat),lon=Number(row.longitude??row.lon);
   const point=Number.isFinite(lat)&&Number.isFinite(lon)&&lat>=38.3&&lat<=39.7&&lon>=-120.2&&lon<=-119.5?{lat,lon}:{};
@@ -80,7 +84,7 @@ export function parseNVWeather(rows,now=Date.now()){
   if(row.region!=='Reno'||row.state!=='Nevada'||row.source!=='NV-ATMS-RWIS')continue;
   const name=evidenceText(row.name),road=name.split(' ')[0].replace(/^SR28$/,'SR-28');
   const route=/^US-395\/US-50$|^US-395 Airport Rd$/i.test(name)?'I-580':road;
-  if(!evidenceRoutes.includes(route)||route==='I-80'&&!/Verdi|Gold Ranch|Boomtown|Garson|Mogul|Robb|Keystone|West Reno/i.test(name)||
+  if(!evidenceRoutes.includes(route)||route==='I-80'&&!/Verdi|Gold Ranch|Boomtown|Cabela(?:['’]?s)?\b|Garson|Mogul|Robb|Keystone|West Reno/i.test(name)||
     route==='US-50'&&!/Spooner|Glenbrook|Cave Rock|Zephyr Cove|Kahle|Tahoe/i.test(name))continue;
   const observedAt=evidenceDate(row.lastUpdated);
   const air=/^(-?\d+(?:\.\d+)?)\s*°F$/.exec(row.airTemperature||''),gust=/^(\d+(?:\.\d+)?)\s*mph$/.exec(row.windGust||'');
