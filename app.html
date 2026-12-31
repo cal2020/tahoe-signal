@@ -5671,11 +5671,17 @@ function corridorWeatherMarkup(now){
   const h=!expired&&!p.unavailable&&mapFresh(p.issuedAt,720)?p.hours?.find(x=>x.start===selected&&x.end===selected+3600000):null;
   const warnings=(p.warnings||[]).filter(a=>!expired&&a.expires>now&&a.start<selected+3600000&&a.end>selected);
   const alertGap=p.incomplete||p.warnings?.some(a=>a.expires<=now);
+  const gridFresh=h&&mapFresh(p.gridIssuedAt,720);
+  const gust=gridFresh&&Number.isFinite(h.gustMph)?'Gust '+h.gustMph+' mph':'Gust unknown';
+  const snowLevel=gridFresh&&Number.isFinite(h.snowLevelFt)?'Snow level '+h.snowLevelFt.toLocaleString('en-US')+' ft':'Snow level unknown';
+  const gridLink=gridFresh&&/^(?:REV|STO|MTR)\/\d{1,3},\d{1,3}$/.test(p.gridId)?' · '+wxLink('https://api.weather.gov/gridpoints/'+p.gridId,'Exact grid data (JSON)'):'';
   return '<article><strong>'+esc(p.name)+'</strong>'+
    warnings.map(a=>'<div class="trip-urgent">'+esc(a.event)+' · '+esc(stamp(a.start))+' – '+esc(stamp(a.end))+'</div>').join('')+
    '<div>'+esc(h?[h.forecast||'Conditions unavailable',h.temperature||'Temperature unavailable',h.wind?'Wind '+h.wind:'Wind unavailable'].join(' · '):'Hourly forecast unavailable')+'</div>'+
+   (h?'<div><small>'+esc(gust+' · '+snowLevel)+'</small></div>':'')+
    (alertGap?'<small>Alert coverage incomplete. Verify with NWS.</small>':'')+
-   '<small style="display:block">'+(h?esc(p.elevationFt.toLocaleString('en-US')+' ft grid · Issued '+dateTime(p.issuedAt))+' · ':'')+wxLink(p.source,'NWS forecast')+'</small></article>';
+   '<small style="display:block">'+(h?esc(p.elevationFt.toLocaleString('en-US')+' ft grid · Issued '+dateTime(p.issuedAt))+' · ':'')+wxLink(p.source,'NWS forecast')+'</small>'+
+   (gridFresh?'<small style="display:block">'+esc('Gust / snow level grid issued '+dateTime(p.gridIssuedAt))+gridLink+'</small>':'')+'</article>';
  }).join(''):'<p>'+esc(corridorPlan.busy[group]?'Checking NWS…':'Current corridor forecast unavailable. Refresh to check.')+'</p>';
  return '<label>Corridor<select id="corridorGroup" style="display:block;width:100%;min-height:44px;font-size:16px">'+Object.entries(corridorLabels).map(([key,label])=>'<option value="'+key+'"'+(key===group?' selected':'')+'>'+esc(label)+'</option>').join('')+'</select></label><label>Forecast hour<select id="corridorHour" style="display:block;width:100%;min-height:44px;font-size:16px">'+(expired?'<option value="" selected disabled>Previous hour ended · select again</option>':'')+Array.from({length:72},(_,i)=>floor+i*3600000).map(t=>'<option value="'+t+'"'+(t===selected?' selected':'')+'>'+esc(stamp(t))+'</option>').join('')+'</select></label>'+
   (fresh?'<small>Checked '+esc(dateTime(data.retrievedAt))+' · Forecasts at city or corridor reference locations</small>':'')+'<div class="trip-grid">'+rows+'</div>';
