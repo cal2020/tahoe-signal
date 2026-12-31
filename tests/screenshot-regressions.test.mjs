@@ -174,3 +174,13 @@ test('failed widget retains latest independent narrative rather than silently sh
  assert.equal(a.run('snowSnapshot.reports[0].stale'),true);
  assert.match(words(a.run('resortForecastMarkup(snowSnapshot.reports[0])')),/Overnight 5–9″/);
 });
+test('storm watch coalesces unchanged intermittent CHP listing events, but preserves real road changes',async()=>{
+ const a=page({now:'2026-12-31T06:23:00Z'});await a.settle();
+ const line='CHP 261230TK0022 · Dec 30, 2026, 5:07 AM PT · EB · US50 E / SLY PARK RD OFR · SIG Alert · https://m.chp.ca.gov/incident.aspx?id=261230TK0022';
+ const gap='CHP coverage incomplete. Check QuickMap.',base='Closed at Meyers';
+ const states=[{road:'50',id:'new',time:'2026-12-31T06:21:50Z',old_status:'closure',new_status:'closure',old_report:base+'\n'+gap,report:base+'\n'+line},{road:'50',id:'lost',time:'2026-12-31T06:20:52Z',old_status:'closure',new_status:'closure',old_report:base+'\n'+line,report:base+'\n'+gap},{road:'50',id:'hold',time:'2026-12-31T06:19:00Z',old_status:'hold',new_status:'closure',old_report:'Traffic held',report:base}].map(r=>({...r,kind:'change'}));
+ a.run('state.latestServerEvents='+JSON.stringify(states)+'.map(normaliseEvent)');
+ const html=a.run('wxRecent()');
+ assert.equal(html.match(/id=261230TK0022/g)?.length,1);
+ assert.match(html,/data-compare="new"/);assert.doesNotMatch(html,/data-compare="lost"/);assert.match(html,/data-compare="hold"/);
+});
