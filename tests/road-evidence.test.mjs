@@ -505,3 +505,17 @@ test('an update in the same direction on another Nevada stretch cannot resolve a
  assert.deepEqual(next('West · Reno to Mogul · Dry\nEast · Mogul to Verdi · Dry\nWest · Mogul to Verdi · Unknown'),[prior]);
  assert.deepEqual(next('West · Mogul to Verdi · Dry'),[]);
 });
+test('blank surface reports cannot mask a fault in another format or release alternate temperatures',async()=>{
+ for(const time of ['18:03:04','18:04:00']){
+  const db=database();
+  const blank={data:[{rwis:{index:'2',inService:'true',recordTimestamp:{recordDate:'2026-12-28',recordTime:time},location:{locationName:'50EB at Riverton Barn',longitude:'-120.47116',latitude:'38.77388',route:'US-50'},rwisData:{pavementSensorData:{essPavementSensorTable:[{essPavementSensorEntry:{essSurfaceStatus:'',essPavementSensorError:'2'}}]}}}}]};
+  const data=await fetchRoadPavement(url=>url.includes('/d3/')?blank:fail(),rwisRead(riverton()),db,now);
+  const station=data.points.find(p=>p.stationId==='CD043');
+  assert.equal(data.madis.currentTemperatureCount,0);
+  assert.equal(station.hardwareState.status,'fault');
+  assert.equal(station.hardwareState.observedAt,'2026-12-29T02:03:04.000Z');
+  assert.equal(data.backup.rows[0].samples.length,0);
+  const recovered=await fetchRoadPavement(fail,rwisRead(riverton('18:05:00','2')),db,now+60000);
+  assert.equal(recovered.coverage.current,1);
+ }
+});
