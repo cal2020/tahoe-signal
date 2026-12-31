@@ -50,3 +50,15 @@ test('daily Rose listing must match independent HTML and stay separate from curr
  assert.equal(compareOperations({...raw,roseHTML:null},make(),now).areas[5].state,'listing-mismatch');
  const b=make();b.reports[5].terrainListing.issuedAt=old;assert.equal(compareOperations(raw,b,now).areas[5].state,'listing-mismatch');
 });
+
+test('known same-issue trail dispute never passes independent gate even if raw retained report matches',()=>{
+ const app=make(),r=app.reports.find(r=>r.id==='alpine');
+ r.operationDispute={terrain:true,terrainCount:true};
+ r.terrain={...r.terrain,sourceConflict:true,reportedOpen:1,reportedClosed:0,reportedUnknown:0,open:0,closed:0,unknown:1,trails:[{...r.terrain.trails[0],sourceConflict:true,reportedStatus:'Open',status:'Unknown'}]};
+ const mapped=compareOperations(raw,app,now),a=mapped.areas.find(r=>r.id==='alpine');
+ assert.equal(mapped.status,'operations-listing-agreement-incomplete');
+ assert.equal(a.state,'source-disputed');assert.equal(a.valuesMatch,false);
+ assert.deepEqual(a.issues,[{kind:'operation history',state:'same-issue-dispute'}]);
+ r.terrain.trails[0].reportedStatus='Closed';
+ assert.ok(compareOperations(raw,app,now).areas.find(r=>r.id==='alpine').issues.some(x=>x.kind==='trail'&&x.field==='status'));
+});

@@ -386,7 +386,7 @@ test('live operations and operating-day totals withhold same-clock disputed stat
  assert.equal(output.operationHistoryHours,1);
  assert.equal(r.operationDispute.lifts,true);assert.equal(r.operationDispute.terrainCount,true);
  assert.equal(r.lifts[0].status,'Unknown');assert.equal(r.lifts[0].reportedStatus,'Closed');assert.equal(r.lifts[1].status,'Hold');
- assert.equal(r.terrain.reportedOpen,1);assert.equal(r.terrain.unknown,3);assert.equal(r.terrain.open,0);assert.ok(r.terrain.trails.every(t=>t.status==='Unknown'));
+ assert.equal(r.terrain.reportedOpen,1);assert.equal(r.terrain.unknown,1);assert.equal(r.terrain.open,1);assert.deepEqual(r.terrain.trails.map(t=>t.status),['Open','Unknown','Closed']);
  assert.equal(r.skiDay.high,null);assert.equal(output.overall.lifts,null);assert.equal(output.overall.trails,null);
  assert.equal(output.overall.distinctLifts.open,0);
  const ui=page({now:returned.retrievedAt});await ui.settle();
@@ -425,4 +425,60 @@ test('between-hour daylight operation correction survives a newer issue and is e
  assert.equal(next.reports[0].operationDispute,undefined);
  assert.equal(next.reports[0].skiDay.high.lifts.open,1);assert.equal(next.reports[0].skiDay.terrainHigh.trails.open,3);
  assert.equal(next.overall.distinctLifts.open,1);
+});
+
+test('Alpine trail identities detect equal-count same-clock swaps, even across five-minute samples',async()=>{
+ const db=database(),at=Date.parse('2026-12-31T17:00Z'),stamp=t=>new Date(t).toISOString(),source='https://www.palisadestahoe.com/mountain-information/mountain-report';
+ const feed=(time,issue,states,ids=['6030','6031','6032'],published=2)=>({retrievedAt:stamp(time),reports:[{id:'alpine',source,issuedAt:stamp(issue),observedAt:stamp(time),lifts:[{id:'lift',name:'Summit',status:'Open'}],terrain:{open:states.filter(s=>s==='Open').length,closed:states.filter(s=>s==='Closed').length,unknown:0,total:states.length,publishedOpen:published,publishedTotal:states.length,trails:states.map((status,i)=>({id:ids[i],name:'Trail '+ids[i],status}))}}]});
+ const first=feed(at,at,['Open','Closed','Open']);
+ const swap=feed(at+300000,at,['Closed','Open','Open']);
+ await captureSkiDay(db,()=>first,at);
+ const result=await withSkiDay(db,swap,at+300000),r=result.reports[0];
+ assert.equal(r.operationDispute.terrainCount,true);
+ assert.deepEqual(r.operationDispute.conflicts.filter(x=>x.scope==='trail').map(x=>[x.id,x.from,x.to]),[['6030','Open','Closed'],['6031','Closed','Open']]);
+ assert.deepEqual(r.terrain.trails.map(x=>x.status),['Unknown','Unknown','Open']);
+ assert.equal(r.terrain.open,1);assert.equal(r.terrain.unknown,2);assert.equal(r.terrain.reportedOpen,2);
+ assert.equal(result.overall.trails,null);assert.equal(result.overall.lifts.open,1);
+ await captureSkiDay(db,()=>swap,at+300000);
+ const sample=JSON.parse(db.sql.prepare("SELECT payload FROM evidence_cache WHERE cache_key='ski:2026-12-31:0545'").get().payload)[0];
+ assert.deepEqual(sample.rawOperations.trailInventory,[['6030','Closed'],['6031','Open'],['6032','Open']]);
+ assert.equal(sample.rawOperations.trailDisputed,true);
+ const next=feed(at+600000,at+600000,['Closed','Open','Open']);
+ const after=await withSkiDay(db,next,at+600000);
+ assert.equal(after.reports[0].operationDispute,undefined);assert.equal(after.reports[0].skiDay.terrainHigh.issuedAt,stamp(at+600000));
+ // Published aggregate and named inventory are separately retained.
+ const aggregate=feed(at+660000,at+600000,['Closed','Open','Open'],undefined,1);
+ await captureSkiDay(db,()=>next,at+600000);
+ const changed=await withSkiDay(db,aggregate,at+660000);
+ assert.equal(changed.reports[0].operationDispute.conflicts[0].field,'published-count');
+ assert.deepEqual(changed.reports[0].terrain.trails.map(x=>x.status),['Closed','Open','Open']);
+ assert.equal(changed.overall.trails,null);
+ const inventory=feed(at+720000,at+600000,['Closed','Open','Open'],['6030','6031','6039']);
+ const altered=await withSkiDay(db,inventory,at+720000);
+ assert.ok(altered.reports[0].operationDispute.conflicts.some(x=>x.field==='inventory'));
+ assert.equal(altered.reports[0].terrain.unknown,3);
+});
+
+test('hourly named trail transitions are visible without aggregate or repeated discrepancy duplication',async()=>{
+ const db=database(),at=Date.parse('2026-12-31T17:08Z'),stamp=t=>new Date(t).toISOString(),source='https://example.org/alpine';
+ const run=(hour,issue,states,ids=['6030','6031'])=>{
+  const now=at+hour*3600000;
+  return captureResortHour(db,()=>null,()=>({retrievedAt:stamp(now),reports:[{id:'alpine',source,issuedAt:stamp(issue),observedAt:stamp(now),lifts:[{id:'l',name:'Lift',status:'Open'}],terrain:{open:1,total:2,unknown:0,trails:states.map((status,i)=>({id:ids[i],name:'Trail '+ids[i],status}))}}]}),now,()=>now);
+ };
+ await run(0,at,['Closed','Open']);
+ const change=await run(1,at+3600000,['Open','Closed']);
+ const c=change.comparison.rows[3];assert.equal(c.terrainChange,null);assert.equal(c.terrainComplete,true);
+ assert.deepEqual(c.trailChanges.map(x=>[x.id,x.kind]),[['6030','reported-change'],['6031','reported-change']]);
+ const dispute=await run(2,at+3600000,['Closed','Open']);
+ const d=dispute.comparison.rows[3];assert.equal(d.trailDisputed,true);assert.equal(d.terrainComplete,false);assert.equal(d.liftComplete,true);
+ const ui=page({now:dispute.checkedAt});await ui.settle();ui.run('state.latestError=false;state.latestHourly='+JSON.stringify(dispute));
+ const html=ui.run('wxHourlyReceipt()');
+ assert.equal((html.match(/Trail 6030 · trail Open → Closed/g)||[]).length,1);
+ assert.doesNotMatch(html,/Trail 6030 · Open vs Closed/);
+ const repeat=await run(3,at+3600000,['Closed','Open']);
+ assert.equal(repeat.comparison.rows[3].trailDisputed,true);
+ assert.equal(repeat.comparison.changes,0);
+ const missing=await run(4,at+4*3600000,['Closed','Open'],['6030','9999']);
+ assert.equal(missing.comparison.rows[3].terrainComplete,false);
+ assert.equal(missing.comparison.rows[3].trailChanges,undefined);
 });
