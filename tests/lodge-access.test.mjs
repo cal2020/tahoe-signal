@@ -105,3 +105,12 @@ test('an old report is shown as last known, not as current access',async()=>{
  assert.match(app.card(),/Last known, from/);assert.match(app.card(),/op-neutral">Yes</);assert.doesNotMatch(app.card().split('<details')[0],/op-open|access-ok/);app.run("navigate('resort/heavenly')");assert.doesNotMatch(app.elements.get('mountainLiveOps').innerHTML,/access-headline/);
 });
 test('damaged saved choices are ignored',async()=>{for(const bad of ['[]','"ca"','{"heavenly":"nowhere"}','not json']){const app=page({current:live(morning)},{'ts-liftBase':bad,'ts-liftAccessSeen':bad});await app.settle();app.run("navigate('lifts/heavenly')");await app.settle();assert.match(app.card(),/Which lodge are you starting from/);app.run("chooseAccessBase('ca')");assert.match(app.card(),/From California Lodge/)}});
+
+test('a resort delay is not an operating lift or a confirmed closure',()=>{
+ const r={lifts:['Northwest Express','Zephyr Express','Lakeview Express'].map(id=>({id,name:id,status:'Delayed',rawStatus:'Delay'})),terrain:null};
+ const a=accessFrom('rose','winters',{rose:r});
+ assert.equal(a.anyOpen,false);assert.equal(a.scheduled,false);assert.equal(a.zones[0].kind,'unsure');assert.match(a.zones[0].why,/delayed, opening not confirmed/);
+ assert.match(accessHeadline(a).text,/Published delays remain unresolved/);
+ const mixed=structuredClone(r);mixed.lifts[0].status='Open';mixed.lifts[0].rawStatus='Open';
+ const b=accessFrom('rose','main',{rose:mixed});assert.equal(b.zones[0].kind,'oneway');assert.match(b.zones[0].back,/delayed/);
+});

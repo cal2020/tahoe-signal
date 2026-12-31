@@ -11,7 +11,7 @@ const ids=['kirkwood','heavenly','northstar','alpine','palisades','rose'];
 const asArray=x=>Array.isArray(x)?x:[];
 const clean=s=>String(s??'').trim();
 const normalized=s=>clean(s).toLowerCase().replace(/[\s_-]/g,'');
-const states={open:'Open',closed:'Closed',closedfortheday:'Closed for day',closedforday:'Closed for day',closedtoday:'Closed for day',closedday:'Closed for day',hold:'Hold',onhold:'Hold',windhold:'Hold',weatherhold:'Hold',mechanicalhold:'Hold',patrolhold:'Hold',windclosure:'Closed',weatherclosure:'Closed',patrolclosure:'Closed',anticipatedweatherimpact:'Weather risk',scheduled:'Scheduled',sched:'Scheduled'};
+const states={open:'Open',closed:'Closed',closedfortheday:'Closed for day',closedforday:'Closed for day',closedtoday:'Closed for day',closedday:'Closed for day',hold:'Hold',onhold:'Hold',windhold:'Hold',weatherhold:'Hold',mechanicalhold:'Hold',patrolhold:'Hold',windclosure:'Closed',weatherclosure:'Closed',patrolclosure:'Closed',delay:'Delayed',delayed:'Delayed',openingdelayed:'Delayed',delayedopening:'Delayed',anticipatedweatherimpact:'Weather risk',scheduled:'Scheduled',sched:'Scheduled'};
 const status=s=>states[normalized(s)]||(/^sched(?:uled)?\d{1,2}:\d\d(?:am|pm)?$/.test(normalized(s))?'Scheduled':'Unknown');
 const clock=s=>{
  const m=String(s??'').match(/^\/Date\((\d+)\)\/$/);
