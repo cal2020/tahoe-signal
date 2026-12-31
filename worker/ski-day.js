@@ -94,8 +94,10 @@ export async function withSkiDay(db,feed,now=Date.now()){
  // daytime aggregates. Keep prior samples stored but do not count a disputed
  // publication among the day's confirmed highs or distinct lifted inventory.
  const operations=await recentOperationReceipts(db,now);
- const current=reconcileOperationHistory(feed,operations,now);
- const conflicts=operationIssueDisputes(operations,current.reports);
+ const samples=sampleOperationReceipt(history);
+ const evidence=operations||archive?[...(operations||[]),samples]:null;
+ const current={...reconcileOperationHistory(feed,evidence,now),operationHistoryHours:operations?.length??null,operationSampleCount:samples.lifts.length};
+ const conflicts=operationIssueDisputes(evidence,current.reports);
  history=history.map(sample=>{
   const dispute=conflicts.get(operationIssueKey(sample));
   if(!dispute)return sample;
@@ -109,9 +111,20 @@ export async function captureSkiDay(db,load,now=Date.now()){
  if(!db||minute<510||minute>964||minute%5!==0)return {state:'idle'};
  const feed=await load(),stamp=Date.parse(feed.retrievedAt);
  if(!Number.isFinite(stamp))return {state:'unavailable'};
- const operations=await recentOperationReceipts(db,now);
- const checked=reconcileOperationHistory(feed,operations,stamp);
- const rows=checked.reports.map(r=>skiSample(r,stamp)).filter(Boolean);
+ const operations=await recentOperationReceipts(db,now),samples=await recentSkiOperationReceipt(db,now);
+ const checked=reconcileOperationHistory(feed,operations||samples?[...(operations||[]),...(samples?[samples]:[])]:null,stamp);
+ const raw=hourlyLiftRows(feed,stamp);
+ const rows=checked.reports.map(r=>{
+  const sample= skiSample(r,stamp),original=raw.find(x=>x.id===r.id);
+  if(!sample)return null;
+  // Store only the small named lift/zone inventory and published counts, not
+  // entire source pages or the full trail list, in the existing five-minute
+  // sample. Preserve raw states even when the live count is disputed.
+  if(original?.source&&['reported','partial','not-reported'].includes(original.state)){
+   sample.rawOperations={state:original.state,inventory:original.inventory,trails:original.trails,...(original.zones?{zones:original.zones}:{}),...(r.operationDispute?.lifts?{sameStampConflict:true}:{}),...(r.operationDispute?.terrainCount?{terrainDisputed:true}:{})};
+  }
+  return sample;
+ }).filter(Boolean);
  if(!rows.length)return {state:'unavailable'};
  const key='ski:'+date+':'+String(minute).padStart(4,'0');
  await db.prepare('INSERT OR IGNORE INTO evidence_cache(cache_key,payload,observed) VALUES(?,?,?)').bind(key,JSON.stringify(rows),feed.retrievedAt).run();
@@ -265,9 +278,20 @@ async function recentOperationReceipts(db,now){
   return result.results.map(r=>({lifts:JSON.parse(r.lifts||'[]'),comparison:JSON.parse(r.comparison||'null')}));
  }catch{return null}
 }
+function sampleOperationReceipt(samples){
+ return {lifts:samples.filter(s=>s.rawOperations&&s.source).map(s=>({id:s.id,source:s.source,issuedAt:s.issuedAt,observedAt:s.observedAt,...s.rawOperations}))};
+}
+async function recentSkiOperationReceipt(db,now){
+ if(!db)return null;
+ const {date,minute}=localSkiTime(now);
+ try{
+  const result=await db.prepare('SELECT payload FROM evidence_cache WHERE cache_key >= ? AND cache_key < ? ORDER BY cache_key DESC LIMIT 25').bind('ski:'+date+':'+String(Math.max(0,minute-120)).padStart(4,'0'),'ski:'+date+';').all();
+  return sampleOperationReceipt(result.results.flatMap(r=>JSON.parse(r.payload)));
+ }catch{return null}
+}
 const operationIssueKey=r=>JSON.stringify([r.id,r.source,Number.isFinite(Date.parse(r.issuedAt))?Date.parse(r.issuedAt):null]);
 function operationIssueDisputes(receipts,reports){
- const issues=new Map();
+ const issues=new Map(),groups=new Map();
  const add=(r,lifts,terrain)=>{
   if(!r.source||!Number.isFinite(Date.parse(r.issuedAt))||!lifts&&!terrain)return;
   const key=operationIssueKey(r),old=issues.get(key)||{};
@@ -277,6 +301,16 @@ function operationIssueDisputes(receipts,reports){
   const c=receipt.comparison?.rows?.find(x=>x.id===r.id);
   const countDispute=(r.terrainDisputed||c?.terrainDisputed)&&(!c?.operationConflicts?.length||c.operationConflicts.some(x=>x.scope==='terrain'&&x.field==='count')||c.terrainChange?.kind==='disputed');
   add(r,r.sameStampConflict||c?.liftDisputed,countDispute);
+  if(r.source&&Number.isFinite(Date.parse(r.issuedAt))&&Number.isFinite(Date.parse(r.observedAt))&&['reported','partial','not-reported','disputed'].includes(r.state)){
+   const key=operationIssueKey(r),same=groups.get(key)||[];same.push(r);groups.set(key,same);
+  }
+ }
+ // A contradiction between two daylight samples can predate the hourly
+ // receipt, and can remain relevant after the source issues a new report.
+ for(const rows of groups.values())if(rows.length>1){
+  const sorted=rows.sort((a,b)=>Date.parse(b.observedAt)-Date.parse(a.observedAt)),current=sorted[0];
+  const dispute=operationHistoryEvidence(current,[{lifts:sorted.slice(1)}]);
+  add(current,dispute.liftDisputed,dispute.conflicts.some(x=>x.scope==='terrain'&&x.field==='count'));
  }
  for(const r of reports)add(r,r.operationDispute?.lifts,r.operationDispute?.terrainCount);
  return issues;
@@ -422,7 +456,8 @@ export async function captureResortHour(db,loadSnow,loadLifts,now=Date.now(),clo
   const read=key=>JSON.parse(res.results.find(x=>x.cache_key===key)?.payload||'null');
   const past=await db.prepare('SELECT payload FROM evidence_cache WHERE cache_key >= ? AND cache_key < ? ORDER BY cache_key DESC LIMIT 12').bind('resort-hour:'+hourSlot(now-12*3600000),'resort-hour:'+slot).all();
   const history=past.results.map(r=>JSON.parse(r.payload));
-  receipt.comparison=compareResortHours(receipt,snowDetails,read('resort-hour:'+prior),read('snow:'+prior),history);
+  const samples=await recentSkiOperationReceipt(db,now);
+  receipt.comparison=compareResortHours(receipt,snowDetails,read('resort-hour:'+prior),read('snow:'+prior),[...history,...(samples?[samples]:[])]);
  }catch{receipt.comparison={state:'unavailable',changes:null,rows:[]}};
  // The adjacent hourly archive may reveal another same-clock discrepancy
  // even when the source did not return its earlier revision directly.

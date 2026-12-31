@@ -405,3 +405,24 @@ test('live operations and operating-day totals withhold same-clock disputed stat
  ui.run('liftView.reports.northstar='+JSON.stringify(rolled));
  assert.equal(ui.run("!!liftOlder(liftView.reports.northstar)"),true);
 });
+
+test('between-hour daylight operation correction survives a newer issue and is excluded from operating-day highs',async()=>{
+ const db=database(),at=Date.parse('2026-12-31T17:00Z'),stamp=t=>new Date(t).toISOString(),source='https://example.org/northstar';
+ const make=(time,issue,states,trails)=>({retrievedAt:stamp(time),reports:[{id:'northstar',source,issuedAt:stamp(issue),observedAt:stamp(time),lifts:states.map((status,i)=>({id:String(i),name:'Chair '+i,status})),terrain:{open:trails,total:10,unknown:0}}]});
+ const first=make(at,at,['Open','Open'],9),second=make(at+300000,at,['Closed','Hold'],2);
+ await captureSkiDay(db,()=>first,at);
+ const current=await withSkiDay(db,second,at+300000);
+ assert.equal(current.operationHistoryHours,0);assert.equal(current.operationSampleCount,1);
+ assert.equal(current.reports[0].operationDispute.lifts,true);assert.equal(current.reports[0].lifts[0].reportedStatus,'Closed');assert.equal(current.reports[0].terrain.reportedOpen,2);
+ await captureSkiDay(db,()=>second,at+300000);
+ const sample=JSON.parse(db.sql.prepare("SELECT payload FROM evidence_cache WHERE cache_key='ski:2026-12-31:0545'").get().payload)[0];
+ assert.equal(sample.lifts,null);assert.equal(sample.trails,null);assert.equal(sample.rawOperations.inventory[0].status,'Closed');assert.equal(sample.rawOperations.sameStampConflict,true);
+ const hour=await captureResortHour(db,()=>null,()=>make(at+420000,at,['Closed','Hold'],2),at+420000,()=>at+420000);
+ assert.equal(hour.lifts[2].state,'disputed');assert.equal(hour.comparison.rows[2].liftDisputed,true);
+ assert.equal(hour.comparison.changes,0);
+ const third=make(at+600000,at+600000,['Open','Closed'],3);
+ const next=await withSkiDay(db,third,at+600000);
+ assert.equal(next.reports[0].operationDispute,undefined);
+ assert.equal(next.reports[0].skiDay.high.lifts.open,1);assert.equal(next.reports[0].skiDay.terrainHigh.trails.open,3);
+ assert.equal(next.overall.distinctLifts.open,1);
+});
