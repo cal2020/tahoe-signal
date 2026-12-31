@@ -472,3 +472,22 @@ test('the background reconciler preserves an opposite and simultaneous hold agai
  assert.match(r.report,/HT · West · Truckee/);
  assert.match(r.report,/HT · East · East Truckee/);
 });
+
+test('scope-only SR-89 checkpoint removal does not produce a reopening, push or email; concurrent in-scope changes still do',async t=>{
+ clock(t);
+ const {coverageOnly,missingRestrictions}=await import('../worker/road-snapshot.js');
+ const route='89',old={id:route,status:'chains',report:'Caltrans QuickMap · R-2 at 2 checkpoints\nR-2 · North · Hobart Mills\nR-2 · North · Prosser Dam Road - Truckee',observed:now};
+ const next={id:route,status:'chains',report:'Caltrans QuickMap · R-2 at 1 checkpoint\nR-2 · North · Prosser Dam Road - Truckee',fetchedAt:now,evidence:{checkedPlaces:['North · Prosser Dam Road - Truckee']}};
+ assert.deepEqual(missingRestrictions(old,next),[]);
+ assert.ok(coverageOnly(old,next));
+ assert.equal(pushChange({kind:'road',road:route,mode:'any'},old,next),null);
+ const changed={...next,status:'closure',report:next.report+'\nRC · South · Bliss State Park'};
+ assert.equal(coverageOnly(old,changed),false);
+ assert.ok(pushChange({kind:'road',road:route,mode:'any'},old,changed));
+ const newChain={...next,report:next.report.replace('Prosser Dam Road - Truckee','Olympic Valley')};
+ assert.equal(coverageOnly(old,newChain),false);
+ const live=roadSnapshot([bulletin('89','chains','Chains required')],checkpoints(now,[{route:'SR-89',name:'Hobart Mills',direction:'North',status:'R-2'},{route:'SR-89',name:'Prosser Dam Road - Truckee',direction:'North',status:'R-2'}]),chp());
+ assert.doesNotMatch(row(live,'89').report,/Hobart Mills/);
+ assert.match(row(live,'89').report,/Prosser Dam Road/);
+ assert.deepEqual(row(live,'89').evidence.checkedPlaces,['North · Prosser Dam Road - Truckee']);
+});
