@@ -1788,7 +1788,7 @@ function roadDetail(id){const r=roadDisplay(state.roads.find(x=>x.id===id));moda
 function resortDetail(i){const r=resorts[i];if(!r)return;if(tsq('#modalBackdrop')?.classList.contains('open'))closeModal();navigate('resort/'+r.id);tsq('#mountainHeading')?.focus?.();document.querySelector('#resort-'+r.id)?.scrollIntoView({behavior:'smooth',block:'start'})}
 
 // Plan uses the same date, party, lodge, ability and parking rules as Lifts.
-const tripChoices={area:'',approach:'west',origin:'',base:'',checked:false,departure:'',parkingTarget:'',returnPickup:'',timingDay:'',approachSource:'default'};
+const tripChoices={area:'',approach:'west',origin:'',originMode:'auto',base:'',checked:false,departure:'',parkingTarget:'',returnPickup:'',timingDay:'',approachSource:'default'};
 const tripOriginAliases={berkeley:'Berkeley',richmond:'Richmond',napa:'Napa','walnut-creek':'Walnut Creek',auburn:'Auburn',roseville:'Roseville',folsom:'Folsom',dixon:'Dixon','west-sacramento':'West Sacramento','el-dorado-hills':'El Dorado Hills',sparks:'Sparks',stateline:'Stateline',zephyr:'Zephyr Cove',minden:'Minden',gardnerville:'Gardnerville'};
 // The Census directory is bundled in the page. No address or keystroke is
 // transmitted for origin recognition. A matching place is not a geocoded address.
@@ -2000,7 +2000,22 @@ function useTripOrigin(value){
  const suggested=originApproach(tripOriginArea(next));
  tripChoices.approach=suggested||'';tripChoices.approachSource=suggested?'suggested':'unknown';
 }
+function syncPlanOrigin(focus,explicit=false){
+ if(!tripChoices.checked)return;
+ const id=nearestNamedArea(focus),name=id?FOCUS_AREAS[id].name:'';
+ if(explicit&&!id)return;
+ if(!explicit&&tripChoices.originMode==='manual')return;
+ if(name!==tripChoices.origin)tripWorkspaceChange('origin',name);
+ tripChoices.originMode='auto';
+}
 function tripOriginExplanation(){
+ const selected=nearestNamedArea(geoMap.focus);
+ const prefix=tripChoices.originMode==='manual'&&selected&&tripOriginArea(tripChoices.origin)!==selected?
+  'Keeping your typed starting point. Use selected location to switch to '+FOCUS_AREAS[selected].name+'. ':
+  tripChoices.originMode==='auto'&&selected&&tripChoices.origin===FOCUS_AREAS[selected].name?'Starting from the selected area. ':'';
+ return prefix+tripOriginDetails();
+}
+function tripOriginDetails(){
  const id=tripOriginArea(tripChoices.origin),direction={west:'From the west',east:'Reno / Carson',lake:'Lake Tahoe'}[tripChoices.approach];
  return tripChoices.approachSource==='suggested'&&id?'Recognized '+tripOriginName(id)+(tripCensusRecord(id)?' · Census place match (not exact address)':'')+' · suggested approach: '+direction+'. Confirm or change the approach.':!direction&&id?'Recognized '+tripOriginName(id)+'. No automatic corridor for this starting area. Choose an approach or open Google Maps for the exact route.':direction?(tripChoices.origin?'Selected approach: '+direction+'. Google Maps can match your address when you open directions.':'No origin set. Using '+direction+' only as a selected approach. Enter a starting city.'):(tripChoices.origin?tripCensusMatches(tripChoices.origin).length>1?'Multiple Census places match this name. Add the state if missing, or choose an approach and verify the exact address in Google Maps.':'City not recognized. Choose an approach to check highways, or open Google Maps for the exact address.':'Enter a starting city or choose an approach.');
 }
@@ -2508,7 +2523,7 @@ function tripWorkspaceChange(key,value){
  else if(key==='party'&&['2','4'].includes(value)){dayPlan.people=Number(value);save('planPeople',dayPlan.people)}
  else if(key==='skill'&&Object.hasOwn(dayPlanLevels,value)){dayPlan.level=value;save('planLevel',value)}
  else if(key==='approach'&&['','west','east','lake'].includes(value)){tripChoices.approach=value;tripChoices.approachSource='manual'}
- else if(key==='origin')useTripOrigin(value);
+ else if(key==='origin'){tripChoices.originMode='manual';useTripOrigin(value)}
  else if(key==='parkingTarget')tripChoices.parkingTarget=String(value).trim().slice(0,150);
  else if(key==='departure'&&(value===''||/^\d{4}-\d{2}-\d{2}T([01]\d|2[0-3]):[0-5]\d$/.test(value)&&parkingIsDay(value.slice(0,10))))tripChoices.departure=value;
  else{if(key==='date')toast('Pick today or a later day.');return false}
@@ -2549,8 +2564,8 @@ function renderPlanWorkspace(requested){
    }
    if(e.target.closest('[data-trip-origin-focus]')){
     const id=nearestNamedArea(geoMap.focus);
-    if(!id){openLocationDialog();return}
-    tripWorkspaceChange('origin',FOCUS_AREAS[id].name);renderPlanWorkspace();return;
+    if(!id){openLocationDialog();tsq('#locationDialog').dataset.planOrigin='yes';return}
+    syncPlanOrigin(geoMap.focus,true);renderPlanWorkspace();return;
    }
    const pin=e.target.closest('[data-pin-trip]');
    if(pin||e.target.closest('[data-clear-trip]')){
@@ -3987,7 +4002,7 @@ function locationDevice(){
  return {ios,standalone,embedded,safari,webKit:ios||safari};
 }
 function openLocationDialog(){
- const dialog=tsq('#locationDialog');
+ const dialog=tsq('#locationDialog');delete dialog.dataset.planOrigin;
  tsq('#localAreaSelect').value=geoMap.focus?.kind==='area'?geoMap.focus.id:'';
  if(!dialog.open)dialog.showModal();
 }
@@ -4119,6 +4134,9 @@ function renderLocalFocus(){
 }
 function setLocalFocus(focus,{restore=false,expire=false}={}){
  geoMap.focus=focus;geoMap.locRenderFailed=false;
+ const picker=tsq('#locationDialog');
+ const fromPlan=picker?.open&&picker.dataset?.planOrigin==='yes';
+ if(!restore)syncPlanOrigin(focus,fromPlan&&!!focus);
  if(!expire)clearLocationRequest();else locationControls();
  renderLocationHeader();
  clearTimeout(geoMap.focusExpiry);
