@@ -2,6 +2,7 @@
 import {RESORTS,extractVailLiftFeed,withVailSummary,palisadesOperating,parseRelay,operationClock} from './resorts.js';
 import {parseRoseSnow,snowTime} from './snow.js';
 const OPS_ROSE='https://skirose.com/feed/snow-report-xml';
+const OPS_ROSE_PAGE='https://skirose.com/snow-report/';
 const OPS_PAL=RESORTS.palisades.liftSource;
 const OPS_AREAS={palisades:['Palisades Peak','Emigrant Peak','High Camp','Granite Peak','Snow King Peak','KT Peak'],alpine:['Summit Peak','Scott/Lakeview Peak','Sherwood Bowl']};
 const opsDate=operationClock;
@@ -47,42 +48,131 @@ export function parsePalOperations(data,now=new Date()){
 }
 export function parseRoseOperations(xml){
  const r=parseRoseSnow(xml),lifts=opsUnique(r.lifts.map(l=>({id:l.name,name:l.name,area:'',status:opsStatus(l.status),rawStatus:l.status,openTime:opsTime(l.status.match(/^SCHED(?:ULED)?\s+(.*)$/i)?.[1]),closeTime:null})));
- return opsReport('rose',OPS_ROSE,r.issuedAt,lifts,null,{notice:r.chutes.notes?{text:r.chutes.notes,source:'https://skirose.com/snow-report-lite/',issuedAt:r.issuedAt}:null,hours:null,terrainNote:'The official Mt. Rose feed publishes grooming, parks and chutes, not a count or list of open ski trails. Groomed does not mean open.',zones:[{name:'Chutes gates',status:opsStatus(r.chutes.status),rawStatus:r.chutes.status,note:r.chutes.notes},...r.terrainParks.map(t=>({name:t.name,status:opsStatus(t.status),rawStatus:t.status}))]});
+ return opsReport('rose',OPS_ROSE,r.issuedAt,lifts,null,{notice:r.chutes.notes?{text:r.chutes.notes,source:'https://skirose.com/snow-report-lite/',issuedAt:r.issuedAt}:null,hours:null,terrainNote:'The official Mt. Rose XML feed publishes grooming, parks and chutes, not current open ski trail counts. Groomed does not mean open.',zones:[{name:'Chutes gates',status:opsStatus(r.chutes.status),rawStatus:r.chutes.status,note:r.chutes.notes},...r.terrainParks.map(t=>({name:t.name,status:opsStatus(t.status),rawStatus:t.status}))]});
 }
-// The snow and operations reports share this exact official XML source.
+// The HTML report contains explicit run-open/closed symbols in a separate
+// grooming table. The XML's grooming-only tags alone cannot establish access.
+// The page says grooming is updated by 7 AM daily, but supplies no separate
+// trail issue clock. Keep the named listing separate from current terrain.
+function roseDiv(html,start){
+ if(start<0)return null;
+ const tags=/<\/?div\b[^>]*>/gi;tags.lastIndex=start;let depth=0;
+ for(let m;(m=tags.exec(html));){
+  if(m.index!==start&&!depth)return null;
+  if(m[0].startsWith('</')){if(--depth===0)return html.slice(start,tags.lastIndex)}
+  else depth++;
+ }
+ return null;
+}
+const roseStatusIcon=/<img\b[^>]*\bdata-src="https:\/\/skirose\.com\/wp-content\/uploads\/2022\/10\/([a-z0-9-]+)\.svg"[^>]*>/i;
+// Compare the normalized path geometry to the operator's public open.svg.
+// This is identification of an icon, never a color-based inference.
+const roseOpenPath='M517.6,790.9L285.1,558.5c-65.2-65.2-171-65.2-236.2,0l0,0c-65.2,65.2-65.2,171,0,236.2l350.6,350.6c65.2,65.2,171,65.2,236.2,0l118.1-118.1l742-742c65.2-65.2,65.2-171,0-236.2l0,0c-65.2-65.2-171-65.2-236.2,0L517.6,790.9L517.6,790.9z';
+function roseTrailIcon(cell){
+ const image=cell.match(roseStatusIcon)?.[1];
+ if(image)return image==='open'?'Open':image==='closed'?'Closed':'Unknown';
+ const path=cell.match(/<path\b[^>]*\bd="([^"]+)"/i)?.[1]?.replace(/\s+/g,'');
+ return /<svg\b/.test(cell)&&path===roseOpenPath?'Open':'Unknown';
+}
+function rosePageTerrain(html,issuedAt,checkedAt){
+ const containers=[...html.matchAll(/<div class="fx-container">\s*<div class="fx-container-header">\s*Grooming Report\s*<\/div>/g)];
+ if(containers.length!==1)return null;
+ const section=roseDiv(html,containers[0].index);
+ if(!section||!/<span>Open<\/span>/.test(section)||!/<span>Closed<\/span>/.test(section)||!/<span>Groomed<\/span>/.test(section))return null;
+ const headers=[...section.matchAll(/<div class="fx-column-subheader">\s*(Main Side|Slide Bowl)\s*<\/div>/g)];
+ if(headers.length!==2||headers[0][1]!=='Main Side'||headers[1][1]!=='Slide Bowl')return null;
+ const trails=[];
+ for(let i=0;i<headers.length;i++){
+  const area=headers[i][1],part=section.slice(headers[i].index,headers[i+1]?.index||section.length);
+  const groups=[...part.matchAll(/<div class="fx-table-row fx-table-header">[\s\S]*?<span[^>]*>\s*(Black|Blue|Green)\s+[^<]*Terrain\s*<\/span>/g)];
+  if(groups.map(g=>g[1]).join(',')!==(area==='Main Side'?'Black,Blue,Green':'Black,Blue'))return null;
+  for(let j=0;j<groups.length;j++){
+   const difficulty=groups[j][1],table=part.slice(groups[j].index,groups[j+1]?.index||part.length);
+   const rows=[...table.matchAll(/<div class="fx-table-row fx-table-groom">/g)];
+   for(const row of rows){
+    const block=roseDiv(table,row.index);
+    const cells=block?[...block.matchAll(/<div class="fx-table-cell"[^>]*>([\s\S]*?)<\/div>/g)]:[];
+    if(cells.length!==3)return null;
+    const name=opsText(cells[1][1]);if(!name)return null;
+    trails.push({id:area+':'+name,name,area,difficulty,status:roseTrailIcon(cells[0][1]),groomed:cells[2][1].trim()?cells[2][1].match(roseStatusIcon)?.[1]==='groomed-v2'?true:null:false});
+   }
+  }
+ }
+ if(!trails.length||trails.length!==[...section.matchAll(/<div class="fx-table-row fx-table-groom">/g)].length||new Set(trails.map(t=>t.id)).size!==trails.length)return null;
+ return {source:OPS_ROSE_PAGE,pageIssuedAt:issuedAt,checkedAt,issuedAt:null,timeUnverified:true,open:trails.filter(t=>t.status==='Open').length,closed:trails.filter(t=>t.status==='Closed').length,unknown:trails.filter(t=>t.status==='Unknown').length,groomed:trails.filter(t=>t.groomed===true).length,total:trails.length,trails};
+}
+export function parseRosePageOperations(html){
+ html=String(html||'');
+ const dates=[...html.matchAll(/<div\b[^>]*class="weather-updated"[^>]*>([\s\S]*?)<\/div>/gi)];
+ const issuedAt=dates.length===1?snowTime(opsText(dates[0][1]).replace(/^Updated:\s*/i,'')):null;
+ if(!issuedAt)throw Error('Mt. Rose dated page unavailable');
+ const start=html.search(/<div id="lift-status" class="report-block lift-status">/i),block=roseDiv(html,start);
+ if(!block)throw Error('Mt. Rose lift table unavailable');
+ const raw=[...block.matchAll(/<div class="rose-data pad-12 row data b-border">/g)],lifts=raw.map(m=>{
+  const row=roseDiv(block,m.index),name=opsText(row?.match(/<div class="rose-name">([\s\S]*?)<\/div>/)?.[1]),status=opsText(row?.match(/<div class="column column-status">([\s\S]*?)<\/div>/)?.[1]);
+  if(!name||!status)throw Error('Incomplete lift row');
+  return {id:name,name,area:'',status:opsStatus(status),rawStatus:status,openTime:opsTime(status.match(/^SCHED(?:ULED)?\s+(.*)$/i)?.[1]),closeTime:null};
+ });
+ if(!lifts.length||new Set(lifts.map(l=>l.id)).size!==lifts.length)throw Error('Missing or duplicate lift inventory');
+ const chutes=html.match(/<h3\b[^>]*>\s*Chutes STATUS\s*(?:&#8211;|&ndash;|–|-)\s*([^<]+)<\/h3>/i),zones=chutes?[{name:'Chutes gates',status:opsStatus(chutes[1]),rawStatus:opsText(chutes[1])}]:[];
+ const report=opsReport('rose',OPS_ROSE_PAGE,issuedAt,lifts,null,{zones,hours:null,terrainNote:'The daily named trail listing has no separate issue time; it does not verify current skiing access.'});
+ return {...report,terrainListing:rosePageTerrain(html,issuedAt,report.observedAt)};
+}
+// The snow and operations checks share the exact official XML and HTML sources.
 // During one hourly sweep, share a successful read (or the same in-flight
 // request) and allow no more than one repeat of a transient transport failure.
 // Do not cache between sweeps, and never retry an explicit 4xx response.
 const roseRejected=error=>/\b4\d\d\b/.test(String(error?.message));
 export function shareHourlyRoseXML(fetchText){
- let pending,attempts=0;
+ const requests=new Map();
  return url=>{
-  if(url!==OPS_ROSE)return fetchText(url);
-  if(!pending){
-   attempts++;
-   pending=Promise.resolve().then(()=>fetchText(url)).catch(error=>{
-    if(attempts<2&&!roseRejected(error))pending=null;
+  if(url!==OPS_ROSE&&url!==OPS_ROSE_PAGE)return fetchText(url);
+  const entry=requests.get(url)||{pending:null,attempts:0};requests.set(url,entry);
+  if(!entry.pending){
+   entry.attempts++;
+   entry.pending=Promise.resolve().then(()=>fetchText(url)).catch(error=>{
+    if(entry.attempts<2&&!roseRejected(error))entry.pending=null;
     throw error;
    });
   }
-  return pending;
+  return entry.pending;
  };
 }
-async function fetchRoseOperations(fetchText){
+async function readRoseOperations(fetchText,source=OPS_ROSE,parse=parseRoseOperations){
  let body,attempts=0;
  for(;attempts<2;){
   attempts++;
-  try{body=await fetchText(OPS_ROSE);break}
+  try{body=await fetchText(source);break}
   catch(error){
-   if(attempts===2||roseRejected(error))return {id:'rose',source:OPS_ROSE,unavailable:true,operationCheck:{state:'source-unavailable',checkedAt:new Date().toISOString(),attempts}};
+   if(attempts===2||roseRejected(error))return {id:'rose',source,unavailable:true,operationCheck:{state:'source-unavailable',checkedAt:new Date().toISOString(),attempts}};
   }
  }
  // A returned bad report is a schema/availability issue, not another
  // transport attempt. Preserve the reason and actual check time.
  try{
-  const report=parseRoseOperations(body);
+  const report=parse(body);
+  if(!report.issuedAt)throw Error('Missing official report time');
   return {...report,operationCheck:{state:'report-read',checkedAt:report.observedAt,attempts}};
- }catch{return {id:'rose',source:OPS_ROSE,unavailable:true,operationCheck:{state:'dated-report-unverified',checkedAt:new Date().toISOString(),attempts}}}
+ }catch{return {id:'rose',source,unavailable:true,operationCheck:{state:'dated-report-unverified',checkedAt:new Date().toISOString(),attempts}}}
+}
+async function fetchRoseOperations(fetchText){
+ const [xml,page]=await Promise.all([readRoseOperations(fetchText),readRoseOperations(fetchText,OPS_ROSE_PAGE,parseRosePageOperations)]);
+ const checks=[xml,page].map(r=>({source:r.source,issuedAt:r.issuedAt||null,...r.operationCheck}));
+ const valid=[xml,page].filter(r=>!r.unavailable&&r.issuedAt).sort((a,b)=>Date.parse(b.issuedAt)-Date.parse(a.issuedAt));
+ if(!valid.length)return {...xml,officialOperationSources:checks};
+ const primary=valid[0],other=valid[1];
+ let lifts=primary.lifts,zones=primary.zones;
+ if(other?.issuedAt===primary.issuedAt){
+  const byName=new Map(other.lifts.map(l=>[l.id,l]));
+  lifts=primary.lifts.map(l=>{
+   const alt=byName.get(l.id);
+   if(!alt||alt.status!==l.status||alt.openTime!==l.openTime)return {...l,reportedStatus:l.status,status:'Unknown',openTime:null,closeTime:null,sourceConflict:true,rawStatus:'Conflicting official records: '+l.rawStatus+' / '+(alt?.rawStatus||'not listed')};
+   return l;
+  });
+  zones=zones?.map(z=>{const alt=other.zones?.find(a=>a.name===z.name);return alt&&alt.status!==z.status?{...z,status:'Unknown',rawStatus:'Conflicting official records: '+z.rawStatus+' / '+alt.rawStatus,sourceConflict:true}:z});
+  for(const alt of other.lifts)if(!primary.lifts.some(l=>l.id===alt.id))lifts.push({...alt,reportedStatus:alt.status,status:'Unknown',openTime:null,closeTime:null,sourceConflict:true,rawStatus:'Conflicting official records: not listed / '+alt.rawStatus});
+ }
+ return {...primary,lifts,zones,officialOperationSources:checks,terrainListing:page.terrainListing||null,terrainNote:page.terrainListing?'Daily named trail listing is separate; current trail issue time not published.':primary.terrainNote};
 }
 export async function fetchLiftTerrain(fetchText){
  const fail=(id,source)=>({id,source,unavailable:true});
