@@ -66,3 +66,24 @@ test('Hourly depth requires a unique reading at each exact endpoint',()=>{
  assert.equal(parse(prior+'\n'+prior.replace(',25,',',29,')).depthChange1h,null);
  assert.equal(parse(prior.replace('20:00','21:00')).depth,null);
 });
+
+
+test('Heavenly Valley SNOTEL independent exact 1h/24h snowpack windows, not resort snowfall',()=>{
+ // USDA station 518 observed Dec 31 1 AM PT; other station columns omitted in this fixture.
+ const row=(at,d,w)=>[at,'','',d,w,...Array(8).fill('')].join(',');
+ const data=[...ids.map(id=>'# SNOTEL '+id+': source'),header,
+  row('2026-12-30 01:00',30,7.8),row('2026-12-31 00:00',49,11.2),row('2026-12-31 01:00',50,11.2)].join('\n');
+ const now=new Date('2026-12-31T10:15:00Z'),h=parseSnotelCSV(data,now).find(s=>s.id==='heavenly');
+ assert.equal(h.depth,50);assert.equal(h.swe,11.2);assert.equal(h.depthChange1h,1);assert.equal(h.sweChange1h,0);
+ assert.equal(h.depthChange24h,20);assert.equal(h.sweChange24h,3.4);
+ assert.equal(h.depthChange24hFrom,'2026-12-30T09:00:00.000Z');
+ assert.equal(h.sweChange1hFrom,'2026-12-31T08:00:00.000Z');
+ assert.equal(h.measuredAt,'2026-12-31T09:00:00.000Z');assert.equal(h.sweMeasuredAt,h.measuredAt);
+ assert.equal(h.depthStale,false);assert.equal(h.sweStale,false);
+ const missing=parseSnotelCSV(data.replace(row('2026-12-31 01:00',50,11.2),row('2026-12-31 01:00','',11.2)).replace(row('2026-12-31 00:00',49,11.2),row('2026-12-31 00:00','',11.2)).replace(row('2026-12-30 01:00',30,7.8),row('2026-12-30 01:00','',7.8)),now).find(s=>s.id==='heavenly');
+ assert.equal(missing.depth,null);assert.equal(missing.depthStale,true);assert.equal(missing.swe,11.2);assert.equal(missing.sweStale,false);
+ const dispute=parseSnotelCSV(data+'\n'+row('2026-12-31 01:00',51,11.2),now).find(s=>s.id==='heavenly');
+ assert.deepEqual(dispute.depthConflict,[50,51]);assert.equal(dispute.depth,null);assert.equal(dispute.depthChange1h,null);assert.equal(dispute.swe,11.2);
+ const oldSwe=parseSnotelCSV(data.replace(row('2026-12-31 01:00',50,11.2),row('2026-12-31 01:00',50,'')).replace(row('2026-12-31 00:00',49,11.2),row('2026-12-31 00:00',49,'')),now).find(s=>s.id==='heavenly');
+ assert.equal(oldSwe.depthStale,false);assert.equal(oldSwe.sweStale,true);assert.equal(oldSwe.sweMeasuredAt,'2026-12-30T09:00:00.000Z');
+});
