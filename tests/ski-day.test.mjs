@@ -603,3 +603,33 @@ test('snow foreground variant compaction and unavailable writes cannot certify u
  assert.match(ui.run('writtenSnowMarkup('+JSON.stringify(failed.reports[0])+')'),/Between-hour snow evidence unavailable/);
  assert.match(ui.run('writtenSnowMarkup('+JSON.stringify(fresh.reports[0])+')'),/Some revisions of this snow report could not be retained/);
 });
+
+test('snow archive and browser do not create a revision from key order, nulls, or equivalent range formatting',async()=>{
+ const db=database(),start=Date.parse('2026-12-31T19:42Z'),issuedAt=new Date(start).toISOString(),source='https://skirose.com/feed/snow-report-xml',alternate='https://skirose.com/snow-report/';
+ const a={name:'Official resort snow report',newSnow:'26-28',last24:null,storm:'53-58',base:'64-80',season:'178-208'};
+ const b={name:'Official resort snow report',last24:null,newSnow:'26.0–28.0',season:'178-208',base:'64-80',storm:'53 – 58'};
+ const raw=(m,stations,revision)=>({reports:[{id:'rose',source,issuedAt,observedAt:new Date(start+m*60000).toISOString(),stations,...(revision?{sameStampRevisions:[{issuedAt,source:alternate,alternateSource:true,stations:[revision]}]}:{})}]});
+ const first=await withSnowHistory(db,raw(1,[a],b),start+60000);
+ const before=db.sql.prepare("SELECT payload,observed FROM evidence_cache WHERE cache_key='snow-foreground:v1'").get();
+ const second=await withSnowHistory(db,raw(2,[b]),start+2*60000);
+ assert.deepEqual(db.sql.prepare("SELECT payload,observed FROM evidence_cache WHERE cache_key='snow-foreground:v1'").get(),before);
+ assert.equal(first.reports[0].sameStampRevisions,undefined);assert.equal(second.reports[0].sameStampRevisions,undefined);
+ const ui=page({now:new Date(start+2*60000).toISOString()});await ui.settle();
+ const result=ui.run('retainPriorSnow('+JSON.stringify(raw(2,[b],a).reports[0])+','+JSON.stringify(first.reports)+')');
+ assert.equal(result.sameStampRevisions,undefined);
+ assert.equal(ui.run('snowRevisionFacts('+JSON.stringify(raw(2,[b],a).reports[0])+')').length,0);
+});
+test('published trace and less-than amount remain measured qualifiers, not numeric zeros or missing reports',async()=>{
+ const db=database(),start=Date.parse('2026-12-31T15:08Z'),issuedAt=new Date(start).toISOString();
+ const raw=(m,value)=>({reports:[{id:'heavenly',source:'https://www.skiheavenly.com/snow',issuedAt,observedAt:new Date(start+m*60000).toISOString(),stations:[{name:'Resort reporting station',last24:value}]}]});
+ const first=await captureResortHour(db,()=>raw(0,'Trace'),()=>null,start,()=>start);
+ assert.equal(first.snow.find(r=>r.id==='heavenly').state,'reported');
+ const second=await captureResortHour(db,()=>raw(60,'<0.5'),()=>null,start+3600000,()=>start+3600000);
+ assert.equal(second.snow.find(r=>r.id==='heavenly').state,'disputed');
+ const row=second.comparison.rows.find(r=>r.id==='heavenly');
+ assert.equal(row.snowComplete,false);assert.equal(row.snowChanges[0].from,'Trace');assert.equal(row.snowChanges[0].to,'<0.5');
+ const ui=page({now:second.checkedAt});await ui.settle();
+ const report=(await withSnowHistory(db,raw(61,'<0.5'),start+61*60000)).reports[0];
+ assert.equal(ui.run('snowStations('+JSON.stringify(report)+')')[0].last24,'Disputed');
+ assert.match(ui.run('writtenSnowMarkup('+JSON.stringify(report)+')'),/Trace vs latest &lt;0.5″/);
+});

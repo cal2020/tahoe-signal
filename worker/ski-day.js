@@ -1,6 +1,7 @@
 import {compareMountainObservations} from './mountain-observations.js';
 import {compareTravelTimes,reconcileTravelTimes} from './travel-times.js';
 import {writtenSnowPageDifference} from './written-snow.js';
+import {publishedSnowValue,snowStationsFingerprint} from './snow.js';
 // Ski-day observations are samples of the operator's inventory, never a
 // reconstruction of unsampled hours or a promise of access tomorrow.
 const skiPT=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Los_Angeles',year:'numeric',month:'2-digit',day:'2-digit',hourCycle:'h23',hour:'2-digit',minute:'2-digit'});
@@ -190,7 +191,7 @@ const sameStampSnowConflict=report=>{
  return (report.sameStampRevisions||[]).some(other=>Date.parse(other.issuedAt)===Date.parse(report.issuedAt)&&other.stations?.some(old=>{
   const same=report.stations?.find(station=>stationKey(station)===stationKey(old));
   return same&&comparisonSnowFields.some(field=>{
-   const a=numericSnow(same[field]),b=numericSnow(old[field]);return a!==null&&b!==null&&a!==b;
+   const a=publishedSnowValue(same[field]),b=publishedSnowValue(old[field]);return a!==null&&b!==null&&a!==b;
   });
  }));
 };
@@ -199,11 +200,11 @@ function hourlySnowRows(feed,now){
  return hourAreas.map(id=>{
   const r=feed?.reports?.find(p=>p.id===id),stations=r?.stations||[];
   const conflict=sameStampSnowConflict(r);
-  const measured=stations.some(st=>hourSnowFields.some(k=>numericSnow(st[k])!==null));
+  const measured=stations.some(st=>hourSnowFields.some(k=>publishedSnowValue(st[k])!==null));
   const sourceState=hourSourceState(r,r?.observedAt||feed?.retrievedAt,now,12*3600000,measured);
   const state=sourceState==='reported'?(conflict?'disputed':r?.snowCoverageTruncated?'partial':sourceState):sourceState;
   const writtenDifference=writtenSnowPageDifference(r?.writtenSnow);
-  const officialSnowChecks=(r?.officialSnowSources||[]).map(p=>({source:p.source,issuedAt:p.issuedAt||null,checkedAt:p.checkedAt||null,observedAt:p.observedAt||null,reason:p.reason||null,attempts:p.attempts??null,transportFailure:p.transportFailure||null,httpStatus:p.httpStatus??null,state:hourSourceState(p,p.observedAt,now,12*3600000,p.stations?.some(st=>hourSnowFields.some(k=>numericSnow(st[k])!==null)))}));
+  const officialSnowChecks=(r?.officialSnowSources||[]).map(p=>({source:p.source,issuedAt:p.issuedAt||null,checkedAt:p.checkedAt||null,observedAt:p.observedAt||null,reason:p.reason||null,attempts:p.attempts??null,transportFailure:p.transportFailure||null,httpStatus:p.httpStatus??null,state:hourSourceState(p,p.observedAt,now,12*3600000,p.stations?.some(st=>hourSnowFields.some(k=>publishedSnowValue(st[k])!==null)))}));
   const alternateSnowIncomplete=officialSnowChecks.length>0&&officialSnowChecks.some(p=>p.state!=='reported');
   return {id,source:r?.source||null,issuedAt:r?.issuedAt||null,
    ...(officialSnowChecks.length?{officialSnowChecks,alternateSnowIncomplete}:{}),...(writtenDifference?{writtenDifference}:{}),...(writtenConflict(r)?{writtenConflict:true}:{}),...(conflict?{sameStampConflict:true}:{}),...(r?.snowCoverageTruncated?{snowCoverageTruncated:true}:{}),
@@ -241,12 +242,6 @@ function hourlyLiftRows(feed,now){
 // Compare the exact preceding scheduled hour. Raw inventory remains distinct
 // from a resort's dated day-opening announcements. Missing sources or changed
 // measurement stations cannot demonstrate unchanged conditions.
-const numericSnow=value=>{
- if(typeof value==='number')return Number.isFinite(value)&&value>=0?String(value):null;
- if(typeof value!=='string'||!/^\d+(?:\.\d+)?(?:\s*[-–]\s*\d+(?:\.\d+)?)?$/.test(value.trim()))return null;
- const values=value.trim().split(/\s*[-–]\s*/).map(Number);
- return values.every(x=>Number.isFinite(x)&&x>=0)&&(values.length===1||values[0]<=values[1])?values.join('-'):null;
-};
 const comparableRows=(a,b)=>a?.source&&a.source===b?.source&&Date.parse(a.issuedAt)>=Date.parse(b.issuedAt)&&Date.parse(a.observedAt)>Date.parse(b.observedAt);
 const stationKey=s=>JSON.stringify([s.name,s.elevationFt??null,s.locationsNote??null]);
 const keyed=(rows,key)=>{if(!Array.isArray(rows)||!rows.length)return null;const map=new Map(rows.map(r=>[key(r),r]));return map.size===rows.length&&[...map.keys()].every(k=>k)?map:null};
@@ -476,7 +471,7 @@ export function compareResortHours(receipt,snow,previous,priorSnow,operationHist
    if(atSameStations(current,prior)){
     let matched=0,missing=0;
     for(const [key,s] of current)for(const field of comparisonSnowFields){
-     const from=numericSnow(prior.get(key)[field]),to=numericSnow(s[field]);
+     const from=publishedSnowValue(prior.get(key)[field]),to=publishedSnowValue(s[field]);
      if(from===null&&to===null)continue;
      if(from===null||to===null){missing++;continue}
      matched++;
@@ -661,7 +656,7 @@ export async function latestResortHour(db){
 // Keep several recent issues plus disputed older ones (not every refresh).
 const snowForegroundKey='snow-foreground:v1',snowForegroundLifetime=48*3600000,snowVariantLimit=4,snowIssueLimit=24;
 const snowIssueKey=r=>JSON.stringify([r.id,r.source,Date.parse(r.issuedAt)]);
-const snowVariantFingerprint=r=>JSON.stringify([r.stations,(r.sameStampRevisions||[]).map(v=>[v.source,v.stations,v.alternateSource||false])]);
+const snowVariantFingerprint=r=>JSON.stringify([snowStationsFingerprint(r.stations),(r.sameStampRevisions||[]).filter(v=>snowStationsFingerprint(v.stations)!==snowStationsFingerprint(r.stations)).map(v=>JSON.stringify([v.source,snowStationsFingerprint(v.stations),v.alternateSource||false])).sort()]);
 const snowRowValid=(r,now)=>r?.id&&r.source&&!r.unavailable&&r.stations?.length&&Number.isFinite(Date.parse(r.issuedAt))&&Number.isFinite(Date.parse(r.observedAt))&&Date.parse(r.issuedAt)<=Date.parse(r.observedAt)+60000&&Date.parse(r.issuedAt)>=now-snowForegroundLifetime&&Date.parse(r.observedAt)<=now+60000;
 function snowForegroundRows(ledger,now){
  return (ledger?.groups||[]).flatMap(g=>g.rows.filter(r=>snowRowValid(r,now)).map(r=>({...r,...(g.truncated?{snowCoverageTruncated:true}:{})})));
@@ -681,7 +676,7 @@ function advanceSnowForeground(ledger,feed,now){
  for(const r of feed.reports||[]){
   if(!snowRowValid(r,now)||!hourAreas.includes(r.id))continue;
   const row={id:r.id,source:r.source,issuedAt:r.issuedAt,observedAt:r.observedAt,stations:r.stations};
-  const revisions=(r.sameStampRevisions||[]).filter(v=>Date.parse(v.issuedAt)===Date.parse(r.issuedAt)&&v.stations?.length&&(!v.observedAt||Date.parse(v.observedAt)<=now+60000)).map(v=>({issuedAt:v.issuedAt,observedAt:v.observedAt||null,source:v.source||r.source,stations:v.stations,...(v.alternateSource?{alternateSource:true}:{})}));
+  const revisions=(r.sameStampRevisions||[]).filter(v=>Date.parse(v.issuedAt)===Date.parse(r.issuedAt)&&v.stations?.length&&snowStationsFingerprint(v.stations)!==snowStationsFingerprint(r.stations)&&(!v.observedAt||Date.parse(v.observedAt)<=now+60000)).map(v=>({issuedAt:v.issuedAt,observedAt:v.observedAt||null,source:v.source||r.source,stations:v.stations,...(v.alternateSource?{alternateSource:true}:{})}));
   if(revisions.length)row.sameStampRevisions=revisions;
   const group=groups.find(g=>snowIssueKey(g.rows[0])===snowIssueKey(row));
   if(!group){groups.push({rows:[row]});continue}
@@ -739,18 +734,19 @@ export async function withSnowHistory(db,feed,now=Date.now()){
    const validVariant=p=>!p.unavailable&&p.stations?.length&&Number.isFinite(Date.parse(p.issuedAt))&&Date.parse(p.issuedAt)<=now&&Date.parse(p.issuedAt)>now-48*3600000&&(!p.observedAt||Date.parse(p.observedAt)<=now);
    const archived=history.filter(p=>p.id===r.id&&!p.unavailable).flatMap(p=>[variant(p,p),...(p.sameStampRevisions||[]).map(v=>variant(v,p))]).filter(validVariant);
    const sameIssue=p=>Number.isFinite(Date.parse(r.issuedAt))&&Date.parse(p.issuedAt)===Date.parse(r.issuedAt);
-   const revisions=[...(r.sameStampRevisions||[]).map(v=>variant(v,r)),...archived].filter(p=>validVariant(p)&&sameIssue(p)&&JSON.stringify(p.stations)!==JSON.stringify(r.stations)).map(p=>({...p,issuedAt:r.issuedAt,...(p.source&&r.source&&p.source!==r.source?{alternateSource:true}:{})}));
-   const unique=[...new Map(revisions.map(p=>[JSON.stringify([p.stations,p.source,p.alternateSource||false]),p])).values()];
+   const revisions=[...(r.sameStampRevisions||[]).map(v=>variant(v,r)),...archived].filter(p=>validVariant(p)&&sameIssue(p)&&snowStationsFingerprint(p.stations)!==snowStationsFingerprint(r.stations)).map(p=>({...p,issuedAt:r.issuedAt,...(p.source&&r.source&&p.source!==r.source?{alternateSource:true}:{})}));
+   const unique=[...new Map(revisions.map(p=>[JSON.stringify([snowStationsFingerprint(p.stations),p.source,p.alternateSource||false]),p])).values()];
    const groups=new Map();for(const p of history.filter(p=>p.id===r.id&&validVariant(p)&&!sameIssue(p))){const issuedAt=new Date(p.issuedAt).toISOString(),g=groups.get(issuedAt)||[];g.push(p);groups.set(issuedAt,g)}
    const historicalRevisions=[...groups].flatMap(([issuedAt,rows])=>{
     const sorted=rows.sort((a,b)=>Date.parse(b.observedAt)-Date.parse(a.observedAt));
     const latest={...variant(sorted[0],sorted[0]),issuedAt};
-    const earlier=[...new Map(archived.filter(p=>Date.parse(p.issuedAt)===Date.parse(issuedAt)&&JSON.stringify(p.stations)!==JSON.stringify(latest.stations)).map(p=>{const v={...p,issuedAt,...(p.source&&latest.source&&p.source!==latest.source?{alternateSource:true}:{})};return [JSON.stringify([v.stations,v.source,v.alternateSource||false]),v]})).values()];
+    const earlier=[...new Map(archived.filter(p=>Date.parse(p.issuedAt)===Date.parse(issuedAt)&&snowStationsFingerprint(p.stations)!==snowStationsFingerprint(latest.stations)).map(p=>{const v={...p,issuedAt,...(p.source&&latest.source&&p.source!==latest.source?{alternateSource:true}:{})};return [JSON.stringify([snowStationsFingerprint(v.stations),v.source,v.alternateSource||false]),v]})).values()];
     return earlier.length?[{issuedAt,latest,earlier}]:[];
    }).slice(0,4);
    const coverageTruncated=history.some(p=>p.id===r.id&&p.snowCoverageTruncated&&sameIssue(p))||foreground.ledger.truncated.some(p=>p.id===r.id&&sameIssue(p));
    const historyTruncated=foreground.ledger.truncated.some(p=>p.id===r.id);
-   return {...r,snowForegroundArchive:foreground.state,...(coverageTruncated?{snowCoverageTruncated:true}:{}),...(historyTruncated?{snowHistoryTruncated:true}:{}),...(newer?{stale:true,olderResponseAt:r.issuedAt,newerReport:newer}:{}),...(old?{previousReport:old}:{}),...(unique.length?{sameStampRevisions:unique}: {}),...(historicalRevisions.length?{historicalRevisions}:{})};
+   const {sameStampRevisions:rawRevisions,...report}=r;
+   return {...report,snowForegroundArchive:foreground.state,...(coverageTruncated?{snowCoverageTruncated:true}:{}),...(historyTruncated?{snowHistoryTruncated:true}:{}),...(newer?{stale:true,olderResponseAt:r.issuedAt,newerReport:newer}:{}),...(old?{previousReport:old}:{}),...(unique.length?{sameStampRevisions:unique}: {}),...(historicalRevisions.length?{historicalRevisions}:{})};
   })};
  }catch{return {...feed,historyHours:null,snowForegroundArchive:foreground.state,reports:feed.reports.map(r=>({...r,snowForegroundArchive:foreground.state}))}}
 }
