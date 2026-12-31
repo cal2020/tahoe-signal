@@ -52,3 +52,11 @@ test('read-only receipt query distinguishes HTTP failure, missing receipt and st
  assert.equal(stormWatchReceiptCoverage({},now).status,'receipt-coverage-incomplete');
  const old=receipt();old.retrievedAt='2026-12-31T12:00:00Z';assert.equal(stormWatchReceiptCoverage(old,now).counts.snow,0);
 });
+
+test('a compact same-clock dispute is not successful coverage even without a previous-hour comparison',()=>{
+ const r=receipt();
+ r.hourly.comparison=null;r.hourly.snow[1].sameStampConflict=true;
+ const d=stormWatchReceiptCoverage(r,now);
+ assert.equal(d.status,'receipt-coverage-incomplete');assert.equal(d.counts.snow,5);
+ assert.equal(d.areas[1].snow.state,'disputed');assert.equal(d.counts.compared,0);
+});
