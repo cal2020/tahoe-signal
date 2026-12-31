@@ -32,7 +32,9 @@ function passHours(p,grid,now){
   const wind=typeof h.windSpeed==='string'&&h.windSpeed?[h.windDirection,h.windSpeed].filter(Boolean).join(' ').slice(0,40):null;
   const gustMph=passMetric(extra?.windGust,start,end,new Map([['wmoUnit:km_h-1',1/1.609344],['wmoUnit:m_s-1',2.236936],['wmoUnit:mi_h-1',1]]));
   const snowLevelFt=passMetric(extra?.snowLevel,start,end,new Map([['wmoUnit:m',1/.3048],['wmoUnit:ft',1]]));
-  return [{start,end,temperature,wind,gustMph,snowLevelFt,forecast:typeof h.shortForecast==='string'?h.shortForecast.slice(0,150):null}];
+  const temperatureF=temperature?(h.temperatureUnit==='F'?h.temperature:h.temperature*1.8+32):null;
+  const pop=h.probabilityOfPrecipitation,precipChance=pop?.unitCode==='wmoUnit:percent'&&Number.isFinite(pop.value)&&pop.value>=0&&pop.value<=100?pop.value:null;
+  return [{start,end,temperature,temperatureF,daylight:typeof h.isDaytime==='boolean'?h.isDaytime:null,precipChance,wind,gustMph,snowLevelFt,forecast:typeof h.shortForecast==='string'?h.shortForecast.slice(0,150):null}];
  });
  // Gaps remain unknown. Suppress both sides of overlapping intervals.
  const unique=hours.filter(a=>!hours.some(b=>a!==b&&a.start<b.end&&a.end>b.start));
@@ -49,6 +51,30 @@ function passWarnings(response,now){
   if(end>now)warnings.push({event:String(a.event).slice(0,90),start,end,expires:expiry});
  }
  return {warnings,incomplete};
+}
+// Conservative planning screen, not road clearance or an agency threshold.
+// Only complete forecast hours at the actual pass-matched grid qualify.
+export function screenPassForecast(pass,now=Date.now()){
+ const base={windows:[],screened:0,warningBlocked:0,weatherBlocked:0,unknown:0,reason:null};
+ if(pass?.unavailable||!passCurrent(pass?.issuedAt,now)||!Array.isArray(pass?.hours))return {...base,reason:'forecast-unavailable'};
+ if(!Number.isFinite(pass.gridElevationDifferenceFt)||Math.abs(pass.gridElevationDifferenceFt)>300)return {...base,reason:'elevation-mismatch'};
+ if(pass.incomplete||!Array.isArray(pass.warnings)||pass.warnings.some(a=>!(a.expires>now)))return {...base,reason:'alerts-unverified'};
+ const rows=pass.hours.filter(h=>h.start>=now&&h.end<=now+72*passHour&&h.end-h.start===passHour).sort((a,b)=>a.start-b.start);
+ let run=null;
+ const finish=()=>{if(run&&run.end-run.start>=3*passHour)base.windows.push(run);run=null};
+ for(const h of rows){
+  if(h.daylight===false){finish();continue}
+  if(h.daylight!==true){base.unknown++;finish();continue}
+  if(pass.warnings.some(a=>a.start<h.end&&a.end>h.start)){base.warningBlocked++;finish();continue}
+  if(!Number.isFinite(h.temperatureF)||!Number.isFinite(h.gustMph)||!Number.isFinite(h.precipChance)||!h.forecast||!passCurrent(pass.gridIssuedAt,now)){base.unknown++;finish();continue}
+  base.screened++;
+  const conditions=/^(?:Sunny|Mostly Sunny|Partly Sunny|Clear|Mostly Clear|Partly Cloudy|Mostly Cloudy|Cloudy)$/i.test(h.forecast.trim());
+  if(!conditions||h.temperatureF<=32||h.gustMph>30||h.precipChance>20){base.weatherBlocked++;finish();continue}
+  if(run&&run.end!==h.start)finish();
+  if(!run)run={start:h.start,end:h.end};else run.end=h.end;
+ }
+ finish();
+ return base;
 }
 export async function fetchPassWeather(fetchJSON,now=Date.now()){
  const safe=async url=>{try{return await fetchJSON(url)}catch{return null}};
@@ -68,7 +94,8 @@ export async function fetchPassWeather(fetchJSON,now=Date.now()){
   const compareDelta=Number.isFinite(alternative?.elevationFt)?alternative.elevationFt-pass.roadElevationFt:null;
   const comparison=nearby&&!alternative.unavailable&&alternative.gridId!==forecast.gridId&&compareDelta!==null&&(delta===null||Math.abs(compareDelta)<Math.abs(delta))?
    {...nearby,...alternative,gridElevationDifferenceFt:compareDelta,source:'https://forecast.weather.gov/MapClick.php?lat='+nearby.lat+'&lon='+nearby.lon}:null;
-  return {...pass,source,...passWarnings(alerts,now),...forecast,gridElevationDifferenceFt:delta,...(nearby?{comparison}: {})};
+  const row={...pass,source,...passWarnings(alerts,now),...forecast,gridElevationDifferenceFt:delta,...(nearby?{comparison}: {})};
+  return {...row,weatherScreen:screenPassForecast(row,now)};
  }));
  return {retrievedAt:new Date(now).toISOString(),passes};
 }
