@@ -930,19 +930,26 @@ function retainPriorSnow(report,prior){
 function snowRevisionFacts(r){
  const revisions=(r?.sameStampRevisions||[]).filter(rev=>rev.issuedAt===r?.issuedAt).flatMap(rev=>(rev.stations||[]).flatMap(old=>{
   const current=r.stations?.find(s=>s.name===old.name);
-  return current?['newSnow','overnight','sinceLiftsClosed','last24','last48','last72','last7','storm','base','season'].filter(k=>old[k]!=null&&current[k]!=null&&String(old[k]).replace(/\s/g,'').replace(/–/g,'-')!==String(current[k]).replace(/\s/g,'').replace(/–/g,'-')&&!(Number.isFinite(Number(old[k]))&&Number(old[k])===Number(current[k]))).map(field=>({station:old.name,field,earlier:old[field],latest:current[field],issuedAt:rev.issuedAt})):[];
+  return current?['newSnow','overnight','sinceLiftsClosed','last24','last48','last72','last7','storm','base','season'].filter(k=>old[k]!=null&&current[k]!=null&&String(old[k]).replace(/\s/g,'').replace(/–/g,'-')!==String(current[k]).replace(/\s/g,'').replace(/–/g,'-')&&!(Number.isFinite(Number(old[k]))&&Number(old[k])===Number(current[k]))).map(field=>({station:old.name,field,earlier:old[field],latest:current[field],issuedAt:rev.issuedAt,...(rev.alternateSource?{alternateSource:true,source:rev.source}:{})})):[];
  }));
- return [...new Map(revisions.map(d=>[JSON.stringify(d),d])).values()];
+ const canonical=v=>{const text=String(v).replace(/\s/g,'').replace(/–/g,'-');return Number.isFinite(Number(text))?String(Number(text)):text};
+ const unique=new Map();
+ for(const d of revisions){
+  const key=JSON.stringify([d.station,d.field,d.issuedAt,canonical(d.earlier),canonical(d.latest)]);
+  if(!unique.has(key)||d.alternateSource)unique.set(key,d);
+ }
+ return [...unique.values()];
 }
 function writtenSnowMarkup(r,failed=snowFocusFailed,compact=false){
  const w=r?.writtenSnow;
- const revisions=snowRevisionFacts(r).map(d=>wxSmall('Same report timestamp discrepancy · '+d.station+' · '+({newSnow:'new snow',overnight:'overnight',sinceLiftsClosed:'since lifts closed',last24:'24h',last48:'48h',last72:'72h',last7:'7d',storm:'storm total',base:'depth',season:'season'})[d.field]+': earlier '+snowValue(d.earlier)+' vs latest '+snowValue(d.latest)+' · '+dateTime(d.issuedAt),'wx-older')).join('');
+ const revisions=snowRevisionFacts(r).map(d=>wxSmall('Same report timestamp discrepancy · '+d.station+' · '+({newSnow:'new snow',overnight:'overnight',sinceLiftsClosed:'since lifts closed',last24:'24h',last48:'48h',last72:'72h',last7:'7d',storm:'storm total',base:'depth',season:'season'})[d.field]+': '+(d.alternateSource?'alternate official ':'earlier ')+snowValue(d.earlier)+' vs '+(d.alternateSource?'selected report ':'latest ')+snowValue(d.latest)+' · '+dateTime(d.issuedAt),'wx-older')).join('');
  const historicalFacts=(r?.historicalRevisions||[]).flatMap(h=>snowRevisionFacts({...h.latest,sameStampRevisions:h.earlier}));
  const historicalRows=historicalFacts.map(d=>wxSmall('Historical same-timestamp revision · '+d.station+' · '+(d.field==='last24'?'24h':d.field)+': '+wxInches(d.earlier)+' → '+wxInches(d.latest)+' · '+dateTime(d.issuedAt),'wx-older')).join('');
  const historical=historicalRows?'<details class="snow-revision-details"><summary>'+historicalFacts.length+' earlier snow revision'+(historicalFacts.length===1?'':'s')+'</summary>'+historicalRows+'</details>':'';
  const wrap=body=>compact&&body&&!r?.unavailable&&r?.stations?.length?'<details class="snow-revision-details"><summary>Snow report details'+(historicalFacts.length?' · '+historicalFacts.length+' earlier revisions':'')+'</summary>'+body+'</details>':body;
  const narrative=w?.narrative?wxSmall('Undated resort prose · 24h '+wxInches(w.narrative.last24)+' · date and station unverified','wx-older')+(w.narrativeDifferences||[]).map(d=>wxSmall('⚠ Snow reports differ · undated prose '+wxInches(d.written)+' vs widget '+wxInches(d.widget)+' · '+dateTime(d.widgetIssuedAt),'wx-older')).join(''):'';
- if(!w?.reportDate)return wrap(revisions+(compact?historicalRows:historical)+narrative);
+ const official=(r?.officialSnowSources||[]).map(p=>'<div>'+wxLink(p.source,p.source?.includes('xml')?'Official XML report':'Official resort snow page')+' · '+esc(p.unavailable?'Unavailable':p.issuedAt?dateTime(p.issuedAt):'Time unverified')+'</div>').join('');
+ if(!w?.reportDate)return wrap(revisions+(compact?historicalRows:historical)+narrative+official);
  // The heading can supply just a Pacific calendar date, with no issue time.
  const date=new Date(w.reportDate+'T12:00:00-08:00');
  if(!Number.isFinite(+date))return '';
@@ -4964,7 +4971,7 @@ function wxMeasured(c,key,includeHistory=false){
  const revision=snowRevisionFacts(c.snow).filter(d=>d.station===c.station?.name&&(d.field===key||key==='overnight'&&d.field==='sinceLiftsClosed'));
  const writtenConflict=c.snow?.writtenSnow?.differences?.find(d=>d.reason==='conflict'&&d.field===key&&d.widgetStation===c.station?.name&&d.widgetIssuedAt===c.snow.issuedAt);
  if(writtenConflict)return '<strong class="wx-flag">'+(previous?'Prior disputed':'Disputed')+'</strong><small class="wx-flag"><strong>⚠ Snow reports differ</strong> · written '+wxInches(writtenConflict.written)+' vs widget '+wxInches(writtenConflict.widget)+' · same station and report time; neither confirmed</small>';
- if(revision.length)return '<strong class="wx-flag">'+(previous?'Prior disputed':'Disputed')+'</strong><small class="wx-flag"><strong>⚠ Snow reports differ</strong> · earlier '+revision.map(d=>wxInches(d.earlier)).filter((v,i,a)=>a.indexOf(v)===i).join(' / ')+' vs latest '+wxInches(revision[0].latest)+' · same report time; neither confirmed</small>';
+ if(revision.length)return '<strong class="wx-flag">'+(previous?'Prior disputed':'Disputed')+'</strong><small class="wx-flag"><strong>⚠ Snow reports differ</strong> · '+(revision.some(d=>d.alternateSource)?'alternate report ':'earlier ')+revision.map(d=>wxInches(d.earlier)).filter((v,i,a)=>a.indexOf(v)===i).join(' / ')+' vs '+(revision.some(d=>d.alternateSource)?'selected report ':'latest ')+wxInches(revision[0].latest)+' · same report time; neither confirmed</small>';
  if(key==='overnight'&&wxNightReset(c.id,c.station,c.old))return wxSmall('Awaiting update','wx-older');
  const v=key==='overnight'?c.station?.sinceLiftsClosed??c.station?.overnight:c.station?.[key];
  if(!pastSnowRange(v)&&!snowQualifier(v))return wxSmall(v==null||v===''?'Not published':'Unverified','wx-faded');

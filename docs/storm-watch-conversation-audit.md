@@ -86,3 +86,9 @@ The hourly receipt previously tracked source coverage, but no area-level compari
 ## Dec 31 after midnight · C12
 
 The pass-hour comparison had separate Donner and Echo forecasts but did not provide location-matched valley forecasts. Add three on-demand groups of independent NWS reference points (Reno through Roseville, Carson City through Placerville, and Sacramento through Vallejo). Forecast issue time, actual grid elevation, alert validity and alert-coverage gaps are shown for the selected Pacific hour. City reference points are not road surface measurements; the screen does not calculate an arrival time or certify a safe westbound trip. The separate pass, road restriction, incident and pavement checks remain relevant.
+
+## Dec 31, 12:18–12:21 AM PT · C02, C07 and C12
+
+Production v151 (6d49d47a440f) and native host returned the same build. All 15 return weather points matched the separately queried NWS cell, actual elevation and issuance. Vallejo returned a Flood Watch and Flood Advisory. The touch browser replay exercised all three corridor groups at 320, 375, 402 and 440 CSS pixels without page overflow or browser errors.
+
+The Mt. Rose public snow page had the same Dec 30, 7:04 PM report as the XML, with new snow and storm total TBD and base depth 48–60 inches. The raw snow collector had never checked the dated public summary independently. It now retrieves both official representations, prefers the newer report or the more complete equally dated report, displays their independent issue times and rejects same-timestamp conflicting values for the same field. The unspecified New Snow period remains distinct from 24-hour snowfall. The undated body and forecast copy cannot supply the dated report. Regression fixtures cover XML unavailable, newer TBD and same-time conflict. The two publications may share an underlying feed and are not independent snowfall sensors.

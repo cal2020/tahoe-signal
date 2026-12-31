@@ -156,7 +156,8 @@ function hourlySnowRows(feed,now){
   return {id,source:r?.source||null,issuedAt:r?.issuedAt||null,
    unavailable:['missing','unavailable','time-unverified'].includes(state),stale:state==='stale',
    previousDay:!!r?.previousDay,state,observedAt:r?.observedAt||feed?.retrievedAt||null,stations,
-   ...(r?.combinedTotals?{combinedTotals:r.combinedTotals}:{}),writtenSnow:r?.writtenSnow||null,narrative:r?.forecast?.narrative||null};
+   ...(r?.combinedTotals?{combinedTotals:r.combinedTotals}:{}),writtenSnow:r?.writtenSnow||null,narrative:r?.forecast?.narrative||null,
+   ...(r?.sameStampRevisions?.length?{sameStampRevisions:r.sameStampRevisions}:{}),...(r?.officialSnowSources?{officialSnowSources:r.officialSnowSources}:{})};
  });
 }
 function hourlyLiftRows(feed,now){
@@ -199,7 +200,11 @@ export function compareResortHours(receipt,snow,previous,priorSnow){
      matched++;
      if(from!==to&&(sameIssue||(a.state==='reported'&&!a.previousDay)))snowChanges.push({station:s.name,field,from,to,kind:sameIssue?'disputed':'reported-change',issuedAt:a.issuedAt,previousIssuedAt:b.issuedAt,source:a.source});
     }
-    snowComplete=matched>0&&!missing&&a.state==='reported'&&!a.previousDay&&b.state==='reported'&&!b.previousDay&&!snowChanges.some(x=>x.kind==='disputed');
+    const disputed=[a,b].some(report=>(report.sameStampRevisions||[]).some(other=>other.issuedAt===report.issuedAt&&other.stations?.some(old=>{
+     const same=report.stations.find(station=>stationKey(station)===stationKey(old));
+     return same&&comparisonSnowFields.some(field=>numericSnow(same[field])!==null&&numericSnow(old[field])!==null&&numericSnow(same[field])!==numericSnow(old[field]));
+    })));
+    snowComplete=matched>0&&!missing&&!disputed&&a.state==='reported'&&!a.previousDay&&b.state==='reported'&&!b.previousDay&&!snowChanges.some(x=>x.kind==='disputed');
    }
   }
   if(baseline&&comparableRows(l,p)&&l.state==='reported'&&p.state==='reported'){
@@ -243,7 +248,7 @@ export async function captureResortHour(db,loadSnow,loadLifts,now=Date.now(),clo
  const [snow,lifts,cameras]=await Promise.all([safe(loadSnow),safe(loadLifts),loadCameras?safe(loadCameras):null]);
  const checkedAt=hourStamp(clock()),check=Date.parse(checkedAt);
  const snowDetails=hourlySnowRows(snow,check);
- const snowRows=snowDetails.map(({stations,combinedTotals,writtenSnow,narrative,...r})=>r);
+ const snowRows=snowDetails.map(({stations,combinedTotals,writtenSnow,narrative,sameStampRevisions,officialSnowSources,...r})=>r);
  const liftRows=hourlyLiftRows(lifts,check);
  const receipt={slot:slot+':00:00Z',checkedAt,snow:snowRows,lifts:liftRows,scope:'Resort snow and raw lift inventories; not day-opening confirmation'};
  if(loadCameras)receipt.cameras=cameras||[];
@@ -269,9 +274,9 @@ export async function withSnowHistory(db,feed,now=Date.now()){
   const result=await db.prepare('SELECT payload,observed FROM evidence_cache WHERE cache_key>=? AND cache_key<? ORDER BY cache_key DESC LIMIT 48').bind('snow:'+new Date(now-48*3600000).toISOString().slice(0,13),'snow;').all();
   const history=result.results.flatMap(x=>JSON.parse(x.payload));
   return {...feed,historyHours:result.results.length,reports:feed.reports.map(r=>{
-   const old=history.find(p=>p.id===r.id&&!p.unavailable&&p.stations?.length&&Date.parse(p.issuedAt)<=now&&Date.parse(p.issuedAt)>now-48*3600000&&(!r.issuedAt||Date.parse(p.issuedAt)<Date.parse(r.issuedAt)));
+   const old=[...history,...(r.previousReport?[r.previousReport]:[])].filter(p=>p.id===r.id&&!p.unavailable&&p.stations?.length&&Date.parse(p.issuedAt)<=now&&Date.parse(p.issuedAt)>now-48*3600000&&(!r.issuedAt||Date.parse(p.issuedAt)<Date.parse(r.issuedAt))).sort((a,b)=>Date.parse(b.issuedAt)-Date.parse(a.issuedAt)||Date.parse(b.observedAt)-Date.parse(a.observedAt))[0];
    const revisions=history.filter(p=>p.id===r.id&&!p.unavailable&&p.issuedAt&&p.issuedAt===r.issuedAt&&p.stations?.length&&JSON.stringify(p.stations)!==JSON.stringify(r.stations));
-   const unique=[...new Map(revisions.map(p=>[JSON.stringify(p.stations),p])).values()];
+   const unique=[...new Map([...(r.sameStampRevisions||[]),...revisions].map(p=>[JSON.stringify(p.stations),p])).values()];
    const groups=new Map();for(const p of history.filter(p=>p.id===r.id&&!p.unavailable&&p.issuedAt&&p.issuedAt!==r.issuedAt&&p.stations?.length)){const g=groups.get(p.issuedAt)||[];g.push(p);groups.set(p.issuedAt,g)}
    const historicalRevisions=[...groups].flatMap(([issuedAt,rows])=>{const sorted=rows.sort((a,b)=>Date.parse(b.observedAt)-Date.parse(a.observedAt));const latest=sorted[0],earlier=[...new Map(sorted.slice(1).filter(p=>JSON.stringify(p.stations)!==JSON.stringify(latest.stations)).map(p=>[JSON.stringify(p.stations),p])).values()];return earlier.length?[{issuedAt,latest,earlier}]:[]}).slice(0,4);
    return {...r,...(old?{previousReport:old}:{}),...(unique.length?{sameStampRevisions:unique}: {}),...(historicalRevisions.length?{historicalRevisions}:{})};

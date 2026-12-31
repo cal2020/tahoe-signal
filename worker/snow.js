@@ -3,6 +3,7 @@ import {northstarWrittenSnow} from './written-snow.js';
 const SNOW_VAIL={kirkwood:'https://www.kirkwood.com/the-mountain/mountain-conditions/snow-and-weather-report.aspx',heavenly:'https://www.skiheavenly.com/the-mountain/mountain-conditions/snow-and-weather-report.aspx',northstar:'https://www.northstarcalifornia.com/the-mountain/mountain-conditions/snow-and-weather-report.aspx'};
 const SNOW_PAL='https://www.palisadestahoe.com/mountain-information/mountain-report';
 const SNOW_ROSE='https://skirose.com/feed/snow-report-xml';
+const SNOW_ROSE_PAGE='https://skirose.com/snow-report/';
 const snowVal=v=>{const s=String(v??'').trim().replace(/&quot;|"/g,'');if(/^(?:trace|t)$/i.test(s))return 'Trace';if(/^<\s*(?:\d+(?:\.\d+)?|\.\d+)$/.test(s))return s.replace(/\s/g,'');return /^(?:\d+(?:\.\d+)?)(?:\s*[-–]\s*\d+(?:\.\d+)?)?$/.test(s)?s:null};
 export function snowTime(s){const date=String(s??'').replace(/^Updated\s*/i,'').replace(/ at /,' ').trim();if(!date)return null;let t=Date.parse(date);if(!/(?:[+-]\d{2}:?\d{2}|Z|P[SD]T)$/i.test(date)){const rough=new Date(date+' UTC');if(!Number.isFinite(+rough))return null;const zone=new Intl.DateTimeFormat('en-US',{timeZone:'America/Los_Angeles',timeZoneName:'shortOffset'}).formatToParts(rough).find(x=>x.type==='timeZoneName')?.value;const offset=Number(zone?.replace('GMT',''));if(!Number.isFinite(offset))return null;t=+rough-offset*3600000}return Number.isFinite(t)?new Date(t).toISOString():null}
 function snowEntry(id,source,issuedAt,stations,extra={}){if(!issuedAt||Date.parse(issuedAt)>Date.now()+300000||!stations.length)throw Error('Source lacks timestamp or measuring station');return {id,source,issuedAt,observedAt:new Date().toISOString(),stale:Date.now()-Date.parse(issuedAt)>12*3600000,previousDay:new Intl.DateTimeFormat('en-CA',{timeZone:'America/Los_Angeles',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(issuedAt))!==new Intl.DateTimeFormat('en-CA',{timeZone:'America/Los_Angeles',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date()),stations,...extra}}
@@ -41,6 +42,32 @@ function palAreaTerrain(r,id){
 function roseTag(xml,name){return xml.match(new RegExp('<'+name+'>([^<]*)</'+name+'>','i'))?.[1]?.trim()||''}
 // The XML supplies no duration for New_Snow. Keep it out of rolling totals.
 export function parseRoseSnow(xml){if(!/<Skirose>/i.test(xml))throw Error('Invalid Mt Rose XML');const liftsRaw=xml.match(/<Lift_Status>([\s\S]*?)<\/Lift_Status>/i)?.[1]||'',lifts=[...liftsRaw.matchAll(/<([A-Za-z_]+)>([^<]*)<\/\1>/g)].map(m=>({name:m[1].replace(/_/g,' '),status:m[2].trim()}));return snowEntry('rose',SNOW_ROSE,snowTime(roseTag(xml,'Updated_Time')),[{name:'Official resort snow report',newSnow:snowVal(roseTag(xml,'New_Snow')),last24:null,storm:snowVal(roseTag(xml,'Storm_Total')),base:snowVal(roseTag(xml,'Base_Depth')),season:snowVal(roseTag(xml,'Season_Total'))}],{lifts,current:{temperature:roseTag(xml,'Temperature'),weather:roseTag(xml,'Weather'),wind:roseTag(xml,'Base'),windDirection:roseTag(xml,'Basedirection')},chutes:{status:roseTag(xml,'Chutes_Gates_Status'),notes:roseTag(xml,'Chutes_Gates_Notes')},terrainParks:[...(xml.match(/<Terrain_Parks>([\s\S]*?)<\/Terrain_Parks>/i)?.[1]||'').matchAll(/<([A-Za-z_]+)>([^<]*)<\/\1>/g)].map(m=>({name:m[1].replace(/_/g,' '),status:m[2].trim()})),parking:[{name:'Main lot',status:roseTag(xml,'Main_Lot_Parking')},{name:'Winters Creek',status:roseTag(xml,'Winters_Creek_Parking')}].filter(p=>p.status)})}
+// Read the dated official page independently of the XML. Ignore unrelated
+// numbers in forecasts, lift notices and the untimed page body.
+export function parseRosePageSnow(html){
+ const cards=[...String(html||'').matchAll(/<div\b[^>]*class="[^"]*weather-card summary-stat[^"]*"[^>]*>([\s\S]{0,4500}?)<div\b[^>]*class="weather-updated"[^>]*>([\s\S]*?)<\/div>/gi)];
+ if(cards.length!==1)throw Error('Dated Mt. Rose snow card unavailable');
+ const [_,body,date]=cards[0],values={};
+ const fields={'New Snow':'newSnow','Storm Total':'storm','Base Depth':'base','Season Total':'season'};
+ for(const match of body.matchAll(/<h2\b[^>]*class="stat"[^>]*>([\s\S]*?)<\/h2>\s*<p\b[^>]*class="subtitle"[^>]*>([\s\S]*?)<\/p>/gi)){
+  const field=fields[snowPlain(match[2])];if(!field)continue;
+  if(Object.hasOwn(values,field))throw Error('Duplicate snow statistic');
+  values[field]=snowVal(snowPlain(match[1]).replace(/&#8211;|&ndash;/g,'–'));
+ }
+ if(Object.keys(values).length!==4)throw Error('Incomplete Mt. Rose snow card');
+ const issuedAt=snowTime(snowPlain(date).replace(/^Updated:\s*/i,''));
+ return snowEntry('rose',SNOW_ROSE_PAGE,issuedAt,[{name:'Official resort snow report',last24:null,...values}]);
+}
+async function fetchRoseSnow(fetchText){
+ const read=async(source,parser)=>{try{return parser(await fetchText(source))}catch{return {id:'rose',source,unavailable:true,stations:[]}}};
+ const reports=await Promise.all([read(SNOW_ROSE,parseRoseSnow),read(SNOW_ROSE_PAGE,parseRosePageSnow)]);
+ const count=r=>Object.values(r.stations?.[0]||{}).filter(v=>v!=null).length;
+ const valid=reports.filter(r=>!r.unavailable).sort((a,b)=>Date.parse(b.issuedAt)-Date.parse(a.issuedAt)||count(b)-count(a));
+ const primary=valid[0]||reports[0],alternate=valid[1];
+ return {...primary,officialSnowSources:reports.map(r=>({source:r.source,issuedAt:r.issuedAt||null,unavailable:!!r.unavailable,stations:r.stations})),
+  ...(alternate&&alternate.issuedAt===primary.issuedAt?{sameStampRevisions:[{...alternate,alternateSource:true}]}:{}),
+  ...(alternate&&Date.parse(alternate.issuedAt)<Date.parse(primary.issuedAt)?{previousReport:alternate}:{})};
+}
 export async function fetchSnowReports(fetchText){
  const fail=(id,source)=>({id,source,unavailable:true,stations:[]});
  const entries=await Promise.all([...Object.entries(SNOW_VAIL).map(async([id,url])=>{
@@ -51,6 +78,6 @@ export async function fetchSnowReports(fetchText){
    if(html){report.forecast=parseVailForecast(html);if(id==='northstar')report.writtenSnow=northstarWrittenSnow(html);}
    return [report];
   }
- }), (async()=>{try{const c=JSON.parse(await fetchText('https://v4.mtnfeed.com/resorts/palisades-tahoe.json'));if(!c.resortIds?.includes(61)||!c.bearerToken)throw Error();const u=new URL('https://mtnpowder.com/feed/v3.json');u.searchParams.set('bearer_token',c.bearerToken);u.searchParams.append('resortId[]','61');return parsePalisadesSnow(JSON.parse(await fetchText(u.href)))}catch{return [fail('palisades',SNOW_PAL),fail('alpine',SNOW_PAL)]}})(), (async()=>{try{return [parseRoseSnow(await fetchText(SNOW_ROSE))]}catch{return [fail('rose',SNOW_ROSE)]}})()]);
+ }), (async()=>{try{const c=JSON.parse(await fetchText('https://v4.mtnfeed.com/resorts/palisades-tahoe.json'));if(!c.resortIds?.includes(61)||!c.bearerToken)throw Error();const u=new URL('https://mtnpowder.com/feed/v3.json');u.searchParams.set('bearer_token',c.bearerToken);u.searchParams.append('resortId[]','61');return parsePalisadesSnow(JSON.parse(await fetchText(u.href)))}catch{return [fail('palisades',SNOW_PAL),fail('alpine',SNOW_PAL)]}})(), fetchRoseSnow(fetchText).then(r=>[r])]);
  return {reports:entries.flat(),retrievedAt:new Date().toISOString()};
 }
