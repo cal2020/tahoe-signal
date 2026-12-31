@@ -1730,6 +1730,7 @@ function renderChp(data){
  state.chp=data;if(typeof geoMap!=='undefined'&&geoMap.showTraffic)renderGeoMap();
  if(state.view==='sources'&&typeof renderSourceFreshness==='function')renderSourceFreshness();
  renderChpPanels(data);
+ if(state.view==='plan'&&tsq('#returnPasses')?.open&&!passPlan.busy)drawPassComparison();
 }
 function renderChpPanels(data,onlyPlan=false){
  const fresh=!data?.unavailable&&(!data?.coverage||data.coverage.some(c=>c.status==='ok')||data.incidents?.length>0)&&mapFresh(data?.retrievedAt,15)&&Array.isArray(data?.incidents);
@@ -5776,6 +5777,7 @@ function passWindowMarkup(p,now){
  const msg={'forecast-unavailable':'Hourly forecast unavailable.','elevation-mismatch':'Forecast elevation is more than 300 ft from the road summit or unverified. No matched window.','alerts-unverified':'Current warning coverage is not verified.','forecast-history-unverified':'A newer or disputed forecast issue exists. Verify with NWS.'}[reason];
  if(msg)return '<p class="notice"><strong>No verified daylight pass window</strong> · '+esc(msg)+'</p>';
  if(p.warnings?.some(a=>a.expires<=now))return '<p class="notice">Warning coverage expired. Refresh before using a daylight window.</p>';
+ if(screen.windows?.length&&(!mapFresh(p.gridIssuedAt,720)||p.archiveConstraint?.grid||p.archiveConstraint?.hourly))return '<p class="notice"><strong>No verified daylight pass window</strong> · Gust grid stale, unavailable or disputed. Refresh NWS forecasts.</p>';
  const windows=screen.windows.filter(w=>w.end-Math.max(w.start,Math.ceil(now/3600000)*3600000)>=3*3600000);
  return '<div class="notice"><strong>'+ (windows.length?'Earliest lower-hazard daylight pass forecast':'No verified lower-hazard daylight pass window in the next 72h')+'</strong>'+
  (windows.length?'<p>'+esc(dateTime(Math.max(windows[0].start,Math.ceil(now/3600000)*3600000)))+' – '+esc(dateTime(windows[0].end))+'</p>':'')+
@@ -5813,10 +5815,52 @@ function passCard(road,now){
   (p?'<p><a class="textlink" href="'+esc(p.source)+'" target="_blank" rel="noopener">NWS forecast and alerts</a> · Checked '+esc(dateTime(passPlan.data.retrievedAt))+'</p>':'')+
   returnWeatherReceipt(p?passPlan.data.background?.find(r=>r.id===road):null)+passWindowMarkup(p,now)+'<h4>Mountain routes now · verify direction</h4>'+routes.map(tripRoadMarkup).join('')+'<button class="btn light" data-route-cameras="'+road+'">Pass corridor cameras</button></article>';
 }
+// The return comparison is independent of the selected ski trip's approach.
+// The two mountain cards already show pass and state-highway evidence; the
+// valley reports below apply to the return routes even when Plan is set to NV.
+function returnNoticeDirection(text){
+ const directions=[...new Set(String(text).match(/\b(?:westbound|eastbound|northbound|southbound)\b/gi)?.map(x=>x.toLowerCase())||[])];
+ return directions.length===1?directions[0]:'unknown';
+}
+function returnValleyBulletin(id){
+ const r=state.roads?.find(v=>v.id===id),n=r?.returnReport,source='https://roads.dot.ca.gov/?roadnumber='+id;
+ const fresh=!r?.failedRefresh&&!r?.stale&&mapFresh(n?.fetchedAt,10)&&mapFresh(n?.bulletinPublishedAt,10)&&typeof n?.report==='string';
+ const name=id==='80'?'I-80 · Roseville/Sacramento to Vallejo':'US-50 · Placerville to Sacramento';
+ const lead=id==='80'?'Both routes use I-80 west of Sacramento. A notice east of Sacramento may apply only to the I-80 option.':'Connects to the I-80 return corridor in Sacramento.';
+ const row=line=>'<p class="trip-valley-line">'+esc(line.replace(/^\*\*For (\w+bound) Traffic:/i,'$1 ·'))+'</p>';
+ const noMatch=fresh&&/^No geographically matched/i.test(n.report);
+ const lines=fresh&&!noMatch?n.report.split('\n').filter(l=>l.trim()):[],opposite=lines.filter(l=>returnNoticeDirection(l)==='eastbound');
+ const primary=lines.filter(l=>!opposite.includes(l));
+ return '<section data-refresh-anchor="west-return-'+id+'"><h4>'+esc(name)+'</h4><small>'+esc(lead)+'</small><p><small>'+esc(fresh?'Bulletin issued '+dateTime(n.bulletinPublishedAt)+' · Checked '+dateTime(n.fetchedAt):'No fresh matching bulletin with a verified issue time. Conditions unknown.')+' · '+wxLink(source,'Caltrans highway report')+'</small></p>'+
+  (primary.length?primary.map(row).join(''):fresh&&!opposite.length?'<p>No matching downstream notice in this bulletin. Road status unknown.</p>':'')+
+  (opposite.length?'<details><summary>Eastbound-only notices ('+opposite.length+')</summary>'+opposite.map(row).join('')+'</details>':'')+
+  (fresh&&opposite.length&&!primary.length?'<p>No westbound or direction-unspecified notice in this bulletin. Road status unknown.</p>':'')+(!fresh&&typeof n?.report==='string'&&!/^No geographically matched/i.test(n.report)?'<details><summary>Prior notice · current status unknown</summary><small>Issue '+esc(dateTime(n.bulletinPublishedAt))+' · Last retrieved '+esc(dateTime(n.fetchedAt))+'</small>'+n.report.split('\n').filter(l=>l.trim()).map(row).join('')+'</details>':'')+'</section>';
+}
+function returnValleyIncidents(now=Date.now()){
+ const d=state.chp,scope=i=>i.scope==='return'&&['80','50'].includes(i.road);
+ const fresh=!d?.unavailable&&mapFresh(d?.retrievedAt,15)&&Array.isArray(d?.incidents);
+ const rows=fresh?d.incidents.filter(scope):[],older=[...(d?.priorIncidents||[]),...(!fresh?(d?.incidents||[]).map(i=>({...i,lastSeenAt:d.retrievedAt})):[])];
+ const prior=[...new Map(older.filter(scope).filter(i=>Date.parse(i.lastSeenAt)<=now&&now-Date.parse(i.lastSeenAt)<86400000&&!rows.some(r=>r.id===i.id)).map(i=>[i.id,i])).values()];
+ const failed=(d?.coverage||[]).filter(c=>c.status!=='ok').map(c=>c.name);
+ const coverage=fresh?'Checked '+dateTime(d.retrievedAt)+(d.partial||failed.length||d.coverage?.length!==4?' · Incomplete dispatch coverage'+(failed.length?' ('+failed.join(', ')+')':''):''):'CHP feed unavailable or stale';
+ const render=i=>{
+  const url=i.fallbackSource==='https://media.chp.ca.gov/sa_xml/sa.xml'?i.fallbackSource:/^\w{1,24}$/.test(i.id)?'https://m.chp.ca.gov/incident.aspx?id='+i.id:'https://m.chp.ca.gov/';
+  return '<p>'+esc((info[i.road]?.label||i.road)+' · '+(chpDirectionLabel(i.direction)||'Direction unknown')+' · '+chpTypeLabel(i.type)+' · '+chpPlaceLabel(i.location))+' · '+wxLink(url,'CHP '+dateTime(i.reportedAt))+'</p>';
+ };
+ const west=rows.filter(i=>i.direction!=='EB'),east=rows.filter(i=>i.direction==='EB');
+ return '<section><h4>Downstream CHP reports</h4><small>'+esc(coverage)+'</small>'+
+  (west.length?west.map(render).join(''):fresh?'<p>No listed westbound or other non-eastbound incident in this snapshot. Clearance unknown.</p>':'')+
+  (east.length?'<details><summary>Eastbound incidents ('+east.length+')</summary>'+east.map(render).join('')+'</details>':'')+
+  (prior.length?'<details><summary>Previously listed incidents · clearance unverified ('+prior.length+')</summary>'+prior.map(i=>'<p>'+esc((info[i.road]?.label||i.road)+' · '+(chpDirectionLabel(i.direction)||'Direction unknown')+' · '+chpPlaceLabel(i.location)+' · Last seen '+dateTime(i.lastSeenAt))+'</p>').join('')+'</details>':'')+
+  '<small>Lane impact and clearance must be confirmed with '+wxLink('https://quickmap.dot.ca.gov/','QuickMap')+' / '+wxLink('https://m.chp.ca.gov/','CHP')+'.</small></section>';
+}
+function returnValleyMarkup(){
+ return '<article style="grid-column:1/-1" data-refresh-anchor="west-return-valley"><h3>Westbound return · downstream constraints</h3><p>Independent of your selected ski base. Compare both routes through Sacramento; do not assume a pass weather window also clears the valley.</p>'+returnValleyBulletin('80')+returnValleyBulletin('50')+returnValleyIncidents()+'</article>';
+}
 function drawPassComparison(){
  const root=tsq('#passComparison');if(!root)return;
  const now=Date.now();
- replaceLiveMarkup(root,['80','50'].map(road=>passCard(road,now)).join(''));
+ replaceLiveMarkup(root,returnValleyMarkup()+['80','50'].map(road=>passCard(road,now)).join(''));
  root.onchange=e=>{const road=e.target.dataset.passHour;if(!['80','50'].includes(road)||!e.target.value)return;passPlan.hours[road]=Number(e.target.value);drawPassComparison();root.querySelector?.('[data-pass-hour="'+road+'"]')?.focus?.({preventScroll:true})};
 }
 async function loadPassComparison(force=false){
