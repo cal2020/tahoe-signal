@@ -411,6 +411,7 @@ html{scroll-padding-top:145px}
 .incident-actions{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;margin-top:5px}
 .incident-actions a{display:inline-flex;align-items:center;min-height:42px}
 .incident-summary{display:block;margin-bottom:3px}
+.storm-window{margin:12px 0}.storm-window summary{cursor:pointer}.storm-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px;margin:12px 0}.storm-fields input,.storm-fields select{display:block;width:100%;min-height:44px;font-size:16px;box-sizing:border-box}.storm-strip{display:flex;gap:3px;margin:14px 0 4px}.storm-bar{flex:1;min-height:25px;border-radius:3px;background:#a2a5ae}.storm-bar.echo{background:#4279b9}.storm-bar.mixed{background:#ca993e}.storm-bar.no-echo{background:#397e68}.storm-trip-row{padding:10px 0;border-top:1px solid var(--line)}
 </style><style>
 #routeCards>button,.trip-box,.category-report,.op-row>div,#wxHistoryRows details{min-width:0;overflow-wrap:anywhere}
 :where(button,a,input,summary,select):focus-visible{outline:3px solid #12649a;outline-offset:3px}
@@ -452,6 +453,7 @@ html{scroll-padding-top:145px}
  <div class="wx-heading"><h1>Weather &amp; storms</h1><button class="btn light" id="wxRefresh" type="button" aria-label="Refresh reports">Refresh</button></div>
  <div class="wx-tools"><button type="button" id="wxOpenRadar" aria-controls="stormTimeline" aria-expanded="false" data-action="radar">Storm radar</button><button type="button" data-wx-jump="wxDaily">Daily forecast</button><button type="button" data-wx-jump="wxEvidence">Resort reports</button><button type="button" data-go="roads">Roads</button></div>
  <section class="card large-pad" id="stormTimeline" hidden><div class="wx-head"><h2>Storm radar &amp; forecast</h2><button class="btn light" type="button" id="wxHideRadar">Close radar</button></div><div id="stormRadar"></div></section>
+ <details class="card large-pad storm-window" id="stormLocalCard"><summary><strong>Rain breaks near me</strong></summary><p>Track radar movement for possible 15–90 minute breaks. Your exact point stays on this page; regional radar tile requests reveal only the surrounding map area.</p><div class="op-actions"><button type="button" class="btn light" id="stormLocalUse">Use device location</button><button type="button" class="btn light" id="stormLocalRefresh">Refresh</button><button type="button" class="btn light" id="stormLocalClear">Clear location</button></div><details><summary>Enter a different private point</summary><div class="storm-fields"><label>Latitude<input type="number" id="stormLocalLat" step="any" inputmode="decimal" placeholder="38.12"></label><label>Longitude<input type="number" id="stormLocalLon" step="any" inputmode="decimal" placeholder="-122.22"></label></div><button type="button" class="btn light" id="stormLocalEnter">Check this point</button></details><div id="stormLocalResult" role="status" aria-live="polite">Choose your location to check radar.</div><p class="more">Refreshes every five minutes while this panel is open and visible. Radar echo gaps are not guaranteed dry weather. <a href="https://radar.weather.gov/" target="_blank" rel="noopener">Official radar</a></p></details>
  <div id="wxWarnings"></div>
  <section class="wx-section" aria-labelledby="briefTitle">
   <div class="wx-head"><h2 id="briefTitle">Storm watch</h2><span id="wxStamp" role="status">Checking sources…</span></div>
@@ -469,7 +471,7 @@ html{scroll-padding-top:145px}
  <details class="wx-section" id="wxArchive"><summary>Forecast history</summary><p class="wx-note">Each entry keeps its original grid, elevation, issue time and forecast window. Revisions compare identical intervals only. Shared history includes recent captures and the first complete pre-storm issue saved for each active alert. Older device records are labeled separately.</p><div id="wxHistoryRows"></div></details>
  <div class="card large-pad" id="resortOutlook"></div>
 </section>
-<section class="view" id="view-plan"><div class="wx-heading"><h1>Plan my trip</h1><button class="btn light" data-go="weather">Weather &amp; storms</button></div><details class="card trip-box" id="returnPasses"><summary><strong>Compare I-80 and US-50 pass weather</strong></summary><p>Compare both passes in Pacific time. Enter your own time to reach the pass to screen possible daylight departure hours. No automatic travel time or road clearance is calculated.</p><div id="passComparison" class="trip-grid"></div><details id="returnWeather"><summary><strong>Reno to Vallejo corridor weather</strong></summary><p>Compare reference locations at the same Pacific hour. Travel and arrival times vary. Forecasts do not confirm road conditions.</p><div id="returnWeatherPoints"></div><button class="btn light" id="returnWeatherUpdate">Refresh corridor forecasts</button></details><p>Check the mountain and valley segments again before departure. Current restrictions may change before arrival.</p><div class="op-actions"><a href="https://quickmap.dot.ca.gov/" class="textlink" target="_blank" rel="noopener">Caltrans QuickMap</a><a href="https://www.nvroads.com/roadconditions" class="textlink" target="_blank" rel="noopener">Nevada 511</a><button class="btn light" id="passUpdate">Refresh pass forecasts</button></div></details><details class="card trip-box" id="laneClosureReturn"><summary><strong>California return-trip closures &amp; delays</strong></summary><p>Caltrans closure records on I-80, US-50 and resort access roads. Planned work is not a confirmed restriction. A local ramp or rest-area closure is not a freeway closure.</p><div data-lane-closure-results="return" role="status"></div><button type="button" class="btn light" data-lane-closure-refresh>Refresh closure reports</button></details><div id="planWorkspace"></div><section id="returnIncidents" class="card large-pad" hidden></section></section>
+<section class="view" id="view-plan"><div class="wx-heading"><h1>Plan my trip</h1><button class="btn light" data-go="weather">Weather &amp; storms</button></div><details class="card trip-box storm-window" id="stormRouteCard"><summary><strong>Storm-window departure planner</strong></summary><p>Screen lower-precipitation opportunities along the drive, rather than weather at the origin alone. No road safety or clearance determination.</p><div class="storm-fields"><label>Route<select id="stormRoute"><option value="80">I-80 · Vallejo ↔ Reno</option><option value="50">US-50 · Vallejo ↔ Carson City</option></select></label><label>Direction<select id="stormDirection"><option value="west">Westbound to Vallejo</option><option value="east">Eastbound from Vallejo</option></select></label><label>Estimated drive (minutes)<input id="stormDuration" type="number" min="60" max="720" step="1" inputmode="numeric" placeholder="Your estimate"></label></div><button type="button" id="stormRouteRun" class="btn light">Screen departures</button><div id="stormRouteResult" role="status" aria-live="polite">Enter drive time, including expected delays.</div><div class="op-actions"><a class="textlink" href="https://quickmap.dot.ca.gov/" target="_blank" rel="noopener">Caltrans QuickMap</a><a class="textlink" href="https://www.nvroads.com/roadconditions" target="_blank" rel="noopener">Nevada 511</a></div></details><details class="card trip-box" id="returnPasses"><summary><strong>Compare I-80 and US-50 pass weather</strong></summary><p>Compare both passes in Pacific time. Enter your own time to reach the pass to screen possible daylight departure hours. No automatic travel time or road clearance is calculated.</p><div id="passComparison" class="trip-grid"></div><details id="returnWeather"><summary><strong>Reno to Vallejo corridor weather</strong></summary><p>Compare reference locations at the same Pacific hour. Travel and arrival times vary. Forecasts do not confirm road conditions.</p><div id="returnWeatherPoints"></div><button class="btn light" id="returnWeatherUpdate">Refresh corridor forecasts</button></details><p>Check the mountain and valley segments again before departure. Current restrictions may change before arrival.</p><div class="op-actions"><a href="https://quickmap.dot.ca.gov/" class="textlink" target="_blank" rel="noopener">Caltrans QuickMap</a><a href="https://www.nvroads.com/roadconditions" class="textlink" target="_blank" rel="noopener">Nevada 511</a><button class="btn light" id="passUpdate">Refresh pass forecasts</button></div></details><details class="card trip-box" id="laneClosureReturn"><summary><strong>California return-trip closures &amp; delays</strong></summary><p>Caltrans closure records on I-80, US-50 and resort access roads. Planned work is not a confirmed restriction. A local ramp or rest-area closure is not a freeway closure.</p><div data-lane-closure-results="return" role="status"></div><button type="button" class="btn light" data-lane-closure-refresh>Refresh closure reports</button></details><div id="planWorkspace"></div><section id="returnIncidents" class="card large-pad" hidden></section></section>
 <section class="view" id="view-more"><div class="view-title"><h1>More</h1></div>
  <div class="more-list">
  <button data-go="lifts"><svg class="ico"><use href="#i-mountain"/></svg><span>Lifts &amp; terrain<small>Lift status, holds and open trails</small></span></button>
@@ -6122,6 +6124,196 @@ async function loadCorridorWeather(force=false,requestedGroup=null){
 }
 tsq('#returnWeather')?.addEventListener?.('toggle',()=>loadCorridorWeather());
 tsq('#returnWeatherUpdate')?.addEventListener?.('click',()=>loadCorridorWeather(true));
+// Storm windows: private point radar, and time-offset corridor forecast screening.
+// Reflectivity is not measured rainfall at the ground and is not a road-clearance signal.
+const stormMinute=60000,stormTileZoom=8,stormTileSize=256;
+const stormPointState={point:null,busy:false,receipt:null,request:0};
+function stormPixel(lat,lon){
+ if(!Number.isFinite(lat)||!Number.isFinite(lon)||lat<37||lat>40.5||lon< -123||lon> -119)return null;
+ const n=2**stormTileZoom*stormTileSize;
+ return {x:(lon+180)/360*n,y:(1-Math.asinh(Math.tan(lat*Math.PI/180))/Math.PI)/2*n};
+}
+function stormTileBounds(point){
+ const x=Math.floor((point.x-256)/256),y=Math.floor((point.y-256)/256);
+ // Three tiles center the point with >=256 pixels of context in each direction.
+ return {x,y,width:768,height:768,point:{x:point.x-x*256,y:point.y-y*256}};
+}
+function stormEchoMask(rgba,width,height){
+ if(!rgba||rgba.length!==width*height*4)throw Error('Malformed radar image');
+ const mask=new Uint8Array(width*height);
+ for(let i=0;i<mask.length;i++)if(rgba[i*4+3]>=128)mask[i]=1;
+ return mask;
+}
+function stormMotion(older,newer,w,h,maxShift=32){
+ if(older?.length!==w*h||newer?.length!==w*h||w<=2*maxShift||h<=2*maxShift)return null;
+ const score=(dx,dy,stride)=>{
+  let both=0,union=0,aCount=0,bCount=0;
+  for(let y=maxShift;y<h-maxShift;y+=stride)for(let x=maxShift;x<w-maxShift;x+=stride){
+   const a=older[(y-dy)*w+x-dx],b=newer[y*w+x];aCount+=a;bCount+=b;both+=a&&b?1:0;union+=a||b?1:0;
+  }
+  return aCount>=15&&bCount>=15&&union?both/union:-1;
+ };
+ let best={score:-1,dx:0,dy:0};
+ for(let dy=-maxShift;dy<=maxShift;dy+=4)for(let dx=-maxShift;dx<=maxShift;dx+=4){
+  const s=score(dx,dy,8);if(s>best.score)best={score:s,dx,dy};
+ }
+ if(best.score<0)return null;
+ let refined={score:-1,dx:0,dy:0};
+ for(let dy=best.dy-3;dy<=best.dy+3;dy++)for(let dx=best.dx-3;dx<=best.dx+3;dx++){
+  if(Math.abs(dx)>maxShift||Math.abs(dy)>maxShift)continue;
+  const s=score(dx,dy,4);if(s>refined.score)refined={score:s,dx,dy};
+ }
+ if(refined.score<.46||Math.abs(refined.dx)>=maxShift||Math.abs(refined.dy)>=maxShift)return null;
+ return refined;
+}
+function stormProject(frames,w,h,target,now=Date.now()){
+ if(!Array.isArray(frames)||frames.length!==3||frames.some(f=>f.mask?.length!==w*h||!Number.isFinite(f.at)))return null;
+ const [a,b,c]=frames,step=b.at-a.at;
+ if(step!==10*stormMinute||c.at-b.at!==step||now-c.at>12*stormMinute||c.at>now+stormMinute)return null;
+ const u=stormMotion(a.mask,b.mask,w,h),v=stormMotion(b.mask,c.mask,w,h);
+ if(!u||!v||Math.hypot(u.dx-v.dx,u.dy-v.dy)>6)return null;
+ const dx=(u.dx+v.dx)/2,dy=(u.dy+v.dy)/2;
+ const disagreement=Math.hypot(u.dx-v.dx,u.dy-v.dy);
+ const buckets=[];
+ for(let mins=0;mins<=90;mins+=5){
+  const at=Math.ceil(now/(5*stormMinute))*5*stormMinute+mins*stormMinute,t=(at-c.at)/step;
+  if(t<0||t>10)continue;
+  const x=Math.round(target.x-dx*t),y=Math.round(target.y-dy*t),radius=Math.ceil(3+Math.max(1,disagreement)*t);
+  if(x-radius<0||x+radius>=w||y-radius<0||y+radius>=h){buckets.push({at,state:'unknown'});continue}
+  let echo=0,total=0;
+  for(let j=-radius;j<=radius;j++)for(let i=-radius;i<=radius;i++)if(i*i+j*j<=radius*radius){echo+=c.mask[(y+j)*w+x+i];total++}
+  buckets.push({at,state:echo===0?'no-echo':echo===total?'echo':'mixed'});
+ }
+ const windows=[];let start=null,end=null;
+ for(const row of [...buckets,{state:'unknown'}]){
+  if(row.state==='no-echo'){if(start===null)start=row.at;end=row.at;continue}
+  if(start!==null&&end-start>=15*stormMinute)windows.push({start,end,minutes:(end-start)/stormMinute});
+  start=end=null;
+ }
+ return {at:c.at,buckets,windows,motion:{dx,dy,agreement:Math.min(u.score,v.score)}};
+}
+// Fixed public raster grid only; the address and exact coordinates never leave browser inputs.
+async function stormReadRaster(at,bounds){
+ const canvas=document.createElement('canvas');canvas.width=bounds.width;canvas.height=bounds.height;
+ const ctx=canvas.getContext('2d',{willReadFrequently:true});if(!ctx)throw Error('Canvas unavailable');
+ const coords=[];for(let y=0;y<3;y++)for(let x=0;x<3;x++)coords.push({x,y});
+ await Promise.all(coords.map(async({x,y})=>{
+  const query=new URLSearchParams({at:String(at),x:String(bounds.x+x),y:String(bounds.y+y)});
+  const r=await fetch('/api/storm-radar-tile?'+query,{signal:AbortSignal.timeout(20000)});
+  if(!r.ok||!/^image\/png/i.test(r.headers.get('Content-Type')||''))throw Error('Radar tile unavailable');
+  const blob=await r.blob(),bitmap=await createImageBitmap(blob);
+  try{if(bitmap.width!==256||bitmap.height!==256)throw Error('Radar tile dimensions');ctx.drawImage(bitmap,x*256,y*256)}finally{bitmap.close()}
+ }));
+ const rgba=ctx.getImageData(0,0,bounds.width,bounds.height).data,mask=stormEchoMask(rgba,bounds.width,bounds.height);
+ // Opaque imagery is not a usable transparent radar overlay.
+ if(!rgba.some((v,i)=>i%4===3&&v===0))throw Error('Radar transparency not verified');
+ return {at,mask};
+}
+function stormLocalOutput(message,receipt=null){
+ const el=tsq('#stormLocalResult');if(!el)return;
+ if(!receipt){el.textContent=message;return}
+ const windows=receipt.windows.map(w=>'<li><strong>'+esc(dateTime(w.start))+' – '+esc(dateTime(w.end))+'</strong> · '+w.minutes+' min candidate</li>').join('');
+ const timeline=receipt.buckets.map(b=>'<span aria-label="'+esc(dateTime(b.at)+' '+b.state)+'" title="'+esc(dateTime(b.at)+' '+b.state)+'" class="storm-bar '+b.state+'"></span>').join('');
+ el.innerHTML='<div class="storm-strip" role="img" aria-label="Projected radar echo in five-minute intervals">'+timeline+'</div><p><small>Blue: echo · amber: mixed · green: no projected echo · gray: unknown</small></p>'+
+ (windows?'<h3>Possible rain breaks</h3><ul>'+windows+'</ul>':'<strong>No 15-minute projected echo-free window found.</strong>')+
+ '<p class="more">Radar observed '+esc(dateTime(receipt.at))+' · three-frame motion agreement '+Math.round(receipt.motion.agreement*100)+'% (image overlap, not forecast probability). Refresh before acting. Drizzle, new cells and changing motion can invalidate a break.</p>';
+}
+async function stormLocalCheck(){
+ if(stormPointState.busy||!stormPointState.point)return;
+ const point=stormPointState.point,id=++stormPointState.request;stormPointState.busy=true;stormPointState.receipt=null;
+ stormLocalOutput('Checking three recent radar frames…');
+ try{
+  const meta=await radarMetadata(),latest=Date.parse(meta.observedAt),now=Date.now();
+  if(!Number.isFinite(latest)||latest>now+stormMinute||now-latest>12*stormMinute)throw Error('Radar timestamp unavailable or old');
+  const at=Math.floor(latest/(2*stormMinute))*2*stormMinute,bounds=stormTileBounds(point);
+  const frames=await Promise.all([at-20*stormMinute,at-10*stormMinute,at].map(t=>stormReadRaster(t,bounds)));
+  const receipt=stormProject(frames,bounds.width,bounds.height,bounds.point,Date.now());
+  if(id!==stormPointState.request)return;
+  if(!receipt)throw Error('Radar motion could not be verified');
+  stormPointState.receipt=receipt;stormLocalOutput('',receipt);
+ }catch{if(id===stormPointState.request)stormLocalOutput('No reliable radar projection available. Radar data may be stale, unavailable, or changing too quickly. Do not assume a dry window.')}
+ finally{if(id===stormPointState.request)stormPointState.busy=false}
+}
+function stormSetPoint(lat,lon){
+ const point=stormPixel(lat,lon);
+ if(!point){stormLocalOutput('Enter a valid northern California / Sierra coordinate (latitude 37–40.5, longitude −123 to −119).');return}
+ stormPointState.request++;stormPointState.busy=false;stormPointState.point=point;stormPointState.receipt=null;
+ stormLocalCheck();
+}
+tsq('#stormLocalUse')?.addEventListener?.('click',()=>{
+ if(!navigator.geolocation){stormLocalOutput('Location unavailable. Enter latitude and longitude instead.');return}
+ navigator.geolocation.getCurrentPosition(p=>stormSetPoint(p.coords.latitude,p.coords.longitude),()=>stormLocalOutput('Location permission unavailable. Enter coordinates instead.'),{enableHighAccuracy:true,timeout:12000,maximumAge:0});
+});
+tsq('#stormLocalEnter')?.addEventListener?.('click',()=>{
+ const a=tsq('#stormLocalLat')?.value,b=tsq('#stormLocalLon')?.value;
+ if(!a?.trim()||!b?.trim()){stormLocalOutput('Enter both coordinates.');return}stormSetPoint(Number(a),Number(b));
+});
+tsq('#stormLocalRefresh')?.addEventListener?.('click',()=>stormLocalCheck());
+tsq('#stormLocalCard')?.addEventListener?.('toggle',()=>{if(tsq('#stormLocalCard')?.open&&stormPointState.point&&(!stormPointState.receipt||Date.now()-stormPointState.receipt.at>12*stormMinute))stormLocalCheck()});
+tsq('#stormLocalClear')?.addEventListener?.('click',()=>{
+ stormPointState.request++;stormPointState.point=null;stormPointState.busy=false;stormPointState.receipt=null;
+ tsq('#stormLocalLat').value='';tsq('#stormLocalLon').value='';stormLocalOutput('Choose your location to check radar.');
+});
+if(typeof setInterval==='function')setInterval(()=>{if(!document.hidden&&state.view==='weather'&&tsq('#stormLocalCard')?.open&&stormPointState.point)stormLocalCheck()},5*stormMinute);
+
+// Corridor ETA fractions are rough reference offsets, scaled by the user's own
+// total drive duration. Never infer travel time or clearance from precipitation.
+const stormRoutes={
+ '80':{groups:['valley','80'],pass:'80',names:['Vallejo','Fairfield','Vacaville','Davis','Sacramento','Roseville','Auburn','Colfax','Donner Summit','Truckee','Reno'],fractions:[0,.09,.14,.23,.31,.40,.51,.60,.79,.83,1]},
+ '50':{groups:['valley','50'],pass:'50',names:['Vallejo','Fairfield','Vacaville','Davis','Sacramento','Placerville','Kyburz','Echo Summit','Meyers','South Lake Tahoe','Carson City'],fractions:[0,.08,.13,.21,.29,.49,.63,.76,.80,.85,1]}
+};
+function stormRoutePoint(point,at,now){
+ const issued=Date.parse(point?.issuedAt),gridIssued=Date.parse(point?.gridIssuedAt);
+ if(!point||point.unavailable||point.incomplete||point.archiveConstraint||!Number.isFinite(issued)||issued>now+5*stormMinute||now-issued>12*60*stormMinute)return {state:'unknown',reason:'Incomplete or stale forecast/alerts'};
+ const hours=point.hours?.filter(h=>h.start<=at&&at<h.end)||[],hour=hours.length===1?hours[0]:null;
+ if(!hour||!Number.isFinite(hour.precipChance)||!Number.isFinite(hour.temperatureF)||!Number.isFinite(gridIssued)||gridIssued>now+5*stormMinute||now-gridIssued>12*60*stormMinute||!Number.isFinite(hour.gustMph)||!hour.forecast||!Array.isArray(point.warnings))return {state:'unknown',reason:'Hourly probability, temperature, gust or warning coverage unknown'};
+ if(point.warnings.some(w=>!Number.isFinite(w.start)||!Number.isFinite(w.expires)||w.expires<=now||w.scopeConflict))return {state:'unknown',reason:'Warning validity uncertain'};
+ const warnings=point.warnings.filter(w=>w.start<=at&&(w.end==null||w.end>at));
+ if(warnings.length)return {state:'hazard',reason:warnings.map(w=>w.event||'Active warning').join(', '),hour};
+ if(hour.temperatureF<=34||hour.gustMph>=35||/snow|sleet|freez|ice|thunder|fog|blizzard|flood/i.test(hour.forecast))return {state:'hazard',reason:'Cold, gusts or weather hazard',hour};
+ return {state:hour.precipChance<=30&&!/rain|shower|drizzle|precipitation/i.test(hour.forecast)?'lower':'wet',reason:hour.forecast,hour};
+}
+function stormRouteScreen(route,points,departure,duration,direction,now=Date.now()){
+ if(!route||!Number.isFinite(departure)||!Number.isFinite(duration)||duration<60||duration>720||!['east','west'].includes(direction))return null;
+ const rows=route.names.map((name,i)=>{
+  const at=departure+Math.round((direction==='east'?route.fractions[i]:1-route.fractions[i])*duration)*stormMinute;
+  const point=points.find(p=>p.name===name),samples=[-15,0,15].map(offset=>stormRoutePoint(point,at+offset*stormMinute,now)),rank={hazard:3,unknown:2,wet:1,lower:0};
+  const conservative=samples.reduce((a,b)=>rank[b.state]>rank[a.state]?b:a,samples[1]);
+  return {name,at,...conservative};
+ }).sort((a,b)=>a.at-b.at);
+ const state=rows.some(r=>r.state==='hazard')?'hazard':rows.some(r=>r.state==='unknown')?'unknown':rows.some(r=>r.state==='wet')?'wet':'lower';
+ return {departure,arrival:departure+duration*stormMinute,rows,state};
+}
+const stormTripState={request:0,busy:false};
+function stormTripOutput(message,results=null){
+ const el=tsq('#stormRouteResult');if(!el)return;
+ if(!results){el.textContent=message;return}
+ const names={lower:'Lower precipitation potential',wet:'Rain or showers likely somewhere',hazard:'Weather hazard along route',unknown:'Incomplete evidence'};
+ const screened=results.filter(r=>r.state==='lower');
+ const roadId=tsq('#stormRoute')?.value,road=state.roads?.find(r=>r.id===roadId),roadNote=road?.fetchedAt?esc(roadStatusLabel(roadDisplay(road))+' · '+dateTime(road.fetchedAt)):'Current road status unverified';
+ el.innerHTML='<p><strong>'+ (screened.length?screened.length+' lower-precipitation departure scenarios':'No fully screened lower-precipitation departure scenario')+'</strong> · next six hours. Not road clearance.</p>'+
+ results.map(r=>'<details class="storm-trip-row"><summary><strong>'+esc(dateTime(r.departure))+'</strong> · '+esc(names[r.state])+' ('+r.rows.filter(x=>x.state==='lower').length+'/'+r.rows.length+' lower rain points)</summary><small>Estimated arrival '+esc(dateTime(r.arrival))+' · your entered duration and approximate checkpoint fractions; weather checked within ±15 min of each ETA</small><ul>'+r.rows.map(p=>'<li>'+esc(p.name)+' · '+esc(dateTime(p.at))+' · '+esc(names[p.state]||p.state)+' · '+esc(p.reason)+(p.hour?' · '+p.hour.precipChance+'% precip, '+p.hour.temperatureF+'°F, gust '+p.hour.gustMph+' mph':'')+'</li>').join('')+'</ul></details>').join('')+
+ '<p><strong>Current selected highway report:</strong> '+roadNote+'. Not a forecast of road conditions during the drive.</p><p class="more">NWS point forecasts and alerts; road conditions, pavement ice, chain controls, congestion, closures and actual travel times are separate. Check both official road agencies immediately before leaving.</p>';
+}
+async function stormTripCheck(){
+ const route=stormRoutes[tsq('#stormRoute')?.value],direction=tsq('#stormDirection')?.value,duration=Number(tsq('#stormDuration')?.value);
+ if(!route||!['east','west'].includes(direction)||!Number.isFinite(duration)||duration<60||duration>720){stormTripOutput('Choose a route and enter a drive estimate from 60 to 720 minutes.');return}
+ const id=++stormTripState.request;stormTripState.busy=true;stormTripOutput('Checking NWS reference points, pass forecast and active weather alerts…');
+ const read=async path=>{try{const r=await fetch(path,{signal:AbortSignal.timeout(25000)});return r.ok?await r.json():null}catch{return null}};
+ try{
+  const [valley,other,pass]=await Promise.all([...route.groups.map(g=>read('/api/return-weather-'+g)),read('/api/pass-weather')]);
+  if(id!==stormTripState.request)return;
+  const now=Date.now(),fresh=d=>mapFresh(d?.retrievedAt,15);
+  const rows=[...(fresh(valley)&&Array.isArray(valley.points)?valley.points:[]),...(fresh(other)&&Array.isArray(other.points)?other.points:[]),...(fresh(pass)&&Array.isArray(pass.passes)?pass.passes.filter(p=>p.road===route.pass):[])];
+  const first=Math.ceil((now+15*stormMinute)/(30*stormMinute))*30*stormMinute,results=[];
+  for(let i=0;i<12;i++)results.push(stormRouteScreen(route,rows,first+i*30*stormMinute,duration,direction,now));
+  stormTripOutput('',results);
+ }catch{if(id===stormTripState.request)stormTripOutput('Route forecast unavailable. No departure window can be screened.')}
+ finally{if(id===stormTripState.request)stormTripState.busy=false}
+}
+tsq('#stormRouteRun')?.addEventListener?.('click',()=>stormTripCheck());
+for(const id of ['stormRoute','stormDirection','stormDuration'])tsq('#'+id)?.addEventListener?.('change',()=>{stormTripState.request++;stormTripState.busy=false;stormTripOutput('Selections changed. Check again for updated departure scenarios.')});
+
 
 // LCS is a supplemental official feed, independently dated. Reading it
 // on demand neither edits the hourly archive nor sends subscriber alerts.
