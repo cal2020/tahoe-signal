@@ -8,6 +8,69 @@ const stormRoutes={
  '80':{groups:['valley','80'],pass:'80',label:'Reno',legs:[['80','valley','east','west'],['80','reno','east','west']],nv:'I-80',names:['Vallejo','Fairfield','Vacaville','Davis','Sacramento','Roseville','Auburn','Colfax','Donner Summit','Truckee','Reno'],fractions:[0,.09,.14,.23,.31,.40,.51,.60,.79,.83,1],coords:[[38.1041,-122.2566],[38.2494,-122.04],[38.3566,-121.9877],[38.5449,-121.7405],[38.5816,-121.4944],[38.7521,-121.288],[38.8966,-121.0769],[39.1007,-120.9533],[39.339,-120.3477],[39.3279,-120.1833],[39.5296,-119.8138]]},
  '50':{groups:['valley','50'],pass:'50',label:'Carson City',legs:[['80','southValley','east','west'],['50','valley','east','west'],['50','carson','east','west']],nv:'US-50',names:['Vallejo','Fairfield','Vacaville','Davis','Sacramento','Placerville','Kyburz','Echo Summit','Meyers','South Lake Tahoe','Carson City'],fractions:[0,.08,.13,.21,.29,.49,.63,.76,.80,.85,1],coords:[[38.1041,-122.2566],[38.2494,-122.04],[38.3566,-121.9877],[38.5449,-121.7405],[38.5816,-121.4944],[38.7296,-120.7985],[38.7749,-120.2977],[38.8132,-120.0299],[38.8535,-120.0124],[38.9399,-119.9772],[39.1638,-119.7674]]}
 };
+// The route catalog is a fixed reference network, independent of incident status.
+// Each edge owns its official road, travel direction and evidence corridor.
+// Distances/time weights are schematic only; the user supplies total drive time.
+const stormRouteLocations=Object.fromEntries(Object.values(stormRoutes).flatMap(r=>r.names.map((name,i)=>[name,{coords:r.coords[i],group:name==='Donner Summit'||name==='Echo Summit'?'passes':r.groups[0]==='valley'&&stormRoutes.north.names.slice(0,6).includes(name)?'valley':r.pass}])));
+Object.assign(stormRouteLocations,{
+ 'Emerald Bay':{coords:[38.9541,-120.1104],group:'lake'},
+ 'Crystal Bay':{coords:[39.2269,-120.0022],group:'lake'},
+ 'Incline Village':{coords:[39.2510,-119.9729],group:'lake'},
+ 'Spooner Junction':{coords:[39.1050,-119.9030],group:'lake'},
+ 'Washoe Valley':{coords:[39.2500,-119.7980],group:'lake'}
+});
+// [route, scope, forward direction, reverse direction, names, approximate weights]
+const stormRouteCorridors=[
+ ['80','southValley','east','west',['Vallejo','Fairfield','Vacaville','Davis','West Sacramento','Sacramento'],[20,12,23,15,5]],
+ ['80','valley','east','west',['Sacramento','Roseville','Auburn','Colfax'],[24,23,20]],
+ ['80','north','east','west',['Colfax','Donner Summit','Truckee'],[42,12]],
+ ['80','reno','east','west',['Truckee','Reno'],[37],'I-80'],
+ ['89','north89','south','north',['Truckee','Tahoe City'],[23]],
+ ['267','north267','south','north',['Truckee','Kings Beach'],[25]],
+ ['28','lake28','east','west',['Tahoe City','Kings Beach'],[18]],
+ ['89','west89','south','north',['Tahoe City','Emerald Bay','South Lake Tahoe'],[35,24]],
+ ['50','valley','east','west',['Sacramento','Placerville'],[44]],
+ ['50','south','east','west',['Placerville','Kyburz','Echo Summit','Meyers','South Lake Tahoe'],[39,25,12,15]],
+ ['50','carson','east','west',['South Lake Tahoe','Spooner Junction','Carson City'],[23,20],'US-50'],
+ ['28','lake28','east','west',['Kings Beach','Crystal Bay'],[5]],
+ ['nv','NV-28','east','west',['Crystal Bay','Incline Village'],[9],'SR-28'],
+ ['nv','NV-28','south','north',['Incline Village','Spooner Junction'],[22],'SR-28'],
+ ['nv','I-580','south','north',['Reno','Washoe Valley','Carson City'],[26,18],'I-580']
+];
+function stormPairRoute(origin,destination){
+ if(origin===destination||!Object.hasOwn(stormRouteLocations,origin)||!Object.hasOwn(stormRouteLocations,destination))return null;
+ // The five familiar corridor presets are retained exactly in both directions.
+ const preset=[stormRoutes.north,stormRoutes.kings,stormRoutes.south].find(r=>origin==='Vallejo'&&r.label===destination||destination==='Vallejo'&&r.label===origin);
+ if(preset)return {route:preset,direction:origin==='Vallejo'?'east':'west'};
+ const edges=stormRouteCorridors.flatMap(([road,scope,forward,back,names,weights,nv])=>weights.flatMap((weight,i)=>[
+  {from:names[i],to:names[i+1],road,scope,dir:forward,reverse:back,weight,nv},{from:names[i+1],to:names[i],road,scope,dir:back,reverse:forward,weight,nv}
+ ]));
+ const queue=[{at:origin,cost:0,edges:[]}],settled=new Set();let path=null;
+ while(queue.length){
+  queue.sort((a,b)=>a.cost-b.cost||a.at.localeCompare(b.at));const row=queue.shift();
+  if(settled.has(row.at))continue;settled.add(row.at);
+  if(row.at===destination){path=row;break}
+  for(const edge of edges.filter(e=>e.from===row.at&&!settled.has(e.to)))queue.push({at:edge.to,cost:row.cost+edge.weight,edges:[...row.edges,edge]});
+ }
+ if(!path||!path.edges.length)return null;
+ const names=[origin,...path.edges.map(e=>e.to)],coords=names.map(n=>stormRouteLocations[n].coords),fractions=[0];let elapsed=0;
+ const legs=[];for(const e of path.edges){
+  fractions.push((elapsed+=e.weight)/path.cost);
+  const last=legs.at(-1);
+  if(last&&last[0]===e.road&&last[1]===e.scope&&last[2]===e.dir&&last[4].nv===e.nv){last[4].to=e.to}
+  else legs.push([e.road,e.scope,e.dir,e.reverse,{from:e.from,to:e.to,nv:e.nv}]);
+ }
+ const pass=names.includes('Donner Summit')?'80':names.includes('Echo Summit')?'50':null;
+ return {route:{pair:true,label:destination,names,coords,fractions,legs,pass,groups:[...new Set(names.map(n=>stormRouteLocations[n].group).filter(g=>g!=='passes'))],passes:names.filter(n=>n==='Donner Summit'||n==='Echo Summit')},direction:'east'};
+}
+const stormEndpointNames=['Vallejo','Fairfield','Vacaville','Davis','West Sacramento','Sacramento','Roseville','Auburn','Colfax','Truckee','Tahoe City','Kings Beach','Crystal Bay','Incline Village','Spooner Junction','Emerald Bay','South Lake Tahoe','Meyers','Kyburz','Placerville','Reno','Washoe Valley','Carson City'];
+function stormWatchRoute(key,direction){
+ if(Object.hasOwn(stormRoutes,key))return stormRoutes[key];
+ const match=typeof key==='string'&&key.match(/^pair:([^|]+)\|([^|]+)$/);
+ if(!match||direction!=='east'||!stormEndpointNames.includes(match[1])||!stormEndpointNames.includes(match[2]))return null;
+ const selection=stormPairRoute(match[1],match[2]);
+ return selection?.direction==='east'&&selection.route.pair?selection.route:null;
+}
 const stormPhaseLabel={lower:'Lower precip',rain:'Rain',mixed:'Rain / possible snow',snow:'Snow / ice',wet:'Precip type unclear',unknown:'Unknown'};
 const stormPhaseRank={lower:0,rain:1,wet:2,mixed:3,snow:4,unknown:5};
 function stormFreshIssue(value,now){const t=Date.parse(value);return Number.isFinite(t)&&t<=now+5*stormMinute&&now-t<=12*60*stormMinute}
@@ -65,7 +128,7 @@ function stormPassTiming(point,pass,now){
  return cursor>=pass.at+15*stormMinute?{kind:'no-onset',through:cursor,levelComplete,reason:'No modeled wintry onset in available hours'}:{kind:'unknown',reason:'Pass forecast does not reach ETA'};
 }
 function stormRouteScreen(route,points,departure,duration,direction,now=Date.now()){
- if(!route||!Number.isFinite(departure)||!Number.isFinite(duration)||duration<60||duration>720||!['east','west'].includes(direction))return null;
+ if(!route||!Number.isFinite(departure)||!Number.isFinite(duration)||duration<5||duration>720||!['east','west'].includes(direction))return null;
  const rows=route.names.map((name,i)=>{
   const at=departure+Math.round((direction==='east'?route.fractions[i]:1-route.fractions[i])*duration)*stormMinute;
   const point=points.find(p=>p.name===name),samples=[-15,0,15].map(offset=>stormRoutePoint(point,Math.max(now,at+offset*stormMinute),now));
@@ -82,8 +145,8 @@ function stormRouteScreen(route,points,departure,duration,direction,now=Date.now
  const counts=Object.fromEntries(Object.keys(totals).map(k=>[k,rows.filter(r=>r.phase===k).length]));
  const weatherUnknown=rows.filter(r=>r.phase==='unknown').length,alertsUnknown=rows.filter(r=>!r.alertsKnown).length;
  const state=rows.some(r=>r.state==='hazard')?'hazard':rows.some(r=>r.state==='unknown')?'unknown':rows.some(r=>r.state==='wet')?'wet':'lower';
- const summit=route.pass==='80'?'Donner Summit':'Echo Summit',pass=rows.find(r=>r.name===summit);
- const timing=stormPassTiming(points.find(p=>p.name===summit),pass,now);
+ const summit=rows.find(r=>['Donner Summit','Echo Summit'].includes(r.name))?.name||null,pass=rows.find(r=>r.name===summit);
+ const timing=summit?stormPassTiming(points.find(p=>p.name===summit),pass,now):{kind:'not-applicable',reason:'No Donner or Echo Summit in the selected corridor'};
  return {departure,arrival:departure+duration*stormMinute,rows,state,daylight:rows.every(r=>r.daylight===true)?true:rows.some(r=>r.daylight===false)?false:null,totals,counts,weatherUnknown,alertsUnknown,
   warningCount:rows.filter(r=>r.warnings.length).length,hazardCount:rows.filter(r=>r.hazards.length).length,
   peakPop:rows.every(r=>r.peakPop!==null)?Math.max(...rows.map(r=>r.peakPop)):null,
@@ -100,7 +163,7 @@ function stormRank(results){
 // determine a complete or future travel time. Preserve the entered total.
 function stormTripTiming(route,feed,direction,duration,now){
  const fallback={route,used:[],coveredMinutes:0,sourceAt:null};
- if(!route||!Array.isArray(feed?.rows)||!Number.isFinite(duration)||duration<60||duration>720)return fallback;
+ if(!route||!Array.isArray(feed?.rows)||!Number.isFinite(duration)||duration<5||duration>720)return fallback;
  const near=(lat,lon)=>{
   if(!Number.isFinite(lat)||!Number.isFinite(lon))return -1;
   const d=route.coords.map(([a,b],i)=>({i,km:Math.hypot((a-lat)*111,(b-lon)*87)})).sort((a,b)=>a.km-b.km);
@@ -129,15 +192,15 @@ function stormTripTiming(route,feed,direction,duration,now){
  return {route:{...route,fractions},used,coveredMinutes,sourceAt:used.map(r=>r.issuedAt).sort().at(-1)};
 }
 
-export {stormRoutes,stormRouteScreen,stormRank,stormTripTiming};
+export {stormRoutes,stormRouteScreen,stormRank,stormTripTiming,stormPairRoute,stormWatchRoute,stormEndpointNames};
 export function normalizeStormTripWatch(w,now=Date.now()){
- if(!Object.hasOwn(stormRoutes,w?.route)||!['east','west'].includes(w.direction)||!Number.isInteger(w.duration)||w.duration<60||w.duration>720||![6,12,24,72].includes(w.horizon)||!Number.isSafeInteger(w.expires)||w.expires>now+72*3600000+60000)throw Error('Invalid storm-window watch');
+ if(!stormWatchRoute(w?.route,w?.direction)||!['east','west'].includes(w.direction)||!Number.isInteger(w.duration)||w.duration<5||w.duration>720||![6,12,24,72].includes(w.horizon)||!Number.isSafeInteger(w.expires)||w.expires>now+72*3600000+60000)throw Error('Invalid storm-window watch');
  if(w.expires<=now)return null;
  return {kind:'storm-trip',route:w.route,direction:w.direction,duration:w.duration,horizon:w.horizon,expires:w.expires};
 }
 export async function readStormTripArchive(db,now=Date.now()){
  if(!db)return null;
- const result=await db.prepare("SELECT payload FROM evidence_cache WHERE cache_key LIKE 'return-weather-sweep:%' LIMIT 24").bind().all();
+ const result=await db.prepare("SELECT payload FROM evidence_cache WHERE cache_key LIKE 'return-weather-sweep:%' LIMIT 40").bind().all();
  const points=(result.results||[]).flatMap(r=>{try{const p=JSON.parse(r.payload),age=now-Date.parse(p.checkedAt);return age>=-60000&&age<=65*60000?[p]:[]}catch{return []}});
  return {points,checkedAt:now};
 }
@@ -146,10 +209,10 @@ export async function readStormTripArchive(db,now=Date.now()){
 // clearance or safe travel claim is inferred from them.
 export function stormTripSnapshot(w,feeds,now){
  if(w.expires<=now||!feeds['storm-trip']||!Array.isArray(feeds['storm-trip'].points))return null;
- const route=stormRoutes[w.route];if(!route)return null;
+ const route=stormWatchRoute(w.route,w.direction);if(!route)return null;
  const points=feeds['storm-trip'].points;
  if(route.names.some(name=>!points.some(p=>p.name===name)))return null;
- const groupIds=[...new Set([...route.legs.map(l=>l[0]),...(route.nv?['nv:'+route.nv]:[])])];
+ const groupIds=[...new Set([...route.legs.flatMap(l=>[...(l[0]==='nv'?[]:[l[0]]),...(l[4]?.nv?['nv:'+l[4].nv]:[]),...(route.pair&&l[0]==='80'&&['southValley','valley'].includes(l[1])?['return:80']:[]),...(route.pair&&l[0]==='50'&&l[1]==='valley'?['return:50']:[])]),...(route.nv?['nv:'+route.nv]:[])])];
  const roadRows=groupIds.map(id=>feeds.roads?.find(r=>r.road===id));
  // Retain forecast-only baselines, but do not notify when current road
  // evidence is absent or restrictive. A clear snapshot is not a future clearance.
@@ -162,7 +225,7 @@ export function stormTripSnapshot(w,feeds,now){
  }
  const complete=scenarios.filter(s=>s&&!s.weatherUnknown);
  if(!complete.length)return null;
- const candidate=stormRank(complete.filter(s=>!s.alertsUnknown&&!s.warningCount&&!s.hazardCount&&['lower','wet'].includes(s.state)&&(!s.totals.snow&&!s.totals.mixed)&&(s.passTiming.kind==='before'||s.passTiming.kind==='no-onset')&&(w.horizon<24||s.daylight===true)))[0];
+ const candidate=stormRank(complete.filter(s=>!s.alertsUnknown&&!s.warningCount&&!s.hazardCount&&['lower','wet'].includes(s.state)&&(!s.totals.snow&&!s.totals.mixed)&&(s.passTiming.kind==='before'||s.passTiming.kind==='no-onset'||s.passTiming.kind==='not-applicable')&&(w.horizon<24||s.daylight===true)))[0];
  if(!candidate)return {eligible:false,roadsVerified,checkedAt:now};
  return {eligible:true,roadsVerified,departure:candidate.departure,arrival:candidate.arrival,wet:Math.round(candidate.totals.rain+candidate.totals.wet),wintry:Math.round(candidate.totals.snow+candidate.totals.mixed),checkedAt:now};
 }
@@ -170,6 +233,6 @@ export function stormTripChange(w,old,next,now){
  if(!old||!next?.eligible||!next.roadsVerified||next.departure<now+15*stormMinute||next.departure>w.expires)return null;
  const improved=!old.eligible||!old.roadsVerified||Number.isFinite(old.wet)&&old.wet-next.wet>=15&&next.wintry<=old.wintry;
  if(!improved)return null;
- const label=stormRoutes[w.route]?.label||'Tahoe',time=new Date(next.departure).toLocaleString('en-US',{timeZone:'America/Los_Angeles',month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});
- return {body:(w.direction==='east'?'Vallejo → '+label:label+' → Vallejo')+' · Forecast window improved: '+time+' PT · '+next.wet+' modeled wet-zone min. Check warnings, chains and closures before departure; not road clearance.',url:'/#plan'};
+ const route=stormWatchRoute(w.route,w.direction),label=route?.label||'Tahoe',time=new Date(next.departure).toLocaleString('en-US',{timeZone:'America/Los_Angeles',month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});
+ return {body:(route?.pair?route.names[0]+' → '+route.names.at(-1):w.direction==='east'?'Vallejo → '+label:label+' → Vallejo')+' · Forecast window improved: '+time+' PT · '+next.wet+' modeled wet-zone min. Check warnings, chains and closures before departure; not road clearance.',url:'/#plan'};
 }

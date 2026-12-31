@@ -32,11 +32,11 @@ function forecastCaptures(r){
  if(r.stale||r.unavailable||!(r.gridElevationFt>0)||!Number.isFinite(nwsRangeTime(r.issuedAt)))return [];
  const issue=new Date(r.issuedAt).toISOString(),key=forecastGridKey(r);
  const captures=[];
- for(const {event,full,remaining,eventRange} of r.events.length?r.events:[{}]){
+ for(const {event,full,remaining,eventRange,originalPrefixes} of r.events.length?r.events:[{}]){
   // Each alert keeps its own verified bounds, even while the UI leads with a
   // different alert. Do not convert a late first observation into an original.
   const windows=[full,remaining,...(event===r.event?[r.fullComplete,r.remainingComplete,r.afterAlert]:[]),
-   r.next24,r.complete24,r.days2to7,r.nextStorm,...r.dailyWindows].filter(forecastExact)
+   r.next24,r.complete24,r.days2to7,r.nextStorm,...r.dailyWindows,...(originalPrefixes||[])].filter(forecastExact)
    .filter((w,i,all)=>all.findIndex(other=>forecastEqual(w,other)&&other.inches===w.inches)===i)
    .map(({start,end,inches})=>({start,end,inches}));
   if(!windows.length)continue;

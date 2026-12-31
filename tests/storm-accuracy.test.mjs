@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {database} from './database.mjs';
 import {captureStormForecastSkill,stormSkillForecastRows,matchStormGauge,readStormForecastSkill} from '../worker/storm-accuracy.js';
-import {normalizeStormTripWatch,stormTripSnapshot,stormTripChange,stormRoutes,stormRouteScreen,stormTripTiming} from '../worker/storm-trip-monitor.js';
+import {normalizeStormTripWatch,stormTripSnapshot,stormTripChange,stormRoutes,stormRouteScreen,stormTripTiming,stormPairRoute,stormWatchRoute} from '../worker/storm-trip-monitor.js';
 import {page,plain} from './page-harness.mjs';
 const now=Date.parse('2026-12-31T20:00:00Z'),hour=3600000,stamp=t=>new Date(t).toISOString();
 const point=(t=now)=>({name:'Vacaville',lat:38.3566,lon:-121.9877,elevationFt:100,issuedAt:stamp(t-10000),gridIssuedAt:stamp(t-10000),hours:Array.from({length:72},(_,n)=>({start:t+n*hour,end:t+(n+1)*hour,precipChance:50,precipAmountIn:.1}))});
@@ -78,4 +78,24 @@ test('public rain watch rejects old imagery, expired watches and overlapping rep
  assert.equal(rainWatchSnapshot(w,{'rain-break':{...f['rain-break'],at:now-13*60000}},now),null);
  assert.equal(rainWatchSnapshot(w,f,now+hour),null);
  assert.throws(()=>normalizeRainWatch({...w,area:'private'},now));
+});
+test('server and browser share every supported directed endpoint pair; arbitrary addresses cannot become watches',()=>{
+ const p=page({now:stamp(now)});
+ const front=plain(p.run('stormEndpointNames.flatMap(a=>stormEndpointNames.filter(b=>a!==b).map(b=>[a,b,stormPairRoute(a,b)]))'));
+ assert.equal(front.length,23*22);
+ for(const [a,b,selection] of front){
+  assert.deepEqual(selection,plain(stormPairRoute(a,b)));
+  if(!selection.route.pair)continue;
+  const w=normalizeStormTripWatch({route:'pair:'+a+'|'+b,direction:'east',duration:30,horizon:6,expires:now+6*hour},now);
+  assert.deepEqual(plain(stormWatchRoute(w.route,w.direction)),selection.route);
+ }
+ assert.throws(()=>normalizeStormTripWatch({route:'pair:Private address|Reno',direction:'east',duration:30,horizon:6,expires:now+hour},now),/Invalid/);
+});
+test('pair watch does not notify with a missing Nevada road record',()=>{
+ const route=stormPairRoute('Reno','Carson City').route;
+ const w=normalizeStormTripWatch({route:'pair:Reno|Carson City',direction:'east',duration:45,horizon:6,expires:now+6*hour},now);
+ const points=route.names.map(name=>({...forecast(now)[0],name}));
+ const next=stormTripSnapshot(w,{'storm-trip':{points},roads:[]},now);
+ assert.notEqual(next,null);assert.equal(next.roadsVerified,false);
+ assert.equal(stormTripChange(w,{eligible:false},next,now),null);
 });

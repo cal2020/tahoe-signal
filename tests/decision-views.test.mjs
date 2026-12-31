@@ -60,7 +60,7 @@ test('weather tabs use distinct full, partial, measured and subsequent periods i
  const a=await setup();a.run("navigate('weather')");await a.settle();set(a,[grid()]);
  a.press({wxMode:'forecast'});
  const tbl=()=>text(a.elements.get('wxTable').innerHTML);
- assert.match(tbl(),/Original full storm Measured storm Remaining Next 24h Days 3–7/);
+ assert.match(tbl(),/Original full storm Expected so far \(original\) Actual reported storm Remaining forecast Next 24h Days 3–7/);
  assert.match(tbl(),/2″ First saved/);assert.match(tbl(),/Partial window 1″ Dec 26, 4:00 PM – 10:00 PM PT/);
  assert.match(tbl(),/Next full period 4″ Dec 26, 4:00 PM – Dec 27, 4:00 PM PT/);
  assert.match(tbl(),/20″ Dec 28, 4:00 PM – Jan 2, 4:00 PM PT/);

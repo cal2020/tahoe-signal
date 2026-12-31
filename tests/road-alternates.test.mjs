@@ -53,7 +53,7 @@ test('fresh official truck-closure signs surface in summaries and trip planning 
  const gate=p.run("tripRoadGate(['I-80'],'northstar')");
  assert.match(gate,/Restrictions or advisories: I-80 NV .*CLOSED TO ALL TRUCKS.*Unverified coverage/s);assert.doesNotMatch(gate,/Closure or hold reported|No closure flagged/);
  const broad={...group,signs:{rows:[{...truck,phases:['I-80 CLOSED AT GOLD RANCH EXIT 1']}]}};
- assert.equal(get(broad).passageUnverified,true);assert.notEqual(get(broad).tone,'closure');
+ assert.equal(get(broad).passageUnverified,true);assert.notEqual(get(broad).tone,'closure');assert.match(get(broad).label,/^Possible closure · 511 sign:/);
  p.run('supplementalState.nevada.data.groups='+JSON.stringify([broad]));
  assert.match(p.run("tripRoadGate(['I-80'],'northstar')"),/^Passage unverified on I-80 NV/);
  assert.equal(get({...group,segments:[{status:'Road Closed',observedAt:truck.observedAt,segment:'Reno',sourceStale:false}]}).tone,'closure');
