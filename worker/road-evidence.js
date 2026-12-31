@@ -481,14 +481,20 @@ export async function fetchRoadPavement(fetchJSON,fetchText,db=null,now=Date.now
  const madisRaw=roster.length?Promise.resolve().then(()=>fetchText(madisPavementURL())).catch(()=>null):Promise.resolve(null);
  const districts=await Promise.all([3,10].map(async district=>{
   const source='https://cwwp2.dot.ca.gov/data/d'+district+'/rwis/rwisStatusD'+String(district).padStart(2,'0')+'.json';
-  const read=async url=>{try{return {url,points:pavementEvidence(await (url.endsWith('.json')?fetchJSON:fetchText)(url),district,url,now)}}catch{return {url,unavailable:true,points:[]}}};
+  const read=async url=>{try{return {url,points:pavementEvidence(await (new URL(url).pathname.endsWith('.json')?fetchJSON:fetchText)(url),district,url,now)}}catch{return {url,unavailable:true,points:[]}}};
   const main=Promise.all([source,source.replace('.json','.csv')].map(read));
   // Hedge slow primary formats; fallback starts after 1.2s, not after the
   // full upstream timeout. If the primary data is complete, avoid extra reads.
   let timer;const early=await Promise.race([main,new Promise(resolve=>{timer=setTimeout(()=>resolve(null),1200)})]);clearTimeout(timer);
   const needsFallback=!early||early.some(a=>a.unavailable||a.points.some(p=>p.unavailable||p.stale))||
    roster.some(r=>r.district===district&&!early.some(a=>a.points.some(p=>stationIdentity(p,roster).key===r.key)));
-  const attempts=(await Promise.all([main,needsFallback?Promise.all(['.xml','.txt'].map(extension=>read(source.replace('.json',extension)))):[]])).flat();
+  const fallback=needsFallback?['.xml','.txt'].map(extension=>source.replace('.json',extension)):[];
+  // Some mirrors replay a whole old district. Share one alternate URL per
+  // minute and keep the original station timestamps and fault checks.
+  if(!early?.some(a=>a.points.some(p=>!p.stale))){
+   fallback.push(source+'?t='+new Date(now).toISOString().slice(0,16).replace(/[-T:]/g,''));
+  }
+  const attempts=(await Promise.all([main,Promise.all(fallback.map(read))])).flat();
   const merged=new Map();
   for(const p of attempts.flatMap(a=>a.points).map(p=>stationIdentity(p,roster))){
    const existing=merged.get(p.key);
@@ -501,7 +507,7 @@ export async function fetchRoadPavement(fetchJSON,fetchText,db=null,now=Date.now
     merged.set(p.key,{...existing,conditions:[],surfaceF:[],unavailable:true,reason:'source disagreement'});
    }
   }
-  return {district,source,unavailable:attempts.every(a=>a.unavailable),sources:attempts.map(a=>({url:a.url,available:!a.unavailable,count:a.points.length})),points:[...merged.values()]};
+  return {district,source,unavailable:attempts.every(a=>a.unavailable),sources:attempts.map(a=>({url:a.url,available:!a.unavailable,count:a.points.length,recentObservations:a.points.filter(p=>!p.stale).length})),points:[...merged.values()]};
  }));
  const points=districts.flatMap(d=>d.points);
  const hardware=await pavementHardwareHistory(db,points,now,roster);

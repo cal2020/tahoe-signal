@@ -316,3 +316,17 @@ test('rapid pavement changes survive mirror rollback, sensor failure and outage 
  }
  assert.equal((await read(riverton('18:09:00','2'),5)).coverage.current,1);
 });
+test('a stale district gets one time-bucketed recheck without refreshing observation times or clearing faults',async()=>{
+ const sample=(date,error)=>({data:[{rwis:{index:'2',inService:'true',recordTimestamp:{recordDate:date,recordTime:'18:03:04'},location:{locationName:'50EB at Riverton Barn',longitude:'-120.47116',latitude:'38.77388',route:'US-50'},rwisData:{pavementSensorData:{essPavementSensorTable:[{essPavementSensorEntry:{essSurfaceStatus:'4',essPavementSensorError:error,essSurfaceTemperature:'16'}}]}}}}]});
+ for(const [initial,next,error,expected] of [['2026-05-19','2026-12-28','2',1],['2026-05-19','2026-05-19','2',0],['2026-05-19','2026-12-28','4',0],['2026-12-28','2026-12-28','4',1]]){
+  let retries=0;
+  const d=await fetchRoadPavement(async url=>{
+   if(!url.includes('/d3/'))throw Error();
+   if(url.endsWith('?t=202612290205')){retries++;return sample(next,error)}
+   return sample(initial,'2');
+  },fail,null,now,[]);
+  assert.equal(retries,initial==='2026-05-19'?1:0);
+  assert.equal(d.coverage.current,expected);
+  if(expected)assert.equal(d.points[0].observedAt,'2026-12-29T02:03:04.000Z');
+ }
+});
