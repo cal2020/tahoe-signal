@@ -57,3 +57,31 @@ test('Vehicle weight and towing exceptions stay distinct from directional and ac
  for(const s of ['Closed to vehicles over 10,000 pounds','Closed to all vehicles towing trailers','No traffic restrictions. No vehicles over 26,000 pounds','Right lane closed due to snow','WB off-ramp closed'])assert.equal(routeStatus(s),'advisory',s);
  for(const s of ['Open only to residents','Travel restricted to emergency vehicles only','I-80 westbound closed due to snow','WB I-80 closed','Both lanes closed','Closed to all vehicles except trucks','Closed to trucks; eastbound closed due to snow'])assert.equal(routeStatus(s),'closure',s);
 });
+test('archived NWS point ranges use matching elevation, interval and issue with inclusive bounds',()=>{
+ const id='rose',band='upper',key='REV/1/2/9000',observations=[],history=[];
+ for(const [i,amount] of [6,10,12].entries()){
+  const stamp=hours=>new Date(Date.UTC(2026,11,20+i,hours)).toISOString();
+  const start=stamp(0),end=stamp(24),issue=stamp(-12);
+  observations.push({id,band,key,start,end,elevationFt:9000,station:'A',metric:'newSnowInches',inches:amount,source:'fixture'});
+  history.push({id,band,key,start,end,issue,capturedAt:stamp(-10),source:'NWS',windows:[{start,end,inches:amount}],
+   range:{issuedAt:stamp(-11),gridElevationFt:9000,startTime:start,endTime:end,lowInches:6,highInches:10}});
+ }
+ const evaluate=()=>score({reports:[{id,band,office:'REV',x:1,y:2,gridElevationFt:9000,history}],observations,leads:[6]},Date.UTC(2026,11,24)).groups[0];
+ const g=evaluate();
+ assert.equal(g.intervals,3);assert.equal(g.hitRate,0.667);assert.equal(g.width,4);
+ assert.deepEqual(g.pairs.map(p=>p.aboveRange),[0,0,2]);
+ assert.equal(g.pairs[0].rangeIssue,history[0].range.issuedAt);
+ history[0].range.gridElevationFt=8999;
+ history[1].range.issuedAt=history[1].start;
+ history[2].range.endTime=history[2].start;
+ const unmatched=evaluate();
+ assert.equal(unmatched.intervals,0);assert.equal(unmatched.hitRate,null);assert.equal(unmatched.n,3);
+});
+test('signed bias cannot substitute for absolute error across matched snowfall observations',()=>{
+ const rows=[8,20,4].map((inches,i)=>({id:'rose',band:'upper',station:'A',key:'REV/1/2/9000',elevationFt:9000,
+  start:new Date(Date.UTC(2026,11,20+i)).toISOString(),end:new Date(Date.UTC(2026,11,21+i)).toISOString(),
+  source:'fixture',metric:'newSnowInches',inches}));
+ const forecasts=rows.map((r,i)=>({...r,issue:'2026-12-18T00:00:00Z',inches:[10,18,4][i]}));
+ const result=score({forecasts,observations:rows,leads:[6]},Date.UTC(2026,11,24)).groups[0];
+ assert.equal(result.bias,0);assert.equal(result.meanAbsoluteError,1.333);assert.equal(result.n,3);
+});
