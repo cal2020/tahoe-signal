@@ -15,8 +15,14 @@ export function score({forecasts=[],observations=[],reports=[],leads=[6,24,72]},
   if(!h.source||h.id!==r.id||h.band!==r.band||h.key!==[r.office,r.x,r.y,r.gridElevationFt].join('/')||!(Date.parse(h.issue)<=Date.parse(h.capturedAt)))continue;
   for(const w of h.windows||[])for(const o of observations){
    if(o.id!==r.id||o.key!==h.key||o.band!==r.band||o.elevationFt!==r.gridElevationFt||Date.parse(o.start)!==Date.parse(w.start)||Date.parse(o.end)!==Date.parse(w.end))continue;
-   const range=h.range&&Date.parse(h.start)===Date.parse(w.start)&&Date.parse(h.end)===Date.parse(w.end)?h.range:{};
-   archive.push({id:r.id,band:r.band,key:h.key,station:o.station,elevationFt:r.gridElevationFt,start:w.start,end:w.end,inches:w.inches,issue:h.issue,capturedAt:h.capturedAt,source:h.source,low:range.low,high:range.high});
+   // The separately published point range may have a different issue,
+   // elevation or interval than the quantitative forecast in this row.
+   const range=h.range;
+   const aligned=range&&range.gridElevationFt===r.gridElevationFt&&
+    Date.parse(range.startTime)===Date.parse(w.start)&&Date.parse(range.endTime)===Date.parse(w.end)&&
+    Date.parse(h.start)===Date.parse(w.start)&&Date.parse(h.end)===Date.parse(w.end)&&
+    Date.parse(range.issuedAt)<=Date.parse(h.capturedAt);
+   archive.push({id:r.id,band:r.band,key:h.key,station:o.station,elevationFt:r.gridElevationFt,start:w.start,end:w.end,inches:w.inches,issue:h.issue,capturedAt:h.capturedAt,source:h.source,...(aligned?{low:range.lowInches,high:range.highInches,rangeIssue:range.issuedAt}:{})});
   }
  }
  forecasts=[...forecasts,...archive];
@@ -38,7 +44,7 @@ export function score({forecasts=[],observations=[],reports=[],leads=[6,24,72]},
    const conflict=v=>v&&fit.some(x=>Date.parse(x.issue)===Date.parse(v.issue)&&[x.inches,x.low,x.high].join()!==[v.inches,v.low,v.high].join());
    if(!f||conflict(f)){g.missing++;continue}
    const interval=valid(f.low)&&valid(f.high)&&f.low<=f.high;
-   g.pairs.push({start:o.start,end:o.end,issue:f.issue,capturedAt:f.capturedAt??null,observed:o.inches,forecast:f.inches,source:f.source,observationSource:o.source,error:f.inches-o.inches,priorError:prior&&!conflict(prior)?prior.inches-o.inches:null,hit:interval?Number(f.low<=o.inches&&o.inches<=f.high):null,width:interval?f.high-f.low:null});
+   g.pairs.push({start:o.start,end:o.end,issue:f.issue,capturedAt:f.capturedAt??null,observed:o.inches,forecast:f.inches,source:f.source,observationSource:o.source,error:f.inches-o.inches,priorError:prior&&!conflict(prior)?prior.inches-o.inches:null,hit:interval?Number(f.low<=o.inches&&o.inches<=f.high):null,width:interval?f.high-f.low:null,rangeIssue:interval?(f.rangeIssue||f.issue):null,aboveRange:interval?Math.max(0,o.inches-f.high):null,belowRange:interval?Math.max(0,f.low-o.inches):null});
    seen.add(k);
   }
  }
