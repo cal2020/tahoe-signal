@@ -5238,6 +5238,28 @@ function wxAlertList(useFallback=true){
  }).join('');
  return (note?'<p class="notice">'+esc(note)+' '+wxLink('https://www.weather.gov/rev/','Reno')+' · '+wxLink('https://www.weather.gov/sto/','Sacramento')+'</p>':'')+(alerts||(useFallback&&!wxState.data&&!fallback?.hidden?fallback?.innerHTML:'')||'');
 }
+function wxVolunteerSnow(data,stale){
+ const reports=data?.cocorahs||[],fmt=v=>v==='trace'?'Trace':v===null||v===undefined?'Not reported':wxInches(v);
+ const amount=(v,conflict)=>conflict?.length?'Disputed ('+conflict.map(fmt).join(' vs ')+')':fmt(v);
+ const cards=['CA','NV'].map(state=>{
+  const r=reports.find(x=>x.state===state),rows=r?.observations||[];
+  const source=r?.source?.startsWith('https://data.cocorahs.org/cocorahs/export/exportreports.aspx?')?r.source:'https://www.cocorahs.org/ViewData/';
+  return '<section><strong>'+esc(state==='CA'?'California':'Nevada')+'</strong> · '+wxLink(source,'Daily reports')+
+   wxSmall(r?.checkedAt?'Checked '+dateTime(r.checkedAt):'Not checked')+
+   (!r||r.unavailable?wxSmall('Source unavailable; snowfall unknown'):rows.length?
+   '<details><summary>'+rows.length+' nearby station reports</summary>'+rows.map(v=>{
+    const station=/^[A-Z]{2}-[A-Z]{2}-[0-9]{1,6}$/.test(v.stationId)?wxLink('https://dex.cocorahs.org/stations/'+v.stationId+'/obs-tables',v.stationId):esc(v.stationId||'');
+    return '<p><strong>'+esc(v.place)+'</strong> · '+station+
+     wxSmall((stale||v.stale||!mapFresh(v.observedAt,1440)?'Earlier report · ':'')+'Observed '+dateTime(v.observedAt)+' · elevation not supplied')+
+     '<span>Reported 24h snow/sleet: <strong>'+esc(amount(v.snowfall,v.snowfallConflict))+'</strong></span>'+
+     wxSmall(wxPeriod({start:v.windowStart,end:v.observedAt},true))+
+     (v.depth!==null&&v.depth!==undefined||v.depthConflict?.length?wxSmall('Total snowpack depth: '+amount(v.depth,v.depthConflict)):'')+'</p>';
+   }).join('')+'</details>':wxSmall('No snow measurements in the scoped daily reports; unknown, not zero'))+
+   (r?.partial?wxSmall('Some rows unverified; coverage incomplete'):'')+'</section>';
+ });
+ return '<article class="wx-regional"><h3>'+wxLink('https://www.cocorahs.org/ViewData/','CoCoRaHS observer snowfall')+'</h3>'+
+ wxSmall('Daily volunteer reports, not resort stakes or summit totals. Stations and observation windows differ.')+cards.join('')+'</article>';
+}
 function wxSeparateSources(){
  const data=wxState.data,post=data?.palisadesWeather,earlier=data?.palisadesEarlierForecast;
  const stale=!wxBandFresh('upper');
@@ -5261,7 +5283,7 @@ function wxSeparateSources(){
    +(report?.partial?wxSmall('Bulletin history incomplete'):'') )+'</article>';
  }).join('');
  const wind=(typeof operationsNews!=='undefined'?operationsNews?.observations:[])||[];
- return '<div class="wx-coverage">'+blog+local+wind.map(o=>'<article class="wx-regional"><h3>Resort-observed wind</h3><p><strong>'+esc(o.mph)+' mph gust · '+esc(o.place)+'</strong></p>'+wxSmall('Published '+dateTime(o.issuedAt)+' · observation time not supplied')+wxLink(o.source,'Official operations report')+'</article>').join('')+'</div>';
+ return '<div class="wx-coverage">'+blog+local+wxVolunteerSnow(data,stale)+wind.map(o=>'<article class="wx-regional"><h3>Resort-observed wind</h3><p><strong>'+esc(o.mph)+' mph gust · '+esc(o.place)+'</strong></p>'+wxSmall('Published '+dateTime(o.issuedAt)+' · observation time not supplied')+wxLink(o.source,'Official operations report')+'</article>').join('')+'</div>';
 }
 function wxDiscussion(){
  const offices=wxState.data?.discussions||[];
@@ -5322,9 +5344,10 @@ function wxHourlyReceipt(){
   if(r.terrainChange)entries.push(esc('Reported trail count '+r.terrainChange.from+' → '+r.terrainChange.to+' / '+r.terrainChange.total+' · '+dateTime(r.terrainChange.issuedAt)));
   return '<div><strong>'+esc(areaLabel(r.id))+'</strong>'+entries.map(x=>'<div>'+x+'</div>').join('')+'</div>';
  }).join('');
+ const volunteer=h.cocorahs?.map(r=>'<div>CoCoRaHS '+esc(r.state)+' · '+esc(r.unavailable?'source unavailable':r.recent+' recent 24h observations'+(r.partial?' · incomplete':'')+(r.conflicts?' · '+r.conflicts+' disputed':''))+(r.latestObservation?' · latest '+esc(dateTime(r.latestObservation)):'')+' · checked '+esc(dateTime(r.checkedAt))+'</div>').join('')||'';
  const compared=age&&c?.state==='compared',count=age&&Number.isInteger(c?.changes)?c.changes:null;
  const comparisonNote=count===null||!c?.previousSlot?'Previous-hour comparison unavailable':count>0?count+' reported changes'+(compared?'':' · comparison incomplete'):compared?'No changes in compared resort fields':'No verified changes · comparison incomplete';
- return '<details class="wx-note"><summary>'+esc(label)+' · '+esc(dateTime(h.checkedAt))+' · snow '+snow+'/6 · lifts '+lifts+'/6 · terrain '+trails+'/6'+esc(forecast)+'</summary><div><strong>'+esc(comparisonNote)+'</strong>'+(age&&c?.previousCheckedAt?' · vs '+esc(dateTime(c.previousCheckedAt)):'')+'</div>'+ (age?items:'')+ rows+'<small>Source coverage only, not proof of unchanged snowfall or ski-area opening. Reported snowfall windows may overlap. Forecast check times are shown separately.</small></details>';
+ return '<details class="wx-note"><summary>'+esc(label)+' · '+esc(dateTime(h.checkedAt))+' · snow '+snow+'/6 · lifts '+lifts+'/6 · terrain '+trails+'/6'+esc(forecast)+'</summary><div><strong>'+esc(comparisonNote)+'</strong>'+(age&&c?.previousCheckedAt?' · vs '+esc(dateTime(c.previousCheckedAt)):'')+'</div>'+ (age?items:'')+ rows+volunteer+'<small>Source coverage only, not proof of unchanged snowfall or ski-area opening. Reported snowfall windows may overlap. Forecast check times are shown separately.</small></details>';
 }
 function wxRecent(showLog=true){
  const seen=new Set();
