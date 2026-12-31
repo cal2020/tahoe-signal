@@ -5897,7 +5897,7 @@ function wxRemaining(c){
  return wxSmall('Partial window')+wxWindowCell(r,part)+ends+(omitted.length?wxSmall('Not included · '+omitted.join(' and ')):'');
 }
 function wxForecastTable(sequence){
- const head=sequence?['NWS forecast','First full 24h','Day 2','Days 3–7','Days 2–7 total']:['Resort · PT','Original full storm','Expected so far (original)','Actual reported storm','Remaining forecast','Next 24h','Days 3–7'];
+ const head=sequence?['NWS forecast','First full 24h','Day 2','Days 3–7','Days 2–7 total']:['Resort · PT','Original full storm','Expected so far (original)','Measured storm','Remaining forecast','Next 24h','Days 3–7'];
  const rows=wxPairs().map(([id,name])=>{
   const c=wxInfo(id),r=c.grid,base=wxAreaCell(c,name,true);
   if(sequence)return wxSequenceRow(c,base);
