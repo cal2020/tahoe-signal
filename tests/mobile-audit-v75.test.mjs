@@ -70,3 +70,17 @@ test('an older pavement mirror shows saved evidence separately from current cove
  const s=a.elements.get('pavementEvidence').innerHTML.split('<details')[0];
  assert.match(s,/historical only.*Riverton Barn.*36°F surface.*Dec 30.*Current surface unknown.*0 of 1/);
 });
+
+test('Nevada shows change times by stretch without counting every notice as a closure',async()=>{
+ const a=page({now});await a.settle();
+ const r={status:'Chains Required',sourceStale:false,stale:true,observedAt:old};
+ const later={...r,observedAt:'2026-12-30T22:20:00Z'};
+ const label=rows=>a.run('nvListingSummary('+JSON.stringify({segments:rows})+',false)');
+ assert.match(label([later,r]),/12:18 PM.*2:20 PM PT.*Not recently confirmed/);
+ const mixed=label([r,later,{...later,status:'Closed'},{status:'No Report'}]);
+ assert.match(mixed,/Closed.*1 of 4 segments/);
+ assert.match(mixed,/Chains Required.*2 of 4 segments/);
+ assert.doesNotMatch(mixed,/3 of 4 segments/);
+ assert.match(mixed,/1 no report/);
+ assert.match(label([r,{...r,observedAt:'2026-12-30T06:20:00Z'}]),/Dec 29.*Dec 30/);
+});
