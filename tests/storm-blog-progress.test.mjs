@@ -48,3 +48,34 @@ test('Dec 31 shared blog preserves measured elevation range and separates the tw
  const html=a.run('wxSeparateSources()');for(const x of ['14–26″','49″','24–36″','Next storm forecast','14–19″','not individual Alpine or Olympic Valley measurements','individual stakes unspecified'])assert.ok(html.includes(x),x);
  assert.doesNotMatch(a.run("sixAreaTable('measured')"),/49″|24–36″/);
 });
+
+test('hourly evidence checks both official shared narratives and latest local storm bulletins, separately from stakes, retains correction after outage',async()=>{
+ const {fetchHourlyStormNarratives}=await import('../worker/storms.js'),{captureResortHour,latestResortHour}=await import('../worker/ski-day.js'),{database}=await import('./database.mjs');
+ const db=database(),base=Date.parse('2026-12-30T17:07:00Z');
+ let calls=[];
+ const run=(i,content=weather,failed=false)=>{
+  const at=base+i*3600000;
+  return captureResortHour(db,()=>null,()=>null,at,()=>at,null,null,null,null,()=>fetchHourlyStormNarratives(url=>{
+   calls.push(url);if(url.includes('/STO/'))throw Error('no source');
+   return {productCode:'LSR',issuingOffice:'KREV',issuanceTime:'2026-12-30T15:58Z',productText:'0758 AM PST\n0658 AM     Snow             Mt. Rose Ski Base        39.32N 119.89W\n12/30/2026  M27.0 inch       Washoe             NV   Public\n\n            Mt Rose ski resort measured 27 to 30 inches in the past 24 hours.\n&&\n$$'};
+  },url=>{calls.push(url);if(failed)throw Error('offline');return url.includes('/weather/')?content:ops+latestOps.replace('23:05:28','16:05:28');},at,()=>at));
+ };
+ const first=await run(0);assert.equal(calls.length,4);
+ assert.deepEqual(first.narratives.map(r=>[r.id,r.state]),[['palisades-weather','reported'],['palisades-operations','reported'],['lsr-rev','reported'],['lsr-sto','unavailable']]);
+ assert.equal(first.narratives[0].report.measured.storm,23);
+ assert.equal(first.narratives[1].report.originalForecast.tiers[2][1],114);
+ assert.equal(first.narratives[1].issuedAt,'2026-12-30T16:05:28.000Z');
+ assert.equal(first.narratives[1].report.originalForecast.issuedAt,'2026-12-28T20:15:00.000Z');
+ assert.equal(first.narratives[2].report.observations[0].inches,27);
+ assert.equal(first.snow.every(r=>r.state==='missing'),true);
+ assert.equal((await run(0)).state,'already-recorded');assert.equal(calls.length,4);
+ const second=await run(1);assert.equal(second.narrativeComparison[0].state,'same-values');
+ const gap=await run(2,weather,true);assert.equal(gap.narrativeComparison[0].state,'unverified');
+ const corrected=await run(3,weather.replace('storm total to 23 inches','storm total to 24 inches'));
+ assert.equal(corrected.narrativeComparison[0].state,'disputed');assert.equal(corrected.narrativeComparison[0].previousReport.measured.storm,23);
+ assert.equal(corrected.narratives[0].report.measured.storm,24);
+ assert.deepEqual(await latestResortHour(db),corrected);
+ const html=page({now:corrected.checkedAt});await html.settle();html.run('state.latestError=false;state.latestHourly='+JSON.stringify(corrected));
+ const receipt=html.run('wxHourlyReceipt()');for(const text of ['Written storm reports','Palisades latest operations blog','Earlier estimate','same-issue discrepancy','Earlier conflicting report','NWS Sacramento latest local storm bulletin','unavailable','not individual ski-stake measurements'])assert.ok(receipt.includes(text),text);
+ assert.doesNotMatch(html.run("sixAreaTable('measured')"),/114″|24″/);
+});
