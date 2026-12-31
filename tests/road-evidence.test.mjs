@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {nvList,fetchNVEvidence,fetchRoadPavement,parseNVEvents,parseNVWeather} from '../worker/road-evidence.js';
-import {roadSnapshot} from '../worker/road-snapshot.js';
+import {roadSnapshot,missingRestrictions} from '../worker/road-snapshot.js';
 import {page} from './page-harness.mjs';
 import {database} from './database.mjs';
 
@@ -487,4 +487,21 @@ test('same named Nevada segments in opposite directions retain independent devic
  sample(2,'Dry','Closed');sample(1,'Chains required','Closed');
  assert.match(p.run('JSON.stringify(coverageChanges)'),/West · From A to B: Dry → Chains required/);
  assert.doesNotMatch(p.run('JSON.stringify(coverageChanges)'),/East · From A to B:/);
+});
+test('a fresh Nevada incident does not complete missing road coverage',()=>{
+ const t=new Date().toISOString();
+ const group={route:'I-80',segments:[],incidentsAt:t,incidents:[{id:'test',observedAt:t,location:'Reno',direction:'West',lanes:'One lane'}]};
+ const snapshot=roadSnapshot([],{points:[]},{incidents:[],coverage:[]},{groups:[group],retrievedAt:t});
+ const road=snapshot.roads.find(r=>r.id==='nv:I-80');
+ assert.equal(road.status,'advisory');
+ assert.equal(road.evidence.restrictionsIncomplete,true);
+ assert.equal(road.evidence.incidentCovered,true);
+ assert.ok(snapshot.incomplete.includes(road.id));
+});
+test('an update in the same direction on another Nevada stretch cannot resolve a prior closure',()=>{
+ const prior='West · Mogul to Verdi · Road Closed';
+ const old={report:'Closure notice\n'+prior};
+ const next=report=>missingRestrictions(old,{id:'nv:I-80',report:'Read report\n'+report,evidence:{}});
+ assert.deepEqual(next('West · Reno to Mogul · Dry\nEast · Mogul to Verdi · Dry\nWest · Mogul to Verdi · Unknown'),[prior]);
+ assert.deepEqual(next('West · Mogul to Verdi · Dry'),[]);
 });

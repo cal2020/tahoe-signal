@@ -45,3 +45,23 @@ test('missing coverage remains visible with events and after a failed refresh',a
  assert.match(p.run('wxRecent()'),/coverage incomplete.*I-80 NV, US-50 CA.*Wind advisory/);
  p.run('state.latestError=true');assert.match(p.run('wxRecent()'),/could not be checked.*Previous.*Wind advisory/);
 });
+test('partial runs group missing sources by corridor without exposing provider payloads',async()=>{
+ const DB=database(),t=new Date().toISOString();
+ const detail={changes:0,incomplete:['nv:SR-431','nv:I-80','50','return:50'],coverage:{byRoad:{
+  'nv:SR-431':{restrictionsIncomplete:true,incidentCovered:true},
+  'nv:I-80':{restrictionsIncomplete:true,incidentCovered:false},
+  '50':{pointsVerified:false,bulletinAt:null,chpCovered:false,chpMissing:['private']},
+  'return:50':{chpCovered:false},private:{chpCovered:false}
+ }}};
+ DB.sql.prepare('INSERT INTO monitor_runs(id,started,finished,status,detail) VALUES(?,?,?,?,?)').run('gap',t,t,'partial',JSON.stringify(detail));
+ const {lastRun}=await (await monitorAPI(new Request('https://example.org/api/monitor/latest'),{DB})).json();
+ assert.deepEqual(lastRun.gapSources['50'],['Caltrans bulletin','QuickMap checkpoints','CHP incidents']);
+ assert.doesNotMatch(JSON.stringify(lastRun),/private/);
+ const p=page({now:t});await p.settle();
+ p.run('Object.assign(state,{latestError:false,latestObserved:new Date().toISOString(),latestGaps:'+JSON.stringify(lastRun.gaps)+',latestGapSources:'+JSON.stringify(lastRun.gapSources)+'})');
+ const html=p.run('wxRoadGaps()');
+ assert.match(html,/Nevada 511 restrictions · I-80, SR-431/);
+ assert.match(html,/Nevada 511 incidents · I-80</);
+ assert.match(html,/CHP incidents · US-50, Valley US-50/);
+ p.run('state.latestError=true');assert.equal(p.run('wxRoadGaps()'),'');
+});
