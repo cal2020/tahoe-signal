@@ -93,6 +93,7 @@ test('shared blizzard comparison isolates identical hours without replacing any 
  a.run('wxState.failed=false;wxState.data='+JSON.stringify(b));
  const html=a.run('wxForecastTable(false)');
  assert.match(html,/Blizzard Warning · Partial forecast/);
+ assert.match(html,/After this alert/);
  assert.match(html,/Dec 29, 10:00 AM – Jan 2, 4:00 AM PT/);
  assert.match(html,/Dec 29, 4:00 AM – Jan 2, 4:00 AM PT/);
  assert.match(html,/Do not add these estimates/);
@@ -206,4 +207,16 @@ test('storm and daily grids agree on identical retransmissions, gaps and revised
  assert.equal(missing.inches,null);assert.equal(missing.knownHours,18);assert.equal(missing.knownInches,3);
  assert.equal(read(rows.map((r,i)=>i===1?{...r,value:50.8}:r)).full.inches,4);
  assert.equal(read([...rows,{...rows[1],value:50.8}]).full.inches,null);
+});
+
+test('after-alert snowfall uses only complete published intervals after the exact alert end',()=>{
+ const short=values.slice(0,8);
+ const read=(rows,end=18)=>stormWindows(grid(rows),{...event,end:at(end)},base).afterAlert;
+ assert.deepEqual(read(short),{start:at(18),end:at(48),inches:5});
+ assert.deepEqual(read(short,19),{start:at(24),end:at(48),inches:4});
+ assert.equal(read(short,48),null);
+ assert.equal(read(short,0),null);
+ assert.equal(read(short.filter((_,i)=>i!==5)).inches,null);
+ assert.equal(read(short.concat(short[3])).inches,5);
+ assert.equal(read([...short,{...short[3],value:55}]).inches,null);
 });

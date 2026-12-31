@@ -60,8 +60,12 @@ export function stormWindows(properties,event,now=Date.now()){
  const a=Date.parse(event?.start),b=Date.parse(event?.end),remainingStart=Math.max(now,a);
  const aligned=Date.parse(base.windows[0].start);
  const intervals=rows.map(r=>({start:stormISO(r.start),end:stormISO(r.end),inches:r.inches===null?null:Number(r.inches.toFixed(6))}));
+ // The next published interval after the selected alert isn't necessarily
+ // day three or another storm. Never prorate a straddling provider interval.
+ const horizon=rows.at(-1)?.end;
+ const afterAlert=b>now&&horizon>b?completeWithin(b,horizon):null;
  const verified=event?.startVerified!==false;
- return {...base,intervals,event,
+ return {...base,intervals,event,afterAlert,
   full:verified?exact(a,b):null,
   fullComplete:verified?completeWithin(a,b):null,
   remaining:exact(remainingStart,b),

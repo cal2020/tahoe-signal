@@ -35,7 +35,7 @@ function forecastCaptures(r){
  for(const {event,full,remaining,eventRange} of r.events.length?r.events:[{}]){
   // Each alert keeps its own verified bounds, even while the UI leads with a
   // different alert. Do not convert a late first observation into an original.
-  const windows=[full,remaining,...(event===r.event?[r.fullComplete,r.remainingComplete]:[]),
+  const windows=[full,remaining,...(event===r.event?[r.fullComplete,r.remainingComplete,r.afterAlert]:[]),
    r.next24,r.complete24,r.days2to7,r.nextStorm,...r.dailyWindows].filter(forecastExact)
    .filter((w,i,all)=>all.findIndex(other=>forecastEqual(w,other))===i)
    .map(({start,end,inches})=>({start,end,inches}));
