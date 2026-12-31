@@ -5663,6 +5663,15 @@ async function loadStormBrief(force=false){
 const passPlan={hours:{},checked:0,data:null,busy:false};
 const corridorPlan={group:'valley',hour:null,checked:{},data:{},busy:{}};
 const corridorLabels={'80':'I-80 · Reno to Roseville','50':'US-50 · Carson City to Placerville',valley:'Sacramento to Vallejo'};
+function returnWeatherReceipt(row){
+ if(!row||row.state==='missing')return '<small style="display:block">Scheduled weather check not yet verified.</small>';
+ const fresh=mapFresh(row.checkedAt,65)&&row.state!=='stale';
+ const state=fresh?({'reported':'reported','partial':'partial coverage','unavailable':'forecast unavailable','disputed':'same-issue forecasts differ'})[row.state]||'unknown':'stale';
+ const c=row.comparison,counts=fresh&&row.hours>0?' · '+row.gustHours+'/'+row.hours+' gust hours · '+row.snowLevelHours+'/'+row.hours+' snow-level hours':'';
+ const delta=fresh&&c?.matchedHours>0?' · '+c.revisedHours+'/'+c.matchedHours+' matched hours revised (known fields only)':' · prior comparison unverified';
+ const warnings=fresh&&c?.warningComparison&&c.warningComparison!=='unverified'?' · '+c.warningComparison:'';
+ return '<small style="display:block">'+esc('Scheduled check '+dateTime(row.checkedAt)+' · '+state+counts+delta+warnings)+'</small>';
+}
 function corridorWeatherMarkup(now){
  const floor=Math.floor(now/3600000)*3600000,selected=corridorPlan.hour??floor,group=corridorPlan.group;
  const data=corridorPlan.data[group],fresh=mapFresh(data?.retrievedAt,15),expired=selected<floor;
@@ -5681,7 +5690,7 @@ function corridorWeatherMarkup(now){
    (h?'<div><small>'+esc(gust+' · '+snowLevel)+'</small></div>':'')+
    (alertGap?'<small>Alert coverage incomplete. Verify with NWS.</small>':'')+
    '<small style="display:block">'+(h?esc(p.elevationFt.toLocaleString('en-US')+' ft grid · Issued '+dateTime(p.issuedAt))+' · ':'')+wxLink(p.source,'NWS forecast')+'</small>'+
-   (gridFresh?'<small style="display:block">'+esc('Gust / snow level grid issued '+dateTime(p.gridIssuedAt))+gridLink+'</small>':'')+'</article>';
+   (gridFresh?'<small style="display:block">'+esc('Gust / snow level grid issued '+dateTime(p.gridIssuedAt))+gridLink+'</small>':'')+returnWeatherReceipt(data.background?.find(r=>r.id===p.name))+'</article>';
  }).join(''):'<p>'+esc(corridorPlan.busy[group]?'Checking NWS…':'Current corridor forecast unavailable. Refresh to check.')+'</p>';
  return '<label>Corridor<select id="corridorGroup" style="display:block;width:100%;min-height:44px;font-size:16px">'+Object.entries(corridorLabels).map(([key,label])=>'<option value="'+key+'"'+(key===group?' selected':'')+'>'+esc(label)+'</option>').join('')+'</select></label><label>Forecast hour<select id="corridorHour" style="display:block;width:100%;min-height:44px;font-size:16px">'+(expired?'<option value="" selected disabled>Previous hour ended · select again</option>':'')+Array.from({length:72},(_,i)=>floor+i*3600000).map(t=>'<option value="'+t+'"'+(t===selected?' selected':'')+'>'+esc(stamp(t))+'</option>').join('')+'</select></label>'+
   (fresh?'<small>Checked '+esc(dateTime(data.retrievedAt))+' · Forecasts at city or corridor reference locations</small>':'')+'<div class="trip-grid">'+rows+'</div>';
@@ -5781,7 +5790,7 @@ function passCard(road,now){
   (extra.length?'<p>'+esc(extra.join(' · '))+'</p><small>Forecast issued '+esc(dateTime(p.gridIssuedAt))+'</small>':'')+
   (comparisonHour?'<p><strong>Nearby terrain comparison · not the road</strong><br>'+esc([comparisonHour.forecast,comparisonHour.temperature,comparisonHour.wind?'Wind '+comparisonHour.wind:''].filter(Boolean).join(' · '))+'</p><small>'+esc(compare.location)+' · '+esc(compare.elevationFt.toLocaleString('en-US'))+' ft forecast elevation ('+esc(Math.abs(compare.gridElevationDifferenceFt).toLocaleString('en-US'))+' ft '+(compare.gridElevationDifferenceFt<0?'below':'above')+' the road reference) · NWS issued '+esc(dateTime(compare.issuedAt))+' · '+wxLink(compare.source,'Comparison forecast')+'</small>':''))+
   (p?'<p><a class="textlink" href="'+esc(p.source)+'" target="_blank" rel="noopener">NWS forecast and alerts</a> · Checked '+esc(dateTime(passPlan.data.retrievedAt))+'</p>':'')+
-  passWindowMarkup(p,now)+'<h4>Mountain routes now · verify direction</h4>'+routes.map(tripRoadMarkup).join('')+'<button class="btn light" data-route-cameras="'+road+'">Pass corridor cameras</button></article>';
+  returnWeatherReceipt(p?passPlan.data.background?.find(r=>r.id===road):null)+passWindowMarkup(p,now)+'<h4>Mountain routes now · verify direction</h4>'+routes.map(tripRoadMarkup).join('')+'<button class="btn light" data-route-cameras="'+road+'">Pass corridor cameras</button></article>';
 }
 function drawPassComparison(){
  const root=tsq('#passComparison');if(!root)return;
