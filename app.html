@@ -987,15 +987,19 @@ function resortForecastMarkup(r){
  const f=r?.forecast,w=f?.widget,n=f?.narrative,c=f?.writtenCheck;
  if(!w&&!n&&!c)return '';
  let out='<div class="category-report"><h4>Official resort forecast — not measured snowfall</h4>'+(r.forecastStale?'<p>Earlier numerical forecast retained; latest numerical forecast unavailable.</p>':'');
- if(w){out+='<p class="more">'+(w.elevation?'Forecast elevation '+esc(w.elevation)+' ft · ':'')+(w.issuedAt?'Issued '+dateTime(w.issuedAt):'Source does not publish a forecast issuance time')+' · Retrieved '+dateTime(w.observedAt)+'</p>'+w.days.map(d=>'<div class="lift-row"><span>'+esc(new Date(d.date).toLocaleDateString('en-US',{weekday:'short',month:'short',day:'numeric',timeZone:'America/Los_Angeles'}))+'<small>'+esc(d.weather||'')+'</small></span><span>Day '+snowValue(d.snowDay)+' · Night '+snowValue(d.snowNight)+'</span></div>').join('');}
+ if(w){
+  const target=d=>d.targetDate||(/^\d{4}-\d{2}-\d{2}(?:T00:00(?::00(?:\.0+)?)?)?$/.test(d.date||'')?d.date.slice(0,10):null);
+  const label=d=>{const day=target(d);return new Date(day?day+'T12:00:00-08:00':d.date).toLocaleDateString('en-US',{weekday:'short',month:'short',day:'numeric',timeZone:'America/Los_Angeles'});};
+  out+='<p class="more">'+(w.elevation?'Forecast elevation '+esc(w.elevation)+' ft · ':'')+esc('Widget forecast issuance time unverified')+(w.sourceUpdatedAt?' · Source updated '+dateTime(w.sourceUpdatedAt):'')+(w.sourceCachedAt?' · Source cached '+dateTime(w.sourceCachedAt):'')+(w.issuedAt&&!w.sourceUpdatedAt&&!w.sourceCachedAt?' · Earlier feed timestamp '+dateTime(w.issuedAt):'')+' · Retrieved '+dateTime(w.observedAt)+'</p>'+w.days.map(d=>'<div class="lift-row"><span>'+esc(label(d))+'<small>'+esc([target(d)&&target(d)<dayPlanToday()?'Prior target date':'',d.weather||''].filter(Boolean).join(' · '))+'</small></span><span>Day '+snowValue(d.snowDay)+' · Night '+snowValue(d.snowNight)+'</span></div>').join('')+'<small>Day/night clock boundaries not published. Forecast amounts are not measured snow.</small>';
+ }
  if(c){
   out+='<p class="more">'+wxLink(r.source,'Resort written report')+' · '+esc(writtenForecastStatus(c))+(c.checkedAt?' · Checked '+dateTime(c.checkedAt):'')+'</p>';
  }
  if(n){
   const calendar=n.scope==='calendar-targets';
   const day=d=>new Date(d+'T12:00:00-08:00').toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric',timeZone:'America/Los_Angeles'});
-  const note=calendar?'Page snow heading '+day(n.reportDate)+' · forecast publication time and elevation unknown · day/night clock boundaries not published; not measured snow or a recalculated remaining total':'Published '+dateTime(n.issuedAt)+' · Original outlook, not current measured snow';
-  out+='<div class="category-report"><h4>Dated resort storm outlook</h4><small>'+esc(note)+'</small>'+n.amounts.map(a=>'<p>'+esc(calendar?day(a.targetDate)+' · '+a.period+(a.targetDate<dayPlanToday()?' · prior target date':''):a.period)+' '+snowValue(a.snow)+'</p>').join('')+'</div>';
+  const note=calendar?'Page snow heading '+day(n.reportDate)+' · forecast publication time and elevation unknown · day/night clock boundaries not published; not measured snow or a recalculated remaining total':'Published '+dateTime(n.issuedAt)+' · Original outlook; clock boundaries not published, not current measured snow';
+  out+='<div class="category-report"><h4>Dated resort storm outlook</h4><small>'+esc(note)+'</small>'+n.amounts.map(a=>'<p>'+esc(a.targetDate?day(a.targetDate)+' · '+a.period+(a.targetDate<dayPlanToday()?' · prior target date':''):a.period)+' '+snowValue(a.snow)+'</p>').join('')+'</div>';
  }
  return out+'</div>';
 }
