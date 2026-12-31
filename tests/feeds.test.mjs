@@ -59,7 +59,7 @@ test('road polling uses a bounded timeout per source instead of array indexes',a
   const r=await call('/api/roads');
   assert.equal(r.status,200);
   assert.ok((await r.json()).roads.every(r=>r.fetchedAt));
-  const expected=[['roads.dot.ca.gov',12000,6],['cwwp2.dot.ca.gov.json',6000,2],['cwwp2.dot.ca.gov.txt',6000,2],['m.chp.ca.gov',6000,4],['media.chp.ca.gov',3000,1]];
+  const expected=[['roads.dot.ca.gov',6000,6],['cwwp2.dot.ca.gov.json',6000,2],['cwwp2.dot.ca.gov.txt',6000,2],['m.chp.ca.gov',6000,4],['media.chp.ca.gov',3000,1]];
   assert.deepEqual(calls.sort(),expected.flatMap(([host,ms,count])=>Array(count).fill([host,ms])).sort());
  }finally{AbortSignal.timeout=nativeTimeout;globalThis.fetch=nativeFetch}
 });
