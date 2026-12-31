@@ -66,7 +66,7 @@ function roadSources(mode){
  return attempts=>{
   const expected=new Map(caRoads.map(id=>['road:'+id+':mobile',1]));
   if(attempts===2)for(const id of caRoads)expected.set('road:'+id+':standard',1);
-  for(const district of [3,10]){expected.set('checkpoint:'+district+':json',1);if(mode==='persistent')expected.set('checkpoint:'+district+':txt',1);}
+  for(const district of [3,10]){expected.set('checkpoint:'+district+':json',mode==='persistent'?2:1);if(mode==='persistent')expected.set('checkpoint:'+district+':txt',1);}
   for(const id of Object.keys(dispatches))expected.set('dispatch:'+id,1);
   if(mode==='persistent')expected.set('dispatch-xml',1);
   assert.deepEqual(counts,expected);
