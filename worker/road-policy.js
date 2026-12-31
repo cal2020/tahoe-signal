@@ -145,6 +145,14 @@ function nvHeadline(group,failed){
  if(blockage)return {label:'Closure notice · '+blockage.direction+' · '+blockage.location+' · '+blockage.lanes+caution+partial,tone:'closure',attention:true};
  if(events.some(i=>i.fullClosure)||reports.some(nvClosed)||conflict&&nvConstraint(conflict)==='Observe closure')return {label:'Closure notice'+caution+partial,tone:'closure',attention:true};
  const vehicle=events.some(i=>i.vehicleOnly)?' · Check vehicle limits':'';
+ // Do not call a conflicting partial-lane report a confirmed highway
+ // closure. Still treat the possibility of a full blockage as a travel
+ // constraint until an official update resolves the lane discrepancy.
+ const uncertain=events.find(i=>i.passageUnverified);
+ if(uncertain){
+  const chain=reports.some(nvChains)||!!conflict;
+  return {label:'Possible full blockage · '+[uncertain.direction,uncertain.location].filter(Boolean).join(' · ')+' · lane reports differ · verify passage'+(chain?' · Chain notice'+caution:'')+partial+vehicle,tone:chain?'chains':'advisory',attention:true,passageUnverified:true};
+ }
  const lane=events.find(i=>i.location&&i.lanes&&!i.ramp)||events.find(i=>i.location&&i.direction&&!i.ramp);
  const detail=lane?' · '+lane.direction+' · '+lane.location+(lane.lanes?' · '+lane.lanes:/partially blocking/i.test(lane.description)?' · partial blockage':''):'';
  if(reports.some(nvChains)||conflict)return {label:'Chain notice'+caution+(events.length?' · incident'+detail:'')+partial+vehicle,tone:'chains',attention:true};
