@@ -157,3 +157,16 @@ test('Dec 28 US-50 one-way reopening stays ahead of separate CHP incidents acros
  for(const text of ['One-way traffic control is no longer in effect','One-way traffic control will be required','CHP 123 · one-way traffic control'])
   assert.equal(oneWayControl(text,'advisory'),'');
 });
+
+test('cached Hobart Mills rows cannot create an active Truckee alert or a scope-correction watch alert',async()=>{
+ const pair=[
+  {route:'SR-89',status:'R-2',direction:'North',name:'Hobart Mills'},
+  {route:'SR-89',status:'R-2',direction:'North',name:'Prosser Dam Road - Truckee'}
+ ];
+ const app=await state(checkpoints(now,pair));
+ const before='R-2 at 2 checkpoints · reports differ\nR-2 · North · Hobart Mills\nR-2 · North · Prosser Dam Road - Truckee';
+ app.run("save('snapshot',[{id:'89',status:'chains',report:"+JSON.stringify(before)+",fetchedAt:"+JSON.stringify(now)+"}]);state.rules=[{road:'89',kind:'any'}];window.sent=[];watchEmit=text=>window.sent.push(text);rememberRoads()");
+ assert.doesNotMatch(app.run("tripRoadMarkup('89')"),/Hobart Mills/);
+ assert.match(app.run("tripRoadMarkup('89')"),/Prosser Dam Road/);
+ assert.equal(app.run("window.sent.length"),0);
+});
