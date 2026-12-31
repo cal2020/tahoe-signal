@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {parseSnotelCSV,corridorLocation,fetchChainPoints,fetchScopedCameras,fetchMountainForecasts} from '../worker/observations.js';
+import {parseSnotelCSV,corridorLocation,fetchChainPoints,parseChainText,fetchScopedCameras,fetchMountainForecasts} from '../worker/observations.js';
 const ids=[1067,518,652,784,834,848];
 const header=['Date',...ids.flatMap(()=>['Snow Depth (in)','Snow Water Equivalent (in)'])].join(',');
 const csv=ids.map(id=>'#\tSNOTEL '+id+': source').join('\n')+'\n'+header+'\n2026-12-19 21:00,24,8,13,4,34,10,27,9,10,3,19,6\n2026-12-20 21:00,27,9,16,4.8,38,11.4,30,10.7,12,4,24,7.2\n2026-12-20 22:00,99,99,99,99,99,99,99,99,99,99,99,99';
@@ -86,4 +86,46 @@ test('Heavenly Valley SNOTEL independent exact 1h/24h snowpack windows, not reso
  assert.deepEqual(dispute.depthConflict,[50,51]);assert.equal(dispute.depth,null);assert.equal(dispute.depthChange1h,null);assert.equal(dispute.swe,11.2);
  const oldSwe=parseSnotelCSV(data.replace(row('2026-12-31 01:00',50,11.2),row('2026-12-31 01:00',50,'')).replace(row('2026-12-31 00:00',49,11.2),row('2026-12-31 00:00',49,'')),now).find(s=>s.id==='heavenly');
  assert.equal(oldSwe.depthStale,false);assert.equal(oldSwe.sweStale,true);assert.equal(oldSwe.sweMeasuredAt,'2026-12-30T09:00:00.000Z');
+});
+
+
+// Same-provider Caltrans TXT fallback; fixture uses the official 22-field
+// ISO-8859-1 schema, not an independently measured road status.
+const chainHeader='indexÿrecordDateÿrecordTimeÿdistrictÿlocationNameÿnearbyPlaceÿlongitudeÿlatitudeÿelevationÿdirectionÿcountyÿrouteÿrouteSuffixÿpostmilePrefixÿpostmileÿalignmentÿmilepostÿinServiceÿstatusDateÿstatusTimeÿstatusÿstatusDescription';
+const chainRow=({d=3,id='luther',name='Luther Pass',route='SR-89',lat='38.787944',lon='-119.939680',direction='North',time='02:42:02',status='R-2'}={})=>[id,'2026-12-31',time,d,name,'Markleeville',lon,lat,'7732',direction,'Alpine',route,'','','23.60','','31.03','true','2026-12-28','21:13:54',status,'Official restriction description'].join('ÿ');
+const chainText=(...rows)=>[chainHeader,...rows].join('\r\n')+'\r\n';
+test('Caltrans text fallback retains actual observation and issue clocks and route scope',async t=>{
+ t.mock.method(Date,'now',()=>Date.parse('2026-12-31T10:46:00Z'));
+ const r=await fetchChainPoints(async()=>{throw Error('JSON offline')},async url=>{
+  if(url.includes('/d10/'))throw Error('district offline');
+  assert.match(url,/ccStatusD03\.txt$/);
+  return chainText(chainRow(),chainRow({id:'unrelated',route:'SR-32'}));
+ });
+ assert.equal(r.points.length,1);
+ assert.equal(r.points[0].status,'R-2');
+ assert.deepEqual(r.points[0].recordTime,{recordDate:'2026-12-31',recordTime:'02:42:02'});
+ assert.deepEqual(r.points[0].issueTime,{statusDate:'2026-12-28',statusTime:'21:13:54'});
+ assert.match(r.points[0].source,/ccStatusD03\.txt$/);
+ assert.equal(r.districts[0].sourceFormat,'text');
+ assert.match(r.districts[0].primarySource,/ccStatusD03\.json$/);
+ assert.equal(r.districts[1].unavailable,true);
+});
+test('Caltrans TXT rejects malformed, duplicate, and wrong-district rows',()=>{
+ for(const invalid of [chainText(chainRow().split('ÿ').slice(0,-1).join('ÿ')),chainText(chainRow(),chainRow()),chainText(chainRow({d:10})),chainHeader+'\n']){
+  assert.throws(()=>parseChainText(invalid,3));
+ }
+});
+test('Fresh primary never replaced; wholly stale primary requires complete fresh matched text',async t=>{
+ t.mock.method(Date,'now',()=>Date.parse('2026-12-31T10:46:00Z'));
+ const json=(time)=>async url=>{if(url.includes('/d10/'))throw Error();return parseChainText(chainText(chainRow({time,status:'R-2'})),3)};
+ let attempts=0;
+ const text=async url=>{if(url.includes('/d10/'))throw Error();attempts++;return chainText(chainRow({status:'R-0'}))};
+ let r=await fetchChainPoints(json('02:43:02'),text);
+ assert.equal(attempts,0);assert.equal(r.points[0].status,'R-2');
+ r=await fetchChainPoints(json('01:42:02'),text);
+ assert.equal(attempts,1);assert.equal(r.points[0].status,'R-0');assert.equal(r.districts[0].sourceFormat,'text');
+ r=await fetchChainPoints(json('01:42:02'),async url=>{if(url.includes('/d10/'))throw Error();return chainText(chainRow({id:'different',status:'R-0'}))});
+ assert.equal(r.points[0].status,'R-2');assert.match(r.points[0].source,/\.json$/);
+ r=await fetchChainPoints(json('01:42:02'),async url=>{if(url.includes('/d10/'))throw Error();return chainText(chainRow({time:'01:43:02',status:'R-0'}))});
+ assert.equal(r.points[0].status,'R-2');assert.match(r.points[0].source,/\.json$/);
 });
