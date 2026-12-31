@@ -13,6 +13,17 @@ function checkpointTime(point){
  return roadRecordTimes.get(stamp);
 }
 function checkpointPlace(p){return [p.direction,p.name].filter(Boolean).join(' · ')||'Checkpoint'}
+// Caltrans locates both Hobart Mills checkpoints at Nevada County SR-89
+// postmile 5, north of the Tahoe/Truckee corridor. Prosser Dam Road at
+// postmile R0.85 is the Truckee approach and remains in scope.
+function checkpointInRoadScope(route,name){
+ return route!=='SR-89'||!/^Hobart Mills(?:\s*-\s*ECC only)?$/i.test(String(name||'').trim());
+}
+function scopeExcludedControl(id,line){
+ if(id!=='89')return false;
+ const match=String(line||'').replace(/^Prior restriction unverified · /,'').match(/^(?:RC|ROAD CLOSED|HT|R-[123]|R-1M|MIN|MAX|TTSD|TS|TTA|TTS|ESC|VM|W) · (?:North|South) · (.+)$/i);
+ return !!match&&!checkpointInRoadScope('SR-89',match[1]);
+}
 // Caltrans districts whose checkpoints cover each highway.
 const checkpointDistricts={'80':[3],'50':[3],'88':[3,10],'89':[3,10],'267':[3],'28':[3]};
 function checkpointCode(value){const code=String(value||'').trim().toUpperCase();return code==='ROAD CLOSED'?'RC':code;}
@@ -20,14 +31,14 @@ const knownCheckpoint=/^(?:R-[0-3]|R-1M|HT|RC|MIN|MAX|TTSD|TS|TTA|TTS|ESC|VM|W)$
 function checkpointsVerified(id,feed,route){
  const data=feed?.data;if(!Array.isArray(data?.points)||!mapFresh(data.retrievedAt,30))return false;
  if((data.districts||[]).some(d=>d.unavailable&&checkpointDistricts[id].includes(d.district)))return false;
- const points=data.points.filter(p=>p?.route===route);
+ const points=data.points.filter(p=>p?.route===route&&checkpointInRoadScope(route,p.name));
  return points.length>0&&points.every(p=>knownCheckpoint.test(checkpointCode(p.status))&&mapFresh(checkpointTime(p),30));
 }
 function reconcileCheckpointStatus(r,feed,route,closureLabel,showTime){
  if(!r||r.displayReady)return r;
  const current=!r.failedRefresh&&!r.stale&&!['unavailable','loading'].includes(r.status)&&mapFresh(r.fetchedAt,30);
  const base=current||r.status==='loading'?r:{...r,status:'unavailable',report:'Current highway report unavailable. Verify with Caltrans.'};
- const points=feed?.data?.points?.map(p=>({...p,status:checkpointCode(p.status)}));
+ const points=feed?.data?.points?.filter(p=>checkpointInRoadScope(p?.route,p?.name)).map(p=>({...p,status:checkpointCode(p.status)}));
  const released=/traffic is no longer being held/i.test(base.report);
  const hold=base.status==='hold'||/traffic is being held/i.test(base.report);
  if(base.status==='clear'&&(!feed||feed.pending&&!feed.failed&&!feed.data))return {...base,status:'loading',report:'Checking Caltrans checkpoints…'};
@@ -160,4 +171,4 @@ function nvHeadline(group,failed){
  if(!reports.length)return {label:'Unknown',tone:'unavailable',attention:true};
  return {label:'Read report'+partial,tone:'report',attention:!!missing||!reports.every(t=>/^(?:dry|clear|normal)$/i.test(t))||group?.incidentsAt!==undefined&&!nvIncidentCoverage(group,failed).complete};
 }
-export {reconcileCheckpointStatus,nvActiveEvents,nvIncidentCoverage,nvHeadline,nvUnknown,nvStale,checkpointTime,checkpointPlace,mapFresh,checkpointsVerified};
+export {reconcileCheckpointStatus,nvActiveEvents,nvIncidentCoverage,nvHeadline,nvUnknown,nvStale,checkpointTime,checkpointPlace,mapFresh,checkpointsVerified,checkpointInRoadScope,scopeExcludedControl};
