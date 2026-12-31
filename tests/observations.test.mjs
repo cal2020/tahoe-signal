@@ -129,3 +129,9 @@ test('Fresh primary never replaced; wholly stale primary requires complete fresh
  r=await fetchChainPoints(json('01:42:02'),async url=>{if(url.includes('/d10/'))throw Error();return chainText(chainRow({time:'01:43:02',status:'R-0'}))});
  assert.equal(r.points[0].status,'R-2');assert.match(r.points[0].source,/\.json$/);
 });
+
+test('a successfully fetched district with no scoped stations is not complete road coverage',async()=>{
+ const r=await fetchChainPoints(async()=>({data:[{}]}),async()=>chainText(chainRow({route:'SR-32'})));
+ assert.equal(r.points.length,0);
+ assert.ok(r.districts.every(d=>d.unavailable));
+});
