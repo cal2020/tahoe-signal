@@ -1,3 +1,4 @@
+import {kirkwoodRelayLiftConflicts} from './relay-lifts.js';
 import {hourlyRoadSigns,compareHourlyRoadSigns} from './road-evidence.js';
 import {compareMountainObservations} from './mountain-observations.js';
 import {compareTravelTimes,reconcileTravelTimes} from './travel-times.js';
@@ -589,6 +590,16 @@ export function compareResortHours(receipt,snow,previous,priorSnow,operationHist
    terrainComplete=sameInventory&&!!allNamed&&!terrainDisputed&&!priorCompare?.terrainDisputed&&!historicalTrailFlag(p,priorCompare);
   }
   if(historical.coverageTruncated){liftComplete=false;terrainComplete=false;}
+  // The raw inventory still describes the operator's publication. An
+  // independently dated contradictory relay is not a lift transition, and
+  // the adjacent hour cannot certify unchanged or confirmed access.
+  if(l?.relayLiftConflicts?.length||p?.relayLiftConflicts?.length||
+   l?.relayCheck&&l.relayCheck.state!=='reported'||p?.relayCheck&&p.relayCheck.state!=='reported'){
+   liftComplete=false;
+   const affected=new Set([...(l?.relayLiftConflicts||[]),...(p?.relayLiftConflicts||[])].map(x=>x.name));
+   for(let i=liftChanges.length-1;i>=0;i--)if(affected.has(liftChanges[i].name)&&liftChanges[i].kind!=='disputed')liftChanges.splice(i,1);
+  }
+
   return {id,snowComplete,liftComplete,terrainComplete,...(historical.coverageTruncated?{operationCoverageTruncated:true}:{}),snowChanges,liftChanges,terrainChange,...(historical.conflicts.length?{operationConflicts:historical.conflicts}:{}),...(zoneChanges.length?{zoneChanges}:{}),...(trailChanges.length?{trailChanges}:{}),...(terrainDisputed?{trailDisputed:!!trailDisputed,zoneDisputed:!!zoneDisputed}:{}),...(snowDisputed?{snowDisputed:true}:{}),...(snowRollback?{snowRollback}:{}),...(liftDisputed?{liftDisputed:true}:{}),...(terrainDisputed?{terrainDisputed:true}:{}),...(liftRollback?{liftRollback}:{})};
  });
  const shared=sharedSnowComparison(snow,priorSnow,baseline);
@@ -636,12 +647,12 @@ function compareHourlyNarratives(rows,prior,history){
 }
 // A delayed scheduler tick can still capture this hour. The immutable key
 // prevents extra source polls after completion, even with no open browsers.
-export async function captureResortHour(db,loadSnow,loadLifts,now=Date.now(),clock=Date.now,loadCameras=null,loadVolunteerSnow=null,loadSnowLab=null,loadSnowStations=null,loadNarratives=null,loadTravelTimes=null,loadMountainWeather=null,loadRoadSigns=null){
+export async function captureResortHour(db,loadSnow,loadLifts,now=Date.now(),clock=Date.now,loadCameras=null,loadVolunteerSnow=null,loadSnowLab=null,loadSnowStations=null,loadNarratives=null,loadTravelTimes=null,loadMountainWeather=null,loadRoadSigns=null,loadResortRelay=null){
  if(!db||new Date(now).getUTCMinutes()<7)return {state:'idle'};
  const slot=hourSlot(now),key='resort-hour:'+slot;
  if(await db.prepare('SELECT cache_key FROM evidence_cache WHERE cache_key=?').bind(key).first())return {state:'already-recorded'};
  const safe=load=>Promise.resolve().then(load).catch(()=>null);
- const [snow,lifts,cameras,volunteer,snowLab,snowStations,narratives,travelTimes,mountainWeather,roadSigns]=await Promise.all([safe(loadSnow),safe(loadLifts),loadCameras?safe(loadCameras):null,loadVolunteerSnow?safe(loadVolunteerSnow):null,loadSnowLab?safe(loadSnowLab):null,loadSnowStations?safe(loadSnowStations):null,loadNarratives?safe(loadNarratives):null,loadTravelTimes?safe(loadTravelTimes):null,loadMountainWeather?safe(loadMountainWeather):null,loadRoadSigns?safe(loadRoadSigns):null]);
+ const [snow,lifts,cameras,volunteer,snowLab,snowStations,narratives,travelTimes,mountainWeather,roadSigns,resortRelay]=await Promise.all([safe(loadSnow),safe(loadLifts),loadCameras?safe(loadCameras):null,loadVolunteerSnow?safe(loadVolunteerSnow):null,loadSnowLab?safe(loadSnowLab):null,loadSnowStations?safe(loadSnowStations):null,loadNarratives?safe(loadNarratives):null,loadTravelTimes?safe(loadTravelTimes):null,loadMountainWeather?safe(loadMountainWeather):null,loadRoadSigns?safe(loadRoadSigns):null,loadResortRelay?safe(loadResortRelay):null]);
  const checkedAt=hourStamp(clock()),check=Date.parse(checkedAt);
  // Use the same historical evidence as the public snow endpoint. A failed hour
  // must not erase a known same-clock dispute or newer source publication.
@@ -649,6 +660,15 @@ export async function captureResortHour(db,loadSnow,loadLifts,now=Date.now(),clo
  const snowDetails=hourlySnowRows(enrichedSnow,check);
  const snowRows=snowDetails.map(({stations,combinedTotals,combinedRevisions,writtenSnow,narrative,sameStampRevisions,officialSnowSources,...r})=>r);
  const liftRows=hourlyLiftRows(lifts,check);
+ if(loadResortRelay){
+  const raw=lifts?.reports?.find(r=>r.id==='kirkwood'),row=liftRows.find(r=>r.id==='kirkwood'),feed=resortRelay?.resorts?.find(r=>r.id==='kirkwood');
+  const at=Date.parse(feed?.relay?.observedAt),source=feed?.relay?.source;
+  const valid=/^https:\/\/lists\.merlins\.org\/archives\/kwconditions\/\d{4}-[A-Za-z]+\.txt$/.test(source||'')&&Number.isFinite(at)&&at<=check;
+  row.relayCheck={state:!valid?'unavailable':check-at>600000?'stale':feed.postsLimited?'partial':'reported',source:valid?source:null,observedAt:valid?feed.relay.observedAt:null};
+  const conflicts=kirkwoodRelayLiftConflicts(raw,feed,check);
+  if(conflicts.length)row.relayLiftConflicts=conflicts;
+ }
+
  const receipt={slot:slot+':00:00Z',checkedAt,snow:snowRows,lifts:liftRows,snowForegroundArchive:enrichedSnow?.snowForegroundArchive||'not-checked',scope:'Resort snow and raw lift inventories; not day-opening confirmation'};
  if(loadCameras)receipt.cameras=cameras||[];
  // This coverage receipt is independent of resort totals and comparisons.
@@ -695,7 +715,7 @@ export async function captureResortHour(db,loadSnow,loadLifts,now=Date.now(),clo
   if(operation&&row.liftDisputed){operation.sameStampConflict=true;if(operation.state==='reported')operation.state='disputed'}
   if(operation&&row.terrainDisputed){operation.terrainDisputed=true;operation.trailDisputed=!!row.trailDisputed;operation.zoneDisputed=!!row.zoneDisputed;}
  }
- receipt.state=receipt.snowForegroundArchive==='available'&&(!receipt.comparison?.sharedSnow||receipt.comparison.sharedSnow.state==='compared')&&!receipt.comparison?.rows?.some(r=>r.snowRollback||r.liftRollback||r.liftDisputed||r.terrainDisputed||r.operationCoverageTruncated)&&snowRows.every(verifiedSnowRow)&&liftRows.every(r=>r.state==='reported'&&r.trails)?'ok':'partial';
+ receipt.state=receipt.snowForegroundArchive==='available'&&(!receipt.comparison?.sharedSnow||receipt.comparison.sharedSnow.state==='compared')&&!receipt.comparison?.rows?.some(r=>r.snowRollback||r.liftRollback||r.liftDisputed||r.terrainDisputed||r.operationCoverageTruncated)&&snowRows.every(verifiedSnowRow)&&liftRows.every(r=>r.state==='reported'&&r.trails&&!r.relayLiftConflicts?.length&&(!r.relayCheck||r.relayCheck.state==='reported'))?'ok':'partial';
  await archiveSnowHour(db,enrichedSnow,now,receipt);
  return receipt;
 }
