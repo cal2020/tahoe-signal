@@ -1,3 +1,4 @@
+import {fetchCssl} from './cssl.js';
 import {fetchCocorahs} from './cocorahs.js';
 import {nwsRangeTime,publishedSnowRanges,sumPublishedSnowRanges} from './forecast-ranges.js';
 // Read-only public NWS data. No subscriptions, local observations or database access.
@@ -364,23 +365,25 @@ export function localSnowReports(product,office,now=Date.now()){
    continue;
   }
   const elevation=block.match(/Elevation:\s*([\d,]+) feet/i)?.[1];
+  const remarks=stormText(lines.slice(2).join(' ').split(/&&|\$\$/)[0].replace(/Elevation:\s*[\d,]+ feet\.?/ig,'').replace(/Observation Site ID:\s*[\w-]+\.?/ig,''),320);
   observations.push({place:stormText(first[4],80),stationId:block.match(/Observation Site ID:\s*([\w-]+)/i)?.[1]||null,
-   periodHours:/\b24[- ](?:hr|hour) snowfall total\b/i.test(block)?24:null,provider:stormText(second[6],80),observedAt,
+   periodHours:/\b24[- ](?:hr|hour) snowfall(?: total)?\b|\b(?:snow|snowfall) in the (?:past|last) 24 hours\b/i.test(remarks)?24:null,provider:stormText(second[6],80),observedAt,
    elevationFt:elevation?Number(elevation.replaceAll(',','')):null,inches:Number(second[5]),
-   estimated:second[4].toUpperCase()==='E',stale:now-Date.parse(observedAt)>STORM_DAY});
+   estimated:second[4].toUpperCase()==='E',stale:now-Date.parse(observedAt)>STORM_DAY,...(remarks?{remarks}:{})});
  }
  return {office,source:/^[a-f0-9-]{36}$/i.test(product.id)?'https://api.weather.gov/products/'+product.id:source,issuedAt,
-  stale:now-Date.parse(issuedAt)>STORM_DAY,unavailable:false,windDamage,observations:observations.sort((a,b)=>b.observedAt.localeCompare(a.observedAt)).slice(0,12)};
+  stale:now-Date.parse(issuedAt)>STORM_DAY,unavailable:false,partial:observations.length>80,windDamage,observations:observations.sort((a,b)=>b.observedAt.localeCompare(a.observedAt)).slice(0,80)};
 }
 
 export async function stormSources(fetchJSON,fetchText,now){
- const [palisadesWeather,palisadesEarlierForecast,localReports,cocorahs]=await Promise.all([
+ const [palisadesWeather,palisadesEarlierForecast,localReports,cocorahs,cssl]=await Promise.all([
   Promise.resolve().then(()=>fetchText('https://blog.palisadestahoe.com/category/weather/feed/')).then(xml=>palisadesWeatherRSS(xml,now)).catch(()=>null),
   Promise.resolve().then(()=>fetchText('https://blog.palisadestahoe.com/category/operations/feed/')).then(xml=>palisadesOperationsForecastRSS(xml,now)).catch(()=>null),
   Promise.all(['REV','STO'].map(office=>recentSnowReports(fetchJSON,office,now))),
-  fetchCocorahs(fetchText,now)
+  fetchCocorahs(fetchText,now),
+  fetchCssl(fetchText,now)
  ]);
- return {palisadesWeather,palisadesEarlierForecast,localReports,cocorahs};
+ return {palisadesWeather,palisadesEarlierForecast,localReports,cocorahs,cssl};
 }
 
 // Local storm bulletins cover many hazards. A later wind report should
@@ -390,28 +393,37 @@ export async function recentSnowReports(fetchJSON,office,now){
  const get=async path=>{try{return await fetchJSON(path)}catch{return null}};
  const [latest,index]=await Promise.all([get(url+'/latest'),get(url)]);
  const graph=index?.['@graph'];
- const ids=[...new Set((Array.isArray(graph)?graph:[]).filter(p=>
+ const candidates=[...new Set((Array.isArray(graph)?graph:[]).filter(p=>
   p?.productCode==='LSR'&&p.issuingOffice==='K'+office&&p.id!==latest?.id&&
   /^[a-f0-9-]{36}$/i.test(p.id)&&Date.parse(p.issuanceTime)<=now&&Date.parse(p.issuanceTime)>=now-STORM_DAY
- ).sort((a,b)=>Date.parse(b.issuanceTime)-Date.parse(a.issuanceTime)).map(p=>p.id))].slice(0,4);
+ ).sort((a,b)=>Date.parse(b.issuanceTime)-Date.parse(a.issuanceTime)).map(p=>p.id))];
+ const ids=candidates.slice(0,4);
  const previous=await Promise.all(ids.map(async id=>{
   const product=await get('https://api.weather.gov/products/'+id);
   return product?.id===id?product:null;
  }));
  const reports=[latest,...previous].map(p=>localSnowReports(p,office,now)).filter(r=>!r.unavailable).sort((a,b)=>b.issuedAt.localeCompare(a.issuedAt));
- const seen=new Set(),observations=[];
+ const seen=new Map(),observations=[];
  for(const r of reports)for(const v of r.observations){
-  const key=JSON.stringify([v.stationId||[v.place,v.provider,v.elevationFt],v.observedAt]);
-  if(seen.has(key))continue;
-  seen.add(key);
-  observations.push({...v,issuedAt:r.issuedAt,source:r.source});
+  const key=JSON.stringify([v.stationId||[v.place,v.provider,v.elevationFt],v.observedAt,v.periodHours]);
+  const prior=seen.get(key);
+  if(prior){
+   if(v.inches!==prior.inches||v.estimated!==prior.estimated){
+    const earlier={inches:v.inches,estimated:v.estimated,issuedAt:r.issuedAt,source:r.source};
+    if(!prior.revisions?.some(x=>JSON.stringify(x)===JSON.stringify(earlier)))(prior.revisions??=[]).push(earlier);
+    if(prior.issuedAt===r.issuedAt)prior.sameIssueConflict=true;
+   }
+   continue;
+  }
+  const row={...v,issuedAt:r.issuedAt,source:r.source};
+  seen.set(key,row);observations.push(row);
  }
  const damage=new Map();
  for(const r of reports)for(const v of r.windDamage){
   const key=JSON.stringify([v.place,v.observedAt]);
   if(!damage.has(key))damage.set(key,{...v,issuedAt:r.issuedAt,source:r.source});
  }
- return {...(reports[0]||localSnowReports(null,office,now)),partial:!Array.isArray(graph)||reports.length!==1+ids.length,
+ return {...(reports[0]||localSnowReports(null,office,now)),partial:!Array.isArray(graph)||reports.length!==1+ids.length||candidates.length>ids.length||reports.some(r=>r.partial)||observations.length>80,
   windDamage:[...damage.values()].sort((a,b)=>b.observedAt.localeCompare(a.observedAt)).slice(0,12),
-  observations:observations.sort((a,b)=>b.observedAt.localeCompare(a.observedAt)).slice(0,32)};
+  observations:observations.sort((a,b)=>b.observedAt.localeCompare(a.observedAt)).slice(0,80)};
 }
