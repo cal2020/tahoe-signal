@@ -1,4 +1,4 @@
-import {reconcileCheckpointStatus,nvActiveEvents,nvIncidentCoverage,nvHeadline,nvUnknown,nvStale,checkpointTime,checkpointPlace,mapFresh,checkpointsVerified} from './road-policy.js';
+import {reconcileCheckpointStatus,nvActiveEvents,nvIncidentCoverage,nvHeadline,nvUnknown,nvStale,checkpointTime,checkpointPlace,mapFresh,checkpointsVerified,checkpointInRoadScope,scopeExcludedControl} from './road-policy.js';
 import {pacificStamp} from './road-scope.js';
 import {nevadaObservation} from './observations.js';
 
@@ -36,7 +36,7 @@ export function missingRestrictions(old,road){
  const checked=new Set(e.checkedPlaces||[]);
  return previous.filter(s=>{
   const point=s.match(controlRow);
-  return point&&!checked.has(point[1])&&!current.includes(s);
+  return point&&!scopeExcludedControl(road.id,s)&&!checked.has(point[1])&&!current.includes(s);
  });
 }
 export const priorIncident='Prior incident unverified · ';
@@ -72,6 +72,16 @@ export function withChpCoverage(old,road){
 // source coverage alone must not become a traffic or reopening alert.
 export function coverageOnly(old,road){
  if(!old?.report||!road?.report)return false;
+ // A scope correction is not a physical reopening. Ignore only the
+ // removed, explicitly identified remote checkpoint(s), and only when
+ // road status and every other notice still match. Derived chain counts
+ // can change with the scoped checkpoint set.
+ const id=road.id||road.road;
+ const oldRows=old.report.split('\n'),newRows=road.report.split('\n');
+ if(old.status===road.status&&oldRows.some(line=>scopeExcludedControl(id,line))&&!newRows.some(line=>scopeExcludedControl(id,line))){
+  const canon=rows=>rows.filter(line=>!scopeExcludedControl(id,line)).map((line,i)=>i===0||line.startsWith('Caltrans QuickMap · ')?line.replace(/(R-[123] at )\d+ checkpoints?/g,'$1[scoped checkpoints]'):line).sort();
+  if(JSON.stringify(canon(oldRows))===JSON.stringify(canon(newRows)))return true;
+ }
  const reports=[old.report,road.report];
  const restrictionGap=reports.some(s=>s.includes(priorRestriction));
  const incidentGap=reports.some(s=>s.includes(priorIncident)||s.includes(chpGap)||s.includes(chpOnlyGap));
@@ -108,10 +118,10 @@ function californiaSnapshot(bulletin,feed,chp){
  const incidents=mapFresh(chp?.retrievedAt,15)?chp.incidents.filter(i=>i.road===id&&i.scope==='mountain'):[];
  const chpMissing=missingCenters(chp,id==='88'?['STCC','TKCC']:['TKCC','SACC']),unverifiedIncidentIds=priorChpIds(chp,id,'mountain'),covered=!chpMissing.length&&!unverifiedIncidentIds.length;
  const lines=chpNotices(incidents);
- const observedPoints=match.conflict&&!facts.length?feed.data.points.filter(p=>p.route===route):facts;
+ const observedPoints=match.conflict&&!facts.length?feed.data.points.filter(p=>p.route===route&&checkpointInRoadScope(route,p.name)):facts;
  const pointTimes=Object.fromEntries(observedPoints.map(p=>[p.id||checkpointPlace(p),checkpointTime(p)]));
  const current=!bulletin.failedRefresh&&!bulletin.stale&&!['unavailable','loading'].includes(bulletin.status)&&mapFresh(bulletin.fetchedAt,30);
- const checkedPlaces=verified?feed.data.points.filter(p=>p.route===route).map(checkpointPlace):[];
+ const checkedPlaces=verified?feed.data.points.filter(p=>p.route===route&&checkpointInRoadScope(route,p.name)).map(checkpointPlace):[];
  const evidence={bulletinAt:current?(bulletin.publishedAt||bulletin.fetchedAt):null,bulletinPublishedAt:current?(bulletin.publishedAt||null):null,bulletinAsOf:bulletin.sourceTime||null,bulletinSource:bulletin.source||null,bulletinPrimarySource:bulletin.primarySource||null,bulletinSourceFormat:bulletin.sourceFormat||null,pointsVerified:verified,checkedPlaces,pointTimes,
   chpCovered:covered,chpMissing,unverifiedIncidentIds,incidentIds:incidents.map(i=>i.id),conflict:!!match.conflict};
  let status=match.status,source=bulletin.source,text=match.report;
