@@ -149,12 +149,21 @@ export function stormWatchReceiptCoverage(body,now=Date.now()){
  const allWritten=writtenChecks.every(x=>['calendar-snowfall','dated-snowfall','target-date','empty','no-dated-snowfall'].includes(x.state))&&narrativeChecks.every(x=>x.state==='reported'||x.id.startsWith('lsr-')&&x.state==='no-scoped-observations');
  const gaps=asArray(r?.gaps),resortGaps=asArray(r?.resortGaps);
  const roadComparison=receiptFresh&&fresh(r?.finished,now,600000)&&r?.status==='ok'&&r?.comparisonComplete===true&&Array.isArray(r.gaps)&&gaps.length===0&&Array.isArray(r.resortGaps)&&resortGaps.length===0;
+ const rh=h?.roadHistory, roadEvents=asArray(rh?.events);
+ const roadWindow=previousHour&&rh?.checkedAt===h.checkedAt&&rh?.previousCheckedAt===h.comparison?.previousCheckedAt&&
+  !!date(rh.from)&&!!date(rh.through)&&Date.parse(rh.from)<=Date.parse(rh.previousCheckedAt)&&Date.parse(rh.previousCheckedAt)-Date.parse(rh.from)<=600000&&
+  Date.parse(rh.through)>Date.parse(rh.from)&&Date.parse(rh.through)<=Date.parse(rh.checkedAt)&&Date.parse(rh.checkedAt)-Date.parse(rh.through)<=600000&&
+  Number.isSafeInteger(rh.checkCount)&&rh.checkCount>=2&&rh.truncated===false&&Number.isSafeInteger(rh.changes)&&rh.changes===roadEvents.length&&
+  new Set(roadEvents.map(e=>e?.id)).size===roadEvents.length&&roadEvents.every(e=>typeof e?.id==='string'&&e.id&&ROADS.includes(e.road)&&Date.parse(e.observedAt)>Date.parse(rh.from)&&Date.parse(e.observedAt)<=Date.parse(rh.through));
+ const hourlyRoads=ROADS.map(road=>{const {row,reason}=unique(rh?.rows,v=>v?.road===road);return {road,state:roadWindow&&!reason&&row.state==='compared'&&row.changes===roadEvents.filter(e=>e.road===road).length?'compared':'unverified'}});
+ const hourlyRoadComparison=roadWindow&&rh.state==='compared'&&hourlyRoads.every(v=>v.state==='compared');
  const allSnow=areas.every(a=>a.snow.state==='reported'),allLifts=areas.every(a=>a.lift.state==='reported'&&a.terrain==='reported'),allCompared=previousHour&&h?.comparison?.state==='compared'&&areas.every(a=>a.comparison==='compared');
- const full=hourFresh&&allSnow&&allLifts&&allCompared&&forecasts.every(x=>x.state==='ok')&&discussions.every(d=>d.state==='reported')&&roadComparison&&allCameras&&allWritten&&archives.snow==='available'&&archives.measurements==='available'&&archives.operations==='available'&&archives.sharedSnow==='compared'&&roadSigns.every(r=>r.state==='checked'&&r.comparison==='compared');
+ const full=hourFresh&&allSnow&&allLifts&&allCompared&&forecasts.every(x=>x.state==='ok')&&discussions.every(d=>d.state==='reported')&&roadComparison&&hourlyRoadComparison&&allCameras&&allWritten&&archives.snow==='available'&&archives.measurements==='available'&&archives.operations==='available'&&archives.sharedSnow==='compared'&&roadSigns.every(r=>r.state==='checked'&&r.comparison==='compared');
  return {status:full?'receipt-coverage-verified':'receipt-coverage-incomplete',
   scope:'Stored source coverage only; independent observations, forecast accuracy, road passage and site UI still require separate verification.',
   retrievedAt:date(body?.retrievedAt),hourlyAt:date(h?.checkedAt),previousHour:previousHour?date(h.comparison.previousSlot):null,
   roads:{comparison:roadComparison?'compared':'unverified',finishedAt:date(r?.finished),gaps:ROADS.filter(id=>gaps.includes(id)),legacyResortFailures:resortGaps.length,unknownRoadGapCount:new Set(gaps.filter(id=>!ROADS.includes(id))).size},
+  hourlyRoads:{comparison:hourlyRoadComparison?'compared':'unverified',from:date(rh?.from),through:date(rh?.through),changes:roadWindow?rh.changes:null,compared:hourlyRoads.filter(v=>v.state==='compared').length,rows:hourlyRoads},
   counts:{snow:areas.filter(a=>a.snow.state==='reported').length,lifts:areas.filter(a=>a.lift.state==='reported').length,terrain:areas.filter(a=>a.terrain==='reported').length,compared:areas.filter(a=>a.comparison==='compared').length,forecasts:forecasts.filter(a=>a.state==='ok').length,discussions:discussions.filter(d=>d.state==='reported').length},
   forecastCoverage:{grids:forecasts.filter(a=>a.gridState==='ok').length,warnings:forecasts.filter(a=>a.warningState==='ok').length,pointForecasts:forecasts.filter(a=>a.pointState==='ok').length},
   cameraCoverage:{listings:cameraChecks.filter(x=>x.listing==='listed').length,stakeImages:cameraChecks.filter(x=>x.stake==='received').length,validatedFrames:0},

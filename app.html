@@ -5988,6 +5988,26 @@ function wxHourlyMeasurements(r,age){
     }).join(''):'<div>No measured snowfall/depth values published for this station.</div>')+'</div>';
   }).join('')+wxSmall('Only source-published periods are shown; exact start/end hours were not supplied. Snow depth is not snowfall. Missing fields are not zero. Shared Palisades totals are listed separately.')+'</details>';
 }
+function wxHourlyRoadHistory(h,age){
+ const r=h?.roadHistory;
+ if(!r)return wxSmall('Hourly road comparison not recorded. Recent background checks are not an hourly comparison.');
+ if(!r.from||!r.through||!Array.isArray(r.rows)||!Array.isArray(r.events))return wxSmall('Hourly road comparison unavailable. Changes may be missing.');
+ const names={'80':'I-80 CA','50':'US-50 CA','88':'SR-88','89':'SR-89','267':'SR-267','28':'SR-28 CA','nv:I-80':'I-80 NV','nv:US-50':'US-50 NV','nv:SR-431':'NV-431','nv:SR-207':'NV-207','nv:SR-28':'NV-28','nv:I-580':'I-580 / US-395','return:80':'I-80 Valley to Vallejo','return:50':'US-50 Valley to Sacramento'};
+ const rows=Object.keys(names).map(id=>{const found=r.rows.filter(v=>v.road===id);return found.length===1?found[0]:{road:id,state:'unverified',changes:null}});
+ const compared=age?rows.filter(v=>v.state==='compared').length:0;
+ const events=r.events.filter(e=>Object.hasOwn(names,e.road));
+ const count=events.length,full=compared===rows.length&&r.state==='compared'&&!r.truncated&&Number.isInteger(r.changes)&&r.changes===count;
+ const title=(age?'Hourly road comparison':'Previous hourly road comparison')+' · '+(count?count+' recorded '+(count===1?'change':'changes'):full?'No changes in verified road checks':'No verified changes · incomplete')+' · '+compared+'/'+rows.length+' corridors compared';
+ const rank={closure:4,hold:3,chains:2,advisory:1,report:0,clear:0};
+ const status={closure:'closure reported',hold:'traffic hold reported',chains:'chain restrictions',advisory:'advisory',report:'report',clear:'no restriction listed',unavailable:'unverified'};
+ const ordered=[...events].sort((a,b)=>((rank[b.to]??0)>(rank[b.from]??0)?rank[b.to]:0)-((rank[a.to]??0)>(rank[a.from]??0)?rank[a.to]:0)||Date.parse(b.observedAt)-Date.parse(a.observedAt));
+ return '<details class="wx-note"><summary>'+esc(title)+'</summary>'+wxSmall(dateTime(r.from)+' – '+dateTime(r.through)+' · '+r.checkCount+' archived checks'+(r.truncated?' · archive limit or invalid record; changes may be missing':'')+(!age?' · current coverage unverified':''))+
+  (!full?wxSmall('Incomplete comparison: '+rows.filter(v=>!age||v.state!=='compared').map(v=>names[v.road]).join(', ')+'. No report or a removed listing is not clearance.'):wxSmall('No unobserved transitions are inferred between source checks.'))+
+  ordered.map(e=>'<div><strong>'+esc(names[e.road])+' · '+esc(dateTime(e.observedAt))+'</strong>'+wxSmall((status[e.from]||'unverified')+' → '+(status[e.to]||'unverified')+(rows.find(v=>v.road===e.road)?.state!=='compared'?' · coverage incomplete':''))+
+   (e.added||[]).map(t=>'<div>'+chpIncidentView(humanCheckpointLine(t))+'</div>').join('')+(e.removed?.length?'<details><summary>Previously listed ('+esc(String(e.removedCount??e.removed.length))+') · clearance not confirmed</summary>'+e.removed.map(t=>'<div>'+chpIncidentView(humanCheckpointLine(t))+'</div>').join('')+'</details>':'')+
+   (e.addedCount>(e.added||[]).length?wxSmall('Additional changed lines omitted; see Activity log.'):'')+(e.source?wxLink(e.source,'Official source'):'')+'</div>').join('')+
+  wxSmall('Archived scoped Caltrans, CHP and Nevada 511 reports, not a route-clearance guarantee. Observation times are when the app captured each change.')+'</details>';
+}
 function wxHourlyRoadSigns(h,age){
  const routes=['I-80','US-50','SR-431','SR-207','SR-28','I-580'];
  if(!Array.isArray(h.roadSigns))return '<div>'+wxSmall('Hourly Nevada 511 sign check not recorded.')+'</div>';
@@ -6109,7 +6129,7 @@ function wxRecent(showLog=true){
   if(seen.has(key))return false;seen.add(key);return true;
  });
  const status=recentCheckStatus();
- const note='<p class="wx-note">'+esc(status)+(showLog?' · <button class="wx-link" data-go="history">Activity log</button>':'')+'</p><small class="wx-note">The change archive tracks roads and four resort feeds (Palisades combined). Separate hourly snow and lift source checks cover all six ski areas.</small>'+wxApproach88Receipt()+wxRoadGaps()+wxHourlyReceipt()+wxDiscussionReceipt()+'';
+ const note='<p class="wx-note">'+esc(status)+(showLog?' · <button class="wx-link" data-go="history">Activity log</button>':'')+'</p><small class="wx-note">The change archive tracks roads and four resort feeds (Palisades combined). Separate hourly snow and lift source checks cover all six ski areas.</small>'+wxApproach88Receipt()+wxRoadGaps()+wxHourlyRoadHistory(state.latestHourly,!!state.latestHourly&&!state.latestError&&mapFresh(state.latestHourly.checkedAt,75))+wxHourlyReceipt()+wxDiscussionReceipt()+'';
  if(!events.length)return note;
  const mountain=e=>String(e.id||'').startsWith('resort:')||!!e.categories?.some(c=>c!=='roads');
  const card=e=>{
