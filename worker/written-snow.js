@@ -70,5 +70,10 @@ export function northstarWrittenSnow(html,widget=null,now=Date.now()){
    if(n>0&&m>0&&t<=n&&l<=m)data.operations={trails:{open:t,total:n},lifts:{open:l,total:m},provisional:true};
   }
  }
- return {...data,differences:northstarDifferences(data,widget)};
+ // The source also publishes prose which can lag the dated header. Capture only
+ // an explicit 24-hour snowfall statement, preserving its unknown date/station.
+ const prose=[...text.matchAll(/\bVariable overall snow conditions are in play[–—-]including (\d{1,3}(?:\.\d+)?) inches of 24-hour snowfall, (?:a )?\d{1,3}(?:\.\d+)?-inch base, and \d{1,3}(?:\.\d+)? inches for the season[–—-]so ride with care/gi)];
+ const narrative=prose.length===1?{last24:prose[0][1],text:prose[0][0],reportDate:null,issuedAt:null,station:null,scope:'undated prose'}:null;
+ const narrativeDifferences=narrative?(widget?.stations||[]).filter(s=>s.last24!=null&&s.last24!==''&&Number(s.last24)!==Number(narrative.last24)).map(s=>({field:'last24',written:narrative.last24,widget:String(s.last24),widgetStation:s.name||null,widgetIssuedAt:widget?.issuedAt||null,reason:'undated-narrative'})):[];
+ return {...data,differences:northstarDifferences(data,widget),...(narrative?{narrative,narrativeDifferences}:{})};
 }

@@ -1,5 +1,5 @@
 // Public operational reports, independent of storage, subscriptions and email delivery.
-import {RESORTS,extractVailLiftFeed,withVailSummary,palisadesOperating} from './resorts.js';
+import {RESORTS,extractVailLiftFeed,withVailSummary,palisadesOperating,parseRelay} from './resorts.js';
 import {parseRoseSnow} from './snow.js';
 const OPS_ROSE='https://skirose.com/feed/snow-report-xml';
 const OPS_PAL=RESORTS.palisades.liftSource;
@@ -49,19 +49,101 @@ export async function fetchLiftTerrain(fetchText){
 // Dated first-party operations blog. The title and short excerpt are intentionally
 // separate from current live lift status; older posts are never today's ETO.
 // A dated operator decision is not a current lift status or a village closure.
-export const verifiedSkiClosures=[{date:'2026-12-30',areas:['alpine','palisades'],activity:'skiing and riding',source:'https://blog.palisadestahoe.com/operations/december-29-operations-update/',publishedDate:'2026-12-29',text:'All skiing and riding suspended on December 30 at Alpine and Olympic Valley. Village services limited.'},{date:'2026-12-30',areas:['rose'],activity:'skiing and riding',source:'https://skirose.com/snow-report/',publishedDate:'2026-12-29',text:'Mt. Rose announced a December 30 closure due to damaging winds in its December 29, 6:18 PM report.'}];
-export function parseOperationsRSS(xml){
- const item=xml.match(/<item>([\s\S]*?)<\/item>/i)?.[1];if(!item)throw Error('No operations post');
+const MONTHS=['January','February','March','April','May','June','July','August','September','October','November','December'];
+const ptDay=at=>new Intl.DateTimeFormat('en-CA',{timeZone:'America/Los_Angeles',year:'numeric',month:'2-digit',day:'2-digit'}).format(at);
+const DATE_WORD='(?:'+MONTHS.join('|')+')';
+const DATE_EXPRESSION='(?:'+DATE_WORD+'\\s+\\d{1,2}(?:st|nd|rd|th)?(?:,?\\s+20\\d{2})?|\\d{1,2}/\\d{1,2}(?:/20\\d{2})?)';
+// A date without a year is resolved only near the observed/published Pacific
+// calendar day. This prevents generic holiday schedules, stale posts and
+// month/year rollover from creating a new closure.
+export function nearbyOperatingDate(raw,at){
+ const base=ptDay(at),day=Date.parse(base+'T12:00:00Z'),m=String(raw).match(/^(?:(\d{1,2})\/(\d{1,2})(?:\/(20\d{2}))?|([A-Za-z]+)\s+(\d{1,2})(?:st|nd|rd|th)?(?:,?\s+(20\d{2}))?)$/i);
+ if(!m)return null;const month=m[1]?+m[1]-1:MONTHS.findIndex(x=>x.toLowerCase()===m[4].toLowerCase()),d=+(m[2]||m[5]),year=+(m[3]||m[6]||base.slice(0,4));
+ if(month<0||month>11)return null;
+ const dates=(m[3]||m[6]?[year]:[year-1,year,year+1]).map(y=>new Date(Date.UTC(y,month,d,12))).filter(x=>x.getUTCMonth()===month&&x.getUTCDate()===d&&Math.abs(+x-day)<=7*86400000).sort((a,b)=>Math.abs(+a-day)-Math.abs(+b-day));
+ return dates[0]?.toISOString().slice(0,10)||null;
+}
+const notice=(date,areas,status,source,text,extra={})=>({date,areas,status,activity:'skiing and riding',source,text,...extra});
+// The archived, independently verified notices are bounded to their exact date;
+// they survive transient operator outages or homepage replacement. Dynamic
+// later official notices supersede these records, never a raw lift tally.
+export const verifiedSkiClosures=[
+ notice('2026-12-30',['alpine','palisades'],'closed','https://blog.palisadestahoe.com/operations/december-29-operations-update/','All skiing and riding suspended on December 30 at Alpine and Olympic Valley. Village services limited.',{publishedDate:'2026-12-29'}),
+ notice('2026-12-30',['rose'],'closed','https://skirose.com/snow-report/','Mt. Rose announced a December 30 closure due to damaging winds in its December 29, 6:18 PM report.',{publishedDate:'2026-12-29'}),
+ notice('2026-12-30',['heavenly'],'closed','https://www.skiheavenly.com/explore-the-resort/about-the-resort/hours-of-operation','Heavenly closed December 30 due to the winter storm.',{archived:true}),
+ notice('2026-12-30',['northstar'],'closed','https://www.northstarcalifornia.com/','Northstar announced a full-day December 30 closure due to severe weather.',{archived:true}),
+ notice('2026-12-30',['kirkwood'],'closed','https://lists.merlins.org/archives/kwconditions/2026-December.txt','Kirkwood reported CLOSED FOR THE DAY (12/30) in its 9:05 AM relayed operations post.',{archived:true,relayed:true,issuedAt:'2026-12-30T17:05:48.000Z'})
+];
+const officialVailPages={
+ heavenly:['https://www.skiheavenly.com/explore-the-resort/about-the-resort/hours-of-operation','https://www.skiheavenly.com/'],
+ northstar:['https://www.northstarcalifornia.com/','https://www.northstarcalifornia.com/explore-the-resort/about-the-resort/hours-of-operation'],
+ kirkwood:['https://www.kirkwood.com/','https://www.kirkwood.com/explore-the-resort/about-the-resort/hours-of-operation']
+};
+export function parseVailDatedClosures(html,id,source,at=Date.now()){
+ if(!officialVailPages[id]?.includes(source))return [];
+ const name=RESORTS[id].name,clean=String(html).replace(/<!--[\s\S]*?-->|<(script|style|template|noscript)\b[^>]*>[\s\S]*?<\/\1\s*>/gi,' ');
+ const headings=[...clean.matchAll(/<h[1-5]\b[^>]*>([\s\S]*?)<\/h[1-5]>/gi)].map(m=>opsText(m[1]));
+ const text=opsText(clean);
+ // Match the resort itself, not a shop/road/lift, and require an explicit
+ // calendar date. Read headline or first-person official closure sentence.
+ const closed=new RegExp('^'+name+'(?:\\s+will be|\\s+is)?\\s+closed(?:\\s+(?:on|for the day))?\\s+(?:(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday),?\\s+)?('+DATE_EXPRESSION+')\\b','i');
+ const body=new RegExp('\\b'+name+'\\s+(?:will be|is)\\s+closed\\s+(?:on\\s+)?(?:(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday),?\\s+)?('+DATE_EXPRESSION+')\\b','gi');
+ const matches=[...headings.map(t=>({m:t.match(closed),text:t})).filter(r=>r.m),...[...text.matchAll(body)].map(m=>({m,text:m[0]}))];
+ return [...new Map(matches.map(({m,text})=>{const date=nearbyOperatingDate(m[1],at);return [date,date?notice(date,[id],'closed',source,text.slice(0,240),{observedAt:new Date(at).toISOString()}):null]}).filter(([,c])=>c)).values()];
+}
+function parsePalOperationItem(item,now){
  const tag=name=>opsText((item.match(new RegExp('<'+name+'>([\\s\\S]*?)</'+name+'>','i'))?.[1]||'').replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g,'$1').replace(/&#8217;/g,"’").replace(/&#8211;/g,'–').replace(/&#8230;/g,'…'));
  const title=tag('title'),source=tag('link'),issuedAt=opsDate(tag('pubDate'));
- if(!title||!issuedAt||!source.startsWith('https://blog.palisadestahoe.com/operations/'))throw Error('Invalid operations post');
- const body=tag('content:encoded')||tag('description');
- const closures=[];const dated=title.match(/\b(January|February|March|April|May|June|July|August|September|October|November|December)\s+(\d{1,2})\s+Mountain Closure\b/i);
- if(dated&&/closed for skiing and riding/i.test(body)&&/both Palisades and Alpine/i.test(body)){
-  const date=new Date(issuedAt),year=date.getUTCFullYear(),month=['january','february','march','april','may','june','july','august','september','october','november','december'].indexOf(dated[1].toLowerCase()),day=+dated[2];
-  const target=new Date(Date.UTC(year+(date.getUTCMonth()===11&&month===0?1:0),month,day));
-  if(target.getUTCDate()===day&&Math.abs(+target-+date)<8*86400000)closures.push({date:target.toISOString().slice(0,10),areas:['alpine','palisades'],activity:'skiing and riding',source,publishedDate:new Intl.DateTimeFormat('en-CA',{timeZone:'America/Los_Angeles',year:'numeric',month:'2-digit',day:'2-digit'}).format(date),text:'Official mountain closure for skiing and riding at both ski areas.'});
+ if(!title||!issuedAt||!source.startsWith('https://blog.palisadestahoe.com/operations/')||Date.parse(issuedAt)>now+300000)return null;
+ const body=tag('content:encoded')||tag('description'),publishedDate=ptDay(Date.parse(issuedAt)),closures=[],plans=[],observations=[];
+ const add=(raw,areas,status,text,extra={})=>{const date=nearbyOperatingDate(raw,Date.parse(issuedAt));if(!date)return;const n=notice(date,areas,status,source,text,{publishedDate,issuedAt,...extra});(status==='closed'?closures:plans).push(n)};
+ const dated=title.match(new RegExp('\\b('+DATE_WORD+'\\s+\\d{1,2})\\s+Mountain Closure\\b','i'));
+ if(dated&&/closed for skiing and riding/i.test(body)&&/both Palisades and Alpine/i.test(body))add(dated[1],['alpine','palisades'],'closed','Official mountain closure for skiing and riding at both ski areas.');
+ // A side-specific closure must not close the other mountain. The paired
+ // Alpine intention is conditional and has no promised start time.
+ const pal=body.match(new RegExp('(?:Mountain operations on the Palisades side|All lift and trail operations) will remain closed (?:(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday),?\\s+)?('+DATE_EXPRESSION+')','i'));
+ if(pal){
+  add(pal[1],['palisades'],'closed','All Palisades lift and trail operations will remain closed.',{parkingCancelled:/parking reservations for The Village at Palisades Tahoe will be automatically cancelled/i.test(body)});
+  const alpine=body.match(/At Alpine, our intention is to open ([^.]{1,150}?)(?:, weather and conditions permitting)?\./i);
+  if(alpine)add(pal[1],['alpine'],'conditional','Alpine intends to open '+alpine[1]+'. Weather and snow-safety permitting; significant delays expected. Opening is not guaranteed.',{parkingLimited:/parking capacity may also be reduced/i.test(body),openingTime:null});
  }
- return {title,source,issuedAt,excerpt:tag('description').split(/\s+/).slice(0,19).join(' ')+'…',closures,observedAt:new Date().toISOString()};
+ const gust=body.match(/recorded gust of (\d{2,3}) mph at ([A-Za-z][A-Za-z .-]{2,40}?)(?:[.!;,])/i);
+ if(gust&&+gust[1]<=250)observations.push({kind:'wind-gust',mph:+gust[1],place:gust[2].trim(),observedAt:null,issuedAt,source});
+ return {title,source,issuedAt,excerpt:tag('description').split(/\s+/).slice(0,32).join(' ')+'…',closures,plans,observations,observedAt:new Date(now).toISOString()};
 }
-export async function fetchOperationsNews(fetchText){let palisades=null;try{palisades=parseOperationsRSS(await fetchText('https://blog.palisadestahoe.com/category/operations/feed/'))}catch{}return {palisades,closures:[...verifiedSkiClosures,...(palisades?.closures||[])],retrievedAt:new Date().toISOString()}}
+export function parseOperationsRSS(xml,now=Date.now()){
+ const posts=[...String(xml).matchAll(/<item>([\s\S]*?)<\/item>/gi)].map(m=>parsePalOperationItem(m[1],now)).filter(Boolean).sort((a,b)=>Date.parse(b.issuedAt)-Date.parse(a.issuedAt));
+ if(!posts.length)throw Error('No operations post');
+ const latest=posts[0],recent=posts.filter(p=>now-Date.parse(p.issuedAt)<=7*86400000);
+ return {...latest,closures:recent.flatMap(p=>p.closures),plans:recent.flatMap(p=>p.plans),observations:recent.flatMap(p=>p.observations)};
+}
+export function mergeOperatingNotices(notices){
+ const groups=new Map();for(const n of notices){if(!n?.date||!n.areas?.length)continue;for(const id of n.areas){const k=n.date+':'+id,existing=groups.get(k);if(!existing)groups.set(k,{...n,areas:[id]})}}
+ return [...groups.values()];
+}
+export function parseRoseDatedClosure(html,now=Date.now()){
+ const text=opsText(String(html).replace(/<!--[\s\S]*?-->|<(script|style|template|noscript)\b[^>]*>[\s\S]*?<\/\1\s*>/gi,' '));
+ const m=text.match(/\bCLOSED\s+(?:(?:MONDAY|TUESDAY|WEDNESDAY|THURSDAY|FRIDAY|SATURDAY|SUNDAY)\s*[-–]?\s*)?(?:Dec(?:ember)?|Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?)\s+\d{1,2}\b/i);
+ if(!m)return [];const d=m[0].match(/([A-Za-z]+)\s+(\d{1,2})$/),month=MONTHS.find(x=>x.toLowerCase().startsWith(d[1].toLowerCase()));
+ const date=nearbyOperatingDate(month+' '+d[2],now);return date?[notice(date,['rose'],'closed','https://skirose.com/snow-report/',m[0],{observedAt:new Date(now).toISOString()})]:[];
+}
+// The relay is secondary evidence, explicitly dated and never called an
+// official source. Only a named resort closure for that exact day qualifies.
+export function parseRelayDatedClosure(mbox,id,source,now=Date.now()){
+ const config=RESORTS[id],day=ptDay(now);
+ if(!config?.relaySource||!source.startsWith(config.relaySource))return [];
+ const posts=parseRelay(mbox,source).filter(p=>Date.parse(p.publishedAt)<=now&&ptDay(Date.parse(p.publishedAt))===day).reverse();
+ for(const p of posts){
+  const line=p.text.match(new RegExp('(?:^|["\\n])'+config.name+' Conditions[^\\n|"]*\\|[^\\n"]*','i'))?.[0];
+  if(!line)continue;
+  if(/\|\s*(?:REOPENED|OPEN FOR SKIING)\b/i.test(line))return [];
+  const m=line.match(/\|\s*CLOSED FOR THE DAY\s*\((\d{1,2})\/(\d{1,2})\)/i);
+  if(m&&+m[1]===+day.slice(5,7)&&+m[2]===+day.slice(8))return [notice(day,[id],'closed',source,config.name+' reported CLOSED FOR THE DAY ('+m[1]+'/'+m[2]+'). Relayed operations post; check the resort for changes.',{relayed:true,issuedAt:p.publishedAt})];
+ }
+ return [];
+}
+export async function fetchOperationsNews(fetchText,now=Date.now()){
+ const [palisades,rose,kirkwoodRelay,...vail]=await Promise.all([Promise.resolve().then(()=>fetchText('https://blog.palisadestahoe.com/category/operations/feed/')).then(xml=>parseOperationsRSS(xml,now)).catch(()=>null),Promise.resolve().then(()=>fetchText('https://skirose.com/snow-report/')).then(html=>parseRoseDatedClosure(html,now)).catch(()=>[]),Promise.resolve().then(async()=>{const day=ptDay(now),source=RESORTS.kirkwood.relaySource+day.slice(0,4)+'-'+MONTHS[+day.slice(5,7)-1]+'.txt';return parseRelayDatedClosure(await fetchText(source),'kirkwood',source,now)}).catch(()=>[]),...Object.entries(officialVailPages).flatMap(([id,urls])=>urls.map(source=>Promise.resolve().then(()=>fetchText(source)).then(html=>parseVailDatedClosures(html,id,source,now)).catch(()=>[])))]);
+ const notices=mergeOperatingNotices([...(palisades?.closures||[]),...vail.flat(),...rose,...kirkwoodRelay,...(palisades?.plans||[]),...verifiedSkiClosures]);
+ return {palisades,closures:notices.filter(n=>n.status==='closed'),plans:notices.filter(n=>n.status==='conditional'),retrievedAt:new Date(now).toISOString()};
+}
