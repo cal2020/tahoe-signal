@@ -24,3 +24,6 @@ jobs:
       - name: Verify expanded Storm Watch source receipt coverage
         if: ${{ always() && github.event_name != 'pull_request' }}
         run: node scripts/storm-watch-coverage.mjs
+      - name: Independently compare live NWS grid amounts and published windows
+        if: ${{ always() && github.event_name != 'pull_request' }}
+        run: node scripts/live-grid-agreement.mjs
