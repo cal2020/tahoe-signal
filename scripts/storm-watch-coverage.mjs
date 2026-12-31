@@ -40,7 +40,7 @@ export function stormWatchReceiptCoverage(body,now=Date.now()){
    else if(sr.sameStampConflict||sr.writtenDifference||sr.writtenConflict||comparison?.snowDisputed||comparison?.snowRollback||asArray(comparison?.snowChanges).some(x=>x?.kind==='disputed'))snow.state='disputed';
    else if(sr.alternateSnowIncomplete)snow.state='partial';
   }
-  if(lift.state==='reported'&&(lr.sameStampConflict||comparison?.liftDisputed||comparison?.liftRollback))lift.state='disputed';
+  if(lift.state==='reported'&&(lr.sameStampConflict||lr.relayLiftConflicts?.length||comparison?.liftDisputed||comparison?.liftRollback))lift.state='disputed';
   if(lift.state==='reported'&&!counts(lr.lifts))lift.state='not-reported';
   if(!hourFresh){if(snow.state==='reported')snow.state='stale';if(lift.state==='reported')lift.state='stale'}
   return {id,snow,lift,terrain:lift.state==='reported'&&counts(lr?.trails)&&!lr.terrainDisputed&&!comparison?.terrainDisputed?'reported':'unverified',
