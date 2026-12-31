@@ -1,0 +1,175 @@
+// Shared server forecast calculations mirror the inline planner; parity tests
+// compare both implementations. No user location or real-time routing is used.
+const stormMinute=60000;
+const stormRoutes={
+ 'north':{groups:['valley','80'],pass:'80',label:'Tahoe City',legs:[['80','valley','east','west'],['80','north','east','west'],['89','north89','south','north']],names:['Vallejo','Fairfield','Vacaville','Davis','West Sacramento','Sacramento','Roseville','Auburn','Colfax','Donner Summit','Truckee','Tahoe City'],fractions:[0,.09,.14,.23,.30,.32,.40,.51,.60,.79,.83,1],coords:[[38.1041,-122.2566],[38.2494,-122.04],[38.3566,-121.9877],[38.5449,-121.7405],[38.5805,-121.5302],[38.5816,-121.4944],[38.7521,-121.288],[38.8966,-121.0769],[39.1007,-120.9533],[39.339,-120.3477],[39.3279,-120.1833],[39.1677,-120.1452]]},
+ 'kings':{groups:['valley','80'],pass:'80',label:'Kings Beach',legs:[['80','valley','east','west'],['80','north','east','west'],['267','north267','south','north']],names:['Vallejo','Fairfield','Vacaville','Davis','West Sacramento','Sacramento','Roseville','Auburn','Colfax','Donner Summit','Truckee','Kings Beach'],fractions:[0,.09,.14,.23,.30,.32,.40,.51,.60,.79,.83,1],coords:[[38.1041,-122.2566],[38.2494,-122.04],[38.3566,-121.9877],[38.5449,-121.7405],[38.5805,-121.5302],[38.5816,-121.4944],[38.7521,-121.288],[38.8966,-121.0769],[39.1007,-120.9533],[39.339,-120.3477],[39.3279,-120.1833],[39.2377,-120.0266]]},
+ 'south':{groups:['valley','50'],pass:'50',label:'South Lake Tahoe',legs:[['80','southValley','east','west'],['50','valley','east','west'],['50','south','east','west']],names:['Vallejo','Fairfield','Vacaville','Davis','West Sacramento','Sacramento','Placerville','Kyburz','Echo Summit','Meyers','South Lake Tahoe'],fractions:[0,.09,.15,.24,.32,.34,.56,.73,.87,.92,1],coords:[[38.1041,-122.2566],[38.2494,-122.04],[38.3566,-121.9877],[38.5449,-121.7405],[38.5805,-121.5302],[38.5816,-121.4944],[38.7296,-120.7985],[38.7749,-120.2977],[38.8132,-120.0299],[38.8535,-120.0124],[38.9399,-119.9772]]},
+ '80':{groups:['valley','80'],pass:'80',label:'Reno',legs:[['80','valley','east','west'],['80','reno','east','west']],nv:'I-80',names:['Vallejo','Fairfield','Vacaville','Davis','Sacramento','Roseville','Auburn','Colfax','Donner Summit','Truckee','Reno'],fractions:[0,.09,.14,.23,.31,.40,.51,.60,.79,.83,1],coords:[[38.1041,-122.2566],[38.2494,-122.04],[38.3566,-121.9877],[38.5449,-121.7405],[38.5816,-121.4944],[38.7521,-121.288],[38.8966,-121.0769],[39.1007,-120.9533],[39.339,-120.3477],[39.3279,-120.1833],[39.5296,-119.8138]]},
+ '50':{groups:['valley','50'],pass:'50',label:'Carson City',legs:[['80','southValley','east','west'],['50','valley','east','west'],['50','carson','east','west']],nv:'US-50',names:['Vallejo','Fairfield','Vacaville','Davis','Sacramento','Placerville','Kyburz','Echo Summit','Meyers','South Lake Tahoe','Carson City'],fractions:[0,.08,.13,.21,.29,.49,.63,.76,.80,.85,1],coords:[[38.1041,-122.2566],[38.2494,-122.04],[38.3566,-121.9877],[38.5449,-121.7405],[38.5816,-121.4944],[38.7296,-120.7985],[38.7749,-120.2977],[38.8132,-120.0299],[38.8535,-120.0124],[38.9399,-119.9772],[39.1638,-119.7674]]}
+};
+const stormPhaseLabel={lower:'Lower precip',rain:'Rain',mixed:'Rain / possible snow',snow:'Snow / ice',wet:'Precip type unclear',unknown:'Unknown'};
+const stormPhaseRank={lower:0,rain:1,wet:2,mixed:3,snow:4,unknown:5};
+function stormFreshIssue(value,now){const t=Date.parse(value);return Number.isFinite(t)&&t<=now+5*stormMinute&&now-t<=12*60*stormMinute}
+function stormRoutePoint(point,at,now){
+ const unknown={state:'unknown',phase:'unknown',reason:'Hourly forecast unavailable, disputed or stale',warnings:[],alertsKnown:false,hazards:[]};
+ if(!point)return unknown;
+ // Alert and precipitation coverage are independent. Even if hourly weather
+ // is missing, preserve current published alerts that overlap the ETA.
+ const alertsKnown=!point.incomplete&&Array.isArray(point.warnings)&&point.warnings.every(w=>Number.isFinite(w.start)&&Number.isFinite(w.expires)&&w.expires>now&&!w.scopeConflict);
+ const warnings=(Array.isArray(point.warnings)?point.warnings:[]).filter(w=>Number.isFinite(w.start)&&w.start<=at&&Number.isFinite(w.expires)&&w.expires>now&&(w.end==null?at<w.expires:w.end>at)).map(w=>w.event||'Active alert');
+ const alertUncertain=Array.isArray(point.warnings)&&point.warnings.some(w=>w.end==null&&Number.isFinite(w.expires)&&w.expires<=at);
+ const base={...unknown,warnings,alertsKnown:alertsKnown&&!alertUncertain,state:warnings.length?'hazard':'unknown'};
+ if(point.unavailable||point.archiveConstraint?.hourly||point.comparison?.hourlyConflict||point.comparison?.hourlyRollback||!stormFreshIssue(point.issuedAt,now)){
+  const reason=point.archiveConstraint?.hourly==='older-issue'?'Older hourly forecast returned'+(point.archiveIssue?.issuedAt?' · newer issue '+new Date(point.archiveIssue.issuedAt).toISOString():''):point.archiveConstraint?.hourly==='disputed'?'Hourly forecasts differ at the same issue time':base.reason;
+  return {...base,reason};
+ }
+ const hours=point.hours?.filter(h=>h.start<=at&&at<h.end)||[],hour=hours.length===1?hours[0]:null;
+ if(!hour||!Number.isFinite(hour.precipChance)||hour.precipChance<0||hour.precipChance>100||!Number.isFinite(hour.temperatureF)||!hour.forecast)return base;
+ const gridKnown=stormFreshIssue(point.gridIssuedAt,now)&&!point.archiveConstraint?.grid&&!point.comparison?.gridConflict&&!point.comparison?.gridRollback;
+ const h={...hour,gustMph:gridKnown?hour.gustMph:null,snowLevelFt:gridKnown?hour.snowLevelFt:null,precipAmountIn:gridKnown?hour.precipAmountIn:null};
+ const words=h.forecast,hasSnow=/snow|sleet|ice pellets|freez|ice|blizzard|wintry/i.test(words),hasRain=/rain|drizzle/i.test(words)||(!hasSnow&&/shower/i.test(words)),wet=hasRain||hasSnow||h.precipChance>30||/precipitation|thunder/i.test(words);
+ const elevation=point.roadElevationFt??point.elevationFt;
+ const nearSnowLevel=Number.isFinite(h.snowLevelFt)&&Number.isFinite(elevation)&&h.snowLevelFt<=elevation+300;
+ const passMismatch=point.roadElevationFt!=null&&(!Number.isFinite(point.gridElevationDifferenceFt)||Math.abs(point.gridElevationDifferenceFt)>300);
+ const phase=hasSnow?(hasRain?'mixed':'snow'):wet&&(h.temperatureF<=34||nearSnowLevel)?'mixed':hasRain?'rain':wet?'wet':'lower';
+ const hazards=[...(h.temperatureF<=34?['Cold / freezing potential']:[]),...(Number.isFinite(h.gustMph)&&h.gustMph>=35?['Strong gusts']:[]),...(/thunder|fog|blizzard|flood/i.test(words)?['Weather hazard']:[]),...(['snow','mixed'].includes(phase)?['Wintry precipitation potential']:[]),...(passMismatch?['Pass elevation mismatch']:[])];
+ const state=warnings.length||hazards.length?'hazard':!base.alertsKnown||!gridKnown||!Number.isFinite(h.gustMph)?'unknown':phase==='lower'?'lower':'wet';
+ return {state,phase,reason:words+(point.archiveConstraint?.grid?' · '+(point.archiveConstraint.grid==='older-issue'?'Older grid returned':'Same-issue grid values differ')+'; gust, snow level and exact hourly precip unverified':''),hour:h,warnings,alertsKnown:base.alertsKnown,hazards,passMismatch,gridKnown};
+}
+function stormPhaseCrossing(rows,passName){
+ const first=rows.findIndex(r=>r.phase==='rain'),lastRain=rows.findLastIndex(r=>r.phase==='rain');
+ if(first<0)return {kind:'none',reason:'No explicit rain segment identified'};
+ if(rows.some(r=>r.phase==='unknown'||r.phase==='wet'))return {kind:'unknown',reason:'Missing or unclear precipitation phase'};
+ const suffix=rows.slice(lastRain+1);
+ const exit=suffix[0];
+ if(suffix.length<2||suffix.some(r=>r.phase!=='lower')||rows.slice(first,lastRain+1).some(r=>r.phase==='snow'||r.phase==='mixed'))return {kind:'not-clear',reason:'No sustained lower-precipitation stretch after the last rain point'};
+ const pass=rows.find(r=>r.name===passName);
+ return {kind:'candidate',rainStart:rows[first],rainEnd:rows[lastRain],exit,passAhead:!!pass&&exit.at<=pass.at,reason:'Rain followed by lower precipitation at downstream reference points; not a confirmed moving rain band'};
+}
+function stormPassTiming(point,pass,now){
+ if(!point||!pass||pass.phase==='unknown'||!Number.isFinite(point.gridElevationDifferenceFt)||Math.abs(point.gridElevationDifferenceFt)>300)return {kind:'unknown',reason:'Pass grid or elevation not verified'};
+ const hours=(point.hours||[]).filter(h=>h.end>now&&h.start<now+36*3600000).sort((a,b)=>a.start-b.start);
+ let cursor=now,levelComplete=true;
+ for(const h of hours){
+  if(h.start>cursor||h.end<=cursor)return {kind:'unknown',reason:'Hourly pass forecast has a gap'};
+  const p=stormRoutePoint(point,Math.max(h.start,now),now);
+  if(p.phase==='unknown'||p.phase==='wet')return {kind:'unknown',reason:'Pass precipitation phase incomplete'};
+  if(!p.gridKnown||!Number.isFinite(p.hour?.snowLevelFt))levelComplete=false;
+  if(['snow','mixed'].includes(p.phase)){
+   const onset=Math.max(h.start,now),margin=Math.floor((onset-pass.at-15*stormMinute)/stormMinute);
+   return {kind:margin>0?'before':'overlap',onset,margin,levelComplete,reason:margin>0?'Pass ETA + 15 min precedes first modeled wintry hour':'Pass ETA margin overlaps or follows modeled wintry onset'};
+  }
+  cursor=h.end;
+ }
+ return cursor>=pass.at+15*stormMinute?{kind:'no-onset',through:cursor,levelComplete,reason:'No modeled wintry onset in available hours'}:{kind:'unknown',reason:'Pass forecast does not reach ETA'};
+}
+function stormRouteScreen(route,points,departure,duration,direction,now=Date.now()){
+ if(!route||!Number.isFinite(departure)||!Number.isFinite(duration)||duration<60||duration>720||!['east','west'].includes(direction))return null;
+ const rows=route.names.map((name,i)=>{
+  const at=departure+Math.round((direction==='east'?route.fractions[i]:1-route.fractions[i])*duration)*stormMinute;
+  const point=points.find(p=>p.name===name),samples=[-15,0,15].map(offset=>stormRoutePoint(point,Math.max(now,at+offset*stormMinute),now));
+  const conservative=samples.reduce((a,b)=>stormPhaseRank[b.phase]>stormPhaseRank[a.phase]?b:a,samples[1]);
+  const warnings=[...new Set(samples.flatMap(s=>s.warnings))],hazards=[...new Set(samples.flatMap(s=>s.hazards))],alertsKnown=samples.every(s=>s.alertsKnown),windKnown=samples.every(s=>Number.isFinite(s.hour?.gustMph));
+  const state=warnings.length||hazards.length?'hazard':samples.some(s=>s.state==='unknown')?'unknown':conservative.phase==='lower'?'lower':'wet';
+  return {name,at,...conservative,state,warnings,hazards,alertsKnown,windKnown,peakPop:samples.every(s=>Number.isFinite(s.hour?.precipChance))?Math.max(...samples.map(s=>s.hour.precipChance)):null,daylight:samples.every(s=>s.hour?.daylight===true)?true:samples.some(s=>s.hour?.daylight===false)?false:null};
+ }).sort((a,b)=>a.at-b.at);
+ const totals={lower:0,rain:0,wet:0,mixed:0,snow:0,unknown:0};
+ for(let i=0;i<rows.length;i++){
+  const left=i===0?rows[i].at:(rows[i-1].at+rows[i].at)/2,right=i===rows.length-1?rows[i].at:(rows[i].at+rows[i+1].at)/2;
+  totals[rows[i].phase]+=(right-left)/stormMinute;
+ }
+ const counts=Object.fromEntries(Object.keys(totals).map(k=>[k,rows.filter(r=>r.phase===k).length]));
+ const weatherUnknown=rows.filter(r=>r.phase==='unknown').length,alertsUnknown=rows.filter(r=>!r.alertsKnown).length;
+ const state=rows.some(r=>r.state==='hazard')?'hazard':rows.some(r=>r.state==='unknown')?'unknown':rows.some(r=>r.state==='wet')?'wet':'lower';
+ const summit=route.pass==='80'?'Donner Summit':'Echo Summit',pass=rows.find(r=>r.name===summit);
+ const timing=stormPassTiming(points.find(p=>p.name===summit),pass,now);
+ return {departure,arrival:departure+duration*stormMinute,rows,state,daylight:rows.every(r=>r.daylight===true)?true:rows.some(r=>r.daylight===false)?false:null,totals,counts,weatherUnknown,alertsUnknown,
+  warningCount:rows.filter(r=>r.warnings.length).length,hazardCount:rows.filter(r=>r.hazards.length).length,
+  peakPop:rows.every(r=>r.peakPop!==null)?Math.max(...rows.map(r=>r.peakPop)):null,
+  crossing:stormPhaseCrossing(rows,summit),passTiming:timing};
+}
+// Lexicographic ranking of weather exposure only: wintry forecast first,
+// then unclear/rain zones. No ranking if any checkpoint phase is missing.
+function stormRank(results){
+ return results.filter(r=>!r.weatherUnknown).sort((a,b)=>(a.totals.snow+a.totals.mixed)-(b.totals.snow+b.totals.mixed)||
+  (a.totals.rain+a.totals.wet)-(b.totals.rain+b.totals.wet)||(a.peakPop??101)-(b.peakPop??101)||a.departure-b.departure);
+}
+
+// Caltrans current named segment durations can refine time allocation, not
+// determine a complete or future travel time. Preserve the entered total.
+function stormTripTiming(route,feed,direction,duration,now){
+ const fallback={route,used:[],coveredMinutes:0,sourceAt:null};
+ if(!route||!Array.isArray(feed?.rows)||!Number.isFinite(duration)||duration<60||duration>720)return fallback;
+ const near=(lat,lon)=>{
+  if(!Number.isFinite(lat)||!Number.isFinite(lon))return -1;
+  const d=route.coords.map(([a,b],i)=>({i,km:Math.hypot((a-lat)*111,(b-lon)*87)})).sort((a,b)=>a.km-b.km);
+  return d[0]?.km<=3&&d[1]?.km-d[0].km>=.5?d[0].i:-1;
+ };
+ const valid=feed.rows.flatMap(r=>{
+  const at=Date.parse(r.issuedAt),record=Date.parse(r.recordedAt);
+  if(r.state!=='reported'||!Number.isFinite(r.minutes)||r.minutes<=0||!Number.isFinite(at)||!Number.isFinite(record)||at>now+120000||record>now+120000||now-at>15*stormMinute||now-record>15*stormMinute||!Array.isArray(r.coordinates)||r.coordinates.length!==4)return [];
+  const expected=route.legs.some(l=>l[0]===String(r.road)&&l[direction==='east'?2:3]===String(r.direction).toLowerCase());
+  if(!expected)return [];
+  const a=near(...r.coordinates.slice(0,2)),b=near(...r.coordinates.slice(2));
+  if(a<0||b<0||a===b||(direction==='east'?b<a:b>a))return [];
+  return [{...r,a:Math.min(a,b),b:Math.max(a,b)}];
+ }).sort((a,b)=>(b.b-b.a)-(a.b-a.a)||Date.parse(b.issuedAt)-Date.parse(a.issuedAt));
+ const weights=route.fractions.slice(1).map((f,i)=>f-route.fractions[i]),slots=weights.map(()=>null),used=[];
+ for(const r of valid){
+  if(slots.slice(r.a,r.b).some(v=>v!==null))continue;
+  const w=route.fractions[r.b]-route.fractions[r.a];if(!(w>0))continue;
+  for(let i=r.a;i<r.b;i++)slots[i]=r.minutes*weights[i]/w;
+  used.push({from:r.from,to:r.to,minutes:r.minutes,issuedAt:r.issuedAt});
+ }
+ const coveredMinutes=slots.reduce((sum,x)=>sum+(x??0),0),remaining=duration-coveredMinutes,unmatched=weights.reduce((sum,w,i)=>sum+(slots[i]===null?w:0),0);
+ if(!used.length||unmatched<=0||remaining<=Math.max(5,duration*.10))return fallback;
+ const fractions=[0];for(let i=0;i<slots.length;i++)fractions.push(fractions.at(-1)+(slots[i]??remaining*weights[i]/unmatched)/duration);
+ fractions[fractions.length-1]=1;
+ return {route:{...route,fractions},used,coveredMinutes,sourceAt:used.map(r=>r.issuedAt).sort().at(-1)};
+}
+
+export {stormRoutes,stormRouteScreen,stormRank,stormTripTiming};
+export function normalizeStormTripWatch(w,now=Date.now()){
+ if(!Object.hasOwn(stormRoutes,w?.route)||!['east','west'].includes(w.direction)||!Number.isInteger(w.duration)||w.duration<60||w.duration>720||![6,12,24,72].includes(w.horizon)||!Number.isSafeInteger(w.expires)||w.expires>now+72*3600000+60000)throw Error('Invalid storm-window watch');
+ if(w.expires<=now)return null;
+ return {kind:'storm-trip',route:w.route,direction:w.direction,duration:w.duration,horizon:w.horizon,expires:w.expires};
+}
+export async function readStormTripArchive(db,now=Date.now()){
+ if(!db)return null;
+ const result=await db.prepare("SELECT payload FROM evidence_cache WHERE cache_key LIKE 'return-weather-sweep:%' LIMIT 24").bind().all();
+ const points=(result.results||[]).flatMap(r=>{try{const p=JSON.parse(r.payload),age=now-Date.parse(p.checkedAt);return age>=-60000&&age<=65*60000?[p]:[]}catch{return []}});
+ return {points,checkedAt:now};
+}
+// Only complete, low-hazard forecast scenarios may generate an improvement
+// alert. Current restrictions are independently checked; no future road
+// clearance or safe travel claim is inferred from them.
+export function stormTripSnapshot(w,feeds,now){
+ if(w.expires<=now||!feeds['storm-trip']||!Array.isArray(feeds['storm-trip'].points))return null;
+ const route=stormRoutes[w.route];if(!route)return null;
+ const points=feeds['storm-trip'].points;
+ if(route.names.some(name=>!points.some(p=>p.name===name)))return null;
+ const groupIds=[...new Set([...route.legs.map(l=>l[0]),...(route.nv?['nv:'+route.nv]:[])])];
+ const roadRows=groupIds.map(id=>feeds.roads?.find(r=>r.road===id));
+ // Retain forecast-only baselines, but do not notify when current road
+ // evidence is absent or restrictive. A clear snapshot is not a future clearance.
+ const roadsVerified=roadRows.every(r=>r&&Number.isFinite(Date.parse(r.observed))&&Date.parse(r.observed)<=now+300000&&now-Date.parse(r.observed)<=600000&&(r.status==='clear'||r.status==='report'&&/no (?:traffic )?restrictions/i.test(r.report||''))&&!/road closed|traffic held|chains required|unverified|unknown|(?:^|\n)R-[123] /i.test(r.report||''));
+ const timedRoute=stormTripTiming(route,feeds['storm-trip'].travelTimes,w.direction,w.duration,now).route;
+ const scenarios=[],step=(w.horizon>=24?60:30)*stormMinute;
+ for(let at=Math.ceil((now+15*stormMinute)/step)*step;at<=Math.min(now+w.horizon*3600000,w.expires);at+=step){
+  if(w.horizon>=24&&at+w.duration*stormMinute>now+w.horizon*3600000)break;
+  scenarios.push(stormRouteScreen(timedRoute,points,at,w.duration,w.direction,now));
+ }
+ const complete=scenarios.filter(s=>s&&!s.weatherUnknown);
+ if(!complete.length)return null;
+ const candidate=stormRank(complete.filter(s=>!s.alertsUnknown&&!s.warningCount&&!s.hazardCount&&['lower','wet'].includes(s.state)&&(!s.totals.snow&&!s.totals.mixed)&&(s.passTiming.kind==='before'||s.passTiming.kind==='no-onset')&&(w.horizon<24||s.daylight===true)))[0];
+ if(!candidate)return {eligible:false,roadsVerified,checkedAt:now};
+ return {eligible:true,roadsVerified,departure:candidate.departure,arrival:candidate.arrival,wet:Math.round(candidate.totals.rain+candidate.totals.wet),wintry:Math.round(candidate.totals.snow+candidate.totals.mixed),checkedAt:now};
+}
+export function stormTripChange(w,old,next,now){
+ if(!old||!next?.eligible||!next.roadsVerified||next.departure<now+15*stormMinute||next.departure>w.expires)return null;
+ const improved=!old.eligible||!old.roadsVerified||Number.isFinite(old.wet)&&old.wet-next.wet>=15&&next.wintry<=old.wintry;
+ if(!improved)return null;
+ const label=stormRoutes[w.route]?.label||'Tahoe',time=new Date(next.departure).toLocaleString('en-US',{timeZone:'America/Los_Angeles',month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});
+ return {body:(w.direction==='east'?'Vallejo → '+label:label+' → Vallejo')+' · Forecast window improved: '+time+' PT · '+next.wet+' modeled wet-zone min. Check warnings, chains and closures before departure; not road clearance.',url:'/#plan'};
+}

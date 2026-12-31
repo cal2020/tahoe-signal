@@ -159,3 +159,29 @@ test('A07 parking timing follows a synthetic notification from feed capture thro
   assert.equal(record.body,undefined);
  }
 });
+
+test('storm-window device watch persists and sends one improved forecast alert from the unattended cycle',async()=>{
+ const e=env();let now=Date.now();const w={kind:'storm-trip',route:'north',direction:'east',duration:220,horizon:6,expires:now+6*3600000};
+ assert.equal((await register(e,[w])).status,200);const status=await (await pushAPI(req('status'),e)).json();assert.equal(status.stormTrips[0].route,'north');
+ const names=['Vallejo','Fairfield','Vacaville','Davis','West Sacramento','Sacramento','Roseville','Auburn','Colfax','Donner Summit','Truckee','Tahoe City'];
+ let rain=true,restricted=false,calls=0;
+ const read=async key=>{const iso=new Date(now-10000).toISOString();if(key==='roads')return ['80','89'].map(road=>({road,status:restricted?'closure':'clear',report:restricted?'Road closed':'No restrictions',observed:iso}));assert.equal(key,'storm-trip');return {points:names.map(name=>({name,issuedAt:iso,gridIssuedAt:iso,gridElevationDifferenceFt:0,roadElevationFt:name==='Donner Summit'?7239:null,elevationFt:1000,warnings:[],hours:Array.from({length:36},(_,i)=>({start:now-3600000+i*3600000,end:now+i*3600000,forecast:rain?'Rain':'Cloudy',temperatureF:50,precipChance:rain?80:10,gustMph:10,snowLevelFt:10000,daylight:true}))}))}};
+ const send=async(_,sub,payload)=>{calls++;assert.match(payload.body,/Forecast window improved/);assert.match(payload.body,/not road clearance/);assert.equal(payload.url,'/#plan');return {state:'accepted'}};
+ assert.equal((await runPushCycle(e,read,now,send,true)).accepted,0);
+ now+=300001;rain=false;restricted=true;assert.equal((await runPushCycle(e,read,now,send,true)).accepted,0);
+ now+=300001;restricted=false;assert.equal((await runPushCycle(e,read,now,send,true)).accepted,1);
+ now+=300001;assert.equal((await runPushCycle(e,read,now,send,true)).accepted,0);assert.equal(calls,1);
+ now=w.expires+300001;assert.equal((await runPushCycle(e,read,now,send,true)).accepted,0);assert.equal(calls,1);
+ assert.equal((await pushAPI(req('subscribe',{subscription,watches:[{...w,route:'unknown'}]}),e)).status,400);
+});
+
+test('public Vallejo rain watch runs with app closed and suppresses repeated or expired notifications',async()=>{
+ const e=env(),now=Date.now(),w={kind:'rain-break',area:'vallejo',expires:now+6*3600000};
+ assert.equal((await register(e,[w])).status,200);
+ let calls=0;const read=async key=>{assert.equal(key,'rain-break');return {at:now,windows:[{start:now+600000,end:now+1800000,minutes:20}]}};
+ const send=async(_,sub,p)=>{calls++;assert.match(p.body,/Central Vallejo radar/);return {state:'accepted'}};
+ assert.equal((await runPushCycle(e,read,now,send,true)).accepted,1);
+ assert.equal((await runPushCycle(e,read,now+300001,send,true)).accepted,0);
+ assert.equal((await runPushCycle(e,read,w.expires+1,send,true)).accepted,0);
+ assert.equal(calls,1);
+});
