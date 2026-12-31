@@ -387,13 +387,14 @@ export async function fetchNVEvidence(fetchJSON,db=null,now=Date.now(),developer
   // Pre-upgrade inventory stored only the route group. Match the exact
   // Mt. Rose Highway alias within SR-431, never parallel roads or directions.
   const scope=s=>JSON.stringify([g.route==='SR-431'&&(!s.roadway||s.roadway==='SR-431 (Mt. Rose Hwy)')?g.route:s.roadway,s.direction||'',s.segment]);
-  const recent=new Map();
-  for(const s of g.segments)if(!s.stale&&!nvMissing(s)&&s.roadway&&/^From .+ to .+$/i.test(s.segment)){
+  // Expiry changes confidence, not which directed stretches exist.
+  const latestListed=new Map();
+  for(const s of g.segments)if(!s.missingFromLatest&&evidenceValid(s.observedAt,now,7*1440)&&!nvMissing(s)&&s.roadway&&/^From .+ to .+$/i.test(s.segment)){
    const key=scope(s);
-   recent.set(key,Math.max(recent.get(key)||0,Date.parse(s.observedAt)));
+   latestListed.set(key,Math.max(latestListed.get(key)||0,Date.parse(s.observedAt)));
   }
   g.segments=g.segments.filter(s=>{
-   if(!/^no report$/i.test(s.status)||s.secondary?.length||s.sourceConflict||!(recent.get(scope(s))>Date.parse(s.observedAt)))return true;
+   if(!/^no report$/i.test(s.status)||s.secondary?.length||s.sourceConflict||!(latestListed.get(scope(s))>Date.parse(s.observedAt)))return true;
    g.counts.unreported--;
    return false;
   });

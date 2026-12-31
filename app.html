@@ -2375,9 +2375,14 @@ function northstarLotReturn(base,day,basis,blocked){
  (chosen?(end===null?'<p class="trip-urgent">Return time unverified. Confirm service before parking here.</p>':!live?'<p>Timing comparison withheld for closed, conditional, restricted or non-live ski access.</p>':compare?'<p'+(ready>=end?' class="trip-urgent"':'')+'>Estimated pickup readiness '+esc(fmt(ready))+ (ready>=end?' is at or after the published cutoff. Do not rely on the shuttle.':' is before the published cutoff. This does not reserve a seat or confirm a ride.')+'</p>':ready!==null?'<p>Enter a future, same-day pickup estimate to compare with the published cutoff.</p>':'<p>Enter Start transfer, Transfer minutes and Extra transfer buffer to compare your estimate with the published cutoff.</p>'):'<p>If you park at Castle Peak, choose that destination to compare your own return timing. Do not treat the Village as the car park.</p>')+
  '<small><a class="textlink" href="https://tahoetruckeetransit.com/tart-connect/" target="_blank" rel="noopener">TART Connect</a> links Northstar to neighboring communities in the evening; no rides within Northstar. It is not a verified substitute for the Castle Peak shuttle.</small>';
 }
+function kirkwoodDropOff(area,base){
+ return area==='kirkwood'&&tripChoices.area===area&&tripChoices.base===base&&/\bchair[\s-]*#?\s*(?:9|nine)\b/i.test(tripChoices.parkingTarget);
+}
+const kirkwoodParkingWarning='Chair 9 is for drop-off only. Choose a parking lot such as Chair 7 or the Shop Lot and check reservation rules.';
 function tripSelectedParking(area,base,day){
  const usual=dayPlanPark(area,base,day,tripLotEstimate());
  if(['Skiing closed','Selected mountain closed','Lodge-side closed','Conditional opening','Lot unavailable','Check access'].includes(usual.badge))return usual;
+ if(kirkwoodDropOff(area,base))return {...usual,state:'check',badge:'Drop-off only',text:kirkwoodParkingWarning,price:null,booking:null,details:[]};
  if(!castlePeakSelected(area,base)){
   if(tripChoices.area===area&&tripChoices.base===base&&tripChoices.parkingTarget)return {...usual,state:'check',badge:'Check exact lot',price:null,booking:null,text:'Published policy for the selected base, not verified for your entered lot: '+usual.text};
   return usual;
@@ -2398,10 +2403,10 @@ function parkedReturn(area,base,day,basis,blocked=false){
   const way=z.kind==='yes'?(late?'Planned return risks missing '+z.backCloses:z.missingCutoff?'Last ride unverified':z.backCloses&&!timingComplete?'Transfer timing unverified · '+(z.back||'Return lift')+' · last lift by '+z.backCloses+' PT':(z.back||'Ski down')+(z.backCloses?' · last lift by '+z.backCloses+' PT':'')):z.kind==='oneway'?'Return not confirmed · '+(z.back||'check with patrol'):'Access not confirmed · '+(z.why||accessWords[z.kind][0]);
   return '<li><strong>'+esc(z.label)+'</strong> · '+esc(way)+'</li>';
  })||[];
- const link=area==='heavenly'?'https://www.skiheavenly.com/explore-the-resort/about-the-resort/getting-here-and-parking.aspx':pair?'https://www.palisadestahoe.com/plan-your-visit/travel-here':'';
+ const link=area==='kirkwood'?parkingRules.kirkwood.source:area==='heavenly'?'https://www.skiheavenly.com/explore-the-resort/about-the-resort/getting-here-and-parking.aspx':pair?'https://www.palisadestahoe.com/plan-your-visit/travel-here':'';
  const lot=tripParkingDestination(area,base),custom=lot.kind==='custom';
- const lotNote=custom?'<p class="trip-urgent"><strong>Return to your entered lot: '+esc(lot.target)+'</strong><br>Lodge connections do not establish the last leg to this lot. Arrange that leg separately; shuttle timing comparison withheld.</p>':'';
- const transit=area==='heavenly'?(['stage','boulder'].includes(base)?'Kingsbury route · Stateline Transit Center to Boulder and Stagecoach.':'California route · Heavenly Village and California Lodge.')+' A connection between the two routes is unverified.':pair?'If the gondola stops, check the shuttle across from Coffeebar in Olympic Valley or outside the Alpine breezeway. Published departures at :20 and :50 can stop in heavy traffic.':area==='northstar'?'Return to the actual selected parking lot must be verified.':'No alternate transport verified.';
+ const lotNote=kirkwoodDropOff(area,base)?'<p class="trip-urgent">'+esc(kirkwoodParkingWarning)+'</p>':custom?'<p class="trip-urgent"><strong>Return to your entered lot: '+esc(lot.target)+'</strong><br>Lodge connections do not establish the last leg to this lot. Arrange that leg separately; shuttle timing comparison withheld.</p>':'';
+ const transit=area==='kirkwood'?'Kirkwood lists stops at Timber Creek, Village (eastbound), Cornice (westbound), Red Cliffs Lot and Red Cliffs/East Meadows. Confirm the stop serving your lot and the last pickup before leaving your car.':area==='heavenly'?(['stage','boulder'].includes(base)?'Kingsbury route · Stateline Transit Center to Boulder and Stagecoach.':'California route · Heavenly Village and California Lodge.')+' A connection between the two routes is unverified.':pair?'If the gondola stops, check the shuttle across from Coffeebar in Olympic Valley or outside the Alpine breezeway. Published departures at :20 and :50 can stop in heavy traffic.':area==='northstar'?'Return to the actual selected parking lot must be verified.':'No alternate transport verified.';
  return '<h4>Back to '+esc(lodge)+'</h4>'+lotNote+'<p>'+(!lines.length?'Return unverified for this date. '+(basis.mode==='shut'?'Ski access is closed; do not rely on a ski return or shuttle. ':''):map.zones.some(atRisk)?'Planned return risks a missed lift. ':map.zones.some(z=>z.kind!=='yes'||z.missingCutoff)?'Some returns unverified. ':'Connections reported now only. ')+'Confirm last ride, download and pickup with patrol before crossing.</p>'+(lines.length?'<details data-check-road="ski-return"><summary>Return by ski area</summary><ul>'+lines.join('')+'</ul></details>':'')+'<p>'+esc(transit)+(link?' <a class="textlink" href="'+esc(link)+'" target="_blank" rel="noopener">Resort shuttle details</a> · Service hours and seats unconfirmed.':'')+'</p>'+(area==='heavenly'&&['stage','boulder'].includes(base)?kingsburyReturn(base,day,basis,blocked||custom):pair?mountaineerReturn(base,day,basis,blocked||!current||custom):area==='northstar'?northstarLotReturn(base,day,basis,blocked||!current||custom):'');
 }
 function vehicleNotices(row){
@@ -2411,10 +2416,10 @@ function decisionPanel(area,base,day,roads,parking,weather,basis,report){
  const legs=roads;
  const prior=load('skiDecisions',[]),items=Array.isArray(prior)?prior.filter(x=>typeof x?.text==='string'&&Array.isArray(x.legs)).slice(0,5):[];
 
- const blocked=basis.mode==='shut'||basis.conditional||['Skiing closed','Selected mountain closed','Lodge-side closed','Conditional opening','Lot unavailable','Check access'].includes(parking.badge);
+ const blocked=basis.mode==='shut'||basis.conditional||['Skiing closed','Selected mountain closed','Lodge-side closed','Conditional opening','Lot unavailable','Check access','Drop-off only'].includes(parking.badge);
  const blizzard=weather.alerts?.some(a=>/blizzard warning/i.test(a));
  const roadGate=tripRoadGate(legs,area),roadBlocked=/^Closure or hold reported/.test(roadGate);
- const advice=blocked?'No confirmed ski access. Resolve the closure or access issue first.':blizzard||roadBlocked?'Ski-time estimate withheld. '+(blizzard?'A Blizzard Warning applies to the selected day. Check NWS travel guidance. ':'A closure or hold is reported on a tracked road. ')+'Do not assume passage; confirm conditions before leaving.':skiBudget(day,legs);
+ const advice=parking.badge==='Drop-off only'?'Ski-time estimate withheld. '+kirkwoodParkingWarning:blocked?'No confirmed ski access. Resolve the closure or access issue first.':blizzard||roadBlocked?'Ski-time estimate withheld. '+(blizzard?'A Blizzard Warning applies to the selected day. Check NWS travel guidance. ':'A closure or hold is reported on a tracked road. ')+'Do not assume passage; confirm conditions before leaving.':skiBudget(day,legs);
  const summary=decisionSummary(area,base,day,legs,parking,weather,basis,report,advice);
  return '<article class="card trip-box" data-refresh-anchor="trip-readiness"><h3>Trip readiness · today’s evidence</h3><p class="trip-road-gate">'+esc(roadGate)+'</p>'+parkedReturn(area,base,day,basis,blocked||blizzard||roadBlocked)+'<h4>Personal timing estimates</h4><ul class="trip-timing-list">'+advice.split(' • ').map(line=>'<li>'+esc(line)+'</li>').join('')+'</ul><button class="btn light" data-pin-trip="'+esc(summary)+'" data-legs="'+esc(legs.join(','))+'">Save for comparison on this device</button>'+
  (items.length?'<details data-check-road="history"><summary>Compare '+items.length+' saved checks · historical only</summary>'+items.map(x=>'<p><strong>'+esc(dateTime(x.at))+' · Shared roads '+esc(legs.filter(r=>x.legs.includes(r)).join(', ')||'none modeled')+'</strong><br>'+esc(x.text)+'</p>').join('')+'<button class="textlink" data-clear-trip>Clear comparisons</button></details>':'')+'</article>';
@@ -2426,6 +2431,7 @@ function tripPlannerFields(area,base,day){
   select('approach','Approach',{'':'Choose approach','west':'From the west','east':'Reno / Carson','lake':'Lake Tahoe'},tripChoices.approach)+
   select('area','Mountain',liftAreas,area)+select('base','Starting lodge',accessMap(area).bases,base)+
   '<label>Parking destination · optional<input type="text" data-trip-input="parkingTarget" placeholder="Exact lot, address or map coordinates" maxlength="150" value="'+esc(tripChoices.parkingTarget)+'"></label><small class="trip-origin-status">Directions use this lot for both drives. If blank, use the base address or name. Enter only after choosing your lot. Not retained after reload; sent to Google only when you open directions.</small>'+
+  '<p id="tripParkingWarning" class="trip-origin-status trip-urgent" role="status" hidden></p>'+
   '<label>Ski date · PT<input type="date" data-trip-input="date" min="'+dayPlanToday()+'" value="'+day+'"></label>'+
   '<label>Arrival · PT<input type="time" data-trip-input="arrival" value="'+esc(dayPlan.arrival)+'"></label>'+
   select('party','People in car',{'2':'1 to 3 people','4':'4 or more'},dayPlan.people)+select('skill','Easiest level',dayPlanLevels,dayPlan.level)+
@@ -2553,6 +2559,9 @@ function renderPlanWorkspace(requested){
   root.innerHTML=tripPlannerFields(area,base,day)+'<div id="tripBriefResults">'+tripBriefMarkup(area,base,day)+'</div>'+
    '<details class="card trip-box trip-pack"><summary>Before you leave</summary>'+['Check your route with Caltrans and Nevada 511','Carry correctly sized chains and practice fitting them','Check resort access and parking reservations','Pack water, warm layers, food, and a charged phone'].map((t,i)=>'<label class="check"><input type="checkbox" data-checklist="'+i+'" '+(checked.includes(i)?'checked':'')+'>'+t+'</label>').join('')+'</details>';
   root.oninput=e=>{
+   if(e.target.dataset.tripInput==='parkingTarget'){
+    tripWorkspaceChange('parkingTarget',e.target.value);renderPlanWorkspace();return;
+   }
    if(e.target.dataset.tripInput!=='origin')return;
    if(e.target.value.trim().slice(0,150)===tripChoices.origin)return;
    tripWorkspaceChange('origin',e.target.value);renderPlanWorkspace();
@@ -2577,6 +2586,8 @@ function renderPlanWorkspace(requested){
   renderChpPanels(state.chp,true);return;
  }
  const form=root.querySelector('.trip-inputs'),fields={...tripBudget,area,base,date:day,arrival:dayPlan.arrival,party:String(dayPlan.people),skill:dayPlan.level,approach:tripChoices.approach,origin:tripChoices.origin,parkingTarget:tripChoices.parkingTarget,departure:tripChoices.departure};
+ const warning=root.querySelector?.('#tripParkingWarning');
+ if(warning){warning.hidden=!kirkwoodDropOff(area,base);warning.textContent=warning.hidden?'':kirkwoodParkingWarning}
  const originStatus=root.querySelector?.('#tripOriginStatus'),message=tripOriginExplanation();if(originStatus&&originStatus.textContent!==message)originStatus.textContent=message;
  const suggestions=root.querySelector?.('#tripCitySuggestions'),options=tripOriginOptions(tripChoices.origin);if(suggestions&&suggestions._originOptions!==options){suggestions.innerHTML=options;suggestions._originOptions=options}
  const shortcut=root.querySelector?.('[data-trip-map-shortcut]'),href=tripDirections(area,base,tripChoices.origin);if(shortcut&&shortcut.getAttribute?.('href')!==href)shortcut.href=href;
