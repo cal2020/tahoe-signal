@@ -72,3 +72,13 @@ test('Plan expands chain code meaning before opening details and summarizes nort
  assert.match(a.run("planChainGuidance('R-1 · R-3')"),/qualifying cars\/light trucks.*all vehicles; no exceptions/);
  assert.equal(a.run("planChainGuidance('No report')"),'');
 });
+test('a posted cutoff needs a coherent crossing before showing usable ski time',async()=>{
+ const a=page({now});await a.settle();
+ a.run("tripChoices.departure='2026-12-29T06:00';Object.assign(tripBudget,{drive:'120',delay:'0',closureAt:'08:00',queue:'10',park:'15',walk:'15',first:'09:00',last:'15:00',exit:'15:30',transfer:'30',reserve:'15'})");
+ const run=()=>a.run("skiBudget('2026-12-29',['80'])");
+ for(const [cross,reason] of [['',/Closure timing unknown/],['121',/Crossing falls after arrival/],['120',/at or after your entered closure/]]){
+  a.run('tripBudget.cross='+JSON.stringify(cross));
+  const text=run();assert.match(text,reason);assert.doesNotMatch(text,/maximum ski window|Estimated first ride|before your entered closure/);
+ }
+ a.run("tripBudget.cross='119'");assert.match(run(),/305 min.*before your entered closure/);
+});
