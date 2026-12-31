@@ -146,7 +146,7 @@ function nevadaSnapshot(group,at){
  const incidentCoverage=nvIncidentCoverage(group,!mapFresh(at,30));
  const incidentCovered=group.incidentsAt===undefined?undefined:incidentCoverage.complete;
  return {id,source:events.length?'https://www.nvroads.com/list/events/traffic':source,status:headline.tone,report:[headline.label,...notices,...rows.sort()].join('\n'),fetchedAt:at,
-  evidence:{segments:segments.map(s=>[s.id,s.observedAt]),incidentCovered,incidentListingChecked:incidentCoverage.available,unverifiedIncidents:incidentCoverage.unverified,restrictionsIncomplete,incidentIds:events.map(i=>i.id),incidentTimes:Object.fromEntries(events.map(i=>[i.id,i.observedAt])),incomplete:incidentCovered===false||restrictionsIncomplete}};
+  evidence:{segments:segments.map(s=>[s.id,s.observedAt]),incidentCovered,incidentListingChecked:incidentCoverage.available,unverifiedIncidents:incidentCoverage.unverified,restrictionsIncomplete,possibleBlockageIds:events.filter(i=>i.passageUnverified).map(i=>i.id),incidentIds:events.map(i=>i.id),incidentTimes:Object.fromEntries(events.map(i=>[i.id,i.observedAt])),incomplete:incidentCovered===false||restrictionsIncomplete}};
 }
 export function roadSnapshot(bulletins,checkpoints,chp,nevada=null){
  const roads=bulletins.map(r=>californiaSnapshot(r,{data:checkpoints},chp));
