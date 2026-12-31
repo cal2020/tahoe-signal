@@ -163,7 +163,13 @@ export function roadSnapshot(bulletins,checkpoints,chp,nevada=null){
    roads.push({id:'return:'+road,source:byway?bulletin.source:chpHome,status,fetchedAt:byway?bulletin.fetchedAt:chp.retrievedAt,report,evidence:{chpCovered:ready,chpMissing,unverifiedIncidentIds,incidentIds:incidents.map(i=>i.id),bulletinAt:!bulletin||bulletin.failedRefresh||bulletin.stale||!mapFresh(bulletin.fetchedAt,10)?null:(bulletin.publishedAt||bulletin.fetchedAt),bulletinPublishedAt:byway?(bulletin.publishedAt||null):null,incomplete:!ready||!byway&&bulletin?.returnReport!==undefined}});
   }
  }
- const coverage={checkpointsAt:checkpoints.retrievedAt,chpAt:chp.retrievedAt,centers:chp.coverage,nevadaAt:nevada?.retrievedAt,nevadaEvidence:nevada?.coverage,
+ // The Nevada SR-88 approach is supplemental evidence, not a seventh
+ // subscription group or part of the California SR-88 event baseline.
+ const approach=nevada?.approach88?nevadaSnapshot(nevada.approach88,nevada.retrievedAt):null;
+ const approach88=approach?{checkedAt:approach.fetchedAt,status:approach.status,report:approach.report,
+  segments:approach.evidence.segments.map(([id,at])=>{const row=nevada.approach88.segments.find(s=>s.id===id);return [id,at,[row?.direction,row?.segment].filter(Boolean).join(' · ')]}),incidentTimes:approach.evidence.incidentTimes,incidentsAt:nevada.approach88.incidentsAt||null,
+  restrictionsVerified:!approach.evidence.restrictionsIncomplete,incidentsVerified:approach.evidence.incidentCovered===true}:null;
+ const coverage={approach88,checkpointsAt:checkpoints.retrievedAt,chpAt:chp.retrievedAt,centers:chp.coverage,nevadaAt:nevada?.retrievedAt,nevadaEvidence:nevada?.coverage,
   byRoad:Object.fromEntries(roads.map(r=>[r.id,r.evidence]))};
  const incomplete=roads.filter(r=>r.evidence.incomplete||r.evidence.pointsVerified===false||r.evidence.chpCovered===false||!r.fetchedAt||r.status==='unavailable'||r.evidence.bulletinAt===null).map(r=>r.id);
  return {roads,retrievedAt:new Date().toISOString(),coverage,incomplete};

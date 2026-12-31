@@ -29,6 +29,32 @@ function unverifiedDowngrade(old,road,missing){
 }
 async function hashReport(report){let bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(report.replace(/\s+/g,' ').trim()));return Array.from(new Uint8Array(bytes),n=>n.toString(16).padStart(2,'0')).join('')}
 function deliveryPayload(env,e){if(e.road?.startsWith('resort:'))return resortEmail(env,e);return {from:env.ALERT_FROM_EMAIL,to:[env.ALERT_TO_EMAIL],subject:'[Tahoe Signal] '+ROAD_LABELS[e.road]+' · '+roadSubject(e,ROAD_LABELS[e.road]),text:ROAD_LABELS[e.road]+' road report changed.\n\nObserved: '+pacificStamp(e.time)+'\nPrevious observation: '+pacificStamp(e.previous_time)+'\nStatus: '+roadChangeWords(e.old_status,e.new_status,ROAD_LABELS[e.road],e.old_report,e.report)+'\n\nNEW REPORT\n'+e.report+'\n\nPREVIOUS REPORT\n'+e.old_report+'\n\nOfficial source: '+e.source+'\nDashboard: https://huckfinn.ai/tahoe/#history\n\nObservation times are not exact closure or reopening times. Reports may describe scheduled or local segment restrictions. Read the official report before travel.\n\nManage or stop alerts in My alerts on the dashboard.'}}
+// Compare only the immediately preceding sample of the same supplemental
+// approach. Missing restrictions or incidents cannot prove a release.
+function compareApproach88(current,previous){
+ if(!current)return null;
+ const result={...current,comparison:'unverified',previousCheckedAt:null};
+ if(!current.restrictionsVerified||!current.incidentsVerified||!previous||!previous.finished||previous.status==='failed')return result;
+ let prior;try{prior=JSON.parse(previous.detail)?.coverage?.approach88}catch{return result}
+ if(!prior?.restrictionsVerified||!prior.incidentsVerified)return result;
+ const elapsed=Date.parse(current.checkedAt)-Date.parse(prior.checkedAt);
+ if(!Number.isFinite(elapsed)||elapsed<0||elapsed>600000)return result;
+ const old=new Map(prior.segments),next=new Map(current.segments);
+ if(!old.size||old.size!==next.size||[...old].some(([id,at])=>!next.has(id)||!Number.isFinite(Date.parse(at))||!(Date.parse(next.get(id))>=Date.parse(at))))return result;
+ if(!(Date.parse(current.incidentsAt)>=Date.parse(prior.incidentsAt)))return result;
+ for(const [id,at] of Object.entries(prior.incidentTimes||{}))if(current.incidentTimes?.[id]&&!(Date.parse(current.incidentTimes[id])>=Date.parse(at)))return result;
+ const changed=current.status!==prior.status||current.report!==prior.report;
+ // Repeated retrieval of a disputed source clock does not resolve it.
+ const sameClock=[...next].every(([id,at])=>Date.parse(at)===Date.parse(old.get(id)))&&JSON.stringify(Object.entries(current.incidentTimes||{}).sort())===JSON.stringify(Object.entries(prior.incidentTimes||{}).sort());
+ if(prior.comparison==='conflict'){
+  if(sameClock)return {...result,comparison:'conflict',previousCheckedAt:prior.previousCheckedAt,previousReport:prior.previousReport};
+  return result;
+ }
+ // A changed report at identical source timestamps is disputed, not a
+ // confirmed change. At least one relevant source must have advanced.
+ if(changed&&sameClock)return {...result,comparison:'conflict',previousCheckedAt:prior.checkedAt,previousReport:prior.report};
+ return {...result,comparison:changed?'changed':'unchanged',previousCheckedAt:prior.checkedAt,...(changed?{previousReport:prior.report}:{})};
+}
 export async function runMonitor(env,fetchRoads,fetchResorts=null){
  if(env.BACKGROUND_MONITOR_URL)return (await proxyMonitor(new Request('https://site.internal/api/monitor/run',{method:'POST'}),env)).json();
  if(!env.DB)throw Error('Archive database is not connected');
@@ -39,7 +65,7 @@ export async function runMonitor(env,fetchRoads,fetchResorts=null){
  const lock=await firstSQL(db,"SELECT token FROM monitor_locks WHERE name='poll'");
  if(lock?.token!==id)return {state:'already_running'};
  try{
-  const initial=await db.batch([db.prepare('SELECT * FROM monitor_settings WHERE id=?').bind('owner'),db.prepare('SELECT started FROM monitor_runs ORDER BY started DESC LIMIT 1').bind()]);
+  const initial=await db.batch([db.prepare('SELECT * FROM monitor_settings WHERE id=?').bind('owner'),db.prepare('SELECT started,finished,status,detail FROM monitor_runs ORDER BY started DESC LIMIT 1').bind()]);
   const cfg=initial[0].results?.[0]||defaults(),previous=initial[1].results?.[0];
   if(!cfg.enabled)return {state:'paused'};
   if(previous&&now-Date.parse(previous.started)<30000)return {state:'recently_checked'};
@@ -94,10 +120,12 @@ export async function runMonitor(env,fetchRoads,fetchResorts=null){
   if(writes.length)await db.batch(writes);
   const resortSummary=resortResult.status==='fulfilled'&&resortResult.value?await recordResortData(env,resortResult.value,cfg):{changes:0,failed:resortResult.status==='rejected'?['resort-sources']:[]};
   changes+=resortSummary.changes;
-  const partial=failed.length||result.incomplete?.length||resortSummary.failed.length;
+  const approach88=compareApproach88(result.coverage?.approach88,previous);
+  if(approach88)result.coverage.approach88=approach88;
+  const partial=failed.length||result.incomplete?.length||resortSummary.failed.length||!!(approach88&&(!approach88.restrictionsVerified||!approach88.incidentsVerified));
   await queueSubscriberEvents(env,cfg);
   const mail=await flushOutbox(env);
-  const comparisonComplete=!partial&&MONITORED_ROADS.every(id=>comparedRoads.has(id))&&resortSummary.comparisonComplete===true;
+  const comparisonComplete=!partial&&(!approach88||['unchanged','changed'].includes(approach88.comparison))&&MONITORED_ROADS.every(id=>comparedRoads.has(id))&&resortSummary.comparisonComplete===true;
   const detail=JSON.stringify({changes,comparisonComplete,unavailableRoads:failed,coverage:result.coverage,incomplete:result.incomplete,resorts:resortSummary,trigger:env.MONITOR_TRIGGER||'manual',email:{state:mail.state,accepted:mail.accepted,budget:mail.budget||null},storage:{requests:db.__d1Budget.used+2,requestLimit:db.__d1Budget.limit,measured:db.__d1Budget.measured,rowsRead:db.__d1Budget.measured?db.__d1Budget.rowsRead:null,rowsWritten:db.__d1Budget.measured?db.__d1Budget.rowsWritten:null,measurementScope:'Source, fanout and delivery work; row totals exclude final receipt and lease cleanup'}});
   await runSQL(db,'UPDATE monitor_runs SET finished=?,status=?,detail=? WHERE id=?',new Date().toISOString(),partial?'partial':'ok',detail,id);
   return {state:partial?'partial':'ok',changes,unavailableRoads:failed,...(result.incomplete?{incomplete:result.incomplete}:{}),resorts:resortSummary,email:mail};
@@ -203,7 +231,7 @@ async function recentMonitorChanges(db){
   firstSQL(db,'SELECT started,finished,status,detail FROM monitor_runs WHERE finished IS NOT NULL ORDER BY started DESC LIMIT 1')]);
  const latest=[...roads,...resorts].sort((a,b)=>b.time.localeCompare(a.time));
  if(!run)return {latest,lastRun:null,hourly,forecastSweep,retrievedAt};
- let gaps=[],gapSources={},resortGaps=[],changes=null,comparisonComplete=false;
+ let gaps=[],gapSources={},resortGaps=[],changes=null,comparisonComplete=false,approach88=null;
  try{
   const d=JSON.parse(run.detail);
   gaps=MONITORED_ROADS.filter(id=>[d?.unavailableRoads,d?.incomplete].some(list=>Array.isArray(list)&&list.includes(id)));
@@ -217,6 +245,12 @@ async function recentMonitorChanges(db){
    if(e?.incidentCovered===false)sources.push('Nevada 511 incidents');
    if(sources.length)gapSources[id]=sources;
   }
+  const a=d?.coverage?.approach88;
+  if(a&&typeof a.report==='string'&&Number.isFinite(Date.parse(a.checkedAt)))approach88={
+   checkedAt:a.checkedAt,status:a.status,report:a.report,segments:Array.isArray(a.segments)?a.segments:[],incidentsAt:a.incidentsAt||null,
+   restrictionsVerified:a.restrictionsVerified===true,incidentsVerified:a.incidentsVerified===true,
+   comparison:['changed','unchanged','conflict'].includes(a.comparison)?a.comparison:'unverified',previousCheckedAt:a.previousCheckedAt||null,previousReport:typeof a.previousReport==='string'?a.previousReport:null
+  };
   const failures=Array.isArray(d?.resorts?.failed)?d.resorts.failed:[];
   resortGaps=Object.keys(RESORTS).flatMap(id=>['lifts','operations'].filter(k=>failures.includes(id+':'+k)).map(k=>id+':'+k));
   if(failures.includes('resort-sources'))resortGaps.push('resort-sources');
@@ -224,5 +258,5 @@ async function recentMonitorChanges(db){
   comparisonComplete=run.status==='ok'&&!gaps.length&&!resortGaps.length&&changes!==null&&d?.comparisonComplete===true;
  }catch{}
  const {started,finished,status}=run;
- return {latest,lastRun:{started,finished,status,gaps,gapSources,resortGaps,changes,comparisonComplete},hourly,forecastSweep,retrievedAt};
+ return {latest,lastRun:{started,finished,status,gaps,gapSources,resortGaps,changes,comparisonComplete,approach88},hourly,forecastSweep,retrievedAt};
 }
