@@ -4974,7 +4974,7 @@ function wxInfo(id){
  const old=!missing&&snowIsPrior(snow);
  const before=!missing&&wx?.event?.startVerified&&Date.parse(wx.event.start)<=Date.now()&&Date.parse(snow.issuedAt)<Date.parse(wx.event.start);
  const stations=snowStations(snow),station=missing?null:stations.find(s=>/\bbase\b/i.test(s.name))||stations[0];
- const freshGrid=!!grid&&!grid.stale&&!grid.unavailable&&mapFresh(grid.issuedAt,720)&&(wx?!wxState.failed&&mapFresh(wxState.data.retrievedAt,15):!geoMap.forecastFailed);
+ const freshGrid=!!grid&&!grid.stale&&!grid.unavailable&&!wxIssueDisputes(grid).length&&mapFresh(grid.issuedAt,720)&&(wx?!wxState.failed&&mapFresh(wxState.data.retrievedAt,15):!geoMap.forecastFailed);
  return {id,snow,lift,point,sensor,grid,missing,old,before,station,freshGrid};
 }
 function wxTable(head,rows,kind=''){
@@ -5026,7 +5026,7 @@ function wxLiftCell(id,r,compact=false){
 function wxAreaCell(c,name,grid=false){
  const r=grid?c.grid:c.snow;
  const mark=grid?(c.freshGrid?'Issued ':'Unverified · '):c.old?'Last reported · ':c.before?'Before warning · ':!c.missing?'Snow report · ':'';
- return '<button data-go="resort/'+c.id+'">'+esc(name)+'</button>'+wxSmall(r?.issuedAt?mark+(grid?dateTime(r.issuedAt):wxTime(r.issuedAt)):!grid&&r?.writtenSnow?'Snow widget unavailable':'Time unavailable',grid?!c.freshGrid?'wx-older':'':c.old||c.before?'wx-older':'')+(grid&&r?.olderResponseAt?wxSmall('Newer saved forecast shown · feed returned '+dateTime(r.olderResponseAt),'wx-older'):'')+(grid?wxSmall(Number.isFinite(r?.gridElevationFt)?r.gridElevationFt.toLocaleString('en-US')+' ft forecast elevation':'Forecast elevation unknown'):wxSmall(c.station?.name)+(c.station?.elevationFt!=null?wxSmall(c.station.elevationFt+' ft'):'')+(!c.old&&!c.missing&&!c.before&&!mapFresh(c.snow?.issuedAt,240)?wxSmall('Source report over 4h old','wx-older'):'')+wxSmall(r?.observedAt?'Source checked '+wxTime(r.observedAt)+' PT':'',c.old?'wx-older':'')+(snowFocusFailed?wxSmall('Latest check failed','wx-older'):''));
+ return '<button data-go="resort/'+c.id+'">'+esc(name)+'</button>'+wxSmall(r?.issuedAt?mark+(grid?dateTime(r.issuedAt):wxTime(r.issuedAt)):!grid&&r?.writtenSnow?'Snow widget unavailable':'Time unavailable',grid?!c.freshGrid?'wx-older':'':c.old||c.before?'wx-older':'')+(grid&&r&&wxIssueDisputes(r).length?wxSmall('Same-issued snowfall forecast disputed','wx-flag'):'')+(grid&&r?.olderResponseAt?wxSmall('Newer saved forecast shown · feed returned '+dateTime(r.olderResponseAt),'wx-older'):'')+(grid?wxSmall(Number.isFinite(r?.gridElevationFt)?r.gridElevationFt.toLocaleString('en-US')+' ft forecast elevation':'Forecast elevation unknown'):wxSmall(c.station?.name)+(c.station?.elevationFt!=null?wxSmall(c.station.elevationFt+' ft'):'')+(!c.old&&!c.missing&&!c.before&&!mapFresh(c.snow?.issuedAt,240)?wxSmall('Source report over 4h old','wx-older'):'')+wxSmall(r?.observedAt?'Source checked '+wxTime(r.observedAt)+' PT':'',c.old?'wx-older':'')+(snowFocusFailed?wxSmall('Latest check failed','wx-older'):''));
 }
 // A zero in the overnight widget can reset while the dated Vail report is unchanged.
 function wxNightReset(id,station,old){
@@ -5097,19 +5097,19 @@ function sixAreaTable(mode='today'){
 // Keep the earliest pre-onset issue and never replace it with a rolling remainder.
 function wxSame(a,b){return !!a&&!!b&&Date.parse(a.start)===Date.parse(b.start)&&Date.parse(a.end)===Date.parse(b.end)}
 const wxGridKey=r=>[r.office,r.x,r.y,r.gridElevationFt].join('/');
-const wxNumber=w=>Number.isFinite(w?.inches)&&w.inches>=0&&Date.parse(w.start)<Date.parse(w.end);
+const wxNumber=w=>!w?.disputed&&Number.isFinite(w?.inches)&&w.inches>=0&&Date.parse(w.start)<Date.parse(w.end);
 function wxRecord(data){
  const horizon=Date.now()-45*86400000;
  const store=wxState.ledger.filter(x=>Date.parse(x.issue)>horizon);
  for(const r of data?.reports||[]){
   if(!Object.hasOwn(liftAreas,r.id)||!r.office||![r.x,r.y,r.gridElevationFt].every(Number.isFinite)||r.stale||r.unavailable||!mapFresh(r.issuedAt,720))continue;
   const event=r.event,full=r.full,key=wxGridKey(r);
-  const windows=[full,r.fullComplete,r.remaining,r.remainingComplete,r.next24,r.complete24,r.days2to7,r.nextStorm,r.afterAlert,...(r.dailyWindows||[])].filter(wxNumber).filter((w,i,a)=>a.findIndex(u=>wxSame(u,w))===i).map(({start,end,inches})=>({start,end,inches}));
+  const windows=[full,r.fullComplete,r.remaining,r.remainingComplete,r.next24,r.complete24,r.days2to7,r.nextStorm,r.afterAlert,...(r.dailyWindows||[])].filter(wxNumber).filter((w,i,a)=>a.findIndex(u=>wxSame(u,w)&&u.inches===w.inches)===i).map(({start,end,inches})=>({start,end,inches,capturedAt:data.retrievedAt||new Date(Date.now()).toISOString()}));
   if(!windows.length)continue;
   const first=event?.id&&event.startVerified&&(!r.band||event.originalStart&&event.originalEnd)&&wxNumber(full)&&wxSame(full,event)&&Date.parse(r.issuedAt)<=Date.parse(event.start)&&(!event.originalEnd||Date.parse(event.originalEnd)===Date.parse(event.end))&&(!event.originalStart||Date.parse(event.originalStart)===Date.parse(event.start));
-  const entry={id:r.id,key,issue:r.issuedAt,eventId:event?.id||null,windows,original:first?{start:full.start,end:full.end,inches:full.inches}:null};
+  const entry={id:r.id,key,issue:r.issuedAt,eventId:event?.id||null,start:event?.startVerified?event.start:null,end:event?.end||null,windows,original:first?{start:full.start,end:full.end,inches:full.inches}:null};
   const existing=store.find(x=>x.key===key&&x.id===r.id&&x.issue===r.issuedAt&&x.eventId===entry.eventId);
-  if(existing){for(const w of windows)if(!existing.windows.some(y=>wxSame(y,w)))existing.windows.push(w);if(!existing.original&&entry.original)existing.original=entry.original}
+  if(existing){for(const w of windows)if(!existing.windows.some(y=>wxSame(y,w)&&y.inches===w.inches))existing.windows.push(w);if(!existing.original&&entry.original)existing.original=entry.original}
   else store.push(entry);
  }
  store.sort((a,b)=>Date.parse(b.issue)-Date.parse(a.issue));
@@ -5118,18 +5118,44 @@ function wxRecord(data){
  wxState.ledger=[...new Set([...store.slice(0,360),...firsts.values()])];
  try{localStorage.setItem('ts-storm-ledger-v1',JSON.stringify(wxState.ledger));wxState.saved=true}catch{wxState.saved=false}
 }
+// A comparison is valid only for the same grid/elevation, issue and exact
+// interval. Retain multiple published values rather than choosing one silently.
+function wxIssueWindowValues(entries,issue,w){
+ const variants=new Map();
+ for(const e of entries.filter(e=>Date.parse(e.issue)===Date.parse(issue)))for(const v of e.windows||[]){
+  if(!wxNumber(v)||!wxSame(v,w))continue;
+  const old=variants.get(v.inches),capturedAt=v.capturedAt||e.capturedAt||null;
+  if(!old||(Number.isFinite(Date.parse(capturedAt))&&Date.parse(capturedAt)<Date.parse(old.capturedAt)))variants.set(v.inches,{inches:v.inches,capturedAt});
+ }
+ return [...variants.values()];
+}
+function wxIssueDisputes(r){
+ if(!r)return [];
+ if(r.gridDisputes?.length)return r.gridDisputes;
+ if(!Number.isFinite(Date.parse(r.issuedAt)))return [];
+ const entries=wxEntries(r),windows=new Map();
+ for(const e of entries.filter(e=>Date.parse(e.issue)===Date.parse(r.issuedAt)))for(const w of e.windows||[])if(wxNumber(w))windows.set([w.start,w.end].join('|'),w);
+ return [...windows.values()].map(w=>({start:w.start,end:w.end,variants:wxIssueWindowValues(entries,r.issuedAt,w)})).filter(w=>w.variants.length>1);
+}
 function wxPrevious(r,w){
  if(!wxNumber(w)||!Number.isFinite(r.gridElevationFt))return null;
- const prior=wxEntries(r).find(x=>x.id===r.id&&x.key===wxGridKey(r)&&x.eventId===(r.event?.id||null)&&Date.parse(x.issue)<Date.parse(r.issuedAt)&&x.windows.some(y=>wxNumber(y)&&wxSame(w,y)));
+ const entries=wxEntries(r),prior=entries.find(x=>x.id===r.id&&x.key===wxGridKey(r)&&x.eventId===(r.event?.id||null)&&Date.parse(x.issue)<Date.parse(r.issuedAt)&&x.windows.some(y=>wxNumber(y)&&wxSame(w,y)));
  if(!prior)return null;
- const priorValue=prior.windows.find(y=>wxNumber(y)&&wxSame(w,y)).inches,d=Math.round((w.inches-priorValue)*10)/10;
+ const variants=wxIssueWindowValues(entries,prior.issue,w);
+ if(variants.length!==1)return null;
+ const priorValue=variants[0].inches,d=Math.round((w.inches-priorValue)*10)/10;
  return {issue:prior.issue,value:priorValue,diff:d};
 }
 function wxOriginal(r){
  if(!r?.event?.id||r.event.startVerified!==true)return null;
- return wxEntries(r).filter(x=>x.id===r.id&&x.key===wxGridKey(r)&&x.eventId===r.event.id&&wxNumber(x.original)&&Date.parse(x.issue)<=Date.parse(x.original.start)&&Date.parse(x.original.start)===Date.parse(r.event.originalStart||r.event.start)&&Date.parse(x.original.end)===Date.parse(r.event.originalEnd||r.event.end)).at(-1)||null;
+ const entries=wxEntries(r);
+ const original=entries.filter(x=>x.id===r.id&&x.key===wxGridKey(r)&&x.eventId===r.event.id&&wxNumber(x.original)&&Date.parse(x.issue)<=Date.parse(x.original.start)&&Date.parse(x.original.start)===Date.parse(r.event.originalStart||r.event.start)&&Date.parse(x.original.end)===Date.parse(r.event.originalEnd||r.event.end)).at(-1)||null;
+ if(!original)return null;
+ const variants=wxIssueWindowValues(entries,original.issue,original.original);
+ return variants.length>1?{...original,original:{...original.original,disputed:true,variants}}:original;
 }
 function wxWindowCell(r,w,caption='',compare=true){
+ if(w?.disputed)return wxSmall('Disputed · same issue','wx-flag')+wxSmall(caption)+wxSmall(wxPeriod(w))+wxSmall((w.variants||[]).map(v=>wxInches(v.inches)+(v.capturedAt?' · checked '+dateTime(v.capturedAt):'')).join(' / '));
  if(!wxNumber(w)&&w?.knownHours>0&&Number.isFinite(w.knownInches)){
   const hours=(Date.parse(w.end)-Date.parse(w.start))/3600000;
   return wxSmall('Total unknown · '+w.knownInches+'″ across '+w.knownHours+' of '+hours+' hours')+wxSmall(wxPeriod(w));
@@ -5536,6 +5562,7 @@ function wxMergedHistory(entries){
  for(const e of entries){
   const key=[e.id,e.band||'upper',e.key,Date.parse(e.issue),e.eventId,e.start,e.end].join('|');
   if(!unique.has(key))unique.set(key,e);
+  else {const old=unique.get(key),windows=[...(old.windows||[]),...(e.windows||[])].filter((w,i,rows)=>rows.findIndex(v=>wxSame(v,w)&&v.inches===w.inches)===i);unique.set(key,{...old,windows,original:old.original||e.original,shared:old.shared||e.shared});}
  }
  return [...unique.values()].sort((a,b)=>Date.parse(b.issue)-Date.parse(a.issue));
 }
@@ -5553,10 +5580,10 @@ function wxElevationTable(id,name){
    rows.push([esc(label),fallback,fallback,fallback,fallback,fallback]);
    continue;
   }
-  const key=wxGridKey(r),shared=cells.get(key),fresh=!r.unavailable&&!r.stale&&mapFresh(r.issuedAt,720)&&r.gridElevationFt>0;
+  const key=wxGridKey(r),shared=cells.get(key),fresh=!r.unavailable&&!r.stale&&!wxIssueDisputes(r).length&&mapFresh(r.issuedAt,720)&&r.gridElevationFt>0;
   if(fresh&&!shared)cells.set(key,label);
   const title=(r.gridPointSource?wxLink(wxPoint(r),label):esc(label))+wxSmall(r.gridElevationFt>0?r.gridElevationFt.toLocaleString('en-US')+' ft forecast elevation':'Elevation unavailable')+
-   wxSmall(shared?'Same forecast location as '+shared:'')+wxSmall(fresh?'Issued '+dateTime(r.issuedAt):'Forecast unavailable')+wxSmall(d.historyAvailable?'':'Shared history unavailable');
+   wxSmall(shared?'Same forecast location as '+shared:'')+wxSmall(wxIssueDisputes(r).length?'Same-issued snowfall forecast disputed':fresh?'Issued '+dateTime(r.issuedAt):'Forecast unavailable')+wxSmall(d.historyAvailable?'':'Shared history unavailable');
   const first=fresh?(wxNumber(r.next24)?wxWindowCell(r,r.next24,'Next 24h'):wxWindowCell(r,r.complete24,wxNumber(r.complete24)?'Next full period':'No complete day')):fallback;
   const later=fresh?wxWindowCell(r,r.days2to7):fallback;
   const compare=d.comparison?.rows?.find(p=>p.id===id)?.range;
@@ -5591,7 +5618,7 @@ function wxHistoryLink(e){
 function wxHistory(){
  const all=Object.keys(wxBandLabels).map(wxBandData);
  const shared=all.flatMap(d=>(d?.reports||[]).flatMap(r=>(r.history||[]).map(e=>({...e,shared:true}))));
- const entries=wxMergedHistory([...shared,...wxState.ledger.filter(e=>!shared.some(x=>x.band==='upper'&&x.id===e.id&&x.key===e.key&&Date.parse(x.issue)===Date.parse(e.issue)&&x.eventId===e.eventId))]);
+ const entries=wxMergedHistory([...shared,...wxState.ledger]);
  const note=all.every(d=>d?.historyAvailable)?'':'<p class="notice">Shared history incomplete. Some records may be available only on this device.</p>';
  if(!entries.length)return note+'<p>No saved forecasts available.</p>';
  return note+(!wxState.saved?'<p class="notice">Device storage unavailable.</p>':'')+wxPairs().map(([id,name])=>{
@@ -5599,11 +5626,14 @@ function wxHistory(){
   const leadSummary=Object.keys(wxBandLabels).map(band=>{
    const samples=new Set();
    for(const e of issues.filter(i=>(i.band||'upper')===band))for(const w of e.windows||[]){
-    if(Number.isFinite(w.inches)&&Date.parse(w.start)>=Date.parse(e.issue)&&Date.parse(w.end)<=Date.now())samples.add([e.key,w.start,w.end].join('/'));
+    if(Number.isFinite(w.inches)&&wxIssueWindowValues(issues.filter(x=>x.key===e.key&&(x.band||'upper')===(e.band||'upper')),e.issue,w).length===1&&Date.parse(w.start)>=Date.parse(e.issue)&&Date.parse(w.end)<=Date.now())samples.add([e.key,w.start,w.end].join('/'));
    }
    return esc(wxBandLabels[band])+' · '+samples.size+' completed forecast windows';
   }).join('<br>');
-  return '<details class="wx-row" id="wxArchive-'+id+'"><summary>'+esc(name)+' · '+issues.length+' saved</summary><p>'+leadSummary+'</p><small>Accuracy unscored until the same station, elevation, start and end time have measured snowfall. Snow depth changes do not qualify.</small>'+issues.map(e=>'<details><summary>'+esc(wxBandLabels[e.band||'upper'])+' · '+esc(dateTime(e.issue))+' · '+esc(e.key)+(e.shared?' · shared':' · this device')+'</summary>'+wxSmall(e.eventName)+(e.start?wxSmall(wxPeriod(e)):'')+wxHistoryLink(e)+e.windows.filter(wxNumber).map(w=>'<p>'+esc(wxPeriod(w))+' · '+wxInches(w.inches)+(wxSame(e.original,w)?' · pre-storm forecast':'')+'</p>').join('')+'</details>').join('')+'</details>';
+  return '<details class="wx-row" id="wxArchive-'+id+'"><summary>'+esc(name)+' · '+issues.length+' saved</summary><p>'+leadSummary+'</p><small>Accuracy unscored until the same station, elevation, start and end time have measured snowfall. Snow depth changes do not qualify.</small>'+issues.map(e=>'<details><summary>'+esc(wxBandLabels[e.band||'upper'])+' · '+esc(dateTime(e.issue))+' · '+esc(e.key)+(e.shared?' · shared':' · this device')+'</summary>'+wxSmall(e.eventName)+(e.start?wxSmall(wxPeriod(e)):'')+wxHistoryLink(e)+e.windows.filter(wxNumber).filter((w,i,rows)=>rows.findIndex(x=>wxSame(x,w))===i).map(w=>{
+  const variants=wxIssueWindowValues(issues.filter(x=>x.key===e.key&&(x.band||'upper')===(e.band||'upper')),e.issue,w);
+  return '<p>'+esc(wxPeriod(w))+' · '+(variants.length>1?'<strong>Disputed · same issue</strong> · '+variants.map(v=>wxInches(v.inches)+(v.capturedAt?' · checked '+dateTime(v.capturedAt):'')).join(' / '):wxInches(w.inches)+' · '+(wxSame(e.original,w)?'pre-storm forecast':'forecast')+(w.capturedAt?' · checked '+esc(dateTime(w.capturedAt)):''))+'</p>';
+ }).join('')+'</details>').join('')+'</details>';
  }).join('');
 }
 // Native details can move the viewport when a long section opens on mobile.
