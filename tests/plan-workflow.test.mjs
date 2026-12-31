@@ -141,3 +141,14 @@ test('Plan follows location after first visit, invalidates route estimates and p
  app.run('syncPlanOrigin(geoMap.focus,true)');assert.equal(app.run('tripChoices.origin'),'Vallejo');
  app.run('setLocalFocus(null)');assert.equal(app.run('tripChoices.origin'),'');assert.equal(app.run('tripChoices.approach'),'');
 });
+test('Kirkwood Chair 9 cannot serve as parking or establish a ski window',async()=>{
+ const app=page({now});await app.settle();
+ set(app,'area','kirkwood');set(app,'base','timber');
+ for(const place of ['Chair 9 lot','Timber Creek Chair #9','Chair Nine']){
+  set(app,'parkingTarget',place);
+  const html=brief(app,'kirkwood','timber');
+  assert.match(html,/Chair 9 is for drop-off only/);assert.match(html,/Ski-time estimate withheld/);
+  assert.match(html,/Village \(eastbound\).*Cornice \(westbound\)/);assert.doesNotMatch(html,/maximum ski window/);
+ }
+ set(app,'parkingTarget','Chair 90');assert.equal(app.run("tripSelectedParking('kirkwood','timber',dayPlanDay()).badge"),'Check exact lot');
+});
