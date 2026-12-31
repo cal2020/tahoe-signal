@@ -12,9 +12,9 @@ const dayPT=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Los_Angeles',year
 const clockPT=new Intl.DateTimeFormat('en-US',{timeZone:'America/Los_Angeles',year:'numeric',month:'numeric',day:'numeric',hour:'numeric',minute:'2-digit',second:'2-digit',hourCycle:'h23'});
 const arr=x=>Array.isArray(x)?x:[];
 const clean=s=>String(s??'').replace(/<[^>]*>/g,' ').replace(/&quot;|&#34;/g,'"').replace(/&ndash;|&#8211;/g,'–').replace(/&nbsp;|&#160;/g,' ').replace(/\s+/g,' ').trim();
-const realClock=(s)=>{
+export const realClock=(s)=>{
  let val=String(s??'').replace(/^Updated:?\s*/i,'').replace(/\s+at\s+/i,' ').trim();
- const explicit=/^\d{4}-\d\d-\d\d[T ]\d\d:\d\d(?::\d\d(?:\.\d{1,3})?)?(?:Z|[+-]\d\d:?\d\d)$/i.test(val)||/^[A-Za-z]+ \d{1,2},? \d{4} \d{1,2}:\d\d(?::\d\d)?\s*[AP]M\s+P[SD]T$/i.test(val);
+ const explicit=/^\d{4}-\d\d-\d\d[T ]\d\d:\d\d(?::\d\d(?:\.\d{1,9})?)?(?:Z|[+-]\d\d:?\d\d)$/i.test(val)||/^[A-Za-z]+ \d{1,2},? \d{4} \d{1,2}:\d\d(?::\d\d)?\s*[AP]M\s+P[SD]T$/i.test(val);
  // Verify the civil date before Date.parse can normalize an invalid date.
  const cal=val.match(/^(\d{4}-\d\d-\d\d)|^([A-Za-z]+ \d{1,2},? \d{4})/);
  if(!cal)return null;

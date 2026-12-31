@@ -90,3 +90,25 @@ test('recognizing previously unclassified Alpine service is silent and a subsequ
  assert.equal(DB.sql.prepare('SELECT count(*) n FROM email_outbox').get().n,0);
  assert.equal((await check({...base,status:'Closed',rawStatus:'Closed'})).changes,1);
 });
+
+test('strict operational clocks preserve the official long fractional-second offset and reject unknown or impossible times',async()=>{
+ const {operationClock}=await import('../worker/resorts.js');
+ assert.equal(operationClock('2026-12-31T07:41:38.7099442-07:00'),'2026-12-31T14:41:38.709Z');
+ assert.equal(operationClock('2026-12-31T06:44:28-0800'),'2026-12-31T14:44:28.000Z');
+ assert.equal(operationClock('/Date(1798728268000)/'),'2026-12-31T14:44:28.000Z');
+ for(const clock of ['2026-12-31','2026-12-31T06:44:28','2026-02-30T06:44:28-0800','2026-12-31T24:00:00Z'])assert.equal(operationClock(clock),null);
+ const input=page('heavenly','',1,2,0,1,2).replace(clock,'2026-12-28');
+ assert.equal(parseVailOperations(input,'heavenly').issuedAt,null);
+ assert.throws(()=>parseLiftFeed(input,'heavenly'),/timestamp unavailable/);
+});
+test('conflicting duplicate lift and trail records cannot be counted as running or open',()=>{
+ const feed={IsSuccessful:true,ResortId:7,Date:clock,Lifts:[{Id:1,Name:'Chair',Status:'Closed'},{Id:1,Name:'Chair',Status:'Open'}],GroomingAreas:[{Trails:[{Id:2,Name:'Trail',TrailType:'Skiing',IsOpen:false},{Id:2,Name:'Trail',TrailType:'Skiing',IsOpen:true}]}]};
+ const html=f=>'FR.TerrainStatusFeed = '+JSON.stringify(f);
+ const r=parseVailOperations(html(feed),'heavenly');
+ assert.equal(r.lifts.length,1);assert.equal(r.lifts[0].status,'Unknown');assert.equal(r.lifts[0].sourceConflict,true);assert.equal(r.terrain.open,0);assert.equal(r.terrain.unknown,1);
+ assert.throws(()=>parseLiftFeed(html(feed),'heavenly'),/duplicate lift/);
+ feed.Lifts.pop();const archive=parseLiftFeed(html(feed),'heavenly');
+ assert.equal(archive.terrain.open,0);assert.equal(archive.terrain.unknown,1);
+ const pal={Resorts:[{Name:'Palisades Tahoe',LastUpdate:clock,MountainAreas:[{Name:'Summit Peak',Lifts:[{Id:1,Name:'Chair',Status:'Closed'},{Id:1,Name:'Chair',Status:'Open'}]}]}]};
+ assert.equal(parsePalOperations(pal)[1].lifts[0].status,'Unknown');assert.equal(parsePalisadesFeed(pal).lift.lifts[0].status,'Unknown');
+});

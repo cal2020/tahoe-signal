@@ -36,3 +36,6 @@ jobs:
       - name: Independently compare official numeric resort snow listings
         if: ${{ always() && github.event_name != 'pull_request' }}
         run: node scripts/live-snow-agreement.mjs
+      - name: Independently compare official lift and trail inventories
+        if: ${{ always() && github.event_name != 'pull_request' }}
+        run: node scripts/live-operations-agreement.mjs
