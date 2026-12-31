@@ -1615,7 +1615,7 @@ function currentLiftCount(){
 function refreshMountainSources(){
  return Promise.all([typeof loadStormBrief==='function'?loadStormBrief(true):null,typeof loadOperationsNews==='function'?loadOperationsNews(true):null,typeof loadSnowReports==='function'?loadSnowReports(true):null,typeof loadSupplemental==='function'?Promise.all(['stations','forecast'].map(k=>loadSupplemental(k,true))):null]);
 }
-async function refreshPublicFeeds(){if(publicRefreshPromise)return publicRefreshPromise;const request=(async()=>{setFeedBusy('refresh',true,'Checking official feeds…');toast('Checking highway, mountain, weather and camera sources…');try{await Promise.all([refresh(),loadWeather(),typeof refreshAtmosphere==='function'?refreshAtmosphere():null,typeof refreshGeoMap==='function'?refreshGeoMap(true):null,loadCameras(),loadResorts(),loadLiftTerrain(),refreshMountainSources(),loadMonitor({refreshHistory:state.view==='history'})]);await Promise.all([roadLoadPromise,weatherLoadPromise,cameraLoadPromise,resortLoadPromise].filter(Boolean));const roads=state.roads.filter(r=>r.fetchedAt&&!['unavailable','loading'].includes(r.status)).length,mountains=currentLiftCount();toast('Source check: '+roads+'/'+ids.length+' highways; '+mountains+'/'+Object.keys(liftAreas).length+' current lift reports; weather '+(state.weatherReadState==='ready'?'available':'unavailable')+'; '+(state.cameraLoadState==='ready'?state.cameras.length+' camera entries':'camera directory unavailable')+'. '+(typeof supplementalState!=='undefined'&&supplementalState.nevada?.data?Object.values(supplementalState.nevada.data.coverage?.roads||{}).reduce((n,r)=>n+(r.current||0),0)+' Nevada segments with current reports. ':'Nevada coverage not confirmed. ')+'History and email availability are shown separately.')}finally{setFeedBusy('refresh',false)}})();publicRefreshPromise=request;try{return await request}finally{if(publicRefreshPromise===request)publicRefreshPromise=null}}
+async function refreshPublicFeeds(){if(publicRefreshPromise)return publicRefreshPromise;const request=(async()=>{setFeedBusy('refresh',true,'Checking official feeds…');toast('Checking highway, mountain, weather and camera sources…');try{await Promise.all([refresh(),loadWeather(),typeof refreshAtmosphere==='function'?refreshAtmosphere():null,typeof refreshGeoMap==='function'?refreshGeoMap(true):null,loadCameras(),loadResorts(),loadLiftTerrain(),refreshMountainSources(),state.view==='plan'&&tripChoices.area==='heavenly'&&['stage','boulder'].includes(tripChoices.base)?loadShuttleTimetable(true):null,loadMonitor({refreshHistory:state.view==='history'})]);await Promise.all([roadLoadPromise,weatherLoadPromise,cameraLoadPromise,resortLoadPromise].filter(Boolean));const roads=state.roads.filter(r=>r.fetchedAt&&!['unavailable','loading'].includes(r.status)).length,mountains=currentLiftCount();toast('Source check: '+roads+'/'+ids.length+' highways; '+mountains+'/'+Object.keys(liftAreas).length+' current lift reports; weather '+(state.weatherReadState==='ready'?'available':'unavailable')+'; '+(state.cameraLoadState==='ready'?state.cameras.length+' camera entries':'camera directory unavailable')+'. '+(typeof supplementalState!=='undefined'&&supplementalState.nevada?.data?Object.values(supplementalState.nevada.data.coverage?.roads||{}).reduce((n,r)=>n+(r.current||0),0)+' Nevada segments with current reports. ':'Nevada coverage not confirmed. ')+'History and email availability are shown separately.')}finally{setFeedBusy('refresh',false)}})();publicRefreshPromise=request;try{return await request}finally{if(publicRefreshPromise===request)publicRefreshPromise=null}}
 async function refreshCameraReports(){state.cameraTripChecked=0;toast('Checking the Caltrans camera directory…');await loadCameras();toast(state.cameraLoadState==='ready'?state.cameras.length+' camera entries retrieved. Images may be offline; check each source image.':'Camera directory could not be refreshed. Use Caltrans QuickMap or try again.')}
 let mountainRefreshBusy=false,mountainRefreshReceipt='';
 async function refreshMountainReports(){
@@ -1852,7 +1852,36 @@ function tripRoadGate(roads,area){
  if(!roads.length)return 'Choose an approach to check the road corridors.';
  return [...(urgent.length?['Closure or hold reported on '+urgent.join(', ')+'. Verify the exact segment; do not assume passage.']:[]),...(controls.length?['Restrictions or advisories: '+controls.join(', ')+'.']:[]),...(unverified.length?['Unverified coverage: '+unverified.join(', ')+'.']:[]),...(!urgent.length&&!controls.length&&!unverified.length?['No closure flagged in tracked reports; connecting roads and future conditions are unverified.']:[])].join(' ');
 }
-function parkedReturn(area,base,day,basis){
+const shuttleRead={data:null,pending:null,at:0,failed:false};
+async function loadShuttleTimetable(force=false){
+ if(shuttleRead.pending)return shuttleRead.pending;
+ if(!force&&shuttleRead.at&&Date.now()-shuttleRead.at<600000)return;
+ shuttleRead.pending=(async()=>{try{
+  const response=await fetch('/api/shuttle-timetable',{signal:AbortSignal.timeout(12000)});
+  if(!response.ok)throw Error();
+  shuttleRead.data=await response.json();shuttleRead.failed=false;
+ }catch{shuttleRead.failed=true}finally{shuttleRead.at=Date.now()}})();
+ try{await shuttleRead.pending}finally{shuttleRead.pending=null;if(state.view==='plan')renderPlanWorkspace()}
+}
+function kingsburyReturn(base,day,basis,blocked){
+ const d=shuttleRead.data,source='https://www.skiheavenly.com/explore-the-resort/about-the-resort/getting-here-and-parking.aspx';
+ const valid=!shuttleRead.failed&&d?.kind==='printed-timetable'&&d.dateConfirmed===false&&d.liveServiceConfirmed===false&&mapFresh(d.retrievedAt,30)&&Array.isArray(d.rows)&&d.rows.length&&d.rows.every(r=>Array.isArray(r)&&r.length===4&&r.every(n=>Number.isInteger(n)&&n>=0&&n<1440)&&r.every((n,i)=>i===0||n>r[i-1]))&&d.rows.every((r,i)=>i===0||r.every((n,j)=>n>d.rows[i-1][j]));
+ const from=base==='stage'?1:2,to=base==='stage'?2:3,pickup=base==='stage'?'Boulder Lodge':'Stagecoach Lodge',destination=base==='stage'?'Stagecoach Lodge':'Boulder Lodge';
+ const fmt=n=>tripArrivalLabel(String(Math.floor(n/60)).padStart(2,'0')+':'+String(n%60).padStart(2,'0'));
+ const title='<h4>Shuttle back to '+destination+'</h4><p>Pickup: '+pickup+' → '+destination+'. <a class="textlink" href="'+esc(source)+'" target="_blank" rel="noopener">Official timetable</a></p>';
+ if(!valid)return title+'<p>'+(shuttleRead.failed||shuttleRead.at||d?'Printed timetable unavailable or older.':'Checking published timetable…')+' Confirm service and pickup before crossing.</p>';
+ const last=d.rows.at(-1),possible=day===dayPlanToday()&&basis.mode==='live'&&!basis.conditional&&!blocked;
+ const start=dayPlanMinutes(tripBudget.startBack),entered=tripBudget.transfer!==''&&tripBudget.reserve!=='',ready=entered&&Number.isFinite(start)?start+Number(tripBudget.transfer)+Number(tripBudget.reserve):NaN;
+ const next=possible&&Number.isFinite(ready)&&ready>=dayPlanClock(Date.now())?d.rows.find(r=>r[from]>ready):null;
+ return title+'<p><strong>Last printed departure: '+esc(fmt(last[from]))+'</strong> · '+destination+' listed at '+esc(fmt(last[to]))+'.</p>'+
+ '<small>Timetable checked '+esc(dateTime(d.retrievedAt))+'. Daytime AM/PM inferred from sequence. No date-specific service, seat or arrival confirmation.</small>'+
+ (!possible?'<p>Timing comparison unavailable for closed, restricted or non-live ski access. Do not rely on this shuttle.</p>':
+ !Number.isFinite(ready)?'<p>If returning from '+pickup+', enter Start transfer, Transfer minutes and Extra transfer buffer above to compare with published departures.</p>':
+ ready<dayPlanClock(Date.now())?'<p>The entered pickup time has passed. Update your return timing.</p>':
+ next?'<p>Estimated pickup readiness '+esc(fmt(ready))+'. Next printed departure '+esc(fmt(next[from]))+'; '+destination+' listed at '+esc(fmt(next[to]))+'. Verify the shuttle is running before crossing.</p>':
+ '<p class="trip-urgent">Estimated pickup readiness is at or after the last printed departure. Do not rely on this shuttle for return.</p>');
+}
+function parkedReturn(area,base,day,basis,blocked=false){
  const lodge=accessMap(area)?.bases?.[base];if(!lodge)return '';
  const pair=['palisades','alpine'].includes(area),reports=dayPlanReports();
  const current=basis.mode==='live'&&day===dayPlanToday()&&(pair?['palisades','alpine']:[area]).every(k=>reports[k]?.lifts?.length&&!liftOlder(reports[k])&&!skiClosure(k,day));
@@ -1865,7 +1894,7 @@ function parkedReturn(area,base,day,basis){
  })||[];
  const link=area==='heavenly'?'https://www.skiheavenly.com/explore-the-resort/about-the-resort/getting-here-and-parking.aspx':pair?'https://www.palisadestahoe.com/plan-your-visit/travel-here':'';
  const transit=area==='heavenly'?(['stage','boulder'].includes(base)?'Kingsbury route · Stateline Transit Center to Boulder and Stagecoach.':'California route · Heavenly Village and California Lodge.')+' A connection between the two routes is unverified.':pair?'If the gondola stops, check the shuttle across from Coffeebar in Olympic Valley or outside the Alpine breezeway. Published departures at :20 and :50 can stop in heavy traffic.':'No alternate transport verified.';
- return '<h4>Back to '+esc(lodge)+'</h4><p>'+(!lines.length?'Return unverified for this date. '+(basis.mode==='shut'?'Ski access is closed; do not rely on a ski return or shuttle. ':''):map.zones.some(atRisk)?'Planned return risks a missed lift. ':map.zones.some(z=>z.kind!=='yes'||z.missingCutoff)?'Some returns unverified. ':'Connections reported now only. ')+'Confirm last ride, download and pickup with patrol before crossing.</p>'+(lines.length?'<details><summary>Return by ski area</summary><ul>'+lines.join('')+'</ul></details>':'')+'<p>'+esc(transit)+(link?' <a class="textlink" href="'+esc(link)+'" target="_blank" rel="noopener">Resort shuttle details</a> · Service hours and seats unconfirmed.':'')+'</p>';
+ return '<h4>Back to '+esc(lodge)+'</h4><p>'+(!lines.length?'Return unverified for this date. '+(basis.mode==='shut'?'Ski access is closed; do not rely on a ski return or shuttle. ':''):map.zones.some(atRisk)?'Planned return risks a missed lift. ':map.zones.some(z=>z.kind!=='yes'||z.missingCutoff)?'Some returns unverified. ':'Connections reported now only. ')+'Confirm last ride, download and pickup with patrol before crossing.</p>'+(lines.length?'<details><summary>Return by ski area</summary><ul>'+lines.join('')+'</ul></details>':'')+'<p>'+esc(transit)+(link?' <a class="textlink" href="'+esc(link)+'" target="_blank" rel="noopener">Resort shuttle details</a> · Service hours and seats unconfirmed.':'')+'</p>'+(area==='heavenly'&&['stage','boulder'].includes(base)?kingsburyReturn(base,day,basis,blocked):'');
 }
 function vehicleNotices(row){
  return String(row?.report||'').split(/\n/).filter(line=>/\b(?:trucks?|commercial vehicles?|trailers?|high[- ]profile|towing|except|exempt|oversize|buses|rvs?)\b/i.test(line));
@@ -1879,7 +1908,7 @@ function decisionPanel(area,base,day,roads,parking,weather,basis,report){
  const roadGate=tripRoadGate(legs,area),roadBlocked=/^Closure or hold reported/.test(roadGate);
  const advice=blocked?'No confirmed ski access. Resolve the closure or access issue first.':blizzard||roadBlocked?'Ski-time estimate withheld. '+(blizzard?'A Blizzard Warning applies to the selected day. Check NWS travel guidance. ':'A closure or hold is reported on a tracked road. ')+'Do not assume passage; confirm conditions before leaving.':skiBudget(day,legs);
  const summary=decisionSummary(area,base,day,legs,parking,weather,basis,report,advice);
- return '<article class="card trip-box"><h3>Trip readiness · today’s evidence</h3><p class="trip-road-gate">'+esc(tripRoadGate(legs,area))+'</p>'+parkedReturn(area,base,day,basis)+'<h4>Personal timing estimates</h4><ul class="trip-timing-list">'+advice.split(' • ').map(line=>'<li>'+esc(line)+'</li>').join('')+'</ul><button class="btn light" data-pin-trip="'+esc(summary)+'" data-legs="'+esc(legs.join(','))+'">Save for comparison on this device</button>'+
+ return '<article class="card trip-box"><h3>Trip readiness · today’s evidence</h3><p class="trip-road-gate">'+esc(tripRoadGate(legs,area))+'</p>'+parkedReturn(area,base,day,basis,blocked||blizzard||roadBlocked)+'<h4>Personal timing estimates</h4><ul class="trip-timing-list">'+advice.split(' • ').map(line=>'<li>'+esc(line)+'</li>').join('')+'</ul><button class="btn light" data-pin-trip="'+esc(summary)+'" data-legs="'+esc(legs.join(','))+'">Save for comparison on this device</button>'+
  (items.length?'<details data-check-road="history"><summary>Compare '+items.length+' saved checks · historical only</summary>'+items.map(x=>'<p><strong>'+esc(dateTime(x.at))+' · Shared roads '+esc(legs.filter(r=>x.legs.includes(r)).join(', ')||'none modeled')+'</strong><br>'+esc(x.text)+'</p>').join('')+'<button class="textlink" data-clear-trip>Clear comparisons</button></details>':'')+'</article>';
 }
 function tripPlannerFields(area,base,day){
@@ -1978,6 +2007,7 @@ function renderPlanWorkspace(requested){
  tripChoices.area=area;
  const side={palisades:'valley',alpine:'alpine'}[area],mine=accessBase(area),base=tripChoices.base||mine||side||dayPlanBases(area)[0],day=dayPlanDay();
  tripChoices.base=base;
+ if(area==='heavenly'&&['stage','boulder'].includes(base))loadShuttleTimetable();
  if(!root.querySelector?.('#tripBriefResults')){
   const checked=savedList('checklist',id=>Number.isInteger(id)&&id>=0&&id<4);
   root.innerHTML=tripPlannerFields(area,base,day)+'<div id="tripBriefResults">'+tripBriefMarkup(area,base,day)+'</div>'+
@@ -4456,7 +4486,7 @@ async function loadPassComparison(force=false){
 tsq('#returnPasses')?.addEventListener?.('toggle',()=>loadPassComparison());
 tsq('#passUpdate')?.addEventListener?.('click',()=>loadPassComparison(true));
 function refreshDecisionData(force=false){
- if(state.view==='plan')loadPassComparison(force);
+ if(state.view==='plan'){loadPassComparison(force);if(tripChoices.area==='heavenly'&&['stage','boulder'].includes(tripChoices.base))loadShuttleTimetable(force)}
  loadSnowReports(force);loadSupplemental('forecast',force);loadSupplemental('nevada',force);loadLiftTerrainIfNeeded();loadOperationsNews();
  if(state.view==='weather'){loadLatestSignal(force);loadSupplemental('stations',force);loadStormBrief(force).then(()=>{if(wxState.failed||!wxState.data&&!wxState.busy)loadMapSnowfall(force)})}
 }
