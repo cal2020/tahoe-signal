@@ -1,3 +1,4 @@
+import {datedBulletin} from './caltrans-fixture.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
@@ -12,7 +13,7 @@ test('Caltrans reports preserve restrictions and exclude the Bay Area, but missi
   const u=new URL(url);
   if(u.hostname!=='roads.dot.ca.gov')return new Response('Supplemental source offline',{status:503});
   const body=reports[u.searchParams.get('roadnumber')]||'No traffic restrictions are reported for this area.';
-  return new Response('<p>latest reported as of Friday at 6 PM.</p><p>[IN THE SAN FRANCISCO BAY AREA]</p><p>Is closed at the Bay Bridge.</p><p>[IN THE NORTHERN CALIFORNIA AREA &amp; SIERRA NEVADA]</p><p>'+body+'</p>');
+  return new Response(datedBulletin('<p>[IN THE SAN FRANCISCO BAY AREA]</p><p>Is closed at the Bay Bridge.</p><p>[IN THE NORTHERN CALIFORNIA AREA &amp; SIERRA NEVADA]</p><p>'+body+'</p>'));
  };
  try{
   const d=await (await call('/api/roads')).json();
@@ -52,7 +53,7 @@ test('road polling uses a bounded timeout per source instead of array indexes',a
  globalThis.fetch=async(url,init)=>{
   const host=new URL(url).hostname;
   calls.push([host,deadlines.get(init.signal)]);
-  return host==='roads.dot.ca.gov'?new Response('<p>[IN THE NORTHERN CALIFORNIA AREA &amp; SIERRA NEVADA]</p><p>No traffic restrictions are reported for this area.</p>'):new Response('Offline',{status:503});
+  return host==='roads.dot.ca.gov'?new Response(datedBulletin('<p>[IN THE NORTHERN CALIFORNIA AREA &amp; SIERRA NEVADA]</p><p>No traffic restrictions are reported for this area.</p>')):new Response('Offline',{status:503});
  };
  try{
   const r=await call('/api/roads');

@@ -112,7 +112,7 @@ function californiaSnapshot(bulletin,feed,chp){
  const pointTimes=Object.fromEntries(observedPoints.map(p=>[p.id||checkpointPlace(p),checkpointTime(p)]));
  const current=!bulletin.failedRefresh&&!bulletin.stale&&!['unavailable','loading'].includes(bulletin.status)&&mapFresh(bulletin.fetchedAt,30);
  const checkedPlaces=verified?feed.data.points.filter(p=>p.route===route).map(checkpointPlace):[];
- const evidence={bulletinAt:current?bulletin.fetchedAt:null,bulletinAsOf:bulletin.sourceTime||null,pointsVerified:verified,checkedPlaces,pointTimes,
+ const evidence={bulletinAt:current?(bulletin.publishedAt||bulletin.fetchedAt):null,bulletinAsOf:bulletin.sourceTime||null,pointsVerified:verified,checkedPlaces,pointTimes,
   chpCovered:covered,chpMissing,unverifiedIncidentIds,incidentIds:incidents.map(i=>i.id),conflict:!!match.conflict};
  let status=match.status,source=bulletin.source,text=match.report;
  if(facts.length||match.conflict){
@@ -131,7 +131,7 @@ function californiaSnapshot(bulletin,feed,chp){
  }
  if(!covered&&text!==clearWithGap)text+='\n'+chpGap;
  const observed=match.fetchedAt|| (lines.length?chp.retrievedAt:null);
- return {id,report:text,status,source,...(bulletin.returnReport?{returnReport:{...bulletin.returnReport,fetchedAt:bulletin.fetchedAt}}:{}),...(observed?{fetchedAt:observed}:{}),evidence};
+ return {id,report:text,status,source,sourceTime:bulletin.sourceTime||null,...(bulletin.returnReport?{returnReport:{...bulletin.returnReport,fetchedAt:bulletin.fetchedAt}}:{}),...(observed?{fetchedAt:observed}:{}),evidence};
 }
 function nevadaSnapshot(group,at){
  const now=Date.now(),segments=(group.segments||[]).map(row=>nevadaObservation(row,now));

@@ -1,3 +1,4 @@
+import {datedBulletin} from './caltrans-fixture.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {database} from './database.mjs';
@@ -59,7 +60,7 @@ function roadSources(mode){
   if(mode==='persistent'||mode==='transient'&&key.startsWith('road:')&&count===1)return new Response('Unavailable',{status:503});
   if(key.startsWith('checkpoint:'))return checkpointFixture(key.split(':')[1]);
   if(key.startsWith('dispatch:'))return new Response('<h2>Traffic for '+dispatches[key.split(':')[1]]+'</h2><ul><li></li></ul><a>Back to Top</a>');
-  return new Response('<p>[IN THE NORTHERN CALIFORNIA AREA &amp; SIERRA NEVADA]</p><p>No traffic restrictions are reported for this area.</p>');
+  return new Response(datedBulletin('<p>[IN THE NORTHERN CALIFORNIA AREA &amp; SIERRA NEVADA]</p><p>No traffic restrictions are reported for this area.</p>'));
  };
  return attempts=>{
   const expected=new Map(caRoads.map(id=>['road:'+id,attempts]));

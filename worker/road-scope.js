@@ -188,3 +188,20 @@ export function sameRoadReport(before,after,observed){
  return old.length===next.length&&next.every((n,i)=>n.text===old[i].text&&(!n.times.length||!old[i].times.length||n.times.join()===old[i].times.join()));
 }
 export function pacificStamp(value){const at=new Date(value??NaN);return Number.isFinite(+at)?at.toLocaleString('en-US',{timeZone:'America/Los_Angeles',month:'short',day:'numeric',year:'numeric',hour:'numeric',minute:'2-digit'})+' PT':'not supplied'}
+
+// Highway pages publish their own Pacific as-of time. A successful HTTP
+// read can be a stale cached copy; never date a restriction by retrieval.
+export function bulletinPublishedAt(text,now=Date.now()){
+ const m=String(text).match(/latest reported as of (?:[A-Za-z]+,\s*)?([A-Za-z]+)\s+(\d{1,2})(?:st|nd|rd|th)?[,]?\s+(\d{4})\s+at\s+(\d{1,2}):(\d{2})\s*(AM|PM)\b/i);
+ if(!m)return null;
+ const month=['january','february','march','april','may','june','july','august','september','october','november','december'].indexOf(m[1].toLowerCase()),day=Number(m[2]),year=Number(m[3]),h=Number(m[4]),minute=Number(m[5]);
+ if(month<0||day<1||day>31||h<1||h>12||minute>59)return null;
+ const hour=h%12+(m[6].toUpperCase()==='PM'?12:0),wall=Date.UTC(year,month,day,hour,minute);
+ const formatter=new Intl.DateTimeFormat('en-US',{timeZone:'America/Los_Angeles',year:'numeric',month:'numeric',day:'numeric',hour:'numeric',minute:'numeric',hourCycle:'h23'});
+ for(const offset of [7,8]){
+  const at=wall+offset*3600000,v=Object.fromEntries(formatter.formatToParts(at).map(x=>[x.type,Number(x.value)]));
+  // In the fall-back repeated hour use the earlier possible timestamp.
+  if(v.year===year&&v.month===month+1&&v.day===day&&v.hour===hour&&v.minute===minute&&at<=now+120000)return new Date(at).toISOString();
+ }
+ return null;
+}

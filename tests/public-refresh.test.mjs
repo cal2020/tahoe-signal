@@ -1,3 +1,4 @@
+import {datedBulletin} from './caltrans-fixture.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -87,12 +88,12 @@ const originalFetch=globalThis.fetch;
 const snapshot=stale=>({roads:roadIds.map(id=>({road:id,status:id==='80'?'chains':'clear',report:'Archived '+id,source:'https://archive.example/'+id,observed:stale.includes(id)?'2020-01-01T00:00:00Z':new Date().toISOString()}))});
 const sourceReport='<p>[IN THE NORTHERN CALIFORNIA AREA &amp; SIERRA NEVADA]</p><p>No traffic restrictions are reported for this area.</p>';
 test('a healthy archive response with stale rows directly refreshes only those roads without inventing a storage outage',async()=>{
- const reads=[];globalThis.fetch=async(url)=>{url=String(url);reads.push(url);if(url.startsWith('https://refresh-one.backend.test'))return Response.json(snapshot(['50']));return url.includes('roadscell.php')?new Response(sourceReport):new Response('Unavailable',{status:503})};
+ const reads=[];globalThis.fetch=async(url)=>{url=String(url);reads.push(url);if(url.startsWith('https://refresh-one.backend.test'))return Response.json(snapshot(['50']));return url.includes('roadscell.php')?new Response(datedBulletin(sourceReport)):new Response('Unavailable',{status:503})};
  try{const response=await worker.fetch(new Request('https://tahoe.test/api/roads'),{BACKGROUND_MONITOR_URL:'https://refresh-one.backend.test',MONITOR_SERVICE_TOKEN:'test'});const body=await response.json();assert.equal(response.status,200);assert.equal(body.liveSourceFallback,true);assert.equal(body.archiveAvailable,undefined);assert.equal(body.code,undefined);assert.equal(body.roads[0].report,'Archived 80');assert.equal(body.roads[0].status,'chains');assert.ok(body.roads[1].fetchedAt);assert.equal(body.roads[1].liveSourceFallback,true);assert.equal(body.roads[1].status,'report');assert.match(body.roads[1].report,/checkpoint data is missing/);assert.deepEqual(reads.filter(u=>u.includes('roadscell.php')).map(u=>new URL(u).searchParams.get('roadnumber')),['50'])}finally{globalThis.fetch=originalFetch}
 });
 
 test('failed bounded direct reads retain fresh archive rows and mark stale rows unavailable',async()=>{
- const reads=[];globalThis.fetch=async(url,options)=>{url=String(url);reads.push({url,options});if(url.startsWith('https://refresh-failure.backend.test'))return Response.json(snapshot(['89','267']));if(url.includes('roadnumber=89'))throw Error('Caltrans unavailable');return url.includes('roadscell.php')?new Response(sourceReport):new Response('Offline',{status:503})};
+ const reads=[];globalThis.fetch=async(url,options)=>{url=String(url);reads.push({url,options});if(url.startsWith('https://refresh-failure.backend.test'))return Response.json(snapshot(['89','267']));if(url.includes('roadnumber=89'))throw Error('Caltrans unavailable');return url.includes('roadscell.php')?new Response(datedBulletin(sourceReport)):new Response('Offline',{status:503})};
  try{const body=await (await worker.fetch(new Request('https://tahoe.test/api/roads'),{BACKGROUND_MONITOR_URL:'https://refresh-failure.backend.test',MONITOR_SERVICE_TOKEN:'test'})).json();const good=body.roads.find(r=>r.id==='80'),failed=body.roads.find(r=>r.id==='89'),recovered=body.roads.find(r=>r.id==='267');assert.equal(good.report,'Archived 80');assert.ok(good.fetchedAt);assert.equal(failed.status,'unavailable');assert.equal(failed.fetchedAt,undefined);assert.match(failed.report,/Archived report is over 10 minutes old/);assert.ok(recovered.fetchedAt);assert.equal(recovered.status,'report');assert.equal(reads.filter(r=>r.url.includes('roadnumber=89')).length,2);assert.ok(reads.filter(r=>r.url.includes('roadscell.php')).every(r=>r.options.signal));assert.equal(body.archiveAvailable,undefined)}finally{globalThis.fetch=originalFetch}
 });
 
@@ -134,7 +135,7 @@ test('public and mountain refresh both await snow, forecast grids, operations an
 test('Caltrans template divider preserves westbound truck restriction and chain segment',async()=>{
  const save=globalThis.fetch;
  const html='[IN THE NORTHERN CALIFORNIA AREA & SIERRA NEVADA]<br>Is closed (direction) to all tractor-semitrailers at (location) (county) ----------<br>Is closed westbound to all tractor-semitrailer combinations at Truckee<br>Chains are required from Truckee to Baxter<br>Back to Top<br>Is closed at Reno';
- globalThis.fetch=async url=>String(url).startsWith('https://divider.backend.test')?Response.json(snapshot(['80'])):String(url).includes('roadscell.php')?new Response(html):new Response('Offline',{status:503});
+ globalThis.fetch=async url=>String(url).startsWith('https://divider.backend.test')?Response.json(snapshot(['80'])):String(url).includes('roadscell.php')?new Response(datedBulletin(html)):new Response('Offline',{status:503});
  try{
   const response=await worker.fetch(new Request('https://tahoe.test/api/roads'),{BACKGROUND_MONITOR_URL:'https://divider.backend.test',MONITOR_SERVICE_TOKEN:'test'});
   const row=(await response.json()).roads.find(r=>r.id==='80');
