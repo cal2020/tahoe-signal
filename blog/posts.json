@@ -11,7 +11,7 @@
    {"p": "Check individual lifts and trails for openings, wind holds and closures. A reported resort closure takes priority over yesterday’s lift counts. A daytime high tells you how many lifts were running at that earlier time, not how many are running now. A trail listed open does not prove it is accessible when lifts are stopped. Check tomorrow’s operating outlook for announced closures and weather-dependent reopening plans."},
    {"go": "mountains", "label": "Compare the mountains", "note": "Open a resort for its snow and lift details."},
    {"h": "Plan for the next storm"},
-   {"p": "Forecasts now show snowfall windows for the coming days separately from measured snow. Check the forecast elevation: a lower mountain forecast is not a summit forecast. Look at the next 24 hours and days 2–7 together."},
+   {"p": "In Weather, open Storm forecast to compare the first saved full-storm forecast, the resort’s measured storm total and what is still forecast to fall. Check the elevation and dates: resort storm windows may differ from the NWS warning dates. Look at the next 24 hours and days 2–7 separately, without adding overlapping periods."},
    {"go": "weather", "label": "See the snow forecast", "note": "Check the time range and elevation before comparing totals."}
   ]
  },
@@ -75,7 +75,7 @@
       "p": "Official 24-hour snow and lifts running at the latest check, all times Pacific. Lift counts were sampled between 10:34 and 10:57 AM."
     },
     {
-      "p": "Kirkwood · 7″ at 5:33 AM. 9/12 lifts and 78/110 trails. Heavenly · 4″ at 6:43 AM. 14 → 18/27 lifts and 95/113 trails. Northstar · 3″ at 7:52 AM. 14 → 13/19 lifts and 91/105 trails."
+      "p": "Kirkwood · 7″ at 5:33 AM. 9/12 lifts and 78/110 trails. Heavenly · 4″ at 6:43 AM. 14 → 18/27 lifts and 95/113 trails. Northstar · 3″ at 7:52 AM. 14 → 13/19 lifts and 91/105 trails. Later check: Heavenly’s same Dec 29, 6:43 AM report showed 0″ instead of 4″ for overnight and 24-hour snow. The two figures conflict; neither is a verified correction."
     },
     {
       "p": "Alpine Meadows · 3″ at base and 4″ at mid-mountain at 6:20 AM. 7 → 6/13 lifts including limited service and 39/109 trails. Olympic Valley · 2″ at base and 4″ at mid-mountain at 6:20 AM. 7/26 lifts and 54/187 trails. Upper mountain closed."
