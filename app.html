@@ -2138,13 +2138,18 @@ function skiBudget(day,roads){
  if([b.ticket,b.lot].includes('no'))notes.push('Blocked. Resolve access before relying on this plan.');
  if(Number.isFinite(eta))notes.push('Estimated lot arrival '+stamp(eta)+(eta>target?' · Late. Recheck parking cutoffs and update Arrival.':''));
  if(Number.isFinite(target-n('drive')-n('delay')))notes.push('Leave by '+stamp(target-n('drive')-n('delay')));
- if(Number.isFinite(first))notes.push('Estimated first ride '+stamp(first));
+ const crossing=departure+n('cross')+n('delay'),cutoff=tripInstant(day,b.closureAt);
+ const invalidOrder=n('cross')>n('drive');
+ const unresolved=b.closureAt!==''&&(!Number.isFinite(crossing)||!Number.isFinite(cutoff));
+ const withhold=invalidOrder||unresolved||crossing>=cutoff;
+ if(invalidOrder)notes.push('Check pass time. Crossing falls after arrival. Correct the drive times before relying on this plan.');
+ else if(unresolved)notes.push('Closure timing unknown. Check the closure time and enter departure, drive to pass and road delay (0 if none).');
+ if(withhold)notes.push('Ski-time estimate withheld. Verify the route before leaving.');
+ if(!withhold&&Number.isFinite(first))notes.push('Estimated first ride '+stamp(first));
  if(Number.isFinite(end))notes.push('Start return by '+stamp(end)+' or earlier if resort limits apply.');
- if(Number.isFinite(end-first)&&!(departure+n('cross')+n('delay')>=tripInstant(day,b.closureAt))&&dayPlanDate(first)===day&&![b.ticket,b.lot].includes('no'))notes.push(end<=first?'No time left before return.':Math.floor((end-first)/60000)+' min maximum ski window before further waits or holds. Return route unverified.');
+ if(Number.isFinite(end-first)&&!withhold&&dayPlanDate(first)===day&&![b.ticket,b.lot].includes('no'))notes.push(end<=first?'No time left before return.':Math.floor((end-first)/60000)+' min maximum ski window before further waits or holds. Return route unverified.');
  if(Number.isFinite(first)&&dayPlanDate(first)!==day)notes.push('Arrival does not match the ski date. Check trip times.');
- const crossing=departure+n('cross')+n('delay');
- if(Number.isFinite(crossing)){
-  const cutoff=tripInstant(day,b.closureAt);
+ if(!invalidOrder&&Number.isFinite(crossing)){
   if(Number.isFinite(cutoff))notes.push(crossing>=cutoff?'Crossing at or after your entered closure. Stop and verify an alternative before the junction.':'Estimated crossing before your entered closure. Check for changes before the junction.');
   for(const id of roads.filter(id=>Object.hasOwn(info,id))){
    const r=roadDisplay(state.roads?.find(x=>x.id===id));
@@ -2153,7 +2158,7 @@ function skiBudget(day,roads){
   const road=tripChoices.approach==='west'&&roads.find(r=>['80','50'].includes(r));
   const pass=road&&mapFresh(passPlan.data?.retrievedAt,15)&&passPlan.data.passes?.find(p=>p.road===road&&!p.unavailable);
   const warnings=pass?.warnings?.filter(w=>w.expires>Date.now()&&w.start<crossing+3600000&&w.end>crossing)||[];
-  notes.push(crossing>eta?'Check pass time. Crossing falls after arrival.':'Estimated crossing '+stamp(crossing)+' including all delay · '+(warnings.map(w=>w.event).join(', ')||'verify warnings in pass comparison and NWS.'));
+  notes.push('Estimated crossing '+stamp(crossing)+' including all delay · '+(warnings.map(w=>w.event).join(', ')||'verify warnings in pass comparison and NWS.'));
  }
  return notes.join(' • ');
 }
@@ -3456,7 +3461,7 @@ function pushClientB64(bytes){return btoa(String.fromCharCode(...bytes)).replace
 function pushClientKey(value){return Uint8Array.from(atob(value.replace(/-/g,'+').replace(/_/g,'/')+'='.repeat((4-value.length%4)%4)),c=>c.charCodeAt(0))}
 async function devicePushRequest(action,body,token=pushDeviceToken()){const options={method:body===undefined?'GET':'POST',headers:{...(token?{'X-Tahoe-Push-Key':token}:{}),...(body!==undefined?{'Content-Type':'application/json'}:{})},cache:'no-store',...(body!==undefined?{body:JSON.stringify(body),keepalive:true}:{})};const r=await fetch('/api/push/'+action,options),d=await r.json();if(!r.ok)throw Error(d.error||('Push service returned '+(d.state||r.status)));return d}
 async function pushRegistration(){if(!pushReg)pushReg=navigator.serviceWorker.register('/tahoe-watch-sw.js',{scope:'/'}).catch(e=>{pushReg=null;throw e});await pushReg;return Promise.race([navigator.serviceWorker.ready,new Promise((_,reject)=>setTimeout(()=>reject(Error('Push service worker not ready; reopen Tahoe Signal and try again')),10000))])}
-function devicePushReceipt(d){pushEnabled=d.enabled===true;const detail=d.lastAccepted?' · Push service accepted '+dateTime(d.lastAccepted):'',checked=d.lastChecked?' · Last watch check '+dateTime(d.lastChecked):' · Waiting for first matching source check';devicePushText(pushEnabled?'Background push enabled · '+d.watchCount+' saved watches'+(d.watchCount?checked:' · Add a highway or mountain watch')+detail+(d.testState==='queued'?' · Test queued; close the app now':d.testState==='accepted'?' · Test accepted by push service':d.testState==='uncertain'||d.testState==='rejected'||d.testState==='expired_test'?' · Test not confirmed':'')+(d.deliveryState==='rate_limited'?' · Daily notification limit reached':d.deliveryState==='uncertain'||d.deliveryState==='rejected'?' · Latest delivery not confirmed':''):'Background push off. On-screen watches still work.');devicePushControls()}
+function devicePushReceipt(d){pushEnabled=d.enabled===true;const detail=d.lastAccepted?' · Push service accepted '+dateTime(d.lastAccepted):'',checked=d.lastChecked?' · Last watch check '+dateTime(d.lastChecked):' · Waiting for first matching source check';devicePushText(pushEnabled?'Background push enabled · '+d.watchCount+' saved '+(d.watchCount===1?'watch':'watches')+(d.watchCount?checked:' · Add a highway or mountain watch')+detail+(d.testState==='queued'?' · Test queued; close the app now':d.testState==='accepted'?' · Test accepted by push service':d.testState==='uncertain'||d.testState==='rejected'||d.testState==='expired_test'?' · Test not confirmed':'')+(d.deliveryState==='rate_limited'?' · Daily notification limit reached':d.deliveryState==='uncertain'||d.deliveryState==='rejected'?' · Latest delivery not confirmed':''):'Background push off. On-screen watches still work.');devicePushControls()}
 async function readTestReceipt(){
  const n=tsq('#deviceTestReceipt');if(!n||window.tahoePublicCopy||!window.caches)return;
  try{
