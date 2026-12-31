@@ -36,3 +36,18 @@ test('direction-specific published time comparisons; closure and stale data with
  p.run("tripBudget.startBack='16:30';tripBudget.reserve=''");assert.match(render(),/enter Start transfer/);
  p.clock.now+=31*60000;assert.match(render(),/unavailable or older/);assert.doesNotMatch(render(),/Last printed departure/);
 });
+
+test('deployed Worker bundle serves the timetable endpoint, not just the imported parser',async()=>{
+ const {execFileSync}=await import('node:child_process');
+ execFileSync(process.execPath,['build.mjs']);
+ const {default:worker}=await import('../dist/server/index.js?shuttle-bundle');
+ const before=globalThis.fetch;
+ try{
+  globalThis.fetch=async url=>{assert.equal(String(url),HEAVENLY_SHUTTLE_SOURCE);return new Response(table(rows))};
+  const response=await worker.fetch(new Request('https://site.test/api/shuttle-timetable'),{});
+  assert.equal(response.status,200);
+  const data=await response.json();
+  assert.equal(data.kind,'printed-timetable');assert.equal(data.dateConfirmed,false);
+  assert.deepEqual(data.rows.at(-1),[1020,1035,1050,1055]);
+ }finally{globalThis.fetch=before}
+});
