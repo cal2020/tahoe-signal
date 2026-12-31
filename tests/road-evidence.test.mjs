@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {nvList,fetchNVEvidence,fetchRoadPavement,parseNVEvents,parseNVWeather} from '../worker/road-evidence.js';
-import {roadSnapshot,missingRestrictions} from '../worker/road-snapshot.js';
+import {roadSnapshot,missingRestrictions,coverageOnly} from '../worker/road-snapshot.js';
 import {page} from './page-harness.mjs';
 import {database} from './database.mjs';
 
@@ -590,4 +590,34 @@ test('fresh Nevada list retrieval cannot verify stale hazards, conflicting lanes
  assert.equal(missingRoad.evidence.unverifiedIncidents,1);
  const returned=await fetchNVEvidence(mock([clear],[crash]),db,now+120000);
  assert.equal(snapshot(returned).roads.find(r=>r.id==='nv:I-580').evidence.incidentCovered,true);
+});
+
+test('Gold Ranch westbound all-lanes flag contradicting truck-only details stays a restrictive, unverified closure notice',async t=>{
+ const time=Date.parse('2026-12-31T15:52Z');t.mock.method(Date,'now',()=>time);
+ const row={DT_RowId:'346983',region:'Reno',state:'Nevada',layerName:'Closures',roadwayName:'I-80',direction:'West',locationDescription:'Gold Ranch Rd',eventSubType:'roadClosed',isFullClosure:true,
+  laneDescription:'All lanes blocked - use other routes',startDate:'12/31/26, 7:40 AM',lastUpdated:'12/31/26, 7:41 AM',
+  description:'Road closed on I-80 Westbound Near Gold Ranch Rd. All lanes blocked - use other routes. Start time: 12/31/2026 7:40 AM. Public Details: I-80 Westbound is closed to all trucks. .',comment:'I-80 Westbound is closed to all trucks.'};
+ const event=parseNVEvents([row],time)[0];
+ assert.equal(event.fullClosure,true,'retain the official structured constraint');
+ assert.equal(event.vehicleOnly,false,'do not clear passenger traffic based on the accompanying comment');
+ assert.equal(event.vehicleScopeConflict,true);assert.equal(event.laneConflict,true);assert.equal(event.passageUnverified,true);
+ assert.equal(event.description,row.description);
+ const data=await fetchNVEvidence(mock([road],[row]),null,time);
+ const summary=roadSnapshot([],{},{},data).roads.find(r=>r.id==='nv:I-80');
+ assert.equal(summary.status,'closure');
+ assert.equal(summary.evidence.incidentCovered,false);
+ assert.deepEqual(summary.evidence.possibleBlockageIds,['346983']);
+ assert.match(summary.report,/Closure notice · West · Gold Ranch Rd · All lanes blocked.*Lane\/vehicle reports differ.*treat blockage as constraint/);
+ assert.match(summary.report,/closed to all trucks/);
+ const app=page({now:new Date(time).toISOString()});await app.settle();
+ app.run('supplementalState.nevada={data:'+JSON.stringify(data)+'}');
+ assert.match(app.run("tripRoadGate(['I-80'])"),/Closure or hold reported.*Lane\/vehicle reports differ/);
+ assert.match(app.run('nvEventMarkup('+JSON.stringify(event)+')'),/Conflicting lane\/vehicle reports.*All lanes blocked.*closed to all trucks/s);
+ const earlier={...summary,report:summary.report.replace(' · Lane/vehicle reports differ · treat blockage as constraint','')};
+ assert.equal(coverageOnly(earlier,summary),true,'do not send a second alert for marking the already-present contradiction');
+ assert.equal(app.run('coverageOnly('+JSON.stringify(earlier)+','+JSON.stringify(summary)+')'),true);
+ assert.equal(coverageOnly({...earlier,report:earlier.report.replace('all trucks','commercial vehicles')},summary),false,'raw factual revisions are not formatting');
+ const resolved=parseNVEvents([{...row,isFullClosure:false,laneDescription:'Closed to all trucks',description:'I-80 Westbound is closed to all trucks.'}],time)[0];
+ assert.equal(resolved.fullClosure,false);assert.equal(resolved.vehicleOnly,true);assert.equal(resolved.vehicleScopeConflict,undefined);
+ const stale=parseNVEvents([row],time+30*60000)[0];assert.equal(stale.stale,true);
 });

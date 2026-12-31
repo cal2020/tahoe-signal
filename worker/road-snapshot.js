@@ -78,6 +78,12 @@ export function coverageOnly(old,road){
  // can change with the scoped checkpoint set.
  const id=road.id||road.road;
  const oldRows=old.report.split('\n'),newRows=road.report.split('\n');
+ // When a pre-existing raw 511 event already contained both conflicting
+ // fields, the explicit vehicle-scope warning is a display clarification,
+ // not a second report or physical closure. Every raw fact must still match.
+ if(id?.startsWith('nv:')&&old.status===road.status&&newRows[0]?.includes(' · Lane/vehicle reports differ · treat blockage as constraint')&&
+    JSON.stringify(oldRows)===JSON.stringify(newRows.map((line,i)=>i===0?line.replace(' · Lane/vehicle reports differ · treat blockage as constraint',''):line)))return true;
+
  // The clock passing a planned start, or loss/return of source freshness,
  // does not prove a closure took effect or ended. Suppress repeated alerts
  // for exactly the same schedule; a changed start/end or actual closure

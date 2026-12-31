@@ -1376,6 +1376,8 @@ function nvHeadline(group,failed){
  const reports=current.flatMap(r=>[r.status,...(r.secondary||[])]),partial=missing?' · '+missing+' unknown':!segments.length?' · restrictions unknown':'';
  const conflict=segments.find(r=>nvConstraint(r)==='Observe closure')||segments.find(r=>nvConstraint(r));
  const caution=conflict?' · 511 reports differ · '+nvConstraint(conflict)+' · '+[conflict.direction,conflict.segment].filter(Boolean).join(' · '):'';
+ const conflictClosure=events.find(i=>i.vehicleScopeConflict&&i.fullClosure);
+ if(conflictClosure)return {label:'Closure notice · '+[conflictClosure.direction,conflictClosure.location,conflictClosure.lanes].filter(Boolean).join(' · ')+' · Lane/vehicle reports differ · treat blockage as constraint'+caution+partial,tone:'closure',attention:true,passageUnverified:true};
  const blockage=events.find(i=>i.fullClosure&&i.location&&i.lanes);
  if(blockage)return {label:'Closure notice · '+blockage.direction+' · '+blockage.location+' · '+blockage.lanes+caution+partial,tone:'closure',attention:true};
  if(events.some(i=>i.fullClosure)||reports.some(nvClosed)||conflict&&nvConstraint(conflict)==='Observe closure')return {label:'Closure notice'+caution+partial,tone:'closure',attention:true};
@@ -1545,7 +1547,7 @@ function nvPastEvents(g,failed){
  }
  return [...dedup.values()];
 }
-function nvEventText(i){return [i.description,i.lanes].filter((v,j,a)=>v&&!a.slice(0,j).some(text=>text&&text.toLowerCase().includes(v.toLowerCase()))).join(' · ')||i.type||'Event details not supplied';}
+function nvEventText(i){return [i.vehicleScopeConflict?'Conflicting lane/vehicle reports: treat the more restrictive blockage as the travel constraint until Nevada 511 confirms passage.':'',i.description,i.lanes].filter((v,j,a)=>v&&!a.slice(0,j).some(text=>text&&text.toLowerCase().includes(v.toLowerCase()))).join(' · ')||i.type||'Event details not supplied';}
 function nvEventMarkup(i,route){
  const where=[route?nvDisplay(route):i.roadway,i.direction||'Direction unknown',i.location].filter(Boolean).join(' · ');
  const description=(i.scheduled||i.scheduledStart&&i.stale?nvPlanLabel(i,!!i.prior)+' · ':'')+nvEventText(i);
@@ -1953,6 +1955,12 @@ function coverageOnly(old,road){
  // can change with the scoped checkpoint set.
  const id=road.id||road.road;
  const oldRows=old.report.split('\n'),newRows=road.report.split('\n');
+ // When a pre-existing raw 511 event already contained both conflicting
+ // fields, the explicit vehicle-scope warning is a display clarification,
+ // not a second report or physical closure. Every raw fact must still match.
+ if(id?.startsWith('nv:')&&old.status===road.status&&newRows[0]?.includes(' · Lane/vehicle reports differ · treat blockage as constraint')&&
+    JSON.stringify(oldRows)===JSON.stringify(newRows.map((line,i)=>i===0?line.replace(' · Lane/vehicle reports differ · treat blockage as constraint',''):line)))return true;
+
  // The clock passing a planned start, or loss/return of source freshness,
  // does not prove a closure took effect or ended. Suppress repeated alerts
  // for exactly the same schedule; a changed start/end or actual closure
@@ -2699,8 +2707,8 @@ function tripRoadGate(roads,area){
   }else{
    const g=id==='SR-88'?nv?.data?.approach88:nv?.data?.groups?.find(x=>x.route===id),fail=nv?.failed||!mapFresh(nv?.data?.retrievedAt,30),h=nvHeadline(g,fail),name=id+' NV';
    const vehicle=nvActiveEvents(g,fail).some(i=>i.vehicleOnly)||(g?.segments||[]).some(r=>!nvStale(r)&&vehicleNotices({report:[r.status,...(r.secondary||[])].join(' ')}).length);
-   if(h.tone==='closure')urgent.push(name);
-   if(h.passageUnverified||h.plannedBlockage)passage.push(name+' ('+h.label+')');
+   if(h.tone==='closure')urgent.push(name+(h.passageUnverified?' ('+h.label+')':''));
+   if(h.passageUnverified&&h.tone!=='closure'||h.plannedBlockage)passage.push(name+' ('+h.label+')');
    if(vehicle||['chains','advisory','report'].includes(h.tone)&&!h.passageUnverified&&!h.plannedBlockage)controls.push(name+(vehicle?' (check vehicle limits and exceptions)':''));
    if(fail||!g?.segments?.length||g.segments.some(r=>nvStale(r)||nvUnknown(r))||g?.incidentsAt!==undefined&&!nvIncidentCoverage(g,fail).complete){const listed=nvListedHeadline(g,fail),traffic=nvTrafficCaution(g,fail).replace(/^ · /,'');const reasons=[listed?.label,traffic].filter(Boolean);unverified.push(name+(reasons.length?' ('+reasons.join('; ')+')':''))}
   }
@@ -4904,7 +4912,7 @@ function buildGeoRecords(){
  const nv=supplementalState.nevada;
  if(!nv?.failed&&mapFresh(nv?.data?.retrievedAt,30))for(const g of [...(nv.data.groups||[]),nv.data.approach88].filter(Boolean))for(const i of nvActiveEvents(g,false)){
   if(!geoXY(i.lat,i.lon))continue;
-  records.push({kind:'traffic',name:nvDisplay(g.route)+' · '+i.location,label:i.type+' · '+i.direction,extra:nvEventText(i),known:true,at:i.observedAt,source:i.source,lat:i.lat,lon:i.lon,color:i.fullClosure?'#b84135':'#8a3b75'});
+  records.push({kind:'traffic',name:nvDisplay(g.route)+' · '+i.location,label:(i.vehicleScopeConflict?'Conflicting closure notice':i.type)+' · '+i.direction,extra:nvEventText(i),known:!i.laneConflict,at:i.observedAt,source:i.source,lat:i.lat,lon:i.lon,color:i.fullClosure?'#b84135':'#8a3b75'});
  }
  return records.filter(r=>geoXY(r.lat,r.lon));
 }
