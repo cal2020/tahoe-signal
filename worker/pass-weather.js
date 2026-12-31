@@ -21,6 +21,15 @@ function passMetric(field,start,end,units){
  if(hits.length!==1||p.start>start||p.end<end||!Number.isFinite(p.value))return null;
  return Math.round(p.value*factor);
 }
+// Do not prorate a six-hour accumulation into a made-up hourly rain rate.
+// Only an exactly matching one-hour NWS QPF interval is displayed.
+function passHourlyAmount(field,start,end){
+ const factor=new Map([['wmoUnit:mm',1/25.4],['wmoUnit:in',1],['wmoUnit:m',1000/25.4]]).get(field?.uom);
+ if(!factor||!Array.isArray(field?.values))return null;
+ const hits=field.values.map(snowfallInterval).filter(p=>p&&p.start<end&&p.end>start);
+ const v=hits[0];
+ return hits.length===1&&v.start===start&&v.end===end&&Number.isFinite(v.value)?Math.round(v.value*factor*1000)/1000:null;
+}
 function passHours(p,grid,now){
  const e=p?.elevation;
  const ft=e?.unitCode==='wmoUnit:m'?e.value/.3048:e?.unitCode==='wmoUnit:ft'?e.value:null;
@@ -35,7 +44,8 @@ function passHours(p,grid,now){
   const snowLevelFt=passMetric(extra?.snowLevel,start,end,new Map([['wmoUnit:m',1/.3048],['wmoUnit:ft',1]]));
   const temperatureF=temperature?(h.temperatureUnit==='F'?h.temperature:h.temperature*1.8+32):null;
   const pop=h.probabilityOfPrecipitation,precipChance=pop?.unitCode==='wmoUnit:percent'&&Number.isFinite(pop.value)&&pop.value>=0&&pop.value<=100?pop.value:null;
-  return [{start,end,temperature,temperatureF,daylight:typeof h.isDaytime==='boolean'?h.isDaytime:null,precipChance,wind,gustMph,snowLevelFt,forecast:typeof h.shortForecast==='string'?h.shortForecast.slice(0,150):null}];
+  const precipAmountIn=passHourlyAmount(extra?.quantitativePrecipitation,start,end);
+  return [{start,end,temperature,temperatureF,precipAmountIn,daylight:typeof h.isDaytime==='boolean'?h.isDaytime:null,precipChance,wind,gustMph,snowLevelFt,forecast:typeof h.shortForecast==='string'?h.shortForecast.slice(0,150):null}];
  });
  // Gaps remain unknown. Suppress both sides of overlapping intervals.
  const unique=hours.filter(a=>!hours.some(b=>a!==b&&a.start<b.end&&a.end>b.start));
@@ -147,7 +157,7 @@ const returnSweepTargets=[
  ...Object.entries(returnWeatherPoints).flatMap(([group,rows])=>rows.map(([name])=>({group,id:name,name})))
 ];
 const returnSweepKey=t=>returnSweepPrefix+t.group+':'+t.id;
-const returnCompareFields=['temperatureF','forecast','wind','precipChance','gustMph','snowLevelFt','daylight'];
+const returnCompareFields=['temperatureF','forecast','wind','precipChance','gustMph','snowLevelFt','daylight','precipAmountIn'];
 const rawFields=new Set(['gustMph','snowLevelFt']);
 const knownReturnValue=v=>typeof v==='number'?Number.isFinite(v):typeof v==='boolean'||typeof v==='string'&&v.length>0;
 function returnWarningSignature(rows,now){

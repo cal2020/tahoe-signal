@@ -228,3 +228,13 @@ test('South Lake Tahoe is a distinct US-50 return origin, not the Carson City or
  const a=page({now:stamp(0)});await a.settle();
  assert.match(a.run('departureMarkup("50",null,Date.now())'),/South Lake Tahoe/);
 });
+
+test('hourly QPF only displays exact one-hour accumulation and refuses prorating six-hour totals',async()=>{
+ const d=await fetchPassWeather(async url=>{
+  if(url.includes('/points/'))return {properties:{gridId:'REV',gridX:26,gridY:76}};
+  if(url.includes('/alerts/'))return {features:[]};
+  if(url.endsWith('/forecast/hourly'))return {properties:{updateTime:stamp(-1),elevation:{unitCode:'wmoUnit:ft',value:7239},periods:[period(0),period(1),period(8)]}};
+  return {properties:{updateTime:stamp(-1),quantitativePrecipitation:{uom:'wmoUnit:mm',values:[{validTime:stamp(0)+'/PT1H',value:2.54},{validTime:stamp(1)+'/PT6H',value:12.7},{validTime:stamp(8)+'/PT1H',value:0}]}}};
+ },now,'80');
+ assert.deepEqual(d.passes[0].hours.map(h=>h.precipAmountIn),[.1,null,0]);
+});

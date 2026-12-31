@@ -61,3 +61,50 @@ test('private point and route panels render with honest initial states',()=>{
  assert.equal(p.run('stormPixel(38.12,-122.22)!==null'),true);
  assert.equal(p.run('stormPixel(0,0)'),null);
 });
+
+test('flood watches do not erase low precipitation, and incomplete alerts do not fabricate dry safety',()=>{
+ const p=page({now:new Date(now).toISOString()});
+ const r=plain(p.run(`(()=>{
+  const at=Date.now(),iso=new Date(at).toISOString(),h={start:at,end:at+3600000,precipChance:18,temperatureF:53,gustMph:21,forecast:'Cloudy'};
+  const point={issuedAt:iso,gridIssuedAt:iso,hours:[h],warnings:[{start:at,end:at+3600000,expires:at+3600000,event:'Flood Watch'}]};
+  return [stormRoutePoint(point,at,at),stormRoutePoint({...point,incomplete:true},at,at),stormRoutePoint({...point,hours:[{...h,forecast:'Snow Showers'}]},at,at),stormRoutePoint({...point,hours:[{...h,forecast:'Rain',snowLevelFt:5000}],roadElevationFt:7239,gridElevationDifferenceFt:0},at,at)]
+ })()`));
+ assert.equal(r[0].phase,'lower');assert.equal(r[0].state,'hazard');assert.deepEqual(r[0].warnings,['Flood Watch']);
+ assert.equal(r[1].alertsKnown,false);assert.equal(r[1].phase,'lower');
+ assert.equal(r[2].phase,'snow');assert.equal(r[3].phase,'mixed');
+});
+test('moving trip can exit forecast rain before the pass but unknown or later wintry zones invalidate the candidate',()=>{
+ const p=page({now:new Date(now).toISOString()});
+ const r=plain(p.run(`(()=>{
+  const at=Date.now(),route=stormRoutes['80'],iso=new Date(at).toISOString();
+  const make=(name,phase)=>({name,issuedAt:iso,gridIssuedAt:iso,gridElevationDifferenceFt:0,elevationFt:7239,roadElevationFt:7239,warnings:[],hours:Array.from({length:12},(_,i)=>({start:at+(i-1)*3600000,end:at+i*3600000,temperatureF:name==='Donner Summit'&&i>=6?30:48,forecast:name==='Donner Summit'&&i>=6?'Snow':phase==='rain'?'Rain':'Cloudy',precipChance:phase==='rain'?90:10,gustMph:15,snowLevelFt:name==='Donner Summit'&&i>=6?4500:9000}))});
+  const pts=route.names.map((n,i)=>make(n,i<4?'rain':'lower'));
+  const before=stormRouteScreen(route,pts,at+15*60000,220,'east',at),after=stormRouteScreen(route,pts,at+3*3600000,220,'east',at),missing=stormRouteScreen(route,pts.filter(x=>x.name!=='Auburn'),at+15*60000,220,'east',at),west=stormRouteScreen(route,pts,at+15*60000,220,'west',at);
+  return {before,after,missing,west,rank:stormRank([after,missing,before]).map(x=>x.departure)}
+ })()`));
+ assert.equal(r.before.crossing.kind,'candidate');assert.equal(r.before.crossing.exit.name,'Sacramento');assert.equal(r.before.crossing.passAhead,true);
+ assert.equal(r.before.passTiming.kind,'before');assert.ok(r.before.passTiming.margin>0);
+ assert.equal(r.after.passTiming.kind,'overlap');assert.notEqual(r.after.crossing.kind,'candidate');
+ assert.equal(r.missing.crossing.kind,'unknown');assert.equal(r.rank.length,2);assert.equal(r.rank[0],r.before.departure);
+ assert.equal(r.west.crossing.kind,'not-clear');assert.equal(Object.values(r.before.totals).reduce((a,b)=>a+b,0),220);
+});
+test('radar crossing follows the moving vehicle and does not extrapolate beyond mask or 90 minutes',()=>{
+ const p=page({now:new Date(now).toISOString()});
+ const r=plain(p.run(`(()=>{
+  const at=Date.now(),route=stormRoutes['80'],bounds=stormTileBounds(stormRoutePixel(route,'east',.5)),mask=new Uint8Array(bounds.width*bounds.height);
+  const start=stormRoutePixel(route,'east',0),x=Math.round(start.x-bounds.x*256);
+  for(let y=0;y<bounds.height;y++)for(let i=Math.max(0,x-45);i<x+45;i++)mask[y*bounds.width+i]=1;
+  const radar={at,bounds,mask,motion:{dx:0,dy:0,disagreement:0}};
+  const trip={departure:at,arrival:at+220*60000};
+  const drive=stormRadarDrive(radar,route,'east',trip),late=stormRadarDrive(radar,route,'east',{departure:at+100*60000,arrival:at+320*60000});
+  return {drive,late,far:stormRadarAt(radar,start,at+91*60000),edge:stormRadarAt(radar,{x:0,y:0},at)}
+ })()`));
+ assert.ok(r.drive.rows.some(row=>row.state==='echo'));assert.ok(r.drive.exit);assert.equal(r.late.rows.length,0);assert.equal(r.far,'unknown');assert.equal(r.edge,'unknown');
+});
+test('route display presents comparative matrix, separate hazards, and moving-radar controls',()=>{
+ const p=page({now:new Date(now).toISOString()});
+ p.run(`stormTripState.selected=0;stormTripOutput('',[stormRouteScreen(stormRoutes['80'],[],Date.now(),220,'east')])`);
+ const html=p.elements.get('stormRouteResult').innerHTML;
+ assert.match(html,/No complete weather comparison/);assert.match(html,/Route weather by departure/);assert.match(html,/Cross the band before snow/);assert.match(html,/Moving radar/);assert.match(html,/Alert coverage incomplete/);assert.match(html,/no background notifications/);
+ assert.ok(p.elements.has('stormHorizon'));assert.doesNotMatch(html,/safe to leave|recommended departure/i);
+});
