@@ -8,13 +8,97 @@ const snowVal=v=>{const s=String(v??'').trim().replace(/&quot;|"/g,'');if(/^(?:t
 export function snowTime(s){const date=String(s??'').replace(/^Updated\s*/i,'').replace(/ at /,' ').trim();if(!date)return null;let t=Date.parse(date);if(!/(?:[+-]\d{2}:?\d{2}|Z|P[SD]T)$/i.test(date)){const rough=new Date(date+' UTC');if(!Number.isFinite(+rough))return null;const zone=new Intl.DateTimeFormat('en-US',{timeZone:'America/Los_Angeles',timeZoneName:'shortOffset'}).formatToParts(rough).find(x=>x.type==='timeZoneName')?.value;const offset=Number(zone?.replace('GMT',''));if(!Number.isFinite(offset))return null;t=+rough-offset*3600000}return Number.isFinite(t)?new Date(t).toISOString():null}
 function snowEntry(id,source,issuedAt,stations,extra={}){if(!issuedAt||Date.parse(issuedAt)>Date.now()+300000||!stations.length)throw Error('Source lacks timestamp or measuring station');return {id,source,issuedAt,observedAt:new Date().toISOString(),stale:Date.now()-Date.parse(issuedAt)>12*3600000,previousDay:new Intl.DateTimeFormat('en-CA',{timeZone:'America/Los_Angeles',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(issuedAt))!==new Intl.DateTimeFormat('en-CA',{timeZone:'America/Los_Angeles',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date()),stations,...extra}}
 // Resort forecast widget and dated editorial snow forecast are distinct from measured snow.
-function snowPlain(html){return String(html||'').replace(/<[^>]+>/g,' ').replace(/&nbsp;|&#160;/g,' ').replace(/&amp;/g,'&').replace(/&#39;|&apos;/g,"'").replace(/&quot;/g,'"').replace(/\s+/g,' ').trim()}
+function snowPlain(html){return String(html||'').replace(/<[^>]+>/g,' ').replace(/&nbsp;|&#160;/g,' ').replace(/&amp;/g,'&').replace(/&#39;|&apos;/g,"'").replace(/&quot;/g,'"').replace(/&ndash;|&#8211;/gi,'–').replace(/&mdash;|&#8212;/gi,'—').replace(/\s+/g,' ').trim()}
 function vailJSON(html,key){try{const m=html.match(new RegExp('FR\\.'+key+'\\s*=\\s*(\\[[^\\n]+\\]);'));return m?JSON.parse(m[1]):[]}catch{return []}}
+const forecastPT=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Los_Angeles',year:'numeric',month:'2-digit',day:'2-digit'});
+const forecastMonths=['january','february','march','april','may','june','july','august','september','october','november','december'];
+const forecastWeekdays=['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
+const dateStamp=(y,m,d)=>{const at=new Date(Date.UTC(y,m,d));return at.getUTCFullYear()===y&&at.getUTCMonth()===m&&at.getUTCDate()===d?at.toISOString().slice(0,10):null};
+const hasZone=v=>typeof v==='string'&&/(?:Z|[+-]\d{2}:?\d{2}|P[SD]T)$/i.test(v);
+// A date-only widget target is already a calendar date, not UTC midnight.
+// A zone-less midnight target likewise supplies only a calendar day.
+function widgetTarget(v){
+ if(typeof v!=='string')return null;
+ const calendar=v.match(/^(\d{4})-(\d\d)-(\d\d)(?:T00:00(?::00(?:\.0+)?)?)?$/);
+ if(calendar)return dateStamp(+calendar[1],+calendar[2]-1,+calendar[3]);
+ if(!hasZone(v)||!Number.isFinite(Date.parse(v)))return null;
+ const prefix=v.match(/^(\d{4})-(\d\d)-(\d\d)/);
+ if(prefix&&!dateStamp(+prefix[1],+prefix[2]-1,+prefix[3]))return null;
+ return forecastPT.format(new Date(v));
+}
+// Resolve omitted calendar year only when the printed weekday and local clock
+// independently agree. Never roll a future publication back one year merely
+// because its month/day is ahead of the current date.
+function editorialIssue(date,now){
+ if(!date)return null;
+ const [,weekday,month,day,explicitYear,clock]=date;
+ const m=forecastMonths.findIndex(n=>n===month.toLowerCase()||n.slice(0,3)===month.toLowerCase()),today=forecastPT.format(now),year=+today.slice(0,4);
+ if(m<0)return null;
+ for(const y of explicitYear?[+explicitYear]:[year,year-1]){
+  const stamp=dateStamp(y,m,+day);
+  if(!stamp||forecastWeekdays[new Date(stamp+'T12:00:00Z').getUTCDay()].toLowerCase()!==weekday.toLowerCase())continue;
+  const issuedAt=snowTime(month+' '+day+', '+y+' '+clock);
+  if(!issuedAt||Date.parse(issuedAt)>+now+300000||forecastPT.format(new Date(issuedAt))!==stamp)continue;
+  const rawClock=clock.match(/^(\d{1,2}):(\d\d)\s*([AP]M)$/i);
+  if(!rawClock||+rawClock[1]<1||+rawClock[1]>12||+rawClock[2]>59)continue;
+  const expected=(+rawClock[1]%12+(/^P/i.test(rawClock[3])?12:0))*60+Number(rawClock[2]);
+  const parts=Object.fromEntries(new Intl.DateTimeFormat('en-US',{timeZone:'America/Los_Angeles',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).formatToParts(new Date(issuedAt)).map(p=>[p.type,p.value]));
+  if(Number(parts.hour)*60+Number(parts.minute)!==expected)continue;
+  return issuedAt;
+ }
+ return null;
+}
+// A qualifier before or after a range supplies its target period. Additional
+// ranges inherit "inches" only in the same explicit forecast sentence.
+function editorialAmounts(body,issuedAt){
+ const result=[],sourceDate=forecastPT.format(new Date(issuedAt)),anchor=Date.parse(sourceDate+'T00:00:00Z');
+ const day='(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)';
+ const period='(?:overnight|tonight|'+day+'(?:\\s+(?:night|morning|afternoon|daytime))?)';
+ const beforePeriod=new RegExp('\\b('+period+')\\b','gi'),afterPeriod=new RegExp('^\\s*(?:of\\s+(?:new\\s+)?snow\\s+|(?:of\\s+)?(?:accumulation|snowfall)\\s+|(?:expected|possible)\\s+|on\\s+)?('+period+')\\b','i');
+ const intent=/\b(?:expect(?:ed|ing)?|forecast|possible|predict(?:ed)?|anticipat(?:e|ed))\b/i;
+ const absolute=label=>{
+  if(/^(?:overnight|tonight)$/i.test(label))return sourceDate;
+  const weekday=forecastWeekdays.findIndex(d=>label.toLowerCase().startsWith(d.toLowerCase()));
+  const a=new Date(anchor),offset=(weekday-a.getUTCDay()+7)%7;
+  return new Date(anchor+offset*86400000).toISOString().slice(0,10);
+ };
+ for(const para of String(body||'').matchAll(/<p\b[^>]*>([\s\S]*?)<\/p>/gi)){
+  // Split only at sentence punctuation, not decimals.
+  const sentences=snowPlain(para[1]).split(/(?<=[.!?])\s+(?=[A-Z])/);
+  for(const sentence of sentences){
+   const ranges=[...sentence.matchAll(/(\d+(?:\.\d+)?)\s*(?:to|[-–])\s*(\d+(?:\.\d+)?)\s*(inches?\b|["″])?/gi)];
+   let previousEnd=0,priorInches=false,priorForecast=false;
+   for(let i=0;i<ranges.length;i++){
+    const range=ranges[i],prefix=sentence.slice(previousEnd,range.index),suffix=sentence.slice(range.index+range[0].length,ranges[i+1]?.index??sentence.length);
+    previousEnd=range.index+range[0].length;
+    const after=afterPeriod.exec(suffix),following=after?.[1]||null;
+    const preceding=[...prefix.matchAll(beforePeriod)].at(-1)?.[1]||null;
+    const additional=/\banother\s*$/i.test(prefix);
+    const explicit=!!range[3],inherit=!explicit&&additional&&priorInches&&priorForecast&&!!following;
+    const continuation=/^\s*(?:and|plus)\s*(?:another\s*)?$/i.test(prefix);
+    const expected=intent.test(prefix)||/^\s*(?:of\s+(?:new\s+)?snow\s+)?(?:expected|possible)\b/i.test(suffix)||((additional||continuation)&&priorForecast);
+    if(!expected||(!explicit&&!inherit)||!Number.isFinite(+range[1])||+range[1]>+range[2]){priorInches=false;priorForecast=false;continue}
+    let label=following||preceding;if(!label){priorInches=false;priorForecast=false;continue}
+    const combinedNight=preceding&&following&&/^(?:overnight|tonight)$/i.test(following)&&forecastWeekdays.some(d=>preceding.toLowerCase()===d.toLowerCase());
+    if(combinedNight)label=preceding+' overnight';
+    // Contradictory immediate labels are not the same target. A follow-up
+    // "another" may explicitly introduce a new target after its own range.
+    if(preceding&&following&&!additional&&!combinedNight&&preceding.toLowerCase()!==following.toLowerCase()&&!(/^(?:tonight|overnight)$/i.test(preceding)&&/^(?:tonight|overnight)$/i.test(following)))continue;
+    const normalized=/^(?:overnight|tonight)$/i.test(label)?'Overnight':label[0].toUpperCase()+label.slice(1);
+    result.push({period:normalized,snow:range[1]+'–'+range[2],targetDate:absolute(normalized)});
+    if(after)previousEnd+=after[0].length;
+    priorInches=explicit||inherit;priorForecast=true;
+   }
+  }
+ }
+ return [...new Map(result.map(a=>[JSON.stringify(a),a])).values()];
+}
 export function parseVailForecast(html,now=new Date(),id=null){
  const f=vailJSON(html,'forecasts')[0],location=vailJSON(html,'locations')[0];
- const days=(f?.ForecastData||[]).filter(x=>Number.isFinite(Date.parse(x.Date))).map(x=>({date:x.Date,snowDay:snowVal(x.SnowFallDayStandard),snowNight:snowVal(x.SnowFallNightStandard),weather:x.WeatherShortDescription||null}));
- const realTime=v=>Number.isFinite(Date.parse(v))&&Date.parse(v)>Date.UTC(2000,0,1)&&Date.parse(v)<=+now+300000?v:null;
- const widget=days.length?{days,elevation:snowVal(location?.ElevationStandard),issuedAt:realTime(f.CurrentUpdated)||realTime(f.LastCached),observedAt:now.toISOString()}:null;
+ const days=(f?.ForecastData||[]).flatMap(x=>{const targetDate=widgetTarget(x.Date);return targetDate?[{date:x.Date,targetDate,snowDay:snowVal(x.SnowFallDayStandard),snowNight:snowVal(x.SnowFallNightStandard),weather:x.WeatherShortDescription||null}]:[]});
+ const realTime=v=>hasZone(v)&&Number.isFinite(Date.parse(v))&&Date.parse(v)>Date.UTC(2000,0,1)&&Date.parse(v)<=+now+300000?new Date(v).toISOString():null;
+ // CurrentUpdated / LastCached identify update and cache clocks, not a verified forecast issue.
+ const widget=days.length?{days,elevation:snowVal(location?.ElevationStandard),issuedAt:null,sourceUpdatedAt:realTime(f.CurrentUpdated),sourceCachedAt:realTime(f.LastCached),observedAt:now.toISOString()}:null;
  // Restrict commentary to its own container, including nested divs. A missing
  // section is not proof that the resort published nothing.
  const opening=html.match(/<div\b[^>]*class="[^"]*\bresort_commentary__body\b[^"]*"[^>]*>/i);
@@ -24,9 +108,11 @@ export function parseVailForecast(html,now=new Date(),id=null){
   let depth=1;
   for(const tag of rest.matchAll(/<\/?div\b[^>]*>/gi)){depth+=tag[0][1]==='/'?-1:1;if(!depth){body=rest.slice(0,tag.index);break;}}
  }
+ if(body!==null)body=body.replace(/<!--[\s\S]*?-->|<(script|style)\b[^>]*>[\s\S]*?<\/\1>/gi,' ');
  const headings=[...String(body||'').matchAll(/<(h[1-6]|p|strong)\b[^>]*>([\s\S]*?)<\/\1>/gi)].map(m=>snowPlain(m[2]).replace(/(\d)\s+(st|nd|rd|th)\b/gi,'$1'));
- const datePattern=/^(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday),?\s+([A-Za-z]+)\s+(\d{1,2})(?:st|nd|rd|th)?\s+at\s+(\d{1,2}:\d{2}\s*[AP]M)$/i;
- const date=headings.map(h=>h.match(datePattern)).find(Boolean);
+ const datePattern=/^(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday),?\s+([A-Za-z]+)\s+(\d{1,2})(?:st|nd|rd|th)?(?:,?\s+(20\d{2}))?\s+at\s+(\d{1,2}:\d{2}\s*[AP]M)$/i;
+ const dates=[...new Map(headings.map(h=>h.match(datePattern)).filter(Boolean).map(m=>[m[0].toLowerCase(),m])).values()];
+ const date=dates.length===1?dates[0]:null;
  // A date in "forecast for tomorrow" is the forecast's target, not its
  // publication timestamp. In particular do not turn an old forecast into a
  // current one just because it was retrieved today.
@@ -37,13 +123,8 @@ export function parseVailForecast(html,now=new Date(),id=null){
   if(d.getUTCMonth()===+target[1]-1&&d.getUTCDate()===+target[2])targetDate=d.toISOString().slice(0,10);
  }
  const today=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Los_Angeles',year:'numeric',month:'2-digit',day:'2-digit'}).format(now);
- let issuedAt=null;
- if(date){const year=Number(new Intl.DateTimeFormat('en-US',{timeZone:'America/Los_Angeles',year:'numeric'}).format(now));issuedAt=snowTime(date[1]+' '+date[2]+', '+year+' '+date[3]);if(Date.parse(issuedAt)>+now+300000)issuedAt=snowTime(date[1]+' '+date[2]+', '+(year-1)+' '+date[3]);}
- const amounts=[];
- if(issuedAt){for(const para of body.matchAll(/<p\b[^>]*>([\s\S]*?)<\/p>/gi)){
-  const text=snowPlain(para[1]);const match=text.match(/(?:expect(?:ed)?|forecast|possible|predict(?:ed)?)[^.!?]{0,70}?(\d+(?:\.\d+)?)\s*(?:to|[-–])\s*(\d+(?:\.\d+)?)\s*inches/i);
-  if(!match)continue;const before=text.slice(0,match.index+match[0].length);let period=before.match(/^(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)\s*:/i)?.[1]||(/overnight|tonight/i.test(before)?'Overnight':null);if(period)amounts.push({period,snow:match[1]+'–'+match[2]});
- }}
+ const issuedAt=editorialIssue(date,now);
+ const amounts=issuedAt?editorialAmounts(body,issuedAt):[];
  const calendar=id==='northstar'?northstarWrittenForecast(html,+now):null;
  const narrative=calendar||(issuedAt&&amounts.length?{issuedAt,amounts}:null);
  const writtenCheck={checkedAt:now.toISOString(),status:calendar?'calendar-snowfall':body===null?'section-unverified':!snowPlain(body)?'empty':narrative?'dated-snowfall':targetDate?'target-date':'no-dated-snowfall',targetDate,previousPeriod:!!targetDate&&targetDate<today,...(calendar?{targetDates:[...new Set(calendar.amounts.map(a=>a.targetDate))]}:{})};
