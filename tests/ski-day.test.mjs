@@ -335,3 +335,40 @@ test('partial Mt. Rose status retains known lift and named zone evidence without
  assert.match(html,/Chutes gates · terrain zone Closed → Open/);assert.match(html,/comparison incomplete/);
  assert.doesNotMatch(html,/Zephyr Express · Unknown → Open/);
 });
+
+test('same-clock operation disputes survive an unavailable hour, preserve named evidence and do not count a recovered reading as a new change',async()=>{
+ const db=database(),start=Date.parse('2026-12-31T15:08Z'),source='https://skirose.com/lift-status/',stamp=t=>new Date(t).toISOString();
+ const hourly=(i,issue,status,zone,trailCount=2,otherSource=source)=>{
+  const now=start+i*3600000;
+  const feed=status==null?null:{retrievedAt:stamp(now),reports:[{id:'rose',source:otherSource,issuedAt:stamp(issue),observedAt:stamp(now),lifts:[{id:'nw',name:'Northwest Express',status},{id:'zephyr',name:'Zephyr Express',status:'Scheduled'}],zones:[{name:'Chutes',status:zone}],terrain:{open:trailCount,total:10}}]};
+  return captureResortHour(db,()=>null,()=>feed,now,()=>now);
+ };
+ await hourly(0,start,'Scheduled','Closed');
+ await hourly(1,start,null,null);
+ const recovered=await hourly(2,start,'Open','Open',3);
+ const row=recovered.comparison.rows.find(r=>r.id==='rose'),l=recovered.lifts.find(r=>r.id==='rose');
+ assert.equal(recovered.comparison.state,'partial');
+ assert.equal(recovered.comparison.changes,0);
+ assert.equal(row.liftDisputed,true);assert.equal(row.terrainDisputed,true);
+ assert.equal(row.liftComplete,false);assert.equal(row.terrainComplete,false);
+ assert.equal(l.state,'disputed');assert.equal(l.inventory[0].status,'Open','raw official report is preserved');
+ assert.deepEqual(row.operationConflicts.map(x=>[x.scope,x.name,x.from,x.to]),[['lift','Northwest Express','Scheduled','Open'],['terrain','Chutes','Closed','Open'],['terrain','Trail count','2/10','3/10']]);
+ assert.ok(row.operationConflicts.every(x=>x.previousObservedAt===stamp(start)&&x.observedAt===stamp(start+7200000)));
+ const next=await hourly(3,start,'Open','Open',3);
+ assert.equal(next.lifts.at(-1).state,'stale');assert.equal(next.lifts.at(-1).sameStampConflict,true);assert.equal(next.comparison.changes,0);
+ const fresh=await hourly(4,start+14400000,'Scheduled','Closed',2);
+ assert.equal(fresh.lifts.at(-1).state,'reported');
+ assert.equal(fresh.comparison.rows.at(-1).liftDisputed,undefined);
+ await hourly(5,start,null,null);
+ const rollback=await hourly(6,start+14400000-60000,'Open','Open',3);
+ assert.equal(rollback.lifts.at(-1).state,'stale');assert.equal(rollback.comparison.rows.at(-1).liftRollback.previousIssuedAt,stamp(start+14400000));
+ const newSource=await hourly(7,start+21600000,'Open','Open',3,'https://skirose.com/alternate');
+ assert.equal(newSource.comparison.rows.at(-1).liftRollback,undefined);
+ const ui=page({now:recovered.checkedAt});await ui.settle();
+ ui.run('state.latestError=false;state.latestHourly='+JSON.stringify(recovered));
+ const html=ui.run('wxHourlyReceipt()');
+ assert.match(html,/Mt\. Rose · snow missing · lifts disputed/);
+ assert.match(html,/Northwest Express · Scheduled vs Open · same report time/);
+ assert.match(html,/Chutes · Closed vs Open · same report time/);
+ assert.match(html,/Trail count · 2\/10 vs 3\/10 · same report time/);
+});

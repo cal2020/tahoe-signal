@@ -5665,7 +5665,14 @@ function wxHourlyReceipt(){
   if(r.liftDisputed&&!r.liftChanges.some(x=>x.kind==='disputed'))entries.push(esc('Lift states disputed at the same report time · comparison unverified'));
   for(const z of r.zoneChanges||[])entries.push(esc(z.name+' · terrain zone '+z.from+' → '+z.to+' · '+(z.kind==='disputed'?'Same report timestamp discrepancy · ':'')+dateTime(z.issuedAt)));
   if(r.terrainChange)entries.push(esc('Reported trail count '+r.terrainChange.from+' → '+r.terrainChange.to+' / '+r.terrainChange.total+' · '+(r.terrainChange.kind==='disputed'?'Same report timestamp discrepancy · ':'')+dateTime(r.terrainChange.issuedAt)));
-  if(r.terrainDisputed&&!r.terrainChange)entries.push(esc('Trail counts disputed at the same report time · comparison unverified'));
+  if(r.terrainDisputed&&!r.terrainChange&&!r.zoneChanges?.some(x=>x.kind==='disputed'))entries.push(esc('Terrain states or counts disputed at the same report time · comparison unverified'));
+  // Archived disagreements explain a recovered report without adding to the
+  // count of new changes. Do not duplicate the adjacent-hour detail.
+  for(const x of r.operationConflicts||[]){
+   const inChange=(x.scope==='lift'?r.liftChanges:r.zoneChanges||[]).some(v=>v.kind==='disputed'&&v.name===x.name&&String(v.from)===String(x.from)&&String(v.to)===String(x.to));
+   const inTrail=x.field==='count'&&r.terrainChange?.kind==='disputed'&&x.from===r.terrainChange.from+'/'+r.terrainChange.total&&x.to===r.terrainChange.to+'/'+r.terrainChange.total;
+   if(!inChange&&!inTrail)entries.push(esc(x.name+' · '+(x.field==='openTime'?'Planned opening · ':x.field==='closeTime'?'Planned closing · ':'')+x.from+' vs '+x.to+' · same report time '+dateTime(x.issuedAt)+' · earlier read '+dateTime(x.previousObservedAt)+' · current read '+dateTime(x.observedAt)+' · unverified'));
+  }
   return '<div><strong>'+esc(areaLabel(r.id))+'</strong>'+entries.map(x=>'<div>'+x+'</div>').join('')+'</div>';
  }).join('');
  const volunteer=h.cocorahs?.map(r=>'<div>CoCoRaHS '+esc(r.state)+' · '+esc(r.unavailable?'source unavailable':r.recent+' recent 24h observations'+(r.partial?' · incomplete':'')+(r.conflicts?' · '+r.conflicts+' disputed':''))+(r.latestObservation?' · latest '+esc(dateTime(r.latestObservation)):'')+' · checked '+esc(dateTime(r.checkedAt))+'</div>').join('')||'';
