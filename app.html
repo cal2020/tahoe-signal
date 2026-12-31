@@ -1500,9 +1500,11 @@ async function refresh(){
  if(roadLoadPromise)return roadLoadPromise;const request=refreshRoadReports();roadLoadPromise=request;try{return await request}finally{if(roadLoadPromise===request)roadLoadPromise=null}
 }
 // The Plan covers both drives, not just the old westbound Reno–Vallejo return.
-function planChpCorridors(){
- const routes=typeof tripChoices!=='undefined'&&typeof tripCorridors==='function'&&tripChoices.area?
+function planSelectedCorridors(){
+ return typeof tripChoices!=='undefined'&&typeof tripCorridors==='function'&&tripChoices.area?
   tripCorridors(tripChoices.area,tripChoices.base,tripChoices.approach,tripChoices.origin):[];
+}
+function planChpCorridors(routes=planSelectedCorridors()){
  return [...new Set(routes.filter(id=>Object.hasOwn(info,id)))];
 }
 function renderChp(data){
@@ -1516,8 +1518,8 @@ function renderChpPanels(data,onlyPlan=false){
  const fresh=!data?.unavailable&&(!data?.coverage||data.coverage.some(c=>c.status==='ok')||data.incidents?.length>0)&&mapFresh(data?.retrievedAt,15)&&Array.isArray(data?.incidents);
  for(const [id,title] of [['mountainIncidents','Mountain incidents'],['returnIncidents','Trip incidents · California']]){
   const root=tsq('#'+id);if(!root||onlyPlan&&id!=='returnIncidents')continue;
-  const plan=id==='returnIncidents',corridors=plan?planChpCorridors():[];
-  const matches=i=>plan?(corridors.length?corridors.includes(i.road):Object.hasOwn(info,i.road)):i.scope==='mountain';
+  const plan=id==='returnIncidents',routes=plan?planSelectedCorridors():[],corridors=plan?planChpCorridors(routes):[],nvOnly=routes.length>0&&!corridors.length;
+  const matches=i=>plan?(!nvOnly&&(corridors.length?corridors.includes(i.road):Object.hasOwn(info,i.road))):i.scope==='mountain';
   const rows=fresh?data.incidents.filter(matches):[];
   const failed=fresh?(data.coverage||[]).filter(c=>c.status!=='ok').map(c=>c.name):[];
   const status=fresh?'Checked '+dateTime(data.retrievedAt)+(failed.length?' · Incomplete coverage for '+failed.join(', '):''):'CHP feed unavailable or stale';
@@ -1531,8 +1533,8 @@ function renderChpPanels(data,onlyPlan=false){
   const prior=(data?.priorIncidents||[]).filter(matches).filter(i=>Number.isFinite(Date.parse(i.lastSeenAt))&&Date.now()-Date.parse(i.lastSeenAt)<86400000);
   const older=prior.length?'<details data-refresh-anchor="chp-prior"><summary>'+prior.length+' previously reported incidents · status unknown</summary>'+prior.map(i=>'<p>'+esc(info[i.road]?.label)+' · '+esc(chpTypeLabel(i.type))+' · '+esc(chpPlaceLabel(i.location))+' · last seen '+esc(dateTime(i.lastSeenAt))+' · <a href="https://m.chp.ca.gov/" target="_blank" rel="noopener">Check CHP</a></p>').join('')+'</details>':'';
   root.hidden=false;
-  const scope=plan?'<p><strong>'+(corridors.length?'Selected approach: '+esc(corridors.map(r=>info[r].label).join(' · ')):'All monitored California roads')+'</strong> · Both directions. These are corridor reports, not a calculated route; other roads and local streets may be unmonitored.</p>':'';
-  const markup='<h2>'+title+'</h2>'+scope+'<small>'+esc(status)+'</small>'+detail+older+'<p>'+(fresh&&!failed.length&&data.coverage?.length===4&&!rows.length?'No matching incidents in the available reports. ':'')+'Confirm lane impacts and clearance on <a href="https://quickmap.dot.ca.gov/" target="_blank" rel="noopener">QuickMap</a>.'+(plan?' Check <a href="https://www.nvroads.com/list/events/traffic" target="_blank" rel="noopener">Nevada traffic events</a> for Nevada segments.':'')+'</p>';
+  const scope=plan?'<p><strong>'+(nvOnly?'No California corridors in the selected approach':corridors.length?'Selected approach: '+esc(corridors.map(r=>info[r].label).join(' · ')):'All monitored California roads')+'</strong> · '+(nvOnly?'Check Nevada 511 for the selected corridors. CHP does not cover Nevada.':'Both directions. These are corridor reports, not a calculated route; other roads and local streets may be unmonitored.')+'</p>':'';
+  const markup='<h2>'+title+'</h2>'+scope+'<small>'+esc(status)+'</small>'+detail+older+'<p>'+(fresh&&!nvOnly&&!failed.length&&data.coverage?.length===4&&!rows.length?'No matching incidents in the available reports. ':'')+'Confirm lane impacts and clearance on <a href="https://quickmap.dot.ca.gov/" target="_blank" rel="noopener">QuickMap</a>.'+(plan?' Check <a href="https://www.nvroads.com/list/events/traffic" target="_blank" rel="noopener">Nevada traffic events</a> for Nevada segments.':'')+'</p>';
   if(typeof replaceLiveMarkup==='function')replaceLiveMarkup(root,markup);else root.innerHTML=markup;
  }
 }
@@ -1747,14 +1749,41 @@ const tripArrivalLabel=value=>Number.isFinite(dayPlanMinutes(value))?new Date('2
 function tripArrival(day){
  return dayPlan.arrival?tripArrivalLabel(dayPlan.arrival):day===dayPlanToday()?'Now · '+time(Date.now())+' PT':'Assuming morning arrival';
 }
+const tripLakeNorth=['truckee','tahoe-city','kings-beach','incline','northstar','alpine','palisades','rose'];
+const tripLakeSouth=['south-lake','heavenly','stateline','zephyr','kirkwood'];
+const tripNorthMountains=['northstar','alpine','palisades','rose'];
+function lakeTripCorridors(area,base,start){
+ const nvLodge=base==='stage'||base==='boulder',north=tripLakeNorth.includes(start),south=tripLakeSouth.includes(start),toNorth=tripNorthMountains.includes(area);
+ if(!north&&!south)return null; // Unrecognized origin: retain selected approach only.
+ const append=(...ids)=>[...new Set(ids.flat())];
+ // Both shores are possible for a recognized cross-lake trip. These are
+ // candidate monitored corridors, not a calculated route or a detour recommendation.
+ if(north&&!toNorth||south&&toNorth)return append(
+  start==='kirkwood'?['88']:[],start==='rose'?['SR-431']:[],['50','89','28','US-50','SR-28'],
+  ['truckee','northstar'].includes(start)||area==='northstar'?['267']:[],
+  area==='rose'?['SR-431']:[],area==='kirkwood'?['88']:[],area==='heavenly'&&nvLodge?['SR-207']:[]);
+ if(north){
+  const eastSide=['kings-beach','incline','rose'].includes(start),nvSide=['incline','rose'].includes(start);
+  if(area==='northstar')return append(start==='truckee'||start==='northstar'?[]:eastSide?['28']:['89','28'],nvSide?['SR-28']:[],start==='rose'?['SR-431']:[],['267']);
+  if(area==='alpine'||area==='palisades')return append(start==='northstar'?['267']:[],eastSide?['28']:[],nvSide?['SR-28']:[],start==='rose'?['SR-431']:[],['89']);
+  if(area==='rose')return append(['truckee','northstar'].includes(start)?['267']:[],['alpine','palisades'].includes(start)?['89']:[],start==='incline'||start==='rose'?[]:['28'],['SR-28','SR-431']);
+ }
+ if(south&&area==='kirkwood')return append(['stateline','zephyr'].includes(start)?['US-50','50']:[],['89','88']);
+ if(south&&area==='heavenly')return append(start==='kirkwood'?['88','89']:[],['50'],nvLodge||['stateline','zephyr'].includes(start)?['US-50']:[],nvLodge?['SR-207']:[]);
+ return null;
+}
+function tripNorth89Only(area,origin=tripChoices.origin,approach=tripChoices.approach){
+ return tripNorthMountains.includes(area)&&(['west','east'].includes(approach)||approach==='lake'&&tripLakeNorth.includes(tripOriginArea(origin)));
+}
 function tripCorridors(area,base,approach,origin=tripChoices.origin){
  // Corridor groups only. They deliberately do not assert a through route.
  if(!['west','east','lake'].includes(approach))return [];
  const start=tripOriginArea(origin),fromReno=['reno','sparks'].includes(start),fromCarson=['carson','minden','gardnerville'].includes(start);
+ if(approach==='lake'){const local=lakeTripCorridors(area,base,start);if(local)return local;}
  const nvLodge=base==='stage'||base==='boulder',west=approach==='west',east=approach==='east';
  const truckee=west?['80']:east?['I-80','80']:[];
  switch(area){
- case 'heavenly':return [...(east&&fromReno?['I-580']:[]),...(west?['50',...(nvLodge?['US-50']:[])]:east?['US-50']:['50','US-50']),...(nvLodge?['SR-207']:[])];
+ case 'heavenly':return [...(east&&fromReno?['I-580']:[]),...(west?['50',...(nvLodge?['US-50']:[])]:east?['US-50',...(!nvLodge?['50']:[])]:['50','US-50']),...(nvLodge?['SR-207']:[])];
  case 'northstar':return [...(east&&fromCarson?['I-580']:[]),...truckee,'267'];
  case 'alpine':case 'palisades':return [...(east&&fromCarson?['I-580']:[]),...truckee,'89'];
  case 'kirkwood':return east?[...(fromReno?['I-580']:[]),'SR-88','88']:!west?['89','88']:['88'];
@@ -1762,14 +1791,23 @@ function tripCorridors(area,base,approach,origin=tripChoices.origin){
  default:return [];
  }
 }
+function tripCaRow(id){
+ // Even when the bulletin endpoint omitted this corridor, independent
+ // fresh checkpoints can still report a restriction.
+ const row=state.roads?.find(r=>r.id===id)||{id,status:'unavailable',report:'Current highway report unavailable. Verify with Caltrans.',fetchedAt:null};
+ return roadDisplay(row);
+}
+function tripCaCurrent(row){
+ return !!row&&mapFresh(row.fetchedAt,10)&&(row.pointOnly||!row.stale&&!row.failedRefresh)&&!['unavailable','loading'].includes(row.status);
+}
 function tripRoadMarkup(id,northern=false){
- const ca=Object.hasOwn(info,id),row=ca?roadDisplay(state.roads?.find(r=>r.id===id)):null,nv=supplementalState.nevada,group=id==='SR-88'?nv?.data?.approach88:nv?.data?.groups?.find(g=>g.route===id),
+ const ca=Object.hasOwn(info,id),row=ca?tripCaRow(id):null,nv=supplementalState.nevada,group=id==='SR-88'?nv?.data?.approach88:nv?.data?.groups?.find(g=>g.route===id),
   stamp=ca?row?.fetchedAt:nv?.data?.retrievedAt,source=ca?'https://roads.dot.ca.gov/?roadnumber='+id:'https://www.nvroads.com/roadconditions',
   label=ca?info[id].label+' · CA':id.startsWith('SR-')?id.replace('SR-','NV-'):id+' · NV';
  const age=Date.now()-Date.parse(stamp),current=age>=-300000&&age<(ca?600000:1800000);
  let summary='Status unknown',detail='',urgent=false;
  if(ca){
-  if(current&&row&&(row.pointOnly||!row.stale&&!row.failedRefresh)&&!['unavailable','loading'].includes(row.status)&&row.report){
+  if(tripCaCurrent(row)&&row.report){
    summary=roadStatusLabel(row)||summary;detail=roadEvidence(row);const limits=vehicleNotices(row);if(limits.length){summary+=' · Check vehicle limits';detail='<strong>Vehicle rules and exceptions</strong>'+limits.map(x=>'<p>'+esc(x)+'</p>').join('')+detail}urgent=['chains','closure','hold'].includes(row.status);
    if(id==='89'&&northern){
     const local=(row.points||[]).filter(p=>/Truckee|Olympic Valley|Squaw Valley|Alpine Meadows|Tahoe City/i.test(p.name));
@@ -1789,7 +1827,7 @@ function tripRoadMarkup(id,northern=false){
  }
  const guidance=ca?planChainGuidance(summary):'';
  return '<details data-check-road="'+esc(id)+'"><summary><strong>'+esc(label)+'</strong> <span'+(urgent?' class="trip-urgent"':'')+'>'+esc(summary)+'</span>'+(guidance?'<small class="plan-chain-guidance">'+esc(guidance)+' Follow posted controls; towing and truck rules differ.</small>':'')+'</summary>'+
-  (guidance?chainHelp(summary):'')+(detail||'<p>Check the official report for current restrictions.</p>')+'<small>Last retrieved '+esc(dateTime(stamp))+'</small><a class="textlink" href="'+esc(source)+'" target="_blank" rel="noopener">'+(ca?'Caltrans highway report':'Nevada 511')+'</a></details>';
+  (guidance?chainHelp(summary):'')+(detail||'<p>Check the official report for current restrictions.</p>')+'<small>'+(ca&&row?.pointOnly?'Checkpoint observed ':'Last retrieved ')+esc(dateTime(stamp))+'</small><a class="textlink" href="'+esc(source)+'" target="_blank" rel="noopener">'+(ca?'Caltrans highway report':'Nevada 511')+'</a></details>';
 }
 // Resort-published base or parking destinations, checked Dec 30, 2026. These are not guaranteed spaces.
 const tripParkingGuides={
@@ -1883,23 +1921,52 @@ function surfaceContext(area,day){
 function decisionSummary(area,base,day,roads,parking,weather,basis,report,advice){
  const evidence=roads.map(id=>{
   if(Object.hasOwn(info,id)){
-   const r=roadDisplay(state.roads?.find(x=>x.id===id));
-   return info[id].label+' CA '+(r&&!r.stale&&!r.failedRefresh&&mapFresh(r.fetchedAt,10)?roadStatusLabel(r)+(planChainGuidance(roadStatusLabel(r))?' · '+planChainGuidance(roadStatusLabel(r)):'')+' '+dateTime(r.fetchedAt):'unknown');
+   const r=tripCaRow(id);
+   return info[id].label+' CA '+(tripCaCurrent(r)?roadStatusLabel(r)+(planChainGuidance(roadStatusLabel(r))?' · '+planChainGuidance(roadStatusLabel(r)):'')+' '+dateTime(r.fetchedAt)+(r.pointOnly?' · highway bulletin unavailable':''):'unknown');
   }
   const nv=supplementalState.nevada,g=id==='SR-88'?nv?.data?.approach88:nv?.data?.groups?.find(x=>x.route===id),fail=nv?.failed||!mapFresh(nv?.data?.retrievedAt,30);
   return id+' NV '+nvDisplayLabel(g,fail)+' '+nvCoverageText(g,fail);
  });
  return [liftAreas[area],accessMap(area).bases[base],day,tripChoices.approach,tripArrival(day),dayPlanLevels[dayPlan.level],dayPlan.people===4?'4+ people':'1–3 people',advice,parking.badge,basis.text,report?.issuedAt?dateTime(report.issuedAt):'',basis.mode==='live'?liftCount(report,'Open')+' lifts open':'',supplementalState.forecast?.failed?'Forecast unknown':weather.text,...evidence].filter(Boolean).join(' · ');
 }
+// A full-route closure may be outside the northern ski approach only when
+// every reported closure/hold is explicitly one of the two southern points.
+// Matching merely one southern name in a mixed report is not sufficient.
+function southern89Only(row){
+ const south=name=>/^(?:Emerald Bay|Bliss(?: State)? Park)$/i.test(String(name||'').trim());
+ const points=(row?.points||[]).filter(p=>['RC','HT'].includes(p.status));
+ if(points.some(p=>!south(p.name)))return false;
+ let seen=points.length>0;
+ const place=text=>south(text.replace(/^(?:North|South|East|West) · /i,'').trim());
+ for(const line of String(row?.report||'').split('\n')){
+  if(/^(?:RC|HT) · /i.test(line)){
+   if(!place(line.replace(/^(?:RC|HT) · /i,'')))return false;
+   seen=true;continue;
+  }
+  const heading=line.match(/^Caltrans QuickMap · (?:Closed at|Traffic held at|Check hold at) (.+)$/i);
+  if(heading){if(!heading[1].split(' / ').every(place))return false;seen=true;continue;}
+  // This explicit vehicle-class exception remains in vehicleNotices.
+  const vehicle=line.match(/^Is closed (?:northbound |southbound )?to all tractor-semitrailer combinations\b(.*)$/i);
+  const additional=/\b(?:closed|closure|held|hold)\b/i;
+  if(vehicle&&!additional.test(vehicle[1]))continue;
+  if(!/\b(?:closed|closure|traffic (?:is )?(?:being )?held|hold reported)\b/i.test(line))continue;
+  const segment=line.trim().match(/^Is closed from (?:Emerald Bay|Bliss(?: State)? Park) to (?:Emerald Bay|Bliss(?: State)? Park)(?: \([^)]*\))?(?: - Due to ([^;]+))?$/i);
+  if(segment&&!additional.test(segment[1]||'')){seen=true;continue;}
+  return false;
+ }
+ return seen;
+}
 function tripRoadGate(roads,area){
  const urgent=[],unverified=[],controls=[];
  const nv=supplementalState.nevada;
  for(const id of roads){
   if(Object.hasOwn(info,id)){
-   const r=roadDisplay(state.roads?.find(x=>x.id===id)),name=info[id].label+' CA';
-   if(!r||r.failedRefresh||r.stale||!mapFresh(r.fetchedAt,10)||['loading','unavailable'].includes(r.status)){unverified.push(name);continue}
+   const r=tripCaRow(id),name=info[id].label+' CA';
+   if(!tripCaCurrent(r)){unverified.push(name);continue}
+   if(r.pointOnly)unverified.push(name+' (highway bulletin unavailable)');
+   else if(r.missingControls?.length||r.unverified)unverified.push(name+' (other restrictions unverified)');
    if(vehicleNotices(r).length)controls.push(name+' (check vehicle limits and exceptions)');
-   if(['closure','hold'].includes(r.status)){if(id==='89'&&['alpine','palisades'].includes(area)&&tripChoices.approach!=='lake'&&/Emerald Bay|Bliss/i.test(roadStatusLabel(r)))controls.push(name+' (check exact location)');else urgent.push(name)}
+   if(['closure','hold'].includes(r.status)){if(id==='89'&&tripNorth89Only(area)&&southern89Only(r))controls.push(name+' (check exact location)');else urgent.push(name)}
    else if(['chains','advisory','report'].includes(r.status))controls.push(name);
   }else{
    const g=id==='SR-88'?nv?.data?.approach88:nv?.data?.groups?.find(x=>x.route===id),fail=nv?.failed||!mapFresh(nv?.data?.retrievedAt,30),h=nvHeadline(g,fail),name=id+' NV';
@@ -2018,7 +2085,7 @@ function parkedReturn(area,base,day,basis,blocked=false){
  return '<h4>Back to '+esc(lodge)+'</h4><p>'+(!lines.length?'Return unverified for this date. '+(basis.mode==='shut'?'Ski access is closed; do not rely on a ski return or shuttle. ':''):map.zones.some(atRisk)?'Planned return risks a missed lift. ':map.zones.some(z=>z.kind!=='yes'||z.missingCutoff)?'Some returns unverified. ':'Connections reported now only. ')+'Confirm last ride, download and pickup with patrol before crossing.</p>'+(lines.length?'<details data-check-road="ski-return"><summary>Return by ski area</summary><ul>'+lines.join('')+'</ul></details>':'')+'<p>'+esc(transit)+(link?' <a class="textlink" href="'+esc(link)+'" target="_blank" rel="noopener">Resort shuttle details</a> · Service hours and seats unconfirmed.':'')+'</p>'+(area==='heavenly'&&['stage','boulder'].includes(base)?kingsburyReturn(base,day,basis,blocked):pair?mountaineerReturn(base,day,basis,blocked||!current):area==='northstar'?northstarLotReturn(base,day,basis,blocked||!current):'');
 }
 function vehicleNotices(row){
- return String(row?.report||'').split(/\n/).filter(line=>/\b(?:trucks?|commercial vehicles?|trailers?|high[- ]profile|towing|except|exempt|oversize|buses|rvs?)\b/i.test(line));
+ return String(row?.report||'').split(/\n/).filter(line=>/\b(?:trucks?|commercial vehicles?|trailers?|tractor[- ](?:semi[- ]?)?trailers?|semi[- ]?trailers?|high[- ]profile|towing|except|exempt|oversize|buses|rvs?)\b/i.test(line));
 }
 function decisionPanel(area,base,day,roads,parking,weather,basis,report){
  const legs=roads;
@@ -2092,8 +2159,9 @@ function tripBriefMarkup(area,base,day){
   (backups.length&&!basis.conditional&&!skiClosure(area,day)?'<details data-check-road="fallback"><summary>Alternatives from '+esc(lodge)+'</summary>'+backups.map(b=>'<p>'+esc(b.text)+'</p>').join('')+'</details>':'')+
   '<div class="op-actions"><button type="button" data-trip-lifts class="btn light">Lifts &amp; terrain</button><button type="button" class="textlink" data-go="resort/'+area+'">Mountain report</button></div></article></div>'+
   '<div><article class="card trip-box" data-refresh-anchor="trip-roads"><div class="eyebrow">Roads now</div><h2>Approach to '+esc(lodge)+'</h2>'+tripTravelTime(day)+'<p class="op-note">These are current reports for selected corridors. Check the segments and direction for your drive. Other connecting roads may be unmonitored.</p>'+
-  (roads.includes('89')&&tripChoices.approach!=='lake'?'<p>Truckee approach uses northern SR-89. Emerald Bay and Bliss are south of the ski access turnoffs. Check each restriction’s location.</p>':'')+
-  roads.map(id=>tripRoadMarkup(id,tripChoices.approach!=='lake'||/^Truckee(?:,? CA)?$/i.test(tripChoices.origin))).join('')+
+  (roads.includes('89')&&tripNorth89Only(area)?'<p>Northern SR-89 approach. Emerald Bay and Bliss are south of these ski access turnoffs. Check every restriction’s location.</p>':'')+
+  (tripChoices.approach==='lake'&&lakeTripCorridors(area,base,tripOriginArea(tripChoices.origin))?'<p>Candidate access corridors for your starting area, including possible routes around the lake. Not a detour recommendation.</p>':'')+
+  roads.map(id=>tripRoadMarkup(id,tripNorth89Only(area))).join('')+
   '<div class="op-actions"><a class="btn" data-trip-directions href="'+esc(route)+'" target="_blank" rel="noopener">Directions in Google Maps</a>'+(tripChoices.origin.trim()?'<a class="btn light" data-trip-return-directions href="'+esc(tripDirections(area,base,tripChoices.origin,true))+'" target="_blank" rel="noopener">Return drive</a>':'')+'<button class="textlink" type="button" data-go="roads">All road reports</button></div><small>Verify both route directions and the lot pin in Maps. These links do not confirm an open road, a shuttle or a drive time.</small>'+
   '<small>'+esc(tripOriginExplanation())+' This is a corridor-based trip check, not a navigation or travel-time engine. Google Maps computes the actual route and traffic ETA.</small>'+
   '<div class="op-actions"><a class="textlink" href="https://quickmap.dot.ca.gov/" target="_blank" rel="noopener">Caltrans QuickMap</a><a class="textlink" href="https://www.nvroads.com/roadconditions" target="_blank" rel="noopener">Nevada 511</a></div></article></div></div>';
