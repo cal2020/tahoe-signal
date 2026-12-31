@@ -1,0 +1,136 @@
+import {stormRadarTileTarget} from './storm-radar.js';
+// Fixed public Vallejo point (not a subscriber address) and bounded 2×2
+// mosaic. Capture only when an opted-in background rain watch is active.
+const publicRadarMinute=60000,publicRadarPoint={x:271.865,y:167.047},publicRadarSize=512;
+const publicRadarSchema="CREATE TABLE IF NOT EXISTS storm_radar_skill (issued INTEGER NOT NULL,lead INTEGER NOT NULL,target INTEGER NOT NULL,predicted TEXT NOT NULL,actual TEXT,state TEXT NOT NULL DEFAULT 'pending',PRIMARY KEY(issued,lead))";
+function publicRadarMotion(older,newer,w,h,maxShift=32){
+ if(older?.length!==w*h||newer?.length!==w*h||w<=2*maxShift||h<=2*maxShift)return null;
+ const score=(dx,dy,stride)=>{
+  let both=0,union=0,aCount=0,bCount=0;
+  for(let y=maxShift;y<h-maxShift;y+=stride)for(let x=maxShift;x<w-maxShift;x+=stride){
+   const a=older[(y-dy)*w+x-dx],b=newer[y*w+x];aCount+=a;bCount+=b;both+=a&&b?1:0;union+=a||b?1:0;
+  }
+  return aCount>=15&&bCount>=15&&union?both/union:-1;
+ };
+ let best={score:-1,dx:0,dy:0};
+ for(let dy=-maxShift;dy<=maxShift;dy+=4)for(let dx=-maxShift;dx<=maxShift;dx+=4){
+  const s=score(dx,dy,8);if(s>best.score)best={score:s,dx,dy};
+ }
+ if(best.score<0)return null;
+ let refined={score:-1,dx:0,dy:0};
+ for(let dy=best.dy-3;dy<=best.dy+3;dy++)for(let dx=best.dx-3;dx<=best.dx+3;dx++){
+  if(Math.abs(dx)>maxShift||Math.abs(dy)>maxShift)continue;
+  const s=score(dx,dy,4);if(s>refined.score)refined={score:s,dx,dy};
+ }
+ if(refined.score<.46||Math.abs(refined.dx)>=maxShift||Math.abs(refined.dy)>=maxShift)return null;
+ return refined;
+}
+function publicRadarProject(frames,w,h,target,now=Date.now()){
+ if(!Array.isArray(frames)||frames.length!==3||frames.some(f=>f.mask?.length!==w*h||!Number.isFinite(f.at)))return null;
+ const [a,b,c]=frames,step=b.at-a.at;
+ if(step!==10*publicRadarMinute||c.at-b.at!==step||now-c.at>12*publicRadarMinute||c.at>now+publicRadarMinute)return null;
+ const u=publicRadarMotion(a.mask,b.mask,w,h),v=publicRadarMotion(b.mask,c.mask,w,h);
+ if(!u||!v||Math.hypot(u.dx-v.dx,u.dy-v.dy)>6)return null;
+ const dx=(u.dx+v.dx)/2,dy=(u.dy+v.dy)/2;
+ const disagreement=Math.hypot(u.dx-v.dx,u.dy-v.dy);
+ const buckets=[];
+ for(let mins=0;mins<=120;mins+=5){
+  const at=Math.ceil(now/(5*publicRadarMinute))*5*publicRadarMinute+mins*publicRadarMinute,t=(at-c.at)/step;
+  if(t<0||t>12)continue;
+  const x=Math.round(target.x-dx*t),y=Math.round(target.y-dy*t),radius=Math.ceil(3+Math.max(1,disagreement)*t);
+  if(x-radius<0||x+radius>=w||y-radius<0||y+radius>=h){buckets.push({at,state:'unknown'});continue}
+  let echo=0,total=0;
+  for(let j=-radius;j<=radius;j++)for(let i=-radius;i<=radius;i++)if(i*i+j*j<=radius*radius){echo+=c.mask[(y+j)*w+x+i];total++}
+  buckets.push({at,state:echo===0?'no-echo':echo===total?'echo':'mixed'});
+ }
+ const windows=[];let start=null,end=null;
+ for(const row of [...buckets,{state:'unknown'}]){
+  if(row.state==='no-echo'){if(start===null)start=row.at;end=row.at;continue}
+  if(start!==null&&end-start>=15*publicRadarMinute)windows.push({start,end,minutes:(end-start)/publicRadarMinute});
+  start=end=null;
+ }
+ return {at:c.at,buckets,windows,motion:{dx,dy,agreement:Math.min(u.score,v.score)}};
+}
+// Accept only bounded 256×256 noninterlaced 8-bit RGBA radar PNGs. Unknown
+// formats or truncated/decompression failures are not treated as no echo.
+export async function publicRadarDecodePNG(buffer){
+ const b=new Uint8Array(buffer),view=new DataView(b.buffer,b.byteOffset,b.byteLength);
+ if(b.length<33||b.length>1024*1024||[137,80,78,71,13,10,26,10].some((v,i)=>b[i]!==v)||view.getUint32(8)!==13||String.fromCharCode(...b.slice(12,16))!=='IHDR'||view.getUint32(16)!==256||view.getUint32(20)!==256||b[24]!==8||b[25]!==6||b[26]||b[27]||b[28])throw Error('Unsupported radar PNG');
+ const chunks=[];let bytes=0,end=false;
+ for(let i=8;i+12<=b.length;){const n=view.getUint32(i),type=String.fromCharCode(...b.slice(i+4,i+8));if(n>b.length-i-12)throw Error('Malformed PNG');if(type==='IDAT'){chunks.push(b.slice(i+8,i+8+n));bytes+=n}if(type==='IEND'){end=true;break}i+=n+12}
+ if(!bytes||!end)throw Error('Incomplete radar PNG');
+ const compressed=new Uint8Array(bytes);let offset=0;for(const c of chunks){compressed.set(c,offset);offset+=c.length}
+ const stream=new Blob([compressed]).stream().pipeThrough(new DecompressionStream('deflate')),reader=stream.getReader(),stride=1024,expected=(stride+1)*256,raw=new Uint8Array(expected);offset=0;
+ while(true){const {done,value}=await reader.read();if(done)break;if(offset+value.length>expected){await reader.cancel();throw Error('Oversized radar PNG')}raw.set(value,offset);offset+=value.length}
+ if(offset!==expected)throw Error('Incomplete raster');
+ const pixels=new Uint8Array(stride*256),mask=new Uint8Array(256*256);
+ const paeth=(a,b,c)=>{const p=a+b-c,pa=Math.abs(p-a),pb=Math.abs(p-b),pc=Math.abs(p-c);return pa<=pb&&pa<=pc?a:pb<=pc?b:c};
+ for(let y=0;y<256;y++){const filter=raw[y*(stride+1)];if(filter>4)throw Error('Invalid PNG filter');for(let x=0;x<stride;x++){
+  const i=y*stride+x,a=x>=4?pixels[i-4]:0,b=y?pixels[i-stride]:0,c=y&&x>=4?pixels[i-stride-4]:0;
+  pixels[i]=(raw[y*(stride+1)+1+x]+(filter===1?a:filter===2?b:filter===3?Math.floor((a+b)/2):filter===4?paeth(a,b,c):0))&255;
+  if(x%4===3)mask[(y*stride+x)>>2]=pixels[i]>=128?1:0;
+ }}
+ return {mask,transparent:pixels.some((v,i)=>i%4===3&&v===0)};
+}
+async function publicRadarFrame(at,now,fetcher){
+ const mask=new Uint8Array(publicRadarSize**2);
+ const tiles=await Promise.all([0,1,2,3].map(async i=>{
+  const x=i%2,y=Math.floor(i/2),target=stormRadarTileTarget('https://ridgepop.com/api/storm-radar-tile?at='+at+'&x='+(40+x)+'&y='+(98+y),now);if(!target)throw Error('Invalid tile time');
+  const r=await fetcher(target,{redirect:'error',signal:AbortSignal.timeout(12000),headers:{Accept:'image/png'}});
+  if(!r.ok||!/^image\/png/i.test(r.headers.get('content-type')||'')||Number(r.headers.get('content-length')||0)>1048576)throw Error('Unavailable tile');
+  return {x,y,...await publicRadarDecodePNG(await r.arrayBuffer())}
+ }));
+ if(!tiles.some(t=>t.transparent))throw Error('Radar transparency unverified');
+ for(const t of tiles)for(let j=0;j<256;j++)mask.set(t.mask.subarray(j*256,j*256+256),(t.y*256+j)*publicRadarSize+t.x*256);
+ return {at,mask};
+}
+function publicRadarObserved(frame){
+ const x=Math.round(publicRadarPoint.x),y=Math.round(publicRadarPoint.y);let n=0,echo=0;
+ for(let j=-3;j<=3;j++)for(let i=-3;i<=3;i++)if(i*i+j*j<=9){n++;echo+=frame.mask[(y+j)*publicRadarSize+x+i]}
+ return echo===0?'no-echo':echo===n?'echo':'mixed';
+}
+async function publicRadarTrack(db,frames,receipt){
+ if(!db)return;await db.prepare(publicRadarSchema).bind().run();
+ const latest=frames.at(-1).at;
+ const pending=(await db.prepare("SELECT * FROM storm_radar_skill WHERE state='pending' AND target<=? LIMIT 150").bind(latest+3*publicRadarMinute).all()).results||[];
+ const updates=[];
+ for(const p of pending){
+  const f=frames.filter(f=>f.at>p.issued&&Math.abs(f.at-p.target)<=3*publicRadarMinute).sort((a,b)=>Math.abs(a.at-p.target)-Math.abs(b.at-p.target))[0];
+  if(f){const actual=publicRadarObserved(f);updates.push(db.prepare("UPDATE storm_radar_skill SET actual=?,state=? WHERE issued=? AND lead=? AND state='pending'").bind(actual,['echo','no-echo'].includes(actual)&&['echo','no-echo'].includes(p.predicted)?'matched':'abstained',p.issued,p.lead))}
+  else if(latest>p.target+3*publicRadarMinute)updates.push(db.prepare("UPDATE storm_radar_skill SET state='missing' WHERE issued=? AND lead=? AND state='pending'").bind(p.issued,p.lead));
+ }
+ if(receipt)for(const lead of [15,30,60,90,120]){
+  const b=receipt.buckets.filter(x=>Math.abs(x.at-(receipt.at+lead*publicRadarMinute))<=3*publicRadarMinute).sort((a,b)=>Math.abs(a.at-receipt.at-lead*publicRadarMinute)-Math.abs(b.at-receipt.at-lead*publicRadarMinute))[0];
+  if(b)updates.push(db.prepare("INSERT OR IGNORE INTO storm_radar_skill(issued,lead,target,predicted) VALUES(?,?,?,?)").bind(receipt.at,lead,b.at,b.state));
+ }
+ updates.push(db.prepare("DELETE FROM storm_radar_skill WHERE issued<?").bind(latest-30*86400000));
+ // Bound batches to comfortably fit the D1 prepared statement limit.
+ for(let i=0;i<updates.length;i+=50)await db.batch(updates.slice(i,i+50));
+}
+export async function capturePublicRadar(db,read,now=Date.now(),fetcher=fetch){
+ const metadata=await read('https://mesonet.agron.iastate.edu/data/gis/images/4326/mrms/lcref.json'),latest=Date.parse(metadata?.meta?.end_valid);
+ if(!Number.isFinite(latest)||latest>now+publicRadarMinute||now-latest>12*publicRadarMinute)return null;
+ const at=Math.floor(latest/(2*publicRadarMinute))*2*publicRadarMinute,frames=await Promise.all([at-20*publicRadarMinute,at-10*publicRadarMinute,at].map(t=>publicRadarFrame(t,now,fetcher)));
+ const receipt=publicRadarProject(frames,publicRadarSize,publicRadarSize,publicRadarPoint,now);
+ try{await publicRadarTrack(db,frames,receipt)}catch{}
+ return receipt?{at:receipt.at,windows:receipt.windows,motion:receipt.motion}:null;
+}
+export async function readPublicRadarSkill(db,now=Date.now()){
+ if(!db)return [];
+ try{return (await db.prepare("SELECT lead,COUNT(*) AS captured,SUM(CASE WHEN state='matched' THEN 1 ELSE 0 END) AS matched,SUM(CASE WHEN state='matched' AND actual=predicted THEN 1 ELSE 0 END) AS correct,SUM(CASE WHEN state='matched' AND predicted='no-echo' THEN 1 ELSE 0 END) AS predicted_dry,SUM(CASE WHEN state='matched' AND predicted='no-echo' AND actual='echo' THEN 1 ELSE 0 END) AS false_dry,SUM(CASE WHEN state='abstained' THEN 1 ELSE 0 END) AS abstained,SUM(CASE WHEN state='missing' THEN 1 ELSE 0 END) AS missing FROM storm_radar_skill WHERE issued>=? GROUP BY lead ORDER BY lead").bind(now-30*86400000).all()).results||[]}catch{return []}
+}
+export function normalizeRainWatch(w,now=Date.now()){
+ if(w.area!=='vallejo'||!Number.isSafeInteger(w.expires)||w.expires>now+24*3600000+60000)throw Error('Invalid public rain watch');
+ return w.expires>now?{kind:'rain-break',area:'vallejo',expires:w.expires}:null;
+}
+export function rainWatchSnapshot(w,feeds,now){
+ const r=feeds['rain-break'];if(w.expires<=now||!r||!Number.isFinite(r.at)||now-r.at>12*publicRadarMinute||r.at>now+publicRadarMinute)return null;
+ const window=r.windows?.find(wd=>wd.start>=now&&wd.start<=now+45*publicRadarMinute&&wd.end<=w.expires&&wd.minutes>=15);
+ return {window:window||null,checkedAt:now,radarAt:r.at};
+}
+export function rainWatchChange(w,old,next,now){
+ const a=next?.window,b=old?.window;if(!a||a.start<now||a.end>w.expires||!Number.isFinite(a.minutes))return null;
+ if(b&&a.start<=b.end&&a.end>=b.start)return null;
+ const time=t=>new Date(t).toLocaleTimeString('en-US',{timeZone:'America/Los_Angeles',hour:'numeric',minute:'2-digit'});
+ return {body:'Central Vallejo radar: possible echo-free window '+time(a.start)+'–'+time(a.end)+' PT ('+a.minutes+' min). Experimental; not your exact address or guaranteed dry weather. Check live radar.',url:'/#weather'};
+}

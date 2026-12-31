@@ -1,0 +1,81 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {database} from './database.mjs';
+import {captureStormForecastSkill,stormSkillForecastRows,matchStormGauge,readStormForecastSkill} from '../worker/storm-accuracy.js';
+import {normalizeStormTripWatch,stormTripSnapshot,stormTripChange,stormRoutes,stormRouteScreen,stormTripTiming} from '../worker/storm-trip-monitor.js';
+import {page,plain} from './page-harness.mjs';
+const now=Date.parse('2026-12-31T20:00:00Z'),hour=3600000,stamp=t=>new Date(t).toISOString();
+const point=(t=now)=>({name:'Vacaville',lat:38.3566,lon:-121.9877,elevationFt:100,issuedAt:stamp(t-10000),gridIssuedAt:stamp(t-10000),hours:Array.from({length:72},(_,n)=>({start:t+n*hour,end:t+(n+1)*hour,precipChance:50,precipAmountIn:.1}))});
+const gauge=(t,amount,options={})=>({geometry:{coordinates:[-121.9877,38.3566]},properties:{station:'https://api.weather.gov/stations/KVCB',timestamp:stamp(t),elevation:{unitCode:'wmoUnit:ft',value:100},precipitationLastHour:{unitCode:'wmoUnit:mm',value:amount,qualityControl:'V'},...options}});
+test('prospective forecast skill freezes pre-valid predictions and scores only usable gauge evidence',async()=>{
+ const db=database(),p=point();const first=stormSkillForecastRows(p,now);assert.equal(first.length,6);
+ await captureStormForecastSkill(db,p,async()=>{throw Error('no read expected')},now);
+ await captureStormForecastSkill(db,{...p,hours:p.hours.map(h=>({...h,precipChance:99}))},async()=>({features:[]}),now+1000);
+ const pred=db.sql.prepare("SELECT * FROM storm_forecast_skill WHERE station='KVCB' AND lead=1 AND valid_start=?").get(now+hour);
+ assert.equal(pred.pop,.5);assert.ok(pred.captured<pred.valid_start);
+ await captureStormForecastSkill(db,{...p,unavailable:true},async url=>{assert.match(url,/stations\/KVCB\/observations/);return {features:[gauge(now+2*hour,2.54)]}},now+2*hour+11*60000);
+ const report=await readStormForecastSkill(db,now+2*hour+11*60000),lead=report.leads.find(r=>r.lead===1);
+ assert.equal(report.state,'scored');assert.equal(lead.matched,1);assert.equal(lead.brier,.25);assert.ok(Math.abs(lead.mae)<1e-10);assert.equal(report.calibration[0].observed,1);
+});
+test('gauge matcher rejects missing, wrong station/height/time, non-QC and contradictory readings; confirmed zero is valid',()=>{
+ const p={station:'KVCB',lat:38.3566,lon:-121.9877,elevation:100,valid_end:now};
+ assert.equal(matchStormGauge([gauge(now,null)],p),null);
+ assert.equal(matchStormGauge([gauge(now,2,{station:'https://api.weather.gov/stations/KABC'})],p),null);
+ assert.equal(matchStormGauge([gauge(now,2,{elevation:{unitCode:'wmoUnit:ft',value:900}})],p),null);
+ assert.equal(matchStormGauge([gauge(now+11*60000,2)],p),null);
+ assert.equal(matchStormGauge([gauge(now,2,{precipitationLastHour:{unitCode:'wmoUnit:mm',value:2,qualityControl:'X'}})],p),null);
+ assert.equal(matchStormGauge([gauge(now,2),gauge(now,4)],p),null);
+ assert.equal(matchStormGauge([gauge(now,0)],p).amount,0);
+});
+test('same-issued forecast conflict withdraws historical probability and missing observation does not become dry',async()=>{
+ const db=database(),p=point();await captureStormForecastSkill(db,p,async()=>({features:[]}),now);
+ await captureStormForecastSkill(db,{...p,comparison:{hourlyConflict:true}},async()=>({features:[]}),now+hour);
+ const a=await readStormForecastSkill(db,now+hour);assert.equal(a.leads[0].disputed,1);assert.equal(a.leads[0].matched,0);assert.equal(a.leads[0].brier,null);
+});
+const route=stormRoutes.north;
+const forecast=(at,rain=false)=>route.names.map(name=>({name,issuedAt:stamp(at-10000),gridIssuedAt:stamp(at-10000),gridElevationDifferenceFt:0,roadElevationFt:name==='Donner Summit'?7239:null,elevationFt:1000,warnings:[],hours:Array.from({length:36},(_,i)=>({start:at-hour+i*hour,end:at+i*hour,forecast:rain?'Rain':'Cloudy',temperatureF:50,precipChance:rain?80:10,gustMph:10,snowLevelFt:10000,daylight:true}))}));
+const roads=route.legs.map(l=>({road:l[0],status:'clear',report:'No restrictions',observed:stamp(now)}));
+test('server trip matches browser model; improved windows require verified road and forecast coverage',()=>{
+ const w=normalizeStormTripWatch({route:'north',direction:'east',duration:220,horizon:6,expires:now+6*hour},now);
+ const points=forecast(now,true),old=stormTripSnapshot(w,{'storm-trip':{points},roads},now),next=stormTripSnapshot(w,{'storm-trip':{points:forecast(now)},roads},now);
+ assert.equal(old.eligible,true);assert.equal(next.eligible,true);assert.ok(old.wet-next.wet>=15);assert.match(stormTripChange(w,old,next,now).body,/Forecast window improved/);
+ assert.equal(stormTripChange(w,old,{...next,roadsVerified:false},now),null);
+ assert.equal(stormTripSnapshot(w,{'storm-trip':{points:points.slice(1)},roads},now),null);
+ assert.equal(stormTripChange(w,old,next,w.expires),null);
+ assert.equal(normalizeStormTripWatch({...w,expires:now-1},now),null);
+ const p=page({now:stamp(now)}),backend=stormRouteScreen(route,points,now+hour,220,'east',now),front=plain(p.run('stormRouteScreen(stormRoutes.north,'+JSON.stringify(points)+','+(now+hour)+',220,"east",Date.now())'));
+ assert.deepEqual(plain(backend),front);
+});
+test('fresh directional segment estimation refines checkpoints but leaves total unchanged',()=>{
+ const t={state:'reported',road:'80',direction:'East',from:'Auburn',to:'Colfax',coordinates:[...route.coords[7],...route.coords[8]],minutes:40,issuedAt:stamp(now),recordedAt:stamp(now)};
+ const r=stormTripTiming(route,{rows:[t]},'east',220,now),opposite=stormTripTiming(route,{rows:[t]},'west',220,now);
+ assert.equal(r.used.length,1);assert.ok(Math.abs((r.route.fractions[8]-r.route.fractions[7])*220-40)<.001);assert.equal(r.route.fractions.at(-1),1);assert.equal(opposite.used.length,0);
+ assert.equal(stormTripTiming(route,{rows:[{...t,issuedAt:stamp(now-hour)}]},'east',220,now).used.length,0);
+});
+test('local radar verification records false dry only from a matched later echo; unknown is abstention',()=>{
+ const p=page({now:stamp(now)});const r=plain(p.run(`(()=>{const s={pending:[{issued:Date.now()-15*60000,target:Date.now(),lead:15,state:'no-echo'},{issued:Date.now()-30*60000,target:Date.now(),lead:30,state:'mixed'}],stats:{},lastIssue:null};const mask=new Uint8Array(256*256).fill(1);stormLocalSkillUpdate(s,[{at:Date.now(),mask}],256,256,{x:120,y:120});return s.stats})()`));
+ assert.equal(r[15].falseDry,1);assert.equal(r[15].matched,1);assert.equal(r[30].abstained,1);assert.equal(r[30].matched,0);
+});
+
+test('public radar decoder accepts bounded RGBA and rejects unknown formats',async()=>{
+ const {publicRadarDecodePNG}=await import('../worker/storm-radar-monitor.js');
+ const {deflateSync}=await import('node:zlib');
+ const raw=Buffer.alloc(1025*256);raw[4]=255;
+ const chunk=(type,data)=>{const head=Buffer.alloc(8);head.writeUInt32BE(data.length);head.write(type,4);return Buffer.concat([head,data,Buffer.alloc(4)])};
+ const h=Buffer.alloc(13);h.writeUInt32BE(256);h.writeUInt32BE(256,4);h[8]=8;h[9]=6;
+ const png=Buffer.concat([Buffer.from([137,80,78,71,13,10,26,10]),chunk('IHDR',h),chunk('IDAT',deflateSync(raw)),chunk('IEND',Buffer.alloc(0))]);
+ const r=await publicRadarDecodePNG(png);assert.equal(r.mask[0],1);assert.equal(r.mask[1],0);assert.equal(r.transparent,true);
+ await assert.rejects(publicRadarDecodePNG(png.subarray(0,30)));
+ const malformed=Buffer.from(png);malformed[25]=2;await assert.rejects(publicRadarDecodePNG(malformed));
+});
+test('public rain watch rejects old imagery, expired watches and overlapping repeat windows',async()=>{
+ const {normalizeRainWatch,rainWatchSnapshot,rainWatchChange}=await import('../worker/storm-radar-monitor.js');
+ const w=normalizeRainWatch({kind:'rain-break',area:'vallejo',expires:now+hour,lat:38.1234},now);
+ assert.equal(w.lat,undefined);
+ const f={'rain-break':{at:now-60000,windows:[{start:now+600000,end:now+1800000,minutes:20}]}};
+ const a=rainWatchSnapshot(w,f,now);assert.ok(a.window);assert.match(rainWatchChange(w,null,a,now).body,/not your exact address/);
+ assert.equal(rainWatchChange(w,a,a,now),null);
+ assert.equal(rainWatchSnapshot(w,{'rain-break':{...f['rain-break'],at:now-13*60000}},now),null);
+ assert.equal(rainWatchSnapshot(w,f,now+hour),null);
+ assert.throws(()=>normalizeRainWatch({...w,area:'private'},now));
+});

@@ -1,3 +1,4 @@
+import {captureStormForecastSkill} from './storm-accuracy.js';
 import {avalancheScopeConflict} from './nws-alert-scope.js';
 import {nwsRangeTime} from './forecast-ranges.js';
 import {snowfallInterval} from './observations.js';
@@ -221,7 +222,7 @@ export async function captureReturnWeatherSweep(db,fetchJSON,now=Date.now(),slot
  try{
   row=target.group==='passes'?(await fetchPassWeather(fetchJSON,now,target.id)).passes[0]:(await fetchReturnWeather(fetchJSON,target.group,now,target.name)).points[0];
  }catch{}
- const current={...target,checkedAt,gridId:row?.gridId||null,elevationFt:row?.elevationFt??null,issuedAt:row?.issuedAt||null,gridIssuedAt:row?.gridIssuedAt||null,
+ const current={...target,checkedAt,lat:row?.lat??null,lon:row?.lon??null,roadElevationFt:row?.roadElevationFt??null,gridElevationDifferenceFt:row?.gridElevationDifferenceFt??null,gridId:row?.gridId||null,elevationFt:row?.elevationFt??null,issuedAt:row?.issuedAt||null,gridIssuedAt:row?.gridIssuedAt||null,
   unavailable:!row||!!row.unavailable,incomplete:!row||!!row.incomplete,warnings:row?.warnings||[],hours:row?.hours||[]};
  let prior=null;try{const p=await db.prepare('SELECT payload FROM evidence_cache WHERE cache_key=?').bind(key).first();prior=p?JSON.parse(p.payload):null}catch{}
  current.issueEvidence=returnIssueEvidence(current,prior);
@@ -233,7 +234,8 @@ export async function captureReturnWeatherSweep(db,fetchJSON,now=Date.now(),slot
  await db.prepare(`INSERT INTO evidence_cache(cache_key,payload,observed) VALUES(?,?,?)
  ON CONFLICT(cache_key) DO UPDATE SET payload=excluded.payload,observed=excluded.observed
  WHERE excluded.observed>evidence_cache.observed`).bind(key,JSON.stringify(current),checkedAt).run();
- return {id:target.id,group:target.group,checkedAt,state:current.unavailable?'unavailable':current.comparison.hourlyRollback||current.comparison.gridRollback?'older-issue':current.comparison.hourlyConflict||current.comparison.gridConflict?'disputed':current.incomplete||!current.gridIssuedAt||current.hours.some(h=>!Number.isFinite(h.gustMph)||!Number.isFinite(h.snowLevelFt))?'partial':'reported'};
+ let skill;try{skill=await captureStormForecastSkill(db,current,fetchJSON,now)}catch{skill={state:'unavailable'}}
+ return {id:target.id,group:target.group,checkedAt,skill,state:current.unavailable?'unavailable':current.comparison.hourlyRollback||current.comparison.gridRollback?'older-issue':current.comparison.hourlyConflict||current.comparison.gridConflict?'disputed':current.incomplete||!current.gridIssuedAt||current.hours.some(h=>!Number.isFinite(h.gustMph)||!Number.isFinite(h.snowLevelFt))?'partial':'reported'};
 }
 // Compare only known overlapping values on the exact same grid, elevation,
 // interval and issuance; a revision on another product is not a conflict.
