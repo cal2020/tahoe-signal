@@ -763,7 +763,17 @@ function holdEvidence(previous,feed,route,complete){
  for(const [key,v] of Object.entries(released))if(!mapFresh(v?.end,30))delete released[key];
  return {holdTimes:history,holdReleases:released};
 }
+function bulletinMissing(r){
+ // Saved monitor rows may retain only the report text after a partial read.
+ return r?.evidence?.bulletinAt===null||/^Current highway report unavailable\. Verify with Caltrans\.$/m.test(r?.report||'');
+}
 function roadDisplay(r){
+ const row=roadDisplayEvidence(r);
+ if(!row||!bulletinMissing(r)||['loading','unavailable'].includes(row.status))return row;
+ const label=roadStatusLabel(row);
+ return {...row,bulletinMissing:true,displayLabel:label.includes('highway bulletin unavailable')?label:label+' · highway bulletin unavailable'};
+}
+function roadDisplayEvidence(r){
  const feed=supplementalState.chains,route=info[r?.id]?.label;
  const row=reconcileCheckpointStatus(r,feed,route,base=>roadStatusLabel(base),at=>dateTime(at));
  if(!route||!row||row.status==='loading'||row.displayLabel==='Checkpoints not verified')return row;
@@ -1038,7 +1048,7 @@ function renderSourceFreshness(){
   return row(liftSources[id],name+' · lift report',stamp);
  });
  const row=(url,name,detail)=>'<a class="source-report-row" href="'+esc(url)+'" target="_blank" rel="noopener">'+esc(name)+'<small>'+esc(detail)+'</small></a>';
- panel.innerHTML=(state.roads||[]).map(r=>row(r.source||'https://roads.dot.ca.gov/?roadnumber='+r.id,info[r.id]?.label||r.id,r.fetchedAt?'Observed '+dateTime(r.fetchedAt):'Current report unavailable')).join('')+(liftRowsCurrent()||resorts.map(r=>{const feed=state.resortFeeds?.find(f=>f.id===r.id);return row(r.url,r.name+' official lift report',feed?.lifts?'Source issued '+dateTime(feed.lifts.issuedAt)+' · observed '+dateTime(feed.liftObservedAt)+(feed.liftStale||state.resortLoadState==='error'?' · stale':''):'Current lift data unavailable')})).join('')+row('https://forecast.weather.gov/MapClick.php?lat=39.0968&lon=-120.0324','NWS · South Lake Tahoe forecast',state.weather?.updated?'Forecast issued '+dateTime(state.weather.updated)+' · forecast, not a live resort measurement':'Forecast issue time unavailable')+row('https://quickmap.dot.ca.gov/','Caltrans QuickMap cameras',state.cameraRetrievedAt?'Directory retrieved '+dateTime(state.cameraRetrievedAt)+' · check the image overlay for its own capture time':'Directory not yet retrieved; image age varies')
+ panel.innerHTML=(state.roads||[]).map(r=>row(r.source||'https://roads.dot.ca.gov/?roadnumber='+r.id,info[r.id]?.label||r.id,r.fetchedAt?(bulletinMissing(r)?'Highway bulletin unavailable · other sources checked ':'Observed ')+dateTime(r.fetchedAt):'Current report unavailable')).join('')+(liftRowsCurrent()||resorts.map(r=>{const feed=state.resortFeeds?.find(f=>f.id===r.id);return row(r.url,r.name+' official lift report',feed?.lifts?'Source issued '+dateTime(feed.lifts.issuedAt)+' · observed '+dateTime(feed.liftObservedAt)+(feed.liftStale||state.resortLoadState==='error'?' · stale':''):'Current lift data unavailable')})).join('')+row('https://forecast.weather.gov/MapClick.php?lat=39.0968&lon=-120.0324','NWS · South Lake Tahoe forecast',state.weather?.updated?'Forecast issued '+dateTime(state.weather.updated)+' · forecast, not a live resort measurement':'Forecast issue time unavailable')+row('https://quickmap.dot.ca.gov/','Caltrans QuickMap cameras',state.cameraRetrievedAt?'Directory retrieved '+dateTime(state.cameraRetrievedAt)+' · check the image overlay for its own capture time':'Directory not yet retrieved; image age varies')
   +row('https://www.nvroads.com/roadconditions','Nevada 511 road reports',nvText+(nv?.data?.developerApi==='not configured'?' · Public 511 lists only':nv?.data?.developerApi==='unavailable'?' · Developer feed unavailable':''))
   +row('https://www.nvroads.com/list/events/traffic','Nevada traffic events',!nv?.data||nv.failed||!mapFresh(nv.data.retrievedAt,15)||nv?.data?.coverage?.incidents?.unavailable!==false?'Traffic list unverified':groups.flatMap(g=>nvActiveEvents(g,false)).length+' current listings · check lane status before travel')
   +row('https://www.nvroads.com/list/weatherstations','Nevada roadside weather',!nv?.data||nv.failed||!mapFresh(nv.data.retrievedAt,30)||nv?.data?.coverage?.weather?.unavailable!==false?'Weather feed unverified':coverage(groups.flatMap(g=>list(g.stations)).length,groups.flatMap(g=>list(g.stations)).filter(s=>!s.stale&&mapFresh(s.observedAt,30)).length,'roadside stations'))
@@ -2373,7 +2383,7 @@ function decisionSummary(area,base,day,roads,parking,weather,basis,report,advice
  const evidence=roads.map(id=>{
   if(Object.hasOwn(info,id)){
    const r=tripCaRow(id);
-   return info[id].label+' CA '+(tripCaCurrent(r)?roadStatusLabel(r)+(planChainGuidance(roadStatusLabel(r))?' · '+planChainGuidance(roadStatusLabel(r)):'')+' '+dateTime(r.fetchedAt)+(r.pointOnly?' · highway bulletin unavailable':''):'unknown');
+   return info[id].label+' CA '+(tripCaCurrent(r)?roadStatusLabel(r)+(planChainGuidance(roadStatusLabel(r))?' · '+planChainGuidance(roadStatusLabel(r)):'')+' '+dateTime(r.fetchedAt)+(r.pointOnly&&!r.bulletinMissing?' · highway bulletin unavailable':''):'unknown');
   }
   const nv=supplementalState.nevada,g=id==='SR-88'?nv?.data?.approach88:nv?.data?.groups?.find(x=>x.route===id),fail=nv?.failed||!mapFresh(nv?.data?.retrievedAt,30);
   return id+' NV '+nvDisplayLabel(g,fail)+' '+nvCoverageText(g,fail);
@@ -2432,7 +2442,7 @@ function tripRoadGate(roads,area){
   if(Object.hasOwn(info,id)){
    const r=tripCaRow(id),name=info[id].label+' CA';
    if(!tripCaCurrent(r)){unverified.push(name);continue}
-   if(r.pointOnly)unverified.push(name+' (highway bulletin unavailable)');
+   if(r.pointOnly||r.bulletinMissing)unverified.push(name+' (highway bulletin unavailable)');
    else if(r.missingControls?.length||r.unverified)unverified.push(name+' (other restrictions unverified)');
    const limits=vehicleNotices(r).length>0,closed=['closure','hold'].includes(r.status),southern=closed&&id==='89'&&tripNorth89Only(area)&&southern89Only(r);
    // One advisory per route. Preserve the scope of a vehicle exception and
@@ -2672,7 +2682,7 @@ function lakeShoreOptions(area,base){
   const r=tripCaRow(id),label=info[id].label+' CA';
   if(!tripCaCurrent(r))return label+' · unverified';
   const status=roadStatusLabel(r),text=plainChainLabel(status);
-  const missing=r.pointOnly||r.unverified||r.missingControls?.length;
+  const missing=r.pointOnly||r.bulletinMissing||r.unverified||r.missingControls?.length;
   const blocked=['closure','hold'].includes(r.status)&&!/clos|hold|stopped/i.test(status);
   return label+' · '+(blocked?'Closure or hold reported · ':'')+text+(missing?' · partial report':'');
  };
@@ -4941,7 +4951,7 @@ function sixAreaTable(mode='today'){
   const windText=wind.length?'<span class="wx-flag">'+wind.length+' affected</span>'+wxSmall(liftOlder(r)?'Previous report':'Wind status'):point?.windSpeed&&!supplementalState.forecast?.failed&&!c.point.stale&&mapFresh(c.point.issuedAt,720)?esc(point.windSpeed)+wxSmall('Forecast'):'—';
   const routes={heavenly:['50','207'],kirkwood:['88'],northstar:['80','267'],alpine:['80','89'],palisades:['80','89'],rose:['28','SR-28','431']}[id];
   let approach=routes.map(k=>{const road=Object.hasOwn(info,k)?tripCaRow(k):null;
-   if(road)return '<button data-road="'+k+'">'+esc(info[k].label+(k==='28'?' · CA':''))+'</button> '+esc(tripCaCurrent(road)?plainChainLabel(roadStatusLabel(road))+(road.pointOnly?' · Bulletin unverified':''):road.status==='loading'?'Checking…':'Unverified');
+   if(road)return '<button data-road="'+k+'">'+esc(info[k].label+(k==='28'?' · CA':''))+'</button> '+esc(tripCaCurrent(road)?plainChainLabel(roadStatusLabel(road))+(road.pointOnly&&!road.bulletinMissing?' · Bulletin unverified':''):road.status==='loading'?'Checking…':'Unverified');
    const nv=supplementalState.nevada,g=nv?.data?.groups?.find(x=>x.route===(k.startsWith('SR-')?k:'SR-'+k)),segments=g?.segments||[];
    const nvSummary=!nv?.data||nv.failed||!mapFresh(nv.data.retrievedAt,30)||g?.unavailable||!segments.length?'Unverified':nvDisplayLabel(g,false);
    return '<button data-go="roads">NV-'+k.replace(/^SR-/,'')+'</button> '+esc(nvSummary);
