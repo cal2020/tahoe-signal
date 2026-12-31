@@ -27,8 +27,10 @@ test('a one-road history request returns only that road baseline',async()=>{
  const DB=database();for(const road of ['80','50'])DB.sql.prepare("INSERT INTO road_events(id,road,time,new_status,report,source,kind) VALUES(?,?,?,?,?,?,?)").run('b'+road,road,'2026-12-23T00:00:00.000Z','clear','x','s','baseline');
  const q=road=>archiveHistory({DB},new URL('https://t.test/?since=2026-12-24T00:00:00.000Z&until=2026-12-24T02:00:00.000Z'+road));assert.deepEqual((await q('&road=80')).baseline.map(e=>e.road),['80']);assert.equal((await q('')).baseline.length,2);
 });
-test('a persistently older lift page is accepted after thirty minutes',async()=>{
+test('a persistently older lift page remains historical after thirty minutes',async()=>{
  const DB=database(),cfg={email_enabled:0,roads:'[]',resorts:'[]',resort_kinds:'[]'},at=m=>new Date(Date.parse('2026-12-24T17:00:00Z')+m*60000).toISOString();
  const save=(seen,issued,status)=>recordResortData({DB},{resorts:[{id:'heavenly',observedAt:at(seen),lift:{ok:true,issuedAt:at(issued),open:0,total:1,holds:0,lifts:[{id:'1',name:'A',status,rawStatus:status}]},relay:{ok:false}}]},cfg);
- await save(0,0,'Open');assert.equal((await save(5,-10,'Closed')).changes,0);assert.equal((await save(31,-10,'Closed')).changes,1);
+ await save(0,0,'Open');assert.equal((await save(5,-10,'Closed')).changes,0);assert.equal((await save(31,-10,'Closed')).changes,0);
+ assert.equal(JSON.parse(DB.sql.prepare("SELECT report FROM road_state WHERE road='resort:heavenly'").get().report).issuedAt,at(0));
+ assert.equal((await save(32,32,'Closed')).changes,1,'a genuinely newer publication can recover the feed');
 });
