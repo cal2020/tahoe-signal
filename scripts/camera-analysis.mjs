@@ -37,12 +37,15 @@ export function createCameraAnalysis(){
   const low=quantile(.05),high=quantile(.95),median=quantile(.5);
   const tone=median<28?'Very dark image':median>230?'Very bright image':high-low<40?'Low image contrast':'Distinct light and dark areas';
   const quality=redCount>=6&&redCount<=160&&redBands.size>=2?tone+' · Multiple bright red areas. Check the image for queues or signals':tone;
-  if(previous?.at===at)return label+quality+'. No newer file timestamp.';
+  if(previous?.at===at)return label+quality+'. No newer file timestamp; image may be frozen. Check the source overlay.';
   let comparison='';
   if(previous&&at-previous.at<=maxAge&&at-previous.at>=15000){
-   let changed=0;
-   for(let i=0;i<pixels.length;i++)if(Math.abs(pixels[i]-previous.pixels[i])>=30)changed++;
+   let changed=0,identical=true;
+   for(let i=0;i<pixels.length;i++){const delta=Math.abs(pixels[i]-previous.pixels[i]);if(delta>=30)changed++;if(delta!==0)identical=false}
    comparison=' · '+(changed===0?'No large pixel changes':(changed*100/pixels.length<1?'<1':String(Math.round(changed*100/pixels.length)))+'% of sampled pixels changed')+' since '+stamp(previous.at);
+   // Unchanged sampled brightness is not proof of a frozen camera: a quiet
+   // scene can look identical. A newer file time is not shutter-time proof.
+   if(identical)comparison+=' · Sampled image unchanged; camera may be frozen. Check the source overlay';
   }
   for(const [path,frame] of history)if(now-frame.at>maxAge)history.delete(path);
   if(history.size>=100)history.delete(history.keys().next().value);
