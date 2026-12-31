@@ -23,7 +23,7 @@ function passMetric(field,start,end,units){
 function passHours(p,grid,now){
  const e=p?.elevation;
  const ft=e?.unitCode==='wmoUnit:m'?e.value/.3048:e?.unitCode==='wmoUnit:ft'?e.value:null;
- if(!Number.isFinite(e?.value)||!(ft>0)||!passCurrent(p?.updateTime,now)||!Array.isArray(p.periods))return {unavailable:true,hours:[]};
+ if(!Number.isFinite(e?.value)||!Number.isFinite(ft)||!passCurrent(p?.updateTime,now)||!Array.isArray(p.periods))return {unavailable:true,hours:[]};
  const extra=passCurrent(grid?.updateTime,now)?grid:null;
  const hours=p.periods.flatMap(h=>{
   const start=nwsRangeTime(h?.startTime),end=nwsRangeTime(h?.endTime);
@@ -71,4 +71,29 @@ export async function fetchPassWeather(fetchJSON,now=Date.now()){
   return {...pass,source,...passWarnings(alerts,now),...forecast,gridElevationDifferenceFt:delta,...(nearby?{comparison}: {})};
  }));
  return {retrievedAt:new Date(now).toISOString(),passes};
+}
+
+// Separate corridor reference points let a Sierra pass comparison reflect
+// lower-elevation rain, freezing, wind and flood alerts on the same trip.
+// These are city/corridor forecasts, not observed road or lane conditions.
+const returnWeatherPoints={
+ '80':[['Reno',39.5296,-119.8138],['Truckee',39.3279,-120.1833],['Colfax',39.1007,-120.9533],['Auburn',38.8966,-121.0769],['Roseville',38.7521,-121.2880]],
+ '50':[['Carson City',39.1638,-119.7674],['Meyers',38.8535,-120.0124],['Kyburz',38.7749,-120.2977],['Placerville',38.7296,-120.7985]],
+ 'valley':[['Sacramento',38.5816,-121.4944],['West Sacramento',38.5805,-121.5302],['Davis',38.5449,-121.7405],['Vacaville',38.3566,-121.9877],['Fairfield',38.2494,-122.0400],['Vallejo',38.1041,-122.2566]]
+};
+export async function fetchReturnWeather(fetchJSON,group,now=Date.now()){
+ const safe=async url=>{try{return await fetchJSON(url)}catch{return null}};
+ const points=await Promise.all((returnWeatherPoints[group]||[]).map(async([name,lat,lon])=>{
+  const key=lat.toFixed(4)+','+lon.toFixed(4),source='https://forecast.weather.gov/MapClick.php?lat='+lat+'&lon='+lon;
+  const [point,alerts]=await Promise.all([safe('https://api.weather.gov/points/'+key),safe('https://api.weather.gov/alerts/active?point='+key)]);
+  const p=point?.properties;
+  let forecast={unavailable:true,hours:[]};
+  if(['REV','STO','MTR'].includes(p?.gridId)&&[p.gridX,p.gridY].every(v=>Number.isInteger(v)&&v>=0&&v<1000)){
+   const gridId=p.gridId+'/'+p.gridX+','+p.gridY;
+   const hourly=await safe('https://api.weather.gov/gridpoints/'+gridId+'/forecast/hourly');
+   forecast={...passHours(hourly?.properties,null,+now),gridId};
+  }
+  return {name,lat,lon,source,...passWarnings(alerts,now),...forecast};
+ }));
+ return {group,points,retrievedAt:new Date(now).toISOString()};
 }

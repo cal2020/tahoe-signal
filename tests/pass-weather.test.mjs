@@ -63,3 +63,32 @@ test('Echo Summit nearby elevation comparison is separate and never used as a ro
  const failed=await fetchPassWeather(async url=>{if(url.includes('/93,'))throw Error('outage');return read(url)},now);
  assert.equal(failed.passes[1].comparison,null);assert.equal(failed.passes[1].hours[0].temperature,'28°F');
 });
+
+import {fetchReturnWeather} from '../worker/pass-weather.js';
+test('valley weather uses geographically matched NWS points including MTR, with stale forecasts and missing warnings separate',async()=>{
+ const seen=[];
+ const d=await fetchReturnWeather(async url=>{
+  seen.push(url);
+  if(url.includes('/points/'))return {properties:{gridId:url.includes('38.1041')?'MTR':'STO',gridX:url.includes('38.1041')?3:9,gridY:76}};
+  if(url.includes('/alerts/')){if(url.includes('38.2494'))throw Error('no alert feed');return {features:url.includes('38.1041')?[{properties:{status:'Actual',onset:stamp(0),ends:stamp(2),expires:stamp(2),event:'Flood Warning'}}]:[]};}
+  return {properties:{updateTime:stamp(-1),elevation:{unitCode:'wmoUnit:m',value:0},periods:[{...period(0),temperature:39,shortForecast:'Heavy Rain'}]}};
+ },'valley',now);
+ assert.deepEqual(d.points.map(p=>p.name),['Sacramento','West Sacramento','Davis','Vacaville','Fairfield','Vallejo']);
+ assert.equal(d.points.at(-1).gridId,'MTR/3,76');assert.equal(d.points.at(-1).elevationFt,0);
+ assert.equal(d.points.at(-1).warnings[0].event,'Flood Warning');
+ assert.equal(d.points[4].incomplete,true);
+ assert.equal(d.points[4].hours[0].forecast,'Heavy Rain');
+ assert.equal(seen.length,18);
+ const a=page({now:stamp(0)});await a.settle();a.run('corridorPlan.data.valley='+JSON.stringify(d));
+ const html=a.run('corridorWeatherMarkup(Date.now())');
+ assert.match(html,/Vallejo.*Flood Warning.*Heavy Rain.*0 ft grid.*NWS forecast/s);
+ assert.match(html,/Fairfield.*Alert coverage incomplete.*Vallejo/s);
+ assert.doesNotMatch(html,/safe to leave|road clear/i);
+ a.clock.now+=20*60000;
+ assert.doesNotMatch(a.run('corridorWeatherMarkup(Date.now())'),/Flood Warning|Heavy Rain/);
+ const fail=await fetchReturnWeather(()=>{throw Error('offline')},'50',now);
+ assert.deepEqual(fail.points.map(p=>p.name),['Carson City','Meyers','Kyburz','Placerville']);
+ assert.ok(fail.points.every(p=>p.unavailable&&p.incomplete));
+ const north=await fetchReturnWeather(()=>null,'80',now);
+ assert.deepEqual(north.points.map(p=>p.name),['Reno','Truckee','Colfax','Auburn','Roseville']);
+});

@@ -469,7 +469,7 @@ html{scroll-padding-top:145px}
  <details class="wx-section" id="wxArchive"><summary>Forecast history</summary><p class="wx-note">Each entry keeps its original grid, elevation, issue time and forecast window. Revisions compare identical intervals only. Shared history includes recent captures and the first complete pre-storm issue saved for each active alert. Older device records are labeled separately.</p><div id="wxHistoryRows"></div></details>
  <div class="card large-pad" id="resortOutlook"></div>
 </section>
-<section class="view" id="view-plan"><div class="wx-heading"><h1>Plan my trip</h1><button class="btn light" data-go="weather">Weather &amp; storms</button></div><details class="card trip-box" id="returnPasses"><summary><strong>Compare I-80 and US-50 pass weather</strong></summary><p>Choose your estimated arrival hour at each pass in Pacific time. These are forecasts at the passes. The app does not calculate drive times or certify a safe departure. See the trip incident list for reported conditions in both directions.</p><div id="passComparison" class="trip-grid"></div><p>Check the mountain and valley segments again before departure. Current restrictions may change before arrival.</p><div class="op-actions"><a href="https://quickmap.dot.ca.gov/" class="textlink" target="_blank" rel="noopener">Caltrans QuickMap</a><a href="https://www.nvroads.com/roadconditions" class="textlink" target="_blank" rel="noopener">Nevada 511</a><button class="btn light" id="passUpdate">Refresh pass forecasts</button></div></details><div id="planWorkspace"></div><section id="returnIncidents" class="card large-pad" hidden></section></section>
+<section class="view" id="view-plan"><div class="wx-heading"><h1>Plan my trip</h1><button class="btn light" data-go="weather">Weather &amp; storms</button></div><details class="card trip-box" id="returnPasses"><summary><strong>Compare I-80 and US-50 pass weather</strong></summary><p>Choose your estimated arrival hour at each pass in Pacific time. These are forecasts at the passes. The app does not calculate drive times or certify a safe departure. See the trip incident list for reported conditions in both directions.</p><div id="passComparison" class="trip-grid"></div><details id="returnWeather"><summary><strong>Reno to Vallejo corridor weather</strong></summary><p>Compare reference locations at the same Pacific hour. Travel and arrival times vary. Forecasts do not confirm road conditions.</p><div id="returnWeatherPoints"></div><button class="btn light" id="returnWeatherUpdate">Refresh corridor forecasts</button></details><p>Check the mountain and valley segments again before departure. Current restrictions may change before arrival.</p><div class="op-actions"><a href="https://quickmap.dot.ca.gov/" class="textlink" target="_blank" rel="noopener">Caltrans QuickMap</a><a href="https://www.nvroads.com/roadconditions" class="textlink" target="_blank" rel="noopener">Nevada 511</a><button class="btn light" id="passUpdate">Refresh pass forecasts</button></div></details><div id="planWorkspace"></div><section id="returnIncidents" class="card large-pad" hidden></section></section>
 <section class="view" id="view-more"><div class="view-title"><h1>More</h1></div>
  <div class="more-list">
  <button data-go="lifts"><svg class="ico"><use href="#i-mountain"/></svg><span>Lifts &amp; terrain<small>Lift status, holds and open trails</small></span></button>
@@ -5553,6 +5553,48 @@ async function loadStormBrief(force=false){
  wxState.pending=read;try{return await read}finally{if(wxState.pending===read)wxState.pending=null}
 }
 const passPlan={hours:{},checked:0,data:null,busy:false};
+const corridorPlan={group:'valley',hour:null,checked:{},data:{},busy:{}};
+const corridorLabels={'80':'I-80 · Reno to Roseville','50':'US-50 · Carson City to Placerville',valley:'Sacramento to Vallejo'};
+function corridorWeatherMarkup(now){
+ const floor=Math.floor(now/3600000)*3600000,selected=corridorPlan.hour??floor,group=corridorPlan.group;
+ const data=corridorPlan.data[group],fresh=mapFresh(data?.retrievedAt,15),expired=selected<floor;
+ const stamp=t=>dateTime(new Date(t).toISOString());
+ const rows=fresh?(data.points||[]).map(p=>{
+  const h=!expired&&!p.unavailable&&mapFresh(p.issuedAt,720)?p.hours?.find(x=>x.start===selected&&x.end===selected+3600000):null;
+  const warnings=(p.warnings||[]).filter(a=>!expired&&a.expires>now&&a.start<selected+3600000&&a.end>selected);
+  const alertGap=p.incomplete||p.warnings?.some(a=>a.expires<=now);
+  return '<article><strong>'+esc(p.name)+'</strong>'+
+   warnings.map(a=>'<div class="trip-urgent">'+esc(a.event)+' · '+esc(stamp(a.start))+' – '+esc(stamp(a.end))+'</div>').join('')+
+   '<div>'+esc(h?[h.forecast||'Conditions unavailable',h.temperature||'Temperature unavailable',h.wind?'Wind '+h.wind:'Wind unavailable'].join(' · '):'Hourly forecast unavailable')+'</div>'+
+   (alertGap?'<small>Alert coverage incomplete. Verify with NWS.</small>':'')+
+   '<small style="display:block">'+(h?esc(p.elevationFt.toLocaleString('en-US')+' ft grid · Issued '+dateTime(p.issuedAt))+' · ':'')+wxLink(p.source,'NWS forecast')+'</small></article>';
+ }).join(''):'<p>'+esc(corridorPlan.busy[group]?'Checking NWS…':'Current corridor forecast unavailable. Refresh to check.')+'</p>';
+ return '<label>Corridor<select id="corridorGroup" style="display:block;width:100%;min-height:44px;font-size:16px">'+Object.entries(corridorLabels).map(([key,label])=>'<option value="'+key+'"'+(key===group?' selected':'')+'>'+esc(label)+'</option>').join('')+'</select></label><label>Forecast hour<select id="corridorHour" style="display:block;width:100%;min-height:44px;font-size:16px">'+(expired?'<option value="" selected disabled>Previous hour ended · select again</option>':'')+Array.from({length:72},(_,i)=>floor+i*3600000).map(t=>'<option value="'+t+'"'+(t===selected?' selected':'')+'>'+esc(stamp(t))+'</option>').join('')+'</select></label>'+
+  (fresh?'<small>Checked '+esc(dateTime(data.retrievedAt))+' · Forecasts at city or corridor reference locations</small>':'')+'<div class="trip-grid">'+rows+'</div>';
+}
+function drawCorridorWeather(){
+ const root=tsq('#returnWeatherPoints');if(!root)return;
+ replaceLiveMarkup(root,corridorWeatherMarkup(Date.now()));
+ root.onchange=e=>{
+  if(e.target.id==='corridorGroup'&&Object.hasOwn(corridorLabels,e.target.value)){corridorPlan.group=e.target.value;loadCorridorWeather();}
+  if(e.target.id==='corridorHour'&&e.target.value){corridorPlan.hour=Number(e.target.value);drawCorridorWeather();tsq('#corridorHour')?.focus?.({preventScroll:true})}
+ };
+}
+async function loadCorridorWeather(force=false){
+ if(!tsq('#returnWeather')?.open)return;
+ const group=corridorPlan.group;
+ if(corridorPlan.busy[group]||(!force&&Date.now()-(corridorPlan.checked[group]||0)<300000)){drawCorridorWeather();return}
+ corridorPlan.busy[group]=true;drawCorridorWeather();
+ try{
+  const response=await fetch('/api/return-weather-'+group,{signal:AbortSignal.timeout(20000)});
+  const body=response.ok?await response.json():null;
+  if(!body||body.group!==group||!Array.isArray(body.points)||!mapFresh(body.retrievedAt,15))throw Error();
+  corridorPlan.data[group]=body;
+ }catch{corridorPlan.data[group]=null}
+ finally{corridorPlan.checked[group]=Date.now();corridorPlan.busy[group]=false;if(corridorPlan.group===group)drawCorridorWeather()}
+}
+tsq('#returnWeather')?.addEventListener?.('toggle',()=>loadCorridorWeather());
+tsq('#returnWeatherUpdate')?.addEventListener?.('click',()=>loadCorridorWeather(true));
 function passCard(road,now){
  const p=mapFresh(passPlan.data?.retrievedAt,15)?passPlan.data.passes?.find(v=>v.road===road):null;
  const name=road==='80'?'I-80 · Donner Summit':'US-50 · Echo Summit';
@@ -5605,7 +5647,7 @@ async function loadPassComparison(force=false){
 tsq('#returnPasses')?.addEventListener?.('toggle',()=>loadPassComparison());
 tsq('#passUpdate')?.addEventListener?.('click',()=>loadPassComparison(true));
 function refreshDecisionData(force=false){
- if(state.view==='plan'){loadPassComparison(force);if(tripChoices.area==='heavenly'&&['stage','boulder'].includes(tripChoices.base))loadShuttleTimetable(force);if(['palisades','alpine'].includes(tripChoices.area))loadMountaineerSchedule(force)}
+ if(state.view==='plan'){loadPassComparison(force);loadCorridorWeather(force);if(tripChoices.area==='heavenly'&&['stage','boulder'].includes(tripChoices.base))loadShuttleTimetable(force);if(['palisades','alpine'].includes(tripChoices.area))loadMountaineerSchedule(force)}
  loadSnowReports(force);loadSupplemental('forecast',force);loadSupplemental('nevada',force);loadLiftTerrainIfNeeded();loadOperationsNews();
  if(state.view==='weather'){loadLatestSignal(force);loadSupplemental('stations',force);loadStormBrief(force).then(()=>{if(wxState.failed||!wxState.data&&!wxState.busy)loadMapSnowfall(force)})}
 }
