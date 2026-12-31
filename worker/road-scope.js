@@ -43,7 +43,7 @@ export function routeStatus(input){
 // SR-89's bulletin runs far north of Tahoe. Only remove an explicitly
 // north-only location or two known northern endpoints. A notice reaching
 // Truckee or an unknown endpoint stays visible for safety.
-const north89Location=/^(?:\d+(?:\.\d+)?\s*(?:mi|miles?)\s+north of Truckee|Sierraville|Sierra\/Plumas Co Line)(?:\s*\([^)]*\))?$/i;
+const north89Location=/^(?:\d+(?:\.\d+)?\s*(?:mi|miles?)\s+north of Truckee|Sierraville|(?:the\s+)?Sierra\/Plumas Co Line)(?:\s*\([^)]*\))?$/i;
 function northOnly89Notice(text){
  const location=String(text).split(/\s+-\s+/)[0].trim();
  const range=location.match(/\bfrom\s+(.+?)\s+to\s+(.+)$/i)||location.match(/\bbetween\s+(.+?)\s+and\s+(.+)$/i);
