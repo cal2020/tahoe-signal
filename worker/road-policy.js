@@ -28,6 +28,31 @@ function scopeExcludedControl(id,line){
 const checkpointDistricts={'80':[3],'50':[3],'88':[3,10],'89':[3,10],'267':[3],'28':[3]};
 function checkpointCode(value){const code=String(value||'').trim().toUpperCase();return code==='ROAD CLOSED'?'RC':code;}
 const knownCheckpoint=/^(?:R-[0-3]|R-1M|HT|RC|MIN|MAX|TTSD|TS|TTA|TTS|ESC|VM|W)$/;
+// The source can publish independent passenger, commercial and other
+// controls at the same direction/place. Match releases by checkpoint ID.
+function checkpointReceipts(points,route){
+ return (points||[]).filter(p=>p.route===route&&checkpointInRoadScope(route,p.name)&&knownCheckpoint.test(checkpointCode(p.status))&&mapFresh(checkpointTime(p),30)).map(p=>({id:p.id||null,line:checkpointCode(p.status)+' · '+checkpointPlace(p),at:checkpointTime(p)}));
+}
+function checkpointLineResolved(line,prior,current,checkedPlaces){
+ const saved=(prior||[]).filter(p=>p.line===line);
+ if(saved.length)return saved.every(p=>{
+  if(!p.id)return false;
+  const latest=(current||[]).find(q=>q.id===p.id&&q.line.slice(q.line.indexOf(' · ')+3)===line.slice(line.indexOf(' · ')+3));
+  return !!latest&&(latest.line===p.line?latest.at>=p.at:latest.at>p.at);
+ });
+ const place=line.slice(line.indexOf(' · ')+3);
+ // Older archives contain only direction/place. Never use an unrelated
+ // R-0 from one of several co-located markers to clear such a restriction.
+ return (checkedPlaces||[]).filter(p=>p===place).length===1;
+}
+function retainCheckpointReceipts(prior,current){
+ const next=new Map((current||[]).filter(p=>p.id&&p.line&&!p.line.startsWith('R-0 · ')).map(p=>[p.id+'|'+p.line,p]));
+ for(const p of prior||[]){
+  if(!p.id||!p.line||p.line.startsWith('R-0 · '))continue;
+  if(!checkpointLineResolved(p.line,[p],current,[]))next.set(p.id+'|'+p.line,p);
+ }
+ return [...next.values()];
+}
 function checkpointsVerified(id,feed,route){
  const data=feed?.data;if(!Array.isArray(data?.points)||!mapFresh(data.retrievedAt,30))return false;
  if((data.districts||[]).some(d=>d.unavailable&&checkpointDistricts[id].includes(d.district)))return false;
@@ -197,4 +222,4 @@ function nvHeadline(group,failed){
  if(!reports.length)return {label:'Unknown',tone:'unavailable',attention:true};
  return {label:'Read report'+partial,tone:'report',attention:!!missing||!reports.every(t=>/^(?:dry|clear|normal)$/i.test(t))||group?.incidentsAt!==undefined&&!nvIncidentCoverage(group,failed).complete};
 }
-export {reconcileCheckpointStatus,nvActiveEvents,nvPlannedEvents,nvUnverifiedPlans,nvPlanLabel,nvIncidentCoverage,nvHeadline,nvUnknown,nvStale,checkpointTime,checkpointPlace,mapFresh,checkpointsVerified,checkpointInRoadScope,scopeExcludedControl};
+export {reconcileCheckpointStatus,nvActiveEvents,nvPlannedEvents,nvUnverifiedPlans,nvPlanLabel,nvIncidentCoverage,nvHeadline,nvUnknown,nvStale,checkpointTime,checkpointPlace,mapFresh,checkpointsVerified,checkpointInRoadScope,scopeExcludedControl,checkpointReceipts,checkpointLineResolved,retainCheckpointReceipts};

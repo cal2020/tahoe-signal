@@ -54,3 +54,10 @@ test('Nevada coverage requires dated, available segments even if the envelope an
  app.run('supplementalState.nevada.failed=true');
  assert.match(show(),/0\/5 reported segments current · 5 unknown.*refresh failed/);
 });
+
+test('recognized special checkpoint codes remain current in source coverage',async()=>{
+ const codes=['TTA','TTSD','TTS','R-1M','ROAD CLOSED','ESC','VM','W','TS'];
+ const data=checkpoints(now,codes.map((status,i)=>({id:String(i),route:'I-80',name:'Applegate',direction:'East',status})));
+ const {show}=await sources({chains:{data}});
+ assert.match(show(),/9\/9 checkpoints current/);
+});

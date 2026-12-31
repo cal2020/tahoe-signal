@@ -137,15 +137,15 @@ function publicRoadFallback(previous,live){
  // A current checkpoint alone cannot lift a prior restriction if the
  // separate highway bulletin failed. Apply the same rule as the monitor.
  const unresolved=live.evidence?.bulletinAt===null
-  ?missingRestrictions(previous,{...live,evidence:{...live.evidence,checkedPlaces:[]}}):missing;
- const strength=row=>row.startsWith('RC ')?restrictionRank.closure:row.startsWith('HT ')?restrictionRank.hold:row.startsWith('R-')?restrictionRank.chains:restrictionRank.advisory;
+  ?missingRestrictions(previous,{...live,evidence:{...live.evidence,checkedPlaces:[],checkpointReceipts:[]}}):missing;
+ const strength=row=>row.startsWith('RC ')?restrictionRank.closure:row.startsWith('HT ')?restrictionRank.hold:/^R-[123] · /.test(row)?restrictionRank.chains:restrictionRank.advisory;
  if(unresolved.some(row=>strength(row)>(restrictionRank[live.status]??0)))return previous;
  // Preserve new warnings without modifying a shared, cached live response.
  return {...live,liveSourceFallback:true,report:[live.report,...missing.map(row=>priorRestriction+row)].join('\n')};
 }
 async function currentRoadReports(snapshot,db=null){
  const archived=Array.isArray(snapshot.roads)?snapshot.roads:[];
- let roads=ROADS.map(id=>{const r=archived.find(r=>r?.road===id),observed=Date.parse(r?.observed),stale=!r||!Number.isFinite(observed)||observed>Date.now()+300000||Date.now()-observed>600000||r.status==='unavailable'||typeof r.report!=='string';return {id,status:stale?'unavailable':scopedArchiveStatus(id,r),report:r?(stale?'Archived report is over 10 minutes old or could not be verified. Verify with Caltrans before travel.\n\n':'')+(integratedReport(r)?r.report:scopedRoadReport(id,r.report).report):'No background observation is available yet.',source:r?.source||'https://roads.dot.ca.gov/?roadnumber='+id,...(!stale?{fetchedAt:r.observed}:{}),sourceTime:r?'Background observation: '+r.observed:null}});
+ let roads=ROADS.map(id=>{const r=archived.find(r=>r?.road===id),observed=Date.parse(r?.observed),stale=!r||!Number.isFinite(observed)||observed>Date.now()+300000||Date.now()-observed>600000||r.status==='unavailable'||typeof r.report!=='string';return {id,status:stale?'unavailable':scopedArchiveStatus(id,r),report:r?(stale?'Archived report is over 10 minutes old or could not be verified. Verify with Caltrans before travel.\n\n':'')+(integratedReport(r)?r.report:scopedRoadReport(id,r.report).report):'No background observation is available yet.',source:r?.source||'https://roads.dot.ca.gov/?roadnumber='+id,...(!stale?{fetchedAt:r.observed}:{}),sourceTime:r?'Background observation: '+r.observed:null,...(Array.isArray(r?.checkpointReceipts)?{checkpointReceipts:r.checkpointReceipts}:{})}});
  roads=roads.map(row=>{
   const meta=snapshot.bulletinSources?.[row.id];
   if(!row.fetchedAt||!meta)return row;

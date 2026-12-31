@@ -1,3 +1,4 @@
+import {retainCheckpointReceipts} from './road-policy.js';
 import {latestForecastSweep} from './forecast-history.js';
 import {latestResortHour} from './ski-day.js';
 import {CORRIDOR_NAMES,coverageOnly,withChpCoverage,missingRestrictions,priorRestriction,restrictionRank} from './road-snapshot.js';
@@ -74,11 +75,12 @@ export async function runMonitor(env,fetchRoads,fetchResorts=null){
   if(roadResult.status!=='fulfilled')throw roadResult.reason;
   // During outages only the public status changes. Recover the last verified
   // status from the matching event, even after several incomplete polls.
-  const previousRoads=await rowsSQL(db,`SELECT s.*,CASE WHEN s.status='unavailable' THEN
+  const previousRoads=await rowsSQL(db,`SELECT s.*,(SELECT payload FROM evidence_cache WHERE cache_key='road:bulletin-source-times') AS bulletin_sources,CASE WHEN s.status='unavailable' THEN
    (SELECT new_status FROM road_events WHERE road=s.road AND time=s.changed ORDER BY rowid DESC LIMIT 1)
    END AS verified_status FROM road_state s WHERE s.road IN (${roadSlots})`,...MONITORED_ROADS);
-  const result=roadResult.value,oldRoads=new Map(previousRoads.map(r=>[r.road,{...r,status:r.verified_status||r.status}])),writes=[];
-  let changes=0;const failed=[],comparedRoads=new Set();const bulletinSources={};
+  let bulletinSources={};try{bulletinSources=JSON.parse(previousRoads[0]?.bulletin_sources||'{}')}catch{}
+  const result=roadResult.value,oldRoads=new Map(previousRoads.map(r=>[r.road,{...r,status:r.verified_status||r.status,checkpointReceipts:bulletinSources[r.road]?.checkpointReceipts}])),writes=[];
+  let changes=0;const failed=[],comparedRoads=new Set();
   for(let road of result.roads){
    if(!Object.hasOwn(CORRIDOR_NAMES,road.id))continue;
    const old=oldRoads.get(road.id);
@@ -97,7 +99,7 @@ export async function runMonitor(env,fetchRoads,fetchResorts=null){
     road={...road,report:[road.report,...missing.map(s=>priorRestriction+s)].join('\n')};
     if(!result.incomplete?.includes(road.id))result.incomplete=[...(result.incomplete||[]),road.id];
    }
-   if(road.evidence&&Object.hasOwn(road.evidence,'bulletinPublishedAt'))bulletinSources[road.id]={observed:road.fetchedAt,publishedAt:road.evidence.bulletinPublishedAt,source:road.evidence.bulletinSource||null,primarySource:road.evidence.bulletinPrimarySource||null,sourceFormat:road.evidence.bulletinSourceFormat||null};
+   if(road.evidence&&Object.hasOwn(road.evidence,'bulletinPublishedAt'))bulletinSources[road.id]={observed:road.fetchedAt,publishedAt:road.evidence.bulletinPublishedAt,source:road.evidence.bulletinSource||null,primarySource:road.evidence.bulletinPrimarySource||null,sourceFormat:road.evidence.bulletinSourceFormat||null,...(Array.isArray(road.evidence.checkpointReceipts)?{checkpointReceipts:retainCheckpointReceipts(old?.checkpointReceipts,road.evidence.checkpointReceipts)}:{})};
    const previous=previousRoads.find(r=>r.road===road.id);
    if(previous&&previous.status!=='unavailable'&&!missing.length&&Number.isFinite(Date.parse(previous.observed))&&Date.parse(road.fetchedAt)>=Date.parse(previous.observed)&&Date.parse(road.fetchedAt)-Date.parse(previous.observed)<=600000)comparedRoads.add(road.id);
    const hash=await hashReport(road.report);
@@ -145,7 +147,7 @@ export async function roadSnapshots(env){
   if(source?.observed===r.observed&&r.status!=='unavailable'&&Object.hasOwn(source,'publishedAt')){
    bulletinSources[r.road]={publishedAt:Number.isFinite(at)&&at<=Date.parse(r.observed)+120000?new Date(at).toISOString():null,checkedAt:source.observed,source:source.source||null,primarySource:source.primarySource||null,sourceFormat:source.sourceFormat||null};
   }
-  return r;
+  return {...r,...(Array.isArray(source?.checkpointReceipts)?{checkpointReceipts:source.checkpointReceipts}:{})};
  });
  return {available:true,roads,bulletinSources,retrievedAt:new Date().toISOString()};
 }
