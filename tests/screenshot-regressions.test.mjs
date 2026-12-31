@@ -228,3 +228,10 @@ test('exact overnight and since-close fields compare their own windows, and stat
  assert.match(html,/<div>Since lifts closed <span class="wx-value">9″/);
  assert.match(row(a.run("sixAreaTable('measured')"),'alpine'),/<td data-label="Night"><span class="wx-value">7″/);
 });
+
+test('the archived Heavenly 7 AM escaped relay is readable with its original inch quote and wind range',async()=>{
+ const a=page({now:'2026-12-31T15:06:00Z'});await a.settle();
+ const raw=String.raw`{\"HeavenlyConditions - 7:00 AM | MTN UPDATE: Good morning, Heavenly! Overnight we received 17\" of fresh snow! Weather at 9000: L24 H28, SW Winds 25-45 MPH, Gusts 53-70 MPH, heavy snow.\":\"\"}`;
+ const cleaned=a.run('relayDisplay('+JSON.stringify(raw)+')');assert.equal(cleaned,'Heavenly Conditions - 7:00 AM | MTN UPDATE: Good morning, Heavenly! Overnight we received 17" of fresh snow! Weather at 9000: L24 H28, SW Winds 25-45 MPH, Gusts 53-70 MPH, heavy snow.');
+ assert.equal(a.run('relayDisplay('+JSON.stringify(cleaned)+')'),cleaned);
+});
