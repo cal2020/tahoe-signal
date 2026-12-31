@@ -1,0 +1,75 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {compareGrid,checkLiveGridAgreement} from '../scripts/live-grid-agreement.mjs';
+import {forecastPoints} from '../worker/forecast-history.js';
+const now=Date.parse('2026-12-31T14:00:00Z'),issue='2026-12-31T13:30:00Z';
+const init='2026-12-31T12:00:00Z',next='2026-12-31T18:00:00Z',end='2027-01-01T00:00:00Z';
+const point=forecastPoints('upper')[0];
+const source=p=>'https://api.weather.gov/gridpoints/'+p.office+'/'+p.x+','+p.y;
+function pair(p=point){
+ return {raw:{properties:{gridId:p.office,gridX:p.x,gridY:p.y,updateTime:issue,elevation:{unitCode:'wmoUnit:m',value:2500},snowfallAmount:{uom:'wmoUnit:mm',values:[
+  {validTime:init+'/PT6H',value:25.4},{validTime:next+'/PT6H',value:50.8}
+ ]}}},app:{...p,source:source(p),issuedAt:issue,gridElevationFt:8202,intervals:[
+  {start:init,end:next,inches:1},{start:next,end,inches:2}
+ ],complete24:{start:init,end,inches:3},remaining:{start:'2026-12-31T14:00:00Z',end,inches:null}}};
+}
+test('independent raw grid amounts and full exact sums match only the same grid, elevation, issue and window',()=>{
+ const {raw,app}=pair();
+ const r=compareGrid(point,app,raw,now);
+ assert.equal(r.state,'matched-source');assert.equal(r.numericIntervals,2);
+ assert.deepEqual(r.intervals,{matched:2,expected:2,extra:0,invalid:0});
+ assert.deepEqual(r.totals,{matched:1,unknown:1,mismatch:0});
+ assert.equal(compareGrid(point,{...app,issuedAt:'2026-12-31T13:00:00Z'},raw,now).state,'different-issue');
+ assert.equal(compareGrid(point,{...app,source:'https://api.weather.gov/gridpoints/STO/91,63'},raw,now).state,'grid-mismatch');
+ assert.equal(compareGrid(point,{...app,gridElevationFt:9000},raw,now).state,'elevation-unverified');
+ assert.equal(compareGrid(point,{...app,gridDisputes:[{}]},raw,now).state,'same-issue-disputed');
+ assert.equal(compareGrid(point,app,null,now).state,'source-unavailable');
+});
+test('wrong amount, incomplete interval set or fabricated partial accumulation fails independent comparison',()=>{
+ const {raw,app}=pair();
+ for(const report of [
+  {...app,intervals:app.intervals.map((v,i)=>i?{...v,inches:2.1}:v)},
+  {...app,intervals:app.intervals.slice(0,1)},
+  {...app,intervals:[...app.intervals,app.intervals[0]]},
+  {...app,complete24:{...app.complete24,inches:2.5}},
+  {...app,remaining:{...app.remaining,inches:2}},
+  {...app,remaining:{...app.remaining,inches:0}}
+ ])assert.equal(compareGrid(point,report,raw,now).state,'amount-mismatch');
+});
+test('preserve true zero, unavailable values and ambiguous overlaps without counting duplicate retransmissions',()=>{
+ const {raw,app}=pair(),field=raw.properties.snowfallAmount;
+ field.values.push({...field.values[0]}, {validTime:'2026-12-31T17:00:00Z/PT2H',value:0},
+  {validTime:end+'/PT6H',value:0}, {validTime:'2027-01-01T06:00:00Z/PT6H',value:null});
+ app.intervals=[
+  ...app.intervals.map(v=>({...v,inches:null})),
+  {start:'2026-12-31T17:00:00Z',end:'2026-12-31T19:00:00Z',inches:null},
+  {start:end,end:'2027-01-01T06:00:00Z',inches:0},
+  {start:'2027-01-01T06:00:00Z',end:'2027-01-01T12:00:00Z',inches:null}
+ ];
+ app.complete24={start:end,end:'2027-01-01T06:00:00Z',inches:0};
+ assert.equal(compareGrid(point,app,raw,now).state,'matched-source');
+ app.intervals[0].inches=1;
+ assert.equal(compareGrid(point,app,raw,now).state,'amount-mismatch');
+ field.values.push({validTime:init+'/PT0H',value:0});
+ assert.equal(compareGrid(point,app,raw,now).state,'raw-intervals-unverified');
+});
+test('three public forecast reads and distinct direct official grid calls verify all named targets without alerts',async()=>{
+ const reads=[],bands=['base','mid','upper'],points=bands.flatMap(forecastPoints);
+ const fetcher=async (url,options)=>{
+  reads.push(url);
+  assert.match(options.headers['user-agent'],/TahoeSignalAudit/);
+  const band=url==='https://fixture.test/api/storm-brief'?'upper':url.includes('https://fixture.test/api/storm-')?url.split('-').at(-1):null;
+  if(band)return Response.json({band,retrievedAt:new Date(now).toISOString(),reports:forecastPoints(band).map(p=>pair(p).app)});
+  const p=points.find(v=>source(v)===url);
+  assert.ok(p,'only a configured NWS grid may be queried');
+  return Response.json(pair(p).raw);
+ };
+ const options={fetcher,origin:'https://fixture.test',clock:()=>now};
+ const r=await checkLiveGridAgreement(options);
+ assert.equal(r.status,'grid-source-agreement-verified');assert.equal(r.matched,18);assert.equal(r.total,18);
+ assert.equal(r.independentGridRequests,new Set(points.map(source)).size);
+ assert.equal(reads.length,3+r.independentGridRequests);
+ assert.equal(new Set(reads).size,reads.length);
+ const missing=await checkLiveGridAgreement({...options,fetcher:async (url,opt)=>url===source(point)?new Response(null,{status:503}):fetcher(url,opt)});
+ assert.equal(missing.status,'grid-source-agreement-incomplete');assert.ok(missing.matched<18);
+});
