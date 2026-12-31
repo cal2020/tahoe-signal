@@ -373,3 +373,9 @@ test('a listed wind advisory cannot hide a separate historical chain restriction
  const g={segments:[{status:'High winds',sourceStale:false,stale:true,observedAt:new Date(now-3600000).toISOString()},{status:'Chains required',sourceStale:true,stale:true,observedAt:new Date(now-7200000).toISOString()}]};
  assert.match(p.run('nvCoverageText('+JSON.stringify(g)+',false)'),/1 listed by 511.*1 earlier chain/);
 });
+test('Roads shows the newer timestamp when a Nevada list regresses',async()=>{
+ const p=page({now:new Date(now).toISOString()});await p.settle();
+ const html=p.run(`(()=>{const root={};renderNevadaGroups({retrievedAt:new Date().toISOString(),groups:[{route:'I-80',segments:[{segment:'Gold Ranch',status:'Unknown',stale:true,supersededBy:'2026-12-29T02:04:00Z',observedAt:'2026-12-29T01:49:00Z'}]}]},root);return root.innerHTML})()`);
+ assert.match(html,/511 returned an older report.*Newer record from .*6:04 PM PT/);
+ assert.doesNotMatch(html,/Not reported — current condition unknown/);
+});
