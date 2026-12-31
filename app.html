@@ -231,6 +231,15 @@ html{scroll-padding-top:145px}
 #planWorkspace .trip-inputs :is(input,select){font:400 16px/1.3 'DM Sans',sans-serif;display:block;min-width:0;width:100%;max-width:100%;height:46px;padding:9px 10px;background:white;border:1px solid #bdcabe;border-radius:9px;color:var(--ink);text-overflow:ellipsis}
 #planWorkspace .trip-inputs select{appearance:none;padding-right:29px;background:linear-gradient(45deg,transparent 50%,var(--green) 50%) calc(100% - 17px) center / 6px 6px no-repeat,linear-gradient(135deg,var(--green) 50%,transparent 50%) calc(100% - 11px) center / 6px 6px no-repeat,#fff}
 #planWorkspace .trip-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px;align-items:start}
+#returnPasses{padding:16px;min-width:0;overflow-wrap:anywhere}
+#returnPasses>summary{cursor:pointer;min-height:44px;padding:10px 0;color:var(--green)}
+#passComparison{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;align-items:start}
+#passComparison article{min-width:0;padding:16px;border:1px solid var(--line);border-radius:12px}
+#passComparison :is(small, label){display:block;line-height:1.5;margin:6px 0}
+#passComparison summary{cursor:pointer;min-height:44px;padding:10px 0}
+@media(max-width:920px){#passComparison{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:540px){#returnPasses,#passComparison article{padding:12px}}
+
 #planWorkspace .trip-grid>div{min-width:0;display:grid;gap:18px;grid-template-columns:minmax(0,1fr)}
 #planWorkspace .trip-box{min-width:0;padding:22px}
 #planWorkspace h2{font:750 20px/1.3 Manrope,sans-serif;margin:6px 0}
@@ -4415,8 +4424,8 @@ function passCard(road,now){
   (expired?'':alerts.map(a=>'<p class="trip-urgent">'+(a.start>=selected+3600000?'Later · ':'')+esc(a.event)+' · '+esc(stamp(a.start))+' – '+esc(stamp(a.end))+'</p>').join('')+
   (incomplete?'<small>Alert coverage incomplete. Verify with NWS.</small>':'')+
   '<p><strong>'+esc(summary)+'</strong></p>'+
-  (h?'<small>'+esc(stamp(h.start))+' – '+esc(stamp(h.end))+' · '+esc(p.elevationFt.toLocaleString('en-US'))+' ft grid · NWS issued '+esc(dateTime(p.issuedAt))+'</small>':'')+
-  (p?.roadElevationFt?'<small>Road summit reference: '+esc(p.roadElevationFt.toLocaleString('en-US'))+' ft · '+wxLink(p.elevationSource,'Elevation source')+'</small>':'')+
+  (h?'<small style="display:block">'+esc(stamp(h.start))+' – '+esc(stamp(h.end))+' · '+esc(p.elevationFt.toLocaleString('en-US'))+' ft grid · NWS issued '+esc(dateTime(p.issuedAt))+'</small>':'')+
+  (p?.roadElevationFt?'<small style="display:block">Road summit reference: '+esc(p.roadElevationFt.toLocaleString('en-US'))+' ft · '+wxLink(p.elevationSource,'Elevation source')+'</small>':'')+
   (Math.abs(p?.gridElevationDifferenceFt)>=300?'<p class="notice">Forecast grid is '+esc(Math.abs(p?.gridElevationDifferenceFt).toLocaleString('en-US'))+' ft '+(p?.gridElevationDifferenceFt<0?'lower':'higher')+' than road summit. Snow level and freezing risk at the road may differ; verify official restrictions and cameras.</p>':'')+
   (extra.length?'<p>'+esc(extra.join(' · '))+'</p><small>Grid issued '+esc(dateTime(p.gridIssuedAt))+'</small>':'')+
   (comparisonHour?'<p><strong>Nearby terrain comparison · not the road</strong><br>'+esc([comparisonHour.forecast,comparisonHour.temperature,comparisonHour.wind?'Wind '+comparisonHour.wind:''].filter(Boolean).join(' · '))+'</p><small>'+esc(compare.location)+' · '+esc(compare.elevationFt.toLocaleString('en-US'))+' ft grid ('+esc(Math.abs(compare.gridElevationDifferenceFt).toLocaleString('en-US'))+' ft '+(compare.gridElevationDifferenceFt<0?'below':'above')+' the road reference) · NWS issued '+esc(dateTime(compare.issuedAt))+' · '+wxLink(compare.source,'Comparison forecast')+'</small>':''))+
