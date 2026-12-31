@@ -24,7 +24,7 @@ export async function emailBudget(db,now=Date.now()){
 function dpOriginalPayload(env,event,target){
  const e=filterEventForSubscriber(event,target.preferences),names=CORRIDOR_NAMES;
  if(e.road.startsWith('resort:'))return resortEmail({...env,ALERT_TO_EMAIL:target.email},e);
- return {from:env.ALERT_FROM_EMAIL,to:[target.email],subject:'[Tahoe Signal] '+names[e.road]+' · '+roadSubject(e,names[e.road]),text:names[e.road]+' road report changed.\n\nObserved: '+pacificStamp(e.time)+'\nPrevious observation: '+pacificStamp(e.previous_time)+'\nStatus: '+roadChangeWords(e.old_status,e.new_status,names[e.road],e.old_report,e.report)+'\n\nNEW REPORT\n'+e.report+'\n\nPREVIOUS REPORT\n'+e.old_report+'\n\nOfficial source: '+e.source+'\nDashboard: https://tahoe-signal.escape4242.chatgpt.site/#history\n\nObservation times are not exact closure/reopening times. Reports can describe local or scheduled restrictions. Check the official report before travel.'};
+ return {from:env.ALERT_FROM_EMAIL,to:[target.email],subject:'[Tahoe Signal] '+names[e.road]+' · '+roadSubject(e,names[e.road]),text:names[e.road]+' road report changed.\n\nObserved: '+pacificStamp(e.time)+'\nPrevious observation: '+pacificStamp(e.previous_time)+'\nStatus: '+roadChangeWords(e.old_status,e.new_status,names[e.road],e.old_report,e.report)+'\n\nNEW REPORT\n'+e.report+'\n\nPREVIOUS REPORT\n'+e.old_report+'\n\nOfficial source: '+e.source+'\nDashboard: https://huckfinn.ai/tahoe/#history\n\nObservation times are not exact closure/reopening times. Reports can describe local or scheduled restrictions. Check the official report before travel.'};
 }
 export function readableResortReport(raw){
  if(!raw)return 'Not recorded';
@@ -37,7 +37,7 @@ export function subscriberPayload(env,event,target){
  const original=dpOriginalPayload(env,event,target),mode=target.preferences.verbosity;
  if(!mode)return original;
  const e=filterEventForSubscriber(event,target.preferences);
- const links='Official source: '+e.source+'\nHistory: https://tahoe-signal.escape4242.chatgpt.site/#history';
+ const links='Official source: '+e.source+'\nHistory: https://huckfinn.ai/tahoe/#history';
  if(mode==='brief')return {...original,text:original.subject+'\nObserved: '+pacificStamp(e.time)+'\n'+links};
  if(mode==='standard'&&!e.road.startsWith('resort:'))return {...original,text:original.subject+'\nObserved: '+pacificStamp(e.time)+'\n\n'+e.report+'\n\n'+links+'\n\nReports may describe local or scheduled restrictions. Check official sources before travel.'};
  if(mode==='full'&&e.road.startsWith('resort:'))return {...original,text:original.text+'\n\nCURRENT SOURCE REPORT\n'+readableResortReport(e.report)+'\n\nPREVIOUS SOURCE REPORT\n'+readableResortReport(e.old_report)};
@@ -46,7 +46,7 @@ export function subscriberPayload(env,event,target){
 // Every selected event stays in the dated index, with detailed comparisons
 // limited to the newest observation per source/topic. Preparation is not a
 // source refresh, and older queued notices must not read like live conditions.
-const DIGEST_POLICY='email-digest-v3',DIGEST_HISTORY='https://tahoe-signal.escape4242.chatgpt.site/#history';
+const DIGEST_POLICY='email-digest-v4',DIGEST_HISTORY='https://huckfinn.ai/tahoe/#history';
 const digestTime=x=>Date.parse(x.event.time);
 const digestAge=(entry,now)=>{const t=digestTime(entry);return !Number.isFinite(t)||t>now?'unknown':now-t>=3600000?'older':'recent'};
 const digestTitle=entry=>String(entry.payload.subject||'Report changed').replace(/^\[Tahoe Signal\]\s*/,'').replace(/\s+/g,' ').slice(0,240);
@@ -131,13 +131,32 @@ async function dpPrepare(env,targets,now,budget){
    const chosen=groups[kind].slice(0,40).map(entry=>({...entry,payload:subscriberPayload(env,entry.event,target)}));
    const id='digest-'+kind+'-'+crypto.randomUUID(),members=chosen.map(x=>x.item.id),token=await unsubscribeToken(env,target.id),manage=await emailManagementToken(env,target);
    const digest=formatDigest(chosen,kind,now,target.preferences.verbosity);
-   const payload={from:env.ALERT_FROM_EMAIL,to:[target.email],subject:digest.subject,text:digest.text+'\n\nManage your choices: https://tahoe-signal.escape4242.chatgpt.site/'+(manage?'#manage='+manage:'#alerts')+(token?'\nStop these emails: https://tahoe-signal.escape4242.chatgpt.site/unsubscribe?token='+token:'')};
+   const payload={from:env.ALERT_FROM_EMAIL,to:[target.email],subject:digest.subject,text:digest.text+'\n\nManage your choices: https://huckfinn.ai/tahoe/'+(manage?'#manage='+manage:'#alerts')+(token?'\nStop these emails: https://huckfinn.ai/tahoe/unsubscribe?token='+token:'')};
    statements.push(db.prepare('INSERT INTO email_outbox(id,event_id,payload,state,created,subscriber_id,policy_stamp,next_attempt) VALUES(?,?,?,?,?,?,?,?)').bind(id,'digest:'+JSON.stringify(members),JSON.stringify(payload),'queued',new Date(now).toISOString(),target.id,JSON.stringify([target.email,target.preferences,DIGEST_POLICY]),budgetDue),...dpState(db,members,'bundled',null," AND attempts=0 AND state='queued'"));
    if(chosen.length<groups[kind].length)statements.push(...dpDue(db,groups[kind].slice(chosen.length).map(x=>x.item.id),now+60000));
   }
   statements.push(dpSchedule(db,target.id,now));
  }
  if(statements.length)await db.batch(statements);
+}
+// Count first attempts, including uncertain provider results, under the existing
+// email lock. All addresses share the service budget above. This separate cap
+// follows the recipient across owner/subscriber IDs and both priority levels.
+const mailDay=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Los_Angeles',year:'numeric',month:'2-digit',day:'2-digit'});
+export function nextMailDay(now){
+ let lo=now,hi=now+26*3600000;
+ while(hi-lo>1){const mid=Math.floor((hi+lo)/2);if(mailDay.format(mid)===mailDay.format(now))lo=mid;else hi=mid}
+ return hi;
+}
+async function recipientCounts(db,now){
+ const rows=await dpRows(db,"SELECT first_attempt,payload FROM email_outbox WHERE attempts>0 AND first_attempt>=? AND event_id<>'test'",new Date(now-26*3600000).toISOString());
+ const counts=new Map();
+ for(const row of rows){
+  if(mailDay.format(Date.parse(row.first_attempt))!==mailDay.format(now))continue;
+  const email=JSON.parse(row.payload||'{}')?.to?.[0]?.toLowerCase();
+  if(email)counts.set(email,(counts.get(email)||0)+1);
+ }
+ return counts;
 }
 export async function flushOutbox(env,now=Date.now()){
  const db=env.DB;if((env.MAIL_LEDGER_REQUIRED===true||env.EMAIL_RELAY_CONFIGURED===true)&&env.MAIL_LEDGER_VERIFIED!==true)return {state:'ledger_verification_required',accepted:0};if(!emailTransportConfigured(env))return {state:'not_configured',accepted:0};
@@ -153,6 +172,7 @@ export async function flushOutbox(env,now=Date.now()){
   const targets=await deliveryTargets(env,cfg,now),byId=new Map(targets.map(t=>[t.id,t]));if(!targets.length)return {state:'idle',accepted:0};
   const budget=await emailBudget(db,now);await dpPrepare(env,targets,now,budget);
   const pending=await dpRows(db,"SELECT * FROM email_outbox WHERE subscriber_id IN ("+targets.map(()=>'?').join(',')+") AND state IN ('queued','retry') AND next_attempt<=? AND (attempts>0 OR first_attempt IS NOT NULL OR event_id='test' OR event_id LIKE 'digest:%') ORDER BY CASE WHEN id LIKE 'digest-urgent-%' THEN 0 ELSE 1 END,created,id LIMIT 8",...targets.map(t=>t.id),now);
+  const counts=pending.length?await recipientCounts(db,now):new Map();
   const readStatements=[db.prepare('SELECT id,version,email,enabled FROM subscribers WHERE id IN ('+targets.map(()=>'?').join(',')+')').bind(...targets.map(t=>t.id))];
   for(const item of pending){const ids=dpMembers(item).length?dpMembers(item):[item.id];readStatements.push(db.prepare(DP_JOIN+'WHERE o.id IN ('+ids.map(()=>'?').join(',')+')').bind(...ids))}
   const freshData=await db.batch(readStatements),freshById=new Map((freshData[0].results||[]).map(s=>[s.id,s])),updates=[];
@@ -171,6 +191,15 @@ export async function flushOutbox(env,now=Date.now()){
    const payload=item.payload?JSON.parse(item.payload):subscriberPayload(env,dpJoinedEvent((freshData[i+1].results||[])[0]),target);
    if(item.attempts&&!payload.to.some(address=>String(address).toLowerCase()===target.email.toLowerCase())){updates.push(...dpState(db,[item.id],'review','Verified account email changed; frozen attempted message will not be resent to the old address'));continue}
    if(attempts>=2)break;
+   if(!item.attempts&&payload.text)payload.text=payload.text.replaceAll('https://tahoe-signal.escape4242.chatgpt.site/','https://huckfinn.ai/tahoe/');
+   if(item.event_id!=='test'){
+    const key=target.email.toLowerCase(),used=counts.get(key)||0;
+    if(item.attempts&&mailDay.format(first)!==mailDay.format(now)){
+     updates.push(...dpState(db,[item.id],'review','Previous-day delivery uncertain. Check history before retrying.'));continue;
+    }
+    if(!item.attempts&&used>=2){deferred=true;updates.push(...dpDue(db,[item.id],nextMailDay(now)));continue}
+    if(!item.attempts)counts.set(key,used+1);
+   }
    if(attempts){
     const current=await db.prepare('SELECT version,email,enabled FROM subscribers WHERE id=?').bind(target.id).first();
     if(current?(current.version!==target.version||current.email!==target.email||current.enabled!==target.enabled):freshById.has(target.id))continue;

@@ -65,7 +65,7 @@ test('Kirkwood links use the STO 91,62 grid center while keeping the machine dat
  const a=await weather(reports);
  const html=a.run('wxForecastTable(true)+wxForecastTable(false)+wxElevationTable("kirkwood","Kirkwood")');
  assert.match(html,/5–9″/);
- assert.match(html,/8,583 ft grid/);
+ assert.match(html,/8,583 ft forecast elevation/);
  assert.match(html,/MapClick\.php\?lat=38\.65410&amp;lon=-120\.06582/);
  assert.doesNotMatch(html,/api\.weather\.gov/);
 });

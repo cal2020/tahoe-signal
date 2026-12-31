@@ -32,8 +32,8 @@ test('Plan compares separate Pacific hours, preserves gaps, and never presents f
  const app=page({now:stamp(0)});await app.settle();
  app.run('passPlan.data='+JSON.stringify(await sample())+';passPlan.hours={"80":'+Date.parse(stamp(1))+',"50":'+Date.parse(stamp(8))+'}');
  const card=road=>app.run("passCard('"+road+"',Date.now())");
- assert.match(card('80'),/33°F.*7,064 ft grid.*Gust 20 mph/s);assert.doesNotMatch(card('80'),/Blizzard Warning/);
- assert.match(card('50'),/Blizzard Warning.*40°F.*8,028 ft grid/s);assert.doesNotMatch(card('50'),/safest|safe to leave|all clear/i);
+ assert.match(card('80'),/33°F.*7,064 ft forecast elevation.*Gust 20 mph/s);assert.doesNotMatch(card('80'),/Blizzard Warning/);
+ assert.match(card('50'),/Blizzard Warning.*40°F.*8,028 ft forecast elevation/s);assert.doesNotMatch(card('50'),/safest|safe to leave|all clear/i);
  app.run('passPlan.hours["80"]='+Date.parse(stamp(2)));
  assert.match(card('80'),/Hourly forecast unavailable/);
  app.clock.now+=20*60000;
@@ -59,7 +59,7 @@ test('Echo Summit nearby elevation comparison is separate and never used as a ro
  assert.equal(echo.comparison.elevationFt,7818);assert.equal(echo.comparison.gridElevationDifferenceFt,436);
  assert.equal(echo.hours[0].temperature,'28°F');assert.equal(echo.comparison.hours[0].temperature,'27°F');
  const a=page({now:stamp(0)});await a.settle();a.run('passPlan.data='+JSON.stringify(d));
- assert.match(a.run("passCard('50',Date.now())"),/28°F.*6,457 ft grid.*Nearby terrain comparison · not the road.*27°F.*7,818 ft grid/s);
+ assert.match(a.run("passCard('50',Date.now())"),/28°F.*6,457 ft forecast elevation.*Nearby terrain comparison · not the road.*27°F.*7,818 ft forecast elevation/s);
  const failed=await fetchPassWeather(async url=>{if(url.includes('/93,'))throw Error('outage');return read(url)},now);
  assert.equal(failed.passes[1].comparison,null);assert.equal(failed.passes[1].hours[0].temperature,'28°F');
 });

@@ -137,12 +137,12 @@ test('taking an address off the list stops its emails; early subscribers and lis
  addEvent(DB,'two',new Date(now+3600000).toISOString());await queueSubscriberEvents(envFor(DB,listed),cfg,now+3600000);
  const off=envFor(DB,{PREMIUM_EMAILS:'member@example.test'});
  assert.deepEqual(await deliver(DB,off,now+3600000),['early@example.test','member@example.test']);
- addEvent(DB,'three',new Date(now+7200000).toISOString());
- assert.deepEqual(await deliver(DB,off,now+7200000),['early@example.test','member@example.test']);
+ addEvent(DB,'three',new Date(now+93600000).toISOString());
+ assert.deepEqual(await deliver(DB,off,now+93600000),['early@example.test','member@example.test']);
  // Added back: nothing from the time away arrives, only what happens next.
- assert.deepEqual(await deliver(DB,envFor(DB,listed),now+10800000),[]);
- addEvent(DB,'four',new Date(now+14400000).toISOString());
- assert.deepEqual(await deliver(DB,envFor(DB,listed),now+14400000),['early@example.test','member@example.test','removed@example.test']);
+ assert.deepEqual(await deliver(DB,envFor(DB,listed),now+97200000),[]);
+ addEvent(DB,'four',new Date(now+100800000).toISOString());
+ assert.deepEqual(await deliver(DB,envFor(DB,listed),now+100800000),['early@example.test','member@example.test','removed@example.test']);
 });
 test('a removed address is told, can pause, and cannot resume or get a new link',async()=>{
  const DB=database(),env=envFor(DB),id=addSubscriber(DB,'c','removed@example.test',after),token=await emailManagementToken(env,{id,email:'removed@example.test'});
