@@ -133,3 +133,41 @@ test('a full closure yesterday does not erase the last dated day with running li
  assert.equal(previous.overall.distinctLifts.open,0);
  assert.equal((await read(atMidnight+6*86400000)).reports[0].skiDay.previousOperating,null);
 });
+
+test('hourly receipt compares matching station fields and named lifts without inventing snow or declaring incomplete sources unchanged',async()=>{
+ const db=database(),at=Date.parse('2026-12-30T18:08:00Z'),stamp=t=>new Date(t).toISOString();
+ const source='https://example.org/report',area=(id,at,issue,values)=>({id,source,issuedAt:stamp(issue),observedAt:stamp(at),stations:[{name:'Summit station',...values}]}),
+  snow=(t,next)=>({retrievedAt:stamp(t),reports:[
+   area('kirkwood',t,at,{overnight:next?'0':'4',last24:next?'0':'4',base:'55'}),
+   area('heavenly',t,t,{last24:next?'18':'14',last48:'23',base:'34'}),
+   area('northstar',t,t,{last24:next?'0.0':'0',base:'55'}),
+   ...(next?[]:[area('alpine',t,t,{last24:'16'})])
+  ]}),
+  lifts=(t,next)=>({reports:[{...live(stamp(t),next?['Hold','Open','Scheduled','Closed']:['Open','Hold','Scheduled','Closed']),id:'kirkwood',source},
+   {...live(stamp(t)),id:'heavenly',source,terrain:{open:next?3:2,total:3,unknown:0}}]});
+ const capture=(t,next)=>captureResortHour(db,()=>snow(t,next),()=>lifts(t,next),t,()=>t);
+ const first=await capture(at,false);
+ assert.equal(first.comparison.state,'baseline-missing');
+ const second=await capture(at+3600000,true),c=second.comparison;
+ assert.equal(c.state,'partial');assert.equal(c.previousCheckedAt,stamp(at));
+ assert.equal(c.changes,6);
+ const k=c.rows.find(r=>r.id==='kirkwood');
+ assert.deepEqual(k.snowChanges.map(x=>[x.field,x.from,x.to,x.kind]),[['overnight','4','0','disputed'],['last24','4','0','disputed']]);
+ assert.equal(k.snowComplete,false);
+ assert.deepEqual(k.liftChanges.map(x=>[x.name,x.from,x.to]),[['Chair 0','Open','Hold'],['Chair 1','Hold','Open']]);
+ assert.equal(k.liftComplete,true);
+ assert.equal(c.rows.find(r=>r.id==='heavenly').terrainChange.to,3);
+ assert.equal(c.rows.find(r=>r.id==='northstar').snowChanges.length,0);
+ assert.equal(c.rows.find(r=>r.id==='alpine').snowComplete,false);
+ const app=page({now:stamp(at+3600000)});await app.settle();
+ app.run('state.latestError=false;state.latestHourly='+JSON.stringify(second));
+ const html=app.run('wxHourlyReceipt()');
+ assert.match(html,/6 reported changes · comparison incomplete/);
+ assert.match(html,/Same report timestamp discrepancy/);
+ assert.match(html,/Chair 0 · Open → Hold/);
+ app.run('state.latestError=true');
+ assert.doesNotMatch(app.run('wxHourlyReceipt()'),/Chair 0 · Open → Hold/);
+ const skipped=await capture(at+3*3600000,true);
+ assert.equal(skipped.comparison.state,'baseline-missing');
+ assert.equal(skipped.comparison.changes,0);
+});
