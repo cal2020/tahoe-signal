@@ -8,7 +8,7 @@ import {fetchForecastBand,captureForecastSweep} from './forecast-history.js';
 import {captureSkiDay,withSkiDay,archiveSnowHour,withSnowHistory,withOperatingAccess} from './ski-day.js';
 import {fetchSnowStations,fetchChainPoints,fetchScopedCameras,fetchMountainForecasts,fetchWinterWarnings,fetchAtmosphere,fetchSnowfallGridForecasts} from './observations.js';
 import {fetchSnowReports} from './snow.js';
-import {scopedRoadReport,scopedReturnReport} from './road-scope.js';
+import {archivedValleyNotice,scopedRoadReport,scopedReturnReport} from './road-scope.js';
 import {emailAccessAPI} from './email-access.js';
 import {fetchResortData,RESORTS} from './resorts.js';
 import {fetchLiftTerrain,fetchOperationsNews} from './lift-terrain.js';
@@ -80,7 +80,7 @@ async function readCorridors(ids,background=false,retry=false,db=null,nvKey=null
 const PUBLIC_VIEWS={today:'overview',plan:'plan',more:'more',storms:'weather',overview:'overview',roads:'roads',mountains:'mountains',lifts:'lifts','lift-terrain':'lifts',cameras:'cameras',history:'history',alerts:'alerts',sources:'sources',weather:'weather',blog:'blog','live-cameras':'cameras','road-conditions':'roads','activity-log':'history','my-alerts':'alerts'};
 async function remote(url,json=false,timeout=12000){const r=await fetch(url,{headers:{'User-Agent':/skiheavenly\.com|kirkwood\.com|northstarcalifornia\.com/.test(new URL(url).hostname)?'curl/8.7.1':'TahoeSignal/1.0 (Tahoe road conditions dashboard)','Accept':json?'application/geo+json, application/json':url.startsWith('https://mesonet.agron.iastate.edu/cgi-bin/request/rwis.py?')?'text/csv, application/octet-stream, */*':'text/html',...(new URL(url).hostname==='www.nvroads.com'?{'Referer':'https://www.nvroads.com/roadconditions','X-Requested-With':'XMLHttpRequest'}:{})},signal:AbortSignal.timeout(timeout)});if(!r.ok)throw Error('Source returned '+r.status);return json?r.json():r.text()}
 function plain(s){return s.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi,'').replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi,'').replace(/<\/(?:p|div|h\d|pre)>|<br\s*\/?>/gi,'\n').replace(/<[^>]+>/g,' ').replace(/&nbsp;|&#160;/g,' ').replace(/&amp;/g,'&').replace(/&#39;/g,"'").replace(/&quot;/g,'"').replace(/[ \t]+/g,' ').replace(/\n\s*\n/g,'\n').trim()}
-async function road(n,timeout=12000){const source='https://roads.dot.ca.gov/roadscell.php?roadnumber='+n;try{let raw=plain((await remote(source,false,timeout)).replace(/\r?\n/g,' '));let start=raw.search(/\[(?:IN|BUSINESS)/i);if(start<0)throw Error('Report format could not be verified');let body=raw.slice(start).replace(/-{10,}/g,"\n").split(/Back to Top|Check Current Highway/i)[0].trim();let {report,status}=scopedRoadReport(n,body);return {id:n,status,report,returnReport:scopedReturnReport(n,body),source,fetchedAt:new Date().toISOString(),sourceTime:raw.match(/latest reported as of[^\n]+/i)?.[0]||null}}catch(e){return {id:n,status:'unavailable',report:'The official report could not be retrieved. Check Caltrans directly before travel.',source,error:e.message}}}
+async function road(n,timeout=12000){const source='https://roads.dot.ca.gov/roadscell.php?roadnumber='+n;try{let raw=plain((await remote(source,false,timeout)).replace(/\r?\n/g,' '));let start=raw.search(/\[(?:IN|BUSINESS)/i);if(start<0)throw Error('Report format could not be verified');let body=raw.slice(start).replace(/-{10,}/g,"\n").split(/Back to Top|Check Current Highway/i)[0].trim();let {report,status}=scopedRoadReport(n,body);return {id:n,status,report,returnReport:scopedReturnReport(n,body),source,fetchedAt:new Date().toISOString(),sourceTime:raw.match(/latest reported as of[^\n]+/i)?.[0]||null}}catch(e){return {id:n,status:'unavailable',returnReport:null,report:'The official report could not be retrieved. Check Caltrans directly before travel.',source,error:e.message}}}
 let operationsCache=null;
 function operatingNews(){const now=Date.now();if(operationsCache&&operationsCache.expires>now)return operationsCache.promise;
  const entry={expires:now+60000,promise:null};entry.promise=fetchOperationsNews(url=>remote(url,false,7000),now).catch(error=>{if(operationsCache===entry)operationsCache=null;throw error});operationsCache=entry;return entry.promise;
@@ -120,6 +120,10 @@ async function currentRoadReports(snapshot,db=null){
  let roads=ROADS.map(id=>{const r=archived.find(r=>r?.road===id),observed=Date.parse(r?.observed),stale=!r||!Number.isFinite(observed)||observed>Date.now()+300000||Date.now()-observed>600000||r.status==='unavailable'||typeof r.report!=='string';return {id,status:stale?'unavailable':scopedArchiveStatus(id,r),report:r?(stale?'Archived report is over 10 minutes old or could not be verified. Verify with Caltrans before travel.\n\n':'')+(integratedReport(r)?r.report:scopedRoadReport(id,r.report).report):'No background observation is available yet.',source:r?.source||'https://roads.dot.ca.gov/?roadnumber='+id,...(!stale?{fetchedAt:r.observed}:{}),sourceTime:r?'Background observation: '+r.observed:null}});
  const missing=roads.filter(r=>!r.fetchedAt).map(r=>r.id);
  if(missing.length){const direct=await liveRoadFallback(missing,db);roads=roads.map(r=>publicRoadFallback(r,direct.roads.find(s=>s.id===r.id)))}
+ for(const r of roads.filter(r=>['80','50'].includes(r.id)&&!r.returnReport)){
+  const notice=archivedValleyNotice(archived.find(a=>a.road==='return:'+r.id));
+  if(notice)r.returnReport=notice;
+ }
  const observed=roads.map(r=>r.fetchedAt).filter(Boolean).sort().at(-1);
  return {roads,retrievedAt:observed||new Date().toISOString(),...(missing.length?{liveSourceFallback:true}:{}),...(snapshot.archiveAvailable===false?{archiveAvailable:false}:{})};
 }

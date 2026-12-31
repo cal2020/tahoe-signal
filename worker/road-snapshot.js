@@ -117,7 +117,7 @@ function californiaSnapshot(bulletin,feed,chp){
  }
  if(!covered&&text!==clearWithGap)text+='\n'+chpGap;
  const observed=match.fetchedAt|| (lines.length?chp.retrievedAt:null);
- return {id,report:text,status,source,...(bulletin.returnReport?{returnReport:bulletin.returnReport}:{}),...(observed?{fetchedAt:observed}:{}),evidence};
+ return {id,report:text,status,source,...(bulletin.returnReport?{returnReport:{...bulletin.returnReport,fetchedAt:bulletin.fetchedAt}}:{}),...(observed?{fetchedAt:observed}:{}),evidence};
 }
 function nevadaSnapshot(group,at){
  const now=Date.now(),segments=(group.segments||[]).map(row=>nevadaObservation(row,now));
@@ -141,10 +141,10 @@ export function roadSnapshot(bulletins,checkpoints,chp,nevada=null){
   for(const road of ['80','50']){
    const chpMissing=missingCenters(chp,road==='80'?['SACC','GGCC']:['SACC']),ready=!chpMissing.length;
    const incidents=mapFresh(chp?.retrievedAt,15)?chp.incidents.filter(i=>i.scope==='return'&&i.road===road&&i.direction!=='EB'):[];
-   const bulletin=bulletins.find(b=>b.id===road),byway=mapFresh(bulletin?.fetchedAt,30)?bulletin.returnReport:null;
+   const bulletin=bulletins.find(b=>b.id===road),byway=!bulletin?.failedRefresh&&!bulletin?.stale&&mapFresh(bulletin?.fetchedAt,10)?bulletin.returnReport:null;
    const report=[...(byway?['Caltrans downstream bulletin · '+byway.report]:[]),...chpNotices(incidents),ready?chpOnlyReady:chpOnlyGap].join('\n');
    const status=byway&&restrictionRank[byway.status]>restrictionRank.advisory?byway.status:incidents.length||byway?.status==='advisory'?'advisory':ready?'report':'unavailable';
-   roads.push({id:'return:'+road,source:byway?bulletin.source:chpHome,status,fetchedAt:byway?bulletin.fetchedAt:chp.retrievedAt,report,evidence:{chpCovered:ready,chpMissing,incidentIds:incidents.map(i=>i.id),incomplete:!ready||bulletin?.returnReport===null}});
+   roads.push({id:'return:'+road,source:byway?bulletin.source:chpHome,status,fetchedAt:byway?bulletin.fetchedAt:chp.retrievedAt,report,evidence:{chpCovered:ready,chpMissing,incidentIds:incidents.map(i=>i.id),incomplete:!ready||!byway&&bulletin?.returnReport!==undefined}});
   }
  }
  const coverage={checkpointsAt:checkpoints.retrievedAt,chpAt:chp.retrievedAt,centers:chp.coverage,nevadaAt:nevada?.retrievedAt,nevadaEvidence:nevada?.coverage,
