@@ -181,3 +181,18 @@ test('Tahoe City shore choice scopes closures and both map links and invalidates
  set(a,'shore','emerald');assert.equal(roads(),'89,50');fill();assert.match(read(),/withheld.*SR-89/);
  set(a,'origin','Vallejo');assert.equal(a.run('tripChoices.shore'),'');assert.equal(set(a,'shore','incline'),false);
 });
+
+test('drive home respects connector cutoff, buffered car arrival, and a changed pickup',async()=>{
+ const a=page({now});await a.settle();
+ const read=()=>a.run("returnDriveNote('2026-12-26','heavenly','ca')");
+ for(const [k,v] of Object.entries({origin:'Tahoe City',area:'heavenly',base:'ca',returnLeave:'16:00',returnDrive:'80',returnDelay:'0',startBack:'15:10'}))set(a,k,v);
+ assert.match(read(),/withheld.*Complete the transfer/);
+ for(const [k,v] of Object.entries({transfer:'15',reserve:'5',last:'15:30',toCar:'31'}))set(a,k,v);
+ assert.match(read(),/too late for the last ride/);
+ set(a,'last','15:45');assert.match(read(),/after your planned departure/);
+ set(a,'exit','15:59');assert.match(read(),/after your planned departure/);
+ set(a,'toCar','30');assert.match(read(),/after your car deadline/);
+ set(a,'exit','16:00');assert.match(read(),/5:20 PM.*unverified/);
+ set(a,'base','stage');set(a,'returnLeave','16:00');set(a,'returnDrive','80');set(a,'returnDelay','0');set(a,'returnPickup','transit');
+ assert.equal(a.run("tripBudget.returnLeave+tripBudget.returnDrive+tripBudget.returnDelay"),'');
+});
