@@ -93,17 +93,24 @@ function nvActiveEvents(group,failed){
  if(failed||!mapFresh(group?.incidentsAt,15))return [];
  return (group.incidents||[]).filter(i=>!i.stale&&mapFresh(i.observedAt,30)&&(!i.starts||Date.parse(i.starts)<=Date.now())&&(!i.ends||Date.parse(i.ends)>Date.now()));
 }
+function nvConstraint(r){
+ if(!r.sourceConflict||r.missingFromLatest||r.supersededBy||!mapFresh(r.observedAt,30))return '';
+ const reports=r.constraintReports||[];
+ return reports.some(nvClosed)?'Observe closure':reports.some(nvChains)?'Follow chain rules':'';
+}
 function nvHeadline(group,failed){
  const events=nvActiveEvents(group,failed),segments=failed||group?.unavailable?[]:group?.segments||[];
  const current=segments.filter(r=>!nvStale(r)&&!nvUnknown(r)),missing=segments.length-current.length;
  const reports=current.flatMap(r=>[r.status,...(r.secondary||[])]),partial=missing?' · '+missing+' unknown':!segments.length?' · restrictions unknown':'';
+ const conflict=segments.find(r=>nvConstraint(r)==='Observe closure')||segments.find(r=>nvConstraint(r));
+ const caution=conflict?' · 511 reports differ · '+nvConstraint(conflict)+' · '+[conflict.direction,conflict.segment].filter(Boolean).join(' · '):'';
  const blockage=events.find(i=>i.fullClosure&&i.location&&i.lanes);
- if(blockage)return {label:'Closure notice · '+blockage.direction+' · '+blockage.location+' · '+blockage.lanes+partial,tone:'closure',attention:true};
- if(events.some(i=>i.fullClosure)||reports.some(nvClosed))return {label:'Closure notice'+partial,tone:'closure',attention:true};
+ if(blockage)return {label:'Closure notice · '+blockage.direction+' · '+blockage.location+' · '+blockage.lanes+caution+partial,tone:'closure',attention:true};
+ if(events.some(i=>i.fullClosure)||reports.some(nvClosed)||conflict&&nvConstraint(conflict)==='Observe closure')return {label:'Closure notice'+caution+partial,tone:'closure',attention:true};
  const vehicle=events.some(i=>i.vehicleOnly)?' · Check vehicle limits':'';
  const lane=events.find(i=>i.location&&i.lanes&&!i.ramp)||events.find(i=>i.location&&i.direction&&!i.ramp);
  const detail=lane?' · '+lane.direction+' · '+lane.location+(lane.lanes?' · '+lane.lanes:/partially blocking/i.test(lane.description)?' · partial blockage':''):'';
- if(reports.some(nvChains))return {label:'Chain notice'+(events.length?' · incident'+detail:'')+partial+vehicle,tone:'chains',attention:true};
+ if(reports.some(nvChains)||conflict)return {label:'Chain notice'+caution+(events.length?' · incident'+detail:'')+partial+vehicle,tone:'chains',attention:true};
  if(events.length)return {label:'Traffic incident'+partial+detail+vehicle,tone:'advisory',attention:true};
  if(!reports.length)return {label:'Unknown',tone:'unavailable',attention:true};
  return {label:'Read report'+partial,tone:'report',attention:!!missing||!reports.every(t=>/^(?:dry|clear|normal)$/i.test(t))};

@@ -459,3 +459,32 @@ test('verified public production mirror may supply a newer official segment but 
  assert.equal(stale.groups.find(r=>r.route==='I-580').counts.expired,1);
  assert.ok(calls.includes('prod-nv.ibi511.com'));
 });
+
+test('fresh matching Nevada conflicts keep the travel constraint while disputed counts stay unknown',async()=>{
+ const p=page({now:new Date(now).toISOString()});await p.settle();
+ for(const [condition,tone] of [['Chains required','chains'],['Closed','closure']]){
+  const row={...road,direction:'South',lastUpdated:pt,primaryCondition:'Dry'};
+  const read=async url=>mock([{...row,primaryCondition:new URL(url).hostname==='prod-nv.ibi511.com'?condition:'Dry'}],[],[])(url);
+  const nv=await fetchNVEvidence(read,null,now),g=nv.groups.find(g=>g.route==='I-580');
+  assert.equal(g.counts.current,0);assert.equal(g.counts.unreported,1);
+  const headline=(g,failed=false)=>p.run('nvHeadline('+JSON.stringify(g)+','+failed+')');
+  assert.equal(headline(g).tone,tone);
+  assert.match(headline(g).label,/511 reports differ.*South · From US-395/);
+  assert.doesNotMatch(p.run('nvCurrentLabel('+JSON.stringify(g)+',false)'),/says “No Report”/);
+  assert.equal(headline(g,true).tone,'unavailable');
+  for(const change of [{missingFromLatest:true},{observedAt:new Date(now-31*60000).toISOString()},{supersededBy:pt}]){
+   assert.equal(headline({...g,segments:[{...g.segments[0],...change}]}).tone,'unavailable');
+  }
+ }
+});
+test('same named Nevada segments in opposite directions retain independent device change histories',async()=>{
+ const p=page({now:new Date(now).toISOString()});await p.settle();
+ const sample=(age,west,east)=>{
+  const retrievedAt=new Date(now-age*60000).toISOString();
+  const segments=['West','East'].map((direction,i)=>({direction,segment:'From A to B',status:i?east:west,observedAt:retrievedAt}));
+  p.run('sampleNevada('+JSON.stringify({retrievedAt,groups:[{route:'I-80',segments}]})+')');
+ };
+ sample(2,'Dry','Closed');sample(1,'Chains required','Closed');
+ assert.match(p.run('JSON.stringify(coverageChanges)'),/West · From A to B: Dry → Chains required/);
+ assert.doesNotMatch(p.run('JSON.stringify(coverageChanges)'),/East · From A to B:/);
+});

@@ -131,10 +131,10 @@ async function previousEvidence(db,key,values,now){
     if(old&&evidenceValid(old.observedAt,now,7*1440)){
      if(!Number.isFinite(b)||b<a||b>now+300000)continue;
      if(a===b&&(old.sourceConflict||row.sourceConflict||nvStatusKey(old)!==nvStatusKey(row))){
-      p.listed={...row,status:'Unknown',secondary:[],stale:true,sourceStale:true,sourceConflict:old.sourceConflict||row.sourceConflict||[old.status,...old.secondary||[],row.status,...row.secondary||[]]};
+      p.listed={...row,...nvDispute(old,row)};
      }
     }
-    if(!old||old.observedAt!==p.listed.observedAt||nvStatusKey(old)!==nvStatusKey(p.listed)||!!old.sourceConflict!==!!p.listed.sourceConflict)changedListing=true;
+    if(!old||old.observedAt!==p.listed.observedAt||nvStatusKey(old)!==nvStatusKey(p.listed)||JSON.stringify(old.sourceConflict)!==JSON.stringify(p.listed.sourceConflict)||JSON.stringify(old.constraintReports)!==JSON.stringify(p.listed.constraintReports))changedListing=true;
    }
    best.set(p.key,p);newer=true;
   }
@@ -334,14 +334,24 @@ export function parseNVDeveloper(raw){
 }
 const nvMissing=r=>!r||/^(?:no report|unknown|unavailable)$/i.test(r.status||'Unknown');
 const nvStatusKey=r=>[r.status,...(r.secondary||[])].map(x=>evidenceText(x).toLowerCase()).sort().join('|');
+// Keep the disputed status unknown. Preserve only current, matching-scope
+// restrictions for the travel decision, separately from the raw disagreement.
+function nvDispute(a,b){
+ const raw=r=>r.sourceConflict||[r.status,...r.secondary||[]];
+ const usable=r=>r.sourceConflict?r.constraintReports||[]:r.stale||r.sourceStale===true?[]:raw(r);
+ const same=a.segment===b.segment&&(a.direction||'')===(b.direction||'');
+ return {status:'Unknown',secondary:[],stale:true,sourceStale:true,
+  sourceConflict:[...new Set([...raw(a),...raw(b)])],
+  constraintReports:same?[...new Set([...usable(a),...usable(b)])]:[]};
+}
 function mergeNVSegments(segments,extra){
  const merged=new Map(segments.map(s=>[s.id,s]));
  for(const s of extra){
   const old=merged.get(s.id),a=Date.parse(old?.observedAt),b=Date.parse(s.observedAt);
   if(!old){merged.set(s.id,s);continue}
-  if(old.sourceConflict&&a===b)continue;
+
   if(Number.isFinite(a)&&a===b&&nvStatusKey(old)!==nvStatusKey(s)){
-   merged.set(s.id,{...old,status:'Unknown',secondary:[],stale:true,sourceStale:true,sourceConflict:[old.status,...old.secondary||[],s.status,...s.secondary||[]]});
+   merged.set(s.id,{...old,...nvDispute(old,s)});
   }else if(Number.isFinite(b)&&(!Number.isFinite(a)||b>a)){
    merged.set(s.id,s);
   }else if(!Number.isFinite(a)&&!Number.isFinite(b)&&nvMissing(old)&&!nvMissing(s)){
@@ -454,7 +464,7 @@ export async function fetchNVEvidence(fetchJSON,db=null,now=Date.now(),developer
   if(!rolledBack&&!conflict)continue;
   if(nvMissing(row))g.counts.unreported--;else if(row.stale)g.counts.expired--;else g.counts.current--;
   if(rolledBack)row.supersededBy=old.observedAt;
-  else row.sourceConflict=old.sourceConflict||row.sourceConflict||[old.status,...old.secondary||[],row.status,...row.secondary||[]];
+  else Object.assign(row,nvDispute(old,row));
   Object.assign(row,{status:'Unknown',secondary:[],stale:true,sourceStale:true});
   g.counts.unreported++;
  }

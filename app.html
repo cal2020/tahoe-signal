@@ -1136,7 +1136,7 @@ function noteCoverage(id,stamp,values){
 }
 function nvRowText(r,failed=false){
  if(r.supersededBy)return '511 returned an older report. Current status unknown. Newer record from '+dateTime(r.supersededBy)+'.';
- if(r.sourceConflict)return 'Conflicting 511 reports · current condition unknown: '+r.sourceConflict.join(' / ');
+ if(r.sourceConflict)return 'Conflicting 511 reports · current condition unknown: '+r.sourceConflict.join(' / ')+(!failed&&nvConstraint(r)?' · '+nvConstraint(r):'');
  if(r.missingFromLatest)return 'Not in latest list · current status unknown'+(nvUnknown(r)?'':' · Earlier: '+[r.status,...(r.secondary||[])].join(' · '));
  if(nvUnknown(r))return 'No report · unknown';
  if(!failed&&!nvStale(r))return [r.status,...(r.secondary||[])].join(' · ');
@@ -1151,7 +1151,7 @@ function sampleNevada(data){
  for(const g of data?.groups||[]){
   if(g.unavailable||!validNV(g.route))continue;
   const rows=(g.segments||[]).filter(r=>r.segment&&!nvStale(r)&&!nvUnknown(r));
-  noteCoverage('nv:'+g.route,data.retrievedAt,rows.map(r=>[r.segment,[r.status,...(r.secondary||[]).slice().sort()].join(' · '),r.observedAt]));
+  noteCoverage('nv:'+g.route,data.retrievedAt,rows.map(r=>[[r.direction,r.segment].filter(Boolean).join(' · '),[r.status,...(r.secondary||[]).slice().sort()].join(' · '),r.observedAt]));
  }
 }
 function sampleRose(reports){
@@ -1180,17 +1180,24 @@ function nvActiveEvents(group,failed){
  if(failed||!mapFresh(group?.incidentsAt,15))return [];
  return (group.incidents||[]).filter(i=>!i.stale&&mapFresh(i.observedAt,30)&&(!i.starts||Date.parse(i.starts)<=Date.now())&&(!i.ends||Date.parse(i.ends)>Date.now()));
 }
+function nvConstraint(r){
+ if(!r.sourceConflict||r.missingFromLatest||r.supersededBy||!mapFresh(r.observedAt,30))return '';
+ const reports=r.constraintReports||[];
+ return reports.some(nvClosed)?'Observe closure':reports.some(nvChains)?'Follow chain rules':'';
+}
 function nvHeadline(group,failed){
  const events=nvActiveEvents(group,failed),segments=failed||group?.unavailable?[]:group?.segments||[];
  const current=segments.filter(r=>!nvStale(r)&&!nvUnknown(r)),missing=segments.length-current.length;
  const reports=current.flatMap(r=>[r.status,...(r.secondary||[])]),partial=missing?' · '+missing+' unknown':!segments.length?' · restrictions unknown':'';
+ const conflict=segments.find(r=>nvConstraint(r)==='Observe closure')||segments.find(r=>nvConstraint(r));
+ const caution=conflict?' · 511 reports differ · '+nvConstraint(conflict)+' · '+[conflict.direction,conflict.segment].filter(Boolean).join(' · '):'';
  const blockage=events.find(i=>i.fullClosure&&i.location&&i.lanes);
- if(blockage)return {label:'Closure notice · '+blockage.direction+' · '+blockage.location+' · '+blockage.lanes+partial,tone:'closure',attention:true};
- if(events.some(i=>i.fullClosure)||reports.some(nvClosed))return {label:'Closure notice'+partial,tone:'closure',attention:true};
+ if(blockage)return {label:'Closure notice · '+blockage.direction+' · '+blockage.location+' · '+blockage.lanes+caution+partial,tone:'closure',attention:true};
+ if(events.some(i=>i.fullClosure)||reports.some(nvClosed)||conflict&&nvConstraint(conflict)==='Observe closure')return {label:'Closure notice'+caution+partial,tone:'closure',attention:true};
  const vehicle=events.some(i=>i.vehicleOnly)?' · Check vehicle limits':'';
  const lane=events.find(i=>i.location&&i.lanes&&!i.ramp)||events.find(i=>i.location&&i.direction&&!i.ramp);
  const detail=lane?' · '+lane.direction+' · '+lane.location+(lane.lanes?' · '+lane.lanes:/partially blocking/i.test(lane.description)?' · partial blockage':''):'';
- if(reports.some(nvChains))return {label:'Chain notice'+(events.length?' · incident'+detail:'')+partial+vehicle,tone:'chains',attention:true};
+ if(reports.some(nvChains)||conflict)return {label:'Chain notice'+caution+(events.length?' · incident'+detail:'')+partial+vehicle,tone:'chains',attention:true};
  if(events.length)return {label:'Traffic incident'+partial+detail+vehicle,tone:'advisory',attention:true};
  if(!reports.length)return {label:'Unknown',tone:'unavailable',attention:true};
  return {label:'Read report'+partial,tone:'report',attention:!!missing||!reports.every(t=>/^(?:dry|clear|normal)$/i.test(t))};
@@ -1243,7 +1250,7 @@ function nvListingHeadline(group,failed){
 }
 function nvCurrentLabel(group,failed){
  const h=nvListingHeadline(group,failed);
- const no=group?.segments?.length&&group.segments.every(nvUnknown);
+ const no=group?.segments?.length&&group.segments.every(r=>nvUnknown(r)&&!r.sourceConflict&&!r.supersededBy&&!r.missingFromLatest);
  const updates=nvRecentNotices(group,failed);
  if(updates.length){
   const older=nvLastListed(group,failed);
@@ -1445,7 +1452,7 @@ function renderNevadaGroups(data,root,failed=false){
  const note=listed.length?'<p class="notice"><strong>Nevada 511 still lists notices on '+listed.length+' segments.</strong> These notices were last updated more than 30 minutes ago. Check the posted signs and <a class="textlink" href="https://www.nvroads.com/roadconditions" target="_blank" rel="noopener">Nevada 511</a> before driving.</p>':'';
  replaceLiveMarkup(root,notice+note+(shown.map(g=>{
   const h=nvHeadline(g,stale),watched=nvWatches.has(g.route);
-  const detail=!g.segments?.length?'<p>Road feed unavailable. Restrictions are unknown.</p>':(nevadaSilent(g)&&!g.segments.some(r=>r.sourceConflict||r.supersededBy||r.missingFromLatest)?'<p>Nevada 511 has no report for any of these '+g.segments.length+' segments. Current conditions are unknown, not clear.</p>':'')+g.segments.map(r=>'<div class="category-report"><h4>'+esc(r.segment)+'</h4><p>'+esc(nvUnknown(r)&&!r.sourceConflict&&!r.supersededBy&&!r.missingFromLatest?'Not reported — current condition unknown':nvRowText(r,stale))+'</p><small>Source update '+esc(nvRowTime(r))+'</small>'+'</div>').join('');
+  const detail=!g.segments?.length?'<p>Road feed unavailable. Restrictions are unknown.</p>':(nevadaSilent(g)&&!g.segments.some(r=>r.sourceConflict||r.supersededBy||r.missingFromLatest)?'<p>Nevada 511 has no report for any of these '+g.segments.length+' segments. Current conditions are unknown, not clear.</p>':'')+g.segments.map(r=>'<div class="category-report"><h4>'+esc([r.direction,r.segment].filter(Boolean).join(' · '))+'</h4><p>'+esc(nvUnknown(r)&&!r.sourceConflict&&!r.supersededBy&&!r.missingFromLatest?'Not reported — current condition unknown':nvRowText(r,stale))+'</p><small>Source update '+esc(nvRowTime(r))+'</small>'+'</div>').join('');
   return '<article class="card large-pad" id="nvDetail-'+g.route+'" tabindex="-1"><h3>'+nvLabel(g.route)+' · '+nvCorridors[g.route]+'</h3><p><strong>'+esc(nvDisplayLabel(g,stale)).replace('\n','</strong></p><p><strong>')+'</strong><br><small>Source checked '+esc(dateTime(data.retrievedAt))+'</small></p><button type="button" class="btn light" data-nv-watch="'+g.route+'" aria-pressed="'+watched+'">'+(watched?'Stop watching ':'Watch ')+nvLabel(g.route)+' on screen</button>'+nvEvidenceMarkup(g,stale,true)+'<details id="nvSegments-'+g.route+'"><summary>Segment reports · '+(g.segments?.length||0)+' listed</summary>'+detail+'</details><a class="textlink" href="https://www.nvroads.com/roadconditions" target="_blank" rel="noopener">Official Nevada 511 list</a> <button type="button" class="textlink" data-road-top>Back to road summaries</button></article>';
  }).join('')||'<p>No Nevada reports match this filter.</p>'));
  root.onclick=e=>{if(e.target.closest('[data-road-top]')){const top=tsq('#roadScopeGrid');top?.focus?.({preventScroll:true});top?.scrollIntoView?.({block:'start'});return}const route=e.target.closest('[data-nv-watch]')?.dataset.nvWatch;if(validNV(route))setNvWatch(route,!nvWatches.has(route))};
@@ -2214,7 +2221,7 @@ function tripRoadMarkup(id,northern=false){
   const reports=group.segments,known=reports.filter(s=>!nvStale(s)&&!nvUnknown(s)),conditions=[...new Set(known.flatMap(s=>[s.status,...(s.secondary||[])]).filter(s=>s&&s!=='No Report'))];
   urgent=['closure','chains'].includes(nvHeadline(group,false).tone)||!!nvListedHeadline(group,false);const partial=reports.some(s=>nvStale(s)||nvUnknown(s));
   if(conditions.length)summary=conditions.join(' · ')+(partial?' · Some segments unknown':'');else summary=nvListedHeadline(group,false)?nvDisplayLabel(group,false):nvDisplayLabel(group,false).replace(/^Unknown/,'Status unknown');
-  detail=reports.map(s=>'<p><strong>'+esc(s.segment)+'</strong><br>'+esc(nvRowText(s))+'<small>Updated '+esc(nvRowTime(s))+'</small></p>').join('');
+  detail=reports.map(s=>'<p><strong>'+esc([s.direction,s.segment].filter(Boolean).join(' · '))+'</strong><br>'+esc(nvRowText(s))+'<small>Updated '+esc(nvRowTime(s))+'</small></p>').join('');
  }else if(nv?.pending)summary='Checking Nevada 511…';
  if(!ca&&group){
   const failed=!current||!!nv?.failed;
@@ -4446,7 +4453,7 @@ function renderLocalFocus(){
  const cameras=inside?focusNearest(parsedCameras,focus,35,3):[];
  const cameraHTML=cameras.length?'<small>Camera directory checked '+esc(dateTime(state.cameraRetrievedAt))+' · image capture time is shown by the source.</small><div class="local-focus-cameras">'+cameras.map(({c,distance})=>'<a href="'+esc(cameraSourceURL(c))+'" target="_blank" rel="noopener"><img loading="lazy" src="'+esc(cameraFrameURL(c))+'" alt="'+esc(c.location.locationName||'Road camera')+'"><span>'+esc(c.location.locationName||'Road camera')+' · '+esc(focusMiles(distance))+(String(c.inService)==='false'?' · marked offline':'')+'</span></a>').join('')+'</div>':'<p>Nearby camera images not available'+(!inside?' outside the map area':'')+'.</p>';
  const nv=supplementalState.nevada,nearNV=inside&&focus.lon>-120.02,possibleNV=focus.lat>=39.23?['I-80','SR-431','SR-28']:['US-50','SR-207','SR-28'];
- const nvHtml=nearNV?'<div class="local-focus-list"><h4>Nevada access · named segments, not distance-ranked</h4>'+((nv?.failed||!nv?.data)?'<p>Current Nevada 511 report unavailable.</p>':(nv.data.groups||[]).filter(g=>possibleNV.includes(g.route)).map(g=>'<details><summary>'+esc(g.route)+' · '+(g.unavailable?'Report unavailable':g.segments.length+' segments')+'</summary>'+g.segments.map(r=>'<p>'+esc(r.segment)+' · '+esc(nvRowText(r,!nv?.data||nv.failed||!mapFresh(nv.data.retrievedAt,30)))+'<small>'+esc(nvRowTime(r))+'</small></p>').join('')+'</details>').join(''))+'<a class="textlink" href="https://www.nvroads.com/roadconditions" target="_blank" rel="noopener">Official Nevada 511</a></div>':'';
+ const nvHtml=nearNV?'<div class="local-focus-list"><h4>Nevada access · named segments, not distance-ranked</h4>'+((nv?.failed||!nv?.data)?'<p>Current Nevada 511 report unavailable.</p>':(nv.data.groups||[]).filter(g=>possibleNV.includes(g.route)).map(g=>'<details><summary>'+esc(g.route)+' · '+(g.unavailable?'Report unavailable':g.segments.length+' segments')+'</summary>'+g.segments.map(r=>'<p>'+esc([r.direction,r.segment].filter(Boolean).join(' · '))+' · '+esc(nvRowText(r,!nv?.data||nv.failed||!mapFresh(nv.data.retrievedAt,30)))+'<small>'+esc(nvRowTime(r))+'</small></p>').join('')+'</details>').join(''))+'<a class="textlink" href="https://www.nvroads.com/roadconditions" target="_blank" rel="noopener">Official Nevada 511</a></div>':'';
  const mountainPanel='<section><h3 class="local-focus-body-title">Three closest tracked resorts</h3>'+weatherHTML+(window?'<small>'+esc(days+'d forecast: '+mapWindow(window))+' · new snow, not depth</small>':'')+'<div class="local-focus-grid">'+resortHTML+'</div></section>';
  const roadsPanel='<section class="local-focus-list"><h4>Nearby road observations · within 35 mi</h4>'+roadsHTML+'<a class="textlink" href="/#roads" data-go="roads">All Tahoe highway reports</a> · <a class="textlink" href="https://quickmap.dot.ca.gov/" target="_blank" rel="noopener">Caltrans QuickMap</a></section>'+nvHtml;
  const localRoadDetails=tsq('#localRoadDetails');localRoadDetails.hidden=!inside;localRoadDetails.innerHTML=inside?'<h2>Near your selected location</h2>'+roadsPanel:'';
@@ -4742,7 +4749,7 @@ function renderGeoMap(){if(!geoSupported)return;
  tsqa('[data-snow-days]').forEach(b=>b.setAttribute('aria-pressed',String(!geoMap.pastDays&&Number(b.dataset.snowDays)===geoMap.snowDays)));
  tsqa('[data-past-days]').forEach(b=>b.setAttribute('aria-pressed',String(Number(b.dataset.pastDays)===geoMap.pastDays)));
  const district=geoMap.pavement?.districts?.filter(d=>d.unavailable).map(d=>d.district)||[];tsq('#geoMapUnavailable').textContent=geoMap.pavementFailed?'Latest pavement check failed. Current surface conditions are unknown.':district.length?'Road sensor feed unavailable for district '+district.join(', ')+'. No conditions inferred.':'';
- const nv=supplementalState.nevada;wxSet('mapNevadaConditions',(nv?.failed?'<p>Refresh failed · older reports only</p>':'')+((nv?.data?.groups||[]).map(g=>'<details class="category-report" id="mapNevada-'+g.route+'"><summary><strong>'+esc(g.route)+'</strong> · '+esc(nvDisplayLabel(g,!mapFresh(nv.data.retrievedAt,30)||nv.failed))+'</summary>'+nvEvidenceMarkup(g,!nv?.data||nv.failed||!mapFresh(nv.data.retrievedAt,30))+(g.unavailable?'<p>Report unavailable</p>':nevadaSilent(g)?'<p>No current report · conditions unknown</p>':g.segments.map(r=>'<p>'+esc(r.segment)+' · <strong>'+esc(nvRowText(r,!nv?.data||nv.failed||!mapFresh(nv.data.retrievedAt,30)))+'</strong> · '+esc(nvRowTime(r))+'</p>').join(''))+'</details>').join('')||'<p>Waiting for Nevada 511 reports.</p>'));
+ const nv=supplementalState.nevada;wxSet('mapNevadaConditions',(nv?.failed?'<p>Refresh failed · older reports only</p>':'')+((nv?.data?.groups||[]).map(g=>'<details class="category-report" id="mapNevada-'+g.route+'"><summary><strong>'+esc(g.route)+'</strong> · '+esc(nvDisplayLabel(g,!mapFresh(nv.data.retrievedAt,30)||nv.failed))+'</summary>'+nvEvidenceMarkup(g,!nv?.data||nv.failed||!mapFresh(nv.data.retrievedAt,30))+(g.unavailable?'<p>Report unavailable</p>':nevadaSilent(g)?'<p>No current report · conditions unknown</p>':g.segments.map(r=>'<p>'+esc([r.direction,r.segment].filter(Boolean).join(' · '))+' · <strong>'+esc(nvRowText(r,!nv?.data||nv.failed||!mapFresh(nv.data.retrievedAt,30)))+'</strong> · '+esc(nvRowTime(r))+'</p>').join(''))+'</details>').join('')||'<p>Waiting for Nevada 511 reports.</p>'));
  renderLocalFocus();
 }
 async function loadMapSnowfall(force=false){if(geoMap.forecastPending)return geoMap.forecastPending;
