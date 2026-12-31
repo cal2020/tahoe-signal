@@ -68,3 +68,16 @@ test('a measured primary snow listing with unavailable alternate report cannot c
  r.hourly.snow[5].sameStampConflict=true;
  assert.equal(stormWatchReceiptCoverage(r,now).areas[5].snow.state,'disputed');
 });
+
+test('mountain instrument receipt diagnoses missing, partial and disputed observations separately',()=>{
+ const r=receipt();
+ r.hourly.mountainWeather={stations:[
+  {station:'KWSIX',state:'unavailable',checkedAt:stamp},
+  {station:'SCTAM',state:'partial',checkedAt:stamp,observedAt:issue,windMph:20},
+  {station:'SLIDE',state:'reported',checkedAt:stamp,observedAt:issue,windMph:15}
+ ]};
+ r.hourly.mountainWeatherComparison=[{station:'SLIDE',state:'disputed'}];
+ const d=stormWatchReceiptCoverage(r,now);
+ assert.deepEqual(d.mountainWeather.map(x=>[x.station,x.state]),[['KWSIX','unavailable'],['SCTAM','partial'],['SIBSV','missing'],['SLIDE','disputed']]);
+ assert.equal(d.counts.snow,6); // an instrument is not a stake
+});
