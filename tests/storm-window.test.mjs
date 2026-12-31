@@ -108,3 +108,71 @@ test('route display presents comparative matrix, separate hazards, and moving-ra
  assert.match(html,/No complete weather comparison/);assert.match(html,/Route weather by departure/);assert.match(html,/Cross the band before snow/);assert.match(html,/Moving radar/);assert.match(html,/Alert coverage incomplete/);assert.match(html,/no background notifications/);
  assert.ok(p.elements.has('stormHorizon'));assert.doesNotMatch(html,/safe to leave|recommended departure/i);
 });
+test('four explicit Vallejo journeys terminate at the actual Tahoe shore instead of Reno or Carson City',()=>{
+ const p=page({now:new Date(now).toISOString()});
+ const r=plain(p.run(`(()=>{
+  const issued=new Date(Date.now()).toISOString(),dep=Date.now()+3600000;
+  const hours=Array.from({length:9},(_,i)=>({start:Date.now()-1800000+i*3600000,end:Date.now()-1800000+(i+1)*3600000,precipChance:10,temperatureF:48,gustMph:15,daylight:true,forecast:'Cloudy'}));
+  return ['north','south','kings'].map(k=>{const route=stormRoutes[k],points=route.names.map(name=>({name,issuedAt:issued,gridIssuedAt:issued,hours,warnings:[],incomplete:false}));
+   return {east:stormRouteScreen(route,points,dep,240,'east'),west:stormRouteScreen(route,points,dep,240,'west'),unknown:stormRouteScreen(route,points.slice(0,-1),dep,240,'west'),night:stormRouteScreen(route,points.map(p=>({...p,hours:p.hours.map(h=>({...h,daylight:false}))})),dep,240,'east')};
+  });
+ })()`));
+ for(const [i,name] of ['Tahoe City','South Lake Tahoe','Kings Beach'].entries()){
+  const x=r[i];assert.equal(x.east.rows[0].name,'Vallejo');assert.equal(x.east.rows.at(-1).name,name);assert.equal(x.west.rows[0].name,name);assert.equal(x.west.rows.at(-1).name,'Vallejo');assert.equal(x.east.rows.at(-1).at-x.east.departure,240*minute);assert.equal(x.west.state,'lower');assert.equal(x.west.daylight,true);assert.equal(x.unknown.state,'unknown');assert.equal(x.night.daylight,false);
+  assert.ok(x.east.rows.some(v=>v.name==='West Sacramento'));assert.ok(!x.east.rows.some(v=>['Reno','Carson City'].includes(v.name)));
+ }
+});
+test('Vallejo–Tahoe directional road evidence does not apply opposing controls or distant southern/eastern closures',async()=>{
+ const p=page({now:new Date(now).toISOString()});await p.settle();
+ const east='**For Eastbound Traffic:\\nTraffic is being held at Colfax\\n**For Westbound Traffic:\\nChains are required at Gold Run\\n[IN THE SIERRA NEVADA]\\nIs closed from Boca to Floriston\\nIs closed from Truckee to Reno';
+ const lines=dir=>plain(p.run('stormJourneyNotices('+JSON.stringify(east.replaceAll('\\n','\n'))+','+JSON.stringify(dir)+',"north")'));
+ assert.deepEqual(lines('east').map(r=>r.text),['Traffic is being held at Colfax','Is closed from Truckee to Reno']);
+ assert.deepEqual(lines('west').map(r=>r.text),['Chains are required at Gold Run','Is closed from Truckee to Reno']);
+ const r=plain(p.run(`stormJourneyNotices("**For Southbound Traffic:\\nTraffic is being held at Olympic Valley\\n**For Northbound Traffic: Chains are required at Tahoe City\\n[IN THE SIERRA]\\nIs closed from Emerald Bay to Bliss State Park",'south','north89')`));
+ assert.equal(r.length,1);assert.equal(r[0].direction,'south');
+ assert.deepEqual(plain(p.run(`stormJourneyNotices("**For Westbound Traffic: A high wind advisory is in effect from the Sacramento/Yolo Line to the Placer/Nevada Co line\\nIs closed at Auburn",'west','southValley')`)).map(v=>v.text),['A high wind advisory is in effect from the Sacramento/Yolo Line to the Placer/Nevada Co line']);
+ const labels=plain(p.run(`['north','south','kings'].map(k=>[stormRoutes[k].legs.map(l=>l[2]),stormRoutes[k].legs.map(l=>l[3])])`));
+ assert.deepEqual(labels,[[['east','east','south'],['west','west','north']],[['east','east','east'],['west','west','west']],[['east','east','south'],['west','west','north']]]);
+});
+test('fresh holds and stale bulletin evidence remain distinct, and no clearance is inferred',async()=>{
+ const p=page({now:new Date(now).toISOString()});await p.settle();
+ const evidence=plain(p.run(`(()=>{
+  const now=new Date(Date.now()).toISOString();state.roads=[{id:'80',status:'chains',report:'**For Eastbound Traffic:\\nTraffic is being held at Colfax\\n**For Westbound Traffic:\\nChains are required at Gold Run',fetchedAt:now,evidence:{bulletinPublishedAt:now,pointsVerified:false}}];
+  state.chp={retrievedAt:now,incidents:[{road:'80',area:'Solano',scope:'return',direction:'WB',location:'I80 W / I680 Con'},{road:'80',area:'Auburn',scope:'return',direction:'WB',location:'I80 W / Ophir Rd'}],partial:true};
+  const east=stormJourneyEvidence(stormRoutes.north.legs[1],'east'),west=stormJourneyEvidence(stormRoutes.north.legs[1],'west'),south=stormJourneyEvidence(stormRoutes.south.legs[0],'west');
+  state.roads[0].fetchedAt='2026-12-27T00:00:00Z';const stale=stormJourneyRoadMarkup(stormRoutes.north,'east');
+  return {east,west,south,stale};
+ })()`));
+ assert.equal(evidence.east.current,true);assert.equal(evidence.east.notices[0].direction,'east');assert.equal(evidence.west.notices[0].direction,'west');
+ assert.equal(evidence.south.tickets.length,1);assert.equal(evidence.south.tickets[0].area,'Solano');assert.match(evidence.stale,/Prior \/ unverified/);assert.doesNotMatch(evidence.stale,/confirmed open|safe to travel/i);
+});
+test('four comparison buttons, separate directions, grouped daylight windows and official lane evidence',async()=>{
+ const p=page({now:new Date(now).toISOString()});await p.settle();
+ const v=plain(p.run(`(()=>{
+  const stamp=new Date(Date.now()).toISOString();state.roads=[{id:'80',status:'chains',report:'**For Eastbound Traffic:\\nTraffic is being held at Colfax',fetchedAt:stamp,evidence:{bulletinPublishedAt:stamp,pointsVerified:false}}];
+  laneView.data={retrievedAt:stamp,districts:[{current:true,issuedAt:stamp}],rows:[
+   {road:'I-80',scope:'return',direction:'West',from:'Citrus Heights · Route 80',to:'Antelope Weigh Station',status:'active',mainline:false,delay:5,recordedAt:stamp},
+   {road:'US-50',scope:'mountain',direction:'East / West',from:'Echo Summit',to:'Meyers',status:'active',mainline:true,delay:20,recordedAt:stamp}
+  ],travelTimes:{checkedAt:stamp,rows:[
+   {road:'I-80',scope:'return',direction:'West',from:'Fairfield',to:'Vallejo',state:'reported',minutes:16,issuedAt:stamp,recordedAt:stamp},
+   {road:'I-80',scope:'return',direction:'East',from:'Vallejo',to:'Fairfield',state:'stale',minutes:99,issuedAt:'2019-12-16T00:00:00Z',recordedAt:'2019-12-16T00:00:00Z'}
+  ]}};
+  tsq('#stormRouteCard').open=true;tsq('#stormRoute').value='north';tsq('#stormDirection').value='east';drawStormDirectionRoads();
+  const picks=tsq('#stormJourneys').innerHTML,northWest=stormJourneyRoadMarkup(stormRoutes.north,'west'),southWest=stormJourneyRoadMarkup(stormRoutes.south,'west'),southEast=stormJourneyRoadMarkup(stormRoutes.south,'east');
+  const t=Date.now()+3600000,route=stormRoutes.north,hours=Array.from({length:12},(_,i)=>({start:Date.now()-1800000+i*3600000,end:Date.now()-1800000+(i+1)*3600000,precipChance:10,temperatureF:48,gustMph:15,daylight:true,forecast:'Cloudy'})),points=route.names.map(name=>({name,issuedAt:stamp,gridIssuedAt:stamp,hours,warnings:[],incomplete:false})),rows=[0,30,60,150].map(n=>stormRouteScreen(route,points,t+n*60000,60,'east'));
+  tsq('#stormHorizon').value='72';stormTripOutput('',rows);
+  return {picks,northWest,southWest,southEast,windows:stormWindowGroups(rows).map(x=>x.length),forecast:tsq('#stormRouteResult').innerHTML};
+ })()`));
+ assert.equal((v.picks.match(/data-storm-journey=/g)||[]).length,4);assert.match(v.picks,/Vallejo to Tahoe City/);assert.match(v.picks,/Tahoe City to Vallejo/);assert.match(v.picks,/Vallejo to South Lake Tahoe/);assert.match(v.picks,/South Lake Tahoe to Vallejo/);
+ assert.match(v.northWest,/Agency estimated delay 5 min/);assert.match(v.northWest,/Fairfield.*Vallejo.*16 min/);assert.doesNotMatch(v.southWest,/Antelope Weigh Station/);assert.match(v.southWest,/Agency estimated delay 20 min/);assert.match(v.southEast,/Agency estimated delay 20 min/);assert.doesNotMatch(v.southEast,/99 min/);
+ assert.deepEqual(v.windows,[3,1]);assert.match(v.forecast,/Weather-only daylight departure windows/);assert.match(v.forecast,/not road clearance/i);assert.match(v.forecast,/Moving radar/);assert.match(v.forecast,/Route weather by departure/);
+});
+test('new journeys preserve the concurrent moving-radar route geometry and select the named mountain pass',()=>{
+ const p=page({now:new Date(now).toISOString()});
+ const result=plain(p.run(`Object.fromEntries(['north','south','kings','80','50'].map(k=>{
+  const r=stormRoutes[k],pass=r.pass==='80'?'Donner Summit':'Echo Summit';
+  return [k,{names:r.names.length,coords:r.coords.length,fractions:r.fractions.length,pass,passIndex:r.names.indexOf(pass),east:stormRoutePixel(r,'east',1),west:stormRoutePixel(r,'west',0),end:stormPixel(...r.coords.at(-1))}];
+ }))`));
+ for(const v of Object.values(result)){assert.equal(v.names,v.coords);assert.equal(v.names,v.fractions);assert.ok(v.passIndex>=0);assert.deepEqual(v.east,v.end);assert.deepEqual(v.west,v.end)}
+ assert.equal(result.north.passIndex,9);assert.equal(result.south.passIndex,8);
+});
