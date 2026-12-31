@@ -482,3 +482,67 @@ test('hourly named trail transitions are visible without aggregate or repeated d
  assert.equal(missing.comparison.rows[3].terrainComplete,false);
  assert.equal(missing.comparison.rows[3].trailChanges,undefined);
 });
+
+test('foreground same-issue trail revisions persist between both scheduled checks and repeated identical reads do not write',async()=>{
+ const db=database(),at=Date.parse('2026-12-31T17:01Z'),stamp=t=>new Date(t).toISOString(),source='https://example.org/alpine';
+ const feed=(time,issue,states)=>({retrievedAt:stamp(time),reports:[{id:'alpine',source,issuedAt:stamp(issue),observedAt:stamp(time),lifts:[{id:'1',name:'Summit',status:'Open'}],terrain:{open:1,closed:1,total:2,unknown:0,trails:states.map((status,i)=>({id:String(6030+i),name:'Trail '+(6030+i),status}))}}]});
+ const first=feed(at,at,['Open','Closed']),second=feed(at+60000,at,['Closed','Open']);
+ const initial=await withSkiDay(db,first,at);
+ assert.equal(initial.operationForegroundArchive,'available');assert.equal(initial.reports[0].operationDispute,undefined);
+ const readLedger=()=>db.sql.prepare("SELECT payload,observed FROM evidence_cache WHERE cache_key='operation-foreground:v1'").get();
+ const same=readLedger();
+ await withSkiDay(db,feed(at+30000,at,['Open','Closed']),at+30000);
+ assert.deepEqual(readLedger(),same);
+ const next=await withSkiDay(db,second,at+60000);
+ assert.equal(next.operationHistoryHours,0);assert.equal(next.operationSampleCount,0);
+ assert.equal(next.reports[0].operationDispute.terrainCount,true);
+ assert.deepEqual(next.reports[0].terrain.trails.map(r=>r.status),['Unknown','Unknown']);
+ assert.equal(next.overall.trails,null);
+ const hour=await captureResortHour(db,()=>null,()=>feed(at+420000,at,['Closed','Open']),at+420000,()=>at+420000);
+ assert.equal(hour.operationForegroundArchive,'available');
+ assert.equal(hour.comparison.rows[3].trailDisputed,true);
+ assert.equal(hour.comparison.changes,0);
+ const third=await withSkiDay(db,feed(at+480000,at+480000,['Open','Closed']),at+480000);
+ assert.equal(third.reports[0].operationDispute,undefined);
+ assert.equal(third.overall.trails.open,1);
+ const stored=JSON.parse(readLedger().payload);
+ assert.equal(stored.disputes.length,1);assert.equal(stored.disputes[0].trailDisputed,true);
+});
+
+test('out-of-order concurrent foreground reads retain both same-issue observations without false rollback',async()=>{
+ const db=database(),at=Date.parse('2026-12-31T17:01Z'),stamp=t=>new Date(t).toISOString(),source='https://example.org/alpine';
+ const feed=(time,status)=>({retrievedAt:stamp(time),reports:[{id:'alpine',source,issuedAt:stamp(at),observedAt:stamp(time),lifts:[{id:'1',name:'Summit',status}]}]});
+ // A later source read can finish before a slower earlier request.
+ const results=await Promise.all([withSkiDay(db,feed(at+2000,'Open'),at+2000),withSkiDay(db,feed(at+1000,'Hold'),at+2000)]);
+ const stored=JSON.parse(db.sql.prepare("SELECT payload FROM evidence_cache WHERE cache_key='operation-foreground:v1'").get().payload);
+ assert.equal(stored.groups[0].rows.length,2);
+ assert.equal(stored.groups[0].flags.lifts,true);
+ assert.ok(results.some(x=>x.reports[0].operationDispute?.lifts));
+ const third=await withSkiDay(db,feed(at+3000,'Open'),at+3000);
+ assert.equal(third.reports[0].lifts[0].status,'Unknown');
+ assert.equal(third.reports[0].olderResponseAt,undefined);
+});
+
+test('bounded foreground variants cannot silently establish a full inventory comparison after compaction',async()=>{
+ const db=database(),at=Date.parse('2026-12-31T17:01Z'),stamp=t=>new Date(t).toISOString(),source='https://example.org/alpine';
+ const feed=(time,status)=>({retrievedAt:stamp(time),reports:[{id:'alpine',source,issuedAt:stamp(at),observedAt:stamp(time),lifts:[{id:'1',name:'Summit',status}]}]});
+ for(const [i,status] of ['Open','Hold','Closed','Scheduled','Delayed'].entries())await withSkiDay(db,feed(at+i*1000,status),at+i*1000);
+ const result=await withSkiDay(db,feed(at+6000,'Open'),at+6000);
+ assert.equal(result.reports[0].operationDispute.coverageTruncated,true);
+ const saved=JSON.parse(db.sql.prepare("SELECT payload FROM evidence_cache WHERE cache_key='operation-foreground:v1'").get().payload);
+ assert.equal(saved.groups[0].rows.length,4);
+ const hour=await captureResortHour(db,()=>null,()=>feed(at+420000,'Open'),at+420000,()=>at+420000);
+ assert.equal(hour.comparison.rows[3].operationCoverageTruncated,true);
+ assert.equal(hour.comparison.rows[3].liftComplete,false);
+});
+
+test('foreground evidence write failure preserves known dispute and exposes unavailable durability',async()=>{
+ const db=database(),at=Date.parse('2026-12-31T17:01Z'),stamp=t=>new Date(t).toISOString(),source='https://example.org/alpine';
+ const feed=(time,status)=>({retrievedAt:stamp(time),reports:[{id:'alpine',source,issuedAt:stamp(at),observedAt:stamp(time),lifts:[{id:'1',name:'Summit',status}]}]});
+ await withSkiDay(db,feed(at,'Open'),at);
+ const readonly={...db,prepare(sql){if(sql.startsWith('UPDATE evidence_cache SET payload=?,observed=?'))throw Error('storage limit');return db.prepare(sql)}};
+ const result=await withSkiDay(readonly,feed(at+1000,'Closed'),at+1000);
+ assert.equal(result.operationForegroundArchive,'read-only');assert.equal(result.reports[0].lifts[0].status,'Unknown');
+ const ui=page({now:stamp(at+1000)});await ui.settle();
+ assert.match(ui.run('liftStamp('+JSON.stringify(result.reports[0])+')'),/Between-hour evidence archive read-only/);
+});

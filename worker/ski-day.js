@@ -97,8 +97,9 @@ export async function withSkiDay(db,feed,now=Date.now()){
  // publication among the day's confirmed highs or distinct lifted inventory.
  const operations=await recentOperationReceipts(db,now);
  const samples=sampleOperationReceipt(history);
- const evidence=operations||archive?[...(operations||[]),samples]:null;
- const current={...reconcileOperationHistory(feed,evidence,now),operationHistoryHours:operations?.length??null,operationSampleCount:samples.lifts.length};
+ const foreground=await observeForegroundOperations(db,feed,[...(operations||[]),samples],now);
+ const evidence=operations||archive||foreground.receipt?[...(operations||[]),samples,...(foreground.receipt?[foreground.receipt]:[])]:null;
+ const current={...reconcileOperationHistory(feed,evidence,now),operationHistoryHours:operations?.length??null,operationSampleCount:samples.lifts.length,operationForegroundArchive:foreground.state};
  const conflicts=operationIssueDisputes(evidence,current.reports);
  history=history.map(sample=>{
   const dispute=conflicts.get(operationIssueKey(sample));
@@ -106,7 +107,7 @@ export async function withSkiDay(db,feed,now=Date.now()){
   return {...sample,...(dispute.lifts?{lifts:null,openLiftIds:undefined,held:null}:{}),...(dispute.terrain?{trails:null}:{})};
  });
  const {days,overall}=summarizeSkiDay(current.reports,history,now);
- return {...current,reports:current.reports.map(r=>({...r,skiDay:days[r.id]})),overall,archive};
+ return {...current,reports:current.reports.map(r=>({...r,skiDay:days[r.id],operationForegroundArchive:foreground.state})),overall,archive};
 }
 export async function captureSkiDay(db,load,now=Date.now()){
  const {date,minute}=localSkiTime(now);
@@ -114,7 +115,8 @@ export async function captureSkiDay(db,load,now=Date.now()){
  const feed=await load(),stamp=Date.parse(feed.retrievedAt);
  if(!Number.isFinite(stamp))return {state:'unavailable'};
  const operations=await recentOperationReceipts(db,now),samples=await recentSkiOperationReceipt(db,now);
- const checked=reconcileOperationHistory(feed,operations||samples?[...(operations||[]),...(samples?[samples]:[])]:null,stamp);
+ const foreground=await readForegroundOperations(db,now);
+ const checked=reconcileOperationHistory(feed,operations||samples||foreground.receipt?[...(operations||[]),...(samples?[samples]:[]),...(foreground.receipt?[foreground.receipt]:[])]:null,stamp);
  const raw=hourlyLiftRows(feed,stamp);
  const rows=checked.reports.map(r=>{
   const sample= skiSample(r,stamp),original=raw.find(x=>x.id===r.id);
@@ -266,9 +268,9 @@ const trailSameIdentity=(entry,old)=>old&&(!entry[2]||!old[2]||entry[2]===old[2]
 // check as the preceding scheduled hour. Only compare known named readings
 // from the same source, and retain the actual read time for each discrepancy.
 function operationHistoryEvidence(current,receipts){
- if(!current?.source||!Number.isFinite(Date.parse(current.issuedAt))||!Number.isFinite(Date.parse(current.observedAt)))return {conflicts:[],rollback:null,liftDisputed:false,terrainDisputed:false,trailDisputed:false,zoneDisputed:false,unidentifiedCountConflict:false};
- const prior=receipts.flatMap(h=>(h?.lifts||[]).filter(r=>r.id===current.id&&r.source===current.source&&['reported','partial','not-reported','disputed','stale'].includes(r.state)&&Number.isFinite(Date.parse(r.issuedAt))&&Date.parse(r.issuedAt)<=Date.parse(r.observedAt)+60000&&Date.parse(r.observedAt)<Date.parse(current.observedAt)&&(r.inventory?.length||r.trails||r.zones?.length||r.trailInventory?.length||r.publishedTrails)).map(r=>({r,comparison:h.comparison?.rows?.find(c=>c.id===r.id)})));
- const newer=prior.filter(({r})=>Date.parse(r.issuedAt)>Date.parse(current.issuedAt)).sort((a,b)=>Date.parse(b.r.issuedAt)-Date.parse(a.r.issuedAt)||Date.parse(b.r.observedAt)-Date.parse(a.r.observedAt))[0]?.r;
+ if(!current?.source||!Number.isFinite(Date.parse(current.issuedAt))||!Number.isFinite(Date.parse(current.observedAt)))return {conflicts:[],rollback:null,liftDisputed:false,terrainDisputed:false,trailDisputed:false,zoneDisputed:false,unidentifiedCountConflict:false,coverageTruncated:false};
+ const prior=receipts.flatMap(h=>(h?.lifts||[]).filter(r=>r.id===current.id&&r.source===current.source&&['reported','partial','not-reported','disputed','stale'].includes(r.state)&&Number.isFinite(Date.parse(r.issuedAt))&&Date.parse(r.issuedAt)<=Date.parse(r.observedAt)+60000&&(Date.parse(r.observedAt)<=Date.parse(current.observedAt)||Date.parse(r.issuedAt)===Date.parse(current.issuedAt))&&(r.inventory?.length||r.trails||r.zones?.length||r.trailInventory?.length||r.publishedTrails||r.sameStampConflict||r.terrainDisputed||r.trailDisputed||r.operationCoverageTruncated)).map(r=>({r,comparison:h.comparison?.rows?.find(c=>c.id===r.id)})));
+ const newer=prior.filter(({r})=>Date.parse(r.issuedAt)>Date.parse(current.issuedAt)&&Date.parse(r.observedAt)<=Date.parse(current.observedAt)).sort((a,b)=>Date.parse(b.r.issuedAt)-Date.parse(a.r.issuedAt)||Date.parse(b.r.observedAt)-Date.parse(a.r.observedAt))[0]?.r;
  const rollback=newer?{returnedAt:current.issuedAt,previousIssuedAt:newer.issuedAt,checkedAt:current.observedAt,source:current.source}:null;
  const same=prior.filter(({r})=>Date.parse(r.issuedAt)===Date.parse(current.issuedAt));
  const conflicts=[];let unidentifiedCountConflict=false;
@@ -305,7 +307,7 @@ function operationHistoryEvidence(current,receipts){
   terrainDisputed:unique.some(x=>x.scope==='terrain'||x.scope==='trail')||same.some(({r,comparison})=>r.terrainDisputed||comparison?.terrainDisputed||historicalTrailFlag(r,comparison)||historicalZoneFlag(r,comparison)),
   trailDisputed:unique.some(explicitTrailConflict)||same.some(({r,comparison})=>historicalTrailFlag(r,comparison)),
   zoneDisputed:unique.some(x=>x.scope==='terrain'&&x.field!=='count')||same.some(({r,comparison})=>historicalZoneFlag(r,comparison)),
-  unidentifiedCountConflict};
+  unidentifiedCountConflict,coverageTruncated:same.some(({r})=>r.operationCoverageTruncated===true)};
 }
 // Bound read load by time and rows; only operations fields are needed here.
 // A missing archive is not proof that there were no corrections.
@@ -328,6 +330,80 @@ async function recentSkiOperationReceipt(db,now){
  }catch{return null}
 }
 const operationIssueKey=r=>JSON.stringify([r.id,r.source,Number.isFinite(Date.parse(r.issuedAt))?Date.parse(r.issuedAt):null]);
+// Retain direct foreground observations too: a brief same-clock revision can
+// occur between both scheduled sampling cadences. Only public operator data
+// is written, to one bounded cache row; identical reads do not write again.
+// CAS prevents concurrent readers from erasing a previously seen variant.
+const operationForegroundKey='operation-foreground:v1',operationVariantLimit=4;
+const operationForegroundLifetime=48*3600000;
+function compactOperationRow(r){
+ const {id,source,issuedAt,observedAt,state,inventory,trails,zones,trailInventory,publishedTrails}=r;
+ return {id,source,issuedAt,observedAt,state,inventory,trails,...(zones?{zones}:{}),...(trailInventory?{trailInventory}:{}),...(publishedTrails?{publishedTrails}:{})};
+}
+function foregroundMarker(group){
+ const r=group.rows[0],f=group.flags;
+ return f&&(f.lifts||f.trails||f.zones||group.truncated)?{id:r.id,source:r.source,issuedAt:r.issuedAt,observedAt:group.rows.map(r=>r.observedAt).sort().at(-1),state:f.lifts||f.trails||f.zones?'disputed':'partial',sameStampConflict:!!f.lifts,terrainDisputed:!!(f.trails||f.zones),trailDisputed:!!f.trails,zoneDisputed:!!f.zones,...(group.truncated?{operationCoverageTruncated:true}:{})}:null;
+}
+function foregroundReceipt(ledger,now){
+ const recent=r=>Number.isFinite(Date.parse(r.observedAt))&&Date.parse(r.observedAt)>=now-operationForegroundLifetime&&Date.parse(r.observedAt)<=now+60000;
+ return {lifts:[...(ledger?.groups||[]).flatMap(g=>[...g.rows,foregroundMarker(g)].filter(Boolean)),...(ledger?.disputes||[])].filter(recent)};
+}
+async function readForegroundOperations(db,now){
+ if(!db)return {receipt:null,state:'unavailable',payload:null,ledger:{groups:[],disputes:[]}};
+ try{
+  const saved=await db.prepare('SELECT payload FROM evidence_cache WHERE cache_key=?').bind(operationForegroundKey).first();
+  const ledger=saved?JSON.parse(saved.payload):{groups:[],disputes:[]};
+  if(!Array.isArray(ledger.groups)||!Array.isArray(ledger.disputes))throw Error('Invalid operation evidence archive');
+  return {payload:saved?.payload??null,ledger,receipt:foregroundReceipt(ledger,now),state:'available'};
+ }catch{return {receipt:null,state:'unavailable'};}
+}
+const operationFingerprint=r=>JSON.stringify([r.inventory,r.trails,r.zones,r.trailInventory,r.publishedTrails]);
+function advanceForeground(ledger,feed,evidence,now){
+ const recent=r=>Date.parse(r.observedAt)>=now-operationForegroundLifetime&&Date.parse(r.observedAt)<=now+60000;
+ const groups=ledger.groups.filter(g=>g.rows.length&&recent(g.rows.at(-1))).map(g=>({...g,rows:[...g.rows],flags:{...g.flags}}));
+ const disputes=ledger.disputes.filter(recent);
+ const prior=foregroundReceipt({groups,disputes},now);
+ for(const r of hourlyLiftRows(feed,now)){
+  if(!r.source||!['reported','partial','not-reported'].includes(r.state)||!Number.isFinite(Date.parse(r.issuedAt))||!Number.isFinite(Date.parse(r.observedAt))||Date.parse(r.issuedAt)>Date.parse(r.observedAt)+60000||(!r.inventory?.length&&!r.trailInventory?.length&&!r.trails&&!r.zones?.length))continue;
+  const row=compactOperationRow(r),i=groups.findIndex(g=>g.rows[0].id===r.id&&g.rows[0].source===r.source);
+  let group=i<0?null:groups[i];
+  // Older copies do not overwrite the newest publication from this source.
+  if(group&&Date.parse(row.issuedAt)<Date.parse(group.rows[0].issuedAt))continue;
+  const dispute=operationHistoryEvidence(row,[...evidence,prior]);
+  if(!group||Date.parse(row.issuedAt)>Date.parse(group.rows[0].issuedAt)){
+   const old=group&&foregroundMarker(group);if(old)disputes.push(old);
+   group={rows:[row],flags:{}};
+   if(i<0)groups.push(group);else groups[i]=group;
+  }else if(!group.rows.some(x=>operationFingerprint(x)===operationFingerprint(row))){
+   if(group.rows.length<operationVariantLimit)group.rows.push(row);
+   else {group.truncated=true;group.rows[group.rows.length-1]=row;}
+  }
+  group.flags={lifts:!!(group.flags.lifts||dispute.liftDisputed),trails:!!(group.flags.trails||dispute.trailDisputed),zones:!!(group.flags.zones||dispute.zoneDisputed)};
+ }
+ // At most three official source identities per area, with compact historical
+ // conflict markers, not complete historic inventories. Old raw observations
+ // remain available in the scheduled archive.
+ const retained=hourAreas.flatMap(id=>groups.filter(g=>g.rows[0].id===id).sort((a,b)=>Date.parse(b.rows.at(-1).observedAt)-Date.parse(a.rows.at(-1).observedAt)).slice(0,3));
+ const markers=hourAreas.flatMap(id=>[...new Map(disputes.filter(r=>r.id===id).sort((a,b)=>Date.parse(b.observedAt)-Date.parse(a.observedAt)).map(r=>[operationIssueKey(r),r])).values()].slice(0,144));
+ return {groups:retained,disputes:markers};
+}
+async function observeForegroundOperations(db,feed,evidence,now){
+ if(!db)return {receipt:null,state:'unavailable'};
+ for(let attempt=0;attempt<3;attempt++){
+  const saved=await readForegroundOperations(db,now);if(saved.state==='unavailable')return saved;
+  try{
+   const ledger=advanceForeground(saved.ledger,feed,evidence,now),payload=JSON.stringify(ledger);
+   if(new TextEncoder().encode(payload).length>1500000)return {receipt:saved.receipt,state:'read-only'};
+   if(payload===saved.payload||!saved.payload&&!ledger.groups.length)return {receipt:foregroundReceipt(ledger,now),state:'available'};
+   const stamp=hourStamp(now);
+   const statement=saved.payload==null?db.prepare('INSERT OR IGNORE INTO evidence_cache(cache_key,payload,observed) VALUES(?,?,?)').bind(operationForegroundKey,payload,stamp):db.prepare('UPDATE evidence_cache SET payload=?,observed=? WHERE cache_key=? AND payload=?').bind(payload,stamp,operationForegroundKey,saved.payload);
+   const res=await statement.run();
+   if(res.meta?.changes===1)return {receipt:foregroundReceipt(ledger,now),state:'available'};
+  }catch{return {receipt:saved.receipt,state:'read-only'};}
+ }
+ const saved=await readForegroundOperations(db,now);
+ return {...saved,state:saved.receipt?'read-only':'unavailable'};
+}
 function operationIssueDisputes(receipts,reports){
  const issues=new Map(),groups=new Map();
  const add=(r,lifts,terrain)=>{
@@ -358,17 +434,17 @@ export function reconcileOperationHistory(feed,receipts,now){
  const rows=hourlyLiftRows(feed,now);
  return {...feed,operationHistoryHours:receipts.length,reports:feed.reports.map(r=>{
   const current=rows.find(x=>x.id===r.id),evidence=operationHistoryEvidence(current,receipts);
-  if(!evidence.rollback&&!evidence.liftDisputed&&!evidence.terrainDisputed)return r;
+  if(!evidence.rollback&&!evidence.liftDisputed&&!evidence.terrainDisputed)return evidence.coverageTruncated?{...r,operationCoverageTruncated:true}:r;
   const disputedNames=new Set(evidence.conflicts.filter(x=>x.scope==='lift').map(x=>x.name)),zoneNames=new Set(evidence.conflicts.filter(x=>x.scope==='terrain'&&x.field!=='count').map(x=>x.name));
   // If earlier history contains only the unresolved flag, no exact lift
   // identity can be reconstructed. Mark all statuses unknown, not closed.
-  const liftAll=evidence.liftDisputed&&!disputedNames.size,zoneAll=evidence.zoneDisputed&&!zoneNames.size;
+  const liftAll=evidence.liftDisputed&&(!disputedNames.size||evidence.coverageTruncated),zoneAll=evidence.zoneDisputed&&(!zoneNames.size||evidence.coverageTruncated);
   const terrainCount=evidence.trailDisputed;
   const trailIds=new Set(evidence.conflicts.filter(x=>x.scope==='trail'&&x.field==='status').map(x=>x.id));
   // A number-only conflict or legacy flag cannot identify the disputed
   // trails. Preserve the known named statuses when an equal-count swap is
   // isolated, or when only a separate published aggregate changed.
-  const trailAll=terrainCount&&(evidence.unidentifiedCountConflict||evidence.conflicts.some(x=>x.scope==='trail'&&x.field==='inventory')||!trailIds.size&&!evidence.conflicts.some(x=>x.scope==='trail'&&x.field==='published-count'));
+  const trailAll=terrainCount&&(evidence.coverageTruncated||evidence.unidentifiedCountConflict||evidence.conflicts.some(x=>x.scope==='trail'&&x.field==='inventory')||!trailIds.size&&!evidence.conflicts.some(x=>x.scope==='trail'&&x.field==='published-count'));
   const disputed=l=>({...l,reportedStatus:l.status,reportedOpenTime:l.openTime,reportedCloseTime:l.closeTime,status:'Unknown',sourceConflict:true,openTime:null,closeTime:null});
   let terrain=r.terrain;
   if(terrainCount&&terrain){
@@ -378,7 +454,7 @@ export function reconcileOperationHistory(feed,receipts,now){
    terrain.unknown=terrain.total-terrain.open-terrain.closed;
   }
   return {...r,...(evidence.rollback?{stale:true,olderResponseAt:evidence.rollback.returnedAt,newerIssuedAt:evidence.rollback.previousIssuedAt}:{}),
-   operationDispute:{lifts:evidence.liftDisputed,terrain:evidence.terrainDisputed,terrainCount,zoneDisputed:evidence.zoneDisputed,conflicts:evidence.conflicts},
+   operationDispute:{lifts:evidence.liftDisputed,terrain:evidence.terrainDisputed,terrainCount,zoneDisputed:evidence.zoneDisputed,coverageTruncated:evidence.coverageTruncated,conflicts:evidence.conflicts},
    ...(r.lifts?{lifts:r.lifts.map(l=>liftAll||disputedNames.has(l.name)?disputed(l):l)}:{}),
    ...(r.zones?{zones:r.zones.map(z=>zoneAll||zoneNames.has(z.name)?disputed(z):z)}:{}),terrain};
  })};
@@ -464,7 +540,8 @@ export function compareResortHours(receipt,snow,previous,priorSnow,operationHist
    // never yield a complete comparison across the transition.
    terrainComplete=sameInventory&&!!allNamed&&!terrainDisputed&&!priorCompare?.terrainDisputed&&!historicalTrailFlag(p,priorCompare);
   }
-  return {id,snowComplete,liftComplete,terrainComplete,snowChanges,liftChanges,terrainChange,...(historical.conflicts.length?{operationConflicts:historical.conflicts}:{}),...(zoneChanges.length?{zoneChanges}:{}),...(trailChanges.length?{trailChanges}:{}),...(terrainDisputed?{trailDisputed:!!trailDisputed,zoneDisputed:!!zoneDisputed}:{}),...(snowDisputed?{snowDisputed:true}:{}),...(snowRollback?{snowRollback}:{}),...(liftDisputed?{liftDisputed:true}:{}),...(terrainDisputed?{terrainDisputed:true}:{}),...(liftRollback?{liftRollback}:{})};
+  if(historical.coverageTruncated){liftComplete=false;terrainComplete=false;}
+  return {id,snowComplete,liftComplete,terrainComplete,...(historical.coverageTruncated?{operationCoverageTruncated:true}:{}),snowChanges,liftChanges,terrainChange,...(historical.conflicts.length?{operationConflicts:historical.conflicts}:{}),...(zoneChanges.length?{zoneChanges}:{}),...(trailChanges.length?{trailChanges}:{}),...(terrainDisputed?{trailDisputed:!!trailDisputed,zoneDisputed:!!zoneDisputed}:{}),...(snowDisputed?{snowDisputed:true}:{}),...(snowRollback?{snowRollback}:{}),...(liftDisputed?{liftDisputed:true}:{}),...(terrainDisputed?{terrainDisputed:true}:{}),...(liftRollback?{liftRollback}:{})};
  });
  return {previousSlot:baseline?previous.slot:null,previousCheckedAt:baseline?previous.checkedAt:null,
   state:!baseline?'baseline-missing':rows.every(r=>r.snowComplete&&r.liftComplete&&r.terrainComplete)?'compared':'partial',
@@ -551,8 +628,9 @@ export async function captureResortHour(db,loadSnow,loadLifts,now=Date.now(),clo
   if(loadTravelTimes){receipt.travelTimeComparison=compareTravelTimes(receipt.travelTimes,read('resort-hour:'+prior)?.travelTimes);receipt.travelTimes=reconcileTravelTimes(receipt.travelTimes,receipt.travelTimeComparison)}
   if(loadMountainWeather)receipt.mountainWeatherComparison=compareMountainObservations(receipt.mountainWeather,read('resort-hour:'+prior)?.mountainWeather,history);
   if(loadNarratives)receipt.narrativeComparison=compareHourlyNarratives(receipt.narratives,read('resort-hour:'+prior),history);
-  const samples=await recentSkiOperationReceipt(db,now);
-  receipt.comparison=compareResortHours(receipt,snowDetails,read('resort-hour:'+prior),read('snow:'+prior),[...history,...(samples?[samples]:[])]);
+  const samples=await recentSkiOperationReceipt(db,now),foreground=await readForegroundOperations(db,now);
+  receipt.operationForegroundArchive=foreground.state;
+  receipt.comparison=compareResortHours(receipt,snowDetails,read('resort-hour:'+prior),read('snow:'+prior),[...history,...(samples?[samples]:[]),...(foreground.receipt?[foreground.receipt]:[])]);
  }catch{receipt.comparison={state:'unavailable',changes:null,rows:[]}};
  // The adjacent hourly archive may reveal another same-clock discrepancy
  // even when the source did not return its earlier revision directly.
@@ -566,7 +644,7 @@ export async function captureResortHour(db,loadSnow,loadLifts,now=Date.now(),clo
   if(operation&&row.liftDisputed){operation.sameStampConflict=true;if(operation.state==='reported')operation.state='disputed'}
   if(operation&&row.terrainDisputed){operation.terrainDisputed=true;operation.trailDisputed=!!row.trailDisputed;operation.zoneDisputed=!!row.zoneDisputed;}
  }
- receipt.state=!receipt.comparison?.rows?.some(r=>r.snowRollback||r.liftRollback||r.liftDisputed||r.terrainDisputed)&&snowRows.every(verifiedSnowRow)&&liftRows.every(r=>r.state==='reported'&&r.trails)?'ok':'partial';
+ receipt.state=!receipt.comparison?.rows?.some(r=>r.snowRollback||r.liftRollback||r.liftDisputed||r.terrainDisputed||r.operationCoverageTruncated)&&snowRows.every(verifiedSnowRow)&&liftRows.every(r=>r.state==='reported'&&r.trails)?'ok':'partial';
  await archiveSnowHour(db,enrichedSnow,now,receipt);
  return receipt;
 }
