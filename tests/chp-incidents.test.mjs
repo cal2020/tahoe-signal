@@ -224,3 +224,30 @@ test('no retries on explicit denial, rate limits or stale and undated upstream r
   assert.ok(result.unavailable);
  }
 });
+
+test('Dec 31 four HTTP 500 mobile centers and stale alternate XML retain diagnostic clocks without active incidents',async()=>{
+ const at=Date.parse('2026-12-31T19:28:00Z'),lastModified='Thu, 31 Dec 2026 19:11:44 GMT',requests=[];
+ const result=await fetchChpIncidents(async url=>{
+  requests.push(url);
+  if(url===dispatchUrl)return xmlResponse(kingvaleLog(),{Date:new Date(at).toUTCString(),'Last-Modified':lastModified});
+  return new Response('private failure body',{status:500,headers:{Date:new Date(at).toUTCString()}});
+ },at,true,true);
+ assert.equal(requests.length,5);assert.equal(result.partial,true);assert.equal(result.unavailable,true);
+ assert.deepEqual(result.incidents,[]);assert.ok(result.coverage.every(c=>c.mobileCheck.httpStatus===500&&c.mobileCheck.attempts===1&&c.status==='unknown'));
+ assert.equal(result.dispatchCheck.state,'stale');assert.equal(result.dispatchCheck.reason,'Stale Last-Modified header');
+ assert.equal(result.dispatchCheck.lastModified,'2026-12-31T19:11:44.000Z');assert.equal(result.dispatchCheck.responseDate,'2026-12-31T19:28:00.000Z');
+ assert.doesNotMatch(JSON.stringify(result),/private failure body/);
+});
+
+test('failed alternate is not fetched again for detail, and cannot remove a still-reported mobile incident',async()=>{
+ const requests=[];
+ const result=await fetchChpIncidents(async url=>{
+  requests.push(url);
+  if(url===dispatchUrl)return xmlResponse(kingvaleLog(),{Date:date,'Last-Modified':'Mon, 28 Dec 2026 21:30:00 GMT'});
+  const center=new URL(url).searchParams.get('DispatchId');
+  return center==='SACC'?new Response('',{status:500}):new Response(page(center,center==='TKCC'?kingvale:''));
+ },snapshot,true,true);
+ assert.equal(requests.filter(u=>u===dispatchUrl).length,1);
+ assert.equal(result.dispatchCheck.state,'stale');assert.equal(result.incidents.length,1);
+ assert.equal(result.incidents[0].detail,undefined);assert.equal(result.partial,true);
+});
