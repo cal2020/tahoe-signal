@@ -23,10 +23,14 @@ test('direction-specific published time comparisons; closure and stale data with
  p.run('shuttleRead.data='+JSON.stringify(result));
  p.run("tripBudget.startBack='16:30';tripBudget.transfer='15';tripBudget.reserve='5'");
  const render=(base='stage',mode='live',blocked=false,day='dayPlanToday()')=>p.run("kingsburyReturn('"+base+"',"+day+",{mode:'"+mode+"'},"+blocked+")");
- assert.match(render(),/Pickup: Boulder Lodge → Stagecoach Lodge/);
+ assert.match(render(),/Boulder Lodge → Stagecoach Lodge/);
+ assert.match(render(),/Stateline Transit Center → Stagecoach Lodge/);
+ assert.match(render(),/Choose your pickup first/);
+ assert.doesNotMatch(render(),/Next printed departure/);
+ p.run("tripChoices.returnPickup='lodge'");
  assert.match(render(),/Last printed departure: 5:15 PM PT/);
  assert.match(render(),/Next printed departure 5:15 PM PT; Stagecoach Lodge listed at 5:30 PM PT/);
- assert.match(render('boulder'),/Pickup: Stagecoach Lodge → Boulder Lodge/);
+ assert.match(render('boulder'),/Stagecoach Lodge → Boulder Lodge/);
  assert.match(render('boulder'),/Next printed departure 5:30 PM PT; Boulder Lodge listed at 5:35 PM PT/);
  assert.match(render('stage','shut'),/Do not rely on this shuttle/);
  assert.doesNotMatch(render('stage','shut'),/Next printed departure/);
@@ -83,8 +87,9 @@ test('Mountaineer UI checks direction and window; no live ride promise or closed
  p.run('mountaineerRead.data='+JSON.stringify(data));
  p.run("tripBudget.startBack='16:00';tripBudget.transfer='15';tripBudget.reserve='15'");
  const render=(base='alpine',mode='live',blocked=false,day="dayPlanToday()",conditional=false)=>p.run("mountaineerReturn('"+base+"',"+day+",{mode:'"+mode+"',conditional:"+conditional+"},"+blocked+")");
- assert.match(render(),/Olympic Valley · across from CoffeeBar → Alpine Lodge/);
+ assert.match(render(),/Mountaineer stop · east side of the Village near CoffeeBar → Alpine Lodge/);
  assert.match(render('valley'),/Alpine Lodge · breezeway → Olympic Valley/);
+ assert.match(render(),/15 minutes before pickup, or 30\+ minutes during busy periods/);
  assert.match(render(),/Published cross-valley window: 5:00 PM PT – 11:00 PM PT/);
  assert.match(render(),/before this cross-valley service window/);
  assert.match(render('alpine','conditional',false,"'2026-12-31'"),/5:00 PM PT – 2:00 AM PT next day.*New Year’s Eve/);
@@ -109,4 +114,43 @@ test('built Worker serves official Mountaineer service-window API',async()=>{
   assert.equal(response.status,200);
   const data=await response.json();assert.equal(data.kind,'published-service-window');assert.equal(data.opens,1020);assert.equal(data.liveServiceConfirmed,false);
  }finally{globalThis.fetch=before}
+});
+
+test('explicit Kingsbury transit-center pickup uses its own last departure and directional arrival',async()=>{
+ const p=page({now});await p.settle();
+ const result=await fetchShuttleTimetable(async()=>table(rows),Date.parse(now));p.run('shuttleRead.data='+JSON.stringify(result));
+ p.run("tripChoices.area='heavenly';tripChoices.base='stage';tripWorkspaceChange('returnPickup','transit');tripBudget.startBack='16:30';tripBudget.transfer='15';tripBudget.reserve='5'");
+ const render=()=>p.run("kingsburyReturn(tripChoices.base,dayPlanToday(),{mode:'live'},false)");
+ assert.match(render(),/Stateline Transit Center → Stagecoach Lodge<\/strong> · Last printed departure: 5:00 PM PT/);
+ assert.match(render(),/Next printed departure 5:00 PM PT; Stagecoach Lodge listed at 5:30 PM PT/);
+ assert.match(render(),/Does not list arrival back at Stateline Transit Center/);
+ p.run("tripBudget.startBack='16:45'");assert.match(render(),/Stateline Transit Center is at or after the last printed departure/);
+ p.run("tripBudget.last='17:00';tripBudget.exit='18:00';tripWorkspaceChange('returnPickup','lodge')");
+ assert.equal(p.run('tripBudget.startBack'),'');assert.equal(p.run('tripBudget.last'),'');assert.equal(p.run('tripBudget.exit'),'');
+ assert.doesNotMatch(render(),/Next printed departure/);assert.match(render(),/For Boulder Lodge, enter Start transfer/);
+ p.run("tripWorkspaceChange('base','boulder');tripWorkspaceChange('returnPickup','transit');tripBudget.startBack='16:30';tripBudget.transfer='15';tripBudget.reserve='5'");
+ assert.match(render(),/Next printed departure 5:00 PM PT; Boulder Lodge listed at 5:15 PM PT/);
+});
+
+test('custom parking destination cannot inherit lodge shuttle assurance and timing',async()=>{
+ const p=page({now});await p.settle();
+ const result=await fetchShuttleTimetable(async()=>table(rows),Date.parse(now));p.run('shuttleRead.data='+JSON.stringify(result));
+ p.run("tripChoices.area='heavenly';tripChoices.base='stage';tripWorkspaceChange('parkingTarget','Private lot <example>');tripChoices.returnPickup='transit';tripBudget.startBack='16:30';tripBudget.transfer='15';tripBudget.reserve='5'");
+ const markup=p.run("parkedReturn('heavenly','stage',dayPlanToday(),{mode:'live'})");
+ assert.match(markup,/Return to your entered lot: Private lot &lt;example&gt;/);
+ assert.match(markup,/not verified as a stop/);assert.doesNotMatch(markup,/Next printed departure/);
+ assert.doesNotMatch(markup,/data-trip-input="returnPickup"/);
+ p.run("tripChoices.area='palisades';tripChoices.base='alpine';tripChoices.parkingTarget='Alternate lot'");
+ p.run('mountaineerRead.data='+JSON.stringify(await fetchMountaineerSchedule(async()=>mountaineerFixture,Date.parse(now))));
+ assert.match(p.run("parkedReturn('palisades','alpine',dayPlanToday(),{mode:'live'})"),/Return to your entered lot: Alternate lot/);
+ assert.doesNotMatch(p.run("parkedReturn('palisades','alpine',dayPlanToday(),{mode:'live'})"),/falls within the published window/);
+});
+
+test('switching ski date discards date-specific return timing and pickup; unchanged date retains confirmations',async()=>{
+ const p=page({now});await p.settle();
+ p.run("tripChoices.area='heavenly';tripChoices.base='stage';tripWorkspaceChange('date','2026-12-30');tripWorkspaceChange('returnPickup','transit');tripBudget.startBack='16:30';tripBudget.last='17:00';tripBudget.exit='18:00';tripBudget.ticket='yes';tripBudget.lot='yes';tripChoices.departure='2026-12-30T09:00'");
+ p.run("tripWorkspaceChange('date','2026-12-30')");assert.equal(p.run('tripBudget.lot'),'yes');assert.equal(p.run('tripChoices.returnPickup'),'transit');
+ p.run("tripWorkspaceChange('date','2026-12-31')");
+ for(const key of ['startBack','last','exit','ticket','lot'])assert.equal(p.run('tripBudget.'+key),'');
+ assert.equal(p.run('tripChoices.returnPickup'),'');assert.equal(p.run('tripChoices.departure'),'');
 });
