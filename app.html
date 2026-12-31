@@ -1329,7 +1329,7 @@ function normaliseEvent(e){let isResort=e.road.startsWith('resort:'),kind=e.kind
 
 function eventMarkup(e){const near=typeof focusEventMatch==='function'&&focusEventMatch(e);return '<div class="event'+(near?' focus-relevant':'')+'"><span class="event-dot '+(e.to==='closure'?'red':e.to==='chains'||e.to==='advisory'?'amber':'')+'"></span><div class="event-body"><p>'+esc(e.text)+'</p>'+(e.updates?.length?'<div class="signal-update">'+e.updates.slice(0,6).map(line=>'<div>'+chpIncidentView(humanCheckpointLine(line))+'</div>').join('')+(e.updates.length>6?e.serverId?'<small>+'+(e.updates.length-6)+' more in full comparison</small>':'<details><summary>Show '+(e.updates.length-6)+' more</summary>'+e.updates.slice(6).map(line=>'<div>'+chpIncidentView(humanCheckpointLine(line))+'</div>').join('')+'</details>':'')+'</div>':'')+(near?'<span class="focus-marker">Focus area</span>':'')+'<small>'+(e.initial?'Initial archived reference':e.sourceLabel||'Caltrans report changed')+' · '+time(e.time)+' PT'+(e.published?' · published '+dateTime(e.published):'')+'</small>'+(e.serverId?'<br><button class="textlink" data-compare="'+esc(e.serverId)+'">Full comparison</button>':'')+'</div><span class="event-time">'+ago(e.time)+'</span></div>'}
 let latestRead=null;
-async function loadLatestSignal(force=false){if(document.hidden||!['overview','weather'].includes(state.view)||latestRead||(!force&&state.latestCheckedAt&&Date.now()-state.latestCheckedAt<300000))return;state.latestLoading=true;renderHistory();latestRead=(async()=>{try{const response=await fetch('/api/monitor/latest',{signal:AbortSignal.timeout(15000)});if(!response.ok)throw Error();const d=await response.json();if(!Array.isArray(d.latest))throw Error();state.latestRaw=d.latest;state.latestHourly=d.hourly||null;state.latestForecastSweep=d.forecastSweep||null;state.latestServerEvents=d.latest.filter(e=>!['baseline','lift-baseline','operations-baseline'].includes(e.kind)).map(normaliseEvent);state.latestObserved=d.lastRun?.finished||null;state.latestStatus=d.lastRun?.status||null;state.latestGapSources=d.lastRun?.gapSources||{};state.latestChpCheck=d.lastRun?.chpCheck||null;state.latestApproach88=d.lastRun?.approach88||null;state.latestApproach88Missing=d.lastRun?.approach88Missing===true;state.latestGaps=Array.isArray(d.lastRun?.gaps)?d.lastRun.gaps:[];state.latestResortGaps=Array.isArray(d.lastRun?.resortGaps)?d.lastRun.resortGaps:[];state.latestChangeCount=Number.isSafeInteger(d.lastRun?.changes)&&d.lastRun.changes>=0?d.lastRun.changes:null;state.latestComparisonComplete=d.lastRun?.comparisonComplete===true;state.latestCheckedAt=Date.now();state.latestError=false}catch{state.latestError=true}finally{state.latestLoading=false;renderHistory();latestRead=null;if(typeof drawDecisionViews==="function")drawDecisionViews()}})();return latestRead}
+async function loadLatestSignal(force=false){if(document.hidden||!['overview','weather'].includes(state.view)||latestRead||(!force&&state.latestCheckedAt&&Date.now()-state.latestCheckedAt<300000))return;state.latestLoading=true;renderHistory();latestRead=(async()=>{try{const response=await fetch('/api/monitor/latest',{signal:AbortSignal.timeout(15000)});if(!response.ok)throw Error();const d=await response.json();if(!Array.isArray(d.latest))throw Error();state.latestRaw=d.latest;state.latestHourly=d.hourly||null;state.latestForecastSweep=d.forecastSweep||null;state.latestServerEvents=d.latest.filter(e=>!['baseline','lift-baseline','operations-baseline'].includes(e.kind)).map(normaliseEvent);state.latestObserved=d.lastRun?.finished||null;state.latestStatus=d.lastRun?.status||null;state.latestGapSources=d.lastRun?.gapSources||{};state.latestChpCheck=d.lastRun?.chpCheck||null;state.latestApproach88=d.lastRun?.approach88||null;state.latestNevadaPatrol=d.lastRun?.nevadaPatrol||null;state.latestApproach88Missing=d.lastRun?.approach88Missing===true;state.latestGaps=Array.isArray(d.lastRun?.gaps)?d.lastRun.gaps:[];state.latestResortGaps=Array.isArray(d.lastRun?.resortGaps)?d.lastRun.resortGaps:[];state.latestChangeCount=Number.isSafeInteger(d.lastRun?.changes)&&d.lastRun.changes>=0?d.lastRun.changes:null;state.latestComparisonComplete=d.lastRun?.comparisonComplete===true;state.latestCheckedAt=Date.now();state.latestError=false}catch{state.latestError=true}finally{state.latestLoading=false;renderHistory();latestRead=null;if(typeof drawDecisionViews==="function")drawDecisionViews()}})();return latestRead}
 // Nevada reports and Mt. Rose lift changes are sampled on this device. Neither
 // belongs in the server's California closure estimates or email/push payloads.
 const nvCorridors={'I-80':'California line to Reno','US-50':'Tahoe to Carson City','SR-431':'Mt. Rose Highway','SR-207':'Kingsbury Grade','SR-28':'US-50 to Crystal Bay','I-580':'Reno to Carson City · US-395'};
@@ -1713,6 +1713,16 @@ function nvMissingStretchDetails(g){
  if(!Array.isArray(missing)||!missing.length)return '';
  return '<details><summary>'+missing.length+' previously listed stretch'+(missing.length===1?'':'es')+' unmatched · restrictions unknown</summary><p>'+missing.map(s=>esc(s)).join('<br>')+'</p></details>';
 }
+function nvPatrolMarkup(p,failed){
+ const source='<a class="textlink" href="https://roadhazards.nv.gov/" target="_blank" rel="noopener">Nevada Highway Patrol dispatch board</a>';
+ if(!p||failed||p.status==='unavailable')return '<p>Highway Patrol dispatch listing unavailable. '+source+'</p>';
+ const current=p.status==='current'&&mapFresh(p.listingAt,10)&&Date.parse(p.listingAt)<=Date.now()+60000;
+ const rows=Array.isArray(p.rows)?p.rows:[];
+ return '<details data-refresh-anchor="nv-patrol"'+(current&&rows.length?' open':'')+'><summary><strong>Highway Patrol dispatch</strong> · '+esc(current?rows.length+' regional route listing(s)':'Older board · current listings unknown')+'</summary><p>Board updated '+esc(dateTime(p.listingAt))+' · '+(current?'active listing, not an individual event update':'historical listing only')+'</p>'+
+ rows.map(r=>'<p><strong>'+esc(r.type+' · '+r.location)+'</strong><br>'+esc(r.area+' · '+r.roadwayStatus+' · call '+dateTime(r.callAt))+'</p>').join('')+
+ (current&&!rows.length?'<p>No matching regional calls listed. Not an all-clear.</p>':'')+
+ '<small>Regional route association only; exact stretch and current effect unknown. Does not establish chain controls, lane status, or clearance.</small><p>'+source+'</p></details>';
+}
 function nvEvidenceMarkup(g,failed,summaryShown=false){
  if(!g)return '';if(!Array.isArray(g.incidents))return regionalTravel(g,failed);
  const active=[...nvActiveEvents(g,failed),...nvPlannedEvents(g,failed)],past=nvPastEvents(g,failed),event=i=>nvEventMarkup(i);
@@ -1725,7 +1735,7 @@ function nvEvidenceMarkup(g,failed,summaryShown=false){
  const completeSummary=summaryShown&&nvListedHeadline(g,failed)&&g.segments.every(r=>nvListedRow(r,failed)||nvUnknown(r));
  return nvMissingStretchDetails(g)+(completeSummary?'':'<p>'+esc(nvCoverageText(g,failed))+'</p>')+recent+signMarkup(g,failed)+regionalTravel(g,failed)+traffic+(past.length?'<details data-refresh-anchor="nv-older-incidents"><summary>'+past.length+' earlier traffic listing(s) · current effect unknown</summary>'+past.map(event).join('')+'</details>':'')+
   '<a class="textlink" href="https://www.nvroads.com/list/events/traffic" target="_blank" rel="noopener">Nevada traffic events</a>'+
-  weatherMarkup+
+  nvPatrolMarkup(g.patrol,failed)+weatherMarkup+
   (g.previous?.length?'<details data-refresh-anchor="nv-history"><summary>Last recorded segment reports · historical only</summary>'+g.previous.map(r=>'<p>'+esc([r.direction,r.segment,r.status,...r.secondary||[],dateTime(r.observedAt)].filter(Boolean).join(' · '))+'</p>').join('')+'</details>':'');
 }
 // Shared with worker/road-evidence.js, checked for parity in the test suite.
@@ -6132,6 +6142,14 @@ function wxRoadGaps(){
  if(!grouped.size)return '';
  return '<details class="wx-note"><summary>Which road reports are incomplete?</summary>'+Array.from(grouped,([source,names])=>'<div>'+esc(source)+' · '+esc([...names].join(', '))+'</div>').join('')+(grouped.has('CHP incidents')?chpSourceChecks(state.latestChpCheck):'')+'<small>Missing or stale reports cannot confirm a reopening.</small></details>';
 }
+function wxNevadaPatrolReceipt(){
+ if(state.latestError||!mapFresh(state.latestObserved,10))return '';
+ const p=state.latestNevadaPatrol;
+ if(!p)return '<small class="wx-note">Nevada Highway Patrol · background receipt not yet available.</small>';
+ const current=p.status==='current'&&mapFresh(p.listingAt,10)&&Date.parse(p.listingAt)<=Date.now()+60000;
+ const labels=Object.entries(p.counts||{}).map(([r,n])=>nvLabel(r)+' '+n).join(' · ');
+ return '<small class="wx-note">Nevada Highway Patrol · '+esc(current?'Board updated '+dateTime(p.listingAt)+' · regional listings: '+labels:'Current dispatch listing unverified')+' · <a href="https://roadhazards.nv.gov/" target="_blank" rel="noopener">Source</a> · not a restrictions or clearance check.</small>';
+}
 function wxApproach88Receipt(){
  if(state.latestError||!mapFresh(state.latestObserved,10))return '';
  const a=state.latestApproach88;
@@ -6372,7 +6390,7 @@ function wxRecent(showLog=true){
   if(seen.has(key))return false;seen.add(key);return true;
  });
  const status=recentCheckStatus();
- const note='<p class="wx-note">'+esc(status)+(showLog?' · <button class="wx-link" data-go="history">Activity log</button>':'')+'</p><small class="wx-note">The change archive tracks roads and four resort feeds (Palisades combined). Separate hourly snow and lift source checks cover all six ski areas.</small>'+wxApproach88Receipt()+wxRoadGaps()+wxHourlyRoadHistory(state.latestHourly,!!state.latestHourly&&!state.latestError&&mapFresh(state.latestHourly.checkedAt,75))+wxHourlyReceipt()+wxDiscussionReceipt()+'';
+ const note='<p class="wx-note">'+esc(status)+(showLog?' · <button class="wx-link" data-go="history">Activity log</button>':'')+'</p><small class="wx-note">The change archive tracks roads and four resort feeds (Palisades combined). Separate hourly snow and lift source checks cover all six ski areas.</small>'+wxApproach88Receipt()+wxNevadaPatrolReceipt()+wxRoadGaps()+wxHourlyRoadHistory(state.latestHourly,!!state.latestHourly&&!state.latestError&&mapFresh(state.latestHourly.checkedAt,75))+wxHourlyReceipt()+wxDiscussionReceipt()+'';
  if(!events.length)return note;
  const mountain=e=>String(e.id||'').startsWith('resort:')||!!e.categories?.some(c=>c!=='roads');
  const card=e=>{

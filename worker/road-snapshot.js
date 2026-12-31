@@ -1,3 +1,4 @@
+import {patrolReceipt} from './nevada-patrol.js';
 import {reconcileCheckpointStatus,nvActiveEvents,nvPlannedEvents,nvUnverifiedPlans,nvPlanLabel,nvIncidentCoverage,nvHeadline,nvUnknown,nvStale,checkpointTime,checkpointPlace,mapFresh,checkpointsVerified,checkpointInRoadScope,scopeExcludedControl,checkpointReceipts,checkpointLineResolved} from './road-policy.js';
 import {pacificStamp} from './road-scope.js';
 import {nevadaObservation} from './observations.js';
@@ -221,7 +222,7 @@ export function roadSnapshot(bulletins,checkpoints,chp,nevada=null){
  const approach88=approach?{checkedAt:approach.fetchedAt,status:approach.status,report:approach.report,
   segments:approach.evidence.segments.map(([id,at])=>{const row=nevada.approach88.segments.find(s=>s.id===id);return [id,at,[row?.direction,row?.segment].filter(Boolean).join(' · ')]}),incidentTimes:approach.evidence.incidentTimes,incidentsAt:nevada.approach88.incidentsAt||null,
   restrictionsVerified:!approach.evidence.restrictionsIncomplete,incidentsVerified:approach.evidence.incidentCovered===true}:null;
- const coverage={approach88,checkpointsAt:checkpoints.retrievedAt,checkpointDistricts:checkpoints.districts||[],chpAt:chp.retrievedAt,centers:chp.coverage,chpDispatchCheck:chp.dispatchCheck||null,nevadaAt:nevada?.retrievedAt,nevadaEvidence:nevada?.coverage,
+ const coverage={approach88,nevadaPatrol:patrolReceipt(nevada?.patrol),checkpointsAt:checkpoints.retrievedAt,checkpointDistricts:checkpoints.districts||[],chpAt:chp.retrievedAt,centers:chp.coverage,chpDispatchCheck:chp.dispatchCheck||null,nevadaAt:nevada?.retrievedAt,nevadaEvidence:nevada?.coverage,
   byRoad:Object.fromEntries(roads.map(r=>[r.id,r.evidence]))};
  const incomplete=roads.filter(r=>r.evidence.incomplete||r.evidence.pointsVerified===false||r.evidence.chpCovered===false||!r.fetchedAt||r.status==='unavailable'||r.evidence.bulletinAt===null).map(r=>r.id);
  return {roads,retrievedAt:new Date().toISOString(),coverage,incomplete};
