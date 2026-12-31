@@ -424,3 +424,26 @@ test('a single CHP omission remains historical and never repeats a US-50 alert',
  assert.equal((await read(260,[],1)).priorIncidents.length,0);
  await read(270,[johnsonPass],1);
 });
+
+test('Nevada incident expiry or omission cannot emit a clearance or duplicate the returning hazard',async t=>{
+ clock(t);
+ const DB=database(),id='nv:I-80',at=Date.parse(now);
+ const incident={id:'346931',roadway:'I-80',direction:'West',location:'Cabela Dr',lanes:'Right lane blocked',description:'Overturned commercial trailer',observedAt:now,source:'https://www.nvroads.com/map#Incidents-346931'};
+ const base={route:'I-80',source:'https://www.nvroads.com/roadconditions',segments:[{id:'123',segment:'From Verdi to Reno',direction:'West',status:'Dry',observedAt:now}],incidentsAt:now};
+ const poll=async (incidents,previousIncidents=[])=>{
+  advance(DB);
+  return runMonitor({DB},async()=>roadSnapshot([],{points:[]},chp(),{retrievedAt:now,groups:[{...base,incidents,previousIncidents}]}));
+ };
+ const saved=()=>DB.sql.prepare('SELECT * FROM road_state WHERE road=?').get(id);
+ assert.equal((await poll([incident])).changes,0);
+ assert.equal(saved().status,'advisory');
+ assert.equal((await poll([{...incident,stale:true,observedAt:new Date(at-3600000).toISOString()}])).changes,0);
+ assert.equal(saved().status,'unavailable');
+ assert.match(saved().report,/NV 511 #346931/);
+ assert.equal((await poll([],[{...incident,prior:true,stale:true}])).changes,0);
+ assert.equal(saved().status,'unavailable');
+ assert.equal((await poll([incident])).changes,0);
+ assert.equal(saved().status,'advisory');
+ assert.equal(DB.sql.prepare("SELECT count(*) n FROM road_events WHERE road=? AND kind='change'").get(id).n,0);
+ assert.equal(DB.sql.prepare('SELECT count(*) n FROM email_outbox').get().n,0);
+});

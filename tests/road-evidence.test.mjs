@@ -539,3 +539,40 @@ test('conflicting surface measurements survive a later blank in either order and
   assert.equal((await fetchRoadPavement(fail,rwisRead(null),db,now+60000)).madis.currentTemperatureCount,0);
  }
 });
+
+test('fresh Nevada list retrieval cannot verify stale hazards, conflicting lanes or missing prior incidents',async t=>{
+ t.mock.method(Date,'now',()=>now);
+ const clear={...road,primaryCondition:'Dry',lastUpdated:pt};
+ const stale={...crash,lastUpdated:'12/28/26, 4:49 PM'};
+ const read=async rows=>fetchNVEvidence(mock([clear],rows),null,now);
+ const d=await read([stale]),g=d.groups.find(g=>g.route==='I-580');
+ const snapshot=n=>roadSnapshot([],{points:[]},{incidents:[],coverage:[]},n);
+ const r=snapshot(d).roads.find(r=>r.id==='nv:I-580');
+ assert.equal(g.counts.current,1);
+ assert.equal(r.evidence.restrictionsIncomplete,false);
+ assert.equal(r.evidence.incidentListingChecked,true);
+ assert.equal(r.evidence.incidentCovered,false);
+ assert.equal(r.evidence.unverifiedIncidents,1);
+ assert.ok(snapshot(d).incomplete.includes(r.id));
+ assert.doesNotMatch(r.report,/NV 511 #346000/); // stale hazard is not an active incident
+ const fresh=await read([crash]),prior=snapshot(fresh).roads.find(r=>r.id==='nv:I-580');
+ assert.equal(prior.evidence.incidentCovered,true);
+ assert.match(prior.report,/NV 511 #346000/);
+ assert.ok(missingRestrictions(prior,r).some(l=>l.startsWith('NV 511 #346000')));
+ const conflict=await read([{...crash,description:'All lanes blocked',laneDescription:'1 Right lane blocked'}]);
+ assert.equal(snapshot(conflict).roads.find(r=>r.id==='nv:I-580').evidence.incidentCovered,false);
+ const app=page({now:new Date(now).toISOString()});await app.settle();
+ app.run('supplementalState.nevada={data:'+JSON.stringify(d)+'}');
+ assert.match(app.run("tripRoadGate(['I-580'],'rose')"),/Unverified coverage: I-580 NV \(1 traffic listing unverified\)/);
+ assert.match(app.run("tripRoadMarkup('I-580')"),/Dry.*1 traffic listing unverified/);
+ assert.match(app.run("nvTrafficMapSummary(supplementalState.nevada)"),/No recent updates · 1 unverified listing\b/);
+ assert.match(app.run('nvDisplayLabel('+JSON.stringify(g)+',false)'),/1 traffic listing unverified/);
+ const empty=await read([]);assert.equal(snapshot(empty).roads.find(r=>r.id==='nv:I-580').evidence.incidentCovered,true);
+ const db=database();await fetchNVEvidence(mock([clear],[crash]),db,now);
+ const missing=await fetchNVEvidence(mock([clear],[]),db,now+60000);
+ const missingRoad=snapshot(missing).roads.find(r=>r.id==='nv:I-580');
+ assert.equal(missingRoad.evidence.incidentCovered,false);
+ assert.equal(missingRoad.evidence.unverifiedIncidents,1);
+ const returned=await fetchNVEvidence(mock([clear],[crash]),db,now+120000);
+ assert.equal(snapshot(returned).roads.find(r=>r.id==='nv:I-580').evidence.incidentCovered,true);
+});

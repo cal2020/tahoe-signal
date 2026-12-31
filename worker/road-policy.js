@@ -90,8 +90,21 @@ const nvClosed=text=>nvStands(text,'closed|closures?'),nvChains=text=>nvStands(t
 function nvStale(r){return !!r.stale||!mapFresh(r.observedAt,30)}
 function nvUnknown(r){return !r.status||/^\s*(?:no report|unknown|unavailable)\s*$/i.test(r.status)}
 function nvActiveEvents(group,failed){
- if(failed||!mapFresh(group?.incidentsAt,15))return [];
- return (group.incidents||[]).filter(i=>!i.stale&&mapFresh(i.observedAt,30)&&(!i.starts||Date.parse(i.starts)<=Date.now())&&(!i.ends||Date.parse(i.ends)>Date.now()));
+ if(failed||!mapFresh(group?.incidentsAt,15)||!Array.isArray(group?.incidents))return [];
+ return group.incidents.filter(i=>!i.stale&&mapFresh(i.observedAt,30)&&(!i.starts||Date.parse(i.starts)<=Date.now())&&(!i.ends||Date.parse(i.ends)>Date.now()));
+}
+// A fresh list retrieval does not verify older individual incident records,
+// conflicting lane information, or a previously observed incident omitted
+// without a confirmed release. These are coverage gaps, not new closures.
+function nvIncidentCoverage(group,failed){
+ const available=!failed&&mapFresh(group?.incidentsAt,15)&&Array.isArray(group?.incidents);
+ const confirmed=new Set(nvActiveEvents(group,failed).filter(i=>!i.laneConflict).map(i=>i.id));
+ const unresolved=new Set();
+ for(const i of [...(group?.incidents||[]),...(group?.previousIncidents||[])]){
+  if(confirmed.has(i.id)||i.starts&&Date.parse(i.starts)>Date.now()||i.ends&&Date.parse(i.ends)<=Date.now())continue;
+  unresolved.add(i.id);
+ }
+ return {available,unverified:unresolved.size,complete:available&&!unresolved.size};
 }
 function nvConstraint(r){
  if(!r.sourceConflict||r.missingFromLatest||r.supersededBy||!mapFresh(r.observedAt,30))return '';
@@ -113,6 +126,6 @@ function nvHeadline(group,failed){
  if(reports.some(nvChains)||conflict)return {label:'Chain notice'+caution+(events.length?' · incident'+detail:'')+partial+vehicle,tone:'chains',attention:true};
  if(events.length)return {label:'Traffic incident'+partial+detail+vehicle,tone:'advisory',attention:true};
  if(!reports.length)return {label:'Unknown',tone:'unavailable',attention:true};
- return {label:'Read report'+partial,tone:'report',attention:!!missing||!reports.every(t=>/^(?:dry|clear|normal)$/i.test(t))};
+ return {label:'Read report'+partial,tone:'report',attention:!!missing||!reports.every(t=>/^(?:dry|clear|normal)$/i.test(t))||group?.incidentsAt!==undefined&&!nvIncidentCoverage(group,failed).complete};
 }
-export {reconcileCheckpointStatus,nvActiveEvents,nvHeadline,nvUnknown,nvStale,checkpointTime,checkpointPlace,mapFresh,checkpointsVerified};
+export {reconcileCheckpointStatus,nvActiveEvents,nvIncidentCoverage,nvHeadline,nvUnknown,nvStale,checkpointTime,checkpointPlace,mapFresh,checkpointsVerified};
