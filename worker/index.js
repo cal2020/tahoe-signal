@@ -12,7 +12,7 @@ import {fetchChpIncidents,reconcileChpHistory} from './chp.js';
 import {fetchReturnCameras} from './camera-source.js';
 import {fetchShuttleTimetable,fetchMountaineerSchedule} from './shuttle.js';
 import {fetchPassWeather,fetchReturnWeather,captureReturnWeatherSweep,latestReturnWeatherSweep,attachReturnWeatherEvidence} from './pass-weather.js';
-import {CA_IDS,roadSnapshot,CORRIDOR_NAMES,withChpCoverage,missingRestrictions,priorRestriction,restrictionRank} from './road-snapshot.js';
+import {CA_IDS,roadSnapshot,withChpCoverage,missingRestrictions,priorRestriction,restrictionRank} from './road-snapshot.js';
 import {fetchForecastBand,captureForecastSweep} from './forecast-history.js';
 import {checkResortCameras,captureSkiDay,withSkiDay,captureResortHour,withSnowHistory,withOperatingAccess,latestResortHour} from './ski-day.js';
 import {fetchSnowStations,fetchChainPoints,decodeChainText,fetchScopedCameras,fetchMountainForecasts,fetchWinterWarnings,fetchAtmosphere,fetchSnowfallGridForecasts} from './observations.js';
@@ -22,7 +22,7 @@ import {emailAccessAPI} from './email-access.js';
 import {fetchResortData,RESORTS,resortLiftIsCurrent} from './resorts.js';
 import {fetchLiftTerrain,fetchOperationsNews,shareHourlyRoseXML} from './lift-terrain.js';
 import {emailSessionCookie,emailSessionFromCookie,emailAlertsMode} from './subscriptions.js';
-import {monitorAPI,mcpEndpoint,runMonitor,flushOutbox} from './monitor.js';
+import {monitorAPI,mcpEndpoint,runMonitor,flushOutbox,roadSnapshots} from './monitor.js';
 import {handleSiteScheduled,runScheduledSourceChecks} from './scheduler.js';
 import {managedStorageEnvironment} from './storage-runtime.js';
 import {storageControl} from './storage-control.js';
@@ -209,7 +209,7 @@ const siteHandler={async fetch(request,env={},ctx){const backgroundRoadReports=(
  const scheduledSlot=Date.now(),managed=await managedStorageEnvironment(local);
  return runScheduledSourceChecks(
   ()=>runMonitor(managed,()=>readCorridors(ROADS,true,false,managed.DB,managed.NEVADA_511_API_KEY),()=>fetchResortData(url=>remote(url))),
-  ()=>runPushCycle(managed,async key=>key==='roads'?(await managed.DB.prepare('SELECT road,status,report,observed FROM road_state WHERE road IN ('+Object.keys(CORRIDOR_NAMES).map(()=>'?').join(',')+')').bind(...Object.keys(CORRIDOR_NAMES)).all()).results:key==='rain-break'?capturePublicRadar(managed.DB,url=>remote(url,true,7000)):key==='storm-trip'?readStormTripArchive(managed.DB).then(async f=>({...f,travelTimes:await fetchTravelTimes(url=>remote(url,true,7000))})):key==='resorts'?(await resortStatus(managed)).resorts:key==='mountain-forecast'?fetchMountainForecasts(url=>remote(url,true,10000)):data(key),Date.now(),undefined,false,{publicRadar:true}),
+  ()=>runPushCycle(managed,async key=>key==='roads'?roadSnapshots({DB:managed.DB}).then(s=>s.roads.map(r=>({...r,bulletin:s.bulletinSources[r.road]}))):key==='rain-break'?capturePublicRadar(managed.DB,url=>remote(url,true,7000)):key==='storm-trip'?readStormTripArchive(managed.DB).then(async f=>({...f,travelTimes:await fetchTravelTimes(url=>remote(url,true,7000))})):key==='resorts'?(await resortStatus(managed)).resorts:key==='mountain-forecast'?fetchMountainForecasts(url=>remote(url,true,10000)):data(key,key==='lift-terrain'?managed.DB:null),Date.now(),undefined,false,{publicRadar:true}),
   async()=>{
    const receipt={},safe=fn=>Promise.resolve().then(fn).catch(()=>({state:'unavailable'}));
    const loadHourlyText=shareHourlyRoseXML(roseReportTransport((url,timeout)=>remote(url,false,timeout),7000));let liftPoll;const loadHourlyLifts=()=>liftPoll??=fetchLiftTerrain(loadHourlyText);

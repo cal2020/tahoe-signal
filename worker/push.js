@@ -1,3 +1,4 @@
+import {kirkwoodRelayLiftConflicts} from './relay-lifts.js';
 import {normalizeRainWatch,rainWatchSnapshot,rainWatchChange} from './storm-radar-monitor.js';
 import {normalizeStormTripWatch,stormTripSnapshot,stormTripChange} from './storm-trip-monitor.js';
 import {CORRIDOR_NAMES,coverageOnly} from './road-snapshot.js';
@@ -126,8 +127,13 @@ export function pushSnapshot(w,feeds,now){
  }
  const find=k=>feeds[k]?.reports?.find(r=>r.id===w.area);
  if(['lifts','terrain'].includes(w.kind)){
-  const r=find('lift-terrain');if(!r||r.unavailable||!pushFresh(r.issuedAt,now,7200000)||!pushFresh(r.observedAt,now,600000))return null;
-  const list=w.kind==='lifts'?r.lifts:r.terrain?.trails||r.zones||[],out={};for(const l of list){if((w.point&&String(l.id||l.name)!==w.point)||!l.name||!l.status||l.status==='Unknown')continue;out[l.name]=l.status+(w.kind==='lifts'&&(l.openTime||l.closeTime)?' ('+(l.openTime||'?')+'–'+(l.closeTime||'?')+')':'')}
+  const r=find('lift-terrain');
+  if(!r||r.unavailable||r.stale||r.failedRefresh||r.olderResponseAt||r.operatingAccess?.state==='closed'||!pushFresh(r.issuedAt,now,7200000)||!pushFresh(r.observedAt,now,600000))return null;
+  // A contradictory relay cannot confirm an opening or a hold. Only the
+  // disputed chair is suppressed, so other verified changes still reach users.
+  const relay=w.kind==='lifts'&&w.area==='kirkwood'?kirkwoodRelayLiftConflicts(r,feeds.resorts?.find(f=>f.id===w.area),now):[];
+  const disputed=new Set([...(r.relayLiftConflicts||[]),...relay].map(c=>String(c.id)));
+  const list=w.kind==='lifts'?r.lifts:r.terrain?.trails||r.zones||[],out={};for(const l of list){if((w.point&&String(l.id||l.name)!==w.point)||!l.name||!l.status||l.status==='Unknown'||l.sourceConflict||l.relayLiftConflict||w.kind==='lifts'&&disputed.has(String(l.id)))continue;out[l.name]=l.status+(w.kind==='lifts'&&(l.openTime||l.closeTime)?' ('+(l.openTime||'?')+'–'+(l.closeTime||'?')+')':'')}
   return Object.keys(out).length?out:null
  }
  if(w.kind==='snow'||(w.kind==='parking'&&['rose','alpine'].includes(w.area))){
@@ -195,7 +201,7 @@ export async function runPushCycle(env,readFeed,now=Date.now(),send=sendDevicePu
   const watches=devices.flatMap(d=>JSON.parse(d.watches)).filter(w=>!['storm-trip','rain-break'].includes(w.kind)||w.expires>now),has=k=>watches.some(w=>w.kind===k),feeds={},captured={};
   // Shared source reads: snow and forecasts are staggered, and no feed is fetched for an unwatched category.
   const forecastDue=force||due(30,10),snowDue=force||due(15,5),liftDue=force||(!forecastDue&&!snowDue);
-  const needs={roads:has('road')||has('storm-trip'),'storm-trip':has('storm-trip'),'rain-break':has('rain-break')||(publicRadar&&due(10)),resorts:has('access')||watches.some(w=>w.kind==='parking'&&!['rose','alpine'].includes(w.area)), 'lift-terrain':liftDue&&(has('lifts')||has('terrain')),snow:snowDue&&(has('snow')||watches.some(w=>w.kind==='parking'&&['rose','alpine'].includes(w.area))),'mountain-forecast':forecastDue&&has('forecast')};
+  const needs={roads:has('road')||has('storm-trip'),'storm-trip':has('storm-trip'),'rain-break':has('rain-break')||(publicRadar&&due(10)),resorts:has('access')||(liftDue&&watches.some(w=>w.kind==='lifts'&&w.area==='kirkwood'))||watches.some(w=>w.kind==='parking'&&!['rose','alpine'].includes(w.area)), 'lift-terrain':liftDue&&(has('lifts')||has('terrain')),snow:snowDue&&(has('snow')||watches.some(w=>w.kind==='parking'&&['rose','alpine'].includes(w.area))),'mountain-forecast':forecastDue&&has('forecast')};
   await Promise.all(Object.entries(needs).filter(([,v])=>v).map(async([key])=>{try{feeds[key]=await readFeed(key);captured[key]=Date.now()}catch{}}));
   const feedStates=Object.fromEntries(Object.entries(needs).filter(([,v])=>v).map(([key])=>[key,feeds[key]==null?'unavailable':key==='rain-break'?(feeds[key].state||'reported'):'read']));
   const receipts=[],claims=[],jobs=[];let accepted=0,attempted=0,checked=0;

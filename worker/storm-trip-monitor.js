@@ -204,6 +204,41 @@ export async function readStormTripArchive(db,now=Date.now()){
  const points=(result.results||[]).flatMap(r=>{try{const p=JSON.parse(r.payload),age=now-Date.parse(p.checkedAt);return age>=-60000&&age<=65*60000?[p]:[]}catch{return []}});
  return {points,checkedAt:now};
 }
+function stormRoadsVerified(route,travel,roads,now){
+ if(!route?.legs?.length||!Array.isArray(roads)||!['east','west'].includes(travel))return false;
+ // Forecast improvements require current evidence for every actual leg.
+ // Presets traverse the valley too, while a valley-only pair never crosses
+ // a summit. An old WB-only CHP subscription cannot certify either direction.
+ const fresh=t=>Number.isFinite(Date.parse(t))&&Date.parse(t)<=now+120000&&now-Date.parse(t)<=600000;
+ function verified(id,direction){
+  const rows=roads.filter(r=>r?.road===id),r=rows[0];
+  if(rows.length!==1||!fresh(r.observed))return false;
+  // A dry Nevada station or a set of 511 listings cannot certify every segment.
+  if(id.startsWith('nv:')){
+   const nv=r.nvTripCheck,age=now-Date.parse(nv?.oldestPoint);
+   return r.status==='report'&&fresh(nv?.incidentsAt)&&age>=-120000&&age<=1800000&&
+    Array.isArray(nv?.directions)&&nv.directions.includes(direction);
+  }
+  if(!fresh(r.bulletin?.publishedAt)||r.bulletin.checkedAt!==r.observed)return false;
+  const check=r.bulletin.tripCheck;
+  if(!fresh(check?.chpAt)||!Array.isArray(check.directions)||!check.directions.includes(direction))return false;
+  if(id.startsWith('return:')){
+   return ['report','advisory'].includes(r.status);
+  }
+  const age=now-Date.parse(check.oldestPoint);
+  return age>=-120000&&age<=1800000&&r.status==='clear'&&!!r.report&&!/closed|traffic held|chains required|unverified|unknown|incomplete|R-[123]\b/i.test(r.report);
+ }
+ return route.legs.every(([id,scope,out,back,meta])=>{
+  const dir=travel==='east'?out:back;
+  const ca=['valley','southValley'].includes(scope)?'return:'+id:id;
+  return (id==='nv'||verified(ca,dir))&&(!meta?.nv||verified('nv:'+meta.nv,dir));
+ })&&(!route.nv||verified('nv:'+route.nv,travel));
+}
+function stormWindowEligible(s,horizon){
+ return !!s&&!s.weatherUnknown&&!s.alertsUnknown&&!s.warningCount&&!s.hazardCount&&['lower','wet'].includes(s.state)&&
+  !s.totals.snow&&!s.totals.mixed&&['before','no-onset','not-applicable'].includes(s.passTiming.kind)&&(horizon<24||s.daylight===true);
+}
+export {stormRoadsVerified,stormWindowEligible};
 // Only complete, low-hazard forecast scenarios may generate an improvement
 // alert. Current restrictions are independently checked; no future road
 // clearance or safe travel claim is inferred from them.
@@ -212,11 +247,7 @@ export function stormTripSnapshot(w,feeds,now){
  const route=stormWatchRoute(w.route,w.direction);if(!route)return null;
  const points=feeds['storm-trip'].points;
  if(route.names.some(name=>!points.some(p=>p.name===name)))return null;
- const groupIds=[...new Set([...route.legs.flatMap(l=>[...(l[0]==='nv'?[]:[l[0]]),...(l[4]?.nv?['nv:'+l[4].nv]:[]),...(route.pair&&l[0]==='80'&&['southValley','valley'].includes(l[1])?['return:80']:[]),...(route.pair&&l[0]==='50'&&l[1]==='valley'?['return:50']:[])]),...(route.nv?['nv:'+route.nv]:[])])];
- const roadRows=groupIds.map(id=>feeds.roads?.find(r=>r.road===id));
- // Retain forecast-only baselines, but do not notify when current road
- // evidence is absent or restrictive. A clear snapshot is not a future clearance.
- const roadsVerified=roadRows.every(r=>r&&Number.isFinite(Date.parse(r.observed))&&Date.parse(r.observed)<=now+300000&&now-Date.parse(r.observed)<=600000&&(r.status==='clear'||r.status==='report'&&/no (?:traffic )?restrictions/i.test(r.report||''))&&!/road closed|traffic held|chains required|unverified|unknown|(?:^|\n)R-[123] /i.test(r.report||''));
+ const roadsVerified=stormRoadsVerified(route,w.direction,feeds.roads,now);
  const timedRoute=stormTripTiming(route,feeds['storm-trip'].travelTimes,w.direction,w.duration,now).route;
  const scenarios=[],step=(w.horizon>=24?60:30)*stormMinute;
  for(let at=Math.ceil((now+15*stormMinute)/step)*step;at<=Math.min(now+w.horizon*3600000,w.expires);at+=step){
@@ -225,7 +256,7 @@ export function stormTripSnapshot(w,feeds,now){
  }
  const complete=scenarios.filter(s=>s&&!s.weatherUnknown);
  if(!complete.length)return null;
- const candidate=stormRank(complete.filter(s=>!s.alertsUnknown&&!s.warningCount&&!s.hazardCount&&['lower','wet'].includes(s.state)&&(!s.totals.snow&&!s.totals.mixed)&&(s.passTiming.kind==='before'||s.passTiming.kind==='no-onset'||s.passTiming.kind==='not-applicable')&&(w.horizon<24||s.daylight===true)))[0];
+ const candidate=stormRank(complete.filter(s=>stormWindowEligible(s,w.horizon)))[0];
  if(!candidate)return {eligible:false,roadsVerified,checkedAt:now};
  return {eligible:true,roadsVerified,departure:candidate.departure,arrival:candidate.arrival,wet:Math.round(candidate.totals.rain+candidate.totals.wet),wintry:Math.round(candidate.totals.snow+candidate.totals.mixed),checkedAt:now};
 }

@@ -1576,7 +1576,9 @@ function nvDisplayLabel(group,failed){
 }
 // On cards with dated 511 notices the coverage line already accounts for older segments.
 function nvListingHeadline(group,failed){
- const h=nvForegroundHeadline(group,failed);
+ const base=nvForegroundHeadline(group,failed);
+ const h=!failed&&group?.segments?.length&&group?.missingStretches?.length?
+  {...base,attention:true,label:base.label+' · '+group.missingStretches.length+' unmatched stretches'}:base;
  if(!nvListedHeadline(group,failed))return h;
  return {...h,label:h.label.replace(/ · [0-9]+ unknown\b/,'')};
 }
@@ -1630,7 +1632,8 @@ function renderRoadScope(){
 function nvCoverageText(g,failed){
  const all=g?.segments||[],rows=all.filter(r=>!r.missingFromLatest),retained=all.filter(r=>r.missingFromLatest);
  const retainedHazards=retained.filter(r=>!nvUnknown(r)&&[r.status,...(r.secondary||[])].some(t=>nvClosed(t)||nvChains(t)));
- const retainedText=retained.length?' · '+retained.length+' earlier report(s) no longer listed'+(retainedHazards.length?' ('+retainedHazards.length+' chain/closure notice(s))':'')+' · current effect unknown; verify before travel':'';
+ const gaps=!failed&&g?.missingStretches?.length?' · '+g.missingStretches.length+' previously listed stretches unmatched':'';
+ const retainedText=gaps+(retained.length?' · '+retained.length+' earlier report(s) no longer listed'+(retainedHazards.length?' ('+retainedHazards.length+' chain/closure notice(s))':'')+' · current effect unknown; verify before travel':'');
  if(!rows.length)return 'No current segment listing'+retainedText;
  const current=rows.filter(r=>!failed&&!nvUnknown(r)&&!nvStale(r)).length,missing=rows.filter(nvUnknown).length;
  const older=rows.filter(r=>!nvUnknown(r)&&!nvListedRow(r,failed)&&(failed||nvStale(r))&&[r.status,...(r.secondary||[])].some(t=>nvClosed(t)||nvChains(t)));
@@ -1705,6 +1708,11 @@ function signMarkup(g,failed){
  const item=s=>'<p><strong>'+esc(s.phases.join(' / '))+'</strong><br>'+esc([s.place,nvSignDirection(s),dateTime(s.observedAt)].filter(Boolean).join(' · '))+'</p>';
  return '<section data-refresh-anchor="nv-signs"><h4>Roadside signs · '+signs.length+'</h4>'+item(signs[0])+(signs.length>1?'<details><summary>More signs ('+(signs.length-1)+')</summary>'+signs.slice(1).map(item).join('')+'</details>':'')+'<small>'+link+' · Locations show where signs are posted. A message can refer to another road. Check posted controls for your vehicle.</small></section>';
 }
+function nvMissingStretchDetails(g){
+ const missing=g?.missingStretches;
+ if(!Array.isArray(missing)||!missing.length)return '';
+ return '<details><summary>'+missing.length+' previously listed stretch'+(missing.length===1?'':'es')+' unmatched · restrictions unknown</summary><p>'+missing.map(s=>esc(s)).join('<br>')+'</p></details>';
+}
 function nvEvidenceMarkup(g,failed,summaryShown=false){
  if(!g)return '';if(!Array.isArray(g.incidents))return regionalTravel(g,failed);
  const active=[...nvActiveEvents(g,failed),...nvPlannedEvents(g,failed)],past=nvPastEvents(g,failed),event=i=>nvEventMarkup(i);
@@ -1715,7 +1723,7 @@ function nvEvidenceMarkup(g,failed,summaryShown=false){
  const traffic=failed||!mapFresh(g.incidentsAt,15)?'<p>Traffic list unavailable. Check Nevada 511.</p>':active.map(event).join('')+(!active.length?'<p>No recently updated traffic events returned; '+past.length+' older listing(s). Not an all-clear.</p>':'');
  const recent=nvRecentNotices(g,failed).map(r=>'<p><strong>'+esc([r.direction,r.segment].filter(Boolean).join(' · '))+'</strong><br>'+esc([r.status,...r.secondary||[]].join(' / '))+' · '+esc(dateTime(r.observedAt))+'</p>').join('');
  const completeSummary=summaryShown&&nvListedHeadline(g,failed)&&g.segments.every(r=>nvListedRow(r,failed)||nvUnknown(r));
- return (completeSummary?'':'<p>'+esc(nvCoverageText(g,failed))+'</p>')+recent+signMarkup(g,failed)+regionalTravel(g,failed)+traffic+(past.length?'<details data-refresh-anchor="nv-older-incidents"><summary>'+past.length+' earlier traffic listing(s) · current effect unknown</summary>'+past.map(event).join('')+'</details>':'')+
+ return nvMissingStretchDetails(g)+(completeSummary?'':'<p>'+esc(nvCoverageText(g,failed))+'</p>')+recent+signMarkup(g,failed)+regionalTravel(g,failed)+traffic+(past.length?'<details data-refresh-anchor="nv-older-incidents"><summary>'+past.length+' earlier traffic listing(s) · current effect unknown</summary>'+past.map(event).join('')+'</details>':'')+
   '<a class="textlink" href="https://www.nvroads.com/list/events/traffic" target="_blank" rel="noopener">Nevada traffic events</a>'+
   weatherMarkup+
   (g.previous?.length?'<details data-refresh-anchor="nv-history"><summary>Last recorded segment reports · historical only</summary>'+g.previous.map(r=>'<p>'+esc([r.direction,r.segment,r.status,...r.secondary||[],dateTime(r.observedAt)].filter(Boolean).join(' · '))+'</p>').join('')+'</details>':'');
@@ -2919,7 +2927,7 @@ function tripRoadGate(roads,area){
    if(h.tone==='closure')urgent.push(name+(h.passageUnverified||h.signNotice?' ('+h.label+')':''));
    if(h.passageUnverified&&h.tone!=='closure'||h.plannedBlockage)passage.push(name+' ('+h.label+')');
    if(vehicle||['chains','advisory','report'].includes(h.tone)&&!h.passageUnverified&&!h.plannedBlockage)controls.push(name+(h.signNotice?' ('+h.signNotice.label+')':vehicle?' (check vehicle limits and exceptions)':''));
-   if(fail||!g?.segments?.length||g.segments.some(r=>nvStale(r)||nvUnknown(r))||g?.incidentsAt!==undefined&&!nvIncidentCoverage(g,fail).complete){const listed=nvListedHeadline(g,fail),traffic=nvTrafficCaution(g,fail).replace(/^ · /,'');const reasons=[listed?.label,traffic].filter(Boolean);unverified.push(name+(reasons.length?' ('+reasons.join('; ')+')':''))}
+   if(fail||g?.missingStretches?.length||!g?.segments?.length||g.segments.some(r=>nvStale(r)||nvUnknown(r))||g?.incidentsAt!==undefined&&!nvIncidentCoverage(g,fail).complete){const listed=nvListedHeadline(g,fail),traffic=nvTrafficCaution(g,fail).replace(/^ · /,'');const reasons=[listed?.label,traffic].filter(Boolean);unverified.push(name+(reasons.length?' ('+reasons.join('; ')+')':''))}
   }
  }
  for(const {name,notice} of valleyChecks(roads)){
@@ -3186,7 +3194,7 @@ function tripBriefMarkup(area,base,day){
   '<a class="textlink" target="_blank" rel="noopener" href="'+esc(weather.source)+'">NWS forecast</a><p>'+esc(basis.text)+'</p>'+
   relayLiftNote(report)+(basis.mode==='live'&&report?.lifts?.length?'<p><strong>'+esc(liftRunningSummary(report))+'</strong> · '+liftCount(report,'Hold')+' on hold</p>':'')+
   (report?.notice?.text?'<p><strong>Resort notice</strong> · '+esc(report.notice.text.slice(0,500))+'</p><small>'+esc(dateTime(report.notice.issuedAt))+' · Check for changes before leaving.</small>':'')+
-  '<p>'+esc(skiClosure(area,day)?'No lift-served skiing on this date.':basis.conditional?'Lift access and return connections are unconfirmed. Do not plan to cross into another ski area.':dayPlanReach(area,base,basis.mode))+'</p>'+
+  '<p>'+esc(skiClosure(area,day)?'No lift-served skiing on this date.':basis.conditional?'Lift access and return connections are unconfirmed. Do not plan to cross into another ski area.':dayPlanReach(area,base,basis.mode,day))+'</p>'+
   (basis.mode==='live'||basis.mode==='planned'?'<p>'+esc(dayPlanRuns(area,base,basis.mode))+'</p>':'')+
   (backups.length&&!basis.conditional&&!skiClosure(area,day)?'<details data-check-road="fallback"><summary>Alternatives from '+esc(lodge)+'</summary>'+backups.map(b=>'<p>'+esc(b.text)+'</p>').join('')+'</details>':'')+
   '<div class="op-actions"><button type="button" data-trip-lifts class="btn light">Lifts &amp; terrain</button><button type="button" class="textlink" data-go="resort/'+area+'">Mountain report</button></div></article></div>'+
@@ -3509,8 +3517,8 @@ function renderLiftTerrain(){
  tsq('#liftOfficial').href=source;
  tsq('#liftOfficial').textContent='Official '+name+' report';
  const alert=state.liftAlertContext?.area===liftView.selected?state.liftAlertContext:null;
- const current=alert&&valid&&!liftOlder(r)&&!r.failedRefresh?r.lifts.find(l=>l.name===alert.name):null;
- const fromAlert=alert?'<p class="notice"><strong>'+esc(alert.name)+'</strong> · Alert link from '+esc(dateTime(alert.time))+'. Latest report: '+esc(current?.status||'unverified')+(current?' · '+esc(dateTime(r.issuedAt)):'')+'</p>':'';
+ const current=alert&&!closed&&valid&&!liftOlder(r)&&!r.failedRefresh?r.lifts.find(l=>l.name===alert.name):null;
+ const fromAlert=alert?'<p class="notice"><strong>'+esc(alert.name)+'</strong> · Alert link from '+esc(dateTime(alert.time))+'. Latest report: '+esc(closed?'Closed today':current?.status||'unverified')+(current?' · '+esc(dateTime(r.issuedAt)):'')+'</p>':'';
  tsq('#liftSummary').innerHTML=closureBanner(liftView.selected)+fromAlert+skiContext(r)+(closed?'<p class="op-note">The individual lift feed does not establish access on this closed day. See the linked closure report.</p>'+(valid?'<details><summary>Last published named lift inventory · '+esc(r.issuedAt?dateTime(r.issuedAt):'publication time unknown')+'</summary><p>Historical feed only. Today’s closure overrides every listed lift.</p>'+r.lifts.map(l=>'<p><strong>'+esc(l.name)+'</strong> · '+esc(l.status)+'</p>').join('')+'</details>':''):!valid?'<p class="notice">'+(liftView.busy?'Loading '+esc(name)+' lift and terrain data…':esc(name)+' lift and terrain data could not be verified. Try refreshing or use the official report. No zero counts are assumed.')+'</p>':
   '<div class="op-fresh">'+esc(liftStamp(r))+'</div>'+(r.failedRefresh?'<p class="notice">Latest refresh failed. Showing the last verified report, not current conditions.</p>':liftOlder(r)?'<p class="notice">This report is older or has no reliable publication time. Confirm current status with the resort.</p>':'')+
   '<div class="op-hours"><span>Published mountain hours (PT)</span><strong>'+esc(r.hours||'Not published in this feed')+'</strong><small>Planned hours, not confirmation that lifts are running. Individual lift hours appear below.</small></div>'+
@@ -3703,18 +3711,33 @@ let accessSeen=(v=>v&&typeof v==='object'&&!Array.isArray(v)?v:{})(load('liftAcc
 let accessPicking='';
 const accessMapId=area=>area==='alpine'?'palisades':area;
 function accessBase(area){const map=accessMap(area),b=accessBases[accessMapId(area)];return map&&Object.hasOwn(map.bases,b)?b:null}
-function accessNow(area){const base=accessBase(area);return base?accessFrom(area,base,displayLiftReports(),dayPlan.level):null}
+// The lodge graph for Alpine and Olympic Valley contains both mountains.
+// Never route through a closed side or announce changes from old paired data.
+const accessPeer=area=>area==='alpine'?'palisades':area==='palisades'?'alpine':null;
+function accessNow(area){
+ const base=accessBase(area),peer=accessPeer(area);
+ if(!base||todaySkiClosure(area)||peer&&todaySkiClosure(peer))return null;
+ return accessFrom(area,base,displayLiftReports(),dayPlan.level);
+}
+function currentAccessReports(area){
+ return [area,accessPeer(area)].filter(Boolean).every(id=>{
+  const r=displayLiftReport(id);
+  return r?.lifts?.length&&!r.unavailable&&!liftOlder(r)&&!r.relayLiftConflicts?.length;
+ });
+}
 // Remember today's answers on this device so an opening or closing link stands out after a refresh.
 function trackAccess(area){
- const r=displayLiftReport(area),a=accessNow(area);if(!a||liftOlder(r)||r.relayLiftConflicts?.length)return;
+ const r=displayLiftReport(area),a=accessNow(area);if(!a||!currentAccessReports(area))return;
  const key=area+':'+a.base,day=new Date().toLocaleDateString('en-US',{timeZone:'America/Los_Angeles'}),old=accessSeen[key]?.day===day?accessSeen[key].zones||{}:{},zones={},news=[];
  for(const z of a.zones){const was=old[z.node];zones[z.node]=!was||was.kind===z.kind?was||{kind:z.kind}:{kind:z.kind,was:was.kind,at:r.issuedAt};if(was&&was.kind!==z.kind)news.push(z)}
  accessSeen={...Object.fromEntries(Object.entries(accessSeen).filter(([,v])=>v?.day===day)),[key]:{day,zones}};save('liftAccessSeen',accessSeen);
  if(news.length&&state.view==='lifts'&&area===liftView.selected)toast(a.sharedCause?a.sharedCause+'. Access from '+a.baseName+' changed.':'From '+a.baseName+': '+accessHeadline(a).text);
 }
 function renderAccess(){
- const root=tsq('#liftAccess');if(!root)return;const area=liftView.selected,map=accessMap(area),r=liftView.reports[area];if(!map||!r?.lifts?.length){root.hidden=true;root.innerHTML='';return}
- const keysOpen=root.querySelector?.('details')?.open,base=accessBase(area),a=accessNow(area),pair=liftView.reports[{palisades:'alpine',alpine:'palisades'}[area]],old=[r,pair].filter(x=>x&&liftOlder(x)).sort((x,y)=>Date.parse(x.issuedAt)-Date.parse(y.issuedAt))[0],stale=!!old;root.hidden=false;
+ const root=tsq('#liftAccess');if(!root)return;const area=liftView.selected,map=accessMap(area),r=liftView.reports[area];if(!map||!r?.lifts?.length||todaySkiClosure(area)){root.hidden=true;root.innerHTML='';return}
+ const peer=accessPeer(area);
+ if(peer&&todaySkiClosure(peer)){root.hidden=false;root.innerHTML='<p class="notice">'+esc(liftAreas[peer])+' is closed today. Cross-mountain access is unavailable.</p>';return}
+ const keysOpen=root.querySelector?.('details')?.open,base=accessBase(area),a=accessNow(area),pair=peer&&liftView.reports[peer],old=[r,pair].filter(x=>x&&liftOlder(x)).sort((x,y)=>Date.parse(x.issuedAt)-Date.parse(y.issuedAt))[0],stale=!!old;root.hidden=false;
  const picker='<div class="op-tabs" role="group" aria-label="Your lodge">'+Object.entries(map.bases).map(([id,n])=>'<button type="button" data-access-base="'+id+'" class="'+(id===base?'active':'')+'" aria-pressed="'+(id===base)+'">'+esc(n)+'</button>').join('')+'</div>';
  if(!a||accessPicking===area){root.innerHTML='<h3>Which lodge are you starting from?</h3>'+picker+'<p class="op-note">See which parts of the mountain you can reach from there right now, and whether you can get back.</p>';return}
  const head=accessHeadline(a),seen=accessSeen[area+':'+a.base]?.zones||{},rows=a.anyOpen||a.scheduled?a.zones.map(z=>{const [word,tone]=z.kind==='no'&&!a.anyOpen?['Not planned','op-closed']:accessWords[z.kind],change=seen[z.node];
@@ -3727,7 +3750,7 @@ function renderAccess(){
 function accessKeyNote(k){return [k.cut.length?'Only link to '+accessList(k.cut):'',k.strand.length?'Only way back from '+accessList(k.strand):''].filter(Boolean).join('. ')}
 function chooseAccessBase(id){const area=liftView.selected,map=accessMap(area);if(!map||!Object.hasOwn(map.bases,id))return;accessPicking='';accessBases[accessMapId(area)]=id;save('liftBase',accessBases);trackAccess(area);renderLiftTerrain();renderMountainOperations();tsq('[data-lodge-change]')?.focus?.()}
 function changeAccessBase(){accessPicking=liftView.selected;renderAccess();tsq('#liftAccess .active')?.focus?.()}
-function accessLine(area){const a=accessNow(area);if(!a||liftOlder(liftView.reports[area]))return '';const h=accessHeadline(a);return '<p class="access-headline access-'+h.tone+'">From '+esc(a.baseName)+': '+esc(h.text)+'</p>'}
+function accessLine(area){const a=accessNow(area);if(!a||!currentAccessReports(area))return '';const h=accessHeadline(a);return '<p class="access-headline access-'+h.tone+'">From '+esc(a.baseName)+': '+esc(h.text)+'</p>'}
 
 // Parking at Tahoe ski lodges, season 2026-27, typed from each resort's own page (source).
 // dates: days that need a reservation, by month, the way the resort prints them.
@@ -4137,6 +4160,8 @@ const dayPlanLevels={green:'Greens',easy:'Easy blues',any:'Any run'};
 // Live lift status only speaks for the day it describes: today, or tomorrow once the resort has closed and posted its plan.
 function dayPlanBasis(area,day){
  const closure=skiClosure(area,day);if(closure)return {mode:'shut',text:closure.text,source:closure.source};
+ const peer=accessPeer(area),peerClosure=peer&&skiClosure(peer,day);
+ if(peerClosure)return {mode:'none',conditional:true,source:peerClosure.source,text:liftAreas[peer]+' is closed for skiing on '+dayPlanLabel(day)+'. Cross-mountain access is unavailable. Check local lifts separately.'};
  const conditional=skiConditional(area,day),current=dayPlanReports()[area];if(conditional&&!(day===dayPlanToday()&&current?.lifts?.length&&!liftOlder(current)&&!current.failedRefresh&&current.lifts.some(l=>l.status==='Open')))return {mode:'none',text:conditional.text,source:conditional.source,conditional:true};
  const r=dayPlanReports()[area],a=r?dayPlanAccess(area,dayPlanBases(area)[0]):null,today=dayPlanToday(),hour=dayPlanHour(),none=why=>({mode:'none',text:why+', so this shows what each lodge depends on.'});
  if(!a)return none(day>today?'The lift plan for this day is not out yet':liftView.busy?'The lift report is still loading':'There is no current lift report');
@@ -4164,7 +4189,8 @@ const dayPlanLift=name=>/Gondola|Tram|Funitel/.test(name)?'the '+name:name,dayPl
 const dayPlanEarly=a=>a.anyOpen&&dayPlanHour()<10&&a.zones.filter(z=>z.kind==='no'||z.kind==='hold').every(z=>z.cause.length&&z.cause.every(l=>Array.isArray(l[2])));
 // Areas whose last lift back was due to close by now.
 const dayPlanLate=(area,base)=>(dayPlanAccess(area,base)?.zones||[]).filter(z=>z.transferRisk||z.backCloses&&dayPlanClock(Date.now())>=dayPlanMinutes(z.backCloses)).map(z=>z.node);
-function dayPlanReach(area,base,mode){
+function dayPlanReach(area,base,mode,day=dayPlanDay()){
+ if(skiClosure(area,day)||accessPeer(area)&&skiClosure(accessPeer(area),day))return '';
  if(mode==='none'||mode==='shut'){
   const list=planBackups(area,base),needs=dayPlanGroup(list.filter(k=>k.none||k.lost.length),k=>dayPlanLost(k,area,base)),ways=dayPlanGroup(list.filter(k=>k.stuck.length),k=>dayPlanNames(k.stuck));
   return [needs.length?'Depends on '+needs.map(([lost,lifts])=>accessList(lifts)+' for '+lost).join(', and ')+'.':'',...ways.map(([areas,lifts])=>'The only way back from '+areas+' is '+accessList(lifts)+'.')].filter(Boolean).join(' ')||'No single lift closure cuts this lodge off from another area.';
@@ -4213,7 +4239,7 @@ function dayPlanSpots(area,day,options){
 }
 // What is shut from your lodge now and which lodge is better, then one line for each lift that would change the plan if it closed.
 function dayPlanBackupLines(area,base,day,mode){
- if(mode==='shut'||dayPlanReports()[area]?.failedRefresh)return [];const reports=mode==='none'?null:dayPlanReports(),a=reports&&dayPlanAccess(area,base),out=[],name=o=>accessMap(area).bases[o];
+ if(mode==='shut'||accessPeer(area)&&skiClosure(accessPeer(area),day)||dayPlanReports()[area]?.failedRefresh)return [];const reports=mode==='none'?null:dayPlanReports(),a=reports&&dayPlanAccess(area,base),out=[],name=o=>accessMap(area).bases[o];
  if(a){const reach=planReach(area,reports),mine=reach(base),cut=a.zones.filter(z=>['no','hold'].includes(z.kind)),none=!mine.home&&!mine.both.length,wanted=cut.map(z=>z.node),options=planOptions(area,base,reach,wanted,mine.both.length).map(o=>({...o,waiting:mode==='live'&&!planReach(area,reports,0)(o.base).both.some(n=>wanted.includes(n))})),maybe=planReach(area,reports,3),others=Object.keys(accessMap(area).bases).filter(b=>b!==base),stranded=a.zones.filter(z=>(mode==='planned'?['planned','risk']:['oneway']).includes(z.kind)&&z.backTier>3),also=Object.keys(accessMap(area).bases).filter(b=>b!==base&&reach(b).both.some(n=>wanted.includes(n))),areas=dayPlanNames(cut.map(z=>z.label));
   if(stranded.length)out.push({down:true,text:'Stay out of '+dayPlanNames(stranded.map(z=>z.label))+(mode==='planned'?', because no way back is planned.':'. There is no way back right now.')});
   if(cut.length&&dayPlanEarly(a))out.push({down:false,text:'The way to '+areas+' is not open yet'+(a.sharedCause?' ('+a.sharedCause+')':'')+'. It may still open this morning.'});
@@ -4227,7 +4253,7 @@ function dayPlanRows(area,day,mode='none',reach=false){
  const closure=skiClosure(area,day);if(closure)return '<p class="access-headline access-cut">'+esc(closure.text)+' <a class="textlink" href="'+esc(closure.source)+'" target="_blank" rel="noopener">'+(closure.relayed?'Relayed closure report':'Official closure notice')+'</a></p>';
  const map=accessMap(area),mine=accessBase(area),live=mode==='live'||mode==='planned',gets=reach&&live?planReach(area,dayPlanReports()):null,score=Object.fromEntries(dayPlanBases(area).map(b=>[b,gets?gets(b).both.length:0])),ease=b=>dayPlanEase[dayPlanPark(area,b,day)?.state]??9;
  const bases=reach?dayPlanBases(area).sort((a,b)=>(b===mine)-(a===mine)||score[b]-score[a]||ease(a)-ease(b)):dayPlanBases(area);
- return bases.map(base=>{const p=dayPlanPark(area,base,day),runs=reach?dayPlanRuns(area,base,mode):'';return p?'<div class="op-row plan-lodge"><div class="plan-top"><div><strong>'+esc(map.bases[base])+'</strong>'+(base===mine?' <span class="access-detail">Your lodge</span>':'')+'</div><span class="op-badge '+dayPlanTones[p.state]+'">'+esc(p.badge)+'</span></div>'+(reach?'<small class="plan-reach">'+esc(dayPlanReach(area,base,mode))+'</small>':'')+(runs?'<small>'+esc(runs)+'</small>'+dayPlanNamed(area,area+' '+base,planRuns(area,base,dayPlan.level,dayPlanReports(),dayPlanLate(area,base)).areas.map(a=>a.name),base):'')+dayPlanParking(p,(reach?'':'trip ')+area+' '+base)+'</div>':''}).join('');
+ return bases.map(base=>{const p=dayPlanPark(area,base,day),runs=reach?dayPlanRuns(area,base,mode):'';return p?'<div class="op-row plan-lodge"><div class="plan-top"><div><strong>'+esc(map.bases[base])+'</strong>'+(base===mine?' <span class="access-detail">Your lodge</span>':'')+'</div><span class="op-badge '+dayPlanTones[p.state]+'">'+esc(p.badge)+'</span></div>'+(reach?'<small class="plan-reach">'+esc(dayPlanReach(area,base,mode,day))+'</small>':'')+(runs?'<small>'+esc(runs)+'</small>'+dayPlanNamed(area,area+' '+base,planRuns(area,base,dayPlan.level,dayPlanReports(),dayPlanLate(area,base)).areas.map(a=>a.name),base):'')+dayPlanParking(p,(reach?'':'trip ')+area+' '+base)+'</div>':''}).join('');
 }
 function dayPlanSource(area){const p=parkingFor(area,dayPlanBases(area)[0],dayPlanDay(),dayPlan.people);return p?'<p class="op-note">From the resort’s own <a class="textlink" href="'+esc(p.source)+'" target="_blank" rel="noopener">parking page</a>, checked '+esc(dayPlanLabel(p.checked))+'. Rules can change, and any lot can fill up.</p>':''}
 // Without a lift report the lodge card above is hidden, so the choice is offered here.
@@ -4254,7 +4280,7 @@ function renderDayPlan(){
 function dayPlanText(area){
  dayPlanSeen={};const day=dayPlanDay(),basis=dayPlanBasis(area,day),weather=dayPlanWeather(area,day),map=accessMap(area),mine=accessBase(area),bases=mine?[mine]:dayPlanBases(area),lines=mine?dayPlanBackupLines(area,mine,day,basis.mode).map(k=>k.text).join(' '):'';
  return [liftAreas[area]+', '+dayPlanLabel(day)+(dayPlan.arrival?' · Arrival '+tripArrival(day):'')+' ('+(dayPlan.people===4?'4 or more':'1 to 3')+' in the car)',[weather.text,...weather.alerts.map(a=>a+'.')].join(' '),dayPlanRoad(area,day),basis.text,dayPlanList(area,day,basis.mode),
-  ...bases.map(b=>{const p=dayPlanPark(area,b,day);return [map.bases[b]+':',p.text,p.booking?'Book at '+p.booking.label+'.':'',...(mine?p.details:[]),dayPlanReach(area,b,basis.mode),dayPlanRuns(area,b,basis.mode)].filter(Boolean).join(' ')}),
+  ...bases.map(b=>{const p=dayPlanPark(area,b,day);return [map.bases[b]+':',p.text,p.booking?'Book at '+p.booking.label+'.':'',...(mine?p.details:[]),dayPlanReach(area,b,basis.mode,day),dayPlanRuns(area,b,basis.mode)].filter(Boolean).join(' ')}),
   lines?'Plan B: '+lines:'','Check with the resort before you go: '+parkingFor(area,bases[0],day,dayPlan.people).source,PUBLIC_SHARE_URL+'#lifts/'+area+'/trip/'+[day,mine||'none',dayPlan.people,dayPlan.level,dayPlan.arrival||'-'].join('/')].filter(Boolean).join('\n');
 }
 async function shareDayPlan(){const text=dayPlanText(liftView.selected);if(typeof navigator.share==='function'){try{await navigator.share({title:'Plan for '+liftAreas[liftView.selected],text});return}catch(error){if(error?.name==='AbortError')return}}try{if(typeof navigator.clipboard?.writeText==='function'){await navigator.clipboard.writeText(text);toast('Plan copied. Paste it into a message.');return}}catch{}modal('Copy this plan','<p>Select the text and copy it.</p><textarea class="plan-copy" aria-label="Your plan as text" readonly rows="12">'+esc(text)+'</textarea>');const box=tsq('.plan-copy');box?.focus?.();box?.select?.()}
@@ -4322,7 +4348,17 @@ const watchLabel=(kind,point,on)=>(on?'Watching ':'Watch ')+(point?'':watchWhole
 function watchButton(kind,area,point='',name=''){const selected=extraSelected(kind,area,point);return '<button type="button" class="btn light watch-extra" data-watch-kind="'+esc(kind)+'" data-watch-area="'+esc(area)+'" data-watch-point="'+esc(point)+'" data-watch-name="'+esc(name||liftAreas[area]+' '+extraWatchKinds[kind])+'"'+(point?' aria-label="'+esc(watchLabel(kind,point,selected)+': '+name)+'"':'')+' aria-pressed="'+selected+'">'+watchLabel(kind,point,selected)+'</button>'}
 function watchEmit(text,stamp,link='#alerts'){const event={text:String(text).slice(0,400),time:stamp||new Date().toISOString(),link};watchInbox.unshift(event);watchInbox=watchInbox.slice(0,100);save('watchInbox',watchInbox);toast('Watchlist: '+event.text);renderExtraWatches()}
 function watchCompare(w,next,stamp){if(!next||!Object.keys(next).length)return;const key=extraKey(w),old=watchBaselines[key];if(old){const changes=Object.entries(next).filter(([id,value])=>Object.hasOwn(old,id)&&old[id]!==value&&(!['parking','access'].includes(w.kind)||typeof value!=='string'||typeof old[id]!=='string'||relayDisplay(old[id])!==relayDisplay(value)));if(changes.length){const examples=changes.slice(0,3).map(([id,v])=>id+': '+old[id]+' → '+v).join('; ');watchEmit(liftAreas[w.area]+' · '+examples+(changes.length>3?' (+ '+(changes.length-3)+' more)':''),stamp,'#'+(['lifts','terrain'].includes(w.kind)?'lifts/':'resort/')+w.area)}}watchBaselines[key]=next;save('watchBaselines',watchBaselines)}
-function processLiftWatches(reports){if(typeof sampleRose==='function')sampleRose(reports);for(const w of extraWatches.filter(w=>['lifts','terrain'].includes(w.kind))){const r=reports.find(p=>p.id===w.area);if(!r?.lifts?.length||liftOlder(r))continue;const list=w.kind==='lifts'?r.lifts:r.terrain?.trails||r.zones||[];const rows=list.filter(l=>(!w.point||String(l.id||l.name)===w.point)&&l.status!=='Unknown');watchCompare(w,Object.fromEntries(rows.map(l=>[l.name,l.status+(w.kind==='lifts'&&(l.openTime||l.closeTime)?' ('+liftHours(l)+')':'')])),r.issuedAt||r.observedAt)}}
+function processLiftWatches(reports){
+ // Use exactly the same dated closures and named conflicts as the lift card.
+ const usable=reports.filter(r=>!r.unavailable&&r.operatingAccess?.state!=='closed'&&!todaySkiClosure(r.id)&&!liftOlder(r)).map(r=>displayLiftReport(r.id,r));
+ if(typeof sampleRose==='function')sampleRose(usable);
+ for(const w of extraWatches.filter(w=>['lifts','terrain'].includes(w.kind))){
+  const r=usable.find(p=>p.id===w.area);if(!r?.lifts?.length)continue;
+  const list=w.kind==='lifts'?r.lifts:r.terrain?.trails||r.zones||[];
+  const rows=list.filter(l=>(!w.point||String(l.id||l.name)===w.point)&&l.name&&l.status&&l.status!=='Unknown'&&!l.sourceConflict&&!l.relayLiftConflict);
+  watchCompare(w,Object.fromEntries(rows.map(l=>[l.name,l.status+(w.kind==='lifts'&&(l.openTime||l.closeTime)?' ('+liftHours(l)+')':'')])),r.issuedAt);
+ }
+}
 function processSnowWatches(data){for(const w of extraWatches.filter(w=>['snow','parking'].includes(w.kind))){const r=data?.reports?.find(x=>x.id===w.area);if(!r||r.unavailable||snowIsPrior(r))continue;if(w.kind==='snow'){const next={};for(const s of snowStations(r))for(const [k,label] of [['newSnow','New snow (period unspecified)'],['last24','24h snow'],['sinceLiftsClosed','Since lifts closed'],['overnight','Overnight'],['storm','Storm snow']])if(s[k]!=null&&s[k]!=='Disputed')next[s.name+' '+label]=s[k]+'″';watchCompare(w,next,r.issuedAt)}else if(['rose','alpine'].includes(w.area)&&r.parking?.length)watchCompare(w,Object.fromEntries(r.parking.map(p=>[p.name,p.status])),r.issuedAt)}}
 function processAccessWatches(){for(const w of extraWatches.filter(w=>['access','parking'].includes(w.kind)&&!['alpine','rose'].includes(w.area))){const f=state.resortFeeds?.find(r=>r.id===w.area),p=w.kind==='access'?f?.latestAccess:f?.latestParking;if(p?.text&&p.publishedAt&&Date.now()-Date.parse(p.publishedAt)<86400000)watchCompare(w,{[extraWatchKinds[w.kind]]:p.text.slice(0,300)},p.publishedAt)}}
 function processForecastWatches(data){for(const w of extraWatches.filter(w=>w.kind==='forecast')){const r=data?.reports?.find(x=>x.id===w.area);if(!r||r.unavailable||r.stale)continue;const next={};for(const p of (r.periods||[]).slice(0,6))if(p.startTime&&p.shortForecast)next[dateTime(p.startTime)]=p.shortForecast+' · '+(Number.isFinite(p.temperature)?p.temperature+'°F':'temp unknown');watchCompare(w,next,r.issuedAt)}}
@@ -5633,51 +5669,79 @@ function wxOriginal(r){
 }
 // Match the earliest pre-storm issue and its exact event and grid. No
 // subtraction of a newer remaining forecast from an old full storm total.
-// Legacy archives sometimes preserved a day and its pre-warning portion.
-// Subtract only an exact shared-start prefix, then join adjacent whole periods.
-// Each displayed source amount is rounded to 0.1 inch. Carry that uncertainty.
+// Every archived window fixes a difference between two cumulative amounts.
+// Walking backward subtracts the same issue's exact prefix or suffix. A gap
+// never creates a link. For example, full minus a suffix gives the amount
+// through the suffix's start, even when the check falls later in a bucket.
 function wxJoinForecastWindows(entries,original,cutoff){
- const start=Date.parse(original.original.start),limit=Math.min(cutoff,Date.parse(original.original.end));
- const byWindow=new Map();
- for(const e of entries)for(const w of e.windows||[]){
-  if(!wxNumber(w)||Date.parse(w.end)>limit||Date.parse(w.end)<start||Date.parse(w.start)<Date.parse(original.issue))continue;
-  const key=Date.parse(w.start)+'/'+Date.parse(w.end);
-  if(byWindow.has(key)&&byWindow.get(key).inches!==w.inches)return null;
-  byWindow.set(key,w);
- }
- const sums=new Map([[start,{inches:0,parts:[]}]]);
- for(const w of [...byWindow.values()].sort((a,b)=>Date.parse(a.end)-Date.parse(b.end))){
-  const a=Date.parse(w.start),b=Date.parse(w.end);
-  if(b<=start)continue;
-  let prev=sums.get(a);
-  if(a<start){
-   const pre=byWindow.get(a+'/'+start);
-   if(!pre||pre.inches>w.inches)continue;
-   prev={inches:-pre.inches,parts:[{...pre,subtract:true}]};
+ const full=original.original,start=Date.parse(full.start),end=Date.parse(full.end),limit=Math.min(end,cutoff);
+ const links=new Map(),values=new Map(),bounds=[];
+ const link=(a,b,part)=>{
+  if(!links.has(a))links.set(a,[]);
+  links.get(a).push({to:b,part});
+ };
+ for(const w of [full,...entries.flatMap(e=>e.windows||[])]){
+  const a=Date.parse(w?.start),b=Date.parse(w?.end);
+  if(!wxNumber(w)||a<Date.parse(original.issue)||b<start||b>end)continue;
+  const key=a+'/'+b;
+  if(values.has(key)){
+   if(values.get(key)!==w.inches)return {conflict:true};
+   continue;
   }
-  if(!prev)continue;
-  const next={inches:Math.round((prev.inches+w.inches)*10)/10,parts:[...prev.parts,w]};
-  const other=sums.get(b);
-  if(other&&Math.abs(other.inches-next.inches)>(other.parts.length+next.parts.length)*0.05+1e-8)return null;
-  if(!other||next.parts.length<other.parts.length)sums.set(b,next);
+  values.set(key,w.inches);
+  link(a,b,w);link(b,a,{...w,subtract:true});
+  // Bounds on the true difference after rounding to the nearest tenth.
+  bounds.push([a,b,w.inches+0.05],[b,a,0.05-w.inches]);
  }
- const end=Math.max(...sums.keys()),best=sums.get(end);
- if(best.parts.length<2||best.inches>original.original.inches+(best.parts.length+1)*0.05)return null;
- return {...best,start:original.original.start,end:new Date(end).toISOString()};
+ // A direct prefix must agree with every alternate path, including the
+ // full storm, within rounding. Cumulative snowfall can never decrease.
+ // A negative cycle means no set of amounts can satisfy all these bounds.
+ const times=[...links.keys()].sort((a,b)=>a-b);
+ // Even at a rounding boundary the same source cannot report a smaller
+ // cumulative amount for a longer interval with the same starting time.
+ let lastPrefix=0;
+ for(const [i,t] of times.entries()){
+  const prefix=values.get(start+'/'+t);
+  if(prefix!==undefined&&prefix<lastPrefix)return {conflict:true};
+  if(prefix!==undefined)lastPrefix=prefix;
+  if(i)bounds.push([t,times[i-1],0]);
+ }
+ const upper=new Map(times.map(t=>[t,0]));
+ for(let i=0;i<times.length;i++){
+  let changed=false;
+  for(const [a,b,d] of bounds)if(upper.get(b)>upper.get(a)+d+1e-8){
+   upper.set(b,upper.get(a)+d);changed=true;
+  }
+  if(!changed)break;
+  if(i===times.length-1)return {conflict:true};
+ }
+ // Breadth first chooses the fewest rounded inputs and prefers a direct
+ // amount. Only actual shared boundaries can advance the elapsed cutoff.
+ const sums=new Map([[start,{inches:0,parts:[]}]]),queue=[start];
+ let latest=start;
+ for(const a of queue){
+  const previous=sums.get(a);
+  for(const {to:b,part} of links.get(a)||[]){
+   if(sums.has(b))continue;
+   const inches=Math.round((previous.inches+(part.subtract?-part.inches:part.inches))*10)/10;
+   sums.set(b,{inches,parts:[...previous.parts,part]});queue.push(b);
+   if(b>latest&&b<=limit)latest=b;
+  }
+ }
+ if(latest===start)return {};
+ const best=sums.get(latest);
+ if(best.inches<0||best.inches>full.inches)return {conflict:true};
+ if(best.parts.length===1)return {window:best.parts[0]};
+ return {window:{...best,start:full.start,end:new Date(latest).toISOString()}};
 }
-function wxOriginalElapsed(r,original,cutoff){
- if(!original||!Number.isFinite(cutoff)||original.original.disputed)return null;
- const bounds=original.original,start=Date.parse(bounds.start),end=Date.parse(bounds.end);
- if(cutoff<start)return null;
+function wxElapsedAssessment(r,original,cutoff){
+ if(!original||!Number.isFinite(cutoff)||original.original.disputed||cutoff<Date.parse(original.original.start))return {};
  // The same grid issue can also have exact windows saved under another alert.
  const entries=wxEntries(r).filter(e=>e.key===wxGridKey(r)&&e.id===r.id&&Date.parse(e.issue)===Date.parse(original.issue));
- const windows=entries.flatMap(e=>e.windows||[]).filter(w=>wxNumber(w)&&Date.parse(w.start)===start&&Date.parse(w.end)<=Math.min(end,cutoff)).sort((a,b)=>Date.parse(b.end)-Date.parse(a.end));
- const w=windows[0];
- const joined=wxJoinForecastWindows(entries,original,cutoff);
- if(joined&&(!w||Date.parse(joined.end)>Date.parse(w.end)))return joined;
- if(!w)return null;
- const variants=wxIssueWindowValues(entries,original.issue,w);
- return variants.length>1?{...w,disputed:true,variants}:variants.length===1?w:null;
+ return wxJoinForecastWindows(entries,original,cutoff);
+}
+function wxOriginalElapsed(r,original,cutoff){
+ return wxElapsedAssessment(r,original,cutoff).window||null;
 }
 function wxEarlierForecastPeriod(r,original,cutoff){
  const start=Date.parse(original.start),end=Date.parse(original.end);
@@ -5706,7 +5770,8 @@ function wxExpectedSoFar(c,original){
  const cutoff=Math.min(now,end);
  if(cutoff<start)return wxSmall('Warning has not begun');
  const asOf=wxSmall((now>end?'Warning end · ':'Check time · ')+dateTime(new Date(cutoff).toISOString()));
- const w=wxOriginalElapsed(r,original,cutoff);
+ const {window:w,conflict}=wxElapsedAssessment(r,original,cutoff);
+ if(conflict)return wxSmall('Original forecast intervals conflict · total to date unavailable','wx-flag')+asOf;
  if(!w){
   const separate=original.original.disputed?'':wxEarlierForecastPeriod(r,original,cutoff);
   return wxSmall(original.original.disputed?'Original issue disputed':separate?'Original total to date unavailable':'Original within-storm amounts not archived','wx-faded')+asOf+separate;
@@ -5724,7 +5789,7 @@ function wxExpectedSoFar(c,original){
 }
 function wxWindowCell(r,w,caption='',compare=true){
  if(w?.parts?.length){
-  const detail=w.parts.map(p=>wxSmall((p.subtract?'Subtract before onset · ':'Add · ')+wxInches(p.inches)+' · '+wxPeriod(p))).join('');
+  const detail=w.parts.map(p=>wxSmall((!p.subtract?'Add · ':Date.parse(p.end)<=Date.parse(w.start)?'Subtract before onset · ':Date.parse(p.start)>=Date.parse(w.end)?'Subtract later hours · ':'Subtract overlap · ')+wxInches(p.inches)+' · '+wxPeriod(p))).join('');
   return '<strong>≈ '+esc(wxInches(w.inches))+'</strong>'+wxSmall(caption)+wxSmall(wxPeriod(w))+'<details><summary>How calculated</summary>'+detail+wxSmall('Same forecast issue · rounding up to ±'+(w.parts.length*0.05).toFixed(2)+'″')+'</details>';
  }
  if(w?.disputed)return wxSmall('Disputed · same issue','wx-flag')+wxSmall(caption)+wxSmall(wxPeriod(w))+wxSmall((w.variants||[]).map(v=>wxInches(v.inches)+(v.capturedAt?' · checked '+dateTime(v.capturedAt):'')).join(' / '));
@@ -7027,10 +7092,13 @@ function stormJourneyEvidence(leg,direction){
  const current=!!bulletin&&!r?.failedRefresh&&!r?.stale&&!['unavailable','loading'].includes(bulletin.status)&&mapFresh(bulletin.fetchedAt,10)&&mapFresh(issue,10);
  const notices=stormJourneyNotices(bulletin?.report,dir,scope);
  const chain=supplementalState.chains,pointFresh=!chain?.failed&&mapFresh(chain?.data?.retrievedAt,30);
- const selectedPoints=valley?[]:(chain?.data?.points||[]).filter(p=>p.route===info[id]?.label&&stormJourneyDirectionCode(p.direction)===dir&&stormJourneyScope(p.name,scope,true));
+ const selectedPoints=valley?[]:(chain?.data?.points||[]).filter(p=>p.route===info[id]?.label&&[dir,'both','unknown'].includes(stormJourneyDirectionCode(p.direction))&&stormJourneyScope(p.name,scope,true));
  const points=selectedPoints.filter(p=>checkpointCode(p.status)!=='R-0');
- const checked=points.filter(p=>pointFresh&&mapFresh(checkpointTime(p),30));
- const otherPoints=points.filter(p=>!checked.includes(p));
+ // Keep unscoped restrictions visible without assigning them to this direction.
+ const freshPoints=points.filter(p=>pointFresh&&mapFresh(checkpointTime(p),30));
+ const checked=freshPoints.filter(p=>stormJourneyDirectionCode(p.direction)!=='unknown');
+ const unscoped=freshPoints.filter(p=>stormJourneyDirectionCode(p.direction)==='unknown');
+ const otherPoints=points.filter(p=>!freshPoints.includes(p));
  const incidents=state.chp,dispatchFresh=mapFresh(incidents?.retrievedAt,10)&&!incidents?.unavailable;
  const tickets=(incidents?.incidents||[]).filter(i=>i.road===id&&(valley?i.scope==='return':i.scope!=='return')&&['unknown',dir,'both'].includes(stormJourneyDirectionCode(i.direction))&&stormJourneyScope([i.location,i.area].join(' '),scope));
  // Do not claim that disappearance from an incident feed, absent chain
@@ -7040,40 +7108,53 @@ function stormJourneyEvidence(leg,direction){
  const closures=(lanes?.rows||[]).filter(roadMatches).map(x=>({...x,current:mapFresh(lanes.retrievedAt,12)&&mapFresh(x.recordedAt,12)}));
  const times=lanes?.travelTimes;
  const travel=(times?.rows||[]).filter(roadMatches).filter(x=>x.state==='reported'&&Number.isInteger(x.minutes)&&x.minutes>0&&mapFresh(times.checkedAt,15)&&mapFresh(x.recordedAt,15)&&mapFresh(x.issuedAt,15));
- return {id,scope,dir,issue,current,notices,checked,otherPoints,tickets,dispatchFresh,dispatchIncomplete:!dispatchFresh||!!incidents?.partial,conflict,closures,travel,lanesUnknown:!mapFresh(lanes?.retrievedAt,12)||lanes?.districts?.some(d=>!d.current||!mapFresh(d.issuedAt,12)),pointsUnknown:!valley&&(!pointFresh||!r?.evidence?.pointsVerified||!selectedPoints.length||selectedPoints.some(p=>!mapFresh(checkpointTime(p),30)||!knownCheckpoint.test(checkpointCode(p.status)))),bulletinSource:valley?bulletin?.bulletinSource:r?.evidence?.bulletinSource};
+ return {id,scope,dir,issue,current,notices,checked,unscoped,otherPoints,tickets,dispatchFresh,dispatchIncomplete:!dispatchFresh||!!incidents?.partial,conflict,closures,travel,lanesUnknown:!mapFresh(lanes?.retrievedAt,12)||lanes?.districts?.some(d=>!d.current||!mapFresh(d.issuedAt,12)),pointsUnknown:!valley&&(!pointFresh||!r?.evidence?.pointsVerified||!selectedPoints.length||selectedPoints.some(p=>stormJourneyDirectionCode(p.direction)==='unknown'||!mapFresh(checkpointTime(p),30)||!knownCheckpoint.test(checkpointCode(p.status)))),bulletinSource:valley?bulletin?.bulletinSource:r?.evidence?.bulletinSource};
+}
+function stormUnscopedCheckpointNotice(points){
+ if(!points.length)return '';
+ if(points.some(p=>['RC','HT'].includes(checkpointCode(p.status))))return 'Possible closure / hold · direction unverified';
+ const levels=[...new Set(points.map(p=>checkpointCode(p.status)).filter(code=>/^R-[123]$/.test(code)))];
+ return (levels.length?levels.join(' / '):'Checkpoint notice')+' · direction unverified';
 }
 function stormNevadaLeg(leg,direction){
- const meta=leg[4],road=meta.nv,dir=direction==='east'?leg[2]:leg[3],feed=supplementalState.nevada,g=feed?.data?.groups?.find(x=>x.route===road),failed=feed?.failed||!mapFresh(feed?.data?.retrievedAt,30)||g?.unavailable;
+ const meta=leg[4],road=meta.nv,dir=direction==='east'?leg[2]:leg[3],feed=supplementalState.nevada,g=feed?.data?.groups?.find(x=>x.route===road),failed=feed?.failed||!mapFresh(feed?.data?.retrievedAt,30);
  const matches=r=>['unknown','both',dir].includes(stormJourneyDirectionCode(r.direction));
- const rows=(g?.segments||[]).filter(matches),events=nvActiveEvents(g,failed).filter(matches),plans=nvPlannedEvents(g,failed).filter(matches);
+ // A missing condition list does not invalidate separately timed traffic events or signs.
+ const rows=(g?.segments||[]).filter(matches),segmentsFailed=failed||g?.unavailable;
  const from=direction==='east'?meta.from:meta.to,to=direction==='east'?meta.to:meta.from;
- const scoped={...g,segments:rows,incidents:events,previousIncidents:(g?.previousIncidents||[]).filter(matches)};
+ const scoped={...g,segments:rows,incidents:Array.isArray(g?.incidents)?g.incidents.filter(matches):undefined,previousIncidents:(g?.previousIncidents||[]).filter(matches)};
+ const events=nvActiveEvents(scoped,failed),plans=nvPlannedEvents(scoped,failed),unverifiedPlans=nvUnverifiedPlans(scoped,failed);
  // A sign reports its posting direction; unless the message explicitly states
  // the affected direction we cannot certify that only one direction is blocked.
  if(g?.signs)scoped.signs={...g.signs,rows:(g.signs.rows||[]).filter(s=>{const message=(s.phases||[]).join(' '),explicit=stormExplicitDirections(message);return explicit.length!==1||explicit[0]===dir})};
  const headline=nvForegroundHeadline(scoped,failed);
- const older=nvListingSummary(scoped,failed)||nvLastListed(scoped,failed);
+ const older=nvListingSummary(scoped,failed)||nvLastListed(scoped,segmentsFailed);
  const summary=[headline.label,older,'Passage unverified'].filter(Boolean).join(' · ');
  return '<details class="storm-trip-row"><summary><strong>'+esc(nvDisplay(road)+' · '+from+' → '+to)+'</strong> · '+esc(stormJourneyDirection[dir])+'<small style="display:block">'+esc(summary)+'</small></summary><p class="more">Official corridor listings; some segments may lie outside this selected leg. Check the exact location. Unknown direction is not an assertion about both directions. Roadside signs show their posting direction, not necessarily the direction of the restriction.</p>'+
- (rows.length?rows.map(r=>'<p>'+esc(stormJourneyDirection[stormJourneyDirectionCode(r.direction)]+' · '+r.segment+' · '+nvRowText(r,failed)+' · '+nvRowTime(r))+'</p>').join(''):'<p>No verified segment listing.</p>')+
+ nvMissingStretchDetails(g)+(rows.length?rows.map(r=>'<p>'+esc(stormJourneyDirection[stormJourneyDirectionCode(r.direction)]+' · '+r.segment+' · '+nvRowText(r,segmentsFailed)+' · '+nvRowTime(r))+'</p>').join(''):'<p>No verified segment listing.</p>')+
  events.map(i=>'<p>'+esc((i.fullClosure?'Closure notice':i.vehicleOnly?'Vehicle restriction':'Incident notice')+' · '+stormJourneyDirection[stormJourneyDirectionCode(i.direction)]+' · '+i.location+' · '+(i.lanes||'')+' · '+dateTime(i.observedAt))+'</p>').join('')+
- plans.map(i=>'<p>'+esc(nvPlanLabel(i))+'</p>').join('')+(!nvIncidentCoverage(g,failed).complete?'<p>Incident coverage incomplete.</p>':'')+wxLink('https://www.nvroads.com/roadconditions','Nevada 511')+'</details>';
+ plans.map(i=>'<p>'+esc(nvPlanLabel(i))+'</p>').join('')+unverifiedPlans.map(i=>'<p>'+esc(nvPlanLabel(i,true))+'</p>').join('')+(!nvIncidentCoverage(scoped,failed).complete?'<p>Incident coverage incomplete.</p>':'')+wxLink('https://www.nvroads.com/roadconditions','Nevada 511')+'</details>';
 }
 function stormJourneyRoadMarkup(route,direction){
  if(!route?.legs||!['east','west'].includes(direction))return '<p>Choose two different supported locations.</p>';
+ // Reno and Carson presets end with a cross-border leg in the outbound order.
+ const connector=route.nv?[...route.legs.at(-1).slice(0,4),{nv:route.nv,from:route.names.at(-2),to:route.names.at(-1)}]:null;
  return '<h3>'+esc(stormTravelLabel(route,direction))+' · current road evidence</h3><p class="more">Each leg shows the requested direction and notices without a verified direction. Other-direction controls do not establish passage. Confirm exact endpoints and active controls.</p>'+
  route.legs.map(leg=>{
   if(leg[0]==='nv')return stormNevadaLeg(leg,direction);
   const meta=leg[4],e=stormJourneyEvidence(leg,direction),label=meta?info[e.id].label+' · '+(direction==='east'?meta.from+' → '+meta.to:meta.to+' → '+meta.from):info[e.id].label+' · '+(e.scope==='valley'?(e.id==='80'?'Vallejo–Auburn':'Sacramento–Placerville'):stormJourneyLegs[e.scope]);
   const facts=e.notices.map(n=>'<p>'+esc((e.current?'':'Prior / unverified · ')+stormJourneyDirection[n.direction]+': '+n.text)+'</p>').join('');
-  const points=e.checked.map(p=>'<p>'+esc(checkpointCode(p.status)+' · '+p.name+' · '+dateTime(checkpointTime(p)))+'</p>').join('');
-  const prior=e.otherPoints.map(p=>'<p>'+esc('Prior checkpoint · '+checkpointCode(p.status)+' · '+p.name+' · '+dateTime(checkpointTime(p))+' · current status unknown')+'</p>').join('');
+  const checkpointLabel=p=>stormJourneyDirection[stormJourneyDirectionCode(p.direction)]+' · '+(checkpointCode(p.status)||'Unknown')+' · '+p.name+' · '+dateTime(checkpointTime(p));
+  const points=[...e.checked,...e.unscoped].map(p=>'<p>'+esc(checkpointLabel(p))+'</p>').join('');
+  const prior=e.otherPoints.map(p=>'<p>'+esc('Prior checkpoint · '+checkpointLabel(p)+' · current status unknown')+'</p>').join('');
   const tickets=e.tickets.map(i=>'<p>'+wxLink(i.sourceUrl,'CHP '+chpTypeLabel(i.type))+' · '+esc(chpDirectionLabel(i.direction)+' · '+chpPlaceLabel(i.location)+' · '+dateTime(i.reportedAt)+(e.dispatchFresh?'':' · current status unknown'))+'</p>').join('');
   const laneRows=e.closures.map(x=>'<p>'+esc((x.current?x.status==='active'?(x.mainline?'Active full highway closure':'Active local/lane closure'):x.status==='planned'?'Planned · start not confirmed':'Closure end unconfirmed':'Stale · status unknown')+' · '+x.direction+' · '+x.from+(x.to!==x.from?' – '+x.to:'')+(x.seasonal?' · Seasonal':'')+(x.current&&Number.isFinite(x.delay)?' · Agency estimated delay '+x.delay+' min':'')+' · recorded '+dateTime(x.recordedAt))+'</p>').join('');
   const travel=e.travel.map(x=>'<p>'+esc(x.direction+' · '+x.from+' – '+x.to+' · '+x.minutes+' min (reported '+dateTime(x.issuedAt)+')')+'</p>').join('');
   const checkpointBlock=e.checked.some(p=>['RC','HT'].includes(checkpointCode(p.status)))||e.closures.some(x=>x.current&&x.status==='active'&&x.mainline),bulletinBlock=e.current&&e.notices.some(n=>/\b(?:is closed|are closed|traffic is being held|closed from|closed at)\b/i.test(n.text)&&!/\bno longer\b/i.test(n.text));
   const levels=[...new Set(e.checked.map(p=>checkpointCode(p.status)).filter(code=>/^R-[123]$/.test(code)))];
-  const summary=(checkpointBlock?'Closure / hold checkpoint listed':bulletinBlock?'Closure / hold notice listed · check extent and vehicle rules':levels.length?levels.join(' / ')+' reported':!e.current?'Bulletin unverified':e.notices.length||e.checked.length||e.tickets.length?'Directional or unscoped notices listed':'No matching notice verified · passage unknown')+(e.conflict?' · Sources conflict or incomplete; use restrictive listing':'');
+  const uncertain=stormUnscopedCheckpointNotice(e.unscoped);
+  const notice=checkpointBlock?'Closure / hold checkpoint listed':bulletinBlock?'Closure / hold notice listed · check extent and vehicle rules':levels.length?levels.join(' / ')+' reported':'';
+  const summary=([notice,uncertain].filter(Boolean).join(' · ')||(!e.current?'Bulletin unverified':e.notices.length||e.checked.length||e.tickets.length?'Directional or unscoped notices listed':'No matching notice verified · passage unknown'))+(e.conflict?' · Sources conflict or incomplete; use restrictive listing':'');
   return '<details class="storm-trip-row" data-refresh-anchor="journey-'+e.id+'-'+e.scope+'"><summary><strong>'+esc(label)+'</strong> · '+esc(stormJourneyDirection[e.dir])+'<small style="display:block">'+esc(summary)+'</small></summary>'+
   (meta?'<p class="more">Direction-matched corridor reports; some locations may be outside the selected start/end section. Verify exact restrictions.</p>':'')+'<small>'+esc(e.current?'Caltrans bulletin issued '+dateTime(e.issue):'Current bulletin unavailable or stale. Listed prior evidence is unverified.')+'</small>'+facts+
   (points||prior?'<strong>Caltrans QuickMap checkpoints</strong>'+points+prior+chainHelp(levels.join(' ')):'')+
@@ -7082,14 +7163,16 @@ function stormJourneyRoadMarkup(route,direction){
   (laneRows?'<strong>Official lane/closure records</strong>'+laneRows:'')+(e.lanesUnknown?'<p>Lane closure coverage incomplete or stale.</p>':'')+
   (travel?'<strong>Agency travel times (specific segments, not total journey)</strong>'+travel:'<p>No current official travel time verified for this leg.</p>')+
   '<div class="op-actions">'+wxLink('https://roads.dot.ca.gov/?roadnumber='+e.id,'Caltrans bulletin')+wxLink('https://quickmap.dot.ca.gov/','QuickMap')+wxLink('https://cwwp2.dot.ca.gov/lane-closure.html','Lane closures')+wxLink('https://cwwp2.dot.ca.gov/travel-times.html','Travel times')+'</div></details>';
- }).join('')+(route.pair?route.legs.filter(l=>l[0]!=='nv'&&l[4]?.nv).map(l=>stormNevadaLeg(l,direction)).join(''):'')+(route.nv?'<h4>Nevada connecting leg · check exact direction</h4>'+tripRoadMarkup(route.nv):'');
+ }).join('')+(route.pair?route.legs.filter(l=>l[0]!=='nv'&&l[4]?.nv).map(l=>stormNevadaLeg(l,direction)).join(''):'')+(connector?stormNevadaLeg(connector,direction):'');
 }
 function stormJourneyHeadline(route,dir){
  const legs=route.legs.filter(l=>l[0]!=='nv').map(l=>stormJourneyEvidence(l,dir));
  const block=legs.some(e=>e.checked.some(p=>['RC','HT'].includes(checkpointCode(p.status)))||e.closures.some(x=>x.current&&x.status==='active'&&x.mainline)||e.current&&e.notices.some(n=>/\b(?:is closed|are closed|traffic is being held|closed from|closed at)\b/i.test(n.text)&&!/\bno longer\b/i.test(n.text)));
  const levels=[...new Set(legs.flatMap(e=>e.checked.map(p=>checkpointCode(p.status))).filter(code=>/^R-[123]$/.test(code)))];
  const gap=legs.some(e=>!e.current||e.pointsUnknown||e.dispatchIncomplete||e.conflict||e.lanesUnknown);
- return (block?'Closure / hold notice':levels.length?levels.join(' / ')+' reported':legs.some(e=>e.current&&e.notices.length||e.dispatchFresh&&e.tickets.length)?'Notices listed':'Passage unverified')+(gap?' · Coverage incomplete':'');
+ const uncertain=stormUnscopedCheckpointNotice(legs.flatMap(e=>e.unscoped));
+ const notice=block?'Closure / hold notice':levels.length?levels.join(' / ')+' reported':'';
+ return ([notice,uncertain].filter(Boolean).join(' · ')||(legs.some(e=>e.current&&e.notices.length||e.dispatchFresh&&e.tickets.length)?'Notices listed':'Passage unverified'))+(gap?' · Coverage incomplete':'');
 }
 function drawStormDirectionRoads(){
  const el=tsq('#stormDirectionRoads');if(!el||!tsq('#stormRouteCard')?.open)return;
@@ -7227,6 +7310,40 @@ function stormTripDrawRadar(){
   stormTripState.play=setInterval(()=>{if(!canvas.isConnected||Date.now()-radar.at>12*stormMinute||Number(slider.value)>=120){clearInterval(stormTripState.play);stormTripState.play=null;play.textContent='Play';return}slider.value=Number(slider.value)+5;draw()},550);
  });
 }
+function stormRoadsVerified(route,travel,roads,now){
+ if(!route?.legs?.length||!Array.isArray(roads)||!['east','west'].includes(travel))return false;
+ // Forecast improvements require current evidence for every actual leg.
+ // Presets traverse the valley too, while a valley-only pair never crosses
+ // a summit. An old WB-only CHP subscription cannot certify either direction.
+ const fresh=t=>Number.isFinite(Date.parse(t))&&Date.parse(t)<=now+120000&&now-Date.parse(t)<=600000;
+ function verified(id,direction){
+  const rows=roads.filter(r=>r?.road===id),r=rows[0];
+  if(rows.length!==1||!fresh(r.observed))return false;
+  // A dry Nevada station or a set of 511 listings cannot certify every segment.
+  if(id.startsWith('nv:')){
+   const nv=r.nvTripCheck,age=now-Date.parse(nv?.oldestPoint);
+   return r.status==='report'&&fresh(nv?.incidentsAt)&&age>=-120000&&age<=1800000&&
+    Array.isArray(nv?.directions)&&nv.directions.includes(direction);
+  }
+  if(!fresh(r.bulletin?.publishedAt)||r.bulletin.checkedAt!==r.observed)return false;
+  const check=r.bulletin.tripCheck;
+  if(!fresh(check?.chpAt)||!Array.isArray(check.directions)||!check.directions.includes(direction))return false;
+  if(id.startsWith('return:')){
+   return ['report','advisory'].includes(r.status);
+  }
+  const age=now-Date.parse(check.oldestPoint);
+  return age>=-120000&&age<=1800000&&r.status==='clear'&&!!r.report&&!/closed|traffic held|chains required|unverified|unknown|incomplete|R-[123]\b/i.test(r.report);
+ }
+ return route.legs.every(([id,scope,out,back,meta])=>{
+  const dir=travel==='east'?out:back;
+  const ca=['valley','southValley'].includes(scope)?'return:'+id:id;
+  return (id==='nv'||verified(ca,dir))&&(!meta?.nv||verified('nv:'+meta.nv,dir));
+ })&&(!route.nv||verified('nv:'+route.nv,travel));
+}
+function stormWindowEligible(s,horizon){
+ return !!s&&!s.weatherUnknown&&!s.alertsUnknown&&!s.warningCount&&!s.hazardCount&&['lower','wet'].includes(s.state)&&
+  !s.totals.snow&&!s.totals.mixed&&['before','no-onset','not-applicable'].includes(s.passTiming.kind)&&(horizon<24||s.daylight===true);
+}
 async function stormTripCheck(watching=false){
  const {route,direction}=stormSelection(),duration=Number(tsq('#stormDuration')?.value),horizon=Number(tsq('#stormHorizon')?.value)||6;
  if(!route||!['east','west'].includes(direction)||!Number.isFinite(duration)||duration<5||duration>720||![6,12,24,72].includes(horizon)){stormTripOutput('Choose different start and destination locations and enter a drive estimate from 5 to 720 minutes.');return}
@@ -7236,7 +7353,7 @@ async function stormTripCheck(watching=false){
  stormTripOutput('Checking NWS reference points, pass forecast and active weather alerts…');
  const read=async path=>{try{const r=await fetch(path,{signal:AbortSignal.timeout(25000)});return r.ok?await r.json():null}catch{return null}};
  try{
-  const [lanes,...sources]=await Promise.all([read('/api/lane-closures'),...route.groups.map(g=>read('/api/return-weather-'+g)),read('/api/pass-weather')]);
+  const [roadCheck,lanes,...sources]=await Promise.all([watching?read('/api/monitor/roads'):null,read('/api/lane-closures'),...route.groups.map(g=>read('/api/return-weather-'+g)),read('/api/pass-weather')]);
   if(id!==stormTripState.request)return;
   const now=Date.now(),fresh=d=>mapFresh(d?.retrievedAt,15);
   const rows=sources.flatMap(d=>fresh(d)?[...(Array.isArray(d.points)?d.points:[]),...(Array.isArray(d.passes)?d.passes.filter(p=>route.names.includes(p.name)):[])]:[]);
@@ -7244,8 +7361,15 @@ async function stormTripCheck(watching=false){
   const results=[stormRouteScreen(timedRoute,rows,now,duration,direction,now)],step=(horizon>=24?60:30)*stormMinute;
   for(let at=Math.ceil((now+15*stormMinute)/step)*step;at<=now+horizon*60*stormMinute;at+=step){if(horizon>=24&&at+duration*stormMinute>now+horizon*60*stormMinute)break;results.push(stormRouteScreen(timedRoute,rows,at,duration,direction,now))}
   stormTripState.checkedAt=now;stormTripOutput('',results);drawStormDirectionRoads();
-  const best=stormRank(results.filter(r=>horizon<24||r.daylight&&['lower','wet'].includes(r.state)))[0],status=tsq('#stormTripWatchStatus');
+  const best=stormRank(results.filter(r=>r.departure>=now+15*stormMinute&&stormWindowEligible(r,horizon)))[0],status=tsq('#stormTripWatchStatus');
   if(watching&&hadRadar)stormTripRadarLoad();
+  if(watching&&status){
+   const roads=Array.isArray(roadCheck?.roads)?roadCheck.roads.map(r=>({...r,bulletin:roadCheck.bulletinSources?.[r.road]})):[];
+   if(!stormRoadsVerified(route,direction,roads,now)){
+    status.textContent='Watching · Road restrictions or missing coverage prevent a departure alert.';
+    return;
+   }
+  }
   if(watching&&status&&best&&previous){
    const score=r=>r.totals.rain+r.totals.wet+r.totals.snow+r.totals.mixed;
    if(score(previous)-score(best)>=15&&best.totals.snow+best.totals.mixed<=previous.totals.snow+previous.totals.mixed){status.setAttribute('role','status');status.textContent='Updated forecast: lower modeled exposure at '+stormShort(best.departure)+' · Recheck alerts and roads.'}

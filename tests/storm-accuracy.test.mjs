@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {database} from './database.mjs';
 import {captureStormForecastSkill,stormSkillForecastRows,matchStormGauge,readStormForecastSkill} from '../worker/storm-accuracy.js';
-import {normalizeStormTripWatch,stormTripSnapshot,stormTripChange,stormRoutes,stormRouteScreen,stormTripTiming,stormPairRoute,stormWatchRoute} from '../worker/storm-trip-monitor.js';
+import {stormRoadsVerified,stormWindowEligible,normalizeStormTripWatch,stormTripSnapshot,stormTripChange,stormRoutes,stormRouteScreen,stormTripTiming,stormPairRoute,stormWatchRoute} from '../worker/storm-trip-monitor.js';
 import {page,plain} from './page-harness.mjs';
 const now=Date.parse('2026-12-31T20:00:00Z'),hour=3600000,stamp=t=>new Date(t).toISOString();
 const point=(t=now)=>({name:'Vacaville',lat:38.3566,lon:-121.9877,elevationFt:100,issuedAt:stamp(t-10000),gridIssuedAt:stamp(t-10000),hours:Array.from({length:72},(_,n)=>({start:t+n*hour,end:t+(n+1)*hour,precipChance:50,precipAmountIn:.1}))});
@@ -34,7 +34,8 @@ test('same-issued forecast conflict withdraws historical probability and missing
 });
 const route=stormRoutes.north;
 const forecast=(at,rain=false)=>route.names.map(name=>({name,issuedAt:stamp(at-10000),gridIssuedAt:stamp(at-10000),gridElevationDifferenceFt:0,roadElevationFt:name==='Donner Summit'?7239:null,elevationFt:1000,warnings:[],hours:Array.from({length:36},(_,i)=>({start:at-hour+i*hour,end:at+i*hour,forecast:rain?'Rain':'Cloudy',temperatureF:50,precipChance:rain?80:10,gustMph:10,snowLevelFt:10000,daylight:true}))}));
-const roads=route.legs.map(l=>({road:l[0],status:'clear',report:'No restrictions',observed:stamp(now)}));
+const roadRow=road=>({road,status:road.startsWith('return:')?'report':'clear',report:'No restrictions',observed:stamp(now),bulletin:{checkedAt:stamp(now),publishedAt:stamp(now),tripCheck:{directions:['east','west','north','south'],oldestPoint:stamp(now),chpAt:stamp(now)}}});
+const roads=['return:80','80','89'].map(roadRow);
 test('server trip matches browser model; improved windows require verified road and forecast coverage',()=>{
  const w=normalizeStormTripWatch({route:'north',direction:'east',duration:220,horizon:6,expires:now+6*hour},now);
  const points=forecast(now,true),old=stormTripSnapshot(w,{'storm-trip':{points},roads},now),next=stormTripSnapshot(w,{'storm-trip':{points:forecast(now)},roads},now);
@@ -129,4 +130,51 @@ test('radar health distinguishes an unavailable source from a no-motion forecast
  const db=database();assert.equal((await readPublicRadarHealth(db)).state,'not-yet-checked');
  await capturePublicRadar(db,async()=>{throw Error('offline')},now);
  assert.deepEqual({...await readPublicRadarHealth(db)},{checked:now,state:'metadata-unavailable',frame:null});
+});
+
+test('both watch modes require every leg including valley on all presets and filter weather hazards',()=>{
+ const p=page({now:stamp(now)});
+ assert.equal(p.run('stormRoadsVerified.toString()'),stormRoadsVerified.toString());
+ assert.equal(p.run('stormWindowEligible.toString()'),stormWindowEligible.toString());
+ const ok={state:'lower',totals:{snow:0,mixed:0},passTiming:{kind:'no-onset'},daylight:true};
+ assert.equal(stormWindowEligible(ok,6),true);
+ for(const hazard of [{alertsUnknown:1},{warningCount:1},{hazardCount:1},{passTiming:{kind:'unknown'}},{totals:{mixed:12}}])assert.equal(stormWindowEligible({...ok,...hazard},6),false);
+ for(const direction of ['east','west'])for(const [key,ids] of Object.entries({north:['return:80','80','89'],kings:['return:80','80','267'],south:['return:80','return:50','50']})){
+  const route=stormRoutes[key],rows=ids.map(roadRow);
+  assert.ok(stormRoadsVerified(route,direction,rows,now));
+  for(const id of ids){
+   assert.equal(stormRoadsVerified(route,direction,rows.filter(r=>r.road!==id),now),false);
+   for(const fault of [{status:'closure',report:'Closed at Fairfield'},{bulletin:undefined},{observed:stamp(now-hour)},{bulletin:{...roadRow(id).bulletin,publishedAt:stamp(now-hour)}}]){
+    assert.equal(stormRoadsVerified(route,direction,rows.map(r=>r.road===id?{...r,...fault}:r),now),false);
+   }
+  }
+ }
+ const valley=stormPairRoute('Fairfield','Davis').route;
+ assert.ok(stormRoadsVerified(valley,'east',[roadRow('return:80'),{...roadRow('80'),status:'closure'}],now));
+ const badRoads=roads.map(r=>r.road==='return:80'?{...r,status:'closure',report:'Westbound traffic is closed at Fairfield'}:r);
+ const w={route:'north',direction:'west',duration:180,horizon:6,expires:now+6*hour};
+ const snap=stormTripSnapshot(w,{'storm-trip':{points:forecast(now)},roads:badRoads},now);
+ assert.equal(snap.eligible,true);assert.equal(snap.roadsVerified,false);
+ assert.equal(stormTripChange(w,{eligible:false},snap,now),null);
+});
+test('directional CHP evidence survives monitor storage independently of WB-only notification text',async t=>{
+ t.mock.timers.enable({apis:['Date'],now});
+ const {scopedReturnReport}=await import('../worker/road-scope.js'),{roadSnapshot}=await import('../worker/road-snapshot.js'),{runMonitor,roadSnapshots}=await import('../worker/monitor.js');
+ const DB=database(),iso=stamp(now),clear='No traffic restrictions are reported for this area.';
+ const regional=['[IN THE SAN FRANCISCO BAY AREA - SOLANO CO]',clear,'[IN THE NORTHERN CALIFORNIA AREA & SIERRA NEVADA]',clear,'[BUSINESS 80 CAPITAL CITY FREEWAY]',clear].join('\n');
+ const report=scopedReturnReport('80',regional);
+ assert.equal(report.allRegionsChecked,true);
+ assert.equal(scopedReturnReport('80',regional.replace(clear,'Is closed at Fairfield')).allRegionsChecked,undefined);
+ assert.equal(scopedReturnReport('80',regional.slice(regional.indexOf('[BUSINESS'))).allRegionsChecked,undefined);
+ assert.equal(scopedReturnReport('50','[IN THE SACRAMENTO VALLEY & THE LAKE TAHOE BASIN]\n'+clear).allRegionsChecked,true);
+ const partial={retrievedAt:iso,incidents:[{id:'e',road:'80',scope:'return',direction:'EB'}],coverage:['SACC','GGCC'].map(center=>({center,status:'ok'}))};
+ const snapshot=chp=>roadSnapshot([{id:'80',fetchedAt:iso,publishedAt:iso,status:'clear',report:clear,returnReport:report,source:'https://roads.dot.ca.gov/'}],{points:[],retrievedAt:iso},chp,{groups:[],retrievedAt:iso});
+ await runMonitor({DB},async()=>snapshot(partial));
+ const archive=await roadSnapshots({DB}),rows=archive.roads.map(r=>({...r,bulletin:archive.bulletinSources[r.road]}));
+ const east=stormPairRoute('Fairfield','Davis').route,west=stormPairRoute('Davis','Fairfield').route;
+ assert.equal(stormRoadsVerified(east,'east',rows,now),false);
+ assert.equal(stormRoadsVerified(west,'east',rows,now),true);
+ for(const changes of [{incidents:[{road:'80',scope:'return',direction:'unknown'}]},{coverage:[]}]){
+  assert.deepEqual(snapshot({...partial,...changes}).roads.find(r=>r.id==='return:80').evidence.tripCheck.directions,[]);
+ }
 });

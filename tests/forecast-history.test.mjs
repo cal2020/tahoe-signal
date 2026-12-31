@@ -424,3 +424,52 @@ test('Kirkwood legacy day minus exact prior advisory plus adjacent day uses one 
  for(const change of [{issue:at(4)},{key:'STO/91/63/8268'},{windows:[period(13,18,1.9)]},{windows:[period(12,18,1.9),period(12,18,2)]}])assert.equal(run([base,{...advisory,...change}]),null);
  assert.equal(run([{...base,windows:[full,period(12,36,11.4),period(37,60,44.4)]},advisory]).inches,9.5);
 });
+
+test('elapsed forecast can subtract a contiguous original suffix, never a later issue or an incomplete tail',async()=>{
+ const app=page({now:at(75)});await app.settle();
+ const period=(a,b,inches)=>({start:at(a),end:at(b),inches});
+ const full=period(18,114,119.7);
+ const original={id:'kirkwood',key:'STO/91/62/8583',band:'upper',issue:at(3),original:full,start:full.start,end:full.end,eventId:'storm',windows:[full]};
+ const run=(windows,change={},cut=75)=>app.run(`(()=>{
+  const r={id:'kirkwood',band:'upper',office:'STO',x:91,y:62,gridElevationFt:8583,history:${JSON.stringify([original,{...original,eventId:'other',original:null,windows,...change}])}};
+  const w=wxOriginalElapsed(r,r.history[0],Date.parse('${at(cut)}'));return w&&{...w,html:wxWindowCell(r,w)};
+ })()`);
+ const tail=period(60,114,65.8);
+ const subtracted=run([tail]);
+ assert.equal(subtracted.inches,53.9);assert.equal(subtracted.end,at(60));
+ assert.match(subtracted.html,/≈ 53.9″.*119.7″.*Subtract later hours.*65.8″.*±0.10″/);
+ assert.equal(run([tail],{},60).inches,53.9);
+ assert.equal(run([tail],{},59),null);
+ assert.equal(run([tail],{},115).inches,119.7);
+ for(const change of [{issue:at(4)},{id:'rose'},{band:'base'},{key:'STO/91/62/8200'}])assert.equal(run([tail],change),null);
+ const split=run([period(84,114,27.5),period(60,84,38.3)]);
+ assert.equal(split.inches,53.9);assert.match(split.html,/±0.15″/);
+ assert.equal(run([period(84,114,27.5),period(60,83,38.3)]),null);
+ assert.equal(run([period(60,113,65.8)]),null);
+ const direct=run([period(18,60,54),tail]);
+ assert.equal(direct.inches,54);assert.doesNotMatch(direct.html,/How calculated/);
+});
+
+test('conflicting elapsed paths cannot fall back to a direct or separate amount',async()=>{
+ const app=page({now:at(75)});await app.settle();
+ const period=(a,b,inches)=>({start:at(a),end:at(b),inches});
+ const full=period(18,114,119.7);
+ const base={id:'kirkwood',key:'STO/91/62/8583',band:'upper',issue:at(3),original:full,start:full.start,end:full.end,eventId:'storm'};
+ for(const windows of [
+  [period(18,36,9),period(36,60,45),period(18,60,5)],
+  [period(18,60,150)],
+  [period(18,36,9),period(18,60,1)],
+  [period(18,36,9),period(18,60,8.9)],
+  [period(18,60,5),period(60,114,65.8)],
+  [period(18,60,5),period(18,60,6)],
+  [period(18,60,5),period(36,48,7)]
+ ]){
+  const history=[{...base,windows:[full,...windows]},{...base,issue:at(4),windows:[period(18,60,55)]}];
+  const result=app.run(`(()=>{
+   const grid={id:'kirkwood',band:'upper',office:'STO',x:91,y:62,gridElevationFt:8583,event:{id:'storm',startVerified:true,start:'${full.start}',end:'${full.end}'},history:${JSON.stringify(history)}};
+   const o=wxOriginal(grid);
+   return {amount:wxOriginalElapsed(grid,o,Date.now()),html:wxExpectedSoFar({grid},o)};
+  })()`);
+  assert.equal(result.amount,null);assert.match(result.html,/intervals conflict/);assert.doesNotMatch(result.html,/″|Separate pre-storm forecast/);
+ }
+});
