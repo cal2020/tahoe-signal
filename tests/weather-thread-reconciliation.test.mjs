@@ -87,3 +87,12 @@ test('Mt Rose Main Lodge weekday targets stay separate from observed openings an
  const closed=parseRoseDatedClosure(html+' CLOSED THURSDAY DECEMBER 31',at);
  assert.deepEqual(closed.map(x=>x.status),['closed']);
 });
+test('fresh CHP mobile and XML disagreements retain unmatched incident IDs without declaring full coverage',async()=>{
+ const mobile='<ul><li><h2>Traffic for Truckee</h2></li><li><a href="incident.aspx?id=261230TK0022"><h3>Traffic Hazard</h3><p>Truckee</p><p>I80 W / Donner Summit</p><p>Dec 30 2026 5:20PM</p></a></li><li></li></ul><a href="#">Back to Top</a>';
+ const other=log.replaceAll('261230TK0022','261230TK0033').replace('I80 W / Donner Summit','US50 E / SLY PARK RD OFR');
+ const fallback=xml.replace(log,other);
+ const feed=await fetchChpIncidents(async url=>String(url).includes('media.chp.ca.gov')?new Response(fallback,{headers:{Date:new Date(now).toUTCString()}}):String(url).includes('TKCC')?new Response(mobile):new Response('Unavailable',{status:503}),now,true,true);
+ assert.deepEqual(feed.incidents.map(i=>i.id).sort(),['261230TK0022','261230TK0033']);
+ const coverage=feed.coverage.find(c=>c.center==='TKCC');assert.equal(coverage.status,'partial');assert.equal(coverage.listingConflict,true);
+ assert.deepEqual(coverage.missingInXML,['261230TK0022']);assert.deepEqual(coverage.missingInMobile,['261230TK0033']);
+});

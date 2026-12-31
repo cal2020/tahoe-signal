@@ -223,10 +223,17 @@ export async function fetchChpIncidents(fetcher=fetch,now=Date.now(),withDetails
  }));
  let dispatch=[];
  if(allowFallback&&groups.some(g=>g.status!=='ok'))dispatch=await fetchDispatchGroups(fetcher,+now);
- const reconciled=groups.map(g=>{const d=dispatch.find(x=>x.center===g.center);if(g.status==='ok'||!d)return g;
-  // A complete fresh dispatch group is the alternative listing. Preserve
-  // mobile rows from a partial listing only if the fallback is also partial.
-  return {...d,rows:d.status==='ok'?d.rows:[...new Map([...g.rows,...d.rows].map(i=>[i.id,i])).values()],mobileStatus:g.status,mobileReason:g.reason};
+ const reconciled=groups.map(g=>{const d=dispatch.find(x=>x.center===g.center);if(!d)return g;
+  // A fresh alternate listing cannot erase a valid incident in the other
+  // listing. The two sources are checked at different moments; unmatched
+  // incidents are evidence of incomplete reconciliation, not lane clearance.
+  const mobile=new Map(g.rows.map(i=>[i.id,i])),xml=new Map(d.rows.map(i=>[i.id,i]));
+  const missingInXML=d.status==='ok'?[...mobile.keys()].filter(id=>!xml.has(id)):[];
+  const missingInMobile=g.status==='ok'?[...xml.keys()].filter(id=>!mobile.has(id)):[];
+  const differs=missingInXML.length>0||missingInMobile.length>0;
+  if(g.status==='ok'&&!differs)return g;
+  const rows=[...new Map([...d.rows,...g.rows].map(i=>[i.id,i])).values()];
+  return {...d,rows,status:differs?'partial':d.status,mobileStatus:g.status,mobileReason:g.reason,...(differs?{reason:'Fresh mobile and dispatch listings differ; unmatched incidents retained',listingConflict:true,missingInXML,missingInMobile}:{})};
  });
  const coverage=reconciled.map(({rows,...source})=>({...source,count:rows.length}));
  const incidents=[...new Map(reconciled.flatMap(g=>g.rows).sort((a,b)=>Number(!!b.fallbackSource)-Number(!!a.fallbackSource)).map(i=>[i.id,i])).values()].sort((a,b)=>b.reportedAt.localeCompare(a.reportedAt));

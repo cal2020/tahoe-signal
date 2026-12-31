@@ -46,6 +46,8 @@ export function withChpCoverage(old,road){
  const incidentID=line=>line.match(/^CHP ([A-Za-z0-9]+) · /)?.[1];
  const current=new Set(road.report.split('\n').map(incidentID).filter(Boolean));
  const missing=new Map();
+ const olderIDs=new Set(old.report.split('\n').map(line=>incidentID(line.replace(/^Prior incident unverified · /,''))).filter(Boolean));
+ const newIncident=[...current].some(id=>!olderIDs.has(id));
  for(const raw of old.report.split('\n')){
   const line=raw.startsWith(priorIncident)?raw.slice(priorIncident.length):raw;
   const id=incidentID(line);
@@ -53,7 +55,7 @@ export function withChpCoverage(old,road){
   const center=id.match(/^\d{6}([A-Z]{2})\d+$/)?.[1];
   // A TK ticket may be published by Sacramento dispatch. A healthy
   // Truckee feed alone cannot settle that previously listed ticket.
-  if(center&&e.chpMissing?.length&&!e.chpMissing.includes(center+'CC')&&!e.unverifiedIncidentIds?.includes(id))continue;
+  if(newIncident&&center&&e.chpMissing?.length&&!e.chpMissing.includes(center+'CC')&&!e.unverifiedIncidentIds?.includes(id))continue;
   missing.set(id,priorIncident+line);
  }
  if(!missing.size)return road;

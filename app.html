@@ -1649,6 +1649,8 @@ function withChpCoverage(old,road){
  const incidentID=line=>line.match(/^CHP ([A-Za-z0-9]+) · /)?.[1];
  const current=new Set(road.report.split('\n').map(incidentID).filter(Boolean));
  const missing=new Map();
+ const olderIDs=new Set(old.report.split('\n').map(line=>incidentID(line.replace(/^Prior incident unverified · /,''))).filter(Boolean));
+ const newIncident=[...current].some(id=>!olderIDs.has(id));
  for(const raw of old.report.split('\n')){
   const line=raw.startsWith(priorIncident)?raw.slice(priorIncident.length):raw;
   const id=incidentID(line);
@@ -1656,7 +1658,7 @@ function withChpCoverage(old,road){
   const center=id.match(/^\d{6}([A-Z]{2})\d+$/)?.[1];
   // A TK ticket may be published by Sacramento dispatch. A healthy
   // Truckee feed alone cannot settle that previously listed ticket.
-  if(center&&e.chpMissing?.length&&!e.chpMissing.includes(center+'CC')&&!e.unverifiedIncidentIds?.includes(id))continue;
+  if(newIncident&&center&&e.chpMissing?.length&&!e.chpMissing.includes(center+'CC')&&!e.unverifiedIncidentIds?.includes(id))continue;
   missing.set(id,priorIncident+line);
  }
  if(!missing.size)return road;
@@ -4954,7 +4956,16 @@ function recentCheckStatus(){
  return 'Last background check '+at+' · Showing recorded changes from the past three hours';
 }
 function wxRecent(showLog=true){
- const events=[...(state.latestServerEvents||[]),...coverageChanges].filter(e=>!e.initial&&e.time&&mapFresh(e.time,180)).sort((a,b)=>Date.parse(b.time)-Date.parse(a.time));
+ const seen=new Set();
+ const events=[...(state.latestServerEvents||[]),...coverageChanges].filter(e=>!e.initial&&e.time&&mapFresh(e.time,180)).sort((a,b)=>Date.parse(b.time)-Date.parse(a.time)).filter(e=>{
+  if(e.from!==e.to||String(e.id||'').startsWith('resort:'))return true;
+  const lines=(e.updates||[]).filter(Boolean).map(v=>v.replace(/^Last seen in a previous report · /,'').replace(/^Prior incident unverified · /,''));
+  const incident=lines.filter(v=>/^CHP [A-Z0-9]+ · /.test(v));
+  const coverage=lines.filter(v=>v==='The previous CHP coverage warning is absent from this report. Incident clearance remains unverified.'||/^(?:CHP coverage incomplete\. Check QuickMap\.|Incomplete CHP coverage\. Lane status and clearance unknown\.|CHP incident list only\. Lane status and clearance unknown\.|Lane impact and clearance unconfirmed\.)$/.test(v));
+  if(!incident.length||incident.length+coverage.length!==lines.length)return true;
+  const key=String(e.id)+'|'+[...new Set(incident)].sort().join('|');
+  if(seen.has(key))return false;seen.add(key);return true;
+ });
  const status=recentCheckStatus();
  const note='<p class="wx-note">'+esc(status)+(showLog?' · <button class="wx-link" data-go="history">Activity log</button>':'')+'</p>';
  if(!events.length)return note;
