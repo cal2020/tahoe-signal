@@ -2,7 +2,7 @@ import {sourceTransportFailure} from './source-check.js';
 import {avalancheScopeConflict} from './nws-alert-scope.js';
 // Independent evidence layers. A weather station, traffic event or receipt time
 // must never fill in a missing road restriction or pavement observation.
-import {parseNevadaRoads,nevadaObservation,parsePavement,corridorLocation} from './observations.js';
+import {parseNevadaRoads,nevadaObservation,parsePavement} from './observations.js';
 const nvRoadSite='https://www.nvroads.com/roadconditions';
 const nvEventSite='https://www.nvroads.com/list/events/traffic';
 const nvWeatherSite='https://www.nvroads.com/list/weatherstations';
@@ -750,15 +750,18 @@ function pavementF(t){
 }
 export function pavementEvidence(body,district,source,now=Date.now()){
  if(typeof body==='string')body=source.endsWith('.xml')?evidenceXML(body):evidenceCSV(body,source.endsWith('.txt'));
- const records=new Map(body.data.map(item=>item.rwis).filter(r=>r&&corridorLocation(r.location)).map(r=>[String(r.index),r]));
- return parsePavement(body,now).map(p=>{
-  const r=records.get(String(p.id)),raw=r.rwisData||{};
+ // Keep each interpreted record paired to its own raw sensor row. A
+ // duplicate index or a later out-of-service row must not replace the raw
+ // sensors belonging to another observation at the same station.
+ if(!Array.isArray(body?.data)||!body.data.length)throw Error('Invalid RWIS data');
+ return body.data.flatMap(item=>parsePavement({data:[item]},now).map(p=>{
+  const r=item.rwis,raw=r.rwisData||{};
   const sensors=(raw.pavementSensorData?.essPavementSensorTable||[]).map(x=>x.essPavementSensorEntry).filter(x=>x&&String(x.essPavementSensorError)==='2');
   const surfaceF=p.unavailable?[]:[...new Set(sensors.filter(s=>/^([3-9]|1[0-4])$/.test(s.essSurfaceStatus)).map(s=>pavementF(s.essSurfaceTemperature)).filter(Number.isFinite))];
   const airF=p.stale?null:pavementF(raw.temperatureData?.essTemperatureSensorTable?.[0]?.essTemperatureSensorEntry?.essAirTemperature);
   const reason=!p.observedAt?'invalid time':p.stale?'expired':!sensors.length?'sensor error':p.unavailable?'no surface status':null;
   return {...p,district,source,direction:r.location.direction||null,airF,surfaceF,reason,hardwareFault:!sensors.length,key:[district,p.route,p.name,p.lat,p.lon].join(':')};
- });
+ }));
 }
 // The IEM current station feed exposes surface probes independently of
 // air and subsurface temperatures. It has no per-probe quality flag.

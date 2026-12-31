@@ -39,3 +39,6 @@ jobs:
       - name: Independently compare official lift and trail inventories
         if: ${{ always() && github.event_name != 'pull_request' }}
         run: node scripts/live-operations-agreement.mjs
+      - name: Independently verify California pavement sensor freshness and exact direct observations
+        if: ${{ always() && github.event_name != 'pull_request' }}
+        run: node scripts/live-pavement-agreement.mjs

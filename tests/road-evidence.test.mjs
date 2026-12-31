@@ -680,3 +680,18 @@ test('developer rate guard fails closed without storage and caches a 429/invalid
  assert.doesNotMatch(JSON.stringify(second),/FAKE-SECRET/);
  assert.doesNotMatch(DB.sql.prepare("SELECT payload FROM evidence_cache WHERE cache_key='nv:developer-poll-v1'").get().payload,/FAKE-SECRET/);
 });
+
+test('a duplicate raw RWIS index cannot contaminate another record surface, air or direction',async()=>{
+ const {pavementEvidence}=await import('../worker/road-evidence.js');
+ const sample=(inService,name,lat,lon,route,dir,status,temp,air)=>({rwis:{
+  index:'2',inService,recordTimestamp:{recordDate:'2026-12-28',recordTime:'18:03:04'},
+  location:{locationName:name,latitude:lat,longitude:lon,route,direction:dir},
+  rwisData:{pavementSensorData:{essPavementSensorTable:[{essPavementSensorEntry:{essPavementSensorError:'2',essSurfaceStatus:status,essSurfaceTemperature:temp}}]},
+  temperatureData:{essTemperatureSensorTable:[{essTemperatureSensorEntry:{essAirTemperature:air}}]}}}});
+ const a=sample('true','50EB at Riverton Barn','38.77388','-120.47116','US-50','East','4','16','47');
+ const b=sample('true','Hwy 80 at Blue Canyon','39.2834','-120.70311','I-80','West','3','110','120');
+ const c=sample('false','Hwy 80 at Blue Canyon','39.2834','-120.70311','I-80','North','7','-100','-100');
+ const values=pavementEvidence({data:[a,b,c]},3,'https://example.test/rwis.json',now);
+ assert.equal(values.length,2);assert.deepEqual(values.map(v=>[v.direction,v.conditions,v.surfaceF,v.airF]),[
+  ['East',['Trace moisture'],[34.9],40.5],['West',['Dry'],[51.8],53.6]]);
+});
