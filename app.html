@@ -469,7 +469,7 @@ html{scroll-padding-top:145px}
  <details class="wx-section" id="wxArchive"><summary>Forecast history</summary><p class="wx-note">Each entry keeps its original grid, elevation, issue time and forecast window. Revisions compare identical intervals only. Shared history includes recent captures and the first complete pre-storm issue saved for each active alert. Older device records are labeled separately.</p><div id="wxHistoryRows"></div></details>
  <div class="card large-pad" id="resortOutlook"></div>
 </section>
-<section class="view" id="view-plan"><div class="wx-heading"><h1>Plan my trip</h1><button class="btn light" data-go="weather">Weather &amp; storms</button></div><details class="card trip-box" id="returnPasses"><summary><strong>Compare I-80 and US-50 pass weather</strong></summary><p>Choose your estimated arrival hour at each pass in Pacific time. These are forecasts at the passes. The app does not calculate drive times or certify a safe departure. See the trip incident list for reported conditions in both directions.</p><div id="passComparison" class="trip-grid"></div><details id="returnWeather"><summary><strong>Reno to Vallejo corridor weather</strong></summary><p>Compare reference locations at the same Pacific hour. Travel and arrival times vary. Forecasts do not confirm road conditions.</p><div id="returnWeatherPoints"></div><button class="btn light" id="returnWeatherUpdate">Refresh corridor forecasts</button></details><p>Check the mountain and valley segments again before departure. Current restrictions may change before arrival.</p><div class="op-actions"><a href="https://quickmap.dot.ca.gov/" class="textlink" target="_blank" rel="noopener">Caltrans QuickMap</a><a href="https://www.nvroads.com/roadconditions" class="textlink" target="_blank" rel="noopener">Nevada 511</a><button class="btn light" id="passUpdate">Refresh pass forecasts</button></div></details><details class="card trip-box" id="laneClosureReturn"><summary><strong>California return-trip closures &amp; delays</strong></summary><p>Caltrans closure records on I-80, US-50 and resort access roads. Planned work is not a confirmed restriction. A local ramp or rest-area closure is not a freeway closure.</p><div data-lane-closure-results="return" role="status"></div><button type="button" class="btn light" data-lane-closure-refresh>Refresh closure reports</button></details><div id="planWorkspace"></div><section id="returnIncidents" class="card large-pad" hidden></section></section>
+<section class="view" id="view-plan"><div class="wx-heading"><h1>Plan my trip</h1><button class="btn light" data-go="weather">Weather &amp; storms</button></div><details class="card trip-box" id="returnPasses"><summary><strong>Compare I-80 and US-50 pass weather</strong></summary><p>Compare both passes in Pacific time. Enter your own time to reach the pass to screen possible daylight departure hours. No automatic travel time or road clearance is calculated.</p><div id="passComparison" class="trip-grid"></div><details id="returnWeather"><summary><strong>Reno to Vallejo corridor weather</strong></summary><p>Compare reference locations at the same Pacific hour. Travel and arrival times vary. Forecasts do not confirm road conditions.</p><div id="returnWeatherPoints"></div><button class="btn light" id="returnWeatherUpdate">Refresh corridor forecasts</button></details><p>Check the mountain and valley segments again before departure. Current restrictions may change before arrival.</p><div class="op-actions"><a href="https://quickmap.dot.ca.gov/" class="textlink" target="_blank" rel="noopener">Caltrans QuickMap</a><a href="https://www.nvroads.com/roadconditions" class="textlink" target="_blank" rel="noopener">Nevada 511</a><button class="btn light" id="passUpdate">Refresh pass forecasts</button></div></details><details class="card trip-box" id="laneClosureReturn"><summary><strong>California return-trip closures &amp; delays</strong></summary><p>Caltrans closure records on I-80, US-50 and resort access roads. Planned work is not a confirmed restriction. A local ramp or rest-area closure is not a freeway closure.</p><div data-lane-closure-results="return" role="status"></div><button type="button" class="btn light" data-lane-closure-refresh>Refresh closure reports</button></details><div id="planWorkspace"></div><section id="returnIncidents" class="card large-pad" hidden></section></section>
 <section class="view" id="view-more"><div class="view-title"><h1>More</h1></div>
  <div class="more-list">
  <button data-go="lifts"><svg class="ico"><use href="#i-mountain"/></svg><span>Lifts &amp; terrain<small>Lift status, holds and open trails</small></span></button>
@@ -5799,7 +5799,7 @@ function refreshNodeKey(node,root){
  const own=n=>{
   const d=n.dataset||{};
   if(n.id)return '#'+n.id;
-  for(const key of ['refreshAnchor','checkRoad','planMore','road','nvDetail','nvWatch','passHour','tripInput','go','routeCameras','tripDirections','tripReturnDirections','tripLifts','pinTrip','clearTrip','castlePeak','roadTop'])
+  for(const key of ['refreshAnchor','checkRoad','planMore','road','nvDetail','nvWatch','passHour','departureOrigin','departureMinutes','tripInput','go','routeCameras','tripDirections','tripReturnDirections','tripLifts','pinTrip','clearTrip','castlePeak','roadTop'])
    if(Object.hasOwn(d,key))return key+':'+(key==='pinTrip'?'save':d[key]);
   if(n.tagName==='DETAILS')return 'details:'+String(n.querySelector?.('summary')?.textContent||'').trim();
   if(n.tagName==='SUMMARY')return 'summary';
@@ -5899,7 +5899,7 @@ async function loadStormBrief(force=false){
  finally{wxState.busy=false;drawDecisionViews()}})();
  wxState.pending=read;try{return await read}finally{if(wxState.pending===read)wxState.pending=null}
 }
-const passPlan={hours:{},checked:0,data:null,busy:false};
+const passPlan={hours:{},departure:{'80':{origin:'Reno',minutes:''},'50':{origin:'Carson City',minutes:''}},checked:0,data:null,busy:false};
 const corridorPlan={group:'valley',hour:null,checked:{},data:{},busy:{}};
 const corridorLabels={'80':'I-80 · Reno to Roseville','50':'US-50 · Carson City to Placerville',valley:'Sacramento to Vallejo'};
 function returnWeatherReceipt(row){
@@ -5943,10 +5943,11 @@ function drawCorridorWeather(){
   if(e.target.id==='corridorHour'&&e.target.value){corridorPlan.hour=Number(e.target.value);drawCorridorWeather();tsq('#corridorHour')?.focus?.({preventScroll:true})}
  };
 }
-async function loadCorridorWeather(force=false){
- if(!tsq('#returnWeather')?.open)return;
- const group=corridorPlan.group;
- if(corridorPlan.busy[group]||(!force&&Date.now()-(corridorPlan.checked[group]||0)<300000)){drawCorridorWeather();return}
+async function loadCorridorWeather(force=false,requestedGroup=null){
+ if(!requestedGroup&&!tsq('#returnWeather')?.open)return;
+ const group=requestedGroup||corridorPlan.group;
+ if(!Object.hasOwn(corridorLabels,group))return;
+ if(corridorPlan.busy[group]||(!force&&Date.now()-(corridorPlan.checked[group]||0)<300000)){if(corridorPlan.group===group)drawCorridorWeather();return}
  corridorPlan.busy[group]=true;drawCorridorWeather();
  try{
   const response=await fetch('/api/return-weather-'+group,{signal:AbortSignal.timeout(20000)});
@@ -5954,7 +5955,7 @@ async function loadCorridorWeather(force=false){
   if(!body||body.group!==group||!Array.isArray(body.points)||!mapFresh(body.retrievedAt,15))throw Error();
   corridorPlan.data[group]=body;
  }catch{corridorPlan.data[group]=null}
- finally{corridorPlan.checked[group]=Date.now();corridorPlan.busy[group]=false;if(corridorPlan.group===group)drawCorridorWeather()}
+ finally{corridorPlan.checked[group]=Date.now();corridorPlan.busy[group]=false;if(corridorPlan.group===group)drawCorridorWeather();if(tsq('#returnPasses')?.open)drawPassComparison()}
 }
 tsq('#returnWeather')?.addEventListener?.('toggle',()=>loadCorridorWeather());
 tsq('#returnWeatherUpdate')?.addEventListener?.('click',()=>loadCorridorWeather(true));
@@ -5990,18 +5991,73 @@ for(const id of ['laneClosureMountain','laneClosureReturn']){
  panel?.querySelector?.('[data-lane-closure-refresh]')?.addEventListener?.('click',()=>loadLaneClosures(true));
 }
 
-function passWindowMarkup(p,now){
+// Both the pass card and the optional departure screen use the same evidence gate.
+function passWindowEvidence(p,now){
  const screen=p?.weatherScreen,reason=screen?.reason;
- if(!p||!screen||!mapFresh(p.issuedAt,720))return '<p class="notice">Daylight weather window not verified.</p>';
+ if(!p||!screen||!mapFresh(p.issuedAt,720))return {windows:[],message:'Daylight weather window not verified.'};
  const msg={'forecast-unavailable':'Hourly forecast unavailable.','elevation-mismatch':'Forecast elevation is more than 300 ft from the road summit or unverified. No matched window.','alerts-unverified':'Current warning coverage is not verified.','forecast-history-unverified':'A newer or disputed forecast issue exists. Verify with NWS.'}[reason];
- if(msg)return '<p class="notice"><strong>No verified daylight pass window</strong> · '+esc(msg)+'</p>';
- if(p.warnings?.some(a=>a.expires<=now))return '<p class="notice">Warning coverage expired. Refresh before using a daylight window.</p>';
- if(screen.windows?.length&&(!mapFresh(p.gridIssuedAt,720)||p.archiveConstraint?.grid||p.archiveConstraint?.hourly))return '<p class="notice"><strong>No verified daylight pass window</strong> · Gust grid stale, unavailable or disputed. Refresh NWS forecasts.</p>';
- const windows=screen.windows.filter(w=>w.end-Math.max(w.start,Math.ceil(now/3600000)*3600000)>=3*3600000);
+ if(msg)return {windows:[],message:msg};
+ if(p.unavailable)return {windows:[],message:'Hourly forecast unavailable.'};
+ if(p.incomplete||!Array.isArray(p.warnings)||p.warnings.some(a=>!(a.expires>now)))return {windows:[],message:'Warning coverage expired or incomplete. Refresh before using a daylight window.'};
+ if(!Array.isArray(screen.windows)||p.archiveConstraint?.hourly||screen.windows.length&&(!mapFresh(p.gridIssuedAt,720)||p.archiveConstraint?.grid))return {windows:[],message:'Gust grid stale, unavailable or disputed. Refresh NWS forecasts.'};
+ const earliest=Math.ceil(now/3600000)*3600000,latest=now+72*3600000;
+ const windows=screen.windows.flatMap(w=>{
+  if(!Number.isFinite(w.start)||!Number.isFinite(w.end))return [];
+  const start=Math.max(w.start,earliest),end=Math.min(w.end,latest);
+  return end-start>=3*3600000?[{start,end}]:[];
+ });
+ return {windows,message:null};
+}
+function passWindowMarkup(p,now){
+ const evidence=passWindowEvidence(p,now),screen=p?.weatherScreen;
+ if(evidence.message)return '<p class="notice"><strong>No verified daylight pass window</strong> · '+esc(evidence.message)+'</p>';
+ const windows=evidence.windows;
  return '<div class="notice"><strong>'+ (windows.length?'Earliest lower-hazard daylight pass forecast':'No verified lower-hazard daylight pass window in the next 72h')+'</strong>'+
- (windows.length?'<p>'+esc(dateTime(Math.max(windows[0].start,Math.ceil(now/3600000)*3600000)))+' – '+esc(dateTime(windows[0].end))+'</p>':'')+
+ (windows.length?'<p>'+esc(dateTime(windows[0].start))+' – '+esc(dateTime(windows[0].end))+'</p>':'')+
  '<small>'+esc(screen.warningBlocked+' daylight forecast hours ruled out by published alerts; '+screen.weatherBlocked+' by forecast weather; '+screen.unknown+' unverified.')+'</small>'+
  '<details><summary>Screen criteria and limits</summary><p><small>Conservative planning screen: at least 3 consecutive daylight hours with no published alert covering the hours, above freezing, gusts ≤30 mph, precipitation chance ≤20%, and no forecast precipitation or fog. These are app screening criteria, not official driving limits. A pass forecast cannot establish a departure time or road clearance. Verify all westbound Nevada and California segments, flooding, cameras and ice before travel.</small></p></details><small>Pass weather only. Confirm every road segment before departure.</small></div>';
+}
+// Match complete departure and pass hours; lead time is explicitly entered by
+// the traveler, never inferred from road miles, current speed or an alert.
+const departureOrigins={'80':{'Reno':'80','Truckee':'80'},'50':{'Reno':'80','Carson City':'50','Meyers':'50'}};
+const departureLeads=Array.from({length:24},(_,i)=>(i+1)*30);
+function departureForecastWindows(pass,origin,minutes,now){
+ const step=3600000,lead=Number(minutes)*60000,earliest=Math.ceil(now/step)*step,latest=now+72*step;
+ if(!departureLeads.includes(Number(minutes)))return [];
+ const evidence=passWindowEvidence(pass,now);
+ if(evidence.message||!origin||origin.unavailable||origin.incomplete||origin.archiveConstraint?.hourly||origin.archiveConstraint?.grid||
+    !mapFresh(origin.issuedAt,720)||!mapFresh(origin.gridIssuedAt,720)||!Array.isArray(origin.warnings)||origin.warnings.some(a=>!(a.expires>now))||!Array.isArray(origin.hours))return [];
+ const good=h=>h.daylight===true&&Number.isFinite(h.temperatureF)&&h.temperatureF>32&&Number.isFinite(h.gustMph)&&h.gustMph<=30&&Number.isFinite(h.precipChance)&&h.precipChance<=20&&/^(?:Sunny|Mostly Sunny|Partly Sunny|Clear|Mostly Clear|Partly Cloudy|Mostly Cloudy|Cloudy)$/i.test(String(h.forecast).trim())&&!origin.warnings.some(a=>a.start<h.end&&a.end>h.start);
+ const slots=[];
+ for(let start=earliest;start+step+lead<=latest;start+=step){
+  const h=origin.hours.filter(h=>h.start<start+step&&h.end>start);
+  if(h.length!==1||h[0].start!==start||h[0].end!==start+step||!good(h[0]))continue;
+  // The entire departure hour translated by the entered duration must fit
+  // within the screened pass window, including half-hour durations.
+  const arrival=start+lead,end=arrival+step;
+  if(!evidence.windows.some(w=>w.start<=arrival&&w.end>=end))continue;
+  const previous=slots.at(-1);
+  if(previous?.end===start){previous.end=start+step;previous.arrivalEnd=end}
+  else slots.push({start,end:start+step,arrival,arrivalEnd:end});
+ }
+ return slots;
+}
+function departureMarkup(road,p,now){
+ const d=passPlan.departure[road],origins=departureOrigins[road],group=origins[d.origin],response=corridorPlan.data[group];
+ const origin=mapFresh(response?.retrievedAt,15)?response.points?.find(x=>x.name===d.origin):null;
+ const minutes=Number(d.minutes),entered=departureLeads.includes(minutes);
+ const slots=entered?departureForecastWindows(p,origin,minutes,now):[],first=slots[0];
+ const options=Object.keys(origins).map(v=>'<option value="'+esc(v)+'"'+(v===d.origin?' selected':'')+'>'+esc(v)+'</option>').join('');
+ const leads=departureLeads.map(v=>'<option value="'+v+'"'+(minutes===v?' selected':'')+'>'+Math.floor(v/60)+'h'+(v%60?' 30m':'')+'</option>').join('');
+ const time=(a,b)=>dateTime(a)+' – '+dateTime(b);
+ const routes=road==='80'?(d.origin==='Reno'?['I-80','80']:['80']):(d.origin==='Reno'?['I-580','US-50','50','80']:d.origin==='Carson City'?['US-50','50','80']:['50','80']);
+ const gate=tripRoadGate(routes);
+ return '<details data-refresh-anchor="departure-'+road+'"><summary>Possible departure hours · your travel estimate</summary><label>Starting point<select data-departure-origin="'+road+'" style="display:block;max-width:100%;min-height:44px;font-size:16px">'+options+'</select></label><label>Your estimated time to summit (including expected delays)<select data-departure-minutes="'+road+'" style="display:block;max-width:100%;min-height:44px;font-size:16px"><option value="">Enter time</option>'+leads+'</select></label>'+
+  (entered?'<p class="notice"><strong>'+esc(gate)+'</strong></p>':'')+
+  (entered?first?'<p><strong>Earliest conditional daylight departure forecast</strong><br>'+esc(d.origin+' · '+time(first.start,first.end))+'<br><small>Estimated pass arrival · '+esc(time(first.arrival,first.arrivalEnd))+'</small></p>'+ (slots.length>1?'<details><summary>Later conditional hours ('+(slots.length-1)+')</summary>'+slots.slice(1).map(w=>'<p>'+esc(time(w.start,w.end)+' · pass '+time(w.arrival,w.arrivalEnd))+'</p>').join('')+'</details>':''):
+  '<p>No verified conditional daylight departure hour'+(corridorPlan.busy[group]?' · checking origin forecast':'')+'.</p>':'<p>Choose your estimate to compare departure and pass weather.</p>')+
+  (origin?'<small>'+esc(d.origin+' · '+(Number.isFinite(origin.elevationFt)?origin.elevationFt.toLocaleString('en-US')+' ft forecast grid':'Forecast elevation unavailable')+' · issued '+dateTime(origin.issuedAt))+' · '+wxLink(origin.source,'NWS origin forecast')+'</small>':'')+
+  '<small>Forecast screen at the starting point and pass only, within the next 72 hours. Not a recommended departure, measured pavement condition or an estimate of your full trip. Confirm every intervening segment, valley flooding, restrictions, actual delay and visibility; wait if passage is unverified. Conditions may change.</small></details>';
 }
 function passCard(road,now){
  const p=mapFresh(passPlan.data?.retrievedAt,15)?passPlan.data.passes?.find(v=>v.road===road):null;
@@ -6032,7 +6088,7 @@ function passCard(road,now){
   (p?.archiveConstraint?'<small>Newer or disputed forecast issue. Affected values unverified.</small>':'')+
   (comparisonHour?'<p><strong>Nearby terrain comparison · not the road</strong><br>'+esc([comparisonHour.forecast,comparisonHour.temperature,comparisonHour.wind?'Wind '+comparisonHour.wind:''].filter(Boolean).join(' · '))+'</p><small>'+esc(compare.location)+' · '+esc(compare.elevationFt.toLocaleString('en-US'))+' ft forecast elevation ('+esc(Math.abs(compare.gridElevationDifferenceFt).toLocaleString('en-US'))+' ft '+(compare.gridElevationDifferenceFt<0?'below':'above')+' the road reference) · NWS issued '+esc(dateTime(compare.issuedAt))+' · '+wxLink(compare.source,'Comparison forecast')+'</small>':''))+
   (p?'<p><a class="textlink" href="'+esc(p.source)+'" target="_blank" rel="noopener">NWS forecast and alerts</a> · Checked '+esc(dateTime(passPlan.data.retrievedAt))+'</p>':'')+
-  returnWeatherReceipt(p?passPlan.data.background?.find(r=>r.id===road):null)+passWindowMarkup(p,now)+'<h4>Mountain routes now · verify direction</h4>'+routes.map(tripRoadMarkup).join('')+'<button class="btn light" data-route-cameras="'+road+'">Pass corridor cameras</button></article>';
+  returnWeatherReceipt(p?passPlan.data.background?.find(r=>r.id===road):null)+passWindowMarkup(p,now)+departureMarkup(road,p,now)+'<h4>Mountain routes now · verify direction</h4>'+routes.map(tripRoadMarkup).join('')+'<button class="btn light" data-route-cameras="'+road+'">Pass corridor cameras</button></article>';
 }
 // The return comparison is independent of the selected ski trip's approach.
 // The two mountain cards already show pass and state-highway evidence; the
@@ -6080,11 +6136,22 @@ function drawPassComparison(){
  const root=tsq('#passComparison');if(!root)return;
  const now=Date.now();
  replaceLiveMarkup(root,returnValleyMarkup()+['80','50'].map(road=>passCard(road,now)).join(''));
- root.onchange=e=>{const road=e.target.dataset.passHour;if(!['80','50'].includes(road)||!e.target.value)return;passPlan.hours[road]=Number(e.target.value);drawPassComparison();root.querySelector?.('[data-pass-hour="'+road+'"]')?.focus?.({preventScroll:true})};
+ root.onchange=e=>{
+  const road=e.target.dataset.passHour||e.target.dataset.departureOrigin||e.target.dataset.departureMinutes;
+  if(!['80','50'].includes(road))return;
+  if(e.target.dataset.passHour){if(!e.target.value)return;passPlan.hours[road]=Number(e.target.value);drawPassComparison();root.querySelector?.('[data-pass-hour="'+road+'"]')?.focus?.({preventScroll:true});return}
+  const d=passPlan.departure[road];
+  if(e.target.dataset.departureOrigin&&Object.hasOwn(departureOrigins[road],e.target.value))d.origin=e.target.value;
+  else if(e.target.dataset.departureMinutes&&(e.target.value===''||departureLeads.includes(Number(e.target.value))))d.minutes=e.target.value;
+  else return;
+  drawPassComparison();
+  if(d.minutes)loadCorridorWeather(false,departureOrigins[road][d.origin]);
+ };
 }
 async function loadPassComparison(force=false){
  if((!tsq('#returnPasses')?.open&&state.view!=='plan')||passPlan.busy)return;
  if(!force&&Date.now()-passPlan.checked<300000){drawPassComparison();return}
+ for(const group of new Set(Object.entries(passPlan.departure).filter(([,d])=>d.minutes).map(([road,d])=>departureOrigins[road][d.origin])))loadCorridorWeather(force,group);
  passPlan.busy=true;tsq('#passUpdate').disabled=true;tsq('#passUpdate').textContent='Checking NWS…';
  try{
   const res=await fetch('/api/pass-weather',{signal:AbortSignal.timeout(15000)});
