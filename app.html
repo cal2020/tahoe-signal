@@ -965,7 +965,7 @@ function liftRows(lifts,resortId=null){return '<div class="lift-list">'+(lifts||
 function categoryReport(feed,kind){let post=kind==='access'?feed.latestAccess:feed.latestParking;if(kind==='access'&&post&&/\bparking\b|\blots?\b/i.test(post.text||'')&&!/\b(?:chain controls?|chains? (?:are )?required|road closures?|road conditions?|roads? (?:is |are )?(?:closed|open|blocked|icy|clear|slick|snow.covered)|(?:closures?|closed|blocked|reopened|icy|clear|slick|snow.covered|spinouts?|traffic hold|delays?)\b.{0,90}\b(?:roads?|highways?|hwy|drive|grade)|(?:roads?|highways?|hwy|drive|grade)\b.{0,90}\b(?:closures?|closed|blocked|reopened|icy|clear|slick|snow.covered|spinouts?|traffic hold|delays?))/i.test(post.text||''))post=null;if(!post||typeof post.text!=='string'||!post.text.trim())post=null;return '<div class="category-report"><h4>'+(kind==='access'?'Access roads':'Parking')+'</h4>'+(post?'<span class="source-badge">'+(/relay/i.test(feed.operationsLabel||'')?'LATEST RELAYED POST':'LATEST SOURCE REPORT')+'</span><p>'+esc(post.text.slice(0,900))+'</p><small>'+(!post.publishedAt||Date.now()-Date.parse(post.publishedAt)>6*3600000?'OLDER OR UNDATED POST · ':'')+'Published '+dateTime(post.publishedAt)+'</small>':'<p>Not reported in the available operations posts. Current '+(kind==='access'?'resort-road access':'parking availability')+' is unknown.</p>')+'<p class="resort-source-help">'+(kind==='access'?'A previous report does not confirm that the road is currently open.':'A reservation policy or an old post does not confirm available spaces.')+'</p></div>'}
 let snowRead=null,snowLast=0,snowSnapshot=null,snowFocusFailed=false;
 const areaNames={kirkwood:'Kirkwood',heavenly:'Heavenly',northstar:'Northstar',alpine:'Alpine Meadows',palisades:'Palisades · Olympic Valley',rose:'Mt. Rose'};
-const snowValueText=x=>x===null||x===undefined||x===''?'Not reported':x==='Disputed'?'Disputed':/^(?:trace|t)$/i.test(String(x))?'Trace':String(x)+'″';
+const snowValueText=x=>{if(x==null||x==='')return 'Not reported';if(x==='Disputed')return x;const v=comparedSnowValue(x);return v===null?'Unverified':v==='Trace'?'Trace':String(x).trim()+'″'};
 const snowValue=x=>esc(snowValueText(x));
 // Older Mt. Rose snapshots used last24 for New_Snow without a reported duration.
 function stationField(s,key,failed=false,compact=false){
@@ -4359,7 +4359,7 @@ const watchWhole={lifts:'all lifts',terrain:'all terrain',snow:'snow',forecast:'
 const watchLabel=(kind,point,on)=>(on?'Watching ':'Watch ')+(point?'':watchWhole[kind]+' ')+'on screen';
 function watchButton(kind,area,point='',name=''){const selected=extraSelected(kind,area,point);return '<button type="button" class="btn light watch-extra" data-watch-kind="'+esc(kind)+'" data-watch-area="'+esc(area)+'" data-watch-point="'+esc(point)+'" data-watch-name="'+esc(name||liftAreas[area]+' '+extraWatchKinds[kind])+'"'+(point?' aria-label="'+esc(watchLabel(kind,point,selected)+': '+name)+'"':'')+' aria-pressed="'+selected+'">'+watchLabel(kind,point,selected)+'</button>'}
 function watchEmit(text,stamp,link='#alerts'){const event={text:String(text).slice(0,400),time:stamp||new Date().toISOString(),link};watchInbox.unshift(event);watchInbox=watchInbox.slice(0,100);save('watchInbox',watchInbox);toast('Watchlist: '+event.text);renderExtraWatches()}
-function watchCompare(w,next,stamp){if(!next||!Object.keys(next).length)return;const key=extraKey(w),old=watchBaselines[key];if(old){const changes=Object.entries(next).filter(([id,value])=>Object.hasOwn(old,id)&&old[id]!==value&&(!['parking','access'].includes(w.kind)||typeof value!=='string'||typeof old[id]!=='string'||relayDisplay(old[id])!==relayDisplay(value)));if(changes.length){const examples=changes.slice(0,3).map(([id,v])=>id+': '+old[id]+' → '+v).join('; ');watchEmit(liftAreas[w.area]+' · '+examples+(changes.length>3?' (+ '+(changes.length-3)+' more)':''),stamp,'#'+(['lifts','terrain'].includes(w.kind)?'lifts/':'resort/')+w.area)}}watchBaselines[key]=next;save('watchBaselines',watchBaselines)}
+function watchCompare(w,next,stamp){if(!next||!Object.keys(next).length)return;const key=extraKey(w),old=watchBaselines[key];if(old){const changes=Object.entries(next).filter(([id,value])=>Object.hasOwn(old,id)&&old[id]!==value&&(w.kind!=='snow'||comparedSnowValue(old[id])!==comparedSnowValue(value))&&(!['parking','access'].includes(w.kind)||typeof value!=='string'||typeof old[id]!=='string'||relayDisplay(old[id])!==relayDisplay(value)));if(changes.length){const examples=changes.slice(0,3).map(([id,v])=>id+': '+old[id]+' → '+v).join('; ');watchEmit(liftAreas[w.area]+' · '+examples+(changes.length>3?' (+ '+(changes.length-3)+' more)':''),stamp,'#'+(['lifts','terrain'].includes(w.kind)?'lifts/':'resort/')+w.area)}}watchBaselines[key]=next;save('watchBaselines',watchBaselines)}
 function processLiftWatches(reports){
  // Use exactly the same dated closures and named conflicts as the lift card.
  const usable=reports.filter(r=>!r.unavailable&&r.operatingAccess?.state!=='closed'&&!todaySkiClosure(r.id)&&!liftOlder(r)).map(r=>displayLiftReport(r.id,r));
@@ -4371,7 +4371,7 @@ function processLiftWatches(reports){
   watchCompare(w,Object.fromEntries(rows.map(l=>[l.name,l.status+(w.kind==='lifts'&&(l.openTime||l.closeTime)?' ('+liftHours(l)+')':'')])),r.issuedAt);
  }
 }
-function processSnowWatches(data){for(const w of extraWatches.filter(w=>['snow','parking'].includes(w.kind))){const r=data?.reports?.find(x=>x.id===w.area);if(!r||r.unavailable||snowIsPrior(r))continue;if(w.kind==='snow'){const next={};for(const s of snowStations(r))for(const [k,label] of [['newSnow','New snow (period unspecified)'],['last24','24h snow'],['sinceLiftsClosed','Since lifts closed'],['overnight','Overnight'],['storm','Storm snow']])if(s[k]!=null&&s[k]!=='Disputed')next[s.name+' '+label]=s[k]+'″';watchCompare(w,next,r.issuedAt)}else if(['rose','alpine'].includes(w.area)&&r.parking?.length)watchCompare(w,Object.fromEntries(r.parking.map(p=>[p.name,p.status])),r.issuedAt)}}
+function processSnowWatches(data){for(const w of extraWatches.filter(w=>['snow','parking'].includes(w.kind))){const r=data?.reports?.find(x=>x.id===w.area);if(!r||r.unavailable||snowIsPrior(r))continue;if(w.kind==='snow'){const next={};for(const s of snowStations(r))for(const [k,label] of [['newSnow','New snow (period unspecified)'],['last24','24h snow'],['sinceLiftsClosed','Since lifts closed'],['overnight','Overnight'],['storm','Storm snow']])if(['exact','range','trace','upper-bound'].includes(snowFieldStatus(s,k))){const v=comparedSnowValue(s[k]);next[s.name+' '+label]=v==='Trace'?v:v.replace('-', '–')+'″';}watchCompare(w,next,r.issuedAt)}else if(['rose','alpine'].includes(w.area)&&r.parking?.length)watchCompare(w,Object.fromEntries(r.parking.map(p=>[p.name,p.status])),r.issuedAt)}}
 function processAccessWatches(){for(const w of extraWatches.filter(w=>['access','parking'].includes(w.kind)&&!['alpine','rose'].includes(w.area))){const f=state.resortFeeds?.find(r=>r.id===w.area),p=w.kind==='access'?f?.latestAccess:f?.latestParking;if(p?.text&&p.publishedAt&&Date.now()-Date.parse(p.publishedAt)<86400000)watchCompare(w,{[extraWatchKinds[w.kind]]:p.text.slice(0,300)},p.publishedAt)}}
 function processForecastWatches(data){for(const w of extraWatches.filter(w=>w.kind==='forecast')){const r=data?.reports?.find(x=>x.id===w.area);if(!r||r.unavailable||r.stale)continue;const next={};for(const p of (r.periods||[]).slice(0,6))if(p.startTime&&p.shortForecast)next[dateTime(p.startTime)]=p.shortForecast+' · '+(Number.isFinite(p.temperature)?p.temperature+'°F':'temp unknown');watchCompare(w,next,r.issuedAt)}}
 function renderExtraWatches(){const root=tsq('#extraSavedRules'),inbox=tsq('#watchInbox');if(!root||!inbox)return;const clear=tsq('#clearIndividualLiftWatches');if(clear)clear.disabled=!extraWatches.some(w=>w.kind==='lifts'&&w.point);root.innerHTML=extraWatches.length?extraWatches.map((w,i)=>'<div class="alert-rule'+(isNearbyMountain(w.area)?' focus-relevant':'')+'"><div><strong>'+esc(w.name)+'</strong><small>'+esc(extraWatchKinds[w.kind])+(window.tahoePublicCopy?' · On screen':' · On screen; background when push enabled')+'</small></div><button type="button" data-extra-remove="'+i+'">Remove</button></div>').join(''):'<p class="op-note">No mountain or terrain watches yet. Add one here or use Watch on screen on any lift or trail.</p>';inbox.innerHTML=watchInbox.length?watchInbox.slice(0,12).map(e=>'<div class="alert-rule"><div><strong>'+esc(e.text)+'</strong><small>'+esc(dateTime(e.time))+'</small></div><a class="textlink" href="'+esc(/^#(?:alerts|roads|lifts\/[a-z]+|resort\/[a-z]+)$/.test(e.link)?e.link:'#alerts')+'">View</a></div>').join(''):'<p class="op-note">No matching changes observed yet on this device. Watches establish a baseline first.</p>';tsqa('[data-watch-kind]').forEach(b=>{const chosen=extraSelected(b.dataset.watchKind,b.dataset.watchArea,b.dataset.watchPoint);b.textContent=watchLabel(b.dataset.watchKind,b.dataset.watchPoint,chosen);if(b.dataset.watchPoint)b.setAttribute('aria-label',b.textContent+': '+b.dataset.watchName);b.setAttribute('aria-pressed',String(chosen))});if(typeof updateAlertBadge==='function')updateAlertBadge()}
@@ -5168,20 +5168,21 @@ function mapForecastFresh(r){return !geoMap.forecastFailed&&!r.unavailable&&!r.s
 // rolling totals in the same report. Never add overlapping totals, use storm
 // totals, interpolate, or substitute depth change.
 function pastSnowRange(value){
- if(value==null||!/^\d+(?:\.\d+)?(?:\s*[-–]\s*\d+(?:\.\d+)?)?$/.test(String(value).trim()))return null;
- const a=String(value).trim().split(/\s*[-–]\s*/).map(Number),lo=a[0],hi=a[a.length-1];
+ const canonical=comparedSnowValue(value);if(canonical===null||canonical==='Trace'||canonical.startsWith('<'))return null;
+ const a=canonical.split('-').map(Number),lo=a[0],hi=a[a.length-1];
  return Number.isFinite(lo)&&Number.isFinite(hi)&&lo<=hi?{lo,hi}:null;
 }
-function snowQualifier(v){return /^(?:T|Trace)$/i.test(v)?'Trace':/^<(?:\d+(?:\.\d+)?|\.\d+)$/.test(v)?v+'″':''}
+function snowQualifier(v){const value=comparedSnowValue(v);return value==='Trace'?'Trace':value?.startsWith('<')?value+'″':''}
 function pastSnowAmount(r){return r?String(r.lo)+(r.hi!==r.lo?'–'+r.hi:'')+'″':'?'}
 function pastSnowWindows(station){
  const keys={1:'last24',2:'last48',3:'last72',4:'last4',5:'last5',6:'last6',7:'last7'};
- const official=Object.entries(keys).map(([days,key])=>({days:Number(days),range:pastSnowRange(station?.[key])})).filter(w=>w.range);
+ const official=Object.entries(keys).map(([days,key])=>({days:Number(days),range:['exact','range'].includes(snowFieldStatus(station,key))?pastSnowRange(station?.[key]):null})).filter(w=>w.range);
  // If any published accumulations contradict their nesting, don't infer bounds.
  const consistent=official.every(a=>official.every(b=>a.days>=b.days||a.range.lo<=b.range.hi));
  return Array.from({length:7},(_,i)=>{
   const days=i+1,exact=official.find(w=>w.days===days);
   if(station?.[keys[days]]==='Disputed')return {days,kind:'disputed',range:null,display:'Disputed',note:'Conflicting measurements under the same report timestamp; no confirmed total.'};
+  if(snowFieldStatus(station,keys[days])==='error')return {days,kind:'error',range:null,display:'Unverified',note:'Invalid published measurement; excluded from totals.'};
   const display=snowQualifier(station?.[keys[days]]);
   if(display)return {days,kind:'qualified',range:null,display,note:'Reported without an exact amount. Excluded from totals.'};
   if(exact)return {days,kind:'reported',range:exact.range,display:pastSnowAmount(exact.range),note:'Official '+days+'-day new snowfall'};
@@ -5206,7 +5207,7 @@ function buildGeoRecords(){
  if(geoMap.pastDays)for(const id of FOCUS_RESORT_IDS){
   const area=FOCUS_AREAS[id],report=snowSnapshot?.reports?.find(s=>s.id===id),station=pastSnowStation(report);
   const windows=pastSnowWindows(station),w=windows[geoMap.pastDays-1],known=!!(report&&!report.unavailable&&(w.range||w.kind==='qualified')&&Date.parse(report.issuedAt)<=Date.now()+300000),older=known&&snowIsPrior(report);
-  const label=known?w.display+' · Past '+geoMap.pastDays+(geoMap.pastDays===1?' day':' days')+(w.kind==='bounded'?' · bounded':'')+(older?' · prior report':' · report')+' dated '+dateTime(report.issuedAt):w.kind==='disputed'?'Disputed · same report timestamp':snowRead?'Loading resort report…':'Not published';
+  const label=known?w.display+' · Past '+geoMap.pastDays+(geoMap.pastDays===1?' day':' days')+(w.kind==='bounded'?' · bounded':'')+(older?' · prior report':' · report')+' dated '+dateTime(report.issuedAt):w.kind==='disputed'?'Disputed · same report timestamp':w.kind==='error'?'Invalid measurement · unverified':snowRead?'Loading resort report…':'Not published';
   records.push({kind:'pastSnowfall',name:area.name,short:mapForecastLabels[id],label,displayValue:known?w.display:'?',known,older,bounded:w.kind==='bounded',at:report?.issuedAt,window:w,windows,station:station?.name,stationDetails:snowStations(report),extra:station?(station.name+(station.locationsNote?' · '+station.locationsNote:'')+' · '+w.note):'No verified resort snowfall report',source:report?.source||null,area:id,lat:area.lat,lon:area.lon,color:known?(older?'#526b70':'#087b75'):'#546c75'});
  }
  if(geoMap.snowDays)for(const s of geoMap.forecast?.reports||[]){
@@ -5580,16 +5581,62 @@ function wxMeasured(c,key,includeHistory=false,exact=false){
  if(revision.length)return '<strong class="wx-flag">'+(previous?'Prior disputed':'Disputed')+'</strong><small class="wx-flag"><strong>⚠ Snow reports differ</strong> · '+(revision.some(d=>d.alternateSource)?'alternate report ':'earlier ')+revision.map(d=>wxInches(d.earlier)).filter((v,i,a)=>a.indexOf(v)===i).join(' / ')+' vs '+(revision.some(d=>d.alternateSource)?'selected report ':'latest ')+wxInches(revision[0].latest)+' · same report time; neither confirmed</small>'+pageNote;
  if(measurementKey==='overnight'&&wxNightReset(c.id,c.station,c.old))return wxSmall('Awaiting update','wx-older');
  const v=c.station?.[measurementKey];
+ if(snowFieldStatus(c.station,measurementKey)==='error')return wxSmall('Invalid measurement · unverified','wx-faded')+pageNote;
  if(!pastSnowRange(v)&&!snowQualifier(v))return wxSmall(v==null||v===''?'Not published':'Unverified','wx-faded')+pageNote;
  const difference=c.id==='northstar'&&c.snow?.writtenSnow?.differences?.find(d=>d.field===key&&(!d.widgetStation||d.widgetStation===c.station?.name));
  const nd=c.id==='northstar'&&c.snow?.writtenSnow?.narrativeDifferences?.find(d=>d.field===key&&(!d.widgetStation||d.widgetStation===c.station?.name));
  const warning=pageNote+(nd&&!pageNote?'<small class="wx-flag"><strong>⚠ Undated prose differs</strong> · '+wxInches(nd.written)+' vs widget '+wxInches(nd.widget)+' · source date unverified</small>':'')+(difference?'<small class="wx-flag"><strong>⚠ Snow reports differ</strong> · written '+wxInches(difference.written)+' vs widget '+wxInches(difference.widget)+'</small>':'');
  return (previous?wxSmall('Prior '+wxInches(v),'wx-older'):wxValue(v))+warning+(key==='overnight'&&measurementKey==='sinceLiftsClosed'?wxSmall('Since close'):'');
 }
+const snowExportFields={overnight:'Overnight',sinceLiftsClosed:'Since lifts closed',newSnow:'New snow (period unspecified)',last12:'12h',last24:'24h',last48:'48h',last72:'72h',last4:'4d',last5:'5d',last6:'6d',last7:'7d',storm:'Resort storm (period may differ)',base:'Snowpack depth',summit:'Summit depth',season:'Season total'};
+function snowFieldStatus(station,key){
+ const raw=station?.[key],v=comparedSnowValue(raw);
+ if(raw==='Disputed')return 'disputed';
+ if(station?.measurementErrors?.includes(key)||raw!=null&&v===null&&!/^(?:\s*|[-–—]+|n\/?a|not (?:reported|available|published)|null)$/i.test(String(raw).trim()))return 'error';
+ if(v===null)return 'missing';
+ return v==='Trace'?'trace':v.startsWith('<')?'upper-bound':v.includes('-')?'range':'exact';
+}
+let snowReportSort='resort';
+function snowOrderedPairs(pairs,sort=snowReportSort){
+ if(sort==='resort')return pairs;
+ const items=pairs.map((pair,index)=>{
+  const c=wxInfo(pair[0]),state=snowFieldStatus(c.station,'last24'),prior=c.missing||c.old||!Number.isFinite(Date.parse(c.snow?.issuedAt))||Date.parse(c.snow?.issuedAt)>Date.now()+300000;
+  const range=prior||!['exact','range'].includes(state)?null:pastSnowRange(c.station?.last24);
+  return {pair,index,state,range,bucket:range?0:!prior&&['trace','upper-bound'].includes(state)?1:2};
+ });
+ const sign=sort==='higher'?-1:1;
+ return items.sort((a,b)=>a.bucket-b.bucket||(a.range&&b.range?sign*(a.range.lo-b.range.lo||a.range.hi-b.range.hi):0)||a.index-b.index).map(x=>x.pair);
+}
+function snowExportRows(){
+ const rows=[['resort','station','elevation_ft','measurement','value_inches_or_qualifier','field_status','report_status','report_issued_at','source_checked_at','source']];
+ for(const [id,name] of Object.entries(areaNames)){
+  const report=snowSnapshot?.reports?.find(r=>r.id===id),stations=snowStations(report),issued=report?.issuedAt,checked=report?.observedAt;
+  const status=!report||report.unavailable||!stations.length?'source-unavailable':!Number.isFinite(Date.parse(issued))||Date.parse(issued)>Date.now()+300000?'time-unverified':snowIsPrior(report)?'prior':'current-report';
+  for(const station of stations.length?stations:[{}])for(const [key,label] of Object.entries(snowExportFields)){
+   const field=snowFieldStatus(station,key),value=['exact','range','trace','upper-bound'].includes(field)?comparedSnowValue(station[key]):'';
+   rows.push([name,station.name||'',station.elevationFt??'',label,value,field,status,issued||'',checked||'',report?.source||'']);
+  }
+ }
+ return rows;
+}
+function snowReportCSV(){
+ // Spreadsheet formula injection: publisher-supplied text is never a formula.
+ const cell=v=>'"'+String(v??'').replace(/^[\r\n\t ]*[=+@-]/,m=>"'"+m).replace(/"/g,'""')+'"';
+ return snowExportRows().map(r=>r.map(cell).join(',')).join('\r\n');
+}
+function downloadSnowReport(){
+ const blob=new Blob([snowReportCSV()],{type:'text/csv;charset=utf-8'}),a=document.createElement('a'),url=URL.createObjectURL(blob);
+ a.href=url;a.download='ridgepop-snow-reports.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),2000);toast('Snow reports exported · includes missing, invalid and prior fields');
+}
+function snowSortToolbar(){
+ return '<div class="mountain-refresh"><label>Sort 24h reports <select data-snow-report-sort aria-label="Sort 24h snowfall reports"><option value="resort"'+(snowReportSort==='resort'?' selected':'')+'>Resort order</option><option value="lower"'+(snowReportSort==='lower'?' selected':'')+'>Lower reported bound first</option><option value="higher"'+(snowReportSort==='higher'?' selected':'')+'>Higher reported bound first</option></select></label><button type="button" class="btn light" data-snow-report-export>Export six snow reports CSV</button><small>Numeric current reports sorted by reported bounds; overlapping ranges are not definite rankings. Trace, upper bounds, prior and unknown values are unranked.</small></div>';
+}
+document.addEventListener('change',e=>{if(e.target?.dataset?.snowReportSort!==undefined){const value=e.target.value;if(['resort','lower','higher'].includes(value)){snowReportSort=value;drawDecisionViews()}}});
+document.addEventListener('click',e=>{if(e.target.closest?.('[data-snow-report-export]'))downloadSnowReport()});
 function sixAreaTable(mode='today'){
  const full=mode==='measured',compare=mode==='compare';
  const head=full?['Resort · PT','Night','24h','48h','Storm','Depth','7d','Lifts','Trails']:['Resort · PT','24h snow','Lifts','Trails','Wind','Access'];
- const rows=wxPairs().map(([id,name])=>{
+ const rows=(full||compare?snowOrderedPairs(wxPairs()):wxPairs()).map(([id,name])=>{
   const c=wxInfo(id),r=c.lift,t=r?.terrain;
   const priorDay=r?.skiDay&&!r.skiDay.inDay&&r.skiDay.high;
   const closed=todaySkiClosure(id);
@@ -5616,7 +5663,7 @@ function sixAreaTable(mode='today'){
   if(compare)approach+='<small><button data-plan-resort="'+id+'">Check arrival &amp; parking</button></small>';
   return [area,reported('last24'),wxLiftCell(id,r,true),trails,windText,approach];
  });
- return mountainRefreshToolbar()+wxTable(head,rows,full?'wx-observed':'wx-quick')+'<p class="wx-foot">'+(full?'Night means overnight unless marked since close. Depth is snowpack at the listed station. Resort storm totals may cover a different event than the NWS forecast. ':'')+'Pacific time · inches. Prior values belong to the dated report. “Not published” means the report omits a value. '+(full?'See station details for shared totals.':'Trail listings are not proof of lift-served access. Approach reports include specific highway segments; check the location and direction for your trip.')+'</p>';
+ return mountainRefreshToolbar()+(full||compare?snowSortToolbar():'')+wxTable(head,rows,full?'wx-observed':'wx-quick')+'<p class="wx-foot">'+(full?'Night means overnight unless marked since close. Depth is snowpack at the listed station. Resort storm totals may cover a different event than the NWS forecast. ':'')+'Pacific time · inches. Prior values belong to the dated report. “Not published” means the report omits a value. '+(full?'See station details for shared totals.':'Trail listings are not proof of lift-served access. Approach reports include specific highway segments; check the location and direction for your trip.')+'</p>';
 }
 // A stored forecast belongs to one grid, one elevation and exact boundaries.
 // Keep the earliest pre-onset issue and never replace it with a rolling remainder.

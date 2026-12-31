@@ -54,7 +54,7 @@ test('map offers depth and each cumulative day independently, with explicit fore
  assert.match(html,/NWS quantitative forecast · not measured snowfall/);
  assert.match(html,/geo-snow-link/);
 });
-const pastWindows=vm.runInNewContext(html.slice(html.indexOf('function pastSnowRange('),html.indexOf('function buildGeoRecords()'))+'\npastSnowWindows');
+const pastWindows=vm.runInNewContext(html.slice(html.indexOf('function comparedSnowValue('),html.indexOf('function snowStationsFingerprint('))+html.slice(html.indexOf('function snowFieldStatus('),html.indexOf('let snowReportSort='))+html.slice(html.indexOf('function pastSnowRange('),html.indexOf('function buildGeoRecords()'))+'\npastSnowWindows');
 test('past snow uses exact official rolling windows and never depth or storm totals',()=>{
  const w=pastWindows({last24:'0',last48:'23',last7:'23',base:'70',storm:'99'});
  assert.equal(w[0].kind,'reported');assert.equal(w[0].display,'0″');
@@ -71,7 +71,7 @@ test('past snow bounds use only same-station, nested cumulative windows; contrad
  assert.equal(w[2].kind,'reported');
  const inconsistent=pastWindows({last24:'21',last48:'3',last7:'25'});
  assert.equal(inconsistent[2].kind,'missing');
- assert.equal(pastWindows({last24:'5–2'})[0].kind,'missing');
+ assert.equal(pastWindows({last24:'5–2'})[0].kind,'error');
  assert.equal(pastWindows({last4:'12',last5:'13',last6:'14'})[4].display,'13″');
 });
 test('past buttons are distinct from forecast and preserve unavailable states and report time',()=>{
