@@ -419,14 +419,38 @@ export async function archiveSnowHour(db,feed,now=Date.now(),receipt=null){
  await db.batch(list);
  return {state:rows.every(verifiedSnowRow)?'ok':'partial',count:rows.filter(verifiedSnowRow).length};
 }
+// Separate written/corroborating evidence from the resort stake comparison.
+// Never equate a new bulletin with a newly measured amount, or a missing
+// scheduled hour with unchanged conditions.
+const hourlyNarrativeIds=['palisades-weather','palisades-operations','lsr-rev','lsr-sto'];
+function compareHourlyNarratives(rows,prior,history){
+ const usable=r=>r&&['reported','partial','no-scoped-observations','no-snow-values'].includes(r.state)&&Number.isFinite(Date.parse(r.issuedAt));
+ const facts=r=>{
+  const p=r?.report||{};
+  if(r?.id.startsWith('lsr-'))return JSON.stringify({observations:(p.observations||[]).map(({stale,...v})=>v),windDamage:p.windDamage||[]});
+  if(r?.id==='palisades-operations')return JSON.stringify({title:p.title,source:p.source,originalForecast:p.originalForecast});
+  return JSON.stringify({measured:p.measured,measuredRange:p.measuredRange,stormObserved:p.stormObserved,projection:p.projection,publishedForecasts:p.publishedForecasts,conditionalTotal:p.conditionalTotal,window:p.window,tiers:p.tiers});
+ };
+ return hourlyNarrativeIds.map(id=>{
+  const current=rows.find(r=>r.id===id),adjacent=prior?.narratives?.find(r=>r.id===id);
+  const earlier=history.flatMap(h=>h.narratives||[]).filter(r=>r.id===id&&usable(r)&&Date.parse(r.checkedAt)<Date.parse(current?.checkedAt));
+  const newer=earlier.filter(r=>Date.parse(r.issuedAt)>Date.parse(current?.issuedAt)).sort((a,b)=>b.issuedAt.localeCompare(a.issuedAt))[0];
+  const conflicting=earlier.find(r=>r.issuedAt===current?.issuedAt&&facts(r)!==facts(current));
+  if(!usable(current))return {id,state:'unverified'};
+  if(newer)return {id,state:'older-issue',previousIssuedAt:newer.issuedAt,previousCheckedAt:newer.checkedAt};
+  if(conflicting)return {id,state:'disputed',previousIssuedAt:conflicting.issuedAt,previousCheckedAt:conflicting.checkedAt,previousReport:conflicting.report};
+  if(!usable(adjacent))return {id,state:'baseline-missing'};
+  return {id,state:facts(current)===facts(adjacent)?'same-values':current.issuedAt!==adjacent.issuedAt?'new-report':'unverified',previousIssuedAt:adjacent.issuedAt,previousCheckedAt:adjacent.checkedAt};
+ });
+}
 // A delayed scheduler tick can still capture this hour. The immutable key
 // prevents extra source polls after completion, even with no open browsers.
-export async function captureResortHour(db,loadSnow,loadLifts,now=Date.now(),clock=Date.now,loadCameras=null,loadVolunteerSnow=null,loadSnowLab=null,loadSnowStations=null){
+export async function captureResortHour(db,loadSnow,loadLifts,now=Date.now(),clock=Date.now,loadCameras=null,loadVolunteerSnow=null,loadSnowLab=null,loadSnowStations=null,loadNarratives=null){
  if(!db||new Date(now).getUTCMinutes()<7)return {state:'idle'};
  const slot=hourSlot(now),key='resort-hour:'+slot;
  if(await db.prepare('SELECT cache_key FROM evidence_cache WHERE cache_key=?').bind(key).first())return {state:'already-recorded'};
  const safe=load=>Promise.resolve().then(load).catch(()=>null);
- const [snow,lifts,cameras,volunteer,snowLab,snowStations]=await Promise.all([safe(loadSnow),safe(loadLifts),loadCameras?safe(loadCameras):null,loadVolunteerSnow?safe(loadVolunteerSnow):null,loadSnowLab?safe(loadSnowLab):null,loadSnowStations?safe(loadSnowStations):null]);
+ const [snow,lifts,cameras,volunteer,snowLab,snowStations,narratives]=await Promise.all([safe(loadSnow),safe(loadLifts),loadCameras?safe(loadCameras):null,loadVolunteerSnow?safe(loadVolunteerSnow):null,loadSnowLab?safe(loadSnowLab):null,loadSnowStations?safe(loadSnowStations):null,loadNarratives?safe(loadNarratives):null]);
  const checkedAt=hourStamp(clock()),check=Date.parse(checkedAt);
  // Use the same historical evidence as the public snow endpoint. A failed hour
  // must not erase a known same-clock dispute or newer source publication.
@@ -451,11 +475,13 @@ export async function captureResortHour(db,loadSnow,loadLifts,now=Date.now(),clo
  // Preserve the independent instruments, including missing or disputed fields.
  // This is snowpack, not snowfall, so these are not added to resort snow totals.
  if(loadSnowStations)receipt.snotel=snowStations||{unavailable:true,retrievedAt:checkedAt,stations:[]};
+ if(loadNarratives)receipt.narratives=hourlyNarrativeIds.map(id=>Array.isArray(narratives)?narratives.find(r=>r.id===id)||{id,state:'unavailable',checkedAt}: {id,state:'unavailable',checkedAt});
  try{
   const prior=hourSlot(now-3600000),res=await db.prepare('SELECT cache_key,payload FROM evidence_cache WHERE cache_key IN (?,?)').bind('resort-hour:'+prior,'snow:'+prior).all();
   const read=key=>JSON.parse(res.results.find(x=>x.cache_key===key)?.payload||'null');
   const past=await db.prepare('SELECT payload FROM evidence_cache WHERE cache_key >= ? AND cache_key < ? ORDER BY cache_key DESC LIMIT 12').bind('resort-hour:'+hourSlot(now-12*3600000),'resort-hour:'+slot).all();
   const history=past.results.map(r=>JSON.parse(r.payload));
+  if(loadNarratives)receipt.narrativeComparison=compareHourlyNarratives(receipt.narratives,read('resort-hour:'+prior),history);
   const samples=await recentSkiOperationReceipt(db,now);
   receipt.comparison=compareResortHours(receipt,snowDetails,read('resort-hour:'+prior),read('snow:'+prior),[...history,...(samples?[samples]:[])]);
  }catch{receipt.comparison={state:'unavailable',changes:null,rows:[]}};

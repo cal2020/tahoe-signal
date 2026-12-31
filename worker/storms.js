@@ -423,6 +423,34 @@ export function localSnowReports(product,office,now=Date.now()){
   stale:now-Date.parse(issuedAt)>STORM_DAY,unavailable:false,partial:observations.length>80,windDamage,observations:observations.sort((a,b)=>b.observedAt.localeCompare(a.observedAt)).slice(0,80)};
 }
 
+// The scheduled receipt checks the most recent official written posts and
+// latest LSRs without the foreground's multi-bulletin history fan-out.
+// Retrieval and publication clocks remain independent, even on an error.
+export async function fetchHourlyStormNarratives(fetchJSON,fetchText,now=Date.now(),clock=Date.now){
+ const candidates=[
+  ['palisades-weather','https://blog.palisadestahoe.com/category/weather/feed/',fetchText,raw=>palisadesWeatherRSS(raw,now)],
+  ['palisades-operations','https://blog.palisadestahoe.com/category/operations/feed/',fetchText,raw=>{
+   const latest=palBlogEntries(raw,'operations',now)[0];
+   if(!latest)return null;
+   const {title,source,issuedAt}=latest;
+   return {title,source,issuedAt,stale:now-Date.parse(issuedAt)>STORM_DAY,originalForecast:palisadesOperationsForecastRSS(raw,now)};
+  }],
+  ...['REV','STO'].map(office=>['lsr-'+office.toLowerCase(),'https://api.weather.gov/products/types/LSR/locations/'+office+'/latest',fetchJSON,raw=>localSnowReports(raw,office,now)])];
+ return Promise.all(candidates.map(async ([id,endpoint,fetcher,parse])=>{
+  let report=null,state='unavailable';
+  try{
+   const raw=await fetcher(endpoint);
+   if(raw!=null){report=parse(raw);
+    state=!report?'no-dated-report':report.unavailable?'unavailable':report.stale?'stale':report.partial?'partial':'reported';}
+  }catch{}
+  // A dated weather update may not publish a measurement or a numerical
+  // forecast. That is successful article retrieval, not measured zero.
+  if(id==='palisades-weather'&&state==='reported'&&!report.measured&&!report.measuredRange&&!report.stormObserved&&!report.projection&&!report.publishedForecasts?.length)state='no-snow-values';
+  if(id.startsWith('lsr-')&&state==='reported'&&!report.observations?.length&&!report.windDamage?.length)state='no-scoped-observations';
+  return {id,endpoint,checkedAt:stormISO(clock()),state,issuedAt:report?.issuedAt||null,source:report?.source||endpoint,report};
+ }));
+}
+
 export async function stormSources(fetchJSON,fetchText,now){
  const [palisadesWeather,palisadesEarlierForecast,localReports,cocorahs,cssl]=await Promise.all([
   Promise.resolve().then(()=>fetchText('https://blog.palisadestahoe.com/category/weather/feed/')).then(xml=>palisadesWeatherRSS(xml,now)).catch(()=>null),
