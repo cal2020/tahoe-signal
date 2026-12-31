@@ -29,3 +29,17 @@ test('missing or invalid official sources cannot pass; transport fixture checks 
  const f=async url=>{const p=new URL(url),v=p.pathname==='/api/lift-terrain'?JSON.stringify(make()):p.hostname==='www.kirkwood.com'?raw.kirkwood:p.hostname==='www.skiheavenly.com'?raw.heavenly:p.hostname==='www.northstarcalifornia.com'?raw.northstar:p.hostname==='v4.mtnfeed.com'?JSON.stringify({resortIds:[61],bearerToken:'fixture-only'}):p.hostname==='mtnpowder.com'?JSON.stringify(raw.pal):raw.roseXML;return {ok:true,text:async()=>v}};
  assert.equal((await checkLiveOperationsAgreement({fetcher:f,clock:()=>now})).status,'operations-listing-agreement-verified');
 });
+
+test('one complete repeat may resolve a clock-only disagreement, but never by clock tolerance or mixing issues',async()=>{
+ let attempts=0,sourceReads=0;const f=async url=>{const p=new URL(url);let v;
+ if(p.pathname==='/api/lift-terrain'){attempts++;const app=make();if(attempts===1)app.reports[0].issuedAt='2026-12-31T14:45:00.000Z';v=JSON.stringify(app)}
+ else{sourceReads++;v=p.hostname==='www.kirkwood.com'?raw.kirkwood:p.hostname==='www.skiheavenly.com'?raw.heavenly:p.hostname==='www.northstarcalifornia.com'?raw.northstar:p.hostname==='v4.mtnfeed.com'?JSON.stringify({resortIds:[61],bearerToken:'fixture-only'}):p.hostname==='mtnpowder.com'?JSON.stringify(raw.pal):raw.roseXML}
+ return {ok:true,text:async()=>v}};
+ const recovered=await checkLiveOperationsAgreement({fetcher:f,clock:()=>now});assert.equal(attempts,2);assert.equal(sourceReads,12);assert.equal(recovered.status,'operations-listing-agreement-verified');assert.equal(recovered.attempts[0].areas[0].state,'different-source-issue');assert.equal(recovered.attempts[1].matched,6);
+ attempts=0;sourceReads=0;const persistent=await checkLiveOperationsAgreement({fetcher:async url=>{if(new URL(url).pathname!=='/api/lift-terrain')return f(url);attempts++;const app=make();app.reports[attempts-1].issuedAt='2026-12-31T14:45:00.000Z';return {ok:true,text:async()=>JSON.stringify(app)}},clock:()=>now});
+ assert.equal(attempts,2);assert.equal(persistent.status,'operations-listing-agreement-incomplete');assert.equal(persistent.attempts[0].matched,5);assert.equal(persistent.attempts[1].matched,5);assert.equal(persistent.matched,5);
+});
+test('no retries for a changed listing or unavailable source',async()=>{
+ for(const bad of ['value','unavailable']){let count=0;
+ const r=await checkLiveOperationsAgreement({fetcher:async url=>{const p=new URL(url);if(p.pathname==='/api/lift-terrain'){count++;const app=make();app.reports[0].issuedAt='2026-12-31T14:45:00.000Z';if(bad==='value')app.reports[0].lifts[0].status='Open';return {ok:true,text:async()=>JSON.stringify(app)}}if(bad==='unavailable'&&p.hostname==='www.kirkwood.com')return {ok:false};const v=p.hostname==='www.kirkwood.com'?raw.kirkwood:p.hostname==='www.skiheavenly.com'?raw.heavenly:p.hostname==='www.northstarcalifornia.com'?raw.northstar:p.hostname==='v4.mtnfeed.com'?JSON.stringify({resortIds:[61],bearerToken:'fixture-only'}):p.hostname==='mtnpowder.com'?JSON.stringify(raw.pal):raw.roseXML;return {ok:true,text:async()=>v}},clock:()=>now});assert.equal(r.status,'operations-listing-agreement-incomplete');assert.equal(count,1);assert.equal(r.attempts.length,1)}
+});

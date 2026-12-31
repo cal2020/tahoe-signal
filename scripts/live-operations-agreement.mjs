@@ -96,8 +96,18 @@ export async function checkLiveOperationsAgreement({fetcher=fetch,origin=ROOT,cl
  const read=async url=>{try{const r=await fetcher(url,{signal:AbortSignal.timeout(25000),headers:{'user-agent':'TahoeSignalAudit/1.0 (https://huckfinn.ai/tahoe)','cache-control':'no-cache'}});return r.ok?await r.text():null}catch{return null}};
  const parsed=s=>{try{return JSON.parse(s)}catch{return null}};
  async function readPal(){const c=parsed(await read('https://v4.mtnfeed.com/resorts/palisades-tahoe.json'));if(!c?.resortIds?.includes(61)||!c.bearerToken)return null;const u=new URL('https://mtnpowder.com/feed/v3.json');u.searchParams.set('bearer_token',c.bearerToken);u.searchParams.append('resortId[]','61');return parsed(await read(u.href))}
- const [kirkwood,heavenly,northstar,roseXML,pal,app]=await Promise.all([read(vail.kirkwood[0]),read(vail.heavenly[0]),read(vail.northstar[0]),read(rose),readPal(),read(origin+'/api/lift-terrain')]);
- return compareOperations({kirkwood,heavenly,northstar,roseXML,pal},parsed(app),clock());
+ // The publisher can issue a new timestamp between two otherwise identical
+ // listings. Retry the entire independent pair once, only for clock-only
+ // disagreement. Never combine observations across attempts or use tolerance.
+ const attempts=[];let result;
+ for(let attempt=0;attempt<2;attempt++){
+  const [kirkwood,heavenly,northstar,roseXML,pal,app]=await Promise.all([read(vail.kirkwood[0]),read(vail.heavenly[0]),read(vail.northstar[0]),read(rose),readPal(),read(origin+'/api/lift-terrain')]);
+  result=compareOperations({kirkwood,heavenly,northstar,roseXML,pal},parsed(app),clock());
+  attempts.push({checkedAt:result.checkedAt,status:result.status,matched:result.matched,currentMatched:result.currentMatched,extras:result.extras,areas:result.areas});
+  const clockOnly=!result.extras.length&&result.areas.some(a=>a.state==='different-source-issue')&&result.areas.every(a=>a.state==='matched-source'||(a.state==='different-source-issue'&&a.valuesMatch===true&&a.sourceCurrent&&a.appCurrent));
+  if(!clockOnly)break;
+ }
+ return {...result,attempts};
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
  const r=await checkLiveOperationsAgreement();console.log(JSON.stringify(r));if(r.status!=='operations-listing-agreement-verified')process.exitCode=1;

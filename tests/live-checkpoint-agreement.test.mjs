@@ -72,3 +72,11 @@ test('live runner uses three official/public read-only endpoints',async()=>{
  }});
  assert.equal(r.status,'checkpoint-source-agreement-verified');assert.equal(seen.length,3);
 });
+
+test('app district retrieval failure is distinct from silently missing a scoped checkpoint',()=>{
+ const {districtReads,app}=fixture();app.districts=[{district:3,count:5},{district:10,unavailable:true,count:0}];app.points=app.points.filter(p=>p.source===source(3));
+ const result=compareCheckpoints(districtReads,app,now);
+ assert.equal(result.status,'checkpoint-source-agreement-incomplete');assert.equal(result.matched,5);assert.ok(result.discrepancies.every(p=>p.state==='app-district-unavailable'));assert.deepEqual(result.appDistricts[1],{district:10,unavailable:true,count:0});
+ // Contradictory data in an explicitly unavailable district cannot certify it.
+ const full=fixture().app;full.districts=app.districts;const contradiction=compareCheckpoints(districtReads,full,now);assert.equal(contradiction.matched,5);assert.equal(contradiction.status,'checkpoint-source-agreement-incomplete');
+});
