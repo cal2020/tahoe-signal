@@ -48,7 +48,7 @@ export async function fetchSnowReports(fetchText){
   try{html=await fetchText(url);return [parseVailSnow(html,id)]}
   catch{
    const report=fail(id,url);
-   if(id==='northstar'&&html)report.writtenSnow=northstarWrittenSnow(html);
+   if(html){report.forecast=parseVailForecast(html);if(id==='northstar')report.writtenSnow=northstarWrittenSnow(html);}
    return [report];
   }
  }), (async()=>{try{const c=JSON.parse(await fetchText('https://v4.mtnfeed.com/resorts/palisades-tahoe.json'));if(!c.resortIds?.includes(61)||!c.bearerToken)throw Error();const u=new URL('https://mtnpowder.com/feed/v3.json');u.searchParams.set('bearer_token',c.bearerToken);u.searchParams.append('resortId[]','61');return parsePalisadesSnow(JSON.parse(await fetchText(u.href)))}catch{return [fail('palisades',SNOW_PAL),fail('alpine',SNOW_PAL)]}})(), (async()=>{try{return [parseRoseSnow(await fetchText(SNOW_ROSE))]}catch{return [fail('rose',SNOW_ROSE)]}})()]);
