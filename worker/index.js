@@ -12,7 +12,7 @@ import {fetchChpIncidents,reconcileChpHistory} from './chp.js';
 import {fetchReturnCameras} from './camera-source.js';
 import {fetchShuttleTimetable,fetchMountaineerSchedule} from './shuttle.js';
 import {fetchPassWeather,fetchReturnWeather,captureReturnWeatherSweep,latestReturnWeatherSweep,attachReturnWeatherEvidence} from './pass-weather.js';
-import {CA_IDS,roadSnapshot,withChpCoverage,missingRestrictions,priorRestriction,restrictionRank} from './road-snapshot.js';
+import {CA_IDS,CORRIDOR_NAMES,roadSnapshot,withChpCoverage,missingRestrictions,priorRestriction,restrictionRank} from './road-snapshot.js';
 import {fetchForecastBand,captureForecastSweep} from './forecast-history.js';
 import {checkResortCameras,captureSkiDay,withSkiDay,captureResortHour,withSnowHistory,withOperatingAccess,latestResortHour} from './ski-day.js';
 import {fetchSnowStations,fetchChainPoints,decodeChainText,fetchScopedCameras,fetchMountainForecasts,fetchWinterWarnings,fetchAtmosphere,fetchSnowfallGridForecasts} from './observations.js';
@@ -90,7 +90,10 @@ async function readCorridors(ids,background=false,retry=false,db=null,nvKey=null
   Promise.all(ids.map(id=>road(id,retry?10000:12000))),
   data('chain-points'),chpEvidence(db),background?data('nevada-roads',db,nvKey):null
  ]);
- return roadSnapshot(bulletins,points,chp,nv);
+ const result=roadSnapshot(bulletins,points,chp,nv);
+ // A background run owns the full corridor manifest, even if a provider
+ // silently omits an entire group. Foreground requests remain scoped.
+ return background?{...result,expectedRoads:Object.keys(CORRIDOR_NAMES),approach88Expected:true}:result;
 }
 const PUBLIC_VIEWS={today:'overview',plan:'plan',more:'more',storms:'weather',overview:'overview',roads:'roads',mountains:'mountains',lifts:'lifts','lift-terrain':'lifts',cameras:'cameras',history:'history',alerts:'alerts',sources:'sources',weather:'weather',blog:'blog','live-cameras':'cameras','road-conditions':'roads','activity-log':'history','my-alerts':'alerts'};
 async function remote(url,json=false,timeout=12000){const chainText=/^https:\/\/cwwp2\.dot\.ca\.gov\/data\/d(?:3|10)\/cc\/ccStatusD(?:03|10)\.txt$/.test(url);const r=await fetch(url,{headers:{'User-Agent':/skiheavenly\.com|kirkwood\.com|northstarcalifornia\.com/.test(new URL(url).hostname)?'curl/8.7.1':'TahoeSignal/1.0 (Tahoe road conditions dashboard)','Accept':json?'application/geo+json, application/json':chainText?'text/plain':url.startsWith('https://mesonet.agron.iastate.edu/cgi-bin/request/rwis.py?')?'text/csv, application/octet-stream, */*':'text/html',...(['www.nvroads.com','prod-nv.ibi511.com'].includes(new URL(url).hostname)?{'Referer':new URL(url).origin+'/roadconditions','X-Requested-With':'XMLHttpRequest'}:{})},signal:AbortSignal.timeout(timeout)});if(!r.ok)throw Error('Source returned '+r.status);return json?r.json():chainText?decodeChainText(await r.arrayBuffer()):r.text()}
