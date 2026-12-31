@@ -225,3 +225,13 @@ test('A Kingsbury stop arrival must leave enough walk time to the car, including
  p.run("tripWorkspaceChange('returnPickup','lodge')");
  assert.equal(p.run('tripBudget.stopWalk'),'');
 });
+test('U07 date rollover is disclosed and offline trip calculations wait for refreshed evidence',async()=>{
+ const p=page({now:'2026-12-30T18:00:00Z'});await p.settle();
+ p.run("dayPlan.pick='2026-12-29';tripChoices.timingDay=dayPlan.pick;tripBudget.last='15:00';syncTripTimingDay(dayPlanDay())");
+ assert.match(p.run('priorDateNotice(dayPlanDay())'),/2026-12-29 has passed.*2026-12-30/);
+ assert.equal(p.run('tripBudget.last'),'');
+ p.run("dayPlan.pick='2026-12-31';noteOffline()");
+ assert.equal(p.run('priorDateNotice(dayPlanDay())'),'');
+ assert.equal(p.run('dayPlanDay()'),'2026-12-31');
+ assert.match(p.run("decisionPanel('heavenly','stage',dayPlanDay(),[],{badge:'Open'},{},{mode:'live'},{lifts:[]})"),/estimate withheld.*connection/);
+});
