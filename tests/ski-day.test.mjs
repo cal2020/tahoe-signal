@@ -212,3 +212,36 @@ test('hourly check cannot certify unchanged snow when dated Northstar report and
  const html=app.run('wxHourlyReceipt()');assert.match(html,/snow 5\/6/);assert.match(html,/No verified changes · comparison incomplete/);
  assert.match(html,/Dec 30 written 23″ vs undated prose 3″/);
 });
+
+test('hourly measured coverage rejects placeholders and keeps known same-stamp revisions disputed even with no prior-hour baseline',async()=>{
+ const db=database(),at=Date.parse('2026-12-30T14:12Z'),stamp=t=>new Date(t).toISOString();
+ const ids=['kirkwood','heavenly','northstar','alpine','palisades','rose'];
+ const values=['TBD','0','0.0','8–2','4-6',''];
+ const feeds=(t,corrected=false)=>({
+  retrievedAt:stamp(t),reports:ids.map((id,i)=>({
+   id,source:'https://example.org/'+id,issuedAt:stamp(corrected?t:at),observedAt:stamp(t),
+   stations:[{name:'Resort station',last24:values[i]}],
+   ...(id==='heavenly'&&t===at?{sameStampRevisions:[{issuedAt:stamp(at),stations:[{name:'Resort station',last24:'4'}]}]}:{}),
+   ...(id==='northstar'&&t===at?{sameStampRevisions:[{issuedAt:stamp(at),stations:[{name:'Resort station',last24:0}]}]}:{})
+  }))
+ });
+ const run=(t,corrected)=>captureResortHour(db,()=>feeds(t,corrected),()=>({reports:ids.map(id=>({...live(stamp(t)),id,source:'https://example.org/'+id}))}),t,()=>t);
+ const first=await run(at,false);
+ assert.equal(first.comparison.state,'baseline-missing');
+ assert.deepEqual(first.snow.map(r=>r.state),['not-reported','disputed','reported','not-reported','reported','not-reported']);
+ assert.equal(first.snow[1].sameStampConflict,true);
+ assert.equal(first.snow[2].sameStampConflict,undefined);
+ const second=await run(at+3600000,false);
+ assert.equal(second.snow[1].state,'disputed');
+ assert.equal(second.comparison.rows[1].snowComplete,false);
+ assert.equal(second.comparison.rows[1].snowChanges.length,0);
+ const third=await run(at+2*3600000,true);
+ assert.equal(third.snow[1].state,'reported');
+ assert.equal(third.comparison.rows[1].snowComplete,false,'disputed baseline is still incomplete');
+ const app=page({now:first.checkedAt});await app.settle();
+ app.run('state.latestError=false;state.latestHourly='+JSON.stringify(first));
+ const html=app.run('wxHourlyReceipt()');
+ assert.match(html,/snow 2\/6/);
+ assert.match(html,/Heavenly · snow disputed/);
+ assert.match(html,/Same report timestamp discrepancy · snowfall unverified/);
+});
