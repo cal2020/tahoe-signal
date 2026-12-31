@@ -253,12 +253,18 @@ export async function captureForecastSweep(db,fetchJSON,now=Date.now(),slot=now)
  const office=band==='upper'?discussionRotation[point.id]:null;
  // Independent failure domains: a grid failure cannot skip the discussion.
  const regional=office?stormDiscussion(office,fetchJSON,now):null;
- let result={id:point.id,band,issuedAt:null,events:0,state:'unavailable',checkedAt};
+ let result={id:point.id,band,issuedAt:null,events:0,state:'unavailable',gridState:'unavailable',warningState:'unavailable',pointState:'unavailable',pointIssuedAt:null,checkedAt};
  try{
   const brief=await forecastReadPoints(db,fetchJSON,now,[point],false);
   const r=brief.reports[0];
-  result={...result,issuedAt:r.issuedAt||null,events:r.events.length,
-   state:r.gridDisputes?.length?'disputed':!brief.historyAvailable||!forecastCaptures(r).length?'unavailable':r.alertsUnavailable||r.snowRanges.unavailable?'partial':'ok'};
+  // A warning's geographic conflict is not a missing quantitative grid;
+  // a current text forecast is not proof of an exact numeric snowfall range.
+  const gridState=r.gridDisputes?.length?'disputed':!brief.historyAvailable||!forecastCaptures(r).length?'unavailable':r.olderResponseAt?'partial':'ok';
+  const warningState=r.alerts?.some(a=>a.scopeConflict)?'disputed':r.alertsUnavailable?'unavailable':'ok';
+  const pointState=r.snowRanges.unavailable?'unavailable':'ok';
+  result={...result,issuedAt:r.issuedAt||null,events:r.events.length,gridState,warningState,pointState,pointIssuedAt:r.snowRanges.issuedAt||null,
+   ...(r.olderResponseAt?{olderResponseAt:r.olderResponseAt}:{}),
+   state:gridState==='disputed'?'disputed':gridState==='unavailable'?'unavailable':[gridState,warningState,pointState].every(s=>s==='ok')?'ok':'partial'};
  }catch{}
  if(regional){
   const d=await regional;
@@ -278,9 +284,12 @@ export async function latestForecastSweep(db,now=Date.now()){
   const rows=data.results.map(r=>JSON.parse(r.payload));
   const targets=forecastBands.flatMap(band=>forecastPoints(band).map(p=>{
    const r=rows.find(r=>r.id===p.id&&r.band===band),at=Date.parse(r?.checkedAt);
-   if(!r)return {id:p.id,band,state:'missing'};
-   const {discussion,...target}=r;
-   return {...target,state:!Number.isFinite(at)||at>now+60000||now-at>30*60000?'stale':r.state};
+   if(!r)return {id:p.id,band,state:'missing',gridState:'missing',warningState:'missing',pointState:'missing'};
+   const {discussion,...target}=r,stale=!Number.isFinite(at)||at>now+60000||now-at>30*60000;
+   // Legacy partial receipts did not record the failing dimension. Only a
+   // legacy complete check proves all three; never guess which source failed.
+   const dimension=key=>stale?'stale':target[key]??(r.state==='ok'?'ok':key==='gridState'&&r.state==='disputed'?'disputed':'not-recorded');
+   return {...target,state:stale?'stale':r.state,gridState:dimension('gridState'),warningState:dimension('warningState'),pointState:dimension('pointState')};
   }));
   const discussions=discussionOffices.map(office=>{
    const d=rows.find(r=>r.discussion?.office===office)?.discussion;
@@ -288,6 +297,8 @@ export async function latestForecastSweep(db,now=Date.now()){
    const checked=Date.parse(d.checkedAt),issue=Date.parse(d.issuedAt);
    return {...d,state:d.unavailable?'unavailable':d.stale||!Number.isFinite(checked)||checked>now+60000||now-checked>30*60000||!Number.isFinite(issue)||now-issue>18*3600000?'stale':d.comparison==='same-clock-conflict'?'disputed':'reported'};
   });
-  return {targets,count:targets.filter(r=>r.state==='ok').length,total:18,discussions,discussionCount:discussions.filter(d=>d.state==='reported').length};
+  return {targets,count:targets.filter(r=>r.state==='ok').length,total:18,
+   gridCount:targets.filter(r=>r.gridState==='ok').length,warningCount:targets.filter(r=>r.warningState==='ok').length,pointCount:targets.filter(r=>r.pointState==='ok').length,
+   discussions,discussionCount:discussions.filter(d=>d.state==='reported').length};
  }catch{return null}
 }

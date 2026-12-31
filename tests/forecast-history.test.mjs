@@ -294,3 +294,39 @@ $$`};
  assert.match(html,/27–30″ measured/);assert.match(html,/17″ bulletin magnitude · see elevation breakdown/);
  assert.match(html,/14 inches at the base, 17 inches mid-mountain, and 26 inches at the summit/);
 });
+
+test('independent forecast receipt distinguishes verified grid captures from disputed warning geography and point text',async()=>{
+ const db=database();
+ // Reproduce the live Dec 31 receipt: 18 quantitative grids are usable while
+ // 12 point-alert queries return a geographic scope contradiction.
+ const mismatch={...warning,event:'Avalanche Warning',description:'The following areas: CAZ073. * WHAT... Avalanche danger.',geocode:{UGC:['NVZ002']}};
+ for(let i=0;i<18;i++){
+  const r=await captureForecastSweep(db,feed(0,1,i<12?[warning,mismatch]:[warning]),now+i*60000);
+  assert.equal(r.gridState,'ok');assert.equal(r.pointState,'ok');
+  assert.equal(r.warningState,i<12?'disputed':'ok');assert.equal(r.state,i<12?'partial':'ok');
+ }
+ const clock=now+18*60000,receipt=await latestForecastSweep(db,clock);
+ assert.deepEqual([receipt.count,receipt.gridCount,receipt.warningCount,receipt.pointCount],[6,18,6,18]);
+ const ui=page({now:new Date(clock).toISOString()});await ui.settle();
+ ui.run('state.latestError=false;state.latestForecastSweep='+JSON.stringify(receipt));
+ assert.match(ui.run('wxHourlyReceipt()'),/NWS grid archive 18\/18 · warning checks 6\/18 · point forecasts 18\/18/);
+ const target=receipt.targets.find(r=>r.state==='partial');
+ const key='forecast-sweep:'+target.id+':'+target.band;
+ const {...legacy}=target;delete legacy.gridState;delete legacy.warningState;delete legacy.pointState;
+ db.sql.prepare('UPDATE evidence_cache SET payload=? WHERE cache_key=?').run(JSON.stringify(legacy),key);
+ const mixed=await latestForecastSweep(db,clock);
+ assert.equal(mixed.gridCount,17);assert.equal(mixed.warningCount,6);assert.equal(mixed.pointCount,17);
+ assert.equal(mixed.targets.find(r=>r.id===target.id&&r.band===target.band).gridState,'not-recorded');
+ const stale=await latestForecastSweep(db,clock+31*60000);
+ assert.deepEqual([stale.gridCount,stale.warningCount,stale.pointCount],[0,0,0]);
+});
+
+test('forecast grid outage, point-text failure and same-issue dispute remain separate from warning-source coverage',async()=>{
+ const db=database();
+ let result=await captureForecastSweep(db,url=>url.includes('/gridpoints/')&&!url.endsWith('/forecast')?{}:feed()(url),now);
+ assert.deepEqual([result.gridState,result.warningState,result.pointState,result.state],['unavailable','ok','ok','unavailable']);
+ result=await captureForecastSweep(db,url=>url.endsWith('/forecast')?{}:feed()(url),now+18*60000);
+ assert.deepEqual([result.gridState,result.warningState,result.pointState,result.state],['ok','ok','unavailable','partial']);
+ result=await captureForecastSweep(db,feed(0,2),now+36*60000);
+ assert.deepEqual([result.gridState,result.warningState,result.pointState,result.state],['disputed','ok','ok','disputed']);
+});
