@@ -151,13 +151,13 @@ export async function checkResortCameras(readPage,readImage,clock=Date.now){
   return pages.get(url);
  };
  return Promise.all(hourAreas.map(async id=>{
-  const source=hourCameraPages[id],html=await page(source);
+  const source=hourCameraPages[id],raw=await page(source),html=typeof raw==='string'?raw:'';
   const stake=['kirkwood','northstar'].includes(id)&&html.includes('//player.brownrice.com/embed/'+id+'snowstake');
   const listed=id==='alpine'?html.includes('palisadestahoe.roundshot.com/alpine/'):
    id==='palisades'?html.includes('relay.ozolio.com/pub.api?cmd=embed'):
    id==='rose'?html.includes('player.brownrice.com/snapshot/mtrose'):
    html.includes('//player.brownrice.com/embed/');
-  const row={id,source,listed,frameAt:null};
+  const row={id,source,pageState:typeof html==='string'&&html.trim()?'read':'unavailable',listed,frameAt:null};
   if(stake){
    row.snapshot='https://player.brownrice.com/snapshot/'+id+'snowstake';
    try{

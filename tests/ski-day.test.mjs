@@ -103,6 +103,8 @@ test('camera pages and JPEG retrieval stay separate from frame times and measure
  const receipt=await captureResortHour(db,()=>null,()=>null,at,()=>at,load);
  assert.equal(receipt.cameras.length,6);assert.equal(images,2);assert.equal(calls,5);
  assert.deepEqual(receipt.cameras.map(c=>c.listed),[true,true,true,false,true,false]);
+ assert.equal(receipt.cameras.find(r=>r.id==='rose').pageState,'unavailable');
+ assert.equal(receipt.cameras.find(r=>r.id==='alpine').pageState,'read');
  assert.ok(receipt.cameras.every(r=>r.frameAt===null&&!('inches' in r)));
  assert.deepEqual((await latestResortHour(db)).cameras,receipt.cameras);
  const p=page({now:new Date(at).toISOString()});await p.settle();
@@ -110,8 +112,22 @@ test('camera pages and JPEG retrieval stay separate from frame times and measure
  assert.match(p.run("wxCameraNote('northstar')"),/View snow stake.*Stake image received.*4:30 PM PT daily.*snowfall unverified/);
  assert.match(p.run("wxCameraNote('kirkwood')"),/Stake image unavailable/);
  assert.doesNotMatch(p.run("wxCameraNote('heavenly')"),/View snow stake/);
+ const hourly=p.run('wxHourlyReceipt()');
+ assert.match(hourly,/Resort cameras · 4\/6 listings verified · 1\/2 stake images received/);
+ assert.match(hourly,/Alpine Meadows<\/strong>[^]*?camera listing unverified/);
+ assert.match(hourly,/Mt\. Rose<\/strong>[^]*?camera page unavailable/);
+ assert.match(hourly,/Northstar<\/strong>[^]*?stake image received[^]*?4:30 PM PT daily/);
+ assert.match(hourly,/Image receipt does not establish the frame time, calibrated markings, or measured snowfall/);
+ assert.equal((hourly.match(/Official webcams/g)||[]).length,6);
  p.run("state.latestError=true");
+ const oldHour=p.run('wxHourlyReceipt()');
+ assert.match(oldHour,/Resort cameras · previous check · current coverage unverified/);
+ assert.doesNotMatch(oldHour,/stake image received|4:30 PM PT daily/);
  assert.doesNotMatch(p.run("wxCameraNote('northstar')"),/image received|4:30 PM PT daily/);
+ p.run('state.latestError=false;state.latestHourly.cameras.push({...state.latestHourly.cameras[0]});');
+ assert.match(p.run('wxHourlyReceipt()'),/3\/6 listings verified/);
+ p.run('delete state.latestHourly.cameras');
+ assert.match(p.run('wxHourlyReceipt()'),/Hourly resort camera checks not recorded/);
 });
 test('a full closure yesterday does not erase the last dated day with running lifts at midnight',async()=>{
  const db=database(),sample=async (day,h,states)=>{
