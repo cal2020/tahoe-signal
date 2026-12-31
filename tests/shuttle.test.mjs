@@ -170,3 +170,38 @@ test('last Kingsbury pickup includes remaining time and ignores a transfer start
  assert.match(render(),/transfer start has passed/);
  assert.doesNotMatch(render(),/Next printed departure/);
 });
+
+test('printed return constraints override both the ski window and the saved trip comparison',async()=>{
+ const p=page({now});await p.settle();
+ p.run('shuttleRead.data='+JSON.stringify(await fetchShuttleTimetable(async()=>table(rows),Date.parse(now))));
+ p.run("Object.assign(tripChoices,{area:'heavenly',base:'stage',returnPickup:'transit'});dayPlan.arrival='10:00';Object.assign(tripBudget,{park:'0',walk:'0',queue:'0',first:'09:00',startBack:'16:30',transfer:'15',reserve:'5',last:'17:00',exit:'17:30',toCar:'40'})");
+ const panel=()=>p.run("decisionPanel('heavenly','stage',dayPlanToday(),[],{badge:'Open'},{},{mode:'live'},{lifts:[]})");
+ assert.match(panel(),/data-pin-trip="[^"]*Ski-time estimate withheld.*car deadline/);
+ assert.doesNotMatch(panel(),/maximum ski window/);
+ p.run("tripBudget.exit='18:00';tripBudget.toCar='45'");
+ assert.match(panel(),/maximum ski window/);
+ for(const change of ["tripBudget.toCar='15'","tripBudget.startBack='16:45'","shuttleRead.failed=true"]){
+  p.run(change);assert.doesNotMatch(panel(),/maximum ski window/);
+ }
+});
+test('an explicit departure never inherits a target arrival or previous drive after editing',async()=>{
+ const p=page({now});await p.settle();
+ p.run("dayPlan.arrival='10:00';Object.assign(tripBudget,{park:'0',walk:'0',queue:'0',first:'09:00',transfer:'15',reserve:'5',last:'17:00',exit:'17:30',toCar:'40'});tripWorkspaceChange('departure','2026-12-30T06:30')");
+ const budget=()=>p.run("skiBudget(dayPlanToday(),[])");
+ assert.match(budget(),/Enter drive time/);assert.doesNotMatch(budget(),/maximum ski window|Estimated first ride/);
+ p.run("Object.assign(tripBudget,{drive:'180',delay:'0',cross:'130',lot:'yes'})");
+ assert.match(budget(),/maximum ski window/);
+ p.run("tripWorkspaceChange('departure','2026-12-30T07:00')");
+ for(const key of ['drive','delay','cross','lot'])assert.equal(p.run('tripBudget.'+key),'');
+ assert.doesNotMatch(budget(),/maximum ski window|Estimated lot arrival/);
+});
+test('Castle Peak closing minute and unknown holiday service cannot support a ski window',async()=>{
+ const p=page({now:'2027-01-04T18:00:00Z'});await p.settle();
+ p.run("Object.assign(tripChoices,{area:'northstar',base:'village',parkingTarget:castlePeakTarget});dayPlan.arrival='10:00';Object.assign(tripBudget,{park:'0',walk:'0',queue:'0',first:'09:00',startBack:'17:40',transfer:'15',reserve:'5',last:'19:00',exit:'20:00',toCar:'40'})");
+ const render=day=>p.run("decisionPanel('northstar','village','"+day+"',[],{badge:'Open'},{},{mode:'live'},{lifts:[]})");
+ assert.match(render('2027-01-04'),/Ski-time estimate withheld.*Castle Peak shuttle cutoff/);
+ assert.doesNotMatch(render('2027-01-04'),/maximum ski window/);
+ p.run("tripBudget.startBack='17:39'");
+ assert.match(render('2027-01-04'),/maximum ski window/);
+ assert.doesNotMatch(render('2026-12-30'),/maximum ski window/);
+});
