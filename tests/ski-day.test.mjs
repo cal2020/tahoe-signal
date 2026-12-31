@@ -272,3 +272,46 @@ test('hourly operations detects canceled and newly scheduled lifts, distinguishe
  ui.run('state.latestError=false;state.latestHourly='+JSON.stringify({...second, snow:[{id:'northstar',state:'missing'}], comparison:second.comparison}));
  const html=ui.run('wxHourlyReceipt()');assert.match(html,/Planned opening/);assert.match(html,/Same report timestamp discrepancy/);
 });
+
+test('Northstar same-clock 43 to 40 inch 48h dispute survives a failed hourly check and a fresh browser',async()=>{
+ const db=database(),start=Date.parse('2026-12-31T15:08Z'),issue='2026-12-31T14:25:00.000Z',source='https://www.northstarcalifornia.com/the-mountain/mountain-conditions/snow-and-weather-report.aspx';
+ const make=(now,value)=>({retrievedAt:new Date(now).toISOString(),reports:[{id:'northstar',source,issuedAt:issue,observedAt:new Date(now).toISOString(),stations:[{name:'Summit reporting',last24:'17',last48:value}]}]});
+ const hourly=(i,value)=>{const now=start+i*3600000;return captureResortHour(db,()=>value==null?null:make(now,value),()=>null,now,()=>now)};
+ await hourly(0,'43');
+ const changed=await hourly(1,'40');
+ assert.equal(changed.snow.find(r=>r.id==='northstar').state,'disputed');
+ assert.equal(changed.comparison.rows.find(r=>r.id==='northstar').snowChanges[0].field,'last48');
+ await hourly(2,null);
+ const recovered=await hourly(3,'40');
+ assert.equal(recovered.snow.find(r=>r.id==='northstar').state,'disputed');
+ assert.equal(recovered.comparison.rows.find(r=>r.id==='northstar').snowDisputed,true);
+ assert.equal(recovered.comparison.rows.find(r=>r.id==='northstar').snowChanges.length,0,'no duplicate transition');
+ const fresh=await withSnowHistory(db,make(start+3*3600000,'40'),start+3*3600000);
+ const report=fresh.reports[0];
+ assert.equal(report.sameStampRevisions.length,1);
+ assert.equal(report.sameStampRevisions[0].stations[0].last48,'43');
+ const ui=page({now:recovered.checkedAt});await ui.settle();
+ assert.equal(ui.run('snowStations('+JSON.stringify(report)+')')[0].last48,'Disputed');
+ assert.equal(ui.run('snowRevisionFacts('+JSON.stringify(report)+')').length,1);
+});
+test('nested same-clock alternate reading and older response remain suspect after missing hours',async()=>{
+ const db=database(),start=Date.parse('2026-12-31T15:08Z'),source='https://example.org/heavenly',issue='2026-12-31T14:25:00.000Z';
+ const hourly=(i,report)=>{const now=start+i*3600000,observedAt=new Date(now).toISOString();return captureResortHour(db,()=>report?{retrievedAt:observedAt,reports:[{id:'heavenly',source,observedAt,...report}]}:null,()=>null,now,()=>now)};
+ const stations=[{name:'Resort station',last24:'0'}];
+ await hourly(0,{issuedAt:issue,stations,sameStampRevisions:[{issuedAt:issue,source:'https://example.org/official-xml',alternateSource:true,stations:[{name:'Resort station',last24:'4'}]}]});
+ await hourly(1,null);
+ const recovered=await hourly(2,{issuedAt:issue,stations});
+ assert.equal(recovered.snow[1].state,'disputed');
+ assert.equal(recovered.comparison.rows[1].snowChanges.length,0);
+ const fresh=await hourly(3,{issuedAt:'2026-12-31T18:00:00Z',stations:[{name:'Resort station',last24:'1'}]});
+ assert.equal(fresh.snow[1].state,'reported');
+ const afterFresh=await withSnowHistory(db,{reports:[{id:'heavenly',source,issuedAt:'2026-12-31T18:00:00Z',stations:[{name:'Resort station',last24:'1'}]}]},start+3*3600000);
+ assert.equal(afterFresh.reports[0].historicalRevisions[0].earlier[0].stations[0].last24,'4');
+ assert.equal(afterFresh.reports[0].historicalRevisions[0].earlier[0].alternateSource,true);
+ assert.equal(afterFresh.reports[0].historicalRevisions[0].earlier[0].observedAt,null,'do not invent an earlier observation time');
+ await hourly(4,null);
+ const rollback=await hourly(5,{issuedAt:issue,stations});
+ assert.equal(rollback.snow[1].state,'stale');
+ assert.equal(rollback.comparison.rows[1].snowRollback.previousIssuedAt,'2026-12-31T18:00:00Z');
+ assert.equal(rollback.comparison.rows[1].snowComplete,false);
+});
