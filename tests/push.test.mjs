@@ -105,3 +105,57 @@ test('snow alerts ignore conflicting values under the same report timestamp',()=
  const w={kind:'snow',area:'heavenly'},v=pushSnapshot(w,{snow:{reports:[r]}},Date.parse('2026-12-30T18:00:00Z'));
  assert.deepEqual(v,{'Resort station Storm snow':'10″'});assert.equal(pushChange(w,{'Resort station 24h snow':'4″','Resort station Overnight':'4″','Resort station Storm snow':'10″'},v),null);
 });
+test('A05 two devices stay independent when one changes topic, pauses or unsubscribes after reservation',async()=>{
+ for(const action of ['disable','pause','change']){
+  const e=env(),second={...subscription,endpoint:subscription.endpoint+'-two'};
+  assert.equal((await register(e)).status,200);
+  assert.equal((await pushAPI(req('subscribe',{subscription:second,watches:[watch]},other),e)).status,200);
+  let now=Date.UTC(2026,11,30,15),sent=[];
+  const send=async(_,s)=>{sent.push(s.endpoint);return {state:'accepted'}};
+  await runPushCycle(e,()=>freshRoad(now,'chains','Chains required'),now,send,true);
+  now+=300001;
+  const batch=e.DB.batch.bind(e.DB);let edited=false;
+  e.DB.batch=async statements=>{
+   const result=await batch(statements);
+   if(!edited&&e.DB.sql.prepare("SELECT count(*) n FROM push_devices WHERE delivery_state='attempted'").get().n===2){
+    edited=true;
+    const response=await pushAPI(action==='disable'?req('disable',{}):req('subscribe',{subscription,watches:action==='pause'?[]:[watch2]}),e);
+    assert.equal(response.status,200);
+   }
+   return result;
+  };
+  const run=await runPushCycle(e,()=>freshRoad(now,'clear','No restrictions'),now,send,true);
+  assert.equal(edited,true);assert.deepEqual(sent,[second.endpoint]);assert.equal(run.attempted,1);
+  assert.equal(e.DB.sql.prepare('SELECT SUM(daily_count) total FROM push_devices').get().total,1);
+  assert.equal(e.DB.sql.prepare('SELECT COUNT(*) n FROM email_outbox').get().n,0);
+ }
+});
+test('A07 parking timing follows a synthetic notification from feed capture through browser receipt',async t=>{
+ const {page}=await import('./page-harness.mjs');
+ const e=env(),start=Date.parse('2026-12-30T07:30:00-08:00');
+ let now=start-300001,full=false,payload;
+ t.mock.method(Date,'now',()=>now);
+ await register(e,[{kind:'parking',area:'heavenly',point:''}]);
+ const read=()=>[{id:'heavenly',relay:{observedAt:new Date(now).toISOString()},latestParking:{text:full?'Lot full':'Lot open',publishedAt:new Date(now).toISOString()}}];
+ const send=async(_,sub,p)=>{payload=p;return {state:'accepted'}};
+ await runPushCycle(e,read,now,send,true);
+ full=true;now=start;
+ const result=await runPushCycle(e,read,now,send,true);
+ assert.equal(result.accepted,1);assert.equal(payload.parking.area,'heavenly');
+ const p=page({now:'2026-12-30T16:00:00Z'});await p.settle();
+ const verdict=r=>p.run("parkingTimingText("+JSON.stringify(r)+",'2026-12-30T07:45')");
+ assert.match(verdict(null),/unverified/);
+ for(const [minutes,expected]of [[20,/5 min late/],[10,/5 min to act/],[15,/at the deadline/]]){
+  const events={},entries=new Map(),shown=[];let work;
+  const self={location:{origin},addEventListener:(n,f)=>events[n]=f,registration:{showNotification:async title=>shown.push(title)}};
+  const caches={open:async()=>({match:async key=>entries.get(key)?.clone(),put:async(key,r)=>entries.set(key,r)})};
+  now=start+minutes*60000;
+  vm.runInNewContext(PUSH_SERVICE_WORKER,{self,clients:{matchAll:async()=>[]},caches,Response,Date,URL});
+  events.push({data:{json:()=>payload},waitUntil:p=>work=p});await work;
+  const record=await entries.get('/local-parking-heavenly').clone().json();
+  assert.equal(record.receivedAt,now);assert.equal(record.capturedAt,start);assert.equal(record.processedAt,start);assert.equal(record.dispatchedAt,start);
+  assert.match(verdict(record),expected);assert.match(verdict({...record,receivedAt:start-1}),/unverified/);
+  assert.deepEqual(shown,['Tahoe Signal']);
+  assert.equal(record.body,undefined);
+ }
+});

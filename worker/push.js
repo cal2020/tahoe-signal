@@ -178,13 +178,20 @@ export async function runPushCycle(env,readFeed,now=Date.now(),send=sendDevicePu
   // A device that watches nothing and has never been reached gives its place back.
   await pushRun(db,"DELETE FROM push_devices WHERE watches='[]' AND last_accepted IS NULL AND created<?",now-PUSH_IDLE_DAYS*86400000);
   const devices=await pushRows(db,'SELECT * FROM push_devices ORDER BY COALESCE(last_checked,created),created LIMIT ?',PUSH_LIMIT);if(!devices.length){await pushRun(db,"UPDATE push_poll SET state='idle',last_completed=? WHERE id='push' AND lease=?",now,lease);return {state:'idle',devices:0}}
-  const watches=devices.flatMap(d=>JSON.parse(d.watches)),has=k=>watches.some(w=>w.kind===k),feeds={};
+  const watches=devices.flatMap(d=>JSON.parse(d.watches)),has=k=>watches.some(w=>w.kind===k),feeds={},captured={};
   // Shared source reads: snow and forecasts are staggered, and no feed is fetched for an unwatched category.
   const forecastDue=force||minute%30===10,snowDue=force||minute%15===5,liftDue=force||(!forecastDue&&!snowDue);
   const needs={roads:has('road'),resorts:has('access')||watches.some(w=>w.kind==='parking'&&!['rose','alpine'].includes(w.area)), 'lift-terrain':liftDue&&(has('lifts')||has('terrain')),snow:snowDue&&(has('snow')||watches.some(w=>w.kind==='parking'&&['rose','alpine'].includes(w.area))),'mountain-forecast':forecastDue&&has('forecast')};
-  await Promise.all(Object.entries(needs).filter(([,v])=>v).map(async([key])=>{try{feeds[key]=await readFeed(key)}catch{}}));
+  await Promise.all(Object.entries(needs).filter(([,v])=>v).map(async([key])=>{try{feeds[key]=await readFeed(key);captured[key]=Date.now()}catch{}}));
   const receipts=[],claims=[],jobs=[];let accepted=0,attempted=0,checked=0;
-  for(const d of devices){let baseline=JSON.parse(d.baseline),changes=[],seen=false;for(const w of JSON.parse(d.watches)){const key=JSON.stringify(w),next=pushSnapshot(w,feeds,now);if(!next)continue;seen=true;const previous=baseline[key],change=pushChange(w,previous,next,now);if(change)changes.push(change);if(previous&&!change&&['snow','forecast'].includes(w.kind)){baseline[key]=Object.fromEntries(Object.entries(next).map(([k,v])=>[k,previous[k]??v]))}else if(previous&&!change&&w.kind==='road')baseline[key]={...next,report:lastToldReport(previous.report,next.report)};else baseline[key]=previous&&!['road','forecast','snow'].includes(w.kind)?{...previous,...next}:next}if(!seen)continue;
+  for(const d of devices){let baseline=JSON.parse(d.baseline),changes=[],seen=false;for(const w of JSON.parse(d.watches)){const key=JSON.stringify(w),next=pushSnapshot(w,feeds,now);if(!next)continue;seen=true;const previous=baseline[key],change=pushChange(w,previous,next,now);if(change){
+    if(w.kind==='parking'){
+     const mountain=['rose','alpine'].includes(w.area);
+     const published=mountain?null:feeds.resorts?.find(r=>r.id===w.area)?.latestParking?.publishedAt;
+     change.parking={area:w.area,publishedAt:published||null,capturedAt:captured[mountain?'snow':'resorts'],processedAt:Date.now()};
+    }
+    changes.push(change);
+   }if(previous&&!change&&['snow','forecast'].includes(w.kind)){baseline[key]=Object.fromEntries(Object.entries(next).map(([k,v])=>[k,previous[k]??v]))}else if(previous&&!change&&w.kind==='road')baseline[key]={...next,report:lastToldReport(previous.report,next.report)};else baseline[key]=previous&&!['road','forecast','snow'].includes(w.kind)?{...previous,...next}:next}if(!seen)continue;
    checked++;const activeWindow=now-d.daily_window<86400000,day=activeWindow?d.daily_window:now,count=activeWindow?d.daily_count:0;if(changes.length&&count<PUSH_DAILY&&attempted>=PUSH_SENDS)continue;const eligible=changes.length>0&&count<PUSH_DAILY;
    if(eligible)attempted++;
    claims.push(pushStmt(db,"UPDATE push_devices SET baseline=?,last_checked=?,daily_window=?,daily_count=?,delivery_state=CASE WHEN ? THEN 'attempted' WHEN ? THEN 'rate_limited' ELSE delivery_state END WHERE id=? AND revision=?",JSON.stringify(baseline),now,day,count+(eligible?1:0),+eligible,+(changes.length>0&&!eligible),d.id,d.revision));jobs.push({d,changes,eligible});
@@ -192,13 +199,25 @@ export async function runPushCycle(env,readFeed,now=Date.now(),send=sendDevicePu
   // Atomic baseline/attempt reservation, then delivery. A crash after reservation
   // does not replay an uncertain OS notification or consume email quota.
   const results=claims.length?await db.batch(claims):[];
-  await Promise.all(jobs.map(async({d,changes,eligible},i)=>{if(!results[i]?.meta?.changes||!eligible)return;const urgent=c=>/→\s*(?:closed|hold|on hold|blocked)|road closed/i.test(c.body);
+  // Preferences may change while the batch is committing. Re-read just the
+  // reserved devices immediately before dispatch, including endpoint rotation.
+  const reserved=jobs.filter((j,i)=>j.eligible&&results[i]?.meta?.changes);
+  const live=reserved.length?await db.batch(reserved.map(({d})=>pushStmt(db,
+   'SELECT id FROM push_devices WHERE id=? AND revision=? AND subscription=? AND last_checked=?',d.id,d.revision,d.subscription,now))):[];
+  await Promise.all(reserved.map(async({d,changes},i)=>{
+   if(!live[i]?.results?.length){
+    // If a new preference revision won, no delivery was attempted. Restore
+    // only this reservation, never the counter for a later polling cycle.
+    receipts.push(pushStmt(db,"UPDATE push_devices SET daily_count=max(0,daily_count-1),delivery_state='superseded' WHERE id=? AND last_checked=? AND delivery_state='attempted'",d.id,now));
+    return;
+   }
+   const urgent=c=>/→\s*(?:closed|hold|on hold|blocked)|road closed/i.test(c.body);
    changes.sort((a,b)=>Number(urgent(b))-Number(urgent(a)));
-   const first=changes[0],outcome=await send(env,JSON.parse(d.subscription),{title:'Tahoe Signal',body:first.body+(changes.length>1?' · '+(changes.length-1)+' more watch changes':''),url:changes.length>1&&!urgent(first)?'/#alerts':first.url});
-   if(outcome.state==='expired')receipts.push(pushStmt(db,'DELETE FROM push_devices WHERE id=? AND subscription=?',d.id,d.subscription));else receipts.push(pushStmt(db,"UPDATE push_devices SET delivery_state=?,last_accepted=CASE WHEN ?='accepted' THEN ? ELSE last_accepted END WHERE id=? AND subscription=?",outcome.state,outcome.state,now,d.id,d.subscription));if(outcome.state==='accepted')accepted++;
+   const first=changes[0],outcome=await send(env,JSON.parse(d.subscription),{title:'Tahoe Signal',...(first.parking?{parking:{...first.parking,dispatchedAt:Date.now()}}:{}),body:first.body+(changes.length>1?' · '+(changes.length-1)+' more watch changes':''),url:changes.length>1&&!urgent(first)?'/#alerts':first.url});
+   if(outcome.state==='expired')receipts.push(pushStmt(db,'DELETE FROM push_devices WHERE id=? AND subscription=? AND revision=?',d.id,d.subscription,d.revision));else receipts.push(pushStmt(db,"UPDATE push_devices SET delivery_state=?,last_accepted=CASE WHEN ?='accepted' THEN ? ELSE last_accepted END WHERE id=? AND subscription=? AND revision=?",outcome.state,outcome.state,now,d.id,d.subscription,d.revision));if(outcome.state==='accepted')accepted++;
   }));
   await db.batch([...receipts,pushStmt(db,"UPDATE push_poll SET last_completed=?,state='ok' WHERE id='push' AND lease=?",now,lease)]);
-  return {state:'ok',devices:devices.length,checked,attempted,accepted,tests}
+  return {state:'ok',devices:devices.length,checked,attempted:live.filter(r=>r.results?.length).length,accepted,tests}
  }catch{await pushRun(db,"UPDATE push_poll SET state='failed' WHERE id='push' AND lease=?",lease).catch(()=>{});return {state:'failed'}}
 }
 export const PUSH_SERVICE_WORKER=`async function testReceipt(stage,at){
@@ -212,4 +231,18 @@ export const PUSH_SERVICE_WORKER=`async function testReceipt(stage,at){
   for(const client of await clients.matchAll({type:'window',includeUncontrolled:true}))client.postMessage?.({type:'tahoe-test-receipt'});
  }catch{}
 }
-self.addEventListener('install',event=>event.waitUntil(self.skipWaiting()));self.addEventListener('activate',event=>event.waitUntil(clients.claim()));self.addEventListener('push',event=>{let p={};try{p=event.data?.json()||{}}catch{}const url=new URL(typeof p.url==='string'?p.url:'/#alerts',self.location.origin);const testAt=p.title==='Tahoe Signal test'?Date.now():null;event.waitUntil(self.registration.showNotification(typeof p.title==='string'?p.title:'Tahoe Signal',{body:typeof p.body==='string'?p.body:'A watched Tahoe condition changed. Open Tahoe Signal for details.',icon:'/tahoe-icon.svg',tag:'tahoe-background-'+Date.now(),data:{testAt,url:url.origin===self.location.origin?url.href:self.location.origin+'/#alerts'}}).then(()=>testReceipt('display',testAt)))});self.addEventListener('notificationclick',event=>{event.notification.close();event.waitUntil((async()=>{await testReceipt('opened',event.notification.data?.testAt);const url=new URL(event.notification.data?.url||'/#alerts',self.location.origin);if(url.origin!==self.location.origin)return;const list=await clients.matchAll({type:'window',includeUncontrolled:true});for(const client of list){if(new URL(client.url).origin===url.origin){await client.navigate(url.href);await client.focus();return}}await clients.openWindow(url.href)})())});`;
+let parkingQueue=Promise.resolve();
+function parkingReceipt(timing,receivedAt){
+ if(!timing||typeof caches==='undefined'||!['heavenly','kirkwood','northstar','palisades','alpine','rose'].includes(timing.area))return;
+ const {area,publishedAt,capturedAt,processedAt,dispatchedAt}=timing;
+ if(![capturedAt,processedAt,dispatchedAt,receivedAt].every(Number.isFinite)||capturedAt>processedAt||processedAt>dispatchedAt)return;
+ parkingQueue=parkingQueue.then(async()=>{
+  const cache=await caches.open('tahoe-parking-receipts'),key='/local-parking-'+area;
+  const prior=await cache.match(key);
+  if(prior&&(await prior.json()).dispatchedAt>=dispatchedAt)return;
+  await cache.put(key,new Response(JSON.stringify({area,publishedAt,capturedAt,processedAt,dispatchedAt,receivedAt})));
+  for(const client of await clients.matchAll({type:'window',includeUncontrolled:true}))client.postMessage?.({type:'tahoe-parking-receipt'});
+ }).catch(()=>{});
+ return parkingQueue;
+}
+self.addEventListener('install',event=>event.waitUntil(self.skipWaiting()));self.addEventListener('activate',event=>event.waitUntil(clients.claim()));self.addEventListener('push',event=>{const receivedAt=Date.now();let p={};try{p=event.data?.json()||{}}catch{}const url=new URL(typeof p.url==='string'?p.url:'/#alerts',self.location.origin);const testAt=p.title==='Tahoe Signal test'?Date.now():null;event.waitUntil(Promise.all([parkingReceipt(p.parking,receivedAt),self.registration.showNotification(typeof p.title==='string'?p.title:'Tahoe Signal',{body:typeof p.body==='string'?p.body:'A watched Tahoe condition changed. Open Tahoe Signal for details.',icon:'/tahoe-icon.svg',tag:'tahoe-background-'+Date.now(),data:{testAt,url:url.origin===self.location.origin?url.href:self.location.origin+'/#alerts'}}).then(()=>testReceipt('display',testAt))]))});self.addEventListener('notificationclick',event=>{event.notification.close();event.waitUntil((async()=>{await testReceipt('opened',event.notification.data?.testAt);const url=new URL(event.notification.data?.url||'/#alerts',self.location.origin);if(url.origin!==self.location.origin)return;const list=await clients.matchAll({type:'window',includeUncontrolled:true});for(const client of list){if(new URL(client.url).origin===url.origin){await client.navigate(url.href);await client.focus();return}}await clients.openWindow(url.href)})())});`;
