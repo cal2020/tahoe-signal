@@ -378,6 +378,22 @@ test('archived CHP coverage transitions are separate from incident removal',asyn
  assert.match(changes(gap,line),/Incident clearance remains unverified/);
  assert.doesNotMatch(changes(gap,line),/No longer listed/);
 });
+test('Dec 30 US-50 intermittent listing while CHP coverage is partial does not duplicate warnings',async t=>{
+ clock(t);const DB=database();
+ const oldIncident=dispatch('261228TK0022','50','US50 E / SLY PARK RD OFR');
+ const steady=dispatch('261228SA0914','50','13561 US50');
+ const report=bulletin('50','closure','Closed east of Kyburz due to spinouts');
+ const check=async(rows,gaps=[])=>{advance(DB);return runMonitor({DB},async()=>roadSnapshot([report],checkpoints(now,allClear()),dispatchFeed(rows,gaps)))};
+ await check([steady,oldIncident]);
+ assert.equal((await check([steady],['SACC'])).changes,0);
+ const saved=DB.sql.prepare("SELECT * FROM road_state WHERE road='50'").get();
+ assert.match(saved.report,/Prior incident unverified · CHP 261228TK0022/);
+ assert.equal(saved.status,'closure');
+ assert.equal((await check([steady,oldIncident])).changes,0);
+ assert.equal(DB.sql.prepare("SELECT COUNT(*) n FROM road_events WHERE kind='change'").get().n,0);
+ assert.equal((await check([steady])).changes,1,'complete listing removal recorded, not a reopening');
+});
+
 test('a single CHP omission remains historical and never repeats a US-50 alert',async t=>{
  clock(t);
  const {reconcileChpHistory,fetchChpIncidents}=await import('../worker/chp.js');
