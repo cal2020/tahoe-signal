@@ -14,6 +14,18 @@ const inventory={
  'SR-88':new Set([79546])
 };
 const excluded=new Set([79239,79241,79242,79243,79283,79284,79285,79286,79287,79288,79291,79306,79307,79308,79451,79462,79463,79464,79471,79537,79547,79548,79549,79569,79570,79571,79572,79573,79586,79587,79589,79593,79594]);
+// The Dec 31 9:30 AM PT official list added five US-50 sections east of
+// Fallon (the preceding segment ends at Sand Mountain). Exclude only these
+// reviewed identities AND exact endpoint labels; Reno is a dispatch region,
+// not the western Tahoe/Carson travel corridor. New or repurposed IDs still
+// require review instead of silently dropping a possible in-scope section.
+const eastOfFallon=new Map([
+ [79631,'From Sand Mountain to SR-839'],
+ [79632,'From SR-839 to SR-121'],
+ [79633,'From SR-121 to Mile Marker CH-77'],
+ [79634,'From Mile Marker CH-77 to Mile Marker CH-98'],
+ [79635,'From Mile Marker CH-98 to Lander County Line']
+]);
 const arr=x=>Array.isArray(x)?x:[];
 const clean=x=>typeof x==='string'?x.replace(/<[^>]*>/g,' ').replace(/&nbsp;/gi,' ').replace(/&amp;/gi,'&').replace(/\s+/g,' ').trim():'';
 const clockFormat=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Los_Angeles',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
@@ -36,7 +48,7 @@ function segmentScope(r){
  if(!['I-80','I-580','US-395','US-50','SR-88'].includes(route))return null;
  const id=Number(r.id??r.DT_RowId);
  for(const [key,roster] of Object.entries(inventory))if(roster.has(id))return key;
- return excluded.has(id)?null:'review';
+ return excluded.has(id)||route==='US-50'&&eastOfFallon.get(id)===clean(r.description)?null:'review';
 }
 const allLanes=/\ball (?:\d+ )?(?:travel )?lanes (?:are )?(?:blocked|closed)\b/i;
 function closureScope(r){
