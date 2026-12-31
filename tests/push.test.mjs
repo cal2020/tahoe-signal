@@ -77,10 +77,13 @@ test('queued test reaches simulated browser and records display and click indepe
   events.push({data:{json:()=>payload},waitUntil:p=>work=p});await work;
   return {state:'accepted',status:201};
  });
- const read=async()=> (await entries.get('/local-push-test').clone().json()).stage;
+ const read=async()=> {const receipt=await entries.get('/local-push-test').clone().json();assert.equal(receipt.at,queued.testAt);return receipt.stage;};
  assert.equal(sent.accepted,1);assert.equal(await read(),'display');assert.equal(opened.length,0);
  events.notificationclick({notification:{close(){},data:shown.data},waitUntil:p=>work=p});await work;
  assert.equal(await read(),'opened');assert.deepEqual(opened,[origin+'/#alerts']);
+ // A prior queued message can be displayed late but cannot replace a newer proof.
+ events.push({data:{json:()=>({title:'Ridgepop test',testAt:queued.testAt-600000,url:'/#alerts'})},waitUntil:p=>work=p});await work;
+ assert.equal(await read(),'opened');
 });
 test('subscription rotation isolates queued tests and receipts while preserving cooldown',async()=>{
  for(const phase of ['queued','sending','accepted']){
