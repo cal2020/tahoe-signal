@@ -76,7 +76,8 @@ export function scopedRoadReport(id,body){
    accepted.push(s);
   }
  }
- const report=accepted.join('\n')||(omitted||ambiguous?'No Tahoe segment restriction is verified from this report. Check the full official source and QuickMap.':'No traffic restrictions are reported for this area.');
+ if(!accepted.length&&!omitted&&!ambiguous)return {report:'No usable highway bulletin. Verify with Caltrans.',status:'unavailable',omitted,ambiguous};
+ const report=accepted.join('\n')||'No Tahoe segment restriction is verified from this report. Check the full official source and QuickMap.';
  return {report:ambiguous?report+'\nSome mixed-region notices were not verified for Tahoe; check the full official source.':report,status:routeStatus(report+((ambiguous||!accepted.length&&omitted)?' not verified':'')),omitted,ambiguous};
 }
 // Downstream return notices are not resort-access restrictions. Preserve only
@@ -85,8 +86,30 @@ export function scopedReturnReport(id,body){
  if(!['80','50'].includes(id))return null;
  const matched=/\b(?:West Sacramento|Sacramento|Yolo|Solano|Vacaville|Fairfield|Davis|Vallejo|Roseville|Auburn|Carquinez|Cordelia|Rancho Cordova|Folsom|El Dorado Hills|Placerville|Reed Ave|Yolo\/Napa)\b/i;
  const unrelated=/\b(?:Richmond|Oakland|Berkeley|Emeryville|San Francisco|Bay Bridge)\b/i;
- const lines=[];let direction='';for(const raw of String(body).split(/\n+/)){let s=raw.trim();const heading=s.match(/^(\*\*For (?:Eastbound|Westbound|Northbound|Southbound) Traffic:)\s*/i);if(heading){direction=heading[1];s=s.slice(heading[0].length)}if(/^\[/.test(s)){direction='';s=s.replace(/^\[[^\]]+\]\s*/, '')}if(!matched.test(s)||unrelated.test(s)||unresolvedTemplate(s))continue;lines.push((direction?direction+' ':'')+s)}
+ const lines=[];let direction='',notice='';
+ function flush(){
+  if(matched.test(notice)&&!unrelated.test(notice)&&!unresolvedTemplate(notice))lines.push((direction?direction+' ':'')+notice);
+  notice='';
+ }
+ for(const raw of String(body).split(/\n+|(?=\[(?:IN|BUSINESS|CAPITAL))/i)){
+  let s=raw.trim();
+  if(/^\[/.test(s)){flush();direction='';s=s.replace(/^\[[^\]]+\]\s*/, '')}
+  const heading=s.match(/^(\*\*For (?:Eastbound|Westbound|Northbound|Southbound) Traffic:)\s*/i);
+  if(heading){flush();direction=heading[1];s=s.slice(heading[0].length)}
+  if(!s)continue;
+  if((beginsNotice.test(s)||/^The |^(?:I|US|SR)[- ]?\d+ /i.test(s)&&!/(?:of|at|from|to|near|on)$/i.test(notice))&&!/^is closed\b/.test(s))flush();
+  notice+=(notice?' ':'')+s;
+ }
+ flush();
  return {report:lines.join('\n')||'No geographically matched downstream bulletin notice. Verify Caltrans and CHP; not an all-clear.',status:lines.length?routeStatus(lines.join('\n')):'report'};
+}
+
+// The monitor combines CHP and Caltrans. Keep CHP tickets in their own UI.
+export function archivedValleyNotice(row){
+ const prefix='Caltrans downstream bulletin · ';
+ if(!row?.report?.startsWith(prefix)||row.status==='unavailable')return null;
+ const report=row.report.slice(prefix.length).split(/\n(?:CHP |Incomplete CHP |Prior incident unverified)/)[0].trim();
+ return report?{report,status:routeStatus(report),fetchedAt:row.observed}:null;
 }
 
 export const roadStatusWords={hold:'traffic held',clear:'no restrictions',chains:'chain controls',closure:'closure reported',advisory:'advisory',report:'report updated',unavailable:'unavailable'};

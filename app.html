@@ -2260,6 +2260,24 @@ function southern89Only(row){
  }
  return seen;
 }
+function valleyChecks(roads){
+ if(tripChoices.approach!=='west')return [];
+ const ids=roads.filter(id=>id==='80'||id==='50');
+ if(ids.includes('50')&&['vallejo','fairfield','vacaville','davis','bayarea','oakland','sf'].includes(tripRouteAnchor(tripOriginArea(tripChoices.origin))))ids.push('80');
+ return ids.map(id=>{
+  const row=state.roads?.find(r=>r.id===id),notice=row?.returnReport;
+  const current=!row?.failedRefresh&&!row?.stale&&row?.fetchedAt&&notice?.report&&mapFresh(notice.fetchedAt,10)&&!notice.report.startsWith('No geographically matched');
+  return {id,name:info[id].label+' valley',notice:current?notice:null};
+ });
+}
+function valleyMarkup(roads){
+ const rows=valleyChecks(roads);
+ if(!rows.length)return '';
+ return '<section data-valley><h3>Valley approach and return</h3><small>Check both directions. Some notices may be beyond your turnoff.</small>'+rows.map(({id,name,notice})=>
+  '<p><strong>'+esc(name)+'</strong> · '+(notice?esc(dateTime(notice.fetchedAt)):'No current matching bulletin. Conditions unknown.')+'</p>'+
+  (notice?notice.report.split('\n').map(line=>'<p>'+esc(line.replace(/^\*\*For (\w+bound) Traffic:/i,'$1 ·'))+'</p>').join(''):'')+
+  '<a class="textlink" href="https://roads.dot.ca.gov/?roadnumber='+id+'" target="_blank" rel="noopener">Check Caltrans '+esc(info[id].label)+'</a>').join('')+'</section>';
+}
 function tripRoadGate(roads,area){
  const urgent=[],unverified=[],controls=[];
  const nv=supplementalState.nevada;
@@ -2282,6 +2300,11 @@ function tripRoadGate(roads,area){
    if(vehicle||['chains','advisory','report'].includes(h.tone))controls.push(name+(vehicle?' (check vehicle limits and exceptions)':''));
    if(fail||!g?.segments?.length||g.segments.some(r=>nvStale(r)||nvUnknown(r))){const listed=nvListedHeadline(g,fail);unverified.push(name+(listed?' ('+listed.label+')':''))}
   }
+ }
+ for(const {name,notice} of valleyChecks(roads)){
+  if(!notice)unverified.push(name);
+  else if(['closure','hold'].includes(notice.status))urgent.push(name+' (check direction)');
+  else controls.push(name+' (check direction)');
  }
  if(!roads.length)return 'Choose an approach to check the road corridors.';
  return [...(urgent.length?['Closure or hold reported on '+urgent.join(', ')+'. Verify the exact segment; do not assume passage.']:[]),...(controls.length?['Restrictions or advisories: '+controls.join(', ')+'.']:[]),...(unverified.length?['Unverified coverage: '+unverified.join(', ')+'.']:[]),...(!urgent.length&&!controls.length&&!unverified.length?['No closure flagged in tracked reports; connecting roads and future conditions are unverified.']:[])].join(' ');
@@ -2498,7 +2521,7 @@ function tripBriefMarkup(area,base,day){
   '<div><article class="card trip-box" data-refresh-anchor="trip-roads"><div class="eyebrow">Roads now</div><h2>Approach to '+esc(lodge)+'</h2>'+tripTravelTime(day)+'<p class="op-note">These are current reports for selected corridors. Check the segments and direction for your drive. Other connecting roads may be unmonitored.</p>'+
   (roads.includes('89')&&tripNorth89Only(area)?'<p>Northern SR-89 approach. Emerald Bay and Bliss are south of these ski access turnoffs. Check every restriction’s location.</p>':'')+
   (tripChoices.approach==='lake'&&lakeTripCorridors(area,base,tripRouteAnchor(tripOriginArea(tripChoices.origin)))?'<p>Candidate access corridors for your starting area, including possible routes around the lake. Not a detour recommendation.</p>':'')+
-  roads.map(id=>tripRoadMarkup(id,tripNorth89Only(area))).join('')+
+  roads.map(id=>tripRoadMarkup(id,tripNorth89Only(area))).join('')+valleyMarkup(roads)+
   '<div class="op-actions"><a class="btn" data-trip-directions href="'+esc(route)+'" target="_blank" rel="noopener">Directions in Google Maps</a>'+(tripChoices.origin.trim()?'<a class="btn light" data-trip-return-directions href="'+esc(tripDirections(area,base,tripChoices.origin,true))+'" target="_blank" rel="noopener">Return drive</a>':'')+'<button class="textlink" type="button" data-go="roads">All road reports</button></div><small>Verify both route directions and the lot pin in Maps. These links do not confirm an open road, a shuttle or a drive time.</small>'+
   '<small>'+esc(tripOriginExplanation())+' This is a corridor-based trip check, not a navigation or travel-time engine. Google Maps computes the actual route and traffic ETA.</small>'+
   '<div class="op-actions"><a class="textlink" href="https://quickmap.dot.ca.gov/" target="_blank" rel="noopener">Caltrans QuickMap</a><a class="textlink" href="https://www.nvroads.com/roadconditions" target="_blank" rel="noopener">Nevada 511</a></div></article></div></div>';
