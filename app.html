@@ -2554,9 +2554,7 @@ function tripRoadMarkup(id,northern=false){
   if(tripCaCurrent(row)&&row.report){
    summary=roadStatusLabel(row)||summary;detail=roadEvidence(row);const limits=vehicleNotices(row);if(limits.length){summary+=' · Check vehicle limits';detail='<strong>Vehicle rules and exceptions</strong>'+limits.map(x=>'<p>'+esc(x)+'</p>').join('')+detail}urgent=['chains','closure','hold'].includes(row.status);
    if(id==='89'&&northern){
-    const local=(row.points||[]).filter(p=>/Truckee|Olympic Valley|Squaw Valley|Alpine Meadows|Tahoe City/i.test(p.name));
-    const controls=[...new Set(local.map(p=>p.status))].map(code=>{const count=local.filter(p=>p.status===code).length;return code+' at '+count+' checkpoint'+(count===1?'':'s')}).join(' · ');
-    summary='Truckee approach · '+(controls||'local checkpoints unconfirmed')+' · Full SR-89 bulletin · '+summary+(/Emerald Bay|Bliss/i.test(summary+' '+row.report)?' (Emerald Bay and Bliss are south of this approach)':'');
+    summary=northern89Summary(row,summary);
    }
   }else if(row?.controlGap){summary='Status unknown · prior restriction unverified';detail=roadEvidence(row);urgent=true}
   else if(row?.status==='loading')summary='Checking Caltrans…';
@@ -2771,6 +2769,16 @@ function southern89Only(row){
   return false;
  }
  return seen;
+}
+// Keep the full corridor restriction visible, but distinguish an explicitly
+// southern closure from the Truckee-to-ski-turnoffs approach. Neither a
+// partial local checkpoint list nor a geographically separate closure
+// establishes that the northern approach is open.
+function northern89Summary(row,summary){
+ const local=(row.points||[]).filter(p=>/Truckee|Olympic Valley|Squaw Valley|Alpine Meadows|Tahoe City/i.test(p.name));
+ const controls=[...new Set(local.map(p=>p.status))].map(code=>{const count=local.filter(p=>p.status===code).length;return code+' at '+count+' checkpoint'+(count===1?'':'s')}).join(' · ');
+ const southern=['closure','hold'].includes(row.status)&&southern89Only(row);
+ return 'Truckee approach · '+(controls||'local checkpoints unconfirmed')+' · Full SR-89 bulletin · '+summary+(southern?' (reported closure or hold is south of this approach; northern access not confirmed)':/Emerald Bay|Bliss/i.test(summary+' '+row.report)?' (Emerald Bay and Bliss are south of this approach; check other restrictions separately)':'');
 }
 function valleyChecks(roads){
  if(tripChoices.approach!=='west')return [];
@@ -5388,7 +5396,9 @@ function sixAreaTable(mode='today'){
   const windText=wind.length?'<span class="wx-flag">'+wind.length+' affected</span>'+wxSmall(liftOlder(r)?'Previous report':'Wind status'):point?.windSpeed&&!supplementalState.forecast?.failed&&!c.point.stale&&mapFresh(c.point.issuedAt,720)?esc(point.windSpeed)+wxSmall('Forecast'):'—';
   const routes={heavenly:['50','207'],kirkwood:['88'],northstar:['80','267'],alpine:['80','89'],palisades:['80','89'],rose:['28','SR-28','431']}[id];
   let approach=routes.map(k=>{const road=Object.hasOwn(info,k)?tripCaRow(k):null;
-   if(road)return '<button data-road="'+k+'">'+esc(info[k].label+(k==='28'?' · CA':''))+'</button> '+esc(tripCaCurrent(road)?plainChainLabel(roadStatusLabel(road))+(road.pointOnly&&!road.bulletinMissing?' · Bulletin unverified':''):road.status==='loading'?'Checking…':'Unverified');
+   if(road){const current=tripCaCurrent(road),summary=current?plainChainLabel(roadStatusLabel(road))+(road.pointOnly&&!road.bulletinMissing?' · Bulletin unverified':''):road.status==='loading'?'Checking…':'Unverified';
+    return '<button data-road="'+k+'">'+esc(info[k].label+(k==='28'?' · CA':''))+'</button> '+esc(current&&k==='89'&&['alpine','palisades'].includes(id)?northern89Summary(road,summary):summary);
+   }
    const nv=supplementalState.nevada,g=nv?.data?.groups?.find(x=>x.route===(k.startsWith('SR-')?k:'SR-'+k)),segments=g?.segments||[];
    const nvSummary=!nv?.data||nv.failed||!mapFresh(nv.data.retrievedAt,30)||g?.unavailable||!segments.length?'Unverified':nvDisplayLabel(g,false);
    return '<button data-go="roads">NV-'+k.replace(/^SR-/,'')+'</button> '+esc(nvSummary);
@@ -5396,7 +5406,7 @@ function sixAreaTable(mode='today'){
   if(compare)approach+='<small><button data-plan-resort="'+id+'">Check arrival &amp; parking</button></small>';
   return [area,reported('last24'),wxLiftCell(id,r,true),trails,windText,approach];
  });
- return mountainRefreshToolbar()+wxTable(head,rows,full?'wx-observed':'wx-quick')+'<p class="wx-foot">'+(full?'Night means overnight unless marked since close. Depth is snowpack at the listed station. Resort storm totals may cover a different event than the NWS forecast. ':'')+'Pacific time · inches. Prior values belong to the dated report. “Not published” means the report omits a value. '+(full?'See station details for shared totals.':'Trail listings are not proof of lift-served access. Access labels cover specific highway segments.')+'</p>';
+ return mountainRefreshToolbar()+wxTable(head,rows,full?'wx-observed':'wx-quick')+'<p class="wx-foot">'+(full?'Night means overnight unless marked since close. Depth is snowpack at the listed station. Resort storm totals may cover a different event than the NWS forecast. ':'')+'Pacific time · inches. Prior values belong to the dated report. “Not published” means the report omits a value. '+(full?'See station details for shared totals.':'Trail listings are not proof of lift-served access. Approach reports include specific highway segments; check the location and direction for your trip.')+'</p>';
 }
 // A stored forecast belongs to one grid, one elevation and exact boundaries.
 // Keep the earliest pre-onset issue and never replace it with a rolling remainder.
@@ -5836,10 +5846,12 @@ function wxHourlyReceipt(){
  const forecastTargets=f&&Array.isArray(f.targets)&&!state.latestError?f.targets.filter(r=>mapFresh(r.checkedAt,30)):[];
  const forecastState=(r,key)=>r[key]??(r.state==='ok'?'ok':'not-recorded');
  const forecastCount=key=>new Set(forecastTargets.filter(r=>forecastState(r,key)==='ok').map(r=>r.id+'|'+r.band)).size;
- const forecast=forecastTargets.length?' · NWS grid archive '+forecastCount('gridState')+'/18 · warning checks '+forecastCount('warningState')+'/18 · point forecasts '+forecastCount('pointState')+'/18':' · NWS forecast checks not verified';
+ const forecast=forecastTargets.length?' · Latest forecast sweep (separate): NWS grid archive '+forecastCount('gridState')+'/18 · warning checks '+forecastCount('warningState')+'/18 · point forecasts '+forecastCount('pointState')+'/18':' · Latest forecast sweep not verified';
+ const forecastTimes=forecastTargets.map(r=>r.checkedAt).filter(t=>Number.isFinite(Date.parse(t))).sort((a,b)=>Date.parse(a)-Date.parse(b));
+ const forecastClock=forecastTimes.length?'Latest sweep check times '+dateTime(forecastTimes[0])+(forecastTimes.length>1?' – '+dateTime(forecastTimes.at(-1)):'')+'; separate from the hourly resort check. ':'';
  const forecastLabel=v=>({ok:'checked',disputed:'disputed',unavailable:'unavailable',partial:'incomplete',stale:'stale',missing:'missing','not-recorded':'not recorded'}[v]||'unverified');
  const forecastGaps=Array.isArray(f?.targets)?f.targets.filter(r=>!forecastTargets.includes(r)||['gridState','warningState','pointState'].some(k=>forecastState(r,k)!=='ok')):[];
- const forecastDetail=forecastTargets.length?'<small>Grid archive, geographic warning checks and point-forecast text are counted separately. A point forecast does not guarantee a numeric range.'+(forecastTargets.some(r=>['gridState','warningState','pointState'].some(k=>forecastState(r,k)==='not-recorded'))?' Previous combined receipts do not identify which source failed.':'')+(forecastTargets.some(r=>forecastState(r,'warningState')==='disputed')?' Warning geographic scope disputed; affected checks remain unverified.':'')+'</small>'+(forecastGaps.length?'<details><summary>Incomplete forecast checks · '+forecastGaps.length+'/18 targets</summary>'+forecastGaps.map(r=>{
+ const forecastDetail=forecastTargets.length?'<small>'+esc(forecastClock)+'Grid archive, geographic warning checks and point-forecast text are counted separately. A point forecast does not guarantee a numeric range.'+(forecastTargets.some(r=>['gridState','warningState','pointState'].some(k=>forecastState(r,k)==='not-recorded'))?' Previous combined receipts do not identify which source failed.':'')+(forecastTargets.some(r=>forecastState(r,'warningState')==='disputed')?' Warning geographic scope disputed; affected checks remain unverified.':'')+'</small>'+(forecastGaps.length?'<details><summary>Incomplete forecast checks · '+forecastGaps.length+'/18 targets</summary>'+forecastGaps.map(r=>{
   const current=forecastTargets.includes(r),label=k=>current?forecastLabel(forecastState(r,k)):'current check unverified';
   return '<div>'+esc((r.id==='palisades'?'Palisades Olympic Valley':resortLabel('resort:'+r.id))+' · '+({base:'Base',mid:'Mid',upper:'Upper'}[r.band]||'Unknown elevation')+' · grid '+label('gridState')+' · warning '+label('warningState')+' · point forecast '+label('pointState'))+(r.checkedAt?'<small> · checked '+esc(dateTime(r.checkedAt))+'</small>':'')+(r.issuedAt?'<small> · grid issued '+esc(dateTime(r.issuedAt))+'</small>':'')+(r.pointIssuedAt?'<small> · point issued '+esc(dateTime(r.pointIssuedAt))+'</small>':'')+'</div>';
  }).join('')+'</details>':''):'';
@@ -5898,7 +5910,7 @@ function wxHourlyReceipt(){
  const shared=c?.sharedSnow,sharedDetail=shared?'<div><strong>Shared Palisades Tahoe totals</strong> · '+esc(age?shared.state==='disputed'?'disputed':shared.state==='compared'?'compared':'comparison unverified':'previous check')+(shared.issuedAt?' · '+esc(dateTime(shared.issuedAt)):'')+(shared.source?' · '+wxLink(shared.source,'Official report'):'')+(shared.combinedTotals?wxSmall('Storm '+snowValueText(sharedSnowValue(shared,'storm'))+' · season '+snowValueText(sharedSnowValue(shared,'season'))+' · base range '+snowValueText(sharedSnowValue(shared,'baseRange'))):'')+(age?(shared.changes||[]).map(x=>wxSmall(({storm:'Storm total',season:'Season total',baseRange:'Base depth range'})[x.field]+' · '+snowValueText(x.from)+' → '+snowValueText(x.to)+' · '+(x.kind==='disputed'?'same report timestamp discrepancy':'new report'))).join('')+(!shared.changes?.some(x=>x.kind==='disputed')?sharedSnowNotice(shared):''):'')+'<small>Combined resort report, never assigned to either mountain.</small></div>':'';
  const compared=age&&c?.state==='compared',count=age&&Number.isInteger(c?.changes)?c.changes:null;
  const comparisonNote=count===null||!c?.previousSlot?'Previous-hour comparison unavailable':count>0?count+' reported changes'+(compared?'':' · comparison incomplete'):compared?'No changes in compared resort fields':'No verified changes · comparison incomplete';
- return '<details class="wx-note"><summary>'+esc(label)+' · '+esc(dateTime(h.checkedAt))+' · snow '+snow+'/6 · lifts '+lifts+'/6 · terrain '+trails+'/6'+esc(forecast)+'</summary>'+forecastDetail+'<div><strong>'+esc(comparisonNote)+'</strong>'+(age&&c?.previousCheckedAt?' · vs '+esc(dateTime(c.previousCheckedAt)):'')+'</div>'+ (h.operationForegroundArchive!=='available'?wxSmall('Between-hour browser evidence unavailable; scheduled observations only.','wx-older'):'')+(h.snowForegroundArchive!=='available'?wxSmall('Between-hour snow archive not verified; scheduled observations do not cover every revision.','wx-older'):'')+(age?items:'')+ rows+sharedDetail+volunteer+snowLab+snowpack+wxMountainStationEvidence(h,age)+narratives+travelTimeMarkup(h.travelTimes,'return',Date.now(),h.travelTimeComparison)+'<small>Source coverage only, not proof of unchanged snowfall or ski-area opening. Reported snowfall windows may overlap. Forecast check times are shown separately.</small></details>';
+ return '<details class="wx-note"><summary>'+esc(label)+' · '+esc(dateTime(h.checkedAt))+' · snow '+snow+'/6 · lifts '+lifts+'/6 · terrain '+trails+'/6'+esc(forecast)+'</summary>'+forecastDetail+'<div><strong>'+esc(comparisonNote)+'</strong>'+(age&&c?.previousCheckedAt?' · vs '+esc(dateTime(c.previousCheckedAt)):'')+'</div>'+ (h.operationForegroundArchive!=='available'?'<div>'+wxSmall('Between-hour browser evidence unavailable; scheduled observations only.','wx-older')+'</div>':'')+(h.snowForegroundArchive!=='available'?'<div>'+wxSmall('Between-hour snow archive not verified; scheduled observations do not cover every revision.','wx-older')+'</div>':'')+(age?items:'')+ rows+sharedDetail+volunteer+snowLab+snowpack+wxMountainStationEvidence(h,age)+narratives+travelTimeMarkup(h.travelTimes,'return',Date.now(),h.travelTimeComparison)+'<small>Source coverage only, not proof of unchanged snowfall or ski-area opening. Reported snowfall windows may overlap. Forecast check times are shown separately.</small></details>';
 }
 function wxRecent(showLog=true){
  const seen=new Set();

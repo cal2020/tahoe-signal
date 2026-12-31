@@ -330,3 +330,16 @@ test('forecast grid outage, point-text failure and same-issue dispute remain sep
  result=await captureForecastSweep(db,feed(0,2),now+36*60000);
  assert.deepEqual([result.gridState,result.warningState,result.pointState,result.state],['disputed','ok','ok','disputed']);
 });
+
+test('hourly resort receipt labels separately timed live forecast sweep and its actual capture range',async()=>{
+ const clock=now+18*60000,ui=page({now:new Date(clock).toISOString()});await ui.settle();
+ const prior=new Date(now-21*60000).toISOString(),start=new Date(now+1000).toISOString(),end=new Date(now+17*60000).toISOString();
+ const report={checkedAt:prior,snow:[],lifts:[]};
+ const sweep={targets:[{id:'kirkwood',band:'base',state:'ok',checkedAt:start},{id:'rose',band:'upper',state:'ok',checkedAt:end}]};
+ ui.run('state.latestError=false;state.latestHourly='+JSON.stringify(report)+';state.latestForecastSweep='+JSON.stringify(sweep));
+ const html=ui.run('wxHourlyReceipt()');
+ assert.match(html,/Hourly source check.*Latest forecast sweep \(separate\): NWS grid archive 2\/18/);
+ assert.match(html,/Latest sweep check times .* – .*; separate from the hourly resort check/);
+ for(const t of [prior,start,end])assert.ok(html.includes(ui.run('dateTime('+JSON.stringify(t)+')')));
+ assert.match(html,/<\/small><\/div><div><small class="wx-older">Between-hour snow archive/);
+});
