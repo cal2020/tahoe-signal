@@ -378,3 +378,33 @@ test('archived CHP coverage transitions are separate from incident removal',asyn
  assert.match(changes(gap,line),/Incident clearance remains unverified/);
  assert.doesNotMatch(changes(gap,line),/No longer listed/);
 });
+test('a single CHP omission remains historical and never repeats a US-50 alert',async t=>{
+ clock(t);
+ const {reconcileChpHistory,fetchChpIncidents}=await import('../worker/chp.js');
+ const html='<h2>Traffic for Sacramento</h2><a href="?id=261228TK0022"><span>SIG Alert</span><br>Placerville<br />US50 E / SLY PARK RD OFR<br />Dec 28 2026  5:07AM<br /></a>';
+ const feed=await fetchChpIncidents(async url=>url.includes('SACC')?new Response(html):new Response('',{status:503}),Date.now());
+ assert.equal(feed.incidents[0].listedBy,'SACC');assert.equal(feed.incidents[0].scope,'mountain');
+ const other=await fetchChpIncidents(async()=>new Response(html.replace('Placerville','Davis').replace('US50 E / SLY PARK RD OFR','I80 / Richards Blvd')),Date.now());
+ assert.equal(other.incidents.length,0);
+ const DB=database(),ticket=dispatch('261228TK0135','50','US50 / SR89');
+ let history=[];
+ async function read(seconds,rows,expected){
+  const at=Date.now()+seconds*1000;
+  const {snapshot,history:next}=reconcileChpHistory({...dispatchFeed(rows),retrievedAt:new Date(at).toISOString()},history,at);
+  history=next;
+  advance(DB);
+  const result=await runMonitor({DB},async()=>roadSnapshot([bulletin('50','closure','Closed at Meyers')],checkpoints(now,allClear()),snapshot));
+  assert.equal(result.changes,expected,'second '+seconds);
+  return snapshot;
+ }
+ await read(0,[ticket],0);
+ const gap=await read(60,[],0);
+ assert.equal(gap.incidents.length,0);assert.equal(gap.priorIncidents[0].unverified,true);
+ assert.match((await roadSnapshots({DB})).roads[0].report,/Prior incident unverified/);
+ await read(61,[],0);
+ await read(120,[ticket],0);
+ await read(180,[{...ticket,type:'All lanes blocked'}],1);
+ await read(210,[],0);
+ assert.equal((await read(260,[],1)).priorIncidents.length,0);
+ await read(270,[johnsonPass],1);
+});
