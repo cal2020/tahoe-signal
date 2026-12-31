@@ -54,3 +54,34 @@ test('a daytime closure preserves a dated previous operating-day sample instead 
  assert.equal(data.days.alpine.previousOperating.lifts.open,2);
  assert.equal(data.days.alpine.shown.lifts.open,0);
 });
+
+import {captureResortHour,latestResortHour} from '../worker/ski-day.js';
+test('late hourly scheduler captures six separate source states once, with missing and stale reports distinguished from zero snow',async()=>{
+ const db=database(),at=Date.parse('2026-12-30T15:12:00Z'),checked=new Date(at).toISOString(),older=new Date(at-14*3600000).toISOString(),future=new Date(at+3600000).toISOString();
+ const r=(id,issuedAt=checked,stations=[{name:'Named station',last24:'0'}])=>({id,issuedAt,observedAt:checked,stations,source:'https://example.org/'+id});
+ const snow={retrievedAt:checked,reports:[r('kirkwood'),r('heavenly',older),r('alpine',future),r('palisades',checked,[{name:'Base',base:'48'}]),{...r('rose'),previousDay:true}]};
+ const lifts={retrievedAt:checked,reports:[{...live(checked),id:'kirkwood'},{...live(checked),id:'alpine',terrain:null},{...live(checked,['Unknown']),id:'rose'}]};
+ let loads=0;
+ const loadSnow=async()=>{loads++;return snow},loadLifts=async()=>{loads++;return lifts};
+ assert.equal((await captureResortHour(db,loadSnow,loadLifts,at-7*60000,()=>at)).state,'idle');
+ const result=await captureResortHour(db,loadSnow,loadLifts,at,()=>at);
+ assert.equal(result.state,'partial');assert.equal(result.snow.length,6);assert.equal(result.lifts.length,6);
+ assert.deepEqual(result.snow.map(r=>[r.id,r.state]),[['kirkwood','reported'],['heavenly','stale'],['northstar','missing'],['alpine','time-unverified'],['palisades','not-reported'],['rose','reported']]);
+ assert.equal(result.snow.at(-1).previousDay,true);
+ assert.equal(result.lifts.find(r=>r.id==='alpine').trails,null);
+ assert.equal(result.lifts.find(r=>r.id==='rose').state,'not-reported');
+ assert.equal((await captureResortHour(db,loadSnow,loadLifts,at+60000,()=>at+60000)).state,'already-recorded');
+ assert.equal(loads,2);
+ assert.deepEqual(await latestResortHour(db),result);
+ const saved=JSON.parse(db.sql.prepare("SELECT payload FROM evidence_cache WHERE cache_key='snow:2026-12-30T15'").get().payload);
+ assert.equal(saved[0].stations[0].last24,'0');assert.equal(saved[1].stale,true);assert.equal(saved[2].stations.length,0);
+ // The next hour records source failures, not a false no-change result.
+ const failed=await captureResortHour(db,()=>{throw Error('source down')},()=>{throw Error('source down')},at+3600000,()=>at+3600000);
+ assert.equal(failed.state,'partial');assert.equal(failed.snow.filter(r=>r.state==='missing').length,6);
+ const app=page({now:checked});await app.settle();
+ app.run('state.latestHourly='+JSON.stringify(result));
+ const html=app.run('wxHourlyReceipt()');
+ assert.match(html,/snow 1\/6 · lifts 2\/6 · terrain 1\/6/);
+ assert.match(html,/Heavenly · snow stale/);assert.match(html,/Alpine Meadows · snow time unverified/);
+ assert.match(html,/not proof of unchanged snowfall or ski-area opening/);
+});

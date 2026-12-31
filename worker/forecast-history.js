@@ -166,11 +166,33 @@ export async function fetchForecastBand(db,fetchJSON,band='upper',now=Date.now()
 
 // One point per one-minute monitor tick, at most four NWS requests. The point
 // selection never depends on a browser being open or an external request body.
-export async function captureForecastSweep(db,fetchJSON,now=Date.now()){
- const tick=Math.floor(now/60000),band=forecastBands[tick%3];
+export async function captureForecastSweep(db,fetchJSON,now=Date.now(),slot=now){
+ const tick=Math.floor(slot/60000),band=forecastBands[tick%3];
  const point=forecastPoints(band)[Math.floor(tick/3)%SNOW_FORECAST_GRIDS.length];
- const brief=await forecastReadPoints(db,fetchJSON,now,[point],false);
- const r=brief.reports[0];
- return {id:r.id,band,issuedAt:r.issuedAt,events:r.events.length,
-  state:!brief.historyAvailable||!forecastCaptures(r).length?'unavailable':r.alertsUnavailable||r.snowRanges.unavailable?'partial':'ok'};
+ const checkedAt=new Date(now).toISOString();
+ let result={id:point.id,band,issuedAt:null,events:0,state:'unavailable',checkedAt};
+ try{
+  const brief=await forecastReadPoints(db,fetchJSON,now,[point],false);
+  const r=brief.reports[0];
+  result={...result,issuedAt:r.issuedAt||null,events:r.events.length,
+   state:!brief.historyAvailable||!forecastCaptures(r).length?'unavailable':r.alertsUnavailable||r.snowRanges.unavailable?'partial':'ok'};
+ }catch{}
+ if(db)await db.prepare(`INSERT INTO evidence_cache(cache_key,payload,observed) VALUES(?,?,?)
+  ON CONFLICT(cache_key) DO UPDATE SET payload=excluded.payload,observed=excluded.observed
+  WHERE excluded.observed>=evidence_cache.observed`).bind('forecast-sweep:'+point.id+':'+band,JSON.stringify(result),checkedAt).run();
+ return result;
+}
+// This only certifies that an unattended grid capture succeeded recently.
+// Individual forecasts retain their own source issue time and valid windows.
+export async function latestForecastSweep(db,now=Date.now()){
+ try{
+  const data=await db.prepare("SELECT payload FROM evidence_cache WHERE cache_key >= 'forecast-sweep:' AND cache_key < 'forecast-sweep;' LIMIT 18").bind().all();
+  const rows=data.results.map(r=>JSON.parse(r.payload));
+  const targets=forecastBands.flatMap(band=>forecastPoints(band).map(p=>{
+   const r=rows.find(r=>r.id===p.id&&r.band===band),at=Date.parse(r?.checkedAt);
+   if(!r)return {id:p.id,band,state:'missing'};
+   return {...r,state:!Number.isFinite(at)||at>now+60000||now-at>30*60000?'stale':r.state};
+  }));
+  return {targets,count:targets.filter(r=>r.state==='ok').length,total:18};
+ }catch{return null}
 }

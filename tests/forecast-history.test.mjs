@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {database} from './database.mjs';
 import {page} from './page-harness.mjs';
-import {captureForecastSweep,fetchForecastBand,forecastPoints} from '../worker/forecast-history.js';
+import {captureForecastSweep,fetchForecastBand,forecastPoints,latestForecastSweep} from '../worker/forecast-history.js';
 import {localSnowReports,palisadesWeatherRSS} from '../worker/storms.js';
 
 const now=Date.parse('2026-12-28T18:00Z'),hour=3600000,at=h=>new Date(now+h*hour).toISOString();
@@ -58,7 +58,7 @@ test('monitor rotation covers every band, prunes expired data and a D1 outage le
   const r=await captureForecastSweep(db,url=>{calls++;return feed()(url)},now+i*60000);
   assert.equal(r.state,'ok');assert.ok(calls<=4);seen.add(r.id+r.band);
  }
- assert.equal(seen.size,18);assert.equal(db.sql.prepare('SELECT * FROM evidence_cache WHERE observed=?').get(expires),undefined);
+ assert.equal(seen.size,18);const status=await latestForecastSweep(db,now+18*60000);assert.equal(status.count,18);assert.equal((await latestForecastSweep(db,now+61*60000)).count,0);assert.equal(db.sql.prepare('SELECT * FROM evidence_cache WHERE observed=?').get(expires),undefined);
  const out=await fetchForecastBand({prepare(){throw Error('storage')}} ,feed(),'mid',now);
  assert.equal(out.historyAvailable,false);assert.equal(out.reports[0].full.inches,2);
 });

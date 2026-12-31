@@ -36,7 +36,7 @@ test('zero archived changes does not mean unchanged if a source or baseline is m
  let html=p.run('wxRecent()');assert.match(html,/Northstar operations.*0 changes recorded.*Changes may be missing/);assert.doesNotMatch(html,/No changes in the verified/);
  p.run("Object.assign(state,{latestStatus:'ok',latestGaps:[],latestResortGaps:[]})");
  html=p.run('wxRecent()');assert.match(html,/Complete comparison not verified/);assert.doesNotMatch(html,/No changes in the verified/);
- p.run('state.latestComparisonComplete=true');html=p.run('wxRecent()');assert.match(html,/No changes in the verified archive comparison/);assert.match(html,/four resort feeds.*Snow reports, forecasts and individual mountain status have separate check times/);
+ p.run('state.latestComparisonComplete=true');html=p.run('wxRecent()');assert.match(html,/No changes in the verified archive comparison/);assert.match(html,/four resort feeds.*Separate hourly snow and lift source checks cover all six ski areas/);
  p.run('state.latestError=true');assert.doesNotMatch(p.run('wxRecent()'),/No changes in the verified/);
 });
 test('missing coverage remains visible with events and after a failed refresh',async()=>{

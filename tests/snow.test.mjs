@@ -25,3 +25,5 @@ test('independent official narrative survives a missing numeric widget',async()=
  const h=feed.reports.find(r=>r.id==='heavenly');
  assert.equal(h.unavailable,true);assert.equal(h.stations.length,0);assert.equal(h.forecast.narrative.amounts[0].snow,'5–9');
 });
+
+test('missing Alpine stake does not erase Olympic Valley snow and vice versa',()=>{for(const id of ['palisades','alpine']){const data={Resorts:[{Name:'Palisades Tahoe',SnowReport:{LastUpdate:'2026-12-20T19:02:33-0800',Station:{Name:(id==='alpine'?'Alpine':'Palisades')+' Base',Last24HoursIn:'7'}}}]};const reports=parsePalisadesSnow(data);assert.equal(reports.find(r=>r.id===id).stations[0].last24,'7');assert.equal(reports.find(r=>r.id!==id).unavailable,true)}});

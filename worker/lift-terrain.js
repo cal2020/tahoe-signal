@@ -27,6 +27,7 @@ export function parsePalOperations(data,now=new Date()){
  return Object.entries(OPS_AREAS).map(([id,names])=>{
   const areas=r.MountainAreas.filter(a=>names.includes(a.Name)),lifts=opsUnique(areas.flatMap(a=>(a.Lifts||[]).filter(l=>l.Id!=null&&l.Name).map(l=>({id:String(l.Id),name:l.Name,area:a.Name,status:palisadesOperating(l)?'Open':opsStatus(l.StatusEnglish||l.Status),rawStatus:opsText(l.Status),openTime:opsTime(l.Hours?.[day]?.Open),closeTime:opsTime(l.Hours?.[day]?.Close),updatedAt:opsDate(l.UpdateDate)}))));
   const trails=opsUnique(areas.flatMap(a=>(a.Trails||[]).filter(t=>t.Id!=null&&t.Name).map(t=>({id:String(t.Id),name:t.Name,area:a.Name,status:opsStatus(t.StatusEnglish||t.Status),difficulty:opsText(t.Difficulty),groomed:t.Grooming==='Yes',updatedAt:opsDate(t.UpdateDate)}))));
+  if(!lifts.length)return {id,source:OPS_PAL,unavailable:true};
   const report=opsReport(id,OPS_PAL,opsDate(r.LastUpdate||data.LastUpdate),lifts,trails.length?trails:null,{hours:null,terrainNote:'Individual ski-area trails; shared resort-wide totals are not used.'});
   // The source has explicit aggregate counts; if the named trails differ show both rather than hiding the discrepancy.
   if(report.terrain&&areas.every(a=>Number.isInteger(a.OpenTrailsCount)&&Number.isInteger(a.TotalTrailsCount))){report.terrain.publishedOpen=areas.reduce((n,a)=>n+a.OpenTrailsCount,0);report.terrain.publishedTotal=areas.reduce((n,a)=>n+a.TotalTrailsCount,0)}
