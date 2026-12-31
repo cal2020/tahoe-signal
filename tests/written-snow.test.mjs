@@ -53,3 +53,25 @@ test('missing, duplicate, future, unrelated, or undated material is never silent
   assert.equal(read(null,bad),null);
  }
 });
+
+
+import {northstarWrittenForecast} from '../worker/written-snow.js';
+import {parseVailForecast} from '../worker/snow.js';
+const calendarHTML='<h2>December 30 2026</h2><p>Snowfall in the past 24 hours: 23 inches</p><h3>Snow Conditions &amp; Weather Forecast</h3><p>Undated prose 3 inches of 24-hour snowfall.</p><p>Today (Wednesday, Dec. 30): Forecast totals call for 11–17 inches of daytime snow and another 10–14 inches overnight.</p><p>Tomorrow (Thursday, Dec. 31 – New Year\'s Eve): Snow continues, with 7–11 inches of daytime snow and 2–4 inches overnight.</p><p>Looking Ahead (Friday, Jan. 1): Snow lingers, and 4–8 inches of daytime accumulation (plus 1–2 inches overnight)</p><h3>Village Events &amp; Holiday Programming</h3>';
+const calendarAt=Date.parse('2026-12-31T11:50:00Z');
+test('Northstar target dates across New Year preserve separate day and night forecast ranges without inventing issuance',()=>{
+ const result=northstarWrittenForecast(calendarHTML,calendarAt);
+ assert.equal(result.issuedAt,null);assert.equal(result.reportDate,'2026-12-30');assert.equal(result.station,null);
+ assert.deepEqual(result.amounts.map(a=>[a.targetDate,a.period,a.snow]),[['2026-12-30','Daytime','11–17'],['2026-12-30','Overnight','10–14'],['2026-12-31','Daytime','7–11'],['2026-12-31','Overnight','2–4'],['2027-01-01','Daytime','4–8'],['2027-01-01','Overnight','1–2']]);
+ const report=parseVailForecast(calendarHTML,new Date(calendarAt),'northstar');
+ assert.deepEqual(report.narrative,result);assert.equal(report.writtenCheck.status,'calendar-snowfall');
+ assert.equal(report.widget,null);
+ assert.deepEqual(report.writtenCheck.targetDates,['2026-12-30','2026-12-31','2027-01-01']);
+ assert.deepEqual(parseVailForecast(calendarHTML,new Date(calendarAt),'heavenly').narrative,null);
+ assert.deepEqual(northstarWrittenForecast(calendarHTML,calendarAt+86400000).amounts,result.amounts);
+});
+test('calendar forecast rejects mismatched weekday, ambiguous year anchors and unrelated content',()=>{
+ for(const bad of [calendarHTML.replace('Wednesday','Tuesday'),calendarHTML.replace('Thursday, Dec. 31','Thursday, Dec. 30'),calendarHTML.replace('December 30 2026','December 29 2026'),calendarHTML.replace('Today','This week'),calendarHTML.replace('Village Events','Tickets'),calendarHTML+calendarHTML,'<!--'+calendarHTML+'-->'])assert.equal(northstarWrittenForecast(bad,calendarAt),null);
+ const badRange=northstarWrittenForecast(calendarHTML.replace('11–17','17–11'),calendarAt);
+ assert.ok(badRange&&!badRange.amounts.some(a=>a.snow==='17–11'));
+});
