@@ -1230,13 +1230,21 @@ function nvListedHeadline(group,failed){
 function nvListingSummary(group,failed){
  const listed=nvListedHeadline(group,failed);
  if(!listed)return '';
- const rows=listed.rows,latest=rows.map(r=>r.observedAt).sort().at(-1);
  const rule=t=>/^Chains Required, All Vehicles except 4-wheel drive with Snow tires$/i.test(t)?'Chains required except 4WD with snow tires':t;
- const rules=[...new Set(rows.flatMap(r=>[r.status,...r.secondary||[]]).filter(Boolean).map(rule))];
- const scope=rows.length+' of '+group.segments.length+' segments';
+ const groups=new Map();
+ for(const row of listed.rows){
+  const label=[...new Set([row.status,...row.secondary||[]].filter(Boolean).map(rule))].sort().join(' / ');
+  if(!groups.has(label))groups.set(label,[]);
+  groups.get(label).push(row);
+ }
+ const priority=t=>nvClosed(t)?0:nvChains(t)?1:2;
+ const notices=[...groups].sort(([a],[b])=>priority(a)-priority(b)).map(([label,rows])=>{
+  const times=rows.map(r=>Date.parse(r.observedAt)),first=dateTime(Math.min(...times)),last=dateTime(Math.max(...times));
+  const when=first===last?'Last changed '+last:'Changes by segment · '+first.replace(/ PT$/,'')+' – '+(first.split(',')[0]===last.split(',')[0]?last.split(', ').at(-1):last);
+  return label+' · '+rows.length+' of '+group.segments.length+' segments · '+when;
+ });
  const missing=group.segments.filter(nvUnknown).length;
- const title=rules.length===1&&rules[0].length<=95?'511 lists '+rules[0]:listed.label+' · check segments';
- return title+' · '+scope+' · Last changed '+dateTime(latest)+' · Not recently confirmed'+(missing?' · '+missing+' no report':'');
+ return '511 lists '+notices.join(' • ')+' · Not recently confirmed'+(missing?' · '+missing+' no report':'');
 }
 function nvLastListed(group,failed){
  const rows=(group?.segments||[]).filter(r=>!nvUnknown(r)&&(failed||nvStale(r))),notices=new Map();
