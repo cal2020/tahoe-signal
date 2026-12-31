@@ -80,8 +80,8 @@ test('A common unchanged note requires four matching grid windows and a single p
  assert.equal(html.match(/unchanged vs/gi)?.length,1);
  for(const w of windows)assert.ok(html.includes(w.inches+'″'));
  a.run('wxState.data.reports[0].history[0].windows[0].inches=41.3');
- assert.doesNotMatch(table(),/Grid totals unchanged/);
+ assert.doesNotMatch(table(),/Forecast totals unchanged/);
  assert.match(table(),/-1″ vs/);
  a.run('wxState.data.reports[0].history[0].windows[0].start="2026-12-30T06:00:00Z"');
- assert.doesNotMatch(table(),/-1″ vs|Grid totals unchanged/);
+ assert.doesNotMatch(table(),/-1″ vs|Forecast totals unchanged/);
 });
