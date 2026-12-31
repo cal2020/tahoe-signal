@@ -358,3 +358,19 @@ test('original scorecard archives exact pre-onset cumulative buckets and never s
  app.run("for(const r of wxState.data.reports)for(const e of r.history)if(e.original)e.windows=e.windows.filter(w=>w.end===e.original.end&&w.start===e.original.start);wxState.ledger=[]");
  assert.match(app.run('wxForecastTable(false)'),/Original within-storm amounts not archived/);
 });
+
+test('elapsed forecast advances after resort reports and retains a separate storm cutoff only for a published storm amount',async()=>{
+ const activeWarning={...warning,expires:at(36)};
+ const db=database();
+ await fetchForecastBand(db,feed(0,1,[activeWarning]),'upper',now);
+ const later=await fetchForecastBand(db,feed(13,4,[activeWarning]),'upper',now+26*hour);
+ const app=page({now:at(26)});await app.settle();
+ app.run('wxState.data='+JSON.stringify(later)+';wxState.failed=false');
+ const render=(station,t=19)=>app.run(`(()=>{const grid=wxState.data.reports[0];return wxExpectedSoFar({grid,station:${JSON.stringify(station)},snow:{issuedAt:'${at(t)}'}},wxOriginal(grid))})()`);
+ const daily=render({last24:5});
+ assert.match(daily,/2″.*Check time/);assert.doesNotMatch(daily,/At resort report/);
+ assert.match(render({storm:0}),/2″.*Check time.*1″.*At resort report.*before report/);
+ assert.match(render({storm:'3–5'},14),/2″.*no complete archived interval/);
+ assert.match(render({storm:2},25),/same complete interval/);
+ assert.doesNotMatch(render({storm:2},28),/At resort report/);
+});
