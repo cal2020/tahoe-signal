@@ -59,7 +59,7 @@ import {captureResortHour,latestResortHour} from '../worker/ski-day.js';
 test('late hourly scheduler captures six separate source states once, with missing and stale reports distinguished from zero snow',async()=>{
  const db=database(),at=Date.parse('2026-12-30T15:12:00Z'),checked=new Date(at).toISOString(),older=new Date(at-14*3600000).toISOString(),future=new Date(at+3600000).toISOString();
  const r=(id,issuedAt=checked,stations=[{name:'Named station',last24:'0'}])=>({id,issuedAt,observedAt:checked,stations,source:'https://example.org/'+id});
- const snow={retrievedAt:checked,reports:[r('kirkwood'),r('heavenly',older),r('alpine',future),r('palisades',checked,[{name:'Base',base:'48'}]),{...r('rose'),previousDay:true}]};
+ const snow={retrievedAt:checked,reports:[{...r('kirkwood'),forecast:{writtenCheck:{status:'empty',checkedAt:checked}}},r('heavenly',older),r('alpine',future),r('palisades',checked,[{name:'Base',base:'48'}]),{...r('rose'),previousDay:true}]};
  const lifts={retrievedAt:checked,reports:[{...live(checked),id:'kirkwood'},{...live(checked),id:'alpine',terrain:null},{...live(checked,['Unknown']),id:'rose'}]};
  let loads=0;
  const loadSnow=async()=>{loads++;return snow},loadLifts=async()=>{loads++;return lifts};
@@ -67,7 +67,7 @@ test('late hourly scheduler captures six separate source states once, with missi
  const result=await captureResortHour(db,loadSnow,loadLifts,at,()=>at);
  assert.equal(result.state,'partial');assert.equal(result.snow.length,6);assert.equal(result.lifts.length,6);
  assert.deepEqual(result.snow.map(r=>[r.id,r.state]),[['kirkwood','reported'],['heavenly','stale'],['northstar','missing'],['alpine','time-unverified'],['palisades','not-reported'],['rose','reported']]);
- assert.equal(result.snow.at(-1).previousDay,true);
+ assert.equal(result.snow.at(-1).previousDay,true);assert.deepEqual(result.snow[0].writtenCheck,{status:'empty',checkedAt:checked});
  assert.equal(result.lifts.find(r=>r.id==='alpine').trails,null);
  assert.equal(result.lifts.find(r=>r.id==='rose').state,'not-reported');
  assert.equal((await captureResortHour(db,loadSnow,loadLifts,at+60000,()=>at+60000)).state,'already-recorded');
@@ -82,7 +82,7 @@ test('late hourly scheduler captures six separate source states once, with missi
  app.run('state.latestHourly='+JSON.stringify(result));
  const html=app.run('wxHourlyReceipt()');
  assert.match(html,/snow 1\/6 · lifts 2\/6 · terrain 1\/6/);
- assert.match(html,/Heavenly · snow stale/);assert.match(html,/Alpine Meadows · snow time unverified/);
+ assert.match(html,/No text in the resort commentary section/);assert.match(html,/Heavenly · snow stale/);assert.match(html,/Alpine Meadows · snow time unverified/);
  assert.match(html,/not proof of unchanged snowfall or ski-area opening/);
 });
 import {checkResortCameras} from '../worker/ski-day.js';

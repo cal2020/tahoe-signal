@@ -56,3 +56,24 @@ test('Mt Rose written page and XML are independently dated, preserve the unspeci
  const newer=(await get(card('TBD','December 30, 2026 7:05 pm'))).reports.find(r=>r.id==='rose');
  assert.equal(newer.stations[0].storm,null);assert.equal(newer.previousReport.stations[0].storm,'30-32');
 });
+
+test('written forecast check identifies stale target date, empty and missing commentary without inventing issue times or snowfall',async()=>{
+ const {parseVailForecast}=await import('../worker/snow.js'),now=new Date('2026-12-31T09:00:00Z');
+ const target='<div class="resort_commentary__body"><div><p>Forecast for tomorrow--Heavenly Sunday 12/27/2026</p><p>Plenty of new snow! Sunny and light winds.</p></div></div>';
+ const report=parseVailForecast(target,now);
+ assert.equal(report.narrative,null);
+ assert.deepEqual(report.writtenCheck,{checkedAt:now.toISOString(),status:'target-date',targetDate:'2026-12-27',previousPeriod:true});
+ assert.equal(parseVailForecast('<div class="resort_commentary__body"></div>',now).writtenCheck.status,'empty');
+ assert.equal(parseVailForecast('<p>Expect 20 to 30 inches tonight</p>',now).writtenCheck.status,'section-unverified');
+ assert.equal(parseVailForecast('<div class="resort_commentary__body"><p>December 30, 2026 Snowfall in the past 24 hours: 23 inches.</p></div>',now).writtenCheck.status,'no-dated-snowfall');
+ const nested='<div class="resort_commentary__body"><div><p><strong>Wednesday, December 30 at 3:30 PM</strong></p></div><p>Expect overnight 5 to 9 inches.</p></div>';
+ assert.equal(parseVailForecast(nested,now).narrative.issuedAt,'2026-12-30T23:30:00.000Z');
+ assert.equal(parseVailForecast(nested,now).narrative.amounts[0].snow,'5–9');
+ const {page}=await import('./page-harness.mjs'),a=page({now:now.toISOString()});await a.settle();
+ const old={id:'heavenly',source:'https://www.skiheavenly.com/the-mountain/mountain-conditions/snow-and-weather-report.aspx',issuedAt:'2026-12-30T14:50:00Z',stations:[{name:'Resort reporting station',last24:'14'}]};
+ const latest={id:'heavenly',source:old.source,unavailable:true,forecast:report,stations:[]};
+ const joined=a.run('retainPriorSnow('+JSON.stringify(latest)+',['+JSON.stringify(old)+'])');
+ assert.equal(joined.forecast.writtenCheck.targetDate,'2026-12-27');
+ assert.match(a.run('resortForecastMarkup('+JSON.stringify(joined)+')'),/Forecast for Dec 27.*publication time unknown.*Previous period; not a current forecast/);
+ assert.doesNotMatch(a.run('resortForecastMarkup('+JSON.stringify(joined)+')'),/Published Dec 27/);
+});
