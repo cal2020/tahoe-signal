@@ -69,3 +69,19 @@ test('Nevada segment reports are short by default and choosing a route explicitl
  })()`));
  assert.equal(out.opened,true);assert.deepEqual(out.calls,[['focus',{preventScroll:true}],['scroll',{block:'start'}]]);
 });
+
+
+test('refreshing hidden content in a collapsed disclosure never adjusts the visible viewport',async()=>{
+ const p=page({now});await p.settle();
+ const out=plain(p.run(`(()=>{
+  window.scrollY=500;window.scrollX=0;window.innerHeight=800;
+  let calls=0; window.scrollTo=()=>calls++;
+  const parent={tagName:'DETAILS',open:false,querySelector:()=>({contains:()=>false})};
+  const root={parentElement:parent,getBoundingClientRect:()=>({top:-400,bottom:-200,width:500,height:200}),querySelectorAll:()=>[]};
+  let bounds=-200;root.getBoundingClientRect=()=>({top:-400,bottom:bounds,width:500,height:bounds+400});
+  Object.defineProperty(root,'innerHTML',{set(){bounds=-300}});
+  replaceLiveMarkup(root,'updated hidden forecast');
+  return {calls,scrollY:window.scrollY,bounds};
+ })()`));
+ assert.deepEqual(out,{calls:0,scrollY:500,bounds:-300});
+});
