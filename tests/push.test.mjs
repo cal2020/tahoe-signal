@@ -203,3 +203,25 @@ test('independent public radar verification continues when there are no devices'
  assert.deepEqual(keys,['rain-break']);assert.equal(r.state,'idle');assert.equal(r.feeds['rain-break'],'abstained');
  const cfg=await (await pushAPI(req('config'),e)).json();assert.equal(cfg.lastCycle.feeds['rain-break'],'abstained');assert.equal(cfg.lastCycle.devices,0);
 });
+
+test('S03 qualified snow observations persist in a scheduled test-device baseline, numeric notification threshold remains conservative',async()=>{
+ const e=env();await register(e,[watch2]);let now=Date.now(),sent=[];
+ const send=async(_env,_sub,payload)=>{sent.push(payload);return {state:'accepted',status:201}};
+ const tick=async(value,extra={})=>{
+  const r={id:'heavenly',issuedAt:new Date(now).toISOString(),stations:[{name:'Base',last24:value,...extra}]};
+  const result=await runPushCycle(e,async key=>key==='snow'?{reports:[r]}:null,now,send,true);
+  now+=300001;
+  const row=e.DB.sql.prepare('SELECT baseline FROM push_devices').get(),b=Object.values(JSON.parse(row.baseline))[0];
+  return {result,v:b?.['Base 24h snow']};
+ };
+ assert.equal((await tick('5')).v,'5″');
+ assert.equal((await tick('Trace')).v,'Trace');
+ assert.equal((await tick('<0.5')).v,'<0.5″');
+ assert.equal((await tick('2')).v,'2″','qualifier is not treated as an exact numeric baseline');
+ assert.equal(sent.length,0);
+ assert.equal((await tick('3')).v,'2″','subthreshold numeric change accumulates');
+ assert.equal((await tick('4')).v,'4″');assert.equal(sent.length,1);
+ assert.match(sent[0].body,/2″ → 4″/);
+ await tick(null,{measurementErrors:['last24']});await tick(null);
+ assert.equal(sent.length,1);
+});

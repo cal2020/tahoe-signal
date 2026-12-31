@@ -1,3 +1,4 @@
+import {publishedSnowValue} from './snow.js';
 import {kirkwoodRelayLiftConflicts} from './relay-lifts.js';
 import {normalizeRainWatch,rainWatchSnapshot,rainWatchChange} from './storm-radar-monitor.js';
 import {normalizeStormTripWatch,stormTripSnapshot,stormTripChange} from './storm-trip-monitor.js';
@@ -142,12 +143,15 @@ export function pushSnapshot(w,feeds,now){
    const s={...raw};
    for(const rev of r.sameStampRevisions||[])if(rev.issuedAt===r.issuedAt){
     const old=rev.stations?.find(t=>t.name===s.name);
-    if(old)for(const k of ['newSnow','last24','sinceLiftsClosed','overnight','storm'])if(old[k]!=null&&raw[k]!=null&&String(old[k])!==String(raw[k])&&!(Number.isFinite(Number(old[k]))&&Number(old[k])===Number(raw[k])))s[k]=null;
+    if(old)for(const k of ['newSnow','last24','sinceLiftsClosed','overnight','storm'])if(old[k]!=null&&raw[k]!=null&&publishedSnowValue(old[k])!==publishedSnowValue(raw[k]))s[k]=null;
    }
    for(const d of r.writtenSnow?.differences||[])if(d.reason==='conflict'&&d.widgetStation===s.name&&d.widgetIssuedAt===r.issuedAt)s[d.field]=null;
    // Older Rose snapshots put New_Snow in last24 without a published window.
-   const snow=r.id==='rose'?[Object.hasOwn(s,'newSnow')?s.newSnow:s.last24,'New snow (period unspecified)']:[s.last24,'24h snow'];
-   for(const [v,n] of [snow,[s.sinceLiftsClosed,'Since lifts closed'],[s.overnight,'Overnight'],[s.storm,'Storm snow']])if(v!=null&&/^\d+(?:\.\d+)?(?:\s*[-–]\s*\d+(?:\.\d+)?)?$/.test(String(v)))out[s.name+' '+n]=String(v)+'″';
+   const fields=r.id==='rose'?[['newSnow',Object.hasOwn(s,'newSnow')?s.newSnow:s.last24,'New snow (period unspecified)']]:[['newSnow',s.newSnow,'New snow (period unspecified)'],['last24',s.last24,'24h snow']];
+   for(const [k,v,n] of [...fields,['sinceLiftsClosed',s.sinceLiftsClosed,'Since lifts closed'],['overnight',s.overnight,'Overnight'],['storm',s.storm,'Storm snow']]){
+    const value=publishedSnowValue(v);
+    if(value!==null&&!s.measurementErrors?.includes(k))out[s.name+' '+n]=value==='Trace'?value:value.replace('-', '–')+'″';
+   }
   }}
   else for(const p of r.parking||[])if(p.status&&p.status!=='Unknown')out[p.name]=p.status;
   return Object.keys(out).length?out:null
@@ -162,13 +166,17 @@ export function pushSnapshot(w,feeds,now){
 }
 // The report a device was last told about stays the one to compare with. The same text saved without line breaks is replaced.
 const lastToldReport=(told,next)=>String(told).replace(/\s+/g,' ')===next.replace(/\s+/g,' ')?next:told;
+const snowPushNumeric=value=>{
+ const normalized=publishedSnowValue(value);
+ return normalized!==null&&normalized!=='Trace'&&!normalized.startsWith('<')?normalized.split('-').map(Number):null;
+};
 export function pushChange(w,old,next,at=Date.now()){
  if(w.kind==='rain-break')return rainWatchChange(w,old,next,at);if(!old||!next)return null;if(w.kind==='storm-trip')return stormTripChange(w,old,next,at);const label=w.kind==='road'?PUSH_ROADS[w.road]:PUSH_AREAS[w.area];
  if(w.kind==='road'){if(coverageOnly(old,{...next,id:w.road})||old.status===next.status&&sameRoadReport(old.report,next.report,old.observed))return null;if(w.mode==='closure'&&old.status!=='closure'&&next.status!=='closure'||w.mode==='chains'&&old.status!=='chains'&&next.status!=='chains')return null;
   const summary=roadAlertSummary(next.report,next.status);if(summary)return {body:label+' · '+summary,url:'/#roads'};
   const local=localRoadPhrase(next.report,label);return {body:label+' · '+(old.status===next.status?'report updated'+(local?': '+local:' ('+roadChangeWords(null,next.status).replace(/ \(was.*/,'')+')'):roadChangeWords(old.status,next.status,label,old.report,next.report)),url:'/#roads'}}
  let changes=Object.entries(next).filter(([k,v])=>Object.hasOwn(old,k)&&old[k]!==v);
- if(w.kind==='snow')changes=changes.filter(([k,v])=>{const a=String(old[k]).match(/\d+(?:\.\d+)?/g)?.map(Number)||[],b=String(v).match(/\d+(?:\.\d+)?/g)?.map(Number)||[];return a.length&&b.length&&(Math.abs(a[0]-b[0])>=2||Math.abs(a.at(-1)-b.at(-1))>=2)});
+ if(w.kind==='snow')changes=changes.filter(([k,v])=>{const a=snowPushNumeric(old[k]),b=snowPushNumeric(v);return a&&b&&(Math.abs(a[0]-b[0])>=2||Math.abs(a.at(-1)-b.at(-1))>=2)});
  if(w.kind==='forecast')changes=changes.filter(([k,v])=>{const a=old[k].match(/(-?\d+)°F/),b=v.match(/(-?\d+)°F/);return old[k].replace(/-?\d+°F/,'TEMP')!==v.replace(/-?\d+°F/,'TEMP')||a&&b&&Math.abs(+a[1]-+b[1])>=5});
  if(!changes.length)return null;
  if(w.kind==='lifts')changes.sort((a,b)=>Number(/^(?:Closed|Hold)/i.test(b[1]))-Number(/^(?:Closed|Hold)/i.test(a[1])));
@@ -212,7 +220,7 @@ export async function runPushCycle(env,readFeed,now=Date.now(),send=sendDevicePu
      change.parking={area:w.area,publishedAt:published||null,capturedAt:captured[mountain?'snow':'resorts'],processedAt:Date.now()};
     }
     changes.push(change);
-   }if(previous&&!change&&['snow','forecast'].includes(w.kind)){baseline[key]=Object.fromEntries(Object.entries(next).map(([k,v])=>[k,previous[k]??v]))}else if(previous&&!change&&w.kind==='road')baseline[key]={...next,report:lastToldReport(previous.report,next.report)};else baseline[key]=previous&&!['road','forecast','snow','storm-trip','rain-break'].includes(w.kind)?{...previous,...next}:next}if(!seen)continue;
+   }if(previous&&!change&&['snow','forecast'].includes(w.kind)){baseline[key]=Object.fromEntries(Object.entries(next).map(([k,v])=>[k,w.kind==='snow'&&(!snowPushNumeric(previous[k])||!snowPushNumeric(v))?v:previous[k]??v]))}else if(previous&&!change&&w.kind==='road')baseline[key]={...next,report:lastToldReport(previous.report,next.report)};else baseline[key]=previous&&!['road','forecast','snow','storm-trip','rain-break'].includes(w.kind)?{...previous,...next}:next}if(!seen)continue;
    checked++;const activeWindow=now-d.daily_window<86400000,day=activeWindow?d.daily_window:now,count=activeWindow?d.daily_count:0;if(changes.length&&count<PUSH_DAILY&&attempted>=PUSH_SENDS)continue;const eligible=changes.length>0&&count<PUSH_DAILY;
    if(eligible)attempted++;
    claims.push(pushStmt(db,"UPDATE push_devices SET baseline=?,last_checked=?,daily_window=?,daily_count=?,delivery_state=CASE WHEN ? THEN 'attempted' WHEN ? THEN 'rate_limited' ELSE delivery_state END WHERE id=? AND revision=?",JSON.stringify(baseline),now,day,count+(eligible?1:0),+eligible,+(changes.length>0&&!eligible),d.id,d.revision));jobs.push({d,changes,eligible});
