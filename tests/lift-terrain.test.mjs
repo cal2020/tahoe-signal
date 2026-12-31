@@ -17,3 +17,9 @@ test('all six public lift reports are independently accessible even with failed 
 test('public lifts route and navigation are direct links, not nested resort sections',async()=>{const r=await site.fetch(new Request('https://site.test/lifts/heavenly'));assert.equal(r.status,302);assert.match(r.headers.get('location'),/#lifts\/heavenly$/);const html=readFileSync('app.html','utf8');assert.match(html,/<nav class="nav"[\s\S]*data-view="lifts"/);assert.match(html,/id="view-lifts"/);assert.match(html,/fetch\('\/api\/lift-terrain'/);const js=html.match(/<script type="module">([\s\S]*?)<\/script>/)[1];assert.match(js,/if\(v==='lifts'\)openLiftView\(liftDetail\)/)});
 
 test('missing one ski-area lift inventory does not erase the other',()=>{const fixture=structuredClone(pal);fixture.Resorts[0].MountainAreas=fixture.Resorts[0].MountainAreas.filter(a=>a.Name==='Summit Peak');const [p,a]=parsePalOperations(fixture,new Date('2026-12-21T17:00Z'));assert.equal(p.unavailable,true);assert.equal(a.id,'alpine');assert.ok(a.lifts.length)});
+
+test('Mt. Rose explicit Delay is a published delayed state, never a hold or an opening',()=>{
+ const x=parseRoseOperations(rose.replace('<Chuter>Closed</Chuter>','<Chuter>Delay</Chuter>'));
+ assert.equal(x.lifts[1].status,'Delayed');assert.equal(x.lifts[1].rawStatus,'Delay');assert.equal(x.lifts[1].openTime,null);
+ assert.equal(opsStatus('Opening delayed'),'Delayed');
+});

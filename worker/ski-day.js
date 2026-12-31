@@ -246,7 +246,7 @@ export function compareResortHours(receipt,snow,previous,priorSnow){
      const old=prior.get(key),from=old.status,to=entry.status;
      const important=[from,to].some(status=>/open|hold|delay|risk|scheduled|closed for day/i.test(status));
      if(from!==to&&important&&(sameIssue||!priorCompare?.liftDisputed))liftChanges.push(fact(entry,from,to,'status'));
-     if(from===to&&['Scheduled','Hold','Weather risk'].includes(to))for(const field of ['openTime','closeTime']){
+     if(from===to&&['Scheduled','Hold','Delayed','Weather risk'].includes(to))for(const field of ['openTime','closeTime']){
       if(old[field]&&entry[field]&&old[field]!==entry[field]&&(sameIssue||!priorCompare?.liftDisputed))liftChanges.push(fact(entry,old[field],entry[field],field));
      }
     }
