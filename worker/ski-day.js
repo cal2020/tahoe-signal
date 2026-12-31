@@ -13,7 +13,7 @@ function skiCount(open,total){
 }
 export function skiSample(r,now){
  const time=Date.parse(r?.issuedAt),check=Date.parse(r?.observedAt);
- if(r?.unavailable||(!r?.lifts?.length&&!r?.terrain)||![time,check].every(Number.isFinite)||check>now+60000||time>check+60000||check-time>7200000||now-check>600000)return null;
+ if(r?.unavailable||r?.olderResponseAt||r?.stale||(!r?.lifts?.length&&!r?.terrain)||![time,check].every(Number.isFinite)||check>now+60000||time>check+60000||check-time>7200000||now-check>600000)return null;
  const t=localSkiTime(time);
  if(t.date!==localSkiTime(now).date||t.minute<510||t.minute>=960)return null;
  const inventory=r.lifts||[],lifts=inventory.some(l=>!l.status||l.status==='Unknown')?null:skiCount(inventory.filter(l=>l.status==='Open').length,inventory.length);
@@ -90,15 +90,28 @@ export async function withSkiDay(db,feed,now=Date.now()){
    history.push(...samples);
   }
  }catch{} // Unavailable older records must not discard yesterday's observations.
- const {days,overall}=summarizeSkiDay(feed.reports,history,now);
- return {...feed,reports:feed.reports.map(r=>({...r,skiDay:days[r.id]})),overall,archive};
+ // Apply known source contradictions before deriving running-lift access or
+ // daytime aggregates. Keep prior samples stored but do not count a disputed
+ // publication among the day's confirmed highs or distinct lifted inventory.
+ const operations=await recentOperationReceipts(db,now);
+ const current=reconcileOperationHistory(feed,operations,now);
+ const conflicts=operationIssueDisputes(operations,current.reports);
+ history=history.map(sample=>{
+  const dispute=conflicts.get(operationIssueKey(sample));
+  if(!dispute)return sample;
+  return {...sample,...(dispute.lifts?{lifts:null,openLiftIds:undefined,held:null}:{}),...(dispute.terrain?{trails:null}:{})};
+ });
+ const {days,overall}=summarizeSkiDay(current.reports,history,now);
+ return {...current,reports:current.reports.map(r=>({...r,skiDay:days[r.id]})),overall,archive};
 }
 export async function captureSkiDay(db,load,now=Date.now()){
  const {date,minute}=localSkiTime(now);
  if(!db||minute<510||minute>964||minute%5!==0)return {state:'idle'};
  const feed=await load(),stamp=Date.parse(feed.retrievedAt);
  if(!Number.isFinite(stamp))return {state:'unavailable'};
- const rows=feed.reports.map(r=>skiSample(r,stamp)).filter(Boolean);
+ const operations=await recentOperationReceipts(db,now);
+ const checked=reconcileOperationHistory(feed,operations,stamp);
+ const rows=checked.reports.map(r=>skiSample(r,stamp)).filter(Boolean);
  if(!rows.length)return {state:'unavailable'};
  const key='ski:'+date+':'+String(minute).padStart(4,'0');
  await db.prepare('INSERT OR IGNORE INTO evidence_cache(cache_key,payload,observed) VALUES(?,?,?)').bind(key,JSON.stringify(rows),feed.retrievedAt).run();
@@ -240,6 +253,50 @@ function operationHistoryEvidence(current,receipts){
  return {rollback,conflicts:unique,
   liftDisputed:unique.some(x=>x.scope==='lift')||same.some(({r,comparison})=>r.sameStampConflict||comparison?.liftDisputed),
   terrainDisputed:unique.some(x=>x.scope==='terrain')||same.some(({r,comparison})=>r.terrainDisputed||comparison?.terrainDisputed)};
+}
+// Bound read load by time and rows; only operations fields are needed here.
+// A missing archive is not proof that there were no corrections.
+async function recentOperationReceipts(db,now){
+ if(!db)return null;
+ try{
+  const result=await db.prepare("SELECT json_extract(payload,'$.lifts') AS lifts,json_extract(payload,'$.comparison') AS comparison FROM evidence_cache WHERE cache_key >= ? AND cache_key < ? ORDER BY cache_key DESC LIMIT 13").bind('resort-hour:'+hourSlot(now-12*3600000),'resort-hour;').all();
+  return result.results.map(r=>({lifts:JSON.parse(r.lifts||'[]'),comparison:JSON.parse(r.comparison||'null')}));
+ }catch{return null}
+}
+const operationIssueKey=r=>JSON.stringify([r.id,r.source,Number.isFinite(Date.parse(r.issuedAt))?Date.parse(r.issuedAt):null]);
+function operationIssueDisputes(receipts,reports){
+ const issues=new Map();
+ const add=(r,lifts,terrain)=>{
+  if(!r.source||!Number.isFinite(Date.parse(r.issuedAt))||!lifts&&!terrain)return;
+  const key=operationIssueKey(r),old=issues.get(key)||{};
+  issues.set(key,{lifts:!!(old.lifts||lifts),terrain:!!(old.terrain||terrain)});
+ };
+ for(const receipt of receipts||[])for(const r of receipt.lifts||[]){
+  const c=receipt.comparison?.rows?.find(x=>x.id===r.id);
+  const countDispute=(r.terrainDisputed||c?.terrainDisputed)&&(!c?.operationConflicts?.length||c.operationConflicts.some(x=>x.scope==='terrain'&&x.field==='count')||c.terrainChange?.kind==='disputed');
+  add(r,r.sameStampConflict||c?.liftDisputed,countDispute);
+ }
+ for(const r of reports)add(r,r.operationDispute?.lifts,r.operationDispute?.terrainCount);
+ return issues;
+}
+export function reconcileOperationHistory(feed,receipts,now){
+ if(!Array.isArray(receipts))return {...feed,operationHistoryHours:null};
+ const rows=hourlyLiftRows(feed,now);
+ return {...feed,operationHistoryHours:receipts.length,reports:feed.reports.map(r=>{
+  const current=rows.find(x=>x.id===r.id),evidence=operationHistoryEvidence(current,receipts);
+  if(!evidence.rollback&&!evidence.liftDisputed&&!evidence.terrainDisputed)return r;
+  const disputedNames=new Set(evidence.conflicts.filter(x=>x.scope==='lift').map(x=>x.name)),zoneNames=new Set(evidence.conflicts.filter(x=>x.scope==='terrain'&&x.field!=='count').map(x=>x.name));
+  // If earlier history contains only the unresolved flag, no exact lift
+  // identity can be reconstructed. Mark all statuses unknown, not closed.
+  const liftAll=evidence.liftDisputed&&!disputedNames.size,zoneAll=evidence.terrainDisputed&&!zoneNames.size&&!evidence.conflicts.some(x=>x.scope==='terrain'&&x.field==='count');
+  const terrainCount=evidence.terrainDisputed&&(zoneAll||evidence.conflicts.some(x=>x.scope==='terrain'&&x.field==='count'));
+  const disputed=l=>({...l,reportedStatus:l.status,reportedOpenTime:l.openTime,reportedCloseTime:l.closeTime,status:'Unknown',sourceConflict:true,openTime:null,closeTime:null});
+  const terrain=terrainCount&&r.terrain?{...r.terrain,reportedOpen:r.terrain.open,reportedClosed:r.terrain.closed,reportedUnknown:r.terrain.unknown,sourceConflict:true,open:0,closed:0,unknown:r.terrain.total,trails:(r.terrain.trails||[]).map(disputed)}:r.terrain;
+  return {...r,...(evidence.rollback?{stale:true,olderResponseAt:evidence.rollback.returnedAt,newerIssuedAt:evidence.rollback.previousIssuedAt}:{}),
+   operationDispute:{lifts:evidence.liftDisputed,terrain:evidence.terrainDisputed,terrainCount,conflicts:evidence.conflicts},
+   ...(r.lifts?{lifts:r.lifts.map(l=>liftAll||disputedNames.has(l.name)?disputed(l):l)}:{}),
+   ...(r.zones?{zones:r.zones.map(z=>zoneAll||zoneNames.has(z.name)?disputed(z):z)}:{}),terrain};
+ })};
 }
 export function compareResortHours(receipt,snow,previous,priorSnow,operationHistory=[]){
  const baseline=!!previous&&Date.parse(receipt.slot)-Date.parse(previous.slot)===3600000;

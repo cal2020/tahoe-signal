@@ -372,3 +372,36 @@ test('same-clock operation disputes survive an unavailable hour, preserve named 
  assert.match(html,/Chutes · Closed vs Open · same report time/);
  assert.match(html,/Trail count · 2\/10 vs 3\/10 · same report time/);
 });
+
+test('live operations and operating-day totals withhold same-clock disputed states, preserve the reported values and reject rollback',async()=>{
+ const db=database(),at=Date.parse('2026-12-31T17:08Z'),stamp=t=>new Date(t).toISOString(),source='https://example.org/lifts';
+ const feed=(time,issue,states,count)=>({retrievedAt:stamp(time),reports:[{id:'northstar',source,issuedAt:stamp(issue),observedAt:stamp(time),lifts:states.map((status,i)=>({id:String(i),name:'Chair '+i,status})),terrain:{open:count,total:3,unknown:0,trails:[{id:'a',name:'A',status:'Open'},{id:'b',name:'B',status:count===2?'Open':'Closed'},{id:'c',name:'C',status:'Closed'}]}}]});
+ // Archive a positive operating observation and an hourly read. The next
+ // source response contradicts both under the identical publication time.
+ const first=feed(at,at,['Open','Hold'],2);
+ await captureSkiDay(db,()=>first,at+2*60000);
+ await captureResortHour(db,()=>null,()=>first,at,()=>at);
+ const returned=feed(at+5*60000,at,['Closed','Hold'],1);
+ const output=await withSkiDay(db,returned,at+5*60000),r=output.reports[0];
+ assert.equal(output.operationHistoryHours,1);
+ assert.equal(r.operationDispute.lifts,true);assert.equal(r.operationDispute.terrainCount,true);
+ assert.equal(r.lifts[0].status,'Unknown');assert.equal(r.lifts[0].reportedStatus,'Closed');assert.equal(r.lifts[1].status,'Hold');
+ assert.equal(r.terrain.reportedOpen,1);assert.equal(r.terrain.unknown,3);assert.equal(r.terrain.open,0);assert.ok(r.terrain.trails.every(t=>t.status==='Unknown'));
+ assert.equal(r.skiDay.high,null);assert.equal(output.overall.lifts,null);assert.equal(output.overall.trails,null);
+ assert.equal(output.overall.distinctLifts.open,0);
+ const ui=page({now:returned.retrievedAt});await ui.settle();
+ ui.run('liftView.reports.northstar='+JSON.stringify(r));
+ assert.match(ui.run("wxLiftCell('northstar',liftView.reports.northstar)"),/0 listed open.*running count unknown.*Same report time discrepancy/);
+ assert.equal(ui.run("trailRatio(liftView.reports.northstar.terrain)"),'1/3 reported · disputed');
+ assert.match(ui.run("liftStamp(liftView.reports.northstar)"),/Same report time discrepancy/);
+ // A genuinely later publication is a different issue, not a permanent hold.
+ const next=feed(at+3600000,at+3600000,['Open','Open'],2);
+ await captureResortHour(db,()=>null,()=>next,at+3600000,()=>at+3600000);
+ assert.equal((await withSkiDay(db,next,at+3600000)).reports[0].lifts[0].status,'Open');
+ const older=feed(at+3660000,at,['Closed','Hold'],1);
+ const rolled=(await withSkiDay(db,older,at+3660000)).reports[0];
+ assert.equal(rolled.olderResponseAt,stamp(at));assert.equal(rolled.newerIssuedAt,stamp(at+3600000));assert.equal(rolled.stale,true);
+ assert.equal(skiSample(rolled,at+3660000),null);
+ ui.run('liftView.reports.northstar='+JSON.stringify(rolled));
+ assert.equal(ui.run("!!liftOlder(liftView.reports.northstar)"),true);
+});
