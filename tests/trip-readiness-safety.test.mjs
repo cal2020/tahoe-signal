@@ -80,3 +80,14 @@ test('a road with multiple advisory reasons occurs once without losing either re
  assert.match(gate,/SR-89 CA \(check vehicle limits and exceptions; check exact location\)/);
  assert.doesNotMatch(gate,/No closure flagged/);
 });
+test('a fresh saved checkpoint snapshot cannot certify the separate highway bulletin',async()=>{
+ const a=await app();
+ const integrated=report('267',{status:'chains',report:'Caltrans QuickMap · R-2 at 1 checkpoint\nR-2 · North · Northstar Rd\nCurrent highway report unavailable. Verify with Caltrans.'});
+ evidence(a,[integrated],[point('SR-267','Northstar Rd','R-2')]);
+ assert.match(a.run("tripRoadGate(['267'],'northstar')"),/Unverified coverage: SR-267 CA \(highway bulletin unavailable\)/);
+ assert.match(a.run("roadStatusLabel(tripCaRow('267'))"),/R-2.*highway bulletin unavailable/);
+ a.run('renderSourceFreshness()');
+ assert.match(a.elements.get('sourceFreshness').innerHTML,/Highway bulletin unavailable/);
+ evidence(a,[report('267',{status:'chains',report:'Chains required.'})],[point('SR-267','Northstar Rd','R-2')]);
+ assert.doesNotMatch(a.run("tripRoadGate(['267'],'northstar')"),/highway bulletin unavailable/);
+});

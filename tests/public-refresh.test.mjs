@@ -30,7 +30,7 @@ function controller(overrides={}){
  const config=html.slice(html.indexOf('const resorts='),html.indexOf('\nlet state='));
  const resorts=html.slice(html.indexOf('function renderResorts(){'),html.indexOf('\nfunction normaliseEvent'));
  const refresh=html.slice(html.indexOf('let roadRetryTimer='),html.indexOf('\nfunction maybeRefreshRoads'));
- const feeds=html.slice(html.indexOf('let weatherLoadPromise='),html.indexOf('\nfunction roadDetail'));
+ const feeds=html.slice(html.indexOf('function bulletinMissing('),html.indexOf('function roadDisplay('))+html.slice(html.indexOf('let weatherLoadPromise='),html.indexOf('\nfunction roadDetail'));
  vm.runInContext(line('function mapFresh(')+'\n'+['chpTypeLabel','chpDirectionLabel','chpPlaceLabel'].map(k=>line('const '+k+'=')).join('\n')+'\n'+line('const esc=')+'\n'+config+'\n'+resorts+'\n'+refresh+'\n'+line('function forecastPeriodLabel(')+'\n'+line('function renderWeather(')+'\n'+feeds,context);
  return {context,state,node,requests,signals,notices,buttons,run:value=>vm.runInContext(value,context),async settled(){for(let n=0;n<3;n++)await new Promise(done=>setImmediate(done))}};
 }
