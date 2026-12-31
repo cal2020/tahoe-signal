@@ -76,7 +76,7 @@ export function screenPassForecast(pass,now=Date.now()){
  finish();
  return base;
 }
-export async function fetchPassWeather(fetchJSON,now=Date.now()){
+export async function fetchPassWeather(fetchJSON,now=Date.now(),onlyRoad=null){
  const safe=async url=>{try{return await fetchJSON(url)}catch{return null}};
  const gridAt=async(lat,lon)=>{
   const key=lat.toFixed(4)+','+lon.toFixed(4),point=await safe('https://api.weather.gov/points/'+key),p=point?.properties;
@@ -85,7 +85,7 @@ export async function fetchPassWeather(fetchJSON,now=Date.now()){
   const [hourly,grid]=await Promise.all([safe(base+'/forecast/hourly'),safe(base)]);
   return {...passHours(hourly?.properties,grid?.properties,+now),gridId};
  };
- const passes=await Promise.all(highwayPasses.map(async pass=>{
+ const passes=await Promise.all(highwayPasses.filter(p=>onlyRoad===null||p.road===onlyRoad).map(async pass=>{
   const {lat,lon}=pass,key=lat.toFixed(4)+','+lon.toFixed(4);
   const source='https://forecast.weather.gov/MapClick.php?lat='+lat+'&lon='+lon;
   const nearby=pass.road==='50'?{lat:38.8032,lon:-120.0299,location:'About 0.7 mi south of the road sensor'}:null;
@@ -108,7 +108,7 @@ const returnWeatherPoints={
  '50':[['Carson City',39.1638,-119.7674],['Meyers',38.8535,-120.0124],['Kyburz',38.7749,-120.2977],['Placerville',38.7296,-120.7985]],
  'valley':[['Sacramento',38.5816,-121.4944],['West Sacramento',38.5805,-121.5302],['Davis',38.5449,-121.7405],['Vacaville',38.3566,-121.9877],['Fairfield',38.2494,-122.0400],['Vallejo',38.1041,-122.2566]]
 };
-export async function fetchReturnWeather(fetchJSON,group,now=Date.now()){
+export async function fetchReturnWeather(fetchJSON,group,now=Date.now(),onlyName=null){
  const safe=async url=>{try{return await fetchJSON(url)}catch{return null}};
  // Reuse requests if two reference locations map to the same official grid.
  // Warnings remain point-specific. Raw grid values retain their own issue time.
@@ -120,7 +120,7 @@ export async function fetchReturnWeather(fetchJSON,group,now=Date.now()){
   }
   return gridRequests.get(gridId);
  };
- const points=await Promise.all((returnWeatherPoints[group]||[]).map(async([name,lat,lon])=>{
+ const points=await Promise.all((returnWeatherPoints[group]||[]).filter(([name])=>onlyName===null||name===onlyName).map(async([name,lat,lon])=>{
   const key=lat.toFixed(4)+','+lon.toFixed(4),source='https://forecast.weather.gov/MapClick.php?lat='+lat+'&lon='+lon;
   const [point,alerts]=await Promise.all([safe('https://api.weather.gov/points/'+key),safe('https://api.weather.gov/alerts/active?point='+key)]);
   const p=point?.properties;
@@ -133,4 +133,91 @@ export async function fetchReturnWeather(fetchJSON,group,now=Date.now()){
   return {name,lat,lon,source,...passWarnings(alerts,now),...forecast};
  }));
  return {group,points,retrievedAt:new Date(now).toISOString()};
+}
+
+// One independent corridor/pass check every third scheduled minute; all 17
+// reference locations are attempted once in 51 minutes. This is evidence
+// capture only: never a subscriber alert, road clearance or travel ETA.
+const returnSweepPrefix='return-weather-sweep:';
+const returnSweepTargets=[
+ ...highwayPasses.map(p=>({group:'passes',id:p.road,name:p.name})),
+ ...Object.entries(returnWeatherPoints).flatMap(([group,rows])=>rows.map(([name])=>({group,id:name,name})))
+];
+const returnSweepKey=t=>returnSweepPrefix+t.group+':'+t.id;
+const returnCompareFields=['temperatureF','forecast','wind','precipChance','gustMph','snowLevelFt','daylight'];
+const rawFields=new Set(['gustMph','snowLevelFt']);
+const knownReturnValue=v=>typeof v==='number'?Number.isFinite(v):typeof v==='boolean'||typeof v==='string'&&v.length>0;
+function returnWarningSignature(rows,now){
+ return JSON.stringify(rows.filter(a=>a.expires>now&&a.end>now).map(a=>[a.event,a.start,a.end]).sort((a,b)=>JSON.stringify(a).localeCompare(JSON.stringify(b))));
+}
+function compareReturnWeather(current,prior,now){
+ const comparison={previousCheckedAt:prior?.checkedAt||null,matchedHours:0,revisedHours:0,sameIssueConflicts:0,hourlyConflict:false,gridConflict:false,warningComparison:'unverified'};
+ const elapsed=now-Date.parse(prior?.checkedAt);
+ if(!prior||!(elapsed>0&&elapsed<=65*60000))return comparison;
+ if(!current.incomplete&&!prior.incomplete&&Array.isArray(current.warnings)&&Array.isArray(prior.warnings)&&prior.warnings.every(a=>a.expires>now||a.end<=now)){
+  comparison.warningComparison=returnWarningSignature(current.warnings,now)===returnWarningSignature(prior.warnings,now)?'same published alerts':'published alerts revised';
+ }
+ if(current.unavailable||prior.unavailable||!current.gridId||current.gridId!==prior.gridId||current.elevationFt!==prior.elevationFt||
+    !(Date.parse(current.issuedAt)>=Date.parse(prior.issuedAt)))return comparison;
+ comparison.hourlyConflict=!!prior.comparison?.hourlyConflict&&current.issuedAt===prior.issuedAt;
+ comparison.gridConflict=!!prior.comparison?.gridConflict&&!!current.gridIssuedAt&&current.gridIssuedAt===prior.gridIssuedAt;
+ const previous=new Map((prior.hours||[]).map(h=>[h.start+'|'+h.end,h]));
+ for(const h of current.hours||[]){
+  if(h.start<now)continue;
+  const old=previous.get(h.start+'|'+h.end);if(!old)continue;
+  const available=returnCompareFields.filter(f=>knownReturnValue(h[f])&&knownReturnValue(old[f])&&
+   (!rawFields.has(f)||Date.parse(current.gridIssuedAt)>=Date.parse(prior.gridIssuedAt)));
+  if(!available.length)continue;
+  comparison.matchedHours++;
+  const revised=available.filter(f=>h[f]!==old[f]);
+  if(revised.length)comparison.revisedHours++;
+  const sameHourly=revised.some(f=>!rawFields.has(f)&&current.issuedAt===prior.issuedAt);
+  const sameGrid=revised.some(f=>rawFields.has(f)&&current.gridIssuedAt===prior.gridIssuedAt);
+  if(sameHourly||sameGrid)comparison.sameIssueConflicts++;
+  if(sameHourly)comparison.hourlyConflict=true;
+  if(sameGrid)comparison.gridConflict=true;
+ }
+ return comparison;
+}
+export async function captureReturnWeatherSweep(db,fetchJSON,now=Date.now(),slot=now){
+ const minute=Math.floor(slot/60000);
+ if(!Number.isFinite(minute)||minute%3!==1||!db)return {state:'not-due'};
+ const target=returnSweepTargets[Math.floor(minute/3)%returnSweepTargets.length];
+ if(!target)return {state:'not-due'};
+ const checkedAt=new Date(now).toISOString(),key=returnSweepKey(target);
+ let row;
+ try{
+  row=target.group==='passes'?(await fetchPassWeather(fetchJSON,now,target.id)).passes[0]:(await fetchReturnWeather(fetchJSON,target.group,now,target.name)).points[0];
+ }catch{}
+ const current={...target,checkedAt,gridId:row?.gridId||null,elevationFt:row?.elevationFt??null,issuedAt:row?.issuedAt||null,gridIssuedAt:row?.gridIssuedAt||null,
+  unavailable:!row||!!row.unavailable,incomplete:!row||!!row.incomplete,warnings:row?.warnings||[],hours:row?.hours||[]};
+ let prior=null;try{const p=await db.prepare('SELECT payload FROM evidence_cache WHERE cache_key=?').bind(key).first();prior=p?JSON.parse(p.payload):null}catch{}
+ current.comparison=compareReturnWeather(current,prior,now);
+ await db.prepare(`INSERT INTO evidence_cache(cache_key,payload,observed) VALUES(?,?,?)
+ ON CONFLICT(cache_key) DO UPDATE SET payload=excluded.payload,observed=excluded.observed
+ WHERE excluded.observed>evidence_cache.observed`).bind(key,JSON.stringify(current),checkedAt).run();
+ return {id:target.id,group:target.group,checkedAt,state:current.unavailable?'unavailable':current.comparison.hourlyConflict||current.comparison.gridConflict?'disputed':current.incomplete||!current.gridIssuedAt||current.hours.some(h=>!Number.isFinite(h.gustMph)||!Number.isFinite(h.snowLevelFt))?'partial':'reported'};
+}
+// Public receipt exposes only dates, coverage and comparisons, not raw
+// archived forecasts presented as current. Foreground reports remain separate.
+export async function latestReturnWeatherSweep(db,group,now=Date.now()){
+ const targets=returnSweepTargets.filter(t=>t.group===group);
+ if(!db||!targets.length)return null;
+ try{
+  const keys=targets.map(returnSweepKey),result=await db.prepare('SELECT payload FROM evidence_cache WHERE cache_key IN ('+keys.map(()=>'?').join(',')+')').bind(...keys).all();
+  const rows=result.results.map(r=>JSON.parse(r.payload));
+  return targets.map(t=>{
+   const row=rows.find(r=>r.id===t.id&&r.group===t.group);
+   if(!row)return {...t,state:'missing'};
+   const age=now-Date.parse(row.checkedAt);
+   const expired=!Number.isFinite(age)||age< -60000||age>65*60000||!row.unavailable&&!passCurrent(row.issuedAt,now);
+   const gridCurrent=passCurrent(row.gridIssuedAt,now);
+   const warningGap=row.incomplete||row.warnings.some(a=>a.expires<=now&&a.end>now);
+   const hours=row.hours.filter(h=>h.end>now),gustHours=gridCurrent?hours.filter(h=>Number.isFinite(h.gustMph)).length:0,snowLevelHours=gridCurrent?hours.filter(h=>Number.isFinite(h.snowLevelFt)).length:0;
+   const disputed=row.comparison?.hourlyConflict||row.comparison?.gridConflict;
+   const sample={...t,checkedAt:row.checkedAt,issuedAt:row.issuedAt,gridIssuedAt:row.gridIssuedAt,state:expired?'stale':row.unavailable||!hours.length?'unavailable':disputed?'disputed':warningGap||!gridCurrent||gustHours<hours.length||snowLevelHours<hours.length?'partial':'reported',
+    hours:hours.length,gustHours,snowLevelHours,warningGap,gridCurrent,comparison:row.comparison};
+   return sample;
+  });
+ }catch{return null}
 }
