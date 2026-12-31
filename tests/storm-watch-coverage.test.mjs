@@ -81,3 +81,17 @@ test('mountain instrument receipt diagnoses missing, partial and disputed observ
  assert.deepEqual(d.mountainWeather.map(x=>[x.station,x.state]),[['KWSIX','unavailable'],['SCTAM','partial'],['SIBSV','missing'],['SLIDE','disputed']]);
  assert.equal(d.counts.snow,6); // an instrument is not a stake
 });
+
+test('independent receipt reports all grids while warning checks remain incomplete and legacy partial checks are unknown',()=>{
+ const r=receipt();
+ r.forecastSweep.targets=r.forecastSweep.targets.map((x,i)=>({...x,gridState:'ok',warningState:i<12?'disputed':'ok',pointState:'ok',pointIssuedAt:issue,state:i<12?'partial':'ok'}));
+ let d=stormWatchReceiptCoverage(r,now);
+ assert.equal(d.status,'receipt-coverage-incomplete');
+ assert.deepEqual(d.forecastCoverage,{grids:18,warnings:6,pointForecasts:18});
+ delete r.forecastSweep.targets[0].gridState;delete r.forecastSweep.targets[0].warningState;delete r.forecastSweep.targets[0].pointState;
+ d=stormWatchReceiptCoverage(r,now);
+ assert.deepEqual(d.forecastCoverage,{grids:17,warnings:6,pointForecasts:17});
+ assert.equal(d.forecasts[0].gridState,'not-recorded');
+ r.forecastSweep.targets[13].warningState='disputed';
+ d=stormWatchReceiptCoverage(r,now);assert.equal(d.counts.forecasts,5);assert.equal(d.forecastCoverage.warnings,5);
+});

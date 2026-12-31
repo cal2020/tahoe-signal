@@ -49,8 +49,20 @@ export function stormWatchReceiptCoverage(body,now=Date.now()){
   const {row,reason}=unique(f?.targets,x=>x?.id===id&&x?.band===band);
   const at=date(row?.checkedAt),issue=date(row?.issuedAt);
   let state=reason||stateName(row.state,states);
-  if(state==='ok'&&(!receiptFresh||!fresh(at,now,30*60000)||!issue||Date.parse(issue)>Date.parse(at)+60000))state='time-unverified';
-  return {id,band,state,checkedAt:at,issuedAt:issue};
+  const clockValid=receiptFresh&&fresh(at,now,30*60000);
+  const issueValid=!!issue&&Date.parse(issue)<=Date.parse(at)+60000;
+  if(state==='ok'&&(!clockValid||!issueValid))state='time-unverified';
+  const dimension=(key,requiresIssue=false)=>{
+   const s=reason||stateName(row[key]??(row.state==='ok'?'ok':key==='gridState'&&row.state==='disputed'?'disputed':'not-recorded'),[...states,'not-recorded']);
+   return s==='ok'&&(!clockValid||(requiresIssue&&!issueValid))?'time-unverified':s;
+  };
+  const gridState=dimension('gridState',true),warningState=dimension('warningState'),pointIssue=date(row?.pointIssuedAt);
+  let pointState=dimension('pointState');
+  // Legacy full receipts certified the point response but did not record its
+  // issue. New dimensional receipts must also contain that independent clock.
+  if(pointState==='ok'&&row?.pointState!==undefined&&(!pointIssue||Date.parse(pointIssue)>Date.parse(at)+5*60000||Date.parse(at)-Date.parse(pointIssue)>12*3600000))pointState='time-unverified';
+  if(state==='ok'&&[gridState,warningState,pointState].some(s=>s!=='ok'))state='partial';
+  return {id,band,state,gridState,warningState,pointState,checkedAt:at,issuedAt:issue,pointIssuedAt:pointIssue};
  }));
  const discussions=OFFICES.map(office=>{
   const {row,reason}=unique(f?.discussions,x=>x?.office===office);
@@ -82,6 +94,7 @@ export function stormWatchReceiptCoverage(body,now=Date.now()){
   retrievedAt:date(body?.retrievedAt),hourlyAt:date(h?.checkedAt),previousHour:previousHour?date(h.comparison.previousSlot):null,
   roads:{comparison:roadComparison?'compared':'unverified',finishedAt:date(r?.finished),gaps:ROADS.filter(id=>gaps.includes(id)),legacyResortFailures:resortGaps.length,unknownRoadGapCount:new Set(gaps.filter(id=>!ROADS.includes(id))).size},
   counts:{snow:areas.filter(a=>a.snow.state==='reported').length,lifts:areas.filter(a=>a.lift.state==='reported').length,terrain:areas.filter(a=>a.terrain==='reported').length,compared:areas.filter(a=>a.comparison==='compared').length,forecasts:forecasts.filter(a=>a.state==='ok').length,discussions:discussions.filter(d=>d.state==='reported').length},
+  forecastCoverage:{grids:forecasts.filter(a=>a.gridState==='ok').length,warnings:forecasts.filter(a=>a.warningState==='ok').length,pointForecasts:forecasts.filter(a=>a.pointState==='ok').length},
   areas,forecasts,discussions,mountainWeather};
 }
 export async function checkStormWatchReceipt({fetcher=fetch,origin=ORIGIN,now=Date.now()}={}){
