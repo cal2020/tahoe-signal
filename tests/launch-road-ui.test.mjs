@@ -106,3 +106,22 @@ test('active NWS storm alerts surface on the overview, warnings first, and ended
  assert.equal(el.hidden,false);assert.ok(el.innerHTML.indexOf('Winter Storm Warning')<el.innerHTML.indexOf('Winter Weather Advisory'));assert.doesNotMatch(el.innerHTML,/High Wind/);
  assert.equal(show([]).hidden,true);
 });
+test('regional overview groups equivalent warning headings but preserves each bulletin and distinct scopes and times',async()=>{
+ const app=fullDashboard();await app.settled();
+ const at=h=>new Date(Date.now()+h*3600000).toISOString();
+ const first={id:'cap-one',event:'Avalanche Warning',onset:at(-1),sent:at(-2),expires:at(18),ends:null,area:'Tahoe zone A',description:'First bulletin narrative',source:'https://api.weather.gov/alerts/one'};
+ const second={...first,id:'cap-two',area:'Tahoe zone B',description:'Second bulletin narrative',source:'https://api.weather.gov/alerts/two'};
+ const disputed={...first,id:'cap-disputed',scopeConflict:{metadataZones:['CAZ072'],narrativeZones:['CAZ073']}};
+ const later={...first,id:'cap-later',onset:at(2)};
+ const differentExpiry={...first,id:'cap-later-expiration',expires:at(24)};
+ const knownEnd={...first,id:'cap-known-end',ends:at(18)};
+ const otherOffice={...first,id:'cap-other-office'};
+ app.context.__warnings={warnings:{groups:[{office:'REV',label:'Greater Lake Tahoe',alerts:[first,second,disputed,later,differentExpiry,knownEnd]},{office:'STO',label:'Western Sierra mountain zones',alerts:[otherOffice]}]}};
+ vm.runInContext('renderStormAlerts(__warnings,true)',app.context);
+ const html=app.elements.get('overviewStormAlerts').innerHTML;
+ assert.equal((html.match(/2 NWS bulletins/g)||[]).length,1);
+ assert.equal((html.match(/<summary>/g)||[]).length,1);
+ assert.equal((html.match(/<strong>Avalanche Warning(?: · scope disputed)?<\/strong>/g)||[]).length,6);
+ for(const a of [first,second]){assert.ok(html.includes(a.area));assert.ok(html.includes(a.description));assert.ok(html.includes(a.source))}
+ assert.match(html,/scope disputed/);assert.match(html,/Until /);assert.match(html,/Western Sierra mountain zones/);assert.match(html,/Alert refresh failed/);
+});

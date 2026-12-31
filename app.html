@@ -1118,8 +1118,21 @@ async function loadSupplemental(kind,force=false){
 function renderStormAlerts(data,failed=false){
  const el=tsq('#overviewStormAlerts');if(!el)return;
  const rank=a=>/warning/i.test(a.event)?0:/watch/i.test(a.event)?1:2,alerts=activeMapAlerts(data?.warnings?.groups).sort((a,b)=>rank(a)-rank(b)||Date.parse(a.onset)-Date.parse(b.onset));
+ // Compact identical regional headings without dropping any independently issued CAP bulletin.
+ // Exact interval, office and scope disagreement are part of the key, not just the event name.
+ const groups=new Map();
+ for(const a of alerts){
+  const key=JSON.stringify([a.event,a.office,a.region,a.onset,a.ends||null,a.ends?null:a.expires,a.scopeConflict||null]);
+  if(!groups.has(key))groups.set(key,[]);
+  groups.get(key).push(a);
+ }
  el.hidden=!alerts.length;
- el.innerHTML=alerts.map(a=>'<p><strong>'+esc(a.event+(a.scopeConflict?' · scope disputed':''))+'</strong> · '+esc(a.region||'NWS '+a.office)+' · '+esc(dateTime(a.onset))+' · '+esc(a.ends?'Until '+dateTime(a.ends):'Bulletin expires '+dateTime(a.expires)+' · hazard end unknown')+' · <a class="textlink" href="'+esc(a.officeSource||'https://www.weather.gov/')+'" target="_blank" rel="noopener">NWS details</a></p>').join('')+(alerts.length&&failed?'<small>Alert refresh failed. Verify with NWS before travel.</small>':'');
+ el.innerHTML=[...groups.values()].map(group=>{
+  const a=group[0],heading='<strong>'+esc(a.event+(a.scopeConflict?' · scope disputed':''))+'</strong> · '+esc(a.region||'NWS '+a.office)+' · '+esc(dateTime(a.onset))+' · '+esc(a.ends?'Until '+dateTime(a.ends):'Bulletin expires '+dateTime(a.expires)+' · hazard end unknown');
+  const officeLink='<a class="textlink" href="'+esc(a.officeSource||'https://www.weather.gov/')+'" target="_blank" rel="noopener">NWS details</a>';
+  if(group.length===1)return '<p>'+heading+' · '+officeLink+'</p>';
+  return '<details><summary>'+heading+' · '+group.length+' NWS bulletins</summary>'+group.map(b=>'<section class="category-report"><strong>'+esc(b.area||(b.zones||[]).join(', ')||'Bulletin area not supplied')+'</strong><small>Issued '+esc(dateTime(b.sent))+' · Bulletin expires '+esc(dateTime(b.expires))+'</small>'+(b.scopeConflict?'<small>Local applicability unverified · metadata: '+esc((b.scopeConflict.metadataZones||[]).join(', '))+' · narrative: '+esc((b.scopeConflict.narrativeZones||[]).join(', '))+'</small>':'')+'<p>'+esc(b.description||b.headline||'No description supplied')+'</p><a class="textlink" href="'+esc(b.source||b.officeSource||'https://www.weather.gov/')+'" target="_blank" rel="noopener">Official bulletin</a></section>').join('')+officeLink+'</details>';
+ }).join('')+(alerts.length&&failed?'<small>Alert refresh failed. Verify with NWS before travel.</small>':'');
 }
 const nevadaSilent=g=>!g.unavailable&&g.segments.length>0&&g.segments.every(r=>r.status==='No Report'&&!(r.secondary||[]).length);
 function renderSupplemental(kind,data,root,failed=false){
