@@ -980,7 +980,7 @@ function writtenSnowMarkup(r,failed=snowFocusFailed,compact=false){
 }
 function writtenForecastStatus(c){
   const day=c.targetDate?new Date(c.targetDate+'T12:00:00-08:00').toLocaleDateString('en-US',{month:'short',day:'numeric',timeZone:'America/Los_Angeles'}):null;
-  return c.status==='target-date'&&day?'Forecast for '+day+' · publication time unknown · '+(c.targetDate<dayPlanToday()?'Previous period; not a current forecast':'No dated numerical snowfall amount verified'):({ 'section-unverified':'Written forecast section not verified',empty:'No text in the resort commentary section','dated-snowfall':'Dated snowfall outlook found','no-dated-snowfall':'Commentary present; no dated numerical snowfall forecast verified','source-unavailable':'Written forecast source unavailable'})[c.status]||'Written forecast status unverified';
+  return c.status==='target-date'&&day?'Forecast for '+day+' · publication time unknown · '+(c.targetDate<dayPlanToday()?'Previous period; not a current forecast':'No dated numerical snowfall amount verified'):({ 'section-unverified':'Written forecast section not verified',empty:'No text in the resort commentary section','dated-snowfall':'Dated snowfall outlook found','calendar-snowfall':'Calendar-dated snowfall outlook · publication time unknown','no-dated-snowfall':'Commentary present; no dated numerical snowfall forecast verified','source-unavailable':'Written forecast source unavailable'})[c.status]||'Written forecast status unverified';
 }
 function resortForecastMarkup(r){
  const f=r?.forecast,w=f?.widget,n=f?.narrative,c=f?.writtenCheck;
@@ -990,7 +990,12 @@ function resortForecastMarkup(r){
  if(c){
   out+='<p class="more">'+wxLink(r.source,'Resort written report')+' · '+esc(writtenForecastStatus(c))+(c.checkedAt?' · Checked '+dateTime(c.checkedAt):'')+'</p>';
  }
- if(n){out+='<div class="category-report"><h4>Dated resort storm outlook</h4><small>Published '+dateTime(n.issuedAt)+' · Original outlook, not current measured snow</small>'+n.amounts.map(a=>'<p>'+esc(a.period)+' '+snowValue(a.snow)+'</p>').join('')+'</div>';}
+ if(n){
+  const calendar=n.scope==='calendar-targets';
+  const day=d=>new Date(d+'T12:00:00-08:00').toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric',timeZone:'America/Los_Angeles'});
+  const note=calendar?'Page snow heading '+day(n.reportDate)+' · forecast publication time and elevation unknown · day/night clock boundaries not published; not measured snow or a recalculated remaining total':'Published '+dateTime(n.issuedAt)+' · Original outlook, not current measured snow';
+  out+='<div class="category-report"><h4>Dated resort storm outlook</h4><small>'+esc(note)+'</small>'+n.amounts.map(a=>'<p>'+esc(calendar?day(a.targetDate)+' · '+a.period+(a.targetDate<dayPlanToday()?' · prior target date':''):a.period)+' '+snowValue(a.snow)+'</p>').join('')+'</div>';
+ }
  return out+'</div>';
 }
 function drawSnowReports(data,failed=false){
