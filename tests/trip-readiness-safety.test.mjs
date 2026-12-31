@@ -91,3 +91,21 @@ test('a fresh saved checkpoint snapshot cannot certify the separate highway bull
  evidence(a,[report('267',{status:'chains',report:'Chains required.'})],[point('SR-267','Northstar Rd','R-2')]);
  assert.doesNotMatch(a.run("tripRoadGate(['267'],'northstar')"),/highway bulletin unavailable/);
 });
+
+test('resort approach tables separate known southern SR-89 closure without implying northern access',async()=>{
+ const a=await app();
+ const source='Caltrans QuickMap · Closed at South · Bliss State Park / North · Emerald Bay\nRC · North · Emerald Bay\nRC · South · Bliss State Park\nIs closed from Emerald Bay to Bliss Park (El Dorado Co) - Due to snow - Motorists are advised to use an alternate route';
+ evidence(a,[report('89',{status:'closure',report:source})],[point('SR-89','Emerald Bay'),point('SR-89','Bliss State Park'),point('SR-89','Olympic Valley','R-2')]);
+ for(const mode of ['today','compare']){
+  const html=a.run("sixAreaTable('"+mode+"')");
+  for(const id of ['alpine','palisades']){
+   const row=html.split('<tr>').find(r=>r.includes('data-go="resort/'+id+'"'));
+   assert.match(row,/Truckee approach · R-2 at 1 checkpoint · Full SR-89 bulletin/);
+   assert.match(row,/Emerald Bay.*reported closure or hold is south of this approach; northern access not confirmed/);
+  }
+ }
+ assert.match(a.run("tripRoadMarkup('89',true)"),/reported closure or hold is south of this approach; northern access not confirmed/);
+ evidence(a,[report('89',{status:'closure',report:source})],[point('SR-89','Emerald Bay'),point('SR-89','Olympic Valley')]);
+ const row=a.run("sixAreaTable('compare')").split('<tr>').find(r=>r.includes('data-go="resort/alpine"'));
+ assert.match(row,/Olympic Valley/);assert.doesNotMatch(row,/reported closure or hold is south/);
+});
