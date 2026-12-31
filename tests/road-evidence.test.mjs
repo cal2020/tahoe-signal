@@ -519,3 +519,23 @@ test('blank surface reports cannot mask a fault in another format or release alt
   assert.equal(recovered.coverage.current,1);
  }
 });
+test('conflicting surface measurements survive a later blank in either order and an outage',async()=>{
+ for(const blankFirst of [true,false]){
+  const db=database();
+  const healthy=riverton('18:03:04','2');
+  const blank=healthy.replace('18:03:04','18:04:00').replace(',true,4,',',true,,');
+  const read=rwisRead(blankFirst?blank:healthy);
+  const xml='<data><rwis><index>2</index><locationName>50EB at Riverton Barn</locationName><route>US-50</route><latitude>38.77388</latitude><longitude>-120.47116</longitude><inService>true</inService><recordDate>2026-12-28</recordDate><recordTime>18:03:04</recordTime><essPavementSensorEntry><essPavementSensorError>2</essPavementSensorError><essSurfaceStatus>5</essSurfaceStatus><essSurfaceTemperature>16</essSurfaceTemperature></essPavementSensorEntry></rwis></data>';
+  const data=await fetchRoadPavement(fail,url=>{
+   if(url.includes('/d3/')&&url.endsWith('.txt'))return (blankFirst?healthy:blank).replaceAll(',','\uFFFD');
+   if(url.includes('/d3/')&&url.endsWith('.xml'))return xml;
+   return read(url);
+  },db,now);
+  const station=data.points.find(p=>p.stationId==='CD043');
+  assert.equal(station.observedAt,'2026-12-29T02:04:00.000Z');
+  assert.equal(station.hardwareState.status,'fault');
+  assert.equal(station.hardwareState.observedAt,'2026-12-29T02:03:04.000Z');
+  assert.equal(data.madis.currentTemperatureCount,0);
+  assert.equal((await fetchRoadPavement(fail,rwisRead(null),db,now+60000)).madis.currentTemperatureCount,0);
+ }
+});
