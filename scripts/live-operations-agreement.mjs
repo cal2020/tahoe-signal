@@ -107,11 +107,13 @@ export function compareOperations(raw,app,now=Date.now()){
   if(!d)return {...common,state:'official-source-unavailable-or-invalid'};
   if(listed.length!==1||a.unavailable)return {...common,state:'app-report-missing-or-ambiguous'};
   if(a.source!==d.source)return {...common,state:'source-mismatch'};
-  const issues=listIssues(d.lifts,a.lifts,'lift');
+  const disputed=!!(a.operationDispute?.lifts||a.operationDispute?.terrain||a.terrain?.sourceConflict);
+  const rawStates=rows=>asArray(rows).map(x=>x.sourceConflict&&x.reportedStatus?{...x,status:x.reportedStatus}:x);
+  const issues=listIssues(d.lifts,rawStates(a.lifts),'lift');
   if(d.trails){
-   issues.push(...listIssues(d.trails,a.terrain?.trails,'trail'));
+   issues.push(...listIssues(d.trails,rawStates(a.terrain?.trails),'trail'));
    const expected={open:d.trails.filter(t=>t.status==='Open').length,closed:d.trails.filter(t=>t.status==='Closed'||t.status==='Closed for day').length,unknown:d.trails.filter(t=>!['Open','Closed','Closed for day'].includes(t.status)).length,total:d.trails.length};
-   for(const [k,v] of Object.entries(expected))if(a.terrain?.[k]!==v)issues.push({kind:'terrain count',field:k,state:'value-mismatch',sourceValue:v,appValue:a.terrain?.[k]??null});
+   for(const [k,v] of Object.entries(expected)){const value=(a.terrain?.sourceConflict?a.terrain?.['reported'+k[0].toUpperCase()+k.slice(1)]:undefined)??a.terrain?.[k];if(value!==v)issues.push({kind:'terrain count',field:k,state:'value-mismatch',sourceValue:v,appValue:value??null});}
    if(d.counts&&(a.terrain?.publishedOpen!==d.counts.open||a.terrain?.publishedTotal!==d.counts.total))issues.push({kind:'published terrain counts',state:'value-mismatch'});
   }else if(a.terrain!=null)issues.push({kind:'terrain count',state:'not-published-by-source'});
   if(id==='rose'){
@@ -128,7 +130,8 @@ export function compareOperations(raw,app,now=Date.now()){
   }
   if(!recent(a.observedAt,now,600000))issues.push({kind:'retrieval time',state:'app-retrieval-unverified'});
   const sameIssue=d.at===a.issuedAt;
-  const state=!sameIssue?'different-source-issue':issues.length?'listing-mismatch':Date.parse(d.at)>now+300000?'future-source-clock':'matched-source';
+  if(disputed)issues.push({kind:'operation history',state:'same-issue-dispute'});
+  const state=!sameIssue?'different-source-issue':disputed?'source-disputed':issues.length?'listing-mismatch':Date.parse(d.at)>now+300000?'future-source-clock':'matched-source';
   return {...common,state,valuesMatch:issues.length===0,liftCount:d.lifts.length,trailCount:d.trails?.length??null,issues};
  });
  const extras=reports.filter(r=>!ids.includes(r.id)).map(r=>r.id),matched=result.filter(x=>x.state==='matched-source').length;

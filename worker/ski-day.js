@@ -19,7 +19,7 @@ export function skiSample(r,now){
  const t=localSkiTime(time);
  if(t.date!==localSkiTime(now).date||t.minute<510||t.minute>=960)return null;
  const inventory=r.lifts||[],lifts=inventory.some(l=>!l.status||l.status==='Unknown')?null:skiCount(inventory.filter(l=>l.status==='Open').length,inventory.length);
- const trails=r.terrain&&!r.terrain.unknown?skiCount(r.terrain.open,r.terrain.total):null;
+ const trails=r.terrain&&!r.terrain.unknown&&!r.terrain.sourceConflict?skiCount(r.terrain.open,r.terrain.total):null;
  return {id:r.id,date:t.date,issuedAt:r.issuedAt,observedAt:r.observedAt,lifts,trails,openLiftIds:inventory.filter(l=>l.status==='Open'&&l.id!=null).map(l=>String(l.id)),held:inventory.filter(l=>l.status==='Hold').length,source:r.source};
 }
 export function skiRollup(samples,key){
@@ -120,10 +120,11 @@ export async function captureSkiDay(db,load,now=Date.now()){
   const sample= skiSample(r,stamp),original=raw.find(x=>x.id===r.id);
   if(!sample)return null;
   // Store only the small named lift/zone inventory and published counts, not
-  // entire source pages or the full trail list, in the existing five-minute
-  // sample. Preserve raw states even when the live count is disputed.
+  // entire source pages or descriptive trail details. Compact ID/status
+  // tuples make equal-count trail swaps detectable in five-minute samples.
+  // Preserve raw states even when the live count is disputed.
   if(original?.source&&['reported','partial','not-reported'].includes(original.state)){
-   sample.rawOperations={state:original.state,inventory:original.inventory,trails:original.trails,...(original.zones?{zones:original.zones}:{}),...(r.operationDispute?.lifts?{sameStampConflict:true}:{}),...(r.operationDispute?.terrainCount?{terrainDisputed:true}:{})};
+   sample.rawOperations={state:original.state,inventory:original.inventory,trails:original.trails,...(original.zones?{zones:original.zones}:{}),...(original.trailInventory?{trailInventory:original.trailInventory.map(([id,status])=>[id,status])}:{}),...(original.publishedTrails?{publishedTrails:original.publishedTrails}:{}),...(r.operationDispute?.lifts?{sameStampConflict:true}:{}),...(r.operationDispute?.terrain?{terrainDisputed:true,trailDisputed:!!r.operationDispute.terrainCount,zoneDisputed:!!r.operationDispute.zoneDisputed}:{})};
   }
   return sample;
  }).filter(Boolean);
@@ -228,6 +229,10 @@ function hourlyLiftRows(feed,now){
    inventory:inventory.length?inventory.map(l=>({id:String(l.id??l.name??''),name:l.name||String(l.id??''),status:valid(l)?l.status:'Unknown',...(l.rawStatus?{rawStatus:l.rawStatus}:{}),openTime:l.openTime||null,closeTime:l.closeTime||null})):null,
    ...(inventory.length&&!known?{knownLiftCount:knownCount,listedLiftCount:inventory.length}:{}),
    ...(zones.length?{zones:zones.map(z=>({name:z.name,status:valid(z)?z.status:'Unknown',...(z.rawStatus?{rawStatus:z.rawStatus}:{}),...(z.note?{note:z.note}:{})}))}:{}),
+   // Store the stable publisher identity and state, not descriptions or
+   // grooming labels. Missing IDs and unknown states cannot prove unchanged.
+   ...(terrain?.trails?.length?{trailInventory:terrain.trails.map(t=>[String(t.id??''),valid(t)?t.status:'Unknown',t.name||String(t.id??'')])}:{}),
+   ...(skiCount(terrain?.publishedOpen,terrain?.publishedTotal)?{publishedTrails:skiCount(terrain.publishedOpen,terrain.publishedTotal)}:{}),
    trails:terrain&&!terrain.unknown?skiCount(terrain.open,terrain.total):null};
  });
 }
@@ -244,19 +249,32 @@ const comparableRows=(a,b)=>a?.source&&a.source===b?.source&&Date.parse(a.issued
 const stationKey=s=>JSON.stringify([s.name,s.elevationFt??null,s.locationsNote??null]);
 const keyed=(rows,key)=>{if(!Array.isArray(rows)||!rows.length)return null;const map=new Map(rows.map(r=>[key(r),r]));return map.size===rows.length&&[...map.keys()].every(k=>k)?map:null};
 const atSameStations=(a,b)=>a&&b&&a.size===b.size&&[...a.keys()].every(k=>b.has(k));
+const trailById=list=>keyed(list,t=>t[0]);
+const knownOperationState=value=>!!value&&value!=='Unknown';
+const explicitTrailConflict=x=>x.scope==='trail'||x.scope==='terrain'&&x.field==='count';
+const historicalTrailFlag=(r,c)=>{
+ if(r?.trailDisputed===true||c?.trailDisputed===true)return true;
+ if(r?.trailDisputed===false||c?.trailDisputed===false)return false;
+ return !!((r?.terrainDisputed||c?.terrainDisputed)&&(!c?.operationConflicts?.length||c.operationConflicts.some(explicitTrailConflict)||c.terrainChange?.kind==='disputed'));
+};
+const historicalZoneFlag=(r,c)=>!!(r?.zoneDisputed||c?.zoneDisputed||(r?.terrainDisputed||c?.terrainDisputed)&&!historicalTrailFlag(r,c));
+const namedCountsMatch=(row,map)=>!!row.trails&&row.trails.total===map?.size&&[...map.values()].every(t=>['Open','Closed','Closed for day'].includes(t[1]))&&row.trails.open===[...map.values()].filter(t=>t[1]==='Open').length;
+const trailLabel=(entry,old)=>entry[2]||old?.[2]||'Trail ID '+entry[0];
+const trailSameIdentity=(entry,old)=>old&&(!entry[2]||!old[2]||entry[2]===old[2]);
+
 // Recover same-issue evidence across missing hours without treating an older
 // check as the preceding scheduled hour. Only compare known named readings
 // from the same source, and retain the actual read time for each discrepancy.
 function operationHistoryEvidence(current,receipts){
- if(!current?.source||!Number.isFinite(Date.parse(current.issuedAt))||!Number.isFinite(Date.parse(current.observedAt)))return {conflicts:[],rollback:null,liftDisputed:false,terrainDisputed:false};
- const prior=receipts.flatMap(h=>(h?.lifts||[]).filter(r=>r.id===current.id&&r.source===current.source&&['reported','partial','not-reported','disputed','stale'].includes(r.state)&&Number.isFinite(Date.parse(r.issuedAt))&&Date.parse(r.issuedAt)<=Date.parse(r.observedAt)+60000&&Date.parse(r.observedAt)<Date.parse(current.observedAt)&&(r.inventory?.length||r.trails||r.zones?.length)).map(r=>({r,comparison:h.comparison?.rows?.find(c=>c.id===r.id)})));
+ if(!current?.source||!Number.isFinite(Date.parse(current.issuedAt))||!Number.isFinite(Date.parse(current.observedAt)))return {conflicts:[],rollback:null,liftDisputed:false,terrainDisputed:false,trailDisputed:false,zoneDisputed:false,unidentifiedCountConflict:false};
+ const prior=receipts.flatMap(h=>(h?.lifts||[]).filter(r=>r.id===current.id&&r.source===current.source&&['reported','partial','not-reported','disputed','stale'].includes(r.state)&&Number.isFinite(Date.parse(r.issuedAt))&&Date.parse(r.issuedAt)<=Date.parse(r.observedAt)+60000&&Date.parse(r.observedAt)<Date.parse(current.observedAt)&&(r.inventory?.length||r.trails||r.zones?.length||r.trailInventory?.length||r.publishedTrails)).map(r=>({r,comparison:h.comparison?.rows?.find(c=>c.id===r.id)})));
  const newer=prior.filter(({r})=>Date.parse(r.issuedAt)>Date.parse(current.issuedAt)).sort((a,b)=>Date.parse(b.r.issuedAt)-Date.parse(a.r.issuedAt)||Date.parse(b.r.observedAt)-Date.parse(a.r.observedAt))[0]?.r;
  const rollback=newer?{returnedAt:current.issuedAt,previousIssuedAt:newer.issuedAt,checkedAt:current.observedAt,source:current.source}:null;
  const same=prior.filter(({r})=>Date.parse(r.issuedAt)===Date.parse(current.issuedAt));
- const conflicts=[];
+ const conflicts=[];let unidentifiedCountConflict=false;
  const known=value=>!!value&&value!=='Unknown';
  for(const {r} of same){
-  const fact=(scope,name,field,from,to)=>conflicts.push({scope,name,field,from,to,issuedAt:current.issuedAt,previousObservedAt:r.observedAt,observedAt:current.observedAt,source:current.source});
+  const fact=(scope,name,field,from,to,id)=>conflicts.push({scope,name,field,from,to,...(id?{id}:{}),issuedAt:current.issuedAt,previousObservedAt:r.observedAt,observedAt:current.observedAt,source:current.source});
   const compareNamed=(scope,latest,earlier,key)=>{
    const a=keyed(latest,key),b=keyed(earlier,key);if(!a||!b)return;
    for(const [id,entry] of a){
@@ -268,11 +286,26 @@ function operationHistoryEvidence(current,receipts){
   compareNamed('lift',current.inventory,r.inventory,x=>x.id);
   compareNamed('terrain',current.zones,r.zones,x=>x.name);
   if(current.trails&&r.trails&&(current.trails.open!==r.trails.open||current.trails.total!==r.trails.total))fact('terrain','Trail count','count',r.trails.open+'/'+r.trails.total,current.trails.open+'/'+current.trails.total);
+  if(current.publishedTrails&&r.publishedTrails&&(current.publishedTrails.open!==r.publishedTrails.open||current.publishedTrails.total!==r.publishedTrails.total))fact('trail','Published aggregate','published-count',r.publishedTrails.open+'/'+r.publishedTrails.total,current.publishedTrails.open+'/'+current.publishedTrails.total);
+  const a=trailById(current.trailInventory),b=trailById(r.trailInventory);
+  if(current.trails&&r.trails&&(current.trails.open!==r.trails.open||current.trails.total!==r.trails.total)&&(!atSameStations(a,b)||!namedCountsMatch(current,a)||!namedCountsMatch(r,b)))unidentifiedCountConflict=true;
+  if(a&&b){
+   if(!atSameStations(a,b)||[...a].some(([id,t])=>b.has(id)&&!trailSameIdentity(t,b.get(id)))){
+    // A changed set is a coverage dispute, never an inferred trail closure.
+    const diff=(x,y)=>[...x].filter(([id,t])=>!trailSameIdentity(t,y.get(id))).map(([id])=>id);
+    const from=diff(b,a),to=diff(a,b),label=(ids)=>ids.length?ids.slice(0,6).join(', ')+(ids.length>6?' +'+(ids.length-6)+' more':''):'none';
+    fact('trail','Trail inventory','inventory',b.size+' listed; differing IDs '+label(from),a.size+' listed; differing IDs '+label(to));
+   }
+   for(const [id,t] of a){const old=b.get(id);if(trailSameIdentity(t,old)&&knownOperationState(t[1])&&knownOperationState(old[1])&&t[1]!==old[1])fact('trail',trailLabel(t,old),'status',old[1],t[1],id)}
+  }
  }
- const unique=[...new Map(conflicts.map(x=>[JSON.stringify([x.scope,x.name,x.field,x.from,x.to]),x])).values()];
+ const unique=[...new Map(conflicts.map(x=>[JSON.stringify([x.scope,x.id||x.name,x.field,x.from,x.to]),x])).values()];
  return {rollback,conflicts:unique,
   liftDisputed:unique.some(x=>x.scope==='lift')||same.some(({r,comparison})=>r.sameStampConflict||comparison?.liftDisputed),
-  terrainDisputed:unique.some(x=>x.scope==='terrain')||same.some(({r,comparison})=>r.terrainDisputed||comparison?.terrainDisputed)};
+  terrainDisputed:unique.some(x=>x.scope==='terrain'||x.scope==='trail')||same.some(({r,comparison})=>r.terrainDisputed||comparison?.terrainDisputed||historicalTrailFlag(r,comparison)||historicalZoneFlag(r,comparison)),
+  trailDisputed:unique.some(explicitTrailConflict)||same.some(({r,comparison})=>historicalTrailFlag(r,comparison)),
+  zoneDisputed:unique.some(x=>x.scope==='terrain'&&x.field!=='count')||same.some(({r,comparison})=>historicalZoneFlag(r,comparison)),
+  unidentifiedCountConflict};
 }
 // Bound read load by time and rows; only operations fields are needed here.
 // A missing archive is not proof that there were no corrections.
@@ -304,7 +337,7 @@ function operationIssueDisputes(receipts,reports){
  };
  for(const receipt of receipts||[])for(const r of receipt.lifts||[]){
   const c=receipt.comparison?.rows?.find(x=>x.id===r.id);
-  const countDispute=(r.terrainDisputed||c?.terrainDisputed)&&(!c?.operationConflicts?.length||c.operationConflicts.some(x=>x.scope==='terrain'&&x.field==='count')||c.terrainChange?.kind==='disputed');
+  const countDispute=historicalTrailFlag(r,c);
   add(r,r.sameStampConflict||c?.liftDisputed,countDispute);
   if(r.source&&Number.isFinite(Date.parse(r.issuedAt))&&Number.isFinite(Date.parse(r.observedAt))&&['reported','partial','not-reported','disputed'].includes(r.state)){
    const key=operationIssueKey(r),same=groups.get(key)||[];same.push(r);groups.set(key,same);
@@ -315,7 +348,7 @@ function operationIssueDisputes(receipts,reports){
  for(const rows of groups.values())if(rows.length>1){
   const sorted=rows.sort((a,b)=>Date.parse(b.observedAt)-Date.parse(a.observedAt)),current=sorted[0];
   const dispute=operationHistoryEvidence(current,[{lifts:sorted.slice(1)}]);
-  add(current,dispute.liftDisputed,dispute.conflicts.some(x=>x.scope==='terrain'&&x.field==='count'));
+  add(current,dispute.liftDisputed,dispute.trailDisputed);
  }
  for(const r of reports)add(r,r.operationDispute?.lifts,r.operationDispute?.terrainCount);
  return issues;
@@ -329,12 +362,23 @@ export function reconcileOperationHistory(feed,receipts,now){
   const disputedNames=new Set(evidence.conflicts.filter(x=>x.scope==='lift').map(x=>x.name)),zoneNames=new Set(evidence.conflicts.filter(x=>x.scope==='terrain'&&x.field!=='count').map(x=>x.name));
   // If earlier history contains only the unresolved flag, no exact lift
   // identity can be reconstructed. Mark all statuses unknown, not closed.
-  const liftAll=evidence.liftDisputed&&!disputedNames.size,zoneAll=evidence.terrainDisputed&&!zoneNames.size&&!evidence.conflicts.some(x=>x.scope==='terrain'&&x.field==='count');
-  const terrainCount=evidence.terrainDisputed&&(zoneAll||evidence.conflicts.some(x=>x.scope==='terrain'&&x.field==='count'));
+  const liftAll=evidence.liftDisputed&&!disputedNames.size,zoneAll=evidence.zoneDisputed&&!zoneNames.size;
+  const terrainCount=evidence.trailDisputed;
+  const trailIds=new Set(evidence.conflicts.filter(x=>x.scope==='trail'&&x.field==='status').map(x=>x.id));
+  // A number-only conflict or legacy flag cannot identify the disputed
+  // trails. Preserve the known named statuses when an equal-count swap is
+  // isolated, or when only a separate published aggregate changed.
+  const trailAll=terrainCount&&(evidence.unidentifiedCountConflict||evidence.conflicts.some(x=>x.scope==='trail'&&x.field==='inventory')||!trailIds.size&&!evidence.conflicts.some(x=>x.scope==='trail'&&x.field==='published-count'));
   const disputed=l=>({...l,reportedStatus:l.status,reportedOpenTime:l.openTime,reportedCloseTime:l.closeTime,status:'Unknown',sourceConflict:true,openTime:null,closeTime:null});
-  const terrain=terrainCount&&r.terrain?{...r.terrain,reportedOpen:r.terrain.open,reportedClosed:r.terrain.closed,reportedUnknown:r.terrain.unknown,sourceConflict:true,open:0,closed:0,unknown:r.terrain.total,trails:(r.terrain.trails||[]).map(disputed)}:r.terrain;
+  let terrain=r.terrain;
+  if(terrainCount&&terrain){
+   const trails=(terrain.trails||[]).map(t=>trailAll||trailIds.has(String(t.id))?disputed(t):t),known=trails.length===terrain.total;
+   terrain={...terrain,reportedOpen:terrain.open,reportedClosed:terrain.closed,reportedUnknown:terrain.unknown,sourceConflict:true,trails,
+    open:trailAll?0:known?trails.filter(t=>t.status==='Open').length:0,closed:trailAll?0:known?trails.filter(t=>t.status?.startsWith('Closed')).length:0};
+   terrain.unknown=terrain.total-terrain.open-terrain.closed;
+  }
   return {...r,...(evidence.rollback?{stale:true,olderResponseAt:evidence.rollback.returnedAt,newerIssuedAt:evidence.rollback.previousIssuedAt}:{}),
-   operationDispute:{lifts:evidence.liftDisputed,terrain:evidence.terrainDisputed,terrainCount,conflicts:evidence.conflicts},
+   operationDispute:{lifts:evidence.liftDisputed,terrain:evidence.terrainDisputed,terrainCount,zoneDisputed:evidence.zoneDisputed,conflicts:evidence.conflicts},
    ...(r.lifts?{lifts:r.lifts.map(l=>liftAll||disputedNames.has(l.name)?disputed(l):l)}:{}),
    ...(r.zones?{zones:r.zones.map(z=>zoneAll||zoneNames.has(z.name)?disputed(z):z)}:{}),terrain};
  })};
@@ -343,10 +387,10 @@ export function compareResortHours(receipt,snow,previous,priorSnow,operationHist
  const baseline=!!previous&&Date.parse(receipt.slot)-Date.parse(previous.slot)===3600000;
  const rows=hourAreas.map(id=>{
   const a=snow.find(r=>r.id===id),b=priorSnow?.find(r=>r.id===id),l=receipt.lifts.find(r=>r.id===id),p=previous?.lifts?.find(r=>r.id===id);
-  const snowChanges=[],liftChanges=[],zoneChanges=[];
+  const snowChanges=[],liftChanges=[],zoneChanges=[],trailChanges=[];
   const snowRollback=a?.olderResponseAt&&a.newerIssuedAt?{returnedAt:a.olderResponseAt,previousIssuedAt:a.newerIssuedAt,checkedAt:a.observedAt,source:a.source}:baseline&&a?.source&&a.source===b?.source&&Date.parse(a.observedAt)>Date.parse(b.observedAt)&&Date.parse(a.issuedAt)<Date.parse(b.issuedAt)?{returnedAt:a.issuedAt,previousIssuedAt:b.issuedAt,checkedAt:a.observedAt,source:a.source}:null;
   const historical=operationHistoryEvidence(l,[...(previous?[previous]:[]),...operationHistory]);
-  let snowComplete=false,liftComplete=false,terrainComplete=false,snowDisputed=!!(a?.sameStampConflict||sameStampSnowConflict(a)),liftDisputed=historical.liftDisputed,terrainDisputed=historical.terrainDisputed,terrainChange=null;
+  let snowComplete=false,liftComplete=false,terrainComplete=false,snowDisputed=!!(a?.sameStampConflict||sameStampSnowConflict(a)),liftDisputed=historical.liftDisputed,terrainDisputed=historical.terrainDisputed,trailDisputed=historical.trailDisputed,zoneDisputed=historical.zoneDisputed,terrainChange=null;
   const priorCompare=previous?.comparison?.rows?.find(r=>r.id===id);
   const liftRollback=historical.rollback||(baseline&&l?.source&&l.source===p?.source&&Date.parse(l.observedAt)>Date.parse(p.observedAt)&&Date.parse(l.issuedAt)<Date.parse(p.issuedAt)?{returnedAt:l.issuedAt,previousIssuedAt:p.issuedAt,checkedAt:l.observedAt,source:l.source}:null);
   if(baseline&&comparableRows(a,b)&&!a.unavailable&&!b.unavailable){
@@ -375,6 +419,8 @@ export function compareResortHours(receipt,snow,previous,priorSnow,operationHist
    // against an unresolved baseline.
    liftDisputed=liftDisputed||(sameIssue&&!!priorCompare?.liftDisputed);
    terrainDisputed=terrainDisputed||(sameIssue&&!!priorCompare?.terrainDisputed);
+   trailDisputed=trailDisputed||(sameIssue&&historicalTrailFlag(p,priorCompare));
+   zoneDisputed=zoneDisputed||(sameIssue&&historicalZoneFlag(p,priorCompare));
    if(atSameStations(current,prior)&&[...current].every(([key,entry])=>entry.name===prior.get(key).name)){
     const fact=(entry,from,to,field)=>({name:entry.name,from,to,field,kind:sameIssue?'disputed':'reported-change',issuedAt:l.issuedAt,previousIssuedAt:p.issuedAt,source:l.source});
     for(const [key,entry] of current){
@@ -402,13 +448,27 @@ export function compareResortHours(receipt,snow,previous,priorSnow,operationHist
     terrainChange={from:p.trails.open,to:l.trails.open,total:l.trails.total,kind:sameIssue?'disputed':'reported-change',issuedAt:l.issuedAt,previousIssuedAt:p.issuedAt,source:l.source};
     terrainDisputed=terrainDisputed||sameIssue;
    }
-   terrainComplete=sameInventory&&!terrainDisputed&&!priorCompare?.terrainDisputed;
+   const currentTrails=trailById(l.trailInventory),priorTrails=trailById(p.trailInventory);
+   const allNamed=atSameStations(currentTrails,priorTrails)&&[...currentTrails].every(([id,t])=>trailSameIdentity(t,priorTrails.get(id))&&knownOperationState(t[1])&&knownOperationState(priorTrails.get(id)[1]));
+   if(currentTrails&&priorTrails)for(const [id,t] of currentTrails){
+    const old=priorTrails.get(id);
+    if(trailSameIdentity(t,old)&&knownOperationState(t[1])&&knownOperationState(old[1])&&old[1]!==t[1]&&(sameIssue||!historicalTrailFlag(p,priorCompare)&&!trailDisputed)){
+     trailChanges.push({id,name:trailLabel(t,old),from:old[1],to:t[1],kind:sameIssue?'disputed':'reported-change',issuedAt:l.issuedAt,previousIssuedAt:p.issuedAt,source:l.source});
+    }
+   }
+   zoneDisputed=zoneDisputed||zoneChanges.some(t=>t.kind==='disputed');
+   trailDisputed=trailDisputed||trailChanges.some(t=>t.kind==='disputed')||terrainChange?.kind==='disputed';
+   terrainDisputed=terrainDisputed||trailDisputed;
+   // Old archives without named terrain are counts-only, not evidence that
+   // a specific trail did not change. A missing or changed inventory must
+   // never yield a complete comparison across the transition.
+   terrainComplete=sameInventory&&!!allNamed&&!terrainDisputed&&!priorCompare?.terrainDisputed&&!historicalTrailFlag(p,priorCompare);
   }
-  return {id,snowComplete,liftComplete,terrainComplete,snowChanges,liftChanges,terrainChange,...(historical.conflicts.length?{operationConflicts:historical.conflicts}:{}),...(zoneChanges.length?{zoneChanges}:{}),...(snowDisputed?{snowDisputed:true}:{}),...(snowRollback?{snowRollback}:{}),...(liftDisputed?{liftDisputed:true}:{}),...(terrainDisputed?{terrainDisputed:true}:{}),...(liftRollback?{liftRollback}:{})};
+  return {id,snowComplete,liftComplete,terrainComplete,snowChanges,liftChanges,terrainChange,...(historical.conflicts.length?{operationConflicts:historical.conflicts}:{}),...(zoneChanges.length?{zoneChanges}:{}),...(trailChanges.length?{trailChanges}:{}),...(terrainDisputed?{trailDisputed:!!trailDisputed,zoneDisputed:!!zoneDisputed}:{}),...(snowDisputed?{snowDisputed:true}:{}),...(snowRollback?{snowRollback}:{}),...(liftDisputed?{liftDisputed:true}:{}),...(terrainDisputed?{terrainDisputed:true}:{}),...(liftRollback?{liftRollback}:{})};
  });
  return {previousSlot:baseline?previous.slot:null,previousCheckedAt:baseline?previous.checkedAt:null,
   state:!baseline?'baseline-missing':rows.every(r=>r.snowComplete&&r.liftComplete&&r.terrainComplete)?'compared':'partial',
-  rows,changes:rows.reduce((n,r)=>n+r.snowChanges.length+r.liftChanges.length+(r.zoneChanges?.length||0)+Number(!!r.terrainChange),0)};
+  rows,changes:rows.reduce((n,r)=>n+r.snowChanges.length+r.liftChanges.length+(r.zoneChanges?.length||0)+(r.trailChanges?.length||0)+Number(!!r.terrainChange),0)};
 }
 export async function archiveSnowHour(db,feed,now=Date.now(),receipt=null){
  const slot=hourSlot(now);
@@ -504,7 +564,7 @@ export async function captureResortHour(db,loadSnow,loadLifts,now=Date.now(),clo
   const operation=liftRows.find(r=>r.id===row.id);
   if(operation&&row.liftRollback){operation.olderResponseAt=row.liftRollback.returnedAt;operation.newerIssuedAt=row.liftRollback.previousIssuedAt;operation.state='stale'}
   if(operation&&row.liftDisputed){operation.sameStampConflict=true;if(operation.state==='reported')operation.state='disputed'}
-  if(operation&&row.terrainDisputed)operation.terrainDisputed=true;
+  if(operation&&row.terrainDisputed){operation.terrainDisputed=true;operation.trailDisputed=!!row.trailDisputed;operation.zoneDisputed=!!row.zoneDisputed;}
  }
  receipt.state=!receipt.comparison?.rows?.some(r=>r.snowRollback||r.liftRollback||r.liftDisputed||r.terrainDisputed)&&snowRows.every(verifiedSnowRow)&&liftRows.every(r=>r.state==='reported'&&r.trails)?'ok':'partial';
  await archiveSnowHour(db,enrichedSnow,now,receipt);
