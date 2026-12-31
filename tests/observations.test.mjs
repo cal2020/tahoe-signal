@@ -155,3 +155,25 @@ test('SR-89 excludes verified Hobart Mills endpoints without discarding the Truc
  const feed=await fetchChainPoints(async()=>({data:entries}));
  assert.deepEqual([...new Set(feed.points.map(p=>p.name))],['Prosser Dam Road - Truckee','Truckee - West River St']);
 });
+
+test('SR-88 includes continuous Pine Grove–Nevada border access rather than isolated Pine Grove',async()=>{
+ // Official Caltrans D10 coordinates, Dec 31 06:05:02 PT. Actual Paynesville
+ // restriction was R-2; west-of-Pine-Grove Jackson remains out of scope.
+ const rows=[
+  ['10-AMA-88-23.85-E-02E','PINE GROVE','East',38.407900,-120.650300,'R-0'],
+  ['10-AMA-88-26.8-W-02W','RED CORRAL','West',38.415100,-120.611200,'R-0'],
+  ['10-AMA-88-27-E-03E','RED CORRAL','East',38.418080,-120.609100,'R-0'],
+  ['10-AMA-88-30.1-E-03EA','CEDAR MILL','East',38.434140,-120.561130,'R-0'],
+  ['10-AMA-88-31.8-W-03W','BUCKHORN','West',38.443300,-120.536600,'R-0'],
+  ['10-AMA-88-32.1-E-04E','BUCKHORN','East',38.445100,-120.531600,'R-0'],
+  ['10-ALP-88-22.9-W-18W','PAYNESVILLE','West',38.812600,-119.779130,'R-2'],
+  ['10-AMA-88-20-E-01E','6 MILES EO JACKSON','East',38.385300,-120.687600,'R-0']
+ ];
+ const data=rows.map(([index,locationName,direction,latitude,longitude,status])=>({cc:{index,inService:true,location:{route:'SR-88',locationName,direction,latitude,longitude},statusData:{status}}}));
+ const r=await fetchChainPoints(async url=>{if(url.includes('/d3/'))throw Error();return {data}});
+ assert.deepEqual(r.points.map(p=>p.id),rows.slice(0,-1).map(p=>p[0]));
+ assert.equal(r.points.at(-1).status,'R-2');
+ assert.equal(r.points.at(-1).direction,'West');
+ const c=await fetchScopedCameras(async url=>{if(url.includes('/d3/'))throw Error();return {data:data.map(({cc})=>({cctv:{location:cc.location,imageData:{static:{currentImageURL:'https://cwwp2.dot.ca.gov/image.jpg'}}}}))}});
+ assert.equal(c.cameras.length,7);
+});
