@@ -176,3 +176,12 @@ test('Mt. Rose alternate page fetch retries transport only, reports dated-check 
  assert.match(ui.run('wxHourlyReceipt()'),/snow 0\/6.*Alternate official snow check incomplete.*Resort snow page.*unavailable.*Timed out.*2 attempts.*checked/s);
  assert.match(ui.run('writtenSnowMarkup('+JSON.stringify(latest)+')'),/Official resort snow page.*Unavailable.*checked/s);
 });
+
+test('equivalent Mt. Rose XML and web snow values agree despite field order and formatting',async()=>{
+ const {fetchSnowReports}=await import('../worker/snow.js');
+ const xml='<Skirose><Updated_Time>December 31, 2026 11:42 am</Updated_Time><New_Snow>26-28</New_Snow><Storm_Total>53-58</Storm_Total><Base_Depth>64-80</Base_Depth><Season_Total>178-208</Season_Total></Skirose>';
+ const html='<div class="weather-card summary-stat">'+[['26.0–28.0','New Snow'],['53 – 58','Storm Total'],['64-80','Base Depth'],['178-208','Season Total']].map(([v,k])=>'<div><h2 class="stat">'+v+'</h2><p class="subtitle">'+k+'</p></div>').join('')+'</div><div class="weather-updated">Updated: December 31, 2026 11:42 am</div>';
+ const r=(await fetchSnowReports(async url=>{if(url.includes('snow-report-xml'))return xml;if(url==='https://skirose.com/snow-report/')return html;throw Error('unavailable')})).reports.find(r=>r.id==='rose');
+ assert.equal(r.officialSnowSources.length,2);assert.equal(r.sameStampRevisions,undefined);
+ assert.equal(r.officialSnowSources[1].stations[0].newSnow,'26.0–28.0','keep raw published representation');
+});

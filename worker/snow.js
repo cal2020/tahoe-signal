@@ -15,6 +15,24 @@ const snowVal=v=>{
  const m=s.match(/^(\d+(?:\.\d+)?|\.\d+)(?:\s*[-–]\s*(\d+(?:\.\d+)?|\.\d+))?$/);
  return m&&Number.isFinite(+m[1])&&(!m[2]||Number.isFinite(+m[2])&&+m[2]>=+m[1])?(m[1].startsWith('.')?'0':'')+s.replace(/([-–]\s*)\./g,(_,sep)=>sep+'0.'):null;
 };
+// Canonical comparison only. Raw publisher values and station metadata
+// remain in receipts. A trace or upper bound is a published measurement,
+// not zero; range punctuation, field order and missing nulls are immaterial.
+export function publishedSnowValue(value){
+ const v=snowVal(value);
+ if(v===null||v==='Trace'||v.startsWith('<'))return v;
+ const numbers=v.split(/\s*[-–]\s*/).map(Number);
+ return numbers[0]===numbers.at(-1)?String(numbers[0]):numbers.join('-');
+}
+const snowMeasurementFields=new Set(['newSnow','overnight','sinceLiftsClosed','last12','last24','last48','last72','last4','last5','last6','last7','storm','base','summit','season']);
+export function snowStationsFingerprint(stations){
+ if(!Array.isArray(stations))return null;
+ const rows=stations.map(station=>JSON.stringify(Object.fromEntries(Object.keys(station).sort().flatMap(key=>{
+  const v=snowMeasurementFields.has(key)?publishedSnowValue(station[key]):station[key];
+  return v==null||v===''?[]:[[key,v]];
+ }))));
+ return JSON.stringify(rows.sort());
+}
 const snowClockPT=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Los_Angeles',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'});
 export function snowTime(s){
  const value=String(s??'').replace(/^Updated:?\s*/i,'').replace(/ at /i,' ').trim();
@@ -224,7 +242,7 @@ async function fetchRoseSnow(fetchText){
  const valid=reports.filter(r=>!r.unavailable).sort((a,b)=>Date.parse(b.issuedAt)-Date.parse(a.issuedAt)||count(b)-count(a));
  const primary=valid[0]||reports[0],alternate=valid[1];
  return {...primary,officialSnowSources:reports.map(r=>({source:r.source,issuedAt:r.issuedAt||null,observedAt:r.observedAt||null,checkedAt:r.checkedAt||null,attempts:r.attempts??null,unavailable:!!r.unavailable,...(r.reason?{reason:r.reason}:{}),...(r.transportFailure?{transportFailure:r.transportFailure}:{}),...(r.httpStatus?{httpStatus:r.httpStatus}:{}),stations:r.stations})),
-  ...(alternate&&alternate.issuedAt===primary.issuedAt?{sameStampRevisions:[{...alternate,alternateSource:true}]}:{}),
+  ...(alternate&&alternate.issuedAt===primary.issuedAt&&snowStationsFingerprint(alternate.stations)!==snowStationsFingerprint(primary.stations)?{sameStampRevisions:[{...alternate,alternateSource:true}]}:{}),
   ...(alternate&&Date.parse(alternate.issuedAt)<Date.parse(primary.issuedAt)?{previousReport:alternate}:{})};
 }
 export async function fetchSnowReports(fetchText){
