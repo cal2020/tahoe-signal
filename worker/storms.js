@@ -1,3 +1,4 @@
+import {fetchCocorahs} from './cocorahs.js';
 import {nwsRangeTime,publishedSnowRanges,sumPublishedSnowRanges} from './forecast-ranges.js';
 // Read-only public NWS data. No subscriptions, local observations or database access.
 import {SNOW_FORECAST_GRIDS,gridForecastPage,uniqueSnowIntervals,snowfallInterval,quantitativeSnowfallWindows} from './observations.js';
@@ -373,12 +374,13 @@ export function localSnowReports(product,office,now=Date.now()){
 }
 
 export async function stormSources(fetchJSON,fetchText,now){
- const [palisadesWeather,palisadesEarlierForecast,localReports]=await Promise.all([
+ const [palisadesWeather,palisadesEarlierForecast,localReports,cocorahs]=await Promise.all([
   Promise.resolve().then(()=>fetchText('https://blog.palisadestahoe.com/category/weather/feed/')).then(xml=>palisadesWeatherRSS(xml,now)).catch(()=>null),
   Promise.resolve().then(()=>fetchText('https://blog.palisadestahoe.com/category/operations/feed/')).then(xml=>palisadesOperationsForecastRSS(xml,now)).catch(()=>null),
-  Promise.all(['REV','STO'].map(office=>recentSnowReports(fetchJSON,office,now)))
+  Promise.all(['REV','STO'].map(office=>recentSnowReports(fetchJSON,office,now))),
+  fetchCocorahs(fetchText,now)
  ]);
- return {palisadesWeather,palisadesEarlierForecast,localReports};
+ return {palisadesWeather,palisadesEarlierForecast,localReports,cocorahs};
 }
 
 // Local storm bulletins cover many hazards. A later wind report should

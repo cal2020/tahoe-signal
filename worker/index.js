@@ -1,3 +1,4 @@
+import {fetchCocorahs} from './cocorahs.js';
 import {fetchLaneClosures} from './lane-closures.js';
 import {fetchNVEvidence,fetchRoadPavement} from './road-evidence.js';
 import {fetchChpIncidents,reconcileChpHistory} from './chp.js';
@@ -169,7 +170,8 @@ const siteHandler={async fetch(request,env={},ctx){const backgroundRoadReports=(
   safe(captureForecastSweep(managed.DB,url=>remote(url,true,7000),Date.now(),scheduledSlot)),
   safe(captureSkiDay(managed.DB,loadHourlyLifts)),
   safe(captureResortHour(managed.DB,()=>fetchSnowReports(url=>remote(url,false,7000)),loadHourlyLifts,Date.now(),Date.now,
-   ()=>checkResortCameras(url=>remote(url,false,7000),url=>fetch(url,{headers:{Accept:'image/jpeg'},signal:AbortSignal.timeout(6000)}))))
+   ()=>checkResortCameras(url=>remote(url,false,7000),url=>fetch(url,{headers:{Accept:'image/jpeg'},signal:AbortSignal.timeout(6000)})),
+   ()=>fetchCocorahs(url=>remote(url,false,7000))))
  ]);
  const minute=new Date().getUTCMinutes();
  if(minute%10===3)result.pavement=await safe(data('pavement',managed.DB).then(feed=>feed.coverage));

@@ -240,18 +240,29 @@ export async function archiveSnowHour(db,feed,now=Date.now(),receipt=null){
 }
 // A delayed scheduler tick can still capture this hour. The immutable key
 // prevents extra source polls after completion, even with no open browsers.
-export async function captureResortHour(db,loadSnow,loadLifts,now=Date.now(),clock=Date.now,loadCameras=null){
+export async function captureResortHour(db,loadSnow,loadLifts,now=Date.now(),clock=Date.now,loadCameras=null,loadVolunteerSnow=null){
  if(!db||new Date(now).getUTCMinutes()<7)return {state:'idle'};
  const slot=hourSlot(now),key='resort-hour:'+slot;
  if(await db.prepare('SELECT cache_key FROM evidence_cache WHERE cache_key=?').bind(key).first())return {state:'already-recorded'};
  const safe=load=>Promise.resolve().then(load).catch(()=>null);
- const [snow,lifts,cameras]=await Promise.all([safe(loadSnow),safe(loadLifts),loadCameras?safe(loadCameras):null]);
+ const [snow,lifts,cameras,volunteer]=await Promise.all([safe(loadSnow),safe(loadLifts),loadCameras?safe(loadCameras):null,loadVolunteerSnow?safe(loadVolunteerSnow):null]);
  const checkedAt=hourStamp(clock()),check=Date.parse(checkedAt);
  const snowDetails=hourlySnowRows(snow,check);
  const snowRows=snowDetails.map(({stations,combinedTotals,writtenSnow,narrative,sameStampRevisions,officialSnowSources,...r})=>r);
  const liftRows=hourlyLiftRows(lifts,check);
  const receipt={slot:slot+':00:00Z',checkedAt,snow:snowRows,lifts:liftRows,scope:'Resort snow and raw lift inventories; not day-opening confirmation'};
  if(loadCameras)receipt.cameras=cameras||[];
+ // This coverage receipt is independent of resort totals and comparisons.
+ // A successful download without a new observation is not new snowfall.
+ if(loadVolunteerSnow)receipt.cocorahs=['CA','NV'].map(state=>{
+  const r=Array.isArray(volunteer)?volunteer.find(v=>v.state===state):null,rows=r?.observations||[];
+  return {state,checkedAt:r?.checkedAt||checkedAt,source:r?.source||null,
+   unavailable:!r||!!r.unavailable,partial:!!r?.partial,scopedRows:r?.scopedRows??null,
+   reported:rows.filter(v=>v.snowfall!=null).length,
+   recent:rows.filter(v=>v.snowfall!=null&&!v.stale&&Date.parse(v.observedAt)<=check&&check-Date.parse(v.observedAt)<=86400000).length,
+   latestObservation:rows.filter(v=>v.snowfall!=null).map(v=>v.observedAt).sort().at(-1)||null,
+   conflicts:rows.filter(v=>v.snowfallConflict?.length||v.depthConflict?.length).length};
+ });
  try{
   const prior=hourSlot(now-3600000),res=await db.prepare('SELECT cache_key,payload FROM evidence_cache WHERE cache_key IN (?,?)').bind('resort-hour:'+prior,'snow:'+prior).all();
   const read=key=>JSON.parse(res.results.find(x=>x.cache_key===key)?.payload||'null');
