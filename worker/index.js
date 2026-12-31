@@ -72,10 +72,7 @@ function chpEvidence(db=null){
 }
 async function readCorridors(ids,background=false,retry=false,db=null,nvKey=null){
  const [bulletins,points,chp,nv]=await Promise.all([
-  Promise.all(ids.map(async id=>{
-   const report=await road(id,retry?5000:12000);
-   return retry&&!report.fetchedAt?road(id,5000):report;
-  })),
+  Promise.all(ids.map(id=>road(id,retry?10000:12000))),
   data('chain-points'),chpEvidence(db),background?data('nevada-roads',db,nvKey):null
  ]);
  return roadSnapshot(bulletins,points,chp,nv);
@@ -84,15 +81,33 @@ const PUBLIC_VIEWS={today:'overview',plan:'plan',more:'more',storms:'weather',ov
 async function remote(url,json=false,timeout=12000){const chainText=/^https:\/\/cwwp2\.dot\.ca\.gov\/data\/d(?:3|10)\/cc\/ccStatusD(?:03|10)\.txt$/.test(url);const r=await fetch(url,{headers:{'User-Agent':/skiheavenly\.com|kirkwood\.com|northstarcalifornia\.com/.test(new URL(url).hostname)?'curl/8.7.1':'TahoeSignal/1.0 (Tahoe road conditions dashboard)','Accept':json?'application/geo+json, application/json':chainText?'text/plain':url.startsWith('https://mesonet.agron.iastate.edu/cgi-bin/request/rwis.py?')?'text/csv, application/octet-stream, */*':'text/html',...(['www.nvroads.com','prod-nv.ibi511.com'].includes(new URL(url).hostname)?{'Referer':new URL(url).origin+'/roadconditions','X-Requested-With':'XMLHttpRequest'}:{})},signal:AbortSignal.timeout(timeout)});if(!r.ok)throw Error('Source returned '+r.status);return json?r.json():chainText?decodeChainText(await r.arrayBuffer()):r.text()}
 function plain(s){return s.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi,'').replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi,'').replace(/<\/(?:p|div|h\d|pre)>|<br\s*\/?>/gi,'\n').replace(/<[^>]+>/g,' ').replace(/&nbsp;|&#160;/g,' ').replace(/&amp;/g,'&').replace(/&#39;/g,"'").replace(/&quot;/g,'"').replace(/[ \t]+/g,' ').replace(/\n\s*\n/g,'\n').trim()}
 async function road(n,timeout=12000){
- const source='https://roads.dot.ca.gov/roadscell.php?roadnumber='+n;
- try{
-  const raw=plain((await remote(source,false,timeout)).replace(/\r?\n/g,' ')),start=raw.search(/\[(?:IN|BUSINESS)/i);
-  if(start<0)throw Error('Report format could not be verified');
-  const body=raw.slice(start).replace(/-{10,}/g,"\n").split(/Back to Top|Check Current Highway/i)[0].trim(),{report,status}=scopedRoadReport(n,body),now=Date.now(),publishedAt=bulletinPublishedAt(raw,now);
-  const sourceTime=publishedAt?'Caltrans bulletin as of '+pacificStamp(publishedAt):'Caltrans bulletin issue time unverified';
-  if(!publishedAt||now-Date.parse(publishedAt)>600000)return {id:n,status:'unavailable',returnReport:null,report:'Official highway bulletin is stale or undated. Restrictions are unverified.\n'+report,source,sourceTime,stale:true,publishedAt};
-  return {id:n,status,report,returnReport:scopedReturnReport(n,body),source,fetchedAt:new Date(now).toISOString(),sourceTime,publishedAt};
- }catch(e){return {id:n,status:'unavailable',returnReport:null,report:'The official report could not be retrieved. Check Caltrans directly before travel.',source,error:e.message}}
+ const primarySource='https://roads.dot.ca.gov/roadscell.php?roadnumber='+n,alternateSource='https://roads.dot.ca.gov/?roadnumber='+n;
+ async function read(source,alternate){
+  try{
+   const raw=plain((await remote(source,false,Math.floor(timeout/2))).replace(/\r?\n/g,' ')),start=raw.search(/\[(?:IN|BUSINESS|CAPITAL)/i);
+   if(start<0)throw Error('Report format could not be verified');
+   // The standard page identifies the highway above its regional bulletin.
+   // Do not accept a home page, unrelated highway, or a cached wrong-route page.
+   const headings=[...raw.slice(0,start).matchAll(/(?:^|\n)\s*(I|US|SR)\s*-?\s*(\d+)\s*(?=\n|$)/gi)];
+   const heading=headings.at(-1),expected=n==='80'?'I':n==='50'?'US':'SR';
+   if(alternate&&!heading||heading&&(heading[1].toUpperCase()!==expected||heading[2]!==n))throw Error('Caltrans highway identity could not be verified');
+   const body=raw.slice(start).replace(/-{10,}/g,"\n").split(/Back to Top|Check Current Highway|\*\s*\*\s*\*|Conditions of Use|Privacy Policy/i)[0].trim(),{report,status}=scopedRoadReport(n,body),now=Date.now(),publishedAt=bulletinPublishedAt(raw,now);
+   const sourceTime=publishedAt?'Caltrans bulletin as of '+pacificStamp(publishedAt):'Caltrans bulletin issue time unverified';
+   if(!publishedAt||now-Date.parse(publishedAt)>600000)return {id:n,status:'unavailable',returnReport:null,report:'Official highway bulletin is stale or undated. Restrictions are unverified.\n'+report,source,sourceTime,stale:true,publishedAt};
+   if(status==='unavailable')return {id:n,status,returnReport:null,report,source,sourceTime,publishedAt};
+   return {id:n,status,report,returnReport:scopedReturnReport(n,body),source,fetchedAt:new Date(now).toISOString(),sourceTime,publishedAt};
+  }catch(e){return {id:n,status:'unavailable',returnReport:null,report:'The official report could not be retrieved. Check Caltrans directly before travel.',source,error:e.message}}
+ }
+ const primary=await read(primarySource,false);
+ if(primary.fetchedAt)return primary;
+ // This is the same official publisher in a different representation, not
+ // independent corroboration. Keep the full highway polling budget bounded.
+ const alternate=await read(alternateSource,true);
+ if(alternate.fetchedAt)return {...alternate,primarySource,sourceFormat:'standard'};
+ // Neither representation establishes current restrictions. Retain the
+ // latest genuine publication time, never the time the retry was fetched.
+ const best=(Date.parse(alternate.publishedAt)||0)>(Date.parse(primary.publishedAt)||0)?alternate:primary;
+ return {...best,primarySource,alternateSource,alternateAttempted:true};
 }
 let operationsCache=null;
 function operatingNews(){const now=Date.now();if(operationsCache&&operationsCache.expires>now)return operationsCache.promise;
@@ -135,13 +150,13 @@ async function currentRoadReports(snapshot,db=null){
   const meta=snapshot.bulletinSources?.[row.id];
   if(!row.fetchedAt||!meta)return row;
   const at=meta.publishedAt,valid=Number.isFinite(Date.parse(at))&&Date.now()-Date.parse(at)<=600000&&Date.parse(at)<=Date.now()+120000;
-  return {...row,evidence:{...row.evidence,bulletinAt:valid?at:null,bulletinPublishedAt:valid?at:null},sourceTime:valid?'Caltrans bulletin as of '+pacificStamp(at):'Caltrans bulletin issue time unverified'};
+  return {...row,evidence:{...row.evidence,bulletinAt:valid?at:null,bulletinPublishedAt:valid?at:null,bulletinSource:meta.source||null,bulletinPrimarySource:meta.primarySource||null,bulletinSourceFormat:meta.sourceFormat||null},sourceTime:valid?'Caltrans bulletin as of '+pacificStamp(at):'Caltrans bulletin issue time unverified'};
  });
  const missing=roads.filter(r=>!r.fetchedAt).map(r=>r.id);
  if(missing.length){const direct=await liveRoadFallback(missing,db);roads=roads.map(r=>publicRoadFallback(r,direct.roads.find(s=>s.id===r.id)))}
  for(const r of roads.filter(r=>['80','50'].includes(r.id)&&!r.returnReport)){
   const notice=archivedValleyNotice(archived.find(a=>a.road==='return:'+r.id));
-  if(notice){const meta=snapshot.bulletinSources?.['return:'+r.id];r.returnReport=meta?{...notice,bulletinPublishedAt:meta.publishedAt}:notice;}
+  if(notice){const meta=snapshot.bulletinSources?.['return:'+r.id];r.returnReport=meta?{...notice,bulletinPublishedAt:meta.publishedAt,bulletinSource:meta.source||null,bulletinPrimarySource:meta.primarySource||null,bulletinSourceFormat:meta.sourceFormat||null}:notice;}
  }
  const observed=roads.map(r=>r.fetchedAt).filter(Boolean).sort().at(-1);
  return {roads,retrievedAt:observed||new Date().toISOString(),...(missing.length?{liveSourceFallback:true}:{}),...(snapshot.archiveAvailable===false?{archiveAvailable:false}:{})};
