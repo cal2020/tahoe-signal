@@ -27,3 +27,6 @@ jobs:
       - name: Independently compare live NWS grid amounts and published windows
         if: ${{ always() && github.event_name != 'pull_request' }}
         run: node scripts/live-grid-agreement.mjs
+      - name: Independently compare official Caltrans checkpoint scope and records
+        if: ${{ always() && github.event_name != 'pull_request' }}
+        run: node scripts/live-checkpoint-agreement.mjs

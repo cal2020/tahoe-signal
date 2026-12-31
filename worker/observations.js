@@ -57,7 +57,9 @@ export function corridorLocation(l){
  // Explicit route geography, not a statewide box; includes the mountain approach only.
  return route==='I-80'?lat>=38.99&&lat<=39.62&&lon>=-121.06&&lon<=-119.8:
  route==='US-50'?lat>=38.70&&lat<=39.04&&lon>=-120.86&&lon<=-119.88:
- route==='SR-88'?((lat>=38.47&&lat<=38.88&&lon>=-120.65&&lon<=-119.78)||(/Pine Grove/i.test(l.locationName||'')&&lat>=38.38&&lat<=38.43&&lon>=-120.68&&lon<=-120.62)):
+ // Continuous Pine Grove–Nevada border approach, including the intervening
+ // Red Corral/Cedar Mill/Buckhorn foothill controls and Paynesville.
+ route==='SR-88'?lat>=38.40&&lat<=38.88&&lon>=-120.66&&lon<=-119.76:
  route==='SR-89'?lat>=38.75&&lat<=39.50&&lon>=-120.35&&lon<=-119.89&&checkpointInRoadScope(route,l.locationName):
  route==='SR-267'?lat>=39.20&&lat<=39.37&&lon>=-120.23&&lon<=-119.99:
  route==='SR-28'?lat>=39.12&&lat<=39.29&&lon>=-120.18&&lon<=-119.95:false;
