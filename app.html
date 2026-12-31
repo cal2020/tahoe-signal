@@ -1155,7 +1155,7 @@ function bulletinSourceURL(r){const source=r?.evidence?.bulletinSource;return ty
 function bulletinIssueLabel(r){const at=r?.evidence?.bulletinPublishedAt;return Number.isFinite(Date.parse(at))&&mapFresh(at,10)?'Caltrans bulletin as of '+dateTime(at)+(r?.evidence?.bulletinSourceFormat==='standard'?' · standard page':''):'Caltrans bulletin issue time unverified'}
 function nvDeveloperSourceNote(data){
  const check=data?.coverage?.developer;
- if(data?.developerApi==='not configured')return ' · Public 511 lists only';
+ if(data?.developerApi==='not configured')return ' · Public 511 lists only · NDOT paused new developer key approvals (Dec 31, 2026)';
  if(!check)return data?.developerApi==='unavailable'?' · Developer feed unavailable':'';
  if(check.state==='shared rate guard unavailable')return ' · Developer API not checked: shared request limit unavailable';
  if(check.state==='shared poll pending')return ' · Shared developer check pending';
