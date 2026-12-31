@@ -206,12 +206,23 @@ export function parseRosePageSnow(html){
  return snowEntry('rose',SNOW_ROSE_PAGE,issuedAt,[{name:'Official resort snow report',last24:null,...values}]);
 }
 async function fetchRoseSnow(fetchText){
- const read=async(source,parser)=>{try{return parser(await fetchText(source))}catch{return {id:'rose',source,unavailable:true,stations:[]}}};
+ const read=async(source,parser)=>{
+  let attempts=0,body;
+  // A single bounded repeat only for a transient failed transport, never
+  // for an invalid returned report or an explicit 4xx rejection.
+  for(;attempts<2;){
+   attempts++;
+   try{body=await fetchText(source);break}
+   catch(error){if(attempts===2||/\b4\d\d\b/.test(String(error?.message)))return {id:'rose',source,unavailable:true,reason:'source-unavailable',checkedAt:new Date().toISOString(),attempts,stations:[]}}
+  }
+  try{const report=parser(body);return {...report,checkedAt:report.observedAt,attempts}}
+  catch{return {id:'rose',source,unavailable:true,reason:'dated-report-unverified',checkedAt:new Date().toISOString(),attempts,stations:[]}}
+ };
  const reports=await Promise.all([read(SNOW_ROSE,parseRoseSnow),read(SNOW_ROSE_PAGE,parseRosePageSnow)]);
  const count=r=>Object.values(r.stations?.[0]||{}).filter(v=>v!=null).length;
  const valid=reports.filter(r=>!r.unavailable).sort((a,b)=>Date.parse(b.issuedAt)-Date.parse(a.issuedAt)||count(b)-count(a));
  const primary=valid[0]||reports[0],alternate=valid[1];
- return {...primary,officialSnowSources:reports.map(r=>({source:r.source,issuedAt:r.issuedAt||null,unavailable:!!r.unavailable,stations:r.stations})),
+ return {...primary,officialSnowSources:reports.map(r=>({source:r.source,issuedAt:r.issuedAt||null,observedAt:r.observedAt||null,checkedAt:r.checkedAt||null,attempts:r.attempts??null,unavailable:!!r.unavailable,...(r.reason?{reason:r.reason}:{}),stations:r.stations})),
   ...(alternate&&alternate.issuedAt===primary.issuedAt?{sameStampRevisions:[{...alternate,alternateSource:true}]}:{}),
   ...(alternate&&Date.parse(alternate.issuedAt)<Date.parse(primary.issuedAt)?{previousReport:alternate}:{})};
 }

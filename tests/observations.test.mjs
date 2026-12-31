@@ -177,3 +177,17 @@ test('SR-88 includes continuous Pine Grove–Nevada border access rather than is
  const c=await fetchScopedCameras(async url=>{if(url.includes('/d3/'))throw Error();return {data:data.map(({cc})=>({cctv:{location:cc.location,imageData:{static:{currentImageURL:'https://cwwp2.dot.ca.gov/image.jpg'}}}}))}});
  assert.equal(c.cameras.length,7);
 });
+
+test('transient checkpoint transport failure can recover after text fallback fails; the original record clock remains unchanged',async t=>{
+ t.mock.method(Date,'now',()=>Date.parse('2026-12-31T10:46:00Z'));
+ let district3=0,district10=0,text=0;
+ const result=await fetchChainPoints(async url=>{
+  if(url.includes('/d10/')){district10++;throw Error('Source returned 403')}
+  if(++district3===1)throw Error('network timeout');
+  return parseChainText(chainText(chainRow()),3);
+ },async()=>{text++;throw Error('text server unavailable')});
+ assert.equal(district3,2);assert.equal(district10,1);assert.equal(text,2);
+ assert.equal(result.points[0].status,'R-2');assert.equal(result.points[0].recordTime.recordTime,'02:42:02');
+ assert.equal(result.districts[0].sourceAttempts,2);assert.equal(result.districts[0].unavailable,undefined);
+ assert.equal(result.districts[1].unavailable,true);
+});
