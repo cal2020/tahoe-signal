@@ -705,6 +705,11 @@ export async function fetchNVEvidence(fetchJSON,db=null,now=Date.now(),developer
    g.counts.unreported--;
    return false;
   });
+  // Displaced historical IDs may still be unresolved hazards, but are not
+  // part of the latest publisher listing or its coverage denominator. Keep
+  // them in the safety policy inputs and expose the two counts separately.
+  const listed=g.segments.filter(s=>!s.missingFromLatest),retained=g.segments.filter(s=>s.missingFromLatest);
+  g.inventoryCoverage={listed:listed.length,listedCurrent:listed.filter(s=>!s.stale&&!nvMissing(s)).length,retained:retained.length,retainedReported:retained.filter(s=>!nvMissing(s)).length};
  }
  // A current or upcoming source-dated event may create a historical reference.
  // Missing/failed lists cannot prove clearance. Prior events never enter the
@@ -721,7 +726,7 @@ export async function fetchNVEvidence(fetchJSON,db=null,now=Date.now(),developer
  return {groups,approach88,retrievedAt,source:nvRoadSite,historyAvailable:history.available&&inventory.available,trafficHistoryAvailable:trafficHistory.available,developerApi:!developerKey?'not configured':developerRows?'available':'unavailable',coverage:{
   developer:{state:developer.state,requestedAt:developer.requestedAt,cached:developer.cached,roadRows:developerRows?.length??null,eventPoints:events?.length??null,roadFailure:developer.roadFailure,eventFailure:developer.eventFailure,rateGuard:!developerKey?'not configured':developer.state==='shared rate guard unavailable'?'unavailable':'shared lease'},
   roadMirror:{attempted:mirrorNeeded,available:mirrorRows!==null,sameProvider:true},
-  roads:Object.fromEntries(groups.map(g=>[g.route,{...g.counts,unavailable:g.unavailable,latest:g.segments.filter(s=>s.observedAt&&!/^(no report|unknown|unavailable)$/i.test(s.status)).map(s=>s.observedAt).sort().at(-1)||null}])),
+  roads:Object.fromEntries(groups.map(g=>[g.route,{...g.counts,inventory:g.inventoryCoverage,unavailable:g.unavailable,latest:g.segments.filter(s=>s.observedAt&&!/^(no report|unknown|unavailable)$/i.test(s.status)).map(s=>s.observedAt).sort().at(-1)||null}])),
   incidents:{source:nvEventSite,matchedPoints,attempts:firstTraffic===null?2:1,recovered:firstTraffic===null&&traffic!==null,unavailable:!traffic,current:incidents.filter(i=>!i.stale&&!i.scheduled).length,planned:incidents.filter(i=>i.scheduled).length,unverified:incidents.filter(i=>i.stale).length},
   weather:{source:nvWeatherSite,attempts:firstWeather===null?2:1,recovered:firstWeather===null&&weather!==null,unavailable:!weather,current:stations.filter(s=>!s.stale).length,total:stations.length,unverifiedSurfaceFields:stations.filter(s=>s.surfaceFieldUnverified).length}
  }};
