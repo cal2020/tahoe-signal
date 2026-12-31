@@ -289,19 +289,18 @@ export async function fetchStormBrief(fetchJSON,now=Date.now(),locations=SNOW_FO
     const eventRange=event.startVerified?sumPublishedSnowRanges(snowRanges,event.start,event.end):null;
     // Preserve the pre-onset forecast's exact cumulative amounts, using
     // whole provider intervals only. These are not observed snowfall.
-    const originalPrefixes=[],originalIntervals=[];
+    const originalPrefixes=[];
     if(Number.isFinite(full?.inches)&&event.originalStart===event.start&&event.originalEnd===event.end&&Date.parse(p?.updateTime)<=start){
      let cursor=start,total=0;
      for(const row of rows){
       if(row.end<=start)continue;
       if(row.start!==cursor||row.end>end||!Number.isFinite(row.inches)||row.inches<0)break;
-      originalIntervals.push({start:stormISO(row.start),end:stormISO(row.end),inches:row.inches});
       cursor=row.end;total+=row.inches;
       if(cursor<end)originalPrefixes.push({start:event.start,end:stormISO(cursor),inches:stormRound(total)});
       if(cursor===end)break;
      }
     }
-    return {event,full,remaining,eventRange,originalPrefixes,originalIntervals};
+    return {event,full,remaining,eventRange,originalPrefixes};
    });
    const gust=forecast.stale?null:stormCondition(p?.windGust,{'wmoUnit:km_h-1':1/1.609344,'wmoUnit:m_s-1':2.236936,'wmoUnit:mi_h-1':1},now);
    const snowLevel=forecast.stale?null:stormCondition(p?.snowLevel,{'wmoUnit:m':1/0.3048,'wmoUnit:ft':1},now);

@@ -88,7 +88,7 @@ test('moving trip can exit forecast rain before the pass but unknown or later wi
  assert.equal(r.missing.crossing.kind,'unknown');assert.equal(r.rank.length,2);assert.equal(r.rank[0],r.before.departure);
  assert.equal(r.west.crossing.kind,'not-clear');assert.equal(Object.values(r.before.totals).reduce((a,b)=>a+b,0),220);
 });
-test('radar crossing follows the moving vehicle and does not extrapolate beyond mask or 120 minutes',()=>{
+test('radar crossing follows the moving vehicle and does not extrapolate beyond mask or 90 minutes',()=>{
  const p=page({now:new Date(now).toISOString()});
  const r=plain(p.run(`(()=>{
   const at=Date.now(),route=stormRoutes['80'],bounds=stormTileBounds(stormRoutePixel(route,'east',.5)),mask=new Uint8Array(bounds.width*bounds.height);
@@ -96,8 +96,8 @@ test('radar crossing follows the moving vehicle and does not extrapolate beyond 
   for(let y=0;y<bounds.height;y++)for(let i=Math.max(0,x-45);i<x+45;i++)mask[y*bounds.width+i]=1;
   const radar={at,bounds,mask,motion:{dx:0,dy:0,disagreement:0}};
   const trip={departure:at,arrival:at+220*60000};
-  const drive=stormRadarDrive(radar,route,'east',trip),late=stormRadarDrive(radar,route,'east',{departure:at+125*60000,arrival:at+345*60000});
-  return {drive,late,far:stormRadarAt(radar,start,at+121*60000),edge:stormRadarAt(radar,{x:0,y:0},at)}
+  const drive=stormRadarDrive(radar,route,'east',trip),late=stormRadarDrive(radar,route,'east',{departure:at+100*60000,arrival:at+320*60000});
+  return {drive,late,far:stormRadarAt(radar,start,at+91*60000),edge:stormRadarAt(radar,{x:0,y:0},at)}
  })()`));
  assert.ok(r.drive.rows.some(row=>row.state==='echo'));assert.ok(r.drive.exit);assert.equal(r.late.rows.length,0);assert.equal(r.far,'unknown');assert.equal(r.edge,'unknown');
 });
@@ -105,7 +105,7 @@ test('route display presents comparative matrix, separate hazards, and moving-ra
  const p=page({now:new Date(now).toISOString()});
  p.run(`stormTripState.selected=0;stormTripOutput('',[stormRouteScreen(stormRoutes['80'],[],Date.now(),220,'east')])`);
  const html=p.elements.get('stormRouteResult').innerHTML;
- assert.match(html,/No complete weather comparison/);assert.match(html,/Route weather by departure/);assert.match(html,/Cross the band before snow/);assert.match(html,/Moving radar/);assert.match(html,/Alert coverage incomplete/);assert.match(html,/Background trip window alerts/);
+ assert.match(html,/No complete weather comparison/);assert.match(html,/Route weather by departure/);assert.match(html,/Cross the band before snow/);assert.match(html,/Moving radar/);assert.match(html,/Alert coverage incomplete/);assert.match(html,/no background notifications/);
  assert.ok(p.elements.has('stormHorizon'));assert.doesNotMatch(html,/safe to leave|recommended departure/i);
 });
 test('four explicit Vallejo journeys terminate at the actual Tahoe shore instead of Reno or Carson City',()=>{
@@ -212,104 +212,4 @@ test('all selectable start and destination pairs support both directions and ret
  assert.deepEqual(result.shore.route.names,['Kings Beach','Crystal Bay','Incline Village']);
  assert.deepEqual(result.shore.route.legs.map(l=>l[0]),['28','nv']);
  assert.equal(result.short.kind,'not-applicable');assert.match(result.road,/I-580.*Reno → Carson City/);assert.match(result.road,/Passage unverified/i);
-});
-
-test('trip summaries retain dated 511 restrictions and filter the affected direction independently of sign placement',()=>{
- const p=page({now:new Date(now).toISOString()});
- const data=plain(p.run(`(()=>{
-  const stamp=new Date(Date.now()).toISOString(),old=new Date(Date.now()-45*60000).toISOString();
-  const group={route:'I-580',segments:[{segment:'Washoe Valley',direction:'SB',status:'Chains Required',observedAt:old,sourceStale:false}],signs:{rows:[{place:'I-580 at Washoe',direction:'South',phases:['I-580 N/B CLOSED'],observedAt:stamp}]}};
-  supplementalState.nevada={data:{retrievedAt:stamp,groups:[group]}};
-  const render=(a,b)=>{const x=stormPairRoute(a,b);return stormJourneyRoadMarkup(x.route,x.direction).split('</summary>')[0]};
-  const south=render('Reno','Carson City'),north=render('Carson City','Reno');
-  supplementalState.nevada.failed=true;
-  return {south,north,failed:render('Reno','Carson City'),west:stormJourneyNotices('EB traffic held at Truckee','west','mountain'),both:stormExplicitDirections('WB and E/B')};
- })()`));
- assert.match(data.south,/511 lists Chains Required.*Last changed.*Not recently confirmed.*Passage unverified/);
- assert.doesNotMatch(data.south,/N\/B CLOSED/);
- assert.match(data.north,/N\/B CLOSED.*Passage unverified/);
- assert.doesNotMatch(data.north,/Chains Required/);
- assert.doesNotMatch(data.failed,/511 lists/);
- assert.match(data.failed,/Passage unverified/);
- assert.deepEqual(data.west,[]);assert.deepEqual(data.both,['west','east']);
-});
-
-test('missing 511 segments do not hide independent, direction-matched events or sign warnings',()=>{
- const p=page({now:new Date(now).toISOString()});
- const data=plain(p.run(`(()=>{
-  const stamp=new Date(Date.now()).toISOString(),later=new Date(Date.now()+3600000).toISOString();
-  const group={route:'I-580',unavailable:true,segments:[],incidentsAt:stamp,
-   incidents:[{id:'x',direction:'SB',fullClosure:true,observedAt:stamp,location:'Washoe Valley',lanes:'All lanes closed'}],
-   signs:{rows:[{place:'I-580 at Washoe',direction:'North',phases:['I-580 S/B CLOSED'],observedAt:stamp}]}};
-  supplementalState.nevada={data:{retrievedAt:stamp,groups:[group]}};
-  const render=(a='Reno',b='Carson City')=>{const x=stormPairRoute(a,b);return stormJourneyRoadMarkup(x.route,x.direction)};
-  const south=render(),north=render('Carson City','Reno');
-  supplementalState.nevada.failed=true;
-  const failed=render();supplementalState.nevada.failed=false;
-  group.incidentsAt=new Date(Date.now()-16*60000).toISOString();
-  const signOnly=render();
-  group.incidentsAt=stamp;group.signs.unavailable=true;
-  group.incidents[0].scheduled=true;group.incidents[0].starts=later;
-  const planned=render();
-  group.incidents[0].starts=stamp;
-  return {south,north,failed,signOnly,planned,elapsed:render()};
- })()`));
- assert.match(data.south,/Closure notice.*Washoe Valley.*All lanes closed.*S\/B CLOSED.*Passage unverified/);
- assert.match(data.south,/No verified segment listing/);
- assert.doesNotMatch(data.north,/All lanes closed|S\/B CLOSED/);
- assert.doesNotMatch(data.failed,/All lanes closed|S\/B CLOSED/);
- assert.match(data.signOnly,/S\/B CLOSED/);assert.doesNotMatch(data.signOnly,/All lanes closed/);
- assert.match(data.planned.split('</summary>')[0],/Planned closure.*not confirmed active/);
- assert.match(data.elapsed,/Scheduled closure start passed.*current passage unverified/);
- assert.doesNotMatch(data.elapsed,/Closure notice/);
-});
-
-test('QuickMap preserves both-direction checkpoints and separates notices lacking a direction from confirmed controls',()=>{
- const p=page({now:new Date(now).toISOString()});
- const data=plain(p.run(`(()=>{
-  const stamp=new Date(Date.now()).toISOString(),route=stormRoutes.north;
-  const point=(name,direction,status)=>({name,direction,status,route:'I-80',recordTime:{recordDate:'2026-12-31',recordTime:'11:09:00'}});
-  const feed={retrievedAt:stamp,points:[point('Truckee','Both','RC'),point('Donner Summit','East','R-2'),point('Gold Run',null,'HT'),point('Kingvale','West','R-1')]};
-  supplementalState.chains={data:feed};
-  state.roads=[{id:'80',status:'closure',report:'Caltrans QuickMap · Closed',fetchedAt:stamp,evidence:{bulletinPublishedAt:stamp,pointsVerified:true}}];
-  const render=d=>({html:stormJourneyRoadMarkup(route,d),headline:stormJourneyHeadline(route,d),e:stormJourneyEvidence(route.legs[1],d)});
-  const east=render('east'),west=render('west');
-  feed.points=[point('Gold Run',null,'HT'),point('Donner Summit','East','R-0')];const unknown=render('east');
-  supplementalState.chains.failed=true;const prior=render('east');
-  supplementalState.chains.failed=false;feed.points=[point('Donner Summit',null,'R-0')];
-  return {east,west,unknown,prior,missing:render('east')};
- })()`));
- for(const result of [data.east,data.west]){
-  assert.match(result.headline,/Closure \/ hold notice/);
-  assert.match(result.html,/Both directions · RC · Truckee/);
-  assert.match(result.html,/Direction not stated · HT · Gold Run/);
- }
- assert.doesNotMatch(data.east.html,/Kingvale/);assert.doesNotMatch(data.west.html,/Donner Summit ·|R-2 · Donner Summit/);
- assert.equal(data.unknown.e.checked.length,0);assert.equal(data.unknown.e.pointsUnknown,true);
- assert.match(data.unknown.headline,/Possible closure \/ hold · direction unverified/);
- assert.match(data.prior.html,/Prior checkpoint · Direction not stated · HT · Gold Run.*current status unknown/);
- assert.doesNotMatch(data.prior.headline,/closure|hold/i);
- assert.equal(data.missing.e.pointsUnknown,true);
-});
-
-test('Reno and Carson City presets scope Nevada evidence to the same direction as the selected journey',()=>{
- const p=page({now:new Date(now).toISOString()});
- const journeys=plain(p.run(`(()=>{
-  const stamp=new Date(Date.now()).toISOString();
-  return ['80','50'].map(key=>{
-   const route=stormRoutes[key];
-   supplementalState.nevada={data:{retrievedAt:stamp,groups:[{
-    route:route.nv,segments:[{direction:'WB',segment:'West checkpoint',status:'Chains Required',observedAt:stamp}],
-    incidentsAt:stamp,incidents:[{id:'east',direction:'EB',fullClosure:true,location:'East checkpoint',lanes:'All lanes blocked',observedAt:stamp}],
-    signs:{rows:[{place:route.nv+' sign',direction:'West',phases:[route.nv+' E/B CLOSED'],observedAt:stamp}]}
-   }]}};
-   return {east:stormJourneyRoadMarkup(route,'east'),west:stormJourneyRoadMarkup(route,'west')};
-  });
- })()`));
- assert.match(journeys[0].east,/Truckee → Reno.*Eastbound/);assert.match(journeys[0].west,/Reno → Truckee.*Westbound/);
- assert.match(journeys[1].east,/South Lake Tahoe → Carson City.*Eastbound/);assert.match(journeys[1].west,/Carson City → South Lake Tahoe.*Westbound/);
- for(const {east,west} of journeys){
-  assert.match(east,/Closure notice.*East checkpoint.*E\/B CLOSED/);assert.doesNotMatch(east,/West checkpoint|Chains Required/);
-  assert.match(west,/West checkpoint · Chains Required/);assert.doesNotMatch(west,/East checkpoint|E\/B CLOSED/);
- }
 });

@@ -32,7 +32,7 @@ function forecastCaptures(r){
  if(r.stale||r.unavailable||!(r.gridElevationFt>0)||!Number.isFinite(nwsRangeTime(r.issuedAt)))return [];
  const issue=new Date(r.issuedAt).toISOString(),key=forecastGridKey(r);
  const captures=[];
- for(const {event,full,remaining,eventRange,originalPrefixes,originalIntervals} of r.events.length?r.events:[{}]){
+ for(const {event,full,remaining,eventRange,originalPrefixes} of r.events.length?r.events:[{}]){
   // Each alert keeps its own verified bounds, even while the UI leads with a
   // different alert. Do not convert a late first observation into an original.
   const windows=[full,remaining,...(event===r.event?[r.fullComplete,r.remainingComplete,r.afterAlert]:[]),
@@ -45,7 +45,7 @@ function forecastCaptures(r){
   const entry={id:r.id,band:r.band,key,issue,eventId:event?.id||null,eventName:event?.event||null,
    start:event?.startVerified?event.start:null,end:event?.end||null,windows,
    source:r.source,alertSource:event?.source||null,
-   original:isOriginal?full:null,range:eventRange||null,...(isOriginal&&originalIntervals?.length?{originalIntervals}:{})};
+   original:isOriginal?full:null,range:eventRange||null};
   captures.push(entry);
  }
  return captures;
@@ -106,23 +106,6 @@ function markGridDisputes(brief){
  return brief;
 }
 
-// Repair an incomplete prefix index from the same capture only. The
-// independently retained unrounded buckets must tile the exact full window.
-export function restoreOriginalWindows(entry){
- const rows=entry.originalIntervals,full=entry.original;
- if(!Array.isArray(rows)||!rows.length||!forecastExact(full)||!forecastEqual(entry,full)||
-    !(nwsRangeTime(entry.issue)<=nwsRangeTime(full.start)))return [];
- let cursor=full.start,total=0;
- const windows=[];
- for(const row of rows){
-  if(!forecastExact(row)||row.start!==cursor)return [];
-  cursor=row.end;total+=row.inches;
-  windows.push({start:full.start,end:cursor,inches:Math.round(total*10)/10,capturedAt:entry.capturedAt});
- }
- if(cursor!==full.end||windows.at(-1).inches!==full.inches)return [];
- return windows;
-}
-
 // Only server-fetched public forecasts enter the ledger. Each distinct amount
 // and the earliest original are retained; merge is atomic for concurrent reads.
 async function forecastArchive(db,brief){
@@ -168,24 +151,7 @@ async function forecastArchive(db,brief){
   for(const {event} of r.events){
    if(!event.startVerified)continue;
    const suffix=[event.originalStart||event.start,event.originalEnd||event.end,event.id].join('|');
-   // The rolling list can evict the issue that first described a storm.
-   // Read its sibling captures too (including simultaneous advisories), and
-   // retain a bounded set of other pre-onset issues for separate comparison.
-   const onset=event.originalStart||event.start;
-   queries.push(db.prepare(`WITH original AS (
-     SELECT payload,observed FROM evidence_cache WHERE cache_key=?
-    ), sibling AS (
-     SELECT payload,observed FROM evidence_cache
-     WHERE cache_key >= ? || (SELECT json_extract(payload,'$.issue') FROM original) || '|'
-       AND cache_key < ? || (SELECT json_extract(payload,'$.issue') FROM original) || '~'
-     ORDER BY cache_key LIMIT 12
-    ), prior AS (
-     SELECT payload,observed FROM evidence_cache WHERE cache_key>=? AND cache_key<?
-     ORDER BY cache_key DESC LIMIT 24
-    ) SELECT * FROM original UNION ALL SELECT * FROM sibling
-      UNION ALL SELECT * FROM prior WHERE json_extract(payload,'$.eventId')=?
-        AND json_extract(payload,'$.start')=? AND json_extract(payload,'$.end')=?`)
-     .bind(scope+'original:'+suffix,scope+'issue:',scope+'issue:',scope+'issue:',scope+'issue:'+onset+'~',event.id,onset,event.originalEnd||event.end));
+   queries.push(db.prepare('SELECT payload,observed FROM evidence_cache WHERE cache_key=?').bind(scope+'original:'+suffix));
    owners.push(r);
   }
  }
@@ -198,7 +164,6 @@ async function forecastArchive(db,brief){
    const e=JSON.parse(row.payload);
    e.capturedAt=Number.isFinite(Date.parse(row.observed))?row.observed:null;
    if(e.id!==r.id||e.key!==forecastGridKey(r)||e.band!==r.band||!Array.isArray(e.windows)||!Number.isFinite(nwsRangeTime(e.issue)))continue;
-   if(e.originalIntervals){e.windows=distinctWindows([...e.windows,...restoreOriginalWindows(e)]);delete e.originalIntervals}
    const found=r.history.find(v=>v.issue===e.issue&&v.eventId===e.eventId&&v.start===e.start&&v.end===e.end);
    if(!found)r.history.push(e);
    else {found.windows=distinctWindows([...found.windows,...e.windows]);if(e.original&&!found.original)found.original=e.original;}
