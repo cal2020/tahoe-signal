@@ -2286,6 +2286,26 @@ function budgetForm(select){
  select('ticket','Pass or ticket valid',confirmations,tripBudget.ticket)+select('lot','Parking arranged',confirmations,tripBudget.lot)+
  Object.entries(budgetLabels).filter(([k])=>!['drive','delay','stopWalk','returnLeave','returnDrive','returnDelay'].includes(k)).map(([k,v])=>'<label>'+v+'<input data-trip-input="'+k+'" type="'+(budgetTime(k)?'time':'number" min="0" max="1440')+'" value="'+esc(tripBudget[k])+'"></label>').join('')+'</details>';
 }
+function returnConnectionProblem(day,area,base,leave,lot,target){
+ const b=tripBudget,shuttle=area==='heavenly'&&['stage','boulder'].includes(base)&&tripChoices.returnPickup;
+ const castle=castlePeakSelected(area,base);
+ const fields=['startBack','transfer','reserve','last','toCar'];
+ if(!shuttle&&!castle&&fields.every(k=>b[k]===''))return '';
+ if(fields.some(k=>b[k]===''))return 'Complete the transfer, buffer, last ride and time to the car, or clear the connector fields for a drive-only estimate.';
+ const start=tripInstant(day,b.startBack),last=tripInstant(day,b.last);
+ if(!Number.isFinite(start)||!Number.isFinite(last))return 'Check the connector times on this date.';
+ if(start<lot||start<target)return 'Your transfer starts before you reach the resort.';
+ const ready=start+(Number(b.transfer)+Number(b.reserve))*60000;
+ if(ready>=last)return 'The transfer and buffer reach the connector too late for the last ride.';
+ const back=ready+Number(b.toCar)*60000;
+ if(back>leave)return 'You reach the car after your planned departure. Leave the lot later or start back earlier.';
+ if(back>tripInstant(day,b.exit))return 'You reach the car after your car deadline. Start back earlier.';
+ if(shuttle||castle){
+  const basis=dayPlanBasis(area,day);
+  return (shuttle?kingsburyCheck(base,day,basis,false):castlePeakCheck(day,basis,false)).reason;
+ }
+ return '';
+}
 function returnDriveNote(day,area,base){
  const b=tripBudget;
  if(!tripChoices.origin)return 'Enter a starting city for return directions.';
@@ -2301,8 +2321,10 @@ function returnDriveNote(day,area,base){
  if(!roads.length)return 'Choose an approach to check roads first.';
  const gate=tripRoadGate(roads,area);
  if(gate.startsWith('Closure or hold reported'))return 'Return estimate withheld. '+gate.split('. ')[0]+'. Check the affected segment.';
+ const connection=returnConnectionProblem(day,area,base,leave,lot,target);
+ if(connection)return 'Return estimate withheld. '+connection;
  const end=leave+(Number(b.returnDrive)+Number(b.returnDelay))*60000;
- return 'Back at your starting point around '+dateTime(new Date(end).toISOString())+' using your times. Road access and traffic unverified.';
+ return 'Back at your starting point around '+dateTime(new Date(end).toISOString())+' using your times. Return to car, road access and traffic unverified.';
 }
 function returnDriveForm(day,area,base){
  return '<details class="trip-leave"><summary>Drive back · optional</summary>'+
@@ -2749,7 +2771,7 @@ function tripWorkspaceChange(key,value){
   if(tripChoices.area!=='heavenly'||!['stage','boulder'].includes(tripChoices.base)||!['','transit','lodge'].includes(value))return false;
   if(value!==tripChoices.returnPickup){
    tripChoices.returnPickup=value;
-   for(const k of ['startBack','transfer','reserve','last','stopWalk','toCar','exit'])tripBudget[k]='';
+   for(const k of ['startBack','transfer','reserve','last','stopWalk','toCar','exit','returnLeave','returnDrive','returnDelay'])tripBudget[k]='';
   }
   return true;
  }
