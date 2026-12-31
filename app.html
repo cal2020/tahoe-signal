@@ -4948,10 +4948,10 @@ function recentCheckStatus(){
  }
  return 'Last background check '+at+' · Showing recorded changes from the past three hours';
 }
-function wxRecent(){
+function wxRecent(showLog=true){
  const events=[...(state.latestServerEvents||[]),...coverageChanges].filter(e=>!e.initial&&e.time&&mapFresh(e.time,180)).sort((a,b)=>Date.parse(b.time)-Date.parse(a.time));
  const status=recentCheckStatus();
- const note='<p class="wx-note">'+esc(status)+' · <button class="wx-link" data-go="history">Activity log</button></p>';
+ const note='<p class="wx-note">'+esc(status)+(showLog?' · <button class="wx-link" data-go="history">Activity log</button>':'')+'</p>';
  if(!events.length)return note;
  const mountain=e=>String(e.id||'').startsWith('resort:')||!!e.categories?.some(c=>c!=='roads');
  const card=e=>{
@@ -5142,7 +5142,7 @@ function drawDecisionViews(){
   const zone=tsq('#overviewStormAlerts');
   if(zone)zone.classList?.toggle('wx-superseded',!!haveWarnings&&!wxState.data.reports.some(r=>r.alertsUnavailable));
   wxSet('todayAreaWarnings',fresh||wxState.failed?wxAlertList(false):'');
-  wxSet('todayChanges',wxRecent());wxSet('resortCards',sixAreaTable())
+  wxSet('todayChanges',wxRecent(false));wxSet('resortCards',sixAreaTable())
  }
  if(state.view==='weather')wxPaint();
  if(state.view==='mountains'){
