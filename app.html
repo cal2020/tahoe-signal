@@ -4004,6 +4004,11 @@ function sceneTick(t){
  }
  atmosphere.frame=requestAnimationFrame(sceneTick);
 }
+function airportWeatherLabel(d){
+ const temp=Number.isFinite(d.temperature)?d.temperature+'°F':'';
+ const conditions=d.description&&d.description!=='Weather description unavailable'?d.description:({snow:'Snow',mixed:'Rain and snow',rain:'Rain',fog:'Fog or mist',haze:'Haze or smoke'})[d.mode];
+ return ['South Lake Tahoe Airport',temp,conditions||(!temp?'Conditions unavailable':'')].filter(Boolean).join(' · ');
+}
 function syncAtmosphere(){if(!sceneSupported)return;
  const d=atmosphere.data,observed=Date.parse(d?.observedAt),valid=!!d&&!d.unavailable&&Number.isFinite(observed)&&Date.now()-observed<=90*60000&&observed<=Date.now()+300000;
  const mode=valid?d.mode:'unknown',freeze=valid&&d.freezing===true;
@@ -4013,9 +4018,9 @@ function syncAtmosphere(){if(!sceneSupported)return;
  document.documentElement.dataset.liveWeather=on?mode:'off';document.documentElement.dataset.frozen=String(on&&freeze);
  sceneCanvas.hidden=!animated;frostCanvas.hidden=!on||!freeze;
  const label=tsq('#liveSceneLabel'),detail=tsq('#liveSceneDetail'),icon=tsq('#liveSceneIcon'),toggle=tsq('#weatherEffectsToggle');
- label.textContent=valid?('Tahoe weather · '+d.description+(Number.isFinite(d.temperature)?' · '+d.temperature+'°F':'')):'Tahoe weather not verified';
+ label.textContent=valid?airportWeatherLabel(d):'Airport weather unverified';
  icon.textContent=mode==='snow'||mode==='mixed'?'❄':mode==='rain'?'☔':mode==='haze'||mode==='fog'?'🌫️':freeze?'❄':mode==='clear'&&/^(?:clear|fair|sunny|mostly (?:clear|sunny)|a few clouds)/i.test(d.description||'')?(h=>h>=7&&h<17?'☀':'☾')(Number(new Intl.DateTimeFormat('en-US',{timeZone:'America/Los_Angeles',hour:'2-digit',hourCycle:'h23'}).format(new Date()))):'☁';
- detail.textContent=valid?'South Lake Tahoe Airport · '+dateTime(d.observedAt)+(freeze?' · freezing air / fog conditions':''):'Waiting for a fresh South Lake Tahoe Airport observation';
+ detail.textContent=valid?'Observed '+dateTime(d.observedAt)+(Number.isFinite(d.temperature)&&d.temperature<=32?' · At or below freezing':''):'Waiting for a fresh South Lake Tahoe Airport observation';
  toggle.textContent=on?'Effects on':'Effects off';toggle.setAttribute('aria-pressed',String(on));toggle.setAttribute('aria-label',on?'Turn weather effects off':'Turn weather effects on');
  if(!atmosphere.scrolling){sceneSize();drawFrost()}
  if(!animated){cancelAnimationFrame(atmosphere.frame);atmosphere.frame=0;atmosphere.last=0;sceneCtx.clearRect(0,0,atmosphere.w,atmosphere.h)}

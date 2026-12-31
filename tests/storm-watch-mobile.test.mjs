@@ -85,3 +85,9 @@ test('A common unchanged note requires four matching grid windows and a single p
  a.run('wxState.data.reports[0].history[0].windows[0].start="2026-12-30T06:00:00Z"');
  assert.doesNotMatch(table(),/-1″ vs|Forecast totals unchanged/);
 });
+test('airport temperature alone does not claim fog or snow',async()=>{
+ const app=page({now:'2026-12-30T18:00:00Z'});await app.settle();
+ const label=app.run("airportWeatherLabel({temperature:28,mode:'unknown',freezing:true,description:'Weather description unavailable'})");
+ assert.equal(label,'South Lake Tahoe Airport · 28°F');
+ assert.match(app.run("airportWeatherLabel({temperature:28,mode:'fog'})"),/Fog or mist/);
+});
