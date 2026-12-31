@@ -1055,7 +1055,7 @@ const idsAfter=new Set(after.map(incidentId).filter(Boolean));
 const removed=old.filter(x=>!next.has(x)&&(!incidentId(x)||!idsAfter.has(incidentId(x))));
 const dispatchGap=x=>/^(?:CHP coverage incomplete|Incomplete CHP coverage)\./.test(x);
 lines.push(...removed.map(x=>dispatchGap(x)?'The previous CHP coverage warning is absent from this report. Incident clearance remains unverified.':
- incidentId(x)&&after.some(dispatchGap)?'CHP coverage incomplete · Last seen in a previous report · '+x:
+ incidentId(x)&&after.some(dispatchGap)?'Last seen in a previous report · '+x:
  'No longer listed (not confirmation of clearance) · '+x));
 if(e.old_status!==e.new_status)lines.unshift('Status: '+(labels[e.old_status]||e.old_status||'Unknown')+' → '+(labels[e.new_status]||e.new_status||'Unknown'));
 if(!lines.length)lines.push(after.length?'No substantive change in the visible report. Latest listed details:':'No report details supplied by the source.');if(lines[0]==='No substantive change in the visible report. Latest listed details:')lines.push(...after);}return lines;}
@@ -1654,7 +1654,9 @@ function withChpCoverage(old,road){
   const id=incidentID(line);
   if(!id||current.has(id))continue;
   const center=id.match(/^\d{6}([A-Z]{2})\d+$/)?.[1];
-  if(center&&e.chpMissing?.length&&!e.chpMissing.includes(center+'CC'))continue;
+  // A TK ticket may be published by Sacramento dispatch. A healthy
+  // Truckee feed alone cannot settle that previously listed ticket.
+  if(center&&e.chpMissing?.length&&!e.chpMissing.includes(center+'CC')&&!e.unverifiedIncidentIds?.includes(id))continue;
   missing.set(id,priorIncident+line);
  }
  if(!missing.size)return road;
