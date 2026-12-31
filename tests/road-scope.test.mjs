@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {scopedRoadReport,routeStatus,roadChangeWords,pacificStamp} from '../worker/road-scope.js';
+import {scopedRoadReport,scopedReturnReport,routeStatus,roadChangeWords,pacificStamp} from '../worker/road-scope.js';
 test('US-50 filters fog and retains mountain chains across wrapped lines',()=>{
  const r=scopedRoadReport('50','[IN THE SACRAMENTO VALLEY & THE LAKE TAHOE BASIN]\nChains are required on all vehicles except 4-wheel-drive vehicles with snow\ntires on all 4 wheels from Twin Bridges to Meyers (El Dorado Co)\nPlease research chain control locations as Caltrans is currently working to\nupdate chain control descriptions for consistency with quickmap.dot.ca.gov\nThere is a dense fog advisory in effect from the Jct of I 80\n/in West Sacramento/ to the Yolo/Sacramento Co line - Motorists are advised to\ndrive with caution');
  assert.equal(r.status,'chains');assert.match(r.report,/Twin Bridges to Meyers/);assert.doesNotMatch(r.report,/Sacramento|Yolo|fog|Please research/);
@@ -72,4 +72,33 @@ test('a reopening time or an ended restriction does not hide a closure or chain 
   ['US 50 is no longer closed at Meyers','report'],
   ['I 80, closed from Colfax to Truckee, is reopened','report'],
   ['Chains are no longer required from Kingvale to Truckee','report']])assert.equal(routeStatus(line),status,line);
+});
+
+// Dec 31 pre-dawn Caltrans SR-89 bulletin replay. Identical duplicate
+// Luther Pass notices should be displayed once; remote-only roads are not
+// Tahoe/Truckee access. These are fixtures, not current road assertions.
+test('SR89 excludes explicit north-only notices and retains a segment reaching Truckee',()=>{
+ const south='Chains are required from Picketts Jct to 2.7 mi south of the Jct of US 50 (El Dorado Co)';
+ const north='Chains are required from Truckee (Nevada Co) to 12.2 mi north of Truckee (Sierra Co)';
+ const r=scopedRoadReport('89',['[IN THE NORTHERN CALIFORNIA AREA]',south,south,
+  'Is closed northbound to all tractor-semitrailer combinations at Sierraville (Sierra Co) - Due to snow',
+  'Chains or snow tires are required from 12.2 mi north of Truckee to Sierraville (Sierra Co)',
+  north,'Is closed from Truckee to the Sierra/Plumas Co Line - Due to snow'].join('\n'));
+ assert.equal(r.status,'closure');assert.equal(r.report.split(south).length-1,1);
+ assert.match(r.report,/from Truckee \(Nevada Co\) to 12.2 mi north/);
+ assert.match(r.report,/Is closed from Truckee to the Sierra\/Plumas Co Line/);
+ assert.doesNotMatch(r.report,/Sierraville/);assert.equal(r.omitted,2);
+});
+test('identical notice text retains distinct directions',()=>{
+ const notice='Chains are required from Truckee to Tahoe City';
+ const r=scopedRoadReport('89',['[IN THE NORTHERN CALIFORNIA AREA]','**For Northbound Traffic:',notice,notice,'**For Southbound Traffic:',notice,notice].join('\n'));
+ assert.equal(r.report.split(notice).length-1,2);
+ assert.match(r.report,/Northbound Traffic/);assert.match(r.report,/Southbound Traffic/);
+});
+
+test('downstream duplicate notices are scoped and retained once per direction',()=>{
+ const notice='There is a dense fog advisory from Davis to Vacaville';
+ const r=scopedReturnReport('80',['**For Westbound Traffic:',notice,notice,'**For Eastbound Traffic:',notice,notice].join('\n'));
+ assert.equal(r.report.split(notice).length-1,2);
+ assert.match(r.report,/Westbound Traffic/);assert.match(r.report,/Eastbound Traffic/);
 });
