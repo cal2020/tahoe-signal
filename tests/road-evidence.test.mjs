@@ -341,12 +341,27 @@ test('Nevada lane conflict cannot promote a ramp or one-lane incident to a mainl
  assert.equal(event.sourceDescription,row.description);
  const summary=roadSnapshot([],{},{},nv).roads.find(r=>r.id==='nv:I-580');
  assert.equal(summary.status,'advisory');
+ assert.deepEqual(summary.evidence.possibleBlockageIds,[event.id]);assert.equal(event.passageUnverified,true);
+ assert.match(summary.report,/Possible full blockage.*verify passage/i);
  const app=page({now:new Date(now).toISOString()});await app.settle();
  for(const text of [summary.report,app.run('nvEventText('+JSON.stringify(event)+')'),app.run('nvEventMarkup('+JSON.stringify(event)+')')]){
   assert.match(text,/1 Right lane blocked/);assert.match(text,/Conflicting lane reports/);assert.doesNotMatch(text,/All lanes blocked/);
  }
  const ramp=parseNVEvents([{...row,locationDescription:'S Virginia St off-ramp',laneDescription:'All lanes blocked'}],now)[0];
- assert.equal(ramp.ramp,true);assert.equal(ramp.fullClosure,false);
+ assert.equal(ramp.ramp,true);assert.equal(ramp.fullClosure,false);assert.notEqual(ramp.passageUnverified,true);
+ app.run('supplementalState.nevada={data:'+JSON.stringify(nv)+'}');
+ const gate=app.run("tripRoadGate(['I-580'],'rose')");
+ assert.match(gate,/Passage unverified on I-580 NV.*Possible full blockage.*North.*S Virginia St/);
+ assert.equal(app.run("tripPassageBlocked(tripRoadGate(['I-580'],'rose'))"),true);
+ assert.match(app.run("tripRoadMarkup('I-580')"),/Possible full blockage.*1 Right lane blocked/s);
+ app.run('renderTodayRoads(state.roads.map(roadDisplay))');
+ assert.match(app.elements.get('statusBanner').innerHTML,/Possible full blockage/);
+ // A resolved or stale conflict never establishes a currently blocked route.
+ for(const row of [{...crash,description:'1 Right lane blocked',laneDescription:'1 Right lane blocked'},{...crash,description:'All lanes blocked',laneDescription:'1 Right lane blocked',lastUpdated:'12/28/26, 4:05 PM'}]){
+  const next=await fetchNVEvidence(mock([road],[row]),null,now);
+  app.run('supplementalState.nevada={data:'+JSON.stringify(next)+'}');
+  assert.equal(app.run("tripPassageBlocked(tripRoadGate(['I-580'],'rose'))"),false);
+ }
 });
 
 test('rapid Nevada revisions survive a rollback, missing listing and conflicting reissue',async()=>{
