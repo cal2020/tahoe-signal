@@ -220,7 +220,7 @@ test('dedicated mountain snow panel does not promote disputed or unverified meas
 test('exact overnight and since-close fields compare their own windows, and station identity includes elevation',async()=>{
  const a=page({now});await a.settle();
  const r={id:'alpine',issuedAt:now,stations:[{name:'Base',elevationFt:6500,overnight:'4',sinceLiftsClosed:'7'},{name:'Base',elevationFt:7000,overnight:'8',sinceLiftsClosed:'9'}],sameStampRevisions:[{issuedAt:now,stations:[{name:'Base',elevationFt:6500,overnight:'3',sinceLiftsClosed:'7'},{name:'Base',elevationFt:7000,overnight:'8',sinceLiftsClosed:'9'}]}]};
- a.run('state.selectedResort="alpine";snowSnapshot={reports:['+JSON.stringify(r)+']};drawSnowReports(snowSnapshot)');
+ a.run('state.selectedResort="alpine";snowFocusFailed=false;snowSnapshot={reports:['+JSON.stringify(r)+']};drawSnowReports(snowSnapshot)');
  const html=a.elements.get('snowReports').innerHTML;
  assert.match(html,/<div>Overnight <strong class="wx-flag">Disputed.*?earlier 3″ vs latest 4″/);
  assert.match(html,/<div>Since lifts closed <span class="wx-value">7″/);
