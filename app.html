@@ -1761,7 +1761,7 @@ function roadDetail(id){const r=roadDisplay(state.roads.find(x=>x.id===id));moda
 function resortDetail(i){const r=resorts[i];if(!r)return;if(tsq('#modalBackdrop')?.classList.contains('open'))closeModal();navigate('resort/'+r.id);tsq('#mountainHeading')?.focus?.();document.querySelector('#resort-'+r.id)?.scrollIntoView({behavior:'smooth',block:'start'})}
 
 // Plan uses the same date, party, lodge, ability and parking rules as Lifts.
-const tripChoices={area:'',approach:'west',origin:'',base:'',checked:false,departure:'',parkingTarget:'',returnPickup:'',approachSource:'default'};
+const tripChoices={area:'',approach:'west',origin:'',base:'',checked:false,departure:'',parkingTarget:'',returnPickup:'',timingDay:'',approachSource:'default'};
 const tripOriginAliases={berkeley:'Berkeley',richmond:'Richmond',napa:'Napa','walnut-creek':'Walnut Creek',auburn:'Auburn',roseville:'Roseville',folsom:'Folsom',dixon:'Dixon','west-sacramento':'West Sacramento','el-dorado-hills':'El Dorado Hills',sparks:'Sparks',stateline:'Stateline',zephyr:'Zephyr Cove',minden:'Minden',gardnerville:'Gardnerville'};
 function tripOriginName(id){return FOCUS_AREAS[id]?.name||tripOriginAliases[id]||''}
 function tripOriginArea(value){
@@ -2011,9 +2011,12 @@ function tripRoadGate(roads,area){
    if(!tripCaCurrent(r)){unverified.push(name);continue}
    if(r.pointOnly)unverified.push(name+' (highway bulletin unavailable)');
    else if(r.missingControls?.length||r.unverified)unverified.push(name+' (other restrictions unverified)');
-   if(vehicleNotices(r).length)controls.push(name+' (check vehicle limits and exceptions)');
-   if(['closure','hold'].includes(r.status)){if(id==='89'&&tripNorth89Only(area)&&southern89Only(r))controls.push(name+' (check exact location)');else urgent.push(name)}
-   else if(['chains','advisory','report'].includes(r.status))controls.push(name);
+   const limits=vehicleNotices(r).length>0,closed=['closure','hold'].includes(r.status),southern=closed&&id==='89'&&tripNorth89Only(area)&&southern89Only(r);
+   // One advisory per route. Preserve the scope of a vehicle exception and
+   // an independently located closure instead of listing the same road twice.
+   const cautions=[...(limits?['check vehicle limits and exceptions']:[]),...(southern?['check exact location']:[])];
+   if(closed&&!southern)urgent.push(name);
+   if(cautions.length||['chains','advisory','report'].includes(r.status))controls.push(name+(cautions.length?' ('+cautions.join('; ')+')':''));
   }else{
    const g=id==='SR-88'?nv?.data?.approach88:nv?.data?.groups?.find(x=>x.route===id),fail=nv?.failed||!mapFresh(nv?.data?.retrievedAt,30),h=nvHeadline(g,fail),name=id+' NV';
    if(h.tone==='closure')urgent.push(name);else if(['chains','advisory','report'].includes(h.tone))controls.push(name);
@@ -2114,7 +2117,7 @@ function northstarLotReturn(base,day,basis,blocked){
 }
 function tripSelectedParking(area,base,day){
  const usual=dayPlanPark(area,base,day);
- if(['Skiing closed','Conditional opening','Lot unavailable','Check access'].includes(usual.badge))return usual;
+ if(['Skiing closed','Selected mountain closed','Lodge-side closed','Conditional opening','Lot unavailable','Check access'].includes(usual.badge))return usual;
  if(!castlePeakSelected(area,base)){
   if(tripChoices.area===area&&tripChoices.base===base&&tripChoices.parkingTarget)return {...usual,state:'check',badge:'Check exact lot',price:null,booking:null,text:'Published policy for the selected base, not verified for your entered lot: '+usual.text};
   return usual;
@@ -2147,12 +2150,12 @@ function decisionPanel(area,base,day,roads,parking,weather,basis,report){
  const legs=roads;
  const prior=load('skiDecisions',[]),items=Array.isArray(prior)?prior.filter(x=>typeof x?.text==='string'&&Array.isArray(x.legs)).slice(0,5):[];
 
- const blocked=basis.mode==='shut'||basis.conditional||['Skiing closed','Lot unavailable','Check access'].includes(parking.badge);
+ const blocked=basis.mode==='shut'||basis.conditional||['Skiing closed','Selected mountain closed','Lodge-side closed','Conditional opening','Lot unavailable','Check access'].includes(parking.badge);
  const blizzard=weather.alerts?.some(a=>/blizzard warning/i.test(a));
  const roadGate=tripRoadGate(legs,area),roadBlocked=/^Closure or hold reported/.test(roadGate);
  const advice=blocked?'No confirmed ski access. Resolve the closure or access issue first.':blizzard||roadBlocked?'Ski-time estimate withheld. '+(blizzard?'A Blizzard Warning applies to the selected day. Check NWS travel guidance. ':'A closure or hold is reported on a tracked road. ')+'Do not assume passage; confirm conditions before leaving.':skiBudget(day,legs);
  const summary=decisionSummary(area,base,day,legs,parking,weather,basis,report,advice);
- return '<article class="card trip-box" data-refresh-anchor="trip-readiness"><h3>Trip readiness · today’s evidence</h3><p class="trip-road-gate">'+esc(tripRoadGate(legs,area))+'</p>'+parkedReturn(area,base,day,basis,blocked||blizzard||roadBlocked)+'<h4>Personal timing estimates</h4><ul class="trip-timing-list">'+advice.split(' • ').map(line=>'<li>'+esc(line)+'</li>').join('')+'</ul><button class="btn light" data-pin-trip="'+esc(summary)+'" data-legs="'+esc(legs.join(','))+'">Save for comparison on this device</button>'+
+ return '<article class="card trip-box" data-refresh-anchor="trip-readiness"><h3>Trip readiness · today’s evidence</h3><p class="trip-road-gate">'+esc(roadGate)+'</p>'+parkedReturn(area,base,day,basis,blocked||blizzard||roadBlocked)+'<h4>Personal timing estimates</h4><ul class="trip-timing-list">'+advice.split(' • ').map(line=>'<li>'+esc(line)+'</li>').join('')+'</ul><button class="btn light" data-pin-trip="'+esc(summary)+'" data-legs="'+esc(legs.join(','))+'">Save for comparison on this device</button>'+
  (items.length?'<details data-check-road="history"><summary>Compare '+items.length+' saved checks · historical only</summary>'+items.map(x=>'<p><strong>'+esc(dateTime(x.at))+' · Shared roads '+esc(legs.filter(r=>x.legs.includes(r)).join(', ')||'none modeled')+'</strong><br>'+esc(x.text)+'</p>').join('')+'<button class="textlink" data-clear-trip>Clear comparisons</button></details>':'')+'</article>';
 }
 function tripPlannerFields(area,base,day){
@@ -2165,7 +2168,7 @@ function tripPlannerFields(area,base,day){
   '<label>Ski date · PT<input type="date" data-trip-input="date" min="'+dayPlanToday()+'" value="'+day+'"></label>'+
   '<label>Arrival · PT<input type="time" data-trip-input="arrival" value="'+esc(dayPlan.arrival)+'"></label>'+
   select('party','People in car',{'2':'1 to 3 people','4':'4 or more'},dayPlan.people)+select('skill','Easiest level',dayPlanLevels,dayPlan.level)+
-  '<label>Drive time · minutes<input type="number" min="0" max="1440" data-trip-input="drive" placeholder="From your map" value="'+esc(tripBudget.drive)+'"></label><label>Extra road delay · minutes<input type="number" min="0" max="1440" data-trip-input="delay" placeholder="e.g. 30" value="'+esc(tripBudget.delay)+'"></label><small class="trip-origin-status">Enter the drive time from Google Maps and a delay allowance to calculate when to leave. No live ETA is assumed. <a class="textlink" data-trip-map-shortcut target="_blank" rel="noopener" href="'+esc(tripDirections(area,base,tripChoices.origin))+'">Get drive time in Google Maps</a></small>'+
+  '<label>Drive time · minutes<input type="number" min="0" max="1440" data-trip-input="drive" placeholder="From your map" value="'+esc(tripBudget.drive)+'"></label><label>Extra road delay · minutes<input type="number" min="0" max="1440" data-trip-input="delay" placeholder="e.g. 30" value="'+esc(tripBudget.delay)+'"></label><small class="trip-origin-status">Enter the drive time from Google Maps and a delay allowance to calculate when to leave. No live ETA is assumed. Timing and confirmations reset when the ski date changes. <a class="textlink" data-trip-map-shortcut target="_blank" rel="noopener" href="'+esc(tripDirections(area,base,tripChoices.origin))+'">Get drive time in Google Maps</a></small>'+
   '<details class="trip-leave"><summary>Departure time · optional</summary><label>Leave · PT<input type="datetime-local" data-trip-input="departure" value="'+esc(tripChoices.departure)+'"></label></details>'+budgetForm(select)+'</section>';
 }
 function tripTravelTime(day){
@@ -2183,7 +2186,7 @@ function tripAccessUpdate(area,base){
 function tripLatestParking(area,base){
  const lodgeArea=base==='valley'?'palisades':base==='alpine'?'alpine':area,report=snowSnapshot?.reports?.find(r=>r.id===lodgeArea);
  if(report?.parking?.length){
-  const age=Date.now()-Date.parse(report.observedAt),old=snowFocusFailed||report.stale||!Number.isFinite(age)||age>600000;
+  const age=Date.now()-Date.parse(report.observedAt),old=snowFocusFailed||report.stale||!Number.isFinite(age)||age<0||age>600000;
   return '<details data-check-road="parking"><summary>Latest lot reports'+(old?' · older data':'')+'</summary>'+report.parking.map(p=>'<p><strong>'+esc(p.name)+'</strong> · '+esc(p.status)+(p.note?' · '+esc(p.note):'')+'</p>').join('')+'<small>Retrieved '+esc(dateTime(report.observedAt))+'. Lot update times and free spaces are unconfirmed.</small></details>';
  }
  const feed=state.resortFeeds?.find(r=>r.id===lodgeArea);
@@ -2201,8 +2204,9 @@ function tripBriefMarkup(area,base,day){
   '<p><strong>'+esc(when)+'</strong> · '+(dayPlan.people>=4?'4+ people':'1 to 3 people')+'</p>'+
   (tripChoices.departure&&!dayPlan.arrival?'<small>Enter your arrival time to check the reservation cutoff.</small>':'')+
   (past?'<p class="trip-urgent">That arrival time has passed. Adjust the time to plan a later arrival.</p>':'')+
-  (otherSide?'<p class="trip-urgent">This lodge is across the mountain. Check both gondola directions before leaving.</p>':'')+
-  tripParkingDestinationMarkup(area,base)+tripAccessUpdate(area,base)+tripLatestParking(area,base)+dayPlanParking(parking,'selected')+dayPlanSource(area)+'</article>'+
+  (otherSide?'<p class="trip-urgent">This lodge is across the mountain. '+(['Skiing closed','Selected mountain closed','Lodge-side closed','Conditional opening'].includes(parking.badge)?'Ski access from this lodge is not confirmed. Do not rely on the gondola.':'Check both gondola directions before leaving.')+'</p>':'')+
+  (['Skiing closed','Selected mountain closed','Lodge-side closed','Conditional opening'].includes(parking.badge)?'<p>'+esc(parking.text)+'</p>'+(parking.source?'<small><a class="textlink" href="'+esc(parking.source)+'" target="_blank" rel="noopener">Dated resort notice</a></small>':''):'')+
+  tripParkingDestinationMarkup(area,base)+tripAccessUpdate(area,base)+tripLatestParking(area,base)+(!['Skiing closed','Selected mountain closed','Lodge-side closed','Conditional opening'].includes(parking.badge)?dayPlanParking(parking,'selected'):'')+dayPlanSource(area)+'</article>'+
   '<article class="card trip-box" data-refresh-anchor="trip-ski"><div class="eyebrow">Ski day · '+esc(dayPlanLabel(day))+'</div><h2>'+esc(liftAreas[area])+'</h2>'+
   (weather.alerts.length?'<p class="trip-urgent">'+esc(weather.alerts.join(' · '))+'</p>':'')+
   '<p>'+esc(older?'Forecast refresh failed. Verify any previous forecast and warnings with NWS.':weather.text)+'</p>'+
@@ -2222,7 +2226,17 @@ function tripBriefMarkup(area,base,day){
   '<small>'+esc(tripOriginExplanation())+' This is a corridor-based trip check, not a navigation or travel-time engine. Google Maps computes the actual route and traffic ETA.</small>'+
   '<div class="op-actions"><a class="textlink" href="https://quickmap.dot.ca.gov/" target="_blank" rel="noopener">Caltrans QuickMap</a><a class="textlink" href="https://www.nvroads.com/roadconditions" target="_blank" rel="noopener">Nevada 511</a></div></article></div></div>';
 }
+// The date can change through either planner or automatically at 4 PM /
+// midnight. Never reuse the previous day's travel estimates or confirmations.
+function syncTripTimingDay(day){
+ if(tripChoices.timingDay&&tripChoices.timingDay!==day){
+  tripChoices.returnPickup='';tripChoices.parkingTarget='';tripChoices.departure='';
+  dayPlan.arrival='';for(const k of Object.keys(tripBudget))tripBudget[k]='';
+ }
+ tripChoices.timingDay=day;
+}
 function tripWorkspaceChange(key,value){
+ syncTripTimingDay(dayPlanDay());
  if(key==='returnPickup'){
   if(tripChoices.area!=='heavenly'||!['stage','boulder'].includes(tripChoices.base)||!['','transit','lodge'].includes(value))return false;
   if(value!==tripChoices.returnPickup){
@@ -2243,7 +2257,7 @@ function tripWorkspaceChange(key,value){
   if(tripChoices.area!==value)tripChoices.parkingTarget='';tripChoices.area=value;tripChoices.base='';
  }else if(key==='base'&&Object.hasOwn(accessMap(area).bases,value)){
   if(tripChoices.base!==value)tripChoices.parkingTarget='';tripChoices.base=value;accessBases[accessMapId(area)]=value;accessPicking='';save('liftBase',accessBases);
- }else if(key==='date'&&parkingIsDay(value)&&value>=dayPlanToday()){if(value!==dayPlanDay()){tripChoices.returnPickup='';tripChoices.parkingTarget='';tripChoices.departure='';for(const k of ['closureAt','startBack','first','last','exit','cross','transfer','reserve'])tripBudget[k]=''}dayPlan.pick=value;save('skiDate',value)}
+ }else if(key==='date'&&parkingIsDay(value)&&value>=dayPlanToday()){syncTripTimingDay(value);dayPlan.pick=value;save('skiDate',value)}
  else if(key==='arrival'&&(value===''||/^([01]\d|2[0-3]):[0-5]\d$/.test(value)))dayPlan.arrival=value;
  else if(key==='party'&&['2','4'].includes(value)){dayPlan.people=Number(value);save('planPeople',dayPlan.people)}
  else if(key==='skill'&&Object.hasOwn(dayPlanLevels,value)){dayPlan.level=value;save('planLevel',value)}
@@ -2270,7 +2284,7 @@ function renderPlanWorkspace(requested){
  if(area!==tripChoices.area||context&&tripChoices.base!==accessBase(area)){tripChoices.base='';tripChoices.parkingTarget='';tripChoices.returnPickup='';for(const k of Object.keys(tripBudget))tripBudget[k]=''}
  tripChoices.area=area;
  const side={palisades:'valley',alpine:'alpine'}[area],mine=accessBase(area),base=tripChoices.base||mine||side||dayPlanBases(area)[0],day=dayPlanDay();
- tripChoices.base=base;
+ tripChoices.base=base;syncTripTimingDay(day);
  if(area==='heavenly'&&['stage','boulder'].includes(base))loadShuttleTimetable();
  if(['palisades','alpine'].includes(area))loadMountaineerSchedule();
  if(!root.querySelector?.('#tripBriefResults')){
@@ -2914,8 +2928,19 @@ function dayPlanBases(area){const map=accessMap(area),mine=accessBase(area),own=
 // A reservation stops mattering once its cut-off time has passed that day.
 const dayPlanMinutes=text=>{const [,h,m,half]=String(text).match(/^(\d{1,2})(?::(\d\d))? ?([AP]M)?$/i)||[];return h&&(m||half)?(half?Number(h)%12+(/p/i.test(half)?12:0):Number(h))*60+Number(m||0):Infinity}; // "4:00 PM" or "16:00"
 function dayPlanPark(area,base,day){
- const closure=skiClosure(area,day);if(closure)return {state:'check',badge:'Skiing closed',text:closure.parkingCancelled?'Village parking reservations cancelled and refunded. Do not book parking for skiing.':'Do not book parking for skiing on this date.',details:[],booking:null,source:closure.source};
- const conditional=skiConditional(area,day);if(conditional)return {state:'check',badge:'Conditional opening',text:'Wait for confirmed operations and parking availability before leaving. '+conditional.text,details:[],booking:null,source:conditional.source};
+ const lodgeArea=base==='valley'?'palisades':base==='alpine'?'alpine':area,other=lodgeArea!==area;
+ const selectedClosure=skiClosure(area,day),lodgeClosure=skiClosure(lodgeArea,day),conditional=skiConditional(area,day),lodgeConditional=skiConditional(lodgeArea,day);
+ const closure=selectedClosure||lodgeClosure;
+ if(closure){
+  const notes=[];
+  if(selectedClosure)notes.push(liftAreas[area]+' is closed for skiing.');
+  if(other&&lodgeClosure)notes.push(liftAreas[lodgeArea]+' lodge-side ski operations are closed.');
+  if(lodgeArea==='palisades'&&lodgeClosure?.parkingCancelled)notes.push('Village parking reservations are cancelled by the resort. Check your reservation email for refund details.');
+  if(other&&!lodgeClosure)notes.push('Parking at '+accessMap(area).bases[base]+' is a separate matter.'+(lodgeConditional?' Opening and parking availability are unconfirmed.':' Check the actual lot with the resort.'));
+  notes.push('Do not book this parking for the selected ski plan.');
+  return {state:'check',badge:selectedClosure?(other?'Selected mountain closed':'Skiing closed'):'Lodge-side closed',text:notes.join(' '),details:[],booking:null,source:closure.source};
+ }
+ if(conditional||lodgeConditional)return {state:'check',badge:'Conditional opening',text:'Wait for confirmed operations and parking availability before leaving. '+[...new Set([conditional?.text,lodgeConditional?.text].filter(Boolean))].join(' '),details:[],booking:null,source:(conditional||lodgeConditional).source};
  if(day===dayPlanToday()){
   const id=base==='valley'?'palisades':base==='alpine'?'alpine':area;
   const report=snowSnapshot?.reports?.find(r=>r.id===id),feed=state.resortFeeds?.find(r=>r.id===id);

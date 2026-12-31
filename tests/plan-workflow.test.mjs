@@ -64,3 +64,26 @@ test('Current lift status has a timestamp and cannot populate a future ski day a
  set(app,'date','2026-12-28');const future=brief(app);
  assert.match(future,/lift plan for this day is not out yet/);assert.doesNotMatch(future,/lifts open/);
 });
+test('Palisades and Alpine retain separate ski and arrival-lodge closures and parking evidence',async()=>{
+ const app=page({now:'2026-12-30T23:30:00Z'});await app.settle();
+ app.run("downloadedSkiClosures=[{date:'2026-12-31',areas:['palisades'],source:'https://blog.palisadestahoe.com/operations/december-30-operations-update/',text:'Palisades closed',parkingCancelled:true}];downloadedSkiPlans=[{date:'2026-12-31',areas:['alpine'],source:'https://blog.palisadestahoe.com/operations/december-30-operations-update/',text:'Alpine intends limited opening',status:'conditional'}]");
+ set(app,'date','2026-12-31');
+ const cross=app.run("dayPlanPark('palisades','alpine','2026-12-31')");
+ assert.equal(cross.badge,'Selected mountain closed');assert.match(cross.text,/Parking at Alpine Lodge is a separate matter/);assert.doesNotMatch(cross.text,/Village parking reservations/);
+ const reverse=app.run("dayPlanPark('alpine','valley','2026-12-31')");
+ assert.equal(reverse.badge,'Lodge-side closed');assert.match(reverse.text,/Village parking reservations.*Check your reservation email/);assert.equal(reverse.booking,null);
+ assert.match(brief(app,'alpine','valley'),/No confirmed ski access.*Lodge-side closed.*Dated resort notice/s);
+ const own=app.run("dayPlanPark('alpine','alpine','2026-12-31')");
+ assert.equal(own.badge,'Conditional opening');assert.doesNotMatch(own.text,/Village parking reservations/);
+});
+test('changing the ski date or automatic evening rollover resets all date-bound estimates and confirmations',async()=>{
+ const app=page({now:'2026-12-30T23:55:00Z'});await app.settle();
+ set(app,'area','heavenly');set(app,'base','stage');set(app,'arrival','08:45');set(app,'drive','180');set(app,'delay','30');set(app,'park','5');set(app,'ticket','yes');set(app,'lot','yes');set(app,'returnPickup','transit');set(app,'departure','2026-12-30T05:15');
+ app.clock.now+=10*60*1000;assert.equal(app.run('dayPlanDay()'),'2026-12-31');
+ app.run('syncTripTimingDay(dayPlanDay())');
+ assert.ok(Object.values(plain(app.run('tripBudget'))).every(v=>v===''));
+ assert.equal(app.run('dayPlan.arrival'),'');assert.equal(app.run('tripChoices.departure'),'');assert.equal(app.run('tripChoices.returnPickup'),'');
+ set(app,'drive','200');set(app,'delay','40');set(app,'arrival','09:00');set(app,'date','2027-01-01');
+ assert.equal(app.run('tripBudget.drive'),'');assert.equal(app.run('tripBudget.delay'),'');assert.equal(app.run('dayPlan.arrival'),'');
+ set(app,'drive','175');set(app,'date','2027-01-01');assert.equal(app.run('tripBudget.drive'),'175');
+});

@@ -69,3 +69,14 @@ test('the printed Emerald Bay-to-Bliss closure and separate vehicle exception do
  assert.doesNotMatch(a.run("tripRoadGate(['89'],'palisades')"),/^Closure or hold reported/);
  assert.match(a.run("tripRoadGate(['89'],'palisades')"),/check vehicle limits and exceptions/);
 });
+test('a road with multiple advisory reasons occurs once without losing either reason',async()=>{
+ const a=await app();a.run("useTripOrigin('Vallejo')");
+ const source='Caltrans QuickMap · Closed at South · Bliss State Park / North · Emerald Bay\nRC · North · Emerald Bay\nRC · South · Bliss State Park\nIs closed from Emerald Bay to Bliss Park (El Dorado Co) - Due to snow\nIs closed northbound to all tractor-semitrailer combinations at Sierraville (Sierra Co) - Due to snow';
+ evidence(a,[report('89',{status:'closure',report:source}),report('80',{status:'chains',report:'Chains required except trucks with special authorization'})],[point('SR-89','Emerald Bay'),point('SR-89','Bliss State Park')]);
+ const gate=a.run("tripRoadGate(['80','89'],'palisades')");
+ const advisories=gate.split('Unverified coverage:')[0];
+ assert.equal((advisories.match(/I-80 CA/g)||[]).length,1);
+ assert.equal((advisories.match(/SR-89 CA/g)||[]).length,1);
+ assert.match(gate,/SR-89 CA \(check vehicle limits and exceptions; check exact location\)/);
+ assert.doesNotMatch(gate,/No closure flagged/);
+});
