@@ -21,3 +21,6 @@ jobs:
       - name: Verify accepted live-report scope and disclose storage outage
         if: github.event_name != 'pull_request'
         run: node scripts/check-live.mjs
+      - name: Verify expanded Storm Watch source receipt coverage
+        if: ${{ always() && github.event_name != 'pull_request' }}
+        run: node scripts/storm-watch-coverage.mjs
