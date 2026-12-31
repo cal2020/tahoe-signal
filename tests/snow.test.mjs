@@ -27,3 +27,32 @@ test('independent official narrative survives a missing numeric widget',async()=
 });
 
 test('missing Alpine stake does not erase Olympic Valley snow and vice versa',()=>{for(const id of ['palisades','alpine']){const data={Resorts:[{Name:'Palisades Tahoe',SnowReport:{LastUpdate:'2026-12-20T19:02:33-0800',Station:{Name:(id==='alpine'?'Alpine':'Palisades')+' Base',Last24HoursIn:'7'}}}]};const reports=parsePalisadesSnow(data);assert.equal(reports.find(r=>r.id===id).stations[0].last24,'7');assert.equal(reports.find(r=>r.id!==id).unavailable,true)}});
+
+test('Mt Rose written page and XML are independently dated, preserve the unspecified snow window and surface source disputes',async()=>{
+ const {parseRosePageSnow,fetchSnowReports}=await import('../worker/snow.js');
+ const {withSnowHistory}=await import('../worker/ski-day.js'),{database}=await import('./database.mjs'),{page}=await import('./page-harness.mjs');
+ const card=(storm,date='December 30, 2026 7:04 pm')=>'<div class="weather-card summary-stat">'+[['TBD','New Snow'],[storm,'Storm Total'],['48-60&quot;','Base Depth'],['125-150&quot;','Season Total']].map(([v,k])=>'<div><h2 class="stat">'+v+'</h2><p class="subtitle">'+k+'</p></div>').join('')+'</div><div class="weather-updated">Updated: '+date+'</div>';
+ const xml='<Skirose><Updated_Time>December 30, 2026 7:04 pm</Updated_Time><New_Snow>TBD</New_Snow><Storm_Total>30-32</Storm_Total><Base_Depth>48-60</Base_Depth><Season_Total>125-150</Season_Total></Skirose>';
+ const r=parseRosePageSnow(card('TBD'));
+ assert.equal(r.issuedAt,'2026-12-31T03:04:00.000Z');assert.equal(r.stations[0].storm,null);assert.equal(r.stations[0].last24,null);
+ assert.throws(()=>parseRosePageSnow(card('30-32')+card('40-42')));
+ const get=async (page,feed=xml)=>fetchSnowReports(async url=>{
+  if(url==='https://skirose.com/snow-report/'&&page)return page;
+  if(url.includes('snow-report-xml')&&feed)return feed;
+  throw Error('unavailable');
+ });
+ let d=await get(card('32-34')),rose=d.reports.find(r=>r.id==='rose');
+ assert.equal(rose.source,'https://skirose.com/feed/snow-report-xml');assert.equal(rose.sameStampRevisions[0].stations[0].storm,'32-34');
+ const db=database();d=await withSnowHistory(db,d);rose=d.reports.find(r=>r.id==='rose');
+ assert.equal(rose.sameStampRevisions[0].alternateSource,true);
+ assert.equal(rose.officialSnowSources.length,2);
+ const app=page({now:d.retrievedAt});await app.settle();app.run('snowSnapshot='+JSON.stringify(d)+';snowFocusFailed=false');
+ assert.match(app.run('writtenSnowMarkup('+JSON.stringify(rose)+')'),/alternate official 32[-–]34″ vs selected report 30[-–]32″.*Official resort snow page/s);
+ assert.match(app.run('snowRevisionFacts('+JSON.stringify(rose)+')')[0].field,/storm/);
+ const duplicate={...rose,sameStampRevisions:[...rose.sameStampRevisions,{...rose.sameStampRevisions[0],alternateSource:false,source:rose.source}]};
+ assert.equal(app.run('snowRevisionFacts('+JSON.stringify(duplicate)+')').filter(d=>d.field==='storm').length,1);
+ const fallback=(await get(card('32-34'),null)).reports.find(r=>r.id==='rose');
+ assert.equal(fallback.source,'https://skirose.com/snow-report/');assert.equal(fallback.stations[0].storm,'32-34');assert.equal(fallback.stations[0].last24,null);
+ const newer=(await get(card('TBD','December 30, 2026 7:05 pm'))).reports.find(r=>r.id==='rose');
+ assert.equal(newer.stations[0].storm,null);assert.equal(newer.previousReport.stations[0].storm,'30-32');
+});
