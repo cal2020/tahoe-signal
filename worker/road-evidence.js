@@ -11,12 +11,12 @@ const evidenceText=value=>typeof value==='string'?value.replace(/<[^>]*>/g,' ').
 
 // The public list API caps each page at 100. The Reno dispatch region is wider
 // than the trip area, so the route filters apply after collecting both pages.
-export async function nvList(fetchJSON,name,searchValue){
+export async function nvList(fetchJSON,name,searchValue,mirror=false){
  if(!['traffic','RoadConditions','WeatherStations'].includes(name))throw Error('Unsupported Nevada list');
  const rows=[],seen=new Set();let total;
  for(let page=0;page<4;page++){
   const query={columns:[],order:[],start:rows.length,length:100,search:{value:searchValue??(name==='RoadConditions'?'Reno':'')}};
-  const url=new URL('https://www.nvroads.com/List/GetData/'+name);
+  const url=new URL('https://'+(mirror?'prod-nv.ibi511.com':'www.nvroads.com')+'/List/GetData/'+name);
   url.searchParams.set('query',JSON.stringify(query));url.searchParams.set('lang','en');
   const result=await fetchJSON(url.href);
   if(!Number.isInteger(result?.recordsFiltered)||!Array.isArray(result.data)||result.recordsFiltered<0||result.recordsFiltered>400||total!=null&&total!==result.recordsFiltered)throw Error('Invalid or changed Nevada page');
@@ -379,7 +379,7 @@ function locateNVEvents(incidents,traffic,events){
  return matched;
 }
 export async function fetchNVEvidence(fetchJSON,db=null,now=Date.now(),developerKey=null){
- const get=async name=>{try{return await nvList(fetchJSON,name)}catch{return null}};
+ const get=async (name,mirror=false)=>{try{return await nvList(fetchJSON,name,undefined,mirror)}catch{return null}};
  const developer=async()=>{
   if(!developerKey)return null;
   try{const url=new URL('https://www.nvroads.com/api/v3/get/roadconditions');url.searchParams.set('key',developerKey);url.searchParams.set('format','json');return parseNVDeveloper(await fetchJSON(url.href))}catch{return null}
@@ -392,20 +392,39 @@ export async function fetchNVEvidence(fetchJSON,db=null,now=Date.now(),developer
    return await fetchJSON(url.href);
   }catch{return null}
  };
- const [rows,traffic,weather,warnings,developerRows,events]=await Promise.all([...['RoadConditions','traffic','WeatherStations'].map(get),Promise.resolve().then(()=>fetchJSON(warningSource)).catch(()=>null),developer(),getPoints()]);
+ const [rows,firstTraffic,firstWeather,warnings,developerRows,events]=await Promise.all([...['RoadConditions','traffic','WeatherStations'].map(name=>get(name)),Promise.resolve().then(()=>fetchJSON(warningSource)).catch(()=>null),developer(),getPoints()]);
+ // After the first concurrent source wave has completed, retry only a failed
+ // independent statewide list once. A partial/changed page is not a valid
+ // empty list. Do not launch another request for a verified empty response.
+ // Road-condition fallbacks below keep their own original provider dates.
+ // The public Nevada 511 production mirror publishes the same agency
+ // data, not an independent observation. Probe it if the primary list
+ // failed or cannot establish any current condition in one of our groups.
+ const mirrorNeeded=evidenceRoutes.some(route=>{
+  try{return !evidenceSegments(route,rows,now).some(s=>!s.stale&&!nvMissing(s))}catch{return true}
+ });
+ const [traffic,weather,mirrorRows]=await Promise.all([
+  firstTraffic===null?get('traffic',true):Promise.resolve(firstTraffic),
+  firstWeather===null?get('WeatherStations',true):Promise.resolve(firstWeather),
+  mirrorNeeded?get('RoadConditions',true):Promise.resolve(null)
+ ]);
  const incidents=parseNVEvents(traffic||[],now),stations=parseNVWeather(weather||[],now);
  const matchedPoints=locateNVEvents(incidents,traffic,events);
  const retrievedAt=new Date(now).toISOString();
  const groupFor=async route=>{
   let segments=[],retrievalMode='regional list';
   try{segments=evidenceSegments(route,rows,now)}catch{}
+  if(mirrorRows)try{
+   const alternate=evidenceSegments(route,mirrorRows,now);
+   if(alternate.length){retrievalMode=segments.length?'regional + 511 production mirror':'511 production mirror';segments=mergeNVSegments(segments,alternate)}
+  }catch{}
   // If the multi-route list fails or leaves any segment unverified, query that
   // corridor independently. The same official scope and timestamps apply.
   if(!segments.length||segments.some(s=>s.stale||/^(?:no report|unknown|unavailable)$/i.test(s.status)))try{
    const routeRows=await nvList(fetchJSON,'RoadConditions',route);
    const extra=evidenceSegments(route,routeRows,now);
    if(!segments.length){segments=extra;retrievalMode='route-specific list'}
-   else{segments=mergeNVSegments(segments,extra);retrievalMode='regional + route-specific list';}
+   else{segments=mergeNVSegments(segments,extra);retrievalMode+=' + route-specific list';}
   }catch{}
 
   if(developerRows)try{
@@ -482,9 +501,10 @@ export async function fetchNVEvidence(fetchJSON,db=null,now=Date.now(),developer
  const history=await previousEvidence(db,'nv:segments',values,now);
  for(const g of allGroups)g.previous=history.prior.filter(p=>p.route===g.route&&!values.some(v=>v.key===p.key));
  return {groups,approach88,retrievedAt,source:nvRoadSite,historyAvailable:history.available&&inventory.available,trafficHistoryAvailable:trafficHistory.available,developerApi:!developerKey?'not configured':developerRows?'available':'unavailable',coverage:{
+  roadMirror:{attempted:mirrorNeeded,available:mirrorRows!==null,sameProvider:true},
   roads:Object.fromEntries(groups.map(g=>[g.route,{...g.counts,unavailable:g.unavailable,latest:g.segments.filter(s=>s.observedAt&&!/^(no report|unknown|unavailable)$/i.test(s.status)).map(s=>s.observedAt).sort().at(-1)||null}])),
-  incidents:{source:nvEventSite,matchedPoints,unavailable:!traffic,current:incidents.filter(i=>!i.stale).length,unverified:incidents.filter(i=>i.stale).length},
-  weather:{source:nvWeatherSite,unavailable:!weather,current:stations.filter(s=>!s.stale).length,total:stations.length}
+  incidents:{source:nvEventSite,matchedPoints,attempts:firstTraffic===null?2:1,recovered:firstTraffic===null&&traffic!==null,unavailable:!traffic,current:incidents.filter(i=>!i.stale).length,unverified:incidents.filter(i=>i.stale).length},
+  weather:{source:nvWeatherSite,attempts:firstWeather===null?2:1,recovered:firstWeather===null&&weather!==null,unavailable:!weather,current:stations.filter(s=>!s.stale).length,total:stations.length}
  }};
 }
 

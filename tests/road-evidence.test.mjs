@@ -411,3 +411,51 @@ test('Nevada map joins only unambiguous event points and expires traffic before 
   assert.equal(d.coverage.incidents.current,1);
  }
 });
+
+test('Nevada traffic and RWIS independently recover after the initial parallel poll fails; confirmed empty lists do not retry',async()=>{
+ const calls={traffic:0,WeatherStations:0};
+ const feed=mock([road],[crash],[wx]);
+ const data=await fetchNVEvidence(async url=>{
+  const name=new URL(url).pathname.split('/').at(-1);
+  if(Object.hasOwn(calls,name)&&++calls[name]===1)throw Error('temporary list outage');
+  return feed(url);
+ },null,now);
+ assert.deepEqual(calls,{traffic:2,WeatherStations:2});
+ assert.equal(data.coverage.incidents.recovered,true);
+ assert.equal(data.coverage.weather.recovered,true);
+ assert.equal(data.coverage.incidents.unavailable,false);
+ assert.equal(data.coverage.weather.unavailable,false);
+ assert.equal(data.groups.find(g=>g.route==='I-580').incidents.length,1);
+ // Preserve the source date of the stale road report despite successful
+ // traffic/weather recovery: the layers cannot certify chain restrictions.
+ assert.equal(data.groups.find(g=>g.route==='I-580').counts.current,0);
+ const emptyCalls={traffic:0,WeatherStations:0};
+ const empty=await fetchNVEvidence(async url=>{
+  const name=new URL(url).pathname.split('/').at(-1);
+  if(Object.hasOwn(emptyCalls,name))emptyCalls[name]++;
+  return mock([road],[],[])(url);
+ },null,now);
+ assert.deepEqual(emptyCalls,{traffic:1,WeatherStations:1});
+ assert.equal(empty.coverage.incidents.unavailable,false);
+ assert.equal(empty.coverage.incidents.current,0);
+});
+
+test('verified public production mirror may supply a newer official segment but cannot refresh an old timestamp',async()=>{
+ const old={...road,primaryCondition:'Chains required',lastUpdated:'12/28/26, 2:00 PM'};
+ const current={...old,lastUpdated:pt};
+ const calls=[];
+ const read=alternate=>async url=>{
+  const u=new URL(url);calls.push(u.hostname);
+  return mock([u.hostname==='prod-nv.ibi511.com'?alternate:old])(url);
+ };
+ const fresh=await fetchNVEvidence(read(current),null,now);
+ const g=fresh.groups.find(r=>r.route==='I-580');
+ assert.deepEqual(fresh.coverage.roadMirror,{attempted:true,available:true,sameProvider:true});
+ assert.equal(g.counts.current,1);
+ assert.equal(g.segments[0].observedAt,'2026-12-29T01:49:00.000Z');
+ assert.match(g.retrievalMode,/production mirror/);
+ const stale=await fetchNVEvidence(read(old),null,now);
+ assert.equal(stale.groups.find(r=>r.route==='I-580').counts.current,0);
+ assert.equal(stale.groups.find(r=>r.route==='I-580').counts.expired,1);
+ assert.ok(calls.includes('prod-nv.ibi511.com'));
+});
