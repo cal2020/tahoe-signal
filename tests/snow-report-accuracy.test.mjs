@@ -85,7 +85,7 @@ test('forecast identifies future warning, earlier resort total, next complete gr
  const grid={id:'rose',issuedAt:now,gridElevationFt:9416,event:{...w,startVerified:true},remaining:{...w,inches:4.7},next24:{start:now,end:'2026-12-29T09:31:00Z',inches:null},complete24:{start:'2026-12-28T12:00:00Z',end:w.end,inches:5},nextStorm:{start:'2026-12-30T12:00:00Z',end:'2027-01-04T12:00:00Z',inches:62}};
  a.run('wxState.failed=false;wxState.data='+JSON.stringify({retrievedAt:now,reports:[grid]}));
  const row=()=>area(a.run('wxForecastTable(false)'),'rose');
- assert.match(row(),/Warning has not started Starts Dec 28, 10:00 AM PT/);assert.doesNotMatch(row(),/30–32″/);
+ assert.match(row(),/Warning has not started · starts Dec 28, 10:00 AM PT · separate resort report/);assert.match(row(),/Prior 30–32″ Resort report/);
  assert.match(area(a.run("sixAreaTable('measured')"),'rose'),/Prior 30–32″/);
  assert.match(row(),/4.7″ From warning start Dec 28, 10:00 AM – Dec 29, 4:00 AM PT/);
  assert.match(row(),/Exact 24h unavailable Next full period 5″ Dec 28, 4:00 AM – Dec 29, 4:00 AM PT/);

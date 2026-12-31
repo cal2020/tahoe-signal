@@ -5646,20 +5646,24 @@ function wxWindowCell(r,w,caption='',compare=true){
  return wxValue(w.inches)+wxSmall(caption)+wxSmall(wxPeriod(w))+(prev?wxSmall((prev.diff===0?'Unchanged':(prev.diff>0?'+':'')+prev.diff+'″')+' vs '+wxTime(prev.issue)):'');
 }
 function wxStormReport(c){
- const event=c.grid?.event;
- if(wxState.failed||!mapFresh(wxState.data?.retrievedAt,15)||c.grid?.alertsUnavailable)return wxSmall('Alerts unavailable');
- if(!event||!(Date.parse(event.end)>Date.now())||!(Date.parse(event.start)<Date.parse(event.end)))return wxSmall('No verified storm window');
- if(event.startVerified!==true)return wxSmall('Storm start unverified');
- const upcoming=Date.parse(event.start)>Date.now();
- const report=wxMeasured(c,'storm',true);
- const when=c.missing||!(Date.parse(c.snow.issuedAt)<=Date.now()+300000)?'':wxTime(c.snow.issuedAt);
- // Resort totals have their own windows. Never assign one to a future warning.
- if(upcoming)return wxSmall('Warning has not started')+wxSmall('Starts '+dateTime(event.start));
- if(when&&c.station?.storm!=='Disputed'&&!pastSnowRange(c.station?.storm)&&pastSnowRange(c.station?.last24)&&Date.parse(c.snow.issuedAt)>=Date.parse(event.start)&&Date.parse(c.snow.issuedAt)<=Date.parse(event.end)){
-  return wxSmall('Storm total unavailable')+wxSmall(c.station?.name)+wxSmall('Separate 24h report · '+when+(c.old||c.before?' · older report':''))+wxMeasured(c,'last24',true)+(pastSnowRange(c.station?.last48)?wxSmall('Separate 48h report')+wxMeasured(c,'last48',true):'');
- }
- if(c.old||c.before||Date.parse(c.snow?.issuedAt)<Date.parse(event.start)||Date.parse(c.snow?.issuedAt)>Date.parse(event.end))return wxSmall('Awaiting report for this window')+wxSmall(when?'Last report · '+when:'','wx-older');
- return report+wxSmall(when?'Resort report · '+when:'')+wxSmall(c.station?.name)+wxSmall(c.station?.elevationFt!=null?c.station.elevationFt+' ft measurement station':'')+(pastSnowRange(c.station?.storm)?wxSmall('Resort period may differ'):'');
+ const event=c.grid?.event,now=Date.now(),sourceAt=Date.parse(c.snow?.issuedAt);
+ const when=!c.missing&&Number.isFinite(sourceAt)&&sourceAt<=now+300000?wxTime(c.snow.issuedAt):'';
+ const station=wxSmall(c.station?.name)+wxSmall(c.station?.elevationFt!=null?c.station.elevationFt+' ft measurement station':'');
+ const stamp=wxSmall(when?'Resort report · '+when+(c.old?' · older report':''):'');
+ const measured=wxMeasured(c,'storm',true);
+ const blocks=when?wxSmall('Separate 24h report · '+when+(c.old||c.before?' · older report':''))+wxMeasured(c,'last24',true)+(pastSnowRange(c.station?.last48)?wxSmall('Separate 48h report')+wxMeasured(c,'last48',true):''):'';
+ const hasStorm=!!pastSnowRange(c.station?.storm)||!!snowQualifier(c.station?.storm)||c.station?.storm==='Disputed'||!!c.station&&snowRevisionFacts(c.snow).some(d=>d.stationKey===snowStationKey(c.station)&&d.field==='storm');
+ const unwindowed=c.station?.newSnow!=null?wxSmall('New snow · period unspecified · '+when)+wxMeasured(c,'newSnow',true):'';
+ const report=hasStorm?measured+stamp+station+wxSmall('Resort period may differ'):wxSmall('Storm total unavailable')+station+blocks+unwindowed;
+ // A missing weather alert must not erase independently reported snow.
+ // Disassociate (don't suppress) a prior/future/unmatched observation.
+ let note='';
+ if(wxState.failed||!mapFresh(wxState.data?.retrievedAt,15)||c.grid?.alertsUnavailable)note='NWS alerts unavailable · event match unverified';
+ else if(!event||!(Date.parse(event.end)>now)||!(Date.parse(event.start)<Date.parse(event.end)))note='No verified NWS storm window · event match unverified';
+ else if(event.startVerified!==true)note='NWS storm start unverified';
+ else if(Date.parse(event.start)>now)note='Warning has not started · starts '+dateTime(event.start)+' · separate resort report';
+ else if(c.before||sourceAt<Date.parse(event.start)||sourceAt>Date.parse(event.end))note='Separate resort report · outside this warning window';
+ return (when?report:wxSmall('Resort storm report unavailable')+station)+(note?wxSmall(note,'wx-older'):'');
 }
 function wxProjection(id){
  const r=wxState.data?.reports?.find(x=>x.id===id);
