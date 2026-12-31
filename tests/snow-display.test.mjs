@@ -23,7 +23,7 @@ test('after midnight the last dated readings remain visible across views, includ
  assert.match(words(a.run("sixAreaTable('measured')")),/Prior 18″ Prior 20″ Not published Prior 52″ Prior 48″/);
  assert.equal(a.run("wxMeasured(wxInfo('kirkwood'),'last24')"),'—');
  a.run("state.selectedResort='kirkwood';drawSnowReports(snowSnapshot)");
- assert.match(words(a.elements.get('snowReports').innerHTML),/PRIOR REPORT.*24h 18″/);
+ assert.match(words(a.elements.get('snowReports').innerHTML),/PRIOR REPORT.*24h Prior 18″/);
  const badge=a.run("geoMap.pastDays=7;geoMarkerShape({kind:'pastSnowfall',displayValue:'48″',known:true,older:true,at:'2026-12-27T13:36:00Z'})");
  assert.match(badge,/Dec 27/);
  assert.doesNotMatch(badge,/7D OLD/);
@@ -39,7 +39,7 @@ test('a shared storm report and an undated new snow window never populate a loca
  assert.match(words(a.run("wxMeasured(wxInfo('rose'),'last24',true)")),/Not published/);
  assert.match(words(a.run("wxMeasured(wxInfo('alpine'),'storm',true)")),/Not published/);
  assert.match(words(a.run("wxMeasured(wxInfo('alpine'),'last7',true)")),/Not published/);
- assert.match(words(a.run("sixAreaTable('measured')")),/New snow 30-32″ · period unspecified/);
+ assert.match(words(a.run("sixAreaTable('measured')")),/New snow Prior 30-32″ · period unspecified/);
 });
 
 test('a future alert excludes the previous storm and shows the next complete 24h without a leading dash',async()=>{
