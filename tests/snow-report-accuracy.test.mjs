@@ -176,3 +176,13 @@ test('Storm forecast station detail displays independent overnight and since-clo
  assert.match(row,/Snowpack depth 44″ Summit depth 61″/);
  const summary=area(a.run("sixAreaTable('measured')"),'kirkwood');assert.match(summary,/Upper station 8500 ft/);
 });
+
+test('resort conditions preserve actual zero, base wind provenance and report issue without inventing a weather observation time or unit',async()=>{
+ const r={id:'rose',issuedAt:now,source:'https://skirose.com/feed/snow-report-xml',stations:[{name:'Official resort snow report',newSnow:'5'}],current:{temperature:0,weather:'Snowing Heavily',wind:0,windDirection:'SW'}};
+ const a=await setup([r]);const weather=()=>text(a.run("wxEvidence(wxInfo('rose'),'Mt. Rose')"));
+ assert.match(weather(),/Resort-reported conditions 0°F · Snowing Heavily · Base wind 0 SW \(unit not published\)/);
+ assert.match(weather(),/Report issued Dec 28, 1:31 AM PT · Separate weather observation time and temperature station not published/);
+ a.run("navigate('resort/rose');drawSnowReports(snowSnapshot)");assert.match(text(a.elements.get('snowReports').innerHTML),/Base wind 0 SW \(unit not published\)/);
+ a.run('snowSnapshot.reports[0].issuedAt='+JSON.stringify(prior));assert.match(weather(),/Previous or unverified resort conditions.*Report issued Dec 27, 6:44 AM PT/);
+ a.run('snowSnapshot.reports[0].current={temperature:"TBD",wind:"5 mph",weather:"",windDirection:"SW"}');assert.match(weather(),/Temperature not reported · Weather not reported · Base wind 5 mph SW/);assert.doesNotMatch(weather(),/TBD°F|mph SW \(unit not published\)/);
+});

@@ -92,3 +92,9 @@ test('Back returns to the line where the reader left the post',()=>{
 test('a page without posts shows no line and no error',()=>{
  const p=page();p.run("navigate('blog')");assert.equal(p.elements.get('blogStrip').hidden,true);
 });
+
+test('skier guide compares original, measured and remaining windows, and archived Heavenly value discloses the same-time conflict',()=>{
+ const guide=posts.find(p=>p.title==='Pick your powder day'),archived=posts.find(p=>p.title.startsWith('Dec 29, 11 AM PT'));
+ const p=blog();p.run('navigate('+JSON.stringify('blog/'+guide.slug)+')');assert.match(words(p.elements.get('blogBody').innerHTML),/first saved full-storm forecast.*measured storm total.*still forecast to fall.*elevation and dates.*without adding overlapping periods/);
+ p.run('navigate('+JSON.stringify('blog/'+archived.slug)+')');assert.match(words(p.elements.get('blogBody').innerHTML),/Heavenly’s same Dec 29, 6:43 AM report showed 0″ instead of 4″.*overnight and 24-hour snow.*neither is a verified correction/);
+});
