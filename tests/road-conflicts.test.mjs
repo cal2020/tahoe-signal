@@ -139,3 +139,26 @@ test('mixed Nevada ages foreground recent named chain notices and separate older
  assert.match(view(false),/Timberline Dr to Thomas Creek Rd.*Chains required.*12:38 PM/);
  assert.doesNotMatch(view(true),/Timberline Dr/);
 });
+test('D05 an eastbound release retains an omitted westbound hold time and a separate R-2',async()=>{
+ const p=page({now});await p.settle();
+ const control=(direction,status,stamp,name='Donner')=>point(status,stamp,{route:'I-80',name,direction});
+ const observe=points=>{
+  p.run("state.roads=[{id:'80',fetchedAt:"+JSON.stringify(now)+",status:'clear',report:'No traffic restrictions'}];supplementalState.chains="+JSON.stringify({data:{points,retrievedAt:now}})+";rememberRoads()");
+  return text(p.run("tripRoadMarkup('80')"));
+ };
+ const east=control('East','HT','12:30:00'),west=control('West','HT','12:30:00'),chain=control('East','R-2','12:36:00','Baxter');
+ observe([east,west,chain]);
+ const gap=observe([control('East','HT','12:33:00'),chain]);
+ assert.match(gap,/West · Donner · last confirmed .*12:30/);
+ const rollback=observe([control('East','R-0','12:31:00'),chain]);
+ assert.match(rollback,/unverified · HT · East · Donner/);
+ assert.doesNotMatch(rollback,/R-0 observed/);
+ const released=observe([control('East','R-0','12:35:00'),chain]);
+ assert.match(released,/West · Donner · last confirmed .*12:30/);
+ assert.match(released,/East · Donner · hold observed .*12:33.*R-0 observed .*12:35.*exact change time unknown/);
+ assert.match(released,/R-2 · East · Baxter/);
+ assert.doesNotMatch(released,/No restrictions|unverified · HT · East/);
+ const recovered=observe([control('East','R-0','12:37:00'),control('West','R-0','12:37:00'),chain]);
+ assert.doesNotMatch(recovered,/prior restriction unverified/i);
+ assert.match(recovered,/R-2/);
+});
