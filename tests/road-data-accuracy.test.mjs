@@ -447,3 +447,15 @@ test('Nevada incident expiry or omission cannot emit a clearance or duplicate th
  assert.equal(DB.sql.prepare("SELECT count(*) n FROM road_events WHERE road=? AND kind='change'").get(id).n,0);
  assert.equal(DB.sql.prepare('SELECT count(*) n FROM email_outbox').get().n,0);
 });
+
+
+test('durable road coverage keeps alternate official checkpoint source without calling it independent',t=>{
+ clock(t);
+ const source='https://cwwp2.dot.ca.gov/data/d3/cc/ccStatusD03.txt';
+ const districts=[{district:3,source,sourceFormat:'text',primarySource:source.replace('.txt','.json'),count:1},{district:10,unavailable:true,count:0}];
+ const points=[{route:'I-80',id:'baxter',name:'Baxter',direction:'West',status:'R-2',recordTime:{recordDate:'2026-12-28',recordTime:'11:16:00'},source}];
+ const r=roadSnapshot([bulletin('80')],{points,districts,retrievedAt:now},chp());
+ assert.deepEqual(r.coverage.checkpointDistricts,districts);
+ assert.equal(row(r,'80').evidence.pointTimes.baxter,'2026-12-28T19:16:00.000Z');
+ assert.equal(row(r,'80').evidence.pointsVerified,true);
+});
