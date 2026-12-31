@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {independentArchive,independentCurrent,independentMadis,compareAlternatePavement} from '../scripts/live-pavement-alternates.mjs';
+import {independentArchive,independentCurrent,independentMadis,compareAlternatePavement,checkLivePavementAlternates} from '../scripts/live-pavement-alternates.mjs';
 const now=Date.parse('2026-12-31T22:10:00Z'),at='2026-12-31T22:05:00.000Z';
 const h='station,obtime,tmpf,tfs0,tfs0_text,tfs1,tfs1_text,tfs2,tfs2_text,tfs3,tfs3_text';
 const csv=(value='35.1',condition='Wet')=>'CD043,2026-12-31 22:05:00,22,'+value+','+condition+',,,,,,';
@@ -35,4 +35,21 @@ test('different issue times, missing records and unaccounted withholding are not
  a.backup.rows[0].observedAt='2026-12-31T22:04:00.000Z';
  assert.equal(compareAlternatePavement(a,s,now).sources.backup.rows[0].state,'different-source-clock');
  a.backup.rows=[];assert.equal(compareAlternatePavement(a,s,now).sources.backup.rows[0].state,'missing-app-row');
+});
+test('Live audit reconstructs an exact narrower official archive window and preserves failed attempt before retry',async()=>{
+ const {archiveURL}=await import('../worker/road-evidence.js');
+ const u=new URL(archiveURL(now));u.searchParams.set('sts','2026-12-31T21:10Z');
+ let calls=0;const requested=[];
+ const fetcher=async url=>{
+  const s=String(url);
+  if(s.endsWith('/api/pavement')){calls++;const a=app();a.backup.source=u.href;if(calls===1)a.currentMirror.unavailable=true;return Response.json(a)}
+  if(s.includes('/cgi-bin/request/rwis.py')){requested.push(new URL(s).searchParams.get('sts'));return new Response(h+'\n'+csv())}
+  if(s.includes('/currents.json'))return Response.json({data:[current]});
+  return new Response(madis(mrow()));
+ };
+ const r=await checkLivePavementAlternates({fetcher,origin:'https://example.invalid',clock:()=>now});
+ assert.equal(r.status,'alternate-listing-agreement-verified');
+ assert.equal(r.attempts.length,2);assert.equal(r.attempts[0].sources.currentMirror.appAvailable,false);
+ assert.deepEqual(requested,['2026-12-31T21:10Z','2026-12-31T21:10Z']);
+ assert.equal(r.sourceWindows.archive,'60 minutes');
 });

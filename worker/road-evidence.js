@@ -131,8 +131,13 @@ export function parseNVWeather(rows,now=Date.now()){
   const air=/^(-?\d+(?:\.\d+)?)\s*°F$/.exec(row.airTemperature||''),gust=/^(\d+(?:\.\d+)?)\s*mph$/.exec(row.windGust||'');
   const airF=air&&+air[1]>=-80&&+air[1]<=130?+air[1]:null,gustMph=gust&&+gust[1]<=220?+gust[1]:null;
   const precipitation=/^(?:unknown|n\/a|not reported|none available)$/i.test(row.precipitation)?null:evidenceText(row.precipitation)||null;
-  const stale=!!row.stale||row.status!=='Ok'||!evidenceValid(observedAt,now)||airF==null&&gustMph==null&&!precipitation;
-  result.push({id:String(row.DT_RowId),route,name,airF,gustMph,precipitation,observedAt,stale,source:nvWeatherSite});
+  const sourceStatus=evidenceText(row.status)||'Not reported';
+  const reason=row.stale?'source marked stale':sourceStatus!=='Ok'?'station status '+sourceStatus:!evidenceValid(observedAt,now)||Date.parse(observedAt)>now?'observation date missing, expired or future':airF==null&&gustMph==null&&!precipitation?'no usable weather fields':null;
+  // The public list has an optional raw surfaceTemperature number, but no
+  // authenticated unit, probe health or surface-condition semantics. Do not
+  // expose a temperature or use it as traction/road clearance.
+  const surfaceFieldUnverified=typeof row.surfaceTemperature==='number'&&Number.isFinite(row.surfaceTemperature)||typeof row.surfaceTemperature==='string'&&/^-?\d+(?:\.\d+)?$/.test(row.surfaceTemperature);
+  result.push({id:String(row.DT_RowId),route,name,airF,gustMph,precipitation,observedAt,stale:!!reason,reason,sourceStatus,surfaceFieldUnverified,source:nvWeatherSite});
  }
  return result;
 }
@@ -624,13 +629,15 @@ export async function fetchNVEvidence(fetchJSON,db=null,now=Date.now(),developer
    if(extra.length){segments=mergeNVSegments(segments,extra);retrievalMode+=' + developer API'}
   }catch{}
   const unavailable=!segments.length;
+  const routeStations=stations.filter(s=>s.route===route);
+  const weatherCoverage={unavailable:weather===null,current:routeStations.filter(s=>!s.stale).length,total:routeStations.length,unverifiedSurfaceFields:routeStations.filter(s=>s.surfaceFieldUnverified).length,source:nvWeatherSite};
   const counts={current:0,unreported:0,expired:0};
   for(const s of segments){
    if(!s.status||/^(?:no report|unknown|unavailable)$/i.test(s.status))counts.unreported++;
    else if(s.stale)counts.expired++;
    else counts.current++;
   }
-  return {route,retrievalMode,regionalAlerts:roadWarnings(warnings,route,now),source:nvRoadSite,segments,counts,unavailable,incidents:incidents.filter(i=>i.route===route),incidentsAt:traffic?retrievedAt:null,stations:stations.filter(s=>s.route===route)};
+  return {route,retrievalMode,regionalAlerts:roadWarnings(warnings,route,now),source:nvRoadSite,segments,counts,unavailable,incidents:incidents.filter(i=>i.route===route),incidentsAt:traffic?retrievedAt:null,stations:routeStations,weatherCoverage};
  };
  const [groups,approach88]=await Promise.all([Promise.all(evidenceRoutes.map(groupFor)),groupFor('SR-88')]);
  if(signs)(await signs).forEach((report,i)=>{groups[i].signs=report});
@@ -716,7 +723,7 @@ export async function fetchNVEvidence(fetchJSON,db=null,now=Date.now(),developer
   roadMirror:{attempted:mirrorNeeded,available:mirrorRows!==null,sameProvider:true},
   roads:Object.fromEntries(groups.map(g=>[g.route,{...g.counts,unavailable:g.unavailable,latest:g.segments.filter(s=>s.observedAt&&!/^(no report|unknown|unavailable)$/i.test(s.status)).map(s=>s.observedAt).sort().at(-1)||null}])),
   incidents:{source:nvEventSite,matchedPoints,attempts:firstTraffic===null?2:1,recovered:firstTraffic===null&&traffic!==null,unavailable:!traffic,current:incidents.filter(i=>!i.stale&&!i.scheduled).length,planned:incidents.filter(i=>i.scheduled).length,unverified:incidents.filter(i=>i.stale).length},
-  weather:{source:nvWeatherSite,attempts:firstWeather===null?2:1,recovered:firstWeather===null&&weather!==null,unavailable:!weather,current:stations.filter(s=>!s.stale).length,total:stations.length}
+  weather:{source:nvWeatherSite,attempts:firstWeather===null?2:1,recovered:firstWeather===null&&weather!==null,unavailable:!weather,current:stations.filter(s=>!s.stale).length,total:stations.length,unverifiedSurfaceFields:stations.filter(s=>s.surfaceFieldUnverified).length}
  }};
 }
 
