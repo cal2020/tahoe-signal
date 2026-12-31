@@ -166,3 +166,18 @@ test('return traffic is independent, rolls over midnight, resets on edits and re
  set(a,'returnDrive','145');set(a,'returnDelay','0');set(a,'origin','Reno');
  assert.equal(a.run('tripBudget.returnLeave'),'');assert.equal(a.run('tripBudget.returnDelay'),'');
 });
+test('Tahoe City shore choice scopes closures and both map links and invalidates times',async()=>{
+ const a=page({now});await a.settle();
+ set(a,'origin','Tahoe City');set(a,'area','heavenly');set(a,'base','ca');
+ a.run("state.roads=[{id:'89',report:'Closed at Emerald Bay',status:'closure',fetchedAt:new Date().toISOString()}]");
+ const roads=()=>a.run("tripCorridors('heavenly','ca','lake').join(',')");
+ assert.match(roads(),/89/);assert.match(roads(),/SR-28/);
+ set(a,'drive','90');set(a,'returnDrive','95');set(a,'shore','incline');
+ assert.equal(roads(),'28,SR-28,US-50,50');assert.equal(a.run("tripBudget.drive+tripBudget.returnDrive"),'');
+ for(const reverse of [true,false])assert.match(a.run("tripDirections('heavenly','ca','Tahoe City',"+reverse+")"),/waypoints=Incline%20Village/);
+ const read=()=>a.run("returnDriveNote('2026-12-26','heavenly','ca')");
+ const fill=()=>{set(a,'returnLeave','17:00');set(a,'returnDrive','95');set(a,'returnDelay','0')};
+ fill();assert.match(read(),/6:35 PM.*unverified/);
+ set(a,'shore','emerald');assert.equal(roads(),'89,50');fill();assert.match(read(),/withheld.*SR-89/);
+ set(a,'origin','Vallejo');assert.equal(a.run('tripChoices.shore'),'');assert.equal(set(a,'shore','incline'),false);
+});
