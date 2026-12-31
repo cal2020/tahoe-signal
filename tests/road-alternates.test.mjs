@@ -173,3 +173,23 @@ test('keyless sign fallback keeps the official timestamp and never retries a com
  await signEvidence('US-50',async()=>{count++;return list()},now);
  assert.equal(count,1);
 });
+
+test('explicit westbound state-line Exit 1 closure survives an eastern posting, without broadening other signs',()=>{
+ const fernley={...sign,DT_RowId:'70560',area:'Lyon',name:'I-80 WB MM0.7 (near Fernley)',direction:'Westbound',message:'I-80 CLOSED TO ALL TRAFFIC AT STATE LINE EXIT 1',message2:''};
+ assert.equal(nvSigns('I-80',list(fernley),now)[0].id,'70560');
+ for(const fields of [{direction:'Unknown'},{direction:'Eastbound'},{name:'I-80 EB MM0.7 (near Fernley)'},{message:'I-80 CLOSED TO ALL TRAFFIC AT STATE LINE EXIT 10'}])assert.deepEqual(nvSigns('I-80',list({...fernley,...fields}),now),[]);
+});
+test('a contradictory publisher direction is shown as disputed, not silently corrected',async()=>{
+ const raw={...sign,DT_RowId:'70567',name:'SR-207 (Kingsbury Grade) WB DO11.0 (near Mottsville)',direction:'Northbound',message:'CHAINS OR 4WD W/ SNOW TIRES REQ',message2:'LARGE TRUCKS NOT ADVISED'};
+ const rows=nvSigns('SR-207',list(raw),now);
+ assert.equal(rows[0].direction,'Northbound');assert.equal(rows[0].postedDirection,'Westbound');assert.equal(rows[0].directionConflict,true);
+ assert.equal(nvSigns('SR-207',list({...raw,direction:'Unknown'}),now)[0].directionConflict,undefined);
+ const p=page({now:new Date(now).toISOString()});await p.settle();
+ assert.match(p.run('signMarkup('+JSON.stringify({signs:{rows}})+',false)'),/Direction disputed.*Westbound.*Northbound/i);
+});
+test('sign lists are paginated, retry only invalid primary lists and never turn a valid empty list into a failure',async()=>{
+ let calls=[];
+ const a=await signEvidence('US-50',async url=>{const u=new URL(url);calls.push(u.hostname);if(u.hostname==='www.nvroads.com')throw Error('transport');const q=JSON.parse(u.searchParams.get('query'));return {recordsFiltered:2,data:[{...sign,DT_RowId:String(70303+q.start)}]}},now);
+ assert.deepEqual(calls,['www.nvroads.com','prod-nv.ibi511.com','prod-nv.ibi511.com']);assert.equal(a.rows.length,2);assert.equal(a.recovered,true);assert.equal(a.attempts,2);assert.equal(a.sourceHost,'prod-nv.ibi511.com');
+ calls=[];const b=await signEvidence('SR-28',async u=>{calls.push(u);return list()},now);assert.equal(b.unavailable,false);assert.equal(b.rows.length,0);assert.equal(calls.length,1);
+});

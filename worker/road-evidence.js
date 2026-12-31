@@ -14,7 +14,7 @@ const evidenceText=value=>typeof value==='string'?value.replace(/<[^>]*>/g,' ').
 // The public list API caps each page at 100. The Reno dispatch region is wider
 // than the trip area, so the route filters apply after collecting both pages.
 export async function nvList(fetchJSON,name,searchValue,mirror=false){
- if(!['traffic','RoadConditions','WeatherStations'].includes(name))throw Error('Unsupported Nevada list');
+ if(!['traffic','RoadConditions','WeatherStations','MessageSigns'].includes(name))throw Error('Unsupported Nevada list');
  const rows=[],seen=new Set();let total;
  for(let page=0;page<4;page++){
   const query={columns:[],order:[],start:rows.length,length:100,search:{value:searchValue??(name==='RoadConditions'?'Reno':'')}};
@@ -486,12 +486,17 @@ async function readNVDeveloper(fetchJSON,db,now,key){
 }
 // Signs can describe an intersecting road. Keep every phase and the posting
 // location together. Never use a sign to clear or refresh a segment.
-function scopedSign(route,place,text){
+function scopedSign(route,place,text,direction){
  // Generic local advice applies only to the posted location. A sign farther
  // east may explicitly describe a westbound state-line restriction; keep
  // that message, not the weather on the unrelated eastern stretch.
  if(route==='I-80'){
-  const namedWest=/Gold Ranch|(?:CA|California)\s*[/–-]\s*(?:NV|Nevada)\s*state line|(?:CA|California|Nevada) state line|west of Reno|Verdi|Boomtown|Donner|Truckee|Mogul|Garson|Cabela/i.test(text);
+  // Exit 1 on westbound I-80 is the west state-line approach.
+  // A reviewed explicit closure posted east of Reno must not be dropped
+  // just because the location is Fernley. Both posting and source direction
+  // must agree before using this specific endpoint alias.
+  const westExitOne=/^I-80 WB\b/i.test(place)&&/^Westbound$/i.test(direction)&&/\bI[- ]?80\s+CLOSED TO (?:ALL TRAFFIC|ALL VEHICLES|ALL TRUCKS) AT STATE LINE EXIT 1\b/i.test(text);
+  const namedWest=westExitOne||/Gold Ranch|(?:CA|California)\s*[/–-]\s*(?:NV|Nevada)\s*state line|(?:CA|California|Nevada) state line|west of Reno|Verdi|Boomtown|Donner|Truckee|Mogul|Garson|Cabela/i.test(text);
   const postedWest=!/Fernley|Lockwood|Mustang|(?:W|E) of Rock|Sparks|Patrick|USA Parkway|Pyramid/i.test(place)&&/Verdi|Gold Ranch|Boomtown|Cabela|Garson|Mogul|Robb|Keystone|Virginia St|Wells Ave|McCarran|Stoker|Evans|I-580|Downtown Reno|West Reno|state line/i.test(place);
   return namedWest||postedWest;
  }
@@ -502,7 +507,7 @@ function scopedSign(route,place,text){
  return true;
 }
 export function nvSigns(route,body,now){
- if(!evidenceRoutes.includes(route)||!Array.isArray(body?.data)||body.recordsFiltered!==body.data.length||body.data.length>100)throw Error('Incomplete sign list');
+ if(!evidenceRoutes.includes(route)||!Array.isArray(body?.data)||body.recordsFiltered!==body.data.length||body.data.length>400)throw Error('Incomplete sign list');
  const seen=new Set(),rows=[];
  for(const r of body.data){
   const id=String(r?.DT_RowId??'');
@@ -519,24 +524,23 @@ export function nvSigns(route,body,now){
   // a message applies. If the phases name a highway, use those references.
   const named=/(?:^|[^A-Z0-9])(?:I|US|SR|NV)[- ]?\d+(?![A-Z0-9])/i.test(text);
   const posted=new RegExp('^'+route.replace('-','[- ]?')+'(?![A-Z0-9])','i').test(place);
-  if(!place||!(target.test(text)||!named&&posted)||!scopedSign(route,place,text)||!/chain|snow|ice\b|icy|winter|truck|clos|block|hold|delay|wind|flood|crash|prohib|restrict|traction|tire|avalanche|fog|visibility/i.test(text))continue;
-  rows.push({id,place,direction:direction==='Unknown'?'':direction,phases,observedAt});
+  if(!place||!(target.test(text)||!named&&posted)||!scopedSign(route,place,text,direction)||!/chain|snow|ice\b|icy|winter|truck|clos|block|hold|delay|wind|flood|crash|prohib|restrict|traction|tire|avalanche|fog|visibility/i.test(text))continue;
+  const postedCode=/^(?:I|US|SR|NV)[- ]?\d+(?:\s+\([^)]*\))?\s+([NSEW]B)\b/i.exec(place)?.[1]?.toUpperCase();
+  const publishedDirection=direction==='Unknown'?'':direction,postedDirection={NB:'Northbound',SB:'Southbound',EB:'Eastbound',WB:'Westbound'}[postedCode];
+  const directionConflict=!!postedDirection&&/^(?:Northbound|Southbound|Eastbound|Westbound)$/i.test(publishedDirection)&&postedDirection.toLowerCase()!==publishedDirection.toLowerCase();
+  rows.push({id,place,direction:publishedDirection,...(directionConflict?{directionConflict:true,postedDirection}:{}),phases,observedAt});
  }
  return rows;
 }
 export async function signEvidence(route,fetchJSON,now,clock=null){
  const source='https://www.nvroads.com/messagesigns';
- const url=new URL('https://www.nvroads.com/List/GetData/MessageSigns');
- url.searchParams.set('query',JSON.stringify({columns:[],order:[],start:0,length:100,search:{value:route}}));
- url.searchParams.set('lang','en');
- for(const host of ['www.nvroads.com','prod-nv.ibi511.com']){
-  url.hostname=host;
-  try{
-   const body=await fetchJSON(url.href),checked=clock?clock():now;
-   return {source,rows:nvSigns(route,body,checked),unavailable:false,...(host!=='www.nvroads.com'?{mirrorHost:host}:{}),...(clock?{checkedAt:new Date(checked).toISOString()}:{})};
-  }catch{} // Retry a missing or invalid whole list only, never a verified empty one.
- }
- return {source,rows:[],unavailable:true,...(clock?{checkedAt:new Date(clock()).toISOString()}:{})};
+ const stamp=()=>clock?{checkedAt:new Date(clock()).toISOString()}:{};
+ for(const [i,mirror] of [false,true].entries())try{
+  const data=await nvList(fetchJSON,'MessageSigns',route,mirror),checked=clock?clock():now;
+  const rows=nvSigns(route,{data,recordsFiltered:data.length},checked);
+  return {source,rows,unavailable:false,sourceHost:mirror?'prod-nv.ibi511.com':'www.nvroads.com',attempts:i+1,recovered:mirror,...(mirror?{mirrorHost:'prod-nv.ibi511.com'}:{}),...(clock?{checkedAt:new Date(checked).toISOString()}:{})};
+ }catch{}
+ return {source,rows:[],unavailable:true,attempts:2,...stamp()};
 }
 
 // Hourly signs are independent dated message evidence, not segment status.
