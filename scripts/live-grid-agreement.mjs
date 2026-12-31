@@ -1,0 +1,143 @@
+// Independently compare the production forecast JSON against the official
+// NWS numerical grid. Only the audited target roster is shared with the app;
+// no Worker interval conversion, summing, archival or comparison code is used.
+// App GETs are the normal public forecast reads (which may retain forecast
+// evidence); no monitor run, notification, subscription or deployment is called.
+import {pathToFileURL} from 'node:url';
+import {forecastPoints} from '../worker/forecast-history.js';
+
+const ORIGIN='https://tahoe-signal.escape4242.chatgpt.site';
+const endpoints={base:'/api/storm-base',mid:'/api/storm-mid',upper:'/api/storm-brief'};
+const HOUR=3600000;
+const stamp=t=>Number.isFinite(t)?new Date(t).toISOString():null;
+const parse=v=>typeof v==='string'?Date.parse(v):NaN;
+const sameTime=(a,b)=>Number.isFinite(parse(a))&&parse(a)===parse(b);
+const gridURL=p=>'https://api.weather.gov/gridpoints/'+p.office+'/'+p.x+','+p.y;
+const gridId=p=>[p.office,p.x,p.y].join('/');
+const fresh=(issued,now)=>Number.isFinite(parse(issued))&&parse(issued)<=now+60000&&now-parse(issued)<=12*HOUR;
+const finiteInches=n=>typeof n==='number'&&Number.isFinite(n)&&n>=0;
+const round6=n=>Number(n.toFixed(6));
+const round10=n=>Math.round(n*10)/10;
+const list=v=>Array.isArray(v)?v:[];
+
+// Parse official validTime and convert only the documented snowfall distance
+// units. A missing quantity stays null. Exact retransmissions count once;
+// every conflicting overlap stays unknown on both sides, not an extra inch.
+function readIntervals(properties){
+ const field=properties?.snowfallAmount;
+ const factor={'wmoUnit:mm':1/25.4,'wmoUnit:cm':1/2.54,'wmoUnit:m':1/.0254,'wmoUnit:in':1}[field?.uom];
+ if(!factor||!Array.isArray(field?.values)||!field.values.length)return null;
+ const unique=new Map();
+ for(const r of field.values){
+  const parts=typeof r?.validTime==='string'?r.validTime.split('/'):[];
+  const [start,duration]=parts;
+  const m=duration?.match(/^P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?$/);
+  const from=parse(start),delta=m?((((+m[1]||0)*24+(+m[2]||0))*60+(+m[3]||0))*60+(+m[4]||0))*1000:0;
+  if(parts.length!==2||!Number.isFinite(from)||!Number.isFinite(delta)||delta<=0||!Number.isFinite(from+delta)||!Number.isFinite(new Date(from+delta).getTime())||(r.value!==null&&!finiteInches(r.value)))return null;
+  const to=from+delta,key=JSON.stringify([from,to,r.value]);
+  unique.set(key,{from,to,inches:r.value===null?null:r.value*factor});
+ }
+ const rows=[...unique.values()].sort((a,b)=>a.from-b.from||a.to-b.to);
+ return rows.map(r=>({...r,inches:rows.some(other=>other!==r&&other.from<r.to&&other.to>r.from)?null:r.inches}));
+}
+const signature=(from,to,inches)=>JSON.stringify([from,to,inches===null?null:round6(inches)]);
+function matchIntervals(raw,app){
+ if(!Array.isArray(app))return {matched:0,expected:raw.length,extra:0,invalid:1};
+ const expected=new Map();
+ for(const r of raw){const key=signature(r.from,r.to,r.inches);expected.set(key,(expected.get(key)||0)+1)}
+ let matched=0,extra=0,invalid=0;
+ for(const r of app){
+  const a=parse(r?.start),b=parse(r?.end);
+  if(!Number.isFinite(a)||!Number.isFinite(b)||b<=a||(r?.inches!==null&&!finiteInches(r?.inches))){invalid++;continue}
+  const key=signature(a,b,r.inches),count=expected.get(key)||0;
+  if(count){expected.set(key,count-1);matched++}else extra++;
+ }
+ return {matched,expected:raw.length,extra,invalid};
+}
+function sumExact(rows,start,end){
+ let cursor=start,total=0;
+ if(!Number.isFinite(start)||!Number.isFinite(end)||end<=start)return null;
+ for(const r of rows){
+  if(r.to<=start||r.from>=end)continue;
+  if(r.from!==cursor||r.to>end||r.inches===null)return null;
+  cursor=r.to;total+=r.inches;
+ }
+ return cursor===end?round10(total):null;
+}
+function verifyTotals(raw,app){
+ const named=['full','fullComplete','remaining','remainingComplete','next24','complete24','days2to7','nextStorm','afterAlert'];
+ const totals=[...named.map(k=>app[k]),...list(app.windows),...list(app.dailyWindows),
+  ...list(app.events).flatMap(e=>[e?.full,e?.remaining])].filter(Boolean);
+ let matched=0,unknown=0,mismatch=0;
+ for(const t of totals){
+  if(t.inches===null){unknown++;continue}
+  const expected=sumExact(raw,parse(t.start),parse(t.end));
+  if(!finiteInches(t.inches)||expected===null||Math.abs(expected-t.inches)>1e-7)mismatch++;
+  else matched++;
+ }
+ return {matched,unknown,mismatch};
+}
+export function compareGrid(point,app,raw,now=Date.now()){
+ const base={id:point.id,band:point.band,grid:gridId(point),
+  appIssue:stamp(parse(app?.issuedAt)),sourceIssue:stamp(parse(raw?.properties?.updateTime))};
+ const p=raw?.properties;
+ const result=state=>({...base,state});
+ if(!app||!p)return result('source-unavailable');
+ const expectedSource=gridURL(point);
+ if(app.office!==point.office||app.x!==point.x||app.y!==point.y||app.band!==point.band||app.id!==point.id||app.source!==expectedSource||p.gridId!==point.office||p.gridX!==point.x||p.gridY!==point.y)return result('grid-mismatch');
+ if(!fresh(app.issuedAt,now)||!fresh(p.updateTime,now)||app.stale||app.unavailable)return result('stale-or-unavailable');
+ if(!sameTime(app.issuedAt,p.updateTime))return result('different-issue');
+ if(p.elevation?.unitCode!=='wmoUnit:m'||!Number.isFinite(p.elevation.value)||Math.round(p.elevation.value/.3048)!==app.gridElevationFt||app.gridElevationFt<=0)return result('elevation-unverified');
+ if(list(app.gridDisputes).length)return result('same-issue-disputed');
+ const rows=readIntervals(p);
+ if(!rows)return result('raw-intervals-unverified');
+ const intervals=matchIntervals(rows,app.intervals),totals=verifyTotals(rows,app);
+ const numeric=rows.filter(row=>row.inches!==null).length;
+ const mismatch=intervals.matched!==intervals.expected||intervals.extra||intervals.invalid||totals.mismatch;
+ return {...base,state:mismatch?'amount-mismatch':!numeric||!totals.matched?'amounts-unverified':'matched-source',elevationFt:app.gridElevationFt,intervals,totals,numericIntervals:numeric};
+}
+
+// Bound concurrent independent NWS requests and reuse identical geographic
+// cells, while preserving all 18 individually named resort/elevation targets.
+async function limited(items,limit,fn){
+ let index=0;
+ const out=new Array(items.length);
+ await Promise.all(Array.from({length:Math.min(limit,items.length)},async()=>{
+  for(let i;(i=index++)<items.length;)out[i]=await fn(items[i]);
+ }));
+ return out;
+}
+export async function checkLiveGridAgreement({fetcher=fetch,origin=ORIGIN,clock=Date.now}={}){
+ const bands=Object.keys(endpoints),points=bands.flatMap(band=>forecastPoints(band));
+ const urls=[...new Set(points.map(gridURL))];
+ async function read(url){
+  try{
+   const r=await fetcher(url,{signal:AbortSignal.timeout(25000),headers:{accept:'application/geo+json, application/json','user-agent':'TahoeSignalAudit/1.0 (https://huckfinn.ai/tahoe)'}});
+   return r.ok?await r.json():null;
+  }catch{return null}
+ }
+ const started=clock();
+ const [appReads,rawReads]=await Promise.all([
+  Promise.all(bands.map(band=>read(origin+endpoints[band]))),
+  limited(urls,4,read)
+ ]);
+ const checkedAt=clock();
+ const app=new Map(bands.map((b,i)=>[b,appReads[i]]));
+ const sources=new Map(urls.map((url,i)=>[url,rawReads[i]]));
+ const targets=points.map(point=>{
+  const feed=app.get(point.band);
+  const reports=list(feed?.reports).filter(r=>r?.id===point.id);
+  const age=parse(feed?.retrievedAt);
+  if(feed?.band!==point.band||reports.length!==1||!Number.isFinite(age)||age>checkedAt+60000||checkedAt-age>15*60000)
+   return {id:point.id,band:point.band,grid:gridId(point),state:'app-source-unverified'};
+  return compareGrid(point,reports[0],sources.get(gridURL(point)),checkedAt);
+ });
+ const matched=targets.filter(t=>t.state==='matched-source').length;
+ return {status:matched===points.length?'grid-source-agreement-verified':'grid-source-agreement-incomplete',
+  scope:'Exact NWS quantitative forecast intervals and numeric sums only; not measured snowfall, forecast skill, road access or UI.',
+  startedAt:stamp(started),checkedAt:stamp(checkedAt),matched,total:points.length,independentGridRequests:urls.length,targets};
+}
+if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
+ try{const r=await checkLiveGridAgreement();console.log(JSON.stringify(r));if(r.status!=='grid-source-agreement-verified')process.exitCode=1}
+ catch{console.error('Independent NWS grid audit unavailable');process.exitCode=1}
+}
