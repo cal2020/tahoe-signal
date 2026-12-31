@@ -62,3 +62,11 @@ test('known same-issue trail dispute never passes independent gate even if raw r
  r.terrain.trails[0].reportedStatus='Closed';
  assert.ok(compareOperations(raw,app,now).areas.find(r=>r.id==='alpine').issues.some(x=>x.kind==='trail'&&x.field==='status'));
 });
+
+test('matching older source copies are not current agreement after a newer issue was observed',()=>{
+ const app=make();Object.assign(app.reports[0],{stale:true,olderResponseAt:at,newerIssuedAt:'2026-12-31T14:45:00.000Z'});
+ const r=compareOperations(raw,app,now);
+ assert.equal(r.status,'operations-listing-agreement-incomplete');
+ assert.equal(r.matched,5);assert.equal(r.areas[0].state,'older-response');assert.equal(r.areas[0].appCurrent,false);assert.equal(r.areas[0].valuesMatch,true);
+ assert.equal(r.areas[0].newerIssuedAt,'2026-12-31T14:45:00.000Z');
+});
