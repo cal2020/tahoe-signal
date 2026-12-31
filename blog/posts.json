@@ -190,6 +190,7 @@
   "summary": "A closed ramp no longer reads as a closed highway.",
   "body": [
    {"p": "When only a connector ramp closes, the road card and the alerts name that ramp. They used to read as if the whole highway were closed. Storm warnings and restricted highways now come first on the overview."},
+   {"p": "Email digests now put dated changes and source links first, with shorter report details below. If an update was queued for a while, its age is clear. Open History for the complete comparisons; an email is not a live road check."},
    {"go": "roads", "label": "Open the road reports", "note": "Tap a highway for Caltrans’ full text and the time it was checked."}
   ]
  }

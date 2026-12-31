@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {database,ownerAllHours} from './database.mjs';
-import {flushOutbox} from '../worker/delivery.js';
+import {flushOutbox,formatDigest} from '../worker/delivery.js';
 import {budgetD1} from '../worker/d1-budget.js';
 import {subscriptionDefaults} from '../worker/subscriptions.js';
 const now=Date.parse('2026-12-05T20:00:00Z'),at=new Date(now).toISOString();
@@ -61,4 +61,51 @@ test('retrying a forty-member frozen digest reads its events in one bounded join
   assert.ok(count()<25,'Frozen membership checks must avoid member-by-member D1 requests, observed '+count());
   assert.equal(DB.sql.prepare("SELECT COUNT(*) n FROM email_outbox WHERE state='included'").get().n,40);
  }finally{globalThis.fetch=original}
+});
+
+test('a delayed full digest preserves all dated headlines and bounds repeated report detail',()=>sender(async calls=>{
+ const DB=database();ownerAllHours(DB);
+ const id=profile(DB,1);
+ DB.sql.prepare('UPDATE subscribers SET preferences=? WHERE id=?').run(JSON.stringify({...subscriptionDefaults(),roads:['80'],quietResorts:false,cadenceMinutes:180,verbosity:'full'}),id);
+ for(let n=0;n<36;n++){
+  const stamp=new Date(now-(36-n)*3600000).toISOString(),eid='dated-'+String(n).padStart(2,'0');
+  event(DB,eid);notice(DB,'notice-'+eid,eid,id);
+  DB.sql.prepare('UPDATE road_events SET time=?,report=?,old_report=? WHERE id=?').run(stamp,('Report '+eid+'\n')+('Report detail line\n'.repeat(500)),('Old detail line\n'.repeat(500)),eid);
+  DB.sql.prepare('UPDATE email_outbox SET created=? WHERE event_id=?').run(stamp,eid);
+ }
+ await flushOutbox(envFor(DB),now);assert.equal(calls.length,1);
+ const digest=calls[0];assert.match(digest.subject,/36 observed updates · 36 at least 1h old/);
+ assert.match(digest.text,/Newest observation in this batch:/);assert.match(digest.text,/Oldest observation in this batch:/);
+ assert.match(digest.text,/not a live conditions check/);assert.match(digest.text,/Detail shortened/);
+ for(let n=0;n<36;n++)assert.ok(digest.text.includes('https://source.example.test/dated-'+String(n).padStart(2,'0')));
+ assert.equal((digest.text.match(/SELECTED REPORT DETAILS/g)||[]).length,1);
+ assert.ok(digest.text.length<30000,'Digest should be readable, not a repeated archive');
+ assert.equal(DB.sql.prepare("SELECT COUNT(*) n FROM email_outbox WHERE state='included'").get().n,36);
+ assert.equal(DB.sql.prepare('SELECT COUNT(*) n FROM road_events').get().n,36);
+}));
+
+test('fresh and old observations share a bounded digest without discarding the middle backlog',()=>sender(async calls=>{
+ const DB=database();ownerAllHours(DB);
+ for(let n=0;n<102;n++){
+  const eid='backlog-'+String(n).padStart(3,'0'),stamp=new Date(now-(101-n)*3600000).toISOString();
+  event(DB,eid);notice(DB,'notice-'+eid,eid);
+  DB.sql.prepare('UPDATE road_events SET time=? WHERE id=?').run(stamp,eid);
+  DB.sql.prepare('UPDATE email_outbox SET created=? WHERE event_id=?').run(stamp,eid);
+ }
+ await flushOutbox(envFor(DB),now);assert.equal(calls.length,1);
+ assert.match(calls[0].text,/source\.example\.test\/backlog-101/);
+ assert.match(calls[0].text,/source\.example\.test\/backlog-000/);
+ assert.equal(DB.sql.prepare("SELECT COUNT(*) n FROM email_outbox WHERE state='included'").get().n,40);
+ assert.equal(DB.sql.prepare("SELECT COUNT(*) n FROM email_outbox WHERE state='queued'").get().n,62);
+ assert.equal(DB.sql.prepare('SELECT COUNT(*) n FROM road_events').get().n,102);
+}));
+
+test('brief notification labels unverified times and does not show future-dated observations as latest',()=>{
+ const mk=(time,name)=>({event:{road:'80',time,source:'https://source.example.test/'+name,kind:'change'},payload:{subject:'[Tahoe Signal] '+name,text:'private report detail'}});
+ const digest=formatDigest([mk('missing','unknown'),mk(new Date(now+60000).toISOString(),'future'),mk(new Date(now-60000).toISOString(),'recent')],'routine',now,'brief');
+ assert.match(digest.subject,/2 time unverified/);
+ assert.match(digest.text,/Newest observation in this batch: Dec 5, 2026, 11:59 AM PT/);
+ assert.match(digest.text,/Time unverified: not supplied · unknown/);
+ assert.match(digest.text,/Time unverified: .*future/);
+ assert.doesNotMatch(digest.text,/private report detail/);
 });
