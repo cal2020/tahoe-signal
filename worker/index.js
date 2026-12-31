@@ -13,7 +13,7 @@ import {fetchSnowStations,fetchChainPoints,decodeChainText,fetchScopedCameras,fe
 import {fetchSnowReports} from './snow.js';
 import {bulletinPublishedAt,pacificStamp,archivedValleyNotice,scopedRoadReport,scopedReturnReport} from './road-scope.js';
 import {emailAccessAPI} from './email-access.js';
-import {fetchResortData,RESORTS} from './resorts.js';
+import {fetchResortData,RESORTS,resortLiftIsCurrent} from './resorts.js';
 import {fetchLiftTerrain,fetchOperationsNews} from './lift-terrain.js';
 import {emailSessionCookie,emailSessionFromCookie,emailAlertsMode} from './subscriptions.js';
 import {monitorAPI,mcpEndpoint,runMonitor,flushOutbox} from './monitor.js';
@@ -167,16 +167,28 @@ async function liveResortFallback(){
  const entry={expires:Date.now()+60000,promise:null};
  entry.promise=fetchResortData(url=>remote(url,false,/skiheavenly\.com|kirkwood\.com|northstarcalifornia\.com/.test(new URL(url).hostname)?6500:3000)).then(result=>({archiveAvailable:false,retrievedAt:result.observedAt,resorts:result.resorts.map(r=>{
   const c=RESORTS[r.id],posts=(r.relay.ok?r.relay.posts:[]).slice().sort((a,b)=>String(b.publishedAt||'').localeCompare(String(a.publishedAt||''))).slice(0,100).map((p,i)=>({...p,eventId:'live-'+r.id+'-'+i,observedAt:r.observedAt}));
-  return {id:r.id,name:c.name,liftSource:c.liftSource,parkingSource:c.parkingSource,lifts:r.lift.ok?{...r.lift,source:c.liftSource,observedAt:r.observedAt}:null,liftObservedAt:r.lift.ok?r.observedAt:null,liftStale:!r.lift.ok,
+  return {id:r.id,name:c.name,liftSource:c.liftSource,parkingSource:c.parkingSource,lifts:r.lift.ok?{...r.lift,source:c.liftSource,observedAt:r.observedAt}:null,liftObservedAt:r.lift.ok?r.observedAt:null,liftStale:!r.lift.ok||!resortLiftIsCurrent(r.lift.issuedAt,r.observedAt),
    operationsLabel:c.adapter==='mtnfeed'?'OFFICIAL OPERATIONS FEED':c.adapter==='notices'?'OFFICIAL SITE NOTICES':'PUBLIC OPERATIONS RELAY',
    operationsNote:c.adapter==='notices'?'No live parking capacity or Northstar Drive status feed is available. Missing reports remain unknown.':'Published reports may be delayed. A parking label does not guarantee a space.',
    relay:r.relay.ok?{source:r.relay.source,observedAt:r.observedAt,latestPublishedAt:posts[0]?.publishedAt||null}:null,posts,latestAccess:posts.find(p=>p.categories.includes('access'))||null,latestParking:posts.find(p=>p.categories.includes('parking'))||null};
  })})).then(result=>{entry.expires=Date.now()+(result.resorts.every(r=>r.lifts&&!r.liftStale)?60000:2000);return result}).catch(error=>{if(fallbackResortRead===entry)fallbackResortRead=null;throw error});fallbackResortRead=entry;return entry.promise;
 }
 async function currentResortReports(snapshot){
- const stale=r=>!r?.lifts||r.liftStale||!Number.isFinite(Date.parse(r.liftObservedAt||r.lifts?.observedAt))||Date.now()-Date.parse(r.liftObservedAt||r.lifts?.observedAt)>600000;
+ const now=Date.now(),stale=r=>!r?.lifts||r.liftStale||!resortLiftIsCurrent(r.lifts?.issuedAt,r.liftObservedAt||r.lifts?.observedAt,now);
  if(!Array.isArray(snapshot.resorts)||!snapshot.resorts.some(stale))return snapshot;
- try{const live=await liveResortFallback();return {...snapshot,liveSourceFallback:true,resorts:snapshot.resorts.map(previous=>{const fresh=live.resorts.find(r=>r.id===previous.id);return stale(previous)&&fresh?.lifts&&!fresh.liftStale?{...previous,lifts:fresh.lifts,liftObservedAt:fresh.liftObservedAt,liftStale:false,liveSourceFallback:true}:previous})}}catch{return snapshot}
+ // Normalize archived metadata even if the direct refresh fails; do not keep
+ // a fresh-looking flag on an expired or undated publication.
+ const retained={...snapshot,resorts:snapshot.resorts.map(r=>stale(r)?{...r,liftStale:true}:r)};
+ try{
+  const live=await liveResortFallback();
+  return {...retained,liveSourceFallback:true,resorts:retained.resorts.map(previous=>{
+   const fresh=live.resorts.find(r=>r.id===previous.id),priorIssued=Date.parse(previous.lifts?.issuedAt),freshIssued=Date.parse(fresh?.lifts?.issuedAt);
+   // A newly fetched page can be an older cache copy. Keep the latest dated
+   // archive as stale instead of presenting a rollback as live conditions.
+   const older=Number.isFinite(priorIssued)&&priorIssued<=now+300000&&freshIssued<priorIssued;
+   return stale(previous)&&fresh?.lifts&&!fresh.liftStale&&!older?{...previous,lifts:fresh.lifts,liftObservedAt:fresh.liftObservedAt,liftStale:false,liveSourceFallback:true}:previous;
+  })};
+ }catch{return retained}
 }
 const siteHandler={async fetch(request,env={},ctx){const backgroundRoadReports=()=>readCorridors(ROADS,true,false,env.DB,env.NEVADA_511_API_KEY);try{let u=new URL(request.url);if(u.pathname==='/labs'||u.pathname==='/labs/'){if(!['GET','HEAD'].includes(request.method))return new Response('Method not allowed',{status:405,headers:{Allow:'GET, HEAD'}});return protectDocument(new Response(request.method==='HEAD'?null:LABS_PAGE,{headers:{'Content-Type':'text/html; charset=utf-8','Cache-Control':'public, max-age=300','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer'}}),env)}if(u.pathname==='/tahoe.webmanifest')return Response.json({id:'/',name:'Tahoe Signal',short_name:'Tahoe Signal',start_url:'/#overview',scope:'/',display:'standalone',background_color:'#f5f7f2',theme_color:'#355e48',icons:[{src:'/tahoe-icon.svg',sizes:'any',type:'image/svg+xml',purpose:'any'},{src:'/apple-touch-icon.png',sizes:'180x180',type:'image/png',purpose:'any maskable'}]},{headers:{'Content-Type':'application/manifest+json','Cache-Control':'public, max-age=3600'}});if(['GET','HEAD'].includes(request.method)&&u.pathname==='/apple-touch-icon.png')return new Response(Uint8Array.from(atob(TOUCH_ICON),c=>c.charCodeAt(0)),{headers:{'Content-Type':'image/png','Cache-Control':'public, max-age=86400'}});if(['GET','HEAD'].includes(request.method)&&u.pathname==='/favicon.ico')return new Response(Uint8Array.from(atob(FAVICON_ICO),c=>c.charCodeAt(0)),{headers:{'Content-Type':'image/x-icon','Cache-Control':'public, max-age=86400'}});if(u.pathname==='/api/version')return Response.json({build:BUILD_ID},{headers:{'Cache-Control':'no-store'}});if(['GET','HEAD'].includes(request.method)&&u.pathname==='/privacy')return protectDocument(new Response(privacyPage(env),{headers:{'Content-Type':'text/html; charset=utf-8','Cache-Control':'public, max-age=300','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer'}}),env);if(u.pathname==='/tahoe-icon.svg')return new Response(ICON_SVG,{headers:{'Content-Type':'image/svg+xml','Cache-Control':'public, max-age=86400'}});if(u.pathname==='/tahoe-watch-sw.js')return new Response(PUSH_SERVICE_WORKER,{headers:{'Content-Type':'application/javascript','Cache-Control':'no-store','Service-Worker-Allowed':'/'}});if(u.pathname.startsWith('/api/push/'))return pushAPI(request,await managedStorageEnvironment(env,{email:false}));if(['/api/email-access/request','/api/email-access/confirm'].includes(u.pathname)){if(request.method!=='POST')return Response.json({error:'Use the email confirmation button'},{status:405});const origin=request.headers.get('Origin');if(origin&&origin!==u.origin&&origin!=='https://cal2020.github.io')return Response.json({error:'Cross-origin write denied'},{status:403});const local=await managedStorageEnvironment(env);return emailAccessAPI(request,local,()=>{const sent=flushOutbox(local);if(!ctx?.waitUntil)return sent;ctx.waitUntil(sent.catch(()=>{}))});}if(u.pathname==='/api/private/storage-migration')return storageControl(request,env);if(u.pathname==='/api/monitor/scheduled'){if(env.MONITOR_STORAGE_MODE!=='sites-managed')return Response.json({error:'Managed writer is not active yet'},{status:503});return handleSiteScheduled(request,env,async local=>{
  const scheduledSlot=Date.now(),managed=await managedStorageEnvironment(local);
