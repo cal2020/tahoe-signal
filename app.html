@@ -2195,14 +2195,37 @@ function tripDirections(area,base,origin,reverse=false){
  return 'https://www.google.com/maps/dir/?api=1&travelmode=driving'+(reverse?'&origin='+encodeURIComponent(target)+'&destination='+encodeURIComponent(origin):(origin?'&origin='+encodeURIComponent(origin):'')+'&destination='+encodeURIComponent(target));
 }
 function tripSelectOptions(choices,pick){return Object.entries(choices).map(([id,label])=>'<option value="'+esc(id)+'"'+(String(pick)===id?' selected':'')+'>'+esc(label)+'</option>').join('')}
-const budgetLabels={closureAt:'Posted closure on ski date · PT',drive:'Drive to lot',delay:'Road delay',cross:'Drive to pass before delay',park:'Find parking',walk:'Walk or shuttle',queue:'First lift queue',startBack:'Start transfer · PT',transfer:'Transfer minutes to last ride',reserve:'Extra transfer buffer',first:'Earliest lift · PT',last:'Last connector · PT',stopWalk:'Walk from shuttle stop to car',toCar:'Wait, ride and walk from connector to car · minutes',exit:'Back at car · PT'};
+const budgetLabels={closureAt:'Posted closure on ski date · PT',drive:'Drive to lot',delay:'Road delay',cross:'Drive to pass before delay',park:'Find parking',walk:'Walk or shuttle',queue:'First lift queue',startBack:'Start transfer · PT',transfer:'Transfer minutes to last ride',reserve:'Extra transfer buffer',first:'Earliest lift · PT',last:'Last connector · PT',stopWalk:'Walk from shuttle stop to car',toCar:'Wait, ride and walk from connector to car · minutes',exit:'Back at car · PT',returnLeave:'Leave parking lot · PT',returnDrive:'Return drive including traffic · minutes',returnDelay:'Extra delay · minutes (0 if none)'};
 const tripBudget=Object.fromEntries([...Object.keys(budgetLabels),'ticket','lot'].map(k=>[k,'']));
-const budgetTime=k=>['first','last','exit','startBack','closureAt'].includes(k);
+const budgetTime=k=>['first','last','exit','startBack','closureAt','returnLeave'].includes(k);
 const confirmations={'':'Unconfirmed',yes:'Confirmed by me',no:'Blocked / unavailable'};
 function budgetForm(select){
  return '<details class="trip-leave"><summary>Pass, parking and time on snow</summary><p>Check the resort’s rules for this date. Enter your own estimates in minutes. Enter 0 if a step does not apply.</p>'+
  select('ticket','Pass or ticket valid',confirmations,tripBudget.ticket)+select('lot','Parking arranged',confirmations,tripBudget.lot)+
- Object.entries(budgetLabels).filter(([k])=>!['drive','delay','stopWalk'].includes(k)).map(([k,v])=>'<label>'+v+'<input data-trip-input="'+k+'" type="'+(budgetTime(k)?'time':'number" min="0" max="1440')+'" value="'+esc(tripBudget[k])+'"></label>').join('')+'</details>';
+ Object.entries(budgetLabels).filter(([k])=>!['drive','delay','stopWalk','returnLeave','returnDrive','returnDelay'].includes(k)).map(([k,v])=>'<label>'+v+'<input data-trip-input="'+k+'" type="'+(budgetTime(k)?'time':'number" min="0" max="1440')+'" value="'+esc(tripBudget[k])+'"></label>').join('')+'</details>';
+}
+function returnDriveNote(day,area,base){
+ const b=tripBudget;
+ if(!tripChoices.origin)return 'Enter a starting city for return directions.';
+ if(!b.returnLeave)return 'Use the return travel time for your planned departure.';
+ const leave=tripInstant(day,b.returnLeave);
+ if(!Number.isFinite(leave)||leave<Date.now())return 'Choose a future, unambiguous departure time on your ski date.';
+ const lot=tripLotEstimate(),target=tripInstant(day,dayPlan.arrival);
+ const outbound=tripInstant(...tripChoices.departure.split('T')),car=tripInstant(day,b.exit);
+ if((tripChoices.departure&&!Number.isFinite(outbound))||(dayPlan.arrival&&!Number.isFinite(target))||(b.exit&&!Number.isFinite(car)))return 'Check the Pacific times for this date.';
+ if(leave<=outbound||leave<=lot||leave<=target||leave<car)return 'Check your times. Allow time to reach the car before driving back.';
+ if(!b.returnDrive||Number(b.returnDrive)<=0||b.returnDelay==='')return 'Enter return drive minutes and extra delay. Use 0 for no extra delay.';
+ const roads=tripCorridors(area,base,tripChoices.approach);
+ if(!roads.length)return 'Choose an approach to check roads first.';
+ if(tripRoadGate(roads,area).startsWith('Closure or hold reported'))return 'Return estimate withheld. Verify closures and holds along your route.';
+ const end=leave+(Number(b.returnDrive)+Number(b.returnDelay))*60000;
+ return 'Back at your starting point around '+dateTime(new Date(end).toISOString())+' using your times. Road access and traffic unverified.';
+}
+function returnDriveForm(day,area,base){
+ return '<details class="trip-leave"><summary>Drive back · optional</summary>'+
+ '<a class="textlink" id="returnTrafficLink" target="_blank" rel="noopener" '+(tripChoices.origin?'href="'+esc(tripDirections(area,base,tripChoices.origin,true))+'"':'hidden')+'>Check return traffic in Google Maps</a>'+
+ ['returnLeave','returnDrive','returnDelay'].map(k=>'<label>'+budgetLabels[k]+'<input data-trip-input="'+k+'" type="'+(budgetTime(k)?'time':'number" min="'+(k==='returnDrive'?1:0)+'" max="1440')+'" value="'+esc(tripBudget[k])+'"></label>').join('')+
+ '<p id="returnDriveNote" role="status">'+esc(returnDriveNote(day,area,base))+'</p></details>';
 }
 function tripInstant(day,t){
  if(!t)return NaN;
@@ -2546,7 +2569,7 @@ function tripPlannerFields(area,base,day){
   '<label>Arrival · PT<input type="time" data-trip-input="arrival" value="'+esc(dayPlan.arrival)+'"></label>'+
   select('party','People in car',{'2':'1 to 3 people','4':'4 or more'},dayPlan.people)+select('skill','Easiest level',dayPlanLevels,dayPlan.level)+
   '<label>Drive time · minutes<input type="number" min="0" max="1440" data-trip-input="drive" placeholder="From your map" value="'+esc(tripBudget.drive)+'"></label><label>Extra road delay · minutes<input type="number" min="0" max="1440" data-trip-input="delay" placeholder="e.g. 30" value="'+esc(tripBudget.delay)+'"></label><small class="trip-origin-status">Add drive time and delay for a departure estimate. Changing dates resets timing and confirmations. <a class="textlink" data-trip-map-shortcut target="_blank" rel="noopener" href="'+esc(tripDirections(area,base,tripChoices.origin))+'">Get drive time in Google Maps</a></small>'+
-  '<details class="trip-leave"><summary>Departure time · optional</summary><label>Leave · PT<input type="datetime-local" data-trip-input="departure" value="'+esc(tripChoices.departure)+'"></label></details>'+budgetForm(select)+'</section>';
+  '<details class="trip-leave"><summary>Departure time · optional</summary><label>Leave · PT<input type="datetime-local" data-trip-input="departure" value="'+esc(tripChoices.departure)+'"></label></details>'+budgetForm(select)+returnDriveForm(day,area,base)+'</section>';
 }
 function tripTravelTime(day){
  const departure=tripChoices.departure;
@@ -2648,6 +2671,8 @@ function tripWorkspaceChange(key,value){
  if(Object.hasOwn(tripBudget,key)){
   if(key==='stopWalk'&&(!tripChoices.returnPickup||Number(value)>180))return false;
   if(value!==''&&(['ticket','lot'].includes(key)?!Object.hasOwn(confirmations,value):budgetTime(key)?!/^([01]\d|2[0-3]):[0-5]\d$/.test(value):!/^\d{1,4}$/.test(value)||Number(value)>1440))return false;
+  if(key==='returnDrive'&&value!==''&&Number(value)<1)return false;
+  if(key==='returnLeave'&&tripBudget.returnLeave&&value!==tripBudget.returnLeave){tripBudget.returnDrive='';tripBudget.returnDelay=''}
   tripBudget[key]=value;if(key==='cross'&&value)loadPassComparison().then(()=>renderPlanWorkspace());return true;
  }
  const prior=key==='date'?dayPlanDay():key==='party'?String(dayPlan.people):key==='arrival'?dayPlan.arrival:tripChoices[key];
@@ -2730,6 +2755,9 @@ function renderPlanWorkspace(requested){
   renderChpPanels(state.chp,true);return;
  }
  const form=root.querySelector('.trip-inputs'),fields={...tripBudget,area,base,date:day,arrival:dayPlan.arrival,party:String(dayPlan.people),skill:dayPlan.level,approach:tripChoices.approach,origin:tripChoices.origin,parkingTarget:tripChoices.parkingTarget,departure:tripChoices.departure};
+ const reverse=root.querySelector?.('#returnTrafficLink'),note=root.querySelector?.('#returnDriveNote');
+ if(reverse){reverse.hidden=!tripChoices.origin;if(tripChoices.origin)reverse.href=tripDirections(area,base,tripChoices.origin,true);else reverse.removeAttribute('href')}
+ if(note){const value=returnDriveNote(day,area,base);if(note.textContent!==value)note.textContent=value}
  const warning=root.querySelector?.('#tripParkingWarning');
  if(warning){warning.hidden=!kirkwoodDropOff(area,base);warning.textContent=warning.hidden?'':kirkwoodParkingWarning}
  const originStatus=root.querySelector?.('#tripOriginStatus'),message=tripOriginExplanation();if(originStatus&&originStatus.textContent!==message)originStatus.textContent=message;
@@ -4794,11 +4822,11 @@ function sixAreaTable(mode='today'){
   const point=c.point?.periods?.find(p=>Date.parse(p.startTime)<=Date.now()&&Date.parse(p.endTime)>Date.now());
   const windText=wind.length?'<span class="wx-flag">'+wind.length+' affected</span>'+wxSmall(liftOlder(r)?'Previous report':'Wind status'):point?.windSpeed&&!supplementalState.forecast?.failed&&!c.point.stale&&mapFresh(c.point.issuedAt,720)?esc(point.windSpeed)+wxSmall('Forecast'):'—';
   const routes={heavenly:['50','207'],kirkwood:['88'],northstar:['80','267'],alpine:['80','89'],palisades:['80','89'],rose:['28','SR-28','431']}[id];
-  let approach=routes.map(k=>{const road=roadDisplay(state.roads.find(r=>r.id===k));
-   if(road)return '<button data-road="'+k+'">'+esc(info[k].label+(k==='28'?' · CA':''))+'</button> '+esc(road.fetchedAt&&mapFresh(road.fetchedAt,30)?roadStatusLabel(road):road.status==='loading'?'Checking…':'Unverified');
+  let approach=routes.map(k=>{const road=Object.hasOwn(info,k)?tripCaRow(k):null;
+   if(road)return '<button data-road="'+k+'">'+esc(info[k].label+(k==='28'?' · CA':''))+'</button> '+esc(tripCaCurrent(road)?plainChainLabel(roadStatusLabel(road))+(road.pointOnly?' · Bulletin unverified':''):road.status==='loading'?'Checking…':'Unverified');
    const nv=supplementalState.nevada,g=nv?.data?.groups?.find(x=>x.route===(k.startsWith('SR-')?k:'SR-'+k)),segments=g?.segments||[];
    const nvSummary=!nv?.data||nv.failed||!mapFresh(nv.data.retrievedAt,30)||g?.unavailable||!segments.length?'Unverified':nvDisplayLabel(g,false);
-   return '<button data-go="roads">NV-'+k.replace(/^SR-/,'')+'</button> '+nvSummary;
+   return '<button data-go="roads">NV-'+k.replace(/^SR-/,'')+'</button> '+esc(nvSummary);
   }).join(' · ');
   if(compare)approach+='<small><button data-plan-resort="'+id+'">Check arrival &amp; parking</button></small>';
   return [area,reported('last24'),wxLiftCell(id,r,true),trails,windText,approach];

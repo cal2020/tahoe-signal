@@ -152,3 +152,17 @@ test('Kirkwood Chair 9 cannot serve as parking or establish a ski window',async(
  }
  set(app,'parkingTarget','Chair 90');assert.equal(app.run("tripSelectedParking('kirkwood','timber',dayPlanDay()).badge"),'Check exact lot');
 });
+test('return traffic is independent, rolls over midnight, resets on edits and respects holds',async()=>{
+ const a=page({now});await a.settle();
+ const read=()=>a.run("returnDriveNote('2026-12-26','heavenly','ca')");
+ set(a,'origin','Vallejo');set(a,'drive','220');set(a,'delay','45');set(a,'returnLeave','22:45');
+ assert.match(read(),/Enter return drive/);
+ assert.equal(set(a,'returnDrive','0'),false);
+ set(a,'returnDrive','90');set(a,'returnDelay','5');
+ assert.match(read(),/Dec 27.*12:20 AM.*unverified/);
+ a.run("state.roads=[{id:'50',report:'Closed at Meyers',status:'closure',fetchedAt:new Date().toISOString()}]");
+ assert.match(read(),/withheld/);
+ set(a,'returnLeave','21:00');assert.equal(a.run('tripBudget.returnDrive'),'');
+ set(a,'returnDrive','145');set(a,'returnDelay','0');set(a,'origin','Reno');
+ assert.equal(a.run('tripBudget.returnLeave'),'');assert.equal(a.run('tripBudget.returnDelay'),'');
+});

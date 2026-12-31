@@ -27,6 +27,7 @@ test('traffic hold leads Today and is urgent in Plan, without reclassifying the 
 });
 test('R-2 checkpoints prevent a conflicting all-clear across Today, Roads, Plan and the resort table',async()=>{
  const a=await check(clear,Array.from({length:5},(_,i)=>point('R-2',undefined,{id:String(i)})));
+ assert.match(text(a.run("sixAreaTable('today')")),/Chains except qualifying AWD.*four snow tires/);
  assert.match(trip(a),/R-2 at 5 checkpoints · reports differ/);assert.match(trip(a),/Checkpoint reports \(5\)/);
  assert.equal(a.elements.get('roadStat').textContent,'5');
  a.run("state.roadFilter='restrictions';renderRoads();roadDetail('267')");
@@ -161,4 +162,10 @@ test('D05 an eastbound release retains an omitted westbound hold time and a sepa
  const recovered=observe([control('East','R-0','12:37:00'),control('West','R-0','12:37:00'),chain]);
  assert.doesNotMatch(recovered,/prior restriction unverified/i);
  assert.match(recovered,/R-2/);
+});
+test('mountain cards and Plan both retire an expired bulletin',async()=>{
+ const a=await check(active);
+ a.run("state.roads.find(r=>r.id==='267').fetchedAt=new Date(Date.now()-15*60000).toISOString();supplementalState.chains=null");
+ assert.match(text(a.run("sixAreaTable('today')")),/SR-267\s+Unverified/);
+ assert.equal(a.run("tripCaCurrent(tripCaRow('267'))"),false);
 });
