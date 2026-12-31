@@ -93,7 +93,7 @@ test('point alerts sharing a feed URL never borrow another warning’s time rang
 test('lift labels show distinct update times and partial service',async()=>{
  const a=await setup();
  const r={issuedAt:now,observedAt:now,lifts:[{status:'Open'},{status:'Unknown',rawStatus:'Open to Mid-Station Only'},{status:'Hold'}]};
- assert.match(text(a.run("wxLiftCell('alpine',"+JSON.stringify(r)+",true)")),/1\/3 1 held · 1 partial 11:30 AM/);
+ assert.match(text(a.run("wxLiftCell('alpine',"+JSON.stringify(r)+",true)")),/1 listed open 1 of 3 unverified · running count unknown 1 held · 1 partial 11:30 AM/);
 });
 test('recent changes include local-only events, visible report details and directional notices. Missing archive time is not a no-change report',async()=>{
  const a=await setup();

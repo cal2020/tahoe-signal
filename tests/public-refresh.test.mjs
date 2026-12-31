@@ -26,7 +26,7 @@ function controller(overrides={}){
   setTimeout:()=>1,clearTimeout(){},URL,Response,Date,Array,Number,Object,String,Error,JSON,Math,
   AbortSignal:{timeout(ms){const controller=new AbortController();signals.push({ms,controller});return controller.signal}},
   fetch:async(url,options)=>{requests.push({url,options});const read=overrides[url]||defaults[url];if(!read)throw Error('Unexpected fetch '+url);const result=await read(options);if(result instanceof Error)throw result;return result instanceof Response?result:Response.json(result)}});
- const lifts=[line('const liftAreas='),line('const liftSources='),line('function liftStamp('),line('const liftView='),line('function liftOlder('),html.slice(html.indexOf('async function loadLiftTerrain(){'),html.indexOf('function openLiftView('))].join('\n');
+ const lifts=[line('const liftAreas='),line('const liftSources='),line('function liftStamp('),line('const liftView='),line('function liftOlder('),line('const liftUnknownCount='),html.slice(html.indexOf('async function loadLiftTerrain(){'),html.indexOf('function openLiftView('))].join('\n');
  vm.runInContext(lifts,context);
  const config=html.slice(html.indexOf('const resorts='),html.indexOf('\nlet state='));
  const resorts=html.slice(html.indexOf('function renderResorts(){'),html.indexOf('\nfunction normaliseEvent'));
@@ -40,7 +40,7 @@ test('public refresh stays busy until an already-running highway read completes 
  const wait=deferred(),h=controller({'/api/roads':()=>wait.promise});
  const initial=h.run('refresh()'),publicRead=h.run('refreshPublicFeeds()');let finished=false;publicRead.then(()=>finished=true);await h.settled();
  assert.equal(h.requests.filter(r=>r.url==='/api/roads').length,1);assert.equal(h.requests.filter(r=>r.url==='/api/incidents').length,1);assert.equal(finished,false);assert.ok(h.buttons.refresh.every(b=>b.disabled&&b.attributes['aria-busy']==='true'));assert.match(h.buttons.refresh[0].textContent,/Checking/);assert.match(h.notices[0],/Checking highway/);
- wait.resolve({roads:roads()});await Promise.all([initial,publicRead]);assert.ok(h.buttons.refresh.every(b=>!b.disabled&&b.attributes['aria-busy']==='false'));assert.match(h.notices.at(-1),/6\/6 highways; 6\/6 current lift reports; weather available; 1 camera entries/);assert.ok(h.requests.every(r=>!r.options?.method||r.options.method==='GET'));
+ wait.resolve({roads:roads()});await Promise.all([initial,publicRead]);assert.ok(h.buttons.refresh.every(b=>!b.disabled&&b.attributes['aria-busy']==='false'));assert.match(h.notices.at(-1),/6\/6 highways; 6\/6 complete current lift reports; weather available; 1 camera entries/);assert.ok(h.requests.every(r=>!r.options?.method||r.options.method==='GET'));
 });
 
 test('CHP trip reports include incidents in both directions when no approach is selected',async()=>{
@@ -60,7 +60,7 @@ test('CHP trip reports include incidents in both directions when no approach is 
 
 test('public refresh completion reports partial and failed sources without claiming they updated',async()=>{
  const h=controller({'/api/roads':()=>({roads:roads().map((r,i)=>i?{...r,fetchedAt:undefined,status:'unavailable'}:r)}),'/api/weather':()=>new Error('NWS unavailable'),'/api/cameras':()=>({cameras:[]}),'/api/monitor/resorts':()=>new Error('Resorts unavailable'),'/api/lift-terrain':()=>new Error('Offline')});
- await h.run('refreshPublicFeeds()');const result=h.notices.at(-1);assert.match(result,/1\/6 highways; 0\/6 current lift reports; weather unavailable; camera directory unavailable/);assert.doesNotMatch(result,/updated|success/i);assert.equal(h.state.weather,null);assert.equal(h.state.cameraLoadState,'error');assert.ok(h.buttons.refresh.every(b=>!b.disabled));
+ await h.run('refreshPublicFeeds()');const result=h.notices.at(-1);assert.match(result,/1\/6 highways; 0\/6 complete current lift reports; weather unavailable; camera directory unavailable/);assert.doesNotMatch(result,/updated|success/i);assert.equal(h.state.weather,null);assert.equal(h.state.cameraLoadState,'error');assert.ok(h.buttons.refresh.every(b=>!b.disabled));
 });
 
 test('a later highway retry remains part of the public refresh until it settles',async()=>{
@@ -81,7 +81,7 @@ test('weather checks coalesce, have a bounded abort and clear an older forecast 
 test('camera and resort refreshes expose pending state immediately and finish with truthful failure feedback',async()=>{
  const cameraWait=deferred(),resortWait=deferred(),h=controller({'/api/cameras':()=>cameraWait.promise,'/api/monitor/resorts':()=>resortWait.promise,'/api/lift-terrain':()=>new Error('Offline')});h.state.resortFeeds=resortIds.map(resort);h.state.resortArchiveAvailable=false;
  const cameras=h.run('refreshCameraReports()'),mountains=h.run('refreshMountainReports()');assert.ok(h.buttons.cameras[0].disabled);assert.ok(h.buttons.resorts[0].disabled);assert.match(h.node('#cameraFreshness').textContent,/Checking/);assert.match(h.node('#resortNotice').textContent,/Refreshing official resort reports/);
- cameraWait.resolve(new Error('Offline'));resortWait.resolve(new Error('Offline'));await Promise.all([cameras,mountains]);assert.ok(!h.buttons.cameras[0].disabled&&!h.buttons.resorts[0].disabled);assert.ok(h.state.resortFeeds.every(r=>r.liftStale));assert.match(h.node('#resortNotice').textContent,/older observations/);assert.ok(h.notices.some(n=>/Camera directory could not be refreshed/.test(n)));assert.ok(h.notices.some(n=>/0\/6 current lift reports/.test(n)));assert.ok(h.signals.every(s=>s.ms===15000||s.ms===25000));
+ cameraWait.resolve(new Error('Offline'));resortWait.resolve(new Error('Offline'));await Promise.all([cameras,mountains]);assert.ok(!h.buttons.cameras[0].disabled&&!h.buttons.resorts[0].disabled);assert.ok(h.state.resortFeeds.every(r=>r.liftStale));assert.match(h.node('#resortNotice').textContent,/older observations/);assert.ok(h.notices.some(n=>/Camera directory could not be refreshed/.test(n)));assert.ok(h.notices.some(n=>/0\/6 complete current lift reports/.test(n)));assert.ok(h.signals.every(s=>s.ms===15000||s.ms===25000));
 });
 
 const originalFetch=globalThis.fetch;
@@ -103,7 +103,7 @@ test('public and mountain refresh wait for the same live lift read and count onl
  await h.settled();
  assert.equal(h.requests.filter(r=>r.url==='/api/lift-terrain').length,1);
  assert.ok(h.buttons.refresh.every(b=>b.disabled));
- assert.ok(!h.notices.some(n=>n.includes('current lift reports')));
+ assert.ok(!h.notices.some(n=>n.includes('complete current lift reports')));
  const reports=liftReports();
  reports[0].issuedAt=new Date(Date.now()-3*3600000).toISOString();
  reports[1].observedAt=new Date(Date.now()-11*60000).toISOString();
@@ -111,14 +111,14 @@ test('public and mountain refresh wait for the same live lift read and count onl
  reports[3].observedAt=new Date(Date.now()+10*60000).toISOString();
  wait.resolve({reports});
  await Promise.all([current,all,mountains]);
- assert.equal(h.notices.filter(n=>n.includes('2/6 current lift reports')).length,2);
+ assert.equal(h.notices.filter(n=>n.includes('2/6 complete current lift reports')).length,2);
  assert.ok(h.buttons.refresh.every(b=>!b.disabled));
 });
 test('a failed six-resort refresh cannot report cached lifts or substitute the four archive feeds',async()=>{
  let reads=0;
  const h=controller({'/api/lift-terrain':()=>++reads===1?{reports:liftReports()}:new Error('Offline')});
- await h.run('refreshMountainReports()');assert.match(h.notices.at(-1),/6\/6 current lift reports/);
- await h.run('refreshMountainReports()');assert.match(h.notices.at(-1),/0\/6 current lift reports/);
+ await h.run('refreshMountainReports()');assert.match(h.notices.at(-1),/6\/6 complete current lift reports/);
+ await h.run('refreshMountainReports()');assert.match(h.notices.at(-1),/0\/6 complete current lift reports/);
  assert.ok(h.run('Object.values(liftView.reports).every(r=>r.failedRefresh)'));
 });
 
@@ -144,4 +144,11 @@ test('Caltrans template divider preserves westbound truck restriction and chain 
   assert.doesNotMatch(row.report,/\(direction\)|Reno/);
   assert.equal(row.status,'chains');
  }finally{globalThis.fetch=save}
+});
+
+test('a fresh but partial inventory does not count as a complete current lift report',async()=>{
+ const reports=liftReports();reports.find(r=>r.id==='rose').lifts.push({id:'2',name:'Unknown chair',status:'Unknown'});
+ const h=controller({'/api/lift-terrain':()=>({reports})});
+ await h.run('refreshMountainReports()');
+ assert.match(h.notices.at(-1),/5\/6 complete current lift reports/);
 });

@@ -54,3 +54,22 @@ test('lift alert selects the affected area and shows the latest status beside th
  p.run('navigate('+JSON.stringify(link.slice(2))+')');await p.settle();
  assert.match(p.elements.get('liftSummary').innerHTML,/Sky Express.*Alert link from.*Latest report: Closed/);
 });
+
+test('partial named inventory cannot become a zero-running assertion on Today or Plan',async()=>{
+ const now='2026-12-31T18:00:00Z',p=page({now});await p.settle();
+ const r=mountain(p.run,'rose',{'*':'Closed','Zephyr Express':'Unknown'},{now:Date.parse(now)});
+ r.terrain={open:2,closed:3,unknown:1,total:6,trails:[]};
+ p.run('liftView.reports.rose='+JSON.stringify(r)+';liftView.selected="rose";liftView.attempted=true;dayPlanSeen={};');
+ const cell=p.run("wxLiftCell('rose',liftView.reports.rose)");
+ assert.match(cell,/0 listed open.*1 of .* unverified · running count unknown/);
+ assert.doesNotMatch(cell,/No lifts running|Outside operating hours/);
+ assert.match(p.run('trailFeedNote(liftView.reports.rose)'),/Running lift count unverified/);
+ assert.match(p.run("accessHeadline(accessFrom('rose','main',liftView.reports)).text"),/No ski lift is confirmed running/);
+ const basis=p.run("dayPlanBasis('rose',dayPlanToday())");
+ assert.equal(basis.mode,'none');assert.match(basis.text,/running lift count is unverified/i);
+ assert.match(p.run("sixAreaTable()"),/No lift confirmed running · partial inventory/);
+ p.run('renderLiftTerrain()');
+ assert.match(p.elements.get('liftSummary').innerHTML,/0 known.*total running count unknown/);
+ assert.match(p.elements.get('liftComparison').innerHTML,/0 listed open · 1 unverified/);
+ assert.equal(p.run('currentLiftCount()'),0);
+});
