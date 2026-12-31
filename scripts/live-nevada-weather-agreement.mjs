@@ -1,5 +1,6 @@
 // Separate verification of the official roadside weather listing.  A matching
 // station report is neither a verified pavement reading nor a road clearance.
+import {nevadaAuditReader} from './nevada-audit-reader.mjs';
 import {pathToFileURL} from 'node:url';
 import {nvClock} from './live-nevada-agreement.mjs';
 const ORIGIN='https://tahoe-signal.escape4242.chatgpt.site';
@@ -59,19 +60,9 @@ export function compareNevadaWeather(source,app,now=Date.now()){
  return {status:!issues.length&&results.every(r=>r.state==='matched-source')?'nevada-weather-listing-verified':'nevada-weather-listing-incomplete',checkedAt:new Date(now).toISOString(),scope:'Exact publisher station reports, air/gust/precipitation, dates, status and omission of unverified surface fields; NI reports may share instruments. No pavement/traction/clearance verification.',total,current,unverifiedSurfaceFields,matched:results.filter(r=>r.state==='matched-source').length,groupCounts:matchedGroups,issues,results};
 }
 export async function checkLiveNevadaWeatherAgreement({fetcher=fetch,origin=ORIGIN,clock=Date.now}={}){
- const read=async url=>{try{const r=await fetcher(url,{signal:AbortSignal.timeout(25000),headers:{accept:'application/json'}});return r.ok?await r.json():null}catch{return null}};
- async function list(host){
-  let total=null;const rows=[],ids=new Set();
-  for(let p=0;p<6;p++){
-   const u=new URL('https://'+host+'/List/GetData/WeatherStations');u.searchParams.set('query',JSON.stringify({columns:[],order:[],start:rows.length,length:100,search:{value:''}}));u.searchParams.set('lang','en');
-   const d=await read(u);if(!Number.isSafeInteger(d?.recordsFiltered)||d.recordsFiltered<0||!Array.isArray(d.data)||total!==null&&total!==d.recordsFiltered)return null;total=d.recordsFiltered;
-   for(const r of d.data){const id=String(r.DT_RowId);if(!/^\d+$/.test(id)||ids.has(id))return null;ids.add(id);rows.push(r)}
-   if(rows.length===total)return rows;if(!d.data.length||rows.length>total)return null;
-  }return null;
- }
- const [primary,app]=await Promise.all([list('www.nvroads.com'),read(origin+'/api/nevada-roads')]);
- const mirror=primary===null?await list('prod-nv.ibi511.com'):null;
- return {...compareNevadaWeather(primary??mirror,app,clock()),sourceHost:primary!==null?'www.nvroads.com':mirror!==null?'prod-nv.ibi511.com':null,samePublisher:true};
+ const {read,official,failures}=nevadaAuditReader(fetcher);
+ const [stations,app]=await Promise.all([official('WeatherStations',''),read(origin+'/api/nevada-roads')]);
+ return {...compareNevadaWeather(stations.rows,app,clock()),failures,sourceHost:stations.host,samePublisher:true};
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
  const r=await checkLiveNevadaWeatherAgreement();console.log(JSON.stringify(r));if(r.status!=='nevada-weather-listing-verified')process.exitCode=1;
