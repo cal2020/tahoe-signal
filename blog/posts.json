@@ -1,45 +1,50 @@
 [
 {
+  "slug": "pick-your-powder-day",
+  "date": "2026-12-30",
+  "title": "Pick your powder day",
+  "summary": "Compare six mountains, see where the snow fell, and find out which lifts are actually running.",
+  "body": [
+   {"h": "How much snow did they really get?"},
+   {"p": "Compare Kirkwood, Heavenly, Northstar, Alpine Meadows, Palisades Olympic Valley and Mt. Rose separately. Look for overnight, 24-hour and storm totals, with base or upper-mountain readings when the resort publishes them. Older reports are dated. Conflicting numbers are flagged rather than silently treated as fresh snow. Snow depth tells you what is on the ground, not how much fell overnight."},
+   {"h": "Is the good stuff open?"},
+   {"p": "Check individual lifts and trails for openings, wind holds and closures. A reported resort closure takes priority over yesterday’s lift counts. A daytime high tells you how many lifts were running at that earlier time, not how many are running now."},
+   {"go": "mountains", "label": "Compare the mountains", "note": "Open a resort for its snow and lift details."},
+   {"h": "Plan for the next storm"},
+   {"p": "Forecasts now show snowfall windows for the coming days separately from measured snow. Check the forecast elevation: a lower mountain forecast is not a summit forecast. Look at the next 24 hours and days 2–7 together."},
+   {"go": "weather", "label": "See the snow forecast", "note": "Check the time range and elevation before comparing totals."}
+  ]
+ },
+ {
+  "slug": "see-the-storm-coming",
+  "date": "2026-12-30",
+  "title": "See the storm coming",
+  "summary": "Follow storms from the Pacific to Tahoe, then take a look at the passes and mountain cameras.",
+  "body": [
+   {"h": "Watch the weather move"},
+   {"p": "Open Storm radar in Weather. Look at recent precipitation, switch to projected movement, zoom out toward the Pacific or in toward Tahoe, and play the timeline. Observed radar and future forecasts are labeled separately. If a feed is missing, the animation may be unavailable."},
+   {"go": "weather", "label": "Open storm radar", "note": "Tap Storm radar, then select a time window."},
+   {"h": "Look before you drive"},
+   {"p": "Road and resort cameras can help you see visibility, traffic and conditions near the mountain. Check the image time; a camera listing is not proof that its picture is current. Cameras cannot establish that a road is open or clear of ice."},
+   {"go": "cameras", "label": "Find cameras near your trip", "note": "Check the official road reports before leaving."}
+  ]
+ },
+ {
   "slug": "dec-30-clearer-roads-and-trip-plans",
   "date": "2026-12-30",
   "title": "Clearer roads. Smarter trip checks.",
-  "summary": "Know what is actually open, what Nevada 511 reports, and what to check before heading to Tahoe.",
+  "summary": "Check chain controls, closures and the roads home before committing to a ski day.",
   "body": [
-    {
-      "h": "Roads you can understand"
-    },
-    {
-      "p": "The road summary separates closures, chain controls and unverified conditions. Chain rules are explained in plain language. Nevada 511 restrictions that are still listed but have not changed recently are labeled separately from fresh reports. No Report never means a clear road. The incident layer and source links help you check affected locations."
-    },
-    {
-      "go": "roads",
-      "label": "Check roads now",
-      "note": "Review official source timestamps."
-    },
-    {
-      "h": "Plan before you leave"
-    },
-    {
-      "p": "Enter a city or address, pick your mountain and lodge, and see relevant highways, parking rules, weather and lift access. Recognized cities suggest an approach; unfamiliar cities ask you to choose. Closure and coverage warnings appear automatically. Enter drive and delay estimates to calculate when to leave; Google Maps handles exact routing and live traffic."
-    },
-    {
-      "go": "plan",
-      "label": "Plan your trip",
-      "note": "Choose a resort and starting point."
-    },
-    {
-      "h": "More trustworthy mountain reports"
-    },
-    {
-      "p": "A confirmed closure takes priority over historical lift numbers. Dates distinguish earlier observations from today's operations, trail inventory is not confused with skiable terrain, and conflicting snowfall figures are flagged. Location feedback distinguishes your selected area from Tahoe forecasts."
-    },
-    {
-      "go": "mountains",
-      "label": "Compare mountains",
-      "note": "Compare dated resort reports."
-    }
+   {"h": "Know where the trouble is"},
+   {"p": "See closures, chain controls, traffic holds and vehicle-specific restrictions by road and direction. Compare Donner (I-80) and Echo (US-50) for the trip west, including the onward drive to Vallejo. The map and official reports help you locate the affected stretch instead of assuming an entire highway is closed."},
+   {"go": "roads", "label": "Check roads now", "note": "Look at official report times and both directions."},
+   {"h": "Know what hasn’t been confirmed"},
+   {"p": "Caltrans and Nevada 511 reports can differ or arrive late. Older Nevada restrictions still listed by the agency are marked separately from fresh updates. If reports conflict, use the more restrictive status. Missing information does not mean a road is open. Pavement readings and delays are shown only when available."},
+   {"h": "Leave with a plan"},
+   {"p": "Enter your starting point and mountain to see relevant roads, parking and forecast conditions. Allow extra time for road delays and parking. Use live routing and confirm your access road before setting out."},
+   {"go": "plan", "label": "Plan your trip", "note": "Choose a mountain, parking lodge and departure estimate."}
   ]
-},
+ },
  {
   "slug": "storm-watch-dec-29-11am",
   "date": "2026-12-29",
@@ -136,21 +141,19 @@
   "date": "2026-12-25",
   "pin": true,
   "title": "Plan a ski day around parking",
-  "summary": "Pick a mountain and a day. Tahoe Signal tells you where to park, what you can reach from there, and what to do if a lift closes.",
+  "summary": "Choose where to park, which lifts you can reach, and how you’ll get back to your car.",
   "body": [
-   {"h": "See where to park before you leave"},
-   {"p": "Pick a mountain, a day, how many are in the car and the easiest level in your group. You get that day’s weather and storm warnings, the roads right now, and the parking rule for every lodge: whether to reserve, until what time, and the price."},
-   {"p": "Rules change by lodge and by day. On December 26, California Lodge at Heavenly needs a reservation before 11:30 AM, while Stagecoach and Boulder are free without one."},
-   {"picture": "planner", "alt": "Plan a day for Saturday, December 26 at Heavenly: heavy snow, a winter storm warning, chain controls, and California Lodge marked Reserve first"},
-   {"go": "lifts/heavenly", "label": "Plan a day at Heavenly", "note": "Scroll to Plan a day and tap Tomorrow. For another mountain, use the buttons at the top."},
-   {"h": "Know what you can reach from your lodge"},
-   {"p": "Choose your lodge once and your device remembers it. The page lists each part of the mountain with the lifts that take you there and the way back, using the resort’s live lift status. If a closed lift cuts something off, it names the lift. When something changes during the day, it says when and what it was before."},
-   {"picture": "lodge-reach", "alt": "From California Lodge, every area is connected there and back, with the route to each area and the time of the last change"},
-   {"h": "Have a plan B when a lift closes"},
-   {"p": "The plan names the lifts your day depends on, what you lose if one closes, and which lodge is better then. Another lodge is suggested only if its own lifts run and it reaches more of the mountain, there and back."},
-   {"picture": "plan-b", "alt": "Plan B from California Lodge: what you lose if Powderbowl Express or Sky Express closes, and which lodges to start from instead"},
-   {"p": "Tap Share this plan at the end to send it all as a text."},
-   {"small": "Parking rules are for winter 2026-27 and were read on December 24, 2026. Any lot can fill up, so check with the resort before you drive. Lift reports come from the resorts and can lag. Routes leave out expert-only runs, hiking and shuttles."}
+   {"h": "Park before you ski"},
+   {"p": "Pick a mountain, a day, the number of people in your car and the easiest skiing level in your group. See weather, road warnings and parking rules by lodge, including reservations, hours and prices."},
+   {"picture": "planner", "alt": "Archived example from December 26: planned day at Heavenly with weather, a winter storm warning, chain controls and a parking reservation reminder"},
+   {"go": "lifts/heavenly", "label": "Plan a day at Heavenly", "note": "Choose a day and a lodge, or switch to another mountain."},
+   {"h": "Get back to your car"},
+   {"p": "Check the lifts your day depends on, which areas you can reach and how you might return. The plan highlights missing or risky return connections and lets you allow time for transfers. Never assume a crossing lift will run all afternoon."},
+   {"picture": "lodge-reach", "alt": "Archived example of the California Lodge route view showing access to each ski area and possible connections back"},
+   {"h": "Have a plan B"},
+   {"p": "If a lift closes, compare other starting lodges and check the resort’s shuttle information. A shuttle link is not a confirmed ride: verify service, last departure and pickup before crossing. Share your day plan with your group."},
+   {"picture": "plan-b", "alt": "Archived example showing how a closure of Powderbowl Express or Sky Express could affect areas reached from California Lodge"},
+   {"small": "Updated December 30. Screenshots illustrate the planner, not current conditions. Parking can fill, lift reports can lag and return routes may be unverified. Confirm with the resort."}
   ]
  },
  {
