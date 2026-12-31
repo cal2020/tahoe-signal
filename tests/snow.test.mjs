@@ -16,7 +16,7 @@ test('resort published forecast and narrative do not replace stale official snow
  const html='<div class="c78 resort_commentary__body"><h2>Sunday, December 20<sup>th</sup> at 3:30 PM</h2><p>Expect overnight 5 to 9 inches of snow.</p><p>Monday: Expect another 1 to 3 inches.</p></div>\nFR.forecasts = [{"CurrentUpdated":null,"LastCached":"0001-01-01T00:00:00","ForecastData":[{"Date":"2026-12-21T08:00:00Z","SnowFallDayStandard":"4-8","SnowFallNightStandard":"0"}]}];\nFR.locations = [{"ElevationStandard":"8536"}];';
  const f=parseVailForecast(html,new Date('2026-12-21T13:00:00Z'));
  assert.equal(f.widget.days[0].snowDay,'4-8');assert.equal(f.widget.issuedAt,null);assert.equal(f.widget.elevation,'8536');
- assert.equal(f.narrative.issuedAt,'2026-12-20T23:30:00.000Z');assert.deepEqual(f.narrative.amounts,[{period:'Overnight',snow:'5–9'},{period:'Monday',snow:'1–3'}]);
+ assert.equal(f.narrative.issuedAt,'2026-12-20T23:30:00.000Z');assert.deepEqual(f.narrative.amounts,[{period:'Overnight',snow:'5–9',targetDate:'2026-12-20'},{period:'Monday',snow:'1–3',targetDate:'2026-12-21'}]);
 });
 test('independent official narrative survives a missing numeric widget',async()=>{
  const {fetchSnowReports}=await import('../worker/snow.js');
@@ -76,4 +76,36 @@ test('written forecast check identifies stale target date, empty and missing com
  assert.equal(joined.forecast.writtenCheck.targetDate,'2026-12-27');
  assert.match(a.run('resortForecastMarkup('+JSON.stringify(joined)+')'),/Forecast for Dec 27.*publication time unknown.*Previous period; not a current forecast/);
  assert.doesNotMatch(a.run('resortForecastMarkup('+JSON.stringify(joined)+')'),/Published Dec 27/);
+});
+
+
+test('Vail editorial forecast captures suffix targets and shared inch units without inventing issue date',async()=>{
+ const {parseVailForecast}=await import('../worker/snow.js'),now=new Date('2026-12-21T13:00:00Z');
+ const wrap=(heading,paragraph)=>'<div class="resort_commentary__body"><h2>'+heading+'</h2><p>'+paragraph+'</p></div>';
+ const text='Expect 5–9 inches overnight and another 1–3 Monday.';
+ const parsed=parseVailForecast(wrap('Sunday, December 20 at 3:30 PM',text),now);
+ assert.deepEqual(parsed.narrative.amounts,[{period:'Overnight',snow:'5–9',targetDate:'2026-12-20'},{period:'Monday',snow:'1–3',targetDate:'2026-12-21'}]);
+ assert.equal(parseVailForecast(wrap('Monday, December 20 at 3:30 PM',text),now).narrative,null);
+ assert.equal(parseVailForecast(wrap('Monday, December 21 at 3:30 PM',text),now).narrative,null);
+ assert.equal(parseVailForecast(wrap('Sunday, December 20 at 3:30 PM','We measured 5–9 inches overnight.'),now).narrative,null);
+ const windy=parseVailForecast(wrap('Sunday, December 20 at 3:30 PM','Expect 5–9 inches overnight and another 1–3 mph Monday.'),now);
+ assert.equal(windy.narrative.amounts.length,1);
+ const multi=parseVailForecast(wrap('Sunday, December 20 at 3:30 PM','Monday: Expect 2–4 inches overnight.'),now);
+ assert.deepEqual(multi.narrative.amounts,[{period:'Monday overnight',snow:'2–4',targetDate:'2026-12-21'}]);
+ assert.equal(parseVailForecast(wrap('Sunday, December 20 at 3:30 PM','Expect 1–2 inches overnight.</p><h2>Saturday, December 19 at 3:30 PM</h2><p>Expect 5–6 inches overnight.'),now).narrative,null);
+ const rollover=parseVailForecast(wrap('Thursday, December 31 at 3:30 PM','Friday: Expect 1 to 3 inches.'),new Date('2027-01-01T15:00:00Z'));
+ assert.equal(rollover.narrative.issuedAt,'2026-12-31T23:30:00.000Z');assert.equal(rollover.narrative.amounts[0].targetDate,'2027-01-01');
+});
+
+test('Vail widget calendar targets, update, cache and retrieval clocks stay independent',async()=>{
+ const {parseVailForecast}=await import('../worker/snow.js'),now=new Date('2026-12-31T12:00:00Z');
+ const widget={CurrentUpdated:'2026-12-31T02:00:00-08:00',LastCached:'2026-12-31T10:04:00Z',ForecastData:['2026-12-31','2027-01-01T00:00:00','2027-01-02T08:00:00Z','2027-02-30','2027-01-03T12:00:00'].map(Date=>({Date,SnowFallDayStandard:'5-9',SnowFallNightStandard:'0'}))};
+ const data=parseVailForecast('FR.forecasts = '+JSON.stringify([widget])+';',now).widget;
+ assert.deepEqual(data.days.map(d=>d.targetDate),['2026-12-31','2027-01-01','2027-01-02']);
+ assert.equal(data.issuedAt,null);assert.equal(data.sourceUpdatedAt,'2026-12-31T10:00:00.000Z');assert.equal(data.sourceCachedAt,'2026-12-31T10:04:00.000Z');assert.equal(data.observedAt,now.toISOString());
+ widget.CurrentUpdated='2026-12-31T02:00:00';assert.equal(parseVailForecast('FR.forecasts = '+JSON.stringify([widget])+';',now).widget.sourceUpdatedAt,null);
+ const {page}=await import('./page-harness.mjs'),a=page({now:now.toISOString()});await a.settle();
+ const html=a.run('resortForecastMarkup('+JSON.stringify({forecast:{widget:data}})+')');
+ assert.match(html,/Widget forecast issuance time unverified.*Source updated Dec 31.*Source cached Dec 31/);
+ assert.match(html,/Thu, Dec 31.*Fri, Jan 1.*Sat, Jan 2/);assert.doesNotMatch(html,/Wed, Dec 30/);
 });
