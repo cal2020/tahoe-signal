@@ -4907,7 +4907,7 @@ function buildGeoRecords(){
   if(!checkpointInRoadScope(p.route,p.name)||code==='R-0')continue;
   const at=checkpointTime(p),fresh=!supplementalState.chains?.failed&&mapFresh(chain.retrievedAt,30)&&mapFresh(at,30)&&knownCheckpoint.test(code);
   const closure=code==='RC',held=code==='HT',vehicleOnly=Object.hasOwn(truckTurnaroundLabels,code);
-  records.push({kind:'chains',name:p.route+' · '+p.name,label:(fresh?'':'Current status unknown · last listed: ')+(closure?'Road closed at this point':held?'Traffic held at this point':truckTurnaroundLabels[code]||code||'Unknown code')+' · '+(p.direction||'Direction not specified'),extra:p.description,known:fresh,closure,held,vehicleOnly,at,source:'https://quickmap.dot.ca.gov/',lat:p.lat,lon:p.lon,color:fresh?(closure?'#b84135':held?'#bf4e32':'#ad6a16'):'#586b70'});
+  records.push({kind:'chains',name:p.route+' · '+p.name,label:(fresh?'':'Current status unknown · last listed: ')+(closure?'Road closed at this point':held?'Traffic held at this point':truckTurnaroundLabels[code]||code||'Unknown code')+' · '+(p.direction||'Direction not specified'),extra:p.description,known:fresh,code,closure,held,vehicleOnly,at,source:'https://quickmap.dot.ca.gov/',lat:p.lat,lon:p.lon,color:fresh?(closure?'#b84135':held?'#bf4e32':'#ad6a16'):'#586b70'});
  }
  for(const p of geoMap.pavement?.points||[]){
   const fresh=!geoMap.pavementFailed&&mapFresh(geoMap.pavement?.retrievedAt,30)&&!p.stale&&mapFresh(p.observedAt,30),conditions=fresh&&!p.unavailable?p.conditions||[]:[],precip=fresh?p.precipitation:null;
@@ -4995,12 +4995,33 @@ function nvTrafficMapSummary(nv){
  const located=events.filter(i=>geoXY(i.lat,i.lon)).length;
  return events.length+' recent · '+located+' mapped · '+(events.length-located)+' list only'+caution;
 }
+// A cluster represents nearby source points, not a single road, direction or
+// continuous restriction. Keep closures/holds visible above chain/vehicle
+// markers even when publishers put several notices at the same coordinates.
+function clusterGeoRoadPoints(points){
+ const clusters=[],rank=r=>!r.known?0:r.closure?7:r.held?6:r.code==='R-3'?5:r.code==='R-2'?4:r.code==='R-1'?3:2;
+ const ordered=[...points.filter(r=>r.kind==='chains').sort((a,b)=>rank(b)-rank(a)),...points.filter(r=>r.kind!=='chains')];
+ for(const r of ordered){
+  const existing=clusters.find(c=>c.kind===r.kind&&(r.kind==='chains'||c.color===r.color)&&Math.hypot(c.x-r.x,c.y-r.y)<24);
+  if(existing)existing.items.push(r);else clusters.push({...r,items:[r]});
+ }
+ for(const c of clusters){
+  if(c.kind!=='chains'||c.items.length===1)continue;
+  const strongest=c.items.reduce((a,b)=>rank(b)>rank(a)?b:a);
+  const current=c.items.filter(r=>r.known).length,unknown=c.items.length-current;
+  c.name='Nearby checkpoint reports';
+  const subject=strongest.closure?'road closure':strongest.held?'traffic hold':strongest.code&&/^R-[123]$/.test(strongest.code)?strongest.code:'chain or vehicle restriction';
+  c.label=(current?'Includes current '+subject+' · '+current+' current':'No current checkpoint confirmed')+(unknown?' · '+unknown+' older or unknown':'')+(current&&c.items.some(r=>r.known&&r.vehicleOnly)&&!strongest.vehicleOnly?' · vehicle limits also reported':'')+' · Select for location and direction';
+  Object.assign(c,{color:strongest.color,known:strongest.known,closure:strongest.known&&strongest.closure,held:strongest.known&&strongest.held,vehicleOnly:strongest.known&&strongest.vehicleOnly});
+ }
+ return clusters;
+}
 function renderGeoMap(){if(!geoSupported)return;
  const root=tsq('#geoObservations');if(!root)return;
  geoMap.records=buildGeoRecords();const visible=geoMap.records.map((r,i)=>({...r,i,...geoXY(r.lat,r.lon)})).filter(r=>isGeoSnow(r)?geoMap.showMountains:r.kind==='traffic'?geoMap.showTraffic:geoMap.showRoads);
  // Group road points with adjacent markers instead of inventing a continuous snowy road.
  // Sensors with nothing usable stay in the list and count below, not as map clutter.
- const clusters=[];for(const r of visible.filter(r=>!isGeoSnow(r)&&(r.kind!=='pavement'||r.known||r.weatherSnow))){const existing=clusters.find(c=>c.kind===r.kind&&c.color===r.color&&Math.hypot(c.x-r.x,c.y-r.y)<24);if(existing)existing.items.push(r);else clusters.push({...r,items:[r]})}
+ const clusters=clusterGeoRoadPoints(visible.filter(r=>!isGeoSnow(r)&&(r.kind!=='pavement'||r.known||r.weatherSnow)));
  const vals=tsq('#snowGeoMap').getAttribute('viewBox').split(/\s+/).map(Number),box={x:vals[0],y:vals[1],width:vals[2],height:vals[3]},scale=box.width/680*(tsq('#snowGeoMap').getBoundingClientRect().width<450?1.16:1);
  const mountains=visible.filter(isGeoSnow).map(r=>({...r,items:[r]}));
  const focusPoint=geoMap.focus&&geoXY(geoMap.focus.lat,geoMap.focus.lon),obstacles=focusPoint?[...clusters,focusPoint]:clusters;
