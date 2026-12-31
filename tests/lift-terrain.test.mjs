@@ -102,3 +102,15 @@ test('foreground lift inventory and written operations share one Mt. Rose page r
  };
  try{const response=await site.fetch(new Request('https://site.test/api/lift-terrain'));assert.equal(response.status,200);const data=await response.json();assert.equal(pageReads,1);assert.ok(data.reports.find(r=>r.id==='rose'));}finally{globalThis.fetch=original;}
 });
+
+test('Mt. Rose source budgets allow observed slow responses without extending other resort timeouts or the 25-second foreground deadline',async()=>{
+ const {roseReportTransport}=await import('../worker/source-check.js');
+ const xml='https://skirose.com/feed/snow-report-xml',html='https://skirose.com/snow-report/',other='https://www.kirkwood.com/report';
+ const reads=[];const load=roseReportTransport(async (url,timeout)=>{reads.push([url,timeout]);return 'test'},7000);
+ await Promise.all([load(xml),load(html),load(other)]);await Promise.all([load(xml),load(html),load(other)]);
+ assert.deepEqual(reads,[[xml,18000],[html,18000],[other,7000],[xml,4000],[html,4000],[other,7000]]);
+ assert.throws(()=>load(xml),/budget exhausted/);
+ const next=roseReportTransport(async(url,timeout)=>timeout,8000);
+ assert.equal(await next(xml),18000);assert.equal(await next(other),8000);
+ assert.ok(18000+4000<25000);
+});
