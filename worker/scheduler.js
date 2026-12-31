@@ -96,3 +96,22 @@ export async function handleSiteScheduled(request,env,runLocal){
   return serviceJSON(await runLocal(local));
  }catch{return serviceJSON({error:'Protected Site scheduled check failed'},503)}
 }
+
+// A failed road/archive cycle must never retry delivery or suppress independent
+// weather, snow and operations coverage if their sources/storage still work.
+// Preserve the scheduler's original failure response; skip deliberate pause or
+// duplicate/in-progress invocations. Evidence is never an alert trigger.
+export async function runScheduledSourceChecks(runRoads,runPush,readEvidence){
+ let result,failed=false,roadError;
+ try{result=await runRoads()}catch(error){failed=true;roadError=error}
+ const accepted=!failed&&['ok','partial'].includes(result?.state);
+ if(accepted){
+  try{result.push=await runPush()}catch{result.push={state:'failed'}}
+ }
+ if(accepted||failed){
+  let evidence;try{evidence=await readEvidence()}catch{evidence={sourceChecks:{state:'unavailable'}}}
+  if(accepted&&evidence&&typeof evidence==='object')Object.assign(result,evidence);
+ }
+ if(failed)throw roadError;
+ return result;
+}
