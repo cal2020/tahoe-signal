@@ -81,3 +81,18 @@ test('the five newly published US-50 sections east of Fallon do not count as Tah
  const otherRoute={...eastern[0],roadway:'I-80'};
  for(const changed of [reused,newId,otherRoute])assert.match(compareNevada([...segments,changed],[row],app,now).issues.join(' '),/unclassified official segment/);
 });
+
+test('four Dec 31 east-Carson US-50 segments are excluded only for their reviewed exact endpoints and route',async()=>{
+ const {parseNevadaRoads}=await import('../worker/observations.js');
+ const eastern=[
+  [79679,'From Arrowhead Dr to SR-341 (Geiger Grade Rd))'],
+  [79680,'From SR-341 (Geiger Grade Rd) to River St (Dayton, Nevada)'],
+  [79681,'From River St (Dayton, Nevada) to Flowery Ave (Dayton, Nevada)'],
+  [79682,'From I-580 to Arrowhead Dr']
+ ].map(([id,description])=>({id,area:'Reno',roadway:'US-50',description,lastUpdated:'12/31/26, 1:41 PM',primaryCondition:'No Report',secondaryConditions:[]}));
+ const app=make(),r=compareNevada([...segments,...eastern],[row],app,now);
+ assert.equal(r.status,'nevada-listing-agreement-verified');assert.equal(r.segmentsTotal,7);
+ const west={...segments[1],description:'California border to Glenbrook'};
+ assert.deepEqual(parseNevadaRoads('US-50',{data:[west,...eastern],recordsFiltered:5},now).map(s=>s.id),[String(west.id)]);
+ for(const changed of [{...eastern[3],description:'From I-580 to Spooner Summit'},{...eastern[1],id:79683},{...eastern[0],roadway:'I-80'}])assert.match(compareNevada([...segments,changed],[row],app,now).issues.join(' '),/unclassified official segment/);
+});
