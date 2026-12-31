@@ -459,3 +459,16 @@ test('durable road coverage keeps alternate official checkpoint source without c
  assert.equal(row(r,'80').evidence.pointTimes.baxter,'2026-12-28T19:16:00.000Z');
  assert.equal(row(r,'80').evidence.pointsVerified,true);
 });
+
+test('the background reconciler preserves an opposite and simultaneous hold against a directional bulletin release',t=>{
+ clock(t);
+ const road=bulletin('80','report','**For Eastbound Traffic:\nTraffic is no longer being held at Truckee (Nevada Co) at 1117 hrs on 12/28/26');
+ const ht=(id,direction,recordTime,name='Truckee')=>({id,route:'I-80',status:'HT',name,direction,recordTime:{recordDate:'2026-12-28',recordTime}});
+ const feed=checkpoints(now,[ht('earlier-east','East','11:16:00'),ht('same-east','East','11:17:00'),ht('earlier-west','West','11:16:00'),ht('different-place','East','11:16:00','East Truckee')]);
+ const r=row(roadSnapshot([road],feed,chp()),'80');
+ assert.equal(r.status,'hold');assert.equal(r.evidence.conflict,true);
+ assert.ok(!Object.hasOwn(r.evidence.pointTimes,'earlier-east'));
+ for(const id of ['same-east','earlier-west','different-place'])assert.ok(Object.hasOwn(r.evidence.pointTimes,id),id);
+ assert.match(r.report,/HT · West · Truckee/);
+ assert.match(r.report,/HT · East · East Truckee/);
+});
