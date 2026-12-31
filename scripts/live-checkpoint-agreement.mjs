@@ -72,16 +72,22 @@ export function compareCheckpoints(districtReads,app,now=Date.now()){
  const appRows=arr(app?.points),byId=new Map(),duplicates=[];
  for(const p of appRows){const id=String(p?.id??'');if(!id||byId.has(id))duplicates.push(id);else byId.set(id,p)}
  const extras=appRows.filter(p=>!expected.has(String(p?.id??''))).map(p=>({id:p?.id,route:p?.route,name:p?.name,state:outOfScope.has(String(p?.id??''))?'outside-reviewed-corridor':'unclassified-app-row'}));
+ // A retrieved app envelope may explicitly report one or both districts
+ // unavailable. That is a coverage failure, distinct from a parser silently
+ // omitting a row in a successfully acquired district. Never mark either as
+ // cleared. Preserve the original publisher/transport evidence in the receipt.
+ const appDistricts=arr(app?.districts).map(d=>({district:d.district,unavailable:d.unavailable===true,count:Number.isInteger(d.count)?d.count:null}));
+ const unavailableDistricts=new Set(appDistricts.filter(d=>d.unavailable).map(d=>d.district));
  const results=[...expected].map(([id,r])=>{
   const a=byId.get(id),c=r.cc;
-  return {id,route:c.location.route,name:c.location.locationName,direction:c.location.direction,status:c.statusData?.status??null,recordTime:rawClock(c.recordTimestamp),state:rowState(r,a,now)};
+  return {id,route:c.location.route,name:c.location.locationName,direction:c.location.direction,status:c.statusData?.status??null,recordTime:rawClock(c.recordTimestamp),state:unavailableDistricts.has(r.district)?'app-district-unavailable':rowState(r,a,now)};
  });
  const routeCounts=Object.fromEntries(routeKeys.map(route=>{const rows=results.filter(r=>r.route===route);return [route,{expected:rows.length,matched:rows.filter(r=>r.state==='matched-source').length}]}));
  const retrieved=Date.parse(app?.retrievedAt),appFresh=Number.isFinite(retrieved)&&retrieved<=now+60000&&now-retrieved<=30*60000;
  const verified=appFresh&&routeKeys.every(r=>routeCounts[r].expected>0&&routeCounts[r].matched===routeCounts[r].expected)&&!extras.length&&!duplicates.length&&!unclassified.length&&!invalid.length&&!failedDistricts.length;
  return {status:verified?'checkpoint-source-agreement-verified':'checkpoint-source-agreement-incomplete',
   scope:'Independent in-service checkpoint inventory, direction, coordinates, exact record clock, status and issue clock only; no end-to-end route clearance or highway bulletin claim.',
-  checkedAt:new Date(now).toISOString(),appRetrievedAt:app?.retrievedAt??null,appFresh,matched:results.filter(r=>r.state==='matched-source').length,total:results.length,routeCounts,failedDistricts,duplicates,invalid,unclassified,extras,
+  checkedAt:new Date(now).toISOString(),appRetrievedAt:app?.retrievedAt??null,appFresh,matched:results.filter(r=>r.state==='matched-source').length,total:results.length,routeCounts,failedDistricts,appDistricts,duplicates,invalid,unclassified,extras,
   discrepancies:results.filter(r=>r.state!=='matched-source')};
 }
 export async function checkLiveCheckpointAgreement({fetcher=fetch,origin=ORIGIN,clock=Date.now}={}){
