@@ -4613,6 +4613,14 @@ function layoutGeoSnow(points,roads,box,scale=1){
  }
  return placed;
 }
+function nvTrafficMapSummary(nv){
+ const groups=[...(nv?.data?.groups||[]),nv?.data?.approach88].filter(Boolean);
+ if(!groups.length||nv.failed||!mapFresh(nv.data.retrievedAt,15)||nv.data.coverage?.incidents?.unavailable||groups.some(g=>!mapFresh(g.incidentsAt,15)||!Array.isArray(g.incidents)))return 'Traffic list unavailable or stale';
+ const events=groups.flatMap(g=>nvActiveEvents(g,false));
+ if(!events.length)return 'No recent updates';
+ const located=events.filter(i=>geoXY(i.lat,i.lon)).length;
+ return events.length+' recent · '+located+' mapped · '+(events.length-located)+' list only';
+}
 function renderGeoMap(){if(!geoSupported)return;
  const root=tsq('#geoObservations');if(!root)return;
  geoMap.records=buildGeoRecords();const visible=geoMap.records.map((r,i)=>({...r,i,...geoXY(r.lat,r.lon)})).filter(r=>isGeoSnow(r)?geoMap.showMountains:r.kind==='traffic'?geoMap.showTraffic:geoMap.showRoads);
@@ -4633,7 +4641,7 @@ function renderGeoMap(){if(!geoSupported)return;
    const active=nvActiveEvents(g,false),older=nvPastEvents(g,false);
    return active.map(i=>nvEventMarkup(i,g.route)).join('')+(older.length?'<details><summary>'+esc(nvDisplay(g.route))+' · '+older.length+' older listing(s), impact unverified</summary>'+older.map(i=>nvEventMarkup(i,g.route)).join('')+'</details>':'');
   }).join(''):'';
-  wxSet('mapTrafficList','<h3>Traffic &amp; incidents</h3><p>Incident pins use reported coordinates only. Other reports remain in the list. Live speed and congestion: <a href="https://quickmap.dot.ca.gov/" target="_blank" rel="noopener">Caltrans QuickMap</a> · <a href="https://www.nvroads.com/" target="_blank" rel="noopener">Nevada 511 map</a>.</p><details id="mapTrafficCA"><summary>California incidents'+(chpFresh?' · '+(chp.incidents||[]).length+' listed':' · unavailable')+'</summary>'+ (ca||'<p>No current incident details returned. Not an all-clear.</p>')+'</details><details id="mapTrafficNV"><summary>Nevada traffic events'+(nvFresh?' · check listed events':' · unavailable')+'</summary>'+(nevada||'<p>No current event details returned. Not an all-clear.</p>')+'</details>');
+  wxSet('mapTrafficList','<h3>Traffic &amp; incidents</h3><p>Incident pins use reported coordinates only. Other reports remain in the list. Live speed and congestion: <a href="https://quickmap.dot.ca.gov/" target="_blank" rel="noopener">Caltrans QuickMap</a> · <a href="https://www.nvroads.com/" target="_blank" rel="noopener">Nevada 511 map</a>.</p><details id="mapTrafficCA"><summary>California incidents'+(chpFresh?' · '+(chp.incidents||[]).length+' listed':' · unavailable')+'</summary>'+ (ca||'<p>No current incident details returned. Not an all-clear.</p>')+'</details><details id="mapTrafficNV"><summary>Nevada traffic events'+(' · '+esc(nvTrafficMapSummary(nv)))+'</summary>'+(nevada||'<p>No current event details returned. Not an all-clear.</p>')+'</details>');
  }
  const list=tsq('#mapReportList');list.innerHTML=visible.map(r=>'<button type="button" data-map-reports="'+r.i+'"><strong>'+esc(r.name)+'</strong> · '+esc(r.label)+'<small>'+(r.kind==='snowfall'?'Issued ':r.kind==='pastSnowfall'?'Report updated ':'Observed ')+esc(dateTime(r.at))+(r.kind==='snowfall'?' · '+esc(mapWindow(r.window)):'')+(r.extra?' · '+esc(r.extra):'')+'</small></button>').join('')||'<p>Waiting for source observations.</p>';
  const st=geoMap.records.filter(r=>isGeoSnow(r)&&r.known).length,cp=geoMap.records.filter(r=>r.kind==='chains'&&r.known).length,pav=geoMap.records.filter(r=>r.kind==='pavement'&&r.known).length,unknown=geoMap.records.filter(r=>r.kind==='pavement'&&!r.known).length;

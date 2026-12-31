@@ -351,14 +351,50 @@ function mergeNVSegments(segments,extra){
  }
  return [...merged.values()];
 }
+// A developer event can locate an existing public listing, never create or
+// renew it. List timestamps have minute precision and API times use seconds.
+function locateNVEvents(incidents,traffic,events){
+ if(!Array.isArray(events)||events.length>5000)return null;
+ const index=rows=>{
+  const unique=new Map();
+  for(const row of rows){
+   const id=String(row?.ID??row?.DT_RowId??row?.id);
+   unique.set(id,unique.has(id)?null:row);
+  }
+  return unique;
+ };
+ const listings=index(traffic||[]),points=index(events);
+ const direction=s=>String(s||'').toLowerCase().replace(/bound$/,'');
+ let matched=0;
+ for(const i of incidents){
+  if(i.stale||i.laneConflict||Number.isFinite(i.lat))continue;
+  const p=points.get(i.id),r=listings.get(i.id);
+  if(!p||!r||!Number.isSafeInteger(p.ID)||!r.sourceId||p.SourceId!==String(r.sourceId)||!r.source||p.Organization!==r.source)continue;
+  if(p.RoadwayName!==r.roadwayName||!r.direction||direction(p.DirectionOfTravel)!==direction(r.direction)||p.IsFullClosure!==r.isFullClosure)continue;
+  if(!Number.isSafeInteger(p.LastUpdated)||Math.floor(p.LastUpdated/60)!==Math.floor(Date.parse(i.observedAt)/60000))continue;
+  const {Latitude:lat,Longitude:lon}=p;
+  if(!Number.isFinite(lat)||!Number.isFinite(lon)||lat<38.3||lat>39.7||lon< -120.2||lon> -119.5)continue;
+  Object.assign(i,{lat,lon,pointSource:'Nevada 511 event'});matched++;
+ }
+ return matched;
+}
 export async function fetchNVEvidence(fetchJSON,db=null,now=Date.now(),developerKey=null){
  const get=async name=>{try{return await nvList(fetchJSON,name)}catch{return null}};
  const developer=async()=>{
   if(!developerKey)return null;
   try{const url=new URL('https://www.nvroads.com/api/v3/get/roadconditions');url.searchParams.set('key',developerKey);url.searchParams.set('format','json');return parseNVDeveloper(await fetchJSON(url.href))}catch{return null}
  };
- const [rows,traffic,weather,warnings,developerRows]=await Promise.all([...['RoadConditions','traffic','WeatherStations'].map(get),Promise.resolve().then(()=>fetchJSON(warningSource)).catch(()=>null),developer()]);
+ const getPoints=async()=>{
+  if(!developerKey)return null;
+  try{
+   const url=new URL('https://www.nvroads.com/api/v2/get/event');
+   url.searchParams.set('key',developerKey);url.searchParams.set('format','json');
+   return await fetchJSON(url.href);
+  }catch{return null}
+ };
+ const [rows,traffic,weather,warnings,developerRows,events]=await Promise.all([...['RoadConditions','traffic','WeatherStations'].map(get),Promise.resolve().then(()=>fetchJSON(warningSource)).catch(()=>null),developer(),getPoints()]);
  const incidents=parseNVEvents(traffic||[],now),stations=parseNVWeather(weather||[],now);
+ const matchedPoints=locateNVEvents(incidents,traffic,events);
  const retrievedAt=new Date(now).toISOString();
  const groupFor=async route=>{
   let segments=[],retrievalMode='regional list';
@@ -447,7 +483,7 @@ export async function fetchNVEvidence(fetchJSON,db=null,now=Date.now(),developer
  for(const g of allGroups)g.previous=history.prior.filter(p=>p.route===g.route&&!values.some(v=>v.key===p.key));
  return {groups,approach88,retrievedAt,source:nvRoadSite,historyAvailable:history.available&&inventory.available,trafficHistoryAvailable:trafficHistory.available,developerApi:!developerKey?'not configured':developerRows?'available':'unavailable',coverage:{
   roads:Object.fromEntries(groups.map(g=>[g.route,{...g.counts,unavailable:g.unavailable,latest:g.segments.filter(s=>s.observedAt&&!/^(no report|unknown|unavailable)$/i.test(s.status)).map(s=>s.observedAt).sort().at(-1)||null}])),
-  incidents:{source:nvEventSite,unavailable:!traffic,current:incidents.filter(i=>!i.stale).length,unverified:incidents.filter(i=>i.stale).length},
+  incidents:{source:nvEventSite,matchedPoints,unavailable:!traffic,current:incidents.filter(i=>!i.stale).length,unverified:incidents.filter(i=>i.stale).length},
   weather:{source:nvWeatherSite,unavailable:!weather,current:stations.filter(s=>!s.stale).length,total:stations.length}
  }};
 }
