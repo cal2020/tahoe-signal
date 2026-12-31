@@ -87,3 +87,33 @@ test('changing the ski date or automatic evening rollover resets all date-bound 
  assert.equal(app.run('tripBudget.drive'),'');assert.equal(app.run('tripBudget.delay'),'');assert.equal(app.run('dayPlan.arrival'),'');
  set(app,'drive','175');set(app,'date','2027-01-01');assert.equal(app.run('tripBudget.drive'),'175');
 });
+
+test('2026 Census place recognition suggests conservative regional corridors without sending an address',async()=>{
+ const app=page({now});await app.settle();
+ assert.equal(app.run('tripCensusPlaces.length'),1760);
+ set(app,'origin','100 Example St, Sonoma, CA 95476');
+ assert.match(app.run('tripOriginExplanation()'),/Recognized Sonoma, CA · Census place match \(not exact address\).*From the west/);
+ assert.deepEqual(plain(app.run("tripCorridors('northstar','village',tripChoices.approach)")),['80','267']);
+ assert.match(app.run("tripOriginOptions('sonom')"),/Sonoma, CA/);
+ set(app,'origin','Spanish Springs, NV');
+ assert.match(app.run('tripOriginExplanation()'),/Recognized Spanish Springs, NV.*Reno \/ Carson/);
+ assert.deepEqual(plain(app.run("tripCorridors('heavenly','stage',tripChoices.approach)")),['I-580','US-50','SR-207']);
+ set(app,'origin','Tahoma, CA');
+ assert.match(app.run('tripOriginExplanation()'),/Recognized Tahoma, CA.*Lake Tahoe/);
+ const south=plain(app.run("tripCorridors('heavenly','ca',tripChoices.approach)"));
+ for(const id of ['50','89','28','US-50','SR-28'])assert.ok(south.includes(id),id+' missing');
+});
+test('Census recognition never silently guesses an ambiguous or distant city or inherits a prior approach',async()=>{
+ const app=page({now});await app.settle();
+ set(app,'origin','Sonoma, CA');assert.equal(app.run('tripChoices.approach'),'west');
+ for(const city of ['Grass Valley','Mountain View, CA','Verdi']){
+  set(app,'origin',city);assert.equal(app.run('tripChoices.approach'),'');
+  assert.match(app.run('tripOriginExplanation()'),/Multiple Census places match/);
+ }
+ set(app,'origin','Grass Valley, CA');assert.equal(app.run('tripChoices.approach'),'west');
+ set(app,'origin','Grass Valley, NV');assert.equal(app.run('tripChoices.approach'),'');assert.match(app.run('tripOriginExplanation()'),/Recognized Grass Valley, NV.*No automatic corridor/);
+ set(app,'origin','Los Angeles, CA');assert.equal(app.run('tripChoices.approach'),'');
+ assert.match(app.run('tripOriginExplanation()'),/Recognized Los Angeles, CA.*No automatic corridor/);
+ assert.deepEqual(plain(app.run("tripCorridors('northstar','village',tripChoices.approach)")),[]);
+ set(app,'origin','Bend, OR');assert.match(app.run('tripOriginExplanation()'),/City not recognized/);
+});
