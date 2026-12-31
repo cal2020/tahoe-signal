@@ -53,3 +53,7 @@ test('published base addresses and an entered exact lot stay paired for directio
  assert.equal(dest('heavenly','boulder').kind,'official');
  assert.equal(p.run('tripChoices.parkingTarget'),'');
 });
+test('Vehicle weight and towing exceptions stay distinct from directional and access closures',()=>{
+ for(const s of ['Closed to vehicles over 10,000 pounds','Closed to all vehicles towing trailers','No traffic restrictions. No vehicles over 26,000 pounds','Right lane closed due to snow','WB off-ramp closed'])assert.equal(routeStatus(s),'advisory',s);
+ for(const s of ['Open only to residents','Travel restricted to emergency vehicles only','I-80 westbound closed due to snow','WB I-80 closed','Both lanes closed','Closed to all vehicles except trucks','Closed to trucks; eastbound closed due to snow'])assert.equal(routeStatus(s),'closure',s);
+});

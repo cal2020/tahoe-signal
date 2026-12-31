@@ -81,6 +81,7 @@ test('vehicle-specific and shoulder closures cannot suppress an independent full
  assert.equal(truck.vehicleOnly,true);assert.equal(truck.fullClosure,false);
  assert.equal(parse('Closed to trucks. Highway closed at Verdi.').fullClosure,true);
  assert.equal(parse('Road closed to all traffic except trucks').fullClosure,true);
+ for(const s of ['Closed to vehicles over 10,000 lbs','Closed to all vehicles towing trailers']){assert.equal(parse(s).vehicleOnly,true);assert.equal(parse(s).fullClosure,false)}
  assert.equal(parse('Road closed to trucks','All lanes blocked, shoulder open').fullClosure,true);
  assert.equal(parse('Shoulder closed','Right shoulder closed').fullClosure,false);
  assert.equal(parse('All lanes reopened').fullClosure,false);
