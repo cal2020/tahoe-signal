@@ -1,3 +1,4 @@
+import {PATROL_ROUTES} from './nevada-patrol.js';
 import {retainCheckpointReceipts} from './road-policy.js';
 import {latestForecastSweep} from './forecast-history.js';
 import {latestResortHour} from './ski-day.js';
@@ -249,7 +250,7 @@ async function recentMonitorChanges(db){
   firstSQL(db,'SELECT started,finished,status,detail FROM monitor_runs WHERE finished IS NOT NULL ORDER BY started DESC LIMIT 1')]);
  const latest=[...roads,...resorts].sort((a,b)=>b.time.localeCompare(a.time));
  if(!run)return {latest,lastRun:null,hourly,forecastSweep,retrievedAt};
- let gaps=[],gapSources={},resortGaps=[],changes=null,comparisonComplete=false,approach88=null,approach88Missing=false,chpCheck=null;
+ let gaps=[],gapSources={},resortGaps=[],changes=null,comparisonComplete=false,approach88=null,approach88Missing=false,chpCheck=null,nevadaPatrol=null;
  try{
   const d=JSON.parse(run.detail);
   gaps=MONITORED_ROADS.filter(id=>[d?.unavailableRoads,d?.incomplete].some(list=>Array.isArray(list)&&list.includes(id)));
@@ -273,6 +274,8 @@ async function recentMonitorChanges(db){
     .map(c=>({center:c.center,name:names[c.center],status:c.status,reason:c.reason,mobileStatus:c.mobileStatus,mobileReason:c.mobileReason,mobileCheck:pickCheck(c.mobileCheck),sourceMode:c.sourceMode})),
     dispatchCheck:pickCheck(d.coverage.chpDispatchCheck)};
   }
+  const p=d?.coverage?.nevadaPatrol;
+  if(p&&['current','stale','unavailable'].includes(p.status)&&Number.isFinite(Date.parse(p.checkedAt)))nevadaPatrol={status:p.status,checkedAt:p.checkedAt,listingAt:Number.isFinite(Date.parse(p.listingAt))?p.listingAt:null,total:Number.isSafeInteger(p.total)&&p.total>=0&&p.total<=500?p.total:null,counts:Object.fromEntries(PATROL_ROUTES.filter(r=>Number.isSafeInteger(p.counts?.[r])&&p.counts[r]>=0&&p.counts[r]<=500).map(r=>[r,p.counts[r]]))};
   const a=d?.coverage?.approach88;
   approach88Missing=d?.coverage?.approach88Missing===true&&!a;
   if(a&&typeof a.report==='string'&&Number.isFinite(Date.parse(a.checkedAt)))approach88={
@@ -287,5 +290,5 @@ async function recentMonitorChanges(db){
   comparisonComplete=run.status==='ok'&&!gaps.length&&!resortGaps.length&&!approach88Missing&&changes!==null&&d?.comparisonComplete===true;
  }catch{}
  const {started,finished,status}=run;
- return {latest,lastRun:{started,finished,status,gaps,gapSources,resortGaps,changes,comparisonComplete,approach88,approach88Missing,chpCheck},hourly,forecastSweep,retrievedAt};
+ return {latest,lastRun:{started,finished,status,gaps,gapSources,resortGaps,changes,comparisonComplete,approach88,approach88Missing,chpCheck,nevadaPatrol},hourly,forecastSweep,retrievedAt};
 }
