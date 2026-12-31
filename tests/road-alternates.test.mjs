@@ -120,3 +120,16 @@ test('shared physical signs disagreeing at the same observed time remain dispute
  const other={...g,route:'SR-207',rows:[{...rows[0],phases:['US-50 AND SR-207 CLOSED']}]};
  const result=hourlyRoadSigns([g,other],checkedAt);assert.deepEqual(result[1].sameClockConflictIds,[sign.DT_RowId]);assert.deepEqual(result[3].sameClockConflictIds,[sign.DT_RowId]);
 });
+
+test('generic eastern Nevada signs stay outside the return corridor while explicit western restrictions are preserved',()=>{
+ const east={...sign,name:'I-80 EB MM21.0 (near Lockwood)',message:'WINTER DRIVING CONDITIONS REDUCE SPEED',message2:''};
+ assert.deepEqual(nvSigns('I-80',list(east),now),[]);
+ const rock={...east,name:'I-80 EB MM16 (W of Rock)'};
+ assert.deepEqual(nvSigns('I-80',list(rock),now),[]);
+ const fernley={...east,name:'I-80 WB MM0.7 (near Fernley)',message:'I-80 CLOSED TO ALL TRUCKS AT CA/NV STATE LINE'};
+ assert.equal(nvSigns('I-80',list(fernley),now).length,1);
+ assert.equal(nvSigns('I-80',list({...east,name:'I-80 WB MM11.6 (E of McCarran)'}),now).length,1);
+ const dayton={...sign,name:'US-50 EB near Dayton',message:'WINTER DRIVING CONDITIONS REDUCE SPEED',message2:''};
+ assert.deepEqual(nvSigns('US-50',list(dayton),now),[]);
+ assert.equal(nvSigns('US-50',list({...dayton,message:'CHAINS REQUIRED US-50 OVER ECHO SUMMIT'}),now).length,1);
+});

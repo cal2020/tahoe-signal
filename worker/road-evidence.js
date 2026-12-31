@@ -480,6 +480,21 @@ async function readNVDeveloper(fetchJSON,db,now,key){
 }
 // Signs can describe an intersecting road. Keep every phase and the posting
 // location together. Never use a sign to clear or refresh a segment.
+function scopedSign(route,place,text){
+ // Generic local advice applies only to the posted location. A sign farther
+ // east may explicitly describe a westbound state-line restriction; keep
+ // that message, not the weather on the unrelated eastern stretch.
+ if(route==='I-80'){
+  const namedWest=/Gold Ranch|(?:CA|California)\s*[/–-]\s*(?:NV|Nevada)\s*state line|(?:CA|California|Nevada) state line|west of Reno|Verdi|Boomtown|Donner|Truckee|Mogul|Garson|Cabela/i.test(text);
+  const postedWest=!/Fernley|Lockwood|Mustang|(?:W|E) of Rock|Sparks|Patrick|USA Parkway|Pyramid/i.test(place)&&/Verdi|Gold Ranch|Boomtown|Cabela|Garson|Mogul|Robb|Keystone|Virginia St|Wells Ave|McCarran|Stoker|Evans|I-580|Downtown Reno|West Reno|state line/i.test(place);
+  return namedWest||postedWest;
+ }
+ if(route==='US-50'){
+  return /Echo Summit|Kingsbury|Stateline|South Lake Tahoe|Spooner Summit|Glenbrook|Cave Rock|Zephyr|SR-207|SR-28/i.test(text)||
+   !/Dayton|Silver Springs|Fallon|Stagecoach|Mound House|east of Carson/i.test(place)&&/Stateline|Tahoe|Round Hill|Kingsbury|Spooner|Glenbrook|Cave Rock|Zephyr|Carson|W of US-395|US-395.*west|SR-207|SR-28|Kahle/i.test(place);
+ }
+ return true;
+}
 export function nvSigns(route,body,now){
  if(!evidenceRoutes.includes(route)||!Array.isArray(body?.data)||body.recordsFiltered!==body.data.length||body.data.length>100)throw Error('Incomplete sign list');
  const seen=new Set(),rows=[];
@@ -498,7 +513,7 @@ export function nvSigns(route,body,now){
   // a message applies. If the phases name a highway, use those references.
   const named=/(?:^|[^A-Z0-9])(?:I|US|SR|NV)[- ]?\d+(?![A-Z0-9])/i.test(text);
   const posted=new RegExp('^'+route.replace('-','[- ]?')+'(?![A-Z0-9])','i').test(place);
-  if(!place||!(target.test(text)||!named&&posted)||!/chain|snow|ice\b|icy|winter|truck|clos|block|hold|delay|wind|flood|crash|prohib|restrict|traction|tire|avalanche|fog|visibility/i.test(text))continue;
+  if(!place||!(target.test(text)||!named&&posted)||!scopedSign(route,place,text)||!/chain|snow|ice\b|icy|winter|truck|clos|block|hold|delay|wind|flood|crash|prohib|restrict|traction|tire|avalanche|fog|visibility/i.test(text))continue;
   rows.push({id,place,direction:direction==='Unknown'?'':direction,phases,observedAt});
  }
  return rows;
