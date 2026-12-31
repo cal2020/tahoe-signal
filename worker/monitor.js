@@ -50,7 +50,7 @@ export async function runMonitor(env,fetchRoads,fetchResorts=null){
    (SELECT new_status FROM road_events WHERE road=s.road AND time=s.changed ORDER BY rowid DESC LIMIT 1)
    END AS verified_status FROM road_state s WHERE s.road IN (${roadSlots})`,...MONITORED_ROADS);
   const result=roadResult.value,oldRoads=new Map(previousRoads.map(r=>[r.road,{...r,status:r.verified_status||r.status}])),writes=[];
-  let changes=0;const failed=[];
+  let changes=0;const failed=[],comparedRoads=new Set();
   for(let road of result.roads){
    if(!Object.hasOwn(CORRIDOR_NAMES,road.id))continue;
    const old=oldRoads.get(road.id);
@@ -69,6 +69,8 @@ export async function runMonitor(env,fetchRoads,fetchResorts=null){
     road={...road,report:[road.report,...missing.map(s=>priorRestriction+s)].join('\n')};
     if(!result.incomplete?.includes(road.id))result.incomplete=[...(result.incomplete||[]),road.id];
    }
+   const previous=previousRoads.find(r=>r.road===road.id);
+   if(previous&&previous.status!=='unavailable'&&!missing.length&&Number.isFinite(Date.parse(previous.observed))&&Date.parse(road.fetchedAt)>=Date.parse(previous.observed)&&Date.parse(road.fetchedAt)-Date.parse(previous.observed)<=600000)comparedRoads.add(road.id);
    const hash=await hashReport(road.report);
    const previousScoped=old?.report?.startsWith('[')?scopedRoadReport(road.id,old.report):null;
    if(coverageOnly(old,road)||previousScoped&&await hashReport(previousScoped.report)===hash){writes.push(db.prepare('UPDATE road_state SET hash=?,status=?,report=?,observed=?,source=? WHERE road=?').bind(hash,road.status,road.report,road.fetchedAt,road.source,road.id));continue}
@@ -89,7 +91,8 @@ export async function runMonitor(env,fetchRoads,fetchResorts=null){
   const partial=failed.length||result.incomplete?.length||resortSummary.failed.length;
   await queueSubscriberEvents(env,cfg);
   const mail=await flushOutbox(env);
-  const detail=JSON.stringify({changes,unavailableRoads:failed,coverage:result.coverage,incomplete:result.incomplete,resorts:resortSummary,trigger:env.MONITOR_TRIGGER||'manual',email:{state:mail.state,accepted:mail.accepted,budget:mail.budget||null},storage:{requests:db.__d1Budget.used+2,requestLimit:db.__d1Budget.limit,measured:db.__d1Budget.measured,rowsRead:db.__d1Budget.measured?db.__d1Budget.rowsRead:null,rowsWritten:db.__d1Budget.measured?db.__d1Budget.rowsWritten:null,measurementScope:'Source, fanout and delivery work; row totals exclude final receipt and lease cleanup'}});
+  const comparisonComplete=!partial&&MONITORED_ROADS.every(id=>comparedRoads.has(id))&&resortSummary.comparisonComplete===true;
+  const detail=JSON.stringify({changes,comparisonComplete,unavailableRoads:failed,coverage:result.coverage,incomplete:result.incomplete,resorts:resortSummary,trigger:env.MONITOR_TRIGGER||'manual',email:{state:mail.state,accepted:mail.accepted,budget:mail.budget||null},storage:{requests:db.__d1Budget.used+2,requestLimit:db.__d1Budget.limit,measured:db.__d1Budget.measured,rowsRead:db.__d1Budget.measured?db.__d1Budget.rowsRead:null,rowsWritten:db.__d1Budget.measured?db.__d1Budget.rowsWritten:null,measurementScope:'Source, fanout and delivery work; row totals exclude final receipt and lease cleanup'}});
   await runSQL(db,'UPDATE monitor_runs SET finished=?,status=?,detail=? WHERE id=?',new Date().toISOString(),partial?'partial':'ok',detail,id);
   return {state:partial?'partial':'ok',changes,unavailableRoads:failed,...(result.incomplete?{incomplete:result.incomplete}:{}),resorts:resortSummary,email:mail};
  }catch(e){
@@ -179,11 +182,16 @@ async function recentMonitorChanges(db){
   firstSQL(db,'SELECT started,finished,status,detail FROM monitor_runs WHERE finished IS NOT NULL ORDER BY started DESC LIMIT 1')]);
  const latest=[...roads,...resorts].sort((a,b)=>b.time.localeCompare(a.time));
  if(!run)return {latest,lastRun:null,retrievedAt};
- let gaps=[];
+ let gaps=[],resortGaps=[],changes=null,comparisonComplete=false;
  try{
   const d=JSON.parse(run.detail);
   gaps=MONITORED_ROADS.filter(id=>[d?.unavailableRoads,d?.incomplete].some(list=>Array.isArray(list)&&list.includes(id)));
+  const failures=Array.isArray(d?.resorts?.failed)?d.resorts.failed:[];
+  resortGaps=Object.keys(RESORTS).flatMap(id=>['lifts','operations'].filter(k=>failures.includes(id+':'+k)).map(k=>id+':'+k));
+  if(failures.includes('resort-sources'))resortGaps.push('resort-sources');
+  if(Number.isSafeInteger(d?.changes)&&d.changes>=0)changes=d.changes;
+  comparisonComplete=run.status==='ok'&&!gaps.length&&!resortGaps.length&&changes!==null&&d?.comparisonComplete===true;
  }catch{}
  const {started,finished,status}=run;
- return {latest,lastRun:{started,finished,status,gaps},retrievedAt};
+ return {latest,lastRun:{started,finished,status,gaps,resortGaps,changes,comparisonComplete},retrievedAt};
 }

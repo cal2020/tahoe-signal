@@ -1097,7 +1097,7 @@ function normaliseEvent(e){let isResort=e.road.startsWith('resort:'),kind=e.kind
 
 function eventMarkup(e){const near=typeof focusEventMatch==='function'&&focusEventMatch(e);return '<div class="event'+(near?' focus-relevant':'')+'"><span class="event-dot '+(e.to==='closure'?'red':e.to==='chains'||e.to==='advisory'?'amber':'')+'"></span><div class="event-body"><p>'+esc(e.text)+'</p>'+(e.updates?.length?'<div class="signal-update">'+e.updates.slice(0,6).map(line=>'<div>'+chpIncidentView(line)+'</div>').join('')+(e.updates.length>6?e.serverId?'<small>+'+(e.updates.length-6)+' more in full comparison</small>':'<details><summary>Show '+(e.updates.length-6)+' more</summary>'+e.updates.slice(6).map(line=>'<div>'+chpIncidentView(line)+'</div>').join('')+'</details>':'')+'</div>':'')+(near?'<span class="focus-marker">Focus area</span>':'')+'<small>'+(e.initial?'Initial archived reference':e.sourceLabel||'Caltrans report changed')+' · '+time(e.time)+' PT'+(e.published?' · published '+dateTime(e.published):'')+'</small>'+(e.serverId?'<br><button class="textlink" data-compare="'+esc(e.serverId)+'">Full comparison</button>':'')+'</div><span class="event-time">'+ago(e.time)+'</span></div>'}
 let latestRead=null;
-async function loadLatestSignal(force=false){if(document.hidden||!['overview','weather'].includes(state.view)||latestRead||(!force&&state.latestCheckedAt&&Date.now()-state.latestCheckedAt<300000))return;state.latestLoading=true;renderHistory();latestRead=(async()=>{try{const until=new Date(),since=new Date(+until-10*60000);const response=await fetch('/api/monitor/latest',{signal:AbortSignal.timeout(15000)});if(!response.ok)throw Error();const d=await response.json();if(!Array.isArray(d.latest))throw Error();state.latestRaw=d.latest;state.latestServerEvents=d.latest.filter(e=>!['baseline','lift-baseline','operations-baseline'].includes(e.kind)).map(normaliseEvent);state.latestObserved=d.lastRun?.finished||null;state.latestStatus=d.lastRun?.status||null;state.latestGaps=Array.isArray(d.lastRun?.gaps)?d.lastRun.gaps:[];state.latestCheckedAt=Date.now();state.latestError=false}catch{state.latestError=true}finally{state.latestLoading=false;renderHistory();latestRead=null;if(typeof drawDecisionViews==="function")drawDecisionViews()}})();return latestRead}
+async function loadLatestSignal(force=false){if(document.hidden||!['overview','weather'].includes(state.view)||latestRead||(!force&&state.latestCheckedAt&&Date.now()-state.latestCheckedAt<300000))return;state.latestLoading=true;renderHistory();latestRead=(async()=>{try{const response=await fetch('/api/monitor/latest',{signal:AbortSignal.timeout(15000)});if(!response.ok)throw Error();const d=await response.json();if(!Array.isArray(d.latest))throw Error();state.latestRaw=d.latest;state.latestServerEvents=d.latest.filter(e=>!['baseline','lift-baseline','operations-baseline'].includes(e.kind)).map(normaliseEvent);state.latestObserved=d.lastRun?.finished||null;state.latestStatus=d.lastRun?.status||null;state.latestGaps=Array.isArray(d.lastRun?.gaps)?d.lastRun.gaps:[];state.latestResortGaps=Array.isArray(d.lastRun?.resortGaps)?d.lastRun.resortGaps:[];state.latestChangeCount=Number.isSafeInteger(d.lastRun?.changes)&&d.lastRun.changes>=0?d.lastRun.changes:null;state.latestComparisonComplete=d.lastRun?.comparisonComplete===true;state.latestCheckedAt=Date.now();state.latestError=false}catch{state.latestError=true}finally{state.latestLoading=false;renderHistory();latestRead=null;if(typeof drawDecisionViews==="function")drawDecisionViews()}})();return latestRead}
 // Nevada reports and Mt. Rose lift changes are sampled on this device. Neither
 // belongs in the server's California closure estimates or email/push payloads.
 const nvCorridors={'I-80':'California line to Reno','US-50':'Tahoe to Carson City','SR-431':'Mt. Rose Highway','SR-207':'Kingsbury Grade','SR-28':'US-50 to Crystal Bay','I-580':'Reno to Carson City · US-395'};
@@ -4946,7 +4946,12 @@ function wxForecastTable(sequence){
 }
 function wxEvidence(c,name){
  const {id,snow,lift,point,sensor,grid:r}=c;
- const facts=snowStations(snow).map(s=>'<div class="wx-fact"><strong>'+esc(s.name)+'</strong>'+wxSmall(s.locationsNote)+(s.sinceLiftsClosed!=null?'Since lifts closed '+wxInches(s.sinceLiftsClosed):'Overnight '+wxInches(s.overnight))+(id==='rose'?' · New snow (period unspecified) '+snowValue(s.newSnow):' · 24h '+wxInches(s.last24))+' · 48h '+wxInches(s.last48)+' · Storm '+wxInches(s.storm)+wxSmall('Snowpack depth '+wxInches(s.base))+'</div>').join('');
+ // Use the same dispute, timestamp and stale-report checks as the summary.
+ // A station detail must not silently promote a conflicting reset value.
+ const facts=snowStations(snow).map(s=>{
+  const field=(label,key)=>'<div>'+esc(label)+' '+wxMeasured({...c,station:s},key,true)+'</div>';
+  return '<div class="wx-fact"><strong>'+esc(s.name)+'</strong>'+wxSmall(s.locationsNote)+field(s.sinceLiftsClosed!=null?'Since lifts closed':'Overnight','overnight')+(id==='rose'?field('New snow (period unspecified)','newSnow'):'')+field('24h','last24')+field('48h','last48')+field('Storm','storm')+field('Snowpack depth','base')+'</div>';
+ }).join('');
  const p=point?.periods?.filter(p=>Date.parse(p.endTime)>Date.now()).slice(0,2)||[];
  const wind=lift?.lifts?.filter(l=>l.status==='Hold'||l.status==='Weather risk'||/wind/i.test(l.rawStatus||''))||[];
  const totals=snow?.combinedTotals;
@@ -5054,12 +5059,16 @@ function recentCheckStatus(){
  if(!state.latestObserved)return 'Waiting for a completed background check';
  const at=dateTime(state.latestObserved);
  if(!mapFresh(state.latestObserved,10))return 'Archive coverage overdue · last check '+at;
- const gaps=state.latestGaps||[];
- if(state.latestStatus!=='ok'||gaps.length){
+ const gaps=state.latestGaps||[],resortGaps=state.latestResortGaps||[];
+ const count=Number.isSafeInteger(state.latestChangeCount)&&state.latestChangeCount>=0?state.latestChangeCount:null;
+ const recorded=count===null?'':count===0?' · 0 changes recorded':` · ${count} ${count===1?'change':'changes'} recorded`;
+ if(state.latestStatus!=='ok'||gaps.length||resortGaps.length){
   const names=gaps.map(id=>id.startsWith('nv:')?id.slice(3)+' NV':id.startsWith('return:')?'Valley '+info[id.slice(7)]?.label:resortLabel(id)+' CA');
-  return 'Archive coverage incomplete · '+at+(names.length?' · Gaps on '+names.join(', '):'')+'. Changes may be missing';
+  for(const gap of resortGaps){const [id,kind]=gap.split(':');names.push(gap==='resort-sources'?'resort feeds':resortLabel('resort:'+id)+' '+kind)}
+  return 'Archive coverage incomplete · '+at+(names.length?' · Gaps on '+names.join(', '):'')+recorded+'. Changes may be missing';
  }
- return 'Last background check '+at+' · Showing recorded changes from the past three hours';
+ if(state.latestComparisonComplete&&count===0)return 'Last background check '+at+' · No changes in the verified archive comparison (roads and monitored lift/operations feeds)';
+ return 'Last background check '+at+recorded+(!state.latestComparisonComplete?' · Complete comparison not verified':'')+' · Showing recorded changes from the past three hours';
 }
 function wxRecent(showLog=true){
  const seen=new Set();
@@ -5073,7 +5082,7 @@ function wxRecent(showLog=true){
   if(seen.has(key))return false;seen.add(key);return true;
  });
  const status=recentCheckStatus();
- const note='<p class="wx-note">'+esc(status)+(showLog?' · <button class="wx-link" data-go="history">Activity log</button>':'')+'</p>';
+ const note='<p class="wx-note">'+esc(status)+(showLog?' · <button class="wx-link" data-go="history">Activity log</button>':'')+'</p><small class="wx-note">The background archive tracks roads and four resort feeds (Palisades combined). Snow reports, forecasts and individual mountain status have separate check times.</small>';
  if(!events.length)return note;
  const mountain=e=>String(e.id||'').startsWith('resort:')||!!e.categories?.some(c=>c!=='roads');
  const card=e=>{

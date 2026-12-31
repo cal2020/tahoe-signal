@@ -49,7 +49,7 @@ test('pre-warning and prior-day reports stay dated in evidence while new-snow ce
  assert.equal(a.run("wxMeasured(wxInfo('heavenly'),'last24')"),'—');
  assert.match(text(a.run("sixAreaTable('measured')")),/Before warning · Dec 26, 6:00 AM/);
  const evidence=text(a.run("wxEvidence(wxInfo('heavenly'),'Heavenly')"));
- assert.match(evidence,/Since lifts closed 1″ · 24h 0″/);assert.match(evidence,/24h depth change \+17″/);
+ assert.match(evidence,/Since lifts closed Prior 1″.*24h Prior 0″/);assert.match(evidence,/24h depth change \+17″/);
  assert.doesNotMatch(text(a.run("sixAreaTable('measured')")),/17″/);
  a.run('snowSnapshot.reports[0].issuedAt="'+now+'"');
  assert.match(a.run("wxMeasured(wxInfo('heavenly'),'last24')"),/0″/);
