@@ -1174,6 +1174,11 @@ function nvDisplayLabel(group,failed){
 function nvCurrentLabel(group,failed){
  const h=nvHeadline(group,failed);
  const no=group?.segments?.length&&group.segments.every(nvUnknown);
+ const updates=nvRecentNotices(group,failed);
+ if(updates.length){
+  const older=nvLastListed(group,failed);
+  return h.label+' · '+updates.length+' recent restriction '+(updates.length===1?'report':'reports')+' · latest '+dateTime(updates[0].observedAt)+(older?' · '+older.replace('Last reported:', 'Older notices:'):'');
+ }
  const last=nvLastListed(group,failed),listed=nvListedHeadline(group,failed);
  if(h.tone==='unavailable'&&listed){const latest=listed.rows.map(r=>r.observedAt).sort().at(-1);return listed.label+' · Last changed '+dateTime(latest)+' · Not recently confirmed'+(group.segments.some(nvUnknown)?' · '+group.segments.filter(nvUnknown).length+' no report':'')}
  return h.label+(no?' · Nevada 511 says “No Report” ('+group.segments.length+' segment'+(group.segments.length===1?'':'s')+')':'')+(last?' · '+last:'');
@@ -1274,12 +1279,17 @@ function nvTripIncidentsMarkup(routes,only=false){
  (older.length?'<p><strong>Earlier traffic listing'+(older.length===1?'':'s')+' · current impact unknown</strong></p>'+older.join(''):'')+
  '<p>These corridor reports are not an all-clear. Confirm lane impacts and clearance with <a href="https://www.nvroads.com/list/events/traffic" target="_blank" rel="noopener">Nevada traffic events</a> or call <a href="tel:+18776876237">1-877-NVROADS</a>.</p>';
 }
+function nvRecentNotices(group,failed){
+ if(failed||group?.unavailable)return [];
+ return (group?.segments||[]).filter(r=>!nvUnknown(r)&&!nvStale(r)&&[r.status,...r.secondary||[]].some(t=>nvClosed(t)||nvChains(t))).sort((a,b)=>Date.parse(b.observedAt)-Date.parse(a.observedAt));
+}
 function nvEvidenceMarkup(g,failed){
  if(!g)return '';if(!Array.isArray(g.incidents))return regionalTravel(g,failed);
  const active=nvActiveEvents(g,failed),past=nvPastEvents(g,failed),event=i=>nvEventMarkup(i);
  const current=(g.stations||[]).filter(s=>!failed&&!s.stale&&mapFresh(s.observedAt,30));
  const traffic=failed||!mapFresh(g.incidentsAt,15)?'<p>Traffic list unavailable. Check Nevada 511.</p>':active.map(event).join('')+(!active.length?'<p>No recently updated traffic events returned; '+past.length+' older listing(s). Not an all-clear.</p>':'');
- return '<p>'+esc(nvCoverageText(g,failed))+'</p>'+regionalTravel(g,failed)+traffic+(past.length?'<details data-refresh-anchor="nv-older-incidents"><summary>'+past.length+' earlier traffic listing(s) · current effect unknown</summary>'+past.map(event).join('')+'</details>':'')+
+ const recent=nvRecentNotices(g,failed).map(r=>'<p><strong>'+esc([r.direction,r.segment].filter(Boolean).join(' · '))+'</strong><br>'+esc([r.status,...r.secondary||[]].join(' / '))+' · '+esc(dateTime(r.observedAt))+'</p>').join('');
+ return '<p>'+esc(nvCoverageText(g,failed))+'</p>'+recent+regionalTravel(g,failed)+traffic+(past.length?'<details data-refresh-anchor="nv-older-incidents"><summary>'+past.length+' earlier traffic listing(s) · current effect unknown</summary>'+past.map(event).join('')+'</details>':'')+
   '<a class="textlink" href="https://www.nvroads.com/list/events/traffic" target="_blank" rel="noopener">Nevada traffic events</a>'+
   (current.length?'<details data-refresh-anchor="nv-roadside-weather"><summary>Roadside weather · '+current.length+' current readings</summary>'+current.map(s=>'<p>'+esc([s.name,s.airF==null?'':'Air '+s.airF+'°F',s.gustMph==null?'':'Gusts '+s.gustMph+' mph',s.precipitation,dateTime(s.observedAt)].filter(Boolean).join(' · '))+'</p>').join('')+'<small>Weather stations do not confirm pavement conditions or restrictions.</small></details>':'')+
   (g.previous?.length?'<details data-refresh-anchor="nv-history"><summary>Last recorded segment reports · historical only</summary>'+g.previous.map(r=>'<p>'+esc([r.segment,r.status,dateTime(r.observedAt)].join(' · '))+'</p>').join('')+'</details>':'');

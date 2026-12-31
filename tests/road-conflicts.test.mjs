@@ -127,3 +127,15 @@ test('a failed refresh cannot turn recently observed restrictions into an all-cl
  assert.match(text(a.elements.get('routeList').innerHTML),/SR-267.*Unknown · checkpoint refresh failed/);
  assert.match(trip(a),/Status unknown/);
 });
+test('mixed Nevada ages foreground recent named chain notices and separate older ones',async()=>{
+ const a=page({now});await a.settle();
+ const group={route:'SR-431',incidents:[],incidentsAt:now,segments:[
+  {segment:'Older',status:'Chains required',observedAt:'2026-12-26T14:00:00Z',stale:true},
+  {segment:'From Timberline Dr to Thomas Creek Rd',status:'Chains required',observedAt:now}
+ ]};
+ const label=a.run('nvCurrentLabel('+JSON.stringify(group)+',false)');
+ assert.match(label,/1 recent restriction report.*12:38 PM.*Older notices.*6:00 AM/);
+ const view=failed=>a.run('nvEvidenceMarkup('+JSON.stringify(group)+','+failed+')');
+ assert.match(view(false),/Timberline Dr to Thomas Creek Rd.*Chains required.*12:38 PM/);
+ assert.doesNotMatch(view(true),/Timberline Dr/);
+});
