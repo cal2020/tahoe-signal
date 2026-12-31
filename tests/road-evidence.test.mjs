@@ -147,13 +147,13 @@ test('developer API is optional, requires documented fields and detects same-tim
  const publicRow={...road,lastUpdated:pt,primaryCondition:'Chains required'};
  const official={'Id':1,'AreaName':'Reno','RoadwayName':'I-580','LocationDescription':road.description,'Overall Status':'Dry','Secondary Conditions':[],LastUpdated:Date.parse('2026-12-29T01:49:00Z')/1000};
  const read=async url=>url.includes('/api/v3/')?[official]:mock([publicRow])(url);
- const d=await fetchNVEvidence(read,null,now,'TEST-SECRET');
+ const d=await fetchNVEvidence(read,database(),now,'TEST-SECRET');
  const g=d.groups.find(g=>g.route==='I-580');
  assert.equal(d.developerApi,'available');assert.equal(g.counts.current,0);assert.equal(g.segments[0].status,'Unknown');
  assert.deepEqual(g.segments[0].sourceConflict,['Chains required','Dry']);assert.doesNotMatch(JSON.stringify(d),/TEST-SECRET/);
- const newer=await fetchNVEvidence(async url=>url.includes('/api/v3/')?[{...official,'Overall Status':'Chains required',LastUpdated:official.LastUpdated+60}]:mock([publicRow])(url),null,now,'TEST-SECRET');
+ const newer=await fetchNVEvidence(async url=>url.includes('/api/v3/')?[{...official,'Overall Status':'Chains required',LastUpdated:official.LastUpdated+60}]:mock([publicRow])(url),database(),now,'TEST-SECRET');
  assert.equal(newer.groups.find(g=>g.route==='I-580').counts.current,1);
- const failed=await fetchNVEvidence(mock([publicRow]),null,now,'TEST-SECRET');
+ const failed=await fetchNVEvidence(mock([publicRow]),database(),now,'TEST-SECRET');
  assert.equal(failed.developerApi,'unavailable');assert.equal(failed.groups.find(g=>g.route==='I-580').counts.current,1);
 });
 test('missing Nevada listing keeps the previous inventory as explicitly unverified, including the source timestamp',async()=>{
@@ -412,7 +412,7 @@ test('Nevada map joins only unambiguous event points and expires traffic before 
  const get=events=>fetchNVEvidence(async url=>{
   if(url.includes('/api/v2/get/event')){if(!events)throw Error('timeout');return events}
   return mock([road],[listing])(url);
- },null,now,'FAKE-KEY');
+ },database(),now,'FAKE-KEY');
  const data=await get([point]),event=data.groups.find(g=>g.route==='I-580').incidents[0];
  assert.equal(event.lat,39.4);assert.equal(event.lon,-119.76);assert.equal(event.fullClosure,false);
  assert.doesNotMatch(JSON.stringify(data),/FAKE-KEY/);
@@ -620,4 +620,62 @@ test('Gold Ranch westbound all-lanes flag contradicting truck-only details stays
  const resolved=parseNVEvents([{...row,isFullClosure:false,laneDescription:'Closed to all trucks',description:'I-80 Westbound is closed to all trucks.'}],time)[0];
  assert.equal(resolved.fullClosure,false);assert.equal(resolved.vehicleOnly,true);assert.equal(resolved.vehicleScopeConflict,undefined);
  const stale=parseNVEvents([row],time+30*60000)[0];assert.equal(stale.stale,true);
+});
+
+test('authorized Nevada developer polls are shared across simultaneous requests and preserve original source/request clocks',async()=>{
+ const DB=database();let n=0;
+ const publicRow={...road,lastUpdated:pt,primaryCondition:'Chains required'};
+ const official={Id:1,AreaName:'Reno',RoadwayName:'I-580',LocationDescription:road.description,'Overall Status':'Chains required','Secondary Conditions':[],LastUpdated:Date.parse('2026-12-29T01:50:00Z')/1000};
+ let release;const gate=new Promise(r=>release=r);
+ const seen=[];let began;const started=new Promise(r=>began=r);
+ const get=async url=>{
+  const p=new URL(url);
+  if(p.pathname.startsWith('/api/')){
+   n++;seen.push(p.pathname);began();await gate;
+   return p.pathname.includes('/roadconditions')?[official,{...official,Id:2,RoadwayName:'US-50',LocationDescription:'Fallon to Sand Mountain'},{...official,Id:3,AreaName:'Las Vegas',LocationDescription:'UNSCOPED-ROAD'}]:[];
+  }
+  return mock([publicRow])(url);
+ };
+ const first=fetchNVEvidence(get,DB,now,'PRIVATE-KEY');
+ await started;
+ const simultaneous=await fetchNVEvidence(get,DB,now+1000,'PRIVATE-KEY');
+ assert.equal(simultaneous.coverage.developer.state,'shared poll pending');
+ assert.equal(simultaneous.developerApi,'unavailable');assert.equal(n,2);
+ release();const result=await first;
+ assert.deepEqual(seen.sort(),['/api/v2/get/event','/api/v3/get/roadconditions']);
+ assert.equal(result.coverage.developer.cached,false);assert.equal(result.coverage.developer.roadRows,1);
+ const shared=await fetchNVEvidence(get,DB,now+2000,'PRIVATE-KEY');
+ assert.equal(n,2);assert.equal(shared.developerApi,'available');assert.equal(shared.coverage.developer.cached,true);
+ assert.equal(shared.coverage.developer.requestedAt,new Date(now).toISOString());
+ assert.equal(shared.groups.find(g=>g.route==='I-580').segments[0].observedAt,'2026-12-29T01:50:00.000Z');
+ const guard=DB.sql.prepare("SELECT payload FROM evidence_cache WHERE cache_key='nv:developer-poll-v1'").get();
+ assert.doesNotMatch(guard.payload,/PRIVATE-KEY|Sand Mountain|UNSCOPED-ROAD/);assert.doesNotMatch(JSON.stringify(shared),/PRIVATE-KEY/);
+ await fetchNVEvidence(get,DB,now+64999,'PRIVATE-KEY');assert.equal(n,2);
+ await fetchNVEvidence(get,DB,now+65000,'PRIVATE-KEY');assert.equal(n,4);
+ const app=page({now:new Date(now+2000).toISOString()});await app.settle();
+ assert.match(app.run('nvDeveloperSourceNote('+JSON.stringify(shared)+')'),/listing received.*requested.*shared response/);
+});
+test('developer rate guard fails closed without storage and caches a 429/invalid payload without leaking the key',async()=>{
+ const DB=database();let n=0;
+ const get=async url=>{
+  const p=new URL(url);
+  if(p.pathname.startsWith('/api/')){
+   n++;if(p.pathname.includes('/roadconditions'))throw Error('Source returned 429');
+   return {invalid:true,secret:'FAKE-SECRET'};
+  }
+  return mock([road])(url);
+ };
+ const noDB=await fetchNVEvidence(get,null,now,'FAKE-SECRET');
+ assert.equal(n,0);assert.equal(noDB.coverage.developer.state,'shared rate guard unavailable');
+ const unavailableDB={prepare(){throw Error('database unreachable')}};
+ const noLease=await fetchNVEvidence(get,unavailableDB,now,'FAKE-SECRET');
+ assert.equal(n,0);assert.equal(noLease.coverage.developer.state,'shared rate guard unavailable');
+ const first=await fetchNVEvidence(get,DB,now,'FAKE-SECRET');
+ assert.equal(n,2);assert.equal(first.developerApi,'unavailable');
+ assert.deepEqual(first.coverage.developer.roadFailure,{reason:'transport-failure',transportFailure:'http-status',httpStatus:429});
+ assert.deepEqual(first.coverage.developer.eventFailure,{reason:'invalid-response'});
+ const second=await fetchNVEvidence(get,DB,now+5000,'FAKE-SECRET');
+ assert.equal(n,2);assert.equal(second.coverage.developer.cached,true);
+ assert.doesNotMatch(JSON.stringify(second),/FAKE-SECRET/);
+ assert.doesNotMatch(DB.sql.prepare("SELECT payload FROM evidence_cache WHERE cache_key='nv:developer-poll-v1'").get().payload,/FAKE-SECRET/);
 });
