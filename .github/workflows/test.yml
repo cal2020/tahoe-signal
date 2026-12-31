@@ -33,3 +33,6 @@ jobs:
       - name: Independently compare Nevada 511 segment and full-closure listings
         if: ${{ always() && github.event_name != 'pull_request' }}
         run: node scripts/live-nevada-agreement.mjs
+      - name: Independently compare official numeric resort snow listings
+        if: ${{ always() && github.event_name != 'pull_request' }}
+        run: node scripts/live-snow-agreement.mjs

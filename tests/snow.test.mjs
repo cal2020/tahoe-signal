@@ -109,3 +109,35 @@ test('Vail widget calendar targets, update, cache and retrieval clocks stay inde
  assert.match(html,/Widget forecast issuance time unverified.*Source updated Dec 31.*Source cached Dec 31/);
  assert.match(html,/Thu, Dec 31.*Fri, Jan 1.*Sat, Jan 2/);assert.doesNotMatch(html,/Wed, Dec 30/);
 });
+
+test('source snow issue clocks require a real date and an unambiguous local clock; invalid ranges stay unknown',async()=>{
+ const {snowTime,parseVailSnow,parseRoseSnow}=await import('../worker/snow.js');
+ assert.equal(snowTime('Updated December 31, 2026 at 6:25 AM PST'),'2026-12-31T14:25:00.000Z');
+ assert.equal(snowTime('2026-12-30T07:14:16-0800'),'2026-12-30T15:14:16.000Z');
+ assert.equal(snowTime('December 30, 2026 7:04 pm'),'2026-12-31T03:04:00.000Z');
+ assert.equal(snowTime('March 8, 2026 3:15 AM'),'2026-03-08T10:15:00.000Z');
+ assert.equal(snowTime('March 8, 2026 2:15 AM'),null);
+ assert.equal(snowTime('November 1, 2026 1:15 AM'),null);
+ assert.equal(snowTime('November 1, 2026 1:15 AM PST'),'2026-11-01T09:15:00.000Z');
+ assert.equal(snowTime('November 1, 2026 1:15 AM PDT'),'2026-11-01T08:15:00.000Z');
+ assert.equal(snowTime('February 30, 2026 6:00 AM'),null);
+ assert.equal(snowTime('December 31, 2026'),null);
+ assert.equal(snowTime('2026-12-31T24:00:00Z'),null);
+ const html='FR.snowReportData = {"TwentyFourHourSnowfall":{"Inches":"12-4"},"OvernightSnowfall":{"Inches":"0"},"LastUpdatedText":"Updated December 31, 2026 at 5:23 AM PST"};';
+ assert.equal(parseVailSnow(html,'kirkwood').stations[0].last24,null);
+ assert.equal(parseVailSnow(html,'kirkwood').stations[0].overnight,'0');
+ const r=parseRoseSnow('<Skirose><Updated_Time>December 30, 2026 7:04 pm</Updated_Time><Storm_Total>32–30</Storm_Total><Base_Depth>48-60</Base_Depth></Skirose>');
+ assert.equal(r.stations[0].storm,null);assert.equal(r.stations[0].base,'48-60');
+});
+
+test('explicitly hidden report is not exposed as a measured current zero and preserves separate forecast check',async()=>{
+ const {fetchSnowReports}=await import('../worker/snow.js');
+ const hidden='FR.snowReportSettings = {"HideSnowReport":true};\nFR.snowReportData = {"LastUpdatedText":"Updated December 31, 2026 at 5:23 AM PST","TwentyFourHourSnowfall":{"Inches":"0"}};';
+ assert.throws(()=>parseVailSnow(hidden,'kirkwood'),/hidden/);
+ const r=await fetchSnowReports(async url=>{if(url.includes('kirkwood.com'))return hidden;throw Error('unavailable')});
+ const k=r.reports.find(x=>x.id==='kirkwood');assert.equal(k.unavailable,true);assert.deepEqual(k.stations,[]);assert.ok(k.forecast.writtenCheck);
+});
+test('leading decimal and inch mark remain valid measured numbers; unbounded numeric placeholders do not',()=>{
+ const r=parseVailSnow('FR.snowReportData = {"LastUpdatedText":"Updated December 31, 2026 at 5:23 AM PST","OvernightSnowfall":{"Inches":".5″"},"TwentyFourHourSnowfall":{"Inches":".5–.75"},"FortyEightHourSnowfall":{"Inches":"<0.5"}};','kirkwood');
+ assert.equal(r.stations[0].overnight,'0.5');assert.equal(r.stations[0].last24,'0.5–0.75');assert.equal(r.stations[0].last48,'<0.5');
+});

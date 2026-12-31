@@ -4,8 +4,52 @@ const SNOW_VAIL={kirkwood:'https://www.kirkwood.com/the-mountain/mountain-condit
 const SNOW_PAL='https://www.palisadestahoe.com/mountain-information/mountain-report';
 const SNOW_ROSE='https://skirose.com/feed/snow-report-xml';
 const SNOW_ROSE_PAGE='https://skirose.com/snow-report/';
-const snowVal=v=>{const s=String(v??'').trim().replace(/&quot;|"/g,'');if(/^(?:trace|t)$/i.test(s))return 'Trace';if(/^<\s*(?:\d+(?:\.\d+)?|\.\d+)$/.test(s))return s.replace(/\s/g,'');return /^(?:\d+(?:\.\d+)?)(?:\s*[-–]\s*\d+(?:\.\d+)?)?$/.test(s)?s:null};
-export function snowTime(s){const date=String(s??'').replace(/^Updated\s*/i,'').replace(/ at /,' ').trim();if(!date)return null;let t=Date.parse(date);if(!/(?:[+-]\d{2}:?\d{2}|Z|P[SD]T)$/i.test(date)){const rough=new Date(date+' UTC');if(!Number.isFinite(+rough))return null;const zone=new Intl.DateTimeFormat('en-US',{timeZone:'America/Los_Angeles',timeZoneName:'shortOffset'}).formatToParts(rough).find(x=>x.type==='timeZoneName')?.value;const offset=Number(zone?.replace('GMT',''));if(!Number.isFinite(offset))return null;t=+rough-offset*3600000}return Number.isFinite(t)?new Date(t).toISOString():null}
+// Preserve a published number/range or trace, but reject impossible ranges
+// and date-only or ambiguous local observations rather than guessing.
+const snowVal=v=>{
+ const s=String(v??'').trim().replace(/&quot;|&#34;|["″]/g,'');
+ if(/^(?:trace|t)$/i.test(s))return 'Trace';
+ const upper=s.match(/^<\s*(\d+(?:\.\d+)?|\.\d+)$/);
+ if(upper)return Number.isFinite(+upper[1])?'<'+Number(upper[1]):null;
+ const m=s.match(/^(\d+(?:\.\d+)?|\.\d+)(?:\s*[-–]\s*(\d+(?:\.\d+)?|\.\d+))?$/);
+ return m&&Number.isFinite(+m[1])&&(!m[2]||Number.isFinite(+m[2])&&+m[2]>=+m[1])?(m[1].startsWith('.')?'0':'')+s.replace(/([-–]\s*)\./g,(_,sep)=>sep+'0.'):null;
+};
+const snowClockPT=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Los_Angeles',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'});
+export function snowTime(s){
+ const value=String(s??'').replace(/^Updated:?\s*/i,'').replace(/ at /i,' ').trim();
+ if(!value)return null;
+ // ISO timestamps (Palisades) carry the explicit source offset; Vail and
+ // Rose use printed month/day/year clocks, and Rose may omit the zone.
+ const iso=value.match(/^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2})(\.\d{1,3})?)?\s*(Z|[+-]\d{2}:?\d{2})?$/i);
+ const local=value.match(/^([A-Za-z]+)\s+(\d{1,2}),?\s+(\d{4})\s+(\d{1,2}):(\d{2})(?::(\d{2}))?\s*(AM|PM)\s*(PST|PDT|Z|[+-]\d{2}:?\d{2})?$/i);
+ let year,month,day,hour,minute,second,millisecond=0,zone;
+ if(iso){
+  year=+iso[1];month=+iso[2];day=+iso[3];hour=+iso[4];minute=+iso[5];second=+(iso[6]||0);millisecond=+(iso[7]||0)*1000;zone=iso[8];
+ }else if(local){
+  const names=['january','february','march','april','may','june','july','august','september','october','november','december'];
+  month=names.findIndex(n=>n===local[1].toLowerCase()||n.slice(0,3)===local[1].toLowerCase())+1;
+  year=+local[3];day=+local[2];const h=+local[4];if(h<1||h>12)return null;
+  hour=h%12+(local[7].toUpperCase()==='PM'?12:0);minute=+local[5];second=+(local[6]||0);zone=local[8];
+ }else return null;
+ if(year<1900||year>9999||month<1||month>12||day<1||day>31||hour>23||minute>59||second>59)return null;
+ const rough=Date.UTC(year,month-1,day,hour,minute,second,millisecond);
+ const calendar=new Date(rough);if(calendar.getUTCFullYear()!==year||calendar.getUTCMonth()!==month-1||calendar.getUTCDate()!==day)return null;
+ if(zone){
+  zone=zone.toUpperCase();
+  if(zone==='Z')return calendar.toISOString();
+  if(zone==='PST'||zone==='PDT')return new Date(rough+(zone==='PST'?8:7)*3600000).toISOString();
+  const z=zone.match(/^([+-])(\d{2}):?(\d{2})$/);
+  if(!z||+z[2]>23||+z[3]>59)return null;
+  return new Date(rough-(z[1]==='+'?1:-1)*(+z[2]*60+Number(z[3]))*60000).toISOString();
+ }
+ // Only a unique Pacific wall-clock match is evidence. Spring-forward
+ // missing times and fall-back duplicate times cannot establish an issue.
+ const possible=[7,8].map(h=>rough+h*3600000).filter(t=>{
+  const p=Object.fromEntries(snowClockPT.formatToParts(t).map(x=>[x.type,x.value]));
+  return +p.year===year&&+p.month===month&&+p.day===day&&+p.hour===hour&&+p.minute===minute&&+p.second===second;
+ });
+ return possible.length===1?new Date(possible[0]).toISOString():null;
+}
 function snowEntry(id,source,issuedAt,stations,extra={}){if(!issuedAt||Date.parse(issuedAt)>Date.now()+300000||!stations.length)throw Error('Source lacks timestamp or measuring station');return {id,source,issuedAt,observedAt:new Date().toISOString(),stale:Date.now()-Date.parse(issuedAt)>12*3600000,previousDay:new Intl.DateTimeFormat('en-CA',{timeZone:'America/Los_Angeles',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(issuedAt))!==new Intl.DateTimeFormat('en-CA',{timeZone:'America/Los_Angeles',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date()),stations,...extra}}
 // Resort forecast widget and dated editorial snow forecast are distinct from measured snow.
 function snowPlain(html){return String(html||'').replace(/<[^>]+>/g,' ').replace(/&nbsp;|&#160;/g,' ').replace(/&amp;/g,'&').replace(/&#39;|&apos;/g,"'").replace(/&quot;/g,'"').replace(/&ndash;|&#8211;/gi,'–').replace(/&mdash;|&#8212;/gi,'—').replace(/\s+/g,' ').trim()}
@@ -130,7 +174,7 @@ export function parseVailForecast(html,now=new Date(),id=null){
  const writtenCheck={checkedAt:now.toISOString(),status:calendar?'calendar-snowfall':body===null?'section-unverified':!snowPlain(body)?'empty':narrative?'dated-snowfall':targetDate?'target-date':'no-dated-snowfall',targetDate,previousPeriod:!!targetDate&&targetDate<today,...(calendar?{targetDates:[...new Set(calendar.amounts.map(a=>a.targetDate))]}:{})};
  return {widget,narrative,writtenCheck};
 }
-export function parseVailSnow(html,id){const m=html.match(/FR\.snowReportData\s*=\s*(\{[^\n]+\});/);if(!m)throw Error('Snow report data not supplied');const d=JSON.parse(m[1]),s=html.match(/FR\.snowReportSettings\s*=\s*(\{[^\n]+\});/);const settings=s?JSON.parse(s[1]):{};const report=snowEntry(id,SNOW_VAIL[id],snowTime(d.LastUpdatedText),[{name:settings.UseSummitSnowReadings?'Summit reporting':'Resort reporting station',locationsNote:settings.UseSummitSnowReadings?'Summit snow readings; separate base station not supplied':'Measuring elevation not supplied',overnight:snowVal(d.OvernightSnowfall?.Inches),last24:snowVal(d.TwentyFourHourSnowfall?.Inches),last48:snowVal(d.FortyEightHourSnowfall?.Inches),last7:snowVal(d.SevenDaySnowfall?.Inches),base:snowVal(d.BaseDepth?.Inches),season:snowVal(d.CurrentSeason?.Inches),storm:snowVal(d.StormTotal?.Inches)}],{forecast:parseVailForecast(html,new Date(),id)});
+export function parseVailSnow(html,id){const m=html.match(/FR\.snowReportData\s*=\s*(\{[^\n]+\});/);if(!m)throw Error('Snow report data not supplied');const d=JSON.parse(m[1]),s=html.match(/FR\.snowReportSettings\s*=\s*(\{[^\n]+\});/);const settings=s?JSON.parse(s[1]):{};if(settings.HideSnowReport===true)throw Error('Official snow report hidden');const report=snowEntry(id,SNOW_VAIL[id],snowTime(d.LastUpdatedText),[{name:settings.UseSummitSnowReadings?'Summit reporting':'Resort reporting station',locationsNote:settings.UseSummitSnowReadings?'Summit snow readings; separate base station not supplied':'Measuring elevation not supplied',overnight:snowVal(d.OvernightSnowfall?.Inches),last24:snowVal(d.TwentyFourHourSnowfall?.Inches),last48:snowVal(d.FortyEightHourSnowfall?.Inches),last7:snowVal(d.SevenDaySnowfall?.Inches),base:snowVal(d.BaseDepth?.Inches),season:snowVal(d.CurrentSeason?.Inches),storm:snowVal(d.StormTotal?.Inches)}],{forecast:parseVailForecast(html,new Date(),id)});
  if(id==='northstar')report.writtenSnow=northstarWrittenSnow(html,report);
  return report;
 }
