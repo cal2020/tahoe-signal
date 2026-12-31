@@ -16,7 +16,7 @@ import {fetchSnowReports} from './snow.js';
 import {bulletinPublishedAt,pacificStamp,archivedValleyNotice,scopedRoadReport,scopedReturnReport} from './road-scope.js';
 import {emailAccessAPI} from './email-access.js';
 import {fetchResortData,RESORTS,resortLiftIsCurrent} from './resorts.js';
-import {fetchLiftTerrain,fetchOperationsNews} from './lift-terrain.js';
+import {fetchLiftTerrain,fetchOperationsNews,shareHourlyRoseXML} from './lift-terrain.js';
 import {emailSessionCookie,emailSessionFromCookie,emailAlertsMode} from './subscriptions.js';
 import {monitorAPI,mcpEndpoint,runMonitor,flushOutbox} from './monitor.js';
 import {handleSiteScheduled,runScheduledSourceChecks} from './scheduler.js';
@@ -199,11 +199,11 @@ const siteHandler={async fetch(request,env={},ctx){const backgroundRoadReports=(
   ()=>runPushCycle(managed,async key=>key==='roads'?(await managed.DB.prepare('SELECT road,status,report,observed FROM road_state WHERE road IN ('+Object.keys(CORRIDOR_NAMES).map(()=>'?').join(',')+')').bind(...Object.keys(CORRIDOR_NAMES)).all()).results:key==='resorts'?(await resortStatus(managed)).resorts:key==='mountain-forecast'?fetchMountainForecasts(url=>remote(url,true,10000)):data(key)),
   async()=>{
    const receipt={},safe=fn=>Promise.resolve().then(fn).catch(()=>({state:'unavailable'}));
-   let liftPoll;const loadHourlyLifts=()=>liftPoll??=fetchLiftTerrain(url=>remote(url,false,7000));
+   const loadHourlyText=shareHourlyRoseXML(url=>remote(url,false,7000));let liftPoll;const loadHourlyLifts=()=>liftPoll??=fetchLiftTerrain(loadHourlyText);
    [receipt.forecast,receipt.skiDay,receipt.resortHour]=await Promise.all([
     safe(()=>captureForecastSweep(managed.DB,url=>remote(url,true,7000),Date.now(),scheduledSlot)),
     safe(()=>captureSkiDay(managed.DB,loadHourlyLifts)),
-    safe(()=>captureResortHour(managed.DB,()=>fetchSnowReports(url=>remote(url,false,7000)),loadHourlyLifts,Date.now(),Date.now,
+    safe(()=>captureResortHour(managed.DB,()=>fetchSnowReports(loadHourlyText),loadHourlyLifts,Date.now(),Date.now,
      ()=>checkResortCameras(url=>remote(url,false,7000),url=>fetch(url,{headers:{Accept:'image/jpeg'},signal:AbortSignal.timeout(6000)})),
      ()=>fetchCocorahs(url=>remote(url,false,7000)),()=>fetchCssl(url=>remote(url,false,7000)),()=>fetchSnowStations(url=>remote(url,false,10000)),()=>fetchHourlyStormNarratives(url=>remote(url,true,7000),url=>remote(url,false,7000)),()=>fetchTravelTimes(url=>remote(url,true,7000))))
    ]);

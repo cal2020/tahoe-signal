@@ -23,3 +23,56 @@ test('Mt. Rose explicit Delay is a published delayed state, never a hold or an o
  assert.equal(x.lifts[1].status,'Delayed');assert.equal(x.lifts[1].rawStatus,'Delay');assert.equal(x.lifts[1].openTime,null);
  assert.equal(opsStatus('Opening delayed'),'Delayed');
 });
+
+test('Mt. Rose operations retries transient transport once, records actual check, and does not retry invalid HTML or 4xx',async()=>{
+ const get=async scenario=>{
+  let reads=0;
+  const feed=await fetchLiftTerrain(async url=>{
+   if(url.endsWith('/feed/snow-report-xml')){reads++;return scenario(reads)}
+   throw Error('Source returned 404');
+  });
+  return {reads,report:feed.reports.find(r=>r.id==='rose')};
+ };
+ const recovered=await get(n=>{if(n===1)throw Error('timeout');return rose});
+ assert.equal(recovered.reads,2);assert.equal(recovered.report.issuedAt,date);assert.equal(recovered.report.operationCheck.state,'report-read');assert.equal(recovered.report.operationCheck.attempts,2);
+ assert.equal(recovered.report.operationCheck.checkedAt,recovered.report.observedAt);
+ for(const [scenario,expected,reason] of [[()=>{throw Error('Source returned 403')},1,'source-unavailable'],[()=>'<html>service interruption</html>',1,'dated-report-unverified'],[()=>{throw Error('timeout')},2,'source-unavailable']]){
+  const r=await get(scenario);assert.equal(r.reads,expected);assert.equal(r.report.unavailable,true);assert.equal(r.report.operationCheck.state,reason);assert.equal(r.report.operationCheck.attempts,expected);
+  assert.equal(r.report.lifts,undefined);assert.equal(r.report.issuedAt,undefined);
+ }
+});
+
+test('one scheduled sweep shares the exact official Mt. Rose XML between separately parsed snow and operations, including a single transport repeat',async()=>{
+ const {shareHourlyRoseXML}=await import('../worker/lift-terrain.js'),{fetchSnowReports}=await import('../worker/snow.js');
+ for(const failFirst of [false,true]){
+  let xmlReads=0,htmlReads=0;
+  const read=shareHourlyRoseXML(async url=>{
+   if(url.endsWith('/feed/snow-report-xml')){
+    xmlReads++;if(failFirst&&xmlReads===1)throw Error('timeout');return rose;
+   }
+   if(url==='https://skirose.com/snow-report/')htmlReads++;
+   throw Error('Source returned 404');
+  });
+  const [snow,ops]=await Promise.all([fetchSnowReports(read),fetchLiftTerrain(read)]);
+  const r=snow.reports.find(r=>r.id==='rose'),l=ops.reports.find(r=>r.id==='rose');
+  assert.equal(xmlReads,failFirst?2:1);assert.equal(htmlReads,1);
+  assert.equal(r.issuedAt,date);assert.equal(l.issuedAt,date);assert.equal(l.lifts[0].status,'Scheduled');
+  assert.equal(r.officialSnowSources.length,2);assert.equal(l.operationCheck.attempts,failFirst?2:1);
+  assert.equal(r.officialSnowSources[0].attempts,failFirst?2:1);
+ }
+ let reads=0;const rejected=shareHourlyRoseXML(async url=>{if(url.endsWith('/feed/snow-report-xml')){reads++;throw Error('Source returned 503')}throw Error('Source returned 404')});
+ await Promise.all([fetchLiftTerrain(rejected),fetchSnowReports(rejected)]);
+ assert.equal(reads,2,'two XML reads only when other URLs are not routed to the fixture');
+});
+
+test('hourly coverage preserves source reason after failed Rose transport and leaves closure/operation counts unknown',async()=>{
+ const {captureResortHour,latestResortHour}=await import('../worker/ski-day.js'),{database}=await import('./database.mjs'),{page}=await import('./page-harness.mjs');
+ const now=Date.parse('2026-12-31T17:10:00Z'),at=new Date(now).toISOString(),db=database();
+ const unavailable={id:'rose',source:'https://skirose.com/feed/snow-report-xml',unavailable:true,operationCheck:{state:'source-unavailable',checkedAt:at,attempts:2}};
+ const h=await captureResortHour(db,()=>({reports:[]}),()=>({reports:[unavailable],retrievedAt:at}),now,()=>now);
+ const l=h.lifts.find(r=>r.id==='rose');assert.equal(l.state,'unavailable');assert.equal(l.lifts,null);assert.equal(l.trails,null);
+ assert.deepEqual(l.operationCheck,unavailable.operationCheck);
+ assert.deepEqual((await latestResortHour(db)).lifts.find(r=>r.id==='rose').operationCheck,unavailable.operationCheck);
+ const p=page({now:at});await p.settle();p.run('state.latestHourly='+JSON.stringify(h)+';state.latestError=false');
+ const markup=p.run('wxHourlyReceipt()');assert.match(markup,/Official lift report/);assert.match(markup,/source unavailable/);assert.match(markup,/Dec 31/);
+});

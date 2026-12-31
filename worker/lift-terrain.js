@@ -49,12 +49,47 @@ export function parseRoseOperations(xml){
  const r=parseRoseSnow(xml),lifts=opsUnique(r.lifts.map(l=>({id:l.name,name:l.name,area:'',status:opsStatus(l.status),rawStatus:l.status,openTime:opsTime(l.status.match(/^SCHED(?:ULED)?\s+(.*)$/i)?.[1]),closeTime:null})));
  return opsReport('rose',OPS_ROSE,r.issuedAt,lifts,null,{notice:r.chutes.notes?{text:r.chutes.notes,source:'https://skirose.com/snow-report-lite/',issuedAt:r.issuedAt}:null,hours:null,terrainNote:'The official Mt. Rose feed publishes grooming, parks and chutes, not a count or list of open ski trails. Groomed does not mean open.',zones:[{name:'Chutes gates',status:opsStatus(r.chutes.status),rawStatus:r.chutes.status,note:r.chutes.notes},...r.terrainParks.map(t=>({name:t.name,status:opsStatus(t.status),rawStatus:t.status}))]});
 }
+// The snow and operations reports share this exact official XML source.
+// During one hourly sweep, share a successful read (or the same in-flight
+// request) and allow no more than one repeat of a transient transport failure.
+// Do not cache between sweeps, and never retry an explicit 4xx response.
+const roseRejected=error=>/\b4\d\d\b/.test(String(error?.message));
+export function shareHourlyRoseXML(fetchText){
+ let pending,attempts=0;
+ return url=>{
+  if(url!==OPS_ROSE)return fetchText(url);
+  if(!pending){
+   attempts++;
+   pending=Promise.resolve().then(()=>fetchText(url)).catch(error=>{
+    if(attempts<2&&!roseRejected(error))pending=null;
+    throw error;
+   });
+  }
+  return pending;
+ };
+}
+async function fetchRoseOperations(fetchText){
+ let body,attempts=0;
+ for(;attempts<2;){
+  attempts++;
+  try{body=await fetchText(OPS_ROSE);break}
+  catch(error){
+   if(attempts===2||roseRejected(error))return {id:'rose',source:OPS_ROSE,unavailable:true,operationCheck:{state:'source-unavailable',checkedAt:new Date().toISOString(),attempts}};
+  }
+ }
+ // A returned bad report is a schema/availability issue, not another
+ // transport attempt. Preserve the reason and actual check time.
+ try{
+  const report=parseRoseOperations(body);
+  return {...report,operationCheck:{state:'report-read',checkedAt:report.observedAt,attempts}};
+ }catch{return {id:'rose',source:OPS_ROSE,unavailable:true,operationCheck:{state:'dated-report-unverified',checkedAt:new Date().toISOString(),attempts}}}
+}
 export async function fetchLiftTerrain(fetchText){
  const fail=(id,source)=>({id,source,unavailable:true});
  const reports=await Promise.all([
  ...['heavenly','kirkwood','northstar'].map(async id=>{try{return [parseVailOperations(await fetchText(RESORTS[id].liftSource),id)]}catch{return [fail(id,RESORTS[id].liftSource)]}}),
  (async()=>{try{const c=JSON.parse(await fetchText(RESORTS.palisades.configSource));if(!c.resortIds?.includes(61)||!c.bearerToken)throw Error('Invalid configuration');const u=new URL('https://mtnpowder.com/feed/v3.json');u.searchParams.set('bearer_token',c.bearerToken);u.searchParams.append('resortId[]','61');return parsePalOperations(JSON.parse(await fetchText(u.href)))}catch{return [fail('palisades',OPS_PAL),fail('alpine',OPS_PAL)]}})(),
- (async()=>{try{return [parseRoseOperations(await fetchText(OPS_ROSE))]}catch{return [fail('rose',OPS_ROSE)]}})()]);
+ (async()=>[await fetchRoseOperations(fetchText)])()]);
  return {reports:reports.flat(),retrievedAt:new Date().toISOString()};
 }
 
