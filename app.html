@@ -1488,6 +1488,10 @@ function nvHeadline(group,failed){
 // Posting direction is not necessarily the direction of the named closure.
 // Preserve the exact message and distinguish vehicle-only notices from
 // possible full blockage. Never clear a road using the absence of a sign.
+function nvSignDirection(s){
+ if(s?.directionConflict)return 'Direction disputed: sign name '+s.postedDirection+'; 511 direction '+s.direction;
+ return s?.direction||'';
+}
 function nvSignNotice(group,failed){
  const report=group?.signs,route=group?.route;
  if(failed||report?.unavailable||!validNV(route))return null;
@@ -1504,7 +1508,7 @@ function nvSignNotice(group,failed){
   if(!closure&&!vehicleOnly&&!chains)continue;
   // A reopening or an ambiguous message is still just a sign, not clearance.
   const possibleBlockage=closure&&(!vehicleOnly||/closed to all (?:traffic|vehicles)|all lanes (?:closed|blocked)/i.test(message));
-  candidates.push({message,place:s.place,direction:s.direction,observedAt:s.observedAt,vehicleOnly,possibleBlockage,priority:possibleBlockage?0:vehicleOnly&&closure?1:chains?2:3});
+  candidates.push({message,place:s.place,direction:nvSignDirection(s),observedAt:s.observedAt,vehicleOnly,possibleBlockage,priority:possibleBlockage?0:vehicleOnly&&closure?1:chains?2:3});
  }
  candidates.sort((a,b)=>a.priority-b.priority||Date.parse(b.observedAt)-Date.parse(a.observedAt));
  const choice=candidates[0];
@@ -1698,7 +1702,7 @@ function signMarkup(g,failed){
  const signs=(report.rows||[]).filter(s=>!failed&&!report.unavailable&&mapFresh(s.observedAt,15)&&Date.parse(s.observedAt)<=Date.now());
  const link='<a href="https://www.nvroads.com/messagesigns" target="_blank" rel="noopener">Nevada 511 signs</a>';
  if(!signs.length)return '<p class="more">'+link+' · '+(failed||report.unavailable?'Sign check unavailable.':'No recent matching sign messages.')+' Restrictions may still apply.</p>';
- const item=s=>'<p><strong>'+esc(s.phases.join(' / '))+'</strong><br>'+esc([s.place,s.direction,dateTime(s.observedAt)].filter(Boolean).join(' · '))+'</p>';
+ const item=s=>'<p><strong>'+esc(s.phases.join(' / '))+'</strong><br>'+esc([s.place,nvSignDirection(s),dateTime(s.observedAt)].filter(Boolean).join(' · '))+'</p>';
  return '<section data-refresh-anchor="nv-signs"><h4>Roadside signs · '+signs.length+'</h4>'+item(signs[0])+(signs.length>1?'<details><summary>More signs ('+(signs.length-1)+')</summary>'+signs.slice(1).map(item).join('')+'</details>':'')+'<small>'+link+' · Locations show where signs are posted. A message can refer to another road. Check posted controls for your vehicle.</small></section>';
 }
 function nvEvidenceMarkup(g,failed,summaryShown=false){
@@ -6190,7 +6194,7 @@ function wxHourlyRoadSigns(h,age){
    const r=updates.get(k)||{x,routes:[]};r.routes.push(c.route);updates.set(k,r);
   }
  }
- const message=v=>v?esc((v.phases||[]).join(' · ')+' · posted '+v.place+(v.direction?' · '+v.direction:'')+' · '+dateTime(v.observedAt)):'';
+ const message=v=>v?esc((v.phases||[]).join(' · ')+' · posted '+v.place+(nvSignDirection(v)?' · '+nvSignDirection(v):'')+' · '+dateTime(v.observedAt)):'';
  const labels={'new-listing':'Newly listed message','changed-message':'Changed sign message','disputed':'Disputed sign publication','no-longer-listed':'No longer in checked message list · clearance unverified'};
  return '<details><summary>Nevada 511 roadside signs · '+esc(summary)+'</summary>'+wxLink('https://www.nvroads.com/messagesigns','Official message signs')+
   groups.map(g=>'<div><strong>'+esc(g.route)+'</strong> · '+esc(verified(g)?(g.rows||[]).length+' qualifying messages at check'+(g.sameClockConflictIds?.length?' · same-clock message discrepancy':''):'list unavailable')+(g.checkedAt?wxSmall('Checked '+dateTime(g.checkedAt)):'')+'</div>').join('')+
