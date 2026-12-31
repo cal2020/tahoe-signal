@@ -1136,8 +1136,8 @@ function nvHeadline(group,failed){
  const blockage=events.find(i=>i.fullClosure&&i.location&&i.lanes);
  if(blockage)return {label:'Closure notice · '+blockage.direction+' · '+blockage.location+' · '+blockage.lanes+partial,tone:'closure',attention:true};
  if(events.some(i=>i.fullClosure)||reports.some(nvClosed))return {label:'Closure notice'+partial,tone:'closure',attention:true};
- const lane=events.find(i=>i.location&&i.lanes&&!i.ramp);
- const detail=lane?' · '+lane.direction+' · '+lane.location+' · '+lane.lanes:'';
+ const lane=events.find(i=>i.location&&i.lanes&&!i.ramp)||events.find(i=>i.location&&i.direction&&!i.ramp);
+ const detail=lane?' · '+lane.direction+' · '+lane.location+(lane.lanes?' · '+lane.lanes:/partially blocking/i.test(lane.description)?' · partial blockage':''):'';
  if(reports.some(nvChains))return {label:'Chain notice'+(events.length?' · incident'+detail:'')+partial,tone:'chains',attention:true};
  if(events.length)return {label:'Traffic incident'+partial+detail,tone:'advisory',attention:true};
  if(!reports.length)return {label:'Unknown',tone:'unavailable',attention:true};
@@ -4563,6 +4563,10 @@ function wxOriginal(r){
  return wxEntries(r).filter(x=>x.id===r.id&&x.key===wxGridKey(r)&&x.eventId===r.event.id&&wxNumber(x.original)&&Date.parse(x.original.start)===Date.parse(r.event.originalStart||r.event.start)&&Date.parse(x.original.end)===Date.parse(r.event.originalEnd||r.event.end)).at(-1)||null;
 }
 function wxWindowCell(r,w,caption='',compare=true){
+ if(!wxNumber(w)&&w?.knownHours>0&&Number.isFinite(w.knownInches)){
+  const hours=(Date.parse(w.end)-Date.parse(w.start))/3600000;
+  return wxSmall('Total unknown · '+w.knownInches+'″ across '+w.knownHours+' of '+hours+' hours')+wxSmall(wxPeriod(w));
+ }
  if(!wxNumber(w))return wxSmall(caption||'No exact total','wx-faded');
  const prev=compare?wxPrevious(r,w):null;
  return wxValue(w.inches)+wxSmall(caption)+wxSmall(wxPeriod(w))+(prev?wxSmall((prev.diff===0?'Unchanged':(prev.diff>0?'+':'')+prev.diff+'″')+' vs '+wxTime(prev.issue)):'');
@@ -4653,7 +4657,7 @@ function wxForecastTable(sequence){
   const first=exact?wxWindowCell(r,day,'From check time'):wxSmall(c.freshGrid?'Exact 24h unavailable':'Forecast unavailable','wx-faded')+(wxNumber(day)?wxSmall('Next full period')+wxWindowCell(r,day):'');
   const value=w=>wxWindowCell(r,c.freshGrid?w:null);
   const full=original?wxWindowCell(r,original.original,'First saved · '+wxTime(original.issue)+(original.shared?' · shared':' · this device'),false):wxSmall(event?'Pre-storm issue unavailable':r?.alertsUnavailable?'Warning feed unavailable':'No verified window');
-  const current=c.freshGrid&&event&&Date.parse(event.end)>Date.now()?wxNumber(r.remaining)?wxWindowCell(r,r.remaining,Date.parse(event.start)>Date.now()?'From warning start':'From check time'):wxNumber(r.remainingComplete)?wxSmall('Partial window')+wxWindowCell(r,r.remainingComplete):wxSmall('No exact total to '+wxTime(event.end)):wxSmall('No verified window');
+  const current=c.freshGrid&&event&&Date.parse(event.end)>Date.now()?wxNumber(r.remaining)?wxWindowCell(r,r.remaining,Date.parse(event.start)>Date.now()?'From warning start':'From check time'):wxNumber(r.remainingComplete)?wxSmall('Partial window')+wxWindowCell(r,r.remainingComplete):r.remainingComplete?.knownHours?wxWindowCell(r,r.remainingComplete):wxSmall('No exact total to '+wxTime(event.end)):wxSmall('No verified window');
   return [base,full,wxStormReport(c),current,first,value(r?.nextStorm),wxRanges(r,c.freshGrid)];
  });
  return (sequence?'':wxSharedWarning())+wxTable([...head,'NWS ranges by period'],rows,sequence?'wx-grid wx-periods wx-sequence':'wx-grid wx-periods')+'<p class="wx-note">'+(sequence?'The first full day starts at the next complete grid interval.':'The original is the earliest complete pre-storm forecast saved for that NWS alert window. Shared records survive clearing this browser. Each resort defines its own measured storm period. Remaining and next 24h can overlap. Partial windows include only complete forecast intervals. Days 3–7 may span multiple storms.')+' Amounts are in inches.</p>';

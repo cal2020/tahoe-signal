@@ -207,6 +207,15 @@ function snowfallInterval(v){
  if(extra||!Number.isFinite(start)||ms<=0)return null;
  return {start,end:start+ms,value:typeof v.value==='number'&&Number.isFinite(v.value)&&v.value>=0?v.value:null};
 }
+export function uniqueSnowIntervals(values){
+ // Identical retransmissions count once. Conflicting overlaps remain unverified.
+ const unique=new Map();
+ for(const raw of values){
+  const interval=snowfallInterval(raw);
+  if(interval)unique.set(JSON.stringify([interval.start,interval.end,interval.value]),interval);
+ }
+ return [...unique.values()].sort((a,b)=>a.start-b.start);
+}
 // Sum only fully covered, contiguous, nonoverlapping forecast intervals. No
 // proportional allocation to partial periods or treating missing values as zeros.
 export function quantitativeSnowfallWindows(properties,now=Date.now()){
@@ -217,13 +226,7 @@ export function quantitativeSnowfallWindows(properties,now=Date.now()){
  // exact windows across all six resorts, including when the latest bucket has begun.
  const start=Math.ceil(now/(6*SNOW_HOUR))*6*SNOW_HOUR;
  const usable=Number.isFinite(issued)&&issued<=now+5*60000&&now-issued<=12*SNOW_HOUR&&!!divisor&&Array.isArray(snowfall?.values);
- // Identical retransmissions count once. Conflicting overlaps remain unverified.
- const unique=new Map();
- if(usable)for(const raw of snowfall.values){
-  const interval=snowfallInterval(raw);
-  if(interval)unique.set(JSON.stringify([interval.start,interval.end,interval.value]),interval);
- }
- const intervals=[...unique.values()].sort((a,b)=>a.start-b.start);
+ const intervals=usable?uniqueSnowIntervals(snowfall.values):[];
  const sumWindow=(start,end,days)=>{
   let cursor=start,total=0;
   for(const interval of intervals){

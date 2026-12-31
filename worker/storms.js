@@ -1,6 +1,6 @@
 import {nwsRangeTime,publishedSnowRanges,sumPublishedSnowRanges} from './forecast-ranges.js';
 // Read-only public NWS data. No subscriptions, local observations or database access.
-import {SNOW_FORECAST_GRIDS,gridForecastPage,snowfallInterval,quantitativeSnowfallWindows} from './observations.js';
+import {SNOW_FORECAST_GRIDS,gridForecastPage,uniqueSnowIntervals,snowfallInterval,quantitativeSnowfallWindows} from './observations.js';
 
 const STORM_HOUR=3600000, STORM_DAY=24*STORM_HOUR;
 const stormISO=ms=>new Date(ms).toISOString();
@@ -12,7 +12,7 @@ function stormBuckets(properties,stale){
  const snow=properties?.snowfallAmount;
  const divisor=new Map([['wmoUnit:mm',25.4],['wmoUnit:cm',2.54],['wmoUnit:m',0.0254],['wmoUnit:in',1]]).get(snow?.uom);
  if(stale||!divisor||!Array.isArray(snow.values))return [];
- const rows=snow.values.map(snowfallInterval).filter(r=>r&&Number.isFinite(+new Date(r.end))).sort((a,b)=>a.start-b.start);
+ const rows=uniqueSnowIntervals(snow.values).filter(r=>Number.isFinite(+new Date(r.end)));
  // Suppress both sides of an overlap, even if one of them is outside a requested window.
  let latestEnd=-Infinity;
  return rows.map(({start,end,value},i)=>{
@@ -33,7 +33,16 @@ function exactStormAmount(rows,start,end){
    total+=row.inches;
    cursor=row.end;
   }
-  return {start:stormISO(start),end:stormISO(end),inches:cursor===end?stormRound(total):null};
+  const result={start:stormISO(start),end:stormISO(end),inches:cursor===end?stormRound(total):null};
+  // Only whole, aligned windows can describe missing provider coverage.
+  if(cursor!==end&&rows.some(r=>r.start===start)&&rows.some(r=>r.end===end)){
+   const known=rows.filter(r=>r.start>=start&&r.end<=end&&Number.isFinite(r.inches));
+   if(known.length){
+    result.knownHours=known.reduce((n,r)=>n+(r.end-r.start),0)/STORM_HOUR;
+    result.knownInches=stormRound(known.reduce((n,r)=>n+r.inches,0));
+   }
+  }
+  return result;
 }
 
 export function stormWindows(properties,event,now=Date.now()){
