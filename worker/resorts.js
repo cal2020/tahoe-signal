@@ -66,9 +66,12 @@ export function relayReportText(text){
  // unwrap the single empty-value, named conditions-report shape here.
  const escaped=raw.match(/^\{\\"((?:Heavenly|Kirkwood)\s*Conditions\b[\s\S]*)\\":\\"\\"\}$/i);
  if(escaped&&!escaped[1].includes('\\":\\"\\",\\"'))raw=escaped[1].replace(/\\"/g,'"');
+ const single=raw.match(/^\{"((?:Heavenly|Kirkwood)\s*Conditions\b[\s\S]*)":""\}$/i);
+ if(single&&!single[1].includes('":"","'))raw=single[1];
  return raw.replace(/^((?:Heavenly|Kirkwood))Conditions\b/gim,'$1 Conditions')
   .replace(/([.!?])\s+n(?=Per Caltrans\b)/g,'$1\n').replace(/(?:\\{1,2}r)?\\{1,2}n|\r\n?/g,'\n')
-  .replace(/(\b(?:Update|Alert|Report|Notice|Conditions)|[.!?]|\(\d{1,2}\/\d{1,2}\)|")n(?=[A-Z0-9])/g,'$1\n');
+  .replace(/(\b(?:Update|Alert|Report|Notice|Conditions)|[.!?]|\(\d{1,2}\/\d{1,2}\)|")n(?=[A-Z0-9])/g,'$1\n')
+  .replace(/(\b(?:DIRECTIONS?|CLOSED|SATURDAY)|\d+mph|\d{3,4})n(?=(?:roads\.dot\.ca\.gov|BLIZZARD WARNING|Uphill Access|tinyurl\.com\/KW-LIFT-STATUS)\b)/gi,'$1\n');
 }
 // Keep the old deduplication key without copying the unformatted text to
 // the public feed or the stored JSON. Formatting alone must not send alerts.
