@@ -348,3 +348,33 @@ test('CHP-only advisories and the Vallejo watch retain independent baseline IDs 
  assert.equal((await check([davis,solano,kingvale])).changes,0);
  assert.equal((await check([])).changes,2,'verified incident lists now differ');
 });
+
+test('Sacramento dispatch loss cannot remove a Truckee ticket or alert on recovery',async t=>{
+ clock(t);
+ const {parseChpDispatch,reconcileChpHistory}=await import('../worker/chp.js');
+ const xml='<State><Dispatch ID="SACC"><Log ID="261228TK0022"><LogTime>"Dec 28 2026  5:07AM"</LogTime><LogType>"SIG Alert"</LogType><Location>"US50 E / SLY PARK RD OFR"</Location><Area>"Truckee"</Area></Log></Dispatch></State>';
+ const [ticket]=parseChpDispatch(xml,Date.now())[0].rows;
+ assert.equal(ticket.center,'TKCC');assert.equal(ticket.listedBy,'SACC');
+ const DB=database(),check=async feed=>{
+  advance(DB);
+  return runMonitor({DB},async()=>roadSnapshot([bulletin('50','closure','Closed at Meyers')],checkpoints(now,allClear()),feed));
+ };
+ const complete=reconcileChpHistory(dispatchFeed([ticket]),[],Date.now());
+ await check(complete.snapshot);
+ const gap=reconcileChpHistory(dispatchFeed([],['SACC']),complete.history,Date.now());
+ assert.equal(gap.snapshot.priorIncidents[0].id,ticket.id);assert.equal(gap.snapshot.incidents.length,0);
+ assert.equal((await check(gap.snapshot)).changes,0);
+ assert.match((await roadSnapshots({DB})).roads[0].report,/Prior incident unverified · CHP 261228TK0022/);
+ assert.equal((await check(complete.snapshot)).changes,0);
+ assert.equal(DB.sql.prepare("SELECT COUNT(*) n FROM email_outbox").get().n,0);
+ assert.equal((await check(dispatchFeed([]))).changes,1);
+});
+test('archived CHP coverage transitions are separate from incident removal',async()=>{
+ const p=page({now});await p.settle();
+ const line='CHP 261228TK0022 · Dec 28, 5:07 AM PT · EB · US50 E / Sly Park Rd · SIG Alert · https://m.chp.ca.gov/incident.aspx?id=261228TK0022';
+ const gap='CHP coverage incomplete. Check QuickMap.';
+ const changes=(old_report,report)=>p.run('eventChangeLines('+JSON.stringify({road:'50',old_report,report})+')').join(' ');
+ assert.match(changes(line,gap),/Last seen in a previous report/);
+ assert.match(changes(gap,line),/Incident clearance remains unverified/);
+ assert.doesNotMatch(changes(gap,line),/No longer listed/);
+});

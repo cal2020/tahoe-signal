@@ -51,7 +51,9 @@ export function withChpCoverage(old,road){
   const id=incidentID(line);
   if(!id||current.has(id))continue;
   const center=id.match(/^\d{6}([A-Z]{2})\d+$/)?.[1];
-  if(center&&e.chpMissing?.length&&!e.chpMissing.includes(center+'CC'))continue;
+  // A TK ticket may be published by Sacramento dispatch. A healthy
+  // Truckee feed alone cannot settle that previously listed ticket.
+  if(center&&e.chpMissing?.length&&!e.chpMissing.includes(center+'CC')&&!e.unverifiedIncidentIds?.includes(id))continue;
   missing.set(id,priorIncident+line);
  }
  if(!missing.size)return road;
@@ -81,6 +83,9 @@ export function coverageOnly(old,road){
  return JSON.stringify(canonical(old))===JSON.stringify(canonical(road));
 }
 const chpNotices=rows=>rows.map(i=>'CHP '+i.id+' · '+pacificStamp(i.reportedAt)+' · '+(i.direction==='unknown'?'direction unknown':i.direction)+' · '+i.location+' · '+i.type+' · '+i.sourceUrl).sort();
+function priorChpIds(chp,road,scope){
+ return (chp?.priorIncidents||[]).filter(i=>i.unverified&&i.road===road&&i.scope===scope&&mapFresh(i.lastSeenAt,1440)).map(i=>i.id);
+}
 function missingCenters(chp,centers){
  const fresh=mapFresh(chp?.retrievedAt,15)&&Array.isArray(chp?.incidents);
  return centers.filter(center=>!fresh||!chp.coverage?.some(c=>c.center===center&&c.status==='ok'));
@@ -99,7 +104,7 @@ function californiaSnapshot(bulletin,feed,chp){
  const current=!bulletin.failedRefresh&&!bulletin.stale&&!['unavailable','loading'].includes(bulletin.status)&&mapFresh(bulletin.fetchedAt,30);
  const checkedPlaces=verified?feed.data.points.filter(p=>p.route===route).map(checkpointPlace):[];
  const evidence={bulletinAt:current?bulletin.fetchedAt:null,bulletinAsOf:bulletin.sourceTime||null,pointsVerified:verified,checkedPlaces,pointTimes,
-  chpCovered:covered,chpMissing,incidentIds:incidents.map(i=>i.id),conflict:!!match.conflict};
+  chpCovered:covered,chpMissing,unverifiedIncidentIds:priorChpIds(chp,id,'mountain'),incidentIds:incidents.map(i=>i.id),conflict:!!match.conflict};
  let status=match.status,source=bulletin.source,text=match.report;
  if(facts.length||match.conflict){
   // Limit each restriction to its named place and direction. Preserve other
@@ -144,7 +149,7 @@ export function roadSnapshot(bulletins,checkpoints,chp,nevada=null){
    const bulletin=bulletins.find(b=>b.id===road),byway=!bulletin?.failedRefresh&&!bulletin?.stale&&mapFresh(bulletin?.fetchedAt,10)?bulletin.returnReport:null;
    const report=[...(byway?['Caltrans downstream bulletin · '+byway.report]:[]),...chpNotices(incidents),ready?chpOnlyReady:chpOnlyGap].join('\n');
    const status=byway&&restrictionRank[byway.status]>restrictionRank.advisory?byway.status:incidents.length||byway?.status==='advisory'?'advisory':ready?'report':'unavailable';
-   roads.push({id:'return:'+road,source:byway?bulletin.source:chpHome,status,fetchedAt:byway?bulletin.fetchedAt:chp.retrievedAt,report,evidence:{chpCovered:ready,chpMissing,incidentIds:incidents.map(i=>i.id),incomplete:!ready||!byway&&bulletin?.returnReport!==undefined}});
+   roads.push({id:'return:'+road,source:byway?bulletin.source:chpHome,status,fetchedAt:byway?bulletin.fetchedAt:chp.retrievedAt,report,evidence:{chpCovered:ready,chpMissing,unverifiedIncidentIds:priorChpIds(chp,road,'return'),incidentIds:incidents.map(i=>i.id),incomplete:!ready||!byway&&bulletin?.returnReport!==undefined}});
   }
  }
  const coverage={checkpointsAt:checkpoints.retrievedAt,chpAt:chp.retrievedAt,centers:chp.coverage,nevadaAt:nevada?.retrievedAt,nevadaEvidence:nevada?.coverage,
