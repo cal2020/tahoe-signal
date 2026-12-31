@@ -4860,6 +4860,17 @@ function wxPeriod(w,compact=false){
 }
 const wxInches=v=>v==='Disputed'?'Disputed':v==='Trace'?'Trace':/^<(?:\d+(?:\.\d+)?|\.\d+)$/.test(v)?esc(v)+'″':v!==null&&v!==undefined&&/^\d+(?:\.\d+)?(?:\s*[–-]\s*\d+(?:\.\d+)?)?$/.test(String(v))?esc(v)+'″':'—';
 const wxCams={heavenly:'https://www.skiheavenly.com/the-mountain/mountain-conditions/mountain-cams.aspx',kirkwood:'https://www.kirkwood.com/the-mountain/mountain-conditions/mountain-cams.aspx',northstar:'https://www.northstarcalifornia.com/the-mountain/mountain-conditions/mountain-cams.aspx',alpine:'https://www.palisadestahoe.com/mountain-information/webcams',palisades:'https://www.palisadestahoe.com/mountain-information/webcams',rose:'https://skirose.com/the-mountain-web-cams/'};
+function wxCameraNote(id){
+ const row=state.latestHourly?.cameras?.find(c=>c.id===id);
+ const stake=['kirkwood','northstar'].includes(id);
+ const recent=row&&!state.latestError&&mapFresh(row.checkedAt,75);
+ const link=stake?wxLink('https://player.brownrice.com/snapshot/'+id+'snowstake','View snow stake'):'';
+ const status=!row?'Camera page not checked':!recent?'Previous camera check':!row.listed?'Camera listing unverified':row.imageReceived===true?'Stake image received':row.imageReceived===false?'Stake image unavailable':'Camera listed';
+ const clear=recent&&id==='northstar'&&row.clearing?' · Resort clears the stake at '+row.clearing:'';
+ return '<p class="wx-note">'+link+wxSmall(status+(row?.checkedAt?' · '+dateTime(row.checkedAt):'')+clear)+
+  wxSmall(stake?'Check the clock and markings in the image. Clearing, settling and wind can change the reading. Image time and snowfall unverified.':'Frame time and snowfall unverified.')+'</p>';
+}
+
 // NWS grid, CAP and product endpoints are machine-readable. Keep those
 // URLs as evidence in the data, and navigate to the matching public page.
 function wxPoint(r,forAlert=false){
@@ -5150,7 +5161,7 @@ function wxEvidence(c,name){
  const forecastIssue=point?.stale||supplementalState.forecast?.failed?'Prior forecast':'Forecast';
  return '<details class="wx-row" id="wxStation-'+id+'"><summary>'+esc(name)+' <span> · '+esc(observation)+'</span></summary>'+
  '<div class="wx-source-links">'+wxLink(snow?.source,'Snow report')+wxLink(wxCams[id],'Webcams')+wxLink(liftSources[id],'Lift status')+wxLink(wxPoint(r),r?.gridPointSource?'NWS point forecast':'Nearby NWS forecast')+'<button data-go="resort/'+id+'">Mountain details</button><button data-plan-resort="'+id+'">Plan</button></div>'+
- writtenSnowMarkup(snow)+(facts?'<div class="wx-facts">'+facts+'</div><small>These are the resort’s reporting windows. Exact stake clearing times may be unpublished. Snow after the report is excluded.</small>':'')+
+ wxCameraNote(id)+writtenSnowMarkup(snow)+(facts?'<div class="wx-facts">'+facts+'</div><small>These are the resort’s reporting windows. Exact stake clearing times may be unpublished. Snow after the report is excluded.</small>':'')+
  (totals?.storm!=null?'<p>Shared Palisades Tahoe storm total '+wxInches(totals.storm)+' · '+esc(dateTime(snow.issuedAt))+'. Individual mountain totals are unavailable.</p>':'')+
  (totals?.storm!=null&&wxState.data?.palisadesWeather?.stormObserved&&Number(totals.storm)!==wxState.data.palisadesWeather.stormObserved.inches?'<p class="notice"><strong>Storm reports differ.</strong> Weather blog '+wxInches(wxState.data.palisadesWeather.stormObserved.inches)+' · '+esc(dateTime(wxState.data.palisadesWeather.stormObserved.issuedAt))+' · '+wxLink(wxState.data.palisadesWeather.stormObserved.source,'Weather blog')+'. Reporting scope and start times are not independently aligned; do not add the figures.</p>':'')+
  (snow?.current?'<p>'+esc([snow.current.weather,snow.current.temperature?snow.current.temperature+'°F':'',snow.current.wind?'Wind '+snow.current.wind+' '+(snow.current.windDirection||''):''].filter(Boolean).join(' · '))+'</p>':'')+

@@ -84,6 +84,35 @@ export async function captureSkiDay(db,load,now=Date.now()){
 // Every hourly sample carries its own source time and original reporting
 // windows. A failed poll creates an explicit gap, never a synthetic reading.
 const hourAreas=['kirkwood','heavenly','northstar','alpine','palisades','rose'];
+const hourCameraPages={heavenly:'https://www.skiheavenly.com/the-mountain/mountain-conditions/mountain-cams.aspx',kirkwood:'https://www.kirkwood.com/the-mountain/mountain-conditions/mountain-cams.aspx',northstar:'https://www.northstarcalifornia.com/the-mountain/mountain-conditions/mountain-cams.aspx',alpine:'https://www.palisadestahoe.com/mountain-information/webcams',palisades:'https://www.palisadestahoe.com/mountain-information/webcams',rose:'https://skirose.com/the-mountain-web-cams/'};
+// A page listing a player is not evidence of a live picture. A delivered
+// JPEG can itself be hours old. Never use its HTTP Date as a capture time.
+export async function checkResortCameras(readPage,readImage,clock=Date.now){
+ const pages=new Map();
+ const page=url=>{
+  if(!pages.has(url))pages.set(url,Promise.resolve().then(()=>readPage(url)).catch(()=>''));
+  return pages.get(url);
+ };
+ return Promise.all(hourAreas.map(async id=>{
+  const source=hourCameraPages[id],html=await page(source);
+  const stake=['kirkwood','northstar'].includes(id)&&html.includes('//player.brownrice.com/embed/'+id+'snowstake');
+  const listed=id==='alpine'?html.includes('palisadestahoe.roundshot.com/alpine/'):
+   id==='palisades'?html.includes('relay.ozolio.com/pub.api?cmd=embed'):
+   id==='rose'?html.includes('player.brownrice.com/snapshot/mtrose'):
+   html.includes('//player.brownrice.com/embed/');
+  const row={id,source,listed,frameAt:null};
+  if(stake){
+   row.snapshot='https://player.brownrice.com/snapshot/'+id+'snowstake';
+   try{
+    const response=await readImage(row.snapshot);
+    const bytes=new Uint8Array(await response.arrayBuffer());
+    row.imageReceived=response.ok&&response.headers.get('content-type')?.split(';')[0]==='image/jpeg'&&bytes.length>100&&bytes[0]===255&&bytes[1]===216&&bytes.at(-2)===255&&bytes.at(-1)===217;
+   }catch{row.imageReceived=false}
+   if(id==='northstar'&&/Northstar Snow\s*stake camera is cleared daily at 4:30 p\.?m\.?/i.test(html))row.clearing='4:30 PM PT daily';
+  }
+  return {...row,checkedAt:hourStamp(clock())};
+ }));
+}
 const hourSlot=ms=>new Date(ms).toISOString().slice(0,13);
 const hourStamp=ms=>new Date(ms).toISOString();
 const hourSnowFields=['overnight','sinceLiftsClosed','last24','last48','last72','storm','newSnow','last7'];
@@ -131,16 +160,17 @@ export async function archiveSnowHour(db,feed,now=Date.now(),receipt=null){
 }
 // A delayed scheduler tick can still capture this hour. The immutable key
 // prevents extra source polls after completion, even with no open browsers.
-export async function captureResortHour(db,loadSnow,loadLifts,now=Date.now(),clock=Date.now){
+export async function captureResortHour(db,loadSnow,loadLifts,now=Date.now(),clock=Date.now,loadCameras=null){
  if(!db||new Date(now).getUTCMinutes()<7)return {state:'idle'};
  const slot=hourSlot(now),key='resort-hour:'+slot;
  if(await db.prepare('SELECT cache_key FROM evidence_cache WHERE cache_key=?').bind(key).first())return {state:'already-recorded'};
  const safe=load=>Promise.resolve().then(load).catch(()=>null);
- const [snow,lifts]=await Promise.all([safe(loadSnow),safe(loadLifts)]);
+ const [snow,lifts,cameras]=await Promise.all([safe(loadSnow),safe(loadLifts),loadCameras?safe(loadCameras):null]);
  const checkedAt=hourStamp(clock()),check=Date.parse(checkedAt);
  const snowRows=hourlySnowRows(snow,check).map(({stations,combinedTotals,writtenSnow,narrative,...r})=>r);
  const liftRows=hourlyLiftRows(lifts,check);
  const receipt={slot:slot+':00:00Z',checkedAt,snow:snowRows,lifts:liftRows,scope:'Resort snow and raw lift inventories; not day-opening confirmation'};
+ if(loadCameras)receipt.cameras=cameras||[];
  receipt.state=snowRows.every(r=>r.state==='reported'&&!r.previousDay)&&liftRows.every(r=>r.state==='reported'&&r.trails)?'ok':'partial';
  await archiveSnowHour(db,snow,now,receipt);
  return receipt;
