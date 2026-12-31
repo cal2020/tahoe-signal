@@ -16,7 +16,7 @@ const req=(action,body,key=token,extra={})=>new Request(origin+'/api/push/'+acti
 const register=(e,watches=[watch])=>pushAPI(req('subscribe',{subscription,watches}),e);
 const freshRoad=(now,status,report)=>[{road:'80',status,report,observed:new Date(now).toISOString()}];
 test('RFC 8291 encrypted payload decrypts through independent Node ECDH/HKDF/AES-GCM',async()=>{
- const payload={title:'Tahoe Signal',body:'snow measured',url:'/#alerts'},record=Buffer.from(await pushEncrypt(subscription,payload));
+ const payload={title:'Ridgepop',body:'snow measured',url:'/#alerts'},record=Buffer.from(await pushEncrypt(subscription,payload));
  const salt=record.subarray(0,16),size=record.readUInt32BE(16),server=record.subarray(21,21+record[20]),cipher=record.subarray(21+record[20]);assert.equal(size,4096);assert.equal(server.length,65);
  const shared=receiver.computeSecret(server),ikm=Buffer.from(hkdfSync('sha256',shared,auth,Buffer.concat([Buffer.from('WebPush: info\0'),peer,server]),32)),key=hkdfSync('sha256',ikm,salt,'Content-Encoding: aes128gcm\0',16),nonce=hkdfSync('sha256',ikm,salt,'Content-Encoding: nonce\0',12);
  const d=createDecipheriv('aes-128-gcm',key,nonce);d.setAuthTag(cipher.subarray(-16));const clear=Buffer.concat([d.update(cipher.subarray(0,-16)),d.final()]);assert.equal(clear.at(-1),2);assert.deepEqual(JSON.parse(clear.subarray(0,-1)),payload)
@@ -61,7 +61,7 @@ test('fresh measured snow only, separate station labels, accumulated material ch
 });
 test('service worker shows an actual push notification and same-origin click navigates',async()=>{
  const events={},shown=[],opened=[];const self={location:{origin},addEventListener:(n,f)=>events[n]=f,registration:{showNotification:async(...args)=>shown.push(args)}},clients={matchAll:async()=>[],openWindow:async u=>opened.push(u)};
- vm.runInNewContext(PUSH_SERVICE_WORKER,{self,clients,URL,Date});let promise;events.push({data:{json:()=>({title:'Tahoe Signal',body:'I-80 chains lifted',url:'/#roads'})},waitUntil:p=>promise=p});await promise;assert.equal(shown[0][0],'Tahoe Signal');assert.equal(shown[0][1].body,'I-80 chains lifted');
+ vm.runInNewContext(PUSH_SERVICE_WORKER,{self,clients,URL,Date});let promise;events.push({data:{json:()=>({title:'Ridgepop',body:'I-80 chains lifted',url:'/#roads'})},waitUntil:p=>promise=p});await promise;assert.equal(shown[0][0],'Ridgepop');assert.equal(shown[0][1].body,'I-80 chains lifted');
  events.notificationclick({notification:{close(){},data:shown[0][1].data},waitUntil:p=>promise=p});await promise;assert.equal(opened[0],origin+'/#roads');
  events.push({data:{json:()=>({url:'https://evil.example'})},waitUntil:p=>promise=p});await promise;assert.equal(shown[1][1].data.url,origin+'/#alerts')
 });
@@ -155,7 +155,7 @@ test('A07 parking timing follows a synthetic notification from feed capture thro
   const record=await entries.get('/local-parking-heavenly').clone().json();
   assert.equal(record.receivedAt,now);assert.equal(record.capturedAt,start);assert.equal(record.processedAt,start);assert.equal(record.dispatchedAt,start);
   assert.match(verdict(record),expected);assert.match(verdict({...record,receivedAt:start-1}),/unverified/);
-  assert.deepEqual(shown,['Tahoe Signal']);
+  assert.deepEqual(shown,['Ridgepop']);
   assert.equal(record.body,undefined);
  }
 });

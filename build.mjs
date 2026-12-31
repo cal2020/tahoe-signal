@@ -39,7 +39,7 @@ publishFile('dist/build-id.txt',buildId+'\n');
 const server=modules+'\n'+fs.readFileSync('worker/index.js','utf8').replace(/^import .* from '\.\/.*\.js';\n/gm,'').replace('"__PAGE__"',JSON.stringify(page)).replace('"__BUILD_ID__"',JSON.stringify(buildId)).replace('"__BLOG_PICTURES__"',pictures).replace('"__LABS_PAGE__"',JSON.stringify(fs.readFileSync('labs.html','utf8')));
 publishFile('dist/server/index.js',server);
 publishFile('dist/.openai/hosting.json',fs.readFileSync('.openai/hosting.json'));
-console.log('Built Tahoe Signal Worker '+buildId);
+console.log('Built Ridgepop Worker '+buildId);
 
 // Prepared direct-Cloudflare background runner; Sites deployment is unchanged.
 fs.mkdirSync('dist/background',{recursive:true});

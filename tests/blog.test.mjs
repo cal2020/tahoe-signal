@@ -63,7 +63,7 @@ test('hiding the line is remembered, a new post brings it back, and old posts ne
 test('the list shows every post, the pinned one first',()=>{
  const p=blog();p.run("navigate('blog')");const html=p.elements.get('blogBody').innerHTML;
  for(const x of posts)assert.ok(html.includes('href="#blog/'+x.slug+'"'),x.slug);
- assert.equal([...html.matchAll(/href="#blog\/([^"]+)"/g)][0][1],posts.find(x=>x.pin).slug);assert.match(words(html),/December 26, 2026 Tahoe Signal is at HuckFinn\.ai\/tahoe/);
+ assert.equal([...html.matchAll(/href="#blog\/([^"]+)"/g)][0][1],posts.find(x=>x.pin).slug);assert.match(words(html),/December 26, 2026 Ridgepop is at HuckFinn\.ai\/tahoe/);
 });
 test('a post shows its text, its pictures with their size, and its buttons',()=>{
  const p=blog();p.run("navigate('blog/plan-a-ski-day-around-parking')");const html=p.elements.get('blogBody').innerHTML;

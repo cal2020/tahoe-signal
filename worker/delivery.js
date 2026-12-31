@@ -19,12 +19,12 @@ export async function emailBudget(db,now=Date.now()){
  MIN(first_attempt) monthly_oldest FROM email_outbox WHERE attempts>0 AND first_attempt>=?`,day,day,day,day,month);
  return {...DP_POLICY,usedLast24Hours:row.daily,usedLast31Days:row.monthly,routineUsedLast24Hours:row.routine,
  nextDailyAt:row.daily_oldest?Date.parse(row.daily_oldest)+86400001:now,nextRoutineAt:row.routine_oldest?Date.parse(row.routine_oldest)+86400001:now,nextMonthlyAt:row.monthly_oldest?Date.parse(row.monthly_oldest)+31*86400000+1:now,
- scope:'Shared by every Tahoe Signal subscriber; other Resend senders also share the provider quota.'};
+ scope:'Shared by every Ridgepop subscriber; other Resend senders also share the provider quota.'};
 }
 function dpOriginalPayload(env,event,target){
  const e=filterEventForSubscriber(event,target.preferences),names=CORRIDOR_NAMES;
  if(e.road.startsWith('resort:'))return resortEmail({...env,ALERT_TO_EMAIL:target.email},e);
- return {from:env.ALERT_FROM_EMAIL,to:[target.email],subject:'[Tahoe Signal] '+names[e.road]+' · '+roadSubject(e,names[e.road]),text:names[e.road]+' road report changed.\n\nObserved: '+pacificStamp(e.time)+'\nPrevious observation: '+pacificStamp(e.previous_time)+'\nStatus: '+roadChangeWords(e.old_status,e.new_status,names[e.road],e.old_report,e.report)+'\n\nNEW REPORT\n'+e.report+'\n\nPREVIOUS REPORT\n'+e.old_report+'\n\nOfficial source: '+e.source+'\nDashboard: https://huckfinn.ai/tahoe/#history\n\nObservation times are not exact closure/reopening times. Reports can describe local or scheduled restrictions. Check the official report before travel.'};
+ return {from:env.ALERT_FROM_EMAIL,to:[target.email],subject:'[Ridgepop] '+names[e.road]+' · '+roadSubject(e,names[e.road]),text:names[e.road]+' road report changed.\n\nObserved: '+pacificStamp(e.time)+'\nPrevious observation: '+pacificStamp(e.previous_time)+'\nStatus: '+roadChangeWords(e.old_status,e.new_status,names[e.road],e.old_report,e.report)+'\n\nNEW REPORT\n'+e.report+'\n\nPREVIOUS REPORT\n'+e.old_report+'\n\nOfficial source: '+e.source+'\nDashboard: https://huckfinn.ai/tahoe/#history\n\nObservation times are not exact closure/reopening times. Reports can describe local or scheduled restrictions. Check the official report before travel.'};
 }
 export function readableResortReport(raw){
  if(!raw)return 'Not recorded';
@@ -49,7 +49,7 @@ export function subscriberPayload(env,event,target){
 const DIGEST_POLICY='email-digest-v4',DIGEST_HISTORY='https://huckfinn.ai/tahoe/#history';
 const digestTime=x=>Date.parse(x.event.time);
 const digestAge=(entry,now)=>{const t=digestTime(entry);return !Number.isFinite(t)||t>now?'unknown':now-t>=3600000?'older':'recent'};
-const digestTitle=entry=>String(entry.payload.subject||'Report changed').replace(/^\[Tahoe Signal\]\s*/,'').replace(/\s+/g,' ').slice(0,240);
+const digestTitle=entry=>String(entry.payload.subject||'Report changed').replace(/^\[(?:Ridgepop|Tahoe Signal)\]\s*/,'').replace(/\s+/g,' ').slice(0,240);
 const digestSource=entry=>{try{const u=new URL(entry.event.source);return ['https:','http:'].includes(u.protocol)&&u.href.length<=800?u.href:DIGEST_HISTORY}catch{return DIGEST_HISTORY}};
 function digestDetail(text,max){
  const copy=String(text||'').replaceAll('CURRENT SOURCE REPORT','NEWER SOURCE REPORT (at the observation time)');
@@ -63,8 +63,8 @@ export function formatDigest(chosen,kind,now,mode){
  const older=ordered.filter(x=>digestAge(x,now)==='older').length,unknown=ordered.filter(x=>digestAge(x,now)==='unknown').length;
  const valid=ordered.filter(x=>digestAge(x,now)!=='unknown'),scope=kind==='urgent'?'road status changes':'observed updates';
  const ageLabel=(older?' · '+older+' at least 1h old':'')+(unknown?' · '+unknown+' time unverified':'');
- const subject=ordered.length===1?'[Tahoe Signal] '+(older||unknown?'Dated report · ':'')+digestTitle(ordered[0]):'[Tahoe Signal] '+ordered.length+' '+scope+ageLabel;
- const header=['Tahoe Signal · '+ordered.length+' '+scope, 'Prepared: '+pacificStamp(now), 'Newest observation in this batch: '+pacificStamp(valid[0]?.event.time), 'Oldest observation in this batch: '+pacificStamp(valid.at(-1)?.event.time), older+' at least one hour old at preparation'+(unknown?'; '+unknown+' observation time(s) unverified':'')+'. These are dated observations, not a live conditions check. Read each earlier entry as a historical change. Silence does not establish that conditions are unchanged. Check official sources before travel.'];
+ const subject=ordered.length===1?'[Ridgepop] '+(older||unknown?'Dated report · ':'')+digestTitle(ordered[0]):'[Ridgepop] '+ordered.length+' '+scope+ageLabel;
+ const header=['Ridgepop · '+ordered.length+' '+scope, 'Prepared: '+pacificStamp(now), 'Newest observation in this batch: '+pacificStamp(valid[0]?.event.time), 'Oldest observation in this batch: '+pacificStamp(valid.at(-1)?.event.time), older+' at least one hour old at preparation'+(unknown?'; '+unknown+' observation time(s) unverified':'')+'. These are dated observations, not a live conditions check. Read each earlier entry as a historical change. Silence does not establish that conditions are unchanged. Check official sources before travel.'];
  const lines=ordered.map(x=>'• '+(digestAge(x,now)==='unknown'?'Time unverified: ':'')+pacificStamp(x.event.time)+' · '+digestTitle(x)+'\n  '+digestSource(x));
  const parts=[header.join('\n'),'ALL DATED CHANGES (newest first)\n'+lines.join('\n')];
  if(mode!=='brief'){

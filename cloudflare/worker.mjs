@@ -20,7 +20,7 @@ export default {
   },
   async fetch(request,env){
     const url=new URL(request.url);
-    if(url.pathname==='/health')return Response.json({service:'Tahoe Signal background monitor'});
+    if(url.pathname==='/health')return Response.json({service:'Ridgepop background monitor'});
     if(!env.MONITOR_SERVICE_TOKEN||request.headers.get('Authorization')!=='Bearer '+env.MONITOR_SERVICE_TOKEN)return new Response('Unauthorized',{status:401});
     if(['/api/monitor/email-config','/api/monitor/email-relay'].includes(url.pathname))return handleEmailRelay(request,env);
     // Once this Worker schedules the managed Site, its old archive is a frozen

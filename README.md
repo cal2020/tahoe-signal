@@ -1,8 +1,8 @@
-# Tahoe Signal
+# Ridgepop
 
 Live Tahoe highway and mountain reports with durable change history and background email alerts.
 
-**[Open Tahoe Signal](https://tahoe-signal.escape4242.chatgpt.site/)** — live reports, weather, cameras and history require no sign-in. The older GitHub Pages copy is separately published and can lag this source.
+**[Open Ridgepop](https://huckfinn.ai/tahoe/)** — live reports, weather, cameras and history require no sign-in. The older GitHub Pages copy is separately published and can lag this source.
 
 [Manage private email alerts](https://tahoe-signal.escape4242.chatgpt.site/#alerts) on the existing alert service. Its managed database and unattended email pipeline remain in use. Email alerts are a premium feature (see [Premium email alerts](#premium-email-alerts)); on-screen watches and phone notifications are free. Subscribers manage their private choices and unsubscribe without a ChatGPT account.
 
@@ -96,7 +96,7 @@ These fixes reduce avoidable usage. Cloudflare Free still enforces account-wide 
 
 ## Direct reports and navigation
 
-Both Tahoe Signal logos link home, and every non-Overview view has a clear Back to overview control. Official reports opens Sources & trust. Overview mountain cards open `#resort/<id>` directly, with the selected resort’s structured lift list, access and parking reports, timestamps, Retry and official-source links. All resorts returns to the full list. Trip briefs embed the same destination report for Heavenly, Kirkwood, Palisades Tahoe and Northstar, including late-arriving source data. Missing reports stay unknown.
+Both Ridgepop logos link home, and every non-Overview view has a clear Back to overview control. Official reports opens Sources & trust. Overview mountain cards open `#resort/<id>` directly, with the selected resort’s structured lift list, access and parking reports, timestamps, Retry and official-source links. All resorts returns to the full list. Trip briefs embed the same destination report for Heavenly, Kirkwood, Palisades Tahoe and Northstar, including late-arriving source data. Missing reports stay unknown.
 
 A successful archive response with stale or missing lifts can recover fresh official lift data without discarding historical operations context. Failed direct resort reads have a short retry cache; successful reports retain the normal bounded cache.
 
@@ -161,7 +161,7 @@ The device watch list is independent of email subscriptions. Use **My alerts →
 - No alert sends on first baseline, missing or stale data. A device capability is stored locally and hashed at rest; no device email or personal identity is required. Subscriptions can be disabled individually; expired endpoints are removed. The independent push tables are additive and included in maintenance export review. The push path never consumes the email outbox or provider quota. Test and routine notifications are reserved before sending, and ambiguous network results are not replayed.
 - Production verification: confirm `/api/push/config` is configured and its last poll advances, run `npm test`, and perform the installed iPhone test. Do not claim handset display from a server receipt.
 
-### Share Tahoe Signal
+### Share Ridgepop
 The persistent top-right Share control invokes the platform's native share sheet when supported. It always shares the public address, https://huckfinn.ai/tahoe/ (never the current URL, private preferences or email-management tokens). If sharing is unsupported, it copies the public link or offers a selectable link when clipboard access fails. A bounded powder-and-snowflake burst plays on tap and respects reduced-motion settings.
 
 ### Map: cumulative snowfall forecast

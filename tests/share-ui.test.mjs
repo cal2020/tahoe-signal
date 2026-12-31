@@ -18,7 +18,7 @@ function harness({native,clipboard,reduced=false}={}){
 }
 test('share is a single accessible global control in the persistent, sticky top bar',()=>{
  assert.equal((html.match(/id="shareTahoe"/g)||[]).length,1);
- assert.match(html,/<header class="topbar">[\s\S]*?<button type="button" id="shareTahoe"[^>]*aria-label="Share Tahoe Signal"/);
+ assert.match(html,/<header class="topbar">[\s\S]*?<button type="button" id="shareTahoe"[^>]*aria-label="Share Ridgepop"/);
  assert.match(html,/\.topbar\{position:sticky;top:0;z-index:30/);
  assert.match(html,/\.share-powder\{[^}]*min-height:48px/);
  assert.match(html,/\.powder-effects\{[^}]*pointer-events:none/);

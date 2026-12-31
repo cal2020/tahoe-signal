@@ -112,7 +112,7 @@ test('when email is premium the page says so, offers no sign-up and keeps the pr
  assert.equal(el(app,'subscriptionChoices').hidden,true);assert.match(el(app,'localFollowDraftMessage').textContent,/Email alerts are a premium feature\. These choices stay on this device\./);
  // A public copy keeps pointing to the main site, where email choices are kept.
  app.run("window.tahoePublicCopy=true;localFollowDraft={version:1,actions:[],requiresReview:false};renderPersonalPreferences()");
- assert.match(el(app,'personalAlertStatus').textContent,/kept on the main Tahoe Signal site/);assert.equal(el(app,'emailOnMainSite').hidden,false);
+ assert.match(el(app,'personalAlertStatus').textContent,/kept on the main Ridgepop site/);assert.equal(el(app,'emailOnMainSite').hidden,false);
 });
 
 test('a signed-in address without email alerts is told so and cannot save; one with them is not held back',async()=>{
@@ -138,4 +138,19 @@ test('the page learns the mode from the service, and open sign-up looks as it di
  assert.equal(el(app,'personalAlertStatus').textContent,'This browser is not linked to your email alerts yet.');
  assert.deepEqual(shown(app,'personalSignIn','emailAddressField','beginNewSubscription','subscriptionChoices'),['personalSignIn','emailAddressField','beginNewSubscription']);
  assert.doesNotMatch(html,/Subscribe to email updates/);
+});
+
+test('Ridgepop domain serves branded links and install metadata while preserving old entry points',async()=>{
+ const worker=await built();
+ const get=(host,path='/',method='GET')=>worker.fetch(new Request('https://'+host+path,{method}));
+ const main=await (await get('ridgepop.com')).text();
+ assert.ok(main.includes("const PUBLIC_SHARE_URL='https://ridgepop.com/'"));
+ assert.ok(main.includes('property="og:url" content="https://ridgepop.com/"'));
+ assert.ok(main.includes('href="https://huckfinn.ai/labs/"'));
+ assert.ok(main.includes('aria-label="Ridgepop home"'));
+ assert.ok((await (await get('ridgepop.com','/labs/')).text()).includes('href="https://ridgepop.com/"'));
+ assert.equal((await (await get('ridgepop.com','/tahoe.webmanifest')).json()).name,'Ridgepop');
+ assert.equal((await get('www.ridgepop.com','/roads?a=1')).headers.get('Location'),'https://ridgepop.com/roads?a=1');
+ assert.equal((await get('ridgepop.com','/api/ridgepop-ready','HEAD')).headers.get('X-Ridgepop-Site'),'ridgepop-v1');
+ assert.equal((await get('example.org','/api/ridgepop-ready','HEAD')).headers.get('X-Ridgepop-Site'),null);
 });
