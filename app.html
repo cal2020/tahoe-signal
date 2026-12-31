@@ -1162,11 +1162,13 @@ function relayDisplay(text){
  // Archived malformed dictionaries contain report fragments as keys with empty values.
  // Preserve source fragments rather than rendering the JSON wrapper.
  let raw=String(text||'').trim();
+ const escaped=raw.match(/^\{\\"((?:Heavenly|Kirkwood)\s*Conditions\b[\s\S]*)\\":\\"\\"\}$/i);
+ if(escaped&&!escaped[1].includes('\\":\\"\\",\\"'))raw=escaped[1].replace(/\\"/g,'"');
  if(/^\{"[\s\S]*":""\}$/.test(raw)){
   const parts=raw.slice(2,-5).split('":"","');
   if(parts.length>1)raw=parts.sort((a,b)=>Number(/^(?:Heavenly|Kirkwood)\s*Conditions/i.test(b.trim()))-Number(/^(?:Heavenly|Kirkwood)\s*Conditions/i.test(a.trim()))).map(t=>t.trim()).join('\n');
  }
- return raw.replace(/([.!?])\s+n(?=Per Caltrans\b)/g,'$1\n').replace(/(?:\\{1,2}r)?\\{1,2}n|\r\n?/g,'\n')
+ return raw.replace(/^((?:Heavenly|Kirkwood))Conditions\b/gim,'$1 Conditions').replace(/([.!?])\s+n(?=Per Caltrans\b)/g,'$1\n').replace(/(?:\\{1,2}r)?\\{1,2}n|\r\n?/g,'\n')
   .replace(/(\b(?:Update|Alert|Report|Notice|Conditions)|[.!?]|\(\d{1,2}\/\d{1,2}\)|")n(?=[A-Z0-9])/g,'$1\n');
 }
 function operationTitle(categories){

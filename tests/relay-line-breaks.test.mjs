@@ -60,3 +60,16 @@ test('formatting a previously imported post does not replay it alone or alongsid
  assert.equal(JSON.parse(event.report).text,lines.join('\n').replace('Chair 6','Chair 7'));
  assert.match(resortEmail({},event).text,/Lift Update\nChair 7 .*NO ETO\.\nHolds/);
 });
+
+const escapedPost=String.raw`{\"HeavenlyConditions - 7:00 AM | MTN UPDATE: Good morning, Heavenly! Overnight we received 17\" of fresh snow! Weather at 9000: L24 H28, SW Winds 25-45 MPH, Gusts 53-70 MPH, heavy snow.\":\"\"}`;
+const cleanedPost='Heavenly Conditions - 7:00 AM | MTN UPDATE: Good morning, Heavenly! Overnight we received 17" of fresh snow! Weather at 9000: L24 H28, SW Winds 25-45 MPH, Gusts 53-70 MPH, heavy snow.';
+test('escaped single-key morning conditions relay preserves inch quote, wind range and identity',async()=>{
+ const post=readPost(escapedPost);assert.equal(post.text,cleanedPost);assert.equal(post.categories[0],'operations');
+ const DB=database(),cfg={email_enabled:1,resorts:'["heavenly"]',resort_kinds:'["operations"]'};
+ const save=posts=>recordResortData({DB},{resorts:[{id:'heavenly',observedAt:'2026-12-31T15:05:00Z',lift:{ok:false},relay:{ok:true,source,posts}}]},cfg);
+ const old={...JSON.parse(JSON.stringify(post)),text:escapedPost};await save([old]);
+ assert.equal((await save([post])).changes,0);assert.equal(DB.sql.prepare('SELECT COUNT(*) n FROM email_outbox').get().n,0);
+ const event=DB.sql.prepare('SELECT * FROM road_events').get();assert.equal(JSON.parse(event.report).text,escapedPost);
+ assert.match(resortEmail({},event).text,/received 17" of fresh snow/);assert.doesNotMatch(resortEmail({},event).text,/\\"/);
+ const other=readPost(String.raw`{\"Unrelated Conditions\":\"\"}`);assert.equal(other.text,String.raw`{\"Unrelated Conditions\":\"\"}`);
+});
