@@ -266,3 +266,38 @@ test('Dec 31 truck code changes in recent archive are readable without asserting
  assert.match(html,/No longer listed \(not confirmation of clearance\) · Single-axle trucks towing doubles turned back · East · Applegate/);
  assert.doesNotMatch(html,/>TTA · /);
 });
+
+test('nearby direction-specific chain, hold and closure reports cannot hide one another in a checkpoint cluster',async()=>{
+ const a=page({now});await a.settle();
+ const feed=checkpoints(now,[
+  {route:'US-50',name:'Meyers',direction:'West',status:'MAX',lat:38.84954,lon:-120.02548},
+  {route:'US-50',name:'Meyers',direction:'West',status:'HT',lat:38.84954,lon:-120.02548},
+  {route:'US-50',name:'Meyers',direction:'East',status:'R-2',lat:38.84954,lon:-120.02548},
+  {route:'SR-89',name:'Meyers',direction:'South',status:'RC',lat:38.853,lon:-120.02548}
+ ]);
+ a.run('supplementalState.chains={data:'+JSON.stringify(feed)+'};window.pins=buildGeoRecords().filter(r=>r.kind==="chains").map((r,i)=>({...r,i,...geoXY(r.lat,r.lon)}));window.clusters=clusterGeoRoadPoints(window.pins)');
+ const cs=JSON.parse(a.run('JSON.stringify(window.clusters)'));assert.equal(cs.length,1);
+ assert.equal(cs[0].name,'Nearby checkpoint reports');assert.equal(cs[0].closure,true);
+ assert.match(cs[0].label,/Includes current road closure · 4 current.*location and direction/);
+ assert.deepEqual(cs[0].items.map(r=>r.code),['RC','HT','R-2','MAX']);
+ assert.deepEqual([cs[0].x,cs[0].y],[cs[0].items[0].x,cs[0].items[0].y]);
+ assert.ok(cs[0].items.some(r=>r.label.includes('Traffic held at this point · West')));
+ assert.ok(cs[0].items.some(r=>r.label==='R-2 · East'));
+ a.run('window.stale=clusterGeoRoadPoints(window.pins.map(r=>r.code==="RC"?{...r,known:false,color:"#586b70"}:r))');
+ const stale=JSON.parse(a.run('JSON.stringify(window.stale)'))[0];assert.equal(stale.held,true);assert.equal(stale.closure,false);assert.match(stale.label,/Includes current traffic hold · 3 current · 1 older or unknown/);
+ a.run('window.unknown=clusterGeoRoadPoints(window.pins.map(r=>({...r,known:false,color:"#586b70"})))');
+ assert.match(a.run('window.unknown[0].label'),/No current checkpoint confirmed · 4 older or unknown/);
+});
+
+test('same-location Gold Ranch truck turnaround stays separately visible beside passenger chain controls',async()=>{
+ const a=page({now});await a.settle();
+ const feed=checkpoints(now,[
+  {route:'I-80',name:'CA / NV Stateline - Gold Ranch',direction:'West',status:'R-2',lat:39.496752,lon:-119.997897},
+  {route:'I-80',name:'CA / NV Stateline - Gold Ranch',direction:'West',status:'MAX',lat:39.496752,lon:-119.997897},
+  {route:'I-80',name:'CA / NV Stateline - Gold Ranch',direction:'West',status:'TTA',lat:39.496752,lon:-119.997897}
+ ]);
+ a.run('supplementalState.chains={data:'+JSON.stringify(feed)+'};window.pins=buildGeoRecords().filter(r=>r.kind==="chains").map((r,i)=>({...r,i,...geoXY(r.lat,r.lon)}));window.clusters=clusterGeoRoadPoints(window.pins)');
+ const cs=JSON.parse(a.run('JSON.stringify(window.clusters)'));assert.equal(cs.length,1);assert.match(cs[0].label,/Includes current R-2 · 3 current · vehicle limits also reported/);
+ assert.equal(cs[0].closure,false);assert.equal(cs[0].held,false);
+ assert.ok(cs[0].items.some(r=>r.label.includes('All truck–trailer combinations turned back · West')));
+});
