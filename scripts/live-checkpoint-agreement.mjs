@@ -46,9 +46,12 @@ function rowState(raw,app,now){
  const c=raw.cc,l=c.location;
  if(app.route!==l.route||app.name!==l.locationName||app.direction!==l.direction||!coord(l.latitude,app.lat)||!coord(l.longitude,app.lon)||!new RegExp('^https://cwwp2\\.dot\\.ca\\.gov/data/d'+raw.district+'/cc/ccStatusD'+String(raw.district).padStart(2,'0')+'\\.(?:json|txt)$').test(app.source||''))return 'identity-mismatch';
  if(recordInstant(c.recordTimestamp,now)===null||recordInstant(app.recordTime,now)===null)return 'stale-or-unverified-record';
- if(rawClock(c.recordTimestamp)!==rawClock(app.recordTime))return 'different-record-time';
+ // Compare the restriction and its issue before classifying clock-only
+ // drift. Never retry an actual restriction mismatch as if it were merely
+ // a publisher refresh between independent reads.
  if(!knownCode.test(c.statusData?.status||'')||!knownCode.test(app.status||''))return 'unknown-status';
  if(c.statusData.status!==app.status||c.statusData.statusDescription!==app.description||!sameIssue(c.statusData.statusTimestamp,app.issueTime))return 'status-or-issue-mismatch';
+ if(rawClock(c.recordTimestamp)!==rawClock(app.recordTime))return 'different-record-time';
  return 'matched-source';
 }
 export function compareCheckpoints(districtReads,app,now=Date.now()){
@@ -92,8 +95,17 @@ export function compareCheckpoints(districtReads,app,now=Date.now()){
 }
 export async function checkLiveCheckpointAgreement({fetcher=fetch,origin=ORIGIN,clock=Date.now}={}){
  async function read(url){try{const r=await fetcher(url,{signal:AbortSignal.timeout(25000),headers:{accept:'application/json','user-agent':'TahoeSignalAudit/1.0 (https://huckfinn.ai/tahoe)'}});return r.ok?await r.json():null}catch{return null}}
- const [app,...data]=await Promise.all([read(origin+'/api/chain-points'),...SOURCES.map(s=>read(s.url))]);
- return compareCheckpoints(SOURCES.map((s,i)=>({district:s.district,data:data[i]})),app,clock());
+ const run=async()=>{
+  const [app,...data]=await Promise.all([read(origin+'/api/chain-points'),...SOURCES.map(s=>read(s.url))]);
+  return compareCheckpoints(SOURCES.map((s,i)=>({district:s.district,data:data[i]})),app,clock());
+ };
+ const first=await run();
+ const clockOnly=first.appFresh&&first.discrepancies.length>0&&first.discrepancies.every(r=>r.state==='different-record-time')&&['failedDistricts','duplicates','invalid','unclassified','extras'].every(k=>!first[k].length);
+ // Caltrans republishes many identical records together. If the two reads
+ // straddle a refresh, allow exactly one new complete independent comparison,
+ // with the original discrepancy retained. Exact record times still required.
+ if(!clockOnly)return first;
+ const second=await run();return {...second,firstAttempt:first};
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
  const result=await checkLiveCheckpointAgreement();console.log(JSON.stringify(result));if(result.status!=='checkpoint-source-agreement-verified')process.exitCode=1;
