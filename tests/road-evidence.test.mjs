@@ -860,6 +860,10 @@ test('R10 controlled replay distinguishes absent, expired and usable stations, d
  assert.deepEqual(ten.directInventory,{listed:10,expected:12,expectedListed:10,unavailableDistricts:[10]});
  assert.equal(ten.coverage.current,0);assert.equal(ten.coverage.total,12);
  assert.match(show(ten),/0 of 12 known or listed.*10 distinct stations returned; 10 of 12 baseline stations listed · 2 baseline stations not returned/);
+ const inactive=stationRows(CA_PAVEMENT_ROSTER.slice(10),'2026-12-28',false).map(x=>({...x,rwis:{...x.rwis,inService:'false'}}));
+ const withInactive=await fetchRoadPavement(url=>url.includes('/d3/')&&url.includes('.json')?Promise.resolve({data:[...stationRows(CA_PAVEMENT_ROSTER.slice(0,10),'2026-12-28',false),...inactive]}):fail(),fail,db,now);
+ assert.equal(withInactive.directInventory.listed,10);
+ assert.match(show(withInactive),/in-service corridor records.*reported out of service/);
  const twelve=await update(CA_PAVEMENT_ROSTER,'2026-12-28',true);
  assert.equal(twelve.directInventory.listed,12);assert.equal(twelve.coverage.current,1);
  const surface=show(twelve);
