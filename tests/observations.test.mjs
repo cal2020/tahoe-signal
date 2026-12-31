@@ -56,3 +56,13 @@ test('winter warnings follow current NWS point zone IDs, retain partial coverage
  const r=await fetchWinterWarnings(async url=>{assert.match(url,/zone=CAZ[0-9]{3}$/);if(url.endsWith('CAZ999'))throw Error('Unavailable');return {features:[{properties:{id:'1',event:'Winter Storm Warning',expires:future}}]}},[{office:'STO',forecastZone:'CAZ444',name:'Sierra'},{office:'STO',forecastZone:'CAZ445',name:'Sierra 2'},{office:'STO',forecastZone:'CAZ999',name:'Sierra 3'}]);
  assert.equal(r.groups.find(g=>g.office==='STO').alerts.length,1);assert.deepEqual(r.groups.find(g=>g.office==='STO').alerts[0].zones,['CAZ444','CAZ445']);assert.equal(r.groups.find(g=>g.office==='STO').unavailable,true);assert.equal(r.groups.find(g=>g.office==='REV').unavailable,true);
 });
+test('Hourly depth requires a unique reading at each exact endpoint',()=>{
+ const parse=rows=>parseSnotelCSV(csv+'\n'+rows,new Date('2026-12-21T05:35:00Z')).find(s=>s.station===1067);
+ const prior='2026-12-20 20:00,25,8,13,4,34,10,27,9,10,3,19,6';
+ assert.equal(parse(prior).depthChange1h,2);
+ assert.equal(parse(prior).depthChange1hFrom,'2026-12-21T04:00:00.000Z');
+ assert.equal(parse(prior.replace(',25,',',29,')).depthChange1h,-2);
+ assert.equal(parse(prior.replace('20:00','19:55')).depthChange1h,null);
+ assert.equal(parse(prior+'\n'+prior.replace(',25,',',29,')).depthChange1h,null);
+ assert.equal(parse(prior.replace('20:00','21:00')).depth,null);
+});

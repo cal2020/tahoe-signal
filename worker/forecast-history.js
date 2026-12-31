@@ -110,9 +110,49 @@ async function forecastArchive(db,brief){
 }
 
 async function forecastReadPoints(db,fetchJSON,now,points,discussions){
- const brief=await fetchStormBrief(fetchJSON,now,points,discussions);
- try{brief.historyAvailable=await forecastArchive(db,brief)}
- catch{brief.historyAvailable=false;for(const r of brief.reports)r.history=[]}
+ // Keep a bounded copy of the newest usable quantitative grid per point.
+ // Recompute windows with today's clock and current alerts, never old totals.
+ const responses=new Map();
+ const read=url=>{
+  if(!responses.has(url))responses.set(url,Promise.resolve().then(()=>fetchJSON(url)));
+  return responses.get(url);
+ };
+ const brief=await fetchStormBrief(read,now,points,discussions);
+ try{
+  brief.historyAvailable=await forecastArchive(db,brief);
+  if(!brief.historyAvailable)return brief;
+  const writes=[],reads=[],targets=[];
+  for(const r of brief.reports){
+   if(!forecastCaptures(r).length)continue;
+   const {updateTime,elevation,snowfallAmount,windGust,snowLevel}= (await read(r.source)).properties;
+   const key='grid-latest:'+r.id+':'+r.band,issue=new Date(updateTime).toISOString();
+   const record=JSON.stringify({key:forecastGridKey(r),properties:{updateTime,elevation,snowfallAmount,windGust,snowLevel}});
+   writes.push(db.prepare(`INSERT INTO evidence_cache(cache_key,payload,observed) VALUES(?,?,?)
+    ON CONFLICT(cache_key) DO UPDATE SET payload=excluded.payload,observed=excluded.observed
+    WHERE excluded.observed>evidence_cache.observed`).bind(key,record,issue));
+   reads.push(db.prepare('SELECT payload,observed FROM evidence_cache WHERE cache_key=?').bind(key));
+   targets.push(r);
+  }
+  if(!targets.length)return brief;
+  const results=await db.batch([...writes,...reads]);
+  const replaced=new Map();
+  for(const [i,r] of targets.entries()){
+   const row=results[i+writes.length].results[0];
+   if(!(Date.parse(row?.observed)>Date.parse(r.issuedAt))||Date.parse(row.observed)>now)continue;
+   const saved=JSON.parse(row.payload);
+   if(saved.key!==forecastGridKey(r)||Date.parse(saved.properties.updateTime)!==Date.parse(row.observed))continue;
+   replaced.set(r.id,r.issuedAt);
+   responses.set(r.source,{...await read(r.source),properties:saved.properties});
+  }
+  if(replaced.size){
+   const current=await fetchStormBrief(read,now,points,discussions);
+   for(const [i,r] of current.reports.entries()){
+    r.history=brief.reports[i].history;
+    if(replaced.has(r.id))r.olderResponseAt=replaced.get(r.id);
+   }
+   return {...current,historyAvailable:true};
+  }
+ }catch{brief.historyAvailable=false;for(const r of brief.reports)r.history=[]}
  return brief;
 }
 
