@@ -413,7 +413,14 @@ export async function fetchNVEvidence(fetchJSON,db=null,now=Date.now(),developer
  for(const g of allGroups){
   // Pre-upgrade inventory stored only the route group. Match the exact
   // Mt. Rose Highway alias within SR-431, never parallel roads or directions.
-  const scope=s=>JSON.stringify([g.route==='SR-431'&&(!s.roadway||s.roadway==='SR-431 (Mt. Rose Hwy)')?g.route:s.roadway,s.direction||'',s.segment]);
+  const scope=s=>{
+   let road=s.roadway;
+   if(g.route==='SR-431'&&(!road||road==='SR-431 (Mt. Rose Hwy)'))road=g.route;
+   // This legacy Reno listing predates roadway metadata. The I-580 group
+   // also includes US-395, so never infer an alias across the whole group.
+   if(!road&&s.missingFromLatest&&g.route==='I-580'&&s.segment==='From SR-431 (Mt. Rose Hwy) to I-80')road=g.route;
+   return JSON.stringify([road,s.direction||'',s.segment]);
+  };
   // Expiry changes confidence, not which directed stretches exist.
   const latestListed=new Map();
   for(const s of g.segments)if(!s.missingFromLatest&&evidenceValid(s.observedAt,now,7*1440)&&!nvMissing(s)&&s.roadway&&/^From .+ to .+$/i.test(s.segment)){

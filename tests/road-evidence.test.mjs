@@ -379,3 +379,14 @@ test('Roads shows the newer timestamp when a Nevada list regresses',async()=>{
  assert.match(html,/511 returned an older report.*Newer record from .*6:04 PM PT/);
  assert.doesNotMatch(html,/Not reported — current condition unknown/);
 });
+
+test('I-580 legacy blank from Mt. Rose to I-80 retires only for a newer matching stretch',async()=>{
+ const db=database(),segment='From SR-431 (Mt. Rose Hwy) to I-80';
+ const listed={segment,id:'79289',status:'No Report',observedAt:'2026-12-28T19:36:00Z',secondary:[]};
+ const prior=[listed,{...listed,id:'2',direction:'South'},{...listed,id:'3',roadway:'US-395'},{...listed,id:'4',status:'Closed'}].map(s=>({key:'I-580:'+s.id,route:'I-580',listed:s,observedAt:new Date(now-3600000).toISOString()}));
+ await db.prepare('INSERT INTO evidence_cache(cache_key,payload,observed) VALUES (?,?,?)').bind('nv:inventory',JSON.stringify(prior),prior[0].observedAt).run();
+ const newer={...road,id:79487,description:segment,primaryCondition:'Chains or Snow Tires Required',lastUpdated:pt};
+ const g=(await fetchNVEvidence(mock([newer]),db,now+3600000)).groups.find(g=>g.route==='I-580');
+ assert.deepEqual(g.segments.map(s=>s.id).sort(),['2','3','4','79487']);
+ assert.deepEqual(g.counts,{current:0,expired:2,unreported:2});
+});
