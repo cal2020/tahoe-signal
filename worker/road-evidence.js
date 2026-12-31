@@ -674,7 +674,25 @@ export async function fetchNVEvidence(fetchJSON,db=null,now=Date.now(),developer
    const key=scope(s);
    latestListed.set(key,Math.max(latestListed.get(key)||0,Date.parse(s.observedAt)));
   }
+  // Publisher refreshes can also replace IDs of unchanged, nonblank
+  // conditions. Keep displaced records as history, not additional physical
+  // segments. Only exact roadway, direction, endpoint and condition matches
+  // with a strictly newer dated listing can be collapsed. A changed or
+  // missing condition, conflicting report or rollback cannot erase a hazard.
+  const sameFacts=new Map();
+  const identity=s=>JSON.stringify([s.roadway,s.direction||'',s.segment,nvStatusKey(s)]);
+  for(const s of g.segments)if(!s.missingFromLatest&&s.roadway&&!s.sourceConflict&&!s.supersededBy&&evidenceValid(s.observedAt,now,7*1440)&&/^From .+ to .+$/i.test(s.segment)){
+   const key=identity(s),old=sameFacts.get(key);
+   if(!old||Date.parse(old.observedAt)<Date.parse(s.observedAt))sameFacts.set(key,s);
+  }
+  g.replacedInventory=[];
   g.segments=g.segments.filter(s=>{
+   const replacement=s.missingFromLatest&&s.roadway&&!s.sourceConflict&&!s.supersededBy?sameFacts.get(identity(s)):null;
+   if(replacement&&Date.parse(replacement.observedAt)>Date.parse(s.observedAt)){
+    g.replacedInventory.push({...s,replacedById:replacement.id,replacedByObservedAt:replacement.observedAt});
+    if(nvMissing(s))g.counts.unreported--;else g.counts.expired--;
+    return false;
+   }
    if(!/^no report$/i.test(s.status)||s.secondary?.length||s.sourceConflict||!(latestListed.get(scope(s))>Date.parse(s.observedAt)))return true;
    g.counts.unreported--;
    return false;
