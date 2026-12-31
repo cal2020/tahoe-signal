@@ -1,3 +1,4 @@
+import {avalancheScopeConflict} from './nws-alert-scope.js';
 // Independent evidence layers. A weather station, traffic event or receipt time
 // must never fill in a missing road restriction or pavement observation.
 import {parseNevadaRoads,nevadaObservation,parsePavement,corridorLocation} from './observations.js';
@@ -336,7 +337,7 @@ export function roadWarnings(feed,route,now){
  return feed.features.flatMap(({properties:p})=>{
   const zone=zones.filter(z=>p?.geocode?.UGC?.includes(z));
   if(!zone.length||p.status!=='Actual'||p.messageType==='Cancel'||!(Date.parse(p.sent)<=now&&Date.parse(p.expires)>now)||p.ends&&Date.parse(p.ends)<=now)return [];
-  return [{event:evidenceText(p.event),area:zone.map(z=>z==='NVZ002'?'Tahoe':'Reno / Carson').join(' and '),sent:p.sent,onset:p.onset,end:p.ends,expires:p.expires,source:/^https:\/\/api\.weather\.gov\/alerts\/[\w.:-]+$/.test(p.id)?p.id:warningSource}];
+  return [{event:evidenceText(p.event),area:zone.map(z=>z==='NVZ002'?'Tahoe':'Reno / Carson').join(' and '),sent:p.sent,onset:p.onset,end:p.ends,expires:p.expires,scopeConflict:avalancheScopeConflict(p),source:/^https:\/\/api\.weather\.gov\/alerts\/[\w.:-]+$/.test(p.id)?p.id:warningSource}];
  });
 }
 

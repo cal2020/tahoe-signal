@@ -1,3 +1,4 @@
+import {avalancheScopeConflict} from './nws-alert-scope.js';
 import {fetchCssl} from './cssl.js';
 import {fetchCocorahs} from './cocorahs.js';
 import {nwsRangeTime,publishedSnowRanges,sumPublishedSnowRanges} from './forecast-ranges.js';
@@ -111,6 +112,8 @@ async function stormAlerts(s,fetchJSON,now){
    const source=stormAlertSource(p,alertsSource);
    const alert={event:stormText(p.event,100),headline:stormText(p.headline,500),source,
     sent,onset,ends:end,expires,description:stormText(p.description,4000),area:stormText(p.areaDesc,500)};
+   const conflict=avalancheScopeConflict(p);
+   if(conflict){alert.scopeConflict=conflict;result.alertsUnavailable=true}
    result.alerts.push(alert);
    // Expiration of a bulletin is not necessarily the end of the weather event.
    if(!stormSnowEvent.test(alert.event)||!onset||!end||Date.parse(onset)>=Date.parse(end))continue;
@@ -390,9 +393,15 @@ export function localSnowReports(product,office,now=Date.now()){
   }
   const elevation=block.match(/Elevation:\s*([\d,]+) feet/i)?.[1];
   const remarks=stormText(lines.slice(2).join(' ').split(/&&|\$\$/)[0].replace(/Elevation:\s*[\d,]+ feet\.?/ig,'').replace(/Observation Site ID:\s*[\w-]+\.?/ig,''),320);
+  const inches=Number(second[5]);
+  // An LSR's single header magnitude may be only the low end of a range, or
+  // a representative value for several named elevations. Keep the narrative.
+  const measuredRange=remarks.match(/\bmeasured (\d+(?:\.\d+)?) (?:to|[-–]) (\d+(?:\.\d+)?) inches(?: of (?:snow|snowfall))? in the (?:past|last) 24 hours\b/i);
+  const range=measuredRange&&+measuredRange[1]<=inches&&inches<=+measuredRange[2]?{low:+measuredRange[1],high:+measuredRange[2]}:null;
+  const multiStation=/\b\d+(?:\.\d+)? inches at the base\b/i.test(remarks)&&/\b\d+(?:\.\d+)? inches (?:at the )?(?:mid-mountain|summit)\b/i.test(remarks);
   observations.push({place:stormText(first[4],80),stationId:block.match(/Observation Site ID:\s*([\w-]+)/i)?.[1]||null,
-   periodHours:/\b24[- ](?:hr|hour) snowfall(?: total)?\b|\b(?:snow|snowfall) in the (?:past|last) 24 hours\b/i.test(remarks)?24:null,provider:stormText(second[6],80),observedAt,
-   elevationFt:elevation?Number(elevation.replaceAll(',','')):null,inches:Number(second[5]),
+   periodHours:/\b24[- ](?:hr|hour) snowfall(?: total)?\b|\b(?:snow|snowfall) in the (?:past|last) 24 hours\b|\b(?:snow was measured|measured \d+(?:\.\d+)?(?: (?:to|[-–]) \d+(?:\.\d+)?) inches(?: of (?:snow|snowfall))?) in the (?:past|last) 24 hours\b/i.test(remarks)?24:null,provider:stormText(second[6],80),observedAt,
+   elevationFt:elevation?Number(elevation.replaceAll(',','')):null,inches,...(range?{range}:{}),...(multiStation?{multiStation:true}:{}),
    estimated:second[4].toUpperCase()==='E',stale:now-Date.parse(observedAt)>STORM_DAY,...(remarks?{remarks}:{})});
  }
  return {office,source:/^[a-f0-9-]{36}$/i.test(product.id)?'https://api.weather.gov/products/'+product.id:source,issuedAt,
@@ -432,8 +441,8 @@ export async function recentSnowReports(fetchJSON,office,now){
   const key=JSON.stringify([v.stationId||[v.place,v.provider,v.elevationFt],v.observedAt,v.periodHours]);
   const prior=seen.get(key);
   if(prior){
-   if(v.inches!==prior.inches||v.estimated!==prior.estimated){
-    const earlier={inches:v.inches,estimated:v.estimated,issuedAt:r.issuedAt,source:r.source};
+   if(v.inches!==prior.inches||v.estimated!==prior.estimated||JSON.stringify(v.range)!==JSON.stringify(prior.range)||((v.multiStation||prior.multiStation)&&v.remarks!==prior.remarks)){
+    const earlier={inches:v.inches,estimated:v.estimated,issuedAt:r.issuedAt,source:r.source,...(v.range?{range:v.range}:{}),...(v.multiStation?{multiStation:true,remarks:v.remarks}:{})};
     if(!prior.revisions?.some(x=>JSON.stringify(x)===JSON.stringify(earlier)))(prior.revisions??=[]).push(earlier);
     if(prior.issuedAt===r.issuedAt)prior.sameIssueConflict=true;
    }

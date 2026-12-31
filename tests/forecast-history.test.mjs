@@ -267,3 +267,30 @@ test('local ledger preserves conflicting exact windows if shared history is temp
  assert.equal(app.run('wxInfo("kirkwood").freshGrid'),false);
  assert.match(app.run('wxForecastTable(false)'),/Same-issued snowfall forecast disputed/);
 });
+
+test('Dec 31 LSR ranges and multiple elevations retain narrative and explicit 24h measurement window',async()=>{
+ const now=Date.parse('2026-12-31T16:02Z');
+ const p={productCode:'LSR',issuingOffice:'KREV',issuanceTime:'2026-12-31T15:58Z',id:'eb7a799c-4806-4721-b4ae-c0c5efe8732e',productText:`0758 AM PST
+0658 AM     Snow             Mt. Rose Ski Base        39.32N 119.89W
+12/31/2026  M27.0 inch       Washoe             NV   Public
+
+            Mt Rose ski resort measured 27 to 30 inches in the past
+            24 hours. Elevation: 8543 feet.
+
+0700 AM     Snow             Palisades Tahoe Ski Bas  39.19N 120.27W
+12/31/2026  M17.0 inch       Placer             CA   Public
+
+            Palisades ski resort measured 14 inches at the base,
+            17 inches mid-mountain, and 26 inches at the summit.
+            Elevation: 6464 feet.
+&&
+$$`};
+ const result=localSnowReports(p,'REV',now),rose=result.observations.find(x=>x.place==='Mt. Rose Ski Base'),pal=result.observations.find(x=>x.place.startsWith('Palisades'));
+ assert.equal(rose.periodHours,24);assert.deepEqual(rose.range,{low:27,high:30});assert.equal(rose.inches,27);
+ assert.equal(pal.multiStation,true);assert.equal(pal.periodHours,null);assert.equal(pal.inches,17);
+ const app=page({now:new Date(now).toISOString()});await app.settle();
+ app.run('wxState.data='+JSON.stringify({retrievedAt:new Date(now).toISOString(),reports:[],localReports:[result]})+';wxState.failed=false');
+ const html=app.run('wxSeparateSources()');
+ assert.match(html,/27–30″ measured/);assert.match(html,/17″ bulletin magnitude · see elevation breakdown/);
+ assert.match(html,/14 inches at the base, 17 inches mid-mountain, and 26 inches at the summit/);
+});

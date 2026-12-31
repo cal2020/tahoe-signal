@@ -1,3 +1,4 @@
+import {avalancheScopeConflict} from './nws-alert-scope.js';
 import {checkpointTime,mapFresh,checkpointInRoadScope} from './road-policy.js';
 // Independent public, keyless sources. These are not replacements for resort measurements.
 const AREA_STATIONS=[
@@ -135,8 +136,8 @@ export async function fetchWinterWarnings(fetchJSON,reports=[]){
   try{
    const body=await fetchJSON(source);
    if(!Array.isArray(body.features))throw Error('Invalid NWS alerts feed');
-   const alerts=body.features.map(x=>x.properties).filter(x=>x&&/winter|snow|blizzard|ice storm|high wind/i.test(x.event||'')&&Date.parse(x.expires)>Date.now()).map(x=>({id:x.id||x.headline,event:x.event,headline:x.headline,description:x.description,area:x.areaDesc,sent:x.sent,onset:x.onset||x.effective,ends:x.ends||x.expires,source:x.web||source}));
-   return {...z,source,alerts};
+   const alerts=body.features.map(x=>x.properties).filter(x=>x&&/winter|snow|blizzard|ice storm|high wind|avalanche/i.test(x.event||'')&&x.messageType!=='Cancel'&&(!x.status||x.status==='Actual')&&Date.parse(x.expires)>Date.now()&&(!x.ends||Date.parse(x.ends)>Date.now())).map(x=>({id:x.id||x.headline,event:x.event,headline:x.headline,description:x.description,area:x.areaDesc,sent:x.sent,onset:x.onset||x.effective,ends:x.ends||null,expires:x.expires,source:x.web||source,scopeConflict:avalancheScopeConflict(x)}));
+   return {...z,source,alerts,unavailable:alerts.some(a=>a.scopeConflict)};
   }catch{return {...z,source,unavailable:true,alerts:[]}}
  }));
  const groups=['REV','STO'].map(office=>{
