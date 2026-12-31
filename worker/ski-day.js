@@ -211,15 +211,46 @@ const comparableRows=(a,b)=>a?.source&&a.source===b?.source&&Date.parse(a.issued
 const stationKey=s=>JSON.stringify([s.name,s.elevationFt??null,s.locationsNote??null]);
 const keyed=(rows,key)=>{if(!Array.isArray(rows)||!rows.length)return null;const map=new Map(rows.map(r=>[key(r),r]));return map.size===rows.length&&[...map.keys()].every(k=>k)?map:null};
 const atSameStations=(a,b)=>a&&b&&a.size===b.size&&[...a.keys()].every(k=>b.has(k));
-export function compareResortHours(receipt,snow,previous,priorSnow){
+// Recover same-issue evidence across missing hours without treating an older
+// check as the preceding scheduled hour. Only compare known named readings
+// from the same source, and retain the actual read time for each discrepancy.
+function operationHistoryEvidence(current,receipts){
+ if(!current?.source||!Number.isFinite(Date.parse(current.issuedAt))||!Number.isFinite(Date.parse(current.observedAt)))return {conflicts:[],rollback:null,liftDisputed:false,terrainDisputed:false};
+ const prior=receipts.flatMap(h=>(h?.lifts||[]).filter(r=>r.id===current.id&&r.source===current.source&&['reported','partial','not-reported','disputed','stale'].includes(r.state)&&Number.isFinite(Date.parse(r.issuedAt))&&Date.parse(r.issuedAt)<=Date.parse(r.observedAt)+60000&&Date.parse(r.observedAt)<Date.parse(current.observedAt)&&(r.inventory?.length||r.trails||r.zones?.length)).map(r=>({r,comparison:h.comparison?.rows?.find(c=>c.id===r.id)})));
+ const newer=prior.filter(({r})=>Date.parse(r.issuedAt)>Date.parse(current.issuedAt)).sort((a,b)=>Date.parse(b.r.issuedAt)-Date.parse(a.r.issuedAt)||Date.parse(b.r.observedAt)-Date.parse(a.r.observedAt))[0]?.r;
+ const rollback=newer?{returnedAt:current.issuedAt,previousIssuedAt:newer.issuedAt,checkedAt:current.observedAt,source:current.source}:null;
+ const same=prior.filter(({r})=>Date.parse(r.issuedAt)===Date.parse(current.issuedAt));
+ const conflicts=[];
+ const known=value=>!!value&&value!=='Unknown';
+ for(const {r} of same){
+  const fact=(scope,name,field,from,to)=>conflicts.push({scope,name,field,from,to,issuedAt:current.issuedAt,previousObservedAt:r.observedAt,observedAt:current.observedAt,source:current.source});
+  const compareNamed=(scope,latest,earlier,key)=>{
+   const a=keyed(latest,key),b=keyed(earlier,key);if(!a||!b)return;
+   for(const [id,entry] of a){
+    const old=b.get(id);if(!old||entry.name!==old.name)continue;
+    if(known(entry.status)&&known(old.status)&&entry.status!==old.status)fact(scope,entry.name,'status',old.status,entry.status);
+    if(scope==='lift'&&entry.status===old.status&&['Scheduled','Hold','Delayed','Weather risk'].includes(entry.status))for(const field of ['openTime','closeTime'])if(old[field]&&entry[field]&&old[field]!==entry[field])fact(scope,entry.name,field,old[field],entry[field]);
+   }
+  };
+  compareNamed('lift',current.inventory,r.inventory,x=>x.id);
+  compareNamed('terrain',current.zones,r.zones,x=>x.name);
+  if(current.trails&&r.trails&&(current.trails.open!==r.trails.open||current.trails.total!==r.trails.total))fact('terrain','Trail count','count',r.trails.open+'/'+r.trails.total,current.trails.open+'/'+current.trails.total);
+ }
+ const unique=[...new Map(conflicts.map(x=>[JSON.stringify([x.scope,x.name,x.field,x.from,x.to]),x])).values()];
+ return {rollback,conflicts:unique,
+  liftDisputed:unique.some(x=>x.scope==='lift')||same.some(({r,comparison})=>r.sameStampConflict||comparison?.liftDisputed),
+  terrainDisputed:unique.some(x=>x.scope==='terrain')||same.some(({r,comparison})=>r.terrainDisputed||comparison?.terrainDisputed)};
+}
+export function compareResortHours(receipt,snow,previous,priorSnow,operationHistory=[]){
  const baseline=!!previous&&Date.parse(receipt.slot)-Date.parse(previous.slot)===3600000;
  const rows=hourAreas.map(id=>{
   const a=snow.find(r=>r.id===id),b=priorSnow?.find(r=>r.id===id),l=receipt.lifts.find(r=>r.id===id),p=previous?.lifts?.find(r=>r.id===id);
   const snowChanges=[],liftChanges=[],zoneChanges=[];
   const snowRollback=a?.olderResponseAt&&a.newerIssuedAt?{returnedAt:a.olderResponseAt,previousIssuedAt:a.newerIssuedAt,checkedAt:a.observedAt,source:a.source}:baseline&&a?.source&&a.source===b?.source&&Date.parse(a.observedAt)>Date.parse(b.observedAt)&&Date.parse(a.issuedAt)<Date.parse(b.issuedAt)?{returnedAt:a.issuedAt,previousIssuedAt:b.issuedAt,checkedAt:a.observedAt,source:a.source}:null;
-  let snowComplete=false,liftComplete=false,terrainComplete=false,snowDisputed=!!(a?.sameStampConflict||sameStampSnowConflict(a)),liftDisputed=false,terrainDisputed=false,terrainChange=null;
+  const historical=operationHistoryEvidence(l,[...(previous?[previous]:[]),...operationHistory]);
+  let snowComplete=false,liftComplete=false,terrainComplete=false,snowDisputed=!!(a?.sameStampConflict||sameStampSnowConflict(a)),liftDisputed=historical.liftDisputed,terrainDisputed=historical.terrainDisputed,terrainChange=null;
   const priorCompare=previous?.comparison?.rows?.find(r=>r.id===id);
-  const liftRollback=baseline&&l?.source&&l.source===p?.source&&Date.parse(l.observedAt)>Date.parse(p.observedAt)&&Date.parse(l.issuedAt)<Date.parse(p.issuedAt)?{returnedAt:l.issuedAt,previousIssuedAt:p.issuedAt,checkedAt:l.observedAt,source:l.source}:null;
+  const liftRollback=historical.rollback||(baseline&&l?.source&&l.source===p?.source&&Date.parse(l.observedAt)>Date.parse(p.observedAt)&&Date.parse(l.issuedAt)<Date.parse(p.issuedAt)?{returnedAt:l.issuedAt,previousIssuedAt:p.issuedAt,checkedAt:l.observedAt,source:l.source}:null);
   if(baseline&&comparableRows(a,b)&&!a.unavailable&&!b.unavailable){
    const current=keyed(a.stations,stationKey),prior=keyed(b.stations,stationKey),sameIssue=Date.parse(a.issuedAt)===Date.parse(b.issuedAt);
    // Same-clock disputes remain useful even after the report becomes historical.
@@ -238,14 +269,14 @@ export function compareResortHours(receipt,snow,previous,priorSnow){
     snowComplete=matched>0&&!missing&&!disputed&&verifiedSnowRow(a)&&verifiedSnowRow(b)&&!snowChanges.some(x=>x.kind==='disputed');
    }
   }
-  if(baseline&&comparableRows(l,p)&&['reported','partial','not-reported'].includes(l.state)&&['reported','partial','not-reported','disputed'].includes(p.state)){
+  if(baseline&&!liftRollback&&comparableRows(l,p)&&['reported','partial','not-reported'].includes(l.state)&&['reported','partial','not-reported','disputed'].includes(p.state)){
    const current=keyed(l.inventory,r=>r.id),prior=keyed(p.inventory,r=>r.id),sameIssue=Date.parse(l.issuedAt)===Date.parse(p.issuedAt);
    // A new schedule or canceled opening matters even before chairs run.
    // Same-issue revisions are not observed transitions. Carry the dispute
    // until a newer publication and never call the next comparison complete
    // against an unresolved baseline.
-   liftDisputed=sameIssue&&!!priorCompare?.liftDisputed;
-   terrainDisputed=sameIssue&&!!priorCompare?.terrainDisputed;
+   liftDisputed=liftDisputed||(sameIssue&&!!priorCompare?.liftDisputed);
+   terrainDisputed=terrainDisputed||(sameIssue&&!!priorCompare?.terrainDisputed);
    if(atSameStations(current,prior)&&[...current].every(([key,entry])=>entry.name===prior.get(key).name)){
     const fact=(entry,from,to,field)=>({name:entry.name,from,to,field,kind:sameIssue?'disputed':'reported-change',issuedAt:l.issuedAt,previousIssuedAt:p.issuedAt,source:l.source});
     for(const [key,entry] of current){
@@ -275,7 +306,7 @@ export function compareResortHours(receipt,snow,previous,priorSnow){
    }
    terrainComplete=sameInventory&&!terrainDisputed&&!priorCompare?.terrainDisputed;
   }
-  return {id,snowComplete,liftComplete,terrainComplete,snowChanges,liftChanges,terrainChange,...(zoneChanges.length?{zoneChanges}:{}),...(snowDisputed?{snowDisputed:true}:{}),...(snowRollback?{snowRollback}:{}),...(liftDisputed?{liftDisputed:true}:{}),...(terrainDisputed?{terrainDisputed:true}:{}),...(liftRollback?{liftRollback}:{})};
+  return {id,snowComplete,liftComplete,terrainComplete,snowChanges,liftChanges,terrainChange,...(historical.conflicts.length?{operationConflicts:historical.conflicts}:{}),...(zoneChanges.length?{zoneChanges}:{}),...(snowDisputed?{snowDisputed:true}:{}),...(snowRollback?{snowRollback}:{}),...(liftDisputed?{liftDisputed:true}:{}),...(terrainDisputed?{terrainDisputed:true}:{}),...(liftRollback?{liftRollback}:{})};
  });
  return {previousSlot:baseline?previous.slot:null,previousCheckedAt:baseline?previous.checkedAt:null,
   state:!baseline?'baseline-missing':rows.every(r=>r.snowComplete&&r.liftComplete&&r.terrainComplete)?'compared':'partial',
@@ -330,7 +361,9 @@ export async function captureResortHour(db,loadSnow,loadLifts,now=Date.now(),clo
  try{
   const prior=hourSlot(now-3600000),res=await db.prepare('SELECT cache_key,payload FROM evidence_cache WHERE cache_key IN (?,?)').bind('resort-hour:'+prior,'snow:'+prior).all();
   const read=key=>JSON.parse(res.results.find(x=>x.cache_key===key)?.payload||'null');
-  receipt.comparison=compareResortHours(receipt,snowDetails,read('resort-hour:'+prior),read('snow:'+prior));
+  const past=await db.prepare('SELECT payload FROM evidence_cache WHERE cache_key >= ? AND cache_key < ? ORDER BY cache_key DESC LIMIT 12').bind('resort-hour:'+hourSlot(now-12*3600000),'resort-hour:'+slot).all();
+  const history=past.results.map(r=>JSON.parse(r.payload));
+  receipt.comparison=compareResortHours(receipt,snowDetails,read('resort-hour:'+prior),read('snow:'+prior),history);
  }catch{receipt.comparison={state:'unavailable',changes:null,rows:[]}};
  // The adjacent hourly archive may reveal another same-clock discrepancy
  // even when the source did not return its earlier revision directly.
@@ -340,6 +373,7 @@ export async function captureResortHour(db,loadSnow,loadLifts,now=Date.now(),clo
    if(current){current.sameStampConflict=true;if(current.state==='reported')current.state='disputed'}
   }
   const operation=liftRows.find(r=>r.id===row.id);
+  if(operation&&row.liftRollback){operation.olderResponseAt=row.liftRollback.returnedAt;operation.newerIssuedAt=row.liftRollback.previousIssuedAt;operation.state='stale'}
   if(operation&&row.liftDisputed){operation.sameStampConflict=true;if(operation.state==='reported')operation.state='disputed'}
   if(operation&&row.terrainDisputed)operation.terrainDisputed=true;
  }
