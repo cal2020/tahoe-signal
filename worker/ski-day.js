@@ -172,7 +172,7 @@ export async function checkResortCameras(readPage,readImage,clock=Date.now){
 const hourSlot=ms=>new Date(ms).toISOString().slice(0,13);
 const hourStamp=ms=>new Date(ms).toISOString();
 const hourSnowFields=['overnight','sinceLiftsClosed','last24','last48','last72','storm','newSnow','last7'];
-const comparisonSnowFields=[...hourSnowFields,'base','summit'];
+const comparisonSnowFields=[...hourSnowFields,'base','summit','season'];
 function hourSourceState(report,observed,now,maxAge,hasValues){
  if(!report)return 'missing';
  if(report.unavailable)return 'unavailable';
@@ -194,19 +194,19 @@ const sameStampSnowConflict=report=>{
   });
  }));
 };
-const verifiedSnowRow=r=>r.state==='reported'&&!r.previousDay&&!unresolvedWritten(r)&&!r.alternateSnowIncomplete&&!r.sameStampConflict&&!sameStampSnowConflict(r);
+const verifiedSnowRow=r=>r.state==='reported'&&!r.previousDay&&!unresolvedWritten(r)&&!r.alternateSnowIncomplete&&!r.sameStampConflict&&!sameStampSnowConflict(r)&&!r.snowCoverageTruncated;
 function hourlySnowRows(feed,now){
  return hourAreas.map(id=>{
   const r=feed?.reports?.find(p=>p.id===id),stations=r?.stations||[];
   const conflict=sameStampSnowConflict(r);
   const measured=stations.some(st=>hourSnowFields.some(k=>numericSnow(st[k])!==null));
   const sourceState=hourSourceState(r,r?.observedAt||feed?.retrievedAt,now,12*3600000,measured);
-  const state=sourceState==='reported'&&conflict?'disputed':sourceState;
+  const state=sourceState==='reported'?(conflict?'disputed':r?.snowCoverageTruncated?'partial':sourceState):sourceState;
   const writtenDifference=writtenSnowPageDifference(r?.writtenSnow);
   const officialSnowChecks=(r?.officialSnowSources||[]).map(p=>({source:p.source,issuedAt:p.issuedAt||null,checkedAt:p.checkedAt||null,observedAt:p.observedAt||null,reason:p.reason||null,attempts:p.attempts??null,transportFailure:p.transportFailure||null,httpStatus:p.httpStatus??null,state:hourSourceState(p,p.observedAt,now,12*3600000,p.stations?.some(st=>hourSnowFields.some(k=>numericSnow(st[k])!==null)))}));
   const alternateSnowIncomplete=officialSnowChecks.length>0&&officialSnowChecks.some(p=>p.state!=='reported');
   return {id,source:r?.source||null,issuedAt:r?.issuedAt||null,
-   ...(officialSnowChecks.length?{officialSnowChecks,alternateSnowIncomplete}:{}),...(writtenDifference?{writtenDifference}:{}),...(writtenConflict(r)?{writtenConflict:true}:{}),...(conflict?{sameStampConflict:true}:{}),
+   ...(officialSnowChecks.length?{officialSnowChecks,alternateSnowIncomplete}:{}),...(writtenDifference?{writtenDifference}:{}),...(writtenConflict(r)?{writtenConflict:true}:{}),...(conflict?{sameStampConflict:true}:{}),...(r?.snowCoverageTruncated?{snowCoverageTruncated:true}:{}),
    unavailable:['missing','unavailable','time-unverified'].includes(state),stale:state==='stale',
    previousDay:!!r?.previousDay,state,observedAt:r?.observedAt||feed?.retrievedAt||null,stations,
    ...(r?.olderResponseAt&&r.newerReport?.issuedAt?{olderResponseAt:r.olderResponseAt,newerIssuedAt:r.newerReport.issuedAt}:{}),
@@ -484,7 +484,7 @@ export function compareResortHours(receipt,snow,previous,priorSnow,operationHist
     }
     const disputed=[a,b].some(report=>report.sameStampConflict||sameStampSnowConflict(report));
     snowDisputed=snowDisputed||snowChanges.some(x=>x.kind==='disputed')||(sameIssue&&disputed);
-    snowComplete=matched>0&&!missing&&!disputed&&verifiedSnowRow(a)&&verifiedSnowRow(b)&&!snowChanges.some(x=>x.kind==='disputed');
+    snowComplete=matched>0&&!missing&&!disputed&&receipt.snowForegroundArchive!=='unavailable'&&receipt.snowForegroundArchive!=='read-only'&&verifiedSnowRow(a)&&verifiedSnowRow(b)&&!snowChanges.some(x=>x.kind==='disputed');
    }
   }
   if(baseline&&!liftRollback&&comparableRows(l,p)&&['reported','partial','not-reported'].includes(l.state)&&['reported','partial','not-reported','disputed'].includes(p.state)){
@@ -600,7 +600,7 @@ export async function captureResortHour(db,loadSnow,loadLifts,now=Date.now(),clo
  const snowDetails=hourlySnowRows(enrichedSnow,check);
  const snowRows=snowDetails.map(({stations,combinedTotals,writtenSnow,narrative,sameStampRevisions,officialSnowSources,...r})=>r);
  const liftRows=hourlyLiftRows(lifts,check);
- const receipt={slot:slot+':00:00Z',checkedAt,snow:snowRows,lifts:liftRows,scope:'Resort snow and raw lift inventories; not day-opening confirmation'};
+ const receipt={slot:slot+':00:00Z',checkedAt,snow:snowRows,lifts:liftRows,snowForegroundArchive:enrichedSnow?.snowForegroundArchive||'not-checked',scope:'Resort snow and raw lift inventories; not day-opening confirmation'};
  if(loadCameras)receipt.cameras=cameras||[];
  // This coverage receipt is independent of resort totals and comparisons.
  // A successful download without a new observation is not new snowfall.
@@ -644,7 +644,7 @@ export async function captureResortHour(db,loadSnow,loadLifts,now=Date.now(),clo
   if(operation&&row.liftDisputed){operation.sameStampConflict=true;if(operation.state==='reported')operation.state='disputed'}
   if(operation&&row.terrainDisputed){operation.terrainDisputed=true;operation.trailDisputed=!!row.trailDisputed;operation.zoneDisputed=!!row.zoneDisputed;}
  }
- receipt.state=!receipt.comparison?.rows?.some(r=>r.snowRollback||r.liftRollback||r.liftDisputed||r.terrainDisputed||r.operationCoverageTruncated)&&snowRows.every(verifiedSnowRow)&&liftRows.every(r=>r.state==='reported'&&r.trails)?'ok':'partial';
+ receipt.state=receipt.snowForegroundArchive==='available'&&!receipt.comparison?.rows?.some(r=>r.snowRollback||r.liftRollback||r.liftDisputed||r.terrainDisputed||r.operationCoverageTruncated)&&snowRows.every(verifiedSnowRow)&&liftRows.every(r=>r.state==='reported'&&r.trails)?'ok':'partial';
  await archiveSnowHour(db,enrichedSnow,now,receipt);
  return receipt;
 }
@@ -655,12 +655,78 @@ export async function latestResortHour(db){
   return r?JSON.parse(r.payload):null;
  }catch{return null}
 }
-export async function withSnowHistory(db,feed,now=Date.now()){
- if(!db)return feed;
+// Retain public resort measurements obtained between hourly samples. Keep
+// source, issue clock, station identity, and distinct variants; never infer
+// a fresh measurement from a fetch time. Store only bounded official data.
+// Keep several recent issues plus disputed older ones (not every refresh).
+const snowForegroundKey='snow-foreground:v1',snowForegroundLifetime=48*3600000,snowVariantLimit=4,snowIssueLimit=24;
+const snowIssueKey=r=>JSON.stringify([r.id,r.source,Date.parse(r.issuedAt)]);
+const snowVariantFingerprint=r=>JSON.stringify([r.stations,(r.sameStampRevisions||[]).map(v=>[v.source,v.stations,v.alternateSource||false])]);
+const snowRowValid=(r,now)=>r?.id&&r.source&&!r.unavailable&&r.stations?.length&&Number.isFinite(Date.parse(r.issuedAt))&&Number.isFinite(Date.parse(r.observedAt))&&Date.parse(r.issuedAt)<=Date.parse(r.observedAt)+60000&&Date.parse(r.issuedAt)>=now-snowForegroundLifetime&&Date.parse(r.observedAt)<=now+60000;
+function snowForegroundRows(ledger,now){
+ return (ledger?.groups||[]).flatMap(g=>g.rows.filter(r=>snowRowValid(r,now)).map(r=>({...r,...(g.truncated?{snowCoverageTruncated:true}:{})})));
+}
+async function readSnowForeground(db,now){
+ if(!db)return {state:'unavailable',rows:[],ledger:{groups:[],truncated:[]},payload:null};
  try{
-  const result=await db.prepare('SELECT payload,observed FROM evidence_cache WHERE cache_key>=? AND cache_key<? ORDER BY cache_key DESC LIMIT 48').bind('snow:'+new Date(now-48*3600000).toISOString().slice(0,13),'snow;').all();
-  const history=result.results.flatMap(x=>JSON.parse(x.payload));
-  return {...feed,historyHours:result.results.length,reports:feed.reports.map(r=>{
+  const saved=await db.prepare('SELECT payload FROM evidence_cache WHERE cache_key=?').bind(snowForegroundKey).first();
+  const ledger=saved?JSON.parse(saved.payload):{groups:[],truncated:[]};
+  if(!Array.isArray(ledger.groups)||!Array.isArray(ledger.truncated))throw Error('Invalid snow evidence archive');
+  return {state:'available',rows:snowForegroundRows(ledger,now),ledger,payload:saved?.payload??null};
+ }catch{return {state:'unavailable',rows:[],ledger:{groups:[],truncated:[]},payload:null}}
+}
+function advanceSnowForeground(ledger,feed,now){
+ const groups=ledger.groups.map(g=>({...g,rows:g.rows.filter(r=>Date.parse(r.issuedAt)>=now-snowForegroundLifetime)})).filter(g=>g.rows.length);
+ const truncated=ledger.truncated.filter(r=>Date.parse(r.issuedAt)>=now-snowForegroundLifetime);
+ for(const r of feed.reports||[]){
+  if(!snowRowValid(r,now)||!hourAreas.includes(r.id))continue;
+  const row={id:r.id,source:r.source,issuedAt:r.issuedAt,observedAt:r.observedAt,stations:r.stations};
+  const revisions=(r.sameStampRevisions||[]).filter(v=>Date.parse(v.issuedAt)===Date.parse(r.issuedAt)&&v.stations?.length&&(!v.observedAt||Date.parse(v.observedAt)<=now+60000)).map(v=>({issuedAt:v.issuedAt,observedAt:v.observedAt||null,source:v.source||r.source,stations:v.stations,...(v.alternateSource?{alternateSource:true}:{})}));
+  if(revisions.length)row.sameStampRevisions=revisions;
+  const group=groups.find(g=>snowIssueKey(g.rows[0])===snowIssueKey(row));
+  if(!group){groups.push({rows:[row]});continue}
+  if(group.rows.some(x=>snowVariantFingerprint(x)===snowVariantFingerprint(row)))continue;
+  if(group.rows.length<snowVariantLimit)group.rows.push(row);
+  else {group.truncated=true;group.rows[group.rows.length-1]=row}
+ }
+ const retained=hourAreas.flatMap(id=>{
+  const own=groups.filter(g=>g.rows[0].id===id).sort((a,b)=>Date.parse(b.rows[0].issuedAt)-Date.parse(a.rows[0].issuedAt));
+  const disputed=g=>g.rows.length>1||g.rows.some(r=>sameStampSnowConflict(r))||g.truncated;
+  // Always retain the latest publication, then prioritize older disputes.
+  const ordered=own.length?[own[0],...own.slice(1).filter(disputed),...own.slice(1).filter(g=>!disputed(g))]:[];
+  for(const g of ordered.slice(snowIssueLimit).filter(disputed)){
+   const r=g.rows[0];truncated.push({id:r.id,source:r.source,issuedAt:r.issuedAt});
+  }
+  return ordered.slice(0,snowIssueLimit);
+ });
+ // Limit marker storage too; a recent retained marker keeps the area-level
+ // disclosure of incomplete disputed history until it expires.
+ const markers=hourAreas.flatMap(id=>[...new Map(truncated.filter(r=>r.id===id).sort((a,b)=>Date.parse(b.issuedAt)-Date.parse(a.issuedAt)).map(r=>[snowIssueKey(r),r])).values()].slice(0,snowIssueLimit));
+ return {groups:retained,truncated:markers};
+}
+async function observeSnowForeground(db,feed,now){
+ for(let attempt=0;attempt<3;attempt++){
+  const saved=await readSnowForeground(db,now);if(saved.state!=='available')return saved;
+  try{
+   const ledger=advanceSnowForeground(saved.ledger,feed,now),payload=JSON.stringify(ledger);
+   if(new TextEncoder().encode(payload).length>1500000)return {...saved,state:'read-only'};
+   if(payload===saved.payload||!saved.payload&&!ledger.groups.length)return {...saved,ledger,rows:snowForegroundRows(ledger,now)};
+   const stamp=hourStamp(now),statement=saved.payload===null?db.prepare('INSERT OR IGNORE INTO evidence_cache(cache_key,payload,observed) VALUES(?,?,?)').bind(snowForegroundKey,payload,stamp):db.prepare('UPDATE evidence_cache SET payload=?,observed=? WHERE cache_key=? AND payload=?').bind(payload,stamp,snowForegroundKey,saved.payload);
+   const res=await statement.run();if(res.meta?.changes===1)return {state:'available',ledger,rows:snowForegroundRows(ledger,now),payload};
+  }catch{return {...saved,state:'read-only'}}
+ }
+ const saved=await readSnowForeground(db,now);return {...saved,state:saved.state==='available'?'read-only':saved.state};
+}
+export async function withSnowHistory(db,feed,now=Date.now()){
+ if(!db)return {...feed,snowForegroundArchive:'unavailable',reports:feed.reports.map(r=>({...r,snowForegroundArchive:'unavailable'}))};
+ const foreground=await observeSnowForeground(db,feed,now);
+ let result,scheduled=[];try{
+  result=await db.prepare('SELECT payload,observed FROM evidence_cache WHERE cache_key>=? AND cache_key<? ORDER BY cache_key DESC LIMIT 48').bind('snow:'+new Date(now-48*3600000).toISOString().slice(0,13),'snow;').all();
+  scheduled=result.results.flatMap(x=>JSON.parse(x.payload));
+ }catch{result=null;scheduled=[]}
+ try{
+  const history=[...scheduled,...foreground.rows];
+  return {...feed,snowForegroundArchive:foreground.state,historyHours:result?.results.length??null,reports:feed.reports.map(r=>{
    const old=[...history,...(r.previousReport?[r.previousReport]:[])].filter(p=>p.id===r.id&&!p.unavailable&&p.stations?.length&&Date.parse(p.issuedAt)<=now&&Date.parse(p.issuedAt)>now-48*3600000&&(!r.issuedAt||Date.parse(p.issuedAt)<Date.parse(r.issuedAt))).sort((a,b)=>Date.parse(b.issuedAt)-Date.parse(a.issuedAt)||Date.parse(b.observedAt)-Date.parse(a.observedAt))[0];
    // A successful response can regress to an older cached publication. Keep
    // the returned report as evidence, but never let it pass as fresh. Match
@@ -682,7 +748,9 @@ export async function withSnowHistory(db,feed,now=Date.now()){
     const earlier=[...new Map(archived.filter(p=>Date.parse(p.issuedAt)===Date.parse(issuedAt)&&JSON.stringify(p.stations)!==JSON.stringify(latest.stations)).map(p=>{const v={...p,issuedAt,...(p.source&&latest.source&&p.source!==latest.source?{alternateSource:true}:{})};return [JSON.stringify([v.stations,v.source,v.alternateSource||false]),v]})).values()];
     return earlier.length?[{issuedAt,latest,earlier}]:[];
    }).slice(0,4);
-   return {...r,...(newer?{stale:true,olderResponseAt:r.issuedAt,newerReport:newer}:{}),...(old?{previousReport:old}:{}),...(unique.length?{sameStampRevisions:unique}: {}),...(historicalRevisions.length?{historicalRevisions}:{})};
+   const coverageTruncated=history.some(p=>p.id===r.id&&p.snowCoverageTruncated&&sameIssue(p))||foreground.ledger.truncated.some(p=>p.id===r.id&&sameIssue(p));
+   const historyTruncated=foreground.ledger.truncated.some(p=>p.id===r.id);
+   return {...r,snowForegroundArchive:foreground.state,...(coverageTruncated?{snowCoverageTruncated:true}:{}),...(historyTruncated?{snowHistoryTruncated:true}:{}),...(newer?{stale:true,olderResponseAt:r.issuedAt,newerReport:newer}:{}),...(old?{previousReport:old}:{}),...(unique.length?{sameStampRevisions:unique}: {}),...(historicalRevisions.length?{historicalRevisions}:{})};
   })};
- }catch{return {...feed,historyHours:null}}
+ }catch{return {...feed,historyHours:null,snowForegroundArchive:foreground.state,reports:feed.reports.map(r=>({...r,snowForegroundArchive:foreground.state}))}}
 }
