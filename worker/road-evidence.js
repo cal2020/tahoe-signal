@@ -45,7 +45,7 @@ function evidenceSegments(route,rows,now){
 function nvEventRoute(row,place){
  const route=String(row.roadwayName||'').replace(/^NV-/,'SR-');
  if(row.region!=='Reno'||row.state!=='Nevada'||!place)return null;
- if(['SR-28','SR-431','SR-207'].includes(route))return route;
+ if(['SR-28','SR-431','SR-207','SR-88'].includes(route))return route;
  if(route==='I-580')return route;
  // No lane on a connector or ramp can imply a mainline closure.
  if(route==='US-395'&&/Washoe Valley|Eastlake|Damonte|Bowers Mansion|S\.? Virginia|Mt\.? Rose|Steamboat|Neil Rd|Meadowood|Moana|Plumb|Mill St|Reno Tahoe|Arrowhead|Carson City|Fairview|US-50|I-580/i.test(place)&&!/Gardnerville|Minden|Stead|Red Rock|Sun Valley|Sutro|Oddie/i.test(place))return 'I-580';
@@ -349,7 +349,6 @@ export async function fetchNVEvidence(fetchJSON,db=null,now=Date.now(),developer
   return {route,retrievalMode,regionalAlerts:roadWarnings(warnings,route,now),source:nvRoadSite,segments,counts,unavailable,incidents:incidents.filter(i=>i.route===route),incidentsAt:traffic?retrievedAt:null,stations:stations.filter(s=>s.route===route)};
  };
  const [groups,approach88]=await Promise.all([Promise.all(evidenceRoutes.map(groupFor)),groupFor('SR-88')]);
- approach88.incidentsAt=null;
  // A missing listing is not a clearance. Maintain its identity and previous
  // source timestamp separately from the time it appeared in our inventory.
  const allGroups=[...groups,approach88];
@@ -359,10 +358,19 @@ export async function fetchNVEvidence(fetchJSON,db=null,now=Date.now(),developer
   g.segments.push({...old,stale:true,sourceStale:true,missingFromLatest:true,lastListedAt:prior.observedAt});
   if(nvMissing(old))g.counts.unreported++;else g.counts.expired++;
  }
+ // Only a current, source-dated event may create a historical reference.
+ // Missing/failed lists cannot prove clearance. Prior events never enter the
+ // current list or trigger a fresh closure, including after a successful empty list.
+ const currentEvents=incidents.filter(i=>!i.stale).map(i=>({...i,key:i.route+':'+i.id}));
+ const trafficHistory=await previousEvidence(db,'nv:traffic',currentEvents,now);
+ for(const g of allGroups){
+  const listed=new Set(g.incidents.map(i=>i.id));
+  g.previousIncidents=trafficHistory.prior.filter(i=>i.route===g.route&&!listed.has(i.id)&&evidenceValid(i.observedAt,now,1440)).map(i=>({...i,stale:true,prior:true}));
+ }
  const values=groups.flatMap(g=>g.segments.filter(s=>!s.stale&&!nvMissing(s)).map(s=>({key:g.route+':'+s.id,route:g.route,segment:s.segment,status:s.status,observedAt:s.observedAt})));
  const history=await previousEvidence(db,'nv:segments',values,now);
  for(const g of groups)g.previous=history.prior.filter(p=>p.route===g.route&&!values.some(v=>v.key===p.key));
- return {groups,approach88,retrievedAt,source:nvRoadSite,historyAvailable:history.available,developerApi:!developerKey?'not configured':developerRows?'available':'unavailable',coverage:{
+ return {groups,approach88,retrievedAt,source:nvRoadSite,historyAvailable:history.available,trafficHistoryAvailable:trafficHistory.available,developerApi:!developerKey?'not configured':developerRows?'available':'unavailable',coverage:{
   roads:Object.fromEntries(groups.map(g=>[g.route,{...g.counts,unavailable:g.unavailable,latest:g.segments.filter(s=>s.observedAt&&!/^(no report|unknown|unavailable)$/i.test(s.status)).map(s=>s.observedAt).sort().at(-1)||null}])),
   incidents:{source:nvEventSite,unavailable:!traffic,current:incidents.filter(i=>!i.stale).length,unverified:incidents.filter(i=>i.stale).length},
   weather:{source:nvWeatherSite,unavailable:!weather,current:stations.filter(s=>!s.stale).length,total:stations.length}
