@@ -123,3 +123,20 @@ for(const h of [0,1,0]){
  assert.equal(log[2].displayIssue,at(1));
  assert.deepEqual(log[2].archive,[[at(1),4],[at(0),3]]);
 });
+test('a new device can see the original after an alert ends and 12 newer issues rotate through',async()=>{
+ const db=database();
+ const original=await fetchForecastBand(db,feed(0,1,[warning]),'upper',now);
+ const id=original.reports[0].event.id;
+ for(let i=36;i<49;i++)await fetchForecastBand(db,feed(i,2,[]),'upper',now+i*hour);
+ const brief=await fetchForecastBand(db,feed(49,2,[]),'upper',now+49*hour);
+ for(const r of brief.reports){
+  assert.equal(r.event,null);
+  const matching=r.history.filter(e=>e.eventId===id&&e.original);
+  assert.equal(matching.length,1);
+  assert.equal(matching[0].issue,at(0));assert.equal(matching[0].original.inches,4);
+ }
+ const app=page({now:at(49)});await app.settle();
+ app.run('wxState.data='+JSON.stringify(brief)+';wxState.failed=false');
+ assert.match(app.run('wxHistory()'),/4″ · pre-storm forecast/);
+ assert.doesNotMatch(app.run('wxForecastTable(false)'),/First saved/);
+});

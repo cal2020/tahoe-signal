@@ -82,8 +82,14 @@ async function forecastArchive(db,brief){
    }
   }
   // Bounded primary-key reads. Never scan the entire shared cache.
-  queries.push(db.prepare('SELECT payload,observed FROM evidence_cache WHERE cache_key>=? AND cache_key<? ORDER BY cache_key DESC LIMIT 12')
-   .bind(scope+'issue:',scope+'issue;'));
+  // Keep ended storms visible on a fresh device after newer issues rotate
+  // out their first forecast. Two bounded index ranges share one DB call.
+  const horizon=new Date(Date.parse(brief.retrievedAt)-45*86400000).toISOString();
+  queries.push(db.prepare(`SELECT * FROM (
+    SELECT payload,observed FROM evidence_cache WHERE cache_key>=? AND cache_key<? ORDER BY cache_key DESC LIMIT 12
+   ) UNION ALL SELECT * FROM (
+    SELECT payload,observed FROM evidence_cache WHERE cache_key>=? AND cache_key<? ORDER BY cache_key DESC LIMIT 12
+   )`).bind(scope+'issue:',scope+'issue;',scope+'original:'+horizon,scope+'original;'));
   owners.push(r);
   for(const {event} of r.events){
    if(!event.startVerified)continue;

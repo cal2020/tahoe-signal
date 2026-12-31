@@ -5018,7 +5018,7 @@ function wxPrevious(r,w){
 }
 function wxOriginal(r){
  if(!r?.event?.id||r.event.startVerified!==true)return null;
- return wxEntries(r).filter(x=>x.id===r.id&&x.key===wxGridKey(r)&&x.eventId===r.event.id&&wxNumber(x.original)&&Date.parse(x.original.start)===Date.parse(r.event.originalStart||r.event.start)&&Date.parse(x.original.end)===Date.parse(r.event.originalEnd||r.event.end)).at(-1)||null;
+ return wxEntries(r).filter(x=>x.id===r.id&&x.key===wxGridKey(r)&&x.eventId===r.event.id&&wxNumber(x.original)&&Date.parse(x.issue)<=Date.parse(x.original.start)&&Date.parse(x.original.start)===Date.parse(r.event.originalStart||r.event.start)&&Date.parse(x.original.end)===Date.parse(r.event.originalEnd||r.event.end)).at(-1)||null;
 }
 function wxWindowCell(r,w,caption='',compare=true){
  if(!wxNumber(w)&&w?.knownHours>0&&Number.isFinite(w.knownInches)){
@@ -5105,6 +5105,18 @@ function wxSequenceRow(c,base){
  });
  return [base+note,...amounts,wxRanges(r,c.freshGrid)];
 }
+function wxRemaining(c){
+ const r=c.grid,e=r?.event;
+ if(!c.freshGrid||!e||r.alertsUnavailable||!(Date.parse(e.end)>Date.now()))return wxSmall('No verified window');
+ if(wxNumber(r.remaining))return wxWindowCell(r,r.remaining,Date.parse(e.start)>Date.now()?'From warning start':'From check time');
+ const part=r.remainingComplete;
+ if(!wxNumber(part)&&!part?.knownHours)return wxSmall('No exact total to '+wxTime(e.end));
+ const start=Math.max(Date.parse(e.start),Date.parse(wxState.data?.retrievedAt));
+ const omitted=[];
+ if(start<Date.parse(part.start))omitted.push(wxPeriod({start:new Date(start).toISOString(),end:part.start}));
+ if(Date.parse(part.end)<Date.parse(e.end))omitted.push(wxPeriod({start:part.end,end:e.end}));
+ return wxSmall('Partial window')+wxWindowCell(r,part)+(omitted.length?wxSmall('Not included · '+omitted.join(' and ')):'');
+}
 function wxForecastTable(sequence){
  const head=sequence?['NWS forecast','First full 24h','Day 2','Days 3–7','Days 2–7 total']:['Resort · PT','Original full storm','Measured storm','Remaining','Next 24h','Days 3–7'];
  const rows=wxPairs().map(([id,name])=>{
@@ -5115,7 +5127,7 @@ function wxForecastTable(sequence){
   const first=exact?wxWindowCell(r,day,'From check time'):wxSmall(c.freshGrid?'Exact 24h unavailable':'Forecast unavailable','wx-faded')+(wxNumber(day)?wxSmall('Next full period')+wxWindowCell(r,day):'');
   const value=w=>wxWindowCell(r,c.freshGrid?w:null);
   const full=original?wxWindowCell(r,original.original,'First saved · '+wxTime(original.issue)+(original.shared?' · shared':' · this device'),false):wxSmall(event?'Pre-storm issue unavailable':r?.alertsUnavailable?'Warning feed unavailable':'No verified window');
-  const current=c.freshGrid&&event&&Date.parse(event.end)>Date.now()?wxNumber(r.remaining)?wxWindowCell(r,r.remaining,Date.parse(event.start)>Date.now()?'From warning start':'From check time'):wxNumber(r.remainingComplete)?wxSmall('Partial window')+wxWindowCell(r,r.remainingComplete):r.remainingComplete?.knownHours?wxWindowCell(r,r.remainingComplete):wxSmall('No exact total to '+wxTime(event.end)):wxSmall('No verified window');
+  const current=wxRemaining(c);
   const after=r?.afterAlert;
   const showAfter=c.freshGrid&&!r.alertsUnavailable&&Date.parse(event?.end)>Date.now()&&Date.parse(after?.start)>=Date.parse(event.end)&&Date.parse(after.end)>Date.parse(after.start);
   const following=showAfter?'<div><strong>After this alert</strong>'+wxWindowCell(r,after,Date.parse(after.start)>Date.parse(event.end)?'First full interval onward':'Through the end of the forecast')+'</div>':'';
@@ -5331,7 +5343,7 @@ function wxMergedHistory(entries){
  return [...unique.values()].sort((a,b)=>Date.parse(b.issue)-Date.parse(a.issue));
 }
 function wxEntries(r){
- const shared=(r.history||[]).map(e=>({...e,shared:true}));
+ const shared=(r.history||[]).filter(e=>(e.band||'upper')===(r.band||'upper')).map(e=>({...e,shared:true}));
  const local=!r.band||r.band==='upper'?wxState.ledger.filter(e=>e.id===r.id&&e.key===wxGridKey(r)):[];
  return wxMergedHistory([...shared,...local]);
 }

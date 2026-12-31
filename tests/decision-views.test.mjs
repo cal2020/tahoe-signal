@@ -130,3 +130,16 @@ test('camera mile order keeps unknown mileposts last in either direction',async(
   const content=text(a.elements.get('cameraGrid').innerHTML);assert.match(content,new RegExp(first+'.*'+second+'.*Unknown'));assert.match(content,/Capture time unverified/);
  }
 });
+test('remaining total names omitted hours and ignores post-onset and wrong-band originals',async()=>{
+ const a=await setup(),r=grid();set(a,[r]);
+ const remaining=()=>text(a.run('wxRemaining({freshGrid:true,grid:wxState.data.reports[0]})'));
+ assert.match(remaining(),/Not included · Dec 26, 11:30 AM – 4:00 PM PT/);
+ const saved=a.run('wxState.ledger[0]');
+ a.run('wxState.ledger=[]');
+ const original=x=>a.run('wxOriginal('+JSON.stringify({...r,band:'upper',history:[x]})+')');
+ assert.equal(original({...saved,band:'upper',issue:now}),null);
+ assert.equal(original({...saved,band:'mid'}),null);
+ assert.equal(original({...saved,band:'upper'}).original.inches,2);
+ a.run('wxState.data.reports[0].alertsUnavailable=true');
+ assert.equal(remaining(),'No verified window');
+});
