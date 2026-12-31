@@ -85,3 +85,31 @@ test('late hourly scheduler captures six separate source states once, with missi
  assert.match(html,/Heavenly · snow stale/);assert.match(html,/Alpine Meadows · snow time unverified/);
  assert.match(html,/not proof of unchanged snowfall or ski-area opening/);
 });
+import {checkResortCameras} from '../worker/ski-day.js';
+test('camera pages and JPEG retrieval stay separate from frame times and measured snowfall',async()=>{
+ const db=database(),at=Date.parse('2026-12-31T08:07Z');
+ let calls=0,images=0;
+ const load=()=>checkResortCameras(url=>{
+  calls++;
+  if(url.includes('palisades'))return 'relay.ozolio.com/pub.api?cmd=embed';
+  if(url.includes('skirose'))throw Error('offline');
+  if(url.includes('heavenly'))return 'Snow Stakes //player.brownrice.com/embed/dipper';
+  return '//player.brownrice.com/embed/'+(url.includes('kirkwood')?'kirkwood':'northstar')+'snowstake Northstar Snowstake camera is cleared daily at 4:30 p.m.';
+ },url=>{
+  images++;
+  return new Response(url.includes('northstar')?new Uint8Array([255,216,...new Array(110).fill(0),255,217]):'error',
+   {headers:{'content-type':'image/jpeg',Date:new Date(at).toUTCString()}});
+ },()=>at);
+ const receipt=await captureResortHour(db,()=>null,()=>null,at,()=>at,load);
+ assert.equal(receipt.cameras.length,6);assert.equal(images,2);assert.equal(calls,5);
+ assert.deepEqual(receipt.cameras.map(c=>c.listed),[true,true,true,false,true,false]);
+ assert.ok(receipt.cameras.every(r=>r.frameAt===null&&!('inches' in r)));
+ assert.deepEqual((await latestResortHour(db)).cameras,receipt.cameras);
+ const p=page({now:new Date(at).toISOString()});await p.settle();
+ p.run('state.latestError=false;state.latestHourly='+JSON.stringify(receipt));
+ assert.match(p.run("wxCameraNote('northstar')"),/View snow stake.*Stake image received.*4:30 PM PT daily.*snowfall unverified/);
+ assert.match(p.run("wxCameraNote('kirkwood')"),/Stake image unavailable/);
+ assert.doesNotMatch(p.run("wxCameraNote('heavenly')"),/View snow stake/);
+ p.run("state.latestError=true");
+ assert.doesNotMatch(p.run("wxCameraNote('northstar')"),/image received|4:30 PM PT daily/);
+});

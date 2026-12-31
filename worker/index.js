@@ -5,7 +5,7 @@ import {fetchShuttleTimetable,fetchMountaineerSchedule} from './shuttle.js';
 import {fetchPassWeather} from './pass-weather.js';
 import {CA_IDS,roadSnapshot,CORRIDOR_NAMES,withChpCoverage,missingRestrictions,priorRestriction,restrictionRank} from './road-snapshot.js';
 import {fetchForecastBand,captureForecastSweep} from './forecast-history.js';
-import {captureSkiDay,withSkiDay,captureResortHour,withSnowHistory,withOperatingAccess} from './ski-day.js';
+import {checkResortCameras,captureSkiDay,withSkiDay,captureResortHour,withSnowHistory,withOperatingAccess} from './ski-day.js';
 import {fetchSnowStations,fetchChainPoints,fetchScopedCameras,fetchMountainForecasts,fetchWinterWarnings,fetchAtmosphere,fetchSnowfallGridForecasts} from './observations.js';
 import {fetchSnowReports} from './snow.js';
 import {archivedValleyNotice,scopedRoadReport,scopedReturnReport} from './road-scope.js';
@@ -151,7 +151,8 @@ const siteHandler={async fetch(request,env={},ctx){const backgroundRoadReports=(
  [result.forecast,result.skiDay,result.resortHour]=await Promise.all([
   safe(captureForecastSweep(managed.DB,url=>remote(url,true,7000),Date.now(),scheduledSlot)),
   safe(captureSkiDay(managed.DB,loadHourlyLifts)),
-  safe(captureResortHour(managed.DB,()=>fetchSnowReports(url=>remote(url,false,7000)),loadHourlyLifts))
+  safe(captureResortHour(managed.DB,()=>fetchSnowReports(url=>remote(url,false,7000)),loadHourlyLifts,Date.now(),Date.now,
+   ()=>checkResortCameras(url=>remote(url,false,7000),url=>fetch(url,{headers:{Accept:'image/jpeg'},signal:AbortSignal.timeout(6000)}))))
  ]);
  const minute=new Date().getUTCMinutes();
  if(minute%10===3)result.pavement=await safe(data('pavement',managed.DB).then(feed=>feed.coverage));
