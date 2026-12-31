@@ -142,8 +142,30 @@ export function parseRelayDatedClosure(mbox,id,source,now=Date.now()){
  }
  return [];
 }
+// A dated reopening intention is still a plan, not observed running lifts.
+// The archived relay can contain malformed JSON; only match the named
+// resort and an explicit reopening date in the mountain update.
+export function parseRelayReopening(mbox,id,source,now=Date.now()){
+ const config=RESORTS[id];if(!config?.relaySource||!source.startsWith(config.relaySource))return [];
+ const datePattern='(?:(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday),?\\s+)?([A-Za-z]{3,9})\\.?\\s+(\\d{1,2})(?:,?\\s+(20\\d{2}))?';
+ const re=new RegExp('(?:^|["\\n])'+config.name+'\\s*Conditions[^\\n|"]*\\|\\s*MTN UPDATE:\\s*'+config.name+' will reopen '+datePattern,'i');
+ const out=[];
+ for(const p of parseRelay(mbox,source).filter(p=>Date.parse(p.publishedAt)<=now&&now-Date.parse(p.publishedAt)<=48*3600000).reverse()){
+  const m=p.text.match(re);if(!m)continue;
+  const month=MONTHS.find(v=>v.toLowerCase().startsWith(m[1].toLowerCase()));if(!month)continue;
+  const date=nearbyOperatingDate(month+' '+m[2]+(m[3]?' '+m[3]:''),Date.parse(p.publishedAt));if(!date||date<ptDay(now))continue;
+  const weather=/weather may impact operations|weather permitting|high winds/i.test(p.text);
+  out.push(notice(date,[id],'conditional',source,config.name+' announced an intention to reopen '+month+' '+m[2]+'. '+(weather?'Weather may affect operations. ':'')+'No opening time or running lifts confirmed; check the resort before traveling.',{relayed:true,issuedAt:p.publishedAt,openingTime:null,kind:'reopening'}));
+ }
+ return mergeOperatingNotices(out);
+}
+async function fetchRelayNotices(fetchText,id,now){
+ const current=ptDay(now),yesterday=ptDay(now-86400000);
+ const sources=[...new Set([current,yesterday].map(d=>RESORTS[id].relaySource+d.slice(0,4)+'-'+MONTHS[+d.slice(5,7)-1]+'.txt'))];
+ return (await Promise.all(sources.map(source=>Promise.resolve().then(()=>fetchText(source)).then(body=>[...parseRelayDatedClosure(body,id,source,now),...parseRelayReopening(body,id,source,now)]).catch(()=>[])))).flat();
+}
 export async function fetchOperationsNews(fetchText,now=Date.now()){
- const [palisades,rose,kirkwoodRelay,...vail]=await Promise.all([Promise.resolve().then(()=>fetchText('https://blog.palisadestahoe.com/category/operations/feed/')).then(xml=>parseOperationsRSS(xml,now)).catch(()=>null),Promise.resolve().then(()=>fetchText('https://skirose.com/snow-report/')).then(html=>parseRoseDatedClosure(html,now)).catch(()=>[]),Promise.resolve().then(async()=>{const day=ptDay(now),source=RESORTS.kirkwood.relaySource+day.slice(0,4)+'-'+MONTHS[+day.slice(5,7)-1]+'.txt';return parseRelayDatedClosure(await fetchText(source),'kirkwood',source,now)}).catch(()=>[]),...Object.entries(officialVailPages).flatMap(([id,urls])=>urls.map(source=>Promise.resolve().then(()=>fetchText(source)).then(html=>parseVailDatedClosures(html,id,source,now)).catch(()=>[])))]);
- const notices=mergeOperatingNotices([...(palisades?.closures||[]),...vail.flat(),...rose,...kirkwoodRelay,...(palisades?.plans||[]),...verifiedSkiClosures]);
+ const [palisades,rose,kirkwoodRelay,heavenlyRelay,...vail]=await Promise.all([Promise.resolve().then(()=>fetchText('https://blog.palisadestahoe.com/category/operations/feed/')).then(xml=>parseOperationsRSS(xml,now)).catch(()=>null),Promise.resolve().then(()=>fetchText('https://skirose.com/snow-report/')).then(html=>parseRoseDatedClosure(html,now)).catch(()=>[]),fetchRelayNotices(fetchText,'kirkwood',now),fetchRelayNotices(fetchText,'heavenly',now),...Object.entries(officialVailPages).flatMap(([id,urls])=>urls.map(source=>Promise.resolve().then(()=>fetchText(source)).then(html=>parseVailDatedClosures(html,id,source,now)).catch(()=>[])))]);
+ const notices=mergeOperatingNotices([...(palisades?.closures||[]),...vail.flat(),...rose,...kirkwoodRelay,...heavenlyRelay,...(palisades?.plans||[]),...verifiedSkiClosures]);
  return {palisades,closures:notices.filter(n=>n.status==='closed'),plans:notices.filter(n=>n.status==='conditional'),retrievedAt:new Date(now).toISOString()};
 }

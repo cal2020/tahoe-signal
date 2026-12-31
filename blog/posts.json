@@ -8,7 +8,7 @@
    {"h": "How much snow did they really get?"},
    {"p": "Compare Kirkwood, Heavenly, Northstar, Alpine Meadows, Palisades Olympic Valley and Mt. Rose separately. Look for overnight, 24-hour and storm totals, with base or upper-mountain readings when the resort publishes them. Older reports are dated. Conflicting numbers are flagged rather than silently treated as fresh snow. Snow depth tells you what is on the ground, not how much fell overnight."},
    {"h": "Is the good stuff open?"},
-   {"p": "Check individual lifts and trails for openings, wind holds and closures. A reported resort closure takes priority over yesterday’s lift counts. A daytime high tells you how many lifts were running at that earlier time, not how many are running now."},
+   {"p": "Check individual lifts and trails for openings, wind holds and closures. A reported resort closure takes priority over yesterday’s lift counts. A daytime high tells you how many lifts were running at that earlier time, not how many are running now. A trail listed open does not prove it is accessible when lifts are stopped. Check tomorrow’s operating outlook for announced closures and weather-dependent reopening plans."},
    {"go": "mountains", "label": "Compare the mountains", "note": "Open a resort for its snow and lift details."},
    {"h": "Plan for the next storm"},
    {"p": "Forecasts now show snowfall windows for the coming days separately from measured snow. Check the forecast elevation: a lower mountain forecast is not a summit forecast. Look at the next 24 hours and days 2–7 together."},
