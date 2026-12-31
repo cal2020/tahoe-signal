@@ -53,7 +53,7 @@ function roadSources(mode){
   const u=new URL(url);
   if(u.hostname==='backend.test')return Response.json({code:'STORAGE_LIMIT'},{status:503});
   const key=u.hostname==='roads.dot.ca.gov'?'road:'+u.searchParams.get('roadnumber'):
-   u.hostname==='cwwp2.dot.ca.gov'?'checkpoint:'+u.pathname.match(/\/d(\d+)\/cc\//)?.[1]:
+   u.hostname==='cwwp2.dot.ca.gov'?'checkpoint:'+u.pathname.match(/\/d(\d+)\/cc\//)?.[1]+':'+u.pathname.split('.').at(-1):
    u.hostname==='m.chp.ca.gov'?'dispatch:'+u.searchParams.get('DispatchId'):u.hostname==='media.chp.ca.gov'?'dispatch-xml':'unexpected';
   const count=(counts.get(key)||0)+1;
   counts.set(key,count);
@@ -64,7 +64,7 @@ function roadSources(mode){
  };
  return attempts=>{
   const expected=new Map(caRoads.map(id=>['road:'+id,attempts]));
-  for(const district of [3,10])expected.set('checkpoint:'+district,1);
+  for(const district of [3,10]){expected.set('checkpoint:'+district+':json',1);if(mode==='persistent')expected.set('checkpoint:'+district+':txt',1);}
   for(const id of Object.keys(dispatches))expected.set('dispatch:'+id,1);
   if(mode==='persistent')expected.set('dispatch-xml',1);
   assert.deepEqual(counts,expected);
