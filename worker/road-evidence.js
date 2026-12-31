@@ -1,3 +1,4 @@
+import {sourceTransportFailure} from './source-check.js';
 import {avalancheScopeConflict} from './nws-alert-scope.js';
 // Independent evidence layers. A weather station, traffic event or receipt time
 // must never fill in a missing road restriction or pavement observation.
@@ -411,21 +412,76 @@ function locateNVEvents(incidents,traffic,events){
  }
  return matched;
 }
+// A single authorized developer credential is shared by all visitors and the
+// scheduled worker. Nevada 511 allows ten calls per 60 seconds. Use an atomic
+// shared lease: one two-request poll at most every 65 seconds, even across
+// Worker isolates. Public data is still available when the lease/DB fails.
+// Store only scoped, normalized public facts, never a credential/request URL.
+const nvDeveloperCacheKey='nv:developer-poll-v1';
+const nvDeveloperInterval=65000;
+function scopedDeveloperRows(raw,key,now){
+ const parsed=parseNVDeveloper(raw);
+ const scopedIds=new Set();
+ for(const route of [...evidenceRoutes,'SR-88']){
+  // The route parser rejects an empty geographical subset; that is not a
+  // malformed statewide response. Other supported routes can still contribute.
+  try{for(const r of evidenceSegments(route,parsed,now))scopedIds.add(String(r.id))}
+  catch(error){if(error?.message!=='No verified Tahoe access segments')throw error}
+ }
+ const redact=v=>evidenceText(v).replaceAll(key,'[redacted]');
+ return parsed.filter(r=>scopedIds.has(String(r.id))).map(r=>({...r,area:redact(r.area),roadway:redact(r.roadway),description:redact(r.description),primaryCondition:redact(r.primaryCondition),secondaryConditions:r.secondaryConditions.map(redact)}));
+}
+function scopedDeveloperPoints(raw,key){
+ if(!Array.isArray(raw)||raw.length>5000)return null;
+ const counts=new Map();
+ for(const r of raw)counts.set(String(r?.ID),1+(counts.get(String(r?.ID))||0));
+ return raw.filter(r=>Number.isSafeInteger(r?.ID)&&counts.get(String(r.ID))===1&&Number.isFinite(r.Latitude)&&Number.isFinite(r.Longitude)&&r.Latitude>=38.3&&r.Latitude<=39.7&&r.Longitude>=-120.2&&r.Longitude<=-119.5&&Number.isSafeInteger(r.LastUpdated)&&typeof r.IsFullClosure==='boolean'&&['SourceId','Organization','RoadwayName','DirectionOfTravel'].every(k=>typeof r[k]==='string'&&!r[k].includes(key)&&r[k].length<=450)).map(({ID,SourceId,Organization,RoadwayName,DirectionOfTravel,IsFullClosure,LastUpdated,Latitude,Longitude})=>({ID,SourceId,Organization,RoadwayName,DirectionOfTravel,IsFullClosure,LastUpdated,Latitude,Longitude}));
+}
+async function readNVDeveloper(fetchJSON,db,now,key){
+ const empty=(state,requestedAt=null)=>({state,requestedAt,cached:false,rows:null,events:null,roadFailure:null,eventFailure:null});
+ if(!key)return empty('not configured');
+ if(typeof key!=='string'||!key.trim()||!db)return empty('shared rate guard unavailable');
+ const stamp=new Date(now).toISOString();
+ const read=()=>db.prepare('SELECT payload,observed FROM evidence_cache WHERE cache_key=?').bind(nvDeveloperCacheKey).first();
+ const recent=stored=>Number.isFinite(Date.parse(stored?.observed))&&Date.parse(stored.observed)>now-nvDeveloperInterval;
+ const cached=stored=>{
+  if(!recent(stored))return empty('shared rate guard unavailable');
+  if(Date.parse(stored.observed)>now+5000)return empty('shared rate guard unavailable');
+  try{
+   const report=JSON.parse(stored.payload);
+   if(report.state==='pending')return empty('shared poll pending',stored.observed);
+   if(report.state!=='complete'||report.requestedAt!==stored.observed||!Object.hasOwn(report,'rows')||!Object.hasOwn(report,'events'))return empty('shared rate guard unavailable');
+   return {...report,cached:true};
+  }catch{return empty('shared rate guard unavailable')}
+ };
+ try{
+  const old=await read();
+  if(recent(old))return cached(old);
+  // This guarded upsert is the cross-isolate authority; the initial read is
+  // only an optimization. A losing request cannot initiate provider calls.
+  const claim=await db.prepare(`INSERT INTO evidence_cache(cache_key,payload,observed) VALUES(?,?,?)
+   ON CONFLICT(cache_key) DO UPDATE SET payload=excluded.payload,observed=excluded.observed
+   WHERE evidence_cache.observed<=?`).bind(nvDeveloperCacheKey,JSON.stringify({state:'pending'}),stamp,new Date(now-nvDeveloperInterval).toISOString()).run();
+  if(claim?.meta?.changes!==1)return cached(await read());
+ }catch{return empty('shared rate guard unavailable')}
+ const get=async(path,parse)=>{
+  let raw;
+  try{
+   const url=new URL('https://www.nvroads.com'+path);url.searchParams.set('key',key);url.searchParams.set('format','json');
+   raw=await fetchJSON(url.href);
+  }catch(error){return {rows:null,failure:{reason:'transport-failure',...sourceTransportFailure(error)}}}
+  try{const rows=parse(raw,key,now);return {rows,failure:rows===null?{reason:'invalid-response'}:null}}
+  catch{return {rows:null,failure:{reason:'invalid-response'}}}
+ };
+ const [roads,points]=await Promise.all([get('/api/v3/get/roadconditions',scopedDeveloperRows),get('/api/v2/get/event',scopedDeveloperPoints)]);
+ const report={state:'complete',requestedAt:stamp,cached:false,rows:roads.rows,events:points.rows,roadFailure:roads.failure,eventFailure:points.failure};
+ try{await db.prepare('UPDATE evidence_cache SET payload=? WHERE cache_key=? AND observed=?').bind(JSON.stringify(report),nvDeveloperCacheKey,stamp).run()}catch{}
+ return report;
+}
 export async function fetchNVEvidence(fetchJSON,db=null,now=Date.now(),developerKey=null){
  const get=async (name,mirror=false)=>{try{return await nvList(fetchJSON,name,undefined,mirror)}catch{return null}};
- const developer=async()=>{
-  if(!developerKey)return null;
-  try{const url=new URL('https://www.nvroads.com/api/v3/get/roadconditions');url.searchParams.set('key',developerKey);url.searchParams.set('format','json');return parseNVDeveloper(await fetchJSON(url.href))}catch{return null}
- };
- const getPoints=async()=>{
-  if(!developerKey)return null;
-  try{
-   const url=new URL('https://www.nvroads.com/api/v2/get/event');
-   url.searchParams.set('key',developerKey);url.searchParams.set('format','json');
-   return await fetchJSON(url.href);
-  }catch{return null}
- };
- const [rows,firstTraffic,firstWeather,warnings,developerRows,events]=await Promise.all([...['RoadConditions','traffic','WeatherStations'].map(name=>get(name)),Promise.resolve().then(()=>fetchJSON(warningSource)).catch(()=>null),developer(),getPoints()]);
+ const [rows,firstTraffic,firstWeather,warnings,developer]=await Promise.all([...['RoadConditions','traffic','WeatherStations'].map(name=>get(name)),Promise.resolve().then(()=>fetchJSON(warningSource)).catch(()=>null),readNVDeveloper(fetchJSON,db,now,developerKey)]);
+ const {rows:developerRows,events}=developer;
  // After the first concurrent source wave has completed, retry only a failed
  // independent statewide list once. A partial/changed page is not a valid
  // empty list. Do not launch another request for a verified empty response.
@@ -534,6 +590,7 @@ export async function fetchNVEvidence(fetchJSON,db=null,now=Date.now(),developer
  const history=await previousEvidence(db,'nv:segments',values,now);
  for(const g of allGroups)g.previous=history.prior.filter(p=>p.route===g.route&&!values.some(v=>v.key===p.key));
  return {groups,approach88,retrievedAt,source:nvRoadSite,historyAvailable:history.available&&inventory.available,trafficHistoryAvailable:trafficHistory.available,developerApi:!developerKey?'not configured':developerRows?'available':'unavailable',coverage:{
+  developer:{state:developer.state,requestedAt:developer.requestedAt,cached:developer.cached,roadRows:developerRows?.length??null,eventPoints:events?.length??null,roadFailure:developer.roadFailure,eventFailure:developer.eventFailure,rateGuard:!developerKey?'not configured':developer.state==='shared rate guard unavailable'?'unavailable':'shared lease'},
   roadMirror:{attempted:mirrorNeeded,available:mirrorRows!==null,sameProvider:true},
   roads:Object.fromEntries(groups.map(g=>[g.route,{...g.counts,unavailable:g.unavailable,latest:g.segments.filter(s=>s.observedAt&&!/^(no report|unknown|unavailable)$/i.test(s.status)).map(s=>s.observedAt).sort().at(-1)||null}])),
   incidents:{source:nvEventSite,matchedPoints,attempts:firstTraffic===null?2:1,recovered:firstTraffic===null&&traffic!==null,unavailable:!traffic,current:incidents.filter(i=>!i.stale&&!i.scheduled).length,planned:incidents.filter(i=>i.scheduled).length,unverified:incidents.filter(i=>i.stale).length},
