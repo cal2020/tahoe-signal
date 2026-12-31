@@ -5673,6 +5673,27 @@ function wxApproach88Receipt(){
  return '<details class="wx-note"><summary><strong>NV-88 Kirkwood approach</strong> · '+esc(headline)+' · '+esc(comparison)+'</summary><div>California border–US-395 · checked '+esc(dateTime(a.checkedAt))+'</div>'+
   (gaps.length?'<div>'+esc(gaps.join(' · '))+'</div>':'')+'<div><a href="https://www.nvroads.com/roadconditions" target="_blank" rel="noopener">Nevada 511 restrictions</a> · <a href="https://www.nvroads.com/list/events/traffic" target="_blank" rel="noopener">Traffic listings</a>'+(a.incidentsAt?' checked '+esc(dateTime(a.incidentsAt)):' · check unverified')+'</div>'+(!current?'<small>Previous report, not current clearance.</small>':'')+details+times+prior+'</details>';
 }
+// District 3 duration estimates cover only named point-to-point segments.
+function travelTimeMarkup(feed,scope,now=Date.now(),comparison=null){
+ const current=t=>Number.isFinite(Date.parse(t))&&Date.parse(t)<=now+120000&&now-Date.parse(t)<=15*60000;
+ const time=t=>Number.isFinite(Date.parse(t))?new Date(t).toLocaleString('en-US',{year:'numeric',month:'short',day:'numeric',hour:'numeric',minute:'2-digit',timeZone:'America/Los_Angeles'})+' PT':'Not supplied';
+ const rows=(feed?.rows||[]).filter(r=>scope==='mountain'?r.scope==='mountain':r.scope==='return'||r.scope==='mountain'&&['I-80','US-50'].includes(r.road));
+ const fresh=rows.filter(r=>current(feed.checkedAt)&&current(r.recordedAt)&&current(r.issuedAt)&&r.state==='reported'&&Number.isInteger(r.minutes)&&r.minutes>0);
+ const last=rows.map(r=>r.issuedAt).filter(Boolean).sort().at(-1);
+ const label=fresh.length?fresh.length+'/'+rows.length+' current selected segments':'No current travel duration verified';
+ const compareKey=r=>JSON.stringify([r.id,r.road,r.direction,r.from,r.to,r.scope,r.coordinates]);
+ return '<details><summary>Caltrans estimated travel times · '+esc(label)+'</summary>'+
+ (feed?.checkedAt?wxSmall('Checked '+time(feed.checkedAt)):'')+
+ (!fresh.length&&last?wxSmall('Latest scoped publication '+time(last)):'')+
+ (fresh.length?fresh.map(r=>{
+  const c=comparison?.rows?.find(v=>v.key===compareKey(r));
+  return '<div><strong>'+esc(r.road+' '+r.direction+' · '+r.minutes+' min')+'</strong><div>'+esc(r.from+' → '+r.to)+'</div>'+wxSmall('Issued '+time(r.issuedAt))+(c?.state==='material'?wxSmall('Compared with preceding hour: '+(c.delta>0?'+':'')+c.delta+' min · earlier issue '+time(c.previousIssuedAt)):'')+'</div>';
+ }).join(''):'')+
+ (rows.length>fresh.length?'<small>'+esc((rows.length-fresh.length)+' scoped segments stale or unverified; no current duration shown for those records.')+'</small>':'')+
+ (comparison?wxSmall(comparison.state==='compared'&&fresh.length===rows.length&&fresh.length?'Exact segment comparison checked; material differences listed above.':'Preceding-hour duration comparison incomplete or stale.'):'')+
+ '<div>'+wxLink(feed?.source||'https://cwwp2.dot.ca.gov/data/d3/tt/ttStatusD03.json','Official District 3 listing')+' · '+wxLink(feed?.reference||'https://cwwp2.dot.ca.gov/travel-times.html','Caltrans source information')+'</div>'+
+ wxSmall('Selected segments only, not a full-route ETA, delay estimate or evidence of road clearance. Never add overlapping segments.')+'</details>';
+}
 function wxHourlyReceipt(){
  const h=state.latestHourly,f=state.latestForecastSweep;
  const forecast=f&&Array.isArray(f.targets)?' · NWS grid archive '+f.targets.filter(r=>r.state==='ok'&&mapFresh(r.checkedAt,30)&&!state.latestError).length+'/18 current captures':' · NWS grid archive not verified';
@@ -5728,7 +5749,7 @@ function wxHourlyReceipt(){
  }).join('')+wxSmall('Shared resort narrative/independent bulletins; not individual ski-stake measurements.')+'</details>':'<div>Written storm report hourly checks not recorded.</div>';
  const compared=age&&c?.state==='compared',count=age&&Number.isInteger(c?.changes)?c.changes:null;
  const comparisonNote=count===null||!c?.previousSlot?'Previous-hour comparison unavailable':count>0?count+' reported changes'+(compared?'':' · comparison incomplete'):compared?'No changes in compared resort fields':'No verified changes · comparison incomplete';
- return '<details class="wx-note"><summary>'+esc(label)+' · '+esc(dateTime(h.checkedAt))+' · snow '+snow+'/6 · lifts '+lifts+'/6 · terrain '+trails+'/6'+esc(forecast)+'</summary><div><strong>'+esc(comparisonNote)+'</strong>'+(age&&c?.previousCheckedAt?' · vs '+esc(dateTime(c.previousCheckedAt)):'')+'</div>'+ (age?items:'')+ rows+volunteer+snowLab+snowpack+narratives+'<small>Source coverage only, not proof of unchanged snowfall or ski-area opening. Reported snowfall windows may overlap. Forecast check times are shown separately.</small></details>';
+ return '<details class="wx-note"><summary>'+esc(label)+' · '+esc(dateTime(h.checkedAt))+' · snow '+snow+'/6 · lifts '+lifts+'/6 · terrain '+trails+'/6'+esc(forecast)+'</summary><div><strong>'+esc(comparisonNote)+'</strong>'+(age&&c?.previousCheckedAt?' · vs '+esc(dateTime(c.previousCheckedAt)):'')+'</div>'+ (age?items:'')+ rows+volunteer+snowLab+snowpack+narratives+travelTimeMarkup(h.travelTimes,'return',Date.now(),h.travelTimeComparison)+'<small>Source coverage only, not proof of unchanged snowfall or ski-area opening. Reported snowfall windows may overlap. Forecast check times are shown separately.</small></details>';
 }
 function wxRecent(showLog=true){
  const seen=new Set();
@@ -6035,7 +6056,7 @@ tsq('#returnWeatherUpdate')?.addEventListener?.('click',()=>loadCorridorWeather(
 const laneView={data:null,checked:0,busy:false};
 function laneClosureMarkup(scope,now=Date.now()){
  const d=laneView.data;
- if(!d||!mapFresh(d.retrievedAt,12))return '<p>'+ (laneView.busy?'Checking Caltrans closure records…':'Caltrans closure records unavailable or stale. Check QuickMap; route clearance unknown.')+'</p>';
+ if(!d||!mapFresh(d.retrievedAt,12))return '<p>'+ (laneView.busy?'Checking Caltrans closure records…':'Caltrans closure records unavailable or stale. Check QuickMap; route clearance unknown.')+'</p>'+travelTimeMarkup(d?.travelTimes,scope,now);
  const rows=d.rows.filter(r=>scope==='mountain'?r.scope==='mountain':r.scope==='return'||r.scope==='mountain'&&['I-80','US-50'].includes(r.road)).map(r=>mapFresh(r.recordedAt,12)?r:{...r,status:'stale'});
  const label=r=>r.status==='active'?'Started · '+(r.mainline?'full highway closure':(r.facility+' closure')):r.status==='end-unconfirmed'?'Closure end unconfirmed':r.status==='stale'?'Stale closure record':'Planned · not confirmed started';
  const row=r=>'<article style="border-top:1px solid var(--line);padding:10px 0"><strong>'+esc(r.road+' · '+r.direction+' · '+label(r))+'</strong><p style="margin:5px 0">'+esc(r.from+(r.to!==r.from?' → '+r.to:''))+'</p><small style="display:block">'+esc([r.reason,r.seasonal?'Seasonal':null,r.delay!=null?'Agency estimated delay '+r.delay+' min':null,r.lanes?'Lanes listed: '+r.lanes:null].filter(Boolean).join(' · '))+'</small><small style="display:block">'+esc(r.status==='planned'?'Scheduled '+dateTime(r.scheduledStart):r.startedAt?'Started '+dateTime(r.startedAt):'Start not verified')+(r.scheduledEnd?' · scheduled end '+esc(dateTime(r.scheduledEnd)):r.indefinite?' · end indefinite':'')+' · record '+esc(dateTime(r.recordedAt))+'</small></article>';
@@ -6044,7 +6065,7 @@ function laneClosureMarkup(scope,now=Date.now()){
  return '<p><small>'+d.districts.map(v=>'District '+v.district+' · '+(v.current&&mapFresh(v.issuedAt,12)?dateTime(v.issuedAt):'Unknown/stale')+(v.unknown?' · '+v.unknown+' unverified records':'')).map(esc).join(' / ')+'</small></p>'+
  (active.length?active.map(row).join(''):'<p>No current scoped closure record in this response. This does not verify open roads.</p>')+
  (planned.length?'<details><summary>Selected planned work through the next 72 hours ('+planned.length+')</summary>'+planned.map(row).join('')+'</details>':'')+
- '<p><small>'+wxLink(d.source,'Official Caltrans Lane Closure System')+' · '+wxLink('https://quickmap.dot.ca.gov/','QuickMap')+'. Restrictive current official reports govern; a missing record cannot confirm a reopening.</small></p>';
+ '<p><small>'+wxLink(d.source,'Official Caltrans Lane Closure System')+' · '+wxLink('https://quickmap.dot.ca.gov/','QuickMap')+'. Restrictive current official reports govern; a missing record cannot confirm a reopening.</small></p>'+travelTimeMarkup(d.travelTimes,scope,now);
 }
 function drawLaneClosures(){for(const scope of ['mountain','return']){const root=tsq('[data-lane-closure-results="'+scope+'"]');if(root)replaceLiveMarkup(root,laneClosureMarkup(scope))}}
 async function loadLaneClosures(force=false){
