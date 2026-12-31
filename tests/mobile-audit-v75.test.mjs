@@ -10,11 +10,11 @@ test('Nevada public listing freshness does not masquerade as recent verification
  assert.equal(r.sourceStale,false);assert.equal(r.stale,true);assert.equal(Date.parse(r.observedAt),Date.parse(old));
  assert.equal(nevadaObservation(r,Date.parse(now)).sourceStale,false);
  const a=page({now});await a.settle();const g=JSON.stringify({segments:[r,{status:'No Report',observedAt:old,sourceStale:false,stale:true}]});
- assert.match(a.run('nvDisplayLabel('+g+',false)'),/Chains listed by 511.*Last changed.*Not recently confirmed.*1 no report/);
- assert.match(a.run('nvCoverageText('+g+',false)'),/0\/2 recently updated.*1 listed by 511.*1 unreported/);
+ assert.match(a.run('nvDisplayLabel('+g+',false)'),/511 lists Chains Required.*1 of 2 segments.*Last changed.*Not recently confirmed.*1 no report/);
+ assert.match(a.run('nvCoverageText('+g+',false)'),/1 of 2 segments with 511 notices.*1 unreported.*No updates in the last 30 minutes/);
  assert.equal(a.run('nvHeadline('+g+',false).tone'),'unavailable');
  assert.match(a.run('nvDisplayLabel('+g+',true)'),/Unknown.*Last reported/);
- assert.doesNotMatch(a.run('nvDisplayLabel('+g+',true)'),/Chains listed by 511/);
+ assert.doesNotMatch(a.run('nvDisplayLabel('+g+',true)'),/511 lists Chains Required/);
  assert.match(a.run('nvRowText('+JSON.stringify(r)+',false)'),/511 lists: Chains Required.*Not recently confirmed/);
 });
 test('address matching switches approaches and never inherits a stale route for an unknown city',async()=>{
@@ -46,4 +46,27 @@ test('CHP incident identity does not change when report section or prior status 
  const changes=a.run('eventChangeLines('+JSON.stringify({road:'80',old_report:old,report:after,old_status:'advisory',new_status:'advisory'})+')');
  assert.doesNotMatch(changes.join(' '),/No longer listed/);
  assert.match(changes.join(' '),/CHP 261230GG0746/);
+});
+
+test('a recent I-80 incident keeps older 511 chain requirements visible in Plan and Today',async()=>{
+ const a=page({now});await a.settle();
+ const r={status:'Chains or Snow Tires Required',segment:'Boomtown to Mogul',sourceStale:false,stale:true,observedAt:old};
+ const group={route:'I-80',segments:[r,{status:'No Report'}],incidentsAt:now,incidents:[{id:'1',direction:'West',location:'Robb Drive',lanes:'2 Left Lanes Blocked',observedAt:now}]};
+ a.run('supplementalState.nevada={data:'+JSON.stringify({retrievedAt:now,groups:[group]})+'}');
+ for(const line of ["tripRoadMarkup('I-80').split('</summary>')[0]",'nvBrief(supplementalState.nevada.data.groups[0],false)']){
+  const s=a.run(line);assert.match(s,/2 Left Lanes Blocked/);assert.match(s,/Chains or Snow Tires/i);assert.match(s,/unverified|Not recently confirmed/);
+ }
+ for(const flag of [{missingFromLatest:true},{supersededBy:now},{sourceConflict:['Dry','Closed']},{sourceStale:true}]){
+  assert.equal(a.run('nvListingSummary({segments:['+JSON.stringify({...r,...flag})+']},false)'),'');
+ }
+ const exception={...r,status:'Chains Required, All Vehicles except 4-wheel drive with Snow tires'};
+ assert.match(a.run('nvListingSummary({segments:['+JSON.stringify(exception)+']},false)'),/except 4WD with snow tires/);
+});
+
+test('an older pavement mirror shows saved evidence separately from current coverage',async()=>{
+ const a=page({now});await a.settle();
+ const previous={conditions:['Trace moisture'],surfaceF:[36],observedAt:old};
+ a.run("geoMap.pavement="+JSON.stringify({retrievedAt:now,points:[{name:'Riverton Barn',stale:true,unavailable:true,previous}]})+";renderPavementEvidence()");
+ const s=a.elements.get('pavementEvidence').innerHTML.split('<details')[0];
+ assert.match(s,/historical only.*Riverton Barn.*36°F surface.*Dec 30.*Current surface unknown.*0 of 1/);
 });
