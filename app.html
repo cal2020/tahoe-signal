@@ -1475,6 +1475,38 @@ function nvHeadline(group,failed){
  if(!reports.length)return {label:'Unknown',tone:'unavailable',attention:true};
  return {label:'Read report'+partial,tone:'report',attention:!!missing||!reports.every(t=>/^(?:dry|clear|normal)$/i.test(t))||group?.incidentsAt!==undefined&&!nvIncidentCoverage(group,failed).complete};
 }
+// Signs supplement route reports, but a sign is not a segment observation.
+// Posting direction is not necessarily the direction of the named closure.
+// Preserve the exact message and distinguish vehicle-only notices from
+// possible full blockage. Never clear a road using the absence of a sign.
+function nvSignNotice(group,failed){
+ const report=group?.signs,route=group?.route;
+ if(failed||report?.unavailable||!validNV(route))return null;
+ const target=new RegExp('(?:^|[^A-Z0-9])'+route.replace('-','[- ]?')+'(?![A-Z0-9])','i');
+ const posted=new RegExp('^'+route.replace('-','[- ]?')+'(?![A-Z0-9])','i');
+ const candidates=[];
+ for(const s of report?.rows||[]){
+  if(!Array.isArray(s.phases)||!s.place||!mapFresh(s.observedAt,15)||Date.parse(s.observedAt)>Date.now())continue;
+  const message=s.phases.join(' / '),named=/(?:^|[^A-Z0-9])(?:I|US|SR|NV)[- ]?\d+(?![A-Z0-9])/i.test(message);
+  if(!target.test(message)&&(named||!posted.test(s.place)))continue;
+  const vehicleOnly=/(?:closed to (?:all )?trucks|trucks? (?:prohibited|not advised|only)|turning (?:all )?trucks|no (?:large )?trucks)/i.test(message);
+  const closure=/\bclos(?:ed|ure)\b|\bblock(?:ed|age)\b|\btraffic hold\b/i.test(message);
+  const chains=/\bchains?\b|traction|snow tires/i.test(message);
+  if(!closure&&!vehicleOnly&&!chains)continue;
+  // A reopening or an ambiguous message is still just a sign, not clearance.
+  const possibleBlockage=closure&&(!vehicleOnly||/closed to all (?:traffic|vehicles)|all lanes (?:closed|blocked)/i.test(message));
+  candidates.push({message,place:s.place,direction:s.direction,observedAt:s.observedAt,vehicleOnly,possibleBlockage,priority:possibleBlockage?0:vehicleOnly&&closure?1:chains?2:3});
+ }
+ candidates.sort((a,b)=>a.priority-b.priority||Date.parse(b.observedAt)-Date.parse(a.observedAt));
+ const choice=candidates[0];
+ if(!choice)return null;
+ return {...choice,label:'511 sign: '+choice.message+' · posted '+[choice.place,choice.direction,dateTime(choice.observedAt)].filter(Boolean).join(' · ')};
+}
+function nvForegroundHeadline(group,failed){
+ const h=nvHeadline(group,failed),sign=nvSignNotice(group,failed);
+ if(!sign)return h;
+ return {...h,label:h.label+' · '+sign.label,tone:['report','unavailable'].includes(h.tone)?'advisory':h.tone,attention:true,passageUnverified:!!h.passageUnverified||sign.possibleBlockage,signNotice:sign,signBaseTone:h.tone};
+}
 // A newly retrieved list may contain older source observations; show these
 // separately and never promote them to a current restriction or all-clear.
 function nvListedRow(r,failed){
@@ -1530,7 +1562,7 @@ function nvDisplayLabel(group,failed){
 }
 // On cards with dated 511 notices the coverage line already accounts for older segments.
 function nvListingHeadline(group,failed){
- const h=nvHeadline(group,failed);
+ const h=nvForegroundHeadline(group,failed);
  if(!nvListedHeadline(group,failed))return h;
  return {...h,label:h.label.replace(/ · [0-9]+ unknown\b/,'')};
 }
@@ -1550,7 +1582,7 @@ function nvBrief(group,failed){return nvBriefRoad(group,failed)+nvTrafficCaution
 function nvBriefRoad(group,failed){
  const h=nvListingHeadline(group,failed),old=(group?.segments||[]).filter(r=>!nvUnknown(r)&&(failed||nvStale(r)));
  const values=old.flatMap(r=>[r.status,...(r.secondary||[])]);
- if(h.tone!=='unavailable'){const listed=nvListedHeadline(group,failed);return h.label+(listed?' · '+listed.label+' · unverified':'')}
+ if(h.tone!=='unavailable'){const listed=nvListedHeadline(group,failed);const previous=h.signBaseTone==='unavailable'&&!listed?(values.some(nvClosed)?' · Earlier closure · current unknown':values.some(nvChains)?' · Earlier chain requirement · current unknown':''):'';return h.label+(listed?' · '+listed.label+' · unverified':'')+previous}
  const listed=nvListedHeadline(group,failed);if(listed)return listed.label+' · unverified';
  if(values.some(nvClosed))return 'Earlier closure · current unknown';
  if(values.some(nvChains))return 'Earlier chain requirement · current unknown';
@@ -1574,7 +1606,7 @@ function renderRoadScope(){
  const ca=focusRoadOrder(state.roads.map(roadDisplay)).filter(r=>state.roadFilter==='all'||(state.roadFilter==='saved'?state.rules.some(w=>w.road===r.id):['closure','hold','chains','advisory','loading','unavailable','report'].includes(r.status)));
  const california=ca.map(r=>chip(info[r.id].label+' · CA',plainChainLabel(roadStatusLabel(r)),freshness(r.fetchedAt),r.status,'data-road="'+r.id+'"')).join('');
  const nevada=Object.keys(nvCorridors).map(route=>{
-  const g=groups.find(g=>g.route===route),h=nvHeadline(g,nv.failed||!mapFresh(nv.data?.retrievedAt,30));
+  const g=groups.find(g=>g.route===route),h=nvForegroundHeadline(g,nv.failed||!mapFresh(nv.data?.retrievedAt,30));
   if(state.roadFilter==='saved'&&!nvWatches.has(route)||state.roadFilter==='restrictions'&&!h.attention)return '';
   return chip(nvDisplay(route),!nv.data&&!nv.failed?'Checking…':nvDisplayLabel(g,nv.failed||!mapFresh(nv.data?.retrievedAt,30)),nvCorridors[route]+(nv.data?.retrievedAt?' · checked '+dateTime(nv.data.retrievedAt):''),(nvListedHeadline(g,nv.failed||!mapFresh(nv.data?.retrievedAt,30))&&h.tone==='unavailable'?'listed':h.tone),'data-nv-detail="'+route+'"');
  }).join('');
@@ -1748,11 +1780,11 @@ function renderPavementEvidence(){
 function renderNevadaGroups(data,root,failed=false){
  const stale=failed||!mapFresh(data?.retrievedAt,30);
  const notice=failed?'<p class="notice">Refresh failed. The following reports are older. Current conditions are unknown.</p>':'';
- const shown=(data?.groups||[]).filter(g=>validNV(g.route)&&(state.roadFilter==='all'||(state.roadFilter==='saved'?nvWatches.has(g.route):nvHeadline(g,stale).attention)));
+ const shown=(data?.groups||[]).filter(g=>validNV(g.route)&&(state.roadFilter==='all'||(state.roadFilter==='saved'?nvWatches.has(g.route):nvForegroundHeadline(g,stale).attention)));
  const listed=shown.flatMap(g=>nvListedHeadline(g,stale)?.rows||[]);
  const note=listed.length?'<p class="notice"><strong>Nevada 511 still lists notices on '+listed.length+' segments.</strong> These notices were last updated more than 30 minutes ago. Check the posted signs and <a class="textlink" href="https://www.nvroads.com/roadconditions" target="_blank" rel="noopener">Nevada 511</a> before driving.</p>':'';
  replaceLiveMarkup(root,notice+note+(shown.map(g=>{
-  const h=nvHeadline(g,stale),watched=nvWatches.has(g.route);
+  const h=nvForegroundHeadline(g,stale),watched=nvWatches.has(g.route);
   const detail=!g.segments?.length?'<p>Road feed unavailable. Restrictions are unknown.</p>':(nevadaSilent(g)&&!g.segments.some(r=>r.sourceConflict||r.supersededBy||r.missingFromLatest)?'<p>Nevada 511 has no report for any of these '+g.segments.length+' segments. Current conditions are unknown, not clear.</p>':'')+g.segments.map(r=>'<div class="category-report"><h4>'+esc([r.direction,r.segment].filter(Boolean).join(' · '))+'</h4><p>'+esc(nvUnknown(r)&&!r.sourceConflict&&!r.supersededBy&&!r.missingFromLatest?'Not reported — current condition unknown':nvRowText(r,stale))+'</p><small>Source update '+esc(nvRowTime(r))+'</small>'+'</div>').join('');
   return '<article class="card large-pad" id="nvDetail-'+g.route+'" tabindex="-1"><h3>'+nvLabel(g.route)+' · '+nvCorridors[g.route]+'</h3><p><strong>'+esc(nvDisplayLabel(g,stale)).replace('\n','</strong></p><p><strong>')+'</strong><br><small>Source checked '+esc(dateTime(data.retrievedAt))+'</small></p><button type="button" class="btn light" data-nv-watch="'+g.route+'" aria-pressed="'+watched+'">'+(watched?'Stop watching ':'Watch ')+nvLabel(g.route)+' on screen</button>'+nvEvidenceMarkup(g,stale,true)+'<details id="nvSegments-'+g.route+'"><summary>Segment reports · '+(g.segments?.length||0)+' listed</summary>'+detail+'</details><a class="textlink" href="https://www.nvroads.com/roadconditions" target="_blank" rel="noopener">Official Nevada 511 list</a> <button type="button" class="textlink" data-road-top>Back to road summaries</button></article>';
  }).join('')||'<p>No Nevada reports match this filter.</p>'));
@@ -1812,7 +1844,7 @@ function renderTodayRoads(roads){
  const nv=supplementalState.nevada,failed=!nv?.data||nv.failed||!mapFresh(nv.data.retrievedAt,30);
  const nevada=Object.keys(nvCorridors).map(route=>{
   const group=nv?.data?.groups?.find(g=>g.route===route);
-  return {route,name:nvDisplay(route),incidentUnverified:group?.incidentsAt!==undefined&&!nvIncidentCoverage(group,failed).complete,context:nvCoverageText(group,failed)+(nv?.data?.retrievedAt?' · checked '+dateTime(nv.data.retrievedAt):''),brief:nvBrief(group,failed),last:nvLastListed(group,failed),display:nvDisplayLabel(group,failed),...nvHeadline(group,failed)};
+  return {route,name:nvDisplay(route),incidentUnverified:group?.incidentsAt!==undefined&&!nvIncidentCoverage(group,failed).complete,context:nvCoverageText(group,failed)+(nv?.data?.retrievedAt?' · checked '+dateTime(nv.data.retrievedAt):''),brief:nvBrief(group,failed),last:nvLastListed(group,failed),display:nvDisplayLabel(group,failed),...nvForegroundHeadline(group,failed)};
  });
  const ca=overviewRoads(roads).map(r=>({name:info[r.id].label+(['80','50'].includes(r.id)?' · CA':''),tone:r.status,label:roadStatusLabel(r),road:r}));
  const routes=[...ca,...nevada],known=routes.filter(r=>!['unavailable','loading'].includes(r.tone));
@@ -1833,12 +1865,12 @@ function renderTodayRoads(roads){
   const different=/reports differ/i.test(r.label)?' · reports differ':'';
   let heading=r.tone==='closure'?'Closure reported'+different:r.tone==='hold'?'Traffic held'+different:r.tone==='chains'?(r.label.match(/\bR-[123]\b/)?.[0]||'Chains')+different:r.tone==='unavailable'?'Unknown':r.label;
   if(r.route&&r.tone==='chains'&&r.label.includes('unknown'))heading=r.label;if(r.route&&(['unavailable','advisory'].includes(r.tone)||r.tone==='report'&&r.incidentUnverified))heading=r.brief;
-  if(r.passageUnverified||r.plannedBlockage)heading=r.brief;
+  if(r.passageUnverified||r.plannedBlockage||r.signNotice)heading=r.brief;
   if(!compactGroups.has(heading))compactGroups.set(heading,[]);
   compactGroups.get(heading).push(r.name);
  }
  const compact=[...compactGroups].map(([label,names])=>label+': '+names.join(', '));
- const uncertain=routes.filter(r=>['unavailable','loading'].includes(r.tone)||r.incidentUnverified).length;
+ const uncertain=routes.filter(r=>['unavailable','loading'].includes(r.tone)||r.signBaseTone==='unavailable'||r.incidentUnverified).length;
  const closures=restricted.filter(r=>r.tone==='closure').length,holds=restricted.filter(r=>r.tone==='hold').length,chains=restricted.filter(r=>r.tone==='chains').length,other=restricted.filter(r=>r.tone==='advisory').length;
  const count=[closures?closures+' closure'+(closures===1?'':'s'):'',holds?holds+' held route'+(holds===1?'':'s'):'',chains?chains+' with chain controls':'',other?other+' with advisories':'',uncertain?uncertain+' unverified':''].filter(Boolean).join(' · ')+'. '+restricted.length+' of '+routes.length+' routes with verified recent restrictions/advisories.';
  tsq('#roadStat').textContent=known.length?String(restricted.length):state.roadReadState==='error'?'Unavailable':'Loading';
@@ -2560,7 +2592,7 @@ function tripRoadMarkup(id,northern=false){
   else if(row?.status==='loading')summary='Checking Caltrans…';
  }else if(current&&!nv?.failed&&!group?.unavailable&&group?.segments?.length){
   const reports=group.segments,known=reports.filter(s=>!nvStale(s)&&!nvUnknown(s)),conditions=[...new Set(known.flatMap(s=>[s.status,...(s.secondary||[])]).filter(s=>s&&s!=='No Report'))];
-  urgent=['closure','chains'].includes(nvHeadline(group,false).tone)||!!nvListedHeadline(group,false);const partial=reports.some(s=>nvStale(s)||nvUnknown(s));
+  urgent=['closure','chains'].includes(nvForegroundHeadline(group,false).tone)||!!nvListedHeadline(group,false);const partial=reports.some(s=>nvStale(s)||nvUnknown(s));
   if(conditions.length)summary=conditions.join(' · ')+(partial?' · Some segments unknown':'')+nvTrafficCaution(group,false);else summary=nvListedHeadline(group,false)?nvDisplayLabel(group,false):nvDisplayLabel(group,false).replace(/^Unknown/,'Status unknown');
   detail=reports.map(s=>'<p><strong>'+esc([s.direction,s.segment].filter(Boolean).join(' · '))+'</strong><br>'+esc(nvRowText(s))+'<small>Updated '+esc(nvRowTime(s))+'</small></p>').join('');
  }else if(nv?.pending)summary='Checking Nevada 511…';
@@ -2815,11 +2847,11 @@ function tripRoadGate(roads,area){
    if(closed&&!southern)urgent.push(name);
    if(cautions.length||['chains','advisory','report'].includes(r.status))controls.push(name+(cautions.length?' ('+cautions.join('; ')+')':''));
   }else{
-   const g=id==='SR-88'?nv?.data?.approach88:nv?.data?.groups?.find(x=>x.route===id),fail=nv?.failed||!mapFresh(nv?.data?.retrievedAt,30),h=nvHeadline(g,fail),name=id+' NV';
+   const g=id==='SR-88'?nv?.data?.approach88:nv?.data?.groups?.find(x=>x.route===id),fail=nv?.failed||!mapFresh(nv?.data?.retrievedAt,30),h=nvForegroundHeadline(g,fail),name=id+' NV';
    const vehicle=nvActiveEvents(g,fail).some(i=>i.vehicleOnly)||(g?.segments||[]).some(r=>!nvStale(r)&&vehicleNotices({report:[r.status,...(r.secondary||[])].join(' ')}).length);
-   if(h.tone==='closure')urgent.push(name+(h.passageUnverified?' ('+h.label+')':''));
+   if(h.tone==='closure')urgent.push(name+(h.passageUnverified||h.signNotice?' ('+h.label+')':''));
    if(h.passageUnverified&&h.tone!=='closure'||h.plannedBlockage)passage.push(name+' ('+h.label+')');
-   if(vehicle||['chains','advisory','report'].includes(h.tone)&&!h.passageUnverified&&!h.plannedBlockage)controls.push(name+(vehicle?' (check vehicle limits and exceptions)':''));
+   if(vehicle||['chains','advisory','report'].includes(h.tone)&&!h.passageUnverified&&!h.plannedBlockage)controls.push(name+(h.signNotice?' ('+h.signNotice.label+')':vehicle?' (check vehicle limits and exceptions)':''));
    if(fail||!g?.segments?.length||g.segments.some(r=>nvStale(r)||nvUnknown(r))||g?.incidentsAt!==undefined&&!nvIncidentCoverage(g,fail).complete){const listed=nvListedHeadline(g,fail),traffic=nvTrafficCaution(g,fail).replace(/^ · /,'');const reasons=[listed?.label,traffic].filter(Boolean);unverified.push(name+(reasons.length?' ('+reasons.join('; ')+')':''))}
   }
  }
@@ -3055,7 +3087,7 @@ function lakeShoreOptions(area,base){
  const source=supplementalState.nevada,failed=source?.failed||!mapFresh(source?.data?.retrievedAt,30);
  const nv=id=>{
   const group=source?.data?.groups?.find(g=>g.route===id);
-  const h=nvHeadline(group,failed),prior=nvListedHeadline(group,failed);
+  const h=nvForegroundHeadline(group,failed),prior=nvListedHeadline(group,failed);
   return id+' NV · '+(h.tone==='unavailable'?'unverified':h.label)+(prior?' · earlier report: '+prior.label:'');
  };
  const part=(title,...lines)=>'<p><strong>'+esc(title)+'</strong><br>'+lines.map(esc).join('<br>')+'</p>';

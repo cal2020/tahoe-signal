@@ -494,7 +494,11 @@ export function nvSigns(route,body,now){
   const phases=[r.message,r.message2,r.message3].map(evidenceText).filter(Boolean);
   const text=phases.join(' ');
   const target=new RegExp('(?:^|[^A-Z0-9])'+route.replace('-','[- ]?')+'(?![A-Z0-9])','i');
-  if(!place||!target.test(place+' '+text)||!/chain|snow|ice\b|icy|winter|truck|clos|block|hold|delay|wind|flood|crash|prohib|restrict|traction|tire|avalanche|fog|visibility/i.test(text))continue;
+  // A nearby crossroad in a posting location is not the road on which
+  // a message applies. If the phases name a highway, use those references.
+  const named=/(?:^|[^A-Z0-9])(?:I|US|SR|NV)[- ]?\d+(?![A-Z0-9])/i.test(text);
+  const posted=new RegExp('^'+route.replace('-','[- ]?')+'(?![A-Z0-9])','i').test(place);
+  if(!place||!(target.test(text)||!named&&posted)||!/chain|snow|ice\b|icy|winter|truck|clos|block|hold|delay|wind|flood|crash|prohib|restrict|traction|tire|avalanche|fog|visibility/i.test(text))continue;
   rows.push({id,place,direction:direction==='Unknown'?'':direction,phases,observedAt});
  }
  return rows;
