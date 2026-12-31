@@ -36,7 +36,7 @@ export function stormWatchReceiptCoverage(body,now=Date.now()){
   const comparison=unique(h?.comparison?.rows,x=>x?.id===id).row;
   if(snow.state==='reported'){
    if(sr.previousDay)snow.state='previous-day';
-   else if(sr.writtenDifference||sr.writtenConflict||comparison?.snowRollback||asArray(comparison?.snowChanges).some(x=>x?.kind==='disputed'))snow.state='disputed';
+   else if(sr.sameStampConflict||sr.writtenDifference||sr.writtenConflict||comparison?.snowRollback||asArray(comparison?.snowChanges).some(x=>x?.kind==='disputed'))snow.state='disputed';
   }
   if(lift.state==='reported'&&!counts(lr.lifts))lift.state='not-reported';
   if(!hourFresh){if(snow.state==='reported')snow.state='stale';if(lift.state==='reported')lift.state='stale'}
