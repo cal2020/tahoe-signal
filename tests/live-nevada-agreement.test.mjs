@@ -119,3 +119,21 @@ test('a replacement Nevada 511 ID with a verified exact endpoint pair retains co
   assert.match(compareNevada([...segments,change],[row],make(),now).issues.join(' '),/unclassified official segment/);
  }
 });
+
+test('refreshed US-50 and SR-88 western rows are recognized, southern US-395 and eastern US-50 pairs excluded',()=>{
+ const app=make();
+ const reviewed=[
+ ['US-50','From California border to Glenbrook, Nevada',79820],
+ ['SR-88','From California border to US-395',79806],
+ ['US-395','From N Red Rock Rd to California border',79815],
+ ['US-50','From Fallon, Nevada to SR-839',79819],
+ ].map(([roadway,description,id])=>({...segments[0],roadway,description,id,primaryCondition:'No Report',lastUpdated:'12/31/26, 6:20 AM'}));
+ for (const r of reviewed.slice(0,2)){
+  const g=r.roadway==='SR-88'?app.approach88:app.groups.find(g=>g.route===r.roadway);
+  g.segments.push({id:String(r.id),roadway:r.roadway,segment:r.description,status:'No Report',secondary:[],observedAt:'2026-12-31T14:20:00.000Z',stale:false});
+ }
+ const r=compareNevada([...segments,...reviewed],[row],app,now);
+ assert.equal(r.status,'nevada-listing-agreement-verified');
+ assert.equal(r.segmentsMatched,9);
+ assert.match(compareNevada([...segments,{...reviewed[3],description:'From Fallon, Nevada to unknown endpoint'}],[row],make(),now).issues.join(' '),/unclassified official segment/);
+});
