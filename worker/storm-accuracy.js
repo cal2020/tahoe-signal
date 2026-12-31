@@ -4,8 +4,9 @@ const skillHour=3600000,skillDay=24*skillHour,skillLeads=[1,3,6,12,24,48];
 export const stormSkillStations={Fairfield:'KSUU',Vacaville:'KVCB',Sacramento:'KSAC',Davis:'KEDU',Truckee:'KTRK',Reno:'KRNO','South Lake Tahoe':'KTVL'};
 const skillSQL="CREATE TABLE IF NOT EXISTS storm_forecast_skill (station TEXT NOT NULL, point TEXT NOT NULL, valid_start INTEGER NOT NULL, valid_end INTEGER NOT NULL, lead INTEGER NOT NULL, issued INTEGER NOT NULL, grid_issued INTEGER, captured INTEGER NOT NULL, pop REAL, qpf REAL, lat REAL NOT NULL, lon REAL NOT NULL, elevation REAL NOT NULL, actual REAL, actual_at INTEGER, match_km REAL, match_ft REAL, state TEXT NOT NULL DEFAULT 'pending', PRIMARY KEY(station,valid_start,lead))";
 const skillIndex='CREATE INDEX IF NOT EXISTS storm_forecast_skill_due ON storm_forecast_skill(station,state,valid_end)';
+const skillCheckSQL="CREATE TABLE IF NOT EXISTS storm_gauge_check (station TEXT PRIMARY KEY, checked INTEGER NOT NULL, state TEXT NOT NULL, matched INTEGER NOT NULL DEFAULT 0)";
 const skillSchemas=new WeakMap();
-async function skillSchema(db){let p=skillSchemas.get(db);if(!p){p=db.batch([db.prepare(skillSQL).bind(),db.prepare(skillIndex).bind()]).catch(e=>{skillSchemas.delete(db);throw e});skillSchemas.set(db,p)}await p}
+async function skillSchema(db){let p=skillSchemas.get(db);if(!p){p=db.batch([db.prepare(skillSQL).bind(),db.prepare(skillIndex).bind(),db.prepare(skillCheckSQL).bind()]).catch(e=>{skillSchemas.delete(db);throw e});skillSchemas.set(db,p)}await p}
 function skillDistance(a,b,c,d){const rad=x=>x*Math.PI/180,h=Math.sin(rad(c-a)/2)**2+Math.cos(rad(a))*Math.cos(rad(c))*Math.sin(rad(d-b)/2)**2;return 6371*2*Math.asin(Math.min(1,Math.sqrt(h)))}
 function skillQuantity(q,units){
  const scale=units[q?.unitCode||q?.uom];
@@ -16,8 +17,8 @@ export function matchStormGauge(features,prediction){
  const end=prediction.valid_end,candidates=[];
  for(const row of features||[]){
   const p=row?.properties,coords=row?.geometry?.coordinates,t=Date.parse(p?.timestamp);
-  if(p?.station&&String(p.station).split('/').at(-1)!==prediction.station)continue;
-  if(!Array.isArray(coords)||!coords.slice(0,2).every(Number.isFinite)||!Number.isFinite(t)||Math.abs(t-end)>10*60000)continue;
+  if(typeof p?.station!=='string'||p.station.split('/').at(-1)!==prediction.station)continue;
+  if(!Array.isArray(coords)||coords.length<2||!coords.slice(0,2).every(Number.isFinite)||Math.abs(coords[0])>180||Math.abs(coords[1])>90||!Number.isFinite(t)||Math.abs(t-end)>10*60000)continue;
   const elevation=skillQuantity(p.elevation,{'wmoUnit:m':1/.3048,'wmoUnit:ft':1}),km=skillDistance(prediction.lat,prediction.lon,coords[1],coords[0]),ft=elevation===null?Infinity:Math.abs(elevation-prediction.elevation);
   if(km>10||ft>300)continue;
   const amount=skillQuantity(p.precipitationLastHour,{'wmoUnit:mm':1/25.4,'wmoUnit:in':1,'wmoUnit:m':1000/25.4});
@@ -52,20 +53,35 @@ export async function captureStormForecastSkill(db,point,read,now=Date.now()){
  if(Number.isFinite(gridIssue)&&point.comparison?.gridConflict)await db.prepare("UPDATE storm_forecast_skill SET qpf=NULL WHERE station=? AND grid_issued=?").bind(station,gridIssue).run();
  const forecasts=stormSkillForecastRows(point,now);
  if(forecasts.length)await db.batch(forecasts.map(p=>db.prepare("INSERT OR IGNORE INTO storm_forecast_skill(station,point,valid_start,valid_end,lead,issued,grid_issued,captured,pop,qpf,lat,lon,elevation) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)").bind(p.station,p.point,p.start,p.end,p.lead,p.issued,p.gridIssued,p.captured,p.pop,p.qpf,p.lat,p.lon,p.elevation)));
- const pending=(await db.prepare("SELECT * FROM storm_forecast_skill WHERE station=? AND state='pending' AND valid_end<=? AND valid_end>=? ORDER BY valid_end DESC LIMIT 96").bind(station,now-10*60000,now-48*skillHour).all()).results||[];
- let matched=0;
- if(pending.length){
-  const start=new Date(Math.min(...pending.map(p=>p.valid_end))-10*60000).toISOString(),end=new Date(Math.min(now,Math.max(...pending.map(p=>p.valid_end))+10*60000)).toISOString();
-  let observations;try{observations=await read('https://api.weather.gov/stations/'+station+'/observations?'+new URLSearchParams({start,end,limit:'500'}))}catch{}
-  if(Array.isArray(observations?.features)){
-   const matches=pending.flatMap(p=>{const m=matchStormGauge(observations.features,p);return m?[{p,m}]:[]});
-   if(matches.length)await db.batch(matches.map(({p,m})=>db.prepare("UPDATE storm_forecast_skill SET state='matched',actual=?,actual_at=?,match_km=?,match_ft=? WHERE station=? AND valid_start=? AND lead=? AND state='pending'").bind(m.amount,m.at,m.km,m.ft,p.station,p.valid_start,p.lead)));
-   matched=matches.length;
-  }
- }
+ const verification=await scoreStormStation(db,station,read,now);
+ const matched=verification.matched;
  // An absent measurement is missing, not no rain. Bound retention to 45 days.
  await db.batch([db.prepare("UPDATE storm_forecast_skill SET state='missing' WHERE station=? AND state='pending' AND valid_end<?").bind(station,now-48*skillHour),db.prepare("DELETE FROM storm_forecast_skill WHERE station=? AND valid_end<?").bind(station,now-45*skillDay)]);
  return {state:'ok',station,forecasts:forecasts.length,matched};
+}
+// Match due observations independently of capturing another fresh forecast.
+async function scoreStormStation(db,station,read,now){
+ const pending=(await db.prepare("SELECT * FROM storm_forecast_skill WHERE station=? AND state='pending' AND valid_end<=? AND valid_end>=? ORDER BY valid_end DESC LIMIT 96").bind(station,now-10*60000,now-48*skillHour).all()).results||[];
+ let matched=0,state='not-due';
+ if(pending.length){
+  const start=new Date(Math.min(...pending.map(p=>p.valid_end))-10*60000).toISOString(),end=new Date(Math.min(now,Math.max(...pending.map(p=>p.valid_end))+10*60000)).toISOString();
+  let observations;try{observations=await read('https://api.weather.gov/stations/'+station+'/observations?'+new URLSearchParams({start,end,limit:'500'}))}catch{}
+  state='source-unavailable';
+  if(Array.isArray(observations?.features)){
+   const matches=pending.flatMap(p=>{const m=matchStormGauge(observations.features,p);return m?[{p,m}]:[]});
+   if(matches.length)await db.batch(matches.map(({p,m})=>db.prepare("UPDATE storm_forecast_skill SET state='matched',actual=?,actual_at=?,match_km=?,match_ft=? WHERE station=? AND valid_start=? AND lead=? AND state='pending'").bind(m.amount,m.at,m.km,m.ft,p.station,p.valid_start,p.lead)));
+   matched=matches.length;state=matched?'matched':'no-usable-observation';
+  }
+ }
+ if(pending.length)await db.prepare("INSERT INTO storm_gauge_check(station,checked,state,matched) VALUES(?,?,?,?) ON CONFLICT(station) DO UPDATE SET checked=excluded.checked,state=excluded.state,matched=excluded.matched WHERE excluded.checked>=storm_gauge_check.checked").bind(station,now,state,matched).run();
+ return {state,station,matched,due:pending.length};
+}
+export async function verifyDueStormForecastSkill(db,read,now=Date.now()){
+ if(!db)return {state:'unavailable'};await skillSchema(db);
+ // At most one extra station read per scheduled cycle, with fair retries.
+ const due=await db.prepare("SELECT s.station FROM storm_forecast_skill s LEFT JOIN storm_gauge_check c ON c.station=s.station WHERE s.state='pending' AND s.valid_end<=? AND s.valid_end>=? AND (c.checked IS NULL OR c.checked<=?) GROUP BY s.station ORDER BY COALESCE(MAX(c.checked),0),MIN(s.valid_end),s.station LIMIT 1").bind(now-10*60000,now-48*skillHour,now-12*60000).first();
+ await db.prepare("UPDATE storm_forecast_skill SET state='missing' WHERE state='pending' AND valid_end<?").bind(now-48*skillHour).run();
+ return due?scoreStormStation(db,due.station,read,now):{state:'not-due'};
 }
 // Brier score: average squared probability error (0 is perfect); precipitation
 // ≥0.01 inch is the measurable wet event. QPF amount MAE/bias only on exact
@@ -75,9 +91,10 @@ export async function readStormForecastSkill(db,now=Date.now()){
  if(!db)return empty;
  try{
   const where="valid_end>=? AND captured<=valid_start AND issued<=captured",since=now-30*skillDay;
-  const rows=(await db.prepare("SELECT lead,COUNT(*) AS captured,SUM(CASE WHEN state='matched' THEN 1 ELSE 0 END) AS matched,SUM(CASE WHEN state='missing' THEN 1 ELSE 0 END) AS missing,SUM(CASE WHEN state='disputed' THEN 1 ELSE 0 END) AS disputed,SUM(CASE WHEN state='matched' AND pop IS NOT NULL THEN 1 ELSE 0 END) AS pop_n,AVG(CASE WHEN state='matched' AND pop IS NOT NULL THEN (pop-(CASE WHEN actual>=0.01 THEN 1.0 ELSE 0.0 END))*(pop-(CASE WHEN actual>=0.01 THEN 1.0 ELSE 0.0 END)) END) AS brier,SUM(CASE WHEN state='matched' AND qpf IS NOT NULL THEN 1 ELSE 0 END) AS qpf_n,AVG(CASE WHEN state='matched' AND qpf IS NOT NULL THEN abs(qpf-actual) END) AS mae,AVG(CASE WHEN state='matched' AND qpf IS NOT NULL THEN qpf-actual END) AS bias,AVG(CASE WHEN state='matched' AND qpf IS NOT NULL THEN qpf END) AS forecast_mean,AVG(CASE WHEN state='matched' AND qpf IS NOT NULL THEN actual END) AS actual_mean FROM storm_forecast_skill WHERE "+where+" GROUP BY lead ORDER BY lead").bind(since).all()).results||[];
+  const rows=(await db.prepare("SELECT lead,COUNT(*) AS captured,SUM(CASE WHEN state='pending' THEN 1 ELSE 0 END) AS pending,SUM(CASE WHEN state='matched' THEN 1 ELSE 0 END) AS matched,SUM(CASE WHEN state='missing' THEN 1 ELSE 0 END) AS missing,SUM(CASE WHEN state='disputed' THEN 1 ELSE 0 END) AS disputed,SUM(CASE WHEN state='matched' AND pop IS NOT NULL THEN 1 ELSE 0 END) AS pop_n,AVG(CASE WHEN state='matched' AND pop IS NOT NULL THEN (pop-(CASE WHEN actual>=0.01 THEN 1.0 ELSE 0.0 END))*(pop-(CASE WHEN actual>=0.01 THEN 1.0 ELSE 0.0 END)) END) AS brier,SUM(CASE WHEN state='matched' AND qpf IS NOT NULL THEN 1 ELSE 0 END) AS qpf_n,AVG(CASE WHEN state='matched' AND qpf IS NOT NULL THEN abs(qpf-actual) END) AS mae,AVG(CASE WHEN state='matched' AND qpf IS NOT NULL THEN qpf-actual END) AS bias,AVG(CASE WHEN state='matched' AND qpf IS NOT NULL THEN qpf END) AS forecast_mean,AVG(CASE WHEN state='matched' AND qpf IS NOT NULL THEN actual END) AS actual_mean FROM storm_forecast_skill WHERE "+where+" GROUP BY lead ORDER BY lead").bind(since).all()).results||[];
   const calibration=(await db.prepare("SELECT lead,CAST(min(pop*5,4) AS INTEGER) AS bin,COUNT(*) AS n,AVG(pop) AS forecast,AVG(CASE WHEN actual>=0.01 THEN 1.0 ELSE 0.0 END) AS observed FROM storm_forecast_skill WHERE "+where+" AND state='matched' AND pop IS NOT NULL GROUP BY lead,bin ORDER BY lead,bin").bind(since).all()).results||[];
-  const stationRows=(await db.prepare("SELECT station,point,COUNT(*) AS captured,SUM(CASE WHEN state='matched' THEN 1 ELSE 0 END) AS matched,MAX(captured) AS last_capture,MAX(actual_at) AS last_observation FROM storm_forecast_skill WHERE "+where+" GROUP BY station,point ORDER BY point").bind(since).all()).results||[];
-  return {...empty,state:rows.some(r=>r.matched>0)?'scored':rows.length?'collecting':'no-evidence',stationCount:stationRows.filter(r=>r.matched>0).length,leads:rows,calibration,stationRows};
+  const stationRows=(await db.prepare("SELECT station,point,COUNT(*) AS captured,SUM(CASE WHEN state='pending' THEN 1 ELSE 0 END) AS pending,SUM(CASE WHEN state='matched' THEN 1 ELSE 0 END) AS matched,MAX(captured) AS last_capture,MAX(actual_at) AS last_observation FROM storm_forecast_skill WHERE "+where+" GROUP BY station,point ORDER BY point").bind(since).all()).results||[];
+  let stationChecks=[];try{stationChecks=(await db.prepare('SELECT station,checked,state,matched FROM storm_gauge_check ORDER BY station').bind().all()).results||[]}catch{}
+  return {...empty,stationChecks,state:rows.some(r=>r.matched>0)?'scored':rows.length?'collecting':'no-evidence',stationCount:stationRows.filter(r=>r.matched>0).length,leads:rows,calibration,stationRows};
  }catch(e){return /no such table/i.test(String(e))?empty:{...empty,state:'unavailable'}}
 }

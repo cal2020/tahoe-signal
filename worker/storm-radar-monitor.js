@@ -1,6 +1,6 @@
 import {stormRadarTileTarget} from './storm-radar.js';
 // Fixed public Vallejo point (not a subscriber address) and bounded 2×2
-// mosaic. Capture only when an opted-in background rain watch is active.
+// mosaic. Public verification runs independently of device subscriptions.
 const publicRadarMinute=60000,publicRadarPoint={x:271.865,y:167.047},publicRadarSize=512;
 const publicRadarSchema="CREATE TABLE IF NOT EXISTS storm_radar_skill (issued INTEGER NOT NULL,lead INTEGER NOT NULL,target INTEGER NOT NULL,predicted TEXT NOT NULL,actual TEXT,state TEXT NOT NULL DEFAULT 'pending',PRIMARY KEY(issued,lead))";
 function publicRadarMotion(older,newer,w,h,maxShift=32){
@@ -76,7 +76,7 @@ async function publicRadarFrame(at,now,fetcher){
  const mask=new Uint8Array(publicRadarSize**2);
  const tiles=await Promise.all([0,1,2,3].map(async i=>{
   const x=i%2,y=Math.floor(i/2),target=stormRadarTileTarget('https://ridgepop.com/api/storm-radar-tile?at='+at+'&x='+(40+x)+'&y='+(98+y),now);if(!target)throw Error('Invalid tile time');
-  const r=await fetcher(target,{redirect:'error',signal:AbortSignal.timeout(12000),headers:{Accept:'image/png'}});
+  const r=await fetcher(target,{redirect:'manual',signal:AbortSignal.timeout(12000),headers:{Accept:'image/png'}});
   if(!r.ok||!/^image\/png/i.test(r.headers.get('content-type')||'')||Number(r.headers.get('content-length')||0)>1048576)throw Error('Unavailable tile');
   return {x,y,...await publicRadarDecodePNG(await r.arrayBuffer())}
  }));
@@ -89,7 +89,7 @@ function publicRadarObserved(frame){
  for(let j=-3;j<=3;j++)for(let i=-3;i<=3;i++)if(i*i+j*j<=9){n++;echo+=frame.mask[(y+j)*publicRadarSize+x+i]}
  return echo===0?'no-echo':echo===n?'echo':'mixed';
 }
-async function publicRadarTrack(db,frames,receipt){
+async function publicRadarTrack(db,frames,receipt,now){
  if(!db)return;await db.prepare(publicRadarSchema).bind().run();
  const latest=frames.at(-1).at;
  const pending=(await db.prepare("SELECT * FROM storm_radar_skill WHERE state='pending' AND target<=? LIMIT 150").bind(latest+3*publicRadarMinute).all()).results||[];
@@ -99,21 +99,34 @@ async function publicRadarTrack(db,frames,receipt){
   if(f){const actual=publicRadarObserved(f);updates.push(db.prepare("UPDATE storm_radar_skill SET actual=?,state=? WHERE issued=? AND lead=? AND state='pending'").bind(actual,['echo','no-echo'].includes(actual)&&['echo','no-echo'].includes(p.predicted)?'matched':'abstained',p.issued,p.lead))}
   else if(latest>p.target+3*publicRadarMinute)updates.push(db.prepare("UPDATE storm_radar_skill SET state='missing' WHERE issued=? AND lead=? AND state='pending'").bind(p.issued,p.lead));
  }
- if(receipt)for(const lead of [15,30,60,90,120]){
-  const b=receipt.buckets.filter(x=>Math.abs(x.at-(receipt.at+lead*publicRadarMinute))<=3*publicRadarMinute).sort((a,b)=>Math.abs(a.at-receipt.at-lead*publicRadarMinute)-Math.abs(b.at-receipt.at-lead*publicRadarMinute))[0];
-  if(b)updates.push(db.prepare("INSERT OR IGNORE INTO storm_radar_skill(issued,lead,target,predicted) VALUES(?,?,?,?)").bind(receipt.at,lead,b.at,b.state));
+ for(const lead of [15,30,60,90,120]){
+  const target=latest+lead*publicRadarMinute;
+  if(target<=now)continue;
+  const b=receipt?.buckets.filter(x=>Math.abs(x.at-target)<=3*publicRadarMinute&&x.at>now).sort((a,b)=>Math.abs(a.at-target)-Math.abs(b.at-target))[0];
+  updates.push(db.prepare("INSERT OR IGNORE INTO storm_radar_skill(issued,lead,target,predicted,state) VALUES(?,?,?,?,?)").bind(latest,lead,b?.at??target,b?.state??'unknown',b?'pending':'abstained'));
  }
  updates.push(db.prepare("DELETE FROM storm_radar_skill WHERE issued<?").bind(latest-30*86400000));
  // Bound batches to comfortably fit the D1 prepared statement limit.
  for(let i=0;i<updates.length;i+=50)await db.batch(updates.slice(i,i+50));
 }
+const radarHealthSchema="CREATE TABLE IF NOT EXISTS storm_radar_health(id TEXT PRIMARY KEY, checked INTEGER NOT NULL, state TEXT NOT NULL, frame INTEGER)";
+async function radarHealth(db,checked,result){
+ try{if(db){await db.prepare(radarHealthSchema).bind().run();await db.prepare("INSERT INTO storm_radar_health(id,checked,state,frame) VALUES('vallejo',?,?,?) ON CONFLICT(id) DO UPDATE SET checked=excluded.checked,state=excluded.state,frame=excluded.frame WHERE excluded.checked>=storm_radar_health.checked").bind(checked,result.state,result.at??null).run()}}catch{}
+ return result;
+}
+export async function readPublicRadarHealth(db){
+ if(!db)return {state:'storage-unavailable'};
+ try{return await db.prepare("SELECT checked,state,frame FROM storm_radar_health WHERE id='vallejo'").bind().first()||{state:'not-yet-checked'}}catch(e){return {state:/no such table/i.test(String(e))?'not-yet-checked':'storage-unavailable'}}
+}
 export async function capturePublicRadar(db,read,now=Date.now(),fetcher=fetch){
- const metadata=await read('https://mesonet.agron.iastate.edu/data/gis/images/4326/mrms/lcref.json'),latest=Date.parse(metadata?.meta?.end_valid);
- if(!Number.isFinite(latest)||latest>now+publicRadarMinute||now-latest>12*publicRadarMinute)return null;
- const at=Math.floor(latest/(2*publicRadarMinute))*2*publicRadarMinute,frames=await Promise.all([at-20*publicRadarMinute,at-10*publicRadarMinute,at].map(t=>publicRadarFrame(t,now,fetcher)));
+ let latest;
+ try{const metadata=await read('https://mesonet.agron.iastate.edu/data/gis/images/4326/mrms/lcref.json');latest=Date.parse(metadata?.meta?.end_valid)}catch{return radarHealth(db,now,{state:'metadata-unavailable',windows:[]})}
+ if(!Number.isFinite(latest)||latest>now+publicRadarMinute||now-latest>12*publicRadarMinute)return radarHealth(db,now,{state:'metadata-stale',windows:[]});
+ const at=Math.floor(latest/(2*publicRadarMinute))*2*publicRadarMinute;
+ let frames;try{frames=await Promise.all([at-20*publicRadarMinute,at-10*publicRadarMinute,at].map(t=>publicRadarFrame(t,now,fetcher)))}catch{return radarHealth(db,now,{state:'tiles-unavailable',windows:[]})}
  const receipt=publicRadarProject(frames,publicRadarSize,publicRadarSize,publicRadarPoint,now);
- try{await publicRadarTrack(db,frames,receipt)}catch{}
- return receipt?{at:receipt.at,windows:receipt.windows,motion:receipt.motion}:null;
+ let skill='recorded';try{await publicRadarTrack(db,frames,receipt,now)}catch{skill='storage-unavailable'}
+ return radarHealth(db,now,receipt?{state:skill==='recorded'?'reported':skill,at:receipt.at,windows:receipt.windows,motion:receipt.motion}:{state:skill==='recorded'?'abstained':skill,at,windows:[]});
 }
 export async function readPublicRadarSkill(db,now=Date.now()){
  if(!db)return [];
@@ -124,7 +137,7 @@ export function normalizeRainWatch(w,now=Date.now()){
  return w.expires>now?{kind:'rain-break',area:'vallejo',expires:w.expires}:null;
 }
 export function rainWatchSnapshot(w,feeds,now){
- const r=feeds['rain-break'];if(w.expires<=now||!r||!Number.isFinite(r.at)||now-r.at>12*publicRadarMinute||r.at>now+publicRadarMinute)return null;
+ const r=feeds['rain-break'];if(w.expires<=now||!r||r.state&&r.state!=='reported'||!Number.isFinite(r.at)||now-r.at>12*publicRadarMinute||r.at>now+publicRadarMinute)return null;
  const window=r.windows?.find(wd=>wd.start>=now&&wd.start<=now+45*publicRadarMinute&&wd.end<=w.expires&&wd.minutes>=15);
  return {window:window||null,checkedAt:now,radarAt:r.at};
 }

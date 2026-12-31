@@ -22,7 +22,7 @@ test('a browser that is not linked says what is missing and offers the private l
 });
 test('the public copy points to the main site for email choices and phone notifications',async()=>{
  execFileSync(process.execPath,['scripts/build-public.mjs']);const copy=readFileSync('dist/public/index.html','utf8'),main=readFileSync('app.html','utf8');
- assert.match(copy,/<script>window\.tahoePublicCopy=true;/);assert.doesNotMatch(main,/tahoePublicCopy=true/);assert.match(main,/id="emailOnMainSite" hidden><a class="btn" href="https:\/\/tahoe-signal\.escape4242\.chatgpt\.site\/#alerts">/);
+ assert.match(copy,/<script>window\.tahoePublicCopy=true;/);assert.doesNotMatch(main,/tahoePublicCopy=true/);assert.match(main,/id="emailOnMainSite" hidden><a class="btn" href="https:\/\/ridgepop\.com\/#alerts">/);
  const app=page({now});await app.settle();app.run('window.tahoePublicCopy=true;'+signedOut);assert.match(el(app,'personalAlertStatus').textContent,/kept on the main Ridgepop site/);assert.equal(el(app,'emailOnMainSite').hidden,false);assert.match(el(app,'personalSignInHelp').textContent,/on the main site, where you can change them/);
  await app.run('restoreDevicePush()');assert.match(el(app,'notifyWatchStatus').textContent,/Home Screen/);assert.match(el(app,'pushActions').innerHTML,/Set up or test phone alerts/);
 });

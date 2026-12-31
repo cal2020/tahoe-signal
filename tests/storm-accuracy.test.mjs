@@ -99,3 +99,34 @@ test('pair watch does not notify with a missing Nevada road record',()=>{
  assert.notEqual(next,null);assert.equal(next.roadsVerified,false);
  assert.equal(stormTripChange(w,{eligible:false},next,now),null);
 });
+
+test('due gauge verification runs without a new forecast and retries unavailable sources fairly',async()=>{
+ const {verifyDueStormForecastSkill}=await import('../worker/storm-accuracy.js');
+ const db=database();await captureStormForecastSkill(db,point(),async()=>({features:[]}),now);
+ const later=now+2*hour+11*60000;
+ const a=await verifyDueStormForecastSkill(db,async()=>{throw Error('offline')},later);
+ assert.equal(a.state,'source-unavailable');assert.equal(a.due,1);
+ assert.equal((await verifyDueStormForecastSkill(db,async()=>{throw Error('too early')},later+60000)).state,'not-due');
+ const b=await verifyDueStormForecastSkill(db,async()=>({features:[gauge(now+2*hour,2.54)]}),later+13*60000);
+ assert.equal(b.state,'matched');assert.equal(b.matched,1);
+ const d=await readStormForecastSkill(db,later+13*60000);assert.equal(d.state,'scored');assert.equal(d.stationChecks[0].state,'matched');assert.equal(d.leads[0].pending,0);
+ assert.equal(matchStormGauge([{...gauge(now,2.54),geometry:{coordinates:[]}}],{station:'KVCB',valid_end:now,lat:38.3566,lon:-121.9877,elevation:100}),null);
+});
+test('public radar capture uses bounded live-source shape and archives abstention rather than dry guesses',async()=>{
+ const {capturePublicRadar,readPublicRadarSkill}=await import('../worker/storm-radar-monitor.js'),{deflateSync}=await import('node:zlib');
+ const raw=Buffer.alloc(1025*256),chunk=(type,data)=>{const head=Buffer.alloc(8);head.writeUInt32BE(data.length);head.write(type,4);return Buffer.concat([head,data,Buffer.alloc(4)])};
+ const h=Buffer.alloc(13);h.writeUInt32BE(256);h.writeUInt32BE(256,4);h[8]=8;h[9]=6;
+ const png=Buffer.concat([Buffer.from([137,80,78,71,13,10,26,10]),chunk('IHDR',h),chunk('IDAT',deflateSync(raw)),chunk('IEND',Buffer.alloc(0))]);
+ const db=database(),fetcher=async(url,options)=>{assert.equal(options.redirect,'manual');assert.match(url,/mesonet1\.agron\.iastate\.edu/);return new Response(png,{headers:{'Content-Type':'image/png'}})};
+ const result=await capturePublicRadar(db,async()=>({meta:{end_valid:stamp(now)}}),now+60000,fetcher);
+ assert.equal(result.state,'abstained');assert.equal(result.windows.length,0);
+ const rows=await readPublicRadarSkill(db,now);assert.equal(rows.length,5);assert.ok(rows.every(r=>r.abstained===1&&r.matched===0));
+ const fail=await capturePublicRadar(db,async()=>({meta:{end_valid:stamp(now)}}),now+60000,async()=>new Response('',{status:302}));assert.equal(fail.state,'tiles-unavailable');
+});
+
+test('radar health distinguishes an unavailable source from a no-motion forecast',async()=>{
+ const {capturePublicRadar,readPublicRadarHealth}=await import('../worker/storm-radar-monitor.js');
+ const db=database();assert.equal((await readPublicRadarHealth(db)).state,'not-yet-checked');
+ await capturePublicRadar(db,async()=>{throw Error('offline')},now);
+ assert.deepEqual({...await readPublicRadarHealth(db)},{checked:now,state:'metadata-unavailable',frame:null});
+});

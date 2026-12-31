@@ -4,7 +4,7 @@ import {CORRIDOR_NAMES,coverageOnly} from './road-snapshot.js';
 import {roadAlertSummary,roadChangeWords,localRoadPhrase,sameRoadReport} from './road-scope.js';
 // Standards-based Web Push, independent of the email subscription and quota.
 // Public registrations are per-device capabilities, never a public send endpoint.
-const PUSH_ORIGIN='https://tahoe-signal.escape4242.chatgpt.site';
+const PUSH_ORIGIN='https://ridgepop.com';
 const PUSH_LIMIT=50, PUSH_SENDS=12, PUSH_DAILY=12, PUSH_INTERVAL=300000;
 // New devices allowed from one network in a day, and how long a device that watches nothing and was never reached keeps its place.
 const PUSH_NEW_PER_NETWORK=6, PUSH_IDLE_DAYS=14;
@@ -25,6 +25,7 @@ function pushConfigured(env){return !!(env.DB&&env.PUSH_VAPID_PUBLIC&&env.PUSH_V
 const pushSchemas=[
  "CREATE TABLE IF NOT EXISTS push_devices (id TEXT PRIMARY KEY, endpoint TEXT UNIQUE NOT NULL, subscription TEXT NOT NULL, watches TEXT NOT NULL, baseline TEXT NOT NULL DEFAULT '{}', revision INTEGER NOT NULL DEFAULT 1, created INTEGER NOT NULL, updated INTEGER NOT NULL, last_checked INTEGER, last_accepted INTEGER, last_test INTEGER, test_due INTEGER, test_state TEXT, delivery_state TEXT, daily_window INTEGER NOT NULL DEFAULT 0, daily_count INTEGER NOT NULL DEFAULT 0)",
  "CREATE TABLE IF NOT EXISTS push_poll (id TEXT PRIMARY KEY, next_poll INTEGER NOT NULL, lease TEXT, last_completed INTEGER, state TEXT)",
+ "CREATE TABLE IF NOT EXISTS push_poll_receipt (id TEXT PRIMARY KEY, payload TEXT NOT NULL)",
  "CREATE TABLE IF NOT EXISTS push_registrations (network TEXT NOT NULL, created INTEGER NOT NULL)",
  "CREATE INDEX IF NOT EXISTS push_registrations_network ON push_registrations(network,created)"
 ];
@@ -79,7 +80,7 @@ function pushReceipt(row){return row?{enabled:true,watchCount:JSON.parse(row.wat
 export async function pushAPI(req,env,send=sendDevicePush){
  const u=new URL(req.url),action=u.pathname.split('/').at(-1),method=req.method;
  if(req.headers.has('Origin')&&req.headers.get('Origin')!==u.origin)return pushJson({error:'Cross-origin request denied'},403);
- if(action==='config'&&method==='GET'){let poll=null;if(pushConfigured(env))try{poll=await pushRow(env.DB,"SELECT last_completed,state FROM push_poll WHERE id='push'")}catch{}return pushJson({configured:pushConfigured(env),publicKey:pushConfigured(env)?env.PUSH_VAPID_PUBLIC:null,lastPoll:poll?.last_completed?new Date(poll.last_completed).toISOString():null,pollState:poll?.state||null})}
+ if(action==='config'&&method==='GET'){let poll=null,receipt=null;if(pushConfigured(env))try{poll=await pushRow(env.DB,"SELECT last_completed,next_poll,state FROM push_poll WHERE id='push'");try{const r=await pushRow(env.DB,"SELECT payload FROM push_poll_receipt WHERE id='push'");receipt=r?JSON.parse(r.payload):null}catch{}}catch{}return pushJson({configured:pushConfigured(env),publicKey:pushConfigured(env)?env.PUSH_VAPID_PUBLIC:null,lastPoll:poll?.last_completed?new Date(poll.last_completed).toISOString():null,nextPoll:poll?.next_poll?new Date(poll.next_poll).toISOString():null,pollState:poll?.state||null,lastCycle:receipt})}
  if(!pushConfigured(env))return pushJson({error:'Background push is not configured'},503);
  const token=pushIdentity(req);if(!token)return pushJson({error:'Device key required'},401);const id=await pushId(token),db=env.DB,now=Date.now();await ensurePushSchema(db);
  if(action==='status'&&method==='GET')return pushJson(pushReceipt(await pushRow(db,'SELECT * FROM push_devices WHERE id=?',id)));
@@ -178,19 +179,25 @@ export async function runPushTests(env,now=Date.now(),send=sendDevicePush){
  }
  return {state:'ok',attempted,accepted}
 }
-export async function runPushCycle(env,readFeed,now=Date.now(),send=sendDevicePush,force=false){
- if(!pushConfigured(env))return {state:'not_configured'};const minute=new Date(now).getUTCMinutes();const tests=await runPushTests(env,now,send);if(!force&&minute%5!==0)return {state:'not_due',tests};const db=env.DB;await ensurePushSchema(db);
- const lease=crypto.randomUUID(),claim=await pushRun(db,"INSERT INTO push_poll(id,next_poll,lease,state) VALUES('push',?,?,'checking') ON CONFLICT(id) DO UPDATE SET next_poll=excluded.next_poll,lease=excluded.lease,state='checking' WHERE push_poll.next_poll<=?",now+PUSH_INTERVAL,lease,now);
- if(!claim.meta?.changes)return {state:'not_due'};
+export async function runPushCycle(env,readFeed,now=Date.now(),send=sendDevicePush,force=false,{publicRadar=false}={}){
+ if(!pushConfigured(env))return {state:'not_configured'};const tests=await runPushTests(env,now,send);const db=env.DB;await ensurePushSchema(db);
+ // A scheduler tick can arrive late, or the road read can cross a minute
+ // boundary. Lease by five-minute UTC slots, not exact clock minutes.
+ const slot=Math.floor(now/PUSH_INTERVAL)*PUSH_INTERVAL,prior=await pushRow(db,"SELECT last_completed FROM push_poll WHERE id='push'");
+ const lastSlot=Number.isFinite(prior?.last_completed)?Math.floor(prior.last_completed/PUSH_INTERVAL)*PUSH_INTERVAL:slot-PUSH_INTERVAL;
+ const due=(period,offset=0)=>{const span=period*60000,phase=offset*60000;return Math.floor((slot-phase)/span)>Math.floor((lastSlot-phase)/span)};
+ const lease=crypto.randomUUID(),claim=await pushRun(db,"INSERT INTO push_poll(id,next_poll,lease,state) VALUES('push',?,?,'checking') ON CONFLICT(id) DO UPDATE SET next_poll=excluded.next_poll,lease=excluded.lease,state='checking' WHERE push_poll.next_poll<=?",force?now+PUSH_INTERVAL:Math.max(slot+PUSH_INTERVAL,now+60000),lease,now);
+ if(!claim.meta?.changes)return {state:'not_due',tests};
  try{
   // A device that watches nothing and has never been reached gives its place back.
   await pushRun(db,"DELETE FROM push_devices WHERE watches='[]' AND last_accepted IS NULL AND created<?",now-PUSH_IDLE_DAYS*86400000);
-  const devices=await pushRows(db,'SELECT * FROM push_devices ORDER BY COALESCE(last_checked,created),created LIMIT ?',PUSH_LIMIT);if(!devices.length){await pushRun(db,"UPDATE push_poll SET state='idle',last_completed=? WHERE id='push' AND lease=?",now,lease);return {state:'idle',devices:0}}
+  const devices=await pushRows(db,'SELECT * FROM push_devices ORDER BY COALESCE(last_checked,created),created LIMIT ?',PUSH_LIMIT);
   const watches=devices.flatMap(d=>JSON.parse(d.watches)).filter(w=>!['storm-trip','rain-break'].includes(w.kind)||w.expires>now),has=k=>watches.some(w=>w.kind===k),feeds={},captured={};
   // Shared source reads: snow and forecasts are staggered, and no feed is fetched for an unwatched category.
-  const forecastDue=force||minute%30===10,snowDue=force||minute%15===5,liftDue=force||(!forecastDue&&!snowDue);
-  const needs={roads:has('road')||has('storm-trip'),'storm-trip':has('storm-trip'),'rain-break':has('rain-break'),resorts:has('access')||watches.some(w=>w.kind==='parking'&&!['rose','alpine'].includes(w.area)), 'lift-terrain':liftDue&&(has('lifts')||has('terrain')),snow:snowDue&&(has('snow')||watches.some(w=>w.kind==='parking'&&['rose','alpine'].includes(w.area))),'mountain-forecast':forecastDue&&has('forecast')};
+  const forecastDue=force||due(30,10),snowDue=force||due(15,5),liftDue=force||(!forecastDue&&!snowDue);
+  const needs={roads:has('road')||has('storm-trip'),'storm-trip':has('storm-trip'),'rain-break':has('rain-break')||(publicRadar&&due(10)),resorts:has('access')||watches.some(w=>w.kind==='parking'&&!['rose','alpine'].includes(w.area)), 'lift-terrain':liftDue&&(has('lifts')||has('terrain')),snow:snowDue&&(has('snow')||watches.some(w=>w.kind==='parking'&&['rose','alpine'].includes(w.area))),'mountain-forecast':forecastDue&&has('forecast')};
   await Promise.all(Object.entries(needs).filter(([,v])=>v).map(async([key])=>{try{feeds[key]=await readFeed(key);captured[key]=Date.now()}catch{}}));
+  const feedStates=Object.fromEntries(Object.entries(needs).filter(([,v])=>v).map(([key])=>[key,feeds[key]==null?'unavailable':key==='rain-break'?(feeds[key].state||'reported'):'read']));
   const receipts=[],claims=[],jobs=[];let accepted=0,attempted=0,checked=0;
   for(const d of devices){let baseline=JSON.parse(d.baseline),changes=[],seen=false;for(const w of JSON.parse(d.watches)){const key=JSON.stringify(w),next=pushSnapshot(w,feeds,now);if(!next)continue;seen=true;const previous=baseline[key],change=pushChange(w,previous,next,now);if(change){
     if(w.kind==='parking'){
@@ -224,8 +231,10 @@ export async function runPushCycle(env,readFeed,now=Date.now(),send=sendDevicePu
    const first=changes[0],outcome=await send(env,JSON.parse(d.subscription),{title:'Ridgepop',...(first.parking?{parking:{...first.parking,dispatchedAt:Date.now()}}:{}),body:first.body+(changes.length>1?' · '+(changes.length-1)+' more watch changes':''),url:changes.length>1&&!urgent(first)?'/#alerts':first.url});
    if(outcome.state==='expired')receipts.push(pushStmt(db,'DELETE FROM push_devices WHERE id=? AND subscription=? AND revision=?',d.id,d.subscription,d.revision));else receipts.push(pushStmt(db,"UPDATE push_devices SET delivery_state=?,last_accepted=CASE WHEN ?='accepted' THEN ? ELSE last_accepted END WHERE id=? AND subscription=? AND revision=?",outcome.state,outcome.state,now,d.id,d.subscription,d.revision));if(outcome.state==='accepted')accepted++;
   }));
-  await db.batch([...receipts,pushStmt(db,"UPDATE push_poll SET last_completed=?,state='ok' WHERE id='push' AND lease=?",now,lease)]);
-  return {state:'ok',devices:devices.length,checked,attempted:live.filter(r=>r.results?.length).length,accepted,tests}
+  const state=devices.length?'ok':'idle',cycle={state,startedAt:new Date(now).toISOString(),completedAt:new Date(Math.max(now,Date.now())).toISOString(),devices:devices.length,checked,attempted:live.filter(r=>r.results?.length).length,accepted,tests,feeds:feedStates};
+  // Store only aggregate counts/source states, never a subscription or private point.
+  await db.batch([...receipts,pushStmt(db,"INSERT INTO push_poll_receipt(id,payload) SELECT 'push',? WHERE EXISTS(SELECT 1 FROM push_poll WHERE id='push' AND lease=?) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload",JSON.stringify(cycle),lease),pushStmt(db,"UPDATE push_poll SET last_completed=?,state=? WHERE id='push' AND lease=?",now,state,lease)]);
+  return cycle
  }catch{await pushRun(db,"UPDATE push_poll SET state='failed' WHERE id='push' AND lease=?",lease).catch(()=>{});return {state:'failed'}}
 }
 export const PUSH_SERVICE_WORKER=`async function testReceipt(stage,at){
