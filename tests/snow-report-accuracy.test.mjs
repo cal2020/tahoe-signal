@@ -136,3 +136,43 @@ test('Northstar date-only written forecasts stay separate from missing measureme
  assert.doesNotMatch(text(markup),/Published Dec|Published Jan|Published —/);
  const row=area(a.run("sixAreaTable('measured')"),'northstar');assert.doesNotMatch(row,/7–11″|10–14″/);
 });
+
+
+test('same-source older snow response cannot replace a newer saved report or notify a snow watch',async()=>{
+ const {archiveSnowHour,withSnowHistory,compareResortHours}=await import('../worker/ski-day.js');
+ const {database}=await import('./database.mjs');
+ const at='2026-12-31T14:25:00Z',priorAt='2026-12-31T13:08:00Z',newIssue='2026-12-31T12:50:00Z',oldIssue='2026-12-31T11:43:00Z';
+ const source='https://www.skiheavenly.com/the-mountain/mountain-conditions/snow-and-weather-report.aspx';
+ const newer={id:'heavenly',source,issuedAt:newIssue,observedAt:priorAt,stations:[{name:'Resort station',last24:'14'}]};
+ const older={id:'heavenly',source,issuedAt:oldIssue,observedAt:at,stations:[{name:'Resort station',last24:'0'}]};
+ const db=database();
+ await archiveSnowHour(db,{retrievedAt:priorAt,reports:[newer]},Date.parse(priorAt));
+ const feed={retrievedAt:at,reports:[older]},checked=await withSnowHistory(db,feed,Date.parse(at)),r=checked.reports[0];
+ assert.equal(r.issuedAt,oldIssue);assert.equal(r.stale,true);assert.equal(r.olderResponseAt,oldIssue);assert.equal(r.newerReport.issuedAt,newIssue);
+ assert.equal(pushSnapshot({kind:'snow',area:'heavenly'},{snow:checked},Date.parse(at)),null);
+ const a=await setup([],at);
+ const retained=plain(a.run('retainPriorSnow('+JSON.stringify(r)+',[])'));
+ assert.equal(retained.issuedAt,newIssue);assert.equal(retained.observedAt,priorAt);assert.equal(retained.stations[0].last24,'14');assert.equal(retained.stale,true);assert.equal(retained.olderResponseAt,oldIssue);
+ a.run('snowSnapshot='+JSON.stringify({reports:[retained]}));
+ const row=area(a.run("sixAreaTable('measured')"),'heavenly');
+ assert.match(row,/Last reported · Dec 31, 4:50 AM/);assert.match(row,/Prior 14″/);assert.match(row,/Feed returned an older report.*Dec 31.*3:43 AM/);
+ assert.doesNotMatch(row,/Prior 0″/);
+ const direct=plain(a.run('retainPriorSnow('+JSON.stringify(older)+',['+JSON.stringify(newer)+'])'));
+ assert.equal(direct.issuedAt,newIssue);assert.equal(direct.stale,true);
+ const alternate={...older,source:'https://example.org/alternate-official-report'};
+ assert.equal((await withSnowHistory(db,{reports:[alternate]},Date.parse(at))).reports[0].newerReport,undefined);
+ assert.equal(plain(a.run('retainPriorSnow('+JSON.stringify(alternate)+',['+JSON.stringify(newer)+'])')).issuedAt,oldIssue);
+ const recovered={...newer,issuedAt:at,observedAt:at};
+ const fresh=plain(a.run('retainPriorSnow('+JSON.stringify(recovered)+',['+JSON.stringify(retained)+'])'));
+ assert.equal(fresh.olderResponseAt,undefined);assert.equal(fresh.stale,undefined);
+ const comparison=compareResortHours({slot:'2026-12-31T14:00:00Z',lifts:[]},[older],{slot:'2026-12-31T13:00:00Z',lifts:[]},[newer]);
+ const c=comparison.rows.find(x=>x.id==='heavenly');assert.equal(c.snowComplete,false);assert.equal(c.snowChanges.length,0);assert.equal(c.snowRollback.returnedAt,oldIssue);assert.equal(comparison.state,'partial');
+});
+
+test('Storm forecast station detail displays independent overnight and since-close windows and published elevation/depth',async()=>{
+ const a=await setup([{id:'kirkwood',issuedAt:now,stations:[{name:'Upper station',elevationFt:8500,overnight:'4',sinceLiftsClosed:'7',last24:'9',base:'44',summit:'61'}]}]);
+ const row=text(a.run("wxEvidence(wxInfo('kirkwood'),'Kirkwood')"));
+ assert.match(row,/Upper station 8500 ft Overnight 4″ Since lifts closed 7″ 24h 9″/);
+ assert.match(row,/Snowpack depth 44″ Summit depth 61″/);
+ const summary=area(a.run("sixAreaTable('measured')"),'kirkwood');assert.match(summary,/Upper station 8500 ft/);
+});
