@@ -171,3 +171,23 @@ test('hourly receipt compares matching station fields and named lifts without in
  assert.equal(skipped.comparison.state,'baseline-missing');
  assert.equal(skipped.comparison.changes,0);
 });
+
+
+test('independent hourly SNOTEL receipt retains fresh SWE when depth is missing and does not create resort snowfall',async()=>{
+ const db=database(),now=Date.parse('2026-12-31T10:15:00Z'),stamp=new Date(now).toISOString(),obs='2026-12-31T09:00:00.000Z';
+ const s={id:'heavenly',name:'Heavenly Valley',elevation:8540,source:'https://wcc.sc.egov.usda.gov/nwcc/site?sitenum=518&state=CA',depth:null,depthStale:true,swe:11.2,sweMeasuredAt:obs,sweStale:false,sweChange24h:3.4,sweChange24hFrom:'2026-12-30T09:00:00.000Z'};
+ let calls=0;const load=()=>{calls++;return {retrievedAt:stamp,stations:[s]}};
+ const capture=t=>captureResortHour(db,()=>null,()=>null,t,()=>t,null,null,null,load);
+ const r=await capture(now);
+ assert.equal(r.snow.filter(v=>v.state==='reported').length,0);
+ assert.deepEqual(r.snotel.stations,[s]);assert.deepEqual((await latestResortHour(db)).snotel,r.snotel);
+ assert.equal((await capture(now+60000)).state,'already-recorded');assert.equal(calls,1);
+ const app=page({now:stamp});await app.settle();
+ app.run('state.latestHourly='+JSON.stringify(r));
+ const html=app.run('wxHourlyReceipt()');
+ assert.match(html,/USDA snowpack · checked/);assert.match(html,/Snowpack depth: Not reported/);
+ assert.match(html,/Snow water equivalent: <strong>11.2″/);assert.match(html,/Independent snowpack; not measured new resort snow/);
+ assert.doesNotMatch(app.run("stationPack("+JSON.stringify(s)+")"),/Prior observation/);
+ const both=app.run("stationPack("+JSON.stringify({...s,depth:50,measuredAt:obs,depthStale:false,sweStale:true,sweMeasuredAt:"2026-12-30T09:00:00.000Z",sweChange24h:null,sweChange24hFrom:null})+")");
+ assert.match(both,/Snow water equivalent: <strong>11.2″<\/strong> · Prior observation/);
+});
