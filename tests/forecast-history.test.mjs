@@ -54,9 +54,9 @@ test('monitor rotation covers every band, prunes expired data and a D1 outage le
  const expires=at(-46*24);
  db.sql.prepare('INSERT INTO evidence_cache VALUES(?,?,?)').run('forecast:heavenly:base:REV/35/81/8268:issue:'+expires,'{}',expires);
  for(let i=0;i<18;i++){
-  let calls=0;
-  const r=await captureForecastSweep(db,url=>{calls++;return feed()(url)},now+i*60000);
-  assert.equal(r.state,'ok');assert.ok(calls<=4);seen.add(r.id+r.band);
+  let calls=0,afd=0;
+  const r=await captureForecastSweep(db,url=>{if(url.includes('/products/types/AFD/'))afd++;else calls++;return feed()(url)},now+i*60000);
+  assert.equal(r.state,'ok');assert.ok(calls<=4);assert.ok(afd<=1);seen.add(r.id+r.band);
  }
  assert.equal(seen.size,18);const status=await latestForecastSweep(db,now+18*60000);assert.equal(status.count,18);assert.equal((await latestForecastSweep(db,now+61*60000)).count,0);assert.equal(db.sql.prepare('SELECT * FROM evidence_cache WHERE observed=?').get(expires),undefined);
  const out=await fetchForecastBand({prepare(){throw Error('storage')}} ,feed(),'mid',now);
@@ -172,4 +172,49 @@ test('same-issue LSR amounts are disputed and unlike periods remain separate',as
  const app=page({now:at(0)});await app.settle();
  app.run('wxState.data='+JSON.stringify({localReports:[report],retrievedAt:at(0)})+';wxState.failed=false');
  assert.match(app.run('wxSeparateSources()'),/Disputed.*Same observation, alternate bulletins/s);
+});
+
+test('unattended regional discussion rotation checks each office independently, retains issue clocks and distinguishes text revisions from verified conditions',async()=>{
+ const db=database(),clock=now+3*hour,seen=new Set(),issues={REV:at(0),STO:at(0),MTR:at(0)};
+ const source=(office,round)=>({
+  id:'585ab476-419e-4b04-a9ed-eaf0e859464'+({REV:1,STO:2,MTR:3}[office]),
+  productCode:'AFD',issuingOffice:'K'+office,issuanceTime:issues[office],
+  productText:'.KEY MESSAGES...\nHeavy snow in Sierra.\n&&\n.DISCUSSION...\n'+(office==='REV'&&round>=2?'Mountain travel remains severely hazardous.':'Mountain travel is hazardous.')+'\n\n...Next Weekend and Beyond...\n'+(office==='STO'&&round>=2?'More snow expected Sunday.':'Another storm possible next week.')+'\n&&'
+ });
+ const rotation=async round=>{
+  for(let i=0;i<18;i++){
+   let extra=0;await captureForecastSweep(db,url=>{
+    if(url.includes('/products/types/AFD/')){
+     const office=url.split('/').at(-2);seen.add(office);extra++;
+     if(round===2&&office==='MTR')throw Error('AFD down');
+     return source(office,round);
+    }
+    // A grid outage must not skip the independent AFD capture.
+    if(round===2&&url.includes('/gridpoints/'))throw Error('grid down');
+    return feed()(url);
+   },clock+(round*18+i)*60000);
+   assert.ok(extra<=1);
+  }
+  return latestForecastSweep(db,clock+(round+1)*18*60000);
+ };
+ let r=await rotation(0);assert.deepEqual([...seen].sort(),['MTR','REV','STO']);assert.equal(r.discussionCount,3);
+ assert.ok(r.discussions.every(d=>d.comparison==='unverified'&&d.productSource.includes('/products/')));
+ r=await rotation(1);assert.ok(r.discussions.every(d=>d.comparison==='same-issue'));
+ issues.STO=new Date(clock+36*60000).toISOString();
+ r=await rotation(2);
+ assert.equal(r.count,0);assert.equal(r.discussionCount,1);
+ assert.equal(r.discussions.find(d=>d.office==='REV').state,'disputed');
+ assert.equal(r.discussions.find(d=>d.office==='STO').comparison,'new-issue-revised-excerpts');
+ assert.equal(r.discussions.find(d=>d.office==='MTR').state,'unavailable');
+ r=await rotation(3);
+ assert.equal(r.discussions.find(d=>d.office==='REV').state,'disputed');
+ assert.equal(r.discussions.find(d=>d.office==='MTR').comparison,'unverified');
+ const app=page({now:new Date(clock+72*60000).toISOString()});await app.settle();
+ app.run('state.latestError=false;state.latestForecastSweep='+JSON.stringify(r)+';wxState.data=null;wxState.failed=true');
+ assert.match(app.run('wxDiscussionReceipt()'),/2\/3 current.*same-issue discrepancy/s);
+ const html=app.run('wxDiscussion()');assert.match(html,/Archived discussion.*Conflicting excerpts.*Mountain travel remains severely hazardous.*Competing same-issue excerpts.*Mountain travel is hazardous/s);
+ assert.match(html,/Later storm outlook.*More snow expected Sunday/s);
+ assert.match(html,/href="https:\/\/api.weather.gov\/products\/585ab476-419e-4b04-a9ed-eaf0e8594641"/);
+ assert.match(html,/href="https:\/\/forecast.weather.gov\/product.php/);
+ const stale=await latestForecastSweep(db,clock+120*60000);assert.equal(stale.discussionCount,0);
 });

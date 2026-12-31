@@ -1,5 +1,5 @@
 import {SNOW_FORECAST_GRIDS} from './observations.js';
-import {fetchStormBrief,stormSources} from './storms.js';
+import {fetchStormBrief,stormSources,stormDiscussion} from './storms.js';
 import {nwsRangeTime,comparableSnowRanges} from './forecast-ranges.js';
 
 // NWS /points response grid IDs at the representative coordinates. A grid's
@@ -170,12 +170,32 @@ export async function fetchForecastBand(db,fetchJSON,band='upper',now=Date.now()
  return {...result,...sources,band,comparison:comparableSnowRanges(result.reports,now)};
 }
 
-// One point per one-minute monitor tick, at most four NWS requests. The point
-// selection never depends on a browser being open or an external request body.
+// One point per one-minute monitor tick. Three distinct rotation slots
+// independently sample the three regional discussions (one additional AFD
+// request in each slot, once per 18 minutes). No alert or email fanout.
+const discussionRotation={palisades:'STO',rose:'REV',kirkwood:'MTR'};
+const discussionOffices=['REV','STO','MTR'];
+const excerptFields=d=>({summary:d.summary,outlook:d.outlook,travel:d.travel||[],travelCaution:d.travelCaution||null,later:d.later||[]});
+function discussionComparison(current,prior){
+ const base={...current,comparison:'unverified',previousIssuedAt:null,previousProductSource:null};
+ if(current.unavailable||current.stale||!prior||prior.unavailable||prior.stale||!prior.issuedAt||!current.issuedAt)return base;
+ const elapsed=Date.parse(current.checkedAt)-Date.parse(prior.checkedAt),issue=Date.parse(current.issuedAt),oldIssue=Date.parse(prior.issuedAt);
+ if(!Number.isFinite(elapsed)||elapsed<=0||elapsed>30*60000||!Number.isFinite(issue)||!Number.isFinite(oldIssue)||issue<oldIssue)return base;
+ const same=JSON.stringify(excerptFields(current))===JSON.stringify(excerptFields(prior));
+ if(prior.comparison==='same-clock-conflict'){
+  if(issue===oldIssue)return {...base,comparison:'same-clock-conflict',previousIssuedAt:prior.previousIssuedAt,previousProductSource:prior.previousProductSource,previousExcerpts:prior.previousExcerpts};
+  return base;
+ }
+ if(issue===oldIssue&&!same)return {...base,comparison:'same-clock-conflict',previousIssuedAt:prior.issuedAt,previousProductSource:prior.productSource,previousExcerpts:excerptFields(prior)};
+ return {...base,comparison:issue===oldIssue?'same-issue':same?'new-issue-same-excerpts':'new-issue-revised-excerpts',previousIssuedAt:prior.issuedAt,previousProductSource:prior.productSource,...(!same?{previousExcerpts:excerptFields(prior)}:{})};
+}
 export async function captureForecastSweep(db,fetchJSON,now=Date.now(),slot=now){
  const tick=Math.floor(slot/60000),band=forecastBands[tick%3];
  const point=forecastPoints(band)[Math.floor(tick/3)%SNOW_FORECAST_GRIDS.length];
- const checkedAt=new Date(now).toISOString();
+ const checkedAt=new Date(now).toISOString(),key='forecast-sweep:'+point.id+':'+band;
+ const office=band==='upper'?discussionRotation[point.id]:null;
+ // Independent failure domains: a grid failure cannot skip the discussion.
+ const regional=office?stormDiscussion(office,fetchJSON,now):null;
  let result={id:point.id,band,issuedAt:null,events:0,state:'unavailable',checkedAt};
  try{
   const brief=await forecastReadPoints(db,fetchJSON,now,[point],false);
@@ -183,12 +203,17 @@ export async function captureForecastSweep(db,fetchJSON,now=Date.now(),slot=now)
   result={...result,issuedAt:r.issuedAt||null,events:r.events.length,
    state:!brief.historyAvailable||!forecastCaptures(r).length?'unavailable':r.alertsUnavailable||r.snowRanges.unavailable?'partial':'ok'};
  }catch{}
+ if(regional){
+  const d=await regional;
+  let old=null;try{const row=await db?.prepare('SELECT payload FROM evidence_cache WHERE cache_key=?').bind(key).first();old=row?JSON.parse(row.payload).discussion:null}catch{}
+  result.discussion=discussionComparison(d,old?.office===office?old:null);
+ }
  if(db)await db.prepare(`INSERT INTO evidence_cache(cache_key,payload,observed) VALUES(?,?,?)
   ON CONFLICT(cache_key) DO UPDATE SET payload=excluded.payload,observed=excluded.observed
-  WHERE excluded.observed>=evidence_cache.observed`).bind('forecast-sweep:'+point.id+':'+band,JSON.stringify(result),checkedAt).run();
+  WHERE excluded.observed>=evidence_cache.observed`).bind(key,JSON.stringify(result),checkedAt).run();
  return result;
 }
-// This only certifies that an unattended grid capture succeeded recently.
+// This only certifies that unattended source captures succeeded recently.
 // Individual forecasts retain their own source issue time and valid windows.
 export async function latestForecastSweep(db,now=Date.now()){
  try{
@@ -197,8 +222,15 @@ export async function latestForecastSweep(db,now=Date.now()){
   const targets=forecastBands.flatMap(band=>forecastPoints(band).map(p=>{
    const r=rows.find(r=>r.id===p.id&&r.band===band),at=Date.parse(r?.checkedAt);
    if(!r)return {id:p.id,band,state:'missing'};
-   return {...r,state:!Number.isFinite(at)||at>now+60000||now-at>30*60000?'stale':r.state};
+   const {discussion,...target}=r;
+   return {...target,state:!Number.isFinite(at)||at>now+60000||now-at>30*60000?'stale':r.state};
   }));
-  return {targets,count:targets.filter(r=>r.state==='ok').length,total:18};
+  const discussions=discussionOffices.map(office=>{
+   const d=rows.find(r=>r.discussion?.office===office)?.discussion;
+   if(!d)return {office,state:'missing'};
+   const checked=Date.parse(d.checkedAt),issue=Date.parse(d.issuedAt);
+   return {...d,state:d.unavailable?'unavailable':d.stale||!Number.isFinite(checked)||checked>now+60000||now-checked>30*60000||!Number.isFinite(issue)||now-issue>18*3600000?'stale':d.comparison==='same-clock-conflict'?'disputed':'reported'};
+  });
+  return {targets,count:targets.filter(r=>r.state==='ok').length,total:18,discussions,discussionCount:discussions.filter(d=>d.state==='reported').length};
  }catch{return null}
 }
