@@ -144,3 +144,14 @@ test('official binary 0xff separators decode across chunk boundaries without UTF
  assert.equal(decoded,raw);
  assert.equal(parseChainText(decoded,3).data.length,80);
 });
+
+test('SR-89 excludes verified Hobart Mills endpoints without discarding the Truckee approach',async()=>{
+ const entries=[
+  ['Hobart Mills','North',39.397970,-120.187730],
+  ['Hobart Mills - ECC only','South',39.397970,-120.187730],
+  ['Prosser Dam Road - Truckee','North',39.341420,-120.172420],
+  ['Truckee - West River St','South',39.315220,-120.203960]
+ ].map(([locationName,direction,latitude,longitude],index)=>({cc:{index:String(index),inService:'true',location:{route:'SR-89',locationName,direction,latitude,longitude},statusData:{status:'R-2'}}}));
+ const feed=await fetchChainPoints(async()=>({data:entries}));
+ assert.deepEqual([...new Set(feed.points.map(p=>p.name))],['Prosser Dam Road - Truckee','Truckee - West River St']);
+});
