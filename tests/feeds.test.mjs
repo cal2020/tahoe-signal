@@ -52,14 +52,14 @@ test('road polling uses a bounded timeout per source instead of array indexes',a
  AbortSignal.timeout=ms=>{const signal=nativeTimeout(ms);deadlines.set(signal,ms);return signal};
  globalThis.fetch=async(url,init)=>{
   const host=new URL(url).hostname;
-  calls.push([host,deadlines.get(init.signal)]);
+  calls.push([host==='cwwp2.dot.ca.gov'?host+new URL(url).pathname.match(/\.(json|txt)$/)?.[0]:host,deadlines.get(init.signal)]);
   return host==='roads.dot.ca.gov'?new Response(datedBulletin('<p>[IN THE NORTHERN CALIFORNIA AREA &amp; SIERRA NEVADA]</p><p>No traffic restrictions are reported for this area.</p>')):new Response('Offline',{status:503});
  };
  try{
   const r=await call('/api/roads');
   assert.equal(r.status,200);
   assert.ok((await r.json()).roads.every(r=>r.fetchedAt));
-  const expected=[['roads.dot.ca.gov',12000,6],['cwwp2.dot.ca.gov',8000,2],['m.chp.ca.gov',6000,4],['media.chp.ca.gov',3000,1]];
+  const expected=[['roads.dot.ca.gov',12000,6],['cwwp2.dot.ca.gov.json',6000,2],['cwwp2.dot.ca.gov.txt',6000,2],['m.chp.ca.gov',6000,4],['media.chp.ca.gov',3000,1]];
   assert.deepEqual(calls.sort(),expected.flatMap(([host,ms,count])=>Array(count).fill([host,ms])).sort());
  }finally{AbortSignal.timeout=nativeTimeout;globalThis.fetch=nativeFetch}
 });
