@@ -130,3 +130,17 @@ test('public and mountain refresh both await snow, forecast grids, operations an
   assert.equal(done,false);wait.resolve();await p;assert.equal(done,true);
  }
 });
+
+test('Caltrans template divider preserves westbound truck restriction and chain segment',async()=>{
+ const save=globalThis.fetch;
+ const html='[IN THE NORTHERN CALIFORNIA AREA & SIERRA NEVADA]<br>Is closed (direction) to all tractor-semitrailers at (location) (county) ----------<br>Is closed westbound to all tractor-semitrailer combinations at Truckee<br>Chains are required from Truckee to Baxter<br>Back to Top<br>Is closed at Reno';
+ globalThis.fetch=async url=>String(url).startsWith('https://divider.backend.test')?Response.json(snapshot(['80'])):String(url).includes('roadscell.php')?new Response(html):new Response('Offline',{status:503});
+ try{
+  const response=await worker.fetch(new Request('https://tahoe.test/api/roads'),{BACKGROUND_MONITOR_URL:'https://divider.backend.test',MONITOR_SERVICE_TOKEN:'test'});
+  const row=(await response.json()).roads.find(r=>r.id==='80');
+  assert.match(row.report,/westbound.*Truckee/);
+  assert.match(row.report,/Truckee to Baxter/);
+  assert.doesNotMatch(row.report,/\(direction\)|Reno/);
+  assert.equal(row.status,'chains');
+ }finally{globalThis.fetch=save}
+});
