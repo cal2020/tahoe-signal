@@ -315,3 +315,23 @@ test('nested same-clock alternate reading and older response remain suspect afte
  assert.equal(rollback.comparison.rows[1].snowRollback.previousIssuedAt,'2026-12-31T18:00:00Z');
  assert.equal(rollback.comparison.rows[1].snowComplete,false);
 });
+
+test('partial Mt. Rose status retains known lift and named zone evidence without inventing trail totals',async()=>{
+ const db=database(),start=Date.parse('2026-12-31T16:08Z'),source='https://skirose.com/feed/snow-report-xml';
+ const hourly=(i,states,zone)=>{const now=start+i*3600000,stamp=new Date(now).toISOString();return captureResortHour(db,()=>null,()=>({retrievedAt:stamp,reports:[{id:'rose',source,issuedAt:stamp,observedAt:stamp,lifts:states.map((status,j)=>({id:String(j),name:['Northwest Express','Zephyr Express','Wizard'][j],status})),zones:[{name:'Chutes gates',status:zone}],terrain:null}]}),now,()=>now)};
+ const first=await hourly(0,['Scheduled','Unknown','Closed'],'Closed');
+ const r=first.lifts.find(r=>r.id==='rose');
+ assert.equal(r.state,'partial');assert.equal(r.lifts,null);assert.equal(r.trails,null);
+ assert.equal(r.knownLiftCount,2);assert.equal(r.listedLiftCount,3);assert.equal(r.inventory[1].status,'Unknown');assert.equal(r.zones[0].status,'Closed');
+ const second=await hourly(1,['Hold','Open','Closed'],'Open');
+ const row=second.comparison.rows.find(r=>r.id==='rose');
+ assert.equal(row.liftComplete,false);assert.equal(row.terrainComplete,false);
+ assert.deepEqual(row.liftChanges.map(v=>[v.name,v.from,v.to]),[['Northwest Express','Scheduled','Hold']]);
+ assert.deepEqual(row.zoneChanges.map(v=>[v.name,v.from,v.to]),[['Chutes gates','Closed','Open']]);
+ const ui=page({now:second.checkedAt});await ui.settle();
+ ui.run('state.latestError=false;state.latestHourly='+JSON.stringify(first));let html=ui.run('wxHourlyReceipt()');
+ assert.match(html,/Mt\. Rose · snow missing · lifts partial/);assert.match(html,/2\/3 lift states reported.*Zephyr Express unverified/);assert.match(html,/Chutes gates: Closed/);
+ ui.run('state.latestHourly='+JSON.stringify(second));html=ui.run('wxHourlyReceipt()');
+ assert.match(html,/Chutes gates · terrain zone Closed → Open/);assert.match(html,/comparison incomplete/);
+ assert.doesNotMatch(html,/Zephyr Express · Unknown → Open/);
+});

@@ -183,13 +183,18 @@ function hourlySnowRows(feed,now){
 }
 function hourlyLiftRows(feed,now){
  return hourAreas.map(id=>{
-  const r=feed?.reports?.find(p=>p.id===id),inventory=r?.lifts||[],terrain=r?.terrain;
-  const known=inventory.length>0&&inventory.every(l=>l.status&&l.status!=='Unknown');
-  const state=hourSourceState(r,r?.observedAt||feed?.retrievedAt,now,2*3600000,known);
+  const r=feed?.reports?.find(p=>p.id===id),inventory=r?.lifts||[],terrain=r?.terrain,zones=r?.zones||[];
+  const valid=l=>l.status&&l.status!=='Unknown',knownCount=inventory.filter(valid).length,known=inventory.length>0&&knownCount===inventory.length;
+  const sourceState=hourSourceState(r,r?.observedAt||feed?.retrievedAt,now,2*3600000,knownCount>0);
+  const state=sourceState==='reported'&&!known?'partial':sourceState;
   return {id,source:r?.source||null,issuedAt:r?.issuedAt||null,observedAt:r?.observedAt||feed?.retrievedAt||null,state,
    lifts:known?skiCount(inventory.filter(l=>l.status==='Open').length,inventory.length):null,
    held:known?inventory.filter(l=>l.status==='Hold').length:null,
-   inventory:known?inventory.map(l=>({id:String(l.id??l.name??''),name:l.name||String(l.id??''),status:l.status,openTime:l.openTime||null,closeTime:l.closeTime||null})):null,
+   // Preserve the individual sourced states even when a total is unknowable.
+   // One unexpected status must not hide continued wind holds on other lifts.
+   inventory:inventory.length?inventory.map(l=>({id:String(l.id??l.name??''),name:l.name||String(l.id??''),status:valid(l)?l.status:'Unknown',...(l.rawStatus?{rawStatus:l.rawStatus}:{}),openTime:l.openTime||null,closeTime:l.closeTime||null})):null,
+   ...(inventory.length&&!known?{knownLiftCount:knownCount,listedLiftCount:inventory.length}:{}),
+   ...(zones.length?{zones:zones.map(z=>({name:z.name,status:valid(z)?z.status:'Unknown',...(z.rawStatus?{rawStatus:z.rawStatus}:{}),...(z.note?{note:z.note}:{})}))}:{}),
    trails:terrain&&!terrain.unknown?skiCount(terrain.open,terrain.total):null};
  });
 }
@@ -210,7 +215,7 @@ export function compareResortHours(receipt,snow,previous,priorSnow){
  const baseline=!!previous&&Date.parse(receipt.slot)-Date.parse(previous.slot)===3600000;
  const rows=hourAreas.map(id=>{
   const a=snow.find(r=>r.id===id),b=priorSnow?.find(r=>r.id===id),l=receipt.lifts.find(r=>r.id===id),p=previous?.lifts?.find(r=>r.id===id);
-  const snowChanges=[],liftChanges=[];
+  const snowChanges=[],liftChanges=[],zoneChanges=[];
   const snowRollback=a?.olderResponseAt&&a.newerIssuedAt?{returnedAt:a.olderResponseAt,previousIssuedAt:a.newerIssuedAt,checkedAt:a.observedAt,source:a.source}:baseline&&a?.source&&a.source===b?.source&&Date.parse(a.observedAt)>Date.parse(b.observedAt)&&Date.parse(a.issuedAt)<Date.parse(b.issuedAt)?{returnedAt:a.issuedAt,previousIssuedAt:b.issuedAt,checkedAt:a.observedAt,source:a.source}:null;
   let snowComplete=false,liftComplete=false,terrainComplete=false,snowDisputed=!!(a?.sameStampConflict||sameStampSnowConflict(a)),liftDisputed=false,terrainDisputed=false,terrainChange=null;
   const priorCompare=previous?.comparison?.rows?.find(r=>r.id===id);
@@ -233,7 +238,7 @@ export function compareResortHours(receipt,snow,previous,priorSnow){
     snowComplete=matched>0&&!missing&&!disputed&&verifiedSnowRow(a)&&verifiedSnowRow(b)&&!snowChanges.some(x=>x.kind==='disputed');
    }
   }
-  if(baseline&&comparableRows(l,p)&&l.state==='reported'&&['reported','disputed'].includes(p.state)){
+  if(baseline&&comparableRows(l,p)&&['reported','partial','not-reported'].includes(l.state)&&['reported','partial','not-reported','disputed'].includes(p.state)){
    const current=keyed(l.inventory,r=>r.id),prior=keyed(p.inventory,r=>r.id),sameIssue=Date.parse(l.issuedAt)===Date.parse(p.issuedAt);
    // A new schedule or canceled opening matters even before chairs run.
    // Same-issue revisions are not observed transitions. Carry the dispute
@@ -245,6 +250,7 @@ export function compareResortHours(receipt,snow,previous,priorSnow){
     const fact=(entry,from,to,field)=>({name:entry.name,from,to,field,kind:sameIssue?'disputed':'reported-change',issuedAt:l.issuedAt,previousIssuedAt:p.issuedAt,source:l.source});
     for(const [key,entry] of current){
      const old=prior.get(key),from=old.status,to=entry.status;
+     if(!from||!to||from==='Unknown'||to==='Unknown')continue;
      const important=[from,to].some(status=>/open|hold|delay|risk|scheduled|closed for day/i.test(status));
      if(from!==to&&important&&(sameIssue||!priorCompare?.liftDisputed))liftChanges.push(fact(entry,from,to,'status'));
      if(from===to&&['Scheduled','Hold','Delayed','Weather risk'].includes(to))for(const field of ['openTime','closeTime']){
@@ -252,8 +258,16 @@ export function compareResortHours(receipt,snow,previous,priorSnow){
      }
     }
     liftDisputed=liftDisputed||liftChanges.some(x=>x.kind==='disputed');
-    liftComplete=!liftDisputed&&!priorCompare?.liftDisputed;
+    liftComplete=l.state==='reported'&&p.state==='reported'&&!liftDisputed&&!priorCompare?.liftDisputed;
    }
+   // Parks, Chutes, and other published named zones are independent of
+   // a ski trail denominator. Never turn a zone opening into a trail count.
+   const currentZones=keyed(l.zones,z=>z.name),priorZones=keyed(p.zones,z=>z.name);
+   if(atSameStations(currentZones,priorZones))for(const [name,z] of currentZones){
+    const old=priorZones.get(name);
+    if(z.status&&old.status&&z.status!==old.status&&z.status!=='Unknown'&&old.status!=='Unknown')zoneChanges.push({name,from:old.status,to:z.status,kind:sameIssue?'disputed':'reported-change',issuedAt:l.issuedAt,previousIssuedAt:p.issuedAt,source:l.source});
+   }
+   terrainDisputed=terrainDisputed||zoneChanges.some(z=>z.kind==='disputed');
    const sameInventory=!!l.trails&&!!p.trails&&l.trails.total===p.trails.total;
    if(sameInventory&&l.trails.open!==p.trails.open&&(sameIssue||!priorCompare?.terrainDisputed)){
     terrainChange={from:p.trails.open,to:l.trails.open,total:l.trails.total,kind:sameIssue?'disputed':'reported-change',issuedAt:l.issuedAt,previousIssuedAt:p.issuedAt,source:l.source};
@@ -261,11 +275,11 @@ export function compareResortHours(receipt,snow,previous,priorSnow){
    }
    terrainComplete=sameInventory&&!terrainDisputed&&!priorCompare?.terrainDisputed;
   }
-  return {id,snowComplete,liftComplete,terrainComplete,snowChanges,liftChanges,terrainChange,...(snowDisputed?{snowDisputed:true}:{}),...(snowRollback?{snowRollback}:{}),...(liftDisputed?{liftDisputed:true}:{}),...(terrainDisputed?{terrainDisputed:true}:{}),...(liftRollback?{liftRollback}:{})};
+  return {id,snowComplete,liftComplete,terrainComplete,snowChanges,liftChanges,terrainChange,...(zoneChanges.length?{zoneChanges}:{}),...(snowDisputed?{snowDisputed:true}:{}),...(snowRollback?{snowRollback}:{}),...(liftDisputed?{liftDisputed:true}:{}),...(terrainDisputed?{terrainDisputed:true}:{}),...(liftRollback?{liftRollback}:{})};
  });
  return {previousSlot:baseline?previous.slot:null,previousCheckedAt:baseline?previous.checkedAt:null,
   state:!baseline?'baseline-missing':rows.every(r=>r.snowComplete&&r.liftComplete&&r.terrainComplete)?'compared':'partial',
-  rows,changes:rows.reduce((n,r)=>n+r.snowChanges.length+r.liftChanges.length+Number(!!r.terrainChange),0)};
+  rows,changes:rows.reduce((n,r)=>n+r.snowChanges.length+r.liftChanges.length+(r.zoneChanges?.length||0)+Number(!!r.terrainChange),0)};
 }
 export async function archiveSnowHour(db,feed,now=Date.now(),receipt=null){
  const slot=hourSlot(now);
