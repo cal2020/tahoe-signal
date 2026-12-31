@@ -180,6 +180,8 @@ export function oneWayControl(report,status){
  return '';
 }
 export function roadAlertSummary(report,status){
+ const vehicleConflict=String(report||'').split('\n')[0];
+ if(vehicleConflict?.includes(' · Lane/vehicle reports differ · treat blockage as constraint'))return vehicleConflict.slice(0,205);
  // A planned restriction is relevant travel news, but not a closure alert.
  const planned=String(report||'').match(/^NV 511 planned #\d+ · (.+?) · https:/m)?.[1];
  if(planned&&status!=='closure'&&status!=='hold')return planned.slice(0,205);

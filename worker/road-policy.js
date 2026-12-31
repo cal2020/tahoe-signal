@@ -198,6 +198,8 @@ function nvHeadline(group,failed){
  const reports=current.flatMap(r=>[r.status,...(r.secondary||[])]),partial=missing?' · '+missing+' unknown':!segments.length?' · restrictions unknown':'';
  const conflict=segments.find(r=>nvConstraint(r)==='Observe closure')||segments.find(r=>nvConstraint(r));
  const caution=conflict?' · 511 reports differ · '+nvConstraint(conflict)+' · '+[conflict.direction,conflict.segment].filter(Boolean).join(' · '):'';
+ const conflictClosure=events.find(i=>i.vehicleScopeConflict&&i.fullClosure);
+ if(conflictClosure)return {label:'Closure notice · '+[conflictClosure.direction,conflictClosure.location,conflictClosure.lanes].filter(Boolean).join(' · ')+' · Lane/vehicle reports differ · treat blockage as constraint'+caution+partial,tone:'closure',attention:true,passageUnverified:true};
  const blockage=events.find(i=>i.fullClosure&&i.location&&i.lanes);
  if(blockage)return {label:'Closure notice · '+blockage.direction+' · '+blockage.location+' · '+blockage.lanes+caution+partial,tone:'closure',attention:true};
  if(events.some(i=>i.fullClosure)||reports.some(nvClosed)||conflict&&nvConstraint(conflict)==='Observe closure')return {label:'Closure notice'+caution+partial,tone:'closure',attention:true};

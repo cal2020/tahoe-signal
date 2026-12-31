@@ -45,3 +45,15 @@ test('failed official source is unknown instead of classifying every app listing
  const missing=compareNevada(null,null,app,now);
  assert.equal(missing.status,'nevada-listing-agreement-incomplete');assert.ok(missing.issues.every(i=>!/extra app|extra or unresolved app/.test(i)));
 });
+
+test('independent full-closure listing comparison requires the Gold Ranch truck-only contradiction to be disclosed',()=>{
+ const app=make(),conflict={...row,id:346983,roadwayName:'I-80',direction:'West',locationDescription:'Gold Ranch Rd',lastUpdated:'12/31/26, 6:15 AM',startDate:'12/31/26, 6:14 AM',description:'All lanes blocked - use other routes. Public Details: I-80 Westbound is closed to all trucks.',comment:'I-80 Westbound is closed to all trucks.'};
+ const event={id:'346983',fullClosure:true,direction:'West',location:'Gold Ranch Rd',lanes:conflict.laneDescription,observedAt:'2026-12-31T14:15:00.000Z',starts:'2026-12-31T14:14:00.000Z',ends:null,stale:false,source:'https://www.nvroads.com/map#Closures-346983'};
+ app.groups[0].incidents.push(event);
+ let result=compareNevada(segments,[row,conflict],app,now);
+ assert.equal(result.closures.find(x=>x.id==='346983').state,'closure-or-clock-mismatch');
+ Object.assign(event,{vehicleScopeConflict:true,laneConflict:true,passageUnverified:true});
+ result=compareNevada(segments,[row,conflict],app,now);
+ assert.equal(result.closures.find(x=>x.id==='346983').state,'matched-source');
+ assert.equal(result.closures.find(x=>x.id==='346983').vehicleScopeConflict,true);
+});

@@ -85,8 +85,10 @@ export function compareNevada(segments,traffic,app,now=Date.now()){
   if(expectedC.has(id)){issues.push('duplicate official closure '+id);continue}expectedC.add(id);
   const matches=arr(byRoute.get(route)?.incidents).filter(i=>i.id===id),i=matches[0];
   const recurrence=clean(r.recurrenceDescription),stale=r.stale===true||!recent(at,now,30)||!!r.startDate&&!starts||!!r.endDate&&!ends||!!recurrence&&!/^Mon, Tue, Wed, Thu, Fri, Sat, Sun:\s*Active all day$/i.test(recurrence);
-  const matched=i&&i.fullClosure===true&&i.location===clean(r.locationDescription)&&i.direction===(clean(r.direction)||'Unknown')&&i.lanes===clean(r.laneDescription)&&i.observedAt===at&&i.starts===starts&&i.ends===ends&&!!i.scheduled===scheduled&&i.stale===stale&&i.source==='https://www.nvroads.com/map#'+r.layerName+'-'+id;
-  closureResults.push({id,route,location:clean(r.locationDescription),sourceAt:at,starts,ends,scheduled,sourceFresh:!stale,state:matches.length!==1?'missing-or-duplicate-app-closure':!matched?'closure-or-clock-mismatch':'matched-source'});
+  const publicDetails=clean(r.comment)+' '+(clean(r.description).split(/Public Details:/i)[1]||'');
+  const vehicleConflict=/\b(?:closed|blocked) to (?:all )?(?:trucks?|commercial vehicles?|high[- ]profile vehicles?|tractors?|trailers?|vehicles? (?:over \d|towing|with trailers)|rvs?)\b/i.test(publicDetails)&&!allLanes.test(publicDetails);
+  const matched=i&&i.fullClosure===true&&(!vehicleConflict||i.vehicleScopeConflict===true&&i.passageUnverified===true&&i.laneConflict===true)&&i.location===clean(r.locationDescription)&&i.direction===(clean(r.direction)||'Unknown')&&i.lanes===clean(r.laneDescription)&&i.observedAt===at&&i.starts===starts&&i.ends===ends&&!!i.scheduled===scheduled&&i.stale===stale&&i.source==='https://www.nvroads.com/map#'+r.layerName+'-'+id;
+  closureResults.push({id,route,location:clean(r.locationDescription),sourceAt:at,starts,ends,scheduled,sourceFresh:!stale,vehicleScopeConflict:vehicleConflict,state:matches.length!==1?'missing-or-duplicate-app-closure':!matched?'closure-or-clock-mismatch':'matched-source'});
  }
  if(Array.isArray(traffic))for(const g of groups)for(const i of arr(g.incidents))if(i.fullClosure&&!expectedC.has(i.id))issues.push('extra or unresolved app full closure '+g.route+' '+i.id);
  const groupCounts=Object.fromEntries(routes.map(route=>{const r=segmentResults.filter(s=>s.route===route);return [route,{listed:r.length,matched:r.filter(s=>s.state==='matched-source').length,current:r.filter(s=>s.current).length}]}));

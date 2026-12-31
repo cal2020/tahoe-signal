@@ -76,7 +76,7 @@ export function parseNVEvents(rows,now=Date.now()){
   const scope=lanes||description;
   const allLanes=/\ball (?:\d+ )?(?:travel )?lanes (?:are )?(?:closed|blocked)\b/i;
   const all=allLanes.test(scope);
-  const laneConflict=!!lanes&&allLanes.test(description)!==all&&/\blanes?\b/i.test(description)&&/\b(?:blocked|closed|open|reopened)\b/i.test(description);
+  const laneDisagreement=!!lanes&&allLanes.test(description)!==all&&/\blanes?\b/i.test(description)&&/\b(?:blocked|closed|open|reopened)\b/i.test(description);
   const partial=/\b(?:\d+|one|left|right|center)\b[^.]*\blanes? (?:closed|blocked)\b/i.test(lanes);
   // An open shoulder does not reopen the mainline. Conversely a shoulder
   // closure or explicit vehicle-only ban is not a closure for every driver.
@@ -85,13 +85,22 @@ export function parseNVEvents(rows,now=Date.now()){
    (description.match(/\b(?:closed|blocked|closure|impassable)\b/gi)||[]).length<=1&&!/\b(?:all traffic|all vehicles(?! (?:over \d|towing|with trailers))|passenger cars?|except|no through traffic)\b/i.test(scope+' '+description)&&!all;
   const released=/\b(?:reopened|cleared|(?:road|highway|all lanes) (?:is |are |now )?open)\b/i.test(scope);
   const fullClosure=!ramp&&!vehicleOnly&&!released&&(all||row.isFullClosure===true&&!partial&&!/\bshoulder\b/i.test(scope));
+  // 511 can publish an all-lanes closure flag and contradictory vehicle-only
+  // public details in the *same* record (Gold Ranch WB, Dec 31 7:41 PT).
+  // Do not reinterpret the all-lane field as clearance for passenger cars.
+  const publicDetails=description.match(/\bPublic Details:\s*(.+)$/i)?.[1]||'';
+  const comment=evidenceText(row.comment);
+  const vehicleDetails=[publicDetails,comment].find(t=>restricted.test(t)&&!allLanes.test(t)&&!/\b(?:all traffic|passenger cars?|all vehicles(?! (?:over \d|towing|with trailers)))\b/i.test(t));
+  const vehicleScopeConflict=!!(fullClosure&&vehicleDetails);
+  const laneConflict=laneDisagreement||vehicleScopeConflict;
+
   // A future full mainline closure is a travel planning notice, not
   // current road status. Retain only the next 72 hours.
   if(scheduled&&(!fullClosure||Date.parse(starts)-now>72*3600000))continue;
   // One current 511 event can contain a structured partial-lane count and
   // contradictory text about every lane. The count is not proof of a full
   // closure, but neither field independently establishes passage.
-  const passageUnverified=laneConflict&&!ramp&&!vehicleOnly&&!fullClosure&&allLanes.test(description)&&
+  const passageUnverified=vehicleScopeConflict||laneDisagreement&&!ramp&&!vehicleOnly&&!fullClosure&&allLanes.test(description)&&
    !/\b(?:not|no longer|previously|earlier)\s+all\s+(?:\d+\s+)?(?:travel\s+)?lanes\b/i.test(description);
   // The publisher's explicit every-day, all-day schedule introduces no
   // additional inactive interval. Any other recurrence is unverified.
@@ -101,8 +110,8 @@ export function parseNVEvents(rows,now=Date.now()){
   const lat=Number(row.latitude??row.lat),lon=Number(row.longitude??row.lon);
   const point=Number.isFinite(lat)&&Number.isFinite(lon)&&lat>=38.3&&lat<=39.7&&lon>=-120.2&&lon<=-119.5?{lat,lon}:{};
   result.push({id,route,...point,roadway:evidenceText(row.roadwayName),direction:evidenceText(row.direction)||'Unknown',location,
-   type:evidenceText(row.eventSubType||row.type),description:laneConflict?'Conflicting lane reports. '+(passageUnverified?'Possible full blockage; passage unverified. ':'')+'Verify with Nevada 511.':description,
-   ...(laneConflict?{sourceDescription:description,laneConflict:true}:{}),...(passageUnverified?{passageUnverified:true}:{}),lanes,fullClosure,vehicleOnly,ramp,observedAt,starts,ends,stale,...(scheduled?{scheduled:true}:{}),...(fullClosure&&starts&&row.eventSubType==='avalancheControl'?{scheduledStart:true}:{}),
+   type:evidenceText(row.eventSubType||row.type),description:vehicleScopeConflict?description+(description.toLowerCase().includes(vehicleDetails.toLowerCase())?'':' · Official comment: '+vehicleDetails):laneConflict?'Conflicting lane reports. '+(passageUnverified?'Possible full blockage; passage unverified. ':'')+'Verify with Nevada 511.':description,
+   ...(laneConflict?{sourceDescription:description,laneConflict:true}:{}),...(vehicleScopeConflict?{vehicleScopeConflict:true,vehicleDetails}:{}),...(passageUnverified?{passageUnverified:true}:{}),lanes,fullClosure,vehicleOnly,ramp,observedAt,starts,ends,stale,...(scheduled?{scheduled:true}:{}),...(fullClosure&&starts&&row.eventSubType==='avalancheControl'?{scheduledStart:true}:{}),
    source:'https://www.nvroads.com/map#'+row.layerName+'-'+id});
  }
  return result.sort((a,b)=>a.id.localeCompare(b.id));
