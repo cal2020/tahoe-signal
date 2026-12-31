@@ -95,3 +95,31 @@ test('newer wind bulletin retains earlier snow, newest correction wins, station 
  const failed=await recentSnowReports(async url=>url.endsWith('/latest')?lsr:null,'REV',now);
  assert.equal(failed.partial,true);assert.equal(failed.observations[0].periodHours,null);
 });
+test('Zephyr Cove wind damage stays separate from snow, dated and deduplicated',async()=>{
+ const {recentSnowReports}=await import('../worker/storms.js');
+ const now=Date.parse('2026-12-31T06:00Z');
+ const p={productCode:'LSR',id:'f99929e7-0b74-42af-a653-767b7f861d74',issuingOffice:'KREV',issuanceTime:'2026-12-31T04:33Z',productText:'0833 PM PST\n1230 PM     Non-Tstm Wnd Dmg 1 S Zephyr Cove         38.99N 119.95W\n12/30/2026                   Douglas            NV   Fire Dept/Rescue\n\n            Downed powerlines due to strong winds and snowfall in\n            Zephyr Cove.\n&&\n$$'};
+ const prior={...p,id:'a'+p.id.slice(1),issuanceTime:'2026-12-31T04:00Z'};
+ const r=await recentSnowReports(async url=>url.endsWith('/latest')?p:url.endsWith(prior.id)?prior:{'@graph':[prior]},'REV',now);
+ assert.equal(r.observations.length,0);
+ assert.equal(r.windDamage.length,1);
+ assert.equal(r.windDamage[0].source,'https://api.weather.gov/products/'+p.id);
+ assert.equal(r.windDamage[0].observedAt,'2026-12-30T20:30:00.000Z');
+ assert.match(r.windDamage[0].remarks,/Zephyr Cove\.$/);
+ for(const text of [p.productText.replace('38.99','37.99'),p.productText.replace('12/30','12/31'),p.productText.replace('12/30','12/29')])assert.equal(localSnowReports({...p,productText:text},'REV',now).windDamage.length,0);
+});
+
+test('A delayed grid cannot roll back a newer issue or duplicate its snowfall',async()=>{
+ const db=database(),log=[];
+
+for(const h of [0,1,0]){
+ const req=url=>{let result=feed(h,1,[warning])(url),s=result.properties?.snowfallAmount;
+ if(s){s.uom='wmoUnit:mm';s.values=s.values.slice(2,6).map((x,i)=>({...x,value:[12.7,h?50.8:25.4,0,38.1][i]})).reverse();s.values.push(s.values[0])}
+ return result};
+ const r=(await fetchForecastBand(db,req,'upper',now+hour)).reports[0];
+ log.push({incoming:h,displayIssue:r.issuedAt,archive:r.history.map(e=>[e.issue,e.original?.inches])});
+}
+
+ assert.equal(log[2].displayIssue,at(1));
+ assert.deepEqual(log[2].archive,[[at(1),4],[at(0),3]]);
+});

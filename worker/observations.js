@@ -23,8 +23,17 @@ export function parseSnotelCSV(csv,now=new Date()){
  const rows=lines.map(line=>line.split(',')).filter(row=>row.length===header.length&&/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(row[0])).map(row=>({at:new Date(row[0].replace(' ','T')+':00-08:00'),row})).filter(r=>Number.isFinite(+r.at)&&+r.at<=+now).sort((a,b)=>+a.at-+b.at);
  return AREA_STATIONS.map(s=>{
  const i=ids.indexOf(s.station)*2+1,measure=(r,j)=>validDecimal(r?.row[j]),last=rows.filter(r=>measure(r,i)!==null).at(-1),swe=rows.filter(r=>measure(r,i+1)!==null).at(-1);
- const prior=last&&rows.find(r=>+r.at===+last.at-24*3600000),value=measure(last,i),before=measure(prior,i);
- return {...s,source:stationLink(s),measuredAt:last?.at.toISOString()||null,depth:value,swe:measure(swe,i+1),sweMeasuredAt:swe?.at.toISOString()||null,depthChange24h:before!==null&&value!==null?value-before:null,stale:!last||+now-+last.at>3*3600000};
+ const unique=(at,j)=>{
+  const values=new Set(rows.filter(r=>+r.at===at).map(r=>measure(r,j)).filter(x=>x!==null));
+  return values.size===1?[...values][0]:null;
+ };
+ const value=unique(+last?.at,i);
+ const change=h=>{
+  const from=+last?.at-h*3600000,before=unique(from,i);
+  return value===null||before===null?[null,null]:[Math.round((value-before)*100)/100,new Date(from).toISOString()];
+ };
+ const [depthChange1h,depthChange1hFrom]=change(1),[depthChange24h,depthChange24hFrom]=change(24);
+ return {...s,source:stationLink(s),measuredAt:last?.at.toISOString()||null,depth:value,swe:unique(+swe?.at,i+1),sweMeasuredAt:swe?.at.toISOString()||null,depthChange1h,depthChange1hFrom,depthChange24h,depthChange24hFrom,stale:value===null||+now-+last.at>3*3600000};
  });
 }
 export async function fetchSnowStations(fetchText){const source=snotelURL();try{return {source,stations:parseSnotelCSV(await fetchText(source)),retrievedAt:new Date().toISOString()}}catch{return {source,stations:AREA_STATIONS.map(s=>({...s,source:stationLink(s),unavailable:true})),retrievedAt:new Date().toISOString(),unavailable:true}}}

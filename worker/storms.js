@@ -345,18 +345,23 @@ export function localSnowReports(product,office,now=Date.now()){
  const text=product.productText.replace(/\r/g,'');
  const zone=text.match(/\b(?:AM|PM) (P[SD]T)\b/i)?.[1]?.toUpperCase();
  if(!zone)return empty;
- const observations=[];
+ const observations=[],windDamage=[];
  const blocks=text.split(/(?=^\d{4}\s+(?:AM|PM)\s+)/m);
  for(const block of blocks){
   const lines=block.split('\n');
-  const first=lines[0].match(/^(\d{2})(\d{2})\s+(AM|PM)\s+Snow\s+(.+?)\s+(\d{2}\.\d+)N\s+(\d{3}\.\d+)W\s*$/i);
-  const second=lines[1]?.match(/^(\d{2})\/(\d{2})\/(\d{4})\s+([ME])(\d+(?:\.\d+)?)\s+inch(?:es)?\s+.+?\s+(?:CA|NV)\s+(.+?)\s*$/i);
+  const damage=/^\d{4}\s+(?:AM|PM)\s+(?:Non-Tstm|Tstm)\s+Wnd\s+Dmg\s+/i.test(lines[0]);
+  const first=lines[0].match(/^(\d{2})(\d{2})\s+(AM|PM)\s+(?:Snow|(?:Non-Tstm|Tstm)\s+Wnd\s+Dmg)\s+(.+?)\s+(\d{2}\.\d+)N\s+(\d{3}\.\d+)W\s*$/i);
+  const second=damage?lines[1]?.match(/^(\d{2})\/(\d{2})\/(\d{4})\s+.+?\s+(?:CA|NV)\s+(.+?)\s*$/i):lines[1]?.match(/^(\d{2})\/(\d{2})\/(\d{4})\s+([ME])(\d+(?:\.\d+)?)\s+inch(?:es)?\s+.+?\s+(?:CA|NV)\s+(.+?)\s*$/i);
   if(!first||!second||Number(first[1])<1||Number(first[1])>12||Number(first[2])>59)continue;
   const lat=+first[5],lon=-first[6];
   if(lat<38.5||lat>39.75||lon< -120.55||lon> -119.65)continue;
   const hour=Number(first[1])%12+(first[3].toUpperCase()==='PM'?12:0);
   const observedAt=stormDate(second[3]+'-'+second[1]+'-'+second[2]+'T'+String(hour).padStart(2,'0')+':'+first[2]+(zone==='PST'?'-08:00':'-07:00'));
   if(!observedAt||observedAt>issuedAt||Date.parse(observedAt)>now||now-Date.parse(observedAt)>3*STORM_DAY)continue;
+  if(damage){
+   if(now-Date.parse(observedAt)<=STORM_DAY)windDamage.push({place:stormText(first[4],80),observedAt,provider:stormText(second[4],80),remarks:stormText(lines.slice(2).join(' ').split(/&&|\$\$/)[0],240)});
+   continue;
+  }
   const elevation=block.match(/Elevation:\s*([\d,]+) feet/i)?.[1];
   observations.push({place:stormText(first[4],80),stationId:block.match(/Observation Site ID:\s*([\w-]+)/i)?.[1]||null,
    periodHours:/\b24[- ](?:hr|hour) snowfall total\b/i.test(block)?24:null,provider:stormText(second[6],80),observedAt,
@@ -364,7 +369,7 @@ export function localSnowReports(product,office,now=Date.now()){
    estimated:second[4].toUpperCase()==='E',stale:now-Date.parse(observedAt)>STORM_DAY});
  }
  return {office,source:/^[a-f0-9-]{36}$/i.test(product.id)?'https://api.weather.gov/products/'+product.id:source,issuedAt,
-  stale:now-Date.parse(issuedAt)>STORM_DAY,unavailable:false,observations:observations.sort((a,b)=>b.observedAt.localeCompare(a.observedAt)).slice(0,12)};
+  stale:now-Date.parse(issuedAt)>STORM_DAY,unavailable:false,windDamage,observations:observations.sort((a,b)=>b.observedAt.localeCompare(a.observedAt)).slice(0,12)};
 }
 
 export async function stormSources(fetchJSON,fetchText,now){
@@ -399,6 +404,12 @@ export async function recentSnowReports(fetchJSON,office,now){
   seen.add(key);
   observations.push({...v,issuedAt:r.issuedAt,source:r.source});
  }
+ const damage=new Map();
+ for(const r of reports)for(const v of r.windDamage){
+  const key=JSON.stringify([v.place,v.observedAt]);
+  if(!damage.has(key))damage.set(key,{...v,issuedAt:r.issuedAt,source:r.source});
+ }
  return {...(reports[0]||localSnowReports(null,office,now)),partial:!Array.isArray(graph)||reports.length!==1+ids.length,
+  windDamage:[...damage.values()].sort((a,b)=>b.observedAt.localeCompare(a.observedAt)).slice(0,12),
   observations:observations.sort((a,b)=>b.observedAt.localeCompare(a.observedAt)).slice(0,32)};
 }
