@@ -1700,13 +1700,16 @@ function signMarkup(g,failed){
 function nvEvidenceMarkup(g,failed,summaryShown=false){
  if(!g)return '';if(!Array.isArray(g.incidents))return regionalTravel(g,failed);
  const active=[...nvActiveEvents(g,failed),...nvPlannedEvents(g,failed)],past=nvPastEvents(g,failed),event=i=>nvEventMarkup(i);
- const current=(g.stations||[]).filter(s=>!failed&&!s.stale&&mapFresh(s.observedAt,30));
+ const weatherRows=g.stations||[],current=weatherRows.filter(s=>!failed&&!s.stale&&mapFresh(s.observedAt,30)&&Date.parse(s.observedAt)<=Date.now());
+ const weatherUnavailable=failed||g.weatherCoverage?.unavailable;
+ const stationText=s=>esc([s.name,s.airF==null?'':'Air '+s.airF+'°F',s.gustMph==null?'':'Gusts '+s.gustMph+' mph',s.precipitation,dateTime(s.observedAt)].filter(Boolean).join(' · '));
+ const weatherMarkup=Array.isArray(g.stations)?'<details data-refresh-anchor="nv-roadside-weather"><summary>Roadside weather · '+(weatherUnavailable?'source unavailable':current.length+'/'+weatherRows.length+' current station reports')+'</summary>'+current.map(s=>'<p>'+stationText(s)+'</p>').join('')+(!weatherUnavailable&&!weatherRows.length?'<p>No in-scope station reports returned.</p>':'')+weatherRows.filter(s=>!current.includes(s)).map(s=>'<p>'+esc([s.name,'Current weather unknown',weatherUnavailable?'refresh unavailable':s.reason||'expired',s.observedAt?dateTime(s.observedAt):'No observation time'].join(' · '))+'</p>').join('')+'<small>Weather stations do not confirm pavement conditions or restrictions. '+(weatherRows.some(s=>s.surfaceFieldUnverified)?'Unlabelled surface temperature fields withheld. ':'')+'<a class="textlink" href="https://www.nvroads.com/list/weatherstations" target="_blank" rel="noopener">Nevada 511 weather stations</a></small></details>':'';
  const traffic=failed||!mapFresh(g.incidentsAt,15)?'<p>Traffic list unavailable. Check Nevada 511.</p>':active.map(event).join('')+(!active.length?'<p>No recently updated traffic events returned; '+past.length+' older listing(s). Not an all-clear.</p>':'');
  const recent=nvRecentNotices(g,failed).map(r=>'<p><strong>'+esc([r.direction,r.segment].filter(Boolean).join(' · '))+'</strong><br>'+esc([r.status,...r.secondary||[]].join(' / '))+' · '+esc(dateTime(r.observedAt))+'</p>').join('');
  const completeSummary=summaryShown&&nvListedHeadline(g,failed)&&g.segments.every(r=>nvListedRow(r,failed)||nvUnknown(r));
  return (completeSummary?'':'<p>'+esc(nvCoverageText(g,failed))+'</p>')+recent+signMarkup(g,failed)+regionalTravel(g,failed)+traffic+(past.length?'<details data-refresh-anchor="nv-older-incidents"><summary>'+past.length+' earlier traffic listing(s) · current effect unknown</summary>'+past.map(event).join('')+'</details>':'')+
   '<a class="textlink" href="https://www.nvroads.com/list/events/traffic" target="_blank" rel="noopener">Nevada traffic events</a>'+
-  (current.length?'<details data-refresh-anchor="nv-roadside-weather"><summary>Roadside weather · '+current.length+' current readings</summary>'+current.map(s=>'<p>'+esc([s.name,s.airF==null?'':'Air '+s.airF+'°F',s.gustMph==null?'':'Gusts '+s.gustMph+' mph',s.precipitation,dateTime(s.observedAt)].filter(Boolean).join(' · '))+'</p>').join('')+'<small>Weather stations do not confirm pavement conditions or restrictions.</small></details>':'')+
+  weatherMarkup+
   (g.previous?.length?'<details data-refresh-anchor="nv-history"><summary>Last recorded segment reports · historical only</summary>'+g.previous.map(r=>'<p>'+esc([r.direction,r.segment,r.status,...r.secondary||[],dateTime(r.observedAt)].filter(Boolean).join(' · '))+'</p>').join('')+'</details>':'');
 }
 // Shared with worker/road-evidence.js, checked for parity in the test suite.

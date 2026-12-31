@@ -45,3 +45,6 @@ jobs:
       - name: Independently verify alternate pavement rows and quarantine (not direct surface coverage)
         if: ${{ always() && github.event_name != 'pull_request' }}
         run: node scripts/live-pavement-alternates.mjs
+      - name: Independently verify Nevada roadside weather inventory and unverified surface fields
+        if: ${{ always() && github.event_name != 'pull_request' }}
+        run: node scripts/live-nevada-weather-agreement.mjs

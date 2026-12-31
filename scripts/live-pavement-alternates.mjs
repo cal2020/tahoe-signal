@@ -110,10 +110,10 @@ export function compareAlternatePavement(app,sources,now=Date.now()){
  const primaryCoverageConsistent=Number.isFinite(appAt)&&Math.abs(now-appAt)<=300000&&app?.coverage?.current===primaryCurrent;
  return {status:verified===3&&primaryCoverageConsistent?'alternate-listing-agreement-verified':'alternate-listing-agreement-incomplete',scope:'Distributor row, observation-clock, values, quarantine and coverage accounting only. All are the same Caltrans instruments; never increase verified surface coverage from these rows.',checkedAt:new Date(now).toISOString(),appAt:app?.retrievedAt??null,primaryCoverageConsistent,primaryCurrent,verified,total:3,sources:sourceResults};
 }
-function archiveURL(now){
+function archiveURL(now,minutes=180){
  const u=new URL('https://mesonet.agron.iastate.edu/cgi-bin/request/rwis.py');
  const minute=Math.floor(now/60000)*60000,iso=t=>new Date(t).toISOString().slice(0,16)+'Z';
- Object.entries({network:'CA_RWIS',stations:[...ids.keys()].join(','),sts:iso(minute-10800000),ets:iso(minute),tz:'UTC',src:'atmos',delim:'comma',what:'txt'}).forEach(([k,v])=>u.searchParams.set(k,v));
+ Object.entries({network:'CA_RWIS',stations:[...ids.keys()].join(','),sts:iso(minute-minutes*60000),ets:iso(minute),tz:'UTC',src:'atmos',delim:'comma',what:'txt'}).forEach(([k,v])=>u.searchParams.set(k,v));
  for(const v of fields)u.searchParams.append('vars',v);
  return u.href;
 }
@@ -125,16 +125,32 @@ function madisURL(){
  return u.href;
 }
 export async function checkLivePavementAlternates({fetcher=fetch,origin=ORIGIN,clock=Date.now}={}){
+ const compare=async()=>{
  const read=async(url,json)=>{const r=await fetcher(url,{signal:AbortSignal.timeout(25000)});if(!r.ok)throw Error('HTTP '+r.status);return json?r.json():r.text()};
  const app=await read(origin+'/api/pavement',true);
  const now=clock(),appAt=Date.parse(app.retrievedAt);
  // Reconstruct only trusted URLs; never execute an arbitrary app-supplied URL.
  const end=Number.isFinite(appAt)&&Math.abs(appAt-now)<=300000?appAt:now;
- const tasks=[['backup',archiveURL(end),false,independentArchive],['currentMirror',currentURL,true,independentCurrent],['madis',madisURL(),false,independentMadis]];
+ // The worker may retry a narrower hour after a slow archive request.
+ // Reconstruct only an exact allowed URL, preserving its source window.
+ const archiveOne=archiveURL(end,60),archiveThree=archiveURL(end,180);
+ const archive=app.backup?.source===archiveOne?archiveOne:archiveThree;
+ const tasks=[['backup',archive,false,independentArchive],['currentMirror',currentURL,true,independentCurrent],['madis',madisURL(),false,independentMadis]];
  const results=await Promise.all(tasks.map(async([key,url,json,parse])=>{
   try{return [key,{rows:parse(await read(url,json),end)}]}catch(e){return [key,{error:String(e.message)}]}
  }));
- return compareAlternatePavement(app,Object.fromEntries(results),end);
+ const r=compareAlternatePavement(app,Object.fromEntries(results),end);
+ r.sourceWindows={archive:archive===archiveOne?'60 minutes':'180 minutes'};
+ return r;
+ };
+ // Keep each attempt, never erase a failed one. A valid occasionally empty
+ // listing remains incomplete; retry only transport or moving source clocks.
+ const first=await compare();
+ if(first.status==='alternate-listing-agreement-verified')return first;
+ const retry=Object.values(first.sources).some(s=>s.status==='unavailable'||s.rows.some(r=>r.state==='different-source-clock'));
+ if(!retry)return first;
+ const second=await compare();
+ return {...second,attempts:[first,{...second}]};
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
  try{const r=await checkLivePavementAlternates();console.log(JSON.stringify(r));if(r.status!=='alternate-listing-agreement-verified')process.exitCode=1}catch(e){console.error('Alternate pavement check unavailable: '+e.message);process.exitCode=1}
