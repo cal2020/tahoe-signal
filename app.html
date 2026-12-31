@@ -693,9 +693,34 @@ function reconcileCheckpointStatus(r,feed,route,closureLabel,showTime){
  const matches=mapFresh(feed?.data?.retrievedAt,30)&&Array.isArray(points)?
   points.filter(p=>p?.route===route&&p.status!=='R-0'&&knownCheckpoint.test(p.status)&&mapFresh(checkpointTime(p),30)):[];
  const unknownCodes=(points||[]).filter(p=>p?.route===route&&!knownCheckpoint.test(p.status)&&mapFresh(checkpointTime(p),30)).map(p=>p.status||'unreported');
- // A dated release supersedes a prior hold, never an independent chain control.
- const release=base.report?.match(/traffic is no longer being held[^\n]*?at (\d{2})(\d{2}) hrs on (\d{1,2})\/(\d{1,2})\/(\d{2}|\d{4})\b/i);
- const ended=release?mapFreshTimestamp({recordDate:[release[5].padStart(4,'20'),release[3].padStart(2,'0'),release[4].padStart(2,'0')].join('-'),recordTime:release[1]+':'+release[2]+':00'}):null;
+ // A dated release can settle only an older HT at a named endpoint in the
+ // explicitly covered direction. Caltrans direction headings have the same
+ // authority as inline directions. A missing direction, simultaneous HT, or
+ // a place-name substring does not establish passage; retain the hold.
+ const holdPlace=value=>String(value||'').replace(/\s*\([^)]*\b(?:Co|County)\.?\)\s*$/i,'').trim().replace(/\s+/g,' ').toLowerCase();
+ const releases=[];let directionHeading='';
+ for(const raw of String(base.report||'').split('\n')){
+  if(/^\s*\[/.test(raw)){directionHeading='';continue}
+  const heading=raw.match(/^\s*\*\*For (north|south|east|west)bound Traffic:\s*/i);
+  if(heading)directionHeading=heading[1].toLowerCase();
+  const line=heading?raw.slice(heading[0].length):raw;
+  const release=line.match(/\btraffic is no longer being held\b(.*?)\s+at (\d{2})(\d{2}) hrs on (\d{1,2})\/(\d{1,2})\/(\d{2}|\d{4})\b/i);
+  if(!release)continue;
+  const prefix=line.slice(0,release.index).trim();
+  if(prefix&&!/^(?:all\s*)?(?:(?:north|south|east|west)bound)?$/i.test(prefix))continue;
+  const directionText=prefix+' '+release[1];
+  const directions=[...new Set([...directionText.matchAll(/\b(north|south|east|west)bound\b/gi)].map(m=>m[1].toLowerCase()))];
+  const all=/\bboth directions\b/i.test(directionText)||/\ball traffic is no longer being held\b/i.test(line);
+  if(directions.length>1||directionHeading&&directions.length&&directions[0]!==directionHeading)continue;
+  const direction=directionHeading||directions[0]||(all?'both':'');
+  if(!direction)continue;
+  const location=release[1].replace(/\b(?:(?:in\s+)?both directions|northbound|southbound|eastbound|westbound)\b/gi,'').trim();
+  const range=location.match(/^from\s+(.+?)\s+to\s+(.+)$/i)||location.match(/^between\s+(.+?)\s+and\s+(.+)$/i);
+  const point=location.match(/^at\s+(.+)$/i);
+  const places=(range?[range[1],range[2]]:point?[point[1]]:[]).map(holdPlace).filter(Boolean);
+  const ended=mapFreshTimestamp({recordDate:[release[6].padStart(4,'20'),release[4].padStart(2,'0'),release[5].padStart(2,'0')].join('-'),recordTime:release[2]+':'+release[3]+':00'});
+  if(places.length&&ended&&Date.parse(ended)<=Date.now())releases.push({direction,places,ended});
+ }
  if(feed?.failed&&matches.length&&base.status==='clear')return {...base,status:'unavailable',displayLabel:'Unknown · checkpoint refresh failed',report:'The last checkpoint report included restrictions. Verify with Caltrans.'};
  if(feed?.failed&&matches.some(p=>p.status==='RC'||p.status==='HT')&&base.status!=='closure'){
   const status=hold?'hold':base.status;
@@ -705,10 +730,9 @@ function reconcileCheckpointStatus(r,feed,route,closureLabel,showTime){
  // The bulletin can miss controls that checkpoints show, so alone it is no all-clear.
  if(base.status==='clear'&&!matches.length&&!checkpointsVerified(r.id,feed,route))return {...base,status:'report',displayReady:true,displayLabel:'Checkpoints not verified',report:'The highway bulletin lists no restrictions, but current Caltrans checkpoint data is missing. Chain controls may be active. Check QuickMap.'+(unknownCodes.length?' Unverified checkpoint codes: '+[...new Set(unknownCodes)].join(', ')+'.':'')};
  const active=feed?.failed?[]:matches.filter(p=>{
-  if(p.status!=='HT'||!ended||Date.parse(checkpointTime(p))>Date.parse(ended))return true;
-  const direction=release[0].match(/\b(north|south|east|west)bound\b/i)?.[1];
-  if(direction&&!p.direction?.toLowerCase().startsWith(direction.toLowerCase()))return true;
-  return !p.name||!release[0].toLowerCase().includes(p.name.toLowerCase());
+  if(p.status!=='HT')return true;
+  const direction=String(p.direction||'').toLowerCase(),place=holdPlace(p.name);
+  return !releases.some(r=>place&&r.places.includes(place)&&Date.parse(checkpointTime(p))<Date.parse(r.ended)&&(r.direction==='both'||direction===r.direction||direction===r.direction+'bound'||direction===r.direction[0]+'b'));
  });
  const stops=active.filter(p=>p.status==='HT'),closed=active.filter(p=>p.status==='RC');
  const controls=active.filter(p=>/^R-[123]$/.test(p.status)).sort((a,b)=>b.status.localeCompare(a.status));
