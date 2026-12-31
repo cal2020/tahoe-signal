@@ -1,3 +1,4 @@
+import {datedBulletin} from './caltrans-fixture.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {database} from './database.mjs';
@@ -38,7 +39,7 @@ test('public managed road fallback does not depend on proof reads or the email r
   const host=new URL(input).hostname;
   calls.push(host);
   if(host!=='roads.dot.ca.gov')return new Response('Unavailable',{status:503});
-  return new Response('[IN THE NORTHERN CALIFORNIA AREA &amp; SIERRA NEVADA] No traffic restrictions are reported for this area.');
+  return new Response(datedBulletin('[IN THE NORTHERN CALIFORNIA AREA &amp; SIERRA NEVADA] No traffic restrictions are reported for this area.'));
  };
  try{
   const r=await site.fetch(new Request(base+'/api/roads'),env),d=await r.json();

@@ -1,3 +1,4 @@
+import {datedBulletin} from './caltrans-fixture.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {CA_IDS} from '../worker/road-snapshot.js';
@@ -25,7 +26,7 @@ async function fallback(t,{prior='RC · '+north,points=[],bulletin=clear,failedD
  t.mock.method(globalThis,'fetch',async input=>{
   const url=new URL(input);
   if(url.host==='archive.test')return Response.json({roads});
-  if(url.host==='roads.dot.ca.gov')return bulletin===null?new Response(null,{status:503}):new Response('<p>[IN THE NORTHERN CALIFORNIA AREA]</p><p>'+bulletin+'</p>');
+  if(url.host==='roads.dot.ca.gov')return bulletin===null?new Response(null,{status:503}):new Response(datedBulletin('<p>[IN THE NORTHERN CALIFORNIA AREA]</p><p>'+bulletin+'</p>'));
   if(url.host==='m.chp.ca.gov')return new Response('<h2>Traffic for '+centers[url.searchParams.get('DispatchId')]+'</h2><li></li>Back to Top');
   if(url.pathname.includes('/d3/'))return Response.json({data:points});
   return failedDistrict?new Response(null,{status:503}):Response.json({data:[{}]});
