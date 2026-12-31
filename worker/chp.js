@@ -65,7 +65,10 @@ function chpParse(html,center,now){
   // CHP mobile uses ?id= links relative to this exact incident list page.
   // Accept only that query or the known CHP incident path, never another origin.
   const id=href.match(/^(?:(?:(?:https:\/\/m\.chp\.ca\.gov)?\/|\.\/)?incident\.aspx)?\?id=(\d{6}[A-Z]{2}\d{4,6})$/i)?.[1]?.toUpperCase();
-  if(!id||id.slice(6,8)!==center.slice(0,2)){malformed++;continue}
+  // Sacramento's own mobile and XML lists both carry Truckee tickets
+  // for the Sierra. Restrict this exception to matching mountain locations.
+  const transferred=center==='SACC'&&id?.slice(6,8)==='TK';
+  if(!id||(!transferred&&id.slice(6,8)!==center.slice(0,2))){malformed++;continue}
   const text=chpText(body),date=text.match(/\b([A-Z]{3})\s+(\d{1,2}),?\s+(\d{4})\s+(\d{1,2}):(\d{2})\s*(AM|PM)$/i);
   const reportedAt=date&&chpTime(date);
   if(!reportedAt||Date.parse(reportedAt)>now+300000){malformed++;continue}
@@ -77,8 +80,9 @@ function chpParse(html,center,now){
   const route=chpRoute(location);
   if(!route)continue;
   const scope=chpScope(center,area,route.road,location);
+  if(transferred&&(!['50','80'].includes(route.road)||scope!=='mountain')){malformed++;continue}
   if(!scope)continue;
-  entries.set(id,{id,center,area,...route,location,type,reportedAt,scope,sourceUrl:CHP_URL+'?id='+id});
+  entries.set(id,{id,center:transferred?'TKCC':center,...(transferred?{listedBy:center}:{}),area,...route,location,type,reportedAt,scope,sourceUrl:CHP_URL+'?id='+id});
  }
  if(!valid&&(malformed||!/<li\b[^>]*>\s*<\/li>/i.test(html)||!/Back to Top/i.test(html)))return {status:'unknown',reason:'No verifiable CHP rows',rows:[]};
  return {status:malformed?'partial':'ok',...(malformed?{reason:'Some CHP rows could not be verified'}:{}),rows:[...entries.values()]};
@@ -190,10 +194,19 @@ export function reconcileChpHistory(current,prior,now=Date.now()){
  const known=new Map(),currentIds=new Set(current.incidents.map(i=>i.id));
  for(const i of prior||[])if(i?.id&&Number.isFinite(Date.parse(i.lastSeenAt))&&Date.parse(i.lastSeenAt)<=now&&now-Date.parse(i.lastSeenAt)<=24*3600000)known.set(i.id,i);
  for(const i of current.incidents)known.set(i.id,{...i,lastSeenAt:current.retrievedAt});
- // A healthy complete listing supersedes previous records but does not prove
- // lane reopening. In partial or failed centers retain only absent known IDs;
- // they are explicitly last seen, never active and never plotted as current.
- for(const [id,i] of known)if(!currentIds.has(id)&&current.coverage.find(c=>c.center===(i.listedBy||i.center))?.status==='ok')known.delete(id);
+ // Remove absent tickets from active results immediately. For a recently
+ // seen ticket, wait for a second independent poll before announcing removal.
+ // Browser reloads and failed reads cannot count as a second observation.
+ const checked=Date.parse(current.retrievedAt);
+ for(const [id,i] of known){
+  if(currentIds.has(id))continue;
+  const complete=current.coverage.some(c=>c.center===(i.listedBy||i.center)&&c.status==='ok');
+  if(!complete)continue;
+  const age=checked-Date.parse(i.lastSeenAt),first=Date.parse(i.missingSince);
+  if(age>0&&age<=15*60000&&(!Number.isFinite(first)||checked-first<45000)){
+   known.set(id,{...i,missingSince:i.missingSince||current.retrievedAt});
+  }else known.delete(id);
+ }
  const priorIncidents=[...known.values()].filter(i=>!currentIds.has(i.id)).map(i=>({...i,unverified:true})).sort((a,b)=>b.lastSeenAt.localeCompare(a.lastSeenAt));
  return {snapshot:{...current,priorIncidents},history:[...known.values()].slice(-150)};
 }

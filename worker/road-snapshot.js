@@ -86,7 +86,7 @@ export function coverageOnly(old,road){
 }
 const chpNotices=rows=>rows.map(i=>'CHP '+i.id+' · '+pacificStamp(i.reportedAt)+' · '+(i.direction==='unknown'?'direction unknown':i.direction)+' · '+i.location+' · '+i.type+' · '+i.sourceUrl).sort();
 function priorChpIds(chp,road,scope){
- return (chp?.priorIncidents||[]).filter(i=>i.unverified&&i.road===road&&i.scope===scope&&mapFresh(i.lastSeenAt,1440)).map(i=>i.id);
+ return (chp?.priorIncidents||[]).filter(i=>i.unverified&&i.road===road&&i.scope===scope&&(scope!=='return'||i.direction!=='EB')&&mapFresh(i.lastSeenAt,1440)).map(i=>i.id);
 }
 function missingCenters(chp,centers){
  const fresh=mapFresh(chp?.retrievedAt,15)&&Array.isArray(chp?.incidents);
@@ -99,14 +99,14 @@ function californiaSnapshot(bulletin,feed,chp){
  const match=reconcileCheckpointStatus(bulletin,feed,route,()=>'Closure reported',pacificStamp);
  const facts=match.points||[],verified=checkpointsVerified(id,feed,route);
  const incidents=mapFresh(chp?.retrievedAt,15)?chp.incidents.filter(i=>i.road===id&&i.scope==='mountain'):[];
- const chpMissing=missingCenters(chp,id==='88'?['STCC','TKCC']:['TKCC','SACC']),covered=!chpMissing.length;
+ const chpMissing=missingCenters(chp,id==='88'?['STCC','TKCC']:['TKCC','SACC']),unverifiedIncidentIds=priorChpIds(chp,id,'mountain'),covered=!chpMissing.length&&!unverifiedIncidentIds.length;
  const lines=chpNotices(incidents);
  const observedPoints=match.conflict&&!facts.length?feed.data.points.filter(p=>p.route===route):facts;
  const pointTimes=Object.fromEntries(observedPoints.map(p=>[p.id||checkpointPlace(p),checkpointTime(p)]));
  const current=!bulletin.failedRefresh&&!bulletin.stale&&!['unavailable','loading'].includes(bulletin.status)&&mapFresh(bulletin.fetchedAt,30);
  const checkedPlaces=verified?feed.data.points.filter(p=>p.route===route).map(checkpointPlace):[];
  const evidence={bulletinAt:current?bulletin.fetchedAt:null,bulletinAsOf:bulletin.sourceTime||null,pointsVerified:verified,checkedPlaces,pointTimes,
-  chpCovered:covered,chpMissing,unverifiedIncidentIds:priorChpIds(chp,id,'mountain'),incidentIds:incidents.map(i=>i.id),conflict:!!match.conflict};
+  chpCovered:covered,chpMissing,unverifiedIncidentIds,incidentIds:incidents.map(i=>i.id),conflict:!!match.conflict};
  let status=match.status,source=bulletin.source,text=match.report;
  if(facts.length||match.conflict){
   // Limit each restriction to its named place and direction. Preserve other
@@ -146,12 +146,12 @@ export function roadSnapshot(bulletins,checkpoints,chp,nevada=null){
   // Downstream CHP reports have separate subscription keys. They cannot
   // become a resort restriction, or be sent to an existing mountain watch.
   for(const road of ['80','50']){
-   const chpMissing=missingCenters(chp,road==='80'?['SACC','GGCC']:['SACC']),ready=!chpMissing.length;
+   const chpMissing=missingCenters(chp,road==='80'?['SACC','GGCC']:['SACC']),unverifiedIncidentIds=priorChpIds(chp,road,'return'),ready=!chpMissing.length&&!unverifiedIncidentIds.length;
    const incidents=mapFresh(chp?.retrievedAt,15)?chp.incidents.filter(i=>i.scope==='return'&&i.road===road&&i.direction!=='EB'):[];
    const bulletin=bulletins.find(b=>b.id===road),byway=!bulletin?.failedRefresh&&!bulletin?.stale&&mapFresh(bulletin?.fetchedAt,10)?bulletin.returnReport:null;
    const report=[...(byway?['Caltrans downstream bulletin · '+byway.report]:[]),...chpNotices(incidents),ready?chpOnlyReady:chpOnlyGap].join('\n');
    const status=byway&&restrictionRank[byway.status]>restrictionRank.advisory?byway.status:incidents.length||byway?.status==='advisory'?'advisory':ready?'report':'unavailable';
-   roads.push({id:'return:'+road,source:byway?bulletin.source:chpHome,status,fetchedAt:byway?bulletin.fetchedAt:chp.retrievedAt,report,evidence:{chpCovered:ready,chpMissing,unverifiedIncidentIds:priorChpIds(chp,road,'return'),incidentIds:incidents.map(i=>i.id),incomplete:!ready||!byway&&bulletin?.returnReport!==undefined}});
+   roads.push({id:'return:'+road,source:byway?bulletin.source:chpHome,status,fetchedAt:byway?bulletin.fetchedAt:chp.retrievedAt,report,evidence:{chpCovered:ready,chpMissing,unverifiedIncidentIds,incidentIds:incidents.map(i=>i.id),incomplete:!ready||!byway&&bulletin?.returnReport!==undefined}});
   }
  }
  const coverage={checkpointsAt:checkpoints.retrievedAt,chpAt:chp.retrievedAt,centers:chp.coverage,nevadaAt:nevada?.retrievedAt,nevadaEvidence:nevada?.coverage,
