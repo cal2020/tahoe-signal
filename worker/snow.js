@@ -1,4 +1,4 @@
-import {northstarWrittenSnow} from './written-snow.js';
+import {northstarWrittenSnow,northstarWrittenForecast} from './written-snow.js';
 // Official measured snowfall only. Missing values remain unknown, never zero.
 const SNOW_VAIL={kirkwood:'https://www.kirkwood.com/the-mountain/mountain-conditions/snow-and-weather-report.aspx',heavenly:'https://www.skiheavenly.com/the-mountain/mountain-conditions/snow-and-weather-report.aspx',northstar:'https://www.northstarcalifornia.com/the-mountain/mountain-conditions/snow-and-weather-report.aspx'};
 const SNOW_PAL='https://www.palisadestahoe.com/mountain-information/mountain-report';
@@ -10,7 +10,7 @@ function snowEntry(id,source,issuedAt,stations,extra={}){if(!issuedAt||Date.pars
 // Resort forecast widget and dated editorial snow forecast are distinct from measured snow.
 function snowPlain(html){return String(html||'').replace(/<[^>]+>/g,' ').replace(/&nbsp;|&#160;/g,' ').replace(/&amp;/g,'&').replace(/&#39;|&apos;/g,"'").replace(/&quot;/g,'"').replace(/\s+/g,' ').trim()}
 function vailJSON(html,key){try{const m=html.match(new RegExp('FR\\.'+key+'\\s*=\\s*(\\[[^\\n]+\\]);'));return m?JSON.parse(m[1]):[]}catch{return []}}
-export function parseVailForecast(html,now=new Date()){
+export function parseVailForecast(html,now=new Date(),id=null){
  const f=vailJSON(html,'forecasts')[0],location=vailJSON(html,'locations')[0];
  const days=(f?.ForecastData||[]).filter(x=>Number.isFinite(Date.parse(x.Date))).map(x=>({date:x.Date,snowDay:snowVal(x.SnowFallDayStandard),snowNight:snowVal(x.SnowFallNightStandard),weather:x.WeatherShortDescription||null}));
  const realTime=v=>Number.isFinite(Date.parse(v))&&Date.parse(v)>Date.UTC(2000,0,1)&&Date.parse(v)<=+now+300000?v:null;
@@ -44,11 +44,12 @@ export function parseVailForecast(html,now=new Date()){
   const text=snowPlain(para[1]);const match=text.match(/(?:expect(?:ed)?|forecast|possible|predict(?:ed)?)[^.!?]{0,70}?(\d+(?:\.\d+)?)\s*(?:to|[-–])\s*(\d+(?:\.\d+)?)\s*inches/i);
   if(!match)continue;const before=text.slice(0,match.index+match[0].length);let period=before.match(/^(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)\s*:/i)?.[1]||(/overnight|tonight/i.test(before)?'Overnight':null);if(period)amounts.push({period,snow:match[1]+'–'+match[2]});
  }}
- const narrative=issuedAt&&amounts.length?{issuedAt,amounts}:null;
- const writtenCheck={checkedAt:now.toISOString(),status:body===null?'section-unverified':!snowPlain(body)?'empty':narrative?'dated-snowfall':targetDate?'target-date':'no-dated-snowfall',targetDate,previousPeriod:!!targetDate&&targetDate<today};
+ const calendar=id==='northstar'?northstarWrittenForecast(html,+now):null;
+ const narrative=calendar||(issuedAt&&amounts.length?{issuedAt,amounts}:null);
+ const writtenCheck={checkedAt:now.toISOString(),status:calendar?'calendar-snowfall':body===null?'section-unverified':!snowPlain(body)?'empty':narrative?'dated-snowfall':targetDate?'target-date':'no-dated-snowfall',targetDate,previousPeriod:!!targetDate&&targetDate<today,...(calendar?{targetDates:[...new Set(calendar.amounts.map(a=>a.targetDate))]}:{})};
  return {widget,narrative,writtenCheck};
 }
-export function parseVailSnow(html,id){const m=html.match(/FR\.snowReportData\s*=\s*(\{[^\n]+\});/);if(!m)throw Error('Snow report data not supplied');const d=JSON.parse(m[1]),s=html.match(/FR\.snowReportSettings\s*=\s*(\{[^\n]+\});/);const settings=s?JSON.parse(s[1]):{};const report=snowEntry(id,SNOW_VAIL[id],snowTime(d.LastUpdatedText),[{name:settings.UseSummitSnowReadings?'Summit reporting':'Resort reporting station',locationsNote:settings.UseSummitSnowReadings?'Summit snow readings; separate base station not supplied':'Measuring elevation not supplied',overnight:snowVal(d.OvernightSnowfall?.Inches),last24:snowVal(d.TwentyFourHourSnowfall?.Inches),last48:snowVal(d.FortyEightHourSnowfall?.Inches),last7:snowVal(d.SevenDaySnowfall?.Inches),base:snowVal(d.BaseDepth?.Inches),season:snowVal(d.CurrentSeason?.Inches),storm:snowVal(d.StormTotal?.Inches)}],{forecast:parseVailForecast(html)});
+export function parseVailSnow(html,id){const m=html.match(/FR\.snowReportData\s*=\s*(\{[^\n]+\});/);if(!m)throw Error('Snow report data not supplied');const d=JSON.parse(m[1]),s=html.match(/FR\.snowReportSettings\s*=\s*(\{[^\n]+\});/);const settings=s?JSON.parse(s[1]):{};const report=snowEntry(id,SNOW_VAIL[id],snowTime(d.LastUpdatedText),[{name:settings.UseSummitSnowReadings?'Summit reporting':'Resort reporting station',locationsNote:settings.UseSummitSnowReadings?'Summit snow readings; separate base station not supplied':'Measuring elevation not supplied',overnight:snowVal(d.OvernightSnowfall?.Inches),last24:snowVal(d.TwentyFourHourSnowfall?.Inches),last48:snowVal(d.FortyEightHourSnowfall?.Inches),last7:snowVal(d.SevenDaySnowfall?.Inches),base:snowVal(d.BaseDepth?.Inches),season:snowVal(d.CurrentSeason?.Inches),storm:snowVal(d.StormTotal?.Inches)}],{forecast:parseVailForecast(html,new Date(),id)});
  if(id==='northstar')report.writtenSnow=northstarWrittenSnow(html,report);
  return report;
 }
@@ -96,7 +97,7 @@ export async function fetchSnowReports(fetchText){
   try{html=await fetchText(url);return [parseVailSnow(html,id)]}
   catch{
    const report=fail(id,url);
-   if(html){report.forecast=parseVailForecast(html);if(id==='northstar')report.writtenSnow=northstarWrittenSnow(html);}else report.forecast={writtenCheck:{status:'source-unavailable',checkedAt:new Date().toISOString()}};
+   if(html){report.forecast=parseVailForecast(html,new Date(),id);if(id==='northstar')report.writtenSnow=northstarWrittenSnow(html);}else report.forecast={writtenCheck:{status:'source-unavailable',checkedAt:new Date().toISOString()}};
    return [report];
   }
  }), (async()=>{try{const c=JSON.parse(await fetchText('https://v4.mtnfeed.com/resorts/palisades-tahoe.json'));if(!c.resortIds?.includes(61)||!c.bearerToken)throw Error();const u=new URL('https://mtnpowder.com/feed/v3.json');u.searchParams.set('bearer_token',c.bearerToken);u.searchParams.append('resortId[]','61');return parsePalisadesSnow(JSON.parse(await fetchText(u.href)))}catch{return [fail('palisades',SNOW_PAL),fail('alpine',SNOW_PAL)]}})(), fetchRoseSnow(fetchText).then(r=>[r])]);
