@@ -390,7 +390,7 @@ test('opening issue sibling survives rotation and later dated forecasts stay sep
  const show=grid=>app.run(`(()=>{const grid=${JSON.stringify(grid)};return wxExpectedSoFar({grid},wxOriginal(grid))})()`);
  assert.match(show(r),/1″.*Original issue/);
  const without={...r,history:r.history.filter(h=>h.eventId!=='another')};
- assert.match(show(without),/Original within-storm amounts not archived.*Separate pre-storm forecast.*4″/);
+ assert.match(show(without),/Original total to date unavailable.*Separate pre-storm forecast.*4″/);
  const noEarly={...without,history:without.history.filter(h=>h.issue!==at(1))};
  assert.doesNotMatch(show(noEarly),/Separate pre-storm forecast|4″/);
  assert.doesNotMatch(show({...noEarly,history:[...noEarly.history,{...sibling,key:'wrong'}]}),/1″/);
@@ -410,4 +410,17 @@ test('unrounded opening grid recovers a lost interval index only with a complete
  const next=await fetchForecastBand(db,feed(1,3,[warning]),'upper',now+hour);
  const recovered=next.reports[0].history.find(e=>e.issue===at(0));
  assert.equal(recovered.windows.find(w=>w.end===at(24)).inches,0.3);
+});
+
+test('Kirkwood legacy day minus exact prior advisory plus adjacent day uses one issue only',async()=>{
+ const app=page({now:at(75)});await app.settle();
+ const period=(a,b,inches)=>({start:at(a),end:at(b),inches});
+ const full=period(18,114,119.7),base={id:'kirkwood',key:'STO/91/62/8583',band:'upper',issue:at(3),original:full,start:full.start,end:full.end,eventId:'storm',windows:[full,period(12,36,11.4),period(36,60,44.4),period(60,84,38.3)]};
+ const advisory={...base,eventId:'advisory',original:null,windows:[period(12,18,1.9)]};
+ const run=history=>app.run(`(()=>{const r={id:'kirkwood',band:'upper',office:'STO',x:91,y:62,gridElevationFt:8583,history:${JSON.stringify(history)}};const w=wxOriginalElapsed(r,r.history[0],Date.now());return w&&{...w,html:wxWindowCell(r,w)}})()`);
+ const result=run([base,advisory]);
+ assert.equal(result.inches,53.9);assert.equal(result.end,at(60));
+ assert.match(result.html,/≈ 53.9″.*Subtract before onset.*±0.15″/);
+ for(const change of [{issue:at(4)},{key:'STO/91/63/8268'},{windows:[period(13,18,1.9)]},{windows:[period(12,18,1.9),period(12,18,2)]}])assert.equal(run([base,{...advisory,...change}]),null);
+ assert.equal(run([{...base,windows:[full,period(12,36,11.4),period(37,60,44.4)]},advisory]).inches,9.5);
 });

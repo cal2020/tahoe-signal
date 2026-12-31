@@ -5620,6 +5620,38 @@ function wxOriginal(r){
 }
 // Match the earliest pre-storm issue and its exact event and grid. No
 // subtraction of a newer remaining forecast from an old full storm total.
+// Legacy archives sometimes preserved a day and its pre-warning portion.
+// Subtract only an exact shared-start prefix, then join adjacent whole periods.
+// Each displayed source amount is rounded to 0.1 inch. Carry that uncertainty.
+function wxJoinForecastWindows(entries,original,cutoff){
+ const start=Date.parse(original.original.start),limit=Math.min(cutoff,Date.parse(original.original.end));
+ const byWindow=new Map();
+ for(const e of entries)for(const w of e.windows||[]){
+  if(!wxNumber(w)||Date.parse(w.end)>limit||Date.parse(w.end)<start||Date.parse(w.start)<Date.parse(original.issue))continue;
+  const key=Date.parse(w.start)+'/'+Date.parse(w.end);
+  if(byWindow.has(key)&&byWindow.get(key).inches!==w.inches)return null;
+  byWindow.set(key,w);
+ }
+ const sums=new Map([[start,{inches:0,parts:[]}]]);
+ for(const w of [...byWindow.values()].sort((a,b)=>Date.parse(a.end)-Date.parse(b.end))){
+  const a=Date.parse(w.start),b=Date.parse(w.end);
+  if(b<=start)continue;
+  let prev=sums.get(a);
+  if(a<start){
+   const pre=byWindow.get(a+'/'+start);
+   if(!pre||pre.inches>w.inches)continue;
+   prev={inches:-pre.inches,parts:[{...pre,subtract:true}]};
+  }
+  if(!prev)continue;
+  const next={inches:Math.round((prev.inches+w.inches)*10)/10,parts:[...prev.parts,w]};
+  const other=sums.get(b);
+  if(other&&Math.abs(other.inches-next.inches)>(other.parts.length+next.parts.length)*0.05+1e-8)return null;
+  if(!other||next.parts.length<other.parts.length)sums.set(b,next);
+ }
+ const end=Math.max(...sums.keys()),best=sums.get(end);
+ if(best.parts.length<2||best.inches>original.original.inches+(best.parts.length+1)*0.05)return null;
+ return {...best,start:original.original.start,end:new Date(end).toISOString()};
+}
 function wxOriginalElapsed(r,original,cutoff){
  if(!original||!Number.isFinite(cutoff)||original.original.disputed)return null;
  const bounds=original.original,start=Date.parse(bounds.start),end=Date.parse(bounds.end);
@@ -5627,7 +5659,10 @@ function wxOriginalElapsed(r,original,cutoff){
  // The same grid issue can also have exact windows saved under another alert.
  const entries=wxEntries(r).filter(e=>e.key===wxGridKey(r)&&e.id===r.id&&Date.parse(e.issue)===Date.parse(original.issue));
  const windows=entries.flatMap(e=>e.windows||[]).filter(w=>wxNumber(w)&&Date.parse(w.start)===start&&Date.parse(w.end)<=Math.min(end,cutoff)).sort((a,b)=>Date.parse(b.end)-Date.parse(a.end));
- const w=windows[0];if(!w)return null;
+ const w=windows[0];
+ const joined=wxJoinForecastWindows(entries,original,cutoff);
+ if(joined&&(!w||Date.parse(joined.end)>Date.parse(w.end)))return joined;
+ if(!w)return null;
  const variants=wxIssueWindowValues(entries,original.issue,w);
  return variants.length>1?{...w,disputed:true,variants}:variants.length===1?w:null;
 }
@@ -5659,7 +5694,10 @@ function wxExpectedSoFar(c,original){
  if(cutoff<start)return wxSmall('Warning has not begun');
  const asOf=wxSmall((now>end?'Warning end · ':'Check time · ')+dateTime(new Date(cutoff).toISOString()));
  const w=wxOriginalElapsed(r,original,cutoff);
- if(!w)return wxSmall(original.original.disputed?'Original issue disputed':'Original within-storm amounts not archived','wx-faded')+asOf+(original.original.disputed?'':wxEarlierForecastPeriod(r,original,cutoff));
+ if(!w){
+  const separate=original.original.disputed?'':wxEarlierForecastPeriod(r,original,cutoff);
+  return wxSmall(original.original.disputed?'Original issue disputed':separate?'Original total to date unavailable':'Original within-storm amounts not archived','wx-faded')+asOf+separate;
+ }
  const current=wxWindowCell(r,w,'Original issue · '+wxTime(original.issue),false)+asOf+(Date.parse(w.end)<cutoff?wxSmall('Through last complete archived interval; later hours excluded'):'');
  // A 24h-only widget must never freeze the elapsed forecast at its issue time.
  // Keep an earlier storm-report cutoff separately, without interpolating.
@@ -5672,6 +5710,10 @@ function wxExpectedSoFar(c,original){
 
 }
 function wxWindowCell(r,w,caption='',compare=true){
+ if(w?.parts?.length){
+  const detail=w.parts.map(p=>wxSmall((p.subtract?'Subtract before onset · ':'Add · ')+wxInches(p.inches)+' · '+wxPeriod(p))).join('');
+  return '<strong>≈ '+esc(wxInches(w.inches))+'</strong>'+wxSmall(caption)+wxSmall(wxPeriod(w))+'<details><summary>How calculated</summary>'+detail+wxSmall('Same forecast issue · rounding up to ±'+(w.parts.length*0.05).toFixed(2)+'″')+'</details>';
+ }
  if(w?.disputed)return wxSmall('Disputed · same issue','wx-flag')+wxSmall(caption)+wxSmall(wxPeriod(w))+wxSmall((w.variants||[]).map(v=>wxInches(v.inches)+(v.capturedAt?' · checked '+dateTime(v.capturedAt):'')).join(' / '));
  if(!wxNumber(w)&&w?.knownHours>0&&Number.isFinite(w.knownInches)){
   const hours=(Date.parse(w.end)-Date.parse(w.start))/3600000;
