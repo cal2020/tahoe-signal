@@ -1297,6 +1297,14 @@ function nvHeadline(group,failed){
  if(blockage)return {label:'Closure notice · '+blockage.direction+' · '+blockage.location+' · '+blockage.lanes+caution+partial,tone:'closure',attention:true};
  if(events.some(i=>i.fullClosure)||reports.some(nvClosed)||conflict&&nvConstraint(conflict)==='Observe closure')return {label:'Closure notice'+caution+partial,tone:'closure',attention:true};
  const vehicle=events.some(i=>i.vehicleOnly)?' · Check vehicle limits':'';
+ // Do not call a conflicting partial-lane report a confirmed highway
+ // closure. Still treat the possibility of a full blockage as a travel
+ // constraint until an official update resolves the lane discrepancy.
+ const uncertain=events.find(i=>i.passageUnverified);
+ if(uncertain){
+  const chain=reports.some(nvChains)||!!conflict;
+  return {label:'Possible full blockage · '+[uncertain.direction,uncertain.location].filter(Boolean).join(' · ')+' · lane reports differ · verify passage'+(chain?' · Chain notice'+caution:'')+partial+vehicle,tone:chain?'chains':'advisory',attention:true,passageUnverified:true};
+ }
  const lane=events.find(i=>i.location&&i.lanes&&!i.ramp)||events.find(i=>i.location&&i.direction&&!i.ramp);
  const detail=lane?' · '+lane.direction+' · '+lane.location+(lane.lanes?' · '+lane.lanes:/partially blocking/i.test(lane.description)?' · partial blockage':''):'';
  if(reports.some(nvChains)||conflict)return {label:'Chain notice'+caution+(events.length?' · incident'+detail:'')+partial+vehicle,tone:'chains',attention:true};
@@ -1632,7 +1640,7 @@ function renderTodayRoads(roads){
  const ca=overviewRoads(roads).map(r=>({name:info[r.id].label+(['80','50'].includes(r.id)?' · CA':''),tone:r.status,label:roadStatusLabel(r),road:r}));
  const routes=[...ca,...nevada],known=routes.filter(r=>!['unavailable','loading'].includes(r.tone));
  const restricted=routes.filter(r=>['closure','hold','chains','advisory'].includes(r.tone));
- const urgent=restricted.some(r=>r.tone==='closure'||r.tone==='hold');
+ const urgent=restricted.some(r=>r.tone==='closure'||r.tone==='hold'||r.passageUnverified);
  const groups=new Map();
  for(const r of routes){
   if(r.tone==='clear')continue;
@@ -1648,6 +1656,7 @@ function renderTodayRoads(roads){
   const different=/reports differ/i.test(r.label)?' · reports differ':'';
   let heading=r.tone==='closure'?'Closure reported'+different:r.tone==='hold'?'Traffic held'+different:r.tone==='chains'?(r.label.match(/\bR-[123]\b/)?.[0]||'Chains')+different:r.tone==='unavailable'?'Unknown':r.label;
   if(r.route&&r.tone==='chains'&&r.label.includes('unknown'))heading=r.label;if(r.route&&(['unavailable','advisory'].includes(r.tone)||r.tone==='report'&&r.incidentUnverified))heading=r.brief;
+  if(r.passageUnverified)heading=r.brief;
   if(!compactGroups.has(heading))compactGroups.set(heading,[]);
   compactGroups.get(heading).push(r.name);
  }
@@ -2426,7 +2435,7 @@ function returnDriveNote(day,area,base){
  const roads=tripCorridors(area,base,tripChoices.approach);
  if(!roads.length)return 'Choose an approach to check roads first.';
  const gate=tripRoadGate(roads,area);
- if(gate.startsWith('Closure or hold reported'))return 'Return estimate withheld. '+gate.split('. ')[0]+'. Check the affected segment.';
+ if(tripPassageBlocked(gate))return 'Return estimate withheld. '+gate.split('. ')[0]+'. Check the affected segment.';
  const connection=returnConnectionProblem(day,area,base,leave,lot,target);
  if(connection)return 'Return estimate withheld. '+connection;
  const end=leave+(Number(b.returnDrive)+Number(b.returnDelay))*60000;
@@ -2564,8 +2573,9 @@ function valleyMarkup(roads){
   (notice?notice.report.split('\n').map(line=>'<p>'+esc(line.replace(/^\*\*For (\w+bound) Traffic:/i,'$1 ·'))+'</p>').join(''):'')+
   '<a class="textlink" href="https://roads.dot.ca.gov/?roadnumber='+id+'" target="_blank" rel="noopener">Check Caltrans '+esc(info[id].label)+'</a>').join('')+'</section>';
 }
+function tripPassageBlocked(gate){return /^(?:Closure or hold reported|Passage unverified on)\b/.test(gate)}
 function tripRoadGate(roads,area){
- const urgent=[],unverified=[],controls=[];
+ const urgent=[],unverified=[],controls=[],passage=[];
  const nv=supplementalState.nevada;
  for(const id of roads){
   if(Object.hasOwn(info,id)){
@@ -2583,7 +2593,8 @@ function tripRoadGate(roads,area){
    const g=id==='SR-88'?nv?.data?.approach88:nv?.data?.groups?.find(x=>x.route===id),fail=nv?.failed||!mapFresh(nv?.data?.retrievedAt,30),h=nvHeadline(g,fail),name=id+' NV';
    const vehicle=nvActiveEvents(g,fail).some(i=>i.vehicleOnly)||(g?.segments||[]).some(r=>!nvStale(r)&&vehicleNotices({report:[r.status,...(r.secondary||[])].join(' ')}).length);
    if(h.tone==='closure')urgent.push(name);
-   if(vehicle||['chains','advisory','report'].includes(h.tone))controls.push(name+(vehicle?' (check vehicle limits and exceptions)':''));
+   if(h.passageUnverified)passage.push(name+' ('+h.label+')');
+   if(vehicle||['chains','advisory','report'].includes(h.tone)&&!h.passageUnverified)controls.push(name+(vehicle?' (check vehicle limits and exceptions)':''));
    if(fail||!g?.segments?.length||g.segments.some(r=>nvStale(r)||nvUnknown(r))||g?.incidentsAt!==undefined&&!nvIncidentCoverage(g,fail).complete){const listed=nvListedHeadline(g,fail),traffic=nvTrafficCaution(g,fail).replace(/^ · /,'');const reasons=[listed?.label,traffic].filter(Boolean);unverified.push(name+(reasons.length?' ('+reasons.join('; ')+')':''))}
   }
  }
@@ -2593,7 +2604,7 @@ function tripRoadGate(roads,area){
   else controls.push(name+' (check direction)');
  }
  if(!roads.length)return 'Choose an approach to check the road corridors.';
- return [...(urgent.length?['Closure or hold reported on '+urgent.join(', ')+'. Verify the exact segment; do not assume passage.']:[]),...(controls.length?['Restrictions or advisories: '+controls.join(', ')+'.']:[]),...(unverified.length?['Unverified coverage: '+unverified.join(', ')+'.']:[]),...(!urgent.length&&!controls.length&&!unverified.length?['No closure flagged in tracked reports; connecting roads and future conditions are unverified.']:[])].join(' ');
+ return [...(urgent.length?['Closure or hold reported on '+urgent.join(', ')+'. Verify the exact segment; do not assume passage.']:[]),...(passage.length?['Passage unverified on '+passage.join(', ')+'. Confirm the possible full blockage with Nevada 511 before travel.']:[]),...(controls.length?['Restrictions or advisories: '+controls.join(', ')+'.']:[]),...(unverified.length?['Unverified coverage: '+unverified.join(', ')+'.']:[]),...(!urgent.length&&!passage.length&&!controls.length&&!unverified.length?['No closure flagged in tracked reports; connecting roads and future conditions are unverified.']:[])].join(' ');
 }
 const shuttleRead={data:null,pending:null,at:0,failed:false};
 async function loadShuttleTimetable(force=false){
@@ -2760,10 +2771,10 @@ function decisionPanel(area,base,day,roads,parking,weather,basis,report){
 
  const blocked=basis.mode==='shut'||basis.conditional||['Skiing closed','Selected mountain closed','Lodge-side closed','Conditional opening','Lot unavailable','Check access','Drop-off only'].includes(parking.badge);
  const blizzard=weather.alerts?.some(a=>/blizzard warning/i.test(a));
- const roadGate=tripRoadGate(legs,area),roadBlocked=/^Closure or hold reported/.test(roadGate);
+ const roadGate=tripRoadGate(legs,area),roadBlocked=tripPassageBlocked(roadGate);
  const returnProblem=area==='heavenly'&&['stage','boulder'].includes(base)&&tripChoices.returnPickup?kingsburyCheck(base,day,basis,blocked).reason:
   castlePeakSelected(area,base)?castlePeakCheck(day,basis,blocked).reason:'';
- const advice=wasOffline?'Ski-time estimate withheld. Wait for the connection and source checks to resume.':parking.badge==='Drop-off only'?'Ski-time estimate withheld. '+kirkwoodParkingWarning:blocked?'No confirmed ski access. Resolve the closure or access issue first.':blizzard||roadBlocked?'Ski-time estimate withheld. '+(blizzard?'A Blizzard Warning applies to the selected day. Check NWS travel guidance. ':'A closure or hold is reported on a tracked road. ')+'Do not assume passage; confirm conditions before leaving.':returnProblem?'Ski-time estimate withheld. '+returnProblem:skiBudget(day,legs);
+ const advice=wasOffline?'Ski-time estimate withheld. Wait for the connection and source checks to resume.':parking.badge==='Drop-off only'?'Ski-time estimate withheld. '+kirkwoodParkingWarning:blocked?'No confirmed ski access. Resolve the closure or access issue first.':blizzard||roadBlocked?'Ski-time estimate withheld. '+(blizzard?'A Blizzard Warning applies to the selected day. Check NWS travel guidance. ':roadGate.startsWith('Passage unverified on')?'Possible full blockage on a tracked road; lane reports differ. ':'A closure or hold is reported on a tracked road. ')+'Do not assume passage; confirm conditions before leaving.':returnProblem?'Ski-time estimate withheld. '+returnProblem:skiBudget(day,legs);
  const summary=decisionSummary(area,base,day,legs,parking,weather,basis,report,advice);
  return '<article class="card trip-box" data-refresh-anchor="trip-readiness"><h3>Trip readiness · today’s evidence</h3>'+(lakeShoreOptions(area,base)||'<p class="trip-road-gate">'+esc(roadGate)+'</p>')+parkedReturn(area,base,day,basis,blocked||blizzard||roadBlocked)+'<h4>Personal timing estimates</h4><ul class="trip-timing-list">'+advice.split(' • ').map(line=>'<li>'+esc(line)+'</li>').join('')+'</ul><button class="btn light" data-pin-trip="'+esc(summary)+'" data-legs="'+esc(legs.join(','))+'">Save for comparison on this device</button>'+
  (items.length?'<details data-check-road="history"><summary>Compare '+items.length+' saved checks · historical only</summary>'+items.map(x=>'<p><strong>'+esc(dateTime(x.at))+' · Shared roads '+esc(legs.filter(r=>x.legs.includes(r)).join(', ')||'none modeled')+'</strong><br>'+esc(x.text)+'</p>').join('')+'<button class="textlink" data-clear-trip>Clear comparisons</button></details>':'')+'</article>';
