@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {nearbyOperatingDate,parseVailDatedClosures,parseOperationsRSS,parseRelayDatedClosure,mergeOperatingNotices,verifiedSkiClosures} from '../worker/lift-terrain.js';
+import {nearbyOperatingDate,parseVailDatedClosures,parseOperationsRSS,parseRelayDatedClosure,parseRelayReopening,mergeOperatingNotices,verifiedSkiClosures} from '../worker/lift-terrain.js';
 import {withOperatingAccess} from '../worker/ski-day.js';
 import {fetchChpIncidents,parseChpDispatch,reconcileChpHistory} from '../worker/chp.js';
 import {northstarWrittenSnow} from '../worker/written-snow.js';
@@ -62,4 +62,14 @@ test('six official closures suppress raw trail percentages in the primary displa
 test('weather blog additional forecast and observed storm amount remain independent',()=>{
  const xml='<rss><item><title>Wet Wednesday Morning (Closed)</title><link>https://blog.palisadestahoe.com/weather/wet-wednesday-morning-closed/</link><pubDate>Wed, 30 Dec 2026 16:45:58 GMT</pubDate><content:encoded><![CDATA[If the Friday storm doesn’t completely miss us, we could see additional snowfall of around 30–40 inches near the base after we change back to snow on Wednesday, 40–50 inches near mid-mountain, and 50–60 inches up top by Saturday morning.]]></content:encoded></item></rss>';
  const r=palisadesWeatherRSS(xml,now);assert.equal(r.projection.kind,'additional');assert.deepEqual(r.projection.tiers,[[30,40],[40,50],[50,60]]);
+});
+
+test('Heavenly dated reopening is a conditional intention, not a confirmed opening or cancellation of yesterday’s closure',()=>{
+ const src='https://lists.merlins.org/archives/hvconditions/2026-December.txt';
+ const mb='From ops@example.test Wed Dec 30 17:34:23 2026\nMessage-ID: <reopen@example.test>\nDate: Wed, 30 Dec 2026 17:34:23 -0800\n\nHeavenlyConditions - 5:30PM | MTN UPDATE: Heavenly will reopen Thursday Dec. 31. Weather may impact operations.\n';
+ const plans=parseRelayReopening(mb,'heavenly',src,now);
+ assert.equal(plans.length,1);assert.equal(plans[0].date,'2026-12-31');
+ assert.equal(plans[0].status,'conditional');assert.equal(plans[0].openingTime,null);
+ assert.equal(parseRelayReopening(mb,'heavenly',src,now+86400000)[0].date,'2026-12-31');
+ assert.equal(parseRelayReopening(mb,'heavenly',src,now+2*86400000).length,0);
 });

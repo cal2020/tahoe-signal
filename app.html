@@ -395,7 +395,8 @@ html{scroll-padding-top:145px}
 @media(max-height:540px){.wx-table.wx-periods th[scope=row]{position:static}}
 
 @media(max-width:760px){.wx-grid td:last-child{min-width:0;grid-column:1/-1}}
-.ski-context{border:1px solid var(--line);background:var(--card,#f6faf8);border-radius:14px;padding:13px 15px;margin:10px 0 14px;line-height:1.45;font-size:14px}.ski-context small{display:block;font-size:13px;margin-top:5px}.ski-numbers{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(133px,100%),1fr));gap:6px 14px;margin:6px 0}.ski-numbers strong{font-size:18px;color:var(--ink,#143a2c)}.ski-context .textlink{padding:0;margin-top:5px}</style><style>
+.ski-context{border:1px solid var(--line);background:var(--card,#f6faf8);border-radius:14px;padding:13px 15px;margin:10px 0 14px;line-height:1.45;font-size:14px}.ski-context small{display:block;font-size:13px;margin-top:5px}.ski-numbers{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(133px,100%),1fr));gap:6px 14px;margin:6px 0}.ski-numbers strong{font-size:18px;color:var(--ink,#143a2c)}.ski-context .textlink{padding:0;margin-top:5px}.snow-revision-details{margin-top:5px;font-size:inherit;max-width:100%}.snow-revision-details summary{color:#355e48;font-weight:600;cursor:pointer;white-space:normal}.snow-revision-details[open]{padding-bottom:4px}
+</style><style>
 #routeCards>button,.trip-box,.category-report,.op-row>div,#wxHistoryRows details{min-width:0;overflow-wrap:anywhere}
 :where(button,a,input,summary,select):focus-visible{outline:3px solid #12649a;outline-offset:3px}
 @media(max-width:540px){
@@ -855,12 +856,15 @@ function snowRevisionFacts(r){
  }));
  return [...new Map(revisions.map(d=>[JSON.stringify(d),d])).values()];
 }
-function writtenSnowMarkup(r,failed=snowFocusFailed){
+function writtenSnowMarkup(r,failed=snowFocusFailed,compact=false){
  const w=r?.writtenSnow;
  const revisions=snowRevisionFacts(r).map(d=>wxSmall('Same report timestamp discrepancy · '+d.station+' · '+({overnight:'overnight',sinceLiftsClosed:'since lifts closed',last24:'24h',last48:'48h',last7:'7d',storm:'storm total',base:'depth'})[d.field]+': earlier '+snowValue(d.earlier)+' vs latest '+snowValue(d.latest)+' · '+dateTime(d.issuedAt),'wx-older')).join('');
- const historical=(r?.historicalRevisions||[]).flatMap(h=>snowRevisionFacts({...h.latest,sameStampRevisions:h.earlier})).map(d=>wxSmall('Historical same-timestamp revision · '+d.station+' · '+(d.field==='last24'?'24h':d.field)+': '+wxInches(d.earlier)+' → '+wxInches(d.latest)+' · '+dateTime(d.issuedAt),'wx-older')).join('');
+ const historicalFacts=(r?.historicalRevisions||[]).flatMap(h=>snowRevisionFacts({...h.latest,sameStampRevisions:h.earlier}));
+ const historicalRows=historicalFacts.map(d=>wxSmall('Historical same-timestamp revision · '+d.station+' · '+(d.field==='last24'?'24h':d.field)+': '+wxInches(d.earlier)+' → '+wxInches(d.latest)+' · '+dateTime(d.issuedAt),'wx-older')).join('');
+ const historical=historicalRows?'<details class="snow-revision-details"><summary>'+historicalFacts.length+' earlier snow revision'+(historicalFacts.length===1?'':'s')+'</summary>'+historicalRows+'</details>':'';
+ const wrap=body=>compact&&body&&!r?.unavailable&&r?.stations?.length?'<details class="snow-revision-details"><summary>Snow report details'+(historicalFacts.length?' · '+historicalFacts.length+' earlier revisions':'')+'</summary>'+body+'</details>':body;
  const narrative=w?.narrative?wxSmall('Undated resort prose · 24h '+wxInches(w.narrative.last24)+' · date and station unverified','wx-older')+(w.narrativeDifferences||[]).map(d=>wxSmall('⚠ Snow reports differ · undated prose '+wxInches(d.written)+' vs widget '+wxInches(d.widget)+' · '+dateTime(d.widgetIssuedAt),'wx-older')).join(''):'';
- if(!w?.reportDate)return revisions+historical+narrative;
+ if(!w?.reportDate)return wrap(revisions+(compact?historicalRows:historical)+narrative);
  // The heading can supply just a Pacific calendar date, with no issue time.
  const date=new Date(w.reportDate+'T12:00:00-08:00');
  if(!Number.isFinite(+date))return '';
@@ -872,7 +876,7 @@ function writtenSnowMarkup(r,failed=snowFocusFailed){
   const period=({last12:'12h',last24:'24h',last7:'7d'})[d.field]||'Amount';
   return wxSmall(reason+' · '+period+' written '+wxInches(d.written)+' vs widget '+wxInches(d.widget),'wx-older')+wxSmall(d.widgetIssuedAt?'Widget issued '+dateTime(d.widgetIssuedAt)+(d.widgetStation?' · '+d.widgetStation:''):'','wx-older');
  }).join('');
- return revisions+historical+narrative+wxSmall((prior?'Prior written report':'Written report')+' · '+stamp+(w.station?' · '+w.station:''),prior?'wx-older':'')+wxSmall(amounts)+notes;
+ return wrap(revisions+(compact?historicalRows:historical)+narrative+wxSmall((prior?'Prior written report':'Written report')+' · '+stamp+(w.station?' · '+w.station:''),prior?'wx-older':'')+wxSmall(amounts)+notes);
 }
 function resortForecastMarkup(r){
  const f=r?.forecast,w=f?.widget,n=f?.narrative;
@@ -1860,7 +1864,9 @@ function decisionPanel(area,base,day,roads,parking,weather,basis,report){
  const prior=load('skiDecisions',[]),items=Array.isArray(prior)?prior.filter(x=>typeof x?.text==='string'&&Array.isArray(x.legs)).slice(0,5):[];
 
  const blocked=basis.mode==='shut'||basis.conditional||['Skiing closed','Lot unavailable','Check access'].includes(parking.badge);
- const advice=blocked?'No confirmed ski access. Resolve the closure or access issue first.':skiBudget(day,legs);
+ const blizzard=weather.alerts?.some(a=>/blizzard warning/i.test(a));
+ const roadGate=tripRoadGate(legs,area),roadBlocked=/^Closure or hold reported/.test(roadGate);
+ const advice=blocked?'No confirmed ski access. Resolve the closure or access issue first.':blizzard||roadBlocked?'Ski-time estimate withheld. '+(blizzard?'A Blizzard Warning applies to the selected day. Check NWS travel guidance. ':'A closure or hold is reported on a tracked road. ')+'Do not assume passage; confirm conditions before leaving.':skiBudget(day,legs);
  const summary=decisionSummary(area,base,day,legs,parking,weather,basis,report,advice);
  return '<article class="card trip-box"><h3>Trip readiness · today’s evidence</h3><p class="trip-road-gate">'+esc(tripRoadGate(legs,area))+'</p>'+parkedReturn(area,base,day,basis)+'<h4>Personal timing estimates</h4><ul class="trip-timing-list">'+advice.split(' • ').map(line=>'<li>'+esc(line)+'</li>').join('')+'</ul><button class="btn light" data-pin-trip="'+esc(summary)+'" data-legs="'+esc(legs.join(','))+'">Save for comparison on this device</button>'+
  (items.length?'<details data-check-road="history"><summary>Compare '+items.length+' saved checks · historical only</summary>'+items.map(x=>'<p><strong>'+esc(dateTime(x.at))+' · Shared roads '+esc(legs.filter(r=>x.legs.includes(r)).join(', ')||'none modeled')+'</strong><br>'+esc(x.text)+'</p>').join('')+'<button class="textlink" data-clear-trip>Clear comparisons</button></details>':'')+'</article>';
@@ -1919,9 +1925,9 @@ function tripBriefMarkup(area,base,day){
   '<a class="textlink" target="_blank" rel="noopener" href="'+esc(weather.source)+'">NWS forecast</a><p>'+esc(basis.text)+'</p>'+
   (basis.mode==='live'&&report?.lifts?.length?'<p><strong>'+liftCount(report,'Open')+'/'+report.lifts.length+' lifts open</strong> · '+liftCount(report,'Hold')+' on hold</p>':'')+
   (report?.notice?.text?'<p><strong>Resort notice</strong> · '+esc(report.notice.text.slice(0,500))+'</p><small>'+esc(dateTime(report.notice.issuedAt))+' · Check for changes before leaving.</small>':'')+
-  '<p>'+esc(dayPlanReach(area,base,basis.mode))+'</p>'+
+  '<p>'+esc(skiClosure(area,day)?'No lift-served skiing on this date.':basis.conditional?'Lift access and return connections are unconfirmed. Do not plan to cross into another ski area.':dayPlanReach(area,base,basis.mode))+'</p>'+
   (basis.mode==='live'||basis.mode==='planned'?'<p>'+esc(dayPlanRuns(area,base,basis.mode))+'</p>':'')+
-  (backups.length?'<details data-check-road="fallback"><summary>Alternatives from '+esc(lodge)+'</summary>'+backups.map(b=>'<p>'+esc(b.text)+'</p>').join('')+'</details>':'')+
+  (backups.length&&!basis.conditional&&!skiClosure(area,day)?'<details data-check-road="fallback"><summary>Alternatives from '+esc(lodge)+'</summary>'+backups.map(b=>'<p>'+esc(b.text)+'</p>').join('')+'</details>':'')+
   '<div class="op-actions"><button type="button" data-trip-lifts class="btn light">Lifts &amp; terrain</button><button type="button" class="textlink" data-go="resort/'+area+'">Mountain report</button></div></article></div>'+
   '<div><article class="card trip-box"><div class="eyebrow">Roads now</div><h2>Approach to '+esc(lodge)+'</h2>'+tripTravelTime(day)+'<p class="op-note">These are current reports for selected corridors. Check the segments and direction for your drive. Other connecting roads may be unmonitored.</p>'+
   (roads.includes('89')&&tripChoices.approach!=='lake'?'<p>Truckee approach uses northern SR-89. Emerald Bay and Bliss are south of the ski access turnoffs. Check each restriction’s location.</p>':'')+
@@ -2084,7 +2090,7 @@ function trailFeedNote(r){
 function renderSkiSummary(){
  const o=liftView.overall,closed=Object.keys(liftAreas).filter(todaySkiClosure);
  const allClosed=closed.length===Object.keys(liftAreas).length;
- const warning=(closed.length?'<div class="notice"><strong>'+'Closed today · '+closed.length+'/6 resorts</strong><p>'+esc(closed.map(id=>liftAreas[id]).join(', '))+'</p>'+(allClosed?'<p><strong>No publicly accessible ski terrain.</strong> Official closures override published lift and trail inventory.</p>':'<p>Counts below describe dated feed observations, not current availability.</p>')+'</div>':'')+upcomingOperatingMarkup();
+ const warning=(closed.length?'<div class="notice"><strong>'+'Closed today · '+closed.length+'/6 resorts</strong><p>'+esc(closed.map(id=>liftAreas[id]).join(', '))+'</p>'+(allClosed?'<p><strong>No publicly accessible ski terrain.</strong> At these six resorts, official closures override published lift and trail inventory.</p>':'<p>Counts below describe dated feed observations, not current availability.</p>')+'</div>':'')+upcomingOperatingMarkup();
  for(const id of ['todaySkiDay','mountainSkiDay','allSkiDay']){
   const el=tsq('#'+id);if(!el)continue;
   el.hidden=!o&&!warning;if(!o){el.innerHTML=warning;continue;}
@@ -2601,7 +2607,7 @@ function updateOperatingNotices(d){
 }
 function operatingSource(c){return '<a class="textlink" href="'+esc(c.source)+'" target="_blank" rel="noopener">'+(c.relayed?'Relayed report':'Official notice')+'</a>'}
 function upcomingOperatingHeads(){return [dayPlanToday(),dayPlanShift(dayPlanToday(),1)].flatMap(day=>Object.keys(liftAreas).map(area=>{const c=skiClosure(area,day)||skiConditional(area,day);return c?{...c,area}:null}).filter(Boolean)).filter(c=>c.date!==dayPlanToday()||c.status==='conditional')}
-function upcomingOperatingMarkup(){const list=upcomingOperatingHeads();return list.length?'<div class="notice"><strong>Operating outlook</strong>'+list.map(c=>'<p><b>'+esc(liftAreas[c.area])+' · '+esc(dayPlanLabel(c.date))+' · '+(c.status==='conditional'?'Conditional limited opening':'Closed')+'</b><br>'+esc(c.text)+(c.parkingCancelled?' Village parking reservations cancelled.':c.parkingLimited?' Parking may be limited.':'')+' '+operatingSource(c)+'</p>').join('')+'</div>':''}
+function upcomingOperatingMarkup(){const list=upcomingOperatingHeads();return list.length?'<div class="notice"><strong>Operating outlook</strong>'+list.map(c=>'<p><b>'+esc(liftAreas[c.area])+' · '+esc(dayPlanLabel(c.date))+' · '+(c.status==='conditional'?(c.kind==='reopening'?'Reopening planned · unconfirmed':'Conditional limited opening'):'Closed')+'</b><br>'+esc(c.text)+(c.parkingCancelled?' Village parking reservations cancelled.':c.parkingLimited?' Parking may be limited.':'')+' '+operatingSource(c)+'</p>').join('')+'</div>':''}
 
 function dayPlanBases(area){const map=accessMap(area),mine=accessBase(area),own=area==='alpine'?'alpine':'';return Object.keys(map.bases).sort((a,b)=>(b===mine)-(a===mine)||(b===own)-(a===own))}
 // A reservation stops mattering once its cut-off time has passed that day.
@@ -2715,7 +2721,7 @@ const dayPlanLevels={green:'Greens',easy:'Easy blues',any:'Any run'};
 // Live lift status only speaks for the day it describes: today, or tomorrow once the resort has closed and posted its plan.
 function dayPlanBasis(area,day){
  const closure=skiClosure(area,day);if(closure)return {mode:'shut',text:closure.text,source:closure.source};
- const conditional=skiConditional(area,day);if(conditional)return {mode:'none',text:conditional.text,source:conditional.source,conditional:true};
+ const conditional=skiConditional(area,day),current=dayPlanReports()[area];if(conditional&&!(day===dayPlanToday()&&current?.lifts?.length&&!liftOlder(current)&&!current.failedRefresh&&current.lifts.some(l=>l.status==='Open')))return {mode:'none',text:conditional.text,source:conditional.source,conditional:true};
  const r=dayPlanReports()[area],a=r?dayPlanAccess(area,dayPlanBases(area)[0]):null,today=dayPlanToday(),hour=dayPlanHour(),none=why=>({mode:'none',text:why+', so this shows what each lodge depends on.'});
  if(!a)return none(day>today?'The lift plan for this day is not out yet':liftView.busy?'The lift report is still loading':'There is no current lift report');
  const when=dateTime(r.issuedAt),known=liftOlder(r);
@@ -2861,7 +2867,7 @@ function operationHeadline(id){
  const opening=posts.find(p=>p.categories?.includes('lifts')||/\b(?:ETO|opening|hold|closed for the day)\b/i.test(p.text));const items=[...new Set([posts[0],opening,posts[1]].filter(Boolean))].slice(0,2);let content='';
  if(items.length){content=items.map(p=>'<div class="op-message"><strong>'+esc(dateTime(p.publishedAt))+'</strong><p>'+esc(p.text.slice(0,1100))+'</p><small>'+esc(p.sourceLabel||'Published operations report')+(Date.now()-Date.parse(p.publishedAt)>7200000?' · Older message; not a confirmed current opening time':'')+'</small></div>').join('')}
  if(r?.notice?.text)content+='<div class="op-message"><strong>Official site notice</strong><p>'+esc(r.notice.text)+'</p><small>'+(r.notice.issuedAt?'Published '+esc(dateTime(r.notice.issuedAt)):'Publication time not supplied')+' · Checked '+esc(dateTime(r.observedAt))+'</small></div>';
- const notices=[dayPlanToday(),dayPlanShift(dayPlanToday(),1)].map(day=>skiClosure(id,day)||skiConditional(id,day)).filter(Boolean);if(notices.length)content=notices.map(c=>'<div class="op-message"><strong>'+(c.status==='conditional'?'Conditional limited opening':c.relayed?'Relayed ski closure':'Official ski closure')+' · '+esc(dayPlanLabel(c.date))+'</strong><p>'+esc(c.text)+(c.parkingCancelled?' Village parking reservations cancelled.':'')+'</p>'+operatingSource(c)+'</div>').join('')+content;
+ const notices=[dayPlanToday(),dayPlanShift(dayPlanToday(),1)].map(day=>skiClosure(id,day)||skiConditional(id,day)).filter(Boolean);if(notices.length)content=notices.map(c=>'<div class="op-message"><strong>'+(c.status==='conditional'?(c.kind==='reopening'?'Reopening planned · unconfirmed':'Conditional limited opening'):c.relayed?'Relayed ski closure':'Official ski closure')+' · '+esc(dayPlanLabel(c.date))+'</strong><p>'+esc(c.text)+(c.parkingCancelled?' Village parking reservations cancelled.':'')+'</p>'+operatingSource(c)+'</div>').join('')+content;
  if(['alpine','palisades'].includes(id)&&operationsNews){const n=operationsNews;content+='<div class="op-message"><strong>'+esc(n.title)+'</strong><p>'+esc(n.excerpt)+'</p>'+(n.observations||[]).map(v=>v.kind==='wind-gust'?'<p><strong>Measured gust '+esc(v.mph)+' mph</strong> · '+esc(v.place)+' · '+(v.observedAt?'Observed '+esc(dateTime(v.observedAt)):'Exact observation time not supplied')+' · Report published '+esc(dateTime(v.issuedAt))+'</p>':'').join('')+'<small>Official combined resort blog · Published '+esc(dateTime(n.issuedAt))+(Date.now()-Date.parse(n.issuedAt)>7200000?' · Older update; verify today’s opening plan':'')+'</small><p><a class="textlink" href="'+esc(n.source)+'" target="_blank" rel="noopener">Read full official post</a></p></div>'}
  return '<div class="op-headline"><h3>Mountain operations updates</h3>'+(content||'<p class="op-note">'+(state.resortLoadState==='loading'?'Checking operations messages…':'No current written opening update verified. A scheduled time is not a confirmed opening.')+'</p>')+'<div class="op-actions"><a class="btn light" href="'+esc(channel.url)+'" target="_blank" rel="noopener">'+esc(channel.name)+'</a><a class="textlink" href="'+esc(liftSources[id])+'" target="_blank" rel="noopener">Official lift report</a></div></div>';
 }
@@ -3963,7 +3969,7 @@ function sixAreaTable(mode='today'){
    trails='<strong class="wx-flag">Access unverified</strong>'+wxSmall((priorDay?dayPair(priorDay.trails,'trails'):t.open+'/'+t.total+' trails')+' listed open · '+wxTime(priorDay?.issuedAt||r.issuedAt),'wx-older')+wxSmall('No running lifts reported');
   }
   const newSnow=id==='rose' &&c.station?.newSnow!=null&&Date.parse(c.snow.issuedAt)<=Date.now()+300000?wxSmall('New snow '+wxInches(c.station.newSnow)+' · period unspecified',c.old?'wx-older':''):'';
-  const area=wxAreaCell(c,name)+newSnow+writtenSnowMarkup(c.snow);
+  const area=wxAreaCell(c,name)+newSnow+writtenSnowMarkup(c.snow,snowFocusFailed,true);
   const reported=key=>wxMeasured(c,key,true);
   if(full)return [area,reported('overnight'),reported('last24'),reported('last48'),reported('storm'),reported('base'),reported('last7'),wxLiftCell(id,r),trails];
   const wind=r?.lifts?.filter(l=>/wind/i.test(l.rawStatus||l.status||''))||[];
