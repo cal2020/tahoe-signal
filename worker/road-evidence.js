@@ -605,8 +605,11 @@ export async function fetchRoadPavement(fetchJSON,fetchText,db=null,now=Date.now
    fallback.push(source+'?t='+new Date(now).toISOString().slice(0,16).replace(/[-T:]/g,''));
   }
   const attempts=(await Promise.all([main,Promise.all(fallback.map(read))])).flat();
-  const merged=new Map();
+  const merged=new Map(),healthReports=[];
   for(const p of attempts.flatMap(a=>a.points).map(p=>stationIdentity(p,roster))){
+   // Blank surface rows can supersede the displayed observation, but cannot
+   // erase direct evidence of a sensor fault from a different format.
+   healthReports.push(p);
    const existing=merged.get(p.key);
    if(existing?.reason==='source disagreement'&&existing.observedAt===p.observedAt)continue;
    if(existing&&existing.observedAt&&existing.observedAt===p.observedAt&&existing.unavailable!==p.unavailable&&[existing.reason,p.reason].includes('sensor error')){
@@ -617,10 +620,10 @@ export async function fetchRoadPavement(fetchJSON,fetchText,db=null,now=Date.now
     merged.set(p.key,{...existing,conditions:[],surfaceF:[],unavailable:true,reason:'source disagreement'});
    }
   }
-  return {district,source,unavailable:attempts.every(a=>a.unavailable),sources:attempts.map(a=>({url:a.url,available:!a.unavailable,count:a.points.length,recentObservations:a.points.filter(p=>!p.stale).length})),points:[...merged.values()]};
+  return {district,source,healthReports,unavailable:attempts.every(a=>a.unavailable),sources:attempts.map(a=>({url:a.url,available:!a.unavailable,count:a.points.length,recentObservations:a.points.filter(p=>!p.stale).length})),points:[...merged.values()]};
  }));
  const points=districts.flatMap(d=>d.points);
- const hardware=await pavementHardwareHistory(db,points,now,roster);
+ const hardware=await pavementHardwareHistory(db,districts.flatMap(d=>[...d.healthReports,...d.points]),now,roster);
  const byKey=new Map(points.map(p=>[p.key,p]));
  const inventory=await previousEvidence(db,'pavement:inventory',points.map(p=>({key:p.key,id:p.id,route:p.route,name:p.name,lat:p.lat,lon:p.lon,district:p.district,source:p.source,observedAt:new Date(now).toISOString()})),now);
  for(const old of inventory.prior.map(p=>stationIdentity(p,roster)))if(!byKey.has(old.key)){
@@ -652,7 +655,7 @@ export async function fetchRoadPavement(fetchJSON,fetchText,db=null,now=Date.now
   const rows=parseMadisPavement(await madisRaw,points,now,roster);
   madis={...madis,unavailable:false,rows,currentTemperatureCount:rows.filter(r=>r.probes.length).length};
  }catch{}
- return {backup,madis,districts:districts.map(({points,...d})=>({...d,count:points.length})),points,historyAvailable:history.available,hardwareHistoryAvailable:hardware.available,
+ return {backup,madis,districts:districts.map(({points,healthReports,...d})=>({...d,count:points.length})),points,historyAvailable:history.available,hardwareHistoryAvailable:hardware.available,
   coverage:{current:usable.length,total:points.length,expired:points.filter(p=>p.stale).length,failed:points.filter(p=>p.unavailable&&!p.stale).length,roadsideWeather:points.filter(p=>!p.stale&&(p.airF!=null||p.precipitation)).length},
   retrievedAt:new Date(now).toISOString()};
 }
