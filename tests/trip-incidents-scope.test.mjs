@@ -49,3 +49,17 @@ test('Reno approach separates western I-80 events and preserves unknown location
  app.run("useTripOrigin('Vallejo');renderChpPanels(state.chp,true)");
  assert.doesNotMatch(get(),/outside the eastern approach/);assert.match(get(),/Monte Vista Ave/);
 });
+test('Sierra road incidents keep the CHP timestamp and camera action separate from the description',async()=>{
+ const app=page({now});await app.settle();
+ app.run("renderChp("+JSON.stringify(feed)+")");
+ const html=app.elements.get('mountainIncidents').innerHTML;
+ assert.match(html,/CHP road incidents · Sierra/);
+ assert.match(html,/Outbound Donner<span class="incident-actions"><a href="https:\/\/m.chp.ca.gov\/incident.aspx[^>]*>CHP [^<]+<\/a> <button[^>]*data-route-cameras="80"/);
+});
+test('archive wording changes and coverage boilerplate do not duplicate the same CHP notice',async()=>{
+ const app=page({now});await app.settle();
+ const line='CHP 261230TK0022 · Traffic hazard';
+ const events=[[line],['No longer listed (not confirmation of clearance) · '+line,'The previous CHP coverage warning is absent from this report. Incident clearance remains unverified.'],[line+' changed']].map((updates,i)=>({id:'50',time:now,text:'Report '+i,from:'same',to:'same',updates}));
+ const html=app.run('state.latestServerEvents='+JSON.stringify(events)+';wxRecent(false)');
+ assert.match(html,/Report 0/);assert.doesNotMatch(html,/Report 1/);assert.match(html,/Report 2/);
+});
