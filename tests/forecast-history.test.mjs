@@ -218,3 +218,52 @@ test('unattended regional discussion rotation checks each office independently, 
  assert.match(html,/href="https:\/\/forecast.weather.gov\/product.php/);
  const stale=await latestForecastSweep(db,clock+120*60000);assert.equal(stale.discussionCount,0);
 });
+
+
+test('shared history adds newly aligned windows for the same issue while preserving first observations',async()=>{
+ const db=database();
+ const first=(await fetchForecastBand(db,feed(0,1,[warning]),'upper',now)).reports[0];
+ assert.equal(first.next24.inches,4);
+ const later=(await fetchForecastBand(db,feed(0,1,[warning]),'upper',now+6*hour)).reports[0];
+ assert.equal(later.history[0].issue,at(0));assert.equal(later.history.length,1);
+ const windows=later.history[0].windows;
+ assert.equal(windows.find(w=>w.start===at(0)&&w.end===at(24)).capturedAt,at(0));
+ assert.equal(windows.find(w=>w.start===at(6)&&w.end===at(30)).capturedAt,at(6));
+ assert.equal(later.gridDisputes,undefined);assert.equal(later.stale,false);
+ assert.equal(later.history[0].original.inches,4);
+});
+
+test('same-issued exact forecast conflicts persist across retries and do not replace the earliest original',async()=>{
+ const db=database();
+ const read=(issue,amount,check)=>fetchForecastBand(db,feed(issue,amount,[warning]),'upper',now+check*hour);
+ await read(0,1,0);
+ const disputed=await read(0,2,1),r=disputed.reports[0];
+ assert.equal(disputed.historyAvailable,true);assert.equal(r.stale,true);
+ const d=r.gridDisputes.find(w=>w.start===at(12)&&w.end===at(36));
+ assert.deepEqual(d.variants.map(v=>v.inches).sort((a,b)=>a-b),[4,8]);
+ assert.equal(d.variants.find(v=>v.inches===4).capturedAt,at(0));
+ assert.equal(d.variants.find(v=>v.inches===8).capturedAt,at(1));
+ assert.equal(r.history[0].original.inches,4);
+ assert.equal((await read(0,1,2)).reports[0].stale,true);
+ const app=page({now:at(2)});await app.settle();
+ app.run('wxState.data='+JSON.stringify(disputed)+';wxState.data.retrievedAt='+JSON.stringify(at(2))+';wxState.failed=false');
+ const html=app.run('wxForecastTable(false)');
+ assert.match(html,/Same-issued snowfall forecast disputed/);
+ assert.match(html,/Disputed · same issue.*4″.*8″/s);
+ assert.match(app.run('wxHistory()'),/Disputed · same issue/);
+ const newer=await read(2,3,2),q=newer.reports[0];
+ assert.equal(q.gridDisputes,undefined);assert.equal(q.stale,false);
+ app.run('wxState.data='+JSON.stringify(newer)+';wxState.failed=false');
+ assert.equal(app.run('wxInfo("kirkwood").freshGrid'),true);
+ assert.equal(app.run('wxOriginal(wxState.data.reports[0]).original.disputed'),true);
+ assert.equal(app.run('wxPrevious(wxState.data.reports[0],wxState.data.reports[0].full)'),null);
+});
+
+test('local ledger preserves conflicting exact windows if shared history is temporarily unavailable',async()=>{
+ const app=page({now:at(1)});await app.settle();
+ const r=(await fetchForecastBand(null,feed(0,1,[warning]),'upper',now)).reports[0];
+ const next={...r,full:{...r.full,inches:8}};
+ app.run('wxRecord('+JSON.stringify({retrievedAt:at(0),reports:[r]})+');wxRecord('+JSON.stringify({retrievedAt:at(1),reports:[next]})+');wxState.data='+JSON.stringify({retrievedAt:at(1),reports:[next]})+';wxState.failed=false');
+ assert.equal(app.run('wxInfo("kirkwood").freshGrid'),false);
+ assert.match(app.run('wxForecastTable(false)'),/Same-issued snowfall forecast disputed/);
+});
