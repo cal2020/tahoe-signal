@@ -81,6 +81,20 @@ export async function runMonitor(env,fetchRoads,fetchResorts=null){
   let bulletinSources={};try{bulletinSources=JSON.parse(previousRoads[0]?.bulletin_sources||'{}')}catch{}
   const result=roadResult.value,oldRoads=new Map(previousRoads.map(r=>[r.road,{...r,status:r.verified_status||r.status,checkpointReceipts:bulletinSources[r.road]?.checkpointReceipts}])),writes=[];
   let changes=0;const failed=[],comparedRoads=new Set();
+  const expected=Array.isArray(result.expectedRoads)?MONITORED_ROADS.filter(id=>result.expectedRoads.includes(id)):[];
+  const returned=new Set(result.roads.map(r=>r.id));
+  // A valid HTTP response is not proof that the full requested scope was
+  // returned. Mark missing groups unavailable without inventing changes,
+  // replacing the last good report, or advancing its observation clock.
+  for(const id of expected.filter(id=>!returned.has(id))){
+   failed.push(id);
+   result.incomplete=[...new Set([...(result.incomplete||[]),id])];
+   result.coverage??={};result.coverage.byRoad??={};
+   result.coverage.byRoad[id]={sourceMissing:true};
+   if(oldRoads.has(id))writes.push(db.prepare("UPDATE road_state SET status='unavailable' WHERE road=?").bind(id));
+  }
+  const approach88Missing=result.approach88Expected===true&&!result.coverage?.approach88;
+  if(approach88Missing){result.coverage??={};result.coverage.approach88Missing=true;}
   for(let road of result.roads){
    if(!Object.hasOwn(CORRIDOR_NAMES,road.id))continue;
    const old=oldRoads.get(road.id);
@@ -125,7 +139,7 @@ export async function runMonitor(env,fetchRoads,fetchResorts=null){
   changes+=resortSummary.changes;
   const approach88=compareApproach88(result.coverage?.approach88,previous);
   if(approach88)result.coverage.approach88=approach88;
-  const partial=failed.length||result.incomplete?.length||resortSummary.failed.length||!!(approach88&&(!approach88.restrictionsVerified||!approach88.incidentsVerified));
+  const partial=failed.length||result.incomplete?.length||resortSummary.failed.length||approach88Missing||!!(approach88&&(!approach88.restrictionsVerified||!approach88.incidentsVerified));
   await queueSubscriberEvents(env,cfg);
   const mail=await flushOutbox(env);
   const comparisonComplete=!partial&&(!approach88||['unchanged','changed'].includes(approach88.comparison))&&MONITORED_ROADS.every(id=>comparedRoads.has(id))&&resortSummary.comparisonComplete===true;
@@ -235,13 +249,14 @@ async function recentMonitorChanges(db){
   firstSQL(db,'SELECT started,finished,status,detail FROM monitor_runs WHERE finished IS NOT NULL ORDER BY started DESC LIMIT 1')]);
  const latest=[...roads,...resorts].sort((a,b)=>b.time.localeCompare(a.time));
  if(!run)return {latest,lastRun:null,hourly,forecastSweep,retrievedAt};
- let gaps=[],gapSources={},resortGaps=[],changes=null,comparisonComplete=false,approach88=null,chpCheck=null;
+ let gaps=[],gapSources={},resortGaps=[],changes=null,comparisonComplete=false,approach88=null,approach88Missing=false,chpCheck=null;
  try{
   const d=JSON.parse(run.detail);
   gaps=MONITORED_ROADS.filter(id=>[d?.unavailableRoads,d?.incomplete].some(list=>Array.isArray(list)&&list.includes(id)));
   for(const id of gaps){
    const e=d?.coverage?.byRoad?.[id];
    const sources=[];
+   if(e?.sourceMissing===true)sources.push('Road group not returned');
    if(e?.bulletinAt===null)sources.push('Caltrans bulletin');
    if(e?.pointsVerified===false)sources.push('QuickMap checkpoints');
    if(e?.chpCovered===false)sources.push('CHP incidents');
@@ -259,6 +274,7 @@ async function recentMonitorChanges(db){
     dispatchCheck:pickCheck(d.coverage.chpDispatchCheck)};
   }
   const a=d?.coverage?.approach88;
+  approach88Missing=d?.coverage?.approach88Missing===true&&!a;
   if(a&&typeof a.report==='string'&&Number.isFinite(Date.parse(a.checkedAt)))approach88={
    checkedAt:a.checkedAt,status:a.status,report:a.report,segments:Array.isArray(a.segments)?a.segments:[],incidentsAt:a.incidentsAt||null,
    restrictionsVerified:a.restrictionsVerified===true,incidentsVerified:a.incidentsVerified===true,
@@ -268,8 +284,8 @@ async function recentMonitorChanges(db){
   resortGaps=Object.keys(RESORTS).flatMap(id=>['lifts','operations'].filter(k=>failures.includes(id+':'+k)).map(k=>id+':'+k));
   if(failures.includes('resort-sources'))resortGaps.push('resort-sources');
   if(Number.isSafeInteger(d?.changes)&&d.changes>=0)changes=d.changes;
-  comparisonComplete=run.status==='ok'&&!gaps.length&&!resortGaps.length&&changes!==null&&d?.comparisonComplete===true;
+  comparisonComplete=run.status==='ok'&&!gaps.length&&!resortGaps.length&&!approach88Missing&&changes!==null&&d?.comparisonComplete===true;
  }catch{}
  const {started,finished,status}=run;
- return {latest,lastRun:{started,finished,status,gaps,gapSources,resortGaps,changes,comparisonComplete,approach88,chpCheck},hourly,forecastSweep,retrievedAt};
+ return {latest,lastRun:{started,finished,status,gaps,gapSources,resortGaps,changes,comparisonComplete,approach88,approach88Missing,chpCheck},hourly,forecastSweep,retrievedAt};
 }

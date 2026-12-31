@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {roadSnapshot,CA_IDS,CORRIDOR_NAMES} from '../worker/road-snapshot.js';
 import {fetchChainPoints} from '../worker/observations.js';
-import {runMonitor,roadSnapshots} from '../worker/monitor.js';
+import {runMonitor,roadSnapshots,monitorAPI} from '../worker/monitor.js';
 import {pushSnapshot,pushChange} from '../worker/push.js';
 import {subscriberPayload} from '../worker/delivery.js';
 import {validatePreferences,subscriptionDefaults,eventDecision} from '../worker/subscriptions.js';
@@ -522,4 +522,71 @@ test('Dec 31 I-80 truck turnaround keeps its own checkpoint identity, source clo
  assert.equal(out.status,'chains');assert.match(app.run("routeNoticeSummary(roadDisplay(state.roads.find(r=>r.id==='80'))).lines.join(' ')"),/All truck–trailer combinations turned back.*West.*Gold Ranch/);
  assert.match(app.run("vehicleNotices(roadDisplay(state.roads.find(r=>r.id==='80'))).join(' ')"),/All truck–trailer combinations turned back/);
  assert.match(app.run("formatRoadReport('TTA · West · Gold Ranch')"),/All truck–trailer combinations turned back/);
+});
+
+
+// R11 controlled reconstruction of the five reported false transitions.
+// Dates, source outages and event IDs are replay fixtures, not recovered raw
+// historical samples. I-580 names match the independently observed catalog.
+test('R11 full scheduled receipt: suppress outage/recovery transitions, preserve genuine closure, and disclose six Nevada gaps and omitted scope',async t=>{
+ clock(t);
+ const DB=database(),ids=Object.keys(CORRIDOR_NAMES);
+ const roads=[bulletin('80','advisory','Westbound trucks must stop at Nyack'),bulletin('50','closure','Closed east of Kyburz due to spinouts'),...['88','89','267','28'].map(id=>bulletin(id))];
+ const i580=['From Eastlake Blvd to US-395-ALT','From SR-431 (Mt. Rose Hwy) to I-80','From US-395 to Eastlake Blvd','From US-395-ALT to SR-431 (Mt. Rose Hwy)'];
+ const group=(route,segments,stale)=>({route,source:'https://www.nvroads.com/roadconditions',segments:segments.map((segment,i)=>({id:route+i,segment,status:'Dry',lastUpdated:stale?'2026-12-27T19:20:00Z':now})),incidents:[],incidentsAt:now,missingStretches:[]});
+ const nvFeed=(stale=false,omit=false,omitApproach=false)=>({retrievedAt:now,groups:['I-80','US-50','SR-431','SR-207','SR-28','I-580'].filter(r=>!(omit&&r==='I-580')).map(r=>group(r,r==='I-580'?i580:[r+' section'],stale)),...(omitApproach?{}:{approach88:group('SR-88',['From California border to US-395'],stale)})});
+ const complete=chp([kingvale,applegate,johnsonPass]),offline=dispatchFeed([],['TKCC','SACC','STCC','GGCC']);
+ const check=async(feed,nv=nvFeed(),bs=roads)=>{
+  advance(DB);
+  const result=roadSnapshot(bs,checkpoints(now,allClear()),feed,nv);
+  return runMonitor({DB,MONITOR_TRIGGER:'scheduled'},async()=>({...result,expectedRoads:ids,approach88Expected:true}));
+ };
+ const receipt=async()=> (await (await monitorAPI(new Request('https://example.test/api/monitor/latest'),{DB})).json()).lastRun;
+ const browser=page({now:new Date().toISOString()});await browser.settle();
+ const render=async()=>{
+  const r=await receipt();
+  browser.run('Object.assign(state,'+JSON.stringify({latestError:false,latestLoading:false,latestCheckedAt:Date.now(),latestObserved:r.finished,latestStatus:r.status,latestGaps:r.gaps,latestGapSources:r.gapSources,latestResortGaps:r.resortGaps,latestChangeCount:r.changes,latestComparisonComplete:r.comparisonComplete,latestApproach88:r.approach88,latestApproach88Missing:r.approach88Missing,latestServerEvents:[]})+')');
+  return {r,markup:browser.run('wxRecent()')};
+ };
+ await check(complete);
+ const baseline=await roadSnapshots({DB});
+ const baselineI580=baseline.roads.find(r=>r.road==='nv:I-580');
+ assert.ok(i580.every(s=>baselineI580.report.includes(s)));
+ for(const feed of [offline,offline,complete]){
+  assert.equal((await check(feed)).changes,0,'outage or recovery may not generate a road transition');
+  const {r,markup}=await render();
+  assert.equal(r.changes,0);
+  if(feed===offline){assert.equal(r.status,'partial');assert.equal(r.comparisonComplete,false);assert.match(markup,/Archive coverage incomplete.*0 changes recorded.*Changes may be missing/s);assert.doesNotMatch(markup,/No changes in the verified archive/)}
+ }
+ assert.equal(DB.sql.prepare("SELECT COUNT(*) n FROM road_events WHERE kind='change'").get().n,0);
+ assert.equal(DB.sql.prepare('SELECT COUNT(*) n FROM email_outbox').get().n,0);
+ // Real closure during the outage must survive and create one event, not a
+ // spurious transition on each unavailable group.
+ const closed=roads.map(r=>r.id==='80'?bulletin('80','closure','Closed at Donner'):r);
+ assert.equal((await check(offline,nvFeed(),closed)).changes,1);
+ assert.equal((await check(offline,nvFeed(),closed)).changes,0);
+ const observed=(await roadSnapshots({DB})).roads.find(r=>r.road==='80');
+ assert.equal(observed.status,'closure');assert.match(observed.report,/Closed at Donner/);
+ assert.equal((await check(complete,nvFeed(),closed)).changes,0);
+ // Dec 29 zero changes while six groups have no current restriction evidence.
+ const stale=await check(complete,nvFeed(true),closed);assert.equal(stale.changes,0);
+ const partial=await render();
+ const nvGaps=partial.r.gaps.filter(id=>id.startsWith('nv:'));
+ assert.deepEqual(new Set(nvGaps),new Set(ids.filter(id=>id.startsWith('nv:'))));
+ assert.equal(partial.r.comparisonComplete,false);
+ assert.match(partial.markup,/I-580 NV.*0 changes recorded.*Changes may be missing/s);
+ assert.doesNotMatch(partial.markup,/No changes in the verified archive/);
+ // A silent whole-group omission and missing supplemental approach must
+ // be disclosed even if every other returned report is fresh.
+ const absent=await check(complete,nvFeed(false,true,true),closed);assert.equal(absent.changes,0);
+ assert.equal(absent.state,'partial');assert.ok(absent.unavailableRoads.includes('nv:I-580'));
+ const omitted=await render();
+ assert.equal(omitted.r.approach88Missing,true);assert.equal(omitted.r.approach88,null);
+ assert.deepEqual(omitted.r.gapSources['nv:I-580'],['Road group not returned']);
+ assert.match(omitted.markup,/I-580 NV.*NV-88 Kirkwood approach.*0 changes recorded.*Changes may be missing/s);
+ const saved=(await roadSnapshots({DB})).roads.find(r=>r.road==='nv:I-580');
+ assert.equal(saved.status,'unavailable');assert.equal(saved.report,baselineI580.report);assert.equal(saved.observed,baselineI580.observed);
+ assert.equal((await check(complete,nvFeed(),closed)).changes,0);
+ assert.equal(DB.sql.prepare("SELECT COUNT(*) n FROM road_events WHERE kind='change'").get().n,1);
+ assert.equal(DB.sql.prepare('SELECT COUNT(*) n FROM email_outbox').get().n,1);
 });
