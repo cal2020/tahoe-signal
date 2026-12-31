@@ -124,16 +124,16 @@ test('corridor gust and snow level use the exact current grid and only fully mat
 });
 
 import {database} from './database.mjs';
-import {captureReturnWeatherSweep,latestReturnWeatherSweep} from '../worker/pass-weather.js';
+import {captureReturnWeatherSweep,latestReturnWeatherSweep,attachReturnWeatherEvidence} from '../worker/pass-weather.js';
 const sweepAt=Date.parse('2026-12-29T04:00:00Z'),sweepLater=sweepAt+2*hour;
-const sweepFeed=({gust=32,failed=false,missingGrid=false,issue=sweepAt}={})=>async url=>{
+const sweepFeed=({gust=32,failed=false,missingGrid=false,issue=sweepAt,gridIssue=issue}={})=>async url=>{
  if(failed)throw Error('source offline');
  if(url.includes('/points/'))return {properties:{gridId:'REV',gridX:22,gridY:50}};
  if(url.includes('/alerts/'))return {features:[]};
  const updateTime=new Date(issue).toISOString(),validTime=new Date(sweepLater).toISOString()+'/PT5H';
  if(url.endsWith('/forecast/hourly'))return {properties:{updateTime,elevation:{unitCode:'wmoUnit:ft',value:7000},periods:Array.from({length:5},(_,i)=>({startTime:new Date(sweepLater+i*hour).toISOString(),endTime:new Date(sweepLater+(i+1)*hour).toISOString(),isDaytime:true,temperature:35,temperatureUnit:'F',shortForecast:'Cloudy',windSpeed:'15 mph',windDirection:'SW',probabilityOfPrecipitation:{unitCode:'wmoUnit:percent',value:10}}))}};
  if(missingGrid)throw Error('grid unavailable');
- return {properties:{updateTime,windGust:{uom:'wmoUnit:km_h-1',values:[{validTime,value:gust}]},snowLevel:{uom:'wmoUnit:m',values:[{validTime,value:1300}]}}};
+ return {properties:{updateTime:new Date(gridIssue).toISOString(),windGust:{uom:'wmoUnit:km_h-1',values:[{validTime,value:gust}]},snowLevel:{uom:'wmoUnit:m',values:[{validTime,value:1300}]}}};
 };
 test('unattended return weather rotates both passes and all 15 city points in 51 minutes with bounded requests',async()=>{
  const db=database(),seen=new Set();
@@ -173,11 +173,41 @@ test('scheduled corridor comparison uses matched windows, preserves same-issue c
  const again=outage+51*60000;
  await captureReturnWeatherSweep(db,sweepFeed({missingGrid:true,issue:again}),again);
  const recovered=await receipt(again);
- assert.equal(recovered.state,'partial');assert.equal(recovered.gustHours,0);assert.equal(recovered.comparison.matchedHours,0);
+ assert.equal(recovered.state,'disputed');assert.equal(recovered.gustHours,0);assert.equal(recovered.comparison.matchedHours,0);assert.equal(recovered.issueEvidence.gridConflict,true);
+ const newIssue=again+51*60000;await captureReturnWeatherSweep(db,sweepFeed({issue:newIssue}),newIssue);
+ const resolved=await receipt(newIssue);assert.equal(resolved.state,'reported');assert.equal(resolved.issueEvidence.gridConflict,false);
  const app=page({now:new Date(second).toISOString()});await app.settle();
  const html=app.run('returnWeatherReceipt('+JSON.stringify(r)+')');
  assert.match(html,/Scheduled check.*same-issue forecasts differ.*5\/5 matched hours revised.*known fields only/);
  assert.doesNotMatch(html,/road clear|no material changes/i);
  app.clock.now+=66*60000;
  assert.match(app.run('returnWeatherReceipt('+JSON.stringify(r)+')'),/stale.*comparison unverified/);
+});
+
+test('return weather issue high-water marks survive older feeds and constrain foreground pass decisions',async()=>{
+ const db=database(),due=sweepAt+((1+51-Math.floor(sweepAt/60000)%51)%51)*60000;
+ const first=await captureReturnWeatherSweep(db,sweepFeed({issue:sweepAt}),due);
+ const second=due+51*60000;
+ await captureReturnWeatherSweep(db,sweepFeed({issue:sweepAt-hour}),second);
+ const get=async at=>(await latestReturnWeatherSweep(db,first.group,at)).find(r=>r.id===first.id);
+ const older=await get(second);
+ assert.equal(older.state,'older-issue');assert.equal(older.comparison.hourlyRollback,true);assert.equal(older.comparison.gridRollback,true);
+ assert.equal(older.comparison.matchedHours,0);assert.equal(older.issueEvidence.issuedAt,new Date(sweepAt).toISOString());
+ const fixture={road:first.id,gridId:'REV/22,50',elevationFt:7000,issuedAt:new Date(sweepAt-hour).toISOString(),gridIssuedAt:new Date(sweepAt-hour).toISOString(),weatherScreen:{windows:[{start:second,end:second+3*hour}]}};
+ const constrained=attachReturnWeatherEvidence({passes:[fixture]},[older],second).passes[0];
+ assert.equal(constrained.unavailable,true);assert.equal(constrained.archiveConstraint.hourly,'older-issue');
+ assert.deepEqual(constrained.weatherScreen,{windows:[],reason:'forecast-history-unverified'});
+ const third=second+51*60000;
+ await captureReturnWeatherSweep(db,sweepFeed({issue:third,gridIssue:sweepAt-hour}),third);
+ const gridOnly=await get(third);assert.equal(gridOnly.state,'older-issue');assert.equal(gridOnly.comparison.hourlyRollback,false);assert.equal(gridOnly.comparison.gridRollback,true);assert.equal(gridOnly.gustHours,0);
+ const newerHourly={...fixture,issuedAt:new Date(third).toISOString()};
+ const constrainedGrid=attachReturnWeatherEvidence({passes:[newerHourly]},[gridOnly],third).passes[0];
+ assert.equal(constrainedGrid.archiveConstraint.hourly,null);assert.equal(constrainedGrid.archiveConstraint.grid,'older-issue');
+ assert.equal(constrainedGrid.unavailable,undefined);assert.equal(constrainedGrid.weatherScreen.reason,'forecast-history-unverified');
+ const newer={...newerHourly,gridIssuedAt:new Date(third).toISOString()};
+ assert.deepEqual(attachReturnWeatherEvidence({passes:[newer]},[gridOnly],third).passes[0],newer);
+ assert.deepEqual(attachReturnWeatherEvidence({passes:[{...fixture,gridId:'REV/23,50'}]},[older],second).passes[0],{...fixture,gridId:'REV/23,50'});
+ const app=page({now:new Date(third).toISOString()});await app.settle();
+ assert.match(app.run('returnWeatherReceipt('+JSON.stringify(gridOnly)+')'),/older forecast issuance returned/);
+ assert.match(app.run('passWindowMarkup('+JSON.stringify(constrainedGrid)+',Date.now())'),/No verified daylight pass window.*newer or disputed forecast issue/i);
 });
