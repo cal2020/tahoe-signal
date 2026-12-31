@@ -134,6 +134,61 @@ function stationIdentity(p,roster){
   name.includes(normalize(r.name))&&Math.abs(r.lat-p.lat)<.006&&Math.abs(r.lon-p.lon)<.006);
  return known?{...p,key:known.key,stationId:known.stationId,inventorySource:stationCatalog}:p;
 }
+// Keep the latest affirmative direct hardware decision for each known station.
+ // A blank, expired or older publication cannot undo a known fault. Store only
+ // the bounded roster, with the source observation time, not retrieval time.
+const hardwarePrefix='pavement:health:';
+const healthCandidate=(p,now)=>{
+ if(!p||p.stale||!evidenceValid(p.observedAt,now)||Date.parse(p.observedAt)>now)return null;
+ const status=['sensor error','source disagreement'].includes(p.reason)?'fault':!p.unavailable&&p.conditions?.length?'healthy':null;
+ return status?{status,observedAt:p.observedAt,source:p.source,reason:p.reason||'valid surface sensor report'}:null;
+};
+const preferHealth=(old,next)=>!old||Date.parse(next.observedAt)>Date.parse(old.observedAt)||next.observedAt===old.observedAt&&next.status==='fault'&&old.status!=='fault';
+async function pavementHardwareHistory(db,points,now,roster){
+ const values=new Map(),allowed=new Set(roster.map(r=>r.key)),candidates=new Map();
+ for(const p of points)if(allowed.has(p.key)){
+  const next=healthCandidate(p,now);if(next&&preferHealth(candidates.get(p.key),next))candidates.set(p.key,next);
+ }
+ const merge=(key,next)=>{if(allowed.has(key)&&next&&['fault','healthy'].includes(next.status)&&Number.isFinite(Date.parse(next.observedAt))&&Date.parse(next.observedAt)<=now&&preferHealth(values.get(key),next))values.set(key,next)};
+ const read=async()=>{
+  const rows=await db.prepare('SELECT cache_key,payload,observed FROM evidence_cache WHERE cache_key>=? AND cache_key<?').bind(hardwarePrefix,'pavement:health;').all();
+  if(!Array.isArray(rows?.results))throw Error('No hardware history');
+  for(const r of rows.results){
+   const next=JSON.parse(r.payload);if(next?.observedAt===r.observed)merge(r.cache_key.slice(hardwarePrefix.length),next);
+  }
+ };
+ let available=false;
+ if(db&&allowed.size)try{
+  await read();
+  const changes=[...candidates].filter(([key,next])=>preferHealth(values.get(key),next));
+  if(changes.length){
+   const writes=changes.map(([key,next])=>db.prepare(`INSERT INTO evidence_cache(cache_key,payload,observed) VALUES(?,?,?)
+    ON CONFLICT(cache_key) DO UPDATE SET payload=excluded.payload,observed=excluded.observed
+    WHERE evidence_cache.observed<excluded.observed OR
+    (evidence_cache.observed=excluded.observed AND json_extract(excluded.payload,'$.status')='fault' AND json_extract(evidence_cache.payload,'$.status')!='fault')`)
+    .bind(hardwarePrefix+key,JSON.stringify(next),next.observedAt));
+   if(db.batch)await db.batch(writes);else for(const w of writes)await w.run();
+   await read();
+  }
+  available=true;
+ }catch{}
+ for(const [key,next] of candidates)merge(key,next);
+ return {available,values};
+}
+function applyPavementHardwareHistory(points,history,now,roster){
+ const allowed=new Set(roster.map(r=>r.key));
+ for(const p of points)if(allowed.has(p.key)){
+  const known=history.values.get(p.key);
+  if(known)p.hardwareState=known;
+  const direct=healthCandidate(p,now);
+  // On a history outage do not let an alternate source compensate for absent
+  // direct hardware evidence. Never label a remembered fault as a new sample.
+  p.hardwareContinuityUnknown=!history.available&&!direct;
+  if(known?.status==='fault'&&(!direct||direct.status!=='fault'||known.observedAt!==direct.observedAt)){
+   p.conditions=[];p.surfaceF=[];p.unavailable=true;p.reason='last known Caltrans hardware fault or disagreement';
+  }
+ }
+}
 // NOAA MADIS republishes observations from the same Caltrans instruments.
  // RDT1–4 use Kelvin. Require V (passed levels 1–3); never interpret RDSTA
  // or infer traction from a temperature. Primary hardware evidence wins.
@@ -164,7 +219,8 @@ export function parseMadisPavement(text,points,now,roster=CA_PAVEMENT_ROSTER){
   const lat=Number(row[5]),lon=Number(row[7]);
   if(!row[5]||!row[7]||!Number.isFinite(lat)||!Number.isFinite(lon)||Math.abs(lat-station.lat)>.006||Math.abs(lon-station.lon)>.006)continue;
   const primary=points.find(p=>p.key===station.key);
-  const fault=primary&&(['sensor error','source disagreement'].includes(primary.reason)||primary.hardwareFault&&evidenceValid(primary.observedAt,now,60));
+  const fault=primary&&(['sensor error','source disagreement'].includes(primary.reason)||primary.hardwareState?.status==='fault'||primary.hardwareFault&&evidenceValid(primary.observedAt,now,60));
+  const historyUnknown=primary?.hardwareContinuityUnknown;
   const probes=[];
   for(let i=9;i<17;i+=2){
    if(row[i+1]!=='V'||!/^\d+(?:\.\d+)?$/.test(row[i]))continue;
@@ -175,7 +231,7 @@ export function parseMadisPavement(text,points,now,roster=CA_PAVEMENT_ROSTER){
   const prev=latest.get(id);
   if(prev?.ms>ms)continue;
   const conflict=prev?.ms===ms&&(prev.conflict||JSON.stringify(prev.probes)!==JSON.stringify(probes));
-  latest.set(id,{id,name:station.name,ms,observedAt:iso,probes,conflict,reason:fault?'Caltrans sensor fault or disagreement':conflict?'conflicting NOAA rows':now-ms>1800000?'older than 30 minutes':!probes.length?'no quality-passing temperature':'temperature only; hardware status not confirmed'});
+  latest.set(id,{id,name:station.name,ms,observedAt:iso,probes,conflict,...(fault&&primary.hardwareState?.status==='fault'?{hardwareFaultAt:primary.hardwareState.observedAt}:{}),reason:fault?'Caltrans sensor fault or disagreement':historyUnknown?'Caltrans hardware history unavailable':conflict?'conflicting NOAA rows':now-ms>1800000?'older than 30 minutes':!probes.length?'no quality-passing temperature':'temperature only; hardware status not confirmed'});
  }
  return [...latest.values()].sort((a,b)=>a.id.localeCompare(b.id)).map(({ms,conflict,probes,...r})=>({...r,probes:r.reason==='temperature only; hardware status not confirmed'?probes:[]}));
 }
@@ -209,8 +265,8 @@ export function parseArchive(text,points,now){
   }
   const duplicate=latest.get(id);
   if(duplicate?.ms===ms&&JSON.stringify(duplicate.samples)!==JSON.stringify(samples))samples.length=0;
-  const reason=!samples.length?'value missing, ambiguous or invalid':primary&&['sensor error','source disagreement'].includes(primary.reason)?'Caltrans fault':now-ms>1800000?'older than 30 minutes':'quality flag unavailable';
-  latest.set(id,{id,name,ms,observedAt:new Date(ms).toISOString(),reason,samples:reason==='Caltrans fault'?[]:samples});
+  const reason=primary&&(['sensor error','source disagreement'].includes(primary.reason)||primary.hardwareState?.status==='fault')?'Caltrans fault':primary?.hardwareContinuityUnknown?'Caltrans hardware history unavailable':!samples.length?'value missing, ambiguous or invalid':now-ms>1800000?'older than 30 minutes':'quality flag unavailable';
+  latest.set(id,{id,name,ms,observedAt:new Date(ms).toISOString(),reason,...(primary?.hardwareState?.status==='fault'?{hardwareFaultAt:primary.hardwareState.observedAt}:{}),samples:['Caltrans fault','Caltrans hardware history unavailable'].includes(reason)?[]:samples});
  }
  return [...latest.values()].sort((a,b)=>a.id.localeCompare(b.id));
 }
@@ -373,22 +429,27 @@ export function pavementEvidence(body,district,source,now=Date.now()){
  });
 }
 export async function fetchRoadPavement(fetchJSON,fetchText,db=null,now=Date.now(),roster=CA_PAVEMENT_ROSTER){
- const sourceURL=archiveURL(now);const archive=Promise.resolve().then(()=>fetchText(sourceURL)).catch(()=>null);
+ const sourceURL=archiveURL(now);
+ const archive=(async()=>{
+  let valid=null;
+  for(const minutes of [180,60]){
+   const url=new URL(sourceURL);
+   if(minutes===60)url.searchParams.set('sts',new Date(now-3600000).toISOString().slice(0,16)+'Z');
+   try{const raw=await fetchText(url.href),rows=parseArchive(raw,[],now);valid={url:url.href,raw};if(rows.length)break}catch{}
+  }
+  return valid;
+ })();
  const madisRaw=roster.length?Promise.resolve().then(()=>fetchText(madisPavementURL())).catch(()=>null):Promise.resolve(null);
  const districts=await Promise.all([3,10].map(async district=>{
   const source='https://cwwp2.dot.ca.gov/data/d'+district+'/rwis/rwisStatusD'+String(district).padStart(2,'0')+'.json';
-  const attempts=await Promise.all([source,source.replace('.json','.csv')].map(async (url,i)=>{
-   try{return {url,points:pavementEvidence(await (i?fetchText:fetchJSON)(url),district,url,now)}}catch{return {url,unavailable:true,points:[]}}
-  }));
-  if(attempts.some(a=>a.unavailable||a.points.some(p=>p.unavailable||p.stale))||
-    roster.some(r=>r.district===district&&!attempts.some(a=>a.points.some(p=>stationIdentity(p,roster).key===r.key)))){
-   const fallback=await Promise.all(['.xml','.txt'].map(async extension=>{
-    const url=source.replace('.json',extension);
-    try{return {url,points:pavementEvidence(await fetchText(url),district,url,now)}}
-    catch{return {url,unavailable:true,points:[]}}
-   }));
-   attempts.push(...fallback);
-  }
+  const read=async url=>{try{return {url,points:pavementEvidence(await (url.endsWith('.json')?fetchJSON:fetchText)(url),district,url,now)}}catch{return {url,unavailable:true,points:[]}}};
+  const main=Promise.all([source,source.replace('.json','.csv')].map(read));
+  // Hedge slow primary formats; fallback starts after 1.2s, not after the
+  // full upstream timeout. If the primary data is complete, avoid extra reads.
+  let timer;const early=await Promise.race([main,new Promise(resolve=>{timer=setTimeout(()=>resolve(null),1200)})]);clearTimeout(timer);
+  const needsFallback=!early||early.some(a=>a.unavailable||a.points.some(p=>p.unavailable||p.stale))||
+   roster.some(r=>r.district===district&&!early.some(a=>a.points.some(p=>stationIdentity(p,roster).key===r.key)));
+  const attempts=(await Promise.all([main,needsFallback?Promise.all(['.xml','.txt'].map(extension=>read(source.replace('.json',extension)))):[]])).flat();
   const merged=new Map();
   for(const p of attempts.flatMap(a=>a.points).map(p=>stationIdentity(p,roster))){
    const existing=merged.get(p.key);
@@ -403,8 +464,8 @@ export async function fetchRoadPavement(fetchJSON,fetchText,db=null,now=Date.now
   }
   return {district,source,unavailable:attempts.every(a=>a.unavailable),sources:attempts.map(a=>({url:a.url,available:!a.unavailable,count:a.points.length})),points:[...merged.values()]};
  }));
- const points=districts.flatMap(d=>d.points),usable=points.filter(p=>!p.unavailable&&!p.stale);
- const history=await previousEvidence(db,'pavement:stations',usable,now);
+ const points=districts.flatMap(d=>d.points);
+ const hardware=await pavementHardwareHistory(db,points,now,roster);
  const byKey=new Map(points.map(p=>[p.key,p]));
  const inventory=await previousEvidence(db,'pavement:inventory',points.map(p=>({key:p.key,id:p.id,route:p.route,name:p.name,lat:p.lat,lon:p.lon,district:p.district,source:p.source,observedAt:new Date(now).toISOString()})),now);
  for(const old of inventory.prior.map(p=>stationIdentity(p,roster)))if(!byKey.has(old.key)){
@@ -415,28 +476,23 @@ export async function fetchRoadPavement(fetchJSON,fetchText,db=null,now=Date.now
   const missing={...r,id:r.stationId,source:null,conditions:[],airF:null,precipitation:null,surfaceF:[],observedAt:null,reason:'expected station not listed',unavailable:true,stale:true};
   points.push(missing);byKey.set(r.key,missing);
  }
+ applyPavementHardwareHistory(points,hardware,now,roster);
+ const usable=points.filter(p=>!p.unavailable&&!p.stale);
+ const history=await previousEvidence(db,'pavement:stations',usable,now);
  for(const old of history.prior.map(p=>stationIdentity(p,roster))){
   const p=byKey.get(old.key);
   if(p?.unavailable)p.previous=old;
   else if(!p)points.push({...old,conditions:[],airF:null,precipitation:null,surfaceF:[],observedAt:null,reason:'station missing',unavailable:true,stale:true,previous:old});
  }
  let backup={source:sourceURL,rows:[],unavailable:true};
- // Retry a shorter range once if the three-hour export failed or is empty.
- const first=await archive;
- for(const minutes of [180,60]){
-  try{
-   const url=new URL(sourceURL);
-   if(minutes===60)url.searchParams.set('sts',new Date(now-3600000).toISOString().slice(0,16)+'Z');
-   const rows=parseArchive(minutes===180?first:await fetchText(url.href),points,now);
-   backup={source:url.href,rows,unavailable:false};if(rows.length)break;
-  }catch{}
- }
+ const archived=await archive;
+ try{if(archived)backup={source:archived.url,rows:parseArchive(archived.raw,points,now),unavailable:false}}catch{}
  let madis={source:MADIS_PAVEMENT_SOURCE,qualitySource:MADIS_PAVEMENT_QC,unavailable:true,rows:[],currentTemperatureCount:0};
  try{
   const rows=parseMadisPavement(await madisRaw,points,now,roster);
   madis={...madis,unavailable:false,rows,currentTemperatureCount:rows.filter(r=>r.probes.length).length};
  }catch{}
- return {backup,madis,districts:districts.map(({points,...d})=>({...d,count:points.length})),points,historyAvailable:history.available,
+ return {backup,madis,districts:districts.map(({points,...d})=>({...d,count:points.length})),points,historyAvailable:history.available,hardwareHistoryAvailable:hardware.available,
   coverage:{current:usable.length,total:points.length,expired:points.filter(p=>p.stale).length,failed:points.filter(p=>p.unavailable&&!p.stale).length,roadsideWeather:points.filter(p=>!p.stale&&(p.airF!=null||p.precipitation)).length},
   retrievedAt:new Date(now).toISOString()};
 }

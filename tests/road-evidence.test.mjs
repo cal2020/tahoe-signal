@@ -184,7 +184,7 @@ test('NOAA alternate pavement temperatures require exact provider, station, time
  assert.throws(()=>parseMadisPavement('<PRE>no observations</PRE>',[],now));
 });
 test('NOAA temperatures stay outside primary pavement coverage, with explicit UI and failure states',async()=>{
- const data=await fetchRoadPavement(fail,async url=>{if(url.includes('madis-data'))return madisHTML(madisRow());throw Error('outage')},null,now);
+ const data=await fetchRoadPavement(fail,async url=>{if(url.includes('madis-data'))return madisHTML(madisRow());throw Error('outage')},database(),now);
  assert.equal(data.coverage.current,0);
  assert.equal(data.coverage.total,12);
  assert.equal(data.madis.currentTemperatureCount,1);
@@ -200,4 +200,67 @@ test('NOAA temperatures stay outside primary pavement coverage, with explicit UI
  const lost=await fetchRoadPavement(fail,fail,null,now);
  assert.equal(lost.madis.unavailable,true);
  assert.equal(lost.madis.currentTemperatureCount,0);
+});
+
+const riverton=(time='18:03:04',error='4',date='2026-12-28')=>csv.split('\n')[0]+'\n'+['2',date,time,'50EB at Riverton Barn','-120.47116','38.77388','US-50','true','4',error,'16','47'].join(',');
+const iem='station,obtime,tmpf,tfs0,tfs0_text,tfs1,tfs1_text,tfs2,tfs2_text,tfs3,tfs3_text\nCD043,2026-12-29 02:03:04,40,40.1,Wet,,,,,,';
+const rwisRead=(direct,alternate=madisRow())=>async url=>{
+ if(url.includes('madis-data'))return madisHTML(alternate);
+ if(url.includes('mesonet'))return iem;
+ if(url.includes('/d3/')&&url.endsWith('.csv')&&direct)return direct;
+ throw Error('outage');
+};
+test('a known Caltrans fault persists through total outage, older healthy feeds, and same-time conflict until a newer valid reading',async()=>{
+ const db=database(),station=d=>d.points.find(r=>r.stationId==='CD043');
+ const fault=await fetchRoadPavement(fail,rwisRead(riverton()),db,now);
+ assert.equal(station(fault).hardwareState.status,'fault');
+ assert.equal(fault.hardwareHistoryAvailable,true);
+ assert.equal(fault.madis.currentTemperatureCount,0);
+ const lost=await fetchRoadPavement(fail,rwisRead(null),db,now+60000);
+ assert.equal(station(lost).observedAt,null);
+ assert.equal(station(lost).hardwareState.observedAt,'2026-12-29T02:03:04.000Z');
+ assert.equal(lost.coverage.current,0);assert.equal(lost.madis.currentTemperatureCount,0);
+ assert.equal(lost.madis.rows[0].hardwareFaultAt,station(lost).hardwareState.observedAt);
+ assert.equal(lost.backup.rows[0].samples.length,0);
+ for(const t of ['18:02:00','18:03:04']){
+  const stale=await fetchRoadPavement(fail,rwisRead(riverton(t,'2')),db,now+120000);
+  assert.equal(stale.coverage.current,0);assert.equal(station(stale).hardwareState.status,'fault');
+  assert.equal(stale.madis.currentTemperatureCount,0);
+ }
+ const later=await fetchRoadPavement(fail,rwisRead(riverton('18:06:00','2')),db,now+180000);
+ assert.equal(later.coverage.current,1);assert.equal(station(later).hardwareState.status,'healthy');
+ assert.equal(later.madis.currentTemperatureCount,1);
+ const oldFault=await fetchRoadPavement(fail,rwisRead(riverton('18:03:04','4')),db,now+240000);
+ assert.equal(oldFault.coverage.current,0);assert.equal(station(oldFault).hardwareState.status,'healthy');
+ assert.equal(oldFault.madis.currentTemperatureCount,0); // never let a direct fault be overridden by NOAA
+ const noHistory=await fetchRoadPavement(fail,rwisRead(null),null,now);
+ assert.equal(noHistory.hardwareHistoryAvailable,false);
+ assert.equal(noHistory.madis.currentTemperatureCount,0);
+ assert.equal(noHistory.madis.rows[0].reason,'Caltrans hardware history unavailable');
+ assert.equal(noHistory.backup.rows[0].samples.length,0);
+});
+test('a fault is retained even beyond observation expiry until a newer direct healthy report, without promoting old conditions',async()=>{
+ const db=database();await fetchRoadPavement(fail,rwisRead(riverton()),db,now);
+ const late=now+86400000;
+ const data=await fetchRoadPavement(fail,rwisRead(null,madisRow('CD043','12/30/2026','02:01')),db,late);
+ assert.equal(data.coverage.current,0);assert.equal(data.madis.currentTemperatureCount,0);
+ assert.equal(data.points.find(p=>p.stationId==='CD043').hardwareState.status,'fault');
+ assert.equal(data.madis.rows[0].hardwareFaultAt,'2026-12-29T02:03:04.000Z');
+});
+test('pavement refresh failure preserves dated observations but downgrades all current UI condition claims',async()=>{
+ const data=await fetchRoadPavement(fail,rwisRead(riverton('18:03:04','2')),database(),now);
+ const p=page({now:new Date(now).toISOString()});await p.settle();
+ p.run('window.tahoePublicCopy=true;window.sample='+JSON.stringify(data));
+ await p.run("refreshPavement(async()=>Response.json(window.sample))");
+ assert.match(p.elements.get('pavementEvidence').innerHTML,/1 of 12 known or listed/);
+ assert.match(p.elements.get('pavementEvidence').innerHTML,/38\.7°F/);
+ await p.run("refreshPavement(async()=>{throw Error('timeout')})");
+ assert.equal(p.run('geoMap.pavement.points.length'),12);
+ const markup=p.elements.get('pavementEvidence').innerHTML;
+ assert.match(markup,/Latest pavement check failed/);assert.match(markup,/0 of 12 known or listed/);
+ assert.match(markup,/NOAA pavement temperatures · refresh failed/);
+ assert.doesNotMatch(markup,/38\.7°F/);
+ assert.match(markup,/id="pavementSurfaceReadings"/);assert.match(markup,/id="pavementMadisReadings"/);
+ p.run('renderSourceFreshness()');
+ assert.match(p.elements.get('sourceFreshness').innerHTML,/0\/12 pavement stations current/);
 });

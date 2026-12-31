@@ -54,7 +54,7 @@ test('Directions are escaped and clearly separated from the corridor list, and i
  const app=page({now});await app.settle();
  set(app,'origin','A & B <script>');set(app,'arrival','11:20');set(app,'departure','2026-12-26T12:01');
  const html=brief(app,'heavenly','stage');
- assert.match(html,/A%20%26%20B%20%3Cscript%3E/);assert.doesNotMatch(html,/<script>/);assert.match(html,/Stagecoach%20Lodge%2C%20Heavenly%2C%20NV/);assert.match(html,/departure is later than your arrival/);
+ assert.match(html,/A%20%26%20B%20%3Cscript%3E/);assert.doesNotMatch(html,/<script>/);assert.match(html,/Stagecoach%20Lodge%2C%20375%20Quaking%20Aspen%20Lane%2C%20Stateline%2C%20NV%2089449/);assert.match(html,/departure is later than your arrival/);
  set(app,'departure','2026-12-26T09:01');assert.match(brief(app),/9:01 AM PT.*No drive time is calculated/);
  assert.equal(set(app,'departure','2027-02-31T12:11'),false);
 });

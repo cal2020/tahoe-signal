@@ -60,3 +60,15 @@ test('Truckee ski access highlights local checks separately from southern closur
  assert.match(a.run("tripRoadMarkup('89',true)"),/Truckee approach · R-2.*south of this approach/);
  assert.doesNotMatch(a.run("tripRoadMarkup('89',false)"),/south of this approach/);
 });
+
+test('Plan expands chain code meaning before opening details and summarizes northern checkpoints',async()=>{
+ const a=page({now});await a.settle();
+ a.run("roadDisplay=()=>({status:'closure',fetchedAt:new Date().toISOString(),report:'Emerald Bay closed',points:[{name:'Olympic Valley',status:'R-2'},{name:'Tahoe City',status:'R-2'}]});roadEvidence=()=>'';roadStatusLabel=()=>'Closed at Emerald Bay'");
+ const markup=a.run("tripRoadMarkup('89',true)"),summary=markup.split('</summary>')[0];
+ assert.match(summary,/R-2 at 2 checkpoints/);
+ assert.match(summary,/Chains required except qualifying AWD\/4WD with snow tires on all four wheels/);
+ assert.match(summary,/Carry chains/);assert.match(summary,/towing and truck rules differ/);
+ assert.match(summary,/Emerald Bay and Bliss are south of this approach/);
+ assert.match(a.run("planChainGuidance('R-1 · R-3')"),/qualifying cars\/light trucks.*all vehicles; no exceptions/);
+ assert.equal(a.run("planChainGuidance('No report')"),'');
+});
