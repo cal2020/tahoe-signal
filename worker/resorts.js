@@ -215,13 +215,19 @@ export async function recordResortData(env,result,cfg){
  if(statements.length)await db.batch(statements);
  return {changes,failed,comparisonComplete:failed.length===0&&Object.keys(RESORTS).every(id=>compared.has(id))};
 }
+// The publication clock and retrieval clock are independent. A fresh HTTP
+// response to yesterday's cached page is a historical report, not a new one.
+export function resortLiftIsCurrent(issuedAt,observedAt,now=Date.now()){
+ const issued=Date.parse(issuedAt),observed=Date.parse(observedAt);
+ return Number.isFinite(issued)&&Number.isFinite(observed)&&observed<=now+60000&&now-observed<=600000&&issued<=observed+60000&&issued<=now+60000&&now-issued<=24*3600000;
+}
 export async function resortStatus(env){
  const keys=Object.keys(RESORTS).flatMap(id=>['resort:'+id,'resort:'+id+':relay']),states=await rsRows(env.DB,'SELECT * FROM road_state WHERE road IN ('+keys.map(()=>'?').join(',')+')',...keys);
  const resorts=await Promise.all(Object.entries(RESORTS).map(async([id,c])=>{
   const lift=states.find(s=>s.road==='resort:'+id),relay=states.find(s=>s.road==='resort:'+id+':relay'),meta=relayMetadata(relay),cache=publicPostCache(meta);
   const entries=cache?cache.entries:(await rsRows(env.DB,recentPublicPostsSQL,'resort:'+id)).map((e,index)=>publicPostEntry(e,100-index));
-  const liftReport=lift?JSON.parse(lift.report):null,issued=Date.parse(liftReport?.issuedAt),now=Date.now();
+  const liftReport=lift?JSON.parse(lift.report):null;
   const posts=entries.filter(e=>e.post).map(e=>e.post),category=kind=>{const p=entries.find(e=>e.categories.includes(kind))?.post;if(!p)return null;const {eventId,observedAt,...original}=p;return original};
-  return {id,name:c.name,operationsLabel:c.adapter==='mtnfeed'?'OFFICIAL OPERATIONS FEED':c.adapter==='notices'?'OFFICIAL SITE NOTICES':'PUBLIC OPERATIONS RELAY',operationsNote:c.adapter==='notices'?'Northstar sitewide access and parking notices are monitored. No live parking capacity or Northstar Drive status feed is available. Check the official operations channels before arrival.':c.adapter==='mtnfeed'?'Published lot status does not guarantee a space. Empty road reports do not confirm access.':'Public conditions posts may be delayed.',liftSource:c.liftSource,parkingSource:c.parkingSource,lifts:liftReport,liftObservedAt:lift?.observed||null,liftStale:!lift||!Number.isFinite(issued)||issued>now+60000||now-issued>24*3600000||now-Date.parse(lift.observed)>600000,relay:relay?{source:relay.source||meta?.source,latestPublishedAt:meta?.latestPublishedAt||null,observedAt:relay.observed}:null,posts,latestAccess:category('access'),latestParking:category('parking'),...(meta?.publicPosts?.limited?{postsLimited:true}:{})};
+  return {id,name:c.name,operationsLabel:c.adapter==='mtnfeed'?'OFFICIAL OPERATIONS FEED':c.adapter==='notices'?'OFFICIAL SITE NOTICES':'PUBLIC OPERATIONS RELAY',operationsNote:c.adapter==='notices'?'Northstar sitewide access and parking notices are monitored. No live parking capacity or Northstar Drive status feed is available. Check the official operations channels before arrival.':c.adapter==='mtnfeed'?'Published lot status does not guarantee a space. Empty road reports do not confirm access.':'Public conditions posts may be delayed.',liftSource:c.liftSource,parkingSource:c.parkingSource,lifts:liftReport,liftObservedAt:lift?.observed||null,liftStale:!resortLiftIsCurrent(liftReport?.issuedAt,lift?.observed),relay:relay?{source:relay.source||meta?.source,latestPublishedAt:meta?.latestPublishedAt||null,observedAt:relay.observed}:null,posts,latestAccess:category('access'),latestParking:category('parking'),...(meta?.publicPosts?.limited?{postsLimited:true}:{})};
  }));return {resorts,retrievedAt:new Date().toISOString()};
 }
