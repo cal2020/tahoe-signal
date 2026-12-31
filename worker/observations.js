@@ -65,6 +65,13 @@ export function corridorLocation(l){
 // Caltrans publishes the same checkpoints in JSON and ISO-8859-1 text.
 // Text is a transport fallback, not a second independent observing agency.
 const CHAIN_TEXT_HEADER='indexÿrecordDateÿrecordTimeÿdistrictÿlocationNameÿnearbyPlaceÿlongitudeÿlatitudeÿelevationÿdirectionÿcountyÿrouteÿrouteSuffixÿpostmilePrefixÿpostmileÿalignmentÿmilepostÿinServiceÿstatusDateÿstatusTimeÿstatusÿstatusDescription';
+export function decodeChainText(buffer){
+ // The official text format uses byte 0xff as delimiter. Decode ISO-8859-1
+ // explicitly rather than depending on optional runtime TextDecoder labels.
+ const bytes=new Uint8Array(buffer);let text='';
+ for(let i=0;i<bytes.length;i+=8192)text+=String.fromCharCode(...bytes.subarray(i,i+8192));
+ return text;
+}
 export function parseChainText(text,district){
  const lines=String(text).replace(/^\uFEFF/,'').trimEnd().split(/\r?\n/);
  if(lines.shift()!==CHAIN_TEXT_HEADER||!lines.length)throw Error('Invalid Caltrans chain text header');
