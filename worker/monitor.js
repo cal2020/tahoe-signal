@@ -52,7 +52,7 @@ export async function runMonitor(env,fetchRoads,fetchResorts=null){
    (SELECT new_status FROM road_events WHERE road=s.road AND time=s.changed ORDER BY rowid DESC LIMIT 1)
    END AS verified_status FROM road_state s WHERE s.road IN (${roadSlots})`,...MONITORED_ROADS);
   const result=roadResult.value,oldRoads=new Map(previousRoads.map(r=>[r.road,{...r,status:r.verified_status||r.status}])),writes=[];
-  let changes=0;const failed=[],comparedRoads=new Set();
+  let changes=0;const failed=[],comparedRoads=new Set();const bulletinSources={};
   for(let road of result.roads){
    if(!Object.hasOwn(CORRIDOR_NAMES,road.id))continue;
    const old=oldRoads.get(road.id);
@@ -71,6 +71,7 @@ export async function runMonitor(env,fetchRoads,fetchResorts=null){
     road={...road,report:[road.report,...missing.map(s=>priorRestriction+s)].join('\n')};
     if(!result.incomplete?.includes(road.id))result.incomplete=[...(result.incomplete||[]),road.id];
    }
+   if(road.evidence&&Object.hasOwn(road.evidence,'bulletinPublishedAt'))bulletinSources[road.id]={observed:road.fetchedAt,publishedAt:road.evidence.bulletinPublishedAt};
    const previous=previousRoads.find(r=>r.road===road.id);
    if(previous&&previous.status!=='unavailable'&&!missing.length&&Number.isFinite(Date.parse(previous.observed))&&Date.parse(road.fetchedAt)>=Date.parse(previous.observed)&&Date.parse(road.fetchedAt)-Date.parse(previous.observed)<=600000)comparedRoads.add(road.id);
    const hash=await hashReport(road.report);
@@ -87,6 +88,9 @@ export async function runMonitor(env,fetchRoads,fetchResorts=null){
   }
   // All road observations commit together in one D1 subrequest. Events and
   // their snapshots/outbox rows remain atomic; batching never skips a change.
+  // Store one bounded public source-time receipt atomically with the road
+  // rows. Do not include publication time in the change-event fingerprint.
+  if(Object.keys(bulletinSources).length)writes.push(db.prepare("INSERT INTO evidence_cache(cache_key,payload,observed) VALUES('road:bulletin-source-times',?,?) ON CONFLICT(cache_key) DO UPDATE SET payload=excluded.payload,observed=excluded.observed").bind(JSON.stringify(bulletinSources),new Date().toISOString()));
   if(writes.length)await db.batch(writes);
   const resortSummary=resortResult.status==='fulfilled'&&resortResult.value?await recordResortData(env,resortResult.value,cfg):{changes:0,failed:resortResult.status==='rejected'?['resort-sources']:[]};
   changes+=resortSummary.changes;
@@ -101,7 +105,22 @@ export async function runMonitor(env,fetchRoads,fetchResorts=null){
   await runSQL(db,'UPDATE monitor_runs SET finished=?,status=?,detail=? WHERE id=?',new Date().toISOString(),'failed','Source check or database operation failed',id);throw e;
  }finally{await runSQL(db,"DELETE FROM monitor_locks WHERE name='poll' AND token=?",id)}
 }
-export async function roadSnapshots(env){if(env.BACKGROUND_MONITOR_URL)return (await proxyMonitor(new Request('https://site.internal/api/monitor/roads'),env)).json();if(!env.DB)return {available:false,error:'Archive database not connected'};const roads=await rowsSQL(env.DB,'SELECT * FROM road_state WHERE road IN ('+roadSlots+') ORDER BY road',...MONITORED_ROADS);return {available:true,roads,retrievedAt:new Date().toISOString()}}
+export async function roadSnapshots(env){
+ if(env.BACKGROUND_MONITOR_URL)return (await proxyMonitor(new Request('https://site.internal/api/monitor/roads'),env)).json();
+ if(!env.DB)return {available:false,error:'Archive database not connected'};
+ // One indexed singleton alongside the bounded road-state keys, not a
+ // monitor_runs scan. Match metadata to the exact archived observation.
+ const rows=await rowsSQL(env.DB,"SELECT road_state.*, (SELECT payload FROM evidence_cache WHERE cache_key='road:bulletin-source-times') AS bulletin_sources FROM road_state WHERE road IN ("+roadSlots+") ORDER BY road",...MONITORED_ROADS);
+ let metadata={};try{metadata=JSON.parse(rows[0]?.bulletin_sources||'{}')}catch{}
+ const bulletinSources={},roads=rows.map(({bulletin_sources,...r})=>{
+  const source=metadata?.[r.road],at=Date.parse(source?.publishedAt);
+  if(source?.observed===r.observed&&r.status!=='unavailable'&&Object.hasOwn(source,'publishedAt')){
+   bulletinSources[r.road]={publishedAt:Number.isFinite(at)&&at<=Date.parse(r.observed)+120000?new Date(at).toISOString():null,checkedAt:source.observed};
+  }
+  return r;
+ });
+ return {available:true,roads,bulletinSources,retrievedAt:new Date().toISOString()};
+}
 export async function archiveStatus(env,privateAudit=false){
  if(env.BACKGROUND_MONITOR_URL)return (await proxyMonitor(new Request('https://site.internal/api/monitor/status'),env)).json();
  if(!env.DB)return {available:false,error:'Archive database not connected'};

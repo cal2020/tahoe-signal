@@ -129,11 +129,17 @@ function publicRoadFallback(previous,live){
 async function currentRoadReports(snapshot,db=null){
  const archived=Array.isArray(snapshot.roads)?snapshot.roads:[];
  let roads=ROADS.map(id=>{const r=archived.find(r=>r?.road===id),observed=Date.parse(r?.observed),stale=!r||!Number.isFinite(observed)||observed>Date.now()+300000||Date.now()-observed>600000||r.status==='unavailable'||typeof r.report!=='string';return {id,status:stale?'unavailable':scopedArchiveStatus(id,r),report:r?(stale?'Archived report is over 10 minutes old or could not be verified. Verify with Caltrans before travel.\n\n':'')+(integratedReport(r)?r.report:scopedRoadReport(id,r.report).report):'No background observation is available yet.',source:r?.source||'https://roads.dot.ca.gov/?roadnumber='+id,...(!stale?{fetchedAt:r.observed}:{}),sourceTime:r?'Background observation: '+r.observed:null}});
+ roads=roads.map(row=>{
+  const meta=snapshot.bulletinSources?.[row.id];
+  if(!row.fetchedAt||!meta)return row;
+  const at=meta.publishedAt,valid=Number.isFinite(Date.parse(at))&&Date.now()-Date.parse(at)<=600000&&Date.parse(at)<=Date.now()+120000;
+  return {...row,evidence:{...row.evidence,bulletinAt:valid?at:null,bulletinPublishedAt:valid?at:null},sourceTime:valid?'Caltrans bulletin as of '+pacificStamp(at):'Caltrans bulletin issue time unverified'};
+ });
  const missing=roads.filter(r=>!r.fetchedAt).map(r=>r.id);
  if(missing.length){const direct=await liveRoadFallback(missing,db);roads=roads.map(r=>publicRoadFallback(r,direct.roads.find(s=>s.id===r.id)))}
  for(const r of roads.filter(r=>['80','50'].includes(r.id)&&!r.returnReport)){
   const notice=archivedValleyNotice(archived.find(a=>a.road==='return:'+r.id));
-  if(notice)r.returnReport=notice;
+  if(notice){const meta=snapshot.bulletinSources?.['return:'+r.id];r.returnReport=meta?{...notice,bulletinPublishedAt:meta.publishedAt}:notice;}
  }
  const observed=roads.map(r=>r.fetchedAt).filter(Boolean).sort().at(-1);
  return {roads,retrievedAt:observed||new Date().toISOString(),...(missing.length?{liveSourceFallback:true}:{}),...(snapshot.archiveAvailable===false?{archiveAvailable:false}:{})};
