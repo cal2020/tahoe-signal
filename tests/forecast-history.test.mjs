@@ -343,3 +343,18 @@ test('hourly resort receipt labels separately timed live forecast sweep and its 
  for(const t of [prior,start,end])assert.ok(html.includes(ui.run('dateTime('+JSON.stringify(t)+')')));
  assert.match(html,/<\/small><\/div><div><small class="wx-older">Between-hour snow archive/);
 });
+
+test('original scorecard archives exact pre-onset cumulative buckets and never substitutes a later issue or prorates',async()=>{
+ const db=database();
+ const first=await fetchForecastBand(db,feed(0,1,[warning]),'upper',now);
+ const original=first.reports[0].history.find(e=>e.original);
+ assert.deepEqual(original.windows.filter(w=>w.start===at(12)&&w.end<at(36)).map(w=>[w.end,w.inches]),[[at(18),1],[at(24),2],[at(30),3]]);
+ const later=await fetchForecastBand(db,feed(13,4,[warning]),'upper',now+20*hour);
+ const app=page({now:at(20)});await app.settle();app.run('wxState.data='+JSON.stringify(later)+';wxState.failed=false');
+ const result=app.run("(()=>{const r=wxState.data.reports[0],o=wxOriginal(r),w=wxOriginalElapsed(r,o,Date.now());return {amount:w?.inches,end:w?.end,issue:o.issue}})()");
+ assert.equal(result.amount,1);assert.equal(result.end,at(18));assert.equal(result.issue,at(0));
+ assert.match(app.run('wxForecastTable(false)'),/Expected so far \(original\)/);assert.match(app.run('wxForecastTable(false)'),/Original issue/);
+ assert.match(app.run('wxForecastTable(false)'),/Alert ends/);
+ app.run("for(const r of wxState.data.reports)for(const e of r.history)if(e.original)e.windows=e.windows.filter(w=>w.end===e.original.end&&w.start===e.original.start);wxState.ledger=[]");
+ assert.match(app.run('wxForecastTable(false)'),/Original within-storm amounts not archived/);
+});

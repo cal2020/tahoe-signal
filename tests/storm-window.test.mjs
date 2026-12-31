@@ -189,3 +189,27 @@ test('grid-only conflict retains independent hourly forecast, but withholds raw 
  assert.match(r.grid.reason,/Same-issue grid values differ/);
  assert.equal(r.hourly.state,'unknown');assert.equal(r.hourly.phase,'unknown');assert.match(r.hourly.reason,/Older hourly forecast returned.*newer issue/);
 });
+
+test('all selectable start and destination pairs support both directions and retain only ordered, known checkpoints',()=>{
+ const p=page({now:new Date(now).toISOString()});
+ const result=plain(p.run(`(()=>{
+  const names=stormEndpointNames,fail=[];
+  for(const start of names)for(const end of names){
+   const a=stormPairRoute(start,end);
+   if(start===end){if(a!==null)fail.push('same '+start);continue}
+   if(!a){fail.push('missing '+start+' to '+end);continue}
+   const {route:r,direction:d}=a,ordered=d==='east'?r.names:[...r.names].reverse();
+   if(ordered[0]!==start||ordered.at(-1)!==end||new Set(ordered).size!==ordered.length||r.coords.length!==ordered.length||r.fractions.length!==ordered.length||r.fractions[0]!==0||r.fractions.at(-1)!==1||r.fractions.some((n,i)=>i>0&&n<=r.fractions[i-1]))fail.push(start+' to '+end);
+   if(r.pair&&r.legs.some(l=>!['east','west','north','south'].includes(l[2])||!l[4]?.from||!l[4]?.to))fail.push('direction '+start+' to '+end);
+  }
+  const local=stormPairRoute('Reno','Carson City'),reverse=stormPairRoute('Carson City','Reno'),shore=stormPairRoute('Kings Beach','Incline Village'),short=stormRouteScreen(local.route,[],Date.now(),5,local.direction);
+  return {count:names.length,fail,local,reverse,shore,short:short.passTiming,road:stormJourneyRoadMarkup(local.route,local.direction)};
+ })()`));
+ assert.ok(result.count>=20);assert.deepEqual(result.fail,[]);
+ assert.deepEqual(result.local.route.names,['Reno','Washoe Valley','Carson City']);
+ assert.deepEqual(result.reverse.route.names,['Carson City','Washoe Valley','Reno']);
+ assert.equal(result.local.route.legs[0][2],'south');assert.equal(result.reverse.route.legs[0][2],'north');
+ assert.deepEqual(result.shore.route.names,['Kings Beach','Crystal Bay','Incline Village']);
+ assert.deepEqual(result.shore.route.legs.map(l=>l[0]),['28','nv']);
+ assert.equal(result.short.kind,'not-applicable');assert.match(result.road,/I-580.*Reno → Carson City/);assert.match(result.road,/Passage unverified/i);
+});

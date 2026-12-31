@@ -475,7 +475,7 @@ html{scroll-padding-top:145px}
  <details class="wx-section" id="wxArchive"><summary>Forecast history</summary><p class="wx-note">Each entry keeps its original grid, elevation, issue time and forecast window. Revisions compare identical intervals only. Shared history includes recent captures and the first complete pre-storm issue saved for each active alert. Older device records are labeled separately.</p><div id="wxHistoryRows"></div></details>
  <div class="card large-pad" id="resortOutlook"></div>
 </section>
-<section class="view" id="view-plan"><div class="wx-heading"><h1>Plan my trip</h1><button class="btn light" data-go="weather">Weather &amp; storms</button></div><details class="card trip-box storm-window" id="stormRouteCard"><summary><strong>Vallejo ↔ Tahoe departure planner</strong></summary><p>Compare departure times, rain-band crossings and pass snow in both directions. Weather windows do not confirm safe or open roads.</p><div id="stormJourneys" class="trip-grid"></div><div class="storm-fields"><label>Route<select id="stormRoute"><option value="north">North Lake · Tahoe City (I-80 / SR-89)</option><option value="south">South Lake Tahoe (I-80 / US-50)</option><option value="kings">North Lake · Kings Beach (I-80 / SR-267)</option><option value="80">Reno (I-80)</option><option value="50">Carson City (I-80 / US-50)</option></select></label><label>Direction<select id="stormDirection"><option value="east">From Vallejo</option><option value="west">Toward Vallejo</option></select></label><label>Estimated drive (minutes)<input id="stormDuration" type="number" min="60" max="720" step="1" inputmode="numeric" value="220"></label><label>Compare next<select id="stormHorizon"><option value="6">6 hours</option><option value="12">12 hours</option><option value="24">24 hours · daylight</option><option value="72">72 hours · daylight</option></select></label></div><button type="button" id="stormRouteRun" class="btn light">Compare departures</button><div id="stormDirectionRoads" aria-live="polite"></div><section class="storm-background"><h3>Background trip window alerts</h3><button class="btn light" type="button" id="stormBackgroundEnable">Notify me about a better window</button><div id="stormBackgroundStatus" role="status">Open to check saved watches.</div></section><details id="stormAccuracyCard"><summary><strong>Forecast accuracy · actual vs predicted</strong></summary><div id="stormAccuracyResult" role="status">Open to check verification results.</div><button type="button" class="btn light" id="stormAccuracyRefresh">Refresh accuracy</button></details><div id="stormRouteResult" role="status" aria-live="polite">Edit the example 220-minute drive estimate to include expected delays.</div><div class="op-actions"><a class="textlink" href="https://quickmap.dot.ca.gov/" target="_blank" rel="noopener">Caltrans QuickMap</a><a class="textlink" href="https://www.nvroads.com/roadconditions" target="_blank" rel="noopener">Nevada 511</a></div></details><details class="card trip-box" id="returnPasses"><summary><strong>Compare I-80 and US-50 pass weather</strong></summary><p>Compare both passes in Pacific time. Enter your own time to reach the pass to screen possible daylight departure hours. No automatic travel time or road clearance is calculated.</p><div id="passComparison" class="trip-grid"></div><details id="returnWeather"><summary><strong>Vallejo ↔ Tahoe / Reno corridor weather</strong></summary><p>Compare reference locations at the same Pacific hour. Travel and arrival times vary. Forecasts do not confirm road conditions.</p><div id="returnWeatherPoints"></div><button class="btn light" id="returnWeatherUpdate">Refresh corridor forecasts</button></details><p>Check the mountain and valley segments again before departure. Current restrictions may change before arrival.</p><div class="op-actions"><a href="https://quickmap.dot.ca.gov/" class="textlink" target="_blank" rel="noopener">Caltrans QuickMap</a><a href="https://www.nvroads.com/roadconditions" class="textlink" target="_blank" rel="noopener">Nevada 511</a><button class="btn light" id="passUpdate">Refresh pass forecasts</button></div></details><details class="card trip-box" id="laneClosureReturn"><summary><strong>California return-trip closures &amp; delays</strong></summary><p>Caltrans closure records on I-80, US-50 and resort access roads. Planned work is not a confirmed restriction. A local ramp or rest-area closure is not a freeway closure.</p><div data-lane-closure-results="return" role="status"></div><button type="button" class="btn light" data-lane-closure-refresh>Refresh closure reports</button></details><div id="planWorkspace"></div><section id="returnIncidents" class="card large-pad" hidden></section></section>
+<section class="view" id="view-plan"><div class="wx-heading"><h1>Plan my trip</h1><button class="btn light" data-go="weather">Weather &amp; storms</button></div><details class="card trip-box storm-window" id="stormRouteCard"><summary><strong>Mountain &amp; valley departure planner</strong></summary><p>Compare departure times, rain-band crossings and pass snow in both directions. Weather windows do not confirm safe or open roads.</p><div id="stormJourneys" class="trip-grid"></div><div class="storm-fields"><label>Start<select id="stormOrigin"><option value="Vallejo">Vallejo</option></select></label><label>Destination<select id="stormDestination"><option value="Tahoe City">Tahoe City</option></select></label><button type="button" class="btn light" id="stormSwap" aria-label="Swap start and destination">⇄ Swap</button><div hidden aria-hidden="true"><select id="stormRoute"><option value="north">North Lake</option><option value="south">South Lake</option><option value="kings">Kings Beach</option><option value="80">Reno</option><option value="50">Carson City</option></select><select id="stormDirection"><option value="east">From Vallejo</option><option value="west">Toward Vallejo</option></select></div><label>Estimated drive (minutes)<input id="stormDuration" type="number" min="5" max="720" step="1" inputmode="numeric" value="220"></label><label>Compare next<select id="stormHorizon"><option value="6">6 hours</option><option value="12">12 hours</option><option value="24">24 hours · daylight</option><option value="72">72 hours · daylight</option></select></label></div><button type="button" id="stormRouteRun" class="btn light">Compare departures</button><div id="stormDirectionRoads" aria-live="polite"></div><section class="storm-background"><h3>Background trip window alerts</h3><button class="btn light" type="button" id="stormBackgroundEnable">Notify me about a better window</button><div id="stormBackgroundStatus" role="status">Open to check saved watches.</div></section><details id="stormAccuracyCard"><summary><strong>Forecast accuracy · actual vs predicted</strong></summary><div id="stormAccuracyResult" role="status">Open to check verification results.</div><button type="button" class="btn light" id="stormAccuracyRefresh">Refresh accuracy</button></details><div id="stormRouteResult" role="status" aria-live="polite">Enter your drive time, including expected delays. The planner estimates weather along named corridors; it does not provide navigation or guarantee passage.</div><div class="op-actions"><a class="textlink" href="https://quickmap.dot.ca.gov/" target="_blank" rel="noopener">Caltrans QuickMap</a><a class="textlink" href="https://www.nvroads.com/roadconditions" target="_blank" rel="noopener">Nevada 511</a></div></details><details class="card trip-box" id="returnPasses"><summary><strong>Compare I-80 and US-50 pass weather</strong></summary><p>Compare both passes in Pacific time. Enter your own time to reach the pass to screen possible daylight departure hours. No automatic travel time or road clearance is calculated.</p><div id="passComparison" class="trip-grid"></div><details id="returnWeather"><summary><strong>Vallejo ↔ Tahoe / Reno corridor weather</strong></summary><p>Compare reference locations at the same Pacific hour. Travel and arrival times vary. Forecasts do not confirm road conditions.</p><div id="returnWeatherPoints"></div><button class="btn light" id="returnWeatherUpdate">Refresh corridor forecasts</button></details><p>Check the mountain and valley segments again before departure. Current restrictions may change before arrival.</p><div class="op-actions"><a href="https://quickmap.dot.ca.gov/" class="textlink" target="_blank" rel="noopener">Caltrans QuickMap</a><a href="https://www.nvroads.com/roadconditions" class="textlink" target="_blank" rel="noopener">Nevada 511</a><button class="btn light" id="passUpdate">Refresh pass forecasts</button></div></details><details class="card trip-box" id="laneClosureReturn"><summary><strong>California return-trip closures &amp; delays</strong></summary><p>Caltrans closure records on I-80, US-50 and resort access roads. Planned work is not a confirmed restriction. A local ramp or rest-area closure is not a freeway closure.</p><div data-lane-closure-results="return" role="status"></div><button type="button" class="btn light" data-lane-closure-refresh>Refresh closure reports</button></details><div id="planWorkspace"></div><section id="returnIncidents" class="card large-pad" hidden></section></section>
 <section class="view" id="view-more"><div class="view-title"><h1>More</h1></div>
  <div class="more-list">
  <button data-go="lifts"><svg class="ico"><use href="#i-mountain"/></svg><span>Lifts &amp; terrain<small>Lift status, holds and open trails</small></span></button>
@@ -1513,7 +1513,7 @@ function nvSignNotice(group,failed){
 function nvForegroundHeadline(group,failed){
  const h=nvHeadline(group,failed),sign=nvSignNotice(group,failed);
  if(!sign)return h;
- return {...h,label:h.label+' · '+sign.label,tone:['report','unavailable'].includes(h.tone)?'advisory':h.tone,attention:true,passageUnverified:!!h.passageUnverified||sign.possibleBlockage,signNotice:sign,signBaseTone:h.tone};
+ return {...h,label:sign.possibleBlockage&&h.tone!=='closure'?'Possible closure · '+sign.label+' · '+h.label:h.label+' · '+sign.label,tone:['report','unavailable'].includes(h.tone)?'advisory':h.tone,attention:true,passageUnverified:!!h.passageUnverified||sign.possibleBlockage,signNotice:sign,signBaseTone:h.tone};
 }
 // A newly retrieved list may contain older source observations; show these
 // separately and never promote them to a current restriction or all-clear.
@@ -5513,7 +5513,7 @@ function wxRecord(data){
  for(const r of data?.reports||[]){
   if(!Object.hasOwn(liftAreas,r.id)||!r.office||![r.x,r.y,r.gridElevationFt].every(Number.isFinite)||r.stale||r.unavailable||!mapFresh(r.issuedAt,720))continue;
   const event=r.event,full=r.full,key=wxGridKey(r);
-  const windows=[full,r.fullComplete,r.remaining,r.remainingComplete,r.next24,r.complete24,r.days2to7,r.nextStorm,r.afterAlert,...(r.dailyWindows||[])].filter(wxNumber).filter((w,i,a)=>a.findIndex(u=>wxSame(u,w)&&u.inches===w.inches)===i).map(({start,end,inches})=>({start,end,inches,capturedAt:data.retrievedAt||new Date(Date.now()).toISOString()}));
+  const windows=[full,r.fullComplete,r.remaining,r.remainingComplete,r.next24,r.complete24,r.days2to7,r.nextStorm,r.afterAlert,...(r.dailyWindows||[]),...(r.events?.find(t=>t.event?.id===event?.id)?.originalPrefixes||[])].filter(wxNumber).filter((w,i,a)=>a.findIndex(u=>wxSame(u,w)&&u.inches===w.inches)===i).map(({start,end,inches})=>({start,end,inches,capturedAt:data.retrievedAt||new Date(Date.now()).toISOString()}));
   if(!windows.length)continue;
   const first=event?.id&&event.startVerified&&(!r.band||event.originalStart&&event.originalEnd)&&wxNumber(full)&&wxSame(full,event)&&Date.parse(r.issuedAt)<=Date.parse(event.start)&&(!event.originalEnd||Date.parse(event.originalEnd)===Date.parse(event.end))&&(!event.originalStart||Date.parse(event.originalStart)===Date.parse(event.start));
   const entry={id:r.id,key,issue:r.issuedAt,eventId:event?.id||null,start:event?.startVerified?event.start:null,end:event?.end||null,windows,original:first?{start:full.start,end:full.end,inches:full.inches}:null};
@@ -5563,6 +5563,30 @@ function wxOriginal(r){
  const variants=wxIssueWindowValues(entries,original.issue,original.original);
  return variants.length>1?{...original,original:{...original.original,disputed:true,variants}}:original;
 }
+// Match the earliest pre-storm issue and its exact event and grid. No
+// subtraction of a newer remaining forecast from an old full storm total.
+function wxOriginalElapsed(r,original,cutoff){
+ if(!original||!Number.isFinite(cutoff)||original.original.disputed)return null;
+ const bounds=original.original,start=Date.parse(bounds.start),end=Date.parse(bounds.end);
+ if(cutoff<start)return null;
+ const entries=wxEntries(r).filter(e=>e.eventId===original.eventId&&Date.parse(e.issue)===Date.parse(original.issue)&&Date.parse(e.start)===start&&Date.parse(e.end)===end);
+ const windows=entries.flatMap(e=>e.windows||[]).filter(w=>wxNumber(w)&&Date.parse(w.start)===start&&Date.parse(w.end)<=Math.min(end,cutoff)).sort((a,b)=>Date.parse(b.end)-Date.parse(a.end));
+ const w=windows[0];if(!w)return null;
+ const variants=wxIssueWindowValues(entries,original.issue,w);
+ return variants.length>1?{...w,disputed:true,variants}:variants.length===1?w:null;
+}
+function wxExpectedSoFar(c,original){
+ const r=c.grid,e=r?.event;
+ if(!original||!e)return wxSmall('Original forecast unavailable','wx-faded');
+ const now=Date.now(),report=Date.parse(c.snow?.issuedAt),start=Date.parse(original.original.start),end=Date.parse(original.original.end);
+ const reportCutoff=!c.missing&&Number.isFinite(report)&&report>=start&&report<=Math.min(now,end);
+ const cutoff=reportCutoff?report:Math.min(now,end);
+ const asOf=(reportCutoff?'Resort report time · ':'Check time · ')+dateTime(new Date(cutoff).toISOString());
+ if(cutoff<start)return wxSmall('Warning has not begun');
+ const w=wxOriginalElapsed(r,original,cutoff);
+ if(!w)return wxSmall(original.original.disputed?'Original issue disputed':'Original within-storm amounts not archived','wx-faded')+wxSmall(asOf);
+ return wxWindowCell(r,w,'Original issue · '+wxTime(original.issue),false)+wxSmall(asOf)+(Date.parse(w.end)<cutoff?wxSmall('Through last complete archived interval; later hours excluded'):'');
+}
 function wxWindowCell(r,w,caption='',compare=true){
  if(w?.disputed)return wxSmall('Disputed · same issue','wx-flag')+wxSmall(caption)+wxSmall(wxPeriod(w))+wxSmall((w.variants||[]).map(v=>wxInches(v.inches)+(v.capturedAt?' · checked '+dateTime(v.capturedAt):'')).join(' / '));
  if(!wxNumber(w)&&w?.knownHours>0&&Number.isFinite(w.knownInches)){
@@ -5584,10 +5608,10 @@ function wxStormReport(c){
  // Resort totals have their own windows. Never assign one to a future warning.
  if(upcoming)return wxSmall('Warning has not started')+wxSmall('Starts '+dateTime(event.start));
  if(when&&c.station?.storm!=='Disputed'&&!pastSnowRange(c.station?.storm)&&pastSnowRange(c.station?.last24)&&Date.parse(c.snow.issuedAt)>=Date.parse(event.start)&&Date.parse(c.snow.issuedAt)<=Date.parse(event.end)){
-  return wxSmall('Storm total unavailable')+wxSmall('Separate 24h report · '+when+(c.old||c.before?' · older report':''))+wxMeasured(c,'last24',true);
+  return wxSmall('Storm total unavailable')+wxSmall(c.station?.name)+wxSmall('Separate 24h report · '+when+(c.old||c.before?' · older report':''))+wxMeasured(c,'last24',true)+(pastSnowRange(c.station?.last48)?wxSmall('Separate 48h report')+wxMeasured(c,'last48',true):'');
  }
  if(c.old||c.before||Date.parse(c.snow?.issuedAt)<Date.parse(event.start)||Date.parse(c.snow?.issuedAt)>Date.parse(event.end))return wxSmall('Awaiting report for this window')+wxSmall(when?'Last report · '+when:'','wx-older');
- return report+wxSmall(when?'Resort report · '+when:'')+(pastSnowRange(c.station?.storm)?wxSmall('Resort period may differ'):'');
+ return report+wxSmall(when?'Resort report · '+when:'')+wxSmall(c.station?.name)+wxSmall(c.station?.elevationFt!=null?c.station.elevationFt+' ft measurement station':'')+(pastSnowRange(c.station?.storm)?wxSmall('Resort period may differ'):'');
 }
 function wxProjection(id){
  const r=wxState.data?.reports?.find(x=>x.id===id);
@@ -5652,17 +5676,18 @@ function wxSequenceRow(c,base){
 function wxRemaining(c){
  const r=c.grid,e=r?.event;
  if(!c.freshGrid||!e||r.alertsUnavailable||!(Date.parse(e.end)>Date.now()))return wxSmall('No verified window');
- if(wxNumber(r.remaining))return wxWindowCell(r,r.remaining,Date.parse(e.start)>Date.now()?'From warning start':'From check time');
+ const timeLeft=Math.max(0,(Date.parse(e.end)-Date.now())/3600000),ends=wxSmall('Alert ends '+dateTime(e.end)+' · '+Math.ceil(timeLeft)+'h from now');
+ if(wxNumber(r.remaining))return wxWindowCell(r,r.remaining,Date.parse(e.start)>Date.now()?'From warning start':'From check time')+ends;
  const part=r.remainingComplete;
- if(!wxNumber(part)&&!part?.knownHours)return wxSmall('No exact total to '+wxTime(e.end));
+ if(!wxNumber(part)&&!part?.knownHours)return wxSmall('No exact total')+ends;
  const start=Math.max(Date.parse(e.start),Date.parse(wxState.data?.retrievedAt));
  const omitted=[];
  if(start<Date.parse(part.start))omitted.push(wxPeriod({start:new Date(start).toISOString(),end:part.start}));
  if(Date.parse(part.end)<Date.parse(e.end))omitted.push(wxPeriod({start:part.end,end:e.end}));
- return wxSmall('Partial window')+wxWindowCell(r,part)+(omitted.length?wxSmall('Not included · '+omitted.join(' and ')):'');
+ return wxSmall('Partial window')+wxWindowCell(r,part)+ends+(omitted.length?wxSmall('Not included · '+omitted.join(' and ')):'');
 }
 function wxForecastTable(sequence){
- const head=sequence?['NWS forecast','First full 24h','Day 2','Days 3–7','Days 2–7 total']:['Resort · PT','Original full storm','Measured storm','Remaining','Next 24h','Days 3–7'];
+ const head=sequence?['NWS forecast','First full 24h','Day 2','Days 3–7','Days 2–7 total']:['Resort · PT','Original full storm','Expected so far (original)','Actual reported storm','Remaining forecast','Next 24h','Days 3–7'];
  const rows=wxPairs().map(([id,name])=>{
   const c=wxInfo(id),r=c.grid,base=wxAreaCell(c,name,true);
   if(sequence)return wxSequenceRow(c,base);
@@ -5675,9 +5700,9 @@ function wxForecastTable(sequence){
   const after=r?.afterAlert;
   const showAfter=c.freshGrid&&!r.alertsUnavailable&&Date.parse(event?.end)>Date.now()&&Date.parse(after?.start)>=Date.parse(event.end)&&Date.parse(after.end)>Date.parse(after.start);
   const following=showAfter?'<div><strong>After this alert</strong>'+wxWindowCell(r,after,Date.parse(after.start)>Date.parse(event.end)?'First full interval onward':'Through the end of the forecast')+'</div>':'';
-  return [base,full,wxStormReport(c),current,first,value(r?.nextStorm)+following,wxRanges(r,c.freshGrid)];
+  return [base,full,wxExpectedSoFar(c,original),wxStormReport(c),current,first,value(r?.nextStorm)+following,wxRanges(r,c.freshGrid)];
  });
- return (sequence?'':wxSharedWarning())+wxTable([...head,'NWS ranges by period'],rows,sequence?'wx-grid wx-periods wx-sequence':'wx-grid wx-periods')+'<p class="wx-note">'+(sequence?'The first full day starts at the next full forecast period.':'The original is the earliest complete pre-storm forecast saved for that NWS alert window. Shared records survive clearing this browser. Each resort defines its own measured storm period. Remaining and next 24h can overlap. Partial windows include only complete forecast intervals. Days 3–7 and the period after this alert can overlap. Do not add them. Alert end is not a forecast of when snow stops.')+' Amounts are in inches.</p>';
+ return (sequence?'':wxSharedWarning())+wxTable([...head,'NWS ranges by period'],rows,sequence?'wx-grid wx-periods wx-sequence':'wx-grid wx-periods')+'<p class="wx-note">'+(sequence?'The first full day starts at the next full forecast period.':'The original is the earliest complete pre-storm forecast saved for that NWS alert window. Shared records survive clearing this browser. Expected so far uses only complete archived intervals from that original issue, ending at or before the resort report time (or check time if no report). Resort totals may use different stations and windows; no forecast error is calculated unless those match. Remaining and next 24h can overlap. Partial windows include only complete forecast intervals. Days 3–7 and the period after this alert can overlap. Do not add them. Alert end is not a forecast of when snow stops.')+' Amounts are in inches.</p>';
 }
 function wxEvidence(c,name){
  const {id,snow,lift,point,sensor,grid:r}=c;
@@ -6366,7 +6391,7 @@ async function loadStormBrief(force=false){
 }
 const passPlan={hours:{},departure:{'80':{origin:'Reno',minutes:''},'50':{origin:'Carson City',minutes:''}},checked:0,data:null,busy:false};
 const corridorPlan={group:'valley',hour:null,checked:{},data:{},busy:{}};
-const corridorLabels={'80':'I-80 · Reno, North Lake & Roseville','50':'US-50 · Carson City, South Lake & Placerville',valley:'Sacramento to Vallejo'};
+const corridorLabels={'80':'I-80 · Reno, North Lake & Roseville','50':'US-50 · Carson City, South Lake & Placerville',valley:'Sacramento to Vallejo',lake:'Tahoe shore & Washoe Valley'};
 function returnWeatherReceipt(row){
  if(!row||row.state==='missing')return '<small style="display:block">Scheduled weather check not yet verified.</small>';
  const fresh=mapFresh(row.checkedAt,65)&&row.state!=='stale';
@@ -6601,6 +6626,82 @@ const stormRoutes={
  '80':{groups:['valley','80'],pass:'80',label:'Reno',legs:[['80','valley','east','west'],['80','reno','east','west']],nv:'I-80',names:['Vallejo','Fairfield','Vacaville','Davis','Sacramento','Roseville','Auburn','Colfax','Donner Summit','Truckee','Reno'],fractions:[0,.09,.14,.23,.31,.40,.51,.60,.79,.83,1],coords:[[38.1041,-122.2566],[38.2494,-122.04],[38.3566,-121.9877],[38.5449,-121.7405],[38.5816,-121.4944],[38.7521,-121.288],[38.8966,-121.0769],[39.1007,-120.9533],[39.339,-120.3477],[39.3279,-120.1833],[39.5296,-119.8138]]},
  '50':{groups:['valley','50'],pass:'50',label:'Carson City',legs:[['80','southValley','east','west'],['50','valley','east','west'],['50','carson','east','west']],nv:'US-50',names:['Vallejo','Fairfield','Vacaville','Davis','Sacramento','Placerville','Kyburz','Echo Summit','Meyers','South Lake Tahoe','Carson City'],fractions:[0,.08,.13,.21,.29,.49,.63,.76,.80,.85,1],coords:[[38.1041,-122.2566],[38.2494,-122.04],[38.3566,-121.9877],[38.5449,-121.7405],[38.5816,-121.4944],[38.7296,-120.7985],[38.7749,-120.2977],[38.8132,-120.0299],[38.8535,-120.0124],[38.9399,-119.9772],[39.1638,-119.7674]]}
 };
+// The route catalog is a fixed reference network, independent of incident status.
+// Each edge owns its official road, travel direction and evidence corridor.
+// Distances/time weights are schematic only; the user supplies total drive time.
+const stormRouteLocations=Object.fromEntries(Object.values(stormRoutes).flatMap(r=>r.names.map((name,i)=>[name,{coords:r.coords[i],group:name==='Donner Summit'||name==='Echo Summit'?'passes':r.groups[0]==='valley'&&stormRoutes.north.names.slice(0,6).includes(name)?'valley':r.pass}])));
+Object.assign(stormRouteLocations,{
+ 'Emerald Bay':{coords:[38.9541,-120.1104],group:'lake'},
+ 'Crystal Bay':{coords:[39.2269,-120.0022],group:'lake'},
+ 'Incline Village':{coords:[39.2510,-119.9729],group:'lake'},
+ 'Spooner Junction':{coords:[39.1050,-119.9030],group:'lake'},
+ 'Washoe Valley':{coords:[39.2500,-119.7980],group:'lake'}
+});
+// [route, scope, forward direction, reverse direction, names, approximate weights]
+const stormRouteCorridors=[
+ ['80','southValley','east','west',['Vallejo','Fairfield','Vacaville','Davis','West Sacramento','Sacramento'],[20,12,23,15,5]],
+ ['80','valley','east','west',['Sacramento','Roseville','Auburn','Colfax'],[24,23,20]],
+ ['80','north','east','west',['Colfax','Donner Summit','Truckee'],[42,12]],
+ ['80','reno','east','west',['Truckee','Reno'],[37],'I-80'],
+ ['89','north89','south','north',['Truckee','Tahoe City'],[23]],
+ ['267','north267','south','north',['Truckee','Kings Beach'],[25]],
+ ['28','lake28','east','west',['Tahoe City','Kings Beach'],[18]],
+ ['89','west89','south','north',['Tahoe City','Emerald Bay','South Lake Tahoe'],[35,24]],
+ ['50','valley','east','west',['Sacramento','Placerville'],[44]],
+ ['50','south','east','west',['Placerville','Kyburz','Echo Summit','Meyers','South Lake Tahoe'],[39,25,12,15]],
+ ['50','carson','east','west',['South Lake Tahoe','Spooner Junction','Carson City'],[23,20],'US-50'],
+ ['28','lake28','east','west',['Kings Beach','Crystal Bay'],[5]],
+ ['nv','NV-28','east','west',['Crystal Bay','Incline Village'],[9],'SR-28'],
+ ['nv','NV-28','south','north',['Incline Village','Spooner Junction'],[22],'SR-28'],
+ ['nv','I-580','south','north',['Reno','Washoe Valley','Carson City'],[26,18],'I-580']
+];
+function stormPairRoute(origin,destination){
+ if(origin===destination||!Object.hasOwn(stormRouteLocations,origin)||!Object.hasOwn(stormRouteLocations,destination))return null;
+ // The five familiar corridor presets are retained exactly in both directions.
+ const preset=[stormRoutes.north,stormRoutes.kings,stormRoutes.south].find(r=>origin==='Vallejo'&&r.label===destination||destination==='Vallejo'&&r.label===origin);
+ if(preset)return {route:preset,direction:origin==='Vallejo'?'east':'west'};
+ const edges=stormRouteCorridors.flatMap(([road,scope,forward,back,names,weights,nv])=>weights.flatMap((weight,i)=>[
+  {from:names[i],to:names[i+1],road,scope,dir:forward,reverse:back,weight,nv},{from:names[i+1],to:names[i],road,scope,dir:back,reverse:forward,weight,nv}
+ ]));
+ const queue=[{at:origin,cost:0,edges:[]}],settled=new Set();let path=null;
+ while(queue.length){
+  queue.sort((a,b)=>a.cost-b.cost||a.at.localeCompare(b.at));const row=queue.shift();
+  if(settled.has(row.at))continue;settled.add(row.at);
+  if(row.at===destination){path=row;break}
+  for(const edge of edges.filter(e=>e.from===row.at&&!settled.has(e.to)))queue.push({at:edge.to,cost:row.cost+edge.weight,edges:[...row.edges,edge]});
+ }
+ if(!path||!path.edges.length)return null;
+ const names=[origin,...path.edges.map(e=>e.to)],coords=names.map(n=>stormRouteLocations[n].coords),fractions=[0];let elapsed=0;
+ const legs=[];for(const e of path.edges){
+  fractions.push((elapsed+=e.weight)/path.cost);
+  const last=legs.at(-1);
+  if(last&&last[0]===e.road&&last[1]===e.scope&&last[2]===e.dir&&last[4].nv===e.nv){last[4].to=e.to}
+  else legs.push([e.road,e.scope,e.dir,e.reverse,{from:e.from,to:e.to,nv:e.nv}]);
+ }
+ const pass=names.includes('Donner Summit')?'80':names.includes('Echo Summit')?'50':null;
+ return {route:{pair:true,label:destination,names,coords,fractions,legs,pass,groups:[...new Set(names.map(n=>stormRouteLocations[n].group).filter(g=>g!=='passes'))],passes:names.filter(n=>n==='Donner Summit'||n==='Echo Summit')},direction:'east'};
+}
+const stormEndpointNames=['Vallejo','Fairfield','Vacaville','Davis','West Sacramento','Sacramento','Roseville','Auburn','Colfax','Truckee','Tahoe City','Kings Beach','Crystal Bay','Incline Village','Spooner Junction','Emerald Bay','South Lake Tahoe','Meyers','Kyburz','Placerville','Reno','Washoe Valley','Carson City'];
+let stormPairMode=false;
+function stormSelection(){
+ if(stormPairMode)return stormPairRoute(tsq('#stormOrigin')?.value,tsq('#stormDestination')?.value)||{route:null,direction:'east'};
+ return {route:stormRoutes[tsq('#stormRoute')?.value],direction:tsq('#stormDirection')?.value};
+}
+function stormWatchSelection(){
+ const {route,direction}=stormSelection();if(!route)return null;
+ const preset=Object.keys(stormRoutes).find(k=>stormRoutes[k]===route);
+ return {route:preset||'pair:'+route.names[0]+'|'+route.names.at(-1),direction};
+}
+function stormWatchLabel(w){
+ const match=String(w.route).match(/^pair:([^|]+)\|([^|]+)$/);if(match)return match[1]+' → '+match[2];
+ const label=stormRoutes[w.route]?.label||w.route;return w.direction==='east'?'Vallejo → '+label:label+' → Vallejo';
+}
+function stormInitEndpoints(){
+ const origin=tsq('#stormOrigin'),destination=tsq('#stormDestination');
+ if(!origin||!destination)return;
+ const options=stormEndpointNames.map(n=>'<option value="'+esc(n)+'">'+esc(n)+'</option>').join('');
+ origin.innerHTML=options;destination.innerHTML=options;origin.value='Vallejo';destination.value='Tahoe City';
+}
 const stormPhaseLabel={lower:'Lower precip',rain:'Rain',mixed:'Rain / possible snow',snow:'Snow / ice',wet:'Precip type unclear',unknown:'Unknown'};
 const stormPhaseRank={lower:0,rain:1,wet:2,mixed:3,snow:4,unknown:5};
 function stormFreshIssue(value,now){const t=Date.parse(value);return Number.isFinite(t)&&t<=now+5*stormMinute&&now-t<=12*60*stormMinute}
@@ -6637,7 +6738,7 @@ function stormPhaseCrossing(rows,passName){
  const suffix=rows.slice(lastRain+1);
  const exit=suffix[0];
  if(suffix.length<2||suffix.some(r=>r.phase!=='lower')||rows.slice(first,lastRain+1).some(r=>r.phase==='snow'||r.phase==='mixed'))return {kind:'not-clear',reason:'No sustained lower-precipitation stretch after the last rain point'};
- const pass=rows.find(r=>r.name===passName);
+ const pass=passName?rows.find(r=>r.name===passName):null;
  return {kind:'candidate',rainStart:rows[first],rainEnd:rows[lastRain],exit,passAhead:!!pass&&exit.at<=pass.at,reason:'Rain followed by lower precipitation at downstream reference points; not a confirmed moving rain band'};
 }
 function stormPassTiming(point,pass,now){
@@ -6658,7 +6759,7 @@ function stormPassTiming(point,pass,now){
  return cursor>=pass.at+15*stormMinute?{kind:'no-onset',through:cursor,levelComplete,reason:'No modeled wintry onset in available hours'}:{kind:'unknown',reason:'Pass forecast does not reach ETA'};
 }
 function stormRouteScreen(route,points,departure,duration,direction,now=Date.now()){
- if(!route||!Number.isFinite(departure)||!Number.isFinite(duration)||duration<60||duration>720||!['east','west'].includes(direction))return null;
+ if(!route||!Number.isFinite(departure)||!Number.isFinite(duration)||duration<5||duration>720||!['east','west'].includes(direction))return null;
  const rows=route.names.map((name,i)=>{
   const at=departure+Math.round((direction==='east'?route.fractions[i]:1-route.fractions[i])*duration)*stormMinute;
   const point=points.find(p=>p.name===name),samples=[-15,0,15].map(offset=>stormRoutePoint(point,Math.max(now,at+offset*stormMinute),now));
@@ -6675,8 +6776,8 @@ function stormRouteScreen(route,points,departure,duration,direction,now=Date.now
  const counts=Object.fromEntries(Object.keys(totals).map(k=>[k,rows.filter(r=>r.phase===k).length]));
  const weatherUnknown=rows.filter(r=>r.phase==='unknown').length,alertsUnknown=rows.filter(r=>!r.alertsKnown).length;
  const state=rows.some(r=>r.state==='hazard')?'hazard':rows.some(r=>r.state==='unknown')?'unknown':rows.some(r=>r.state==='wet')?'wet':'lower';
- const summit=route.pass==='80'?'Donner Summit':'Echo Summit',pass=rows.find(r=>r.name===summit);
- const timing=stormPassTiming(points.find(p=>p.name===summit),pass,now);
+ const summit=rows.find(r=>['Donner Summit','Echo Summit'].includes(r.name))?.name||null,pass=rows.find(r=>r.name===summit);
+ const timing=summit?stormPassTiming(points.find(p=>p.name===summit),pass,now):{kind:'not-applicable',reason:'No Donner or Echo Summit in the selected corridor'};
  return {departure,arrival:departure+duration*stormMinute,rows,state,daylight:rows.every(r=>r.daylight===true)?true:rows.some(r=>r.daylight===false)?false:null,totals,counts,weatherUnknown,alertsUnknown,
   warningCount:rows.filter(r=>r.warnings.length).length,hazardCount:rows.filter(r=>r.hazards.length).length,
   peakPop:rows.every(r=>r.peakPop!==null)?Math.max(...rows.map(r=>r.peakPop)):null,
@@ -6692,7 +6793,7 @@ function stormRank(results){
 // determine a complete or future travel time. Preserve the entered total.
 function stormTripTiming(route,feed,direction,duration,now){
  const fallback={route,used:[],coveredMinutes:0,sourceAt:null};
- if(!route||!Array.isArray(feed?.rows)||!Number.isFinite(duration)||duration<60||duration>720)return fallback;
+ if(!route||!Array.isArray(feed?.rows)||!Number.isFinite(duration)||duration<5||duration>720)return fallback;
  const near=(lat,lon)=>{
   if(!Number.isFinite(lat)||!Number.isFinite(lon))return -1;
   const d=route.coords.map(([a,b],i)=>({i,km:Math.hypot((a-lat)*111,(b-lon)*87)})).sort((a,b)=>a.km-b.km);
@@ -6735,7 +6836,7 @@ const stormJourneyLegs={
  north:'Colfax–Donner Summit–Truckee',
  north89:'Truckee–Tahoe City',
  north267:'Truckee–Kings Beach',
- south:'Placerville–Echo Summit–South Lake Tahoe',reno:'Colfax–Donner Summit–state line',carson:'Placerville–Echo Summit–state line'
+ west89:'Tahoe City–Emerald Bay–South Lake Tahoe',lake28:'Tahoe City–Kings Beach',south:'Placerville–Echo Summit–South Lake Tahoe',reno:'Colfax–Donner Summit–state line',carson:'Placerville–Echo Summit–state line'
 };
 const stormJourneyDirection={east:'Eastbound',west:'Westbound',north:'Northbound',south:'Southbound',both:'Both directions',unknown:'Direction not stated'};
 function stormJourneyDirectionCode(v){
@@ -6752,6 +6853,7 @@ function stormJourneyScope(text,scope,isPoint=false){
  const beyondShore=/\b(?:Luther Pass|Picketts|Hope Valley|Emerald Bay|Bliss|Tahoma|Christmas Valley|Ebrights|Alpine County|Prosser Dam)\b/i.test(t);
  if(scope==='north')return beyondNorth&&!north?false:!isPoint||north;
  if(scope==='southValley')return (north||beyondNorth)&&!west?false:true;
+ if(scope==='west89')return /\b(?:Tahoe City|Emerald Bay|Bliss|Tahoma|Homewood|Sunnyside|South Lake Tahoe|Camp Richardson|Sugar Pine|Meeks Bay)\b/i.test(t)||!isPoint&&!north&&!/Luther Pass|Picketts|Prosser Dam|Olympic Valley|Alpine Meadows/i.test(t);
  if(scope==='north89')return beyondShore&&!shore?false:isPoint?shore:shore||!beyondShore;
  return true;
 }
@@ -6793,11 +6895,27 @@ function stormJourneyEvidence(leg,direction){
  const travel=(times?.rows||[]).filter(roadMatches).filter(x=>x.state==='reported'&&Number.isInteger(x.minutes)&&x.minutes>0&&mapFresh(times.checkedAt,15)&&mapFresh(x.recordedAt,15)&&mapFresh(x.issuedAt,15));
  return {id,scope,dir,issue,current,notices,checked,otherPoints,tickets,dispatchFresh,dispatchIncomplete:!dispatchFresh||!!incidents?.partial,conflict,closures,travel,lanesUnknown:!mapFresh(lanes?.retrievedAt,12)||lanes?.districts?.some(d=>!d.current||!mapFresh(d.issuedAt,12)),pointsUnknown:!valley&&(!pointFresh||!r?.evidence?.pointsVerified||!selectedPoints.length||selectedPoints.some(p=>!mapFresh(checkpointTime(p),30)||!knownCheckpoint.test(checkpointCode(p.status)))),bulletinSource:valley?bulletin?.bulletinSource:r?.evidence?.bulletinSource};
 }
+function stormNevadaLeg(leg,direction){
+ const meta=leg[4],road=meta.nv,dir=direction==='east'?leg[2]:leg[3],feed=supplementalState.nevada,g=feed?.data?.groups?.find(x=>x.route===road),failed=feed?.failed||!mapFresh(feed?.data?.retrievedAt,30)||g?.unavailable;
+ const matches=r=>['unknown','both',dir].includes(stormJourneyDirectionCode(r.direction));
+ const rows=(g?.segments||[]).filter(matches),events=nvActiveEvents(g,failed).filter(matches),plans=nvPlannedEvents(g,failed).filter(matches);
+ const from=direction==='east'?meta.from:meta.to,to=direction==='east'?meta.to:meta.from;
+ const scoped={...g,segments:rows,incidents:events,previousIncidents:(g?.previousIncidents||[]).filter(matches)};
+ // A sign reports its posting direction; unless the message explicitly states
+ // the affected direction we cannot certify that only one direction is blocked.
+ if(g?.signs)scoped.signs={...g.signs,rows:(g.signs.rows||[]).filter(s=>{const message=(s.phases||[]).join(' '),explicit=[...new Set(Array.from(message.matchAll(/\b(east|west|north|south)bound\b/gi),m=>stormJourneyDirectionCode(m[1])))];return explicit.length!==1||explicit[0]===dir})};
+ const headline=nvForegroundHeadline(scoped,failed);
+ return '<details class="storm-trip-row"><summary><strong>'+esc(nvDisplay(road)+' · '+from+' → '+to)+'</strong> · '+esc(stormJourneyDirection[dir])+'<small style="display:block">'+esc(headline.label+' · Passage unverified')+'</small></summary><p class="more">Official corridor listings; some segments may lie outside this selected leg. Check the exact location. Unknown direction is not an assertion about both directions. Roadside signs show their posting direction, not necessarily the direction of the restriction.</p>'+
+ (rows.length?rows.map(r=>'<p>'+esc(stormJourneyDirection[stormJourneyDirectionCode(r.direction)]+' · '+r.segment+' · '+nvRowText(r,failed)+' · '+nvRowTime(r))+'</p>').join(''):'<p>No verified segment listing.</p>')+
+ events.map(i=>'<p>'+esc((i.fullClosure?'Closure notice':i.vehicleOnly?'Vehicle restriction':'Incident notice')+' · '+stormJourneyDirection[stormJourneyDirectionCode(i.direction)]+' · '+i.location+' · '+(i.lanes||'')+' · '+dateTime(i.observedAt))+'</p>').join('')+
+ plans.map(i=>'<p>'+esc(nvPlanLabel(i))+'</p>').join('')+(!nvIncidentCoverage(g,failed).complete?'<p>Incident coverage incomplete.</p>':'')+wxLink('https://www.nvroads.com/roadconditions','Nevada 511')+'</details>';
+}
 function stormJourneyRoadMarkup(route,direction){
- if(!route?.legs||!['east','west'].includes(direction))return '<p>For Reno and Carson routes, check the complete official California and Nevada reports below; passage is not confirmed.</p>';
+ if(!route?.legs||!['east','west'].includes(direction))return '<p>Choose two different supported locations.</p>';
  return '<h3>'+esc(stormTravelLabel(route,direction))+' · current road evidence</h3><p class="more">Each leg shows the requested direction and notices without a verified direction. Other-direction controls do not establish passage. Confirm exact endpoints and active controls.</p>'+
  route.legs.map(leg=>{
-  const e=stormJourneyEvidence(leg,direction),label=info[e.id].label+' · '+(e.scope==='valley'?(e.id==='80'?'Vallejo–Auburn':'Sacramento–Placerville'):stormJourneyLegs[e.scope]);
+  if(leg[0]==='nv')return stormNevadaLeg(leg,direction);
+  const meta=leg[4],e=stormJourneyEvidence(leg,direction),label=meta?info[e.id].label+' · '+(direction==='east'?meta.from+' → '+meta.to:meta.to+' → '+meta.from):info[e.id].label+' · '+(e.scope==='valley'?(e.id==='80'?'Vallejo–Auburn':'Sacramento–Placerville'):stormJourneyLegs[e.scope]);
   const facts=e.notices.map(n=>'<p>'+esc((e.current?'':'Prior / unverified · ')+stormJourneyDirection[n.direction]+': '+n.text)+'</p>').join('');
   const points=e.checked.map(p=>'<p>'+esc(checkpointCode(p.status)+' · '+p.name+' · '+dateTime(checkpointTime(p)))+'</p>').join('');
   const prior=e.otherPoints.map(p=>'<p>'+esc('Prior checkpoint · '+checkpointCode(p.status)+' · '+p.name+' · '+dateTime(checkpointTime(p))+' · current status unknown')+'</p>').join('');
@@ -6808,17 +6926,17 @@ function stormJourneyRoadMarkup(route,direction){
   const levels=[...new Set(e.checked.map(p=>checkpointCode(p.status)).filter(code=>/^R-[123]$/.test(code)))];
   const summary=(checkpointBlock?'Closure / hold checkpoint listed':bulletinBlock?'Closure / hold notice listed · check extent and vehicle rules':levels.length?levels.join(' / ')+' reported':!e.current?'Bulletin unverified':e.notices.length||e.checked.length||e.tickets.length?'Directional or unscoped notices listed':'No matching notice verified · passage unknown')+(e.conflict?' · Sources conflict or incomplete; use restrictive listing':'');
   return '<details class="storm-trip-row" data-refresh-anchor="journey-'+e.id+'-'+e.scope+'"><summary><strong>'+esc(label)+'</strong> · '+esc(stormJourneyDirection[e.dir])+'<small style="display:block">'+esc(summary)+'</small></summary>'+
-  '<small>'+esc(e.current?'Caltrans bulletin issued '+dateTime(e.issue):'Current bulletin unavailable or stale. Listed prior evidence is unverified.')+'</small>'+facts+
+  (meta?'<p class="more">Direction-matched corridor reports; some locations may be outside the selected start/end section. Verify exact restrictions.</p>':'')+'<small>'+esc(e.current?'Caltrans bulletin issued '+dateTime(e.issue):'Current bulletin unavailable or stale. Listed prior evidence is unverified.')+'</small>'+facts+
   (points||prior?'<strong>Caltrans QuickMap checkpoints</strong>'+points+prior+chainHelp(levels.join(' ')):'')+
   (e.pointsUnknown?'<p>Checkpoint coverage incomplete; current control unknown.</p>':'')+(tickets?'<strong>CHP incident reports</strong>'+tickets:'')+
   (e.dispatchIncomplete?'<p>CHP coverage incomplete; lane impact and clearance unknown.</p>':'')+
   (laneRows?'<strong>Official lane/closure records</strong>'+laneRows:'')+(e.lanesUnknown?'<p>Lane closure coverage incomplete or stale.</p>':'')+
   (travel?'<strong>Agency travel times (specific segments, not total journey)</strong>'+travel:'<p>No current official travel time verified for this leg.</p>')+
   '<div class="op-actions">'+wxLink('https://roads.dot.ca.gov/?roadnumber='+e.id,'Caltrans bulletin')+wxLink('https://quickmap.dot.ca.gov/','QuickMap')+wxLink('https://cwwp2.dot.ca.gov/lane-closure.html','Lane closures')+wxLink('https://cwwp2.dot.ca.gov/travel-times.html','Travel times')+'</div></details>';
- }).join('')+(route.nv?'<h4>Nevada connecting leg · check exact direction</h4>'+tripRoadMarkup(route.nv):'');
+ }).join('')+(route.pair?route.legs.filter(l=>l[0]!=='nv'&&l[4]?.nv).map(l=>stormNevadaLeg(l,direction)).join(''):'')+(route.nv?'<h4>Nevada connecting leg · check exact direction</h4>'+tripRoadMarkup(route.nv):'');
 }
 function stormJourneyHeadline(route,dir){
- const legs=route.legs.map(l=>stormJourneyEvidence(l,dir));
+ const legs=route.legs.filter(l=>l[0]!=='nv').map(l=>stormJourneyEvidence(l,dir));
  const block=legs.some(e=>e.checked.some(p=>['RC','HT'].includes(checkpointCode(p.status)))||e.closures.some(x=>x.current&&x.status==='active'&&x.mainline)||e.current&&e.notices.some(n=>/\b(?:is closed|are closed|traffic is being held|closed from|closed at)\b/i.test(n.text)&&!/\bno longer\b/i.test(n.text)));
  const levels=[...new Set(legs.flatMap(e=>e.checked.map(p=>checkpointCode(p.status))).filter(code=>/^R-[123]$/.test(code)))];
  const gap=legs.some(e=>!e.current||e.pointsUnknown||e.dispatchIncomplete||e.conflict||e.lanesUnknown);
@@ -6826,10 +6944,10 @@ function stormJourneyHeadline(route,dir){
 }
 function drawStormDirectionRoads(){
  const el=tsq('#stormDirectionRoads');if(!el||!tsq('#stormRouteCard')?.open)return;
- const selected=tsq('#stormRoute')?.value,dir=tsq('#stormDirection')?.value,route=stormRoutes[selected];
+ const selected=tsq('#stormRoute')?.value,{route,direction:dir}=stormSelection();
  const picks=tsq('#stormJourneys');
- if(picks)replaceLiveMarkup(picks,['north','south'].flatMap(k=>['east','west'].map(d=>'<button type="button" class="btn light" data-storm-journey="'+k+'" data-journey-direction="'+d+'" aria-pressed="'+String(k===selected&&d===dir)+'"><strong>'+esc(stormTravelLabel(stormRoutes[k],d))+'</strong><small>'+esc(stormJourneyHeadline(stormRoutes[k],d))+'</small></button>')).join(''));
- replaceLiveMarkup(el,stormJourneyRoadMarkup(route,dir));
+ if(picks)replaceLiveMarkup(picks,['north','south'].flatMap(k=>['east','west'].map(d=>'<button type="button" class="btn light" data-storm-journey="'+k+'" data-journey-direction="'+d+'" aria-pressed="'+String(route===stormRoutes[k]&&d===dir)+'"><strong>'+esc(stormTravelLabel(stormRoutes[k],d))+'</strong><small>'+esc(stormJourneyHeadline(stormRoutes[k],d))+'</small></button>')).join(''));
+ replaceLiveMarkup(el,(route?.pair?'<p><strong>Reference route</strong> · '+esc(route.names.join(' → '))+'</p><p class="more">Fixed monitored road network; no automatic closure detours. Enter your actual drive estimate.</p>':'')+stormJourneyRoadMarkup(route,dir));
 }
 function stormWindowGroups(rows,step=30*stormMinute){
  const groups=[];
@@ -6839,7 +6957,7 @@ function stormWindowGroups(rows,step=30*stormMinute){
  }
  return groups;
 }
-function stormTravelLabel(route,direction){const end=route?.label||({80:'Reno',50:'Carson City'}[route?.pass])||'Tahoe';return direction==='east'?'Vallejo to '+end:end+' to Vallejo'}
+function stormTravelLabel(route,direction){if(!route?.names?.length)return 'Choose a route';const first=route.names[0],last=route.names.at(-1);return direction==='east'?first+' to '+last:last+' to '+first}
 function stormTripOutput(message,results=null){
  const el=tsq('#stormRouteResult');if(!el)return;
  if(stormTripState.play){clearInterval(stormTripState.play);stormTripState.play=null}
@@ -6849,7 +6967,7 @@ function stormTripOutput(message,results=null){
  const horizon=Number(tsq('#stormHorizon')?.value)||6,long=horizon>=24,eligible=long?results.filter(r=>r.daylight):results;
  const best=stormRank(long?eligible.filter(r=>['lower','wet'].includes(r.state)):eligible)[0],selected=results[stormTripState.selected]||results[0],now=results[0];
  const compare=[...new Set([now,best,selected].filter(Boolean))];
- const route=stormRoutes[tsq('#stormRoute')?.value],direction=tsq('#stormDirection')?.value;
+ const {route,direction}=stormSelection();
  const lower=eligible.filter(r=>r.state==='lower'&&(!long||r.daylight));
  const windows=stormWindowGroups(lower,long?60*stormMinute:30*stormMinute);
  const daylightMarkup=long?'<div class="storm-alertbox"><strong>Weather-only daylight departure windows (PT)</strong><p>'+esc(lower.length?lower.length+' sampled lower-precipitation departures':'No fully screened lower-precipitation daylight departure')+' · Confirm official roads; not road clearance.</p>'+windows.slice(0,7).map(g=>'<p>'+esc(dateTime(g[0].departure)+(g.length>1?' – '+dateTime(g.at(-1).departure):''))+' · '+g.length+' hourly samples</p>').join('')+(windows.length>7?'<p>Showing first seven windows.</p>':'')+'<small>'+eligible.length+' all-daylight scenarios · '+results.filter(r=>r.daylight===false).length+' include darkness · '+results.filter(r=>r.daylight==null).length+' have unverified daylight. Unknown or non-daylight journeys are not recommended.</small></div>':'';
@@ -6857,7 +6975,7 @@ function stormTripOutput(message,results=null){
  const events=r=>[...new Set(r.rows.flatMap(p=>p.warnings))].join(' · ');
  const exp=r=>stormMin(r.totals.rain+r.totals.wet),win=r=>stormMin(r.totals.snow+r.totals.mixed);
  const timing=selected.passTiming,cross=selected.crossing;
- const timingText=timing.kind==='before'?timing.margin+' min modeled margin (ETA + 15 min)':timing.kind==='overlap'?'Pass ETA overlaps/after modeled onset':timing.kind==='no-onset'?'No modeled onset in available hours':'Snow timing unknown';
+ const timingText=timing.kind==='not-applicable'?'No Donner/Echo Summit on this route':timing.kind==='before'?timing.margin+' min modeled margin (ETA + 15 min)':timing.kind==='overlap'?'Pass ETA overlaps/after modeled onset':timing.kind==='no-onset'?'No modeled onset in available hours':'Snow timing unknown';
  const worst=selected.rows.reduce((a,b)=>stormPhaseRank[b.phase]>stormPhaseRank[a.phase]||stormPhaseRank[b.phase]===stormPhaseRank[a.phase]&&(b.peakPop??-1)>(a.peakPop??-1)?b:a);
  const weatherNotice=selected.warningCount?selected.warningCount+'/'+selected.rows.length+' checkpoints with published NWS alerts':selected.alertsUnknown?'Alert coverage incomplete':'No currently published alerts overlapping sampled ETAs';
  const difference=best?Math.round(now.totals.rain+now.totals.wet+now.totals.snow+now.totals.mixed-best.totals.rain-best.totals.wet-best.totals.snow-best.totals.mixed):null;
@@ -6915,7 +7033,7 @@ function stormRadarDrive(radar,route,direction,trip){
 }
 async function stormTripRadarLoad(){
  const result=tsq('#stormTripRadarResult');if(!result||stormTripState.radarBusy)return;
- const route=stormRoutes[tsq('#stormRoute')?.value],id=stormTripState.request;if(!route)return;
+ const route=stormTripState.timing?.route||stormSelection().route,id=stormTripState.request;if(!route)return;
  stormTripState.radarBusy=true;result.textContent='Loading three regional radar mosaics…';
  try{
   const meta=await radarMetadata(),latest=Date.parse(meta.observedAt),now=Date.now();
@@ -6930,10 +7048,10 @@ async function stormTripRadarLoad(){
  finally{if(id===stormTripState.request)stormTripState.radarBusy=false}
 }
 function stormTripDrawRadar(){
- const el=tsq('#stormTripRadarResult'),radar=stormTripState.radar,trip=stormTripState.results?.[stormTripState.selected],route=stormTripState.timing?.route||stormRoutes[tsq('#stormRoute')?.value],direction=tsq('#stormDirection')?.value;
+ const el=tsq('#stormTripRadarResult'),radar=stormTripState.radar,trip=stormTripState.results?.[stormTripState.selected],route=stormTripState.timing?.route||stormSelection().route,direction=stormSelection().direction;
  if(!el||!radar||!trip||!route)return;
  if(Date.now()-radar.at>12*stormMinute){el.textContent='Radar is stale. Load fresh frames before reviewing a crossing.';return}
- const drive=stormRadarDrive(radar,route,direction,trip),summit=trip.rows.find(p=>p.name===(route.pass==='80'?'Donner Summit':'Echo Summit')),combined=drive.exit&&summit&&drive.exit<=summit.at&&trip.passTiming.kind==='before'?'Projected exit precedes pass ETA; modeled wintry onset is later. Verify warnings, restrictions, and timing before travel.':drive.exit?'Projected echo exit is not enough to establish a before-snow crossing.':'Radar does not establish a crossing.';
+ const drive=stormRadarDrive(radar,route,direction,trip),summit=trip.rows.find(p=>['Donner Summit','Echo Summit'].includes(p.name)),combined=drive.exit&&summit&&drive.exit<=summit.at&&trip.passTiming.kind==='before'?'Projected exit precedes pass ETA; modeled wintry onset is later. Verify warnings, restrictions, and timing before travel.':drive.exit?'Projected echo exit is not enough to establish a before-snow crossing.':'Radar does not establish a crossing.';
  el.innerHTML='<p><strong>'+esc(drive.exit?'Possible projected echo exit · '+stormShort(drive.exit):drive.rows.length?'No sustained radar exit confirmed within projection':'Departure outside radar projection')+'</strong></p><p class="more">'+esc(combined)+' '+(drive.rows.length?'Radar covers approximately '+stormMin((drive.rows.at(-1).at-drive.rows[0].at)/stormMinute)+' of selected drive.':'')+'</p><canvas id="stormTripCanvas" width="768" height="768" aria-label="Schematic route with radar echo and approximate vehicle position"></canvas><div class="storm-radar-controls"><button type="button" class="btn light" id="stormTripPlay">Play</button><label>Projection time <input id="stormTripSlider" type="range" min="0" max="120" step="5" value="'+stormTripState.radarOffset+'"></label><strong id="stormTripRadarTime"></strong></div><div class="storm-legend"><span><i class="phase-rain"></i>Projected echo</span><span>● Approx. vehicle</span></div><small>Observed '+esc(dateTime(radar.at))+' · motion agreement '+Math.round(radar.motion.agreement*100)+'% (image overlap). Schematic checkpoint line; projection beyond 90 min is experimental; no radar beyond 120 min, no phase or road condition from echo. Transparent pixels are not proof of dry pavement or coverage.</small>';
  const canvas=tsq('#stormTripCanvas'),slider=tsq('#stormTripSlider');if(!canvas||!slider||!canvas.getContext)return;
  const ctx=canvas.getContext('2d'),base=document.createElement('canvas');base.width=radar.bounds.width;base.height=radar.bounds.height;
@@ -6961,18 +7079,18 @@ function stormTripDrawRadar(){
  });
 }
 async function stormTripCheck(watching=false){
- const route=stormRoutes[tsq('#stormRoute')?.value],direction=tsq('#stormDirection')?.value,duration=Number(tsq('#stormDuration')?.value),horizon=Number(tsq('#stormHorizon')?.value)||6;
- if(!route||!['east','west'].includes(direction)||!Number.isFinite(duration)||duration<60||duration>720||![6,12,24,72].includes(horizon)){stormTripOutput('Choose a route and enter a drive estimate from 60 to 720 minutes.');return}
+ const {route,direction}=stormSelection(),duration=Number(tsq('#stormDuration')?.value),horizon=Number(tsq('#stormHorizon')?.value)||6;
+ if(!route||!['east','west'].includes(direction)||!Number.isFinite(duration)||duration<5||duration>720||![6,12,24,72].includes(horizon)){stormTripOutput('Choose different start and destination locations and enter a drive estimate from 5 to 720 minutes.');return}
  if(stormTripState.busy)return;
  const hadRadar=!!stormTripState.radar;const id=++stormTripState.request;stormTripState.busy=true;stormTripState.radar=null;stormTripState.radarBusy=false;stormTripState.selected=0;
  const previous=stormRank((stormTripState.results||[]).filter(r=>horizon<24||r.daylight&&['lower','wet'].includes(r.state)))[0];
  stormTripOutput('Checking NWS reference points, pass forecast and active weather alerts…');
  const read=async path=>{try{const r=await fetch(path,{signal:AbortSignal.timeout(25000)});return r.ok?await r.json():null}catch{return null}};
  try{
-  const [valley,other,pass,lanes]=await Promise.all([...route.groups.map(g=>read('/api/return-weather-'+g)),read('/api/pass-weather'),read('/api/lane-closures')]);
+  const [lanes,...sources]=await Promise.all([read('/api/lane-closures'),...route.groups.map(g=>read('/api/return-weather-'+g)),read('/api/pass-weather')]);
   if(id!==stormTripState.request)return;
   const now=Date.now(),fresh=d=>mapFresh(d?.retrievedAt,15);
-  const rows=[...(fresh(valley)&&Array.isArray(valley.points)?valley.points:[]),...(fresh(other)&&Array.isArray(other.points)?other.points:[]),...(fresh(pass)&&Array.isArray(pass.passes)?pass.passes.filter(p=>p.road===route.pass):[])];
+  const rows=sources.flatMap(d=>fresh(d)?[...(Array.isArray(d.points)?d.points:[]),...(Array.isArray(d.passes)?d.passes.filter(p=>route.names.includes(p.name)):[])]:[]);
   const timing=stormTripTiming(route,lanes?.travelTimes,direction,duration,now),timedRoute=timing.route;stormTripState.timing=timing;
   const results=[stormRouteScreen(timedRoute,rows,now,duration,direction,now)],step=(horizon>=24?60:30)*stormMinute;
   for(let at=Math.ceil((now+15*stormMinute)/step)*step;at<=now+horizon*60*stormMinute;at+=step){if(horizon>=24&&at+duration*stormMinute>now+horizon*60*stormMinute)break;results.push(stormRouteScreen(timedRoute,rows,at,duration,direction,now))}
@@ -7021,14 +7139,14 @@ function renderStormWatchReceipt(){
  const watches=stormSavedWatches(),confirmed=Array.isArray(pushStormTrips)?pushStormTrips:[];
  const rows=watches.map(w=>{
   const c=confirmed.find(x=>['route','direction','duration','horizon','expires'].every(k=>x[k]===w[k]));
-  const label=stormRoutes[w.route]?.label||w.route;
-  return '<div class="storm-bg-row"><span><b>'+esc(w.direction==='east'?'Vallejo → '+label:label+' → Vallejo')+'</b><small>'+esc('Until '+dateTime(w.expires)+' · '+(pushEnabled&&c?(c.lastForecastCheck?'Server checked '+dateTime(c.lastForecastCheck):'Saved on server; waiting for first forecast check'):'Saved locally; server delivery not confirmed'))+'</small></span><button class="btn light" type="button" data-storm-stop="'+esc(w.route+':'+w.direction)+'">Stop</button></div>';
+  const label=stormWatchLabel(w);
+  return '<div class="storm-bg-row"><span><b>'+esc(label)+'</b><small>'+esc('Until '+dateTime(w.expires)+' · '+(pushEnabled&&c?(c.lastForecastCheck?'Server checked '+dateTime(c.lastForecastCheck):'Saved on server; waiting for first forecast check'):'Saved locally; server delivery not confirmed'))+'</small></span><button class="btn light" type="button" data-storm-stop="'+esc(w.route+':'+w.direction)+'">Stop</button></div>';
  }).join('');
  root.innerHTML=(rows||'<p>No trip window watches saved on this device.</p>')+'<small>Server checks approximately every five minutes using scheduled point forecasts. Alerts report modeled improvement, not safe travel. Current restrictive or unverified highway records suppress delivery. On iPhone use the Home Screen app.</small>';
 }
 async function stormEnableBackground(){
- const route=tsq('#stormRoute')?.value,direction=tsq('#stormDirection')?.value,duration=Number(tsq('#stormDuration')?.value),horizon=Number(tsq('#stormHorizon')?.value)||6;
- if(!stormRoutes[route]||!['east','west'].includes(direction)||!Number.isInteger(duration)||duration<60||duration>720||![6,12,24,72].includes(horizon)){toast('Choose a route and valid drive estimate first.');return}
+ const {route,direction}=stormWatchSelection()||{},duration=Number(tsq('#stormDuration')?.value),horizon=Number(tsq('#stormHorizon')?.value)||6;
+ if(!route||!['east','west'].includes(direction)||!Number.isInteger(duration)||duration<5||duration>720||![6,12,24,72].includes(horizon)){toast('Choose a route and valid drive estimate first.');return}
  const prior=stormSavedWatches().filter(w=>w.route!==route||w.direction!==direction);
  if(prior.length>=3){toast('Stop an existing trip watch before adding another.');return}
  const watch={kind:'storm-trip',route,direction,duration,horizon,expires:Date.now()+horizon*60*stormMinute};
@@ -7061,7 +7179,10 @@ tsq('#stormAccuracyCard')?.addEventListener?.('toggle',()=>{if(tsq('#stormAccura
 
 function stormTripSelectionChanged(){stormTripState.request++;stormTripState.busy=false;stormTripState.radarBusy=false;stormTripState.radar=null;stormTripState.results=null;stormTripState.timing=null;stormTripState.watch=false;stormTripOutput('Selections changed. Compare departures again.');drawStormDirectionRoads()}
 tsq('#stormRouteCard')?.addEventListener?.('toggle',()=>{drawStormDirectionRoads();if(tsq('#stormRouteCard')?.open){renderStormWatchReceipt();loadLaneClosures()}});
-tsq('#stormJourneys')?.addEventListener?.('click',e=>{const pick=e.target.closest?.('[data-storm-journey]');if(!pick)return;const route=pick.dataset.stormJourney,dir=pick.dataset.journeyDirection;if(!['north','south'].includes(route)||!['east','west'].includes(dir))return;tsq('#stormRoute').value=route;tsq('#stormDirection').value=dir;stormTripSelectionChanged()});
+tsq('#stormJourneys')?.addEventListener?.('click',e=>{const pick=e.target.closest?.('[data-storm-journey]');if(!pick)return;const route=pick.dataset.stormJourney,dir=pick.dataset.journeyDirection;if(!['north','south'].includes(route)||!['east','west'].includes(dir))return;tsq('#stormRoute').value=route;tsq('#stormDirection').value=dir;tsq('#stormOrigin').value=dir==='east'?'Vallejo':stormRoutes[route].label;tsq('#stormDestination').value=dir==='east'?stormRoutes[route].label:'Vallejo';stormPairMode=true;stormTripSelectionChanged()});
+stormInitEndpoints();
+for(const id of ['stormOrigin','stormDestination'])tsq('#'+id)?.addEventListener?.('change',()=>{stormPairMode=true;stormTripSelectionChanged()});
+tsq('#stormSwap')?.addEventListener?.('click',()=>{const a=tsq('#stormOrigin'),b=tsq('#stormDestination'),old=a.value;a.value=b.value;b.value=old;stormPairMode=true;stormTripSelectionChanged()});
 for(const id of ['stormRoute','stormDirection','stormDuration','stormHorizon'])tsq('#'+id)?.addEventListener?.('change',stormTripSelectionChanged);
 if(typeof setInterval==='function')setInterval(()=>{if(stormTripState.watch&&!document.hidden&&state.view==='plan'&&tsq('#stormRouteCard')?.open)stormTripCheck(true)},5*stormMinute);
 
