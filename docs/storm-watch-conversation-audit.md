@@ -227,3 +227,8 @@ The server archive keyed records by grid, elevation, alert window and issue. Its
 ### SR-89 geographic scope and duplicate notices — Dec 31, pre-dawn PT
 
 The Dec 31 bulletin contained an identical Luther Pass notice twice and remote-only Sierraville restrictions. Deduplicate exact same-direction notices (both mountain and downstream bulletin scopes) while retaining different directions. Exclude explicitly north-only SR-89 endpoints (e.g. 12.2 miles north of Truckee to Sierraville), but preserve a restriction reaching Truckee or an uncertain endpoint. This does not imply that omitted roads are open. The existing checkpoint scope still needs independent live location verification. Regression fixtures replay these cases; deployed verification is pending.
+
+
+### Directional and same-time hold release reconciliation — Dec 31 pre-dawn PT
+
+Source replay: the checkpoint resolver previously read only the release sentence, ignoring Caltrans direction headings, used a location substring, and treated an equal observation clock as released. It could therefore suppress an opposite-direction HT or a same-clock conflicting HT. Retain an active checkpoint unless a dated release explicitly covers its direction (heading, inline or both/all traffic), its exact named endpoint and a strictly earlier checkpoint clock. A future release is not active. Multiple notices are considered independently. The browser and background worker share identical policy code. Regression fixtures cover opposite heading direction, unknown direction, equal time, partial place name, future time, and separate releases. No real reopening is asserted by these fixtures; production verification remains pending.
