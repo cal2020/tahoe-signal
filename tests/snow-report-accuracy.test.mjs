@@ -125,3 +125,14 @@ test('a fresh written report and an archived widget retain independent timestamp
  assert.match(row,/Different report dates · 24h written 0″ vs widget 20″/);
  assert.match(row,/Prior 20″/);
 });
+
+
+test('Northstar date-only written forecasts stay separate from missing measurements and explicitly retain prior targets',async()=>{
+ const r={id:'northstar',source:'https://www.northstarcalifornia.com/the-mountain/mountain-conditions/snow-and-weather-report.aspx',unavailable:true,stations:[],forecast:{widget:null,writtenCheck:{status:'calendar-snowfall',checkedAt:'2026-12-31T11:50Z'},narrative:{issuedAt:null,reportDate:'2026-12-30',scope:'calendar-targets',station:null,amounts:[{targetDate:'2026-12-30',period:'Overnight',snow:'10–14'},{targetDate:'2026-12-31',period:'Daytime',snow:'7–11'},{targetDate:'2027-01-01',period:'Overnight',snow:'1–2'}]}}};
+ const a=await setup([r],'2026-12-31T11:50Z');
+ const markup=a.run("resortForecastMarkup(snowSnapshot.reports[0])");
+ assert.match(text(markup),/forecast publication time and elevation unknown.*day\/night clock boundaries not published/);
+ assert.match(text(markup),/Dec 30, 2026 · Overnight · prior target date 10–14″.*Dec 31, 2026 · Daytime 7–11″.*Jan 1, 2027 · Overnight 1–2″/);
+ assert.doesNotMatch(text(markup),/Published Dec|Published Jan|Published —/);
+ const row=area(a.run("sixAreaTable('measured')"),'northstar');assert.doesNotMatch(row,/7–11″|10–14″/);
+});
