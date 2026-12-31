@@ -976,7 +976,7 @@ function writtenSnowMarkup(r,failed=snowFocusFailed,compact=false){
   const period=({last12:'12h',last24:'24h',last7:'7d'})[d.field]||'Amount';
   return wxSmall(reason+' · '+period+' written '+wxInches(d.written)+' vs widget '+wxInches(d.widget),'wx-older')+wxSmall(d.widgetIssuedAt?'Widget issued '+dateTime(d.widgetIssuedAt)+(d.widgetStation?' · '+d.widgetStation:''):'','wx-older');
  }).join('');
- return wrap(revisions+(compact?historicalRows:historical)+narrative+wxSmall((prior?'Prior written report':'Written report')+' · '+stamp+(w.station?' · '+w.station:''),prior?'wx-older':'')+wxSmall(amounts)+notes);
+ return wrap(revisions+(compact?historicalRows:historical)+(compact?'':wxWrittenPageNote(wxWrittenPageDifference(w)))+narrative+wxSmall((prior?'Prior written report':'Written report')+' · '+stamp+(w.station?' · '+w.station:''),prior?'wx-older':'')+wxSmall(amounts)+notes);
 }
 function writtenForecastStatus(c){
   const day=c.targetDate?new Date(c.targetDate+'T12:00:00-08:00').toLocaleDateString('en-US',{month:'short',day:'numeric',timeZone:'America/Los_Angeles'}):null;
@@ -5009,21 +5009,34 @@ function wxAreaCell(c,name,grid=false){
 function wxNightReset(id,station,old){
  return old&&['kirkwood','heavenly','northstar'].includes(id)&&station?.overnight!=null&&Number(station.overnight)===0;
 }
+function wxWrittenPageDifference(w){
+ const dated=w?.last24,undated=w?.narrative?.last24;
+ const valid=v=>typeof v==='number'?Number.isFinite(v)&&v>=0:typeof v==='string'&&/^\d+(?:\.\d+)?$/.test(v);
+ if(!/^\d{4}-\d{2}-\d{2}$/.test(w?.reportDate||'')||!valid(dated)||!valid(undated)||Number(dated)===Number(undated))return null;
+ return {dated,undated,reportDate:w.reportDate,issuedAt:w.issuedAt,station:w.station};
+}
+function wxWrittenPageNote(d){
+ if(!d)return '';
+ const date=new Date(d.reportDate+'T12:00:00-08:00');
+ const stamp=Number.isFinite(+date)?date.toLocaleDateString('en-US',{month:'short',day:'numeric',timeZone:'America/Los_Angeles'}):d.reportDate;
+ return wxSmall('⚠ Snow reports differ · '+stamp+' written '+wxInches(d.dated)+' vs undated prose '+wxInches(d.undated)+' · matching time/station unverified','wx-flag');
+}
 function wxMeasured(c,key,includeHistory=false){
+ const pageNote=key==='last24'&&c.id==='northstar'?wxWrittenPageNote(wxWrittenPageDifference(c.snow?.writtenSnow)):'';
  const previous=c.old||c.before&&key!=='base';
- if(!includeHistory&&(c.missing||previous))return '—';
- if(c.missing)return wxSmall(snowRead?'Checking…':'Unavailable','wx-faded');
- if(!Number.isFinite(Date.parse(c.snow.issuedAt))||Date.parse(c.snow.issuedAt)>Date.now()+300000)return wxSmall('Time unverified','wx-older');
+ if(!includeHistory&&(c.missing||previous))return '—'+pageNote;
+ if(c.missing)return wxSmall(snowRead?'Checking…':'Unavailable','wx-faded')+pageNote;
+ if(!Number.isFinite(Date.parse(c.snow.issuedAt))||Date.parse(c.snow.issuedAt)>Date.now()+300000)return wxSmall('Time unverified','wx-older')+pageNote;
  const revision=snowRevisionFacts(c.snow).filter(d=>d.station===c.station?.name&&(d.field===key||key==='overnight'&&d.field==='sinceLiftsClosed'));
  const writtenConflict=c.snow?.writtenSnow?.differences?.find(d=>d.reason==='conflict'&&d.field===key&&d.widgetStation===c.station?.name&&d.widgetIssuedAt===c.snow.issuedAt);
- if(writtenConflict)return '<strong class="wx-flag">'+(previous?'Prior disputed':'Disputed')+'</strong><small class="wx-flag"><strong>⚠ Snow reports differ</strong> · written '+wxInches(writtenConflict.written)+' vs widget '+wxInches(writtenConflict.widget)+' · same station and report time; neither confirmed</small>';
- if(revision.length)return '<strong class="wx-flag">'+(previous?'Prior disputed':'Disputed')+'</strong><small class="wx-flag"><strong>⚠ Snow reports differ</strong> · '+(revision.some(d=>d.alternateSource)?'alternate report ':'earlier ')+revision.map(d=>wxInches(d.earlier)).filter((v,i,a)=>a.indexOf(v)===i).join(' / ')+' vs '+(revision.some(d=>d.alternateSource)?'selected report ':'latest ')+wxInches(revision[0].latest)+' · same report time; neither confirmed</small>';
+ if(writtenConflict)return '<strong class="wx-flag">'+(previous?'Prior disputed':'Disputed')+'</strong><small class="wx-flag"><strong>⚠ Snow reports differ</strong> · written '+wxInches(writtenConflict.written)+' vs widget '+wxInches(writtenConflict.widget)+' · same station and report time; neither confirmed</small>'+pageNote;
+ if(revision.length)return '<strong class="wx-flag">'+(previous?'Prior disputed':'Disputed')+'</strong><small class="wx-flag"><strong>⚠ Snow reports differ</strong> · '+(revision.some(d=>d.alternateSource)?'alternate report ':'earlier ')+revision.map(d=>wxInches(d.earlier)).filter((v,i,a)=>a.indexOf(v)===i).join(' / ')+' vs '+(revision.some(d=>d.alternateSource)?'selected report ':'latest ')+wxInches(revision[0].latest)+' · same report time; neither confirmed</small>'+pageNote;
  if(key==='overnight'&&wxNightReset(c.id,c.station,c.old))return wxSmall('Awaiting update','wx-older');
  const v=key==='overnight'?c.station?.sinceLiftsClosed??c.station?.overnight:c.station?.[key];
- if(!pastSnowRange(v)&&!snowQualifier(v))return wxSmall(v==null||v===''?'Not published':'Unverified','wx-faded');
+ if(!pastSnowRange(v)&&!snowQualifier(v))return wxSmall(v==null||v===''?'Not published':'Unverified','wx-faded')+pageNote;
  const difference=c.id==='northstar'&&c.snow?.writtenSnow?.differences?.find(d=>d.field===key&&(!d.widgetStation||d.widgetStation===c.station?.name));
  const nd=c.id==='northstar'&&c.snow?.writtenSnow?.narrativeDifferences?.find(d=>d.field===key&&(!d.widgetStation||d.widgetStation===c.station?.name));
- const warning=(nd?'<small class="wx-flag"><strong>⚠ Undated prose differs</strong> · '+wxInches(nd.written)+' vs widget '+wxInches(nd.widget)+' · source date unverified</small>':'')+(difference?'<small class="wx-flag"><strong>⚠ Snow reports differ</strong> · written '+wxInches(difference.written)+' vs widget '+wxInches(difference.widget)+'</small>':'');
+ const warning=pageNote+(nd&&!pageNote?'<small class="wx-flag"><strong>⚠ Undated prose differs</strong> · '+wxInches(nd.written)+' vs widget '+wxInches(nd.widget)+' · source date unverified</small>':'')+(difference?'<small class="wx-flag"><strong>⚠ Snow reports differ</strong> · written '+wxInches(difference.written)+' vs widget '+wxInches(difference.widget)+'</small>':'');
  return (previous?wxSmall('Prior '+wxInches(v),'wx-older'):wxValue(v))+warning+(key==='overnight' &&c.station?.sinceLiftsClosed!=null?wxSmall('Since close'):'');
 }
 function sixAreaTable(mode='today'){
@@ -5421,12 +5434,12 @@ function wxHourlyReceipt(){
  const h=state.latestHourly,f=state.latestForecastSweep;
  const forecast=f&&Array.isArray(f.targets)?' · NWS grid archive '+f.targets.filter(r=>r.state==='ok'&&mapFresh(r.checkedAt,30)&&!state.latestError).length+'/18 current captures':' · NWS grid archive not verified';
  if(!h||!Array.isArray(h.snow)||!Array.isArray(h.lifts)||!h.checkedAt)return '<small class="wx-note">Hourly six-area source receipt not yet available'+esc(forecast)+'.</small>';
- const snow=h.snow.filter(r=>r.state==='reported'&&!r.previousDay).length,lifts=h.lifts.filter(r=>r.state==='reported').length,trails=h.lifts.filter(r=>r.state==='reported'&&r.trails).length;
+ const snow=h.snow.filter(r=>r.state==='reported'&&!r.previousDay&&!r.writtenDifference&&!r.writtenConflict).length,lifts=h.lifts.filter(r=>r.state==='reported').length,trails=h.lifts.filter(r=>r.state==='reported'&&r.trails).length;
  const age=mapFresh(h.checkedAt,75)&&!state.latestError;
  const label=age?'Hourly source check':'Previous hourly source check (current coverage unverified)';
  const status=r=>!r?'not reported':r.previousDay?'previous day':({'reported':'reported','stale':'stale','not-reported':'not reported','time-unverified':'time unverified','missing':'missing','unavailable':'unavailable'}[r.state]||'unknown');
  const areaLabel=id=>id==='palisades'?'Palisades Olympic Valley':resortLabel('resort:'+id);
- const rows=h.snow.map(r=>{const l=h.lifts.find(p=>p.id===r.id);return '<div>'+esc(areaLabel(r.id))+' · snow '+esc(status(r))+(r.issuedAt?' '+esc(dateTime(r.issuedAt)):'')+' · lifts '+esc(status(l))+(l?.issuedAt?' '+esc(dateTime(l.issuedAt)):'')+(r.writtenCheck?'<small> · '+esc(writtenForecastStatus(r.writtenCheck))+' · checked '+esc(dateTime(r.writtenCheck.checkedAt))+'</small>':'')+'</div>'}).join('');
+ const rows=h.snow.map(r=>{const l=h.lifts.find(p=>p.id===r.id);return '<div>'+esc(areaLabel(r.id))+' · snow '+esc(status(r))+(r.issuedAt?' '+esc(dateTime(r.issuedAt)):'')+' · lifts '+esc(status(l))+(l?.issuedAt?' '+esc(dateTime(l.issuedAt)):'')+(r.writtenDifference?wxWrittenPageNote(r.writtenDifference):'')+(r.writtenConflict?wxSmall('⚠ Written report and widget conflict · matching station and report time','wx-flag'):'')+(r.writtenCheck?'<small> · '+esc(writtenForecastStatus(r.writtenCheck))+' · checked '+esc(dateTime(r.writtenCheck.checkedAt))+'</small>':'')+'</div>'}).join('');
  const c=h.comparison;
  const changed=c?.rows?.filter(r=>r.snowChanges?.length||r.liftChanges?.length||r.terrainChange)||[];
  const fieldNames={overnight:'Overnight',sinceLiftsClosed:'Since lifts closed',last24:'24h',last48:'48h',last72:'72h',storm:'Storm',newSnow:'New snow',last7:'7 days',base:'Snow depth',summit:'Summit depth'};
