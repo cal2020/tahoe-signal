@@ -233,7 +233,7 @@ async function recentMonitorChanges(db){
   firstSQL(db,'SELECT started,finished,status,detail FROM monitor_runs WHERE finished IS NOT NULL ORDER BY started DESC LIMIT 1')]);
  const latest=[...roads,...resorts].sort((a,b)=>b.time.localeCompare(a.time));
  if(!run)return {latest,lastRun:null,hourly,forecastSweep,retrievedAt};
- let gaps=[],gapSources={},resortGaps=[],changes=null,comparisonComplete=false,approach88=null;
+ let gaps=[],gapSources={},resortGaps=[],changes=null,comparisonComplete=false,approach88=null,chpCheck=null;
  try{
   const d=JSON.parse(run.detail);
   gaps=MONITORED_ROADS.filter(id=>[d?.unavailableRoads,d?.incomplete].some(list=>Array.isArray(list)&&list.includes(id)));
@@ -246,6 +246,15 @@ async function recentMonitorChanges(db){
    if(e?.restrictionsIncomplete===true)sources.push('Nevada 511 restrictions');
    if(e?.incidentCovered===false)sources.push('Nevada 511 incidents');
    if(sources.length)gapSources[id]=sources;
+  }
+  if(Number.isFinite(Date.parse(d?.coverage?.chpAt))&&Array.isArray(d?.coverage?.centers)){
+   // These are bounded server-generated transport receipts, not dispatch
+   // notes or the raw incident feed. Do not expose the remainder of the run.
+   const names={TKCC:'Truckee',SACC:'Sacramento',GGCC:'Bay Area',STCC:'Stockton'};
+   const pickCheck=c=>c?Object.fromEntries(['state','timeState','reason','timeReason','transportFailure','httpStatus','responseDate','lastModified','ageSeconds','checkedAt','attempts'].filter(k=>typeof c[k]==='string'||Number.isFinite(c[k])).map(k=>[k,c[k]])):null;
+   chpCheck={retrievedAt:d.coverage.chpAt,coverage:d.coverage.centers.filter(c=>Object.hasOwn(names,c.center)).slice(0,4)
+    .map(c=>({center:c.center,name:names[c.center],status:c.status,reason:c.reason,mobileStatus:c.mobileStatus,mobileReason:c.mobileReason,mobileCheck:pickCheck(c.mobileCheck),sourceMode:c.sourceMode})),
+    dispatchCheck:pickCheck(d.coverage.chpDispatchCheck)};
   }
   const a=d?.coverage?.approach88;
   if(a&&typeof a.report==='string'&&Number.isFinite(Date.parse(a.checkedAt)))approach88={
@@ -260,5 +269,5 @@ async function recentMonitorChanges(db){
   comparisonComplete=run.status==='ok'&&!gaps.length&&!resortGaps.length&&changes!==null&&d?.comparisonComplete===true;
  }catch{}
  const {started,finished,status}=run;
- return {latest,lastRun:{started,finished,status,gaps,gapSources,resortGaps,changes,comparisonComplete,approach88},hourly,forecastSweep,retrievedAt};
+ return {latest,lastRun:{started,finished,status,gaps,gapSources,resortGaps,changes,comparisonComplete,approach88,chpCheck},hourly,forecastSweep,retrievedAt};
 }

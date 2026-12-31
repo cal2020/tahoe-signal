@@ -1273,7 +1273,7 @@ function normaliseEvent(e){let isResort=e.road.startsWith('resort:'),kind=e.kind
 
 function eventMarkup(e){const near=typeof focusEventMatch==='function'&&focusEventMatch(e);return '<div class="event'+(near?' focus-relevant':'')+'"><span class="event-dot '+(e.to==='closure'?'red':e.to==='chains'||e.to==='advisory'?'amber':'')+'"></span><div class="event-body"><p>'+esc(e.text)+'</p>'+(e.updates?.length?'<div class="signal-update">'+e.updates.slice(0,6).map(line=>'<div>'+chpIncidentView(humanCheckpointLine(line))+'</div>').join('')+(e.updates.length>6?e.serverId?'<small>+'+(e.updates.length-6)+' more in full comparison</small>':'<details><summary>Show '+(e.updates.length-6)+' more</summary>'+e.updates.slice(6).map(line=>'<div>'+chpIncidentView(humanCheckpointLine(line))+'</div>').join('')+'</details>':'')+'</div>':'')+(near?'<span class="focus-marker">Focus area</span>':'')+'<small>'+(e.initial?'Initial archived reference':e.sourceLabel||'Caltrans report changed')+' · '+time(e.time)+' PT'+(e.published?' · published '+dateTime(e.published):'')+'</small>'+(e.serverId?'<br><button class="textlink" data-compare="'+esc(e.serverId)+'">Full comparison</button>':'')+'</div><span class="event-time">'+ago(e.time)+'</span></div>'}
 let latestRead=null;
-async function loadLatestSignal(force=false){if(document.hidden||!['overview','weather'].includes(state.view)||latestRead||(!force&&state.latestCheckedAt&&Date.now()-state.latestCheckedAt<300000))return;state.latestLoading=true;renderHistory();latestRead=(async()=>{try{const response=await fetch('/api/monitor/latest',{signal:AbortSignal.timeout(15000)});if(!response.ok)throw Error();const d=await response.json();if(!Array.isArray(d.latest))throw Error();state.latestRaw=d.latest;state.latestHourly=d.hourly||null;state.latestForecastSweep=d.forecastSweep||null;state.latestServerEvents=d.latest.filter(e=>!['baseline','lift-baseline','operations-baseline'].includes(e.kind)).map(normaliseEvent);state.latestObserved=d.lastRun?.finished||null;state.latestStatus=d.lastRun?.status||null;state.latestGapSources=d.lastRun?.gapSources||{};state.latestApproach88=d.lastRun?.approach88||null;state.latestGaps=Array.isArray(d.lastRun?.gaps)?d.lastRun.gaps:[];state.latestResortGaps=Array.isArray(d.lastRun?.resortGaps)?d.lastRun.resortGaps:[];state.latestChangeCount=Number.isSafeInteger(d.lastRun?.changes)&&d.lastRun.changes>=0?d.lastRun.changes:null;state.latestComparisonComplete=d.lastRun?.comparisonComplete===true;state.latestCheckedAt=Date.now();state.latestError=false}catch{state.latestError=true}finally{state.latestLoading=false;renderHistory();latestRead=null;if(typeof drawDecisionViews==="function")drawDecisionViews()}})();return latestRead}
+async function loadLatestSignal(force=false){if(document.hidden||!['overview','weather'].includes(state.view)||latestRead||(!force&&state.latestCheckedAt&&Date.now()-state.latestCheckedAt<300000))return;state.latestLoading=true;renderHistory();latestRead=(async()=>{try{const response=await fetch('/api/monitor/latest',{signal:AbortSignal.timeout(15000)});if(!response.ok)throw Error();const d=await response.json();if(!Array.isArray(d.latest))throw Error();state.latestRaw=d.latest;state.latestHourly=d.hourly||null;state.latestForecastSweep=d.forecastSweep||null;state.latestServerEvents=d.latest.filter(e=>!['baseline','lift-baseline','operations-baseline'].includes(e.kind)).map(normaliseEvent);state.latestObserved=d.lastRun?.finished||null;state.latestStatus=d.lastRun?.status||null;state.latestGapSources=d.lastRun?.gapSources||{};state.latestChpCheck=d.lastRun?.chpCheck||null;state.latestApproach88=d.lastRun?.approach88||null;state.latestGaps=Array.isArray(d.lastRun?.gaps)?d.lastRun.gaps:[];state.latestResortGaps=Array.isArray(d.lastRun?.resortGaps)?d.lastRun.resortGaps:[];state.latestChangeCount=Number.isSafeInteger(d.lastRun?.changes)&&d.lastRun.changes>=0?d.lastRun.changes:null;state.latestComparisonComplete=d.lastRun?.comparisonComplete===true;state.latestCheckedAt=Date.now();state.latestError=false}catch{state.latestError=true}finally{state.latestLoading=false;renderHistory();latestRead=null;if(typeof drawDecisionViews==="function")drawDecisionViews()}})();return latestRead}
 // Nevada reports and Mt. Rose lift changes are sampled on this device. Neither
 // belongs in the server's California closure estimates or email/push payloads.
 const nvCorridors={'I-80':'California line to Reno','US-50':'Tahoe to Carson City','SR-431':'Mt. Rose Highway','SR-207':'Kingsbury Grade','SR-28':'US-50 to Crystal Bay','I-580':'Reno to Carson City · US-395'};
@@ -1918,6 +1918,21 @@ function renderChp(data){
  renderChpPanels(data);
  if(state.view==='plan'&&tsq('#returnPasses')?.open&&!passPlan.busy)drawPassComparison();
 }
+function chpSourceChecks(data){
+ const centers=Array.isArray(data?.coverage)?data.coverage:[],dispatch=data?.dispatchCheck;
+ if(!dispatch&&!centers.some(c=>c.mobileCheck))return '';
+ const timeInfo=c=>c?(c.lastModified?' · Last-Modified '+dateTime(c.lastModified):'')+(c.responseDate?' · response Date '+dateTime(c.responseDate):'')+(c.checkedAt?' · checked '+dateTime(c.checkedAt):''):'';
+ const failed=centers.filter(c=>(c.mobileStatus||c.status)!=='ok');
+ const status=c=>c.mobileStatus||c.status;
+ const detail=failed.map(c=>{
+  const code=c.center,link=['TKCC','SACC','GGCC','STCC'].includes(code)?'https://m.chp.ca.gov/incident.aspx?DispatchId='+code:'https://m.chp.ca.gov/';
+  const receipt=c.mobileCheck,failure=sourceFailureLabel(receipt),why=failure?'':receipt?.timeReason||c.mobileReason||c.reason||'Source unverified';
+  return '<div>'+wxLink(link,c.name||'CHP center')+' · '+esc(status(c)==='partial'?'incomplete':'unavailable')+esc(why?' · '+why:failure)+esc(timeInfo(receipt))+'</div>';
+ }).join('');
+ const xml=dispatch?'<div>'+wxLink('https://media.chp.ca.gov/sa_xml/sa.xml','Official dispatch XML')+' · '+esc(({complete:'all scoped centers checked',partial:'partial scoped listing',read:'response read; incident detail only',stale:'stale · not used',unverified:'unverified · not used',unavailable:'unavailable'})[dispatch.state]||'unverified')+esc(dispatch.reason?' · '+dispatch.reason:'')+esc(sourceFailureLabel(dispatch))+esc(timeInfo(dispatch))+'</div>':'';
+ if(!detail&&!xml)return '';
+ return '<details data-refresh-anchor="chp-source-checks"><summary>CHP source checks'+(failed.length?' · '+failed.length+' mobile centers incomplete':'')+'</summary>'+detail+xml+'<small>Source response clocks are not incident or reopening times. Stale or failed reports cannot verify clearance.</small></details>';
+}
 function renderChpPanels(data,onlyPlan=false){
  const fresh=!data?.unavailable&&(!data?.coverage||data.coverage.some(c=>c.status==='ok')||data.incidents?.length>0)&&mapFresh(data?.retrievedAt,15)&&Array.isArray(data?.incidents);
  for(const [id,title] of [['mountainIncidents','CHP road incidents · Sierra'],['returnIncidents','Trip incidents · California']]){
@@ -1943,7 +1958,7 @@ function renderChpPanels(data,onlyPlan=false){
   const older=prior.length?'<details data-refresh-anchor="chp-prior"'+(prior.some(i=>i.missingSince)?' open':'')+'><summary>'+prior.length+' previously reported incident'+(prior.length===1?'':'s')+' · status unknown</summary>'+prior.map(i=>'<p>'+esc(info[i.road]?.label)+' · '+esc(chpTypeLabel(i.type))+' · '+esc(chpPlaceLabel(i.location))+(i.missingSince?' · Missing from the latest check. Clearance unconfirmed.':'')+' · Last seen '+esc(dateTime(i.lastSeenAt))+' · <a href="https://m.chp.ca.gov/" target="_blank" rel="noopener">Check CHP</a></p>').join('')+'</details>':'';
   root.hidden=false;
   const scope=plan?'<p><strong>'+(nvOnly?'No California corridors in the selected approach':corridors.length?'Selected approach: '+esc(corridors.map(r=>info[r].label).join(' · ')):'All monitored California roads')+'</strong> · '+(nvOnly?'Check Nevada 511 for the selected corridors. CHP does not cover Nevada.':'Both directions. These are corridor reports, not a calculated route; other roads and local streets may be unmonitored.')+'</p>':'';
-  const markup=nvOnly?nvTripIncidentsMarkup(routes,true):'<h2>'+title+'</h2>'+scope+'<small>'+esc(status)+'</small>'+detail+older+'<p>'+(fresh&&!nvOnly&&!failed.length&&data.coverage?.length===4&&!rows.length&&!prior.length?'No matching incidents in the available reports. ':'')+'Confirm lane impacts and clearance on <a href="https://quickmap.dot.ca.gov/" target="_blank" rel="noopener">QuickMap</a>.'+(plan&&!routes.some(id=>id==='SR-88'||validNV(id))?' Check <a href="https://www.nvroads.com/list/events/traffic" target="_blank" rel="noopener">Nevada traffic events</a> for Nevada segments.':'')+'</p>'+(plan&&routes.length?nvTripIncidentsMarkup(routes):'');
+  const markup=nvOnly?nvTripIncidentsMarkup(routes,true):'<h2>'+title+'</h2>'+scope+'<small>'+esc(status)+'</small>'+chpSourceChecks(data)+detail+older+'<p>'+(fresh&&!nvOnly&&!failed.length&&data.coverage?.length===4&&!rows.length&&!prior.length?'No matching incidents in the available reports. ':'')+'Confirm lane impacts and clearance on <a href="https://quickmap.dot.ca.gov/" target="_blank" rel="noopener">QuickMap</a>.'+(plan&&!routes.some(id=>id==='SR-88'||validNV(id))?' Check <a href="https://www.nvroads.com/list/events/traffic" target="_blank" rel="noopener">Nevada traffic events</a> for Nevada segments.':'')+'</p>'+(plan&&routes.length?nvTripIncidentsMarkup(routes):'');
   if(typeof replaceLiveMarkup==='function')replaceLiveMarkup(root,markup);else root.innerHTML=markup;
  }
 }
@@ -5710,7 +5725,7 @@ function wxRoadGaps(){
   }
  }
  if(!grouped.size)return '';
- return '<details class="wx-note"><summary>Which road reports are incomplete?</summary>'+Array.from(grouped,([source,names])=>'<div>'+esc(source)+' · '+esc([...names].join(', '))+'</div>').join('')+'<small>Missing or stale reports cannot confirm a reopening.</small></details>';
+ return '<details class="wx-note"><summary>Which road reports are incomplete?</summary>'+Array.from(grouped,([source,names])=>'<div>'+esc(source)+' · '+esc([...names].join(', '))+'</div>').join('')+(grouped.has('CHP incidents')?chpSourceChecks(state.latestChpCheck):'')+'<small>Missing or stale reports cannot confirm a reopening.</small></details>';
 }
 function wxApproach88Receipt(){
  if(state.latestError||!mapFresh(state.latestObserved,10))return '';
@@ -6489,7 +6504,7 @@ function returnValleyIncidents(now=Date.now()){
   return '<p>'+esc((info[i.road]?.label||i.road)+' · '+(chpDirectionLabel(i.direction)||'Direction unknown')+' · '+chpTypeLabel(i.type)+' · '+chpPlaceLabel(i.location))+' · '+wxLink(url,'CHP '+dateTime(i.reportedAt))+'</p>';
  };
  const west=rows.filter(i=>i.direction!=='EB'),east=rows.filter(i=>i.direction==='EB');
- return '<section><h4>Downstream CHP reports</h4><small>'+esc(coverage)+'</small>'+
+ return '<section><h4>Downstream CHP reports</h4><small>'+esc(coverage)+'</small>'+chpSourceChecks(d)+
   (west.length?west.map(render).join(''):fresh?'<p>No listed westbound or other non-eastbound incident in this snapshot. Clearance unknown.</p>':'')+
   (east.length?'<details><summary>Eastbound incidents ('+east.length+')</summary>'+east.map(render).join('')+'</details>':'')+
   (prior.length?'<details><summary>Previously listed incidents · clearance unverified ('+prior.length+')</summary>'+prior.map(i=>'<p>'+esc((info[i.road]?.label||i.road)+' · '+(chpDirectionLabel(i.direction)||'Direction unknown')+' · '+chpPlaceLabel(i.location)+' · Last seen '+dateTime(i.lastSeenAt))+'</p>').join('')+'</details>':'')+

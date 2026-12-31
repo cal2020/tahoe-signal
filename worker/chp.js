@@ -1,6 +1,7 @@
 // CHP lists incidents, not road availability. A listing may outlive a delay,
 // and its disappearance does not establish that a road or lane reopened.
 import {cameraDispatchPoint} from './camera-source.js';
+import {sourceTransportFailure} from './source-check.js';
 const CHP_CENTERS={TKCC:'Truckee',SACC:'Sacramento',GGCC:'Bay Area',STCC:'Stockton'};
 const CHP_URL='https://m.chp.ca.gov/incident.aspx';
 const CHP_DISPATCH='https://media.chp.ca.gov/sa_xml/sa.xml';
@@ -133,30 +134,47 @@ function dispatchDetail(log,incident,now){
  if(!conflict&&facts.size===1)return {summary:[...facts][0],reportedAt:latest,sourceUrl:CHP_DISPATCH};
 }
 // Freshness belongs to the list, not the age of a still-listed incident.
-function freshChpResponse(response,now,requireDate){
- const age=response.headers.get('age');
- if(age!==null&&(!/^\d+$/.test(age)||Number(age)>900))return false;
- const dates=['date','last-modified'].map(k=>response.headers.get(k)).filter(v=>v!==null).map(Date.parse);
- if(!dates.length)return !requireDate;
- return dates.every(t=>Number.isFinite(t)&&now-t<=900000&&t-now<=300000);
+function chpResponseClock(response,now,requireDate){
+ const h=response.headers,age=h.get('age'),date=h.get('date'),modified=h.get('last-modified');
+ const iso=v=>v!==null&&Number.isFinite(Date.parse(v))?new Date(v).toISOString():null;
+ const responseDate=iso(date),lastModified=iso(modified);
+ const result={responseDate,lastModified,ageSeconds:age!==null&&/^\d+$/.test(age)&&Number.isSafeInteger(+age)?+age:null};
+ const invalid=reason=>({...result,timeState:'unverified',timeReason:reason});
+ const stale=reason=>({...result,timeState:'stale',timeReason:reason});
+ if(age!==null&&result.ageSeconds===null)return invalid('Invalid Age header');
+ if(result.ageSeconds>900)return stale('Stale Age header');
+ if(date===null&&modified===null&&requireDate)return invalid('Missing response time headers');
+ for(const [label,raw,at] of [['Date',date,responseDate],['Last-Modified',modified,lastModified]]){
+  if(raw===null)continue;
+  if(!at||Date.parse(at)>now+300000)return invalid('Invalid '+label+' header');
+  if(now-Date.parse(at)>900000)return stale('Stale '+label+' header');
+ }
+ return {...result,timeState:'checked'};
 }
-async function addChpDetails(incidents,fetcher,now){
- if(!incidents.length)return;
+async function readDispatchXML(fetcher,now){
+ const base={sourceUrl:CHP_DISPATCH,checkedAt:new Date(now).toISOString(),state:'unavailable'};
  try{
   const r=await fetcher(CHP_DISPATCH,{headers:{Accept:'application/xml, text/xml','Cache-Control':'no-cache'},signal:AbortSignal.timeout(3000)});
-  if(!r.ok||Number(r.headers.get('content-length'))>3000000||!freshChpResponse(r,now,true))return;
+  const clock=chpResponseClock(r,now,true),meta={...base,...clock};
+  if(!r.ok)return {check:{...meta,transportFailure:'http-status',httpStatus:r.status}};
+  if(clock.timeState!=='checked')return {check:{...meta,state:clock.timeState,reason:clock.timeReason}};
+  if(Number(r.headers.get('content-length'))>3000000)return {check:{...meta,reason:'Oversize dispatch XML'}};
   const xml=await r.text();
-  if(xml.length>3000000||!/<State>[\s\S]*<\/State>\s*$/i.test(xml))return;
-  const byId=new Map(incidents.map(i=>[i.id,i])),seen=new Set();
-  for(const [,id,log] of xml.matchAll(/<Log\s+ID\s*=\s*"(\d{6}[A-Z]{2}\d{4,6})"\s*>([\s\S]*?)<\/Log>/g)){
-   const incident=byId.get(id);
-   if(!incident)continue;
-   if(seen.has(id)){delete incident.detail;delete incident.point;continue}
-   seen.add(id);
-   const detail=dispatchDetail(log,incident,now);
-   if(detail)incident.detail=detail;
-  }
- }catch{ /* A missing dispatch supplement does not invalidate the mobile listing. */ }
+  if(typeof xml!=='string'||xml.length>3000000||!/<State>[\s\S]*<\/State>\s*$/i.test(xml)||/<!DOCTYPE|<!ENTITY/i.test(xml))return {check:{...meta,reason:'Unrecognized dispatch XML'}};
+  return {xml,check:{...meta,state:'read'}};
+ }catch(error){return {check:{...base,...sourceTransportFailure(error)}}}
+}
+function addChpDetails(incidents,xml,now){
+ if(!incidents.length||!xml)return;
+ const byId=new Map(incidents.map(i=>[i.id,i])),seen=new Set();
+ for(const [,id,log] of xml.matchAll(/<Log\s+ID\s*=\s*"(\d{6}[A-Z]{2}\d{4,6})"\s*>([\s\S]*?)<\/Log>/g)){
+  const incident=byId.get(id);
+  if(!incident)continue;
+  if(seen.has(id)){delete incident.detail;delete incident.point;continue}
+  seen.add(id);
+  const detail=dispatchDetail(log,incident,now);
+  if(detail)incident.detail=detail;
+ }
 }
 // The dispatch XML is an independent official presentation of the same CHP
 // records. Only a fresh, complete State/Dispatch block can rescue a failed
@@ -184,12 +202,6 @@ export function parseChpDispatch(xml,now=Date.now()){
  }
  return groups.filter(g=>groups.filter(x=>x.center===g.center).length===1);
 }
-async function fetchDispatchGroups(fetcher,now){
- try{const r=await fetcher(CHP_DISPATCH,{headers:{Accept:'application/xml, text/xml','Cache-Control':'no-cache'},signal:AbortSignal.timeout(3000)});
- if(!r.ok||Number(r.headers.get('content-length'))>3000000||!freshChpResponse(r,now,true))return [];
- return parseChpDispatch(await r.text(),now);
- }catch{return []}
-}
 export function reconcileChpHistory(current,prior,now=Date.now()){
  const known=new Map(),currentIds=new Set(current.incidents.map(i=>i.id));
  for(const i of prior||[])if(i?.id&&Number.isFinite(Date.parse(i.lastSeenAt))&&Date.parse(i.lastSeenAt)<=now&&now-Date.parse(i.lastSeenAt)<=24*3600000)known.set(i.id,i);
@@ -214,28 +226,40 @@ export async function fetchChpIncidents(fetcher=fetch,now=Date.now(),withDetails
  const retrievedAt=new Date(now).toISOString();
  const groups=await Promise.all(Object.entries(CHP_CENTERS).map(async([center,name])=>{
   const sourceUrl=CHP_URL+'?DispatchId='+center;
-  const unknown=reason=>({center,name,sourceUrl,status:'unknown',reason,rows:[]});
+  const base={center,name,sourceUrl,checkedAt:retrievedAt};let check={},attempts=0;
+  const unknown=(reason,receipt={})=>({...base,status:'unknown',reason,rows:[],mobileCheck:{...check,...receipt,checkedAt:retrievedAt,attempts}});
   // Four centers run concurrently. Reserve 3s for optional dispatch details
   // within the 13s web deadline. Never retry an HTTP or policy refusal.
   for(const timeout of [6000,withDetails?3000:5000]){
-   let html;
+   let html;attempts++;
    try{
     const response=await fetcher(sourceUrl,{headers:{Accept:'text/html','Cache-Control':'no-cache'},signal:AbortSignal.timeout(timeout)});
-    if(!response.ok)return unknown('CHP HTTP '+response.status);
-    if(!freshChpResponse(response,now,!!response.url))return unknown('Stale or invalid CHP response time');
+    check=chpResponseClock(response,now,!!response.url);
+    if(!response.ok)return unknown('CHP HTTP '+response.status,{transportFailure:'http-status',httpStatus:response.status});
+    if(check.timeState!=='checked')return unknown('Stale or invalid CHP response time');
     html=await response.text();
    }catch(error){
+    check=sourceTransportFailure(error);
     if(/NotAllowedError|SecurityError|denied|blocked|not allowed|forbidden|unauthorized|restricted|EACCES|EPERM/i.test(String(error)))break;
     if(!/TimeoutError|AbortError|NetworkError|TypeError/.test(error?.name)&&!/timed? ?out|network|socket|fetch failed|ECONN|EAI_AGAIN|ETIMEDOUT/i.test(String(error)))break;
     continue;
    }
-   try{return {center,name,sourceUrl,...chpParse(html,center,+now)}}
+   try{return {...base,...chpParse(html,center,+now),mobileCheck:{...check,checkedAt:retrievedAt,attempts}}}
    catch{return unknown('Unrecognized CHP list')}
   }
   return unknown('CHP request failed');
  }));
- let dispatch=[];
- if(allowFallback&&groups.some(g=>g.status!=='ok'))dispatch=await fetchDispatchGroups(fetcher,+now);
+ // A failed alternate read must leave a receipt, not disappear into an
+ // empty array. Reuse that one response for any detail supplement.
+ let dispatch=[],dispatchRead=null;
+ if(allowFallback&&groups.some(g=>g.status!=='ok')){
+  dispatchRead=await readDispatchXML(fetcher,+now);
+  if(dispatchRead.xml){
+   dispatch=parseChpDispatch(dispatchRead.xml,+now);
+   dispatchRead.check={...dispatchRead.check,state:dispatch.length===4&&dispatch.every(d=>d.status==='ok')?'complete':dispatch.length?'partial':'unverified',
+    centers:dispatch.map(d=>({center:d.center,status:d.status,count:d.rows.length})),...(!dispatch.length?{reason:'No verified scoped XML dispatch centers'}:{})};
+  }
+ }
  const reconciled=groups.map(g=>{const d=dispatch.find(x=>x.center===g.center);if(!d)return g;
   // A fresh alternate listing cannot erase a valid incident in the other
   // listing. The two sources are checked at different moments; unmatched
@@ -246,10 +270,13 @@ export async function fetchChpIncidents(fetcher=fetch,now=Date.now(),withDetails
   const differs=missingInXML.length>0||missingInMobile.length>0;
   if(g.status==='ok'&&!differs)return g;
   const rows=[...new Map([...d.rows,...g.rows].map(i=>[i.id,i])).values()];
-  return {...d,rows,status:differs?'partial':d.status,mobileStatus:g.status,mobileReason:g.reason,...(differs?{reason:'Fresh mobile and dispatch listings differ; unmatched incidents retained',listingConflict:true,missingInXML,missingInMobile}:{})};
+  return {...d,rows,status:differs?'partial':d.status,mobileStatus:g.status,mobileReason:g.reason,mobileCheck:g.mobileCheck,checkedAt:retrievedAt,...(differs?{reason:'Fresh mobile and dispatch listings differ; unmatched incidents retained',listingConflict:true,missingInXML,missingInMobile}:{})};
  });
  const coverage=reconciled.map(({rows,...source})=>({...source,count:rows.length}));
  const incidents=[...new Map(reconciled.flatMap(g=>g.rows).sort((a,b)=>Number(!!b.fallbackSource)-Number(!!a.fallbackSource)).map(i=>[i.id,i])).values()].sort((a,b)=>b.reportedAt.localeCompare(a.reportedAt));
- if(withDetails&&!dispatch.length)await addChpDetails(incidents,fetcher,+now);
- return {retrievedAt,incidents,coverage,partial:coverage.some(c=>c.status!=='ok'),unavailable:coverage.every(c=>c.status==='unknown')};
+ if(withDetails&&incidents.length){
+  if(!dispatchRead)dispatchRead=await readDispatchXML(fetcher,+now);
+  addChpDetails(incidents,dispatchRead.xml,+now);
+ }
+ return {retrievedAt,incidents,coverage,dispatchCheck:dispatchRead?.check||null,partial:coverage.some(c=>c.status!=='ok'),unavailable:coverage.every(c=>c.status==='unknown')};
 }
