@@ -13,10 +13,12 @@ export function nvRunCoverage(run){
  const d=JSON.parse(run.detail),routes=['I-80','US-50','SR-431','SR-207','SR-28','I-580'];
  assert.equal(d.trigger,'scheduled');
  assert.ok(Date.parse(run.finished)>=Date.parse(run.started));
- assert.deepEqual(d.resorts?.failed,[]);
+ assert.ok(Array.isArray(d.resorts?.failed)&&d.resorts.failed.length===0,'Scheduled legacy resort sources incomplete ('+(Array.isArray(d.resorts?.failed)?d.resorts.failed.length:'unknown')+' failed)');
  assert.ok(Array.isArray(d.incomplete)&&Array.isArray(d.unavailableRoads));
  const gaps=[...new Set([...d.incomplete,...d.unavailableRoads])];
- assert.ok(gaps.length&&gaps.every(id=>routes.some(route=>id==='nv:'+route)),'Unexpected partial monitor result');
+ const expected=new Set([...ROADS,'return:80','return:50',...routes.map(route=>'nv:'+route)]);
+ const display=gaps.filter(id=>expected.has(id));
+ assert.ok(gaps.length&&gaps.every(id=>routes.some(route=>id==='nv:'+route)),'Scheduled coverage outside accepted Nevada-only diagnostic: '+(display.join(', ')||'none identified')+(display.length!==gaps.length?' · '+(gaps.length-display.length)+' unrecognized groups':''));
  const rows=d.coverage?.nevadaEvidence?.roads;
  return Object.fromEntries(routes.map(route=>{
   const r=rows?.[route];
