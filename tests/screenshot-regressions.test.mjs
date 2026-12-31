@@ -201,3 +201,30 @@ test('Northstar dated heading versus undated prose remains visible without a cur
   }
  }
 });
+
+
+test('dedicated mountain snow panel does not promote disputed or unverified measured totals',async()=>{
+ const a=page({now});await a.settle();
+ const s={id:'heavenly',issuedAt:now,observedAt:now,stations:[{name:'Resort reporting station',last24:'0',overnight:'0',last48:'7',base:'42'}],sameStampRevisions:[{issuedAt:now,stations:[{name:'Resort reporting station',last24:'4',overnight:'4',last48:'7',base:'42'}]}]};
+ a.run('state.selectedResort="heavenly";snowSnapshot={reports:['+JSON.stringify(s)+']};drawSnowReports(snowSnapshot)');
+ const h=a.elements.get('snowReports').innerHTML;
+ assert.match(h,/<div>24h <strong class="wx-flag">Disputed.*?earlier 4″ vs latest 0″/);
+ assert.match(h,/<div>Overnight <strong class="wx-flag">Disputed.*?earlier 4″ vs latest 0″/);
+ assert.match(h,/<div>48h <span class="wx-value">7″/);
+ assert.doesNotMatch(h,/<div>24h <span class="wx-value">0″/);
+ a.run('snowSnapshot.reports[0].issuedAt=null;drawSnowReports(snowSnapshot)');
+ const uncertain=a.elements.get('snowReports').innerHTML;
+ assert.match(uncertain,/Source update time unverified/);assert.match(uncertain,/<div>24h <small class="wx-older">Time unverified/);
+ assert.doesNotMatch(uncertain,/<div>48h <span class="wx-value">7″/);
+});
+test('exact overnight and since-close fields compare their own windows, and station identity includes elevation',async()=>{
+ const a=page({now});await a.settle();
+ const r={id:'alpine',issuedAt:now,stations:[{name:'Base',elevationFt:6500,overnight:'4',sinceLiftsClosed:'7'},{name:'Base',elevationFt:7000,overnight:'8',sinceLiftsClosed:'9'}],sameStampRevisions:[{issuedAt:now,stations:[{name:'Base',elevationFt:6500,overnight:'3',sinceLiftsClosed:'7'},{name:'Base',elevationFt:7000,overnight:'8',sinceLiftsClosed:'9'}]}]};
+ a.run('state.selectedResort="alpine";snowSnapshot={reports:['+JSON.stringify(r)+']};drawSnowReports(snowSnapshot)');
+ const html=a.elements.get('snowReports').innerHTML;
+ assert.match(html,/<div>Overnight <strong class="wx-flag">Disputed.*?earlier 3″ vs latest 4″/);
+ assert.match(html,/<div>Since lifts closed <span class="wx-value">7″/);
+ assert.match(html,/<div>Overnight <span class="wx-value">8″/);
+ assert.match(html,/<div>Since lifts closed <span class="wx-value">9″/);
+ assert.match(row(a.run("sixAreaTable('measured')"),'alpine'),/<td data-label="Night"><span class="wx-value">7″/);
+});
