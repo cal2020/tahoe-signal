@@ -42,21 +42,21 @@ test('a shared storm report and an undated new snow window never populate a loca
  assert.match(words(a.run("sixAreaTable('measured')")),/New snow Prior 30-32″ · period unspecified/);
 });
 
-test('a future alert excludes the previous storm and shows the next complete 24h without a leading dash',async()=>{
+test('independent reported snow remains visible during future, expired or missing alerts; the event match is qualified',async()=>{
  const a=await setup();
  snap(a,[{id:'kirkwood',issuedAt,stations:[{name:'Stake',storm:'44'}]}]);
  brief(a,[{id:'kirkwood',issuedAt,event:{start:'2026-12-28T18:00:00Z',end,startVerified:true},
   next24:{inches:null},complete24:{start,end,inches:4.7}}]);
  const table=words(a.run('wxForecastTable(false)'));
- assert.match(table,/Warning has not started Starts Dec 28.*10:00 AM/);
+ assert.match(table,/Warning has not started · starts Dec 28.*10:00 AM/);
  assert.match(table,/Next full period 4.7″ Dec 28.*4:00 AM .*Dec 29.*4:00 AM PT/);
- assert.doesNotMatch(table,/44″|— Next full period/);
+ assert.match(table,/44″ Resort report/);assert.doesNotMatch(table,/— Next full period/);
  a.run('wxState.data.reports[0].event.start="2026-12-28T08:00:00Z"');
  assert.match(words(a.run("wxStormReport(wxInfo('kirkwood'))")),/44″ Resort report/);
  a.run('wxState.failed=true');
- assert.doesNotMatch(a.run("wxStormReport(wxInfo('kirkwood'))"),/44″/);
+ assert.match(words(a.run("wxStormReport(wxInfo('kirkwood'))")),/44″ Resort report.*event match unverified/);
  a.run('wxState.failed=false;wxState.data.reports[0].event.end="2026-12-28T09:30:00Z"');
- assert.doesNotMatch(a.run("wxStormReport(wxInfo('kirkwood'))"),/44″/);
+ assert.match(words(a.run("wxStormReport(wxInfo('kirkwood'))")),/44″ Resort report.*event match unverified/);
 });
 
 const periods=[
@@ -156,4 +156,13 @@ test('mid-station service counts for operating lifts without promising access to
  assert.match(words(a.run("wxLiftCell('alpine',liftView.reports.alpine)")),/2\/2.*1 partial/);
  const zones=a.run("accessFrom('alpine','alpine',liftView.reports).zones");
  assert.equal(zones.find(x=>x.node==='sherwood').kind,'unsure');
+});
+
+test('alert feed outage retains independently dated 24h and unwindowed new snow without pretending they are storm totals',async()=>{
+ const a=await setup();
+ snap(a,[{id:'heavenly',issuedAt,stations:[{name:'Resort stake',last24:'17'}]},{id:'rose',issuedAt,stations:[{name:'Resort',newSnow:'26–28'}]}]);
+ brief(a,[{id:'heavenly',issuedAt,alertsUnavailable:true},{id:'rose',issuedAt,alertsUnavailable:true}]);
+ const heavenly=words(a.run("wxStormReport(wxInfo('heavenly'))")),rose=words(a.run("wxStormReport(wxInfo('rose'))"));
+ assert.match(heavenly,/Storm total unavailable Resort stake Separate 24h report.*17″.*NWS alerts unavailable/);
+ assert.match(rose,/Storm total unavailable.*New snow · period unspecified.*26–28″.*NWS alerts unavailable/);
 });
