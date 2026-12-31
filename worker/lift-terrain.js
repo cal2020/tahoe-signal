@@ -1,20 +1,31 @@
 // Public operational reports, independent of storage, subscriptions and email delivery.
-import {RESORTS,extractVailLiftFeed,withVailSummary,palisadesOperating,parseRelay} from './resorts.js';
+import {RESORTS,extractVailLiftFeed,withVailSummary,palisadesOperating,parseRelay,operationClock} from './resorts.js';
 import {parseRoseSnow,snowTime} from './snow.js';
 const OPS_ROSE='https://skirose.com/feed/snow-report-xml';
 const OPS_PAL=RESORTS.palisades.liftSource;
 const OPS_AREAS={palisades:['Palisades Peak','Emigrant Peak','High Camp','Granite Peak','Snow King Peak','KT Peak'],alpine:['Summit Peak','Scott/Lakeview Peak','Sherwood Bowl']};
-const opsDate=v=>{const d=Date.parse(String(v||'').replace(/([+-]\d{2})(\d{2})$/,'$1:$2'));return Number.isFinite(d)?new Date(d).toISOString():null};
+const opsDate=operationClock;
+const blogDate=v=>{const iso=opsDate(v);if(iso)return iso;const m=String(v??'').match(/^(?:[A-Za-z]{3}, )?(\d{1,2}) ([A-Za-z]{3}) (\d{4}) (\d{2}):(\d{2}):(\d{2}) (GMT|UTC|[+-]\d{4})$/i);if(!m)return null;const month=['jan','feb','mar','apr','may','jun','jul','aug','sep','oct','nov','dec'].indexOf(m[2].toLowerCase())+1;return month?opsDate(m[3]+'-'+String(month).padStart(2,'0')+'-'+m[1].padStart(2,'0')+'T'+m[4]+':'+m[5]+':'+m[6]+(/^(?:UTC|GMT)$/i.test(m[7])?'Z':m[7])):null};
 const opsText=v=>String(v??'').replace(/<[^>]*>/g,' ').replace(/&nbsp;|&#160;/g,' ').replace(/&amp;/g,'&').replace(/\s+/g,' ').trim();
 function opsTime(v){const s=opsText(v);if(!s||s==='--')return null;const t=s.match(/^(\d{1,2}):(\d{2})(?:\s*([AP]M))?$/i);if(!t)return null;let h=+t[1],m=+t[2],ap=t[3]?.toUpperCase();if(m>59||h>23||(ap&&(h<1||h>12)))return null;if(ap)h=h%12+(ap==='PM'?12:0);return (h%12||12)+':'+t[2]+' '+(h<12?'AM':'PM')}
 export function opsStatus(v){const key=String(v??'').trim().toLowerCase().replace(/[\s_-]+/g,'');if(key==='open')return 'Open';if(/^(closedfortheday|closedforday|closedtoday|closedday)$/.test(key))return 'Closed for day';if(/^(?:closed|(?:wind|weather|patrol)closure)$/.test(key))return 'Closed';if(/^(onhold|hold|windhold|weatherhold|mechanicalhold|patrolhold)$/.test(key))return 'Hold';if(/^sched(?:uled)?(?:\d{1,2}:\d{2}(?:am|pm)?)?$/.test(key))return 'Scheduled';if(key==='anticipatedweatherimpact')return 'Weather risk';return 'Unknown'}
-const opsUnique=items=>[...new Map(items.map(a=>[a.id,a])).values()];
+const opsUnique=items=>{
+ const result=new Map();
+ for(const row of items){
+  const old=result.get(row.id);
+  if(!old){result.set(row.id,row);continue}
+  if(old.name!==row.name||old.status!==row.status||old.openTime!==row.openTime||old.closeTime!==row.closeTime||old.sourceConflict){
+   result.set(row.id,{...old,status:'Unknown',rawStatus:'Conflicting official records: '+[old.rawStatus||old.status,row.rawStatus||row.status].join(' / '),sourceConflict:true,openTime:null,closeTime:null,...('groomed' in old?{groomed:null}:{})});
+  }else if('groomed' in old&&old.groomed!==row.groomed)result.set(row.id,{...old,groomed:null});
+ }
+ return [...result.values()];
+};
 function opsReport(id,source,issuedAt,lifts,trails,extra={}){
  if(!lifts.length)throw Error('No published lifts');
  return {id,source,issuedAt,observedAt:new Date().toISOString(),lifts,terrain:trails===null?null:{open:trails.filter(t=>t.status==='Open').length,closed:trails.filter(t=>t.status.startsWith('Closed')).length,unknown:trails.filter(t=>!['Open','Closed','Closed for day'].includes(t.status)).length,total:trails.length,trails},...extra};
 }
 export function parseVailOperations(html,id){
- const feed=extractVailLiftFeed(html,id),date=String(feed.Date||''),ms=date.match(/\/Date\((\d+)\)\//),issuedAt=ms?opsDate(new Date(Number(ms[1])).toISOString()):opsDate(date);
+ const feed=extractVailLiftFeed(html,id),issuedAt=opsDate(feed.Date);
  const lifts=opsUnique(feed.Lifts.filter(l=>l.Id!=null&&l.Name).map(l=>({id:String(l.Id),name:String(l.Name),area:opsText(l.Mountain),status:opsStatus(l.Status),rawStatus:opsText(l.Status),openTime:opsTime(l.OpenTime),closeTime:opsTime(l.CloseTime)})));
  const trails=opsUnique((feed.GroomingAreas||[]).flatMap(a=>(a.Trails||[]).filter(t=>t.Id!=null&&t.TrailType==='Skiing').map(t=>({id:String(t.Id),name:String(t.Name),area:opsText(a.Name),status:t.IsOpen===true?'Open':t.IsOpen===false?'Closed':'Unknown',difficulty:opsText(t.Difficulty),groomed:typeof t.IsGroomed==='boolean'?t.IsGroomed:null}))));
  const hours=opsText(html.match(/class="[^"]*terrain_summary__hours_body[^"]*"[^>]*>([\s\S]*?)<\/div>/i)?.[1]).replace(/^OPEN\s*/i,'')||null;
@@ -35,7 +46,7 @@ export function parsePalOperations(data,now=new Date()){
  });
 }
 export function parseRoseOperations(xml){
- const r=parseRoseSnow(xml),lifts=r.lifts.map(l=>({id:l.name,name:l.name,area:'',status:opsStatus(l.status),rawStatus:l.status,openTime:opsTime(l.status.match(/^SCHED(?:ULED)?\s+(.*)$/i)?.[1]),closeTime:null}));
+ const r=parseRoseSnow(xml),lifts=opsUnique(r.lifts.map(l=>({id:l.name,name:l.name,area:'',status:opsStatus(l.status),rawStatus:l.status,openTime:opsTime(l.status.match(/^SCHED(?:ULED)?\s+(.*)$/i)?.[1]),closeTime:null})));
  return opsReport('rose',OPS_ROSE,r.issuedAt,lifts,null,{notice:r.chutes.notes?{text:r.chutes.notes,source:'https://skirose.com/snow-report-lite/',issuedAt:r.issuedAt}:null,hours:null,terrainNote:'The official Mt. Rose feed publishes grooming, parks and chutes, not a count or list of open ski trails. Groomed does not mean open.',zones:[{name:'Chutes gates',status:opsStatus(r.chutes.status),rawStatus:r.chutes.status,note:r.chutes.notes},...r.terrainParks.map(t=>({name:t.name,status:opsStatus(t.status),rawStatus:t.status}))]});
 }
 export async function fetchLiftTerrain(fetchText){
@@ -94,7 +105,7 @@ export function parseVailDatedClosures(html,id,source,at=Date.now()){
 }
 function parsePalOperationItem(item,now){
  const tag=name=>opsText((item.match(new RegExp('<'+name+'>([\\s\\S]*?)</'+name+'>','i'))?.[1]||'').replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g,'$1').replace(/&#8217;/g,"’").replace(/&#8211;/g,'–').replace(/&#8230;/g,'…'));
- const title=tag('title'),source=tag('link'),issuedAt=opsDate(tag('pubDate'));
+ const title=tag('title'),source=tag('link'),issuedAt=blogDate(tag('pubDate'));
  if(!title||!issuedAt||!source.startsWith('https://blog.palisadestahoe.com/operations/')||Date.parse(issuedAt)>now+300000)return null;
  const body=tag('content:encoded')||tag('description'),publishedDate=ptDay(Date.parse(issuedAt)),closures=[],plans=[],observations=[];
  const add=(raw,areas,status,text,extra={})=>{const date=nearbyOperatingDate(raw,Date.parse(issuedAt));if(!date)return;const n=notice(date,areas,status,source,text,{publishedDate,issuedAt,...extra});(status==='closed'?closures:plans).push(n)};

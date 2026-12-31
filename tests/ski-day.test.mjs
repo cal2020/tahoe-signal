@@ -245,3 +245,30 @@ test('hourly measured coverage rejects placeholders and keeps known same-stamp r
  assert.match(html,/Heavenly · snow disputed/);
  assert.match(html,/Same report timestamp discrepancy · snowfall unverified/);
 });
+
+test('hourly operations detects canceled and newly scheduled lifts, distinguishes same-issue discrepancies, and disallows an uncertain baseline',async()=>{
+ const {compareResortHours}=await import('../worker/ski-day.js');
+ const at=Date.parse('2026-12-31T14:00:00Z'),stamp=t=>new Date(t).toISOString(),source='https://example.org/lifts';
+ const make=(t,issue,statuses,openTime,trailOpen)=>({slot:stamp(t),checkedAt:stamp(t),lifts:[{id:'northstar',source,issuedAt:stamp(issue),observedAt:stamp(t),state:'reported',inventory:statuses.map((status,i)=>({id:String(i),name:'Chair '+i,status,openTime:i===2?openTime:null})),trails:{open:trailOpen,total:10}}]});
+ const first=make(at,at,['Closed','Scheduled','Scheduled'],'9:00 AM',0);
+ const second=make(at+3600000,at+3600000,['Scheduled','Closed','Scheduled'],'10:00 AM',0);
+ let result=compareResortHours(second,[],first,[]),row=result.rows.find(x=>x.id==='northstar');
+ assert.deepEqual(row.liftChanges.map(x=>[x.from,x.to,x.field,x.kind]),[['Closed','Scheduled','status','reported-change'],['Scheduled','Closed','status','reported-change'],['9:00 AM','10:00 AM','openTime','reported-change']]);
+ assert.equal(row.liftComplete,true);
+ second.lifts[0].issuedAt=first.lifts[0].issuedAt;
+ second.lifts[0].trails.open=3;
+ result=compareResortHours(second,[],first,[]);row=result.rows.find(x=>x.id==='northstar');
+ assert.ok(row.liftChanges.every(x=>x.kind==='disputed'));assert.equal(row.liftComplete,false);assert.equal(row.liftDisputed,true);
+ assert.equal(row.terrainChange.kind,'disputed');assert.equal(row.terrainComplete,false);assert.equal(row.terrainDisputed,true);
+ second.comparison=result;
+ const third=make(at+7200000,at,['Scheduled','Closed','Scheduled'],'10:00 AM',3);
+ result=compareResortHours(third,[],second,[]);row=result.rows.find(x=>x.id==='northstar');assert.equal(row.liftDisputed,true);assert.equal(row.terrainDisputed,true);assert.equal(row.liftChanges.length,0);assert.equal(row.terrainChange,null);
+ third.comparison=result;
+ const fresh=make(at+10800000,at+10800000,['Open','Closed','Scheduled'],'10:00 AM',5);
+ result=compareResortHours(fresh,[],third,[]);row=result.rows.find(x=>x.id==='northstar');assert.equal(row.liftComplete,false);assert.equal(row.terrainComplete,false);assert.equal(row.liftChanges.length,0);
+ const rollback=make(at+14400000,at+3600000,['Scheduled','Closed','Scheduled'],'10:00 AM',0);
+ result=compareResortHours(rollback,[],fresh,[]);row=result.rows.find(x=>x.id==='northstar');assert.equal(row.liftRollback.previousIssuedAt,fresh.lifts[0].issuedAt);assert.equal(row.liftComplete,false);
+ const ui=page({now:stamp(at+3600000)});await ui.settle();
+ ui.run('state.latestError=false;state.latestHourly='+JSON.stringify({...second, snow:[{id:'northstar',state:'missing'}], comparison:second.comparison}));
+ const html=ui.run('wxHourlyReceipt()');assert.match(html,/Planned opening/);assert.match(html,/Same report timestamp discrepancy/);
+});

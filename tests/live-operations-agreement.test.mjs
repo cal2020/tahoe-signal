@@ -1,0 +1,31 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {compareOperations,checkLiveOperationsAgreement} from '../scripts/live-operations-agreement.mjs';
+
+const now=Date.parse('2026-12-31T14:46:00Z'),at='2026-12-31T14:44:28.000Z',old='2026-12-31T03:04:00.000Z';
+const url=id=>({kirkwood:'https://www.kirkwood.com',heavenly:'https://www.skiheavenly.com',northstar:'https://www.northstarcalifornia.com'}[id]+'/the-mountain/mountain-conditions/terrain-and-lift-status.aspx');
+const pal='https://www.palisadestahoe.com/mountain-information/mountain-report',rose='https://skirose.com/feed/snow-report-xml';
+const web=id=>'FR.TerrainStatusFeed = '+JSON.stringify({IsSuccessful:true,ResortId:id,Date:'2026-12-31T07:44:28.0000000-07:00',Lifts:[{Id:1,Name:'Chair',Status:'OnHold'}],GroomingAreas:[{Trails:[{Id:2,Name:'Run',TrailType:'Skiing',IsOpen:false}]}]});
+const raw={kirkwood:web(9),heavenly:web(7),northstar:web(12),pal:{Resorts:[{Name:'Palisades Tahoe',LastUpdate:'2026-12-31T06:44:28-0800',MountainAreas:[{Name:'Palisades Peak',Lifts:[{Id:3,Name:'P',Status:'Closed'}],Trails:[{Id:4,Name:'Run P',Status:'Closed'}],OpenTrailsCount:0,TotalTrailsCount:1},{Name:'Summit Peak',Lifts:[{Id:5,Name:'A',Status:'Open to Mid-Station Only',StatusEnglish:'open_to_mid_station_only',StatusIcon:'open'}],Trails:[{Id:6,Name:'Run A',Status:'Open'}],OpenTrailsCount:1,TotalTrailsCount:1}]}]},roseXML:'<Skirose><Updated_Time>December 30, 2026 7:04 pm</Updated_Time><Lift_Status><Northwest_Express>SCHED 9:00 AM</Northwest_Express></Lift_Status></Skirose>'};
+const row=(id,source,lifts,terrain,issuedAt=at)=>({id,source,lifts,terrain,issuedAt,observedAt:new Date(now).toISOString()});
+const make=()=>({retrievedAt:new Date(now).toISOString(),reports:[...['kirkwood','heavenly','northstar'].map(id=>row(id,url(id),[{id:'1',name:'Chair',status:'Hold',rawStatus:'OnHold'}],{open:0,closed:1,unknown:0,total:1,trails:[{id:'2',name:'Run',status:'Closed'}]})),row('palisades',pal,[{id:'3',name:'P',status:'Closed',rawStatus:'Closed',area:'Palisades Peak'}],{open:0,closed:1,unknown:0,total:1,publishedOpen:0,publishedTotal:1,trails:[{id:'4',name:'Run P',status:'Closed',area:'Palisades Peak'}]}),row('alpine',pal,[{id:'5',name:'A',status:'Open',rawStatus:'Open to Mid-Station Only',area:'Summit Peak'}],{open:1,closed:0,unknown:0,total:1,publishedOpen:1,publishedTotal:1,trails:[{id:'6',name:'Run A',status:'Open',area:'Summit Peak'}]}),row('rose',rose,[{id:'Northwest Express',name:'Northwest Express',status:'Scheduled',rawStatus:'SCHED 9:00 AM'}],null,old)]});
+test('independent six-area operation listing agreement preserves stale Mt. Rose and qualified Alpine service',()=>{
+ const r=compareOperations(raw,make(),now);assert.equal(r.status,'operations-listing-agreement-verified');assert.equal(r.matched,6);assert.equal(r.currentMatched,5);
+});
+test('identical states at different source times do not prove same-issue agreement',()=>{
+ const app=make();app.reports[0].issuedAt='2026-12-31T14:45:00.000Z';const r=compareOperations(raw,app,now);
+ assert.equal(r.status,'operations-listing-agreement-incomplete');assert.equal(r.areas[0].state,'different-source-issue');assert.equal(r.areas[0].valuesMatch,true);
+});
+test('held chair cannot count as running, and trackable trail identities must match; Rose cannot acquire invented terrain count',()=>{
+ const app=make();app.reports[0].lifts[0].status='Open';app.reports[1].terrain.trails[0].id='not-the-same';app.reports[5].terrain={open:0,total:12};
+ const r=compareOperations(raw,app,now);assert.equal(r.matched,3);
+ assert.equal(r.areas[0].issues[0].field,'status');assert.equal(r.areas[1].issues[0].state,'missing-or-duplicate-app-record');assert.equal(r.areas[5].issues[0].state,'not-published-by-source');
+ const duplicate=raw.kirkwood.replace('"Status":"OnHold"}]','"Status":"OnHold"},{"Id":1,"Name":"Chair","Status":"Open"}]');
+ assert.equal(compareOperations({...raw,kirkwood:duplicate},make(),now).areas[0].issues[0].state,'invalid-or-duplicate-official-record');
+});
+test('missing or invalid official sources cannot pass; transport fixture checks each independent source',async()=>{
+ assert.equal(compareOperations({...raw,roseXML:null},make(),now).areas[5].state,'official-source-unavailable-or-invalid');
+ assert.equal(compareOperations({...raw,kirkwood:raw.kirkwood.replace('2026-12-31','2026-02-30')},make(),now).areas[0].state,'official-source-unavailable-or-invalid');
+ const f=async url=>{const p=new URL(url),v=p.pathname==='/api/lift-terrain'?JSON.stringify(make()):p.hostname==='www.kirkwood.com'?raw.kirkwood:p.hostname==='www.skiheavenly.com'?raw.heavenly:p.hostname==='www.northstarcalifornia.com'?raw.northstar:p.hostname==='v4.mtnfeed.com'?JSON.stringify({resortIds:[61],bearerToken:'fixture-only'}):p.hostname==='mtnpowder.com'?JSON.stringify(raw.pal):raw.roseXML;return {ok:true,text:async()=>v}};
+ assert.equal((await checkLiveOperationsAgreement({fetcher:f,clock:()=>now})).status,'operations-listing-agreement-verified');
+});

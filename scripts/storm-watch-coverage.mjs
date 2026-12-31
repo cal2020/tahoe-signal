@@ -38,9 +38,10 @@ export function stormWatchReceiptCoverage(body,now=Date.now()){
    if(sr.previousDay)snow.state='previous-day';
    else if(sr.sameStampConflict||sr.writtenDifference||sr.writtenConflict||comparison?.snowRollback||asArray(comparison?.snowChanges).some(x=>x?.kind==='disputed'))snow.state='disputed';
   }
+  if(lift.state==='reported'&&(lr.sameStampConflict||comparison?.liftDisputed||comparison?.liftRollback))lift.state='disputed';
   if(lift.state==='reported'&&!counts(lr.lifts))lift.state='not-reported';
   if(!hourFresh){if(snow.state==='reported')snow.state='stale';if(lift.state==='reported')lift.state='stale'}
-  return {id,snow,lift,terrain:lift.state==='reported'&&counts(lr?.trails)?'reported':'unverified',
+  return {id,snow,lift,terrain:lift.state==='reported'&&counts(lr?.trails)&&!lr.terrainDisputed&&!comparison?.terrainDisputed?'reported':'unverified',
    comparison:previousHour&&comparison?.snowComplete===true&&comparison?.liftComplete===true&&comparison?.terrainComplete===true&&snow.state==='reported'&&lift.state==='reported'?'compared':'unverified'};
  });
  const forecasts=AREAS.flatMap(id=>BANDS.map(band=>{
