@@ -23,7 +23,15 @@ function markScripts(html){
 }
 const page=markScripts(withPosts(fs.readFileSync('app.html','utf8').replace('/*__CAMERA_ANALYSIS__*/null',()=>'('+createCameraAnalysis.toString()+')()'))).replace('__TAHOE_TOPO__','data:image/jpeg;base64,'+fs.readFileSync('assets/tahoe-usgs-topo.jpg').toString('base64'));
 const cleanModule=s=>s.replace(/^import .* from '\.\/.*\.js';\n/gm,'').replace(/^export \{[^}]+\};\n/gm,'');
-const modules=['worker/road-scope.js','worker/road-policy.js','worker/road-snapshot.js','worker/pass-weather.js','worker/camera-source.js','worker/chp.js','worker/forecast-ranges.js','worker/written-snow.js','worker/snow.js','worker/observations.js','worker/road-evidence.js','worker/storms.js','worker/forecast-history.js','worker/ski-day.js','worker/d1-budget.js','worker/schema-maintenance.js','worker/storage-migration.js','worker/scheduler.js','worker/storage-runtime.js','worker/storage-control.js','worker/resorts.js','worker/lift-terrain.js','worker/subscriptions.js','worker/email-access.js','worker/delivery.js','worker/monitor.js','worker/push.js'].map(f=>cleanModule(fs.readFileSync(f,'utf8'))).join('\n');
+const moduleFiles=['worker/road-scope.js','worker/road-policy.js','worker/road-snapshot.js','worker/pass-weather.js','worker/shuttle.js','worker/camera-source.js','worker/chp.js','worker/forecast-ranges.js','worker/written-snow.js','worker/snow.js','worker/observations.js','worker/road-evidence.js','worker/storms.js','worker/forecast-history.js','worker/ski-day.js','worker/d1-budget.js','worker/schema-maintenance.js','worker/storage-migration.js','worker/scheduler.js','worker/storage-runtime.js','worker/storage-control.js','worker/resorts.js','worker/lift-terrain.js','worker/subscriptions.js','worker/email-access.js','worker/delivery.js','worker/monitor.js','worker/push.js'];
+// The flat bundle strips import declarations. Fail the build rather than
+// publish a handler whose imported module was forgotten in this list.
+for(const f of [...moduleFiles,'worker/index.js']){
+ for(const match of fs.readFileSync(f,'utf8').matchAll(/^import .* from '\.\/(.*\.js)';$/gm)){
+  if(!moduleFiles.includes('worker/'+match[1]))throw Error('Missing bundled module '+match[1]+' imported by '+f);
+ }
+}
+const modules=moduleFiles.map(f=>cleanModule(fs.readFileSync(f,'utf8'))).join('\n');
 // Content hash of the shipped source, so production can be compared with this checkout.
 const pictures=JSON.stringify(readPictures());
 const buildId=createHash('sha256').update(modules).update(pictures).update(fs.readFileSync('worker/index.js')).update(page).digest('hex').slice(0,12);
