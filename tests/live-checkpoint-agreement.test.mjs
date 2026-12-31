@@ -80,3 +80,22 @@ test('app district retrieval failure is distinct from silently missing a scoped 
  // Contradictory data in an explicitly unavailable district cannot certify it.
  const full=fixture().app;full.districts=app.districts;const contradiction=compareCheckpoints(districtReads,full,now);assert.equal(contradiction.matched,5);assert.equal(contradiction.status,'checkpoint-source-agreement-incomplete');
 });
+
+test('clock-only republishing permits one complete retry and retains the original mismatch',async()=>{
+ const {districtReads,app}=fixture();let calls=0;
+ const old=structuredClone(app);for(const p of old.points)p.recordTime.recordTime='06:04:02';
+ const r=await checkLiveCheckpointAgreement({clock:()=>now,fetcher:async(url)=>{
+  const attempt=Math.floor(calls++/3),body=url.endsWith('/api/chain-points')?(attempt===0?old:app):districtReads.find(d=>url===source(d.district))?.data;
+  return {ok:!!body,json:async()=>body};
+ }});
+ assert.equal(calls,6);assert.equal(r.status,'checkpoint-source-agreement-verified');assert.equal(r.matched,10);
+ assert.equal(r.firstAttempt.matched,0);assert.equal(r.firstAttempt.discrepancies.length,10);
+});
+test('a restriction mismatch with different record clocks is not a clock-only retry',async()=>{
+ const {districtReads,app}=fixture();let calls=0;app.points[6].recordTime.recordTime='06:04:02';app.points[6].status='R-0';
+ const r=await checkLiveCheckpointAgreement({clock:()=>now,fetcher:async(url)=>{
+  calls++;const body=url.endsWith('/api/chain-points')?app:districtReads.find(d=>url===source(d.district))?.data;
+  return {ok:!!body,json:async()=>body};
+ }});
+ assert.equal(calls,3);assert.equal(r.status,'checkpoint-source-agreement-incomplete');assert.equal(r.discrepancies[0].state,'status-or-issue-mismatch');
+});
