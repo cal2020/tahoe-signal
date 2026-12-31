@@ -40,9 +40,20 @@ export function routeStatus(input){
  if(live.some(c=>localClause(c)||vehicleClause(c)||classBan(c))||/advisory|traffic control|controlled traffic|one[- ]way traffic|traffic is being held|reduced to (?:\d|one|two) lanes?|trucks are required|construction|restricted|not recommended|not verified|for the winter|seasonal closure|closed for (?:the )?season/i.test(report))return 'advisory';
  return /no traffic restrictions/i.test(report)?'clear':'report';
 }
+// SR-89's bulletin runs far north of Tahoe. Only remove an explicitly
+// north-only location or two known northern endpoints. A notice reaching
+// Truckee or an unknown endpoint stays visible for safety.
+const north89Location=/^(?:\d+(?:\.\d+)?\s*(?:mi|miles?)\s+north of Truckee|Sierraville|Sierra\/Plumas Co Line)(?:\s*\([^)]*\))?$/i;
+function northOnly89Notice(text){
+ const location=String(text).split(/\s+-\s+/)[0].trim();
+ const range=location.match(/\bfrom\s+(.+?)\s+to\s+(.+)$/i)||location.match(/\bbetween\s+(.+?)\s+and\s+(.+)$/i);
+ if(range)return north89Location.test(range[1].trim())&&north89Location.test(range[2].trim());
+ const point=location.match(/\bat\s+(.+)$/i);
+ return !!point&&north89Location.test(point[1].trim());
+}
 export function scopedRoadReport(id,body){
  const blocks=String(body).split(/(?=\[(?:IN|BUSINESS|CAPITAL))/i).filter(Boolean);
- const accepted=[];let omitted=0, ambiguous=0, inForce='';
+ const accepted=[],seen=new Set();let omitted=0, ambiguous=0, inForce='';
  for(const block of blocks){
   let title=block.match(/^\[([^\]]+)\]/)?.[1]||'';
   if(title&&!/sierra|lake tahoe|northern california/i.test(title)){omitted++;continue}
@@ -62,7 +73,7 @@ export function scopedRoadReport(id,body){
    const s=item.text;
    // A route-crossing notice can contain both nearby and distant places; retain
    // such notices for manual verification rather than hiding a relevant restriction.
-   if((outsideTahoe.test(s)&&!inTahoe.test(s))||(id==='89'&&/Sierra\/Plumas Co Line/i.test(s))){omitted++;continue}
+   if((outsideTahoe.test(s)&&!inTahoe.test(s))||(id==='89'&&northOnly89Notice(s))){omitted++;continue}
    // Caltrans currently lists one SR-89-only chain segment under I-80.
    if(id==='80'&&/Bliss State Park/i.test(s)){omitted++;continue}
    if(/^Please research chain control/i.test(s))continue;
@@ -70,6 +81,11 @@ export function scopedRoadReport(id,body){
    // A previously split construction predicate has no verified geographic location.
    if(/^(?:is )?closed from \d{3,4} hrs/i.test(s)&&!inTahoe.test(s)){ambiguous++;continue} // source-wide boilerplate
    if(outsideTahoe.test(s)&&inTahoe.test(s)){ambiguous++;if(!['closure','chains'].includes(routeStatus(s))&&!classBan(s))continue}
+   // A duplicated same-direction notice is not another restriction.
+   // Opposite directions remain separate even when the wording is identical.
+   const key=JSON.stringify([title.toLowerCase(),item.direction.toLowerCase(),s.replace(/\s+/g,' ').trim().toLowerCase()]);
+   if(seen.has(key))continue;
+   seen.add(key);
    // An area without a traffic heading must not inherit the direction of the area before it.
    if(!item.direction&&inForce&&title){accepted.push('['+title+']');inForce=''}
    if(item.direction!==shownDirection&&item.direction){accepted.push(item.direction);shownDirection=inForce=item.direction}
@@ -86,9 +102,12 @@ export function scopedReturnReport(id,body){
  if(!['80','50'].includes(id))return null;
  const matched=/\b(?:West Sacramento|Sacramento|Yolo|Solano|Vacaville|Fairfield|Davis|Vallejo|Roseville|Auburn|Carquinez|Cordelia|Rancho Cordova|Folsom|El Dorado Hills|Placerville|Reed Ave|Yolo\/Napa)\b/i;
  const unrelated=/\b(?:Richmond|Oakland|Berkeley|Emeryville|San Francisco|Bay Bridge)\b/i;
- const lines=[];let direction='',notice='';
+ const lines=[],seen=new Set();let direction='',notice='';
  function flush(){
-  if(matched.test(notice)&&!unrelated.test(notice)&&!unresolvedTemplate(notice))lines.push((direction?direction+' ':'')+notice);
+  if(matched.test(notice)&&!unrelated.test(notice)&&!unresolvedTemplate(notice)){
+   const line=(direction?direction+' ':'')+notice,key=line.replace(/\s+/g,' ').trim().toLowerCase();
+   if(!seen.has(key)){seen.add(key);lines.push(line)}
+  }
   notice='';
  }
  for(const raw of String(body).split(/\n+|(?=\[(?:IN|BUSINESS|CAPITAL))/i)){
