@@ -4959,9 +4959,9 @@ function wxRecent(showLog=true){
  const seen=new Set();
  const events=[...(state.latestServerEvents||[]),...coverageChanges].filter(e=>!e.initial&&e.time&&mapFresh(e.time,180)).sort((a,b)=>Date.parse(b.time)-Date.parse(a.time)).filter(e=>{
   if(e.from!==e.to||String(e.id||'').startsWith('resort:'))return true;
-  const lines=(e.updates||[]).filter(Boolean).map(v=>v.replace(/^Last seen in a previous report · /,'').replace(/^Prior incident unverified · /,''));
+  const lines=(e.updates||[]).filter(Boolean).map(v=>v.replace(/^No longer listed \\(not confirmation of clearance\\) · /,'').replace(/^Prior incident unverified · /,'').replace(/^Last seen in a previous report · /,''));
   const incident=lines.filter(v=>/^CHP [A-Z0-9]+ · /.test(v));
-  const coverage=lines.filter(v=>v==='The previous CHP coverage warning is absent from this report. Incident clearance remains unverified.'||/^(?:CHP coverage incomplete\. Check QuickMap\.|Incomplete CHP coverage\. Lane status and clearance unknown\.|CHP incident list only\. Lane status and clearance unknown\.|Lane impact and clearance unconfirmed\.)$/.test(v));
+  const coverage=lines.filter(v=>/^(?:CHP coverage incomplete\\. Check QuickMap\\.|Incomplete CHP coverage\\. Lane status and clearance unknown\\.|CHP incident list only\\. Lane status and clearance unknown\\.|Lane impact and clearance unconfirmed\\.|The previous CHP coverage warning is absent from this report\\. Incident clearance remains unverified\\.)$/.test(v));
   if(!incident.length||incident.length+coverage.length!==lines.length)return true;
   const key=String(e.id)+'|'+[...new Set(incident)].sort().join('|');
   if(seen.has(key))return false;seen.add(key);return true;
