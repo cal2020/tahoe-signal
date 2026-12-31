@@ -22,21 +22,32 @@ export function parseSnotelCSV(csv,now=new Date()){
  if(ids.length!==AREA_STATIONS.length||new Set(ids).size!==ids.length||!AREA_STATIONS.every(s=>ids.includes(s.station))||header[0]!=='Date'||header.length!==1+ids.length*2||header.slice(1).some((s,i)=>s!==(i%2?'Snow Water Equivalent (in)':'Snow Depth (in)')))throw Error('Unverified station column layout');
  const rows=lines.map(line=>line.split(',')).filter(row=>row.length===header.length&&/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(row[0])).map(row=>({at:new Date(row[0].replace(' ','T')+':00-08:00'),row})).filter(r=>Number.isFinite(+r.at)&&+r.at<=+now).sort((a,b)=>+a.at-+b.at);
  return AREA_STATIONS.map(s=>{
- const i=ids.indexOf(s.station)*2+1,measure=(r,j)=>validDecimal(r?.row[j]),last=rows.filter(r=>measure(r,i)!==null).at(-1),swe=rows.filter(r=>measure(r,i+1)!==null).at(-1);
- const unique=(at,j)=>{
-  const values=new Set(rows.filter(r=>+r.at===at).map(r=>measure(r,j)).filter(x=>x!==null));
-  return values.size===1?[...values][0]:null;
+ const i=ids.indexOf(s.station)*2+1,measure=(r,j)=>validDecimal(r?.row[j]);
+ const values=(at,j)=>[...new Set(rows.filter(r=>+r.at===at).map(r=>measure(r,j)).filter(x=>x!==null))];
+ const field=j=>{
+  // Each instrument has its own observation timestamp, not the download time.
+  const last=rows.filter(r=>measure(r,j)!==null).at(-1),at=+last?.at,latest=values(at,j);
+  const value=latest.length===1?latest[0]:null;
+  const change=h=>{
+   const from=at-h*3600000,before=values(from,j);
+   return value===null||before.length!==1?[null,null]:[Math.round((value-before[0])*100)/100,new Date(from).toISOString()];
+  };
+  const [change1h,change1hFrom]=change(1),[change24h,change24hFrom]=change(24);
+  return {value,at:last?.at.toISOString()||null,change1h,change1hFrom,change24h,change24hFrom,
+   conflict:latest.length>1?latest.sort((a,b)=>a-b):[],stale:value===null||+now-at>3*3600000};
  };
- const value=unique(+last?.at,i);
- const change=h=>{
-  const from=+last?.at-h*3600000,before=unique(from,i);
-  return value===null||before===null?[null,null]:[Math.round((value-before)*100)/100,new Date(from).toISOString()];
- };
- const [depthChange1h,depthChange1hFrom]=change(1),[depthChange24h,depthChange24hFrom]=change(24);
- return {...s,source:stationLink(s),measuredAt:last?.at.toISOString()||null,depth:value,swe:unique(+swe?.at,i+1),sweMeasuredAt:swe?.at.toISOString()||null,depthChange1h,depthChange1hFrom,depthChange24h,depthChange24hFrom,stale:value===null||+now-+last.at>3*3600000};
+ const d=field(i),w=field(i+1);
+ return {...s,source:stationLink(s),measuredAt:d.at,depth:d.value,depthStale:d.stale,depthConflict:d.conflict,
+  depthChange1h:d.change1h,depthChange1hFrom:d.change1hFrom,depthChange24h:d.change24h,depthChange24hFrom:d.change24hFrom,
+  sweMeasuredAt:w.at,swe:w.value,sweStale:w.stale,sweConflict:w.conflict,sweChange1h:w.change1h,sweChange1hFrom:w.change1hFrom,sweChange24h:w.change24h,sweChange24hFrom:w.change24hFrom,
+  stale:d.stale};
  });
 }
-export async function fetchSnowStations(fetchText){const source=snotelURL();try{return {source,stations:parseSnotelCSV(await fetchText(source)),retrievedAt:new Date().toISOString()}}catch{return {source,stations:AREA_STATIONS.map(s=>({...s,source:stationLink(s),unavailable:true})),retrievedAt:new Date().toISOString(),unavailable:true}}}
+export async function fetchSnowStations(fetchText,clock=Date.now){
+ const source=snotelURL(new Date(clock()));
+ try{const csv=await fetchText(source),now=new Date(clock());return {source,stations:parseSnotelCSV(csv,now),retrievedAt:now.toISOString()}}
+ catch{return {source,stations:AREA_STATIONS.map(s=>({...s,source:stationLink(s),unavailable:true})),retrievedAt:new Date(clock()).toISOString(),unavailable:true}}
+}
 const CC_DISTRICTS=[3,10];
 function districtFeed(d,type){return 'https://cwwp2.dot.ca.gov/data/d'+d+'/'+type+'/'+type+'StatusD'+String(d).padStart(2,'0')+'.json'}
 export function corridorLocation(l){
