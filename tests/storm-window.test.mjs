@@ -118,7 +118,7 @@ test('four explicit Vallejo journeys terminate at the actual Tahoe shore instead
   });
  })()`));
  for(const [i,name] of ['Tahoe City','South Lake Tahoe','Kings Beach'].entries()){
-  const x=r[i];assert.equal(x.east.rows[0].name,'Vallejo');assert.equal(x.east.rows.at(-1).name,name);assert.equal(x.west.rows[0].name,name);assert.equal(x.west.rows.at(-1).name,'Vallejo');assert.equal(x.east.rows.at(-1).at-x.east.departure,240*minute);assert.equal(x.west.state,'lower');assert.equal(x.west.daylight,true);assert.equal(x.unknown.state,'unknown');assert.equal(x.night.daylight,false);
+  const x=r[i];assert.equal(x.east.rows[0].name,'Vallejo');assert.equal(x.east.rows.at(-1).name,name);assert.equal(x.west.rows[0].name,name);assert.equal(x.west.rows.at(-1).name,'Vallejo');assert.equal(x.east.rows.at(-1).at-x.east.departure,240*minute);assert.equal(x.west.state,'lower');assert.equal(x.west.daylight,true);assert.equal(x.unknown.state,'unknown');assert.equal(x.unknown.daylight,null);assert.equal(x.night.daylight,false);
   assert.ok(x.east.rows.some(v=>v.name==='West Sacramento'));assert.ok(!x.east.rows.some(v=>['Reno','Carson City'].includes(v.name)));
  }
 });
@@ -175,4 +175,17 @@ test('new journeys preserve the concurrent moving-radar route geometry and selec
  }))`));
  for(const v of Object.values(result)){assert.equal(v.names,v.coords);assert.equal(v.names,v.fractions);assert.ok(v.passIndex>=0);assert.deepEqual(v.east,v.end);assert.deepEqual(v.west,v.end)}
  assert.equal(result.north.passIndex,9);assert.equal(result.south.passIndex,8);
+});
+
+
+test('grid-only conflict retains independent hourly forecast, but withholds raw QPF and daylight ranking',async()=>{
+ const p=page({now:new Date(now).toISOString()});await p.settle();
+ const r=plain(p.run(`(()=>{
+  const now=Date.now(),stamp=new Date(now).toISOString(),row={issuedAt:stamp,gridIssuedAt:stamp,archiveConstraint:{hourly:null,grid:'disputed'},incomplete:false,warnings:[],hours:[{start:now-60000,end:now+3540000,precipChance:15,temperatureF:45,forecast:'Cloudy',daylight:true,gustMph:15,snowLevelFt:9000,precipAmountIn:0}]};
+  return {grid:stormRoutePoint(row,now,now),hourly:stormRoutePoint({...row,archiveConstraint:{hourly:'older-issue',grid:null},archiveIssue:{issuedAt:stamp},unavailable:true},now,now)};
+ })()`));
+ assert.equal(r.grid.phase,'lower');assert.equal(r.grid.state,'unknown');assert.equal(r.grid.hour.daylight,true);
+ assert.equal(r.grid.hour.gustMph,null);assert.equal(r.grid.hour.snowLevelFt,null);assert.equal(r.grid.hour.precipAmountIn,null);
+ assert.match(r.grid.reason,/Same-issue grid values differ/);
+ assert.equal(r.hourly.state,'unknown');assert.equal(r.hourly.phase,'unknown');assert.match(r.hourly.reason,/Older hourly forecast returned.*newer issue/);
 });

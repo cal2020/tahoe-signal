@@ -124,16 +124,16 @@ test('corridor gust and snow level use the exact current grid and only fully mat
 });
 
 import {database} from './database.mjs';
-import {captureReturnWeatherSweep,latestReturnWeatherSweep,attachReturnWeatherEvidence} from '../worker/pass-weather.js';
+import {captureReturnWeatherSweep,latestReturnWeatherSweep,attachReturnWeatherEvidence,compareForegroundReturnWeather} from '../worker/pass-weather.js';
 const sweepAt=Date.parse('2026-12-29T04:00:00Z'),sweepLater=sweepAt+2*hour;
-const sweepFeed=({gust=32,failed=false,missingGrid=false,issue=sweepAt,gridIssue=issue}={})=>async url=>{
+const sweepFeed=({gust=32,failed=false,missingGrid=false,issue=sweepAt,gridIssue=issue,qpf=0}={})=>async url=>{
  if(failed)throw Error('source offline');
  if(url.includes('/points/'))return {properties:{gridId:'REV',gridX:22,gridY:50}};
  if(url.includes('/alerts/'))return {features:[]};
  const updateTime=new Date(issue).toISOString(),validTime=new Date(sweepLater).toISOString()+'/PT5H';
  if(url.endsWith('/forecast/hourly'))return {properties:{updateTime,elevation:{unitCode:'wmoUnit:ft',value:7000},periods:Array.from({length:5},(_,i)=>({startTime:new Date(sweepLater+i*hour).toISOString(),endTime:new Date(sweepLater+(i+1)*hour).toISOString(),isDaytime:true,temperature:35,temperatureUnit:'F',shortForecast:'Cloudy',windSpeed:'15 mph',windDirection:'SW',probabilityOfPrecipitation:{unitCode:'wmoUnit:percent',value:10}}))}};
  if(missingGrid)throw Error('grid unavailable');
- return {properties:{updateTime:new Date(gridIssue).toISOString(),windGust:{uom:'wmoUnit:km_h-1',values:[{validTime,value:gust}]},snowLevel:{uom:'wmoUnit:m',values:[{validTime,value:1300}]}}};
+ return {properties:{updateTime:new Date(gridIssue).toISOString(),windGust:{uom:'wmoUnit:km_h-1',values:[{validTime,value:gust}]},snowLevel:{uom:'wmoUnit:m',values:[{validTime,value:1300}]},quantitativePrecipitation:{uom:'wmoUnit:mm',values:Array.from({length:5},(_,i)=>({validTime:new Date(sweepLater+i*hour).toISOString()+'/PT1H',value:qpf}))}}};
 };
 test('unattended return weather rotates both passes and all 18 city points in 60 minutes with bounded requests',async()=>{
  const db=database(),seen=new Set();
@@ -251,4 +251,52 @@ test('Tahoe City and Kings Beach use their own matched NWS point queries, never 
   assert.ok(used.includes('https://api.weather.gov/points/'+coords));assert.ok(used.includes('https://api.weather.gov/alerts/active?point='+coords));assert.equal(used.length,4);
  }
  assert.equal(calls.length,8);
+});
+
+
+test('exact hourly QPF revisions belong to the raw grid issue, independent of the hourly forecast clock',async()=>{
+ const db=database(),due=sweepAt+((1+3-Math.floor(sweepAt/60000)%3)%3)*60000;
+ const first=await captureReturnWeatherSweep(db,sweepFeed({qpf:0}),due);
+ const second=due+60*60000,receipt=async at=>(await latestReturnWeatherSweep(db,first.group,at)).find(r=>r.id===first.id);
+ await captureReturnWeatherSweep(db,sweepFeed({qpf:2.54,gridIssue:second,issue:sweepAt}),second);
+ const changed=await receipt(second);
+ assert.equal(changed.state,'reported');assert.equal(changed.comparison.revisedHours,5);
+ assert.equal(changed.comparison.hourlyConflict,false);assert.equal(changed.comparison.gridConflict,false);
+ const third=second+60*60000;
+ await captureReturnWeatherSweep(db,sweepFeed({qpf:5.08,gridIssue:second,issue:third}),third);
+ const conflict=await receipt(third);
+ assert.equal(conflict.state,'disputed');assert.equal(conflict.comparison.hourlyConflict,false);
+ assert.equal(conflict.comparison.gridConflict,true);
+});
+
+test('foreground same-issue conflict is detected without waiting for another scheduled check; independent products retain their own clocks',async()=>{
+ const db=database(),due=sweepAt+((1+3-Math.floor(sweepAt/60000)%3)%3)*60000;
+ const first=await captureReturnWeatherSweep(db,sweepFeed({qpf:0}),due);
+ const now=due+5*60000;
+ const current=first.group==='passes'?await fetchPassWeather(sweepFeed({qpf:2.54}),now,first.id):await fetchReturnWeather(sweepFeed({qpf:2.54}),first.group,now,first.id);
+ const getRow=x=>(x.passes||x.points)[0];
+ const background=await latestReturnWeatherSweep(db,first.group,now,current),receipt=background.find(r=>r.id===first.id);
+ assert.equal(receipt.state,'reported');assert.equal(receipt.foregroundComparison.gridMatched,5);
+ assert.equal(receipt.foregroundComparison.hourlyMatched,5);assert.deepEqual(receipt.foregroundComparison.fields,['precipAmountIn']);
+ assert.equal(receipt.foregroundComparison.hourlyConflict,false);assert.equal(receipt.foregroundComparison.gridConflict,true);
+ const attached=getRow(attachReturnWeatherEvidence(current,background,now));
+ assert.equal(attached.unavailable,false);assert.deepEqual(attached.archiveConstraint,{hourly:null,grid:'disputed'});
+ assert.equal(attached.archiveIssue.checkedAt,new Date(due).toISOString());
+ // A fresh hourly product with a different raw-grid issue is not an equal-issue conflict.
+ const fresh=first.group==='passes'?await fetchPassWeather(sweepFeed({qpf:2.54,gridIssue:now}),now,first.id):await fetchReturnWeather(sweepFeed({qpf:2.54,gridIssue:now}),first.group,now,first.id);
+ const freshBackground=await latestReturnWeatherSweep(db,first.group,now,fresh);
+ assert.equal(freshBackground.find(r=>r.id===first.id).foregroundComparison.gridConflict,false);
+ assert.equal(getRow(attachReturnWeatherEvidence(fresh,freshBackground,now)).archiveConstraint,undefined);
+ // Same issue but altered hourly forecast must be withheld, even with a new QPF grid.
+ const changed=getRow(fresh);changed.hours[0].temperatureF=25;
+ const receipt2=await latestReturnWeatherSweep(db,first.group,now,fresh);
+ assert.equal(receipt2.find(r=>r.id===first.id).foregroundComparison.hourlyConflict,true);
+ const blocked=getRow(attachReturnWeatherEvidence(fresh,receipt2,now));
+ assert.equal(blocked.unavailable,true);assert.equal(blocked.archiveConstraint.hourly,'disputed');
+ const prior={...getRow(current),checkedAt:new Date(due).toISOString()};
+ assert.equal(compareForegroundReturnWeather({...prior,gridId:'STO/11,30'},prior,now),null);
+ assert.equal(compareForegroundReturnWeather(prior,prior,due+66*60000),null);
+ assert.equal(compareForegroundReturnWeather({...prior,hours:prior.hours.map(h=>({...h,start:h.start+hour/2,end:h.end+hour/2}))},prior,now).gridMatched,0);
+ // Public receipts never leak a raw archived forecast or mutate stored evidence.
+ assert.equal((await latestReturnWeatherSweep(db,first.group,now)).find(r=>r.id===first.id).foregroundComparison,undefined);
 });
