@@ -187,3 +187,17 @@ test('storm watch coalesces unchanged intermittent CHP listing events, but prese
  assert.equal(html.match(/id=261230TK0022/g)?.length,1);
  assert.match(html,/data-compare="new"/);assert.doesNotMatch(html,/data-compare="lost"/);assert.match(html,/data-compare="hold"/);
 });
+
+
+test('Northstar dated heading versus undated prose remains visible without a current widget',async()=>{
+ const a=page({now});await a.settle();
+ const w={reportDate:'2026-12-30',issuedAt:null,last24:'23',differences:[],narrative:{last24:'3',issuedAt:null}};
+ for(const r of [{id:'northstar',unavailable:true,stations:[],writtenSnow:w},{id:'northstar',issuedAt:null,stations:[{name:'Summit',last24:'23'}],writtenSnow:w},{id:'northstar',issuedAt:prior,stations:[{name:'Summit',last24:'23'}],writtenSnow:w}]){
+  a.run('snowSnapshot={reports:['+JSON.stringify(r)+']};snowFocusFailed=false');
+  for(const mode of ['today','compare','measured']){
+   const html=row(a.run('sixAreaTable('+JSON.stringify(mode)+')'),'northstar');
+   assert.match(html,/<td data-label="24h(?: snow)?">[^]*?Snow reports differ · Dec 30 written 23″ vs undated prose 3″ · matching time\/station unverified/);
+   assert.doesNotMatch(html,/same report time; neither confirmed/);
+  }
+ }
+});
