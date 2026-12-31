@@ -5,7 +5,7 @@ import vm from 'node:vm';
 import {database,ownerAllHours} from './database.mjs';
 import {flushOutbox} from '../worker/delivery.js';
 import {runMonitor,proxyMonitor} from '../worker/monitor.js';
-import {handleEmailRelay,handleSiteScheduled,runStatelessSchedule,resolveRelayConfiguration,emailDeliveryReady,sendAlertTransport} from '../worker/scheduler.js';
+import {handleEmailRelay,handleSiteScheduled,runScheduledSourceChecks,runStatelessSchedule,resolveRelayConfiguration,emailDeliveryReady,sendAlertTransport} from '../worker/scheduler.js';
 const site='https://tahoe-signal.escape4242.chatgpt.site',relay='https://tahoe-signal-monitor.registration-f01.workers.dev',token='fixture-service-token';
 const provider={MONITOR_SERVICE_TOKEN:token,RESEND_API_KEY:'fixture-private-api-key',ALERT_FROM_EMAIL:'Tahoe Signal <tahoe@example.test>',ALERT_TO_EMAIL:'owner@example.test'};
 const payload={from:provider.ALERT_FROM_EMAIL,to:['person@example.test'],subject:'[Tahoe Signal] I-80 clear → closure',text:'A real archived fixture change.'};
@@ -126,4 +126,26 @@ test('redirects from every authenticated endpoint stop after one request without
 
 test('legacy authenticated monitor proxy rejects redirects without forwarding credentials or visitor identity',async()=>{
  for(const method of ['GET','POST']){let calls=0,parsed=0;await mocked(async(url,options)=>{calls++;assert.equal(String(url),relay+'/api/monitor/status');assert.equal(options.redirect,'manual');assert.equal(options.headers.get('Authorization'),'Bearer '+token);assert.equal(options.headers.get('oai-authenticated-user-id'),'fixture-person');const response=new Response('redirect body',{status:302,headers:{Location:'https://untrusted.example.test/collect'}});response.json=async()=>{parsed++;throw Error('Redirect must not be parsed')};return response},async()=>{const response=await proxyMonitor(new Request(site+'/api/monitor/status',{method,headers:{'oai-authenticated-user-id':'fixture-person'},...(method==='POST'?{body:'{}'}:{})}),{BACKGROUND_MONITOR_URL:relay,MONITOR_SERVICE_TOKEN:token});assert.equal(response.status,502);assert.deepEqual(await response.json(),{error:'Background monitor redirect rejected'})});assert.equal(calls,1);assert.equal(parsed,0)}
+});
+
+test('scheduled evidence still runs once after a road or archive failure and never retries notification delivery',async()=>{
+ const results=[],error=Error('road source failed'),db=database();
+ const response=await handleSiteScheduled(request('/api/monitor/scheduled',{}),{...provider,DB:db},()=>runScheduledSourceChecks(
+  async()=>{results.push('road');throw error},
+  async()=>{results.push('push');throw Error('must not send')},
+  async()=>{results.push('evidence');await db.prepare('INSERT INTO evidence_cache(cache_key,payload,observed) VALUES(?,?,?)').bind('fixture:forecast','{}',new Date().toISOString()).run();return {forecast:{state:'reported'}}}
+ ));
+ assert.equal(response.status,503);assert.deepEqual(results,['road','evidence']);
+ assert.equal(db.sql.prepare('SELECT COUNT(*) AS n FROM evidence_cache WHERE cache_key=?').get('fixture:forecast').n,1);
+ assert.equal(db.sql.prepare('SELECT COUNT(*) AS n FROM email_outbox').get().n,0);
+ await assert.rejects(runScheduledSourceChecks(()=>{throw error},()=>{throw Error('must not send')},()=>{throw Error('evidence also unavailable')}),e=>e===error);
+});
+test('scheduled source receipts are isolated from push failure and respect pause or duplicate checks',async()=>{
+ let pushes=0,reads=0;
+ const push=()=>{pushes++;throw Error('push unavailable')},evidence=()=>{reads++;return {forecast:{state:'unavailable'},resortHour:{state:'reported'},returnWeather:{state:'not-due'}}};
+ assert.deepEqual(await runScheduledSourceChecks(()=>({state:'partial',changes:0}),push,evidence),{state:'partial',changes:0,push:{state:'failed'},forecast:{state:'unavailable'},resortHour:{state:'reported'},returnWeather:{state:'not-due'}});
+ for(const state of ['paused','already_running','recently_checked'])assert.deepEqual(await runScheduledSourceChecks(()=>({state}),push,evidence),{state});
+ assert.equal(pushes,1);assert.equal(reads,1);
+ const out=await runScheduledSourceChecks(()=>({state:'ok',changes:1}),()=>({state:'ok'}),()=>{throw Error('D1 unavailable')});
+ assert.deepEqual(out,{state:'ok',changes:1,push:{state:'ok'},sourceChecks:{state:'unavailable'}});
 });
