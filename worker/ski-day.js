@@ -1,3 +1,4 @@
+import {compareMountainObservations} from './mountain-observations.js';
 import {compareTravelTimes,reconcileTravelTimes} from './travel-times.js';
 import {writtenSnowPageDifference} from './written-snow.js';
 // Ski-day observations are samples of the operator's inventory, never a
@@ -447,12 +448,12 @@ function compareHourlyNarratives(rows,prior,history){
 }
 // A delayed scheduler tick can still capture this hour. The immutable key
 // prevents extra source polls after completion, even with no open browsers.
-export async function captureResortHour(db,loadSnow,loadLifts,now=Date.now(),clock=Date.now,loadCameras=null,loadVolunteerSnow=null,loadSnowLab=null,loadSnowStations=null,loadNarratives=null,loadTravelTimes=null){
+export async function captureResortHour(db,loadSnow,loadLifts,now=Date.now(),clock=Date.now,loadCameras=null,loadVolunteerSnow=null,loadSnowLab=null,loadSnowStations=null,loadNarratives=null,loadTravelTimes=null,loadMountainWeather=null){
  if(!db||new Date(now).getUTCMinutes()<7)return {state:'idle'};
  const slot=hourSlot(now),key='resort-hour:'+slot;
  if(await db.prepare('SELECT cache_key FROM evidence_cache WHERE cache_key=?').bind(key).first())return {state:'already-recorded'};
  const safe=load=>Promise.resolve().then(load).catch(()=>null);
- const [snow,lifts,cameras,volunteer,snowLab,snowStations,narratives,travelTimes]=await Promise.all([safe(loadSnow),safe(loadLifts),loadCameras?safe(loadCameras):null,loadVolunteerSnow?safe(loadVolunteerSnow):null,loadSnowLab?safe(loadSnowLab):null,loadSnowStations?safe(loadSnowStations):null,loadNarratives?safe(loadNarratives):null,loadTravelTimes?safe(loadTravelTimes):null]);
+ const [snow,lifts,cameras,volunteer,snowLab,snowStations,narratives,travelTimes,mountainWeather]=await Promise.all([safe(loadSnow),safe(loadLifts),loadCameras?safe(loadCameras):null,loadVolunteerSnow?safe(loadVolunteerSnow):null,loadSnowLab?safe(loadSnowLab):null,loadSnowStations?safe(loadSnowStations):null,loadNarratives?safe(loadNarratives):null,loadTravelTimes?safe(loadTravelTimes):null,loadMountainWeather?safe(loadMountainWeather):null]);
  const checkedAt=hourStamp(clock()),check=Date.parse(checkedAt);
  // Use the same historical evidence as the public snow endpoint. A failed hour
  // must not erase a known same-clock dispute or newer source publication.
@@ -477,6 +478,7 @@ export async function captureResortHour(db,loadSnow,loadLifts,now=Date.now(),clo
  // Preserve the independent instruments, including missing or disputed fields.
  // This is snowpack, not snowfall, so these are not added to resort snow totals.
  if(loadSnowStations)receipt.snotel=snowStations||{unavailable:true,retrievedAt:checkedAt,stations:[]};
+ if(loadMountainWeather)receipt.mountainWeather=mountainWeather||{checkedAt,stations:[],unavailable:true};
  if(loadTravelTimes)receipt.travelTimes=travelTimes||{state:'unavailable',checkedAt,rows:[]};
  if(loadNarratives)receipt.narratives=hourlyNarrativeIds.map(id=>Array.isArray(narratives)?narratives.find(r=>r.id===id)||{id,state:'unavailable',checkedAt}: {id,state:'unavailable',checkedAt});
  try{
@@ -485,6 +487,7 @@ export async function captureResortHour(db,loadSnow,loadLifts,now=Date.now(),clo
   const past=await db.prepare('SELECT payload FROM evidence_cache WHERE cache_key >= ? AND cache_key < ? ORDER BY cache_key DESC LIMIT 12').bind('resort-hour:'+hourSlot(now-12*3600000),'resort-hour:'+slot).all();
   const history=past.results.map(r=>JSON.parse(r.payload));
   if(loadTravelTimes){receipt.travelTimeComparison=compareTravelTimes(receipt.travelTimes,read('resort-hour:'+prior)?.travelTimes);receipt.travelTimes=reconcileTravelTimes(receipt.travelTimes,receipt.travelTimeComparison)}
+  if(loadMountainWeather)receipt.mountainWeatherComparison=compareMountainObservations(receipt.mountainWeather,read('resort-hour:'+prior)?.mountainWeather,history);
   if(loadNarratives)receipt.narrativeComparison=compareHourlyNarratives(receipt.narratives,read('resort-hour:'+prior),history);
   const samples=await recentSkiOperationReceipt(db,now);
   receipt.comparison=compareResortHours(receipt,snowDetails,read('resort-hour:'+prior),read('snow:'+prior),[...history,...(samples?[samples]:[])]);

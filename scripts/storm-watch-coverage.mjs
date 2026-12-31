@@ -59,6 +59,20 @@ export function stormWatchReceiptCoverage(body,now=Date.now()){
   if(state==='reported'&&(!receiptFresh||!fresh(at,now,30*60000)||!fresh(issue,now,18*3600000)||Date.parse(issue)>Date.parse(at)+60000))state='time-unverified';
   return {office,state,checkedAt:at,issuedAt:issue};
  });
+ // Supplemental station evidence is diagnosed separately: a missing
+ // meteorological field does not manufacture a snowfall or access check.
+ const mountainWeather=['KWSIX','SCTAM','SIBSV','SLIDE'].map(station=>{
+  const {row,reason}=unique(h?.mountainWeather?.stations,x=>x?.station===station);
+  const cmp=unique(h?.mountainWeatherComparison,x=>x?.station===station).row;
+  const checkedAt=date(row?.checkedAt),observedAt=date(row?.observedAt);
+  let state=reason||stateName(row.state,[...states,'no-validated-values']);
+  if(['reported','partial'].includes(state)){
+   if(!hourFresh||!fresh(checkedAt,now,75*60000)||!fresh(observedAt,now,90*60000)||Date.parse(observedAt)>Date.parse(checkedAt))state='stale';
+   else if(cmp?.state==='disputed'||cmp?.state==='older-observation')state='disputed';
+   else if(!['temperatureF','windMph','gustMph','directionDeg'].some(k=>Number.isFinite(row[k])))state='no-validated-values';
+  }
+  return {station,state,checkedAt,observedAt};
+ });
  const gaps=asArray(r?.gaps),resortGaps=asArray(r?.resortGaps);
  const roadComparison=receiptFresh&&fresh(r?.finished,now,600000)&&r?.status==='ok'&&r?.comparisonComplete===true&&Array.isArray(r.gaps)&&gaps.length===0&&Array.isArray(r.resortGaps)&&resortGaps.length===0;
  const allSnow=areas.every(a=>a.snow.state==='reported'),allLifts=areas.every(a=>a.lift.state==='reported'&&a.terrain==='reported'),allCompared=previousHour&&h?.comparison?.state==='compared'&&areas.every(a=>a.comparison==='compared');
@@ -68,7 +82,7 @@ export function stormWatchReceiptCoverage(body,now=Date.now()){
   retrievedAt:date(body?.retrievedAt),hourlyAt:date(h?.checkedAt),previousHour:previousHour?date(h.comparison.previousSlot):null,
   roads:{comparison:roadComparison?'compared':'unverified',finishedAt:date(r?.finished),gaps:ROADS.filter(id=>gaps.includes(id)),legacyResortFailures:resortGaps.length,unknownRoadGapCount:new Set(gaps.filter(id=>!ROADS.includes(id))).size},
   counts:{snow:areas.filter(a=>a.snow.state==='reported').length,lifts:areas.filter(a=>a.lift.state==='reported').length,terrain:areas.filter(a=>a.terrain==='reported').length,compared:areas.filter(a=>a.comparison==='compared').length,forecasts:forecasts.filter(a=>a.state==='ok').length,discussions:discussions.filter(d=>d.state==='reported').length},
-  areas,forecasts,discussions};
+  areas,forecasts,discussions,mountainWeather};
 }
 export async function checkStormWatchReceipt({fetcher=fetch,origin=ORIGIN,now=Date.now()}={}){
  const response=await fetcher(origin+'/api/monitor/latest',{signal:AbortSignal.timeout(15000)});
