@@ -9,14 +9,14 @@ const beginsNotice=/^(?:\*\*For (?:Eastbound|Westbound|Northbound|Southbound) Tr
 // "All lanes and ramps are closed" is one subject: "and" only starts a new clause after a verb.
 // A very long line gets the simple split, because looking back from every "and" takes too long there.
 const noticeClauses=line=>String(line).split(String(line).length>1500?/;\s*|\s+-\s+|\s+(?:but|however|and|while|except that)\s+/i:/;\s*|\s+-\s+|\s+(?:but|however|while|except that)\s+|(?<=\b(?:is|are|was|were|be|has|have|will|remains?|closed|reopened|held|reduced|required)\b.*)\s+and\s+/i);
-const limitedVehicles=/\b(?:trucks?|tractor[- ](?:semi)?trailers?|semi[- ]?trucks?|commercial vehicles?|high[- ]profile vehicles?|oversi[zs]e[d]? vehicles?|vehicles? (?:with trailers|towing|over \d)|trailers?|recreational vehicles?|rvs?|buses)\b/i;
-const classBan=c=>limitedVehicles.test(c)&&/\b(?:prohibited|banned|not (?:permitted|allowed)|must (?:exit|stop|turn)|no (?:trucks?|trailers?|commercial vehicles?|high[- ]profile vehicles?))\b/i.test(c);
-const closedClause=/\b(?:is|are|remains?) closed\b|\bclosed (?:to|from|at|between|near|in both directions|until)\b|^(?:all lanes|road|highway|mainline|(?:I|US|SR)[- ]?\d+) closed\b/i;
+const limitedVehicles=/\b(?:trucks?|tractor[- ](?:semi)?trailers?|semi[- ]?trucks?|commercial vehicles?|high[- ]profile vehicles?|oversi[zs]e[d]? vehicles?|vehicles? (?:with trailers|towing|over \d[\d,]*(?:\.\d+)?)|trailers?|recreational vehicles?|rvs?|buses)\b/i;
+const classBan=c=>limitedVehicles.test(c)&&/\b(?:prohibited|banned|not (?:permitted|allowed)|must (?:exit|stop|turn)|no (?:vehicles? (?:over \d[\d,]*|towing)|trucks?|trailers?|commercial vehicles?|high[- ]profile vehicles?))\b/i.test(c);
+const closedClause=/\b(?:[NEWS]B|(?:east|west|north|south)bound|lanes?|ramps?|shoulder|connector|(?:I|SR|US)[- ]?\d+)\s+closed\b|\b(?:is|are|remains?) closed\b|\bclosed (?:to|from|at|between|near|in both directions|until)\b|^(?:all lanes|road|highway|mainline|(?:I|US|SR)[- ]?\d+) closed\b/i;
 // An explicit tractor/trailer ban is not a passenger-car mainline closure.
 const vehicleClause=c=>{
- if(/\b(?:all traffic|all vehicles|passenger (?:cars|vehicles)|except|only open to|other than)\b/i.test(c)||c.match(/\bclosed\b/gi)?.length!==1)return false;
+ if(/\b(?:all traffic|all vehicles(?! (?:towing|with trailers|over \d))|passenger (?:cars|vehicles)|except|only open to|other than)\b/i.test(c)||c.match(/\bclosed\b/gi)?.length!==1)return false;
  const target=c.split(/\bclosed\s+(?:(?:east|west|north|south)bound\s+)?to\s+/i)[1];
- return !!target&&/^(?:(?:all|eastbound|westbound|northbound|southbound|single|dual|drive|axle|commercial|large|heavy)\s+)*(?:tractor|trucks?|semi|commercial|high[- ]profile|oversi[zs]e|vehicles? (?:with trailers|towing|over \d)|trailers?|recreational vehicles?|rvs?|buses)/i.test(target)&&limitedVehicles.test(target);
+ return !!target&&/^(?:(?:all|eastbound|westbound|northbound|southbound|single|dual|drive|axle|commercial|large|heavy)\s+)*(?:tractor|trucks?|semi|commercial|high[- ]profile|oversi[zs]e|vehicles? (?:with trailers|towing|over \d[\d,]*(?:\.\d+)?)|trailers?|recreational vehicles?|rvs?|buses)/i.test(target)&&limitedVehicles.test(target);
 };
 const unresolvedTemplate=c=>/\((?:direction|location|county|reason|route|time|date)\)|\{\{[^}]+\}\}/i.test(c);
 const localFacility=/^(?:(?!(?:from|at|to|near|of|between|via|past|beyond|by|before|after|traffic|highway|interstate|freeway|closed)\b)\S+\s+){0,6}?(?:connectors?|(?:on|off)[- ]?ramps?|ramps?|rest areas?|vista points?|turnouts?|weigh stations?|inspection stations?|parking lots?|shoulders?|chain (?:installation|removal|control) areas?)\b/i;
@@ -26,7 +26,7 @@ const numberedLane=/^(?:the\s+)?(?:(?:east|west|north|south)bound\s+)?(?:number\
 const roadItself=/\b(?:lanes?|traffic|highway|road|roadway|freeway|interstate|route|mainline)\b|^(?!the (?:I|US|SR)[- ]?\d+$).*\b(?:I|US|SR)[- ]?\d/i;
 const localSubject=s=>{if(/\b(?:including|with|plus|as well as)\b/i.test(s))return false;const parts=s.replace(/\b(on|off) (?:and|&) (on|off)\b/gi,'$1/$2').replace(/,\s*exit \w+\s*(?:,|$)/gi,' ').trim().split(/\s*(?:,|&|\band\b)\s*/i).filter(Boolean),last=parts[parts.length-1]||'',local=p=>localFacility.test(p)||numberedLane.test(p),named=!/^(?:the|all|both|connectors?|(?:on|off)?[- ]?ramps?)\b/i.test(last);return local(last)&&parts.every(p=>local(p)||/^(?:the\s+)?(?:east|west|north|south)bound$/i.test(p)||named&&!roadItself.test(p))};
 // Two closures in one clause can include the highway itself, so that is not local either.
-const localClause=c=>closedClause.test(c)&&c.match(/\bclosed\b/gi).length===1&&localSubject(c.slice(0,c.search(closedClause)));
+const localClause=c=>closedClause.test(c)&&c.match(/\bclosed\b/gi).length===1&&localSubject(c.slice(0,c.search(/\b(?:(?:is|are|remains?) )?closed\b/i)));
 // A clause that still states a closure or a requirement is active, even if it also gives a reopening time.
 const activeClause=/\b(?:is|are|remains?) closed\b|^\W*closed\b|\bare required\b/i;
 const resolvedClause=c=>!activeClause.test(c)&&(/\bno longer\b/i.test(c)||(/\breopened\b/i.test(c)&&!/reopened\s+(?:to|with)\b|one[- ]way|controlled/i.test(c)));
@@ -34,7 +34,7 @@ const seasonalLine=/(?:for the winter|seasonal closure|closed for (?:the )?seaso
 export const isLocalClosure=line=>{const closed=noticeClauses(line).filter(c=>closedClause.test(c)&&!resolvedClause(c));return closed.length>0&&closed.every(localClause)};
 export function routeStatus(input){
  const lines=String(input).split(/\n|\.\s+(?=(?:the (?:rest area|office)|no traffic restrictions|chains are|is closed)\b)/i).filter(l=>!unresolvedTemplate(l)&&!/^\s*(?:the )?office (?:is )?closed\b(?!.*(?:traffic|highway|road|lanes?|routes?)\b)/i.test(l)),live=lines.flatMap(noticeClauses).filter(c=>!resolvedClause(c)),report=live.join('\n');
- if(live.some(c=>/\b(?:no through traffic|(?:open|access) to (?:local traffic|residents|emergency vehicles) only|(?:all traffic|all vehicles|through traffic) (?:is |are )?(?:prohibited|not permitted)|(?:highway|road|mainline) (?:is )?impassable)\b/i.test(c)&&!/(?:ramp|connector|turnout|rest area)\b/i.test(c)))return 'closure';
+ if(live.some(c=>/\b(?:no through traffic|(?:open only to|(?:access|traffic|travel) restricted to) (?:local traffic|residents|emergency vehicles)|(?:open|access) to (?:local traffic|residents|emergency vehicles) only|(?:all traffic|all vehicles|through traffic) (?:is |are )?(?:prohibited|not permitted)|(?:highway|road|mainline) (?:is )?impassable)\b/i.test(c)&&!/(?:ramp|connector|turnout|rest area)\b/i.test(c)))return 'closure';
  if(lines.filter(l=>!seasonalLine.test(l)).flatMap(noticeClauses).some(c=>closedClause.test(c)&&!resolvedClause(c)&&!localClause(c)&&!vehicleClause(c)))return 'closure';
  if(/\b(?:chains?|traction (?:devices?|tires?)|snow tires?)\b(?:(?!\b(?:not?|no longer)\b)[^.;\n]){0,60}?\brequired\b|chain control/i.test(report))return 'chains';
  if(live.some(c=>localClause(c)||vehicleClause(c)||classBan(c))||/advisory|traffic control|controlled traffic|one[- ]way traffic|traffic is being held|reduced to (?:\d|one|two) lanes?|trucks are required|construction|restricted|not recommended|not verified|for the winter|seasonal closure|closed for (?:the )?season/i.test(report))return 'advisory';

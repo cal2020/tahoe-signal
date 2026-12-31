@@ -178,7 +178,7 @@ test('printed return constraints override both the ski window and the saved trip
  const panel=()=>p.run("decisionPanel('heavenly','stage',dayPlanToday(),[],{badge:'Open'},{},{mode:'live'},{lifts:[]})");
  assert.match(panel(),/data-pin-trip="[^"]*Ski-time estimate withheld.*car deadline/);
  assert.doesNotMatch(panel(),/maximum ski window/);
- p.run("tripBudget.exit='18:00';tripBudget.toCar='45'");
+ p.run("tripBudget.exit='18:00';tripBudget.toCar='45';tripBudget.stopWalk='5'");
  assert.match(panel(),/maximum ski window/);
  for(const change of ["tripBudget.toCar='15'","tripBudget.startBack='16:45'","shuttleRead.failed=true"]){
   p.run(change);assert.doesNotMatch(panel(),/maximum ski window/);
@@ -204,4 +204,24 @@ test('Castle Peak closing minute and unknown holiday service cannot support a sk
  p.run("tripBudget.startBack='17:39'");
  assert.match(render('2027-01-04'),/maximum ski window/);
  assert.doesNotMatch(render('2026-12-30'),/maximum ski window/);
+});
+test('A Kingsbury stop arrival must leave enough walk time to the car, including in the saved estimate',async()=>{
+ const p=page({now});await p.settle();
+ p.run('shuttleRead.data='+JSON.stringify(await fetchShuttleTimetable(async()=>table(rows),Date.parse(now))));
+ p.run("Object.assign(tripChoices,{area:'heavenly',base:'stage',returnPickup:'transit'});dayPlan.arrival='10:00';Object.assign(tripBudget,{park:'0',walk:'0',queue:'0',first:'09:00',startBack:'16:30',transfer:'15',reserve:'5',last:'17:00',exit:'17:40',toCar:'40'})");
+ const panel=()=>p.run("decisionPanel('heavenly','stage',dayPlanToday(),[],{badge:'Open'},{},{mode:'live'},{lifts:[]})");
+ assert.match(panel(),/Enter the walk from the shuttle stop/);
+ assert.doesNotMatch(panel(),/maximum ski window/);
+ assert.equal(p.run("tripWorkspaceChange('stopWalk','181')"),false);
+ p.run("tripWorkspaceChange('stopWalk','5')");
+ assert.match(panel(),/Allow at least 45 min/);
+ assert.doesNotMatch(panel(),/maximum ski window/);
+ p.run("tripBudget.toCar='45'");
+ assert.match(panel(),/Printed arrival plus your walk: 5:35 PM PT/);
+ assert.match(panel(),/maximum ski window/);
+ p.run("tripBudget.exit='17:34'");
+ assert.match(panel(),/data-pin-trip="[^"]*walk from the shuttle stop puts you past/);
+ assert.doesNotMatch(panel(),/maximum ski window/);
+ p.run("tripWorkspaceChange('returnPickup','lodge')");
+ assert.equal(p.run('tripBudget.stopWalk'),'');
 });

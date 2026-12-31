@@ -79,9 +79,9 @@ export function parseNVEvents(rows,now=Date.now()){
   const partial=/\b(?:\d+|one|left|right|center)\b[^.]*\blanes? (?:closed|blocked)\b/i.test(lanes);
   // An open shoulder does not reopen the mainline. Conversely a shoulder
   // closure or explicit vehicle-only ban is not a closure for every driver.
-  const restricted=/\b(?:closed|blocked) (?:only )?to (?:all )?(?:high[- ]profile vehicles?|(?:commercial )?trucks?|commercial vehicles?|tractor[- ]semi[- ]?trailers?|vehicles (?:over \d|towing)|trailers?|rvs?)\b/i;
+  const restricted=/\b(?:closed|blocked) (?:only )?to (?:all )?(?:high[- ]profile vehicles?|(?:commercial )?trucks?|commercial vehicles?|tractor[- ]semi[- ]?trailers?|vehicles? (?:over \d[\d,]*(?:\.\d+)?|towing|with trailers)|trailers?|rvs?)\b/i;
   const vehicleOnly=restricted.test(description||scope)&&(!lanes||restricted.test(lanes))&&
-   (description.match(/\b(?:closed|blocked|closure|impassable)\b/gi)||[]).length<=1&&!/\b(?:all traffic|all vehicles|passenger cars?|except|no through traffic)\b/i.test(scope+' '+description)&&!all;
+   (description.match(/\b(?:closed|blocked|closure|impassable)\b/gi)||[]).length<=1&&!/\b(?:all traffic|all vehicles(?! (?:over \d|towing|with trailers))|passenger cars?|except|no through traffic)\b/i.test(scope+' '+description)&&!all;
   const released=/\b(?:reopened|cleared|(?:road|highway|all lanes) (?:is |are |now )?open)\b/i.test(scope);
   const fullClosure=!ramp&&!vehicleOnly&&!released&&(all||row.isFullClosure===true&&!partial&&!/\bshoulder\b/i.test(scope));
   const stale=!!row.stale||!evidenceValid(observedAt,now)||!!row.startDate&&!starts||!!row.endDate&&!ends||!!row.recurrenceDescription;

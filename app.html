@@ -2161,14 +2161,14 @@ function tripDirections(area,base,origin,reverse=false){
  return 'https://www.google.com/maps/dir/?api=1&travelmode=driving'+(reverse?'&origin='+encodeURIComponent(target)+'&destination='+encodeURIComponent(origin):(origin?'&origin='+encodeURIComponent(origin):'')+'&destination='+encodeURIComponent(target));
 }
 function tripSelectOptions(choices,pick){return Object.entries(choices).map(([id,label])=>'<option value="'+esc(id)+'"'+(String(pick)===id?' selected':'')+'>'+esc(label)+'</option>').join('')}
-const budgetLabels={closureAt:'Posted closure on ski date · PT',drive:'Drive to lot',delay:'Road delay',cross:'Drive to pass before delay',park:'Find parking',walk:'Walk or shuttle',queue:'First lift queue',startBack:'Start transfer · PT',transfer:'Transfer minutes to last ride',reserve:'Extra transfer buffer',first:'Earliest lift · PT',last:'Last connector · PT',toCar:'Wait, ride and walk from connector to car · minutes',exit:'Back at car · PT'};
+const budgetLabels={closureAt:'Posted closure on ski date · PT',drive:'Drive to lot',delay:'Road delay',cross:'Drive to pass before delay',park:'Find parking',walk:'Walk or shuttle',queue:'First lift queue',startBack:'Start transfer · PT',transfer:'Transfer minutes to last ride',reserve:'Extra transfer buffer',first:'Earliest lift · PT',last:'Last connector · PT',stopWalk:'Walk from shuttle stop to car',toCar:'Wait, ride and walk from connector to car · minutes',exit:'Back at car · PT'};
 const tripBudget=Object.fromEntries([...Object.keys(budgetLabels),'ticket','lot'].map(k=>[k,'']));
 const budgetTime=k=>['first','last','exit','startBack','closureAt'].includes(k);
 const confirmations={'':'Unconfirmed',yes:'Confirmed by me',no:'Blocked / unavailable'};
 function budgetForm(select){
  return '<details class="trip-leave"><summary>Pass, parking and time on snow</summary><p>Check the resort’s rules for this date. Enter your own estimates in minutes. Enter 0 if a step does not apply.</p>'+
  select('ticket','Pass or ticket valid',confirmations,tripBudget.ticket)+select('lot','Parking arranged',confirmations,tripBudget.lot)+
- Object.entries(budgetLabels).filter(([k])=>!['drive','delay'].includes(k)).map(([k,v])=>'<label>'+v+'<input data-trip-input="'+k+'" type="'+(budgetTime(k)?'time':'number" min="0" max="1440')+'" value="'+esc(tripBudget[k])+'"></label>').join('')+'</details>';
+ Object.entries(budgetLabels).filter(([k])=>!['drive','delay','stopWalk'].includes(k)).map(([k,v])=>'<label>'+v+'<input data-trip-input="'+k+'" type="'+(budgetTime(k)?'time':'number" min="0" max="1440')+'" value="'+esc(tripBudget[k])+'"></label>').join('')+'</details>';
 }
 function tripInstant(day,t){
  if(!t)return NaN;
@@ -2390,29 +2390,36 @@ function kingsburyCheck(base,day,basis,blocked){
  const arrival=next?.[chosen?.to];
  const missesCar=Number.isFinite(deadline)&&arrival>=deadline;
  const missesRide=next&&next[chosen.from]>dayPlanMinutes(tripBudget.last);
- const tooShort=next&&tripBudget.toCar!==''&&ready+Number(tripBudget.toCar)<arrival;
- const caution=missesCar?'Printed lodge arrival is at or after your car deadline. Arrange an earlier return.':missesRide?'This departure is later than your entered last ride. Verify the schedule before relying on it.':tooShort?'Your time to the car is shorter than the printed wait and ride. Add the walk from the stop.':'';
+ const walk=tripBudget.stopWalk===''?null:Number(tripBudget.stopWalk);
+ const carAt=next&&walk!==null?arrival+walk:null;
+ const available=next&&tripBudget.toCar!==''?ready+Number(tripBudget.toCar)-arrival:null;
+ const tooShort=available!==null&&available<0;
+ const caution=missesCar?'Printed lodge arrival is at or after your car deadline. Arrange an earlier return.':missesRide?'This departure is later than your entered last ride. Verify the schedule before relying on it.':tooShort?'Your time to the car is shorter than the printed wait and ride. Add the walk from the stop.':
+  carAt!==null&&carAt>deadline?'The walk from the shuttle stop puts you past your car deadline. Choose an earlier trip.':
+  available!==null&&walk!==null&&available<walk?'The entered connector-to-car time leaves only '+available+' min for the walk. Allow at least '+(arrival-ready+walk)+' min in total.':
+  next&&walk===null?'Enter the walk from the shuttle stop to your car. Use 0 only if no walk is needed.':'';
  const finalRun=next&&next[chosen.from]===last[chosen.from];
  const custom=tripParkingDestination('heavenly',base).kind==='custom';
  const reason=custom?'Confirm transport to the actual lot.':!possible?'Kingsbury service cannot be checked for this date and access status.':
   !chosen||!Number.isFinite(ready)?'Enter the shuttle pickup and transfer times.':
   start<nowMinute?'The transfer start has passed.':!next?'No later Kingsbury departure is listed.':caution;
- return {reason,title,options,destination,fmt,last,custom,possible,chosen,ready,start,nowMinute,next,margin,finalRun,caution,d};
+ return {reason,title,options,destination,fmt,last,custom,possible,chosen,ready,start,nowMinute,next,margin,finalRun,caution,carAt,available,d};
 }
 function kingsburyReturn(base,day,basis,blocked){
  const check=kingsburyCheck(base,day,basis,blocked);
  if(check.message)return check.message;
- const {title,options,destination,fmt,last,custom,possible,chosen,ready,start,nowMinute,next,margin,finalRun,caution,d}=check;
+ const {title,options,destination,fmt,last,custom,possible,chosen,ready,start,nowMinute,next,margin,finalRun,caution,carAt,available,d}=check;
  return title+'<ul class="trip-timing-list">'+Object.values(options).map(o=>'<li><strong>'+esc(o.name)+' → '+destination+'</strong> · Last printed departure: '+esc(fmt(last[o.from]))+' · '+destination+' listed at '+esc(fmt(last[o.to]))+'.</li>').join('')+'</ul>'+
  '<small>Timetable checked '+esc(dateTime(d.retrievedAt))+'. Daytime AM/PM inferred from sequence. No date-specific service, seat or arrival confirmation.</small>'+
  (custom?'<p class="trip-urgent">Your entered lot is not verified as a stop. Shuttle timing comparison withheld; arrange your return from the lodge to the actual car.</p>':
  '<label class="trip-return-pickup" for="kingsburyPickup">Return shuttle pickup<select id="kingsburyPickup" data-trip-input="returnPickup">'+tripSelectOptions({'':'Choose pickup',transit:options.transit.name,lodge:options.lodge.name},tripChoices.returnPickup)+'</select></label>'+
+ (chosen?'<label>Walk from '+esc(destination)+' shuttle stop to car · minutes<input type="number" data-trip-input="stopWalk" min="0" max="180" value="'+esc(tripBudget.stopWalk)+'"></label><small>Include this walk in your total wait, ride and walk time.</small>':'')+
  (!possible?'<p>Timing comparison unavailable for closed, restricted or non-live ski access. Do not rely on this shuttle.</p>':
  !chosen?'<p>Choose your pickup first. Each stop has a different last departure.</p>':
  !Number.isFinite(ready)?'<p>For '+esc(chosen.name)+', enter Start transfer, Transfer minutes and Extra transfer buffer in Pass, parking and time on snow above.</p>':
  start<nowMinute?'<p>The entered transfer start has passed. Update it before comparing shuttle departures.</p>':
  ready<nowMinute?'<p>The entered pickup time has passed. Update your return timing.</p>':
- next?'<p>Estimated pickup readiness at '+esc(chosen.name)+': '+esc(fmt(ready))+'. Next printed departure '+esc(fmt(next[chosen.from]))+'; '+destination+' listed at '+esc(fmt(next[chosen.to]))+'. '+margin+' min after your buffered arrival. '+(finalRun?'<strong>Last printed trip. No later trip listed for this pickup.</strong> ':'')+(caution?'<strong class="trip-urgent">'+caution+'</strong> ':'')+'Verify the shuttle is running before crossing.</p>':
+ next?'<p>Estimated pickup readiness at '+esc(chosen.name)+': '+esc(fmt(ready))+'. Next printed departure '+esc(fmt(next[chosen.from]))+'; '+destination+' listed at '+esc(fmt(next[chosen.to]))+'. '+margin+' min after your buffered arrival. '+(available!==null&&available>=0?'Time left for walking in your estimate: '+available+' min. ':'')+(carAt!==null&&carAt<1440?'Printed arrival plus your walk: '+esc(fmt(carAt))+'. ':'')+(finalRun?'<strong>Last printed trip. No later trip listed for this pickup.</strong> ':'')+(caution?'<strong class="trip-urgent">'+caution+'</strong> ':'')+'Verify the shuttle is running before crossing.</p>':
  '<p class="trip-urgent">Estimated pickup readiness at '+esc(chosen.name)+' is at or after the last printed departure. Do not rely on this shuttle for return.</p>'));
 }
 const castlePeakTarget='Castle Peak Lots, 200 Northstar Dr, Truckee, CA 96161';
@@ -2476,7 +2483,7 @@ function parkedReturn(area,base,day,basis,blocked=false){
  return '<h4>Back to '+esc(lodge)+'</h4>'+lotNote+'<p>'+(!lines.length?'Return unverified for this date. '+(basis.mode==='shut'?'Ski access is closed; do not rely on a ski return or shuttle. ':''):map.zones.some(atRisk)?'Planned return risks a missed lift. ':map.zones.some(z=>z.kind!=='yes'||z.missingCutoff)?'Some returns unverified. ':'Connections reported now only. ')+'Confirm last ride, download and pickup with patrol before crossing.</p>'+(lines.length?'<details data-check-road="ski-return"><summary>Return by ski area</summary><ul>'+lines.join('')+'</ul></details>':'')+'<p>'+esc(transit)+(link?' <a class="textlink" href="'+esc(link)+'" target="_blank" rel="noopener">Resort shuttle details</a> · Service hours and seats unconfirmed.':'')+'</p>'+(area==='heavenly'&&['stage','boulder'].includes(base)?kingsburyReturn(base,day,basis,blocked||custom):pair?mountaineerReturn(base,day,basis,blocked||!current||custom):area==='northstar'?northstarLotReturn(base,day,basis,blocked||!current||custom):'');
 }
 function vehicleNotices(row){
- return String(row?.report||'').split(/\n/).filter(line=>/\b(?:trucks?|commercial vehicles?|trailers?|tractor[- ](?:semi[- ]?)?trailers?|semi[- ]?trailers?|high[- ]profile|towing|except|exempt|oversi[sz]ed?|buses|rvs?|vehicles? over \d+(?:\.\d+)?|recreational vehicles?|campers?|permit loads?|four[- ]wheel drive|all[- ]wheel drive)\b/i.test(line));
+ return String(row?.report||'').split(/\n/).filter(line=>/\b(?:trucks?|commercial vehicles?|trailers?|tractor[- ](?:semi[- ]?)?trailers?|semi[- ]?trailers?|high[- ]profile|towing|except|exempt|oversi[sz]ed?|buses|rvs?|vehicles? over \d[\d,]*(?:\.\d+)?|emergency vehicles?|residents only|local traffic only|recreational vehicles?|campers?|permit loads?|four[- ]wheel drive|all[- ]wheel drive)\b/i.test(line));
 }
 function decisionPanel(area,base,day,roads,parking,weather,basis,report){
  const legs=roads;
@@ -2576,11 +2583,12 @@ function tripWorkspaceChange(key,value){
   if(tripChoices.area!=='heavenly'||!['stage','boulder'].includes(tripChoices.base)||!['','transit','lodge'].includes(value))return false;
   if(value!==tripChoices.returnPickup){
    tripChoices.returnPickup=value;
-   for(const k of ['startBack','transfer','reserve','last','toCar','exit'])tripBudget[k]='';
+   for(const k of ['startBack','transfer','reserve','last','stopWalk','toCar','exit'])tripBudget[k]='';
   }
   return true;
  }
  if(Object.hasOwn(tripBudget,key)){
+  if(key==='stopWalk'&&(!tripChoices.returnPickup||Number(value)>180))return false;
   if(value!==''&&(['ticket','lot'].includes(key)?!Object.hasOwn(confirmations,value):budgetTime(key)?!/^([01]\d|2[0-3]):[0-5]\d$/.test(value):!/^\d{1,4}$/.test(value)||Number(value)>1440))return false;
   tripBudget[key]=value;if(key==='cross'&&value)loadPassComparison().then(()=>renderPlanWorkspace());return true;
  }
@@ -2642,7 +2650,8 @@ function renderPlanWorkspace(requested){
   };
   root.onchange=e=>{const key=e.target.dataset.tripInput;if(!key)return;if(key==='origin'&&e.target.value.trim().slice(0,150)===tripChoices.origin)return;if(!tripWorkspaceChange(key,e.target.value)){
    if(key==='date')e.target.value=dayPlanDay();
-   else if(Object.hasOwn(tripBudget,key)){tripBudget[key]='';e.target.value='';toast('Invalid trip entry cleared. Check the field and enter a valid value.')}
+   else if(Object.hasOwn(tripBudget,key)){
+    tripBudget[key]='';e.target.value='';toast('Invalid trip entry cleared. Check the field and enter a valid value.')}
   }renderPlanWorkspace()};
   root.onclick=e=>{
    if(e.target.closest('[data-castle-peak]')&&tripChoices.area==='northstar'&&tripChoices.base==='village'){
