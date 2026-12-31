@@ -52,13 +52,21 @@ test('an empty or unverified new primary ledger cannot reserve zero-based quota 
  }
  assert.equal((await flushOutbox({...provider,DB,MAIL_LEDGER_REQUIRED:true})).state,'ledger_verification_required');
 });
-test('durable Site retries keep provider body, recipient, reservation and idempotency key through the relay',async()=>{
- const DB=database();ownerAllHours(DB);const now=Date.now(),at=new Date(now).toISOString();DB.sql.prepare('INSERT INTO road_events(id,road,time,old_status,new_status,old_report,report,source,kind) VALUES(?,?,?,?,?,?,?,?,?)').run('road-change','80',at,'clear','closure','Open','Closed','https://fixture.test','change');DB.sql.prepare("INSERT INTO email_outbox(id,event_id,payload,state,created) VALUES('notice-road','road-change','','queued',?)").run(at);
+for(const [label,stamp,crossesMidnight] of [
+ ['durable Site retries keep provider body, recipient, reservation and idempotency key through the relay','2026-12-30T20:00:00Z',false],
+ ['uncertain delivery crossing Pacific midnight goes to review without a duplicate','2026-12-31T07:59:30Z',true]
+])test(label,async()=>{
+ const DB=database();ownerAllHours(DB);const now=Date.parse(stamp),at=new Date(now).toISOString();DB.sql.prepare('INSERT INTO road_events(id,road,time,old_status,new_status,old_report,report,source,kind) VALUES(?,?,?,?,?,?,?,?,?)').run('road-change','80',at,'clear','closure','Open','Closed','https://fixture.test','change');DB.sql.prepare("INSERT INTO email_outbox(id,event_id,payload,state,created) VALUES('notice-road','road-change','','queued',?)").run(at);
  const env={DB,EMAIL_RELAY_URL:relay,EMAIL_RELAY_CONFIGURED:true,MONITOR_SERVICE_TOKEN:token,ALERT_FROM_EMAIL:payload.from,ALERT_TO_EMAIL:provider.ALERT_TO_EMAIL,MAIL_LEDGER_VERIFIED:true},providerCalls=[],relayCalls=[];
  await mocked(async(url,options)=>{
   if(String(url)===relay+'/api/monitor/email-relay'){relayCalls.push(options);return handleEmailRelay(new Request(String(url),options),provider)}
   assert.equal(String(url),'https://api.resend.com/emails');providerCalls.push(options);if(providerCalls.length===1)throw Error('Uncertain provider outcome');return Response.json({id:'accepted-after-retry'});
  },async()=>{await flushOutbox(env,now);assert.equal(DB.sql.prepare("SELECT attempts FROM email_outbox WHERE id LIKE 'digest-%'").get().attempts,1);env.ALERT_FROM_EMAIL='Changed <changed@example.test>';await flushOutbox(env,now+60001)});
+ if(crossesMidnight){
+  assert.equal(providerCalls.length,1);assert.equal(relayCalls.length,1);
+  const item=DB.sql.prepare("SELECT state,error FROM email_outbox WHERE id LIKE 'digest-%'").get();
+  assert.equal(item.state,'review');assert.match(item.error,/Previous-day delivery uncertain/);return;
+ }
  assert.equal(providerCalls.length,2);assert.equal(relayCalls.length,2);assert.equal(providerCalls[0].body,providerCalls[1].body);assert.equal(providerCalls[0].headers['Idempotency-Key'],providerCalls[1].headers['Idempotency-Key']);assert.equal(JSON.parse(providerCalls[1].body).from,payload.from);
  const digest=DB.sql.prepare("SELECT * FROM email_outbox WHERE id LIKE 'digest-%'").get();assert.equal(digest.state,'accepted');assert.equal(digest.attempts,2);assert.equal(DB.sql.prepare('SELECT COUNT(*) n FROM email_outbox WHERE attempts>0').get().n,1);assert.equal(DB.sql.prepare("SELECT state FROM email_outbox WHERE id='notice-road'").get().state,'included');
 });
