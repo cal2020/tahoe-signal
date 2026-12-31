@@ -192,6 +192,7 @@ export function compareResortHours(receipt,snow,previous,priorSnow){
  const rows=hourAreas.map(id=>{
   const a=snow.find(r=>r.id===id),b=priorSnow?.find(r=>r.id===id),l=receipt.lifts.find(r=>r.id===id),p=previous?.lifts?.find(r=>r.id===id);
   const snowChanges=[],liftChanges=[];
+  const snowRollback=baseline&&a?.source&&a.source===b?.source&&Date.parse(a.observedAt)>Date.parse(b.observedAt)&&Date.parse(a.issuedAt)<Date.parse(b.issuedAt)?{returnedAt:a.issuedAt,previousIssuedAt:b.issuedAt,checkedAt:a.observedAt,source:a.source}:null;
   let snowComplete=false,liftComplete=false,terrainComplete=false;
   if(baseline&&comparableRows(a,b)&&!a.unavailable&&!b.unavailable){
    const current=keyed(a.stations,stationKey),prior=keyed(b.stations,stationKey),sameIssue=Date.parse(a.issuedAt)===Date.parse(b.issuedAt);
@@ -225,7 +226,7 @@ export function compareResortHours(receipt,snow,previous,priorSnow){
    terrainComplete=!!l.trails&&!!p.trails&&l.trails.total===p.trails.total;
   }
   const terrainChange=terrainComplete&&l.trails.open!==p.trails.open?{from:p.trails.open,to:l.trails.open,total:l.trails.total,issuedAt:l.issuedAt,previousIssuedAt:p.issuedAt,source:l.source}:null;
-  return {id,snowComplete,liftComplete,terrainComplete,snowChanges,liftChanges,terrainChange};
+  return {id,snowComplete,liftComplete,terrainComplete,snowChanges,liftChanges,terrainChange,...(snowRollback?{snowRollback}:{})};
  });
  return {previousSlot:baseline?previous.slot:null,previousCheckedAt:baseline?previous.checkedAt:null,
   state:!baseline?'baseline-missing':rows.every(r=>r.snowComplete&&r.liftComplete&&r.terrainComplete)?'compared':'partial',
@@ -278,7 +279,7 @@ export async function captureResortHour(db,loadSnow,loadLifts,now=Date.now(),clo
   const read=key=>JSON.parse(res.results.find(x=>x.cache_key===key)?.payload||'null');
   receipt.comparison=compareResortHours(receipt,snowDetails,read('resort-hour:'+prior),read('snow:'+prior));
  }catch{receipt.comparison={state:'unavailable',changes:null,rows:[]}};
- receipt.state=snowRows.every(verifiedSnowRow)&&liftRows.every(r=>r.state==='reported'&&r.trails)?'ok':'partial';
+ receipt.state=!receipt.comparison?.rows?.some(r=>r.snowRollback)&&snowRows.every(verifiedSnowRow)&&liftRows.every(r=>r.state==='reported'&&r.trails)?'ok':'partial';
  await archiveSnowHour(db,snow,now,receipt);
  return receipt;
 }
@@ -296,11 +297,15 @@ export async function withSnowHistory(db,feed,now=Date.now()){
   const history=result.results.flatMap(x=>JSON.parse(x.payload));
   return {...feed,historyHours:result.results.length,reports:feed.reports.map(r=>{
    const old=[...history,...(r.previousReport?[r.previousReport]:[])].filter(p=>p.id===r.id&&!p.unavailable&&p.stations?.length&&Date.parse(p.issuedAt)<=now&&Date.parse(p.issuedAt)>now-48*3600000&&(!r.issuedAt||Date.parse(p.issuedAt)<Date.parse(r.issuedAt))).sort((a,b)=>Date.parse(b.issuedAt)-Date.parse(a.issuedAt)||Date.parse(b.observedAt)-Date.parse(a.observedAt))[0];
+   // A successful response can regress to an older cached publication. Keep
+   // the returned report as evidence, but never let it pass as fresh. Match
+   // the same official source; another source may report a different station.
+   const newer=!r.unavailable&&r.source&&Number.isFinite(Date.parse(r.issuedAt))?history.filter(p=>p.id===r.id&&p.source===r.source&&!p.unavailable&&p.stations?.length&&Date.parse(p.issuedAt)>Date.parse(r.issuedAt)&&Date.parse(p.issuedAt)<=now&&Date.parse(p.issuedAt)>now-48*3600000&&Date.parse(p.observedAt)<=now).sort((a,b)=>Date.parse(b.issuedAt)-Date.parse(a.issuedAt)||Date.parse(b.observedAt)-Date.parse(a.observedAt))[0]:null;
    const revisions=history.filter(p=>p.id===r.id&&!p.unavailable&&p.issuedAt&&p.issuedAt===r.issuedAt&&p.stations?.length&&JSON.stringify(p.stations)!==JSON.stringify(r.stations));
-   const unique=[...new Map([...(r.sameStampRevisions||[]),...revisions].map(p=>[JSON.stringify(p.stations),p])).values()];
+   const unique=[...new Map([...(r.sameStampRevisions||[]),...revisions.map(p=>p.source&&r.source&&p.source!==r.source?{...p,alternateSource:true}:p)].map(p=>[JSON.stringify([p.stations,p.source,p.alternateSource||false]),p])).values()];
    const groups=new Map();for(const p of history.filter(p=>p.id===r.id&&!p.unavailable&&p.issuedAt&&p.issuedAt!==r.issuedAt&&p.stations?.length)){const g=groups.get(p.issuedAt)||[];g.push(p);groups.set(p.issuedAt,g)}
    const historicalRevisions=[...groups].flatMap(([issuedAt,rows])=>{const sorted=rows.sort((a,b)=>Date.parse(b.observedAt)-Date.parse(a.observedAt));const latest=sorted[0],earlier=[...new Map(sorted.slice(1).filter(p=>JSON.stringify(p.stations)!==JSON.stringify(latest.stations)).map(p=>[JSON.stringify(p.stations),p])).values()];return earlier.length?[{issuedAt,latest,earlier}]:[]}).slice(0,4);
-   return {...r,...(old?{previousReport:old}:{}),...(unique.length?{sameStampRevisions:unique}: {}),...(historicalRevisions.length?{historicalRevisions}:{})};
+   return {...r,...(newer?{stale:true,olderResponseAt:r.issuedAt,newerReport:newer}:{}),...(old?{previousReport:old}:{}),...(unique.length?{sameStampRevisions:unique}: {}),...(historicalRevisions.length?{historicalRevisions}:{})};
   })};
  }catch{return {...feed,historyHours:null}}
 }
