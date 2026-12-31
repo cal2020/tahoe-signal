@@ -302,6 +302,9 @@ test('legacy SR-431 inventory does not resurrect superseded blank stretches on r
  const g=(await fetchNVEvidence(mock([fresh]),db,now)).groups.find(g=>g.route==='SR-431');
  assert.deepEqual(g.counts,{current:1,expired:1,unreported:0});
  assert.deepEqual(g.segments.map(s=>s.id),['79505','79218']);
+ const expired=(await fetchNVEvidence(mock([fresh]),db,now+3600000)).groups.find(g=>g.route==='SR-431');
+ assert.deepEqual(expired.segments.map(s=>s.id),['79505','79218']);
+ assert.deepEqual(expired.counts,{current:0,expired:2,unreported:0});
 });
 test('rapid pavement changes survive mirror rollback, sensor failure and outage without becoming current',async()=>{
  const db=database(),read=(input,min)=>fetchRoadPavement(fail,rwisRead(input),db,now+min*60000);
