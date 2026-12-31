@@ -373,7 +373,9 @@ export async function fetchNVEvidence(fetchJSON,db=null,now=Date.now(),developer
  // 511 can replace a blank listing under a new ID. Keep the raw inventory
  // for history, but count that exact directed stretch once in the public view.
  for(const g of allGroups){
-  const scope=s=>JSON.stringify([s.roadway,s.direction||'',s.segment]);
+  // Pre-upgrade inventory stored only the route group. Match the exact
+  // Mt. Rose Highway alias within SR-431, never parallel roads or directions.
+  const scope=s=>JSON.stringify([g.route==='SR-431'&&(!s.roadway||s.roadway==='SR-431 (Mt. Rose Hwy)')?g.route:s.roadway,s.direction||'',s.segment]);
   const recent=new Map();
   for(const s of g.segments)if(!s.stale&&!nvMissing(s)&&s.roadway&&/^From .+ to .+$/i.test(s.segment)){
    const key=scope(s);
