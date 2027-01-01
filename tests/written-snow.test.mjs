@@ -75,3 +75,46 @@ test('calendar forecast rejects mismatched weekday, ambiguous year anchors and u
  const badRange=northstarWrittenForecast(calendarHTML.replace('11–17','17–11'),calendarAt);
  assert.ok(badRange&&!badRange.amounts.some(a=>a.snow==='17–11'));
 });
+
+import {heavenlyWrittenSnow,parseVailSnow,fetchSnowReports} from '../worker/snow.js';
+import {page} from './page-harness.mjs';
+import {compareResortHours} from '../worker/ski-day.js';
+const eve=Date.parse('2026-12-31T23:55:00-08:00');
+const northstarEve='<h2>Northstar Weather Forecast</h2><p>Thursday, December 31, 2026</p><p>Snowfall in the past 12 hours: 10 inches (<span>17 inches at the summit and 12 inches at mid-mountain)</span><br>Snowfall in the past 24 hour: 23 inches</p><h3>Mountain Operations &amp; Terrain</h3>';
+const heavenlyEve='<div class="resort_commentary__body"><p><strong>Thursday, 12/31 | 4:30 PM</strong></p><p>Good morning! We\'ve woken up to an incredible<strong> 38<span><strong> i</strong>nches of fresh snow!</span></strong></p><p>Expect 5–9 inches overnight.</p></div>';
+test('Dec 31 Northstar named-station parenthetical does not swallow the following 24-hour amount',()=>{
+ const r=northstarWrittenSnow(northstarEve,widget('2026-12-31T14:25:00Z'),eve);
+ assert.equal(r.last12,'10');assert.equal(r.last24,'23');assert.deepEqual(r.stationAmounts,[{field:'last12',station:'Summit',inches:'17'},{field:'last12',station:'Mid-mountain',inches:'12'}]);
+ assert.equal(r.station,null);assert.equal(r.issuedAt,null);assert.equal(r.differences[0].reason,'unmatched');
+ assert.equal(northstarWrittenSnow(northstarEve.replace('17 inches at the summit','17 inches somewhere'),null,eve).last24,null);
+});
+test('Heavenly numeric date heading and split inline word retain morning narrative without asserting overnight',()=>{
+ const r=heavenlyWrittenSnow(heavenlyEve,new Date(eve));
+ assert.deepEqual(r,{reportDate:'2026-12-31',issuedAt:'2027-01-01T00:30:00.000Z',station:null,previousDay:false,morningFresh:'38',differences:[]});
+ assert.equal(heavenlyWrittenSnow(heavenlyEve,new Date(eve+86400000)).previousDay,true);
+ assert.equal(heavenlyWrittenSnow(heavenlyEve.replace('Thursday','Wednesday'),new Date(eve)),null);
+ assert.equal(heavenlyWrittenSnow(heavenlyEve.replace('woken up to','expect'),new Date(eve)),null);
+ assert.equal(heavenlyWrittenSnow(heavenlyEve.replace('12/31','2/30'),new Date(eve)),null);
+ assert.equal(heavenlyWrittenSnow('<script>'+heavenlyEve+'</script>',new Date(eve)),null);
+ const fc=parseVailForecast(heavenlyEve,new Date(eve),'heavenly');
+ assert.ok(fc.narrative?.amounts.some(a=>a.snow==='5–9'));
+ assert.ok(!fc.narrative.amounts.some(a=>a.snow==='38'));
+});
+test('written source evidence remains separate from station widget and renders named station/date qualifications',async()=>{
+ const a=page({now:new Date(eve).toISOString()});await a.settle();
+ const h={id:'heavenly',source:'https://www.skiheavenly.com/the-mountain/mountain-conditions/snow-and-weather-report.aspx',writtenSnow:heavenlyWrittenSnow(heavenlyEve,new Date(eve)),stations:[{name:'Unknown station',overnight:'0'}]};
+ const n={id:'northstar',writtenSnow:northstarWrittenSnow(northstarEve,widget('2026-12-31T14:25:00Z'),eve),stations:[{name:'Summit reporting',last24:'17'}]};
+ const hm=a.run('writtenSnowMarkup('+JSON.stringify(h)+',false)');
+ assert.match(hm,/Morning fresh snow: 38″/);assert.match(hm,/window and measuring station not published/);
+ const nm=a.run('writtenSnowMarkup('+JSON.stringify(n)+',false)');
+ assert.match(nm,/Summit · 12h 17″/);assert.match(nm,/Mid-mountain · 12h 12″/);assert.match(nm,/24h written 23″ vs widget 20″/);
+ assert.equal(h.stations[0].overnight,'0');assert.equal(n.stations[0].last24,'17');
+});
+test('hourly comparison identifies written amount change without manufacturing numeric snowfall',()=>{
+ const row=(e,amount)=>({id:'heavenly',source:'https://www.skiheavenly.com/the-mountain/mountain-conditions/snow-and-weather-report.aspx',issuedAt:'2026-12-31T23:00:00Z',observedAt:e,state:'reported',stations:[{name:'Stake',last24:'38'}],writtenSnow:{reportDate:'2026-12-31',issuedAt:'2027-01-01T00:30:00Z',morningFresh:amount}});
+ const prev={slot:'2027-01-01T06:00:00Z',lifts:[]},cur={slot:'2027-01-01T07:00:00Z',lifts:[]};
+ const first=row('2027-01-01T06:10:00Z','17'),last=row('2027-01-01T07:10:00Z','38');
+ const r=compareResortHours(cur,[last],prev,[first]).rows.find(r=>r.id==='heavenly');
+ assert.equal(r.writtenComparison.state,'written-values-differ');assert.equal(r.snowComplete,false);assert.deepEqual(r.snowChanges,[]);
+ assert.equal(compareResortHours(cur,[last],prev,[{...last,observedAt:first.observedAt}]).rows.find(r=>r.id==='heavenly').writtenComparison.state,'same-published-values');
+});

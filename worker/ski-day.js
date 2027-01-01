@@ -624,6 +624,27 @@ function sharedSnowComparison(current,prior,baseline){
  }
  return result(disputed||facts.changes.some(c=>c.kind==='disputed')?'disputed':!missing&&matched&&!latest.snowCoverageTruncated&&!earlier.snowCoverageTruncated&&!b.some(sharedSnowDisputed)?'compared':'unverified');
 }
+// Compare published commentary amounts independently from the numeric
+// station feed. The publication date is not an accumulation boundary.
+function writtenHourlyComparison(a,b,baseline){
+ const current=a?.writtenSnow,prior=b?.writtenSnow;
+ if(!current&&!prior)return null;
+ const facts=w=>{
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(w?.reportDate||''))return null;
+  const values=[...['morningFresh','last12','last24','last7'].flatMap(field=>{
+   const v=publishedSnowValue(w[field]);return v===null?[]:[[field,w.station||null,v]];
+  }),...(w.stationAmounts||[]).flatMap(x=>{
+   const v=publishedSnowValue(x.inches);return v===null||!x.station?[]:[[x.field,x.station,v]];
+  })].sort((a,b)=>JSON.stringify(a).localeCompare(JSON.stringify(b)));
+  return values.length?{reportDate:w.reportDate,issuedAt:w.issuedAt||null,values}:null;
+ };
+ const from=facts(prior),to=facts(current);
+ if(!baseline||!from||!to||!a?.source||a.source!==b?.source)return {state:'unverified',from,to};
+ if(JSON.stringify(from)===JSON.stringify(to))return {state:'same-published-values'};
+ if(to.reportDate<from.reportDate||to.issuedAt&&from.issuedAt&&Date.parse(to.issuedAt)<Date.parse(from.issuedAt))return {state:'older-report',from,to};
+ if(JSON.stringify(from.values)===JSON.stringify(to.values))return {state:'new-publication-same-values',from,to};
+ return {state:'written-values-differ',from,to};
+}
 export function compareResortHours(receipt,snow,previous,priorSnow,operationHistory=[]){
  const baseline=!!previous&&Date.parse(receipt.slot)-Date.parse(previous.slot)===3600000;
  const rows=hourAreas.map(id=>{
@@ -721,12 +742,14 @@ export function compareResortHours(receipt,snow,previous,priorSnow,operationHist
    for(let i=liftChanges.length-1;i>=0;i--)if(affected.has(liftChanges[i].name)&&liftChanges[i].kind!=='disputed')liftChanges.splice(i,1);
   }
 
-  return {id,snowComplete,liftComplete,terrainComplete,...(historical.coverageTruncated?{operationCoverageTruncated:true}:{}),snowChanges,liftChanges,...(liftInventoryChanges.length?{liftInventoryChanges}:{}),terrainChange,...(historical.conflicts.length?{operationConflicts:historical.conflicts}:{}),...(zoneChanges.length?{zoneChanges}:{}),...(trailChanges.length?{trailChanges}:{}),...(terrainDisputed?{trailDisputed:!!trailDisputed,zoneDisputed:!!zoneDisputed}:{}),...(snowDisputed?{snowDisputed:true}:{}),...(snowRollback?{snowRollback}:{}),...(liftDisputed?{liftDisputed:true}:{}),...(terrainDisputed?{terrainDisputed:true}:{}),...(liftRollback?{liftRollback}:{})};
+  const writtenComparison=writtenHourlyComparison(a,b,baseline);
+  if(writtenComparison&&!['same-published-values','new-publication-same-values'].includes(writtenComparison.state))snowComplete=false;
+  return {id,snowComplete,liftComplete,terrainComplete,...(writtenComparison?{writtenComparison}:{}),...(historical.coverageTruncated?{operationCoverageTruncated:true}:{}),snowChanges,liftChanges,...(liftInventoryChanges.length?{liftInventoryChanges}:{}),terrainChange,...(historical.conflicts.length?{operationConflicts:historical.conflicts}:{}),...(zoneChanges.length?{zoneChanges}:{}),...(trailChanges.length?{trailChanges}:{}),...(terrainDisputed?{trailDisputed:!!trailDisputed,zoneDisputed:!!zoneDisputed}:{}),...(snowDisputed?{snowDisputed:true}:{}),...(snowRollback?{snowRollback}:{}),...(liftDisputed?{liftDisputed:true}:{}),...(terrainDisputed?{terrainDisputed:true}:{}),...(liftRollback?{liftRollback}:{})};
  });
  const shared=sharedSnowComparison(snow,priorSnow,baseline);
  return {previousSlot:baseline?previous.slot:null,previousCheckedAt:baseline?previous.checkedAt:null,
   state:!baseline?'baseline-missing':rows.every(r=>r.snowComplete&&r.liftComplete&&r.terrainComplete)&&(!shared||shared.state==='compared')?'compared':'partial',
-  ...(shared?{sharedSnow:shared}:{}),rows,changes:rows.reduce((n,r)=>n+r.snowChanges.length+r.liftChanges.length+(r.zoneChanges?.length||0)+(r.trailChanges?.length||0)+Number(!!r.terrainChange),0)+(shared?.changes.length||0)};
+  ...(shared?{sharedSnow:shared}:{}),rows,changes:rows.reduce((n,r)=>n+r.snowChanges.length+Number(r.writtenComparison?.state==='written-values-differ')+r.liftChanges.length+(r.zoneChanges?.length||0)+(r.trailChanges?.length||0)+Number(!!r.terrainChange),0)+(shared?.changes.length||0)};
 }
 export async function archiveSnowHour(db,feed,now=Date.now(),receipt=null){
  const slot=hourSlot(now);
