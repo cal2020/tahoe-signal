@@ -13,6 +13,7 @@ const inScope=(route,place,message,direction,issues)=>{
  if(!['I-80','US-50'].includes(route))return true;
  if(westPostings.has(place))return true;
  if(route==='I-80'&&(/\b(WEST OF RENO|GOLD RANCH|VERDI|DONNER|TRUCKEE|BOOMTOWN|MOGUL|GARSON|CABELA)\b|(?:CA|California)\s*[/–-]\s*(?:NV|Nevada)\s*state line|(?:CA|California|Nevada) state line/i.test(message)||place.startsWith('I-80 WB')&&direction==='Westbound'&&/I-80 CLOSED TO (?:ALL TRAFFIC|ALL VEHICLES|ALL TRUCKS) AT STATE LINE EXIT 1\b/i.test(message)))return true;
+ if(route==='US-50'&&place==='I-580 SB MM1.7 (N of Clearview)'&&direction==='Southbound'&&/\bUS[- ]?50\s+(?:WB|WESTBOUND)\s+CLOSED\b/i.test(message))return true;
  if(route==='US-50'&&/\b(ECHO SUMMIT|KINGSBURY|STATELINE|SOUTH LAKE TAHOE|SPOONER SUMMIT|GLENBROOK|CAVE ROCK|ZEPHYR|SR-207|SR-28)\b/i.test(message))return true;
  if(!eastPostings.has(place))issues.push(route+' unreviewed geographical sign '+place);
  return false;

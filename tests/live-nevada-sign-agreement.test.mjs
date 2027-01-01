@@ -15,3 +15,11 @@ test('independent source fails omitted signs, inaccurate directions, phases or c
   const a=app();mutation(a);assert.equal(compareNevadaSigns(source(),a,now).status,'nevada-sign-listing-incomplete');
  }
 });
+
+test('independent comparison catches the omitted Clearview cross-posted westbound closure message',()=>{
+ const r={DT_RowId:70544,area:'Carson City',status:'Ok',name:'I-580 SB MM1.7 (N of Clearview)',direction:'Southbound',lastUpdated:fernley.lastUpdated,message:'US-50 WB CLOSED USE ALT ROUTE'};
+ const s=source(),a=app();s['US-50'].rows.push(r);
+ assert.equal(compareNevadaSigns(s,a,now).status,'nevada-sign-listing-incomplete');
+ a.groups[1].signs.rows.push({id:'70544',place:r.name,direction:r.direction,observedAt:at,phases:[r.message]});
+ assert.equal(compareNevadaSigns(s,a,now).status,'nevada-sign-listing-agreement-verified');
+});
