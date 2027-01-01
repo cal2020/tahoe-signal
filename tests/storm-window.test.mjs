@@ -599,6 +599,7 @@ test('W04/W09 pass timing distinguishes current, completed, recurrent and distan
 test('selected trip summary presents dated Pacific departure and arrival, unknown phase and pass timing before optional full comparison',()=>{
  const p=page({now:'2027-01-01T07:30:00Z'});
  const got=plain(p.run(`(()=>{
+  stormPairMode=true;tsq('#stormOrigin').value='Vallejo';tsq('#stormDestination').value='Truckee';tsq('#stormHorizon').value='6';
   const {route,direction}=stormSelection(),depart=Date.now();
   const results=[stormRouteScreen(route,[],depart,120,direction,depart),stormRouteScreen(route,[],depart+30*stormMinute,120,direction,depart)];
   stormTripState.selected=0; stormTripOutput('',results);
