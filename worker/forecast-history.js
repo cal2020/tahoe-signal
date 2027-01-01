@@ -1,3 +1,4 @@
+import {mountainWeatherSnapshot,compareMountainWeather} from './mountain-weather-revisions.js';
 import {SNOW_FORECAST_GRIDS} from './observations.js';
 import {fetchStormBrief,stormSources,stormDiscussion,stormWindows} from './storms.js';
 import {winterOriginReader} from './nws-winter-bulletin.js';
@@ -462,10 +463,12 @@ export async function captureForecastSweep(db,fetchJSON,now=Date.now(),slot=now,
  let prior=null;try{const row=await db?.prepare('SELECT payload FROM evidence_cache WHERE cache_key=?').bind(key).first();prior=row?JSON.parse(row.payload):null}catch{}
  // Independent failure domains: a grid failure cannot skip the discussion.
  const regional=office?stormDiscussion(office,fetchJSON,now):null;
+ let weatherSnapshot=null;
  let result={id:point.id,band,issuedAt:null,events:0,state:'unavailable',gridState:'unavailable',warningState:'unavailable',pointState:'unavailable',pointIssuedAt:null,checkedAt,snowAlerts:[]};
  try{
   const brief=await forecastReadPoints(db,fetchJSON,now,[point],false,fetchText);
   const r=brief.reports[0];
+  weatherSnapshot=mountainWeatherSnapshot(r,checkedAt);
   // A warning's geographic conflict is not a missing quantitative grid;
   // a current text forecast is not proof of an exact numeric snowfall range.
   const gridState=r.gridDisputes?.length?'disputed':!brief.historyAvailable||!forecastCaptures(r).length?'unavailable':r.olderResponseAt?'partial':'ok';
@@ -482,6 +485,8 @@ export async function captureForecastSweep(db,fetchJSON,now=Date.now(),slot=now,
   const d=await regional;
   const old=prior?.discussion;result.discussion=discussionComparison(d,old?.office===office?old:null);
  }
+ result.mountainWeatherSnapshot=weatherSnapshot;
+ result.mountainWeatherComparison=compareMountainWeather(weatherSnapshot,prior?.mountainWeatherSnapshot,prior?.mountainWeatherComparison,checkedAt);
  const comparison=compareSweepSnowAlerts(result,prior);result.snowAlertComparison={state:comparison.state,previousCheckedAt:comparison.previousCheckedAt,changes:comparison.changes};result.recentSnowAlertChanges=comparison.recent;result.snowAlertConflicts=comparison.conflicts;
  if(db)await db.prepare(`INSERT INTO evidence_cache(cache_key,payload,observed) VALUES(?,?,?)
   ON CONFLICT(cache_key) DO UPDATE SET payload=excluded.payload,observed=excluded.observed
@@ -497,7 +502,7 @@ export async function latestForecastSweep(db,now=Date.now()){
   const targets=forecastBands.flatMap(band=>forecastPoints(band).map(p=>{
    const r=rows.find(r=>r.id===p.id&&r.band===band),at=Date.parse(r?.checkedAt);
    if(!r)return {id:p.id,band,state:'missing',gridState:'missing',warningState:'missing',pointState:'missing'};
-   const {discussion,...target}=r,stale=!Number.isFinite(at)||at>now+60000||now-at>30*60000;
+   const {discussion,mountainWeatherSnapshot,...target}=r,stale=!Number.isFinite(at)||at>now+60000||now-at>30*60000;
    // Legacy partial receipts did not record the failing dimension. Only a
    // legacy complete check proves all three; never guess which source failed.
    const dimension=key=>stale?'stale':target[key]??(r.state==='ok'?'ok':key==='gridState'&&r.state==='disputed'?'disputed':'not-recorded');
