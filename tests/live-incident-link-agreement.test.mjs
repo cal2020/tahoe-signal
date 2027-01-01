@@ -32,3 +32,12 @@ test('independent live verifier requests unfiltered statewide traffic inventory 
  }});
  assert.equal(result.status,'sample-links-matched');assert.equal(result.officialInventorySize,1);assert.equal(requests.length,3);
 });
+test('reviewed US-395 named landmarks outside I-580 retain geographic source receipts; new names still require review',()=>{
+ const rows=['Big Springs Rd','Golden Valley Road','Unreviewed junction'].map((place,i)=>({...record(String(i),place),roadwayName:'US-395'}));
+ const checked=compareIncidentLinks(rows,board,app([]),now);
+ assert.equal(checked.reviewedOutside.length,2);
+ assert.ok(checked.reviewedOutside.every(x=>x.sources.length&&x.scope.includes('not an exact event coordinate')));
+ assert.equal(checked.officialCollisionCount,0);
+ assert.ok(checked.issues.includes('unclassified official collision 2'));
+ assert.equal(checked.issues.filter(x=>x.includes('unclassified official collision')).length,1);
+});

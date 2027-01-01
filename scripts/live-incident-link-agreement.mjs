@@ -25,6 +25,10 @@ const within=(a,b,ms)=>Number.isFinite(Date.parse(a))&&Number.isFinite(Date.pars
 // Audit the whole statewide inventory before applying reviewed Tahoe/Reno
 // scopes. A search for "Reno" returns an empty 511 table despite actual
 // regional records; an empty text search is the authorized complete list.
+const outsideUS395=Object.freeze({
+ 'BIG SPRINGS ROAD':{reason:'Near Topaz Ranch Estates/Holbrook Junction, south of the monitored I-580 shared corridor',sources:['https://douglascountynv.granicus.com/DocumentViewer.php?file=douglascountynv_734a97342e2af6a6f6da52e7fcaa2f35.pdf&view=1#page=185','https://cdnsm5-hosted.civiclive.com/UserFiles/Servers/Server_12493019/File/Visitors/Dept/Public%20Works/Road%20Maintenance/DC%20Roads%20April%2004%202014_201409301117046177.pdf#page=69']},
+ 'GOLDEN VALLEY ROAD':{reason:'North Valleys north of McCarran Boulevard, outside the monitored I-580 shared corridor',sources:['https://www.dot.nv.gov/home/showpublisheddocument/23513/638846445449600000#page=18']}
+});
 function officialCollisionScope(r,now){
  if(r.region!=='Reno'||r.state!=='Nevada'||r.showOnMap===false||!collision({type:r.eventSubType})||!['Incidents','Closures','Construction','Roadwork','SpecialEvents','RoadConditions'].includes(r.layerName))return null;
  const end=nvClock(r.endDate),start=nvClock(r.startDate);
@@ -43,6 +47,7 @@ function officialCollisionScope(r,now){
   return 'review';
  }
  if(route==='US-395'){
+  if(Object.hasOwn(outsideUS395,name(place)))return 'reviewed-outside';
   if(/Gardnerville|Minden|Stead|Red Rock|Sun Valley|Sutro|Oddie/i.test(place))return null;
   return /Washoe Valley|Eastlake|Damonte|Bowers Mansion|S\.? Virginia|Mt\.? Rose|Steamboat|Neil Rd|Meadowood|Moana|Plumb|Mill St|Reno Tahoe|Arrowhead|Carson City|Fairview|US-50|I-580/i.test(place)?'I-580':'review';
  }
@@ -54,10 +59,11 @@ export function compareIncidentLinks(traffic,patrolHTML,app,now=Date.now()){
  const p=comparePatrol(patrolHTML,app,now),issues=[],directMatches=[],reportedLinks=[],expectedLinks=[],g=[...(app.groups||[]),app.approach88].filter(Boolean);
  if(!p.appMatches||!p.sourceFresh)issues.push('patrol source changed, incomplete or stale');
  if(!Array.isArray(traffic))issues.push('traffic list unavailable');
- const expectedCollisionIds=[],appCollisionIds=g.flatMap(group=>(group.incidents||[]).filter(collision).map(i=>group.route+'|'+i.id));
+ const expectedCollisionIds=[],reviewedOutside=[],appCollisionIds=g.flatMap(group=>(group.incidents||[]).filter(collision).map(i=>group.route+'|'+i.id));
  const checked=Date.parse(app.retrievedAt);
  for(const row of traffic||[]){
   const route=officialCollisionScope(row,Number.isFinite(checked)?checked:now),id=String(row.DT_RowId??row.id);
+  if(route==='reviewed-outside'){reviewedOutside.push({id,route:row.roadwayName,location:clean(row.locationDescription),...outsideUS395[name(row.locationDescription)],scope:'Named landmark review, not an exact event coordinate'});continue}
   if(route==='review'){issues.push('unclassified official collision '+id);continue}
   if(!route)continue;
   const key=route+'|'+id;expectedCollisionIds.push(key);
@@ -91,7 +97,7 @@ export function compareIncidentLinks(traffic,patrolHTML,app,now=Date.now()){
  }
  const k=x=>[x.route,x.trafficId,x.patrolId].join('|');
  if(JSON.stringify(expectedLinks.map(k).sort())!==JSON.stringify(reportedLinks.map(k).sort()))issues.push('link inventory differs');
- return {status:issues.length?'incomplete':reportedLinks.length?'sample-links-matched':'sample-no-link-candidates',scope:'Observed current public 511 collision and NHP dispatch listings; not verified incident identity or clearance. Zero candidates is not a positive match test.',checkedAt:new Date(now).toISOString(),patrol:{total:p.total,regional:p.regional,matched:p.matched,sourceFresh:p.sourceFresh,listingAt:p.listingAt,appListingAt:p.appListingAt},officialInventorySize:Array.isArray(traffic)?traffic.length:null,officialCollisionCount:expectedCollisionIds.length,collisionListings:directMatches,expectedLinks,reportedLinks,issues};
+ return {status:issues.length?'incomplete':reportedLinks.length?'sample-links-matched':'sample-no-link-candidates',scope:'Observed current public 511 collision and NHP dispatch listings; not verified incident identity or clearance. Zero candidates is not a positive match test.',checkedAt:new Date(now).toISOString(),patrol:{total:p.total,regional:p.regional,matched:p.matched,sourceFresh:p.sourceFresh,listingAt:p.listingAt,appListingAt:p.appListingAt},officialInventorySize:Array.isArray(traffic)?traffic.length:null,officialCollisionCount:expectedCollisionIds.length,reviewedOutside,collisionListings:directMatches,expectedLinks,reportedLinks,issues};
 }
 export async function checkLiveIncidentLinks({origin='https://ridgepop.com',fetcher=fetch}={}){
  const reader=nevadaAuditReader(fetcher),attempts=[];
