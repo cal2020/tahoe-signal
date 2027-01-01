@@ -77,3 +77,22 @@ test('Public endpoint bypasses existing Worker cache, requests fresh rows and st
   assert.equal(writes.length,0);assert.equal(seen.length,4);assert.ok(seen.every(x=>x.cache==='no-store'&&x.header==='no-cache'));assert.equal(seen.filter(x=>x.url===LOCAL_PLOW_STATS_QUERY).length,2);
  }finally{globalThis.fetch=orig;if(prior)Object.defineProperty(globalThis,'caches',prior);else delete globalThis.caches}
 });
+
+test('Browser aggregate request matches the official server scope with no identities or locations',async()=>{
+ const app=page({now:new Date(now).toISOString()});await app.settle();
+ const url=app.run('countyPlowAggregateURL()');assert.equal(url,LOCAL_PLOW_STATS_QUERY);
+ const {documentPolicy}=await import('../dist/server/index.js');
+ const policy=documentPolicy('test');assert.ok(policy.includes(url.split('?')[0]));
+ assert.ok(!policy.includes('https://utility.arcgis.com '));
+});
+test('Browser and server GPS count mismatch remains visible, with only the independent county aggregate shown',async()=>{
+ const app=page({now:new Date(now).toISOString()});await app.settle();
+ const zero=await reconciled(body([]),stats(0,null)),one=await reconciled(body([row(1,now-30000)]),stats(1,now-30000));
+ const direct=app.run('countyPlowAggregate('+JSON.stringify(stats(1,now-30000))+','+now+')');
+ const render=(d,c,f=false,t=now)=>app.run('localPlowCombinedMarkup('+JSON.stringify(d)+','+f+','+JSON.stringify(c)+','+t+')');
+ const bad=render(zero,direct);assert.match(bad,/cannot be reconciled.*not verified/);assert.match(bad,/Direct county map: 1 GPS row listed/);assert.doesNotMatch(bad,/0 recent GPS reports/);
+ assert.match(render(one,direct),/County map and Ridgepop server agree/);assert.match(render(one,null),/Direct county map comparison unavailable/);
+ assert.match(render(one,direct,true),/cannot be reconciled/);
+ assert.match(render(one,direct,false,now+300001),/comparison unavailable/);
+ for(const b of [stats(0,now),stats(101,null),stats(1,now+1),{...stats(1,now),exceededTransferLimit:true}])assert.equal(app.run('countyPlowAggregate('+JSON.stringify(b)+','+now+')'),null);
+});
