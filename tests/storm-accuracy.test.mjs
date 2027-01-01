@@ -339,3 +339,30 @@ test('incomplete observation recheck cannot withdraw a valid earlier primary mat
  await captureStormForecastSkill(db,{...p,unavailable:true},async()=>({features:[gauge(at,2.54)],pagination:{next:'https://untrusted.example/'}}),due+60000);
  const r=await readStormForecastSkill(db,due+60000);assert.equal(r.leads[0].matched,1);assert.equal(r.disputedObservations.length,0);
 });
+
+
+test('temporary broad NWS outage permits one exact newest scored-window recheck; quality correction withdraws its frozen score only',async()=>{
+ const db=database(),p=point(),at=now+2*hour,due=at+600000;
+ await captureStormForecastSkill(db,p,async()=>({features:[]}),now);
+ await captureStormForecastSkill(db,{...p,unavailable:true},async()=>({features:[gauge(at,0)]}),due);
+ const reads=[],later=now+5*hour;
+ const captured=await captureStormForecastSkill(db,{...p,unavailable:true},async url=>{
+  const q=new URL(url).searchParams,start=Date.parse(q.get('start')),end=Date.parse(q.get('end'));reads.push([start,end]);
+  if(reads.length===1){assert.ok(end-start>20*60000);throw new DOMException('temporary timeout','TimeoutError')}
+  assert.deepEqual([start,end],[at-600000,at+600000]);
+  return {features:[gauge(at,0,{rawMessage:'KVCB 312200Z RMK AO2 P0000 $'})]};
+ },later);
+ assert.equal(reads.length,2);assert.equal(captured.verificationState,'source-unavailable');assert.equal(captured.focusedRecheck.complete,true);assert.equal(captured.primaryDisputed,1);assert.equal(captured.matched,0);
+ const report=await readStormForecastSkill(db,later);assert.equal(report.leads.find(r=>r.lead===1).matched,0);assert.equal(report.leads.find(r=>r.lead===1).disputed,1);assert.equal(report.leads.find(r=>r.lead===3).pending,1);
+ const receipt=report.disputedObservations[0].observationReceipt;assert.match(receipt.reason,/Trace or maintenance/);assert.equal(receipt.original.amount,0);assert.equal(receipt.primaryPages.length,1);assert.equal(Date.parse(new URL(receipt.primaryPages[0].url).searchParams.get('start')),at-600000);
+});
+test('explicit NWS access denial does not trigger a focused reread or erase a previously matched score',async()=>{
+ for(const status of [401,403,429,451]){
+  const db=database(),p=point(),at=now+2*hour,due=at+600000;
+  await captureStormForecastSkill(db,p,async()=>({features:[]}),now);
+  await captureStormForecastSkill(db,{...p,unavailable:true},async()=>({features:[gauge(at,0)]}),due);
+  let reads=0;const r=await captureStormForecastSkill(db,{...p,unavailable:true},async()=>{reads++;throw Error('Source returned '+status)},now+5*hour);
+  assert.equal(reads,1);assert.equal(r.focusedRecheck,undefined);assert.equal(r.verificationState,'source-unavailable');
+  assert.equal((await readStormForecastSkill(db,now+5*hour)).leads.find(x=>x.lead===1).matched,1);
+ }
+});

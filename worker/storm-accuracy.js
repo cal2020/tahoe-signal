@@ -73,7 +73,7 @@ export async function captureStormForecastSkill(db,point,read,now=Date.now()){
  const matched=verification.matched;
  // An absent measurement is missing, not no rain. Bound retention to 45 days.
  await db.batch([db.prepare("UPDATE storm_forecast_skill SET state='missing' WHERE station=? AND state='pending' AND valid_end<?").bind(station,now-48*skillHour),db.prepare("DELETE FROM storm_forecast_skill WHERE station=? AND valid_end<?").bind(station,now-45*skillDay),db.prepare("DELETE FROM storm_gauge_receipt WHERE station=? AND valid_start<?").bind(station,now-45*skillDay-skillHour)]);
- return {state:'ok',station,forecasts:forecasts.length,matched};
+ return {state:'ok',station,forecasts:forecasts.length,matched,verificationState:verification.state,primaryDisputed:verification.primaryDisputed,...(verification.focusedRecheck?{focusedRecheck:verification.focusedRecheck}:{})};
 }
 // NWS pagination links can contain only a cursor, dropping the initial
 // start/end filter. Reattach the original documented query bounds on every
@@ -82,7 +82,7 @@ export async function loadNWSStormGaugeWindow(station,from,to,read){
  if(!Object.values(stormSkillStations).includes(station)||![from,to].every(Number.isFinite)||from>to||to-from>49*skillHour)return {state:'source-unavailable',complete:false,features:[],pages:[]};
  const endpoint='https://api.weather.gov/stations/'+station+'/observations',params={start:new Date(from).toISOString(),end:new Date(to).toISOString(),limit:'500'};
  let url=endpoint+'?'+new URLSearchParams(params),complete=false,state='source-unavailable';
- const source=url,features=[],seen=new Set(),pages=[];
+ const source=url,features=[],seen=new Set(),pages=[];let failure=null;
  try{for(let i=0;i<3;i++){
   if(seen.has(url)){state='source-incomplete';break}seen.add(url);
   const page=await read(url);
@@ -96,8 +96,14 @@ export async function loadNWSStormGaugeWindow(station,from,to,read){
   const next=new URL(page.pagination.next,endpoint),cursor=next.searchParams.get('cursor');
   if(next.origin!=='https://api.weather.gov'||next.pathname!==new URL(endpoint).pathname||next.username||next.password||next.hash||!cursor||cursor.length>4096||next.searchParams.getAll('cursor').length!==1)break;
   url=endpoint+'?'+new URLSearchParams({...params,cursor});
- }}catch{state=state==='source-incomplete'||features.length?'source-incomplete':'source-unavailable'}
- return {state,complete,source,features,pages};
+ }}catch(error){
+  state=state==='source-incomplete'||features.length?'source-incomplete':'source-unavailable';
+  // A single focused recheck is allowed only for a known transient failure,
+  // never a denial/rate limit or a malformed/incomplete source listing.
+  const status=Number(error?.status??(/^Source returned (\d{3})$/.exec(error?.message||'')?.[1]));
+  failure=[401,403,429,451].includes(status)?'access-denied':[500,502,503,504].includes(status)||['TimeoutError','AbortError','TypeError'].includes(error?.name)?'temporary-transport':'unclassified-transport';
+ }
+ return {state,complete,source,features,pages,...(failure?{failure}:{})};
 }
 // A null amount with quality Z means no quality check was applied, not a
 // rejected measurement. NOAA MADIS surface QC notes:
@@ -143,11 +149,22 @@ async function scoreStormStation(db,station,read,now,readAlternateText){
  // distribution later becomes available. A disagreement withdraws that score.
  const rechecking=(await db.prepare("SELECT f.*,r.primary_state AS receipt_primary_state,r.payload AS receipt_payload,r.source AS receipt_source FROM storm_forecast_skill f LEFT JOIN storm_gauge_receipt r ON r.station=f.station AND r.valid_start=f.valid_start AND r.lead=f.lead WHERE f.station=? AND f.state='matched' AND (r.primary_state IS NULL OR r.primary_state='agrees') AND f.valid_end>=? ORDER BY f.valid_end,f.lead LIMIT 294").bind(station,now-48*skillHour).all()).results||[];
  const all=[...pending,...rechecking];
- let matched=0,state='not-due',alternateState=null,alternateMatched=0,primaryCorroborated=0,primaryDisputed=0,alternateCheck=null;
+ let matched=0,state='not-due',alternateState=null,alternateMatched=0,primaryCorroborated=0,primaryDisputed=0,alternateCheck=null,focusedRecheck=null;
  if(all.length){
   const from=Math.min(...all.map(p=>p.valid_end))-10*60000,to=Math.min(now,Math.max(...all.map(p=>p.valid_end))+10*60000);
   const primary=await loadNWSStormGaugeWindow(station,from,to,read),{features,complete}=primary;
   state=primary.state;
+  let recheckPrimary=primary,recheckRows=rechecking;
+  // A broad time-range request can fail temporarily while a much smaller
+  // exact observation window remains readable. Protect the newest already
+  // scored window first. Do not combine partial broad data with the focused
+  // response, score new pending forecasts from it, or retry an access denial.
+  if(!complete&&state==='source-unavailable'&&primary.failure==='temporary-transport'&&primary.pages.length===0&&rechecking.length&&to-from>20*60000){
+   const end=Math.max(...rechecking.map(p=>p.valid_end)),start=end-10*60000,finish=Math.min(now,end+10*60000);
+   recheckRows=rechecking.filter(p=>p.valid_end===end);
+   recheckPrimary=await loadNWSStormGaugeWindow(station,start,finish,read);
+   focusedRecheck={validEnd:end,from:start,to:finish,state:recheckPrimary.state,complete:recheckPrimary.complete,pages:recheckPrimary.pages.length,priorMatched:recheckRows.length,...(recheckPrimary.failure?{failure:recheckPrimary.failure}:{})};
+  }
   const matches=complete?pending.flatMap(p=>{const m=matchStormGauge(features,p);return m?[{p,m,source:'nws'}]:[]}):[];
   const primaryKeys=new Set(matches.map(({p})=>p.valid_start+':'+p.lead));
   // A genuinely missing primary reading may be recovered only via the
@@ -194,25 +211,26 @@ async function scoreStormStation(db,station,read,now,readAlternateText){
   if(matched)state='matched';else if(selected.length)state='concurrent-update';else if(complete)state='no-usable-observation';
   // An eventual valid primary report agrees or disagrees with the alternate
   // receipt's amount. Do not replace frozen forecast or original evidence.
-  if(complete&&rechecking.length){
-   const directDisputes=rechecking.filter(p=>p.receipt_source!=='iem-awc').flatMap(p=>{const dispute=directStormGaugeDispute(features,p);return dispute?[{p,dispute}]:[]}).slice(0,24);
+  if(recheckPrimary.complete&&recheckRows.length){
+   const recheckFeatures=recheckPrimary.features;
+   const directDisputes=recheckRows.filter(p=>p.receipt_source!=='iem-awc').flatMap(p=>{const dispute=directStormGaugeDispute(recheckFeatures,p);return dispute?[{p,dispute}]:[]}).slice(0,24);
    if(directDisputes.length){
     const changes=await db.batch(directDisputes.flatMap(({p,dispute})=>[
-     db.prepare("INSERT OR IGNORE INTO storm_gauge_receipt(station,valid_start,lead,source,payload,primary_state,primary_at,primary_amount) SELECT station,valid_start,lead,?,?, 'disputed',?,? FROM storm_forecast_skill WHERE station=? AND valid_start=? AND lead=? AND state='matched'").bind('nws',JSON.stringify({source:'nws',checkedAt:new Date(now).toISOString(),primaryPages:primary.pages,original:{amount:p.actual,at:p.actual_at,km:p.match_km,ft:p.match_ft},...dispute}),dispute.at??null,dispute.amount??null,p.station,p.valid_start,p.lead),
+     db.prepare("INSERT OR IGNORE INTO storm_gauge_receipt(station,valid_start,lead,source,payload,primary_state,primary_at,primary_amount) SELECT station,valid_start,lead,?,?, 'disputed',?,? FROM storm_forecast_skill WHERE station=? AND valid_start=? AND lead=? AND state='matched'").bind('nws',JSON.stringify({source:'nws',checkedAt:new Date(now).toISOString(),primaryPages:recheckPrimary.pages,original:{amount:p.actual,at:p.actual_at,km:p.match_km,ft:p.match_ft},...dispute}),dispute.at??null,dispute.amount??null,p.station,p.valid_start,p.lead),
      db.prepare("UPDATE storm_forecast_skill SET state='disputed' WHERE station=? AND valid_start=? AND lead=? AND state='matched'").bind(p.station,p.valid_start,p.lead)
     ]));
     primaryDisputed+=changes.filter((_,i)=>i%2===1).reduce((n,x)=>n+Number(x.meta?.changes||0),0);
    }
-   const comparisons=rechecking.filter(p=>p.receipt_source==='iem-awc').flatMap(p=>{
-    const m=matchStormGauge(features,p);if(m){const agrees=Math.abs(m.amount-p.actual)<1e-8;return agrees&&p.receipt_primary_state==='agrees'?[]:[{p,m,agrees}]}
-    const individual=features.flatMap(row=>{const v=matchStormGauge([row],p);return v?[v]:[]}).sort((a,b)=>a.delta-b.delta);
+   const comparisons=recheckRows.filter(p=>p.receipt_source==='iem-awc').flatMap(p=>{
+    const m=matchStormGauge(recheckFeatures,p);if(m){const agrees=Math.abs(m.amount-p.actual)<1e-8;return agrees&&p.receipt_primary_state==='agrees'?[]:[{p,m,agrees}]}
+    const individual=recheckFeatures.flatMap(row=>{const v=matchStormGauge([row],p);return v?[v]:[]}).sort((a,b)=>a.delta-b.delta);
     // Equally close divergent reports are themselves a dispute. Preserve no
     // arbitrary measurement if the primary endpoint cannot resolve them.
     if(individual.length>1&&individual.some(x=>x.delta===individual[0].delta&&Math.abs(x.amount-individual[0].amount)>1e-8))return [{p,m:{amount:null,at:null},agrees:false}];
     // A later explicit primary rejection or discrepant raw routine report also
     // withdraws the alternate receipt. A genuinely missing field alone does not.
     const receipt=JSON.parse(p.receipt_payload);
-    if(primaryBlocksFallback(features,p)||primaryRawDisagrees(features,p,{at:p.actual_at,archive:receipt.archive}))return [{p,m:{amount:null,at:null},agrees:false}];
+    if(primaryBlocksFallback(recheckFeatures,p)||primaryRawDisagrees(recheckFeatures,p,{at:p.actual_at,archive:receipt.archive}))return [{p,m:{amount:null,at:null},agrees:false}];
     return [];
    }).slice(0,24);
    if(comparisons.length){
@@ -225,7 +243,7 @@ async function scoreStormStation(db,station,read,now,readAlternateText){
   }
  }
  if(pending.length)await db.prepare("INSERT INTO storm_gauge_check(station,checked,state,matched) VALUES(?,?,?,?) ON CONFLICT(station) DO UPDATE SET checked=excluded.checked,state=excluded.state,matched=excluded.matched WHERE excluded.checked>=storm_gauge_check.checked").bind(station,now,state,matched).run();
- return {state,station,matched,due:pending.length,alternateState,alternateMatched,primaryCorroborated,primaryDisputed};
+ return {state,station,matched,due:pending.length,alternateState,alternateMatched,primaryCorroborated,primaryDisputed,...(focusedRecheck?{focusedRecheck}:{})};
 }
 export async function verifyDueStormForecastSkill(db,read,now=Date.now(),readAlternateText){
  if(!db)return {state:'unavailable'};await skillSchema(db);
