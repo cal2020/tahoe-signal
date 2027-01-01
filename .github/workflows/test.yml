@@ -36,9 +36,9 @@ jobs:
       - name: Independently compare official Caltrans checkpoint scope and records
         if: ${{ always() && github.event_name != 'pull_request' }}
         run: node scripts/live-checkpoint-agreement.mjs
-      - name: Independently compare Nevada 511 segment and full-closure listings
+      - name: Independently compare Nevada 511 segments, closures, roadside weather and message signs in one source session
         if: ${{ always() && github.event_name != 'pull_request' }}
-        run: node scripts/live-nevada-agreement.mjs
+        run: node scripts/live-nevada-public-audit.mjs
       - name: Independently compare official numeric resort snow listings
         if: ${{ always() && github.event_name != 'pull_request' }}
         run: node scripts/live-snow-agreement.mjs
@@ -51,21 +51,15 @@ jobs:
       - name: Independently verify alternate pavement rows and quarantine (not direct surface coverage)
         if: ${{ always() && github.event_name != 'pull_request' }}
         run: node scripts/live-pavement-alternates.mjs
-      - name: Independently verify Nevada roadside weather inventory and unverified surface fields
-        if: ${{ always() && github.event_name != 'pull_request' }}
-        run: node scripts/live-nevada-weather-agreement.mjs
       - name: Independently compare Nevada direct NDOT weather and surface field availability (not pavement verification)
         if: ${{ always() && github.event_name != 'pull_request' }}
         run: node scripts/live-nevada-rwis-agreement.mjs
       - name: Independently compare Nevada Highway Patrol regional dispatch listing
         if: ${{ always() && github.event_name != 'pull_request' }}
         run: node scripts/live-nevada-patrol-agreement.mjs
-      - name: Independently verify Nevada message signs and disputed directions
-        if: ${{ always() && github.event_name != 'pull_request' }}
-        run: node scripts/live-nevada-sign-agreement.mjs
       - name: Independently compare official regional avalanche listing, scope and valid clocks
         if: ${{ always() && github.event_name != 'pull_request' }}
         run: node scripts/live-avalanche-agreement.mjs
       - name: Read explicit public NDOT NDEX incident export (no segment coverage claim)
-        if: ${{ always() && (github.event_name != 'pull_request' || github.head_ref == 'audit/ndex-public-get-action') }}
+        if: ${{ always() && github.event_name != 'pull_request' }}
         run: node scripts/check-ndex-public-interface.mjs

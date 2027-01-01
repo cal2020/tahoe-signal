@@ -1,6 +1,13 @@
 // Independent public-list transport. Never substitute the app response for an official list.
-export function nevadaAuditReader(fetcher){
- const failures=[];let accessBlocked=null;
+export function createNevadaAuditSession(clock=Date.now){
+ let denial=null,active=0;const waiting=[];
+ return {blocked:()=>denial,deny:failure=>denial??=({...failure,checkedAt:new Date(clock()).toISOString()}),run:async task=>{
+  if(active>=3)await new Promise(resolve=>waiting.push(resolve));else active++;
+  try{return await task()}finally{const next=waiting.shift();if(next)next();else active--}
+ }};
+}
+export function nevadaAuditReader(fetcher,session=createNevadaAuditSession()){
+ const failures=[];let publicRequests=0;
  async function read(url){
   const u=new URL(url),list=u.pathname.startsWith('/List/GetData/'),officialList=list&&['www.nvroads.com','prod-nv.ibi511.com'].includes(u.hostname);
   const headers={accept:'application/json','user-agent':'RidgepopAudit/1.0 (https://ridgepop.com)'};
@@ -9,15 +16,20 @@ export function nevadaAuditReader(fetcher){
    headers['x-requested-with']='XMLHttpRequest';
   }
   const fail=(reason,extra={})=>{failures.push({host:u.hostname,path:u.pathname,reason,...extra});return null};
-  if(officialList&&accessBlocked)return fail('provider-access-paused',{blockedHttpStatus:accessBlocked.httpStatus});
+  const request=async()=>{
+  const blocked=session.blocked();
+  if(officialList&&blocked)return fail('provider-access-paused',{blockedHttpStatus:blocked.httpStatus,denialCheckedAt:blocked.checkedAt,networkRequested:false});
+  if(officialList)publicRequests++;
   try{
    const response=await fetcher(url,{headers,signal:AbortSignal.timeout(25000)});
    if(!response.ok){
-    if(officialList&&[401,403,429,451].includes(response.status)&&!accessBlocked)accessBlocked={host:u.hostname,path:u.pathname,httpStatus:response.status,checkedAt:new Date().toISOString()};
+    if(officialList&&[401,403,429,451].includes(response.status))session.deny({host:u.hostname,path:u.pathname,httpStatus:response.status});
     return fail('http-'+(response.status||'unknown'));
    }
    try{return await response.json()}catch{return fail('invalid-json')}
   }catch(e){return fail(e?.name==='TimeoutError'?'timeout':'transport')}
+  };
+  return officialList?session.run(request):request();
  }
  async function list(kind,query,host){
   const rows=[],ids=new Set(),path='/List/GetData/'+kind;
@@ -50,9 +62,9 @@ export function nevadaAuditReader(fetcher){
   for(const host of ['www.nvroads.com','prod-nv.ibi511.com']){
    const rows=await list(kind,query,host);
    if(rows!==null)return {rows,host};
-   if(accessBlocked)break;
+   if(session.blocked())break;
   }
   return {rows:null,host:null};
  }
- return {read,official,failures,blocked:()=>accessBlocked};
+ return {read,official,failures,blocked:session.blocked,publicRequests:()=>publicRequests};
 }
