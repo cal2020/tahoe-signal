@@ -207,6 +207,7 @@ test('a stronger unverified prior hold does not conceal current US-50 chains or 
  const row=JSON.parse(a.run("JSON.stringify(tripCaRow('50'))"));
  assert.equal(row.status,'unavailable','passage must remain unverified');
  assert.equal(row.currentRestrictionStatus,'chains');
+ assert.match(a.elements.get('roadScopeGrid').innerHTML,/class="scope-chip chains partial-coverage" data-road="50"[^>]*><b>US-50 · CA<\/b><span>R-2 at 1 checkpoint[^<]*prior restriction unverified/);
  assert.equal(a.run("tripCaCurrent(tripCaRow('50'))"),false);
  assert.match(row.displayLabel,/R-2 at 1 checkpoint.*prior restriction unverified/);
  assert.match(row.report,/Current checkpoint · R-2 · East · Sand Flat · observed .*12:36 PM.*status issued .*12:33 PM/);

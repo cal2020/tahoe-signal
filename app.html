@@ -670,7 +670,9 @@ html{scroll-padding-top:145px}
 #view-plan .storm-fields{align-items:end;gap:10px}
 #view-plan .storm-trip-row summary{padding:6px 0;min-height:44px}
 #roadScopeGrid .scope-chip{align-self:start;min-height:104px}
-#roadScopeGrid .scope-chip span{font-weight:550}
+#roadScopeGrid .scope-chip span{font-weight:550;white-space:pre-line}
+#roadScopeGrid .scope-chip.partial-coverage{border-style:dashed;border-width:2px}
+#roadScopeGrid .scope-chip.partial-coverage small{font-weight:650}
 #roadScopeGrid .scope-chip.closure span,#roadScopeGrid .scope-chip.hold span{font-weight:650}
 @media(max-width:540px){#stormJourneys{grid-template-columns:minmax(0,1fr)}#stormJourneys button{min-height:70px}}
 
@@ -2343,9 +2345,13 @@ function openNevadaRoad(route){
 function renderRoadScope(){
  const panel=tsq('#roadScopeGrid');if(!panel)return;
  const nv=supplementalState.nevada||{},groups=nv.data?.groups||[];
- const chip=(key,title,subtitle,tone,attrs)=>'<button type="button" class="scope-chip '+tone+'" '+attrs+'><b>'+esc(key)+'</b><span>'+esc(title)+'</span><small>'+esc(subtitle)+'</small></button>';
- const ca=focusRoadOrder(state.roads.map(roadDisplay)).filter(r=>state.roadFilter==='all'||(state.roadFilter==='saved'?state.rules.some(w=>w.road===r.id):['closure','hold','chains','advisory','loading','unavailable','report'].includes(r.status)));
- const california=ca.map(r=>chip(info[r.id].label+' · CA',plainChainLabel(roadStatusLabel(r)),freshness(r.fetchedAt),r.status,'data-road="'+r.id+'"')).join('');
+ const chip=(key,title,subtitle,tone,attrs,partial=false)=>'<button type="button" class="scope-chip '+tone+(partial?' partial-coverage':'')+'" '+attrs+'><b>'+esc(key)+'</b><span>'+esc(title)+'</span><small>'+esc(subtitle)+'</small></button>';
+ // A verified present restriction can coexist with an unresolved earlier hold.
+ // Its visual priority must survive, without making the route itself verified.
+ const restrictionTone=r=>r.controlGap&&mapFresh(r.fetchedAt,10)&&!r.failedRefresh&&!r.stale&&['closure','hold','chains','advisory'].includes(r.currentRestrictionStatus)?r.currentRestrictionStatus:r.status;
+ const priority={closure:0,hold:1,chains:2,advisory:3,unavailable:4,loading:4,report:5,clear:6};
+ const ca=focusRoadOrder(state.roads.map(roadDisplay)).filter(r=>state.roadFilter==='all'||(state.roadFilter==='saved'?state.rules.some(w=>w.road===r.id):['closure','hold','chains','advisory','loading','unavailable','report'].includes(r.status))).sort((a,b)=>(priority[restrictionTone(a)]??7)-(priority[restrictionTone(b)]??7));
+ const california=ca.map(r=>chip(info[r.id].label+' · CA',plainChainLabel(roadStatusLabel(r)),freshness(r.fetchedAt),restrictionTone(r),'data-road="'+r.id+'"',!!(r.controlGap||r.unverified||r.bulletinMissing))).join('');
  const nevada=[...Object.keys(nvCorridors),'SR-88'].map(route=>{
   const g=route==='SR-88'?nv.data?.approach88:groups.find(g=>g.route===route),h=nvForegroundHeadline(g,nv.failed||!mapFresh(nv.data?.retrievedAt,30));
   if(state.roadFilter==='saved'&&!nvWatches.has(route)||state.roadFilter==='restrictions'&&!h.attention)return '';
