@@ -1,4 +1,5 @@
 import {avalancheScopeConflict} from './nws-alert-scope.js';
+import {pointZoneReader} from './nws-point-receipts.js';
 import {checkpointTime,mapFresh,checkpointInRoadScope} from './road-policy.js';
 // Independent public, keyless sources. These are not replacements for resort measurements.
 const AREA_STATIONS=[
@@ -128,14 +129,31 @@ export async function fetchScopedCameras(fetchJSON){
  if(groups.every(g=>g.unavailable))throw Error('Camera districts unavailable');
  return {districts:groups.map(({cameras,...g})=>({...g,count:cameras.length})),cameras:groups.flatMap(g=>g.cameras),retrievedAt:new Date().toISOString()};
 }
-export async function fetchMountainForecasts(fetchJSON){
- const reports=await Promise.all(AREA_STATIONS.map(async s=>{
- const source='https://forecast.weather.gov/MapClick.php?lat='+s.lat+'&lon='+s.lon;
- try{const point=await fetchJSON('https://api.weather.gov/points/'+s.lat.toFixed(4)+','+s.lon.toFixed(4)),p=point.properties||{};if(!/^https:\/\/api\.weather\.gov\/gridpoints\//.test(p.forecast||''))throw Error();const f=(await fetchJSON(p.forecast)).properties;if(!f?.periods?.length||!Number.isFinite(Date.parse(f.updateTime)))throw Error();
- return {...s,source,office:p.gridId,forecastZone:typeof p.forecastZone==='string'&&/^https:\/\/api\.weather\.gov\/zones\/forecast\/[A-Z]{3}\d{3}$/.test(p.forecastZone)?p.forecastZone.split('/').at(-1):null,issuedAt:f.updateTime,stale:Date.now()-Date.parse(f.updateTime)>12*3600000,periods:f.periods.filter(p=>Date.parse(p.endTime)>Date.now()).slice(0,14).map(({name,startTime,endTime,temperature,temperatureUnit,windSpeed,windDirection,shortForecast,detailedForecast})=>({name,startTime,endTime,temperature,temperatureUnit,windSpeed,windDirection,shortForecast,detailedForecast}))};
- }catch{return {...s,source,unavailable:true}}
+// Existing nearby narrative locations also have exact NWS cells. This is
+// deliberately not the separate base/mid/upper forecast scorecard or SNOTEL height.
+const narrativeGridById={kirkwood:['STO',94,63],heavenly:['REV',36,80],northstar:['REV',30,98],alpine:['REV',28,92],palisades:['STO',88,87],rose:['REV',41,97]};
+export async function fetchMountainForecasts(fetchJSON,db=null,now=Date.now()){
+ const points=AREA_STATIONS.map(s=>{const [office,x,y]=narrativeGridById[s.id];return {...s,office,x,y}});
+ const readMap=new Map(),read=url=>{if(!readMap.has(url))readMap.set(url,Promise.resolve().then(()=>fetchJSON(url)));return readMap.get(url)};
+ const lookupZone=pointZoneReader(db,read,now,points),checkedAt=new Date(now).toISOString();
+ const reports=await Promise.all(points.map(async s=>{
+  const source='https://forecast.weather.gov/MapClick.php?lat='+s.lat+'&lon='+s.lon,forecastSource='https://api.weather.gov/gridpoints/'+s.office+'/'+s.x+','+s.y+'/forecast';
+  // Never publish the independent snow sensor elevation as the point forecast height.
+  const report={...s,source,forecastSource,stationElevationFt:s.elevation,elevation:null,gridElevationFt:null,checkedAt,forecastZone:null};
+  try{
+   const mapping=await lookupZone(s);report.pointZoneMapping=mapping;report.forecastZone=mapping.zone.split('/').at(-1);
+   const feature=await read(forecastSource),f=feature?.properties,issue=Date.parse(f?.updateTime),e=f?.elevation;
+   if(!f||!Array.isArray(f.periods)||!Number.isFinite(issue)||issue>now+300000||['gridId','gridX','gridY'].some((k,i)=>f[k]!=null&&f[k]!==[s.office,s.x,s.y][i]))throw Error('Unverified point forecast');
+   // NWS periodic forecast polygon, when present, must be for this cell.
+   if(feature.geometry&&!gridForecastPage(feature,s))throw Error('Mismatched forecast grid geometry');
+   const gridElevationFt=e?.unitCode==='wmoUnit:m'&&Number.isFinite(e.value)&&e.value>0?Math.round(e.value/0.3048):e?.unitCode==='wmoUnit:ft'&&Number.isFinite(e.value)&&e.value>0?Math.round(e.value):null;
+   const periods=f.periods.filter(p=>p&&Number.isFinite(Date.parse(p.startTime))&&Date.parse(p.startTime)<Date.parse(p.endTime)&&Date.parse(p.endTime)>now).slice(0,14).map(({name,startTime,endTime,temperature,temperatureUnit,windSpeed,windDirection,shortForecast,detailedForecast})=>({name,startTime,endTime,temperature,temperatureUnit,windSpeed,windDirection,shortForecast,detailedForecast}));
+   if(!periods.length)throw Error('No current forecast periods');
+   return {...report,elevation:gridElevationFt,gridElevationFt,issuedAt:f.updateTime,stale:now-issue>12*3600000,periods};
+  }catch{return {...report,unavailable:true}}
  }));
- return {reports,retrievedAt:new Date().toISOString()};
+ await lookupZone.flush();
+ return {reports,retrievedAt:checkedAt};
 }
 export async function fetchWinterWarnings(fetchJSON,reports=[]){
  // NWS has revised some mountain forecast zones. Resolve zone IDs from the
@@ -152,10 +170,11 @@ export async function fetchWinterWarnings(fetchJSON,reports=[]){
  }));
  const groups=['REV','STO'].map(office=>{
   const rows=result.filter(x=>x.office===office),label=office==='REV'?'Greater Lake Tahoe':'Western Sierra mountain zones';
+  const mappingIncomplete=reports.some(r=>r.office===office&&(!r.forecastZone||r.pointZoneMapping?.cached));
   // One alert can cover several of our zones. Keep which ones, so a mountain only shows its own.
   const byId=new Map();for(const x of rows)for(const a of x.alerts)byId.set(a.id,{...a,zones:[...(byId.get(a.id)?.zones||[]),x.zone]});
   const alerts=[...byId.values()];
-  return {office,label,zones:rows.map(x=>x.zone),source:'https://www.weather.gov/'+office.toLowerCase()+'/',alerts,unavailable:!rows.length||rows.some(x=>x.unavailable)};
+  return {office,label,zones:rows.map(x=>x.zone),source:'https://www.weather.gov/'+office.toLowerCase()+'/',alerts,unavailable:mappingIncomplete||!rows.length||rows.some(x=>x.unavailable),mappingIncomplete};
  });
  return {groups,retrievedAt:new Date().toISOString()};
 }

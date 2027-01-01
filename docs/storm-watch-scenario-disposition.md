@@ -342,3 +342,23 @@ exact forecast amount. Tests in `named-lsr-storm.test.mjs`,
 retain the prior verification boundaries and cover the corrected UI.
 
 **Dec 31, 11:18 PM PT — independent NWS point mapping/outage audit.** Production v269 intermittently failed exact `/points` queries; three upper-mountain grids were available but lacked warning/remaining-window context. Direct official `/points` endpoints returned matching coordinates, grid IDs and forecast zone for all 18 targets at 11:18:26–35 PM PT. Upper locations: Kirkwood CAZ136 (STO/91/62), Heavenly CAZ072 (REV/37/80), Northstar CAZ072 (REV/31/95), Alpine CAZ133 (STO/89/85), Olympic CAZ133 (STO/88/87), Mt Rose NVZ002 (REV/41/97). Base/mid zone membership differs for Alpine/Olympic. Exact source-verified mappings with retrieval timestamps are bootstrapped in `worker/nws-point-receipts.js`. The existing rotating forecast sweep stores independently validated point/grid/zone mappings durably; transport failure can recover a recent exact mapping (maximum seven days), but current warning coverage remains incomplete. Never treat a conflicting live point/grid as an outage. Official live zone alerts/WSW must still be fetched, scope checked and their actual clocks honored; a mapping does not assert any warning, reopening or fresh grid data. Display cached mapping and official link separately in the scorecard and elevation details, even if no numeric window is available. Regression: all 18 mapped, persisted refresh, expired/wrong-grid/mismatched response rejected, WSW recovery without clearance. Historical forecast intervals and a failed live quantitative grid cannot be supplied by this change.
+
+**Dec 31, 11:26 PM PT — secondary seven-day narrative outlook elevation audit.**
+The live v270 endpoint supplied the snow-sensor altitude as its NWS text
+forecast altitude. Direct NWS point and grid forecast replies at 11:26:32–37 PM
+PT verified each exact nearby reference grid, with 14 forecast periods and
+issue times 10:30–10:31 PM PT. Actual forecast elevations in feet: Kirkwood
+(Carson Pass) 8,802; Heavenly 8,146; Northstar (Truckee #2) 6,483; Alpine
+(Ward Creek) 7,379; Olympic Valley 8,599; Mt. Rose 9,416. These reference
+forecasts are not resort summit forecasts or measured snow. The secondary
+outlook now labels the NWS grid altitude and reference location separately
+from sensor elevation, geographic scope, quantitative storm scorecard and
+source clocks. The exact reference mappings join the durable point receipt
+cache; a transport outage can use a recent verified mapping, not a
+contradictory live response. Exact grid identity, valid issue and periods,
+and actual grid elevation are independently validated. Cached mapping does
+not establish current warning coverage or road clearance. Tested direct
+official grid reply replay under point transport failure, six separate
+reference locations, missing or conflicting data, warning completeness,
+and the rendering labels and links. This change does not reconstruct
+missing historical forecasts or certify unavailable observations.

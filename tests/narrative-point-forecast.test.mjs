@@ -1,0 +1,55 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {fetchMountainForecasts,fetchWinterWarnings} from '../worker/observations.js';
+import {database} from './database.mjs';
+import {page} from './page-harness.mjs';
+
+// Exact metadata and forecast-grid elevation verified from NWS /points and
+// /gridpoints/.../forecast on Dec 31, 2026 at 11:26 PM Pacific.
+const points=[
+ ['kirkwood',38.69,-120,'STO',94,63,'CAZ136',8802,8360],
+ ['heavenly',38.92,-119.92,'REV',36,80,'CAZ072',8146,8540],
+ ['northstar',39.3,-120.18,'REV',30,98,'CAZ072',6483,6500],
+ ['alpine',39.14,-120.22,'REV',28,92,'CAZ072',7379,6750],
+ ['palisades',39.19,-120.27,'STO',88,87,'CAZ133',8599,8010],
+ ['rose',39.32,-119.89,'REV',41,97,'NVZ002',9416,8810]
+];
+const now=Date.parse('2027-01-01T07:30Z'),hour=3600000,at=h=>new Date(now+h*hour).toISOString();
+const pointURL=p=>'https://api.weather.gov/points/'+p[1]+','+p[2];
+const gridURL=p=>'https://api.weather.gov/gridpoints/'+p[3]+'/'+p[4]+','+p[5]+'/forecast';
+const metadata=p=>({geometry:{type:'Point',coordinates:[p[2],p[1]]},properties:{gridId:p[3],gridX:p[4],gridY:p[5],forecastZone:'https://api.weather.gov/zones/forecast/'+p[6],forecast:gridURL(p)}});
+const grid=p=>({properties:{gridId:p[3],gridX:p[4],gridY:p[5],elevation:{unitCode:'wmoUnit:m',value:p[7]*0.3048},updateTime:at(-1),periods:[{name:'Tonight',startTime:at(-2),endTime:at(6),shortForecast:'Snow',detailedForecast:'Snow. New snow accumulation of 1 to 3 inches possible.',temperature:24,temperatureUnit:'F'}]}});
+const reader=async url=>{const p=points.find(p=>pointURL(p)===url||gridURL(p)===url);if(!p)throw Error('wrong URL '+url);return url===pointURL(p)?metadata(p):grid(p)};
+
+test('legacy narrative point forecasts keep original geographic targets but use the actual NWS grid elevation, not the nearby SNOTEL elevation',async()=>{
+ const db=database(),brief=await fetchMountainForecasts(reader,db,now);
+ assert.equal(brief.reports.length,6);
+ for(const [i,p] of points.entries()){
+  const r=brief.reports[i];assert.equal(r.id,p[0]);assert.equal(r.gridElevationFt,p[7]);assert.equal(r.elevation,p[7]);assert.equal(r.stationElevationFt,p[8]);assert.equal(r.forecastSource,gridURL(p));assert.equal(r.pointZoneMapping.source,pointURL(p));assert.equal(r.pointZoneMapping.cached,false);assert.equal(r.issuedAt,at(-1));assert.equal(r.periods.length,1);
+ }
+ const app=page({now:at(0)});await app.settle();
+ app.run('renderOutlook('+JSON.stringify(brief)+')');const html=app.elements.get('resortOutlook').innerHTML;
+ assert.match(html,/8,802 ft NWS forecast elevation/);assert.match(html,/8,146 ft NWS forecast elevation/);assert.match(html,/9,416 ft NWS forecast elevation/);assert.match(html,/not a resort stake or summit reading/);assert.match(html,/Exact issued NWS forecast data/);assert.doesNotMatch(html,/8360 ft|8540 ft|8810 ft|8,360 ft|8,540 ft|8,810 ft/);
+});
+
+test('a transport outage on /points preserves exact official forecast retrieval, records retained mapping, and cannot verify clear warning coverage',async()=>{
+ const db=database(),read=async url=>{if(url.includes('/points/'))throw Error('point unavailable');return reader(url)};
+ const brief=await fetchMountainForecasts(read,db,now);
+ assert.ok(brief.reports.every(r=>!r.unavailable&&r.pointZoneMapping.cached&&r.periods.length===1));
+ const warnings=await fetchWinterWarnings(async()=>({features:[]}),brief.reports);assert.ok(warnings.groups.every(g=>g.unavailable&&g.mappingIncomplete));
+ const app=page({now:at(0)});await app.settle();app.run('renderOutlook('+JSON.stringify(brief)+')');
+ assert.match(app.elements.get('resortOutlook').innerHTML,/Last verified NWS point zone/);
+});
+
+test('a contradictory live point, wrong forecast grid, future issue, or no periods is unavailable rather than rescued using a different target',async()=>{
+ const p=points[0];
+ for(const patch of [m=>({...m,geometry:{type:'Point',coordinates:[-119,38]}}),m=>({...m,properties:{...m.properties,forecast:gridURL(points[1])}})]){
+  const brief=await fetchMountainForecasts(async url=>url===pointURL(p)?patch(metadata(p)):reader(url),database(),now);assert.equal(brief.reports[0].unavailable,true);assert.equal(brief.reports[0].pointZoneMapping,undefined);
+ }
+ for(const patch of [f=>({...f,properties:{...f.properties,gridX:1}}),f=>({...f,properties:{...f.properties,updateTime:at(10)}}),f=>({...f,properties:{...f.properties,periods:[]}})]){
+  const brief=await fetchMountainForecasts(async url=>url===gridURL(p)?patch(grid(p)):reader(url),database(),now);assert.equal(brief.reports[0].unavailable,true);assert.equal(brief.reports[0].elevation,null);
+ }
+ const missingHeight=await fetchMountainForecasts(async url=>url===gridURL(p)?{properties:{...grid(p).properties,elevation:null}}:reader(url),database(),now);
+ assert.equal(missingHeight.reports[0].gridElevationFt,null);assert.equal(missingHeight.reports[0].elevation,null);assert.equal(missingHeight.reports[0].stationElevationFt,8360);
+ const app=page({now:at(0)});await app.settle();app.run('renderOutlook('+JSON.stringify(missingHeight)+')');assert.match(app.elements.get('resortOutlook').innerHTML,/NWS forecast elevation unavailable/);
+});

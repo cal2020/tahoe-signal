@@ -21,6 +21,13 @@ const nwsReceiptBOOTSTRAP = [
  {"point":[39.15,-120.25],"grid":["STO",89,85],"zone":"https://api.weather.gov/zones/forecast/CAZ133","source":"https://api.weather.gov/points/39.15,-120.25","checkedAt":"2027-01-01T07:18:33Z"},
  {"point":[39.181,-120.27],"grid":["STO",88,87],"zone":"https://api.weather.gov/zones/forecast/CAZ133","source":"https://api.weather.gov/points/39.181,-120.27","checkedAt":"2027-01-01T07:18:35Z"},
  {"point":[39.31,-119.885],"grid":["REV",41,97],"zone":"https://api.weather.gov/zones/forecast/NVZ002","source":"https://api.weather.gov/points/39.31,-119.885","checkedAt":"2027-01-01T07:18:35Z"},
+ // Secondary narrative points are separate from the 18 resort-elevation targets.
+ {"point":[38.69,-120.0],"grid":["STO",94,63],"zone":"https://api.weather.gov/zones/forecast/CAZ136","source":"https://api.weather.gov/points/38.69,-120","checkedAt":"2027-01-01T07:26:32Z"},
+ {"point":[38.92,-119.92],"grid":["REV",36,80],"zone":"https://api.weather.gov/zones/forecast/CAZ072","source":"https://api.weather.gov/points/38.92,-119.92","checkedAt":"2027-01-01T07:26:32Z"},
+ {"point":[39.3,-120.18],"grid":["REV",30,98],"zone":"https://api.weather.gov/zones/forecast/CAZ072","source":"https://api.weather.gov/points/39.3,-120.18","checkedAt":"2027-01-01T07:26:32Z"},
+ {"point":[39.14,-120.22],"grid":["REV",28,92],"zone":"https://api.weather.gov/zones/forecast/CAZ072","source":"https://api.weather.gov/points/39.14,-120.22","checkedAt":"2027-01-01T07:26:37Z"},
+ {"point":[39.19,-120.27],"grid":["STO",88,87],"zone":"https://api.weather.gov/zones/forecast/CAZ133","source":"https://api.weather.gov/points/39.19,-120.27","checkedAt":"2027-01-01T07:26:37Z"},
+ {"point":[39.32,-119.89],"grid":["REV",41,97],"zone":"https://api.weather.gov/zones/forecast/NVZ002","source":"https://api.weather.gov/points/39.32,-119.89","checkedAt":"2027-01-01T07:26:37Z"},
 ];
 const nwsReceiptMAX_AGE=7*24*3600000;
 const nwsReceiptPointURL=s=>'https://api.weather.gov/points/'+s.lat+','+s.lon;
@@ -37,7 +44,8 @@ export function verifiedPointZone(meta,s){
  // Preserve legitimate older API responses without grid metadata, but reject
  // any explicitly supplied mismatched grid. Cache receipts only for exact grids.
  if(geometry?.type!=='Point'||!nwsReceiptSame(geometry.coordinates,[s.lon,s.lat])||!nwsReceiptValidZone(p?.forecastZone)||
-  ['gridId','gridX','gridY'].some((k,i)=>p[k]!=null&&p[k]!==nwsReceiptGrid(s)[i]))throw Error('Unverified point zone');
+  ['gridId','gridX','gridY'].some((k,i)=>p[k]!=null&&p[k]!==nwsReceiptGrid(s)[i])||
+  (p.forecast!=null&&p.forecast!=='https://api.weather.gov/gridpoints/'+s.office+'/'+s.x+','+s.y+'/forecast'))throw Error('Unverified point zone');
  return {zone:p.forecastZone,fullGrid:nwsReceiptSame([p.gridId,p.gridX,p.gridY],nwsReceiptGrid(s))};
 }
 export function pointZoneReader(db,read,now,points){
