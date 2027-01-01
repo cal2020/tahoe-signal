@@ -8393,6 +8393,30 @@ function wxSweepWarningChanges(targets){
   return '<div><strong>'+esc(labels[c.kind])+'</strong>'+wxSmall([...targets].join(' · '))+wxSmall('Adjacent source checks '+dateTime(new Date(first).toISOString())+' – '+dateTime(new Date(last).toISOString()))+(from?wxSmall('Earlier issue · '+from.event+' · '+dateTime(from.sent))+wxSweepAlertSource(from,'Earlier official bulletin'):'')+(to?wxSmall('Later issue · '+to.event+' · '+dateTime(to.sent))+wxSweepAlertSource(to,'Later official bulletin'):'')+(c.fields||[]).filter(k=>Object.hasOwn(fieldNames,k)).map(k=>wxSmall(fieldNames[k]+': '+read(from,k)+' → '+read(to,k))).join('')+'</div>';
  }).join('')+'</details>';
 }
+const wxMountainWeatherLabels={dayTemperature:'Day temperature',nightTemperature:'Overnight temperature',dayGust:'Day gusts',snowLevel:'Snow level',morningCloud:'Morning cloud',dayWeather:'Day weather',nightWeather:'Overnight weather',refreezePossible:'Air thaw then freeze'};
+function wxMountainWeatherValue(field,v){
+ if(v==null)return 'Unknown';
+ if(field==='refreezePossible')return v?'Possible':'Not indicated';
+ if(Array.isArray(v))return v.length?v.join(', ').replaceAll('_',' '):'No weather type listed';
+ const unit={dayTemperature:'°F',nightTemperature:'°F',dayGust:' mph',snowLevel:' ft',morningCloud:'%'}[field]||'';
+ return Number.isFinite(v.min)&&Number.isFinite(v.max)?(v.min===v.max?v.min:v.min+'–'+v.max)+unit:'Unknown';
+}
+function wxMountainWeatherChanges(targets,day=null){
+ const now=Date.now(),matched=targets.filter(r=>(day?r.mountainWeatherComparison?.byDate?.[day]?.compared:r.mountainWeatherComparison?.compared)>0),groups=[];
+ for(const r of targets){
+  const c=r.mountainWeatherComparison;if(!c)continue;
+  const seen=new Set(),changes=[...(c.recent||[]),...(c.conflicts||[])].filter(x=>{
+   const at=Date.parse(x.checkedAt),before=Date.parse(x.previousCheckedAt),k=JSON.stringify([x.date,x.field,x.start,x.end,x.kind,x.issuedAt,x.from,x.to]);
+   if(!Object.hasOwn(wxMountainWeatherLabels,x.field)||!['revision','same-issue-dispute'].includes(x.kind)||!(at<=now+60000&&at>before&&at-before<=30*60000&&Date.parse(x.end)>now)||day&&x.date!==day||x.kind==='revision'&&now-at>75*60000||seen.has(k))return false;
+   seen.add(k);return true;
+  }).sort((a,b)=>a.start.localeCompare(b.start)||a.field.localeCompare(b.field));
+  if(changes.length)groups.push({r,c,changes});
+ }
+ const count=groups.reduce((n,g)=>n+g.changes.length,0);
+ const detail=groups.map(({r,c,changes})=>'<details><summary>'+esc(wxSweepTarget(r)+' · '+changes.length+(c.state==='disputed'?' · source dispute':'') )+'</summary>'+changes.map(x=>'<div><strong>'+esc(wxMountainWeatherLabels[x.field]+': '+wxMountainWeatherValue(x.field,x.from)+' → '+wxMountainWeatherValue(x.field,x.to))+'</strong>'+wxSmall((x.kind==='same-issue-dispute'?'Same-issued forecast discrepancy — not a revision':'Revised forecast')+' · '+wxPeriod(x))+wxSmall('Issued '+dateTime(x.previousIssuedAt)+' → '+dateTime(x.issuedAt)+' · checked '+dateTime(x.previousCheckedAt)+' – '+dateTime(x.checkedAt))+wxLink(x.source,x.elevationFt.toLocaleString('en-US')+' ft NWS grid')+'</div>').join('')+'</details>').join('');
+ const scope=matched.length+'/18 locations with matched weather fields; incomplete or elapsed windows excluded.'+(targets.some(r=>r.mountainWeatherComparison?.truncated)?' Earlier changes omitted from the bounded recent list.':'')+' This is not an assessment of actual weather or lift safety.';
+ return '<details class="wx-note"><summary>Mountain weather revisions · '+esc(count?count+' changed or disputed fields':matched.length?'No material revision listed in matched fields':'Previous comparison unavailable')+'</summary>'+wxSmall(scope)+detail+wxSmall('Compare the same future dates, elevation and intervals only. Material: temperature ≥5°F or freezing threshold, gusts ≥10 mph or 40 mph threshold, snow level ≥1,000 ft or grid height, cloud ≥25 points, weather type or thaw/refreeze change. Same-issue differences are disputes, not revised forecasts.')+'</details>';
+}
 function wxHourlyReceipt(){
  const h=state.latestHourly,f=state.latestForecastSweep;
  const forecastTargets=f&&Array.isArray(f.targets)&&!state.latestError?f.targets.filter(r=>mapFresh(r.checkedAt,30)):[];
@@ -8410,7 +8434,7 @@ function wxHourlyReceipt(){
  const forecastDetail=forecastTargets.length?'<small>'+esc(forecastClock)+'Grid archive, all-hazard coverage and point-forecast text are counted separately. A point forecast does not guarantee a numeric range.'+(forecastTargets.some(r=>['gridState','warningState','pointState'].some(k=>forecastState(r,k)==='not-recorded'))?' Previous combined receipts do not identify which source failed.':'')+(forecastTargets.some(r=>forecastState(r,'warningState')==='disputed')?' Warning geographic scope disputed; affected checks remain unverified.':'')+'</small>'+(forecastGaps.length?'<details><summary>Incomplete forecast checks · '+forecastGaps.length+'/18 targets</summary>'+forecastGaps.map(r=>{
   const current=forecastTargets.includes(r),label=k=>current?forecastLabel(forecastState(r,k)):'current check unverified';
   return '<div>'+esc((r.id==='palisades'?'Palisades Olympic Valley':resortLabel('resort:'+r.id))+' · '+({base:'Base',mid:'Mid',upper:'Upper'}[r.band]||'Unknown elevation')+' · grid '+label('gridState')+' · all hazards '+label('warningState')+' · point forecast '+label('pointState'))+(r.checkedAt?'<small> · checked '+esc(dateTime(r.checkedAt))+'</small>':'')+(r.issuedAt?'<small> · grid issued '+esc(dateTime(r.issuedAt))+'</small>':'')+(r.pointIssuedAt?'<small> · point issued '+esc(dateTime(r.pointIssuedAt))+'</small>':'')+'</div>';
- }).join('')+'</details>':'')+wxSweepWarningNotices(forecastTargets)+wxSweepWarningChanges(forecastTargets)+snowAlertSummary:'';
+ }).join('')+'</details>':'')+wxSweepWarningNotices(forecastTargets)+wxSweepWarningChanges(forecastTargets)+wxMountainWeatherChanges(forecastTargets)+snowAlertSummary:'';
  if(!h||!Array.isArray(h.snow)||!Array.isArray(h.lifts)||!h.checkedAt)return '<small class="wx-note">Hourly six-area source receipt not yet available'+esc(forecast)+'.</small>'+forecastDetail;
  const snow=h.snow.filter(r=>r.state==='reported'&&!r.previousDay&&!r.alternateSnowIncomplete&&!r.writtenDifference&&!r.writtenConflict&&!r.sameStampConflict&&!r.snowCoverageTruncated&&!h.comparison?.rows?.some(c=>c.id===r.id&&(c.snowDisputed||c.snowRollback||c.snowChanges?.some(x=>x.kind==='disputed')))).length,lifts=h.lifts.filter(r=>r.state==='reported'&&!r.sameStampConflict&&!r.relayLiftConflicts?.length&&!h.comparison?.rows?.some(c=>c.id===r.id&&(c.liftDisputed||c.liftRollback))).length,trails=h.lifts.filter(r=>r.state==='reported'&&r.trails&&!r.terrainDisputed&&!h.comparison?.rows?.some(c=>c.id===r.id&&(c.terrainDisputed||c.liftRollback))).length;
  const age=mapFresh(h.checkedAt,75)&&!state.latestError;
@@ -8715,6 +8739,9 @@ function wxSkiBand(id,band,key){
  if(!r||!wxBandFresh(band)||r.stale||r.unavailable||r.gridDisputes?.length||wxIssueDisputes(r).length||r.olderResponseAt||!mapFresh(r.issuedAt,720)||!Number.isFinite(r.gridElevationFt)||r.gridElevationFt<=0)
   return {r,w:null,band,reasons:['Current grid unavailable or disputed'],complete:false};
  if(!wxSkiValidWindow(w,key))return {r,w:null,band,reasons:['Exact date window unavailable'],complete:false};
+ const weatherDisputes=state.latestError?[]:(state.latestForecastSweep?.targets||[]).filter(t=>t.id===id&&t.band===band&&mapFresh(t.checkedAt,30)).flatMap(t=>t.mountainWeatherComparison?.conflicts||[]).filter(c=>c.date===key&&Date.parse(c.issuedAt)===Date.parse(r.issuedAt)&&c.source===r.source&&c.elevationFt===r.gridElevationFt&&Date.parse(c.end)>Date.now());
+ if(weatherDisputes.length)return {r,w:null,band,reasons:['Same-issued weather fields disputed; see mountain weather revisions'],complete:false};
+
  const temp=wxSkiRange(w.dayTemperature)&&wxSkiRange(w.nightTemperature),gust=wxSkiRange(w.dayGust),cloud=wxSkiRange(w.morningCloud),
   weather=wxSkiWeather(w.dayWeather)&&wxSkiWeather(w.nightWeather),snow=Number.isFinite(w.snow24.inches)&&w.snow24.inches>=0,
   level=wxSkiRange(w.snowLevel),timing=Array.isArray(w.snowBuckets),warningKnown=!r.alertsUnavailable&&Array.isArray(r.alerts),warnings=wxSkiWarnings(r,w);
@@ -8785,7 +8812,7 @@ function wxSkiOutlookMarkup(){
   '<label class="wx-ski-date" for="wxSkiDate">Compare date <select id="wxSkiDate">'+dates.map(key=>'<option value="'+esc(key)+'"'+(key===wxSkiSelectedDate?' selected':'')+'>'+esc(wxSkiDateLabel(key)+' · '+rows.filter(x=>x.key===key&&x.eligible).length+'/6 qualify')+'</option>').join('')+'</select></label>'+
   '<p class="wx-note">Pacific time: skiing 8 AM–4 PM · preceding night 6 PM–8 AM · morning cloud 8–11 AM. Snow is a separate exact 24-hour forecast ending at the preceding full UTC 6-hour boundary; an elapsed forecast is not a measurement. All six areas are shown.</p>'+
   wxTable(['Ski area','Base','Mid-mountain','Upper mountain'],selected.map(row=>[esc(row.name)+wxSmall(row.eligible?'Qualifies for weather comparison':row.complete?'Excluded by weather or alert':'Incomplete comparison'),...row.bands.map((band,i)=>wxSkiBandMarkup(band,row.bands.slice(0,i)))]),'wx-grid wx-ski-table')+
-  '<p class="wx-note">Forecasts can change, especially farther out. Recheck the snow amount and line, cloud, gusts, alerts, lift operations and road conditions before travel. Air temperatures and cloud cover suggest thaw or refreeze potential, not actual snow quality, aspect-specific sun, crust, avalanche risk or turn-by-turn access. Only exact snowfall-window revisions are compared; weather-field revisions are not archived here.</p>';
+  '<p class="wx-note">Forecasts can change, especially farther out. Recheck the snow amount and line, cloud, gusts, alerts, lift operations and road conditions before travel. Air temperatures and cloud cover suggest thaw or refreeze potential, not actual snow quality, aspect-specific sun, crust, avalanche risk or turn-by-turn access. Snowfall-window revisions are compared separately. Recent weather-field revisions use adjacent verified sweeps of identical future windows.</p>'+wxMountainWeatherChanges((state.latestError?[]:state.latestForecastSweep?.targets||[]).filter(r=>mapFresh(r.checkedAt,30)),wxSkiSelectedDate);
 }
 function wxPaint(){
  const mode=wxState.mode;

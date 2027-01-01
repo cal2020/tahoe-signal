@@ -94,3 +94,54 @@ test('a missing current warning with an unresolved earlier official bulletin exc
  assert.equal(k.length,7);assert.ok(k.every(x=>!x.eligible&&!x.complete&&x.reasons.includes('Incomplete warning check')));
  assert.equal(m.ranked.length,35);assert.notEqual(m.primary.id,r.id);assert.match(p.run('wxSkiOutlookMarkup()'),/Incomplete warning check/);
 });
+
+test('mountain weather revisions match future grid windows, flag threshold changes, preserve conflicts and never use missing or older inputs',async()=>{
+ const {mountainWeatherSnapshot,compareMountainWeather}=await import('../worker/mountain-weather-revisions.js');
+ const point=forecastPoints('upper')[0],source='https://api.weather.gov/gridpoints/'+point.office+'/'+point.x+','+point.y;
+ const snapshot=(r,clock,issue=now-h)=>mountainWeatherSnapshot({...r,source,gridRead:{state:'direct'},issuedAt:iso(issue)},iso(clock));
+ const a=report('upper',point.id),before=snapshot(a,now),b=structuredClone(a);
+ b.skiOutlook.days[1].dayGust={min:39,max:41};
+ b.skiOutlook.days[1].dayTemperature={min:31,max:33};
+ b.skiOutlook.days[1].snowLevel=null;
+ b.skiOutlook.days[1].morningCloud={min:31,max:32};
+ b.skiOutlook.days[1].dayWeather=['rain'];
+ const next=now+18*60000,after=snapshot(b,next,now);
+ const c=compareMountainWeather(after,before,null,iso(next));
+ assert.equal(c.state,'partial');assert.deepEqual(c.changes.map(x=>x.field).sort(),['dayGust','dayTemperature','dayWeather']);
+ assert.ok(c.changes.every(x=>x.kind==='revision'&&x.source===source&&x.elevationFt===8202));assert.ok(c.missing>0);
+ assert.equal(compareMountainWeather({...after,elevationFt:9000},before,null,iso(next)).state,'unverified');
+ assert.equal(compareMountainWeather({...after,issuedAt:iso(now-2*h)},before,null,iso(next)).state,'unverified');
+ const same=snapshot(b,next),conflict=compareMountainWeather(same,before,null,iso(next));
+ assert.equal(conflict.state,'disputed');assert.ok(conflict.conflicts.some(x=>x.field==='morningCloud'));assert.equal(conflict.changes.filter(x=>x.kind==='revision').length,0);
+ const repeat=snapshot(b,next+18*60000),still=compareMountainWeather(repeat,same,conflict,iso(next+18*60000));
+ assert.equal(still.state,'disputed');assert.ok(still.conflicts.length>0);
+ const newer=snapshot(b,next+36*60000,next),resolved=compareMountainWeather(newer,repeat,still,iso(next+36*60000));
+ assert.equal(resolved.conflicts.length,0);
+ assert.equal(mountainWeatherSnapshot({...a,source,gridRead:{state:'unverified'}},iso(now)),null);
+ assert.equal(mountainWeatherSnapshot({...a,source,gridRead:{state:'direct'},olderResponseAt:iso(now-2*h)},iso(now)),null);
+ assert.ok(before.rows.every(r=>Date.parse(r.start)>=now&&Date.parse(r.end)>Date.parse(r.start)));
+ assert.ok(!before.rows.some(r=>r.date===a.skiOutlook.days[0].date&&r.field==='nightTemperature'));
+});
+
+test('natural sweep stores weather snapshots without new fetches; receipt shows exact threshold changes and disputes exclude affected ski date',async()=>{
+ const {captureForecastSweep,latestForecastSweep}=await import('../worker/forecast-history.js'), db=database();
+ const first=now,second=now+18*60000;
+ const reader=(p)=>async url=>url.includes('/alerts')?{features:[]}:url.endsWith('/forecast')?null:{properties:p};
+ const a=await captureForecastSweep(db,reader(data),first);
+ assert.ok(a.mountainWeatherSnapshot?.rows.length);
+ const changed={...data,updateTime:iso(now),windGust:{...data.windGust,values:rows(80)}};
+ const b=await captureForecastSweep(db,reader(changed),second);
+ assert.equal(a.id,b.id);assert.equal(a.band,b.band);
+ assert.ok(b.mountainWeatherComparison.changes.some(x=>x.field==='dayGust'&&x.kind==='revision'));
+ const receipt=await latestForecastSweep(db,second),target=receipt.targets.find(r=>r.id===b.id&&r.band===b.band);
+ assert.equal(target.mountainWeatherSnapshot,undefined);assert.ok(target.mountainWeatherComparison.compared>0);
+ const p=page({now:iso(second)});
+ p.run('state.latestError=false;state.latestForecastSweep='+JSON.stringify(receipt));
+ const markup=p.run('wxMountainWeatherChanges(state.latestForecastSweep.targets)');
+ assert.match(markup,/Mountain weather revisions/);assert.match(markup,/Day gusts: 20 mph → 49.7 mph/);assert.match(markup,/Revised forecast/);assert.match(markup,/1\/18 locations with matched weather fields/);
+ const f=feeds(),r=f[b.band].reports.find(x=>x.id===b.id);r.source=b.mountainWeatherSnapshot.source;r.gridElevationFt=b.mountainWeatherSnapshot.elevationFt;r.issuedAt=iso(now);
+ const key=r.skiOutlook.days[1].date;
+ const dispute={...target.mountainWeatherComparison.changes[0],date:key,kind:'same-issue-dispute',issuedAt:r.issuedAt};
+ const view=browser(f);view.run('state.latestError=false;state.latestForecastSweep='+JSON.stringify({targets:[{...target,checkedAt:iso(now),mountainWeatherComparison:{conflicts:[dispute]}}]}));
+ assert.match(view.run('JSON.stringify(wxSkiBand('+JSON.stringify(b.id)+','+JSON.stringify(b.band)+','+JSON.stringify(key)+'))'),/Same-issued weather fields disputed/);
+});
