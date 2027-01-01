@@ -1055,25 +1055,49 @@ export function currentProbes(body,points,now,roster=CA_PAVEMENT_ROSTER){
 const alternatePavementRetryable=check=>check.state==='source-unavailable'&&(
  [408,500,502,503,504,520].includes(check.httpStatus)||
  ['timeout','network-error'].includes(check.transportFailure));
-async function alternatePavementRead(url,read,parse){
- let raw;
- try{raw=await read(url)}catch(error){
-  return {check:{url,checkedAt:new Date().toISOString(),state:error?.name==='SyntaxError'?'report-invalid':'source-unavailable',...(error?.name==='SyntaxError'?{}:sourceTransportFailure(error))}};
- }
- const checkedAt=new Date().toISOString();
- try{
-  const rows=parse(raw);
-  return {raw,rows,check:{url,checkedAt,state:'report-read',count:rows.length}};
- }catch{return {check:{url,checkedAt,state:'report-invalid'}}}
+async function alternatePavementRead(url,read,parse,guard){
+ return guard.run(async()=>{
+  // A denial belongs to the provider, not the query. Both IEM formats
+  // must honor it; a skipped read retains the original denial clock and
+  // URL instead of claiming a new HTTP response from this URL.
+  const prior=guard.blocked();
+  if(prior)return {check:{url,checkedAt:prior.checkedAt,state:'source-unavailable',transportFailure:'http-status',httpStatus:prior.httpStatus,requested:false,deniedSource:prior.url,retryAt:prior.retryAt}};
+  const stamp=()=>new Date(guard.clock()).toISOString();
+  let raw;
+  try{raw=await read(url)}catch(error){
+   const failure=error?.name==='SyntaxError'?{state:'report-invalid'}:{state:'source-unavailable',...sourceTransportFailure(error)};
+   const check={url,checkedAt:stamp(),...failure};
+   if([401,403,429,451].includes(failure.httpStatus)){
+    const receipt=guard.deny({httpStatus:failure.httpStatus,url},error?.retryAfter);
+    check.retryAt=receipt.retryAt;
+   }
+   return {check};
+  }
+  const checkedAt=stamp();
+  try{
+   const rows=parse(raw);
+   return {raw,rows,check:{url,checkedAt,state:'report-read',count:rows.length}};
+  }catch{return {check:{url,checkedAt,state:'report-invalid'}}}
+ });
 }
 // Same official Caltrans publisher for both district listings and every format.
 // Bound all in-flight requests and honor a denial across separate app reads.
-export function createPavementSourceCooldown(clock=Date.now){return createNVPublicCooldown(clock,6)}
+export function createPavementSourceCooldown(clock=Date.now){
+ return Object.assign(createNVPublicCooldown(clock,6),{
+  iem:createNVPublicCooldown(clock,2),
+  madis:createNVPublicCooldown(clock,1)
+ });
+}
 export async function fetchRoadPavement(fetchJSON,fetchText,db=null,now=Date.now(),roster=CA_PAVEMENT_ROSTER,cooldown=null){
  const directGuard=cooldown||createPavementSourceCooldown(()=>now);
+ // IEM archive and current JSON are the same host. Keep a bounded,
+ // shared refusal pause across overlapping pavement reads in this isolate.
+ // NOAA MADIS is a different publisher, with an independent budget.
+ const iemGuard=directGuard.iem||createNVPublicCooldown(directGuard.clock,2);
+ const madisGuard=directGuard.madis||createNVPublicCooldown(directGuard.clock,1);
  const sourceURL=archiveURL(now);
  const currentRead=roster.length?(async()=>{
-  const read=()=>alternatePavementRead(currentIEM,fetchJSON,raw=>{if(!Array.isArray(raw?.data))throw Error('Invalid current observations');return raw.data});
+  const read=()=>alternatePavementRead(currentIEM,fetchJSON,raw=>{if(!Array.isArray(raw?.data))throw Error('Invalid current observations');return raw.data},iemGuard);
   let result=await read();const checks=[result.check];
   if(alternatePavementRetryable(result.check)){result=await read();checks.push(result.check)}
   return {result,checks};
@@ -1083,14 +1107,14 @@ export async function fetchRoadPavement(fetchJSON,fetchText,db=null,now=Date.now
   for(const minutes of [180,60]){
    const url=new URL(sourceURL);
    if(minutes===60)url.searchParams.set('sts',new Date(now-3600000).toISOString().slice(0,16)+'Z');
-   const result=await alternatePavementRead(url.href,fetchText,raw=>parseArchive(raw,[],now));
+   const result=await alternatePavementRead(url.href,fetchText,raw=>parseArchive(raw,[],now),iemGuard);
    checks.push(result.check);
    if(result.check.state==='report-read'){valid={url:url.href,raw:result.raw};if(result.rows.length)break}
    else if(!alternatePavementRetryable(result.check))break;
   }
   return {valid,checks};
  })();
- const madisRaw=roster.length?alternatePavementRead(madisPavementURL(),fetchText,raw=>parseMadisPavement(raw,[],now,roster)):Promise.resolve(null);
+ const madisRaw=roster.length?alternatePavementRead(madisPavementURL(),fetchText,raw=>parseMadisPavement(raw,[],now,roster),madisGuard):Promise.resolve(null);
  // Complete the initial documented JSON/CSV reads for both districts before
  // deciding whether to read another representation of the same publisher.
  // Nothing starts after an observed denial; requests already in flight may
