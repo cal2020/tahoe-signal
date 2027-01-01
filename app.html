@@ -2256,8 +2256,8 @@ function parseArchive(text,points,now){
   }
   const duplicate=latest.get(id);
   if(duplicate?.ms===ms&&JSON.stringify(duplicate.samples)!==JSON.stringify(samples))samples.length=0;
-  const reason=primary&&(['sensor error','source disagreement'].includes(primary.reason)||primary.hardwareState?.status==='fault')?'Caltrans fault':primary?.hardwareContinuityUnknown?'Caltrans hardware history unavailable':!samples.length?'value missing, ambiguous or invalid':now-ms>1800000?'older than 30 minutes':'quality flag unavailable';
-  latest.set(id,{id,name,ms,observedAt:new Date(ms).toISOString(),reason,...(primary?.hardwareState?.status==='fault'?{hardwareFaultAt:primary.hardwareState.observedAt}:{}),samples:['Caltrans fault','Caltrans hardware history unavailable'].includes(reason)?[]:samples});
+  const reason=primary?.serviceState?'Caltrans station service unavailable or disputed':primary&&(['sensor error','source disagreement'].includes(primary.reason)||primary.hardwareState?.status==='fault')?'Caltrans fault':primary?.hardwareContinuityUnknown?'Caltrans hardware history unavailable':!samples.length?'value missing, ambiguous or invalid':now-ms>1800000?'older than 30 minutes':'quality flag unavailable';
+  latest.set(id,{id,name,ms,observedAt:new Date(ms).toISOString(),reason,...(primary?.hardwareState?.status==='fault'?{hardwareFaultAt:primary.hardwareState.observedAt}:{}),samples:['Caltrans fault','Caltrans hardware history unavailable','Caltrans station service unavailable or disputed'].includes(reason)?[]:samples});
  }
  return [...latest.values()].sort((a,b)=>a.id.localeCompare(b.id));
 }

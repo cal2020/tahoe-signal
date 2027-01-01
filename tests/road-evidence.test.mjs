@@ -935,5 +935,13 @@ test('inactive station listings retain explicit service evidence and same-clock 
  }
  const absent=await sweep(false,'false');assert.equal(absent.directInventory.expectedListed,0);assert.equal(absent.points[0].serviceState,'out-of-service');assert.equal(absent.coverage.current,0);
  const conflict=await sweep(true,'false');assert.equal(conflict.directInventory.expectedListed,1);assert.equal(conflict.points[0].serviceState,'conflict');assert.equal(conflict.points[0].reason,'source disagreement');assert.equal(conflict.coverage.current,0);assert.deepEqual(conflict.points[0].conditions,[]);assert.deepEqual(conflict.points[0].surfaceF,[]);
+ const {parseArchive,parseMadisPavement,currentProbes}=await import('../worker/road-evidence.js');
+ const archive='station,obtime,tmpf,tfs0,tfs0_text,tfs1,tfs1_text,tfs2,tfs2_text,tfs3,tfs3_text\nCD043,2026-12-29 02:00:00,34,35.1,Wet,,,,,,';
+ const current={data:[{station:'CD043',network:'CA_RWIS',state:'CA',lat:r.lat,lon:r.lon,utc_valid:'2026-12-29T02:00:00Z',tsf0:35.1,scond0:'Wet'}]};
+ for(const points of [absent.points,conflict.points]){
+  const history=parseArchive(archive,points,now)[0];assert.ok(history);assert.equal(history.samples.length,0);
+  const mirror=currentProbes(current,points,now,[r])[0];assert.ok(mirror);assert.equal(mirror.samples.length,0);
+  const noaa=parseMadisPavement(madisHTML(madisRow('CD043','12/29/2026','02:01')),points,now,[r])[0];assert.ok(noaa);assert.equal(noaa.probes.length,0);
+ }
  const okay=await sweep(true,'true');assert.equal(okay.coverage.current,1);
 });
