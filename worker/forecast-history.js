@@ -566,11 +566,15 @@ export async function captureForecastSweep(db,fetchJSON,now=Date.now(),slot=now,
 // Individual forecasts retain their own source issue time and valid windows.
 export async function latestForecastSweep(db,now=Date.now()){
  try{
-  const data=await db.prepare("SELECT payload FROM evidence_cache WHERE cache_key >= 'forecast-sweep:' AND cache_key < 'forecast-sweep;' LIMIT 18").bind().all();
-  const rows=data.results.map(r=>JSON.parse(r.payload));
+  // Query only the canonical keys and verify the payload belongs to that
+  // key. A malformed or misfiled receipt must not displace the other 17.
+  const keys=forecastBands.flatMap(band=>forecastPoints(band).map(p=>'forecast-sweep:'+p.id+':'+band));
+  const data=await db.prepare('SELECT cache_key,payload FROM evidence_cache WHERE cache_key IN ('+keys.map(()=>'?').join(',')+')').bind(...keys).all();
+  const rows=new Map(data.results.map(row=>{let value=null;try{value=JSON.parse(row.payload)}catch{}return [row.cache_key,value]}));
+  const own=(id,band)=>{const r=rows.get('forecast-sweep:'+id+':'+band);return r?.id===id&&r.band===band?r:null};
   const targets=forecastBands.flatMap(band=>forecastPoints(band).map(p=>{
-   const r=rows.find(r=>r.id===p.id&&r.band===band),at=Date.parse(r?.checkedAt);
-   if(!r)return {id:p.id,band,state:'missing',gridState:'missing',warningState:'missing',pointState:'missing'};
+   const key='forecast-sweep:'+p.id+':'+band,r=own(p.id,band),at=Date.parse(r?.checkedAt);
+   if(!r){const state=rows.has(key)?'disputed':'missing';return {id:p.id,band,state,gridState:state,warningState:state,pointState:state,...(state==='disputed'?{receiptIdentityUnverified:true}:{})}};
    const {discussion,mountainWeatherSnapshot,regionalAvalanche,...target}=r,stale=!Number.isFinite(at)||at>now+60000||now-at>30*60000;
    // Legacy partial receipts did not record the failing dimension. Only a
    // legacy complete check proves all three; never guess which source failed.
@@ -583,16 +587,19 @@ export async function latestForecastSweep(db,now=Date.now()){
    return {...target,state:stale?'stale':r.state,gridState:dimension('gridState'),warningState:dimension('warningState'),pointState:dimension('pointState'),rawGridArchive:archive?target.rawGridArchive:undefined};
   }));
   const discussions=discussionOffices.map(office=>{
-   const d=rows.find(r=>r.discussion?.office===office)?.discussion;
-   if(!d)return {office,state:'missing'};
+   const id=Object.keys(discussionRotation).find(key=>discussionRotation[key]===office),key='forecast-sweep:'+id+':upper';
+   const r=own(id,'upper'),d=r?.discussion;
+   if(!d)return {office,state:rows.has(key)&&!r?'disputed':'missing'};
+   if(d.office!==office)return {office,state:'disputed'};
    const checked=Date.parse(d.checkedAt),issue=Date.parse(d.issuedAt);
-   return {...d,state:d.unavailable?'unavailable':d.stale||!Number.isFinite(checked)||checked>now+60000||now-checked>30*60000||!Number.isFinite(issue)||now-issue>18*3600000?'stale':d.comparison==='same-clock-conflict'?'disputed':'reported'};
+   const validClock=Number.isFinite(checked)&&Number.isFinite(issue)&&checked<=now+60000&&issue<=checked+60000&&issue<=now+60000;
+   return {...d,state:d.unavailable?'unavailable':!validClock?'time-unverified':d.stale||now-checked>30*60000||now-issue>18*3600000?'stale':d.comparison==='same-clock-conflict'?'disputed':'reported'};
   });
   return {targets,count:targets.filter(r=>r.state==='ok').length,total:18,
    rawGridArchiveCount:targets.filter(r=>r.rawGridArchive?.state==='retained').length,
    gridCount:targets.filter(r=>r.gridState==='ok').length,warningCount:targets.filter(r=>r.warningState==='ok').length,pointCount:targets.filter(r=>r.pointState==='ok').length,
    snowAlertTargetCount:targets.filter(r=>currentSweepSnowAlerts(r,now).length).length,
    discussions,discussionCount:discussions.filter(d=>d.state==='reported').length,
-   regionalAvalanche:regionalAvalancheReceipt(rows.find(r=>r.id==='kirkwood'&&r.band==='upper')?.regionalAvalanche,now)};
+   regionalAvalanche:regionalAvalancheReceipt(own('kirkwood','upper')?.regionalAvalanche,now)};
  }catch{return null}
 }
