@@ -127,13 +127,15 @@ test('Dec 28 pre-warning rows retain the published zero, 48h and depth with inde
 });
 test('cached range needs verified and identical event boundaries even when period projections remain valid',async()=>{
  const a=await setup(),r=(await fetchStormBrief(gridData,Date.parse(now))).reports[0];
- r.event={start,end,startVerified:false};
+ r.event={start,end,startVerified:false,currentVerified:true,expires:'2026-12-29T18:00:00Z',source:'https://api.weather.gov/alerts/urn:oid:1.2.3.4'};
  r.snowRanges.eventRange={startTime:start,endTime:end,lowInches:10,highInches:20};
  brief(a,[r]);
  const table=()=>words(a.run('wxForecastTable(false)'));
  assert.doesNotMatch(table(),/10–20″/);assert.match(table(),/3–5″/);
  a.run('wxState.data.reports[0].event.startVerified=true');
  assert.match(table(),/10–20″/);
+ a.run('wxState.data.reports[0].event.currentVerified=false');assert.doesNotMatch(table(),/10–20″/);assert.match(table(),/3–5″/);
+ a.run('wxState.data.reports[0].event.currentVerified=true');
  a.run("wxState.data.reports[0].event.end='2026-12-29T14:00:00Z'");
  assert.doesNotMatch(table(),/10–20″/);
 });
