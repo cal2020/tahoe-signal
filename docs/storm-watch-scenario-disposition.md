@@ -457,3 +457,33 @@ an unscoped condition record. Tests cover stale/omitted/failed versus
 current closure, conflicting vehicle scope, opposite direction,
 known non-overlapping segments and unresolved boundary overlap. No new
 Nevada API key, fabricated freshness, or route-clearance assertion.
+
+### Jan 1, 1:04 AM PT — readable cross-page reports and warning transitions
+
+The prior storm-scorecard layout now also applies to Today and Compare
+mountains: six separate cards, clearly labeled snowfall, lifts, trails,
+wind and access; a full-width access row keeps qualified corridor facts
+readable. Road conditions groups the original California and Nevada
+corridors without altering restriction or freshness logic. Trip and roads
+have working section shortcuts (including opening the chosen disclosure);
+hidden/unavailable sections explain that they are not ready. Operations,
+cameras, activity, alerts, source freshness and blog receive larger type,
+wrapping and responsive layouts. Sources are grouped by evidence type,
+and the alert-channel cards retain independent on-screen/push/email
+labels and existing preferences. All source dates, unknowns and links
+remain intact. The trip weather matrix remains scrollable so departure
+columns can still be compared; no reduced set of trips or detours.
+
+C04/C07/C14/C15: the new Winter Storm Warning replaced the earlier
+Blizzard Warning (NWS Reno, Jan 1 12:19 AM PT, lower wind speeds).
+Sacramento's issued Dec 31 11:56 PM PT warning is independently sourced.
+The rotation now preserves current named-warning WHAT/CHANGES/IMPACTS
+and explicitly distinguishes verified adjacent target transitions from
+incomplete coverage. Source notes group by identical official bulletin
+and issue, never by approximate resort text; same-issue disagreements
+remain unresolved across repeats. No warning absence is an all-clear.
+Previous receipts without these fields do not establish unchanged
+warnings. Regression tests cover actual transitions, expiry, partial and
+disputed comparisons, six separate resorts, road filters, source links,
+and channel labels. No scheduling, subscription, notification or
+forecast/measurement rules were changed by the layout refresh.

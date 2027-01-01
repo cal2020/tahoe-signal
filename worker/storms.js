@@ -121,6 +121,16 @@ export function originalWarningOutlook(p,event){
  if(!what||what.length>1500)return null;
  return {source,event,sent,start,end,area,what,scope,preOnset:Date.parse(sent)<=Date.parse(start)};
 }
+// Current regional warning wording, not a resort forecast or measured snow.
+// Keep explicit CHANGES independently of WHAT; combined hazard clauses must
+// be separated by the exact event name before attributing snowfall amounts.
+export function currentSnowNotice(p,event){
+ if(p?.status!=='Actual'||p.event!==event||!stormSnowEvent.test(event)||typeof p.description!=='string'||p.description.length>12000)return null;
+ const section=(name,max)=>{const matches=[...p.description.matchAll(new RegExp('(?:^|\\n)\\s*\\*\\s*'+name+'\\s*(?:\\.{3}|:)\\s*([\\s\\S]*?)(?=\\n\\s*\\*\\s*[A-Z][A-Z ]+\\s*(?:\\.{3}|:)|$)','gi'))];if(matches.length!==1)return null;const text=matches[0][1].replace(/\s+/g,' ').trim();return text&&text.length<=max?text:null};
+ let what=section('WHAT',1500),changes=section('CHANGES',1000),impacts=section('IMPACTS',1000);
+ if(what){const labels=[...what.matchAll(/\bFor the ((?:Winter Storm|Winter Weather|Blizzard|Snow Squall|Heavy Snow|Lake Effect Snow|Ice Storm|Freezing Rain|High Wind) (?:Warning|Advisory|Watch)),\s*/gi)];if(labels.length){const exact=labels.map((x,i)=>({x,i})).filter(({x})=>x[1].toLowerCase()===event.toLowerCase());if(exact.length!==1)what=null;else{const {x,i}=exact[0];what=what.slice(x.index+x[0].length,labels[i+1]?.index??what.length).trim()||null}}}
+ return what||changes||impacts?{what,changes,impacts}:null;
+}
 function originalWarningIdentity(p,historySource){
  return JSON.stringify([stormAlertSource(p,historySource),stormDate(p.sent),stormDate(p.onset),stormDate(p.ends),p.status||null,p.messageType||null,p.areaDesc||null,p.description||null]);
 }
@@ -230,6 +240,7 @@ async function stormAlerts(s,fetchJSON,now,fetchText=null,lookupOriginal=null,lo
    const entry={event:alert.event,start:onset,end,source,sent,rank,startVerified,expires,currentVerified,
     id:vtec?.code||[s.id,alert.event,onset].join(':'),originalEnd:startVerified&&(vtec?vtec.action==='NEW':p.messageType==='Alert')?end:null};
    alert.operationalId=entry.id;alert.currentVerified=currentVerified;
+   if(currentVerified){const notice=currentSnowNotice(p,entry.event);if(notice)entry.notice=notice;}
    if(entry.originalEnd)Object.assign(entry,{originalStart:onset,originalSent:sent,originalSource:source,originalOutlook:originalWarningOutlook(p,entry.event)});
    // Overlapping advisory, watch and warning forecasts are separate histories.
    // Prefer the newest CAP revision of the same operational event.
@@ -240,7 +251,7 @@ async function stormAlerts(s,fetchJSON,now,fetchText=null,lookupOriginal=null,lo
     const disputed=result.events[ix];
     // Equal-time revisions with different hazard boundaries cannot support
     // a verified remaining window, even when a canonical source is present.
-    if(JSON.stringify([entry.event,entry.start,entry.end,entry.expires,entry.source])!==JSON.stringify([disputed.event,disputed.start,disputed.end,disputed.expires,disputed.source])){
+    if(JSON.stringify([entry.event,entry.start,entry.end,entry.expires,entry.source,entry.notice||null])!==JSON.stringify([disputed.event,disputed.start,disputed.end,disputed.expires,disputed.source,disputed.notice||null])){
      Object.assign(disputed,{currentConflict:true,currentVerified:false});result.alertsUnavailable=true;
     }
     if((entry.originalEnd||disputed.originalEnd)&&JSON.stringify([entry.originalSource,entry.originalStart,entry.originalEnd,entry.originalOutlook])!==JSON.stringify([disputed.originalSource,disputed.originalStart,disputed.originalEnd,disputed.originalOutlook]))
