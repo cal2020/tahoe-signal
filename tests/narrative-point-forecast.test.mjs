@@ -232,3 +232,31 @@ test('narrative source refusal does not trigger a same-host alternate and retain
   assert.ok(!seen.includes(gridURL(p)+'?units=us'));
  }
 });
+
+test('prior-hour current window after bounded revalidation exposes only matching complete future periods, even without a retained issue',async()=>{
+ const p=points[0],db=database(),t=now+hour;
+ const feature=(gen,start,description)=>{const f=grid(p);f.properties.generatedAt=gen;Object.assign(f.properties.periods[0],{name:'Current',startTime:start,detailedForecast:description});const first=f.properties.periods[0];f.properties.periods.push({...first,name:'Friday',startTime:at(6),endTime:at(18),detailedForecast:'Snow tonight'},{...first,name:'Friday Night',startTime:at(18),endTime:at(30),temperature:18,detailedForecast:'Snow showers'});return f};
+ const canonical=feature(at(-.1),at(-.5),'Snow and wind'),alt=feature(at(.2),at(.25),'Snow');
+ const read=(a,b,calls)=>async url=>{if(url===gridURL(p)||url===gridURL(p)+'?units=us'){calls?.push(url);return url.endsWith('?units=us')?b:a}return reader(url)};
+ const calls=[],result=await fetchMountainForecasts(read(canonical,alt,calls),db,t),r=result.reports[0];
+ assert.deepEqual(calls,[gridURL(p),gridURL(p)+'?units=us']);
+ assert.equal(r.forecastRead,'rolling-generation-unverified');assert.equal(r.forecastReadSource,gridURL(p)+'?units=us');
+ assert.equal(r.unavailable,true);assert.equal(r.periods,undefined);assert.equal(r.priorForecast,undefined);
+ assert.equal(r.returnedGeneratedAt,at(.2));assert.equal(r.partialForecast.basis,'two-presentations');
+ assert.equal(r.partialForecast.referenceGenerationAt,at(.2));assert.equal(r.partialForecast.readSource,r.forecastReadSource);
+ assert.deepEqual(r.partialForecast.periods.map(v=>v.name),['Friday','Friday Night']);
+ assert.equal(r.partialForecast.savedGenerationAt,undefined);
+ assert.equal(db.sql.prepare("SELECT COUNT(*) n FROM evidence_cache WHERE cache_key LIKE 'nws-narrative:kirkwood:%'").get().n,0);
+ const {pushSnapshot}=await import('../worker/push.js');assert.equal(pushSnapshot({kind:'forecast',area:'kirkwood'},{'mountain-forecast':result},t),null);
+ const h=page({now:new Date(t).toISOString()});await h.settle();h.run('renderOutlook('+JSON.stringify(result)+')');
+ const html=h.elements.get('resortOutlook').innerHTML;assert.match(html,/2 matching future periods · near-term unverified/);assert.match(html,/two representations of the same NWS issue/);assert.match(html,/from an earlier hour/);assert.match(html,/Selected source generation/);assert.doesNotMatch(html,/Last verified forecast/);
+ assert.equal(h.run('planWeather("kirkwood","2027-01-01",'+JSON.stringify(result)+')'),null);
+ const wrong=structuredClone(alt);wrong.properties.periods[1].temperature++;
+ const partial=await fetchMountainForecasts(read(canonical,wrong),db,t+1000);
+ assert.deepEqual(partial.reports[0].partialForecast.periods.map(v=>v.name),['Friday Night']);
+ for(const mutate of [f=>f.properties.gridX=999,f=>f.properties.elevation.value++,f=>f.properties.updateTime=at(-2)]){
+  const bad=structuredClone(alt);mutate(bad);const result=await fetchMountainForecasts(read(canonical,bad),db,t+2000);assert.equal(result.reports[0].unavailable,true);assert.equal(result.reports[0].partialForecast,undefined);
+ }
+ const fresh=feature(at(1),at(.5),'Current forecast');const recovered=await fetchMountainForecasts(read(canonical,fresh),db,t+3000);
+ assert.equal(recovered.reports[0].forecastRead,'direct');assert.equal(recovered.reports[0].periods[0].startTime,at(.5));assert.equal(recovered.reports[0].partialForecast,undefined);
+});

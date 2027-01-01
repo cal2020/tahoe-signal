@@ -151,9 +151,10 @@ function equivalentNarrativePeriods(a,b,now){
 // future periods. Never promote a partial match into the current periods field
 // (which is used by the trip planner and watches). Require the entire provider
 // interval, at the same point, grid, elevation and issue; no trimming.
-function narrativeFutureAgreement(prior,reads,s,now){
+function narrativeFutureAgreement(prior,reads,s,now,{twoPresentations=false,readSource=null}={}){
  const issue=Date.parse(prior?.issuedAt),savedGeneration=narrativeGeneration(prior,now);
  if(!Number.isFinite(issue)||issue>now||now-issue>12*3600000||!Number.isFinite(savedGeneration)||!reads.length)return null;
+ if(twoPresentations&&(reads.length!==2||new Set(reads.map(r=>r.source)).size!==2||!reads.some(r=>r.source===readSource)))return null;
  const valid=reads.every(({feature})=>{
   const f=feature?.properties;
   return Date.parse(f?.updateTime)===issue&&Number.isFinite(narrativeGeneration(f,now))&&
@@ -171,9 +172,8 @@ function narrativeFutureAgreement(prior,reads,s,now){
  }));
  if(!matched.length)return null;
  return {state:'matched-future-periods-only',issuedAt:prior.issuedAt,grid:[s.office,s.x,s.y],gridElevationFt:prior.gridElevationFt,
-  checkedAt:new Date(now).toISOString(),savedGenerationAt:prior.generatedAt,
-  reads:reads.map(({source,feature})=>({source,generatedAt:feature.properties.generatedAt})),
-  savedActivePeriods:all[0].length,periods:matched};
+  checkedAt:new Date(now).toISOString(),...(twoPresentations?{basis:'two-presentations',readSource,referenceGenerationAt:prior.generatedAt,referenceActivePeriods:all[0].length}:{savedGenerationAt:prior.generatedAt,savedActivePeriods:all[0].length}),
+  reads:reads.map(({source,feature})=>({source,generatedAt:feature.properties.generatedAt})),periods:matched};
 }
 const narrativeHeight=e=>e?.unitCode==='wmoUnit:m'&&Number.isFinite(e.value)&&e.value>0?Math.round(e.value/0.3048):e?.unitCode==='wmoUnit:ft'&&Number.isFinite(e.value)&&e.value>0?Math.round(e.value):null;
 
@@ -227,7 +227,7 @@ export async function fetchMountainForecasts(fetchJSON,db=null,now=Date.now()){
   };
   const hasExactCell=value=>!!value.geometry||[value.properties.gridId,value.properties.gridX,value.properties.gridY].every((v,i)=>v===[s.office,s.x,s.y][i]);
   const usablePeriod=p=>p&&Date.parse(p.startTime)<Date.parse(p.endTime)&&Date.parse(p.endTime)>now&&(typeof p.detailedForecast==='string'||typeof p.shortForecast==='string');
-  const first=feature?.properties,firstIssue=Date.parse(first?.updateTime),firstGenerated=narrativeGeneration(first,now),priorIssue=Date.parse(prior?.issuedAt),priorGenerated=narrativeGeneration(prior,now);
+  const initialFeature=feature,first=feature?.properties,firstIssue=Date.parse(first?.updateTime),firstGenerated=narrativeGeneration(first,now),priorIssue=Date.parse(prior?.issuedAt),priorGenerated=narrativeGeneration(prior,now);
   const hourStart=Math.floor(now/3600000)*3600000;
   const rolling=Number.isFinite(firstGenerated)&&firstGenerated<hourStart&&first?.periods?.some(p=>usablePeriod(p)&&Date.parse(p.startTime)<hourStart&&Date.parse(p.endTime)>now);
   const equivalentPrior=f=>!!prior&&Number.isFinite(narrativeGeneration(f,now))&&narrativeHeight(f?.elevation)===prior.gridElevationFt&&equivalentNarrativePeriods(f?.periods,prior.periods,now);
@@ -266,6 +266,19 @@ export async function fetchMountainForecasts(fetchJSON,db=null,now=Date.now()){
    return {...report,unavailable:true,forecastRead:priorIssue>issue?'older-issue-returned':'older-generation-returned',returnedIssue:f.updateTime,...(Number.isFinite(generated)?{returnedGeneratedAt:f.generatedAt}:{}),priorForecast:prior,...(partial?{partialForecast:partial}:{})};
   }
   const exactGrid=!!feature.geometry||[f.gridId,f.gridX,f.gridY].every((v,i)=>v===[s.office,s.x,s.y][i]);
+  // If the bounded revalidation still returns a prior-hour rolling first
+  // window, it has not verified the current representation. Preserve matching
+  // complete future periods from both exact official representations, but
+  // never feed the uncertain first window to trip planning or forecast watches.
+  const rollingUnverified=Number.isFinite(generated)&&generated<hourStart&&periods.some(p=>Date.parse(p.startTime)<hourStart&&Date.parse(p.endTime)>now);
+  if(rollingUnverified){
+   const reads=[];
+   if(exactFeature(initialFeature)&&hasExactCell(initialFeature))reads.push({source:forecastSource,feature:initialFeature});
+   if(alternateFeature)reads.push({source:alternateSource,feature:alternateFeature});
+   const partial=exactGrid&&gridElevationFt>0?narrativeFutureAgreement({issuedAt:f.updateTime,generatedAt:f.generatedAt,gridElevationFt,periods},reads,s,now,{twoPresentations:true,readSource}):null;
+   return {...report,unavailable:true,forecastRead:'rolling-generation-unverified',forecastReadSource:readSource,returnedIssue:f.updateTime,returnedGeneratedAt:f.generatedAt,
+    ...(prior?{priorForecast:prior}:{}),...(partial?{partialForecast:partial}:{})};
+  }
   if(db&&exactGrid&&gridElevationFt>0&&issue<=now&&now-issue<=12*3600000&&(!prior||issue>priorIssue||issue===priorIssue&&Number.isFinite(generated)&&generated<=now&&(!Number.isFinite(priorGenerated)||generated>priorGenerated))){
    const record={source:forecastSource,readSource,target:[s.lat,s.lon],grid:[s.office,s.x,s.y],gridElevationFt,issuedAt:f.updateTime,...(Number.isFinite(generated)&&generated<=now?{generatedAt:f.generatedAt}:{}),savedAt:checkedAt,periods};
    writes.push(db.prepare(`INSERT INTO evidence_cache(cache_key,payload,observed) VALUES(?,?,?)

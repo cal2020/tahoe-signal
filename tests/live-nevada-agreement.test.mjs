@@ -234,3 +234,38 @@ test('latest segment matching rejects carried-forward identity and changed SR-88
  assert.match(r.issues.join(' '),/unclassified official segment 79546/);
  assert.equal(r.status,'nevada-listing-agreement-incomplete');
 });
+
+test('refused independent inventory distinguishes seven unknown comparators from app arithmetic, including retained rows',async()=>{
+ const app=make(),all=[...app.groups,app.approach88];for(const g of all)g.inventoryCoverage={listed:1,listedCurrent:0,retained:0,retainedReported:0};
+ all[2].segments.push({...all[2].segments[0],id:'old',missingFromLatest:true});all[2].inventoryCoverage.retained=1;all[2].inventoryCoverage.retainedReported=1;
+ const fetcher=async url=>new URL(url).hostname==='ridgepop.com'?{ok:true,json:async()=>app}:{ok:false,status:403};
+ const unavailable=await checkLiveNevadaAgreement({fetcher,clock:()=>now});
+ assert.equal(unavailable.status,'nevada-listing-agreement-incomplete');
+ assert.equal(unavailable.segmentsTotal,null);assert.equal(unavailable.closuresTotal,null);
+ for(const g of all){
+  const i=unavailable.inventoryCoverage[g.route];
+  assert.equal(i.listed,null);assert.equal(i.listedCurrent,null);assert.equal(i.matched,null);assert.equal(i.sourceState,'unavailable');
+  assert.equal(i.appCounts.listed,1);assert.equal(i.appAccountingMatched,true);
+ }
+ assert.equal(unavailable.inventoryCoverage['SR-431'].retained,1);
+ assert.ok(!unavailable.issues.some(i=>/inventory mismatch/.test(i)));
+ assert.ok(unavailable.issues.includes('Independent latest inventory comparison unavailable'));
+ all[2].inventoryCoverage.retained=0;
+ const incorrect=await checkLiveNevadaAgreement({fetcher,clock:()=>now});
+ assert.equal(incorrect.inventoryCoverage['SR-431'].appAccountingMatched,false);
+ assert.equal(incorrect.inventoryCoverage['SR-431'].matched,null);
+ assert.ok(incorrect.issues.includes('Latest listing/retained inventory mismatch SR-431'));
+});
+
+test('a segment with a future source clock even within HTTP clock tolerance is not current',()=>{
+ const source=structuredClone(segments),app=make(),all=[...app.groups,app.approach88];
+ source[0].lastUpdated='12/31/26, 6:25 AM';source[0].primaryCondition='Dry';
+ Object.assign(all[0].segments[0],{status:'Dry',observedAt:nvClock(source[0].lastUpdated),stale:false});
+ for(const g of all)g.inventoryCoverage={listed:1,listedCurrent:0,retained:0,retainedReported:0};
+ const r=compareNevada(source,[row],app,now);
+ assert.equal(r.status,'nevada-listing-agreement-verified');
+ assert.equal(r.groupCounts['I-80'].current,0);
+ assert.deepEqual(r.nonCurrentSegments.find(s=>s.route==='I-80').gapReasons,['future-source-clock']);
+ assert.equal(r.inventoryCoverage['I-80'].appAccountingMatched,true);
+ assert.equal(r.inventoryCoverage['I-80'].matched,true);
+});

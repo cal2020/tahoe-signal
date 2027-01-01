@@ -97,7 +97,7 @@ const reportedCondition=s=>!!s&&!/^(?:no report|unknown|unavailable)$/i.test(s);
 function segmentGapReasons(r,status,at,now){
  const result=[];
  if(!at)result.push('missing-or-ambiguous-source-clock');
- else if(Date.parse(at)>now+300000)result.push('future-source-clock');
+ else if(Date.parse(at)>now)result.push('future-source-clock');
  else if(now-Date.parse(at)>30*60000)result.push('expired-source-clock');
  if(r.stale===true)result.push('publisher-marked-stale');
  if(!reportedCondition(status))result.push('condition-unreported');
@@ -171,31 +171,37 @@ export function compareNevada(segments,traffic,app,now=Date.now()){
   closureResults.push({id,route,location:clean(r.locationDescription),sourceAt:at,starts,ends,scheduled,sourceFresh:!stale,vehicleScopeConflict:vehicleConflict,state:matches.length!==1?'missing-or-duplicate-app-closure':!matched?'closure-or-clock-mismatch':'matched-source'});
  }
  if(Array.isArray(traffic))for(const g of groups)for(const i of arr(g.incidents))if(i.fullClosure&&!expectedC.has(i.id))issues.push('extra or unresolved app full closure '+g.route+' '+i.id);
- const groupCounts=Object.fromEntries(routes.map(route=>{const r=segmentResults.filter(s=>s.route===route);return [route,{listed:r.length,matched:r.filter(s=>s.state==='matched-source').length,current:r.filter(s=>s.current).length}]}));
- const inventoryCoverage={};
+ const sourceAvailable=Array.isArray(segments),trafficAvailable=Array.isArray(traffic);
+ const groupCounts=Object.fromEntries(routes.map(route=>{const r=segmentResults.filter(s=>s.route===route);return [route,sourceAvailable?{listed:r.length,matched:r.filter(s=>s.state==='matched-source').length,current:r.filter(s=>s.current).length}:{listed:null,matched:null,current:null}]}));
+ const inventoryCoverage={},appClock=Date.parse(app?.retrievedAt),validAppClock=Number.isFinite(appClock)&&appClock<=now+300000;
  for(const g of groups){
   const rows=arr(g.segments),retained=rows.filter(s=>s.missingFromLatest),listed=rows.filter(s=>!s.missingFromLatest),reported=s=>reportedCondition(s.status);
-  if(g.inventoryCoverage){
-   const expected={listed:groupCounts[g.route]?.listed,listedCurrent:groupCounts[g.route]?.current,retained:retained.length,retainedReported:retained.filter(reported).length};
-   const matches=Object.entries(expected).every(([k,v])=>g.inventoryCoverage[k]===v)&&listed.length===expected.listed&&listed.filter(s=>!s.stale&&reported(s)).length===expected.listedCurrent;
-   inventoryCoverage[g.route]={...expected,matched:matches};
-   if(!matches)issues.push('Latest listing/retained inventory mismatch '+g.route);
-  }
+  // Recount the app's own displayed inventory at its receipt time. The
+  // independent source denominator is a separate observation, not zero
+  // when the provider refuses access or returns an incomplete page.
+  const appCounts={listed:listed.length,listedCurrent:validAppClock?listed.filter(s=>{
+   const at=Date.parse(s.observedAt);return !s.stale&&s.sourceStale!==true&&!s.sourceConflict&&!s.scopeConflict&&!s.supersededBy&&Number.isFinite(at)&&at<=appClock&&appClock-at<=30*60000&&reported(s);
+  }).length:null,retained:retained.length,retainedReported:retained.filter(reported).length};
+  const appAccountingMatched=g.inventoryCoverage&&validAppClock?Object.entries(appCounts).every(([k,v])=>g.inventoryCoverage[k]===v):null;
+  const expected={listed:groupCounts[g.route]?.listed??null,listedCurrent:sourceAvailable&&validAppClock?segmentResults.filter(s=>s.route===g.route&&s.sourceAt&&Date.parse(s.sourceAt)<=appClock&&appClock-Date.parse(s.sourceAt)<=30*60000&&reportedCondition(s.sourceStatus)&&!s.gapReasons.includes('publisher-marked-stale')).length:null,retained:retained.length,retainedReported:retained.filter(reported).length};
+  const matches=sourceAvailable&&appAccountingMatched!==null?appAccountingMatched&&appCounts.listed===expected.listed&&appCounts.listedCurrent===expected.listedCurrent:null;
+  inventoryCoverage[g.route]={...expected,matched:matches,appCounts,appAccountingMatched,sourceState:sourceAvailable?'available':'unavailable',sourceComparedAt:validAppClock?app.retrievedAt:null};
+  if(appAccountingMatched===false||matches===false)issues.push('Latest listing/retained inventory mismatch '+g.route);
  }
- const verified=recent(app?.retrievedAt,now,15)&&!issues.length&&routes.every(r=>groupCounts[r].listed>0&&groupCounts[r].matched===groupCounts[r].listed)&&closureResults.every(r=>r.state==='matched-source');
- return {status:verified?'nevada-listing-agreement-verified':'nevada-listing-agreement-incomplete',scope:'Direct official listing values and explicit full-closure start/end only. Current counts reflect publisher clocks and reported condition; nonCurrentSegments identifies each gap even when listing agreement passes. Stale or missing observations remain unknown; no proof of clearance.',checkedAt:new Date(now).toISOString(),appRetrievedAt:app?.retrievedAt??null,groupCounts,inventoryCoverage,segmentsMatched:segmentResults.filter(s=>s.state==='matched-source').length,segmentsTotal:segmentResults.length,closuresMatched:closureResults.filter(s=>s.state==='matched-source').length,closuresTotal:closureResults.length,closures:closureResults,issues,segmentDiscrepancies:segmentResults.filter(s=>s.state!=='matched-source'),nonCurrentSegments:Array.isArray(segments)?segmentResults.filter(s=>!s.current):null};
+ const verified=sourceAvailable&&trafficAvailable&&recent(app?.retrievedAt,now,15)&&!issues.length&&routes.every(r=>groupCounts[r].listed>0&&groupCounts[r].matched===groupCounts[r].listed)&&closureResults.every(r=>r.state==='matched-source');
+ return {status:verified?'nevada-listing-agreement-verified':'nevada-listing-agreement-incomplete',scope:'Direct official listing values and explicit full-closure start/end only. Current counts reflect publisher clocks and reported condition; nonCurrentSegments identifies each gap even when listing agreement passes. Stale or missing observations remain unknown; no proof of clearance.',checkedAt:new Date(now).toISOString(),appRetrievedAt:app?.retrievedAt??null,groupCounts,inventoryCoverage,segmentsMatched:sourceAvailable?segmentResults.filter(s=>s.state==='matched-source').length:null,segmentsTotal:sourceAvailable?segmentResults.length:null,closuresMatched:trafficAvailable?closureResults.filter(s=>s.state==='matched-source').length:null,closuresTotal:trafficAvailable?closureResults.length:null,closures:closureResults,issues,segmentDiscrepancies:segmentResults.filter(s=>s.state!=='matched-source'),nonCurrentSegments:Array.isArray(segments)?segmentResults.filter(s=>!s.current):null};
 }
 export async function checkLiveNevadaAgreement({fetcher=fetch,origin=ORIGIN,clock=Date.now,session}={}){
  const {read,official,failures,blocked,publicRequests}=nevadaAuditReader(fetcher,session);
  const [segments,traffic,app]=await Promise.all([official('RoadConditions','Reno'),official('traffic',''),read(origin+'/api/nevada-roads')]);
  const comparison=compareNevada(segments.rows,traffic.rows,app,clock());
- if(routes.some(r=>!comparison.inventoryCoverage[r]?.matched)){comparison.issues.push('Latest listing/retained inventory accounting unverified');comparison.status='nevada-listing-agreement-incomplete'}
- // An inaccessible list has no independently observed denominator.
- if(segments.rows===null){
-  comparison.segmentsTotal=null;comparison.segmentsMatched=null;
-  for(const g of Object.values(comparison.groupCounts))Object.assign(g,{listed:null,matched:null,current:null});
+ if(routes.some(r=>comparison.inventoryCoverage[r]?.appAccountingMatched!==true)){
+  comparison.issues.push('App inventory accounting unverified');comparison.status='nevada-listing-agreement-incomplete';
  }
- if(traffic.rows===null){comparison.closuresTotal=null;comparison.closuresMatched=null;}
+ if(segments.rows===null)comparison.issues.push('Independent latest inventory comparison unavailable');
+ else if(routes.some(r=>comparison.inventoryCoverage[r]?.matched!==true)){
+  comparison.issues.push('Latest listing/retained inventory accounting unverified');comparison.status='nevada-listing-agreement-incomplete';
+ }
  return {...comparison,sourceInventoryComplete:{segments:segments.rows!==null,traffic:traffic.rows!==null},failures,publicListRequests:publicRequests(),accessBlocked:blocked(),officialHosts:{segments:segments.host,traffic:traffic.host,samePublisher:true}};
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
