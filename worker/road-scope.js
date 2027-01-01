@@ -1,9 +1,9 @@
-import {bulletinClockPrefix} from './road-policy.js';
+import {bulletinClockPrefix,splitCaltransNoticeLines} from './road-policy.js';
 // Caltrans headings cover hundreds of miles; classify individual notices, not headings.
 // Preserve unknown locations for safety, and do not treat an omitted notice as proof of an open road.
 const outsideTahoe=/\b(?:West Sacramento|Sacramento|Yolo|Solano|Vacaville|Fairfield|Davis|Vallejo|Richmond|Oakland|San Francisco|Bay Bridge|Carquinez|Crockett|Berkeley|Emeryville|Plumas|Shasta|Siskiyou|Crescent Mills|Greenville|Graeagle|Canyon Dam|Bartle|Dead Horse Summit|Lake Almanor|Quincy|Sierra\/Plumas|Jct of SR 36|Jct of SR 299)\b/i;
 const inTahoe=/\b(?:Truckee|Donner|Nyack|Baxter|Gold Run|Applegate|Colfax|Reno|Mogul|Meyers|Twin Bridges|Echo Summit|Pollock Pines|Placerville|Kirkwood|Peddler Hill|Picketts|Carson Pass|Hope Valley|Olympic Valley|Bliss State Park|Kings Beach|Tahoe|El Dorado|Alpine Co|Placer Co|Nevada Co)\b/i;
-const beginsNotice=/^(?:\*\*For (?:Eastbound|Westbound|Northbound|Southbound) Traffic:|Chains? (?:are|or snow tires|or traction)|(?:Is |Remains )?closed\b|There (?:is|are)\b|(?:All |The )?(?:eastbound|westbound|northbound|southbound)\b|(?:All |The )?trucks?\b|One[- ]way\b|No traffic restrictions\b|Please research\b|Motorists\b|Traffic\b|(?:Lane|Long[- ]term|Intermittent)\b|A (?:road|lane|high wind|wind|traffic)\b)/i;
+const beginsNotice=/^(?:\*\*For (?:Eastbound|Westbound|Northbound|Southbound) Traffic:|Chains? (?:are|or snow tires|or traction)|(?:Is |Remains )?closed\b|(?:Is )?reopened\b|There (?:is|are)\b|(?:All |The )?(?:eastbound|westbound|northbound|southbound)\b|(?:All |The )?trucks?\b|One[- ]way\b|No traffic restrictions\b|Please research\b|Motorists\b|Traffic\b|(?:Lane|Long[- ]term|Intermittent)\b|A (?:road|lane|high wind|wind|traffic)\b)/i;
 // Classify clause by clause: one notice can reopen one place and close another.
 // Only a clause whose own subject is a connector, ramp, roadside facility or
 // numbered lane is local. Anything less certain stays a highway closure.
@@ -19,6 +19,7 @@ const vehicleClause=c=>{
  const target=c.split(/\bclosed\s+(?:(?:east|west|north|south)bound\s+)?to\s+/i)[1];
  return !!target&&/^(?:(?:all|eastbound|westbound|northbound|southbound|single|dual|drive|axle|commercial|large|heavy)\s+)*(?:tractor|trucks?|semi|commercial|high[- ]profile|oversi[zs]e|vehicles? (?:with trailers|towing|over \d[\d,]*(?:\.\d+)?)|trailers?|recreational vehicles?|rvs?|buses)/i.test(target)&&limitedVehicles.test(target);
 };
+const wrappedRoadPredicate=(line,current)=>/^is (?:closed|reopened)\b/i.test(line)&&!(/^Is (?:closed|reopened)\b/.test(line)&&(/^(?:No traffic restrictions|Please research|There (?:is|are))\b/i.test(current)||/\b(?:is|are|remains?)\s+(?:closed|reopened|being held|required|reduced|prohibited|screened)|\bclosed (?:from|to|at|between)\b/i.test(current)));
 const unresolvedTemplate=c=>/\((?:direction|location|county|reason|route|time|date)\)|\{\{[^}]+\}\}/i.test(c);
 const localFacility=/^(?:(?!(?:from|at|to|near|of|between|via|past|beyond|by|before|after|traffic|highway|interstate|freeway|closed)\b)\S+\s+){0,6}?(?:connectors?|(?:on|off)[- ]?ramps?|ramps?|rest areas?|vista points?|turnouts?|weigh stations?|inspection stations?|parking lots?|shoulders?|chain (?:installation|removal|control) areas?)\b/i;
 const numberedLane=/^(?:the\s+)?(?:(?:east|west|north|south)bound\s+)?(?:number\s+)?(?:\d|one|two|right|left|center|middle)\s+(?:(?:east|west|north|south)bound\s+|right\s+|left\s+|center\s+)?lanes?\b/i;
@@ -34,7 +35,7 @@ const resolvedClause=c=>!activeClause.test(c)&&(/\bno longer\b/i.test(c)||(/\bre
 const seasonalLine=/(?:for the winter|seasonal closure|closed for (?:the )?season)/i;
 export const isLocalClosure=line=>{const closed=noticeClauses(line).filter(c=>closedClause.test(c)&&!resolvedClause(c));return closed.length>0&&closed.every(localClause)};
 export function routeStatus(input){
- const lines=String(input).split(/\n|\.\s+(?=(?:the (?:rest area|office)|no traffic restrictions|chains are|is closed)\b)/i).filter(l=>!unresolvedTemplate(l)&&!/^\s*(?:the )?office (?:is )?closed\b(?!.*(?:traffic|highway|road|lanes?|routes?)\b)/i.test(l)),live=lines.flatMap(noticeClauses).filter(c=>!resolvedClause(c)),report=live.join('\n');
+ const lines=splitCaltransNoticeLines(input).flatMap(line=>line.split(/\.\s+(?=(?:the (?:rest area|office)|no traffic restrictions|chains are|is closed)\b)/i)).filter(l=>!unresolvedTemplate(l)&&!/^\s*(?:the )?office (?:is )?closed\b(?!.*(?:traffic|highway|road|lanes?|routes?)\b)/i.test(l)),live=lines.flatMap(noticeClauses).filter(c=>!resolvedClause(c)),report=live.join('\n');
  if(live.some(c=>/\b(?:no through traffic|(?:open only to|(?:access|traffic|travel) restricted to) (?:local traffic|residents|emergency vehicles)|(?:open|access) to (?:local traffic|residents|emergency vehicles) only|(?:all traffic|all vehicles|through traffic) (?:is |are )?(?:prohibited|not permitted)|(?:highway|road|mainline) (?:is )?impassable)\b/i.test(c)&&!/(?:ramp|connector|turnout|rest area)\b/i.test(c)))return 'closure';
  if(lines.filter(l=>!seasonalLine.test(l)).flatMap(noticeClauses).some(c=>closedClause.test(c)&&!resolvedClause(c)&&!localClause(c)&&!vehicleClause(c)))return 'closure';
  if(/\b(?:chains?|traction (?:devices?|tires?)|snow tires?)\b(?:(?!\b(?:not?|no longer)\b)[^.;\n]){0,60}?\brequired\b|chain control/i.test(report))return 'chains';
@@ -60,12 +61,12 @@ export function scopedRoadReport(id,body){
   if(title&&!/sierra|lake tahoe|northern california/i.test(title)){omitted++;continue}
   const rest=block.replace(/^\[[^\]]+\]\s*/,'');
   let direction='',notices=[],current='';
-  for(let line of rest.split(/\n+/).map(l=>l.trim()).filter(Boolean)){
+  for(let line of splitCaltransNoticeLines(rest).map(l=>l.trim()).filter(Boolean)){
    const dir=line.match(/^(\*\*For (?:Eastbound|Westbound|Northbound|Southbound) Traffic:)\s*/i);
    if(dir){if(current)notices.push({direction,text:current});current='';direction=dir[1];line=line.slice(dir[0].length);if(!line)continue}
    // Caltrans wraps notices mid-sentence (e.g. a Sacramento connector on one line,
    // 'is closed ...' on the next). A lowercase predicate continues that notice.
-   if((beginsNotice.test(line)||/^The /.test(line)&&(localFacility.test(line)||numberedLane.test(line)))&&current&&!/^is closed\b/.test(line)){notices.push({direction,text:current});current=''}
+   if((beginsNotice.test(line)||/^The /.test(line)&&(localFacility.test(line)||numberedLane.test(line)))&&current&&!wrappedRoadPredicate(line,current)){notices.push({direction,text:current});current=''}
    current+=(current?' ':'')+line;
   }
   if(current)notices.push({direction,text:current});
@@ -111,13 +112,13 @@ export function scopedReturnReport(id,body){
   }
   notice='';
  }
- for(const raw of String(body).split(/\n+|(?=\[(?:IN|BUSINESS|CAPITAL))/i)){
+ for(const raw of splitCaltransNoticeLines(body).flatMap(line=>line.split(/(?=\[(?:IN|BUSINESS|CAPITAL))/i))){
   let s=raw.trim();
   if(/^\[/.test(s)){flush();direction='';s=s.replace(/^\[[^\]]+\]\s*/, '')}
   const heading=s.match(/^(\*\*For (?:Eastbound|Westbound|Northbound|Southbound) Traffic:)\s*/i);
   if(heading){flush();direction=heading[1];s=s.slice(heading[0].length)}
   if(!s)continue;
-  if((beginsNotice.test(s)||/^The |^(?:I|US|SR)[- ]?\d+ /i.test(s)&&!/(?:of|at|from|to|near|on)$/i.test(notice))&&!/^is closed\b/.test(s))flush();
+  if((beginsNotice.test(s)||/^The |^(?:I|US|SR)[- ]?\d+ /i.test(s)&&!/(?:of|at|from|to|near|on)$/i.test(notice))&&!wrappedRoadPredicate(s,notice))flush();
   notice+=(notice?' ':'')+s;
  }
  flush();

@@ -87,3 +87,39 @@ test('browser and background do not promote a time-conflicted bulletin to a hold
  assert.match(ui.displayLabel,/Bulletin time conflict/);
  assert.doesNotMatch(ui.displayLabel,/Hold lifted/);
 });
+
+test('independent vehicle restriction and reopening in the actual Jan 1 bulletin stay separate in the scoped and historical report',async()=>{
+ const {scopedRoadReport,scopedReturnReport,routeStatus}=await import('../worker/road-scope.js');
+ const truck='Is closed to all tractor-semitrailer combinations from Applegate (Placer Co) to the Nevada State Line - Due to traction concerns';
+ const recorded=truck+' '+actual;
+ for(const source of [truck+'\n'+actual,recorded]){
+  const scoped=scopedRoadReport('80',source);
+  assert.equal(scoped.report,truck+'\n'+actual);
+  assert.equal(scoped.status,'advisory','truck restriction is not a passenger-car closure');
+  const flagged=flagBulletinClocks(scoped.report,seen);
+  assert.equal(flagged.report,truck+'\n'+bulletinClockPrefix+actual);
+  assert.equal(flagged.conflict,true);
+ }
+ const region='[IN THE NORTHERN CALIFORNIA AREA & SIERRA NEVADA]\n**For Westbound Traffic:\n';
+ const westValley='Is reopened from Davis to Vacaville at 0550 hrs on 1/1/27';
+ const scoped=scopedRoadReport('80',region+truck+'\n'+westValley);
+ assert.match(scoped.report,/Westbound Traffic/);
+ assert.doesNotMatch(scoped.report,/Davis|Vacaville/);
+ assert.equal(scoped.status,'advisory');
+ const valley=scopedReturnReport('80',region+truck+' '+westValley);
+ assert.equal(valley.report,'**For Westbound Traffic: '+westValley);
+ assert.doesNotMatch(valley.report,/Applegate|tractor/);
+ const fullClosure='Is closed from Colfax to Truckee';
+ assert.equal(routeStatus(fullClosure+' '+westValley),'closure');
+ const wrapped='The westbound connector to SR 20 (Nevada Co)\nIs reopened at 0550 hrs on 1/1/27';
+ assert.match(scopedRoadReport('80',wrapped).report,/connector to SR 20 \(Nevada Co\) Is reopened/);
+ assert.equal(routeStatus('Is closed from Colfax to Truckee - Expected to be reopened at 2113 hrs on 1/1/27'),'closure');
+ assert.equal(coverageOnly({status:'advisory',report:bulletinClockPrefix+recorded},{id:'80',status:'advisory',report:truck+'\n'+bulletinClockPrefix+actual}),true,'a correction of the legacy joined line must not trigger a second alert');
+ assert.equal(coverageOnly({status:'advisory',report:bulletinClockPrefix+recorded},{id:'80',status:'advisory',report:truck+'\n'+bulletinClockPrefix+actual.replace('2113','2213')}),false,'a different actual bulletin clock is not annotation only');
+ const app=page({now:'2027-01-02T20:00:00Z'});await app.settle();
+ const event={id:'compound-clock',road:'80',kind:'change',time:seen,previous_time:'2027-01-01T13:40:00Z',old_status:'closure',new_status:'chains',old_report:truck,report:'Caltrans QuickMap · R-2 at 24 checkpoints\n'+recorded,source:'https://quickmap.dot.ca.gov/'};
+ const lines=plain(app.run('eventChangeLines('+JSON.stringify(event)+')'));
+ assert.ok(lines.includes(bulletinClockPrefix+actual));
+ assert.ok(!lines.some(l=>l.startsWith('No longer listed')&&l.includes('tractor-semitrailer')),'the unchanged vehicle restriction must not appear to have disappeared');
+ assert.equal(app.run('coverageOnly('+JSON.stringify({status:'advisory',report:bulletinClockPrefix+recorded})+','+JSON.stringify({id:'80',status:'advisory',report:truck+'\n'+bulletinClockPrefix+actual})+')'),true);
+});
