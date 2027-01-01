@@ -16,21 +16,6 @@ const inventory={
  'SR-88':new Set([79546])
 };
 const excluded=new Set([79239,79241,79242,79243,79283,79284,79285,79286,79287,79288,79291,79306,79307,79308,79451,79462,79463,79464,79471,79537,79547,79548,79549,79569,79570,79571,79572,79573,79586,79587,79589,79593,79594]);
-// The Dec 31 9:30 AM PT official list added five US-50 sections east of
-// Fallon (the preceding segment ends at Sand Mountain). Exclude only these
-// reviewed identities AND exact endpoint labels; Reno is a dispatch region,
-// not the western Tahoe/Carson travel corridor. New or repurposed IDs still
-// require review instead of silently dropping a possible in-scope section.
-const reviewedEastUS50=new Map([
- [79631,'From Sand Mountain to SR-839'],
- [79632,'From SR-839 to SR-121'],
- [79633,'From SR-121 to Mile Marker CH-77'],
- [79634,'From Mile Marker CH-77 to Mile Marker CH-98'],
- [79635,'From Mile Marker CH-98 to Lander County Line'],
- // East-Carson segments were verified again at 3:52 PM PT; 511
- // rotated their IDs from 79679–79682 to 79861–79864. Exact route/endpoint
- // exclusion is recorded below, not the transient IDs.
-]);
 // Nevada 511 replaces IDs as a storm evolves. For verified corridor endpoint
 // pairs, classify by the exact roadway and normalized label rather than a
 // newly allocated row ID. Unknown pairs still require review.
@@ -85,6 +70,13 @@ const reviewedCorridorPairs=new Map([
  ['US-50|From US-50-ALT to Coleman Rd (Fallon, Nevada)',null],
  ['US-50|From Coleman Rd (Fallon, Nevada) to Sherman St (Fallon, Nevada)',null],
  ['US-50|Sherman St (Fallon, Nevada) to Sand Mountain',null],
+ // Previously reviewed east-of-Fallon geography persists even when the
+ // publisher reallocates IDs. Only these exact endpoint pairs are excluded.
+ ['US-50|From Sand Mountain to SR-839',null],
+ ['US-50|From SR-839 to SR-121',null],
+ ['US-50|From SR-121 to Mile Marker CH-77',null],
+ ['US-50|From Mile Marker CH-77 to Mile Marker CH-98',null],
+ ['US-50|From Mile Marker CH-98 to Lander County Line',null],
 ]);
 const arr=x=>Array.isArray(x)?x:[];
 const clean=x=>typeof x==='string'?x.replace(/<[^>]*>/g,' ').replace(/&nbsp;/gi,' ').replace(/&amp;/gi,'&').replace(/\s+/g,' ').trim():'';
@@ -110,7 +102,7 @@ function segmentScope(r){
  if(reviewedCorridorPairs.has(pair))return reviewedCorridorPairs.get(pair);
  const id=Number(r.id??r.DT_RowId);
  for(const [key,roster] of Object.entries(inventory))if(roster.has(id))return key;
- return excluded.has(id)||route==='US-50'&&reviewedEastUS50.get(id)===clean(r.description)?null:'review';
+ return excluded.has(id)?null:'review';
 }
 const allLanes=/\ball (?:\d+ )?(?:travel )?lanes (?:are )?(?:blocked|closed)\b/i;
 function closureScope(r){

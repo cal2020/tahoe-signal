@@ -678,7 +678,12 @@ export function nvSigns(route,body,now){
   if(!evidenceValid(observedAt,now,15)||Date.parse(observedAt)>now)continue;
   const place=evidenceText(r.name),direction=evidenceText(r.direction);
   const phases=[r.message,r.message2,r.message3].map(evidenceText).filter(Boolean);
-  const text=phases.join(' ');
+  const warning=/chain|snow|ice\b|icy|winter|truck|clos|block|hold|delay|wind|flood|crash|prohib|restrict|traction|tire|avalanche|fog|visibility/i;
+  // A standalone travel-time phase is not the route assignment of a
+  // separate warning. Preserve all displayed phases, but do not attach a
+  // generic I-580 winter warning to I-80 merely because another phase lists
+  // the travel time to I-80. A phase with warning wording is never discarded.
+  const text=phases.filter(phase=>!(/^TRAVEL TIMES?\b/i.test(phase)&&!warning.test(phase))).join(' ');
   const routePattern=route==='SR-88'?'(?:SR|NV|State Route|Highway|Hwy)[- ]?88':route.replace('-','[- ]?');
   const target=new RegExp('(?:^|[^A-Z0-9])'+routePattern+'(?![A-Z0-9])','i');
   // A nearby crossroad in a posting location is not the road on which
@@ -687,7 +692,7 @@ export function nvSigns(route,body,now){
   const roadway=route==='SR-88'&&new RegExp('^'+routePattern+'(?![A-Z0-9])','i').test(evidenceText(r.roadwayName))?evidenceText(r.roadwayName):'';
   const posted=new RegExp('^'+routePattern+'(?![A-Z0-9])','i').test(place)||!!roadway;
   const scope=scopedSign(route,place,text,direction);
-  if(!place||!(target.test(text)||!named&&posted)||scope==='outside'||!/chain|snow|ice\b|icy|winter|truck|clos|block|hold|delay|wind|flood|crash|prohib|restrict|traction|tire|avalanche|fog|visibility/i.test(text))continue;
+  if(!place||!(target.test(text)||!named&&posted)||scope==='outside'||!warning.test(text))continue;
   const postedCode=/^(?:I|US|SR|NV)[- ]?\d+(?:\s+\([^)]*\))?\s+([NSEW]B)\b/i.exec(place)?.[1]?.toUpperCase();
   const publishedDirection=direction==='Unknown'?'':direction,postedDirection={NB:'Northbound',SB:'Southbound',EB:'Eastbound',WB:'Westbound'}[postedCode];
   const directionConflict=!!postedDirection&&/^(?:Northbound|Southbound|Eastbound|Westbound)$/i.test(publishedDirection)&&postedDirection.toLowerCase()!==publishedDirection.toLowerCase();
