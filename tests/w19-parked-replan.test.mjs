@@ -116,3 +116,20 @@ test('W19 east coast NV-to-NV candidate checks the relevant NV highways and reta
  assert.deepEqual(get('kirkwood','rose','main','incline','village'),['SR-28','US-50','50','SR-431','89','88']);
  assert.equal(get('heavenly','kirkwood','village','incline','ca'),null);
 });
+test('W19 intentional shore change clears a stale still-focused delay control but background refresh preserves active edits',async()=>{
+ const {p}=await setup();
+ set(p,'alt','northstar:village');set(p,'altShore','emerald');set(p,'switch:delay','15');set(p,'altRoute','yes');
+ assert.equal(set(p,'altShore','incline'),true);
+ const values=plain(p.run(`(()=>{
+  const delay={dataset:{replan:'switch:delay'},value:'15'},route={dataset:{replan:'altRoute'},value:'yes'};
+  const root={querySelector:()=>({querySelector:s=>s==='[data-replan="decision"]'?{}:null,querySelectorAll:()=>[delay,route]})};
+  const old=document.activeElement;
+  Object.defineProperty(document,'activeElement',{configurable:true,value:delay});
+  try{
+   syncReplan(root);const background=delay.value;
+   syncReplan(root,false,'altShore');return {background,delay:delay.value,route:route.value};
+  }finally{Object.defineProperty(document,'activeElement',{configurable:true,value:old});}
+ })()`));
+ assert.deepEqual(values,{background:'15',delay:'',route:''});
+ assert.equal(p.run('replan.switch.delay'),'');
+});
