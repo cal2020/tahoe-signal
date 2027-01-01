@@ -1701,12 +1701,12 @@ function warningInterval(a,now=Date.now()){
  return {start:Number.isFinite(startTime)?(startTime>now?'Starts ':'Listed start ')+dateTime(start):'Hazard start not supplied',
   end:Number.isFinite(end)?'Until '+dateTime(a.ends):Number.isFinite(expires)?'Bulletin expires '+dateTime(a.expires)+' · hazard end unknown':'Hazard end and bulletin expiry unknown'};
 }
-function warningBulletinLink(a,label='Official bulletin'){
+function warningBulletinLink(a,label='Official bulletin',allowRawRecord=false){
  // An exact, validated NWS CAP record is useful even when no human-readable
  // bulletin URL exists; do not generate a guessed URL from an ID.
  let u;try{u=new URL(a.source)}catch{return ''}
  if(u.protocol!=='https:'||u.username||u.password||u.port)return '';
- if(u.hostname==='api.weather.gov'&&u.pathname.startsWith('/alerts/')&&u.pathname.length>8)return '<a class="textlink" target="_blank" rel="noopener" href="'+esc(a.source)+'">'+esc(label+' (NWS record)')+'</a>';
+ if(allowRawRecord&&u.hostname==='api.weather.gov'&&u.pathname.startsWith('/alerts/')&&u.pathname.length>8)return '<a class="textlink" target="_blank" rel="noopener" href="'+esc(a.source)+'">'+esc(label+' (NWS record)')+'</a>';
  if(['weather.gov','www.weather.gov','forecast.weather.gov','alerts.weather.gov'].includes(u.hostname))return wxLink(a.source,label);
  return '';
 }
@@ -1714,9 +1714,9 @@ function warningSummaryClock(rows,now=Date.now()){
  const bands=rows.map(a=>warningInterval(a,now)),unique=[...new Set(bands.map(a=>a.start))];
  return '<span class="wx-warn-start">'+esc(unique.length===1?unique[0]:'Different bulletin start times · see details')+'</span><span class="wx-warn-end">'+esc(bands[0]?.end||'Hazard end unknown')+'</span>';
 }
-function warningBulletinDetail(a,heading,amount='',extra='',pointLink=''){
+function warningBulletinDetail(a,heading,amount='',extra='',pointLink='',allowRawRecord=false){
  const period=warningInterval(a),reportedArea=a.area||a.areaDesc||(a.zones||[]).join(', ');
- const official=warningBulletinLink(a);
+ const official=warningBulletinLink(a,'Official bulletin',allowRawRecord);
  return '<section class="wx-warning-record"><strong>'+esc(heading)+'</strong>'+
   '<div class="wx-warning-metadata"><div><small>Published area</small><b>'+esc(reportedArea||'Area not supplied')+'</b></div><div><small>Issued</small><b>'+esc(dateTime(a.sent))+'</b></div><div><small>Hazard timing</small><b>'+esc(period.start)+'</b><b>'+esc(Number.isFinite(Date.parse(a.ends))?period.end:'Hazard end unknown')+'</b></div><div><small>Bulletin expires</small><b>'+esc(dateTime(a.expires))+'</b></div></div>'+
   (a.scopeConflict?wxSmall('NWS metadata lists '+(a.scopeConflict.metadataZones||[]).join(', ')+'; bulletin text lists '+(a.scopeConflict.narrativeZones||[]).join(', ')+'. Local applicability unverified.','wx-flag'):'')+extra+
@@ -1741,7 +1741,7 @@ function renderStormAlerts(data,failed=false){
  replaceLiveMarkup(el,note+coverage+(alerts.length?'<p class="wx-warning-check">Regional warning feed checked '+esc(dateTime(stamp))+' · regional scope, not a resort-specific forecast.</p>':'')+[...groups.values()].map(group=>{
   const a=group[0],title=a.event+(a.scopeConflict?' · scope disputed':'');
   const officeLink=wxLink(a.officeSource||'https://www.weather.gov/','NWS details');
-  return '<details class="wx-warn"><summary>'+esc(title)+'<span>'+esc(a.region||'NWS '+a.office)+'</span>'+warningSummaryClock(group)+(group.length>1?'<span>'+group.length+' NWS bulletins</span>':'')+'</summary>'+group.map(b=>warningBulletinDetail(b,'NWS '+(b.office||'')+(b.region?' · '+b.region:''))).join('')+officeLink+'</details>';
+  return '<details class="wx-warn"><summary>'+esc(title)+'<span>'+esc(a.region||'NWS '+a.office)+'</span>'+warningSummaryClock(group)+(group.length>1?'<span>'+group.length+' NWS bulletins</span>':'')+'</summary>'+group.map(b=>warningBulletinDetail(b,'NWS '+(b.office||'')+(b.region?' · '+b.region:''),'','','',true)).join('')+officeLink+'</details>';
  }).join(''));
 }
 function regionalWarningMarkup(data,failed=false){
@@ -1754,7 +1754,7 @@ function regionalWarningMarkup(data,failed=false){
    const office=g.source||('https://www.weather.gov/'+(g.office==='REV'?'rev':'sto')+'/');
    return '<div class="category-report"><h3>'+esc(g.label)+' · NWS '+esc(g.office)+'</h3>'+
     (g.unavailable?'<p class="notice">Some current NWS warning zones are unavailable. Verify with the official office before travel.</p>':'')+
-    (rows.length?rows.map(a=>'<details class="wx-warn"><summary>'+esc(a.event+(a.scopeConflict?' · scope disputed':''))+warningSummaryClock([a])+'</summary>'+warningBulletinDetail(a,'NWS '+g.office)+'</details>').join(''):g.unavailable||stale?'':g.alerts?.length?'<p class="notice">Previously returned bulletins have expired or their stated hazard window ended. Current warning status unverified until refresh.</p>':'<p>No matching active winter, avalanche or high-wind alerts returned for '+esc((g.zones||[]).join(', '))+'. This does not establish road or ski access.</p>')+wxLink(office,'Official NWS alerts')+'</div>';
+    (rows.length?rows.map(a=>'<details class="wx-warn"><summary>'+esc(a.event+(a.scopeConflict?' · scope disputed':''))+warningSummaryClock([a])+'</summary>'+warningBulletinDetail(a,'NWS '+g.office,'','','',true)+'</details>').join(''):g.unavailable||stale?'':g.alerts?.length?'<p class="notice">Previously returned bulletins have expired or their stated hazard window ended. Current warning status unverified until refresh.</p>':'<p>No matching active winter, avalanche or high-wind alerts returned for '+esc((g.zones||[]).join(', '))+'. This does not establish road or ski access.</p>')+wxLink(office,'Official NWS alerts')+'</div>';
   }).join('');
 }
 const nevadaSilent=g=>!g.unavailable&&g.segments.length>0&&g.segments.every(r=>r.status==='No Report'&&!(r.secondary||[]).length);
