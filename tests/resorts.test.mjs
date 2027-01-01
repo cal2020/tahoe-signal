@@ -143,7 +143,7 @@ test('month rollover preserves independently read December history without promo
  const {r,calls}=await read(now);assert.equal(r.relay.ok,false);assert.equal(r.relay.check.httpStatus,404);assert.equal(calls.filter(x=>x===prev).length,1);
  const history=r.relay.check.previousArchive;assert.equal(history.state,'report-read');assert.equal(history.source,prev);assert.equal(history.latestPublishedAt,'2027-01-01T03:00:00.000Z');assert.equal(history.lastText,'Parking lot full at 7 PM');
  const DB=database(),summary=await recordResortData({DB},{resorts:[r]},cfg);
- assert.deepEqual(summary.failed,['heavenly:operations']);assert.equal(summary.comparisonComplete,false);assert.equal(summary.changes,0);assert.equal(count(DB,'email_outbox'),0);
+ assert.deepEqual(summary.failed,['heavenly:operations']);assert.equal(summary.comparisonComplete,false);assert.equal(summary.changes,0);assert.equal(DB.sql.prepare('SELECT COUNT(*) n FROM email_outbox').get().n,0);
  assert.equal(DB.sql.prepare("SELECT COUNT(*) n FROM road_state WHERE road='resort:heavenly:relay'").get().n,0);
  assert.deepEqual(summary.operationsSourceChecks.heavenly.relay.previousArchive,history);
  const p=page();await p.settle();const markup=p.run('resortOperationsSourceMarkup('+JSON.stringify(summary.operationsSourceChecks.heavenly)+')');
