@@ -110,7 +110,9 @@ export function compareOperations(raw,app,now=Date.now()){
  const result=ids.map(id=>{
   const xml=id==='rose'?roseRead(raw?.roseXML):null,page=id==='rose'?rosePageRead(raw?.roseHTML):null;
   const d=Object.hasOwn(vail,id)?vailRead(raw?.[id],id):id==='rose'?[xml,page].filter(Boolean).sort((a,b)=>Date.parse(b.at)-Date.parse(a.at))[0]:palRead(raw?.pal,id);
-  const listed=reports.filter(x=>x.id===id),a=listed[0],common={id,sourceAt:d?.at??null,appAt:a?.issuedAt??null,sourceCurrent:!!d&&recent(d.at,now,7200000),appCurrent:!!a&&!a.stale&&!a.olderResponseAt&&recent(a.issuedAt,now,7200000)&&recent(a.observedAt,now,600000),...(a?.olderResponseAt?{olderResponseAt:a.olderResponseAt,newerIssuedAt:a.newerIssuedAt??null}:{}),...(id==='rose'&&a?.officialOperationSources?{appSourceChecks:a.officialOperationSources.map(({source,state,checkedAt,issuedAt,attempts,transportFailure,httpStatus})=>({source,state,checkedAt,issuedAt,attempts,transportFailure,httpStatus}))}:{})};
+  const listed=reports.filter(x=>x.id===id),a=listed[0],sourceAt=d?.at??null,appAt=a?.issuedAt??null;
+  const delta=Date.parse(appAt)-Date.parse(sourceAt),issueRelation=!Number.isFinite(delta)?'clock-unverified':delta>0?'independent-source-older':delta<0?'app-older':'same';
+  const common={id,sourceAt,appAt,appObservedAt:a?.observedAt??null,issueRelation,issueDifferenceMs:Number.isFinite(delta)?delta:null,sourceCurrent:!!d&&recent(d.at,now,7200000),appCurrent:!!a&&!a.stale&&!a.olderResponseAt&&recent(a.issuedAt,now,7200000)&&recent(a.observedAt,now,600000),...(a?.olderResponseAt?{olderResponseAt:a.olderResponseAt,newerIssuedAt:a.newerIssuedAt??null}:{}),...(id==='rose'&&a?.officialOperationSources?{appSourceChecks:a.officialOperationSources.map(({source,state,checkedAt,issuedAt,attempts,transportFailure,httpStatus})=>({source,state,checkedAt,issuedAt,attempts,transportFailure,httpStatus}))}:{})};
   if(!d)return {...common,state:'official-source-unavailable-or-invalid'};
   if(listed.length!==1||a.unavailable)return {...common,state:'app-report-missing-or-ambiguous'};
   if(a.source!==d.source)return {...common,state:'source-mismatch'};
@@ -148,15 +150,23 @@ export function compareOperations(raw,app,now=Date.now()){
  return {status:matched===ids.length&&!extras.length&&recent(app?.retrievedAt,now,600000)?'operations-listing-agreement-verified':'operations-listing-agreement-incomplete',scope:'Dated named lift and trail listings only; different issue times, stale reports, closure decisions and ski access remain distinct.',checkedAt:new Date(now).toISOString(),matched,total:ids.length,currentMatched:result.filter(x=>x.state==='matched-source'&&x.sourceCurrent&&x.appCurrent).length,extras,areas:result};
 }
 export async function checkLiveOperationsAgreement({fetcher=fetch,origin=ROOT,clock=Date.now}={}){
- const read=async url=>{try{const r=await fetcher(url,{signal:AbortSignal.timeout(25000),cache:'no-store',headers:{'user-agent':`TahoeSignalAudit/1.0 (${PUBLIC_ORIGIN})`,'cache-control':'no-cache'}});return r.ok?await r.text():null}catch{return null}};
+ let sourceReceipts=[];
+ const read=async(url,label)=>{
+  const receipt={label,startedAt:new Date(clock()).toISOString()};
+  try{const r=await fetcher(url,{signal:AbortSignal.timeout(25000),cache:'no-store',headers:{'user-agent':`TahoeSignalAudit/1.0 (${PUBLIC_ORIGIN})`,'cache-control':'no-cache'}});
+   if(!r.ok){sourceReceipts.push({...receipt,checkedAt:new Date(clock()).toISOString(),state:'source-unavailable',...(Number.isInteger(r.status)?{httpStatus:r.status}:{})});return null}
+   const body=await r.text();sourceReceipts.push({...receipt,checkedAt:new Date(clock()).toISOString(),state:'response-read'});return body;
+  }catch(e){sourceReceipts.push({...receipt,checkedAt:new Date(clock()).toISOString(),state:'source-unavailable',transportFailure:e?.name==='TimeoutError'?'timeout':e?.name==='AbortError'?'aborted':'network-error'});return null}
+ };
  const parsed=s=>{try{return JSON.parse(s)}catch{return null}};
- async function readPal(){const c=parsed(await read('https://v4.mtnfeed.com/resorts/palisades-tahoe.json'));if(!c?.resortIds?.includes(61)||!c.bearerToken)return null;const u=new URL('https://mtnpowder.com/feed/v3.json');u.searchParams.set('bearer_token',c.bearerToken);u.searchParams.append('resortId[]','61');return parsed(await read(u.href))}
+ async function readPal(){const c=parsed(await read('https://v4.mtnfeed.com/resorts/palisades-tahoe.json','palisades-configuration'));if(!c?.resortIds?.includes(61)||!c.bearerToken)return null;const u=new URL('https://mtnpowder.com/feed/v3.json');u.searchParams.set('bearer_token',c.bearerToken);u.searchParams.append('resortId[]','61');return parsed(await read(u.href,'palisades-operations'))}
  // The publisher can issue a new timestamp between two otherwise identical
  // listings. Retry the entire independent pair once, only for clock-only
  // disagreement. Never combine observations across attempts or use tolerance.
  const attempts=[];let result;
  for(let attempt=0;attempt<2;attempt++){
-  const [kirkwood,heavenly,northstar,roseXML,roseHTML,pal,app]=await Promise.all([read(vail.kirkwood[0]),read(vail.heavenly[0]),read(vail.northstar[0]),read(rose),read(rosePage),readPal(),read(origin+'/api/lift-terrain')]);
+  sourceReceipts=[];
+  const [kirkwood,heavenly,northstar,roseXML,roseHTML,pal,app]=await Promise.all([read(vail.kirkwood[0],'kirkwood'),read(vail.heavenly[0],'heavenly'),read(vail.northstar[0],'northstar'),read(rose,'rose-xml'),read(rosePage,'rose-html'),readPal(),read(origin+'/api/lift-terrain','app-lift-terrain')]);
   result=compareOperations({kirkwood,heavenly,northstar,roseXML,roseHTML,pal},parsed(app),clock());
   // A later agreement on a lower publication clock is still a rollback,
   // not successful recovery. Retain exact clocks from the prior complete
@@ -179,7 +189,7 @@ export async function checkLiveOperationsAgreement({fetcher=fetch,origin=ROOT,cl
    result={...result,areas,matched,currentMatched:areas.filter(a=>a.state==='matched-source'&&a.sourceCurrent&&a.appCurrent).length,
     status:matched===ids.length&&result.status==='operations-listing-agreement-verified'?'operations-listing-agreement-verified':'operations-listing-agreement-incomplete'};
   }
-  attempts.push({checkedAt:result.checkedAt,status:result.status,matched:result.matched,currentMatched:result.currentMatched,extras:result.extras,areas:result.areas});
+  attempts.push({checkedAt:result.checkedAt,status:result.status,matched:result.matched,currentMatched:result.currentMatched,extras:result.extras,areas:result.areas,sourceReceipts:sourceReceipts.slice().sort((a,b)=>a.label.localeCompare(b.label))});
   const clockOnly=!result.extras.length&&result.areas.some(a=>['different-source-issue','older-response'].includes(a.state))&&result.areas.every(a=>a.state==='matched-source'||(a.valuesMatch===true&&a.sourceCurrent&&(a.state==='different-source-issue'&&a.appCurrent||a.state==='older-response'&&Number.isFinite(Date.parse(a.newerIssuedAt)))));
   if(!clockOnly)break;
  }

@@ -1212,3 +1212,23 @@ test('supplemental NV-88 known extent is verified only by the exact currently li
  assert.equal(absent.approach88.inventoryCoverage.retained,1);
  assert.equal(roadSnapshot([],{points:[]},{incidents:[]},absent).coverage.approach88.restrictionsVerified,false);
 });
+
+test('Caltrans alternate encodings agree on unordered station conditions and temperatures without suppressing genuine differences',async()=>{
+ const raw=values=>({data:[{rwis:{index:'2',inService:'true',recordTimestamp:{recordDate:'2026-12-28',recordTime:'18:03:04'},location:{locationName:'50EB at Riverton Barn',route:'US-50',latitude:'38.77388',longitude:'-120.47116'},rwisData:{pavementSensorData:{essPavementSensorTable:values.map(([status,temp])=>({essPavementSensorEntry:{essSurfaceStatus:String(status),essPavementSensorError:'2',essSurfaceTemperature:String(temp)}}))}}}}]});
+ const head='index,recordDate,recordTime,locationName,longitude,latitude,route,inService,essSurfaceStatus.1,essPavementSensorError.1,essSurfaceTemperature.1,essSurfaceStatus.2,essPavementSensorError.2,essSurfaceTemperature.2';
+ const row=(status)=>head+'\n2,2026-12-28,18:03:04,50EB at Riverton Barn,-120.47116,38.77388,US-50,true,'+status+',2,10,4,2,16';
+ const get=status=>fetchRoadPavement(async url=>{if(url.includes('/d3/'))return raw([[4,16],[5,10]]);throw Error('unavailable')},async url=>{if(url.includes('/d3/')&&url.endsWith('.csv'))return row(status);throw Error('unavailable')},null,now,[]);
+ let d=await get(5);assert.equal(d.coverage.current,1);assert.deepEqual(new Set(d.points[0].conditions),new Set(['Wet','Trace moisture']));assert.deepEqual(new Set(d.points[0].surfaceF),new Set([33.8,34.9]));
+ d=await get(3);assert.equal(d.coverage.current,0);assert.equal(d.points[0].reason,'source disagreement');
+});
+test('malformed direct CSV/TXT is not a successful partial inventory, and future pavement clocks are withheld',async()=>{
+ const {readRwisDelimited}=await import('../worker/rwis-delimited.js');
+ const fields=['index','locationName','route'];
+ assert.deepEqual(readRwisDelimited('index,locationName,route\r\n1,"Station ""A"", east\nside",I-80\r\n',fields),[{index:'1',locationName:'Station "A", east\nside',route:'I-80'}]);
+ for(const bad of ['index,locationName,route\n1,A,I-80\n2,B','index,locationName,route,route\n1,A,I-80,I-80','index,locationName,route\n1,"A"x,I-80'])assert.throws(()=>readRwisDelimited(bad,fields));
+ assert.throws(()=>readRwisDelimited('index\ufffdlocationName\ufffdroute\n1\ufffdB',fields,true));
+ const d=await fetchRoadPavement(fail,async url=>{if(url.includes('/d3/')&&url.endsWith('.csv'))return csv+'\n2,truncated';throw Error('unavailable')},null,now,[]);
+ assert.equal(d.districts[0].unavailable,true);assert.equal(d.districts[0].sources.find(x=>x.url.endsWith('.csv')).available,false);assert.equal(d.coverage.current,0);
+ const future=csv.replace('18:03:04','18:08:04'),r=pavementEvidence(future,3,'https://cwwp2.dot.ca.gov/data/d3/rwis/rwisStatusD03.csv',now).find(p=>p.name.includes('Riverton'));
+ assert.equal(r.stale,true);assert.equal(r.reason,'future source time');assert.deepEqual(r.surfaceF,[]);
+});

@@ -115,3 +115,18 @@ test('a repeat with different values and older clocks retains the rollback as un
  assert.equal(result.attempts[0].areas[0].state,'different-source-issue');
  assert.equal(result.matched,5);assert.equal(result.status,'operations-listing-agreement-incomplete');
 });
+
+test('independent issue direction and sanitized transport receipt are retained without qualifying mismatched values as current agreement',async()=>{
+ const app=make();app.reports[0].issuedAt='2026-12-31T14:45:00.000Z';
+ const a=compareOperations(raw,app,now).areas[0];
+ assert.equal(a.issueRelation,'independent-source-older');assert.equal(a.issueDifferenceMs,32000);assert.equal(a.appObservedAt,new Date(now).toISOString());assert.equal(a.state,'different-source-issue');
+ const result=await checkLiveOperationsAgreement({fetcher:async url=>{
+  const p=new URL(url);if(p.hostname==='www.kirkwood.com')return {ok:false,status:403};
+  const v=p.pathname==='/api/lift-terrain'?JSON.stringify(app):p.hostname==='www.skiheavenly.com'?raw.heavenly:p.hostname==='www.northstarcalifornia.com'?raw.northstar:p.hostname==='v4.mtnfeed.com'?JSON.stringify({resortIds:[61],bearerToken:'fixture-secret'}):p.hostname==='mtnpowder.com'?JSON.stringify(raw.pal):p.pathname==='/snow-report/'?raw.roseHTML:raw.roseXML;
+  return {ok:true,text:async()=>v};
+ },clock:()=>now});
+ assert.equal(result.attempts.length,1);assert.equal(result.status,'operations-listing-agreement-incomplete');
+ const receipts=result.attempts[0].sourceReceipts;
+ assert.equal(receipts.length,8);assert.deepEqual(receipts.find(r=>r.label==='kirkwood'),{label:'kirkwood',startedAt:new Date(now).toISOString(),checkedAt:new Date(now).toISOString(),state:'source-unavailable',httpStatus:403});
+ assert.ok(!JSON.stringify(receipts).includes('fixture-secret'));assert.ok(!JSON.stringify(receipts).includes('https://'));
+});

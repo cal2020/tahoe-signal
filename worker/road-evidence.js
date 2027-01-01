@@ -1,3 +1,4 @@
+import {readRwisDelimited} from './rwis-delimited.js';
 import {sourceTransportFailure} from './source-check.js';
 import {avalancheScopeConflict} from './nws-alert-scope.js';
 // Independent evidence layers. A weather station, traffic event or receipt time
@@ -964,27 +965,10 @@ export async function fetchNVEvidence(fetchJSON,db=null,now=Date.now(),developer
 // Read the raw NTCIP fields from either encoding. Use the same strict status
 // decoder as the map. Tenths of °C, never substitute air for surface readings.
 function evidenceCSV(text,delimited=false){
- const line=s=>{
-  const fields=[];let cell='',quote=false;
-  for(let i=0;i<s.length;i++){
-   if(s[i]==='"'){
-    if(quote&&s[i+1]==='"'){cell+='"';i++}else quote=!quote;
-   }else if(s[i]===','&&!quote){fields.push(cell.trim());cell=''}else cell+=s[i];
-  }
-  if(quote)throw Error('Invalid CSV');
-  fields.push(cell.trim());return fields;
- };
- const decode=delimited?s=>s.split(/[\u00ff\ufffd]/).map(x=>x.trim()):line;
- const lines=String(text).trim().split(/\r?\n/),header=decode(lines.shift());
- if(!['index','recordDate','recordTime','locationName','longitude','latitude','route','inService','essSurfaceStatus.1','essPavementSensorError.1'].every(k=>header.includes(k)))throw Error('Invalid RWIS CSV');
- const data=[];
- for(const row of lines.map(decode)){
-  if(row.length!==header.length)continue;
-  const v=Object.fromEntries(header.map((k,i)=>[k,row[i]]));
+ const data=readRwisDelimited(text,['index','recordDate','recordTime','locationName','longitude','latitude','route','inService','essSurfaceStatus.1','essPavementSensorError.1'],delimited).map(v=>{
   const sensors=Array.from({length:8},(_,i)=>({essPavementSensorEntry:{essSurfaceStatus:v['essSurfaceStatus.'+(i+1)],essSurfaceTemperature:v['essSurfaceTemperature.'+(i+1)],essPavementSensorError:v['essPavementSensorError.'+(i+1)]}}));
-  data.push({rwis:{index:v.index,inService:v.inService,recordTimestamp:{recordDate:v.recordDate,recordTime:v.recordTime,recordEpoch:v.recordEpoch},location:{route:v.route,locationName:v.locationName,latitude:v.latitude,longitude:v.longitude,direction:v.direction},rwisData:{
-   humidityPrecipData:{essPrecipSituation:v.essPrecipSituation},pavementSensorData:{essPavementSensorTable:sensors},temperatureData:{essTemperatureSensorTable:[{essTemperatureSensorEntry:{essAirTemperature:v['essAirTemperature.1']}}]}}}});
- }
+  return {rwis:{index:v.index,inService:v.inService,recordTimestamp:{recordDate:v.recordDate,recordTime:v.recordTime,recordEpoch:v.recordEpoch},location:{route:v.route,locationName:v.locationName,latitude:v.latitude,longitude:v.longitude,direction:v.direction},rwisData:{humidityPrecipData:{essPrecipSituation:v.essPrecipSituation},pavementSensorData:{essPavementSensorTable:sensors},temperatureData:{essTemperatureSensorTable:[{essTemperatureSensorEntry:{essAirTemperature:v['essAirTemperature.1']}}]}}}};
+ });
  return {data};
 }
 // When both main encodings lag, the public XML feed may have a newer sample.
@@ -1020,7 +1004,7 @@ export function pavementEvidence(body,district,source,now=Date.now(),includeInac
   const sensors=(raw.pavementSensorData?.essPavementSensorTable||[]).map(x=>x.essPavementSensorEntry).filter(x=>x&&String(x.essPavementSensorError)==='2');
   const surfaceF=p.unavailable?[]:[...new Set(sensors.filter(s=>/^([3-9]|1[0-4])$/.test(s.essSurfaceStatus)).map(s=>pavementF(s.essSurfaceTemperature)).filter(Number.isFinite))];
   const airF=p.stale?null:pavementF(raw.temperatureData?.essTemperatureSensorTable?.[0]?.essTemperatureSensorEntry?.essAirTemperature);
-  const reason=!p.observedAt?'invalid time':p.stale?'expired':!sensors.length?'sensor error':p.unavailable?'no surface status':null;
+  const reason=!p.observedAt?'invalid time':Date.parse(p.observedAt)>now+60000?'future source time':p.stale?'expired':!sensors.length?'sensor error':p.unavailable?'no surface status':null;
   return {...p,district,source,direction:r.location.direction||null,airF,surfaceF,reason,hardwareFault:!sensors.length,key:[district,p.route,p.name,p.lat,p.lon].join(':')};
  }));
 }
@@ -1120,7 +1104,7 @@ export async function fetchRoadPavement(fetchJSON,fetchText,db=null,now=Date.now
     merged.set(p.key,{...existing,conditions:[],surfaceF:[],unavailable:true,reason:'source disagreement'});continue;
    }
    if(!existing||!existing.observedAt||Date.parse(p.observedAt)>Date.parse(existing.observedAt)||p.observedAt===existing.observedAt&&existing.unavailable&&!p.unavailable)merged.set(p.key,p);
-   else if(existing.observedAt===p.observedAt&&!existing.unavailable&&!p.unavailable&&JSON.stringify([existing.conditions,existing.surfaceF])!==JSON.stringify([p.conditions,p.surfaceF])){
+   else if(existing.observedAt===p.observedAt&&!existing.unavailable&&!p.unavailable&&JSON.stringify([existing.conditions.slice().sort(),existing.surfaceF.slice().sort((a,b)=>a-b)])!==JSON.stringify([p.conditions.slice().sort(),p.surfaceF.slice().sort((a,b)=>a-b)])){
     merged.set(p.key,{...existing,conditions:[],surfaceF:[],unavailable:true,reason:'source disagreement'});
    }
   }

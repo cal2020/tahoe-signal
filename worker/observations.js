@@ -1,3 +1,4 @@
+import {readRwisDelimited} from './rwis-delimited.js';
 import {avalancheScopeConflict} from './nws-alert-scope.js';
 import {pointZoneReader} from './nws-point-receipts.js';
 import {checkpointTime,mapFresh,checkpointInRoadScope} from './road-policy.js';
@@ -395,7 +396,7 @@ export function parsePavement(body,now=Date.now(),includeInactive=false){
    if(candidates.length===1)at=candidates[0];
    else if(candidates.includes(epoch))at=epoch;
   }
-  const fresh=Number.isFinite(at)&&now-at<=30*60000&&at<=now+300000;
+  const fresh=Number.isFinite(at)&&now-at<=30*60000&&at<=now+60000;
   // Preserve explicit service inventory without interpreting a probe value
   // or air reading from an inactive or unverified instrument.
   if(String(r.inService)!=='true')return {id:r.index,route:loc.route,name:loc.locationName,lat:Number(loc.latitude),lon:Number(loc.longitude),observedAt:Number.isFinite(at)?new Date(at).toISOString():null,conditions:[],precipitation:null,stale:!fresh,unavailable:true,serviceState:String(r.inService)==='false'?'out-of-service':'unverified'};
@@ -407,9 +408,7 @@ export function parsePavement(body,now=Date.now(),includeInactive=false){
 }
 // CSV is the same official feed in another encoding; some district JSON is malformed.
 export function parsePavementCSV(text,now=Date.now()){
- const lines=String(text).trim().split(/\r?\n/),csvLine=line=>{const fields=[];let v='',quoted=false;for(let i=0;i<line.length;i++){const c=line[i];if(c==='"'){if(quoted&&line[i+1]==='"'){v+='"';i++}else quoted=!quoted}else if(c===','&&!quoted){fields.push(v);v=''}else v+=c}if(quoted)throw Error('Invalid CSV row');fields.push(v);return fields};
- const header=csvLine(lines.shift()||'').map(x=>x.trim());if(!['index','recordDate','recordTime','locationName','longitude','latitude','route','inService','essPrecipSituation','essSurfaceStatus.1','essPavementSensorError.1'].every(x=>header.includes(x)))throw Error('Invalid RWIS CSV header');
- const data=lines.map(csvLine).filter(r=>r.length===header.length).map(r=>{const v=Object.fromEntries(header.map((k,i)=>[k,r[i].trim()]));return {rwis:{index:v.index,inService:v.inService,recordTimestamp:{recordDate:v.recordDate,recordTime:v.recordTime,recordEpoch:v.recordEpoch},location:{route:v.route,locationName:v.locationName,latitude:v.latitude,longitude:v.longitude},rwisData:{humidityPrecipData:{essPrecipSituation:v.essPrecipSituation},pavementSensorData:{essPavementSensorTable:Array.from({length:8},(_,i)=>({essPavementSensorEntry:{essSurfaceStatus:v['essSurfaceStatus.'+(i+1)],essPavementSensorError:v['essPavementSensorError.'+(i+1)]}}))}}}}});
+ const data=readRwisDelimited(text,['index','recordDate','recordTime','locationName','longitude','latitude','route','inService','essPrecipSituation','essSurfaceStatus.1','essPavementSensorError.1']).map(v=>({rwis:{index:v.index,inService:v.inService,recordTimestamp:{recordDate:v.recordDate,recordTime:v.recordTime,recordEpoch:v.recordEpoch},location:{route:v.route,locationName:v.locationName,latitude:v.latitude,longitude:v.longitude},rwisData:{humidityPrecipData:{essPrecipSituation:v.essPrecipSituation},pavementSensorData:{essPavementSensorTable:Array.from({length:8},(_,i)=>({essPavementSensorEntry:{essSurfaceStatus:v['essSurfaceStatus.'+(i+1)],essPavementSensorError:v['essPavementSensorError.'+(i+1)]}}))}}}}));
  return parsePavement({data},now);
 }
 export async function fetchPavement(fetchJSON,fetchText){

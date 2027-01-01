@@ -66,3 +66,34 @@ test('same-clock station service disagreement cannot validate an otherwise match
  const uncertain=check(p,[{format:'json',rows:[{...direct[0],inService:null}]}]);
  assert.equal(uncertain.rows[0].state,'source-service-unverified-disclosed');assert.equal(uncertain.sourceServiceUnverifiedDisclosed,1);
 });
+
+test('independent current direct observation requires reconciliation when the app is missing or older, without granting a coverage pass',()=>{
+ const missing={...point,observedAt:null,stale:true,unavailable:true,conditions:[],surfaceF:[],reason:'station missing from latest lists'};
+ for(const p of [missing,{...missing,observedAt:'2026-12-31T21:00:00.000Z'}]){
+  const r=check(p);
+  assert.equal(r.rows[0].sourceState,'current-direct-candidate');
+  assert.equal(r.rows[0].latestSourceAt,stamp);
+  assert.equal(r.rows[0].state,'unavailable-needs-reconciliation');
+  assert.equal(r.currentVerified,0);
+ }
+ const error={...direct[0],probes:[{essPavementSensorError:'4',essSurfaceStatus:'4',essSurfaceTemperature:'16'}]};
+ const fault=check(missing,[{format:'json',rows:[error]}]);
+ assert.equal(fault.rows[0].sourceState,'sensor-error');assert.deepEqual(fault.rows[0].sourceSensorErrorCodes,['4']);assert.equal(fault.rows[0].state,'unavailable-disclosed');
+ const disagreement=check(missing,[{format:'json',rows:direct},{format:'csv',rows:[error]}]);
+ assert.equal(disagreement.rows[0].sourceState,'probe-disagreement');assert.equal(disagreement.currentVerified,0);
+ const inactive=check(missing,[{format:'json',rows:direct},{format:'csv',rows:[{...direct[0],inService:false,at:Date.parse(stamp)+60000}]}]);
+ assert.equal(inactive.rows[0].sourceState,'out-of-service');assert.equal(inactive.rows[0].state,'unavailable-disclosed');
+ const older=check({...missing,hardwareState:{observedAt:'2026-12-31T21:34:00.000Z',status:'fault'}});
+ assert.equal(older.rows[0].sourceState,'current-direct-candidate');assert.equal(older.rows[0].state,'unavailable-disclosed');
+});
+test('direct CSV and TXT inventory must not silently drop malformed rows or treat malformed quoting as a valid listing',()=>{
+ const header='locationName,route,latitude,longitude,recordDate,recordTime,inService,essSurfaceStatus.1,essPavementSensorError.1,essSurfaceTemperature.1';
+ const row='"Hwy 80 at Blue Canyon, ""east""\nside",I-80,39.2834,-120.7031,2026-12-31,13:30:00,true,4,2,16';
+ const body=header+'\r\n'+row+'\r\n';
+ const r=directRows(body,'csv');assert.equal(r.length,1);assert.equal(r[0].name,'Hwy 80 at Blue Canyon, "east"\nside');assert.equal(check(point,[{format:'csv',rows:r}]).currentVerified,1);
+ for(const bad of [body+'missing,row',body.replace('"Hwy','"Hwy"oops'),header+',route\n'+row+',I-80',body+'one,two,three,four,five,six,seven,eight,nine,ten,eleven']){
+  assert.throws(()=>directRows(bad,'csv'));
+ }
+ const text=header.replaceAll(',','\ufffd')+'\n'+header.replaceAll(',','\ufffd')+'\nshort\ufffdrow';
+ assert.throws(()=>directRows(text,'txt'));
+});
