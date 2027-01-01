@@ -54,3 +54,42 @@ test('D03 official timestamp parser delivers a scheduled, not started, full main
  const raw={data:[{lcs:{index:'fixture',recordTimestamp:{recordEpoch:epoch(now)},location:{travelFlowDirection:'East',begin:endpoint('begin'),end:endpoint('end')},closure:{facility:'Mainline',typeOfClosure:'Full',typeOfWork:'Snow Removal',estimatedDelay:'Not Reported',closureTimestamp:{closureStartEpoch:epoch(start),closureEndEpoch:epoch(end),isClosureEndIndefinite:'false'},code1097:{isCode1097:'false'},code1098:{isCode1098:'false'},code1022:{isCode1022:'false'}}}}]};
  const d=parseLaneClosures(raw,3,clock);assert.equal(d.rows[0].status,'planned');assert.equal(d.rows[0].scheduledStart,start.replace('Z','.000Z'));assert.equal(d.rows[0].startedAt,null);
 });
+
+test('D03 unreviewed full-closure candidates withhold ski estimates; manual review is not a route clearance',async()=>{
+ const p=await planner();data(p,feed());
+ let q=get(p);assert.equal(q.reviewNeeded,true);assert.equal(q.reviewed,false);assert.equal(q.withhold,true);
+ let markup=p.run("timedClosureMarkup(dayPlanToday(),['80','267'])");
+ assert.match(markup,/Full-closure candidates remain unreviewed/);assert.match(markup,/Donner Summit/);
+ assert.match(markup,/before the relevant junction/);assert.match(markup,/Your route review/);
+ assert.doesNotMatch(p.run("skiBudget(dayPlanToday(),['80','267'])"),/maximum ski window|Estimated first ride/);
+ assert.equal(p.run("tripWorkspaceChange('closureReview','invented')"),false);
+ assert.equal(p.run("tripWorkspaceChange('closureReview',timedClosureCheck(dayPlanToday(),['80','267']).reviewKey)"),true);
+ q=get(p);assert.equal(q.reviewed,true);assert.equal(q.withhold,false);
+ assert.match(p.run("timedClosureMarkup(dayPlanToday(),['80','267'])"),/manual assessment, not confirmed passage/);
+ // Repeated receipt time and order changes are not changed closures.
+ data(p,feed([{...row,recordedAt:'2026-12-31T12:59:00Z'}]));assert.equal(get(p).reviewed,true);
+ // Schedule, location, selected-trip time or a new candidate invalidates the review.
+ data(p,feed([{...row,scheduledStart:'2026-12-31T15:30:00Z'}]));assert.equal(get(p).withhold,true);assert.equal(get(p).reviewed,false);
+ data(p,feed());assert.equal(get(p).reviewed,true);
+ p.run("tripWorkspaceChange('delay','30')");assert.equal(get(p).reviewed,false);assert.equal(get(p).withhold,true);
+ data(p,feed());select(p);p.run("tripWorkspaceChange('cross','105')");q=get(p);assert.equal(q.official,'intersects');assert.equal(q.withhold,true);
+ markup=p.run("timedClosureMarkup(dayPlanToday(),['80','267'])");
+ assert.match(markup,/8:15 AM PT/);assert.match(markup,/entered times, not a live or historical full-route ETA/);
+ assert.match(markup,/Stop before the relevant junction/);assert.match(markup,/Caltrans Lane Closure System/);
+ // The separate crossing calculation can be used without a full lot ETA;
+ // the complete ski-time budget still cannot be calculated.
+ p.run("tripBudget.drive=''");assert.equal(get(p).official,'intersects');
+ assert.doesNotMatch(p.run("skiBudget(dayPlanToday(),['80','267'])"),/maximum ski window|Estimated first ride/);
+});
+
+test('selecting an earlier crossing never silently clears a second closure candidate',async()=>{
+ const p=await planner();const other={...row,id:'second',from:'Baxter',to:'Colfax',scheduledStart:'2026-12-31T15:45:00Z'};
+ data(p,feed([row,other]));select(p);p.run("tripWorkspaceChange('cross','105')");
+ assert.equal(get(p).official,'before');assert.equal(get(p).reviewNeeded,true);assert.equal(get(p).withhold,true);
+ assert.match(p.run("timedClosureMarkup(dayPlanToday(),['80','267'])"),/Baxter.*Colfax/);
+ assert.equal(p.run("tripWorkspaceChange('closureReview',timedClosureCheck(dayPlanToday(),['80','267']).reviewKey)"),true);
+ assert.equal(get(p).withhold,false);assert.equal(get(p).reviewed,true);
+ data(p,feed([other,row]));assert.equal(get(p).reviewed,true);
+ data(p,feed([row,{...other,status:'active'}]));assert.equal(get(p).reviewed,false);assert.equal(get(p).withhold,true);
+ p.run("tripWorkspaceChange('area','heavenly')");assert.equal(p.run('tripBudget.closureReview'),'');assert.equal(p.run('tripBudget.closureChoice'),'');
+});
