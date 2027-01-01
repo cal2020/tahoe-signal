@@ -38,7 +38,13 @@ export function compareResortReceipts(legacy,modern){
 }
 export async function checkLiveResortReceipts(origin='https://ridgepop.com',fetcher=fetch){
  const read=async path=>{const r=await fetcher(origin+'/api/'+path,{signal:AbortSignal.timeout(25000),cache:'no-store'});if(!r.ok)throw Error('HTTP '+r.status);return r.json()};
- const legacy=await read('monitor/resorts'),modern=await read('lift-terrain'),monitor=await read('monitor/latest'),version=await read('version');
- return {checkedAt:new Date().toISOString(),build:version.build,...compareResortReceipts(legacy,modern),monitorFinished:monitor.lastRun?.finished,gaps:monitor.lastRun?.resortGaps,checks:monitor.lastRun?.resortSourceChecks};
+ const version=await read('version'),legacy=await read('monitor/resorts'),modern=await read('lift-terrain'),monitor=await read('monitor/latest');
+ let buildAfter=null;try{buildAfter=(await read('version'))?.build??null}catch{}
+ const buildStable=!!version?.build&&buildAfter===version.build,comparison=compareResortReceipts(legacy,modern);
+ return {status:!buildStable?'resort-receipt-build-unverified':comparison.matched===comparison.total?'resort-receipt-agreement-verified':'resort-receipt-agreement-incomplete',checkedAt:new Date().toISOString(),build:version?.build??null,buildAfter,buildStable,...comparison,monitorFinished:monitor.lastRun?.finished,gaps:monitor.lastRun?.resortGaps,checks:monitor.lastRun?.resortSourceChecks};
 }
-if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href)console.log(JSON.stringify(await checkLiveResortReceipts(),null,2));
+if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
+ const args=process.argv.slice(2);if(args.some(x=>x!=='--require-complete')||args.length>1)throw Error('Unknown resort receipt audit option');
+ const result=await checkLiveResortReceipts();console.log(JSON.stringify(result));
+ if(!result.buildStable||args.includes('--require-complete')&&result.status!=='resort-receipt-agreement-verified')process.exitCode=1;
+}

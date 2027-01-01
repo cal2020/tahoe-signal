@@ -265,3 +265,22 @@ test('all eighteen bootstrap mappings have exact coordinates and grid identity i
  assert.deepEqual(['base','mid','upper'].map(b=>zone('palisades',b)),['CAZ072','CAZ133','CAZ133']);
  const expired=pointZoneReader(null,fail,now+8*86400000,ps);await assert.rejects(expired(ps[0]));
 });
+
+test('independent original-warning audit compares exact WSW issue, scoped VTEC and named clause, and detects rolling index change',async()=>{
+ const {compareArchivedWarning,checkOriginalWarnings}=await import('../scripts/live-original-warning-agreement.mjs');
+ const o=originalWinterOutlook([archiveParse()],archiveRef,'CAZ072',now),report={event:{...archiveRef,currentVerified:true},originalRegionalOutlook:o,originalRegionalZone:'https://api.weather.gov/zones/forecast/CAZ072'};
+ assert.equal(compareArchivedWarning(report,archiveReno,now),'matched-original-regional-warning');
+ assert.equal(compareArchivedWarning(report,archiveReno.replace('6 to 9','6 to 8'),now),'text-mismatch');
+ assert.equal(compareArchivedWarning(report,bulletin,now),'archive-index-no-longer-exact');
+ assert.equal(compareArchivedWarning(report,archiveReno.replace('CAZ072-NVZ002','CAZ074-NVZ002'),now),'identity-or-window-mismatch');
+ assert.equal(compareArchivedWarning({...report,event:{...report.event,currentConflict:true}},archiveReno,now),'identity-or-window-mismatch');
+ assert.equal(compareArchivedWarning({...report,event:null,priorSnowWarnings:[{...archiveRef,ends:archiveRef.end,zone:report.originalRegionalZone}]},archiveReno,now),'matched-original-regional-warning');
+ assert.equal(compareArchivedWarning(report,null,now),'source-unavailable');
+ const reads=[];
+ const r=await checkOriginalWarnings({origin:'https://fixture.test',clock:()=>now,fetcher:async url=>{
+  reads.push(url);if(url===o.source)return new Response('<html><pre>'+archiveReno+'</pre></html>');
+  const band=url.endsWith('storm-brief')?'upper':url.split('-').at(-1);
+  return Response.json({band,retrievedAt:new Date(now).toISOString(),reports:forecastPoints(band).map(p=>({...p,...report}))});
+ }});
+ assert.equal(r.matched,18);assert.equal(r.independentAlertRequests,0);assert.equal(r.independentArchiveRequests,1);assert.equal(reads.length,4);
+});
