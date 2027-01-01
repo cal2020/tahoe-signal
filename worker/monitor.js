@@ -293,7 +293,7 @@ async function recentMonitorChanges(db){
    const c=d?.resorts?.sourceChecks?.[id];
    if(!c||!['report-read','source-unavailable','report-invalid','configuration-unavailable','older-response','historical-or-undated','reused-receipt','shared-receipt'].includes(c.state))continue;
    const timestamp=v=>Number.isFinite(Date.parse(v))?new Date(Date.parse(v)).toISOString():null;
-   resortSourceChecks[id]={state:c.state,checkedAt:timestamp(c.checkedAt),issuedAt:timestamp(c.issuedAt),observedAt:timestamp(c.observedAt),...(['http-status','timeout','aborted','network-error'].includes(c.transportFailure)?{transportFailure:c.transportFailure}:{}),...(Number.isInteger(c.httpStatus)&&c.httpStatus>=400&&c.httpStatus<=599?{httpStatus:c.httpStatus}:{})};
+   resortSourceChecks[id]={state:c.state,checkedAt:timestamp(c.checkedAt),issuedAt:timestamp(c.issuedAt),observedAt:timestamp(c.observedAt),...(['http-status','timeout','aborted','network-error'].includes(c.transportFailure)?{transportFailure:c.transportFailure}:{}),...(Number.isInteger(c.httpStatus)&&c.httpStatus>=400&&c.httpStatus<=599?{httpStatus:c.httpStatus}:{}),...(c.retry?.attempts===2&&[502,503,504,520].includes(c.retry.initialHttpStatus)&&typeof c.retry.recovered==="boolean"?{retry:{attempts:2,initialHttpStatus:c.retry.initialHttpStatus,recovered:c.retry.recovered}}:{})};
    if(!['report-read'].includes(c.state)&&!resortGaps.includes(id+':lifts'))resortGaps.push(id+':lifts');
   }
   if(Number.isSafeInteger(d?.changes)&&d.changes>=0)changes=d.changes;

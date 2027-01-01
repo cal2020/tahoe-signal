@@ -121,7 +121,7 @@ test('public radar capture uses bounded live-source shape and archives abstentio
  const db=database(),fetcher=async(url,options)=>{assert.equal(options.redirect,'manual');assert.match(url,/mesonet1\.agron\.iastate\.edu/);return new Response(png,{headers:{'Content-Type':'image/png'}})};
  const result=await capturePublicRadar(db,async()=>({meta:{end_valid:stamp(now)}}),now+60000,fetcher);
  assert.equal(result.state,'abstained');assert.equal(result.windows.length,0);
- const rows=await readPublicRadarSkill(db,now);assert.equal(rows.length,5);assert.ok(rows.every(r=>r.abstained===1&&r.matched===0));
+ const rows=await readPublicRadarSkill(db,now);assert.equal(rows.length,5);assert.ok(rows.every(r=>r.abstained===1&&r.matched===0&&r.pending===0&&r.captured===r.matched+r.pending+r.abstained+r.missing));
  const fail=await capturePublicRadar(db,async()=>({meta:{end_valid:stamp(now)}}),now+60000,async()=>new Response('',{status:302}));assert.equal(fail.state,'tiles-unavailable');
 });
 
@@ -284,18 +284,22 @@ test('public radar processes at most one four-tile frame at a time and never use
  const h=Buffer.alloc(13);h.writeUInt32BE(256);h.writeUInt32BE(256,4);h[8]=8;h[9]=6;
  const png=Buffer.concat([Buffer.from([137,80,78,71,13,10,26,10]),chunk('IHDR',h),chunk('IDAT',deflateSync(raw)),chunk('IEND',Buffer.alloc(0))]);
  const capture=async fail=>{
-  let active=0,max=0;const frames=[];
-  const result=await capturePublicRadar(null,async()=>({meta:{end_valid:stamp(now-120000)}}),now,async url=>{
-   frames.push(url.match(/lcref-(\d+)/)[1]);const index=frames.length;max=Math.max(max,++active);
+  let active=0,max=0;const frames=[],urls=[];const db=database();
+  const result=await capturePublicRadar(db,async()=>({meta:{end_valid:stamp(now-120000)}}),now,async url=>{
+   frames.push(url.match(/lcref-(\d+)/)[1]);urls.push(url);const index=frames.length;max=Math.max(max,++active);
    await new Promise(r=>setTimeout(r,index%4+1));active--;
-   if(fail&&index===1)return new Response(null,{status:502});
+   if(fail==='denied'&&index===1)return new Response(null,{status:429});
+   if(fail&&index===1||fail==='permanent'&&url===urls[0])return new Response(null,{status:502});
    return new Response(png,{headers:{'Content-Type':'image/png'}});
   });
-  return {result,max,active,frames};
+  const {readPublicRadarHealth}=await import('../worker/storm-radar-monitor.js');
+  return {result,max,active,frames,urls,health:await readPublicRadarHealth(db)};
  };
  const all=await capture(false);assert.equal(all.max,4);assert.equal(all.frames.length,12);assert.equal(all.result.state,'abstained');
  for(let i=0;i<12;i+=4)assert.equal(new Set(all.frames.slice(i,i+4)).size,1);
- const bad=await capture(true);assert.equal(bad.result.state,'tiles-unavailable');assert.equal(bad.frames.length,4);assert.equal(bad.active,0);assert.deepEqual(bad.result.windows,[]);
+ const recovered=await capture(true);assert.equal(recovered.result.state,'abstained');assert.equal(recovered.frames.length,13);assert.equal(recovered.urls[0],recovered.urls[4]);assert.equal(recovered.health.tileCheck.completeFrames,3);assert.equal(recovered.health.tileCheck.frames[0].tiles[0].recovered,true);
+ const bad=await capture('permanent');assert.equal(bad.result.state,'tiles-unavailable');assert.equal(bad.frames.length,5);assert.equal(bad.active,0);assert.deepEqual(bad.result.windows,[]);assert.equal(bad.health.tileCheck.completeFrames,0);assert.equal(bad.health.tileCheck.frames[0].tiles[0].httpStatus,502);assert.equal(bad.health.tileCheck.frames[0].tiles[0].recovered,false);
+ const denied=await capture('denied');assert.equal(denied.frames.length,4);assert.equal(denied.health.tileCheck.frames[0].tiles[0].httpStatus,429);assert.equal(denied.result.state,'tiles-unavailable');
 });
 
 test('a revised NWS amount withdraws the frozen primary match and exposes both amounts, not a replaced score',async()=>{

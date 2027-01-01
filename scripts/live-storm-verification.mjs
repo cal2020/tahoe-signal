@@ -40,6 +40,10 @@ export async function checkLiveStormVerification({origin='https://ridgepop.com',
   assert.equal(accuracy.verification?.captured,totals.captured);
   assert.equal(Number(accuracy.verification.due||0)+Number(accuracy.verification.notYetDue||0)+Number(accuracy.verification.expiredPending||0),totals.pending);
  }
+ for(const r of accuracy.radar||[])if(r.pending!==undefined){
+  assert.equal(r.captured,r.matched+r.pending+r.abstained+r.missing,'Radar forecast outcome accounting');
+  assert.ok(r.correct<=r.matched&&r.false_dry<=r.predicted_dry&&r.predicted_dry<=r.matched);
+ }
  const records=accuracy.matchedRecords||[],pending=accuracy.pendingExamples||[];
  const validateReceipt=p=>{
   assert.equal(stormSkillStations[p.point],p.station);

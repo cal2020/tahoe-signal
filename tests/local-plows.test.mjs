@@ -96,3 +96,12 @@ test('Browser and server GPS count mismatch remains visible, with only the indep
  assert.match(render(one,direct,false,now+300001),/comparison unavailable/);
  for(const b of [stats(0,now),stats(101,null),stats(1,now+1),{...stats(1,now),exceededTransferLimit:true}])assert.equal(app.run('countyPlowAggregate('+JSON.stringify(b)+','+now+')'),null);
 });
+
+test('Browser shows both same-count observation clocks without declaring independent agreement',async()=>{
+ const app=page({now:new Date(now).toISOString()});await app.settle();
+ const one=await reconciled(body([row(1,now-40000)]),stats(1,now-40000));
+ const direct=app.run('countyPlowAggregate('+JSON.stringify(stats(1,now-30000))+','+now+')');
+ const html=app.run('localPlowCombinedMarkup('+JSON.stringify(one)+',false,'+JSON.stringify(direct)+','+now+')');
+ assert.match(html,/same number of GPS rows \(1\).*observation times differ/);
+ assert.match(html,/not independently verified/);assert.match(html,/Ridgepop newest/);assert.match(html,/Direct county map: 1 GPS row listed/);assert.doesNotMatch(html,/server agree/);
+});

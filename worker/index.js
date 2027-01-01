@@ -109,7 +109,7 @@ async function remote(url,json=false,timeout=12000){const chainText=/^https:\/\/
 // The background monitor, public legacy fallback and detailed Lifts endpoint
 // use the same actual source reader. The short lease coalesces demand within a
 // worker isolate, retains the real observation time and never bypasses an error.
-const readOfficialResortSource=createSharedResortReader(url=>remote(url,false,9000));
+const readOfficialResortSource=createSharedResortReader(url=>remote(url,false,9000),{retryLoad:url=>remote(url,false,4500)});
 function plain(s){return s.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi,'').replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi,'').replace(/<\/(?:p|div|h\d|pre)>|<br\s*\/?>/gi,'\n').replace(/<[^>]+>/g,' ').replace(/&nbsp;|&#160;/g,' ').replace(/&amp;/g,'&').replace(/&#39;/g,"'").replace(/&quot;/g,'"').replace(/[ \t]+/g,' ').replace(/\n\s*\n/g,'\n').trim()}
 async function road(n,timeout=12000){
  const primarySource='https://roads.dot.ca.gov/roadscell.php?roadnumber='+n,alternateSource='https://roads.dot.ca.gov/?roadnumber='+n;
