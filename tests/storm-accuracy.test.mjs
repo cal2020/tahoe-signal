@@ -198,3 +198,81 @@ test('verification receipts distinguish future and due records, expose only publ
  await captureStormForecastSkill(only,{...q,unavailable:true,comparison:{gridConflict:true}},async()=>({features:[]}),later+60000);
  r=await readStormForecastSkill(only,later+60000);assert.equal(r.matchedRecords.length,0);assert.equal(r.leads[0].disputed,1);assert.equal(r.leads[0].matched,0);
 });
+
+test('oldest pending receipts retain frozen issue, amount, probability and fixed point; one per public station',async()=>{
+ const db=database(),p=point();
+ await captureStormForecastSkill(db,p,async()=>({features:[]}),now);
+ const other={...point(),name:'Davis',lat:38.5315,lon:-121.7864,elevationFt:69};
+ await captureStormForecastSkill(db,other,async()=>({features:[]}),now);
+ await captureStormForecastSkill(db,{...p,issuedAt:stamp(now+500),gridIssuedAt:stamp(now+500),hours:p.hours.map(h=>({...h,precipChance:99,precipAmountIn:9}))},async()=>({features:[]}),now+1000);
+ const r=await readStormForecastSkill(db,now+2*hour+600000),v=r.pendingExamples.find(x=>x.station==='KVCB');
+ assert.equal(r.pendingExamples.length,2);assert.deepEqual(r.pendingExamples.map(x=>x.station),['KEDU','KVCB']);
+ assert.deepEqual(Object.fromEntries(Object.entries(v)),{station:'KVCB',point:'Vacaville',valid_start:now+hour,valid_end:now+2*hour,lead:1,issued:now-10000,grid_issued:now-10000,captured:now,pop:.5,qpf:.1,lat:p.lat,lon:p.lon,elevation:p.elevationFt,eligible_at:now+2*hour+600000});
+ // A private/unknown point at the same airport may never be published.
+ db.sql.prepare("INSERT INTO storm_forecast_skill SELECT station,'Private place',valid_start+1,valid_end+1,lead,issued,grid_issued,captured,pop,qpf,lat,lon,elevation,actual,actual_at,match_km,match_ft,state FROM storm_forecast_skill WHERE station='KVCB' AND lead=1 LIMIT 1").run();
+ const again=await readStormForecastSkill(db,now+2*hour+600000);
+ assert.equal(again.verification.captured,r.verification.captured);assert.ok(!JSON.stringify(again).includes('Private place'));
+});
+
+test('gauge matcher rejects malformed frozen forecast location and validity rather than qualifying NaN distances',()=>{
+ const p={station:'KVCB',lat:38.3566,lon:-121.9877,elevation:100,valid_end:now};
+ for(const changes of [{lat:undefined},{lon:NaN},{elevation:null},{lat:91},{lon:-181},{valid_end:undefined},{station:'bogus'}])assert.equal(matchStormGauge([gauge(now,0)],{...p,...changes}),null);
+ for(const changes of [{lat:91},{lon:-181},{elevationFt:NaN}])assert.deepEqual(stormSkillForecastRows({...point(),...changes},now),[]);
+ assert.equal(matchStormGauge([gauge(now,0)],p).amount,0);
+});
+
+test('backlog probes older usable hours even when more than 96 newer pending rows have no measurement',async()=>{
+ const db=database(),p=point(),{verifyDueStormForecastSkill}=await import('../worker/storm-accuracy.js');
+ await captureStormForecastSkill(db,p,async()=>({features:[]}),now);
+ const insert=db.sql.prepare('INSERT OR IGNORE INTO storm_forecast_skill(station,point,valid_start,valid_end,lead,issued,grid_issued,captured,pop,qpf,lat,lon,elevation) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)');
+ const later=now+30*hour;
+ for(let i=3;i<=29;i++)for(const lead of [1,3,6,12,24,48])insert.run('KVCB','Vacaville',now+(i-1)*hour,now+i*hour,lead,now-10000,now-10000,now,.5,.1,p.lat,p.lon,p.elevationFt);
+ const r=await verifyDueStormForecastSkill(db,async url=>{
+  assert.equal(new URL(url).searchParams.get('start'),stamp(now+2*hour-600000));
+  return {features:[gauge(now+2*hour,0)]};
+ },later);
+ assert.ok(r.due>96);assert.equal(r.matched,1);
+ const v=await readStormForecastSkill(db,later);assert.equal(v.matchedRecords[0].valid_end,now+2*hour);assert.equal(v.matchedRecords[0].actual,0);
+});
+
+test('paged gauge results are matched only after complete same-station pages, never from truncated or off-host evidence',async()=>{
+ const {verifyDueStormForecastSkill}=await import('../worker/storm-accuracy.js'),later=now+2*hour+600000,wait=13*60000;
+ const db=database();await captureStormForecastSkill(db,point(),async()=>({features:[]}),now);
+ let reads=0;
+ const bad=await verifyDueStormForecastSkill(db,async()=>{reads++;return {features:[gauge(now+2*hour,0)],pagination:{next:'https://untrusted.example/stations/KVCB/observations'}}},later);
+ assert.equal(bad.state,'source-incomplete');assert.equal(reads,1);assert.equal(bad.matched,0);
+ reads=0;
+ const conflict=await verifyDueStormForecastSkill(db,async()=>++reads===1?{features:[gauge(now+2*hour,0)],pagination:{next:'https://api.weather.gov/stations/KVCB/observations?cursor=page2'}}:{features:[gauge(now+2*hour,2.54)]},later+wait);
+ assert.equal(reads,2);assert.equal(conflict.matched,0);assert.equal(conflict.state,'no-usable-observation');
+ reads=0;
+ const complete=await verifyDueStormForecastSkill(db,async()=>++reads===1?{features:[],pagination:{next:'https://api.weather.gov/stations/KVCB/observations?cursor=page2'}}:{features:[gauge(now+2*hour,0)]},later+2*wait);
+ assert.equal(complete.matched,1);assert.equal((await readStormForecastSkill(db,later+2*wait)).matchedRecords[0].actual,0);
+});
+
+test('pending receipt UI shows frozen inputs, unknown values, due status and exact official gauge window',async()=>{
+ const db=database();await captureStormForecastSkill(db,point(),async()=>({features:[]}),now);
+ const at=now+2*hour+600000,r=await readStormForecastSkill(db,at);
+ const browser=page({now:stamp(at)});
+ // The page harness uses a fake response; no actual forecast evaluation is implied.
+ browser.run('fetch=async()=>Response.json('+JSON.stringify(r)+')');
+ await browser.run('stormLoadAccuracy()');
+ const html=browser.elements.get('stormAccuracyResult').innerHTML;
+ assert.match(html,/Oldest pending forecast per public station/);assert.match(html,/Due; awaiting usable observation/);
+ assert.match(html,/rain probability 50%/);assert.match(html,/forecast amount 0\.100 in/);assert.match(html,/Public point 38\.3566, -121\.9877 · 100 ft/);assert.match(html,/api\.weather\.gov\/stations\/KVCB\/observations\?start=/);
+ assert.doesNotMatch(html,/Recent verified forecast–observation pairs/);
+});
+
+test('catch-up writes are bounded and remaining real measurements are retried without double counting',async()=>{
+ const db=database(),p=point(),{verifyDueStormForecastSkill}=await import('../worker/storm-accuracy.js'),later=now+30*hour;
+ await captureStormForecastSkill(db,p,async()=>({features:[]}),now);
+ const insert=db.sql.prepare('INSERT OR IGNORE INTO storm_forecast_skill(station,point,valid_start,valid_end,lead,issued,grid_issued,captured,pop,qpf,lat,lon,elevation) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)');
+ for(let i=3;i<=12;i++)for(const lead of [1,3,6,12,24,48])insert.run('KVCB','Vacaville',now+(i-1)*hour,now+i*hour,lead,now-10000,now-10000,now,.5,.1,p.lat,p.lon,p.elevationFt);
+ const features=Array.from({length:11},(_,i)=>gauge(now+(i+2)*hour,2.54));
+ const first=await verifyDueStormForecastSkill(db,async()=>({features}),later);
+ assert.equal(first.matched,24);
+ const second=await verifyDueStormForecastSkill(db,async()=>({features}),later+13*60000);
+ assert.equal(second.matched,24);assert.ok(second.due<first.due);
+ const report=await readStormForecastSkill(db,later+13*60000);
+ assert.equal(report.leads.reduce((n,x)=>n+x.matched,0),48);
+ assert.equal(report.matchedRecords.length,20);assert.equal(report.stationChecks[0].matched,24);
+});
