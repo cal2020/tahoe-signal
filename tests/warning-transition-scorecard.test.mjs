@@ -1,0 +1,30 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {page} from './page-harness.mjs';
+const now='2027-01-01T08:46:00Z',start='2026-12-29T18:00:00.000Z',end='2027-01-02T12:00:00.000Z',issue='2026-12-28T18:30:37.000Z';
+const source='https://api.weather.gov/gridpoints/REV/36,79',oldAlert='https://api.weather.gov/alerts/urn:oid:1.2.3.4',newAlert='https://api.weather.gov/alerts/urn:oid:5.6.7.8';
+const full={start,end,inches:61.5},elapsed={start,end:'2027-01-01T06:00:00.000Z',inches:50},remaining={start:'2027-01-01T12:00:00.000Z',end,inches:8};
+const original={id:'heavenly',band:'upper',key:'REV/36/79/9193',eventId:'KREV.BZ.W.0001',eventName:'Blizzard Warning',issue,start,end,original:full,source,alertSource:oldAlert,windows:[full,elapsed]};
+const event={id:'KREV.WS.W.0008',event:'Winter Storm Warning',start:'2027-01-01T08:19:00.000Z',end,expires:end,sent:'2027-01-01T08:19:00.000Z',source:newAlert,currentVerified:true,startVerified:false};
+const grid={id:'heavenly',band:'upper',office:'REV',x:36,y:79,gridElevationFt:9193,source,event,events:[{event}],issuedAt:'2027-01-01T06:30:40.000Z',remainingComplete:remaining,remaining:{start:now,end,inches:null},history:[original]};
+const setup=async(g=grid)=>{const p=page({now});await p.settle();p.run('wxState.failed=false;wxState.data='+JSON.stringify({retrievedAt:now,band:'upper',reports:[g]})+';wxBands.base='+JSON.stringify({retrievedAt:now,band:'base',reports:[{...g,band:'base',history:g.history.map(h=>({...h,band:'base'}))}]})+';wxBands.mid=null');return p};
+test('warning transition scorecard preserves the original archived full amount and matched elapsed intervals independently of current remaining warning',async()=>{
+ const p=await setup();const r=p.run('wxState.data.reports[0]');assert.equal(p.run('wxOriginal(wxState.data.reports[0])'),null);
+ const row=p.run('wxForecastTable(false)').match(/<tr><th scope="row">(?:(?!<\/tr>).)*?Heavenly(?:(?!<\/tr>).)*?<\/tr>/s)?.[0];assert.ok(row);
+ const cols=Object.fromEntries([...row.matchAll(/<td[^>]*data-label="([^"]+)"[^>]*>([\s\S]*?)<\/td>/g)].map(m=>[m[1],m[2]]));
+ assert.match(cols['Original full storm'],/Pre-storm issue unavailable/);assert.match(cols['Original full storm'],/Earlier overlapping Blizzard Warning · separate warning.*61\.5″/s);assert.ok(cols['Original full storm'].includes(oldAlert));
+ assert.match(cols['Expected so far (original)'],/Original forecast unavailable.*Earlier overlapping Blizzard Warning · separate warning.*50″/s);assert.match(cols['Expected so far (original)'],/later hours excluded/);
+ assert.doesNotMatch(cols['Measured storm'],/61\.5″|50″/);assert.match(cols['Remaining forecast'],/8″/);assert.doesNotMatch(cols['Remaining forecast'],/61\.5″|50″/);
+ assert.match(p.run("wxElevationTable('heavenly','Heavenly')"),/Earlier overlapping Blizzard Warning · separate warning.*61\.5″/s);
+ assert.equal(r.event.id,event.id);
+});
+test('different grid, band, office, non-overlapping end, future onset, unverifiable current warning or same event never qualifies as prior warning context',async()=>{
+ const p=await setup();const count=g=>p.run('wxPriorWarningOriginals('+JSON.stringify(g)+').length');
+ for(const h of [{...original,key:'REV/35/79/9193'},{...original,band:'mid'},{...original,id:'rose'},{...original,eventId:'KSTO.BZ.W.0001'},{...original,eventId:event.id},{...original,alertSource:'https://example.com/'},{...original,end:'2027-01-02T18:00:00Z',original:{...full,end:'2027-01-02T18:00:00Z'}},{...original,issue:'2026-12-30T00:00:00Z'}])assert.equal(count({...grid,history:[h]}),0,JSON.stringify(h));
+ assert.equal(count({...grid,event:{...event,currentVerified:false}}),0);assert.equal(count({...grid,event:{...event,currentConflict:true}}),0);
+});
+test('same-issued contradictory prior totals remain disputed and missing elapsed intervals are not estimated from the current remaining amount',async()=>{
+ const p=await setup({...grid,history:[{...original,windows:[full]}]});assert.match(p.run('wxForecastTable(false)'),/Original within-storm amounts not archived/);
+ const h={...original,original:{...full,inches:75},windows:[{...full,inches:75}]};p.run('wxState.data.reports[0].history='+JSON.stringify([{...original,windows:[full]},h]));
+ const result=p.run('wxForecastTable(false)');assert.match(result,/Disputed · same issue/);assert.match(result,/Original issue disputed/);assert.doesNotMatch(result,/Earlier overlapping Blizzard Warning · separate warning<\/small><[^>]*>61\.5″/);
+});

@@ -6682,6 +6682,31 @@ function wxOriginal(r){
  const variants=wxIssueWindowValues(entries,original.issue,original.original);
  return variants.length>1?{...original,original:{...original.original,disputed:true,variants}}:original;
 }
+// A warning type/ID can change during one weather system. Keep earlier
+// overlapping warning forecasts visible from the server archive without
+// assigning them to the new event or assuming the warnings are equivalent.
+function wxPriorWarningOriginals(r){
+ const e=r?.event,now=Date.now(),start=Date.parse(e?.start),end=Date.parse(e?.end);
+ const canonicalAlert=/^https:\/\/api\.weather\.gov\/alerts\/urn:oid:[\w.-]+$/;
+ if(e?.currentVerified!==true||!canonicalAlert.test(e.source||'')||!wxVerifiedSnowEvent(r)||!/^K[A-Z]{3}\.[A-Z]{2}\.W\.\d{4}$/.test(e.id||'')||!Number.isFinite(start)||!Number.isFinite(end)||end<=now||!(r.gridElevationFt>0))return [];
+ const entries=wxEntries(r).filter(h=>h.id===r.id&&h.key===wxGridKey(r)&&(h.band||'upper')===(r.band||'upper')),byWindow=new Map();
+ const canonicalGrid='https://api.weather.gov/gridpoints/'+r.office+'/'+r.x+','+r.y;
+ for(const h of entries){
+  const o=h.original,issue=Date.parse(h.issue),onset=Date.parse(o?.start),ends=Date.parse(o?.end);
+  // Same exact location, warning office and stated end; a different warning
+  // ID plus overlap is context only, not proof of the same storm definition.
+  if(!h.shared||h.id!==r.id||h.key!==wxGridKey(r)||(h.band||'upper')!==(r.band||'upper')||h.source!==canonicalGrid||!canonicalAlert.test(h.alertSource||'')||!/^K[A-Z]{3}\.[A-Z]{2}\.W\.\d{4}$/.test(h.eventId||'')||h.eventId===e.id||h.eventId.slice(0,4)!==e.id.slice(0,4)||!/(?:Blizzard|Winter Storm|Ice Storm|Heavy Snow|Lake Effect Snow) Warning$/.test(h.eventName||'')||!wxNumber(o)||!wxSame(h,o)||!(issue<=onset&&onset<start&&ends===end))continue;
+  const key=[h.eventId,o.start,o.end].join('|'),prior=byWindow.get(key);
+  if(!prior||issue<Date.parse(prior.issue))byWindow.set(key,h);
+ }
+ return [...byWindow.values()].sort((a,b)=>Date.parse(a.original.start)-Date.parse(b.original.start)||a.eventId.localeCompare(b.eventId)).map(h=>{
+  const variants=wxIssueWindowValues(entries,h.issue,h.original);
+  return variants.length>1?{...h,original:{...h.original,disputed:true,variants}}:h;
+ });
+}
+function wxPriorWarningLabel(h){return '<small class="wx-older">Earlier overlapping '+esc(h.eventName)+' · separate warning</small>'}
+function wxPriorWarningAmounts(r,prior){return prior.map(h=>'<div class="wx-snow-window">'+wxPriorWarningLabel(h)+wxWindowCell(r,h.original,'Archived original · '+wxTime(h.issue),false)+'<small><a target="_blank" rel="noopener" href="'+esc(h.alertSource)+'">Earlier official warning</a></small></div>').join('')}
+function wxPriorWarningElapsed(c,prior){return prior.map(h=>'<div class="wx-snow-window">'+wxPriorWarningLabel(h)+wxExpectedSoFar(c,h)+'</div>').join('')}
 // Match the earliest pre-storm issue and its exact event and grid. No
 // subtraction of a newer remaining forecast from an old full storm total.
 // Every archived window fixes a difference between two cumulative amounts.
@@ -7017,7 +7042,7 @@ function wxForecastTable(sequence){
  const rows=wxReportPairs().map(([id,name])=>{
   const c=wxInfo(id),r=c.grid,base=wxAreaCell(c,name,true);
   if(sequence)return wxSequenceRow(c,base);
-  const original=wxOriginal(r),event=r?.event;
+  const original=wxOriginal(r),event=r?.event,prior=wxPriorWarningOriginals(r);
   const exact=c.freshGrid&&wxNumber(r.next24),day=c.freshGrid?(exact?r.next24:r.complete24||r.dailyWindows?.[0]):null;
   const first=exact?wxWindowCell(r,day,'From check time'):c.freshGrid?wxWindowCell(r,r.next24,'Exact 24h unavailable',false)+(day?(wxNumber(day)?wxSmall('Next full period')+wxWindowCell(r,day):wxWindowCell(r,day,'Next aligned 24h · incomplete')):''):wxSmall('Forecast unavailable','wx-faded');
   const value=w=>wxWindowCell(r,c.freshGrid?w:null);
@@ -7026,10 +7051,10 @@ function wxForecastTable(sequence){
   const after=r?.afterAlert;
   const showAfter=c.freshGrid&&wxVerifiedSnowEvent(r)&&Date.parse(after?.start)>=Date.parse(event.end)&&Date.parse(after.end)>Date.parse(after.start);
   const following=showAfter?'<div><strong>After this alert</strong>'+wxWindowCell(r,after,Date.parse(after.start)>Date.parse(event.end)?'First full interval onward':'Through the end of the forecast')+'</div>':'';
-  return [base,full,wxExpectedSoFar(c,original),wxStormReport(c),current,first,value(r?.nextStorm)+following,wxForecastRangeDisclosure(c.id,r,c.freshGrid)];
+  return [base,full+wxPriorWarningAmounts(r,prior),wxExpectedSoFar(c,original)+wxPriorWarningElapsed(c,prior),wxStormReport(c),current,first,value(r?.nextStorm)+following,wxForecastRangeDisclosure(c.id,r,c.freshGrid)];
  });
  const shared=sequence?'':wxSharedWarning();
- return (sequence?'':wxOriginalWarningForecasts()+'<div class="wx-forecast-key" aria-label="Snow amount types"><span><i></i>Measured snow</span><span><i class="forecast-key-original"></i>Original forecast</span><span><i class="forecast-key-future"></i>Current forecast</span></div>')+wxTable([...head,'NWS ranges by period'],rows,sequence?'wx-grid wx-periods wx-sequence wx-daycards':'wx-grid wx-periods wx-scorecard')+(shared?'<details class="wx-shared-disclosure"><summary>Compare the warning hours shared by resorts</summary>'+shared+'</details>':'')+'<p class="wx-note">'+(sequence?'The first full day starts at the next full forecast period.':'The original is the earliest complete pre-storm forecast saved for that NWS alert window. Server archive records survive clearing this browser. Expected so far uses only complete archived intervals from that original issue through the check time, or warning end if earlier. A separate resort-report cutoff is shown for a published storm total when applicable. Resort totals may use different stations and windows; no forecast error is calculated unless those match. Remaining and next 24h can overlap. Partial windows include only complete forecast intervals. Days 3–7 and the period after this alert can overlap. Do not add them. Alert end is not a forecast of when snow stops.')+' Amounts are in inches.</p>';
+ return (sequence?'':wxOriginalWarningForecasts()+'<div class="wx-forecast-key" aria-label="Snow amount types"><span><i></i>Measured snow</span><span><i class="forecast-key-original"></i>Original forecast</span><span><i class="forecast-key-future"></i>Current forecast</span></div>')+wxTable([...head,'NWS ranges by period'],rows,sequence?'wx-grid wx-periods wx-sequence wx-daycards':'wx-grid wx-periods wx-scorecard')+(shared?'<details class="wx-shared-disclosure"><summary>Compare the warning hours shared by resorts</summary>'+shared+'</details>':'')+'<p class="wx-note">'+(sequence?'The first full day starts at the next full forecast period.':'The original is the earliest complete pre-storm forecast saved for that NWS alert window. Earlier overlapping warnings are displayed separately when archived at the same grid and with the same stated end; they are not the original of the current warning and must not be added to remaining snowfall. Server archive records survive clearing this browser. Expected so far uses only complete archived intervals from that original issue through the check time, or warning end if earlier. A separate resort-report cutoff is shown for a published storm total when applicable. Resort totals may use different stations and windows; no forecast error is calculated unless those match. Remaining and next 24h can overlap. Partial windows include only complete forecast intervals. Days 3–7 and the period after this alert can overlap. Do not add them. Alert end is not a forecast of when snow stops.')+' Amounts are in inches.</p>';
 }
 function wxEvidence(c,name){
  const {id,snow,lift,point,sensor,grid:r}=c;
@@ -7649,7 +7674,8 @@ function wxElevationTable(id,name){
   // The selected forecast cutoff must use this band's retrieval time,
   // not the upper-mountain fetch clock. A historical cutoff is not an event.
   const selected=(r.event||r.priorProjection)?'<div class="wx-snow-window"><strong>Selected snowfall window</strong>'+wxRemaining({freshGrid:fresh,grid:r},d.retrievedAt)+'</div>':'';
-  rows.push([title,first,later,point,selected+events||wxSmall(r.alertsUnavailable?'Alerts unavailable':'No verified window'),
+  const archived=wxPriorWarningAmounts(r,wxPriorWarningOriginals(r));
+  rows.push([title,first,later,point,selected+events+archived||wxSmall(r.alertsUnavailable?'Alerts unavailable':'No verified window'),
    (metric(r.gust,'Gusts','mph')+metric(r.snowLevel,'Snow level','ft'))||fallback]);
  }
  return '<details class="wx-row" id="wxElevations-'+id+'"><summary>'+esc(name)+' · Base, mid-mountain &amp; upper forecasts</summary>'+
