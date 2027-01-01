@@ -102,8 +102,8 @@ export async function nvList(fetchJSON,name,searchValue,mirror=false){
 // Subsequent sweeps preserve the original denial clock and perform no
 // public-list requests until the pause ends. Official independent sources
 // and the separately authorized developer API never enter this controller.
-export function createNVPublicCooldown(clock=Date.now){
- let receipt=null,active=0;const waiting=[],parallel=3;
+export function createNVPublicCooldown(clock=Date.now,parallel=3){
+ let receipt=null,active=0;const waiting=[];
  const blocked=()=>receipt&&clock()<Date.parse(receipt.retryAt)?receipt:null;
  const deny=(failure,retryAfter)=>{
   const previous=blocked();
@@ -1047,7 +1047,11 @@ async function alternatePavementRead(url,read,parse){
   return {raw,rows,check:{url,checkedAt,state:'report-read',count:rows.length}};
  }catch{return {check:{url,checkedAt,state:'report-invalid'}}}
 }
-export async function fetchRoadPavement(fetchJSON,fetchText,db=null,now=Date.now(),roster=CA_PAVEMENT_ROSTER){
+// Same official Caltrans publisher for both district listings and every format.
+// Bound all in-flight requests and honor a denial across separate app reads.
+export function createPavementSourceCooldown(clock=Date.now){return createNVPublicCooldown(clock,6)}
+export async function fetchRoadPavement(fetchJSON,fetchText,db=null,now=Date.now(),roster=CA_PAVEMENT_ROSTER,cooldown=null){
+ const directGuard=cooldown||createPavementSourceCooldown(()=>now);
  const sourceURL=archiveURL(now);
  const currentRead=roster.length?(async()=>{
   const read=()=>alternatePavementRead(currentIEM,fetchJSON,raw=>{if(!Array.isArray(raw?.data))throw Error('Invalid current observations');return raw.data});
@@ -1068,25 +1072,41 @@ export async function fetchRoadPavement(fetchJSON,fetchText,db=null,now=Date.now
   return {valid,checks};
  })();
  const madisRaw=roster.length?alternatePavementRead(madisPavementURL(),fetchText,raw=>parseMadisPavement(raw,[],now,roster)):Promise.resolve(null);
- const districts=await Promise.all([3,10].map(async district=>{
+ // Complete the initial documented JSON/CSV reads for both districts before
+ // deciding whether to read another representation of the same publisher.
+ // Nothing starts after an observed denial; requests already in flight may
+ // finish, and a valid observation from those requests retains its own clock.
+ const primary=await Promise.all([3,10].map(async district=>{
   const source='https://cwwp2.dot.ca.gov/data/d'+district+'/rwis/rwisStatusD'+String(district).padStart(2,'0')+'.json';
-  const read=async url=>{try{
-   const rows=pavementEvidence(await (new URL(url).pathname.endsWith('.json')?fetchJSON:fetchText)(url),district,url,now,true);
-   return {url,points:rows.filter(p=>!p.serviceState),services:rows.filter(p=>p.serviceState)};
-  }catch{return {url,unavailable:true,points:[],services:[]}}};
-  const main=Promise.all([source,source.replace('.json','.csv')].map(read));
-  // Hedge slow primary formats; fallback starts after 1.2s, not after the
-  // full upstream timeout. If the primary data is complete, avoid extra reads.
-  let timer;const early=await Promise.race([main,new Promise(resolve=>{timer=setTimeout(()=>resolve(null),1200)})]);clearTimeout(timer);
-  const needsFallback=!early||early.some(a=>a.unavailable||a.points.some(p=>p.unavailable||p.stale))||
+  const read=url=>directGuard.run(async()=>{
+   const at=()=>new Date(directGuard.clock()).toISOString();
+   const failed={url,unavailable:true,points:[],services:[]};
+   if(directGuard.blocked())return {...failed,state:'provider-suppressed',requestedAt:null,checkedAt:at(),httpStatus:directGuard.blocked().httpStatus};
+   const requestedAt=at();let body;
+   try{body=await (new URL(url).pathname.endsWith('.json')?fetchJSON:fetchText)(url)}
+   catch(error){
+    const failure=sourceTransportFailure(error);
+    if([401,403,429,451].includes(failure.httpStatus))directGuard.deny({host:'cwwp2.dot.ca.gov',district,httpStatus:failure.httpStatus},error?.retryAfter);
+    return {...failed,requestedAt,checkedAt:at(),...(error?.name==='SyntaxError'?{state:'report-invalid'}:{state:'source-unavailable',...failure})};
+   }
+   try{
+    const rows=pavementEvidence(body,district,url,now,true);
+    return {url,requestedAt,checkedAt:at(),state:'listing-read',points:rows.filter(p=>!p.serviceState),services:rows.filter(p=>p.serviceState)};
+   }catch{return {...failed,requestedAt,checkedAt:at(),state:'report-invalid'}}
+  });
+  const early=await Promise.all([source,source.replace('.json','.csv')].map(read));
+  return {district,source,early,read};
+ }));
+ const districts=await Promise.all(primary.map(async ({district,source,early,read})=>{
+  const needsFallback=early.some(a=>a.unavailable||a.points.some(p=>p.unavailable||p.stale))||
    roster.some(r=>r.district===district&&!early.some(a=>a.points.some(p=>stationIdentity(p,roster).key===r.key)));
   const fallback=needsFallback?['.xml','.txt'].map(extension=>source.replace('.json',extension)):[];
-  // Some mirrors replay a whole old district. Share one alternate URL per
-  // minute and keep the original station timestamps and fault checks.
-  if(!early?.some(a=>a.points.some(p=>!p.stale))||roster.some(r=>r.district===district&&!early?.some(a=>a.points.some(p=>!p.stale&&!p.unavailable&&stationIdentity(p,roster).key===r.key)))){
+  // The documented formats share the same instruments. A bounded minute
+  // representation is used only for an incomplete non-denied exact listing.
+  if(!early.some(a=>a.points.some(p=>!p.stale))||roster.some(r=>r.district===district&&!early.some(a=>a.points.some(p=>!p.stale&&!p.unavailable&&stationIdentity(p,roster).key===r.key)))){
    fallback.push(source+'?t='+new Date(now).toISOString().slice(0,16).replace(/[-T:]/g,''));
   }
-  const attempts=(await Promise.all([main,Promise.all(fallback.map(read))])).flat();
+  const attempts=[...early,...(directGuard.blocked()?[]:await Promise.all(fallback.map(read)))];
   const merged=new Map(),healthReports=[];
   // Compare all reports for one timestamp before a newer row can replace it.
   const reports=attempts.flatMap(a=>a.points).map(p=>stationIdentity(p,roster))
@@ -1124,7 +1144,7 @@ export async function fetchRoadPavement(fetchJSON,fetchText,db=null,now=Date.now
    if(Number.isFinite(s)&&(!Number.isFinite(a)||s>a))merged.set(key,service);
    else merged.set(key,{...active,serviceState:'conflict',serviceObservedAt:service.observedAt,serviceSource:service.source,reason:'source disagreement',unavailable:true,conditions:[],surfaceF:[],airF:null,precipitation:null});
   }
-  return {district,source,healthReports,serviceReports:[...serviceReports.values()],unavailable:attempts.every(a=>a.unavailable),sources:attempts.map(a=>({url:a.url,available:!a.unavailable,count:a.points.length,recentObservations:a.points.filter(p=>!p.stale).length,serviceRecords:(a.services||[]).length})),points:[...merged.values()]};
+  return {district,source,healthReports,serviceReports:[...serviceReports.values()],unavailable:attempts.every(a=>a.unavailable),sources:attempts.map(a=>({url:a.url,available:!a.unavailable,count:a.points.length,recentObservations:a.points.filter(p=>!p.stale).length,serviceRecords:(a.services||[]).length,state:a.state,requestedAt:a.requestedAt,checkedAt:a.checkedAt,...(a.httpStatus?{httpStatus:a.httpStatus}:{}),...(a.transportFailure?{transportFailure:a.transportFailure}:{})})),points:[...merged.values()]};
  }));
  const points=districts.flatMap(d=>d.points);
  const hardware=await pavementHardwareHistory(db,districts.flatMap(d=>[...d.healthReports,...d.points]),now,roster);
@@ -1140,7 +1160,7 @@ export async function fetchRoadPavement(fetchJSON,fetchText,db=null,now=Date.now
   points.push(missing);byKey.set(old.key,missing);
  }
  for(const r of roster)if(!byKey.has(r.key)){
-  const missing={...r,id:r.stationId,source:null,conditions:[],airF:null,precipitation:null,surfaceF:[],observedAt:null,reason:'expected station not listed',unavailable:true,stale:true};
+  const missing={...r,id:r.stationId,source:null,conditions:[],airF:null,precipitation:null,surfaceF:[],observedAt:null,reason:districts.find(d=>d.district===r.district)?.unavailable?'direct source unavailable':'expected station not listed',unavailable:true,stale:true};
   points.push(missing);byKey.set(r.key,missing);
  }
  applyPavementHardwareHistory(points,hardware,now,roster);
@@ -1170,7 +1190,7 @@ export async function fetchRoadPavement(fetchJSON,fetchText,db=null,now=Date.now
  const current=await currentRead;
  let currentMirror={source:currentIEM,unavailable:true,rows:[],checks:current.checks};
  try{if(current.result?.check.state==='report-read')currentMirror={...currentMirror,unavailable:false,rows:currentProbes(current.result.raw,points,now,roster)}}catch{}
- return {backup,madis,currentMirror,districts:districts.map(({points,healthReports,serviceReports,...d})=>({...d,count:points.length,serviceRecords:serviceReports.length})),points,directInventory,historyAvailable:history.available,hardwareHistoryAvailable:hardware.available,
+ return {backup,madis,currentMirror,directSourceAccess:directGuard.blocked()?{...directGuard.blocked()}:null,districts:districts.map(({points,healthReports,serviceReports,...d})=>({...d,count:points.length,serviceRecords:serviceReports.length})),points,directInventory,historyAvailable:history.available,hardwareHistoryAvailable:hardware.available,
   coverage:{current:usable.length,total:points.length,expired:points.filter(p=>p.stale).length,failed:points.filter(p=>p.unavailable&&!p.stale).length,roadsideWeather:points.filter(p=>!p.stale&&(p.airF!=null||p.precipitation)).length},
   retrievedAt:new Date(now).toISOString()};
 }

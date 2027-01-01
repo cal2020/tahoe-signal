@@ -28,21 +28,21 @@ test('missing or invalid official sources cannot pass; transport fixture checks 
  assert.equal(compareOperations({...raw,roseXML:null,roseHTML:null},make(),now).areas[5].state,'official-source-unavailable-or-invalid');
  assert.equal(compareOperations({...raw,kirkwood:raw.kirkwood.replace('2026-12-31','2026-02-30')},make(),now).areas[0].state,'official-source-unavailable-or-invalid');
  const f=async url=>{const p=new URL(url),v=p.pathname==='/api/lift-terrain'?JSON.stringify(make()):p.hostname==='www.kirkwood.com'?raw.kirkwood:p.hostname==='www.skiheavenly.com'?raw.heavenly:p.hostname==='www.northstarcalifornia.com'?raw.northstar:p.hostname==='v4.mtnfeed.com'?JSON.stringify({resortIds:[61],bearerToken:'fixture-only'}):p.hostname==='mtnpowder.com'?JSON.stringify(raw.pal):p.pathname==='/snow-report/'?raw.roseHTML:raw.roseXML;return {ok:true,text:async()=>v}};
- assert.equal((await checkLiveOperationsAgreement({fetcher:f,clock:()=>now})).status,'operations-listing-agreement-verified');
+ assert.equal((await checkLiveOperationsAgreement({fetcher:f,clock:()=>now,wait:async()=>{}})).status,'operations-listing-agreement-verified');
 });
 
 test('one complete repeat may resolve a clock-only disagreement, but never by clock tolerance or mixing issues',async()=>{
- let attempts=0,sourceReads=0;const f=async url=>{const p=new URL(url);let v;
+ let attempts=0,sourceReads=0;const delays=[];const f=async url=>{const p=new URL(url);let v;
  if(p.pathname==='/api/lift-terrain'){attempts++;const app=make();if(attempts===1)app.reports[0].issuedAt='2026-12-31T14:43:00.000Z';v=JSON.stringify(app)}
  else{sourceReads++;v=p.hostname==='www.kirkwood.com'?raw.kirkwood:p.hostname==='www.skiheavenly.com'?raw.heavenly:p.hostname==='www.northstarcalifornia.com'?raw.northstar:p.hostname==='v4.mtnfeed.com'?JSON.stringify({resortIds:[61],bearerToken:'fixture-only'}):p.hostname==='mtnpowder.com'?JSON.stringify(raw.pal):p.pathname==='/snow-report/'?raw.roseHTML:raw.roseXML}
  return {ok:true,text:async()=>v}};
- const recovered=await checkLiveOperationsAgreement({fetcher:f,clock:()=>now});assert.equal(attempts,2);assert.equal(sourceReads,14);assert.equal(recovered.status,'operations-listing-agreement-verified');assert.equal(recovered.attempts[0].areas[0].state,'different-source-issue');assert.equal(recovered.attempts[1].matched,6);
- attempts=0;sourceReads=0;const persistent=await checkLiveOperationsAgreement({fetcher:async url=>{if(new URL(url).pathname!=='/api/lift-terrain')return f(url);attempts++;const app=make();app.reports[attempts-1].issuedAt='2026-12-31T14:45:00.000Z';return {ok:true,text:async()=>JSON.stringify(app)}},clock:()=>now});
+ const recovered=await checkLiveOperationsAgreement({fetcher:f,clock:()=>now,wait:async ms=>{delays.push(ms)}});assert.deepEqual(delays,[31000]);assert.equal(attempts,2);assert.equal(sourceReads,14);assert.equal(recovered.status,'operations-listing-agreement-verified');assert.equal(recovered.attempts[0].areas[0].state,'different-source-issue');assert.equal(recovered.attempts[1].matched,6);
+ attempts=0;sourceReads=0;const persistent=await checkLiveOperationsAgreement({fetcher:async url=>{if(new URL(url).pathname!=='/api/lift-terrain')return f(url);attempts++;const app=make();app.reports[attempts-1].issuedAt='2026-12-31T14:45:00.000Z';return {ok:true,text:async()=>JSON.stringify(app)}},clock:()=>now,wait:async()=>{}});
  assert.equal(attempts,2);assert.equal(persistent.status,'operations-listing-agreement-incomplete');assert.equal(persistent.attempts[0].matched,5);assert.equal(persistent.attempts[1].matched,4);assert.equal(persistent.matched,4);assert.equal(persistent.areas[0].state,'regressed-within-audit');
 });
 test('no retries for a changed listing or unavailable source',async()=>{
  for(const bad of ['value','unavailable']){let count=0;
- const r=await checkLiveOperationsAgreement({fetcher:async url=>{const p=new URL(url);if(p.pathname==='/api/lift-terrain'){count++;const app=make();app.reports[0].issuedAt='2026-12-31T14:45:00.000Z';if(bad==='value')app.reports[0].lifts[0].status='Open';return {ok:true,text:async()=>JSON.stringify(app)}}if(bad==='unavailable'&&p.hostname==='www.kirkwood.com')return {ok:false};const v=p.hostname==='www.kirkwood.com'?raw.kirkwood:p.hostname==='www.skiheavenly.com'?raw.heavenly:p.hostname==='www.northstarcalifornia.com'?raw.northstar:p.hostname==='v4.mtnfeed.com'?JSON.stringify({resortIds:[61],bearerToken:'fixture-only'}):p.hostname==='mtnpowder.com'?JSON.stringify(raw.pal):p.pathname==='/snow-report/'?raw.roseHTML:raw.roseXML;return {ok:true,text:async()=>v}},clock:()=>now});assert.equal(r.status,'operations-listing-agreement-incomplete');assert.equal(count,1);assert.equal(r.attempts.length,1)}
+ const r=await checkLiveOperationsAgreement({fetcher:async url=>{const p=new URL(url);if(p.pathname==='/api/lift-terrain'){count++;const app=make();app.reports[0].issuedAt='2026-12-31T14:45:00.000Z';if(bad==='value')app.reports[0].lifts[0].status='Open';return {ok:true,text:async()=>JSON.stringify(app)}}if(bad==='unavailable'&&p.hostname==='www.kirkwood.com')return {ok:false};const v=p.hostname==='www.kirkwood.com'?raw.kirkwood:p.hostname==='www.skiheavenly.com'?raw.heavenly:p.hostname==='www.northstarcalifornia.com'?raw.northstar:p.hostname==='v4.mtnfeed.com'?JSON.stringify({resortIds:[61],bearerToken:'fixture-only'}):p.hostname==='mtnpowder.com'?JSON.stringify(raw.pal):p.pathname==='/snow-report/'?raw.roseHTML:raw.roseXML;return {ok:true,text:async()=>v}},clock:()=>now,wait:async()=>{}});assert.equal(r.status,'operations-listing-agreement-incomplete');assert.equal(count,1);assert.equal(r.attempts.length,1)}
 });
 
 test('daily Rose listing must match independent HTML and stay separate from current terrain',()=>{
@@ -89,7 +89,7 @@ test('independent comparison rejects an apparently matching older listing after 
   if(p.pathname==='/api/lift-terrain'){attempt++;return {ok:true,text:async()=>JSON.stringify(make())}}
   const data=p.hostname==='www.kirkwood.com'?(attempt===0?raw.kirkwood.replace('07:44:28.0000000','07:45:00.0000000'):raw.kirkwood):p.hostname==='www.skiheavenly.com'?raw.heavenly:p.hostname==='www.northstarcalifornia.com'?raw.northstar:p.hostname==='v4.mtnfeed.com'?JSON.stringify({resortIds:[61],bearerToken:'fixture-only'}):p.hostname==='mtnpowder.com'?JSON.stringify(raw.pal):p.pathname==='/snow-report/'?raw.roseHTML:raw.roseXML;
   return {ok:true,text:async()=>data};
- },clock:()=>now});
+ },clock:()=>now,wait:async()=>{}});
  assert.equal(attempt,2);assert.equal(result.attempts[0].areas[0].sourceAt,highest);
  assert.equal(result.areas[0].state,'regressed-within-audit');
  assert.equal(result.areas[0].priorHighestIssueAt,highest);
@@ -105,7 +105,7 @@ test('a repeat with different values and older clocks retains the rollback as un
   if(p.pathname==='/api/lift-terrain'){attempt++;return {ok:true,text:async()=>JSON.stringify(make())}}
   const content=p.hostname==='www.kirkwood.com'?(attempt===0?raw.kirkwood.replace('07:44:28.0000000','07:45:00.0000000'):raw.kirkwood.replace('07:44:28.0000000','07:43:00.0000000').replace('"OnHold"','"Scheduled"')):p.hostname==='www.skiheavenly.com'?raw.heavenly:p.hostname==='www.northstarcalifornia.com'?raw.northstar:p.hostname==='v4.mtnfeed.com'?JSON.stringify({resortIds:[61],bearerToken:'fixture-only'}):p.hostname==='mtnpowder.com'?JSON.stringify(raw.pal):p.pathname==='/snow-report/'?raw.roseHTML:raw.roseXML;
   return {ok:true,text:async()=>content};
- },clock:()=>now});
+ },clock:()=>now,wait:async()=>{}});
  assert.equal(attempt,2);
  const a=result.areas.find(x=>x.id==='kirkwood');
  assert.equal(a.state,'different-source-issue');assert.equal(a.valuesMatch,false);
@@ -124,7 +124,7 @@ test('independent issue direction and sanitized transport receipt are retained w
   const p=new URL(url);if(p.hostname==='www.kirkwood.com')return {ok:false,status:403};
   const v=p.pathname==='/api/lift-terrain'?JSON.stringify(app):p.hostname==='www.skiheavenly.com'?raw.heavenly:p.hostname==='www.northstarcalifornia.com'?raw.northstar:p.hostname==='v4.mtnfeed.com'?JSON.stringify({resortIds:[61],bearerToken:'fixture-secret'}):p.hostname==='mtnpowder.com'?JSON.stringify(raw.pal):p.pathname==='/snow-report/'?raw.roseHTML:raw.roseXML;
   return {ok:true,text:async()=>v};
- },clock:()=>now});
+ },clock:()=>now,wait:async()=>{}});
  assert.equal(result.attempts.length,1);assert.equal(result.status,'operations-listing-agreement-incomplete');
  const receipts=result.attempts[0].sourceReceipts;
  assert.equal(receipts.length,8);assert.deepEqual(receipts.find(r=>r.label==='kirkwood'),{label:'kirkwood',startedAt:new Date(now).toISOString(),checkedAt:new Date(now).toISOString(),state:'source-unavailable',httpStatus:403});

@@ -96,3 +96,20 @@ test('shared official resort denial is not retried after the ordinary transient 
   n++;const later=await read();assert.equal(calls,2);assert.equal(retries,0);assert.notEqual(later.check.checkedAt,first.check.checkedAt);
  }
 });
+
+test('explicit successful refresh uses a five-second floor, coherent known rollback repair is bounded, denied receipt cannot be evicted or bypassed',async()=>{
+ let n=when,calls=0;const reader=createSharedResortReader(async()=>{calls++;return body},{now:()=>n});
+ const a=await reader(url);
+ n+=4999;assert.equal(await reader(url,{refresh:true}),a);assert.equal(calls,1);
+ n++;const b=await reader(url,{refresh:true});assert.equal(calls,2);assert.notEqual(b.observedAt,a.observedAt);
+ n++;const c=await reader(url,{repair:true});assert.equal(calls,3);assert.notEqual(c.observedAt,b.observedAt);
+ n++;assert.equal(await reader(url,{repair:true}),c);assert.equal(await reader(url),c);assert.equal(calls,3);
+ n=when;let deniedCalls=0;
+ const limited=createSharedResortReader(async()=>{deniedCalls++;throw Error('Source returned 403')},{now:()=>n,maxEntries:1});
+ const run=(u,opt)=>readResortReport(()=>limited(u,opt),()=>({}),()=>n);
+ const first=await run(url);n+=10000;
+ assert.deepEqual(await run(url,{refresh:true,repair:true}),first);
+ assert.equal((await run('https://example.test/other')).ok,false);assert.equal(deniedCalls,1);
+ assert.deepEqual(await run(url,{refresh:true}),first);assert.equal(deniedCalls,1);
+ n=when+1800000;await run(url,{repair:true});assert.equal(deniedCalls,2);
+});

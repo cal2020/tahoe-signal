@@ -97,3 +97,16 @@ test('direct CSV and TXT inventory must not silently drop malformed rows or trea
  const text=header.replaceAll(',','\ufffd')+'\n'+header.replaceAll(',','\ufffd')+'\nshort\ufffdrow';
  assert.throws(()=>directRows(text,'txt'));
 });
+
+test('independent audit never requests a minute representation after an official direct denial',async()=>{
+ const {checkLivePavementAgreement}=await import('../scripts/live-pavement-agreement.mjs');
+ const exact='https://cwwp2.dot.ca.gov/data/d3/rwis/rwisStatusD03.json?t=202612312135';
+ const calls=[];
+ const fetcher=async url=>{
+  calls.push(url);if(url.endsWith('/api/pavement'))return Response.json({retrievedAt:new Date(now).toISOString(),points:[{...point,source:exact}]});
+  if(url.endsWith('.json'))return Response.json(raw);
+  if(url.endsWith('.csv'))return new Response('',{status:403});
+  return new Response('',{status:503});
+ };
+ const r=await checkLivePavementAgreement({fetcher,now});assert.equal(r.directAccessBlocked.httpStatus,403);assert.equal(r.currentVerified,1);assert.equal(calls.length,5);assert.ok(!calls.includes(exact));
+});

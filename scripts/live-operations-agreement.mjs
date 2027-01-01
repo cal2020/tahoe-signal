@@ -149,7 +149,7 @@ export function compareOperations(raw,app,now=Date.now()){
  const extras=reports.filter(r=>!ids.includes(r.id)).map(r=>r.id),matched=result.filter(x=>x.state==='matched-source').length;
  return {status:matched===ids.length&&!extras.length&&recent(app?.retrievedAt,now,600000)?'operations-listing-agreement-verified':'operations-listing-agreement-incomplete',scope:'Dated named lift and trail listings only; different issue times, stale reports, closure decisions and ski access remain distinct.',checkedAt:new Date(now).toISOString(),matched,total:ids.length,currentMatched:result.filter(x=>x.state==='matched-source'&&x.sourceCurrent&&x.appCurrent).length,extras,areas:result};
 }
-export async function checkLiveOperationsAgreement({fetcher=fetch,origin=ROOT,clock=Date.now}={}){
+export async function checkLiveOperationsAgreement({fetcher=fetch,origin=ROOT,clock=Date.now,wait=ms=>new Promise(resolve=>setTimeout(resolve,ms))}={}){
  let sourceReceipts=[];
  const read=async(url,label)=>{
   const receipt={label,startedAt:new Date(clock()).toISOString()};
@@ -192,6 +192,10 @@ export async function checkLiveOperationsAgreement({fetcher=fetch,origin=ROOT,cl
   attempts.push({checkedAt:result.checkedAt,status:result.status,matched:result.matched,currentMatched:result.currentMatched,extras:result.extras,areas:result.areas,sourceReceipts:sourceReceipts.slice().sort((a,b)=>a.label.localeCompare(b.label))});
   const clockOnly=!result.extras.length&&result.areas.some(a=>['different-source-issue','older-response'].includes(a.state))&&result.areas.every(a=>a.state==='matched-source'||(a.valuesMatch===true&&a.sourceCurrent&&(a.state==='different-source-issue'&&a.appCurrent||a.state==='older-response'&&Number.isFinite(Date.parse(a.newerIssuedAt)))));
   if(!clockOnly)break;
+  // Give the already observed shared success receipt its full 30-second
+  // lease to expire before the single complete repeat. This also works on
+  // deployed older builds. Do not retry conflicts or access failures.
+  if(attempt===0)await wait(31000);
  }
  return {...result,attempts};
 }

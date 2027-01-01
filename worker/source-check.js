@@ -69,16 +69,20 @@ export function createSharedRoseReader(load,{clock=Date.now,ttl=15000,failureTtl
 // Consumers get the real response observation clock, never the time at which
 // another consumer reused the bytes. No failed or expired read is made current.
 const sharedResortFailureReceipt=Symbol("resort source failure receipt");
-export function createSharedResortReader(load,{now=Date.now,ttl=30000,failureTtl=2000,maxEntries=8,retryLoad=null}={}){
+export function createSharedResortReader(load,{now=Date.now,ttl=30000,refreshFloor=5000,failureTtl=2000,maxEntries=8,retryLoad=null}={}){
  const entries=new Map();
- return function read(url){
+ return function read(url,{refresh=false,repair=false}={}){
   const instant=now(),existing=entries.get(url);
-  if(existing&&(existing.pending||existing.expires>instant))return existing.promise;
+  // Explicit refresh can retire only a successful lease after a short minimum
+  // interval. A known rollback can request one immediate repair per lease.
+  // Neither path retires an in-flight or failed receipt.
+  const replaceSuccess=existing?.success&&(refresh&&instant-existing.completedAt>=refreshFloor||repair&&!existing.repair);
+  if(existing&&(existing.pending||existing.expires>instant&&!replaceSuccess))return existing.promise;
   if(existing)entries.delete(url);
   for(const [key,e] of entries)if(!e.pending&&e.expires<=instant)entries.delete(key);
   // Keep the cache bounded without evicting an in-flight source read.
-  if(entries.size>=maxEntries){const key=[...entries].find(([,e])=>!e.pending)?.[0];if(key!==undefined)entries.delete(key)}
-  const entry={pending:true,expires:Infinity,promise:null};
+  if(entries.size>=maxEntries){const key=[...entries].find(([,e])=>!e.pending&&e.success)?.[0];if(key!==undefined)entries.delete(key);else return Promise.reject(Error('Resort source reader capacity unavailable'))}
+  const entry={pending:true,expires:Infinity,promise:null,repair};
   let retry=null;
   entry.promise=Promise.resolve().then(()=>load(url)).catch(error=>{
    const {httpStatus}=sourceTransportFailure(error);
@@ -90,14 +94,15 @@ export function createSharedResortReader(load,{now=Date.now,ttl=30000,failureTtl
    return Promise.resolve().then(()=>retryLoad(url)).then(text=>{retry.recovered=true;return text});
   }).then(text=>{
    if(typeof text!=='string')throw Error('Invalid resort response');
-   const observedAt=new Date(now()).toISOString();
-   entry.expires=now()+ttl;
+   entry.completedAt=now();entry.success=true;
+   const observedAt=new Date(entry.completedAt).toISOString();
+   entry.expires=entry.completedAt+ttl;
    return {text,observedAt,...(retry?{retry}:{})};
   }).catch(error=>{
    const failure=sourceTransportFailure(error),pause=({401:1800000,403:1800000,429:3600000,451:21600000})[failure.httpStatus]||0;
-   entry.expires=now()+Math.max(failureTtl,pause);
+   entry.completedAt=now();entry.success=false;entry.expires=entry.completedAt+Math.max(failureTtl,pause);
    // Preserve the failed request clock even when another consumer joins/reuses it.
-   const denied=Error("Resort source unavailable");denied[sharedResortFailureReceipt]={state:"source-unavailable",checkedAt:new Date(now()).toISOString(),...failure,...(retry?{retry:{...retry,recovered:false}}:{})};throw denied;
+   const denied=Error("Resort source unavailable");denied[sharedResortFailureReceipt]={state:"source-unavailable",checkedAt:new Date(entry.completedAt).toISOString(),...failure,...(retry?{retry:{...retry,recovered:false}}:{})};throw denied;
   }).finally(()=>{entry.pending=false});
   if(entries.size<maxEntries)entries.set(url,entry);
   return entry.promise;

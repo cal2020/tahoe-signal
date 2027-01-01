@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {CA_PAVEMENT_ROSTER,nvList,fetchNVEvidence,fetchRoadPavement,parseNVEvents,parseNVWeather,pavementEvidence} from '../worker/road-evidence.js';
+import {CA_PAVEMENT_ROSTER,nvList,fetchNVEvidence,fetchRoadPavement,createPavementSourceCooldown,parseNVEvents,parseNVWeather,pavementEvidence} from '../worker/road-evidence.js';
 import {roadSnapshot,missingRestrictions,coverageOnly} from '../worker/road-snapshot.js';
 import {page} from './page-harness.mjs';
 import {database} from './database.mjs';
@@ -134,7 +134,7 @@ test('known pavement station inventory survives total outage and a valid empty a
  assert.equal(attempts,2);assert.equal(data.coverage.total,12);assert.equal(data.coverage.current,0);
  assert.ok(data.points.every(r=>r.observedAt===null&&r.unavailable&&!r.conditions.length));
  assert.equal(data.backup.unavailable,false);
- assert.equal(data.points.find(r=>r.stationId==='CD027').reason,'expected station not listed');
+ assert.equal(data.points.find(r=>r.stationId==='CD027').reason,'direct source unavailable');
 });
 test('Caltrans FF-delimited text recovers a timestamped station while the other encodings omit it',async()=>{
  const txt=csv.replaceAll('"','').replaceAll(',','\uFFFD');
@@ -1231,4 +1231,34 @@ test('malformed direct CSV/TXT is not a successful partial inventory, and future
  assert.equal(d.districts[0].unavailable,true);assert.equal(d.districts[0].sources.find(x=>x.url.endsWith('.csv')).available,false);assert.equal(d.coverage.current,0);
  const future=csv.replace('18:03:04','18:08:04'),r=pavementEvidence(future,3,'https://cwwp2.dot.ca.gov/data/d3/rwis/rwisStatusD03.csv',now).find(p=>p.name.includes('Riverton'));
  assert.equal(r.stale,true);assert.equal(r.reason,'future source time');assert.deepEqual(r.surfaceF,[]);
+});
+
+test('Caltrans denial pauses both districts before any alternate format or minute request, and preserves host-wide cooldown',async()=>{
+ for(const [status,minimum] of [[401,1800000],[403,1800000],[429,3600000],[451,21600000]]){
+  let clock=now;const directCalls=[],guard=createPavementSourceCooldown(()=>clock);
+  const refuse=async url=>{
+   if(!url.includes('cwwp2.dot.ca.gov'))throw Error('other source unavailable');
+   directCalls.push(url);
+   const error=Error('Source returned '+status);error.retryAfter=status===429?'7200':null;throw error;
+  };
+  const first=await fetchRoadPavement(refuse,refuse,null,clock,CA_PAVEMENT_ROSTER,guard);
+  assert.ok(directCalls.length>=1&&directCalls.length<=4);
+  assert.ok(directCalls.every(u=>/\\.(?:json|csv)$/.test(u)));
+  assert.equal(first.directSourceAccess.httpStatus,status);assert.equal(first.directSourceAccess.checkedAt,new Date(now).toISOString());
+  const pause=status===429?7200000:minimum;
+  assert.equal(first.directSourceAccess.retryAt,new Date(now+pause).toISOString());
+  assert.equal(first.coverage.current,0);assert.equal(first.points.find(p=>p.stationId==='CD027').reason,'direct source unavailable');
+  const before=directCalls.length;clock=now+pause-1;
+  const second=await fetchRoadPavement(refuse,refuse,null,clock,CA_PAVEMENT_ROSTER,guard);
+  assert.equal(directCalls.length,before);assert.deepEqual(second.directSourceAccess,first.directSourceAccess);
+  assert.ok(second.districts.flatMap(d=>d.sources).every(s=>s.state==='provider-suppressed'&&s.requestedAt===null));
+  clock++;await fetchRoadPavement(refuse,refuse,null,clock,CA_PAVEMENT_ROSTER,guard);assert.ok(directCalls.length>before);
+ }
+});
+test('a known Caltrans denial and a future timestamp have distinct visible explanations',async()=>{
+ const p=page({now:new Date(now).toISOString()});await p.settle();
+ const data={retrievedAt:new Date(now).toISOString(),directSourceAccess:{httpStatus:403,checkedAt:new Date(now).toISOString(),retryAt:new Date(now+1800000).toISOString()},points:[{name:'Future station',key:'future',observedAt:new Date(now+180000).toISOString(),stale:true,unavailable:true,reason:'future source time'}],directInventory:{listed:1,expected:12,expectedListed:1,unavailableDistricts:[10]}};
+ p.run('geoMap.pavement='+JSON.stringify(data)+';geoMap.pavementFailed=false;renderPavementEvidence()');
+ const markup=p.elements.get('pavementEvidence').innerHTML;
+ assert.match(markup,/Caltrans source access paused \\(HTTP 403\\)/);assert.match(markup,/No direct follow-up requests before/);assert.match(markup,/source timestamp is in the future/);assert.match(markup,/Inventory incomplete; an unread district cannot establish which stations are absent/);
 });
