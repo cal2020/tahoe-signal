@@ -61,7 +61,7 @@ test('primary valid match wins; rejected or partial primary evidence cannot be o
  }
 });
 test('later direct primary amounts corroborate or withdraw alternate matches; conflicting primary records also withdraw',async()=>{
- for(const records of [[gauge(0)],[gauge(2.54)],[gauge(0),gauge(2.54)]]){
+ for(const records of [[gauge(0,{timestamp:new Date(at).toISOString(),rawMessage:raw})],[gauge(2.54)],[gauge(0),gauge(2.54)]]){
   const db=await seeded();await verifyDueStormForecastSkill(db,fetchJSON({features:[]}),due,readText);
   await captureStormForecastSkill(db,{...point,unavailable:true},async()=>({features:records}),due+13*minute);
   const r=await readStormForecastSkill(db,due+13*minute);
@@ -171,4 +171,54 @@ test('provider Retry-After applies across stations; pending evidence is not conv
   const second=await verifyDueStormForecastSkill(db,read,due+13*minute,archive);assert.equal(second.alternateState,'rate-limited-wait');assert.equal(attempts,1);
   const report=await readStormForecastSkill(db,due+13*minute);assert.equal(report.alternateChecks[0].retryNotBefore,due+30*minute);assert.equal(report.alternateChecks[0].sourceStatus.archive.retryAfter,header);assert.equal(report.leads[0].matched,0);assert.ok(report.verification.due>0);
  }
+});
+
+test('later same amount at different clock, or same-clock contradictory raw report, withdraws alternate score',async()=>{
+ for(const [feature,reason] of [[gauge(0),'different observation time'],[gauge(0,{timestamp:new Date(at).toISOString(),rawMessage:raw.replace('FEW029','FEW030')}),'raw report differs']]){
+  const db=await seeded();await verifyDueStormForecastSkill(db,fetchJSON({features:[]}),due,readText);
+  const result=await verifyDueStormForecastSkill(db,fetchJSON({features:[feature]}),due+13*minute,readText);
+  assert.equal(result.primaryCorroborated,0);assert.equal(result.primaryDisputed,1);
+  const r=await readStormForecastSkill(db,due+13*minute),d=r.disputedObservations[0];
+  assert.equal(r.leads[0].matched,0);assert.equal(r.leads[0].disputed,1);assert.equal(r.leads[0].brier,null);assert.equal(d.primary_amount,0);assert.equal(d.observationReceipt.archive.at,at);assert.equal(d.primary_at,Date.parse(feature.properties.timestamp));assert.match(d.observationReceipt.primaryDispute,new RegExp(reason));
+  const ui=page({now:new Date(due+13*minute).toISOString()});ui.run('fetch=async()=>Response.json('+JSON.stringify(r)+')');await ui.run('stormLoadAccuracy()');
+  assert.match(ui.elements.get('stormAccuracyResult').innerHTML,new RegExp(reason));assert.match(ui.elements.get('stormAccuracyResult').innerHTML,/Disputed; removed from scores/);
+ }
+});
+test('stored amount-only agreement is repaired using durable clock evidence beyond rolling recheck window; matching clock untouched',async()=>{
+ for(const primaryAt of [end,at]){
+  const db=await seeded();await verifyDueStormForecastSkill(db,fetchJSON({features:[]}),due,readText);
+  db.sql.prepare("UPDATE storm_gauge_receipt SET primary_state='agrees',primary_at=?,primary_amount=0").run(primaryAt);
+  db.sql.prepare("DELETE FROM storm_forecast_skill WHERE state='pending'").run(); // isolate the historic match from other fixture leads
+  const muchLater=due+49*hour;
+  const result=await verifyDueStormForecastSkill(db,async()=>{throw Error('old observation must not trigger network read')},muchLater);
+  assert.equal(result.state,'not-due');
+  const r=await readStormForecastSkill(db,muchLater);
+  assert.equal(r.leads[0].matched,primaryAt===at?1:0);assert.equal(r.leads[0].disputed,primaryAt===at?0:1);
+  if(primaryAt===end){assert.equal(r.disputedObservations[0].primary_at,end);assert.equal(r.disputedObservations[0].observationReceipt.archive.at,at);assert.match(r.disputedObservations[0].observationReceipt.primaryDispute,/different observation time/);}
+  else{assert.equal(r.matchedRecords[0].observationReceipt.primaryComparison.state,'agrees');assert.equal(r.matchedRecords[0].observationReceipt.primaryComparison.at,at);}
+  await verifyDueStormForecastSkill(db,async()=>({features:[]}),muchLater+minute);
+  assert.equal((await readStormForecastSkill(db,muchLater+minute)).leads[0].disputed,primaryAt===at?0:1);
+ }
+});
+
+test('independent live-audit replay identifies same-amount different-time primary observation',async()=>{
+ const {checkLiveStormVerification}=await import('../scripts/live-storm-verification.mjs');
+ const db=await seeded();await verifyDueStormForecastSkill(db,fetchJSON({features:[]}),due,readText);
+ const accuracy=await readStormForecastSkill(db,due),origin='https://ridgepop.invalid';
+ const read=async url=>{
+  if(url===origin+'/api/version')return Response.json({build:'fixture'});
+  if(url===origin+'/api/push/config')return Response.json({configured:true,publicKey:'fixture',lastCycle:{state:'ok',attempted:0,accepted:0},lastPoll:new Date(due).toISOString()});
+  if(url===origin+'/api/push/status')return new Response('',{status:401});
+  if(url===origin+'/api/storm-accuracy')return Response.json(accuracy);
+  if(url===origin+'/tahoe-watch-sw.js')return new Response("addEventListener('push',()=>showNotification())");
+  if(url.startsWith('https://mesonet.agron.iastate.edu/'))return new Response(csv());
+  if(url.startsWith('https://aviationweather.gov/'))return Response.json([awc()]);
+  if(url.startsWith('https://api.weather.gov/'))return Response.json({features:[gauge(0)]});
+  throw Error('unexpected URL');
+ };
+ const report=await checkLiveStormVerification({origin,fetcher:read,now:due});
+ assert.equal(report.forecast.probes[0].state,'source-difference');
+ assert.equal(report.forecast.probes[0].alternate.primaryComparison.state,'disputed');
+ assert.match(report.forecast.probes[0].alternate.primaryComparison.reason,/different observation time/);
+ assert.equal(report.forecast.stateOfIndependentEvidence,'partial');
 });
