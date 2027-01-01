@@ -737,3 +737,21 @@ test('publisher rollback gets one genuine targeted reread; repeated older issue 
  const recovered=await withSkiDay(db,{reports:[make(at+5000,at)]},at+5000,[],async id=>{assert.equal(id,'northstar');calls++;return make(at+6000,at+1000,'Open')});
  assert.equal(calls,2);assert.equal(recovered.reports[0].issuedAt,stamp(at+1000));assert.equal(recovered.reports[0].observedAt,stamp(at+6000));assert.equal(recovered.reports[0].olderResponseAt,undefined);assert.equal(recovered.reports[0].lifts[0].status,'Open');
 });
+
+test('shared Palisades rollback rereads both areas atomically; mismatched issues, missing area or reused receipt never replace either report',async()=>{
+ const at=Date.parse('2026-12-31T17:01Z'),stamp=t=>new Date(t).toISOString(),source='https://example.org/palisades',db=database();
+ const make=(id,read,issue,status='Closed')=>({id,source,issuedAt:stamp(issue),observedAt:stamp(read),lifts:[{id:id+'-chair',name:'Chair',status}]});
+ const pair=(read,issue,status)=>['alpine','palisades'].map(id=>make(id,read,issue,status));
+ await withSkiDay(db,{reports:pair(at+2000,at+1000,'Open')},at+2000);
+ for(const [offset,mode] of [[3000,'missing'],[5000,'different-issue'],[7000,'different-receipt'],[9000,'reused-clock']]){
+  const calls=[],r=await withSkiDay(db,{reports:pair(at+offset,at)},at+offset,[],async id=>{
+   calls.push(id);if(mode==='missing'&&id==='alpine')return null;
+   return make(id,at+offset+(mode==='reused-clock'?0:mode==='different-receipt'&&id==='alpine'?2:1),at+1000+(mode==='different-issue'&&id==='alpine'?100:0),'Open')
+  });
+  assert.deepEqual(calls.sort(),['alpine','palisades']);assert.ok(r.reports.every(x=>x.stale&&x.olderResponseAt===stamp(at)&&x.issuedAt===stamp(at)));
+ }
+ const calls=[],r=await withSkiDay(db,{reports:[make('alpine',at+11000,at),make('palisades',at+11000,at+1000,'Open')]},at+11000,[],async id=>{
+  calls.push(id);return make(id,at+12000,at+1000,'Open')
+ });
+ assert.deepEqual(calls.sort(),['alpine','palisades']);assert.ok(r.reports.every(x=>!x.olderResponseAt&&x.issuedAt===stamp(at+1000)&&x.observedAt===stamp(at+12000)&&x.lifts[0].status==='Open'));
+});

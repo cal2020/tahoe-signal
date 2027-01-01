@@ -191,13 +191,8 @@ export async function fetchVailOperation(id,read,saveReceipt=null){
  if(result.ok&&legacy)saveReceipt({id,source,observedAt:result.observedAt,report:legacy});
  return result.ok?{...result.report,observedAt:result.observedAt,operationCheck:result.check}:{id,source,unavailable:true,operationCheck:result.check};
 }
-export async function fetchLiftTerrain(fetchText,readSource=null,saveReceipts=null){
- const receipts=[];
- const read=url=>readSource?readSource(url):fetchText(url);
+export async function fetchPalOperations(read){
  const fail=(id,source,check)=>({id,source,unavailable:true,operationCheck:check});
- const reports=await Promise.all([
- ...['heavenly','kirkwood','northstar'].map(async id=>[await fetchVailOperation(id,read,saveReceipts?r=>receipts.push(r):null)]),
- (async()=>{
   const config=await readResortReport(()=>read(RESORTS.palisades.configSource),text=>{
    const c=JSON.parse(text);if(!c.resortIds?.includes(61)||!c.bearerToken)throw Error('Invalid configuration');
    const u=new URL('https://mtnpowder.com/feed/v3.json');u.searchParams.set('bearer_token',c.bearerToken);u.searchParams.append('resortId[]','61');return u.href;
@@ -205,7 +200,13 @@ export async function fetchLiftTerrain(fetchText,readSource=null,saveReceipts=nu
   if(!config.ok){const check={...config.check,state:config.check.state==='report-invalid'?'configuration-invalid':'configuration-unavailable'};return [fail('palisades',OPS_PAL,check),fail('alpine',OPS_PAL,check)]}
   const result=await readResortReport(()=>read(config.report),text=>parsePalOperations(JSON.parse(text)));
   return result.ok?result.report.map(r=>({...r,observedAt:result.observedAt,operationCheck:result.check})):[fail('palisades',OPS_PAL,result.check),fail('alpine',OPS_PAL,result.check)];
- })(),
+}
+export async function fetchLiftTerrain(fetchText,readSource=null,saveReceipts=null){
+ const receipts=[];
+ const read=url=>readSource?readSource(url):fetchText(url);
+ const reports=await Promise.all([
+ ...['heavenly','kirkwood','northstar'].map(async id=>[await fetchVailOperation(id,read,saveReceipts?r=>receipts.push(r):null)]),
+ fetchPalOperations(read),
  (async()=>[await fetchRoseOperations(fetchText)])()]);
  // Persist only confirmed official public source reads. Failure to save
  // evidence cannot make a successful detailed source read unavailable.

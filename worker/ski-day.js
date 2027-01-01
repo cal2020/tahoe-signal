@@ -150,17 +150,27 @@ export async function withSkiDay(db,feed,now=Date.now(),closures=[],refreshOlder
  const foreground=await observeForegroundOperations(db,feed,[...(operations||[]),samples],now);
  const evidence=operations||archive||foreground.receipt?[...(operations||[]),samples,...(foreground.receipt?[foreground.receipt]:[])]:null;
  let reconciled=reconcileOperationHistory(feed,evidence,now),archiveState=foreground.state;
- // A publisher edge can replay an older Vail issue even after our own
- // archive has recorded a newer one. Try one bounded independent read,
- // without retiming the response or promoting stored operations to current.
- if(refreshOlder&&reconciled.reports.some(r=>r.olderResponseAt&&['heavenly','kirkwood','northstar'].includes(r.id))){
+ // A publisher edge can replay an older issue even after our archive has
+ // recorded a newer one. Attempt a bounded genuine reread. Alpine and
+ // Olympic Valley share one feed: accept a refresh only as a coherent pair.
+ const vailIds=['heavenly','kirkwood','northstar'],palIds=['alpine','palisades'];
+ const needs=r=>r.olderResponseAt&&(vailIds.includes(r.id)||palIds.includes(r.id));
+ if(refreshOlder&&reconciled.reports.some(needs)){
+  const acceptable=(r,next)=>{
+   const floor=Date.parse(r.newerIssuedAt||r.issuedAt);
+   return next?.id===r.id&&next.source===r.source&&!next.unavailable&&
+    Number.isFinite(Date.parse(next.observedAt))&&Number.isFinite(floor)&&
+    Date.parse(next.issuedAt)>=floor&&Date.parse(next.observedAt)>Date.parse(r.observedAt);
+  };
+  const palPair=reconciled.reports.filter(r=>palIds.includes(r.id));
+  const retryPal=palPair.length===2&&palPair.some(needs);
+  const repairPal=retryPal?Promise.all(palPair.map(async r=>{
+   try{const next=await refreshOlder(r.id);return acceptable(r,next)?next:null}catch{return null}
+  })).then(rows=>rows.every(Boolean)&&rows[0].issuedAt===rows[1].issuedAt&&rows[0].observedAt===rows[1].observedAt?rows:[]):Promise.resolve([]);
   const repaired=await Promise.all(reconciled.reports.map(async r=>{
-   if(!r.olderResponseAt||!['heavenly','kirkwood','northstar'].includes(r.id))return null;
-   try{
-    const next=await refreshOlder(r.id);
-    if(next?.id===r.id&&next.source===r.source&&!next.unavailable&&Number.isFinite(Date.parse(next.observedAt))&&Date.parse(next.issuedAt)>=Date.parse(r.newerIssuedAt)&&Date.parse(next.observedAt)>Date.parse(r.observedAt))return next;
-   }catch{}
-   return null;
+   if(palIds.includes(r.id))return (await repairPal).find(next=>next.id===r.id)||null;
+   if(!needs(r))return null;
+   try{const next=await refreshOlder(r.id);return acceptable(r,next)?next:null}catch{return null}
   }));
   if(repaired.some(Boolean)){
    const refreshedFeed={...feed,reports:feed.reports.map((r,i)=>repaired[i]||r)};
