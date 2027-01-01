@@ -2,10 +2,34 @@ import assert from 'node:assert/strict';
 import {pathToFileURL} from 'node:url';
 import {matchStormGauge,stormSkillStations,loadNWSStormGaugeWindow,primaryBlocksFallback,primaryRawDisagrees,directStormGaugeDispute} from '../worker/storm-accuracy.js';
 import {loadAlternateStormGauge,matchAlternateStormGauge} from '../worker/alternate-storm-gauge.js';
+// One fresh read per exact historical source URL in each audit. Multiple
+// forecast leads can refer to the same observation or day archive. Reusing
+// this run's response does not make those distinct physical measurements.
+// Preserve failures (including HTTP status) and do not keep querying a
+// distributor that explicitly refused access or rate-limited the audit.
+export function makeAuditSourceReader(fetcher=fetch){
+ const requests=new Map(),blocked=new Map(),stats={requests:0,reused:0,failures:0,refused:0,byHost:{}};
+ const get=async(url,type)=>{
+  const key=type+'|'+url,host=new URL(url).origin;
+  const tally=stats.byHost[host]??=( {requests:0,reused:0,failures:0,refused:0} );
+  if(requests.has(key)){stats.reused++;tally.reused++;return requests.get(key)}
+  if(blocked.has(host)){stats.refused++;tally.refused++;throw Error('HTTP '+blocked.get(host))}
+  const task=(async()=>{
+   stats.requests++;tally.requests++;
+   try{
+    const r=await fetcher(url,{signal:AbortSignal.timeout(25000),headers:{Accept:type==='text'?'text/csv, application/octet-stream, */*':'application/json'},cache:'no-store'});
+    if(r.status!==200){if([401,403,429].includes(r.status))blocked.set(host,r.status);throw Error('HTTP '+r.status)}
+    return await (type==='text'?r.text():r.json());
+   }catch(e){stats.failures++;tally.failures++;throw e}
+  })();
+  requests.set(key,task);return task;
+ };
+ return {json:url=>get(url,'json'),text:url=>get(url,'text'),stats};
+}
 export async function checkLiveStormVerification({origin='https://ridgepop.com',fetcher=fetch,now=Date.now()}={}){
- const read=async url=>{const r=await fetcher(url,{signal:AbortSignal.timeout(25000),headers:{'Accept':'application/json'}});assert.equal(r.status,200,url);return await r.json()};
- const readText=async url=>{const r=await fetcher(url,{signal:AbortSignal.timeout(25000),headers:{'Accept':'text/csv, application/octet-stream, */*'}});assert.equal(r.status,200,url);return r.text()};
- const [version,push,accuracy,sw,anonymous]=await Promise.all([read(origin+'/api/version'),read(origin+'/api/push/config'),read(origin+'/api/storm-accuracy'),fetcher(origin+'/tahoe-watch-sw.js',{signal:AbortSignal.timeout(25000)}),fetcher(origin+'/api/push/status',{signal:AbortSignal.timeout(25000)})]);
+ const live=async url=>{const r=await fetcher(url,{signal:AbortSignal.timeout(25000),headers:{Accept:'application/json'},cache:'no-store'});if(r.status!==200)throw Error('HTTP '+r.status);return r.json()};
+ const sourceReader=makeAuditSourceReader(fetcher),read=sourceReader.json,readText=sourceReader.text;
+ const [version,push,accuracy,sw,anonymous]=await Promise.all([live(origin+'/api/version'),live(origin+'/api/push/config'),live(origin+'/api/storm-accuracy'),fetcher(origin+'/tahoe-watch-sw.js',{signal:AbortSignal.timeout(25000)}),fetcher(origin+'/api/push/status',{signal:AbortSignal.timeout(25000)})]);
  assert.ok(push.configured&&push.publicKey,'Push configuration absent');
  assert.ok(push.lastCycle?.state==='ok'&&now-Date.parse(push.lastPoll)<8*60000&&Date.parse(push.lastPoll)<=now+60000,'No fresh completed push cycle');
  assert.equal(sw.status,200);const worker=await sw.text();assert.match(worker,/addEventListener\(['"]push['"]/);assert.match(worker,/showNotification/);assert.equal(anonymous.status,401);
@@ -35,7 +59,7 @@ export async function checkLiveStormVerification({origin='https://ridgepop.com',
   try{const observed=await loadNWSStormGaugeWindow(p.station,p.valid_end-600000,p.valid_end+600000,read);
    if(!observed.complete)state=observed.state;
    else{candidate=matchStormGauge(observed.features,p);state=candidate?'usable-observation-pending-score':'no-usable-observation'}}catch{}
-  pendingProbes.push({...receipt,source:url,state,candidate});
+  pendingProbes.push({...receipt,source:url,scope:'NWS primary only; alternate scoring status is reported separately',state,candidate});
  }
 
  assert.equal(records.length,Math.min(20,totals.matched),'Matched counts must have inspectable receipts');
@@ -59,8 +83,8 @@ export async function checkLiveStormVerification({origin='https://ridgepop.com',
   }else if(source==='nws'){
    try{const observed=await loadNWSStormGaugeWindow(p.station,p.valid_end-600000,p.valid_end+600000,read);const actual=observed.complete?matchStormGauge(observed.features,p):null;directDispute=observed.complete?directStormGaugeDispute(observed.features,p):null;state=!observed.complete?observed.state:directDispute?'source-difference':actual?'independently-matched':'no-usable-observation'}catch{}
   }else state='unknown-source';
-  probes.push({station:p.station,validEnd:p.valid_end,lead:p.lead,probability:p.pop,forecast:p.qpf,actual:p.actual,source,state,alternate,directDispute});
+  probes.push({station:p.station,validEnd:p.valid_end,actualAt:p.actual_at,lead:p.lead,probability:p.pop,forecast:p.qpf,actual:p.actual,source,state,alternate,directDispute});
  }
- return {build:version.build,push:{lastPoll:push.lastPoll,nextPoll:push.nextPoll,cycle:push.lastCycle.state,attempted:push.lastCycle.attempted,accepted:push.lastCycle.accepted,anonymousStatus:anonymous.status,worker:'push-handler-present'},forecast:{state:accuracy.state,stationCount:accuracy.stationRows?.length||0,matchedStationCount:accuracy.stationCount||0,totals,verification:accuracy.verification,stationChecks:accuracy.stationChecks,alternateChecks:accuracy.alternateChecks,pendingProbes,probes,stateOfIndependentEvidence:records.length?(probes.every(p=>p.state==='independently-matched')?'verified':'partial'):totals.pending?'awaiting-actuals':'no-evidence'},radar:{health:accuracy.radarHealth,leads:accuracy.radar}};
+ return {build:version.build,push:{lastPoll:push.lastPoll,nextPoll:push.nextPoll,cycle:push.lastCycle.state,attempted:push.lastCycle.attempted,accepted:push.lastCycle.accepted,anonymousStatus:anonymous.status,worker:'push-handler-present'},forecast:{state:accuracy.state,stationCount:accuracy.stationRows?.length||0,matchedStationCount:accuracy.stationCount||0,totals,verification:accuracy.verification,stationChecks:accuracy.stationChecks,alternateChecks:accuracy.alternateChecks,pendingProbes,probes,sourceReads:sourceReader.stats,observationWindows:{sampled:new Set(probes.map(p=>p.station+'|'+p.actualAt)).size,reproduced:new Set(probes.filter(p=>p.state==='independently-matched').map(p=>p.station+'|'+p.actualAt)).size,scope:'Distinct station and observation timestamps in the displayed sample, not distinct instruments or independent forecast outcomes'},stateOfIndependentEvidence:records.length?(probes.every(p=>p.state==='independently-matched')?'verified':'partial'):totals.pending?'awaiting-actuals':'no-evidence'},radar:{health:accuracy.radarHealth,leads:accuracy.radar}};
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href)try{console.log(JSON.stringify(await checkLiveStormVerification(),null,2))}catch(e){console.error(e.message);process.exitCode=1}
