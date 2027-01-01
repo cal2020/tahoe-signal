@@ -88,7 +88,7 @@ test('forecast identifies future warning, earlier resort total, next complete gr
  assert.match(row(),/Warning has not started · starts Dec 28, 10:00 AM PT · separate resort report/);assert.match(row(),/Prior 30–32″ Resort report/);
  assert.match(area(a.run("sixAreaTable('measured')"),'rose'),/Prior 30–32″/);
  assert.match(row(),/4.7″ From warning start Dec 28, 10:00 AM – Dec 29, 4:00 AM PT/);
- assert.match(row(),/Exact 24h unavailable Next full period 5″ Dec 28, 4:00 AM – Dec 29, 4:00 AM PT/);
+ assert.match(row(),/Exact 24h unavailable Dec 28, 1:31 AM – Dec 29, 1:31 AM PT Next full period 5″ Dec 28, 4:00 AM – Dec 29, 4:00 AM PT/);
  assert.match(row(),/62″ Dec 30, 4:00 AM – Jan 4, 4:00 AM PT/);
  a.run('wxState.data.reports[0].next24.inches=0');
  assert.match(row(),/0″ From check time/);assert.doesNotMatch(row(),/Next full period/);
