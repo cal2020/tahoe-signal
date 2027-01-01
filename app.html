@@ -7321,6 +7321,30 @@ function wxHourlyRoadSigns(h,age){
   '<details><summary>'+unique.size+' distinct qualifying messages at capture</summary>'+[...unique.values()].map(({v,routes})=>'<div><strong>'+esc(routes.join(' / '))+'</strong> · '+message(v)+'</div>').join('')+'</details>'+
   wxSmall('Signs are dated supplemental observations, not confirmation of current road restrictions. An empty list or disappearance does not establish reopening, lane status or safe passage.')+'</details>';
 }
+// Written forecast ranges are compared by the same published target date/period,
+// not exact snowfall accumulation windows or measured snow.
+function wxHourlyWrittenForecast(comparison,age){
+ const rows=(comparison?.rows||[]).filter(r=>['kirkwood','heavenly','northstar'].includes(r.id));
+ const labels={'empty-commentary':'No numerical commentary published in the checked section','unverified-current':'Current numerical commentary unverified','baseline-missing':'No matched preceding-hour commentary','scope-changed':'Publication scope changed; comparison unavailable','older-publication':'Older commentary returned; comparison unverified','same-published-ranges':'Same published target ranges','same-issue-dispute':'Same-publication discrepancy; unverified','published-ranges-differ':'Published ranges differ','target-set-changed':'Published target dates or periods changed'};
+ const scope=r=>r?.issuedAt?'Published '+dateTime(r.issuedAt):r?.reportDate?'Page dated '+r.reportDate+' PT · publication time unknown':'Publication unverified';
+ const target=a=>a.targetDate+' PT · '+a.period;
+ const values=a=>target(a)+' '+snowValueText(a.snow);
+ const output=rows.map(r=>{
+  const w=r.writtenForecastComparison;
+  if(!w)return '<div>'+esc(resortLabel('resort:'+r.id))+' · preceding-hour written forecast comparison not recorded</div>';
+  const stateText=age?labels[w.state]||'Comparison unverified':'Previous hourly comparison · current forecast unverified';
+  return '<div><strong>'+esc(resortLabel('resort:'+r.id))+'</strong> · '+esc(stateText)+(w.source?' · '+wxLink(w.source,'Resort commentary'):'')+
+    (w.from?wxSmall('Previous: '+scope(w.from)+' · checked '+dateTime(w.from.checkedAt)):'')+
+    (w.to?wxSmall('Latest: '+scope(w.to)+' · checked '+dateTime(w.to.checkedAt)):w.currentCheck?wxSmall('Latest source checked '+dateTime(w.currentCheck.checkedAt)+' · numerical range unverified'):'')+
+    (age?(w.changes||[]).map(a=>wxSmall(target(a)+' · '+snowValueText(a.from)+' → '+snowValueText(a.to)+' · '+(a.kind==='same-issue-dispute'?'same publication discrepancy':a.kind==='issue-time-unverified'?'publication clock unknown':'different publication'))).join('')+
+    (w.added||[]).map(a=>wxSmall('Newly listed forecast target · '+values(a))).join('')+
+    (w.removed||[]).map(a=>wxSmall('No longer listed · '+values(a)+' (not zero snowfall)')).join('')+(w.retainedDispute?'<details><summary>Earlier same-publication discrepancy remains unresolved</summary>'+wxSmall('Earlier read '+dateTime(w.retainedDispute.from?.checkedAt)+' · '+(w.retainedDispute.from?.amounts||[]).map(values).join(', '))+wxSmall('Other read '+dateTime(w.retainedDispute.to?.checkedAt)+' · '+(w.retainedDispute.to?.amounts||[]).map(values).join(', '))+'</details>':''):'')+'</div>';
+ }).join('');
+ if(!output)return '<small>Hourly resort commentary forecast comparison not recorded.</small>';
+ const count=age&&Number.isInteger(comparison?.writtenForecastChanges)?comparison.writtenForecastChanges:null;
+ const matched=rows.filter(r=>r.writtenForecastComparison?.matchedTargets>0).length;
+ return '<details><summary>Resort commentary forecast changes · '+esc(!age?'previous check':count===null||!matched?'matched comparison unavailable':count+' differing matched target ranges · '+matched+'/3 areas compared'+(matched<3?' · incomplete':''))+'</summary>'+output+wxSmall('Published target labels only; exact accumulation boundaries and forecast elevation are unverified. Not measured snowfall or a revised remaining storm total.')+'</details>';
+}
 function wxHourlyReceipt(){
  const h=state.latestHourly,f=state.latestForecastSweep;
  const forecastTargets=f&&Array.isArray(f.targets)&&!state.latestError?f.targets.filter(r=>mapFresh(r.checkedAt,30)):[];
@@ -7411,7 +7435,7 @@ function wxHourlyReceipt(){
  const compared=age&&c?.state==='compared',count=age&&Number.isInteger(c?.changes)?c.changes:null;
  const inventoryChanges=age?(c?.rows||[]).reduce((n,r)=>n+(r.liftInventoryChanges?.length||0),0):0;
  const comparisonNote=(count===null||!c?.previousSlot?'Previous-hour comparison unavailable':count>0?count+' reported changes'+(compared?'':' · comparison incomplete'):compared?'No changes in compared resort fields':'No verified changes · comparison incomplete')+(inventoryChanges?' · '+inventoryChanges+' lift inventory change'+(inventoryChanges===1?'':'s')+' separately listed':'');
- return '<details class="wx-note"><summary>'+esc(label)+' · '+esc(dateTime(h.checkedAt))+' · snow '+snow+'/6 · lifts '+lifts+'/6 · terrain '+trails+'/6'+esc(forecast)+'</summary>'+forecastDetail+'<div><strong>'+esc(comparisonNote)+'</strong>'+(age&&c?.previousCheckedAt?' · vs '+esc(dateTime(c.previousCheckedAt)):'')+'</div>'+ (h.operationForegroundArchive!=='available'?'<div>'+wxSmall('Between-hour browser evidence unavailable; scheduled observations only.','wx-older')+'</div>':'')+(h.snowForegroundArchive!=='available'?'<div>'+wxSmall('Between-hour snow archive not verified; scheduled observations do not cover every revision.','wx-older')+'</div>':'')+(age?items:'')+ rows+wxHourlyCameras(h,age)+sharedDetail+volunteer+snowLab+snowpack+wxMountainStationEvidence(h,age)+narratives+wxHourlyRoadSigns(h,age)+travelTimeMarkup(h.travelTimes,'return',Date.now(),h.travelTimeComparison)+'<small>Source coverage only, not proof of unchanged snowfall or ski-area opening. Reported snowfall windows may overlap. Forecast check times are shown separately.</small></details>';
+ return '<details class="wx-note"><summary>'+esc(label)+' · '+esc(dateTime(h.checkedAt))+' · snow '+snow+'/6 · lifts '+lifts+'/6 · terrain '+trails+'/6'+esc(forecast)+'</summary>'+forecastDetail+'<div><strong>'+esc(comparisonNote)+'</strong>'+(age&&c?.previousCheckedAt?' · vs '+esc(dateTime(c.previousCheckedAt)):'')+'</div>'+ (h.operationForegroundArchive!=='available'?'<div>'+wxSmall('Between-hour browser evidence unavailable; scheduled observations only.','wx-older')+'</div>':'')+(h.snowForegroundArchive!=='available'?'<div>'+wxSmall('Between-hour snow archive not verified; scheduled observations do not cover every revision.','wx-older')+'</div>':'')+(age?items:'')+wxHourlyWrittenForecast(c,age)+ rows+wxHourlyCameras(h,age)+sharedDetail+volunteer+snowLab+snowpack+wxMountainStationEvidence(h,age)+narratives+wxHourlyRoadSigns(h,age)+travelTimeMarkup(h.travelTimes,'return',Date.now(),h.travelTimeComparison)+'<small>Source coverage only, not proof of unchanged snowfall or ski-area opening. Reported snowfall windows may overlap. Forecast check times are shown separately.</small></details>';
 }
 function wxRecent(showLog=true){
  const seen=new Set();

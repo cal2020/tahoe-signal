@@ -3,6 +3,7 @@ import {hourlyRoadSigns,compareHourlyRoadSigns} from './road-evidence.js';
 import {compareMountainObservations} from './mountain-observations.js';
 import {compareTravelTimes,reconcileTravelTimes} from './travel-times.js';
 import {writtenSnowPageDifference} from './written-snow.js';
+import {compareWrittenForecast} from './written-forecast-comparison.js';
 import {publishedSnowValue,snowStationsFingerprint} from './snow.js';
 // Ski-day observations are samples of the operator's inventory, never a
 // reconstruction of unsampled hours or a promise of access tomorrow.
@@ -743,13 +744,14 @@ export function compareResortHours(receipt,snow,previous,priorSnow,operationHist
   }
 
   const writtenComparison=writtenHourlyComparison(a,b,baseline);
+  const writtenForecastComparison=compareWrittenForecast(id,a,b,receipt,previous,baseline,operationHistory);
   if(writtenComparison&&!['same-published-values','new-publication-same-values'].includes(writtenComparison.state))snowComplete=false;
-  return {id,snowComplete,liftComplete,terrainComplete,...(writtenComparison?{writtenComparison}:{}),...(historical.coverageTruncated?{operationCoverageTruncated:true}:{}),snowChanges,liftChanges,...(liftInventoryChanges.length?{liftInventoryChanges}:{}),terrainChange,...(historical.conflicts.length?{operationConflicts:historical.conflicts}:{}),...(zoneChanges.length?{zoneChanges}:{}),...(trailChanges.length?{trailChanges}:{}),...(terrainDisputed?{trailDisputed:!!trailDisputed,zoneDisputed:!!zoneDisputed}:{}),...(snowDisputed?{snowDisputed:true}:{}),...(snowRollback?{snowRollback}:{}),...(liftDisputed?{liftDisputed:true}:{}),...(terrainDisputed?{terrainDisputed:true}:{}),...(liftRollback?{liftRollback}:{})};
+  return {id,snowComplete,liftComplete,terrainComplete,...(writtenComparison?{writtenComparison}:{}),...(writtenForecastComparison?{writtenForecastComparison}:{}),...(historical.coverageTruncated?{operationCoverageTruncated:true}:{}),snowChanges,liftChanges,...(liftInventoryChanges.length?{liftInventoryChanges}:{}),terrainChange,...(historical.conflicts.length?{operationConflicts:historical.conflicts}:{}),...(zoneChanges.length?{zoneChanges}:{}),...(trailChanges.length?{trailChanges}:{}),...(terrainDisputed?{trailDisputed:!!trailDisputed,zoneDisputed:!!zoneDisputed}:{}),...(snowDisputed?{snowDisputed:true}:{}),...(snowRollback?{snowRollback}:{}),...(liftDisputed?{liftDisputed:true}:{}),...(terrainDisputed?{terrainDisputed:true}:{}),...(liftRollback?{liftRollback}:{})};
  });
  const shared=sharedSnowComparison(snow,priorSnow,baseline);
  return {previousSlot:baseline?previous.slot:null,previousCheckedAt:baseline?previous.checkedAt:null,
   state:!baseline?'baseline-missing':rows.every(r=>r.snowComplete&&r.liftComplete&&r.terrainComplete)&&(!shared||shared.state==='compared')?'compared':'partial',
-  ...(shared?{sharedSnow:shared}:{}),rows,changes:rows.reduce((n,r)=>n+r.snowChanges.length+Number(r.writtenComparison?.state==='written-values-differ')+r.liftChanges.length+(r.zoneChanges?.length||0)+(r.trailChanges?.length||0)+Number(!!r.terrainChange),0)+(shared?.changes.length||0)};
+  ...(shared?{sharedSnow:shared}:{}),rows,writtenForecastChanges:rows.reduce((n,r)=>n+(r.writtenForecastComparison?.changes?.length||0),0),changes:rows.reduce((n,r)=>n+r.snowChanges.length+Number(r.writtenComparison?.state==='written-values-differ')+r.liftChanges.length+(r.zoneChanges?.length||0)+(r.trailChanges?.length||0)+Number(!!r.terrainChange),0)+(shared?.changes.length||0)};
 }
 export async function archiveSnowHour(db,feed,now=Date.now(),receipt=null){
  const slot=hourSlot(now);
