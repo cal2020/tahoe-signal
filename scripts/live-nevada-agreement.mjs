@@ -179,8 +179,8 @@ export function compareNevada(segments,traffic,app,now=Date.now()){
  const verified=recent(app?.retrievedAt,now,15)&&!issues.length&&routes.every(r=>groupCounts[r].listed>0&&groupCounts[r].matched===groupCounts[r].listed)&&closureResults.every(r=>r.state==='matched-source');
  return {status:verified?'nevada-listing-agreement-verified':'nevada-listing-agreement-incomplete',scope:'Direct official listing values and explicit full-closure start/end only. Stale or missing segment observations remain unknown; no proof of clearance.',checkedAt:new Date(now).toISOString(),appRetrievedAt:app?.retrievedAt??null,groupCounts,inventoryCoverage,segmentsMatched:segmentResults.filter(s=>s.state==='matched-source').length,segmentsTotal:segmentResults.length,closuresMatched:closureResults.filter(s=>s.state==='matched-source').length,closuresTotal:closureResults.length,closures:closureResults,issues,segmentDiscrepancies:segmentResults.filter(s=>s.state!=='matched-source')};
 }
-export async function checkLiveNevadaAgreement({fetcher=fetch,origin=ORIGIN,clock=Date.now}={}){
- const {read,official,failures,blocked}=nevadaAuditReader(fetcher);
+export async function checkLiveNevadaAgreement({fetcher=fetch,origin=ORIGIN,clock=Date.now,session}={}){
+ const {read,official,failures,blocked,publicRequests}=nevadaAuditReader(fetcher,session);
  const [segments,traffic,app]=await Promise.all([official('RoadConditions','Reno'),official('traffic',''),read(origin+'/api/nevada-roads')]);
  const comparison=compareNevada(segments.rows,traffic.rows,app,clock());
  if(routes.some(r=>!comparison.inventoryCoverage[r]?.matched)){comparison.issues.push('Latest listing/retained inventory accounting unverified');comparison.status='nevada-listing-agreement-incomplete'}
@@ -190,7 +190,7 @@ export async function checkLiveNevadaAgreement({fetcher=fetch,origin=ORIGIN,cloc
   for(const g of Object.values(comparison.groupCounts))Object.assign(g,{listed:null,matched:null,current:null});
  }
  if(traffic.rows===null){comparison.closuresTotal=null;comparison.closuresMatched=null;}
- return {...comparison,sourceInventoryComplete:{segments:segments.rows!==null,traffic:traffic.rows!==null},failures,accessBlocked:blocked(),officialHosts:{segments:segments.host,traffic:traffic.host,samePublisher:true}};
+ return {...comparison,sourceInventoryComplete:{segments:segments.rows!==null,traffic:traffic.rows!==null},failures,publicListRequests:publicRequests(),accessBlocked:blocked(),officialHosts:{segments:segments.host,traffic:traffic.host,samePublisher:true}};
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
  const result=await checkLiveNevadaAgreement();console.log(JSON.stringify(result));if(result.status!=='nevada-listing-agreement-verified')process.exitCode=1;

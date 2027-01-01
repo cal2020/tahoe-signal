@@ -48,7 +48,7 @@ test('a denied sign directory does not trigger another full audit or a same-prov
   assert.equal(r.total,null);assert.equal(r.groups['SR-88'].qualifying,null);
   assert.equal(r.firstAttempt,undefined);
   assert.equal(calls.filter(u=>u.hostname==='ridgepop.com').length,1);
-  assert.equal(calls.filter(u=>u.hostname==='www.nvroads.com').length,10);
+  assert.equal(calls.filter(u=>u.hostname==='www.nvroads.com').length,3);assert.equal(r.publicListRequests,3);assert.equal(r.matched,null);
   assert.ok(calls.every(u=>u.hostname!=='prod-nv.ibi511.com'));
  }
 });

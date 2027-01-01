@@ -22,13 +22,13 @@ const inScope=(route,place,message,direction,issues)=>{
 };
 export function compareNevadaSigns(source,app,now=Date.now()){
  const issues=[],groups={},results=[];
- if(!app||!Array.isArray(app.groups))return {status:'nevada-sign-listing-incomplete',issues:['App list unavailable'],groups};
+ if(!app||!Array.isArray(app.groups))return {status:'nevada-sign-listing-incomplete',checkedAt:new Date(now).toISOString(),issues:['App list unavailable'],total:null,matched:null,groups:Object.fromEntries(routes.map(route=>[route,{listed:Array.isArray(source?.[route]?.rows)?source[route].rows.length:null,qualifying:null,matched:null,directionConflicts:null}]))};
  const appAt=Date.parse(app.retrievedAt);
  if(!Number.isFinite(appAt)||appAt>now||now-appAt>900000)issues.push('Stale or invalid app receipt');
  for(const route of routes){
   const raw=source?.[route]?.rows,g=(route==='SR-88'?app.approach88:app.groups.find(g=>g.route===route))?.signs;
   const count=groups[route]={listed:Array.isArray(raw)?raw.length:null,qualifying:0,matched:0,directionConflicts:0};
-  if(!Array.isArray(raw)||!g||g.unavailable!==false||!Array.isArray(g.rows)){issues.push(route+' list unavailable');continue}
+  if(!Array.isArray(raw)||!g||g.unavailable!==false||!Array.isArray(g.rows)){Object.assign(count,{qualifying:null,matched:null,directionConflicts:null});issues.push(route+' list unavailable');continue}
   if(!['www.nvroads.com','prod-nv.ibi511.com'].includes(g.sourceHost)||g.attempts!==(g.recovered?2:1))issues.push(route+' missing/invalid source provenance');
   if(route==='SR-88'){
    const queries=source[route].queries;
@@ -67,11 +67,11 @@ export function compareNevadaSigns(source,app,now=Date.now()){
   for(const e of expected.values())if(!seen.has(e.id))results.push({route,id:e.id,place:e.place,observedAt:e.observedAt,state:'missing-app-row',sourcePhases:e.phases,sourceDirection:e.direction,scopeUnverified:e.scopeUnverified});
   if(count.qualifying!==count.matched||g.rows.length!==expected.size)issues.push(route+' sign list mismatch');
  }
- return {status:!issues.length&&results.every(r=>r.state==='matched-source')?'nevada-sign-listing-agreement-verified':'nevada-sign-listing-incomplete',checkedAt:new Date(now).toISOString(),scope:'Seven Nevada road-group message sign lists, exact eligible messages, receipt clocks, phase order and disputed directions. A matching cross-posted message does not verify geographic scope. NV-88 independently checked against complete statewide directory plus three alias queries; empty signs do not establish clearance.',total:Object.values(groups).reduce((s,c)=>s+c.qualifying,0),matched:Object.values(groups).reduce((s,c)=>s+c.matched,0),groups,issues,results};
+ return {status:!issues.length&&results.every(r=>r.state==='matched-source')?'nevada-sign-listing-agreement-verified':'nevada-sign-listing-incomplete',checkedAt:new Date(now).toISOString(),scope:'Seven Nevada road-group message sign lists, exact eligible messages, receipt clocks, phase order and disputed directions. A matching cross-posted message does not verify geographic scope. NV-88 independently checked against complete statewide directory plus three alias queries; empty signs do not establish clearance.',total:Object.values(groups).every(c=>Number.isSafeInteger(c.qualifying))?Object.values(groups).reduce((s,c)=>s+c.qualifying,0):null,matched:Object.values(groups).some(c=>Number.isSafeInteger(c.matched))?Object.values(groups).reduce((s,c)=>s+(c.matched??0),0):null,groups,issues,results};
 }
-export async function checkLiveNevadaSignAgreement({fetcher=fetch,origin=ORIGIN,clock=Date.now}={}){
+export async function checkLiveNevadaSignAgreement({fetcher=fetch,origin=ORIGIN,clock=Date.now,session}={}){
  const run=async()=>{
-  const {read,official,failures,blocked}=nevadaAuditReader(fetcher);
+  const {read,official,failures,blocked,publicRequests}=nevadaAuditReader(fetcher,session);
   const core=routes.filter(r=>r!=='SR-88');
   const [app,...lists]=await Promise.all([read(origin+'/api/nevada-roads'),...core.map(route=>official('MessageSigns',route)),...queries88.map(q=>official('MessageSigns',q)),official('MessageSigns','')]);
   const sources=Object.fromEntries(core.map((r,i)=>[r,lists[i]]));
@@ -81,11 +81,11 @@ export async function checkLiveNevadaSignAgreement({fetcher=fetch,origin=ORIGIN,
   const comparison=compareNevadaSigns(sources,app,clock());
   if(!Object.values(sourceInventoryComplete).every(Boolean)){
    comparison.total=null;
-   for(const r of routes)if(!sourceInventoryComplete[r]&&comparison.groups[r])Object.assign(comparison.groups[r],{qualifying:null,matched:null,directionConflicts:null});
+   for(const r of routes)if(!sourceInventoryComplete[r]&&comparison.groups[r])Object.assign(comparison.groups[r],{listed:null,qualifying:null,matched:null,directionConflicts:null});
    // Partially checked groups cannot contribute to the fully scoped matched count.
-   comparison.matched=Object.values(comparison.groups).reduce((n,g)=>n+(g.matched||0),0);
+   const compared=Object.values(comparison.groups).filter(g=>Number.isSafeInteger(g.matched));comparison.matched=compared.length?compared.reduce((n,g)=>n+g.matched,0):null;
   }
-  return {...comparison,sourceInventoryComplete,failures,accessBlocked:blocked(),sourceHosts:Object.fromEntries(routes.map(r=>[r,sources[r].host]))};
+  return {...comparison,sourceInventoryComplete,failures,publicListRequests:publicRequests(),accessBlocked:blocked(),sourceHosts:Object.fromEntries(routes.map(r=>[r,sources[r].host]))};
  };
  const first=await run();
  if(first.status==='nevada-sign-listing-agreement-verified')return first;
