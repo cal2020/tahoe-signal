@@ -1,6 +1,7 @@
 import test from 'node:test';import assert from 'node:assert/strict';import {readFileSync} from 'node:fs';
 import {database,ownerAllHours} from './database.mjs';
-import {parseLiftFeed,parseRelay,postCategories,recordResortData,resortStatus,resortEmail,fetchResortData,parsePalisadesFeed,parseNorthstarNotices,liftLabel,changedLifts} from '../worker/resorts.js';
+import {parseLiftFeed,parseRelay,postCategories,recordResortData,resortStatus,resortEmail,fetchResortData,parsePalisadesFeed,parseNorthstarNotices,liftLabel,changedLifts,resortOperationsReceipt} from '../worker/resorts.js';
+import {page} from './page-harness.mjs';
 import {flushOutbox,monitorAPI,runMonitor} from '../worker/monitor.js';
 import {selectedLiftChanges} from '../worker/subscriptions.js';
 const fixture=name=>readFileSync('tests/fixtures/'+name+'-lifts.html','utf8');
@@ -94,4 +95,40 @@ test('recent retrieval does not make a day-old publication current or verify a n
  await recordResortData(env,sample(0),cfg);assert.equal((await recordResortData(env,sample(1),cfg)).comparisonComplete,false);
  const h=(await resortStatus(env)).resorts.find(r=>r.id==='heavenly');assert.equal(h.liftObservedAt,at(1));assert.equal(h.lifts.issuedAt,at(-1500));assert.equal(h.liftStale,true);
  assert.equal(DB.sql.prepare('SELECT COUNT(*) n FROM email_outbox').get().n,0);
+});
+
+test('January relay failure is distinguished from an empty, invalid or wrong-month response; first-party notices keep separate clocks',async()=>{
+ const now=new Date('2027-01-01T12:00:00Z'),url='https://lists.merlins.org/archives/hvconditions/2027-January.txt',source='https://www.skiheavenly.com/the-mountain/mountain-conditions/terrain-and-lift-status.aspx';
+ const pageHTML=fixture('heavenly').replace(/FR\.sitewideAlertData\s*=\s*[^\n]+;/,'')+'\nFR.sitewideAlertData = '+JSON.stringify({SitewideAlert:{TitleAndBody:'<b>Parking lot full.</b> Access road is closed.'}})+';\n';
+ const calls=[];
+ const h=async(body,html=pageHTML)=>(await fetchResortData(async u=>{calls.push(u);if(u===source)return html;if(u===url){if(body instanceof Error)throw body;return body}throw Error('Source unavailable')},now)).resorts.find(r=>r.id==='heavenly');
+ const current='From test Fri Jan 1 02:00:00 2027\nDate: Fri, 1 Jan 2027 02:00:00 -0800\nMessage-ID: <current@source.invalid>\n\nChair wind hold\n';
+ const prior='From test Thu Dec 31 19:00:00 2026\nDate: Thu, 31 Dec 2026 19:00:00 -0800\nMessage-ID: <prior@source.invalid>\n\nParking lot full\n';
+ for(const [raw,state] of [[Error('Source returned 404'),'source-unavailable'],[Error('Source returned 403'),'source-unavailable'],[Error('private-url?token=secret'),'source-unavailable'],['','empty-archive'],['<html>Access denied</html>','report-invalid'],[prior,'no-current-month-posts']]){
+  const r=await h(raw);assert.equal(r.lift.ok,true);assert.equal(r.relay.ok,false);assert.equal(r.relay.check.state,state);assert.equal(r.relay.check.source,url);
+  assert.ok(Number.isFinite(Date.parse(r.relay.check.checkedAt)));assert.equal(r.officialNotice.state,'notice-read');assert.equal(r.officialNotice.issuedAt,null);assert.equal(r.officialNotice.checkedAt,r.lift.check.checkedAt);assert.equal(r.officialNotice.source,source);assert.match(r.officialNotice.text,/Parking lot full/);
+  assert.doesNotMatch(JSON.stringify(r.relay.check),/private-url|secret/);
+ }
+ const denied=await h(Error('Source returned 403'));assert.equal(denied.relay.check.transportFailure,'http-status');assert.equal(denied.relay.check.httpStatus,403);
+ const fresh=await h(current);assert.equal(fresh.relay.ok,true);assert.equal(fresh.relay.check.state,'report-read');assert.equal(fresh.relay.check.postCount,1);assert.equal(fresh.relay.check.latestPublishedAt,'2027-01-01T10:00:00.000Z');
+ const absent=await h(Error('Source returned 404'),fixture('heavenly').replace(/FR\.sitewideAlertData\s*=\s*[^\n]+;/,''));assert.equal(absent.officialNotice.state,'widget-missing');
+ const wrong=await h(Error('Source returned 404'),fixture('kirkwood')+'\nFR.sitewideAlertData = '+JSON.stringify({SitewideAlert:{TitleAndBody:'Parking full'}})+';\n');assert.equal(wrong.officialNotice.state,'page-unverified');
+ assert.equal(calls.filter(x=>x===source).length,10,'the official page is read once for each check');
+ assert.equal(calls.includes('https://lists.merlins.org/archives/hvconditions/2026-December.txt'),false);
+});
+test('official alternate notice and failed relay receipt remain visible without replacing historical reports or sending alerts',async()=>{
+ const DB=database(),env={DB},now=new Date(),source='https://www.skiheavenly.com/the-mountain/mountain-conditions/terrain-and-lift-status.aspx',month='https://lists.merlins.org/archives/hvconditions/2027-January.txt',at=now.toISOString();
+ await recordResortData(env,result(lift(),[post('prior','Historical parking notice')]),cfg);
+ const old=DB.sql.prepare("SELECT observed FROM road_state WHERE road='resort:heavenly:relay'").get().observed;
+ const r={...result().resorts[0],relay:{ok:false,check:{state:'source-unavailable',source:month,checkedAt:at,transportFailure:'http-status',httpStatus:404,error:'secret'}},officialNotice:{state:'notice-read',source,checkedAt:at,issuedAt:null,text:'Parking lot full. Access road is closed.',categories:['parking','access']}};
+ const summary=await recordResortData(env,{resorts:[r]},cfg);
+ assert.deepEqual(summary.failed,['heavenly:operations']);assert.equal(summary.comparisonComplete,false);assert.equal(summary.changes,0);assert.equal(DB.sql.prepare("SELECT observed FROM road_state WHERE road='resort:heavenly:relay'").get().observed,old);assert.equal(DB.sql.prepare('SELECT COUNT(*) n FROM email_outbox').get().n,0);
+ assert.equal(summary.operationsSourceChecks.heavenly.relay.httpStatus,404);assert.doesNotMatch(JSON.stringify(summary.operationsSourceChecks),/secret/);
+ DB.sql.prepare('INSERT INTO monitor_runs(id,started,finished,status,detail) VALUES(?,?,?,?,?)').run('ops-check',at,at,'partial',JSON.stringify({resorts:summary}));
+ const h=(await resortStatus(env)).resorts.find(x=>x.id==='heavenly');assert.deepEqual(h.operationsSourceCheck,summary.operationsSourceChecks.heavenly);assert.equal(h.relay.observedAt,old);assert.equal(h.latestParking.text,'Historical parking notice');
+ const latest=await (await monitorAPI(new Request('https://test/api/monitor/latest'),env,async()=>({roads:[]}))).json();assert.ok(latest.lastRun.resortGaps.includes('heavenly:operations'));assert.deepEqual(latest.lastRun.resortOperationsChecks.heavenly,h.operationsSourceCheck);
+ assert.equal(resortOperationsReceipt('heavenly',{relay:{...r.relay.check,source:'https://unknown.invalid'},officialNotice:{...r.officialNotice,source:'https://unknown.invalid'}}),null);
+ const p=page();await p.settle();const markup=p.run('resortOperationsSourceMarkup('+JSON.stringify(h.operationsSourceCheck)+')');
+ assert.match(markup,/Public operations relay · HTTP 404/);assert.match(markup,/Current relay verification incomplete/);assert.match(markup,/Official sitewide notice/);assert.match(markup,/Publication time not supplied/);assert.match(markup,/Parking lot full/);assert.match(markup,/cannot verify available parking spaces, road passage, or missing relay coverage/);
+ DB.sql.close();
 });
