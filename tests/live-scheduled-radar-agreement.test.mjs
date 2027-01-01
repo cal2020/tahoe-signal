@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {deflateSync} from 'node:zlib';
-import {capturePublicRadar,readPublicRadarHealth} from '../worker/storm-radar-monitor.js';
+import {capturePublicRadarTiles as capturePublicRadar,readPublicRadarHealth} from '../worker/storm-radar-monitor.js';
 import {compareScheduledRadarTiles} from '../scripts/live-scheduled-radar-agreement.mjs';
 import {database} from './database.mjs';
 const now=Date.parse('2027-01-01T03:20:00Z');

@@ -1,0 +1,107 @@
+// IEM's documented indexed MRMS 2-minute lowest-elevation reflectivity PNG
+// and its matching affine world file. This is the same radar product as the
+// rendered layers, but preserves palette indexes and a reproducible grid.
+const nativeRadarRoot='https://mesonet.agron.iastate.edu/archive/data/';
+const nativeW=7000,nativeH=3500,nativeMax=2*1024*1024,nativeCrop=512;
+const nativeCRCTable=Uint32Array.from({length:256},(_,i)=>{let c=i;for(let j=0;j<8;j++)c=(c&1)?0xedb88320^(c>>>1):c>>>1;return c>>>0});
+export function nativeRadarCRC(bytes){let c=0xffffffff;for(const b of bytes)c=nativeCRCTable[(c^b)&255]^(c>>>8);return (c^0xffffffff)>>>0}
+export function nativeRadarArchiveTarget(at,now=Date.now()){
+ if(!Number.isSafeInteger(at)||at%120000||at>now+60000||now-at>60*60000)return null;
+ const iso=new Date(at).toISOString(),day=iso.slice(0,10).replaceAll('-','/'),stamp=iso.slice(0,16).replace(/[-T:]/g,'');
+ return nativeRadarRoot+day+'/GIS/mrms/lcref_'+stamp;
+}
+export function nativeRadarWorld(text){
+ const a=String(text).trim().split(/\s+/);
+ if(a.length!==6||a.some(v=>!/^[-+]?\d+(?:\.\d+)?$/.test(v)))throw Error('Invalid world file');
+ const n=a.map(Number);
+ if(n.some((v,i)=>v!==[0.01,0,0,-0.01,-129.995,54.995][i]))throw Error('Unexpected MRMS grid');
+ return n;
+}
+export function nativeRadarCell(index){
+ // Index 255 is documented missing; 0 (-32 dBZ) is also seen off
+ // coverage, so never use either as evidence for an echo-free window.
+ // IEM's rendered ramp begins at 11 dBZ (index 86).
+ return index===255||index===0?2:index>=86?1:0;
+}
+function nativeRadarCropAxes(){
+ const xs=new Int32Array(nativeCrop),ys=new Int32Array(nativeCrop);
+ for(let i=0;i<nativeCrop;i++){
+  const lon=(40*256+i+.5)/65536*360-180;
+  const lat=Math.atan(Math.sinh(Math.PI*(1-2*(98*256+i+.5)/65536)))*180/Math.PI;
+  xs[i]=Math.floor((lon+130)/.01);ys[i]=Math.floor((55-lat)/.01);
+ }
+ if(xs[0]<0||xs.at(-1)>=nativeW||ys[0]<0||ys.at(-1)>=nativeH)throw Error('Crop outside MRMS raster');
+ return {xs,ys};
+}
+export async function decodeNativeRadarPNG(buffer,worldText){
+ nativeRadarWorld(worldText);
+ const b=new Uint8Array(buffer),v=new DataView(b.buffer,b.byteOffset,b.byteLength);
+ if(b.length<33||b.length>nativeMax||[137,80,78,71,13,10,26,10].some((n,i)=>b[i]!==n))throw Error('Invalid radar PNG');
+ const chunks=[];let palette=false,ended=false,header=false,i=8;
+ while(i+12<=b.length){
+  const len=v.getUint32(i),type=String.fromCharCode(...b.subarray(i+4,i+8)),data=b.subarray(i+8,i+8+len);
+  if(len>b.length-i-12||nativeRadarCRC(b.subarray(i+4,i+8+len))!==v.getUint32(i+8+len))throw Error('PNG checksum or length error');
+  if(i===8&&type!=='IHDR')throw Error('Missing PNG header');
+  if(type==='IHDR'){
+   if(header||len!==13||v.getUint32(i+8)!==nativeW||v.getUint32(i+12)!==nativeH||data[8]!==8||data[9]!==3||data[10]||data[11]||data[12])throw Error('Unexpected indexed MRMS PNG');
+   header=true;
+  }else if(type==='PLTE'){
+   // Verify representative public color-ramp entries, rather than
+   // accepting an unrelated indexed product with the same dimensions.
+   if(palette||len!==768||[0,0,0].some((n,j)=>data[j]!==n)||[0,0,0].some((n,j)=>data[85*3+j]!==n)||[164,164,255].some((n,j)=>data[86*3+j]!==n)||[128,128,128].some((n,j)=>data[255*3+j]!==n))throw Error('Unexpected reflectivity palette');
+   palette=true;
+  }else if(type==='IDAT'){if(!palette||!len)throw Error('Missing palette or pixels');chunks.push(data)}
+  else if(type==='IEND'){if(len||i+12!==b.length)throw Error('Invalid PNG end');ended=true;break}
+  else if(type==='tRNS'||type[0]===type[0].toUpperCase())throw Error('Unexpected PNG chunk');
+  i+=len+12;
+ }
+ if(!header||!palette||!ended||!chunks.length)throw Error('Incomplete radar PNG');
+ const {xs,ys}=nativeRadarCropAxes(),mask=new Uint8Array(nativeCrop*nativeCrop),counts=[0,0,0];
+ const reader=new Blob(chunks).stream().pipeThrough(new DecompressionStream('deflate')).getReader();
+ let row=new Uint8Array(nativeW+1),previous=new Uint8Array(nativeW+1),pos=0,y=0,outY=0;
+ const paeth=(a,b,c)=>{const p=a+b-c,pa=Math.abs(p-a),pb=Math.abs(p-b),pc=Math.abs(p-c);return pa<=pb&&pa<=pc?a:pb<=pc?b:c};
+ try{
+  while(true){
+   const {done,value}=await reader.read();if(done)break;
+   let j=0;
+   while(j<value.length){
+    if(y>=nativeH)throw Error('Oversized source raster');
+    const n=Math.min(nativeW+1-pos,value.length-j);row.set(value.subarray(j,j+n),pos);pos+=n;j+=n;
+    if(pos!==nativeW+1)continue;
+    const f=row[0];if(f>4)throw Error('Invalid raster filter');
+    if(f)for(let x=1;x<=nativeW;x++){const a=x===1?0:row[x-1],u=previous[x],c=x===1?0:previous[x-1];row[x]=(row[x]+(f===1?a:f===2?u:f===3?Math.floor((a+u)/2):paeth(a,u,c)))&255}
+    while(outY<nativeCrop&&ys[outY]===y){for(let x=0;x<nativeCrop;x++){const m=nativeRadarCell(row[xs[x]+1]);mask[outY*nativeCrop+x]=m;counts[m]++}outY++}
+    [row,previous]=[previous,row];pos=0;y++;
+   }
+  }
+ }catch(e){try{await reader.cancel()}catch{}throw e}
+ if(y!==nativeH||pos||outY!==nativeCrop)throw Error('Incomplete source raster');
+ return {mask,counts:{belowThreshold:counts[0],echo:counts[1],unknown:counts[2]}};
+}
+async function nativeRadarBytes(response,limit){
+ if(Number(response.headers.get('content-length')||0)>limit)throw Error('Oversized source');
+ const rd=response.body?.getReader();if(!rd)throw Error('No body');
+ let size=0;const chunks=[];
+ try{while(true){const {done,value}=await rd.read();if(done)break;size+=value.length;if(size>limit)throw Error('Oversized source');chunks.push(value)}}catch(e){try{await rd.cancel()}catch{}throw e}
+ const b=new Uint8Array(size);let i=0;for(const chunk of chunks){b.set(chunk,i);i+=chunk.length}return b;
+}
+async function nativeRadarHash(bytes){return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),b=>b.toString(16).padStart(2,'0')).join('')}
+export async function readNativeRadarFrame(at,now,fetcher=fetch){
+ const base=nativeRadarArchiveTarget(at,now),details={at,state:'unavailable',source:'iem-indexed-mrms',files:{}};
+ if(!base)return {details,frame:null};
+ try{
+  const raw={};
+  // Validate georeference first; stop on every HTTP/transport refusal.
+  for(const [ext,limit] of [['wld',128],['png',nativeMax]]){
+   const record=details.files[ext]={state:'unavailable'};
+   let r;
+   try{r=await fetcher(base+'.'+ext,{redirect:'manual',signal:AbortSignal.timeout(10000),headers:{Accept:ext==='png'?'image/png':'text/plain, application/octet-stream, */*'}})}catch{record.state='transport-error';return {details,frame:null}}
+   record.httpStatus=r.status;if(!r.ok){record.state='http-error';try{await r.body?.cancel()}catch{}return {details,frame:null}}
+   if(ext==='png'&&!/^image\/png(?:;|$)/i.test(r.headers.get('content-type')||'')){record.state='invalid-content-type';try{await r.body?.cancel()}catch{}return {details,frame:null}}
+   try{raw[ext]=await nativeRadarBytes(r,limit);if(ext==='wld')nativeRadarWorld(new TextDecoder().decode(raw[ext]));record.sha256=await nativeRadarHash(raw[ext]);record.bytes=raw[ext].length;record.state='read'}catch{record.state='invalid-content';return {details,frame:null}}
+  }
+  const decoded=await decodeNativeRadarPNG(raw.png,new TextDecoder().decode(raw.wld));
+  details.state='complete';details.maskSha256=await nativeRadarHash(decoded.mask);details.counts=decoded.counts;
+  return {details,frame:{at,mask:decoded.mask}}
+ }catch{details.state='invalid-raster';return {details,frame:null}}
+}

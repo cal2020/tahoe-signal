@@ -114,7 +114,7 @@ test('due gauge verification runs without a new forecast and retries unavailable
  assert.equal(matchStormGauge([{...gauge(now,2.54),geometry:{coordinates:[]}}],{station:'KVCB',valid_end:now,lat:38.3566,lon:-121.9877,elevation:100}),null);
 });
 test('public radar capture uses bounded live-source shape and archives abstention rather than dry guesses',async()=>{
- const {capturePublicRadar,readPublicRadarSkill}=await import('../worker/storm-radar-monitor.js'),{deflateSync}=await import('node:zlib');
+ const {capturePublicRadarTiles:capturePublicRadar,readPublicRadarSkill}=await import('../worker/storm-radar-monitor.js'),{deflateSync}=await import('node:zlib');
  const raw=Buffer.alloc(1025*256),chunk=(type,data)=>{const head=Buffer.alloc(8);head.writeUInt32BE(data.length);head.write(type,4);return Buffer.concat([head,data,Buffer.alloc(4)])};
  const h=Buffer.alloc(13);h.writeUInt32BE(256);h.writeUInt32BE(256,4);h[8]=8;h[9]=6;
  const png=Buffer.concat([Buffer.from([137,80,78,71,13,10,26,10]),chunk('IHDR',h),chunk('IDAT',deflateSync(raw)),chunk('IEND',Buffer.alloc(0))]);
@@ -126,7 +126,7 @@ test('public radar capture uses bounded live-source shape and archives abstentio
 });
 
 test('radar health distinguishes an unavailable source from a no-motion forecast',async()=>{
- const {capturePublicRadar,readPublicRadarHealth}=await import('../worker/storm-radar-monitor.js');
+ const {capturePublicRadarTiles:capturePublicRadar,readPublicRadarHealth}=await import('../worker/storm-radar-monitor.js');
  const db=database();assert.equal((await readPublicRadarHealth(db)).state,'not-yet-checked');
  await capturePublicRadar(db,async()=>{throw Error('offline')},now);
  assert.deepEqual({...await readPublicRadarHealth(db)},{checked:now,state:'metadata-unavailable',frame:null});
@@ -279,7 +279,7 @@ test('catch-up writes are bounded and remaining real measurements are retried wi
 });
 
 test('public radar processes at most one four-tile frame at a time and never uses a partial mosaic',async()=>{
- const {capturePublicRadar}=await import('../worker/storm-radar-monitor.js'),{deflateSync}=await import('node:zlib');
+ const {capturePublicRadarTiles:capturePublicRadar}=await import('../worker/storm-radar-monitor.js'),{deflateSync}=await import('node:zlib');
  const raw=Buffer.alloc(1025*256);const chunk=(type,data)=>{const head=Buffer.alloc(8);head.writeUInt32BE(data.length);head.write(type,4);return Buffer.concat([head,data,Buffer.alloc(4)])};
  const h=Buffer.alloc(13);h.writeUInt32BE(256);h.writeUInt32BE(256,4);h[8]=8;h[9]=6;
  const png=Buffer.concat([Buffer.from([137,80,78,71,13,10,26,10]),chunk('IHDR',h),chunk('IDAT',deflateSync(raw)),chunk('IEND',Buffer.alloc(0))]);
