@@ -86,7 +86,7 @@ test('source directory uses readable linked Facebook cards, all three weather of
  assert.match(source,/id="operatorFacebookPages" class="source-report-grid"/);
  assert.match(source,/#operatorFacebookPages \.source-report-row small\{display:block;font-size:\.875rem/);
  a.run('snowSnapshot={reports:[{id:"heavenly",source:"https://www.skiheavenly.com/",issuedAt:"2027-01-01T08:00:00Z",observedAt:"2027-01-01T09:00:00Z",stale:false}]}; renderSourceFreshness()');
- assert.match(a.elements.get('sourceFreshness').innerHTML,/Heavenly · official snow report<small>Source issued Jan 1, 12:00 AM PT · Checked Jan 1, 1:00 AM PT/);
+ assert.match(a.elements.get('sourceFreshness').innerHTML,/Heavenly · official snow report<\/strong><small>[^<]+<\/small><small class="source-clock">· Source issued Jan 1, 12:00 AM PT<\/small><small class="source-clock">· Checked Jan 1, 1:00 AM PT/);
 });
 
 test('activity filters are grouped and cover all monitored road corridors and resort areas',()=>{

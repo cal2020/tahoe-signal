@@ -60,3 +60,17 @@ test('worker checks cached rows again at snapshot time even if the source stale 
  assert.equal(snapshot(cached).status,'unavailable');
  assert.equal(cached[0].stale,false);
 });
+
+test('worker restriction and passage receipts exclude conflicting, retained, superseded, stale and future rows',t=>{
+ t.mock.method(Date,'now',()=>at);
+ const current={id:'1',segment:'First stretch',direction:'Eastbound',status:'No traffic restrictions are reported',lastUpdated:'2026-12-28T11:41:00-08:00',sourceStale:false};
+ const rows=[current,{...current,id:'2',segment:'Omitted',missingFromLatest:true},{...current,id:'3',segment:'Superseded',supersededBy:now},
+  {...current,id:'4',segment:'Stale',sourceStale:true},{...current,id:'5',segment:'Future',lastUpdated:'2026-12-28T11:43:00-08:00'},
+  {...current,id:'6',segment:'Disputed',sourceConflict:['Dry','Road Closed'],constraintReports:['Road Closed']}];
+ const road=snapshot(rows);
+ assert.equal(road.status,'closure');
+ assert.match(road.report,/Observe closure.*4 unknown.*1 earlier reports unverified/);
+ for(const name of ['Omitted','Superseded','Stale','Future','Disputed'])assert.match(road.report,new RegExp(name+' · Unknown'));
+ assert.equal(road.evidence.restrictionsIncomplete,true);
+ assert.deepEqual(road.evidence.nvTripCheck.directions,[]);
+});

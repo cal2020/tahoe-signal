@@ -205,8 +205,10 @@ function reconcileCheckpointStatus(r,feed,route,closureLabel,showTime){
 const nvEnded='\\b[^.;,]{0,30}\\b(?:lifted|removed|ended|cancell?ed|not required|no longer|not in effect)\\b';
 const nvStands=(text,word)=>{const left=String(text).replace(new RegExp('\\b(?:no|not|without|no longer)\\s+(?:[a-z]+\\s+){0,2}?(?:'+word+')\\b','gi'),' ').replace(new RegExp('\\b(?:'+word+')'+nvEnded,'gi'),' ');return new RegExp('\\b(?:'+word+')\\b','i').test(left)};
 const nvClosed=text=>nvStands(text,'closed|closures?'),nvChains=text=>nvStands(text,'chains?');
-function nvStale(r){return !!r.stale||!mapFresh(r.observedAt,30)}
+function nvStale(r){return !!r.stale||r.sourceStale===true||!mapFresh(r.observedAt,30)||Date.parse(r.observedAt)>Date.now()}
 function nvUnknown(r){return !r.status||/^\s*(?:no report|unknown|unavailable)\s*$/i.test(r.status)}
+// Only qualified individual reports count as current; a fresh list does not repair an omitted, disputed or superseded row.
+function nvSegmentCurrent(r){return !!r&&!r.sourceConflict&&!r.missingFromLatest&&!r.supersededBy&&!nvStale(r)&&!nvUnknown(r)}
 function nvActiveEvents(group,failed){
  if(failed||!mapFresh(group?.incidentsAt,15)||!Array.isArray(group?.incidents))return [];
  return group.incidents.filter(i=>!i.scheduled&&!i.stale&&mapFresh(i.observedAt,30)&&(!i.starts||Date.parse(i.starts)<=Date.now())&&(!i.ends||Date.parse(i.ends)>Date.now()));
@@ -246,13 +248,13 @@ function nvIncidentCoverage(group,failed){
  return {available,unverified:unresolved.size,complete:available&&!unresolved.size};
 }
 function nvConstraint(r){
- if(!r.sourceConflict||r.missingFromLatest||r.supersededBy||!mapFresh(r.observedAt,30))return '';
+ if(!r.sourceConflict||r.missingFromLatest||r.supersededBy||!mapFresh(r.observedAt,30)||Date.parse(r.observedAt)>Date.now())return '';
  const reports=r.constraintReports||[];
  return reports.some(nvClosed)?'Observe closure':reports.some(nvChains)?'Follow chain rules':'';
 }
 function nvHeadline(group,failed){
  const events=nvActiveEvents(group,failed),segments=failed||group?.unavailable?[]:group?.segments||[];
- const current=segments.filter(r=>!nvStale(r)&&!nvUnknown(r)),missing=segments.length-current.length;
+ const current=segments.filter(nvSegmentCurrent),missing=segments.length-current.length;
  const retained=segments.filter(r=>r.missingFromLatest).length;
  const reports=current.flatMap(r=>[r.status,...(r.secondary||[])]),partial=missing?((missing>retained?' · '+(missing-retained)+' unknown':'')+(retained?' · '+retained+' earlier reports unverified':'')):!segments.length?' · restrictions unknown':'';
  const conflict=segments.find(r=>nvConstraint(r)==='Observe closure')||segments.find(r=>nvConstraint(r));
@@ -283,4 +285,4 @@ function nvHeadline(group,failed){
  if(!reports.length)return {label:'Unknown',tone:'unavailable',attention:true};
  return {label:'Read report'+partial,tone:'report',attention:!!missing||!reports.every(t=>/^(?:dry|clear|normal)$/i.test(t))||group?.incidentsAt!==undefined&&!nvIncidentCoverage(group,failed).complete};
 }
-export {reconcileCheckpointStatus,splitCaltransNoticeLines,nvActiveEvents,nvPlannedEvents,nvUnverifiedPlans,nvPlanLabel,nvIncidentCoverage,nvHeadline,nvUnknown,nvStale,checkpointTime,checkpointPlace,mapFresh,checkpointsVerified,checkpointInRoadScope,scopeExcludedControl,checkpointReceipts,checkpointLineResolved,retainCheckpointReceipts,flagBulletinClocks,bulletinClockPrefix};
+export {reconcileCheckpointStatus,splitCaltransNoticeLines,nvActiveEvents,nvPlannedEvents,nvUnverifiedPlans,nvPlanLabel,nvIncidentCoverage,nvHeadline,nvUnknown,nvStale,nvSegmentCurrent,checkpointTime,checkpointPlace,mapFresh,checkpointsVerified,checkpointInRoadScope,scopeExcludedControl,checkpointReceipts,checkpointLineResolved,retainCheckpointReceipts,flagBulletinClocks,bulletinClockPrefix};
