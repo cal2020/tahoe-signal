@@ -144,7 +144,7 @@ test('Dec 28 US-50 one-way reopening stays ahead of separate CHP incidents acros
  const {oneWayControl,roadSubject}=await import('../worker/road-scope.js');
  const app=await state(checkpoints(now));
  assert.equal(app.run('oneWayControl.toString()'),oneWayControl.toString());
- const bulletin='Is reopened to 1-way controlled traffic at 1.6 mi east of Kyburz (El Dorado Co) at 1415 hrs on 12/28/26 - Due to spinouts';
+ const bulletin='Is reopened to 1-way controlled traffic at 1.6 mi east of Kyburz (El Dorado Co) at 0115 hrs on 12/28/26 - Due to spinouts';
  const report='CHP 261228SA0126 · construction · https://m.chp.ca.gov/\nCHP 261228TK0049 · slide · https://m.chp.ca.gov/\nLane impact and clearance unconfirmed.\n'+bulletin;
  const row={id:'50',status:'advisory',fetchedAt:now,report};
  app.run("Object.assign(state.roads.find(r=>r.id==='50'),"+JSON.stringify(row)+");renderRoads();drawDecisionViews()");

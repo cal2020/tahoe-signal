@@ -979,7 +979,7 @@ const numberedLane=/^(?:the\s+)?(?:(?:east|west|north|south)bound\s+)?(?:number\
 const roadItself=/\b(?:lanes?|traffic|highway|road|roadway|freeway|interstate|route|mainline)\b|^(?!the (?:I|US|SR)[- ]?\d+$).*\b(?:I|US|SR)[- ]?\d/i;
 const localSubject=s=>{if(/\b(?:including|with|plus|as well as)\b/i.test(s))return false;const parts=s.replace(/\b(on|off) (?:and|&) (on|off)\b/gi,'$1/$2').replace(/,\s*exit \w+\s*(?:,|$)/gi,' ').trim().split(/\s*(?:,|&|\band\b)\s*/i).filter(Boolean),last=parts[parts.length-1]||'',local=p=>localFacility.test(p)||numberedLane.test(p),named=!/^(?:the|all|both|connectors?|(?:on|off)?[- ]?ramps?)\b/i.test(last);return local(last)&&parts.every(p=>local(p)||/^(?:the\s+)?(?:east|west|north|south)bound$/i.test(p)||named&&!roadItself.test(p))};
 function localRoadPhrase(report,label,status){
- if(!['chains','advisory','report'].includes(status))return '';
+ if(!['chains','advisory','report'].includes(status)||String(report||'').includes(bulletinClockPrefix))return '';
  const shut=[],lanes=[],back=[],freed=[],other=new Set();let heading='',held=false;
  for(const line of String(report||'').split('\n')){
   if(line.length>1500)return '';
@@ -1088,10 +1088,12 @@ function checkpointsVerified(id,feed,route){
 }
 function reconcileCheckpointStatus(r,feed,route,closureLabel,showTime){
  if(!r||r.displayReady)return r;
+ const clock=flagBulletinClocks(r.report,r.publishedAt,r.evidence?.bulletinPublishedAt,r.fetchedAt);
+ if(clock.conflict)r={...r,report:clock.report,clockConflict:true,status:r.status==='clear'?'report':r.status};
  const current=!r.failedRefresh&&!r.stale&&!['unavailable','loading'].includes(r.status)&&mapFresh(r.fetchedAt,30);
  const base=current||r.status==='loading'?r:{...r,status:'unavailable',report:'Current highway report unavailable. Verify with Caltrans.'};
  const points=feed?.data?.points?.filter(p=>checkpointInRoadScope(p?.route,p?.name)).map(p=>({...p,status:checkpointCode(p.status)}));
- const released=/traffic is no longer being held/i.test(base.report);
+ const released=String(base.report||'').split('\n').some(line=>!line.includes(bulletinClockPrefix)&&/traffic is no longer being held/i.test(line));
  const hold=base.status==='hold'||/traffic is being held/i.test(base.report);
  if(base.status==='clear'&&(!feed||feed.pending&&!feed.failed&&!feed.data))return {...base,status:'loading',report:'Checking Caltrans checkpoints…'};
  const matches=mapFresh(feed?.data?.retrievedAt,30)&&Array.isArray(points)?
@@ -1104,6 +1106,7 @@ function reconcileCheckpointStatus(r,feed,route,closureLabel,showTime){
  const holdPlace=value=>String(value||'').replace(/\s*\([^)]*\b(?:Co|County)\.?\)\s*$/i,'').trim().replace(/\s+/g,' ').toLowerCase();
  const releases=[];let directionHeading='';
  for(const raw of String(base.report||'').split('\n')){
+  if(raw.includes(bulletinClockPrefix))continue;
   if(/^\s*\[/.test(raw)){directionHeading='';continue}
   const heading=raw.match(/^\s*\*\*For (north|south|east|west)bound Traffic:\s*/i);
   if(heading)directionHeading=heading[1].toLowerCase();
@@ -1153,7 +1156,7 @@ function reconcileCheckpointStatus(r,feed,route,closureLabel,showTime){
  let label='';
  if(closed.length)label='Closed at '+places(closed);
  else if(base.status==='closure')label=closureLabel(base);
- else if(stops.length)label=(released?'Check hold at ':'Traffic held at ')+places(stops);
+ else if(stops.length)label=(released||base.clockConflict&&/traffic is no longer being held/i.test(base.report)?'Check hold at ':'Traffic held at ')+places(stops);
  else if(hold)label='Traffic held';
  else if(released)label='Hold lifted';
  if(status==='chains'&&level){
@@ -1164,6 +1167,7 @@ function reconcileCheckpointStatus(r,feed,route,closureLabel,showTime){
  if(other.length||unknownCodes.length)label+=(label?' · ':'')+'Check checkpoint codes: '+[...new Set([...other.map(p=>p.status),...unknownCodes])].join(', ')+(unknownCodes.length?' (unverified meaning)':'');
  if(releasedPoints)label='Chains in bulletin · checkpoints R-0';
  if(conflict)label+=' · reports differ';
+ if(base.clockConflict)label=(label?label+' · ':'')+'Bulletin time conflict · transition unverified';
  if(!label&&!first)return base;
  const pointTime=first?checkpointTime(first):null;
  const stamp=current?base.fetchedAt:pointTime;
@@ -1276,7 +1280,7 @@ function roadEvidenceBody(r){
 function oneWayControl(report,status){
  if(status!=='advisory')return '';
  for(const row of String(report||'').split('\n')){
-  if(/^(?:CHP |Prior |Caltrans QuickMap)|\b(?:ended|lifted|removed|cancelled|canceled|no longer|will be|scheduled|from [0-9]+ hrs|all lanes (?:are )?open|unrestricted|both lanes (?:are )?open)\b/i.test(row))continue;
+  if(row.includes(bulletinClockPrefix)||/^(?:CHP |Prior |Caltrans QuickMap)|\b(?:ended|lifted|removed|cancelled|canceled|no longer|will be|scheduled|from [0-9]+ hrs|all lanes (?:are )?open|unrestricted|both lanes (?:are )?open)\b/i.test(row))continue;
   const match=row.match(/\b(?:1|one)[ -]way (?:controlled traffic|traffic control)\b/i);
   if(!match)continue;
   const where=row.slice(match.index+match[0].length).match(/^\s+(?:is in effect )?at\s+([A-Za-z0-9 .’'/-]{1,60}?)(?=\s*(?:\(| - | at \d{3,4} hrs|$))/i);
@@ -1772,15 +1776,16 @@ function eventChangeLines(e,detail){const lines=[];if(e.road?.startsWith('resort
   notices.push(chp?(statement.includes('Prior incident unverified · ')?'Prior incident unverified · ':'')+chp[0]:direction&&!independent&&!statement.toLowerCase().startsWith(direction.toLowerCase())?direction+' · '+statement:statement);
  }
  return notices;
-};const old=[...new Set(directional(e.old_report))],after=[...new Set(directional(e.report))],before=new Set(old),next=new Set(after);
-lines.push(...after.filter(x=>!before.has(x)));
+};const archived=(value,at)=>String(e.road||'').startsWith('nv:')?value:flagBulletinClocks(value,at).report;const old=[...new Set(directional(archived(e.old_report,e.previous_time)))],after=[...new Set(directional(archived(e.report,e.time)))],stripClock=line=>line.replaceAll(bulletinClockPrefix,''),before=new Set(old.map(stripClock)),next=new Set(after.map(stripClock));
+lines.push(...after.filter(x=>!before.has(stripClock(x))));
 const incidentId=x=>x.match(/\bCHP ([A-Za-z0-9]+) · /)?.[1];
 const idsAfter=new Set(after.map(incidentId).filter(Boolean));
-const removed=old.filter(x=>!next.has(x)&&(!incidentId(x)||!idsAfter.has(incidentId(x))));
+const removed=old.filter(x=>!next.has(stripClock(x))&&(!incidentId(x)||!idsAfter.has(incidentId(x))));
 const dispatchGap=x=>/^(?:CHP coverage incomplete|Incomplete CHP coverage)\./.test(x);
 lines.push(...removed.map(x=>dispatchGap(x)?'The previous CHP coverage warning is absent from this report. Incident clearance remains unverified.':
  incidentId(x)&&after.some(dispatchGap)?'Last seen in a previous report · '+x:
  'No longer listed (not confirmation of clearance) · '+x));
+if(after.some(line=>line.includes(bulletinClockPrefix)))lines.unshift('Source time conflict: stated transition time is later than the report or observation, or invalid. Passage from this entry is unverified.');
 if(e.old_status!==e.new_status)lines.unshift('Status: '+(labels[e.old_status]||e.old_status||'Unknown')+' → '+(labels[e.new_status]||e.new_status||'Unknown'));
 if(!lines.length)lines.push(after.length?'No substantive change in the visible report. Latest listed details:':'No report details supplied by the source.');if(lines[0]==='No substantive change in the visible report. Latest listed details:')lines.push(...after);}return lines;}
 function normaliseEvent(e){let isResort=e.road.startsWith('resort:'),kind=e.kind,detail;try{detail=JSON.parse(e.report)}catch{}let scopeCorrection=e.road==='50'&&/is closed from \d{4} hrs each night/i.test(e.old_report||'')&&!/is closed from \d{4} hrs each night/i.test(e.report||'');let text=scopeCorrection?'Geographic-filter correction · verify current road status':isResort?(kind==='lift-baseline'?'Initial lift report':kind==='lift-change'?'Lift status or hours changed':kind==='operations-baseline'?'Imported operations post':operationTitle(detail?.categories)):(kind==='baseline'?'Initial archived report':e.old_status===e.new_status?'Report text updated':labels[e.new_status]);return {id:e.road,from:e.old_status,to:e.new_status,time:e.time,text:resortLabel(e.road)+' · '+text,initial:['baseline','lift-baseline','operations-baseline'].includes(kind),serverId:e.id,published:e.published,updates:eventChangeLines(e,detail),source:e.source,sourceLabel:isResort?(kind.startsWith('lift-')?'Official resort lift feed':'Public operations relay'):e.road.startsWith('nv:')?'Nevada 511':e.road.startsWith('return:')?'CHP':e.source==='https://quickmap.dot.ca.gov/'?'Caltrans QuickMap':'Caltrans report',categories:isResort?(kind.startsWith('lift-')?['lifts']:detail?.categories||['operations']):['roads']}}
@@ -2808,6 +2813,10 @@ function coverageOnly(old,road){
  // can change with the scoped checkpoint set.
  const id=road.id||road.road;
  const oldRows=old.report.split('\n'),newRows=road.report.split('\n');
+ // A correction to the source-clock label alone is not another road event.
+ const rawClockReport=report=>report.split('\n').map(line=>line.replaceAll(bulletinClockPrefix,'').replace(/^(Caltrans QuickMap · .+?) · Bulletin time conflict · transition unverified$/,'$1')).join('\n');
+ if(old.status===road.status&&(old.report.includes(bulletinClockPrefix)||road.report.includes(bulletinClockPrefix))&&rawClockReport(old.report)===rawClockReport(road.report))return true;
+
  // When a pre-existing raw 511 event already contained both conflicting
  // fields, the explicit vehicle-scope warning is a display clarification,
  // not a second report or physical closure. Every raw fact must still match.
@@ -4992,7 +5001,7 @@ async function loadArchive(){if(document.hidden||state.view!=='history')return;c
 async function readArchiveWindow(w){const sequence=++archiveSequence;tsq('#nightWindow').textContent='Loading selected history…';const r=await fetch('/api/monitor/history?since='+encodeURIComponent(w.since)+'&until='+encodeURIComponent(w.until),{signal:AbortSignal.timeout(15000)});if(!r.ok)throw Error();let d=await r.json();if(sequence!==archiveSequence)return null;state.archiveLoadedAt=Date.now();state.historyAvailable=true;state.archive=d;state.serverEvents=d.events.map(normaliseEvent);tsq('#nightWindow').textContent=dateTime(w.since)+' – '+dateTime(w.until);let failed=d.runs.filter(r=>r.status!=='ok').length,ordered=[...d.runs].sort((a,b)=>a.started.localeCompare(b.started)),gaps=0;for(let i=1;i<ordered.length;i++)if(Date.parse(ordered[i].started)-Date.parse(ordered[i-1].started)>600000)gaps++;if(!ordered.length||Date.parse(ordered[0].started)-Date.parse(d.since)>600000)gaps++;if(!ordered.length||Date.parse(d.until)-Date.parse(ordered.at(-1).started)>600000)gaps++;const incompleteEstimates=d.eventsTruncated===true||d.baselineTruncated===true||(d.truncated===true&&!Object.hasOwn(d,'eventsTruncated')&&!Object.hasOwn(d,'baselineTruncated')),truncatedKinds=[d.eventsTruncated?'events':null,d.runsTruncated?'run receipts':null,d.baselineTruncated?'baselines':null].filter(Boolean);tsq('#coverageHealth').textContent=failed+' failed/partial checks · '+gaps+' coverage gaps over 10 min'+(d.truncated?' · '+(truncatedKinds.length?truncatedKinds.join(', ')+' truncated':'Results truncated')+'; narrow the selected time window.':'')+(incompleteEstimates?' Closure estimates are unknown because source history is incomplete.':'');tsq('#overnightSummary').innerHTML=ids.map(id=>{const events=d.events.filter(e=>e.road===id),coverage=d.coverage?.roads?.find(r=>r.road===id),known=!incompleteEstimates&&coverage?.coveredMs>0&&Number.isFinite(coverage.closureMs),unknown=Number.isFinite(coverage?.unknownMs)?coverage.unknownMs:Date.parse(w.until)-Date.parse(w.since),unknownHours=unknown>0&&unknown<360000?'&lt;0.1':(unknown/3600000).toFixed(1),duration=known?(coverage.closureMs===0?'No closure recorded':coverage.closureMs<360000?'Under 6 min':(coverage.closureMs/3600000).toFixed(1)+'h'):'—',live=roadDisplay(state.roads.find(r=>r.id===id));return '<div class="night-road"><span class="shield">'+info[id].label+'</span><b>'+duration+'</b><small>'+(incompleteEstimates?'Estimate unknown · narrow the time window':known?'Estimated active segment closure · monitored intervals only · seasonal closures excluded':'Estimate unknown · no bracketed road observations')+'<br>'+((coverage?.coveredMs||0)/3600000).toFixed(1)+'h monitored · '+unknownHours+'h unknown coverage<br>'+events.filter(e=>e.kind==='change').length+(incompleteEstimates?' visible report changes · Incomplete history':' report changes')+'</small><small class="current-road"><strong>Current: '+esc(live?roadStatusLabel(live):'Not loaded')+'</strong><br>'+esc(freshness(live?.fetchedAt))+'</small></div>'}).join('');renderHistory()}
 async function checkMonitor(){toast('Checking and archiving official reports…');try{let r=await fetch('/api/monitor/run',{method:'POST'}),d=await r.json();if(!r.ok)throw Error();toast(d.state==='ok'||d.state==='partial'?'Check recorded · '+d.changes+' report changes':d.state==='paused'?'Monitoring is paused':'A check is already running or just completed');await loadMonitor()}catch{toast('Background check failed. Review monitor health.')}}
 function showResortPost(id){let post=state.resortFeeds?.flatMap(r=>r.posts).find(p=>p.eventId===id);if(!post)return;modal('Operations relay post','<p>Published '+dateTime(post.publishedAt)+' · observed '+dateTime(post.observedAt)+'</p><div class="full-report">'+esc(post.text)+'</div><p>Source: '+esc(post.sourceLabel)+'. This relay may lag the operator. A previous post does not confirm current access or parking availability.</p><a class="btn" href="'+esc(post.source)+'" target="_blank" rel="noopener">Open source archive</a>')}
-function compareEvent(id){let e=[...(state.archive?.events||[]),...(state.archive?.latest||[]),...(state.latestRaw||[])].find(e=>e.id===id);if(!e)return;if(e.road.startsWith('resort:')){let data;try{data=JSON.parse(e.report)}catch{data={}};modal(resortLabel(e.road)+' · '+(e.kind.startsWith('lift-')?'Lift report':'Operations post'),'<p>Observed '+dateTime(e.time)+(e.published?' · published '+dateTime(e.published):'')+'</p>'+(e.kind.startsWith('lift-')?'<h3>After this observation</h3>'+liftRows(data.lifts||[])+(e.old_report?'<h3>Before this observation</h3>'+liftRows(JSON.parse(e.old_report).lifts||[]):''):'<div class="full-report">'+esc(relayDisplay(data.text||e.report))+'</div><p>Public conditions relay · this is a timestamped report, not a current availability guarantee.</p>')+'<a class="btn" href="'+esc(e.source)+'" target="_blank" rel="noopener">Open source</a>');return}modal(resortLabel(e.road)+' · What changed','<p>Observed '+time(e.time)+' PT'+(e.previous_time?' · previous observation '+time(e.previous_time)+' PT':' · initial archived report')+'</p><div class="report-comparison"><div><h3>Previous report</h3><div class="full-report">'+String(e.old_report||'No earlier report recorded.').split('\n').map(line=>chpIncidentView(humanCheckpointLine(line))).join('\n')+'</div></div><div><h3>New report</h3><div class="full-report">'+String(e.report||'').split('\n').map(line=>chpIncidentView(humanCheckpointLine(line))).join('\n')+'</div></div></div><a class="btn" href="'+esc(e.source)+'" target="_blank" rel="noopener">Official source</a>')}
+function compareEvent(id){let e=[...(state.archive?.events||[]),...(state.archive?.latest||[]),...(state.latestRaw||[])].find(e=>e.id===id);if(!e)return;if(e.road.startsWith('resort:')){let data;try{data=JSON.parse(e.report)}catch{data={}};modal(resortLabel(e.road)+' · '+(e.kind.startsWith('lift-')?'Lift report':'Operations post'),'<p>Observed '+dateTime(e.time)+(e.published?' · published '+dateTime(e.published):'')+'</p>'+(e.kind.startsWith('lift-')?'<h3>After this observation</h3>'+liftRows(data.lifts||[])+(e.old_report?'<h3>Before this observation</h3>'+liftRows(JSON.parse(e.old_report).lifts||[]):''):'<div class="full-report">'+esc(relayDisplay(data.text||e.report))+'</div><p>Public conditions relay · this is a timestamped report, not a current availability guarantee.</p>')+'<a class="btn" href="'+esc(e.source)+'" target="_blank" rel="noopener">Open source</a>');return}modal(resortLabel(e.road)+' · What changed','<p>Observed '+time(e.time)+' PT'+(e.previous_time?' · previous observation '+time(e.previous_time)+' PT':' · initial archived report')+'</p><div class="report-comparison"><div><h3>Previous report</h3><div class="full-report">'+(e.road.startsWith('nv:')?String(e.old_report||'No earlier report recorded.'):flagBulletinClocks(e.old_report||'No earlier report recorded.',e.previous_time).report).split('\n').map(line=>chpIncidentView(humanCheckpointLine(line))).join('\n')+'</div></div><div><h3>New report</h3><div class="full-report">'+(e.road.startsWith('nv:')?String(e.report||''):flagBulletinClocks(e.report,e.time).report).split('\n').map(line=>chpIncidentView(humanCheckpointLine(line))).join('\n')+'</div></div></div><a class="btn" href="'+esc(e.source)+'" target="_blank" rel="noopener">Official source</a>')}
 
 let testEmailRequestId;tsq('#testEmailButton').onclick=async()=>{testEmailRequestId ||= crypto.randomUUID();let button=tsq('#testEmailButton');button.disabled=true;try{let r=await fetch('/api/monitor/test-email',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({requestId:testEmailRequestId})}),d=await r.json();if(!r.ok)throw Error(d.error||'Test could not be queued');toast(d.state==='accepted'?'Test accepted by Resend. Check your inbox.':'Test '+d.state+'; review delivery status.');if(d.state==='accepted')testEmailRequestId=null;await loadMonitor()}catch(e){toast(e.message)}finally{button.disabled=false}};
 tsq('#eventKindFilter').onchange=()=>{renderHistory();if(state.view==='history')loadArchive().catch(()=>toast('History could not be refreshed'))};
@@ -6596,6 +6605,37 @@ function mapFreshTimestamp(o){
  const utc=Date.parse(d+'T'+t+'Z');if(!Number.isFinite(utc))return null;for(const offset of [7,8]){const at=utc+offset*3600000;const f=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Los_Angeles',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'});const v=Object.fromEntries(f.formatToParts(at).map(x=>[x.type,x.value]));if(v.year+'-'+v.month+'-'+v.day===d&&v.hour+':'+v.minute+':'+v.second===t&&at<=Date.now()+300000)return new Date(at).toISOString()}return null;
 }
 function mapFresh(at,max){const value=Date.parse(at);return Number.isFinite(value)&&value<=Date.now()+300000&&Date.now()-value<=max*60000}
+// A completed restriction/release cannot be dated after the bulletin that
+// reported it (or its observation for older archives). Keep the exact wording
+// as evidence, but never interpret that clock as a confirmed transition.
+const bulletinClockPrefix='Bulletin time conflict · transition unverified · ';
+const bulletinClockFormatter=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Los_Angeles',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
+function bulletinClockCandidates(hour,month,day,year){
+ const h=Number(hour.slice(0,-2)),m=Number(hour.slice(-2)),y=Number(year.length===2?'20'+year:year),mo=Number(month),d=Number(day);
+ if(h>23||m>59||mo<1||mo>12||d<1||d>31||y<2000||y>2199)return [];
+ const wall=Date.UTC(y,mo-1,d,h,m);
+ return [7,8].map(offset=>wall+offset*3600000).filter(at=>{
+  const v=Object.fromEntries(bulletinClockFormatter.formatToParts(at).map(x=>[x.type,Number(x.value)]));
+  return v.year===y&&v.month===mo&&v.day===d&&v.hour===h&&v.minute===m;
+ });
+}
+function flagBulletinClocks(report,...references){
+ const valid=references.map(x=>typeof x==='number'?x:Date.parse(x)).filter(Number.isFinite);
+ const reference=valid.length?Math.min(...valid):null;
+ let conflict=false;
+ const text=String(report||'').split('\n').map(line=>{
+  if(line.includes(bulletinClockPrefix)){conflict=true;return line}
+  if(reference===null||/^(?:CHP |NV 511 |Prior incident |Caltrans QuickMap · )/.test(line))return line;
+  for(const match of line.matchAll(/\b(?:at|as of|since|effective(?: at| as of)?)\s+(\d{3,4})\s*hrs?\s+on\s+(\d{1,2})\/(\d{1,2})\/(\d{4}|\d{2})\b/gi)){
+   const before=line.slice(0,match.index).split(/;\s*|\s+-\s+/).at(-1);
+   if(!/\b(?:reopened|re-opened|no longer|lifted|released|cleared|(?:is|are|remains?)\s+(?:open|closed)|closed (?:from|at|to|between)|required|being held|reduced to)\b/i.test(before)||/\b(?:expected|estimated|scheduled|anticipated|will|to be|until(?! further notice)|till)\b/i.test(before))continue;
+   const times=bulletinClockCandidates(match[1],match[2],match[3],match[4]);
+   if(!times.length||times.some(at=>at>reference)){conflict=true;return line.replace(/^(\*\*For (?:Eastbound|Westbound|Northbound|Southbound) Traffic:\s*)?/i,(_,heading)=>(heading||'')+bulletinClockPrefix)}
+  }
+  return line;
+ }).join('\n');
+ return {report:text,conflict};
+}
 // Approximate town and resort base reference points used for distance ranking.
 // Device coordinates are held in memory and sessionStorage only; a named area is remembered locally. Never sent or reverse-geocoded.
 const FOCUS_AREAS={
@@ -9632,7 +9672,7 @@ function stormJourneyEvidence(leg,direction){
  const r=state.roads?.find(x=>x.id===id),valley=['valley','southValley'].includes(scope),bulletin=valley?r?.returnReport:r;
  const issue=valley?bulletin?.bulletinPublishedAt:r?.evidence?.bulletinPublishedAt;
  const current=!!bulletin&&!r?.failedRefresh&&!r?.stale&&!['unavailable','loading'].includes(bulletin.status)&&mapFresh(bulletin.fetchedAt,10)&&mapFresh(issue,10);
- const notices=stormJourneyNotices(bulletin?.report,dir,scope).map(n=>({...n,legScope:stormLegNotice(leg,n.text)})).filter(n=>n.legScope!=='outside');
+ const notices=stormJourneyNotices(flagBulletinClocks(bulletin?.report,issue,bulletin?.fetchedAt).report,dir,scope).map(n=>({...n,legScope:stormLegNotice(leg,n.text)})).filter(n=>n.legScope!=='outside');
  const chain=supplementalState.chains,pointFresh=!chain?.failed&&mapFresh(chain?.data?.retrievedAt,30);
  const selectedPoints=valley?[]:(chain?.data?.points||[]).filter(p=>p.route===info[id]?.label&&[dir,'both','unknown'].includes(stormJourneyDirectionCode(p.direction))&&stormJourneyScope(p.name,scope,true)&&stormLegLocation(leg,p.name)!=='outside');
  const points=selectedPoints.filter(p=>checkpointCode(p.status)!=='R-0');
@@ -9646,7 +9686,7 @@ function stormJourneyEvidence(leg,direction){
  const tickets=(incidents?.incidents||[]).filter(i=>i.road===id&&(valley?i.scope==='return':i.scope!=='return')&&['unknown',dir,'both'].includes(stormJourneyDirectionCode(i.direction))&&stormJourneyScope([i.location,i.area].join(' '),scope)).map(i=>({...i,legScope:stormLegLocation(leg,i.location)})).filter(i=>i.legScope!=='outside');
  // Do not claim that disappearance from an incident feed, absent chain
  // markers, stale listings or an aggregated corridor status is passage.
- const conflict=!!r?.evidence?.conflict||!!r?.unverified;
+ const conflict=!!r?.evidence?.conflict||!!r?.unverified||flagBulletinClocks(bulletin?.report,issue,bulletin?.fetchedAt).conflict;
  const lanes=laneView.data,roadMatches=x=>x.road===info[id]?.label&&(valley?x.scope==='return':x.scope==='mountain')&&['unknown','both',dir].includes(stormJourneyDirectionCode(x.direction))&&stormJourneyScope([x.from,x.to].join(' '),scope);
  const closures=(lanes?.rows||[]).filter(roadMatches).map(x=>({...x,legScope:stormLegLocation(leg,x.from,x.to),current:mapFresh(lanes.retrievedAt,12)&&mapFresh(x.recordedAt,12)})).filter(x=>x.legScope!=='outside');
  const times=lanes?.travelTimes;
@@ -10352,7 +10392,7 @@ function returnValleyBulletin(id){
  const lead=id==='80'?'Both routes use I-80 west of Sacramento. A notice east of Sacramento may apply only to the I-80 option.':'Connects to the I-80 return corridor in Sacramento.';
  const row=line=>'<p class="trip-valley-line">'+esc(line.replace(/^\*\*For (\w+bound) Traffic:/i,'$1 ·'))+'</p>';
  const noMatch=fresh&&/^No geographically matched/i.test(n.report);
- const lines=fresh&&!noMatch?n.report.split('\n').filter(l=>l.trim()):[],opposite=lines.filter(l=>returnNoticeDirection(l)==='eastbound');
+ const lines=fresh&&!noMatch?flagBulletinClocks(n.report,n.bulletinPublishedAt,n.fetchedAt).report.split('\n').filter(l=>l.trim()):[],opposite=lines.filter(l=>returnNoticeDirection(l)==='eastbound');
  const primary=lines.filter(l=>!opposite.includes(l));
  return '<section data-refresh-anchor="west-return-'+id+'"><h4>'+esc(name)+'</h4><small>'+esc(lead)+'</small><p><small>'+esc(fresh?'Bulletin issued '+dateTime(n.bulletinPublishedAt)+' · Checked '+dateTime(n.fetchedAt):'No fresh matching bulletin with a verified issue time. Conditions unknown.')+' · '+wxLink(source,'Caltrans highway report')+'</small></p>'+
   (primary.length?primary.map(row).join(''):fresh&&!opposite.length?'<p>No matching downstream notice in this bulletin. Road status unknown.</p>':'')+

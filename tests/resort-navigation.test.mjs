@@ -6,7 +6,7 @@ const html=readFileSync('app.html','utf8'),source=html.match(/<script type="modu
 const resortIds=['heavenly','kirkwood','palisades','northstar'];
 const names=['Heavenly','Kirkwood','Palisades Tahoe','Northstar'];
 const feed=(id,index)=>({id,name:names[index],lifts:{open:1,holds:1,total:3,issuedAt:'2026-12-06T18:00:00Z',lifts:[{id:'1',name:names[index]+' Chair One',status:'Open',mountain:names[index]},{id:'2',name:'Wind Hold',status:'On-Hold'},{id:'3',name:'Closed Chair',status:'Closed'}]},liftStale:false,liftObservedAt:'2026-12-06T18:01:00Z',operationsLabel:'OFFICIAL OPERATIONS FEED',relay:{observedAt:'2026-12-06T18:01:00Z',latestPublishedAt:'2026-12-06T18:00:00Z'},posts:[],latestAccess:{text:names[index]+' access source report',publishedAt:'2026-12-06T18:00:00Z'},latestParking:{text:names[index]+' parking source report',publishedAt:'2026-12-06T18:00:00Z'}});
-const roadHelpers=source.slice(source.indexOf('const roadRecordTimes='),source.indexOf('function roadStatusLabel('));
+const roadHelpers=source.slice(source.indexOf('const bulletinClockPrefix='),source.indexOf('// Approximate town and resort base'))+'\n'+source.slice(source.indexOf('const roadRecordTimes='),source.indexOf('function roadStatusLabel('));
 function harness(){
  const nodes=new Map(),listeners={},requests=[],responses=[];let closed=0,focused=null;
  const state={view:'overview',roads:['80','50','88','89','267'].map(id=>({id,status:'clear',report:'Official corridor '+id,source:'https://roads.dot.ca.gov/?roadnumber='+id,fetchedAt:'2026-12-06T18:01:00Z'})),rules:[],resortLoadState:'ready',resortFeeds:resortIds.map(feed),weather:{updated:'2026-12-06T18:00:00Z'},cameraRetrievedAt:'2026-12-06T18:01:00Z',cameras:[]};

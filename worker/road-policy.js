@@ -5,6 +5,37 @@ function mapFreshTimestamp(o){
  const utc=Date.parse(d+'T'+t+'Z');if(!Number.isFinite(utc))return null;for(const offset of [7,8]){const at=utc+offset*3600000;const f=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Los_Angeles',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'});const v=Object.fromEntries(f.formatToParts(at).map(x=>[x.type,x.value]));if(v.year+'-'+v.month+'-'+v.day===d&&v.hour+':'+v.minute+':'+v.second===t&&at<=Date.now()+300000)return new Date(at).toISOString()}return null;
 }
 function mapFresh(at,max){const value=Date.parse(at);return Number.isFinite(value)&&value<=Date.now()+300000&&Date.now()-value<=max*60000}
+// A completed restriction/release cannot be dated after the bulletin that
+// reported it (or its observation for older archives). Keep the exact wording
+// as evidence, but never interpret that clock as a confirmed transition.
+const bulletinClockPrefix='Bulletin time conflict · transition unverified · ';
+const bulletinClockFormatter=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Los_Angeles',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
+function bulletinClockCandidates(hour,month,day,year){
+ const h=Number(hour.slice(0,-2)),m=Number(hour.slice(-2)),y=Number(year.length===2?'20'+year:year),mo=Number(month),d=Number(day);
+ if(h>23||m>59||mo<1||mo>12||d<1||d>31||y<2000||y>2199)return [];
+ const wall=Date.UTC(y,mo-1,d,h,m);
+ return [7,8].map(offset=>wall+offset*3600000).filter(at=>{
+  const v=Object.fromEntries(bulletinClockFormatter.formatToParts(at).map(x=>[x.type,Number(x.value)]));
+  return v.year===y&&v.month===mo&&v.day===d&&v.hour===h&&v.minute===m;
+ });
+}
+function flagBulletinClocks(report,...references){
+ const valid=references.map(x=>typeof x==='number'?x:Date.parse(x)).filter(Number.isFinite);
+ const reference=valid.length?Math.min(...valid):null;
+ let conflict=false;
+ const text=String(report||'').split('\n').map(line=>{
+  if(line.includes(bulletinClockPrefix)){conflict=true;return line}
+  if(reference===null||/^(?:CHP |NV 511 |Prior incident |Caltrans QuickMap · )/.test(line))return line;
+  for(const match of line.matchAll(/\b(?:at|as of|since|effective(?: at| as of)?)\s+(\d{3,4})\s*hrs?\s+on\s+(\d{1,2})\/(\d{1,2})\/(\d{4}|\d{2})\b/gi)){
+   const before=line.slice(0,match.index).split(/;\s*|\s+-\s+/).at(-1);
+   if(!/\b(?:reopened|re-opened|no longer|lifted|released|cleared|(?:is|are|remains?)\s+(?:open|closed)|closed (?:from|at|to|between)|required|being held|reduced to)\b/i.test(before)||/\b(?:expected|estimated|scheduled|anticipated|will|to be|until(?! further notice)|till)\b/i.test(before))continue;
+   const times=bulletinClockCandidates(match[1],match[2],match[3],match[4]);
+   if(!times.length||times.some(at=>at>reference)){conflict=true;return line.replace(/^(\*\*For (?:Eastbound|Westbound|Northbound|Southbound) Traffic:\s*)?/i,(_,heading)=>(heading||'')+bulletinClockPrefix)}
+  }
+  return line;
+ }).join('\n');
+ return {report:text,conflict};
+}
 const roadRecordTimes=new WeakMap();
 function checkpointTime(point){
  const stamp=point.recordTime;
@@ -68,10 +99,12 @@ function checkpointsVerified(id,feed,route){
 }
 function reconcileCheckpointStatus(r,feed,route,closureLabel,showTime){
  if(!r||r.displayReady)return r;
+ const clock=flagBulletinClocks(r.report,r.publishedAt,r.evidence?.bulletinPublishedAt,r.fetchedAt);
+ if(clock.conflict)r={...r,report:clock.report,clockConflict:true,status:r.status==='clear'?'report':r.status};
  const current=!r.failedRefresh&&!r.stale&&!['unavailable','loading'].includes(r.status)&&mapFresh(r.fetchedAt,30);
  const base=current||r.status==='loading'?r:{...r,status:'unavailable',report:'Current highway report unavailable. Verify with Caltrans.'};
  const points=feed?.data?.points?.filter(p=>checkpointInRoadScope(p?.route,p?.name)).map(p=>({...p,status:checkpointCode(p.status)}));
- const released=/traffic is no longer being held/i.test(base.report);
+ const released=String(base.report||'').split('\n').some(line=>!line.includes(bulletinClockPrefix)&&/traffic is no longer being held/i.test(line));
  const hold=base.status==='hold'||/traffic is being held/i.test(base.report);
  if(base.status==='clear'&&(!feed||feed.pending&&!feed.failed&&!feed.data))return {...base,status:'loading',report:'Checking Caltrans checkpoints…'};
  const matches=mapFresh(feed?.data?.retrievedAt,30)&&Array.isArray(points)?
@@ -84,6 +117,7 @@ function reconcileCheckpointStatus(r,feed,route,closureLabel,showTime){
  const holdPlace=value=>String(value||'').replace(/\s*\([^)]*\b(?:Co|County)\.?\)\s*$/i,'').trim().replace(/\s+/g,' ').toLowerCase();
  const releases=[];let directionHeading='';
  for(const raw of String(base.report||'').split('\n')){
+  if(raw.includes(bulletinClockPrefix))continue;
   if(/^\s*\[/.test(raw)){directionHeading='';continue}
   const heading=raw.match(/^\s*\*\*For (north|south|east|west)bound Traffic:\s*/i);
   if(heading)directionHeading=heading[1].toLowerCase();
@@ -133,7 +167,7 @@ function reconcileCheckpointStatus(r,feed,route,closureLabel,showTime){
  let label='';
  if(closed.length)label='Closed at '+places(closed);
  else if(base.status==='closure')label=closureLabel(base);
- else if(stops.length)label=(released?'Check hold at ':'Traffic held at ')+places(stops);
+ else if(stops.length)label=(released||base.clockConflict&&/traffic is no longer being held/i.test(base.report)?'Check hold at ':'Traffic held at ')+places(stops);
  else if(hold)label='Traffic held';
  else if(released)label='Hold lifted';
  if(status==='chains'&&level){
@@ -144,6 +178,7 @@ function reconcileCheckpointStatus(r,feed,route,closureLabel,showTime){
  if(other.length||unknownCodes.length)label+=(label?' · ':'')+'Check checkpoint codes: '+[...new Set([...other.map(p=>p.status),...unknownCodes])].join(', ')+(unknownCodes.length?' (unverified meaning)':'');
  if(releasedPoints)label='Chains in bulletin · checkpoints R-0';
  if(conflict)label+=' · reports differ';
+ if(base.clockConflict)label=(label?label+' · ':'')+'Bulletin time conflict · transition unverified';
  if(!label&&!first)return base;
  const pointTime=first?checkpointTime(first):null;
  const stamp=current?base.fetchedAt:pointTime;
@@ -232,4 +267,4 @@ function nvHeadline(group,failed){
  if(!reports.length)return {label:'Unknown',tone:'unavailable',attention:true};
  return {label:'Read report'+partial,tone:'report',attention:!!missing||!reports.every(t=>/^(?:dry|clear|normal)$/i.test(t))||group?.incidentsAt!==undefined&&!nvIncidentCoverage(group,failed).complete};
 }
-export {reconcileCheckpointStatus,nvActiveEvents,nvPlannedEvents,nvUnverifiedPlans,nvPlanLabel,nvIncidentCoverage,nvHeadline,nvUnknown,nvStale,checkpointTime,checkpointPlace,mapFresh,checkpointsVerified,checkpointInRoadScope,scopeExcludedControl,checkpointReceipts,checkpointLineResolved,retainCheckpointReceipts};
+export {reconcileCheckpointStatus,nvActiveEvents,nvPlannedEvents,nvUnverifiedPlans,nvPlanLabel,nvIncidentCoverage,nvHeadline,nvUnknown,nvStale,checkpointTime,checkpointPlace,mapFresh,checkpointsVerified,checkpointInRoadScope,scopeExcludedControl,checkpointReceipts,checkpointLineResolved,retainCheckpointReceipts,flagBulletinClocks,bulletinClockPrefix};

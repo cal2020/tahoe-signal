@@ -6,7 +6,7 @@ const source=readFileSync('app.html','utf8').match(/<script type="module">([\s\S
 const tripSource=source.slice(source.indexOf('function trip()'),source.indexOf('function exportCSV()'));
 const savedListSource=source.match(/^function savedList[^\n]+/m)[0];
 const checklistHandler=source.slice(source.indexOf("document.addEventListener('change',e=>{if(e.target.dataset.checklist"),source.indexOf("\ntsq('#mapTab')"));
-const roadHelpers=source.slice(source.indexOf('const roadRecordTimes='),source.indexOf('function roadStatusLabel('));
+const roadHelpers=source.slice(source.indexOf('const bulletinClockPrefix='),source.indexOf('// Approximate town and resort base'))+'\n'+source.slice(source.indexOf('const roadRecordTimes='),source.indexOf('function roadStatusLabel('));
 function harness(storedChecklist,checked=[]){
  let focused=null;const saved=[],handlers={},nodes={tripForm:{},origin:{value:'San Francisco, CA'},destination:{value:'0'},modalBody:{innerHTML:''},closeModal:{focus(){focused='closeModal'}}};
  const context=vm.createContext({supplementalState:{chains:{data:{retrievedAt:'now',points:[{route:'US-50',status:'R-0',recordTime:{}}]}}},mapFresh:()=>true,mapFreshTimestamp:()=>'now',resortReport:()=>'<section>Resort conditions unavailable</section>',modal(){},tsq:selector=>nodes[selector.slice(1)],tsqa:()=>checked.map(id=>({dataset:{checklist:id}})),document:{addEventListener:(event,fn)=>handlers[event]=fn},

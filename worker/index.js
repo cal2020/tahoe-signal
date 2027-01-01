@@ -28,6 +28,7 @@ import {checkResortCameras,captureSkiDay,withSkiDay,captureResortHour,withSnowHi
 import {fetchSnowStations,fetchChainPoints,decodeChainText,fetchScopedCameras,fetchMountainForecasts,fetchWinterWarnings,fetchAtmosphere,fetchSnowfallGridForecasts} from './observations.js';
 import {fetchSnowReports} from './snow.js';
 import {bulletinPublishedAt,pacificStamp,archivedValleyNotice,scopedRoadReport,scopedReturnReport} from './road-scope.js';
+import {flagBulletinClocks} from './road-policy.js';
 import {emailAccessAPI} from './email-access.js';
 import {fetchResortData,RESORTS,resortLiftIsCurrent,resortOperationsReceipt,refreshLegacyVailOperation} from './resorts.js';
 import {facebookOperations,captureFacebookOperations} from './facebook-operations.js';
@@ -134,7 +135,8 @@ async function road(n,timeout=12000){
    const sourceTime=publishedAt?'Caltrans bulletin as of '+pacificStamp(publishedAt):'Caltrans bulletin issue time unverified';
    if(!publishedAt||now-Date.parse(publishedAt)>600000)return {id:n,status:'unavailable',returnReport:null,report:'Official highway bulletin is stale or undated. Restrictions are unverified.\n'+report,source,sourceTime,stale:true,publishedAt};
    if(status==='unavailable')return {id:n,status,returnReport:null,report,source,sourceTime,publishedAt};
-   return {id:n,status,report,returnReport:scopedReturnReport(n,body),source,fetchedAt:new Date(now).toISOString(),sourceTime,publishedAt};
+   const clock=flagBulletinClocks(report,publishedAt,now),downstream=scopedReturnReport(n,body),valley=downstream?flagBulletinClocks(downstream.report,publishedAt,now):null;
+   return {id:n,status:clock.conflict&&status==='clear'?'report':status,report:clock.report,clockConflict:clock.conflict,returnReport:downstream?{...downstream,report:valley.report,clockConflict:valley.conflict,...(valley.conflict?{allRegionsChecked:false,status:downstream.status==='clear'?'report':downstream.status}:{})}:null,source,fetchedAt:new Date(now).toISOString(),sourceTime,publishedAt};
   }catch(e){return {id:n,status:'unavailable',returnReport:null,report:'The official report could not be retrieved. Check Caltrans directly before travel.',source,error:e.message}}
  }
  const primary=await read(primarySource,false);
