@@ -24,3 +24,11 @@ test('direct source encodings preserve named station and raw surface data, inclu
  const xml='<data><rwis><locationName>Hwy 80 at Blue Canyon</locationName><route>I-80</route><latitude>39.2834</latitude><longitude>-120.7031</longitude><recordDate>2026-12-31</recordDate><recordTime>13:30:00</recordTime><inService>true</inService><essPavementSensorEntry><essSurfaceStatus>4</essSurfaceStatus><essPavementSensorError>2</essPavementSensorError><essSurfaceTemperature>16</essSurfaceTemperature></essPavementSensorEntry></rwis></data>';
  assert.equal(check(point,[{format:'xml',rows:directRows(xml,'xml')}]).currentVerified,1);
 });
+
+test('independent audit checks the precise official minute bucket without accepting arbitrary app urls',async()=>{
+ const {checkLivePavementAgreement}=await import('../scripts/live-pavement-agreement.mjs');
+ const exact='https://cwwp2.dot.ca.gov/data/d3/rwis/rwisStatusD03.json?t=202612312135';
+ const urls=[];
+ const fetcher=async url=>{urls.push(url);if(url.endsWith('/api/pavement'))return Response.json({retrievedAt:new Date(now).toISOString(),points:[{...point,source:exact},{source:'https://untrusted.example/?t=202612312135'}]});if(url===exact)return Response.json(raw);return new Response('',{status:503})};
+ const result=await checkLivePavementAgreement({fetcher,now});assert.equal(result.currentVerified,1);assert.ok(urls.includes(exact));assert.ok(!urls.some(u=>u.includes('untrusted.example')));
+});

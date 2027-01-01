@@ -965,7 +965,7 @@ export async function fetchRoadPavement(fetchJSON,fetchText,db=null,now=Date.now
   const fallback=needsFallback?['.xml','.txt'].map(extension=>source.replace('.json',extension)):[];
   // Some mirrors replay a whole old district. Share one alternate URL per
   // minute and keep the original station timestamps and fault checks.
-  if(!early?.some(a=>a.points.some(p=>!p.stale))){
+  if(!early?.some(a=>a.points.some(p=>!p.stale))||roster.some(r=>r.district===district&&!early?.some(a=>a.points.some(p=>!p.stale&&!p.unavailable&&stationIdentity(p,roster).key===r.key)))){
    fallback.push(source+'?t='+new Date(now).toISOString().slice(0,16).replace(/[-T:]/g,''));
   }
   const attempts=(await Promise.all([main,Promise.all(fallback.map(read))])).flat();

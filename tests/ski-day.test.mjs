@@ -725,3 +725,15 @@ test('a rollback exposes the newer archived lift and trail counts as historical,
  const partial=(await withSkiDay(db,feed(newIssue+6000,at,['Closed','Closed'],['Closed','Closed','Open']),newIssue+6000)).reports[0];
  assert.equal(partial.newerRecordedOperations.lifts.open,2);assert.equal(partial.newerRecordedOperations.trails,null);
 });
+
+test('publisher rollback gets one genuine targeted reread; repeated older issue remains stale',async()=>{
+ const at=Date.parse('2026-12-31T17:01Z'),stamp=t=>new Date(t).toISOString(),source='https://example.org/northstar',db=database();
+ const make=(read,issue,status='Closed')=>({id:'northstar',source,issuedAt:stamp(issue),observedAt:stamp(read),lifts:[{id:'a',name:'Chair A',status}]});
+ await withSkiDay(db,{reports:[make(at+2000,at+1000,'Open')]},at+2000);
+ let calls=0;
+ const rolled=make(at+3000,at);
+ const failed=await withSkiDay(db,{reports:[rolled]},at+3000,[],async id=>{assert.equal(id,'northstar');calls++;return make(at+4000,at)});
+ assert.equal(calls,1);assert.equal(failed.reports[0].olderResponseAt,stamp(at));assert.equal(failed.reports[0].stale,true);
+ const recovered=await withSkiDay(db,{reports:[make(at+5000,at)]},at+5000,[],async id=>{assert.equal(id,'northstar');calls++;return make(at+6000,at+1000,'Open')});
+ assert.equal(calls,2);assert.equal(recovered.reports[0].issuedAt,stamp(at+1000));assert.equal(recovered.reports[0].observedAt,stamp(at+6000));assert.equal(recovered.reports[0].olderResponseAt,undefined);assert.equal(recovered.reports[0].lifts[0].status,'Open');
+});

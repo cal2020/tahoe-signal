@@ -1,4 +1,4 @@
-import {sourceTransportFailure} from './source-check.js';
+import {sourceTransportFailure,readResortReport} from './source-check.js';
 import {northstarWrittenSnow,northstarWrittenForecast} from './written-snow.js';
 // Official measured snowfall only. Missing values remain unknown, never zero.
 const SNOW_VAIL={kirkwood:'https://www.kirkwood.com/the-mountain/mountain-conditions/snow-and-weather-report.aspx',heavenly:'https://www.skiheavenly.com/the-mountain/mountain-conditions/snow-and-weather-report.aspx',northstar:'https://www.northstarcalifornia.com/the-mountain/mountain-conditions/snow-and-weather-report.aspx'};
@@ -254,16 +254,25 @@ async function fetchRoseSnow(fetchText){
   ...(alternate&&alternate.issuedAt===primary.issuedAt&&snowStationsFingerprint(alternate.stations)!==snowStationsFingerprint(primary.stations)?{sameStampRevisions:[{...alternate,alternateSource:true}]}:{}),
   ...(alternate&&Date.parse(alternate.issuedAt)<Date.parse(primary.issuedAt)?{previousReport:alternate}:{})};
 }
-export async function fetchSnowReports(fetchText){
- const fail=(id,source)=>({id,source,unavailable:true,stations:[]});
+export async function fetchSnowReports(fetchText,readSource=null){
+ const read=url=>readSource?readSource(url):fetchText(url);
+ const fail=(id,source,check)=>({id,source,unavailable:true,stations:[],snowCheck:check});
  const entries=await Promise.all([...Object.entries(SNOW_VAIL).map(async([id,url])=>{
   let html;
-  try{html=await fetchText(url);return [parseVailSnow(html,id)]}
-  catch{
-   const report=fail(id,url);
-   if(html){report.forecast=parseVailForecast(html,new Date(),id);if(id==='northstar')report.writtenSnow=northstarWrittenSnow(html);}else report.forecast={writtenCheck:{status:'source-unavailable',checkedAt:new Date().toISOString()}};
-   return [report];
-  }
- }), (async()=>{try{const c=JSON.parse(await fetchText('https://v4.mtnfeed.com/resorts/palisades-tahoe.json'));if(!c.resortIds?.includes(61)||!c.bearerToken)throw Error();const u=new URL('https://mtnpowder.com/feed/v3.json');u.searchParams.set('bearer_token',c.bearerToken);u.searchParams.append('resortId[]','61');return parsePalisadesSnow(JSON.parse(await fetchText(u.href)))}catch{return [fail('palisades',SNOW_PAL),fail('alpine',SNOW_PAL)]}})(), fetchRoseSnow(fetchText).then(r=>[r])]);
+  const result=await readResortReport(()=>read(url),body=>{html=body;return parseVailSnow(body,id)});
+  if(result.ok)return [{...result.report,observedAt:result.observedAt,snowCheck:result.check}];
+  const report=fail(id,url,result.check);
+  if(html){report.forecast=parseVailForecast(html,new Date(result.check.checkedAt),id);if(id==='northstar')report.writtenSnow=northstarWrittenSnow(html);}
+  else report.forecast={writtenCheck:{status:'source-unavailable',checkedAt:result.check.checkedAt}};
+  return [report];
+ }), (async()=>{
+  const config=await readResortReport(()=>read('https://v4.mtnfeed.com/resorts/palisades-tahoe.json'),text=>{
+   const c=JSON.parse(text);if(!c.resortIds?.includes(61)||!c.bearerToken)throw Error('Invalid configuration');
+   const u=new URL('https://mtnpowder.com/feed/v3.json');u.searchParams.set('bearer_token',c.bearerToken);u.searchParams.append('resortId[]','61');return u.href;
+  });
+  if(!config.ok)return ['palisades','alpine'].map(id=>fail(id,SNOW_PAL,{...config.check,state:config.check.state==='report-invalid'?'configuration-invalid':'configuration-unavailable'}));
+  const result=await readResortReport(()=>read(config.report),text=>parsePalisadesSnow(JSON.parse(text)));
+  return result.ok?result.report.map(r=>({...r,...(!r.unavailable?{observedAt:result.observedAt}:{}),snowCheck:r.unavailable?{...result.check,state:'report-invalid'}:result.check})):['palisades','alpine'].map(id=>fail(id,SNOW_PAL,result.check));
+ })(), fetchRoseSnow(fetchText).then(r=>[r])]);
  return {reports:entries.flat(),retrievedAt:new Date().toISOString()};
 }

@@ -898,3 +898,11 @@ test('R10 controlled replay distinguishes absent, expired and usable stations, d
  assert.equal(g.inventoryCoverage.listed,1);assert.equal(g.inventoryCoverage.retainedReported,1);
  assert.notEqual(roadSnapshot([],{},{},next).roads.find(r=>r.id==='nv:SR-431').status,'clear');
 });
+
+test('one fresh California station cannot suppress the bounded reread for a missing expected station',async()=>{
+ const row=(name,route,lat,lon,index,date,time)=>({rwis:{index,inService:'true',recordTimestamp:{recordDate:date,recordTime:time},location:{locationName:name,route,latitude:lat,longitude:lon},rwisData:{pavementSensorData:{essPavementSensorTable:[{essPavementSensorEntry:{essSurfaceStatus:'4',essPavementSensorError:'2',essSurfaceTemperature:'16'}}]}}}});
+ const blue=row('Hwy 80 at Blue Canyon','I-80','39.2834','-120.70311','1','2026-12-28','18:03:01'),riverton=row('50EB at Riverton Barn','US-50','38.77388','-120.47116','2','2026-12-28','18:03:04');
+ let retries=0;
+ const d=await fetchRoadPavement(async url=>{if(!url.includes('/d3/'))throw Error('unavailable');if(url.includes('?t=')){retries++;return {data:[blue,riverton]}}return {data:[blue]}},fail,null,now,CA_PAVEMENT_ROSTER.filter(r=>['CD025','CD043'].includes(r.stationId)));
+ assert.equal(retries,1);assert.equal(d.coverage.current,2);assert.equal(d.points.find(p=>p.stationId==='CD043').observedAt,'2026-12-29T02:03:04.000Z');
+});

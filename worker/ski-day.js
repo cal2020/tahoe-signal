@@ -114,7 +114,7 @@ export function opportunityHistory(report,history,now,closures=[]){
 }
 // These days have finished. Reuse their small summary until Pacific midnight.
 const earlierSkiDays=new WeakMap();
-export async function withSkiDay(db,feed,now=Date.now(),closures=[]){
+export async function withSkiDay(db,feed,now=Date.now(),closures=[],refreshOlder=null){
  let history=[],archive=false;
  const today=localSkiTime(now).date,earliest=calendarShift(today,-1);
  if(db)try{
@@ -149,7 +149,31 @@ export async function withSkiDay(db,feed,now=Date.now(),closures=[]){
  const samples=sampleOperationReceipt(history);
  const foreground=await observeForegroundOperations(db,feed,[...(operations||[]),samples],now);
  const evidence=operations||archive||foreground.receipt?[...(operations||[]),samples,...(foreground.receipt?[foreground.receipt]:[])]:null;
- const current={...reconcileOperationHistory(feed,evidence,now),operationHistoryHours:operations?.length??null,operationSampleCount:samples.lifts.length,operationForegroundArchive:foreground.state};
+ let reconciled=reconcileOperationHistory(feed,evidence,now),archiveState=foreground.state;
+ // A publisher edge can replay an older Vail issue even after our own
+ // archive has recorded a newer one. Try one bounded independent read,
+ // without retiming the response or promoting stored operations to current.
+ if(refreshOlder&&reconciled.reports.some(r=>r.olderResponseAt&&['heavenly','kirkwood','northstar'].includes(r.id))){
+  const repaired=await Promise.all(reconciled.reports.map(async r=>{
+   if(!r.olderResponseAt||!['heavenly','kirkwood','northstar'].includes(r.id))return null;
+   try{
+    const next=await refreshOlder(r.id);
+    if(next?.id===r.id&&next.source===r.source&&!next.unavailable&&Number.isFinite(Date.parse(next.observedAt))&&Date.parse(next.issuedAt)>=Date.parse(r.newerIssuedAt)&&Date.parse(next.observedAt)>Date.parse(r.observedAt))return next;
+   }catch{}
+   return null;
+  }));
+  if(repaired.some(Boolean)){
+   const refreshedFeed={...feed,reports:feed.reports.map((r,i)=>repaired[i]||r)};
+   // Keep prior evidence in the comparison; saving an actual reread
+   // must not erase a previously detected same-issue disagreement.
+   const refreshAt=Math.max(now,...repaired.filter(Boolean).map(r=>Date.parse(r.observedAt)));
+   const refreshed=await observeForegroundOperations(db,refreshedFeed,evidence||[],refreshAt);
+   const combined=[...(evidence||[]),...(refreshed.receipt?[refreshed.receipt]:[])];
+   reconciled=reconcileOperationHistory(refreshedFeed,combined,refreshAt);
+   archiveState=refreshed.state;
+  }
+ }
+ const current={...reconciled,operationHistoryHours:operations?.length??null,operationSampleCount:samples.lifts.length,operationForegroundArchive:archiveState};
  const conflicts=operationIssueDisputes(evidence,current.reports);
  history=history.map(sample=>{
   const dispute=conflicts.get(operationIssueKey(sample));
@@ -157,7 +181,7 @@ export async function withSkiDay(db,feed,now=Date.now(),closures=[]){
   return {...sample,...(dispute.lifts?{lifts:null,openLiftIds:undefined,held:null,historyLiftDisputed:true}:{}),...(dispute.terrain?{trails:null}:{})};
  });
  const {days,overall}=summarizeSkiDay(current.reports,history,now);
- return {...current,reports:current.reports.map(r=>({...r,skiDay:days[r.id],opportunityHistory:opportunityHistory(r,history,now,closures),operationForegroundArchive:foreground.state})),overall,archive};
+ return {...current,reports:current.reports.map(r=>({...r,skiDay:days[r.id],opportunityHistory:opportunityHistory(r,history,now,closures),operationForegroundArchive:archiveState})),overall,archive};
 }
 export async function captureSkiDay(db,load,now=Date.now()){
  const {date,minute}=localSkiTime(now);
