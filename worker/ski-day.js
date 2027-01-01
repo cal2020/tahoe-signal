@@ -4,6 +4,7 @@ import {compareMountainObservations} from './mountain-observations.js';
 import {compareTravelTimes,reconcileTravelTimes} from './travel-times.js';
 import {writtenSnowPageDifference} from './written-snow.js';
 import {compareWrittenForecast} from './written-forecast-comparison.js';
+import {compareResortAdvisory} from './resort-commentary-advisory.js';
 import {publishedSnowValue,snowStationsFingerprint} from './snow.js';
 // Ski-day observations are samples of the operator's inventory, never a
 // reconstruction of unsampled hours or a promise of access tomorrow.
@@ -334,7 +335,7 @@ function hourlySnowRows(feed,now){
    unavailable:['missing','unavailable','time-unverified'].includes(state),stale:state==='stale',
    previousDay:!!r?.previousDay,state,observedAt:r?.observedAt||feed?.retrievedAt||null,stations,
    ...(r?.olderResponseAt&&r.newerReport?.issuedAt?{olderResponseAt:r.olderResponseAt,newerIssuedAt:r.newerReport.issuedAt}:{}),
-   ...(r?.forecast?.writtenCheck?{writtenCheck:r.forecast.writtenCheck}:{}),...(r?.combinedTotals?{combinedTotals:r.combinedTotals}:{}),...(r?.combinedRevisions?.length?{combinedRevisions:r.combinedRevisions}:{}),writtenSnow:r?.writtenSnow||null,narrative:r?.forecast?.narrative||null,
+   ...(r?.forecast?.writtenCheck?{writtenCheck:r.forecast.writtenCheck}:{}),...(r?.combinedTotals?{combinedTotals:r.combinedTotals}:{}),...(r?.combinedRevisions?.length?{combinedRevisions:r.combinedRevisions}:{}),writtenSnow:r?.writtenSnow||null,narrative:r?.forecast?.narrative||null,...(r?.forecast?.advisory?{resortAdvisory:r.forecast.advisory}:{}),
    ...(r?.sameStampRevisions?.length?{sameStampRevisions:r.sameStampRevisions}:{}),...(r?.officialSnowSources?{officialSnowSources:r.officialSnowSources}:{})};
  });
 }
@@ -745,8 +746,9 @@ export function compareResortHours(receipt,snow,previous,priorSnow,operationHist
 
   const writtenComparison=writtenHourlyComparison(a,b,baseline);
   const writtenForecastComparison=compareWrittenForecast(id,a,b,receipt,previous,baseline,operationHistory);
+  const resortAdvisoryComparison=compareResortAdvisory(id,a,b,receipt,previous,baseline,operationHistory);
   if(writtenComparison&&!['same-published-values','new-publication-same-values'].includes(writtenComparison.state))snowComplete=false;
-  return {id,snowComplete,liftComplete,terrainComplete,...(writtenComparison?{writtenComparison}:{}),...(writtenForecastComparison?{writtenForecastComparison}:{}),...(historical.coverageTruncated?{operationCoverageTruncated:true}:{}),snowChanges,liftChanges,...(liftInventoryChanges.length?{liftInventoryChanges}:{}),terrainChange,...(historical.conflicts.length?{operationConflicts:historical.conflicts}:{}),...(zoneChanges.length?{zoneChanges}:{}),...(trailChanges.length?{trailChanges}:{}),...(terrainDisputed?{trailDisputed:!!trailDisputed,zoneDisputed:!!zoneDisputed}:{}),...(snowDisputed?{snowDisputed:true}:{}),...(snowRollback?{snowRollback}:{}),...(liftDisputed?{liftDisputed:true}:{}),...(terrainDisputed?{terrainDisputed:true}:{}),...(liftRollback?{liftRollback}:{})};
+  return {id,snowComplete,liftComplete,terrainComplete,...(writtenComparison?{writtenComparison}:{}),...(writtenForecastComparison?{writtenForecastComparison}:{}),...(resortAdvisoryComparison?{resortAdvisoryComparison}:{}),...(historical.coverageTruncated?{operationCoverageTruncated:true}:{}),snowChanges,liftChanges,...(liftInventoryChanges.length?{liftInventoryChanges}:{}),terrainChange,...(historical.conflicts.length?{operationConflicts:historical.conflicts}:{}),...(zoneChanges.length?{zoneChanges}:{}),...(trailChanges.length?{trailChanges}:{}),...(terrainDisputed?{trailDisputed:!!trailDisputed,zoneDisputed:!!zoneDisputed}:{}),...(snowDisputed?{snowDisputed:true}:{}),...(snowRollback?{snowRollback}:{}),...(liftDisputed?{liftDisputed:true}:{}),...(terrainDisputed?{terrainDisputed:true}:{}),...(liftRollback?{liftRollback}:{})};
  });
  const shared=sharedSnowComparison(snow,priorSnow,baseline);
  return {previousSlot:baseline?previous.slot:null,previousCheckedAt:baseline?previous.checkedAt:null,
