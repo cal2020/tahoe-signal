@@ -4,6 +4,7 @@ import {database} from './database.mjs';
 import {page} from './page-harness.mjs';
 import {captureForecastSweep,fetchForecastBand,forecastPoints,latestForecastSweep} from '../worker/forecast-history.js';
 import {localSnowReports,palisadesWeatherRSS} from '../worker/storms.js';
+import {gridArchiveReceiptMatches} from '../worker/forecast-grid-archive.js';
 
 const now=Date.parse('2026-12-28T18:00Z'),hour=3600000,at=h=>new Date(now+h*hour).toISOString();
 const warning={status:'Actual',event:'Blizzard Warning',messageType:'Alert',sent:at(-2),onset:at(12),ends:at(36),expires:at(24),
@@ -718,4 +719,33 @@ test('regional discussion highlights separate actual key-message bullets and fol
  const keep=app.run('wxDiscussionKeyMessages('+JSON.stringify({summary:'Burn areas in the North Bay may flood - Fog near Vallejo - Rainfall rates of 1-3 in/hr'})+',"MTR")');assert.doesNotMatch(keep,/Other regional hazards/);assert.match(keep,/Burn areas in the North Bay/);assert.match(keep,/1-3 in\/hr/);
  const sierra=app.run('wxDiscussionKeyMessages('+JSON.stringify({summary:'Heavy snow today * Saturday travel lull * Higher snow levels next week'})+',"REV")');assert.match(sierra,/<li>Heavy snow today<\/li><li>Saturday travel lull<\/li><li>Higher snow levels next week<\/li>/);
  const single=app.run('wxDiscussionKeyMessages('+JSON.stringify({summary:'Travel conditions remain uncertain.'})+',"STO")');assert.match(single,/<li>Travel conditions remain uncertain\.<\/li>/);
+});
+
+test('a retained newer forecast never carries the older direct grid archive as current evidence',async()=>{
+ const db=database();
+ await fetchForecastBand(db,feed(0,1,[]),'upper',now);
+ const newer=(await fetchForecastBand(db,feed(1,2,[]),'upper',now+hour)).reports[0];
+ const r=(await fetchForecastBand(db,feed(0,1,[]),'upper',now+hour+60000)).reports[0];
+ assert.equal(r.issuedAt,at(1));assert.equal(r.gridRead.state,'older-response-retained');assert.equal(r.olderResponseAt,at(0));assert.equal(r.olderResponseCheckedAt,new Date(now+hour+60000).toISOString());
+ assert.equal(r.rawGridArchive,undefined,'the older direct receipt may not be attached to the displayed newer issue');
+ assert.equal(r.olderGridArchive.issue,at(0));assert.equal(r.olderGridArchive.checkedAt,r.olderResponseCheckedAt);
+ assert.equal(r.retainedGrid.issuedAt,at(1));assert.equal(r.retainedGrid.capturedAt,at(1));assert.deepEqual(r.retainedGridArchive,newer.rawGridArchive);
+ const p=page({now:new Date(now+hour+60000).toISOString()});await p.settle();const markup=p.run('wxGridEvidence('+JSON.stringify(r)+')');
+ assert.match(markup,/Displayed newer issue · originally checked/);assert.match(markup,/not a new live check/);assert.match(markup,/Retained issue archive checked/);assert.match(markup,/Older direct issue/);assert.match(markup,/not the displayed forecast/);
+ assert.doesNotMatch(markup,/Exact snowfall intervals archived/);
+ db.sql.close();
+});
+test('raw receipt reads back the exact persisted minute-bucket clock, not a later deduplicated capture',async()=>{
+ const db=database(),spec=feed(0,1,[]);
+ const first=(await fetchForecastBand(db,spec,'upper',now)).reports[0],later=(await fetchForecastBand(db,spec,'upper',now+30000)).reports[0];
+ assert.equal(first.rawGridArchive.checkedAt,at(0));assert.equal(later.rawGridArchive.checkedAt,at(0),'same-minute archive kept the original actual clock');
+ assert.equal(gridArchiveReceiptMatches(later.rawGridArchive,later.issuedAt,new Date(now+30000).toISOString(),later.source),false);
+ const next=(await fetchForecastBand(db,spec,'upper',now+60000)).reports[0];
+ assert.equal(next.rawGridArchive.checkedAt,new Date(now+60000).toISOString());assert.equal(gridArchiveReceiptMatches(next.rawGridArchive,next.issuedAt,new Date(now+60000).toISOString(),next.source),true);
+ const row=db.sql.prepare("SELECT cache_key,payload FROM evidence_cache WHERE cache_key LIKE 'forecast:kirkwood:upper:%:raw:%'").get(),bad=JSON.parse(row.payload);
+ assert.deepEqual(Object.values(bad.receipts),[at(0),new Date(now+60000).toISOString()]);
+ bad.intervals[0].inches=999;db.sql.prepare('UPDATE evidence_cache SET payload=? WHERE cache_key=?').run(JSON.stringify(bad),row.cache_key);
+ const corrupt=(await fetchForecastBand(db,spec,'upper',now+120000)).reports[0];
+ assert.equal(corrupt.rawGridArchive,undefined,'a corrupt digest row cannot prove an exact retained receipt');assert.equal(corrupt.issuedAt,at(0));
+ db.sql.close();
 });

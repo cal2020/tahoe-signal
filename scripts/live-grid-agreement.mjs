@@ -80,7 +80,7 @@ function verifyTotals(raw,app){
 }
 export function compareGrid(point,app,raw,now=Date.now()){
  const base={id:point.id,band:point.band,grid:gridId(point),
-  appIssue:stamp(parse(app?.issuedAt)),sourceIssue:stamp(parse(raw?.properties?.updateTime))};
+  appIssue:stamp(parse(app?.issuedAt)),sourceIssue:stamp(parse(raw?.properties?.updateTime)),...(app?.gridRead?.state==='older-response-retained'?{appGridReadState:'older-response-retained',appOlderResponseIssue:stamp(parse(app.olderResponseAt)),appOlderResponseCheckedAt:stamp(parse(app.olderResponseCheckedAt)),appRetainedCheckedAt:stamp(parse(app.retainedGrid?.capturedAt))}:{})};
  const p=raw?.properties;
  const result=state=>({...base,state});
  if(!app||!p)return result('source-unavailable');
@@ -113,12 +113,18 @@ async function limited(items,limit,fn){
 export async function checkLiveGridAgreement({fetcher=fetch,origin=ORIGIN,clock=Date.now}={}){
  const bands=Object.keys(endpoints),points=bands.flatMap(band=>forecastPoints(band));
  const urls=[...new Set(points.map(gridURL))];
- async function read(url,geojsonOnly=false){
-  const accept=geojsonOnly?'application/geo+json':'application/geo+json, application/json';
+ async function read(url,accept='application/geo+json, application/json'){
   try{
    const r=await fetcher(url,{signal:AbortSignal.timeout(25000),cache:'no-store',headers:{accept,'user-agent':`TahoeSignalAudit/1.0 (${PUBLIC_ORIGIN})`,'cache-control':'no-cache'}});
    const receipt={url,accept,status:r.status,date:r.headers.get('date'),lastModified:r.headers.get('last-modified'),age:r.headers.get('age'),contentType:r.headers.get('content-type')};
-   return {data:r.ok?await r.json():null,receipt};
+   let data=r.ok?await r.json():null;
+   // NWS documents JSON-LD and GeoJSON content negotiation. Some endpoints
+   // may not supply JSON-LD; fail closed rather than guessing a shape.
+   if(accept==='application/ld+json'&&data&&!data.properties){
+    if(/^application\/ld\+json(?:\s*;|$)/i.test(receipt.contentType||'')&&typeof data==='object'&&!Array.isArray(data)&&Object.hasOwn(data,'@context'))data={properties:data};
+    else data=null;
+   }
+   return {data,receipt};
   }catch{return {data:null,receipt:{url,accept,state:'transport-or-parse-error'}}}
  }
  const started=clock();
@@ -142,24 +148,38 @@ export async function checkLiveGridAgreement({fetcher=fetch,origin=ORIGIN,clock=
  // only where a valid source issue is older than the app issue. Do not retry
  // access refusals or replace a newer official issue with an older one.
  const retryUrls=[...new Set(points.flatMap((point,i)=>initial[i].state==='different-issue'&&parse(initial[i].sourceIssue)<parse(initial[i].appIssue)?[gridURL(point)]:[]))];
- const retryReads=await limited(retryUrls,4,url=>read(url,true)),retry=new Map(retryUrls.map((url,i)=>[url,retryReads[i]])),checkedAt=clock();
+ const retryReads=await limited(retryUrls,4,url=>read(url,'application/geo+json')),retry=new Map(retryUrls.map((url,i)=>[url,retryReads[i]])),retryAt=clock();
+ const second=points.map(point=>{const r=retry.get(gridURL(point)),report=appReport(point,retryAt);return !r?null:report?compareGrid(point,report,r.data,retryAt):{state:'app-source-unverified'}});
+ const older=a=>a?.state==='different-issue'&&parse(a.sourceIssue)<parse(a.appIssue);
+ // One final alternate official representation only when BOTH earlier
+ // responses were valid older issues. Never retry a denial or malformed
+ // response, invent a cache-busting URL, or compare different issue values.
+ const alternateUrls=[...new Set(points.flatMap((point,i)=>older(initial[i])&&older(second[i])?[gridURL(point)]:[]))];
+ const alternateReads=await limited(alternateUrls,4,url=>read(url,'application/ld+json')),alternate=new Map(alternateUrls.map((url,i)=>[url,alternateReads[i]])),checkedAt=clock();
+ const select=(a,b)=>{
+  if(a.state==='matched-source'){
+   if((b.sourceIssue===a.appIssue&&b.state!=='matched-source')||b.state==='app-source-unverified'||b.state==='stale-or-unavailable'||b.state==='different-issue'&&parse(b.sourceIssue)>parse(a.appIssue))return b;
+   return a;
+  }
+  return older(a)&&b.state!=='source-unavailable'&&!(b.state==='different-issue'&&parse(b.sourceIssue)<parse(a.sourceIssue))?b:a;
+ };
  const targets=points.map((point,i)=>{
-  const a=initial[i],url=gridURL(point),first=sources.get(url),r=retry.get(url),report=appReport(point,checkedAt);
-  const result={...a,sourceReceipt:first.receipt};
-  if(!r)return result;
-  const second=report?compareGrid(point,report,r.data,checkedAt):{...a,state:'app-source-unverified'};
-  // If a shared cell was re-read for another named target, a same-issue
-  // contradictory second representation must invalidate even a first pass.
-  if(a.state==='matched-source'&&second.state==='matched-source')return {...result,revalidation:{state:second.state,sourceIssue:second.sourceIssue,receipt:r.receipt}};
-  if(a.state==='matched-source'&&((second.sourceIssue===a.appIssue&&second.state!=='matched-source')||second.state==='app-source-unverified'||second.state==='stale-or-unavailable'))return {...second,initialState:a.state,initialSourceIssue:a.sourceIssue,sourceReceipt:first.receipt,revalidation:{state:second.state,sourceIssue:second.sourceIssue,receipt:r.receipt}};
-  if(a.state==='matched-source'&&second.state==='different-issue'&&parse(second.sourceIssue)>parse(a.appIssue))return {...second,initialState:a.state,initialSourceIssue:a.sourceIssue,sourceReceipt:first.receipt,revalidation:{state:second.state,sourceIssue:second.sourceIssue,receipt:r.receipt}};
-  const eligible=a.state==='different-issue'&&parse(a.sourceIssue)<parse(a.appIssue);
-  return {...(eligible&&second.state!=='source-unavailable'&&!(second.state==='different-issue'&&parse(second.sourceIssue)<parse(a.sourceIssue))?second:a),initialState:a.state,initialSourceIssue:a.sourceIssue,sourceReceipt:first.receipt,revalidation:{state:second.state,sourceIssue:second.sourceIssue,receipt:r.receipt}};
+  const a=initial[i],url=gridURL(point),first=sources.get(url),r=retry.get(url),report=appReport(point,checkedAt),b=second[i],third=alternate.get(url);
+  let chosen=r?select(a,b):a;
+  // A single shared grid may have been rechecked for a different named
+  // target. Any same-issue contradiction or newer issue must invalidate a
+  // previous match for this target as well; a third older response never
+  // creates a false pass.
+  const c=third?(report?compareGrid(point,report,third.data,checkedAt):{...a,state:'app-source-unverified'}):null;
+  if(c)chosen=select(chosen,c);
+  if(!report)chosen={...chosen,state:'app-source-unverified'};
+  return {...chosen,sourceReceipt:first.receipt,...(r?{initialState:a.state,initialSourceIssue:a.sourceIssue,revalidation:{state:b.state,sourceIssue:b.sourceIssue,receipt:r.receipt}}:{}),
+   ...(third?{alternateRepresentation:{state:c.state,sourceIssue:c.sourceIssue,receipt:third.receipt}}:{})};
  });
  const matched=targets.filter(t=>t.state==='matched-source').length;
  return {status:matched===points.length?'grid-source-agreement-verified':'grid-source-agreement-incomplete',
-  scope:'Exact NWS quantitative forecast intervals and numeric sums only; not measured snowfall, forecast skill, road access or UI. At most one explicit GeoJSON revalidation for an older independently retrieved issue; both receipts preserved.',
-  startedAt:stamp(started),checkedAt:stamp(checkedAt),matched,total:points.length,archiveReceipts:targets.filter(t=>t.state==='matched-source'&&t.archiveReceipt==='matched-receipt').length,independentGridRequests:urls.length+retryUrls.length,initialGridRequests:urls.length,revalidationRequests:retryUrls.length,targets};
+  scope:'Exact NWS quantitative forecast intervals and numeric sums only; not measured snowfall, forecast skill, road access or UI. At most one explicit GeoJSON revalidation and, if both replies remain older, one JSON-LD representation check; all source receipts preserved.',
+  startedAt:stamp(started),checkedAt:stamp(checkedAt),matched,total:points.length,archiveReceipts:targets.filter(t=>t.state==='matched-source'&&t.archiveReceipt==='matched-receipt').length,independentGridRequests:urls.length+retryUrls.length+alternateUrls.length,initialGridRequests:urls.length,revalidationRequests:retryUrls.length,alternateRepresentationRequests:alternateUrls.length,targets};
 }
 
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){

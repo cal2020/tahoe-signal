@@ -103,3 +103,51 @@ test('archive receipt is a separate check and must match exact source, issue and
  assert.equal(compareGrid(point,{...app,rawGridArchive:r},raw,now).archiveReceipt,'matched-receipt');
  for(const wrong of [{...r,intervals:3},{...r,issue:'2026-12-31T13:00:00Z'},{...r,source:'https://api.weather.gov/gridpoints/REV/1,2'},{...r,checkedAt:'2026-12-31T13:00:00Z'}]){const x=compareGrid(point,{...app,rawGridArchive:wrong},raw,now);assert.equal(x.state,'matched-source');assert.equal(x.archiveReceipt,'unverified');}
 });
+
+test('bounded JSON-LD alternate tries only persistently older valid official cells and preserves all three observations',async()=>{
+ const bands=['base','mid','upper'],points=bands.flatMap(forecastPoints),shared=source(forecastPoints('mid').find(p=>p.id==='rose')),oldIssue='2026-12-31T13:00:00Z';
+ const fetcher=(mode,calls)=>async(url,opt)=>{
+  calls.push([url,opt.headers.accept]);
+  if(url.startsWith('https://fixture.test/')){
+   const band=url.endsWith('storm-brief')?'upper':url.split('-').at(-1);
+   return Response.json({band,retrievedAt:new Date(now).toISOString(),reports:forecastPoints(band).map(p=>pair(p).app)});
+  }
+  const p=points.find(p=>source(p)===url),raw=pair(p).raw;
+  if(url!==shared)return Response.json(raw);
+  if(opt.headers.accept==='application/ld+json'){
+   if(mode==='denied')return new Response(null,{status:403});
+   const data={'@context':{},...raw.properties};
+   if(mode==='older')data.updateTime=oldIssue;
+   if(mode==='wrong-grid')data.gridX+=1;
+   if(mode==='wrong-amount')data.snowfallAmount.values[0].value=900;
+   return Response.json(data,{headers:{'content-type':mode==='wrong-mime'?'application/json':'application/ld+json'}});
+  }
+  if(mode==='geo-denied'&&opt.headers.accept==='application/geo+json')return new Response(null,{status:403});
+  raw.properties.updateTime=oldIssue;return Response.json(raw);
+ };
+ for(const mode of ['match','denied','older','wrong-grid','wrong-mime','wrong-amount','geo-denied']){
+  const calls=[],result=await checkLiveGridAgreement({fetcher:fetcher(mode,calls),origin:'https://fixture.test',clock:()=>now}),targets=result.targets.filter(t=>t.grid==='REV/41/97');
+  assert.equal(result.matched,mode==='match'?18:16,mode);
+  assert.equal(result.revalidationRequests,1);assert.equal(result.alternateRepresentationRequests,mode==='geo-denied'?0:1);assert.equal(result.independentGridRequests,result.initialGridRequests+1+(mode==='geo-denied'?0:1));
+  assert.deepEqual(calls.filter(([u])=>u===shared).map(([,accept])=>accept),['application/geo+json, application/json','application/geo+json',...(mode==='geo-denied'?[]:['application/ld+json'])]);
+  assert.ok(targets.every(t=>t.initialState==='different-issue'&&Date.parse(t.initialSourceIssue)===Date.parse(oldIssue)));
+  if(mode==='match')assert.ok(targets.every(t=>t.state==='matched-source'&&t.alternateRepresentation.state==='matched-source'&&t.alternateRepresentation.receipt.contentType==='application/ld+json'));
+ }
+});
+test('newer alternate publication of a shared cell invalidates an earlier matched older target',async()=>{
+ const bands=['base','mid','upper'],points=bands.flatMap(forecastPoints),shared=source(forecastPoints('mid').find(p=>p.id==='rose')),old='2026-12-31T13:00:00Z';
+ const fetcher=async(url,opt)=>{
+  if(url.startsWith('https://fixture.test/')){
+   const band=url.endsWith('storm-brief')?'upper':url.split('-').at(-1);
+   const reports=forecastPoints(band).map(p=>({...pair(p).app,...(p.id==='rose'&&band==='mid'?{issuedAt:old}:{})}));
+   return Response.json({band,retrievedAt:new Date(now).toISOString(),reports});
+  }
+  const p=points.find(p=>source(p)===url),raw=pair(p).raw;
+  if(url!==shared)return Response.json(raw);
+  if(opt.headers.accept==='application/ld+json')return Response.json({'@context':{},...raw.properties},{headers:{'content-type':'application/ld+json'}});
+  raw.properties.updateTime=old;return Response.json(raw);
+ };
+ const result=await checkLiveGridAgreement({fetcher,origin:'https://fixture.test',clock:()=>now}),mid=result.targets.find(t=>t.id==='rose'&&t.band==='mid'),upper=result.targets.find(t=>t.id==='rose'&&t.band==='upper');
+ assert.equal(result.matched,17);assert.equal(mid.initialState,'matched-source');assert.equal(mid.state,'different-issue');assert.equal(upper.state,'matched-source');
+ assert.equal(mid.alternateRepresentation.state,'different-issue');assert.equal(upper.alternateRepresentation.state,'matched-source');
+});

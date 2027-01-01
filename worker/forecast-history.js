@@ -4,7 +4,7 @@ import {fetchStormBrief,stormSources,stormDiscussion,stormWindows} from './storm
 import {winterOriginReader} from './nws-winter-bulletin.js';
 import {pointZoneReader} from './nws-point-receipts.js';
 import {nwsRangeTime,comparableSnowRanges} from './forecast-ranges.js';
-import {gridArchiveWrite,gridArchiveRead,recoverGridOriginal,gridArchiveReceiptMatches} from './forecast-grid-archive.js';
+import {gridArchiveWrite,gridArchiveRead,gridArchiveReadback,recoverGridOriginal,gridArchiveReceiptMatches} from './forecast-grid-archive.js';
 
 // NWS /points response grid IDs at the representative coordinates. A grid's
 // elevation comes from the current response. It is not a physical summit height.
@@ -169,7 +169,7 @@ async function forecastArchive(db,brief,read){
   // read() is the existing request memo; no additional upstream fetch occurs.
   if(r.gridRead?.state==='direct'&&!r.stale&&!r.unavailable){
    const snapshot=await gridArchiveWrite(db,scope,r,(await read(r.source))?.properties,brief.retrievedAt);
-   if(snapshot){writes.push(snapshot.statement);snapshotReceipts.push({r,receipt:snapshot.receipt});}
+   if(snapshot){writes.push(snapshot.statement);snapshotReceipts.push({r,snapshot});}
   }
   // Match the 45-day device horizon, pruning by ISO issue date or alert
   // onset during rotation. Never evict a long-running event until it ends.
@@ -221,10 +221,13 @@ async function forecastArchive(db,brief,read){
  }
  if(!queries.length)return false;
  if(writes.length)await db.batch(writes);
- for(const {r,receipt} of snapshotReceipts)r.rawGridArchive=receipt;
+ // Preserve the existing network request budget: exact keyed receipt
+ // projections join the already-required bounded history read batch.
+ for(const {r,snapshot} of snapshotReceipts){queries.push(snapshot.readback);owners.push({r,snapshot});}
  const results=await db.batch(queries),recoveredWrites=[];
  for(const [i,batch] of results.entries()){
-  const {r,event}=owners[i];
+  const {r,event,snapshot}=owners[i];
+  if(snapshot){const receipt=gridArchiveReadback(snapshot,batch.results?.[0]);if(receipt)r.rawGridArchive=receipt;continue;}
   if(!event){for(const row of batch.results)appendForecastHistory(r,JSON.parse(row.payload),row.observed);continue;}
   const existing=r.history.filter(e=>e.eventId===event.id&&e.original&&e.start===event.originalStart&&e.end===event.originalEnd).sort((a,b)=>nwsRangeTime(a.issue)-nwsRangeTime(b.issue))[0];
   let result=recoverGridOriginal(batch.results,r,event,brief.retrievedAt);
@@ -312,7 +315,7 @@ async function forecastReadPoints(db,fetchJSON,now,points,discussions,fetchText=
    if(forecastCaptures(r).length&&r.gridRead?.state==='direct'){
     const {updateTime,elevation,snowfallAmount,windGust,snowLevel,temperature,weather,skyCover,gridId,gridX,gridY}= (await read(r.source)).properties;
     const issue=new Date(updateTime).toISOString();
-    const record=JSON.stringify({key:forecastGridKey(r),source:r.source,capturedAt:brief.retrievedAt,properties:{updateTime,elevation,snowfallAmount,windGust,snowLevel,temperature,weather,skyCover,gridId,gridX,gridY}});
+    const record=JSON.stringify({key:forecastGridKey(r),source:r.source,capturedAt:brief.retrievedAt,...(r.rawGridArchive?{rawGridArchive:r.rawGridArchive}:{}),properties:{updateTime,elevation,snowfallAmount,windGust,snowLevel,temperature,weather,skyCover,gridId,gridX,gridY}});
     writes.push(db.prepare(`INSERT INTO evidence_cache(cache_key,payload,observed) VALUES(?,?,?)
      ON CONFLICT(cache_key) DO UPDATE SET payload=excluded.payload,observed=excluded.observed
      WHERE excluded.observed>evidence_cache.observed`).bind(key,record,issue));
@@ -330,7 +333,7 @@ async function forecastReadPoints(db,fetchJSON,now,points,discussions,fetchText=
     continue;
    }
    if(!(Date.parse(prior.prior.issuedAt)>Date.parse(r.issuedAt))||prior.saved.key!==forecastGridKey(r))continue;
-   replaced.set(r.id,r.issuedAt);
+   replaced.set(r.id,{olderIssue:r.issuedAt,prior});
    responses.set(r.source,{...await read(r.source),properties:prior.saved.properties});
   }
   if(replaced.size){
@@ -339,10 +342,18 @@ async function forecastReadPoints(db,fetchJSON,now,points,discussions,fetchText=
     const old=brief.reports[i];
     r.history=old.history;
     if(old.originalGridRecovery)r.originalGridRecovery=old.originalGridRecovery;
-    if(old.rawGridArchive)r.rawGridArchive=old.rawGridArchive;
     r.gridRead=old.gridRead;
     if(old.priorGrid)r.priorGrid=old.priorGrid;
-    if(replaced.has(r.id)){r.olderResponseAt=replaced.get(r.id);r.gridRead={...r.gridRead,state:'older-response-retained'};}
+    const rollback=replaced.get(r.id);
+    if(rollback){
+     r.olderResponseAt=rollback.olderIssue;r.olderResponseCheckedAt=brief.retrievedAt;r.gridRead={...r.gridRead,state:'older-response-retained'};
+     r.retainedGrid={...rollback.prior.prior,state:'retained newer issue; current direct grid response older'};
+     // The recent direct receipt describes the older issue, not the
+     // displayed forecast. Preserve it separately, never as current proof.
+     if(old.rawGridArchive)r.olderGridArchive=old.rawGridArchive;
+     const archived=rollback.prior.saved.rawGridArchive;
+     if(archived&&gridArchiveReceiptMatches(archived,r.issuedAt,archived.checkedAt,r.source)&&Date.parse(archived.checkedAt)<=Date.parse(r.retainedGrid.capturedAt))r.retainedGridArchive=archived;
+    }else if(old.rawGridArchive)r.rawGridArchive=old.rawGridArchive;
    }
    return markGridDisputes({...current,historyAvailable:brief.historyAvailable});
   }
@@ -478,7 +489,7 @@ export async function captureForecastSweep(db,fetchJSON,now=Date.now(),slot=now,
    ...(r.rawGridArchive?{rawGridArchive:r.rawGridArchive}:{}),
    ...(r.textBulletinCheck?{textBulletinCheck:r.textBulletinCheck}:{}),
    ...(r.pointZoneMapping?{pointZoneMapping:r.pointZoneMapping}:{}),
-   ...(r.olderResponseAt?{olderResponseAt:r.olderResponseAt}:{}),
+   ...(r.olderResponseAt?{olderResponseAt:r.olderResponseAt,olderResponseCheckedAt:r.olderResponseCheckedAt,retainedGrid:r.retainedGrid,...(r.olderGridArchive?{olderGridArchive:r.olderGridArchive}:{}),...(r.retainedGridArchive?{retainedGridArchive:r.retainedGridArchive}:{})}:{}),
    state:gridState==='disputed'?'disputed':gridState==='unavailable'?'unavailable':[gridState,warningState,pointState].every(s=>s==='ok')?'ok':'partial'};
  }catch{}
  if(regional){

@@ -37,11 +37,30 @@ export async function gridArchiveWrite(db,scope,r,properties,checkedAt){
  // digest; it can never overwrite or silently replace the first receipt.
  const digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(intervals))))).map(x=>x.toString(16).padStart(2,'0')).join('');
  const data={id:r.id,band:r.band,key:openingGridKey(r),source:r.source,issue:openingGridISO(issue),intervals,receipts:{[openingGridBucket(checkedAt)]:checkedAt}};
+ const cacheKey=scope+'raw:'+data.issue+'|'+digest;
  const statement=db.prepare(`INSERT INTO evidence_cache(cache_key,payload,observed) VALUES(?,?,?)
   ON CONFLICT(cache_key) DO UPDATE SET payload=json_set(evidence_cache.payload,'$.receipts',json_patch(json_extract(evidence_cache.payload,'$.receipts'),json_extract(excluded.payload,'$.receipts')))
   WHERE NOT EXISTS (SELECT 1 FROM json_each(excluded.payload,'$.receipts') n JOIN json_each(evidence_cache.payload,'$.receipts') o ON n.key=o.key)`)
-  .bind(scope+'raw:'+data.issue+'|'+digest,JSON.stringify(data),checkedAt);
- return {statement,receipt:{state:'retained',issue:data.issue,checkedAt,source:data.source,intervals:intervals.length,numericIntervals:intervals.filter(w=>openingGridAmount(w.inches)).length}};
+  .bind(cacheKey,JSON.stringify(data),checkedAt);
+ // Read back the one persisted bucket clock from the exact digest row;
+ // a duplicate later check in the same minute must not claim that its
+ // distinct clock was durably retained when the write was a no-op.
+ const readback=db.prepare(`SELECT json_extract(payload,'$.id') AS id,json_extract(payload,'$.band') AS band,
+  json_extract(payload,'$.key') AS gridKey,json_extract(payload,'$.source') AS source,
+  json_extract(payload,'$.issue') AS issue,json_extract(payload,'$.intervals') AS intervals,
+  json_extract(payload,?) AS checkedAt FROM evidence_cache WHERE cache_key=?`)
+  .bind('$.receipts."'+openingGridBucket(checkedAt)+'"',cacheKey);
+ return {statement,readback,expected:data,receipt:{state:'retained',issue:data.issue,checkedAt,source:data.source,intervals:intervals.length,numericIntervals:intervals.filter(w=>openingGridAmount(w.inches)).length}};
+}
+
+export function gridArchiveReadback(snapshot,row){
+ try{
+  const e=snapshot.expected,r=snapshot.receipt,checked=openingGridTime(row?.checkedAt),limit=openingGridTime(r.checkedAt),issue=openingGridTime(r.issue);
+  if(row.id!==e.id||row.band!==e.band||row.gridKey!==e.key||row.source!==e.source||openingGridTime(row.issue)!==issue||
+     !Number.isFinite(checked)||checked<issue||checked>limit||openingGridBucket(row.checkedAt)!==openingGridBucket(r.checkedAt)||
+     JSON.stringify(JSON.parse(row.intervals))!==JSON.stringify(e.intervals))return null;
+  return {...r,checkedAt:openingGridISO(checked)};
+ }catch{return null}
 }
 
 function openingGridOriginal(event){
