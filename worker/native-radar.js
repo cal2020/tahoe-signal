@@ -23,17 +23,18 @@ export function nativeRadarCell(index){
  // IEM's rendered ramp begins at 11 dBZ (index 86).
  return index===255||index===0?2:index>=86?1:0;
 }
-function nativeRadarCropAxes(){
- const xs=new Int32Array(nativeCrop),ys=new Int32Array(nativeCrop);
- for(let i=0;i<nativeCrop;i++){
-  const lon=(40*256+i+.5)/65536*360-180;
-  const lat=Math.atan(Math.sinh(Math.PI*(1-2*(98*256+i+.5)/65536)))*180/Math.PI;
+function nativeRadarCropAxes({x=40,y=98,size=nativeCrop}={}){
+ if(!Number.isInteger(x)||!Number.isInteger(y)||![512,768].includes(size)||x<39||x>42||y<95||y>98)throw Error('Invalid public raster scope');
+ const xs=new Int32Array(size),ys=new Int32Array(size);
+ for(let i=0;i<size;i++){
+  const lon=(x*256+i+.5)/65536*360-180;
+  const lat=Math.atan(Math.sinh(Math.PI*(1-2*(y*256+i+.5)/65536)))*180/Math.PI;
   xs[i]=Math.floor((lon+130)/.01);ys[i]=Math.floor((55-lat)/.01);
  }
  if(xs[0]<0||xs.at(-1)>=nativeW||ys[0]<0||ys.at(-1)>=nativeH)throw Error('Crop outside MRMS raster');
  return {xs,ys};
 }
-export async function decodeNativeRadarPNG(buffer,worldText){
+export async function decodeNativeRadarPNG(buffer,worldText,scope){
  nativeRadarWorld(worldText);
  const b=new Uint8Array(buffer),v=new DataView(b.buffer,b.byteOffset,b.byteLength);
  if(b.length<33||b.length>nativeMax||[137,80,78,71,13,10,26,10].some((n,i)=>b[i]!==n))throw Error('Invalid radar PNG');
@@ -56,7 +57,7 @@ export async function decodeNativeRadarPNG(buffer,worldText){
   i+=len+12;
  }
  if(!header||!palette||!ended||!chunks.length)throw Error('Incomplete radar PNG');
- const {xs,ys}=nativeRadarCropAxes(),mask=new Uint8Array(nativeCrop*nativeCrop),counts=[0,0,0];
+ const {xs,ys}=nativeRadarCropAxes(scope),size=xs.length,mask=new Uint8Array(size*size),counts=[0,0,0];
  const reader=new Blob(chunks).stream().pipeThrough(new DecompressionStream('deflate')).getReader();
  let row=new Uint8Array(nativeW+1),previous=new Uint8Array(nativeW+1),pos=0,y=0,outY=0;
  const paeth=(a,b,c)=>{const p=a+b-c,pa=Math.abs(p-a),pb=Math.abs(p-b),pc=Math.abs(p-c);return pa<=pb&&pa<=pc?a:pb<=pc?b:c};
@@ -70,12 +71,12 @@ export async function decodeNativeRadarPNG(buffer,worldText){
     if(pos!==nativeW+1)continue;
     const f=row[0];if(f>4)throw Error('Invalid raster filter');
     if(f)for(let x=1;x<=nativeW;x++){const a=x===1?0:row[x-1],u=previous[x],c=x===1?0:previous[x-1];row[x]=(row[x]+(f===1?a:f===2?u:f===3?Math.floor((a+u)/2):paeth(a,u,c)))&255}
-    while(outY<nativeCrop&&ys[outY]===y){for(let x=0;x<nativeCrop;x++){const m=nativeRadarCell(row[xs[x]+1]);mask[outY*nativeCrop+x]=m;counts[m]++}outY++}
+    while(outY<size&&ys[outY]===y){for(let x=0;x<size;x++){const m=nativeRadarCell(row[xs[x]+1]);mask[outY*size+x]=m;counts[m]++}outY++}
     [row,previous]=[previous,row];pos=0;y++;
    }
   }
  }catch(e){try{await reader.cancel()}catch{}throw e}
- if(y!==nativeH||pos||outY!==nativeCrop)throw Error('Incomplete source raster');
+ if(y!==nativeH||pos||outY!==size)throw Error('Incomplete source raster');
  return {mask,counts:{belowThreshold:counts[0],echo:counts[1],unknown:counts[2]}};
 }
 async function nativeRadarBytes(response,limit){
@@ -86,7 +87,7 @@ async function nativeRadarBytes(response,limit){
  const b=new Uint8Array(size);let i=0;for(const chunk of chunks){b.set(chunk,i);i+=chunk.length}return b;
 }
 async function nativeRadarHash(bytes){return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),b=>b.toString(16).padStart(2,'0')).join('')}
-export async function readNativeRadarFrame(at,now,fetcher=fetch){
+export async function readNativeRadarFrame(at,now,fetcher=fetch,scope){
  const base=nativeRadarArchiveTarget(at,now),details={at,state:'unavailable',source:'iem-indexed-mrms',files:{}};
  if(!base)return {details,frame:null};
  try{
@@ -100,8 +101,29 @@ export async function readNativeRadarFrame(at,now,fetcher=fetch){
    if(ext==='png'&&!/^image\/png(?:;|$)/i.test(r.headers.get('content-type')||'')){record.state='invalid-content-type';try{await r.body?.cancel()}catch{}return {details,frame:null}}
    try{raw[ext]=await nativeRadarBytes(r,limit);if(ext==='wld')nativeRadarWorld(new TextDecoder().decode(raw[ext]));record.sha256=await nativeRadarHash(raw[ext]);record.bytes=raw[ext].length;record.state='read'}catch{record.state='invalid-content';return {details,frame:null}}
   }
-  const decoded=await decodeNativeRadarPNG(raw.png,new TextDecoder().decode(raw.wld));
+  const decoded=await decodeNativeRadarPNG(raw.png,new TextDecoder().decode(raw.wld),scope);
   details.state='complete';details.maskSha256=await nativeRadarHash(decoded.mask);details.counts=decoded.counts;
   return {details,frame:{at,mask:decoded.mask}}
  }catch{details.state='invalid-raster';return {details,frame:null}}
+}
+
+// Regional masks for the private point planner. Only a coarse, fixed 3×3
+// Web Mercator tile group leaves the browser, never the user's exact point.
+// Every byte is 0=below 11 dBZ, 1=echo, 2=unknown coverage.
+export async function nativeRadarMaskResponse(request,ctx,fetcher=fetch,now=Date.now()){
+ const noStore={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'};
+ if(!['GET','HEAD'].includes(request.method))return new Response('Method not allowed',{status:405,headers:{...noStore,Allow:'GET, HEAD'}});
+ const u=new URL(request.url),keys=['at','x','y'];
+ if(u.pathname!=='/api/storm-radar-mask'||[...u.searchParams.keys()].length!==3||keys.some(k=>u.searchParams.getAll(k).length!==1||!/^\d{1,15}$/.test(u.searchParams.get(k))))return new Response('Invalid regional mask',{status:400,headers:noStore});
+ const [at,x,y]=keys.map(k=>Number(u.searchParams.get(k)));
+ if(!nativeRadarArchiveTarget(at,now)||x<39||x>42||y<95||y>98)return new Response('Invalid regional mask',{status:400,headers:noStore});
+ const canonical=new URL(u.origin+'/api/storm-radar-mask');canonical.search=new URLSearchParams({at:String(at),x:String(x),y:String(y),schema:'1'}).toString();
+ const key=new Request(canonical);
+ let cache=null;try{cache=globalThis.caches?.default;const hit=await cache?.match(key);if(hit)return request.method==='HEAD'?new Response(null,{status:hit.status,headers:hit.headers}):hit}catch{}
+ const r=await readNativeRadarFrame(at,now,fetcher,{x,y,size:768});
+ if(!r.frame)return new Response('Indexed radar unavailable',{status:502,headers:{...noStore,'X-Ridgepop-Radar-Result':r.details.state}});
+ const d=r.details,h={'Content-Type':'application/octet-stream','Cache-Control':'public, max-age=300','X-Content-Type-Options':'nosniff','X-Ridgepop-Radar-Endpoint':'iem-indexed-mrms','X-Ridgepop-Radar-Frame':String(at),'X-Ridgepop-Radar-Grid':x+','+y+',768','X-Ridgepop-Radar-Mask-SHA256':d.maskSha256,'X-Ridgepop-Radar-PNG-SHA256':d.files.png.sha256,'X-Ridgepop-Radar-WLD-SHA256':d.files.wld.sha256,'X-Ridgepop-Radar-Unknown':String(d.counts.unknown),'X-Ridgepop-Radar-Echo':String(d.counts.echo)};
+ const result=new Response(r.frame.mask,{headers:h});
+ if(cache&&ctx?.waitUntil)ctx.waitUntil(cache.put(key,result.clone()).catch(()=>{}));
+ return request.method==='HEAD'?new Response(null,{headers:h}):result;
 }

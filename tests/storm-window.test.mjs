@@ -331,3 +331,18 @@ test('Reno and Carson City presets scope Nevada evidence to the same direction a
   assert.match(west,/West checkpoint · Chains Required/);assert.doesNotMatch(west,/East checkpoint|E\/B CLOSED/);
  }
 });
+
+test('local radar prediction and verification abstain on unknown indexed cells',()=>{
+ const p=page({now:new Date(now).toISOString()});
+ const result=plain(p.run(`(()=>{
+  const w=256,h=256,at=Date.now(),make=(x)=>{const m=new Uint8Array(w*h);for(let y=70;y<150;y++)for(let i=x;i<x+50;i++)m[y*w+i]=1;return m};
+  const frames=[{at:at-1200000,mask:make(68)},{at:at-600000,mask:make(76)},{at,mask:make(84)}];
+  for(const f of frames)for(let y=184;y<221;y++)for(let x=120;x<157;x++)f.mask[y*w+x]=2;
+  const receipt=stormProject(frames,w,h,{x:140,y:200},at);
+  const missing=stormProject(frames.map(f=>({...f,mask:new Uint8Array(w*h).fill(2)})),w,h,{x:140,y:200},at);
+  const skill={pending:[{lead:15,issued:at-900000,target:at,state:'no-echo'}],stats:{}};
+  stormLocalSkillUpdate(skill,frames,w,h,{x:140,y:200});
+  return {receipt,missing,stats:skill.stats};
+ })()`));
+ assert.equal(result.missing,null);assert.ok(result.receipt);assert.equal(result.receipt.buckets[0].state,'unknown');assert.equal(result.stats[15].abstained,1);assert.equal(result.stats[15].matched,0);
+});

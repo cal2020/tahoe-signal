@@ -7375,11 +7375,11 @@ function stormEchoMask(rgba,width,height){
 function stormMotion(older,newer,w,h,maxShift=32){
  if(older?.length!==w*h||newer?.length!==w*h||w<=2*maxShift||h<=2*maxShift)return null;
  const score=(dx,dy,stride)=>{
-  let both=0,union=0,aCount=0,bCount=0;
+  let both=0,union=0,aCount=0,bCount=0,known=0,sampled=0;
   for(let y=maxShift;y<h-maxShift;y+=stride)for(let x=maxShift;x<w-maxShift;x+=stride){
-   const a=older[(y-dy)*w+x-dx],b=newer[y*w+x];aCount+=a;bCount+=b;both+=a&&b?1:0;union+=a||b?1:0;
+   const a=older[(y-dy)*w+x-dx],b=newer[y*w+x];sampled++;if(a>1||b>1)continue;known++;aCount+=a;bCount+=b;both+=a&&b?1:0;union+=a||b?1:0;
   }
-  return aCount>=15&&bCount>=15&&union?both/union:-1;
+  return known>=sampled*.70&&aCount>=15&&bCount>=15&&union?both/union:-1;
  };
  let best={score:-1,dx:0,dy:0};
  for(let dy=-maxShift;dy<=maxShift;dy+=4)for(let dx=-maxShift;dx<=maxShift;dx+=4){
@@ -7408,9 +7408,9 @@ function stormProject(frames,w,h,target,now=Date.now()){
   if(t<0||t>12)continue;
   const x=Math.round(target.x-dx*t),y=Math.round(target.y-dy*t),radius=Math.ceil(3+Math.max(1,disagreement)*t);
   if(x-radius<0||x+radius>=w||y-radius<0||y+radius>=h){buckets.push({at,state:'unknown'});continue}
-  let echo=0,total=0;
-  for(let j=-radius;j<=radius;j++)for(let i=-radius;i<=radius;i++)if(i*i+j*j<=radius*radius){echo+=c.mask[(y+j)*w+x+i];total++}
-  buckets.push({at,state:echo===0?'no-echo':echo===total?'echo':'mixed'});
+  let echo=0,total=0,unknown=0;
+  for(let j=-radius;j<=radius;j++)for(let i=-radius;i<=radius;i++)if(i*i+j*j<=radius*radius){const cell=c.mask[(y+j)*w+x+i];if(cell>1)unknown++;else echo+=cell;total++}
+  buckets.push({at,state:unknown?'unknown':echo===0?'no-echo':echo===total?'echo':'mixed'});
  }
  const windows=[];let start=null,end=null;
  for(const row of [...buckets,{state:'unknown'}]){
@@ -7420,21 +7420,14 @@ function stormProject(frames,w,h,target,now=Date.now()){
  }
  return {at:c.at,buckets,windows,motion:{dx,dy,agreement:Math.min(u.score,v.score)}};
 }
-// Fixed public raster grid only; the address and exact coordinates never leave browser inputs.
+// The three-valued mask preserves missing coverage, which a transparent
+// rendered overlay cannot distinguish from below-threshold reflectivity.
 async function stormReadRaster(at,bounds){
- const canvas=document.createElement('canvas');canvas.width=bounds.width;canvas.height=bounds.height;
- const ctx=canvas.getContext('2d',{willReadFrequently:true});if(!ctx)throw Error('Canvas unavailable');
- const coords=[];for(let y=0;y<3;y++)for(let x=0;x<3;x++)coords.push({x,y});
- await Promise.all(coords.map(async({x,y})=>{
-  const query=new URLSearchParams({at:String(at),x:String(bounds.x+x),y:String(bounds.y+y)});
-  const r=await fetch('/api/storm-radar-tile?'+query,{signal:AbortSignal.timeout(20000)});
-  if(!r.ok||!/^image\/png/i.test(r.headers.get('Content-Type')||''))throw Error('Radar tile unavailable');
-  const blob=await r.blob(),bitmap=await createImageBitmap(blob);
-  try{if(bitmap.width!==256||bitmap.height!==256)throw Error('Radar tile dimensions');ctx.drawImage(bitmap,x*256,y*256)}finally{bitmap.close()}
- }));
- const rgba=ctx.getImageData(0,0,bounds.width,bounds.height).data,mask=stormEchoMask(rgba,bounds.width,bounds.height);
- // Opaque imagery is not a usable transparent radar overlay.
- if(!rgba.some((v,i)=>i%4===3&&v===0))throw Error('Radar transparency not verified');
+ const query=new URLSearchParams({at:String(at),x:String(bounds.x),y:String(bounds.y)});
+ const r=await fetch('/api/storm-radar-mask?'+query,{signal:AbortSignal.timeout(25000)});
+ if(!r.ok||!/^application\/octet-stream/i.test(r.headers.get('Content-Type')||'')||r.headers.get('X-Ridgepop-Radar-Frame')!==String(at)||r.headers.get('X-Ridgepop-Radar-Grid')!==bounds.x+','+bounds.y+',768'||r.headers.get('X-Ridgepop-Radar-Endpoint')!=='iem-indexed-mrms')throw Error('Indexed radar unavailable');
+ const mask=new Uint8Array(await r.arrayBuffer());
+ if(mask.length!==bounds.width*bounds.height||mask.some(v=>v>2))throw Error('Invalid indexed radar mask');
  return {at,mask};
 }
 // Compare old predictions only with later, timestamp-matched radar imagery.
@@ -7444,7 +7437,7 @@ function stormLocalSkillUpdate(skill,frames,w,h,target,receipt=null){
  const latest=frames.at(-1).at;
  const observed=mask=>{
   const x=Math.round(target.x),y=Math.round(target.y);if(x<3||y<3||x+3>=w||y+3>=h)return 'unknown';
-  let total=0,echo=0;for(let j=-3;j<=3;j++)for(let i=-3;i<=3;i++)if(i*i+j*j<=9){total++;echo+=mask[(y+j)*w+x+i]}
+  let total=0,echo=0;for(let j=-3;j<=3;j++)for(let i=-3;i<=3;i++)if(i*i+j*j<=9){const cell=mask[(y+j)*w+x+i];if(cell!==0&&cell!==1)return 'unknown';total++;echo+=cell}
   return echo===0?'no-echo':echo===total?'echo':'mixed';
  };
  const leads=[15,30,60,90,120];
@@ -7480,23 +7473,21 @@ function stormLocalOutput(message,receipt=null){
  const timeline=receipt.buckets.map(b=>'<span aria-label="'+esc(dateTime(b.at)+' '+b.state)+'" title="'+esc(dateTime(b.at)+' '+b.state)+'" class="storm-bar '+b.state+'"></span>').join('');
  el.innerHTML='<div class="storm-strip" role="img" aria-label="Projected radar echo in five-minute intervals">'+timeline+'</div><p><small>Blue: echo · amber: mixed · green: no projected echo · gray: unknown</small></p>'+
  (windows?'<h3>Possible rain breaks</h3><ul>'+windows+'</ul>':'<strong>No 15-minute projected echo-free window found.</strong>')+
- '<p class="more">Radar observed '+esc(dateTime(receipt.at))+' · three-frame motion agreement '+Math.round(receipt.motion.agreement*100)+'% (image overlap, not forecast probability). Beyond 90 min is experimental and increasingly uncertain. Refresh before acting. Drizzle, new cells and changing motion can invalidate a break.</p>'+stormLocalSkillMarkup(stormPointState.skill);
+ '<p class="more">Indexed radar observed '+esc(dateTime(receipt.at))+' · three-frame motion agreement '+Math.round(receipt.motion.agreement*100)+'% (image overlap, not forecast probability). Beyond 90 min is experimental and increasingly uncertain. Refresh before acting. Drizzle, new cells and changing motion can invalidate a break.</p>'+stormLocalSkillMarkup(stormPointState.skill);
 }
 async function stormLocalCheck(){
  if(stormPointState.busy||!stormPointState.point)return;
  const point=stormPointState.point,id=++stormPointState.request;stormPointState.busy=true;stormPointState.receipt=null;
- stormLocalOutput('Checking three recent radar frames…');
+ stormLocalOutput('Checking three recent indexed radar archive frames…');
  try{
-  const meta=await radarMetadata(),latest=Date.parse(meta.observedAt),now=Date.now();
-  if(!Number.isFinite(latest)||latest>now+stormMinute||now-latest>12*stormMinute)throw Error('Radar timestamp unavailable or old');
-  const at=Math.floor(latest/(2*stormMinute))*2*stormMinute,bounds=stormTileBounds(point);
+  const now=Date.now(),at=Math.floor((now-8*stormMinute)/(2*stormMinute))*2*stormMinute,bounds=stormTileBounds(point);
   const frames=await Promise.all([at-20*stormMinute,at-10*stormMinute,at].map(t=>stormReadRaster(t,bounds)));
   const receipt=stormProject(frames,bounds.width,bounds.height,bounds.point,Date.now());
   if(id!==stormPointState.request)return;
   stormLocalSkillUpdate(stormPointState.skill,frames,bounds.width,bounds.height,bounds.point,receipt);
   if(!receipt)throw Error('Radar motion could not be verified');
   stormPointState.receipt=receipt;stormLocalOutput('',receipt);
- }catch{if(id===stormPointState.request)stormLocalOutput('No reliable radar projection available. Radar data may be stale, unavailable, or changing too quickly. Do not assume a dry window.')}
+ }catch{if(id===stormPointState.request)stormLocalOutput('No reliable radar projection available. Coverage may be missing, old, or changing too quickly. Transparent radar is not proof of a dry window.')}
  finally{if(id===stormPointState.request)stormPointState.busy=false}
 }
 function stormSetPoint(lat,lon){

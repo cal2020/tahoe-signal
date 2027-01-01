@@ -79,3 +79,22 @@ test('legacy indexed scores are not pooled with corrected outcomes',async()=>{
  assert.ok((await readPublicRadarSkill(db,now,'native')).every(x=>x.matched===0));
  assert.equal((await readPublicRadarSkill(db,now,'native-v1'))[0].matched,1);
 });
+
+test('private point regional mask is exact indexed archive data, not rendered transparent tiles',async()=>{
+ const {nativeRadarMaskResponse}=await import('../worker/native-radar.js');
+ const u='https://signal.example/api/storm-radar-mask?at='+at+'&x=39&y=95',calls=[];
+ const r=await nativeRadarMaskResponse(new Request(u),null,async u=>{calls.push(u);return response(u)},now);
+ assert.equal(r.status,200);assert.deepEqual(calls,[nativeRadarArchiveTarget(at,now)+'.wld',nativeRadarArchiveTarget(at,now)+'.png']);
+ assert.equal(r.headers.get('X-Ridgepop-Radar-Grid'),'39,95,768');
+ assert.equal(r.headers.get('X-Ridgepop-Radar-Frame'),String(at));
+ assert.equal(r.headers.get('X-Ridgepop-Radar-Unknown'),String(768**2));
+ const bytes=new Uint8Array(await r.arrayBuffer());assert.equal(bytes.length,768**2);assert.ok(bytes.every(x=>x===2));
+ const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),x=>x.toString(16).padStart(2,'0')).join('');
+ assert.equal(r.headers.get('X-Ridgepop-Radar-Mask-SHA256'),hash);
+ for(const bad of [u+'&lat=38.1',u+'&x=40',u.replace('x=39','x=38'),u.replace('y=95','y=99'),u.replace(String(at),String(at+60000))]){
+  assert.equal((await nativeRadarMaskResponse(new Request(bad),null,()=>{throw Error('must not fetch')},now)).status,400);
+ }
+ assert.equal((await nativeRadarMaskResponse(new Request(u,{method:'POST'}),null,()=>{throw Error('must not fetch')},now)).status,405);
+ let n=0;const refused=await nativeRadarMaskResponse(new Request(u),null,async()=>{n++;return new Response(null,{status:429})},now);
+ assert.equal(n,1);assert.equal(refused.status,502);assert.equal(refused.headers.get('Cache-Control'),'no-store');
+});
