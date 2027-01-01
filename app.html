@@ -225,6 +225,13 @@ html{scroll-padding-top:145px}
 #planWorkspace .trip-inputs{overflow-anchor:none;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px;padding:20px;margin-bottom:18px}
 #planWorkspace .trip-leave{grid-column:1/-1;min-width:0;margin-block:-8px}
 #planWorkspace .trip-leave label{max-width:340px;margin-block:10px}
+#planWorkspace .ski-compare-common,#planWorkspace .ski-compare-options{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+#planWorkspace .ski-compare-options fieldset{margin:0;min-width:0;border:1px solid #ceddd5;border-radius:10px;padding:12px}
+#planWorkspace .ski-compare-options legend{font-weight:700;color:var(--green)}
+#planWorkspace .ski-compare-options .btn{white-space:normal;min-width:0}
+#planWorkspace .ski-compare #skiCompareResult{margin-top:12px;padding:12px;background:#edf4ef;border-radius:8px}
+@media(max-width:600px){#planWorkspace .ski-compare-common,#planWorkspace .ski-compare-options{grid-template-columns:minmax(0,1fr)}}
+
 #planWorkspace .trip-box{overflow-wrap:anywhere;margin-bottom:12px}
 #planWorkspace .trip-box button{white-space:normal;max-width:100%}
 #routeCards .scope-chip small{white-space:normal;overflow-wrap:anywhere}
@@ -3390,15 +3397,24 @@ function timedClosureMarkup(day,roads){
  return '<div class="regroup-option" data-refresh-anchor="trip-timed-closure"><h4>Crossing time versus planned closure</h4><p>'+esc(state)+'</p><label class="trip-return-pickup">Official full closure on your actual route and direction<select data-trip-input="closureChoice">'+tripSelectOptions(options,q.choice)+'</select></label><small>Check the named location and direction in your map. Enter departure, drive to that location (not a different pass), and extra delay. You can also enter a manual posted cutoff under Pass, parking and time on snow. No automatic route matching or reopening is assumed.</small>'+review+
  lines.map(line=>'<p'+(q.withhold?' class="trip-urgent"':'')+'>'+esc(line)+'</p>').join('')+(q.withhold?'<p class="trip-urgent"><strong>Ski-time estimate withheld.</strong></p>':'')+'<small>'+source+'</small></div>';
 }
+// Entered times are planning assumptions, not measured travel or lift waits.
+function skiTiming(day,b,arrival,exit){
+ const n=k=>b[k]===''||b[k]==null?NaN:Number(b[k])*60000;
+ const first=Math.max(arrival+n('park')+n('walk'),tripInstant(day,b.first))+n('queue');
+ const last=tripInstant(day,b.last),startBack=tripInstant(day,b.startBack);
+ // Arriving at the departure minute is too late; the latest safe entered
+ // estimate is one whole minute earlier. Car deadline allows equality.
+ const end=Math.min(exit-n('toCar'),last-60000)-n('transfer')-n('reserve');
+ const early=startBack+n('transfer'),late=early+n('reserve');
+ const missed=startBack>end,windowEnd=Number.isFinite(startBack)?Math.min(end,startBack):end;
+ return {first,last,startBack,end,early,late,missed,windowEnd};
+}
 function skiBudget(day,roads){
  const b=tripBudget,n=k=>b[k]===''?NaN:Number(b[k])*60000,stamp=t=>dayPlanDate(t)+' '+time(t)+' PT';
  const departure=tripInstant(...tripChoices.departure.split('T')),target=tripInstant(day,dayPlan.arrival);
  const eta=tripLotEstimate(),arrival=tripChoices.departure?eta:target;
- const first=Math.max(arrival+n('park')+n('walk'),tripInstant(day,b.first))+n('queue');
- const exit=tripInstant(day,b.exit),last=tripInstant(day,b.last);
- // Meeting the last ride at its departure minute is too late.
- const end=Math.min(exit-n('toCar'),last-60000)-n('transfer')-n('reserve');
- const startBack=tripInstant(day,b.startBack),early=startBack+n('transfer'),late=early+n('reserve');
+ const exit=tripInstant(day,b.exit);
+ const {first,last,startBack,end,early,late,missed,windowEnd}=skiTiming(day,b,arrival,exit);
  const notes=['Pass · '+confirmations[b.ticket]+' / Parking · '+confirmations[b.lot]];
  if(Number.isFinite(late)&&Number.isFinite(last)){
   notes.push('Connector arrival '+stamp(early)+' to '+stamp(late)+' · '+(early>=last?'Too late for the last ride':late>=last?'Possible missed last ride':'Before the entered cutoff')+'. No alternate return verified. Check the resort shuttle before crossing.');
@@ -3420,7 +3436,6 @@ function skiBudget(day,roads){
  if(withhold)notes.push('Ski-time estimate withheld. Verify the route before leaving.');
  if(!withhold&&Number.isFinite(first))notes.push('Estimated first ride '+stamp(first));
  if(Number.isFinite(exit)&&b.toCar==='')notes.push('Enter the wait, ride and walk from connector to car to calculate your return deadline. Enter 0 only if you are already at the car at that point.');
- const missed=startBack>end,windowEnd=Number.isFinite(startBack)?Math.min(end,startBack):end;
  if(Number.isFinite(end)){
   if(dayPlanDate(end)!==day)notes.push('Return would need to start before the ski date. Check your times.');
   else notes.push('Start return by '+stamp(end)+' or earlier if resort limits apply.');
@@ -3746,6 +3761,83 @@ function decisionPanel(area,base,day,roads,parking,weather,basis,report){
  return '<article class="card trip-box" data-refresh-anchor="trip-readiness"><h3>Trip readiness · today’s evidence</h3>'+(lakeShoreOptions(area,base)||'<p class="trip-road-gate">'+esc(roadGate)+'</p>')+parkedReturn(area,base,day,basis,blocked||blizzard||roadBlocked||timed.withhold)+timedClosureMarkup(day,legs)+tripResortConstraintMarkup(area,base,day)+tripFallbackChainMarkup(area,base,day,parking,weather,basis,blocked||blizzard||roadBlocked||timed.withhold,advice)+'<h4>Personal timing estimates</h4><ul class="trip-timing-list">'+advice.split(' • ').map(line=>'<li>'+esc(line)+'</li>').join('')+'</ul><button class="btn light" data-pin-trip="'+esc(summary)+'" data-legs="'+esc(legs.join(','))+'">Save for comparison on this device</button>'+
  (items.length?'<details data-check-road="history"><summary>Compare '+items.length+' saved checks · historical only</summary>'+items.map(x=>'<p><strong>'+esc(dateTime(x.at))+' · Shared roads '+esc(legs.filter(r=>x.legs.includes(r)).join(', ')||'none modeled')+'</strong><br>'+esc(x.text)+'</p>').join('')+'<button class="textlink" data-clear-trip>Clear comparisons</button></details>':'')+'</article>';
 }
+const skiCompareLabels={drive:'Drive to lot',delay:'Extra road delay',park:'Find parking',walk:'Walk / shuttle to lift',queue:'First lift queue',first:'Earliest lift · PT',last:'Last connector · PT',transfer:'Transfer to connector',reserve:'Extra transfer buffer',toCar:'Wait, ride and walk to car',startBack:'Earlier planned return start · optional'};
+const newSkiCompareOption=()=>Object.fromEntries([['name',''],...Object.keys(skiCompareLabels).map(k=>[k,''])]);
+const skiCompare={day:'',departure:'',exit:'',a:newSkiCompareOption(),b:newSkiCompareOption()};
+function resetSkiCompare(day){
+ skiCompare.day=day;skiCompare.departure='';skiCompare.exit='';skiCompare.a=newSkiCompareOption();skiCompare.b=newSkiCompareOption();
+}
+function compareSkiOption(day,option,departure,exit){
+ const required=Object.keys(skiCompareLabels).filter(k=>k!=='startBack');
+ const missing=required.filter(k=>option[k]===''||option[k]==null);
+ if(!option.name.trim())missing.unshift('name');
+ const validTime=t=>/^([01]\d|2[0-3]):[0-5]\d$/.test(t||'')&&Number.isFinite(tripInstant(day,t));
+ if(!validTime(departure))missing.unshift('departure');
+ if(!validTime(exit))missing.unshift('exit');
+ if(missing.length)return {state:'missing',missing};
+ if(required.some(k=>budgetTime(k)?!validTime(option[k]):!/^\d{1,4}$/.test(option[k])||Number(option[k])>1440)||option.startBack!==''&&!validTime(option.startBack))return {state:'invalid'};
+ const leave=tripInstant(day,departure),deadline=tripInstant(day,exit);
+ const arrival=leave+(Number(option.drive)+Number(option.delay))*60000;
+ const t=skiTiming(day,option,arrival,deadline);
+ if(deadline<=leave||dayPlanDate(arrival)!==day||dayPlanDate(t.first)!==day||dayPlanDate(t.end)!==day||tripInstant(day,option.last)<=leave||t.missed||t.windowEnd<arrival)return {state:'invalid',arrival,...t};
+ const minutes=Math.max(0,Math.floor((t.windowEnd-t.first)/60000));
+ const car=t.windowEnd+(Number(option.transfer)+Number(option.reserve)+Number(option.toCar))*60000;
+ return {state:'ready',arrival,...t,minutes,car};
+}
+function skiCompareResult(day){
+ const opts=['a','b'].map(k=>({key:k,name:skiCompare[k].name||'Option '+k.toUpperCase(),...compareSkiOption(day,skiCompare[k],skiCompare.departure,skiCompare.exit)}));
+ const fmt=t=>{const m=dayPlanClock(t);return tripArrivalLabel(String(Math.floor(m/60)).padStart(2,'0')+':'+String(m%60).padStart(2,'0'))};
+ const lines=opts.map(o=>{
+  if(o.state==='missing')return '<p><strong>'+esc(o.name)+'</strong> · Estimate unavailable: enter '+esc(o.missing.map(k=>({name:'base name',departure:'common departure',exit:'car deadline'})[k]||skiCompareLabels[k]).join(', '))+'.</p>';
+  if(o.state==='invalid')return '<p><strong>'+esc(o.name)+'</strong> · Timing infeasible or invalid. Recheck the date, return deadline and connector cutoff.</p>';
+  return '<p><strong>'+esc(o.name)+' · '+o.minutes+' min modeled ski time</strong><br>Lot '+esc(fmt(o.arrival))+' · First ride '+esc(fmt(o.first))+' · Start return by '+esc(fmt(o.windowEnd))+' · Back at car by '+esc(fmt(o.car))+'.'+(o.minutes===0?' No time left for skiing.':'')+'</p>';
+ });
+ const [a,b]=opts;
+ const verdict=a.state!=='ready'||b.state!=='ready'?'No timing winner until both options have complete, feasible inputs.':a.minutes===b.minutes?'Both options have the same modeled ski time.':(a.minutes>b.minutes?a.name:b.name)+' has '+Math.abs(a.minutes-b.minutes)+' more modeled ski minutes.';
+ return '<div role="status" aria-live="polite">'+lines.join('')+'<p><strong>'+esc(verdict)+'</strong></p><small>Timing comparison only. It does not verify roads, parking, lift operations, queues, return routes or service. Check the live Plan for each base separately before choosing.</small></div>';
+}
+function skiCompareInput(slot,key,label,type){
+ const value=slot==='common'?skiCompare[key]:skiCompare[slot][key];
+ return '<label>'+esc(label)+'<input data-ski-compare="'+slot+':'+key+'" type="'+type+'" '+(type==='number'?'min="0" max="1440" step="1"':type==='text'?'maxlength="72"':'')+' value="'+esc(value)+'"></label>';
+}
+function skiCompareMarkup(day){
+ const input=(slot,key,label)=>skiCompareInput(slot,key,label,key==='name'?'text':budgetTime(key)||slot==='common'?'time':'number');
+ return '<details class="trip-leave ski-compare" data-refresh-anchor="ski-compare"><summary>Compare ski time at two bases</summary><p>Use the same departure and hard back-at-car deadline on <span data-ski-compare-day>'+esc(day)+'</span>. Each base has its own drive, parking, queue and return estimates. Enter 0 only when a delay does not apply; leave unknown estimates blank.</p><div class="ski-compare-common">'+input('common','departure','Common departure · PT')+input('common','exit','Hard car deadline · PT')+'</div><div class="ski-compare-options">'+['a','b'].map(k=>'<fieldset><legend>Option '+k.toUpperCase()+'</legend><button type="button" class="btn light" data-ski-compare-copy="'+k+'">Copy current trip estimates</button>'+input(k,'name','Mountain / parking base')+Object.entries(skiCompareLabels).map(([key,label])=>input(k,key,label+(budgetTime(key)?'':' · min'))).join('')+'</fieldset>').join('')+'</div><div id="skiCompareResult">'+skiCompareResult(day)+'</div></details>';
+}
+function skiCompareChange(key,value){
+ const [slot,field,...extra]=key.split(':');
+ if(extra.length||!['common','a','b'].includes(slot))return false;
+ if(slot==='common'){
+  if(!['departure','exit'].includes(field))return false;
+ }else if(!Object.hasOwn(skiCompare[slot],field))return false;
+ if(field==='name')value=String(value).trim().slice(0,72);
+ else if(value!==''&&(slot==='common'||budgetTime(field)?!/^([01]\d|2[0-3]):[0-5]\d$/.test(value):!/^\d{1,4}$/.test(value)||Number(value)>1440))return false;
+ if(slot==='common')skiCompare[field]=value;else skiCompare[slot][field]=value;
+ return true;
+}
+function skiCompareCopy(slot,area,base,day){
+ if(!['a','b'].includes(slot))return false;
+ const departure=tripChoices.departure;
+ if(departure&&departure.slice(0,10)!==day){toast('Comparison requires a same-day departure. Enter the comparison times separately.');return false;}
+ const common={departure:departure.slice(11),exit:tripBudget.exit};
+ for(const k of Object.keys(common))if(common[k]&&skiCompare[k]&&common[k]!==skiCompare[k]){toast('Trip departure or car deadline differs from the comparison. Match the common times first.');return false;}
+ for(const k of Object.keys(common))if(!skiCompare[k])skiCompare[k]=common[k];
+ skiCompare[slot]={name:(liftAreas[area]+' · '+accessMap(area).bases[base]).slice(0,72),...Object.fromEntries(Object.keys(skiCompareLabels).map(k=>[k,tripBudget[k]]))};
+ return true;
+}
+function syncSkiCompare(root,day){
+ const panel=root.querySelector?.('.ski-compare');
+ if(!panel)return;
+ for(const el of panel.querySelectorAll('[data-ski-compare]')){
+  if(document.activeElement===el)continue;
+  const [slot,key]=el.dataset.skiCompare.split(':');
+  const value=slot==='common'?skiCompare[key]:skiCompare[slot][key];
+  if(el.value!==value)el.value=value;
+ }
+ const dayLabel=panel.querySelector?.('[data-ski-compare-day]');if(dayLabel&&dayLabel.textContent!==day)dayLabel.textContent=day;
+ const result=root.querySelector?.('#skiCompareResult'),html=skiCompareResult(day);
+ if(result&&result.innerHTML!==html)result.innerHTML=html;
+}
 function tripPlannerFields(area,base,day){
  const select=(key,name,options,value)=>'<label>'+name+'<select data-trip-input="'+key+'"'+(key==='base'?' data-for-area="'+esc(area)+'"':'')+'>'+tripSelectOptions(options,value)+'</select></label>';
  return '<section class="card trip-inputs" aria-label="Trip details">'+
@@ -3759,7 +3851,7 @@ function tripPlannerFields(area,base,day){
   '<label>Arrival · PT<input type="time" data-trip-input="arrival" value="'+esc(dayPlan.arrival)+'"></label>'+
   select('party','People in car',{'2':'1 to 3 people','4':'4 or more'},dayPlan.people)+select('skill','Easiest level',dayPlanLevels,dayPlan.level)+
   '<label>Drive time · minutes<input type="number" min="0" max="1440" data-trip-input="drive" placeholder="From your map" value="'+esc(tripBudget.drive)+'"></label><label>Extra road delay · minutes<input type="number" min="0" max="1440" data-trip-input="delay" placeholder="e.g. 30" value="'+esc(tripBudget.delay)+'"></label><small class="trip-origin-status">Add drive time and delay for a departure estimate. Changing dates resets timing and confirmations. <a class="textlink" data-trip-map-shortcut target="_blank" rel="noopener" href="'+esc(tripDirections(area,base,tripChoices.origin))+'">Get drive time in Google Maps</a></small>'+
-  '<details class="trip-leave"><summary>Departure time · optional</summary><label>Leave · PT<input type="datetime-local" data-trip-input="departure" value="'+esc(tripChoices.departure)+'"></label></details>'+budgetForm(select)+returnDriveForm(day,area,base)+'</section>';
+  '<details class="trip-leave"><summary>Departure time · optional</summary><label>Leave · PT<input type="datetime-local" data-trip-input="departure" value="'+esc(tripChoices.departure)+'"></label></details>'+budgetForm(select)+returnDriveForm(day,area,base)+skiCompareMarkup(day)+'</section>';
 }
 function tripTravelTime(day){
  const departure=tripChoices.departure;
@@ -4150,6 +4242,7 @@ function tripBriefMarkup(area,base,day){
 // The date can change through either planner or automatically at 4 PM /
 // midnight. Never reuse the previous day's travel estimates or confirmations.
 function syncTripTimingDay(day){
+ if(skiCompare.day!==day)resetSkiCompare(day);
  if(tripChoices.timingDay&&tripChoices.timingDay!==day){
   tripChoices.returnPickup='';tripChoices.parkingTarget='';tripChoices.departure='';
   dayPlan.arrival='';for(const k of Object.keys(tripBudget))tripBudget[k]='';
@@ -4187,6 +4280,7 @@ function tripWorkspaceChange(key,value){
  if(key==='shore'&&(!shoreTrip(tripChoices.area)||!['','emerald','incline'].includes(value)))return false;
  if(['area','approach'].includes(key)&&value!==tripChoices[key])tripChoices.shore='';
  const prior=key==='date'?dayPlanDay():key==='party'?String(dayPlan.people):key==='arrival'?dayPlan.arrival:tripChoices[key];
+ if(value!==prior&&['party','skill'].includes(key)&&((key==='party'&&['2','4'].includes(value))||(key==='skill'&&Object.hasOwn(dayPlanLevels,value)&&value!==dayPlan.level)))resetSkiCompare(dayPlanDay());
  if(value!==prior&&['area','date','base','party','arrival','approach','shore','parkingTarget'].includes(key)){tripBudget.ticket='';tripBudget.lot=''}
  if(value!==tripChoices[key]&&['area','base','approach','shore','origin','parkingTarget'].includes(key)){tripChoices.returnPickup='';for(const k of [...Object.keys(budgetLabels),'closureChoice','closureReview'])tripBudget[k]=''}
  const area=tripChoices.area;
@@ -4200,7 +4294,7 @@ function tripWorkspaceChange(key,value){
  else if(key==='skill'&&Object.hasOwn(dayPlanLevels,value)){dayPlan.level=value;save('planLevel',value)}
  else if(key==='shore')tripChoices.shore=value;
  else if(key==='approach'&&['','west','east','lake'].includes(value)){tripChoices.approach=value;tripChoices.approachSource='manual'}
- else if(key==='origin'){tripChoices.originMode='manual';useTripOrigin(value)}
+ else if(key==='origin'){if(value.trim()!==tripChoices.origin)resetSkiCompare(dayPlanDay());tripChoices.originMode='manual';useTripOrigin(value)}
  else if(key==='parkingTarget')tripChoices.parkingTarget=String(value).trim().slice(0,150);
  else if(key==='departure'&&(value===''||/^\d{4}-\d{2}-\d{2}T([01]\d|2[0-3]):[0-5]\d$/.test(value)&&parkingIsDay(value.slice(0,10)))){
   if(tripChoices.departure&&value!==tripChoices.departure){
@@ -4244,13 +4338,20 @@ function renderPlanWorkspace(requested){
    if(e.target.value.trim().slice(0,150)===tripChoices.origin)return;
    tripWorkspaceChange('origin',e.target.value);renderPlanWorkspace();
   };
-  root.onchange=e=>{const key=e.target.dataset.tripInput;if(!key)return;if(key==='origin'&&e.target.value.trim().slice(0,150)===tripChoices.origin)return;if(!tripWorkspaceChange(key,e.target.value)){
+  root.onchange=e=>{if(e.target.dataset.skiCompare){
+   if(!skiCompareChange(e.target.dataset.skiCompare,e.target.value)){
+    skiCompareChange(e.target.dataset.skiCompare,'');e.target.value='';toast('Invalid comparison entry cleared.');
+   }syncSkiCompare(root,dayPlanDay());return;
+  }
+  const key=e.target.dataset.tripInput;if(!key)return;if(key==='origin'&&e.target.value.trim().slice(0,150)===tripChoices.origin)return;if(!tripWorkspaceChange(key,e.target.value)){
    if(key==='date')e.target.value=dayPlanDay();
    else if(key.startsWith('regroup')){const c=regroupState(tripChoices.area,tripChoices.base,dayPlanDay());e.target.value=c[key.slice(7).toLowerCase()]||'';toast('Enter a valid meeting time or transfer allowance.') }
    else if(Object.hasOwn(tripBudget,key)){
     tripBudget[key]='';e.target.value='';toast('Invalid trip entry cleared. Check the field and enter a valid value.')}
   }renderPlanWorkspace()};
   root.onclick=e=>{
+   const copy=e.target.closest('[data-ski-compare-copy]');
+   if(copy){skiCompareCopy(copy.dataset.skiCompareCopy,tripChoices.area,tripChoices.base,dayPlanDay());syncSkiCompare(root,dayPlanDay());return;}
    if(e.target.closest('[data-castle-peak]')&&tripChoices.area==='northstar'&&tripChoices.base==='village'){
     tripWorkspaceChange('parkingTarget',castlePeakTarget);renderPlanWorkspace();return;
    }
@@ -4279,6 +4380,7 @@ function renderPlanWorkspace(requested){
  const suggestions=root.querySelector?.('#tripCitySuggestions'),options=tripOriginOptions(tripChoices.origin);if(suggestions&&suggestions._originOptions!==options){suggestions.innerHTML=options;suggestions._originOptions=options}
  const shortcut=root.querySelector?.('[data-trip-map-shortcut]'),href=tripDirections(area,base,tripChoices.origin);if(shortcut&&shortcut.getAttribute?.('href')!==href)shortcut.href=href;
  for(const el of form.querySelectorAll('[data-trip-input]'))syncTripField(el,fields,area,base);
+ syncSkiCompare(root,day);
  replaceLiveMarkup(root.querySelector('#tripBriefResults'),tripBriefMarkup(area,base,day));
  renderChpPanels(state.chp,true);
 }
