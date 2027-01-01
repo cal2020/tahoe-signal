@@ -755,3 +755,46 @@ test('shared Palisades rollback rereads both areas atomically; mismatched issues
  });
  assert.deepEqual(calls.sort(),['alpine','palisades']);assert.ok(r.reports.every(x=>!x.olderResponseAt&&x.issuedAt===stamp(at+1000)&&x.observedAt===stamp(at+12000)&&x.lifts[0].status==='Open'));
 });
+
+test('L06 same-count lift identity swap: the latest tied peak pairs with its own trails, not an earlier sample',async()=>{
+ const at=h=>new Date(Date.UTC(2026,11,30,h+8)).toISOString(),now=at(17);
+ const report=(h,open,trails)=>({id:'heavenly',source:'https://example.test/fixture',issuedAt:at(h),observedAt:at(h),lifts:['A','B','C'].map(id=>({id,name:id,status:open.includes(id)?'Open':'Closed'})),terrain:{open:trails,total:100,unknown:0,trails:[]}});
+ const earlier=report(9,['A','B'],40),noon=report(12,['B','C'],55),late=report(15,['C'],29),closed=report(17,[],0);
+ const history=[earlier,noon,late].map(r=>skiSample(r,Date.parse(r.issuedAt)));
+ // Both orderings give the same latest tied peak; the after-hours report
+ // remains current but must not overwrite daytime history.
+ for(const rows of [history,[...history].reverse()]){
+  const data=summarizeSkiDay([closed],rows,Date.parse(now));
+  const d=data.days.heavenly;
+  assert.equal(d.high.lifts.open,2);assert.equal(d.high.issuedAt,at(12));assert.equal(d.high.trails.open,55);
+  assert.equal(d.latest.lifts.open,1);assert.equal(d.latest.trails.open,29);
+  assert.equal(data.overall.simultaneous.lifts.at,at(12));
+  assert.equal(data.overall.simultaneous.lifts.lifts.open,2);
+  assert.equal(data.overall.simultaneous.lifts.trailsAtLiftSample.open,55);
+  assert.equal(data.overall.distinctLifts.open,3);
+  const p=page({now});await p.settle();
+  p.run('Object.assign(liftView,{attempted:true,selected:"heavenly",archive:true,overall:'+JSON.stringify(data.overall)+',reports:'+JSON.stringify({heavenly:{...closed,skiDay:d}})+'});renderSkiSummary()');
+  const summary=p.elements.get('todaySkiDay').innerHTML;
+  assert.match(summary,/Highest simultaneous lift count.*12:00 PM/s);assert.match(summary,/55\/100.*trails listed open.*same lift-peak sample/s);assert.match(summary,/3 distinct lifts observed open/);
+  assert.match(p.run("wxLiftCell('heavenly',liftView.reports.heavenly)"),/2\/3.*0 running/s);
+ }
+ // An older publication arriving in the same five-minute bucket after
+ // the newer issue cannot replace the paired trail amount.
+ const lateOld={...history[1],issuedAt:new Date(Date.parse(at(12))-60000).toISOString(),observedAt:new Date(Date.parse(at(12))+60000).toISOString(),trails:{open:41,total:100,percent:41}};
+ const outOfOrder=summarizeSkiDay([closed],[...history,lateOld],Date.parse(now));
+ assert.equal(outOfOrder.overall.simultaneous.lifts.trailsAtLiftSample.open,55);
+ // A different resort with a trail report but no reliable lift count must not
+ // inflate the trail count paired with the lift peak.
+ const trailOnly={...history[1],id:'kirkwood',lifts:null,trails:{open:70,total:100,percent:70},openLiftIds:[]};
+ const both=summarizeSkiDay([closed,{...closed,id:'kirkwood'}],[...history,trailOnly],Date.parse(now));
+ assert.equal(both.overall.simultaneous.lifts.trails.open,125);
+ assert.equal(both.overall.simultaneous.lifts.trailsAtLiftSample.open,55);
+ // With equal total lifts a watched identity still detects A closed and C opened.
+ const p=page({now:at(12)});await p.settle();
+ p.run('extraWatches=[{kind:"lifts",area:"heavenly",point:"",name:"All lifts"}];watchBaselines={};watchInbox=[]');
+ // Sample A+B just before noon and B+C at noon using fresh issue clocks.
+ const freshPrior={...earlier,issuedAt:new Date(Date.parse(at(12))-60000).toISOString(),observedAt:at(12)};
+ p.run('processLiftWatches(['+JSON.stringify(freshPrior)+']);processLiftWatches(['+JSON.stringify(noon)+'])');
+ const events=p.run('JSON.stringify(watchInbox)');
+ assert.match(events,/A: Open → Closed/);assert.match(events,/C: Closed → Open/);
+});

@@ -51,9 +51,19 @@ export function summarizeSkiDay(reports,history,now){
  }
  // A common five-minute observation bucket measures simultaneous coverage,
  // independently of the sum of individual mountain peaks.
- const buckets=new Map();for(const s of rows.filter(s=>s.date===day)){const b=Math.floor(Date.parse(s.observedAt)/300000)*300000;if(!Number.isFinite(b))continue;const group=buckets.get(b)||new Map();group.set(s.id,s);buckets.set(b,group)}
- const combined=[...buckets].map(([at,group])=>({at:new Date(at).toISOString(),lifts:skiRollup([...group.values()],'lifts'),trails:skiRollup([...group.values()],'trails')}));
- const peak=key=>combined.filter(s=>s[key]).sort((a,b)=>b[key].resorts-a[key].resorts||b[key].open-a[key].open)[0]||null;
+ const buckets=new Map();for(const s of rows.filter(s=>s.date===day)){
+  const b=Math.floor(Date.parse(s.observedAt)/300000)*300000;if(!Number.isFinite(b))continue;
+  const group=buckets.get(b)||new Map(),prior=group.get(s.id);
+  if(!prior||Date.parse(s.issuedAt)>Date.parse(prior.issuedAt)||(s.issuedAt===prior.issuedAt&&Date.parse(s.observedAt)>Date.parse(prior.observedAt)))group.set(s.id,s);
+  buckets.set(b,group);
+ }
+ const combined=[...buckets].map(([at,group])=>{
+  const sample=[...group.values()];
+  return {at:new Date(at).toISOString(),lifts:skiRollup(sample,'lifts'),trails:skiRollup(sample,'trails'),trailsAtLiftSample:skiRollup(sample.filter(s=>s.lifts),'trails')};
+ });
+ // First prefer equal reporting coverage, then the highest reported count,
+ // then the latest actual observation bucket for an exact tie.
+ const peak=key=>combined.filter(s=>s[key]).sort((a,b)=>b[key].resorts-a[key].resorts||b[key].open-a[key].open||Date.parse(b.at)-Date.parse(a.at))[0]||null;
  const liftRows=rows.filter(s=>s.date===day&&Array.isArray(s.openLiftIds));const distinct=new Set(liftRows.flatMap(s=>s.openLiftIds.map(id=>(['palisades','alpine'].includes(s.id)?'palisades':s.id)+':'+id)));
  return {days,overall:{date:day,inDay,lifts:skiRollup(display,'lifts'),trails:skiRollup(display,'trails'),represented:display.length,simultaneous:{lifts:peak('lifts'),trails:peak('trails')},distinctLifts:liftRows.length?{open:distinct.size,resorts:new Set(liftRows.map(s=>s.id)).size}:null}};
 }

@@ -3012,7 +3012,7 @@ function tripDirections(area,base,origin,reverse=false){
 }
 function tripSelectOptions(choices,pick){return Object.entries(choices).map(([id,label])=>'<option value="'+esc(id)+'"'+(String(pick)===id?' selected':'')+'>'+esc(label)+'</option>').join('')}
 const budgetLabels={closureAt:'Posted closure on ski date · PT',drive:'Drive to lot',delay:'Road delay',cross:'Drive to pass / selected closure before delay',park:'Find parking',walk:'Walk or shuttle',queue:'First lift queue',startBack:'Start transfer · PT',transfer:'Transfer minutes to last ride',reserve:'Extra transfer buffer',first:'Earliest lift · PT',last:'Last connector · PT',stopWalk:'Walk from shuttle stop to car',toCar:'Wait, ride and walk from connector to car · minutes',exit:'Back at car · PT',returnLeave:'Leave parking lot · PT',returnDrive:'Return drive including traffic · minutes',returnDelay:'Extra delay · minutes (0 if none)'};
-const tripBudget=Object.fromEntries([...Object.keys(budgetLabels),'ticket','lot','closureChoice'].map(k=>[k,'']));
+const tripBudget=Object.fromEntries([...Object.keys(budgetLabels),'ticket','lot','closureChoice','closureReview'].map(k=>[k,'']));
 const budgetTime=k=>['first','last','exit','startBack','closureAt','returnLeave'].includes(k);
 const confirmations={'':'Unconfirmed',yes:'Confirmed by me',no:'Blocked / unavailable'};
 function budgetForm(select){
@@ -3080,6 +3080,12 @@ function tripLotEstimate(){
 // end is not a reopening. Selection binds the exact named source record;
 // users supply a travel estimate to that location in their actual direction.
 const closureOptionKey=r=>JSON.stringify([r.district,r.id,r.road,r.direction,r.from,r.to]);
+// A manual review is bound to all other candidate locations and schedule identities,
+// plus the trip timing. Refreshing unchanged receipt clocks does not invalidate it.
+function closureReviewKey(candidates,choice,day,departure,b){
+ const others=candidates.filter(r=>closureOptionKey(r)!==choice);
+ return others.length?JSON.stringify([day,departure,b.drive,b.cross,b.delay,choice,others.map(r=>JSON.stringify([closureOptionKey(r),r.status,r.scheduledStart,r.scheduledEnd,r.indefinite===true])).sort()]):'';
+}
 function timedClosureCandidates(day,roads,data=laneView.data,now=Date.now()){
  const at=tripInstant(day,'00:00'),after=tripInstant(dayPlanShift(day,1),'00:00');
  if(!data||!Number.isFinite(at)||!Number.isFinite(after)||!mapFresh(data.retrievedAt,12)||navigator.onLine===false)return [];
@@ -3101,9 +3107,10 @@ function timedClosureCheck(day,roads,b=tripBudget,departure=tripChoices.departur
  const leave=tripInstant(...departure.split('T')),n=k=>b[k]===''||b[k]==null?NaN:Number(b[k])*60000;
  const travel=n('cross'),delay=n('delay'),drive=n('drive');
  const crossing=leave+travel+delay,lot=leave+drive+delay;
- const invalid=travel<0||delay<0||travel>drive||!Number.isFinite(leave)||!Number.isFinite(crossing)||dayPlanDate(crossing)!==day;
+ const invalid=travel<0||delay<0||drive<0||travel>drive||!Number.isFinite(leave)||!Number.isFinite(crossing)||dayPlanDate(crossing)!==day||(Number.isFinite(lot)&&dayPlanDate(lot)!==day);
  const candidates=timedClosureCandidates(day,roads,data);
  const choice=b.closureChoice||'',selected=choice?candidates.find(r=>closureOptionKey(r)===choice):null;
+ const reviewKey=closureReviewKey(candidates,choice,day,departure,b),reviewNeeded=!!reviewKey,reviewed=reviewNeeded&&b.closureReview===reviewKey;
  const manual=b.closureAt?tripInstant(day,b.closureAt):NaN;
  const manualUnknown=!!b.closureAt&&(!Number.isFinite(manual)||invalid),manualHit=Number.isFinite(manual)&&!invalid&&crossing>=manual;
  let official='not-selected';
@@ -3116,31 +3123,35 @@ function timedClosureCheck(day,roads,b=tripBudget,departure=tripChoices.departur
    official=crossing<start?'before':!selected.indefinite&&Number.isFinite(end)&&crossing>=end?'after-estimated-end':'intersects';
   }
  }
- const withhold=manualUnknown||manualHit||['unverified','timing-unknown','active','intersects','after-estimated-end'].includes(official);
- return {candidates,selected,choice,crossing,lot,invalid,manual,manualUnknown,manualHit,official,withhold};
+ const withhold=manualUnknown||manualHit||(reviewNeeded&&!reviewed)||['unverified','timing-unknown','active','intersects','after-estimated-end'].includes(official);
+ return {candidates,selected,choice,reviewKey,reviewNeeded,reviewed,crossing,lot,invalid,manual,manualUnknown,manualHit,official,withhold};
 }
 function timedClosureText(q){
  const f=t=>dateTime(t),lines=[];
- if(Number.isFinite(q.crossing)&&!q.invalid)lines.push('Estimated arrival at '+(q.selected?'selected closure location':'entered crossing')+': '+f(q.crossing)+' including entered delay.');
- else if(q.choice||Number.isFinite(q.manual))lines.push('Crossing time unverified. Enter a valid Pacific departure, drive-to-location time and delay (0 if none). Crossing must occur on the selected date and before the lot arrival.');
+ if(Number.isFinite(q.crossing)&&!q.invalid)lines.push('Estimated arrival at '+(q.selected?'selected closure location':'entered crossing')+': '+f(q.crossing)+' including entered delay. Based on your entered times, not a live or historical full-route ETA.');
+ else if(q.choice||Number.isFinite(q.manual))lines.push('Crossing time unverified. Enter a valid Pacific departure, drive-to-location time and delay (0 if none). Crossing must occur on the selected date and before the lot arrival if entered.');
  if(q.selected){
   const r=q.selected;
   lines.push(r.road+' · '+r.direction+' · '+r.from+(r.to!==r.from?' → '+r.to:'')+' · '+(r.status==='planned'?'Published planned full closure':'Full closure recorded; end not confirmed')+' · scheduled start '+f(r.scheduledStart)+(r.scheduledEnd?' · scheduled end '+f(r.scheduledEnd):'')+' · source record '+f(r.recordedAt)+'.');
  }
- const messages={unverified:'The selected official closure record is missing, stale, revised in location/direction or no longer in scope. Passage unverified; recheck the official report and select again.', 'timing-unknown':'Official closure timing comparison unavailable.', active:'Full closure recorded; future passage remains unverified even after a scheduled end. Stop and verify an alternative before committing.', before:'Estimated arrival before published start. This is not confirmation the road will be open; verify actual conditions before departure.', intersects:'Estimated crossing falls within the published closure window. Stop and verify an alternative before committing.', 'after-estimated-end':'Estimated crossing is after the published end, but the end is not confirmation of reopening. Verify passage or an alternative before committing.'};
+ const messages={unverified:'The selected official closure record is missing, stale, revised in location/direction or no longer in scope. Passage unverified; recheck the official report and select again.', 'timing-unknown':'Official closure timing comparison unavailable.', active:'Full closure recorded; future passage remains unverified even after a scheduled end. Stop before the relevant junction and verify an alternative.', before:'Estimated arrival before published start. This is not confirmation the road will be open; verify actual conditions before departure.', intersects:'Estimated crossing falls within the published closure window. Stop before the relevant junction and verify an alternative.', 'after-estimated-end':'Estimated crossing is after the published end, but the end is not confirmation of reopening. Verify passage or an alternative before committing.'};
  if(messages[q.official])lines.push(messages[q.official]);
+ if(q.reviewNeeded)lines.push(q.reviewed?'You marked '+(q.selected?'the other':'all')+' listed closure candidates as not affecting this itinerary. This is your manual assessment, not confirmed passage.':'Full-closure candidates remain unreviewed. Check their locations, directions and times against your itinerary before the relevant junction. A ski-time estimate is withheld until the candidates are reviewed.');
  if(Number.isFinite(q.manual)&&!q.manualUnknown)lines.push('Your entered closure cutoff: '+f(q.manual)+' · '+(q.manualHit?'crossing at or after cutoff; stop and verify an alternative.':'crossing before cutoff; passage not confirmed.'));
  else if(q.manualUnknown)lines.push('Your entered closure cutoff cannot be compared with a valid crossing time.');
  return lines;
 }
 function timedClosureMarkup(day,roads){
- const q=timedClosureCheck(day,roads),options={'':'Choose a matching closure (optional)'};
+ const q=timedClosureCheck(day,roads),options={'':'Choose a closure to calculate crossing time'};
  for(const r of q.candidates)options[closureOptionKey(r)]=r.road+' '+r.direction+' · '+r.from+(r.to!==r.from?' → '+r.to:'')+' · '+(r.status==='planned'?'planned '+dateTime(r.scheduledStart):'started / end unconfirmed');
  if(q.choice&&!Object.hasOwn(options,q.choice))options[q.choice]='Previously selected record · unverified';
  const source='<a class="textlink" href="https://cwwp2.dot.ca.gov/lane-closure.html" target="_blank" rel="noopener">Caltrans Lane Closure System</a> · <a class="textlink" href="https://quickmap.dot.ca.gov/" target="_blank" rel="noopener">QuickMap</a>';
  const state=q.candidates.length?q.candidates.length+' current full-closure candidate'+(q.candidates.length===1?'':'s')+' on selected California corridors.':laneView.busy?'Checking official closure schedules…':!laneView.data||!mapFresh(laneView.data.retrievedAt,12)||navigator.onLine===false?'Official closure schedule unavailable or stale.':'No matching current full-closure schedule in this response. No road clearance confirmed.';
  const lines=timedClosureText(q);
- return '<div class="regroup-option" data-refresh-anchor="trip-timed-closure"><h4>Crossing time versus planned closure</h4><p>'+esc(state)+'</p><label class="trip-return-pickup">Official full closure on your actual route and direction<select data-trip-input="closureChoice">'+tripSelectOptions(options,q.choice)+'</select></label><small>Check the named location and direction in your map. Enter departure, drive to that location (not a different pass), and extra delay. You can also enter a manual posted cutoff under Pass, parking and time on snow. No automatic route matching or reopening is assumed.</small>'+
+ const reviewOptions={'':'Not reviewed'};
+ if(q.reviewNeeded)reviewOptions[q.reviewKey]=q.selected?'I checked the other listed closures; none affects this itinerary':'I checked all listed closures; none affects this itinerary';
+ const review=q.reviewNeeded?'<details'+(!q.reviewed?' open':'')+'><summary>Review '+(q.candidates.length-(q.selected?1:0))+(q.selected?' other':'')+' closure candidate'+(q.candidates.length-(q.selected?1:0)===1?'':'s')+'</summary>'+q.candidates.filter(r=>closureOptionKey(r)!==q.choice).map(r=>'<p>'+esc(options[closureOptionKey(r)])+(r.scheduledEnd?' · end '+esc(dateTime(r.scheduledEnd)):' · end unconfirmed')+'</p>').join('')+'<label class="trip-return-pickup">Your route review<select data-trip-input="closureReview">'+tripSelectOptions(reviewOptions,q.reviewed?q.reviewKey:'')+'</select></label><small>Your review only applies to these listed closures, this itinerary and these entered times. Changed location, schedule or timing requires review again. No road clearance is confirmed.</small></details>':'';
+ return '<div class="regroup-option" data-refresh-anchor="trip-timed-closure"><h4>Crossing time versus planned closure</h4><p>'+esc(state)+'</p><label class="trip-return-pickup">Official full closure on your actual route and direction<select data-trip-input="closureChoice">'+tripSelectOptions(options,q.choice)+'</select></label><small>Check the named location and direction in your map. Enter departure, drive to that location (not a different pass), and extra delay. You can also enter a manual posted cutoff under Pass, parking and time on snow. No automatic route matching or reopening is assumed.</small>'+review+
  lines.map(line=>'<p'+(q.withhold?' class="trip-urgent"':'')+'>'+esc(line)+'</p>').join('')+(q.withhold?'<p class="trip-urgent"><strong>Ski-time estimate withheld.</strong></p>':'')+'<small>'+source+'</small></div>';
 }
 function skiBudget(day,roads){
@@ -3169,7 +3180,7 @@ function skiBudget(day,roads){
  if(driveProblem)notes.push(driveProblem);
  if(invalidOrder)notes.push('Check pass time. Crossing falls after arrival. Correct the drive times before relying on this plan.');
  else if(unresolved)notes.push('Closure timing unknown. Check the closure time and enter departure, drive to pass and road delay (0 if none).');
- if(official.choice)notes.push(...timedClosureText(official));
+ if(official.choice||official.reviewNeeded)notes.push(...timedClosureText(official));
  if(withhold)notes.push('Ski-time estimate withheld. Verify the route before leaving.');
  if(!withhold&&Number.isFinite(first))notes.push('Estimated first ride '+stamp(first));
  if(Number.isFinite(exit)&&b.toCar==='')notes.push('Enter the wait, ride and walk from connector to car to calculate your return deadline. Enter 0 only if you are already at the car at that point.');
@@ -3880,7 +3891,12 @@ function tripWorkspaceChange(key,value){
  if(key==='closureChoice'){
   const roads=tripCorridors(tripChoices.area,tripChoices.base,tripChoices.approach),candidates=timedClosureCandidates(dayPlanDay(),roads);
   if(value&&!candidates.some(r=>closureOptionKey(r)===value)&&value!==tripBudget.closureChoice)return false;
-  if(value!==tripBudget.closureChoice){tripBudget.cross='';tripBudget.closureChoice=value;}return true;
+  if(value!==tripBudget.closureChoice){tripBudget.cross='';tripBudget.closureReview='';tripBudget.closureChoice=value;}return true;
+ }
+ if(key==='closureReview'){
+  const roads=tripCorridors(tripChoices.area,tripChoices.base,tripChoices.approach),q=timedClosureCheck(dayPlanDay(),roads);
+  if(value!==''&&(!q.reviewNeeded||value!==q.reviewKey))return false;
+  tripBudget.closureReview=value;return true;
  }
  if(key==='returnPickup'){
   if(tripChoices.area!=='heavenly'||!['stage','boulder'].includes(tripChoices.base)||!['','transit','lodge'].includes(value))return false;
@@ -3901,7 +3917,7 @@ function tripWorkspaceChange(key,value){
  if(['area','approach'].includes(key)&&value!==tripChoices[key])tripChoices.shore='';
  const prior=key==='date'?dayPlanDay():key==='party'?String(dayPlan.people):key==='arrival'?dayPlan.arrival:tripChoices[key];
  if(value!==prior&&['area','date','base','party','arrival','approach','shore','parkingTarget'].includes(key)){tripBudget.ticket='';tripBudget.lot=''}
- if(value!==tripChoices[key]&&['area','base','approach','shore','origin','parkingTarget'].includes(key)){tripChoices.returnPickup='';for(const k of [...Object.keys(budgetLabels),'closureChoice'])tripBudget[k]=''}
+ if(value!==tripChoices[key]&&['area','base','approach','shore','origin','parkingTarget'].includes(key)){tripChoices.returnPickup='';for(const k of [...Object.keys(budgetLabels),'closureChoice','closureReview'])tripBudget[k]=''}
  const area=tripChoices.area;
  if(key==='area'&&Object.hasOwn(liftAreas,value)){
   if(tripChoices.area!==value)tripChoices.parkingTarget='';tripChoices.area=value;tripChoices.base='';
@@ -4147,8 +4163,9 @@ function renderSkiSummary(){
   const conflict=!!o.trails&&(trailAccessConflict(o.lifts,o.trails)||conflictingResorts.length>0);
   const trailDisplay=conflict?'<div><strong>Not verified</strong> lift-served terrain<small>'+o.trails.open+'/'+o.trails.total+' trails listed open ('+o.trails.percent+'%) · '+o.trails.resorts+'/6 resorts</small></div>':count(o.trails,'trails listed open');
   const peak=o.simultaneous?.lifts,terrainPeak=o.simultaneous?.trails,union=o.distinctLifts;
-  const simultaneous=(v,key)=>v?.[key]?'<small>Same five-minute observation bucket: '+dayPair(v[key],key==='trails'?'trails listed open':key)+' · '+v[key].resorts+'/6 resorts · '+esc(dateTime(v.at))+'</small>':'';
-  const raw='<div class="ski-context"><b>'+prefix+'All Tahoe · '+basis+' · '+esc(o.date)+'</b><div class="ski-numbers">'+count(o.lifts,closed.length||relayDisputed.length?'lifts recorded open':'lifts open')+trailDisplay+'</div>'+(relayDisputed.length?'<small>'+esc(relayDisputed.join(', '))+' · newer public lift updates conflict with the named list. Current total unknown.</small>':'')+(conflict?'<p class="notice"><strong>'+(o.lifts?.open===0?'No running lifts reported; trail access unverified.':'Some resorts report no running lifts; trail access unverified.')+'</strong> '+(conflictingResorts.length?esc(conflictingResorts.join(', '))+' still lists trails open. ':'')+'The trail percentage is a published inventory count, not skiable terrain.</p>':'')+'<small>'+(o.inDay?'Lift counts describe running lifts. Trail labels do not prove lift access. ':'Each resort’s busiest sampled lift count and its trail count at that time. Times vary. ')+(liftView.archive?'':'History unavailable. ')+'Missing counts excluded.</small>'+simultaneous(peak,'lifts')+simultaneous(terrainPeak,'trails')+(union?'<small>'+union.open+' distinct lifts observed open at least once · '+union.resorts+'/6 resorts with lift identity history (not simultaneous)</small>':'')+(id==='todaySkiDay'?'<button class="textlink" data-go="lifts">Compare mountains →</button>':'')+'</div>';
+  const simultaneous=(v,key)=>v?.[key]?'<small>'+ (key==='lifts'?'Highest simultaneous lift count':'Highest simultaneous trail count')+' · '+dayPair(v[key],key==='trails'?'trails listed open':key)+' · '+v[key].resorts+'/6 resorts · '+esc(dateTime(v.at))+' · best reporting coverage first; latest sample on a tie</small>':'';
+  const trailsAtPeak=peak?.trailsAtLiftSample?'<small>'+dayPair(peak.trailsAtLiftSample,'trails listed open')+' at the same lift-peak sample · '+peak.trailsAtLiftSample.resorts+'/'+peak.lifts.resorts+' lift-reporting resorts supplied trail counts</small>':peak?.lifts?'<small>Trail count at the lift-peak sample unavailable.</small>':'';
+  const raw='<div class="ski-context"><b>'+prefix+'All Tahoe · '+basis+' · '+esc(o.date)+'</b><div class="ski-numbers">'+count(o.lifts,closed.length||relayDisputed.length?'lifts recorded open':'lifts open')+trailDisplay+'</div>'+(relayDisputed.length?'<small>'+esc(relayDisputed.join(', '))+' · newer public lift updates conflict with the named list. Current total unknown.</small>':'')+(conflict?'<p class="notice"><strong>'+(o.lifts?.open===0?'No running lifts reported; trail access unverified.':'Some resorts report no running lifts; trail access unverified.')+'</strong> '+(conflictingResorts.length?esc(conflictingResorts.join(', '))+' still lists trails open. ':'')+'The trail percentage is a published inventory count, not skiable terrain.</p>':'')+'<small>'+(o.inDay?'Lift counts describe running lifts. Trail labels do not prove lift access. ':'Each resort’s busiest sampled lift count and its trail count at that time. Times vary. ')+(liftView.archive?'':'History unavailable. ')+'Missing counts excluded.</small>' +simultaneous(peak,'lifts')+trailsAtPeak+simultaneous(terrainPeak,'trails')+(union?'<small>'+union.open+' distinct lifts observed open at least once · '+union.resorts+'/6 resorts with lift identity history (not simultaneous)</small>':'')+(id==='todaySkiDay'?'<button class="textlink" data-go="lifts">Compare mountains →</button>':'')+'</div>';
   el.innerHTML=warning+(allClosed?'<details><summary>Recorded lift and trail inventory · '+esc(o.date)+'</summary>'+raw+'</details>':raw);
  }
 }
