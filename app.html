@@ -3356,10 +3356,12 @@ function localPlowSites(area,base,roads=[],origin=''){
  return localPlowSources.filter(s=>s.id==='truckee'?north:s.id==='south-lake'?south:incline);
 }
 function localPlowReceiptMarkup(data,failed,now=Date.now()){
+ if(data?.status==='disputed'||data?.agreement?.state==='disputed')return '<p>County map counts or GPS times disagree. Current equipment reports not verified. Open the county map.</p>';
+ if(data?.agreement?.state!=='matched'||data.agreement.rowCount!==data.listed||data.agreement.aggregateCount!==data.listed)return '<p>Current equipment reports not verified. Open the county map.</p>';
  if(!data||failed||!['listed','partial'].includes(data.status)||!Number.isFinite(Date.parse(data.checkedAt))||Date.parse(data.checkedAt)>now||now-Date.parse(data.checkedAt)>5*60000||!Array.isArray(data.observations)||!Number.isSafeInteger(data.listed)||data.listed<0||data.listed>100||!Number.isSafeInteger(data.invalid)||data.invalid<0||data.observations.length+data.invalid!==data.listed||data.observations.some(t=>!Number.isFinite(Date.parse(t))||Date.parse(t)>now))return '<p>Current equipment reports not verified. Open the county map.</p>';
  const recent=data.observations.filter(t=>now-Date.parse(t)<=15*60000);
  const newest=recent.length?recent.reduce((a,b)=>Date.parse(a)>Date.parse(b)?a:b):null;
- return '<p><strong>'+recent.length+' recent GPS report'+(recent.length===1?'':'s')+'</strong> of '+data.listed+' listed in the county map area'+(data.status==='partial'?' · incomplete timestamps':'')+'. '+(newest?'Newest '+esc(dateTime(newest))+'. ':'No recent position verified. ')+'Checked '+esc(dateTime(data.checkedAt))+'.</p>';
+ return '<p><strong>'+recent.length+' recent GPS report'+(recent.length===1?'':'s')+'</strong> of '+data.listed+' listed in the county map area'+(data.status==='partial'?' · incomplete timestamps':'')+'. '+(newest?'Newest '+esc(dateTime(newest))+'. ':'No recent position verified; an empty map result does not establish that no equipment is operating. ')+'Checked '+esc(dateTime(data.checkedAt))+'.</p>';
 }
 function localPlowMarkup(area=null,base=null,roads=[],origin=''){
  const sites=localPlowSites(area,base,roads,origin);
@@ -3415,8 +3417,8 @@ async function loadLocalPlows(force=false){
  loadMunicipalWork(force);
  if(document.hidden||!['roads','plan'].includes(state.view))return;
  if(localPlowView.pending)return localPlowView.pending;
- if(!force&&Date.now()-localPlowView.at<120000&&localPlowView.at)return;
- localPlowView.pending=(async()=>{try{const r=await fetch('/api/local-plows',{signal:AbortSignal.timeout(12000)});if(!r.ok)throw Error('Local source unavailable');localPlowView.data=await r.json();localPlowView.failed=localPlowView.data?.status==='unavailable';}catch{localPlowView.failed=true}finally{localPlowView.at=Date.now();renderLocalPlows()}})();
+ if(!force&&Date.now()-localPlowView.at<60000&&localPlowView.at)return;
+ localPlowView.pending=(async()=>{try{const r=await fetch('/api/local-plows',{cache:'no-store',signal:AbortSignal.timeout(12000)});if(!r.ok)throw Error('Local source unavailable');localPlowView.data=await r.json();localPlowView.failed=localPlowView.data?.status==='unavailable';}catch{localPlowView.failed=true}finally{localPlowView.at=Date.now();renderLocalPlows()}})();
  try{await localPlowView.pending}finally{localPlowView.pending=null}
 }
 function tripAccessUpdate(area,base){
