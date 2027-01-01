@@ -41,3 +41,26 @@ test('public view refusal or redirect is not retried, while an exact HTML prefor
  assert.equal(inspectNDEXRecords('{"error":"unknown"}','application/json',clock()).status,'ndex-incident-schema-unverified');
  assert.equal(inspectNDEXRecords('<html>Login</html>','text/html',clock()).status,'ndex-incident-document-unverified');
 });
+
+test('field-free anonymous public GET form follows the exact published same-agency incident path, with no constructed query or credential',async()=>{
+ const unnamed=view.replace(' name="viewLatest"',''),calls=[];
+ const html=publicForm(unnamed,'http://colondexsrv.its.nv.gov/ndexwaze/LatestIncidents.json','get');
+ const r=await checkNDEXPublicIncidentView({clock,fetcher:async(u,o)=>{calls.push([u,o]);return calls.length===1?new Response(html,{headers:{'content-type':'text/html'}}):Response.json(data)}});
+ assert.equal(r.status,'ndex-incident-inventory-observed');
+ assert.deepEqual(calls.map(([u,o])=>[u,o.method]),[['https://colondexsrv.its.nv.gov/WAZE/','GET'],['https://colondexsrv.its.nv.gov/ndexwaze/LatestIncidents.json','GET']]);
+ assert.equal(calls[1][1].body,undefined);
+ for(const path of ['https://outside.test/WAZE/Incidents.json','/admin/waze','/public/unknown.json','/waze/Publish','/waze/Incidents.json?key=secret']){
+  let n=0;const r=await checkNDEXPublicIncidentView({clock,fetcher:async()=>{n++;return new Response(publicForm(unnamed,path,'GET'),{headers:{'content-type':'text/html'}})}});
+  assert.equal(r.status,'ndex-public-read-action-unverified');assert.equal(n,1);
+  assert.ok(!JSON.stringify(r).includes('key=secret'));
+ }
+});
+
+test('legacy CIFS JSON container accepts an explicit incident member, never treats an arbitrary unknown object as an empty listing',()=>{
+ const list=data.incidents.map(x=>x.incident);
+ const nested=inspectNDEXRecords(JSON.stringify({incidents:{incident:list}}),'application/json',clock());
+ assert.equal(nested.status,'ndex-incident-inventory-observed');assert.equal(nested.listed,3);assert.equal(nested.containerShape.children.incident.count,3);
+ const single=inspectNDEXRecords(JSON.stringify({incidents:{incident:{...list[0],id:undefined,'@id':'source-id'}}}),'application/json',clock());assert.equal(single.listed,1);assert.equal(single.regionalSamples[0].id,'source-id');
+ const unknown=inspectNDEXRecords('{"incidents":{"summary":0}}','application/json',clock());assert.equal(unknown.status,'ndex-incident-schema-unverified');assert.deepEqual(unknown.containerShape.keys,['summary']);
+ assert.equal(inspectNDEXRecords('{"incidents":{"incident":[]}}','application/json',clock()).listed,0);
+});
