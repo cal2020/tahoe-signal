@@ -1,14 +1,15 @@
 // IEM's documented indexed MRMS 2-minute lowest-elevation reflectivity PNG
 // and its matching affine world file. This is the same radar product as the
 // rendered layers, but preserves palette indexes and a reproducible grid.
-const nativeRadarRoot='https://mesonet.agron.iastate.edu/archive/data/';
+const nativeRadarRoots={ 'iem-archive':'https://mesonet.agron.iastate.edu/archive/data/', 'iem-reliability':'https://iem.weather.im/archive/data/' };
 const nativeW=7000,nativeH=3500,nativeMax=2*1024*1024,nativeCrop=512;
 const nativeCRCTable=Uint32Array.from({length:256},(_,i)=>{let c=i;for(let j=0;j<8;j++)c=(c&1)?0xedb88320^(c>>>1):c>>>1;return c>>>0});
 export function nativeRadarCRC(bytes){let c=0xffffffff;for(const b of bytes)c=nativeCRCTable[(c^b)&255]^(c>>>8);return (c^0xffffffff)>>>0}
-export function nativeRadarArchiveTarget(at,now=Date.now()){
+export function nativeRadarArchiveTarget(at,now=Date.now(),endpoint='iem-archive'){
+ if(!Object.hasOwn(nativeRadarRoots,endpoint))return null;
  if(!Number.isSafeInteger(at)||at%120000||at>now+60000||now-at>60*60000)return null;
  const iso=new Date(at).toISOString(),day=iso.slice(0,10).replaceAll('-','/'),stamp=iso.slice(0,16).replace(/[-T:]/g,'');
- return nativeRadarRoot+day+'/GIS/mrms/lcref_'+stamp;
+ return nativeRadarRoots[endpoint]+day+'/GIS/mrms/lcref_'+stamp;
 }
 export function nativeRadarWorld(text){
  const a=String(text).trim().split(/\s+/);
@@ -87,19 +88,40 @@ async function nativeRadarBytes(response,limit){
  const b=new Uint8Array(size);let i=0;for(const chunk of chunks){b.set(chunk,i);i+=chunk.length}return b;
 }
 async function nativeRadarHash(bytes){return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),b=>b.toString(16).padStart(2,'0')).join('')}
-export async function readNativeRadarFrame(at,now,fetcher=fetch,scope){
+// IEM documents this reliability endpoint for intermittent disconnects and
+// timeouts. It serves the same exact archive; never switch on a refusal,
+// rate limit, redirect, missing file, or malformed payload.
+const nativeRadarTransient=status=>[502,503,504,520].includes(status);
+function nativeRadarTransportError(error){return ['TimeoutError','AbortError','TypeError','NetworkError'].includes(error?.name)}
+export async function readNativeRadarFrame(at,now,fetcher=fetch,scope,recovery={remaining:2}){
  const base=nativeRadarArchiveTarget(at,now),details={at,state:'unavailable',source:'iem-indexed-mrms',files:{}};
  if(!base)return {details,frame:null};
  try{
   const raw={};
-  // Validate georeference first; stop on every HTTP/transport refusal.
+  // Validate georeference before the raster. One alternate per file, bounded
+  // by a shared recovery budget for the three scheduled frames.
   for(const [ext,limit] of [['wld',128],['png',nativeMax]]){
-   const record=details.files[ext]={state:'unavailable'};
-   let r;
-   try{r=await fetcher(base+'.'+ext,{redirect:'manual',signal:AbortSignal.timeout(10000),headers:{Accept:ext==='png'?'image/png':'text/plain, application/octet-stream, */*'}})}catch{record.state='transport-error';return {details,frame:null}}
-   record.httpStatus=r.status;if(!r.ok){record.state='http-error';try{await r.body?.cancel()}catch{}return {details,frame:null}}
-   if(ext==='png'&&!/^image\/png(?:;|$)/i.test(r.headers.get('content-type')||'')){record.state='invalid-content-type';try{await r.body?.cancel()}catch{}return {details,frame:null}}
-   try{raw[ext]=await nativeRadarBytes(r,limit);if(ext==='wld')nativeRadarWorld(new TextDecoder().decode(raw[ext]));record.sha256=await nativeRadarHash(raw[ext]);record.bytes=raw[ext].length;record.state='read'}catch{record.state='invalid-content';return {details,frame:null}}
+   const record=details.files[ext]={state:'unavailable',attempts:[]};
+   for(const endpoint of ['iem-archive','iem-reliability']){
+    if(endpoint==='iem-reliability'){if(recovery.remaining<1)break;recovery.remaining--}
+    const attempt={endpoint,state:'unavailable'};record.attempts.push(attempt);record.endpoint=endpoint;delete record.httpStatus;
+    let r;
+    try{r=await fetcher(nativeRadarArchiveTarget(at,now,endpoint)+'.'+ext,{redirect:'manual',signal:AbortSignal.timeout(endpoint==='iem-archive'?7000:6000),headers:{Accept:ext==='png'?'image/png':'text/plain, application/octet-stream, */*'}})}catch(error){
+     record.state=attempt.state='transport-error';
+     if(endpoint==='iem-archive'&&nativeRadarTransportError(error)&&recovery.remaining>0)continue;
+     return {details,frame:null};
+    }
+    record.httpStatus=attempt.httpStatus=r.status;
+    if(!r.ok){record.state=attempt.state='http-error';try{await r.body?.cancel()}catch{}
+     if(endpoint==='iem-archive'&&nativeRadarTransient(r.status)&&recovery.remaining>0)continue;
+     return {details,frame:null};
+    }
+    if(ext==='png'&&!/^image\/png(?:;|$)/i.test(r.headers.get('content-type')||'')){record.state=attempt.state='invalid-content-type';try{await r.body?.cancel()}catch{}return {details,frame:null}}
+    try{raw[ext]=await nativeRadarBytes(r,limit);if(ext==='wld')nativeRadarWorld(new TextDecoder().decode(raw[ext]));record.sha256=await nativeRadarHash(raw[ext]);record.bytes=raw[ext].length;record.state=attempt.state='read'}
+    catch(error){record.state=attempt.state='invalid-content';return {details,frame:null}}
+    break;
+   }
+   if(record.state!=='read')return {details,frame:null};
   }
   const decoded=await decodeNativeRadarPNG(raw.png,new TextDecoder().decode(raw.wld),scope);
   details.state='complete';details.maskSha256=await nativeRadarHash(decoded.mask);details.counts=decoded.counts;
@@ -117,12 +139,13 @@ export async function nativeRadarMaskResponse(request,ctx,fetcher=fetch,now=Date
  if(u.pathname!=='/api/storm-radar-mask'||[...u.searchParams.keys()].length!==3||keys.some(k=>u.searchParams.getAll(k).length!==1||!/^\d{1,15}$/.test(u.searchParams.get(k))))return new Response('Invalid regional mask',{status:400,headers:noStore});
  const [at,x,y]=keys.map(k=>Number(u.searchParams.get(k)));
  if(!nativeRadarArchiveTarget(at,now)||x<39||x>42||y<95||y>98)return new Response('Invalid regional mask',{status:400,headers:noStore});
- const canonical=new URL(u.origin+'/api/storm-radar-mask');canonical.search=new URLSearchParams({at:String(at),x:String(x),y:String(y),schema:'1'}).toString();
+ const canonical=new URL(u.origin+'/api/storm-radar-mask');canonical.search=new URLSearchParams({at:String(at),x:String(x),y:String(y),schema:'2'}).toString();
  const key=new Request(canonical);
  let cache=null;try{cache=globalThis.caches?.default;const hit=await cache?.match(key);if(hit)return request.method==='HEAD'?new Response(null,{status:hit.status,headers:hit.headers}):hit}catch{}
  const r=await readNativeRadarFrame(at,now,fetcher,{x,y,size:768});
- if(!r.frame)return new Response('Indexed radar unavailable',{status:502,headers:{...noStore,'X-Ridgepop-Radar-Result':r.details.state}});
- const d=r.details,h={'Content-Type':'application/octet-stream','Cache-Control':'public, max-age=300','X-Content-Type-Options':'nosniff','X-Ridgepop-Radar-Endpoint':'iem-indexed-mrms','X-Ridgepop-Radar-Frame':String(at),'X-Ridgepop-Radar-Grid':x+','+y+',768','X-Ridgepop-Radar-Mask-SHA256':d.maskSha256,'X-Ridgepop-Radar-PNG-SHA256':d.files.png.sha256,'X-Ridgepop-Radar-WLD-SHA256':d.files.wld.sha256,'X-Ridgepop-Radar-Unknown':String(d.counts.unknown),'X-Ridgepop-Radar-Echo':String(d.counts.echo)};
+ const provenance={};for(const ext of ['wld','png']){const f=r.details.files[ext];if(f){const prefix='X-Ridgepop-Radar-'+ext.toUpperCase();provenance[prefix+'-Endpoint']=f.endpoint||'unavailable';provenance[prefix+'-Attempts']=String(f.attempts?.length||0);provenance[prefix+'-State']=f.state;if(f.httpStatus)provenance[prefix+'-Status']=String(f.httpStatus);if(f.attempts?.length>1)provenance[prefix+'-Initial']=f.attempts[0].state+(f.attempts[0].httpStatus?' '+f.attempts[0].httpStatus:'')}}
+ if(!r.frame)return new Response('Indexed radar unavailable',{status:502,headers:{...noStore,...provenance,'X-Ridgepop-Radar-Result':r.details.state}});
+ const d=r.details,h={...provenance,'Content-Type':'application/octet-stream','Cache-Control':'public, max-age=300','X-Content-Type-Options':'nosniff','X-Ridgepop-Radar-Endpoint':'iem-indexed-mrms','X-Ridgepop-Radar-Frame':String(at),'X-Ridgepop-Radar-Grid':x+','+y+',768','X-Ridgepop-Radar-Mask-SHA256':d.maskSha256,'X-Ridgepop-Radar-PNG-SHA256':d.files.png.sha256,'X-Ridgepop-Radar-WLD-SHA256':d.files.wld.sha256,'X-Ridgepop-Radar-Unknown':String(d.counts.unknown),'X-Ridgepop-Radar-Echo':String(d.counts.echo)};
  const result=new Response(r.frame.mask,{headers:h});
  if(cache&&ctx?.waitUntil)ctx.waitUntil(cache.put(key,result.clone()).catch(()=>{}));
  return request.method==='HEAD'?new Response(null,{headers:h}):result;

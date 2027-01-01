@@ -481,7 +481,7 @@ html{scroll-padding-top:145px}
  <div class="wx-heading"><h1>Weather &amp; storms</h1><button class="btn light" id="wxRefresh" type="button" aria-label="Refresh reports">Refresh</button></div>
  <div class="wx-tools"><button type="button" id="wxOpenRadar" aria-controls="stormTimeline" aria-expanded="false" data-action="radar">Storm radar</button><button type="button" data-wx-jump="wxSkiDays">Ski days</button><button type="button" data-wx-jump="wxDaily">Daily forecast</button><button type="button" data-wx-jump="wxEvidence">Resort reports</button><button type="button" data-go="roads">Roads</button></div>
  <section class="card large-pad" id="stormTimeline" hidden><div class="wx-head"><h2>Storm radar &amp; forecast</h2><button class="btn light" type="button" id="wxHideRadar">Close radar</button></div><div id="stormRadar"></div></section>
- <details class="card large-pad storm-window" id="stormLocalCard"><summary><strong>Rain breaks near me</strong></summary><p>Track radar movement for possible 15–120 minute breaks. Your exact point stays on this page; regional radar tile requests reveal only the surrounding map area.</p><div class="op-actions"><button type="button" class="btn light" id="stormLocalUse">Use device location</button><button type="button" class="btn light" id="stormLocalRefresh">Refresh</button><button type="button" class="btn light" id="stormLocalClear">Clear location</button></div><details><summary>Enter a different private point</summary><div class="storm-fields"><label>Latitude<input type="number" id="stormLocalLat" step="any" inputmode="decimal" placeholder="38.12"></label><label>Longitude<input type="number" id="stormLocalLon" step="any" inputmode="decimal" placeholder="-122.22"></label></div><button type="button" class="btn light" id="stormLocalEnter">Check this point</button></details><div id="stormLocalResult" role="status" aria-live="polite">Choose your location to check radar.</div><div class="op-actions"><button class="btn light" type="button" id="stormRainEnable">Notify me about a Vallejo-area break (6h)</button><button class="btn light" type="button" id="stormRainDisable">Stop</button></div><p id="stormRainWatchStatus" role="status">No background rain-break watch saved.</p><p class="more">Background alerts use a fixed public central Vallejo reference, never your private point. Refreshes every five minutes while this panel is open and visible. Radar echo gaps are not guaranteed dry weather. <a href="https://radar.weather.gov/" target="_blank" rel="noopener">Official radar</a></p></details>
+ <details class="card large-pad storm-window" id="stormLocalCard"><summary><strong>Rain breaks near me</strong></summary><p>Track radar movement for possible 15–120 minute breaks. Your exact point stays on this page; regional archive-mask requests reveal only the surrounding map area.</p><div class="op-actions"><button type="button" class="btn light" id="stormLocalUse">Use device location</button><button type="button" class="btn light" id="stormLocalRefresh">Refresh</button><button type="button" class="btn light" id="stormLocalClear">Clear location</button></div><details><summary>Enter a different private point</summary><div class="storm-fields"><label>Latitude<input type="number" id="stormLocalLat" step="any" inputmode="decimal" placeholder="38.12"></label><label>Longitude<input type="number" id="stormLocalLon" step="any" inputmode="decimal" placeholder="-122.22"></label></div><button type="button" class="btn light" id="stormLocalEnter">Check this point</button></details><div id="stormLocalResult" role="status" aria-live="polite">Choose your location to check radar.</div><div class="op-actions"><button class="btn light" type="button" id="stormRainEnable">Notify me about a Vallejo-area break (6h)</button><button class="btn light" type="button" id="stormRainDisable">Stop</button></div><p id="stormRainWatchStatus" role="status">No background rain-break watch saved.</p><p class="more">Background alerts use a fixed public central Vallejo reference, never your private point. Refreshes every five minutes while this panel is open and visible. Radar echo gaps are not guaranteed dry weather. <a href="https://radar.weather.gov/" target="_blank" rel="noopener">Official radar</a></p></details>
  <div id="wxWarnings"></div>
  <section class="wx-section" aria-labelledby="briefTitle">
   <div class="wx-head"><h2 id="briefTitle">Storm watch</h2><span id="wxStamp" role="status">Checking sources…</span></div>
@@ -7424,11 +7424,12 @@ function stormProject(frames,w,h,target,now=Date.now()){
 // rendered overlay cannot distinguish from below-threshold reflectivity.
 async function stormReadRaster(at,bounds){
  const query=new URLSearchParams({at:String(at),x:String(bounds.x),y:String(bounds.y)});
- const r=await fetch('/api/storm-radar-mask?'+query,{signal:AbortSignal.timeout(25000)});
+ const r=await fetch('/api/storm-radar-mask?'+query,{signal:AbortSignal.timeout(32000)});
  if(!r.ok||!/^application\/octet-stream/i.test(r.headers.get('Content-Type')||'')||r.headers.get('X-Ridgepop-Radar-Frame')!==String(at)||r.headers.get('X-Ridgepop-Radar-Grid')!==bounds.x+','+bounds.y+',768'||r.headers.get('X-Ridgepop-Radar-Endpoint')!=='iem-indexed-mrms')throw Error('Indexed radar unavailable');
  const mask=new Uint8Array(await r.arrayBuffer());
  if(mask.length!==bounds.width*bounds.height||mask.some(v=>v>2))throw Error('Invalid indexed radar mask');
- return {at,mask};
+ let unknown=0;for(const cell of mask)if(cell===2)unknown++;
+ return {at,mask,unknown};
 }
 // Compare old predictions only with later, timestamp-matched radar imagery.
 // Exact point, pending forecasts and per-session scores remain memory-only.
@@ -7481,11 +7482,13 @@ async function stormLocalCheck(){
  stormLocalOutput('Checking three recent indexed radar archive frames…');
  try{
   const now=Date.now(),at=Math.floor((now-8*stormMinute)/(2*stormMinute))*2*stormMinute,bounds=stormTileBounds(point);
-  const frames=await Promise.all([at-20*stormMinute,at-10*stormMinute,at].map(t=>stormReadRaster(t,bounds)));
-  const receipt=stormProject(frames,bounds.width,bounds.height,bounds.point,Date.now());
+  const reads=await Promise.allSettled([at-20*stormMinute,at-10*stormMinute,at].map(t=>stormReadRaster(t,bounds)));
   if(id!==stormPointState.request)return;
+  const frames=reads.filter(r=>r.status==='fulfilled').map(r=>r.value);
+  if(frames.length!==3){stormLocalOutput('Radar archive incomplete: '+frames.length+'/3 exact frames received. No reliable projection; do not assume a dry window.');return}
+  const receipt=stormProject(frames,bounds.width,bounds.height,bounds.point,Date.now());
   stormLocalSkillUpdate(stormPointState.skill,frames,bounds.width,bounds.height,bounds.point,receipt);
-  if(!receipt)throw Error('Radar motion could not be verified');
+  if(!receipt){const fraction=Math.round(frames.reduce((n,f)=>n+f.unknown,0)/(3*bounds.width*bounds.height)*100);stormLocalOutput('No reliable radar projection. '+fraction+'% of sampled pixels across the three frames have unknown coverage. Motion or recent coverage could not be verified. Do not assume a dry window.');return}
   stormPointState.receipt=receipt;stormLocalOutput('',receipt);
  }catch{if(id===stormPointState.request)stormLocalOutput('No reliable radar projection available. Coverage may be missing, old, or changing too quickly. Transparent radar is not proof of a dry window.')}
  finally{if(id===stormPointState.request)stormPointState.busy=false}
@@ -7935,7 +7938,7 @@ function stormRadarAt(radar,px,at){
  const {bounds,motion,mask}=radar,x=Math.round(px.x-bounds.x*256-motion.dx*t),y=Math.round(px.y-bounds.y*256-motion.dy*t),radius=Math.ceil(3+Math.max(1,motion.disagreement)*t);
  if(x-radius<0||y-radius<0||x+radius>=bounds.width||y+radius>=bounds.height)return 'unknown';
  let total=0,echo=0;
- for(let j=-radius;j<=radius;j++)for(let i=-radius;i<=radius;i++)if(i*i+j*j<=radius*radius){total++;echo+=mask[(y+j)*bounds.width+x+i]}
+ for(let j=-radius;j<=radius;j++)for(let i=-radius;i<=radius;i++)if(i*i+j*j<=radius*radius){const cell=mask[(y+j)*bounds.width+x+i];if(cell!==0&&cell!==1)return 'unknown';total++;echo+=cell}
  return !echo?'no-echo':echo===total?'echo':'mixed';
 }
 function stormRadarDrive(radar,route,direction,trip){
@@ -7952,17 +7955,18 @@ function stormRadarDrive(radar,route,direction,trip){
 async function stormTripRadarLoad(){
  const result=tsq('#stormTripRadarResult');if(!result||stormTripState.radarBusy)return;
  const route=stormTripState.timing?.route||stormSelection().route,id=stormTripState.request;if(!route)return;
- stormTripState.radarBusy=true;result.textContent='Loading three regional radar mosaics…';
+ stormTripState.radarBusy=true;result.textContent='Checking three recent indexed radar archive frames…';
  try{
-  const meta=await radarMetadata(),latest=Date.parse(meta.observedAt),now=Date.now();
-  if(!Number.isFinite(latest)||now-latest>12*stormMinute||latest>now+stormMinute)throw Error('Stale radar');
-  const at=Math.floor(latest/(2*stormMinute))*2*stormMinute,mid=stormRoutePixel(route,'east',.5),bounds=stormTileBounds(mid);
-  const frames=await Promise.all([at-20*stormMinute,at-10*stormMinute,at].map(t=>stormReadRaster(t,bounds)));
+  const now=Date.now(),at=Math.floor((now-8*stormMinute)/(2*stormMinute))*2*stormMinute,mid=stormRoutePixel(route,'east',.5),bounds=stormTileBounds(mid);
+  const reads=await Promise.allSettled([at-20*stormMinute,at-10*stormMinute,at].map(t=>stormReadRaster(t,bounds)));
+  if(id!==stormTripState.request)return;
+  const frames=reads.filter(r=>r.status==='fulfilled').map(r=>r.value);
+  if(frames.length!==3)throw Error('Radar archive incomplete: '+frames.length+'/3 exact frames received.');
   const motion=stormRadarMotion(frames,bounds.width,bounds.height,Date.now());
-  if(!motion)throw Error('Unreliable motion');
+  if(!motion){const missing=Math.round(frames.reduce((n,f)=>n+f.unknown,0)/(3*bounds.width*bounds.height)*100);throw Error('Motion not verified; '+missing+'% of sampled pixels have unknown coverage.');}
   if(id!==stormTripState.request)return;
   stormTripState.radar={at,bounds,mask:frames[2].mask,motion};stormTripState.radarOffset=0;stormTripDrawRadar();
- }catch{if(id===stormTripState.request){stormTripState.radar=null;const el=tsq('#stormTripRadarResult');if(el)el.textContent='Reliable radar motion unavailable. No radar crossing estimate; use forecast comparison only.'}}
+ }catch(error){if(id===stormTripState.request){stormTripState.radar=null;const el=tsq('#stormTripRadarResult');if(el)el.textContent='Reliable radar motion unavailable. '+(/^(Radar archive incomplete:|Motion not verified;)/.test(error?.message||'')?error.message+' ':'')+'No radar crossing estimate; use forecast comparison only.'}}
  finally{if(id===stormTripState.request)stormTripState.radarBusy=false}
 }
 function stormTripDrawRadar(){
@@ -7970,17 +7974,17 @@ function stormTripDrawRadar(){
  if(!el||!radar||!trip||!route)return;
  if(Date.now()-radar.at>12*stormMinute){el.textContent='Radar is stale. Load fresh frames before reviewing a crossing.';return}
  const drive=stormRadarDrive(radar,route,direction,trip),summit=trip.rows.find(p=>['Donner Summit','Echo Summit'].includes(p.name)),combined=drive.exit&&summit&&drive.exit<=summit.at&&trip.passTiming.kind==='before'?'Projected exit precedes pass ETA; modeled wintry onset is later. Verify warnings, restrictions, and timing before travel.':drive.exit?'Projected echo exit is not enough to establish a before-snow crossing.':'Radar does not establish a crossing.';
- el.innerHTML='<p><strong>'+esc(drive.exit?'Possible projected echo exit · '+stormShort(drive.exit):drive.rows.length?'No sustained radar exit confirmed within projection':'Departure outside radar projection')+'</strong></p><p class="more">'+esc(combined)+' '+(drive.rows.length?'Radar covers approximately '+stormMin((drive.rows.at(-1).at-drive.rows[0].at)/stormMinute)+' of selected drive.':'')+'</p><canvas id="stormTripCanvas" width="768" height="768" aria-label="Schematic route with radar echo and approximate vehicle position"></canvas><div class="storm-radar-controls"><button type="button" class="btn light" id="stormTripPlay">Play</button><label>Projection time <input id="stormTripSlider" type="range" min="0" max="120" step="5" value="'+stormTripState.radarOffset+'"></label><strong id="stormTripRadarTime"></strong></div><div class="storm-legend"><span><i class="phase-rain"></i>Projected echo</span><span>● Approx. vehicle</span></div><small>Observed '+esc(dateTime(radar.at))+' · motion agreement '+Math.round(radar.motion.agreement*100)+'% (image overlap). Schematic checkpoint line; projection beyond 90 min is experimental; no radar beyond 120 min, no phase or road condition from echo. Transparent pixels are not proof of dry pavement or coverage.</small>';
+ el.innerHTML='<p><strong>'+esc(drive.exit?'Possible projected echo exit · '+stormShort(drive.exit):drive.rows.length?'No sustained radar exit confirmed within projection':'Departure outside radar projection')+'</strong></p><p class="more">'+esc(combined)+' '+(drive.rows.length?'Radar examines approximately '+stormMin((drive.rows.at(-1).at-drive.rows[0].at)/stormMinute)+' of selected drive; '+drive.rows.filter(r=>r.state==='unknown').length+'/'+drive.rows.length+' samples have unknown coverage.':'')+'</p><canvas id="stormTripCanvas" width="768" height="768" aria-label="Schematic route with radar echo and approximate vehicle position"></canvas><div class="storm-radar-controls"><button type="button" class="btn light" id="stormTripPlay">Play</button><label>Projection time <input id="stormTripSlider" type="range" min="0" max="120" step="5" value="'+stormTripState.radarOffset+'"></label><strong id="stormTripRadarTime"></strong></div><div class="storm-legend"><span><i class="phase-rain"></i>Projected echo</span><span>■ Gray: unknown coverage</span><span>■ Pale: below echo threshold</span><span>● Approx. vehicle</span></div><small>Archive frame '+esc(dateTime(radar.at))+' · motion agreement '+Math.round(radar.motion.agreement*100)+'% (image overlap). Schematic checkpoint line; projection beyond 90 min is experimental; no radar beyond 120 min, no phase or road condition from echo. Missing coverage is not a known dry window; below-threshold echo is not dry pavement.</small>';
  const canvas=tsq('#stormTripCanvas'),slider=tsq('#stormTripSlider');if(!canvas||!slider||!canvas.getContext)return;
  const ctx=canvas.getContext('2d'),base=document.createElement('canvas');base.width=radar.bounds.width;base.height=radar.bounds.height;
  const bctx=base.getContext('2d'),image=bctx.createImageData(base.width,base.height);
- for(let i=0;i<radar.mask.length;i++)if(radar.mask[i]){image.data[i*4]=26;image.data[i*4+1]=115;image.data[i*4+2]=175;image.data[i*4+3]=120}
+ for(let i=0;i<radar.mask.length;i++){const colors=radar.mask[i]===1?[26,115,175,255]:radar.mask[i]===0?[232,240,237,255]:[147,155,163,255];image.data.set(colors,i*4)}
  bctx.putImageData(image,0,0);
  const local=p=>({x:p.x-radar.bounds.x*256,y:p.y-radar.bounds.y*256});
  const draw=()=>{
   const mins=Number(slider.value),at=radar.at+mins*stormMinute,t=mins/10;stormTripState.radarOffset=mins;
   const time=tsq('#stormTripRadarTime');if(time)time.textContent=stormShort(at)+' PT'+(mins?' · projected':' · observed');
-  const w=canvas.width,h=canvas.height;ctx.fillStyle='#e8f0ed';ctx.fillRect(0,0,w,h);
+  const w=canvas.width,h=canvas.height;ctx.fillStyle='#939ba3';ctx.fillRect(0,0,w,h);
   ctx.drawImage(base,radar.motion.dx*t,radar.motion.dy*t);
   ctx.strokeStyle='#144a42';ctx.lineWidth=5;ctx.beginPath();
   route.coords.forEach((c,i)=>{const p=local(stormPixel(...c));if(i===0)ctx.moveTo(p.x,p.y);else ctx.lineTo(p.x,p.y)});ctx.stroke();
@@ -8139,7 +8143,7 @@ async function stormLoadAccuracy(){
   '<h3>Central Vallejo radar verification</h3>'+
   (d.radarHealth?'<p>'+esc(d.radarHealth.state.replace(/-/g,' ')+(d.radarHealth.checked?' · checked '+dateTime(d.radarHealth.checked):'')+(d.radarHealth.frame?' · frame '+dateTime(d.radarHealth.frame):''))+'</p>':'')+
   (d.radarHealth?.tileCheck&&Array.isArray(d.radarHealth.tileCheck.frames)?'<details><summary>Radar source tile checks · '+esc(d.radarHealth.tileCheck.completeFrames+' / '+d.radarHealth.tileCheck.requestedFrames+' complete frames')+'</summary><p>Source frame '+esc(dateTime(d.radarHealth.tileCheck.metadataAt))+'. A missing tile prevents an echo-free prediction.</p>'+d.radarHealth.tileCheck.frames.map(f=>'<p><b>'+esc(dateTime(f.at)+' · '+f.state.replace(/-/g,' '))+'</b><br><small>'+esc(f.tiles.map(t=>'Tile '+t.x+'/'+t.y+' '+t.state.replace(/-/g,' ')+(t.httpStatus?' HTTP '+t.httpStatus:'')+(t.initialHttpStatus?' · initial HTTP '+t.initialHttpStatus+(t.recovered?', retry recovered':', retry failed'):'')).join(' · '))+'</small></p>').join('')+'</details>':'')+
-  (d.radarHealth?.nativeCheck&&Array.isArray(d.radarHealth.nativeCheck.frames)?'<details><summary>Indexed radar archive · '+esc(d.radarHealth.nativeCheck.completeFrames+' / '+d.radarHealth.nativeCheck.requestedFrames+' complete frames')+'</summary><p>Source frame '+esc(dateTime(d.radarHealth.nativeCheck.referenceFrameAt??d.radarHealth.nativeCheck.metadataAt))+(d.radarHealth.nativeCheck.selection==='fixed-lag-archive'?' · fixed archive time, '+Math.round(d.radarHealth.nativeCheck.lagMinutes)+' min before check (not necessarily latest)':'')+'. Zero and missing pixels are unknown, not dry. Echo threshold: 11 dBZ.</p>'+d.radarHealth.nativeCheck.frames.map(f=>'<p><b>'+esc(dateTime(f.at)+' · '+f.state.replace(/-/g,' '))+'</b><br><small>'+esc(Object.entries(f.files||{}).map(([k,v])=>k+' '+v.state.replace(/-/g,' ')+(v.httpStatus?' HTTP '+v.httpStatus:'')).join(' · ')+(f.counts?' · '+f.counts.unknown+' unknown / '+(f.counts.unknown+f.counts.echo+f.counts.belowThreshold)+' pixels':''))+'</small></p>').join('')+'</details>':'')+
+  (d.radarHealth?.nativeCheck&&Array.isArray(d.radarHealth.nativeCheck.frames)?'<details><summary>Indexed radar archive · '+esc(d.radarHealth.nativeCheck.completeFrames+' / '+d.radarHealth.nativeCheck.requestedFrames+' complete frames')+'</summary><p>Source frame '+esc(dateTime(d.radarHealth.nativeCheck.referenceFrameAt??d.radarHealth.nativeCheck.metadataAt))+(d.radarHealth.nativeCheck.selection==='fixed-lag-archive'?' · fixed archive time, '+Math.round(d.radarHealth.nativeCheck.lagMinutes)+' min before check (not necessarily latest)':'')+'. Zero and missing pixels are unknown, not dry. Echo threshold: 11 dBZ.</p>'+d.radarHealth.nativeCheck.frames.map(f=>'<p><b>'+esc(dateTime(f.at)+' · '+f.state.replace(/-/g,' '))+'</b><br><small>'+esc(Object.entries(f.files||{}).map(([k,v])=>k+' '+v.state.replace(/-/g,' ')+(v.httpStatus?' HTTP '+v.httpStatus:'')+(v.endpoint?' · '+(v.endpoint==='iem-reliability'?'IEM reliability archive':'IEM canonical archive'):'')+(v.attempts?.length>1?' · retry after '+v.attempts[0].state.replace(/-/g,' ')+(v.attempts[0].httpStatus?' HTTP '+v.attempts[0].httpStatus:''):'')).join(' · ')+(f.counts?' · '+f.counts.unknown+' unknown / '+(f.counts.unknown+f.counts.echo+f.counts.belowThreshold)+' pixels':''))+'</small></p>').join('')+'</details>':'')+
   (Array.isArray(d.radar)&&d.radar.length?'<div class="storm-matrix-scroll"><table class="storm-matrix"><thead><tr><th>Lead</th><th>Matched / captured</th><th>Correct</th><th>False low-echo / predicted low-echo</th><th>Pending</th><th>Abstained / missing</th></tr></thead><tbody>'+d.radar.map(x=>'<tr><th>'+esc(x.lead+' min')+'</th><td>'+esc(x.matched+' / '+x.captured)+'</td><td>'+esc(String(x.correct))+'</td><td>'+esc(x.false_dry+' / '+x.predicted_dry)+'</td><td>'+esc(String(x.pending??'—'))+'</td><td>'+esc(x.abstained+' / '+x.missing)+'</td></tr>').join('')+'</tbody></table></div>':'<p>No public radar verification records yet.</p>')+
   (Array.isArray(d.radarLegacy)&&d.radarLegacy.length?'<details><summary>Previous rendered-tile radar records</summary><p>Historical records use a different coverage rule and are not pooled with the indexed-raster scores.</p>'+d.radarLegacy.map(x=>'<p>'+esc(x.lead+' min · '+x.matched+' matched / '+x.captured+' captured · '+x.abstained+' abstained')+'</p>').join('')+'</details>':'')+
   (Array.isArray(d.radarNativeLegacy)&&d.radarNativeLegacy.length?'<details><summary>Previous indexed radar records · unvalidated outcome rule</summary><p>These historical scores are not counted in current scores because unknown target pixels may have affected the outcome classification.</p>'+d.radarNativeLegacy.map(x=>'<p>'+esc(x.lead+' min · '+x.matched+' previously matched / '+x.captured+' captured · '+x.abstained+' abstained')+'</p>').join('')+'</details>':'')+
@@ -8412,9 +8416,29 @@ function renderNvCameraDetail(){
  const box=tsq('#nvCameraDetail'),c=nvCameraView.data?.cameras.find(c=>c.id===nvCameraView.selected&&c.route===nvCameraView.route);
  if(!c){box.innerHTML='<p>No camera selected. A zero listing is not evidence of no traffic or a clear road.</p>';return}
  box.innerHTML='<div class="card large-pad camera"><h3>'+esc(c.name)+'</h3><p>'+esc(c.direction?'Camera direction: '+c.direction:'Camera direction not reported')+'</p><p>'+esc(c.sourceStatus==='listed'?'Listed for public viewing; source capture time not supplied.':c.sourceStatus==='disabled'?'Marked disabled or blocked by Nevada 511.':'Source availability unknown.')+'</p><a class="textlink" href="'+esc(c.sourceURL)+'" target="_blank" rel="noopener">View camera on Nevada 511 map</a>'+(c.imageURL&&c.sourceStatus==='listed'?'<div class="filter-row"><button class="btn light" type="button" id="nvCameraImageButton">Load source image</button></div><div id="nvCameraImage"></div><p id="nvCameraImageStatus" role="status">Capture time unknown; check the source overlay if shown.</p><p class="more" data-camera-analysis role="status">Image quality check starts when you load the frame. File time is not capture time.</p>':'')+'</div>';
- const button=tsq('#nvCameraImageButton');if(button)button.onclick=()=>{
+ const button=tsq('#nvCameraImageButton');if(button)button.onclick=async()=>{
   const status=tsq('#nvCameraImageStatus'),frame=tsq('#nvCameraImage'),img=document.createElement('img');img.alt=c.name+' · Nevada 511 camera image';img.style.width='100%';img.style.maxWidth='960px';img.style.height='auto';img.style.borderRadius='10px';
-  button.disabled=true;status.textContent='Loading image from Nevada 511…';img.onload=()=>{if(img.isConnected===false)return;button.disabled=false;status.textContent='Image received. Capture time and current road surface are unverified; check the source overlay.';button.textContent='Reload source image'};img.onerror=()=>{if(img.isConnected===false)return;button.disabled=false;status.textContent='Image unavailable. Try the Nevada 511 map link. Current conditions remain unknown.';img.remove();button.textContent='Retry source image'};frame.replaceChildren(img);if(typeof cameraInterpreter!=='undefined'&&cameraInterpreter?.sample&&img.dataset){img.dataset.frame=c.imageURL;cameraInterpreter.sample(img)}else img.src=c.imageURL;
+  const analysis=box.querySelector?.('[data-camera-analysis]');let objectURL=null;
+  button.disabled=true;status.textContent='Checking image from Nevada 511…';if(analysis)analysis.textContent='Checking image format and file time…';frame.replaceChildren(img);
+  try{
+   const r=await fetch('/api/nevada-camera-image?id='+encodeURIComponent(c.id),{credentials:'omit',cache:'no-store',signal:AbortSignal.timeout(35000)});
+   if(img.isConnected===false)return;
+   const state=r.headers.get('X-Ridgepop-Camera-State');
+   if(!r.ok||state!=='jpeg-received'||r.headers.get('X-Ridgepop-Camera-ID')!==c.id||!/^image\/jpeg(?:;|$)/i.test(r.headers.get('Content-Type')||'')){
+    status.textContent=state==='unverified-format'?'Nevada 511 returned a non-JPEG image (possibly an unavailable-image graphic). Camera view unverified; use the official map.':state==='directory-unavailable'?'Camera directory unavailable or stale. Camera view unverified; use the official map.':'Image unavailable or unverified. Try the Nevada 511 map link. Current conditions remain unknown.';
+    img.remove();button.textContent='Retry source image';if(analysis)analysis.textContent='No usable source image; image quality and capture time unknown.';return;
+   }
+   const blob=await r.blob();if(!blob.size||blob.size>3000000)throw Error('Invalid byte count');
+   if(img.isConnected===false)return;objectURL=URL.createObjectURL(blob);img.src=objectURL;await img.decode();
+   if(img.isConnected===false)return;
+   if(img.naturalWidth!==Number(r.headers.get('X-Ridgepop-Camera-Width'))||img.naturalHeight!==Number(r.headers.get('X-Ridgepop-Camera-Height')))throw Error('Image dimensions changed');
+   const received=r.headers.get('X-Ridgepop-Camera-Received');
+   status.textContent='JPEG image received'+(Number.isFinite(Date.parse(received))?' '+dateTime(received):'')+'. Capture time and current road surface are unverified; check the source overlay.';
+   if(analysis)analysis.textContent=typeof cameraInterpreter!=='undefined'&&cameraInterpreter?.inspectImage?cameraInterpreter.inspectImage(img,c.imageURL,r.headers.get('Last-Modified')):'Image quality analysis unavailable. File time is not capture time.';
+   button.textContent='Reload source image';
+  }catch{
+   if(img.isConnected===false)return;status.textContent='Image unavailable or failed to decode. Try the Nevada 511 map link. Current conditions remain unknown.';img.remove();button.textContent='Retry source image';if(analysis)analysis.textContent='No usable source image; capture time unknown.';
+  }finally{if(objectURL)URL.revokeObjectURL(objectURL);button.disabled=false}
  };
 }
 function renderNvCameraOptions(){

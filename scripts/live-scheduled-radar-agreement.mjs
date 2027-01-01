@@ -61,8 +61,9 @@ export async function compareScheduledNativeRadar(health,{fetcher=fetch,now=Date
    for(const ext of ['wld','png']){
     const expected=frame.files[ext],limit=ext==='wld'?128:2097152;
     if(expected?.state!=='read'||!/^[0-9a-f]{64}$/.test(expected.sha256||''))throw Error('invalid receipt');
-    const r=await fetcher(base+'.'+ext,{redirect:'manual',cache:'no-store',signal:AbortSignal.timeout(15000),headers:{Accept:ext==='png'?'image/png':'text/plain, application/octet-stream, */*'}});
-    const file=row.files[ext]={httpStatus:r.status,expected:expected.sha256};
+    const endpoint=expected.endpoint??'iem-archive',target=nativeRadarArchiveTarget(frame.at,now,endpoint);if(!target)throw Error('unrecognized endpoint');
+    const r=await fetcher(target+'.'+ext,{redirect:'manual',cache:'no-store',signal:AbortSignal.timeout(15000),headers:{Accept:ext==='png'?'image/png':'text/plain, application/octet-stream, */*'}});
+    const file=row.files[ext]={endpoint,httpStatus:r.status,expected:expected.sha256};
     if([401,403,429].includes(r.status))denied=true;
     if(!r.ok||Number(r.headers.get('content-length')||0)>limit||ext==='png'&&!/^image\/png(?:;|$)/i.test(r.headers.get('content-type')||''))throw Error('source unavailable');
     raw[ext]=new Uint8Array(await r.arrayBuffer());if(raw[ext].length>limit)throw Error('source size');

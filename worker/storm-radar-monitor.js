@@ -190,7 +190,7 @@ export async function capturePublicRadarTiles(db,read,now=Date.now(),fetcher=fet
 // Fixed-lag selection uses the documented archive filename's valid UTC
 // time, not a claim about the publisher's latest frame. No metadata call is
 // required for this job. A missing exact file fails closed without guessing
-// another time or retrying a refused request.
+// another time or retrying a refused request; bounded transient recovery uses the same file.
 export function publicRadarArchiveTime(now){
  return Number.isSafeInteger(now)&&now>=30*publicRadarMinute?Math.floor((now-8*publicRadarMinute)/(2*publicRadarMinute))*2*publicRadarMinute:null;
 }
@@ -198,8 +198,9 @@ export async function capturePublicRadar(db,now=Date.now(),fetcher=fetch){
  const latest=publicRadarArchiveTime(now);
  if(latest===null)return radarHealth(db,Date.now(),{state:'invalid-schedule-time',windows:[]});
  const nativeCheck={source:'iem-indexed-mrms',selection:'fixed-lag-archive',referenceFrameAt:latest,requestedAt:now,lagMinutes:(now-latest)/publicRadarMinute,requestedFrames:3,completeFrames:0,thresholdDbz:11,zeroIsUnknown:true,frames:[]},frames=[];
+ const recovery={remaining:3};
  for(const at of [latest-20*publicRadarMinute,latest-10*publicRadarMinute,latest]){
-  const result=await readNativeRadarFrame(at,now,fetcher);nativeCheck.frames.push(result.details);
+  const result=await readNativeRadarFrame(at,now,fetcher,undefined,recovery);nativeCheck.frames.push(result.details);
   if(!result.frame)return radarHealth(db,now,{state:'native-raster-unavailable',windows:[],nativeCheck});
   frames.push(result.frame);nativeCheck.completeFrames++;
  }
