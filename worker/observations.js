@@ -166,8 +166,32 @@ export async function fetchMountainForecasts(fetchJSON,db=null,now=Date.now()){
   const mapping=mappings[i].value;report.pointZoneMapping=mapping;report.forecastZone=mapping.zone.split('/').at(-1);
   const saved=async()=>narrativePrior((await savedRows)[i]?.results?.[0],s,now);
   let feature;
-  try{feature=await read(forecastSource)}catch{
+  // The first period of an NWS narrative is rolling; request revalidation on
+  // the exact source rather than silently extending or trimming the published time.
+  try{feature=await fetchJSON(forecastSource,true)}catch{
    const prior=await saved();return {...report,unavailable:true,forecastRead:'transport-unavailable',...(prior?{priorForecast:prior}:{})};
+  }
+  const prior=await saved();
+  const exactFeature=value=>{
+   const f=value?.properties,clock=Date.parse(f?.updateTime);
+   return !!f&&Array.isArray(f.periods)&&Number.isFinite(clock)&&clock<=now+300000&&
+    !['gridId','gridX','gridY'].some((k,i)=>f[k]!=null&&f[k]!==[s.office,s.x,s.y][i])&&
+    (!value.geometry||gridForecastPage(value,s));
+  };
+  // If an upstream cache returns an older issue, try the exact endpoint once
+  // more. Only a valid, non-regressing issue can escape the prior-only state.
+  const firstIssue=Date.parse(feature?.properties?.updateTime);
+  let revalidation=null;
+  if(prior&&exactFeature(feature)&&firstIssue<Date.parse(prior.issuedAt)){
+   revalidation={initialIssue:feature.properties.updateTime};
+   try{
+    const candidate=await fetchJSON(forecastSource,true);
+    revalidation.returnedIssue=candidate?.properties?.updateTime??null;
+    if(exactFeature(candidate)&&(!!candidate.geometry||[candidate.properties.gridId,candidate.properties.gridX,candidate.properties.gridY].every((v,i)=>v===[s.office,s.x,s.y][i]))&&Date.parse(candidate.properties.updateTime)>=Date.parse(prior.issuedAt)&&candidate.properties.periods.some(p=>p&&Date.parse(p.startTime)<Date.parse(p.endTime)&&Date.parse(p.endTime)>now&&(typeof p.detailedForecast==='string'||typeof p.shortForecast==='string'))){
+     feature=candidate;revalidation.recovered=true;
+    }else revalidation.recovered=false;
+   }catch{revalidation.recovered=false;revalidation.unavailable=true}
+   report.revalidation=revalidation;
   }
   const f=feature?.properties,issue=Date.parse(f?.updateTime),e=f?.elevation;
   if(!f||!Array.isArray(f.periods)||!Number.isFinite(issue)||issue>now+300000||['gridId','gridX','gridY'].some((k,i)=>f[k]!=null&&f[k]!==[s.office,s.x,s.y][i]))return {...report,unavailable:true,forecastRead:'grid-unverified'};
@@ -176,7 +200,6 @@ export async function fetchMountainForecasts(fetchJSON,db=null,now=Date.now()){
   const gridElevationFt=e?.unitCode==='wmoUnit:m'&&Number.isFinite(e.value)&&e.value>0?Math.round(e.value/0.3048):e?.unitCode==='wmoUnit:ft'&&Number.isFinite(e.value)&&e.value>0?Math.round(e.value):null;
   const periods=f.periods.filter(p=>p&&Number.isFinite(Date.parse(p.startTime))&&Date.parse(p.startTime)<Date.parse(p.endTime)&&Date.parse(p.endTime)>now&&(typeof p.detailedForecast==='string'||typeof p.shortForecast==='string')).slice(0,14).map(({name,startTime,endTime,temperature,temperatureUnit,windSpeed,windDirection,shortForecast,detailedForecast})=>({name,startTime,endTime,temperature,temperatureUnit,windSpeed,windDirection,shortForecast,detailedForecast}));
   if(!periods.length)return {...report,unavailable:true,forecastRead:'grid-unverified'};
-  const prior=await saved();
   if(prior&&Date.parse(prior.issuedAt)>issue)return {...report,unavailable:true,forecastRead:'older-issue-returned',returnedIssue:f.updateTime,priorForecast:prior};
   const exactGrid=!!feature.geometry||[f.gridId,f.gridX,f.gridY].every((v,i)=>v===[s.office,s.x,s.y][i]);
   if(db&&exactGrid&&gridElevationFt>0&&issue<=now&&now-issue<=12*3600000&&(!prior||issue>Date.parse(prior.issuedAt))){
@@ -185,7 +208,7 @@ export async function fetchMountainForecasts(fetchJSON,db=null,now=Date.now()){
     ON CONFLICT(cache_key) DO UPDATE SET payload=excluded.payload,observed=excluded.observed
     WHERE excluded.observed>evidence_cache.observed`).bind(narrativeCacheKey(s),JSON.stringify(record),new Date(issue).toISOString()));
   }
-  return {...report,elevation:gridElevationFt,gridElevationFt,issuedAt:f.updateTime,stale:now-issue>12*3600000,forecastRead:'direct',periods};
+  return {...report,elevation:gridElevationFt,gridElevationFt,issuedAt:f.updateTime,...(Number.isFinite(Date.parse(f.generatedAt))&&Date.parse(f.generatedAt)<=now+300000?{generatedAt:f.generatedAt}:{}),stale:now-issue>12*3600000,forecastRead:'direct',periods};
  }));
  await savedRows;
  await lookupZone.flush();
