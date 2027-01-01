@@ -84,7 +84,7 @@ export function compareAlternatePavement(app,sources,now=Date.now()){
  for(const [key,source] of Object.entries(sources)){
   const feed=app?.[key],sourceRows=source?.rows,rows=[],seen=new Set();
   if(!(sourceRows instanceof Map)||!feed||feed.unavailable!==false){
-   sourceResults[key]={status:'unavailable',sourceAvailable:sourceRows instanceof Map,appAvailable:feed?.unavailable===false,rows};continue;
+   sourceResults[key]={status:'unavailable',sourceAvailable:sourceRows instanceof Map,appAvailable:feed?.unavailable===false,...(source?.check?{sourceCheck:source.check}:{}),rows};continue;
   }
   for(const r of array(feed.rows)){
    const s=sourceRows.get(r.id),p=array(app.points).find(p=>p.stationId===r.id||p.key==='rwis:'+r.id);
@@ -105,7 +105,7 @@ export function compareAlternatePavement(app,sources,now=Date.now()){
   }
   for(const s of sourceRows.values())if(!seen.has(s.id))rows.push({id:s.id,sourceAt:new Date(s.ms).toISOString(),state:'missing-app-row'});
   const matched=rows.filter(r=>['matched-source','withheld-confirmed'].includes(r.state)).length;
-  sourceResults[key]={status:rows.length&&matched===rows.length?'listing-agreement-verified':'listing-agreement-incomplete',matched,total:rows.length,sourceRows:sourceRows.size,sourceCandidateStations:[...sourceRows.values()].filter(r=>r.values.length&&recent(r.ms,now,30)).length,withheld:rows.filter(r=>r.state==='withheld-confirmed').length,rows};
+  sourceResults[key]={status:rows.length&&matched===rows.length?'listing-agreement-verified':'listing-agreement-incomplete',...(source?.check?{sourceCheck:source.check}:{}),matched,total:rows.length,sourceRows:sourceRows.size,sourceCandidateStations:[...sourceRows.values()].filter(r=>r.values.length&&recent(r.ms,now,30)).length,withheld:rows.filter(r=>r.state==='withheld-confirmed').length,rows};
  }
  const verified=Object.values(sourceResults).filter(r=>r.status==='listing-agreement-verified').length;
  const primaryCoverageConsistent=Number.isFinite(appAt)&&Math.abs(now-appAt)<=300000&&app?.coverage?.current===primaryCurrent;
@@ -127,7 +127,7 @@ function madisURL(){
 }
 export async function checkLivePavementAlternates({fetcher=fetch,origin=ORIGIN,clock=Date.now}={}){
  const compare=async()=>{
- const read=async(url,json)=>{const r=await fetcher(url,{signal:AbortSignal.timeout(25000)});if(!r.ok)throw Error('HTTP '+r.status);return json?r.json():r.text()};
+ const read=async(url,json)=>{const r=await fetcher(url,{signal:AbortSignal.timeout(25000),cache:'no-store',headers:{'Cache-Control':'no-cache','User-Agent':'RidgepopAudit/1.0 (https://ridgepop.com)',Accept:json?'application/json':url.includes('/rwis.py')?'text/csv, application/octet-stream, */*':'text/html, text/plain, */*'}});if(!r.ok)throw Error('HTTP '+r.status);return json?r.json():r.text()};
  const app=await read(origin+'/api/pavement',true);
  const now=clock(),appAt=Date.parse(app.retrievedAt);
  // Reconstruct only trusted URLs; never execute an arbitrary app-supplied URL.
@@ -138,7 +138,14 @@ export async function checkLivePavementAlternates({fetcher=fetch,origin=ORIGIN,c
  const archive=app.backup?.source===archiveOne?archiveOne:archiveThree;
  const tasks=[['backup',archive,false,independentArchive],['currentMirror',currentURL,true,independentCurrent],['madis',madisURL(),false,independentMadis]];
  const results=await Promise.all(tasks.map(async([key,url,json,parse])=>{
-  try{return [key,{rows:parse(await read(url,json),end)}]}catch(e){return [key,{error:String(e.message)}]}
+  let raw;
+  try{raw=await read(url,json)}catch(e){
+   if(e?.name==='SyntaxError')return [key,{check:{source:url,checkedAt:new Date(clock()).toISOString(),state:'report-invalid'}}];
+   const status=String(e?.message||'').match(/^HTTP ([45]\d{2})$/);
+   return [key,{check:{source:url,checkedAt:new Date(clock()).toISOString(),state:'source-unavailable',transportFailure:status?'http-status':e?.name==='TimeoutError'?'timeout':e?.name==='AbortError'?'aborted':'network-error',...(status?{httpStatus:Number(status[1])}:{})}}];
+  }
+  const checkedAt=new Date(clock()).toISOString();
+  try{return [key,{rows:parse(raw,end),check:{source:url,checkedAt,state:'listing-read'}}]}catch{return [key,{check:{source:url,checkedAt,state:'report-invalid'}}]}
  }));
  const r=compareAlternatePavement(app,Object.fromEntries(results),end);
  r.sourceWindows={archive:archive===archiveOne?'60 minutes':'180 minutes'};
@@ -148,7 +155,12 @@ export async function checkLivePavementAlternates({fetcher=fetch,origin=ORIGIN,c
  // listing remains incomplete; retry only transport or moving source clocks.
  const first=await compare();
  if(first.status==='alternate-listing-agreement-verified')return first;
- const retry=Object.values(first.sources).some(s=>s.status==='unavailable'||s.rows.some(r=>r.state==='different-source-clock'));
+ const checks=Object.values(first.sources);
+ // Access denial and rate limits are real blockers; do not run a whole
+ // second multi-source request sweep through such a response.
+ const denied=checks.some(s=>[401,403,429].includes(s.sourceCheck?.httpStatus));
+ const transient=s=>s.sourceCheck?.state==='source-unavailable'&&(!s.sourceCheck.httpStatus||[500,502,503,504,520].includes(s.sourceCheck.httpStatus));
+ const retry=!denied&&checks.some(s=>s.status==='unavailable'&&(s.sourceAvailable||transient(s))||s.rows.some(r=>r.state==='different-source-clock'));
  if(!retry)return first;
  const second=await compare();
  return {...second,attempts:[first,{...second}]};

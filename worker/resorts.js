@@ -195,6 +195,27 @@ export function resortOperationsReceipt(id,r){
  }
  return Object.keys(out).length?out:null;
 }
+// Direct reread of the exact Vail resource, bypassing the shared reader's
+// short lease. The caller supplies a bounded no-cache transport.
+export async function refreshLegacyVailOperation(id,read){
+ if(!['heavenly','kirkwood','northstar'].includes(id))return null;
+ const source=RESORTS[id].liftSource;let raw;
+ const receipt=await readResortReport(async()=>{raw=await read(source);return raw},html=>parseLiftFeed(html,id));
+ if(!receipt.ok)return {id,source,lift:{ok:false,check:receipt.check}};
+ const lift={ok:true,...receipt.report,observedAt:receipt.observedAt,check:receipt.check};
+ const officialNotice=id==='northstar'?null:vailOfficialNotice(raw,id,receipt.observedAt);
+ let relay=null;
+ if(id==='northstar')try{relay={ok:true,source,posts:parseNorthstarNotices(typeof raw==='string'?raw:raw.text)}}catch{relay={ok:false,error:'Official operations feed unavailable'}};
+ return {id,source,lift,...(officialNotice?{officialNotice}:{}),...(relay?{relay}:{})};
+}
+// Bounded receipt for the monitor summary and its public diagnostic.
+export function resortRollbackReceipt(c){
+ if(!c||!['recovered','still-older','same-issue-dispute','unverified'].includes(c.state))return null;
+ const clocks=['firstIssuedAt','firstObservedAt','previousIssuedAt','checkedAt','returnedIssuedAt','returnedObservedAt'];
+ const out={state:c.state};
+ for(const k of clocks)out[k]=operationsClock(c[k]);
+ return out.firstIssuedAt&&out.firstObservedAt&&out.previousIssuedAt&&out.checkedAt?out:null;
+}
 export async function fetchResortData(fetchText,now=new Date(),readSource=null,loadSharedReceipts=null){
  const observedAt=now.toISOString(),read=url=>readSource?readSource(url):fetchText(url);
  const resorts=await Promise.all(Object.entries(RESORTS).map(async([id,c])=>{
@@ -259,14 +280,34 @@ function packPublicPosts(meta,entries){
  return cache;
 }
 const recentPublicPostsSQL="SELECT * FROM road_events WHERE road=? AND kind IN ('operations-post','operations-baseline') ORDER BY COALESCE(published,time) DESC LIMIT 100";
-export async function recordResortData(env,result,cfg){
- const db=env.DB,resorts=result.resorts.filter(r=>RESORTS[r.id]),keys=new Set();
+export async function recordResortData(env,result,cfg,refreshOlder=null){
+ const db=env.DB;let resorts=result.resorts.filter(r=>RESORTS[r.id]);const keys=new Set();
  for(const r of resorts){const key='resort:'+r.id;keys.add(key);keys.add(key+':relay');for(const p of r.relay?.posts||[])if(p.snapshot)keys.add(key+':snapshot:'+(p.snapshotKey||p.categories.join(',')))}
  if(!keys.size)return {changes:0,failed:[],comparisonComplete:false};
  // Primary-key seeks are independent of retained history size. One JSON bind
  // also keeps large feeds below D1's bound-parameter limit.
  const prior=await rsRows(db,'SELECT * FROM road_state WHERE road IN (SELECT value FROM json_each(?))',JSON.stringify([...keys]));
  const states=new Map(prior.map(s=>[s.road,s])),statements=[],candidates=[],failed=[],relayUpdates=new Map(),cacheEntries=new Map(),seedResorts=[],sourceChecks={},operationsSourceChecks={};let changes=0;
+ // A successful scheduled source read can still be an older publisher copy.
+ // Revalidate only that exact Vail URL once, based on the genuine stored
+ // publication clock, not on wall-clock age or a different source's report.
+ // Keep a failed attempt as explicitly unverified; never send stale alerts.
+ if(refreshOlder)resorts=await Promise.all(resorts.map(async r=>{
+  if(!['heavenly','kirkwood','northstar'].includes(r.id)||!r.lift?.ok||r.lift.check?.state!=='report-read')return r;
+  const row=states.get('resort:'+r.id);let previous;try{previous=JSON.parse(row?.report)}catch{return r}
+  const firstAt=r.lift.observedAt||r.observedAt,first=Date.parse(firstAt),firstIssue=Date.parse(r.lift.issuedAt),floor=Date.parse(previous?.issuedAt),previousObserved=Date.parse(row?.observed);
+  if(![first,firstIssue,floor,previousObserved].every(Number.isFinite)||first<previousObserved||floor>first+300000||firstIssue>=floor)return r;
+  let next=null;try{next=await refreshOlder(r.id)}catch{}
+  const l=next?.lift,at=Date.parse(l?.observedAt),issue=Date.parse(l?.issuedAt),checked=l?.check?.checkedAt;
+  const exact=next?.id===r.id&&next.source===RESORTS[r.id].liftSource&&l?.ok===true&&l.check?.state==='report-read'&&Array.isArray(l.lifts)&&l.lifts.length>0&&Number.isFinite(at)&&Number.isFinite(issue)&&Date.parse(checked)===at&&at>first&&at-first<=60000&&at<=Date.now()+60000&&at>previousObserved&&issue<=at+60000&&at-issue<=24*3600000;
+  const conflicting=exact&&issue===floor&&(liftFacts(previous.lifts)!==liftFacts(l.lifts)||JSON.stringify(previous.terrain??null)!==JSON.stringify(l.terrain??null));
+  const recovered=exact&&issue>=floor&&!conflicting;
+  const rollback=resortRollbackReceipt({state:recovered?'recovered':conflicting?'same-issue-dispute':exact&&issue<floor?'still-older':'unverified',firstIssuedAt:r.lift.issuedAt,firstObservedAt:firstAt,previousIssuedAt:previous.issuedAt,checkedAt:operationsClock(checked)||new Date().toISOString(),returnedIssuedAt:exact?l.issuedAt:null,returnedObservedAt:exact?l.observedAt:null});
+  if(!recovered)return {...r,lift:{...r.lift,check:{...r.lift.check,rollback}}};
+  // Northstar's notices must belong to the same newly read page as its
+  // lifts. Other resorts' independently read mailing-list clocks remain.
+  return {...r,lift:{...l,check:{...l.check,rollback}},...(r.id==='northstar'?{observedAt:l.observedAt,relay:next.relay||{ok:false,error:'Official operations feed unavailable'}}:{officialNotice:next.officialNotice||{source:next.source,checkedAt:l.observedAt,state:'page-unverified'}})};
+ }));
  // A first observation, a recovered gap, or an older cached lift response
  // cannot establish that nothing changed between two complete checks.
  const compared=new Set();

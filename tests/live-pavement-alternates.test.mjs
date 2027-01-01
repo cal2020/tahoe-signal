@@ -53,3 +53,33 @@ test('Live audit reconstructs an exact narrower official archive window and pres
  assert.deepEqual(requested,['2026-12-31T21:10Z','2026-12-31T21:10Z']);
  assert.equal(r.sourceWindows.archive,'60 minutes');
 });
+
+test('live alternate audit preserves safe exact transport receipts and does not repeat a denied or throttled source',async()=>{
+ for(const status of [403,429]){
+  let appCalls=0,sourceCalls=0;
+  const fetcher=async(url,opts)=>{
+   const s=String(url);if(s.endsWith('/api/pavement')){appCalls++;return Response.json(app())}
+   sourceCalls++;assert.equal(opts.cache,'no-store');
+   if(s.includes('/rwis.py'))return new Response('denied',{status});
+   if(s.includes('/currents.json'))return Response.json({data:[current]});
+   return new Response(madis(mrow()));
+  };
+  const r=await checkLivePavementAlternates({fetcher,origin:'https://example.invalid',clock:()=>now});
+  assert.equal(r.status,'alternate-listing-agreement-incomplete');assert.equal(appCalls,1);assert.equal(sourceCalls,3);
+  assert.equal(r.sources.backup.sourceCheck.transportFailure,'http-status');assert.equal(r.sources.backup.sourceCheck.httpStatus,status);
+  assert.match(r.sources.backup.sourceCheck.source,/mesonet\.agron\.iastate\.edu\/cgi-bin\/request\/rwis\.py/);
+  assert.equal(r.sources.currentMirror.sourceCheck.state,'listing-read');
+ }
+});
+test('live alternate audit keeps transient source failure before fresh exact comparison',async()=>{
+ let attempts=0;
+ const f=async url=>{
+  const s=String(url);if(s.endsWith('/api/pavement')){attempts++;return Response.json(app())}
+  if(s.includes('/rwis.py'))return attempts===1?new Response('unavailable',{status:503}):new Response(h+'\n'+csv());
+  if(s.includes('/currents.json'))return Response.json({data:[current]});
+  return new Response(madis(mrow()));
+ };
+ const r=await checkLivePavementAlternates({fetcher:f,origin:'https://example.invalid',clock:()=>now});
+ assert.equal(r.status,'alternate-listing-agreement-verified');assert.equal(attempts,2);
+ assert.equal(r.attempts[0].sources.backup.sourceCheck.httpStatus,503);assert.equal(r.attempts[1].sources.backup.sourceCheck.state,'listing-read');
+});
