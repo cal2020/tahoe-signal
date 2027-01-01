@@ -64,8 +64,12 @@ test('Today separates CA and NV constraints and keeps exact posted signs availab
  assert.match(html,/<p>[^<]*SR-207 NB at Kingsbury[^<]*Direction disputed: sign name Northbound; 511 direction Southbound[^<]*12:58 AM[^<]*<\/p>/);
  assert.match(html,/Earlier closure · current unknown: NV-431/);
  assert.match(html,/href="https:\/\/www.nvroads.com\/messagesigns"/);
- assert.match(note,/SR-207 CLOSED AT SUMMIT/);
- assert.doesNotMatch(note,/SR-207 NB at Kingsbury|12:58 AM|sign name Northbound/);
+ assert.match(note,/Possible Nevada blockage · passage unverified: NV-207/);
+ assert.match(note,/Earlier closure · current unknown: NV-431/);
+ assert.match(note,/1 Nevada route with a caution notice · 1 with posted signs · not confirmation of current restrictions/);
+ assert.match(note,/Full directional road reports/);
+ assert.doesNotMatch(note,/SR-207 CLOSED AT SUMMIT|SR-207 NB at Kingsbury|12:58 AM|sign name Northbound/);
+ assert.match(html,/SR-207 CLOSED AT SUMMIT/);
  assert.match(html,/Unrestricted passage remains unverified/);
  assert.match(source,/<div id="statusBanner" class="status-banner">/);
  assert.match(source,/@media\(max-width:640px\)\{\.today-road-groups\{grid-template-columns:minmax\(0,1fr\)/);
