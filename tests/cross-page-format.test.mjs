@@ -107,3 +107,22 @@ test('California summary leads with current closures and retains partial restric
  assert.match(html,/class="scope-chip closure[^"]*" data-road="89"/);
  assert.match(source,/#roadScopeGrid \.scope-chip\.partial-coverage\{border-style:dashed/);
 });
+
+test('partial California route cards keep current restrictions and prior uncertainty compact',async()=>{
+ const a=page({now});await a.settle();
+ const report=['Prior restriction unverified. Check Caltrans before travel.',
+  'Current checkpoint · R-2 · East · Fred\'s Place · observed Jan 1, 1:02 PM PT',
+  'Current checkpoint · R-3 · West · Meyers · observed Jan 1, 1:02 PM PT',
+  'Current highway bulletin · Caltrans bulletin as of Jan 1, 1:03 PM PT',
+  ...Array.from({length:22},(_,i)=>'Prior restriction unverified · MAX · East · Checkpoint '+i)].join('\n');
+ const r={id:'50',status:'unavailable',currentRestrictionStatus:'chains',controlGap:true,report,fetchedAt:now};
+ const compact=a.run('roadCardReport('+JSON.stringify(r)+')');
+ assert.match(compact,/R-3.*Meyers/);
+ assert.match(compact,/Prior restriction unverified\. Confirm passage with Caltrans\./);
+ assert.match(compact,/24 more report lines in the full report/);
+ assert.doesNotMatch(compact,/Checkpoint 21/);
+ const preview=a.run('routeTile('+JSON.stringify(r)+')');
+ assert.match(preview,/24 more report lines in full report/);
+ assert.match(a.run('roadEvidence('+JSON.stringify(r)+')'),/Checkpoint 21/);
+ assert.match(source,/state\.roadFilter==='restrictions'&&\(r\.controlGap\|\|/);
+});
