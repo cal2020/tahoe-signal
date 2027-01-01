@@ -2275,11 +2275,11 @@ function alternatePavementStatus(feed){
  return '';
 }
 async function recoverStationArchive(data,request=fetch,now=Date.now()){
- if(!data||window.tahoePublicCopy||data.backup?.rows?.length||alternatePavementBlocked(data))return;
+ if(!data||window.tahoePublicCopy||data.backup?.rows?.length||data.backup?.checks?.at(-1)?.state==='report-invalid'||data.backup?.browserCheck||alternatePavementBlocked(data))return;
  const source=archiveURL(now);
  try{
   const response=await request(source,{credentials:'omit',redirect:'error',referrerPolicy:'no-referrer',signal:AbortSignal.timeout(9000)});
-  if(!response.ok){data.backup={...data.backup,browserCheck:{state:'source-unavailable',httpStatus:response.status,checkedAt:new Date(now).toISOString()}};return}
+  if(!response.ok){data.backup={rows:[],source,unavailable:true,...data.backup,browserCheck:{state:'source-unavailable',httpStatus:response.status,checkedAt:new Date(now).toISOString()}};return}
   const rows=parseArchive(await response.text(),data.points||[],now);
   if(rows.length)data.backup={...data.backup,rows,source,unavailable:false,browser:true,browserCheck:{state:'report-read',checkedAt:new Date(now).toISOString()}};
  }catch{}
@@ -2320,10 +2320,10 @@ function browserCurrentProbes(body,points,now,roster=browserPavementRoster){
 }
 const browserCurrentIEM='https://mesonet.agron.iastate.edu/api/1/currents.json?network=CA_RWIS';
 async function recoverCurrentMirror(data,request=fetch,now=Date.now()){
- if(!data||window.tahoePublicCopy||data.currentMirror?.unavailable===false||!mapFresh(data.retrievedAt,30)||alternatePavementBlocked(data))return;
+ if(!data||window.tahoePublicCopy||data.currentMirror?.unavailable===false||!mapFresh(data.retrievedAt,30)||data.currentMirror?.checks?.at(-1)?.state==='report-invalid'||data.currentMirror?.browserCheck||alternatePavementBlocked(data))return;
  try{
   const response=await request(browserCurrentIEM,{credentials:'omit',redirect:'error',referrerPolicy:'no-referrer',signal:AbortSignal.timeout(9000)});
-  if(!response.ok){data.currentMirror={...data.currentMirror,browserCheck:{state:'source-unavailable',httpStatus:response.status,checkedAt:new Date(now).toISOString()}};return}
+  if(!response.ok){data.currentMirror={rows:[],source:browserCurrentIEM,unavailable:true,...data.currentMirror,browserCheck:{state:'source-unavailable',httpStatus:response.status,checkedAt:new Date(now).toISOString()}};return}
   const rows=browserCurrentProbes(await response.json(),data.points||[],now);
   data.currentMirror={...data.currentMirror,rows,source:browserCurrentIEM,unavailable:false,browser:true,checkedAt:new Date(now).toISOString(),browserCheck:{state:'report-read',checkedAt:new Date(now).toISOString()}};
  }catch{}
@@ -2339,7 +2339,7 @@ function pavementArchive(data){
  const secondary=data.backup||{unavailable:true,rows:[]};
  const exportLink='<p><a class="textlink" href="'+esc(archiveURL(Date.now()))+'" target="_blank" rel="noopener noreferrer">Download Sierra station CSV · last 3 hours</a><br><small>Raw archive · may include failed probes. Do not use it to infer traction.</small></p>';
  const lines=(secondary.rows||[]).map(r=>'<p data-refresh-anchor="station-'+esc(r.key||r.id||r.name)+'"><strong>'+esc(r.name)+'</strong> · '+esc(dateTime(r.observedAt))+' · '+esc(r.samples.map(v=>v.condition+' '+v.surfaceF+'°F').join(' / ')||'Withheld')+' · '+esc(r.reason)+(r.hardwareFaultAt?' · Last Caltrans fault '+esc(dateTime(r.hardwareFaultAt)):'')+'</p>');
- return ((!lines.length||secondary.unavailable)?exportLink:'')+'<details id="pavementArchiveReadings"><summary>California station archive · '+(secondary.unavailable?'unavailable'+(alternatePavementStatus(secondary)?' · '+esc(alternatePavementStatus(secondary)):''):lines.length+' stations'+(secondary.browser?' · direct read':''))+'</summary><p>Iowa Environmental Mesonet republishes Caltrans observations without all instrument quality flags. These are historical comparisons only. Ambiguous freezing-point readings and known faults are withheld.</p>'+lines.join('')+'<a class="textlink" href="https://mesonet.agron.iastate.edu/request/rwis/fe.phtml" target="_blank" rel="noopener">IEM station data</a></details>';
+ return ((!lines.length||secondary.unavailable)?exportLink:'')+'<details id="pavementArchiveReadings"><summary>California station archive · '+(secondary.unavailable?'unavailable':lines.length+' stations'+(secondary.browser?' · direct read':''))+(alternatePavementStatus(secondary)?' · '+esc(alternatePavementStatus(secondary)):'')+'</summary><p>Iowa Environmental Mesonet republishes Caltrans observations without all instrument quality flags. These are historical comparisons only. Ambiguous freezing-point readings and known faults are withheld.</p>'+lines.join('')+'<a class="textlink" href="https://mesonet.agron.iastate.edu/request/rwis/fe.phtml" target="_blank" rel="noopener">IEM station data</a></details>';
 }
 function madisPavementMarkup(data,failed=false){
  const d=data?.madis;if(!d)return '';

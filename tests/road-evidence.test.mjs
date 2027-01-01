@@ -984,6 +984,12 @@ test('browser pavement fallback honors server denial or throttle rather than ret
  await p.run('recoverStationArchive(window.sample,()=>{window.calls++;return new Response("",{status:429})})');
  await p.run('recoverCurrentMirror(window.sample,()=>{window.calls++;return new Response("",{status:200})})');
  assert.equal(p.run('window.calls'),1);assert.equal(p.run('window.sample.backup.browserCheck.httpStatus'),429);
+ p.run('window.sample={retrievedAt:new Date(Date.now()).toISOString(),points:[],backup:{rows:[],unavailable:true,checks:[{state:"report-invalid"}]},currentMirror:{rows:[],unavailable:true,checks:[{state:"report-invalid"}]}};window.calls=0');
+ await p.run('recoverStationArchive(window.sample,()=>{window.calls++;return new Response("",{status:200})})');
+ await p.run('recoverCurrentMirror(window.sample,()=>{window.calls++;return new Response("",{status:200})})');
+ assert.equal(p.run('window.calls'),0);
+ p.run('window.sample={backup:{rows:[],unavailable:false,checks:[{state:"report-read",count:0},{state:"source-unavailable",httpStatus:429}]}}');
+ assert.match(p.run('pavementArchive(window.sample)'),/0 stations · Provider rate limit/);
 });
 test('newer out-of-service declaration does not count an earlier active station as confirmed in service',async()=>{
  const r=CA_PAVEMENT_ROSTER.find(p=>p.stationId==='CD043');
