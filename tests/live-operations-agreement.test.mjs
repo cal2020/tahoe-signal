@@ -145,3 +145,30 @@ test('independent operation comparison discloses bounded HTTP cache age but neve
  assert.ok(reads.some(x=>x.host==='www.kirkwood.com'&&x.accept==='text/html'));
  assert.doesNotMatch(JSON.stringify(r.attempts),/secret|private-header/);
 });
+
+test('bounded complete repeat reconciles a real differently timed Vail trail open-to-closed transition without hiding the first comparison',async()=>{
+ const newer='2026-12-31T14:45:00.000Z',sourceNew=raw.northstar.replace('07:44:28.0000000','07:45:00.0000000');
+ for(const mode of ['recovered','rollback','same-clock','inconsistent-count']){
+  let attempts=0,northstarReads=0,delays=[];
+  const result=await checkLiveOperationsAgreement({fetcher:async url=>{
+   const p=new URL(url);let v;
+   if(p.pathname==='/api/lift-terrain'){
+    attempts++;const app=make(),n=app.reports.find(r=>r.id==='northstar');
+    if(attempts===1){n.terrain.trails[0].status='Open';n.terrain.open=1;n.terrain.closed=0;
+     if(mode==='same-clock')n.issuedAt=newer;
+     if(mode==='inconsistent-count')n.terrain.closed=1;
+    }else if(mode!=='rollback')n.issuedAt=newer;
+    v=JSON.stringify(app);
+   }else v=p.hostname==='www.kirkwood.com'?raw.kirkwood:p.hostname==='www.skiheavenly.com'?raw.heavenly:p.hostname==='www.northstarcalifornia.com'?(++northstarReads>=2&&mode==='rollback'?raw.northstar:sourceNew):p.hostname==='v4.mtnfeed.com'?JSON.stringify({resortIds:[61],bearerToken:'fixture-only'}):p.hostname==='mtnpowder.com'?JSON.stringify(raw.pal):p.pathname==='/snow-report/'?raw.roseHTML:raw.roseXML;
+   return {ok:true,text:async()=>v};
+  },clock:()=>now,wait:async ms=>delays.push(ms)});
+  const first=result.attempts[0].areas.find(a=>a.id==='northstar');
+  assert.equal(first.valuesMatch,false);
+  assert.equal(first.state,mode==='same-clock'?'listing-mismatch':'different-source-issue');
+  assert.ok(first.issues.some(x=>x.kind==='trail'&&x.field==='status'&&x.sourceValue==='Closed'&&x.appValue==='Open'));
+  if(mode==='same-clock'||mode==='inconsistent-count'){assert.equal(attempts,1);assert.deepEqual(delays,[]);assert.equal(result.status,'operations-listing-agreement-incomplete');continue}
+  assert.equal(attempts,2);assert.deepEqual(delays,[31000]);assert.equal(result.attempts.length,2);
+  if(mode==='recovered'){assert.equal(result.status,'operations-listing-agreement-verified');assert.equal(result.areas.find(x=>x.id==='northstar').sourceAt,newer)}
+  else{assert.equal(result.status,'operations-listing-agreement-incomplete');assert.equal(result.areas.find(x=>x.id==='northstar').state,'regressed-within-audit')}
+ }
+});

@@ -111,6 +111,41 @@ function checkpointComparison(sampled,clean,runsTruncated){
   return {road,state:clean&&!runsTruncated&&!missing&&!truncated&&matched.size>0&&latest?.complete?'compared':'unverified',checkedAt:latest?roadHourIso(latest.checkedAt):null,matched:matched.size,conflicts,changes:events.length,events:events.slice(-checkpointChangeLimit),truncated};
  });
 }
+// Diagnose why combined road comparisons are incomplete, using only the
+// already archived public source flags. These receipts are not road status
+// or proof of unchanged conditions between observations.
+function roadGapReasons(run,road){
+ if(!['ok','partial'].includes(run.status))return ['poll-unverified'];
+ const fact=run.routeChecks?.[road];
+ const gaps=[];
+ if(!fact||fact.sourceMissing===true||fact.sourceMissing===1)gaps.push('route-evidence-missing');
+ else if(road.startsWith('nv:')){
+  if(fact.restrictionsIncomplete!==false&&fact.restrictionsIncomplete!==0)gaps.push('nv-restrictions');
+  if(fact.incidentCovered!==true&&fact.incidentCovered!==1)gaps.push('nv-incidents');
+ }else{
+  if(!fact.bulletinAt||!Number.isFinite(roadHourTime(fact.bulletinAt)))gaps.push('ca-bulletin');
+  if(!road.startsWith('return:')&&fact.pointsVerified!==true&&fact.pointsVerified!==1)gaps.push('ca-checkpoints');
+  if(fact.chpCovered!==true&&fact.chpCovered!==1)gaps.push('chp-incidents');
+  if(fact.conflict===true||fact.conflict===1)gaps.push('restriction-conflict');
+ }
+ if(run.missing?.includes(road))gaps.push('route-unavailable');
+ if(!gaps.length&&(run.incomplete?.includes(road)||fact?.incomplete===true||fact?.incomplete===1))gaps.push('unresolved-restriction');
+ return gaps.length?gaps:['coverage-not-verified'];
+}
+function roadGapReceipt(sampled,road,covered){
+ const reasons=new Map();let gapChecks=0;
+ for(const run of sampled){
+  if(covered(run,road))continue;
+  gapChecks++;
+  for(const reason of roadGapReasons(run,road)){
+   const p=reasons.get(reason)||{reason,checks:0,lastAt:null};
+   p.checks++;
+   if(Number.isFinite(run.end))p.lastAt=roadHourIso(run.end);
+   reasons.set(reason,p);
+  }
+ }
+ return {gapChecks,gaps:[...reasons.values()]};
+}
 export function compareHourlyRoadHistory(runs,events,previousCheckedAt,checkedAt,{runsTruncated=false,eventsTruncated=false}={}){
  const p=roadHourTime(previousCheckedAt),c=roadHourTime(checkedAt);
  if(!Number.isFinite(p)||!Number.isFinite(c)||c<=p||c-p>2*3600000)return roadHourEmpty(previousCheckedAt,checkedAt,'baseline-missing');
@@ -132,9 +167,9 @@ export function compareHourlyRoadHistory(runs,events,previousCheckedAt,checkedAt
  const orderedEvents=valid.sort((a,b)=>roadHourTime(a.time)-roadHourTime(b.time)||a.id.localeCompare(b.id)).slice(0,roadHourEventLimit).map(roadHourEventReceipt);
  const rows=roadHourIds.map(road=>{
   const comparable=clean&&!truncated&&sampled.every(r=>covered(r,road));
-  return {road,state:comparable?'compared':'unverified',changes:orderedEvents.filter(e=>e.road===road).length};
+  return {road,state:comparable?'compared':'unverified',changes:orderedEvents.filter(e=>e.road===road).length,...roadGapReceipt(sampled,road,covered)};
  });
- return {state:rows.every(r=>r.state==='compared')?'compared':'partial',previousCheckedAt,checkedAt,from:prior.finished,through:current.finished,checkCount:sampled.length,changes:orderedEvents.length,truncated,rows,events:orderedEvents,outboundChp:outboundComparison(sampled,clean,truncated),checkpointComparison:checkpointComparison(sampled,clean,runsTruncated)};
+ return {state:rows.every(r=>r.state==='compared')?'compared':'partial',previousCheckedAt,checkedAt,from:prior.finished,through:current.finished,checkCount:sampled.length,changes:orderedEvents.length,truncated,pollContinuity:clean?'verified':'unverified',rows,events:orderedEvents,outboundChp:outboundComparison(sampled,clean,truncated),checkpointComparison:checkpointComparison(sampled,clean,runsTruncated)};
 }
 
 // Project route coverage and bounded checkpoint receipts from existing run
@@ -150,6 +185,7 @@ export async function readHourlyRoadHistory(db,previousCheckedAt,checkedAt){
   const [r,e]=await db.batch([
    db.prepare(`SELECT id,started,finished,status,json_extract(${valid},'$.unavailableRoads') AS missing,json_extract(${valid},'$.incomplete') AS incomplete,
     json_extract(${valid},'$.coverage.checkpointsAt') AS checkpointAt,
+    (SELECT json_group_object(key,json_object('sourceMissing',json_extract(value,'$.sourceMissing'),'bulletinAt',json_extract(value,'$.bulletinAt'),'pointsVerified',json_extract(value,'$.pointsVerified'),'chpCovered',json_extract(value,'$.chpCovered'),'conflict',json_extract(value,'$.conflict'),'incomplete',json_extract(value,'$.incomplete'),'restrictionsIncomplete',json_extract(value,'$.restrictionsIncomplete'),'incidentCovered',json_extract(value,'$.incidentCovered'))) FROM json_each(${valid},'$.coverage.byRoad')) AS routeChecks,
     (SELECT json_group_object(key,json_object('verified',json_extract(value,'$.pointsVerified'),'rows',json_extract(value,'$.checkpointReceipts'))) FROM json_each(${valid},'$.coverage.byRoad') WHERE key IN ('80','50','88','89','267','28')) AS checkpoints,
     json_extract(${valid},'$.coverage.byRoad."return:80".eastboundChp') AS eastbound80,
     json_extract(${valid},'$.coverage.byRoad."return:50".eastboundChp') AS eastbound50,
@@ -162,6 +198,6 @@ export async function readHourlyRoadHistory(db,previousCheckedAt,checkedAt){
   ]);
   const runs=roadHourArray(r.results),events=roadHourArray(e.results);
   const read=v=>{try{return JSON.parse(v)}catch{return null}};
-  return compareHourlyRoadHistory(runs.slice(0,roadHourRunLimit).map(v=>({...v,missing:roadHourParseArray(v.missing),incomplete:v.incomplete==null?[]:roadHourParseArray(v.incomplete),verifiedRoads:roadHourParseArray(v.verifiedRoads),checkpoints:read(v.checkpoints),outboundChp:{'return:80':read(v.eastbound80),'return:50':read(v.eastbound50)}})),events.slice(0,roadHourEventLimit),previousCheckedAt,checkedAt,{runsTruncated:runs.length>roadHourRunLimit,eventsTruncated:events.length>roadHourEventLimit});
+  return compareHourlyRoadHistory(runs.slice(0,roadHourRunLimit).map(v=>({...v,missing:roadHourParseArray(v.missing),incomplete:v.incomplete==null?[]:roadHourParseArray(v.incomplete),verifiedRoads:roadHourParseArray(v.verifiedRoads),checkpoints:read(v.checkpoints),routeChecks:read(v.routeChecks),outboundChp:{'return:80':read(v.eastbound80),'return:50':read(v.eastbound50)}})),events.slice(0,roadHourEventLimit),previousCheckedAt,checkedAt,{runsTruncated:runs.length>roadHourRunLimit,eventsTruncated:events.length>roadHourEventLimit});
  }catch{return roadHourEmpty(previousCheckedAt,checkedAt,'unavailable')}
 }

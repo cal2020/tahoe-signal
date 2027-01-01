@@ -131,3 +131,35 @@ test('independent Caltrans checkpoint trajectories preserve exact direction and 
  db.sql.prepare('UPDATE monitor_runs SET detail=? WHERE id=?').run(JSON.stringify(d),run.id);
  const partial=(await readHourlyRoadHistory(db,prior,check)).checkpointComparison[0];assert.equal(partial.state,'unverified');assert.equal(partial.changes,1);assert.ok(partial.conflicts>0);assert.ok(partial.events.every(e=>e.to!=='R-0'));
 });
+
+test('hourly gap receipt identifies each archived road source independently without widening comparison or creating alerts',async()=>{
+ const db=fixture();
+ const road='80',nv='nv:SR-431';
+ for(const i of [3,4,5]){
+  const run=db.sql.prepare('SELECT * FROM monitor_runs WHERE id=?').get('run-'+i),d=JSON.parse(run.detail);
+  if(i===3||i===4)d.coverage.byRoad[road].chpCovered=false;
+  if(i===4)d.coverage.byRoad[road].bulletinAt=null;
+  if(i===5)d.coverage.byRoad[road].conflict=true;
+  if(i===3){d.coverage.byRoad[nv].restrictionsIncomplete=true;d.coverage.byRoad[nv].incidentCovered=false;d.unavailableRoads.push(nv)}
+  db.sql.prepare('UPDATE monitor_runs SET status=?,detail=? WHERE id=?').run('partial',JSON.stringify(d),run.id);
+ }
+ change(db,'event','80','2026-12-31T20:50:50.000Z','chains','closure','R-2 · East · Donner Summit','ROAD CLOSED · East · Donner Summit');
+ const h=await readHourlyRoadHistory(db,prior,check);
+ assert.equal(h.pollContinuity,'verified');assert.equal(h.state,'partial');assert.equal(h.checkCount,13);assert.equal(h.changes,1);
+ const ca=h.rows.find(v=>v.road===road),nevada=h.rows.find(v=>v.road===nv);
+ assert.equal(ca.state,'unverified');assert.equal(ca.gapChecks,3);
+ assert.deepEqual(ca.gaps.map(g=>[g.reason,g.checks]),[['chp-incidents',2],['ca-bulletin',1],['restriction-conflict',1]]);
+ assert.equal(ca.gaps[0].lastAt,'2026-12-31T20:27:10.000Z');
+ assert.equal(nevada.gapChecks,1);assert.deepEqual(nevada.gaps.map(g=>g.reason),['nv-restrictions','nv-incidents','route-unavailable']);
+ assert.equal(h.rows.find(v=>v.road==='267').state,'compared');assert.equal(h.rows.find(v=>v.road==='267').gapChecks,0);
+ assert.equal(db.sql.prepare('SELECT COUNT(*) n FROM email_outbox').get().n,0);
+ const p=page({now:check});await p.settle();
+ const html=p.run('wxHourlyRoadHistory({roadHistory:'+JSON.stringify(h)+'},true)');
+ assert.match(html,/Why these corridor comparisons are incomplete/);
+ assert.match(html,/3\/13 archived checks with a route coverage gap/);
+ assert.match(html,/CHP incident coverage unverified<\/span><b>2\/13/);
+ assert.match(html,/Nevada 511 restrictions unverified<\/span><b>1\/13/);
+ assert.match(html,/These counts describe the archived hour, not the current road status/);
+ assert.ok(html.indexOf('East · Donner Summit')<html.indexOf('Why these corridor comparisons'));
+ assert.doesNotMatch(html,/No changes in this road-control/);
+});

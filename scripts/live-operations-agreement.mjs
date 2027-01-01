@@ -166,6 +166,22 @@ export function compareOperations(raw,app,now=Date.now()){
  const extras=reports.filter(r=>!ids.includes(r.id)).map(r=>r.id),matched=result.filter(x=>x.state==='matched-source').length;
  return {status:matched===ids.length&&!extras.length&&recent(app?.retrievedAt,now,600000)?'operations-listing-agreement-verified':'operations-listing-agreement-incomplete',scope:'Dated named lift and trail listings only; different issue times, stale reports, closure decisions and ski access remain distinct.',checkedAt:new Date(now).toISOString(),matched,total:ids.length,currentMatched:result.filter(x=>x.state==='matched-source'&&x.sourceCurrent&&x.appCurrent).length,extras,areas:result};
 }
+// The Jan 1 Northstar source comparison straddled a genuine trail
+// open/closed transition. Permit the same bounded complete recheck as a
+// clock-only difference, but only for intact Vail inventories with known
+// trail status transitions and exactly matching changes in terrain counts.
+// Never retry same-issue disagreements or malformed/missing records.
+function vailTrailTransition(a){
+ if(!Object.hasOwn(vail,a.id)||a.state!=='different-source-issue'||!a.sourceCurrent||!a.appCurrent||!a.issueDifferenceMs)return false;
+ const issues=asArray(a.issues),trails=issues.filter(x=>x.kind==='trail'&&x.field==='status'&&x.state==='value-mismatch');
+ if(!trails.length||new Set(trails.map(x=>x.id)).size!==trails.length)return false;
+ if(trails.some(x=>!['Open','Closed'].includes(x.sourceValue)||!['Open','Closed'].includes(x.appValue)||x.sourceValue===x.appValue))return false;
+ const open=trails.reduce((n,x)=>n+(x.sourceValue==='Open'?1:-1),0),delta={open,closed:-open};
+ const counts=issues.filter(x=>x.kind==='terrain count'&&x.state==='value-mismatch');
+ if(issues.length!==trails.length+counts.length||new Set(counts.map(x=>x.field)).size!==counts.length)return false;
+ return counts.every(x=>Object.hasOwn(delta,x.field)&&Number.isSafeInteger(x.sourceValue)&&Number.isSafeInteger(x.appValue)&&x.sourceValue>=0&&x.appValue>=0&&x.sourceValue-x.appValue===delta[x.field])&&
+  Object.entries(delta).every(([field,n])=>n===0?!counts.some(x=>x.field===field):counts.some(x=>x.field===field));
+}
 export async function checkLiveOperationsAgreement({fetcher=fetch,origin=ROOT,clock=Date.now,wait=ms=>new Promise(resolve=>setTimeout(resolve,ms))}={}){
  let sourceReceipts=[];
  const read=async(url,label)=>{
@@ -179,8 +195,9 @@ export async function checkLiveOperationsAgreement({fetcher=fetch,origin=ROOT,cl
  const parsed=s=>{try{return JSON.parse(s)}catch{return null}};
  async function readPal(){const c=parsed(await read('https://v4.mtnfeed.com/resorts/palisades-tahoe.json','palisades-configuration'));if(!c?.resortIds?.includes(61)||!c.bearerToken)return null;const u=new URL('https://mtnpowder.com/feed/v3.json');u.searchParams.set('bearer_token',c.bearerToken);u.searchParams.append('resortId[]','61');return parsed(await read(u.href,'palisades-operations'))}
  // The publisher can issue a new timestamp between two otherwise identical
- // listings. Retry the entire independent pair once, only for clock-only
- // disagreement. Never combine observations across attempts or use tolerance.
+ // listings. Retry the entire independent pair once for a clock-only
+ // disagreement or an exactly reconciled Vail trail transition across distinct
+ // issue clocks. Never combine observations across attempts or use tolerance.
  const attempts=[];let result;
  for(let attempt=0;attempt<2;attempt++){
   sourceReceipts=[];
@@ -208,8 +225,8 @@ export async function checkLiveOperationsAgreement({fetcher=fetch,origin=ROOT,cl
     status:matched===ids.length&&result.status==='operations-listing-agreement-verified'?'operations-listing-agreement-verified':'operations-listing-agreement-incomplete'};
   }
   attempts.push({checkedAt:result.checkedAt,status:result.status,matched:result.matched,currentMatched:result.currentMatched,extras:result.extras,areas:result.areas,sourceReceipts:sourceReceipts.slice().sort((a,b)=>a.label.localeCompare(b.label))});
-  const clockOnly=!result.extras.length&&result.areas.some(a=>['different-source-issue','older-response'].includes(a.state))&&result.areas.every(a=>a.state==='matched-source'||(a.valuesMatch===true&&a.sourceCurrent&&(a.state==='different-source-issue'&&a.appCurrent||a.state==='older-response'&&Number.isFinite(Date.parse(a.newerIssuedAt)))));
-  if(!clockOnly)break;
+  const recheck=!result.extras.length&&result.areas.some(a=>['different-source-issue','older-response'].includes(a.state))&&result.areas.every(a=>a.state==='matched-source'||vailTrailTransition(a)||(a.valuesMatch===true&&a.sourceCurrent&&(a.state==='different-source-issue'&&a.appCurrent||a.state==='older-response'&&Number.isFinite(Date.parse(a.newerIssuedAt)))));
+  if(!recheck)break;
   // Give the already observed shared success receipt its full 30-second
   // lease to expire before the single complete repeat. This also works on
   // deployed older builds. Do not retry conflicts or access failures.
