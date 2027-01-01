@@ -1,3 +1,4 @@
+import {fetchRegionalAvalanche,regionalAvalancheReceipt} from './avalanche-center.js';
 import {mountainWeatherSnapshot,compareMountainWeather} from './mountain-weather-revisions.js';
 import {SNOW_FORECAST_GRIDS,uniqueSnowIntervals} from './observations.js';
 import {fetchStormBrief,stormSources,stormDiscussion,stormWindows,stormProviderIntervals} from './storms.js';
@@ -413,11 +414,12 @@ async function forecastReadPoints(db,fetchJSON,now,points,discussions,fetchText=
 }
 
 export async function fetchForecastBand(db,fetchJSON,band='upper',now=Date.now(),fetchText=null){
- const [result,sources]=await Promise.all([
+ const [result,sources,avalancheCenter]=await Promise.all([
   forecastReadPoints(db,fetchJSON,now,forecastPoints(band),band==='upper',fetchText),
-  band==='upper'?stormSources(fetchJSON,fetchText,now):{}
+  band==='upper'?stormSources(fetchJSON,fetchText,now):{},
+  band==='upper'?fetchRegionalAvalanche(fetchJSON,forecastBands.flatMap(forecastPoints),now):null
  ]);
- return {...result,...sources,band,comparison:comparableSnowRanges(result.reports,now)};
+ return {...result,...sources,...(avalancheCenter?{avalancheCenter}:{}),band,comparison:comparableSnowRanges(result.reports,now)};
 }
 
 // One point per one-minute monitor tick. Three distinct rotation slots
@@ -525,6 +527,9 @@ export async function captureForecastSweep(db,fetchJSON,now=Date.now(),slot=now,
  let prior=null;try{const row=await db?.prepare('SELECT payload FROM evidence_cache WHERE cache_key=?').bind(key).first();prior=row?JSON.parse(row.payload):null}catch{}
  // Independent failure domains: a grid failure cannot skip the discussion.
  const regional=office?stormDiscussion(office,fetchJSON,now):null;
+ // One independent regional listing per full 18-target rotation, never one
+ // request per target or a change to the NWS warning result.
+ const avalanche=band==='upper'&&point.id==='kirkwood'?fetchRegionalAvalanche(fetchJSON,forecastBands.flatMap(forecastPoints),now):null;
  let weatherSnapshot=null;
  let result={id:point.id,band,issuedAt:null,events:0,state:'unavailable',gridState:'unavailable',warningState:'unavailable',pointState:'unavailable',pointIssuedAt:null,checkedAt,snowAlerts:[]};
  try{
@@ -548,6 +553,7 @@ export async function captureForecastSweep(db,fetchJSON,now=Date.now(),slot=now,
   const d=await regional;
   const old=prior?.discussion;result.discussion=discussionComparison(d,old?.office===office?old:null);
  }
+ if(avalanche)result.regionalAvalanche=await avalanche;
  result.mountainWeatherSnapshot=weatherSnapshot;
  result.mountainWeatherComparison=compareMountainWeather(weatherSnapshot,prior?.mountainWeatherSnapshot,prior?.mountainWeatherComparison,checkedAt);
  const comparison=compareSweepSnowAlerts(result,prior);result.snowAlertComparison={state:comparison.state,previousCheckedAt:comparison.previousCheckedAt,changes:comparison.changes};result.recentSnowAlertChanges=comparison.recent;result.snowAlertConflicts=comparison.conflicts;
@@ -565,7 +571,7 @@ export async function latestForecastSweep(db,now=Date.now()){
   const targets=forecastBands.flatMap(band=>forecastPoints(band).map(p=>{
    const r=rows.find(r=>r.id===p.id&&r.band===band),at=Date.parse(r?.checkedAt);
    if(!r)return {id:p.id,band,state:'missing',gridState:'missing',warningState:'missing',pointState:'missing'};
-   const {discussion,mountainWeatherSnapshot,...target}=r,stale=!Number.isFinite(at)||at>now+60000||now-at>30*60000;
+   const {discussion,mountainWeatherSnapshot,regionalAvalanche,...target}=r,stale=!Number.isFinite(at)||at>now+60000||now-at>30*60000;
    // Legacy partial receipts did not record the failing dimension. Only a
    // legacy complete check proves all three; never guess which source failed.
    const dimension=key=>stale?'stale':target[key]??(r.state==='ok'?'ok':key==='gridState'&&r.state==='disputed'?'disputed':'not-recorded');
@@ -586,6 +592,7 @@ export async function latestForecastSweep(db,now=Date.now()){
    rawGridArchiveCount:targets.filter(r=>r.rawGridArchive?.state==='retained').length,
    gridCount:targets.filter(r=>r.gridState==='ok').length,warningCount:targets.filter(r=>r.warningState==='ok').length,pointCount:targets.filter(r=>r.pointState==='ok').length,
    snowAlertTargetCount:targets.filter(r=>currentSweepSnowAlerts(r,now).length).length,
-   discussions,discussionCount:discussions.filter(d=>d.state==='reported').length};
+   discussions,discussionCount:discussions.filter(d=>d.state==='reported').length,
+   regionalAvalanche:regionalAvalancheReceipt(rows.find(r=>r.id==='kirkwood'&&r.band==='upper')?.regionalAvalanche,now)};
  }catch{return null}
 }

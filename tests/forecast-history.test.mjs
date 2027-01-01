@@ -51,15 +51,15 @@ test('server original survives out-of-order issues, repeated fetches and another
  assert.equal(base.reports[0].history[0].original,null);assert.equal(base.reports[0].events[0].eventRange,null);
 });
 test('monitor rotation covers every band, prunes expired data and a D1 outage leaves forecasts available',async()=>{
- const db=database(),seen=new Set();
+ const db=database(),seen=new Set();let avalancheReads=0;
  const expires=at(-46*24);
  db.sql.prepare('INSERT INTO evidence_cache VALUES(?,?,?)').run('forecast:heavenly:base:REV/35/81/8268:issue:'+expires,'{}',expires);
  for(let i=0;i<18;i++){
   let calls=0,afd=0;
-  const r=await captureForecastSweep(db,url=>{if(url.includes('/products/types/AFD/'))afd++;else calls++;return feed()(url)},now+i*60000);
+  const r=await captureForecastSweep(db,url=>{if(url.includes('/products/types/AFD/'))afd++;else if(url==='https://api.avalanche.org/v2/public/products/map-layer/SAC')avalancheReads++;else calls++;return feed()(url)},now+i*60000);
   assert.equal(r.state,'ok');assert.ok(calls<=4);assert.ok(afd<=1);seen.add(r.id+r.band);
  }
- assert.equal(seen.size,18);const status=await latestForecastSweep(db,now+18*60000);assert.equal(status.count,18);assert.equal(status.rawGridArchiveCount,18);assert.equal((await latestForecastSweep(db,now+61*60000)).count,0);assert.equal(db.sql.prepare('SELECT * FROM evidence_cache WHERE observed=?').get(expires),undefined);
+ assert.equal(seen.size,18);assert.equal(avalancheReads,1);const status=await latestForecastSweep(db,now+18*60000);assert.equal(status.count,18);assert.equal(status.rawGridArchiveCount,18);assert.equal((await latestForecastSweep(db,now+61*60000)).count,0);assert.equal(db.sql.prepare('SELECT * FROM evidence_cache WHERE observed=?').get(expires),undefined);
  const out=await fetchForecastBand({prepare(){throw Error('storage')}} ,feed(),'mid',now);
  assert.equal(out.historyAvailable,false);assert.equal(out.reports[0].full.inches,2);
 });
