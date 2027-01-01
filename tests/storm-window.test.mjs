@@ -538,3 +538,36 @@ test('W04 multi-summit trip timing lists every highway summit in travel order an
  assert.match(r.nvHtml,/No verified Nevada segment duration/);
  assert.doesNotMatch(r.nvHtml,/No matching current Caltrans segment time available/);
 });
+
+test('W08/W12 named route, swap, estimate and horizon persist across refresh but stale results and in-page watches never restore',()=>{
+ const a=page({now:new Date(now).toISOString()});
+ const fire=(p,id,type)=>p.elements.get(id).handlers[type].forEach(fn=>fn());
+ a.elements.get('stormOrigin').value='Mt. Rose ski area';fire(a,'stormOrigin','change');
+ a.elements.get('stormDestination').value='Reno';fire(a,'stormDestination','change');
+ a.elements.get('stormDuration').value='55';fire(a,'stormDuration','input');
+ a.elements.get('stormHorizon').value='12';fire(a,'stormHorizon','change');
+ a.run("stormTripState.results=[{test:'stale result'}];stormTripState.watch=true;stormTripState.radar={test:'stale radar'}");
+ const stored=Object.fromEntries(a.storage),prefs=JSON.parse(stored['ts-stormTripSelection-v1']);
+ assert.deepEqual(prefs,{origin:'Mt. Rose ski area',destination:'Reno',duration:55,horizon:12});
+ const b=page({now:new Date(now+5*minute).toISOString(),stored});
+ assert.equal(b.elements.get('stormOrigin').value,'Mt. Rose ski area');assert.equal(b.elements.get('stormDestination').value,'Reno');
+ assert.equal(b.elements.get('stormDuration').value,'55');assert.equal(b.elements.get('stormHorizon').value,'12');
+ assert.deepEqual(plain(b.run('stormSelection().route.names')),['Mt. Rose ski area','SR-431 Bulls Eye','South Reno','Reno']);
+ assert.match(b.elements.get('stormRouteResult').textContent,/Saved route and estimate restored.*Compare departures for current data/);
+ assert.equal(b.run('stormTripState.results'),null);assert.equal(b.run('stormTripState.watch'),false);assert.equal(b.run('stormTripState.radar'),null);
+ fire(b,'stormSwap','click');const c=page({now:new Date(now+6*minute).toISOString(),stored:Object.fromEntries(b.storage)});
+ assert.deepEqual(plain(c.run('stormSelection().route.names')),['Reno','South Reno','SR-431 Bulls Eye','Mt. Rose ski area']);
+ assert.equal(c.elements.get('stormDuration').value,'55');
+ c.elements.get('stormDuration').value='';fire(c,'stormDuration','input');
+ const d=page({stored:Object.fromEntries(c.storage)});assert.equal(d.elements.get('stormDuration').value,'');
+ assert.match(d.elements.get('stormRouteResult').textContent,/Enter a drive estimate/);
+});
+
+test('route restore validates preferences and rejects malformed, unsupported or unrecognized inputs without stale output',()=>{
+ for(const bad of [{origin:'Unknown place',destination:'Reno',horizon:6,duration:40},{origin:'Reno',destination:'Mt. Rose ski area',horizon:99,duration:55},{origin:'Reno',destination:'Mt. Rose ski area',horizon:6,duration:721},{origin:'Reno',destination:'Mt. Rose ski area',horizon:6,duration:'55'},null]){
+  const p=page({stored:{'ts-stormTripSelection-v1':JSON.stringify(bad)}});
+  assert.equal(p.elements.get('stormOrigin').value,'Vallejo');assert.equal(p.elements.get('stormDestination').value,'Tahoe City');assert.equal(p.run('stormTripState.results'),null);
+ }
+ const equal=page({stored:{'ts-stormTripSelection-v1':JSON.stringify({origin:'Reno',destination:'Reno',duration:55,horizon:6})}});
+ assert.equal(equal.run('stormSelection().route'),null);assert.match(equal.elements.get('stormRouteResult').textContent,/choose different start and destination/);
+});
