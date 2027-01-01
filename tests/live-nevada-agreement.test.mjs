@@ -173,3 +173,22 @@ test('source listing count must not include displaced closure records, even when
  g.inventoryCoverage.listed=2;r=compareNevada(segments,[row],app,now);
  assert.equal(r.status,'nevada-listing-agreement-incomplete');assert.match(r.issues.join(' '),/Latest listing\/retained inventory mismatch SR-431/);
 });
+
+test('independent Nevada audit pauses both public-list hosts on access denial and does not confuse missing inventory with zero listings',async()=>{
+ for(const status of [401,403,429,451]){
+  const seen=[];
+  const reader=nevadaAuditReader(async url=>{const u=new URL(url);seen.push(u);return u.hostname==='ridgepop.com'?{ok:true,json:async()=>({app:true})}:{ok:false,status}});
+  const result=await reader.official('RoadConditions','Reno');
+  assert.equal(result.rows,null);assert.equal(result.host,null);assert.equal(reader.blocked().httpStatus,status);
+  assert.equal((await reader.official('WeatherStations','')).rows,null);
+  assert.equal(seen.length,1);assert.equal(seen[0].hostname,'www.nvroads.com');
+  assert.deepEqual(await reader.read('https://ridgepop.com/api/nevada-roads'),{app:true});
+  assert.equal(seen.length,2);assert.equal(reader.failures[0].reason,'http-'+status);
+  assert.equal(reader.failures[1].reason,'provider-access-paused');
+ }
+ const {checkLiveNevadaAgreement}=await import('../scripts/live-nevada-agreement.mjs');
+ const result=await checkLiveNevadaAgreement({fetcher:async url=>new URL(url).hostname==='ridgepop.com'?{ok:true,json:async()=>make()}:{ok:false,status:403},clock:()=>now});
+ assert.equal(result.status,'nevada-listing-agreement-incomplete');
+ assert.equal(result.segmentsTotal,null);assert.equal(result.closuresTotal,null);assert.equal(result.groupCounts['SR-88'].listed,null);
+ assert.equal(result.accessBlocked.httpStatus,403);
+});

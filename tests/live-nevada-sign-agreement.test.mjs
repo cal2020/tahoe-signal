@@ -38,3 +38,17 @@ test('the independent statewide directory catches NV-88 messages absent from ali
  delete a.approach88;
  assert.equal(compareNevadaSigns(s,a,now).status,'nevada-sign-listing-incomplete');
 });
+
+test('a denied sign directory does not trigger another full audit or a same-provider mirror, and counts remain unknown',async()=>{
+ const {checkLiveNevadaSignAgreement}=await import('../scripts/live-nevada-sign-agreement.mjs');
+ for(const status of [403,429]){
+  const calls=[];
+  const r=await checkLiveNevadaSignAgreement({clock:()=>now,fetcher:async url=>{const u=new URL(url);calls.push(u);return u.hostname==='ridgepop.com'?{ok:true,json:async()=>app()}:{ok:false,status}}});
+  assert.equal(r.status,'nevada-sign-listing-incomplete');assert.equal(r.accessBlocked.httpStatus,status);
+  assert.equal(r.total,null);assert.equal(r.groups['SR-88'].qualifying,null);
+  assert.equal(r.firstAttempt,undefined);
+  assert.equal(calls.filter(u=>u.hostname==='ridgepop.com').length,1);
+  assert.equal(calls.filter(u=>u.hostname==='www.nvroads.com').length,10);
+  assert.ok(calls.every(u=>u.hostname!=='prod-nv.ibi511.com'));
+ }
+});

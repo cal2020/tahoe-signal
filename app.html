@@ -2171,12 +2171,17 @@ function nvRecentNotices(group,failed){
  if(failed||group?.unavailable)return [];
  return (group?.segments||[]).filter(r=>!nvUnknown(r)&&!nvStale(r)&&[r.status,...r.secondary||[]].some(t=>nvClosed(t)||nvChains(t))).sort((a,b)=>Date.parse(b.observedAt)-Date.parse(a.observedAt));
 }
+function nvPublicAccessText(block){
+ const status=block?.httpStatus;
+ if(![401,403,429,451].includes(status))return '';
+ return status===429?'Nevada 511 rate-limited this check (HTTP 429). Further public list requests paused.':'Nevada 511 denied this check (HTTP '+status+'). Further public list requests paused.';
+}
 function signMarkup(g,failed){
  const report=g?.signs,link='<a href="https://www.nvroads.com/messagesigns" target="_blank" rel="noopener">Nevada 511 signs</a>';
  const current=!failed&&report?.unavailable===false&&mapFresh(report.checkedAt,15)&&Date.parse(report.checkedAt)<=Date.now();
  const qualified88=g?.route!=='SR-88'||Array.isArray(report?.queries)&&report.queries.length===3&&['SR-88','NV-88','88'].every(q=>report.queries.filter(x=>x?.query===q&&Number.isSafeInteger(x.listed)&&x.listed>=0).length===1);
  const signs=(report?.rows||[]).filter(s=>!failed&&!report?.unavailable&&mapFresh(s.observedAt,15)&&Date.parse(s.observedAt)<=Date.now());
- if(!signs.length)return '<p class="more">'+link+' · '+(current&&qualified88?'Checked '+esc(dateTime(report.checkedAt))+' · No recent matching sign messages.':'Sign check unavailable or not recently verified.')+' Restrictions may still apply.</p>';
+ if(!signs.length)return '<p class="more">'+link+' · '+(current&&qualified88?'Checked '+esc(dateTime(report.checkedAt))+' · No recent matching sign messages.':'Sign check unavailable or not recently verified.'+(!g?.publicListAccess&&!failed&&nvPublicAccessText(report?.accessBlocked)?' '+esc(nvPublicAccessText(report.accessBlocked)):''))+' Restrictions may still apply.</p>';
  const item=s=>'<p><strong>'+esc(s.phases.join(' / '))+'</strong><br>'+esc([s.place,nvSignDirection(s),dateTime(s.observedAt)].filter(Boolean).join(' · '))+'</p>';
  return '<section data-refresh-anchor="nv-signs"><h4>Roadside signs · '+signs.length+'</h4>'+(current?'<small>Checked '+esc(dateTime(report.checkedAt))+'</small>':'')+item(signs[0])+(signs.length>1?'<details><summary>More signs ('+(signs.length-1)+')</summary>'+signs.slice(1).map(item).join('')+'</details>':'')+'<small>'+link+' · Locations show where signs are posted. A message can refer to another road. Check posted controls for your vehicle.</small></section>';
 }
@@ -2221,7 +2226,8 @@ function nvEvidenceMarkup(g,failed,summaryShown=false){
  const traffic=failed||!mapFresh(g.incidentsAt,15)?'<p>Traffic list unavailable. Check Nevada 511.</p>':active.map(event).join('')+(!active.length?'<p>No recently updated traffic events returned; '+past.length+' older listing(s). Not an all-clear.</p>':'');
  const recent=nvRecentNotices(g,failed).map(r=>'<p><strong>'+esc([r.direction,r.segment].filter(Boolean).join(' · '))+'</strong><br>'+esc([r.status,...r.secondary||[]].join(' / '))+' · '+esc(dateTime(r.observedAt))+'</p>').join('');
  const completeSummary=summaryShown&&nvListedHeadline(g,failed)&&g.segments.every(r=>nvListedRow(r,failed)||nvUnknown(r));
- return nvMissingStretchDetails(g)+(completeSummary?'':'<p>'+esc(nvCoverageText(g,failed))+'</p>')+recent+signMarkup(g,failed)+regionalTravel(g,failed)+traffic+(past.length?'<details data-refresh-anchor="nv-older-incidents"><summary>'+past.length+' earlier traffic listing(s) · current effect unknown</summary>'+past.map(event).join('')+'</details>':'')+
+ const access=!failed?nvPublicAccessText(g.publicListAccess):'';
+ return nvMissingStretchDetails(g)+(completeSummary?'':'<p>'+esc(nvCoverageText(g,failed))+'</p>')+(access?'<p class="more">'+esc(access)+' Unverified conditions remain unknown.</p>':'')+recent+signMarkup(g,failed)+regionalTravel(g,failed)+traffic+(past.length?'<details data-refresh-anchor="nv-older-incidents"><summary>'+past.length+' earlier traffic listing(s) · current effect unknown</summary>'+past.map(event).join('')+'</details>':'')+
   '<a class="textlink" href="https://www.nvroads.com/list/events/traffic" target="_blank" rel="noopener">Nevada traffic events</a>'+
   nvIncidentLinkMarkup(g,failed)+nvPatrolMarkup(g.patrol,failed)+weatherMarkup+nvDirectRWISMarkup(g.directRWIS,failed)+
   (g.previous?.length?'<details data-refresh-anchor="nv-history"><summary>Last recorded segment reports · historical only</summary>'+g.previous.map(r=>'<p>'+esc([r.direction,r.segment,r.status,...r.secondary||[],dateTime(r.observedAt)].filter(Boolean).join(' · '))+'</p>').join('')+'</details>':'');

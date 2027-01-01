@@ -89,6 +89,42 @@ export async function nvList(fetchJSON,name,searchValue,mirror=false){
  throw Error('Partial Nevada list');
 }
 
+// The two public 511 list hosts are the same provider. An explicit access
+// denial or rate limit pauses further public list queries for this sweep,
+// including pagination and alternate-host requests. Already initiated reads
+// can complete; unrelated official feeds and the authorized API are separate.
+function nvPublicListGuard(clock=Date.now){
+ const checks=[];let accessBlocked=null;
+ const stamp=()=>new Date(clock()).toISOString();
+ async function list(fetchJSON,name,searchValue,mirror=false){
+  const host=mirror?'prod-nv.ibi511.com':'www.nvroads.com',query=searchValue??(name==='RoadConditions'?'Reno':'');
+  const check={name,query,host,requestedAt:null,checkedAt:null,requests:0,state:'pending',count:null};
+  checks.push(check);let failure=null,suppressed=false;
+  const blocked=()=>{suppressed=true;throw Error('Public 511 list access paused')};
+  try{
+   if(accessBlocked)blocked();
+   const rows=await nvList(async url=>{
+    if(accessBlocked)blocked();
+    if(!check.requestedAt)check.requestedAt=stamp();
+    check.requests++;
+    try{return await fetchJSON(url)}catch(error){
+     if(error?.name==='SyntaxError')failure={state:'report-invalid'};
+     else{
+      failure={state:'source-unavailable',...sourceTransportFailure(error)};
+      if([401,403,429,451].includes(failure.httpStatus)&&!accessBlocked)accessBlocked={httpStatus:failure.httpStatus,host,name,query,checkedAt:stamp()};
+     }
+     throw error;
+    }
+   },name,searchValue,mirror);
+   Object.assign(check,{state:'listed',count:rows.length,checkedAt:stamp()});
+   return {rows,check};
+  }catch{
+   Object.assign(check,suppressed?{state:'provider-suppressed',blockedHttpStatus:accessBlocked?.httpStatus}:failure||{state:'report-invalid'},{checkedAt:stamp()});
+   return {rows:null,check};
+  }
+ }
+ return {list,checks,blocked:()=>accessBlocked};
+}
 function evidenceSegments(route,rows,now){
  const byId=new Map(rows.map(r=>[String(r.id??r.DT_RowId),r]));
  return scopedNVRows(route,rows,now).map(s=>{
@@ -627,15 +663,19 @@ export function nvSigns(route,body,now){
  }
  return rows;
 }
-export async function signEvidence(route,fetchJSON,now,clock=null){
+export async function signEvidence(route,fetchJSON,now,clock=null,guard=nvPublicListGuard(clock||Date.now)){
  const source='https://www.nvroads.com/messagesigns';
  const stamp=()=>({checkedAt:new Date(clock?clock():now).toISOString()});
- const queries=signQueries(route);
- for(const [i,mirror] of [false,true].entries())try{
+ const queries=signQueries(route),checks=[];let attempts=0;
+ for(const mirror of [false,true])try{
   // NV-88 is also named SR-88 and the numeric search catches alternate
   // spellings. A partial query is not a checked empty list. Retry the
   // complete query set on the same agency's mirror, never mix partial sets.
-  const lists=await Promise.all(queries.map(q=>nvList(fetchJSON,'MessageSigns',q,mirror))),checked=clock?clock():now;
+  const results=await Promise.all(queries.map(q=>guard.list(fetchJSON,'MessageSigns',q,mirror))),checked=clock?clock():now;
+  checks.push(...results.map(r=>r.check));
+  if(results.some(r=>r.check.requests>0))attempts++;
+  if(results.some(r=>r.rows===null))throw Error('Incomplete sign list');
+  const lists=results.map(r=>r.rows);
   const merged=new Map();
   for(const data of lists){
    const ids=new Set();
@@ -652,15 +692,16 @@ export async function signEvidence(route,fetchJSON,now,clock=null){
    }
   }
   const data=[...merged.values()],rows=nvSigns(route,{data,recordsFiltered:data.length},checked);
-  return {source,rows,unavailable:false,sourceHost:mirror?'prod-nv.ibi511.com':'www.nvroads.com',attempts:i+1,recovered:mirror,...(mirror?{mirrorHost:'prod-nv.ibi511.com'}:{}),checkedAt:new Date(checked).toISOString(),queries:queries.map((query,k)=>({query,listed:lists[k].length}))};
- }catch{}
- return {source,rows:[],unavailable:true,attempts:2,...stamp(),queries:queries.map(query=>({query,listed:null}))};
+  return {source,rows,unavailable:false,sourceHost:mirror?'prod-nv.ibi511.com':'www.nvroads.com',attempts,recovered:mirror,...(mirror?{mirrorHost:'prod-nv.ibi511.com'}:{}),checkedAt:new Date(checked).toISOString(),queries:queries.map((query,k)=>({query,listed:lists[k].length})),checks};
+ }catch{if(guard.blocked())break}
+ return {source,rows:[],unavailable:true,attempts,...stamp(),queries:queries.map(query=>({query,listed:null})),checks,...(guard.blocked()?{accessBlocked:guard.blocked()}:{})};
 }
 
 // Hourly signs are independent dated message evidence, not segment status.
 // The scheduled resort receipt calls this once for its immutable hour.
 export async function fetchHourlyRoadSigns(fetchJSON,clock=Date.now){
- return Promise.all(signRoutes.map(async route=>({route,...await signEvidence(route,fetchJSON,clock(),clock)})));
+ const guard=nvPublicListGuard(clock);
+ return Promise.all(signRoutes.map(async route=>({route,...await signEvidence(route,fetchJSON,clock(),clock,guard)})));
 }
 const signSource='https://www.nvroads.com/messagesigns';
 const signShape=v=>JSON.stringify([v.place,v.roadway||null,v.direction,v.phases]);
@@ -711,8 +752,9 @@ export function compareHourlyRoadSigns(current,prior,checkedAt,previousCheckedAt
  });
 }
 export async function fetchNVEvidence(fetchJSON,db=null,now=Date.now(),developerKey=null,signReader=null){
- const signs=signReader?Promise.all(signRoutes.map(async route=>({route,...await signEvidence(route,signReader,now)}))):null;
- const get=async (name,mirror=false)=>{try{return await nvList(fetchJSON,name,undefined,mirror)}catch{return null}};
+ const guard=nvPublicListGuard();
+ const signs=signReader?Promise.all(signRoutes.map(async route=>({route,...await signEvidence(route,signReader,now,null,guard)}))):null;
+ const get=async (name,mirror=false)=>(await guard.list(fetchJSON,name,undefined,mirror)).rows;
  const [rows,firstTraffic,firstWeather,warnings,developer]=await Promise.all([...['RoadConditions','traffic','WeatherStations'].map(name=>get(name)),Promise.resolve().then(()=>fetchJSON(warningSource)).catch(()=>null),readNVDeveloper(fetchJSON,db,now,developerKey)]);
  const {rows:developerRows,events}=developer;
  // After the first concurrent source wave has completed, retry only a failed
@@ -746,7 +788,9 @@ export async function fetchNVEvidence(fetchJSON,db=null,now=Date.now(),developer
   if(!segments.length||nvMissingStretches(route,segments).length>0||segments.some(s=>s.stale||nvMissing(s))){
    for(const mirror of [false,true]){
     try{
-     const extra=evidenceSegments(route,await nvList(fetchJSON,'RoadConditions',route,mirror),now);
+     const {rows:routeRows}=await guard.list(fetchJSON,'RoadConditions',route,mirror);
+     if(routeRows===null)continue;
+     const extra=evidenceSegments(route,routeRows,now);
      const mode=mirror?'route-specific 511 production mirror':'route-specific list';
      if(extra.length){
       retrievalMode=segments.length?retrievalMode+' + '+mode:mode;
@@ -779,6 +823,8 @@ export async function fetchNVEvidence(fetchJSON,db=null,now=Date.now(),developer
  // A missing listing is not a clearance. Maintain its identity and previous
  // source timestamp separately from the time it appeared in our inventory.
  const allGroups=[...groups,approach88];
+ if(guard.blocked())for(const g of allGroups)g.publicListAccess=guard.blocked();
+ const attempted=(name,query,mirror)=>guard.checks.filter(c=>c.name===name&&c.query===query&&c.requests>0&&(mirror===undefined||c.host===(mirror?'prod-nv.ibi511.com':'www.nvroads.com'))).length;
  const inventory=await previousEvidence(db,'nv:inventory',allGroups.flatMap(g=>g.segments.map(s=>({key:g.route+':'+s.id,route:g.route,listed:s,observedAt:retrievedAt}))),now);
  const lastById=new Map(inventory.prior.map(p=>[p.key,p.listed]));
  for(const g of allGroups)for(const row of g.segments){
@@ -864,11 +910,12 @@ export async function fetchNVEvidence(fetchJSON,db=null,now=Date.now(),developer
  for(const g of allGroups)g.previous=history.prior.filter(p=>p.route===g.route&&!values.some(v=>v.key===p.key));
  return {groups,approach88,retrievedAt,source:nvRoadSite,historyAvailable:history.available&&inventory.available,trafficHistoryAvailable:trafficHistory.available,developerApi:!developerKey?'not configured':developerRows?'available':'unavailable',coverage:{
   developer:{state:developer.state,requestedAt:developer.requestedAt,cached:developer.cached,roadRows:developerRows?.length??null,eventPoints:events?.length??null,roadFailure:developer.roadFailure,eventFailure:developer.eventFailure,rateGuard:!developerKey?'not configured':developer.state==='shared rate guard unavailable'?'unavailable':'shared lease'},
-  roadMirror:{attempted:mirrorNeeded,available:mirrorRows!==null,sameProvider:true},
+  roadMirror:{attempted:attempted('RoadConditions','Reno',true)>0,available:mirrorRows!==null,sameProvider:true},
+  publicLists:{accessBlocked:guard.blocked(),requests:guard.checks.reduce((n,c)=>n+c.requests,0),checks:guard.checks},
   signs:Object.fromEntries(allGroups.map(g=>[g.route,{unavailable:g.signs?.unavailable!==false,checkedAt:g.signs?.checkedAt||null,qualifying:g.signs?.unavailable===false?g.signs.rows.length:null,queries:g.signs?.queries||[]}])),
   roads:Object.fromEntries(groups.map(g=>[g.route,{...g.counts,inventory:g.inventoryCoverage,missingStretches:g.missingStretches,unavailable:g.unavailable,latest:g.segments.filter(s=>s.observedAt&&!/^(no report|unknown|unavailable)$/i.test(s.status)).map(s=>s.observedAt).sort().at(-1)||null}])),
-  incidents:{source:nvEventSite,matchedPoints,publicMarkers,attempts:firstTraffic===null?2:1,recovered:firstTraffic===null&&traffic!==null,unavailable:!traffic,current:incidents.filter(i=>!i.stale&&!i.scheduled).length,planned:incidents.filter(i=>i.scheduled).length,unverified:incidents.filter(i=>i.stale).length},
-  weather:{source:nvWeatherSite,attempts:firstWeather===null?2:1,recovered:firstWeather===null&&weather!==null,unavailable:!weather,current:stations.filter(s=>!s.stale).length,total:stations.length,unverifiedSurfaceFields:stations.filter(s=>s.surfaceFieldUnverified).length}
+  incidents:{source:nvEventSite,matchedPoints,publicMarkers,attempts:attempted('traffic',''),recovered:firstTraffic===null&&traffic!==null,unavailable:!traffic,current:incidents.filter(i=>!i.stale&&!i.scheduled).length,planned:incidents.filter(i=>i.scheduled).length,unverified:incidents.filter(i=>i.stale).length},
+  weather:{source:nvWeatherSite,attempts:attempted('WeatherStations',''),recovered:firstWeather===null&&weather!==null,unavailable:!weather,current:stations.filter(s=>!s.stale).length,total:stations.length,unverifiedSurfaceFields:stations.filter(s=>s.surfaceFieldUnverified).length}
  }};
 }
 

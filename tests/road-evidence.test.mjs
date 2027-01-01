@@ -1000,3 +1000,64 @@ test('newer out-of-service declaration does not count an earlier active station 
  assert.equal(q.directInventory.expectedListed,0);assert.equal(q.directInventory.listed,0);
  assert.equal(q.points[0].serviceState,'out-of-service');assert.equal(q.coverage.current,0);
 });
+
+test('Nevada public listing access denial pauses both same-provider hosts and keeps earlier restrictions historical',async()=>{
+ const db=database(),closure={...road,primaryCondition:'Closed',lastUpdated:pt};
+ await fetchNVEvidence(mock([closure],[],[]),db,now);
+ for(const status of [401,403,429,451]){
+  const calls=[],other=[];
+  const read=async url=>{const u=new URL(url);if(u.pathname.startsWith('/List/GetData/')){calls.push(u);throw Error('Source returned '+status)}other.push(u.hostname);return {features:[]}};
+  const d=await fetchNVEvidence(read,db,now+60000);
+  assert.equal(calls.length,3);assert.ok(calls.every(u=>u.hostname==='www.nvroads.com'));
+  assert.equal(d.coverage.publicLists.requests,3);assert.equal(d.coverage.publicLists.accessBlocked.httpStatus,status);
+  assert.equal(d.coverage.publicLists.checks.filter(c=>c.state==='source-unavailable').length,3);
+  assert.ok(d.coverage.publicLists.checks.some(c=>c.state==='provider-suppressed'&&c.requests===0&&c.blockedHttpStatus===status));
+  assert.equal(d.coverage.roadMirror.attempted,false);assert.equal(d.coverage.incidents.attempts,1);assert.equal(d.coverage.weather.attempts,1);
+  assert.ok(other.some(host=>host==='api.weather.gov'));
+  const groups=[...d.groups,d.approach88];assert.equal(groups.length,7);
+  assert.ok(groups.every(g=>g.publicListAccess.httpStatus===status&&g.counts.current===0&&g.inventoryCoverage.listed===0));
+  const g=d.groups.find(g=>g.route==='I-580');assert.equal(g.segments[0].missingFromLatest,true);assert.equal(g.segments[0].stale,true);assert.equal(g.segments[0].status,'Closed');
+  const p=page({now:new Date(now+60000).toISOString()});await p.settle();
+  const html=p.run('nvEvidenceMarkup('+JSON.stringify(g)+',false)');
+  assert.match(html,status===429?/Nevada 511 rate-limited this check \(HTTP 429\)/:/Nevada 511 denied this check/);
+  assert.match(html,/Unverified conditions remain unknown/);
+ }
+});
+test('denial during Nevada pagination does not publish a partial list or retry through the mirror',async()=>{
+ let pages=0;const calls=[];
+ const d=await fetchNVEvidence(async url=>{
+  const u=new URL(url);if(!u.pathname.startsWith('/List/GetData/'))return {features:[]};
+  calls.push(u);
+  if(u.pathname.endsWith('/RoadConditions')){
+   pages++;
+   if(pages===1)return {recordsFiltered:2,data:[{...road,primaryCondition:'Dry',lastUpdated:pt}]};
+   throw Error('HTTP 429');
+  }
+  return {recordsFiltered:0,data:[]};
+ },null,now);
+ assert.equal(pages,2);assert.ok(calls.every(u=>u.hostname==='www.nvroads.com'));
+ const read=d.coverage.publicLists.checks.find(c=>c.name==='RoadConditions'&&c.query==='Reno'&&c.host==='www.nvroads.com');
+ assert.equal(read.requests,2);assert.equal(read.state,'source-unavailable');assert.equal(read.count,null);assert.equal(read.httpStatus,429);
+ assert.equal(d.groups.find(g=>g.route==='I-580').inventoryCoverage.listed,0);
+ assert.equal(d.coverage.incidents.unavailable,false);assert.equal(d.coverage.weather.unavailable,false);assert.equal(d.coverage.roadMirror.attempted,false);
+});
+test('seven-group hourly signs share an access guard and distinguish denied from checked-empty alias results',async()=>{
+ const {fetchHourlyRoadSigns}=await import('../worker/road-evidence.js');
+ for(const denied of [true,false]){
+  const calls=[];
+  const groups=await fetchHourlyRoadSigns(async url=>{calls.push(new URL(url));if(denied)throw Error('Source returned 403');return {recordsFiltered:0,data:[]}},()=>now);
+  assert.equal(groups.length,7);assert.equal(calls.length,9);assert.ok(calls.every(u=>u.hostname==='www.nvroads.com'));
+  assert.ok(groups.every(g=>g.attempts===1&&g.unavailable===denied&&g.queries.every(q=>q.listed===(denied?null:0))));
+  assert.ok(groups.every(g=>denied?g.accessBlocked.httpStatus===403:!g.accessBlocked));
+  assert.equal(groups.find(g=>g.route==='SR-88').queries.length,3);
+ }
+});
+test('the public list guard also shares denial between on-demand signs and road lists, with authorized independent sources unaffected',async()=>{
+ const calls=[],other=[],status=429;
+ const read=async url=>{const u=new URL(url);if(u.pathname.startsWith('/List/GetData/')){calls.push(u);throw Error('HTTP '+status)}other.push(u.pathname);return {features:[]}};
+ const d=await fetchNVEvidence(read,null,now,null,read);
+ assert.equal(calls.length,12);assert.ok(calls.every(u=>u.hostname==='www.nvroads.com'));
+ assert.equal(d.coverage.publicLists.requests,12);
+ for(const g of [...d.groups,d.approach88]){assert.equal(g.signs.unavailable,true);assert.equal(g.signs.accessBlocked.httpStatus,status)}
+ assert.ok(other.some(path=>path.startsWith('/alerts')));
+});

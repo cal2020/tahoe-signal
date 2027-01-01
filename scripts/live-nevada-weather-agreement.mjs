@@ -61,9 +61,11 @@ export function compareNevadaWeather(source,app,now=Date.now()){
  return {status:!issues.length&&results.every(r=>r.state==='matched-source')?'nevada-weather-listing-verified':'nevada-weather-listing-incomplete',checkedAt:new Date(now).toISOString(),scope:'Exact publisher station reports, air/gust/precipitation, dates, status and omission of unverified surface fields; NI reports may share instruments. No pavement/traction/clearance verification.',total,current,unverifiedSurfaceFields,matched:results.filter(r=>r.state==='matched-source').length,groupCounts:matchedGroups,issues,results};
 }
 export async function checkLiveNevadaWeatherAgreement({fetcher=fetch,origin=ORIGIN,clock=Date.now}={}){
- const {read,official,failures}=nevadaAuditReader(fetcher);
+ const {read,official,failures,blocked}=nevadaAuditReader(fetcher);
  const [stations,app]=await Promise.all([official('WeatherStations',''),read(origin+'/api/nevada-roads')]);
- return {...compareNevadaWeather(stations.rows,app,clock()),failures,sourceHost:stations.host,samePublisher:true};
+ const comparison=compareNevadaWeather(stations.rows,app,clock());
+ if(stations.rows===null)Object.assign(comparison,{total:null,current:null,matched:null,unverifiedSurfaceFields:null});
+ return {...comparison,sourceInventoryComplete:stations.rows!==null,failures,accessBlocked:blocked(),sourceHost:stations.host,samePublisher:true};
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
  const r=await checkLiveNevadaWeatherAgreement();console.log(JSON.stringify(r));if(r.status!=='nevada-weather-listing-verified')process.exitCode=1;
