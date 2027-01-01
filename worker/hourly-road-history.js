@@ -71,6 +71,46 @@ function outboundComparison(sampled,clean,truncated){
    current:latest?.rows??[],prior:latest?.prior??[],listingComplete:latest?.complete===true,events:events.slice(-12),truncated:limited||!!latest?.truncated};
  });
 }
+// A chain-control checkpoint is independent of the combined road bulletin and
+// CHP incident inventory. Retain exact ID, direction, place and source clocks;
+// never infer a release from an omitted or replaced marker.
+const checkpointRoads=['80','50','88','89','267','28'];
+const checkpointLine=/^(R-[0-3]|R-1M|HT|RC|MIN|MAX|TTSD|TS|TH|TTA|TTS|ESC|VM|W) · (.+)$/;
+const checkpointLimit=256,checkpointChangeLimit=80;
+function checkpointRead(run,road){
+ const c=run?.checkpoints?.[road],checkedAt=roadHourTime(run?.checkpointAt);
+ if(!c||!Number.isFinite(checkedAt)||checkedAt>run.end+60000||checkedAt<run.start-120000||!Array.isArray(c.rows)||!c.rows.length||c.rows.length>checkpointLimit)return null;
+ const rows=new Map(),duplicates=new Set();let incomplete=c.verified!==true&&c.verified!==1;
+ for(const r of c.rows){
+  const line=typeof r?.line==='string'&&r.line.length<=400?r.line.match(checkpointLine):null,at=roadHourTime(r?.at),issueAt=r?.issueAt==null?null:roadHourTime(r.issueAt);
+  if(typeof r?.id!=='string'&&typeof r?.id!=='number'||!String(r.id).trim()||String(r.id).length>120||!line||!Number.isFinite(at)||at>checkedAt||checkedAt-at>1800000||issueAt!==null&&(!Number.isFinite(issueAt)||issueAt>at)){incomplete=true;continue}
+  const id=String(r.id);
+  if(rows.has(id)||duplicates.has(id)){rows.delete(id);duplicates.add(id);incomplete=true;continue}
+  rows.set(id,{id,code:line[1],place:line[2],at,issueAt,line:r.line});
+ }
+ return {rows,complete:!incomplete&&rows.size===c.rows.length,checkedAt};
+}
+function checkpointComparison(sampled,clean,runsTruncated){
+ return checkpointRoads.map(road=>{
+  const captures=sampled.map(r=>checkpointRead(r,road)),latest=captures.at(-1),events=[],matched=new Set();
+  let missing=false,conflicts=0;
+  for(let i=1;i<captures.length;i++){
+   const a=captures[i-1],b=captures[i];
+   if(!a||!b||b.checkedAt<=a.checkedAt||b.checkedAt-a.checkedAt>roadHourMaxGap){missing=true;continue}
+   if(!a.complete||!b.complete||a.rows.size!==b.rows.size)missing=true;
+   for(const [id,before] of a.rows){
+    const after=b.rows.get(id);
+    if(!after||before.place!==after.place){missing=true;continue}
+    if(after.at<before.at||before.issueAt!==null&&(after.issueAt===null||after.issueAt<before.issueAt)||before.code!==after.code&&(after.at<=before.at||after.issueAt===null||after.issueAt<=before.at)){missing=true;conflicts++;continue}
+    matched.add(id);
+    if(before.code!==after.code)events.push({id,place:before.place,from:before.code,to:after.code,previousObservedAt:roadHourIso(before.at),observedAt:roadHourIso(after.at),issueAt:roadHourIso(after.issueAt)});
+   }
+   if([...b.rows.keys()].some(id=>!a.rows.has(id)))missing=true;
+  }
+  const truncated=events.length>checkpointChangeLimit;
+  return {road,state:clean&&!runsTruncated&&!missing&&!truncated&&matched.size>0&&latest?.complete?'compared':'unverified',checkedAt:latest?roadHourIso(latest.checkedAt):null,matched:matched.size,conflicts,changes:events.length,events:events.slice(-checkpointChangeLimit),truncated};
+ });
+}
 export function compareHourlyRoadHistory(runs,events,previousCheckedAt,checkedAt,{runsTruncated=false,eventsTruncated=false}={}){
  const p=roadHourTime(previousCheckedAt),c=roadHourTime(checkedAt);
  if(!Number.isFinite(p)||!Number.isFinite(c)||c<=p||c-p>2*3600000)return roadHourEmpty(previousCheckedAt,checkedAt,'baseline-missing');
@@ -94,11 +134,11 @@ export function compareHourlyRoadHistory(runs,events,previousCheckedAt,checkedAt
   const comparable=clean&&!truncated&&sampled.every(r=>covered(r,road));
   return {road,state:comparable?'compared':'unverified',changes:orderedEvents.filter(e=>e.road===road).length};
  });
- return {state:rows.every(r=>r.state==='compared')?'compared':'partial',previousCheckedAt,checkedAt,from:prior.finished,through:current.finished,checkCount:sampled.length,changes:orderedEvents.length,truncated,rows,events:orderedEvents,outboundChp:outboundComparison(sampled,clean,truncated)};
+ return {state:rows.every(r=>r.state==='compared')?'compared':'partial',previousCheckedAt,checkedAt,from:prior.finished,through:current.finished,checkCount:sampled.length,changes:orderedEvents.length,truncated,rows,events:orderedEvents,outboundChp:outboundComparison(sampled,clean,truncated),checkpointComparison:checkpointComparison(sampled,clean,runsTruncated)};
 }
 
-// Project only per-route coverage flags from the existing run records. Do
-// not copy large checkpoint receipts, subscriber data or delivery details.
+// Project route coverage and bounded checkpoint receipts from existing run
+// records. Do not copy subscriber data or delivery details.
 // Two bounded indexed reads, once per natural hourly archive; no source poll
 // or notification is triggered. Older runs without per-route facts cannot
 // certify unchanged conditions.
@@ -109,6 +149,8 @@ export async function readHourlyRoadHistory(db,previousCheckedAt,checkedAt){
  try{
   const [r,e]=await db.batch([
    db.prepare(`SELECT id,started,finished,status,json_extract(${valid},'$.unavailableRoads') AS missing,json_extract(${valid},'$.incomplete') AS incomplete,
+    json_extract(${valid},'$.coverage.checkpointsAt') AS checkpointAt,
+    (SELECT json_group_object(key,json_object('verified',json_extract(value,'$.pointsVerified'),'rows',json_extract(value,'$.checkpointReceipts'))) FROM json_each(${valid},'$.coverage.byRoad') WHERE key IN ('80','50','88','89','267','28')) AS checkpoints,
     json_extract(${valid},'$.coverage.byRoad."return:80".eastboundChp') AS eastbound80,
     json_extract(${valid},'$.coverage.byRoad."return:50".eastboundChp') AS eastbound50,
     (SELECT json_group_array(key) FROM json_each(${valid},'$.coverage.byRoad')
@@ -120,6 +162,6 @@ export async function readHourlyRoadHistory(db,previousCheckedAt,checkedAt){
   ]);
   const runs=roadHourArray(r.results),events=roadHourArray(e.results);
   const read=v=>{try{return JSON.parse(v)}catch{return null}};
-  return compareHourlyRoadHistory(runs.slice(0,roadHourRunLimit).map(v=>({...v,missing:roadHourParseArray(v.missing),incomplete:v.incomplete==null?[]:roadHourParseArray(v.incomplete),verifiedRoads:roadHourParseArray(v.verifiedRoads),outboundChp:{'return:80':read(v.eastbound80),'return:50':read(v.eastbound50)}})),events.slice(0,roadHourEventLimit),previousCheckedAt,checkedAt,{runsTruncated:runs.length>roadHourRunLimit,eventsTruncated:events.length>roadHourEventLimit});
+  return compareHourlyRoadHistory(runs.slice(0,roadHourRunLimit).map(v=>({...v,missing:roadHourParseArray(v.missing),incomplete:v.incomplete==null?[]:roadHourParseArray(v.incomplete),verifiedRoads:roadHourParseArray(v.verifiedRoads),checkpoints:read(v.checkpoints),outboundChp:{'return:80':read(v.eastbound80),'return:50':read(v.eastbound50)}})),events.slice(0,roadHourEventLimit),previousCheckedAt,checkedAt,{runsTruncated:runs.length>roadHourRunLimit,eventsTruncated:events.length>roadHourEventLimit});
  }catch{return roadHourEmpty(previousCheckedAt,checkedAt,'unavailable')}
 }

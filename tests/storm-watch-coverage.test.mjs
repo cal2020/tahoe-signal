@@ -169,3 +169,9 @@ test('independent receipt counts only current canonical snow alerts, without cer
 test('legacy westbound road comparison cannot certify the two outbound valley CHP comparisons',()=>{
  const r=receipt();delete r.hourly.roadHistory.outboundChp;const d=stormWatchReceiptCoverage(r,now);assert.equal(d.status,'receipt-coverage-incomplete');assert.equal(d.hourlyRoads.outboundChp.every(x=>x.state==='unverified'),true);
 });
+
+test('independent checkpoint receipts do not turn incomplete combined road coverage into a verified comparison',()=>{
+ const r=receipt();r.hourly.roadHistory.rows[0].state='unverified';r.hourly.roadHistory.checkpointComparison=['80','50','88','89','267','28'].map(road=>({road,state:'compared',checkedAt:'2026-12-31T13:06:59Z',matched:4,changes:0,conflicts:0,events:[],truncated:false}));
+ const d=stormWatchReceiptCoverage(r,now);assert.equal(d.hourlyRoads.checkpointComparison.filter(v=>v.state==='compared').length,6);assert.equal(d.hourlyRoads.compared,13);assert.equal(d.status,'receipt-coverage-incomplete');
+ r.hourly.roadHistory.checkpointComparison[0].conflicts=1;assert.equal(stormWatchReceiptCoverage(r,now).hourlyRoads.checkpointComparison[0].state,'unverified');
+});

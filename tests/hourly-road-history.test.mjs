@@ -109,3 +109,25 @@ test('road snapshot captures eastern ticket without mutating legacy notification
  const east=evidence(chp),without=evidence({...chp,incidents:[]});assert.equal(east.report,without.report);assert.equal(east.status,without.status);assert.equal(east.evidence.eastboundChp.complete,true);assert.match(east.evidence.eastboundChp.rows[0],/261231GG2298.*EB.*SR113/);
  const prior=evidence({...chp,incidents:[],priorIncidents:[{...ticket,unverified:true,lastSeenAt:now}]});assert.equal(prior.evidence.eastboundChp.complete,false);assert.equal(prior.evidence.eastboundChp.prior.length,1);
 });
+
+test('independent Caltrans checkpoint trajectories preserve exact direction and issue despite incomplete CHP',async()=>{
+ const db=fixture();
+ for(const run of db.sql.prepare('SELECT * FROM monitor_runs').all()){
+  const d=JSON.parse(run.detail),i=+run.id.split('-')[1];d.coverage.checkpointsAt=run.started;
+  for(const road of ['80','50','88','89','267','28']){
+   const  v=d.coverage.byRoad[road];v.chpCovered=false;
+   v.checkpointReceipts=[{id:road+'-east',line:(road==='80'&&i>=4?'R-2':'R-0')+' · East · Donner Summit',at:run.started,issueAt:i>=4?iso(Date.parse(prior)-60000+4*300000-1000):iso(Date.parse(prior)-120000)},
+    {id:road+'-west',line:'R-1 · West · Donner Summit',at:run.started,issueAt:iso(Date.parse(prior)-120000)}];
+  }
+  db.sql.prepare('UPDATE monitor_runs SET status=?,detail=? WHERE id=?').run('partial',JSON.stringify(d),run.id);
+ }
+ const h=await readHourlyRoadHistory(db,prior,check);assert.equal(h.rows.filter(v=>v.state==='compared').length,8);
+ assert.equal(h.checkpointComparison.filter(v=>v.state==='compared').length,6);
+ assert.equal(h.checkpointComparison[0].changes,1);assert.equal(h.checkpointComparison[0].events[0].place,'East · Donner Summit');assert.equal(h.checkpointComparison[0].events[0].to,'R-2');
+ const p=page({now:check});await p.settle();const html=p.run('wxHourlyRoadHistory({roadHistory:'+JSON.stringify(h)+'},true)');assert.match(html,/Caltrans checkpoint comparison · 6\/6 corridors compared · 1 recorded control change/);assert.match(html,/East · Donner Summit · R-0 → R-2/);assert.match(html,/not the whole road/);
+ // An omitted marker is not a release; an older issue cannot erase R-2.
+ const run=db.sql.prepare('SELECT * FROM monitor_runs WHERE id=?').get('run-5'),d=JSON.parse(run.detail);
+ d.coverage.byRoad['80'].checkpointReceipts=[{id:'80-east',line:'R-0 · East · Donner Summit',at:run.started,issueAt:iso(Date.parse(prior)-120000)}];
+ db.sql.prepare('UPDATE monitor_runs SET detail=? WHERE id=?').run(JSON.stringify(d),run.id);
+ const partial=(await readHourlyRoadHistory(db,prior,check)).checkpointComparison[0];assert.equal(partial.state,'unverified');assert.equal(partial.changes,1);assert.ok(partial.conflicts>0);assert.ok(partial.events.every(e=>e.to!=='R-0'));
+});
