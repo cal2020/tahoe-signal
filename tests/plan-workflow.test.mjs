@@ -185,7 +185,7 @@ test('Tahoe City shore choice scopes closures and both map links and invalidates
 test('drive home respects connector cutoff, buffered car arrival, and a changed pickup',async()=>{
  const a=page({now});await a.settle();
  const read=()=>a.run("returnDriveNote('2026-12-26','heavenly','ca')");
- for(const [k,v] of Object.entries({origin:'Tahoe City',area:'heavenly',base:'ca',returnLeave:'16:00',returnDrive:'80',returnDelay:'0',startBack:'15:10'}))set(a,k,v);
+ for(const [k,v] of Object.entries({origin:'Tahoe City',area:'heavenly',base:'ca',shore:'incline',returnLeave:'16:00',returnDrive:'80',returnDelay:'0',startBack:'15:10'}))set(a,k,v);
  assert.match(read(),/withheld.*Complete the transfer/);
  for(const [k,v] of Object.entries({transfer:'15',reserve:'5',last:'15:30',toCar:'31'}))set(a,k,v);
  assert.match(read(),/too late for the last ride/);
@@ -195,4 +195,22 @@ test('drive home respects connector cutoff, buffered car arrival, and a changed 
  set(a,'exit','16:00');assert.match(read(),/5:20 PM.*unverified/);
  set(a,'base','stage');set(a,'returnLeave','16:00');set(a,'returnDrive','80');set(a,'returnDelay','0');set(a,'returnPickup','transit');
  assert.equal(a.run("tripBudget.returnLeave+tripBudget.returnDrive+tripBudget.returnDelay"),'');
+});
+
+test('W04 and W09 choose either shore in both directions, keep the other shore separate, and scope NV routes',async()=>{
+ const a=page({now});await a.settle();
+ const list=()=>a.run("tripCorridors(tripChoices.area,tripChoices.base,tripChoices.approach).join(',')");
+ const gate=()=>a.run("tripRoadGate(tripCorridors(tripChoices.area,tripChoices.base,tripChoices.approach),tripChoices.area)");
+ for(const [k,v] of Object.entries({origin:'South Lake Tahoe',area:'northstar',base:'village'}))set(a,k,v);
+ assert.equal(a.run("shoreTrip('northstar')"),true);
+ a.run("state.roads=[{id:'89',status:'closure',report:'Is closed from Emerald Bay to Bliss State Park',fetchedAt:new Date().toISOString()}]");
+ assert.match(a.run("lakeShoreOptions('northstar','village')"),/West Shore via Emerald Bay.*East Shore via Incline Village/);
+ set(a,'shore','emerald');assert.equal(list(),'89,50,28,267');assert.match(gate(),/^Closure or hold reported on SR-89 CA/);
+ set(a,'shore','incline');assert.equal(list(),'28,SR-28,US-50,50,267');assert.doesNotMatch(gate(),/^Closure or hold reported on SR-89 CA/);
+ assert.match(gate(),/US-50 NV/);assert.match(gate(),/SR-28 NV/);
+ assert.match(a.run("tripDirections('northstar','village','South Lake Tahoe')"),/waypoints=Incline%20Village/);
+ set(a,'origin','Northstar');set(a,'area','heavenly');set(a,'base','ca');assert.equal(a.run('tripChoices.shore'),'');
+ assert.equal(a.run("shoreTrip('heavenly')"),true);set(a,'shore','incline');assert.equal(list(),'28,SR-28,US-50,50,267');
+ set(a,'base','stage');assert.match(list(),/SR-207/);
+ set(a,'area','rose');assert.equal(a.run("shoreTrip('rose')"),false);assert.equal(set(a,'shore','incline'),false);
 });
