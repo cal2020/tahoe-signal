@@ -189,9 +189,13 @@ export function pushChange(w,old,next,at=Date.now()){
 export async function runPushTests(env,now=Date.now(),send=sendDevicePush){
  if(!pushConfigured(env))return {state:'not_configured'};const db=env.DB;await ensurePushSchema(db);
  const due=await pushRows(db,"SELECT * FROM push_devices WHERE test_state='queued' AND test_due<=? ORDER BY test_due LIMIT 2",now);let attempted=0,accepted=0;
- for(const row of due){const claim=await pushRun(db,"UPDATE push_devices SET test_state='attempted',test_due=NULL WHERE id=? AND subscription=? AND test_state='queued' AND test_due<=?",row.id,row.subscription,now);if(!claim.meta?.changes)continue;attempted++;
+ for(const row of due){const claim=await pushRun(db,"UPDATE push_devices SET test_state='attempted',test_due=NULL WHERE id=? AND subscription=? AND test_state='queued' AND test_due<=?",row.id,row.subscription,now);if(!claim.meta?.changes)continue;
+  // A client can delete or rotate a device after a queued test is claimed.
+  // Re-read its exact enrollment before initiating a provider request.
+  if(!await pushRow(db,"SELECT id FROM push_devices WHERE id=? AND subscription=? AND test_state='attempted' AND last_test=?",row.id,row.subscription,row.last_test))continue;
+  attempted++;
   const outcome=now-row.test_due>300000?{state:'expired_test'}:await send(env,JSON.parse(row.subscription),{title:'Ridgepop test',testAt:row.last_test,body:'Background push is working if you see this with Ridgepop closed.',url:'/#alerts'});
-  if(outcome.state==='expired')await pushRun(db,'DELETE FROM push_devices WHERE id=? AND subscription=?',row.id,row.subscription);else await pushRun(db,"UPDATE push_devices SET test_state=?,last_accepted=CASE WHEN ?='accepted' THEN ? ELSE last_accepted END WHERE id=? AND subscription=?",outcome.state,outcome.state,now,row.id,row.subscription);
+  if(outcome.state==='expired')await pushRun(db,'DELETE FROM push_devices WHERE id=? AND subscription=? AND last_test=?',row.id,row.subscription,row.last_test);else await pushRun(db,"UPDATE push_devices SET test_state=?,last_accepted=CASE WHEN ?='accepted' THEN ? ELSE last_accepted END WHERE id=? AND subscription=? AND last_test=?",outcome.state,outcome.state,now,row.id,row.subscription,row.last_test);
   if(outcome.state==='accepted')accepted++
  }
  return {state:'ok',attempted,accepted}
