@@ -117,6 +117,9 @@ export async function pushAPI(req,env,send=sendDevicePush){
  }
  return pushJson({error:'Not found'},404)
 }
+const pushSnowDate=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Los_Angeles',year:'numeric',month:'2-digit',day:'2-digit'});
+const pushSnowStationKey=s=>JSON.stringify([s?.name,s?.elevationFt??null,s?.locationsNote??null]);
+const pushSnowStationName=s=>[s?.name,Number.isFinite(s?.elevationFt)?s.elevationFt+' ft':'',s?.locationsNote||''].filter(Boolean).join(' · ');
 function pushFresh(t,now,age){const d=Date.parse(t);return Number.isFinite(d)&&d<=now+300000&&now-d<=age}
 function pushClean(value){return String(value||'').replace(/\s+/g,' ').trim().slice(0,500)}
 export function pushSnapshot(w,feeds,now){
@@ -138,11 +141,11 @@ export function pushSnapshot(w,feeds,now){
   return Object.keys(out).length?out:null
  }
  if(w.kind==='snow'||(w.kind==='parking'&&['rose','alpine'].includes(w.area))){
-  const r=find('snow');if(!r||r.unavailable||r.stale||r.previousDay||!pushFresh(r.issuedAt,now,24*3600000))return null;
-  const out={};if(w.kind==='snow'){for(const raw of r.stations||[]){
+  const r=find('snow');if(!r||r.unavailable||r.stale||r.previousDay||!pushFresh(r.issuedAt,now,w.kind==='snow'?12*3600000:24*3600000)||w.kind==='snow'&&pushSnowDate.format(Date.parse(r.issuedAt))!==pushSnowDate.format(now))return null;
+  const out={};if(w.kind==='snow'){const stations=r.stations||[],labels=stations.map(pushSnowStationName);for(const raw of stations.filter(t=>t.name&&labels.filter(n=>n===pushSnowStationName(t)).length===1)){
    const s={...raw};
    for(const rev of r.sameStampRevisions||[])if(rev.issuedAt===r.issuedAt){
-    const old=rev.stations?.find(t=>t.name===s.name);
+    const old=rev.stations?.find(t=>pushSnowStationKey(t)===pushSnowStationKey(s));
     if(old)for(const k of ['newSnow','last24','sinceLiftsClosed','overnight','storm'])if(old[k]!=null&&raw[k]!=null&&publishedSnowValue(old[k])!==publishedSnowValue(raw[k]))s[k]=null;
    }
    for(const d of r.writtenSnow?.differences||[])if(d.reason==='conflict'&&d.widgetStation===s.name&&d.widgetIssuedAt===r.issuedAt)s[d.field]=null;
@@ -150,7 +153,7 @@ export function pushSnapshot(w,feeds,now){
    const fields=r.id==='rose'?[['newSnow',Object.hasOwn(s,'newSnow')?s.newSnow:s.last24,'New snow (period unspecified)']]:[['newSnow',s.newSnow,'New snow (period unspecified)'],['last24',s.last24,'24h snow']];
    for(const [k,v,n] of [...fields,['sinceLiftsClosed',s.sinceLiftsClosed,'Since lifts closed'],['overnight',s.overnight,'Overnight'],['storm',s.storm,'Storm snow']]){
     const value=publishedSnowValue(v);
-    if(value!==null&&!s.measurementErrors?.includes(k))out[s.name+' '+n]=value==='Trace'?value:value.replace('-', '–')+'″';
+    if(value!==null&&!s.measurementErrors?.includes(k))out[pushSnowStationName(s)+' '+n]=value==='Trace'?value:value.replace('-', '–')+'″';
    }
   }}
   else for(const p of r.parking||[])if(p.status&&p.status!=='Unknown')out[p.name]=p.status;

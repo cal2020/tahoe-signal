@@ -798,3 +798,49 @@ test('L06 same-count lift identity swap: the latest tied peak pairs with its own
  const events=p.run('JSON.stringify(watchInbox)');
  assert.match(events,/A: Open → Closed/);assert.match(events,/C: Closed → Open/);
 });
+
+test('L07 exact two-of-three weighted coverage, inventory-only changes, duplicate names/IDs and renamed assets',async()=>{
+ const {compareResortHours}=await import('../worker/ski-day.js');
+ const now=at(13),before=at(12),source='https://example.test/lifts';
+ const a={...live(now,['Open','Closed']),source,id:'heavenly'};
+ const b={...live(now,[...Array(9).fill('Open'),'Closed']),source,id:'kirkwood'};
+ const missing={id:'northstar',unavailable:true,source,issuedAt:now,observedAt:now,lifts:[]};
+ const result=summarizeSkiDay([a,b,missing],[],Date.parse(now));
+ assert.deepEqual(result.overall.lifts,{open:10,total:12,percent:83,resorts:2});
+ assert.equal(result.overall.expectedResorts,3);
+ const ui=page({now});await ui.settle();
+ ui.run('liftView.overall='+JSON.stringify(result.overall)+';renderSkiSummary()');
+ assert.match(ui.elements.get('todaySkiDay').innerHTML,/10\/12 · 83\.3% weighted rate · 2\/3 resorts/);
+ const row=(report,slot)=>({slot,checkedAt:slot,lifts:[{id:report.id,source:report.source,issuedAt:report.issuedAt,observedAt:report.observedAt,state:'reported',inventory:report.lifts,trails:null}]});
+ const old={...a,issuedAt:before,observedAt:before};
+ const added={...a,lifts:[...a.lifts,{id:'new',name:'New listed chair',status:'Closed'}]};
+ let comparison=compareResortHours(row(added,now),[],row(old,before),[]).rows.find(x=>x.id==='heavenly');
+ assert.deepEqual(comparison.liftChanges,[]);
+ assert.equal(comparison.liftComplete,false);
+ assert.deepEqual(comparison.liftInventoryChanges.map(x=>[x.id,x.field,x.kind]),[['new','added','inventory-change']]);
+ assert.equal(skiSample(added,Date.parse(now)).lifts.open,1);
+ const renamed={...a,lifts:[{...a.lifts[0],name:'Renamed chair'},a.lifts[1]]};
+ comparison=compareResortHours(row(renamed,now),[],row(old,before),[]).rows.find(x=>x.id==='heavenly');
+ assert.equal(comparison.liftChanges.length,0);assert.deepEqual(comparison.liftInventoryChanges.map(x=>[x.id,x.field,x.from,x.to]),[['0','renamed','Chair 0','Renamed chair']]);
+ const removed={...a,lifts:[a.lifts[0]]};
+ comparison=compareResortHours(row(removed,now),[],row(old,before),[]).rows.find(x=>x.id==='heavenly');
+ assert.equal(comparison.liftChanges.length,0);assert.equal(comparison.liftInventoryChanges[0].field,'removed');
+ const sameName={...a,lifts:a.lifts.map(l=>({...l,name:'Same name'}))};
+ assert.equal(skiSample(sameName,Date.parse(now)).lifts.total,2);
+ assert.equal(skiSample({...a,lifts:[a.lifts[0],a.lifts[0]]},Date.parse(now)).lifts,null);
+ assert.equal(skiSample({...a,lifts:[a.lifts[0],{...a.lifts[1],id:undefined}]},Date.parse(now)).lifts,null);
+ // The same connector ID from the same shared operator counts once,
+ // while different operators' matching numeric IDs remain distinct.
+ const pal={...a,id:'palisades',lifts:[{id:'shared',name:'Connector',status:'Open'},{id:'p',name:'Pali Chair',status:'Closed'}]},alp={...a,id:'alpine',lifts:[{id:'shared',name:'Connector',status:'Open'},{id:'a',name:'Alpine Chair',status:'Open'}]};
+ assert.deepEqual(summarizeSkiDay([pal,alp],[],Date.parse(now)).overall.lifts,{open:2,total:3,percent:67,resorts:2});
+ const split={...alp,lifts:[{...alp.lifts[0],status:'Closed'},alp.lifts[1]]};
+ assert.equal(summarizeSkiDay([pal,split],[],Date.parse(now)).overall.lifts,null,'disputed shared connector is not a count');
+ assert.equal(summarizeSkiDay([pal,{...alp,source:'https://another.example/lifts'}],[],Date.parse(now)).overall.lifts.total,4);
+
+ // Same issue changing collection is a dispute, not a new opening.
+ const staleAdded={...added,issuedAt:before};
+ comparison=compareResortHours(row(staleAdded,now),[],row(old,before),[]).rows.find(x=>x.id==='heavenly');
+ assert.equal(comparison.liftDisputed,true);assert.equal(comparison.liftInventoryChanges[0].kind,'disputed');assert.equal(comparison.liftChanges.length,0);
+ ui.run('state.latestError=false;state.latestHourly='+JSON.stringify({checkedAt:now,slot:now,snow:[{id:'heavenly',state:'missing'}],lifts:[row(added,now).lifts[0]],comparison:{state:'partial',previousSlot:before,changes:0,rows:[{id:'heavenly',snowChanges:[],liftChanges:[],liftInventoryChanges:[{id:'new',name:'New listed chair',field:'added',kind:'inventory-change',issuedAt:now}]}]}})+';');
+ assert.match(ui.run('wxHourlyReceipt()'),/listed in new inventory \(not an opening\)/);
+});
