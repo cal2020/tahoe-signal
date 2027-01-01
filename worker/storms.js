@@ -561,6 +561,24 @@ export function palisadesWeatherRSS(xml,now=Date.now()){
  return {title,source,issuedAt,stale:now-date>36*STORM_HOUR,projection,...(stormObserved?{stormObserved}:{}),...(measured?{measured}:{}),...(measuredRange?{measuredRange}:{}),...(publishedForecasts.length?{publishedForecasts}:{}),...(conditionalTotal?{conditionalTotal}:{})};
 }
 
+// A strictly named resort and nearby LSR coordinate are required. The
+// bulletin can relay a public estimate; it is not the resort stake report.
+// Never assign a shared Palisades total to Alpine or Olympic Valley.
+const lsrResortNames=[
+ ['kirkwood',/^Kirkwood(?: (?:Ski|Mountain) Resort)?$/i,38.685,-120.065],
+ ['heavenly',/^Heavenly(?: Ski Resort| Mountain Resort)?$/i,38.929,-119.960],
+ ['northstar',/^Northstar(?: California(?: Resort)?| Ski Resort)?$/i,39.274,-120.121],
+ ['alpine',/^Alpine Meadows(?: Ski Resort)?$/i,39.164,-120.238],
+ ['palisades',/^Palisades(?: Tahoe)? (?:at )?Olympic Valley(?: Ski Resort)?$/i,39.196,-120.235],
+ ['rose',/^Mt\.? Rose(?: Ski Tahoe| Ski Resort)?$/i,39.328,-119.885]
+];
+function namedLSRStorm(remarks,lat,lon,inches){
+ const m=remarks.match(/^([A-Za-z. ]{3,55}) measured (\d+(?:\.\d+)?) inches? of (?:snow|snowfall) in (?:the (?:past|last) )?(?:a )?24[- ]hours?(?: period)?, with a storm total of (\d+(?:\.\d+)?) inches?\.(?: |$)/i);
+ if(!m||+m[2]!==inches||+m[3]<inches||+m[3]>500)return null;
+ const resort=lsrResortNames.find(([,name,y,x])=>name.test(m[1])&&Math.abs(lat-y)<=0.06&&Math.abs(lon-x)<=0.09);
+ return resort?{resortId:resort[0],inches:+m[3],sourceLabel:m[1],window:'storm-to-date; exact onset and station unspecified'}:null;
+}
+
 // The latest NWS LSR can be for an unrelated event or a prior day. Extract
 // timestamped, named nearby snow reports only. No assumption of a 24h window.
 export function localSnowReports(product,office,now=Date.now()){
@@ -595,10 +613,11 @@ export function localSnowReports(product,office,now=Date.now()){
   // a representative value for several named elevations. Keep the narrative.
   const measuredRange=remarks.match(/\bmeasured (\d+(?:\.\d+)?) (?:to|[-–]) (\d+(?:\.\d+)?) inches(?: of (?:snow|snowfall))? in the (?:past|last) 24 hours\b/i);
   const range=measuredRange&&+measuredRange[1]<=inches&&inches<=+measuredRange[2]?{low:+measuredRange[1],high:+measuredRange[2]}:null;
+  const namedStorm=namedLSRStorm(remarks,lat,lon,inches);
   const multiStation=/\b\d+(?:\.\d+)? inches at the base\b/i.test(remarks)&&/\b\d+(?:\.\d+)? inches (?:at the )?(?:mid-mountain|summit)\b/i.test(remarks);
   observations.push({place:stormText(first[4],80),stationId:block.match(/Observation Site ID:\s*([\w-]+)/i)?.[1]||null,
-   periodHours:/\b24[- ](?:hr|hour) snowfall(?: total)?\b|\b(?:snow|snowfall) in the (?:past|last) 24 hours\b|\b(?:snow was measured|measured \d+(?:\.\d+)?(?: (?:to|[-–]) \d+(?:\.\d+)?) inches(?: of (?:snow|snowfall))?) in the (?:past|last) 24 hours\b/i.test(remarks)?24:null,provider:stormText(second[6],80),observedAt,
-   elevationFt:elevation?Number(elevation.replaceAll(',','')):null,inches,...(range?{range}:{}),...(multiStation?{multiStation:true}:{}),
+   periodHours:namedStorm||/\b24[- ](?:hr|hour) snowfall(?: total)?\b|\b(?:snow|snowfall) in the (?:past|last) 24 hours\b|\b(?:snow was measured|measured \d+(?:\.\d+)?(?: (?:to|[-–]) \d+(?:\.\d+)?) inches(?: of (?:snow|snowfall))?) in the (?:past|last) 24 hours\b/i.test(remarks)?24:null,provider:stormText(second[6],80),observedAt,
+   elevationFt:elevation?Number(elevation.replaceAll(',','')):null,inches,...(namedStorm?{namedStorm}:{}),...(range?{range}:{}),...(multiStation?{multiStation:true}:{}),
    estimated:second[4].toUpperCase()==='E',stale:now-Date.parse(observedAt)>STORM_DAY,...(remarks?{remarks}:{})});
  }
  return {office,source:/^[a-f0-9-]{36}$/i.test(product.id)?'https://api.weather.gov/products/'+product.id:source,issuedAt,
@@ -666,8 +685,8 @@ export async function recentSnowReports(fetchJSON,office,now){
   const key=JSON.stringify([v.stationId||[v.place,v.provider,v.elevationFt],v.observedAt,v.periodHours]);
   const prior=seen.get(key);
   if(prior){
-   if(v.inches!==prior.inches||v.estimated!==prior.estimated||JSON.stringify(v.range)!==JSON.stringify(prior.range)||((v.multiStation||prior.multiStation)&&v.remarks!==prior.remarks)){
-    const earlier={inches:v.inches,estimated:v.estimated,issuedAt:r.issuedAt,source:r.source,...(v.range?{range:v.range}:{}),...(v.multiStation?{multiStation:true,remarks:v.remarks}:{})};
+   if(v.inches!==prior.inches||v.estimated!==prior.estimated||JSON.stringify(v.range)!==JSON.stringify(prior.range)||JSON.stringify(v.namedStorm)!==JSON.stringify(prior.namedStorm)||((v.multiStation||prior.multiStation)&&v.remarks!==prior.remarks)){
+    const earlier={inches:v.inches,estimated:v.estimated,issuedAt:r.issuedAt,source:r.source,...(v.range?{range:v.range}:{}),...(v.namedStorm?{namedStorm:v.namedStorm}:{}),...(v.multiStation?{multiStation:true,remarks:v.remarks}:{})};
     if(!prior.revisions?.some(x=>JSON.stringify(x)===JSON.stringify(earlier)))(prior.revisions??=[]).push(earlier);
     if(prior.issuedAt===r.issuedAt)prior.sameIssueConflict=true;
    }

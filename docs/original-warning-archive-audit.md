@@ -33,3 +33,12 @@ Reproduce using retrieved raw GRIB files:
 `python3 scripts/check-ndfd-archive.py path/to/*.grb`.
 The checker captures SHA-256, message offsets, lengths and raw product status.
 Even status code 0 alone is insufficient to admit historical quantitative values.
+
+An additional independently retrieved CONUS candidate,
+`YSUZ98_KWBN_202612281816`, has SHA-256
+`8d55cac21223bf260845d99ce8c84c60c94b5e684eabfa8ec5ff0fec240a8739`.
+Its 11 GRIB messages have production status 1 and reference time
+2026-12-28 18:30 UTC; GDAL confirms the last six-hour snowfall interval
+ends Dec 31 at 12:00 UTC (4 AM PT), before the Jan 2 warning end.
+It cannot establish a matched operational point forecast or fully
+elapsed original event intervals. No snowfall amounts were imported.

@@ -750,7 +750,9 @@ function compareHourlyNarratives(rows,prior,history){
  const usable=r=>r&&['reported','partial','no-scoped-observations','no-snow-values'].includes(r.state)&&Number.isFinite(Date.parse(r.issuedAt));
  const facts=r=>{
   const p=r?.report||{};
-  if(r?.id.startsWith('lsr-'))return JSON.stringify({observations:(p.observations||[]).map(({stale,...v})=>v),windDamage:p.windDamage||[]});
+  // Period, range, multistation flag and named storm amount are parsed
+  // from remarks. Compare publisher evidence, not parser version changes.
+  if(r?.id.startsWith('lsr-'))return JSON.stringify({observations:(p.observations||[]).map(({stale,periodHours,range,multiStation,namedStorm,...v})=>v),windDamage:p.windDamage||[]});
   if(r?.id==='palisades-operations')return JSON.stringify({title:p.title,source:p.source,originalForecast:p.originalForecast});
   return JSON.stringify({measured:p.measured,measuredRange:p.measuredRange,stormObserved:p.stormObserved,projection:p.projection,publishedForecasts:p.publishedForecasts,conditionalTotal:p.conditionalTotal,window:p.window,tiers:p.tiers});
  };
