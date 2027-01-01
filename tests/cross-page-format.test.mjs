@@ -82,9 +82,19 @@ test('source directory uses readable linked Facebook cards, all three weather of
  assert.doesNotMatch(social,/class="textlink"/);
  const sources=a.elements.get('sourceFreshness').innerHTML;
  for(const office of ['sto','rev','mtr'])assert.match(sources,new RegExp('https://www\.weather\.gov/'+office+'/'));
- assert.match(source,/Checked means Ridgepop retrieved the source; issued means the provider published a report/);
+ assert.match(source,/Checked means Ridgepop attempted to retrieve the source; issued means the provider published a report/);
  assert.match(source,/id="operatorFacebookPages" class="source-report-grid"/);
  assert.match(source,/#operatorFacebookPages \.source-report-row small\{display:block;font-size:\.875rem/);
  a.run('snowSnapshot={reports:[{id:"heavenly",source:"https://www.skiheavenly.com/",issuedAt:"2027-01-01T08:00:00Z",observedAt:"2027-01-01T09:00:00Z",stale:false}]}; renderSourceFreshness()');
  assert.match(a.elements.get('sourceFreshness').innerHTML,/Heavenly · official snow report<small>Source issued Jan 1, 12:00 AM PT · Checked Jan 1, 1:00 AM PT/);
+});
+
+test('activity filters are grouped and cover all monitored road corridors and resort areas',()=>{
+ const filters=source.slice(source.indexOf('id="historyFilters"'),source.indexOf('id="coverageHint"'));
+ assert.deepEqual([...filters.matchAll(/data-history="([^"]+)"/g)].map(m=>m[1]).sort(),['all','near','80','50','88','89','267','28','return:80','return:50','nv:I-80','nv:US-50','nv:SR-431','nv:SR-207','nv:SR-28','nv:I-580','resort:kirkwood','resort:heavenly','resort:northstar','resort:alpine','resort:olympic','resort:palisades','resort:rose'].sort());
+ for(const group of ['California mountain roads','Valley travel corridors','Nevada roads','Ski areas'])assert.ok(filters.includes('aria-label="'+group+'"'));
+ assert.match(source,/For the latest separate hourly snow, lift and terrain checks across all six ski areas, open <button[^>]*data-go="weather"/);
+ assert.match(source,/Mt\. Rose detailed lift changes are recorded on this device, separately from its background hourly checks/);
+ assert.doesNotMatch(source,/Mt\. Rose lift and Nevada road history is limited to observations on this device/);
+ assert.match(source,/@media\(max-width:560px\)\{\.history-filter-panel\{padding:16px\}/);
 });
