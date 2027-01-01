@@ -5,8 +5,8 @@ const now=Date.parse('2026-12-31T22:40:00Z'),at='2026-12-31T22:38:00.000Z';
 const routes=['I-80','US-50','SR-431','SR-207','SR-28','I-580'];
 const fernley={DT_RowId:70560,area:'Lyon',status:'Ok',name:'I-80 WB MM0.7 (near Fernley)',direction:'Westbound',lastUpdated:'12/31/26, 2:38 PM',message:'I-80 CLOSED TO ALL TRAFFIC AT STATE LINE EXIT 1'};
 const kingsbury={DT_RowId:70567,area:'Douglas',status:'Ok',name:'SR-207 (Kingsbury Grade) WB DO11.0 (near Mottsville)',direction:'Northbound',lastUpdated:fernley.lastUpdated,message:'CHAINS OR 4WD W/ SNOW TIRES REQ',message2:'LARGE TRUCKS NOT ADVISED'};
-const source=()=>Object.fromEntries(routes.map(r=>[r,{rows:r==='I-80'?[fernley,{...fernley,DT_RowId:70557,name:'I-80 EB MM21.0 (near Lockwood)',direction:'Eastbound',message:'WINTER DRIVING CONDITIONS REDUCE SPEED'}]:r==='SR-207'?[kingsbury]:[]}]));
-const app=()=>({retrievedAt:new Date(now).toISOString(),groups:routes.map(route=>({route,signs:{unavailable:false,sourceHost:'www.nvroads.com',attempts:1,recovered:false,rows:route==='I-80'?[{id:'70560',place:fernley.name,direction:fernley.direction,observedAt:at,phases:[fernley.message]}]:route==='SR-207'?[{id:'70567',place:kingsbury.name,direction:kingsbury.direction,observedAt:at,phases:[kingsbury.message,kingsbury.message2],directionConflict:true,postedDirection:'Westbound'}]:[]}}))});
+const source=()=>Object.assign(Object.fromEntries(routes.map(r=>[r,{rows:r==='I-80'?[fernley,{...fernley,DT_RowId:70557,name:'I-80 EB MM21.0 (near Lockwood)',direction:'Eastbound',message:'WINTER DRIVING CONDITIONS REDUCE SPEED'}]:r==='SR-207'?[kingsbury]:[]}])) ,{'SR-88':{rows:[],queries:['SR-88','NV-88','88'].map(query=>({query,listed:0}))}});
+const app=()=>({retrievedAt:new Date(now).toISOString(),approach88:{route:'SR-88',signs:{unavailable:false,sourceHost:'www.nvroads.com',attempts:1,recovered:false,rows:[],queries:['SR-88','NV-88','88'].map(query=>({query,listed:0}))}},groups:routes.map(route=>({route,signs:{unavailable:false,sourceHost:'www.nvroads.com',attempts:1,recovered:false,rows:route==='I-80'?[{id:'70560',place:fernley.name,direction:fernley.direction,observedAt:at,phases:[fernley.message]}]:route==='SR-207'?[{id:'70567',place:kingsbury.name,direction:kingsbury.direction,observedAt:at,phases:[kingsbury.message,kingsbury.message2],directionConflict:true,postedDirection:'Westbound'}]:[]}}))});
 test('independent sign inventory detects precise westward warning, scope, conflict and verified empty list',()=>{
  const result=compareNevadaSigns(source(),app(),now);assert.equal(result.status,'nevada-sign-listing-agreement-verified');assert.equal(result.matched,2);assert.equal(result.groups['SR-28'].listed,0);assert.equal(result.groups['SR-207'].directionConflicts,1);
 });
@@ -22,4 +22,19 @@ test('independent comparison catches the omitted Clearview cross-posted westboun
  assert.equal(compareNevadaSigns(s,a,now).status,'nevada-sign-listing-incomplete');
  a.groups[1].signs.rows.push({id:'70544',place:r.name,direction:r.direction,observedAt:at,phases:[r.message]});
  assert.equal(compareNevadaSigns(s,a,now).status,'nevada-sign-listing-agreement-verified');
+});
+
+test('the independent statewide directory catches NV-88 messages absent from alias query results and never certifies an omitted list',()=>{
+ const s=source(),a=app();
+ assert.equal(compareNevadaSigns(s,a,now).groups['SR-88'].qualifying,0);
+ const road88={...fernley,DT_RowId:8801,area:'Douglas',name:'US-395 NB near Minden',direction:'Northbound',message:'NV-88 CLOSED AT STATE LINE'};
+ s['SR-88'].rows.push(road88,{...road88,DT_RowId:8802,name:'I-80 EB MM88',message:'WINTER DRIVING CONDITIONS'});
+ const first=compareNevadaSigns(s,a,now);assert.equal(first.status,'nevada-sign-listing-incomplete');assert.equal(first.groups['SR-88'].qualifying,1);
+ s['SR-88'].queries[1].listed=1;a.approach88.signs.queries[1].listed=1;
+ a.approach88.signs.rows.push({id:'8801',place:road88.name,direction:road88.direction,observedAt:at,phases:[road88.message]});
+ assert.equal(compareNevadaSigns(s,a,now).status,'nevada-sign-listing-agreement-verified');
+ a.approach88.signs.queries[1].listed=null;
+ assert.equal(compareNevadaSigns(s,a,now).status,'nevada-sign-listing-incomplete');
+ delete a.approach88;
+ assert.equal(compareNevadaSigns(s,a,now).status,'nevada-sign-listing-incomplete');
 });

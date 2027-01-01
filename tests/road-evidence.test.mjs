@@ -906,3 +906,19 @@ test('one fresh California station cannot suppress the bounded reread for a miss
  const d=await fetchRoadPavement(async url=>{if(!url.includes('/d3/'))throw Error('unavailable');if(url.includes('?t=')){retries++;return {data:[blue,riverton]}}return {data:[blue]}},fail,null,now,CA_PAVEMENT_ROSTER.filter(r=>['CD025','CD043'].includes(r.stationId)));
  assert.equal(retries,1);assert.equal(d.coverage.current,2);assert.equal(d.points.find(p=>p.stationId==='CD043').observedAt,'2026-12-29T02:03:04.000Z');
 });
+
+test('live Nevada evidence includes the seventh sign group and independently states checked-empty versus missing',async()=>{
+ const fetchSigns=async url=>{
+  const q=JSON.parse(new URL(url).searchParams.get('query')).search.value;
+  return {recordsFiltered:0,data:[]};
+ };
+ const nv=await fetchNVEvidence(mock(),null,now,null,fetchSigns);
+ assert.equal(nv.groups.length,6);
+ assert.equal(nv.approach88.route,'SR-88');
+ assert.equal(nv.approach88.signs.unavailable,false);
+ assert.deepEqual(nv.approach88.signs.queries.map(q=>q.listed),[0,0,0]);
+ assert.equal(Object.keys(nv.coverage.signs).length,7);
+ assert.equal(nv.coverage.signs['SR-88'].qualifying,0);
+ const missing=await fetchNVEvidence(mock(),null,now);
+ assert.equal(missing.coverage.signs['SR-88'].unavailable,true);assert.equal(missing.coverage.signs['SR-88'].qualifying,null);
+});
