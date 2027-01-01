@@ -472,6 +472,41 @@ html{scroll-padding-top:145px}
  grid-column:1/-1;margin:0;padding:7px 10px;border:1px solid #dfebe5;background:#fff
 }
 .wx-table.wx-scorecard td:last-child:before,.wx-table.wx-daycards td:last-child:before{display:none}
+/* Optional side-by-side report: same cells and evidence as the default resort cards. */
+.wx-report-controls{display:flex;flex-wrap:wrap;gap:0 20px;align-items:center}
+.wx-report-controls .wx-report-filter{max-width:100%}
+.wx-compare-help{font-size:.875rem;color:#40594e;margin:6px 0;line-height:1.4}
+.wx-scroll.wx-comparison{overflow-x:auto;max-width:100%;border:1px solid #ceddd5;border-radius:10px;background:#fff}
+.wx-scroll.wx-comparison:focus-visible{outline:2px solid #2b6850;outline-offset:2px}
+.wx-comparison .wx-table.wx-table{display:table;table-layout:fixed;width:max-content;min-width:100%;border-collapse:separate;border-spacing:0}
+.wx-comparison .wx-table.wx-table thead{position:static;display:table-header-group;clip-path:none;width:auto;height:auto;overflow:visible}
+.wx-comparison .wx-table.wx-table tbody{display:table-row-group}
+.wx-comparison .wx-table.wx-table tr{display:table-row;padding:0;border:0;position:static}
+.wx-comparison .wx-table.wx-table th,.wx-comparison .wx-table.wx-table td{display:table-cell;box-sizing:border-box;width:176px;min-width:176px;max-width:176px;vertical-align:top;padding:10px;border:0;border-right:1px solid #dce7df;border-bottom:1px solid #dce7df;border-radius:0;overflow-wrap:anywhere}
+.wx-comparison .wx-table.wx-table th[scope=col]{background:#edf3ef;font-weight:700;color:#264737;line-height:1.35}
+.wx-comparison .wx-table.wx-table th[scope=row],.wx-comparison .wx-table.wx-table th:first-child{position:sticky;left:0;top:auto;z-index:2;width:180px;min-width:180px;max-width:180px;background:#f1f6f2;box-shadow:1px 0 #dce7df}
+.wx-comparison .wx-table.wx-table th[scope=row] button{font-size:1.02rem;min-height:44px;text-align:left;white-space:normal}
+.wx-comparison .wx-table.wx-table th[scope=row] small{display:block;margin:5px 0}
+.wx-comparison .wx-table.wx-table td:before{display:none;content:none}
+.wx-comparison .wx-table.wx-table td .wx-value{font-size:1.28rem}
+.wx-comparison .wx-table.wx-table td small{display:block;margin:4px 0;white-space:normal}
+.wx-comparison .wx-table.wx-table td:last-child{min-width:176px;margin:0;padding:10px}
+.wx-comparison .wx-table.wx-table tbody tr:last-child>*{border-bottom:0}
+.wx-comparison .wx-table.wx-table tr>*:last-child{border-right:0}
+@media(max-width:760px){
+ .wx-report-controls{gap:0 12px}
+ .wx-comparison .wx-table.wx-table th[scope=row],.wx-comparison .wx-table.wx-table th:first-child{width:116px;min-width:116px;max-width:116px;padding:8px}
+ .wx-comparison .wx-table.wx-table th[scope=row] button{font-size:.94rem}
+}
+.wx-avalanche{display:grid;gap:9px;line-height:1.45;overflow-wrap:anywhere}
+.wx-avalanche>strong{font-size:1rem}
+.wx-avalanche .wx-avalanche-status{display:grid;gap:5px;padding:10px 12px;border:1px solid #dfc9a3;border-radius:8px;background:#fffaf0}
+.wx-avalanche .wx-avalanche-status p{margin:0;font-weight:700;font-size:1.08rem}
+.wx-avalanche small{display:block;font-size:.875rem;line-height:1.45;margin:0}
+.wx-avalanche .wx-avalanche-scope{display:grid;gap:5px}
+.wx-avalanche .wx-avalanche-clocks{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));gap:6px}
+.wx-avalanche .wx-avalanche-clocks small{padding:8px;border:1px solid #e4d8c5;border-radius:7px;background:#fffdfa}
+.wx-avalanche>a{min-height:44px;display:inline-flex;align-items:center;justify-self:start}
 .wx-range-disclosure>summary,.wx-shared-disclosure>summary,.wx-elevation-disclosure>summary{font-size:.92rem;min-height:44px;color:#28573e;font-weight:650;cursor:pointer;padding:10px 0}
 .wx-range-disclosure[open]>summary{border-bottom:1px solid #e0e9e3}
 .wx-shared-disclosure,.wx-elevation-disclosure{border:1px solid #dce7dc;border-radius:10px;padding:0 12px;margin:10px 0;background:#fafcf9;min-width:0}
@@ -889,7 +924,7 @@ html{scroll-padding-top:145px}
    <button type="button" data-wx-mode="sequence" aria-pressed="false">Days&nbsp;1–7</button>
   </div>
   <details class="wx-shared-disclosure"><summary>Recent road &amp; resort changes</summary><div id="wxChanges"></div></details>
-  <label class="wx-report-filter" for="wxReportArea">Resort <select id="wxReportArea"><option value="all">All six resorts</option><option value="kirkwood">Kirkwood</option><option value="heavenly">Heavenly</option><option value="northstar">Northstar</option><option value="alpine">Alpine Meadows</option><option value="palisades">Palisades · Olympic Valley</option><option value="rose">Mt. Rose</option></select></label>
+  <div class="wx-report-controls"><label class="wx-report-filter" for="wxReportArea">Resort <select id="wxReportArea"><option value="all">All six resorts</option><option value="kirkwood">Kirkwood</option><option value="heavenly">Heavenly</option><option value="northstar">Northstar</option><option value="alpine">Alpine Meadows</option><option value="palisades">Palisades · Olympic Valley</option><option value="rose">Mt. Rose</option></select></label><label class="wx-report-filter" for="wxReportLayout">Layout <select id="wxReportLayout"><option value="cards">Resort cards</option><option value="table">Compare side by side</option></select></label></div>
   <div id="wxTable"></div>
  </section>
  <section id="wxOutlook" aria-label="Regional forecast discussions"></section>
@@ -7772,7 +7807,7 @@ if(wxHeader&&typeof ResizeObserver!=='undefined'){
  positionHeader();
  new ResizeObserver(positionHeader).observe(wxHeader);
 }
-const wxState={mode:'measured',reportArea:'all',busy:false,failed:false,fetched:0,data:null,ledger:[],saved:true};
+const wxState={mode:'measured',reportArea:'all',layout:'cards',busy:false,failed:false,fetched:0,data:null,ledger:[],saved:true};
 const wxTime=value=>value&&Number.isFinite(Date.parse(value))?dateTime(value).replace(' PT',''):'Time unavailable';
 const wxDay=new Intl.DateTimeFormat('en-US',{timeZone:'America/Los_Angeles',month:'short',day:'numeric'});
 function wxPeriod(w,compact=false){
@@ -7826,8 +7861,9 @@ function wxInfo(id){
  const freshGrid=!!grid&&!grid.stale&&!grid.unavailable&&!wxIssueDisputes(grid).length&&mapFresh(grid.issuedAt,720)&&(wx?!wxState.failed&&mapFresh(wxState.data.retrievedAt,15):!geoMap.forecastFailed);
  return {id,snow,lift,point,sensor,grid,missing,old,before,station,freshGrid};
 }
-function wxTable(head,rows,kind=''){
- return '<div class="wx-scroll"><table class="wx-table '+kind+'"><thead><tr>'+head.map(c=>'<th scope="col">'+esc(c)+'</th>').join('')+'</tr></thead><tbody>'+rows.map(row=>'<tr><th scope="row">'+row[0]+'</th>'+row.slice(1).map((v,i)=>'<td data-label="'+esc(head[i+1])+'">'+v+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>';
+function wxTable(head,rows,kind='',allowComparison=false){
+ const comparison=allowComparison&&wxState.layout==='table';
+ return (comparison?'<p class="wx-compare-help">Scroll sideways to compare the report columns. Resort names stay visible.</p><div class="wx-scroll wx-comparison" tabindex="0" role="region" aria-label="Scrollable resort comparison">':'<div class="wx-scroll">')+'<table class="wx-table '+kind+'"><thead><tr>'+head.map(c=>'<th scope="col">'+esc(c)+'</th>').join('')+'</tr></thead><tbody>'+rows.map(row=>'<tr><th scope="row">'+row[0]+'</th>'+row.slice(1).map((v,i)=>'<td data-label="'+esc(head[i+1])+'">'+v+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>';
 }
 const wxPairs=()=>focusMountainPairs(Object.entries(areaNames));
 const wxReportPairs=()=>wxPairs().filter(([id])=>wxState.reportArea==='all'||id===wxState.reportArea);
@@ -8078,7 +8114,7 @@ function sixAreaTable(mode='today'){
   if(compare)approach+='<small><button data-plan-resort="'+id+'">Check arrival &amp; parking</button></small>';
   return [area,reported('last24'),wxLiftCell(id,r,true),trails,windText,approach];
  });
- return mountainRefreshToolbar()+(full||compare?snowSortToolbar():'')+wxTable(head,rows,full?'wx-observed wx-snowcards':'wx-quick')+'<p class="wx-foot">'+(full?'Night means overnight unless marked since close. When both are published, both are shown separately. Depth is snowpack at the listed station. Resort storm totals may cover a different event than the NWS forecast. Local NWS bulletins are separate evidence. ':'')+'Pacific time · inches. Prior values belong to the dated report. “Not published” means the report omits a value. '+(full?'See station details for shared totals.':'Trail listings are not proof of lift-served access. Approach reports include specific highway segments; check the location and direction for your trip.')+'</p>'+((full||compare)?snowTimingComparison(full?wxReportPairs():wxPairs()):'');
+ return mountainRefreshToolbar()+(full||compare?snowSortToolbar():'')+wxTable(head,rows,full?'wx-observed wx-snowcards':'wx-quick',full)+'<p class="wx-foot">'+(full?'Night means overnight unless marked since close. When both are published, both are shown separately. Depth is snowpack at the listed station. Resort storm totals may cover a different event than the NWS forecast. Local NWS bulletins are separate evidence. ':'')+'Pacific time · inches. Prior values belong to the dated report. “Not published” means the report omits a value. '+(full?'See station details for shared totals.':'Trail listings are not proof of lift-served access. Approach reports include specific highway segments; check the location and direction for your trip.')+'</p>'+((full||compare)?snowTimingComparison(full?wxReportPairs():wxPairs()):'');
 }
 // A stored forecast belongs to one grid, one elevation and exact boundaries.
 // Keep the earliest pre-onset issue and never replace it with a rolling remainder.
@@ -8590,7 +8626,7 @@ function wxForecastTable(sequence){
   return [base,full+wxPriorWarningAmounts(r,prior),wxExpectedSoFar(c,original)+wxPriorWarningElapsed(c,prior),wxStormReport(c),current,first,value(r?.nextStorm)+following,wxForecastRangeDisclosure(c.id,r,c.freshGrid)];
  });
  const shared=sequence?'':wxSharedWarning();
- return (sequence?'':wxOriginalWarningForecasts()+'<div class="wx-forecast-key" aria-label="Snow amount types"><span><i></i>Measured snow</span><span><i class="forecast-key-original"></i>Original forecast</span><span><i class="forecast-key-future"></i>Current forecast</span></div>')+wxTable([...head,'NWS ranges by period'],rows,sequence?'wx-grid wx-periods wx-sequence wx-daycards':'wx-grid wx-periods wx-scorecard')+(shared?'<details class="wx-shared-disclosure"><summary>Compare the warning hours shared by resorts</summary>'+shared+'</details>':'')+'<p class="wx-note">'+(sequence?'The first full day starts at the next full forecast period.':'An original forecast is the first complete pre-storm issue saved for the NWS alert window. When warning retrieval was interrupted, a previously saved grid can be matched to the original warning later. Earlier overlapping warnings are displayed separately when archived at the same grid, even if a replacement warning changes the end time; they are not the original of the current warning and must not be added to remaining snowfall. Server archive records survive clearing this browser. Expected so far uses only complete archived intervals from that original issue through the check time, or warning end if earlier. A separate resort-report cutoff is shown for a published storm total when applicable. Resort totals may use different stations and windows; no forecast error is calculated unless those match. Remaining and next 24h can overlap. Partial windows include only complete forecast intervals. Days 3–7 and the period after this alert can overlap. Do not add them. Alert end is not a forecast of when snow stops.')+' Amounts are in inches.</p>';
+ return (sequence?'':wxOriginalWarningForecasts()+'<div class="wx-forecast-key" aria-label="Snow amount types"><span><i></i>Measured snow</span><span><i class="forecast-key-original"></i>Original forecast</span><span><i class="forecast-key-future"></i>Current forecast</span></div>')+wxTable([...head,'NWS ranges by period'],rows,sequence?'wx-grid wx-periods wx-sequence wx-daycards':'wx-grid wx-periods wx-scorecard',true)+(shared?'<details class="wx-shared-disclosure"><summary>Compare the warning hours shared by resorts</summary>'+shared+'</details>':'')+'<p class="wx-note">'+(sequence?'The first full day starts at the next full forecast period.':'An original forecast is the first complete pre-storm issue saved for the NWS alert window. When warning retrieval was interrupted, a previously saved grid can be matched to the original warning later. Earlier overlapping warnings are displayed separately when archived at the same grid, even if a replacement warning changes the end time; they are not the original of the current warning and must not be added to remaining snowfall. Server archive records survive clearing this browser. Expected so far uses only complete archived intervals from that original issue through the check time, or warning end if earlier. A separate resort-report cutoff is shown for a published storm total when applicable. Resort totals may use different stations and windows; no forecast error is calculated unless those match. Remaining and next 24h can overlap. Partial windows include only complete forecast intervals. Days 3–7 and the period after this alert can overlap. Do not add them. Alert end is not a forecast of when snow stops.')+' Amounts are in inches.</p>';
 }
 function wxEvidence(c,name){
  const {id,snow,lift,point,sensor,grid:r}=c;
@@ -8641,7 +8677,7 @@ function wxRegionalAvalanche(){
  const scope=targets.length===18&&unique.size===18?wxSmall(inside+'/18 named forecast coordinates inside the published regional boundary; outside or boundary-uncertain targets are not attributed this rating'):'';
  const check=r&&exact(r)&&Number.isFinite(Date.parse(r.checkedAt))?wxSmall('Map feed checked '+dateTime(r.checkedAt)):'';
  const scheduled=exact(s)&&Number.isFinite(Date.parse(s.checkedAt))?wxSmall('Background check '+dateTime(s.checkedAt)+' · '+(!state.latestError&&mapFresh(s.checkedAt,30)&&s.listing==='verified'?'regional listing received':'not verified current')):'';
- return '<article class="notice"><strong>Backcountry avalanche · Central Sierra Nevada</strong><p>'+esc(status)+'</p>'+ratingTime+expired+warning+scope+check+scheduled+wxSmall('Sierra Avalanche Center via National Avalanche Center. Regional backcountry forecast, not slope-specific danger, resort patrol clearance, road access, or resolution of an NWS scope dispute.')+wxLink(forecast,'Full official avalanche forecast')+'</article>';
+ return '<article class="notice wx-avalanche"><strong>Backcountry avalanche · Central Sierra Nevada</strong><div class="wx-avalanche-status"><p>'+esc(status)+'</p>'+ratingTime+expired+warning+'</div><div class="wx-avalanche-scope">'+scope+wxSmall('Sierra Avalanche Center via National Avalanche Center. Regional backcountry forecast, not slope-specific danger, resort patrol clearance, road access, or resolution of an NWS scope dispute.')+'</div>'+((check||scheduled)?'<div class="wx-avalanche-clocks">'+check+scheduled+'</div>':'')+wxLink(forecast,'Full official avalanche forecast')+'</article>';
 }
 function wxAlertList(useFallback=true){
  const groups=new Map(),missing=new Set(),zoneSupplement=new Set(),priorWarnings=new Map(),now=Date.now();
@@ -9677,6 +9713,7 @@ function wxSkiOutlookMarkup(){
 function wxPaint(){
  const mode=wxState.mode;
  tsq('#wxReportArea').value=wxState.reportArea;
+ tsq('#wxReportLayout').value=wxState.layout;
  tsqa('[data-wx-mode]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.wxMode===mode)));
  tsq('#wxRefresh').disabled=wxState.busy;
  tsq('#wxStamp').textContent=wxState.busy?'Checking NWS…':wxState.failed?'Latest check unavailable':wxState.data&&!mapFresh(wxState.data.retrievedAt,15)?'Previous check '+dateTime(wxState.data.retrievedAt):wxState.data?.retrievedAt?'NWS checked '+dateTime(wxState.data.retrievedAt):'Waiting for the forecast';
@@ -11417,6 +11454,7 @@ tsq('#nvCameraRefresh').onclick=()=>loadNevadaCameras(true);
 tsq('#nvCameraRoute').onchange=e=>{nvCameraView.route=e.target.value;nvCameraView.selected='';nvCameraView.event=null;renderNvCameraOptions()};
 tsq('#nvCameraSelect').onchange=e=>{nvCameraView.selected=e.target.value;renderNvCameraDetail()};
 tsq('#wxReportArea').onchange=e=>{const id=e.target.value;if(id==='all'||Object.hasOwn(areaNames,id)){wxState.reportArea=id;wxPaint()}};
+tsq('#wxReportLayout').onchange=e=>{if(['cards','table'].includes(e.target.value)){wxState.layout=e.target.value;wxPaint()}};
 tsq('#wxRefresh').onclick=()=>{refreshDecisionData(true);refresh();if(!liftView.busy)loadLiftTerrain()};
 tsq('#wxArchive').addEventListener('toggle',()=>{if(tsq('#wxArchive').open)wxSet('wxHistoryRows',wxHistory())});
 document.addEventListener('click',e=>{
