@@ -224,3 +224,44 @@ test('a stronger unverified prior hold does not conceal current US-50 chains or 
  a.run("state.roads[0].status='clear';state.roads[0].report='No traffic restrictions';supplementalState.chains.data.points=[{...supplementalState.chains.data.points[0],status:'R-0'}]");
  assert.doesNotMatch(a.run("roadStatusLabel(tripCaRow('50'))"),/R-2/);
 });
+
+test('partial US-50 listing settles a newer exact-ID chain state but not a separate or rolled-back hold',async()=>{
+ const a=page({now});await a.settle();
+ const control=(direction,status,record,issue,id,name='Meyers')=>point(status,record,{route:'US-50',name,direction,id,issueTime:{statusDate:'2026-12-26',statusTime:issue}});
+ const bulletin={id:'50',source:'https://roads.dot.ca.gov/?roadnumber=50',fetchedAt:now,status:'chains',report:'Chains required from Kyburz to Meyers.',evidence:{bulletinPublishedAt:now}};
+ const observe=points=>{
+  a.run('state.roads=['+JSON.stringify(bulletin)+'];supplementalState.chains='+JSON.stringify({data:{points,retrievedAt:now}})+';rememberRoads();renderRoads()');
+  return JSON.parse(a.run("JSON.stringify(tripCaRow('50'))"));
+ };
+ const east=control('East','HT','12:30:00','12:20:00','east'),west=control('West','HT','12:30:00','12:20:00','west'),chain=control('East','R-2','12:30:00','12:20:00','chain','Sand Flat');
+ observe([east,west,chain]);
+ const stale=control('West','MIN','11:00:00','10:00:00','stale','Strawberry');
+ const newChain=control('East','R-2','12:36:00','12:31:00','chain','Sand Flat');
+ const unrelated=control('West','MIN','12:36:00','12:35:00','other');
+ const rollback=control('West','R-2','12:36:00','12:15:00','west');
+ let row=observe([east,rollback,newChain,unrelated,stale]);
+ assert.match([row.report,...(row.controlNotes||[])].join('\n'),/Prior restriction unverified · HT · West · Meyers/);
+ const update=control('West','R-2','12:37:00','12:35:00','west');
+ row=observe([update,newChain,unrelated,stale]);
+ assert.equal(row.status,'unavailable','the other direction remains unresolved');
+ assert.match(row.report,/Prior restriction unverified · HT · East · Meyers/);
+ assert.doesNotMatch(row.report,/Prior restriction unverified · HT · West · Meyers|Prior restriction unverified · R-2 · East · Sand Flat/);
+ assert.match(row.report,/West · Meyers · hold observed .*12:30 PM.*R-2 observed .*12:37 PM/);
+ // Another incomplete poll does not resurrect the already matched hold.
+ row=observe([update,newChain,unrelated,stale]);
+ assert.doesNotMatch(row.report,/Prior restriction unverified · HT · West · Meyers/);
+ assert.match(row.report,/Prior restriction unverified · HT · East · Meyers/);
+ // A current clear bulletin with no usable points cannot mask either prior
+ // direction behind a generic unavailable-checkpoint label.
+ a.run("state.roads[0].status='clear';state.roads[0].report='No traffic restrictions';supplementalState.chains.data.points="+JSON.stringify([stale]));
+ const unknown=JSON.parse(a.run("JSON.stringify(tripCaRow('50'))"));
+ assert.equal(unknown.status,'unavailable');
+ assert.match(unknown.report,/Prior restriction unverified · HT · East/);
+ const eastUpdate=control('East','R-2','12:38:00','12:37:00','east');
+ row=observe([eastUpdate,update,newChain,unrelated,stale]);
+ assert.equal(row.status,'chains');
+ assert.equal(row.unverified,true);
+ assert.match(row.displayLabel,/other checkpoints unverified/);
+ assert.doesNotMatch([row.report,...(row.controlNotes||[])].join('\n'),/Prior restriction unverified · HT/);
+ assert.match(a.run("tripRoadGate(['50'],'heavenly')"),/Unverified coverage/);
+});

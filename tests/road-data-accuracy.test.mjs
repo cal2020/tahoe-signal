@@ -590,3 +590,23 @@ test('R11 full scheduled receipt: suppress outage/recovery transitions, preserve
  assert.equal(DB.sql.prepare("SELECT COUNT(*) n FROM road_events WHERE kind='change'").get().n,1);
  assert.equal(DB.sql.prepare('SELECT COUNT(*) n FROM email_outbox').get().n,1);
 });
+
+test('partial Caltrans coverage retains valid dated checkpoint IDs without establishing route clearance',async t=>{
+ clock(t);
+ const {missingRestrictions}=await import('../worker/road-snapshot.js');
+ const make=(id,status,recordTime,statusTime,name='Sand Flat',direction='East')=>({id,route:'US-50',name,direction,status,recordTime:{recordDate:'2026-12-28',recordTime},issueTime:{statusDate:'2026-12-28',statusTime}});
+ const previousPoints=[make('hold','HT','11:12:00','11:05:00'),make('truck','MAX','11:12:00','11:05:00'),make('west','HT','11:12:00','11:05:00','Meyers','West')];
+ const initial=row(roadSnapshot([bulletin('50','hold','Traffic is being held')],{retrievedAt:now,points:previousPoints},chp()),'50');
+ const previous={...initial,checkpointReceipts:initial.evidence.checkpointReceipts};
+ const stale=make('stale','R-0','10:00:00','09:55:00','Kyburz');
+ const fresh=make('hold','R-2','11:19:00','11:15:00'),backdated=make('hold','R-2','11:19:00','11:00:00'),min=make('truck','MIN','11:19:00','11:16:00');
+ const next=points=>row(roadSnapshot([bulletin('50','chains','Chains required')],{retrievedAt:now,points:[...points,stale]},chp()),'50');
+ const partial=next([fresh,min]);
+ assert.equal(partial.evidence.pointsVerified,false);
+ assert.equal(partial.evidence.tripCheck,undefined);
+ assert.deepEqual(partial.evidence.checkedPlaces,[]);
+ assert.equal(partial.evidence.checkpointReceipts.length,2);
+ assert.deepEqual(missingRestrictions(previous,partial),['HT · West · Meyers']);
+ assert.deepEqual(missingRestrictions(previous,next([backdated,min])),['HT · East · Sand Flat','HT · West · Meyers']);
+ assert.deepEqual(missingRestrictions(previous,next([min])),['HT · East · Sand Flat','HT · West · Meyers']);
+});

@@ -880,14 +880,21 @@ const knownCheckpoint=/^(?:R-[0-3]|R-1M|HT|RC|MIN|MAX|TTSD|TS|TTA|TTS|ESC|VM|W)$
 // The source can publish independent passenger, commercial and other
 // controls at the same direction/place. Match releases by checkpoint ID.
 function checkpointReceipts(points,route){
- return (points||[]).filter(p=>p.route===route&&checkpointInRoadScope(route,p.name)&&knownCheckpoint.test(checkpointCode(p.status))&&mapFresh(checkpointTime(p),30)).map(p=>({id:p.id||null,line:checkpointCode(p.status)+' · '+checkpointPlace(p),at:checkpointTime(p)}));
+ return (points||[]).filter(p=>p.route===route&&checkpointInRoadScope(route,p.name)&&knownCheckpoint.test(checkpointCode(p.status))&&mapFresh(checkpointTime(p),30)).map(p=>{
+  const at=checkpointTime(p),issueAt=mapFreshTimestamp({recordDate:p.issueTime?.statusDate,recordTime:p.issueTime?.statusTime});
+  return {id:p.id||null,line:checkpointCode(p.status)+' · '+checkpointPlace(p),at,...(issueAt&&issueAt<=at?{issueAt}:{})};
+ });
 }
 function checkpointLineResolved(line,prior,current,checkedPlaces){
  const saved=(prior||[]).filter(p=>p.line===line);
  if(saved.length)return saved.every(p=>{
   if(!p.id)return false;
   const latest=(current||[]).find(q=>q.id===p.id&&q.line.slice(q.line.indexOf(' · ')+3)===line.slice(line.indexOf(' · ')+3));
-  return !!latest&&(latest.line===p.line?latest.at>=p.at:latest.at>p.at);
+  if(!latest)return false;
+  if(latest.line===p.line)return latest.at>=p.at&&(!p.issueAt||!latest.issueAt||latest.issueAt>=p.issueAt);
+  // A new fetch of a backdated or contradictory status does not supersede
+  // a restriction that the same official record confirmed later.
+  return latest.at>p.at&&(!p.issueAt||!!latest.issueAt)&&(!latest.issueAt||latest.issueAt>p.at);
  });
  const place=line.slice(line.indexOf(' · ')+3);
  // Older archives contain only direction/place. Never use an unrelated
@@ -999,16 +1006,28 @@ const deviceControlLines=(report,id)=>String(report||'').split('\n').map(l=>l.re
 function holdEvidence(previous,feed,route,complete){
  const history={...previous?.holdTimes},released={...previous?.holdReleases};
  for(const key of new Set([...Object.keys(history),...Object.keys(released)]))if(!checkpointInRoadScope(route,key.split(' · ').slice(1).join(' · '))){delete history[key];delete released[key]}
- if(complete){
-  const points=feed.data.points.filter(p=>p.route===route&&checkpointInRoadScope(route,p.name));
+ if(!feed?.failed&&Array.isArray(feed?.data?.points)&&mapFresh(feed.data.retrievedAt,30)){
+  const points=feed.data.points.filter(p=>p.route===route&&checkpointInRoadScope(route,p.name)&&mapFresh(checkpointTime(p),30));
+  const receipts=checkpointReceipts(points,route);
   for(const p of points){
    const key=checkpointPlace(p),at=checkpointTime(p);
    if(!p.direction||!p.name||!at)continue;
    if(p.status==='HT'){
     if(released[key]?.end>=at||history[key]>at)continue;
     history[key]=at;delete released[key];
-   }else if(p.status==='R-0'&&history[key]&&at>history[key]&&!points.some(q=>checkpointPlace(q)===key&&q.status!=='R-0')&&checkpointLineResolved('HT · '+key,previous?.checkpointReceipts,checkpointReceipts(points,route),points.map(checkpointPlace))){
+   }else if(complete&&p.status==='R-0'&&history[key]&&at>history[key]&&!points.some(q=>checkpointPlace(q)===key&&q.status!=='R-0')&&checkpointLineResolved('HT · '+key,previous?.checkpointReceipts,receipts,points.map(checkpointPlace))){
     released[key]={start:history[key],end:at};delete history[key];
+   }
+  }
+  // An exact same-ID transition to a newer, dated chain-control state
+  // resolves that old hold observation, even if another checkpoint failed.
+  // Never use a different co-located truck record or infer corridor passage.
+  for(const [key,start] of Object.entries(history)){
+   const line='HT · '+key,saved=(previous?.checkpointReceipts||[]).filter(p=>p.line===line);
+   if(!saved.length||saved.some(p=>!p.id)||points.some(p=>checkpointPlace(p)===key&&p.status==='HT'))continue;
+   const replacements=saved.map(p=>receipts.find(q=>q.id===p.id&&q.line.slice(q.line.indexOf(' · ')+3)===key));
+   if(replacements.every(q=>q&&/^R-[0-3] · /.test(q.line)&&q.issueAt>start&&q.at>start)&&checkpointLineResolved(line,saved,receipts,[])){
+    released[key]={start,end:replacements.map(q=>q.at).sort().at(-1),status:[...new Set(replacements.map(q=>q.line.split(' · ')[0]))].join(' / ')};delete history[key];
    }
   }
  }
@@ -1029,14 +1048,17 @@ function roadDisplay(r){
 function roadDisplayEvidence(r){
  const feed=supplementalState.chains,route=info[r?.id]?.label;
  const row=reconcileCheckpointStatus(r,feed,route,base=>roadStatusLabel(base),at=>dateTime(at));
- if(!route||!row||row.status==='loading'||row.displayLabel==='Checkpoints not verified')return row;
+ if(!route||!row||row.status==='loading')return row;
  const previous=feed?.lastVerified?.find(x=>x.id===r.id);
  const earlier=[...new Set([...deviceControlLines(previous?.report,r.id),...deviceControlLines(r.report,r.id)])];
- if(!earlier.length&&!previous)return row;
  const complete=!feed?.failed&&checkpointsVerified(r.id,feed,route);
+ const partial=current=>!complete&&current.points?.length?{...current,unverified:true,displayLabel:roadStatusLabel(current)+' · other checkpoints unverified'}:current;
+ if(!earlier.length&&!previous)return partial(row);
  const {holdTimes,holdReleases}=holdEvidence(previous,feed,route,complete);
- const receipt=complete?checkpointReceipts(feed.data.points,route):[];
- const checked=receipt.map(p=>p.line.slice(p.line.indexOf(' · ')+3));
+ const receipt=!feed?.failed&&mapFresh(feed?.data?.retrievedAt,30)?checkpointReceipts(feed.data.points,route):[];
+ // Missing route coverage still prevents legacy location-only releases. A
+ // freshly observed identical record ID can independently settle itself.
+ const checked=complete?receipt.map(p=>p.line.slice(p.line.indexOf(' · ')+3)):[];
  // A repeated or older R-0 cannot resolve a later observed hold.
  for(const place of Object.keys(holdTimes))if(complete&&feed.data.points.some(p=>p.route===route&&checkpointPlace(p)===place&&p.status==='R-0'))checked.splice(0,checked.length,...checked.filter(p=>p!==place));
  const active=(row.points||[]).map(p=>p.status+' · '+checkpointPlace(p));
@@ -1046,9 +1068,14 @@ function roadDisplayEvidence(r){
   const at=line.startsWith('HT · ')?holdTimes[line.slice(5)]:null;
   return 'Prior restriction unverified · '+line+(at?' · last confirmed '+dateTime(at):'');
  });
- const releaseNotes=Object.entries(holdReleases).map(([place,v])=>place+' · hold observed '+dateTime(v.start)+' · R-0 observed '+dateTime(v.end)+' · exact change time unknown');
+ const releaseNotes=Object.entries(holdReleases).map(([place,v])=>place+' · hold observed '+dateTime(v.start)+' · '+(v.status||'R-0')+' observed '+dateTime(v.end)+' · exact change time unknown');
  const evidenceNotes=[...priorNotes,...releaseNotes];
- const priorRank=Math.max(!complete?(deviceRoadRank[previous?.status]||0):0,...missing.map(line=>/^RC /.test(line)?4:/^HT /.test(line)?3:/^R-[123] · /.test(line)?2:1));
+ const lineRank=line=>/^(?:RC|ROAD CLOSED) /.test(line)?4:/^HT /.test(line)?3:/^R-[123] · /.test(line)?2:1;
+ const priorStatusRank=deviceRoadRank[previous?.status]||0;
+ // A partial route receipt is not an all-clear. But if the earlier strong
+ // status had explicit controls, assess their exact IDs rather than
+ // retaining a route-level phantom hold after every ID is updated.
+ const priorRank=Math.max(!complete&&priorStatusRank>Math.max(0,...earlier.map(lineRank))?priorStatusRank:0,...missing.map(lineRank));
  if(priorRank>(deviceRoadRank[row.status]??0)&&priorRank>=2){
   const note='Prior restriction unverified. Check Caltrans before travel.';
   // Passage remains unknown, but the stronger *prior* restriction must not
@@ -1063,8 +1090,8 @@ function roadDisplayEvidence(r){
    ['Current highway bulletin · '+bulletinIssueLabel(r),...String(r.report||'').split('\n').filter(l=>!l.startsWith('Prior restriction unverified · ')&&!l.startsWith('Current checkpoint · '))]:[];
   return {...row,status:'unavailable',displayReady:true,displayLabel:(currentLabel?currentLabel+' · ':'Status unknown · ')+'prior restriction unverified',currentRestrictionStatus:currentLabel?known.status:null,report:[note,...checkpointDetails,...currentBulletin,...evidenceNotes].join('\n'),points:[],unverified:true,missingControls:missing,controlGap:true};
  }
- if(!evidenceNotes.length)return row;
- return {...row,controlNotes:evidenceNotes,missingControls:missing,displayLabel:roadStatusLabel(row)+(missing.length?' · other restrictions unverified':'')};
+ if(!evidenceNotes.length)return partial(row);
+ return partial({...row,controlNotes:evidenceNotes,missingControls:missing,displayLabel:roadStatusLabel(row)+(missing.length?' · other restrictions unverified':'')});
 }
 function roadEvidence(r){
  return (r.controlNotes||[]).map(line=>'<p>'+esc(line)+'</p>').join('')+roadEvidenceBody(r);
@@ -2457,12 +2484,18 @@ function rememberRoads(){
     const effective=roadDisplay(raw),prior=old.find(r=>r.id===raw.id);
     const feed=supplementalState.chains,route=info[raw.id]?.label;
     const complete=!!route&&checkpointsVerified(raw.id,feed,route);
-    const times={...holdEvidence(prior,feed,route,complete),checkpointReceipts:retainCheckpointReceipts(retainCheckpointReceipts(raw.checkpointReceipts,prior?.checkpointReceipts),complete?checkpointReceipts(feed.data.points,route):[])};
+    const currentReceipts=route&&!feed?.failed&&mapFresh(feed?.data?.retrievedAt,30)?checkpointReceipts(feed.data.points,route):[];
+    const times={...holdEvidence(prior,feed,route,complete),checkpointReceipts:retainCheckpointReceipts(retainCheckpointReceipts(raw.checkpointReceipts,prior?.checkpointReceipts),currentReceipts)};
     if(!effective?.fetchedAt||['loading','unavailable'].includes(effective.status)||effective.displayLabel==='Checkpoints not verified'||/prior closure or hold unverified/.test(effective.displayLabel||'')){
-     if(prior)roads.push({...prior,...times});
+     if(prior){
+      // Keep the original control IDs as evidence while the older report
+      // remains the comparison baseline; a partial read cannot erase them.
+      const checkpointReceipts=[...new Map([...(prior.checkpointReceipts||[]),...times.checkpointReceipts].map(p=>[p.id+'|'+p.line,p])).values()];
+      roads.push({...prior,...times,checkpointReceipts});
+     }
      continue;
     }
-    const label=roadStatusLabel(effective);
+    const label=roadStatusLabel(effective).replace(/ · other checkpoints unverified$/,'');
     // Keep the current checkpoint decisions stable when the server catches up.
     const decisions=(effective.points||[]).map(p=>p.status+' · '+checkpointPlace(p)).sort();
     const gaps=effective.missingControls||[];

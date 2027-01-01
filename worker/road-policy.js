@@ -31,14 +31,21 @@ const knownCheckpoint=/^(?:R-[0-3]|R-1M|HT|RC|MIN|MAX|TTSD|TS|TTA|TTS|ESC|VM|W)$
 // The source can publish independent passenger, commercial and other
 // controls at the same direction/place. Match releases by checkpoint ID.
 function checkpointReceipts(points,route){
- return (points||[]).filter(p=>p.route===route&&checkpointInRoadScope(route,p.name)&&knownCheckpoint.test(checkpointCode(p.status))&&mapFresh(checkpointTime(p),30)).map(p=>({id:p.id||null,line:checkpointCode(p.status)+' · '+checkpointPlace(p),at:checkpointTime(p)}));
+ return (points||[]).filter(p=>p.route===route&&checkpointInRoadScope(route,p.name)&&knownCheckpoint.test(checkpointCode(p.status))&&mapFresh(checkpointTime(p),30)).map(p=>{
+  const at=checkpointTime(p),issueAt=mapFreshTimestamp({recordDate:p.issueTime?.statusDate,recordTime:p.issueTime?.statusTime});
+  return {id:p.id||null,line:checkpointCode(p.status)+' · '+checkpointPlace(p),at,...(issueAt&&issueAt<=at?{issueAt}:{})};
+ });
 }
 function checkpointLineResolved(line,prior,current,checkedPlaces){
  const saved=(prior||[]).filter(p=>p.line===line);
  if(saved.length)return saved.every(p=>{
   if(!p.id)return false;
   const latest=(current||[]).find(q=>q.id===p.id&&q.line.slice(q.line.indexOf(' · ')+3)===line.slice(line.indexOf(' · ')+3));
-  return !!latest&&(latest.line===p.line?latest.at>=p.at:latest.at>p.at);
+  if(!latest)return false;
+  if(latest.line===p.line)return latest.at>=p.at&&(!p.issueAt||!latest.issueAt||latest.issueAt>=p.issueAt);
+  // A new fetch of a backdated or contradictory status does not supersede
+  // a restriction that the same official record confirmed later.
+  return latest.at>p.at&&(!p.issueAt||!!latest.issueAt)&&(!latest.issueAt||latest.issueAt>p.at);
  });
  const place=line.slice(line.indexOf(' · ')+3);
  // Older archives contain only direction/place. Never use an unrelated
