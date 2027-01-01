@@ -15,9 +15,11 @@ const xmlRow=x=>'<Log ID="'+x.id+'"><Area>"Truckee"</Area><Location>"'+x.locatio
 const xmlPage=rows=>'<State>'+Object.keys(centers).map(c=>'<Dispatch ID="'+c+'">'+(c==='TKCC'?rows.map(xmlRow).join(''):'')+'</Dispatch>').join('')+'</State>';
 const placemark=x=>'<Placemark><description><![CDATA[<div>CHP Incident '+x.id+'</div><h2 class="iw-title">'+x.type+'</h2><p class="iw-text">'+x.time+' <br> '+x.location+'</p><p>PRIVATE DISPATCH NOTES NOT EXPOSED</p>]]></description><styleUrl>#full-closure</styleUrl><Point><coordinates>-120.1,39.3,0</coordinates></Point></Placemark>';
 const kmlPage=rows=>'<kml xmlns="http://www.opengis.net/kml/2.2"><Document><name>CHP Incidents</name>'+[...rows,unrelated].map(placemark).join('')+'</Document></kml>';
-async function read(m,x,k,{at=now,history=[],stale=false,malformed=false}={}){
+async function read(m,x,k,{at=now,history=[],stale=false,malformed=false,modified=null,mobileModified=modified,mobileAge=null,xmlAge=null}={}){
  const f=await fetchChpIncidents(async url=>{
   const headers={Date:new Date(stale&&url===qm?at-60*60000:at).toUTCString()};
+  const publication=url===xml?modified:url!==qm?mobileModified:null;if(publication!==null)headers['Last-Modified']=new Date(publication).toUTCString();
+  const age=url===xml?xmlAge:url!==qm?mobileAge:null;if(age!==null)headers.Age=String(age);
   if(url===qm)return new Response(malformed?kmlPage(k).replace('</Placemark>',''):kmlPage(k),{headers});
   if(url===xml)return new Response(xmlPage(x),{headers});
   const c=new URL(url).searchParams.get('DispatchId');assert.ok(centers[c]);return new Response(mobilePage(c,c==='TKCC'?m:[]),{headers});
@@ -130,12 +132,14 @@ test('actual Jan 1 QuickMap landmark revision preserves the exact prior ticket h
  const item=changed.snapshot.priorIncidents[0];
  assert.equal(item.road,'80');assert.equal(item.direction,'EB');assert.equal(item.location,'0 I80 E');
  assert.equal(item.reconciliationState,'quickmap-disputed');
+ assert.deepEqual(item.quickMapDifferences,{fields:['location'],routeOrDirectionUnidentified:true});
  assert.deepEqual(item.quickMapReport,{id:prior.id,checkedAt:new Date(now+60000).toISOString(),reportedAt:initial.snapshot.incidents[0].reportedAt,location:updated.location,type:updated.type,state:'disputed'});
  const u=page({now:new Date(now+60000).toISOString()});await u.settle();u.run('renderChp('+JSON.stringify(changed.snapshot)+')');
  const h=u.elements.get('mountainIncidents').innerHTML;
  assert.match(h,/status unknown.*I-80.*Eastbound.*Traffic hazard/is);
  assert.match(h,/Caltrans QuickMap.*same ticket ID; details differ.*EB JWO BLUE CANYON.*incident time.*Not a confirmed current CHP route report or reopening/s);
  assert.match(h,/https:\/\/quickmap\.dot\.ca\.gov\//);
+ assert.match(h,/Different location/);assert.match(h,/road or direction not explicitly identified/);
  assert.doesNotMatch(h,/No matching incidents|PRIVATE DISPATCH NOTES|Find nearby cameras/);
  const stale=await read([],[],[updated],{at:now+120000,history:changed.history,stale:true});
  assert.equal(stale.snapshot.priorIncidents[0].quickMapReport.checkedAt,item.quickMapReport.checkedAt);
@@ -150,7 +154,7 @@ test('landmark-only CHP ticket remains listed; scope filtering cannot count it a
  assert.deepEqual(changed.snapshot.incidents,[]);
  const item=changed.snapshot.priorIncidents[0];
  assert.equal(item.reconciliationState,'dispatch-ticket-scope-unverified');
- assert.equal(item.dispatchAbsentSince,undefined);assert.equal(item.missingSince,undefined);
+ assert.equal(item.dispatchAbsentSince,undefined);assert.equal(item.missingSince,undefined);assert.equal(item.dispatchAbsenceReceipts,undefined);
  assert.equal(item.quickMapReport,undefined);
  assert.deepEqual(item.dispatchScopeReceipt.presentations,[{center:'TKCC',presentation:'CHP mobile'},{center:'TKCC',presentation:'CHP dispatch XML'}]);
  assert.equal(changed.snapshot.dispatchTicketInventory,undefined);
@@ -165,4 +169,34 @@ test('landmark-only CHP ticket remains listed; scope filtering cannot count it a
  assert.equal(gone1.snapshot.priorIncidents[0].dispatchScopeReceipt,undefined);
  const gone2=await read([],[],[],{at:now+240000,history:gone1.history});
  assert.deepEqual(gone2.snapshot.priorIncidents,[]);
+});
+
+test('cached source publications never count as a second CHP absence; newer clock in same source required',async()=>{
+ const initial=await read([A],[A],[A],{modified:now});
+ const first=await read([],[],[],{at:now+60000,history:initial.history,modified:now+60000});
+ assert.equal(first.snapshot.priorIncidents[0].reconciliationState,'awaiting-second-dispatch-check');
+ const cached=await read([],[],[],{at:now+120000,history:first.history,modified:now+60000});
+ assert.equal(cached.snapshot.priorIncidents[0].reconciliationState,'awaiting-new-dispatch-receipt');
+ assert.deepEqual(cached.snapshot.priorIncidents[0].dispatchAbsenceReceipts,first.snapshot.priorIncidents[0].dispatchAbsenceReceipts);
+ const older=await read([],[],[],{at:now+180000,history:cached.history,modified:now+30000});
+ assert.equal(older.snapshot.priorIncidents[0].reconciliationState,'awaiting-new-dispatch-receipt');
+ const fresh=await read([],[],[],{at:now+240000,history:older.history,modified:now+240000});
+ assert.equal(fresh.snapshot.priorIncidents.length,0);
+ // A legacy absence timestamp cannot serve as a publication receipt.
+ const legacy=first.history.map(i=>{const {dispatchAbsenceReceipts,...rest}=i;return rest});
+ const migrated=await read([],[],[],{at:now+240000,history:legacy,modified:now+240000});
+ assert.equal(migrated.snapshot.priorIncidents.length,1);
+});
+test('a cached HTTP Date without Last-Modified cannot establish disappearance, and a source change needs its own baseline',async()=>{
+ const initial=await read([A],[A],[A]);
+ const cached=await read([],[],[],{at:now+60000,history:initial.history,mobileAge:30,xmlAge:30});
+ assert.equal(cached.snapshot.priorIncidents[0].dispatchAbsenceReceipts,undefined);
+ assert.equal(cached.snapshot.priorIncidents[0].reconciliationState,'awaiting-new-dispatch-receipt');
+ const mobile=await read([],[],[],{at:now+120000,history:cached.history,xmlAge:30});
+ assert.deepEqual(Object.keys(mobile.snapshot.priorIncidents[0].dispatchAbsenceReceipts),['mobile:responseDate']);
+ const xml=await read([],[],[],{at:now+180000,history:mobile.history,mobileAge:30});
+ assert.equal(xml.snapshot.priorIncidents[0].reconciliationState,'awaiting-second-dispatch-check');
+ assert.deepEqual(Object.keys(xml.snapshot.priorIncidents[0].dispatchAbsenceReceipts).sort(),['mobile:responseDate','xml:responseDate']);
+ const next=await read([],[],[],{at:now+240000,history:xml.history,mobileAge:30});
+ assert.equal(next.snapshot.priorIncidents.length,0);
 });

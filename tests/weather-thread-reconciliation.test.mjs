@@ -46,7 +46,7 @@ test('official XML fallback yields dated CHP incidents, and outage retains last-
  // A replay of the same retrieval cannot confirm absence.
  const replay=reconcileChpHistory({...result,incidents:[],coverage:result.coverage},first.history,now+60000);
  assert.equal(replay.snapshot.priorIncidents.length,1);
- const check=at=>({...result,retrievedAt:new Date(at).toISOString(),incidents:[],coverage:result.coverage});
+ const check=at=>({...result,retrievedAt:new Date(at).toISOString(),incidents:[],coverage:result.coverage,dispatchCheck:{...result.dispatchCheck,responseDate:new Date(at).toISOString()}});
  const absent=reconcileChpHistory(check(now+60000),second.history,now+60000);
  assert.equal(absent.snapshot.priorIncidents.length,1);
  assert.equal(reconcileChpHistory(check(now+120000),absent.history,now+120000).snapshot.priorIncidents.length,0);

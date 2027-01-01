@@ -409,7 +409,7 @@ test('a single CHP omission remains historical and never repeats a US-50 alert',
  let history=[];
  async function read(seconds,rows,expected){
   const at=Date.now()+seconds*1000;
-  const {snapshot,history:next}=reconcileChpHistory({...dispatchFeed(rows),retrievedAt:new Date(at).toISOString()},history,at);
+  const {snapshot,history:next}=reconcileChpHistory({...dispatchFeed(rows),retrievedAt:new Date(at).toISOString(),dispatchCheck:{timeState:'checked',responseDate:new Date(at).toISOString(),centers:['TKCC','SACC','GGCC','STCC'].map(center=>({center,status:'ok'}))}},history,at);
   history=next;
   advance(DB);
   const result=await runMonitor({DB},async()=>roadSnapshot([bulletin('50','closure','Closed at Meyers')],checkpoints(now,allClear()),snapshot));
