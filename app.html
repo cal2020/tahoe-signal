@@ -8431,8 +8431,10 @@ function wxAlertList(useFallback=true){
    const group=groups.get(key);
    group.areas.add(name);
    const identity=JSON.stringify([a.source,a.sent,start,a.expires,a.headline,a.description,a.area,window?.start]);
-   if(!group.bulletins.has(identity))group.bulletins.set(identity,{...a,window,areas:new Set(),point:wxPoint(r,true)});
-   group.bulletins.get(identity).areas.add(name);
+   const point=wxPoint(r,true);
+   if(!group.bulletins.has(identity))group.bulletins.set(identity,{...a,window,areas:new Set(),point,pointArea:point?name:null,pointFallback:({REV:'https://www.weather.gov/rev/',STO:'https://www.weather.gov/sto/',MTR:'https://www.weather.gov/mtr/'})[r.office]||'https://www.weather.gov/'});
+   const record=group.bulletins.get(identity);record.areas.add(name);
+   if(!record.point&&point){record.point=point;record.pointArea=name}
   }
  }
  const note=wxState.failed||wxState.data&&!mapFresh(wxState.data.retrievedAt,15)?'Earlier warning data only. Verify with NWS.':missing.size?'Warning coverage incomplete for '+[...missing].join(', ')+'.':'';
@@ -8447,7 +8449,7 @@ function wxAlertList(useFallback=true){
    const office=a.headline?.match(/\bby (NWS [^,]+)$/i)?.[1]||'NWS';
    const amount=!a.mixedBulletin&&(a.description||'').match(/\b(?:Total|Additional) snow accumulations?[^.]*[.]/i)?.[0]||'';
    const extra=(a.bulletinOffice?wxSmall('Official NWS zone text · '+a.bulletinZone+' · valid until '+dateTime(a.expires))+(a.mixedBulletin?wxSmall('Shared zone bulletin covers multiple hazards; amounts are regional, not resort totals'):''):'')+(a.window?wxSmall(wxPeriod(a.window)):!g.ends?wxSmall('No separate hazard end time supplied'):'');
-   return warningBulletinDetail(a,office+' · '+[...a.areas].join(', '),amount,extra,a.point?wxLink(a.point,'Current NWS alerts · '+[...a.areas][0]):'');
+   return warningBulletinDetail(a,office+' · '+[...a.areas].join(', '),amount,extra,a.point?wxLink(a.point,'Current NWS alerts · '+a.pointArea):wxLink(a.pointFallback,'Official NWS alerts · exact resort link unavailable'));
   }).join('');
   return '<details class="wx-warn"><summary>'+esc(title)+'<span>'+esc(scope)+'</span>'+warningSummaryClock(rows)+(rows.length>1?'<span>'+rows.length+' NWS bulletins</span>':'')+'</summary>'+details+'</details>';
  }).join('');

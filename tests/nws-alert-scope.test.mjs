@@ -49,7 +49,7 @@ test('warning cards separate start, hazard end, publication expiry, scope and ex
  const future={...regular,id:'future',source:'https://www.weather.gov/rev/test-warning',onset:iso(now+2*hour),sent:iso(now-30*60000)};
  const unknown={...regular,id:'unknown',event:'High Wind Warning',source:'https://api.weather.gov/alerts/test-wind',ends:null};
  const regional={retrievedAt:iso(now),warnings:{retrievedAt:iso(now),groups:[{label:'Tahoe mountains',office:'REV',source:'https://www.weather.gov/rev/',zones:['CAZ072'],alerts:[{...regular,id:'regular'},future,unknown]}]}};
- const primary={retrievedAt:iso(now),reports:[{id:'heavenly',alerts:[regular,future,unknown]}]};
+ const primary={retrievedAt:iso(now),reports:[{id:'heavenly',office:'REV',alerts:[regular,future,unknown]}]};
  p.run('wxState.data='+JSON.stringify(primary)+';wxState.failed=false');
  const ski=p.run('wxAlertList(false)');
  p.run('renderStormAlerts('+JSON.stringify(regional)+')');
@@ -64,7 +64,7 @@ test('warning cards separate start, hazard end, publication expiry, scope and ex
   assert.match(html,/Published area<\/small><b>Greater Lake Tahoe Area/);
   assert.match(html,/Issued<\/small><b>Dec 31, 7:00 AM PT/);
   assert.match(html,/Bulletin expires<\/small><b>Dec 31, 2:00 PM PT/);
-  if(html===ski){assert.doesNotMatch(html,/api\.weather\.gov/);assert.match(html,/Current NWS alerts · Heavenly/)}else assert.match(html,/https:\/\/api.weather.gov\/alerts\/test-winter/);
+  if(html===ski){assert.doesNotMatch(html,/api\.weather\.gov/);assert.match(html,/Official NWS alerts · exact resort link unavailable/);assert.match(html,/https:\/\/www.weather.gov\/rev\//)}else assert.match(html,/https:\/\/api.weather.gov\/alerts\/test-winter/);
   assert.match(html,/https:\/\/www.weather.gov\/rev\/test-warning/);
   assert.match(html,/Travel could be difficult/);
   assert.equal((html.match(/<summary>Winter Storm Warning/g)||[]).length,2);
