@@ -5,7 +5,7 @@ const period=(name,startTime,temperature,detailedForecast,shortForecast='Snow')=
 const words=html=>html.replace(/<[^>]+>/g,' ').replace(/&lt;/g,'<').replace(/&amp;/g,'&').replace(/\s+/g,' ').trim();
 test('snow inches lead each forecast row, and nothing below repeats the rows',()=>{
  const app=page({now}),outlook=()=>app.elements.get('weatherOutlook').innerHTML;
- app.run('state.weather='+JSON.stringify({updated:'2026-12-25T11:30:00Z',periods:[period('Tonight','2026-12-26T02:00:00Z',31,said('less than half an inch')),period('Sunday','2026-12-27T14:00:00Z',40,'Partly sunny, with a high near 40.','Partly Sunny'),period('Thursday','2026-12-31T14:00:00Z',39,said('3 to 7 inches'))]})+';renderOutlook()');
+ app.run('state.weather='+JSON.stringify({updated:'2026-12-25T11:30:00Z',retrievedAt:now,periods:[period('Tonight','2026-12-26T02:00:00Z',31,said('less than half an inch')),period('Sunday','2026-12-27T14:00:00Z',40,'Partly sunny, with a high near 40.','Partly Sunny'),period('Thursday','2026-12-31T14:00:00Z',39,said('3 to 7 inches'))]})+';renderOutlook()');
  const rows=[...outlook().matchAll(/<div class="weather-period">(.*?)<\/div>/g)].map(m=>words(m[1]));
  assert.deepEqual(rows,['Tonight (Dec 25) Snow. Cloudy, with a high near 39. <½ in 31°F','Sunday (Dec 27) Partly sunny, with a high near 40. 40°F','Thursday (Dec 31) Snow. Cloudy, with a high near 39. 3–7 in 39°F']);
  assert.match(outlook(),/<strong>3–7 in<\/strong><span>39°F<\/span>/);assert.match(words(outlook()),/Next snow: Tonight \(Dec 25\), <½ in · snow in 2 of 3 forecast periods/);
