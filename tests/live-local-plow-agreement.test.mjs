@@ -12,3 +12,14 @@ test('moving GPS clocks are inconclusive, not verified; only exact equality pass
  assert.equal(comparePlowBracket(before,app(-30000),after,'max-age=30',now).status,'discrepancy');
  assert.equal(comparePlowBracket({...before,at:clock(-500)},app(-30000),after,'no-store',now).status,'discrepancy');
 });
+
+test('identical older cached source reads cannot certify a newer app listing; classify bounded clock skew without assuming cache cause',()=>{
+ const before={...side(-14000),at:clock(-8000),cache:'max-age=30'},after={...side(-14000),at:clock(0),cache:'max-age=30'};
+ const result=comparePlowBracket(before,app(-3000),after,'no-store',now);
+ assert.equal(result.status,'source-clock-skew-unverified');assert.equal(result.matched,false);assert.match(result.reason,/cache cause and exact source equality are not verified/);
+ assert.equal(comparePlowBracket({...before,cache:'no-store'},app(-3000),after,'no-store',now).status,'discrepancy');
+ assert.equal(comparePlowBracket({...before,at:clock(-40000)},app(-3000),after,'no-store',now).status,'discrepancy');
+ assert.equal(comparePlowBracket(before,app(1000),after,'no-store',now).status,'discrepancy');
+ assert.equal(comparePlowBracket(before,app(-15000),after,'no-store',now).status,'discrepancy');
+ assert.equal(comparePlowBracket(before,app(-3000),{...after,listed:2},'no-store',now).status,'discrepancy');
+});

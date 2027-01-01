@@ -18,3 +18,16 @@ test('one retry after mismatched valid build pair; persistent mismatch cannot pa
 test('unavailable public, bad header, invalid ID, redirect to a different origin cannot certify release',async()=>{
  for(const f of [fixture(()=>A,()=>({status:503})),fixture(()=>A,url=>response(url,A,B)),fixture(()=>A,url=>response(url,'unknown')),fixture(()=>A,url=>response(HOSTING_ORIGIN+'/api/version')),fixture(()=>A,undefined,()=>({status:200,url:'https://huckfinn.ai/tahoe'})),fixture(()=>A,undefined,()=>({status:200,url:PUBLIC_ORIGIN+'/other'}))]){const r=await checkLiveReleaseAgreement({fetcher:f.fetcher,clock:()=>stamp});assert.equal(r.status,'release-agreement-incomplete');assert.equal(f.calls.length,3);}
 });
+
+test('post-deployment release gate rejects identical old hosts and certifies only the required built ID',async()=>{
+ const old=fixture(),stale=await checkLiveReleaseAgreement({fetcher:old.fetcher,clock:()=>stamp,expectedBuild:B});
+ assert.equal(stale.sameBuild,true);assert.equal(stale.expectedBuild,B);assert.equal(stale.expectedBuildVerified,false);assert.equal(stale.status,'release-agreement-incomplete');assert.equal(old.calls.length,3);
+ const exact=fixture(),current=await checkLiveReleaseAgreement({fetcher:exact.fetcher,clock:()=>stamp,expectedBuild:A});
+ assert.equal(current.expectedBuildVerified,true);assert.equal(current.status,'release-agreement-verified');
+ const parity=await checkLiveReleaseAgreement({fetcher:fixture().fetcher,clock:()=>stamp});assert.equal(parity.expectedBuildVerified,null);
+});
+test('post-deployment release gate never certifies a required build when only one hostname matches, even with redirect',async()=>{
+ const f=fixture(()=>B),r=await checkLiveReleaseAgreement({fetcher:f.fetcher,clock:()=>stamp,expectedBuild:A});
+ assert.equal(r.expectedBuildVerified,false);assert.equal(r.status,'release-agreement-incomplete');assert.equal(r.attempts.length,2);
+ await assert.rejects(()=>checkLiveReleaseAgreement({fetcher:async()=>{throw Error('should not fetch')},expectedBuild:'unknown'}),/12-character build ID/);
+});

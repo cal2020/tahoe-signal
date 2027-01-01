@@ -1,4 +1,5 @@
 import {pathToFileURL} from 'node:url';
+import {readFileSync} from 'node:fs';
 import {PUBLIC_ORIGIN,HOSTING_ORIGIN,LEGACY_ENTRY} from './live-site-origin.mjs';
 const options=()=>({signal:AbortSignal.timeout(15000),cache:'no-store',credentials:'omit',headers:{'Cache-Control':'no-cache'}});
 const buildPattern=/^[a-f0-9]{12}$/i;
@@ -22,7 +23,8 @@ async function readLegacy(fetcher){
   return {source:LEGACY_ENTRY,httpStatus:r.status,destination:destination?.origin===PUBLIC_ORIGIN?destination.origin+destination.pathname:null,state:r.status===200&&destination?.origin===PUBLIC_ORIGIN&&destination.pathname==='/'?'redirect-verified':'redirect-unverified'};
  }catch{return {source:LEGACY_ENTRY,state:'unavailable',destination:null}}
 }
-export async function checkLiveReleaseAgreement({fetcher=fetch,clock=Date.now}={}){
+export async function checkLiveReleaseAgreement({fetcher=fetch,clock=Date.now,expectedBuild=null}={}){
+ if(expectedBuild!==null&&!buildPattern.test(String(expectedBuild)))throw Error('Expected build must be a 12-character build ID');
  const attempts=[];let publicRelease,hostingRelease;
  // At most one bounded retry after a valid mismatch in both build IDs, in
  // case a deployment straddled these two reads. Never combine separate pairs.
@@ -33,6 +35,15 @@ export async function checkLiveReleaseAgreement({fetcher=fetch,clock=Date.now}={
   if(same||publicRelease.state!=='reported'||hostingRelease.state!=='reported')break;
  }
  const legacy=await readLegacy(fetcher),sameBuild=attempts.at(-1).same;
- return {status:sameBuild&&legacy.state==='redirect-verified'?'release-agreement-verified':'release-agreement-incomplete',scope:'Serving build IDs and legacy HTTP redirect only; source freshness and route passage require independent checks.',checkedAt:new Date(clock()).toISOString(),public:publicRelease,hosting:hostingRelease,sameBuild,legacy,attempts};
+ const expectedBuildVerified=expectedBuild===null?null:sameBuild&&publicRelease.build===expectedBuild;
+ return {status:sameBuild&&legacy.state==='redirect-verified'&&expectedBuildVerified!==false?'release-agreement-verified':'release-agreement-incomplete',scope:'Serving build IDs and legacy HTTP redirect only; source freshness and route passage require independent checks.',checkedAt:new Date(clock()).toISOString(),public:publicRelease,hosting:hostingRelease,sameBuild,expectedBuild,expectedBuildVerified,legacy,attempts};
 }
-if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){const result=await checkLiveReleaseAgreement();console.log(JSON.stringify(result));if(result.status!=='release-agreement-verified')process.exitCode=1}
+if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
+ try{
+  const args=process.argv.slice(2);
+  if(args.length>1||args.some(x=>x!=='--require-build'))throw Error('Unknown release audit option');
+  const expectedBuild=args.includes('--require-build')?readFileSync('dist/build-id.txt','utf8').trim():null;
+  const result=await checkLiveReleaseAgreement({expectedBuild});console.log(JSON.stringify(result));
+  if(result.status!=='release-agreement-verified')process.exitCode=1;
+ }catch(error){console.error(error.message);process.exitCode=1}
+}
