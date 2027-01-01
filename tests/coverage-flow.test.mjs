@@ -23,7 +23,7 @@ test('road board includes all twelve core CA and NV entries plus the separately 
 test('Nevada screen watches retain their own scope, ignore unknown and stale records and never enter push or email settings',async()=>{
  const app=page({now,nevada:nv()});await app.settle();
  app.run("setNvWatch('SR-431',true);setNvWatch('SR-395',true)");await app.settle();
- const sample=(seconds,status,stale=false)=>app.run('sampleNevada('+JSON.stringify(nv(seconds,status,stale))+')');
+ const sample=(seconds,status,stale=false)=>{app.clock.now=Date.parse(at(seconds));return app.run('sampleNevada('+JSON.stringify(nv(seconds,status,stale))+')')};
  sample(1,'No Report');sample(2,'Road Closed',true);sample(3,'Chains Required');
  assert.equal(app.run('watchInbox.length'),0);
  sample(4,'Road Closed');sample(4,'Road Closed');
