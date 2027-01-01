@@ -65,7 +65,7 @@ test('an actual grid transport failure exposes only a dated prior narrative; no 
  const app=page({now:new Date(next).toISOString()});await app.settle();
  app.run('renderOutlook('+JSON.stringify(brief)+')');
  const html=app.elements.get('resortOutlook').innerHTML;
- assert.match(html,/Kirkwood<\/strong> · Forecast unavailable/);assert.match(html,/Last verified forecast/);assert.match(html,/Prior reference only, not current weather or a travel window/);assert.match(html,/8,802 ft NWS forecast elevation/);
+ assert.match(html,/Kirkwood<\/strong> · Forecast unavailable · saved reference available/);assert.match(html,/Last verified forecast/);assert.match(html,/Prior reference only, not current weather or a travel window/);assert.match(html,/8,802 ft NWS forecast elevation/);
  assert.equal(app.run('planWeather("kirkwood","2027-01-01",'+JSON.stringify(brief)+')'),null);
  const restored=await fetchMountainForecasts(reader,db,next+60000);
  assert.equal(restored.reports[0].forecastRead,'direct');assert.equal(restored.reports[0].priorForecast,undefined);
@@ -168,4 +168,21 @@ test('same-issue identical active period representation remains current when cac
   const different=make(earlierGen);mutate(different);const response=await fetchMountainForecasts(read(different,different),db,t+3000);
   assert.equal(response.reports[0].forecastRead,'older-generation-returned');assert.equal(response.reports[0].periods,undefined);assert.equal(response.reports[0].priorForecast.generatedAt,savedGen);
  }
+});
+
+test('public nearby forecast requests bypass the HTTP cache only on exact daily grid products',async t=>{
+ t.mock.timers.enable({apis:['Date'],now});
+ const seen=[];
+ t.mock.method(globalThis,'fetch',async(url,options={})=>{
+  seen.push({url:String(url),cache:options.cache,header:options.headers?.['Cache-Control']});
+  if(String(url).includes('/alerts/active?'))return Response.json({features:[]});
+  try{return Response.json(await reader(String(url)))}catch{return new Response(null,{status:503})}
+ });
+ const {default:site}=await import('../worker/index.js?fresh-narrative-cache');
+ const response=await site.fetch(new Request('https://site.test/api/mountain-forecast'),{});
+ assert.equal(response.status,200);
+ const data=await response.json();assert.ok(data.reports.every(r=>r.forecastRead==='direct'));
+ const daily=seen.filter(r=>points.some(p=>gridURL(p)===r.url));assert.equal(daily.length,6);
+ assert.ok(daily.every(r=>r.cache==='no-store'&&r.header==='no-cache'));
+ assert.ok(seen.filter(r=>!daily.includes(r)).every(r=>r.cache===undefined));
 });
