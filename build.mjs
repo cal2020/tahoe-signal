@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import {createCameraAnalysis} from './scripts/camera-analysis.mjs';
 import {createHash} from 'node:crypto';
 import {readPictures,withPosts} from './scripts/blog.mjs';
+import {migrationFiles} from './scripts/migration-artifact.mjs';
 // Test processes rebuild concurrently. Never expose a truncated module to import().
 function publishFile(path, data){
  const temporary=path+'.'+process.pid+'.tmp';
@@ -37,11 +38,18 @@ const pictures=JSON.stringify(readPictures());
 const brandFiles={'/ridgepop-mark.svg':['ridgepop-mark.svg','image/svg+xml'],'/tahoe-icon.svg':['tahoe-icon.svg','image/svg+xml'],'/apple-touch-icon.png':['apple-touch-icon.png','image/png'],'/favicon.ico':['favicon.ico','image/x-icon'],'/ridgepop-192.png':['ridgepop-192.png','image/png'],'/ridgepop-512.png':['ridgepop-512.png','image/png'],'/ridgepop-maskable-512.png':['ridgepop-maskable-512.png','image/png'],'/ridgepop-share-v1.png':['ridgepop-share.png','image/png']};
 const brandAssets=JSON.stringify(Object.fromEntries(Object.entries(brandFiles).map(([path,[file,type]])=>[path,{type,base64:fs.readFileSync('assets/icon/'+file).toString('base64')}])));
 const labs=fs.readFileSync('labs.html','utf8');
-const buildId=createHash('sha256').update(modules).update(pictures).update(brandAssets).update(labs).update(fs.readFileSync('worker/index.js')).update(page).digest('hex').slice(0,12);
+// Migration bytes and the binding manifest are part of the deployment, not
+// an incidental copy step. Include them in production identity.
+const migrationArtifact=migrationFiles('drizzle');
+const hostingManifest=fs.readFileSync('.openai/hosting.json');
+const buildId=createHash('sha256').update(modules).update(pictures).update(brandAssets).update(labs).update(fs.readFileSync('worker/index.js')).update(page).update(hostingManifest).update(JSON.stringify(migrationArtifact.map(([path,bytes])=>[path,createHash('sha256').update(bytes).digest('hex')]))).digest('hex').slice(0,12);
 publishFile('dist/build-id.txt',buildId+'\n');
 const server=modules+'\n'+fs.readFileSync('worker/index.js','utf8').replace(/^import .* from '\.\/.*\.js';\n/gm,'').replace('"__PAGE__"',()=>JSON.stringify(page.replaceAll('__RIDGEPOP_APP_BUILD__',buildId))).replace('"__BUILD_ID__"',JSON.stringify(buildId)).replace('"__BLOG_PICTURES__"',()=>pictures).replace('"__BRAND_ASSETS__"',()=>brandAssets).replace('"__LABS_PAGE__"',()=>JSON.stringify(labs));
 publishFile('dist/server/index.js',server);
-publishFile('dist/.openai/hosting.json',fs.readFileSync('.openai/hosting.json'));
+publishFile('dist/.openai/hosting.json',hostingManifest);
+for(const [file,bytes] of migrationArtifact){
+ const target='dist/.openai/drizzle/'+file;fs.mkdirSync(target.slice(0,target.lastIndexOf('/')),{recursive:true});publishFile(target,bytes);
+}
 console.log('Built Ridgepop Worker '+buildId);
 
 // Prepared direct-Cloudflare background runner; Sites deployment is unchanged.
