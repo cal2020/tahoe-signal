@@ -65,3 +65,15 @@ test('road gap details surface exact reconciliation reasons rather than clearing
  const h=p.run('wxRoadGaps()');assert.match(h,/1 previously listed incident awaiting reconciliation · not confirmed cleared/);
  assert.match(h,/Waiting for a second independent-in-time dispatch read/);assert.match(h,/Incomplete CHP centers · Truckee/);assert.match(h,/Caltrans bulletin clock conflict · chronology unverified/);
 });
+
+
+test('forecast gap details expose only current scoped warning diagnostics and no arbitrary source text',async()=>{
+ const p=page({now:pt});await p.settle();
+ const warningCheck={reasons:['active-warning-access-refused','point-listing-unverified','<script>UNTRUSTED</script>'],point:{state:'unavailable',attempts:[{state:'unavailable',transportFailure:'http-status',httpStatus:503},{state:'unavailable',transportFailure:'http-status',httpStatus:403,message:'SECRET'}]}};
+ const row={id:'palisades',band:'base',checkedAt:pt,gridState:'ok',warningState:'partial',pointState:'ok',state:'partial',warningCheck};
+ p.run('state.latestError=false;state.latestForecastSweep='+JSON.stringify({targets:[row]}));
+ let h=p.run('wxHourlyReceipt()');assert.match(h,/Palisades Olympic Valley · Base · grid checked · all hazards incomplete/);assert.match(h,/NWS refused the active-warning request/);assert.match(h,/Point active listing: HTTP 503 → HTTP 403/);assert.match(h,/Incomplete scope is not an all-clear/);assert.doesNotMatch(h,/UNTRUSTED|SECRET/);
+ p.run('state.latestForecastSweep.targets[0].checkedAt='+JSON.stringify(at(-31)));assert.doesNotMatch(p.run('wxHourlyReceipt()'),/NWS refused the active-warning request/);
+ p.run('state.latestForecastSweep.targets[0].checkedAt='+JSON.stringify(pt)+';state.latestForecastSweep.targets.push(state.latestForecastSweep.targets[0])');assert.doesNotMatch(p.run('wxHourlyReceipt()'),/NWS refused the active-warning request/);
+ p.run('state.latestForecastSweep.targets.pop();state.latestForecastSweep.targets[0].receiptIdentityUnverified=true');assert.doesNotMatch(p.run('wxHourlyReceipt()'),/NWS refused the active-warning request/);
+});
