@@ -143,12 +143,12 @@ function unresolvedZoneSnow(history,zone,now){
   if(!ends||Date.parse(ends)<=now||!expires||!source)continue;
   // If a newer bulletin was issued but the active feed omits it, the same
   // discrepancy is unverified. Do not resurrect any older superseded issue.
-  const item={event:stormText(p.event,100),source,sent,expires,ends,zone};
+  const item={event:stormText(p.event,100),source,sent,expires,ends,zone,id:v.code};
   if(!unresolved.some(x=>x.source===source))unresolved.push(item);
  }
  return unresolved;
 }
-async function stormAlerts(s,fetchJSON,now,fetchText=null){
+async function stormAlerts(s,fetchJSON,now,fetchText=null,lookupOriginal=null){
  const point=s.lat+','+s.lon;
  const alertsSource='https://api.weather.gov/alerts/active?point='+point;
  const result={alertsSource,alerts:[],events:[],alertsUnavailable:false,event:null};
@@ -305,9 +305,22 @@ async function stormAlerts(s,fetchJSON,now,fetchText=null){
    result.event=result.events[0]||null;
    if(!result.event&&prior.length){
     const seen=new Set((result.priorSnowWarnings||[]).map(p=>p.source+'|'+p.sent+'|'+p.ends));
-    result.priorSnowWarnings=[...(result.priorSnowWarnings||[]),...prior.filter(p=>!seen.has(p.source+'|'+p.sent+'|'+p.ends)).map(p=>({event:p.event,source:p.source,sent:p.sent,expires:p.expires,ends:p.ends,zone:mappedZone,bulletinOffice:p.office}))];
+    result.priorSnowWarnings=[...(result.priorSnowWarnings||[]),...prior.filter(p=>!seen.has(p.source+'|'+p.sent+'|'+p.ends)).map(p=>({event:p.event,id:p.id,source:p.source,sent:p.sent,expires:p.expires,ends:p.ends,zone:mappedZone,bulletinOffice:p.office}))];
    }
   }
+ }
+ // The historical text is deliberately separate from live alert status and
+ // the numerical grid archive. Recover it even when the current bulletin expired.
+ if(lookupOriginal&&!result.event?.originalConflict&&!result.event?.originalOutlook){
+  const prior=result.priorSnowWarnings||[],ids=new Set(prior.map(p=>p.id));
+  const ref=result.event?.currentVerified&&!result.event.currentConflict?result.event:!result.event&&ids.size===1&&prior.every(p=>p.id&&p.event===prior[0].event&&p.ends===prior[0].ends)?{...prior.slice().sort((a,b)=>b.sent.localeCompare(a.sent))[0],end:prior[0].ends}:null;
+  if(ref)try{
+   if(!mappedZone){
+    const meta=await fetchJSON('https://api.weather.gov/points/'+point),coords=meta?.geometry?.coordinates,z=meta?.properties?.forecastZone;
+    if(meta?.geometry?.type==='Point'&&Array.isArray(coords)&&coords.length===2&&coords[0]===s.lon&&coords[1]===s.lat&&/^https:\/\/api\.weather\.gov\/zones\/forecast\/[A-Z]{2}Z\d{3}$/.test(z??''))mappedZone=z;
+   }
+   if(mappedZone){const o=await lookupOriginal(ref,mappedZone);if(o){result.originalRegionalOutlook=o;result.originalRegionalZone=mappedZone;}}
+  }catch{} // unavailable history is not zero snowfall or warning clearance
  }
  return result;
 }
@@ -408,7 +421,7 @@ function stormCondition(metric,scale,now){
  return {start:stormISO(start),end:stormISO(end),value:Math.round(value*multiplier)};
 }
 
-export async function fetchStormBrief(fetchJSON,now=Date.now(),locations=SNOW_FORECAST_GRIDS,includeDiscussions=true,fetchText=null){
+export async function fetchStormBrief(fetchJSON,now=Date.now(),locations=SNOW_FORECAST_GRIDS,includeDiscussions=true,fetchText=null,lookupOriginal=null){
  const grids=new Map(),bulletins=new Map();
  const readBulletin=fetchText?url=>{if(!bulletins.has(url))bulletins.set(url,Promise.resolve().then(()=>fetchText(url)));return bulletins.get(url)}:null;
  const [reports,discussions]=await Promise.all([
@@ -417,7 +430,7 @@ export async function fetchStormBrief(fetchJSON,now=Date.now(),locations=SNOW_FO
    const pointSource='https://forecast.weather.gov/MapClick.php?lat='+s.lat+'&lon='+s.lon;
    const [rawFeature,alerts,pointFeature]=await Promise.all([
     Promise.resolve().then(()=>fetchJSON(source)).catch(()=>null),
-    stormAlerts(s,fetchJSON,now,readBulletin),
+    stormAlerts(s,fetchJSON,now,readBulletin,lookupOriginal),
     Promise.resolve().then(()=>fetchJSON(source+'/forecast')).catch(()=>null)
    ]);
    const raw=rawFeature?.properties,point=pointFeature?.properties;
