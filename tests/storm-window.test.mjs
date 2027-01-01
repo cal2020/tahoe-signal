@@ -367,3 +367,15 @@ test('route radar never interprets missing pixels as echo, below-threshold or a 
  assert.equal(r.missingPixel,'unknown');assert.equal(r.bad.exit,null);assert.equal(r.reverse.exit,null);
  assert.ok(r.bad.rows.some(row=>row.state==='unknown'));
 });
+
+test('client raw radar fallback never mixes source masks or falls back after refusal or invalid receipt',async()=>{
+ const p=page({now:new Date(now).toISOString()});
+ const r=plain(await p.run(`(async()=>{
+ const at=Math.floor((Date.now()-480000)/120000)*120000,bounds={x:40,y:97,width:768,height:768},calls=[];
+ stormReadRaster=async(t,b,source)=>{calls.push(source);if(source==='raw'&&t===at)throw Object.assign(Error('temporary'),{transient:true});return {at:t,source,mask:new Uint8Array(1),unknown:0}};
+ const recovered=await stormReadFrameSet(at,bounds),first=calls.slice();
+ calls.length=0;stormReadRaster=async(t,b,source)=>{calls.push(source);if(t===at)throw Error('refused');return {at:t,source}};
+ const denied=await stormReadFrameSet(at,bounds);return {recovered:{source:recovered.source,rawReceived:recovered.rawReceived,sources:recovered.frames.map(f=>f.source)},first,denied:{source:denied.source,length:denied.frames.length},calls}
+ })()`));
+ assert.equal(r.recovered.source,'indexed');assert.equal(r.recovered.rawReceived,2);assert.deepEqual(r.recovered.sources,['indexed','indexed','indexed']);assert.deepEqual(r.first,['raw','raw','raw','indexed','indexed','indexed']);assert.deepEqual(r.calls,['raw','raw','raw']);assert.deepEqual(r.denied,{source:'raw',length:2});
+});

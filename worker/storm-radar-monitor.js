@@ -1,5 +1,6 @@
 import {stormRadarTileTarget,transientRadarStatus} from './storm-radar.js';
 import {readNativeRadarFrame} from './native-radar.js';
+import {rawMRMSDirectory,readRawMRMSFrame} from './raw-mrms.js';
 // Fixed public Vallejo point (not a subscriber address) and bounded 2×2
 // mosaic. Public verification runs independently of device subscriptions.
 const publicRadarMinute=60000,publicRadarPoint={x:271.865,y:167.047},publicRadarSize=512;
@@ -31,12 +32,16 @@ export function publicRadarProject(frames,w,h,target,now=Date.now()){
  const [a,b,c]=frames,step=b.at-a.at;
  if(step!==10*publicRadarMinute||c.at-b.at!==step||now-c.at>12*publicRadarMinute||c.at>now+publicRadarMinute)return null;
  const u=publicRadarMotion(a.mask,b.mask,w,h),v=publicRadarMotion(b.mask,c.mask,w,h);
- if(!u||!v||Math.hypot(u.dx-v.dx,u.dy-v.dy)>6)return null;
+ if(!u||!v)return null;
+ const actual=frames.map(f=>f.observedAt??f.at),d1=actual[1]-actual[0],d2=actual[2]-actual[1];
+ if(actual.some((t,i)=>!Number.isFinite(t)||t<frames[i].at||t>=frames[i].at+120000)||Math.abs(d1-step)>=120000||Math.abs(d2-step)>=120000||actual[2]>now+publicRadarMinute)return null;
+ u.dx*=step/d1;u.dy*=step/d1;v.dx*=step/d2;v.dy*=step/d2;
+ if(Math.hypot(u.dx-v.dx,u.dy-v.dy)>6)return null;
  const dx=(u.dx+v.dx)/2,dy=(u.dy+v.dy)/2;
  const disagreement=Math.hypot(u.dx-v.dx,u.dy-v.dy);
  const buckets=[];
  for(let mins=0;mins<=120;mins+=5){
-  const at=Math.ceil(now/(5*publicRadarMinute))*5*publicRadarMinute+mins*publicRadarMinute,t=(at-c.at)/step;
+  const at=Math.ceil(now/(5*publicRadarMinute))*5*publicRadarMinute+mins*publicRadarMinute,t=(at-actual[2])/step;
   if(t<0||t>12)continue;
   const x=Math.round(target.x-dx*t),y=Math.round(target.y-dy*t),radius=Math.ceil(3+Math.max(1,disagreement)*t);
   if(x-radius<0||x+radius>=w||y-radius<0||y+radius>=h){buckets.push({at,state:'unknown'});continue}
@@ -50,7 +55,7 @@ export function publicRadarProject(frames,w,h,target,now=Date.now()){
   if(start!==null&&end-start>=15*publicRadarMinute)windows.push({start,end,minutes:(end-start)/publicRadarMinute});
   start=end=null;
  }
- return {at:c.at,buckets,windows,motion:{dx,dy,agreement:Math.min(u.score,v.score)}};
+ return {at:c.at,observedAt:actual[2],buckets,windows,motion:{dx,dy,agreement:Math.min(u.score,v.score)}};
 }
 // Accept only bounded 256×256 noninterlaced 8-bit RGBA radar PNGs. Unknown
 // formats or truncated/decompression failures are not treated as no echo.
@@ -125,12 +130,12 @@ export function publicRadarObserved(frame){
  return echo===0?'no-echo':echo===n?'echo':'mixed';
 }
 async function publicRadarTrack(db,frames,receipt,now,source='tiles'){
- if(!db)return;const table=source==='native'?'storm_radar_skill_native_v2':source==='native-v1'?'storm_radar_skill_native':'storm_radar_skill';await db.prepare(publicRadarSchema.replace('storm_radar_skill',table)).bind().run();
- const latest=frames.at(-1).at;
+ if(!db)return;const table=source==='raw'?'storm_radar_skill_raw_v1':source==='native'?'storm_radar_skill_native_v2':source==='native-v1'?'storm_radar_skill_native':'storm_radar_skill';await db.prepare(publicRadarSchema.replace('storm_radar_skill',table)).bind().run();
+ const frameAt=f=>source==='raw'?(f.observedAt??f.at):f.at,latest=frameAt(frames.at(-1));
  const pending=(await db.prepare("SELECT * FROM "+table+" WHERE state='pending' AND target<=? LIMIT 150").bind(latest+3*publicRadarMinute).all()).results||[];
  const updates=[];
  for(const p of pending){
-  const f=frames.filter(f=>f.at>p.issued&&Math.abs(f.at-p.target)<=3*publicRadarMinute).sort((a,b)=>Math.abs(a.at-p.target)-Math.abs(b.at-p.target))[0];
+  const f=frames.filter(f=>frameAt(f)>p.issued&&Math.abs(frameAt(f)-p.target)<=3*publicRadarMinute).sort((a,b)=>Math.abs(frameAt(a)-p.target)-Math.abs(frameAt(b)-p.target))[0];
   if(f){const actual=publicRadarObserved(f);updates.push(db.prepare("UPDATE "+table+" SET actual=?,state=? WHERE issued=? AND lead=? AND state='pending'").bind(actual,['echo','no-echo'].includes(actual)&&['echo','no-echo'].includes(p.predicted)?'matched':'abstained',p.issued,p.lead))}
   else if(latest>p.target+3*publicRadarMinute)updates.push(db.prepare("UPDATE "+table+" SET state='missing' WHERE issued=? AND lead=? AND state='pending'").bind(p.issued,p.lead));
  }
@@ -152,7 +157,7 @@ async function radarHealth(db,checked,result){
   await db.prepare(radarHealthDetailSchema).bind().run();
   await db.batch([
    db.prepare("INSERT INTO storm_radar_health(id,checked,state,frame) VALUES('vallejo',?,?,?) ON CONFLICT(id) DO UPDATE SET checked=excluded.checked,state=excluded.state,frame=excluded.frame WHERE excluded.checked>=storm_radar_health.checked").bind(checked,result.state,result.at??null),
-   db.prepare("INSERT INTO storm_radar_health_detail(id,checked,payload) VALUES('vallejo',?,?) ON CONFLICT(id) DO UPDATE SET checked=excluded.checked,payload=excluded.payload WHERE excluded.checked>=storm_radar_health_detail.checked").bind(checked,JSON.stringify(result.nativeCheck?{nativeCheck:result.nativeCheck}:result.tileCheck??null))
+   db.prepare("INSERT INTO storm_radar_health_detail(id,checked,payload) VALUES('vallejo',?,?) ON CONFLICT(id) DO UPDATE SET checked=excluded.checked,payload=excluded.payload WHERE excluded.checked>=storm_radar_health_detail.checked").bind(checked,JSON.stringify(result.rawCheck?{rawCheck:result.rawCheck}:result.nativeCheck?{nativeCheck:result.nativeCheck,...(result.rawFallbackCheck?{rawFallbackCheck:result.rawFallbackCheck}:{})}:result.tileCheck??null))
   ]);
  }}catch{}
  return result;
@@ -164,7 +169,7 @@ export async function readPublicRadarHealth(db){
   if(!health)return {state:'not-yet-checked'};
   try{
    const detail=await db.prepare("SELECT checked,payload FROM storm_radar_health_detail WHERE id='vallejo'").bind().first();
-   if(detail?.checked===health.checked){const tileCheck=JSON.parse(detail.payload);if(tileCheck)return tileCheck.nativeCheck?{...health,nativeCheck:tileCheck.nativeCheck}:{...health,tileCheck}}
+   if(detail?.checked===health.checked){const tileCheck=JSON.parse(detail.payload);if(tileCheck)return tileCheck.rawCheck?{...health,rawCheck:tileCheck.rawCheck}:tileCheck.nativeCheck?{...health,nativeCheck:tileCheck.nativeCheck,...(tileCheck.rawFallbackCheck?{rawFallbackCheck:tileCheck.rawFallbackCheck}:{})}:{...health,tileCheck}}
   }catch{}
   return health;
  }catch(e){return {state:/no such table/i.test(String(e))?'not-yet-checked':'storage-unavailable'}}
@@ -194,22 +199,46 @@ export async function capturePublicRadarTiles(db,read,now=Date.now(),fetcher=fet
 export function publicRadarArchiveTime(now){
  return Number.isSafeInteger(now)&&now>=30*publicRadarMinute?Math.floor((now-8*publicRadarMinute)/(2*publicRadarMinute))*2*publicRadarMinute:null;
 }
-export async function capturePublicRadar(db,now=Date.now(),fetcher=fetch){
+export async function capturePublicRadar(db,now=Date.now(),fetcher=fetch,rawFallbackCheck=null){
  const latest=publicRadarArchiveTime(now);
  if(latest===null)return radarHealth(db,Date.now(),{state:'invalid-schedule-time',windows:[]});
  const nativeCheck={source:'iem-indexed-mrms',selection:'fixed-lag-archive',referenceFrameAt:latest,requestedAt:now,lagMinutes:(now-latest)/publicRadarMinute,requestedFrames:3,completeFrames:0,thresholdDbz:11,zeroIsUnknown:true,frames:[]},frames=[];
  const recovery={remaining:3};
  for(const at of [latest-20*publicRadarMinute,latest-10*publicRadarMinute,latest]){
   const result=await readNativeRadarFrame(at,now,fetcher,undefined,recovery);nativeCheck.frames.push(result.details);
-  if(!result.frame)return radarHealth(db,now,{state:'native-raster-unavailable',windows:[],nativeCheck});
+  if(!result.frame)return radarHealth(db,now,{state:'native-raster-unavailable',windows:[],nativeCheck,rawFallbackCheck});
   frames.push(result.frame);nativeCheck.completeFrames++;
  }
  const receipt=publicRadarProject(frames,publicRadarSize,publicRadarSize,publicRadarPoint,now);
  let skill='recorded';try{await publicRadarTrack(db,frames,receipt,now,'native')}catch{skill='storage-unavailable'}
- return radarHealth(db,now,receipt?{state:skill==='recorded'?'reported':skill,at:receipt.at,windows:receipt.windows,motion:receipt.motion,nativeCheck}:{state:skill==='recorded'?'abstained':skill,at:latest,windows:[],nativeCheck});
+ return radarHealth(db,now,receipt?{state:skill==='recorded'?'reported':skill,at:receipt.at,windows:receipt.windows,motion:receipt.motion,nativeCheck,rawFallbackCheck}:{state:skill==='recorded'?'abstained':skill,at:latest,windows:[],nativeCheck,rawFallbackCheck});
+}
+// The new NOAA source retains meaningful no-return and quality distinctions.
+// Store its outcome history separately: never pool with IEM indexed or tile skill.
+export async function capturePublicRadarRaw(db,now=Date.now(),fetcher=fetch){
+ const latest=publicRadarArchiveTime(now);
+ if(latest===null)return radarHealth(db,Date.now(),{state:'invalid-schedule-time',windows:[]});
+ const rawCheck={source:'noaa-raw-mrms-rqi',selection:'fixed-lag-raw-slot',referenceFrameAt:latest,requestedAt:now,lagMinutes:(now-latest)/publicRadarMinute,requestedFrames:3,completeFrames:0,thresholdDbz:11,rqiMinimum:.5,frames:[]},frames=[];
+ let directory;try{directory=await rawMRMSDirectory(fetcher);rawCheck.directoryStatus=directory.status}catch{rawCheck.directoryStatus='transport-error'}
+ if(!directory?.html){
+  if(rawCheck.directoryStatus==='transport-error'||[502,503,504,520].includes(rawCheck.directoryStatus))return capturePublicRadar(db,now,fetcher,rawCheck);
+  return radarHealth(db,now,{state:'raw-radar-directory-unavailable',windows:[],rawCheck});
+ }
+ for(const at of [latest-20*publicRadarMinute,latest-10*publicRadarMinute,latest]){
+  const result=await readRawMRMSFrame(at,now,fetcher,undefined,directory);rawCheck.frames.push(result.details);
+  if(!result.frame){
+   const statuses=Object.values(result.details.files).map(f=>f.httpStatus).filter(Number.isFinite);
+   if(!statuses.some(s=>[401,403,429].includes(s))&&(result.details.state==='transport-error'||statuses.some(s=>[502,503,504,520].includes(s))))return capturePublicRadar(db,now,fetcher,rawCheck);
+   return radarHealth(db,now,{state:'raw-radar-unavailable',windows:[],rawCheck});
+  }
+  frames.push(result.frame);rawCheck.completeFrames++;
+ }
+ const receipt=publicRadarProject(frames,publicRadarSize,publicRadarSize,publicRadarPoint,now);
+ let skill='recorded';try{await publicRadarTrack(db,frames,receipt,now,'raw')}catch{skill='storage-unavailable'}
+ return radarHealth(db,now,receipt?{state:skill==='recorded'?'reported':skill,at:receipt.at,windows:receipt.windows,motion:receipt.motion,rawCheck}:{state:skill==='recorded'?'abstained':skill,at:latest,windows:[],rawCheck});
 }
 export async function readPublicRadarSkill(db,now=Date.now(),source='tiles'){
- const table=source==='native'?'storm_radar_skill_native_v2':source==='native-v1'?'storm_radar_skill_native':'storm_radar_skill';
+ const table=source==='raw'?'storm_radar_skill_raw_v1':source==='native'?'storm_radar_skill_native_v2':source==='native-v1'?'storm_radar_skill_native':'storm_radar_skill';
  if(!db)return [];
  try{return (await db.prepare("SELECT lead,COUNT(*) AS captured,SUM(CASE WHEN state='pending' THEN 1 ELSE 0 END) AS pending,SUM(CASE WHEN state='matched' THEN 1 ELSE 0 END) AS matched,SUM(CASE WHEN state='matched' AND actual=predicted THEN 1 ELSE 0 END) AS correct,SUM(CASE WHEN state='matched' AND predicted='no-echo' THEN 1 ELSE 0 END) AS predicted_dry,SUM(CASE WHEN state='matched' AND predicted='no-echo' AND actual='echo' THEN 1 ELSE 0 END) AS false_dry,SUM(CASE WHEN state='abstained' THEN 1 ELSE 0 END) AS abstained,SUM(CASE WHEN state='missing' THEN 1 ELSE 0 END) AS missing FROM "+table+" WHERE issued>=? GROUP BY lead ORDER BY lead").bind(now-30*86400000).all()).results||[]}catch{return []}
 }

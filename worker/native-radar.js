@@ -24,7 +24,7 @@ export function nativeRadarCell(index){
  // IEM's rendered ramp begins at 11 dBZ (index 86).
  return index===255||index===0?2:index>=86?1:0;
 }
-function nativeRadarCropAxes({x=40,y=98,size=nativeCrop}={}){
+export function nativeRadarCropAxes({x=40,y=98,size=nativeCrop}={}){
  if(!Number.isInteger(x)||!Number.isInteger(y)||![512,768].includes(size)||x<39||x>42||y<95||y>98)throw Error('Invalid public raster scope');
  const xs=new Int32Array(size),ys=new Int32Array(size);
  for(let i=0;i<size;i++){
