@@ -14,9 +14,10 @@ function cameraRow(r){
  const route=match[1].toUpperCase()+'-'+match[2];
  const bounds={ 'I-80':[39.47,39.56,-120.01,-119.73], 'I-580':[39.12,39.54,-119.86,-119.71], 'US-50':[38.94,39.18,-120.01,-119.76], 'SR-431':[39.24,39.43,-120.01,-119.72], 'SR-207':[38.92,39.00,-119.96,-119.76], 'SR-28':[39.08,39.27,-120.02,-119.88], 'SR-88':[38.84,38.96,-119.83,-119.72] }[route];
  if(!bounds||lat<bounds[0]||lat>bounds[1]||lon<bounds[2]||lon>bounds[3])return null;
+ const direction=/^(?:Northbound|Southbound|Eastbound|Westbound|North|South|East|West)$/i.test(r.direction||'')?r.direction:null;
  const id=idOf(r),image=(Array.isArray(r.images)?r.images:[]).find(i=>i?.imageUrl==='/map/Cctv/'+id&&String(i.id)===id);
  const sourceStatus=r.visible===false||image?.disabled===true||image?.blocked===true?'disabled':r.visible===true&&image?.disabled===false&&image?.blocked===false?'listed':'unknown';
- return {id,route,name:name.slice(0,200),lat,lon,sourceStatus,sourceURL:origin+'/map#camera-'+id,imageURL:sourceStatus==='listed'?origin+'/map/Cctv/'+id:null,observedAt:null,imageFreshness:'unknown'};
+ return {id,route,name:name.slice(0,200),lat,lon,direction,sourceStatus,sourceURL:origin+'/map#camera-'+id,imageURL:sourceStatus==='listed'?origin+'/map/Cctv/'+id:null,observedAt:null,imageFreshness:'unknown'};
 }
 export function normalizeNevadaCameras(rows,retrievedAt){
  const cameras=rows.map(cameraRow).filter(Boolean).sort((a,b)=>NV_CAMERA_ROUTES.indexOf(a.route)-NV_CAMERA_ROUTES.indexOf(b.route)||a.name.localeCompare(b.name)||a.id.localeCompare(b.id));

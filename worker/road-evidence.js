@@ -471,6 +471,40 @@ function locateNVEvents(incidents,traffic,events){
  }
  return matched;
 }
+// Public map layer markers are published separately from the 511 text list.
+// ID and layer must agree; the map does not publish an observation clock.
+// A marker never creates or refreshes an incident or asserts its extent.
+const nvPublicLayers=['Incidents','Closures','Construction','SpecialEvents'];
+export async function locateNVPublicMarkers(incidents,traffic,fetchJSON,clock=()=>Date.now()){
+ const candidates=incidents.filter(i=>nvPublicLayers.some(layer=>i.source==='https://www.nvroads.com/map#'+layer+'-'+i.id));
+ const report={source:'https://www.nvroads.com/map',scope:'Same-provider public map marker; not incident observation time or closure extent',requested:0,matched:0,unmatched:0,conflicts:0,layers:[]};
+ const unique=new Map();for(const r of traffic||[]){const id=String(r.DT_RowId??r.id),key=r.layerName+':'+id;unique.set(key,unique.has(key)?null:r)}
+ await Promise.all(nvPublicLayers.map(async layer=>{
+  const layerCandidates=candidates.filter(i=>i.source==='https://www.nvroads.com/map#'+layer+'-'+i.id);
+  if(!layerCandidates.length)return;
+  const source='https://www.nvroads.com/map/mapIcons/'+layer;report.requested++;const receipt={layer,source,checkedAt:null,status:'unavailable',listed:null,matched:0};
+  const mark=(i,status)=>{i.publicMarkerStatus=status;if(status==='conflict'){report.conflicts++;delete i.lat;delete i.lon;delete i.pointSource;delete i.pointRetrievedAt}else if(status!=='matched')report.unmatched++};
+  try{
+   const raw=await fetchJSON(source);receipt.checkedAt=new Date(clock()).toISOString();
+   if(!Array.isArray(raw?.item2)||raw.item2.length>5000)throw Error('Invalid public map inventory');
+   const byId=new Map();for(const r of raw.item2){if(typeof r?.itemId!=='string'||!/^\d+$/.test(r.itemId))throw Error('Invalid marker ID');byId.set(r.itemId,byId.has(r.itemId)?null:r)}
+   receipt.status='listed';receipt.listed=raw.item2.length;
+   for(const i of layerCandidates){
+    const listing=unique.get(layer+':'+i.id),point=byId.get(i.id);
+    if(!listing||listing.region!=='Reno'||listing.state!=='Nevada'||listing.showOnMap===false||nvEventRoute(listing,evidenceText(listing.locationDescription))!==i.route){mark(i,'conflict');continue}
+    if(!point){mark(i,byId.has(i.id)?'conflict':'not-listed');continue}
+    const loc=point.location;
+    if(!Array.isArray(loc)||loc.length!==2||!loc.every(Number.isFinite)||loc[0]<38.3||loc[0]>39.7||loc[1]<-120.2||loc[1]>-119.5){mark(i,'invalid-point');continue}
+    const [lat,lon]=loc;
+    if(Number.isFinite(i.lat)&&Number.isFinite(i.lon)&&Math.hypot(i.lat-lat,(i.lon-lon)*Math.cos(lat*Math.PI/180))>.01){mark(i,'conflict');continue}
+    // Use the public marker coordinate only when text/developer coords are absent.
+    if(!Number.isFinite(i.lat)||!Number.isFinite(i.lon))Object.assign(i,{lat,lon,pointSource:'Nevada 511 public map marker',pointRetrievedAt:receipt.checkedAt});
+    i.publicMarkerStatus='matched';i.publicMarkerSource=source;i.publicMarkerCheckedAt=receipt.checkedAt;receipt.matched++;report.matched++;
+   }
+  }catch{receipt.checkedAt=new Date(clock()).toISOString();for(const i of layerCandidates)mark(i,'unavailable')}
+  report.layers.push(receipt);
+ }));report.layers.sort((a,b)=>a.layer.localeCompare(b.layer));return report;
+}
 // A single authorized developer credential is shared by all visitors and the
 // scheduled worker. Nevada 511 allows ten calls per 60 seconds. Use an atomic
 // shared lease: one two-request poll at most every 65 seconds, even across
@@ -674,6 +708,7 @@ export async function fetchNVEvidence(fetchJSON,db=null,now=Date.now(),developer
  ]);
  const incidents=parseNVEvents(traffic||[],now),stations=parseNVWeather(weather||[],now);
  const matchedPoints=locateNVEvents(incidents,traffic,events);
+ const publicMarkersPending=locateNVPublicMarkers(incidents,traffic,fetchJSON);
  const retrievedAt=new Date(now).toISOString();
  const groupFor=async route=>{
   let segments=[],retrievalMode='regional list';
@@ -715,7 +750,7 @@ export async function fetchNVEvidence(fetchJSON,db=null,now=Date.now(),developer
   }
   return {route,retrievalMode,regionalAlerts:roadWarnings(warnings,route,now),source:nvRoadSite,segments,counts,unavailable,incidents:incidents.filter(i=>i.route===route),incidentsAt:traffic?retrievedAt:null,stations:routeStations,weatherCoverage};
  };
- const [groups,approach88]=await Promise.all([Promise.all(evidenceRoutes.map(groupFor)),groupFor('SR-88')]);
+ const [groups,approach88,publicMarkers]=await Promise.all([Promise.all(evidenceRoutes.map(groupFor)),groupFor('SR-88'),publicMarkersPending]);
  if(signs)(await signs).forEach((report,i)=>{groups[i].signs=report});
  // A missing listing is not a clearance. Maintain its identity and previous
  // source timestamp separately from the time it appeared in our inventory.
@@ -807,7 +842,7 @@ export async function fetchNVEvidence(fetchJSON,db=null,now=Date.now(),developer
   developer:{state:developer.state,requestedAt:developer.requestedAt,cached:developer.cached,roadRows:developerRows?.length??null,eventPoints:events?.length??null,roadFailure:developer.roadFailure,eventFailure:developer.eventFailure,rateGuard:!developerKey?'not configured':developer.state==='shared rate guard unavailable'?'unavailable':'shared lease'},
   roadMirror:{attempted:mirrorNeeded,available:mirrorRows!==null,sameProvider:true},
   roads:Object.fromEntries(groups.map(g=>[g.route,{...g.counts,inventory:g.inventoryCoverage,missingStretches:g.missingStretches,unavailable:g.unavailable,latest:g.segments.filter(s=>s.observedAt&&!/^(no report|unknown|unavailable)$/i.test(s.status)).map(s=>s.observedAt).sort().at(-1)||null}])),
-  incidents:{source:nvEventSite,matchedPoints,attempts:firstTraffic===null?2:1,recovered:firstTraffic===null&&traffic!==null,unavailable:!traffic,current:incidents.filter(i=>!i.stale&&!i.scheduled).length,planned:incidents.filter(i=>i.scheduled).length,unverified:incidents.filter(i=>i.stale).length},
+  incidents:{source:nvEventSite,matchedPoints,publicMarkers,attempts:firstTraffic===null?2:1,recovered:firstTraffic===null&&traffic!==null,unavailable:!traffic,current:incidents.filter(i=>!i.stale&&!i.scheduled).length,planned:incidents.filter(i=>i.scheduled).length,unverified:incidents.filter(i=>i.stale).length},
   weather:{source:nvWeatherSite,attempts:firstWeather===null?2:1,recovered:firstWeather===null&&weather!==null,unavailable:!weather,current:stations.filter(s=>!s.stale).length,total:stations.length,unverifiedSurfaceFields:stations.filter(s=>s.surfaceFieldUnverified).length}
  }};
 }

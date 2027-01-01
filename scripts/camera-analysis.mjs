@@ -8,13 +8,13 @@ export function createCameraAnalysis(){
  function accepts(url){
   try{
    const u=new URL(url);
-   return u.origin==='https://cwwp2.dot.ca.gov'&&!u.username&&!u.password&&/^\/data\/d(?:3|4|10)\/cctv\/image\/[\w.-]+\/[\w.-]+\.jpe?g$/i.test(u.pathname);
+   return !u.username&&!u.password&&!u.hash&&(u.origin==='https://cwwp2.dot.ca.gov'&&/^\/data\/d(?:3|4|10)\/cctv\/image\/[\w.-]+\/[\w.-]+\.jpe?g$/i.test(u.pathname)||u.origin==='https://www.nvroads.com'&&/^\/map\/Cctv\/\d+$/.test(u.pathname)&&!u.search);
   }catch{return false}
  }
  function inspect(url,modified,rgba,now=Date.now()){
   const at=Date.parse(modified);
   if(!accepts(url)||!Number.isFinite(at)||at>now+30000)return 'File time unavailable or invalid. Comparison skipped.';
-  const key=new URL(url).pathname, previous=history.get(key);
+  const parsed=new URL(url),key=parsed.origin+parsed.pathname, previous=history.get(key);
   const label='File updated '+stamp(at)+' · ';
   if(now-at>maxAge)return label+'over 5 minutes old. Comparison skipped.';
   if(previous&&previous.at>at)return label+'older than the previous file. Comparison skipped.';
@@ -70,7 +70,7 @@ export function createCameraAnalysis(){
   let objectURL;
   try{
    if(!accepts(url))throw Error('Unsupported camera');
-   const response=await fetch(url,{credentials:'omit',mode:'cors',redirect:'error',referrerPolicy:'no-referrer',signal:AbortSignal.timeout(9000)});
+   const response=await fetch(url,{credentials:'omit',mode:'cors',redirect:'error',cache:'no-store',referrerPolicy:'no-referrer',signal:AbortSignal.timeout(9000)});
    if(!response.ok||!/^image\/jpeg\b/i.test(response.headers.get('Content-Type')||'')||Number(response.headers.get('Content-Length'))>3000000)throw Error('Unexpected camera response');
    const blob=await response.blob();
    if(!img.isConnected)return;
