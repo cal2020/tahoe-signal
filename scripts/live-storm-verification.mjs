@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {pathToFileURL} from 'node:url';
-import {matchStormGauge,stormSkillStations,loadNWSStormGaugeWindow,primaryBlocksFallback,primaryRawDisagrees} from '../worker/storm-accuracy.js';
+import {matchStormGauge,stormSkillStations,loadNWSStormGaugeWindow,primaryBlocksFallback,primaryRawDisagrees,directStormGaugeDispute} from '../worker/storm-accuracy.js';
 import {loadAlternateStormGauge,matchAlternateStormGauge} from '../worker/alternate-storm-gauge.js';
 export async function checkLiveStormVerification({origin='https://ridgepop.com',fetcher=fetch,now=Date.now()}={}){
  const read=async url=>{const r=await fetcher(url,{signal:AbortSignal.timeout(25000),headers:{'Accept':'application/json'}});assert.equal(r.status,200,url);return await r.json()};
@@ -45,7 +45,7 @@ export async function checkLiveStormVerification({origin='https://ridgepop.com',
   assert.ok(p.actual>=0&&Number.isFinite(p.actual)&&Math.abs(p.actual_at-p.valid_end)<=600000&&p.match_km>=0&&p.match_km<=10&&p.match_ft>=0&&p.match_ft<=300);
   assert.ok(p.pop!==null||p.qpf!==null);
   const url='https://api.weather.gov/stations/'+p.station+'/observations?'+new URLSearchParams({start:new Date(p.valid_end-600000).toISOString(),end:new Date(p.valid_end+600000).toISOString(),limit:'500'});
-  let state='source-unavailable',source=p.observationSource||'nws',alternate=null;
+  let state='source-unavailable',source=p.observationSource||'nws',alternate=null,directDispute=null;
   if(source==='iem-awc'){
    const receipt=p.observationReceipt;
    assert.ok(receipt?.sharedInstrument&&receipt.archive&&receipt.aviation&&receipt.sources,'Alternate receipt lacks exact provenance');
@@ -57,9 +57,9 @@ export async function checkLiveStormVerification({origin='https://ridgepop.com',
    // Independent primary query can reveal later disagreement before the next sweep.
    try{const observed=await loadNWSStormGaugeWindow(p.station,p.valid_end-600000,p.valid_end+600000,read),actual=observed.complete?matchStormGauge(observed.features,p):null;alternate.primary=actual||null;alternate.primaryState=observed.state;alternate.primaryPages=observed.pages;if(actual&&Math.abs(actual.amount-p.actual)>1e-8||observed.complete&&!actual&&(primaryBlocksFallback(observed.features,p)||match&&primaryRawDisagrees(observed.features,p,match)))state='source-difference';else if(observed.state==='source-incomplete')state='source-incomplete'}catch{}
   }else if(source==='nws'){
-   try{const observed=await loadNWSStormGaugeWindow(p.station,p.valid_end-600000,p.valid_end+600000,read);const actual=observed.complete?matchStormGauge(observed.features,p):null;state=!observed.complete?observed.state:actual?(actual.at===p.actual_at&&Math.abs(actual.amount-p.actual)<1e-8?'independently-matched':'source-difference'):'no-usable-observation'}catch{}
+   try{const observed=await loadNWSStormGaugeWindow(p.station,p.valid_end-600000,p.valid_end+600000,read);const actual=observed.complete?matchStormGauge(observed.features,p):null;directDispute=observed.complete?directStormGaugeDispute(observed.features,p):null;state=!observed.complete?observed.state:directDispute?'source-difference':actual?'independently-matched':'no-usable-observation'}catch{}
   }else state='unknown-source';
-  probes.push({station:p.station,validEnd:p.valid_end,lead:p.lead,probability:p.pop,forecast:p.qpf,actual:p.actual,source,state,alternate});
+  probes.push({station:p.station,validEnd:p.valid_end,lead:p.lead,probability:p.pop,forecast:p.qpf,actual:p.actual,source,state,alternate,directDispute});
  }
  return {build:version.build,push:{lastPoll:push.lastPoll,nextPoll:push.nextPoll,cycle:push.lastCycle.state,attempted:push.lastCycle.attempted,accepted:push.lastCycle.accepted,anonymousStatus:anonymous.status,worker:'push-handler-present'},forecast:{state:accuracy.state,stationCount:accuracy.stationRows?.length||0,matchedStationCount:accuracy.stationCount||0,totals,verification:accuracy.verification,stationChecks:accuracy.stationChecks,alternateChecks:accuracy.alternateChecks,pendingProbes,probes,stateOfIndependentEvidence:records.length?(probes.every(p=>p.state==='independently-matched')?'verified':'partial'):totals.pending?'awaiting-actuals':'no-evidence'},radar:{health:accuracy.radarHealth,leads:accuracy.radar}};
 }
