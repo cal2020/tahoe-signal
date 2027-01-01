@@ -534,3 +534,25 @@ test('hourly sweep preserves a verified snow warning separately from disputed av
  const disputed=await captureForecastSweep(db,feed(0,1,[canonical,changed]),now+18*60000);
  assert.equal(disputed.snowAlerts.length,0);assert.equal(disputed.state,'partial');
 });
+
+test('partial direct quantitative grid reads retry once, no repeated HTTP 403/429, no stale cache masquerading as live',async()=>{
+ const db=database(),p=forecastPoints('upper')[0],source='https://api.weather.gov/gridpoints/'+p.office+'/'+p.x+','+p.y;
+ const success=feed(0,1,[]),first=await fetchForecastBand(db,success,'upper',now);
+ assert.equal(first.reports[0].gridRead.state,'direct');
+ for(const denied of [403,429]){
+  let reads=0;
+  const result=await fetchForecastBand(db,(url,refresh)=>{if(url===source){reads++;assert.equal(refresh,false);throw Error('Source returned '+denied)}return feed(0,1,[])(url)},'upper',now+hour),r=result.reports[0];
+  assert.equal(reads,1);assert.equal(r.unavailable,true);assert.equal(r.stale,true);assert.equal(r.gridRead.state,'unverified');assert.deepEqual(r.gridRead.attempts,['http-'+denied]);
+  assert.equal(r.priorGrid.issuedAt,at(0));assert.equal(r.priorGrid.capturedAt,at(0));assert.equal(r.priorGrid.complete24.inches,4);assert.equal(r.complete24.inches,null);
+  assert.equal(r.history.length,0);
+  const app=page({now:at(1)});await app.settle();app.run('wxState.data='+JSON.stringify(result)+';wxState.failed=false');
+  assert.match(app.run("wxElevationTable('kirkwood','Kirkwood')"),/Prior saved grid.*not a verified current forecast/);
+ }
+ const calls=[];
+ const recovered=await fetchForecastBand(db,(url,refresh)=>{if(url===source){calls.push(refresh);if(!refresh)throw Error('Source returned 503')}return feed(1,2,[])(url)},'upper',now+hour);
+ assert.deepEqual(calls,[false,true]);assert.deepEqual(recovered.reports[0].gridRead.attempts,['http-503','verified-grid']);assert.equal(recovered.reports[0].gridRead.state,'direct');assert.equal(recovered.reports[0].issuedAt,at(1));assert.equal(recovered.reports[0].priorGrid,undefined);
+ const allDown=await fetchForecastBand(db,url=>{if(url.includes('/gridpoints/')&&!url.endsWith('/forecast'))throw Error('Source returned 503');return feed(1,2,[])(url)},'upper',now+2*hour);
+ assert.equal(allDown.historyAvailable,false);assert.equal(allDown.reports.filter(x=>x.priorGrid?.issuedAt).length,6);assert.ok(allDown.reports.every(x=>x.unavailable&&x.stale&&x.gridRead.attempts.length===2));
+ const old=await fetchForecastBand(db,url=>{if(url===source)throw Error('Source returned 403');return feed(13,2,[])(url)},'upper',now+14*hour);
+ assert.equal(old.reports[0].priorGrid.stale,true);assert.equal(old.reports[0].priorGrid.complete24.inches,null);
+});

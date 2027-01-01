@@ -181,7 +181,14 @@ test('GET route is public and read-only, alternatives route to existing views',a
  assert.equal((await call('/api/storm-brief','POST')).status,405);
  assert.equal((await call('/api/storm-brief/private')).status,404);
  const res=await call('/api/storm-brief');
- assert.equal(res.status,200);assert.match(res.headers.get('Cache-Control'),/public, max-age=120/);
+ assert.equal(res.status,200);assert.equal(res.headers.get('Cache-Control'),'no-store'); // dated fixture is not a current live grid
+ const currentFetch=globalThis.fetch;
+ t.mock.method(globalThis,'fetch',async url=>{
+  const response=await currentFetch(url),body=await response.json();
+  if(body.properties?.snowfallAmount)body.properties.updateTime=new Date(Date.now()-60000).toISOString();
+  return Response.json(body);
+ });
+ const current=await call('/api/storm-brief');assert.equal(current.status,200);assert.match(current.headers.get('Cache-Control'),/public, max-age=120/);
  const data=await res.json();assert.equal(data.reports.length,6);assert.equal(data.discussions.length,3);
  for(const [link,dest] of [['/weather','weather'],['/storms','weather'],['/today','overview'],['/plan','plan'],['/more','more']]){
   assert.equal((await call(link)).headers.get('Location'),'https://example.org/#'+dest);
