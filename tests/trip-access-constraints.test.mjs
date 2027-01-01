@@ -5,7 +5,7 @@ const now='2027-01-02T17:00:00Z';
 test('D07: highway clear does not resolve resort road, lot or carpool constraints; named fallback keeps primary status separate',async()=>{
  const p=page({now});await p.settle();
  p.run("Object.assign(tripChoices,{area:'northstar',base:'village',approach:'west'});dayPlan.arrival='10:00';dayPlan.people=2;Object.assign(tripBudget,{park:'0',walk:'20',queue:'10',first:'09:00',startBack:'15:30',transfer:'15',reserve:'5',last:'17:00',exit:'18:00',toCar:'45'})");
- p.run("state.roads=[{id:'80',status:'clear',report:'No traffic restrictions',fetchedAt:new Date().toISOString()},{id:'267',status:'clear',report:'No traffic restrictions',fetchedAt:new Date().toISOString()}];state.resortFeeds=[{id:'northstar',latestAccess:{text:'Northstar Drive is closed',publishedAt:new Date().toISOString()},relay:{observedAt:new Date().toISOString()}}];snowFocusFailed=false;snowSnapshot={reports:[{id:'northstar',observedAt:new Date().toISOString(),parking:[{name:'Village View',status:'Full'},{name:'Castle Peak Lots',status:'Open'}]}]}");
+ p.run("state.roads=[{id:'80',status:'clear',report:'No traffic restrictions',fetchedAt:new Date().toISOString()},{id:'267',status:'clear',report:'No traffic restrictions',fetchedAt:new Date().toISOString()}];state.resortFeeds=[{id:'northstar',latestAccess:{text:'Northstar Drive is closed',publishedAt:new Date().toISOString()},relay:{observedAt:new Date().toISOString()}}];snowFocusFailed=false;snowSnapshot={reports:[{id:'northstar',issuedAt:new Date().toISOString(),observedAt:new Date().toISOString(),parking:[{name:'Village View',status:'Full'},{name:'Castle Peak Lots',status:'Open'}]}]}");
  const decision=()=>p.run("decisionPanel('northstar','village',dayPlanToday(),['80','267'],tripSelectedParking('northstar','village',dayPlanToday()),{alerts:[]},{mode:'live',text:'fixture'},{lifts:[]})");
  const constraints=()=>p.run("tripResortConstraintMarkup('northstar','village',dayPlanToday())");
  let html=decision(); assert.doesNotMatch(p.run("tripRoadGate(['80','267'],'northstar')"),/Closure or hold reported/); assert.match(html,/Northstar Drive is closed/); assert.match(html,/Village View · Full · selected-lot match/);assert.match(html,/Selected lot \(or all lots\) reported full or closed/);assert.match(html,/costs \$20 for 3 or fewer people/);assert.doesNotMatch(html,/maximum ski window/);
@@ -29,7 +29,7 @@ test('D07: highway clear does not resolve resort road, lot or carpool constraint
 });
 test('known resort lot listing names and unknown custom lots remain independent',async()=>{
  const p=page({now});await p.settle();
- p.run("snowFocusFailed=false;snowSnapshot={reports:[{id:'rose',observedAt:new Date().toISOString(),parking:[{name:'Main lot',status:'Full'},{name:'Winters Creek',status:'Open'}]},{id:'palisades',observedAt:new Date().toISOString(),parking:[{name:'The Village at Palisades Lot',status:'Full'}]}]}");
+ p.run("snowFocusFailed=false;snowSnapshot={reports:[{id:'rose',issuedAt:new Date().toISOString(),observedAt:new Date().toISOString(),parking:[{name:'Main lot',status:'Full'},{name:'Winters Creek',status:'Open'}]},{id:'palisades',issuedAt:new Date().toISOString(),observedAt:new Date().toISOString(),parking:[{name:'The Village at Palisades Lot',status:'Full'}]}]}");
  assert.equal(p.run("tripResortEvidence('rose','main',dayPlanToday()).selectedFull"),true);
  assert.equal(p.run("tripResortEvidence('rose','winters',dayPlanToday()).selectedFull"),false);
  assert.equal(p.run("tripResortEvidence('palisades','valley',dayPlanToday()).selectedFull"),true);

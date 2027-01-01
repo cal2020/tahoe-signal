@@ -178,7 +178,7 @@ test('hourly receipt compares matching station fields and named lifts without in
  const app=page({now:stamp(at+3600000)});await app.settle();
  app.run('state.latestError=false;state.latestHourly='+JSON.stringify(second));
  const html=app.run('wxHourlyReceipt()');
- assert.match(html,/6 reported changes · comparison incomplete/);
+ assert.match(html,/6 snow\/lift\/terrain reported changes · comparison incomplete/);
  assert.match(html,/Same report timestamp discrepancy/);
  assert.match(html,/Chair 0 · Open → Hold/);
  app.run('state.latestError=true');
@@ -225,7 +225,7 @@ test('hourly check cannot certify unchanged snow when dated Northstar report and
  assert.equal(second.comparison.rows.find(r=>r.id==='northstar').snowComplete,false);
  assert.equal(resolved.comparison.state,'partial');assert.equal(resolved.state,'ok');
  const app=page({now:second.checkedAt});await app.settle();app.run('state.latestError=false;state.latestHourly='+JSON.stringify(second));
- const html=app.run('wxHourlyReceipt()');assert.match(html,/snow 5\/6/);assert.match(html,/No verified changes · comparison incomplete/);
+ const html=app.run('wxHourlyReceipt()');assert.match(html,/snow 5\/6/);assert.match(html,/No verified snow, lift or terrain changes · comparison incomplete/);
  assert.match(html,/Dec 30 written 23″ vs undated prose 3″/);
 });
 

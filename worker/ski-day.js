@@ -335,9 +335,34 @@ function hourlySnowRows(feed,now){
    unavailable:['missing','unavailable','time-unverified'].includes(state),stale:state==='stale',
    previousDay:!!r?.previousDay,state,observedAt:r?.observedAt||feed?.retrievedAt||null,stations,
    ...(r?.olderResponseAt&&r.newerReport?.issuedAt?{olderResponseAt:r.olderResponseAt,newerIssuedAt:r.newerReport.issuedAt}:{}),
-   ...(r?.forecast?.writtenCheck?{writtenCheck:r.forecast.writtenCheck}:{}),...(r?.combinedTotals?{combinedTotals:r.combinedTotals}:{}),...(r?.combinedRevisions?.length?{combinedRevisions:r.combinedRevisions}:{}),writtenSnow:r?.writtenSnow||null,narrative:r?.forecast?.narrative||null,...(r?.forecast?.advisory?{resortAdvisory:r.forecast.advisory}:{}),
+   ...(r?.forecast?.writtenCheck?{writtenCheck:r.forecast.writtenCheck}:{}),...(id==='rose'&&r?.parkingSources?{parking:r.parking||[],parkingIssuedAt:r.parkingIssuedAt||null,parkingCheckedAt:r.parkingCheckedAt||null,parkingSources:r.parkingSources,parkingNote:r.parkingNote||null}:{}),...(r?.combinedTotals?{combinedTotals:r.combinedTotals}:{}),...(r?.combinedRevisions?.length?{combinedRevisions:r.combinedRevisions}:{}),writtenSnow:r?.writtenSnow||null,narrative:r?.forecast?.narrative||null,...(r?.forecast?.advisory?{resortAdvisory:r.forecast.advisory}:{}),
    ...(r?.sameStampRevisions?.length?{sameStampRevisions:r.sameStampRevisions}:{}),...(r?.officialSnowSources?{officialSnowSources:r.officialSnowSources}:{})};
  });
+}
+// A separately dated lot listing is not a lift opening or a current road status.
+function roseParkingComparison(current,prior,checkedAt,previousAt,baseline){
+ const valid=(r,at)=>{
+  if(!r?.parkingSources?.length||!Number.isFinite(Date.parse(at)))return null;
+  const allowed=new Set(['https://skirose.com/feed/snow-report-xml','https://skirose.com/snow-report/']);
+  const sources=r.parkingSources.filter(x=>allowed.has(x.source)&&!x.unavailable&&Number.isFinite(Date.parse(x.reportIssuedAt))&&Date.parse(x.reportIssuedAt)<=Date.parse(x.checkedAt)&&Number.isFinite(Date.parse(x.checkedAt))&&Date.parse(x.checkedAt)<=Date.parse(at)+60000&&Date.parse(at)-Date.parse(x.checkedAt)<=600000&&x.parking?.length);
+  const names=['Main lot','Winters Creek'];
+  return {sources,reportIssuedAt:r.parkingIssuedAt||null,rows:Object.fromEntries(names.map(name=>[name,sources.map(s=>({source:s.source,issuedAt:s.reportIssuedAt,status:s.parking.find(p=>p.name===name&&typeof p.status==='string')?.status||null}))]))};
+ };
+ const a=valid(prior,previousAt),b=valid(current,checkedAt),out={changes:[],from:a?.reportIssuedAt||null,to:b?.reportIssuedAt||null};
+ if(!b?.sources.length)return {...out,state:'current-listing-unverified'};
+ if(!baseline||!a?.sources.length)return {...out,state:'baseline-missing'};
+ let partial=false;
+ for(const name of Object.keys(b.rows)){
+  const newer=b.rows[name],older=a.rows[name];
+  for(const x of newer){
+   const p=older.find(y=>y.source===x.source);
+   if(!x.status||!p?.status||Date.parse(x.issuedAt)<Date.parse(p.issuedAt)){partial=true;continue}
+   if(x.status.toLowerCase()!==p.status.toLowerCase())out.changes.push({name,source:x.source,from:p.status,to:x.status,previousIssuedAt:p.issuedAt,issuedAt:x.issuedAt,kind:x.issuedAt===p.issuedAt?'same-issue-dispute':'published-listing-differs'});
+  }
+  if(newer.length!==2||older.length!==2)partial=true;
+ }
+ const disputed=[...Object.values(b.rows),...Object.values(a.rows)].some(x=>x.length===2&&x[0].issuedAt===x[1].issuedAt&&x[0].status&&x[1].status&&x[0].status.toLowerCase()!==x[1].status.toLowerCase());
+ return {...out,state:disputed||out.changes.some(c=>c.kind==='same-issue-dispute')?'disputed':partial?'partial':out.changes.length?'published-listing-differs':'same-listed-facts'};
 }
 function hourlyLiftRows(feed,now){
  return hourAreas.map(id=>{
@@ -747,8 +772,9 @@ export function compareResortHours(receipt,snow,previous,priorSnow,operationHist
   const writtenComparison=writtenHourlyComparison(a,b,baseline);
   const writtenForecastComparison=compareWrittenForecast(id,a,b,receipt,previous,baseline,operationHistory);
   const resortAdvisoryComparison=compareResortAdvisory(id,a,b,receipt,previous,baseline,operationHistory);
+  const parkingComparison=id==='rose'?roseParkingComparison(a,b,receipt.checkedAt,previous?.checkedAt,baseline):null;
   if(writtenComparison&&!['same-published-values','new-publication-same-values'].includes(writtenComparison.state))snowComplete=false;
-  return {id,snowComplete,liftComplete,terrainComplete,...(writtenComparison?{writtenComparison}:{}),...(writtenForecastComparison?{writtenForecastComparison}:{}),...(resortAdvisoryComparison?{resortAdvisoryComparison}:{}),...(historical.coverageTruncated?{operationCoverageTruncated:true}:{}),snowChanges,liftChanges,...(liftInventoryChanges.length?{liftInventoryChanges}:{}),terrainChange,...(historical.conflicts.length?{operationConflicts:historical.conflicts}:{}),...(zoneChanges.length?{zoneChanges}:{}),...(trailChanges.length?{trailChanges}:{}),...(terrainDisputed?{trailDisputed:!!trailDisputed,zoneDisputed:!!zoneDisputed}:{}),...(snowDisputed?{snowDisputed:true}:{}),...(snowRollback?{snowRollback}:{}),...(liftDisputed?{liftDisputed:true}:{}),...(terrainDisputed?{terrainDisputed:true}:{}),...(liftRollback?{liftRollback}:{})};
+  return {id,snowComplete,liftComplete,terrainComplete,...(writtenComparison?{writtenComparison}:{}),...(writtenForecastComparison?{writtenForecastComparison}:{}),...(resortAdvisoryComparison?{resortAdvisoryComparison}:{}),...(parkingComparison?{parkingComparison}:{}),...(historical.coverageTruncated?{operationCoverageTruncated:true}:{}),snowChanges,liftChanges,...(liftInventoryChanges.length?{liftInventoryChanges}:{}),terrainChange,...(historical.conflicts.length?{operationConflicts:historical.conflicts}:{}),...(zoneChanges.length?{zoneChanges}:{}),...(trailChanges.length?{trailChanges}:{}),...(terrainDisputed?{trailDisputed:!!trailDisputed,zoneDisputed:!!zoneDisputed}:{}),...(snowDisputed?{snowDisputed:true}:{}),...(snowRollback?{snowRollback}:{}),...(liftDisputed?{liftDisputed:true}:{}),...(terrainDisputed?{terrainDisputed:true}:{}),...(liftRollback?{liftRollback}:{})};
  });
  const shared=sharedSnowComparison(snow,priorSnow,baseline);
  return {previousSlot:baseline?previous.slot:null,previousCheckedAt:baseline?previous.checkedAt:null,
