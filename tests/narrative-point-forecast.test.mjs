@@ -53,3 +53,35 @@ test('a contradictory live point, wrong forecast grid, future issue, or no perio
  assert.equal(missingHeight.reports[0].gridElevationFt,null);assert.equal(missingHeight.reports[0].elevation,null);assert.equal(missingHeight.reports[0].stationElevationFt,8360);
  const app=page({now:at(0)});await app.settle();app.run('renderOutlook('+JSON.stringify(missingHeight)+')');assert.match(app.elements.get('resortOutlook').innerHTML,/NWS forecast elevation unavailable/);
 });
+
+test('an actual grid transport failure exposes only a dated prior narrative; no current planning or forecast-watch value is borrowed',async()=>{
+ const db=database(),first=await fetchMountainForecasts(reader,db,now),p=points[0];
+ const next=now+60000,brief=await fetchMountainForecasts(async url=>{if(url===gridURL(p))throw Error('Source returned 503');return reader(url)},db,next);
+ const r=brief.reports[0];assert.equal(r.unavailable,true);assert.equal(r.forecastRead,'transport-unavailable');assert.equal(r.periods,undefined);assert.equal(r.issuedAt,undefined);assert.equal(r.checkedAt,new Date(next).toISOString());
+ assert.equal(r.priorForecast.issuedAt,first.reports[0].issuedAt);assert.equal(r.priorForecast.savedAt,at(0));assert.equal(r.priorForecast.gridElevationFt,8802);assert.deepEqual(r.priorForecast.periods,JSON.parse(JSON.stringify(first.reports[0].periods)));
+ assert.ok(brief.reports.slice(1).every(x=>x.forecastRead==='direct'&&!x.priorForecast));
+ const {pushSnapshot}=await import('../worker/push.js');
+ assert.equal(pushSnapshot({kind:'forecast',area:'kirkwood'},{'mountain-forecast':brief},next),null);
+ const app=page({now:new Date(next).toISOString()});await app.settle();
+ app.run('renderOutlook('+JSON.stringify(brief)+')');
+ const html=app.elements.get('resortOutlook').innerHTML;
+ assert.match(html,/Kirkwood<\/strong> · Forecast unavailable/);assert.match(html,/Last verified forecast/);assert.match(html,/Prior reference only, not current weather or a travel window/);assert.match(html,/8,802 ft NWS forecast elevation/);
+ assert.equal(app.run('planWeather("kirkwood","2027-01-01",'+JSON.stringify(brief)+')'),null);
+ const restored=await fetchMountainForecasts(reader,db,next+60000);
+ assert.equal(restored.reports[0].forecastRead,'direct');assert.equal(restored.reports[0].priorForecast,undefined);
+});
+
+test('a rollback is not current, and invalid, corrupt or expired evidence never substitutes for a current grid',async()=>{
+ const db=database(),p=points[0],later=now+60000;await fetchMountainForecasts(reader,db,now);
+ const older=await fetchMountainForecasts(async url=>url===gridURL(p)?{properties:{...grid(p).properties,updateTime:at(-2)}}:reader(url),db,later);
+ assert.equal(older.reports[0].forecastRead,'older-issue-returned');assert.equal(older.reports[0].returnedIssue,at(-2));assert.equal(older.reports[0].priorForecast.issuedAt,at(-1));assert.equal(older.reports[0].unavailable,true);
+ const wrong=await fetchMountainForecasts(async url=>url===gridURL(p)?{properties:{...grid(p).properties,gridX:999}}:reader(url),db,later);
+ assert.equal(wrong.reports[0].forecastRead,'grid-unverified');assert.equal(wrong.reports[0].priorForecast,undefined);
+ const wrongPoint=await fetchMountainForecasts(async url=>url===pointURL(p)?{...metadata(p),properties:{...metadata(p).properties,forecast:gridURL(points[1])}}:reader(url),db,later);
+ assert.equal(wrongPoint.reports[0].forecastRead,'point-unverified');assert.equal(wrongPoint.reports[0].priorForecast,undefined);
+ const expired=await fetchMountainForecasts(async url=>{if(url===gridURL(p))throw Error();return reader(url)},db,now+25*hour);
+ assert.equal(expired.reports[0].priorForecast,undefined);
+ db.sql.prepare("UPDATE evidence_cache SET payload=json_set(payload,'$.grid[1]',999) WHERE cache_key LIKE 'nws-narrative:kirkwood:%'").run();
+ const corrupt=await fetchMountainForecasts(async url=>{if(url===gridURL(p))throw Error();return reader(url)},db,later);
+ assert.equal(corrupt.reports[0].priorForecast,undefined);
+});
