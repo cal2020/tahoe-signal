@@ -361,15 +361,68 @@ function captureSweepSnowAlerts(r,checkedAt){
   verified:true,event:e.event,id:e.id,source:e.source,sent:e.sent,expires:e.expires,end:e.end,
   // Unknown original onset must not inherit the remaining forecast boundary.
   onset:e.bulletinOffice?e.reportedOnset??null:e.startVerified===true?e.start:null,
+  ...(e.notice?{notice:e.notice}:{}),
   ...(e.bulletinOffice?{zone:e.bulletinZone,office:e.bulletinOffice}:{})
  }));
  return currentSweepSnowAlerts({checkedAt,snowAlerts:alerts},Date.parse(checkedAt));
+}
+// Adjacent sweeps revisit a target every 18 minutes. Compare only that
+// target and retain bounded observed changes across later unchanged reads so
+// a transition is still visible at the hourly resort check. Missing or
+// disputed coverage cannot certify that an alert ended or that nothing changed.
+const sweepAlertFacts=a=>({event:a.event,onset:a.onset??null,end:a.end,what:a.notice?.what??null,impacts:a.notice?.impacts??null,changes:a.notice?.changes??null});
+const sweepAlertSnapshot=a=>({id:a.id,event:a.event,source:a.source,sent:a.sent,onset:a.onset,end:a.end,notice:a.notice??null});
+const sweepAlertID=a=>/^K[A-Z]{3}\.[A-Z]{2}\.[WAY]\.\d{4}$/.test(a?.id||'');
+export function compareSweepSnowAlerts(current,prior){
+ const checked=Date.parse(current?.checkedAt),previous=Date.parse(prior?.checkedAt),elapsed=checked-previous;
+ const sameTarget=prior?.id===current?.id&&prior?.band===current?.band;
+ const conflicts= sameTarget&&Array.isArray(prior?.snowAlertConflicts)?prior.snowAlertConflicts.filter(c=>c?.kind==='same-issue-dispute').slice(-6):[];
+ const base={state:'unverified',previousCheckedAt:sameTarget?prior?.checkedAt??null:null,changes:[],conflicts};
+ const retained=(prior?.id===current?.id&&prior?.band===current?.band&&Array.isArray(prior?.recentSnowAlertChanges)?prior.recentSnowAlertChanges:[]).filter(c=>Number.isFinite(Date.parse(c.checkedAt))&&Date.parse(c.checkedAt)<=checked&&checked-Date.parse(c.checkedAt)<=75*60000).slice(-6);
+ if(!prior||prior.id!==current.id||prior.band!==current.band||!Array.isArray(prior.snowAlerts)||!(elapsed>0&&elapsed<=30*60000))return {...base,recent:retained};
+ const before=currentSweepSnowAlerts(prior,previous),after=currentSweepSnowAlerts(current,checked);
+ const unique=rows=>rows.every(sweepAlertID)&&new Set(rows.map(a=>a.id)).size===rows.length;
+ if(!unique(before)||!unique(after))return {...base,recent:retained};
+ const changes=[];let disputed=false,unverified=false;
+ const add=(kind,a,b,fields)=>changes.push({kind,from:a?sweepAlertSnapshot(a):null,to:b?sweepAlertSnapshot(b):null,fields,previousCheckedAt:prior.checkedAt,checkedAt:current.checkedAt});
+ for(const next of after){
+  const old=before.find(a=>a.id===next.id);
+  if(old){
+   if(!old.notice?.what||!next.notice?.what)unverified=true;
+   if(Date.parse(next.sent)<Date.parse(old.sent)){unverified=true;continue}
+   const x=sweepAlertFacts(old),y=sweepAlertFacts(next),fields=Object.keys(y).filter(k=>x[k]!==y[k]);
+   // A newly implemented text field can be absent in an older stored
+   // receipt; absence is lack of comparison evidence, not a revision.
+   const known=fields.filter(k=>!['what','impacts','changes'].includes(k)||old.notice&&next.notice&&x[k]!=null&&y[k]!=null);
+   if(fields.length!==known.length)unverified=true;
+   if(known.length&&Date.parse(next.sent)===Date.parse(old.sent)){disputed=true;add('same-issue-dispute',old,next,known);continue}
+   if(known.length)add('revised-warning',old,next,known);
+   continue;
+  }
+  // Only attribute a replacement when the new official CHANGES text
+  // actually names the prior and new warning. No absence-as-clearance.
+  const explicit=before.filter(a=>a.id.slice(0,4)===next.id.slice(0,4)&&!after.some(n=>n.id===a.id)&&Date.parse(next.sent)>Date.parse(a.sent)&&typeof next.notice?.changes==='string'&&next.notice.changes.toLowerCase().includes(a.event.toLowerCase()+' has been replaced by a '+next.event.toLowerCase()));
+  if(explicit.length===1){add('official-replacement',explicit[0],next,['event']);continue}
+  if(prior.warningState==='ok'&&Date.parse(next.sent)>previous)add('newly-issued-warning',null,next,['event']);else unverified=true;
+ }
+ for(const old of before)if(!after.some(a=>a.id===old.id)&&!changes.some(c=>c.kind==='official-replacement'&&c.from.id===old.id)){
+  if(current.warningState==='ok')add('prior-not-listed',old,null,['event']);else unverified=true;
+ }
+ const stillDisputed=[...conflicts,...changes.filter(c=>c.kind==='same-issue-dispute')].filter(c=>!after.some(a=>a.id===c.to?.id&&Date.parse(a.sent)>Date.parse(c.to?.sent))&&!changes.some(x=>x.kind==='official-replacement'&&x.from?.id===c.to?.id));
+ const conflictKeys=new Set(),activeConflicts=stillDisputed.filter(c=>{const k=JSON.stringify([c.to?.id,c.to?.sent,c.from?.notice,c.to?.notice,c.fields]);if(conflictKeys.has(k))return false;conflictKeys.add(k);return true}).slice(-6);
+ if(activeConflicts.some(c=>after.some(a=>a.id===c.to?.id&&Date.parse(a.sent)===Date.parse(c.to?.sent))))disputed=true;
+ const complete=current.warningState==='ok'&&prior.warningState==='ok'&&!unverified&&!disputed;
+ const state=disputed?'disputed':complete?(changes.length?'changed':'same-listed-facts'):'partial';
+ const key=c=>JSON.stringify([c.kind,c.from?.source,c.from?.sent,c.to?.source,c.to?.sent,c.fields]);
+ const seen=new Set();const recent=[...retained,...changes].filter(c=>{const k=key(c);if(seen.has(k))return false;seen.add(k);return true}).slice(-6);
+ return {state,previousCheckedAt:prior.checkedAt,changes,recent,conflicts:activeConflicts};
 }
 export async function captureForecastSweep(db,fetchJSON,now=Date.now(),slot=now,fetchText=null){
  const tick=Math.floor(slot/60000),band=forecastBands[tick%3];
  const point=forecastPoints(band)[Math.floor(tick/3)%SNOW_FORECAST_GRIDS.length];
  const checkedAt=new Date(now).toISOString(),key='forecast-sweep:'+point.id+':'+band;
  const office=band==='upper'?discussionRotation[point.id]:null;
+ let prior=null;try{const row=await db?.prepare('SELECT payload FROM evidence_cache WHERE cache_key=?').bind(key).first();prior=row?JSON.parse(row.payload):null}catch{}
  // Independent failure domains: a grid failure cannot skip the discussion.
  const regional=office?stormDiscussion(office,fetchJSON,now):null;
  let result={id:point.id,band,issuedAt:null,events:0,state:'unavailable',gridState:'unavailable',warningState:'unavailable',pointState:'unavailable',pointIssuedAt:null,checkedAt,snowAlerts:[]};
@@ -389,9 +442,9 @@ export async function captureForecastSweep(db,fetchJSON,now=Date.now(),slot=now,
  }catch{}
  if(regional){
   const d=await regional;
-  let old=null;try{const row=await db?.prepare('SELECT payload FROM evidence_cache WHERE cache_key=?').bind(key).first();old=row?JSON.parse(row.payload).discussion:null}catch{}
-  result.discussion=discussionComparison(d,old?.office===office?old:null);
+  const old=prior?.discussion;result.discussion=discussionComparison(d,old?.office===office?old:null);
  }
+ const comparison=compareSweepSnowAlerts(result,prior);result.snowAlertComparison={state:comparison.state,previousCheckedAt:comparison.previousCheckedAt,changes:comparison.changes};result.recentSnowAlertChanges=comparison.recent;result.snowAlertConflicts=comparison.conflicts;
  if(db)await db.prepare(`INSERT INTO evidence_cache(cache_key,payload,observed) VALUES(?,?,?)
   ON CONFLICT(cache_key) DO UPDATE SET payload=excluded.payload,observed=excluded.observed
   WHERE excluded.observed>=evidence_cache.observed`).bind(key,JSON.stringify(result),checkedAt).run();
