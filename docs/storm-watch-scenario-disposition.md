@@ -292,3 +292,24 @@ Controlled browser result at 10:14 PM PT: actual generated six-area scorecard ma
 ### Independent winter warning source · C07/C08/C12/C14 · Dec 31, 10:35 PM PT
 
 The previous warning listing gate could not confirm any of the 18 grids despite numerical grid availability. Add exact UGC/VTEC official WSW text recovery with separate bulletin validity and hazard end, retaining the CAP failure, complete-original-window restrictions and no-clearance rule. The direct Reno publication is valid at this check; the Sacramento publication's UGC clock has elapsed. This is a separate verified zone warning if matched, not blanket warning coverage, proof of travel safety, or a recreated pre-storm forecast. Full-source audit remains incomplete until the deployed read-back and independent comparisons.
+
+### Named local storm bulletin regression — December 31 evening
+
+C02/C05/C07/C14, scenarios W03, R01, S04 and S08: the immutable
+[NWS Sacramento local storm report](https://api.weather.gov/products/2a872bc2-c8bf-4c3d-b9e1-3a1ee71670cb)
+was issued Dec 31 at 12:17 PM PT. It reports a public estimate at
+4:39 AM PT, 1 S Kirkwood Meadows, of 22 inches in 24 hours and a
+49-inch storm total. The previous parser kept the narrative but did not
+structure this exact window or storm total. The resort scorecard now
+renders this separately from official Kirkwood's own station totals;
+the 24-hour report covers Dec 30 4:39 AM to Dec 31 4:39 AM PT.
+The cumulative observation has no specified stake or storm start;
+it does not fill a resort-stake gap, supply an elevation, count as a
+matched accuracy record, or appear as another resort's measurement.
+The hourly comparison uses published facts rather than changed
+parser-derived fields; true changed bulletin amounts are still flagged.
+Four named-bulletin regressions verify the exact amount, applicability,
+conflicts, prior/invalid sources, and hourly comparison behavior.
+Original forecast archive qualification remains documented in
+`original-warning-archive-audit.md`. Broader scenario dispositions
+remain unchanged unless independently verified.

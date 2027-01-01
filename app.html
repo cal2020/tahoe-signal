@@ -6578,6 +6578,31 @@ function wxStormStation(c,when){
   (blocks?'<div class="wx-storm-aux">'+blocks+'</div>':'')+
   (depth?'<div class="wx-storm-aux wx-station-depth">'+depth+wxSmall('Snow on the ground, not new snowfall')+'</div>':'');
 }
+// Keep a directly named NWS local storm bulletin beside, never inside,
+// the resort's own amount. Its estimate, event start and station cannot
+// form a matched accuracy pair with the resort grid.
+function wxNamedStormEvidence(id){
+ const now=Date.now(),rows=[];
+ for(const report of wxState.data?.localReports||[]){
+  if(report.unavailable||!['REV','STO'].includes(report.office))continue;
+  for(const v of report.observations||[]){
+   const z=v.namedStorm,obs=Date.parse(v.observedAt),issued=v.issuedAt||report.issuedAt,issue=Date.parse(issued),source=v.source||report.source;
+   if(!z||z.resortId!==id||v.periodHours!==24||!Number.isFinite(v.inches)||v.inches<0||!Number.isFinite(z.inches)||z.inches<v.inches||z.inches>500||!Number.isFinite(obs)||obs>now||!(obs<=issue&&issue<=now+300000)||now-obs>72*3600000||!/^https:\/\/api\.weather\.gov\/products\/[a-f0-9-]{36}$/i.test(source))continue;
+   rows.push({...v,issuedAt:issued,source,office:report.office,prior:wxState.failed||!mapFresh(wxState.data?.retrievedAt,15)||report.stale||v.stale||now-obs>24*3600000});
+  }
+ }
+ if(!rows.length)return '';
+ const latest=Math.max(...rows.map(v=>Date.parse(v.observedAt)));
+ const current=rows.filter(v=>Date.parse(v.observedAt)===latest);
+ const conflict=new Set(current.map(v=>JSON.stringify([v.namedStorm.inches,v.inches,v.estimated]))).size>1||current.some(v=>v.sameIssueConflict||v.revisions?.some(x=>x.namedStorm?.inches!==v.namedStorm.inches||x.inches!==v.inches||x.estimated!==v.estimated));
+ return '<div class="wx-storm-aux wx-nws-corroboration"><strong>NWS local storm bulletin · separate evidence</strong>'+
+ current.map(v=>wxSmall((conflict?'Reports differ · published ':v.prior?'Prior observation · published ':'Published ')+wxInches(v.namedStorm.inches)+' storm-to-date'+(v.estimated?' (estimate)':' (reported measurement)'),conflict?'wx-flag':v.prior?'wx-older':'')+
+  wxSmall(wxInches(v.inches)+' over 24h'+(v.estimated?' (estimate)':' (reported measurement)')+' · '+wxPeriod({start:new Date(Date.parse(v.observedAt)-86400000).toISOString(),end:v.observedAt})+' · '+v.place+(v.elevationFt?' · '+v.elevationFt+' ft':'')+' · '+(v.provider||'observer unspecified'))+
+  wxSmall('NWS '+(v.office==='REV'?'Reno':'Sacramento')+' · issued '+dateTime(v.issuedAt))+
+  (v.revisions?.length?wxSmall('Alternate bulletin totals: '+v.revisions.map(x=>(x.namedStorm?wxInches(x.namedStorm.inches)+' storm':'storm total not published')+' · '+wxInches(x.inches)+' 24h'+(x.estimated?' estimate':' reported measurement')+' · '+dateTime(x.issuedAt)).join(' / '),'wx-flag'):'')+
+  '<a target="_blank" rel="noopener" href="'+esc(v.source)+'">Official NWS bulletin</a>').join('')+
+ wxSmall('Not a resort snow report. Storm onset and stake not supplied; not matched to forecast.')+'</div>';
+}
 function wxStormReport(c){
  const event=c.grid?.event,now=Date.now(),sourceAt=Date.parse(c.snow?.issuedAt);
  const when=!c.missing&&Number.isFinite(sourceAt)&&sourceAt<=now+300000?wxTime(c.snow.issuedAt):'';
@@ -6596,7 +6621,7 @@ function wxStormReport(c){
  else if(event.startVerified!==true)note='NWS storm start unverified';
  else if(Date.parse(event.start)>now)note='Warning has not started · starts '+dateTime(event.start)+' · separate resort report';
  else if(c.before||sourceAt<Date.parse(event.start)||sourceAt>Date.parse(event.end))note='Separate resort report · outside this warning window';
- return report+extra+(note?wxSmall(note,'wx-older'):'')+link;
+ return report+extra+(note?wxSmall(note,'wx-older'):'')+link+wxNamedStormEvidence(c.id);
 }
 function wxProjection(id){
  const r=wxState.data?.reports?.find(x=>x.id===id);
@@ -6871,7 +6896,7 @@ function wxLocalObservationDetails(report,prior=false,disputed=false){
   return '<p><strong>'+esc(v.place)+'</strong> · '+amount+
    wxSmall((prior||report.stale||v.stale?'Prior · ':'')+'Observed '+(Number.isFinite(Date.parse(v.observedAt))?dateTime(v.observedAt):'time unverified')+' · '+(v.provider||'observer unspecified')+(v.stationId?' · '+v.stationId:'')+(v.elevationFt?' · '+v.elevationFt+' ft':'')+' · '+period)+
    ((v.issuedAt||report.issuedAt)?wxSmall('Issued '+dateTime(v.issuedAt||report.issuedAt)):'')+
-   (v.remarks?wxSmall(v.remarks):'')+(v.revisions?.length?wxSmall('Same observation, alternate bulletins: '+[...(v.sameIssueConflict?[lsrMagnitude(v)+' · '+dateTime(v.issuedAt)]:[]),...v.revisions.map(x=>lsrMagnitude(x)+' · '+dateTime(x.issuedAt)+(x.remarks?' · '+x.remarks:''))].join(' vs ')):'')+sourceLink(v)+'</p>';
+   (v.namedStorm?wxSmall('Named resort storm total: '+wxInches(v.namedStorm.inches)+(v.estimated?' estimate':' reported measurement')+' · '+v.namedStorm.window):'')+(v.remarks?wxSmall(v.remarks):'')+(v.revisions?.length?wxSmall('Same observation, alternate bulletins: '+[...(v.sameIssueConflict?[lsrMagnitude(v)+' · '+dateTime(v.issuedAt)]:[]),...v.revisions.map(x=>lsrMagnitude(x)+(x.namedStorm?' · storm '+wxInches(x.namedStorm.inches):'')+' · '+dateTime(x.issuedAt)+(x.remarks?' · '+x.remarks:''))].join(' vs ')):'')+sourceLink(v)+'</p>';
  }).join('')+'</details>'+wxSmall('Local observations only. Do not add reports together. Resort totals are separate.'):wxSmall('No nearby snow found in checked bulletin'+(report.partial?' subset':'s')+'.');
  return snow+(wind.length?'<details><summary>Reported wind damage ('+wind.length+')</summary>'+wxSmall('Historical observations. Road status unverified.')+wind.map(v=>'<p><strong>'+esc(v.place)+'</strong> · '+esc(v.remarks||'Details not supplied')+wxSmall('Observed '+dateTime(v.observedAt)+' · '+(v.provider||'observer unspecified')+' · Issued '+dateTime(v.issuedAt||report.issuedAt))+sourceLink(v)+'</p>').join('')+'</details>':'')+(report.partial?wxSmall('Bulletin history incomplete'):'');
 }
