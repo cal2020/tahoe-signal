@@ -8222,6 +8222,26 @@ const stormRouteCorridors=[
  ['nv','NV-28','south','north',['Incline Village','Spooner Junction'],[22],'SR-28'],
  ['nv','I-580','south','north',['Reno','Washoe Valley','Carson City'],[26,18],'I-580']
 ];
+// A separate explicit east-shore reference, not a replacement for the
+// user's chosen west-shore route. It retains each state and direction's
+// independent reports and never qualifies as a verified open detour.
+function stormEastShoreReference(origin,destination){
+ const forward=['South Lake Tahoe','Spooner Junction','Incline Village','Crystal Bay','Kings Beach','Tahoe City'];
+ if(!((origin===forward[0]&&destination===forward.at(-1))||(destination===forward[0]&&origin===forward.at(-1))))return null;
+ const names=origin===forward[0]?forward:[...forward].reverse();
+ const edges=stormRouteCorridors.flatMap(([road,scope,out,back,points,weights,nv])=>weights.flatMap((weight,i)=>[
+  {from:points[i],to:points[i+1],road,scope,dir:out,reverse:back,weight,nv},{from:points[i+1],to:points[i],road,scope,dir:back,reverse:out,weight,nv}
+ ]));
+ const legs=[];
+ for(let i=0;i<names.length-1;i++){
+  const e=edges.find(x=>x.from===names[i]&&x.to===names[i+1]);if(!e)return null;
+  // Retain the direction change at Spooner/Incline and the state boundary.
+  const last=legs.at(-1);
+  if(last&&last[0]===e.road&&last[1]===e.scope&&last[2]===e.dir&&last[4].nv===e.nv)last[4].to=e.to;
+  else legs.push([e.road,e.scope,e.dir,e.reverse,{from:e.from,to:e.to,nv:e.nv}]);
+ }
+ return {pair:true,label:destination,names,legs};
+}
 function stormPairRoute(origin,destination){
  if(origin===destination||!Object.hasOwn(stormRouteLocations,origin)||!Object.hasOwn(stormRouteLocations,destination))return null;
  // The five familiar corridor presets are retained exactly in both directions.
@@ -8579,7 +8599,7 @@ function stormNevadaLeg(leg,direction){
  const unverifiedChain=rows.some(r=>r.legScope==='unknown'&&!segmentsFailed&&!nvStale(r)&&(nvChains(r.status)||nvConstraint(r)==='Follow chain rules'));
  const locationNote=r=>r.legScope==='unknown'?'Location relative to leg unverified · ':'';
  const summary=[headline.label,unverifiedHold?'Possible blockage · location unverified':unverifiedChain?'Possible chain controls · location unverified':scopeUnknown?'Some locations unverified for this leg':'',older,priorBlock?locationNote(priorBlock)+stormNvEarlierLabel(priorBlock):'','Passage unverified'].filter(Boolean).join(' · ');
- return '<details class="storm-trip-row"><summary><strong>'+esc(nvDisplay(road)+' · '+from+' → '+to)+'</strong> · '+esc(stormJourneyDirection[dir])+'<small style="display:block">'+esc(summary)+'</small></summary><p class="more">Official corridor listings; known non-overlapping SR-28 and US-50 stretches are excluded. Unresolved locations and other corridors are context only, not verified closure extents. Unknown direction is not an assertion about both directions. Roadside signs show their posting direction, not necessarily the direction of the restriction.</p>'+
+ return '<details class="storm-trip-row"><summary><strong>'+esc((leg[0]!=='nv'?road+' · Nevada evidence':nvDisplay(road))+' · '+from+' → '+to)+'</strong> · '+esc(stormJourneyDirection[dir])+'<small style="display:block">'+esc(summary)+'</small></summary><p class="more">Official corridor listings; known non-overlapping SR-28 and US-50 stretches are excluded. Unresolved locations and other corridors are context only, not verified closure extents. Unknown direction is not an assertion about both directions. Roadside signs show their posting direction, not necessarily the direction of the restriction.</p>'+
  nvMissingStretchDetails(g?{...g,missingStretches:(g.missingStretches||[]).filter(name=>stormNvTripScope(meta,name,true)!=='outside')}:g)+(rows.length?rows.map(r=>'<p>'+esc(locationNote(r)+stormJourneyDirection[stormJourneyDirectionCode(r.direction)]+' · '+r.segment+' · '+nvRowText(r,segmentsFailed)+' · '+nvRowTime(r))+'</p>').join(''):'<p>No verified segment listing.</p>')+
  events.map(i=>'<p>'+esc(locationNote(i)+(i.fullClosure?'Closure notice':i.vehicleOnly?'Vehicle restriction':'Incident notice')+' · '+stormJourneyDirection[stormJourneyDirectionCode(i.direction)]+' · '+i.location+' · '+(i.lanes||'')+' · '+dateTime(i.observedAt)+(i.vehicleScopeConflict?' · Conflicting vehicle/lane reports; treat more restrictive listing as constraint.':i.laneConflict?' · Lane reports differ.':''))+'</p>').join('')+
  plans.map(i=>'<p>'+esc(locationNote(i)+nvPlanLabel(i))+'</p>').join('')+unverifiedPlans.map(i=>'<p>'+esc(locationNote(i)+nvPlanLabel(i,true))+'</p>').join('')+(!nvIncidentCoverage(scoped,failed).complete?'<p>Incident coverage incomplete.</p>':'')+
@@ -8593,7 +8613,7 @@ function stormJourneyRoadMarkup(route,direction){
  return '<h3>'+esc(stormTravelLabel(route,direction))+' · current road evidence</h3><p class="more">Each leg shows the requested direction and notices without a verified direction. Other-direction controls do not establish passage. Confirm exact endpoints and active controls.</p>'+
  (direction==='west'?[...route.legs].reverse():route.legs).flatMap(leg=>{
   if(leg[0]==='nv')return stormNevadaLeg(leg,direction);
-  const meta=leg[4],e=stormJourneyEvidence(leg,direction),label=meta?info[e.id].label+' · '+(direction==='east'?meta.from+' → '+meta.to:meta.to+' → '+meta.from):info[e.id].label+' · '+(e.scope==='valley'?(e.id==='80'?'Vallejo–Auburn':'Sacramento–Placerville'):stormJourneyLegs[e.scope]);
+  const meta=leg[4],e=stormJourneyEvidence(leg,direction),label=meta?info[e.id].label+(meta.nv?' · California evidence':'')+' · '+(direction==='east'?meta.from+' → '+meta.to:meta.to+' → '+meta.from):info[e.id].label+' · '+(e.scope==='valley'?(e.id==='80'?'Vallejo–Auburn':'Sacramento–Placerville'):stormJourneyLegs[e.scope]);
   const locationNote=x=>x.legScope==='unknown'?'Location relative to leg unverified · ':'';
   const facts=e.notices.map(n=>'<p>'+esc((e.current?'':'Prior / unverified · ')+locationNote(n)+stormJourneyDirection[n.direction]+': '+n.text)+'</p>').join('');
   const checkpointLabel=p=>locationNote({legScope:stormLegLocation(leg,p.name)})+stormJourneyDirection[stormJourneyDirectionCode(p.direction)]+' · '+(checkpointCode(p.status)||'Unknown')+' · '+p.name+' · '+dateTime(checkpointTime(p));
@@ -8630,12 +8650,19 @@ function stormJourneyHeadline(route,dir){
  const notice=block?'Closure / hold notice':levels.length?levels.join(' / ')+' reported':'';
  return ([notice,uncertain].filter(Boolean).join(' · ')||(legs.some(e=>e.current&&e.notices.length||e.dispatchFresh&&e.tickets.length)?'Notices listed':'Passage unverified'))+(gap?' · Coverage incomplete':'');
 }
+function stormEastShoreComparison(route,direction){
+ if(!route?.pair)return '';
+ const names=direction==='east'?route.names:[...route.names].reverse();
+ const alternate=stormEastShoreReference(names[0],names.at(-1));
+ if(!alternate)return '';
+ return '<details class="card trip-box" data-refresh-anchor="east-shore-alternate"><summary><strong>Compare east-shore road evidence</strong> · not a verified detour</summary><p>'+esc(alternate.names.join(' → '))+'</p><p class="more">Separate reference corridor only. Verify US-50 in both states and SR-28 in Nevada and California; one missing or closed segment invalidates a passage claim. This does not change the selected west-shore route, departure comparison, or background watch. No drive time or open route is established.</p>'+stormJourneyRoadMarkup(alternate,'east')+'</details>';
+}
 function drawStormDirectionRoads(){
  const el=tsq('#stormDirectionRoads');if(!el||!tsq('#stormRouteCard')?.open)return;
  const selected=tsq('#stormRoute')?.value,{route,direction:dir}=stormSelection();
  const picks=tsq('#stormJourneys');
  if(picks)replaceLiveMarkup(picks,['north','south'].flatMap(k=>['east','west'].map(d=>'<button type="button" class="btn light" data-storm-journey="'+k+'" data-journey-direction="'+d+'" aria-pressed="'+String(route===stormRoutes[k]&&d===dir)+'"><strong>'+esc(stormTravelLabel(stormRoutes[k],d))+'</strong><small>'+esc(stormJourneyHeadline(stormRoutes[k],d))+'</small></button>')).join(''));
- replaceLiveMarkup(el,(route?.pair?'<p><strong>Reference route</strong> · '+esc(route.names.join(' → '))+'</p><p class="more">Fixed monitored road network; no automatic closure detours. Enter your actual drive estimate.</p>'+(route.names.includes('Olympic Valley')?'<p class="more">Olympic Valley is the SR-89 junction-area reference. The local resort access road and lodge arrival are not verified by this route.</p>':''):'')+stormJourneyRoadMarkup(route,dir));
+ replaceLiveMarkup(el,(route?.pair?'<p><strong>Reference route</strong> · '+esc(route.names.join(' → '))+'</p><p class="more">Fixed monitored road network; no automatic closure detours. Enter your actual drive estimate.</p>'+(route.names.includes('Olympic Valley')?'<p class="more">Olympic Valley is the SR-89 junction-area reference. The local resort access road and lodge arrival are not verified by this route.</p>':''):'')+stormJourneyRoadMarkup(route,dir)+stormEastShoreComparison(route,dir));
 }
 function stormWindowGroups(rows,step=30*stormMinute){
  const groups=[];

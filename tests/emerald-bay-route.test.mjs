@@ -52,3 +52,24 @@ test('Olympic Valley highway weather is independently queried at the official ch
  assert.ok(urls.some(u=>u==='https://api.weather.gov/alerts/active?point=39.2021,-120.2009'));
  assert.equal(data.points[0].unavailable,true);
 });
+test('complete same-endpoint east shore reference checks each state independently and never replaces west shore',async()=>{
+ const p=page({now:stamp});await p.settle();
+ const x=JSON.parse(JSON.stringify(p.run(`(()=>{
+ const t=new Date(Date.now()).toISOString();
+ state.roads=[{id:'89',status:'closure',report:'Is closed from Emerald Bay to Bliss Park (El Dorado Co) - Due to snow',fetchedAt:t,evidence:{bulletinPublishedAt:t,pointsVerified:true}},{id:'50',status:'chains',report:'Chains are required from South Lake Tahoe to Spooner Junction',fetchedAt:t,evidence:{bulletinPublishedAt:t,pointsVerified:true}},{id:'28',status:'closure',report:'Is closed at Kings Beach',fetchedAt:t,evidence:{bulletinPublishedAt:t,pointsVerified:true}}];
+ supplementalState.nevada={data:{retrievedAt:t,groups:[{route:'US-50',segments:[{segment:'From California border to Glenbrook, Nevada',direction:'Eastbound',status:'Chains or Snow Tires Required',observedAt:t}],incidentsAt:t,incidents:[]},{route:'SR-28',segments:[{segment:'From US-50 to Memorial Point Scenic Overlook',direction:'Northbound',status:'Road Closed',observedAt:t}],incidentsAt:t,incidents:[]}]}};
+ const west=stormPairRoute('South Lake Tahoe','Tahoe City'),alt=stormEastShoreReference('South Lake Tahoe','Tahoe City'),rev=stormEastShoreReference('Tahoe City','South Lake Tahoe');
+ const before=stormEastShoreComparison(west.route,west.direction);
+ supplementalState.nevada.data.groups=supplementalState.nevada.data.groups.filter(g=>g.route!=='SR-28');
+ const noNv=stormEastShoreComparison(west.route,west.direction);
+ return {alt,rev,before,noNv,west,westAfter:stormPairRoute('South Lake Tahoe','Tahoe City'),unrelated:stormEastShoreComparison(stormPairRoute('Truckee','Olympic Valley').route,'east')};
+ })()`)));
+ assert.deepEqual(x.alt.names,['South Lake Tahoe','Spooner Junction','Incline Village','Crystal Bay','Kings Beach','Tahoe City']);
+ assert.deepEqual(x.rev.names,[...x.alt.names].reverse());
+ assert.equal(x.alt.legs[0][4].nv,'US-50');assert.ok(x.alt.legs.some(l=>l[4].nv==='SR-28'));assert.ok(x.alt.legs.some(l=>l[0]==='28'));
+ assert.match(x.before,/US-50 · California evidence/);assert.match(x.before,/US-50 · Nevada evidence/);assert.match(x.before,/NV-28 · Spooner Junction → Incline Village/);assert.match(x.before,/SR-28 · Crystal Bay → Tahoe City/);
+ assert.match(x.before,/Is closed at Kings Beach/);assert.match(x.before,/Road Closed|Closure reported|Closure notice/i);
+ assert.match(x.noNv,/No verified segment listing/);assert.match(x.noNv,/US-50 · Nevada evidence/);assert.match(x.noNv,/Is closed at Kings Beach/);
+ assert.match(x.noNv,/not a verified detour/);assert.match(x.noNv,/No drive time or open route is established/);
+ assert.deepEqual(x.westAfter,x.west);assert.equal(x.unrelated,'');
+});
