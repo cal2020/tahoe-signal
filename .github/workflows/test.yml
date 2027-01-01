@@ -66,3 +66,6 @@ jobs:
       - name: Read explicit public NDOT NDEX incident export (no segment coverage claim)
         if: ${{ always() && github.event_name != 'pull_request' }}
         run: node scripts/check-ndex-public-interface.mjs
+      - name: Inspect NOAA public MADIS RWIS schema and guest read interface (research only)
+        if: ${{ always() && github.event_name == 'pull_request' && github.head_ref == 'audit/madis-public-rwis-probe' }}
+        run: node scripts/check-madis-public-rwis.mjs
