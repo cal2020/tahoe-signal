@@ -65,9 +65,56 @@ export function withOperatingAccess(feed,ops,now=Date.now()){
  const access={date,closed:areas.filter(a=>a.state==='closed').length,total:ids.length,allClosed:areas.every(a=>a.state==='closed'),areas,rawInventory:true};
  return {...feed,closures:ops?.closures||[],plans:ops?.plans||[],overall:{...feed.overall,access},reports:feed.reports.map(r=>({...r,operatingAccess:areas.find(a=>a.id===r.id)||null}))};
 }
+// Preserve exactly what the sampled operator inventory establishes. An Open
+// record is not a skier's passage, a closed lift is not a closed terrain zone,
+// and repeated reads of one publication aren't separate operating samples.
+const fullNamedLift=l=>l&&l.id!=null&&l.status==='Open'&&!l.sourceConflict&&!/partial|limited|mid[- ]?station|foot passenger|pedestrian/i.test(l.rawStatus||'');
+export function opportunityHistory(report,history,now,closures=[]){
+ const earliest=calendarShift(localSkiTime(now).date,-7),source=report?.source;
+ const allowed=new Set(['Open','Closed','Closed for day','Hold','Delayed','Scheduled','Weather risk']);
+ const samples=new Map(),current=skiSample(report,now);
+ if(current&&!report.operationDispute?.lifts)current.rawOperations={inventory:report.lifts};
+ for(const row of [...history,...(current?[current]:[])]){
+  if(!source||row.id!==report.id||row.source!==source||row.historyLiftDisputed||row.rawOperations?.sameStampConflict)continue;
+  const issue=Date.parse(row.issuedAt),check=Date.parse(row.observedAt);
+  if(!Number.isFinite(issue)||!Number.isFinite(check)||issue>check+60000||check>now||check-issue>7200000||row.date<earliest||row.date!==localSkiTime(issue).date)continue;
+  const minute=localSkiTime(issue).minute;if(minute<510||minute>=960)continue;
+  const dateClosed=closures.some(c=>c.date===row.date&&c.areas?.includes(row.id)&&(!c.status||c.status==='closed'));
+  // Legacy open-only samples lack raw status context; skip them.
+  // Prefer raw inventory; known disputes
+  // and explicitly partial/limited operations are not usable.
+  const inventory=Array.isArray(row.rawOperations?.inventory)?row.rawOperations.inventory:[];
+  if(!inventory.length)continue;
+  const keys=new Set(),duplicates=new Set();
+  for(const l of inventory){const key=String(l.id??'');if(keys.has(key))duplicates.add(key);keys.add(key)}
+  for(const l of inventory){
+   const id=String(l.id??''),status=l.status;
+   if(!id)continue;
+   const key=JSON.stringify([id,issue]),prior=samples.get(key);
+   if(duplicates.has(id)||!allowed.has(status)||l.sourceConflict||status==='Open'&&(!fullNamedLift(l)||dateClosed)){
+    if(prior)prior.conflict=true;else samples.set(key,{conflict:true});continue;
+   }
+   if(prior){if(prior.status!==status)prior.conflict=true;continue}
+   samples.set(key,{id,status,issuedAt:row.issuedAt,observedAt:row.observedAt,date:row.date,rawStatus:l.rawStatus||null});
+  }
+ }
+ const byId=new Map();
+ for(const row of samples.values())if(!row.conflict){
+  const list=byId.get(row.id)||[];list.push(row);byId.set(row.id,list);
+ }
+ const lifts=[...byId].map(([id,rows])=>{
+  rows.sort((a,b)=>Date.parse(a.issuedAt)-Date.parse(b.issuedAt));
+  const open=rows.filter(r=>r.status==='Open'),lastOpen=open.at(-1)||null;
+  const since=rows.filter(r=>!lastOpen||Date.parse(r.issuedAt)>Date.parse(lastOpen.issuedAt));
+  const closed=since.filter(r=>['Closed','Closed for day','Hold'].includes(r.status));
+  return {id,firstAt:rows[0].issuedAt,last:rows.at(-1),lastOpen,openDays:[...new Set(open.map(r=>r.date))],sampleCount:rows.length,closedAfter:closed.length,
+   closedAfterDays:[...new Set(closed.map(r=>r.date))],otherAfter:since.length-closed.length};
+ });
+ return {source:source||null,checkedAt:new Date(now).toISOString(),scope:'selected daytime inventory samples; gaps possible; not continuous access',lifts};
+}
 // These days have finished. Reuse their small summary until Pacific midnight.
 const earlierSkiDays=new WeakMap();
-export async function withSkiDay(db,feed,now=Date.now()){
+export async function withSkiDay(db,feed,now=Date.now(),closures=[]){
  let history=[],archive=false;
  const today=localSkiTime(now).date,earliest=calendarShift(today,-1);
  if(db)try{
@@ -107,10 +154,10 @@ export async function withSkiDay(db,feed,now=Date.now()){
  history=history.map(sample=>{
   const dispute=conflicts.get(operationIssueKey(sample));
   if(!dispute)return sample;
-  return {...sample,...(dispute.lifts?{lifts:null,openLiftIds:undefined,held:null}:{}),...(dispute.terrain?{trails:null}:{})};
+  return {...sample,...(dispute.lifts?{lifts:null,openLiftIds:undefined,held:null,historyLiftDisputed:true}:{}),...(dispute.terrain?{trails:null}:{})};
  });
  const {days,overall}=summarizeSkiDay(current.reports,history,now);
- return {...current,reports:current.reports.map(r=>({...r,skiDay:days[r.id],operationForegroundArchive:foreground.state})),overall,archive};
+ return {...current,reports:current.reports.map(r=>({...r,skiDay:days[r.id],opportunityHistory:opportunityHistory(r,history,now,closures),operationForegroundArchive:foreground.state})),overall,archive};
 }
 export async function captureSkiDay(db,load,now=Date.now()){
  const {date,minute}=localSkiTime(now);
