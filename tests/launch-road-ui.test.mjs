@@ -101,7 +101,7 @@ test('restricted corridors lead the overview and road cards never open with a co
 });
 test('active NWS storm alerts surface on the overview, warnings first, and ended alerts do not',async()=>{
  const app=fullDashboard();await app.settled();const at=h=>new Date(Date.now()+h*3600000).toISOString(),alert=(id,event,onset,ends)=>({id,event,onset:at(onset),ends:at(ends),sent:at(-1),description:'x'});
- const show=alerts=>{app.context.__warnings={warnings:{groups:[{office:'REV',label:'Greater Lake Tahoe',alerts}]}};vm.runInContext('renderStormAlerts(__warnings)',app.context);return app.elements.get('overviewStormAlerts')};
+ const show=alerts=>{app.context.__warnings={retrievedAt:at(0),warnings:{groups:[{office:'REV',label:'Greater Lake Tahoe',alerts}]}};vm.runInContext('renderStormAlerts(__warnings)',app.context);return app.elements.get('overviewStormAlerts')};
  let el=show([alert('a','Winter Weather Advisory',4,22),alert('w','Winter Storm Warning',40,58),alert('old','High Wind Warning',-9,-1)]);
  assert.equal(el.hidden,false);assert.ok(el.innerHTML.indexOf('Winter Storm Warning')<el.innerHTML.indexOf('Winter Weather Advisory'));assert.doesNotMatch(el.innerHTML,/High Wind/);
  assert.equal(show([]).hidden,true);
@@ -120,8 +120,9 @@ test('regional overview groups equivalent warning headings but preserves each bu
  vm.runInContext('renderStormAlerts(__warnings,true)',app.context);
  const html=app.elements.get('overviewStormAlerts').innerHTML;
  assert.equal((html.match(/2 NWS bulletins/g)||[]).length,1);
- assert.equal((html.match(/<summary>/g)||[]).length,1);
- assert.equal((html.match(/<strong>Avalanche Warning(?: · scope disputed)?<\/strong>/g)||[]).length,6);
+ // Each independently scoped/timed heading is now an expandable card.
+ assert.equal((html.match(/<summary>Avalanche Warning(?: · scope disputed)?<span>/g)||[]).length,6);
+ assert.equal((html.match(/class="wx-warning-record"/g)||[]).length,7);
  for(const a of [first,second]){assert.ok(html.includes(a.area));assert.ok(html.includes(a.description));assert.ok(html.includes(a.source))}
  assert.match(html,/scope disputed/);assert.match(html,/Until /);assert.match(html,/Western Sierra mountain zones/);assert.match(html,/Alert refresh failed/);
 });

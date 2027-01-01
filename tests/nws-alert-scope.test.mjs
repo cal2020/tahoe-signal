@@ -41,3 +41,43 @@ test('point queries preserve null end and mark conflicting warning coverage inco
  },now,'80');
  const p=result.passes[0];assert.equal(p.incomplete,true);assert.equal(p.warnings.length,2);assert.equal(p.warnings[0].end,null);assert.equal(p.warnings[0].expires,Date.parse(expiry));assert.ok(p.warnings[0].scopeConflict);
 });
+
+
+test('warning cards separate start, hazard end, publication expiry, scope and exact source on every view',async()=>{
+ const p=page({now:iso(now)});await p.settle();
+ const regular={event:'Winter Storm Warning',source:'https://api.weather.gov/alerts/test-winter',sent:iso(now-hour),onset:iso(now-2*hour),ends:iso(now+30*hour),expires:iso(now+6*hour),area:'Greater Lake Tahoe Area',description:'Travel could be difficult. Total snow accumulations of 6 to 12 inches.'};
+ const future={...regular,id:'future',source:'https://www.weather.gov/rev/test-warning',onset:iso(now+2*hour),sent:iso(now-30*60000)};
+ const unknown={...regular,id:'unknown',event:'High Wind Warning',source:'https://api.weather.gov/alerts/test-wind',ends:null};
+ const regional={retrievedAt:iso(now),warnings:{retrievedAt:iso(now),groups:[{label:'Tahoe mountains',office:'REV',source:'https://www.weather.gov/rev/',zones:['CAZ072'],alerts:[{...regular,id:'regular'},future,unknown]}]}};
+ const primary={retrievedAt:iso(now),reports:[{id:'heavenly',office:'REV',alerts:[regular,future,unknown]}]};
+ p.run('wxState.data='+JSON.stringify(primary)+';wxState.failed=false');
+ const ski=p.run('wxAlertList(false)');
+ p.run('renderStormAlerts('+JSON.stringify(regional)+')');
+ const fallback=p.elements.get('overviewStormAlerts').innerHTML;
+ const mountain=p.run('regionalWarningMarkup('+JSON.stringify(regional)+')');
+ for(const html of [ski,fallback,mountain]){
+  assert.match(html,/warning feed checked Dec 31, 8:00 AM PT/);
+  assert.match(html,/Listed start Dec 31, 6:00 AM PT/);
+  assert.match(html,/Starts Dec 31, 10:00 AM PT/);
+  assert.match(html,/Until Jan 1, 2:00 PM PT/);
+  assert.match(html,/Bulletin expires Dec 31, 2:00 PM PT · hazard end unknown/);
+  assert.match(html,/Published area<\/small><b>Greater Lake Tahoe Area/);
+  assert.match(html,/Issued<\/small><b>Dec 31, 7:00 AM PT/);
+  assert.match(html,/Bulletin expires<\/small><b>Dec 31, 2:00 PM PT/);
+  if(html===ski){assert.doesNotMatch(html,/api\.weather\.gov/);assert.match(html,/Official NWS alerts · exact resort link unavailable/);assert.match(html,/https:\/\/www.weather.gov\/rev\//)}else assert.match(html,/https:\/\/api.weather.gov\/alerts\/test-winter/);
+  assert.match(html,/https:\/\/www.weather.gov\/rev\/test-warning/);
+  assert.match(html,/Travel could be difficult/);
+  assert.equal((html.match(/<summary>Winter Storm Warning/g)||[]).length,2);
+  assert.doesNotMatch(html,/Until Dec 31, 2:00 PM PT/);
+ }
+ const stale={retrievedAt:iso(now-2*hour),warnings:{groups:[{office:'REV',label:'Tahoe mountains',zones:['CAZ072'],alerts:[]}]}};
+ p.run('renderStormAlerts('+JSON.stringify(stale)+',true)');
+ assert.equal(p.elements.get('overviewStormAlerts').hidden,false);
+ assert.match(p.elements.get('overviewStormAlerts').innerHTML,/Earlier warning data only|earlier warning data only/);
+ const older=p.run('regionalWarningMarkup('+JSON.stringify(stale)+',true)');
+ assert.match(older,/Earlier warning data only/);assert.doesNotMatch(older,/No matching active/);
+ const expired={...regional,warnings:{...regional.warnings,groups:[{...regional.warnings.groups[0],alerts:[{...unknown,expires:iso(now-hour)}]}]}};
+ p.run('renderStormAlerts('+JSON.stringify(expired)+')');
+ assert.match(p.elements.get('overviewStormAlerts').innerHTML,/Current warning status unverified until refresh/);
+ assert.match(p.run('regionalWarningMarkup('+JSON.stringify(expired)+')'),/Current warning status unverified until refresh/);
+});
