@@ -6455,7 +6455,7 @@ const wxGridIdentity=r=>/^[A-Z]{3}$/.test(r?.office||'')&&Number.isInteger(r.x)&
 function wxPointZoneNote(r){
  const m=r?.pointZoneMapping;
  if(!m?.cached||!/^https:\/\/api\.weather\.gov\/zones\/forecast\/[A-Z]{2}Z\d{3}$/.test(m.zone||'')||m.source!=='https://api.weather.gov/points/'+r.lat+','+r.lon||!Number.isFinite(Date.parse(m.checkedAt)))return '';
- return wxSmall('Last verified NWS point zone · '+m.zone.split('/').at(-1)+' · checked '+dateTime(m.checkedAt)+' · current mapping request failed','wx-older')+'<small>'+wxLink(m.source,'Official point mapping')+'</small>';
+ return wxSmall('Last verified NWS point zone · '+m.zone.split('/').at(-1)+' · checked '+dateTime(m.checkedAt)+' · current mapping request failed','wx-older')+'<small><a target="_blank" rel="noopener" href="'+esc(m.source)+'">Official point mapping</a></small>';
 }
 function wxGridEvidence(r){
  const key=wxGridIdentity(r);

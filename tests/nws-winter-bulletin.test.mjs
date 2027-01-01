@@ -236,7 +236,8 @@ test('exact recently checked point mapping recovers positive WSW evidence when l
  assert.equal(r.alertsUnavailable,true);assert.equal(r.textBulletinCheck.zone,'NVZ002');
  const ui=page({now:new Date(t).toISOString()});await ui.settle();
  ui.run('wxState.data='+JSON.stringify({reports:[r],retrievedAt:new Date(t).toISOString()}));
- assert.match(ui.run('wxRemaining({freshGrid:false,grid:wxState.data.reports[0]})'),/Last verified NWS point zone/);
+ const html=ui.run('wxRemaining({freshGrid:false,grid:wxState.data.reports[0]})');
+ assert.match(html,/Last verified NWS point zone/);assert.ok(html.includes('href="'+sourceURL+'"'));
  const noEvidence=(await fetchStormBrief(failing,t,[p],false,async()=>{throw Error('unavailable')},null,lookup)).reports[0];
  assert.equal(noEvidence.event,null);assert.equal(noEvidence.alertsUnavailable,true);
 });
