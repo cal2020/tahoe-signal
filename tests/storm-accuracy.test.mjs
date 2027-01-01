@@ -277,3 +277,23 @@ test('catch-up writes are bounded and remaining real measurements are retried wi
  assert.equal(report.leads.reduce((n,x)=>n+x.matched,0),48);
  assert.equal(report.matchedRecords.length,20);assert.equal(report.stationChecks[0].matched,24);
 });
+
+test('public radar processes at most one four-tile frame at a time and never uses a partial mosaic',async()=>{
+ const {capturePublicRadar}=await import('../worker/storm-radar-monitor.js'),{deflateSync}=await import('node:zlib');
+ const raw=Buffer.alloc(1025*256);const chunk=(type,data)=>{const head=Buffer.alloc(8);head.writeUInt32BE(data.length);head.write(type,4);return Buffer.concat([head,data,Buffer.alloc(4)])};
+ const h=Buffer.alloc(13);h.writeUInt32BE(256);h.writeUInt32BE(256,4);h[8]=8;h[9]=6;
+ const png=Buffer.concat([Buffer.from([137,80,78,71,13,10,26,10]),chunk('IHDR',h),chunk('IDAT',deflateSync(raw)),chunk('IEND',Buffer.alloc(0))]);
+ const capture=async fail=>{
+  let active=0,max=0;const frames=[];
+  const result=await capturePublicRadar(null,async()=>({meta:{end_valid:stamp(now-120000)}}),now,async url=>{
+   frames.push(url.match(/lcref-(\d+)/)[1]);const index=frames.length;max=Math.max(max,++active);
+   await new Promise(r=>setTimeout(r,index%4+1));active--;
+   if(fail&&index===1)return new Response(null,{status:502});
+   return new Response(png,{headers:{'Content-Type':'image/png'}});
+  });
+  return {result,max,active,frames};
+ };
+ const all=await capture(false);assert.equal(all.max,4);assert.equal(all.frames.length,12);assert.equal(all.result.state,'abstained');
+ for(let i=0;i<12;i+=4)assert.equal(new Set(all.frames.slice(i,i+4)).size,1);
+ const bad=await capture(true);assert.equal(bad.result.state,'tiles-unavailable');assert.equal(bad.frames.length,4);assert.equal(bad.active,0);assert.deepEqual(bad.result.windows,[]);
+});

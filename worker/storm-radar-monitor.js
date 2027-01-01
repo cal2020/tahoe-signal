@@ -74,12 +74,14 @@ export async function publicRadarDecodePNG(buffer){
 }
 async function publicRadarFrame(at,now,fetcher){
  const mask=new Uint8Array(publicRadarSize**2);
- const tiles=await Promise.all([0,1,2,3].map(async i=>{
+ const settled=await Promise.allSettled([0,1,2,3].map(async i=>{
   const x=i%2,y=Math.floor(i/2),target=stormRadarTileTarget('https://ridgepop.com/api/storm-radar-tile?at='+at+'&x='+(40+x)+'&y='+(98+y),now);if(!target)throw Error('Invalid tile time');
   const r=await fetcher(target,{redirect:'manual',signal:AbortSignal.timeout(12000),headers:{Accept:'image/png'}});
   if(!r.ok||!/^image\/png/i.test(r.headers.get('content-type')||'')||Number(r.headers.get('content-length')||0)>1048576)throw Error('Unavailable tile');
   return {x,y,...await publicRadarDecodePNG(await r.arrayBuffer())}
  }));
+ if(settled.some(t=>t.status!=='fulfilled'))throw Error('Unavailable frame tile');
+ const tiles=settled.map(t=>t.value);
  if(!tiles.some(t=>t.transparent))throw Error('Radar transparency unverified');
  for(const t of tiles)for(let j=0;j<256;j++)mask.set(t.mask.subarray(j*256,j*256+256),(t.y*256+j)*publicRadarSize+t.x*256);
  return {at,mask};
@@ -123,7 +125,10 @@ export async function capturePublicRadar(db,read,now=Date.now(),fetcher=fetch){
  try{const metadata=await read('https://mesonet.agron.iastate.edu/data/gis/images/4326/mrms/lcref.json');latest=Date.parse(metadata?.meta?.end_valid)}catch{return radarHealth(db,now,{state:'metadata-unavailable',windows:[]})}
  if(!Number.isFinite(latest)||latest>now+publicRadarMinute||now-latest>12*publicRadarMinute)return radarHealth(db,now,{state:'metadata-stale',windows:[]});
  const at=Math.floor(latest/(2*publicRadarMinute))*2*publicRadarMinute;
- let frames;try{frames=await Promise.all([at-20*publicRadarMinute,at-10*publicRadarMinute,at].map(t=>publicRadarFrame(t,now,fetcher)))}catch{return radarHealth(db,now,{state:'tiles-unavailable',windows:[]})}
+ // The Worker permits six simultaneous requests awaiting headers. Read one
+ // four-tile frame at a time so a 12-request burst cannot consume its own
+ // timeout while queued. Settle each frame before issuing a later one.
+ const frames=[];try{for(const t of [at-20*publicRadarMinute,at-10*publicRadarMinute,at])frames.push(await publicRadarFrame(t,now,fetcher))}catch{return radarHealth(db,now,{state:'tiles-unavailable',windows:[]})}
  const receipt=publicRadarProject(frames,publicRadarSize,publicRadarSize,publicRadarPoint,now);
  let skill='recorded';try{await publicRadarTrack(db,frames,receipt,now)}catch{skill='storage-unavailable'}
  return radarHealth(db,now,receipt?{state:skill==='recorded'?'reported':skill,at:receipt.at,windows:receipt.windows,motion:receipt.motion}:{state:skill==='recorded'?'abstained':skill,at,windows:[]});

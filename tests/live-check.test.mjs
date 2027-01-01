@@ -69,3 +69,26 @@ test('partial receipts are strict by default and only scoped Nevada gaps can be 
  detail.incomplete.push('80');await assert.rejects(run(true));detail.incomplete.pop();
  delete roads['I-580'];await assert.rejects(run(true));
 });
+
+test('all independent gates are recorded after stale lift feed and failed road transport',async()=>{
+ const f=fixture({overrides:{'/api/monitor/resorts':{update:d=>d.resorts[0].liftStale=true},'/api/weather':{status:502,body:{error:'Unavailable'}}}});
+ const fetcher=(url,options={})=>new URL(url).pathname==='/api/roads'?Promise.reject(Error('internal private transport details')):f.fetcher(url,options);
+ await assert.rejects(checkLive({fetcher,now}),e=>{
+  const r=e.report;assert.equal(r.status,'failed');assert.equal(r.liveReports,'incomplete');assert.equal(r.highways,0);assert.equal(r.resorts.length,3);
+  assert.equal(r.checks['resort:heavenly'].status,'failed');assert.equal(r.checks['resort:kirkwood'].status,'passed');
+  assert.equal(r.checks.weather.status,'failed');assert.equal(r.checks.cameras.status,'passed');
+  assert.equal(r.backgroundService,'verified');assert.equal(r.forgedIdentity,'denied');assert.equal(r.publicWrites,'denied');
+  assert.equal(r.checks['highway-archive'].status,'failed');assert.equal(r.checks['resort-archive'].status,'passed');
+  assert.doesNotMatch(JSON.stringify(r),/internal private transport details/);return true;
+ });
+ assert.equal(f.calls.filter(c=>c.options.method==='POST').length,5);
+});
+
+test('non-storage monitor response failure independently records source and privacy gates',async()=>{
+ const f=fixture({overrides:{'/api/monitor/status':{status:503,body:{code:'BACKGROUND_UNAVAILABLE'}}}});
+ await assert.rejects(checkLive({fetcher:f.fetcher,now}),e=>{
+  const r=e.report;assert.equal(r.highways,6);assert.equal(r.liveReports,'verified');assert.equal(r.backgroundService,'incomplete');
+  assert.equal(r.checks['monitor-privacy'].status,'failed');assert.equal(r.checks['monitor-configuration'].status,'failed');
+  assert.equal(r.checks['highway-archive'].status,'failed');assert.equal(r.checks['history'].status,'passed');return true;
+ });
+});
