@@ -284,3 +284,64 @@ test('independent original-warning audit compares exact WSW issue, scoped VTEC a
  }});
  assert.equal(r.matched,18);assert.equal(r.independentAlertRequests,0);assert.equal(r.independentArchiveRequests,1);assert.equal(reads.length,4);
 });
+
+test('structured warning UUIDs retain exact predecessor and same-zone EXA/EXB cancellation receipt',async()=>{
+ const id='30fe646d-f145-4115-9f82-a6c6f60d6733',transitionId='ac228811-936e-4618-a612-782002ed32e9';
+ const issued='2026-12-28T18:13:00.000Z',changed='2027-01-01T08:19:00.000Z',t=Date.parse('2027-01-01T22:43:00Z'),zone='https://api.weather.gov/zones/forecast/CAZ072',end='2027-01-02T12:00:00.000Z';
+ const transition=`WWUS45 KREV 010819
+WSWREV
+National Weather Service Reno NV
+1219 AM PST Fri Jan 1 2027
+
+CAZ072-NVZ002-021200-
+/O.CAN.KREV.BZ.W.0001.000000T0000Z-270102T1200Z/
+/O.EXB.KREV.WS.W.0008.000000T0000Z-270102T1200Z/
+* WHAT...Additional snow.
+* WHERE...Greater Lake Tahoe Area.
+$$`;
+ const meta=(id,issuanceTime)=>({'@id':'https://api.weather.gov/products/'+id,id,issuingOffice:'KREV',wmoCollectiveId:'WWUS45',productCode:'WSW',issuanceTime}),a=meta(id,issued),b=meta(transitionId,changed);
+ const ref={id:'KREV.WS.W.0008',event:'Winter Storm Warning',sent:'2027-01-01T21:00:00.000Z',end};
+ const db=database(),requests=[];
+ const get=async url=>{requests.push(url);if(url.endsWith('/locations/REV'))return {'@graph':[b,a]};if(url===a['@id'])return {...a,productText:archiveReno};if(url===b['@id'])return {...b,productText:transition};throw Error('bad URL')};
+ const read=winterOriginReader(db,null,t,get);
+ const [o,repeat]=await Promise.all([read(ref,zone,{includePredecessor:true}),read(ref,zone,{includePredecessor:true})]);
+ assert.equal(o.original,null);assert.equal(o.preceding.id,'KREV.BZ.W.0001');assert.equal(o.preceding.productId,id);assert.equal(o.preceding.transition.productId,transitionId);assert.equal(o.preceding.transition.toId,ref.id);assert.equal(o.preceding.transition.action,'EXB');assert.match(o.preceding.what,/6 to 9 feet/);assert.deepEqual(o,repeat);assert.equal(requests.length,3);
+ const {compareArchivedWarning,comparePrecedingWarning,checkOriginalWarnings}=await import('../scripts/live-original-warning-agreement.mjs');
+ const report={event:{...ref,currentVerified:true},precedingRegionalOutlook:o.preceding,precedingRegionalZone:zone};
+ const ra={...a,productText:archiveReno},rb={...b,productText:transition};
+ assert.equal(comparePrecedingWarning(report,ra,rb,t),'matched-preceding-regional-warning');
+ assert.equal(comparePrecedingWarning(report,ra,{...rb,productText:transition.replace('CAZ072-NVZ002','CAZ073-NVZ002')},t),'transition-scope-mismatch');
+ assert.equal(comparePrecedingWarning(report,{...ra,productText:archiveReno.replace('6 to 9','6 to 8')},rb,t),'text-mismatch');
+ assert.equal(comparePrecedingWarning(report,ra,{...rb,id:a.id},t),'source-product-identity-mismatch');
+ assert.equal(compareArchivedWarning({...report,originalRegionalOutlook:o.preceding,originalRegionalZone:zone},ra,t),'identity-or-window-mismatch');
+ const audit=await checkOriginalWarnings({origin:'https://fixture.test',clock:()=>t,fetcher:async url=>{
+  if(url===a['@id'])return Response.json(ra);if(url===b['@id'])return Response.json(rb);
+  const band=url.endsWith('storm-brief')?'upper':url.split('-').at(-1);
+  return Response.json({band,retrievedAt:new Date(t).toISOString(),reports:forecastPoints(band).map(p=>({...p,...report}))});
+ }});
+ assert.equal(audit.matched,0);assert.equal(audit.precedingMatched,18);assert.equal(audit.precedingReported,18);assert.equal(audit.independentProductRequests,2);
+ const browser=page({now:new Date(t).toISOString()});await browser.settle();
+ const r={...forecastPoints('upper').find(p=>p.id==='heavenly'),...report};
+ browser.run('wxState.data='+JSON.stringify({band:'upper',reports:[r],retrievedAt:new Date(t).toISOString()}));
+ const html=browser.run('wxOriginalWarningForecasts()');
+ assert.match(html,/Earlier regional snow outlooks/);assert.match(html,/Official warning transition/);assert.match(html,/6 to 9 feet/);
+ assert.doesNotMatch(html,/Original regional snow outlooks/);assert.equal(browser.run('wxOriginalWarningEntry(wxState.data.reports[0])'),null);
+ browser.run('wxState.data.reports[0].precedingRegionalOutlook.transition.toId="KREV.WS.W.0099"');assert.equal(browser.run('wxOriginalWarningForecasts()'),'');
+ const again=winterOriginReader(db,null,t+60000,async()=>{throw Error('should not read')});
+ assert.deepEqual(await again(ref,zone,{includePredecessor:true}),o);
+ for(const changedText of [transition.replace('CAZ072-NVZ002','CAZ073-NVZ002'),transition.replace('/O.CAN.','/O.CON.'),transition.replace('/O.EXB.','/O.CON.'),transition.replace('/O.EXB.KREV.WS.W.0008','/O.EXB.KREV.WS.W.0009')]){
+  const q=winterOriginReader(database(),null,t,async url=>url===b['@id']?{...b,productText:changedText}:get(url));
+  assert.equal((await q(ref,zone,{includePredecessor:true})).preceding,null);
+ }
+ const bad=winterOriginReader(database(),null,t,async url=>url===a['@id']?{...a,id:transitionId,productText:archiveReno}:get(url));
+ assert.equal((await bad(ref,zone,{includePredecessor:true})).preceding,null);
+});
+
+test('historical product access refusal stops further requests and is cached even when empty',async()=>{
+ const db=database(),requests=[],old=[];
+ const reader=winterOriginReader(db,async url=>{old.push(url);return archiveReno},now,async url=>{requests.push(url);const e=new Error('Source returned 429');throw e});
+ const zone='https://api.weather.gov/zones/forecast/CAZ072';
+ assert.equal(await reader(archiveRef,zone),null);assert.equal(requests.length,1);assert.equal(old.length,0);
+ const again=winterOriginReader(db,async()=>{throw Error('unexpected fallback')},now+60000,async()=>{requests.push('unexpected');return null});
+ assert.equal(await again(archiveRef,zone),null);assert.equal(requests.length,1);
+});
