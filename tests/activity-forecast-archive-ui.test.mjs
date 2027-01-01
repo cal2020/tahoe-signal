@@ -1,0 +1,47 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {page,plain} from './page-harness.mjs';
+const q=JSON.stringify,now='2027-01-02T20:00:00Z',at='2027-01-01T13:53:00Z',prior='2027-01-01T07:52:00Z';
+test('activity cards keep observed, published and previous Pacific dates distinct; future/unknown dates do not look recent',async()=>{
+ const p=page({now});await p.settle();
+ const row={id:'x',road:'80',kind:'change',old_status:'closure',new_status:'chains',time:at,previous_time:prior,published:'2027-01-01T13:40:00Z',report:'R-2 near Truckee',old_report:'Closed near Truckee',source:'https://quickmap.dot.ca.gov/'};
+ const html=p.run('eventMarkup(normaliseEvent('+q(row)+'))');
+ assert.match(html,/Observed \/ captured<\/small><strong>Jan 1, 2027, 5:53 AM PT/);
+ assert.match(html,/Published by source<\/small><strong>Jan 1, 2027, 5:40 AM PT/);
+ assert.match(html,/Compared with<\/small><strong>Dec 31, 2026, 11:52 PM PT/);
+ assert.match(html,/https:\/\/quickmap\.dot\.ca\.gov\//);assert.match(html,/Full comparison/);
+ const unknown=p.run('eventMarkup('+q({id:'nv:SR-431',time:null,text:'Unknown',sourceLabel:'<script>bad</script>',source:'javascript:alert(1)'})+')');
+ assert.match(unknown,/Observation time unavailable/);assert.match(unknown,/Not supplied/);assert.match(unknown,/Source link unavailable/);assert.doesNotMatch(unknown,/<script>|javascript:|NaNd ago|just now/);
+ const future=p.run('eventMarkup('+q({id:'80',time:'2027-01-03T20:00:00Z',text:'Clock conflict'})+')');
+ assert.match(future,/Future time · chronology unverified/);assert.doesNotMatch(future,/just now/);
+});
+test('forecast archive gives each saved amount its own shared/device evidence, without duplicating equal windows or treating amounts as observed',async()=>{
+ const p=page({now});await p.settle();
+ const issue='2026-12-31T16:00:00Z',a={start:'2027-01-01T08:00:00Z',end:'2027-01-01T14:00:00Z',inches:3,capturedAt:'2026-12-31T18:00:00Z'},b={start:a.end,end:'2027-01-01T20:00:00Z',inches:5,capturedAt:'2026-12-31T19:00:00Z'};
+ const common={id:'kirkwood',band:'upper',key:'STO/91/62/8268',issue,eventId:'x',start:a.start,end:b.end,original:null};
+ const shared={...common,windows:[a]},device={...common,windows:[{...a,inches:4,capturedAt:'2026-12-31T20:00:00Z'},b]};
+ p.run('wxState.data='+q({historyAvailable:true,reports:[{id:'kirkwood',history:[shared]}]})+';wxState.ledger='+q([device])+';wxState.saved=true;wxBands.base=null;wxBands.mid=null');
+ const html=p.run('wxHistory()');assert.match(html,/grid elevation 8,268 ft/);assert.match(html,/shared archive \+ this device/);
+ assert.match(html,/Disputed · same issue/);assert.match(html,/3″ · forecast<\/b><small>Shared archive · checked Dec 31, 2026, 10:00 AM PT/);
+ assert.match(html,/4″ · forecast<\/b><small>This device · checked Dec 31, 2026, 12:00 PM PT/);
+ assert.match(html,/5″ · forecast<\/b><small>This device · checked Dec 31, 2026, 11:00 AM PT/);
+ assert.equal((html.match(/class="wx-history-window"/g)||[]).length,2);
+ assert.match(html,/Accuracy unscored until/);
+ const merged=plain(p.run('wxHistoryVariants('+q([{...shared,archiveOrigin:'shared'},{...common,archiveOrigin:'device',windows:[{...a,capturedAt:b.capturedAt}]}])+','+q(issue)+','+q(a)+')'));
+ assert.equal(merged.length,1);assert.equal(merged[0].origins.shared[0],a.capturedAt);assert.equal(merged[0].origins.device[0],b.capturedAt);
+ const impossible=plain(p.run('wxHistoryVariants('+q([{...common,archiveOrigin:'device',windows:[{...a,capturedAt:'2026-12-30T00:00:00Z'}]}])+','+q(issue)+','+q(a)+')'));assert.deepEqual(impossible[0].origins.device,[]);
+});
+test('separate NV-88 history only displays the exact monitored approach and qualified dated receipts, with incomplete data explicit',async()=>{
+ const p=page({now});await p.settle();
+ const w={since:'2027-01-01T08:00:00Z',until:'2027-01-01T20:00:00Z'},c={checkedAt:at,previousCheckedAt:'2027-01-01T13:50:00Z',status:'closure',comparison:'changed',restrictionsVerified:true,incidentsVerified:true,report:'Westbound · closure at border',reportTruncated:true};
+ const d={road:'nv:SR-88',...w,truncated:true,approach88:{receipts:3,missing:1,unverified:2,restrictionsVerified:1,incidentsVerified:2,verified:1,latest:{checkedAt:'2027-01-01T14:00:00Z',status:null,comparison:'unverified',restrictionsVerified:false,incidentsVerified:true},changes:[c,{...c,report:'Wrong unqualified record',restrictionsVerified:false}],changesOmitted:1}};
+ const html=p.run('historyApproach88Markup('+q(w)+','+q(d)+')');
+ assert.match(html,/Archive window truncated/);assert.match(html,/Both qualified<\/small><strong>1/);assert.match(html,/Missing or failed checks<\/small><strong>1/);assert.match(html,/Conditions unverified/);
+ assert.match(html,/Westbound · closure at border/);assert.match(html,/Report excerpt truncated/);assert.match(html,/earlier recorded changes omitted/);assert.match(html,/Invalid or mismatched change records/);assert.doesNotMatch(html,/Wrong unqualified record/);
+ assert.match(html,/not a continuous passage or closure-duration estimate/);
+ const wrong=p.run('historyApproach88Markup('+q(w)+','+q({...d,road:'88'})+')');assert.match(wrong,/unavailable or mismatched/);assert.doesNotMatch(wrong,/Westbound · closure/);
+ p.run('state.view="history";state.archiveSelection='+q(w)+';globalThis.approachCalls=[];fetch=async url=>{approachCalls.push(url);return Response.json('+q(d)+')}');
+ await p.run('loadHistoryApproach88()');assert.equal(p.run('approachCalls.length'),0);
+ p.elements.get('historyApproach88').open=true;await p.run('loadHistoryApproach88()');assert.equal(p.run('approachCalls.length'),1);assert.match(p.run('approachCalls[0]'),/road=nv%3ASR-88/);
+ assert.match(p.elements.get('historyApproach88Body').innerHTML,/Westbound · closure/);
+});
