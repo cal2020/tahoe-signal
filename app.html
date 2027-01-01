@@ -336,7 +336,7 @@ html{scroll-padding-top:145px}
 .wx-warn section small{display:block;margin-top:4px}
 .wx-warn section p{margin:8px 0}.wx-warn p{white-space:pre-line;line-height:1.5}.wx-warn a{color:#724217}
 .wx-coverage{display:grid;grid-template-columns:1fr 1fr;gap:14px}.wx-regional{background:#e7efdf;border-color:#d6e4cd}
-.wx-regional p{margin:.55em 0;white-space:pre-line;overflow-wrap:anywhere}.wx-regional strong{display:block}.wx-regional summary{font-size:.95rem}
+.wx-regional p{margin:.55em 0;white-space:pre-line;overflow-wrap:anywhere}.wx-regional strong{display:block}.wx-regional summary{font-size:.95rem}.wx-discussion-list{margin:.65rem 0;padding-inline-start:1.25rem;line-height:1.55;overflow-wrap:anywhere}.wx-discussion-list li+li{margin-top:.45rem}.wx-regional details>.wx-discussion-list{margin-top:.35rem}
 .wx-row{border-top:1px solid #dee6dc;margin-top:10px;padding-top:6px;overflow-wrap:anywhere}.wx-row summary>span{font-weight:500;font-size:.9rem;color:#54675b}
 .wx-source-links{gap:7px;margin:10px 0}.wx-source-links a,.wx-source-links button{font-size:.875rem;padding:9px 11px}
 .wx-facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,215px),1fr));gap:14px;margin:14px 0}.wx-fact{padding:12px;background:#f5f8f3;border-radius:8px;font-size:.92rem;line-height:1.5}
@@ -7973,6 +7973,23 @@ function wxDiscussionReceipt(){
  const count=rows.filter(d=>label(d)==='reported').length;
  return '<details class="wx-note"><summary>Regional discussion checks · '+count+'/3 current</summary>'+rows.map(d=>'<div><strong>'+esc(wxOfficeName(d.office))+'</strong> · '+esc(label(d))+(d.issuedAt?' · issued '+esc(dateTime(d.issuedAt)):'')+(d.checkedAt?' · checked '+esc(dateTime(d.checkedAt)):'')+(label(d)==='reported'||label(d)==='same-issue discrepancy'?' · '+esc(compare(d)):'')+(d.previousIssuedAt?' · vs '+esc(dateTime(d.previousIssuedAt)):'')+'</div>').join('')+'<small>Compares the published discussion excerpts, not a declaration of unchanged roads or snowfall.</small></details>';
 }
+// The official discussion is regional context, not a segment-level road
+// alert. Keep the archived excerpt unchanged; format its actual list markers
+// and collapse clearly unrelated coastal/burn-area notices on the Bay Area
+// office card. A mixed, uncertain, or broadly applicable item remains visible.
+function wxDiscussionKeyMessages(d,key){
+ if(!d?.summary)return '';
+ const items=String(d.summary).split(/\s+[*-]\s+/).map(v=>v.replace(/^\s*[*-]\s+/,'').trim()).filter(Boolean);
+ // Preserve a separate publication heading exactly when the NWS excerpt has one.
+ const header=items.length>1&&/^Updated (?:at|on)\b/i.test(items[0])?items.shift():null;
+ const scoped=/\b(?:North Bay|San Pablo Bay(?:s)?|San Francisco Bay(?:s)?|Solano|Vallejo|Fairfield|Vacaville|Davis|Sacramento|I-80|Interstate 80|Tahoe|Sierra)\b/i;
+ const otherOnly=/\b(?:burn (?:area|scar)s?|Pacific Coast Beaches|Pacific beaches|breaking waves|surf advisory|open coast|Monterey Bay|Monterey County|San Benito County|Big Sur|coastal waters)\b/i;
+ const main=[],other=[];
+ for(const v of items)(key==='MTR'&&otherOnly.test(v)&&!scoped.test(v)?other:main).push(v);
+ const list=rows=>'<ul class="wx-discussion-list">'+rows.map(v=>'<li>'+esc(v)+'</li>').join('')+'</ul>';
+ return (header?'<small>'+esc(header)+'</small>':'')+(main.length?list(main):'<p>See the regional bulletin for context; no route-specific headline is extracted here.</p>')+
+ (other.length?'<details><summary>Other regional hazards · '+other.length+'</summary><small>Official regional context, not an alert for the tracked Tahoe travel corridors.</small>'+list(other)+'</details>':'');
+}
 function wxDiscussion(){
  const offices=wxState.data?.discussions||[],archive=state.latestForecastSweep?.discussions||[];
  const fields=d=>JSON.stringify([d?.summary||'',d?.outlook||'',d?.travel||[],d?.travelCaution||null,d?.later||[]]);
@@ -7989,7 +8006,7 @@ function wxDiscussion(){
    (d?.checkedAt?wxSmall('Source checked '+dateTime(d.checkedAt)):'')+(fromArchive?wxSmall('Live read did not verify this newer or archived issue. Check official source for updates.'):'')+
    (conflict?'<p class="notice">Conflicting excerpts at the same issue time. Check the official bulletin; do not infer travel clearance.</p>':'')+
    (d?.outlook?'<p><strong>Regional snow probabilities</strong> '+esc(d.outlook)+'</p>':'')+
-   (d?.summary?'<p>'+esc(d.summary).replace(/\s+\*\s+/g,'<br><br>')+'</p>':'')+
+   wxDiscussionKeyMessages(d,key)+
    (d?.travelCaution?'<p><strong>Travel caution:</strong> '+esc(d.travelCaution)+'</p>':'')+excerpts(d?.travel,'Travel hazards and timing')+excerpts(d?.later,'Later storm outlook')+
    (competing?excerpts([competing.summary,...(competing.travel||[]),...(competing.later||[])].filter(Boolean),'Competing same-issue excerpts'):'')+
    (d?.summary?wxSmall('Regional forecast discussion, not a road report or ski-area measurement.'):'')+raw+'</article>';

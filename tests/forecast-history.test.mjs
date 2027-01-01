@@ -708,3 +708,14 @@ test('live provider offset timestamps match normalized raw archive receipts acro
   assert.match(ui.run('wxHourlyReceipt()'),/exact interval receipts 17\/18/);
  }
 });
+
+test('regional discussion highlights separate actual key-message bullets and fold only plainly unrelated Bay Area hazards',async()=>{
+ const app=page({now:'2027-01-01T10:43:00Z'});await app.settle();
+ const summary='Updated at 1121 PM PST Thu Dec 31 2026 - Flash flooding possible in Plaskett and Timber Burn Areas on Friday - Scattered showers Friday; rain late Saturday into Sunday - Higher likelihood of river flooding next week - Coastal flooding along San Francisco, San Pablo Bays and Southern Monterey Bay - Dangerous breaking waves at Pacific Coast Beaches';
+ const html=app.run('wxDiscussionKeyMessages('+JSON.stringify({summary})+',"MTR")');
+ const [main,fold]=html.split('<details>');assert.match(main,/Updated at 1121 PM/);assert.match(main,/<li>Scattered showers Friday/);assert.match(main,/<li>Higher likelihood of river flooding next week/);assert.match(main,/<li>Coastal flooding along San Francisco, San Pablo Bays and Southern Monterey Bay/);assert.doesNotMatch(main,/Plaskett|breaking waves/);assert.match(fold,/Other regional hazards · 2/);assert.match(fold,/Plaskett and Timber Burn Areas.*Dangerous breaking waves/s);
+ // Mixed region and qualifying route hazards remain unchanged; no false road status.
+ const keep=app.run('wxDiscussionKeyMessages('+JSON.stringify({summary:'Burn areas in the North Bay may flood - Fog near Vallejo - Rainfall rates of 1-3 in/hr'})+',"MTR")');assert.doesNotMatch(keep,/Other regional hazards/);assert.match(keep,/Burn areas in the North Bay/);assert.match(keep,/1-3 in\/hr/);
+ const sierra=app.run('wxDiscussionKeyMessages('+JSON.stringify({summary:'Heavy snow today * Saturday travel lull * Higher snow levels next week'})+',"REV")');assert.match(sierra,/<li>Heavy snow today<\/li><li>Saturday travel lull<\/li><li>Higher snow levels next week<\/li>/);
+ const single=app.run('wxDiscussionKeyMessages('+JSON.stringify({summary:'Travel conditions remain uncertain.'})+',"STO")');assert.match(single,/<li>Travel conditions remain uncertain\.<\/li>/);
+});
