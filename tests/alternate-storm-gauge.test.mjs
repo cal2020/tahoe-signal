@@ -92,3 +92,39 @@ test('alternate provider HTTP status remains visible and a provider rate limit p
  const r=await readStormForecastSkill(db,due+minute);
  assert.equal(r.alternateChecks.length,1);assert.equal(r.alternateChecks[0].sourceStatus.aviation.status,429);assert.equal(r.leads[0].matched,0);
 });
+
+test('cursor-only NWS next link retains original bounds and null Z with corroborating raw routine METAR permits alternate scoring',async()=>{
+ const db=await seeded(),calls=[];
+ const primary=gauge(null,{timestamp:new Date(at).toISOString(),rawMessage:raw,precipitationLastHour:{unitCode:'wmoUnit:mm',value:null,qualityControl:'Z'}});
+ const read=async url=>{
+  if(url.startsWith('https://aviationweather.gov/'))return [awc()];
+  const q=new URL(url);calls.push(q);
+  assert.equal(q.searchParams.get('start'),new Date(end-10*minute).toISOString());
+  assert.equal(q.searchParams.get('end'),new Date(end+10*minute).toISOString());
+  assert.equal(q.searchParams.get('limit'),'500');
+  return q.searchParams.get('cursor')?{features:[]}:{features:[primary],pagination:{next:'https://api.weather.gov/stations/KVCB/observations?cursor=opaque'}};
+ };
+ const result=await verifyDueStormForecastSkill(db,read,due,readText);
+ assert.equal(calls.length,2);assert.equal(calls[1].searchParams.get('cursor'),'opaque');assert.equal(result.alternateMatched,1);
+ const receipts=(await readStormForecastSkill(db,due)).matchedRecords;
+ assert.equal(receipts[0].observationReceipt.primaryPages.length,2);assert.equal(receipts[0].actual,0);
+});
+
+test('bounded pagination refuses an out-of-window response, duplicate cursor, or wrong station',async()=>{
+ const {loadNWSStormGaugeWindow}=await import('../worker/storm-accuracy.js');
+ for(const reply of [{features:[gauge(0,{timestamp:new Date(end-hour).toISOString()})]}, {features:[gauge(0,{station:'https://api.weather.gov/stations/KSAC'})]}, {features:[],pagination:{next:'https://api.weather.gov/stations/KVCB/observations?cursor=x'}}]){
+  const loaded=await loadNWSStormGaugeWindow('KVCB',end-10*minute,end+10*minute,async()=>reply);
+  assert.equal(loaded.complete,false);assert.equal(loaded.state,'source-incomplete');
+ }
+});
+
+test('primary null rejected QC or conflicting raw report cannot be bypassed, including after alternate score',async()=>{
+ const nullPrimary=(qc,rawMessage)=>gauge(null,{timestamp:new Date(at).toISOString(),rawMessage,precipitationLastHour:{unitCode:'wmoUnit:mm',value:null,qualityControl:qc}});
+ for(const feature of [nullPrimary('X',raw),nullPrimary('Q',raw),nullPrimary('Z',raw+' P0001')]){
+  let db=await seeded();const result=await verifyDueStormForecastSkill(db,fetchJSON({features:[feature]}),due,readText);
+  assert.equal(result.matched,0);
+  db=await seeded();await verifyDueStormForecastSkill(db,fetchJSON({features:[]}),due,readText);
+  await captureStormForecastSkill(db,{...point,unavailable:true},async()=>({features:[feature]}),due+13*minute);
+  const r=await readStormForecastSkill(db,due+13*minute);assert.equal(r.leads[0].disputed,1);
+ }
+});
