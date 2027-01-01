@@ -73,7 +73,7 @@ export async function runMonitor(env,fetchRoads,fetchResorts=null){
   if(!cfg.enabled)return {state:'paused'};
   if(previous&&now-Date.parse(previous.started)<30000)return {state:'recently_checked'};
   await runSQL(db,'INSERT INTO monitor_runs(id,started,status) VALUES(?,?,?)',id,new Date(now).toISOString(),'running');
-  const [roadResult,resortResult]=await Promise.allSettled([fetchRoads(),fetchResorts?fetchResorts():Promise.resolve(null)]);
+  const [roadResult,resortResult]=await Promise.allSettled([fetchRoads(),fetchResorts?fetchResorts(db):Promise.resolve(null)]);
   if(roadResult.status!=='fulfilled')throw roadResult.reason;
   // During outages only the public status changes. Recover the last verified
   // status from the matching event, even after several incomplete polls.
@@ -141,7 +141,7 @@ export async function runMonitor(env,fetchRoads,fetchResorts=null){
   changes+=resortSummary.changes;
   const approach88=compareApproach88(result.coverage?.approach88,previous);
   if(approach88)result.coverage.approach88=approach88;
-  const resortUnverified=Object.values(resortSummary.sourceChecks||{}).some(c=>['older-response','historical-or-undated','reused-receipt'].includes(c.state));
+  const resortUnverified=Object.values(resortSummary.sourceChecks||{}).some(c=>['older-response','historical-or-undated','reused-receipt','shared-receipt'].includes(c.state));
   const partial=failed.length||result.incomplete?.length||resortSummary.failed.length||resortUnverified||approach88Missing||!!(approach88&&(!approach88.restrictionsVerified||!approach88.incidentsVerified));
   await queueSubscriberEvents(env,cfg);
   const mail=await flushOutbox(env);
@@ -291,7 +291,7 @@ async function recentMonitorChanges(db){
   if(failures.includes('resort-sources'))resortGaps.push('resort-sources');
   for(const id of Object.keys(RESORTS)){
    const c=d?.resorts?.sourceChecks?.[id];
-   if(!c||!['report-read','source-unavailable','report-invalid','configuration-unavailable','older-response','historical-or-undated','reused-receipt'].includes(c.state))continue;
+   if(!c||!['report-read','source-unavailable','report-invalid','configuration-unavailable','older-response','historical-or-undated','reused-receipt','shared-receipt'].includes(c.state))continue;
    const timestamp=v=>Number.isFinite(Date.parse(v))?new Date(Date.parse(v)).toISOString():null;
    resortSourceChecks[id]={state:c.state,checkedAt:timestamp(c.checkedAt),issuedAt:timestamp(c.issuedAt),observedAt:timestamp(c.observedAt),...(['http-status','timeout','aborted','network-error'].includes(c.transportFailure)?{transportFailure:c.transportFailure}:{}),...(Number.isInteger(c.httpStatus)&&c.httpStatus>=400&&c.httpStatus<=599?{httpStatus:c.httpStatus}:{})};
    if(!['report-read'].includes(c.state)&&!resortGaps.includes(id+':lifts'))resortGaps.push(id+':lifts');

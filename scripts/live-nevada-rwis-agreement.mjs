@@ -10,14 +10,23 @@ const roster={
 const spec={airF:['essAirTemperature',-80,130],dewF:['essDewpointTemperature',-100,130],humidityPct:['essRelativeHumidity',0,100],windMph:['windSensorAvgSpeed',0,220],gustMph:['windSensorGustSpeed',0,220],visibilityFt:['essVisibility',0,1000000]};
 function expected(raw,kind,basis){
  const list=raw.filter(x=>x?.Parameter===spec[kind][0]);
- if(list.length!==1)return {observedAt:null,value:null,status:list.length?'ambiguous':'unavailable'};
- const r=list[0],str=r.DateTime;
+ let provenance={},r=list[0];
+ if(list.length!==1){
+  const ambiguous={observedAt:null,value:null,status:list.length?'ambiguous':'unavailable'};
+  if(list.length<2)return ambiguous;
+  const keys=list.map(x=>[x.SensorId,x.TableIndex]);
+  if(keys.some(k=>k.some(n=>!Number.isInteger(n)||n<0))||new Set(keys.map(k=>k.join('/'))).size!==keys.length)return ambiguous;
+  const candidates=list.filter(x=>x.DataThere!=='NO DATA'&&x.DataThere!=='NO SENSOR');
+  if(candidates.length!==1)return ambiguous;
+  r=candidates[0];provenance={sensorId:r.SensorId,tableIndex:r.TableIndex,unavailableSiblingCount:list.length-1};
+ }
+ const str=r.DateTime;
  let time=typeof str==='string'&&/^20\d\d-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)$/.test(str)?Date.parse(str):NaN;
  if(Number.isFinite(time)&&new Date(str.slice(0,10)+'T00:00:00Z').toISOString().slice(0,10)!==str.slice(0,10))time=NaN;
  const observedAt=Number.isFinite(time)?new Date(time).toISOString():null;
  const valid=typeof r.Value==='number'&&Number.isFinite(r.Value)&&Number.isFinite(r.ValueError)&&r.Value!==r.ValueError&&r.Value>=spec[kind][1]&&r.Value<=spec[kind][2]&&r.SensorAvailability==='SENSOR AVAILABLE'&&r.DataThere==='SENSOR AVAILABLE';
  const fresh=Number.isFinite(time)&&time<=basis&&basis-time<=1800000;
- return {observedAt,value:valid&&fresh?r.Value:null,status:!valid?'unavailable':fresh?'dated-reading':'expired-or-invalid-clock'};
+ return {observedAt,value:valid&&fresh?r.Value:null,status:!valid?'unavailable':fresh?'dated-reading':'expired-or-invalid-clock',...provenance};
 }
 export function compareDirectRWIS(before,after,app,now=Date.now()){
  const issues=[],details=[],counts={},d=app?.directRWIS,basis=Date.parse(d?.checkedAt);
