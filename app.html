@@ -457,6 +457,12 @@ html{scroll-padding-top:145px}
 .wx-extra-stations>summary{font-size:.875rem;font-weight:650;color:#28573e;cursor:pointer;padding:8px 0;min-height:44px}
 .wx-extra-station{margin:8px 0;padding:8px 0;border-top:1px solid #b2cfbd}
 .wx-scorecard .wx-source-link{display:block;font-size:.875rem;margin:8px 0 0}
+.wx-nws-corroboration{margin:8px 0 0;padding:8px 10px;border:1px solid #c8d8e3;border-radius:8px;background:#f3f7fa;color:#345369;max-width:100%;overflow-wrap:anywhere}
+.wx-nws-corroboration>summary{font-size:.875rem;font-weight:650;color:#345369;cursor:pointer;min-height:44px;padding:10px 0;line-height:1.4}
+.wx-nws-corroboration small{display:block!important;margin:4px 0!important;color:inherit;white-space:normal;font-size:.875rem;line-height:1.42}
+.wx-nws-corroboration a{display:inline-block;font-size:.875rem;margin:4px 0}
+.wx-nws-corroboration:empty{display:none}
+
 @media(min-width:1101px){.wx-table.wx-scorecard td[data-label="Next 24h"],.wx-table.wx-scorecard td[data-label="Days 3–7"]{grid-column:span 2}}
 .wx-table.wx-scorecard td[data-label="Measured storm"]>small:first-child,.wx-table.wx-scorecard td[data-label="Remaining forecast"]>small:first-child{font-weight:650}
 .wx-window-caution{margin:10px 0 16px;font-size:.875rem;line-height:1.45;color:#40594e}
@@ -1379,7 +1385,7 @@ function drawSnowReports(data,failed=false){
  const r=data?.reports?.find(x=>x.id===id),old=snowIsPrior(r,failed),grid=wxState.data?.reports?.find(x=>x.id===id);
  const before=!!grid?.event?.startVerified&&Date.parse(grid.event.start)<=Date.now()&&Date.parse(r?.issuedAt)<Date.parse(grid.event.start);
  const c={id,snow:r,old,before,missing:!r||r.unavailable||!r.stations?.length};
- return '<article class="card large-pad"><h3>'+esc(areaNames[id])+'</h3>'+writtenSnowMarkup(r,failed)+'<div class="wx-projection">'+wxProjection(id)+'</div>'+(!r||r.unavailable?'<p>Snow widget unavailable. No snow inferred.</p>':'<p class="more">'+(old?'PRIOR REPORT · ':'')+(Number.isFinite(Date.parse(r.issuedAt))&&Date.parse(r.issuedAt)<=Date.now()+300000?'Source updated '+dateTime(r.issuedAt):'Source update time unverified')+(r.observedAt?' · Checked '+dateTime(r.observedAt):'')+'</p>'+(old?'<p><strong>Current storm snowfall not yet confirmed by this report.</strong></p><details open><summary>Previous reported measurements</summary>':'')+snowStations(r).map(t=>wxDetailedSnowStation(c,t)).join('')+(r.combinedTotals?'<div class="category-report"><h4>Combined Palisades Tahoe report</h4><p>Storm '+snowValue(sharedSnowValue(r,'storm'))+' · Season '+snowValue(sharedSnowValue(r,'season'))+' · Base range '+snowValue(sharedSnowValue(r,'baseRange'))+'</p>'+sharedSnowNotice(r)+'<small>Combined resort totals; not assigned to individual stations.</small></div>':'')+(old?'</details>':'')+wxResortConditions(r,old||before)+(r.chutes?.status?'<h4>Chutes</h4><p>'+esc(r.chutes.status)+' · '+esc(r.chutes.notes||'')+'</p>':'')+(r.terrainParks?.length?'<h4>Terrain parks</h4>'+r.terrainParks.map(l=>'<p>'+esc(l.name)+' · '+esc(l.status)+'</p>').join(''):'')+(r.parking?.length?'<h4>Published parking status</h4>'+r.parking.map(p=>'<p>'+esc(p.name)+' · '+esc(p.status)+(p.note?'<br><small>'+esc(p.note)+'</small>':'')+'</p>').join('')+(r.parkingTimestampNote?'<small>'+esc(r.parkingTimestampNote)+' Feed retrieved '+dateTime(r.observedAt)+'</small>':''):'') )+(r?.forecast&&(r.forecast.widget||r.forecast.narrative)?'<details><summary>Official resort forecast</summary>'+resortForecastMarkup(r)+'</details>':'')+(r?.source?'<a class="textlink" href="'+esc(r.source)+'" target="_blank" rel="noopener">Official source</a>':'')+'</article>'
+ return '<article class="card large-pad"><h3>'+esc(areaNames[id])+'</h3>'+writtenSnowMarkup(r,failed)+'<div class="wx-projection">'+wxProjection(id)+'</div>'+(!r||r.unavailable?'<p>Snow widget unavailable. No snow inferred.</p>':'<p class="more">'+(old?'PRIOR REPORT · ':'')+(Number.isFinite(Date.parse(r.issuedAt))&&Date.parse(r.issuedAt)<=Date.now()+300000?'Source updated '+dateTime(r.issuedAt):'Source update time unverified')+(r.observedAt?' · Checked '+dateTime(r.observedAt):'')+'</p>'+(old?'<p><strong>Current storm snowfall not yet confirmed by this report.</strong></p><details open><summary>Previous reported measurements</summary>':'')+snowStations(r).map(t=>wxDetailedSnowStation(c,t)).join('')+(r.combinedTotals?'<div class="category-report"><h4>Combined Palisades Tahoe report</h4><p>Storm '+snowValue(sharedSnowValue(r,'storm'))+' · Season '+snowValue(sharedSnowValue(r,'season'))+' · Base range '+snowValue(sharedSnowValue(r,'baseRange'))+'</p>'+sharedSnowNotice(r)+'<small>Combined resort totals; not assigned to individual stations.</small></div>':'')+(old?'</details>':'')+wxResortConditions(r,old||before)+(r.chutes?.status?'<h4>Chutes</h4><p>'+esc(r.chutes.status)+' · '+esc(r.chutes.notes||'')+'</p>':'')+(r.terrainParks?.length?'<h4>Terrain parks</h4>'+r.terrainParks.map(l=>'<p>'+esc(l.name)+' · '+esc(l.status)+'</p>').join(''):'')+(r.parking?.length?'<h4>Published parking status</h4>'+r.parking.map(p=>'<p>'+esc(p.name)+' · '+esc(p.status)+(p.note?'<br><small>'+esc(p.note)+'</small>':'')+'</p>').join('')+(r.parkingTimestampNote?'<small>'+esc(r.parkingTimestampNote)+' Feed retrieved '+dateTime(r.observedAt)+'</small>':''):'') )+(r?.forecast&&(r.forecast.widget||r.forecast.narrative)?'<details><summary>Official resort forecast</summary>'+resortForecastMarkup(r)+'</details>':'')+(r?.source?'<a class="textlink" href="'+esc(r.source)+'" target="_blank" rel="noopener">Official source</a>':'')+'<div id="wxNamedStorm-'+id+'">'+wxNamedStormEvidence(id)+'</div></article>'
  }).join('');
 }
 async function loadSnowReports(force=false){
@@ -6415,7 +6421,13 @@ function sixAreaTable(mode='today'){
   const newSnow=id==='rose'&&c.station?.newSnow!=null?'<div class="wx-note">New snow '+wxMeasured(c,'newSnow',true)+' · period unspecified</div>':'';
   const area=wxAreaCell(c,name)+newSnow+writtenSnowMarkup(c.snow,snowFocusFailed,true);
   const reported=key=>wxMeasured(c,key,true);
-  if(full)return [area,reported('overnight'),reported('last24'),reported('last48'),reported('storm'),reported('base'),reported('last7'),wxLiftCell(id,r),trails];
+  if(full){
+   // Overnight and since-close are not synonyms when the resort publishes both.
+   // Preserve both fields including same-clock disputes or invalid reports.
+   const has=k=>snowFieldStatus(c.station,k)!=='missing'||snowRevisionFacts(c.snow).some(d=>d.stationKey===snowStationKey(c.station)&&d.field===k);
+   const night=has('overnight')&&has('sinceLiftsClosed')?wxMeasured(c,'overnight',true,true)+wxSmall('Overnight')+wxMeasured(c,'sinceLiftsClosed',true,true)+wxSmall('Since lifts closed'):reported('overnight');
+   return [area+wxNamedStormEvidence(id,true),night,reported('last24'),reported('last48'),reported('storm'),reported('base'),reported('last7'),wxLiftCell(id,r),trails];
+  }
   const wind=r?.lifts?.filter(l=>/wind/i.test(l.rawStatus||l.status||''))||[];
   const point=c.point?.periods?.find(p=>Date.parse(p.startTime)<=Date.now()&&Date.parse(p.endTime)>Date.now());
   const windText=wind.length?'<span class="wx-flag">'+wind.length+' affected</span>'+wxSmall(liftOlder(r)?'Previous report':'Wind status'):point?.windSpeed&&!supplementalState.forecast?.failed&&!c.point.stale&&mapFresh(c.point.issuedAt,720)?esc(point.windSpeed)+wxSmall('Forecast'):'—';
@@ -6431,7 +6443,7 @@ function sixAreaTable(mode='today'){
   if(compare)approach+='<small><button data-plan-resort="'+id+'">Check arrival &amp; parking</button></small>';
   return [area,reported('last24'),wxLiftCell(id,r,true),trails,windText,approach];
  });
- return mountainRefreshToolbar()+(full||compare?snowSortToolbar():'')+wxTable(head,rows,full?'wx-observed wx-snowcards':'wx-quick')+'<p class="wx-foot">'+(full?'Night means overnight unless marked since close. Depth is snowpack at the listed station. Resort storm totals may cover a different event than the NWS forecast. ':'')+'Pacific time · inches. Prior values belong to the dated report. “Not published” means the report omits a value. '+(full?'See station details for shared totals.':'Trail listings are not proof of lift-served access. Approach reports include specific highway segments; check the location and direction for your trip.')+'</p>'+((full||compare)?snowTimingComparison(full?wxReportPairs():wxPairs()):'');
+ return mountainRefreshToolbar()+(full||compare?snowSortToolbar():'')+wxTable(head,rows,full?'wx-observed wx-snowcards':'wx-quick')+'<p class="wx-foot">'+(full?'Night means overnight unless marked since close. When both are published, both are shown separately. Depth is snowpack at the listed station. Resort storm totals may cover a different event than the NWS forecast. Local NWS bulletins are separate evidence. ':'')+'Pacific time · inches. Prior values belong to the dated report. “Not published” means the report omits a value. '+(full?'See station details for shared totals.':'Trail listings are not proof of lift-served access. Approach reports include specific highway segments; check the location and direction for your trip.')+'</p>'+((full||compare)?snowTimingComparison(full?wxReportPairs():wxPairs()):'');
 }
 // A stored forecast belongs to one grid, one elevation and exact boundaries.
 // Keep the earliest pre-onset issue and never replace it with a rolling remainder.
@@ -6669,7 +6681,7 @@ function wxStormStation(c,when){
 // Keep a directly named NWS local storm bulletin beside, never inside,
 // the resort's own amount. Its estimate, event start and station cannot
 // form a matched accuracy pair with the resort grid.
-function wxNamedStormEvidence(id){
+function wxNamedStormEvidence(id,compact=false){
  const now=Date.now(),rows=[];
  for(const report of wxState.data?.localReports||[]){
   if(report.unavailable||!['REV','STO'].includes(report.office))continue;
@@ -6683,13 +6695,15 @@ function wxNamedStormEvidence(id){
  const latest=Math.max(...rows.map(v=>Date.parse(v.observedAt)));
  const current=rows.filter(v=>Date.parse(v.observedAt)===latest);
  const conflict=new Set(current.map(v=>JSON.stringify([v.namedStorm.inches,v.inches,v.estimated]))).size>1||current.some(v=>v.sameIssueConflict||v.revisions?.some(x=>x.namedStorm?.inches!==v.namedStorm.inches||x.inches!==v.inches||x.estimated!==v.estimated));
- return '<div class="wx-storm-aux wx-nws-corroboration"><strong>NWS local storm bulletin · separate evidence</strong>'+
- current.map(v=>wxSmall((conflict?'Reports differ · published ':v.prior?'Prior observation · published ':'Published ')+wxInches(v.namedStorm.inches)+' storm-to-date'+(v.estimated?' (estimate)':' (reported measurement)'),conflict?'wx-flag':v.prior?'wx-older':'')+
+ const body=current.map(v=>wxSmall((conflict?(v.prior?'Prior reports differ · published ':'Reports differ · published '):v.prior?'Prior observation · published ':'Published ')+wxInches(v.namedStorm.inches)+' storm-to-date'+(v.estimated?' (estimate)':' (reported measurement)'),conflict?'wx-flag':v.prior?'wx-older':'')+
   wxSmall(wxInches(v.inches)+' over 24h'+(v.estimated?' (estimate)':' (reported measurement)')+' · '+wxPeriod({start:new Date(Date.parse(v.observedAt)-86400000).toISOString(),end:v.observedAt})+' · '+v.place+(v.elevationFt?' · '+v.elevationFt+' ft':'')+' · '+(v.provider||'observer unspecified'))+
   wxSmall('NWS '+(v.office==='REV'?'Reno':'Sacramento')+' · issued '+dateTime(v.issuedAt))+
-  (v.revisions?.length?wxSmall('Alternate bulletin totals: '+v.revisions.map(x=>(x.namedStorm?wxInches(x.namedStorm.inches)+' storm':'storm total not published')+' · '+wxInches(x.inches)+' 24h'+(x.estimated?' estimate':' reported measurement')+' · '+dateTime(x.issuedAt)).join(' / '),'wx-flag'):'')+
+  (v.revisions?.length?wxSmall('Alternate bulletin totals: '+v.revisions.map(x=>(x.namedStorm?wxInches(x.namedStorm.inches)+' storm':'storm total not published')+' · '+wxInches(x.inches)+' 24h'+(x.estimated?' estimate':' reported measurement')+' · '+dateTime(x.issuedAt)).join(' / '),'wx-flag')+[...new Set(v.revisions.map(x=>x.source).filter(s=>s!==v.source&&/^https:\/\/api\.weather\.gov\/products\/[a-f0-9-]{36}$/i.test(s)))].map(s=>'<a target="_blank" rel="noopener" href="'+esc(s)+'">Alternate official bulletin</a>').join(' · '):'')+
   '<a target="_blank" rel="noopener" href="'+esc(v.source)+'">Official NWS bulletin</a>').join('')+
- wxSmall('Not a resort snow report. Storm onset and stake not supplied; not matched to forecast.')+'</div>';
+ wxSmall('Not a resort snow report. Storm onset and stake not supplied; not matched to forecast.');
+ const prior=current.some(v=>v.prior);
+ const label=conflict?(prior?'Prior local NWS bulletin · reports differ':'NWS local bulletin · reports differ'):(prior?'Prior local NWS bulletin':'Local NWS bulletin')+' · '+wxInches(current[0].namedStorm.inches)+' storm'+(current[0].estimated?' estimate':' reported')+' (separate)';
+ return compact?'<details class="wx-nws-corroboration"><summary>'+esc(label)+'</summary>'+body+'</details>':'<div class="wx-storm-aux wx-nws-corroboration"><strong>NWS local storm bulletin · separate evidence</strong>'+body+'</div>';
 }
 function wxStormReport(c){
  const event=c.grid?.event,now=Date.now(),sourceAt=Date.parse(c.snow?.issuedAt);
@@ -6781,6 +6795,13 @@ function wxVerifiedSnowEvent(r){
  const bulletin=e.bulletinOffice&&['REV','STO'].includes(e.bulletinOffice)&&/^[A-Z]{2}Z\d{3}$/.test(e.bulletinZone||'')&&r.textBulletinCheck?.zone===e.bulletinZone&&r.textBulletinCheck?.state==='current-zone-bulletin'&&e.source==='https://forecast.weather.gov/product.php?site='+e.bulletinOffice+'&issuedby='+e.bulletinOffice+'&product=WSW&format=CI&version=1&glossary=0';
  return e.currentVerified===true&&Date.parse(e.expires)>now&&(bulletin||/^https:\/\/api\.weather\.gov\/alerts\/urn:oid:[\w.-]+$/.test(e.source||''));
 }
+function wxDuration(start,end){
+ const ms=Date.parse(end)-Date.parse(start);
+ if(!Number.isFinite(ms)||ms<=0)return '';
+ if(ms<60000)return 'less than 1 min';
+ const minutes=Math.floor(ms/60000),hours=Math.floor(minutes/60),rest=minutes%60;
+ return (ms%60000?'about ':'')+(hours?hours+'h':'')+(rest?(hours?' ':'')+rest+'m':'');
+}
 function wxRemaining(c,retrievedAt=wxState.data?.retrievedAt){
  const r=c.grid,e=r?.event,p=r?.priorProjection,prior=r?.priorSnowWarnings||[],now=Date.now();
  if(!c.freshGrid)return wxSmall('No verified window');
@@ -6791,13 +6812,17 @@ function wxRemaining(c,retrievedAt=wxState.data?.retrievedAt){
  const start=current?Math.max(Date.parse(e.start),check):check;
  const w=current?r.remaining:p.remaining,part=current?r.remainingComplete:p.remainingComplete;
  const context=historical?wxSmall('Forecast through last stated hazard end · current warning unverified','wx-older'):e?.bulletinOffice?wxSmall('NWS zone bulletin · other warning coverage incomplete','wx-older')+wxSmall('Issued '+dateTime(e.sent)+' · '+e.bulletinZone+' · bulletin valid until '+dateTime(e.expires))+'<small>'+wxLink(e.source,'Official NWS winter bulletin')+'</small>':r.alertsUnavailable?wxSmall('Verified snow-warning window · other warning coverage incomplete','wx-older'):'';
- const timeLeft=Math.max(0,(Date.parse(end)-now)/3600000),ends=wxSmall((historical?'Last stated hazard end ':'Alert ends ')+dateTime(end)+' · '+Math.ceil(timeLeft)+'h from now');
- if(wxNumber(w)&&Date.parse(w.start)===start&&Date.parse(w.end)===Date.parse(end))return context+wxWindowCell(r,w,current&&Date.parse(e.start)>now?'From warning start':'From check time')+ends;
- if((!wxNumber(part)&&!part?.knownHours)||!(Date.parse(part.start)>=start&&Date.parse(part.end)<=Date.parse(end)&&Date.parse(part.start)<Date.parse(part.end)))return context+wxSmall('No exact total')+ends;
+ const timeLeft=wxDuration(new Date(now).toISOString(),end),ends=wxSmall((historical?'Last stated hazard end ':'Alert ends ')+dateTime(end)+(timeLeft?' · '+timeLeft+' from now':''));
+ const duration=w=>wxSmall('Forecast window · '+wxDuration(w.start,w.end));
+ if(wxNumber(w)&&Date.parse(w.start)===start&&Date.parse(w.end)===Date.parse(end))return context+wxWindowCell(r,w,current&&Date.parse(e.start)>now?'From warning start':'From check time')+duration(w)+ends;
+ if((!wxNumber(part)&&!part?.knownHours)||!(Date.parse(part.start)>=start&&Date.parse(part.end)<=Date.parse(end)&&Date.parse(part.start)<Date.parse(part.end))){
+  const span=Number.isFinite(start)&&start<Date.parse(end)?{start:new Date(start).toISOString(),end}:null;
+  return context+wxSmall('No exact total')+(span?wxSmall('Requested · '+wxPeriod(span)+' · '+wxDuration(span.start,span.end)):'')+ends;
+ }
  const omitted=[];
  if(start<Date.parse(part.start))omitted.push(wxPeriod({start:new Date(start).toISOString(),end:part.start}));
  if(Date.parse(part.end)<Date.parse(end))omitted.push(wxPeriod({start:part.end,end}));
- return context+wxSmall('Partial window')+wxWindowCell(r,part)+ends+(omitted.length?wxSmall('Not included · '+omitted.join(' and ')):'');
+ return context+wxSmall('Partial window')+wxWindowCell(r,part)+duration(part)+ends+(omitted.length?wxSmall('Not included · '+omitted.join(' and ')):'');
 }
 // Original official alert text is historical regional context, never a
 // substitute for a missing resort-grid forecast or a comparable observation.
@@ -6866,7 +6891,7 @@ function wxEvidence(c,name){
  wxCameraNote(id)+writtenSnowMarkup(snow)+(facts?'<div class="wx-facts">'+facts+'</div><small>These are the resort’s reporting windows. Exact stake clearing times may be unpublished. Snow after the report is excluded.</small>':'')+
  (totals?.storm!=null?'<p>Shared Palisades Tahoe storm total '+wxInches(sharedSnowValue(snow,'storm'))+' · '+esc(dateTime(snow.issuedAt))+'. Individual mountain totals are unavailable.</p>'+sharedSnowNotice(snow):'')+
  (totals?.storm!=null&&sharedSnowValue(snow,'storm')!=='Disputed'&&wxState.data?.palisadesWeather?.stormObserved&&Number(totals.storm)!==wxState.data.palisadesWeather.stormObserved.inches?'<p class="notice"><strong>Storm reports differ.</strong> Weather blog '+wxInches(wxState.data.palisadesWeather.stormObserved.inches)+' · '+esc(dateTime(wxState.data.palisadesWeather.stormObserved.issuedAt))+' · '+wxLink(wxState.data.palisadesWeather.stormObserved.source,'Weather blog')+'. Reporting scope and start times are not independently aligned; do not add the figures.</p>':'')+
- wxResortConditions(snow,c.old||c.before)+
+ wxResortConditions(snow,c.old||c.before)+wxNamedStormEvidence(id)+
  (wind.length?'<p><strong>Holds, delays and weather impacts</strong> · '+esc(dateTime(lift.issuedAt))+(liftOlder(lift)?' · prior report':'')+'</p><p>'+wind.map(l=>esc(l.name)+' · '+esc(l.rawStatus||l.status)).join(' / ')+'</p>':'')+
  (lift?.terrain?.publishedOpen!=null&&!lift.terrain.sourceConflict&&lift.terrain.publishedOpen!==lift.terrain.open?'<p>Resort aggregate and named trail counts differ. '+esc(lift.terrain.publishedOpen)+' open in the aggregate, '+esc(lift.terrain.open)+' named open.</p>':'')+
  (r?.event?'<p><strong>'+esc(r.event.event)+'</strong> · '+esc(r.event.startVerified?wxPeriod(r.event):'Start unverified · ends '+dateTime(r.event.end))+' · '+wxLink(wxPoint(r,true),'Current NWS alerts')+'</p>':'')+
@@ -7655,6 +7680,9 @@ function drawDecisionViews(){
    const forecast=tsq('#snowReports .wx-projection');
    if(forecast)forecast.innerHTML=wxProjection(state.selectedResort);
    else if(snowFocusFailed)drawSnowReports(snowSnapshot,true);
+   // Snow and NWS requests finish independently; update only this slot, not the resort details or filters.
+   const corroboration=tsq('#wxNamedStorm-'+state.selectedResort);
+   if(corroboration)corroboration.innerHTML=wxNamedStormEvidence(state.selectedResort);
   }
  }
  if(state.view==='plan'){renderPlanWorkspace();if(tsq('#returnPasses')?.open&&!passPlan.busy)drawPassComparison()}

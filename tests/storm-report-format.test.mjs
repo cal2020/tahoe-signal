@@ -62,3 +62,19 @@ test('phone scorecards pair original and expected forecasts, then keep measured 
  // without changing desktop columns or the measured-only snowcards.
  assert.match(raw,/@media\(max-width:760px\)\{\s*\.wx-table\.wx-scorecard td\[data-label="Measured storm"\],\.wx-table\.wx-scorecard td\[data-label="Days 3–7"\]\{grid-column:1\/-1\}\s*\}/);
 });
+
+test('remaining snowfall duration, warning-end countdown and omitted time are independently labeled',async()=>{
+ const a=page({now:'2026-12-31T23:20:00Z'});await a.settle();
+ const check='2026-12-31T23:15:00Z',end='2027-01-02T12:00:00Z';
+ const event={start:'2026-12-29T12:00:00Z',end,expires:end,event:'Blizzard Warning',startVerified:true};
+ const get=(r)=>a.run('wxRemaining({freshGrid:true,grid:'+JSON.stringify(r)+'},'+JSON.stringify(check)+')');
+ const partial=get({event,remainingComplete:{start:'2027-01-01T00:00:00Z',end,inches:8}});
+ assert.match(partial,/Partial window/);assert.match(partial,/Forecast window · 36h/);
+ assert.match(partial,/Alert ends Jan 2, 4:00 AM PT · 36h 40m from now/);
+ assert.match(partial,/Not included · Dec 31, 3:15 PM – 4:00 PM PT/);
+ const complete=get({event,remaining:{start:check,end,inches:9}});
+ assert.match(complete,/Forecast window · 36h 45m/);assert.match(complete,/36h 40m from now/);assert.doesNotMatch(complete,/Partial window/);
+ const missing=get({event});assert.match(missing,/No exact total/);assert.match(missing,/Requested · Dec 31, 3:15 PM – Jan 2, 4:00 AM PT · 36h 45m/);
+ const future=get({event:{...event,start:'2027-01-01T12:00:00Z'},remaining:{start:'2027-01-01T12:00:00Z',end,inches:3}});
+ assert.match(future,/From warning start/);assert.match(future,/Forecast window · 24h/);assert.match(future,/36h 40m from now/);
+});

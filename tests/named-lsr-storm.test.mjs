@@ -62,3 +62,38 @@ test('hourly LSR comparison ignores parser-only derived fields but detects alter
  const next=await capture(1,false,false);assert.equal(next.narrativeComparison.find(r=>r.id==='lsr-sto').state,'same-values');
  const changed=await capture(2,false,true);assert.equal(changed.narrativeComparison.find(r=>r.id==='lsr-sto').state,'disputed');
 });
+
+test('named bulletin is discoverable independently on measured, forecast and resort pages, including a failed widget',async()=>{
+ const r=parse(product),a=page({now});await a.settle();
+ a.run('wxState.data='+JSON.stringify({retrievedAt:now,localReports:[r]})+';wxState.failed=false');
+ const measured=a.run("sixAreaTable('measured')");
+ const row=id=>[...measured.matchAll(/<tr>([\s\S]*?)<\/tr>/g)].find(m=>m[1].includes('data-go="resort/'+id+'"'))[1];
+ assert.match(row('kirkwood'),/<details class="wx-nws-corroboration"><summary>Local NWS bulletin · 49″ storm estimate \(separate\)/);
+ assert.match(row('kirkwood'),/<td data-label="Storm"><small class="wx-faded">Unavailable<\/small>/);
+ for(const other of ['heavenly','northstar','alpine','palisades','rose'])assert.doesNotMatch(row(other),/49″|22″ over 24h/);
+ assert.match(a.run("wxEvidence(wxInfo('kirkwood'),'Kirkwood')"),/Official NWS bulletin/);
+ a.run("state.view='mountains';state.selectedResort='kirkwood';mountainArea='kirkwood';drawSnowReports({reports:[{id:'kirkwood',unavailable:true,stations:[]}]})");
+ const detail=a.elements.get('snowReports').innerHTML;
+ assert.match(detail,/Snow widget unavailable. No snow inferred/);
+ assert.match(detail,/id="wxNamedStorm-kirkwood".*49″ storm-to-date \(estimate\)/);
+ // The NWS response may arrive after the resort widget or may fail later:
+ // drawDecisionViews updates only this slot with the same provenance.
+ const slot={innerHTML:''};a.elements.set('wxNamedStorm-kirkwood',slot);
+ a.run('state.view="mountains";state.selectedResort="kirkwood";drawDecisionViews()');
+ assert.match(slot.innerHTML,/49″ storm-to-date \(estimate\)/);
+ a.run('wxState.failed=true;drawDecisionViews()');
+ assert.match(slot.innerHTML,/Prior observation/);
+ assert.match(a.run("wxNamedStormEvidence('kirkwood',true)"),/Prior local NWS bulletin/);
+ a.run('wxState.data={localReports:[]};drawDecisionViews()');
+ assert.equal(slot.innerHTML,'');
+});
+
+test('compact bulletin shows conflict without selecting a winner, even when the source is now prior',async()=>{
+ const p={...product,productText:product.productText+row.replace('49 inches','52 inches')};
+ const r=await recentSnowReports(async url=>url.endsWith('/latest')?p:{'@graph':[p]},'STO',Date.parse(now));
+ const a=page({now});await a.settle();a.run('wxState.data='+JSON.stringify({retrievedAt:now,localReports:[r]})+';wxState.failed=true');
+ const h=a.run("wxNamedStormEvidence('kirkwood',true)");
+ assert.match(h,/<summary>Prior local NWS bulletin · reports differ<\/summary>/);
+ assert.match(h,/Prior reports differ · published 49″/);assert.match(h,/52″ storm/);
+ assert.doesNotMatch(h,/<summary>[^<]*49″/);
+});
