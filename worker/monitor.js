@@ -11,7 +11,7 @@ import {budgetD1} from './d1-budget.js';
 import {flushOutbox,DP_POLICY,subscriberPayload,emailBudget} from './delivery.js';
 export {flushOutbox};
 import {subscriptionAPI,unsubscribeAPI,queueSubscriberEvents,eventDecision} from './subscriptions.js';
-import {RESORTS,resortEmail,resortSubscribed,recordResortData,resortStatus} from './resorts.js';
+import {RESORTS,resortEmail,resortSubscribed,recordResortData,resortStatus,resortOperationsReceipt} from './resorts.js';
 export async function proxyMonitor(request,env){let u=new URL(request.url);if(request.method==='POST'&&request.headers.get('Origin')&&request.headers.get('Origin')!==u.origin)return json({error:'Cross-origin write denied'},403);let target=new URL(env.BACKGROUND_MONITOR_URL);if(target.protocol!=='https:'||!env.MONITOR_SERVICE_TOKEN)throw Error('Invalid backend configuration');let headers=new Headers({'Authorization':'Bearer '+env.MONITOR_SERVICE_TOKEN,'Content-Type':'application/json'});let user=request.headers.get('oai-authenticated-user-id');if(user)headers.set('oai-authenticated-user-id',user);let email=request.headers.get('oai-authenticated-user-email');if(email)headers.set('oai-authenticated-user-email',email);let result=await fetch(new URL(u.pathname+u.search,target),{method:request.method,headers,redirect:'manual',...(request.method==='POST'?{body:await request.text()}:{}),signal:AbortSignal.timeout(request.method==='GET'?(u.pathname==='/api/monitor/roads'?3000:10000):90000)});if(result.status>=300&&result.status<400){try{await result.body?.cancel()}catch{}return json({error:'Background monitor redirect rejected'},502)}return new Response(result.body,{status:result.status,headers:{'Content-Type':'application/json','Cache-Control':'private, no-store',...(result.headers.get('Retry-After')?{'Retry-After':result.headers.get('Retry-After')}:{})}})}
 const MONITORED_ROADS=Object.keys(CORRIDOR_NAMES);
 const roadSlots=MONITORED_ROADS.map(()=>'?').join(',');
@@ -311,7 +311,7 @@ async function recentMonitorChanges(db){
   firstSQL(db,'SELECT started,finished,status,detail FROM monitor_runs WHERE finished IS NOT NULL ORDER BY started DESC LIMIT 1')]);
  const latest=[...roads,...resorts].sort((a,b)=>b.time.localeCompare(a.time));
  if(!run)return {latest,lastRun:null,hourly,forecastSweep,retrievedAt};
- let gaps=[],gapSources={},resortGaps=[],resortSourceChecks={},changes=null,comparisonComplete=false,approach88=null,approach88Missing=false,chpCheck=null,nevadaPatrol=null,nevadaDirectRWIS=null;
+ let gaps=[],gapSources={},resortGaps=[],resortSourceChecks={},resortOperationsChecks={},changes=null,comparisonComplete=false,approach88=null,approach88Missing=false,chpCheck=null,nevadaPatrol=null,nevadaDirectRWIS=null;
  try{
   const d=JSON.parse(run.detail);
   gaps=MONITORED_ROADS.filter(id=>[d?.unavailableRoads,d?.incomplete].some(list=>Array.isArray(list)&&list.includes(id)));
@@ -349,6 +349,7 @@ async function recentMonitorChanges(db){
   resortGaps=Object.keys(RESORTS).flatMap(id=>['lifts','operations'].filter(k=>failures.includes(id+':'+k)).map(k=>id+':'+k));
   if(failures.includes('resort-sources'))resortGaps.push('resort-sources');
   for(const id of Object.keys(RESORTS)){
+   const operations=resortOperationsReceipt(id,d?.resorts?.operationsSourceChecks?.[id]);if(operations)resortOperationsChecks[id]=operations;
    const c=d?.resorts?.sourceChecks?.[id];
    if(!c||!['report-read','source-unavailable','report-invalid','configuration-unavailable','older-response','historical-or-undated','reused-receipt','shared-receipt'].includes(c.state))continue;
    const timestamp=v=>Number.isFinite(Date.parse(v))?new Date(Date.parse(v)).toISOString():null;
@@ -359,5 +360,5 @@ async function recentMonitorChanges(db){
   comparisonComplete=run.status==='ok'&&!gaps.length&&!resortGaps.length&&!approach88Missing&&changes!==null&&d?.comparisonComplete===true;
  }catch{}
  const {started,finished,status}=run;
- return {latest,lastRun:{started,finished,status,gaps,gapSources,resortGaps,resortSourceChecks,changes,comparisonComplete,approach88,approach88Missing,chpCheck,nevadaPatrol,nevadaDirectRWIS},hourly,forecastSweep,retrievedAt};
+ return {latest,lastRun:{started,finished,status,gaps,gapSources,resortGaps,resortSourceChecks,resortOperationsChecks,changes,comparisonComplete,approach88,approach88Missing,chpCheck,nevadaPatrol,nevadaDirectRWIS},hourly,forecastSweep,retrievedAt};
 }

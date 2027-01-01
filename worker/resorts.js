@@ -115,11 +115,56 @@ function relayArchiveMonth(at){
  const parts=Object.fromEntries(new Intl.DateTimeFormat('en-US',{timeZone:'America/Los_Angeles',year:'numeric',month:'numeric'}).formatToParts(at).map(p=>[p.type,p.value]));
  return parts.year+'-'+relayMonths[Number(parts.month)-1];
 }
+// An empty new-month relay, invalid response, and actual transport error are
+// different failures. Preserve the requested archive identity and exact check
+// clock without publishing arbitrary exception text or pretending it was read.
 async function currentRelayArchive(fetchText,config,now){
- const month=relayArchiveMonth(now),source=config.relaySource+month+'.txt';
- const posts=parseRelay(await fetchText(source),source).filter(p=>Date.parse(p.publishedAt)<=+now+60000&&relayArchiveMonth(new Date(p.publishedAt))===month);
- if(!posts.length)throw Error('Current operations archive unavailable or empty');
- return {posts,source};
+ const month=relayArchiveMonth(now),source=config.relaySource+month+'.txt',stamp=()=>new Date().toISOString();
+ let raw;
+ try{raw=await fetchText(source)}catch(error){return {ok:false,error:'Operations feed unavailable',check:{state:'source-unavailable',source,checkedAt:stamp(),...sourceTransportFailure(error)}}}
+ const checkedAt=stamp(),failure=state=>({ok:false,error:'Operations feed unavailable',check:{state,source,checkedAt}});
+ if(typeof raw!=='string')return failure('report-invalid');
+ if(!raw.trim())return failure('empty-archive');
+ let parsed;try{parsed=parseRelay(raw,source)}catch{return failure('report-invalid')}
+ if(!parsed.length)return failure('report-invalid');
+ const posts=parsed.filter(p=>Date.parse(p.publishedAt)<=+now+60000&&relayArchiveMonth(new Date(p.publishedAt))===month);
+ if(!posts.length)return failure('no-current-month-posts');
+ return {posts,source,check:{state:'report-read',source,checkedAt,latestPublishedAt:posts.at(-1).publishedAt,postCount:posts.length}};
+}
+// Heavenly/Kirkwood have first-party sitewide notices on the same Vail
+// page format. Only inspect a page whose lift inventory already passed
+// exact resort validation. A notice is an undated observation, not proof
+// of present parking occupancy or road passability, nor a relay substitute.
+function vailOfficialNotice(raw,id,checkedAt){
+ const source=RESORTS[id].liftSource,base={source,checkedAt};
+ const html=typeof raw==='string'?raw:raw?.text;
+ if(typeof html!=='string')return {...base,state:'page-unverified'};
+ const match=html.match(/FR\.sitewideAlertData\s*=\s*([^\n]+);/);
+ if(!match)return {...base,state:html.includes('FR.sitewideAlertData')?'widget-invalid':'widget-missing'};
+ let data;try{data=JSON.parse(match[1])}catch{return {...base,state:'widget-invalid'}}
+ if(!data||typeof data!=='object'||!Object.hasOwn(data,'SitewideAlert'))return {...base,state:'widget-invalid'};
+ if(data.SitewideAlert==null)return {...base,state:'no-relevant-notice'};
+ if(typeof data.SitewideAlert!=='object'||typeof data.SitewideAlert.TitleAndBody!=='string')return {...base,state:'widget-invalid'};
+ const text=cleanReport(data.SitewideAlert.TitleAndBody),categories=postCategories(text);
+ if(!text||!categories.some(k=>['access','parking','lifts'].includes(k))&&!/\b(?:closed for (?:the day|skiing|riding)|mountain closure|reopen(?:ing|ed)?)\b/i.test(text))return {...base,state:'no-relevant-notice'};
+ return {...base,state:'notice-read',text:text.slice(0,1000),textTruncated:text.length>1000,issuedAt:null,categories};
+}
+const operationsClock=v=>typeof v==='string'&&Number.isFinite(Date.parse(v))?new Date(Date.parse(v)).toISOString():null;
+export function resortOperationsReceipt(id,r){
+ const config=RESORTS[id];if(!config?.relaySource||!r)return null;
+ const validRelaySource=v=>typeof v==='string'&&v.startsWith(config.relaySource)&&/^\d{4}-(?:January|February|March|April|May|June|July|August|September|October|November|December)\.txt$/.test(v.slice(config.relaySource.length));
+ const c=r.relay,n=r.officialNotice,out={};
+ if(c&&validRelaySource(c.source)&&operationsClock(c.checkedAt)&&['report-read','source-unavailable','report-invalid','empty-archive','no-current-month-posts'].includes(c.state)){
+  const validPosts=operationsClock(c.latestPublishedAt)&&Number.isSafeInteger(c.postCount)&&c.postCount>=1&&c.postCount<=500;
+  out.relay={state:c.state==='report-read'&&!validPosts?'report-invalid':c.state,source:c.source,checkedAt:operationsClock(c.checkedAt),...(['http-status','timeout','aborted','network-error'].includes(c.transportFailure)?{transportFailure:c.transportFailure}:{}),...(Number.isInteger(c.httpStatus)&&c.httpStatus>=400&&c.httpStatus<=599?{httpStatus:c.httpStatus}:{}),
+   ...(c.state==='report-read'&&validPosts?{latestPublishedAt:operationsClock(c.latestPublishedAt),postCount:c.postCount}:{})};
+ }
+ if(n&&n.source===config.liftSource&&operationsClock(n.checkedAt)&&['notice-read','no-relevant-notice','widget-missing','widget-invalid','page-unverified'].includes(n.state)){
+  if(n.state!=='notice-read'||typeof n.text==='string'&&n.text.trim()){
+   out.officialNotice={state:n.state,source:n.source,checkedAt:operationsClock(n.checkedAt),...(n.state==='notice-read'?{text:n.text.slice(0,1000),textTruncated:n.textTruncated===true||n.text.length>1000,issuedAt:null,categories:(Array.isArray(n.categories)?n.categories:[]).filter(k=>['access','parking','lifts','operations'].includes(k)).slice(0,4)}:{})};
+  }
+ }
+ return Object.keys(out).length?out:null;
 }
 export async function fetchResortData(fetchText,now=new Date(),readSource=null,loadSharedReceipts=null){
  const observedAt=now.toISOString(),read=url=>readSource?readSource(url):fetchText(url);
@@ -144,7 +189,8 @@ export async function fetchResortData(fetchText,now=new Date(),readSource=null,l
    readResortReport(()=>htmlPromise,html=>parseLiftFeed(html,id)),
    (c.adapter==='notices'?htmlPromise.then(raw=>({posts:parseNorthstarNotices(typeof raw==='string'?raw:raw.text),source:c.liftSource})):currentRelayArchive(fetchText,c,now)).then(value=>({ok:true,...value})).catch(()=>({ok:false,error:'Operations feed unavailable'}))
   ]);
-  return {id,observedAt,lift:lift.ok?{ok:true,...lift.report,...(readSource?{observedAt:lift.observedAt}:{}),check:lift.check}:{ok:false,error:'Official lift feed unavailable',check:lift.check},relay};
+  const officialNotice=c.relaySource?(lift.ok?vailOfficialNotice(await htmlPromise,id,lift.observedAt):{source:c.liftSource,checkedAt:lift.check?.checkedAt,state:'page-unverified'}):null;
+  return {id,observedAt,lift:lift.ok?{ok:true,...lift.report,...(readSource?{observedAt:lift.observedAt}:{}),check:lift.check}:{ok:false,error:'Official lift feed unavailable',check:lift.check},relay,...(officialNotice?{officialNotice}:{})};
  }));
  // A separate request may have acquired the same official page successfully.
  // Reuse only a verified, unexpired observation after a transport failure;
@@ -191,7 +237,7 @@ export async function recordResortData(env,result,cfg){
  // Primary-key seeks are independent of retained history size. One JSON bind
  // also keeps large feeds below D1's bound-parameter limit.
  const prior=await rsRows(db,'SELECT * FROM road_state WHERE road IN (SELECT value FROM json_each(?))',JSON.stringify([...keys]));
- const states=new Map(prior.map(s=>[s.road,s])),statements=[],candidates=[],failed=[],relayUpdates=new Map(),cacheEntries=new Map(),seedResorts=[],sourceChecks={};let changes=0;
+ const states=new Map(prior.map(s=>[s.road,s])),statements=[],candidates=[],failed=[],relayUpdates=new Map(),cacheEntries=new Map(),seedResorts=[],sourceChecks={},operationsSourceChecks={};let changes=0;
  // A first observation, a recovered gap, or an older cached lift response
  // cannot establish that nothing changed between two complete checks.
  const compared=new Set();
@@ -231,6 +277,7 @@ export async function recordResortData(env,result,cfg){
    }
    statements.push(db.prepare('INSERT INTO road_state(road,hash,status,report,observed,changed,source) VALUES(?,?,?,?,?,?,?) ON CONFLICT(road) DO UPDATE SET hash=excluded.hash,status=excluded.status,report=excluded.report,observed=excluded.observed,changed=CASE WHEN road_state.hash<>excluded.hash THEN excluded.changed ELSE road_state.changed END,source=excluded.source').bind(key,hash,r.lift.open+'/'+r.lift.total,report,liftObservedAt,liftObservedAt,config.liftSource));
   }else failed.push(r.id+':lifts');
+  const diagnostic=resortOperationsReceipt(r.id,{relay:r.relay?.check,officialNotice:r.officialNotice});if(diagnostic)operationsSourceChecks[r.id]=diagnostic;
   if(!r.relay.ok){failed.push(r.id+':operations');continue}
   const source=r.relay.source,posts=r.relay.posts;
   // Source observation/issue timestamps alone do not change an operations post.
@@ -279,7 +326,7 @@ export async function recordResortData(env,result,cfg){
  // The relay hash, snapshot checkpoints, immutable events and notices commit
  // together. A failed batch cannot hide an unrecorded post on the next check.
  if(statements.length)await db.batch(statements);
- return {changes,failed,...(Object.keys(sourceChecks).length?{sourceChecks}:{}),comparisonComplete:failed.length===0&&Object.keys(RESORTS).every(id=>compared.has(id))};
+ return {changes,failed,...(Object.keys(sourceChecks).length?{sourceChecks}:{}),...(Object.keys(operationsSourceChecks).length?{operationsSourceChecks}:{}),comparisonComplete:failed.length===0&&Object.keys(RESORTS).every(id=>compared.has(id))};
 }
 // The publication clock and retrieval clock are independent. A fresh HTTP
 // response to yesterday's cached page is a historical report, not a new one.
@@ -288,7 +335,15 @@ export function resortLiftIsCurrent(issuedAt,observedAt,now=Date.now()){
  return Number.isFinite(issued)&&Number.isFinite(observed)&&observed<=now+60000&&now-observed<=600000&&issued<=observed+60000&&issued<=now+60000&&now-issued<=24*3600000;
 }
 export async function resortStatus(env){
- const keys=Object.keys(RESORTS).flatMap(id=>['resort:'+id,'resort:'+id+':relay']),states=await rsRows(env.DB,'SELECT * FROM road_state WHERE road IN ('+keys.map(()=>'?').join(',')+')',...keys);
+ const keys=Object.keys(RESORTS).flatMap(id=>['resort:'+id,'resort:'+id+':relay']);
+ // Keep the warm public snapshot to one D1 request. The extra indexed
+ // monitor receipt is a single projected row, not a scan or a raw run payload.
+ const rows=await rsRows(env.DB,`SELECT road,hash,status,report,observed,changed,source FROM road_state WHERE road IN (${keys.map(()=>'?').join(',')})
+  UNION ALL SELECT 'resort:operations-source-checks',NULL,status,
+   CASE WHEN json_valid(detail) THEN json_extract(detail,'$.resorts.operationsSourceChecks') END,
+   finished,finished,NULL FROM (SELECT finished,status,detail FROM monitor_runs WHERE finished IS NOT NULL ORDER BY started DESC LIMIT 1)`,...keys);
+ const states=rows.filter(s=>s.road!=='resort:operations-source-checks');
+ let diagnostics={};try{diagnostics=JSON.parse(rows.find(s=>s.road==='resort:operations-source-checks')?.report||'{}')||{}}catch{}
  // A shared receipt can be quarantined by an out-of-order contradictory
  // observation after an earlier monitor stored it. Retain the archive, but
  // do not continue to present that stored receipt as a current verified one.
@@ -303,6 +358,6 @@ export async function resortStatus(env){
 
   const displayPost=p=>p?.sourceLabel==='Marc Merlin conditions relay'?{...p,text:relayReportText(p.text)}:p;
   const posts=entries.filter(e=>e.post).map(e=>displayPost(e.post)),category=kind=>{const p=displayPost(entries.find(e=>e.categories.includes(kind))?.post);if(!p)return null;const {eventId,observedAt,...original}=p;return original};
-  return {id,name:c.name,liftScope:id==='palisades'?'combined-olympic-alpine':'single-resort',operationsLabel:c.adapter==='mtnfeed'?'OFFICIAL OPERATIONS FEED':c.adapter==='notices'?'OFFICIAL SITE NOTICES':'PUBLIC OPERATIONS RELAY',operationsNote:c.adapter==='notices'?'Northstar sitewide access and parking notices are monitored. No live parking capacity or Northstar Drive status feed is available. Check the official operations channels before arrival.':c.adapter==='mtnfeed'?'Published lot status does not guarantee a space. Empty road reports do not confirm access.':'Public conditions posts may be delayed.',liftSource:c.liftSource,parkingSource:c.parkingSource,lifts:liftReport,liftObservedAt:lift?.observed||null,liftCheck:liftReport?.check||null,liftStale:sharedUnverified||!resortLiftIsCurrent(liftReport?.issuedAt,lift?.observed),...(sharedUnverified?{liftRefreshCheck:{state:'shared-receipt-unverified',checkedAt:new Date().toISOString()}}:{}),relay:relay?{source:relay.source||meta?.source,latestPublishedAt:meta?.latestPublishedAt||null,observedAt:relay.observed}:null,posts,latestAccess:category('access'),latestParking:category('parking'),...(meta?.publicPosts?.limited?{postsLimited:true}:{})};
+  return {id,name:c.name,liftScope:id==='palisades'?'combined-olympic-alpine':'single-resort',operationsLabel:c.adapter==='mtnfeed'?'OFFICIAL OPERATIONS FEED':c.adapter==='notices'?'OFFICIAL SITE NOTICES':'PUBLIC OPERATIONS RELAY',operationsNote:c.adapter==='notices'?'Northstar sitewide access and parking notices are monitored. No live parking capacity or Northstar Drive status feed is available. Check the official operations channels before arrival.':c.adapter==='mtnfeed'?'Published lot status does not guarantee a space. Empty road reports do not confirm access.':'Public conditions posts may be delayed.',liftSource:c.liftSource,parkingSource:c.parkingSource,lifts:liftReport,liftObservedAt:lift?.observed||null,liftCheck:liftReport?.check||null,liftStale:sharedUnverified||!resortLiftIsCurrent(liftReport?.issuedAt,lift?.observed),operationsSourceCheck:resortOperationsReceipt(id,diagnostics[id]),...(sharedUnverified?{liftRefreshCheck:{state:'shared-receipt-unverified',checkedAt:new Date().toISOString()}}:{}),relay:relay?{source:relay.source||meta?.source,latestPublishedAt:meta?.latestPublishedAt||null,observedAt:relay.observed}:null,posts,latestAccess:category('access'),latestParking:category('parking'),...(meta?.publicPosts?.limited?{postsLimited:true}:{})};
  }));return {resorts,retrievedAt:new Date().toISOString()};
 }
