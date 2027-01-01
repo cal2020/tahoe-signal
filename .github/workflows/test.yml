@@ -22,6 +22,8 @@ jobs:
       - run: npm ci
       - run: npm run build
       - run: npm test
+      - name: Replay public WxDE map scope and privacy tests (offline)
+        run: PYTHONDONTWRITEBYTECODE=1 python3 scripts/test-wxde-public-map.py
       - run: npm run validate
       - name: Verify Ridgepop public and platform release parity and legacy redirect
         if: github.event_name != 'pull_request'
