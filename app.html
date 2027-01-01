@@ -3347,7 +3347,30 @@ const localPlowSources=[
  {id:'south-lake',name:'South Lake Tahoe, CA',source:'https://cityofslt.gov/336/Snow-Removal-and-Winter-Preparedness',map:'https://citizeninsights.geotab.com/#/southlaketahoe',note:'City-maintained streets; map may lag up to 15 minutes.'},
  {id:'incline',name:'Incline Village / Crystal Bay, NV',source:'https://www.washoecounty.gov/csd/operations/op-roads/snow-ice/snow_ice_ops_incline.php',note:'Washoe County equipment and plow history map.'}
 ];
-const localPlowView={data:null,failed:false,pending:null,at:0};
+const localPlowView={data:null,failed:false,direct:null,pending:null,at:0};
+const countyPlowAggregateRoot='https://utility.arcgis.com/usrsvcs/servers/6c41265a990641519c0a05fe4394d5a7/rest/services/Assets/Assets_SnowRemoval/MapServer/36/query';
+function countyPlowAggregateURL(){
+ const params=new URLSearchParams({f:'json',where:'1=1',geometry:'-120.0126,39.2121,-119.8984,39.2903',geometryType:'esriGeometryEnvelope',inSR:'4326',spatialRel:'esriSpatialRelIntersects',returnGeometry:'false',cacheHint:'false',outStatistics:JSON.stringify([{statisticType:'count',onStatisticField:'OBJECTID',outStatisticFieldName:'equipment_count'},{statisticType:'max',onStatisticField:'LastLocationTime',outStatisticFieldName:'latest_gps'}])});
+ return countyPlowAggregateRoot+'?'+params;
+}
+function countyPlowAggregate(body,now=Date.now()){
+ if(body?.error||body?.exceededTransferLimit===true||!Array.isArray(body?.features)||body.features.length!==1||!Array.isArray(body.fields)||!body.fields.some(f=>f.name==='equipment_count'&&['esriFieldTypeInteger','esriFieldTypeSmallInteger','esriFieldTypeBigInteger'].includes(f.type))||!body.fields.some(f=>f.name==='latest_gps'&&f.type==='esriFieldTypeDate'))return null;
+ const r=body.features[0]?.attributes,count=r?.equipment_count,latest=r?.latest_gps;
+ if(!Number.isSafeInteger(count)||count<0||count>100||!(latest===null||Number.isSafeInteger(latest)&&latest>=Date.UTC(2000,0,1)&&latest<=now)||count===0&&latest!==null)return null;
+ return {count,latest,checkedAt:now};
+}
+async function readCountyPlowAggregate(){
+ try{const r=await fetch(countyPlowAggregateURL(),{credentials:'omit',referrerPolicy:'no-referrer',cache:'no-store',signal:AbortSignal.timeout(7000)});if(!r.ok)return null;return countyPlowAggregate(await r.json())}catch{return null}
+}
+function localPlowCombinedMarkup(data,failed,direct,now=Date.now()){
+ const server=localPlowReceiptMarkup(data,failed,now);
+ if(!direct||!Number.isSafeInteger(direct.checkedAt)||direct.checkedAt>now||now-direct.checkedAt>5*60000)return server+'<small>Direct county map comparison unavailable.</small>';
+ const newest=Array.isArray(data?.observations)&&data.observations.length?Math.max(...data.observations.map(Date.parse)):null;
+ const agreed=!failed&&data?.status==='listed'&&data.agreement?.state==='matched'&&Number.isFinite(Date.parse(data.checkedAt))&&Math.abs(Date.parse(data.checkedAt)-direct.checkedAt)<=60000&&data.listed===direct.count&&newest===direct.latest&&!server.includes('not verified');
+ const source='<small>Direct county map: '+direct.count+' GPS row'+(direct.count===1?'':'s')+' listed'+(direct.latest!==null?' · newest '+esc(dateTime(direct.latest)):' · no timestamp returned')+'. Checked '+esc(dateTime(direct.checkedAt))+'. Count is not a verified number of active plows or treated roads.</small>';
+ if(agreed)return server+source+'<small>County map and Ridgepop server agree.</small>';
+ return '<p>County map and Ridgepop server cannot be reconciled. Current equipment reports not verified. Direct county results:</p>'+source;
+}
 function localPlowSites(area,base,roads=[],origin=''){
  if(!area)return localPlowSources;
  const north=['northstar','alpine','palisades'].includes(area)||roads.some(r=>['80','267','I-80'].includes(r))||origin==='truckee';
@@ -3366,15 +3389,17 @@ function localPlowReceiptMarkup(data,failed,now=Date.now()){
 function localPlowMarkup(area=null,base=null,roads=[],origin=''){
  const sites=localPlowSites(area,base,roads,origin);
  if(!sites.length)return '';
- const contents=sites.map(s=>'<div class="category-report"><h4>'+esc(s.name)+'</h4><p>'+esc(s.note)+'</p>'+(s.id==='incline'?localPlowReceiptMarkup(localPlowView.data,localPlowView.failed):'')+'<div class="op-actions">'+(s.map?'<a class="textlink" href="'+esc(s.map)+'" target="_blank" rel="noopener">Open snowplow map</a>':'')+'<a class="textlink" href="'+esc(s.source)+'" target="_blank" rel="noopener">'+(s.map?'Official information':'Official map and priorities')+'</a></div></div>').join('');
+ const contents=sites.map(s=>'<div class="category-report"><h4>'+esc(s.name)+'</h4><p>'+esc(s.note)+'</p>'+(s.id==='incline'?localPlowCombinedMarkup(localPlowView.data,localPlowView.failed,localPlowView.direct):'')+'<div class="op-actions">'+(s.map?'<a class="textlink" href="'+esc(s.map)+'" target="_blank" rel="noopener">Open snowplow map</a>':'')+'<a class="textlink" href="'+esc(s.source)+'" target="_blank" rel="noopener">'+(s.map?'Official information':'Official map and priorities')+'</a></div></div>').join('');
  return (area?'<details data-refresh-anchor="trip-local-plows"><summary>Local snow removal</summary>':'<h2>Local snow removal</h2>')+'<p>Check the last local streets separately from the highway. Equipment location and plow history do not verify a clear, treated or passable road. Maps cover only the named jurisdiction, not resort/private roads.</p>'+contents+(area?'</details>':'');
 }
 // Municipal work schedules are separate from real-time highway closure evidence.
 const municipalWorkView={data:null,failed:false,pending:null,at:0};
+const renoWorkView={data:null,failed:false,pending:null,at:0};
+const renoWorkMap='https://pwmaps.reno.gov/portal/apps/experiencebuilder/experience/?id=14b360da0a6c4c8faa1d59ff05473b9d';
 const municipalWorkMap='https://experience.arcgis.com/experience/a38b2c5a341d46d393cfad16ad64401f';
 const placerNoticeMap='https://www.placer.ca.gov/11019/Current-Incidents';
-function municipalWorkReceipt(data,failed,now=Date.now()){
- const checked=Date.parse(data?.checkedAt),until=Date.parse(data?.windowEnd),kinds=['closures','blocks','detours'];
+function municipalWorkReceipt(data,failed,now=Date.now(),city='carson'){
+ const checked=Date.parse(data?.checkedAt),until=Date.parse(data?.windowEnd),kinds=city==='reno'?['projects','maintenance','detours']:['closures','blocks','detours'];
  if(failed||!['listed','partial'].includes(data?.status)||!Number.isFinite(checked)||checked>now||now-checked>5*60000||until!==checked+2*86400000||!Array.isArray(data.layers)||data.layers.length!==3||!kinds.every(k=>data.layers.filter(l=>l?.kind===k).length===1))return '<p>Current city schedule not verified. Open the official map.</p>';
  let rejected=false,observedLayers=0,notices=[];
  for(const layer of data.layers){
@@ -3391,22 +3416,28 @@ function municipalWorkReceipt(data,failed,now=Date.now()){
  if(!observedLayers)return '<p>Current city schedule not verified. Open the official map.</p>';
  // Put the explicitly named Highway 50 work first; the rest remain local schedules.
  notices.sort((a,b)=>Number(/(?:hwy|highway|us)[ -]*50/i.test(b.street))-Number(/(?:hwy|highway|us)[ -]*50/i.test(a.street))||Date.parse(a.startAt)-Date.parse(b.startAt));
- const cards=notices.map(n=>'<div class="category-report"><h4>'+esc(n.street)+'</h4><p>'+esc(n.description)+'</p><small>'+esc(n.kind==='blocks'?'Intersection notice':n.kind==='detours'?'Detour schedule':'Road-work schedule')+' · '+(Date.parse(n.startAt)>now?'Starts ':'Published period starts ')+esc(dateTime(n.startAt))+' · ends '+esc(dateTime(n.endAt))+' · city record edited '+esc(dateTime(n.editedAt))+'</small></div>').join('');
- return '<p><strong>'+notices.length+' published schedule record'+(notices.length===1?'':'s')+'</strong> covering now through the next 48 hours'+(rejected||data.status==='partial'?' · incomplete source response':'')+'. Checked '+esc(dateTime(data.checkedAt))+'. '+(!notices.length?'No matching records received; this does not establish clear roads. ':'')+'Daily hours and exceptions in each notice still apply. Actual lane status is not verified.</p>'+(cards?'<details data-refresh-anchor="carson-notices"><summary>View city notices ('+notices.length+')</summary>'+cards+'</details>':'');
+ const cards=notices.map(n=>'<div class="category-report"><h4>'+esc(n.street)+'</h4><p>'+esc(n.description)+'</p><small>'+esc(n.kind==='blocks'?'Intersection notice':n.kind==='detours'?'Detour schedule':n.kind==='maintenance'?'Maintenance schedule':'Road-work schedule')+' · '+(Date.parse(n.startAt)>now?'Starts ':'Published period starts ')+esc(dateTime(n.startAt))+' · ends '+esc(dateTime(n.endAt))+' · city record edited '+esc(dateTime(n.editedAt))+'</small></div>').join('');
+ return '<p><strong>'+notices.length+' published schedule record'+(notices.length===1?'':'s')+'</strong> covering now through the next 48 hours'+(rejected||data.status==='partial'?' · incomplete source response':'')+'. Checked '+esc(dateTime(data.checkedAt))+'. '+(!notices.length?'No matching records received; this does not establish clear roads. ':'')+'Daily hours and exceptions in each notice still apply. Actual lane status is not verified.</p>'+(cards?'<details data-refresh-anchor="'+city+'-notices"><summary>View city notices ('+notices.length+')</summary>'+cards+'</details>':'');
 }
 function municipalWorkMarkup(area=null,base=null,roads=[],origin=''){
- const carson=!area||origin==='carson';
+ const carson=!area||origin==='carson',reno=!area||origin==='reno';
  const placer=!area||['northstar','alpine','palisades'].includes(area)||roads.some(r=>['80','267'].includes(r));
- if(!carson&&!placer)return '';
- return (area?'<details data-refresh-anchor="trip-local-work"><summary>Local road work and notices</summary>':'<h2>Local road work and notices</h2>')+'<p>Municipal schedules and county notices supplement, but do not replace, highway restrictions and incident reports.</p>'+(carson?'<div class="category-report"><h4>Carson City, NV</h4>'+municipalWorkReceipt(municipalWorkView.data,municipalWorkView.failed)+'<a class="textlink" href="'+esc(municipalWorkMap)+'" target="_blank" rel="noopener">Official road-closure map</a></div>':'')+(placer?'<div class="category-report"><h4>Placer County, CA</h4><p>County emergency notices, not a complete road-closure feed.</p><a class="textlink" href="'+esc(placerNoticeMap)+'" target="_blank" rel="noopener">Official current incidents</a></div>':'')+(area?'</details>':'');
+ if(!carson&&!reno&&!placer)return '';
+ return (area?'<details data-refresh-anchor="trip-local-work"><summary>Local road work and notices</summary>':'<h2>Local road work and notices</h2>')+'<p>Municipal schedules and county notices supplement, but do not replace, highway restrictions and incident reports.</p>'+(carson?'<div class="category-report"><h4>Carson City, NV</h4>'+municipalWorkReceipt(municipalWorkView.data,municipalWorkView.failed)+'<a class="textlink" href="'+esc(municipalWorkMap)+'" target="_blank" rel="noopener">Official road-closure map</a></div>':'')+(reno?'<div class="category-report"><h4>Reno, NV</h4>'+municipalWorkReceipt(renoWorkView.data,renoWorkView.failed,Date.now(),'reno')+'<a class="textlink" href="'+esc(renoWorkMap)+'" target="_blank" rel="noopener">Official construction map</a></div>':'')+(placer?'<div class="category-report"><h4>Placer County, CA</h4><p>County emergency notices, not a complete road-closure feed.</p><a class="textlink" href="'+esc(placerNoticeMap)+'" target="_blank" rel="noopener">Official current incidents</a></div>':'')+(area?'</details>':'');
 }
 async function loadMunicipalWork(force=false){
  if(document.hidden||!['roads','plan'].includes(state.view))return;
- if(state.view==='plan'&&tripRouteAnchor(tripOriginArea(tripChoices.origin))!=='carson')return;
- if(municipalWorkView.pending)return municipalWorkView.pending;
- if(!force&&municipalWorkView.at&&Date.now()-municipalWorkView.at<120000)return;
- municipalWorkView.pending=(async()=>{try{const r=await fetch('/api/local-road-work',{signal:AbortSignal.timeout(12000)});if(!r.ok)throw Error('Local source unavailable');municipalWorkView.data=await r.json();municipalWorkView.failed=municipalWorkView.data?.status==='unavailable'}catch{municipalWorkView.failed=true}finally{municipalWorkView.at=Date.now();renderLocalPlows()}})();
- try{await municipalWorkView.pending}finally{municipalWorkView.pending=null}
+ const origin=tripRouteAnchor(tripOriginArea(tripChoices.origin));
+ const tasks=[];
+ if(state.view==='roads'||origin==='carson')tasks.push(loadCityWork(municipalWorkView,'/api/local-road-work',force));
+ if(state.view==='roads'||origin==='reno')tasks.push(loadCityWork(renoWorkView,'/api/reno-road-work',force));
+ await Promise.all(tasks);
+}
+async function loadCityWork(view,path,force){
+ if(view.pending)return view.pending;
+ if(!force&&view.at&&Date.now()-view.at<120000)return;
+ view.pending=(async()=>{try{const r=await fetch(path,{signal:AbortSignal.timeout(12000)});if(!r.ok)throw Error('Local source unavailable');view.data=await r.json();view.failed=view.data?.status==='unavailable'}catch{view.failed=true}finally{view.at=Date.now();renderLocalPlows()}})();
+ try{await view.pending}finally{view.pending=null}
 }
 function renderLocalPlows(){
  const el=tsq('#localPlows');if(el)replaceLiveMarkup(el,localPlowMarkup());
@@ -3418,7 +3449,11 @@ async function loadLocalPlows(force=false){
  if(document.hidden||!['roads','plan'].includes(state.view))return;
  if(localPlowView.pending)return localPlowView.pending;
  if(!force&&Date.now()-localPlowView.at<60000&&localPlowView.at)return;
- localPlowView.pending=(async()=>{try{const r=await fetch('/api/local-plows',{cache:'no-store',signal:AbortSignal.timeout(12000)});if(!r.ok)throw Error('Local source unavailable');localPlowView.data=await r.json();localPlowView.failed=localPlowView.data?.status==='unavailable';}catch{localPlowView.failed=true}finally{localPlowView.at=Date.now();renderLocalPlows()}})();
+ localPlowView.pending=(async()=>{
+ const direct=readCountyPlowAggregate();
+ try{const r=await fetch('/api/local-plows',{cache:'no-store',signal:AbortSignal.timeout(12000)});if(!r.ok)throw Error('Local source unavailable');localPlowView.data=await r.json();localPlowView.failed=localPlowView.data?.status==='unavailable';}catch{localPlowView.failed=true}
+ localPlowView.direct=await direct;localPlowView.at=Date.now();renderLocalPlows();
+ })();
  try{await localPlowView.pending}finally{localPlowView.pending=null}
 }
 function tripAccessUpdate(area,base){

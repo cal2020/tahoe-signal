@@ -33,3 +33,18 @@ test('road-work presentation is scoped, escaped, expires, and never claims real-
  assert.doesNotMatch(app.run("municipalWorkMarkup('northstar','village',['80','267'],'truckee')"),/Carson City/);
  app.run("navigate('roads')");await app.settle();assert.match(app.elements.get('localRoadWork').innerHTML,/official map/i);
 });
+
+test('Reno separately queries its three published layers once and preserves the schedule narrative',async()=>{
+ const {fetchRenoWork,renoWorkQuery,RENO_WORK_MAP}=await import('../worker/local-road-work.js');
+ const calls=[],r=await fetchRenoWork(async url=>{calls.push(url);return url.includes('/1/query')?body([row(4907,{street:'S. Virginia St',description:'Lane restrictions from 7:00 PM to 7:00 AM; one lane in each direction during construction.',last_edited_date:now-75*86400000})]):body([])},()=>now);
+ assert.equal(r.source,RENO_WORK_MAP);assert.equal(r.scope,'Reno municipal road work');assert.equal(r.status,'listed');
+ assert.deepEqual(calls,[renoWorkQuery(1,now),renoWorkQuery(0,now),renoWorkQuery(2,now)]);
+ assert.deepEqual(r.layers.map(l=>[l.kind,l.listed]),[['projects',1],['maintenance',0],['detours',0]]);
+ assert.ok(calls.every(s=>s.startsWith('https://pwmaps.reno.gov/server/rest/services/PublicWorks/Reno_Road_Construction_VIEW/MapServer/')&&new URL(s).searchParams.get('returnGeometry')==='false'));
+ const app=page({now:new Date(now).toISOString()});await app.settle();
+ const html=app.run('municipalWorkReceipt('+JSON.stringify(r)+',false,'+now+',"reno")');assert.match(html,/1 published schedule record/);assert.match(html,/7:00 PM to 7:00 AM/);assert.match(html,/Actual lane status is not verified/);assert.match(html,/city record edited/);
+ assert.match(app.run('municipalWorkMarkup()'),/Carson City, NV.*Reno, NV.*Official construction map.*Placer County, CA/);
+ assert.match(app.run("municipalWorkMarkup('rose','main',['SR-431'],'reno')"),/Reno, NV/);assert.doesNotMatch(app.run("municipalWorkMarkup('rose','main',['SR-431'],'reno')"),/Carson City, NV/);
+ assert.doesNotMatch(app.run("municipalWorkMarkup('northstar','village',['80','267'],'truckee')"),/Reno, NV/);
+ assert.match(app.run('municipalWorkReceipt('+JSON.stringify(r)+',false,'+(now+300001)+',"reno")'),/not verified/);
+});
