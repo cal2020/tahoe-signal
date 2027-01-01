@@ -1,0 +1,57 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {parseVailForecast,fetchSnowReports} from '../worker/snow.js';
+import {compareResortAdvisory} from '../worker/resort-commentary-advisory.js';
+import {captureResortHour,latestResortHour} from '../worker/ski-day.js';
+import {database} from './database.mjs';
+import {page} from './page-harness.mjs';
+const source='https://www.northstarcalifornia.com/the-mountain/mountain-conditions/snow-and-weather-report.aspx';
+const first={slot:'2027-01-01T07:00:00Z',checkedAt:'2027-01-01T07:08:00Z',lifts:[]};
+const next={slot:'2027-01-01T08:00:00Z',checkedAt:'2027-01-01T08:08:00Z',lifts:[]};
+const note=(heading='Thursday, December 31, 2026',names='Arrow Express, Backside Express, Big Springs Gondola, Comstock Express, Highlands Gondola, Martis Camp Express, Rendezvous Triple, Tahoe Zephyr Express, The Big Easy Quad, Village Express, and Vista Express',carpets=true)=>'<div class="resort_commentary__body"><p>Our Mountain Operations teams are actively working to clear lifts, downed trees, and trails for the safety of our guests, alongside ongoing avalanche control work. Expect delays, wind holds, and dynamic openings throughout the day—check Epic Mix Alerts.</p><h3>Weather &amp; Snowfall</h3><p>'+heading+'</p><p>Snowfall in the past 12 hours: 10 inches (17 inches at the summit and 12 inches at mid-mountain)</p><p>Snowfall in the past 24 hour: 23 inches</p><h3>Mountain Operations &amp; Terrain</h3><p>Opening &amp; Status: Terrain and lift openings are provisional and storm-dependent, with frontside priorities (such as Big Springs Gondola, Vista, Arrow, and Comstock) targeted first as safety work clears.</p><p>Scheduled / Featured Lifts (when cleared): '+names+'.</p><p>Learning Terrain: '+(carpets?'No Carpets will be open today for learning terrain.':'Check the lift page.')+'</p><p>Terrain Parks: Closed while crews dig out and rebuild features after the storm.</p><h3>Snow Conditions &amp; Weather Forecast</h3><p>Today: Heavy snow.</p><h3>Village Events &amp; Holiday Programming</h3></div>';
+const parse=(text=note(),receipt=next)=>parseVailForecast(text,new Date(receipt.checkedAt),'northstar');
+const row=(receipt,html=note())=>{const forecast=parse(html,receipt);return {id:'northstar',source,issuedAt:'2026-12-31T14:25:00Z',observedAt:receipt.checkedAt,stations:[{name:'Stake',last24:'17'}],forecast,resortAdvisory:forecast.advisory,writtenCheck:forecast.writtenCheck}};
+test('Northstar direct Dec 31 source plan is calendar evidence, not an actual lift, terrain or warning observation',()=>{
+ const a=parse().advisory;
+ assert.equal(a.issuedAt,null);assert.equal(a.reportDate,'2026-12-31');assert.equal(a.previousDay,true);
+ assert.deepEqual(a.priorityLifts,['Arrow','Big Springs Gondola','Comstock','Vista']);assert.equal(a.scheduledLifts.length,11);
+ assert.equal(a.learningCarpetsClosed,true);assert.equal(a.terrainParksClosed,true);
+ assert.equal(a.undatedAvalancheWork,true);assert.equal(a.undatedWindHoldRisk,true);
+ assert.equal(a.provisionalOpenings,true);assert.equal(a.forecastWind,undefined);assert.equal(parse().narrative,null);
+ for(const html of [note('Wednesday, December 31, 2026'),note('Saturday, January 2, 2027'),note().replace('resort_commentary__body','external'),'<script>'+note()+'</script>',note()+note()])assert.equal(parse(html).advisory,undefined);
+ assert.equal(parse(note(undefined,'Arrow Express, Arrow Express')).advisory.scheduledLifts,undefined);
+ assert.equal(parse(note().replace('are provisional','are not provisional')).advisory.scheduledLifts,undefined);
+ assert.equal(parse(note().replace('No Carpets will be open','Carpets will be open')).advisory.learningCarpetsClosed,undefined);
+});
+test('Northstar note survives the failed numeric widget; never used as measured snowfall or raw operations',async t=>{
+ t.mock.timers.enable({apis:['Date'],now:Date.parse(next.checkedAt)});
+ const d=await fetchSnowReports(async u=>{if(u===source)return note();throw Error('unavailable')});
+ const r=d.reports.find(x=>x.id==='northstar');
+ assert.equal(r.unavailable,true);assert.deepEqual(r.stations,[]);assert.equal(r.forecast.advisory.scheduledLifts.length,11);assert.equal(r.writtenSnow.last24,'23');
+});
+test('calendar comparisons use exact source/date, not clock speculation or lift reopening on removed plan',()=>{
+ const a=row(first),b=row(next,note(undefined,'Arrow Express, Big Springs Gondola',false));
+ const comparison=compareResortAdvisory('northstar',b,a,next,first,true);
+ assert.equal(comparison.state,'same-report-date-differs');
+ assert.deepEqual(comparison.changes.map(x=>[x.field,x.kind]),[['scheduledLifts','same-report-date-differs'],['learningCarpetsClosed','no-longer-stated']]);
+ assert.equal(comparison.changes[1].to,null);
+ const reorder=row(next,note(undefined,parse().advisory.scheduledLifts.slice().reverse().join(', ')));
+ assert.equal(compareResortAdvisory('northstar',reorder,a,next,first,true).state,'same-published-facts');
+ assert.equal(compareResortAdvisory('northstar',row(next,note('Wednesday, December 30, 2026')),a,next,first,true).state,'older-report-date');
+ assert.equal(compareResortAdvisory('northstar',{...b,source:'https://example.com'},a,next,first,true).state,'current-note-unverified');
+ assert.equal(compareResortAdvisory('northstar',{...b,resortAdvisory:{...b.resortAdvisory,checkedAt:first.checkedAt}},a,next,first,true).state,'current-note-unverified');
+});
+test('adjacent-hour Northstar archive and browser separately show prior-day conditional plan and date-unverified page preface',async()=>{
+ const a=row(first),b=row(next,note(undefined,'Arrow Express, Big Springs Gondola',false));
+ const db=database(),load=r=>({reports:[r],retrievedAt:r.observedAt});
+ await captureResortHour(db,()=>load(a),()=>null,Date.parse(first.checkedAt),()=>Date.parse(first.checkedAt));
+ await captureResortHour(db,()=>load(b),()=>null,Date.parse(next.checkedAt),()=>Date.parse(next.checkedAt));
+ const r=await latestResortHour(db,true);assert.equal(r.snow.find(x=>x.id==='northstar').resortAdvisory.scheduledLifts.length,2);
+ assert.equal(r.comparison.rows.find(x=>x.id==='northstar').resortAdvisoryComparison.state,'same-report-date-differs');assert.equal(r.comparison.changes,0);
+ const p=page({now:next.checkedAt});await p.settle();
+ const html=p.run('wxHourlyResortAdvisory('+JSON.stringify(r)+',true)');
+ assert.match(html,/Northstar operations and terrain note/);assert.match(html,/Prior-day or earlier note/);assert.match(html,/publication time unverified/);assert.match(html,/Conditional lift list · 2 named/);
+ assert.match(html,/date unverified/);assert.match(html,/not a cancellation or clearance/);assert.match(html,/Not a current lift or terrain status/);
+ const rendered=p.run('resortForecastMarkup('+JSON.stringify(a)+')');
+ assert.match(rendered,/Conditional lift list · 11 named/);assert.match(rendered,/Learning carpets planned closed/);assert.match(rendered,/priorities/i);
+});
