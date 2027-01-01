@@ -1192,3 +1192,23 @@ test('Nevada list access failures remain prominent while independent signs and t
  assert.match(section,/No latest segment listing. Current restrictions are unknown/);
  assert.doesNotMatch(section,/Recently updated segments ·/);
 });
+
+test('supplemental NV-88 known extent is verified only by the exact currently listed approach, never a renamed or retained identity',async t=>{
+ t.mock.method(Date,'now',()=>now);
+ const sr={id:79546,area:'Reno',roadway:'SR-88',description:'From California border to US-395',lastUpdated:pt,primaryCondition:'No Restrictions',direction:'Both',stale:false};
+ const DB=database();
+ const reported=await fetchNVEvidence(mock([sr],[],[]),DB,now);
+ assert.equal(reported.groups.length,6);
+ assert.equal(reported.approach88.knownStretches,1);
+ assert.deepEqual(reported.approach88.missingStretches,[]);
+ assert.equal(reported.approach88.inventoryCoverage.listedCurrent,1);
+ assert.equal(roadSnapshot([],{points:[]},{incidents:[]},reported).coverage.approach88.restrictionsVerified,true);
+ const renamed=await fetchNVEvidence(mock([{...sr,id:79547,description:'From California border to US-395 (changed extent)'}],[],[]),null,now);
+ assert.deepEqual(renamed.approach88.missingStretches,[sr.description]);
+ assert.equal(roadSnapshot([],{points:[]},{incidents:[]},renamed).coverage.approach88.restrictionsVerified,false);
+ const absent=await fetchNVEvidence(mock([],[],[]),DB,now+60000);
+ assert.deepEqual(absent.approach88.missingStretches,[sr.description]);
+ assert.equal(absent.approach88.inventoryCoverage.listed,0);
+ assert.equal(absent.approach88.inventoryCoverage.retained,1);
+ assert.equal(roadSnapshot([],{points:[]},{incidents:[]},absent).coverage.approach88.restrictionsVerified,false);
+});

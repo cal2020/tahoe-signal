@@ -25,6 +25,9 @@ const nvKnownStretches={
   "From Mogul, Nevada (Exit 7) to Robb Dr (Exit 9)",
   "From Robb Dr (Exit 9) to Keystone Ave (Exit 12)"
  ],
+ "SR-88": [
+  "From California border to US-395"
+ ],
  "SR-207": [
   "From Dagget Pass Chain-Up Area to Mile Marker DO-7",
   "From Mile Marker DO-7 to SR-206",
