@@ -66,3 +66,6 @@ jobs:
       - name: Independently compare official regional avalanche listing, scope and valid clocks
         if: ${{ always() && github.event_name != 'pull_request' }}
         run: node scripts/live-avalanche-agreement.mjs
+      - name: Inspect documented NDOT NDEX public distribution interface (discovery only)
+        if: ${{ always() && github.event_name != 'pull_request' }}
+        run: node scripts/check-ndex-public-interface.mjs
