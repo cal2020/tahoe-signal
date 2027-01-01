@@ -370,13 +370,13 @@ test('elapsed forecast advances after resort reports and retains a separate stor
  const render=(station,t=19)=>app.run(`(()=>{const grid=wxState.data.reports[0];return wxExpectedSoFar({grid,station:${JSON.stringify(station)},snow:{issuedAt:'${at(t)}'}},wxOriginal(grid))})()`);
  const daily=render({last24:5});
  assert.match(daily,/2″.*Check time/);assert.doesNotMatch(daily,/At resort report/);
- assert.match(render({storm:0}),/2″.*Check time.*1″.*At resort report.*before report/);
+ assert.match(render({storm:0}),/2″.*Check time.*1″.*At resort report publication.*measurement window may differ.*before report/);
  assert.match(render({storm:'3–5'},14),/2″.*no complete archived interval/);
  assert.match(render({storm:2},25),/same complete interval/);
  assert.doesNotMatch(render({storm:2},28),/At resort report/);
 });
 
-test('opening issue sibling survives rotation and later dated forecasts stay separate from original',async()=>{
+test('opening issue sibling survives rotation but different warnings and later issues stay separate from the original score',async()=>{
  const db=database(),active={...warning,expires:at(36)};
  const first=await fetchForecastBand(db,feed(0,1,[active]),'upper',now);
  const record=first.reports[0].history[0],scope='forecast:'+record.id+':upper:'+record.key+':';
@@ -389,7 +389,8 @@ test('opening issue sibling survives rotation and later dated forecasts stay sep
  const r=(await fetchForecastBand(db,feed(26,4,[active]),'upper',now+26*hour)).reports[0];
  const app=page({now:at(26)});await app.settle();
  const show=grid=>app.run(`(()=>{const grid=${JSON.stringify(grid)};return wxExpectedSoFar({grid},wxOriginal(grid))})()`);
- assert.match(show(r),/1″.*Original issue/);
+ assert.match(show(r),/Original total to date unavailable.*Different warning or warning window.*not the original storm score.*1″/);
+ assert.doesNotMatch(show(r),/1″.*Original issue/);
  const without={...r,history:r.history.filter(h=>h.eventId!=='another')};
  assert.match(show(without),/Original total to date unavailable.*Separate pre-storm forecast.*4″/);
  const noEarly={...without,history:without.history.filter(h=>h.issue!==at(1))};
@@ -413,14 +414,14 @@ test('unrounded opening grid recovers a lost interval index only with a complete
  assert.equal(recovered.windows.find(w=>w.end===at(24)).inches,0.3);
 });
 
-test('Kirkwood legacy day minus exact prior advisory plus adjacent day uses one issue only',async()=>{
+test('Kirkwood legacy day minus prior advisory is separate same-issue context, never the original score',async()=>{
  const app=page({now:at(75)});await app.settle();
  const period=(a,b,inches)=>({start:at(a),end:at(b),inches});
  const full=period(18,114,119.7),base={id:'kirkwood',key:'STO/91/62/8583',band:'upper',issue:at(3),original:full,start:full.start,end:full.end,eventId:'storm',windows:[full,period(12,36,11.4),period(36,60,44.4),period(60,84,38.3)]};
  const advisory={...base,eventId:'advisory',original:null,windows:[period(12,18,1.9)]};
- const run=history=>app.run(`(()=>{const r={id:'kirkwood',band:'upper',office:'STO',x:91,y:62,gridElevationFt:8583,history:${JSON.stringify(history)}};const w=wxOriginalElapsed(r,r.history[0],Date.now());return w&&{...w,html:wxWindowCell(r,w)}})()`);
+ const run=history=>app.run(`(()=>{const r={id:'kirkwood',band:'upper',office:'STO',x:91,y:62,gridElevationFt:8583,history:${JSON.stringify(history)}};const w=wxOtherWarningElapsed(r,r.history[0],Date.now());return w&&{...w,html:wxWindowCell(r,w),strict:wxOriginalElapsed(r,r.history[0],Date.now())}})()`);
  const result=run([base,advisory]);
- assert.equal(result.inches,53.9);assert.equal(result.end,at(60));
+ assert.equal(result.inches,53.9);assert.equal(result.end,at(60));assert.equal(result.strict,null);
  assert.match(result.html,/≈ 53.9″.*Subtract before onset.*±0.15″/);
  for(const change of [{issue:at(4)},{key:'STO/91/63/8268'},{windows:[period(13,18,1.9)]},{windows:[period(12,18,1.9),period(12,18,2)]}])assert.equal(run([base,{...advisory,...change}]),null);
  assert.equal(run([{...base,windows:[full,period(12,36,11.4),period(37,60,44.4)]},advisory]).inches,9.5);
@@ -432,7 +433,7 @@ test('elapsed forecast can subtract a contiguous original suffix, never a later 
  const full=period(18,114,119.7);
  const original={id:'kirkwood',key:'STO/91/62/8583',band:'upper',issue:at(3),original:full,start:full.start,end:full.end,eventId:'storm',windows:[full]};
  const run=(windows,change={},cut=75)=>app.run(`(()=>{
-  const r={id:'kirkwood',band:'upper',office:'STO',x:91,y:62,gridElevationFt:8583,history:${JSON.stringify([original,{...original,eventId:'other',original:null,windows,...change}])}};
+  const r={id:'kirkwood',band:'upper',office:'STO',x:91,y:62,gridElevationFt:8583,history:${JSON.stringify([original,{...original,original:null,windows,...change}])}};
   const w=wxOriginalElapsed(r,r.history[0],Date.parse('${at(cut)}'));return w&&{...w,html:wxWindowCell(r,w)};
  })()`);
  const tail=period(60,114,65.8);
@@ -442,7 +443,10 @@ test('elapsed forecast can subtract a contiguous original suffix, never a later 
  assert.equal(run([tail],{},60).inches,53.9);
  assert.equal(run([tail],{},59),null);
  assert.equal(run([tail],{},115).inches,119.7);
- for(const change of [{issue:at(4)},{id:'rose'},{band:'base'},{key:'STO/91/62/8200'}])assert.equal(run([tail],change),null);
+ assert.equal(run([tail],{eventId:'other'},115).inches,119.7);
+ assert.equal(run([tail],{eventId:null}),null);
+ assert.equal(run([period(18,114,120)],{eventId:'other'},115),null);
+ for(const change of [{issue:at(4)},{id:'rose'},{band:'base'},{key:'STO/91/62/8200'},{eventId:'other'},{end:at(115)},{start:at(17)}])assert.equal(run([tail],change),null);
  const split=run([period(84,114,27.5),period(60,84,38.3)]);
  assert.equal(split.inches,53.9);assert.match(split.html,/±0.15″/);
  assert.equal(run([period(84,114,27.5),period(60,83,38.3)]),null);

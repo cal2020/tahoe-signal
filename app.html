@@ -8244,23 +8244,40 @@ function wxJoinForecastWindows(entries,original,cutoff){
  if(best.parts.length===1)return {window:best.parts[0]};
  return {window:{...best,start:full.start,end:new Date(latest).toISOString()}};
 }
+function wxSameOriginalEvent(entry,original){
+ return !!original.eventId&&entry.eventId===original.eventId&&Date.parse(entry.start)===Date.parse(original.original.start)&&Date.parse(entry.end)===Date.parse(original.original.end);
+}
+function wxOriginalIssueEntries(r,original){
+ return wxEntries(r).filter(e=>e.key===wxGridKey(r)&&e.id===r.id&&(e.band||'upper')===(r.band||'upper')&&Date.parse(e.issue)===Date.parse(original.issue));
+}
 function wxElapsedAssessment(r,original,cutoff){
  if(!original||!Number.isFinite(cutoff)||original.original.disputed||cutoff<Date.parse(original.original.start))return {};
- // The same grid issue can also have exact windows saved under another alert.
- const entries=wxEntries(r).filter(e=>e.key===wxGridKey(r)&&e.id===r.id&&Date.parse(e.issue)===Date.parse(original.issue));
- return wxJoinForecastWindows(entries,original,cutoff);
+ const entries=wxOriginalIssueEntries(r,original);
+ // Same grid/issue amounts cannot disagree merely because the warning ID
+ // changed. But only the original event/window can establish its score.
+ if(wxJoinForecastWindows(entries,original,cutoff).conflict)return {conflict:true};
+ if(!original.eventId)return {};
+ return wxJoinForecastWindows(entries.filter(e=>wxSameOriginalEvent(e,original)),original,cutoff);
 }
 function wxOriginalElapsed(r,original,cutoff){
  return wxElapsedAssessment(r,original,cutoff).window||null;
 }
+function wxOtherWarningElapsed(r,original,cutoff){
+ if(!original?.eventId||original.original.disputed||!Number.isFinite(cutoff))return null;
+ const entries=wxOriginalIssueEntries(r,original).filter(e=>e.eventId&&Number.isFinite(Date.parse(e.start))&&Date.parse(e.end)>Date.parse(e.start));
+ if(!entries.some(e=>!wxSameOriginalEvent(e,original)))return null;
+ const {window,conflict}=wxJoinForecastWindows(entries,original,cutoff);
+ if(conflict||!window)return null;
+ const exact=wxOriginalElapsed(r,original,cutoff);
+ return !exact||Date.parse(window.end)>Date.parse(exact.end)?window:null;
+}
 function wxEarlierForecastPeriod(r,original,cutoff){
  const start=Date.parse(original.start),end=Date.parse(original.end);
- const entries=wxEntries(r).filter(e=>e.key===wxGridKey(r)&&e.id===r.id);
+ const entries=wxEntries(r).filter(e=>e.key===wxGridKey(r)&&e.id===r.id&&(e.band||'upper')===(r.band||'upper')&&wxSameOriginalEvent(e,original));
  const candidates=[];
  for(const e of entries){
   const issue=Date.parse(e.issue);
   if(!(issue>=Date.parse(original.issue)&&issue<=start))continue;
-  if(issue!==Date.parse(original.issue)&&(e.eventId!==original.eventId||e.start!==original.start||e.end!==original.end))continue;
   for(const w of e.windows||[]){
    if(!wxNumber(w)||Date.parse(w.start)<start||Date.parse(w.end)>Math.min(end,cutoff))continue;
    if(wxIssueWindowValues(entries,e.issue,w).length!==1)continue;
@@ -8284,14 +8301,16 @@ function wxExpectedSoFar(c,original){
  if(conflict)return wxSmall('Original forecast intervals conflict · total to date unavailable','wx-flag')+asOf;
  if(!w){
   const separate=original.original.disputed?'':wxEarlierForecastPeriod(r,original,cutoff);
-  return wxSmall(original.original.disputed?'Original issue disputed':separate?'Original total to date unavailable':'Original within-storm amounts not archived','wx-faded')+asOf+separate;
+  const context=original.original.disputed?null:wxOtherWarningElapsed(r,original,cutoff);
+  const contextHtml=context?'<details><summary>Separate same-issue forecast context</summary>'+wxSmall('Different warning or warning window · not the original storm score')+wxWindowCell(r,context,'Same grid and issue · '+wxTime(original.issue),false)+'</details>':'';
+  return wxSmall(original.original.disputed?'Original issue disputed':separate||context?'Original total to date unavailable':'Original within-storm amounts not archived','wx-faded')+asOf+separate+contextHtml;
  }
  const current=wxWindowCell(r,w,'Original issue · '+wxTime(original.issue),false)+asOf+(Date.parse(w.end)<cutoff?wxSmall('Through last complete archived interval; later hours excluded'):'');
  // A 24h-only widget must never freeze the elapsed forecast at its issue time.
  // Keep an earlier storm-report cutoff separately, without interpolating.
  if(c.missing||!(pastSnowRange(c.station?.storm)||snowQualifier(c.station?.storm))||!(report>=start&&report<cutoff))return current;
  const earlier=wxOriginalElapsed(r,original,report);
- const label='At resort report · '+dateTime(c.snow.issuedAt);
+ const label='At resort report publication · '+dateTime(c.snow.issuedAt)+' · measurement window may differ';
  if(!earlier)return current+wxSmall(label+' · no complete archived interval');
  if(earlier.end===w.end)return current+wxSmall(label+' · same complete interval');
  return current+wxWindowCell(r,earlier,label,false)+(Date.parse(earlier.end)<report?wxSmall('Through last complete interval before report'):'');
