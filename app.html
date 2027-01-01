@@ -448,7 +448,10 @@ html{scroll-padding-top:145px}
 .wx-shared-disclosure,.wx-elevation-disclosure{border:1px solid #dce7dc;border-radius:10px;padding:0 12px;margin:10px 0;background:#fafcf9;min-width:0}
 .wx-table.wx-scorecard .wx-storm-aux{border-top:1px solid #b2cfbd;margin-top:10px;padding-top:8px}
 .wx-table.wx-scorecard .wx-storm-aux .wx-value{font-size:1.15rem;color:#345d49}
-.wx-table.wx-scorecard .wx-storm-aux small:first-child{font-weight:650}
+.wx-table.wx-scorecard .wx-storm-aux .wx-snow-window{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,48%);gap:2px 8px;align-items:baseline;padding:4px 0}
+.wx-table.wx-scorecard .wx-storm-aux .wx-snow-window>small:first-child{font-weight:650}
+.wx-table.wx-scorecard .wx-storm-aux .wx-snow-window>:nth-child(2){text-align:right;overflow-wrap:anywhere}
+.wx-table.wx-scorecard .wx-storm-aux .wx-snow-window>small:nth-child(n+3){grid-column:1/-1}
 @media(min-width:1101px){.wx-table.wx-scorecard td[data-label="Next 24h"],.wx-table.wx-scorecard td[data-label="Days 3–7"]{grid-column:span 2}}
 .wx-table.wx-scorecard td[data-label="Measured storm"]>small:first-child,.wx-table.wx-scorecard td[data-label="Remaining forecast"]>small:first-child{font-weight:650}
 .wx-window-caution{margin:10px 0 16px;font-size:.875rem;line-height:1.45;color:#40594e}
@@ -6161,7 +6164,9 @@ function wxMeasured(c,key,includeHistory=false,exact=false){
  if(revision.length)return '<strong class="wx-flag">'+(previous?'Prior disputed':'Disputed')+'</strong><small class="wx-flag"><strong>⚠ Snow reports differ</strong> · '+(revision.some(d=>d.alternateSource)?'alternate report ':'earlier ')+revision.map(d=>wxInches(d.earlier)).filter((v,i,a)=>a.indexOf(v)===i).join(' / ')+' vs '+(revision.some(d=>d.alternateSource)?'selected report ':'latest ')+wxInches(revision[0].latest)+' · same report time; neither confirmed</small>'+pageNote;
  if(measurementKey==='overnight'&&wxNightReset(c.id,c.station,c.old))return wxSmall('Awaiting update','wx-older');
  const v=c.station?.[measurementKey];
- if(snowFieldStatus(c.station,measurementKey)==='error')return wxSmall('Invalid measurement · unverified','wx-faded')+pageNote;
+ const fieldStatus=snowFieldStatus(c.station,measurementKey);
+ if(fieldStatus==='disputed')return '<strong class="wx-flag">'+(previous?'Prior disputed':'Disputed')+'</strong>'+pageNote;
+ if(fieldStatus==='error')return wxSmall('Invalid measurement · unverified','wx-faded')+pageNote;
  if(!pastSnowRange(v)&&!snowQualifier(v))return wxSmall(v==null||v===''?'Not published':'Unverified','wx-faded')+pageNote;
  const difference=c.id==='northstar'&&c.snow?.writtenSnow?.differences?.find(d=>d.field===key&&(!d.widgetStation||d.widgetStation===c.station?.name));
  const nd=c.id==='northstar'&&c.snow?.writtenSnow?.narrativeDifferences?.find(d=>d.field===key&&(!d.widgetStation||d.widgetStation===c.station?.name));
@@ -6445,11 +6450,17 @@ function wxStormReport(c){
  const when=!c.missing&&Number.isFinite(sourceAt)&&sourceAt<=now+300000?wxTime(c.snow.issuedAt):'';
  const station=wxSmall(c.station?.name)+wxSmall(c.station?.elevationFt!=null?c.station.elevationFt+' ft measurement station':'');
  const stamp=wxSmall(when?'Resort report · '+when+(c.old?' · older report':''):'');
- const measured=wxMeasured(c,'storm',true);
- const blocks=when?wxSmall('Separate 24h report · '+when+(c.old||c.before?' · older report':''))+wxMeasured(c,'last24',true)+(pastSnowRange(c.station?.last48)?wxSmall('Separate 48h report')+wxMeasured(c,'last48',true):''):'';
- const hasStorm=!!pastSnowRange(c.station?.storm)||!!snowQualifier(c.station?.storm)||c.station?.storm==='Disputed'||!!c.station&&snowRevisionFacts(c.snow).some(d=>d.stationKey===snowStationKey(c.station)&&d.field==='storm');
- const unwindowed=c.station?.newSnow!=null?wxSmall('New snow · period unspecified · '+when)+wxMeasured(c,'newSnow',true):'';
- const report=hasStorm?measured+stamp+station+wxSmall('Resort period may differ'):wxSmall('Storm total unavailable')+station+((blocks||unwindowed)?'<div class="wx-storm-aux">'+blocks+unwindowed+'</div>':'');
+ // Every published accumulation has its own reporting window. A storm
+ // total must never hide shorter observations or absorb unwindowed snow.
+ const revisions=c.station?snowRevisionFacts(c.snow).filter(d=>d.stationKey===snowStationKey(c.station)):[];
+ const published=key=>snowFieldStatus(c.station,key)!=='missing'||revisions.some(d=>d.field===key)||
+  !!c.snow?.writtenSnow?.differences?.some(d=>d.reason==='conflict'&&d.field===key&&d.widgetStation===c.station?.name&&d.widgetIssuedAt===c.snow.issuedAt);
+ const measured=key=>wxMeasured(c,key,true,true);
+ const row=(key,label)=>'<div class="wx-snow-window">'+wxSmall(label)+measured(key)+'</div>';
+ const windows=[['last24','Separate 24h report'],['last48','Separate 48h report'],['overnight','Overnight'],['sinceLiftsClosed','Since lifts closed'],['newSnow','New snow · period unspecified']];
+ const blocks=when?windows.filter(([key])=>key==='last24'||published(key)).map(([key,label])=>row(key,label)).join(''):'';
+ const report=(published('storm')?measured('storm')+stamp+station+wxSmall('Resort period may differ'):wxSmall('Storm total unavailable')+station+stamp)+
+  (blocks?'<div class="wx-storm-aux">'+blocks+'</div>':'');
  // A missing weather alert must not erase independently reported snow.
  // Disassociate (don't suppress) a prior/future/unmatched observation.
  let note='';

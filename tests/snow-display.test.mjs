@@ -163,6 +163,31 @@ test('alert feed outage retains independently dated 24h and unwindowed new snow 
  snap(a,[{id:'heavenly',issuedAt,stations:[{name:'Resort stake',last24:'17'}]},{id:'rose',issuedAt,stations:[{name:'Resort',newSnow:'26–28'}]}]);
  brief(a,[{id:'heavenly',issuedAt,alertsUnavailable:true},{id:'rose',issuedAt,alertsUnavailable:true}]);
  const heavenly=words(a.run("wxStormReport(wxInfo('heavenly'))")),rose=words(a.run("wxStormReport(wxInfo('rose'))"));
- assert.match(heavenly,/Storm total unavailable Resort stake Separate 24h report.*17″.*NWS alerts unavailable/);
+ assert.match(heavenly,/Storm total unavailable Resort stake Resort report.*Separate 24h report.*17″.*NWS alerts unavailable/);
  assert.match(rose,/Storm total unavailable.*New snow · period unspecified.*26–28″.*NWS alerts unavailable/);
+});
+
+
+test('storm scorecard retains each published snowfall window even when storm total exists',async()=>{
+ const a=await setup();
+ snap(a,[{id:'kirkwood',issuedAt,stations:[{name:'Named stake',elevationFt:8000,storm:'44',last24:'17',last48:'Trace',overnight:'0',sinceLiftsClosed:'<0.5',newSnow:'26–28'}]}]);
+ brief(a,[{id:'kirkwood',issuedAt,alertsUnavailable:true}]);
+ const html=a.run("wxStormReport(wxInfo('kirkwood'))"),report=words(html);
+ assert.match(report,/44″ Resort report.*Named stake 8000 ft measurement station/);
+ assert.match(report,/Separate 24h report 17″ Separate 48h report Trace Overnight 0″ Since lifts closed &lt;0.5″ New snow · period unspecified 26–28″/);
+ assert.match(report,/NWS alerts unavailable/);
+ assert.equal((html.match(/class="wx-snow-window"/g)||[]).length,5);
+ assert.doesNotMatch(report,/Since close/);
+});
+test('storm scorecard keeps disputed, invalid and missing amounts distinct and does not assign unwindowed snow to 24h',async()=>{
+ const a=await setup();
+ snap(a,[{id:'rose',issuedAt,stations:[{name:'Resort',storm:'53–58',last48:'Disputed',overnight:'invalid',newSnow:'26–28'}]}]);
+ brief(a,[{id:'rose',issuedAt,alertsUnavailable:true}]);
+ const report=words(a.run("wxStormReport(wxInfo('rose'))"));
+ assert.match(report,/53–58″ Resort report.*Separate 24h report Not published Separate 48h report Disputed Overnight Invalid measurement · unverified New snow · period unspecified 26–28″/);
+ assert.doesNotMatch(report,/Since lifts closed/);
+ a.run("snowSnapshot.reports[0].issuedAt=null");
+ const unverified=words(a.run("wxStormReport(wxInfo('rose'))"));
+ assert.match(unverified,/Resort storm report unavailable/);
+ assert.doesNotMatch(unverified,/53–58″|26–28″/);
 });
