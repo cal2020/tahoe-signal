@@ -25,7 +25,14 @@ test('Today and Weather headlines use only valid unexpired forecast periods',asy
  assert.match(p.elements.get('snowNote').textContent,/Current NWS forecast unverified/);
  assert.match(p.elements.get('weatherOutlook').innerHTML,/Current local forecast unverified/);
  assert.doesNotMatch(p.elements.get('weatherOutlook').innerHTML,/No snow in the available|Next snow:/);
+ assert.match(p.elements.get('weatherOutlook').innerHTML,/Last forecast reference · not current/);
  await p.settle();
+ assert.equal(p.run('state.weather.periods.length'),2);
+ assert.equal(p.run('state.weather.unavailable'),true);
+ assert.equal(p.run('state.weather.updated'),weather.updated);
+ assert.equal(p.run('state.weather.retrievedAt'),weather.retrievedAt);
+ assert.match(p.elements.get('weatherOutlook').innerHTML,/Last forecast reference · not current/);
+ assert.equal(p.elements.get('weatherTemp').textContent,'—°');
 });
 
 test('weather view rejects stale, missing, future-dated and offline receipts without substituting a city forecast for focused mountain',async()=>{
