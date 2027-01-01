@@ -40,6 +40,9 @@ jobs:
       - name: Independently compare Reno–Mt. Rose corridor NWS reference forecasts
         if: ${{ always() && github.event_name != 'pull_request' }}
         run: node scripts/live-rose-route-agreement.mjs
+      - name: Compare exact built candidate with independent four-point Mt. Rose corridor weather
+        if: ${{ always() && github.event_name != 'pull_request' }}
+        run: node scripts/check-candidate.mjs --corridor-only
       - name: Compare exact built candidate with independent seven-day NWS grid and weather fields
         if: ${{ always() && github.event_name != 'pull_request' }}
         run: node scripts/check-candidate.mjs --forecast-only

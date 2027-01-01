@@ -38,3 +38,31 @@ test('candidate resort profile keeps numeric snow and named operations as separa
  assert.ok(calls.includes('/api/snow')&&calls.includes('/api/lift-terrain'));assert.ok(calls.every(p=>['/api/version','/api/snow','/api/lift-terrain'].includes(p)));assert.ok(reads.length>0);assert.ok(reads.every(h=>/kirkwood|skiheavenly|northstarcalifornia|palisadestahoe|mtnfeed|skirose/.test(h)));
  calls.length=0;reads.length=0;const wrong=await check('ffffffffffff');assert.equal(wrong.status,'candidate-build-unverified');assert.equal(wrong.total,2);assert.deepEqual(calls,['/api/version']);assert.deepEqual(reads,[]);
 });
+
+test('candidate corridor profile proves four exact independent reference points with separate hourly and raw issue clocks',async()=>{
+ const {fetchReturnWeather}=await import('../worker/pass-weather.js');
+ const urls=[],appCalls=[],points=[
+  ['39.4498,-119.7766',46,102],['39.3379,-119.8616',42,98],['39.3280,-119.8850',41,98],['39.3116,-119.8998',40,97]
+ ],issue=iso(now-hour),rawIssue=iso(now-2*hour),from=iso(now),to=iso(now+hour);
+ const source=u=>{
+  const p=new URL(u);
+  if(p.pathname.startsWith('/points/')){
+   const row=points.find(x=>p.pathname.endsWith(x[0]));assert.ok(row);return {properties:{gridId:'REV',gridX:row[1],gridY:row[2]}};
+  }
+  if(p.pathname.startsWith('/alerts/'))return {features:[]};
+  const row=points.find(x=>p.pathname.includes('/REV/'+x[1]+','+x[2]));assert.ok(row);
+  if(p.pathname.endsWith('/forecast/hourly'))return {properties:{updateTime:issue,elevation:{unitCode:'wmoUnit:ft',value:8500},periods:[{startTime:from,endTime:to,temperature:28,temperatureUnit:'F',isDaytime:false,shortForecast:'Snow',windDirection:'SW',windSpeed:'10 mph',probabilityOfPrecipitation:{unitCode:'wmoUnit:percent',value:90}}]}};
+  return {properties:{gridId:'REV',gridX:row[1],gridY:row[2],updateTime:rawIssue,windGust:{uom:'wmoUnit:mi_h-1',values:[{validTime:from+'/PT1H',value:24}]},snowLevel:{uom:'wmoUnit:ft',values:[{validTime:from+'/PT1H',value:4500}]}}};
+ };
+ const payload=await fetchReturnWeather(async u=>source(u),'rose',now);
+ const worker={fetch:async(req,env)=>{
+  assert.deepEqual(env,{});assert.equal(req.method,'GET');const p=new URL(req.url).pathname;appCalls.push(p);
+  if(p==='/api/version')return Response.json({build});
+  assert.equal(p,'/api/return-weather-rose');assert.equal(req.headers.get('cache-control'),'no-cache');return Response.json(payload);
+ }};
+ const check=()=>checkCandidate({worker,sourceFetch:async(u,opts)=>{urls.push(u);assert.equal(opts.cache,'no-store');assert.equal(opts.headers['Cache-Control'],'no-cache');return Response.json(source(u))},clock:()=>now,profile:'corridor',expectedBuild:build});
+ let r=await check();assert.equal(r.status,'candidate-listing-agreement-verified');assert.equal(r.results.roseCorridor.matched,4);assert.equal(r.matched,1);assert.equal(r.total,1);
+ assert.deepEqual(appCalls,['/api/version','/api/return-weather-rose']);assert.equal(new Set(urls).size,16);
+ payload.points[3].gridIssuedAt=iso(now-3*hour);
+ r=await check();assert.equal(r.status,'candidate-listing-agreement-incomplete');assert.equal(r.results.roseCorridor.matched,3);assert.equal(r.results.roseCorridor.results[3].issues.grid.relation,'app-older');
+});
