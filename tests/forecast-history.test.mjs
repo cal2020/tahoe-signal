@@ -766,7 +766,7 @@ test('scheduled check revalidates a genuine rollback and archives only the exact
   reads.push([refresh,format]);return format==='jsonld'?exactGridFixture(1,2)(url):exactGridFixture(0,1)(url);
  },seen,slot);
  assert.deepEqual(reads,[[false,null],[true,'geojson'],[true,'jsonld']]);
- assert.equal(result.gridState,'ok');assert.equal(result.state,'ok');assert.equal(result.issuedAt,at(1));assert.equal(result.olderResponseAt,undefined);
+ assert.equal(result.gridState,'ok');assert.equal(result.warningState,'unavailable','empty alert fixture has no verified zone mapping');assert.equal(result.pointState,'ok');assert.equal(result.state,'partial','a recovered grid must not promote the separate warning coverage');assert.equal(result.issuedAt,at(1));assert.equal(result.olderResponseAt,undefined);
  assert.equal(result.rawGridArchive.issue,at(1));assert.equal(result.rawGridArchive.checkedAt,new Date(seen).toISOString());
  assert.equal(result.gridRepresentationCheck.selected,'jsonld');
  assert.deepEqual(result.gridRepresentationCheck.attempts.map(x=>[x.format,x.issue,x.state]),[['default',at(0),'verified-grid'],['geojson',at(0),'verified-grid'],['jsonld',at(1),'verified-grid']]);
