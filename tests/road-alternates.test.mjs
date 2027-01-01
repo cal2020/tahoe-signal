@@ -201,3 +201,29 @@ test('Carson City Clearview cross-post preserves explicit US-50 westbound closur
  assert.equal(nvSigns('I-580',list(r),now).length,0);
  for(const fields of [{direction:'Northbound'},{message:'US-50 EB CLOSED'},{name:'I-580 SB MM17.7 (N of Clearview)'},{message:'US-50 WB WINTER DRIVING CONDITIONS'}])assert.deepEqual(nvSigns('US-50',list({...r,...fields}),now),[]);
 });
+
+test('Today separates fresh signs, disputed incidents, plans and incomplete segment coverage from current restrictions',async()=>{
+ const p=page({now:new Date(now).toISOString()});await p.settle();
+ const clock=new Date(now).toISOString(),recent=new Date(now-60000).toISOString(),old=new Date(now-7200000).toISOString();
+ const sign={id:'s1',place:'I-80 WB MM11.6',direction:'Westbound',phases:['I-80 CLOSED AT GOLD RANCH EXIT 1'],observedAt:recent};
+ const event={id:'e1',observedAt:recent,location:'State line',direction:'Westbound',lanes:'All lanes blocked',fullClosure:true};
+ const row=(route,status,at=recent,extra={})=>({route,segments:[{status,observedAt:at,segment:route+' segment',...extra}],incidentsAt:clock,incidents:[]});
+ const groups=[{...row('I-80','Chains Required',old),signs:{rows:[sign]}},row('US-50','Chains Required'),{...row('SR-431','No Report'),incidents:[{...event,laneConflict:true,passageUnverified:true}]},{...row('SR-207','No Report'),incidents:[{...event,scheduled:true,starts:new Date(now+3600000).toISOString()}]},row('SR-28','Road Closed'),{...row('I-580','No Report'),incidents:[event]}];
+ const approach88=row('SR-88','Chains Required',old);
+ p.run('supplementalState.nevada={data:'+JSON.stringify({retrievedAt:clock,groups,approach88})+'};renderTodayRoads([])');
+ const banner=p.elements.get('statusBanner').innerHTML;
+ assert.match(banner,/3 of 6 core routes with recent restriction or incident reports/);
+ assert.match(banner,/2 reported closures · 1 with chain reports/);
+ assert.match(banner,/3 Nevada routes have separate caution notices \(1 with posted 511 signs\)/);
+ assert.match(banner,/4 of 6 routes have incomplete current coverage/);
+ assert.match(banner,/These categories can overlap/);
+ assert.match(banner,/Unrestricted passage remains unverified/);
+ assert.match(banner,/Additional Nevada coverage · NV-88 Kirkwood approach · .*unverified|Additional Nevada coverage · NV-88 Kirkwood approach · Earlier chain requirement · current unknown/);
+ assert.doesNotMatch(banner,/verified recent restrictions/);
+ assert.equal(p.elements.get('roadStat').textContent,'3');
+ // Expiring only the sign/incident clocks must not turn old chains into a verified restriction.
+ p.clock.now+=31*60000;
+ p.run('renderTodayRoads([])');
+ assert.notEqual(p.elements.get('roadStat').textContent,'3');
+ assert.doesNotMatch(p.elements.get('statusBanner').innerHTML,/3 of 6 core routes/);
+});
