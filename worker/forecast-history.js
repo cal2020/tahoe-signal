@@ -281,6 +281,32 @@ function discussionComparison(current,prior){
  if(issue===oldIssue&&!same)return {...base,comparison:'same-clock-conflict',previousIssuedAt:prior.issuedAt,previousProductSource:prior.productSource,previousExcerpts:excerptFields(prior)};
  return {...base,comparison:issue===oldIssue?'same-issue':same?'new-issue-same-excerpts':'new-issue-revised-excerpts',previousIssuedAt:prior.issuedAt,previousProductSource:prior.productSource,...(!same?{previousExcerpts:excerptFields(prior)}:{})};
 }
+// Individual, geographically matched snow alerts are distinct from coverage
+// of every warning type. Only explicit source receipts, not an old aggregate
+// "ok" or a count of events, establish a published alert.
+const sweepSnowAlertType=/^(?:winter storm|winter weather|blizzard|snow squall|heavy snow|lake effect snow) (?:warning|advisory|watch)$/i;
+function sweepSnowAlertSource(a){
+ if(/^https:\/\/api\.weather\.gov\/alerts\/urn:oid:[\w.-]+$/.test(a?.source||''))return !a.zone&&!a.office?'CAP':null;
+ if(!['REV','STO'].includes(a?.office)||!(/^[A-Z]{2}Z\d{3}$/).test(a?.zone||''))return null;
+ return a.source==='https://forecast.weather.gov/product.php?site='+a.office+'&issuedby='+a.office+'&product=WSW&format=CI&version=1&glossary=0'?'WSW':null;
+}
+export function currentSweepSnowAlerts(receipt,now=Date.now()){
+ const checked=Date.parse(receipt?.checkedAt);
+ if(!Number.isFinite(checked)||checked>now+60000||now-checked>30*60000||!Array.isArray(receipt.snowAlerts))return [];
+ return receipt.snowAlerts.filter(a=>a?.verified===true&&sweepSnowAlertType.test(a.event)&&sweepSnowAlertSource(a)&&
+  Number.isFinite(Date.parse(a.sent))&&Date.parse(a.sent)<=checked+300000&&
+  Date.parse(a.expires)>Math.max(checked,now)&&Date.parse(a.end)>Math.max(checked,now)&&
+  (a.onset===null||Number.isFinite(Date.parse(a.onset))&&Date.parse(a.onset)<Date.parse(a.end)));
+}
+function captureSweepSnowAlerts(r,checkedAt){
+ const alerts=(r.events||[]).map(e=>e.event).filter(e=>e?.currentVerified===true&&!e.currentConflict).map(e=>({
+  verified:true,event:e.event,id:e.id,source:e.source,sent:e.sent,expires:e.expires,end:e.end,
+  // Unknown original onset must not inherit the remaining forecast boundary.
+  onset:e.bulletinOffice?e.reportedOnset??null:e.startVerified===true?e.start:null,
+  ...(e.bulletinOffice?{zone:e.bulletinZone,office:e.bulletinOffice}:{})
+ }));
+ return currentSweepSnowAlerts({checkedAt,snowAlerts:alerts},Date.parse(checkedAt));
+}
 export async function captureForecastSweep(db,fetchJSON,now=Date.now(),slot=now,fetchText=null){
  const tick=Math.floor(slot/60000),band=forecastBands[tick%3];
  const point=forecastPoints(band)[Math.floor(tick/3)%SNOW_FORECAST_GRIDS.length];
@@ -288,7 +314,7 @@ export async function captureForecastSweep(db,fetchJSON,now=Date.now(),slot=now,
  const office=band==='upper'?discussionRotation[point.id]:null;
  // Independent failure domains: a grid failure cannot skip the discussion.
  const regional=office?stormDiscussion(office,fetchJSON,now):null;
- let result={id:point.id,band,issuedAt:null,events:0,state:'unavailable',gridState:'unavailable',warningState:'unavailable',pointState:'unavailable',pointIssuedAt:null,checkedAt};
+ let result={id:point.id,band,issuedAt:null,events:0,state:'unavailable',gridState:'unavailable',warningState:'unavailable',pointState:'unavailable',pointIssuedAt:null,checkedAt,snowAlerts:[]};
  try{
   const brief=await forecastReadPoints(db,fetchJSON,now,[point],false,fetchText);
   const r=brief.reports[0];
@@ -297,7 +323,7 @@ export async function captureForecastSweep(db,fetchJSON,now=Date.now(),slot=now,
   const gridState=r.gridDisputes?.length?'disputed':!brief.historyAvailable||!forecastCaptures(r).length?'unavailable':r.olderResponseAt?'partial':'ok';
   const warningState=r.alerts?.some(a=>a.scopeConflict)?'disputed':r.alertsUnavailable?'unavailable':'ok';
   const pointState=r.snowRanges.unavailable?'unavailable':'ok';
-  result={...result,issuedAt:r.issuedAt||null,events:r.events.length,gridState,warningState,pointState,pointIssuedAt:r.snowRanges.issuedAt||null,
+  result={...result,issuedAt:r.issuedAt||null,events:r.events.length,gridState,warningState,pointState,pointIssuedAt:r.snowRanges.issuedAt||null,snowAlerts:captureSweepSnowAlerts(r,checkedAt),
    ...(r.textBulletinCheck?{textBulletinCheck:r.textBulletinCheck}:{}),
    ...(r.olderResponseAt?{olderResponseAt:r.olderResponseAt}:{}),
    state:gridState==='disputed'?'disputed':gridState==='unavailable'?'unavailable':[gridState,warningState,pointState].every(s=>s==='ok')?'ok':'partial'};
@@ -335,6 +361,7 @@ export async function latestForecastSweep(db,now=Date.now()){
   });
   return {targets,count:targets.filter(r=>r.state==='ok').length,total:18,
    gridCount:targets.filter(r=>r.gridState==='ok').length,warningCount:targets.filter(r=>r.warningState==='ok').length,pointCount:targets.filter(r=>r.pointState==='ok').length,
+   snowAlertTargetCount:targets.filter(r=>currentSweepSnowAlerts(r,now).length).length,
    discussions,discussionCount:discussions.filter(d=>d.state==='reported').length};
  }catch{return null}
 }

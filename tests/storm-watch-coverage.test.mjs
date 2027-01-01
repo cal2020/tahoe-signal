@@ -154,3 +154,14 @@ test('a latest zero-change poll cannot certify the previous-hour roads; verify e
  const event=receipt();event.hourly.roadHistory.events.push({id:'one',road:'267',observedAt:'2026-12-31T12:50:00Z'});event.hourly.roadHistory.changes=1;event.hourly.roadHistory.rows.find(x=>x.road==='267').changes=1;assert.equal(stormWatchReceiptCoverage(event,now).hourlyRoads.changes,1);assert.equal(stormWatchReceiptCoverage(event,now).status,'receipt-coverage-verified');
  event.hourly.roadHistory.events.push({...event.hourly.roadHistory.events[0]});event.hourly.roadHistory.changes=2;assert.equal(stormWatchReceiptCoverage(event,now).status,'receipt-coverage-incomplete');
 });
+
+test('independent receipt counts only current canonical snow alerts, without certifying all-hazard coverage',()=>{
+ const r=receipt(),a={verified:true,event:'Blizzard Warning',sent:issue,expires:'2026-12-31T14:00:00Z',end:'2027-01-02T12:00:00Z',onset:null,source:'https://api.weather.gov/alerts/urn:oid:2.49.0.1.840.0.fixture.001.1'};
+ r.forecastSweep.targets=r.forecastSweep.targets.map(x=>({...x,state:'partial',gridState:'ok',warningState:'disputed',pointState:'ok',pointIssuedAt:issue}));
+ r.forecastSweep.targets[0].snowAlerts=[a];
+ r.forecastSweep.targets[1].snowAlerts=[{...a,expires:issue}];
+ r.forecastSweep.targets[2].snowAlerts=[{...a,source:'https://example.test'}];
+ r.forecastSweep.targets[3].snowAlerts=[{...a,source:'https://forecast.weather.gov/product.php?site=REV&issuedby=REV&product=WSW&format=CI&version=1&glossary=0',zone:'NVZ002',office:'REV'}];
+ const d=stormWatchReceiptCoverage(r,now);assert.equal(d.snowAlertTargets,2);assert.equal(d.forecastCoverage.warnings,0);assert.equal(d.status,'receipt-coverage-incomplete');
+ assert.doesNotMatch(JSON.stringify(d),/fixture.001.1|example.test/);
+});
