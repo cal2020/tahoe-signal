@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {withOperatingAccess} from '../worker/ski-day.js';
+import {pushSnapshot} from '../worker/push.js';
 import {database} from './database.mjs';
 import {page,plain} from './page-harness.mjs';
 import worker from '../worker/index.js';
@@ -52,6 +54,26 @@ test('Kirkwood review preserves source, timestamp and lift scope with or without
  assert.doesNotMatch(a.run('facebookHighlights()'),/Sunrise/);
  assert.match(a.run('operationHeadline("kirkwood")'),/Earlier notice/);
 });
+test('the Jan 1 Sunrise schedule cannot override the confirmed damage notice or trigger a scheduled watch',async()=>{
+ const facebook=await facebookOperations(null,false,now),a=await session(),at=new Date(now-60000).toISOString();
+ const r={id:'kirkwood',issuedAt:at,observedAt:at,lifts:[{id:'3190',name:'#4 Sunrise',status:'Scheduled',closeTime:'3:30 PM'},{id:'3131',name:'#3 Iron Horse',status:'Scheduled'}]};
+ const feed=withOperatingAccess({reports:[r]},{facebook},now);
+ assert.equal(feed.reports[0].lifts[0].status,'Scheduled');
+ assert.equal(feed.reports[0].operatingAccess.liftNotices[0].status,'Closed');
+ assert.equal(feed.reports[0].operatingAccess.state,'not-confirmed');
+ assert.equal(pushSnapshot({area:'kirkwood',kind:'lifts',point:'3190'},{'lift-terrain':feed},now),null);
+ a.run('liftView.reports.kirkwood='+JSON.stringify(r));apply(a,facebook);
+ assert.deepEqual(plain(a.run('displayLiftReport("kirkwood").lifts.map(l=>l.status)')),['Closed','Scheduled']);
+ const hours=a.run('liftHours(displayLiftReport("kirkwood").lifts[0])');
+ assert.match(hours,/Closed per resort update · Lift feed listed Scheduled/);
+ assert.doesNotMatch(hours,/3:30 PM/);
+ r.opportunityHistory={lifts:[{id:'3190',lastOpen:{issuedAt:at}}]};
+ a.run('liftView.reports.kirkwood='+JSON.stringify(r));
+ assert.equal(a.run('displayLiftReport("kirkwood").lifts[0].status'),'Scheduled');
+ assert.equal(withOperatingAccess({reports:[r]},{facebook},now).reports[0].operatingAccess.liftNotices,undefined);
+ assert.doesNotMatch(a.run('facebookHighlights()'),/Sunrise/);
+});
+
 test('an avalanche while closed yesterday, individual lifts, parking and conditional statements cannot close the resort',()=>{
  for(const text of [
   'Important Operational Update: Yesterday, while Kirkwood was closed due to extreme weather, an avalanche was triggered. Chair 4 sustained damage and will remain closed.',

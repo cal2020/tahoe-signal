@@ -97,6 +97,22 @@ export function summarizeSkiDay(reports,history,now){
 export function withOperatingAccess(feed,ops,now=Date.now()){
  const date=localSkiTime(now).date,closures=(ops?.closures||[]).filter(c=>c.date===date),closed=new Set(closures.flatMap(c=>c.areas));
  const ids=['heavenly','kirkwood','northstar','palisades','alpine','rose'],areas=ids.map(id=>({id,state:closed.has(id)?'closed':'not-confirmed',notice:closures.find(c=>c.areas.includes(id))||null}));
+ // Keep the operator's machine inventory intact and expose a separate,
+ // date-scoped decision for any named lift that must not be treated as scheduled.
+ for(const area of areas){
+  const r=feed.reports.find(x=>x.id===area.id),seen=new Set(),notices=[];
+  for(const p of ops?.facebook?.updates||[]){
+   if(p.kind!=='lift'||p.previous||!p.areas.includes(area.id)||p.date&&p.date!==date||seen.has(p.lift))continue;
+   seen.add(p.lift);
+   if(p.status!=='closed'||!/^\d{1,2}$/.test(p.lift))continue;
+   const lift=r?.lifts?.find(l=>p.liftId?String(l.id)===p.liftId:new RegExp('^#'+p.lift+'(?:\\s|$)').test(l.name));
+   if(!lift||lift.status!=='Scheduled'||!p.reviewed&&!p.damage&&Date.parse(r.issuedAt)>Date.parse(p.issuedAt))continue;
+   const opened=r.opportunityHistory?.lifts?.find(h=>String(h.id)===String(lift.id))?.lastOpen?.issuedAt;
+   if(Date.parse(opened)>Date.parse(p.issuedAt)&&Date.parse(opened)<=now)continue;
+   notices.push({id:String(lift.id),name:lift.name,status:'Closed',listed:lift.status,issuedAt:p.issuedAt,source:p.source});
+  }
+  if(notices.length)area.liftNotices=notices;
+ }
  const access={date,closed:areas.filter(a=>a.state==='closed').length,total:ids.length,allClosed:areas.every(a=>a.state==='closed'),areas,rawInventory:true};
  return {...feed,...(ops?.facebook?{facebook:ops.facebook}:{}),closures:ops?.closures||[],plans:ops?.plans||[],overall:{...feed.overall,access},reports:feed.reports.map(r=>({...r,operatingAccess:areas.find(a=>a.id===r.id)||null}))};
 }

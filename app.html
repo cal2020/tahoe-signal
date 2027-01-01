@@ -4372,7 +4372,7 @@ const liftPartialNote=r=>liftUnknownCount(r)?'<small class="wx-older">'+liftUnkn
 const trailRatio=t=>!t?'Not reported':t.sourceConflict?t.reportedOpen+'/'+t.total+' reported · disputed':t.unknown?t.open+' known open · '+t.unknown+' unverified':t.open+'/'+t.total;
 const liftBadge=s=>'<span class="op-badge '+liftClass(s)+'">'+esc(s==='Hold'?'On hold':s)+'</span>';
 function liftOlder(r){const ts=Date.parse(r?.issuedAt),check=Date.parse(r?.observedAt);return !Number.isFinite(ts)||!Number.isFinite(check)||ts>Date.now()+300000||check>Date.now()+300000||Date.now()-ts>7200000||Date.now()-check>600000||r.failedRefresh||r.stale||r.olderResponseAt}
-function liftHours(l){if(l.relayLiftConflict){const c=l.relayLiftConflict;return 'Official '+c.officialStatus+' · '+time(c.officialIssuedAt)+' PT; relay '+c.relayStatus+' · '+time(c.publishedAt)+' PT. Current state unverified.'}if(l.sourceConflict&&l.reportedStatus)return 'Reported '+l.reportedStatus+' · disputed at the same source report time';if(!l.openTime&&!l.closeTime)return 'Hours not published';return (l.openTime?'Opens '+l.openTime:'Opening time not published')+' · '+(l.closeTime?'Closes '+l.closeTime:'Closing time not published')+' PT'}
+function liftHours(l){if(l.facebookClosure)return 'Closed per resort update · Lift feed listed '+l.facebookClosure.listed;if(l.relayLiftConflict){const c=l.relayLiftConflict;return 'Official '+c.officialStatus+' · '+time(c.officialIssuedAt)+' PT; relay '+c.relayStatus+' · '+time(c.publishedAt)+' PT. Current state unverified.'}if(l.sourceConflict&&l.reportedStatus)return 'Reported '+l.reportedStatus+' · disputed at the same source report time';if(!l.openTime&&!l.closeTime)return 'Hours not published';return (l.openTime?'Opens '+l.openTime:'Opening time not published')+' · '+(l.closeTime?'Closes '+l.closeTime:'Closing time not published')+' PT'}
 function newerOperationNote(r){
  const n=r?.newerRecordedOperations;
  if(!n||n.source!==r.source||n.issuedAt!==r.newerIssuedAt||!Number.isFinite(Date.parse(n.observedAt))||Date.parse(n.observedAt)>Date.parse(r.olderResponseCheckedAt||r.observedAt)||Date.parse(n.issuedAt)>Date.parse(n.observedAt)+60000)return '';
@@ -5357,6 +5357,12 @@ function facebookUpdates(id){
 function facebookLiftMatch(l,p){
  return p.liftId?String(l.id)===p.liftId:/^\d{1,2}$/.test(p.lift)&&new RegExp('^#'+p.lift+'(?:\\s|$)').test(l.name);
 }
+function facebookOpenedSince(r,p){
+ if(!r||p.kind!=='lift')return false;
+ const after=at=>Date.parse(at)>Date.parse(p.issuedAt)&&Date.parse(at)<=Date.now();
+ return !!(after(r.issuedAt)&&r.lifts?.some(l=>facebookLiftMatch(l,p)&&l.status==='Open'&&!l.sourceConflict)||
+  p.liftId&&r.opportunityHistory?.lifts?.some(h=>String(h.id)===p.liftId&&after(h.lastOpen?.issuedAt)));
+}
 function facebookLiftContext(id,r){
  if(!r?.lifts?.length)return r;
  const notes=facebookUpdates(id).filter(p=>p.kind==='lift'&&(!p.date||p.date===dayPlanToday())&&!p.previous);
@@ -5366,14 +5372,17 @@ function facebookLiftContext(id,r){
  return {...r,lifts:r.lifts.map(l=>{
   const p=notes.find(x=>facebookLiftMatch(l,x));if(!p)return l;
   const newer=Date.parse(r.issuedAt)>Date.parse(p.issuedAt);
-  if(newer&&l.status==='Open')return l;
+  if(facebookOpenedSince(r,p))return l;
+  // A planned schedule and generic hours do not reopen a damaged chair.
+  if(p.status==='closed'&&l.status==='Scheduled'&&(p.reviewed||p.damage||!newer))
+   return {...l,status:'Closed',rawStatus:'Closed',openTime:null,closeTime:null,facebookNotice:p,facebookClosure:{listed:l.status,source:p.source}};
   const caution=['closed','hold'].includes(p.status);
   const conflict=caution&&['Open','Scheduled'].includes(l.status)&&(!newer||p.reviewed);
   return {...l,...(conflict?{status:'Unknown',rawStatus:'Conflicting reports · check lift'}:{}),facebookNotice:p};
  })};
 }
 function facebookNoticeMarkup(p,id,compact=false){
- const r=liftView.reports[id],newer=p.kind==='lift'&&Date.parse(r?.issuedAt)>Date.parse(p.issuedAt)&&r?.lifts?.some(l=>facebookLiftMatch(l,p)&&l.status==='Open');
+ const r=liftView.reports[id],newer=facebookOpenedSince(r,p);
  if(newer&&compact)return '';
  const heading=p.reviewed?p.title:p.kind==='lift'?'Chair '+p.lift+' · '+p.status+(p.date?' · '+dayPlanLabel(p.date):''):p.status==='reopened'?'Reopening reported':'Operations update';
  const context=newer?'Later lift report listed this chair open. ':p.previous?'Previous post · Latest check failed. ':'';
@@ -5445,7 +5454,7 @@ function processLiftWatches(reports){
  for(const w of extraWatches.filter(w=>['lifts','terrain'].includes(w.kind))){
   const r=usable.find(p=>p.id===w.area);if(!r?.lifts?.length)continue;
   const list=w.kind==='lifts'?r.lifts:r.terrain?.trails||r.zones||[];
-  const rows=list.filter(l=>(!w.point||String(l.id||l.name)===w.point)&&l.name&&l.status&&l.status!=='Unknown'&&!l.sourceConflict&&!l.relayLiftConflict);
+  const rows=list.filter(l=>(!w.point||String(l.id||l.name)===w.point)&&l.name&&l.status&&l.status!=='Unknown'&&!l.sourceConflict&&!l.relayLiftConflict&&!l.facebookClosure);
   watchCompare(w,Object.fromEntries(rows.map(l=>[l.name,l.status+(w.kind==='lifts'&&(l.openTime||l.closeTime)?' ('+liftHours(l)+')':'')])),r.issuedAt);
  }
 }
