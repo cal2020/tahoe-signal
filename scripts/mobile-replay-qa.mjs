@@ -106,6 +106,31 @@ try{
   await page.setViewportSize({width,height:874});
   await measure('Layout '+width+'px');
  }
+ // Exercise the actual generated storm scorecard on narrow screens, including
+ // the smallest supported handset width. Every resort card must retain full
+ // measured and later-storm rows, while comparable forecast values stay paired.
+ await page.evaluate(()=>location.hash='weather/forecast');
+ await page.locator('.wx-scorecard tbody tr').first().waitFor();
+ for(const width of [320,375,402,440,760]){
+  await page.setViewportSize({width,height:874});
+  const layout=await page.locator('.wx-scorecard tbody tr').evaluateAll(rows=>rows.map(row=>{
+   const cell=label=>row.querySelector('td[data-label="'+label+'"]').getBoundingClientRect();
+   const info=r=>({x:r.x,y:r.y,right:r.right,width:r.width});
+   return Object.fromEntries(['Original full storm','Expected so far (original)','Measured storm','Remaining forecast','Next 24h','Days 3–7','NWS ranges by period'].map(label=>[label,info(cell(label))]));
+  }));
+  assert.equal(layout.length,6);
+  const eq=(a,b)=>Math.abs(a-b)<=2;
+  for(const card of layout){
+   const original=card['Original full storm'],expected=card['Expected so far (original)'],measured=card['Measured storm'],remaining=card['Remaining forecast'],next=card['Next 24h'],later=card['Days 3–7'],sources=card['NWS ranges by period'];
+   assert.ok(eq(original.y,expected.y),'original forecasts must be paired at '+width);
+   assert.ok(eq(remaining.y,next.y),'current forecasts must be paired at '+width);
+   assert.ok(eq(measured.x,sources.x)&&eq(measured.right,sources.right),'measured evidence must span both columns at '+width);
+   assert.ok(eq(later.x,sources.x)&&eq(later.right,sources.right),'later storms must span both columns at '+width);
+   assert.ok(measured.y>original.y&&remaining.y>measured.y&&later.y>remaining.y,'unexpected reading order at '+width);
+  }
+  await measure('Storm scorecard '+width+'px');
+  if(width===402)await take('mobile-storm-scorecard');
+ }
  assert.deepEqual(errors,[]);
  assert.equal(requests.filter(r=>r.blocked).length,0,'unexpected real-write attempt');
  console.log('PASS: mobile replay, changed feed reads:',changedReads,JSON.stringify(results,null,2));
