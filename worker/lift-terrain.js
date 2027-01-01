@@ -1,4 +1,4 @@
-import {sourceTransportFailure} from './source-check.js';
+import {sourceTransportFailure,readResortReport} from './source-check.js';
 // Public operational reports, independent of storage, subscriptions and email delivery.
 import {RESORTS,extractVailLiftFeed,withVailSummary,palisadesOperating,parseRelay,operationClock} from './resorts.js';
 import {parseRoseSnow,snowTime} from './snow.js';
@@ -175,11 +175,21 @@ async function fetchRoseOperations(fetchText){
  }
  return {...primary,lifts,zones,officialOperationSources:checks,terrainListing:page.terrainListing||null,terrainNote:page.terrainListing?'Daily named trail listing is separate; current trail issue time not published.':primary.terrainNote};
 }
-export async function fetchLiftTerrain(fetchText){
- const fail=(id,source)=>({id,source,unavailable:true});
+export async function fetchLiftTerrain(fetchText,readSource=null){
+ const read=url=>readSource?readSource(url):fetchText(url);
+ const fail=(id,source,check)=>({id,source,unavailable:true,operationCheck:check});
  const reports=await Promise.all([
- ...['heavenly','kirkwood','northstar'].map(async id=>{try{return [parseVailOperations(await fetchText(RESORTS[id].liftSource),id)]}catch{return [fail(id,RESORTS[id].liftSource)]}}),
- (async()=>{try{const c=JSON.parse(await fetchText(RESORTS.palisades.configSource));if(!c.resortIds?.includes(61)||!c.bearerToken)throw Error('Invalid configuration');const u=new URL('https://mtnpowder.com/feed/v3.json');u.searchParams.set('bearer_token',c.bearerToken);u.searchParams.append('resortId[]','61');return parsePalOperations(JSON.parse(await fetchText(u.href)))}catch{return [fail('palisades',OPS_PAL),fail('alpine',OPS_PAL)]}})(),
+ ...['heavenly','kirkwood','northstar'].map(async id=>{
+  const source=RESORTS[id].liftSource,result=await readResortReport(()=>read(source),html=>parseVailOperations(html,id));
+  return [result.ok?{...result.report,observedAt:result.observedAt,operationCheck:result.check}:fail(id,source,result.check)];
+ }),
+ (async()=>{
+  let u;
+  try{const c=JSON.parse(await fetchText(RESORTS.palisades.configSource));if(!c.resortIds?.includes(61)||!c.bearerToken)throw Error('Invalid configuration');u=new URL('https://mtnpowder.com/feed/v3.json');u.searchParams.set('bearer_token',c.bearerToken);u.searchParams.append('resortId[]','61')}
+  catch(error){const check={state:'configuration-unavailable',checkedAt:new Date().toISOString(),...sourceTransportFailure(error)};return [fail('palisades',OPS_PAL,check),fail('alpine',OPS_PAL,check)]}
+  const result=await readResortReport(()=>read(u.href),text=>parsePalOperations(JSON.parse(text)));
+  return result.ok?result.report.map(r=>({...r,observedAt:result.observedAt,operationCheck:result.check})):[fail('palisades',OPS_PAL,result.check),fail('alpine',OPS_PAL,result.check)];
+ })(),
  (async()=>[await fetchRoseOperations(fetchText)])()]);
  return {reports:reports.flat(),retrievedAt:new Date().toISOString()};
 }

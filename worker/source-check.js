@@ -24,3 +24,48 @@ export function roseReportTransport(load,defaultTimeout){
   return load(url,n===1?18000:4000);
  };
 }
+
+// One short, bounded raw-report lease for the same official resort resource.
+// Consumers get the real response observation clock, never the time at which
+// another consumer reused the bytes. No failed or expired read is made current.
+const sharedResortFailureReceipt=Symbol("resort source failure receipt");
+export function createSharedResortReader(load,{now=Date.now,ttl=30000,failureTtl=2000,maxEntries=8}={}){
+ const entries=new Map();
+ return function read(url){
+  const instant=now(),existing=entries.get(url);
+  if(existing&&(existing.pending||existing.expires>instant))return existing.promise;
+  if(existing)entries.delete(url);
+  for(const [key,e] of entries)if(!e.pending&&e.expires<=instant)entries.delete(key);
+  // Keep the cache bounded without evicting an in-flight source read.
+  if(entries.size>=maxEntries){const key=[...entries].find(([,e])=>!e.pending)?.[0];if(key!==undefined)entries.delete(key)}
+  const entry={pending:true,expires:Infinity,promise:null};
+  entry.promise=Promise.resolve().then(()=>load(url)).then(text=>{
+   if(typeof text!=='string')throw Error('Invalid resort response');
+   const observedAt=new Date(now()).toISOString();
+   entry.expires=now()+ttl;
+   return {text,observedAt};
+  }).catch(error=>{
+   entry.expires=now()+failureTtl;
+   // Preserve the failed request clock even when another consumer joins/reuses it.
+   const failure=Error("Resort source unavailable");failure[sharedResortFailureReceipt]={state:"source-unavailable",checkedAt:new Date(now()).toISOString(),...sourceTransportFailure(error)};throw failure;
+  }).finally(()=>{entry.pending=false});
+  if(entries.size<maxEntries)entries.set(url,entry);
+  return entry.promise;
+ };
+}
+
+// A transport failure is not a successful report with zero lifts. Preserve
+// parse/identity/timestamp errors separately, and never emit raw source URLs
+// (a resort feed configuration can contain a public access token).
+export async function readResortReport(read,parse,clock=Date.now){
+ let receipt;
+ try{
+  const raw=await read();
+  receipt=typeof raw==='string'?{text:raw,observedAt:new Date(clock()).toISOString()}:raw;
+  if(typeof receipt?.text!=='string'||!Number.isFinite(Date.parse(receipt.observedAt)))throw Error('Invalid source receipt');
+ }catch(error){return {ok:false,check:error?.[sharedResortFailureReceipt]||{state:'source-unavailable',checkedAt:new Date(clock()).toISOString(),...sourceTransportFailure(error)}}}
+ try{
+  const report=parse(receipt.text);
+  return {ok:true,report,observedAt:receipt.observedAt,check:{state:'report-read',checkedAt:receipt.observedAt}};
+ }catch{return {ok:false,check:{state:'report-invalid',checkedAt:receipt.observedAt}}}
+}

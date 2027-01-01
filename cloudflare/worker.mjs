@@ -34,7 +34,7 @@ export default {
     const key=readURL.pathname+readURL.search,readRequest=cacheable?new Request(readURL,request):request;
     if(request.method!=='GET')clearPublicReads();
     if(cacheable){const entry=publicReadCache.get(key);if(entry&&entry.expires>Date.now())return (await entry.promise).clone();publicReadCache.delete(key)}
-    const run=async()=>{try{if(!env.SITE_MONITOR_URL)await ensureMonitorSchema(env.DB);return await monitorAPI(readRequest,env,()=>backgroundRoadReports(),()=>fetchResortData(url=>remote(url)))}catch(error){return serviceFailure(error)}};
+    const run=async()=>{try{if(!env.SITE_MONITOR_URL)await ensureMonitorSchema(env.DB);return await monitorAPI(readRequest,env,()=>backgroundRoadReports(),()=>fetchResortData(url=>remote(url,false,7000),new Date(),readOfficialResortSource))}catch(error){return serviceFailure(error)}};
     if(!cacheable)return run();
     // Single-flight and short bounded lifetime prevent each open dashboard from
     // repeating the same archive scans. Identity and write routes never cache.
