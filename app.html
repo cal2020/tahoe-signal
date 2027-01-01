@@ -1958,17 +1958,17 @@ function nvSignNotice(group,failed){
   if(!closure&&!vehicleOnly&&!chains)continue;
   // A reopening or an ambiguous message is still just a sign, not clearance.
   const possibleBlockage=closure&&(!vehicleOnly||/closed to all (?:traffic|vehicles)|all lanes (?:closed|blocked)/i.test(message));
-  candidates.push({message,place:s.place,direction:nvSignDirection(s),observedAt:s.observedAt,vehicleOnly,possibleBlockage,priority:possibleBlockage?0:vehicleOnly&&closure?1:chains?2:3});
+  candidates.push({message,place:s.place,direction:nvSignDirection(s),observedAt:s.observedAt,scopeUnverified:s.scopeUnverified===true,vehicleOnly,possibleBlockage,priority:possibleBlockage?0:vehicleOnly&&closure?1:chains?2:3});
  }
- candidates.sort((a,b)=>a.priority-b.priority||Date.parse(b.observedAt)-Date.parse(a.observedAt));
+ candidates.sort((a,b)=>a.priority-b.priority||Number(a.scopeUnverified)-Number(b.scopeUnverified)||Date.parse(b.observedAt)-Date.parse(a.observedAt));
  const choice=candidates[0];
  if(!choice)return null;
- return {...choice,label:'511 sign: '+choice.message+' · posted '+[choice.place,choice.direction,dateTime(choice.observedAt)].filter(Boolean).join(' · ')};
+ return {...choice,label:(choice.scopeUnverified?'511 sign · geographic scope unverified: ':'511 sign: ')+choice.message+' · posted '+[choice.place,choice.direction,dateTime(choice.observedAt)].filter(Boolean).join(' · ')};
 }
 function nvForegroundHeadline(group,failed){
  const h=nvHeadline(group,failed),sign=nvSignNotice(group,failed);
  if(!sign)return h;
- return {...h,label:sign.possibleBlockage&&h.tone!=='closure'?'Possible closure · '+sign.label+' · '+h.label:h.label+' · '+sign.label,tone:['report','unavailable'].includes(h.tone)?'advisory':h.tone,attention:true,passageUnverified:!!h.passageUnverified||sign.possibleBlockage,signNotice:sign,signBaseTone:h.tone};
+ return {...h,label:sign.possibleBlockage&&!sign.scopeUnverified&&h.tone!=='closure'?'Possible closure · '+sign.label+' · '+h.label:h.label+' · '+sign.label,tone:['report','unavailable'].includes(h.tone)?'advisory':h.tone,attention:true,passageUnverified:!!h.passageUnverified||sign.possibleBlockage,signNotice:sign,signBaseTone:h.tone};
 }
 // A newly retrieved list may contain older source observations; show these
 // separately and never promote them to a current restriction or all-clear.
@@ -2182,7 +2182,7 @@ function signMarkup(g,failed){
  const qualified88=g?.route!=='SR-88'||Array.isArray(report?.queries)&&report.queries.length===3&&['SR-88','NV-88','88'].every(q=>report.queries.filter(x=>x?.query===q&&Number.isSafeInteger(x.listed)&&x.listed>=0).length===1);
  const signs=(report?.rows||[]).filter(s=>!failed&&!report?.unavailable&&mapFresh(s.observedAt,15)&&Date.parse(s.observedAt)<=Date.now());
  if(!signs.length)return '<p class="more">'+link+' · '+(current&&qualified88?'Checked '+esc(dateTime(report.checkedAt))+' · No recent matching sign messages.':'Sign check unavailable or not recently verified.'+(!g?.publicListAccess&&!failed&&nvPublicAccessText(report?.accessBlocked)?' '+esc(nvPublicAccessText(report.accessBlocked)):''))+' Restrictions may still apply.</p>';
- const item=s=>'<p><strong>'+esc(s.phases.join(' / '))+'</strong><br>'+esc([s.place,nvSignDirection(s),dateTime(s.observedAt)].filter(Boolean).join(' · '))+'</p>';
+ const item=s=>'<p><strong>'+esc(s.phases.join(' / '))+'</strong><br>'+esc([s.place,nvSignDirection(s),dateTime(s.observedAt),s.scopeUnverified===true?'Geographic scope unverified · posting is not the restriction location':''].filter(Boolean).join(' · '))+'</p>';
  return '<section data-refresh-anchor="nv-signs"><h4>Roadside signs · '+signs.length+'</h4>'+(current?'<small>Checked '+esc(dateTime(report.checkedAt))+'</small>':'')+item(signs[0])+(signs.length>1?'<details><summary>More signs ('+(signs.length-1)+')</summary>'+signs.slice(1).map(item).join('')+'</details>':'')+'<small>'+link+' · Locations show where signs are posted. A message can refer to another road. Check posted controls for your vehicle.</small></section>';
 }
 function nvMissingStretchDetails(g){
@@ -8454,7 +8454,7 @@ function wxHourlyRoadSigns(h,age){
  const unique=new Map(),updates=new Map();
  const key=v=>JSON.stringify([v.id,v.place,v.roadway||null,v.direction,v.phases,v.observedAt]);
  for(const g of valid)for(const v of g.rows||[]){
-  const k=key(v),r=unique.get(k)||{v,routes:[]};r.routes.push(g.route);unique.set(k,r);
+  const k=key(v),r=unique.get(k)||{v,routes:[],scopeUnknown:[]};r.routes.push(g.route);if(v.scopeUnverified===true)r.scopeUnknown.push(g.route);unique.set(k,r);
  }
  if(age)for(const c of h.roadSignComparison||[]){
   if(!valid.some(g=>g.route===c.route)||!['compared','disputed'].includes(c.state))continue;
@@ -8466,9 +8466,9 @@ function wxHourlyRoadSigns(h,age){
  const message=v=>v?esc((v.phases||[]).join(' · ')+' · posted '+v.place+(nvSignDirection(v)?' · '+nvSignDirection(v):'')+' · '+dateTime(v.observedAt)):'';
  const labels={'new-listing':'Newly listed message','changed-message':'Changed sign message','disputed':'Disputed sign publication','no-longer-listed':'No longer in checked message list · clearance unverified'};
  return '<details><summary>Nevada 511 roadside signs · '+esc(summary)+'</summary>'+wxLink('https://www.nvroads.com/messagesigns','Official message signs')+
-  groups.map(g=>'<div><strong>'+esc(g.route)+'</strong> · '+esc(verified(g)?(g.rows||[]).length+' qualifying messages at check'+(g.sameClockConflictIds?.length?' · same-clock message discrepancy':''):'list unavailable')+(g.checkedAt?wxSmall('Checked '+dateTime(g.checkedAt)):'')+'</div>').join('')+
+  groups.map(g=>'<div><strong>'+esc(g.route)+'</strong> · '+esc(verified(g)?(g.rows||[]).length+' qualifying messages at check'+((g.rows||[]).some(v=>v.scopeUnverified===true)?' · geographic scope unverified':'')+(g.sameClockConflictIds?.length?' · same-clock message discrepancy':''):'list unavailable')+(g.checkedAt?wxSmall('Checked '+dateTime(g.checkedAt)):'')+'</div>').join('')+
   (age&&updates.size?'<div><strong>Changes since preceding hour</strong></div>'+[...updates.values()].map(({x,routes})=>'<div><strong>'+esc(routes.join(' / ')+' · '+(labels[x.kind]||'Unverified change'))+'</strong><div>'+message(x.current||x.previous)+'</div>'+(x.previous&&x.current?wxSmall('Earlier: '+(x.previous.phases||[]).join(' · ')+' · '+dateTime(x.previous.observedAt)):'')+'</div>').join(''):age?wxSmall(compared.length===routes.length?'No changes in compared qualifying sign messages.':'No verified sign changes · comparison incomplete.'):'')+
-  '<details><summary>'+unique.size+' distinct qualifying messages at capture</summary>'+[...unique.values()].map(({v,routes})=>'<div><strong>'+esc(routes.join(' / '))+'</strong> · '+message(v)+'</div>').join('')+'</details>'+
+  '<details><summary>'+unique.size+' distinct qualifying messages at capture</summary>'+[...unique.values()].map(({v,routes,scopeUnknown})=>'<div><strong>'+esc(routes.join(' / '))+'</strong> · '+message(v)+(scopeUnknown.length?wxSmall('Geographic scope unverified for '+scopeUnknown.join(' / ')):'')+'</div>').join('')+'</details>'+
   wxSmall('Signs are dated supplemental observations, not confirmation of current road restrictions. An empty list or disappearance does not establish reopening, lane status or safe passage.')+'</details>';
 }
 // Written forecast ranges are compared by the same published target date/period,

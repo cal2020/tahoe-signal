@@ -52,3 +52,12 @@ test('a denied sign directory does not trigger another full audit or a same-prov
   assert.ok(calls.every(u=>u.hostname!=='prod-nv.ibi511.com'));
  }
 });
+
+test('independent audit retains exact cross-posted message evidence without certifying unresolved geography',()=>{
+ const r={...fernley,DT_RowId:99001,area:'Washoe',name:'I-580 NB MM20.3 (S of Neil)',direction:'Northbound',message:'I-80 CLOSED'};
+ const s=source(),a=app();s['I-80'].rows.push(r);a.groups[0].signs.rows.push({id:'99001',place:r.name,direction:r.direction,observedAt:at,phases:[r.message]});
+ const old=compareNevadaSigns(s,a,now);assert.equal(old.status,'nevada-sign-listing-incomplete');assert.ok(old.results.find(v=>v.id==='99001').mismatch.includes('geographic scope disposition'));
+ a.groups[0].signs.rows.at(-1).scopeUnverified=true;
+ const next=compareNevadaSigns(s,a,now);assert.equal(next.status,'nevada-sign-listing-incomplete');assert.equal(next.groups['I-80'].scopeUnverified,1);assert.equal(next.matched,3);
+ const evidence=next.results.find(v=>v.id==='99001');assert.equal(evidence.state,'matched-message-scope-unverified');assert.deepEqual(evidence.sourcePhases,[r.message]);assert.deepEqual(evidence.appPhases,[r.message]);
+});

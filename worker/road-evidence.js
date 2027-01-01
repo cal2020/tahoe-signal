@@ -623,17 +623,18 @@ function scopedSign(route,place,text,direction){
   const westExitOne=/^I-80 WB\b/i.test(place)&&/^Westbound$/i.test(direction)&&/\bI[- ]?80\s+CLOSED TO (?:ALL TRAFFIC|ALL VEHICLES|ALL TRUCKS) AT STATE LINE EXIT 1\b/i.test(text);
   const namedWest=westExitOne||/Gold Ranch|(?:CA|California)\s*[/–-]\s*(?:NV|Nevada)\s*state line|(?:CA|California|Nevada) state line|west of Reno|Verdi|Boomtown|Donner|Truckee|Mogul|Garson|Cabela/i.test(text);
   const postedWest=!/Fernley|Lockwood|Mustang|(?:W|E) of Rock|Sparks|Patrick|USA Parkway|Pyramid/i.test(place)&&/Verdi|Gold Ranch|Boomtown|Cabela|Garson|Mogul|Robb|Keystone|Virginia St|Wells Ave|McCarran|Stoker|Evans|I-580|Downtown Reno|West Reno|state line/i.test(place);
-  return namedWest||postedWest;
+  return namedWest||(/^I-80\b/i.test(place)&&postedWest)?'scoped':!/^I-80\b/i.test(place)?'unverified':'outside';
  }
  if(route==='US-50'){
   // Reviewed Carson City approach: a sign on I-580 can explicitly warn
   // about the westbound US-50 connection. Do not infer an exact closure
   // location from the sign's physical posting or its southbound direction.
   const clearviewClosure=/^I-580 SB MM1\.7 \(N of Clearview\)$/i.test(place)&&/^Southbound$/i.test(direction)&&/\bUS[- ]?50\s+(?:WB|WESTBOUND)\s+CLOSED\b/i.test(text);
-  return clearviewClosure||/Echo Summit|Kingsbury|Stateline|South Lake Tahoe|Spooner Summit|Glenbrook|Cave Rock|Zephyr|SR-207|SR-28/i.test(text)||
-   !/Dayton|Silver Springs|Fallon|Stagecoach|Mound House|east of Carson/i.test(place)&&/Stateline|Tahoe|Round Hill|Kingsbury|Spooner|Glenbrook|Cave Rock|Zephyr|Carson|W of US-395|US-395.*west|SR-207|SR-28|Kahle/i.test(place);
+  const namedWest=clearviewClosure||/Echo Summit|Kingsbury|Stateline|South Lake Tahoe|Spooner Summit|Glenbrook|Cave Rock|Zephyr|SR-207|SR-28/i.test(text);
+  const postedWest=/^US-50\b/i.test(place)&&!/Dayton|Silver Springs|Fallon|Stagecoach|Mound House|east of Carson/i.test(place)&&/Stateline|Tahoe|Round Hill|Kingsbury|Spooner|Glenbrook|Cave Rock|Zephyr|Carson|W of US-395|US-395.*west|SR-207|SR-28|Kahle/i.test(place);
+  return namedWest||postedWest?'scoped':!/^US-50\b/i.test(place)?'unverified':'outside';
  }
- return true;
+ return 'scoped';
 }
 export function nvSigns(route,body,now){
  if(!signRoutes.includes(route)||!Array.isArray(body?.data)||body.recordsFiltered!==body.data.length||body.data.length>400)throw Error('Incomplete sign list');
@@ -655,11 +656,12 @@ export function nvSigns(route,body,now){
   const named=/(?:^|[^A-Z0-9])(?:I|US|SR|NV|State Route|Highway|Hwy)[- ]?\d+(?![A-Z0-9])/i.test(text);
   const roadway=route==='SR-88'&&new RegExp('^'+routePattern+'(?![A-Z0-9])','i').test(evidenceText(r.roadwayName))?evidenceText(r.roadwayName):'';
   const posted=new RegExp('^'+routePattern+'(?![A-Z0-9])','i').test(place)||!!roadway;
-  if(!place||!(target.test(text)||!named&&posted)||!scopedSign(route,place,text,direction)||!/chain|snow|ice\b|icy|winter|truck|clos|block|hold|delay|wind|flood|crash|prohib|restrict|traction|tire|avalanche|fog|visibility/i.test(text))continue;
+  const scope=scopedSign(route,place,text,direction);
+  if(!place||!(target.test(text)||!named&&posted)||scope==='outside'||!/chain|snow|ice\b|icy|winter|truck|clos|block|hold|delay|wind|flood|crash|prohib|restrict|traction|tire|avalanche|fog|visibility/i.test(text))continue;
   const postedCode=/^(?:I|US|SR|NV)[- ]?\d+(?:\s+\([^)]*\))?\s+([NSEW]B)\b/i.exec(place)?.[1]?.toUpperCase();
   const publishedDirection=direction==='Unknown'?'':direction,postedDirection={NB:'Northbound',SB:'Southbound',EB:'Eastbound',WB:'Westbound'}[postedCode];
   const directionConflict=!!postedDirection&&/^(?:Northbound|Southbound|Eastbound|Westbound)$/i.test(publishedDirection)&&postedDirection.toLowerCase()!==publishedDirection.toLowerCase();
-  rows.push({id,place,...(roadway?{roadway}:{}),direction:publishedDirection,...(directionConflict?{directionConflict:true,postedDirection}:{}),phases,observedAt});
+  rows.push({id,place,...(roadway?{roadway}:{}),...(scope==='unverified'?{scopeUnverified:true}:{}),direction:publishedDirection,...(directionConflict?{directionConflict:true,postedDirection}:{}),phases,observedAt});
  }
  return rows;
 }
@@ -739,7 +741,7 @@ export function compareHourlyRoadSigns(current,prior,checkedAt,previousCheckedAt
   const p=before.find(v=>v.route===g.route);
   const row={route:g.route,state:'unverified',changes:[],previousCheckedAt:p?.checkedAt||null};
   if(g.unavailable||p.unavailable||Date.parse(g.checkedAt)<=Date.parse(p.checkedAt))return row;
-  row.state=g.sameClockConflictIds?.length||p.sameClockConflictIds?.length?'disputed':'compared';
+  row.state=g.sameClockConflictIds?.length||p.sameClockConflictIds?.length?'disputed':[...g.rows,...p.rows].some(v=>v.scopeUnverified===true)?'unverified':'compared';
   for(const v of g.rows){
    const old=p.rows.find(r=>r.id===v.id);
    if(!old)row.changes.push({kind:'new-listing',current:v});

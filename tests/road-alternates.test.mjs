@@ -199,7 +199,7 @@ test('Carson City Clearview cross-post preserves explicit US-50 westbound closur
  const rows=nvSigns('US-50',list(r),now);
  assert.equal(rows.length,1);assert.equal(rows[0].place,r.name);assert.equal(rows[0].direction,'Southbound');assert.deepEqual(rows[0].phases,['US-50 WB CLOSED USE ALT ROUTE']);
  assert.equal(nvSigns('I-580',list(r),now).length,0);
- for(const fields of [{direction:'Northbound'},{message:'US-50 EB CLOSED'},{name:'I-580 SB MM17.7 (N of Clearview)'},{message:'US-50 WB WINTER DRIVING CONDITIONS'}])assert.deepEqual(nvSigns('US-50',list({...r,...fields}),now),[]);
+ for(const fields of [{direction:'Northbound'},{message:'US-50 EB CLOSED'},{name:'I-580 SB MM17.7 (N of Clearview)'},{message:'US-50 WB WINTER DRIVING CONDITIONS'}])assert.equal(nvSigns('US-50',list({...r,...fields}),now)[0].scopeUnverified,true);
 });
 
 test('Today separates fresh signs, disputed incidents, plans and incomplete segment coverage from current restrictions',async()=>{
@@ -267,4 +267,21 @@ test('NV-88 sign collection requires three complete alias queries, deduplicates 
  assert.equal(hourlyRoadSigns([{route:'SR-88',...empty}],empty.checkedAt).at(-1).unavailable,false);
  assert.equal(hourlyRoadSigns([{route:'SR-88',...empty,queries:[]}],empty.checkedAt).at(-1).unavailable,true);
  assert.equal(hourlyRoadSigns([],empty.checkedAt).at(-1).unavailable,true);
+});
+
+// Controlled example using the independently observed posting location; the
+// illustrative message is not a reconstruction of the live source wording.
+test('I-580 posting without western I-80 geography remains visible only as an unverified scope',async()=>{
+ const raw={...sign,DT_RowId:'99001',area:'Washoe',name:'I-580 NB MM20.3 (S of Neil)',direction:'Northbound',message:'I-80 CLOSED',message2:''};
+ const rows=nvSigns('I-80',list(raw),now);assert.equal(rows.length,1);assert.equal(rows[0].scopeUnverified,true);assert.equal(nvSigns('I-580',list(raw),now).length,0);
+ assert.equal(nvSigns('I-80',list({...raw,message:'I-80 CLOSED AT VERDI'}),now)[0].scopeUnverified,undefined);
+ const g={route:'I-80',source:'https://www.nvroads.com/messagesigns',unavailable:false,checkedAt:new Date(now).toISOString(),rows};
+ const nextAt=new Date(now+60000).toISOString(),comparison=compareHourlyRoadSigns([{...g,checkedAt:nextAt}],[g],nextAt,g.checkedAt);
+ assert.equal(comparison[0].state,'unverified');
+ const p=page({now:new Date(now).toISOString()});await p.settle();
+ const group={route:'I-80',segments:[{status:'No Report'}],signs:g};
+ const h=p.run('nvForegroundHeadline('+JSON.stringify(group)+',false)');assert.equal(h.passageUnverified,true);assert.notEqual(h.tone,'closure');assert.match(h.label,/geographic scope unverified/i);assert.doesNotMatch(h.label,/^Possible closure/);
+ assert.match(p.run('signMarkup('+JSON.stringify(group)+',false)'),/Geographic scope unverified/);
+ p.run('supplementalState.nevada={data:'+JSON.stringify({retrievedAt:g.checkedAt,groups:[group]})+'}');assert.match(p.run("tripRoadGate(['I-80'],'northstar')"),/Passage unverified on I-80 NV/);
+ const hour={checkedAt:g.checkedAt,roadSigns:[g],roadSignComparison:comparison};assert.match(p.run('wxHourlyRoadSigns('+JSON.stringify(hour)+',true)'),/Geographic scope unverified for I-80/);
 });
