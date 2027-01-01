@@ -1,0 +1,94 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {database} from './database.mjs';
+import {parseArchiveGauge,matchAlternateStormGauge,alternateGaugeURLs,loadAlternateStormGauge} from '../worker/alternate-storm-gauge.js';
+import {captureStormForecastSkill,readStormForecastSkill,verifyDueStormForecastSkill} from '../worker/storm-accuracy.js';
+import {page} from './page-harness.mjs';
+// Controlled cases, not evidence of current airport precipitation.
+const hour=3600000,minute=60000,now=Date.parse('2026-12-31T20:00:00Z'),end=now+2*hour,at=end-7*minute,due=end+10*minute;
+const point={name:'Vacaville',lat:38.3566,lon:-121.9877,elevationFt:100,issuedAt:new Date(now-1000).toISOString(),gridIssuedAt:new Date(now-1000).toISOString(),hours:Array.from({length:72},(_,n)=>({start:now+n*hour,end:now+(n+1)*hour,precipChance:25,precipAmountIn:.1}))};
+const prediction={station:'KVCB',lat:point.lat,lon:point.lon,elevation:point.elevationFt,valid_end:end};
+const raw='KVCB 312153Z AUTO 15004KT 10SM FEW029 BKN050 12/08 A2980 RMK AO2 SLP089';
+const csv=(amount='0.00',text=raw,location='-121.9575,38.3775,34.00')=>'station,valid,lon,lat,elevation,p01i,metar\nVCB,2026-12-31 21:53,'+location+','+amount+','+text+'\n';
+const awc=(text=raw,extra={})=>({icaoId:'KVCB',obsTime:at/1000,reportTime:new Date(end).toISOString(),metarType:'METAR',rawOb:'METAR '+text,lat:38.3775,lon:-121.9585,elev:30,...extra});
+const match=(amount='0.00',text=raw,aviation=[awc(text)],location)=>matchAlternateStormGauge(parseArchiveGauge(csv(amount,text,location),'KVCB'),aviation,prediction);
+const gauge=(amount,more={})=>({geometry:{coordinates:[point.lon,point.lat]},properties:{station:'https://api.weather.gov/stations/KVCB',timestamp:new Date(end).toISOString(),elevation:{unitCode:'wmoUnit:ft',value:100},precipitationLastHour:{unitCode:'wmoUnit:mm',value:amount,qualityControl:'V'},...more}});
+const seeded=async()=>{const db=database();await captureStormForecastSkill(db,point,async()=>({features:[]}),now);return db};
+const fetchJSON=primary=>async url=>url.startsWith('https://aviationweather.gov/')?[awc()]:primary;
+const readText=async url=>{assert.match(url,/mesonet\.agron\.iastate\.edu\/cgi-bin\/request\/asos\.py/);return csv()};
+
+test('alternate URLs anchor the NOAA query to the exact historical time; restrict public station and archive dates',()=>{
+ const q=alternateGaugeURLs('KVCB',end-10*minute,end+10*minute);
+ const a=new URL(q.aviation),i=new URL(q.archive);
+ assert.equal(a.searchParams.get('date'),'2026-12-31T22:10:00Z');assert.equal(a.searchParams.get('hours'),'1');assert.equal(i.searchParams.get('station'),'VCB');assert.equal(i.searchParams.get('trace'),'T');assert.equal(i.searchParams.get('year2'),'2027');assert.equal(i.searchParams.get('day2'),'1');assert.equal(alternateGaugeURLs('PRIVATE',end,end),null);
+});
+test('explicit zero plus identical routine AO2 report and fixed station/clock can match; positive amount must agree with raw group',()=>{
+ const a=match();assert.equal(a.amount,0);assert.equal(a.at,at);
+ assert.equal(match('0.04',raw+' P0004').amount,.04);
+ assert.equal(match('0.05',raw+' P0004'),null);
+ assert.equal(match('0.04',raw),null);
+});
+test('trace, missing amounts, unknown equipment, precipitation with absent group, invalid flags and conflicting raw groups never score zero',()=>{
+ for(const [amount,text] of [['T',raw+' P0000'],['0.00',raw+' P0000'],['M',raw],['',raw],['0.00',raw.replace('AO2','AO1')],['0.00',raw+' PNO'],['0.00',raw+' $'],['0.00',raw.replace('10SM','3SM -RA')],['0.00',raw+' P////'],['0.00',raw+' P0001'],['0.00',raw+' COR']])assert.equal(match(amount,text),null,amount+' '+text);
+ assert.equal(match('0.01',raw+' P0001 P0002'),null);
+});
+test('both distributions must agree on station identity, report time, exact raw observation, valid geometry and no contradictory duplicate',()=>{
+ for(const a of [awc(raw+' P0001'),awc(raw,{icaoId:'KSAC'}),awc(raw,{reportTime:new Date(end-hour).toISOString()}),awc(raw,{obsTime:at/1000+60}),awc(raw,{metarType:'SPECI'}),awc(raw,{lat:39}),awc(raw,{elev:1000}),awc(raw,{lon:null})])assert.equal(match('0.00',raw,[a]),null);
+ assert.equal(match('0.00',raw,[awc(),awc(raw+' P0001')]),null);
+ const both=parseArchiveGauge(csv()+csv('0.01',raw+' P0001').split('\n')[1]+'\n','KVCB');
+ assert.equal(matchAlternateStormGauge(both,[awc()],prediction),null);
+ assert.equal(match('0.00',raw,[awc()],'-121.9575,38.3775,999'),null);
+ assert.equal(parseArchiveGauge(csv().replace('VCB,2026','SAC,2026'),'KVCB'),null);
+ assert.equal(parseArchiveGauge('error page','KVCB'),null);
+});
+test('scheduled fallback persists genuine-shaped source receipts atomically with a dry probability score; no duplicate score',async()=>{
+ const db=await seeded(),result=await verifyDueStormForecastSkill(db,fetchJSON({features:[]}),due,readText);
+ assert.equal(result.matched,1);assert.equal(result.alternateMatched,1);assert.equal(result.alternateState,'matched');
+ const r=await readStormForecastSkill(db,due),p=r.matchedRecords[0];
+ assert.equal(r.state,'scored');assert.equal(p.observationSource,'iem-awc');assert.equal(p.actual,0);assert.equal(p.observationReceipt.archive.amountText,'0.00');assert.equal(p.observationReceipt.aviation.raw,raw);assert.equal(p.observationReceipt.sharedInstrument,true);
+ assert.equal(r.leads[0].brier,.0625);assert.equal(r.leads[0].pop_n,1);assert.equal(r.leads[0].mae,.1);
+ const again=await verifyDueStormForecastSkill(db,fetchJSON({features:[]}),due+13*minute,readText);assert.equal(again.state,'not-due');assert.equal((await readStormForecastSkill(db,due+13*minute)).leads[0].matched,1);
+ const ui=page({now:new Date(due).toISOString()});ui.run('fetch=async()=>Response.json('+JSON.stringify(r)+')');await ui.run('stormLoadAccuracy()');
+ const rendered=ui.elements.get('stormAccuracyResult').innerHTML;
+ assert.match(rendered,/Alternate airport observation · same physical instrument/);assert.match(rendered,/Iowa State archive/);assert.match(rendered,/NOAA routine METAR/);
+ assert.doesNotMatch(rendered,/Recent verified forecast–observation pairs[\s\S]*api\.weather\.gov\/stations\/KVCB\/observations[^?]/);
+});
+test('primary valid match wins; rejected or partial primary evidence cannot be overridden by alternate data',async()=>{
+ const db=await seeded(),r=await verifyDueStormForecastSkill(db,fetchJSON({features:[gauge(2.54)]}),due,async()=>{throw Error('unexpected alternate')});
+ assert.equal(r.matched,1);assert.equal(r.alternateMatched,0);assert.equal((await readStormForecastSkill(db,due)).matchedRecords[0].observationSource,'nws');
+ for(const primary of [{features:[gauge(2.54),gauge(5.08)]},{features:[gauge(0,{precipitationLastHour:{unitCode:'wmoUnit:mm',value:0,qualityControl:'X'}})]},{features:[],pagination:{next:'https://untrusted.example/'} }]){
+  const db=await seeded();let reads=0;const r=await verifyDueStormForecastSkill(db,fetchJSON(primary),due,async()=>{reads++;return csv()});assert.equal(r.matched,0);assert.equal(reads,0);
+ }
+});
+test('later direct primary amounts corroborate or withdraw alternate matches; conflicting primary records also withdraw',async()=>{
+ for(const records of [[gauge(0)],[gauge(2.54)],[gauge(0),gauge(2.54)]]){
+  const db=await seeded();await verifyDueStormForecastSkill(db,fetchJSON({features:[]}),due,readText);
+  await captureStormForecastSkill(db,{...point,unavailable:true},async()=>({features:records}),due+13*minute);
+  const r=await readStormForecastSkill(db,due+13*minute);
+  if(records.length===1&&records[0].properties.precipitationLastHour.value===0){
+   assert.equal(r.matchedRecords[0].observationReceipt.primaryComparison.state,'agrees');assert.equal(r.leads[0].matched,1);
+   await captureStormForecastSkill(db,{...point,unavailable:true},async()=>({features:[gauge(2.54)]}),due+26*minute);
+   assert.equal((await readStormForecastSkill(db,due+26*minute)).leads[0].disputed,1);
+  }else{
+   assert.equal(r.matchedRecords.length,0);assert.equal(r.leads[0].matched,0);assert.equal(r.leads[0].disputed,1);assert.equal(r.leads[0].brier,null);assert.equal(r.disputedObservations[0].primary_state,'disputed');
+  }
+ }
+});
+test('alternate source unavailable or no raw cross-match leaves pending, and primary outage can recover with both alternate receipts',async()=>{
+ for(const read of [async()=>{throw Error('archive unavailable')},async()=>csv('T',raw+' P0000')]){
+  const db=await seeded();await verifyDueStormForecastSkill(db,fetchJSON({features:[]}),due,read);const r=await readStormForecastSkill(db,due);assert.equal(r.leads[0].matched,0);assert.equal(r.verification.due,1);
+ }
+ const db=await seeded(),r=await verifyDueStormForecastSkill(db,async url=>{if(url.startsWith('https://aviationweather.gov/'))return [awc()];throw Error('NWS unavailable')},due,readText);
+ assert.equal(r.matched,1);assert.equal((await readStormForecastSkill(db,due)).matchedRecords[0].observationReceipt.primaryState,'source-unavailable');
+});
+
+test('alternate provider HTTP status remains visible and a provider rate limit pauses other stations',async()=>{
+ const db=await seeded(),other={...point,name:'Sacramento',lat:38.5816,lon:-121.4944,elevationFt:16};await captureStormForecastSkill(db,other,async()=>({features:[]}),now);
+ let attempts=0;const read=async url=>{if(url.startsWith('https://aviationweather.gov/')){attempts++;throw Error('Source returned 429')}return {features:[]}};
+ const one=await verifyDueStormForecastSkill(db,read,due,async()=>csv());
+ assert.equal(one.alternateState,'rate-limited');assert.equal(attempts,1);
+ const two=await verifyDueStormForecastSkill(db,read,due+minute,async()=>csv());
+ assert.equal(two.alternateState,'rate-limited-wait');assert.equal(attempts,1);
+ const r=await readStormForecastSkill(db,due+minute);
+ assert.equal(r.alternateChecks.length,1);assert.equal(r.alternateChecks[0].sourceStatus.aviation.status,429);assert.equal(r.leads[0].matched,0);
+});
