@@ -16,7 +16,9 @@ const report=(band,id,changes={})=>{
  const p={...data,...changes},grid=skiOutlookGrid(p,now,false),r={...forecastPoints(band).find(x=>x.id===id),gridElevationFt:8202,issuedAt:data.updateTime,alerts:[],alertsUnavailable:false,stale:false,unavailable:false,skiOutlook:grid,history:[]};
  return r;
 };
-const feeds=()=>Object.fromEntries(['base','mid','upper'].map(b=>[b,{band:b,retrievedAt:iso(now),historyAvailable:true,reports:forecastPoints(b).map(s=>report(b,s.id))}]));
+// Controlled full-elevation fixtures use synthetic distinct cells and
+// increasing heights. Production catalog reuse is exercised separately.
+const feeds=({actualCells=false}={})=>Object.fromEntries(['base','mid','upper'].map((b,i)=>[b,{band:b,retrievedAt:iso(now),historyAvailable:true,reports:forecastPoints(b).map((s,j)=>({...report(b,s.id),...(actualCells?{}:{x:200+j*10+i,y:100,gridElevationFt:[6500,8202,9000][i]})}))}]));
 function browser(f){const p=page({now:iso(now)});p.run('wxState.data='+JSON.stringify(f.upper)+';wxState.failed=false;wxBands.base='+JSON.stringify(f.base)+';wxBands.mid='+JSON.stringify(f.mid));return p}
 test('ski windows use the next seven Pacific dates, exact ski hours and DST-safe preceding night',()=>{
  const a=skiOutlookWindows(now);assert.equal(a.length,7);assert.equal(a[0].date,'2027-01-01');assert.equal(iso(a[0].dayStart),'2027-01-01T16:00:00.000Z');assert.equal(iso(a[0].dayEnd),'2027-01-02T00:00:00.000Z');
@@ -44,7 +46,7 @@ test('compare all 42 area-days and rank eligible dates deterministically, with d
  const f=feeds(),p=browser(f);p.run("state.locationFocus='heavenly'");
  const model=plain(p.run('wxSkiModel()'));assert.equal(model.rows.length,42);assert.equal(model.ranked.length,42);assert.equal(model.primary.key,'2027-01-01');assert.equal(model.backup.key,'2027-01-02');assert.equal(new Set(model.rows.map(x=>x.id)).size,6);
  const markup=p.run('wxSkiOutlookMarkup()');for(const label of ['Kirkwood','Heavenly','Northstar','Alpine Meadows','Palisades','Mt. Rose','Base','Mid-mountain','Upper mountain','Backup date','42 of 42'])assert.ok(markup.includes(label),label);
- assert.match(markup,/Same grid as Base/);assert.match(markup,/not a road, lift, avalanche or safety clearance/);
+ assert.match(markup,/3\/3 distinct forecast cells/);assert.match(markup,/not a road, lift, avalanche or safety clearance/);
  p.run("wxSkiSelectedDate='2027-01-05';wxSkiDatePinned=true");assert.match(p.run('wxSkiOutlookMarkup()'),/value="2027-01-05" selected/);
 });
 test('qualifying a date needs all three current usable bands; warnings, high gusts, liquid weather, and high snow levels are explicit exclusions',()=>{
@@ -264,4 +266,27 @@ test('ski-day compact layout never conceals exclusion reasons or replaces missin
  assert.match(gap,/Forecast unavailable/);
  assert.match(gap,/Current grid unavailable or disputed/);
  assert.doesNotMatch(gap,/24h snowfall forecast/);
+});
+
+test('W01 shared grid cells and equal or inverted modeled heights cannot qualify as three elevation forecasts',()=>{
+ const f=feeds({actualCells:true});
+ // The real 2027-01-01 17:34 UTC independent NWS grid comparison returned
+ // these grid IDs/heights; weather fields here are controlled fixtures only.
+ const heights={kirkwood:[8268,8268,8583],heavenly:[6352,8146,9193],northstar:[6467,7598,7799],alpine:[7772,8235,8235],palisades:[6283,7385,8599],rose:[7864,9416,9416]};
+ for(const [i,band] of ['base','mid','upper'].entries())for(const r of f[band].reports)r.gridElevationFt=heights[r.id][i];
+ const p=browser(f),model=plain(p.run('wxSkiModel()'));
+ assert.equal(model.rows.length,42);assert.equal(model.ranked.length,21);
+ for(const id of ['kirkwood','rose']){
+  const rows=model.rows.filter(r=>r.id===id);assert.equal(rows.length,7);
+  assert.ok(rows.every(r=>!r.eligible&&!r.complete&&r.distinctCells===2&&r.reasons.includes('Only 2/3 distinct forecast cells; separate elevations unverified')));
+ }
+ const alpine=model.rows.filter(r=>r.id==='alpine');assert.ok(alpine.every(r=>r.distinctCells===3&&!r.eligible&&r.reasons.includes('Grid elevations do not increase from base through upper; separate elevations unverified')));
+ assert.ok(model.ranked.every(r=>['heavenly','northstar','palisades'].includes(r.id)));
+ assert.notEqual(model.primary.key,model.backup.key);
+ const html=p.run('wxSkiOutlookMarkup()');
+ assert.match(html,/21 of 42 area-days qualify/);assert.match(html,/Same grid as Base/);assert.match(html,/Same grid as Mid-mountain/);assert.match(html,/2\/3 distinct forecast cells/);assert.match(html,/Grid elevations do not increase from base through upper/);
+ assert.match(html,/Three distinct grid cells with increasing reported elevations/);
+ const other=feeds();other.upper.reports[0].gridElevationFt=6000;other.base.reports[1].office='invalid';
+ const z=plain(browser(other).run('wxSkiModel()'));
+ assert.ok(z.rows.filter(r=>['kirkwood','heavenly'].includes(r.id)).every(r=>!r.eligible));
 });
