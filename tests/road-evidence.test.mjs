@@ -934,7 +934,7 @@ test('inactive station listings retain explicit service evidence and same-clock 
   return fetchRoadPavement(async url=>{if(url.includes('/d3/')&&url.includes('.json'))return active?raw('true'):raw(service,serviceTime);throw Error('Unavailable')},async url=>{if(url.includes('/d3/')&&url.endsWith('.csv'))return csv(service);throw Error('Unavailable')},null,now,[r]);
  }
  const absent=await sweep(false,'false');assert.equal(absent.directInventory.expectedListed,0);assert.equal(absent.points[0].serviceState,'out-of-service');assert.equal(absent.coverage.current,0);
- const conflict=await sweep(true,'false');assert.equal(conflict.directInventory.expectedListed,1);assert.equal(conflict.points[0].serviceState,'conflict');assert.equal(conflict.points[0].reason,'source disagreement');assert.equal(conflict.coverage.current,0);assert.deepEqual(conflict.points[0].conditions,[]);assert.deepEqual(conflict.points[0].surfaceF,[]);
+ const conflict=await sweep(true,'false');assert.equal(conflict.directInventory.expectedListed,0);assert.equal(conflict.points[0].serviceState,'conflict');assert.equal(conflict.points[0].reason,'source disagreement');assert.equal(conflict.coverage.current,0);assert.deepEqual(conflict.points[0].conditions,[]);assert.deepEqual(conflict.points[0].surfaceF,[]);
  const {parseArchive,parseMadisPavement,currentProbes}=await import('../worker/road-evidence.js');
  const archive='station,obtime,tmpf,tfs0,tfs0_text,tfs1,tfs1_text,tfs2,tfs2_text,tfs3,tfs3_text\nCD043,2026-12-29 02:00:00,34,35.1,Wet,,,,,,';
  const current={data:[{station:'CD043',network:'CA_RWIS',state:'CA',lat:r.lat,lon:r.lon,utc_valid:'2026-12-29T02:00:00Z',tsf0:35.1,scond0:'Wet'}]};
@@ -944,4 +944,53 @@ test('inactive station listings retain explicit service evidence and same-clock 
   const noaa=parseMadisPavement(madisHTML(madisRow('CD043','12/29/2026','02:01')),points,now,[r])[0];assert.ok(noaa);assert.equal(noaa.probes.length,0);
  }
  const okay=await sweep(true,'true');assert.equal(okay.coverage.current,1);
+});
+
+test('alternate pavement provider denials and throttles stop retries, preserving exact bounded receipts',async()=>{
+ for(const status of [401,403,429,451]){
+  let currentCalls=0,archiveCalls=0;
+  const d=await fetchRoadPavement(async url=>{if(url.includes('/api/1/currents.json')){currentCalls++;throw Error('Source returned '+status)}throw Error('direct unavailable')},async url=>{if(url.includes('/cgi-bin/request/rwis.py')){archiveCalls++;throw Error('HTTP '+status)}if(url.includes('madis-data'))throw Error('HTTP '+status);throw Error('direct unavailable')},null,now);
+  assert.equal(currentCalls,1);assert.equal(archiveCalls,1);assert.equal(d.coverage.current,0);
+  for(const feed of [d.currentMirror,d.backup,d.madis]){
+   assert.equal(feed.unavailable,true);assert.equal(feed.checks.length,1);assert.equal(feed.checks[0].state,'source-unavailable');assert.equal(feed.checks[0].httpStatus,status);
+   assert.ok(Number.isFinite(Date.parse(feed.checks[0].checkedAt)));
+  }
+ }
+});
+test('alternate pavement transient recovery preserves failed and successful receipts; malformed body stops retry',async()=>{
+ const header='station,obtime,tmpf,tfs0,tfs0_text,tfs1,tfs1_text,tfs2,tfs2_text,tfs3,tfs3_text';
+ for(const malformed of [false,true]){
+  let currentCalls=0,archiveCalls=0;
+  const d=await fetchRoadPavement(async url=>{if(url.includes('/api/1/currents.json')){currentCalls++;if(malformed)return {wrong:[]};if(currentCalls===1)throw Error('Source returned 503');return {data:[]}}throw Error('direct unavailable')},async url=>{if(url.includes('/cgi-bin/request/rwis.py')){archiveCalls++;if(malformed)return '<html>Not a CSV</html>';if(archiveCalls===1)throw Error('Source returned 503');return header}throw Error('direct unavailable')},null,now);
+  for(const feed of [d.currentMirror,d.backup]){
+   assert.equal(feed.unavailable,malformed);
+   assert.deepEqual(feed.checks.map(c=>c.state),malformed?['report-invalid']:['source-unavailable','report-read']);
+   if(!malformed){assert.equal(feed.checks[0].httpStatus,503);assert.equal(feed.checks[1].count,0)}
+  }
+  assert.equal(currentCalls,malformed?1:2);assert.equal(archiveCalls,malformed?1:2);
+  assert.equal(d.coverage.current,0);
+ }
+});
+test('browser pavement fallback honors server denial or throttle rather than retrying via another route',async()=>{
+ const p=page({now:new Date(now).toISOString()});await p.settle();
+ for(const status of [401,403,429,451]){
+  p.run('window.sample={retrievedAt:new Date(Date.now()).toISOString(),points:[],coverage:{current:0},backup:{rows:[],unavailable:true,checks:[{state:"source-unavailable",httpStatus:'+status+'}]},currentMirror:{unavailable:true,rows:[]}};window.calls=0');
+  await p.run('recoverStationArchive(window.sample,()=>{window.calls++;return new Response("",{status:200})})');
+  await p.run('recoverCurrentMirror(window.sample,()=>{window.calls++;return new Response("",{status:200})})');
+  assert.equal(p.run('window.calls'),0);
+  assert.match(p.run('pavementArchive(window.sample)'),status===429?/Provider rate limit \(HTTP 429\)/:/Provider access denied/);
+ }
+ p.run('window.sample={retrievedAt:new Date(Date.now()).toISOString(),points:[],backup:{rows:[],unavailable:true},currentMirror:{unavailable:true,rows:[]}};window.calls=0');
+ await p.run('recoverStationArchive(window.sample,()=>{window.calls++;return new Response("",{status:429})})');
+ await p.run('recoverCurrentMirror(window.sample,()=>{window.calls++;return new Response("",{status:200})})');
+ assert.equal(p.run('window.calls'),1);assert.equal(p.run('window.sample.backup.browserCheck.httpStatus'),429);
+});
+test('newer out-of-service declaration does not count an earlier active station as confirmed in service',async()=>{
+ const r=CA_PAVEMENT_ROSTER.find(p=>p.stationId==='CD043');
+ const record=(service,time)=>({data:[{rwis:{index:'2',inService:service,recordTimestamp:{recordDate:'2026-12-28',recordTime:time},location:{locationName:'50EB at Riverton Barn',route:r.route,latitude:String(r.lat),longitude:String(r.lon)},rwisData:{pavementSensorData:{essPavementSensorTable:[{essPavementSensorEntry:{essSurfaceStatus:'4',essPavementSensorError:'2',essSurfaceTemperature:'16'}}]}}}}]});
+ const header='index,recordDate,recordTime,locationName,longitude,latitude,route,inService,essSurfaceStatus.1,essPavementSensorError.1,essSurfaceTemperature.1';
+ const csv=header+'\n2,2026-12-28,18:04:00,50EB at Riverton Barn,'+r.lon+','+r.lat+','+r.route+',false,4,2,16';
+ const q=await fetchRoadPavement(async url=>{if(url.includes('/d3/')&&url.includes('.json'))return record('true','18:03:04');throw Error('source unavailable')},async url=>{if(url.includes('/d3/')&&url.endsWith('.csv'))return csv;throw Error('source unavailable')},null,now,[r]);
+ assert.equal(q.directInventory.expectedListed,0);assert.equal(q.directInventory.listed,0);
+ assert.equal(q.points[0].serviceState,'out-of-service');assert.equal(q.coverage.current,0);
 });

@@ -958,27 +958,43 @@ export function currentProbes(body,points,now,roster=CA_PAVEMENT_ROSTER){
   return {...x,route:r.route,...(blocked?{reason:p.serviceState?'Caltrans station service unavailable or disputed':'direct fault, unknown hardware or newer direct observation',samples:[]}:{} )};
  });
 }
+// One bounded read sequence per alternate feed. A source denial or throttle
+// is not a transient outage; never retry it via another query or browser.
+const alternatePavementRetryable=check=>check.state==='source-unavailable'&&(
+ [408,500,502,503,504,520].includes(check.httpStatus)||
+ ['timeout','network-error'].includes(check.transportFailure));
+async function alternatePavementRead(url,read,parse){
+ let raw;
+ try{raw=await read(url)}catch(error){
+  return {check:{url,checkedAt:new Date().toISOString(),state:error?.name==='SyntaxError'?'report-invalid':'source-unavailable',...(error?.name==='SyntaxError'?{}:sourceTransportFailure(error))}};
+ }
+ const checkedAt=new Date().toISOString();
+ try{
+  const rows=parse(raw);
+  return {raw,rows,check:{url,checkedAt,state:'report-read',count:rows.length}};
+ }catch{return {check:{url,checkedAt,state:'report-invalid'}}}
+}
 export async function fetchRoadPavement(fetchJSON,fetchText,db=null,now=Date.now(),roster=CA_PAVEMENT_ROSTER){
  const sourceURL=archiveURL(now);
  const currentRead=roster.length?(async()=>{
-  // A bounded retry recovers a transient distributor failure. A valid
-  // empty result is still a valid missing-data result, not a reason to retry.
-  for(let attempt=0;attempt<2;attempt++)try{
-   const data=await fetchJSON(currentIEM);
-   if(Array.isArray(data?.data))return data;
-  }catch{}
-  return null;
- })():null;
+  const read=()=>alternatePavementRead(currentIEM,fetchJSON,raw=>{if(!Array.isArray(raw?.data))throw Error('Invalid current observations');return raw.data});
+  let result=await read();const checks=[result.check];
+  if(alternatePavementRetryable(result.check)){result=await read();checks.push(result.check)}
+  return {result,checks};
+ })():Promise.resolve({checks:[]});
  const archive=(async()=>{
-  let valid=null;
+  let valid=null;const checks=[];
   for(const minutes of [180,60]){
    const url=new URL(sourceURL);
    if(minutes===60)url.searchParams.set('sts',new Date(now-3600000).toISOString().slice(0,16)+'Z');
-   try{const raw=await fetchText(url.href),rows=parseArchive(raw,[],now);valid={url:url.href,raw};if(rows.length)break}catch{}
+   const result=await alternatePavementRead(url.href,fetchText,raw=>parseArchive(raw,[],now));
+   checks.push(result.check);
+   if(result.check.state==='report-read'){valid={url:url.href,raw:result.raw};if(result.rows.length)break}
+   else if(!alternatePavementRetryable(result.check))break;
   }
-  return valid;
+  return {valid,checks};
  })();
- const madisRaw=roster.length?Promise.resolve().then(()=>fetchText(madisPavementURL())).catch(()=>null):Promise.resolve(null);
+ const madisRaw=roster.length?alternatePavementRead(madisPavementURL(),fetchText,raw=>parseMadisPavement(raw,[],now,roster)):Promise.resolve(null);
  const districts=await Promise.all([3,10].map(async district=>{
   const source='https://cwwp2.dot.ca.gov/data/d'+district+'/rwis/rwisStatusD'+String(district).padStart(2,'0')+'.json';
   const read=async url=>{try{
@@ -1042,8 +1058,9 @@ export async function fetchRoadPavement(fetchJSON,fetchText,db=null,now=Date.now
  const byKey=new Map(points.map(p=>[p.key,p]));
  // Count distinct in-service corridor stations in the direct provider responses before adding
  // missing baseline or historical rows. Multiple formats are not multiple stations.
- const directInventory={listed:byKey.size,expected:roster.length,expectedListed:roster.filter(r=>byKey.has(r.key)).length,unavailableDistricts:districts.filter(d=>d.unavailable).map(d=>d.district)};
- const inventory=await previousEvidence(db,'pavement:inventory',points.filter(p=>!p.serviceState||p.serviceState==='conflict').map(p=>({key:p.key,id:p.id,route:p.route,name:p.name,lat:p.lat,lon:p.lon,district:p.district,source:p.source,observedAt:new Date(now).toISOString()})),now);
+ const inService=points.filter(p=>!p.serviceState),inServiceKeys=new Set(inService.map(p=>p.key));
+ const directInventory={listed:inServiceKeys.size,expected:roster.length,expectedListed:roster.filter(r=>inServiceKeys.has(r.key)).length,unavailableDistricts:districts.filter(d=>d.unavailable).map(d=>d.district)};
+ const inventory=await previousEvidence(db,'pavement:inventory',inService.map(p=>({key:p.key,id:p.id,route:p.route,name:p.name,lat:p.lat,lon:p.lon,district:p.district,source:p.source,observedAt:new Date(now).toISOString()})),now);
  for(const service of districts.flatMap(d=>d.serviceReports))if(!byKey.has(service.key)){points.push(service);byKey.set(service.key,service)}
  for(const old of inventory.prior.map(p=>stationIdentity(p,roster)))if(!byKey.has(old.key)){
   const missing={...old,conditions:[],airF:null,precipitation:null,surfaceF:[],observedAt:null,lastListedAt:old.observedAt,reason:'station missing from latest lists',unavailable:true,stale:true};
@@ -1066,16 +1083,20 @@ export async function fetchRoadPavement(fetchJSON,fetchText,db=null,now=Date.now
   else if(!p)points.push({...old,conditions:[],airF:null,precipitation:null,surfaceF:[],observedAt:null,reason:'station missing',unavailable:true,stale:true,previous:old});
  }
  const usable=points.filter(p=>!p.unavailable&&!p.stale);
- let backup={source:sourceURL,rows:[],unavailable:true};
  const archived=await archive;
- try{if(archived)backup={source:archived.url,rows:parseArchive(archived.raw,points,now),unavailable:false}}catch{}
- let madis={source:MADIS_PAVEMENT_SOURCE,qualitySource:MADIS_PAVEMENT_QC,unavailable:true,rows:[],currentTemperatureCount:0};
+ let backup={source:sourceURL,rows:[],unavailable:true,checks:archived.checks};
+ try{if(archived.valid)backup={...backup,source:archived.valid.url,rows:parseArchive(archived.valid.raw,points,now),unavailable:false}}catch{}
+ const madisRead=await madisRaw;
+ let madis={source:MADIS_PAVEMENT_SOURCE,qualitySource:MADIS_PAVEMENT_QC,unavailable:true,rows:[],currentTemperatureCount:0,checks:madisRead?[madisRead.check]:[]};
  try{
-  const rows=parseMadisPavement(await madisRaw,points,now,roster);
-  madis={...madis,unavailable:false,rows,currentTemperatureCount:rows.filter(r=>r.probes.length).length};
+  if(madisRead?.check.state==='report-read'){
+   const rows=parseMadisPavement(madisRead.raw,points,now,roster);
+   madis={...madis,unavailable:false,rows,currentTemperatureCount:rows.filter(r=>r.probes.length).length};
+  }
  }catch{}
- let currentMirror={source:currentIEM,unavailable:true,rows:[]};
- try{currentMirror={source:currentIEM,unavailable:false,rows:currentProbes(await currentRead,points,now,roster)}}catch{}
+ const current=await currentRead;
+ let currentMirror={source:currentIEM,unavailable:true,rows:[],checks:current.checks};
+ try{if(current.result?.check.state==='report-read')currentMirror={...currentMirror,unavailable:false,rows:currentProbes(current.result.raw,points,now,roster)}}catch{}
  return {backup,madis,currentMirror,districts:districts.map(({points,healthReports,serviceReports,...d})=>({...d,count:points.length,serviceRecords:serviceReports.length})),points,directInventory,historyAvailable:history.available,hardwareHistoryAvailable:hardware.available,
   coverage:{current:usable.length,total:points.length,expired:points.filter(p=>p.stale).length,failed:points.filter(p=>p.unavailable&&!p.stale).length,roadsideWeather:points.filter(p=>!p.stale&&(p.airF!=null||p.precipitation)).length},
   retrievedAt:new Date(now).toISOString()};
