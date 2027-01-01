@@ -2075,7 +2075,7 @@ function nvIncidentLinkMarkup(g,failed){
  const active=nvActiveEvents(g,failed),rows=g.patrol.rows||[];
  const links=(g.incidentLinks||[]).filter(l=>l.kind==='possible-same-collision'&&active.some(i=>i.id===l.trafficId&&i.observedAt===l.trafficUpdatedAt)&&rows.some(p=>p.id===l.patrolId&&p.callAt===l.patrolCallAt)&&l.patrolListingAt===g.patrol.listingAt);
  if(!links.length)return '';
- return '<details data-refresh-anchor="nv-incident-links" open><summary>Possible same collision · '+links.length+' report pair(s)</summary><p>Exact route, direction, junction and call/start within five minutes. Both source reports remain separate; identity, lane impacts and clearance are not confirmed by a match.</p>'+links.map(l=>'<p>'+esc('Nevada 511 #'+l.trafficId+' · Patrol call '+l.patrolId)+'<br><small>'+esc('511 start '+dateTime(l.trafficStartedAt)+' · updated '+dateTime(l.trafficUpdatedAt)+' · patrol call '+dateTime(l.patrolCallAt))+'</small>'+(l.samePublisherLocation?'<br><small>'+esc(l.samePublisherLocation)+'</small>':'')+'</p>').join('')+'</details>';
+ return '<details data-refresh-anchor="nv-incident-links" open><summary>Possible same collision · '+links.length+' report pair(s)</summary><p>Exact route, direction, junction and call/start within five minutes. Both source reports remain separate; identity, lane impacts and clearance are not confirmed by a match.</p>'+links.map(l=>'<p>'+esc('Nevada 511 #'+l.trafficId+' · Patrol call '+l.patrolId)+'<br><small>'+esc('511 start '+dateTime(l.trafficStartedAt)+' · updated '+dateTime(l.trafficUpdatedAt)+' · patrol call '+dateTime(l.patrolCallAt))+'</small>'+(l.marker&&active.some(i=>i.id===l.trafficId&&i.publicMarkerStatus==='matched'&&i.publicMarkerCheckedAt===l.marker.checkedAt&&i.publicMarkerSource===l.marker.source)&&mapFresh(l.marker.checkedAt,15)?'<br><small>'+wxLink('https://www.nvroads.com/map','511 public map marker')+' · checked '+esc(dateTime(l.marker.checkedAt))+' · same publisher, not an independent collision report.</small>':'')+(l.samePublisherLocation?'<br><small>'+esc(l.samePublisherLocation)+'</small>':'')+'<br>'+wxLink('https://www.nvroads.com/list/events/traffic','511 listing')+' · '+wxLink('https://roadhazards.nv.gov/','Patrol dispatch')+'</p>').join('')+'</details>';
 }
 function nvEventMarkup(i,route){
  const where=[route?nvDisplay(route):i.roadway,i.direction||'Direction unknown',i.location].filter(Boolean).join(' · ');
@@ -2571,7 +2571,7 @@ function renderChp(data){
 }
 function chpSourceChecks(data){
  const centers=Array.isArray(data?.coverage)?data.coverage:[],dispatch=data?.dispatchCheck;
- if(!dispatch&&!centers.some(c=>c.mobileCheck))return '';
+ if(!dispatch&&!data?.quickMapCheck&&!centers.some(c=>c.mobileCheck))return '';
  const timeInfo=c=>c?(c.lastModified?' · Last-Modified '+dateTime(c.lastModified):'')+(c.responseDate?' · response Date '+dateTime(c.responseDate):'')+(c.checkedAt?' · checked '+dateTime(c.checkedAt):''):'';
  const failed=centers.filter(c=>(c.mobileStatus||c.status)!=='ok');
  const status=c=>c.mobileStatus||c.status;
@@ -2581,8 +2581,29 @@ function chpSourceChecks(data){
   return '<div>'+wxLink(link,c.name||'CHP center')+' · '+esc(status(c)==='partial'?'incomplete':'unavailable')+esc(why?' · '+why:failure)+esc(timeInfo(receipt))+'</div>';
  }).join('');
  const xml=dispatch?'<div>'+wxLink('https://media.chp.ca.gov/sa_xml/sa.xml','Official dispatch XML')+' · '+esc(({complete:'all scoped centers checked',partial:'partial scoped listing',read:'response read; incident detail only',stale:'stale · not used',unverified:'unverified · not used',unavailable:'unavailable'})[dispatch.state]||'unverified')+esc(dispatch.reason?' · '+dispatch.reason:'')+esc(sourceFailureLabel(dispatch))+esc(timeInfo(dispatch))+'</div>':'';
- if(!detail&&!xml)return '';
- return '<details data-refresh-anchor="chp-source-checks"><summary>CHP source checks'+(failed.length?' · '+failed.length+' mobile centers incomplete':'')+'</summary>'+detail+xml+'<small>Source response clocks are not incident or reopening times. Stale or failed reports cannot verify clearance.</small></details>';
+ const qm=data?.quickMapCheck;
+ const quickMap=qm?'<div>'+wxLink('https://quickmap.dot.ca.gov/','Caltrans QuickMap incident listing')+' · '+esc(({complete:'checked',partial:'incomplete listing',stale:'stale · not used',unverified:'unverified · not used',unavailable:'unavailable'})[qm.state]||'unverified')+esc(timeInfo(qm))+' · republishes CHP</div>':'';
+ if(!detail&&!xml&&!quickMap)return '';
+ return '<details data-refresh-anchor="chp-source-checks"><summary>CHP source checks'+(failed.length?' · '+failed.length+' mobile centers incomplete':'')+'</summary>'+detail+xml+quickMap+'<small>Source response clocks are not incident or reopening times. Stale or failed reports cannot verify clearance.</small></details>';
+}
+// Impact wording distinguishes location from a confirmed obstruction. A
+// numbered lane identifies that lane; it is never a count of closed lanes.
+function chpImpactLabel(i){
+ const loc=String(i.location||''),summary=String(i.detail?.summary||'');
+ if(i.sourceAgreement==='disputed')return 'Same ticket, differing source details · impacts unverified';
+ if(/\b(?:CON|CONNECTOR)\b/i.test(loc))return 'Connector location · mainline impact unverified';
+ if(/\b(?:OFR|ONR|OFF[- ]?RAMP|ON[- ]?RAMP|RAMP)\b/i.test(loc))return 'Ramp location · mainline impact unverified';
+ if(/^Shoulder reported blocked$/.test(summary))return 'Shoulder impact reported · travel lane impact unverified';
+ if(/^Lane [1-8] reported blocked$/.test(summary))return 'Travel lane impact reported · number of blocked lanes not established';
+ if(/^Traffic held in both directions$/.test(summary))return 'Mainline traffic hold reported · clearance unverified';
+ return '';
+}
+function chpTicketSourcesMarkup(i,checkedAt){
+ const sources=Array.isArray(i.sourceReports)?i.sourceReports.filter(s=>s.id===i.id&&s.checkedAt===checkedAt&&mapFresh(s.checkedAt,15)&&['matched','disputed'].includes(s.state)):[],
+  permitted={'CHP mobile':/^https:\/\/m\.chp\.ca\.gov\/incident\.aspx\?id=\d{6}[A-Z]{2}\d{4,6}$/,'CHP dispatch XML':/^https:\/\/media\.chp\.ca\.gov\/sa_xml\/sa\.xml$/,'Caltrans QuickMap':/^https:\/\/quickmap\.dot\.ca\.gov\/data\/chp-only\.kml$/};
+ const valid=sources.filter(s=>permitted[s.presentation]?.test(s.sourceUrl));
+ if(!valid.length)return '';
+ return '<details data-refresh-anchor="chp-provenance-'+esc(i.id)+'"><summary>'+valid.length+' source presentation'+(valid.length===1?'':'s')+' · Ticket '+esc(i.id)+'</summary><p>One CHP ticket, not '+valid.length+' separate incidents. QuickMap republishes CHP; matching listings do not independently verify lane impacts or clearance.</p>'+valid.map(s=>'<div>'+wxLink(s.presentation==='Caltrans QuickMap'?'https://quickmap.dot.ca.gov/':s.sourceUrl,s.presentation)+' · '+esc(s.state==='matched'?'same ticket/details':'same ticket ID; details differ')+' · '+esc(dateTime(s.reportedAt)||'issue time unknown')+(s.state==='disputed'?'<br><small>'+esc([s.type,s.location].filter(Boolean).join(' · '))+'</small>':'')+'</div>').join('')+'</details>';
 }
 function renderChpPanels(data,onlyPlan=false){
  const fresh=!data?.unavailable&&(!data?.coverage||data.coverage.some(c=>c.status==='ok')||data.incidents?.length>0)&&mapFresh(data?.retrievedAt,15)&&Array.isArray(data?.incidents);
@@ -2598,15 +2619,15 @@ function renderChpPanels(data,onlyPlan=false){
   const western=i=>plan&&corridors.length&&typeof tripChoices!=='undefined'&&tripChoices.approach==='east'&&i.road==='80'&&(/^(?:Solano|Vallejo|Fairfield|Vacaville|Cordelia|North Sac|South Sac|Sacramento|West Sacramento|Davis|Woodland|Auburn|Colfax)$/i.test(String(i.area||'').trim())||/\bApplegate off[- ]ramp\b/i.test(chpPlaceLabel(i.location)));
   const incidentLine=i=>{
    const url=i.fallbackSource==='https://media.chp.ca.gov/sa_xml/sa.xml'?i.fallbackSource:/^\w{1,24}$/.test(i.id)?'https://m.chp.ca.gov/incident.aspx?id='+i.id:'https://m.chp.ca.gov/';
-   const note=i.detail;
+   const note=i.detail,impact=chpImpactLabel(i);
    const dispatch=note?.summary&&mapFresh(note.reportedAt,120)&&Date.parse(note.reportedAt)>=Date.parse(i.reportedAt)
     ?'<br><span>'+esc(note.summary)+' · <a href="https://media.chp.ca.gov/sa_xml/sa.xml" target="_blank" rel="noopener">Dispatch '+esc(dateTime(note.reportedAt))+'</a></span>':'';
-   return '<p data-refresh-anchor="chp-'+esc(i.id)+'"><strong class="incident-summary">'+esc(info[i.road]?.label)+' · '+esc(chpDirectionLabel(i.direction))+' · '+esc(chpTypeLabel(i.type))+'</strong>'+esc(chpPlaceLabel(i.location))+'<span class="incident-actions"><a href="'+esc(url)+'" target="_blank" rel="noopener">CHP '+esc(dateTime(i.reportedAt))+'</a> <button class="btn light" data-route-cameras="'+esc(i.road)+'" data-cam-incident="'+esc(i.id)+'">'+(i.point?'Find nearby cameras':'Route cameras')+'</button></span>'+dispatch+'</p>';
+   return '<p data-refresh-anchor="chp-'+esc(i.id)+'"><strong class="incident-summary">'+esc(info[i.road]?.label)+' · '+esc(chpDirectionLabel(i.direction))+' · '+esc(chpTypeLabel(i.type))+'</strong>'+esc(chpPlaceLabel(i.location))+'<span class="incident-actions"><a href="'+esc(url)+'" target="_blank" rel="noopener">CHP '+esc(dateTime(i.reportedAt))+'</a> <button class="btn light" data-route-cameras="'+esc(i.road)+'" data-cam-incident="'+esc(i.id)+'">'+(i.point?'Find nearby cameras':'Route cameras')+'</button></span>'+dispatch+(impact?'<br><small>'+esc(impact)+'</small>':'')+'</p>'+chpTicketSourcesMarkup(i,data.retrievedAt);
   };
   const distant=rows.filter(western);
   const detail=rows.filter(i=>!western(i)).map(incidentLine).join('')+(distant.length?'<details data-refresh-anchor="western-chp"><summary>Farther west on I-80 · '+distant.length+' outside the eastern approach</summary>'+distant.map(incidentLine).join('')+'</details>':'');
   const prior=(data?.priorIncidents||[]).filter(matches).filter(i=>Number.isFinite(Date.parse(i.lastSeenAt))&&Date.now()-Date.parse(i.lastSeenAt)<86400000);
-  const older=prior.length?'<details data-refresh-anchor="chp-prior"'+(prior.some(i=>i.missingSince)?' open':'')+'><summary>'+prior.length+' previously reported incident'+(prior.length===1?'':'s')+' · status unknown</summary>'+prior.map(i=>'<p>'+esc(info[i.road]?.label)+' · '+esc(chpTypeLabel(i.type))+' · '+esc(chpPlaceLabel(i.location))+(i.missingSince?' · Missing from the latest check. Clearance unconfirmed.':'')+' · Last seen '+esc(dateTime(i.lastSeenAt))+' · <a href="https://m.chp.ca.gov/" target="_blank" rel="noopener">Check CHP</a></p>').join('')+'</details>':'';
+  const older=prior.length?'<details data-refresh-anchor="chp-prior"'+(prior.some(i=>i.missingSince)?' open':'')+'><summary>'+prior.length+' previously reported incident'+(prior.length===1?'':'s')+' · status unknown</summary>'+prior.map(i=>'<p>'+esc(info[i.road]?.label)+' · '+esc(chpTypeLabel(i.type))+' · '+esc(chpPlaceLabel(i.location))+(i.missingSince?' · Missing from the latest CHP check. Clearance unconfirmed.':'')+(i.quickMapPresence?' · QuickMap '+(i.quickMapPresence==='still-listed'?'previously still listed this ticket':'ticket details differed')+' at '+esc(dateTime(i.quickMapCheckedAt))+'; not a current CHP report.':'')+' · Last seen '+esc(dateTime(i.lastSeenAt))+' · <a href="https://m.chp.ca.gov/" target="_blank" rel="noopener">Check CHP</a></p>').join('')+'</details>':'';
   root.hidden=false;
   const scope=plan?'<p><strong>'+(nvOnly?'No California corridors in the selected approach':corridors.length?'Selected approach: '+esc(corridors.map(r=>info[r].label).join(' · ')):'All monitored California roads')+'</strong> · '+(nvOnly?'Check Nevada 511 for the selected corridors. CHP does not cover Nevada.':'Both directions. These are corridor reports, not a calculated route; other roads and local streets may be unmonitored.')+'</p>':'';
   const markup=nvOnly?nvTripIncidentsMarkup(routes,true):'<h2>'+title+'</h2>'+scope+'<small>'+esc(status)+'</small>'+chpSourceChecks(data)+detail+older+'<p>'+(fresh&&!nvOnly&&!failed.length&&data.coverage?.length===4&&!rows.length&&!prior.length?'No matching incidents in the available reports. ':'')+'Confirm lane impacts and clearance on <a href="https://quickmap.dot.ca.gov/" target="_blank" rel="noopener">QuickMap</a>.'+(plan&&!routes.some(id=>id==='SR-88'||validNV(id))?' Check <a href="https://www.nvroads.com/list/events/traffic" target="_blank" rel="noopener">Nevada traffic events</a> for Nevada segments.':'')+'</p>'+(plan&&routes.length?nvTripIncidentsMarkup(routes):'');

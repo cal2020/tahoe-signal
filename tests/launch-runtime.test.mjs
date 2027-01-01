@@ -54,10 +54,11 @@ function roadSources(mode){
   if(u.hostname==='backend.test')return Response.json({code:'STORAGE_LIMIT'},{status:503});
   const key=u.hostname==='roads.dot.ca.gov'?'road:'+u.searchParams.get('roadnumber')+':'+(u.pathname.includes('roadscell.php')?'mobile':'standard'):
    u.hostname==='cwwp2.dot.ca.gov'?'checkpoint:'+u.pathname.match(/\/d(\d+)\/cc\//)?.[1]+':'+u.pathname.split('.').at(-1):
-   u.hostname==='m.chp.ca.gov'?'dispatch:'+u.searchParams.get('DispatchId'):u.hostname==='media.chp.ca.gov'?'dispatch-xml':'unexpected';
+   u.hostname==='m.chp.ca.gov'?'dispatch:'+u.searchParams.get('DispatchId'):u.hostname==='media.chp.ca.gov'?'dispatch-xml':u.hostname==='quickmap.dot.ca.gov'&&u.pathname==='/data/chp-only.kml'?'quickmap-incidents':'unexpected';
   const count=(counts.get(key)||0)+1;
   counts.set(key,count);
   if(mode==='persistent'||mode==='transient'&&key.startsWith('road:')&&key.endsWith(':mobile')&&count===1)return new Response('Unavailable',{status:503});
+  if(key==='quickmap-incidents'||key==='dispatch-xml')return new Response('Unavailable',{status:503});
   if(key.startsWith('checkpoint:'))return checkpointFixture(key.split(':')[1]);
   if(key.startsWith('dispatch:'))return new Response('<h2>Traffic for '+dispatches[key.split(':')[1]]+'</h2><ul><li></li></ul><a>Back to Top</a>');
   const roadID=u.searchParams.get('roadnumber'),heading=u.pathname==='/'?'<h3>'+(roadID==='80'?'I':roadID==='50'?'US':'SR')+' '+roadID+'</h3>':'';
@@ -68,7 +69,7 @@ function roadSources(mode){
   if(attempts===2)for(const id of caRoads)expected.set('road:'+id+':standard',1);
   for(const district of [3,10]){expected.set('checkpoint:'+district+':json',mode==='persistent'?2:1);if(mode==='persistent')expected.set('checkpoint:'+district+':txt',1);}
   for(const id of Object.keys(dispatches))expected.set('dispatch:'+id,1);
-  if(mode==='persistent')expected.set('dispatch-xml',1);
+  expected.set('dispatch-xml',1);expected.set('quickmap-incidents',1);
   assert.deepEqual(counts,expected);
  };
 }

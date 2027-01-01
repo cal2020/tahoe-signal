@@ -5,6 +5,7 @@ import {sourceTransportFailure} from './source-check.js';
 const CHP_CENTERS={TKCC:'Truckee',SACC:'Sacramento',GGCC:'Bay Area',STCC:'Stockton'};
 const CHP_URL='https://m.chp.ca.gov/incident.aspx';
 const CHP_DISPATCH='https://media.chp.ca.gov/sa_xml/sa.xml';
+const CHP_QUICKMAP='https://quickmap.dot.ca.gov/data/chp-only.kml';
 const chpPacific=new Intl.DateTimeFormat('en-US',{timeZone:'America/Los_Angeles',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',hourCycle:'h23',minute:'2-digit'});
 function chpTime(match){
  const [,mon,day,year,h,m,ampm]=match;
@@ -95,6 +96,8 @@ function dispatchSummary(note,incident){
   .replace(/^(?:\[(?:\d+|APPENDED, \d{2}:\d{2}:\d{2})\]\s*)+/,'')
   .replace(/^[A-Z]\d{1,3}-\d{1,4}\s+/,'').replace(/ \[SHARED\]$/,'');
  if(/^(?:UNK|UNKNOWN) (?:WHAT |WHICH )?(?:LNS|LANES) (?:ARE )?(?:BLOCKED|BLKD)$/.test(text))return 'Lane blockage unknown';
+ const shoulder=text.match(/^(?:(?:RIGHT|LEFT) SHOULDER|RHS|LHS) (?:BLOCKED|BLKD|CLOSED)$/);
+ if(shoulder)return 'Shoulder reported blocked';
  const semi=text.match(/^SEMI IN (?:THE )?#?([1-8]) (?:LN|LANE)$/);
  if(semi)return 'Semi reported in lane '+semi[1];
  const block=text.match(/^#?([1-8]) (?:LN|LANE) (?:BLOCKED|BLKD)$/);
@@ -127,8 +130,8 @@ function dispatchDetail(log,incident,now){
   if(time>latest){facts.clear();latest=time;conflict=false}
   const note=entry.match(/<IncidentDetail>"([^<]*)"<\/IncidentDetail>/i)?.[1];
   if(!note||note.length>2000)return;
-  if(/\b(?:OPEN(?:ED)?|CLEARED|REOPEN(?:ED)?|RELEASED|CANCELLED|LIFTED|ENDED|NO LONGER|RHS|SHOULDER)\b/i.test(note))conflict=true;
   const fact=dispatchSummary(note,incident);
+  if(/\b(?:OPEN(?:ED)?|CLEARED|REOPEN(?:ED)?|RELEASED|CANCELLED|LIFTED|ENDED|NO LONGER|RHS|SHOULDER)\b/i.test(note)&&fact!=='Shoulder reported blocked')conflict=true;
   if(fact)facts.add(fact);
  }
  if(!conflict&&facts.size===1)return {summary:[...facts][0],reportedAt:latest,sourceUrl:CHP_DISPATCH};
@@ -202,7 +205,67 @@ export function parseChpDispatch(xml,now=Date.now()){
  }
  return groups.filter(g=>groups.filter(x=>x.center===g.center).length===1);
 }
+// QuickMap republishes CHP records. The third presentation is useful for
+// identity/listing reconciliation, not independent verification of a crash.
+// Read only the public ticket header, not its narrative or dispatch details.
+export function parseQuickMapIncidents(kml,now=Date.now()){
+ const rows=new Map();let malformed=0;
+ if(typeof kml!=='string'||kml.length>3000000||!/<kml\b[^>]*>[\s\S]*<\/kml>\s*$/i.test(kml)||!/<name>CHP Incidents<\/name>/i.test(kml)||/<!DOCTYPE|<!ENTITY/i.test(kml))return {status:'unverified',rows};
+ const places=[...kml.matchAll(/<Placemark\b[^>]*>([\s\S]*?)<\/Placemark>/gi)];
+ if(places.length!==(kml.match(/<Placemark\b/gi)||[]).length||places.length>5000)return {status:'unverified',rows};
+ // An empty inventory without an explicit source count is not proof of absence.
+ for(const [,body] of places){
+  const cdata=body.match(/<description>\s*<!\[CDATA\[([\s\S]*?)\]\]>\s*<\/description>/i)?.[1];
+  const id=cdata?.match(/\bCHP Incident (\d{6}[A-Z]{2}\d{4,6})\b/)?.[1];
+  const type=chpText(cdata?.match(/<h2 class="iw-title">([^<]+)<\/h2>/i)?.[1]||'');
+  const header=cdata?.match(/<p class="iw-text">([^<]+)<br\s*\/?>([^<]+)<\/p>/i);
+  const reportedAt=dispatchTime(header?.[1]),location=chpText(header?.[2]||'');
+  if(!id||!type||type.length>100||!reportedAt||Date.parse(reportedAt)>now+300000||!location||location.length>200){malformed++;continue}
+  if(rows.has(id)){rows.set(id,null);malformed++;continue}
+  rows.set(id,{id,type,reportedAt,location,...chpRoute(location)});
+ }
+ return {status:!places.length?'unverified':malformed?'partial':'complete',rows};
+}
+async function readQuickMapIncidents(fetcher,now){
+ const base={sourceUrl:CHP_QUICKMAP,checkedAt:new Date(now).toISOString(),state:'unavailable'};
+ try{
+  const r=await fetcher(CHP_QUICKMAP,{headers:{Accept:'application/vnd.google-earth.kml+xml, application/xml','Cache-Control':'no-cache'},signal:AbortSignal.timeout(5500)});
+  const clock=chpResponseClock(r,now,true),meta={...base,...clock};
+  if(!r.ok)return {check:{...meta,httpStatus:r.status,transportFailure:'http-status'}};
+  if(clock.timeState!=='checked')return {check:{...meta,state:clock.timeState,reason:clock.timeReason}};
+  if(Number(r.headers.get('content-length'))>3000000)return {check:{...meta,reason:'Oversize QuickMap response'}};
+  const result=parseQuickMapIncidents(await r.text(),now);
+  return {rows:result.rows,check:{...meta,state:result.status,count:[...result.rows.values()].filter(Boolean).length}};
+ }catch(e){return {check:{...base,...sourceTransportFailure(e)}}}
+}
+const sameTicketLocation=(a,b)=>String(a||'').toUpperCase().replace(/\s+/g,' ').replace(/\s*\/\s*/g,' / ').trim()===String(b||'').toUpperCase().replace(/\s+/g,' ').replace(/\s*\/\s*/g,' / ').trim();
+const normalizedType=v=>String(v||'').toUpperCase().replace(/^(?:\d{3,4}|CZP)-/,'').replace(/TRFC/g,'TRAFFIC').replace(/UNKN INJ/g,'UNKNOWN INJURY').replace(/NO INJ\b/g,'NO INJURY').replace(/\s+/g,' ').trim();
+function ticketAgreement(i,r){
+ if(!r)return false;
+ return i.road===r.road&&i.direction===r.direction&&i.reportedAt===r.reportedAt&&sameTicketLocation(i.location,r.location)&&normalizedType(i.type)===normalizedType(r.type);
+}
+function attachTicketSources(incidents,mobile,dispatch,quickMap,checkedAt){
+ const collect=(groups,id)=>groups.flatMap(g=>g.rows.filter(r=>r.id===id).map(r=>({r,g})));
+ for(const i of incidents){
+  const reports=[];
+  for(const [presentation,groups,link] of [['CHP mobile',mobile,i.sourceUrl],['CHP dispatch XML',dispatch,CHP_DISPATCH]]){
+   const matches=collect(groups,i.id);
+   if(matches.length)reports.push({presentation,sourceUrl:link,id:i.id,checkedAt,reportedAt:matches[0].r.reportedAt,
+    state:matches.every(({r})=>ticketAgreement(i,r))?'matched':'disputed',location:matches[0].r.location,type:matches[0].r.type,centers:[...new Set(matches.map(x=>x.g.center))]});
+  }
+  if(quickMap?.rows?.has(i.id)){
+   const r=quickMap.rows.get(i.id);
+   reports.push({presentation:'Caltrans QuickMap',sourceUrl:CHP_QUICKMAP,id:i.id,checkedAt:quickMap.check.checkedAt,
+    reportedAt:r?.reportedAt||null,location:r?.location||null,type:r?.type||null,state:ticketAgreement(i,r)?'matched':'disputed',republished:true});
+  }
+  i.sourceReports=reports;
+  i.sourceAgreement=reports.some(r=>r.state==='disputed')?'disputed':reports.length===3?'three-presentations':reports.length>1?'two-presentations':'single-presentation';
+  // Do not let contradictory same-ID content create a new inferred lane fact.
+  if(i.sourceAgreement==='disputed'){delete i.detail;delete i.point;}
+ }
+}
 export function reconcileChpHistory(current,prior,now=Date.now()){
+ const {quickMapInventory,...publicCurrent}=current;
  const known=new Map(),currentIds=new Set(current.incidents.map(i=>i.id));
  for(const i of prior||[])if(i?.id&&Number.isFinite(Date.parse(i.lastSeenAt))&&Date.parse(i.lastSeenAt)<=now&&now-Date.parse(i.lastSeenAt)<=24*3600000)known.set(i.id,i);
  for(const i of current.incidents)known.set(i.id,{...i,lastSeenAt:current.retrievedAt});
@@ -212,19 +275,30 @@ export function reconcileChpHistory(current,prior,now=Date.now()){
  const checked=Date.parse(current.retrievedAt);
  for(const [id,i] of known){
   if(currentIds.has(id))continue;
+  if(quickMapInventory?.has(id)){
+   const q=quickMapInventory.get(id);
+   // A map-only sighting cannot restore active status or change the CHP issue.
+   known.set(id,{...i,quickMapPresence:ticketAgreement(i,q)?'still-listed':'disputed',quickMapCheckedAt:current.quickMapCheck?.checkedAt,missingSince:i.missingSince||current.retrievedAt});continue;
+  }
+  if(current.quickMapCheck){
+   if(current.quickMapCheck.state!=='complete')continue;
+   if(i.quickMapPresence){const {quickMapPresence,quickMapCheckedAt,...clean}=i;known.set(id,clean);}
+  }
   const complete=current.coverage.some(c=>c.center===(i.listedBy||i.center)&&c.status==='ok');
   if(!complete)continue;
   const age=checked-Date.parse(i.lastSeenAt),first=Date.parse(i.missingSince);
   if(age>0&&age<=15*60000&&(!Number.isFinite(first)||checked-first<45000)){
-   known.set(id,{...i,missingSince:i.missingSince||current.retrievedAt});
+   known.set(id,{...known.get(id),missingSince:i.missingSince||current.retrievedAt});
   }else known.delete(id);
  }
  const priorIncidents=[...known.values()].filter(i=>!currentIds.has(i.id)).map(i=>({...i,unverified:true})).sort((a,b)=>b.lastSeenAt.localeCompare(a.lastSeenAt));
- return {snapshot:{...current,priorIncidents},history:[...known.values()].slice(-150)};
+ return {snapshot:{...publicCurrent,priorIncidents},history:[...known.values()].slice(-150)};
 }
-export async function fetchChpIncidents(fetcher=fetch,now=Date.now(),withDetails=false,allowFallback=false,{dispatchFirst=false}={}){
+export async function fetchChpIncidents(fetcher=fetch,now=Date.now(),withDetails=false,allowFallback=false,{dispatchFirst=false,reconcileSources=false}={}){
  const retrievedAt=new Date(now).toISOString();
  let dispatch=[],dispatchRead=null;
+ const quickMapPromise=reconcileSources?readQuickMapIncidents(fetcher,+now):null;
+ let dispatchPromise=null;
  const loadDispatch=async timeout=>{
   dispatchRead=await readDispatchXML(fetcher,+now,timeout);
   if(dispatchRead.xml){
@@ -238,6 +312,7 @@ export async function fetchChpIncidents(fetcher=fetch,now=Date.now(),withDetails
  // Missing/stale/partial centers can use the regular mobile source when
  // permitted. A denied XML response does not trigger alternate requests.
  if(allowFallback&&dispatchFirst)await loadDispatch(7000);
+ else if(reconcileSources)dispatchPromise=loadDispatch(5500);
  const groups=await Promise.all(Object.entries(CHP_CENTERS).map(async([center,name])=>{
   const sourceUrl=CHP_URL+'?DispatchId='+center;
   const base={center,name,sourceUrl,checkedAt:retrievedAt};let check={},attempts=0;
@@ -270,6 +345,7 @@ export async function fetchChpIncidents(fetcher=fetch,now=Date.now(),withDetails
  }));
  // A failed alternate read must leave a receipt, not disappear into an
  // empty array. Reuse that one response for any detail supplement.
+ if(dispatchPromise)await dispatchPromise;
  if(allowFallback&&!dispatchRead&&groups.some(g=>g.status!=='ok'))await loadDispatch(3000);
  const reconciled=groups.map(g=>{const d=dispatch.find(x=>x.center===g.center);if(!d)return g;
   // A fresh alternate listing cannot erase a valid incident in the other
@@ -289,5 +365,13 @@ export async function fetchChpIncidents(fetcher=fetch,now=Date.now(),withDetails
   if(!dispatchRead)dispatchRead=await readDispatchXML(fetcher,+now);
   addChpDetails(incidents,dispatchRead.xml,+now);
  }
- return {retrievedAt,incidents,coverage,dispatchCheck:dispatchRead?.check||null,partial:coverage.some(c=>c.status!=='ok'),unavailable:coverage.every(c=>c.status==='unknown')};
+ const quickMap=quickMapPromise?await quickMapPromise:null;
+ if(reconcileSources){
+  attachTicketSources(incidents,groups.filter(g=>g.sourceMode!=='dispatch XML'),dispatch,quickMap,retrievedAt);
+  for(const c of coverage){
+   const disputed=incidents.filter(i=>i.sourceAgreement==='disputed'&&(i.center===c.center||i.sourceReports.some(r=>r.centers?.includes(c.center)))).map(i=>i.id);
+   if(disputed.length){c.status=c.status==='unknown'?'unknown':'partial';c.reason='Same CHP ticket has differing source details; impacts unverified';c.ticketDisputes=disputed;}
+  }
+ }
+ return {retrievedAt,incidents,coverage,dispatchCheck:dispatchRead?.check||null,...(quickMap?{quickMapCheck:quickMap.check,quickMapInventory:quickMap.rows}:{}),partial:coverage.some(c=>c.status!=='ok'),unavailable:coverage.every(c=>c.status==='unknown')};
 }

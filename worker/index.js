@@ -87,7 +87,7 @@ function protectDocument(response,env,nonce=scriptNonce()){
 const ROADS=CA_IDS;
 let chpCache=null;
 async function readChpEvidence(db,now,dispatchFirst=false){
- const result=await fetchChpIncidents(fetch,now,true,true,{dispatchFirst});let saved=null;
+ const result=await fetchChpIncidents(fetch,now,true,true,{dispatchFirst,reconcileSources:true});let saved=null;
  if(db)try{saved=await db.prepare('SELECT payload, observed FROM evidence_cache WHERE cache_key=?').bind('chp:latest').first()}catch{}
  let prior=[];try{prior=JSON.parse(saved?.payload||'[]')}catch{}
  const {snapshot,history}=reconcileChpHistory(result,prior,now);
