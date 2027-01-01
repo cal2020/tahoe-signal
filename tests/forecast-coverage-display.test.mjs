@@ -10,11 +10,11 @@ test('F03 rolling, daily and all seven cumulative views display exact known and 
  const brief={retrievedAt:at(1),reports:rows},a=page({now:at(1)});await a.settle();
  a.run('wxState.data='+JSON.stringify(brief)+';wxState.failed=false;geoMap.forecast='+JSON.stringify(brief)+';geoMap.forecastFailed=false');
  const daily=a.run('forecastGridMarkup(wxState.data)');
- assert.match(daily,/24 elapsed hours/);assert.match(daily,/Before the first full window/);assert.match(daily,/No interpolation/);assert.match(daily,/3″ known · 18 of 24 elapsed hours covered · 6h excluded; total unknown/);
- assert.match(daily,/0 of 24 elapsed hours covered · 24h excluded; total unknown/);assert.match(daily,/Excluded hours/);
+ assert.match(daily,/24 elapsed hours/);assert.match(daily,/Before the first full window/);assert.match(daily,/No interpolation/);assert.match(daily,/3″ known · 18 of 24 forecast hours covered · 6h excluded; total unknown/);
+ assert.match(daily,/0 of 24 forecast hours covered · 24h excluded; total unknown/);assert.match(daily,/Excluded hours/);
  const score=a.run('wxForecastTable(false)');
- assert.match(score,/Exact 24h unavailable/);assert.match(score,/3″ known · 18 of 24 elapsed hours covered · 6h excluded/);assert.match(score,/Next full period/);
- assert.match(a.run('wxForecastTable(true)'),/18 of 24 elapsed hours covered/);
+ assert.match(score,/Exact 24h unavailable/);assert.match(score,/3″ known · 18 of 24 forecast hours covered · 6h excluded/);assert.match(score,/Next full period/);
+ assert.match(a.run('wxForecastTable(true)'),/18 of 24 forecast hours covered/);
  for(let days=1;days<=7;days++){
   a.run('geoMap.snowDays='+days+';geoMap.pastDays=0;geoMap.records=buildGeoRecords();showGeoDetail([geoMap.records.findIndex(r=>r.kind==="snowfall"&&r.area==="kirkwood")])');
   const h=a.run("tsq('#modalBody').innerHTML");
