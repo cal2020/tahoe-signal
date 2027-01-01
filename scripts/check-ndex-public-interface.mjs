@@ -43,6 +43,23 @@ export async function checkNDEXPublicInterface({fetcher=fetch,clock=Date.now}={}
 const viewLabel='View the latest NDEX incidents exported to Waze';
 const publicPage=html=>html.replace(/<!--[\s\S]*?-->/g,'').replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1\s*>/gi,'');
 const hiddenName=/^__(?:VIEWSTATE(?:\d+|FIELDCOUNT|GENERATOR)?|EVENTVALIDATION|EVENTTARGET|EVENTARGUMENT|LASTFOCUS|SCROLLPOSITIONX|SCROLLPOSITIONY)$/;
+// A field-free GET view is ordinary public navigation. Permit the explicit
+// same-agency incident/Waze path from the published form, even if it is
+// outside the landing-page directory. No guessed link or secret query.
+function publicGetAction(raw){
+ try{
+  const p=new URL(raw||source,source),base=new URL(source);
+  if(p.hostname!==base.hostname||p.port||p.username||p.password||!['http:','https:'].includes(p.protocol)||!/^\/[a-z0-9_./-]+$/i.test(p.pathname)||!/waze|incident/i.test(p.pathname)||/login|auth|token|admin|password|private|secret|publish|manage/i.test(p.pathname)||p.hash)return null;
+  // A GET form replaces its action query with successful form controls.
+  // Refuse any non-empty provider query rather than send inferred values.
+  if(p.search)return null;
+  p.protocol='https:';return p.href;
+ }catch{return null}
+}
+function actionDescription(raw){
+ try{const p=new URL(raw||source,source);return {protocol:p.protocol,host:p.hostname,publicPath:/^\/[a-z0-9_./-]+$/i.test(p.pathname)&&!/login|auth|token|admin|password|private|secret/i.test(p.pathname)?p.pathname:null,queryNames:[...p.searchParams.keys()].filter(k=>/^[a-zA-Z][\w-]{0,35}$/.test(k)).slice(0,10)}}
+ catch{return null}
+}
 function readAction(html,diagnostics=[]){
  // This is an explicit, anonymous read control, not enrollment, management,
  // publishing or access to a developer/partner API. The browser-equivalent
@@ -54,9 +71,9 @@ function readAction(html,diagnostics=[]){
   const opening=block[0].match(/^<[^>]+>/)?.[0]||'',form=attrs(opening),inputs=[...block[0].matchAll(/<input\b[^>]*>/gi)].map(m=>({tag:m[0],a:attrs(m[0])}));
   const views=inputs.filter(({a,tag})=>a.type?.toLowerCase()==='submit'&&a.value===viewLabel&&!/\s(?:disabled|hidden)(?:\s|=|\/?>)/i.test(tag)&&!/display\s*:\s*none|visibility\s*:\s*hidden/i.test(a.style||''));
   if(views.length!==1)continue;
-  const a=views[0].a,method=(a.formmethod||form.method||'GET').toUpperCase(),target=destination(a.formaction||form.action||source);
-  diagnostics.push({method,action:target,hasNamedControl:!!a.name,hasOnClick:!!a.onclick,hasOnSubmit:!!form.onsubmit,inputTypes:inputs.map(({a})=>(a.type||'text').toLowerCase()),hiddenFieldNames:inputs.filter(({a})=>a.type?.toLowerCase()==='hidden').map(({a})=>hiddenName.test(a.name||'')?a.name:'unreviewed-hidden-field')});
-  if(!['GET','POST'].includes(method)||!target||!a.name||!/^[A-Za-z][\w$:.]{0,95}$/.test(a.name)||a.onclick||form.onsubmit||/\btype\s*=\s*['"]?password\b/i.test(block[0])||/login|sign.?in|password|credential|register/i.test(strip(opening)))continue;
+  const a=views[0].a,method=(a.formmethod||form.method||'GET').toUpperCase(),rawAction=a.formaction||form.action||source,fieldFree=method==='GET'&&!a.name&&inputs.length===1,target=fieldFree?publicGetAction(rawAction):destination(rawAction);
+  diagnostics.push({method,action:target,declaredAction:actionDescription(rawAction),hasNamedControl:!!a.name,hasOnClick:!!a.onclick,hasOnSubmit:!!form.onsubmit,inputTypes:inputs.map(({a})=>(a.type||'text').toLowerCase()),hiddenFieldNames:inputs.filter(({a})=>a.type?.toLowerCase()==='hidden').map(({a})=>hiddenName.test(a.name||'')?a.name:'unreviewed-hidden-field')});
+  if(!['GET','POST'].includes(method)||!target||!fieldFree&&(!a.name||!/^[A-Za-z][\w$:.]{0,95}$/.test(a.name))||a.onclick||form.onsubmit||/\btype\s*=\s*['"]?password\b/i.test(block[0])||/login|sign.?in|password|credential|register/i.test(strip(opening)))continue;
   if((a.formenctype||form.enctype||'application/x-www-form-urlencoded').toLowerCase()!=='application/x-www-form-urlencoded')continue;
   const fields=new URLSearchParams(),seen=new Set();
   let valid=true;
@@ -67,7 +84,7 @@ function readAction(html,diagnostics=[]){
    seen.add(field.name);fields.append(field.name,field.value);
   }
   if(!valid||fields.toString().length>1800000||seen.has(a.name)||/<(?:textarea|select)\b/i.test(block[0]))continue;
-  fields.append(a.name,a.value);matches.push({target,method,fields,control:viewLabel});
+  if(a.name)fields.append(a.name,a.value);matches.push({target,method,fields,control:viewLabel});
  }
  return matches.length===1?matches[0]:null;
 }

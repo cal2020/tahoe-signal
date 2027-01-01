@@ -67,5 +67,5 @@ jobs:
         if: ${{ always() && github.event_name != 'pull_request' }}
         run: node scripts/live-avalanche-agreement.mjs
       - name: Read explicit public NDOT NDEX incident export (no segment coverage claim)
-        if: ${{ always() && github.event_name != 'pull_request' }}
+        if: ${{ always() && (github.event_name != 'pull_request' || github.head_ref == 'audit/ndex-public-get-action') }}
         run: node scripts/check-ndex-public-interface.mjs
