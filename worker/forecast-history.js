@@ -225,10 +225,17 @@ async function forecastArchive(db,brief,read){
  for(const [i,batch] of results.entries()){
   const {r,event}=owners[i];
   if(!event){for(const row of batch.results)appendForecastHistory(r,JSON.parse(row.payload),row.observed);continue;}
-  if(r.history.some(e=>e.eventId===event.id&&e.original&&e.start===event.originalStart&&e.end===event.originalEnd))continue;
-  const result=recoverGridOriginal(batch.results,r,event,brief.retrievedAt);
+  const existing=r.history.filter(e=>e.eventId===event.id&&e.original&&e.start===event.originalStart&&e.end===event.originalEnd).sort((a,b)=>nwsRangeTime(a.issue)-nwsRangeTime(b.issue))[0];
+  let result=recoverGridOriginal(batch.results,r,event,brief.retrievedAt);
+  if(result.state==='recovered'&&existing&&nwsRangeTime(result.entry.issue)===nwsRangeTime(existing.issue)){
+   // A raw receipt for the same-issued forecast must agree with every
+   // already published exact prefix of that original. Never silently prefer
+   // a newly recovered amount over a competing direct archive value.
+   const conflict=result.entry.windows.some(w=>r.history.some(h=>h.eventId===event.id&&h.issue===existing.issue&&h.windows.some(v=>forecastEqual(w,v)&&w.inches!==v.inches)));
+   result=conflict?{state:'same-issue-conflict',issue:existing.issue}:{state:'already-matched',issue:existing.issue};
+  }
   r.originalGridRecovery=[...(r.originalGridRecovery||[]),{eventId:event.id,state:result.state,...(result.issue?{issue:result.issue}:{})}];
-  if(result.state!=='recovered')continue;
+  if(result.state!=='recovered'||(existing&&nwsRangeTime(result.entry.issue)>=nwsRangeTime(existing.issue)))continue;
   const {entry,capturedAt}=result;
   recoveredWrites.push(...eventForecastWrites(db,forecastScope(r),entry,capturedAt));
   appendForecastHistory(r,entry,capturedAt);

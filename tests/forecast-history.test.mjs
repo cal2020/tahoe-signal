@@ -644,3 +644,38 @@ test('recovering an original requires a complete same-grid single issue receipt 
   }
  }
 });
+
+test('earlier unambiguous raw receipt corrects a later directly matched original without erasing that issue',async()=>{
+ const active={...warning,id:'urn:oid:1.2.3.4',sent:at(2),expires:at(36)};
+ const db=database();
+ // The first issue really was checked during the warning, but the alert
+ // endpoint failed. A newer issue was first matched directly before onset.
+ await fetchForecastBand(db,feed(0,1,[]),'upper',now+3*hour);
+ const r=(await fetchForecastBand(db,feed(4,2,[active]),'upper',now+4*hour)).reports[0];
+ assert.equal(r.history.find(h=>h.issue===at(4)&&h.original).original.inches,8);
+ assert.equal(r.history.find(h=>h.issue===at(0)&&h.original).original.inches,4);
+ const originalKey=r.history.find(h=>h.issue===at(0)&&h.original);
+ assert.equal(originalKey.originalGridRecovery.checkedAt,at(3));
+ assert.equal(originalKey.originalGridRecovery.matchedAt,at(4));
+ const app=page({now:at(4)});await app.settle();
+ assert.equal(app.run(`wxOriginal(${JSON.stringify(r)}).issue`),at(0));
+ assert.equal(r.full.inches,8);
+ // The index is durable even when the raw cache has been pruned.
+ db.sql.exec("DELETE FROM evidence_cache WHERE cache_key LIKE 'forecast:%:raw:%'");
+ const later=(await fetchForecastBand(db,feed(20,3,[active]),'upper',now+20*hour)).reports[0];
+ assert.equal(app.run(`wxOriginal(${JSON.stringify(later)}).original.inches`),4);
+ assert.equal(later.history.find(h=>h.issue===at(4)&&h.original).original.inches,8);
+});
+
+test('disputed earliest raw issue never silently falls back to a later matched original',async()=>{
+ const active={...warning,id:'urn:oid:1.2.3.4',sent:at(2),expires:at(36)};
+ const db=database();
+ await fetchForecastBand(db,feed(0,1,[]),'upper',now+3*hour);
+ await fetchForecastBand(db,feed(0,2,[]),'upper',now+4*hour);
+ const r=(await fetchForecastBand(db,feed(5,3,[active]),'upper',now+5*hour)).reports[0];
+ assert.equal(r.history.find(h=>h.issue===at(5)&&h.original).original.inches,12);
+ assert.deepEqual(r.originalGridRecovery,[{eventId:r.event.id,state:'same-issue-conflict',issue:at(0)}]);
+ const app=page({now:at(5)});await app.settle();
+ assert.equal(app.run(`wxOriginal(${JSON.stringify(r)})`),null);
+ assert.equal(app.run(`wxMissingOriginal(${JSON.stringify(r)},'unavailable')`),'Original grid archive disputed');
+});

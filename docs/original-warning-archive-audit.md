@@ -62,3 +62,10 @@ competing same-issue interval evidence. The existing directly matched
 original remains the baseline. The history and scorecard disclose recovered
 capture and match timestamps; a missing or disputed original remains unknown.
 This does not reconstruct old forecasts for which these receipts do not exist.
+
+## Earliest verified receipt correction (January 1, 1:52 AM PT)
+The fallback-only constraint above is superseded: examine eligible earlier
+and same-issued raw receipts even when a later original was matched directly.
+An earlier complete, unambiguous pre-onset receipt can update the original
+index while retaining the later issue as separate forecast history. A
+competing earlier issue is disputed, not silently replaced by a later one.
