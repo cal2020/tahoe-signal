@@ -216,3 +216,19 @@ test('matching exact future narrative periods survive a stale rolling first wind
  const wrongAlt=structuredClone(alternate);wrongAlt.properties.elevation.value++;
  const out=await fetchMountainForecasts(read(canonical,wrongAlt),db,later+5000);assert.equal(out.reports[0].partialForecast,undefined);
 });
+
+test('narrative source refusal does not trigger a same-host alternate and retains only saved reference',async()=>{
+ const p=points[0],db=database();await fetchMountainForecasts(reader,db,now);
+ for(const status of [401,403,404,429,451]){
+  const seen=[];
+  const x=await fetchMountainForecasts(async url=>{
+   seen.push(url);
+   if(url===gridURL(p))throw Error('Source returned '+status);
+   return reader(url);
+  },db,now+60000);
+  const r=x.reports[0];assert.equal(r.unavailable,true);assert.equal(r.forecastRead,'transport-unavailable');
+  assert.equal(r.transportFailure.httpStatus,status);
+  assert.equal(r.periods,undefined);assert.equal(r.priorForecast.issuedAt,at(-1));
+  assert.ok(!seen.includes(gridURL(p)+'?units=us'));
+ }
+});

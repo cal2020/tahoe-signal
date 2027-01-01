@@ -1,6 +1,7 @@
 import {readRwisDelimited} from './rwis-delimited.js';
 import {avalancheScopeConflict} from './nws-alert-scope.js';
 import {pointZoneReader} from './nws-point-receipts.js';
+import {sourceTransportFailure} from './source-check.js';
 import {checkpointTime,mapFresh,checkpointInRoadScope} from './road-policy.js';
 // Independent public, keyless sources. These are not replacements for resort measurements.
 const AREA_STATIONS=[
@@ -199,7 +200,7 @@ export async function fetchMountainForecasts(fetchJSON,db=null,now=Date.now()){
  const savedRows=Promise.resolve().then(async()=>{
   if(!db)return [];try{return await db.batch(points.map(s=>db.prepare('SELECT payload,observed FROM evidence_cache WHERE cache_key=?').bind(narrativeCacheKey(s))))}catch{return []}
  });
- const writes=[];
+ const writes=[];let deniedStatus=null;
  const reports=await Promise.all(points.map(async (s,i)=>{
   const source='https://forecast.weather.gov/MapClick.php?lat='+s.lat+'&lon='+s.lon,forecastSource=narrativeForecastURL(s);
   // Never publish the independent snow sensor elevation as the point forecast height.
@@ -208,13 +209,16 @@ export async function fetchMountainForecasts(fetchJSON,db=null,now=Date.now()){
   const mapping=mappings[i].value;report.pointZoneMapping=mapping;report.forecastZone=mapping.zone.split('/').at(-1);
   const saved=async()=>narrativePrior((await savedRows)[i]?.results?.[0],s,now);
   const prior=await saved();
-  let feature,readSource=forecastSource,transportMissing=false,alternateFeature=null;
+  let feature,readSource=forecastSource,transportMissing=false,initialFailure=null,alternateFeature=null;
   // NWS generates rolling first periods independently of the issue clock.
   // Request the exact canonical source; on rollback, transport failure, or
   // an older active generation, try its documented US-units representation.
   // Never align times ourselves or substitute a different grid.
   const alternateSource=forecastSource+'?units=us';
-  try{feature=await fetchJSON(forecastSource,true)}catch{transportMissing=true}
+  try{feature=await fetchJSON(forecastSource,true)}catch(error){transportMissing=true;initialFailure=sourceTransportFailure(error);if([401,403,429,451].includes(initialFailure.httpStatus))deniedStatus=initialFailure.httpStatus}
+  // Respect publisher refusal and client errors. An alternate representation
+  // of the same resource is not a way around an HTTP 4xx response.
+  if(transportMissing&&initialFailure?.httpStatus>=400&&initialFailure.httpStatus<500)return {...report,unavailable:true,forecastRead:'transport-unavailable',transportFailure:initialFailure,...(prior?{priorForecast:prior}:{})};
   const exactFeature=value=>{
    const f=value?.properties,clock=Date.parse(f?.updateTime);
    return !!f&&Array.isArray(f.periods)&&Number.isFinite(clock)&&clock<=now+300000&&
@@ -228,7 +232,7 @@ export async function fetchMountainForecasts(fetchJSON,db=null,now=Date.now()){
   const rolling=Number.isFinite(firstGenerated)&&firstGenerated<hourStart&&first?.periods?.some(p=>usablePeriod(p)&&Date.parse(p.startTime)<hourStart&&Date.parse(p.endTime)>now);
   const equivalentPrior=f=>!!prior&&Number.isFinite(narrativeGeneration(f,now))&&narrativeHeight(f?.elevation)===prior.gridElevationFt&&equivalentNarrativePeriods(f?.periods,prior.periods,now);
   const rollback=prior&&(firstIssue<priorIssue||firstIssue===priorIssue&&Number.isFinite(priorGenerated)&&(!Number.isFinite(firstGenerated)||firstGenerated<priorGenerated)&&!equivalentPrior(first));
-  if(transportMissing||exactFeature(feature)&&(rollback||rolling)){
+  if(deniedStatus===null&&(transportMissing||exactFeature(feature)&&(rollback||rolling))){
    const reason=transportMissing?'transport':rollback?'rollback':'rolling-generation';
    const revalidation={source:alternateSource,reason,initialIssue:first?.updateTime??null,initialGeneratedAt:first?.generatedAt??null};
    try{
@@ -241,10 +245,10 @@ export async function fetchMountainForecasts(fetchJSON,db=null,now=Date.now()){
     if(exactFeature(candidate)&&hasExactCell(candidate)&&p.periods.some(usablePeriod)&&nonregress&&improves){
      feature=candidate;readSource=alternateSource;transportMissing=false;revalidation.recovered=true;
     }else revalidation.recovered=false;
-   }catch{revalidation.recovered=false;revalidation.unavailable=true}
+   }catch(error){revalidation.recovered=false;revalidation.unavailable=true;revalidation.failure=sourceTransportFailure(error);if([401,403,429,451].includes(revalidation.failure.httpStatus))deniedStatus=revalidation.failure.httpStatus}
    report.revalidation=revalidation;
   }
-  if(transportMissing)return {...report,unavailable:true,forecastRead:'transport-unavailable',...(prior?{priorForecast:prior}:{})};
+  if(transportMissing)return {...report,unavailable:true,forecastRead:'transport-unavailable',transportFailure:initialFailure,...(prior?{priorForecast:prior}:{})};
   const f=feature?.properties,issue=Date.parse(f?.updateTime),e=f?.elevation;
   if(!f||!Array.isArray(f.periods)||!Number.isFinite(issue)||issue>now+300000||['gridId','gridX','gridY'].some((k,i)=>f[k]!=null&&f[k]!==[s.office,s.x,s.y][i]))return {...report,unavailable:true,forecastRead:'grid-unverified'};
   // NWS periodic forecast polygon, when present, must be for this cell.

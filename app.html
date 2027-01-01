@@ -2896,7 +2896,7 @@ function pointForecastSources(r){
  const expected='https://api.weather.gov/gridpoints/'+r.office+'/'+r.x+','+r.y+'/forecast';
  const exactRead=r.forecastReadSource===expected+'?units=us'?r.forecastReadSource:expected;
  return (r.source?'<a class="textlink" href="'+esc(r.source)+'" target="_blank" rel="noopener">Official point forecast</a>':'')+
- (r.forecastSource===expected&&/^[A-Z]{3}$/.test(r.office)&&Number.isInteger(r.x)&&Number.isInteger(r.y)?'<small><a class="textlink" href="'+esc(exactRead)+'" target="_blank" rel="noopener">Exact issued NWS forecast data</a>'+(r.generatedAt?' · generated '+esc(dateTime(r.generatedAt)):'')+(r.generationAgreement==='same-active-periods'?' · same issue and active periods independently re-read':'')+'</small>':'')+wxPointZoneNote(r);
+ (r.forecastSource===expected&&/^[A-Z]{3}$/.test(r.office)&&Number.isInteger(r.x)&&Number.isInteger(r.y)?'<small><a class="textlink" href="'+esc(exactRead)+'" target="_blank" rel="noopener">Exact issued NWS forecast data</a>'+(r.generatedAt?' · generated '+esc(dateTime(r.generatedAt)):'')+(r.generationAgreement==='same-active-periods'?' · same issue and active periods independently re-read':'')+(exactRead!==expected?' · US-units source response selected':'')+'</small>':'')+wxPointZoneNote(r);
 }
 function pointForecastPartial(r,failed=false){
  const p=r?.partialForecast,prior=r?.priorForecast,expected='https://api.weather.gov/gridpoints/'+r?.office+'/'+r?.x+','+r?.y+'/forecast';

@@ -13,3 +13,37 @@ test('independent live report comparison separates verified future subset from c
  assert.equal(compare(report,{properties:{...raw.properties,periods:[first,{...period,detailedForecast:'Rain'}]}}).state,'window-or-content-differs');
  assert.equal(compare(report,{properties:{...raw.properties,periods:[first,period,period]}}).state,'window-or-content-differs');
 });
+
+test('audit reads the exact selected official representation, reports canonical differences and never calls untrusted URLs',async()=>{
+ const {checkLiveNarrativeAgreement}=await import('../scripts/live-narrative-agreement.mjs');
+ const newer={...first,startTime:'2027-01-01T10:15:00Z',detailedForecast:'Snow, revised current interval'};
+ const live={...report,partialForecast:undefined,unavailable:false,forecastRead:'direct',issuedAt:issue,generatedAt:'2027-01-01T10:20:00Z',gridElevationFt:8802,periods:[newer,period],forecastReadSource:source+'?units=us'};
+ const before={build:'0123456789ab'},calls=[];
+ const fetcher=async url=>{
+  calls.push(url);
+  if(url.endsWith('/api/version'))return Response.json(before);
+  if(url.endsWith('/api/mountain-forecast'))return Response.json({retrievedAt:clock,reports:[live,{...live,id:'heavenly',forecastReadSource:'https://bad.example/'}]});
+  if(url===source)return Response.json({...raw,properties:{...raw.properties,generatedAt:'2027-01-01T10:05:00Z'}});
+  if(url===source+'?units=us')return Response.json({properties:{...raw.properties,generatedAt:live.generatedAt,periods:[newer,period]}});
+  return new Response(null,{status:503});
+ };
+ const x=await checkLiveNarrativeAgreement(fetcher),r=x.rows[0];
+ assert.equal(x.build,before.build);assert.equal(x.buildStable,true);
+ assert.equal(x.status,'narrative-agreement-incomplete');assert.equal(x.liveMatched,0);assert.equal(x.selectedRepresentationMatched,1);
+ assert.equal(r.state,'window-or-content-differs');assert.equal(r.selectedComparison.state,'live-source-matched');assert.equal(r.selectedSource,source+'?units=us');assert.equal(r.fullAgreement,false);
+ assert.deepEqual(r.differences[0].differentFields,['startTime','detailedForecast']);assert.equal(r.differences[0].officialStart,first.startTime);
+ assert.equal(x.independentRequests,7);assert.ok(!calls.includes('https://bad.example/'));assert.equal(x.rows[1].selectedSource,null);
+ // A refused canonical request stops the alternate; never treat access
+ // denial as an alternate representation or a source agreement.
+ const deniedCalls=[];
+ const denied=await checkLiveNarrativeAgreement(async url=>{
+  deniedCalls.push(url);
+  if(url.endsWith('/api/version'))return Response.json(before);
+  if(url.endsWith('/api/mountain-forecast'))return Response.json({retrievedAt:clock,reports:[live]});
+  return new Response(null,{status:403});
+ });
+ assert.equal(denied.accessDenied,403);assert.ok(!deniedCalls.some(u=>u.endsWith('?units=us')));assert.equal(denied.rows[0].alternateComparison.failure,'source-denied');
+ let versions=0;
+ const changed=await checkLiveNarrativeAgreement(async url=>url.endsWith('/api/version')?Response.json({build:++versions===1?before.build:'aaaaaaaaaaaa'}):fetcher(url));
+ assert.equal(changed.buildStable,false);assert.equal(changed.build,null);assert.equal(changed.status,'narrative-agreement-incomplete');
+});
