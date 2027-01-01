@@ -26,7 +26,7 @@ export function gridArchiveReceiptMatches(receipt,issuedAt,checkedAt,source){
   Number.isInteger(receipt.numericIntervals)&&receipt.numericIntervals>0&&receipt.numericIntervals<=receipt.intervals;
 }
 
-export async function gridArchiveWrite(db,scope,r,properties,checkedAt){
+export async function gridArchiveWrite(db,scope,r,properties,checkedAt,{scheduled=false}={}){
  const issue=openingGridTime(r.issuedAt),checked=openingGridTime(checkedAt);
  if(r.gridRead?.state!=='direct'||r.stale||r.unavailable||!(r.gridElevationFt>0)||r.source!==openingGridSource(r)||
     !(issue<=checked&&checked-issue<=12*openingGridHour)||openingGridTime(properties?.updateTime)!==issue)return null;
@@ -36,7 +36,12 @@ export async function gridArchiveWrite(db,scope,r,properties,checkedAt){
  // second same-issued transmission with different intervals has a different
  // digest; it can never overwrite or silently replace the first receipt.
  const digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(intervals))))).map(x=>x.toString(16).padStart(2,'0')).join('');
- const data={id:r.id,band:r.band,key:openingGridKey(r),source:r.source,issue:openingGridISO(issue),intervals,receipts:{[openingGridBucket(checkedAt)]:checkedAt}};
+ // A foreground read and unattended capture in the same minute can
+ // share one exact interval digest but must not share one receipt clock.
+ // Keep the first actual read in each channel per minute; no extra source
+ // calls, duplicate payloads or unbounded per-request clock list.
+ const receiptBucket=(scheduled?'sweep:':'')+openingGridBucket(checkedAt);
+ const data={id:r.id,band:r.band,key:openingGridKey(r),source:r.source,issue:openingGridISO(issue),intervals,receipts:{[receiptBucket]:checkedAt}};
  const cacheKey=scope+'raw:'+data.issue+'|'+digest;
  const statement=db.prepare(`INSERT INTO evidence_cache(cache_key,payload,observed) VALUES(?,?,?)
   ON CONFLICT(cache_key) DO UPDATE SET payload=json_set(evidence_cache.payload,'$.receipts',json_patch(json_extract(evidence_cache.payload,'$.receipts'),json_extract(excluded.payload,'$.receipts')))
@@ -49,7 +54,7 @@ export async function gridArchiveWrite(db,scope,r,properties,checkedAt){
   json_extract(payload,'$.key') AS gridKey,json_extract(payload,'$.source') AS source,
   json_extract(payload,'$.issue') AS issue,json_extract(payload,'$.intervals') AS intervals,
   json_extract(payload,?) AS checkedAt FROM evidence_cache WHERE cache_key=?`)
-  .bind('$.receipts."'+openingGridBucket(checkedAt)+'"',cacheKey);
+  .bind('$.receipts."'+receiptBucket+'"',cacheKey);
  return {statement,readback,expected:data,receipt:{state:'retained',issue:data.issue,checkedAt,source:data.source,intervals:intervals.length,numericIntervals:intervals.filter(w=>openingGridAmount(w.inches)).length}};
 }
 
@@ -92,7 +97,7 @@ function openingGridSnapshot(row,r,bounds,now){
   // Each stored clock was a real direct source read. A receipt while the
   // original alert was in force before onset is required, not an assumption
   // that the issue stayed available uninterrupted between observations.
-  const receipts=Object.entries(x.receipts||{}).filter(([bucket,t])=>openingGridClock(t)&&openingGridBucket(t)===bucket&&issued<=openingGridTime(t)&&openingGridTime(t)<=now&&openingGridTime(t)-issued<=12*openingGridHour&&bounds.sent<=openingGridTime(t)&&openingGridTime(t)<=bounds.start).map(([,t])=>t).sort();
+  const receipts=Object.entries(x.receipts||{}).filter(([bucket,t])=>openingGridClock(t)&&(openingGridBucket(t)===bucket||'sweep:'+openingGridBucket(t)===bucket)&&issued<=openingGridTime(t)&&openingGridTime(t)<=now&&openingGridTime(t)-issued<=12*openingGridHour&&bounds.sent<=openingGridTime(t)&&openingGridTime(t)<=bounds.start).map(([,t])=>t).sort();
   if(!receipts.length)return null;
   const intervals=x.intervals.filter(w=>openingGridTime(w.end)>bounds.start&&openingGridTime(w.start)<bounds.end).sort((a,b)=>openingGridTime(a.start)-openingGridTime(b.start)||openingGridTime(a.end)-openingGridTime(b.end));
   return {...x,issued,checkedAt:receipts[0],intervals};

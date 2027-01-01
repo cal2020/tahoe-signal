@@ -159,7 +159,7 @@ function appendForecastHistory(r,e,observed){
 
 // Only server-fetched public forecasts enter the ledger. Each distinct amount
 // and the earliest original are retained; merge is atomic for concurrent reads.
-async function forecastArchive(db,brief,read){
+async function forecastArchive(db,brief,read,scheduled=false){
  const writes=[],queries=[],owners=[],snapshotReceipts=[];
  for(const r of brief.reports){
   r.history=[];
@@ -169,7 +169,7 @@ async function forecastArchive(db,brief,read){
   // Preserve the direct grid even if no alert could be resolved on this check.
   // read() is the existing request memo; no additional upstream fetch occurs.
   if(r.gridRead?.state==='direct'&&!r.stale&&!r.unavailable){
-   const snapshot=await gridArchiveWrite(db,scope,r,(await read(r.source))?.properties,brief.retrievedAt);
+   const snapshot=await gridArchiveWrite(db,scope,r,(await read(r.source))?.properties,brief.retrievedAt,{scheduled});
    if(snapshot){writes.push(snapshot.statement);snapshotReceipts.push({r,snapshot});}
   }
   // Match the 45-day device horizon, pruning by ISO issue date or alert
@@ -305,7 +305,7 @@ function exactRepresentationProblem(raw,point,prior,now){
  if(Date.parse(p.updateTime)===Date.parse(prior.prior.issuedAt)&&JSON.stringify(intervals)!==JSON.stringify(stormProviderIntervals(prior.saved.properties)))return 'same-issue-grid-conflict';
  return null;
 }
-async function forecastReadPoints(db,fetchJSON,now,points,discussions,fetchText=null){
+async function forecastReadPoints(db,fetchJSON,now,points,discussions,fetchText=null,scheduled=false){
  const responses=new Map(),gridReceipts=new Map(),gridPoints=new Map(points.map(p=>['https://api.weather.gov/gridpoints/'+p.office+'/'+p.x+','+p.y,p]));
  const highwater=gridHighwater(db,points);
  async function readGrid(url,point){
@@ -363,7 +363,7 @@ async function forecastReadPoints(db,fetchJSON,now,points,discussions,fetchText=
  await lookupZone.flush();
  for(const r of brief.reports)r.gridRead=gridReceipts.get(r.source);
  try{
-  brief.historyAvailable=await forecastArchive(db,brief,read);
+  brief.historyAvailable=await forecastArchive(db,brief,read,scheduled);
   if(!db)return brief;
   const writes=[],reads=[],targets=brief.reports;
   for(const r of targets){
@@ -537,7 +537,7 @@ export async function captureForecastSweep(db,fetchJSON,now=Date.now(),slot=now,
  let weatherSnapshot=null;
  let result={id:point.id,band,issuedAt:null,events:0,state:'unavailable',gridState:'unavailable',warningState:'unavailable',pointState:'unavailable',pointIssuedAt:null,checkedAt,snowAlerts:[]};
  try{
-  const brief=await forecastReadPoints(db,fetchJSON,now,[point],false,fetchText);
+  const brief=await forecastReadPoints(db,fetchJSON,now,[point],false,fetchText,true);
   const r=brief.reports[0];
   weatherSnapshot=mountainWeatherSnapshot(r,checkedAt);
   // A warning's geographic conflict is not a missing quantitative grid;
