@@ -357,7 +357,7 @@ async function forecastReadPoints(db,fetchJSON,now,points,discussions,fetchText=
   return responses.get(key);
  };
  const texts=new Map(),readText=fetchText?url=>{if(!texts.has(url))texts.set(url,Promise.resolve().then(()=>fetchText(url)));return texts.get(url)}:null;
- const lookupOriginal=winterOriginReader(db,readText,now);
+ const lookupOriginal=winterOriginReader(db,readText,now,read);
  const lookupZone=pointZoneReader(db,read,now,points);
  const brief=await fetchStormBrief(read,now,points,discussions,readText,lookupOriginal,lookupZone);
  await lookupZone.flush();

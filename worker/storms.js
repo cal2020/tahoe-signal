@@ -356,14 +356,18 @@ async function stormAlerts(s,fetchJSON,now,fetchText=null,lookupOriginal=null,lo
  }
  // The historical text is deliberately separate from live alert status and
  // the numerical grid archive. Recover it even when the current bulletin expired.
- if(lookupOriginal&&!result.event?.originalConflict&&!result.event?.originalOutlook){
+ if(lookupOriginal&&!activeAccessRefused&&!result.event?.originalConflict&&!result.event?.originalOutlook){
   const prior=result.priorSnowWarnings||[],ids=new Set(prior.map(p=>p.id));
   const ref=result.event?.currentVerified&&!result.event.currentConflict?result.event:!result.event&&ids.size===1&&prior.every(p=>p.id&&p.event===prior[0].event&&p.ends===prior[0].ends)?{...prior.slice().sort((a,b)=>b.sent.localeCompare(a.sent))[0],end:prior[0].ends}:null;
   if(ref)try{
    if(!mappedZone){
     mappedZone=await resolveZone();
    }
-   if(mappedZone){const o=await lookupOriginal(ref,mappedZone);if(o){result.originalRegionalOutlook=o;result.originalRegionalZone=mappedZone;}}
+   if(mappedZone){
+    const history=await lookupOriginal(ref,mappedZone,{includePredecessor:true}),o=history?.original??(history?.sourceKind?history:null);
+    if(o){result.originalRegionalOutlook=o;result.originalRegionalZone=mappedZone;}
+    if(history?.preceding&&result.event?.currentVerified){result.precedingRegionalOutlook=history.preceding;result.precedingRegionalZone=mappedZone;}
+   }
   }catch{} // unavailable history is not zero snowfall or warning clearance
  }
  return result;

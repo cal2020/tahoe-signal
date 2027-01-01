@@ -23,3 +23,12 @@ test('identical older cached source reads cannot certify a newer app listing; cl
  assert.equal(comparePlowBracket(before,app(-15000),after,'no-store',now).status,'discrepancy');
  assert.equal(comparePlowBracket(before,app(-3000),{...after,listed:2},'no-store',now).status,'discrepancy');
 });
+
+test('same older cached generation with different coherent newer inventory is unverified not an exact discrepancy',()=>{
+ const before={...side(-14000),at:clock(-8000),cache:'max-age=30',listed:2,aggregateCount:2,latest:now-14000,observations:[clock(-14000),clock(-17000)]},after={...before,at:clock(0)};
+ const r=comparePlowBracket(before,app(-3000),after,'no-store',now);
+ assert.equal(r.status,'source-generation-unverified');assert.equal(r.matched,false);
+ assert.equal(comparePlowBracket(before,app(-15000),after,'no-store',now).status,'discrepancy');
+ assert.equal(comparePlowBracket({...before,cache:'no-store'},app(-3000),after,'no-store',now).status,'discrepancy');
+ assert.equal(comparePlowBracket(before,{...app(-3000),listed:2,agreement:{state:'matched',rowCount:2,aggregateCount:2}},after,'no-store',now).status,'discrepancy');
+});
