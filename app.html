@@ -1639,6 +1639,11 @@ function resortOperationsSourceMarkup(c){
   const good=r.state==='report-read',old=!mapFresh(r.checkedAt,10);
   out.push('<div class="resort-freshness"><strong>Public operations relay · '+esc(resortRelayCheckLabel(r))+'</strong> · Attempt '+esc(checked(r.checkedAt))+(old?' · Older check':'')+'. '+(good?'Latest dated post '+esc(checked(r.latestPublishedAt))+'. Reading the archive does not establish current access or parking.':'Current relay verification incomplete. Earlier posts are not current access or parking evidence.')+'</div>');
   if(typeof r.source==='string'&&/^https:\/\/lists\.merlins\.org\/archives\/(?:hvconditions|kwconditions)\/\d{4}-[A-Za-z]+\.txt$/.test(r.source))out.push('<a class="textlink" href="'+esc(r.source)+'" target="_blank" rel="noopener">Requested relay archive</a>');
+  const prior=r.previousArchive;
+  if(prior&&typeof prior.source==='string'&&/^https:\/\/lists\.merlins\.org\/archives\/(?:hvconditions|kwconditions)\/\d{4}-[A-Za-z]+\.txt$/.test(prior.source)){
+   const read=prior.state==='report-read';
+   out.push('<div class="category-report"><h4>Previous month · historical only</h4><small>'+esc(resortRelayCheckLabel(prior))+' · Checked '+esc(checked(prior.checkedAt))+'</small>'+(read?'<p>Last dated post: '+esc(checked(prior.latestPublishedAt))+'</p>'+(typeof prior.lastText==='string'?'<p>'+esc(prior.lastText)+(prior.lastTextTruncated?'…':'')+'</p>':''):'<p>Previous archive unavailable or unverified.</p>')+'<p class="resort-source-help">This does not verify current access, parking, or lift operations.</p><a class="textlink" href="'+esc(prior.source)+'" target="_blank" rel="noopener">Previous relay archive</a></div>');
+  }
  }
  if(n){
   const labels={'notice-read':'Sitewide notice observed','no-relevant-notice':'No relevant notice in returned widget','widget-missing':'Notice widget not returned','widget-invalid':'Notice widget unverified','page-unverified':'Official page unverified'};

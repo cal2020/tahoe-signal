@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {existsSync,readFileSync} from 'node:fs';
 import {pathToFileURL} from 'node:url';
+import {checkRelayArchives} from './live-relay-archive.mjs';
 const ORIGIN='https://ridgepop.com';
 const ROADS=['80','50','88','89','267','28'];
 // Reports whether production runs this checkout. Publishing is a separate step, so a mismatch warns instead of failing.
@@ -90,6 +91,7 @@ export async function checkLive(options={}){
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
  try{
   const report=await checkLiveReport({...liveCheckOptions(process.argv.slice(2)),reportNevada:true});console.log(JSON.stringify(report));
+  if(report.failures.some(f=>f.id==='monitor-coverage'&&/legacy resort sources incomplete/i.test(f.reason)))console.log(JSON.stringify(await checkRelayArchives()));
   if(report.nevada)console.log('::warning::Nevada restrictions remain partially verified. '+JSON.stringify(report.nevada));
   const expected=existsSync('dist/build-id.txt')?readFileSync('dist/build-id.txt','utf8').trim():null,state=await buildState({expected});console.log(JSON.stringify({build:state}));
   if(expected&&!state.current)console.log('::warning::Production build '+(state.deployed||'unknown')+' is not this source ('+expected+'). Publish the Site to release it.');
