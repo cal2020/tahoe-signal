@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {parseWinterBulletin,selectWinterBulletins,winterBulletinURL} from '../worker/nws-winter-bulletin.js';
 import {fetchStormBrief} from '../worker/storms.js';
-import {forecastPoints} from '../worker/forecast-history.js';
+import {forecastPoints,captureForecastSweep,latestForecastSweep} from '../worker/forecast-history.js';
+import {database} from './database.mjs';
 import {page} from './page-harness.mjs';
 const now=Date.parse('2027-01-01T06:30:00Z');
 const source=winterBulletinURL('REV');
@@ -104,4 +105,21 @@ test('fallback product can be fetched independently from official structured tex
  assert.equal(r.event?.event,'Blizzard Warning');assert.equal(r.textBulletinCheck.offices[0].retrievalSource,'https://api.weather.gov/products/types/WSW/locations/REV/latest');
  const wrong=await fetchStormBrief(async url=>url.includes('/points/')?{geometry:{type:'Point',coordinates:[p.lon+0.01,p.lat]},properties:{forecastZone:zone}}:fetcher(url),now,[p],false,async()=>bulletin);
  assert.equal(wrong.reports[0].event,null);assert.equal(wrong.reports[0].alertsUnavailable,true);
+});
+
+test('hourly fallback receipt retains WSW verification route without claiming complete alert coverage',async()=>{
+ const db=database(),z='https://api.weather.gov/zones/forecast/NVZ002';
+ const grid={properties:{updateTime:'2027-01-01T06:00:00Z',elevation:{unitCode:'wmoUnit:m',value:3000},snowfallAmount:{uom:'wmoUnit:mm',values:Array.from({length:12},(_,i)=>({validTime:new Date(Date.parse('2027-01-01T06:00:00Z')+i*21600000).toISOString()+'/PT6H',value:25.4}))}}};
+ const fetcher=async url=>{
+  if(url.includes('/points/'))return {geometry:{type:'Point',coordinates:url.split('/').at(-1).split(',').map(Number).reverse()},properties:{forecastZone:z}};
+  if(url.includes('/alerts')||url.includes('/products')||url.endsWith('/forecast'))throw Error('unavailable');
+  return grid;
+ };
+ const r=await captureForecastSweep(db,fetcher,now,now,async url=>{if(url===source)return bulletin;throw Error('other office unavailable')});
+ assert.equal(r.warningState,'unavailable');assert.equal(r.snowAlerts.length,1);
+ assert.deepEqual([r.snowAlerts[0].zone,r.snowAlerts[0].office,r.snowAlerts[0].onset,r.snowAlerts[0].source],['NVZ002','REV',null,source]);
+ const receipt=await latestForecastSweep(db,now);
+ assert.equal(receipt.snowAlertTargetCount,1);assert.equal(receipt.warningCount,0);
+ const after=await captureForecastSweep(db,fetcher,Date.parse('2027-01-02T02:00:00Z'),now,async url=>{if(url===source)return bulletin;throw Error('other office unavailable')});
+ assert.equal(after.snowAlerts.length,0);assert.equal(after.textBulletinCheck.state,'expired-zone-bulletin');
 });

@@ -309,7 +309,7 @@ test('independent forecast receipt distinguishes verified grid captures from dis
  assert.deepEqual([receipt.count,receipt.gridCount,receipt.warningCount,receipt.pointCount],[6,18,6,18]);
  const ui=page({now:new Date(clock).toISOString()});await ui.settle();
  ui.run('state.latestError=false;state.latestForecastSweep='+JSON.stringify(receipt));
- assert.match(ui.run('wxHourlyReceipt()'),/NWS grid archive 18\/18 · warning checks 6\/18 · point forecasts 18\/18/);
+ assert.match(ui.run('wxHourlyReceipt()'),/NWS grid archive 18\/18 · all-hazard checks 6\/18 · point forecasts 18\/18/);
  const target=receipt.targets.find(r=>r.state==='partial');
  const key='forecast-sweep:'+target.id+':'+target.band;
  const {...legacy}=target;delete legacy.gridState;delete legacy.warningState;delete legacy.pointState;
@@ -508,4 +508,29 @@ test('exact target links and grid identities distinguish shared office cells fro
  assert.match(app.run('wxElevations()'),/17 of 18 targets mapped · 15 distinct NWS grid cells · coverage incomplete/);
  assert.match(app.run("wxElevationTable('alpine','Alpine Meadows')"),/Exact grid source unavailable/);
  assert.doesNotMatch(app.run("wxElevationTable('alpine','Alpine Meadows')"),/https:\/\/example.com/);
+});
+
+test('hourly sweep preserves a verified snow warning separately from disputed avalanche coverage and expires evidence at read time',async()=>{
+ const db=database(),canonical={...warning,id:'urn:oid:2.49.0.1.840.0.fixture.001.1'};
+ const mismatch={...warning,event:'Avalanche Warning',description:'The following areas: CAZ073. * WHAT... Avalanche danger.',geocode:{UGC:['NVZ002']}};
+ const r=await captureForecastSweep(db,feed(0,1,[canonical,mismatch]),now);
+ assert.equal(r.warningState,'disputed');assert.equal(r.state,'partial');
+ assert.equal(r.snowAlerts.length,1);assert.equal(r.snowAlerts[0].source,'https://api.weather.gov/alerts/'+canonical.id);
+ const receipt=await latestForecastSweep(db,now+60000);
+ assert.equal(receipt.warningCount,0);assert.equal(receipt.snowAlertTargetCount,1);
+ const ui=page({now:at(0)});await ui.settle();
+ ui.run('state.latestError=false;state.latestForecastSweep='+JSON.stringify(receipt));
+ const html=ui.run('wxHourlyReceipt()');
+ assert.match(html,/all-hazard checks 0\/18/);assert.match(html,/Verified snow alerts at 1\/18 forecast locations/);
+ assert.match(html,/Exact NWS alert \(raw data\)/);assert.match(html,/A location without a verified alert is not an all-clear/);
+ const key='forecast-sweep:'+r.id+':'+r.band;
+ const expired={...r,snowAlerts:r.snowAlerts.map(a=>({...a,expires:new Date(now+2*60000).toISOString()}))};
+ db.sql.prepare('UPDATE evidence_cache SET payload=? WHERE cache_key=?').run(JSON.stringify(expired),key);
+ const after=await latestForecastSweep(db,now+3*60000);
+ assert.equal(after.snowAlertTargetCount,0);assert.equal(after.warningCount,0);
+ assert.equal((await latestForecastSweep(db,now+31*60000)).snowAlertTargetCount,0);
+ // Same-clock conflicting event revisions cannot become verified receipts.
+ const changed={...canonical,ends:at(35)};
+ const disputed=await captureForecastSweep(db,feed(0,1,[canonical,changed]),now+18*60000);
+ assert.equal(disputed.snowAlerts.length,0);assert.equal(disputed.state,'partial');
 });
