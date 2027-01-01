@@ -20,7 +20,7 @@ test('routine updates wait thirty minutes, but highway status transitions bypass
  event(DB,'waiting');await flushOutbox(env,now);assert.equal(calls.length,1);
  event(DB,'closure',{road:'80',old:'clear',status:'closure',kind:'change'});await flushOutbox(env,now);assert.equal(calls.length,2);assert.ok(JSON.parse(calls[1].body).text.includes('Full event closure'));
  await flushOutbox(env,now+31*60000);assert.equal(calls.length,2);
- assert.match(JSON.parse(calls[1].body).text,/https:\/\/huckfinn.ai\/tahoe\//);
+ assert.match(JSON.parse(calls[1].body).text,/https:\/\/ridgepop\.com\//);
  assert.doesNotMatch(JSON.parse(calls[1].body).text,/chatgpt.site/);
 }));
 test('eighty reserved messages defer new sends without deleting events or suppressing tracking',()=>withSender(async calls=>{

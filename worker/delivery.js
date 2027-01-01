@@ -1,6 +1,6 @@
 import {CORRIDOR_NAMES} from './road-snapshot.js';
 import {roadChangeWords,roadSubject,pacificStamp} from './road-scope.js';
-import {resortEmail} from './resorts.js';
+import {resortEmail,relayReportText} from './resorts.js';
 import {emailTransportConfigured,sendAlertTransport} from './scheduler.js';
 import {d1CanSpend} from './d1-budget.js';
 import {deliveryTargets,eventDecision,filterEventForSubscriber,unsubscribeToken,emailManagementToken} from './subscriptions.js';
@@ -24,20 +24,20 @@ export async function emailBudget(db,now=Date.now()){
 function dpOriginalPayload(env,event,target){
  const e=filterEventForSubscriber(event,target.preferences),names=CORRIDOR_NAMES;
  if(e.road.startsWith('resort:'))return resortEmail({...env,ALERT_TO_EMAIL:target.email},e);
- return {from:env.ALERT_FROM_EMAIL,to:[target.email],subject:'[Ridgepop] '+names[e.road]+' · '+roadSubject(e,names[e.road]),text:names[e.road]+' road report changed.\n\nObserved: '+pacificStamp(e.time)+'\nPrevious observation: '+pacificStamp(e.previous_time)+'\nStatus: '+roadChangeWords(e.old_status,e.new_status,names[e.road],e.old_report,e.report)+'\n\nNEW REPORT\n'+e.report+'\n\nPREVIOUS REPORT\n'+e.old_report+'\n\nOfficial source: '+e.source+'\nDashboard: https://huckfinn.ai/tahoe/#history\n\nObservation times are not exact closure/reopening times. Reports can describe local or scheduled restrictions. Check the official report before travel.'};
+ return {from:env.ALERT_FROM_EMAIL,to:[target.email],subject:'[Ridgepop] '+names[e.road]+' · '+roadSubject(e,names[e.road]),text:names[e.road]+' road report changed.\n\nObserved: '+pacificStamp(e.time)+'\nPrevious observation: '+pacificStamp(e.previous_time)+'\nStatus: '+roadChangeWords(e.old_status,e.new_status,names[e.road],e.old_report,e.report)+'\n\nNEW REPORT\n'+e.report+'\n\nPREVIOUS REPORT\n'+e.old_report+'\n\nOfficial source: '+e.source+'\nDashboard: https://ridgepop.com/#history\n\nObservation times are not exact closure/reopening times. Reports can describe local or scheduled restrictions. Check the official report before travel.'};
 }
 export function readableResortReport(raw){
  if(!raw)return 'Not recorded';
  let data;try{data=JSON.parse(raw)}catch{return 'Source report unavailable; use the official source link.'}
  if(Array.isArray(data.lifts))return data.lifts.map(l=>String(l.name||'Unnamed lift')+': '+String(l.status||'Unknown')+(l.mountain?' · '+l.mountain:'')+(l.openTime?' · Opens '+l.openTime:'')+(l.closeTime?' · Closes '+l.closeTime:'')).join('\n')||'No selected lifts reported';
- return typeof data.text==='string'?data.text:'No readable operations report supplied';
+ return typeof data.text==='string'?(data.sourceLabel==='Marc Merlin conditions relay'?relayReportText(data.text):data.text):'No readable operations report supplied';
 }
 // Format only new, unattempted digests. Frozen retries retain their payload.
 export function subscriberPayload(env,event,target){
  const original=dpOriginalPayload(env,event,target),mode=target.preferences.verbosity;
  if(!mode)return original;
  const e=filterEventForSubscriber(event,target.preferences);
- const links='Official source: '+e.source+'\nHistory: https://huckfinn.ai/tahoe/#history';
+ const links='Official source: '+e.source+'\nHistory: https://ridgepop.com/#history';
  if(mode==='brief')return {...original,text:original.subject+'\nObserved: '+pacificStamp(e.time)+'\n'+links};
  if(mode==='standard'&&!e.road.startsWith('resort:'))return {...original,text:original.subject+'\nObserved: '+pacificStamp(e.time)+'\n\n'+e.report+'\n\n'+links+'\n\nReports may describe local or scheduled restrictions. Check official sources before travel.'};
  if(mode==='full'&&e.road.startsWith('resort:'))return {...original,text:original.text+'\n\nCURRENT SOURCE REPORT\n'+readableResortReport(e.report)+'\n\nPREVIOUS SOURCE REPORT\n'+readableResortReport(e.old_report)};
@@ -46,7 +46,7 @@ export function subscriberPayload(env,event,target){
 // Every selected event stays in the dated index, with detailed comparisons
 // limited to the newest observation per source/topic. Preparation is not a
 // source refresh, and older queued notices must not read like live conditions.
-const DIGEST_POLICY='email-digest-v4',DIGEST_HISTORY='https://huckfinn.ai/tahoe/#history';
+const DIGEST_POLICY='email-digest-v4',DIGEST_HISTORY='https://ridgepop.com/#history';
 const digestTime=x=>Date.parse(x.event.time);
 const digestAge=(entry,now)=>{const t=digestTime(entry);return !Number.isFinite(t)||t>now?'unknown':now-t>=3600000?'older':'recent'};
 const digestTitle=entry=>String(entry.payload.subject||'Report changed').replace(/^\[(?:Ridgepop|Tahoe Signal)\]\s*/,'').replace(/\s+/g,' ').slice(0,240);
@@ -131,7 +131,7 @@ async function dpPrepare(env,targets,now,budget){
    const chosen=groups[kind].slice(0,40).map(entry=>({...entry,payload:subscriberPayload(env,entry.event,target)}));
    const id='digest-'+kind+'-'+crypto.randomUUID(),members=chosen.map(x=>x.item.id),token=await unsubscribeToken(env,target.id),manage=await emailManagementToken(env,target);
    const digest=formatDigest(chosen,kind,now,target.preferences.verbosity);
-   const payload={from:env.ALERT_FROM_EMAIL,to:[target.email],subject:digest.subject,text:digest.text+'\n\nManage your choices: https://huckfinn.ai/tahoe/'+(manage?'#manage='+manage:'#alerts')+(token?'\nStop these emails: https://huckfinn.ai/tahoe/unsubscribe?token='+token:'')};
+   const payload={from:env.ALERT_FROM_EMAIL,to:[target.email],subject:digest.subject,text:digest.text+'\n\nManage your choices: https://ridgepop.com/'+(manage?'#manage='+manage:'#alerts')+(token?'\nStop these emails: https://ridgepop.com/unsubscribe?token='+token:'')};
    statements.push(db.prepare('INSERT INTO email_outbox(id,event_id,payload,state,created,subscriber_id,policy_stamp,next_attempt) VALUES(?,?,?,?,?,?,?,?)').bind(id,'digest:'+JSON.stringify(members),JSON.stringify(payload),'queued',new Date(now).toISOString(),target.id,JSON.stringify([target.email,target.preferences,DIGEST_POLICY]),budgetDue),...dpState(db,members,'bundled',null," AND attempts=0 AND state='queued'"));
    if(chosen.length<groups[kind].length)statements.push(...dpDue(db,groups[kind].slice(chosen.length).map(x=>x.item.id),now+60000));
   }
@@ -192,13 +192,13 @@ export async function flushOutbox(env,now=Date.now()){
    if(item.attempts&&!payload.to.some(address=>String(address).toLowerCase()===target.email.toLowerCase())){updates.push(...dpState(db,[item.id],'review','Verified account email changed; frozen attempted message will not be resent to the old address'));continue}
    if(attempts>=2)break;
    // Never retry a stale account link or mutate a provider's frozen request.
-   const legacy='https://tahoe-signal.escape4242.chatgpt.site/';
-   if(payload.text?.includes(legacy)){
+   const legacy=['https://tahoe-signal.escape4242.chatgpt.site/','https://huckfinn.ai/tahoe/'];
+   if(legacy.some(origin=>payload.text?.includes(origin))){
     if(item.attempts){
      updates.push(...dpState(db,[item.id],'review','Previous delivery uncertain. Retired link held to prevent duplicate delivery.'));
      continue;
     }
-    payload.text=payload.text.replaceAll(legacy,'https://huckfinn.ai/tahoe/');
+    for(const origin of legacy)payload.text=payload.text.replaceAll(origin,'https://ridgepop.com/');
    }
    if(item.event_id!=='test'){
     const key=target.email.toLowerCase(),used=counts.get(key)||0;
