@@ -3318,9 +3318,135 @@ const budgetLabels={closureAt:'Posted closure on ski date · PT',drive:'Drive to
 const tripBudget=Object.fromEntries([...Object.keys(budgetLabels),'ticket','lot','closureChoice','closureReview'].map(k=>[k,'']));
 const budgetTime=k=>['first','last','exit','startBack','closureAt','returnLeave'].includes(k);
 const confirmations={'':'Unconfirmed',yes:'Confirmed by me',no:'Blocked / unavailable'};
-function budgetForm(select){
+// Verified published 2026/27 date rules, not account, purchase, operation or parking
+// confirmation. Only the named products are interpreted. Other products remain manual.
+const partyPassChecked='2027-01-01',partyPassSeason=['2026-11-01','2027-04-30'];
+const epicPassCalendar='https://www.epicpass.com/info/peak-restricted-dates.aspx',epicPassCatalog='https://www.epicpass.com/pass%20results/passes.aspx';
+const ikonBaseCalendar='https://www.ikonpass.com/en/shop-passes/ikon-base-pass/',ikonPassCalendar='https://www.ikonpass.com/en/shop-passes/ikon-pass',palisadesLocalCalendar='https://www.ikonpass.com/en/local-passes/palisades-tahoe/season-pass';
+const rosePassCalendar='https://skirose.com/season-passes/';
+const epicAreas=['heavenly','northstar','kirkwood'],ikonAreas=['palisades','alpine'],roseAreas=['rose'];
+const epicBlackouts=[['2026-11-27','2026-11-28'],['2026-12-26','2026-12-31'],['2027-01-16','2027-01-16'],['2027-02-13','2027-02-14']];
+const ikonBlackouts=[['2026-12-26','2026-12-30'],['2027-01-16','2027-01-17'],['2027-02-13','2027-02-14']];
+const roseClassicBlackouts=[['2026-11-27','2026-11-28'],['2026-12-26','2026-12-30'],['2027-01-16','2027-01-17'],['2027-02-13','2027-02-15']];
+const roseOffpeakBlackouts=[roseClassicBlackouts[0],['2026-12-18','2027-01-02'],...roseClassicBlackouts.slice(2)];
+const passProducts={
+ '':{label:'Select a pass or ticket'},ticket:{label:'Separate date-specific lift ticket'},other:{label:'Other pass (check with issuer)'},
+ epic:{label:'Epic Pass',areas:epicAreas,source:epicPassCatalog,blackouts:[]},
+ 'epic-local':{label:'Epic Local Pass',areas:epicAreas,source:epicPassCalendar,blackouts:epicBlackouts},
+ 'tahoe-local':{label:'Tahoe Local Pass',areas:epicAreas,source:epicPassCalendar,blackouts:epicBlackouts},
+ 'tahoe-value':{label:'Tahoe Value Pass',areas:epicAreas,source:epicPassCalendar,blackouts:epicBlackouts,saturday:['northstar','kirkwood']},
+ ikon:{label:'Ikon Pass',areas:ikonAreas,source:ikonPassCalendar,blackouts:[]},
+ 'ikon-base':{label:'Ikon Base Pass',areas:ikonAreas,source:ikonBaseCalendar,blackouts:ikonBlackouts},
+ 'palisades-local':{label:'Palisades Tahoe Season Pass',areas:ikonAreas,source:palisadesLocalCalendar,blackouts:[]},
+ 'rose-premier':{label:'Mt. Rose Premier Pass',areas:roseAreas,source:rosePassCalendar,blackouts:[]},
+ 'rose-classic':{label:'Mt. Rose Classic Pass',areas:roseAreas,source:rosePassCalendar,blackouts:roseClassicBlackouts},
+ 'rose-offpeak':{label:'Mt. Rose Off-Peak Pass',areas:roseAreas,source:rosePassCalendar,blackouts:roseOffpeakBlackouts,peakWeekend:true},
+ 'rose-select':{label:'Mt. Rose Select Pass (issuer check)',areas:roseAreas,source:rosePassCalendar,manual:'Published Select holiday lists differ and the holder chooses a weekday. Confirm your assigned weekday and actual holiday eligibility with the resort.'}
+};
+const passTicketLinks={heavenly:'https://www.skiheavenly.com/',northstar:'https://www.northstarcalifornia.com/explore/multi-product.aspx',kirkwood:'https://www.kirkwood.com/',palisades:'https://www.palisadestahoe.com/plan-your-visit/lift-tickets-season-pass',alpine:'https://www.palisadestahoe.com/plan-your-visit/lift-tickets-season-pass',rose:'https://skirose.com/lift-tickets/'};
+const partyPass={context:'',rows:[]};
+function passPolicy(product,area,day){
+ const p=Object.hasOwn(passProducts,product)?passProducts[product]:null,source=p?.source||passTicketLinks[area];
+ if(!p||!product)return {kind:'unknown',text:'Choose the product; date eligibility unconfirmed.',source};
+ if(product==='ticket')return {kind:'unknown',text:'Separate ticket: verify date, mountain, price, refund terms and purchase in your account.',source};
+ if(product==='other')return {kind:'unknown',text:'Not a checked product. Verify this exact pass, remaining days, restrictions and date with the issuer.',source};
+ if(!parkingIsDay(day)||day<partyPassSeason[0]||day>partyPassSeason[1])return {kind:'unknown',text:'This date is outside the checked 2026/27 winter-rule scope. Recheck the issuer.',source};
+ if(!p.areas.includes(area))return {kind:'blocked',text:'This product is not listed for the selected Tahoe mountain in the checked policy. Verify another product or ticket.',source};
+ if(p.manual)return {kind:'unknown',text:p.manual,source};
+ const weekday=new Date(day+'T12:00:00Z').getUTCDay(),month=day.slice(5,7);
+ if(p.blackouts.some(([lo,hi])=>day>=lo&&day<=hi))return {kind:'blocked',text:'Published blackout date for this pass.',source};
+ if(p.saturday?.includes(area)&&weekday===6)return {kind:'blocked',text:'Published Saturday restriction at this mountain.',source};
+ if(p.peakWeekend&&['01','02'].includes(month)&&[0,6].includes(weekday))return {kind:'blocked',text:'Published January/February weekend restriction.',source};
+ return {kind:'listed',text:'No restriction found in the checked dates for this product here. Account validity and actual access still unconfirmed.',source};
+}
+const partyPassContext=(area,day)=>area+'|'+day;
+function syncPartyPassContext(area,day){
+ const key=partyPassContext(area,day);
+ if(partyPass.context===key)return false;
+ partyPass.context=key;
+ for(const row of partyPass.rows)row.confirm='';
+ if(partyPass.rows.length)tripBudget.ticket='';
+ return true;
+}
+function partyPassResult(area,day){
+ const context=partyPass.context===partyPassContext(area,day);
+ const rows=partyPass.rows.map(row=>{
+  const policy=passPolicy(row.product,area,day);
+  const check=context?row.confirm:'';
+  return {product:row.product,policy,check,blocked:policy.kind==='blocked'||check==='no',confirmed:!!row.product&&policy.kind!=='blocked'&&check==='yes'};
+ });
+ return {active:rows.length>0,rows,status:rows.some(r=>r.blocked)?'no':rows.length&&rows.every(r=>r.confirmed)?'yes':''};
+}
+function effectiveTicket(area=tripChoices.area,day=dayPlanDay()){
+ const result=partyPassResult(area,day);
+ return result.active?result.status:tripBudget.ticket;
+}
+function partyPassChange(key,value,area=tripChoices.area,day=dayPlanDay()){
+ syncPartyPassContext(area,day);
+ if(key==='count'){
+  if(!/^[0-8]$/.test(value))return false;
+  const count=Number(value),old=partyPass.rows.length;
+  if(count!==old){
+   partyPass.rows=Array.from({length:count},(_,i)=>partyPass.rows[i]||{product:'',confirm:''});
+   tripBudget.ticket='';tripBudget.lot='';
+  }
+  return true;
+ }
+ const match=/^(product|confirm):([0-7])$/.exec(key),row=match&&partyPass.rows[Number(match[2])];
+ if(!row)return false;
+ if(match[1]==='product'){
+  if(!Object.hasOwn(passProducts,value))return false;
+  if(row.product!==value){row.product=value;row.confirm='';}
+ }else{
+  if(!Object.hasOwn(confirmations,value)||value==='yes'&&(!row.product||passPolicy(row.product,area,day).kind==='blocked'))return false;
+  row.confirm=value;
+ }
+ tripBudget.ticket='';
+ return true;
+}
+function partyPassRowsMarkup(){
+ const products=Object.fromEntries(Object.entries(passProducts).map(([id,p])=>[id,p.label]));
+ return partyPass.rows.map((row,i)=>'<div class="regroup-option"><h4>Rider '+(i+1)+'</h4><label>Pass or ticket<select data-party-pass="product:'+i+'">'+tripSelectOptions(products,row.product)+'</select></label><label>Account / ticket checked for this date<select data-party-pass="confirm:'+i+'">'+tripSelectOptions(confirmations,row.confirm)+'</select></label></div>').join('');
+}
+function partyPassOutlook(area,base,day){
+ const result=partyPassResult(area,day);
+ if(!result.active)return '<p>Optional: check each rider separately, or use the manual party-wide pass confirmation above.</p>';
+ const report=result.status==='no'?'Blocked: at least one rider cannot rely on the selected pass.':result.status==='yes'?'All riders marked confirmed by you. No independent account verification.':'Unconfirmed: check each rider’s account or date-specific ticket.';
+ const lines=result.rows.map((r,i)=>'<p'+(r.blocked?' class="trip-urgent"':'')+'><strong>Rider '+(i+1)+' · '+esc(passProducts[r.product]?.label||'Unknown')+'</strong> · '+esc(r.policy.text)+' '+(r.policy.source?'<a class="textlink" href="'+esc(r.policy.source)+'" target="_blank" rel="noopener">Official policy</a>':'')+' · '+esc(confirmations[r.check])+'</p>').join('');
+ const mismatch=result.rows.length>=4&&dayPlan.people<4;
+ let next=null;
+ if(result.status==='no'&&result.rows.every(r=>r.product&&passProducts[r.product]?.areas&&!passProducts[r.product].manual))for(let i=1;i<=14;i++){
+  const candidate=dayPlanShift(day,i);
+  if(result.rows.every(r=>passPolicy(r.product,area,candidate).kind==='listed')){next=candidate;break;}
+ }
+ const ticket=passTicketLinks[area],parking=parkingFor(area,base,day,dayPlan.people),selected=tripSelectedParking(area,base,day);
+ const alt=result.status==='no'?'<p><strong>Possible alternative:</strong> '+(next?'Check '+esc(next)+' (the checked product rules list no blackout for this combination). Recheck each account and the new date’s parking, weather and operations. ':'No common rule-eligible date found within 14 days. ')+(ticket?'Or check a separate date-specific ticket for the blocked rider with the <a class="textlink" href="'+esc(ticket)+'" target="_blank" rel="noopener">resort ticket office</a>. Choose “Separate date-specific lift ticket” only after verifying the replacement. Price, stock and entitlement are not confirmed.':'')+'</p>':'';
+ return '<p'+(result.status==='no'?' class="trip-urgent"':'')+'><strong>'+esc(report)+'</strong></p>'+lines+alt+
+ (mismatch?'<p class="trip-urgent">At least four riders selected but the car is set to 1–3 people. Correct People in car before relying on the parking policy.</p>':'')+
+ (parking?'<p><strong>Standard parking policy for this base and date:</strong> '+esc(parking.text)+(parking.details.filter(note=>/cancel|cutoff|reservation/i.test(note)).length?' '+esc(parking.details.filter(note=>/cancel|cutoff|reservation/i.test(note)).join(' ')):'')+(parking.booking?' <a class="textlink" href="'+esc(parking.booking.url)+'" target="_blank" rel="noopener">Check official reservation availability</a>.':'')+' <a class="textlink" href="'+esc(parking.source)+'" target="_blank" rel="noopener">Official parking terms</a>.</p>':'')+
+ (selected?'<p><strong>Selected parking status:</strong> '+esc(selected.text)+' No lot space or booking is independently confirmed.</p>':'')+
+ '<p>Pass calendar checked '+partyPassChecked+' · 2026/27 only. Recheck listed policies before purchase or travel. Rider choices stay in this session and are not shared. Day-ticket price, refunds and availability depend on date, product and account.</p>';
+}
+function partyPassPanel(area,base,day){
+ const counts={'0':'Manual party-wide check',...Object.fromEntries(Array.from({length:8},(_,i)=>[String(i+1),String(i+1)]))};
+ return '<details data-refresh-anchor="party-pass"><summary>Check every rider’s pass</summary><label>Skiers / riders in this car<select data-party-pass="count">'+tripSelectOptions(counts,String(partyPass.rows.length))+'</select></label><div id="partyPassRows">'+partyPassRowsMarkup()+'</div><div id="partyPassResults">'+partyPassOutlook(area,base,day)+'</div></details>';
+}
+function syncPartyPass(root,area,base,day){
+ syncPartyPassContext(area,day);
+ const rows=root.querySelector?.('#partyPassRows'),result=root.querySelector?.('#partyPassResults');
+ if(rows&&rows.querySelectorAll('[data-party-pass^="product:"]').length!==partyPass.rows.length)rows.innerHTML=partyPassRowsMarkup();
+ for(const el of root.querySelectorAll?.('[data-party-pass]')||[]){
+  const [k,i]=el.dataset.partyPass.split(':'),row=partyPass.rows[Number(i)],value=k==='count'?String(partyPass.rows.length):row?.[k]||'';
+  if(el.value!==value)el.value=value;
+  if(k==='confirm')el.disabled=passPolicy(row?.product,area,day).kind==='blocked';
+ }
+ const ticket=root.querySelector?.('[data-trip-input="ticket"]');
+ if(ticket){ticket.disabled=partyPass.rows.length>0;ticket.value=effectiveTicket(area,day);}
+ if(result)replaceLiveMarkup(result,partyPassOutlook(area,base,day));
+}
+function budgetForm(select,area,base,day){
  return '<details class="trip-leave"><summary>Pass, parking and time on snow</summary><p>Check the resort’s rules for this date. Enter your own estimates in minutes. Enter 0 if a step does not apply.</p>'+
- select('ticket','Pass or ticket valid',confirmations,tripBudget.ticket)+select('lot','Parking arranged',confirmations,tripBudget.lot)+
+ select('ticket','Pass or ticket valid',confirmations,effectiveTicket(area,day))+partyPassPanel(area,base,day)+select('lot','Parking arranged',confirmations,tripBudget.lot)+
  Object.entries(budgetLabels).filter(([k])=>!['drive','delay','stopWalk','returnLeave','returnDrive','returnDelay'].includes(k)).map(([k,v])=>'<label>'+v+'<input data-trip-input="'+k+'" type="'+(budgetTime(k)?'time':'number" min="0" max="1440')+'" value="'+esc(tripBudget[k])+'"></label>').join('')+'</details>';
 }
 function returnConnectionProblem(day,area,base,leave,lot,target){
@@ -3478,11 +3604,11 @@ function skiBudget(day,roads){
  const eta=tripLotEstimate(),arrival=tripChoices.departure?eta:target;
  const exit=tripInstant(day,b.exit);
  const {first,last,startBack,end,early,late,missed,windowEnd}=skiTiming(day,b,arrival,exit);
- const notes=['Pass · '+confirmations[b.ticket]+' / Parking · '+confirmations[b.lot]];
+ const ticket=effectiveTicket(tripChoices.area,day),notes=['Pass · '+confirmations[ticket]+' / Parking · '+confirmations[b.lot]];
  if(Number.isFinite(late)&&Number.isFinite(last)){
   notes.push('Connector arrival '+stamp(early)+' to '+stamp(late)+' · '+(early>=last?'Too late for the last ride':late>=last?'Possible missed last ride':'Before the entered cutoff')+'. No alternate return verified by this timing calculation. Check the Back to your lodge section for resort shuttle information; confirm service and pickup before crossing.');
  }
- if([b.ticket,b.lot].includes('no'))notes.push('Blocked. Resolve access before relying on this plan.');
+ if([ticket,b.lot].includes('no'))notes.push('Blocked. Resolve access before relying on this plan.');
  if(Number.isFinite(eta))notes.push('Estimated lot arrival '+stamp(eta)+(eta>target?' · Late. Recheck parking cutoffs and update Arrival.':''));
  if(Number.isFinite(target-n('drive')-n('delay')))notes.push('Leave by '+stamp(target-n('drive')-n('delay')));
  const crossing=departure+n('cross')+n('delay'),cutoff=tripInstant(day,b.closureAt);
@@ -3497,7 +3623,7 @@ function skiBudget(day,roads){
  else if(unresolved)notes.push('Closure timing unknown. Check the closure time and enter departure, drive to pass and road delay (0 if none).');
  if(official.choice||official.reviewNeeded)notes.push(...timedClosureText(official));
  if(withhold)notes.push('Ski-time estimate withheld. Verify the route before leaving.');
- if(!withhold&&Number.isFinite(first))notes.push('Estimated first ride '+stamp(first));
+ if(!withhold&&ticket!=='no'&&Number.isFinite(first))notes.push('Estimated first ride '+stamp(first));
  if(Number.isFinite(exit)&&b.toCar==='')notes.push('Enter the wait, ride and walk from connector to car to calculate your return deadline. Enter 0 only if you are already at the car at that point.');
  if(Number.isFinite(end)){
   if(dayPlanDate(end)!==day)notes.push('Return would need to start before the ski date. Check your times.');
@@ -3505,7 +3631,7 @@ function skiBudget(day,roads){
   if(missed)notes.push('Your planned transfer starts too late for the connector or car deadline. Move it earlier.');
  }
  if(Number.isFinite(late+n('toCar'))&&late<last)notes.push('Estimated return to car with buffer '+stamp(late+n('toCar'))+(late+n('toCar')>exit?' · After your car deadline.':'.')+' Transport unverified.');
- if(Number.isFinite(windowEnd-first)&&!missed&&!withhold&&dayPlanDate(first)===day&&![b.ticket,b.lot].includes('no'))notes.push(windowEnd<=first?'No time left before return.':Math.floor((windowEnd-first)/60000)+' min maximum ski window before further waits or holds. Return route unverified.');
+ if(Number.isFinite(windowEnd-first)&&!missed&&!withhold&&dayPlanDate(first)===day&&![ticket,b.lot].includes('no'))notes.push(windowEnd<=first?'No time left before return.':Math.floor((windowEnd-first)/60000)+' min maximum ski window before further waits or holds. Return route unverified.');
  if(!driveProblem&&Number.isFinite(first)&&dayPlanDate(first)!==day)notes.push('Arrival does not match the ski date. Check trip times.');
  if(!invalidOrder&&Number.isFinite(crossing)){
   if(Number.isFinite(cutoff))notes.push(crossing>=cutoff?'Crossing at or after your entered closure. Stop and verify an alternative before the junction.':'Estimated crossing before your entered closure. Check for changes before the junction.');
@@ -3768,6 +3894,7 @@ function kirkwoodDropOff(area,base){
 const kirkwoodParkingWarning='Chair 9 is for drop-off only. Choose a parking lot such as Chair 7 or the Shop Lot and check reservation rules.';
 function tripSelectedParking(area,base,day){
  const usual=dayPlanPark(area,base,day,tripLotEstimate());
+ if(partyPass.rows.length>=4&&dayPlan.people<4)return {...usual,state:'check',badge:'Check parking',price:null,booking:null,text:'At least four riders selected but People in car is set to 1–3. Correct car occupancy before relying on parking rules.',details:[]};
  if(['Skiing closed','Selected mountain closed','Lodge-side closed','Conditional opening','Lot unavailable','Check access','Check parking'].includes(usual.badge))return usual;
  if(kirkwoodDropOff(area,base))return {...usual,state:'check',badge:'Drop-off only',text:kirkwoodParkingWarning,price:null,booking:null,details:[]};
  if(!castlePeakSelected(area,base)){
@@ -3811,7 +3938,7 @@ function tripFallbackChainMarkup(area,base,day,parking,weather,basis,blocked,adv
  const suitable=!!reach?.zones?.some(z=>z.kind==='yes'&&!z.transferRisk&&!z.missingCutoff)&&!!planRuns(area,base,dayPlan.level,dayPlanReports())?.open;
  const arrival=tripChoices.departure?tripLotEstimate():tripInstant(day,dayPlan.arrival);
  const timing=/\b[1-9]\d* min maximum ski window\b/.test(advice);
- const missing=[...(!Number.isFinite(arrival)?['lot arrival']:[]),...(b.lot!=='yes'?['parking confirmation']:[]),...(b.ticket!=='yes'?['ticket confirmation']:[]),...(['park','walk','queue','first'].some(k=>b[k]==='')?['arrival-to-lift timing']:[]),...(!suitable?['current suitable skiing and return route']:[]),...(!timing||q.reason?['complete return timing before cutoff']:[])];
+ const missing=[...(!Number.isFinite(arrival)?['lot arrival']:[]),...(b.lot!=='yes'?['parking confirmation']:[]),...(effectiveTicket(area,day)!=='yes'?['ticket confirmation']:[]),...(['park','walk','queue','first'].some(k=>b[k]==='')?['arrival-to-lift timing']:[]),...(!suitable?['current suitable skiing and return route']:[]),...(!timing||q.reason?['complete return timing before cutoff']:[])];
  return '<section class="regroup-option" data-check-road="fallback-chain">'+title+'<p>Arrival '+esc(Number.isFinite(arrival)?time(arrival)+' PT':'unverified')+' → '+esc(lot.target)+' → resort shuttle → '+esc(accessMap(area).bases[base])+' → '+esc(dayPlanLevels[dayPlan.level])+' skiing → return shuttle → car by '+esc(b.exit?tripArrivalLabel(b.exit):'unverified')+'.</p><p>Published shuttle cutoff '+esc(q.end===null?'unverified':clock(q.end))+(q.enteredLast!==null?' · entered connector cutoff '+esc(clock(q.enteredLast)):'')+' · buffered pickup '+esc(clock(q.ready))+'.</p><p'+(blocked||missing.length?' class="trip-urgent"':'')+'>'+(blocked?'Fallback blocked by the current access, parking, weather or road restriction.':missing.length?'Fallback not verified: '+esc(missing.join(', '))+' .':'Conditional timing chain fits the entered estimates and current suitable lift/trail reports. Actual parking space, shuttle seat and future operations remain unconfirmed.')+'</p></section>';
 }
 function decisionPanel(area,base,day,roads,parking,weather,basis,report){
@@ -3823,7 +3950,7 @@ function decisionPanel(area,base,day,roads,parking,weather,basis,report){
  const roadGate=tripRoadGate(legs,area),shoreMissing=shoreTrip(area)&&!tripChoices.shore,roadBlocked=!shoreMissing&&tripPassageBlocked(roadGate),timed=timedClosureCheck(day,legs);
  const returnProblem=area==='heavenly'&&['stage','boulder'].includes(base)&&tripChoices.returnPickup?kingsburyCheck(base,day,basis,blocked).reason:
   castlePeakSelected(area,base)?castlePeakCheck(day,basis,blocked).reason:'';
- const advice=wasOffline?'Ski-time estimate withheld. Wait for the connection and source checks to resume.':parking.badge==='Drop-off only'?'Ski-time estimate withheld. '+kirkwoodParkingWarning:blocked?'No confirmed ski access. Resolve the closure or access issue first.':blizzard||roadBlocked?'Ski-time estimate withheld. '+(blizzard?'A Blizzard Warning applies to the selected day. Check NWS travel guidance. ':roadGate.startsWith('Passage unverified on')?'Possible full blockage on a tracked road; lane reports differ. ':'A closure or hold is reported on a tracked road. ')+'Do not assume passage; confirm conditions before leaving.':shoreMissing?'Ski-time estimate withheld. Choose the actual West or East Shore; a closure on one does not establish the condition of the other.':returnProblem?'Ski-time estimate withheld. '+returnProblem:skiBudget(day,legs);
+ const advice=wasOffline?'Ski-time estimate withheld. Wait for the connection and source checks to resume.':parking.badge==='Drop-off only'?'Ski-time estimate withheld. '+kirkwoodParkingWarning:blocked?'No confirmed ski access. Resolve the closure or access issue first.':blizzard||roadBlocked?'Ski-time estimate withheld. '+(blizzard?'A Blizzard Warning applies to the selected day. Check NWS travel guidance. ':roadGate.startsWith('Passage unverified on')?'Possible full blockage on a tracked road; lane reports differ. ':'A closure or hold is reported on a tracked road. ')+'Do not assume passage; confirm conditions before leaving.':shoreMissing?'Ski-time estimate withheld. Choose the actual West or East Shore; a closure on one does not establish the condition of the other.':partyPassResult(area,day).active&&effectiveTicket(area,day)!=='yes'?'Ski-time estimate withheld. '+(effectiveTicket(area,day)==='no'?'A rider has a blocked pass or ticket. Resolve the restriction or verify an alternative.':'Every rider must confirm a pass or ticket for this date.'):returnProblem?'Ski-time estimate withheld. '+returnProblem:skiBudget(day,legs);
  const summary=decisionSummary(area,base,day,legs,parking,weather,basis,report,advice);
  return '<article class="card trip-box" data-refresh-anchor="trip-readiness"><h3>Trip readiness · today’s evidence</h3>'+(lakeShoreOptions(area,base)||'<p class="trip-road-gate">'+esc(roadGate)+'</p>')+parkedReturn(area,base,day,basis,blocked||blizzard||roadBlocked||timed.withhold)+timedClosureMarkup(day,legs)+tripResortConstraintMarkup(area,base,day)+tripFallbackChainMarkup(area,base,day,parking,weather,basis,blocked||blizzard||roadBlocked||timed.withhold,advice)+'<h4>Personal timing estimates</h4><ul class="trip-timing-list">'+advice.split(' • ').map(line=>'<li>'+esc(line)+'</li>').join('')+'</ul><button class="btn light" data-pin-trip="'+esc(summary)+'" data-legs="'+esc(legs.join(','))+'">Save for comparison on this device</button>'+
  (items.length?'<details data-check-road="history"><summary>Compare '+items.length+' saved checks · historical only</summary>'+items.map(x=>'<p><strong>'+esc(dateTime(x.at))+' · Shared roads '+esc(legs.filter(r=>x.legs.includes(r)).join(', ')||'none modeled')+'</strong><br>'+esc(x.text)+'</p>').join('')+'<button class="textlink" data-clear-trip>Clear comparisons</button></details>':'')+'</article>';
@@ -3917,7 +4044,7 @@ function captureReplan(area,base,day){
  if(!Object.hasOwn(liftAreas,area)||!Object.hasOwn(accessMap(area).bases,base))return false;
  const lot=tripParkingDestination(area,base);
  resetReplan();
- replan.context={area,base,day,lot:lot.target,lotKind:lot.kind,pass:tripBudget.ticket,parking:tripBudget.lot,departure:tripChoices.departure,party:dayPlan.people,skill:dayPlan.level,originalExit:tripBudget.exit};
+ replan.context={area,base,day,lot:lot.target,lotKind:lot.kind,pass:effectiveTicket(area,day),parking:tripBudget.lot,departure:tripChoices.departure,party:dayPlan.people,skill:dayPlan.level,originalExit:tripBudget.exit};
  replan.exit=tripBudget.exit;
  return true;
 }
@@ -4050,7 +4177,7 @@ function tripPlannerFields(area,base,day){
   '<label>Arrival · PT<input type="time" data-trip-input="arrival" value="'+esc(dayPlan.arrival)+'"></label>'+
   select('party','People in car',{'2':'1 to 3 people','4':'4 or more'},dayPlan.people)+select('skill','Easiest level',dayPlanLevels,dayPlan.level)+
   '<label>Drive time · minutes<input type="number" min="0" max="1440" data-trip-input="drive" placeholder="From your map" value="'+esc(tripBudget.drive)+'"></label><label>Extra road delay · minutes<input type="number" min="0" max="1440" data-trip-input="delay" placeholder="e.g. 30" value="'+esc(tripBudget.delay)+'"></label><small class="trip-origin-status">Add drive time and delay for a departure estimate. Changing dates resets timing and confirmations. <a class="textlink" data-trip-map-shortcut target="_blank" rel="noopener" href="'+esc(tripDirections(area,base,tripChoices.origin))+'">Get drive time in Google Maps</a></small>'+
-  '<details class="trip-leave"><summary>Departure time · optional</summary><label>Leave · PT<input type="datetime-local" data-trip-input="departure" value="'+esc(tripChoices.departure)+'"></label></details>'+budgetForm(select)+returnDriveForm(day,area,base)+skiCompareMarkup(day)+replanPanel()+'</section>';
+  '<details class="trip-leave"><summary>Departure time · optional</summary><label>Leave · PT<input type="datetime-local" data-trip-input="departure" value="'+esc(tripChoices.departure)+'"></label></details>'+budgetForm(select,area,base,day)+returnDriveForm(day,area,base)+skiCompareMarkup(day)+replanPanel()+'</section>';
 }
 function tripTravelTime(day){
  const departure=tripChoices.departure;
@@ -4469,6 +4596,8 @@ function tripWorkspaceChange(key,value){
   return true;
  }
  if(Object.hasOwn(tripBudget,key)){
+  if(key==='ticket'&&partyPass.rows.length)return false;
+  if(key==='lot'&&value==='yes'&&partyPass.rows.length>=4&&dayPlan.people<4)return false;
   if(key==='stopWalk'&&(!tripChoices.returnPickup||Number(value)>180))return false;
   if(value!==''&&(['ticket','lot'].includes(key)?!Object.hasOwn(confirmations,value):budgetTime(key)?!/^([01]\d|2[0-3]):[0-5]\d$/.test(value):!/^\d{1,4}$/.test(value)||Number(value)>1440))return false;
   if(key==='returnDrive'&&value!==''&&Number(value)<1)return false;
@@ -4502,6 +4631,7 @@ function tripWorkspaceChange(key,value){
   tripChoices.departure=value;
  }
  else{if(key==='date')toast('Pick today or a later day.');return false}
+ if(key==='date'||key==='area')syncPartyPassContext(tripChoices.area,dayPlanDay());
  return true;
 }
 function syncTripField(el,fields,area,base){
@@ -4521,7 +4651,7 @@ function renderPlanWorkspace(requested){
  if(area!==tripChoices.area)tripChoices.shore='';
  tripChoices.area=area;
  const side={palisades:'valley',alpine:'alpine'}[area],mine=accessBase(area),base=tripChoices.base||mine||side||dayPlanBases(area)[0],day=dayPlanDay();
- tripChoices.base=base;syncTripTimingDay(day);loadMunicipalWork();
+ tripChoices.base=base;syncTripTimingDay(day);syncPartyPassContext(area,day);loadMunicipalWork();
  if(area==='heavenly'&&['stage','boulder'].includes(base))loadShuttleTimetable();
  if(['palisades','alpine'].includes(area))loadMountaineerSchedule();
  if(!root.querySelector?.('#tripBriefResults')){
@@ -4536,7 +4666,9 @@ function renderPlanWorkspace(requested){
    if(e.target.value.trim().slice(0,150)===tripChoices.origin)return;
    tripWorkspaceChange('origin',e.target.value);renderPlanWorkspace();
   };
-  root.onchange=e=>{if(e.target.dataset.replan){
+  root.onchange=e=>{if(e.target.dataset.partyPass){
+   const key=e.target.dataset.partyPass;if(!partyPassChange(key,e.target.value)){toast('Pass entry unavailable; check the selected date and product.');}syncPartyPass(root,tripChoices.area,tripChoices.base,dayPlanDay());renderPlanWorkspace();return;
+  }if(e.target.dataset.replan){
    const key=e.target.dataset.replan;if(!replanChange(key,e.target.value)){const [slot,field]=key.split(':');e.target.value=field?replan[slot][field]:replan[slot];toast('Invalid replan entry; retained previous value.');}syncReplan(root,false,key);return;
   }if(e.target.dataset.skiCompare){
    if(!skiCompareChange(e.target.dataset.skiCompare,e.target.value)){
@@ -4568,7 +4700,7 @@ function renderPlanWorkspace(requested){
     renderPlanWorkspace();return;
    }
    if(!e.target.closest('[data-trip-lifts]'))return;const {area,base}=tripChoices;tripWorkspaceChange('base',base);navigate('lifts/'+area)};
-  renderChpPanels(state.chp,true);return;
+  syncPartyPass(root,area,base,day);renderChpPanels(state.chp,true);return;
  }
  const form=root.querySelector('.trip-inputs'),fields={...tripBudget,area,base,shore:tripChoices.shore,date:day,arrival:dayPlan.arrival,party:String(dayPlan.people),skill:dayPlan.level,approach:tripChoices.approach,origin:tripChoices.origin,parkingTarget:tripChoices.parkingTarget,departure:tripChoices.departure};
  const shore=root.querySelector?.('#shoreChoice');if(shore)shore.hidden=!shoreTrip(area);
@@ -4581,7 +4713,7 @@ function renderPlanWorkspace(requested){
  const suggestions=root.querySelector?.('#tripCitySuggestions'),options=tripOriginOptions(tripChoices.origin);if(suggestions&&suggestions._originOptions!==options){suggestions.innerHTML=options;suggestions._originOptions=options}
  const shortcut=root.querySelector?.('[data-trip-map-shortcut]'),href=tripDirections(area,base,tripChoices.origin);if(shortcut&&shortcut.getAttribute?.('href')!==href)shortcut.href=href;
  for(const el of form.querySelectorAll('[data-trip-input]'))syncTripField(el,fields,area,base);
- syncSkiCompare(root,day);syncReplan(root);
+ syncSkiCompare(root,day);syncReplan(root);syncPartyPass(root,area,base,day);
  replaceLiveMarkup(root.querySelector('#tripBriefResults'),tripBriefMarkup(area,base,day));
  renderChpPanels(state.chp,true);
 }
