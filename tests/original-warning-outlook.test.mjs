@@ -58,3 +58,40 @@ test('independent source audit confirms original alert IDs and clauses, not an a
  }});
  assert.equal(r.matched,18);assert.equal(r.independentAlertRequests,1);
 });
+
+test('empty point alert feed recovers official null-geometry zone snow warning and original NEW from the exact forecast zone',async()=>{
+ const {forecastPoints}=await import('../worker/forecast-history.js'),p=forecastPoints('upper')[0],z='https://api.weather.gov/zones/forecast/CAZ136';
+ const zoneFeature=x=>({geometry:null,properties:{...x,affectedZones:[z]}}),calls=[];
+ const get=async url=>{
+  calls.push(url);
+  if(url.includes('/alerts/active?point='))return {features:[]};
+  if(url.endsWith('/points/'+p.lat+','+p.lon))return {geometry:{type:'Point',coordinates:[p.lon,p.lat]},properties:{forecastZone:z}};
+  if(url.endsWith('/alerts/active?zone=CAZ136'))return {features:[zoneFeature(active)]};
+  if(url.endsWith('/alerts?zone=CAZ136&limit=40'))return {features:[zoneFeature(original)]};
+  return fetcher()(url);
+ };
+ const b=await fetchStormBrief(get,base+4*3600000,[p],false),r=b.reports[0];
+ assert.equal(r.event.id,'KREV.BZ.W.0001');assert.deepEqual(r.event.originalOutlook,expected);
+ assert.equal(r.alertsUnavailable,false);assert.equal(r.zoneAlertCheck.state,'zone-snow-alert-found');assert.equal(r.zoneAlertCheck.zone,z);
+ assert.equal(calls.filter(x=>x.includes('alerts/active?zone=')).length,1);assert.equal(calls.filter(x=>x.includes('alerts?zone=')).length,1);
+ const a=page({now:at(4)});await a.settle();a.run('wxState.data='+JSON.stringify(b));assert.match(a.run('wxAlertList(false)'),/verified NWS forecast zone/);
+});
+test('zone fallback never grants point scope to polygon, wrong zone, mismatched coordinates or historic alert outside exact zone',async()=>{
+ const {forecastPoints}=await import('../worker/forecast-history.js'),p=forecastPoints('upper')[0],z='https://api.weather.gov/zones/forecast/CAZ136',other='https://api.weather.gov/zones/forecast/CAZ999';
+ for(const mode of ['polygon','wrong-zone','wrong-point','zone-unavailable','wrong-history','valid-empty']){
+  const get=async url=>{
+   if(url.includes('/alerts/active?point='))return {features:[]};
+   if(url.includes('/points/'))return {geometry:{type:'Point',coordinates:[p.lon+(mode==='wrong-point'?1:0),p.lat]},properties:{forecastZone:z}};
+   if(url.includes('/alerts/active?zone=')){
+    if(mode==='zone-unavailable')throw Error('timeout');
+    if(mode==='valid-empty')return {features:[]};
+    return {features:[{geometry:mode==='polygon'?{type:'Polygon',coordinates:[]}:null,properties:{...active,affectedZones:[mode==='wrong-zone'?other:z]}}]};
+   }
+   if(url.includes('/alerts?zone='))return {features:[{geometry:null,properties:{...original,affectedZones:[other]}}]};
+   return fetcher()(url);
+  };
+  const r=(await fetchStormBrief(get,base+4*3600000,[p],false)).reports[0];
+  if(mode==='wrong-history'){assert.ok(r.event);assert.equal(r.event.originalOutlook,undefined);assert.equal(r.event.startVerified,false)}
+  else {assert.equal(r.event,null);assert.equal(r.alertsUnavailable,mode!=='valid-empty');if(mode==='valid-empty')assert.equal(r.zoneAlertCheck.state,'no-zone-snow-alert-listed')}
+ }
+});

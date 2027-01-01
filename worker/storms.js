@@ -125,10 +125,34 @@ async function stormAlerts(s,fetchJSON,now){
  const point=s.lat+','+s.lon;
  const alertsSource='https://api.weather.gov/alerts/active?point='+point;
  const result={alertsSource,alerts:[],events:[],alertsUnavailable:false,event:null};
+ // An empty point response is not proof of no weather warning. Resolve the
+ // exact official point zone and read its active list once. Only zone-based
+ // snow alerts (no polygon) explicitly naming that zone may supplement the
+ // point response; a polygon elsewhere in the zone cannot establish scope.
+ let features=[],pointOK=false,zone=null,zoneSource=null;
+ const activeSnow=p=>p&&p.status==='Actual'&&!/^(?:Cancel|Error|Ack)$/.test(p.messageType)&&stormSnowEvent.test(p.event)&&nwsRangeTime(p.sent)<=now+300000&&nwsRangeTime(p.expires)>now&&(!Number.isFinite(nwsRangeTime(p.ends))||nwsRangeTime(p.ends)>now);
+ try{const data=await fetchJSON(alertsSource);if(!Array.isArray(data?.features))throw Error('Bad alerts response');features=data.features;pointOK=true}catch{result.alertsUnavailable=true}
+ if(!features.some(f=>activeSnow(f?.properties))){
+  const checkedAt=stormISO(now),pointSource='https://api.weather.gov/points/'+point;
+  try{
+   const meta=await fetchJSON(pointSource),z=meta?.properties?.forecastZone,coords=meta?.geometry?.coordinates;
+   if(meta?.geometry?.type!=='Point'||!Array.isArray(coords)||coords.length!==2||coords[0]!==s.lon||coords[1]!==s.lat||!/^https:\/\/api\.weather\.gov\/zones\/forecast\/[A-Z]{2}Z\d{3}$/.test(z??''))throw Error('Unverified point zone');
+   const code=z.split('/').at(-1),source='https://api.weather.gov/alerts/active?zone='+code,raw=await fetchJSON(source);
+   if(!Array.isArray(raw?.features))throw Error('Invalid zone alerts');
+   const sameZone=f=>f?.geometry===null&&Array.isArray(f.properties?.affectedZones)&&f.properties.affectedZones.includes(z);
+   const supplements=raw.features.filter(f=>activeSnow(f.properties)&&sameZone(f));
+   const withheld=raw.features.some(f=>activeSnow(f.properties)&&!sameZone(f));
+   if(withheld)result.alertsUnavailable=true;
+   result.zoneAlertCheck={source,pointSource,zone:z,checkedAt,state:supplements.length?'zone-snow-alert-found':withheld?'zone-scope-unverified':'no-zone-snow-alert-listed',pointState:pointOK?'no-active-point-snow-alert':'point-unavailable'};
+   if(supplements.length){
+    zone=z;zoneSource=source;
+    const ids=new Set(features.map(f=>f?.properties?.id));
+    features=[...features,...supplements.filter(f=>!ids.has(f.properties.id))];
+   }
+  }catch{result.alertsUnavailable=true;result.zoneAlertCheck={pointSource,checkedAt,state:'zone-source-unverified',pointState:pointOK?'no-active-point-snow-alert':'point-unavailable'}}
+ }
  try{
-  const data=await fetchJSON(alertsSource);
-  if(!Array.isArray(data?.features))throw Error('Bad alerts response');
-  for(const feature of data.features){
+  for(const feature of features){
    const p=feature?.properties;
    if(!p||p.status&&p.status!=='Actual'||/^(?:Cancel|Error|Ack)$/.test(p.messageType))continue;
    if(!/winter|snow|blizzard|ice storm|high wind|avalanche|freezing rain/i.test(p.event))continue;
@@ -169,11 +193,11 @@ async function stormAlerts(s,fetchJSON,now){
  // lookup. Never infer the start from an effective time or from another zone.
  const pending=result.events.filter(e=>!e.originalEnd&&!e.originalConflict&&/^[A-Z]{4}\.[A-Z]{2}\.[A-Z]\.\d{4}$/.test(e.id));
  if(pending.length){
-  const historySource='https://api.weather.gov/alerts?point='+point+'&limit=40';
+  const historySource=zoneSource?'https://api.weather.gov/alerts?zone='+zone.split('/').at(-1)+'&limit=40':'https://api.weather.gov/alerts?point='+point+'&limit=40';
   try{
    const prior=await fetchJSON(historySource);
    for(const current of pending){
-    const candidates=prior.features.map(x=>x.properties).filter(p=>{
+    const candidates=prior.features.filter(x=>!zoneSource||x?.geometry===null&&Array.isArray(x.properties?.affectedZones)&&x.properties.affectedZones.includes(zone)).map(x=>x.properties).filter(p=>{
      const m=stormIdentity(p);
      return m?.code===current.id&&m.action==='NEW'&&p.status==='Actual'&&p.messageType==='Alert'&&
       p.event===current.event&&nwsRangeTime(p.sent)<=Date.parse(current.sent)&&nwsRangeTime(p.onset)<nwsRangeTime(p.ends);
