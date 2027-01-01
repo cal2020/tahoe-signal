@@ -98,3 +98,12 @@ test('activity filters are grouped and cover all monitored road corridors and re
  assert.doesNotMatch(source,/Mt\. Rose lift and Nevada road history is limited to observations on this device/);
  assert.match(source,/@media\(max-width:560px\)\{\.history-filter-panel\{padding:16px\}/);
 });
+
+test('California summary leads with current closures and retains partial restriction caution tone',async()=>{
+ const a=page({now});await a.settle();
+ a.run(`state.roads=[{id:'80',status:'chains',report:'Chains are required from Colfax to Truckee',fetchedAt:'${now}'},{id:'89',status:'closure',report:'Closed from Emerald Bay to Bliss State Park',fetchedAt:'${now}'}];supplementalState.chains={failed:true};renderRoadScope()`);
+ const html=a.elements.get('roadScopeGrid').innerHTML;
+ assert.ok(html.indexOf('data-road="89"')<html.indexOf('data-road="80"'),html);
+ assert.match(html,/class="scope-chip closure[^"]*" data-road="89"/);
+ assert.match(source,/#roadScopeGrid \.scope-chip\.partial-coverage\{border-style:dashed/);
+});
