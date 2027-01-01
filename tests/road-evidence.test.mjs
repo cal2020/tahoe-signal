@@ -1144,3 +1144,51 @@ test('pavement has its own Road surface section and does not turn an empty feed 
  assert.match(markup,/No verified pavement observations available/);
  assert.doesNotMatch(markup,/0 \/ 0|Current readings at reported locations|All listed stations/);
 });
+
+test('Nevada road detail separates recent updates, older still-listed restrictions, conflicts and missing records',async()=>{
+ const p=page({now:new Date(now).toISOString()});await p.settle();
+ const stamp=min=>new Date(now-min*60000).toISOString();
+ const groups=[{route:'I-80',segments:[
+  {id:'1',segment:'Recent East Point',direction:'East',status:'Closed',observedAt:stamp(2),stale:false,sourceStale:false},
+  {id:'2',segment:'Recent West Point',direction:'West',status:'Dry',observedAt:stamp(2),stale:false,sourceStale:false},
+  {id:'3',segment:'Last Change Point',direction:'East',status:'Chains Required',observedAt:stamp(80),stale:true,sourceStale:false},
+  {id:'4',segment:'Disputed Point',direction:'West',status:'Unknown',observedAt:stamp(3),stale:true,sourceConflict:['Dry','Chains Required'],constraintReports:['Chains Required']},
+  {id:'5',segment:'Unreported Point',status:'No Report',observedAt:stamp(2),stale:true},
+  {id:'6',segment:'Regressed Point',direction:'East',status:'Unknown',observedAt:stamp(50),stale:true,supersededBy:stamp(1)},
+  {id:'7',segment:'Retained Point',direction:'West',status:'Closed',observedAt:stamp(200),stale:true,missingFromLatest:true}
+ ],incidents:[],incidentsAt:stamp(0)}];
+ const render=(g,failed=false)=>p.run('(()=>{const root={};renderNevadaGroups('+JSON.stringify({retrievedAt:stamp(0),groups:g})+',root,'+failed+');return root.innerHTML})()');
+ const markup=render(groups),section=markup.split('<section class="nv-segment-section">')[1].split('<h4 class="nv-segment-heading">Signs, traffic and roadside evidence</h4>')[0];
+ const primary=section.split('<details id="nvSegments-I-80">')[0],older=section.slice(primary.length);
+ assert.match(primary,/<strong>2<\/strong><span>Recently updated/);
+ assert.match(primary,/<strong>1<\/strong><span>Older notices still listed/);
+ assert.match(primary,/<strong>3<\/strong><span>Unverified in latest list/);
+ assert.match(primary,/Conflicting source listings.*Disputed Point.*Conflicting 511 reports · current condition unknown: Dry \/ Chains Required · Follow chain rules/);
+ assert.match(primary,/Recently updated segments.*Recent East Point.*East<\/p><p class="nv-segment-condition">Closed/);
+ assert.match(primary,/Recent West Point.*West<\/p><p class="nv-segment-condition">Dry/);
+ assert.match(primary,/Older notices still listed by Nevada 511.*Last Change Point.*511 lists: Chains Required · Not recently confirmed/);
+ assert.doesNotMatch(primary,/Unreported Point|Regressed Point|Retained Point/);
+ assert.match(older,/Unreported Point.*Direction not supplied.*Not reported — current condition unknown/);
+ assert.match(older,/Regressed Point.*511 returned an older report. Current status unknown. Newer record from/);
+ assert.match(older,/1 earlier report no longer listed · current effect unknown.*Retained Point.*Not in latest list · current status unknown · Earlier: Closed/);
+ assert.match(section,/A missing or outdated report does not establish unrestricted travel/);
+ assert.equal((markup.match(/<h4>Recent East Point<\/h4>/g)||[]).length,1);
+ assert.match(markup,/data-nv-camera-route="I-80"/);assert.match(markup,/data-nv-watch="I-80"/);
+ const failed=render(groups,true),f=failed.split('<section class="nv-segment-section">')[1].split('</section>')[0];
+ assert.match(f,/<strong>0<\/strong><span>Recently updated/);
+ assert.match(f,/<strong>0<\/strong><span>Older notices still listed/);
+ assert.match(f,/<strong>6<\/strong><span>Unverified in latest list/);
+ assert.doesNotMatch(f,/class="nv-segment nv-segment-recent|class="nv-segment nv-segment-listed/);
+ assert.match(f,/Earlier notice · Closed/);
+});
+test('Nevada list access failures remain prominent while independent signs and traffic evidence stay separate',async()=>{
+ const p=page({now:new Date(now).toISOString()});await p.settle();
+ const stamp=min=>new Date(now-min*60000).toISOString(),g={route:'SR-431',unavailable:true,segments:[],
+  publicListAccess:{httpStatus:429,checkedAt:stamp(0),retryAt:stamp(-15)},incidents:[],incidentsAt:stamp(0)};
+ const markup=p.run('(()=>{const root={};renderNevadaGroups('+JSON.stringify({retrievedAt:stamp(0),groups:[g]})+',root);return root.innerHTML})()');
+ const section=markup.split('<section class="nv-segment-section">')[1].split('</section>')[0];
+ assert.match(section,/Current segment list unavailable for this road/);
+ assert.match(section,/Nevada 511 public list access paused after rate limit \(HTTP 429\).*Retry not before/);
+ assert.match(section,/No latest segment listing. Current restrictions are unknown/);
+ assert.doesNotMatch(section,/Recently updated segments ·/);
+});

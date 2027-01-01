@@ -58,8 +58,13 @@ test('Northstar Castle Peak has explicit Saturday/Sunday and non-peak weekday ho
 test('Nevada segment reports are short by default and choosing a route explicitly opens its segment list',async()=>{
  const p=page({now});await p.settle();
  const markup=p.run(`(()=>{const root={};renderNevadaGroups({retrievedAt:'${now}',groups:[{route:'I-80',segments:[{segment:'State line to Reno',status:'No Report'}]}]},root);return root.innerHTML})()`);
- assert.match(markup,/<details id="nvSegments-I-80"><summary>Segment reports · 1 listed/);
- assert.match(markup,/State line to Reno/);
+ assert.match(markup,/Segment reports · 1 listed/);
+ const visible=markup.split('<details id="nvSegments-I-80">')[0],expanded=markup.slice(visible.length);
+ assert.match(visible,/<strong>0<\/strong><span>Recently updated/);
+ assert.match(visible,/<strong>1<\/strong><span>Unverified in latest list/);
+ assert.doesNotMatch(visible,/State line to Reno/);
+ assert.match(expanded,/^<details id="nvSegments-I-80"><summary>Other segment reports · 1 unverified/);
+ assert.match(expanded,/State line to Reno.*Not reported — current condition unknown/);
  assert.match(markup,/Back to road summaries/);
  const out=plain(p.run(`(()=>{
   let calls=[],segments={open:false}; const target={focus:o=>calls.push(['focus',o]),scrollIntoView:o=>calls.push(['scroll',o])};const query=document.querySelector;
