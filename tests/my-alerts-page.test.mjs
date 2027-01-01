@@ -35,7 +35,7 @@ test('trip and rain background watches visibly separate local choices, server re
  app.run('save("stormTripWatches",'+JSON.stringify([trip])+');save("rainBreakWatch",'+JSON.stringify(rain)+');save("pushWatchSyncPending",true);renderStormWatchReceipt();renderRainWatchReceipt()');
  const tripHtml=()=>el(app,'stormBackgroundStatus').innerHTML,rainHtml=()=>el(app,'stormRainWatchStatus').innerHTML,channels=()=>el(app,'channelRows').innerHTML;
  assert.match(tripHtml(),/Vallejo → Truckee/);
- assert.match(tripHtml(),/Entered drive estimate<\/small><b>180 min/);
+ assert.match(tripHtml(),/Saved drive estimate<\/small><b>180 min/);
  assert.match(tripHtml(),/Comparison horizon<\/small><b>6h/);
  assert.match(tripHtml(),/Expires<\/small><b>Dec 25, 3:15 PM PT/);
  assert.match(tripHtml(),/Saved locally · server registration unconfirmed/);
