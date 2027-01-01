@@ -79,3 +79,40 @@ test('unknown and impossible timing never become zero, context not stored or cha
  p.run('tripChoices.departure="";tripBudget.ticket="";tripBudget.lot="";captureReplan("heavenly","ca",dayPlanDay())');set(p,'decision','10:00');set(p,'exit','15:00');
  assert.match(result(p),/time already spent/);set(p,'spent','120');assert.match(result(p),/120 min \(not reset/);
 });
+test('W19 cross-lake transfer separates the two shores, refuses an unselected route, and resets changed drive inputs',async()=>{
+ const {p}=await setup();
+ // Only a geographically precise West Shore closure, not a North Shore or
+ // unlocated closure. An east candidate still has unknown Nevada coverage.
+ p.run("state.roads="+quote(['50','89','28','267'].map(id=>({id,status:id==='89'?'closure':'clear',report:id==='89'?'Is closed from Emerald Bay to Bliss State Park':'No restrictions reported',fetchedAt:now,sourceTime:now,evidence:{bulletinAt:now,bulletinPublishedAt:now}})))+";");
+ set(p,'alt','northstar:village');set(p,'altPass','yes');set(p,'altLot','yes');
+ assert.equal(set(p,'altRoute','yes'),false);
+ assert.match(result(p),/West Shore: Closure or hold reported on SR-89 CA/);
+ assert.match(result(p),/East Shore: .*Unverified coverage/);
+ assert.match(result(p),/Choose the actual shore for the switch before a ski-time estimate/);
+ assert.equal(set(p,'altShore','emerald'),true);
+ assert.equal(p.run('replanLive(replan.context).switch.blocked'),true);
+ assert.match(result(p),/Selected West Shore corridors: 89, 50, 28, 267/);
+ assert.match(result(p),/waypoints=Tahoma%2C%20CA/);
+ set(p,'altRoute','yes');set(p,'switch:drive','60');set(p,'switch:delay','5');
+ assert.equal(set(p,'altShore','incline'),true);
+ assert.equal(p.run('replan.altRoute'), ''); assert.equal(p.run('replan.switch.drive'),'');assert.equal(p.run('replan.switch.delay'),'');
+ assert.equal(p.run('replan.altPass'),'yes');assert.equal(p.run('replan.altLot'),'yes');assert.equal(p.run('replan.context.originalExit'),'15:30');assert.equal(p.run('replan.context.lot'),'Fixture parked lot');
+ const east=plain(p.run('replanLive(replan.context).switch'));
+ assert.equal(east.blocked,false);assert.equal(east.unconfirmed,true);
+ assert.deepEqual(east.roads,['28','SR-28','US-50','50','267']);
+ assert.match(result(p),/waypoints=Incline%20Village%2C%20NV/);
+ assert.doesNotMatch(east.text,/Closure or hold reported on SR-89/);
+ // The selected east route still stops for a current applicable road closure.
+ p.run("state.roads.find(x=>x.id==='28').status='closure';state.roads.find(x=>x.id==='28').report='Is closed at Kings Beach';");
+ assert.equal(p.run('replanLive(replan.context).switch.blocked'),true);
+ assert.match(result(p),/Closure or hold reported on SR-28 CA/);
+});
+test('W19 east coast NV-to-NV candidate checks the relevant NV highways and retains any necessary mountain links',async()=>{
+ const {p}=await setup();
+ const get=(start,area,base,shore,from)=>plain(p.run('lakeShoreCorridors('+[start,area,base,shore,from].map(quote).join(',')+')'));
+ assert.deepEqual(get('heavenly','rose','main','incline','stage'),['SR-28','US-50','SR-431','SR-207']);
+ assert.deepEqual(get('rose','heavenly','stage','incline','main'),['SR-28','US-50','SR-431','SR-207']);
+ assert.deepEqual(get('heavenly','palisades','valley','incline','ca'),['28','SR-28','US-50','50','89']);
+ assert.deepEqual(get('kirkwood','rose','main','incline','village'),['SR-28','US-50','50','SR-431','89','88']);
+ assert.equal(get('heavenly','kirkwood','village','incline','ca'),null);
+});

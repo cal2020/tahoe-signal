@@ -3192,22 +3192,43 @@ function lakeTripCorridors(area,base,start){
  if(south&&area==='heavenly')return append(start==='kirkwood'?['88','89']:[],['50'],nvLodge||['stateline','zephyr'].includes(start)?['US-50']:[],nvLodge?['SR-207']:[]);
  return null;
 }
+function crossLakeShore(start,area){
+ return tripLakeNorth.includes(start)&&tripLakeSouth.includes(area)||tripLakeSouth.includes(start)&&tripNorthMountains.includes(area);
+}
+// Candidate corridors, not automatic navigation: the driver must confirm the
+// actual route/turnoffs. Select a shore first; never apply one shore's
+// closure as evidence about the other shore. Connectors on either shore
+// (including both NV and CA road groups) are preserved where applicable.
+function lakeShoreCorridors(start,area,base,shore,startBase=''){
+ if(!crossLakeShore(start,area)||!['emerald','incline'].includes(shore))return null;
+ const north=tripLakeNorth.includes(start)?start:area,south=tripLakeSouth.includes(start)?start:area;
+ const nvLodge=area==='heavenly'&&['stage','boulder'].includes(base)||start==='heavenly'&&['stage','boulder'].includes(startBase);
+ const northNv=['incline','rose'].includes(north),northWest=['alpine','palisades'].includes(north);
+ const southNv=['stateline','zephyr'].includes(south)||nvLodge;
+ const ids=shore==='emerald'?['89','50']:[...(!northNv?['28']:[]),'SR-28','US-50',...(!southNv||south==='kirkwood'?['50']:[])];
+ if(shore==='emerald'&&(northNv||north==='northstar'||north==='kings-beach'))ids.push('28');
+ if(shore==='emerald'&&northNv)ids.push('SR-28');
+ if(north==='northstar'||shore==='incline'&&north==='truckee')ids.push('267');
+ if(shore==='incline'&&northWest)ids.push('89');
+ if(north==='rose')ids.push('SR-431');
+ if(south==='kirkwood')ids.push('89','88');
+ if(['stateline','zephyr'].includes(south)||nvLodge)ids.push('US-50');
+ if(nvLodge)ids.push('SR-207');
+ return [...new Set(ids)];
+}
 function tripNorth89Only(area,origin=tripChoices.origin,approach=tripChoices.approach){
- return tripNorthMountains.includes(area)&&(['west','east'].includes(approach)||approach==='lake'&&tripLakeNorth.includes(tripRouteAnchor(tripOriginArea(origin))));
+ const start=tripRouteAnchor(tripOriginArea(origin));
+ if(approach==='lake'&&tripChoices.shore==='incline'&&crossLakeShore(start,area))return 'east-shore';
+ return tripNorthMountains.includes(area)&&(['west','east'].includes(approach)||approach==='lake'&&tripLakeNorth.includes(start));
 }
 function shoreTrip(area,approach=tripChoices.approach,origin=tripChoices.origin){
- return area==='heavenly'&&approach==='lake'&&tripRouteAnchor(tripOriginArea(origin))==='tahoe-city';
+ return approach==='lake'&&crossLakeShore(tripRouteAnchor(tripOriginArea(origin)),area);
 }
 function tripCorridors(area,base,approach,origin=tripChoices.origin){
  // Corridor groups only. They deliberately do not assert a through route.
  if(!['west','east','lake'].includes(approach))return [];
  const start=tripRouteAnchor(tripOriginArea(origin)),fromReno=['reno','sparks','washoe'].includes(start),fromCarson=['carson','minden','gardnerville','washoe'].includes(start);
- if(tripChoices.shore&&shoreTrip(area,approach,origin)){
-  const nvBase=['stage','boulder'].includes(base);
-  const ids=tripChoices.shore==='emerald'?['89','50']:['28','SR-28','US-50','50'];
-  if(nvBase){if(!ids.includes('US-50'))ids.push('US-50');ids.push('SR-207')}
-  return ids;
- }
+ if(tripChoices.shore&&shoreTrip(area,approach,origin))return lakeShoreCorridors(start,area,base,tripChoices.shore);
  if(approach==='lake'){const local=lakeTripCorridors(area,base,start);if(local)return local;}
  const nvLodge=base==='stage'||base==='boulder',west=approach==='west',east=approach==='east';
  const truckee=west?['80']:east?['I-80','80']:[];
@@ -3240,7 +3261,7 @@ function tripRoadMarkup(id,northern=false){
   if(tripCaCurrent(row)&&row.report){
    summary=roadStatusLabel(row)||summary;detail=roadEvidence(row);const limits=vehicleNotices(row);if(limits.length){summary+=' · Check vehicle limits';detail='<strong>Vehicle rules and exceptions</strong>'+limits.map(x=>'<p>'+esc(x)+'</p>').join('')+detail}urgent=['chains','closure','hold'].includes(row.status);
    if(id==='89'&&northern){
-    summary=northern89Summary(row,summary);
+    summary=northern==='east-shore'?eastShore89Summary(row,summary):northern89Summary(row,summary);
    }
   }else if(row?.controlGap){summary=roadGapLabel(row);detail=roadEvidence(row);urgent=true}
   else if(row?.status==='loading')summary='Checking Caltrans…';
@@ -3335,12 +3356,13 @@ function returnDriveNote(day,area,base){
  if(!b.returnDrive||Number(b.returnDrive)<=0||b.returnDelay==='')return 'Enter return drive minutes and extra delay. Use 0 for no extra delay.';
  const roads=tripCorridors(area,base,tripChoices.approach);
  if(!roads.length)return 'Choose an approach to check roads first.';
- const gate=tripRoadGate(roads,area);
- if(tripPassageBlocked(gate))return 'Return estimate withheld. '+gate.split('. ')[0]+'. Check the affected segment.';
+ const gate=tripRoadGate(roads,area),shoreMissing=shoreTrip(area)&&!tripChoices.shore;
+ if(!shoreMissing&&tripPassageBlocked(gate))return 'Return estimate withheld. '+gate.split('. ')[0]+'. Check the affected segment.';
  const local=tripResortEvidence(area,base,day,tripChoices.parkingTarget);
  if(local.closedAccess||local.full||local.unresolvedLot)return 'Return estimate withheld. '+[local.closedAccess?'Resort access restriction reported.':'',local.full?'Selected parking unavailable.':'',local.unresolvedLot?'Selected parking unverified.':''].filter(Boolean).join(' ');
  const connection=returnConnectionProblem(day,area,base,leave,lot,target);
  if(connection)return 'Return estimate withheld. '+connection;
+ if(shoreMissing)return 'Return estimate withheld. Choose the actual West or East Shore for both drives; the two road reports are not interchangeable.';
  const end=leave+(Number(b.returnDrive)+Number(b.returnDelay))*60000;
  return 'Back at your starting point around '+dateTime(new Date(end).toISOString())+' using your times. Return to car, road access and traffic unverified.';
 }
@@ -3554,6 +3576,10 @@ function northern89Summary(row,summary){
  const controls=[...new Set(local.map(p=>p.status))].map(code=>{const count=local.filter(p=>p.status===code).length;return code+' at '+count+' checkpoint'+(count===1?'':'s')}).join(' · ');
  const southern=['closure','hold'].includes(row.status)&&southern89Only(row);
  return 'Truckee approach · '+(controls||'local checkpoints unconfirmed')+' · Full SR-89 bulletin · '+summary+(southern?' (reported closure or hold is south of this approach; northern access not confirmed)':/Emerald Bay|Bliss/i.test(summary+' '+row.report)?' (Emerald Bay and Bliss are south of this approach; check other restrictions separately)':'');
+}
+function eastShore89Summary(row,summary){
+ const separated=['closure','hold'].includes(row.status)&&southern89Only(row);
+ return 'Selected East Shore · Full SR-89 bulletin · '+summary+(separated?' (reported Emerald Bay / Bliss closure lies on West Shore, not the selected shore; other SR-89 access unconfirmed)':' · Verify exact SR-89 connecting segment');
 }
 function valleyChecks(roads,origin=tripChoices.origin,approach=tripChoices.approach){
  if(approach!=='west')return [];
@@ -3794,10 +3820,10 @@ function decisionPanel(area,base,day,roads,parking,weather,basis,report){
 
  const blocked=basis.mode==='shut'||basis.conditional||['Skiing closed','Selected mountain closed','Lodge-side closed','Conditional opening','Lot unavailable','Check access','Check parking','Drop-off only'].includes(parking.badge);
  const blizzard=weather.alerts?.some(a=>/blizzard warning/i.test(a));
- const roadGate=tripRoadGate(legs,area),roadBlocked=tripPassageBlocked(roadGate),timed=timedClosureCheck(day,legs);
+ const roadGate=tripRoadGate(legs,area),shoreMissing=shoreTrip(area)&&!tripChoices.shore,roadBlocked=!shoreMissing&&tripPassageBlocked(roadGate),timed=timedClosureCheck(day,legs);
  const returnProblem=area==='heavenly'&&['stage','boulder'].includes(base)&&tripChoices.returnPickup?kingsburyCheck(base,day,basis,blocked).reason:
   castlePeakSelected(area,base)?castlePeakCheck(day,basis,blocked).reason:'';
- const advice=wasOffline?'Ski-time estimate withheld. Wait for the connection and source checks to resume.':parking.badge==='Drop-off only'?'Ski-time estimate withheld. '+kirkwoodParkingWarning:blocked?'No confirmed ski access. Resolve the closure or access issue first.':blizzard||roadBlocked?'Ski-time estimate withheld. '+(blizzard?'A Blizzard Warning applies to the selected day. Check NWS travel guidance. ':roadGate.startsWith('Passage unverified on')?'Possible full blockage on a tracked road; lane reports differ. ':'A closure or hold is reported on a tracked road. ')+'Do not assume passage; confirm conditions before leaving.':returnProblem?'Ski-time estimate withheld. '+returnProblem:skiBudget(day,legs);
+ const advice=wasOffline?'Ski-time estimate withheld. Wait for the connection and source checks to resume.':parking.badge==='Drop-off only'?'Ski-time estimate withheld. '+kirkwoodParkingWarning:blocked?'No confirmed ski access. Resolve the closure or access issue first.':blizzard||roadBlocked?'Ski-time estimate withheld. '+(blizzard?'A Blizzard Warning applies to the selected day. Check NWS travel guidance. ':roadGate.startsWith('Passage unverified on')?'Possible full blockage on a tracked road; lane reports differ. ':'A closure or hold is reported on a tracked road. ')+'Do not assume passage; confirm conditions before leaving.':shoreMissing?'Ski-time estimate withheld. Choose the actual West or East Shore; a closure on one does not establish the condition of the other.':returnProblem?'Ski-time estimate withheld. '+returnProblem:skiBudget(day,legs);
  const summary=decisionSummary(area,base,day,legs,parking,weather,basis,report,advice);
  return '<article class="card trip-box" data-refresh-anchor="trip-readiness"><h3>Trip readiness · today’s evidence</h3>'+(lakeShoreOptions(area,base)||'<p class="trip-road-gate">'+esc(roadGate)+'</p>')+parkedReturn(area,base,day,basis,blocked||blizzard||roadBlocked||timed.withhold)+timedClosureMarkup(day,legs)+tripResortConstraintMarkup(area,base,day)+tripFallbackChainMarkup(area,base,day,parking,weather,basis,blocked||blizzard||roadBlocked||timed.withhold,advice)+'<h4>Personal timing estimates</h4><ul class="trip-timing-list">'+advice.split(' • ').map(line=>'<li>'+esc(line)+'</li>').join('')+'</ul><button class="btn light" data-pin-trip="'+esc(summary)+'" data-legs="'+esc(legs.join(','))+'">Save for comparison on this device</button>'+
  (items.length?'<details data-check-road="history"><summary>Compare '+items.length+' saved checks · historical only</summary>'+items.map(x=>'<p><strong>'+esc(dateTime(x.at))+' · Shared roads '+esc(legs.filter(r=>x.legs.includes(r)).join(', ')||'none modeled')+'</strong><br>'+esc(x.text)+'</p>').join('')+'<button class="textlink" data-clear-trip>Clear comparisons</button></details>':'')+'</article>';
@@ -3881,10 +3907,10 @@ function syncSkiCompare(root,day){
 }
 // Parked-base comparison is isolated from the editable outbound plan. The
 // captured pass/lot decisions apply only to that original base, never another.
-const replan={context:null,decision:'',spent:'',exit:'',preferred:'',zone:'',shelter:'',alt:'',altPass:'',altLot:'',altRoute:'',wait:{delay:'',last:'',back:''},local:{delay:'',last:'',back:''},switch:{drive:'',delay:'',park:'',walk:'',queue:'',last:'',back:''}};
+const replan={context:null,decision:'',spent:'',exit:'',preferred:'',zone:'',shelter:'',alt:'',altShore:'',altPass:'',altLot:'',altRoute:'',wait:{delay:'',last:'',back:''},local:{delay:'',last:'',back:''},switch:{drive:'',delay:'',park:'',walk:'',queue:'',last:'',back:''}};
 const replanLabels={delay:'Wait / access delay',last:'Latest start back · PT',back:'Return from skiing to car',drive:'Drive between lots',park:'Find parking',walk:'Walk / shuttle to lift',queue:'First lift queue'};
 function resetReplan(){
- replan.context=null;for(const k of ['decision','spent','exit','preferred','zone','shelter','alt','altPass','altLot','altRoute'])replan[k]='';
+ replan.context=null;for(const k of ['decision','spent','exit','preferred','zone','shelter','alt','altShore','altPass','altLot','altRoute'])replan[k]='';
  for(const k of ['wait','local','switch'])for(const x of Object.keys(replan[k]))replan[k][x]='';
 }
 function captureReplan(area,base,day){
@@ -3919,8 +3945,9 @@ function replanChange(key,value){
  else if(key==='spent'){if(value!==''&&(!/^\d{1,4}$/.test(value)||Number(value)>1440))return false;}
  else if(key==='preferred'){if(!Object.hasOwn(replanLiftOptions(c),value))return false;}
  else if(key==='zone'){if(!Object.hasOwn(replanZoneOptions(c),value))return false;if(value!==replan.zone)replan.shelter='';}
- else if(key==='alt'){if(!Object.hasOwn(replanAltOptions(c),value))return false;if(value!==replan.alt){replan.altPass='';replan.altLot='';replan.altRoute='';for(const k of Object.keys(replan.switch))replan.switch[k]='';}}
- else if(['shelter','altPass','altLot','altRoute'].includes(key)){if(!Object.hasOwn(confirmations,value))return false;}
+ else if(key==='alt'){if(!Object.hasOwn(replanAltOptions(c),value))return false;if(value!==replan.alt){replan.altShore='';replan.altPass='';replan.altLot='';replan.altRoute='';for(const k of Object.keys(replan.switch))replan.switch[k]='';}}
+ else if(key==='altShore'){if(!replan.alt||!crossLakeShore(c.area,replan.alt.split(':')[0])||!['','emerald','incline'].includes(value))return false;if(value!==replan.altShore){replan.altRoute='';replan.switch.drive='';replan.switch.delay='';}}
+ else if(['shelter','altPass','altLot','altRoute'].includes(key)){if(!Object.hasOwn(confirmations,value))return false;if(key==='altRoute'&&value==='yes'&&replan.alt&&crossLakeShore(c.area,replan.alt.split(':')[0])&&!replan.altShore)return false;}
  else return false;
  replan[key]=value;return true;
 }
@@ -3955,17 +3982,18 @@ function replanLive(c){
  if(replan.alt&&Object.hasOwn(replanAltOptions(c),replan.alt)){
   const [area,base]=replan.alt.split(':'),target=tripParkingDestination(area,base,false),timing=replanTiming(c,'switch');
   const lot=tripResortEvidence(area,base,c.day),policy=parkingFor(area,base,c.day,c.party),a=displayLiftReport(area),open=today&&a&&!liftOlder(a)&&navigator.onLine!==false&&!skiClosure(area,c.day)&&a.lifts?.some(l=>l.status==='Open'&&!(accessMap(area).connectors||[]).includes(String(l.id)))&&dayPlanBasis(area,c.day).mode==='live';
-  // Candidate corridor set only; no automatic route choice or inference of
-  // passage where a closure is on another shore. Keep explicit reports visible.
-  const roads=[...new Set([...(lakeTripCorridors(area,base,c.area)||[]),...(c.area==='heavenly'&&['stage','boulder'].includes(c.base)?['SR-207','US-50']:[])])];
-  const northOnly=tripLakeNorth.includes(c.area)&&tripNorthMountains.includes(area),gate=tripRoadGate(roads,area,c.area,'lake',northOnly);
-  const restrictive=tripPassageBlocked(gate);
+  const cross=crossLakeShore(c.area,area),selected=cross&&replan.altShore,needShore=cross&&!selected;
+  const roads=selected?lakeShoreCorridors(c.area,area,base,selected,c.base):[...new Set([...(lakeTripCorridors(area,base,c.area)||[]),...(c.area==='heavenly'&&['stage','boulder'].includes(c.base)?['SR-207','US-50']:[])])];
+  const northOnly=selected==='incline'?'east-shore':tripLakeNorth.includes(c.area)&&tripNorthMountains.includes(area);
+  const gate=needShore?['emerald','incline'].map(shore=>(shore==='emerald'?'West Shore: ':'East Shore: ')+tripRoadGate(lakeShoreCorridors(c.area,area,base,shore,c.base),area,c.area,'lake',shore==='incline'?'east-shore':false)).join(' '):tripRoadGate(roads,area,c.area,'lake',northOnly);
+  const restrictive=!needShore&&tripPassageBlocked(gate);
+  alt.needShore=needShore;alt.shore=selected||'';
   const before=policy?.until&&(!Number.isFinite(timing.lot)||dayPlanClock(timing.lot)<dayPlanMinutes(policy.until));
   alt.blocked=!!(skiClosure(area,c.day)||skiClosure(base==='valley'?'palisades':base==='alpine'?'alpine':area,c.day)||lot.closedAccess||lot.full||lot.unresolvedLot||restrictive||[replan.altPass,replan.altLot,replan.altRoute].includes('no'));
-  alt.unconfirmed=!open||[replan.altPass,replan.altLot,replan.altRoute].some(x=>x!=='yes')||!!(policy?.state==='check'||!policy||!roads.length||/unverified/i.test(gate)||before);
+  alt.unconfirmed=needShore||!open||[replan.altPass,replan.altLot,replan.altRoute].some(x=>x!=='yes')||!!(policy?.state==='check'||!policy||!roads.length||/unverified/i.test(gate)||before);
   alt.text=liftAreas[area]+' · '+accessMap(area).bases[base]+'. '+(open?'Current ski operations listed · issued '+dateTime(a.issuedAt)+'; exact runs and return unverified.':'Current ski access unverified or closed.')+' '+(lot.full?'Lot reported full or closed. ':lot.closedAccess?'Resort access road restriction reported. ':lot.unresolvedLot?'Lot status disputed or older. ':'Lot capacity unverified. ')+(policy?.text||'Date-specific parking policy unverified.')+' '+gate;
   alt.source=policy?.source||target.source;alt.roads=roads;alt.target=target.target;alt.northOnly=northOnly;
-  alt.map='https://www.google.com/maps/dir/?api=1&travelmode=driving&origin='+encodeURIComponent(c.lot)+'&destination='+encodeURIComponent(target.target);
+  alt.map='https://www.google.com/maps/dir/?api=1&travelmode=driving'+(selected?'&waypoints='+encodeURIComponent(selected==='emerald'?'Tahoma, CA':'Incline Village, NV'):'')+'&origin='+encodeURIComponent(c.lot)+'&destination='+encodeURIComponent(target.target);
  }
  return {wait,local,switch:alt};
 }
@@ -3977,13 +4005,13 @@ function replanResults(){
  return '<div role="status" aria-live="polite">'+ready.map(o=>{
   const e=o.e,returnTooLate=o.key==='local'&&e.zone?.backCloses&&o.state==='ready'&&dayPlanClock(o.end)>=dayPlanMinutes(e.zone.backCloses);
   const blocked=e.blocked||returnTooLate;
-  const estimate=blocked?'Blocked or reported restriction; no ski-time estimate.':o.state==='missing'?'Estimate unavailable: enter '+o.missing.join(', ')+'.':o.state==='invalid'?'Timing infeasible; recheck the latest start back and hard car deadline.':o.minutes+' min modeled ski time · ready '+format(o.ready)+' · start back by '+format(o.end)+' · car by '+format(o.car)+'.';
+  const estimate=blocked?'Blocked or reported restriction; no ski-time estimate.':e.needShore?'Choose the actual shore for the switch before a ski-time estimate.':o.state==='missing'?'Estimate unavailable: enter '+o.missing.join(', ')+'.':o.state==='invalid'?'Timing infeasible; recheck the latest start back and hard car deadline.':o.minutes+' min modeled ski time · ready '+format(o.ready)+' · start back by '+format(o.end)+' · car by '+format(o.car)+'.';
   const safeSource=typeof e.source==='string'&&/^https:\/\//.test(e.source);
   return '<section class="regroup-option"><h4>'+esc(labels[o.key])+'</h4><p>'+esc(e.text)+(returnTooLate?' Entered start back is at or after the listed cutoff.':'')+'</p><p><strong>'+esc(estimate)+'</strong></p>'+
    (o.key==='switch'?'<small>Alternate pass: '+esc(confirmations[replan.altPass])+' · Alternate parking: '+esc(confirmations[replan.altLot])+' · Route checked by you: '+esc(confirmations[replan.altRoute])+'</small>':'<small>Original pass: '+esc(confirmations[c.pass])+' · Original parking: '+esc(confirmations[c.parking])+'</small>')+
    (safeSource?'<small><a class="textlink" target="_blank" rel="noopener" href="'+esc(e.source)+'">Official report or parking policy</a></small>':'')+
-   (e.map?'<small><a class="textlink" target="_blank" rel="noopener" href="'+esc(e.map)+'">Check the lot-to-lot route in Maps</a> · Candidate corridors: '+esc(e.roads.join(', ')||'unverified')+' · Confirm exact lots.</small>'+e.roads.map(id=>tripRoadMarkup(id,e.northOnly)).join(''):'')+
-   (o.state==='ready'&&!blocked?'<small>Conditional timing only; '+(e.unconfirmed?'one or more access, return or service checks are unverified.':'your confirmations are not an operator guarantee.')+'</small>':'')+'</section>';
+   (e.map?'<small><a class="textlink" target="_blank" rel="noopener" href="'+esc(e.map)+'">Check the lot-to-lot route in Maps</a> · '+esc(e.shore==='emerald'?'Selected West Shore corridors':e.shore==='incline'?'Selected East Shore corridors':'Candidate corridors')+': '+esc(e.roads.join(', ')||'unverified')+' · Confirm exact lots and route.</small>'+e.roads.map(id=>tripRoadMarkup(id,e.northOnly)).join(''):'')+
+   (o.state==='ready'&&!blocked&&!e.needShore?'<small>Conditional timing only; '+(e.unconfirmed?'one or more access, return or service checks are unverified.':'your confirmations are not an operator guarantee.')+'</small>':'')+'</section>';
  }).join('')+'<p><strong>Time already spent:</strong> '+esc(Number.isFinite(ready[0].used)?ready[0].used+' min (not reset or added to remaining ski time)':'unknown')+'. No automatic recommendation: a longer estimate cannot override a hold, closed route, unavailable parking, invalid pass or unknown return.</p></div>';
 }
 function replanMarkup(){
@@ -3992,14 +4020,15 @@ function replanMarkup(){
  const input=(k,label,type,value)=>'<label>'+esc(label)+'<input data-replan="'+k+'" type="'+type+'" '+(type==='number'?'min="0" max="1440" step="1"':'')+' value="'+esc(value)+'"></label>';
  const select=(k,label,opts,value)=>'<label>'+esc(label)+'<select data-replan="'+k+'">'+tripSelectOptions(opts,value)+'</select></label>';
  const times=key=>Object.entries(replan[key]).map(([k,v])=>input(key+':'+k,(key==='wait'&&k==='delay'?'Estimated wait until ready':key==='local'&&k==='delay'?'Travel and queue to fallback':replanLabels[k])+(k==='last'?'':' · min'),k==='last'?'time':'number',v)).join('');
- return '<p><strong>Parked at '+esc(liftAreas[c.area]+' · '+accessMap(c.area).bases[c.base])+'</strong> · '+esc(c.day)+' · '+esc(c.lot)+' · '+esc(c.party>=4?'4+ people':'1 to 3 people')+' · '+esc(dayPlanLevels[c.skill])+'. Original pass: '+esc(confirmations[c.pass])+'. Original parking: '+esc(confirmations[c.parking])+'.'+(c.originalExit?' Original car deadline '+esc(tripArrivalLabel(c.originalExit))+'.':'')+'</p><button type="button" class="btn light" data-replan-capture>Replace with current parked base</button><div class="ski-compare-common">'+input('decision','Decision time · PT','time',replan.decision)+input('spent','Time already spent · min (if no captured departure)','number',replan.spent)+input('exit','Hard car deadline · PT','time',replan.exit)+'</div><small>All times refer to the captured date; elapsed time is modeled from the captured departure when entered. The deadline can be made earlier, not later than the captured deadline. Use the actual lot, confirm return and enter 0 only when a delay does not apply. A future timing estimate is not an opening forecast.</small><div class="ski-compare-options"><fieldset><legend>Wait</legend>'+select('preferred','Preferred lift',replanLiftOptions(c),replan.preferred)+times('wait')+'</fieldset><fieldset><legend>Local fallback</legend>'+select('zone','Mapped fallback zone',replanZoneOptions(c),replan.zone)+select('shelter','Shelter, suitability and return checked by me',confirmations,replan.shelter)+times('local')+'</fieldset><fieldset><legend>Switch resort</legend>'+select('alt','Alternate mountain / base',replanAltOptions(c),replan.alt)+select('altPass','Alternate pass or ticket valid',confirmations,replan.altPass)+select('altLot','Alternate parking arranged',confirmations,replan.altLot)+select('altRoute','Actual road and return route checked',confirmations,replan.altRoute)+times('switch')+'</fieldset></div><div id="replanResults">'+replanResults()+'</div>';
+ return '<p><strong>Parked at '+esc(liftAreas[c.area]+' · '+accessMap(c.area).bases[c.base])+'</strong> · '+esc(c.day)+' · '+esc(c.lot)+' · '+esc(c.party>=4?'4+ people':'1 to 3 people')+' · '+esc(dayPlanLevels[c.skill])+'. Original pass: '+esc(confirmations[c.pass])+'. Original parking: '+esc(confirmations[c.parking])+'.'+(c.originalExit?' Original car deadline '+esc(tripArrivalLabel(c.originalExit))+'.':'')+'</p><button type="button" class="btn light" data-replan-capture>Replace with current parked base</button><div class="ski-compare-common">'+input('decision','Decision time · PT','time',replan.decision)+input('spent','Time already spent · min (if no captured departure)','number',replan.spent)+input('exit','Hard car deadline · PT','time',replan.exit)+'</div><small>All times refer to the captured date; elapsed time is modeled from the captured departure when entered. The deadline can be made earlier, not later than the captured deadline. Use the actual lot, confirm return and enter 0 only when a delay does not apply. A future timing estimate is not an opening forecast.</small><div class="ski-compare-options"><fieldset><legend>Wait</legend>'+select('preferred','Preferred lift',replanLiftOptions(c),replan.preferred)+times('wait')+'</fieldset><fieldset><legend>Local fallback</legend>'+select('zone','Mapped fallback zone',replanZoneOptions(c),replan.zone)+select('shelter','Shelter, suitability and return checked by me',confirmations,replan.shelter)+times('local')+'</fieldset><fieldset><legend>Switch resort</legend>'+select('alt','Alternate mountain / base',replanAltOptions(c),replan.alt)+select('altShore','Shore for the alternate drive',{'':'Choose actual shore if crossing lake',emerald:'West Shore · Emerald Bay',incline:'East Shore · Incline Village'},replan.altShore)+select('altPass','Alternate pass or ticket valid',confirmations,replan.altPass)+select('altLot','Alternate parking arranged',confirmations,replan.altLot)+select('altRoute','Actual road and return route checked',confirmations,replan.altRoute)+times('switch')+'</fieldset></div><div id="replanResults">'+replanResults()+'</div>';
 }
 function replanPanel(){return '<details class="trip-leave ski-compare parked-replan" data-refresh-anchor="parked-replan"><summary>Replan after parking</summary><div id="replanFields">'+replanMarkup()+'</div></details>';}
 function syncReplan(root,rebuild=false){
  const form=root.querySelector?.('#replanFields');if(!form)return;
- if(rebuild||!!form.querySelector?.('[data-replan="decision"]')!==!!replan.context){form.innerHTML=replanMarkup();return;}
+ if(rebuild||!!form.querySelector?.('[data-replan="decision"]')!==!!replan.context)form.innerHTML=replanMarkup();
  for(const el of form.querySelectorAll('[data-replan]')){
   if(document.activeElement===el)continue;
+  if(el.dataset.replan==='altShore'){const applicable=!!replan.alt&&crossLakeShore(replan.context.area,replan.alt.split(':')[0]);el.disabled=!applicable;el.closest('label').hidden=!applicable;}
   const [slot,key]=el.dataset.replan.split(':'),v=key?replan[slot][key]:replan[slot];
   if(el.value!==v)el.value=v;
  }
@@ -4181,11 +4210,12 @@ function tripLatestParking(area,base){
 }
 function lakeShoreOptions(area,base){
  if(!shoreTrip(area))return '';
- const nvLodge=['stage','boulder'].includes(base);
- const ca=id=>{
+ const start=tripRouteAnchor(tripOriginArea(tripChoices.origin));
+ const ca=(id,east)=>{
   const r=tripCaRow(id),label=info[id].label+' CA';
   if(!tripCaCurrent(r))return label+' · '+(r?.controlGap?roadGapLabel(r):'unverified');
   const status=roadStatusLabel(r),text=plainChainLabel(status);
+  if(east&&id==='89'&&southern89Only(r))return label+' · '+eastShore89Summary(r,text);
   const missing=r.pointOnly||r.bulletinMissing||r.unverified||r.missingControls?.length;
   const blocked=['closure','hold'].includes(r.status)&&!/clos|hold|stopped/i.test(status);
   return label+' · '+(blocked?'Closure or hold reported · ':'')+text+(missing?' · partial report':'');
@@ -4196,12 +4226,9 @@ function lakeShoreOptions(area,base){
   const h=nvForegroundHeadline(group,failed),prior=nvListedHeadline(group,failed);
   return id+' NV · '+(h.tone==='unavailable'?'unverified':h.label)+(prior?' · earlier report: '+prior.label:'');
  };
- const part=(title,...lines)=>'<p><strong>'+esc(title)+'</strong><br>'+lines.map(esc).join('<br>')+'</p>';
- const west=part('West Shore via Emerald Bay',ca('89'),...(nvLodge?[nv('US-50')]:[]));
- const east=part('East Shore via Incline Village',ca('28'),nv('SR-28'),nv('US-50'));
- return (tripChoices.shore==='emerald'?west:tripChoices.shore==='incline'?east:west+east)+
-  part('Other highway reports',ca('50'),...(nvLodge?[nv('SR-207')]:[]))+
-  '<small>Check the reported locations against your drive. See Roads for vehicle exceptions.</small>';
+ const part=(shore,title)=>'<p><strong>'+esc(title)+'</strong><br>'+lakeShoreCorridors(start,area,base,shore).map(id=>Object.hasOwn(info,id)?ca(id,shore==='incline'):nv(id)).map(esc).join('<br>')+'</p>';
+ const west=part('emerald','West Shore via Emerald Bay'),east=part('incline','East Shore via Incline Village');
+ return (tripChoices.shore==='emerald'?west:tripChoices.shore==='incline'?east:west+east)+'<small>Candidate corridors only. Check the reported locations against the actual drive and return; connecting streets, all conditions and vehicle exceptions are not confirmed.</small>';
 }
 // A split party is not just a shared single-lodge plan. Only named, dated,
 // open connections with a compatible trail grade and published lift cutoff
@@ -4400,8 +4427,8 @@ function tripBriefMarkup(area,base,day){
   (backups.length&&!basis.conditional&&!skiClosure(area,day)?'<details data-check-road="fallback"><summary>Alternatives from '+esc(lodge)+'</summary>'+backups.map(b=>'<p>'+esc(b.text)+'</p>').join('')+'</details>':'')+
   '<div class="op-actions"><button type="button" data-trip-lifts class="btn light">Lifts &amp; terrain</button><button type="button" class="textlink" data-go="resort/'+area+'">Mountain report</button></div></article></div>'+
   '<div><article class="card trip-box" data-refresh-anchor="trip-roads"><div class="eyebrow">Roads now</div><h2>Approach to '+esc(lodge)+'</h2>'+tripTravelTime(day)+'<p class="op-note">Check direction and location. Some connecting roads lack reports.</p>'+
-  (roads.includes('89')&&tripNorth89Only(area)?'<p>Northern SR-89 approach. Emerald Bay and Bliss are south of these ski access turnoffs. Check every restriction’s location.</p>':'')+
-  (tripChoices.approach==='lake'&&!(area==='heavenly'&&tripRouteAnchor(tripOriginArea(tripChoices.origin))==='tahoe-city')&&lakeTripCorridors(area,base,tripRouteAnchor(tripOriginArea(tripChoices.origin)))?'<p>Candidate access corridors for your starting area, including possible routes around the lake. Not a detour recommendation.</p>':'')+
+  (roads.includes('89')&&tripNorth89Only(area)?'<p>'+ (tripNorth89Only(area)==='east-shore'?'Selected East Shore. Emerald Bay and Bliss are on the other shore; confirm the applicable SR-89 connectors.':'Northern SR-89 approach. Emerald Bay and Bliss are south of these ski access turnoffs. Check every restriction’s location.')+'</p>':'')+
+  (tripChoices.approach==='lake'&&!shoreTrip(area)&&lakeTripCorridors(area,base,tripRouteAnchor(tripOriginArea(tripChoices.origin)))?'<p>Candidate access corridors for your starting area, including possible routes around the lake. Not a detour recommendation.</p>':'')+
   roads.map(id=>tripRoadMarkup(id,tripNorth89Only(area))).join('')+valleyMarkup(roads)+localPlowMarkup(area,base,roads,tripRouteAnchor(tripOriginArea(tripChoices.origin)))+municipalWorkMarkup(area,base,roads,tripRouteAnchor(tripOriginArea(tripChoices.origin)))+
   '<div class="op-actions"><a class="btn" data-trip-directions href="'+esc(route)+'" target="_blank" rel="noopener">Directions in Google Maps</a>'+(tripChoices.origin.trim()?'<a class="btn light" data-trip-return-directions href="'+esc(tripDirections(area,base,tripChoices.origin,true))+'" target="_blank" rel="noopener">Return drive</a>':'')+'<button class="textlink" type="button" data-go="roads">All road reports</button></div><small>Verify the lot and both drives in Maps.</small>'+
 
