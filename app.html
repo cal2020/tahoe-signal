@@ -7149,13 +7149,25 @@ function wxPointZoneNote(r){
  if(!m?.cached||!/^https:\/\/api\.weather\.gov\/zones\/forecast\/[A-Z]{2}Z\d{3}$/.test(m.zone||'')||m.source!=='https://api.weather.gov/points/'+r.lat+','+r.lon||!Number.isFinite(Date.parse(m.checkedAt)))return '';
  return wxSmall('Last verified NWS point zone · '+m.zone.split('/').at(-1)+' · checked '+dateTime(m.checkedAt)+' · current mapping request failed','wx-older')+'<small><a target="_blank" rel="noopener" href="'+esc(m.source)+'">Official point mapping</a></small>';
 }
+function wxArchiveClock(value){
+ if(typeof value!=='string'||!/^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?(?:Z|[+-]\d\d:\d\d)$/.test(value))return NaN;
+ const day=value.slice(0,10),d=new Date(day+'T00:00Z');
+ return Number.isFinite(+d)&&d.toISOString().startsWith(day)?Date.parse(value):NaN;
+}
+function wxArchiveReceipt(r,source,checkedAt){
+ const raw=r.rawGridArchive,issued=wxArchiveClock(r.issuedAt),checked=wxArchiveClock(raw?.checkedAt);
+ return raw?.state==='retained'&&raw.source===source&&/^https:\/\/api\.weather\.gov\/gridpoints\/[A-Z]{3}\/\d+,\d+$/.test(source||'')&&
+  Number.isFinite(issued)&&Number.isFinite(checked)&&issued<=checked&&checked<=Date.now()+60000&&
+  wxArchiveClock(raw.issue)===issued&&(checkedAt===undefined||wxArchiveClock(checkedAt)===checked)&&
+  Number.isInteger(raw.intervals)&&raw.intervals>0&&raw.intervals<=128&&Number.isInteger(raw.numericIntervals)&&raw.numericIntervals>0&&raw.numericIntervals<=raw.intervals;
+}
 function wxGridEvidence(r){
  const key=wxGridIdentity(r);
  if(!key)return wxSmall('Grid identity unavailable','wx-faded');
  const target=Number.isFinite(r.lat)&&Number.isFinite(r.lon)&&Math.abs(r.lat)<=90&&Math.abs(r.lon)<=180?'Target '+r.lat.toFixed(5)+', '+r.lon.toFixed(5):'Target coordinates unavailable';
  const url='https://api.weather.gov/gridpoints/'+r.office+'/'+r.x+','+r.y;
  const receipt=r.gridRead,prior=r.priorGrid;
- const raw=r.rawGridArchive,opening=raw?.state==='retained'&&raw.source===url&&Number.isFinite(Date.parse(raw.checkedAt))&&raw.issue===r.issuedAt&&Number.isInteger(raw.intervals)&&raw.intervals>0?wxSmall('Exact snowfall intervals archived · '+raw.intervals+' · checked '+dateTime(raw.checkedAt)):'';
+ const raw=r.rawGridArchive,opening=wxArchiveReceipt(r,url)?wxSmall('Exact snowfall intervals archived · '+raw.intervals+' · checked '+dateTime(raw.checkedAt)):'';
  const problem=receipt&&receipt.state==='unverified'?wxSmall('Live grid read unverified · '+(receipt.attempts||[]).length+' attempt(s)','wx-older'):receipt?.state==='older-response-retained'?wxSmall('Older source issue returned; newer saved issue retained','wx-older'):receipt?.attempts?.length>1?wxSmall('Direct grid recovered on recheck'):'';
  const previous=prior&&prior.source===url?wxSmall('Prior saved grid · issued '+dateTime(prior.issuedAt)+(prior.capturedAt?' · saved '+dateTime(prior.capturedAt):' · saved time unavailable')+' · not a verified current forecast','wx-older')+(!prior.stale&&wxNumber(prior.complete24)?wxSmall('Prior aligned forecast '+wxInches(prior.complete24.inches)+' · '+wxPeriod(prior.complete24),'wx-older'):''):'';
  return wxSmall('NWS grid '+key)+wxSmall(target)+wxSmall(r.source===url?'':'Exact grid source unavailable','wx-faded')+wxPointZoneNote(r)+problem+previous+opening;
@@ -8084,7 +8096,7 @@ function wxHourlyReceipt(){
  const forecastCount=key=>new Set(forecastTargets.filter(r=>forecastState(r,key)==='ok').map(r=>r.id+'|'+r.band)).size;
  const snowAlerts=r=>Array.isArray(r.snowAlerts)&&forecastTargets.includes(r)?r.snowAlerts.filter(a=>a.verified===true&&Date.parse(a.expires)>Date.now()&&Date.parse(a.end)>Date.now()):[];
  const snowAlertTargets=forecastTargets.filter(r=>snowAlerts(r).length);
- const rawGridCount=forecastTargets.filter(r=>forecastState(r,'gridState')==='ok'&&r.rawGridArchive?.state==='retained'&&r.rawGridArchive.issue===r.issuedAt&&r.rawGridArchive.checkedAt===r.checkedAt).length;
+ const rawGridCount=new Set(forecastTargets.filter(r=>forecastState(r,'gridState')==='ok'&&wxArchiveReceipt(r,r.rawGridArchive?.source,r.checkedAt)).map(r=>r.id+'|'+r.band)).size;
  const forecast=forecastTargets.length?' · Latest forecast sweep (separate): NWS grid archive '+forecastCount('gridState')+'/18 · all-hazard checks '+forecastCount('warningState')+'/18 · point forecasts '+forecastCount('pointState')+'/18 · exact interval receipts '+rawGridCount+'/18':' · Latest forecast sweep not verified';
  const snowAlertSummary=snowAlertTargets.length?'<details><summary>Verified snow alerts at '+new Set(snowAlertTargets.map(r=>r.id+'|'+r.band)).size+'/18 forecast locations</summary>'+wxSmall('These individual snow bulletins are verified even if other hazard checks are disputed or missing. A location without a verified alert is not an all-clear.')+snowAlertTargets.map(r=>'<div><strong>'+esc((r.id==='palisades'?'Palisades Olympic Valley':resortLabel('resort:'+r.id))+' · '+({base:'Base',mid:'Mid',upper:'Upper'}[r.band]||'Unknown elevation'))+'</strong>'+wxSmall('Checked '+dateTime(r.checkedAt))+snowAlerts(r).map(a=>'<div>'+esc(a.event)+' · '+esc(a.onset&&Date.parse(a.onset)>Date.now()?'Starts '+dateTime(a.onset)+' · ':'')+esc('Stated end '+dateTime(a.end))+'<small>'+esc('Issued '+dateTime(a.sent)+' · valid until '+dateTime(a.expires)+(a.zone?' · '+a.zone:''))+' · '+(/^https:\/\/api\.weather\.gov\/alerts\/urn:oid:[\w.-]+$/.test(a.source)?'<a target="_blank" rel="noopener" href="'+esc(a.source)+'">Exact NWS alert (raw data)</a>':wxLink(a.source,'Official NWS winter bulletin'))+'</small></div>').join('')+'</div>').join('')+'</details>':forecastTargets.some(r=>Array.isArray(r.snowAlerts))?wxSmall('No verified individual snow alert in the sampled receipts; current alert coverage may be incomplete.'):'';
  const forecastTimes=forecastTargets.map(r=>r.checkedAt).filter(t=>Number.isFinite(Date.parse(t))).sort((a,b)=>Date.parse(a)-Date.parse(b));

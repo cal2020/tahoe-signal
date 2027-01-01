@@ -14,6 +14,18 @@ const openingGridClock=t=>Number.isFinite(openingGridTime(t));
 const openingGridInterval=w=>openingGridClock(w?.start)&&openingGridClock(w?.end)&&openingGridTime(w.start)<openingGridTime(w.end)&&(w.inches===null||openingGridAmount(w.inches));
 const openingGridBucket=checked=>String(Math.floor(openingGridTime(checked)/60000));
 
+// ISO timestamps from the provider may carry +00:00 while the retained
+// receipt uses Z/milliseconds. Compare exact instants, never string spelling.
+export function gridArchiveReceiptMatches(receipt,issuedAt,checkedAt,source){
+ const issue=openingGridTime(issuedAt),checked=openingGridTime(checkedAt);
+ return receipt?.state==='retained'&&typeof source==='string'&&receipt.source===source&&
+  /^https:\/\/api\.weather\.gov\/gridpoints\/[A-Z]{3}\/\d+,\d+$/.test(source)&&
+  Number.isFinite(issue)&&Number.isFinite(checked)&&issue<=checked&&
+  openingGridTime(receipt.issue)===issue&&openingGridTime(receipt.checkedAt)===checked&&
+  Number.isInteger(receipt.intervals)&&receipt.intervals>0&&receipt.intervals<=128&&
+  Number.isInteger(receipt.numericIntervals)&&receipt.numericIntervals>0&&receipt.numericIntervals<=receipt.intervals;
+}
+
 export async function gridArchiveWrite(db,scope,r,properties,checkedAt){
  const issue=openingGridTime(r.issuedAt),checked=openingGridTime(checkedAt);
  if(r.gridRead?.state!=='direct'||r.stale||r.unavailable||!(r.gridElevationFt>0)||r.source!==openingGridSource(r)||

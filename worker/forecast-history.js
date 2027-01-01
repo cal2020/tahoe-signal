@@ -3,7 +3,7 @@ import {fetchStormBrief,stormSources,stormDiscussion,stormWindows} from './storm
 import {winterOriginReader} from './nws-winter-bulletin.js';
 import {pointZoneReader} from './nws-point-receipts.js';
 import {nwsRangeTime,comparableSnowRanges} from './forecast-ranges.js';
-import {gridArchiveWrite,gridArchiveRead,recoverGridOriginal} from './forecast-grid-archive.js';
+import {gridArchiveWrite,gridArchiveRead,recoverGridOriginal,gridArchiveReceiptMatches} from './forecast-grid-archive.js';
 
 // NWS /points response grid IDs at the representative coordinates. A grid's
 // elevation comes from the current response. It is not a physical summit height.
@@ -501,7 +501,12 @@ export async function latestForecastSweep(db,now=Date.now()){
    // Legacy partial receipts did not record the failing dimension. Only a
    // legacy complete check proves all three; never guess which source failed.
    const dimension=key=>stale?'stale':target[key]??(r.state==='ok'?'ok':key==='gridState'&&r.state==='disputed'?'disputed':'not-recorded');
-   return {...target,state:stale?'stale':r.state,gridState:dimension('gridState'),warningState:dimension('warningState'),pointState:dimension('pointState')};
+   const point=forecastPoints(target.band).find(p=>p.id===target.id);
+   const source=point?'https://api.weather.gov/gridpoints/'+point.office+'/'+point.x+','+point.y:null;
+   const archive=dimension('gridState')==='ok'&&gridArchiveReceiptMatches(target.rawGridArchive,target.issuedAt,target.checkedAt,source);
+   // Keep the actual capture evidence, but do not advertise an invalid or
+   // stale receipt as retained for this particular sweep target.
+   return {...target,state:stale?'stale':r.state,gridState:dimension('gridState'),warningState:dimension('warningState'),pointState:dimension('pointState'),rawGridArchive:archive?target.rawGridArchive:undefined};
   }));
   const discussions=discussionOffices.map(office=>{
    const d=rows.find(r=>r.discussion?.office===office)?.discussion;
@@ -510,7 +515,7 @@ export async function latestForecastSweep(db,now=Date.now()){
    return {...d,state:d.unavailable?'unavailable':d.stale||!Number.isFinite(checked)||checked>now+60000||now-checked>30*60000||!Number.isFinite(issue)||now-issue>18*3600000?'stale':d.comparison==='same-clock-conflict'?'disputed':'reported'};
   });
   return {targets,count:targets.filter(r=>r.state==='ok').length,total:18,
-   rawGridArchiveCount:targets.filter(r=>r.gridState==='ok'&&r.rawGridArchive?.state==='retained'&&r.rawGridArchive.issue===r.issuedAt&&r.rawGridArchive.checkedAt===r.checkedAt).length,
+   rawGridArchiveCount:targets.filter(r=>r.rawGridArchive?.state==='retained').length,
    gridCount:targets.filter(r=>r.gridState==='ok').length,warningCount:targets.filter(r=>r.warningState==='ok').length,pointCount:targets.filter(r=>r.pointState==='ok').length,
    snowAlertTargetCount:targets.filter(r=>currentSweepSnowAlerts(r,now).length).length,
    discussions,discussionCount:discussions.filter(d=>d.state==='reported').length};
