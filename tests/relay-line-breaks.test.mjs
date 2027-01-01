@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {parseRelay,recordResortData,resortEmail} from '../worker/resorts.js';
+import {parseRelay,recordResortData,resortEmail,resortStatus} from '../worker/resorts.js';
 import {database} from './database.mjs';
 
 const source='https://lists.merlins.org/archives/kwconditions/2026-December.txt';
@@ -88,4 +88,24 @@ test('actual archived single-key malformed wrapper and named boundary separators
  await save([{...JSON.parse(JSON.stringify(post)),text:malformed}]);
  assert.equal((await save([post])).changes,0);
  assert.equal(DB.sql.prepare('SELECT COUNT(*) n FROM email_outbox').get().n,0);
+});
+
+
+test('double lost newline in relayed road message repairs cached display only, with no false replay',async()=>{
+ const raw='Heavenly Conditions reposted - @cityofslt: UPDATE: US-50 IS CLOSED AGAIN DUE TO MULTIPLE SPINOUTS AND AVALANCHE CONTROL. ETO IS 3PM.nnUPDATE: UPPER SKI RUN BLVD IS NOW OPEN. CHAIN CONTROL IS IN EFFECT.';
+ const normalized=raw.replace('.nnUPDATE:','.\n\nUPDATE:'),post=readPost(raw,'double');
+ assert.equal(post.text,normalized);
+ const DB=database(),cfg={email_enabled:1,resorts:'["heavenly"]',resort_kinds:'["access"]'};
+ const save=posts=>recordResortData({DB},{resorts:[{id:'heavenly',observedAt:'2026-12-25T22:23:00Z',lift:{ok:false},relay:{ok:true,source,posts}}]},cfg);
+ await save([{...JSON.parse(JSON.stringify(post)),text:raw}]);
+ const before=DB.sql.prepare("SELECT report FROM road_events").get().report;
+ const {resorts}=await resortStatus({DB}),heavenly=resorts.find(r=>r.id==='heavenly');
+ assert.equal(heavenly.latestAccess.text,normalized);
+ assert.equal(heavenly.posts[0].text,normalized);
+ assert.equal((await save([post])).changes,0);
+ assert.equal(DB.sql.prepare("SELECT report FROM road_events").get().report,before);
+ assert.equal(DB.sql.prepare("SELECT COUNT(*) AS n FROM email_outbox").get().n,0);
+ const event=DB.sql.prepare('SELECT * FROM road_events').get();
+ assert.match(resortEmail({},event).text,/ETO IS 3PM\.\n\nUPDATE:/);
+ assert.match(resortEmail({},event).text,/https:\/\/ridgepop\.com\/#mountains/);
 });

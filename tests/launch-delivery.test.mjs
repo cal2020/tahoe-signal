@@ -110,16 +110,16 @@ test('brief notification labels unverified times and does not show future-dated 
  assert.doesNotMatch(digest.text,/private report detail/);
 });
 
-test('queued links move to HuckFinn, but uncertain legacy attempts are held without replay',()=>sender(async calls=>{
+test('queued links move to Ridgepop, but uncertain legacy attempts are held without replay',()=>sender(async calls=>{
  const DB=database(),env=envFor(DB);ownerAllHours(DB);
- const old='https://tahoe-signal.escape4242.chatgpt.site/';
- const payload=JSON.stringify({from:env.ALERT_FROM_EMAIL,to:[env.ALERT_TO_EMAIL],subject:'Fixture',text:old+'#manage=fake '+old+'#alerts'});
+ const old='https://tahoe-signal.escape4242.chatgpt.site/',alias='https://huckfinn.ai/tahoe/';
+ const payload=JSON.stringify({from:env.ALERT_FROM_EMAIL,to:[env.ALERT_TO_EMAIL],subject:'Fixture',text:old+'#manage=fake '+alias+'#alerts '+alias+'unsubscribe?token=fake'});
  for(const n of [0,1]){
   DB.sql.prepare('INSERT INTO email_outbox(id,event_id,payload,state,created,subscriber_id,attempts,first_attempt,next_attempt) VALUES(?,?,?,?,?,?,?,?,0)').run('legacy-'+n,'test',payload,n?'retry':'queued',at,'owner',n,n?at:null);
  }
  await flushOutbox(env,now);
  assert.equal(calls.length,1);
- assert.equal(calls[0].text,'https://huckfinn.ai/tahoe/#manage=fake https://huckfinn.ai/tahoe/#alerts');
+ assert.equal(calls[0].text,'https://ridgepop.com/#manage=fake https://ridgepop.com/#alerts https://ridgepop.com/unsubscribe?token=fake');
  const held=DB.sql.prepare("SELECT * FROM email_outbox WHERE id='legacy-1'").get();
  assert.equal(held.state,'review');assert.equal(held.payload,payload);assert.equal(held.attempts,1);
 }));

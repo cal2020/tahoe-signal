@@ -1,5 +1,5 @@
 import {signEmailAccess,equalEmailSignature,emailManagementToken,validatePreferences,subscriptionDefaults,hasSelections,legacyPreferences,subscriptionAPI,emailSessionCookie,mayUseEmailAlerts,emailAlertsOpen} from './subscriptions.js';
-const EA_PUBLIC='https://huckfinn.ai/tahoe/';
+const EA_PUBLIC='https://ridgepop.com/';
 const eaJSON=(value,status=200,headers={})=>Response.json(value,{status,headers:{'Cache-Control':'private, no-store','Referrer-Policy':'no-referrer',...headers}});
 const eaFirst=(db,sql,...args)=>db.prepare(sql).bind(...args).first();
 export async function emailAccessAPI(request,env,flush){
