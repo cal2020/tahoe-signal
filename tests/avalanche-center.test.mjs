@@ -36,8 +36,8 @@ test('current danger and warning are timestamped separately, expire independentl
  for(const clock of [now,now+5*minute]){
   const p=page({now:iso(clock)});await p.settle();p.run('wxState.failed=false;wxState.data='+JSON.stringify(appPayload(r)));
   const html=p.run('wxAlertList(false)');
-  if(clock===now){assert.match(html,/Regional danger 4\/5 · High/);assert.match(html,/Regional warning · issued/);}
-  else{assert.doesNotMatch(html,/Regional danger 4\/5|Regional warning · issued/);assert.match(html,/Previous rating expired/);}
+  if(clock===now){assert.match(html,/Regional danger 4\/5 · High/);assert.match(html,/Regional warning · valid from/);}
+  else{assert.doesNotMatch(html,/Regional danger 4\/5|Regional warning · valid from/);assert.match(html,/Previous rating expired/);}
  }
 });
 test('strict exact region identity, closed polygons, holes, boundary uncertainty and ambiguous clocks',()=>{

@@ -67,7 +67,7 @@ function avalancheDanger(p,now){
  return {...base,state:'current',level:published};
 }
 function avalancheWarning(p,rating,now){
- const w=p.warning,base={state:'unverified',product:null,issuedAt:null,expiresAt:null};
+ const w=p.warning,base={state:'unverified',product:null,startsAt:null,expiresAt:null};
  if(!w||typeof w!=='object'||!Object.hasOwn(w,'product'))return base;
  // A null map-layer warning on an unrated or expired forecast cannot
  // establish an all-clear, nor can the source establish local closures.
@@ -76,10 +76,10 @@ function avalancheWarning(p,rating,now){
  const product=/^(?:avalanche )?(?:warning|watch|advisory)$/.test(label)?label:null;
  const start=avalancheTime(w.start_date),end=avalancheTime(w.end_date);
  if(!product||!(start<end)||end-start>7*86400000)return base;
- return {product,issuedAt:avalancheISO(start),expiresAt:avalancheISO(end),state:start>now?'not-yet-current':end<=now?'expired':'active'};
+ return {product,startsAt:avalancheISO(start),expiresAt:avalancheISO(end),state:start>now?'not-yet-current':end<=now?'expired':'active'};
 }
 export function parseRegionalAvalanche(data,points,now=Date.now()){
- const unknown={source:regionalAvalancheSource,forecastSource:regionalAvalancheForecast,zoneId:regionalAvalancheZone.id,center:regionalAvalancheZone.center,zone:regionalAvalancheZone.name,checkedAt:avalancheISO(now),listing:'unverified',targets:avalancheTargetRows(points,null),rating:{state:'unverified',level:null,publishedLevel:null,issuedAt:null,expiresAt:null},warning:{state:'unverified',product:null,issuedAt:null,expiresAt:null}};
+ const unknown={source:regionalAvalancheSource,forecastSource:regionalAvalancheForecast,zoneId:regionalAvalancheZone.id,center:regionalAvalancheZone.center,zone:regionalAvalancheZone.name,checkedAt:avalancheISO(now),listing:'unverified',targets:avalancheTargetRows(points,null),rating:{state:'unverified',level:null,publishedLevel:null,issuedAt:null,expiresAt:null},warning:{state:'unverified',product:null,startsAt:null,expiresAt:null}};
  if(data?.type!=='FeatureCollection'||!Array.isArray(data.features)||data.features.length>64)return unknown;
  const matches=data.features.filter(f=>f?.id===regionalAvalancheZone.id||f?.properties?.name===regionalAvalancheZone.name);
  if(matches.length!==1)return unknown;
@@ -103,7 +103,7 @@ export function regionalAvalancheReceipt(row,now=Date.now()){
  if(!Number.isFinite(at)||at>now+60000||now-at>30*60000)return {...row,listing:'stale',rating:{...row.rating,state:'stale',level:null},warning:{...row.warning,state:'stale'}};
  const rating={...row.rating},warning={...row.warning};
  if(rating.state==='current'&&(!(Date.parse(rating.issuedAt)<=now&&now<Date.parse(rating.expiresAt)))){rating.state=Date.parse(rating.expiresAt)<=now?'expired':'unverified';rating.level=null;}
- if(warning.state==='active'&&!(Date.parse(warning.issuedAt)<=now&&now<Date.parse(warning.expiresAt)))warning.state=Date.parse(warning.expiresAt)<=now?'expired':'unverified';
+ if(warning.state==='active'&&!(Date.parse(warning.startsAt)<=now&&now<Date.parse(warning.expiresAt)))warning.state=Date.parse(warning.expiresAt)<=now?'expired':'unverified';
  if(warning.state==='not-listed'&&rating.state!=='current')warning.state='unverified';
  return {...row,rating,warning};
 }

@@ -58,12 +58,12 @@ export function independentRegionalListing(raw,now=Date.now()){
  const rating={state,level:state==='current'?publishedLevel:null,publishedLevel,issuedAt:iso(from),expiresAt:iso(to)};
  const w=p.warning,ws=epoch(w?.start_date),we=epoch(w?.end_date),product=typeof w?.product==='string'?w.product.trim().toLowerCase():null;
  const warning=product&&/^(?:avalanche )?(?:warning|watch|advisory)$/.test(product)&&ws<we&&we-ws<=7*86400000?
-  {state:ws>now?'not-yet-current':we<=now?'expired':'active',product,issuedAt:iso(ws),expiresAt:iso(we)}:
-  {state:w?.product===null&&rating.state==='current'&&w.start_date==null&&w.end_date==null?'not-listed':'unverified',product:null,issuedAt:null,expiresAt:null};
+  {state:ws>now?'not-yet-current':we<=now?'expired':'active',product,startsAt:iso(ws),expiresAt:iso(we)}:
+  {state:w?.product===null&&rating.state==='current'&&w.start_date==null&&w.end_date==null?'not-listed':'unverified',product:null,startsAt:null,expiresAt:null};
  return {targets,rating,warning,zoneId,zone,center};
 }
 const fields=['state','level','publishedLevel','issuedAt','expiresAt'];
-const warningFields=['state','product','issuedAt','expiresAt'];
+const warningFields=['state','product','startsAt','expiresAt'];
 const fresh=(t,now)=>Number.isFinite(Date.parse(t))&&Date.parse(t)<=now+60000&&now-Date.parse(t)<=15*60000;
 export function compareRegionalAvalanche(raw,app,now=Date.now()){
  const expected=independentRegionalListing(raw,now);
