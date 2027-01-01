@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {page,plain} from './page-harness.mjs';
+import {parseNVEvents} from '../worker/road-evidence.js';
 import {parseLaneClosures} from '../worker/lane-closures.js';
 const now='2026-12-31T13:00:00Z',clock=Date.parse(now),day='2026-12-31',start='2026-12-31T16:00:00Z',end='2026-12-31T18:00:00Z';
 const row={id:'test-closure',road:'I-80',scope:'mountain',district:3,direction:'East',from:'Donner Summit',to:'Donner Summit',mainline:true,status:'planned',recordedAt:now,scheduledStart:start,scheduledEnd:end,indefinite:false};
@@ -92,4 +93,67 @@ test('selecting an earlier crossing never silently clears a second closure candi
  data(p,feed([other,row]));assert.equal(get(p).reviewed,true);
  data(p,feed([row,{...other,status:'active'}]));assert.equal(get(p).reviewed,false);assert.equal(get(p).withhold,true);
  p.run("tripWorkspaceChange('area','heavenly')");assert.equal(p.run('tripBudget.closureReview'),'');assert.equal(p.run('tripBudget.closureChoice'),'');
+});
+
+const nvRaw={DT_RowId:'77',region:'Reno',state:'Nevada',roadwayName:'I-80',direction:'Westbound',locationDescription:'I-80 at Gold Ranch',layerName:'Closures',description:'All travel lanes are closed',laneDescription:'All travel lanes are closed',isFullClosure:true,lastUpdated:now,startDate:start,endDate:end};
+const nvExample=parseNVEvents([nvRaw],clock)[0];
+const nvRoads=['I-80','US-50','I-580','SR-431','SR-207','SR-28','SR-88'];
+const nvFeed=(events=[nvExample],{prior=[],stamp=now,failed=false,retrieved=now}={})=>{
+ const group=route=>({route,incidentsAt:stamp,incidents:events.filter(i=>i.route===route),previousIncidents:prior.filter(i=>i.route===route)});
+ return {failed,data:{retrievedAt:retrieved,groups:nvRoads.slice(0,-1).map(group),approach88:group('SR-88')}};
+};
+const setNV=(p,f)=>p.run('supplementalState.nevada='+JSON.stringify(f));
+const nvCheck=p=>plain(p.run("timedClosureCheck(dayPlanToday(),['I-80','80','267'])"));
+async function nvPlanner(){
+ const p=await planner();p.run("tripChoices.approach='east';tripChoices.origin='Reno, NV';laneView.data=null");
+ return p;
+}
+const selectNV=p=>p.run("tripWorkspaceChange('closureChoice',closureOptionKey(timedClosureCandidates(dayPlanToday(),['I-80','80','267']).find(r=>r.sourceProvider==='Nevada 511')))");
+test('D03 Nevada published closure at Gold Ranch independently drives the actual Plan selection and delay comparison',async()=>{
+ assert.equal(nvExample.scheduled,true);assert.equal(nvExample.fullClosure,true);assert.equal(nvExample.stale,false);
+ const p=await nvPlanner();setNV(p,nvFeed());
+ assert.equal(nvCheck(p).candidates.length,1);
+ assert.equal(selectNV(p),true);assert.equal(p.run('tripBudget.cross'),'');
+ p.run("tripWorkspaceChange('cross','105')");
+ assert.equal(nvCheck(p).official,'before');assert.equal(nvCheck(p).withhold,false);
+ let markup=p.run("timedClosureMarkup(dayPlanToday(),['I-80','80','267'])");
+ assert.match(markup,/7:45 AM PT.*Gold Ranch.*8:00 AM PT/s);
+ assert.match(markup,/California schedule unverified/);
+ assert.match(markup,/https:\/\/www\.nvroads\.com\/map#Closures-77/);
+ assert.match(markup,/not confirmation the road will be open/);
+ p.run("tripWorkspaceChange('delay','30')");
+ assert.equal(nvCheck(p).official,'intersects');assert.equal(nvCheck(p).withhold,true);
+ markup=p.run("timedClosureMarkup(dayPlanToday(),['I-80','80','267'])");
+ assert.match(markup,/8:15 AM PT.*falls within the published closure window.*Ski-time estimate withheld/s);
+ assert.doesNotMatch(p.run("skiBudget(dayPlanToday(),['I-80','80','267'])"),/maximum ski window|Estimated first ride/);
+ p.run("tripWorkspaceChange('delay','15')");assert.equal(nvCheck(p).official,'intersects');
+ p.run("tripWorkspaceChange('delay','135')");assert.equal(nvCheck(p).official,'after-estimated-end');assert.equal(nvCheck(p).withhold,true);
+ assert.match(p.run("timedClosureMarkup(dayPlanToday(),['I-80','80','267'])"),/not confirmation of reopening/);
+});
+test('D03 every tracked Nevada route including the SR-88 approach can supply an independent exact-location candidate',async()=>{
+ const p=await nvPlanner();
+ const events=nvRoads.map((route,i)=>({...nvExample,route,id:String(i+100),source:'https://www.nvroads.com/map#Closures-'+(i+100),location:route+' test location'}));
+ setNV(p,nvFeed(events));
+ const candidates=plain(p.run("timedClosureCandidates(dayPlanToday(),['I-80','US-50','I-580','SR-431','SR-207','SR-28','SR-88'])"));
+ assert.deepEqual(candidates.map(r=>r.road),nvRoads);assert.ok(candidates.every(r=>r.status==='planned'));
+ assert.equal(plain(p.run("timedClosureCandidates('2027-01-01',['SR-88'])")).length,0);
+ setNV(p,nvFeed([nvExample,{...nvExample,id:'78',source:'https://www.nvroads.com/map#Closures-78',direction:'Eastbound'},{...nvExample,id:'79',source:'https://www.nvroads.com/map#Closures-79',ramp:true},{...nvExample,id:'80',source:'https://www.nvroads.com/map#Closures-80',vehicleOnly:true},{...nvExample,id:'81',source:'https://example.org/map#Closures-81'}]));
+ assert.deepEqual(nvCheck(p).candidates.map(r=>r.id),['77']);
+});
+test('D03 Nevada stale, conflicting, missing, duplicate and elapsed-start notices cannot support a crossing estimate',async()=>{
+ const p=await nvPlanner();setNV(p,nvFeed());selectNV(p);p.run("tripBudget.cross='105'");
+ for(const f of [nvFeed([{...nvExample,stale:true}]),nvFeed([{...nvExample,observedAt:'2026-12-31T12:00:00Z'}]),nvFeed([nvExample],{failed:true}),nvFeed([nvExample],{stamp:'2026-12-31T12:00:00Z'}),nvFeed([nvExample],{retrieved:'2026-12-31T12:00:00Z'}),nvFeed([nvExample],{stamp:'2026-12-31T13:01:00Z'}),nvFeed([{...nvExample,vehicleScopeConflict:true}]),nvFeed([{...nvExample,fullClosure:false,passageUnverified:true}]),nvFeed([{...nvExample,starts:'2026-12-31T12:55:00Z'}]),nvFeed([],{prior:[nvExample]}),nvFeed([nvExample,nvExample])]){
+  setNV(p,f);const q=nvCheck(p);assert.equal(q.official,'scope-unverified');assert.equal(q.withhold,true);
+ }
+ setNV(p,nvFeed([{...nvExample,direction:'Unknown'}]));assert.equal(nvCheck(p).official,'unverified');assert.equal(nvCheck(p).candidates[0].status,'scope-unverified');
+ setNV(p,nvFeed([{...nvExample,scheduled:false,starts:'2026-12-31T12:55:00Z'}]));assert.equal(nvCheck(p).official,'active');assert.equal(nvCheck(p).withhold,true);
+ setNV(p,nvFeed([],{failed:true}));assert.equal(nvCheck(p).official,'unverified');assert.equal(nvCheck(p).withhold,true);
+ assert.match(p.run("timedClosureMarkup(dayPlanToday(),['I-80','80','267'])"),/Nevada 511 listing unverified: I-80/);
+});
+test('D03 cross-state candidates must be reviewed together without accepting an unverified listing as passage',async()=>{
+ const p=await nvPlanner();setNV(p,nvFeed());data(p,feed([{...row,direction:'West'}]));selectNV(p);p.run("tripBudget.cross='105'");
+ const q=nvCheck(p);assert.equal(q.candidates.length,2);assert.equal(q.official,'before');assert.equal(q.reviewNeeded,true);assert.equal(q.withhold,true);
+ assert.equal(p.run("tripWorkspaceChange('closureReview',timedClosureCheck(dayPlanToday(),['I-80','80','267']).reviewKey)"),true);
+ assert.equal(nvCheck(p).reviewed,true);
+ data(p,feed([{...row,direction:'West',status:'active'}]));assert.equal(nvCheck(p).reviewed,false);assert.equal(nvCheck(p).withhold,true);
 });
