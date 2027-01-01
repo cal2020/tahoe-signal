@@ -9077,6 +9077,43 @@ function wxHourUnique(rows,ids,key=r=>r.id){
  const a=Array.isArray(rows)?rows:[];
  return ids.map(id=>{const matches=a.filter(r=>r&&key(r)===id);return matches.length===1?matches[0]:{id,state:matches.length?'disputed':'missing',receiptDuplicateCount:matches.length}});
 }
+// Current scoped warning receipts can explain a gap without interpreting
+// missing, denied or stale coverage as an all-clear.
+function wxWarningReceiptNote(r,current){
+ const w=r?.warningCheck;
+ if(!current||r.receiptIdentityUnverified||r.receiptDuplicateCount!==undefined||!w||typeof w!=='object')return '';
+ const labels={
+  'active-warning-access-refused':'NWS refused the active-warning request',
+  'cached-point-zone':'Using a previously checked point-to-zone mapping',
+  'point-listing-unverified':'Point warning listing could not be verified',
+  'point-zone-unverified':'Official point-to-zone mapping could not be verified',
+  'zone-listing-unverified':'Zone warning listing could not be verified',
+  'zone-scope-unverified':'Warning geography could not be matched to this location',
+  'zone-history-unresolved':'Earlier zone warning may still be in effect',
+  'zone-history-incomplete':'Zone warning history is incomplete',
+  'zone-history-unavailable':'Zone warning history could not be checked',
+  'warning-clock-unverified':'Warning issue or expiry time could not be verified',
+  'warning-scope-conflict':'Warning geographic scope conflicts with its content',
+  'same-issue-warning-conflict':'Same-issued warnings disagree on the event window',
+  'warning-parse-unverified':'Warning contents could not be verified',
+  'text-warning-not-in-active-list':'Official text warning not found in the active listing',
+  'expired-text-warning-context':'Expired text bulletin does not establish current coverage'
+ };
+ const reasons=Array.isArray(w.reasons)?Object.keys(labels).filter(k=>w.reasons.includes(k)).map(k=>labels[k]):[];
+ const attempt=a=>{
+  if(a?.state==='read')return 'read';
+  if(a?.state==='invalid-listing')return 'invalid listing';
+  if(a?.state!=='unavailable')return 'unverified';
+  if(a.transportFailure==='http-status'&&Number.isInteger(a.httpStatus)&&a.httpStatus>=400&&a.httpStatus<=599)return 'HTTP '+a.httpStatus;
+  return a.transportFailure==='timeout'?'timed out':a.transportFailure==='aborted'?'request interrupted':a.transportFailure==='network-error'?'network failure':'unavailable';
+ };
+ const reads=['point','zone'].flatMap(k=>{
+  const a=w[k]?.attempts;if(!Array.isArray(a)||a.length<1||a.length>2)return [];
+  return [(k==='point'?'Point':'Zone')+' active listing: '+a.map(attempt).join(' → ')];
+ });
+ const detail=[...reasons,...reads];
+ return detail.length?wxSmall('Warning source checks: '+detail.join(' · ')+'. Incomplete scope is not an all-clear.','wx-note'):'';
+}
 function wxHourlyReceipt(){
  const raw=state.latestHourly,f=state.latestForecastSweep;
  const comparisonRows=wxHourUnique(raw?.comparison?.rows,wxHourAreaIds);
@@ -9099,7 +9136,7 @@ function wxHourlyReceipt(){
  const forecastGaps=Array.isArray(f?.targets)?allTargets.filter(r=>!forecastTargets.includes(r)||['gridState','warningState','pointState'].some(k=>forecastState(r,k)!=='ok')):[];
  const forecastDetail=Array.isArray(f?.targets)?'<small>'+esc(forecastClock)+'Grid archive, all-hazard coverage and point-forecast text are counted separately. A point forecast does not guarantee a numeric range.'+(forecastTargets.some(r=>['gridState','warningState','pointState'].some(k=>forecastState(r,k)==='not-recorded'))?' Previous combined receipts do not identify which source failed.':'')+(forecastTargets.some(r=>forecastState(r,'warningState')==='disputed')?' Warning geographic scope disputed; affected checks remain unverified.':'')+'</small>'+(forecastGaps.length?'<details><summary>Incomplete forecast checks · '+forecastGaps.length+'/18 targets</summary>'+forecastGaps.map(r=>{
   const current=forecastTargets.includes(r),label=k=>r.receiptIdentityUnverified?'identity unverified':r.receiptDuplicateCount>1?'duplicate receipts · unverified':r.receiptDuplicateCount===0?'missing':current?forecastLabel(forecastState(r,k)):'current check unverified';
-  return '<div>'+esc((r.id==='palisades'?'Palisades Olympic Valley':resortLabel('resort:'+r.id))+' · '+({base:'Base',mid:'Mid',upper:'Upper'}[r.band]||'Unknown elevation')+' · grid '+label('gridState')+' · all hazards '+label('warningState')+' · point forecast '+label('pointState'))+(r.checkedAt?'<small> · checked '+esc(dateTime(r.checkedAt))+'</small>':'')+(r.issuedAt?'<small> · grid issued '+esc(dateTime(r.issuedAt))+'</small>':'')+(r.pointIssuedAt?'<small> · point issued '+esc(dateTime(r.pointIssuedAt))+'</small>':'')+'</div>';
+  return '<div>'+esc((r.id==='palisades'?'Palisades Olympic Valley':resortLabel('resort:'+r.id))+' · '+({base:'Base',mid:'Mid',upper:'Upper'}[r.band]||'Unknown elevation')+' · grid '+label('gridState')+' · all hazards '+label('warningState')+' · point forecast '+label('pointState'))+(r.checkedAt?'<small> · checked '+esc(dateTime(r.checkedAt))+'</small>':'')+(r.issuedAt?'<small> · grid issued '+esc(dateTime(r.issuedAt))+'</small>':'')+(r.pointIssuedAt?'<small> · point issued '+esc(dateTime(r.pointIssuedAt))+'</small>':'')+(forecastState(r,'warningState')!=='ok'?wxWarningReceiptNote(r,current):'')+'</div>';
  }).join('')+'</details>':'')+wxSweepWarningNotices(forecastTargets)+wxSweepWarningChanges(forecastTargets)+wxMountainWeatherChanges(forecastTargets)+snowAlertSummary:'';
  if(!h||!h.checkedAt)return '<small class="wx-note">Hourly six-area source receipt not yet available'+esc(forecast)+'.</small>'+forecastDetail;
  const snow=h.snow.filter(r=>r.state==='reported'&&!r.previousDay&&!r.alternateSnowIncomplete&&!r.writtenDifference&&!r.writtenConflict&&!r.sameStampConflict&&!r.snowCoverageTruncated&&!h.comparison?.rows?.some(c=>c.id===r.id&&(c.snowDisputed||c.snowRollback||c.snowChanges?.some(x=>x.kind==='disputed')))).length,lifts=h.lifts.filter(r=>r.state==='reported'&&!r.sameStampConflict&&!r.relayLiftConflicts?.length&&!h.comparison?.rows?.some(c=>c.id===r.id&&(c.liftDisputed||c.liftRollback))).length,trails=h.lifts.filter(r=>r.state==='reported'&&r.trails&&!r.terrainDisputed&&!h.comparison?.rows?.some(c=>c.id===r.id&&(c.terrainDisputed||c.liftRollback))).length;
