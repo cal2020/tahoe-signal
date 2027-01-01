@@ -95,3 +95,28 @@ test('recent retrieval does not make a day-old publication current or verify a n
  const h=(await resortStatus(env)).resorts.find(r=>r.id==='heavenly');assert.equal(h.liftObservedAt,at(1));assert.equal(h.lifts.issuedAt,at(-1500));assert.equal(h.liftStale,true);
  assert.equal(DB.sql.prepare('SELECT COUNT(*) n FROM email_outbox').get().n,0);
 });
+
+test('operations relay rollover records exact attempted archive and reason without invalidating official lifts or updating prior receipt',async()=>{
+ const DB=database(),env={DB},dec=new Date('2027-01-01T07:55:00Z'),jan=new Date('2027-01-01T08:05:00Z');
+ const root='https://lists.merlins.org/archives/hvconditions/',oldUrl=root+'2026-December.txt',newUrl=root+'2027-January.txt';
+ const older='From test Thu Dec 31 23:50:00 2026\nDate: Thu, 31 Dec 2026 23:50:00 -0800\nMessage-ID: <dec@source.invalid>\n\nParking lot full\n';
+ const read=async(now,body)=>{const r=await fetchResortData(async url=>{
+  if(url===oldUrl||url===newUrl){if(body instanceof Error)throw body;return body}
+  if(url.includes('skiheavenly.com/the-mountain'))return fixture('heavenly');
+  throw Error('Source unavailable');
+ },now);return r.resorts.find(r=>r.id==='heavenly')};
+ const first=await read(dec,older);assert.equal(first.relay.ok,true);
+ await recordResortData(env,{resorts:[first]},cfg);
+ const previous=DB.sql.prepare("SELECT observed FROM road_state WHERE road='resort:heavenly:relay'").get().observed;
+ for(const [body,state,http] of [[Error('HTTP 404'),'source-unavailable',404],[older,'no-current-month-posts',undefined]]){
+  const next=await read(jan,body);
+  assert.equal(next.lift.ok,true);assert.equal(next.relay.ok,false);assert.equal(next.relay.source,newUrl);assert.equal(next.relay.check.state,state);
+  const result=await recordResortData(env,{resorts:[next]},cfg);
+  assert.equal(result.comparisonComplete,false);assert.deepEqual(result.failed,['heavenly:operations']);
+  assert.equal(result.operationsChecks.heavenly.source,newUrl);assert.equal(result.operationsChecks.heavenly.sourceLabel,'Marc Merlin conditions relay');
+  assert.equal(result.operationsChecks.heavenly.state,state);assert.equal(result.operationsChecks.heavenly.httpStatus,http);
+  assert.equal(result.operationsChecks.heavenly.lastSuccessfulCheckAt,previous);
+  assert.equal(DB.sql.prepare("SELECT observed FROM road_state WHERE road='resort:heavenly:relay'").get().observed,previous);
+ }
+ assert.equal(DB.sql.prepare('SELECT COUNT(*) n FROM email_outbox').get().n,0);
+});
