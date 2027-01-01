@@ -171,7 +171,9 @@ function vailCommentary(html){
  html=String(html||'').replace(/<!--[\s\S]*?-->|<(script|style)\b[^>]*>[\s\S]*?<\/\1>/gi,' ');
  // Restrict commentary to its own container, including nested divs. A missing
  // section is not proof that the resort published nothing.
- const opening=html.match(/<div\b[^>]*class="[^"]*\bresort_commentary__body\b[^"]*"[^>]*>/i);
+ const openings=[...html.matchAll(/<div\b[^>]*class="[^"]*\bresort_commentary__body\b[^"]*"[^>]*>/gi)];
+ if(openings.length>1)return null;
+ const opening=openings[0];
  let body=null;
  if(opening){
   const rest=html.slice(opening.index+opening[0].length,opening.index+opening[0].length+200000);
@@ -226,6 +228,37 @@ function heavenlyAdvisory(body,issuedAt,now){
  if(!forecastWind&&!heavySnowExpected&&!delaysExpected&&!liftPreparation&&!baseAccessAdvisory)return null;
  return {issuedAt,checkedAt:now.toISOString(),scope:'resort-commentary',previousDay:forecastPT.format(new Date(issuedAt))<forecastPT.format(now),...(forecastWind?{forecastWind}:{}),...(heavySnowExpected?{heavySnowExpected:true}:{}),...(delaysExpected?{delaysExpected:true}:{}),...(liftPreparation?{liftPreparation:true}:{}),...(baseAccessAdvisory?{baseAccessAdvisory:true}:{})};
 }
+// Northstar's heading identifies a calendar date, not an issue clock.
+// Keep provisional plans and the undated page preface separate from actual lifts.
+function northstarAdvisory(body,now){
+ if(!body)return null;
+ const date=northstarWrittenSnow(body,null,+now);
+ if(!date?.reportDate)return null;
+ const text=snowPlain(body);
+ const header=[...text.matchAll(/\bWeather & Snowfall\s+(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday),\s+[A-Za-z]+\s+\d{1,2},\s+20\d{2}\s+(?=Snowfall in the past )/gi)];
+ if(header.length!==1||new Date(date.reportDate+'T12:00:00Z').toLocaleDateString('en-US',{weekday:'long',timeZone:'UTC'}).toLowerCase()!==header[0][1].toLowerCase())return null;
+ const prefix=text.slice(0,header[0].index);
+ const split=text.slice(header[0].index+header[0][0].length).split(/\bMountain Operations & Terrain\b/i);
+ if(split.length!==2)return null;
+ const blocks=split[1].split(/\bSnow Conditions & Weather Forecast\b/i);
+ if(blocks.length!==2)return null;
+ const plan=blocks[0];
+ const list=(pattern)=>{
+  const matches=[...plan.matchAll(pattern)];
+  if(matches.length!==1)return null;
+  const items=matches[0][1].split(/,\s*(?:and\s+)?|\s+and\s+/i).map(x=>x.trim());
+  return items.length>0&&items.length<=30&&new Set(items).size===items.length&&items.every(x=>/^[A-Za-z0-9][A-Za-z0-9 .'-]{0,60}$/.test(x))?items.sort():null;
+ };
+ const provisionalOpenings=/\bOpening & Status:\s*Terrain and lift openings are provisional and storm-dependent\b/i.test(plan);
+ const priorityLifts=provisionalOpenings?list(/\bfrontside priorities \(such as ([^)]+)\) targeted first as safety work clears\b/gi):null;
+ const scheduledLifts=provisionalOpenings?list(/\bScheduled \/ Featured Lifts \(when cleared\):\s*([^.]+)\s*\./gi):null;
+ const learningCarpetsClosed=/\bLearning Terrain:\s*No Carpets will be open today for learning terrain\s*\./i.test(plan);
+ const terrainParksClosed=/\bTerrain Parks:\s*Closed while crews dig out and rebuild features after the storm\s*\./i.test(plan);
+ const undatedAvalancheWork=/\bOur Mountain Operations teams are actively working to clear lifts, downed trees, and trails for the safety of our guests, alongside ongoing avalanche control work\s*\./i.test(prefix);
+ const undatedWindHoldRisk=/\bExpect delays, wind holds, and dynamic openings throughout the day\s*[–—-]/i.test(prefix);
+ if(!provisionalOpenings&&!learningCarpetsClosed&&!terrainParksClosed&&!undatedAvalancheWork&&!undatedWindHoldRisk)return null;
+ return {scope:'resort-calendar-operations',reportDate:date.reportDate,issuedAt:null,checkedAt:now.toISOString(),previousDay:date.previousDay,...(provisionalOpenings?{provisionalOpenings:true}:{}),...(priorityLifts?{priorityLifts}:{}),...(scheduledLifts?{scheduledLifts}:{}),...(learningCarpetsClosed?{learningCarpetsClosed:true}:{}),...(terrainParksClosed?{terrainParksClosed:true}:{}),...(undatedAvalancheWork?{undatedAvalancheWork:true}:{}),...(undatedWindHoldRisk?{undatedWindHoldRisk:true}:{})};
+}
 export function parseVailForecast(html,now=new Date(),id=null){
  const f=vailJSON(html,'forecasts')[0],location=vailJSON(html,'locations')[0];
  const days=(f?.ForecastData||[]).flatMap(x=>{const targetDate=widgetTarget(x.Date);return targetDate?[{date:x.Date,targetDate,snowDay:snowVal(x.SnowFallDayStandard),snowNight:snowVal(x.SnowFallNightStandard),weather:x.WeatherShortDescription||null}]:[]});
@@ -249,7 +282,7 @@ export function parseVailForecast(html,now=new Date(),id=null){
  const calendar=id==='northstar'?northstarWrittenForecast(html,+now):null;
  const narrative=calendar||(issuedAt&&amounts.length?{issuedAt,amounts}:null);
  const writtenCheck={checkedAt:now.toISOString(),status:calendar?'calendar-snowfall':body===null?'section-unverified':!snowPlain(body)?'empty':narrative?'dated-snowfall':targetDate?'target-date':'no-dated-snowfall',targetDate,previousPeriod:!!targetDate&&targetDate<today,...(calendar?{targetDates:[...new Set(calendar.amounts.map(a=>a.targetDate))]}:{})};
- const advisory=id==='heavenly'?heavenlyAdvisory(body,issuedAt,now):null;
+ const advisory=id==='heavenly'?heavenlyAdvisory(body,issuedAt,now):id==='northstar'?northstarAdvisory(body,now):null;
  return {widget,narrative,writtenCheck,...(advisory?{advisory}:{})};
 }
 export function parseVailSnow(html,id){const m=html.match(/FR\.snowReportData\s*=\s*(\{[^\n]+\});/);if(!m)throw Error('Snow report data not supplied');const d=JSON.parse(m[1]),s=html.match(/FR\.snowReportSettings\s*=\s*(\{[^\n]+\});/);const settings=s?JSON.parse(s[1]):{};if(settings.HideSnowReport===true)throw Error('Official snow report hidden');const report=snowEntry(id,SNOW_VAIL[id],snowTime(d.LastUpdatedText),[snowStationInput({name:settings.UseSummitSnowReadings?'Summit reporting':'Resort reporting station',locationsNote:settings.UseSummitSnowReadings?'Summit snow readings; separate base station not supplied':'Measuring elevation not supplied'},{overnight:d.OvernightSnowfall?.Inches,last24:d.TwentyFourHourSnowfall?.Inches,last48:d.FortyEightHourSnowfall?.Inches,last7:d.SevenDaySnowfall?.Inches,base:d.BaseDepth?.Inches,season:d.CurrentSeason?.Inches,storm:d.StormTotal?.Inches})],{forecast:parseVailForecast(html,new Date(),id)});

@@ -12,7 +12,31 @@ function resortEditorialRead(r,at){
  const facts={...(forecastWind?{forecastWind}:{}),...Object.fromEntries(resortEditorialFlags.filter(k=>a[k]===true).map(k=>[k,true]))};
  return Object.keys(facts).length?{issuedAt:a.issuedAt,checkedAt:a.checkedAt,...facts}:null;
 }
+const northstarEditorialSource='https://www.northstarcalifornia.com/the-mountain/mountain-conditions/snow-and-weather-report.aspx';
+const northstarEditorialFlags=['provisionalOpenings','learningCarpetsClosed','terrainParksClosed','undatedAvalancheWork','undatedWindHoldRisk'];
+const northstarEditorialFields=['provisionalOpenings','priorityLifts','scheduledLifts',...northstarEditorialFlags.slice(1)];
+const ptDate=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Los_Angeles',year:'numeric',month:'2-digit',day:'2-digit'});
+function northstarEditorialRead(r,at){
+ const a=r?.resortAdvisory,check=r?.writtenCheck;
+ if(r?.id!=='northstar'||r.source!==northstarEditorialSource||a?.scope!=='resort-calendar-operations'||a.issuedAt!==null||!/^\d{4}-\d{2}-\d{2}$/.test(a.reportDate||'')||!Number.isFinite(Date.parse(a.reportDate))||new Date(a.reportDate).toISOString().slice(0,10)!==a.reportDate||!resortEditorialISO(at)||!resortEditorialISO(a.checkedAt)||!resortEditorialISO(check?.checkedAt)||Date.parse(a.checkedAt)!==Date.parse(check.checkedAt)||Date.parse(a.checkedAt)>Date.parse(at)+60000||Date.parse(at)-Date.parse(a.checkedAt)>600000||a.reportDate>ptDate.format(new Date(a.checkedAt)))return null;
+ const names=v=>Array.isArray(v)&&v.length>0&&v.length<=30&&new Set(v).size===v.length&&v.every(n=>typeof n==='string'&&/^[A-Za-z0-9][A-Za-z0-9 .'-]{0,60}$/.test(n))?[...v].sort():null;
+ const facts=Object.fromEntries(northstarEditorialFlags.filter(k=>a[k]===true).map(k=>[k,true]));
+ if(facts.provisionalOpenings)for(const field of ['priorityLifts','scheduledLifts']){const value=names(a[field]);if(value)facts[field]=value}
+ return Object.keys(facts).length?{scope:a.scope,reportDate:a.reportDate,issuedAt:null,checkedAt:a.checkedAt,previousDay:a.reportDate<ptDate.format(new Date(a.checkedAt)),...facts}:null;
+}
+function compareNorthstar(current,prior,receipt,previous,baseline){
+ const from=northstarEditorialRead(prior,previous?.checkedAt),to=northstarEditorialRead(current,receipt?.checkedAt),base={source:northstarEditorialSource,from,to,changes:[]};
+ if(!to)return {...base,state:'current-note-unverified'};
+ if(!baseline||!from)return {...base,state:'baseline-missing'};
+ if(to.reportDate<from.reportDate)return {...base,state:'older-report-date'};
+ for(const field of northstarEditorialFields){
+  const a=from[field]??null,b=to[field]??null;
+  if(JSON.stringify(a)!==JSON.stringify(b))base.changes.push({field,from:a,to:b,kind:a===null?'newly-stated':b===null?'no-longer-stated':field.startsWith('undated')?'undated-context-differs':to.reportDate===from.reportDate?'same-report-date-differs':'different-published-claim'});
+ }
+ return {...base,state:!base.changes.length?'same-published-facts':to.reportDate===from.reportDate?'same-report-date-differs':'published-note-differs'};
+}
 export function compareResortAdvisory(id,current,prior,receipt,previous,baseline,history=[]){
+ if(id==='northstar')return compareNorthstar(current,prior,receipt,previous,baseline);
  if(id!=='heavenly')return null;
  const from=resortEditorialRead(prior,previous?.checkedAt),to=resortEditorialRead(current,receipt?.checkedAt);
  const base={source:resortEditorialSource,from,to,changes:[]};
