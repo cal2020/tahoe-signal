@@ -511,3 +511,30 @@ test('W04 Mt. Rose road-weather route has actual chosen endpoints, directional r
  assert.match(r.forward,/Passage unverified/);assert.match(r.back,/Passage unverified/);
  assert.match(r.forward,/data-nv-camera-route="SR-431"/);assert.match(r.back,/data-nv-camera-route="I-580"/);
 });
+
+test('W04 multi-summit trip timing lists every highway summit in travel order and refuses a missing or overlapping later pass',()=>{
+ const p=page({now:new Date(now).toISOString()});
+ const r=plain(p.run(`(()=>{
+  const at=Date.now(),issued=new Date(at).toISOString(),forward=stormPairRoute('Colfax','Mt. Rose ski area'),reverse=stormPairRoute('Mt. Rose ski area','Colfax');
+  const make=(name,snowAt=null,delta=0)=>({name,issuedAt:issued,gridIssuedAt:issued,roadElevationFt:8911,gridElevationDifferenceFt:delta,elevationFt:8911+delta,warnings:[],hours:Array.from({length:36},(_,i)=>({start:at+(i-1)*3600000,end:at+i*3600000,temperatureF:snowAt!==null&&i>=snowAt?28:48,forecast:snowAt!==null&&i>=snowAt?'Snow':'Cloudy',precipChance:10,gustMph:15,snowLevelFt:10000,daylight:true}))});
+  const all=forward.route.names.map(n=>make(n)),overlap=all.map(p=>p.name==='Mt. Rose Highway summit'?make(p.name,3):p),bad=all.map(p=>p.name==='Mt. Rose Highway summit'?make(p.name,null,301):p);
+  const missing=all.map(p=>p.name==='Mt. Rose Highway summit'?{...p,roadElevationFt:null,gridElevationDifferenceFt:null}:p);
+  const compare=(sel,points)=>stormRouteScreen(sel.route,points,at+15*60000,240,sel.direction,at);
+  const safe=compare(forward,all),back=compare(reverse,all),late=compare(forward,overlap),unknown=compare(forward,bad),unverified=compare(forward,missing);
+  const pure=stormPairRoute('Incline Village','Mt. Rose ski area'),pureResult=compare(pure,bad);
+  stormPairMode=true;tsq('#stormOrigin').value='Colfax';tsq('#stormDestination').value='Mt. Rose ski area';stormTripState.selected=0;stormTripOutput('',[unknown]);const mixedHtml=tsq('#stormRouteResult').innerHTML;
+  tsq('#stormOrigin').value='Incline Village';stormTripOutput('',[pureResult]);const nvHtml=tsq('#stormRouteResult').innerHTML;
+  return {safe,back,late,unknown,unverified,pureResult,mixedHtml,nvHtml,eligible:stormWindowEligible(safe,6),eligibleUnknown:stormWindowEligible(unverified,6)};
+ })()`));
+ assert.deepEqual(r.safe.passTimings.map(t=>t.name),['Donner Summit','Mt. Rose Highway summit']);
+ assert.deepEqual(r.back.passTimings.map(t=>t.name),['Mt. Rose Highway summit','Donner Summit']);
+ assert.equal(r.safe.passTiming.kind,'no-onset');assert.equal(r.eligible,true);
+ assert.equal(r.late.passTiming.kind,'overlap');assert.equal(r.late.passTiming.name,'Mt. Rose Highway summit');
+ assert.equal(r.unknown.passTiming.kind,'unknown');assert.match(r.unknown.passTiming.reason,/301 ft above.*300 ft/);
+ assert.equal(r.unverified.passTiming.kind,'unknown');assert.equal(r.eligibleUnknown,false);
+ assert.equal(r.pureResult.passTimings[0].name,'Mt. Rose Highway summit');
+ assert.match(r.mixedHtml,/Donner Summit · ETA .*Mt\. Rose Highway summit · ETA /s);
+ assert.match(r.mixedHtml,/No matching current Caltrans segment time available.*Nevada segment durations are not verified/);
+ assert.match(r.nvHtml,/No verified Nevada segment duration/);
+ assert.doesNotMatch(r.nvHtml,/No matching current Caltrans segment time available/);
+});

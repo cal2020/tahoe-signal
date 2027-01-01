@@ -18,3 +18,11 @@ test('independent Mt. Rose grid gate requires exact issued hourly and grid value
  assert.equal(compare(app,grid,hourly,null).state,'alert-coverage-unverified');
  assert.equal(compare(app,null).state,'source-unavailable');
 });
+
+test('highway summit independent gate requires the published road reference, exact grid elevation delta and reports comparability independently',()=>{
+ const summit=['Mt. Rose Highway summit',39.31163,-119.89983];
+ const road={...app,name:summit[0],lat:summit[1],lon:summit[2],roadElevationFt:8911,elevationSource:'https://fhwaapps.fhwa.dot.gov/bywaysp/byway/2034',gridElevationDifferenceFt:-711};
+ const r=compareRoseReference(summit,road,metadata,hourly,grid,alerts,now);
+ assert.equal(r.state,'matched-source-issue-and-known-fields');assert.equal(r.gridElevationDifferenceFt,-711);assert.equal(r.passGridComparable,false);
+ for(const change of [{roadElevationFt:8200},{gridElevationDifferenceFt:0},{elevationSource:null}])assert.equal(compareRoseReference(summit,{...road,...change},metadata,hourly,grid,alerts,now).state,'road-elevation-mismatch');
+});
