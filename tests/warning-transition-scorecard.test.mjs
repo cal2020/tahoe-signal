@@ -20,11 +20,25 @@ test('warning transition scorecard preserves the original archived full amount a
 });
 test('different grid, band, office, non-overlapping end, future onset, unverifiable current warning or same event never qualifies as prior warning context',async()=>{
  const p=await setup();const count=g=>p.run('wxPriorWarningOriginals('+JSON.stringify(g)+').length');
- for(const h of [{...original,key:'REV/35/79/9193'},{...original,band:'mid'},{...original,id:'rose'},{...original,eventId:'KSTO.BZ.W.0001'},{...original,eventId:event.id},{...original,alertSource:'https://example.com/'},{...original,end:'2027-01-02T18:00:00Z',original:{...full,end:'2027-01-02T18:00:00Z'}},{...original,issue:'2026-12-30T00:00:00Z'}])assert.equal(count({...grid,history:[h]}),0,JSON.stringify(h));
+ for(const h of [{...original,key:'REV/35/79/9193'},{...original,band:'mid'},{...original,id:'rose'},{...original,eventId:'KSTO.BZ.W.0001'},{...original,eventId:event.id},{...original,alertSource:'https://example.com/'},{...original,end:'2027-01-01T07:00:00Z',original:{...full,end:'2027-01-01T07:00:00Z'}},{...original,issue:'2026-12-30T00:00:00Z'}])assert.equal(count({...grid,history:[h]}),0,JSON.stringify(h));
  assert.equal(count({...grid,event:{...event,currentVerified:false}}),0);assert.equal(count({...grid,event:{...event,currentConflict:true}}),0);
 });
 test('same-issued contradictory prior totals remain disputed and missing elapsed intervals are not estimated from the current remaining amount',async()=>{
  const p=await setup({...grid,history:[{...original,windows:[full]}]});assert.match(p.run('wxForecastTable(false)'),/Original within-storm amounts not archived/);
  const h={...original,original:{...full,inches:75},windows:[{...full,inches:75}]};p.run('wxState.data.reports[0].history='+JSON.stringify([{...original,windows:[full]},h]));
  const result=p.run('wxForecastTable(false)');assert.match(result,/Disputed · same issue/);assert.match(result,/Original issue disputed/);assert.doesNotMatch(result,/Earlier overlapping Blizzard Warning · separate warning<\/small><[^>]*>61\.5″/);
+});
+
+
+test('a changed replacement warning end retains the originally archived overlapping period without relabeling or adding it',async()=>{
+ const revisedEnd='2027-01-03T12:00:00.000Z',revised={...event,end:revisedEnd,expires:revisedEnd};
+ const g={...grid,event:revised,events:[{event:revised}],remaining:{start:now,end:revisedEnd,inches:null},remainingComplete:{...remaining,end:revisedEnd}};
+ const p=await setup(g);assert.equal(p.run('wxPriorWarningOriginals(wxState.data.reports[0]).length'),1);
+ const row=p.run('wxForecastTable(false)').match(/<tr><th scope="row">(?:(?!<\/tr>).)*?Heavenly(?:(?!<\/tr>).)*?<\/tr>/s)?.[0];assert.ok(row);
+ const cols=Object.fromEntries([...row.matchAll(/<td[^>]*data-label="([^"]+)"[^>]*>([\s\S]*?)<\/td>/g)].map(m=>[m[1],m[2]]));
+ assert.match(cols['Original full storm'],/Earlier overlapping Blizzard Warning · separate warning · different end time.*61\.5″/s);assert.match(cols['Expected so far (original)'],/different end time.*50″/s);
+ assert.doesNotMatch(cols['Measured storm'],/61\.5″|50″/);assert.doesNotMatch(cols['Remaining forecast'],/61\.5″|50″/);
+ // A shortening of the new warning also preserves the old period, without making it the current original.
+ const short={...g,event:{...revised,end:'2027-01-01T18:00:00.000Z',expires:'2027-01-01T18:00:00.000Z'}};
+ assert.equal(p.run('wxPriorWarningOriginals('+JSON.stringify(short)+').length'),1);
 });
