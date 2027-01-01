@@ -17,7 +17,7 @@ function interval(s){
  const ms=m?((((+m[1]||0)*24+(+m[2]||0))*60+(+m[3]||0))*60+(+m[4]||0))*1000:0;
  return !extra.length&&finite(a)&&ms>0?[a,a+ms]:null;
 }
-function metric(field,from,to,units,amount=false,allowNegative=false){
+function metric(field,from,to,units,amount=false){
  const factor=units[field?.uom];
  if(!factor||!Array.isArray(field?.values))return null;
  const entries=field.values.map(x=>({x,i:interval(x.validTime)}));
@@ -25,7 +25,7 @@ function metric(field,from,to,units,amount=false,allowNegative=false){
  const rows=entries.filter(({i:[a,b]})=>a<to&&b>from);
  if(rows.length!==1)return null;
  const {x,i:[a,b]}=rows[0];
- if(!finite(x.value)||!allowNegative&&x.value<0||a>from||b<to||amount&&(a!==from||b!==to))return null;
+ if(!finite(x.value)||x.value<0||a>from||b<to||amount&&(a!==from||b!==to))return null;
  return amount?Math.round(x.value*factor*1000)/1000:Math.round(x.value*factor);
 }
 function expectedHour(h,g){
@@ -37,7 +37,7 @@ function expectedHour(h,g){
   wind:typeof h.windSpeed==='string'&&h.windSpeed?[h.windDirection,h.windSpeed].filter(Boolean).join(' ').slice(0,40):null,
   precipChance:chance?.unitCode==='wmoUnit:percent'&&finite(chance.value)&&chance.value>=0&&chance.value<=100?chance.value:null,
   gustMph:metric(g.windGust,start,end,{'wmoUnit:km_h-1':1/1.609344,'wmoUnit:m_s-1':2.236936,'wmoUnit:mi_h-1':1}),
-  snowLevelFt:metric(g.snowLevel,start,end,{'wmoUnit:m':1/.3048,'wmoUnit:ft':1},false,true),
+  snowLevelFt:metric(g.snowLevel,start,end,{'wmoUnit:m':1/.3048,'wmoUnit:ft':1}),
   precipAmountIn:metric(g.quantitativePrecipitation,start,end,{'wmoUnit:mm':1/25.4,'wmoUnit:m':1000/25.4,'wmoUnit:in':1},true)};
 }
 const warningKey=(event,start,end,expires)=>JSON.stringify([event,start,end,expires]);

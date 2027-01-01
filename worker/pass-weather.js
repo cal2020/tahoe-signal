@@ -14,14 +14,14 @@ function passCurrent(issued,now){
  const t=nwsRangeTime(issued);
  return t>=now-12*passHour&&t<=now+300000;
 }
-function passMetric(field,start,end,units,allowNegative=false){
+function passMetric(field,start,end,units){
  const factor=units.get(field?.uom);
  if(!factor||!Array.isArray(field?.values))return null;
  const entries=field.values.map(snowfallInterval);
  if(entries.some(p=>!p))return null;
  const hits=entries.filter(p=>p.start<end&&p.end>start);
  const p=hits[0];
- if(hits.length!==1||p.start>start||p.end<end||!Number.isFinite(p.value)||!allowNegative&&p.value<0)return null;
+ if(hits.length!==1||p.start>start||p.end<end||!Number.isFinite(p.value)||p.value<0)return null;
  return Math.round(p.value*factor);
 }
 // Do not prorate a six-hour accumulation into a made-up hourly rain rate.
@@ -52,7 +52,7 @@ function passHours(p,grid,now){
   const temperature=Number.isFinite(h.temperature)&&['C','F'].includes(h.temperatureUnit)?h.temperature+'°'+h.temperatureUnit:null;
   const wind=typeof h.windSpeed==='string'&&h.windSpeed?[h.windDirection,h.windSpeed].filter(Boolean).join(' ').slice(0,40):null;
   const gustMph=passMetric(extra?.windGust,start,end,new Map([['wmoUnit:km_h-1',1/1.609344],['wmoUnit:m_s-1',2.236936],['wmoUnit:mi_h-1',1]]));
-  const snowLevelFt=passMetric(extra?.snowLevel,start,end,new Map([['wmoUnit:m',1/.3048],['wmoUnit:ft',1]]),true);
+  const snowLevelFt=passMetric(extra?.snowLevel,start,end,new Map([['wmoUnit:m',1/.3048],['wmoUnit:ft',1]]));
   const temperatureF=temperature?(h.temperatureUnit==='F'?h.temperature:h.temperature*1.8+32):null;
   const pop=h.probabilityOfPrecipitation,precipChance=pop?.unitCode==='wmoUnit:percent'&&Number.isFinite(pop.value)&&pop.value>=0&&pop.value<=100?pop.value:null;
   const precipAmountIn=passHourlyAmount(extra?.quantitativePrecipitation,start,end);
