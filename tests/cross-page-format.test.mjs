@@ -52,3 +52,21 @@ test('four bidirectional route buttons display destination and constraint on sep
  assert.match(source,/#stormJourneys button\{display:flex;flex-direction:column;align-items:flex-start;justify-content:flex-start/);
  assert.match(source,/@media\(max-width:540px\)\{#stormJourneys\{grid-template-columns:minmax\(0,1fr\)\}/);
 });
+test('Today separates CA and NV constraints and keeps exact posted signs available without repeating posting metadata',async()=>{
+ const a=page({now});await a.settle();
+ const sign={place:'SR-207 NB at Kingsbury',direction:'Southbound',postedDirection:'Northbound',directionConflict:true,phases:['SR-207 CLOSED AT SUMMIT'],observedAt:'2027-01-01T08:58:00Z'};
+ const groups=[{route:'SR-207',segments:[{status:'No Report',segment:'Kingsbury'}],signs:{rows:[sign],unavailable:false}},{route:'SR-431',segments:[{status:'Road Closed',segment:'Summit',observedAt:'2026-12-30T08:55:00Z'}]}];
+ a.run('supplementalState.nevada={data:'+JSON.stringify({retrievedAt:now,groups})+'};renderTodayRoads([roadDisplay({id:"89",status:"closure",report:"Closed at Emerald Bay",fetchedAt:'+JSON.stringify(now)+'})])');
+ const html=a.elements.get('statusBanner').innerHTML,note=a.elements.get('roadStatNote').textContent;
+ assert.match(html,/<section class="today-road-group" aria-label="California road notices"><h3>California<\/h3><ul>/);
+ assert.match(html,/<section class="today-road-group" aria-label="Nevada road notices"><h3>Nevada<\/h3><ul>/);
+ assert.match(html,/data-severity="urgent"><details id="todayNvFact-SR-207"><summary>[^<]*Possible closure[^<]*SR-207 CLOSED AT SUMMIT[^<]*direction disputed[^<]*<\/summary>/i);
+ assert.match(html,/<p>[^<]*SR-207 NB at Kingsbury[^<]*Direction disputed: sign name Northbound; 511 direction Southbound[^<]*12:58 AM[^<]*<\/p>/);
+ assert.match(html,/Earlier closure · current unknown: NV-431/);
+ assert.match(html,/href="https:\/\/www.nvroads.com\/messagesigns"/);
+ assert.match(note,/SR-207 CLOSED AT SUMMIT/);
+ assert.doesNotMatch(note,/SR-207 NB at Kingsbury|12:58 AM|sign name Northbound/);
+ assert.match(html,/Unrestricted passage remains unverified/);
+ assert.match(source,/<div id="statusBanner" class="status-banner">/);
+ assert.match(source,/@media\(max-width:640px\)\{\.today-road-groups\{grid-template-columns:minmax\(0,1fr\)/);
+});
