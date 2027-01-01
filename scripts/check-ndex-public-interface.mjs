@@ -114,21 +114,27 @@ function jsonDocument(body,contentType){
 export function inspectNDEXRecords(body,contentType,now=Date.now()){
  const data=jsonDocument(body,contentType);
  if(!data)return {status:'ndex-incident-document-unverified'};
- const records=Array.isArray(data)?data:data.incidents;
- const keys=Array.isArray(data)?['array']:Object.keys(data).filter(k=>/^[a-zA-Z][\w-]{0,70}$/.test(k)).slice(0,35);
- if(!Array.isArray(records)||records.length>10000)return {status:'ndex-incident-schema-unverified',keys};
+ const container=Array.isArray(data)?data:data.incidents,keys=Array.isArray(data)?['array']:Object.keys(data).filter(k=>/^[a-zA-Z][\w-]{0,70}$/.test(k)).slice(0,35);
+ const describe=v=>Array.isArray(v)?{kind:'array',count:v.length,firstType:v.length?(Array.isArray(v[0])?'array':typeof v[0]):null,firstKeys:v[0]&&typeof v[0]==='object'&&!Array.isArray(v[0])?Object.keys(v[0]).slice(0,35):[]}:v&&typeof v==='object'?{kind:'object',keys:Object.keys(v).slice(0,35),children:Object.fromEntries(Object.entries(v).slice(0,12).map(([k,x])=>[k,Array.isArray(x)?{kind:'array',count:x.length,firstKeys:x[0]&&typeof x[0]==='object'?Object.keys(x[0]).slice(0,35):[]}:x&&typeof x==='object'?{kind:'object',keys:Object.keys(x).slice(0,35)}:{kind:typeof x}]))}:{kind:container===null?'null':typeof v};
+ // Some official CIFS publishers preserve the XML container name when
+ // serializing to JSON. Accept its explicit incident member, not arbitrary
+ // nested arrays or an unrecognized object as a checked empty inventory.
+ const nested=container&&!Array.isArray(container)&&typeof container==='object'?container.incident:undefined;
+ const records=Array.isArray(container)?container:Array.isArray(nested)?nested:nested&&typeof nested==='object'&&(field(nested,'id')||nested['@id'])&&field(nested,'type')?[nested]:null;
+ const containerShape=describe(container);
+ if(!Array.isArray(records)||records.length>10000)return {status:'ndex-incident-schema-unverified',keys,containerShape};
  const normalized=records.map(x=>x?.incident??x),rows=normalized.filter(x=>x&&typeof x==='object'&&!Array.isArray(x));
- if(rows.length!==records.length)return {status:'ndex-incident-schema-unverified',keys,listed:records.length};
+ if(rows.length!==records.length)return {status:'ndex-incident-schema-unverified',keys,containerShape,listed:records.length};
  const rowKeys=[...new Set(rows.flatMap(x=>Object.keys(x)))].filter(k=>/^[a-zA-Z][\w-]{0,70}$/.test(k)).slice(0,55);
  const summaries=rows.map(row=>{
   const location=row.location&&typeof row.location==='object'?row.location:{};
-  const values=Object.fromEntries(roadFields.flatMap(k=>{const v=cleanValue(field(row,k)??field(location,k));return v===null?[]:[[k,v]]}));
+  const values=Object.fromEntries(roadFields.flatMap(k=>{const v=cleanValue(field(row,k)??field(location,k)??(k==='id'?row['@id']:null));return v===null?[]:[[k,v]]}));
   const timestamp=dateValue(values.updatetime??values.lastUpdated??values.updatedAt);
   return {...values,updateAt:timestamp,regionByPolyline:regional(row)};
  });
  const updated=summaries.filter(x=>x.updateAt&&Date.parse(x.updateAt)<=now&&now-Date.parse(x.updateAt)<=30*60000);
  const listedRegion=summaries.filter(x=>x.regionByPolyline);
- return {status:'ndex-incident-inventory-observed',keys,rowKeys,listed:records.length,regionalByPolyline:listedRegion.length,recentUpdateClocks:updated.length,regionalRecentUpdateClocks:updated.filter(x=>x.regionByPolyline).length,regionalSamples:listedRegion.slice(0,35),sample:summaries.slice(0,2),
+ return {status:'ndex-incident-inventory-observed',keys,containerShape,rowKeys,listed:records.length,regionalByPolyline:listedRegion.length,recentUpdateClocks:updated.length,regionalRecentUpdateClocks:updated.filter(x=>x.regionByPolyline).length,regionalSamples:listedRegion.slice(0,35),sample:summaries.slice(0,2),
   timeScope:'Start/end times are event validity, not source-observation clocks. Regional bounding-box samples are not independently scoped road segments or clearance. This public export may omit events or scheduled changes.'};
 }
 export async function checkNDEXPublicIncidentView({fetcher=fetch,clock=Date.now}={}){

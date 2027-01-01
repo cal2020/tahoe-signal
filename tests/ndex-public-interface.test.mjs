@@ -55,3 +55,12 @@ test('field-free anonymous public GET form follows the exact published same-agen
   assert.ok(!JSON.stringify(r).includes('key=secret'));
  }
 });
+
+test('legacy CIFS JSON container accepts an explicit incident member, never treats an arbitrary unknown object as an empty listing',()=>{
+ const list=data.incidents.map(x=>x.incident);
+ const nested=inspectNDEXRecords(JSON.stringify({incidents:{incident:list}}),'application/json',clock());
+ assert.equal(nested.status,'ndex-incident-inventory-observed');assert.equal(nested.listed,3);assert.equal(nested.containerShape.children.incident.count,3);
+ const single=inspectNDEXRecords(JSON.stringify({incidents:{incident:{...list[0],id:undefined,'@id':'source-id'}}}),'application/json',clock());assert.equal(single.listed,1);assert.equal(single.regionalSamples[0].id,'source-id');
+ const unknown=inspectNDEXRecords('{"incidents":{"summary":0}}','application/json',clock());assert.equal(unknown.status,'ndex-incident-schema-unverified');assert.deepEqual(unknown.containerShape.keys,['summary']);
+ assert.equal(inspectNDEXRecords('{"incidents":{"incident":[]}}','application/json',clock()).listed,0);
+});
