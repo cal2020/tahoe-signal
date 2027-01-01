@@ -315,3 +315,24 @@ test('Mt. Rose highway summit uses independently published road high point, not 
  const absent=(await fetchReturnWeather(()=>null,'rose',now)).points.at(-1);
  assert.equal(absent.roadElevationFt,8911);assert.equal(absent.gridElevationDifferenceFt,null);
 });
+
+
+test('return weather ignores contradictory grid identity and malformed or negative raw metric intervals',async()=>{
+ const read=async(kind,url)=>{
+  if(url.includes('/points/'))return {properties:{gridId:'REV',gridX:41,gridY:98}};
+  if(url.includes('/alerts/'))return {features:[]};
+  const id={gridId:'REV',gridX:41,gridY:98};
+  if(url.endsWith('/forecast/hourly'))return {properties:{...id,...(kind==='wrong-hourly'?{gridX:40}:{}),updateTime:stamp(-1),elevation:{unitCode:'wmoUnit:ft',value:8200},periods:[period(0),period(1)]}};
+  const interval={validTime:stamp(0)+'/PT1H',value:25};
+  return {properties:{...id,...(kind==='wrong-grid'?{gridY:97}:{}),updateTime:stamp(-1),windGust:{uom:'wmoUnit:mi_h-1',values:[{...interval,value:kind==='negative'?-1:25},...(kind==='malformed'?[{validTime:'bad',value:26}]:[])]},snowLevel:{uom:'wmoUnit:ft',values:[{...interval,value:4500}]},quantitativePrecipitation:{uom:'wmoUnit:mm',values:[{...interval,value:kind==='negative'?-1:0},...(kind==='malformed'?[{validTime:'bad',value:1}]:[])]}}};
+ };
+ for(const kind of ['wrong-grid','wrong-hourly','malformed','negative','exact']){
+  const [point]=(await fetchReturnWeather(url=>read(kind,url),'rose',now,'Mt. Rose ski area')).points;
+  if(kind==='wrong-hourly'){assert.equal(point.unavailable,true);assert.deepEqual(point.hours,[]);continue}
+  assert.equal(point.unavailable,false);
+  assert.equal(point.hours[0].gustMph,kind==='exact'?25:null);
+  assert.equal(point.hours[0].precipAmountIn,kind==='exact'?0:null);
+  assert.equal(point.hours[0].snowLevelFt,kind==='wrong-grid'?null:4500);
+  assert.equal(point.gridIssuedAt,kind==='wrong-grid'?null:stamp(-1));
+ }
+});

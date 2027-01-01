@@ -46,3 +46,48 @@ test('corridor audit refuses missing or stale app receipt before official reads'
   assert.equal(r.status,'app-retrieval-clock-unverified');assert.equal(r.matched,0);assert.deepEqual(calls,['https://candidate.invalid/api/return-weather-rose']);
  }
 });
+
+const corridorPoints=[['South Reno',39.44975,-119.77658],['SR-431 Bulls Eye',39.33788,-119.86161],point,['Mt. Rose Highway summit',39.31163,-119.89983]];
+const corridorApp={group:'rose',retrievedAt:start,points:corridorPoints.map(([name,lat,lon])=>({...app,name,lat,lon,...(name==='Mt. Rose Highway summit'?{roadElevationFt:8911,elevationSource:'https://fhwaapps.fhwa.dot.gov/bywaysp/byway/2034',gridElevationDifferenceFt:8200-8911}:{})}))};
+const older=new Date(now-2*hour).toISOString(),newer=new Date(now-30*60000).toISOString();
+function corridorFetcher(mode,calls){return async(url,opts)=>{
+ calls.push({url,accept:opts.headers.Accept});
+ if(url.includes('/points/'))return Response.json(metadata);
+ if(url.includes('/alerts/'))return Response.json(alerts);
+ const isHourly=url.endsWith('/forecast/hourly'),source=isHourly?hourly:grid,rechecking=opts.headers.Accept==='application/geo+json';
+ if(rechecking&&mode==='denied')return new Response(null,{status:403});
+ const issued=mode==='newer-initial'?newer:!rechecking?older:mode==='still-old'?older:mode==='too-new'?newer:issue;
+ const identity=rechecking&&mode==='wrong-grid'?{gridId:'REV',gridX:40,gridY:97}:{};
+ return Response.json({properties:{...source.properties,...identity,updateTime:issued}});
+}}
+test('corridor revalidation compares only a newer exact-cell direct receipt and retains both original clocks',async()=>{
+ const calls=[],r=await checkRoseRoute({clock:()=>now,readApp:async()=>corridorApp,fetcher:corridorFetcher('recovers',calls)});
+ assert.equal(r.status,'rose-route-agreement-verified');assert.equal(r.matched,4);
+ assert.equal(r.independentRequests,24);assert.equal(r.revalidationRequests,8);
+ for(const row of r.results)for(const kind of ['hourly','grid']){
+  assert.deepEqual(row.sourceReceipts[kind].map(x=>x.issue),[older,issue]);
+  assert.equal(row.selectedSourceReceipt[kind].issue,issue);assert.equal(row.issues[kind].relation,'same');
+ }
+ assert.ok(calls.every(c=>!c.url.includes('cachebust')));
+});
+test('corridor revalidation cannot pass still older, wrong-cell or newer-than-app representations; newer initial source is never retried',async()=>{
+ for(const mode of ['still-old','wrong-grid','too-new','newer-initial']){
+  const calls=[],r=await checkRoseRoute({clock:()=>now,readApp:async()=>corridorApp,fetcher:corridorFetcher(mode,calls)});
+  assert.equal(r.status,'rose-route-agreement-incomplete');assert.equal(r.matched,0,mode);
+  assert.equal(r.revalidationRequests,mode==='newer-initial'?0:8);
+  for(const row of r.results)assert.equal(row.issues.hourly.relation,['too-new','newer-initial'].includes(mode)?'app-older':'independent-source-older');
+ }
+});
+test('corridor independent refusal stops further reads and preserves the actual refusal receipt',async()=>{
+ const calls=[],r=await checkRoseRoute({clock:()=>now,readApp:async()=>corridorApp,fetcher:corridorFetcher('denied',calls)});
+ assert.equal(r.status,'rose-route-agreement-incomplete');assert.equal(r.matched,0);assert.equal(calls.length,5);
+ assert.equal(r.revalidationRequests,1);assert.equal(r.accessBlocked.httpStatus,403);
+ assert.equal(r.results[0].sourceReceipts.hourly[1].status,403);
+ assert.equal(r.results[1].sourceReceipts.metadata.state,'suppressed-after-denial');assert.equal(r.results[1].sourceReceipts.metadata.requested,false);
+});
+test('corridor audit rejects contradictory hourly grid identity and cannot promote an expired overall app receipt',async()=>{
+ assert.equal(compare(app,grid,{properties:{...hourly.properties,gridId:'REV',gridX:40,gridY:98}}).state,'grid-mismatch');
+ let time=now;const calls=[],fetcher=corridorFetcher('recovers',calls);
+ const r=await checkRoseRoute({clock:()=>time,readApp:async()=>corridorApp,fetcher:async(...args)=>{time+=20000;return fetcher(...args)}});
+ assert.equal(r.matched,4);assert.equal(r.receiptFresh,false);assert.equal(r.status,'rose-route-agreement-incomplete');
+});
