@@ -77,9 +77,13 @@ test('the five newly published US-50 sections east of Fallon do not count as Tah
  const data=[tahoe,...eastern.map(s=>({...s,primaryCondition:'Chains Required'}))];
  assert.deepEqual(parseNevadaRoads('US-50',{data,recordsFiltered:data.length},now).map(s=>s.id),[String(tahoe.id)]);
  const reused={...eastern[0],description:'California border to Glenbrook'};
- const newId={...eastern[0],id:79636};
+ // Jan 1 read recovered these exact endpoint pairs under fresh IDs.
+ const replacements=eastern.map((r,i)=>({...r,id:80007+i}));
+ assert.equal(compareNevada([...segments,...replacements],[row],app,now).status,'nevada-listing-agreement-verified');
+ assert.deepEqual(parseNevadaRoads('US-50',{data:[tahoe,...replacements],recordsFiltered:6},now).map(s=>s.id),[String(tahoe.id)]);
  const otherRoute={...eastern[0],roadway:'I-80'};
- for(const changed of [reused,newId,otherRoute])assert.match(compareNevada([...segments,changed],[row],app,now).issues.join(' '),/unclassified official segment/);
+ const unknownPair={...replacements[0],description:'From Sand Mountain to unknown endpoint'};
+ for(const changed of [reused,unknownPair,otherRoute])assert.match(compareNevada([...segments,changed],[row],app,now).issues.join(' '),/unclassified official segment/);
 });
 
 test('four Dec 31 east-Carson US-50 segments are excluded only for their reviewed exact endpoints and route',async()=>{

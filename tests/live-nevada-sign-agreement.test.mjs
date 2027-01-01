@@ -61,3 +61,25 @@ test('independent audit retains exact cross-posted message evidence without cert
  const next=compareNevadaSigns(s,a,now);assert.equal(next.status,'nevada-sign-listing-incomplete');assert.equal(next.groups['I-80'].scopeUnverified,1);assert.equal(next.matched,3);
  const evidence=next.results.find(v=>v.id==='99001');assert.equal(evidence.state,'matched-message-scope-unverified');assert.deepEqual(evidence.sourcePhases,[r.message]);assert.deepEqual(evidence.appPhases,[r.message]);
 });
+
+test('separate generic warning and travel-time phases do not leak the warning to the other highway; real cross-posted warnings still require evidence',async()=>{
+ const {nvSigns}=await import('../worker/road-evidence.js');
+ const r={...fernley,DT_RowId:70541,area:'Washoe',name:'I-580 NB MM20.3 (S of Neil)',direction:'Northbound',message:'WINTER DRIVING CONDITIONS REDUCE SPEED',message2:'TRAVEL TIME I-80 7 N MCCARRAN 9'};
+ const body={data:[r],recordsFiltered:1};
+ assert.deepEqual(nvSigns('I-80',body,now),[]);
+ const parsed=nvSigns('I-580',body,now);
+ assert.equal(parsed.length,1);assert.equal(parsed[0].scopeUnverified,undefined);
+ assert.deepEqual(parsed[0].phases,[r.message,r.message2]);assert.equal(parsed[0].place,r.name);
+ const s=source(),a=app();s['I-80'].rows.push(r);s['I-580'].rows.push(r);
+ a.groups.find(g=>g.route==='I-580').signs.rows.push({id:'70541',place:r.name,direction:r.direction,observedAt:at,phases:[r.message,r.message2]});
+ const result=compareNevadaSigns(s,a,now);
+ assert.equal(result.status,'nevada-sign-listing-agreement-verified');assert.equal(result.matched,3);assert.equal(result.groups['I-80'].qualifying,1);assert.equal(result.groups['I-580'].qualifying,1);
+ // The independent checker detects the pre-patch misclassification.
+ const old=app();old.groups[0].signs.rows.push({...parsed[0],scopeUnverified:true});assert.equal(compareNevadaSigns(s,old,now).status,'nevada-sign-listing-incomplete');
+ for(const phases of [['I-80 CLOSED','TRAVEL TIME I-80 7 N MCCARRAN 9'],['CHAINS REQUIRED','I-80 WEST OF RENO'],['WINTER DRIVING CONDITIONS','TRAVEL TIME I-80 DELAY DUE TO CRASH']]){
+  const v={...r,message:phases[0],message2:phases[1]},got=nvSigns('I-80',{data:[v],recordsFiltered:1},now);
+  assert.equal(got.length,1);assert.deepEqual(got[0].phases,phases);
+  if(phases[0]==='I-80 CLOSED')assert.equal(got[0].scopeUnverified,true);
+  if(phases[1]==='I-80 WEST OF RENO')assert.equal(got[0].scopeUnverified,undefined);
+ }
+});

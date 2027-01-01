@@ -39,9 +39,13 @@ export function compareNevadaSigns(source,app,now=Date.now()){
   for(const r of raw){
    const id=String(r.DT_RowId),place=clean(r.name),direction=clean(r.direction)==='Unknown'?'':clean(r.direction),observedAt=nvClock(r.lastUpdated);
    if(!['Washoe','Carson City','Douglas','Storey','Lyon','Reno'].includes(r.area)||r.status!=='Ok'||!observedAt||Date.parse(observedAt)>basis||basis-Date.parse(observedAt)>900000)continue;
-   const phases=[r.message,r.message2,r.message3].map(clean).filter(Boolean),message=phases.join(' '),refs=routeRefs(message);
+   const phases=[r.message,r.message2,r.message3].map(clean).filter(Boolean);
+   const hazard=/chain|snow|ice\b|icy|winter|truck|clos|block|hold|delay|wind|flood|crash|prohib|restrict|traction|tire|avalanche|fog|visibility/i;
+   // Keep original phases for matching. Explicit navigation-only travel-time
+   // phases cannot supply route context for a separate generic caution.
+   const advisoryPhases=phases.filter(phase=>!(/^travel times?\b/i.test(phase)&&!hazard.test(phase))),message=advisoryPhases.join(' '),refs=routeRefs(message);
    const roadway=route==='SR-88'&&routeRefs(clean(r.roadwayName))[0]===route?clean(r.roadwayName):null;
-   if(!place||!(refs.includes(route)||!refs.length&&(routeRefs(place)[0]===route||roadway))||!/chain|snow|ice\b|icy|winter|truck|clos|block|hold|delay|wind|flood|crash|prohib|restrict|traction|tire|avalanche|fog|visibility/i.test(message) )continue;
+   if(!place||!(refs.includes(route)||!refs.length&&(routeRefs(place)[0]===route||roadway))||!hazard.test(message))continue;
    const scope=inScope(route,place,message,direction,issues);if(scope==='outside')continue;
    if(scope==='unverified')count.scopeUnverified=(count.scopeUnverified||0)+1;
    const code=place.match(/\b([NSEW]B)\b/)?.[1],postedDirection={NB:'Northbound',SB:'Southbound',EB:'Eastbound',WB:'Westbound'}[code],directionConflict=Boolean(postedDirection&&['Northbound','Southbound','Eastbound','Westbound'].includes(direction)&&direction!==postedDirection);
