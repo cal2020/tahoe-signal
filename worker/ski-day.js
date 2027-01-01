@@ -365,9 +365,16 @@ const sameStampSnowConflict=report=>{
  }));
 };
 const verifiedSnowRow=r=>r.state==='reported'&&!r.previousDay&&!unresolvedWritten(r)&&!r.alternateSnowIncomplete&&!r.sameStampConflict&&!sameStampSnowConflict(r)&&!r.snowCoverageTruncated;
+// Never resolve multiple reports for the same resort by array order. Preserve
+// the coverage gap explicitly without archiving one conflicted row as a value.
+function uniqueHourlyReport(feed,id){
+ const matches=(Array.isArray(feed?.reports)?feed.reports:[]).filter(p=>p?.id===id);
+ return matches.length===1?matches[0]:matches.length>1?{id,unavailable:true,stations:[],lifts:[],sourceDuplicateCount:matches.length}:null;
+}
 function hourlySnowRows(feed,now){
  return hourAreas.map(id=>{
-  const r=feed?.reports?.find(p=>p.id===id),stations=r?.stations||[];
+  const r=uniqueHourlyReport(feed,id),stations=r?.stations||[];
+  if(r?.sourceDuplicateCount)return {id,source:null,issuedAt:null,observedAt:null,state:'disputed',unavailable:true,sourceDuplicateCount:r.sourceDuplicateCount,stations:[]};
   const conflict=sameStampSnowConflict(r);
   const measured=stations.some(st=>hourSnowFields.some(k=>publishedSnowValue(st[k])!==null));
   const sourceState=hourSourceState(r,r?.observedAt||feed?.retrievedAt,now,12*3600000,measured);
@@ -411,7 +418,8 @@ function roseParkingComparison(current,prior,checkedAt,previousAt,baseline){
 }
 function hourlyLiftRows(feed,now){
  return hourAreas.map(id=>{
-  const r=feed?.reports?.find(p=>p.id===id),inventory=r?.lifts||[],terrain=r?.terrain,zones=r?.zones||[];
+  const r=uniqueHourlyReport(feed,id),inventory=r?.lifts||[],terrain=r?.terrain,zones=r?.zones||[];
+  if(r?.sourceDuplicateCount)return {id,source:null,issuedAt:null,observedAt:null,state:'disputed',unavailable:true,sourceDuplicateCount:r.sourceDuplicateCount,inventory:[],zones:[],lifts:null,trails:null};
   const valid=l=>l.status&&l.status!=='Unknown',knownCount=inventory.filter(valid).length,identity=liftIdentityVerified(inventory),known=identity&&knownCount===inventory.length;
   const sourceState=hourSourceState(r,r?.observedAt||feed?.retrievedAt,now,2*3600000,knownCount>0);
   const state=sourceState==='reported'&&(!known||r?.officialOperationSources?.some(s=>s.state!=='report-read'))?'partial':sourceState;
@@ -877,12 +885,13 @@ export async function captureResortHour(db,loadSnow,loadLifts,now=Date.now(),clo
  const checkedAt=hourStamp(clock()),check=Date.parse(checkedAt);
  // Use the same historical evidence as the public snow endpoint. A failed hour
  // must not erase a known same-clock dispute or newer source publication.
- const enrichedSnow=snow?await withSnowHistory(db,snow,check):snow;
+ const normalizedSnow=snow?{...snow,reports:hourAreas.map(id=>uniqueHourlyReport(snow,id)).filter(Boolean)}:snow;
+ const enrichedSnow=normalizedSnow?await withSnowHistory(db,normalizedSnow,check):normalizedSnow;
  const snowDetails=hourlySnowRows(enrichedSnow,check);
  const snowRows=snowDetails.map(({stations,combinedTotals,combinedRevisions,writtenSnow,narrative,sameStampRevisions,officialSnowSources,...r})=>r);
  const liftRows=hourlyLiftRows(lifts,check);
  if(loadResortRelay){
-  const raw=lifts?.reports?.find(r=>r.id==='kirkwood'),row=liftRows.find(r=>r.id==='kirkwood'),feed=resortRelay?.resorts?.find(r=>r.id==='kirkwood');
+  const raw=uniqueHourlyReport(lifts,'kirkwood'),row=liftRows.find(r=>r.id==='kirkwood'),feed=resortRelay?.resorts?.find(r=>r.id==='kirkwood');
   const at=Date.parse(feed?.relay?.observedAt),source=feed?.relay?.source;
   const valid=/^https:\/\/lists\.merlins\.org\/archives\/kwconditions\/\d{4}-[A-Za-z]+\.txt$/.test(source||'')&&Number.isFinite(at)&&at<=check;
   row.relayCheck={state:!valid?'unavailable':check-at>600000?'stale':feed.postsLimited?'partial':'reported',source:valid?source:null,observedAt:valid?feed.relay.observedAt:null};
