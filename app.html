@@ -2845,8 +2845,8 @@ function tripDirections(area,base,origin,reverse=false){
  return 'https://www.google.com/maps/dir/?api=1&travelmode=driving'+(via?'&waypoints='+encodeURIComponent(via):'')+(reverse?'&origin='+encodeURIComponent(target)+'&destination='+encodeURIComponent(origin):(origin?'&origin='+encodeURIComponent(origin):'')+'&destination='+encodeURIComponent(target));
 }
 function tripSelectOptions(choices,pick){return Object.entries(choices).map(([id,label])=>'<option value="'+esc(id)+'"'+(String(pick)===id?' selected':'')+'>'+esc(label)+'</option>').join('')}
-const budgetLabels={closureAt:'Posted closure on ski date · PT',drive:'Drive to lot',delay:'Road delay',cross:'Drive to pass before delay',park:'Find parking',walk:'Walk or shuttle',queue:'First lift queue',startBack:'Start transfer · PT',transfer:'Transfer minutes to last ride',reserve:'Extra transfer buffer',first:'Earliest lift · PT',last:'Last connector · PT',stopWalk:'Walk from shuttle stop to car',toCar:'Wait, ride and walk from connector to car · minutes',exit:'Back at car · PT',returnLeave:'Leave parking lot · PT',returnDrive:'Return drive including traffic · minutes',returnDelay:'Extra delay · minutes (0 if none)'};
-const tripBudget=Object.fromEntries([...Object.keys(budgetLabels),'ticket','lot'].map(k=>[k,'']));
+const budgetLabels={closureAt:'Posted closure on ski date · PT',drive:'Drive to lot',delay:'Road delay',cross:'Drive to pass / selected closure before delay',park:'Find parking',walk:'Walk or shuttle',queue:'First lift queue',startBack:'Start transfer · PT',transfer:'Transfer minutes to last ride',reserve:'Extra transfer buffer',first:'Earliest lift · PT',last:'Last connector · PT',stopWalk:'Walk from shuttle stop to car',toCar:'Wait, ride and walk from connector to car · minutes',exit:'Back at car · PT',returnLeave:'Leave parking lot · PT',returnDrive:'Return drive including traffic · minutes',returnDelay:'Extra delay · minutes (0 if none)'};
+const tripBudget=Object.fromEntries([...Object.keys(budgetLabels),'ticket','lot','closureChoice'].map(k=>[k,'']));
 const budgetTime=k=>['first','last','exit','startBack','closureAt','returnLeave'].includes(k);
 const confirmations={'':'Unconfirmed',yes:'Confirmed by me',no:'Blocked / unavailable'};
 function budgetForm(select){
@@ -2910,6 +2910,73 @@ function tripLotEstimate(){
  if(drive===''||delay==='')return NaN;
  return tripInstant(...tripChoices.departure.split('T'))+(Number(drive)+Number(delay))*60000;
 }
+// A published closure schedule is not a routing engine and a scheduled
+// end is not a reopening. Selection binds the exact named source record;
+// users supply a travel estimate to that location in their actual direction.
+const closureOptionKey=r=>JSON.stringify([r.district,r.id,r.road,r.direction,r.from,r.to]);
+function timedClosureCandidates(day,roads,data=laneView.data,now=Date.now()){
+ const at=tripInstant(day,'00:00'),after=tripInstant(dayPlanShift(day,1),'00:00');
+ if(!data||!Number.isFinite(at)||!Number.isFinite(after)||!mapFresh(data.retrievedAt,12)||navigator.onLine===false)return [];
+ const routeNames=new Set(roads.filter(r=>Object.hasOwn(info,r)).map(r=>info[r].label));
+ const expected=tripChoices.approach==='west'?'east':tripChoices.approach==='east'?'west':null;
+ const dated=t=>Number.isFinite(Date.parse(t))&&Date.parse(t)<=now+120000&&now-Date.parse(t)<=12*60000;
+ return (data.rows||[]).filter(r=>{
+  const direction=stormJourneyDirectionCode(r.direction);
+  if(!r.mainline||!routeNames.has(r.road)||!r.id||!r.from||!r.to||!['active','end-unconfirmed','planned'].includes(r.status)||!['east','west','north','south','both'].includes(direction)||!dated(r.recordedAt))return false;
+  if(expected&&['I-80','US-50','SR-88'].includes(r.road)&&direction!==expected&&direction!=='both')return false;
+  const districts=(data.districts||[]).filter(d=>d.district===r.district);
+  if(districts.length!==1||!districts[0].current||!dated(districts[0].issuedAt))return false;
+  if(r.status!=='planned')return true;
+  const start=Date.parse(r.scheduledStart),end=Date.parse(r.scheduledEnd);
+  return Number.isFinite(start)&&start<after&&(r.indefinite||Number.isFinite(end)&&end>Math.max(at,start,now));
+ }).filter((r,i,rows)=>rows.filter(x=>closureOptionKey(x)===closureOptionKey(r)).length===1);
+}
+function timedClosureCheck(day,roads,b=tripBudget,departure=tripChoices.departure,data=laneView.data){
+ const leave=tripInstant(...departure.split('T')),n=k=>b[k]===''||b[k]==null?NaN:Number(b[k])*60000;
+ const travel=n('cross'),delay=n('delay'),drive=n('drive');
+ const crossing=leave+travel+delay,lot=leave+drive+delay;
+ const invalid=travel<0||delay<0||travel>drive||!Number.isFinite(leave)||!Number.isFinite(crossing)||dayPlanDate(crossing)!==day;
+ const candidates=timedClosureCandidates(day,roads,data);
+ const choice=b.closureChoice||'',selected=choice?candidates.find(r=>closureOptionKey(r)===choice):null;
+ const manual=b.closureAt?tripInstant(day,b.closureAt):NaN;
+ const manualUnknown=!!b.closureAt&&(!Number.isFinite(manual)||invalid),manualHit=Number.isFinite(manual)&&!invalid&&crossing>=manual;
+ let official='not-selected';
+ if(choice){
+  if(!selected)official='unverified';
+  else if(invalid)official='timing-unknown';
+  else if(selected.status!=='planned')official='active';
+  else {
+   const start=Date.parse(selected.scheduledStart),end=Date.parse(selected.scheduledEnd);
+   official=crossing<start?'before':!selected.indefinite&&Number.isFinite(end)&&crossing>=end?'after-estimated-end':'intersects';
+  }
+ }
+ const withhold=manualUnknown||manualHit||['unverified','timing-unknown','active','intersects','after-estimated-end'].includes(official);
+ return {candidates,selected,choice,crossing,lot,invalid,manual,manualUnknown,manualHit,official,withhold};
+}
+function timedClosureText(q){
+ const f=t=>dateTime(t),lines=[];
+ if(Number.isFinite(q.crossing)&&!q.invalid)lines.push('Estimated arrival at '+(q.selected?'selected closure location':'entered crossing')+': '+f(q.crossing)+' including entered delay.');
+ else if(q.choice||Number.isFinite(q.manual))lines.push('Crossing time unverified. Enter a valid Pacific departure, drive-to-location time and delay (0 if none). Crossing must occur on the selected date and before the lot arrival.');
+ if(q.selected){
+  const r=q.selected;
+  lines.push(r.road+' · '+r.direction+' · '+r.from+(r.to!==r.from?' → '+r.to:'')+' · '+(r.status==='planned'?'Published planned full closure':'Full closure recorded; end not confirmed')+' · scheduled start '+f(r.scheduledStart)+(r.scheduledEnd?' · scheduled end '+f(r.scheduledEnd):'')+' · source record '+f(r.recordedAt)+'.');
+ }
+ const messages={unverified:'The selected official closure record is missing, stale, revised in location/direction or no longer in scope. Passage unverified; recheck the official report and select again.', 'timing-unknown':'Official closure timing comparison unavailable.', active:'Full closure recorded; future passage remains unverified even after a scheduled end. Stop and verify an alternative before committing.', before:'Estimated arrival before published start. This is not confirmation the road will be open; verify actual conditions before departure.', intersects:'Estimated crossing falls within the published closure window. Stop and verify an alternative before committing.', 'after-estimated-end':'Estimated crossing is after the published end, but the end is not confirmation of reopening. Verify passage or an alternative before committing.'};
+ if(messages[q.official])lines.push(messages[q.official]);
+ if(Number.isFinite(q.manual)&&!q.manualUnknown)lines.push('Your entered closure cutoff: '+f(q.manual)+' · '+(q.manualHit?'crossing at or after cutoff; stop and verify an alternative.':'crossing before cutoff; passage not confirmed.'));
+ else if(q.manualUnknown)lines.push('Your entered closure cutoff cannot be compared with a valid crossing time.');
+ return lines;
+}
+function timedClosureMarkup(day,roads){
+ const q=timedClosureCheck(day,roads),options={'':'Choose a matching closure (optional)'};
+ for(const r of q.candidates)options[closureOptionKey(r)]=r.road+' '+r.direction+' · '+r.from+(r.to!==r.from?' → '+r.to:'')+' · '+(r.status==='planned'?'planned '+dateTime(r.scheduledStart):'started / end unconfirmed');
+ if(q.choice&&!Object.hasOwn(options,q.choice))options[q.choice]='Previously selected record · unverified';
+ const source='<a class="textlink" href="https://cwwp2.dot.ca.gov/lane-closure.html" target="_blank" rel="noopener">Caltrans Lane Closure System</a> · <a class="textlink" href="https://quickmap.dot.ca.gov/" target="_blank" rel="noopener">QuickMap</a>';
+ const state=q.candidates.length?q.candidates.length+' current full-closure candidate'+(q.candidates.length===1?'':'s')+' on selected California corridors.':laneView.busy?'Checking official closure schedules…':!laneView.data||!mapFresh(laneView.data.retrievedAt,12)||navigator.onLine===false?'Official closure schedule unavailable or stale.':'No matching current full-closure schedule in this response. No road clearance confirmed.';
+ const lines=timedClosureText(q);
+ return '<div class="regroup-option" data-refresh-anchor="trip-timed-closure"><h4>Crossing time versus planned closure</h4><p>'+esc(state)+'</p><label class="trip-return-pickup">Official full closure on your actual route and direction<select data-trip-input="closureChoice">'+tripSelectOptions(options,q.choice)+'</select></label><small>Check the named location and direction in your map. Enter departure, drive to that location (not a different pass), and extra delay. You can also enter a manual posted cutoff under Pass, parking and time on snow. No automatic route matching or reopening is assumed.</small>'+
+ lines.map(line=>'<p'+(q.withhold?' class="trip-urgent"':'')+'>'+esc(line)+'</p>').join('')+(q.withhold?'<p class="trip-urgent"><strong>Ski-time estimate withheld.</strong></p>':'')+'<small>'+source+'</small></div>';
+}
 function skiBudget(day,roads){
  const b=tripBudget,n=k=>b[k]===''?NaN:Number(b[k])*60000,stamp=t=>dayPlanDate(t)+' '+time(t)+' PT';
  const departure=tripInstant(...tripChoices.departure.split('T')),target=tripInstant(day,dayPlan.arrival);
@@ -2932,10 +2999,11 @@ function skiBudget(day,roads){
  const driveProblem=tripChoices.departure&&(!Number.isFinite(departure)?'Check the Pacific departure time. This time is missing or repeated on the clock-change date.':
   !Number.isFinite(eta)?'Enter drive time and extra delay (0 if none) to estimate arrival.':
   dayPlanDate(eta)!==day?'Arrival does not match the ski date. Check trip times.':'');
- const withhold=driveProblem||invalidOrder||unresolved||crossing>=cutoff;
+ const official=timedClosureCheck(day,roads),withhold=driveProblem||invalidOrder||unresolved||crossing>=cutoff||official.withhold;
  if(driveProblem)notes.push(driveProblem);
  if(invalidOrder)notes.push('Check pass time. Crossing falls after arrival. Correct the drive times before relying on this plan.');
  else if(unresolved)notes.push('Closure timing unknown. Check the closure time and enter departure, drive to pass and road delay (0 if none).');
+ if(official.choice)notes.push(...timedClosureText(official));
  if(withhold)notes.push('Ski-time estimate withheld. Verify the route before leaving.');
  if(!withhold&&Number.isFinite(first))notes.push('Estimated first ride '+stamp(first));
  if(Number.isFinite(exit)&&b.toCar==='')notes.push('Enter the wait, ride and walk from connector to car to calculate your return deadline. Enter 0 only if you are already at the car at that point.');
@@ -3242,12 +3310,12 @@ function decisionPanel(area,base,day,roads,parking,weather,basis,report){
 
  const blocked=basis.mode==='shut'||basis.conditional||['Skiing closed','Selected mountain closed','Lodge-side closed','Conditional opening','Lot unavailable','Check access','Drop-off only'].includes(parking.badge);
  const blizzard=weather.alerts?.some(a=>/blizzard warning/i.test(a));
- const roadGate=tripRoadGate(legs,area),roadBlocked=tripPassageBlocked(roadGate);
+ const roadGate=tripRoadGate(legs,area),roadBlocked=tripPassageBlocked(roadGate),timed=timedClosureCheck(day,legs);
  const returnProblem=area==='heavenly'&&['stage','boulder'].includes(base)&&tripChoices.returnPickup?kingsburyCheck(base,day,basis,blocked).reason:
   castlePeakSelected(area,base)?castlePeakCheck(day,basis,blocked).reason:'';
  const advice=wasOffline?'Ski-time estimate withheld. Wait for the connection and source checks to resume.':parking.badge==='Drop-off only'?'Ski-time estimate withheld. '+kirkwoodParkingWarning:blocked?'No confirmed ski access. Resolve the closure or access issue first.':blizzard||roadBlocked?'Ski-time estimate withheld. '+(blizzard?'A Blizzard Warning applies to the selected day. Check NWS travel guidance. ':roadGate.startsWith('Passage unverified on')?'Possible full blockage on a tracked road; lane reports differ. ':'A closure or hold is reported on a tracked road. ')+'Do not assume passage; confirm conditions before leaving.':returnProblem?'Ski-time estimate withheld. '+returnProblem:skiBudget(day,legs);
  const summary=decisionSummary(area,base,day,legs,parking,weather,basis,report,advice);
- return '<article class="card trip-box" data-refresh-anchor="trip-readiness"><h3>Trip readiness · today’s evidence</h3>'+(lakeShoreOptions(area,base)||'<p class="trip-road-gate">'+esc(roadGate)+'</p>')+parkedReturn(area,base,day,basis,blocked||blizzard||roadBlocked)+'<h4>Personal timing estimates</h4><ul class="trip-timing-list">'+advice.split(' • ').map(line=>'<li>'+esc(line)+'</li>').join('')+'</ul><button class="btn light" data-pin-trip="'+esc(summary)+'" data-legs="'+esc(legs.join(','))+'">Save for comparison on this device</button>'+
+ return '<article class="card trip-box" data-refresh-anchor="trip-readiness"><h3>Trip readiness · today’s evidence</h3>'+(lakeShoreOptions(area,base)||'<p class="trip-road-gate">'+esc(roadGate)+'</p>')+parkedReturn(area,base,day,basis,blocked||blizzard||roadBlocked||timed.withhold)+timedClosureMarkup(day,legs)+'<h4>Personal timing estimates</h4><ul class="trip-timing-list">'+advice.split(' • ').map(line=>'<li>'+esc(line)+'</li>').join('')+'</ul><button class="btn light" data-pin-trip="'+esc(summary)+'" data-legs="'+esc(legs.join(','))+'">Save for comparison on this device</button>'+
  (items.length?'<details data-check-road="history"><summary>Compare '+items.length+' saved checks · historical only</summary>'+items.map(x=>'<p><strong>'+esc(dateTime(x.at))+' · Shared roads '+esc(legs.filter(r=>x.legs.includes(r)).join(', ')||'none modeled')+'</strong><br>'+esc(x.text)+'</p>').join('')+'<button class="textlink" data-clear-trip>Clear comparisons</button></details>':'')+'</article>';
 }
 function tripPlannerFields(area,base,day){
@@ -3469,7 +3537,7 @@ function opportunityMarkup(area,day){
    const q=opportunityZone(area,z,day,reports),r=reports[q.owner],snow=snowSnapshot?.reports?.find(v=>v.id===q.owner);
    const entries=q.entries.map(e=>{
     const last=e.open?'Last listed Open '+dateTime(e.open.issuedAt):'No verified Open sample';
-    const history=e.h?' · '+e.h.sampleCount+' distinct sampled publications; '+e.h.openDays.length+' days with an Open listing'+(e.h.closedAfter?' · '+e.h.closedAfter+' closed/hold publications '+(e.open?'after last Open':'with no observed Open'):''):' · No matching history';
+    const history=e.h?' · '+e.h.sampleCount+' distinct sampled publications; '+e.h.openDays.length+' day'+(e.h.openDays.length===1?'':'s')+' with an Open listing'+(e.h.closedAfter?' · '+e.h.closedAfter+' closed/hold publications '+(e.open?'after last Open':'with no observed Open'):''):' · No matching history';
     const status=q.closed?'Dated area closure':e.current?(e.current==='Scheduled'?'Scheduled'+(e.scheduled?' '+e.scheduled:'')+'; opening not confirmed':e.current):q.conditional?'Conditional area plan; lift reopening not confirmed':'Selected-date lift state unverified';
     return '<small><strong>'+esc(e.name)+'</strong> · '+esc(status)+'<br>'+esc(last+history)+(e.raw&&/patrol|wind|weather/i.test(e.raw)?'<br>Publisher status: '+esc(e.raw):'')+'</small>';
    }).join('');
@@ -3526,6 +3594,11 @@ function syncTripTimingDay(day){
 function tripWorkspaceChange(key,value){
  syncTripTimingDay(dayPlanDay());
  if(key.startsWith('regroup'))return regroupChange(key,value,tripChoices.area,tripChoices.base,dayPlanDay());
+ if(key==='closureChoice'){
+  const roads=tripCorridors(tripChoices.area,tripChoices.base,tripChoices.approach),candidates=timedClosureCandidates(dayPlanDay(),roads);
+  if(value&&!candidates.some(r=>closureOptionKey(r)===value)&&value!==tripBudget.closureChoice)return false;
+  if(value!==tripBudget.closureChoice){tripBudget.cross='';tripBudget.closureChoice=value;}return true;
+ }
  if(key==='returnPickup'){
   if(tripChoices.area!=='heavenly'||!['stage','boulder'].includes(tripChoices.base)||!['','transit','lodge'].includes(value))return false;
   if(value!==tripChoices.returnPickup){
@@ -3545,7 +3618,7 @@ function tripWorkspaceChange(key,value){
  if(['area','approach'].includes(key)&&value!==tripChoices[key])tripChoices.shore='';
  const prior=key==='date'?dayPlanDay():key==='party'?String(dayPlan.people):key==='arrival'?dayPlan.arrival:tripChoices[key];
  if(value!==prior&&['area','date','base','party','arrival','approach','shore','parkingTarget'].includes(key)){tripBudget.ticket='';tripBudget.lot=''}
- if(value!==tripChoices[key]&&['area','base','approach','shore','origin','parkingTarget'].includes(key)){tripChoices.returnPickup='';for(const k of Object.keys(budgetLabels))tripBudget[k]=''}
+ if(value!==tripChoices[key]&&['area','base','approach','shore','origin','parkingTarget'].includes(key)){tripChoices.returnPickup='';for(const k of [...Object.keys(budgetLabels),'closureChoice'])tripBudget[k]=''}
  const area=tripChoices.area;
  if(key==='area'&&Object.hasOwn(liftAreas,value)){
   if(tripChoices.area!==value)tripChoices.parkingTarget='';tripChoices.area=value;tripChoices.base='';
@@ -7860,7 +7933,7 @@ async function loadLaneClosures(force=false){
   if(!Array.isArray(data?.rows)||!Array.isArray(data?.districts)||!mapFresh(data.retrievedAt,12))throw Error();
   laneView.data=data;
  }catch{laneView.data=null}
- finally{laneView.busy=false;laneView.checked=Date.now();drawLaneClosures()}
+ finally{laneView.busy=false;laneView.checked=Date.now();drawLaneClosures();if(state.view==='plan')renderPlanWorkspace()}
 }
 for(const id of ['laneClosureMountain','laneClosureReturn']){
  const panel=tsq('#'+id);panel?.addEventListener?.('toggle',()=>{if(panel.open)loadLaneClosures()});
@@ -8041,7 +8114,7 @@ async function loadPassComparison(force=false){
 tsq('#returnPasses')?.addEventListener?.('toggle',()=>loadPassComparison());
 tsq('#passUpdate')?.addEventListener?.('click',()=>loadPassComparison(true));
 function refreshDecisionData(force=false){
- if(state.view==='plan'){loadLatestSignal(force);loadPassComparison(force);loadCorridorWeather(force);if(tripChoices.area==='heavenly'&&['stage','boulder'].includes(tripChoices.base))loadShuttleTimetable(force);if(['palisades','alpine'].includes(tripChoices.area))loadMountaineerSchedule(force)}
+ if(state.view==='plan'){loadLatestSignal(force);loadLaneClosures(force);loadPassComparison(force);loadCorridorWeather(force);if(tripChoices.area==='heavenly'&&['stage','boulder'].includes(tripChoices.base))loadShuttleTimetable(force);if(['palisades','alpine'].includes(tripChoices.area))loadMountaineerSchedule(force)}
  loadSnowReports(force);loadSupplemental('forecast',force);loadSupplemental('nevada',force);loadLiftTerrainIfNeeded();loadOperationsNews();
  if(state.view==='weather'){loadLatestSignal(force);loadSupplemental('stations',force);loadStormBrief(force).then(()=>{if(wxState.failed||!wxState.data&&!wxState.busy)loadMapSnowfall(force)})}
 }
