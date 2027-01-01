@@ -172,6 +172,7 @@ export async function checkLiveOperationsAgreement({fetcher=fetch,origin=ROOT,cl
     const regressedSources=['sourceAt','appAt'].filter(k=>Number.isFinite(Date.parse(a[k]))&&Date.parse(a[k])<Date.parse(floor));
     if(!regressedSources.length)return a;
     return {...a,priorHighestIssueAt:floor,belowPriorHighestIssue:regressedSources,
+     ...(regressedSources.includes('sourceAt')?{sourceCurrent:false}:{}),...(regressedSources.includes('appAt')?{appCurrent:false}:{}),
      ...(a.state==='matched-source'?{state:'regressed-within-audit',appCurrent:false}:{} )};
    });
    const matched=areas.filter(a=>a.state==='matched-source').length;

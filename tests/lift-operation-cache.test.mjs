@@ -1,0 +1,43 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import site from '../dist/server/index.js';
+import {rosePageFixture} from './rose-page-fixture.mjs';
+const origin='https://site.test',path='/api/lift-terrain';
+test('explicit lift refresh bypasses edge response cache, revalidates exact Vail sources, and preserves shared raw source clocks',async()=>{
+ const clock=new Date(Date.now()-120000).toISOString();
+ const routeIds={'www.kirkwood.com':9,'www.skiheavenly.com':7,'www.northstarcalifornia.com':12};
+ const raw=(id)=>'FR.TerrainStatusFeed = '+JSON.stringify({IsSuccessful:true,ResortId:id,Date:clock,Lifts:[{Id:1,Name:'Chair',Status:'OnHold'}]});
+ const pal={Resorts:[{Name:'Palisades Tahoe',LastUpdate:clock,MountainAreas:[{Name:'Palisades Peak',Lifts:[{Id:3,Name:'Chair P',Status:'Closed'}]},{Name:'Summit Peak',Lifts:[{Id:4,Name:'Chair A',Status:'Open'}]}]}]};
+ const reads=[],matches=[],puts=[];
+ const fetchBefore=globalThis.fetch,cachesBefore=Object.getOwnPropertyDescriptor(globalThis,'caches');
+ Object.defineProperty(globalThis,'caches',{configurable:true,writable:true,value:{default:{match:async request=>{matches.push(request.url);return Response.json({cached:true,retrievedAt:'2000-01-01T00:00:00Z'})},put:async(request)=>{puts.push(request.url)}}}});
+ globalThis.fetch=async(url,options={})=>{
+  const u=new URL(url);
+  if(routeIds[u.hostname]&&u.pathname.endsWith('/terrain-and-lift-status.aspx')){
+   reads.push({url:u.href,cache:options.cache,control:options.headers?.['Cache-Control']});
+   return new Response(raw(routeIds[u.hostname]));
+  }
+  if(u.hostname==='v4.mtnfeed.com')return Response.json({resortIds:[61],bearerToken:'fixture-only'});
+  if(u.hostname==='mtnpowder.com')return Response.json(pal);
+  if(u.href==='https://skirose.com/snow-report/')return new Response(rosePageFixture());
+  if(u.href==='https://skirose.com/feed/snow-report-xml')return new Response('<Skirose><Updated_Time>'+clock+'</Updated_Time><Lift_Status><Northwest_Express>Closed</Northwest_Express></Lift_Status></Skirose>');
+  return new Response('',{status:404});
+ };
+ const pending=[],ctx={waitUntil:p=>pending.push(p)};
+ const get=(headers={})=>site.fetch(new Request(origin+path,{headers}),{},ctx);
+ try{
+  let r=await get();assert.equal((await r.json()).cached,true);assert.deepEqual(matches,[origin+path]);assert.equal(reads.length,0);
+  r=await get({'Cache-Control':'no-cache'});assert.equal(r.status,200);assert.equal(r.headers.get('Cache-Control'),'no-store');
+  const fresh=await r.json(),byId=id=>fresh.reports.find(x=>x.id===id);
+  for(const id of ['kirkwood','heavenly','northstar']){assert.equal(byId(id).issuedAt,clock);assert.equal(byId(id).lifts[0].status,'Hold');}
+  assert.equal(reads.length,3);assert.ok(reads.every(x=>x.cache==='no-store'&&x.control==='no-cache'));
+  assert.deepEqual(matches,[origin+path]);assert.equal(puts.length,0);
+  for(const headers of [{'Cache-Control':'max-age=0'}, {'Cache-Control':'no-store'}, {'Pragma':'no-cache'}]){
+   r=await get(headers);const next=await r.json();assert.equal(r.headers.get('Cache-Control'),'no-store');assert.equal(next.reports.find(x=>x.id==='northstar').observedAt,byId('northstar').observedAt);
+  }
+  assert.equal(reads.length,3,'explicit refreshes share the bounded raw-source lease rather than hammering Vail');
+  assert.deepEqual(matches,[origin+path]);await Promise.all(pending);assert.equal(puts.length,0);
+  r=await site.fetch(new Request(origin+'/api/operations-news',{headers:{'Cache-Control':'no-cache'}}),{},ctx);
+  assert.equal((await r.json()).cached,true,'other endpoint cache behavior is unchanged');
+ }finally{globalThis.fetch=fetchBefore;if(cachesBefore)Object.defineProperty(globalThis,'caches',cachesBefore);else delete globalThis.caches}
+});
