@@ -85,3 +85,12 @@ test('independent source verification detects wrong temperatures, missing fields
  assert.equal(compareSkiOutlook(point,misdated,raw,now,f.retrievedAt).dates[0].state,'clock-mismatch');
  assert.equal(compareSkiOutlook(point,r,{properties:{...raw.properties,updateTime:iso(now)}},now,f.retrievedAt).state,'different-issue');
 });
+
+test('a missing current warning with an unresolved earlier official bulletin excludes otherwise qualifying ski dates',()=>{
+ const f=feeds(),r=f.upper.reports[0];
+ r.alerts=[];r.alertsUnavailable=true;r.zoneAlertCheck={state:'zone-history-unresolved'};
+ r.priorSnowWarnings=[{event:'Blizzard Warning',sent:iso(now-4*h),expires:iso(now-h),ends:iso(now+30*h),source:'https://api.weather.gov/alerts/urn:oid:1.2.3.4'}];
+ const p=browser(f),m=plain(p.run('wxSkiModel()')),k=m.rows.filter(x=>x.id===r.id);
+ assert.equal(k.length,7);assert.ok(k.every(x=>!x.eligible&&!x.complete&&x.reasons.includes('Incomplete warning check')));
+ assert.equal(m.ranked.length,35);assert.notEqual(m.primary.id,r.id);assert.match(p.run('wxSkiOutlookMarkup()'),/Incomplete warning check/);
+});

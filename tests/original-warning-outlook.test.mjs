@@ -95,3 +95,29 @@ test('zone fallback never grants point scope to polygon, wrong zone, mismatched 
   else {assert.equal(r.event,null);assert.equal(r.alertsUnavailable,mode!=='valid-empty');if(mode==='valid-empty')assert.equal(r.zoneAlertCheck.state,'no-zone-snow-alert-listed')}
  }
 });
+
+test('missing active zone warning retains only latest unresolved bulletin as caution, not current alert or original totals',async()=>{
+ const {forecastPoints}=await import('../worker/forecast-history.js'),p=forecastPoints('upper')[0],z='https://api.weather.gov/zones/forecast/CAZ136',now=base+4*3600000;
+ const feature=x=>({geometry:null,properties:{...x,affectedZones:[z]}}),expired={...active,sent:at(3),expires:at(3.5),ends:at(72)},older={...active,id:'urn:oid:1.2.3.4.5',sent:at(2),expires:at(50)},cancel={...active,id:'urn:oid:1.2.3.4.6',sent:at(3.8),messageType:'Cancel',parameters:{VTEC:['/O.CAN.KREV.BZ.W.0001.000000T0000Z-270101T1200Z/']}};
+ const replay=async (history)=>fetchStormBrief(async url=>{
+  if(url.includes('/alerts/active?'))return {features:[]};
+  if(url.includes('/points/'))return {geometry:{type:'Point',coordinates:[p.lon,p.lat]},properties:{forecastZone:z}};
+  if(url.includes('/alerts?zone=')){if(history===null)throw Error('source unavailable');return history}
+  return fetcher()(url);
+ },now,[p],false);
+ const r=(await replay({features:[feature(older),feature(expired)]})).reports[0];
+ assert.equal(r.event,null);assert.equal(r.alerts.length,0);assert.equal(r.alertsUnavailable,true);assert.equal(r.zoneAlertCheck.state,'zone-history-unresolved');
+ assert.deepEqual(r.priorSnowWarnings,[{event,source:'https://api.weather.gov/alerts/'+expired.id,sent:expired.sent,expires:expired.expires,ends:expired.ends,zone:z}]);assert.equal(r.full?.inches??null,null);
+ const a=page({now:at(4)});await a.settle();a.run('wxState.data='+JSON.stringify({reports:[r],retrievedAt:at(4)}));const html=a.run('wxAlertList(false)');
+ assert.match(html,/last bulletin expired/);assert.match(html,/Current status unverified; do not infer clearance/);assert.match(html,/Last official bulletin/);
+ for(const history of [
+  {features:[feature(expired),feature(cancel),feature(older)]},
+  {features:[feature({...expired,ends:at(3.5)})]},
+  {features:[{geometry:{type:'Polygon'},properties:{...expired,affectedZones:[z]}}]},
+  {features:[{geometry:null,properties:{...expired,affectedZones:['https://api.weather.gov/zones/forecast/CAZ999']}}]}
+ ]){
+  const rr=(await replay(history)).reports[0];assert.equal(rr.alertsUnavailable,false);assert.equal(rr.priorSnowWarnings,undefined);assert.equal(rr.event,null);
+ }
+ const failed=(await replay(null)).reports[0];assert.equal(failed.alertsUnavailable,true);assert.equal(failed.zoneAlertCheck.state,'zone-history-unavailable');
+ const partial=(await replay({features:[],pagination:{next:'https://api.weather.gov/alerts?cursor=x'}})).reports[0];assert.equal(partial.alertsUnavailable,true);assert.equal(partial.zoneAlertCheck.state,'zone-history-incomplete');
+});
