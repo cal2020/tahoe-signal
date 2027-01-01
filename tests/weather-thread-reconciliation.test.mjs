@@ -43,7 +43,13 @@ test('official XML fallback yields dated CHP incidents, and outage retains last-
  const first=reconcileChpHistory(result,[],now);
  const second=reconcileChpHistory({...result,incidents:[],coverage:result.coverage.map(c=>({...c,status:'unknown'}))},first.history,now+60000);
  assert.equal(second.snapshot.incidents.length,0);assert.equal(second.snapshot.priorIncidents[0].unverified,true);
- assert.equal(reconcileChpHistory({...result,incidents:[],coverage:result.coverage},first.history,now+60000).snapshot.priorIncidents.length,0);
+ // A replay of the same retrieval cannot confirm absence.
+ const replay=reconcileChpHistory({...result,incidents:[],coverage:result.coverage},first.history,now+60000);
+ assert.equal(replay.snapshot.priorIncidents.length,1);
+ const check=at=>({...result,retrievedAt:new Date(at).toISOString(),incidents:[],coverage:result.coverage});
+ const absent=reconcileChpHistory(check(now+60000),second.history,now+60000);
+ assert.equal(absent.snapshot.priorIncidents.length,1);
+ assert.equal(reconcileChpHistory(check(now+120000),absent.history,now+120000).snapshot.priorIncidents.length,0);
 });
 test('Northstar undated narrative is distinct from dated 24-hour total',()=>{
  const html='<h2>December 30 2026</h2><p>Snowfall in the past 24 hours: 23 inches</p><h3>Snow Conditions</h3><p>Variable overall snow conditions are in play—including 3 inches of 24-hour snowfall, a 42-inch base, and 90 inches for the season—so ride with care.</p>';

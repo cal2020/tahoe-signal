@@ -277,6 +277,8 @@ export function reconcileChpHistory(current,prior,now=Date.now()){
  for(const [id,i] of known){
   if(currentIds.has(id))continue;
   const last=Date.parse(i.lastSeenAt),valid=Number.isFinite(checked)&&checked>last&&checked<=now+60000;
+  const previousCheck=Date.parse(i.reconciliationCheckedAt);
+  if(Number.isFinite(previousCheck)&&(!valid||checked<=previousCheck))continue;
   const complete=valid&&current.coverage.some(c=>c.center===(i.listedBy||i.center)&&c.status==='ok');
   const previous=Date.parse(i.dispatchAbsentSince);
   const first=Number.isFinite(previous)&&previous>last&&previous<=checked?previous:null;
