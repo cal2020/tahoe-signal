@@ -12,7 +12,13 @@ const asArray=x=>Array.isArray(x)?x:[];
 const clean=s=>String(s??'').trim();
 const normalized=s=>clean(s).toLowerCase().replace(/[\s_-]/g,'');
 const states={open:'Open',closed:'Closed',closedfortheday:'Closed for day',closedforday:'Closed for day',closedtoday:'Closed for day',closedday:'Closed for day',hold:'Hold',onhold:'Hold',windhold:'Hold',weatherhold:'Hold',mechanicalhold:'Hold',patrolhold:'Hold',windclosure:'Closed',weatherclosure:'Closed',patrolclosure:'Closed',delay:'Delayed',delayed:'Delayed',openingdelayed:'Delayed',delayedopening:'Delayed',anticipatedweatherimpact:'Weather risk',scheduled:'Scheduled',sched:'Scheduled'};
-const status=s=>states[normalized(s)]||(/^sched(?:uled)?\d{1,2}:\d\d(?:am|pm)?$/.test(normalized(s))?'Scheduled':'Unknown');
+// Compare the two public Rose representations by the explicit scheduled
+// time, while keeping the exact raw wording for the selected primary source.
+function roseSchedule(s){
+ const m=clean(s).match(/^(?:SCHED(?:ULED)?|Scheduled to open)\s+(1[0-2]|0?[1-9]):([0-5]\d)\s*([AP]M)$/i);
+ return m?Number(m[1])+':'+m[2]+' '+m[3].toUpperCase():null;
+}
+const status=s=>(roseSchedule(s)?'Scheduled':null)||states[normalized(s)]||(/^sched(?:uled)?\d{1,2}:\d\d(?:am|pm)?$/.test(normalized(s))?'Scheduled':'Unknown');
 const clock=s=>{
  const m=String(s??'').match(/^\/Date\((\d+)\)\/$/);
  if(m){const t=new Date(Number(m[1]));return Number.isFinite(+t)?t.toISOString():null}
@@ -118,7 +124,10 @@ export function compareOperations(raw,app,now=Date.now()){
   }else if(a.terrain!=null)issues.push({kind:'terrain count',state:'not-published-by-source'});
   if(id==='rose'){
    if(!xml||!page)issues.push({kind:'alternate official source',state:'unavailable-or-invalid'});
-   if(xml&&page&&xml.at===page.at)issues.push(...listIssues(xml.lifts,page.lifts,'same-issue official lift sources'));
+   if(xml&&page&&xml.at===page.at){
+    const normalizedSchedules=rows=>rows.map(l=>({...l,rawStatus:roseSchedule(l.rawStatus)||l.rawStatus}));
+    issues.push(...listIssues(normalizedSchedules(xml.lifts),normalizedSchedules(page.lifts),'same-issue official lift sources'));
+   }
    if(page){
     const t=a.terrainListing,expected=page.listing;
     if(t?.source!==rosePage||t.pageIssuedAt!==page.at||t.issuedAt!==null||t.timeUnverified!==true)issues.push({kind:'daily trail list provenance',state:'value-mismatch'});
