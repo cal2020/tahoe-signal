@@ -208,13 +208,20 @@ export function roadSnapshot(bulletins,checkpoints,chp,nevada=null){
    const bulletin=bulletins.find(b=>b.id===road),byway=!bulletin?.failedRefresh&&!bulletin?.stale&&mapFresh(bulletin?.fetchedAt,10)?bulletin.returnReport:null;
    const report=[...(byway?['Caltrans downstream bulletin · '+byway.report]:[]),...chpNotices(incidents),ready?chpOnlyReady:chpOnlyGap].join('\n');
    const status=byway&&restrictionRank[byway.status]>restrictionRank.advisory?byway.status:incidents.length||byway?.status==='advisory'?'advisory':ready?'report':'unavailable';
+   // Archive eastbound listings independently of the legacy westbound
+   // notification fingerprint. Same source poll, no added subscription or
+   // event delivery. Keep omitted tickets prior-only until CHP reconciliation.
+   const eastbound=mapFresh(chp?.retrievedAt,15)?chp.incidents.filter(i=>i.scope==='return'&&i.road===road&&i.direction==='EB'):[];
+   const eastPrior=(chp?.priorIncidents||[]).filter(i=>i.unverified&&i.scope==='return'&&i.road===road&&i.direction==='EB'&&mapFresh(i.lastSeenAt,1440));
+   const eastboundChp={checkedAt:chp?.retrievedAt||null,complete:mapFresh(chp?.retrievedAt,15)&&!chpMissing.length&&!eastPrior.length&&eastbound.length<=30,
+    rows:chpNotices(eastbound).slice(0,30),prior:chpNotices(eastPrior).slice(0,30),truncated:eastbound.length>30||eastPrior.length>30};
    // The legacy return subscription only contains westbound CHP tickets.
    // Keep independent, direction-specific checks for the departure model.
    const blockers=[...(chp?.incidents||[]),...(chp?.priorIncidents||[]).filter(i=>i.unverified)].filter(i=>i.scope==='return'&&i.road===road);
    const directions=byway?.allRegionsChecked&&byway.status==='clear'&&!chpMissing.length?
     ['east','west'].filter(dir=>blockers.every(i=>i.direction===(dir==='east'?'WB':'EB'))):[];
    const tripCheck={directions,chpAt:chp?.retrievedAt||null};
-   roads.push({id:'return:'+road,source:byway?bulletin.source:chpHome,status,fetchedAt:byway?bulletin.fetchedAt:chp.retrievedAt,report,evidence:{tripCheck,chpCovered:ready,chpMissing,unverifiedIncidentIds,incidentIds:incidents.map(i=>i.id),bulletinAt:!bulletin||bulletin.failedRefresh||bulletin.stale||!mapFresh(bulletin.fetchedAt,10)?null:(bulletin.publishedAt||bulletin.fetchedAt),bulletinPublishedAt:byway?(bulletin.publishedAt||null):null,bulletinSource:bulletin?.source||null,bulletinPrimarySource:bulletin?.primarySource||null,bulletinSourceFormat:bulletin?.sourceFormat||null,incomplete:!ready||!byway&&bulletin?.returnReport!==undefined}});
+   roads.push({id:'return:'+road,source:byway?bulletin.source:chpHome,status,fetchedAt:byway?bulletin.fetchedAt:chp.retrievedAt,report,evidence:{tripCheck,eastboundChp,chpCovered:ready,chpMissing,unverifiedIncidentIds,incidentIds:incidents.map(i=>i.id),bulletinAt:!bulletin||bulletin.failedRefresh||bulletin.stale||!mapFresh(bulletin.fetchedAt,10)?null:(bulletin.publishedAt||bulletin.fetchedAt),bulletinPublishedAt:byway?(bulletin.publishedAt||null):null,bulletinSource:bulletin?.source||null,bulletinPrimarySource:bulletin?.primarySource||null,bulletinSourceFormat:bulletin?.sourceFormat||null,incomplete:!ready||!byway&&bulletin?.returnReport!==undefined}});
   }
  }
  // The Nevada SR-88 approach is supplemental evidence, not a seventh
