@@ -26,3 +26,56 @@ test('the public copy points to the main site for email choices and phone notifi
  const app=page({now});await app.settle();app.run('window.tahoePublicCopy=true;'+signedOut);assert.match(el(app,'personalAlertStatus').textContent,/kept on the main Ridgepop site/);assert.equal(el(app,'emailOnMainSite').hidden,false);assert.match(el(app,'personalSignInHelp').textContent,/on the main site, where you can change them/);
  await app.run('restoreDevicePush()');assert.match(el(app,'notifyWatchStatus').textContent,/Home Screen/);assert.match(el(app,'pushActions').innerHTML,/Set up or test phone alerts/);
 });
+
+
+test('trip and rain background watches visibly separate local choices, server registration, checks and pending cancellation',async()=>{
+ const app=page({now});await app.settle();
+ const at=Date.parse(now),trip={kind:'storm-trip',route:'pair:Vallejo|Truckee',direction:'east',duration:180,horizon:6,expires:at+6*3600000};
+ const rain={kind:'rain-break',area:'vallejo',expires:at+6*3600000};
+ app.run('save("stormTripWatches",'+JSON.stringify([trip])+');save("rainBreakWatch",'+JSON.stringify(rain)+');save("pushWatchSyncPending",true);renderStormWatchReceipt();renderRainWatchReceipt()');
+ const tripHtml=()=>el(app,'stormBackgroundStatus').innerHTML,rainHtml=()=>el(app,'stormRainWatchStatus').innerHTML,channels=()=>el(app,'channelRows').innerHTML;
+ assert.match(tripHtml(),/Vallejo → Truckee/);
+ assert.match(tripHtml(),/Entered drive estimate<\/small><b>180 min/);
+ assert.match(tripHtml(),/Comparison horizon<\/small><b>6h/);
+ assert.match(tripHtml(),/Expires<\/small><b>Dec 25, 3:15 PM PT/);
+ assert.match(tripHtml(),/Saved locally · server registration unconfirmed/);
+ assert.match(rainHtml(),/Saved locally · server registration unconfirmed/);
+ assert.doesNotMatch(tripHtml(),/Server registration confirmed/);
+ const response={enabled:true,watchCount:2,stormTrips:[{...trip,lastForecastCheck:new Date(at-60000).toISOString()},{...rain,lastForecastCheck:null}]};
+ app.run('save("pushDeviceKey","synthetic-browser-only");save("pushWatchSyncPending",false);devicePushReceipt('+JSON.stringify(response)+')');
+ assert.match(tripHtml(),/Server registration confirmed/);assert.match(tripHtml(),/Last forecast check Dec 25, 9:14 AM PT/);
+ assert.match(tripHtml(),/Server reply received Dec 25, 9:15 AM PT/);
+ assert.match(rainHtml(),/No forecast check recorded in the last server reply/);
+ assert.match(channels(),/Trip window<\/th>.*?Registered · delivery unverified/);
+ assert.match(channels(),/Vallejo rain break<\/th>/);
+ // Local replacement and cancellation are not confirmation of server state.
+ app.run('save("stormTripWatches",'+JSON.stringify([{...trip,duration:200}])+');save("rainBreakWatch",null);save("pushWatchSyncPending",true);renderStormWatchReceipt();renderRainWatchReceipt()');
+ assert.match(tripHtml(),/200 min/);assert.match(tripHtml(),/Saved locally · server registration unconfirmed/);
+ assert.match(tripHtml(),/Earlier server watches · cancellation or replacement unconfirmed/);
+ assert.match(rainHtml(),/No active local rain-break watch/);assert.match(rainHtml(),/Earlier server watches · cancellation or replacement unconfirmed/);
+ assert.match(channels(),/Trip window<\/th>.*?Change unconfirmed/);
+ assert.match(channels(),/Vallejo rain break<\/th>.*?Change unconfirmed/);
+ // A later matching acknowledgement removes the prior unmatched registrations.
+ app.run('save("pushWatchSyncPending",false);devicePushReceipt('+JSON.stringify({enabled:true,watchCount:1,stormTrips:[{...trip,duration:200,lastForecastCheck:null}]})+')');
+ assert.doesNotMatch(tripHtml(),/Earlier server watches/);assert.doesNotMatch(rainHtml(),/Earlier server watches/);
+ app.run('pushStatusFailed=true;renderStormWatchReceipt();renderRainWatchReceipt()');
+ assert.match(tripHtml(),/Last confirmed registration · current status unverified/);
+ assert.match(tripHtml(),/Earlier registration receipts are shown only as history/);
+ assert.match(channels(),/Trip window<\/th>.*?Last receipt · unverified/);
+ // A negative or malformed disable reply must not make the UI say server removal succeeded.
+ app.run('devicePushRequest=async()=>({enabled:true})');
+ await app.run('disableDevicePush()');
+ assert.equal(app.run('pushEnabled'),true);
+ assert.match(el(app,'notifyWatchStatus').textContent,/Server removal not confirmed/);
+ assert.doesNotMatch(el(app,'notifyWatchStatus').textContent,/Background push turned off/);
+});
+test('background service receipt distinguishes a failed, idle, delayed or invalid-clock cycle from device delivery',async()=>{
+ const app=page({now});await app.settle();const config={configured:true,lastPoll:now,pollState:'idle'};
+ app.run('renderPushServiceStatus('+JSON.stringify(config)+')');
+ assert.match(el(app,'pushServiceStatus').textContent,/no active devices/);
+ assert.match(el(app,'pushServiceStatus').textContent,/Device delivery requires a separate background test/);
+ app.run('renderPushServiceStatus('+JSON.stringify({...config,pollState:'failed',lastPoll:'2026-12-25T17:00:00Z'})+')');
+ assert.match(el(app,'pushServiceStatus').textContent,/last cycle failed · delayed/);
+ app.run('renderPushServiceStatus('+JSON.stringify({...config,lastPoll:'2026-12-25T19:00:00Z'})+')');
+ assert.match(el(app,'pushServiceStatus').textContent,/No valid completed background check reported/);
+});
