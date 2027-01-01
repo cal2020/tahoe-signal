@@ -39,7 +39,7 @@ const brandAssets=JSON.stringify(Object.fromEntries(Object.entries(brandFiles).m
 const labs=fs.readFileSync('labs.html','utf8');
 const buildId=createHash('sha256').update(modules).update(pictures).update(brandAssets).update(labs).update(fs.readFileSync('worker/index.js')).update(page).digest('hex').slice(0,12);
 publishFile('dist/build-id.txt',buildId+'\n');
-const server=modules+'\n'+fs.readFileSync('worker/index.js','utf8').replace(/^import .* from '\.\/.*\.js';\n/gm,'').replace('"__PAGE__"',()=>JSON.stringify(page)).replace('"__BUILD_ID__"',JSON.stringify(buildId)).replace('"__BLOG_PICTURES__"',()=>pictures).replace('"__BRAND_ASSETS__"',()=>brandAssets).replace('"__LABS_PAGE__"',()=>JSON.stringify(labs));
+const server=modules+'\n'+fs.readFileSync('worker/index.js','utf8').replace(/^import .* from '\.\/.*\.js';\n/gm,'').replace('"__PAGE__"',()=>JSON.stringify(page.replaceAll('__RIDGEPOP_APP_BUILD__',buildId))).replace('"__BUILD_ID__"',JSON.stringify(buildId)).replace('"__BLOG_PICTURES__"',()=>pictures).replace('"__BRAND_ASSETS__"',()=>brandAssets).replace('"__LABS_PAGE__"',()=>JSON.stringify(labs));
 publishFile('dist/server/index.js',server);
 publishFile('dist/.openai/hosting.json',fs.readFileSync('.openai/hosting.json'));
 console.log('Built Ridgepop Worker '+buildId);
