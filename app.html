@@ -4023,11 +4023,13 @@ function replanMarkup(){
  return '<p><strong>Parked at '+esc(liftAreas[c.area]+' · '+accessMap(c.area).bases[c.base])+'</strong> · '+esc(c.day)+' · '+esc(c.lot)+' · '+esc(c.party>=4?'4+ people':'1 to 3 people')+' · '+esc(dayPlanLevels[c.skill])+'. Original pass: '+esc(confirmations[c.pass])+'. Original parking: '+esc(confirmations[c.parking])+'.'+(c.originalExit?' Original car deadline '+esc(tripArrivalLabel(c.originalExit))+'.':'')+'</p><button type="button" class="btn light" data-replan-capture>Replace with current parked base</button><div class="ski-compare-common">'+input('decision','Decision time · PT','time',replan.decision)+input('spent','Time already spent · min (if no captured departure)','number',replan.spent)+input('exit','Hard car deadline · PT','time',replan.exit)+'</div><small>All times refer to the captured date; elapsed time is modeled from the captured departure when entered. The deadline can be made earlier, not later than the captured deadline. Use the actual lot, confirm return and enter 0 only when a delay does not apply. A future timing estimate is not an opening forecast.</small><div class="ski-compare-options"><fieldset><legend>Wait</legend>'+select('preferred','Preferred lift',replanLiftOptions(c),replan.preferred)+times('wait')+'</fieldset><fieldset><legend>Local fallback</legend>'+select('zone','Mapped fallback zone',replanZoneOptions(c),replan.zone)+select('shelter','Shelter, suitability and return checked by me',confirmations,replan.shelter)+times('local')+'</fieldset><fieldset><legend>Switch resort</legend>'+select('alt','Alternate mountain / base',replanAltOptions(c),replan.alt)+select('altShore','Shore for the alternate drive',{'':'Choose actual shore if crossing lake',emerald:'West Shore · Emerald Bay',incline:'East Shore · Incline Village'},replan.altShore)+select('altPass','Alternate pass or ticket valid',confirmations,replan.altPass)+select('altLot','Alternate parking arranged',confirmations,replan.altLot)+select('altRoute','Actual road and return route checked',confirmations,replan.altRoute)+times('switch')+'</fieldset></div><div id="replanResults">'+replanResults()+'</div>';
 }
 function replanPanel(){return '<details class="trip-leave ski-compare parked-replan" data-refresh-anchor="parked-replan"><summary>Replan after parking</summary><div id="replanFields">'+replanMarkup()+'</div></details>';}
-function syncReplan(root,rebuild=false){
+function syncReplan(root,rebuild=false,changedKey=""){
  const form=root.querySelector?.('#replanFields');if(!form)return;
  if(rebuild||!!form.querySelector?.('[data-replan="decision"]')!==!!replan.context)form.innerHTML=replanMarkup();
  for(const el of form.querySelectorAll('[data-replan]')){
-  if(document.activeElement===el)continue;
+  // Preserve an active edit during background refresh, but an explicit alternate/shore/zone change must discard invalidated fields even if a dependent control retained focus.
+  const name=el.dataset.replan,reset=changedKey==='alt'&&(name.startsWith('switch:')||['altShore','altPass','altLot','altRoute'].includes(name))||changedKey==='altShore'&&['altRoute','switch:drive','switch:delay'].includes(name)||changedKey==='zone'&&name==='shelter';
+  if(document.activeElement===el&&!reset)continue;
   if(el.dataset.replan==='altShore'){const applicable=!!replan.alt&&crossLakeShore(replan.context.area,replan.alt.split(':')[0]);el.disabled=!applicable;el.closest('label').hidden=!applicable;}
   const [slot,key]=el.dataset.replan.split(':'),v=key?replan[slot][key]:replan[slot];
   if(el.value!==v)el.value=v;
@@ -4535,7 +4537,7 @@ function renderPlanWorkspace(requested){
    tripWorkspaceChange('origin',e.target.value);renderPlanWorkspace();
   };
   root.onchange=e=>{if(e.target.dataset.replan){
-   const key=e.target.dataset.replan;if(!replanChange(key,e.target.value)){const [slot,field]=key.split(':');e.target.value=field?replan[slot][field]:replan[slot];toast('Invalid replan entry; retained previous value.');}syncReplan(root);return;
+   const key=e.target.dataset.replan;if(!replanChange(key,e.target.value)){const [slot,field]=key.split(':');e.target.value=field?replan[slot][field]:replan[slot];toast('Invalid replan entry; retained previous value.');}syncReplan(root,false,key);return;
   }if(e.target.dataset.skiCompare){
    if(!skiCompareChange(e.target.dataset.skiCompare,e.target.value)){
     skiCompareChange(e.target.dataset.skiCompare,'');e.target.value='';toast('Invalid comparison entry cleared.');
