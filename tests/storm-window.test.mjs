@@ -275,8 +275,8 @@ test('missing 511 segments do not hide independent, direction-matched events or 
  assert.match(data.south,/Closure notice.*Washoe Valley.*All lanes closed.*S\/B CLOSED.*Passage unverified/);
  assert.match(data.south,/No verified segment listing/);
  assert.doesNotMatch(data.north,/All lanes closed|S\/B CLOSED/);
- assert.doesNotMatch(data.failed,/All lanes closed|S\/B CLOSED/);
- assert.match(data.signOnly,/S\/B CLOSED/);assert.doesNotMatch(data.signOnly,/All lanes closed/);
+ assert.match(data.failed,/Earlier closure listing.*Current impact unknown.*All lanes closed/);assert.doesNotMatch(data.failed,/Closure notice|S\/B CLOSED/);
+ assert.match(data.signOnly,/S\/B CLOSED/);assert.match(data.signOnly,/Earlier closure listing.*Current impact unknown.*All lanes closed/);assert.doesNotMatch(data.signOnly,/Closure notice/);
  assert.match(data.planned.split('</summary>')[0],/Planned closure.*not confirmed active/);
  assert.match(data.elapsed,/Scheduled closure start passed.*current passage unverified/);
  assert.doesNotMatch(data.elapsed,/Closure notice/);
@@ -326,8 +326,10 @@ test('Reno and Carson City presets scope Nevada evidence to the same direction a
  })()`));
  assert.match(journeys[0].east,/Truckee → Reno.*Eastbound/);assert.match(journeys[0].west,/Reno → Truckee.*Westbound/);
  assert.match(journeys[1].east,/South Lake Tahoe → Carson City.*Eastbound/);assert.match(journeys[1].west,/Carson City → South Lake Tahoe.*Westbound/);
- for(const {east,west} of journeys){
-  assert.match(east,/Closure notice.*East checkpoint.*E\/B CLOSED/);assert.doesNotMatch(east,/West checkpoint|Chains Required/);
+ for(const [i,{east,west}] of journeys.entries()){
+  if(i===0)assert.match(east,/Closure notice.*East checkpoint.*E\/B CLOSED/);
+  else {assert.match(east,/E\/B CLOSED.*Possible blockage · location unverified/);assert.match(east,/Location relative to leg unverified · Closure notice · Eastbound · East checkpoint/)}
+  assert.doesNotMatch(east,/West checkpoint|Chains Required/);
   assert.match(west,/West checkpoint · Chains Required/);assert.doesNotMatch(west,/East checkpoint|E\/B CLOSED/);
  }
 });
@@ -425,4 +427,53 @@ test('road evidence is ordered from actual departure to arrival including Nevada
  assert.match(data.carson.at(-1),/South Lake Tahoe → Carson City/);
  assert.match(data.pair[0],/Reno → Truckee/);assert.match(data.pair.at(-1),/Truckee → Tahoe City/);
  assert.match(data.reverse[0],/Tahoe City → Truckee/);assert.match(data.reverse.at(-1),/Truckee → Reno/);
+});
+
+test('Nevada trips retain direction-scoped earlier closure and conflicting vehicle reports without confirming current blockage',()=>{
+ const p=page({now:new Date(now).toISOString()});
+ const r=plain(p.run(`(()=>{
+ const stamp=new Date(Date.now()).toISOString(),old=new Date(Date.now()-8*3600000).toISOString();
+ const event={id:'346983',location:'Gold Ranch Rd',direction:'West',fullClosure:true,vehicleScopeConflict:true,laneConflict:true,passageUnverified:true,lanes:'All lanes blocked',description:'Road closed to all trucks; all lanes blocked.',observedAt:old,stale:true,source:'https://www.nvroads.com/map#Closure-346983'};
+ const g={route:'I-80',segments:[],incidentsAt:stamp,incidents:[event],previousIncidents:[]};
+ supplementalState.nevada={data:{retrievedAt:stamp,groups:[g]}};
+ const render=(a,b)=>{const x=stormPairRoute(a,b);return stormJourneyRoadMarkup(x.route,x.direction)};
+ const west=render('Reno','Truckee'),east=render('Truckee','Reno');
+ g.incidents=[];g.previousIncidents=[event];
+ const absent=render('Reno','Truckee');
+ g.previousIncidents=[];g.incidents=[{...event,observedAt:stamp,stale:false}];
+ const current=render('Reno','Truckee');
+ return {west,east,absent,current};
+ })()`));
+ for(const html of [r.west,r.absent]){
+  assert.match(html,/Earlier closure listing · Westbound · Gold Ranch Rd.*vehicle\/lane scope disputed · Current impact unknown/);
+  assert.match(html,/Conflicting lane\/vehicle reports: treat the more restrictive blockage as the travel constraint/);
+  assert.match(html,/https:\/\/www.nvroads.com\/map#Closure-346983/);
+  assert.doesNotMatch(html,/Closure notice/);
+ }
+ assert.doesNotMatch(r.east,/Gold Ranch Rd/);
+ assert.match(r.current,/Closure notice.*Gold Ranch Rd.*Lane\/vehicle reports differ/);
+ assert.doesNotMatch(r.current,/Earlier closure listing/);
+});
+
+test('Nevada selected US-50 and SR-28 stretches use official named bounds and retain uncertain town boundaries',()=>{
+ const p=page({now:new Date(now).toISOString()});
+ const r=plain(p.run(`(()=>{
+ const stamp=new Date(Date.now()).toISOString();
+ const row=(segment,status='Road Closed')=>({segment,status,observedAt:stamp,sourceStale:false});
+ const h={route:'US-50',segments:[row('From California border to Glenbrook, Nevada'),row('From Glenbrook, Nevada to SR-28'),row('From SR-28 to Carson City line','Chains Required'),row('From Carson City line to Mile Marker CC-1')],incidentsAt:stamp,incidents:[]};
+ const s={route:'SR-28',segments:[row('From US-50 to Secret Harbor Chain Up Area'),row('From Secret Harbor Chain Up Area to Memorial Point Scenic Overlook'),row('From Memorial Point Scenic Overlook to SR-431 (Mt. Rose Hwy)','Chains Required'),row('From SR-431 (Mt. Rose Hwy) to Crystal Bay, Nevada')],incidentsAt:stamp,incidents:[]};
+ supplementalState.nevada={data:{retrievedAt:stamp,groups:[h,s]}};
+ const render=(a,b)=>{const x=stormPairRoute(a,b);return stormJourneyRoadMarkup(x.route,x.direction)};
+ return {west:render('Spooner Junction','South Lake Tahoe'),east:render('Spooner Junction','Carson City'),north:render('Crystal Bay','Incline Village'),reverse:render('Incline Village','Crystal Bay')};
+ })()`));
+ assert.doesNotMatch(r.east,/From California border to Glenbrook/);
+ assert.match(r.east,/Location relative to leg unverified · Direction not stated · From Glenbrook, Nevada to SR-28/);
+ assert.match(r.east,/Possible blockage · location unverified/);
+ assert.doesNotMatch(r.west,/From Carson City line to Mile Marker CC-1/);
+ assert.match(r.west,/From California border to Glenbrook, Nevada/);
+ for(const html of [r.north,r.reverse]){
+  assert.doesNotMatch(html,/From US-50 to Secret Harbor Chain Up Area/);
+  assert.match(html,/Location relative to leg unverified · Direction not stated · From Memorial Point Scenic Overlook/);
+  assert.match(html,/Passage unverified/);
+ }
 });
