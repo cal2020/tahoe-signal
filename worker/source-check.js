@@ -29,7 +29,7 @@ export function roseReportTransport(load,defaultTimeout){
 // Consumers get the real response observation clock, never the time at which
 // another consumer reused the bytes. No failed or expired read is made current.
 const sharedResortFailureReceipt=Symbol("resort source failure receipt");
-export function createSharedResortReader(load,{now=Date.now,ttl=30000,failureTtl=2000,maxEntries=8}={}){
+export function createSharedResortReader(load,{now=Date.now,ttl=30000,failureTtl=2000,maxEntries=8,retryLoad=null}={}){
  const entries=new Map();
  return function read(url){
   const instant=now(),existing=entries.get(url);
@@ -39,15 +39,24 @@ export function createSharedResortReader(load,{now=Date.now,ttl=30000,failureTtl
   // Keep the cache bounded without evicting an in-flight source read.
   if(entries.size>=maxEntries){const key=[...entries].find(([,e])=>!e.pending)?.[0];if(key!==undefined)entries.delete(key)}
   const entry={pending:true,expires:Infinity,promise:null};
-  entry.promise=Promise.resolve().then(()=>load(url)).then(text=>{
+  let retry=null;
+  entry.promise=Promise.resolve().then(()=>load(url)).catch(error=>{
+   const {httpStatus}=sourceTransportFailure(error);
+   // Only retry a transient server reply on the same URL, with the caller's
+   // shorter timeout. Authentication, rate-limit, invalid bodies, timeouts
+   // and other failures retain their original classification.
+   if(!retryLoad||![502,503,504,520].includes(httpStatus))throw error;
+   retry={attempts:2,initialHttpStatus:httpStatus,recovered:false};
+   return Promise.resolve().then(()=>retryLoad(url)).then(text=>{retry.recovered=true;return text});
+  }).then(text=>{
    if(typeof text!=='string')throw Error('Invalid resort response');
    const observedAt=new Date(now()).toISOString();
    entry.expires=now()+ttl;
-   return {text,observedAt};
+   return {text,observedAt,...(retry?{retry}:{})};
   }).catch(error=>{
    entry.expires=now()+failureTtl;
    // Preserve the failed request clock even when another consumer joins/reuses it.
-   const failure=Error("Resort source unavailable");failure[sharedResortFailureReceipt]={state:"source-unavailable",checkedAt:new Date(now()).toISOString(),...sourceTransportFailure(error)};throw failure;
+   const failure=Error("Resort source unavailable");failure[sharedResortFailureReceipt]={state:"source-unavailable",checkedAt:new Date(now()).toISOString(),...sourceTransportFailure(error),...(retry?{retry:{...retry,recovered:false}}:{})};throw failure;
   }).finally(()=>{entry.pending=false});
   if(entries.size<maxEntries)entries.set(url,entry);
   return entry.promise;
@@ -66,6 +75,6 @@ export async function readResortReport(read,parse,clock=Date.now){
  }catch(error){return {ok:false,check:error?.[sharedResortFailureReceipt]||{state:'source-unavailable',checkedAt:new Date(clock()).toISOString(),...sourceTransportFailure(error)}}}
  try{
   const report=parse(receipt.text);
-  return {ok:true,report,observedAt:receipt.observedAt,check:{state:'report-read',checkedAt:receipt.observedAt}};
- }catch{return {ok:false,check:{state:'report-invalid',checkedAt:receipt.observedAt}}}
+  return {ok:true,report,observedAt:receipt.observedAt,check:{state:'report-read',checkedAt:receipt.observedAt,...(receipt.retry?{retry:receipt.retry}:{})}};
+ }catch{return {ok:false,check:{state:'report-invalid',checkedAt:receipt.observedAt,...(receipt.retry?{retry:receipt.retry}:{})}}}
 }

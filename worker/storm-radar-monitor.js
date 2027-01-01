@@ -72,19 +72,50 @@ export async function publicRadarDecodePNG(buffer){
  }}
  return {mask,transparent:pixels.some((v,i)=>i%4===3&&v===0)};
 }
-async function publicRadarFrame(at,now,fetcher){
+// Retry a transient server failure at most once in a whole capture. Never
+// change the tile URL/time, retry an access denial, or construct a partial mosaic.
+const radarTransient=new Set([502,503,504]);
+async function publicRadarFrame(at,now,fetcher,budget){
  const mask=new Uint8Array(publicRadarSize**2);
- const settled=await Promise.allSettled([0,1,2,3].map(async i=>{
-  const x=i%2,y=Math.floor(i/2),target=stormRadarTileTarget('https://ridgepop.com/api/storm-radar-tile?at='+at+'&x='+(40+x)+'&y='+(98+y),now);if(!target)throw Error('Invalid tile time');
-  const r=await fetcher(target,{redirect:'manual',signal:AbortSignal.timeout(12000),headers:{Accept:'image/png'}});
-  if(!r.ok||!/^image\/png/i.test(r.headers.get('content-type')||'')||Number(r.headers.get('content-length')||0)>1048576)throw Error('Unavailable tile');
-  return {x,y,...await publicRadarDecodePNG(await r.arrayBuffer())}
- }));
- if(settled.some(t=>t.status!=='fulfilled'))throw Error('Unavailable frame tile');
- const tiles=settled.map(t=>t.value);
- if(!tiles.some(t=>t.transparent))throw Error('Radar transparency unverified');
- for(const t of tiles)for(let j=0;j<256;j++)mask.set(t.mask.subarray(j*256,j*256+256),(t.y*256+j)*publicRadarSize+t.x*256);
- return {at,mask};
+ const tile=async i=>{
+  const x=i%2,y=Math.floor(i/2),column=40+x,row=98+y;
+  const target=stormRadarTileTarget('https://ridgepop.com/api/storm-radar-tile?at='+at+'&x='+column+'&y='+row,now);
+  const details={x:column,y:row,attempts:0};
+  const read=async()=>{
+   details.attempts++;
+   if(!target)return {state:'invalid-tile-time'};
+   let r;
+   try{r=await fetcher(target,{redirect:'manual',signal:AbortSignal.timeout(12000),headers:{Accept:'image/png'}})}
+   catch(e){return {state:e?.name==='TimeoutError'?'timeout':e?.name==='AbortError'?'aborted':'transport-error'}}
+   if(!r.ok)return {state:'http-error',httpStatus:r.status};
+   if(!/^image\/png(?:;|$)/i.test(r.headers.get('content-type')||''))return {state:'invalid-content-type'};
+   if(Number(r.headers.get('content-length')||0)>1048576)return {state:'oversized-tile'};
+   try{
+    const bytes=await r.arrayBuffer(),decoded=await publicRadarDecodePNG(bytes);
+    const sha256=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),v=>v.toString(16).padStart(2,'0')).join('');
+    return {state:'read',...decoded,sha256};
+   }
+   catch{return {state:'invalid-png'}}
+  };
+  return {x,y,details,read,result:await read()};
+ };
+ // Settle all first attempts before deciding whether retry is permissible.
+ // A 401/403/429 anywhere in the frame suppresses any further source requests.
+ const tiles=await Promise.all([0,1,2,3].map(tile));
+ const denied=tiles.some(t=>t.result.state==='http-error'&&[401,403,429].includes(t.result.httpStatus));
+ if(!denied&&budget.remaining>0){
+  const failed=tiles.filter(t=>t.result.state==='http-error'&&radarTransient.has(t.result.httpStatus));
+  for(const t of failed.slice(0,budget.remaining)){
+   budget.remaining--;
+   t.details.initialHttpStatus=t.result.httpStatus;t.result=await t.read();
+   if(t.result.state==='http-error'&&[401,403,429].includes(t.result.httpStatus))break;
+  }
+ }
+ const details={at,state:'complete',tiles:tiles.map(t=>({...t.details,state:t.result.state,...(t.result.httpStatus?{httpStatus:t.result.httpStatus}:{}),...(t.result.sha256?{sha256:t.result.sha256}:{}),...(t.details.attempts===2?{recovered:t.result.state==='read'}:{})}))};
+ if(tiles.some(t=>t.result.state!=='read')){details.state='incomplete';return {details,frame:null}}
+ if(!tiles.some(t=>t.result.transparent)){details.state='transparency-unverified';return {details,frame:null}}
+ for(const t of tiles)for(let j=0;j<256;j++)mask.set(t.result.mask.subarray(j*256,j*256+256),(t.y*256+j)*publicRadarSize+t.x*256);
+ return {details,frame:{at,mask}};
 }
 function publicRadarObserved(frame){
  const x=Math.round(publicRadarPoint.x),y=Math.round(publicRadarPoint.y);let n=0,echo=0;
@@ -112,13 +143,29 @@ async function publicRadarTrack(db,frames,receipt,now){
  for(let i=0;i<updates.length;i+=50)await db.batch(updates.slice(i,i+50));
 }
 const radarHealthSchema="CREATE TABLE IF NOT EXISTS storm_radar_health(id TEXT PRIMARY KEY, checked INTEGER NOT NULL, state TEXT NOT NULL, frame INTEGER)";
+const radarHealthDetailSchema="CREATE TABLE IF NOT EXISTS storm_radar_health_detail(id TEXT PRIMARY KEY, checked INTEGER NOT NULL, payload TEXT NOT NULL)";
 async function radarHealth(db,checked,result){
- try{if(db){await db.prepare(radarHealthSchema).bind().run();await db.prepare("INSERT INTO storm_radar_health(id,checked,state,frame) VALUES('vallejo',?,?,?) ON CONFLICT(id) DO UPDATE SET checked=excluded.checked,state=excluded.state,frame=excluded.frame WHERE excluded.checked>=storm_radar_health.checked").bind(checked,result.state,result.at??null).run()}}catch{}
+ try{if(db){
+  await db.prepare(radarHealthSchema).bind().run();
+  await db.prepare(radarHealthDetailSchema).bind().run();
+  await db.batch([
+   db.prepare("INSERT INTO storm_radar_health(id,checked,state,frame) VALUES('vallejo',?,?,?) ON CONFLICT(id) DO UPDATE SET checked=excluded.checked,state=excluded.state,frame=excluded.frame WHERE excluded.checked>=storm_radar_health.checked").bind(checked,result.state,result.at??null),
+   db.prepare("INSERT INTO storm_radar_health_detail(id,checked,payload) VALUES('vallejo',?,?) ON CONFLICT(id) DO UPDATE SET checked=excluded.checked,payload=excluded.payload WHERE excluded.checked>=storm_radar_health_detail.checked").bind(checked,JSON.stringify(result.tileCheck??null))
+  ]);
+ }}catch{}
  return result;
 }
 export async function readPublicRadarHealth(db){
  if(!db)return {state:'storage-unavailable'};
- try{return await db.prepare("SELECT checked,state,frame FROM storm_radar_health WHERE id='vallejo'").bind().first()||{state:'not-yet-checked'}}catch(e){return {state:/no such table/i.test(String(e))?'not-yet-checked':'storage-unavailable'}}
+ try{
+  const health=await db.prepare("SELECT checked,state,frame FROM storm_radar_health WHERE id='vallejo'").bind().first();
+  if(!health)return {state:'not-yet-checked'};
+  try{
+   const detail=await db.prepare("SELECT checked,payload FROM storm_radar_health_detail WHERE id='vallejo'").bind().first();
+   if(detail?.checked===health.checked){const tileCheck=JSON.parse(detail.payload);if(tileCheck)return {...health,tileCheck}}
+  }catch{}
+  return health;
+ }catch(e){return {state:/no such table/i.test(String(e))?'not-yet-checked':'storage-unavailable'}}
 }
 export async function capturePublicRadar(db,read,now=Date.now(),fetcher=fetch){
  let latest;
@@ -126,16 +173,20 @@ export async function capturePublicRadar(db,read,now=Date.now(),fetcher=fetch){
  if(!Number.isFinite(latest)||latest>now+publicRadarMinute||now-latest>12*publicRadarMinute)return radarHealth(db,now,{state:'metadata-stale',windows:[]});
  const at=Math.floor(latest/(2*publicRadarMinute))*2*publicRadarMinute;
  // The Worker permits six simultaneous requests awaiting headers. Read one
- // four-tile frame at a time so a 12-request burst cannot consume its own
- // timeout while queued. Settle each frame before issuing a later one.
- const frames=[];try{for(const t of [at-20*publicRadarMinute,at-10*publicRadarMinute,at])frames.push(await publicRadarFrame(t,now,fetcher))}catch{return radarHealth(db,now,{state:'tiles-unavailable',windows:[]})}
+ // four-tile frame at a time and allow one additional exact transient retry.
+ const frames=[],checks=[],budget={remaining:1},tileCheck={metadataAt:latest,requestedFrames:3,frames:checks,completeFrames:0,retryBudget:1};
+ for(const t of [at-20*publicRadarMinute,at-10*publicRadarMinute,at]){
+  const result=await publicRadarFrame(t,now,fetcher,budget);checks.push(result.details);
+  if(!result.frame)return radarHealth(db,now,{state:'tiles-unavailable',windows:[],tileCheck});
+  frames.push(result.frame);tileCheck.completeFrames++;
+ }
  const receipt=publicRadarProject(frames,publicRadarSize,publicRadarSize,publicRadarPoint,now);
  let skill='recorded';try{await publicRadarTrack(db,frames,receipt,now)}catch{skill='storage-unavailable'}
- return radarHealth(db,now,receipt?{state:skill==='recorded'?'reported':skill,at:receipt.at,windows:receipt.windows,motion:receipt.motion}:{state:skill==='recorded'?'abstained':skill,at,windows:[]});
+ return radarHealth(db,now,receipt?{state:skill==='recorded'?'reported':skill,at:receipt.at,windows:receipt.windows,motion:receipt.motion,tileCheck}:{state:skill==='recorded'?'abstained':skill,at,windows:[],tileCheck});
 }
 export async function readPublicRadarSkill(db,now=Date.now()){
  if(!db)return [];
- try{return (await db.prepare("SELECT lead,COUNT(*) AS captured,SUM(CASE WHEN state='matched' THEN 1 ELSE 0 END) AS matched,SUM(CASE WHEN state='matched' AND actual=predicted THEN 1 ELSE 0 END) AS correct,SUM(CASE WHEN state='matched' AND predicted='no-echo' THEN 1 ELSE 0 END) AS predicted_dry,SUM(CASE WHEN state='matched' AND predicted='no-echo' AND actual='echo' THEN 1 ELSE 0 END) AS false_dry,SUM(CASE WHEN state='abstained' THEN 1 ELSE 0 END) AS abstained,SUM(CASE WHEN state='missing' THEN 1 ELSE 0 END) AS missing FROM storm_radar_skill WHERE issued>=? GROUP BY lead ORDER BY lead").bind(now-30*86400000).all()).results||[]}catch{return []}
+ try{return (await db.prepare("SELECT lead,COUNT(*) AS captured,SUM(CASE WHEN state='pending' THEN 1 ELSE 0 END) AS pending,SUM(CASE WHEN state='matched' THEN 1 ELSE 0 END) AS matched,SUM(CASE WHEN state='matched' AND actual=predicted THEN 1 ELSE 0 END) AS correct,SUM(CASE WHEN state='matched' AND predicted='no-echo' THEN 1 ELSE 0 END) AS predicted_dry,SUM(CASE WHEN state='matched' AND predicted='no-echo' AND actual='echo' THEN 1 ELSE 0 END) AS false_dry,SUM(CASE WHEN state='abstained' THEN 1 ELSE 0 END) AS abstained,SUM(CASE WHEN state='missing' THEN 1 ELSE 0 END) AS missing FROM storm_radar_skill WHERE issued>=? GROUP BY lead ORDER BY lead").bind(now-30*86400000).all()).results||[]}catch{return []}
 }
 export function normalizeRainWatch(w,now=Date.now()){
  if(w.area!=='vallejo'||!Number.isSafeInteger(w.expires)||w.expires>now+24*3600000+60000)throw Error('Invalid public rain watch');

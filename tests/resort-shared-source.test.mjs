@@ -51,3 +51,14 @@ test('reused or older raw receipt cannot retime durable lift state or establish 
  const view=(await resortStatus({DB})).resorts.find(x=>x.id==='heavenly');
  assert.equal(view.liftObservedAt,at(1000));assert.equal(view.lifts.observedAt,at(1000));assert.equal(view.lifts.lifts[0].status,original.lifts[0].status);assert.equal(DB.sql.prepare('SELECT COUNT(*) n FROM email_outbox').get().n,0);
 });
+
+test('one same-resource transient retry is shared by consumers, with actual observation time and bounded diagnostics',async()=>{
+ let n=when,calls=0,retries=0;const reader=createSharedResortReader(async u=>{assert.equal(u,url);calls++;throw Error('Source returned 520')},{now:()=>n,retryLoad:async u=>{assert.equal(u,url);retries++;n+=3000;return body}});
+ const [a,b]=await Promise.all([readResortReport(()=>reader(url),()=>({}),()=>n),readResortReport(()=>reader(url),()=>({}),()=>n)]);
+ assert.equal(calls,1);assert.equal(retries,1);assert.equal(a.observedAt,at(3000));assert.deepEqual(a,b);
+ assert.deepEqual(a.check.retry,{attempts:2,initialHttpStatus:520,recovered:true});
+ let denied=0;const deny=createSharedResortReader(async()=>{throw Error('Source returned 429')},{retryLoad:async()=>{denied++;return body}});
+ assert.equal((await readResortReport(()=>deny(url),()=>({}))).check.httpStatus,429);assert.equal(denied,0);
+ const fail=createSharedResortReader(async()=>{throw Error('Source returned 502')},{retryLoad:async()=>{throw Error('Source returned 503')}});
+ const bad=await readResortReport(()=>fail(url),()=>({}));assert.equal(bad.check.httpStatus,503);assert.deepEqual(bad.check.retry,{attempts:2,initialHttpStatus:502,recovered:false});
+});
