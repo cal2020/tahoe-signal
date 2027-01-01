@@ -189,6 +189,15 @@ test('GET route is public and read-only, alternatives route to existing views',a
   return Response.json(body);
  });
  const current=await call('/api/storm-brief');assert.equal(current.status,200);assert.match(current.headers.get('Cache-Control'),/public, max-age=120/);
+ const currentData=await current.json();assert.equal(currentData.avalancheCenter.listing,'unverified','independent source unavailable does not invalidate direct NWS cache');
+ const activeFetch=globalThis.fetch;
+ t.mock.method(globalThis,'fetch',async url=>{
+  if(url!=='https://api.avalanche.org/v2/public/products/map-layer/SAC')return activeFetch(url);
+  return Response.json({type:'FeatureCollection',features:[{type:'Feature',id:2458,geometry:{type:'Polygon',coordinates:[[[-121,38],[-119,38],[-119,40],[-121,40],[-121,38]]]},properties:{center_id:'SAC',center:'Sierra Avalanche Center',name:'Central Sierra Nevada',timezone:'America/Los_Angeles',danger_level:4,danger:'high',start_date:new Date(Date.now()-60000).toISOString(),end_date:new Date(Date.now()+60000).toISOString(),warning:{product:null}}}]});
+ });
+ const ending=await call('/api/storm-brief');assert.equal(ending.status,200);assert.equal(ending.headers.get('Cache-Control'),'no-store','active regional rating expires before the ordinary NWS cache duration');
+ assert.equal((await ending.json()).avalancheCenter.rating.state,'current');
+
  const data=await res.json();assert.equal(data.reports.length,6);assert.equal(data.discussions.length,3);
  for(const [link,dest] of [['/weather','weather'],['/storms','weather'],['/today','overview'],['/plan','plan'],['/more','more']]){
   assert.equal((await call(link)).headers.get('Location'),'https://example.org/#'+dest);
