@@ -1061,3 +1061,51 @@ test('the public list guard also shares denial between on-demand signs and road 
  for(const g of [...d.groups,d.approach88]){assert.equal(g.signs.unavailable,true);assert.equal(g.signs.accessBlocked.httpStatus,status)}
  assert.ok(other.some(path=>path.startsWith('/alerts')));
 });
+
+test('shared Nevada public access cooldown retains first denial and suppresses later foreground and hourly network requests',async()=>{
+ const {createNVPublicCooldown,fetchHourlyRoadSigns,hourlyRoadSigns}=await import('../worker/road-evidence.js');
+ let clock=now;
+ const cooldown=createNVPublicCooldown(()=>clock);
+ const calls=[],other=[];
+ const read=async url=>{const u=new URL(url);if(u.pathname.startsWith('/List/GetData/')){calls.push(u);const e=Error('Source returned 429');e.retryAfter='7200';throw e}other.push(u.pathname);return {features:[]}};
+ const d=await fetchNVEvidence(read,null,clock,null,read,cooldown);
+ assert.equal(calls.length,3);assert.equal(d.coverage.publicLists.requests,3);
+ assert.ok(calls.every(u=>u.hostname==='www.nvroads.com'));
+ const denial=d.coverage.publicLists.accessBlocked;
+ assert.equal(denial.httpStatus,429);assert.equal(denial.checkedAt,new Date(now).toISOString());
+ assert.equal(denial.retryAt,new Date(now+7200000).toISOString());
+ clock+=60000;
+ const follow=await fetchNVEvidence(read,null,clock,null,read,cooldown);
+ assert.equal(calls.length,3);assert.equal(follow.coverage.publicLists.requests,0);
+ assert.equal(follow.coverage.publicLists.accessBlocked.checkedAt,denial.checkedAt);
+ assert.ok(other.filter(path=>path.startsWith('/alerts')).length>=2);
+ const hour=await fetchHourlyRoadSigns(read,()=>clock,cooldown);
+ assert.equal(calls.length,3);
+ assert.ok(hour.every(g=>g.unavailable&&g.attempts===0&&g.accessBlocked.checkedAt===denial.checkedAt));
+ const recorded=hourlyRoadSigns(hour,new Date(clock).toISOString());
+ assert.ok(recorded.every(g=>g.unavailable&&g.accessBlocked.retryAt===denial.retryAt));
+ const app=page({now:new Date(clock).toISOString()});await app.settle();
+ const g=follow.groups[0];
+ const markup=app.run('nvEvidenceMarkup('+JSON.stringify(g)+',false)');
+ assert.match(markup,/access paused after rate limit/);assert.match(markup,/Retry not before/);
+ const hourly=app.run('wxHourlyRoadSigns('+JSON.stringify({roadSigns:recorded,checkedAt:new Date(clock).toISOString()})+',true)');
+ assert.match(hourly,/Retry not before/);assert.match(hourly,/0\/7 lists checked/);
+ clock=Date.parse(denial.retryAt)+1;
+ const recovered=await fetchHourlyRoadSigns(async url=>{calls.push(new URL(url));return {recordsFiltered:0,data:[]}},()=>clock,cooldown);
+ assert.equal(calls.length,12);assert.ok(recovered.every(g=>!g.unavailable&&!g.accessBlocked));assert.equal(cooldown.blocked(),null);
+});
+test('Nevada cooldown limits parallel requests and honors longer concurrent provider pauses without rewriting first denial time',async()=>{
+ const {createNVPublicCooldown}=await import('../worker/road-evidence.js');
+ let clock=now,active=0,max=0;const cooldown=createNVPublicCooldown(()=>clock);
+ let release;const gate=new Promise(r=>{release=r});
+ const jobs=Array.from({length:12},()=>cooldown.run(async()=>{active++;max=Math.max(max,active);await gate;active--}));
+ await Promise.resolve();assert.equal(active,3);release();await Promise.all(jobs);assert.equal(max,3);assert.equal(active,0);
+ const first=cooldown.deny({httpStatus:403},'bad');
+ assert.equal(first.retryAt,new Date(now+1800000).toISOString());
+ clock+=1000;
+ const next=cooldown.deny({httpStatus:429},new Date(now+10800000).toUTCString());
+ assert.equal(next.checkedAt,new Date(now).toISOString());assert.equal(next.retryAt,new Date(now+10800000).toISOString());
+ cooldown.deny({httpStatus:451},'0');
+ assert.equal(cooldown.blocked().retryAt,new Date(clock+21600000).toISOString());
+ clock=Date.parse(cooldown.blocked().retryAt);assert.equal(cooldown.blocked(),null);
+});

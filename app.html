@@ -2174,6 +2174,7 @@ function nvRecentNotices(group,failed){
 function nvPublicAccessText(block){
  const status=block?.httpStatus;
  if(![401,403,429,451].includes(status))return '';
+ if(Number.isFinite(Date.parse(block?.checkedAt))&&Number.isFinite(Date.parse(block?.retryAt))&&Date.parse(block.retryAt)>Date.parse(block.checkedAt))return 'Nevada 511 public list access paused after '+(status===429?'rate limit':'denial')+' (HTTP '+status+') at '+dateTime(block.checkedAt)+'. Retry not before '+dateTime(block.retryAt)+'.';
  return status===429?'Nevada 511 rate-limited this check (HTTP 429). Further public list requests paused.':'Nevada 511 denied this check (HTTP '+status+'). Further public list requests paused.';
 }
 function signMarkup(g,failed){
@@ -8466,7 +8467,7 @@ function wxHourlyRoadSigns(h,age){
  const message=v=>v?esc((v.phases||[]).join(' · ')+' · posted '+v.place+(nvSignDirection(v)?' · '+nvSignDirection(v):'')+' · '+dateTime(v.observedAt)):'';
  const labels={'new-listing':'Newly listed message','changed-message':'Changed sign message','disputed':'Disputed sign publication','no-longer-listed':'No longer in checked message list · clearance unverified'};
  return '<details><summary>Nevada 511 roadside signs · '+esc(summary)+'</summary>'+wxLink('https://www.nvroads.com/messagesigns','Official message signs')+
-  groups.map(g=>'<div><strong>'+esc(g.route)+'</strong> · '+esc(verified(g)?(g.rows||[]).length+' qualifying messages at check'+((g.rows||[]).some(v=>v.scopeUnverified===true)?' · geographic scope unverified':'')+(g.sameClockConflictIds?.length?' · same-clock message discrepancy':''):'list unavailable')+(g.checkedAt?wxSmall('Checked '+dateTime(g.checkedAt)):'')+'</div>').join('')+
+  groups.map(g=>'<div><strong>'+esc(g.route)+'</strong> · '+esc(verified(g)?(g.rows||[]).length+' qualifying messages at check'+((g.rows||[]).some(v=>v.scopeUnverified===true)?' · geographic scope unverified':'')+(g.sameClockConflictIds?.length?' · same-clock message discrepancy':''):'list unavailable'+(nvPublicAccessText(g.accessBlocked)?' · '+nvPublicAccessText(g.accessBlocked):''))+(g.checkedAt?wxSmall('Checked '+dateTime(g.checkedAt)):'')+'</div>').join('')+
   (age&&updates.size?'<div><strong>Changes since preceding hour</strong></div>'+[...updates.values()].map(({x,routes})=>'<div><strong>'+esc(routes.join(' / ')+' · '+(labels[x.kind]||'Unverified change'))+'</strong><div>'+message(x.current||x.previous)+'</div>'+(x.previous&&x.current?wxSmall('Earlier: '+(x.previous.phases||[]).join(' · ')+' · '+dateTime(x.previous.observedAt)):'')+'</div>').join(''):age?wxSmall(compared.length===routes.length?'No changes in compared qualifying sign messages.':'No verified sign changes · comparison incomplete.'):'')+
   '<details><summary>'+unique.size+' distinct qualifying messages at capture</summary>'+[...unique.values()].map(({v,routes,scopeUnknown})=>'<div><strong>'+esc(routes.join(' / '))+'</strong> · '+message(v)+(scopeUnknown.length?wxSmall('Geographic scope unverified for '+scopeUnknown.join(' / ')):'')+'</div>').join('')+'</details>'+
   wxSmall('Signs are dated supplemental observations, not confirmation of current road restrictions. An empty list or disappearance does not establish reopening, lane status or safe passage.')+'</details>';

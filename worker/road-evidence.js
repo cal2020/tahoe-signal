@@ -93,8 +93,36 @@ export async function nvList(fetchJSON,name,searchValue,mirror=false){
 // denial or rate limit pauses further public list queries for this sweep,
 // including pagination and alternate-host requests. Already initiated reads
 // can complete; unrelated official feeds and the authorized API are separate.
-function nvPublicListGuard(clock=Date.now){
+// Bound concurrent public list requests across foreground/background reads
+// within the same worker isolate. A denial is a provider receipt, not data.
+// Subsequent sweeps preserve the original denial clock and perform no
+// public-list requests until the pause ends. Official independent sources
+// and the separately authorized developer API never enter this controller.
+export function createNVPublicCooldown(clock=Date.now){
+ let receipt=null,active=0;const waiting=[],parallel=3;
+ const blocked=()=>receipt&&clock()<Date.parse(receipt.retryAt)?receipt:null;
+ const deny=(failure,retryAfter)=>{
+  const previous=blocked();
+  const at=clock(),minimum=failure.httpStatus===451?6*3600000:failure.httpStatus===429?3600000:30*60000;
+  // Retry-After may be delta-seconds or a standard HTTP date. Respect any
+  // valid later time; malformed or earlier values never shorten the pause.
+  const value=typeof retryAfter==='string'?retryAfter.trim():'',requested=/^\d+$/.test(value)?at+Number(value)*1000:Date.parse(value);
+  const retry=Math.max(at+minimum,Number.isFinite(requested)&&requested<=8640000000000000?requested:0);
+  if(previous){if(retry>Date.parse(previous.retryAt))previous.retryAt=new Date(retry).toISOString();return previous}
+  receipt={...failure,checkedAt:new Date(at).toISOString(),retryAt:new Date(retry).toISOString()};
+  return receipt;
+ };
+ const run=async task=>{
+  if(active>=parallel)await new Promise(resolve=>waiting.push(resolve));
+  else active++;
+  try{return await task()}finally{const next=waiting.shift();if(next)next();else active--}
+ };
+ return {clock,blocked,deny,run};
+}
+function nvPublicListGuard(clock=Date.now,cooldown=null){
  const checks=[];let accessBlocked=null;
+ const receipt=()=>accessBlocked||cooldown?.blocked()||null;
+ const run=task=>cooldown?cooldown.run(task):task();
  const stamp=()=>new Date(clock()).toISOString();
  async function list(fetchJSON,name,searchValue,mirror=false){
   const host=mirror?'prod-nv.ibi511.com':'www.nvroads.com',query=searchValue??(name==='RoadConditions'?'Reno':'');
@@ -102,28 +130,30 @@ function nvPublicListGuard(clock=Date.now){
   checks.push(check);let failure=null,suppressed=false;
   const blocked=()=>{suppressed=true;throw Error('Public 511 list access paused')};
   try{
-   if(accessBlocked)blocked();
-   const rows=await nvList(async url=>{
-    if(accessBlocked)blocked();
+   if(receipt())blocked();
+   const rows=await nvList(url=>run(async()=>{
+    if(receipt())blocked();
     if(!check.requestedAt)check.requestedAt=stamp();
     check.requests++;
     try{return await fetchJSON(url)}catch(error){
      if(error?.name==='SyntaxError')failure={state:'report-invalid'};
      else{
       failure={state:'source-unavailable',...sourceTransportFailure(error)};
-      if([401,403,429,451].includes(failure.httpStatus)&&!accessBlocked)accessBlocked={httpStatus:failure.httpStatus,host,name,query,checkedAt:stamp()};
+      if([401,403,429,451].includes(failure.httpStatus)){
+       const denied={httpStatus:failure.httpStatus,host,name,query,checkedAt:stamp()};if(cooldown)accessBlocked=cooldown.deny(denied,error?.retryAfter);else if(!accessBlocked)accessBlocked=denied;
+      }
      }
      throw error;
     }
-   },name,searchValue,mirror);
+   }),name,searchValue,mirror);
    Object.assign(check,{state:'listed',count:rows.length,checkedAt:stamp()});
    return {rows,check};
   }catch{
-   Object.assign(check,suppressed?{state:'provider-suppressed',blockedHttpStatus:accessBlocked?.httpStatus}:failure||{state:'report-invalid'},{checkedAt:stamp()});
+   Object.assign(check,suppressed?{state:'provider-suppressed',blockedHttpStatus:receipt()?.httpStatus}:failure||{state:'report-invalid'},{checkedAt:stamp()});
    return {rows:null,check};
   }
  }
- return {list,checks,blocked:()=>accessBlocked};
+ return {list,checks,blocked:receipt};
 }
 function evidenceSegments(route,rows,now){
  const byId=new Map(rows.map(r=>[String(r.id??r.DT_RowId),r]));
@@ -701,8 +731,8 @@ export async function signEvidence(route,fetchJSON,now,clock=null,guard=nvPublic
 
 // Hourly signs are independent dated message evidence, not segment status.
 // The scheduled resort receipt calls this once for its immutable hour.
-export async function fetchHourlyRoadSigns(fetchJSON,clock=Date.now){
- const guard=nvPublicListGuard(clock);
+export async function fetchHourlyRoadSigns(fetchJSON,clock=Date.now,cooldown=null){
+ const guard=nvPublicListGuard(clock,cooldown);
  return Promise.all(signRoutes.map(async route=>({route,...await signEvidence(route,fetchJSON,clock(),clock,guard)})));
 }
 const signSource='https://www.nvroads.com/messagesigns';
@@ -723,7 +753,9 @@ export function hourlyRoadSigns(groups,checkedAt){
  const lists=signRoutes.map(route=>{
   const matches=Array.isArray(groups)?groups.filter(g=>g?.route===route):[];
   const g=matches.length===1?matches[0]:null;
-  return checkedSignGroup(g,checkedAt)?{...g,sameClockConflictIds:[]}:{route,source:signSource,checkedAt:g?.checkedAt&&Number.isFinite(Date.parse(g.checkedAt))?g.checkedAt:checkedAt,unavailable:true,rows:[]};
+  const blocked=g?.accessBlocked,denied=Date.parse(blocked?.checkedAt),retry=Date.parse(blocked?.retryAt);
+  const access=[401,403,429,451].includes(blocked?.httpStatus)&&Number.isFinite(denied)&&denied<=Date.parse(checkedAt)?{httpStatus:blocked.httpStatus,checkedAt:new Date(denied).toISOString(),...(Number.isFinite(retry)&&retry>denied?{retryAt:new Date(retry).toISOString()}:{})}:null;
+  return checkedSignGroup(g,checkedAt)?{...g,sameClockConflictIds:[]}:{route,source:signSource,checkedAt:g?.checkedAt&&Number.isFinite(Date.parse(g.checkedAt))?g.checkedAt:checkedAt,unavailable:true,rows:[],...(access?{accessBlocked:access}:{})};
  });
  const seen=new Map(),conflicts=new Set();
  for(const g of lists)for(const v of g.rows){
@@ -753,8 +785,8 @@ export function compareHourlyRoadSigns(current,prior,checkedAt,previousCheckedAt
   return row;
  });
 }
-export async function fetchNVEvidence(fetchJSON,db=null,now=Date.now(),developerKey=null,signReader=null){
- const guard=nvPublicListGuard();
+export async function fetchNVEvidence(fetchJSON,db=null,now=Date.now(),developerKey=null,signReader=null,cooldown=null){
+ const guard=nvPublicListGuard(cooldown?.clock||Date.now,cooldown);
  const signs=signReader?Promise.all(signRoutes.map(async route=>({route,...await signEvidence(route,signReader,now,null,guard)}))):null;
  const get=async (name,mirror=false)=>(await guard.list(fetchJSON,name,undefined,mirror)).rows;
  const [rows,firstTraffic,firstWeather,warnings,developer]=await Promise.all([...['RoadConditions','traffic','WeatherStations'].map(name=>get(name)),Promise.resolve().then(()=>fetchJSON(warningSource)).catch(()=>null),readNVDeveloper(fetchJSON,db,now,developerKey)]);
