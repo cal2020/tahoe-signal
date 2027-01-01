@@ -346,3 +346,24 @@ test('local radar prediction and verification abstain on unknown indexed cells',
  })()`));
  assert.equal(result.missing,null);assert.ok(result.receipt);assert.equal(result.receipt.buckets[0].state,'unknown');assert.equal(result.stats[15].abstained,1);assert.equal(result.stats[15].matched,0);
 });
+
+test('route radar never interprets missing pixels as echo, below-threshold or a sustained exit',()=>{
+ const p=page({now:new Date(now).toISOString()});
+ const r=plain(p.run(`(()=>{
+  const at=Date.now(),route=stormRoutes['80'],bounds=stormTileBounds(stormRoutePixel(route,'east',.5)),mask=new Uint8Array(bounds.width*bounds.height);
+  const start=stormRoutePixel(route,'east',0),end=stormRoutePixel(route,'east',.5),x=Math.round(start.x-bounds.x*256);
+  const radar={at,bounds,mask,motion:{dx:0,dy:0,disagreement:0}},trip={departure:at,arrival:at+220*60000};
+  const low=stormRadarAt(radar,start,at);
+  for(let y=0;y<bounds.height;y++)for(let i=Math.max(0,x-45);i<x+45;i++)mask[y*bounds.width+i]=1;
+  const echo=stormRadarAt(radar,start,at),good=stormRadarDrive(radar,route,'east',trip);
+  const ox=Math.round(end.x-bounds.x*256),oy=Math.round(end.y-bounds.y*256);
+  mask[oy*bounds.width+ox]=2;
+  const missingPixel=stormRadarAt(radar,end,at);
+  for(let y=0;y<bounds.height;y++)for(let i=x+45;i<bounds.width;i++)mask[y*bounds.width+i]=2;
+  const bad=stormRadarDrive(radar,route,'east',trip),reverse=stormRadarDrive(radar,route,'west',trip);
+  return {low,echo,good,missingPixel,bad,reverse}
+ })()`));
+ assert.equal(r.low,'no-echo');assert.equal(r.echo,'echo');assert.ok(r.good.exit);
+ assert.equal(r.missingPixel,'unknown');assert.equal(r.bad.exit,null);assert.equal(r.reverse.exit,null);
+ assert.ok(r.bad.rows.some(row=>row.state==='unknown'));
+});

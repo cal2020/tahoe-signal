@@ -108,5 +108,6 @@ export function createCameraAnalysis(){
    .filter(x=>Number.isFinite(x.distance)&&x.distance>=0&&x.distance<=5)
    .sort((a,b)=>a.distance-b.distance).slice(0,6);
  }
- return {inspect,accepts,watch,nearIncident,sample};
+ function inspectImage(img,sourceURL,modified){try{return inspect(sourceURL,modified,readPixels(img))}catch{return 'Image quality unavailable. Check the source overlay.'}}
+ return {inspect,inspectImage,accepts,watch,nearIncident,sample};
 }

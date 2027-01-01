@@ -98,3 +98,22 @@ test('private point regional mask is exact indexed archive data, not rendered tr
  let n=0;const refused=await nativeRadarMaskResponse(new Request(u),null,async()=>{n++;return new Response(null,{status:429})},now);
  assert.equal(n,1);assert.equal(refused.status,502);assert.equal(refused.headers.get('Cache-Control'),'no-store');
 });
+
+test('native archive bounded failover preserves endpoint, exact files, and refuses every non-transient failure',async()=>{
+ const calls=[];let first=true;const r=await readNativeRadarFrame(at,now,async u=>{calls.push(u);if(first){first=false;throw new DOMException('transport timeout','TimeoutError')}return response(u)});
+ assert.equal(r.details.state,'complete');assert.deepEqual(calls,[nativeRadarArchiveTarget(at,now)+'.wld',nativeRadarArchiveTarget(at,now,'iem-reliability')+'.wld',nativeRadarArchiveTarget(at,now)+'.png']);
+ assert.deepEqual(r.details.files.wld.attempts,[{endpoint:'iem-archive',state:'transport-error'},{endpoint:'iem-reliability',state:'read',httpStatus:200}]);assert.equal(r.details.files.wld.endpoint,'iem-reliability');assert.equal(r.details.files.png.endpoint,'iem-archive');
+ for(const status of [301,401,403,404,429,500]){let n=0;const x=await readNativeRadarFrame(at,now,async()=>{n++;return new Response(null,{status})});assert.equal(n,1);assert.equal(x.frame,null);assert.equal(x.details.files.wld.httpStatus,status)}
+ let n=0;const exhausted=await readNativeRadarFrame(at,now,async()=>{n++;return new Response(null,{status:502})},undefined,{remaining:0});assert.equal(n,1);assert.equal(exhausted.frame,null);
+ const refusal=await readNativeRadarFrame(at,now,async u=>new URL(u).hostname==='mesonet.agron.iastate.edu'?new Response(null,{status:503}):new Response(null,{status:429}));assert.equal(refusal.frame,null);assert.equal(refusal.details.files.wld.attempts.length,2);assert.equal(refusal.details.files.wld.httpStatus,429);
+ const bad=await readNativeRadarFrame(at,now,async u=>{if(u.endsWith('.wld'))return response(u);return new Response('not png',{headers:{'Content-Type':'image/png'}})});assert.equal(bad.frame,null);assert.equal(bad.details.files.png.attempts.length,1);
+});
+test('scheduled native archives share a strict retry budget and independent audit reads exact used endpoint',async()=>{
+ const db=database(),calls=[];
+ const r=await capturePublicRadar(db,now,async u=>{calls.push(u);if(new URL(u).hostname==='mesonet.agron.iastate.edu'&&u.endsWith('.wld'))return new Response(null,{status:504});return response(u)});
+ assert.equal(r.nativeCheck.completeFrames,3);assert.equal(calls.length,9);assert.equal(calls.filter(u=>u.includes('iem.weather.im')).length,3);
+ const check=[];const independent=await compareScheduledNativeRadar(await readPublicRadarHealth(db),{now,fetcher:async u=>{check.push(u);return response(u)}});
+ assert.equal(independent.matched,3);assert.ok(check.every(u=>u.endsWith('.wld')?u.includes('iem.weather.im'):u.includes('mesonet.agron.iastate.edu')));
+ const bounded=await capturePublicRadar(database(),now,async u=>new URL(u).hostname==='mesonet.agron.iastate.edu'?new Response(null,{status:502}):response(u));
+ assert.equal(bounded.nativeCheck.completeFrames,1);assert.equal(bounded.nativeCheck.frames.flatMap(f=>Object.values(f.files).flatMap(x=>x.attempts)).filter(a=>a.endpoint==='iem-reliability').length,3);
+});
