@@ -90,7 +90,11 @@ async function publicRadarFrame(at,now,fetcher,budget){
    if(!r.ok)return {state:'http-error',httpStatus:r.status};
    if(!/^image\/png(?:;|$)/i.test(r.headers.get('content-type')||''))return {state:'invalid-content-type'};
    if(Number(r.headers.get('content-length')||0)>1048576)return {state:'oversized-tile'};
-   try{return {state:'read',...await publicRadarDecodePNG(await r.arrayBuffer())}}
+   try{
+    const bytes=await r.arrayBuffer(),decoded=await publicRadarDecodePNG(bytes);
+    const sha256=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),v=>v.toString(16).padStart(2,'0')).join('');
+    return {state:'read',...decoded,sha256};
+   }
    catch{return {state:'invalid-png'}}
   };
   return {x,y,details,read,result:await read()};
@@ -107,7 +111,7 @@ async function publicRadarFrame(at,now,fetcher,budget){
    if(t.result.state==='http-error'&&[401,403,429].includes(t.result.httpStatus))break;
   }
  }
- const details={at,state:'complete',tiles:tiles.map(t=>({...t.details,state:t.result.state,...(t.result.httpStatus?{httpStatus:t.result.httpStatus}:{}),...(t.details.attempts===2?{recovered:t.result.state==='read'}:{})}))};
+ const details={at,state:'complete',tiles:tiles.map(t=>({...t.details,state:t.result.state,...(t.result.httpStatus?{httpStatus:t.result.httpStatus}:{}),...(t.result.sha256?{sha256:t.result.sha256}:{}),...(t.details.attempts===2?{recovered:t.result.state==='read'}:{})}))};
  if(tiles.some(t=>t.result.state!=='read')){details.state='incomplete';return {details,frame:null}}
  if(!tiles.some(t=>t.result.transparent)){details.state='transparency-unverified';return {details,frame:null}}
  for(const t of tiles)for(let j=0;j<256;j++)mask.set(t.result.mask.subarray(j*256,j*256+256),(t.y*256+j)*publicRadarSize+t.x*256);
