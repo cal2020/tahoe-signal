@@ -67,6 +67,14 @@ export function northstarWrittenSnow(html,widget=null,now=Date.now()){
   if(fields.has(field))return null;
   fields.add(field);
   data[field]=row[2].match(/^\d+(?:\.\d+)?/)?.[0]??null;
+  // A publisher may qualify a rolling amount with separate named stations
+  // before the next labelled period. Keep those amounts separate and consume
+  // only the exact recognized parenthetical, never arbitrary prose.
+  const qualifier=text.slice(writtenSnowLabel.lastIndex).match(/^\(\s*(\d{1,3}(?:\.\d+)?) inches? at the summit and (\d{1,3}(?:\.\d+)?) inches? at mid-mountain\s*\)\s*/i);
+  if(qualifier){
+   data.stationAmounts=[...(data.stationAmounts||[]),{field,station:'Summit',inches:qualifier[1]},{field,station:'Mid-mountain',inches:qualifier[2]}];
+   writtenSnowLabel.lastIndex+=qualifier[0].length;
+  }
  }
  if(!fields.size)return null;
  // This is a provisional narrative, separate from the individual lift feed.

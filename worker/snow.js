@@ -106,7 +106,9 @@ function editorialIssue(date,now){
  const [,weekday,month,day,explicitYear,clock]=date;
  const m=forecastMonths.findIndex(n=>n===month.toLowerCase()||n.slice(0,3)===month.toLowerCase()),today=forecastPT.format(now),year=+today.slice(0,4);
  if(m<0)return null;
- for(const y of explicitYear?[+explicitYear]:[year,year-1]){
+ const thisStamp=dateStamp(year,m,+day);
+ const years=explicitYear?[+explicitYear]:thisStamp&&thisStamp>today?[year-1]:[year];
+ for(const y of years){
   const stamp=dateStamp(y,m,+day);
   if(!stamp||forecastWeekdays[new Date(stamp+'T12:00:00Z').getUTCDay()].toLowerCase()!==weekday.toLowerCase())continue;
   const issuedAt=snowTime(month+' '+day+', '+y+' '+clock);
@@ -165,12 +167,8 @@ function editorialAmounts(body,issuedAt){
  }
  return [...new Map(result.map(a=>[JSON.stringify(a),a])).values()];
 }
-export function parseVailForecast(html,now=new Date(),id=null){
- const f=vailJSON(html,'forecasts')[0],location=vailJSON(html,'locations')[0];
- const days=(f?.ForecastData||[]).flatMap(x=>{const targetDate=widgetTarget(x.Date);return targetDate?[{date:x.Date,targetDate,snowDay:snowVal(x.SnowFallDayStandard),snowNight:snowVal(x.SnowFallNightStandard),weather:x.WeatherShortDescription||null}]:[]});
- const realTime=v=>hasZone(v)&&Number.isFinite(Date.parse(v))&&Date.parse(v)>Date.UTC(2000,0,1)&&Date.parse(v)<=+now+300000?new Date(v).toISOString():null;
- // CurrentUpdated / LastCached identify update and cache clocks, not a verified forecast issue.
- const widget=days.length?{days,elevation:snowVal(location?.ElevationStandard),issuedAt:null,sourceUpdatedAt:realTime(f.CurrentUpdated),sourceCachedAt:realTime(f.LastCached),observedAt:now.toISOString()}:null;
+function vailCommentary(html){
+ html=String(html||'').replace(/<!--[\s\S]*?-->|<(script|style)\b[^>]*>[\s\S]*?<\/\1>/gi,' ');
  // Restrict commentary to its own container, including nested divs. A missing
  // section is not proof that the resort published nothing.
  const opening=html.match(/<div\b[^>]*class="[^"]*\bresort_commentary__body\b[^"]*"[^>]*>/i);
@@ -181,10 +179,44 @@ export function parseVailForecast(html,now=new Date(),id=null){
   for(const tag of rest.matchAll(/<\/?div\b[^>]*>/gi)){depth+=tag[0][1]==='/'?-1:1;if(!depth){body=rest.slice(0,tag.index);break;}}
  }
  if(body!==null)body=body.replace(/<!--[\s\S]*?-->|<(script|style)\b[^>]*>[\s\S]*?<\/\1>/gi,' ');
+ return body;
+}
+function vailEditorialHeadings(body){
  const headings=[...String(body||'').matchAll(/<(h[1-6]|p|strong)\b[^>]*>([\s\S]*?)<\/\1>/gi)].map(m=>snowPlain(m[2]).replace(/(\d)\s+(st|nd|rd|th)\b/gi,'$1'));
  const datePattern=/^(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday),?\s+([A-Za-z]+)\s+(\d{1,2})(?:st|nd|rd|th)?(?:,?\s+(20\d{2}))?\s+at\s+(\d{1,2}:\d{2}\s*[AP]M)$/i;
- const dates=[...new Map(headings.map(h=>h.match(datePattern)).filter(Boolean).map(m=>[m[0].toLowerCase(),m])).values()];
- const date=dates.length===1?dates[0]:null;
+ const numericPattern=/^(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday),?\s+(\d{1,2})\/(\d{1,2})(?:\/(20\d{2}))?\s*\|\s*(\d{1,2}:\d{2}\s*[AP]M)$/i;
+ const dates=[...new Map(headings.map(h=>{
+  const numeric=h.match(numericPattern);
+  if(!numeric)return h.match(datePattern);
+  const [,weekday,m,d,y,clock]=numeric;
+  if(+m<1||+m>12)return null;
+  return [h,weekday,forecastMonths[+m-1],d,y,clock];
+ }).filter(Boolean).map(m=>[JSON.stringify(m.slice(1).map(v=>v?.toLowerCase()??null)),m])).values()];
+ return {headings,date:dates.length===1?dates[0]:null};
+}
+
+
+// Today's morning-fresh commentary is not a timed stake or an explicit
+// overnight/24-hour window. The heading is its publication clock only.
+export function heavenlyWrittenSnow(html,now=new Date()){
+ const body=vailCommentary(html),{date}=vailEditorialHeadings(body);
+ const issuedAt=editorialIssue(date,now);
+ if(!issuedAt||body===null)return null;
+ // Inline tag boundaries may split a word (e.g. <strong>i</strong>nches).
+ const text=snowPlain(body.replace(/<\/?(?:span|strong|b|em|i)\b[^>]*>/gi,''));
+ const rows=[...text.matchAll(/\b(?:we(?:'|’)ve|we have) woken up to (?:an incredible )?(\d{1,3}(?:\.\d+)?) inches? of fresh snow\b/gi)];
+ if(rows.length!==1)return null;
+ const reportDate=forecastPT.format(new Date(issuedAt));
+ return {reportDate,issuedAt,station:null,previousDay:reportDate<forecastPT.format(now),morningFresh:rows[0][1],differences:[]};
+}
+export function parseVailForecast(html,now=new Date(),id=null){
+ const f=vailJSON(html,'forecasts')[0],location=vailJSON(html,'locations')[0];
+ const days=(f?.ForecastData||[]).flatMap(x=>{const targetDate=widgetTarget(x.Date);return targetDate?[{date:x.Date,targetDate,snowDay:snowVal(x.SnowFallDayStandard),snowNight:snowVal(x.SnowFallNightStandard),weather:x.WeatherShortDescription||null}]:[]});
+ const realTime=v=>hasZone(v)&&Number.isFinite(Date.parse(v))&&Date.parse(v)>Date.UTC(2000,0,1)&&Date.parse(v)<=+now+300000?new Date(v).toISOString():null;
+ // CurrentUpdated / LastCached identify update and cache clocks, not a verified forecast issue.
+ const widget=days.length?{days,elevation:snowVal(location?.ElevationStandard),issuedAt:null,sourceUpdatedAt:realTime(f.CurrentUpdated),sourceCachedAt:realTime(f.LastCached),observedAt:now.toISOString()}:null;
+ const body=vailCommentary(html);
+ const {headings,date}=vailEditorialHeadings(body);
  // A date in "forecast for tomorrow" is the forecast's target, not its
  // publication timestamp. In particular do not turn an old forecast into a
  // current one just because it was retrieved today.
@@ -204,6 +236,7 @@ export function parseVailForecast(html,now=new Date(),id=null){
 }
 export function parseVailSnow(html,id){const m=html.match(/FR\.snowReportData\s*=\s*(\{[^\n]+\});/);if(!m)throw Error('Snow report data not supplied');const d=JSON.parse(m[1]),s=html.match(/FR\.snowReportSettings\s*=\s*(\{[^\n]+\});/);const settings=s?JSON.parse(s[1]):{};if(settings.HideSnowReport===true)throw Error('Official snow report hidden');const report=snowEntry(id,SNOW_VAIL[id],snowTime(d.LastUpdatedText),[snowStationInput({name:settings.UseSummitSnowReadings?'Summit reporting':'Resort reporting station',locationsNote:settings.UseSummitSnowReadings?'Summit snow readings; separate base station not supplied':'Measuring elevation not supplied'},{overnight:d.OvernightSnowfall?.Inches,last24:d.TwentyFourHourSnowfall?.Inches,last48:d.FortyEightHourSnowfall?.Inches,last7:d.SevenDaySnowfall?.Inches,base:d.BaseDepth?.Inches,season:d.CurrentSeason?.Inches,storm:d.StormTotal?.Inches})],{forecast:parseVailForecast(html,new Date(),id)});
  if(id==='northstar')report.writtenSnow=northstarWrittenSnow(html,report);
+ if(id==='heavenly')report.writtenSnow=heavenlyWrittenSnow(html);
  return report;
 }
 export function parsePalisadesSnow(data){const r=data.Resorts?.find(x=>x.Name==='Palisades Tahoe'),d=r?.SnowReport;if(!d)throw Error('Official snow report unavailable');const stations=Object.values(d).filter(v=>v&&typeof v==='object'&&typeof v.Name==='string'&&/^(Palisades|Alpine)\b/.test(v.Name)).map(v=>snowStationInput({name:v.Name},{sinceLiftsClosed:v.SinceLiftsClosedIn,last72:v.Last72HoursIn,last24:v.Last24HoursIn,last48:v.Last48HoursIn,last7:v.Last7DaysIn,base:v.BaseIn}));return ['palisades','alpine'].map(id=>{if(!stations.some(v=>v.name.toLowerCase().startsWith(id)))return {id,source:SNOW_PAL,unavailable:true,stations:[]};return snowEntry(id,SNOW_PAL,snowTime(d.LastUpdate),stations.filter(v=>v.name.toLowerCase().startsWith(id)),{combinedTotals:{storm:snowVal(d.StormTotalIn),season:snowVal(d.SeasonTotalIn),baseRange:snowVal(d.SnowBaseRangeIn),note:'Palisades Tahoe combined resort report, not individual mountain or station totals'},terrain:palAreaTerrain(r,id),parking:(r.ParkingLots||[]).filter(p=>p.Name&&p.Status).filter(p=>id==='alpine'?/Alpine Lots|Deer Park/i.test(p.Name):/Village at Palisades/i.test(p.Name)).map(p=>({name:p.Name,status:p.Status,note:p.Price&&p.Price!=='0'?p.Price:null})),parkingTimestampNote:'Official lot status; source does not supply a lot-specific update time or a count of available spaces.'})})}
@@ -262,7 +295,7 @@ export async function fetchSnowReports(fetchText,readSource=null){
   const result=await readResortReport(()=>read(url),body=>{html=body;return parseVailSnow(body,id)});
   if(result.ok)return [{...result.report,observedAt:result.observedAt,snowCheck:result.check}];
   const report=fail(id,url,result.check);
-  if(html){report.forecast=parseVailForecast(html,new Date(result.check.checkedAt),id);if(id==='northstar')report.writtenSnow=northstarWrittenSnow(html);}
+  if(html){report.forecast=parseVailForecast(html,new Date(result.check.checkedAt),id);if(id==='northstar')report.writtenSnow=northstarWrittenSnow(html);if(id==='heavenly')report.writtenSnow=heavenlyWrittenSnow(html,new Date(result.check.checkedAt));}
   else report.forecast={writtenCheck:{status:'source-unavailable',checkedAt:result.check.checkedAt}};
   return [report];
  }), (async()=>{
