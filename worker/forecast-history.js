@@ -36,7 +36,7 @@ function forecastCaptures(r){
   // Each alert keeps its own verified bounds, even while the UI leads with a
   // different alert. Do not convert a late first observation into an original.
   const windows=[full,remaining,...(event===r.event?[r.fullComplete,r.remainingComplete,r.afterAlert]:[]),
-   r.next24,r.complete24,r.days2to7,r.nextStorm,...r.dailyWindows,...(originalPrefixes||[])].filter(forecastExact)
+   r.next24,r.complete24,r.days2to7,r.nextStorm,...r.dailyWindows,...(r.skiOutlook?.days||[]).map(d=>d.snow24),...(originalPrefixes||[])].filter(forecastExact)
    .filter((w,i,all)=>all.findIndex(other=>forecastEqual(w,other)&&other.inches===w.inches)===i)
    .map(({start,end,inches})=>({start,end,inches}));
   if(!windows.length)continue;
@@ -222,9 +222,9 @@ async function forecastReadPoints(db,fetchJSON,now,points,discussions){
   const writes=[],reads=[],targets=[];
   for(const r of brief.reports){
    if(!forecastCaptures(r).length)continue;
-   const {updateTime,elevation,snowfallAmount,windGust,snowLevel}= (await read(r.source)).properties;
+   const {updateTime,elevation,snowfallAmount,windGust,snowLevel,temperature,weather,skyCover}= (await read(r.source)).properties;
    const key='grid-latest:'+r.id+':'+r.band,issue=new Date(updateTime).toISOString();
-   const record=JSON.stringify({key:forecastGridKey(r),properties:{updateTime,elevation,snowfallAmount,windGust,snowLevel}});
+   const record=JSON.stringify({key:forecastGridKey(r),properties:{updateTime,elevation,snowfallAmount,windGust,snowLevel,temperature,weather,skyCover}});
    writes.push(db.prepare(`INSERT INTO evidence_cache(cache_key,payload,observed) VALUES(?,?,?)
     ON CONFLICT(cache_key) DO UPDATE SET payload=excluded.payload,observed=excluded.observed
     WHERE excluded.observed>evidence_cache.observed`).bind(key,record,issue));

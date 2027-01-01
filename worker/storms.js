@@ -1,3 +1,4 @@
+import {skiOutlookGrid} from './ski-outlook.js';
 import {avalancheScopeConflict} from './nws-alert-scope.js';
 import {fetchCssl} from './cssl.js';
 import {fetchCocorahs} from './cocorahs.js';
@@ -305,7 +306,7 @@ export async function fetchStormBrief(fetchJSON,now=Date.now(),locations=SNOW_FO
    });
    const gust=forecast.stale?null:stormCondition(p?.windGust,{'wmoUnit:km_h-1':1/1.609344,'wmoUnit:m_s-1':2.236936,'wmoUnit:mi_h-1':1},now);
    const snowLevel=forecast.stale?null:stormCondition(p?.snowLevel,{'wmoUnit:m':1/0.3048,'wmoUnit:ft':1},now);
-   return {...s,source,pointSource,gridPointSource,snowRanges,unavailable:!p?.snowfallAmount,...alerts,...forecast,events,gust,snowLevel};
+   return {...s,source,pointSource,gridPointSource,snowRanges,unavailable:!p?.snowfallAmount,...alerts,...forecast,events,gust,snowLevel,skiOutlook:skiOutlookGrid(p,now,forecast.stale)};
   })),
   includeDiscussions?Promise.all(['REV','STO','MTR'].map(office=>stormDiscussion(office,fetchJSON,now))):[]
  ]);

@@ -334,6 +334,7 @@ html{scroll-padding-top:145px}
 #view-overview .heading{align-items:center;margin-bottom:16px}#view-overview .heading h1{margin:0}#view-overview .heading .btn{margin:0}#view-overview .wx-section{margin-top:16px}
 #todayShortcuts{margin:0 0 14px}#liftCompareWrap{margin:12px 0 18px!important;padding:12px 17px}
 #view-mountains .wx-section[hidden],#view-mountains #mountainDetailPane[hidden],#view-cameras #roadCameraPanel[hidden],#view-cameras #resortCameraPanel[hidden]{display:none!important}
+.wx-ski-picks{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;margin:10px 0}.wx-ski-pick{padding:12px;border:1px solid var(--border,#d0d6df);border-radius:10px}.wx-ski-pick strong{display:block}.wx-ski-date{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:12px 0}.wx-ski-table td{min-width:180px;vertical-align:top}.wx-ski-table td small{display:block;white-space:normal}.wx-ski-table th:first-child{min-width:120px}.wx-ski-table td details{margin-top:6px}.wx-ski-table td summary{cursor:pointer;font-size:.8rem}.wx-ski-table td b{display:block}
 #view-weather .forecast-table-scroll{margin:10px 0}#wxDailyBody .forecast-snow-table td,#wxDailyBody .forecast-snow-table th{font-size:.89rem}#wxDailyBody .forecast-snow-table th small{font-size:.8rem}
 #view-weather,#view-plan,#wxTable,#wxDailyBody,#wxStations,.wx-head>*{min-width:0;max-width:100%}
 .wx-section,#stormTimeline,#roadCameraPanel,#resortCameraPanel,#wxStations details{scroll-margin-top:145px}
@@ -438,6 +439,7 @@ html{scroll-padding-top:145px}
 @media(max-width:720px){.mobile-brand{display:flex;align-items:center;gap:4px;min-width:0;flex:0 1 auto}.mobile-brand .brand-mark{width:32px;height:32px}.mobile-brand .brand-name{font-size:19px;letter-spacing:-1.25px}.mobile-brand .brand-name b{letter-spacing:-1.25px}}
 @media(max-width:360px){.mobile-brand .brand-mark{width:28px;height:28px}.mobile-brand .brand-name{font-size:17px;letter-spacing:-1.1px}.mobile-brand .brand-name b{letter-spacing:-1.1px}}
 @media(prefers-reduced-motion:reduce){.brand .brand-mark img,.mobile-brand .brand-mark img,.brand-mark::before,.brand-mark::after{animation:none!important}}
+@media(max-width:760px){.wx-table.wx-ski-table tr{grid-template-columns:minmax(0,1fr)}.wx-table.wx-ski-table td,.wx-table.wx-ski-table td:last-child{min-width:0}.wx-ski-picks{grid-template-columns:minmax(0,1fr)}}
 </style><style>
 #routeCards>button,.trip-box,.category-report,.op-row>div,#wxHistoryRows details{min-width:0;overflow-wrap:anywhere}
 :where(button,a,input,summary,select):focus-visible{outline:3px solid #12649a;outline-offset:3px}
@@ -477,7 +479,7 @@ html{scroll-padding-top:145px}
 </section>
 <section class="view" id="view-weather">
  <div class="wx-heading"><h1>Weather &amp; storms</h1><button class="btn light" id="wxRefresh" type="button" aria-label="Refresh reports">Refresh</button></div>
- <div class="wx-tools"><button type="button" id="wxOpenRadar" aria-controls="stormTimeline" aria-expanded="false" data-action="radar">Storm radar</button><button type="button" data-wx-jump="wxDaily">Daily forecast</button><button type="button" data-wx-jump="wxEvidence">Resort reports</button><button type="button" data-go="roads">Roads</button></div>
+ <div class="wx-tools"><button type="button" id="wxOpenRadar" aria-controls="stormTimeline" aria-expanded="false" data-action="radar">Storm radar</button><button type="button" data-wx-jump="wxSkiDays">Ski days</button><button type="button" data-wx-jump="wxDaily">Daily forecast</button><button type="button" data-wx-jump="wxEvidence">Resort reports</button><button type="button" data-go="roads">Roads</button></div>
  <section class="card large-pad" id="stormTimeline" hidden><div class="wx-head"><h2>Storm radar &amp; forecast</h2><button class="btn light" type="button" id="wxHideRadar">Close radar</button></div><div id="stormRadar"></div></section>
  <details class="card large-pad storm-window" id="stormLocalCard"><summary><strong>Rain breaks near me</strong></summary><p>Track radar movement for possible 15–120 minute breaks. Your exact point stays on this page; regional radar tile requests reveal only the surrounding map area.</p><div class="op-actions"><button type="button" class="btn light" id="stormLocalUse">Use device location</button><button type="button" class="btn light" id="stormLocalRefresh">Refresh</button><button type="button" class="btn light" id="stormLocalClear">Clear location</button></div><details><summary>Enter a different private point</summary><div class="storm-fields"><label>Latitude<input type="number" id="stormLocalLat" step="any" inputmode="decimal" placeholder="38.12"></label><label>Longitude<input type="number" id="stormLocalLon" step="any" inputmode="decimal" placeholder="-122.22"></label></div><button type="button" class="btn light" id="stormLocalEnter">Check this point</button></details><div id="stormLocalResult" role="status" aria-live="polite">Choose your location to check radar.</div><div class="op-actions"><button class="btn light" type="button" id="stormRainEnable">Notify me about a Vallejo-area break (6h)</button><button class="btn light" type="button" id="stormRainDisable">Stop</button></div><p id="stormRainWatchStatus" role="status">No background rain-break watch saved.</p><p class="more">Background alerts use a fixed public central Vallejo reference, never your private point. Refreshes every five minutes while this panel is open and visible. Radar echo gaps are not guaranteed dry weather. <a href="https://radar.weather.gov/" target="_blank" rel="noopener">Official radar</a></p></details>
  <div id="wxWarnings"></div>
@@ -492,7 +494,7 @@ html{scroll-padding-top:145px}
   <div id="wxTable"></div>
  </section>
  <section id="wxOutlook" aria-label="Regional forecast discussions"></section>
- <section class="wx-section" id="wxDaily"><div class="wx-head"><h2>Daily snowfall forecast</h2><span>National Weather Service</span></div><div id="wxDailyBody"></div></section>
+ <section class="wx-section" id="wxSkiDays"><div class="wx-head"><h2>Choose a ski day</h2><span>7-day weather comparison</span></div><div id="wxSkiDayBody"></div></section><section class="wx-section" id="wxDaily"><div class="wx-head"><h2>Daily snowfall forecast</h2><span>National Weather Service</span></div><div id="wxDailyBody"></div></section>
  <section class="wx-section" id="wxEvidence"><div class="wx-head"><h2>Resort reports &amp; sources</h2><span>Pacific time · inches</span></div><div id="wxStations"></div></section>
  <details class="wx-section" id="wxArchive"><summary>Forecast history</summary><p class="wx-note">Each entry keeps its original grid, elevation, issue time and forecast window. Revisions compare identical intervals only. Shared history includes recent captures and the first complete pre-storm issue saved for each active alert. Older device records are labeled separately.</p><div id="wxHistoryRows"></div></details>
  <div class="card large-pad" id="resortOutlook"></div>
@@ -7105,6 +7107,113 @@ function replaceLiveMarkup(root,html){
  restoreRefreshAnchor(root,anchor);
 }
 function wxSet(id,html){replaceLiveMarkup(tsq('#'+id),html)}
+let wxSkiSelectedDate='',wxSkiDatePinned=false;
+const wxSkiDayFormatter=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Los_Angeles',year:'numeric',month:'2-digit',day:'2-digit'}),wxSkiHourFormatter=new Intl.DateTimeFormat('en-US',{timeZone:'America/Los_Angeles',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
+function wxSkiDateKey(t){
+ const p=Object.fromEntries(wxSkiDayFormatter.formatToParts(new Date(t)).map(x=>[x.type,x.value]));
+ return p.year+'-'+p.month+'-'+p.day;
+}
+function wxSkiDates(now=Date.now()){
+ const day=Date.parse(wxSkiDateKey(now)+'T00:00:00Z');
+ return Array.from({length:7},(_,i)=>new Date(day+(i+1)*86400000).toISOString().slice(0,10));
+}
+const wxSkiDateLabel=key=>new Intl.DateTimeFormat('en-US',{weekday:'short',month:'short',day:'numeric',timeZone:'UTC'}).format(new Date(key+'T12:00Z'));
+function wxSkiValidWindow(w,key){
+ if(!w||w.date!==key)return false;
+ const a=Date.parse(w.dayStart),b=Date.parse(w.dayEnd),n=Date.parse(w.nightStart),m=Date.parse(w.morningEnd),ss=Date.parse(w.snow24?.start),se=Date.parse(w.snow24?.end);
+ if(![a,b,n,m,ss,se].every(Number.isFinite)||b-a!==8*3600000||m-a!==3*3600000||se-ss!==86400000||se!==Math.floor(a/21600000)*21600000)return false;
+ const h=t=>wxSkiHourFormatter.format(new Date(t));
+ return wxSkiDateKey(a)===key&&wxSkiDateKey(b)===key&&h(a)==='08:00'&&h(b)==='16:00'&&h(n)==='18:00'&&
+  wxSkiDateKey(n)===new Date(Date.parse(key+'T00:00Z')-86400000).toISOString().slice(0,10);
+}
+function wxSkiRange(r){return !!r&&Number.isFinite(r.min)&&Number.isFinite(r.max)&&r.min<=r.max}
+function wxSkiWeather(w){return Array.isArray(w)&&w.every(t=>typeof t==='string'&&/^[a-z_]{1,45}$/.test(t))}
+const wxSkiSnowOnly=types=>types.every(t=>t==='snow'||t==='snow_showers');
+function wxSkiWarnings(r,w){
+ if(!Array.isArray(r.alerts))return [];
+ return r.alerts.filter(a=>{
+  const start=Date.parse(a.onset),end=Date.parse(a.ends);
+  return (!Number.isFinite(start)||start<Date.parse(w.dayEnd))&&(!Number.isFinite(end)||end>Date.parse(w.nightStart));
+ }).map(a=>a.event||'Unidentified alert');
+}
+function wxSkiBand(id,band,key){
+ const d=wxBandData(band),r=d?.reports?.find(x=>x.id===id&&x.band===band),matches=r?.skiOutlook?.days?.filter(x=>x.date===key),w=matches?.length===1?matches[0]:null;
+ const reasons=[];
+ if(!r||!wxBandFresh(band)||r.stale||r.unavailable||r.gridDisputes?.length||wxIssueDisputes(r).length||r.olderResponseAt||!mapFresh(r.issuedAt,720)||!Number.isFinite(r.gridElevationFt)||r.gridElevationFt<=0)
+  return {r,w:null,band,reasons:['Current grid unavailable or disputed'],complete:false};
+ if(!wxSkiValidWindow(w,key))return {r,w:null,band,reasons:['Exact date window unavailable'],complete:false};
+ const temp=wxSkiRange(w.dayTemperature)&&wxSkiRange(w.nightTemperature),gust=wxSkiRange(w.dayGust),cloud=wxSkiRange(w.morningCloud),
+  weather=wxSkiWeather(w.dayWeather)&&wxSkiWeather(w.nightWeather),snow=Number.isFinite(w.snow24.inches)&&w.snow24.inches>=0,
+  level=wxSkiRange(w.snowLevel),timing=Array.isArray(w.snowBuckets),warningKnown=!r.alertsUnavailable&&Array.isArray(r.alerts),warnings=wxSkiWarnings(r,w);
+ const gaps=[];
+ if(!temp)gaps.push('temperature');if(!gust)gaps.push('gust');if(!cloud)gaps.push('morning cloud');if(!weather)gaps.push('weather type');if(!snow)gaps.push('24h snow');if(!timing)gaps.push('snow timing');
+ if(weather&&(w.dayWeather.some(t=>/snow|rain|drizzle|ice|sleet/i.test(t)))&&!level)gaps.push('snow level');
+ if(!warningKnown)gaps.push('warning check');
+ if(gaps.length)reasons.push('Incomplete '+gaps.join(', '));
+ if(warnings.length)reasons.push('Alert: '+warnings.join(', '));
+ if(gust&&w.dayGust.max>=40)reasons.push('Gust forecast ≥40 mph');
+ if(weather&&(!wxSkiSnowOnly(w.dayWeather)||!wxSkiSnowOnly(w.nightWeather)))reasons.push('Non-snow weather type listed');
+ if(level&&weather&&w.dayWeather.some(t=>/snow|rain|drizzle|ice|sleet/i.test(t))&&w.snowLevel.max>=r.gridElevationFt)reasons.push('Forecast snow level can reach this grid elevation');
+ return {r,w,band,reasons,complete:gaps.length===0};
+}
+function wxSkiModel(){
+ const dates=wxSkiDates(),areas=Object.entries(areaNames),rows=[];
+ for(const key of dates)for(const [id,name] of areas){
+  const bands=Object.keys(wxBandLabels).map(b=>wxSkiBand(id,b,key)),reasons=[...new Set(bands.flatMap(b=>b.reasons))];
+  const complete=bands.every(b=>b.complete);
+  const eligible=complete&&!reasons.length;
+  const gust=eligible?Math.max(...bands.map(b=>b.w.dayGust.max)):null,
+   thaw=eligible?bands.filter(b=>b.w.dayTemperature.max>32).length:null,
+   snow=eligible?bands[2].w.snow24.inches:null;
+  rows.push({key,id,name,bands,reasons,complete,eligible,gust,thaw,snow});
+ }
+ // Preference, not a ski-access or safety score: fewer thawing bands,
+ // lower gust band, more forecast upper-grid pre-ski snow, then lower gust.
+ const ranked=rows.filter(x=>x.eligible).sort((a,b)=>a.thaw-b.thaw||Math.floor(a.gust/10)-Math.floor(b.gust/10)||b.snow-a.snow||a.gust-b.gust||a.key.localeCompare(b.key)||a.id.localeCompare(b.id));
+ const primary=ranked[0]||null,backup=ranked.find(x=>x.key!==primary?.key)||null;
+ return {dates,rows,primary,backup,ranked};
+}
+function wxSkiRevision(r,w){
+ const entries=(r.history||[]).filter(e=>e.id===r.id&&e.band===r.band&&e.key===wxGridKey(r)&&Date.parse(e.issue)<Date.parse(r.issuedAt));
+ const hits=entries.flatMap(e=>(e.windows||[]).filter(v=>wxNumber(v)&&wxSame(v,w)).map(v=>({issue:e.issue,value:v.inches}))).sort((a,b)=>Date.parse(b.issue)-Date.parse(a.issue));
+ if(!hits.length||!wxNumber(w))return 'Same-window revision unavailable';
+ const prior=hits.filter(x=>Date.parse(x.issue)===Date.parse(hits[0].issue)),values=[...new Set(prior.map(x=>x.value))];
+ if(values.length!==1)return 'Earlier same-window issue disputed';
+ const diff=Math.round((w.inches-values[0])*10)/10;
+ return 'Prior '+values[0]+'″ · '+(diff>0?'+':'')+diff+'″ · '+dateTime(prior[0].issue);
+}
+function wxSkiBandMarkup(b,previous){
+ const {r,w}=b;if(!w)return wxSmall(b.reasons.join('; '),'wx-faded');
+ const pair=(value,unit)=>wxSkiRange(value)?(value.min===value.max?value.min:value.min+'–'+value.max)+unit:'Unknown';
+ const text=types=>wxSkiWeather(types)?types.length?types.join(', ').replaceAll('_',' '):'No weather type listed':'Unknown';
+ const shared=previous.find(p=>p.r&&p.w&&wxGridKey(p.r)===wxGridKey(r));
+ const source=wxLink(wxPoint(r),r.gridElevationFt.toLocaleString('en-US')+' ft grid');
+ const temp=w.dayTemperature,night=w.nightTemperature;
+ const interpretation=!wxSkiRange(temp)||!wxSkiRange(night)?'Air-temperature inference unavailable':w.refreezePossible===true?'Air thaw then freeze forecast; crust possible':night.max<=32&&temp.max<=32?'Freezing air forecast; retention favored':night.min<=32&&temp.max>32?'Night freeze / daytime thaw possible':temp.max>32?'Above-freezing air; thaw possible':'Freezing air possible';
+ const snow=wxNumber(w.snow24)?w.snow24.inches+'″ forecast':'Snow total unknown';
+ const timing=Array.isArray(w.snowBuckets)?w.snowBuckets.length?w.snowBuckets.map(x=>wxPeriod(x)).join(' · '):'No positive snow bucket listed':'Timing incomplete';
+ return source+wxSmall(shared?'Same grid as '+wxBandLabels[shared.band]:'Issued '+dateTime(r.issuedAt))+
+  '<b>'+esc(snow)+'</b>'+wxSmall('24h '+wxPeriod(w.snow24))+wxSmall(wxSkiRevision(r,w))+
+  wxSmall('Day '+pair(temp,'°F')+' · gust '+pair(w.dayGust,' mph'))+
+  wxSmall('Night '+pair(night,'°F')+' · '+text(w.nightWeather))+wxSmall('Day weather: '+text(w.dayWeather))+
+  wxSmall('Snow level '+pair(w.snowLevel,' ft'))+wxSmall('Morning cloud '+pair(w.morningCloud,'%'))+
+  wxSmall(interpretation)+ (b.reasons.length?wxSmall(b.reasons.join('; '),'wx-faded'):'')+
+  '<details><summary>Forecast snow timing</summary>'+wxSmall(timing)+wxSmall('Whole provider buckets, not exact storm onset or observed snowfall.')+'</details>';
+}
+function wxSkiOutlookMarkup(){
+ const model=wxSkiModel();
+ const {dates,rows,primary,backup,ranked}=model;
+ if(!dates.includes(wxSkiSelectedDate))wxSkiDatePinned=false;
+ if(!wxSkiDatePinned)wxSkiSelectedDate=primary?.key||dates[0];
+ const choice=(label,c)=>'<article class="wx-ski-pick"><small>'+esc(label)+'</small><strong>'+esc(c?wxSkiDateLabel(c.key)+' · '+c.name:'Not enough qualifying evidence')+'</strong>'+ (c?wxSmall(c.snow+'″ upper-grid pre-ski forecast · up to '+c.gust+' mph gust · '+c.thaw+'/3 bands above freezing by day'):'')+'</article>';
+ const selected=rows.filter(r=>r.key===wxSkiSelectedDate);
+ return '<div class="wx-ski-picks">'+choice('Weather preference',primary)+choice('Backup date',backup)+'</div>'+
+  '<p class="wx-note">'+esc(ranked.length+' of 42 area-days qualify. Preference: fewer thawing bands, lower gust band, then more forecast upper-grid pre-ski snow. Missing fields, current applicable alerts, non-snow weather, forecast snow level reaching a grid, or gusts ≥40 mph exclude a candidate. The gust cutoff is a comparison preference, not a lift operating limit. This is not a road, lift, avalanche or safety clearance.')+'</p>'+
+  '<label class="wx-ski-date" for="wxSkiDate">Compare date <select id="wxSkiDate">'+dates.map(key=>'<option value="'+esc(key)+'"'+(key===wxSkiSelectedDate?' selected':'')+'>'+esc(wxSkiDateLabel(key)+' · '+rows.filter(x=>x.key===key&&x.eligible).length+'/6 qualify')+'</option>').join('')+'</select></label>'+
+  '<p class="wx-note">Pacific time: skiing 8 AM–4 PM · preceding night 6 PM–8 AM · morning cloud 8–11 AM. Snow is a separate exact 24-hour forecast ending at the preceding full UTC 6-hour boundary; an elapsed forecast is not a measurement. All six areas are shown.</p>'+
+  wxTable(['Ski area','Base','Mid-mountain','Upper mountain'],selected.map(row=>[esc(row.name)+wxSmall(row.eligible?'Qualifies for weather comparison':row.complete?'Excluded by weather or alert':'Incomplete comparison'),...row.bands.map((band,i)=>wxSkiBandMarkup(band,row.bands.slice(0,i)))]),'wx-grid wx-ski-table')+
+  '<p class="wx-note">Forecasts can change, especially farther out. Recheck the snow amount and line, cloud, gusts, alerts, lift operations and road conditions before travel. Air temperatures and cloud cover suggest thaw or refreeze potential, not actual snow quality, aspect-specific sun, crust, avalanche risk or turn-by-turn access. Only exact snowfall-window revisions are compared; weather-field revisions are not archived here.</p>';
+}
 function wxPaint(){
  const mode=wxState.mode;
  tsqa('[data-wx-mode]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.wxMode===mode)));
@@ -7113,6 +7222,8 @@ function wxPaint(){
  wxSet('wxWarnings',wxAlertList());wxSet('wxChanges',wxRecent());
  wxSet('wxTable',mode==='measured'?sixAreaTable(mode):'<p class="wx-note">'+(mode==='sequence'?'<strong>The shaded total excludes the first day.</strong> ':'')+'Local forecasts and regional NWS ranges can cover different hours. Don’t add overlapping periods. Forecasts are less certain farther out.</p>'+wxForecastTable(mode==='sequence')+wxElevations()+'<p class="wx-note">Regional probabilities below apply only to the areas and amounts stated by NWS.</p>');
  wxSet('wxOutlook',wxDiscussion()+wxSeparateSources());
+ wxSet('wxSkiDayBody',wxSkiOutlookMarkup());
+ const skiDate=tsq('#wxSkiDate');if(skiDate)skiDate.onchange=()=>{wxSkiSelectedDate=skiDate.value;wxSkiDatePinned=true;wxPaint()};
  wxSet('wxDailyBody',forecastGridMarkup(wxState.data).replaceAll('snowForecastResort','weatherGridSelect'));
  const pick=tsq('#weatherGridSelect');if(pick)pick.onchange=()=>{state.snowForecastSelection=pick.value;renderOutlook(supplementalState.forecast?.data,supplementalState.forecast?.failed);wxPaint()};
  wxSet('wxStations',wxPairs().map(([id,name])=>wxEvidence(wxInfo(id),name)).join(''));

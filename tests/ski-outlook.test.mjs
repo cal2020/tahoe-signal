@@ -1,0 +1,87 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {skiOutlookGrid,skiOutlookWindows} from '../worker/ski-outlook.js';
+import {fetchStormBrief} from '../worker/storms.js';
+import {forecastPoints,fetchForecastBand} from '../worker/forecast-history.js';
+import {database} from './database.mjs';
+import {page,plain} from './page-harness.mjs';
+const h=3600000,now=Date.parse('2027-01-01T02:50:00Z'),iso=t=>new Date(t).toISOString();
+const start=Date.parse('2026-12-31T12:00:00Z'),end=start+10*24*h;
+function rows(value,step=1){return Array.from({length:(end-start)/(step*h)},(_,i)=>({validTime:iso(start+i*step*h)+'/PT'+step+'H',value:typeof value==='function'?value(start+i*step*h):value}))}
+const data={updateTime:iso(now-h),elevation:{unitCode:'wmoUnit:m',value:2500},
+ temperature:{uom:'wmoUnit:degC',values:rows(-5)},windGust:{uom:'wmoUnit:km_h-1',values:rows(32.18688)},skyCover:{uom:'wmoUnit:percent',values:rows(30)},
+ snowLevel:{uom:'wmoUnit:m',values:rows(1200)},snowfallAmount:{uom:'wmoUnit:mm',values:rows(25.4,6)},
+ weather:{values:rows([{weather:'snow',coverage:'likely',intensity:'light'}])}};
+const report=(band,id,changes={})=>{
+ const p={...data,...changes},grid=skiOutlookGrid(p,now,false),r={...forecastPoints(band).find(x=>x.id===id),gridElevationFt:8202,issuedAt:data.updateTime,alerts:[],alertsUnavailable:false,stale:false,unavailable:false,skiOutlook:grid,history:[]};
+ return r;
+};
+const feeds=()=>Object.fromEntries(['base','mid','upper'].map(b=>[b,{band:b,retrievedAt:iso(now),historyAvailable:true,reports:forecastPoints(b).map(s=>report(b,s.id))}]));
+function browser(f){const p=page({now:iso(now)});p.run('wxState.data='+JSON.stringify(f.upper)+';wxState.failed=false;wxBands.base='+JSON.stringify(f.base)+';wxBands.mid='+JSON.stringify(f.mid));return p}
+test('ski windows use the next seven Pacific dates, exact ski hours and DST-safe preceding night',()=>{
+ const a=skiOutlookWindows(now);assert.equal(a.length,7);assert.equal(a[0].date,'2027-01-01');assert.equal(iso(a[0].dayStart),'2027-01-01T16:00:00.000Z');assert.equal(iso(a[0].dayEnd),'2027-01-02T00:00:00.000Z');
+ assert.equal(iso(a[0].snowEnd),'2027-01-01T12:00:00.000Z');assert.equal(a[0].snowEnd-a[0].snowStart,24*h);
+ const spring=skiOutlookWindows(Date.parse('2027-03-13T23:00Z'))[0],fall=skiOutlookWindows(Date.parse('2027-11-06T23:00Z'))[0];
+ assert.equal(spring.dayStart-spring.nightStart,13*h);assert.equal(fall.dayStart-fall.nightStart,15*h);assert.equal(spring.dayEnd-spring.dayStart,8*h);assert.equal(fall.dayEnd-fall.dayStart,8*h);
+});
+test('signed temperatures, continuous weather, cloud, gust, snow level and whole snow buckets are computed without prorating',()=>{
+ const r=skiOutlookGrid(data,now,false).days[0];assert.deepEqual(r.nightTemperature,{min:23,max:23});assert.deepEqual(r.dayTemperature,{min:23,max:23});assert.deepEqual(r.dayGust,{min:20,max:20});assert.deepEqual(r.morningCloud,{min:30,max:30});assert.deepEqual(r.snowLevel,{min:3937,max:3937});assert.equal(r.snow24.inches,4);assert.deepEqual(r.dayWeather,['snow']);assert.equal(r.refreezePossible,false);
+ assert.equal(r.snowBuckets.length,1);assert.ok(Date.parse(r.snowBuckets[0].start)<=Date.parse(r.nightStart));assert.ok(Date.parse(r.snowBuckets[0].end)>=Date.parse(r.dayEnd));
+ const blank=skiOutlookGrid({...data,snowfallAmount:{...data.snowfallAmount,values:data.snowfallAmount.values.slice(3)}},now,false).days[0];assert.equal(blank.snow24.inches,null);
+ const warm=skiOutlookGrid({...data,temperature:{...data.temperature,values:rows(t=>t<Date.parse('2027-01-01T08:00Z')?3:-3)}},now,false).days[0];assert.equal(warm.refreezePossible,true);
+});
+test('gaps, overlapping incompatible states, nulls, unsupported units and incomplete windows never become dry or calm',()=>{
+ const w=skiOutlookWindows(now)[0],ix=data.windGust.values.findIndex(x=>Date.parse(x.validTime.split('/')[0])===w.dayStart),a=data.windGust.values;
+ for(const values of [a.filter((_,i)=>i!==ix),[...a,{...a[ix],value:60}],a.map((x,i)=>i===ix?{...x,value:null}:x)]){
+  assert.equal(skiOutlookGrid({...data,windGust:{...data.windGust,values}},now,false).days[0].dayGust,null);
+ }
+ assert.equal(skiOutlookGrid({...data,temperature:{...data.temperature,uom:'degC'}},now,false).days[0].dayTemperature,null);
+ assert.deepEqual(skiOutlookGrid({...data,weather:{values:rows([{weather:null,coverage:null,intensity:null}])}},now,false).days[0].dayWeather,[]);
+ assert.equal(skiOutlookGrid({...data,weather:{values:rows(null)}},now,false).days[0].dayWeather,null);
+ assert.deepEqual(skiOutlookGrid(data,now,true),{days:[]});
+});
+test('compare all 42 area-days and rank eligible dates deterministically, with distinct backup and exact same dates and bands',()=>{
+ const f=feeds(),p=browser(f);p.run("state.locationFocus='heavenly'");
+ const model=plain(p.run('wxSkiModel()'));assert.equal(model.rows.length,42);assert.equal(model.ranked.length,42);assert.equal(model.primary.key,'2027-01-01');assert.equal(model.backup.key,'2027-01-02');assert.equal(new Set(model.rows.map(x=>x.id)).size,6);
+ const markup=p.run('wxSkiOutlookMarkup()');for(const label of ['Kirkwood','Heavenly','Northstar','Alpine Meadows','Palisades','Mt. Rose','Base','Mid-mountain','Upper mountain','Backup date','42 of 42'])assert.ok(markup.includes(label),label);
+ assert.match(markup,/Same grid as Base/);assert.match(markup,/not a road, lift, avalanche or safety clearance/);
+ p.run("wxSkiSelectedDate='2027-01-05';wxSkiDatePinned=true");assert.match(p.run('wxSkiOutlookMarkup()'),/value="2027-01-05" selected/);
+});
+test('qualifying a date needs all three current usable bands; warnings, high gusts, liquid weather, and high snow levels are explicit exclusions',()=>{
+ const f=feeds(),d=f.upper.reports[0],base=f.base.reports[1],mid=f.mid.reports[2];d.alerts=[{event:'Blizzard Warning',onset:iso(now),ends:'2027-01-03T12:00:00Z',expires:iso(now+h)}];
+ base.skiOutlook.days[0].dayGust.max=50;mid.skiOutlook.days[0].dayWeather=['rain'];
+ f.upper.reports[3].skiOutlook.days[0].snowLevel.max=9000;f.upper.reports[4].skiOutlook.days[0].snow24.inches=null;f.base.reports[5].olderResponseAt=iso(now-2*h);
+ const p=browser(f),m=plain(p.run('wxSkiModel()')),first=m.rows.filter(x=>x.key==='2027-01-01');
+ assert.ok(first.every(x=>!x.eligible));assert.ok(first[0].reasons.some(x=>x.includes('Blizzard Warning')));assert.ok(first[1].reasons.some(x=>x.includes('40 mph')));assert.ok(first[2].reasons.includes('Non-snow weather type listed'));assert.ok(first[3].reasons.some(x=>x.includes('snow level')));assert.ok(first[4].reasons.some(x=>x.includes('24h snow')));assert.ok(first[5].reasons.some(x=>x.includes('disputed')));
+ assert.ok(m.primary.key>'2027-01-01');
+});
+test('missing feed, duplicate dates, stale issue, same-issue conflict and misaligned clocks are never silently ranked',()=>{
+ const f=feeds();f.base.retrievedAt=iso(now-20*60000);const p=browser(f);assert.equal(plain(p.run('wxSkiModel()')).ranked.length,0);
+ const g=feeds(),x=g.upper.reports[0];x.skiOutlook.days.push(x.skiOutlook.days[0]);g.mid.reports[1].gridDisputes=[{start:iso(now)}];g.base.reports[2].skiOutlook.days[0].dayStart=iso(Date.parse(g.base.reports[2].skiOutlook.days[0].dayStart)+h);
+ const b=browser(g),rows=plain(b.run('wxSkiModel()')).rows.filter(x=>x.key==='2027-01-01');assert.equal(rows[0].eligible,false);assert.equal(rows[1].eligible,false);assert.equal(rows[2].eligible,false);
+});
+test('snow revisions compare same band, grid, exact window and previous issue, including changed event identity',()=>{
+ const f=feeds(),r=f.upper.reports[0],w=r.skiOutlook.days[1].snow24;
+ const entry={id:r.id,band:r.band,key:[r.office,r.x,r.y,r.gridElevationFt].join('/'),issue:iso(now-3*h),eventId:'different',windows:[{...w,inches:2}]};
+ r.history=[entry];const p=browser(f);assert.match(p.run('wxSkiRevision(wxState.data.reports[0],wxState.data.reports[0].skiOutlook.days[1].snow24)'),/Prior 2″ · \+2″/);
+ r.history.push({...entry,windows:[{...w,inches:3}]});const b=browser(f);assert.equal(b.run('wxSkiRevision(wxState.data.reports[0],wxState.data.reports[0].skiOutlook.days[1].snow24)'),'Earlier same-window issue disputed');
+});
+test('forecast band API carries seven dates at the exact source grid, archive persists whole snow windows',async()=>{
+ const db=database(),reader=async url=>url.includes('/alerts')?{features:[]}:url.endsWith('/forecast')?null:{properties:data};
+ const r=await fetchForecastBand(db,reader,'base',now);
+ assert.equal(r.reports.length,6);assert.ok(r.reports.every(x=>x.skiOutlook.days.length===7));
+ const first=r.reports[0],w=first.skiOutlook.days[0].snow24;assert.equal(w.inches,4);
+ assert.ok(first.history.some(x=>x.windows.some(y=>y.start===w.start&&y.end===w.end&&y.inches===w.inches)));
+});
+
+test('independent source verification detects wrong temperatures, missing fields, date mismatch and source issue changes',async()=>{
+ const {compareSkiOutlook}=await import('../scripts/live-ski-outlook-agreement.mjs'),point=forecastPoints('upper')[0];
+ const raw={properties:{...data,gridId:point.office,gridX:point.x,gridY:point.y}};
+ const f=await fetchStormBrief(async url=>url.includes('/alerts')?{features:[]}:url.endsWith('/forecast')?null:raw,now,[point],false);
+ const r=f.reports[0],ok=compareSkiOutlook(point,r,raw,now,f.retrievedAt);assert.equal(ok.state,'matched-source');assert.equal(ok.dates.length,7);
+ const altered=structuredClone(r);altered.skiOutlook.days[0].dayTemperature.max=99;
+ assert.equal(compareSkiOutlook(point,altered,raw,now,f.retrievedAt).dates[0].state,'field-mismatch');
+ const misdated=structuredClone(r);misdated.skiOutlook.days[0].dayStart=iso(now+2*h);
+ assert.equal(compareSkiOutlook(point,misdated,raw,now,f.retrievedAt).dates[0].state,'clock-mismatch');
+ assert.equal(compareSkiOutlook(point,r,{properties:{...raw.properties,updateTime:iso(now)}},now,f.retrievedAt).state,'different-issue');
+});
