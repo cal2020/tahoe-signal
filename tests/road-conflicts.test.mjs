@@ -194,3 +194,33 @@ test('two dated direction-specific releases resolve their own older holds only',
  assert.match(trip(a),/Hold lifted.*R-2/);
  assert.doesNotMatch(trip(a),/Check hold|Traffic held/);
 });
+
+test('a stronger unverified prior hold does not conceal current US-50 chains or their timestamp',async()=>{
+ const a=page({now});await a.settle();
+ const control=(direction,status,stamp,name,id)=>point(status,stamp,{route:'US-50',name,direction,id});
+ const bulletin={id:'50',source:'https://roads.dot.ca.gov/?roadnumber=50',fetchedAt:now,status:'chains',report:'Chains required from Kyburz to Meyers.',evidence:{bulletinPublishedAt:now}};
+ const observe=(points)=>{
+  a.run('state.roads=['+JSON.stringify(bulletin)+'];supplementalState.chains='+JSON.stringify({data:{points,retrievedAt:now}})+';rememberRoads();renderRoads()');
+ };
+ const hold=control('West','HT','12:30:00','Meyers','hold-west'),chain={...control('East','R-2','12:36:00','Sand Flat','chain-east'),issueTime:{statusDate:'2026-12-26',statusTime:'12:33:00'}};
+ observe([hold,chain]);observe([chain]);
+ const row=JSON.parse(a.run("JSON.stringify(tripCaRow('50'))"));
+ assert.equal(row.status,'unavailable','passage must remain unverified');
+ assert.equal(row.currentRestrictionStatus,'chains');
+ assert.equal(a.run("tripCaCurrent(tripCaRow('50'))"),false);
+ assert.match(row.displayLabel,/R-2 at 1 checkpoint.*prior restriction unverified/);
+ assert.match(row.report,/Current checkpoint · R-2 · East · Sand Flat · observed .*12:36 PM.*status issued .*12:33 PM/);
+ assert.match(row.report,/Prior restriction unverified · HT · West · Meyers · last confirmed .*12:30 PM/);
+ assert.match(row.report,/Current highway bulletin.*\nChains required from Kyburz to Meyers/);
+ a.run("roadDetail('50')");
+ for(const markup of [a.elements.get('routeCards').innerHTML,a.elements.get('statusBanner').innerHTML,a.elements.get('modalBody').innerHTML,a.run("tripRoadMarkup('50')"),a.run("sixAreaTable('today')")]){
+  assert.match(text(markup),/R-2.*prior restriction unverified/i);
+  assert.doesNotMatch(text(markup),/No traffic restrictions/i);
+ }
+ assert.match(a.run("tripRoadGate(['50'],'heavenly')"),/Unverified coverage: US-50 CA \(R-2.*prior restriction unverified/);
+ assert.match(a.elements.get('roadStatNote').textContent,/R-2.*prior restriction unverified/);
+ assert.equal(a.elements.get('roadStat').textContent,'1','count the current chain report independently of missing prior coverage');
+ // When no fresh restriction is returned, do not retain the known-chain label.
+ a.run("state.roads[0].status='clear';state.roads[0].report='No traffic restrictions';supplementalState.chains.data.points=[{...supplementalState.chains.data.points[0],status:'R-0'}]");
+ assert.doesNotMatch(a.run("roadStatusLabel(tripCaRow('50'))"),/R-2/);
+});
