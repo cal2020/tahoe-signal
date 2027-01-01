@@ -47,7 +47,7 @@ test('scheduled fallback persists genuine-shaped source receipts atomically with
  const r=await readStormForecastSkill(db,due),p=r.matchedRecords[0];
  assert.equal(r.state,'scored');assert.equal(p.observationSource,'iem-awc');assert.equal(p.actual,0);assert.equal(p.observationReceipt.archive.amountText,'0.00');assert.equal(p.observationReceipt.aviation.raw,raw);assert.equal(p.observationReceipt.sharedInstrument,true);
  assert.equal(r.leads[0].brier,.0625);assert.equal(r.leads[0].pop_n,1);assert.equal(r.leads[0].mae,.1);
- const again=await verifyDueStormForecastSkill(db,fetchJSON({features:[]}),due+13*minute,readText);assert.equal(again.state,'not-due');assert.equal((await readStormForecastSkill(db,due+13*minute)).leads[0].matched,1);
+ const again=await verifyDueStormForecastSkill(db,fetchJSON({features:[]}),due+13*minute,async()=>{throw Error('no alternate read without pending forecasts')});assert.equal(again.state,'prior-observation-check-complete');assert.equal(again.matched,0);assert.equal((await readStormForecastSkill(db,due+13*minute)).leads[0].matched,1);
  const ui=page({now:new Date(due).toISOString()});ui.run('fetch=async()=>Response.json('+JSON.stringify(r)+')');await ui.run('stormLoadAccuracy()');
  const rendered=ui.elements.get('stormAccuracyResult').innerHTML;
  assert.match(rendered,/Alternate airport observation · same physical instrument/);assert.match(rendered,/Iowa State archive/);assert.match(rendered,/NOAA routine METAR/);

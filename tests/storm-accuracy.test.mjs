@@ -407,3 +407,26 @@ test('W04/W09 worker and browser agree throughout repeated wintry periods; later
  assert.deepEqual(plain(p.run('stormRouteScreen('+JSON.stringify(sel.route)+','+JSON.stringify(incomplete)+','+(now+3*hour)+',40,'+JSON.stringify(sel.direction)+',Date.now())')),plain(missing));
  assert.equal(stormRoadsVerified(sel.route,sel.direction,[],now),false);
 });
+
+
+test('scheduled matched-only check reconciles later trace and preserves station cooldown without another forecast',async()=>{
+ const {verifyDueStormForecastSkill}=await import('../worker/storm-accuracy.js');
+ const db=database(),p=point(),at=now+2*hour,due=at+600000,later=due+13*60000;
+ await captureStormForecastSkill(db,p,async()=>({features:[]}),now);
+ const initial=await verifyDueStormForecastSkill(db,async()=>({features:[gauge(at,0)]}),due);assert.equal(initial.matched,1);
+ let reads=0;const trace=async()=>{reads++;return {features:[gauge(at,0,{rawMessage:'KVCB 312200Z RMK AO2 P0000'})]}};
+ assert.equal((await verifyDueStormForecastSkill(db,trace,due+60000)).state,'not-due');assert.equal(reads,0);
+ const fixed=await verifyDueStormForecastSkill(db,trace,later,async()=>{throw Error('matched-only pass must not query alternate')});
+ assert.equal(fixed.due,0);assert.equal(fixed.matched,0);assert.equal(fixed.primaryDisputed,1);assert.equal(fixed.state,'prior-observation-disputed');assert.equal(reads,1);
+ const report=await readStormForecastSkill(db,later);assert.equal(report.leads[0].matched,0);assert.equal(report.leads[0].disputed,1);assert.equal(report.leads[0].brier,null);assert.equal(report.disputedObservations[0].original_amount,0);assert.match(report.disputedObservations[0].observationReceipt.reason,/Trace/);
+ assert.equal(report.stationChecks[0].checked,later);assert.equal(report.stationChecks[0].state,'prior-observation-disputed');assert.equal((await verifyDueStormForecastSkill(db,trace,later+60000)).state,'not-due');assert.equal(reads,1);
+});
+
+test('matched-only completed check records a clock and does not requery in the station cooldown',async()=>{
+ const {verifyDueStormForecastSkill}=await import('../worker/storm-accuracy.js');const db=database(),at=now+2*hour,due=at+600000,later=due+13*60000;
+ await captureStormForecastSkill(db,point(),async()=>({features:[]}),now);await verifyDueStormForecastSkill(db,async()=>({features:[gauge(at,0)]}),due);
+ let calls=0;const read=async()=>{calls++;return {features:[]}};
+ const a=await verifyDueStormForecastSkill(db,read,later);assert.equal(a.state,'prior-observation-check-complete');assert.equal(a.matched,0);assert.equal(a.primaryDisputed,0);
+ assert.equal((await verifyDueStormForecastSkill(db,read,later+60000)).state,'not-due');assert.equal(calls,1);
+ const report=await readStormForecastSkill(db,later);assert.equal(report.leads[0].matched,1);assert.equal(report.stationChecks[0].checked,later);
+});

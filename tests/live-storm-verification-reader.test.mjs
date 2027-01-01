@@ -20,3 +20,9 @@ test('source failures remain failures; status is preserved and explicit host ref
  await assert.rejects(a.json(url.replace('day=1','day=3')),/HTTP 429/);
  assert.equal(calls,2);assert.equal(a.stats.failures,2);assert.equal(a.stats.reused,1);assert.equal(a.stats.refused,1);
 });
+
+
+test('HTTP 451 is retained as a source refusal; another exact URL is not requested',async()=>{
+ let calls=0;const a=makeAuditSourceReader(async()=>{calls++;return new Response('',{status:451})});
+ await assert.rejects(a.json(url),e=>e.status===451&&e.message==='HTTP 451');await assert.rejects(a.json(url+'&hour=2'),/HTTP 451/);assert.equal(calls,1);assert.equal(a.stats.refused,1);
+});

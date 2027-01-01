@@ -18,7 +18,7 @@ export function makeAuditSourceReader(fetcher=fetch){
    stats.requests++;tally.requests++;
    try{
     const r=await fetcher(url,{signal:AbortSignal.timeout(25000),headers:{Accept:type==='text'?'text/csv, application/octet-stream, */*':'application/json'},cache:'no-store'});
-    if(r.status!==200){if([401,403,429].includes(r.status))blocked.set(host,r.status);throw Error('HTTP '+r.status)}
+    if(r.status!==200){if([401,403,429,451].includes(r.status))blocked.set(host,r.status);throw Object.assign(Error('HTTP '+r.status),{status:r.status})}
     return await (type==='text'?r.text():r.json());
    }catch(e){stats.failures++;tally.failures++;throw e}
   })();
