@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {pathToFileURL} from 'node:url';
-import {matchStormGauge,stormSkillStations,loadNWSStormGaugeWindow,primaryBlocksFallback,primaryRawDisagrees,directStormGaugeDispute} from '../worker/storm-accuracy.js';
+import {matchStormGauge,stormSkillStations,loadNWSStormGaugeWindow,compareAlternateStormGaugePrimary,directStormGaugeDispute} from '../worker/storm-accuracy.js';
 import {loadAlternateStormGauge,matchAlternateStormGauge} from '../worker/alternate-storm-gauge.js';
 // One fresh read per exact historical source URL in each audit. Multiple
 // forecast leads can refer to the same observation or day archive. Reusing
@@ -83,7 +83,11 @@ export async function checkLiveStormVerification({origin='https://ridgepop.com',
    alternate={sources:alt.sources,sourceStatus:alt.sourceStatus,receipt,match};
    state=match?(match.at===p.actual_at&&Math.abs(match.amount-p.actual)<1e-8&&match.archive.raw===receipt.archive.raw&&match.aviation.raw===receipt.aviation.raw?'independently-matched':'source-difference'):alt.state==='available'?'no-usable-observation':'source-unavailable';
    // Independent primary query can reveal later disagreement before the next sweep.
-   try{const observed=await loadNWSStormGaugeWindow(p.station,p.valid_end-600000,p.valid_end+600000,read),actual=observed.complete?matchStormGauge(observed.features,p):null;alternate.primary=actual||null;alternate.primaryState=observed.state;alternate.primaryPages=observed.pages;if(actual&&Math.abs(actual.amount-p.actual)>1e-8||observed.complete&&!actual&&(primaryBlocksFallback(observed.features,p)||match&&primaryRawDisagrees(observed.features,p,match)))state='source-difference';else if(observed.state==='source-incomplete')state='source-incomplete'}catch{}
+   try{const observed=await loadNWSStormGaugeWindow(p.station,p.valid_end-600000,p.valid_end+600000,read);alternate.primaryState=observed.state;alternate.primaryPages=observed.pages;alternate.primary=observed.complete?matchStormGauge(observed.features,p):null;alternate.primaryComparison=observed.complete?compareAlternateStormGaugePrimary(observed.features,p,receipt):null;
+    if(alternate.primaryComparison?.state==='disputed')state='source-difference';else if(observed.state==='source-incomplete')state='source-incomplete'}catch{}
+   // A stored amount-only comparison with a different timestamp is itself
+   // contradictory evidence, even if the publisher no longer returns it.
+   if(receipt.primaryComparison?.state==='agrees'&&(receipt.primaryComparison.at!==p.actual_at||!Number.isFinite(receipt.primaryComparison.amount)||Math.abs(receipt.primaryComparison.amount-p.actual)>1e-8))state='source-difference';
   }else if(source==='nws'){
    try{const observed=await loadNWSStormGaugeWindow(p.station,p.valid_end-600000,p.valid_end+600000,read);const actual=observed.complete?matchStormGauge(observed.features,p):null;directDispute=observed.complete?directStormGaugeDispute(observed.features,p):null;state=!observed.complete?observed.state:directDispute?'source-difference':actual?'independently-matched':'no-usable-observation'}catch{}
   }else state='unknown-source';

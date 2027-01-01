@@ -128,6 +128,31 @@ export function primaryRawDisagrees(features,p,m){
   const raw=clean(f.rawMessage);return raw&&raw!==m.archive.raw;
  });
 }
+// Agreement with a fallback receipt requires the same physical observation,
+// not just an equal number in a different ten-minute-offset hourly window.
+// Retain the original alternate evidence on contradictory later publication.
+export function compareAlternateStormGaugePrimary(features,p,receipt){
+ const m=matchStormGauge(features,p);
+ const rawDisagrees=primaryRawDisagrees(features,p,{at:p.actual_at,archive:receipt.archive});
+ if(m){
+  const reason=m.at!==p.actual_at?'Later NWS selected a different observation time':Math.abs(m.amount-p.actual)>1e-8?'Later NWS amount differs from the original match':rawDisagrees?'Later NWS raw report differs from the original alternate report':null;
+  return {state:reason?'disputed':'agrees',at:m.at,amount:m.amount,...(reason?{reason}:{})};
+ }
+ const individual=features.flatMap(row=>{const v=matchStormGauge([row],p);return v?[v]:[]}).sort((a,b)=>a.delta-b.delta);
+ if(individual.length>1&&individual.some(x=>x.delta===individual[0].delta&&Math.abs(x.amount-individual[0].amount)>1e-8))return {state:'disputed',at:null,amount:null,reason:'Equally close NWS observations disagree'};
+ if(primaryBlocksFallback(features,p)||rawDisagrees)return {state:'disputed',at:null,amount:null,reason:rawDisagrees?'Later NWS raw report differs from the original alternate report':'Later NWS reports rejected, trace or unusable measurement evidence'};
+ return {state:'no-usable-observation',at:null,amount:null};
+}
+// Prior releases stored amount-only agreement. The two original timestamps
+// and amounts are already durable evidence. Correct only explicit mismatches,
+// atomically, even for a match beyond the normal 48-hour recheck window.
+async function repairStoredAlternateComparisons(db){
+ const mismatch="r.primary_at IS NOT NULL AND r.primary_at<>f.actual_at OR r.primary_amount IS NOT NULL AND abs(r.primary_amount-f.actual)>1e-8";
+ await db.batch([
+  db.prepare("UPDATE storm_forecast_skill SET state='disputed' WHERE (station,valid_start,lead) IN (SELECT r.station,r.valid_start,r.lead FROM storm_gauge_receipt r JOIN storm_forecast_skill f ON f.station=r.station AND f.valid_start=r.valid_start AND f.lead=r.lead WHERE f.state='matched' AND r.source='iem-awc' AND r.primary_state='agrees' AND ("+mismatch+"))").bind(),
+  db.prepare("UPDATE storm_gauge_receipt AS r SET primary_state='disputed',payload=json_set(payload,'$.primaryDispute',CASE WHEN primary_at IS NOT NULL AND primary_at<>(SELECT actual_at FROM storm_forecast_skill f WHERE f.station=r.station AND f.valid_start=r.valid_start AND f.lead=r.lead) THEN 'Later NWS selected a different observation time' ELSE 'Later NWS amount differs from the original match' END) WHERE r.source='iem-awc' AND r.primary_state='agrees' AND EXISTS (SELECT 1 FROM storm_forecast_skill f WHERE f.station=r.station AND f.valid_start=r.valid_start AND f.lead=r.lead AND f.state='disputed' AND ("+mismatch+"))").bind()
+ ]);
+}
 // A matched primary receipt is frozen evidence, not a license to retain a
 // score after the publisher revises the amount, selected clock, or quality.
 // Missing/temporarily unavailable records alone do not prove a contradiction.
@@ -235,20 +260,13 @@ async function scoreStormStation(db,station,read,now,readAlternateText){
     primaryDisputed+=changes.filter((_,i)=>i%2===1).reduce((n,x)=>n+Number(x.meta?.changes||0),0);
    }
    const comparisons=recheckRows.filter(p=>p.receipt_source==='iem-awc').flatMap(p=>{
-    const m=matchStormGauge(recheckFeatures,p);if(m){const agrees=Math.abs(m.amount-p.actual)<1e-8;return agrees&&p.receipt_primary_state==='agrees'?[]:[{p,m,agrees}]}
-    const individual=recheckFeatures.flatMap(row=>{const v=matchStormGauge([row],p);return v?[v]:[]}).sort((a,b)=>a.delta-b.delta);
-    // Equally close divergent reports are themselves a dispute. Preserve no
-    // arbitrary measurement if the primary endpoint cannot resolve them.
-    if(individual.length>1&&individual.some(x=>x.delta===individual[0].delta&&Math.abs(x.amount-individual[0].amount)>1e-8))return [{p,m:{amount:null,at:null},agrees:false}];
-    // A later explicit primary rejection or discrepant raw routine report also
-    // withdraws the alternate receipt. A genuinely missing field alone does not.
-    const receipt=JSON.parse(p.receipt_payload);
-    if(primaryBlocksFallback(recheckFeatures,p)||primaryRawDisagrees(recheckFeatures,p,{at:p.actual_at,archive:receipt.archive}))return [{p,m:{amount:null,at:null},agrees:false}];
-    return [];
+    const comparison=compareAlternateStormGaugePrimary(recheckFeatures,p,JSON.parse(p.receipt_payload));
+    if(comparison.state==='no-usable-observation'||comparison.state==='agrees'&&p.receipt_primary_state==='agrees')return [];
+    return [{p,comparison,agrees:comparison.state==='agrees'}];
    }).slice(0,24);
    if(comparisons.length){
-    const changes=await db.batch(comparisons.flatMap(({p,m,agrees})=>[
-     db.prepare("UPDATE storm_gauge_receipt SET primary_state=?,primary_at=?,primary_amount=? WHERE station=? AND valid_start=? AND lead=? AND (primary_state IS NULL OR primary_state='agrees')").bind(agrees?'agrees':'disputed',m.at,m.amount,p.station,p.valid_start,p.lead),
+    const changes=await db.batch(comparisons.flatMap(({p,comparison,agrees})=>[
+     db.prepare("UPDATE storm_gauge_receipt SET primary_state=?,primary_at=?,primary_amount=?,payload=CASE WHEN ? IS NULL THEN payload ELSE json_set(payload,'$.primaryDispute',?) END WHERE station=? AND valid_start=? AND lead=? AND (primary_state IS NULL OR primary_state='agrees')").bind(comparison.state,comparison.at,comparison.amount,comparison.reason??null,comparison.reason??null,p.station,p.valid_start,p.lead),
      ...(agrees?[]:[db.prepare("UPDATE storm_forecast_skill SET state='disputed' WHERE station=? AND valid_start=? AND lead=? AND state='matched'").bind(p.station,p.valid_start,p.lead)])
     ]));
     let i=0;for(const x of comparisons){const changed=Number(changes[i++]?.meta?.changes||0);if(x.agrees)primaryCorroborated+=changed;else{primaryDisputed+=changed;i++}}
@@ -265,6 +283,7 @@ async function scoreStormStation(db,station,read,now,readAlternateText){
 }
 export async function verifyDueStormForecastSkill(db,read,now=Date.now(),readAlternateText){
  if(!db)return {state:'unavailable'};await skillSchema(db);
+ await repairStoredAlternateComparisons(db);
  // At most one extra station per scheduled cycle, with fair retries. Recent
  // scored observations need the same correction check even when the station
  // has no due pending forecast; otherwise a trace/revised amount can stay
