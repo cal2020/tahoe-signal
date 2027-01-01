@@ -79,6 +79,9 @@ jobs:
       - name: Inspect NOAA public MADIS RWIS schema and guest read interface (research only)
         if: ${{ always() && github.event_name == 'pull_request' && github.head_ref == 'audit/madis-public-rwis-probe' }}
         run: node scripts/check-madis-public-rwis.mjs
+      - name: Inspect official neighboring Caltrans district pavement inventories (research only)
+        if: ${{ always() && github.event_name == 'pull_request' && github.head_ref == 'audit/caltrans-neighbor-rwis' }}
+        run: node scripts/check-caltrans-neighbor-rwis.mjs
       - name: Recheck exact production build after independent live audits
         if: ${{ always() && github.event_name == 'workflow_dispatch' && inputs.require_deployed_build }}
         run: node scripts/live-release-agreement.mjs --require-build
