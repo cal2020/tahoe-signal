@@ -452,6 +452,11 @@ html{scroll-padding-top:145px}
 .wx-table.wx-scorecard .wx-storm-aux .wx-snow-window>small:first-child{font-weight:650}
 .wx-table.wx-scorecard .wx-storm-aux .wx-snow-window>:nth-child(2){text-align:right;overflow-wrap:anywhere}
 .wx-table.wx-scorecard .wx-storm-aux .wx-snow-window>small:nth-child(n+3){grid-column:1/-1}
+.wx-station-depth{border-top:1px solid #b2cfbd;margin-top:8px;padding-top:6px}
+.wx-extra-stations{margin-top:10px;border-top:1px solid #b2cfbd;padding-top:6px}
+.wx-extra-stations>summary{font-size:.875rem;font-weight:650;color:#28573e;cursor:pointer;padding:8px 0;min-height:44px}
+.wx-extra-station{margin:8px 0;padding:8px 0;border-top:1px solid #b2cfbd}
+.wx-scorecard .wx-source-link{display:block;font-size:.875rem;margin:8px 0 0}
 @media(min-width:1101px){.wx-table.wx-scorecard td[data-label="Next 24h"],.wx-table.wx-scorecard td[data-label="Days 3–7"]{grid-column:span 2}}
 .wx-table.wx-scorecard td[data-label="Measured storm"]>small:first-child,.wx-table.wx-scorecard td[data-label="Remaining forecast"]>small:first-child{font-weight:650}
 .wx-window-caution{margin:10px 0 16px;font-size:.875rem;line-height:1.45;color:#40594e}
@@ -6445,11 +6450,10 @@ function wxWindowCell(r,w,caption='',compare=true){
  const prev=compare?wxPrevious(r,w):null;
  return wxValue(w.inches)+wxSmall(caption)+wxSmall(wxPeriod(w))+(prev?wxSmall((prev.diff===0?'Unchanged':(prev.diff>0?'+':'')+prev.diff+'″')+' vs '+wxTime(prev.issue)):'');
 }
-function wxStormReport(c){
- const event=c.grid?.event,now=Date.now(),sourceAt=Date.parse(c.snow?.issuedAt);
- const when=!c.missing&&Number.isFinite(sourceAt)&&sourceAt<=now+300000?wxTime(c.snow.issuedAt):'';
+function wxStormStation(c,when){
  const station=wxSmall(c.station?.name)+wxSmall(c.station?.elevationFt!=null?c.station.elevationFt+' ft measurement station':'');
- const stamp=wxSmall(when?'Resort report · '+when+(c.old?' · older report':''):'');
+ if(!when)return wxSmall('Resort storm report unavailable')+station;
+ const stamp=wxSmall('Resort report · '+when+(c.old?' · older report':''));
  // Every published accumulation has its own reporting window. A storm
  // total must never hide shorter observations or absorb unwindowed snow.
  const revisions=c.station?snowRevisionFacts(c.snow).filter(d=>d.stationKey===snowStationKey(c.station)):[];
@@ -6459,8 +6463,21 @@ function wxStormReport(c){
  const row=(key,label)=>'<div class="wx-snow-window">'+wxSmall(label)+measured(key)+'</div>';
  const windows=[['last24','Separate 24h report'],['last48','Separate 48h report'],['overnight','Overnight'],['sinceLiftsClosed','Since lifts closed'],['newSnow','New snow · period unspecified']];
  const blocks=when?windows.filter(([key])=>key==='last24'||published(key)).map(([key,label])=>row(key,label)).join(''):'';
- const report=(published('storm')?measured('storm')+stamp+station+wxSmall('Resort period may differ'):wxSmall('Storm total unavailable')+station+stamp)+
-  (blocks?'<div class="wx-storm-aux">'+blocks+'</div>':'');
+ const depth=[['base','Snowpack depth'],['summit','Summit depth']].filter(([key])=>published(key)).map(([key,label])=>row(key,label)).join('');
+ return (published('storm')?measured('storm')+stamp+station+wxSmall('Resort period may differ'):wxSmall('Storm total unavailable')+station+stamp)+
+  (blocks?'<div class="wx-storm-aux">'+blocks+'</div>':'')+
+  (depth?'<div class="wx-storm-aux wx-station-depth">'+depth+wxSmall('Snow on the ground, not new snowfall')+'</div>':'');
+}
+function wxStormReport(c){
+ const event=c.grid?.event,now=Date.now(),sourceAt=Date.parse(c.snow?.issuedAt);
+ const when=!c.missing&&Number.isFinite(sourceAt)&&sourceAt<=now+300000?wxTime(c.snow.issuedAt):'';
+ const report=wxStormStation(c,when);
+ // A selected base station cannot stand in for an independently named
+ // upper station. Present every additional station without combining them.
+ const others=when?snowStations(c.snow).filter(s=>snowStationKey(s)!==snowStationKey(c.station)):[];
+ const extra=others.length?'<details class="wx-extra-stations"><summary>'+others.length+' other reporting station'+(others.length===1?'':'s')+' · snow &amp; depth</summary>'+others.map(station=>'<div class="wx-extra-station">'+wxStormStation({...c,station},when)+'</div>').join('')+'</details>':'';
+ const source=c.snow?.source;
+ const link=/^https:\/\//i.test(source||'')?'<div class="wx-source-link">'+wxLink(source,c.id==='rose'&&/\/feed\/snow-report-xml$/.test(source)?'Official snow data (XML)':'Official snow report')+(c.id==='rose'&&/\/feed\/snow-report-xml$/.test(source)?' · '+wxLink('https://skirose.com/snow-report/','Resort report page'):'')+'</div>':'';
  // A missing weather alert must not erase independently reported snow.
  // Disassociate (don't suppress) a prior/future/unmatched observation.
  let note='';
@@ -6469,7 +6486,7 @@ function wxStormReport(c){
  else if(event.startVerified!==true)note='NWS storm start unverified';
  else if(Date.parse(event.start)>now)note='Warning has not started · starts '+dateTime(event.start)+' · separate resort report';
  else if(c.before||sourceAt<Date.parse(event.start)||sourceAt>Date.parse(event.end))note='Separate resort report · outside this warning window';
- return (when?report:wxSmall('Resort storm report unavailable')+station)+(note?wxSmall(note,'wx-older'):'');
+ return report+extra+(note?wxSmall(note,'wx-older'):'')+link;
 }
 function wxProjection(id){
  const r=wxState.data?.reports?.find(x=>x.id===id);
@@ -6573,7 +6590,7 @@ function wxForecastTable(sequence){
   const exact=c.freshGrid&&wxNumber(r.next24),day=c.freshGrid?(exact?r.next24:r.complete24||r.dailyWindows?.[0]):null;
   const first=exact?wxWindowCell(r,day,'From check time'):wxSmall(c.freshGrid?'Exact 24h unavailable':'Forecast unavailable','wx-faded')+(wxNumber(day)?wxSmall('Next full period')+wxWindowCell(r,day):'');
   const value=w=>wxWindowCell(r,c.freshGrid?w:null);
-  const full=original?wxWindowCell(r,original.original,'First saved · '+wxTime(original.issue)+(original.shared?' · shared':' · this device'),false):wxSmall(event?.originalConflict?'Conflicting original alert issues':event?'Pre-storm issue unavailable':r?.alertsUnavailable?'Warning feed unavailable':'No verified window')+(wxOriginalWarningEntry(r)?wxSmall('Original regional outlook above · not a resort total'):'');
+  const full=original?wxWindowCell(r,original.original,'First saved · '+wxTime(original.issue)+(original.shared?' · server archive':' · this device'),false):wxSmall(event?.originalConflict?'Conflicting original alert issues':event?'Pre-storm issue unavailable':r?.alertsUnavailable?'Warning feed unavailable':'No verified window')+(wxOriginalWarningEntry(r)?wxSmall('Original regional outlook above · not a resort total'):'');
   const current=wxRemaining(c);
   const after=r?.afterAlert;
   const showAfter=c.freshGrid&&!r.alertsUnavailable&&Date.parse(event?.end)>Date.now()&&Date.parse(after?.start)>=Date.parse(event.end)&&Date.parse(after.end)>Date.parse(after.start);
@@ -6581,7 +6598,7 @@ function wxForecastTable(sequence){
   return [base,full,wxExpectedSoFar(c,original),wxStormReport(c),current,first,value(r?.nextStorm)+following,wxForecastRangeDisclosure(c.id,r,c.freshGrid)];
  });
  const shared=sequence?'':wxSharedWarning();
- return (sequence?'':wxOriginalWarningForecasts()+'<div class="wx-forecast-key" aria-label="Snow amount types"><span><i></i>Measured snow</span><span><i class="forecast-key-original"></i>Original forecast</span><span><i class="forecast-key-future"></i>Current forecast</span></div>')+wxTable([...head,'NWS ranges by period'],rows,sequence?'wx-grid wx-periods wx-sequence wx-daycards':'wx-grid wx-periods wx-scorecard')+(shared?'<details class="wx-shared-disclosure"><summary>Compare the warning hours shared by resorts</summary>'+shared+'</details>':'')+'<p class="wx-note">'+(sequence?'The first full day starts at the next full forecast period.':'The original is the earliest complete pre-storm forecast saved for that NWS alert window. Shared records survive clearing this browser. Expected so far uses only complete archived intervals from that original issue, ending at or before the resort report time (or check time if no report). Resort totals may use different stations and windows; no forecast error is calculated unless those match. Remaining and next 24h can overlap. Partial windows include only complete forecast intervals. Days 3–7 and the period after this alert can overlap. Do not add them. Alert end is not a forecast of when snow stops.')+' Amounts are in inches.</p>';
+ return (sequence?'':wxOriginalWarningForecasts()+'<div class="wx-forecast-key" aria-label="Snow amount types"><span><i></i>Measured snow</span><span><i class="forecast-key-original"></i>Original forecast</span><span><i class="forecast-key-future"></i>Current forecast</span></div>')+wxTable([...head,'NWS ranges by period'],rows,sequence?'wx-grid wx-periods wx-sequence wx-daycards':'wx-grid wx-periods wx-scorecard')+(shared?'<details class="wx-shared-disclosure"><summary>Compare the warning hours shared by resorts</summary>'+shared+'</details>':'')+'<p class="wx-note">'+(sequence?'The first full day starts at the next full forecast period.':'The original is the earliest complete pre-storm forecast saved for that NWS alert window. Server archive records survive clearing this browser. Expected so far uses only complete archived intervals from that original issue through the check time, or warning end if earlier. A separate resort-report cutoff is shown for a published storm total when applicable. Resort totals may use different stations and windows; no forecast error is calculated unless those match. Remaining and next 24h can overlap. Partial windows include only complete forecast intervals. Days 3–7 and the period after this alert can overlap. Do not add them. Alert end is not a forecast of when snow stops.')+' Amounts are in inches.</p>';
 }
 function wxEvidence(c,name){
  const {id,snow,lift,point,sensor,grid:r}=c;

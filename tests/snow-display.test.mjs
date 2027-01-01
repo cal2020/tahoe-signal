@@ -191,3 +191,28 @@ test('storm scorecard keeps disputed, invalid and missing amounts distinct and d
  assert.match(unverified,/Resort storm report unavailable/);
  assert.doesNotMatch(unverified,/53–58″|26–28″/);
 });
+
+
+test('scorecard links the exact official report and exposes other stations with independent snowpack depth',async()=>{
+ const a=await setup();
+ const source='https://www.palisadestahoe.com/mountain-information/mountain-report';
+ snap(a,[{id:'alpine',source,issuedAt,stations:[
+  {name:'Alpine Base',elevationFt:6950,last24:'7',base:'48'},
+  {name:'Alpine Upper',elevationFt:8500,last24:'16',base:'68',summit:'72'}
+ ],combinedTotals:{storm:'39'}},
+ {id:'palisades',source,issuedAt,stations:[{name:'Palisades Base',last24:'9',base:'45'}]}]);
+ brief(a,[{id:'alpine',issuedAt,alertsUnavailable:true},{id:'palisades',issuedAt,alertsUnavailable:true}]);
+ const html=a.run("wxStormReport(wxInfo('alpine'))"), report=words(html);
+ assert.match(html,/class="wx-extra-stations"/);
+ assert.match(report,/Alpine Base 6950 ft measurement station.*Separate 24h report 7″ Snowpack depth 48″ Snow on the ground, not new snowfall/);
+ assert.match(report,/1 other reporting station · snow &amp; depth.*Alpine Upper 8500 ft measurement station.*Separate 24h report 16″ Snowpack depth 68″ Summit depth 72″ Snow on the ground, not new snowfall/);
+ assert.match(html,/href="https:\/\/www.palisadestahoe.com\/mountain-information\/mountain-report">Official snow report/);
+ assert.doesNotMatch(report,/39″|Palisades Base/);
+ const p=words(a.run("wxStormReport(wxInfo('palisades'))"));
+ assert.doesNotMatch(p,/Alpine|other reporting station/);
+ assert.match(p,/Separate 24h report 9″ Snowpack depth 45″/);
+ a.run("snowSnapshot.reports[0].issuedAt=null");
+ const unavailable=words(a.run("wxStormReport(wxInfo('alpine'))"));
+ assert.doesNotMatch(unavailable,/16″|68″|48″|7″/);
+ assert.match(unavailable,/Official snow report/);
+});
