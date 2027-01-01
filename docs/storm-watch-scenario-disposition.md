@@ -408,3 +408,30 @@ comparisons, 16 matched at two of seven stations, one disputed, and 367
 pending (76 due); push cycle was present and fresh at that check, with
 zero attempted or accepted deliveries. This is not subscriber-receipt
 proof, a complete accuracy score, or a global unchanged/clear assertion.
+
+### Dec 31, 11:41 PM PT — selected start/end segment reconciliation (C09/C12/C15)
+
+Reproduced a route-specific presentation defect using the 11:40 PM PT
+Caltrans bulletin and QuickMap snapshot: Truckee→Reno selected the I-80
+Reno corridor but inherited Donner Lake Interchange and other checkpoints
+west of Truckee. Reversing a preset also left the road rows in outbound
+order with Nevada appended last. These were not correct representations
+of the chosen drive. The current patch uses named reference-road order
+for exact endpoints and recognized agency locations, not aerial distance
+or a dispatch-center name, and suppresses only known non-overlapping
+locations. Explicit crossing ranges stay visible; ambiguous offsets and
+unknown locations are labeled unverified and cannot certify passage.
+Directional rows and Nevada connectors are rendered in travel order.
+The 11:41 PM PT data replay retains Truckee, Boca, Floriston and the state
+line eastbound; only the matching westbound checkpoints on return;
+Colfax→Truckee excludes Applegate and the east-of-Truckee checkpoints.
+The original Colfax→Nevada State Line closure bulletin remains in both
+overlapping journeys. The relative Baxter and Gold Run chain extents
+remain visible as geographically unresolved, not assigned an invented
+boundary. A downstream incident without a mapped location is still
+unverified. No road clearance or reopening was inferred. Regression
+fixtures cover direction, crossing ranges, off-leg holds/closures,
+unresolved locations, lane/time records and departure-to-arrival order.
+The background departure gate remains conservative (corridor-group
+coverage); Nevada lacks precise, fresh coverage for many locations and
+is explicitly corridor context, not a complete leg-specific clearance.

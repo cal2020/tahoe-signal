@@ -8261,30 +8261,70 @@ function stormJourneyNotices(report,direction,scope){
  }
  return rows.filter((r,i)=>rows.findIndex(x=>x.direction===r.direction&&x.text===r.text)===i);
 }
+// Named road order, not straight-line distance. Aliases between reference
+// endpoints come from the official checkpoint names. Never geocode a dispatch
+// area, mileage offset, or an ambiguous description by guessing.
+const stormLegAnchors={
+ '80':[['Vallejo'],['Fairfield'],['Vacaville'],['Davis'],['West Sacramento'],['Sacramento'],['Roseville'],['Auburn'],['Applegate','Applegate - End of Control'],['Colfax'],['Gold Run','Alta','Baxter','Drum','Drum (Whitmore)','Whitmore','Nyack','Kingvale','Cisco Grove','Rainbow','Yuba Gap','Eagle Lakes'],['Donner Summit'],['DLI (Donner Lake Interchange)','Donner Lake Interchange'],['Truckee'],['Boca','Floriston','Floriston On-ramp'],['Nevada State Line','Nevada Stateline','CA / NV Stateline - Gold Ranch','CA / NV Stateline- Gold Ranch (End of Control)'],['Mogul','Overland Trail - OTL Truck Screens'],['Reno']],
+ '50':[['Sacramento'],['Placerville','Placerville East City Limits(Pointview)'],['Camino Heights','Pollock Pines (Sly Park)','Fresh Pond','Riverton','Riverton (unselect for split control)'],['Kyburz'],['Echo Summit','Echo Summit (Holding only)'],['Meyers'],['South Lake Tahoe'],['Spooner Junction'],['Carson City']],
+ '89':[['Truckee','Truckee - West River St'],['Olympic Valley'],['Tahoe City'],['Tahoma ( Co line / Sugar Pine )','Tahoma - Eldo / Placer Co Line'],['Emerald Bay'],['South Lake Tahoe']],
+ '267':[['Truckee','Truckee - Jct I-80 (aka - Bypass)'],['Truckee Airport Rd','Martis Creek','Northstar Rd'],['Kings Beach','Kings Beach - (Jct. 267/28 - Stewart Way)']],
+ '28':[['Tahoe City','Tahoe City (SR28/89 Jct)'],['Lardin Way (Dollar Hill)'],['Kings Beach'],['Nevada Stateline','Nevada State Line','Crystal Bay']]
+};
+function stormLegAnchor(id,value){
+ const name=String(value||'').trim().replace(/^the /i,'').replace(/\s+\([^()]*\bCo\)\s*$/i,'').trim().toLowerCase();
+ const rows=stormLegAnchors[id];
+ return !rows?-1:rows.findIndex(a=>a.some(n=>n.toLowerCase()===name));
+}
+function stormLegLocation(leg,from,to=from){
+ const meta=leg[4];if(!meta)return 'within';
+ const bounds=[meta.from,meta.to,from,to].map(v=>stormLegAnchor(leg[0],v));
+ if(bounds.some(n=>n<0))return 'unknown';
+ const [a,b,c,d]=bounds;
+ return Math.max(c,d)<Math.min(a,b)||Math.min(c,d)>Math.max(a,b)?'outside':'within';
+}
+function stormLegNotice(leg,line){
+ if(!leg[4])return 'within';
+ const body=String(line).split(/\s+-\s+Due to|\s+-\s+Drivers|\s+-\s+Motorists/i)[0].replace(/\s+at \d{3,4} hrs on .*$/i,'').trim();
+ const range=body.match(/\bfrom (.+?) to (.+)$/i);
+ if(range)return stormLegLocation(leg,range[1],range[2]);
+ // Report wording must state a named point; merely mentioning a town in
+ // an advisory (or describing an offset) is not a location match.
+ const at=body.match(/\b(?:held|closed|screened|required) at (.+)$/i);
+ return at?stormLegLocation(leg,at[1]):'unknown';
+}
+function stormLegClosureNotice(n){return /\b(?:is closed|are closed|traffic is being held|closed from|closed at)\b/i.test(n.text)&&!/\bno longer\b/i.test(n.text)}
+function stormLegPossibleScope(e){
+ const uncertain=e.unlocated.length||e.notices.some(n=>n.legScope==='unknown')||e.closures.some(x=>x.legScope==='unknown')||e.tickets.some(x=>x.legScope==='unknown')||e.travel.some(x=>x.legScope==='unknown');
+ const hold=e.unlocated.some(p=>['RC','HT'].includes(checkpointCode(p.status)))||e.current&&e.notices.some(n=>n.legScope==='unknown'&&stormLegClosureNotice(n))||e.closures.some(x=>x.legScope==='unknown'&&x.current&&x.mainline&&x.status==='active');
+ const chain=e.unlocated.some(p=>/^R-[123]$/.test(checkpointCode(p.status)))||e.current&&e.notices.some(n=>n.legScope==='unknown'&&/\bchains are required\b/i.test(n.text));
+ return hold?'Possible closure / hold · location unverified':chain?'Possible chain controls · location unverified':uncertain?'Some locations unverified for this leg':'';
+}
 function stormJourneyEvidence(leg,direction){
  const [id,scope,out,back]=leg,dir=direction==='east'?out:back;
  const r=state.roads?.find(x=>x.id===id),valley=['valley','southValley'].includes(scope),bulletin=valley?r?.returnReport:r;
  const issue=valley?bulletin?.bulletinPublishedAt:r?.evidence?.bulletinPublishedAt;
  const current=!!bulletin&&!r?.failedRefresh&&!r?.stale&&!['unavailable','loading'].includes(bulletin.status)&&mapFresh(bulletin.fetchedAt,10)&&mapFresh(issue,10);
- const notices=stormJourneyNotices(bulletin?.report,dir,scope);
+ const notices=stormJourneyNotices(bulletin?.report,dir,scope).map(n=>({...n,legScope:stormLegNotice(leg,n.text)})).filter(n=>n.legScope!=='outside');
  const chain=supplementalState.chains,pointFresh=!chain?.failed&&mapFresh(chain?.data?.retrievedAt,30);
- const selectedPoints=valley?[]:(chain?.data?.points||[]).filter(p=>p.route===info[id]?.label&&[dir,'both','unknown'].includes(stormJourneyDirectionCode(p.direction))&&stormJourneyScope(p.name,scope,true));
+ const selectedPoints=valley?[]:(chain?.data?.points||[]).filter(p=>p.route===info[id]?.label&&[dir,'both','unknown'].includes(stormJourneyDirectionCode(p.direction))&&stormJourneyScope(p.name,scope,true)&&stormLegLocation(leg,p.name)!=='outside');
  const points=selectedPoints.filter(p=>checkpointCode(p.status)!=='R-0');
  // Keep unscoped restrictions visible without assigning them to this direction.
  const freshPoints=points.filter(p=>pointFresh&&mapFresh(checkpointTime(p),30));
- const checked=freshPoints.filter(p=>stormJourneyDirectionCode(p.direction)!=='unknown');
- const unscoped=freshPoints.filter(p=>stormJourneyDirectionCode(p.direction)==='unknown');
+ const unlocated=freshPoints.filter(p=>stormLegLocation(leg,p.name)==='unknown');
+ const checked=freshPoints.filter(p=>!unlocated.includes(p)&&stormJourneyDirectionCode(p.direction)!=='unknown');
+ const unscoped=freshPoints.filter(p=>!unlocated.includes(p)&&stormJourneyDirectionCode(p.direction)==='unknown');
  const otherPoints=points.filter(p=>!freshPoints.includes(p));
  const incidents=state.chp,dispatchFresh=mapFresh(incidents?.retrievedAt,10)&&!incidents?.unavailable;
- const tickets=(incidents?.incidents||[]).filter(i=>i.road===id&&(valley?i.scope==='return':i.scope!=='return')&&['unknown',dir,'both'].includes(stormJourneyDirectionCode(i.direction))&&stormJourneyScope([i.location,i.area].join(' '),scope));
+ const tickets=(incidents?.incidents||[]).filter(i=>i.road===id&&(valley?i.scope==='return':i.scope!=='return')&&['unknown',dir,'both'].includes(stormJourneyDirectionCode(i.direction))&&stormJourneyScope([i.location,i.area].join(' '),scope)).map(i=>({...i,legScope:stormLegLocation(leg,i.location)})).filter(i=>i.legScope!=='outside');
  // Do not claim that disappearance from an incident feed, absent chain
  // markers, stale listings or an aggregated corridor status is passage.
  const conflict=!!r?.evidence?.conflict||!!r?.unverified;
  const lanes=laneView.data,roadMatches=x=>x.road===info[id]?.label&&(valley?x.scope==='return':x.scope==='mountain')&&['unknown','both',dir].includes(stormJourneyDirectionCode(x.direction))&&stormJourneyScope([x.from,x.to].join(' '),scope);
- const closures=(lanes?.rows||[]).filter(roadMatches).map(x=>({...x,current:mapFresh(lanes.retrievedAt,12)&&mapFresh(x.recordedAt,12)}));
+ const closures=(lanes?.rows||[]).filter(roadMatches).map(x=>({...x,legScope:stormLegLocation(leg,x.from,x.to),current:mapFresh(lanes.retrievedAt,12)&&mapFresh(x.recordedAt,12)})).filter(x=>x.legScope!=='outside');
  const times=lanes?.travelTimes;
- const travel=(times?.rows||[]).filter(roadMatches).filter(x=>x.state==='reported'&&Number.isInteger(x.minutes)&&x.minutes>0&&mapFresh(times.checkedAt,15)&&mapFresh(x.recordedAt,15)&&mapFresh(x.issuedAt,15));
- return {id,scope,dir,issue,current,notices,checked,unscoped,otherPoints,tickets,dispatchFresh,dispatchIncomplete:!dispatchFresh||!!incidents?.partial,conflict,closures,travel,lanesUnknown:!mapFresh(lanes?.retrievedAt,12)||lanes?.districts?.some(d=>!d.current||!mapFresh(d.issuedAt,12)),pointsUnknown:!valley&&(!pointFresh||!r?.evidence?.pointsVerified||!selectedPoints.length||selectedPoints.some(p=>stormJourneyDirectionCode(p.direction)==='unknown'||!mapFresh(checkpointTime(p),30)||!knownCheckpoint.test(checkpointCode(p.status)))),bulletinSource:valley?bulletin?.bulletinSource:r?.evidence?.bulletinSource};
+ const travel=(times?.rows||[]).filter(roadMatches).filter(x=>x.state==='reported'&&Number.isInteger(x.minutes)&&x.minutes>0&&mapFresh(times.checkedAt,15)&&mapFresh(x.recordedAt,15)&&mapFresh(x.issuedAt,15)).map(x=>({...x,legScope:stormLegLocation(leg,x.from,x.to)})).filter(x=>x.legScope!=='outside');
+ return {id,scope,dir,issue,current,notices,checked,unscoped,unlocated,otherPoints,tickets,dispatchFresh,dispatchIncomplete:!dispatchFresh||!!incidents?.partial,conflict,closures,travel,lanesUnknown:!mapFresh(lanes?.retrievedAt,12)||lanes?.districts?.some(d=>!d.current||!mapFresh(d.issuedAt,12)),pointsUnknown:!valley&&(!pointFresh||!r?.evidence?.pointsVerified||!selectedPoints.length||selectedPoints.some(p=>stormLegLocation(leg,p.name)==='unknown'||stormJourneyDirectionCode(p.direction)==='unknown'||!mapFresh(checkpointTime(p),30)||!knownCheckpoint.test(checkpointCode(p.status)))),bulletinSource:valley?bulletin?.bulletinSource:r?.evidence?.bulletinSource};
 }
 function stormUnscopedCheckpointNotice(points){
  if(!points.length)return '';
@@ -8316,37 +8356,41 @@ function stormJourneyRoadMarkup(route,direction){
  // Reno and Carson presets end with a cross-border leg in the outbound order.
  const connector=route.nv?[...route.legs.at(-1).slice(0,4),{nv:route.nv,from:route.names.at(-2),to:route.names.at(-1)}]:null;
  return '<h3>'+esc(stormTravelLabel(route,direction))+' · current road evidence</h3><p class="more">Each leg shows the requested direction and notices without a verified direction. Other-direction controls do not establish passage. Confirm exact endpoints and active controls.</p>'+
- route.legs.map(leg=>{
+ (direction==='west'?[...route.legs].reverse():route.legs).flatMap(leg=>{
   if(leg[0]==='nv')return stormNevadaLeg(leg,direction);
   const meta=leg[4],e=stormJourneyEvidence(leg,direction),label=meta?info[e.id].label+' · '+(direction==='east'?meta.from+' → '+meta.to:meta.to+' → '+meta.from):info[e.id].label+' · '+(e.scope==='valley'?(e.id==='80'?'Vallejo–Auburn':'Sacramento–Placerville'):stormJourneyLegs[e.scope]);
-  const facts=e.notices.map(n=>'<p>'+esc((e.current?'':'Prior / unverified · ')+stormJourneyDirection[n.direction]+': '+n.text)+'</p>').join('');
-  const checkpointLabel=p=>stormJourneyDirection[stormJourneyDirectionCode(p.direction)]+' · '+(checkpointCode(p.status)||'Unknown')+' · '+p.name+' · '+dateTime(checkpointTime(p));
-  const points=[...e.checked,...e.unscoped].map(p=>'<p>'+esc(checkpointLabel(p))+'</p>').join('');
+  const locationNote=x=>x.legScope==='unknown'?'Location relative to leg unverified · ':'';
+  const facts=e.notices.map(n=>'<p>'+esc((e.current?'':'Prior / unverified · ')+locationNote(n)+stormJourneyDirection[n.direction]+': '+n.text)+'</p>').join('');
+  const checkpointLabel=p=>locationNote({legScope:stormLegLocation(leg,p.name)})+stormJourneyDirection[stormJourneyDirectionCode(p.direction)]+' · '+(checkpointCode(p.status)||'Unknown')+' · '+p.name+' · '+dateTime(checkpointTime(p));
+  const points=[...e.checked,...e.unscoped,...e.unlocated].map(p=>'<p>'+esc(checkpointLabel(p))+'</p>').join('');
   const prior=e.otherPoints.map(p=>'<p>'+esc('Prior checkpoint · '+checkpointLabel(p)+' · current status unknown')+'</p>').join('');
-  const tickets=e.tickets.map(i=>'<p>'+wxLink(i.sourceUrl,'CHP '+chpTypeLabel(i.type))+' · '+esc(chpDirectionLabel(i.direction)+' · '+chpPlaceLabel(i.location)+' · '+dateTime(i.reportedAt)+(e.dispatchFresh?'':' · current status unknown'))+'</p>').join('');
-  const laneRows=e.closures.map(x=>'<p>'+esc((x.current?x.status==='active'?(x.mainline?'Active full highway closure':'Active local/lane closure'):x.status==='planned'?'Planned · start not confirmed':'Closure end unconfirmed':'Stale · status unknown')+' · '+x.direction+' · '+x.from+(x.to!==x.from?' – '+x.to:'')+(x.seasonal?' · Seasonal':'')+(x.current&&Number.isFinite(x.delay)?' · Agency estimated delay '+x.delay+' min':'')+' · recorded '+dateTime(x.recordedAt))+'</p>').join('');
-  const travel=e.travel.map(x=>'<p>'+esc(x.direction+' · '+x.from+' – '+x.to+' · '+x.minutes+' min (reported '+dateTime(x.issuedAt)+')')+'</p>').join('');
-  const checkpointBlock=e.checked.some(p=>['RC','HT'].includes(checkpointCode(p.status)))||e.closures.some(x=>x.current&&x.status==='active'&&x.mainline),bulletinBlock=e.current&&e.notices.some(n=>/\b(?:is closed|are closed|traffic is being held|closed from|closed at)\b/i.test(n.text)&&!/\bno longer\b/i.test(n.text));
+  const tickets=e.tickets.map(i=>'<p>'+wxLink(i.sourceUrl,'CHP '+chpTypeLabel(i.type))+' · '+esc(locationNote(i)+chpDirectionLabel(i.direction)+' · '+chpPlaceLabel(i.location)+' · '+dateTime(i.reportedAt)+(e.dispatchFresh?'':' · current status unknown'))+'</p>').join('');
+  const laneRows=e.closures.map(x=>'<p>'+esc(locationNote(x)+(x.current?x.status==='active'?(x.mainline?'Active full highway closure':'Active local/lane closure'):x.status==='planned'?'Planned · start not confirmed':'Closure end unconfirmed':'Stale · status unknown')+' · '+x.direction+' · '+x.from+(x.to!==x.from?' – '+x.to:'')+(x.seasonal?' · Seasonal':'')+(x.current&&Number.isFinite(x.delay)?' · Agency estimated delay '+x.delay+' min':'')+' · recorded '+dateTime(x.recordedAt))+'</p>').join('');
+  const travel=e.travel.map(x=>'<p>'+esc(locationNote(x)+x.direction+' · '+x.from+' – '+x.to+' · '+x.minutes+' min (reported '+dateTime(x.issuedAt)+')')+'</p>').join('');
+  const checkpointBlock=e.checked.some(p=>['RC','HT'].includes(checkpointCode(p.status)))||e.closures.some(x=>x.legScope!=='unknown'&&x.current&&x.status==='active'&&x.mainline),bulletinBlock=e.current&&e.notices.some(n=>n.legScope!=='unknown'&&stormLegClosureNotice(n));
   const levels=[...new Set(e.checked.map(p=>checkpointCode(p.status)).filter(code=>/^R-[123]$/.test(code)))];
-  const uncertain=stormUnscopedCheckpointNotice(e.unscoped);
+  const uncertain=[stormUnscopedCheckpointNotice(e.unscoped),stormLegPossibleScope(e)].filter(Boolean).join(' · ');
   const notice=checkpointBlock?'Closure / hold checkpoint listed':bulletinBlock?'Closure / hold notice listed · check extent and vehicle rules':levels.length?levels.join(' / ')+' reported':'';
   const summary=([notice,uncertain].filter(Boolean).join(' · ')||(!e.current?'Bulletin unverified':e.notices.length||e.checked.length||e.tickets.length?'Directional or unscoped notices listed':'No matching notice verified · passage unknown'))+(e.conflict?' · Sources conflict or incomplete; use restrictive listing':'');
-  return '<details class="storm-trip-row" data-refresh-anchor="journey-'+e.id+'-'+e.scope+'"><summary><strong>'+esc(label)+'</strong> · '+esc(stormJourneyDirection[e.dir])+'<small style="display:block">'+esc(summary)+'</small></summary>'+
-  (meta?'<p class="more">Direction-matched corridor reports; some locations may be outside the selected start/end section. Verify exact restrictions.</p>':'')+'<small>'+esc(e.current?'Caltrans bulletin issued '+dateTime(e.issue):'Current bulletin unavailable or stale. Listed prior evidence is unverified.')+'</small>'+facts+
+  const ca='<details class="storm-trip-row" data-refresh-anchor="journey-'+e.id+'-'+e.scope+'"><summary><strong>'+esc(label)+'</strong> · '+esc(stormJourneyDirection[e.dir])+'<small style="display:block">'+esc(summary)+'</small></summary>'+
+  (meta?'<p class="more">Known out-of-leg locations excluded. Unresolved locations remain marked unverified. Absence of restrictions does not establish passage.</p>':'')+'<small>'+esc(e.current?'Caltrans bulletin issued '+dateTime(e.issue):'Current bulletin unavailable or stale. Listed prior evidence is unverified.')+'</small>'+facts+
   (points||prior?'<strong>Caltrans QuickMap checkpoints</strong>'+points+prior+chainHelp(levels.join(' ')):'')+
   (e.pointsUnknown?'<p>Checkpoint coverage incomplete; current control unknown.</p>':'')+(tickets?'<strong>CHP incident reports</strong>'+tickets:'')+
   (e.dispatchIncomplete?'<p>CHP coverage incomplete; lane impact and clearance unknown.</p>':'')+
   (laneRows?'<strong>Official lane/closure records</strong>'+laneRows:'')+(e.lanesUnknown?'<p>Lane closure coverage incomplete or stale.</p>':'')+
   (travel?'<strong>Agency travel times (specific segments, not total journey)</strong>'+travel:'<p>No current official travel time verified for this leg.</p>')+
   '<div class="op-actions">'+wxLink('https://roads.dot.ca.gov/?roadnumber='+e.id,'Caltrans bulletin')+wxLink('https://quickmap.dot.ca.gov/','QuickMap')+wxLink('https://cwwp2.dot.ca.gov/lane-closure.html','Lane closures')+wxLink('https://cwwp2.dot.ca.gov/travel-times.html','Travel times')+'</div></details>';
- }).join('')+(route.pair?route.legs.filter(l=>l[0]!=='nv'&&l[4]?.nv).map(l=>stormNevadaLeg(l,direction)).join(''):'')+(connector?stormNevadaLeg(connector,direction):'');
+  if(meta?.nv){const nv=stormNevadaLeg(leg,direction);return e.dir==='west'?[nv,ca]:[ca,nv]}
+  if(connector&&leg===route.legs.at(-1)){const nv=stormNevadaLeg(connector,direction);return direction==='west'?[nv,ca]:[ca,nv]}
+  return ca;
+ }).join('');
 }
 function stormJourneyHeadline(route,dir){
  const legs=route.legs.filter(l=>l[0]!=='nv').map(l=>stormJourneyEvidence(l,dir));
- const block=legs.some(e=>e.checked.some(p=>['RC','HT'].includes(checkpointCode(p.status)))||e.closures.some(x=>x.current&&x.status==='active'&&x.mainline)||e.current&&e.notices.some(n=>/\b(?:is closed|are closed|traffic is being held|closed from|closed at)\b/i.test(n.text)&&!/\bno longer\b/i.test(n.text)));
+ const block=legs.some(e=>e.checked.some(p=>['RC','HT'].includes(checkpointCode(p.status)))||e.closures.some(x=>x.legScope!=='unknown'&&x.current&&x.status==='active'&&x.mainline)||e.current&&e.notices.some(n=>n.legScope!=='unknown'&&stormLegClosureNotice(n)));
  const levels=[...new Set(legs.flatMap(e=>e.checked.map(p=>checkpointCode(p.status))).filter(code=>/^R-[123]$/.test(code)))];
- const gap=legs.some(e=>!e.current||e.pointsUnknown||e.dispatchIncomplete||e.conflict||e.lanesUnknown);
- const uncertain=stormUnscopedCheckpointNotice(legs.flatMap(e=>e.unscoped));
+ const gap=legs.some(e=>!e.current||e.pointsUnknown||e.dispatchIncomplete||e.conflict||e.lanesUnknown||stormLegPossibleScope(e));
+ const uncertain=[stormUnscopedCheckpointNotice(legs.flatMap(e=>e.unscoped)),...new Set(legs.map(stormLegPossibleScope).filter(Boolean))].filter(Boolean).join(' · ');
  const notice=block?'Closure / hold notice':levels.length?levels.join(' / ')+' reported':'';
  return ([notice,uncertain].filter(Boolean).join(' · ')||(legs.some(e=>e.current&&e.notices.length||e.dispatchFresh&&e.tickets.length)?'Notices listed':'Passage unverified'))+(gap?' · Coverage incomplete':'');
 }

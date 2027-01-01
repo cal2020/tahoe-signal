@@ -379,3 +379,50 @@ test('client raw radar fallback never mixes source masks or falls back after ref
  })()`));
  assert.equal(r.recovered.source,'indexed');assert.equal(r.recovered.rawReceived,2);assert.deepEqual(r.recovered.sources,['indexed','indexed','indexed']);assert.deepEqual(r.first,['raw','raw','raw','indexed','indexed','indexed']);assert.deepEqual(r.calls,['raw','raw','raw']);assert.deepEqual(r.denied,{source:'raw',length:2});
 });
+
+test('exact endpoint pairs exclude proven out-of-leg evidence but retain crossing, unresolved and directional restrictions',async()=>{
+ const p=page({now:new Date(now).toISOString()});await p.settle();
+ const data=plain(p.run(`(()=>{
+  const stamp=new Date(Date.now()).toISOString();
+  const point=(name,direction,status)=>({name,direction,status,route:'I-80',recordTime:{recordDate:'2026-12-31',recordTime:'11:09:00'}});
+  supplementalState.chains={data:{retrievedAt:stamp,points:[point('DLI (Donner Lake Interchange)','East','HT'),point('Applegate','East','R-2'),point('Boca','East','R-2'),point('Floriston On-ramp','West','RC'),point('Unmapped checkpoint','East','RC'),point('Truckee','Both','R-1')]}};
+  state.roads=[{id:'80',status:'closure',report:'Is closed from Auburn to Colfax - Due to snow\\nIs closed from Colfax (Placer Co) to the Nevada State Line at 1332 hrs on 12/31/26 - Due to spinouts\\n**For Eastbound Traffic:\\nTraffic is being held at Applegate\\nTraffic is being held at Boca\\nIs closed from 5 mi east of Baxter to the Nevada State Line',fetchedAt:stamp,evidence:{bulletinPublishedAt:stamp,pointsVerified:true}}];
+  state.chp={retrievedAt:stamp,incidents:[{road:'80',direction:'E',location:'Applegate',area:'Truckee'},{road:'80',direction:'E',location:'Boca',area:'Truckee'},{road:'80',direction:'E',location:'Unnamed Rd',area:'Auburn'}]};
+  const row=(from,to,direction='East')=>({road:'I-80',scope:'mountain',from,to,direction,status:'active',mainline:true,recordedAt:stamp,issuedAt:stamp,state:'reported',minutes:20});
+  laneView.data={retrievedAt:stamp,districts:[{current:true,issuedAt:stamp}],rows:[row('Auburn','Colfax'),row('Colfax','Boca'),row('Truckee','Floriston','West'),row('Unnamed Rd','Unmapped Rd')],travelTimes:{checkedAt:stamp,rows:[row('Auburn','Colfax'),row('Truckee','Boca')]}};
+  const get=(a,b)=>{const {route,direction}=stormPairRoute(a,b);return {e:stormJourneyEvidence(route.legs[0],direction),html:stormJourneyRoadMarkup(route,direction),headline:stormJourneyHeadline(route,direction)}};
+  const east=get('Truckee','Reno'),west=get('Reno','Truckee');
+  state.roads[0].report='Is closed from Auburn to Colfax\\n**For Eastbound Traffic:\\nTraffic is being held at Applegate';
+  supplementalState.chains.data.points=[point('DLI (Donner Lake Interchange)','East','HT'),point('Unmapped checkpoint','East','RC')];
+  laneView.data.rows=[];state.chp.incidents=[];
+  const unresolved=get('Truckee','Reno');
+  return {east,west,unresolved};
+ })()`));
+ assert.deepEqual(data.east.e.checked.map(p=>p.name),['Boca','Truckee']);
+ assert.deepEqual(data.east.e.unlocated.map(p=>p.name),['Unmapped checkpoint']);
+ assert.equal(data.east.e.notices.some(n=>n.text.includes('Colfax (Placer Co)')&&n.legScope==='within'),true);
+ assert.equal(data.east.e.notices.some(n=>n.text.includes('5 mi east')&&n.legScope==='unknown'),true);
+ assert.doesNotMatch(data.east.html,/Applegate|DLI \(Donner Lake Interchange\)|from Auburn to Colfax|Floriston On-ramp/);
+ assert.match(data.east.html,/Location relative to leg unverified · Eastbound · RC · Unmapped checkpoint/);
+ assert.equal(data.east.e.tickets.length,2);assert.equal(data.east.e.tickets[1].legScope,'unknown');
+ assert.equal(data.east.e.closures.length,2);assert.equal(data.east.e.travel.length,1);
+ assert.match(data.west.html,/Westbound · RC · Floriston/);assert.doesNotMatch(data.west.html,/Eastbound · R-2 · Boca|Unmapped checkpoint/);
+ assert.match(data.unresolved.headline,/Possible closure \/ hold · location unverified/);
+ assert.doesNotMatch(data.unresolved.headline,/^Closure \/ hold notice/);
+ assert.match(data.unresolved.headline,/Coverage incomplete/);
+});
+
+test('road evidence is ordered from actual departure to arrival including Nevada connectors',()=>{
+ const p=page({now:new Date(now).toISOString()});
+ const data=plain(p.run(`(()=>{
+ const names=(r,d)=>[...stormJourneyRoadMarkup(r,d).matchAll(/<summary><strong>(.*?)<\\/strong>/g)].map(m=>m[1]);
+ const pair=(a,b)=>{const v=stormPairRoute(a,b);return names(v.route,v.direction)};
+ return {north:names(stormRoutes.north,'west'),south:names(stormRoutes.south,'west'),reno:names(stormRoutes['80'],'west'),carson:names(stormRoutes['50'],'east'),pair:pair('Reno','Tahoe City'),reverse:pair('Tahoe City','Reno')};
+ })()`));
+ assert.match(data.north[0],/SR-89/);assert.match(data.north.at(-1),/Vallejo/);
+ assert.match(data.south[0],/US-50 · Placerville–Echo Summit/);assert.match(data.south.at(-1),/Vallejo/);
+ assert.match(data.reno[0],/Reno → Truckee/);assert.match(data.reno.at(-1),/Vallejo/);
+ assert.match(data.carson.at(-1),/South Lake Tahoe → Carson City/);
+ assert.match(data.pair[0],/Reno → Truckee/);assert.match(data.pair.at(-1),/Truckee → Tahoe City/);
+ assert.match(data.reverse[0],/Tahoe City → Truckee/);assert.match(data.reverse.at(-1),/Truckee → Reno/);
+});
