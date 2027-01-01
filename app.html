@@ -233,6 +233,7 @@ html{scroll-padding-top:145px}
 #planWorkspace :is(.trip-inputs label,.trip-return-pickup){min-width:0;display:grid;gap:6px;font-size:14px;font-weight:650;color:var(--green)}
 #planWorkspace :is(.trip-inputs,.trip-return-pickup) :is(input,select){font:400 16px/1.3 'DM Sans',sans-serif;display:block;min-width:0;width:100%;max-width:100%;height:46px;padding:9px 10px;background:white;border:1px solid #bdcabe;border-radius:9px;color:var(--ink);text-overflow:ellipsis}
 #planWorkspace :is(.trip-inputs,.trip-return-pickup) select{appearance:none;padding-right:29px;background:linear-gradient(45deg,transparent 50%,var(--green) 50%) calc(100% - 17px) center / 6px 6px no-repeat,linear-gradient(135deg,var(--green) 50%,transparent 50%) calc(100% - 11px) center / 6px 6px no-repeat,#fff}
+#planWorkspace .regroup-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,160px),1fr));gap:12px;margin-block:12px}#planWorkspace .regroup-option{border-top:1px solid var(--line);padding:12px 0}#planWorkspace .regroup-option small{display:block;margin:4px 0}#planWorkspace .regroup-option p{margin:10px 0 3px}
 #planWorkspace .trip-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px;align-items:start}
 #returnPasses{padding:16px;min-width:0;overflow-wrap:anywhere}
 #returnPasses>summary{cursor:pointer;min-height:44px;padding:10px 0;color:var(--green)}
@@ -3090,16 +3091,23 @@ async function loadMountaineerSchedule(force=false){
  }catch{mountaineerRead.failed=true}finally{mountaineerRead.at=Date.now()}})();
  try{await mountaineerRead.pending}finally{mountaineerRead.pending=null;if(state.view==='plan')renderPlanWorkspace()}
 }
+function mountaineerWindow(day){
+ const d=mountaineerRead.data;
+ const iso=x=>typeof x==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(x)&&Number.isFinite(Date.parse(x));
+ const minute=x=>Number.isInteger(x)&&x>=0&&x<1440;
+ const valid=!mountaineerRead.failed&&d?.kind==='published-service-window'&&d.liveServiceConfirmed===false&&d.rideConfirmed===false&&mapFresh(d.retrievedAt,30)&&iso(d.seasonStart)&&iso(d.seasonEnd)&&d.seasonStart<=d.seasonEnd&&minute(d.opens)&&minute(d.closes)&&d.opens<d.closes&&iso(d.exception?.date)&&d.exception.date>=d.seasonStart&&d.exception.date<=d.seasonEnd&&Number.isInteger(d.exception.closes)&&d.exception.closes>1440&&d.exception.closes<=1800;
+ if(!valid)return {valid:false,reason:mountaineerRead.failed||mountaineerRead.at||d?'Published window unavailable or older.':'Checking published service window…',outside:false};
+ if(day<d.seasonStart||day>d.seasonEnd)return {valid:false,reason:'No published seasonal window for your selected date.',outside:true};
+ const extra=day===d.exception.date,close=extra?d.exception.closes:d.closes;
+ return {valid:true,d,extra,close};
+}
 function mountaineerReturn(base,day,basis,blocked){
  const d=mountaineerRead.data,source='https://www.mountaineertransit.org/schedule',faq='https://www.mountaineertransit.org/faq';
  const toAlpine=base==='alpine',pickup=toAlpine?'Mountaineer stop · east side of the Village near CoffeeBar':'Alpine Lodge · breezeway',destination=toAlpine?'Alpine Lodge':'Olympic Valley';
  const title='<h4>Evening on-demand ride back to '+destination+'</h4><p>Pickup: '+pickup+' → '+destination+'. <a class="textlink" href="'+esc(source)+'" target="_blank" rel="noopener">Official Mountaineer schedule</a> · <a class="textlink" href="'+esc(faq)+'" target="_blank" rel="noopener">Pickup and ride details</a></p>';
- const iso=x=>typeof x==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(x)&&Number.isFinite(Date.parse(x));
- const minute=x=>Number.isInteger(x)&&x>=0&&x<1440;
- const valid=!mountaineerRead.failed&&d?.kind==='published-service-window'&&d.liveServiceConfirmed===false&&d.rideConfirmed===false&&mapFresh(d.retrievedAt,30)&&iso(d.seasonStart)&&iso(d.seasonEnd)&&d.seasonStart<=d.seasonEnd&&minute(d.opens)&&minute(d.closes)&&d.opens<d.closes&&iso(d.exception?.date)&&d.exception.date>=d.seasonStart&&d.exception.date<=d.seasonEnd&&Number.isInteger(d.exception.closes)&&d.exception.closes>1440&&d.exception.closes<=1800;
- if(!valid)return title+'<p>'+(mountaineerRead.failed||mountaineerRead.at||d?'Published window unavailable or older.':'Checking published service window…')+' Do not assume an evening ride.</p>';
- if(day<d.seasonStart||day>d.seasonEnd)return title+'<p>No published seasonal window for your selected date. Do not rely on this service.</p>';
- const extra=day===d.exception.date,close=extra?d.exception.closes:d.closes;
+ const window=mountaineerWindow(day);
+ if(!window.valid)return title+'<p>'+esc(window.reason)+(window.outside?' Do not rely on this service.':' Do not assume an evening ride.')+'</p>';
+ const {extra,close}=window;
  const fmt=n=>tripArrivalLabel(String(Math.floor(n%1440/60)).padStart(2,'0')+':'+String(n%60).padStart(2,'0'))+(n>=1440?' next day':'');
  const possible=day===dayPlanToday()&&basis.mode==='live'&&!basis.conditional&&!blocked;
  const start=dayPlanMinutes(tripBudget.startBack),entered=tripBudget.transfer!==''&&tripBudget.reserve!=='',ready=entered&&Number.isFinite(start)?start+Number(tripBudget.transfer)+Number(tripBudget.reserve):NaN;
@@ -3302,6 +3310,113 @@ function lakeShoreOptions(area,base){
   part('Other highway reports',ca('50'),...(nvLodge?[nv('SR-207')]:[]))+
   '<small>Check the reported locations against your drive. See Roads for vehicle exceptions.</small>';
 }
+// A split party is not just a shared single-lodge plan. Only named, dated,
+// open connections with a compatible trail grade and published lift cutoff
+// can support an estimate. Unnamed map edges are intentionally excluded.
+const regroupChoices={scope:'',other:'',skill:'',meet:'',leave:'',minutes:''};
+const regroupLevels={green:'Greens only',easy:'Greens / groomed blues',blue:'Intermediate (greens / blues)',any:'Any graded run'};
+function regroupState(area,base,day){
+ const scope=[area,base,day].join('/');
+ if(regroupChoices.scope!==scope)Object.assign(regroupChoices,{scope,other:'',skill:'',meet:'',leave:'',minutes:''});
+ return regroupChoices;
+}
+function regroupClock(s){return /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(s||'')?dayPlanMinutes(s):null}
+function regroupCutoff(s){
+ if(!/^(?:(?:0?[1-9]|1[0-2])(?::[0-5]\d)? ?[ap]m|(?:[01]?\d|2[0-3]):[0-5]\d)$/i.test(s||''))return null;
+ const n=dayPlanMinutes(s);return n>=0&&n<1440?n:null;
+}
+function regroupTime(n){return tripArrivalLabel(String(Math.floor(n%1440/60)).padStart(2,'0')+':'+String(n%60).padStart(2,'0'))+(n>=1440?' next day':'')}
+function regroupChange(key,value,area,base,day){
+ const c=regroupState(area,base,day),field=key.slice('regroup'.length).toLowerCase(),map=accessMap(area);
+ if(field==='other'&&!(value===''||Object.hasOwn(map.bases,value)&&value!==base))return false;
+ if(field==='skill'&&!(value===''||Object.hasOwn(regroupLevels,value)))return false;
+ if(['meet','leave'].includes(field)&&!(value===''||regroupClock(value)!==null))return false;
+ if(field==='minutes'&&!(value===''||/^\d{1,3}$/.test(value)&&Number(value)>=1&&Number(value)<=180))return false;
+ if(!['other','skill','meet','leave','minutes'].includes(field))return false;
+ c[field]=value;return true;
+}
+function regroupRecords(area,reports,day){
+ const peer=accessPeer(area),ids=peer?[area,peer]:[area],lifts=new Map(),trails=new Map(),checks=[];
+ const add=(dest,item,report)=>{const id=String(item.id),old=dest.get(id);
+  // Multiple records cannot silently overwrite each other.
+  if(old){dest.set(id,{conflict:true});return}
+  dest.set(id,{item,report});
+ };
+ for(const id of ids){
+  const r=reports[id];if(!r||liftOlder(r)||dayPlanDate(r.issuedAt)!==day||skiClosure(id,day)||skiConditional(id,day)&&!r.lifts?.some(l=>l.status==='Open'))return null;
+  checks.push({id,issuedAt:r.issuedAt,observedAt:r.observedAt,source:r.source});
+  if(!r.operationDispute?.lifts)for(const l of r.lifts||[])add(lifts,l,r);
+  if(!r.operationDispute?.terrain&&!r.terrain?.sourceConflict)for(const t of r.terrain?.trails||[])add(trails,t,r);
+ }
+ return {lifts,trails,checks};
+}
+function regroupLeg(map,records,from,to,skill,arriveBy){
+ if(from===to)return {ok:true,steps:[],reasons:[]};
+ const links=map.links.filter(l=>!Array.isArray(l[2])||l[2].length);
+ const name=id=>map.names[id]||records.lifts.get(String(id))?.item?.name||records.trails.get(String(id))?.item?.name||String(id);
+ const step=l=>{
+  const by=l[2];
+  if(Array.isArray(by)){
+   const options=by.map(id=>records.trails.get(String(id))).filter(x=>x&&!x.conflict&&x.item?.status==='Open'&&!x.item.sourceConflict&&planFits(x.item,skill));
+   if(options.length)return {name:options[0].item.name||name(options[0].item.id),ok:true,kind:'trail'};
+   return {name:by.map(name).join(' / '),ok:false,reason:'no named open trail confirmed for this skill',kind:'trail'};
+  }
+  const rec=records.lifts.get(String(by)),item=rec?.item,cutoff=regroupCutoff(item?.closeTime),label=name(by);
+  let reason='';
+  if(!item||rec.conflict||item.sourceConflict||item.relayLiftConflict)reason='status unverified';
+  else if(item.status!=='Open')reason=item.status==='Hold'?'on hold':item.status==='Unknown'?'status unverified':(item.status||'status unverified').toLowerCase();
+  else if(/mid.station only|partially open|open to mid|partial access/i.test(item.rawStatus||''))reason='only partial access listed';
+  else if(cutoff===null)reason='closing time not published';
+  else if(arriveBy>=cutoff)reason='entered buffer reaches or exceeds '+regroupTime(cutoff)+' closing';
+  return {name:label,ok:!reason,reason,kind:'lift',cutoff};
+ };
+ const data=new Map(links.map(l=>[l,step(l)]));
+ // Route with the fewest failing connections; if none pass, name the exact
+ // blocker(s) in the best named candidate rather than promising a detour.
+ const route=accessSolve({links},from,l=>data.get(l).ok?0:5)[to];
+ if(!route)return {ok:false,steps:[],reasons:['No complete named connection in the current route map.']};
+ const steps=route.path.map(l=>data.get(l)),reasons=steps.filter(s=>!s.ok).map(s=>s.name+' · '+s.reason);
+ return {ok:!reasons.length,steps,reasons};
+}
+function regroupEvaluate(area,base,day,choices,reports,now=dayPlanClock(Date.now())){
+ const map=accessMap(area),other=choices.other,meet=regroupClock(choices.meet),leave=regroupClock(choices.leave),minutes=Number(choices.minutes),mine=choices.mine;
+ if(!map||!Object.hasOwn(map.bases,base)||!Object.hasOwn(map.bases,other)||base===other||!Object.hasOwn(regroupLevels,choices.skill)||!Object.hasOwn(regroupLevels,mine))return {state:'input',reason:'Choose the other skier’s starting lodge and skill.'};
+ if(meet===null||leave===null||!/^\d{1,3}$/.test(choices.minutes||'')||!Number.isInteger(minutes)||minutes<1||minutes>180)return {state:'input',reason:'Enter meeting time, departure from the meeting point and a conservative transfer allowance.'};
+ if(leave<meet||meet<now&&day===dayPlanToday()||leave+minutes>=1440)return {state:'timing',reason:'Use a future meeting time, a return after the meeting, and a same-day arrival.'};
+ if(day!==dayPlanToday())return {state:'unverified',reason:'Lift status today cannot verify access on the selected future date.'};
+ if(navigator.onLine===false)return {state:'unverified',reason:'Offline. Reconnect and refresh the lift reports before relying on access.'};
+ if(now+minutes>meet)return {state:'timing',reason:'There is not enough time before the meeting using your entered transfer allowance.'};
+ const records=regroupRecords(area,reports,day);
+ if(!records)return {state:'unverified',reason:'A dated, current, undisputed lift report for each affected mountain is required. Closed, stale or missing access cannot verify a meeting or return.'};
+ const options=[base,other].map(at=>{
+  const riders=[{base,level:mine},{base:other,level:choices.skill}].map(r=>({...r,out:regroupLeg(map,records,r.base,at,r.level,meet),back:regroupLeg(map,records,at,r.base,r.level,leave+minutes)}));
+  return {at,riders,ok:riders.every(r=>r.out.ok&&r.back.ok)};
+ });
+ return {state:'checked',options,checks:records.checks,returnAt:leave+minutes};
+}
+function regroupTransit(area,base,day,choices){
+ if(!choices.other||!accessPeer(area))return '';
+ const result=mountaineerWindow(day),leave=regroupClock(choices.leave),meet=regroupClock(choices.meet),mins=Number(choices.minutes);
+ const title='<h4>Cross-valley transit alternative</h4><p><a class="textlink" href="https://www.mountaineertransit.org/schedule" target="_blank" rel="noopener">Official Mountaineer schedule</a> · <a class="textlink" href="https://www.mountaineertransit.org/faq" target="_blank" rel="noopener">Pickup and ride details</a></p>';
+ if(!result.valid)return title+'<p>'+esc(result.reason)+' Do not rely on a shuttle.</p>';
+ const {d,close,extra}=result;
+ const fits=n=>Number.isFinite(n)&&n>=d.opens&&n<close;
+ const entered=leave!==null&&meet!==null&&leave>=meet&&/^\d{1,3}$/.test(choices.minutes||'')&&mins>=1&&mins<=180&&(day!==dayPlanToday()||meet-mins>=dayPlanClock(Date.now()));
+ const outbound=entered?meet-mins:null,back=entered?leave+mins:null;
+ const timing=entered?(fits(outbound)&&fits(meet)?'Entered outbound window fits the published hours.':'Entered outbound window does not fit the published hours.')+' '+(fits(leave)&&fits(back)?'Entered return window fits the published hours.':'Entered return window does not fit the published hours.'):'Enter the meeting and return times to compare the service window.';
+ return title+'<p><strong>Published cross-valley hours: '+esc(regroupTime(d.opens))+' – '+esc(regroupTime(close))+'</strong>'+(extra?' · New Year’s Eve extended hours':'')+'.</p><p>'+esc(timing)+'</p><small>Olympic Valley pickup: east side of the Village near CoffeeBar. Alpine Lodge pickup: breezeway. Checked '+esc(dateTime(d.retrievedAt))+' PT. On demand; no vehicle, seat, wait, road passage or arrival is confirmed. Weather and resort operations can change service; check the operator app before relying on a ride. The published schedule recommends requesting about 15 minutes before pickup, or 30+ minutes during busy periods. Do not cross without a confirmed way back.</small>';
+}
+function regroupMarkup(area,base,day){
+ const c=regroupState(area,base,day),map=accessMap(area),bases=Object.fromEntries(Object.entries(map.bases).filter(([id])=>id!==base)),select=(field,label,opts)=>'<label class="trip-return-pickup">'+label+'<select data-trip-input="regroup'+field+'">'+tripSelectOptions({'':'Choose…',...opts},c[field.toLowerCase()])+'</select></label>',
+ input=(field,label,type,range='')=>'<label class="trip-return-pickup">'+label+'<input data-trip-input="regroup'+field+'" type="'+type+'" '+range+' value="'+esc(c[field.toLowerCase()])+'"></label>';
+ if(!Object.keys(bases).length)return '';
+ const result=regroupEvaluate(area,base,day,{...c,mine:dayPlan.level},displayLiftReports());
+ const describe=l=>l.steps.length?l.steps.map(s=>s.name+(s.kind==='lift'&&s.cutoff!==null?' (closes '+regroupTime(s.cutoff)+')':'')).join(' → '):'Already at the meeting lodge';
+ const leg=(label,l)=>'<small><strong>'+label+':</strong> '+esc(l.ok?describe(l):l.reasons.join('; '))+'</small>';
+ const rows=result.state==='checked'?result.options.map(o=>'<div class="regroup-option"><h4>'+esc(map.bases[o.at])+' · '+(o.ok?'Listed routes fit entered times':'Not verified for both skiers')+'</h4>'+o.riders.map(r=>'<p><strong>'+esc(map.bases[r.base])+' · '+esc(regroupLevels[r.level])+'</strong></p>'+leg('To meeting',r.out)+leg('Back to starting lodge',r.back)).join('')+'</div>').join('')+'<small>Entered latest return arrival '+esc(regroupTime(result.returnAt))+'. '+result.checks.map(r=>'<span>'+(/^https:\/\//.test(r.source||'')?'<a class="textlink" target="_blank" rel="noopener" href="'+esc(r.source)+'">'+esc(liftAreas[r.id])+'</a>':esc(liftAreas[r.id]))+' issued '+esc(dateTime(r.issuedAt))+' · checked '+esc(dateTime(r.observedAt))+'</span>').join(' | ')+'</small>':'<p role="status">'+esc(result.reason)+'</p>';
+ return '<details class="card trip-box" data-refresh-anchor="trip-regroup"><summary>Regroup a split party</summary><p>Your start: <strong>'+esc(map.bases[base])+'</strong> · '+esc(regroupLevels[dayPlan.level])+'. Compare both starting lodges as meeting points; each skier must be able to return.</p><div class="regroup-fields">'+select('Other','Other starting lodge',bases)+select('Skill','Other skier’s skill',regroupLevels)+input('Meet','Meet by · PT','time')+input('Leave','Leave meeting · PT','time')+input('Minutes','Minutes per crossing (include queue + buffer)','number','min="1" max="180" step="1"')+'</div>'+rows+'<small>Open status is a snapshot, not a release prediction. The entered minutes are your estimate, not timed travel; unlisted trail links, flat traverses, parking and transport beyond the lodge remain unverified. Check with the resort before crossing.</small>'+regroupTransit(area,base,day,c)+'</details>';
+}
+
 function tripBriefMarkup(area,base,day){
  dayPlanSeen={};
  const parking=tripSelectedParking(area,base,day),weather=dayPlanWeather(area,day),basis=dayPlanBasis(area,day),
@@ -3334,7 +3449,7 @@ function tripBriefMarkup(area,base,day){
   roads.map(id=>tripRoadMarkup(id,tripNorth89Only(area))).join('')+valleyMarkup(roads)+
   '<div class="op-actions"><a class="btn" data-trip-directions href="'+esc(route)+'" target="_blank" rel="noopener">Directions in Google Maps</a>'+(tripChoices.origin.trim()?'<a class="btn light" data-trip-return-directions href="'+esc(tripDirections(area,base,tripChoices.origin,true))+'" target="_blank" rel="noopener">Return drive</a>':'')+'<button class="textlink" type="button" data-go="roads">All road reports</button></div><small>Verify the lot and both drives in Maps.</small>'+
 
-  '<div class="op-actions"><a class="textlink" href="https://quickmap.dot.ca.gov/" target="_blank" rel="noopener">Caltrans QuickMap</a><a class="textlink" href="https://www.nvroads.com/roadconditions" target="_blank" rel="noopener">Nevada 511</a></div></article></div></div>';
+  '<div class="op-actions"><a class="textlink" href="https://quickmap.dot.ca.gov/" target="_blank" rel="noopener">Caltrans QuickMap</a><a class="textlink" href="https://www.nvroads.com/roadconditions" target="_blank" rel="noopener">Nevada 511</a></div></article></div></div>'+regroupMarkup(area,base,day);
 }
 // The date can change through either planner or automatically at 4 PM /
 // midnight. Never reuse the previous day's travel estimates or confirmations.
@@ -3347,6 +3462,7 @@ function syncTripTimingDay(day){
 }
 function tripWorkspaceChange(key,value){
  syncTripTimingDay(dayPlanDay());
+ if(key.startsWith('regroup'))return regroupChange(key,value,tripChoices.area,tripChoices.base,dayPlanDay());
  if(key==='returnPickup'){
   if(tripChoices.area!=='heavenly'||!['stage','boulder'].includes(tripChoices.base)||!['','transit','lodge'].includes(value))return false;
   if(value!==tripChoices.returnPickup){
@@ -3424,6 +3540,7 @@ function renderPlanWorkspace(requested){
   };
   root.onchange=e=>{const key=e.target.dataset.tripInput;if(!key)return;if(key==='origin'&&e.target.value.trim().slice(0,150)===tripChoices.origin)return;if(!tripWorkspaceChange(key,e.target.value)){
    if(key==='date')e.target.value=dayPlanDay();
+   else if(key.startsWith('regroup')){const c=regroupState(tripChoices.area,tripChoices.base,dayPlanDay());e.target.value=c[key.slice(7).toLowerCase()]||'';toast('Enter a valid meeting time or transfer allowance.') }
    else if(Object.hasOwn(tripBudget,key)){
     tripBudget[key]='';e.target.value='';toast('Invalid trip entry cleared. Check the field and enter a valid value.')}
   }renderPlanWorkspace()};
