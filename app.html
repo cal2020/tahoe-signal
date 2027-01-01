@@ -6972,9 +6972,10 @@ function wxGridEvidence(r){
  const target=Number.isFinite(r.lat)&&Number.isFinite(r.lon)&&Math.abs(r.lat)<=90&&Math.abs(r.lon)<=180?'Target '+r.lat.toFixed(5)+', '+r.lon.toFixed(5):'Target coordinates unavailable';
  const url='https://api.weather.gov/gridpoints/'+r.office+'/'+r.x+','+r.y;
  const receipt=r.gridRead,prior=r.priorGrid;
+ const raw=r.rawGridArchive,opening=raw?.state==='retained'&&raw.source===url&&Number.isFinite(Date.parse(raw.checkedAt))&&raw.issue===r.issuedAt&&Number.isInteger(raw.intervals)&&raw.intervals>0?wxSmall('Exact snowfall intervals archived · '+raw.intervals+' · checked '+dateTime(raw.checkedAt)):'';
  const problem=receipt&&receipt.state==='unverified'?wxSmall('Live grid read unverified · '+(receipt.attempts||[]).length+' attempt(s)','wx-older'):receipt?.state==='older-response-retained'?wxSmall('Older source issue returned; newer saved issue retained','wx-older'):receipt?.attempts?.length>1?wxSmall('Direct grid recovered on recheck'):'';
  const previous=prior&&prior.source===url?wxSmall('Prior saved grid · issued '+dateTime(prior.issuedAt)+(prior.capturedAt?' · saved '+dateTime(prior.capturedAt):' · saved time unavailable')+' · not a verified current forecast','wx-older')+(!prior.stale&&wxNumber(prior.complete24)?wxSmall('Prior aligned forecast '+wxInches(prior.complete24.inches)+' · '+wxPeriod(prior.complete24),'wx-older'):''):'';
- return wxSmall('NWS grid '+key)+wxSmall(target)+wxSmall(r.source===url?'':'Exact grid source unavailable','wx-faded')+wxPointZoneNote(r)+problem+previous;
+ return wxSmall('NWS grid '+key)+wxSmall(target)+wxSmall(r.source===url?'':'Exact grid source unavailable','wx-faded')+wxPointZoneNote(r)+problem+previous+opening;
 }
 function wxGridMappingSummary(pairs){
  const rows=pairs.flatMap(([id])=>Object.keys(wxBandLabels).map(band=>{
@@ -7038,7 +7039,7 @@ function wxOriginal(r){
  if(!r?.event?.id||r.event.currentConflict||r.event.originalConflict||r.event.startVerified!==true)return null;
  const entries=wxEntries(r);
  const original=entries.filter(x=>x.id===r.id&&x.key===wxGridKey(r)&&x.eventId===r.event.id&&wxNumber(x.original)&&Date.parse(x.issue)<=Date.parse(x.original.start)&&Date.parse(x.original.start)===Date.parse(r.event.originalStart||r.event.start)&&Date.parse(x.original.end)===Date.parse(r.event.originalEnd||r.event.end)).at(-1)||null;
- if(!original)return null;
+ if(!original||r.originalGridRecovery?.some(x=>x.eventId===r.event.id&&x.state==='same-issue-conflict'&&Date.parse(x.issue)===Date.parse(original.issue)))return null;
  const variants=wxIssueWindowValues(entries,original.issue,original.original);
  return variants.length>1?{...original,original:{...original.original,disputed:true,variants}}:original;
 }
@@ -7064,8 +7065,17 @@ function wxPriorWarningOriginals(r){
   return variants.length>1?{...h,original:{...h.original,disputed:true,variants}}:h;
  });
 }
+function wxRecoveredOriginal(h){
+ const at=h?.originalGridRecovery?.checkedAt;
+ if(!h?.shared||!Number.isFinite(Date.parse(at))||!/^https:\/\/api\.weather\.gov\/alerts\/urn:oid:[\w.-]+$/.test(h.alertSource||''))return '';
+ return wxSmall('Recovered from grid checked '+dateTime(at))+'<small><a target="_blank" rel="noopener" href="'+esc(h.alertSource)+'">Matched original warning</a></small>';
+}
+function wxMissingOriginal(r,fallback){
+ const state=r?.originalGridRecovery?.find(x=>x.eventId===r.event?.id)?.state;
+ return state==='same-issue-conflict'?'Original grid archive disputed':state==='archive-limit'?'Original grid archive incomplete':fallback;
+}
 function wxPriorWarningLabel(h){return '<small class="wx-older">Earlier overlapping '+esc(h.eventName)+' · separate warning</small>'}
-function wxPriorWarningAmounts(r,prior){return prior.map(h=>'<div class="wx-snow-window">'+wxPriorWarningLabel(h)+wxWindowCell(r,h.original,'Archived original · '+wxTime(h.issue),false)+'<small><a target="_blank" rel="noopener" href="'+esc(h.alertSource)+'">Earlier official warning</a></small></div>').join('')}
+function wxPriorWarningAmounts(r,prior){return prior.map(h=>'<div class="wx-snow-window">'+wxPriorWarningLabel(h)+wxWindowCell(r,h.original,'Archived original · '+wxTime(h.issue),false)+wxRecoveredOriginal(h)+'<small><a target="_blank" rel="noopener" href="'+esc(h.alertSource)+'">Earlier official warning</a></small></div>').join('')}
 function wxPriorWarningElapsed(c,prior){return prior.map(h=>'<div class="wx-snow-window">'+wxPriorWarningLabel(h)+wxExpectedSoFar(c,h)+'</div>').join('')}
 // Match the earliest pre-storm issue and its exact event and grid. No
 // subtraction of a newer remaining forecast from an old full storm total.
@@ -7406,7 +7416,7 @@ function wxForecastTable(sequence){
   const exact=c.freshGrid&&wxNumber(r.next24),day=c.freshGrid?(exact?r.next24:r.complete24||r.dailyWindows?.[0]):null;
   const first=exact?wxWindowCell(r,day,'From check time'):c.freshGrid?wxWindowCell(r,r.next24,'Exact 24h unavailable',false)+(day?(wxNumber(day)?wxSmall('Next full period')+wxWindowCell(r,day):wxWindowCell(r,day,'Next aligned 24h · incomplete')):''):wxSmall('Forecast unavailable','wx-faded');
   const value=w=>wxWindowCell(r,c.freshGrid?w:null);
-  const full=original?wxWindowCell(r,original.original,'First saved · '+wxTime(original.issue)+(original.shared?' · server archive':' · this device'),false):wxSmall(event?.originalConflict?'Conflicting original alert issues':event?'Pre-storm issue unavailable':r?.alertsUnavailable?'Warning feed unavailable':'No verified window')+(wxOriginalWarningEntry(r)?wxSmall('Original regional outlook above · not a resort total'):'');
+  const full=original?wxWindowCell(r,original.original,'First saved issue · '+wxTime(original.issue)+(original.shared?' · server archive':' · this device'),false)+wxRecoveredOriginal(original):wxSmall(wxMissingOriginal(r,event?.originalConflict?'Conflicting original alert issues':event?'Pre-storm issue unavailable':r?.alertsUnavailable?'Warning feed unavailable':'No verified window'))+(wxOriginalWarningEntry(r)?wxSmall('Original regional outlook above · not a resort total'):'');
   const current=wxRemaining(c);
   const after=r?.afterAlert;
   const showAfter=c.freshGrid&&wxVerifiedSnowEvent(r)&&Date.parse(after?.start)>=Date.parse(event.end)&&Date.parse(after.end)>Date.parse(after.start);
@@ -7414,7 +7424,7 @@ function wxForecastTable(sequence){
   return [base,full+wxPriorWarningAmounts(r,prior),wxExpectedSoFar(c,original)+wxPriorWarningElapsed(c,prior),wxStormReport(c),current,first,value(r?.nextStorm)+following,wxForecastRangeDisclosure(c.id,r,c.freshGrid)];
  });
  const shared=sequence?'':wxSharedWarning();
- return (sequence?'':wxOriginalWarningForecasts()+'<div class="wx-forecast-key" aria-label="Snow amount types"><span><i></i>Measured snow</span><span><i class="forecast-key-original"></i>Original forecast</span><span><i class="forecast-key-future"></i>Current forecast</span></div>')+wxTable([...head,'NWS ranges by period'],rows,sequence?'wx-grid wx-periods wx-sequence wx-daycards':'wx-grid wx-periods wx-scorecard')+(shared?'<details class="wx-shared-disclosure"><summary>Compare the warning hours shared by resorts</summary>'+shared+'</details>':'')+'<p class="wx-note">'+(sequence?'The first full day starts at the next full forecast period.':'The original is the earliest complete pre-storm forecast saved for that NWS alert window. Earlier overlapping warnings are displayed separately when archived at the same grid and with the same stated end; they are not the original of the current warning and must not be added to remaining snowfall. Server archive records survive clearing this browser. Expected so far uses only complete archived intervals from that original issue through the check time, or warning end if earlier. A separate resort-report cutoff is shown for a published storm total when applicable. Resort totals may use different stations and windows; no forecast error is calculated unless those match. Remaining and next 24h can overlap. Partial windows include only complete forecast intervals. Days 3–7 and the period after this alert can overlap. Do not add them. Alert end is not a forecast of when snow stops.')+' Amounts are in inches.</p>';
+ return (sequence?'':wxOriginalWarningForecasts()+'<div class="wx-forecast-key" aria-label="Snow amount types"><span><i></i>Measured snow</span><span><i class="forecast-key-original"></i>Original forecast</span><span><i class="forecast-key-future"></i>Current forecast</span></div>')+wxTable([...head,'NWS ranges by period'],rows,sequence?'wx-grid wx-periods wx-sequence wx-daycards':'wx-grid wx-periods wx-scorecard')+(shared?'<details class="wx-shared-disclosure"><summary>Compare the warning hours shared by resorts</summary>'+shared+'</details>':'')+'<p class="wx-note">'+(sequence?'The first full day starts at the next full forecast period.':'An original forecast is the first complete pre-storm issue saved for the NWS alert window. When warning retrieval was interrupted, a previously saved grid can be matched to the original warning later. Earlier overlapping warnings are displayed separately when archived at the same grid and with the same stated end; they are not the original of the current warning and must not be added to remaining snowfall. Server archive records survive clearing this browser. Expected so far uses only complete archived intervals from that original issue through the check time, or warning end if earlier. A separate resort-report cutoff is shown for a published storm total when applicable. Resort totals may use different stations and windows; no forecast error is calculated unless those match. Remaining and next 24h can overlap. Partial windows include only complete forecast intervals. Days 3–7 and the period after this alert can overlap. Do not add them. Alert end is not a forecast of when snow stops.')+' Amounts are in inches.</p>';
 }
 function wxEvidence(c,name){
  const {id,snow,lift,point,sensor,grid:r}=c;
@@ -7888,7 +7898,8 @@ function wxHourlyReceipt(){
  const forecastCount=key=>new Set(forecastTargets.filter(r=>forecastState(r,key)==='ok').map(r=>r.id+'|'+r.band)).size;
  const snowAlerts=r=>Array.isArray(r.snowAlerts)&&forecastTargets.includes(r)?r.snowAlerts.filter(a=>a.verified===true&&Date.parse(a.expires)>Date.now()&&Date.parse(a.end)>Date.now()):[];
  const snowAlertTargets=forecastTargets.filter(r=>snowAlerts(r).length);
- const forecast=forecastTargets.length?' · Latest forecast sweep (separate): NWS grid archive '+forecastCount('gridState')+'/18 · all-hazard checks '+forecastCount('warningState')+'/18 · point forecasts '+forecastCount('pointState')+'/18':' · Latest forecast sweep not verified';
+ const rawGridCount=forecastTargets.filter(r=>forecastState(r,'gridState')==='ok'&&r.rawGridArchive?.state==='retained'&&r.rawGridArchive.issue===r.issuedAt&&r.rawGridArchive.checkedAt===r.checkedAt).length;
+ const forecast=forecastTargets.length?' · Latest forecast sweep (separate): NWS grid archive '+forecastCount('gridState')+'/18 · all-hazard checks '+forecastCount('warningState')+'/18 · point forecasts '+forecastCount('pointState')+'/18 · exact interval receipts '+rawGridCount+'/18':' · Latest forecast sweep not verified';
  const snowAlertSummary=snowAlertTargets.length?'<details><summary>Verified snow alerts at '+new Set(snowAlertTargets.map(r=>r.id+'|'+r.band)).size+'/18 forecast locations</summary>'+wxSmall('These individual snow bulletins are verified even if other hazard checks are disputed or missing. A location without a verified alert is not an all-clear.')+snowAlertTargets.map(r=>'<div><strong>'+esc((r.id==='palisades'?'Palisades Olympic Valley':resortLabel('resort:'+r.id))+' · '+({base:'Base',mid:'Mid',upper:'Upper'}[r.band]||'Unknown elevation'))+'</strong>'+wxSmall('Checked '+dateTime(r.checkedAt))+snowAlerts(r).map(a=>'<div>'+esc(a.event)+' · '+esc(a.onset&&Date.parse(a.onset)>Date.now()?'Starts '+dateTime(a.onset)+' · ':'')+esc('Stated end '+dateTime(a.end))+'<small>'+esc('Issued '+dateTime(a.sent)+' · valid until '+dateTime(a.expires)+(a.zone?' · '+a.zone:''))+' · '+(/^https:\/\/api\.weather\.gov\/alerts\/urn:oid:[\w.-]+$/.test(a.source)?'<a target="_blank" rel="noopener" href="'+esc(a.source)+'">Exact NWS alert (raw data)</a>':wxLink(a.source,'Official NWS winter bulletin'))+'</small></div>').join('')+'</div>').join('')+'</details>':forecastTargets.some(r=>Array.isArray(r.snowAlerts))?wxSmall('No verified individual snow alert in the sampled receipts; current alert coverage may be incomplete.'):'';
  const forecastTimes=forecastTargets.map(r=>r.checkedAt).filter(t=>Number.isFinite(Date.parse(t))).sort((a,b)=>Date.parse(a)-Date.parse(b));
  const forecastClock=forecastTimes.length?'Latest sweep check times '+dateTime(forecastTimes[0])+(forecastTimes.length>1?' – '+dateTime(forecastTimes.at(-1)):'')+'; separate from the hourly resort check. ':'';
@@ -8026,7 +8037,7 @@ function wxMergedHistory(entries){
  for(const e of entries){
   const key=[e.id,e.band||'upper',e.key,Date.parse(e.issue),e.eventId,e.start,e.end].join('|');
   if(!unique.has(key))unique.set(key,e);
-  else {const old=unique.get(key),windows=[...(old.windows||[]),...(e.windows||[])].filter((w,i,rows)=>rows.findIndex(v=>wxSame(v,w)&&v.inches===w.inches)===i);unique.set(key,{...old,windows,original:old.original||e.original,shared:old.shared||e.shared});}
+  else {const old=unique.get(key),windows=[...(old.windows||[]),...(e.windows||[])].filter((w,i,rows)=>rows.findIndex(v=>wxSame(v,w)&&v.inches===w.inches)===i);unique.set(key,{...old,windows,original:old.original||e.original,originalGridRecovery:old.originalGridRecovery||e.originalGridRecovery,shared:old.shared||e.shared});}
  }
  return [...unique.values()].sort((a,b)=>Date.parse(b.issue)-Date.parse(a.issue));
 }
@@ -8060,7 +8071,7 @@ function wxElevationTable(id,name){
    if(!e.startVerified)return source+wxSmall('Start unverified');
    const range=t.eventRange&&Date.parse(e.start)===Date.parse(t.eventRange.startTime)&&Date.parse(e.end)===Date.parse(t.eventRange.endTime)?t.eventRange:null;
    return '<div>'+source+wxSmall(wxPeriod(e))+
-    (old?wxWindowCell(local,old.original,'Original · '+wxTime(old.issue),false):wxSmall('Original unavailable'))+
+    (old?wxWindowCell(local,old.original,'Original · '+wxTime(old.issue),false)+wxRecoveredOriginal(old):wxSmall(wxMissingOriginal(local,'Original unavailable')))+
     (fresh&&wxNumber(t.full)?wxWindowCell(local,t.full,'Full alert window'):'')+
     (fresh&&e.id!==r.event?.id&&Date.parse(e.start)<=Date.now()&&wxNumber(t.remaining)&&!wxSame(t.full,t.remaining)?wxWindowCell(local,t.remaining,'Remaining'):'')+
     (range&&mapFresh(range.issuedAt,720)?wxSmall('Published bounds · '+range.gridElevationFt+' ft · '+wxInches(range.lowInches+'–'+range.highInches)+' · '+dateTime(range.issuedAt)):'')+
@@ -8100,7 +8111,7 @@ function wxHistory(){
    }
    return esc(wxBandLabels[band])+' · '+samples.size+' completed forecast windows';
   }).join('<br>');
-  return '<details class="wx-row" id="wxArchive-'+id+'"><summary>'+esc(name)+' · '+issues.length+' saved</summary><p>'+leadSummary+'</p><small>Accuracy unscored until the same station, elevation, start and end time have measured snowfall. Snow depth changes do not qualify.</small>'+issues.map(e=>'<details><summary>'+esc(wxBandLabels[e.band||'upper'])+' · '+esc(dateTime(e.issue))+' · '+esc(e.key)+(e.shared?' · shared':' · this device')+'</summary>'+wxSmall(e.eventName)+(e.start?wxSmall(wxPeriod(e)):'')+wxHistoryLink(e)+e.windows.filter(wxNumber).filter((w,i,rows)=>rows.findIndex(x=>wxSame(x,w))===i).map(w=>{
+  return '<details class="wx-row" id="wxArchive-'+id+'"><summary>'+esc(name)+' · '+issues.length+' saved</summary><p>'+leadSummary+'</p><small>Accuracy unscored until the same station, elevation, start and end time have measured snowfall. Snow depth changes do not qualify.</small>'+issues.map(e=>'<details><summary>'+esc(wxBandLabels[e.band||'upper'])+' · '+esc(dateTime(e.issue))+' · '+esc(e.key)+(e.shared?' · shared':' · this device')+'</summary>'+wxSmall(e.eventName)+(e.start?wxSmall(wxPeriod(e)):'')+wxHistoryLink(e)+wxRecoveredOriginal(e)+e.windows.filter(wxNumber).filter((w,i,rows)=>rows.findIndex(x=>wxSame(x,w))===i).map(w=>{
   const variants=wxIssueWindowValues(issues.filter(x=>x.key===e.key&&(x.band||'upper')===(e.band||'upper')),e.issue,w);
   return '<p>'+esc(wxPeriod(w))+' · '+(variants.length>1?'<strong>Disputed · same issue</strong> · '+variants.map(v=>wxInches(v.inches)+(v.capturedAt?' · checked '+dateTime(v.capturedAt):'')).join(' / '):wxInches(w.inches)+' · '+(wxSame(e.original,w)?'pre-storm forecast':'forecast')+(w.capturedAt?' · checked '+esc(dateTime(w.capturedAt)):''))+'</p>';
  }).join('')+'</details>').join('')+'</details>';

@@ -1,7 +1,7 @@
 import {PUBLIC_ORIGIN} from './live-site-origin.mjs';
 import {pathToFileURL} from 'node:url';
 import {hourlyRoadSigns} from '../worker/road-evidence.js';
-import {currentSweepSnowAlerts} from '../worker/forecast-history.js';
+import {currentSweepSnowAlerts,forecastPoints} from '../worker/forecast-history.js';
 
 const ORIGIN=PUBLIC_ORIGIN;
 const AREAS=['kirkwood','heavenly','northstar','alpine','palisades','rose'];
@@ -65,7 +65,8 @@ export function stormWatchReceiptCoverage(body,now=Date.now()){
   // issue. New dimensional receipts must also contain that independent clock.
   if(pointState==='ok'&&row?.pointState!==undefined&&(!pointIssue||Date.parse(pointIssue)>Date.parse(at)+5*60000||Date.parse(at)-Date.parse(pointIssue)>12*3600000))pointState='time-unverified';
   if(state==='ok'&&[gridState,warningState,pointState].some(s=>s!=='ok'))state='partial';
-  return {id,band,state,gridState,warningState,pointState,checkedAt:at,issuedAt:issue,pointIssuedAt:pointIssue,
+  const a=row?.rawGridArchive,p=forecastPoints(band).find(p=>p.id===id),rawGridArchive=gridState==='ok'&&clockValid&&a?.state==='retained'&&a.source==='https://api.weather.gov/gridpoints/'+p.office+'/'+p.x+','+p.y&&date(a.issue)===issue&&date(a.checkedAt)===at&&Number.isInteger(a.intervals)&&a.intervals>0&&Number.isInteger(a.numericIntervals)&&a.numericIntervals>0&&a.numericIntervals<=a.intervals?'retained':'unverified';
+  return {id,band,state,gridState,warningState,pointState,rawGridArchive,checkedAt:at,issuedAt:issue,pointIssuedAt:pointIssue,
    snowAlertState:!row||!clockValid?'unverified':currentSweepSnowAlerts(row,now).length?'published-alert':Array.isArray(row.snowAlerts)?'no-verified-alert':'not-recorded'};
  }));
  const discussions=OFFICES.map(office=>{
@@ -171,6 +172,7 @@ export function stormWatchReceiptCoverage(body,now=Date.now()){
   hourlyRoads:{comparison:hourlyRoadComparison?'compared':'unverified',from:date(rh?.from),through:date(rh?.through),changes:roadWindow?rh.changes:null,compared:hourlyRoads.filter(v=>v.state==='compared').length,rows:hourlyRoads,outboundChp},
   counts:{snow:areas.filter(a=>a.snow.state==='reported').length,lifts:areas.filter(a=>a.lift.state==='reported').length,terrain:areas.filter(a=>a.terrain==='reported').length,compared:areas.filter(a=>a.comparison==='compared').length,forecasts:forecasts.filter(a=>a.state==='ok').length,discussions:discussions.filter(d=>d.state==='reported').length},
   snowAlertTargets:forecasts.filter(a=>a.snowAlertState==='published-alert').length,
+  originalGridArchiveReceipts:forecasts.filter(a=>a.rawGridArchive==='retained').length,
   forecastCoverage:{grids:forecasts.filter(a=>a.gridState==='ok').length,warnings:forecasts.filter(a=>a.warningState==='ok').length,pointForecasts:forecasts.filter(a=>a.pointState==='ok').length},
   cameraCoverage:{listings:cameraChecks.filter(x=>x.listing==='listed').length,stakeImages:cameraChecks.filter(x=>x.stake==='received').length,validatedFrames:0},
   writtenCoverage:{resortChecks:writtenChecks.filter(x=>['calendar-snowfall','dated-snowfall','target-date','empty','no-dated-snowfall'].includes(x.state)).length,narrativeChecks:narrativeChecks.filter(x=>x.state==='reported'||x.id.startsWith('lsr-')&&x.state==='no-scoped-observations').length},

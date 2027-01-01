@@ -52,3 +52,13 @@ verification text, changes, source patch and an offline test script—not a
 raw official grid response. Neither provides an independently matched full
 series of unrounded original intervals. No retrospective numbers were
 inserted into the current storm's original forecast.
+
+## Forward prevention: direct grid receipt archive (January 1, 1:47 AM PT)
+A direct forecast snapshot is now retained regardless of successful warning
+lookup. A separately verified original NEW event can recover a missing
+original only from an actual fresh pre-onset retrieval during that warning,
+with one complete interval series, matching source and elevation, and no
+competing same-issue interval evidence. The existing directly matched
+original remains the baseline. The history and scorecard disclose recovered
+capture and match timestamps; a missing or disputed original remains unknown.
+This does not reconstruct old forecasts for which these receipts do not exist.

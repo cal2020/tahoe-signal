@@ -95,7 +95,9 @@ export function compareGrid(point,app,raw,now=Date.now()){
  const intervals=matchIntervals(rows,app.intervals),totals=verifyTotals(rows,app);
  const numeric=rows.filter(row=>row.inches!==null).length;
  const mismatch=intervals.matched!==intervals.expected||intervals.extra||intervals.invalid||totals.mismatch;
- return {...base,state:mismatch?'amount-mismatch':!numeric||!totals.matched?'amounts-unverified':'matched-source',elevationFt:app.gridElevationFt,intervals,totals,numericIntervals:numeric};
+ const a=app.rawGridArchive,archiveClock=parse(a?.checkedAt),archiveReceipt=a?.state==='retained'&&a.source===expectedSource&&sameTime(a.issue,p.updateTime)&&
+  parse(a.issue)<=archiveClock&&archiveClock<=now+60000&&now-archiveClock<=15*60000&&a.intervals===rows.length&&a.numericIntervals===numeric?'matched-receipt':'unverified';
+ return {...base,state:mismatch?'amount-mismatch':!numeric||!totals.matched?'amounts-unverified':'matched-source',elevationFt:app.gridElevationFt,intervals,totals,numericIntervals:numeric,archiveReceipt};
 }
 
 // Bound concurrent independent NWS requests and reuse identical geographic
@@ -157,7 +159,7 @@ export async function checkLiveGridAgreement({fetcher=fetch,origin=ORIGIN,clock=
  const matched=targets.filter(t=>t.state==='matched-source').length;
  return {status:matched===points.length?'grid-source-agreement-verified':'grid-source-agreement-incomplete',
   scope:'Exact NWS quantitative forecast intervals and numeric sums only; not measured snowfall, forecast skill, road access or UI. At most one explicit GeoJSON revalidation for an older independently retrieved issue; both receipts preserved.',
-  startedAt:stamp(started),checkedAt:stamp(checkedAt),matched,total:points.length,independentGridRequests:urls.length+retryUrls.length,initialGridRequests:urls.length,revalidationRequests:retryUrls.length,targets};
+  startedAt:stamp(started),checkedAt:stamp(checkedAt),matched,total:points.length,archiveReceipts:targets.filter(t=>t.state==='matched-source'&&t.archiveReceipt==='matched-receipt').length,independentGridRequests:urls.length+retryUrls.length,initialGridRequests:urls.length,revalidationRequests:retryUrls.length,targets};
 }
 
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){

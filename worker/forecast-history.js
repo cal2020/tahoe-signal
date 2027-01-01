@@ -3,6 +3,7 @@ import {fetchStormBrief,stormSources,stormDiscussion,stormWindows} from './storm
 import {winterOriginReader} from './nws-winter-bulletin.js';
 import {pointZoneReader} from './nws-point-receipts.js';
 import {nwsRangeTime,comparableSnowRanges} from './forecast-ranges.js';
+import {gridArchiveWrite,gridArchiveRead,recoverGridOriginal} from './forecast-grid-archive.js';
 
 // NWS /points response grid IDs at the representative coordinates. A grid's
 // elevation comes from the current response. It is not a physical summit height.
@@ -131,31 +132,49 @@ export function restoreOriginalWindows(entry){
  return windows;
 }
 
+function eventForecastWrites(db,scope,e,capturedAt){
+ const suffix=[e.start,e.end,e.eventId].join('|'),record=JSON.stringify({...e,windows:e.windows.map(w=>({...w,capturedAt:w.capturedAt||capturedAt}))});
+ const writes=[db.prepare(`INSERT INTO evidence_cache(cache_key,payload,observed) VALUES(?,?,?)
+  ON CONFLICT(cache_key) DO UPDATE SET payload=${mergeWindows} WHERE ${novelWindow}`)
+  .bind(scope+'issue:'+e.issue+'|'+suffix,record,capturedAt)];
+ if(e.original)writes.push(db.prepare(`INSERT INTO evidence_cache(cache_key,payload,observed) VALUES(?,?,?)
+  ON CONFLICT(cache_key) DO UPDATE SET
+   payload=CASE WHEN ${issueEarlier} THEN excluded.payload ELSE ${mergeWindows} END,
+   observed=CASE WHEN ${issueEarlier} THEN excluded.observed ELSE evidence_cache.observed END
+   WHERE ${issueEarlier} OR (${issueSame} AND ${novelWindow})`)
+  .bind(scope+'original:'+suffix,record,capturedAt));
+ return writes;
+}
+
+function appendForecastHistory(r,e,observed){
+ e.capturedAt=Number.isFinite(Date.parse(observed))?observed:null;
+ if(e.id!==r.id||e.key!==forecastGridKey(r)||e.band!==r.band||!Array.isArray(e.windows)||!Number.isFinite(nwsRangeTime(e.issue)))return;
+ if(e.originalIntervals){e.windows=distinctWindows([...e.windows,...restoreOriginalWindows(e)]);delete e.originalIntervals}
+ const found=r.history.find(v=>v.issue===e.issue&&v.eventId===e.eventId&&v.start===e.start&&v.end===e.end);
+ if(!found)r.history.push(e);
+ else {found.windows=distinctWindows([...found.windows,...e.windows]);if(e.original&&!found.original){found.original=e.original;if(e.originalGridRecovery)found.originalGridRecovery=e.originalGridRecovery;}}
+}
+
 // Only server-fetched public forecasts enter the ledger. Each distinct amount
 // and the earliest original are retained; merge is atomic for concurrent reads.
-async function forecastArchive(db,brief){
- const writes=[],queries=[],owners=[];
+async function forecastArchive(db,brief,read){
+ const writes=[],queries=[],owners=[],snapshotReceipts=[];
  for(const r of brief.reports){
   r.history=[];
   if(!db||!Number.isFinite(r.gridElevationFt)||r.gridElevationFt<=0)continue;
   const scope=forecastScope(r);
-  for(const e of forecastCaptures(r)){
-   const suffix=[e.start,e.end,e.eventId].join('|'),record=JSON.stringify({...e,windows:e.windows.map(w=>({...w,capturedAt:brief.retrievedAt}))});
-   writes.push(db.prepare(`INSERT INTO evidence_cache(cache_key,payload,observed) VALUES(?,?,?)
-    ON CONFLICT(cache_key) DO UPDATE SET payload=${mergeWindows} WHERE ${novelWindow}`)
-    .bind(scope+'issue:'+e.issue+'|'+suffix,record,brief.retrievedAt));
-   if(e.original)writes.push(db.prepare(`INSERT INTO evidence_cache(cache_key,payload,observed) VALUES(?,?,?)
-    ON CONFLICT(cache_key) DO UPDATE SET
-     payload=CASE WHEN ${issueEarlier} THEN excluded.payload ELSE ${mergeWindows} END,
-     observed=CASE WHEN ${issueEarlier} THEN excluded.observed ELSE evidence_cache.observed END
-     WHERE ${issueEarlier} OR (${issueSame} AND ${novelWindow})`)
-    .bind(scope+'original:'+suffix,record,brief.retrievedAt));
+  for(const e of forecastCaptures(r))writes.push(...eventForecastWrites(db,scope,e,brief.retrievedAt));
+  // Preserve the direct grid even if no alert could be resolved on this check.
+  // read() is the existing request memo; no additional upstream fetch occurs.
+  if(r.gridRead?.state==='direct'&&!r.stale&&!r.unavailable){
+   const snapshot=await gridArchiveWrite(db,scope,r,(await read(r.source))?.properties,brief.retrievedAt);
+   if(snapshot){writes.push(snapshot.statement);snapshotReceipts.push({r,receipt:snapshot.receipt});}
   }
   // Match the 45-day device horizon, pruning by ISO issue date or alert
   // onset during rotation. Never evict a long-running event until it ends.
   if(brief.reports.length===1){
    const horizon=new Date(Date.parse(brief.retrievedAt)-45*86400000).toISOString();
-   for(const kind of ['issue:','original:']){
+   for(const kind of ['issue:','original:','raw:']){
     const prefix=scope+kind;
     writes.push(db.prepare(`DELETE FROM evidence_cache WHERE cache_key IN (
      SELECT cache_key FROM evidence_cache WHERE cache_key>=? AND cache_key<?
@@ -172,7 +191,7 @@ async function forecastArchive(db,brief){
    ) UNION ALL SELECT * FROM (
     SELECT payload,observed FROM evidence_cache WHERE cache_key>=? AND cache_key<? ORDER BY cache_key DESC LIMIT 12
    )`).bind(scope+'issue:',scope+'issue;',scope+'original:'+horizon,scope+'original;'));
-  owners.push(r);
+  owners.push({r});
   for(const {event} of r.events){
    if(!event.startVerified)continue;
    const suffix=[event.originalStart||event.start,event.originalEnd||event.end,event.id].join('|');
@@ -194,24 +213,27 @@ async function forecastArchive(db,brief){
       UNION ALL SELECT * FROM prior WHERE json_extract(payload,'$.eventId')=?
         AND json_extract(payload,'$.start')=? AND json_extract(payload,'$.end')=?`)
      .bind(scope+'original:'+suffix,scope+'issue:',scope+'issue:',scope+'issue:',scope+'issue:'+onset+'~',event.id,onset,event.originalEnd||event.end));
-   owners.push(r);
+   owners.push({r});
+   const raw=gridArchiveRead(db,scope,event);
+   if(raw){queries.push(raw);owners.push({r,event});}
   }
  }
  if(!queries.length)return false;
  if(writes.length)await db.batch(writes);
- const results=await db.batch(queries);
+ for(const {r,receipt} of snapshotReceipts)r.rawGridArchive=receipt;
+ const results=await db.batch(queries),recoveredWrites=[];
  for(const [i,batch] of results.entries()){
-  const r=owners[i];
-  for(const row of batch.results){
-   const e=JSON.parse(row.payload);
-   e.capturedAt=Number.isFinite(Date.parse(row.observed))?row.observed:null;
-   if(e.id!==r.id||e.key!==forecastGridKey(r)||e.band!==r.band||!Array.isArray(e.windows)||!Number.isFinite(nwsRangeTime(e.issue)))continue;
-   if(e.originalIntervals){e.windows=distinctWindows([...e.windows,...restoreOriginalWindows(e)]);delete e.originalIntervals}
-   const found=r.history.find(v=>v.issue===e.issue&&v.eventId===e.eventId&&v.start===e.start&&v.end===e.end);
-   if(!found)r.history.push(e);
-   else {found.windows=distinctWindows([...found.windows,...e.windows]);if(e.original&&!found.original)found.original=e.original;}
-  }
+  const {r,event}=owners[i];
+  if(!event){for(const row of batch.results)appendForecastHistory(r,JSON.parse(row.payload),row.observed);continue;}
+  if(r.history.some(e=>e.eventId===event.id&&e.original&&e.start===event.originalStart&&e.end===event.originalEnd))continue;
+  const result=recoverGridOriginal(batch.results,r,event,brief.retrievedAt);
+  r.originalGridRecovery=[...(r.originalGridRecovery||[]),{eventId:event.id,state:result.state,...(result.issue?{issue:result.issue}:{})}];
+  if(result.state!=='recovered')continue;
+  const {entry,capturedAt}=result;
+  recoveredWrites.push(...eventForecastWrites(db,forecastScope(r),entry,capturedAt));
+  appendForecastHistory(r,entry,capturedAt);
  }
+ if(recoveredWrites.length)await db.batch(recoveredWrites);
  return true;
 }
 
@@ -274,7 +296,7 @@ async function forecastReadPoints(db,fetchJSON,now,points,discussions,fetchText=
  await lookupZone.flush();
  for(const r of brief.reports)r.gridRead=gridReceipts.get(r.source);
  try{
-  brief.historyAvailable=await forecastArchive(db,brief);
+  brief.historyAvailable=await forecastArchive(db,brief,read);
   if(!db)return brief;
   const writes=[],reads=[],targets=brief.reports;
   for(const r of targets){
@@ -308,13 +330,15 @@ async function forecastReadPoints(db,fetchJSON,now,points,discussions,fetchText=
    for(const [i,r] of current.reports.entries()){
     const old=brief.reports[i];
     r.history=old.history;
+    if(old.originalGridRecovery)r.originalGridRecovery=old.originalGridRecovery;
+    if(old.rawGridArchive)r.rawGridArchive=old.rawGridArchive;
     r.gridRead=old.gridRead;
     if(old.priorGrid)r.priorGrid=old.priorGrid;
     if(replaced.has(r.id)){r.olderResponseAt=replaced.get(r.id);r.gridRead={...r.gridRead,state:'older-response-retained'};}
    }
    return markGridDisputes({...current,historyAvailable:brief.historyAvailable});
   }
- }catch{brief.historyAvailable=false;for(const r of brief.reports)r.history=[]}
+ }catch{brief.historyAvailable=false;for(const r of brief.reports){r.history=[];delete r.rawGridArchive;delete r.originalGridRecovery}}
  return markGridDisputes(brief);
 }
 
@@ -441,6 +465,7 @@ export async function captureForecastSweep(db,fetchJSON,now=Date.now(),slot=now,
   const warningState=r.alerts?.some(a=>a.scopeConflict)?'disputed':r.alertsUnavailable?'unavailable':'ok';
   const pointState=r.snowRanges.unavailable?'unavailable':'ok';
   result={...result,issuedAt:r.issuedAt||null,events:r.events.length,gridState,warningState,pointState,pointIssuedAt:r.snowRanges.issuedAt||null,snowAlerts:captureSweepSnowAlerts(r,checkedAt),
+   ...(r.rawGridArchive?{rawGridArchive:r.rawGridArchive}:{}),
    ...(r.textBulletinCheck?{textBulletinCheck:r.textBulletinCheck}:{}),
    ...(r.pointZoneMapping?{pointZoneMapping:r.pointZoneMapping}:{}),
    ...(r.olderResponseAt?{olderResponseAt:r.olderResponseAt}:{}),
@@ -478,6 +503,7 @@ export async function latestForecastSweep(db,now=Date.now()){
    return {...d,state:d.unavailable?'unavailable':d.stale||!Number.isFinite(checked)||checked>now+60000||now-checked>30*60000||!Number.isFinite(issue)||now-issue>18*3600000?'stale':d.comparison==='same-clock-conflict'?'disputed':'reported'};
   });
   return {targets,count:targets.filter(r=>r.state==='ok').length,total:18,
+   rawGridArchiveCount:targets.filter(r=>r.gridState==='ok'&&r.rawGridArchive?.state==='retained'&&r.rawGridArchive.issue===r.issuedAt&&r.rawGridArchive.checkedAt===r.checkedAt).length,
    gridCount:targets.filter(r=>r.gridState==='ok').length,warningCount:targets.filter(r=>r.warningState==='ok').length,pointCount:targets.filter(r=>r.pointState==='ok').length,
    snowAlertTargetCount:targets.filter(r=>currentSweepSnowAlerts(r,now).length).length,
    discussions,discussionCount:discussions.filter(d=>d.state==='reported').length};
