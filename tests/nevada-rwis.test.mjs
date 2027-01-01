@@ -14,7 +14,7 @@ const before={retrievedAt:at,groups:names.slice(0,-1).map(group),approach88:grou
 const sample=[[raw(),raw('windSensorGustSpeed',20,{ValueError:65535}),raw('essVisibility',6561.7,{ValueError:1000001}),raw('essPrecipYesNo',3,{ValueError:3}),raw('essSurfaceTemperature',-2)]];
 test('direct alternate measured fields keep precise source offsets, true zero, status and scope; no surface or precip guesses',()=>{
  const result=parseDirectRWIS([...sample,[raw('essAirTemperature',40,{EssId:34,DeviceDescription:'I-80 Sparks Blvd (D2042)'})]],now);
- assert.equal(result.status,'partial');assert.equal(result.stations.length,1);const s=result.stations[0];assert.equal(s.activation,'inactive');assert.equal(s.fields.airF.value,0);assert.equal(s.fields.airF.observedAt,obs);assert.equal(s.fields.visibilityFt.value,6561.7);assert.equal(s.fields.gustMph.value,20);assert.ok(!('surfaceF' in s.fields));assert.ok(!('precipitation' in s.fields));assert.ok(result.issues.some(x=>x.includes('Reviewed station missing')));
+ assert.equal(result.status,'partial');assert.equal(result.stations.length,1);const s=result.stations[0];assert.equal(s.activation,'inactive');assert.equal(s.fields.airF.value,0);assert.equal(s.fields.airF.observedAt,obs);assert.equal(s.fields.visibilityFt.value,6561.7);assert.equal(s.fields.gustMph.value,20);assert.ok(!('surfaceF' in s.fields));assert.equal(s.fields.precipitationCode.value,null);assert.ok(!('precipitation' in s.fields));assert.ok(result.issues.some(x=>x.includes('Reviewed station missing')));
  for(const r of [raw('essAirTemperature',1001),raw('essAirTemperature',0,{DataThere:'NO DATA'}),raw('essAirTemperature',0,{SensorAvailability:'NO SENSOR'}),raw('essAirTemperature',0,{DateTime:'0001-01-01T00:00:00-08:00'}),raw('essAirTemperature',0,{DateTime:'2026-12-31T16:49:27-08:00'}),raw('essAirTemperature',0,{DateTime:'2026-12-31T14:49:27-08:00'}),raw('essAirTemperature',0,{DateTime:'2026-12-31T15:49:27'}),raw('essAirTemperature','0')]){
    assert.equal(parseDirectRWIS([[r]],now).stations[0].fields.airF.value,null);
  }
@@ -67,4 +67,21 @@ test('distinct NDOT table indexes: one field with a no-data sibling is measurabl
  const d=attachDirectRWIS(before,result),{compareDirectRWIS}=await import('../scripts/live-nevada-rwis-agreement.mjs');
  assert.equal(compareDirectRWIS(sourceRows,sourceRows,d,now).matched,1);
  const p=page({now:at});await p.settle();assert.match(p.run('nvDirectRWISMarkup('+JSON.stringify(d.groups[1].directRWIS)+',false)'),/Air 22.5°F.*other sensor\(s\) report no data/);
+});
+
+test('NTCIP directional and precipitation codes: exact integers with documented error values; no pavement inference',async()=>{
+ const direction=(v,e={})=>raw('windSensorAvgDirection',v,{ValueError:361,...e});
+ const precip=(v,e={})=>raw('essPrecipYesNo',v,{ValueError:3,...e});
+ const gust=(v,e={})=>raw('windSensorGustDirection',v,{ValueError:361,...e});
+ const rows=[[raw(),direction(0),gust(360),precip(2)]];
+ const result=parseDirectRWIS(rows,now),f=result.stations[0].fields;
+ assert.equal(f.windDirectionDeg.value,0);assert.equal(f.gustDirectionDeg.value,360);assert.equal(f.precipitationCode.value,2);
+ for(const v of [361,1.5,-1])assert.equal(parseDirectRWIS([[direction(v)]],now).stations[0].fields.windDirectionDeg.value,null);
+ for(const v of [0,3,1.5,4])assert.equal(parseDirectRWIS([[precip(v)]],now).stations[0].fields.precipitationCode.value,null);
+ for(const e of [{DataThere:'NO DATA'},{SensorAvailability:'NO SENSOR'},{DateTime:'2026-12-31T14:49:27-08:00'}])assert.equal(parseDirectRWIS([[precip(1,e)]],now).stations[0].fields.precipitationCode.value,null);
+ const d=attachDirectRWIS(before,result),{compareDirectRWIS}=await import('../scripts/live-nevada-rwis-agreement.mjs');assert.equal(compareDirectRWIS(rows,rows,d,now).matched,1);
+ const p=page({now:at});await p.settle();const render=rows=>p.run('nvDirectRWISMarkup('+JSON.stringify(attachDirectRWIS(before,parseDirectRWIS(rows,now)).groups[1].directRWIS)+',false)');
+ const html=render(rows);assert.match(html,/Wind direction calm\/variable/);assert.match(html,/Gust direction from 360° true/);assert.match(html,/Precipitation sensor no moisture detected/);
+ assert.match(render([[raw(),precip(1)]]),/moisture detected/);assert.match(render([[raw(),precip(3)]]),/Precipitation sensor: no usable recent reading/);
+ assert.doesNotMatch(render([[raw(),precip(3)]]),/no moisture detected/);assert.match(html,/do not confirm restrictions or road surface/);
 });

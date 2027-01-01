@@ -15,9 +15,14 @@ const rwisReviewed={
 };
 const rwisStationById=new Map(Object.entries(rwisReviewed).flatMap(([route,rows])=>rows.map(([id,name])=>[id,{route,name}])));
 const rwisStationName=x=>typeof x==='string'?x.replace(/ \([A-Z]\d+\)$/,''):'';
+// NTCIP 1204 v03.08 §§5.6.10.5, 5.6.10.9, 5.8.6: direction is integer
+// degrees (0=calm/variable, 361=error); precipitation 1/2=detected/not
+// detected, 3=error. Neither field measures pavement or precipitation type.
+// https://www.ntcip.org/file/2018/11/NTCIP1204v0308r3withErrata.pdf
 const rwisFields={
  essAirTemperature:['airF',-80,130],essDewpointTemperature:['dewF',-100,130],essRelativeHumidity:['humidityPct',0,100],
- windSensorAvgSpeed:['windMph',0,220],windSensorGustSpeed:['gustMph',0,220],essVisibility:['visibilityFt',0,1000000]
+ windSensorAvgSpeed:['windMph',0,220],windSensorGustSpeed:['gustMph',0,220],essVisibility:['visibilityFt',0,1000000],
+ windSensorAvgDirection:['windDirectionDeg',0,360,true],windSensorGustDirection:['gustDirectionDeg',0,360,true],essPrecipYesNo:['precipitationCode',1,2,true]
 };
 // Explicit numeric error code, availability and source offset must all agree.
 function rwisExactClock(s){
@@ -27,7 +32,7 @@ function rwisExactClock(s){
 }
 function rwisFieldValue(r,now,range){
  const observedAt=rwisExactClock(r.DateTime),time=Date.parse(observedAt),recent=!!observedAt&&time<=now&&now-time<=30*60000;
- const numeric=Number.isFinite(r.Value)&&Number.isFinite(r.ValueError)&&r.Value!==r.ValueError&&r.Value>=range[1]&&r.Value<=range[2];
+ const numeric=Number.isFinite(r.Value)&&Number.isFinite(r.ValueError)&&r.Value!==r.ValueError&&r.Value>=range[1]&&r.Value<=range[2]&&(!range[3]||Number.isInteger(r.Value));
  const valid=r.SensorAvailability==='SENSOR AVAILABLE'&&r.DataThere==='SENSOR AVAILABLE'&&numeric;
  return {observedAt,value:valid&&recent?r.Value:null,status:!valid?'unavailable':!recent?'expired-or-invalid-clock':'dated-reading'};
 }

@@ -1824,12 +1824,13 @@ function nvDirectRWISMarkup(d,failed){
  const recent=f=>available&&f?.status==='dated-reading'&&f.value!=null&&mapFresh(f.observedAt,30)&&Date.parse(f.observedAt)<=Date.now();
  const rows=Array.isArray(d.stations)?d.stations:[];
  const count=rows.filter(s=>Object.values(s.fields||{}).some(recent)).length;
- const labels={airF:['Air','°F'],dewF:['Dewpoint','°F'],humidityPct:['Humidity','%'],windMph:['Wind',' mph'],gustMph:['Gust',' mph'],visibilityFt:['Visibility',' ft']};
+ const labels={airF:['Air','°F'],dewF:['Dewpoint','°F'],humidityPct:['Humidity','%'],windMph:['Wind',' mph'],gustMph:['Gust',' mph'],visibilityFt:['Visibility',' ft'],windDirectionDeg:['Wind direction','° true'],gustDirectionDeg:['Gust direction','° true'],precipitationCode:['Precipitation sensor','']};
+ const display=(k,v)=>k==='precipitationCode'?(v===1?'moisture detected':'no moisture detected'):(k==='windDirectionDeg'||k==='gustDirectionDeg')?(v===0?'calm/variable':'from '+v+'° true'):v+labels[k][1];
  return '<details data-refresh-anchor="nv-direct-rwis"><summary>NDOT direct weather · '+(available?count+'/'+rows.length+' timestamped station reports':'source unavailable')+'</summary>'+
  '<p>Alternate distributor of NDOT instruments, not independent pavement measurements. Station activation and field timestamps are shown separately; these readings do not confirm restrictions or road surface.</p>'+
  (available?(d.status==='partial'?'<p>Direct inventory incomplete.</p>':'')+(!rows.length?'<p>No reviewed direct station for this route.</p>':'')+rows.map(s=>{
- const fields=Object.entries(s.fields||{}).filter(([key,f])=>Object.hasOwn(labels,key)&&recent(f)).map(([key,f])=>esc(labels[key][0]+' '+f.value+labels[key][1]+' · '+dateTime(f.observedAt)+(f.agreesWith511?' · matches current 511 value/time':'')+(f.unavailableSiblingCount?' · '+f.unavailableSiblingCount+' other sensor(s) report no data':'')));
- return '<p><strong>'+esc(s.name)+'</strong> · '+esc(s.activation==='active'?'listed active':s.activation==='inactive'?'listed inactive — current measurement unconfirmed':'activation unknown — current measurement unconfirmed')+'<br>'+ (fields.length?fields.join('<br>'):'No usable recent fields')+'</p>';
+ const fields=Object.entries(s.fields||{}).filter(([key,f])=>Object.hasOwn(labels,key)&&recent(f)).map(([key,f])=>esc(labels[key][0]+' '+display(key,f.value)+' · '+dateTime(f.observedAt)+(f.agreesWith511?' · matches current 511 value/time':'')+(f.unavailableSiblingCount?' · '+f.unavailableSiblingCount+' other sensor(s) report no data':'')));
+ return '<p><strong>'+esc(s.name)+'</strong> · '+esc(s.activation==='active'?'listed active':s.activation==='inactive'?'listed inactive — current measurement unconfirmed':'activation unknown — current measurement unconfirmed')+'<br>'+ (fields.length?fields.join('<br>'):'No usable recent fields')+(recent(s.fields?.precipitationCode)?'':'<br>Precipitation sensor: no usable recent reading')+'</p>';
  }).join(''):'<p>Current direct readings unavailable. No prior value reused as current.</p>')+'<small>'+source+'</small></details>';
 }
 function nvPatrolMarkup(p,failed){

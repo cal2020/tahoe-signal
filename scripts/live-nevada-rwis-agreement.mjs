@@ -7,7 +7,7 @@ const roster={
  'SR-431':[10,40,42,44,227],'SR-207':[26],'SR-28':[48,50,52,583],
  'I-580':[16,24,46,62,64,74,88,222],'SR-88':[]
 };
-const spec={airF:['essAirTemperature',-80,130],dewF:['essDewpointTemperature',-100,130],humidityPct:['essRelativeHumidity',0,100],windMph:['windSensorAvgSpeed',0,220],gustMph:['windSensorGustSpeed',0,220],visibilityFt:['essVisibility',0,1000000]};
+const spec={airF:['essAirTemperature',-80,130],dewF:['essDewpointTemperature',-100,130],humidityPct:['essRelativeHumidity',0,100],windMph:['windSensorAvgSpeed',0,220],gustMph:['windSensorGustSpeed',0,220],visibilityFt:['essVisibility',0,1000000],windDirectionDeg:['windSensorAvgDirection',0,360,true],gustDirectionDeg:['windSensorGustDirection',0,360,true],precipitationCode:['essPrecipYesNo',1,2,true]};
 function expected(raw,kind,basis){
  const list=raw.filter(x=>x?.Parameter===spec[kind][0]);
  let provenance={},r=list[0];
@@ -24,7 +24,7 @@ function expected(raw,kind,basis){
  let time=typeof str==='string'&&/^20\d\d-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)$/.test(str)?Date.parse(str):NaN;
  if(Number.isFinite(time)&&new Date(str.slice(0,10)+'T00:00:00Z').toISOString().slice(0,10)!==str.slice(0,10))time=NaN;
  const observedAt=Number.isFinite(time)?new Date(time).toISOString():null;
- const valid=typeof r.Value==='number'&&Number.isFinite(r.Value)&&Number.isFinite(r.ValueError)&&r.Value!==r.ValueError&&r.Value>=spec[kind][1]&&r.Value<=spec[kind][2]&&r.SensorAvailability==='SENSOR AVAILABLE'&&r.DataThere==='SENSOR AVAILABLE';
+ const valid=typeof r.Value==='number'&&Number.isFinite(r.Value)&&Number.isFinite(r.ValueError)&&r.Value!==r.ValueError&&r.Value>=spec[kind][1]&&r.Value<=spec[kind][2]&&(!spec[kind][3]||Number.isInteger(r.Value))&&r.SensorAvailability==='SENSOR AVAILABLE'&&r.DataThere==='SENSOR AVAILABLE';
  const fresh=Number.isFinite(time)&&time<=basis&&basis-time<=1800000;
  return {observedAt,value:valid&&fresh?r.Value:null,status:!valid?'unavailable':fresh?'dated-reading':'expired-or-invalid-clock',...provenance};
 }
