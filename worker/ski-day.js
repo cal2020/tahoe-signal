@@ -166,6 +166,32 @@ export function opportunityHistory(report,history,now,closures=[]){
 }
 // These days have finished. Reuse their small summary until Pacific midnight.
 const earlierSkiDays=new WeakMap();
+// A later successful XML lift read cannot replace the separately sourced,
+// undated daily trail list. On a page timeout, expose the last actual hourly
+// HTML receipt as historical context, never in terrain or terrainListing.
+const roseTrailSource='https://skirose.com/snow-report/';
+export function previousRoseTerrainListing(receipts,now){
+ const candidates=[];
+ for(const receipt of Array.isArray(receipts)?receipts:[]){
+  const rows=(Array.isArray(receipt?.lifts)?receipt.lifts:[]).filter(r=>r?.id==='rose');
+  if(rows.length!==1)continue;
+  const r=rows[0],t=r.terrainListing;
+  if(!t||t.source!==roseTrailSource||t.issuedAt!==null||t.timeUnverified!==true||!Array.isArray(t.trails)||!t.trails.length||t.trails.length>300||t.total!==t.trails.length)continue;
+  const pageChecks=(Array.isArray(r.officialOperationSources)?r.officialOperationSources:[]).filter(s=>s?.source===roseTrailSource);
+  if(pageChecks.length!==1||pageChecks[0].state!=='report-read'||pageChecks[0].issuedAt!==t.pageIssuedAt||pageChecks[0].checkedAt!==t.checkedAt)continue;
+  const checked=Date.parse(t.checkedAt),issue=Date.parse(t.pageIssuedAt);
+  if(!Number.isFinite(checked)||!Number.isFinite(issue)||checked>now||now-checked>12*3600000||issue>checked+60000)continue;
+  const trails=t.trails,ids=new Set(trails.map(x=>x?.id));
+  if(ids.size!==trails.length||trails.some(x=>!x||typeof x.name!=='string'||!x.name||!['Main Side','Slide Bowl'].includes(x.area)||x.id!==x.area+':'+x.name||!['Black','Blue','Green'].includes(x.difficulty)||!['Open','Closed','Unknown'].includes(x.status)||![true,false,null].includes(x.groomed)))continue;
+  if(t.open!==trails.filter(x=>x.status==='Open').length||t.closed!==trails.filter(x=>x.status==='Closed').length||t.unknown!==trails.filter(x=>x.status==='Unknown').length||t.groomed!==trails.filter(x=>x.groomed===true).length)continue;
+  // Only the last observed page copy, not an assertion about the current day.
+  candidates.push(t);
+ }
+ candidates.sort((a,b)=>Date.parse(b.checkedAt)-Date.parse(a.checkedAt));
+ const newest=candidates[0];
+ if(!newest||candidates.some(t=>t.checkedAt===newest.checkedAt&&JSON.stringify(t)!==JSON.stringify(newest)))return null;
+ return {...newest,archiveSource:'hourly'};
+}
 export async function withSkiDay(db,feed,now=Date.now(),closures=[],refreshOlder=null){
  let history=[],archive=false;
  const today=localSkiTime(now).date,earliest=calendarShift(today,-1);
@@ -243,7 +269,8 @@ export async function withSkiDay(db,feed,now=Date.now(),closures=[],refreshOlder
   return {...sample,...(dispute.lifts?{lifts:null,openLiftIds:undefined,held:null,historyLiftDisputed:true}:{}),...(dispute.terrain?{trails:null}:{})};
  });
  const {days,overall}=summarizeSkiDay(current.reports,history,now);
- return {...current,reports:current.reports.map(r=>({...r,skiDay:days[r.id],opportunityHistory:opportunityHistory(r,history,now,closures),operationForegroundArchive:archiveState})),overall,archive};
+ const previousRose=current.reports.some(r=>r.id==='rose'&&!r.terrainListing)?previousRoseTerrainListing(operations,now):null;
+ return {...current,reports:current.reports.map(r=>({...r,...(r.id==='rose'&&!r.terrainListing&&previousRose?{previousTerrainListing:previousRose}:{}),skiDay:days[r.id],opportunityHistory:opportunityHistory(r,history,now,closures),operationForegroundArchive:archiveState})),overall,archive};
 }
 export async function captureSkiDay(db,load,now=Date.now()){
  const {date,minute}=localSkiTime(now);
