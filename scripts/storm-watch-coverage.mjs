@@ -1,7 +1,8 @@
+import {PUBLIC_ORIGIN} from './live-site-origin.mjs';
 import {pathToFileURL} from 'node:url';
 import {hourlyRoadSigns} from '../worker/road-evidence.js';
 
-const ORIGIN='https://tahoe-signal.escape4242.chatgpt.site';
+const ORIGIN=PUBLIC_ORIGIN;
 const AREAS=['kirkwood','heavenly','northstar','alpine','palisades','rose'];
 const BANDS=['base','mid','upper'];
 const OFFICES=['REV','STO','MTR'];

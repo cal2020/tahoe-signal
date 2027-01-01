@@ -1,8 +1,9 @@
+import {PUBLIC_ORIGIN} from './live-site-origin.mjs';
 // Independent official numeric resort report comparison. Never infer snowfall
 // from depth, convert units in place of an absent inch field, or assess
 // snowfall forecast skill from source agreement. Does not import worker parsers.
 import {pathToFileURL} from 'node:url';
-const ORIGIN='https://tahoe-signal.escape4242.chatgpt.site';
+const ORIGIN=PUBLIC_ORIGIN;
 const STEM='/the-mountain/mountain-conditions/snow-and-weather-report.aspx';
 const VAIL={kirkwood:'https://www.kirkwood.com'+STEM,heavenly:'https://www.skiheavenly.com'+STEM,northstar:'https://www.northstarcalifornia.com'+STEM};
 const PAL='https://www.palisadestahoe.com/mountain-information/mountain-report';
@@ -178,7 +179,7 @@ export function compareSnow(raw,app,now=Date.now()){
  return {status:verified?'snow-listing-agreement-verified':'snow-listing-agreement-incomplete',scope:'Exact official numeric snowfall, report issue, station and depth listing only. Prior-day, conflicting or absent observations remain unverified for current snow; no stake-camera interpretation or forecast accuracy claim.',checkedAt:new Date(now).toISOString(),appRetrievedAt:app?.retrievedAt??null,matched,total:AREAS.length,currentNumericNewSnow:results.filter(r=>r.currentNumericNewSnow).length,extras,areas:results};
 }
 export async function checkLiveSnowAgreement({fetcher=fetch,origin=ORIGIN,clock=Date.now}={}){
- async function read(url){try{const r=await fetcher(url,{signal:AbortSignal.timeout(25000),headers:{'user-agent':'TahoeSignalAudit/1.0 (https://huckfinn.ai/tahoe)','cache-control':'no-cache'}});return r.ok?await r.text():null}catch{return null}}
+ async function read(url){try{const r=await fetcher(url,{signal:AbortSignal.timeout(25000),headers:{'user-agent':`TahoeSignalAudit/1.0 (${PUBLIC_ORIGIN})`,'cache-control':'no-cache'}});return r.ok?await r.text():null}catch{return null}}
  const parsed=s=>{try{return JSON.parse(s)}catch{return null}};
  async function palRead(){
   const c=parsed(await read('https://v4.mtnfeed.com/resorts/palisades-tahoe.json'));

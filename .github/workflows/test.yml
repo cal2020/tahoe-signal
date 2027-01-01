@@ -18,6 +18,9 @@ jobs:
       - run: npm run build
       - run: npm test
       - run: npm run validate
+      - name: Verify Ridgepop public and platform release parity and legacy redirect
+        if: github.event_name != 'pull_request'
+        run: node scripts/live-release-agreement.mjs
       - name: Verify accepted live-report scope and disclose storage outage
         if: github.event_name != 'pull_request'
         run: node scripts/check-live.mjs

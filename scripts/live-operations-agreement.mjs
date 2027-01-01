@@ -1,8 +1,9 @@
+import {PUBLIC_ORIGIN} from './live-site-origin.mjs';
 // Independent comparison of the dated official lift/trail listings.
 // Matching listings never imply skiing or route access is confirmed.
 import {pathToFileURL} from 'node:url';
 import {realClock} from './live-snow-agreement.mjs';
-const ROOT='https://tahoe-signal.escape4242.chatgpt.site';
+const ROOT=PUBLIC_ORIGIN;
 const stem='/the-mountain/mountain-conditions/terrain-and-lift-status.aspx';
 const vail={kirkwood:['https://www.kirkwood.com'+stem,9],heavenly:['https://www.skiheavenly.com'+stem,7],northstar:['https://www.northstarcalifornia.com'+stem,12]};
 const pal='https://www.palisadestahoe.com/mountain-information/mountain-report',rose='https://skirose.com/feed/snow-report-xml',rosePage='https://skirose.com/snow-report/';
@@ -147,7 +148,7 @@ export function compareOperations(raw,app,now=Date.now()){
  return {status:matched===ids.length&&!extras.length&&recent(app?.retrievedAt,now,600000)?'operations-listing-agreement-verified':'operations-listing-agreement-incomplete',scope:'Dated named lift and trail listings only; different issue times, stale reports, closure decisions and ski access remain distinct.',checkedAt:new Date(now).toISOString(),matched,total:ids.length,currentMatched:result.filter(x=>x.state==='matched-source'&&x.sourceCurrent&&x.appCurrent).length,extras,areas:result};
 }
 export async function checkLiveOperationsAgreement({fetcher=fetch,origin=ROOT,clock=Date.now}={}){
- const read=async url=>{try{const r=await fetcher(url,{signal:AbortSignal.timeout(25000),headers:{'user-agent':'TahoeSignalAudit/1.0 (https://huckfinn.ai/tahoe)','cache-control':'no-cache'}});return r.ok?await r.text():null}catch{return null}};
+ const read=async url=>{try{const r=await fetcher(url,{signal:AbortSignal.timeout(25000),headers:{'user-agent':`TahoeSignalAudit/1.0 (${PUBLIC_ORIGIN})`,'cache-control':'no-cache'}});return r.ok?await r.text():null}catch{return null}};
  const parsed=s=>{try{return JSON.parse(s)}catch{return null}};
  async function readPal(){const c=parsed(await read('https://v4.mtnfeed.com/resorts/palisades-tahoe.json'));if(!c?.resortIds?.includes(61)||!c.bearerToken)return null;const u=new URL('https://mtnpowder.com/feed/v3.json');u.searchParams.set('bearer_token',c.bearerToken);u.searchParams.append('resortId[]','61');return parsed(await read(u.href))}
  // The publisher can issue a new timestamp between two otherwise identical
