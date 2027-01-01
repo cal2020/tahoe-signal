@@ -9221,13 +9221,13 @@ function wxHistoryVariants(raw,issue,w){
   if(!wxNumber(v)||!wxSame(v,w))continue;
   const old=variants.get(v.inches)||{inches:v.inches,origins:{}},origin=e.archiveOrigin==='shared'?'shared':'device';
   const clocks=old.origins[origin]||[],checked=v.capturedAt||e.capturedAt;
-  if(Number.isFinite(Date.parse(checked))&&!clocks.includes(checked))clocks.push(checked);
+  if(Number.isFinite(Date.parse(checked))&&Date.parse(checked)>=Date.parse(e.issue)&&Date.parse(checked)<=Date.now()+60000&&!clocks.includes(checked))clocks.push(checked);
   old.origins[origin]=clocks.sort((a,b)=>Date.parse(a)-Date.parse(b));variants.set(v.inches,old);
  }
  return [...variants.values()];
 }
 function wxHistoryOriginText(v){
- return Object.entries(v.origins).map(([origin,clocks])=>(origin==='shared'?'Shared archive':'This device')+' · '+(clocks.length?'checked '+archiveClock(clocks[0])+(clocks.length>1?' – '+archiveClock(clocks.at(-1)):''):'capture time not supplied')).join(' / ');
+ return Object.entries(v.origins).map(([origin,clocks])=>(origin==='shared'?'Shared archive':'This device')+' · '+(clocks.length?'checked '+archiveClock(clocks[0])+(clocks.length>1?' – '+archiveClock(clocks.at(-1)):''):'capture time not supplied or unverified')).join(' / ');
 }
 function wxHistoryGridLabel(key){
  const m=String(key||'').match(/^([A-Z]{3})\/(\d+)\/(\d+)\/(-?\d+(?:\.\d+)?)$/);

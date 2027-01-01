@@ -29,6 +29,7 @@ test('forecast archive gives each saved amount its own shared/device evidence, w
  assert.match(html,/Accuracy unscored until/);
  const merged=plain(p.run('wxHistoryVariants('+q([{...shared,archiveOrigin:'shared'},{...common,archiveOrigin:'device',windows:[{...a,capturedAt:b.capturedAt}]}])+','+q(issue)+','+q(a)+')'));
  assert.equal(merged.length,1);assert.equal(merged[0].origins.shared[0],a.capturedAt);assert.equal(merged[0].origins.device[0],b.capturedAt);
+ const impossible=plain(p.run('wxHistoryVariants('+q([{...common,archiveOrigin:'device',windows:[{...a,capturedAt:'2026-12-30T00:00:00Z'}]}])+','+q(issue)+','+q(a)+')'));assert.deepEqual(impossible[0].origins.device,[]);
 });
 test('separate NV-88 history only displays the exact monitored approach and qualified dated receipts, with incomplete data explicit',async()=>{
  const p=page({now});await p.settle();
