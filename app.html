@@ -1778,27 +1778,48 @@ function nvPastEvents(g,failed){
  return [...dedup.values()];
 }
 function nvEventText(i){return [i.vehicleScopeConflict?'Conflicting lane/vehicle reports: treat the more restrictive blockage as the travel constraint until Nevada 511 confirms passage.':'',i.description,i.lanes].filter((v,j,a)=>v&&!a.slice(0,j).some(text=>text&&text.toLowerCase().includes(v.toLowerCase()))).join(' · ')||i.type||'Event details not supplied';}
+function nvImpactScope(i){
+ const where=String(i.location||''),lanes=String(i.lanes||''),impact=where+' '+lanes+' '+String(i.description||'');
+ if(i.laneConflict)return 'Conflicting impact reports';
+ if(/\bconnectors?\b/i.test(impact))return 'Connector impact';
+ if(i.ramp)return /\bramps?\b|\b(?:onramps?|offramps?)\b/i.test(impact)?'Ramp impact':'Ramp or connector impact';
+ if(i.vehicleOnly)return 'Vehicle-specific restriction';
+ if(i.fullClosure)return 'Mainline closure reported';
+ const lane=/\b(?:travel )?lanes? (?:are |is )?(?:closed|blocked)\b/i.test(lanes),shoulder=/\bshoulders? (?:are |is )?(?:closed|blocked)\b/i.test(lanes);
+ if(lane&&shoulder)return 'Travel lane and shoulder impacts reported';
+ if(lane)return 'Travel lane impact reported';
+ if(shoulder)return 'Shoulder impact reported';
+ return '';
+}
+function nvIncidentLinkMarkup(g,failed){
+ if(!g||failed||!mapFresh(g.incidentsAt,15)||g.patrol?.status!=='current'||!mapFresh(g.patrol.listingAt,10))return '';
+ const active=nvActiveEvents(g,failed),rows=g.patrol.rows||[];
+ const links=(g.incidentLinks||[]).filter(l=>l.kind==='possible-same-collision'&&active.some(i=>i.id===l.trafficId&&i.observedAt===l.trafficUpdatedAt)&&rows.some(p=>p.id===l.patrolId&&p.callAt===l.patrolCallAt)&&l.patrolListingAt===g.patrol.listingAt);
+ if(!links.length)return '';
+ return '<details data-refresh-anchor="nv-incident-links" open><summary>Possible same collision · '+links.length+' report pair(s)</summary><p>Exact route, direction, junction and call/start within five minutes. Both source reports remain separate; identity, lane impacts and clearance are not confirmed by a match.</p>'+links.map(l=>'<p>'+esc('Nevada 511 #'+l.trafficId+' · Patrol call '+l.patrolId)+'<br><small>'+esc('511 start '+dateTime(l.trafficStartedAt)+' · updated '+dateTime(l.trafficUpdatedAt)+' · patrol call '+dateTime(l.patrolCallAt))+'</small>'+(l.samePublisherLocation?'<br><small>'+esc(l.samePublisherLocation)+'</small>':'')+'</p>').join('')+'</details>';
+}
 function nvEventMarkup(i,route){
  const where=[route?nvDisplay(route):i.roadway,i.direction||'Direction unknown',i.location].filter(Boolean).join(' · ');
- const description=(i.scheduled||i.scheduledStart&&i.stale?nvPlanLabel(i,!!i.prior)+' · ':'')+nvEventText(i);
+ const description=(i.scheduled||i.scheduledStart&&i.stale?nvPlanLabel(i,!!i.prior)+' · ':'')+[nvImpactScope(i),nvEventText(i)].filter(Boolean).join(' · ');
  const source=/^https:\/\/www\.nvroads\.com\/map#[A-Za-z]+-\d+$/.test(i.source||'')?i.source:'https://www.nvroads.com/list/events/traffic';
  return '<p data-refresh-anchor="nv-event-'+esc(route||i.route||'')+'-'+esc(i.id)+'"><strong>'+esc(where)+'</strong><br>'+esc(description)+'<br><small>Updated '+esc(dateTime(i.observedAt)||'time unknown')+'</small> · <a class="textlink" href="'+esc(source)+'" target="_blank" rel="noopener">Nevada 511 source</a></p>';
 }
 function nvTripIncidentsMarkup(routes,only=false){
  const selected=routes.filter(id=>id==='SR-88'||validNV(id));
  if(!selected.length)return '';
- const nv=supplementalState.nevada,failed=nv?.failed||!mapFresh(nv?.data?.retrievedAt,30),current=[],older=[],missing=[];
+ const nv=supplementalState.nevada,failed=nv?.failed||!mapFresh(nv?.data?.retrievedAt,30),current=[],older=[],missing=[],patrol=[];
  for(const id of selected){
   const g=id==='SR-88'?nv?.data?.approach88:nv?.data?.groups?.find(x=>x.route===id);
   if(!g||failed||!mapFresh(g.incidentsAt,15)||!Array.isArray(g.incidents))missing.push(nvDisplay(id));
   current.push(...[...nvActiveEvents(g,failed),...nvPlannedEvents(g,failed)].map(i=>nvEventMarkup(i,id)));
   older.push(...nvPastEvents(g,failed).map(i=>nvEventMarkup(i,id)));
+  patrol.push('<section><h4>'+esc(nvDisplay(id))+' · dispatch reports</h4>'+nvIncidentLinkMarkup(g,failed)+nvPatrolMarkup(g?.patrol,failed)+'</section>');
  }
  const heading=only?'h2':'h3',check=nv?.data?.retrievedAt;
  return '<'+heading+'>Trip incidents · Nevada</'+heading+'>'+(only?'<p><strong>No California corridors in the selected approach</strong> · CHP does not cover Nevada.</p>':'')+
  '<p><strong>Nevada approach: '+esc(selected.map(nvDisplay).join(' · '))+'</strong> · Both directions. Not a calculated route.</p>'+
  (missing.length?'<p>Traffic list unavailable or stale: '+esc(missing.join(' · '))+'. Check Nevada 511; current impacts unknown.</p>':'<small>Checked '+esc(dateTime(check))+'</small>')+
- current.join('')+(!missing.length&&!current.length?'<p>No recently updated matching traffic events returned.</p>':'')+(nv?.data?.trafficHistoryAvailable===false?'<small>Shared prior traffic archive unavailable; earlier reports may be missing.</small>':'')+
+ current.join('')+(!missing.length&&!current.length?'<p>No recently updated matching traffic events returned.</p>':'')+patrol.join('')+(nv?.data?.trafficHistoryAvailable===false?'<small>Shared prior traffic archive unavailable; earlier reports may be missing.</small>':'')+
  (older.length?'<p><strong>Earlier traffic listing'+(older.length===1?'':'s')+' · current impact unknown</strong></p>'+older.join(''):'')+
  '<p>These corridor reports are not an all-clear. Confirm lane impacts and clearance with <a href="https://www.nvroads.com/list/events/traffic" target="_blank" rel="noopener">Nevada traffic events</a> or call <a href="tel:+18776876237">1-877-NVROADS</a>.</p>';
 }
@@ -1841,7 +1862,7 @@ function nvPatrolMarkup(p,failed){
  const current=p.status==='current'&&mapFresh(p.listingAt,10)&&Date.parse(p.listingAt)<=Date.now()+60000;
  const rows=Array.isArray(p.rows)?p.rows:[];
  return '<details data-refresh-anchor="nv-patrol"'+(current&&rows.length?' open':'')+'><summary><strong>Highway Patrol dispatch</strong> · '+esc(current?rows.length+' regional route listing(s)':'Older board · current listings unknown')+'</summary><p>Board updated '+esc(dateTime(p.listingAt))+' · '+(current?'active listing, not an individual event update':'historical listing only')+'</p>'+
- rows.map(r=>'<p><strong>'+esc(r.type+' · '+r.location)+'</strong><br>'+esc(r.area+' · '+r.roadwayStatus+' · call '+dateTime(r.callAt))+'</p>').join('')+
+ rows.map(r=>'<p><strong>'+esc(r.type+' · '+r.location)+'</strong><br>'+esc(r.area+' · '+r.roadwayStatus+' · call '+dateTime(r.callAt))+'<br><small>'+esc('Call ID '+r.id+(r.eventNumber?' · event #'+r.eventNumber:''))+'</small></p>').join('')+
  (current&&!rows.length?'<p>No matching regional calls listed. Not an all-clear.</p>':'')+
  '<small>Regional route association only; exact stretch and current effect unknown. Does not establish chain controls, lane status, or clearance.</small><p>'+source+'</p></details>';
 }
@@ -1857,7 +1878,7 @@ function nvEvidenceMarkup(g,failed,summaryShown=false){
  const completeSummary=summaryShown&&nvListedHeadline(g,failed)&&g.segments.every(r=>nvListedRow(r,failed)||nvUnknown(r));
  return nvMissingStretchDetails(g)+(completeSummary?'':'<p>'+esc(nvCoverageText(g,failed))+'</p>')+recent+signMarkup(g,failed)+regionalTravel(g,failed)+traffic+(past.length?'<details data-refresh-anchor="nv-older-incidents"><summary>'+past.length+' earlier traffic listing(s) · current effect unknown</summary>'+past.map(event).join('')+'</details>':'')+
   '<a class="textlink" href="https://www.nvroads.com/list/events/traffic" target="_blank" rel="noopener">Nevada traffic events</a>'+
-  nvPatrolMarkup(g.patrol,failed)+weatherMarkup+nvDirectRWISMarkup(g.directRWIS,failed)+
+  nvIncidentLinkMarkup(g,failed)+nvPatrolMarkup(g.patrol,failed)+weatherMarkup+nvDirectRWISMarkup(g.directRWIS,failed)+
   (g.previous?.length?'<details data-refresh-anchor="nv-history"><summary>Last recorded segment reports · historical only</summary>'+g.previous.map(r=>'<p>'+esc([r.direction,r.segment,r.status,...r.secondary||[],dateTime(r.observedAt)].filter(Boolean).join(' · '))+'</p>').join('')+'</details>':'');
 }
 // Shared with worker/road-evidence.js, checked for parity in the test suite.
@@ -7131,10 +7152,10 @@ function wxSkiWeather(w){return Array.isArray(w)&&w.every(t=>typeof t==='string'
 const wxSkiSnowOnly=types=>types.every(t=>t==='snow'||t==='snow_showers');
 function wxSkiWarnings(r,w){
  if(!Array.isArray(r.alerts))return [];
- return r.alerts.filter(a=>{
+ return [...new Set(r.alerts.filter(a=>{
   const start=Date.parse(a.onset),end=Date.parse(a.ends);
   return (!Number.isFinite(start)||start<Date.parse(w.dayEnd))&&(!Number.isFinite(end)||end>Date.parse(w.nightStart));
- }).map(a=>a.event||'Unidentified alert');
+ }).map(a=>(a.event||'Unidentified alert')+(a.scopeConflict?' · scope disputed':'')))];
 }
 function wxSkiBand(id,band,key){
  const d=wxBandData(band),r=d?.reports?.find(x=>x.id===id&&x.band===band),matches=r?.skiOutlook?.days?.filter(x=>x.date===key),w=matches?.length===1?matches[0]:null;
