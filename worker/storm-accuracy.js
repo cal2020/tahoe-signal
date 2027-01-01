@@ -17,8 +17,19 @@ function skillQuantity(q,units){
  return q.value*scale;
 }
 function validPoint(lat,lon,elevation){return [lat,lon,elevation].every(Number.isFinite)&&Math.abs(lat)<=90&&Math.abs(lon)<=180}
+// An explicit trace P0000 is less than a measurable hundredth, not exact
+// zero. A maintenance or rejected precipitation remark cannot certify an
+// exact amount even when NWS converts the numeric field to zero.
+export function primaryRawUnsuitable(features,p){
+ return (features||[]).some(row=>{
+  const f=row?.properties,t=Date.parse(f?.timestamp),raw=f?.rawMessage;
+  if(f?.station?.split('/').at(-1)!==p.station||!Number.isFinite(t)||Math.abs(t-p.valid_end)>600000||typeof raw!=='string'||!raw.trim())return false;
+  return raw.trim().replace(/=$/,'').split(/\s+/).some(x=>x==='P0000'||x.includes('$')||['PNO','PWINO','FZRANO','COR','NIL'].includes(x)||/^P\/+/.test(x));
+ });
+}
 export function matchStormGauge(features,prediction){
  if(!prediction||!Object.values(stormSkillStations).includes(prediction.station)||!validPoint(prediction.lat,prediction.lon,prediction.elevation)||!Number.isFinite(prediction.valid_end))return null;
+ if(primaryRawUnsuitable(features,prediction))return null;
  const end=prediction.valid_end,candidates=[];
  for(const row of features||[]){
   const p=row?.properties,coords=row?.geometry?.coordinates,t=Date.parse(p?.timestamp);
@@ -94,6 +105,7 @@ export async function loadNWSStormGaugeWindow(station,from,to,read){
 // Never accept a non-null unqualified value or a null explicitly rejected or
 // questioned value. Require the two alternate distributors as before.
 export function primaryBlocksFallback(features,p){
+ if(primaryRawUnsuitable(features,p))return true;
  return features.some(row=>{
   const f=row?.properties;if(typeof f?.station!=='string'||f.station.split('/').at(-1)!==p.station)return false;
   const t=Date.parse(f.timestamp);if(!Number.isFinite(t))return true;
@@ -114,7 +126,7 @@ async function scoreStormStation(db,station,read,now,readAlternateText){
  const pending=(await db.prepare("SELECT * FROM storm_forecast_skill WHERE station=? AND state='pending' AND valid_end<=? AND valid_end>=? ORDER BY valid_end,lead LIMIT 294").bind(station,now-10*60000,now-48*skillHour).all()).results||[];
  // Existing hourly point sweeps also recheck alternate matches when the primary
  // distribution later becomes available. A disagreement withdraws that score.
- const rechecking=(await db.prepare("SELECT f.*,r.primary_state AS receipt_primary_state,r.payload AS receipt_payload FROM storm_forecast_skill f JOIN storm_gauge_receipt r ON r.station=f.station AND r.valid_start=f.valid_start AND r.lead=f.lead WHERE f.station=? AND f.state='matched' AND r.source='iem-awc' AND (r.primary_state IS NULL OR r.primary_state='agrees') AND f.valid_end>=? ORDER BY f.valid_end,f.lead LIMIT 294").bind(station,now-48*skillHour).all()).results||[];
+ const rechecking=(await db.prepare("SELECT f.*,r.primary_state AS receipt_primary_state,r.payload AS receipt_payload,r.source AS receipt_source FROM storm_forecast_skill f LEFT JOIN storm_gauge_receipt r ON r.station=f.station AND r.valid_start=f.valid_start AND r.lead=f.lead WHERE f.station=? AND f.state='matched' AND (r.primary_state IS NULL OR r.primary_state='agrees') AND f.valid_end>=? ORDER BY f.valid_end,f.lead LIMIT 294").bind(station,now-48*skillHour).all()).results||[];
  const all=[...pending,...rechecking];
  let matched=0,state='not-due',alternateState=null,alternateMatched=0,primaryCorroborated=0,primaryDisputed=0,alternateCheck=null;
  if(all.length){
@@ -168,7 +180,15 @@ async function scoreStormStation(db,station,read,now,readAlternateText){
   // An eventual valid primary report agrees or disagrees with the alternate
   // receipt's amount. Do not replace frozen forecast or original evidence.
   if(complete&&rechecking.length){
-   const comparisons=rechecking.flatMap(p=>{
+   const directDisputes=rechecking.filter(p=>p.receipt_source!=='iem-awc'&&primaryRawUnsuitable(features,p)).slice(0,24);
+   if(directDisputes.length){
+    const changes=await db.batch(directDisputes.flatMap(p=>[
+     db.prepare("INSERT OR IGNORE INTO storm_gauge_receipt(station,valid_start,lead,source,payload,primary_state) VALUES(?,?,?,?,?,'disputed')").bind(p.station,p.valid_start,p.lead,'nws',JSON.stringify({source:'nws',checkedAt:new Date(now).toISOString(),primaryPages:primary.pages,reason:'Trace or maintenance/quality remark contradicts exact amount',raw:features.filter(f=>primaryRawUnsuitable([f],p)).map(f=>({at:f.properties.timestamp,raw:f.properties.rawMessage}))})),
+     db.prepare("UPDATE storm_forecast_skill SET state='disputed' WHERE station=? AND valid_start=? AND lead=? AND state='matched'").bind(p.station,p.valid_start,p.lead)
+    ]));
+    primaryDisputed+=changes.filter((_,i)=>i%2===1).reduce((n,x)=>n+Number(x.meta?.changes||0),0);
+   }
+   const comparisons=rechecking.filter(p=>p.receipt_source==='iem-awc').flatMap(p=>{
     const m=matchStormGauge(features,p);if(m){const agrees=Math.abs(m.amount-p.actual)<1e-8;return agrees&&p.receipt_primary_state==='agrees'?[]:[{p,m,agrees}]}
     const individual=features.flatMap(row=>{const v=matchStormGauge([row],p);return v?[v]:[]}).sort((a,b)=>a.delta-b.delta);
     // Equally close divergent reports are themselves a dispute. Preserve no
@@ -221,7 +241,7 @@ export async function readStormForecastSkill(db,now=Date.now()){
   try{
    const rec=(await db.prepare("SELECT r.* FROM storm_gauge_receipt r JOIN storm_forecast_skill f ON f.station=r.station AND f.valid_start=r.valid_start AND f.lead=r.lead WHERE f.state='matched' AND f.valid_end>=? AND f.captured<f.valid_start AND f.issued<=f.captured AND f.valid_end-f.valid_start=3600000 AND f.actual IS NOT NULL AND f.actual>=0 AND abs(f.actual_at-f.valid_end)<=600000 AND f.match_km BETWEEN 0 AND 10 AND f.match_ft BETWEEN 0 AND 300 AND (f.pop IS NOT NULL OR f.qpf IS NOT NULL) AND ("+publicPairs.replace(/\bstation=/g,'f.station=').replace(/\bpoint=/g,'f.point=')+") ORDER BY f.actual_at DESC,f.station,f.lead LIMIT 20").bind(since).all()).results||[];
    alternateReceipts=rec;
-   disputedObservations=(await db.prepare("SELECT r.station,r.valid_start,r.lead,r.primary_state,r.primary_at,r.primary_amount,r.payload,f.actual AS alternate_amount FROM storm_gauge_receipt r JOIN storm_forecast_skill f ON f.station=r.station AND f.valid_start=r.valid_start AND f.lead=r.lead WHERE f.state='disputed' AND r.primary_state='disputed' AND f.valid_end>=? AND ("+publicPairs.replace(/\bstation=/g,'f.station=').replace(/\bpoint=/g,'f.point=')+") ORDER BY f.valid_end DESC LIMIT 20").bind(since).all()).results||[];
+   disputedObservations=(await db.prepare("SELECT r.station,r.valid_start,r.lead,r.source,r.primary_state,r.primary_at,r.primary_amount,r.payload,f.actual AS alternate_amount FROM storm_gauge_receipt r JOIN storm_forecast_skill f ON f.station=r.station AND f.valid_start=r.valid_start AND f.lead=r.lead WHERE f.state='disputed' AND r.primary_state='disputed' AND f.valid_end>=? AND ("+publicPairs.replace(/\bstation=/g,'f.station=').replace(/\bpoint=/g,'f.point=')+") ORDER BY f.valid_end DESC LIMIT 20").bind(since).all()).results||[];
   }catch(e){if(!/no such table/i.test(String(e)))throw e}
   matchedRecords=matchedRecords.map(p=>{const r=alternateReceipts.find(x=>x.station===p.station&&x.valid_start===p.valid_start&&x.lead===p.lead);return {...p,observationSource:r?.source||'nws',observationReceipt:r?{...JSON.parse(r.payload),primaryComparison:r.primary_state?{state:r.primary_state,at:r.primary_at,amount:r.primary_amount}:null}:null}});
   disputedObservations=disputedObservations.map(({payload,...r})=>({...r,observationReceipt:JSON.parse(payload)}));
