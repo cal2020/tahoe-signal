@@ -1,17 +1,21 @@
 // Independent public-list transport. Never substitute the app response for an official list.
 export function nevadaAuditReader(fetcher){
- const failures=[];
+ const failures=[];let accessBlocked=null;
  async function read(url){
-  const u=new URL(url),list=u.pathname.startsWith('/List/GetData/');
+  const u=new URL(url),list=u.pathname.startsWith('/List/GetData/'),officialList=list&&['www.nvroads.com','prod-nv.ibi511.com'].includes(u.hostname);
   const headers={accept:'application/json','user-agent':'RidgepopAudit/1.0 (https://ridgepop.com)'};
   if(list){
    headers.referer=u.origin+'/roadconditions';
    headers['x-requested-with']='XMLHttpRequest';
   }
-  const fail=reason=>{failures.push({host:u.hostname,path:u.pathname,reason});return null};
+  const fail=(reason,extra={})=>{failures.push({host:u.hostname,path:u.pathname,reason,...extra});return null};
+  if(officialList&&accessBlocked)return fail('provider-access-paused',{blockedHttpStatus:accessBlocked.httpStatus});
   try{
    const response=await fetcher(url,{headers,signal:AbortSignal.timeout(25000)});
-   if(!response.ok)return fail('http-'+(response.status||'unknown'));
+   if(!response.ok){
+    if(officialList&&[401,403,429,451].includes(response.status)&&!accessBlocked)accessBlocked={host:u.hostname,path:u.pathname,httpStatus:response.status,checkedAt:new Date().toISOString()};
+    return fail('http-'+(response.status||'unknown'));
+   }
    try{return await response.json()}catch{return fail('invalid-json')}
   }catch(e){return fail(e?.name==='TimeoutError'?'timeout':'transport')}
  }
@@ -46,8 +50,9 @@ export function nevadaAuditReader(fetcher){
   for(const host of ['www.nvroads.com','prod-nv.ibi511.com']){
    const rows=await list(kind,query,host);
    if(rows!==null)return {rows,host};
+   if(accessBlocked)break;
   }
   return {rows:null,host:null};
  }
- return {read,official,failures};
+ return {read,official,failures,blocked:()=>accessBlocked};
 }

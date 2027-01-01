@@ -67,19 +67,27 @@ export function compareNevadaSigns(source,app,now=Date.now()){
 }
 export async function checkLiveNevadaSignAgreement({fetcher=fetch,origin=ORIGIN,clock=Date.now}={}){
  const run=async()=>{
-  const {read,official,failures}=nevadaAuditReader(fetcher);
+  const {read,official,failures,blocked}=nevadaAuditReader(fetcher);
   const core=routes.filter(r=>r!=='SR-88');
   const [app,...lists]=await Promise.all([read(origin+'/api/nevada-roads'),...core.map(route=>official('MessageSigns',route)),...queries88.map(q=>official('MessageSigns',q)),official('MessageSigns','')]);
   const sources=Object.fromEntries(core.map((r,i)=>[r,lists[i]]));
   const full=lists.at(-1),aliases=lists.slice(core.length,core.length+3);
   sources['SR-88']={...full,queries:queries88.map((query,i)=>({query,listed:aliases[i]?.rows?.length??null,host:aliases[i]?.host??null}))};
-  return {...compareNevadaSigns(sources,app,clock()),failures,sourceHosts:Object.fromEntries(routes.map(r=>[r,sources[r].host]))};
+  const sourceInventoryComplete=Object.fromEntries(routes.map(r=>[r,Array.isArray(sources[r].rows)&&(r!=='SR-88'||aliases.every(a=>Array.isArray(a.rows)))]));
+  const comparison=compareNevadaSigns(sources,app,clock());
+  if(!Object.values(sourceInventoryComplete).every(Boolean)){
+   comparison.total=null;
+   for(const r of routes)if(!sourceInventoryComplete[r]&&comparison.groups[r])Object.assign(comparison.groups[r],{qualifying:null,matched:null,directionConflicts:null});
+   // Partially checked groups cannot contribute to the fully scoped matched count.
+   comparison.matched=Object.values(comparison.groups).reduce((n,g)=>n+(g.matched||0),0);
+  }
+  return {...comparison,sourceInventoryComplete,failures,accessBlocked:blocked(),sourceHosts:Object.fromEntries(routes.map(r=>[r,sources[r].host]))};
  };
  const first=await run();
  if(first.status==='nevada-sign-listing-agreement-verified')return first;
  // Moving publisher clocks or transport errors may only be resolved by
  // another complete source/app observation; retain the first failure.
- if(first.failures.length||first.results?.some(r=>r.mismatch?.includes('observedAt'))){
+ if(!first.accessBlocked&&(first.failures.length||first.results?.some(r=>r.mismatch?.includes('observedAt')))){
   const second=await run();return {...second,firstAttempt:first};
  }
  return first;
