@@ -62,3 +62,15 @@ test('one same-resource transient retry is shared by consumers, with actual obse
  const fail=createSharedResortReader(async()=>{throw Error('Source returned 502')},{retryLoad:async()=>{throw Error('Source returned 503')}});
  const bad=await readResortReport(()=>fail(url),()=>({}));assert.equal(bad.check.httpStatus,503);assert.deepEqual(bad.check.retry,{attempts:2,initialHttpStatus:502,recovered:false});
 });
+
+test('snow and operations share Palisades config and feed bytes, observation clocks, and transient retries',async()=>{
+ const {fetchSnowReports}=await import('../worker/snow.js'),cfg=RESORTS.palisades.configSource;
+ const pal=JSON.stringify({Resorts:[{Name:'Palisades Tahoe',LastUpdate:at(0),MountainAreas:[{Name:'Palisades Peak',Lifts:[{Id:1,Name:'Chair',Status:'Open'}]}],SnowReport:{LastUpdate:at(0),BaseArea:{Name:'Palisades Base',Last24HoursIn:'0'},AlpineArea:{Name:'Alpine Base',Last24HoursIn:'2'}}}]});
+ let configs=0,feeds=0,retries=0;
+ const reader=createSharedResortReader(async u=>{if(u===cfg){configs++;return JSON.stringify({resortIds:[61],bearerToken:'test-credential'})}if(u.includes('mtnpowder.com')){feeds++;throw Error('Source returned 503')}throw Error('Source returned 404')},{now:()=>when,retryLoad:async u=>{assert.match(u,/mtnpowder/);retries++;return pal}});
+ const [snow,ops]=await Promise.all([fetchSnowReports(async()=>{throw Error('HTTP 404')},reader),fetchLiftTerrain(async()=>{throw Error('HTTP 404')},reader)]);
+ assert.equal(configs,1);assert.equal(feeds,1);assert.equal(retries,1);
+ const p=snow.reports.find(r=>r.id==='palisades');assert.equal(p.observedAt,at(0));assert.equal(p.stations[0].last24,'0');assert.equal(p.snowCheck.retry.recovered,true);
+ assert.equal(snow.reports.find(r=>r.id==='alpine').stations[0].last24,'2');
+ const o=ops.reports.find(r=>r.id==='palisades');assert.equal(o.operationCheck.checkedAt,at(0));assert.equal(o.operationCheck.retry.recovered,true);assert.doesNotMatch(JSON.stringify({snow,ops}),/test-credential/);
+});

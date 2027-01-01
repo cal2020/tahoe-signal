@@ -176,31 +176,34 @@ async function fetchRoseOperations(fetchText){
  }
  return {...primary,lifts,zones,officialOperationSources:checks,terrainListing:page.terrainListing||null,terrainNote:page.terrainListing?'Daily named trail listing is separate; current trail issue time not published.':primary.terrainNote};
 }
+// Fetch the same official Vail page for either the normal sweep or a
+// single targeted reread of a known publisher rollback.
+export async function fetchVailOperation(id,read,saveReceipt=null){
+ const source=RESORTS[id].liftSource;let legacy=null;
+ const result=await readResortReport(()=>read(source),html=>{
+  const modern=parseVailOperations(html,id);
+  if(saveReceipt)try{
+   const strict=parseLiftFeed(html,id),named=modern.lifts.map(l=>l.id).sort(),legacyIds=strict.lifts.map(l=>l.id).sort();
+   if(strict.issuedAt===modern.issuedAt&&JSON.stringify(named)===JSON.stringify(legacyIds))legacy=strict;
+  }catch{}
+  return modern;
+ });
+ if(result.ok&&legacy)saveReceipt({id,source,observedAt:result.observedAt,report:legacy});
+ return result.ok?{...result.report,observedAt:result.observedAt,operationCheck:result.check}:{id,source,unavailable:true,operationCheck:result.check};
+}
 export async function fetchLiftTerrain(fetchText,readSource=null,saveReceipts=null){
  const receipts=[];
  const read=url=>readSource?readSource(url):fetchText(url);
  const fail=(id,source,check)=>({id,source,unavailable:true,operationCheck:check});
  const reports=await Promise.all([
- ...['heavenly','kirkwood','northstar'].map(async id=>{
-  const source=RESORTS[id].liftSource;let legacy=null;
-  const result=await readResortReport(()=>read(source),html=>{
-   const modern=parseVailOperations(html,id);
-   // Verify both parsers against the same actual bytes. Never create a
-   // legacy receipt by converting the modern view's normalized states.
-   if(saveReceipts)try{
-    const strict=parseLiftFeed(html,id),named=modern.lifts.map(l=>l.id).sort(),legacyIds=strict.lifts.map(l=>l.id).sort();
-    if(strict.issuedAt===modern.issuedAt&&JSON.stringify(named)===JSON.stringify(legacyIds))legacy=strict;
-   }catch{}
-   return modern;
-  });
-  if(result.ok&&legacy)receipts.push({id,source,observedAt:result.observedAt,report:legacy});
-  return [result.ok?{...result.report,observedAt:result.observedAt,operationCheck:result.check}:fail(id,source,result.check)];
- }),
+ ...['heavenly','kirkwood','northstar'].map(async id=>[await fetchVailOperation(id,read,saveReceipts?r=>receipts.push(r):null)]),
  (async()=>{
-  let u;
-  try{const c=JSON.parse(await fetchText(RESORTS.palisades.configSource));if(!c.resortIds?.includes(61)||!c.bearerToken)throw Error('Invalid configuration');u=new URL('https://mtnpowder.com/feed/v3.json');u.searchParams.set('bearer_token',c.bearerToken);u.searchParams.append('resortId[]','61')}
-  catch(error){const check={state:'configuration-unavailable',checkedAt:new Date().toISOString(),...sourceTransportFailure(error)};return [fail('palisades',OPS_PAL,check),fail('alpine',OPS_PAL,check)]}
-  const result=await readResortReport(()=>read(u.href),text=>parsePalOperations(JSON.parse(text)));
+  const config=await readResortReport(()=>read(RESORTS.palisades.configSource),text=>{
+   const c=JSON.parse(text);if(!c.resortIds?.includes(61)||!c.bearerToken)throw Error('Invalid configuration');
+   const u=new URL('https://mtnpowder.com/feed/v3.json');u.searchParams.set('bearer_token',c.bearerToken);u.searchParams.append('resortId[]','61');return u.href;
+  });
+  if(!config.ok){const check={...config.check,state:config.check.state==='report-invalid'?'configuration-invalid':'configuration-unavailable'};return [fail('palisades',OPS_PAL,check),fail('alpine',OPS_PAL,check)]}
+  const result=await readResortReport(()=>read(config.report),text=>parsePalOperations(JSON.parse(text)));
   return result.ok?result.report.map(r=>({...r,observedAt:result.observedAt,operationCheck:result.check})):[fail('palisades',OPS_PAL,result.check),fail('alpine',OPS_PAL,result.check)];
  })(),
  (async()=>[await fetchRoseOperations(fetchText)])()]);

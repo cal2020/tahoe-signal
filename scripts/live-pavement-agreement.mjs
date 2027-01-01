@@ -1,7 +1,7 @@
 // Independent known-station surface-observation audit. Never promotes
 // mirrored air or road-weather temperatures to a direct pavement reading.
 import {pathToFileURL} from 'node:url';
-const HOST='https://tahoe-signal.escape4242.chatgpt.site';
+const HOST='https://ridgepop.com';
 const ROOT='https://cwwp2.dot.ca.gov/data/d3/rwis/rwisStatusD03.';
 export const PAVEMENT_AUDIT_ROSTER=[
  ['CD025','Blue Canyon','I-80',39.2834,-120.7031],['CD026','Cisco Grove','I-80',39.3092,-120.5444],
@@ -86,10 +86,14 @@ export function comparePavement(app,feeds,now=Date.now()){
 }
 export async function checkLivePavementAgreement({fetcher=fetch,origin=HOST,now}={}){
  const read=async(url,format)=>{const r=await fetcher(url,{signal:AbortSignal.timeout(20000)});if(!r.ok)throw Error('HTTP '+r.status);return format==='json'?r.json():r.text()};
- const [app,...feeds]=await Promise.all([read(origin+'/api/pavement','json'),...['json','csv','xml','txt'].map(async format=>{
-  try{return {format,rows:directRows(await read(ROOT+format,format),format),checkedAt:new Date().toISOString()}}catch{return {format,rows:[],failed:true,checkedAt:new Date().toISOString()}}
- })]);
- return {...comparePavement(app,feeds,now??Date.now()),sources:feeds.map(f=>({format:f.format,url:ROOT+f.format,available:!f.failed,sourceRows:f.rows.length,checkedAt:f.checkedAt}))};
+ const source=async(url,format)=>{try{return {url,format,rows:directRows(await read(url,format),format),checkedAt:new Date().toISOString()}}catch{return {url,format,rows:[],failed:true,checkedAt:new Date().toISOString()}}};
+ const [app,...feeds]=await Promise.all([read(origin+'/api/pavement','json'),...['json','csv','xml','txt'].map(format=>source(ROOT+format,format))]);
+ // Independently retrieve the exact official minute-bucket URL if the
+ // application selected that source; never fetch arbitrary app-provided URLs.
+ const clock=now??Date.now(),buckets=new Set(Array.from({length:7},(_,i)=>new Date(clock+(1-i)*60000).toISOString().slice(0,16).replace(/[-T:]/g,'')));
+ const urls=[...new Set(list(app?.points).map(p=>p.source).filter(u=>typeof u==='string'&&u.startsWith(ROOT+'json?t=')&&buckets.has(u.slice((ROOT+'json?t=').length))))];
+ feeds.push(...await Promise.all(urls.slice(0,2).map(url=>source(url,'json'))));
+ return {...comparePavement(app,feeds,now??Date.now()),sources:feeds.map(f=>({format:f.format,url:f.url,available:!f.failed,sourceRows:f.rows.length,checkedAt:f.checkedAt}))};
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
  try{const result=await checkLivePavementAgreement();console.log(JSON.stringify(result));if(result.status!=='pavement-coverage-verified')process.exitCode=1}
