@@ -13,6 +13,8 @@ const stormRoutes={
 // Distances/time weights are schematic only; the user supplies total drive time.
 const stormRouteLocations=Object.fromEntries(Object.values(stormRoutes).flatMap(r=>r.names.map((name,i)=>[name,{coords:r.coords[i],group:name==='Donner Summit'||name==='Echo Summit'?'passes':r.groups[0]==='valley'&&stormRoutes.north.names.slice(0,6).includes(name)?'valley':r.pass}])));
 Object.assign(stormRouteLocations,{
+ // SR-89 at Olympic Valley: Caltrans checkpoint 3-PLA-89-13.52-S-226, not the resort lodge.
+ 'Olympic Valley':{coords:[39.20212,-120.20086],group:'lake'},
  'Emerald Bay':{coords:[38.9541,-120.1104],group:'lake'},
  'Crystal Bay':{coords:[39.2269,-120.0022],group:'lake'},
  'Incline Village':{coords:[39.2510,-119.9729],group:'lake'},
@@ -25,7 +27,7 @@ const stormRouteCorridors=[
  ['80','valley','east','west',['Sacramento','Roseville','Auburn','Colfax'],[24,23,20]],
  ['80','north','east','west',['Colfax','Donner Summit','Truckee'],[42,12]],
  ['80','reno','east','west',['Truckee','Reno'],[37],'I-80'],
- ['89','north89','south','north',['Truckee','Tahoe City'],[23]],
+ ['89','north89','south','north',['Truckee','Olympic Valley','Tahoe City'],[18,5]],
  ['267','north267','south','north',['Truckee','Kings Beach'],[25]],
  ['28','lake28','east','west',['Tahoe City','Kings Beach'],[18]],
  ['89','west89','south','north',['Tahoe City','Emerald Bay','South Lake Tahoe'],[35,24]],
@@ -63,7 +65,7 @@ function stormPairRoute(origin,destination){
  const pass=names.includes('Donner Summit')?'80':names.includes('Echo Summit')?'50':null;
  return {route:{pair:true,label:destination,names,coords,fractions,legs,pass,groups:[...new Set(names.map(n=>stormRouteLocations[n].group).filter(g=>g!=='passes'))],passes:names.filter(n=>n==='Donner Summit'||n==='Echo Summit')},direction:'east'};
 }
-const stormEndpointNames=['Vallejo','Fairfield','Vacaville','Davis','West Sacramento','Sacramento','Roseville','Auburn','Colfax','Truckee','Tahoe City','Kings Beach','Crystal Bay','Incline Village','Spooner Junction','Emerald Bay','South Lake Tahoe','Meyers','Kyburz','Placerville','Reno','Washoe Valley','Carson City'];
+const stormEndpointNames=['Vallejo','Fairfield','Vacaville','Davis','West Sacramento','Sacramento','Roseville','Auburn','Colfax','Truckee','Olympic Valley','Tahoe City','Kings Beach','Crystal Bay','Incline Village','Spooner Junction','Emerald Bay','South Lake Tahoe','Meyers','Kyburz','Placerville','Reno','Washoe Valley','Carson City'];
 function stormWatchRoute(key,direction){
  if(Object.hasOwn(stormRoutes,key))return stormRoutes[key];
  const match=typeof key==='string'&&key.match(/^pair:([^|]+)\|([^|]+)$/);

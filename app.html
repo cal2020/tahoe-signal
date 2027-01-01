@@ -8170,6 +8170,8 @@ const stormRoutes={
 // Distances/time weights are schematic only; the user supplies total drive time.
 const stormRouteLocations=Object.fromEntries(Object.values(stormRoutes).flatMap(r=>r.names.map((name,i)=>[name,{coords:r.coords[i],group:name==='Donner Summit'||name==='Echo Summit'?'passes':r.groups[0]==='valley'&&stormRoutes.north.names.slice(0,6).includes(name)?'valley':r.pass}])));
 Object.assign(stormRouteLocations,{
+ // SR-89 at Olympic Valley: Caltrans checkpoint 3-PLA-89-13.52-S-226, not the resort lodge.
+ 'Olympic Valley':{coords:[39.20212,-120.20086],group:'lake'},
  'Emerald Bay':{coords:[38.9541,-120.1104],group:'lake'},
  'Crystal Bay':{coords:[39.2269,-120.0022],group:'lake'},
  'Incline Village':{coords:[39.2510,-119.9729],group:'lake'},
@@ -8182,7 +8184,7 @@ const stormRouteCorridors=[
  ['80','valley','east','west',['Sacramento','Roseville','Auburn','Colfax'],[24,23,20]],
  ['80','north','east','west',['Colfax','Donner Summit','Truckee'],[42,12]],
  ['80','reno','east','west',['Truckee','Reno'],[37],'I-80'],
- ['89','north89','south','north',['Truckee','Tahoe City'],[23]],
+ ['89','north89','south','north',['Truckee','Olympic Valley','Tahoe City'],[18,5]],
  ['267','north267','south','north',['Truckee','Kings Beach'],[25]],
  ['28','lake28','east','west',['Tahoe City','Kings Beach'],[18]],
  ['89','west89','south','north',['Tahoe City','Emerald Bay','South Lake Tahoe'],[35,24]],
@@ -8220,7 +8222,7 @@ function stormPairRoute(origin,destination){
  const pass=names.includes('Donner Summit')?'80':names.includes('Echo Summit')?'50':null;
  return {route:{pair:true,label:destination,names,coords,fractions,legs,pass,groups:[...new Set(names.map(n=>stormRouteLocations[n].group).filter(g=>g!=='passes'))],passes:names.filter(n=>n==='Donner Summit'||n==='Echo Summit')},direction:'east'};
 }
-const stormEndpointNames=['Vallejo','Fairfield','Vacaville','Davis','West Sacramento','Sacramento','Roseville','Auburn','Colfax','Truckee','Tahoe City','Kings Beach','Crystal Bay','Incline Village','Spooner Junction','Emerald Bay','South Lake Tahoe','Meyers','Kyburz','Placerville','Reno','Washoe Valley','Carson City'];
+const stormEndpointNames=['Vallejo','Fairfield','Vacaville','Davis','West Sacramento','Sacramento','Roseville','Auburn','Colfax','Truckee','Olympic Valley','Tahoe City','Kings Beach','Crystal Bay','Incline Village','Spooner Junction','Emerald Bay','South Lake Tahoe','Meyers','Kyburz','Placerville','Reno','Washoe Valley','Carson City'];
 let stormPairMode=false;
 function stormSelection(){
  if(stormPairMode)return stormPairRoute(tsq('#stormOrigin')?.value,tsq('#stormDestination')?.value)||{route:null,direction:'east'};
@@ -8238,7 +8240,7 @@ function stormWatchLabel(w){
 function stormInitEndpoints(){
  const origin=tsq('#stormOrigin'),destination=tsq('#stormDestination');
  if(!origin||!destination)return;
- const options=stormEndpointNames.map(n=>'<option value="'+esc(n)+'">'+esc(n)+'</option>').join('');
+ const options=stormEndpointNames.map(n=>'<option value="'+esc(n)+'">'+esc(n==='Olympic Valley'?'Olympic Valley · SR-89':n)+'</option>').join('');
  origin.innerHTML=options;destination.innerHTML=options;origin.value='Vallejo';destination.value='Tahoe City';
 }
 const stormPhaseLabel={lower:'Lower precip',rain:'Rain',mixed:'Rain / possible snow',snow:'Snow / ice',wet:'Precip type unclear',unknown:'Unknown'};
@@ -8422,7 +8424,7 @@ function stormJourneyNotices(report,direction,scope){
 const stormLegAnchors={
  '80':[['Vallejo'],['Fairfield'],['Vacaville'],['Davis'],['West Sacramento'],['Sacramento'],['Roseville'],['Auburn'],['Applegate','Applegate - End of Control'],['Colfax'],['Gold Run','Alta','Baxter','Drum','Drum (Whitmore)','Whitmore','Nyack','Kingvale','Cisco Grove','Rainbow','Yuba Gap','Eagle Lakes'],['Donner Summit'],['DLI (Donner Lake Interchange)','Donner Lake Interchange'],['Truckee'],['Boca','Floriston','Floriston On-ramp'],['Nevada State Line','Nevada Stateline','CA / NV Stateline - Gold Ranch','CA / NV Stateline- Gold Ranch (End of Control)'],['Mogul','Overland Trail - OTL Truck Screens'],['Reno']],
  '50':[['Sacramento'],['Placerville','Placerville East City Limits(Pointview)'],['Camino Heights','Pollock Pines (Sly Park)','Fresh Pond','Riverton','Riverton (unselect for split control)'],['Kyburz'],['Echo Summit','Echo Summit (Holding only)'],['Meyers'],['South Lake Tahoe'],['Spooner Junction'],['Carson City']],
- '89':[['Truckee','Truckee - West River St'],['Olympic Valley'],['Tahoe City'],['Tahoma ( Co line / Sugar Pine )','Tahoma - Eldo / Placer Co Line'],['Emerald Bay'],['South Lake Tahoe']],
+ '89':[['Truckee','Truckee - West River St'],['Olympic Valley'],['Tahoe City'],['Tahoma ( Co line / Sugar Pine )','Tahoma - Eldo / Placer Co Line'],['Bliss State Park','Bliss Park','D.L. Bliss State Park','D. L. Bliss State Park','D L Bliss State Park','Bliss SP','D.L. Bliss SP','D. L. Bliss SP'],['Emerald Bay','Emerald Bay State Park'],['South Lake Tahoe']],
  '267':[['Truckee','Truckee - Jct I-80 (aka - Bypass)'],['Truckee Airport Rd','Martis Creek','Northstar Rd'],['Kings Beach','Kings Beach - (Jct. 267/28 - Stewart Way)']],
  '28':[['Tahoe City','Tahoe City (SR28/89 Jct)'],['Lardin Way (Dollar Hill)'],['Kings Beach'],['Nevada Stateline','Nevada State Line','Crystal Bay']]
 };
@@ -8574,12 +8576,13 @@ function stormJourneyRoadMarkup(route,direction){
   const tickets=e.tickets.map(i=>'<p>'+wxLink(i.sourceUrl,'CHP '+chpTypeLabel(i.type))+' · '+esc(locationNote(i)+chpDirectionLabel(i.direction)+' · '+chpPlaceLabel(i.location)+' · '+dateTime(i.reportedAt)+(e.dispatchFresh?'':' · current status unknown'))+'</p>').join('');
   const laneRows=e.closures.map(x=>'<p>'+esc(locationNote(x)+(x.current?x.status==='active'?(x.mainline?'Active full highway closure':'Active local/lane closure'):x.status==='planned'?'Planned · start not confirmed':'Closure end unconfirmed':'Stale · status unknown')+' · '+x.direction+' · '+x.from+(x.to!==x.from?' – '+x.to:'')+(x.seasonal?' · Seasonal':'')+(x.current&&Number.isFinite(x.delay)?' · Agency estimated delay '+x.delay+' min':'')+' · recorded '+dateTime(x.recordedAt))+'</p>').join('');
   const travel=e.travel.map(x=>'<p>'+esc(locationNote(x)+x.direction+' · '+x.from+' – '+x.to+' · '+x.minutes+' min (reported '+dateTime(x.issuedAt)+')')+'</p>').join('');
-  const checkpointBlock=e.checked.some(p=>['RC','HT'].includes(checkpointCode(p.status)))||e.closures.some(x=>x.legScope!=='unknown'&&x.current&&x.status==='active'&&x.mainline),bulletinBlock=e.current&&e.notices.some(n=>n.legScope!=='unknown'&&stormLegClosureNotice(n));
+  const checkpointBlock=e.checked.some(p=>['RC','HT'].includes(checkpointCode(p.status))),laneBlock=e.closures.some(x=>x.legScope!=='unknown'&&x.current&&x.status==='active'&&x.mainline),bulletinBlock=e.current&&e.notices.some(n=>n.legScope!=='unknown'&&stormLegClosureNotice(n));
   const levels=[...new Set(e.checked.map(p=>checkpointCode(p.status)).filter(code=>/^R-[123]$/.test(code)))];
   const uncertain=[stormUnscopedCheckpointNotice(e.unscoped),stormLegPossibleScope(e)].filter(Boolean).join(' · ');
-  const notice=checkpointBlock?'Closure / hold checkpoint listed':bulletinBlock?'Closure / hold notice listed · check extent and vehicle rules':levels.length?levels.join(' / ')+' reported':'';
+  const notice=checkpointBlock?'Closure / hold checkpoint listed':laneBlock?'Active full highway closure listed':bulletinBlock?'Closure / hold notice listed · check extent and vehicle rules':levels.length?levels.join(' / ')+' reported':'';
   const summary=([notice,uncertain].filter(Boolean).join(' · ')||(!e.current?'Bulletin unverified':e.notices.length||e.checked.length||e.tickets.length?'Directional or unscoped notices listed':'No matching notice verified · passage unknown'))+(e.conflict?' · Sources conflict or incomplete; use restrictive listing':'');
-  const ca='<details class="storm-trip-row" data-refresh-anchor="journey-'+e.id+'-'+e.scope+'"><summary><strong>'+esc(label)+'</strong> · '+esc(stormJourneyDirection[e.dir])+'<small style="display:block">'+esc(summary)+'</small></summary>'+
+  const decision=meta&&(checkpointBlock||laneBlock||bulletinBlock)?'<strong class="more" style="display:block">'+esc('Reported blockage on this reference leg. Recheck the official extent before entering '+info[e.id].label+' from '+(direction==='east'?meta.from:meta.to)+'. No detour verified.')+'</strong>':'';
+  const ca='<details class="storm-trip-row" data-refresh-anchor="journey-'+e.id+'-'+e.scope+'"><summary><strong>'+esc(label)+'</strong> · '+esc(stormJourneyDirection[e.dir])+'<small style="display:block">'+esc(summary)+'</small>'+decision+'</summary>'+
   (meta?'<p class="more">Known out-of-leg locations excluded. Unresolved locations remain marked unverified. Absence of restrictions does not establish passage.</p>':'')+'<small>'+esc(e.current?'Caltrans bulletin issued '+dateTime(e.issue):'Current bulletin unavailable or stale. Listed prior evidence is unverified.')+'</small>'+facts+
   (points||prior?'<strong>Caltrans QuickMap checkpoints</strong>'+points+prior+chainHelp(levels.join(' ')):'')+
   (e.pointsUnknown?'<p>Checkpoint coverage incomplete; current control unknown.</p>':'')+(tickets?'<strong>CHP incident reports</strong>'+tickets:'')+
@@ -8606,7 +8609,7 @@ function drawStormDirectionRoads(){
  const selected=tsq('#stormRoute')?.value,{route,direction:dir}=stormSelection();
  const picks=tsq('#stormJourneys');
  if(picks)replaceLiveMarkup(picks,['north','south'].flatMap(k=>['east','west'].map(d=>'<button type="button" class="btn light" data-storm-journey="'+k+'" data-journey-direction="'+d+'" aria-pressed="'+String(route===stormRoutes[k]&&d===dir)+'"><strong>'+esc(stormTravelLabel(stormRoutes[k],d))+'</strong><small>'+esc(stormJourneyHeadline(stormRoutes[k],d))+'</small></button>')).join(''));
- replaceLiveMarkup(el,(route?.pair?'<p><strong>Reference route</strong> · '+esc(route.names.join(' → '))+'</p><p class="more">Fixed monitored road network; no automatic closure detours. Enter your actual drive estimate.</p>':'')+stormJourneyRoadMarkup(route,dir));
+ replaceLiveMarkup(el,(route?.pair?'<p><strong>Reference route</strong> · '+esc(route.names.join(' → '))+'</p><p class="more">Fixed monitored road network; no automatic closure detours. Enter your actual drive estimate.</p>'+(route.names.includes('Olympic Valley')?'<p class="more">Olympic Valley is the SR-89 junction-area reference. The local resort access road and lodge arrival are not verified by this route.</p>':''):'')+stormJourneyRoadMarkup(route,dir));
 }
 function stormWindowGroups(rows,step=30*stormMinute){
  const groups=[];
@@ -9091,9 +9094,9 @@ const passTripComparison={origin:'Reno',departure:null,minutes:{'80':'','50':''}
 const westPassRoutes={
  'Reno':{'80':['Reno','Truckee'],'50':['Reno','Washoe Valley','Carson City','Spooner Junction','South Lake Tahoe','Meyers']},
  'Carson City':{'80':['Carson City','Washoe Valley','Reno','Truckee'],'50':['Carson City','Spooner Junction','South Lake Tahoe','Meyers']},
- 'Truckee':{'80':['Truckee'],'50':['Truckee','Tahoe City','Emerald Bay','South Lake Tahoe','Meyers']},
- 'Tahoe City':{'80':['Tahoe City','Truckee'],'50':['Tahoe City','Emerald Bay','South Lake Tahoe','Meyers']},
- 'South Lake Tahoe':{'80':['South Lake Tahoe','Emerald Bay','Tahoe City','Truckee'],'50':['South Lake Tahoe','Meyers']},
+ 'Truckee':{'80':['Truckee'],'50':['Truckee','Olympic Valley','Tahoe City','Emerald Bay','South Lake Tahoe','Meyers']},
+ 'Tahoe City':{'80':['Tahoe City','Olympic Valley','Truckee'],'50':['Tahoe City','Emerald Bay','South Lake Tahoe','Meyers']},
+ 'South Lake Tahoe':{'80':['South Lake Tahoe','Emerald Bay','Tahoe City','Olympic Valley','Truckee'],'50':['South Lake Tahoe','Meyers']},
  'Incline Village':{'80':['Incline Village','Crystal Bay','Kings Beach','Truckee'],'50':['Incline Village','Spooner Junction','South Lake Tahoe','Meyers']}
 };
 const westPassTails={'80':['Donner Summit','Colfax','Auburn','Roseville','Sacramento'],'50':['Echo Summit','Kyburz','Placerville','Sacramento']};
