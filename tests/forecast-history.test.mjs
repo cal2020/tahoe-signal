@@ -488,3 +488,24 @@ test('elevation storm detail uses each band retrieval clock and preserves verifi
  assert.match(html,/last stated hazard end · current warning unverified/);assert.match(html,/8″/);assert.match(html,/Dec 28, 10:00 AM – 4:00 PM PT/);
  assert.match(html,/Conflicting warning windows/);
 });
+
+test('exact target links and grid identities distinguish shared office cells from equal heights across office boundaries',async()=>{
+ const app=page({now:at(0)});await app.settle();
+ const bands={};
+ for(const band of ['base','mid','upper'])bands[band]={retrievedAt:at(0),reports:forecastPoints(band).map(r=>({...r,source:'https://api.weather.gov/gridpoints/'+r.office+'/'+r.x+','+r.y,gridPointSource:'https://forecast.weather.gov/MapClick.php?lat=39.14650&lon=-120.24250',gridElevationFt:8235,issuedAt:at(-1)}))};
+ app.run('wxState.failed=false;wxState.data='+JSON.stringify(bands.upper)+';wxBands.base='+JSON.stringify(bands.base)+';wxBands.mid='+JSON.stringify(bands.mid));
+ assert.match(app.run('wxElevations()'),/18 of 18 targets mapped · 16 distinct NWS grid cells/);
+ const alpine=app.run("wxElevationTable('alpine','Alpine Meadows')");
+ assert.match(alpine,/NWS grid REV\/27\/92/);
+ assert.match(alpine,/NWS grid STO\/89\/85/);
+ assert.match(alpine,/Target 39.15000, -120.25000/);assert.doesNotMatch(alpine,/https:\/\/api.weather.gov/);
+ assert.match(alpine,/MapClick.php\?lat=39.15&amp;lon=-120.25/);
+ assert.doesNotMatch(alpine,/Same forecast location as/);
+ assert.match(app.run("wxElevationTable('kirkwood','Kirkwood')"),/Same forecast location as Base/);
+ assert.match(app.run("wxElevationTable('rose','Mt. Rose')"),/Same forecast location as Mid-mountain/);
+ app.run("wxBands.mid.reports.find(p=>p.id==='kirkwood').gridElevationFt=8300;wxBands.mid.reports.find(p=>p.id==='alpine').source='https://example.com'");
+ assert.match(app.run("wxElevationTable('kirkwood','Kirkwood')"),/reported heights differ; verify source/);
+ assert.match(app.run('wxElevations()'),/17 of 18 targets mapped · 15 distinct NWS grid cells · coverage incomplete/);
+ assert.match(app.run("wxElevationTable('alpine','Alpine Meadows')"),/Exact grid source unavailable/);
+ assert.doesNotMatch(app.run("wxElevationTable('alpine','Alpine Meadows')"),/https:\/\/example.com/);
+});

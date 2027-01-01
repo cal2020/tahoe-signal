@@ -6278,6 +6278,25 @@ function sixAreaTable(mode='today'){
 // Keep the earliest pre-onset issue and never replace it with a rolling remainder.
 function wxSame(a,b){return !!a&&!!b&&Date.parse(a.start)===Date.parse(b.start)&&Date.parse(a.end)===Date.parse(b.end)}
 const wxGridKey=r=>[r.office,r.x,r.y,r.gridElevationFt].join('/');
+// Grid identity is the issuing office and cell coordinates, not the displayed
+// elevation or the cell-center MapClick URL (different offices can overlap).
+const wxGridIdentity=r=>/^[A-Z]{3}$/.test(r?.office||'')&&Number.isInteger(r.x)&&r.x>=0&&Number.isInteger(r.y)&&r.y>=0?[r.office,r.x,r.y].join('/'):null;
+function wxGridEvidence(r){
+ const key=wxGridIdentity(r);
+ if(!key)return wxSmall('Grid identity unavailable','wx-faded');
+ const target=Number.isFinite(r.lat)&&Number.isFinite(r.lon)&&Math.abs(r.lat)<=90&&Math.abs(r.lon)<=180?'Target '+r.lat.toFixed(5)+', '+r.lon.toFixed(5):'Target coordinates unavailable';
+ const url='https://api.weather.gov/gridpoints/'+r.office+'/'+r.x+','+r.y;
+ return wxSmall('NWS grid '+key)+wxSmall(target)+wxSmall(r.source===url?'':'Exact grid source unavailable','wx-faded');
+}
+function wxGridMappingSummary(pairs){
+ const rows=pairs.flatMap(([id])=>Object.keys(wxBandLabels).map(band=>{
+  const r=wxBandData(band)?.reports?.find(x=>x.id===id&&x.band===band),key=wxGridIdentity(r);
+  return r&&wxBandFresh(band)&&!r.unavailable&&!r.stale&&!r.gridDisputes?.length&&!wxIssueDisputes(r).length&&mapFresh(r.issuedAt,720)&&r.gridElevationFt>0&&key&&r.source==='https://api.weather.gov/gridpoints/'+r.office+'/'+r.x+','+r.y?key:null;
+ }));
+ const mapped=rows.filter(Boolean),count=new Set(mapped).size;
+ return wxSmall(mapped.length+' of '+rows.length+' targets mapped · '+count+' distinct NWS grid cells'+(mapped.length!==rows.length?' · coverage incomplete':'')+'. Same grid means the same issuing office and cell coordinates, not just the same height.');
+}
+
 const wxNumber=w=>!w?.disputed&&Number.isFinite(w?.inches)&&w.inches>=0&&Date.parse(w.start)<Date.parse(w.end);
 function wxRecord(data){
  const horizon=Date.now()-45*86400000;
@@ -7170,10 +7189,10 @@ function wxElevationTable(id,name){
    rows.push([esc(label),fallback,fallback,fallback,fallback,fallback]);
    continue;
   }
-  const key=wxGridKey(r),shared=cells.get(key),fresh=!r.unavailable&&!r.stale&&!wxIssueDisputes(r).length&&mapFresh(r.issuedAt,720)&&r.gridElevationFt>0;
-  if(fresh&&!shared)cells.set(key,label);
-  const title=(r.gridPointSource?wxLink(wxPoint(r),label):esc(label))+wxSmall(r.gridElevationFt>0?r.gridElevationFt.toLocaleString('en-US')+' ft forecast elevation':'Elevation unavailable')+
-   wxSmall(shared?'Same forecast location as '+shared:'')+wxSmall(wxIssueDisputes(r).length?'Same-issued snowfall forecast disputed':fresh?'Issued '+dateTime(r.issuedAt):'Forecast unavailable')+wxSmall(d.historyAvailable?'':'Shared history unavailable');
+  const key=wxGridIdentity(r),shared=key&&cells.get(key),fresh=!r.unavailable&&!r.stale&&!wxIssueDisputes(r).length&&mapFresh(r.issuedAt,720)&&r.gridElevationFt>0;
+  if(fresh&&key&&!shared)cells.set(key,{label,height:r.gridElevationFt});
+  const title=(wxPoint(r,true)?wxLink(wxPoint(r,true),label):esc(label))+wxSmall(r.gridElevationFt>0?r.gridElevationFt.toLocaleString('en-US')+' ft forecast elevation':'Elevation unavailable')+
+   wxGridEvidence(r)+wxSmall(shared?'Same forecast location as '+shared.label+(shared.height!==r.gridElevationFt?' · reported heights differ; verify source':''):'')+wxSmall(wxIssueDisputes(r).length?'Same-issued snowfall forecast disputed':fresh?'Issued '+dateTime(r.issuedAt):'Forecast unavailable')+wxSmall(d.historyAvailable?'':'Shared history unavailable');
   const first=fresh?(wxNumber(r.next24)?wxWindowCell(r,r.next24,'Next 24h'):wxWindowCell(r,r.complete24,wxNumber(r.complete24)?'Next full period':'No complete day')):fallback;
   const later=fresh?wxWindowCell(r,r.days2to7):fallback;
   const compare=d.comparison?.rows?.find(p=>p.id===id)?.range;
@@ -7204,7 +7223,7 @@ function wxElevationTable(id,name){
   '<p class="wx-note">Elevations belong to NWS cells near the named locations. A cell can span two locations. Shared hours compare matching periods within one elevation band. Ranges add published bounds and carry no confidence level. Forecast windows can overlap.</p></details>';
 }
 function wxElevations(){
- return '<h3>Forecasts by elevation</h3>'+wxPairs().map(([id,name])=>wxElevationTable(id,name)).join('');
+ const pairs=wxPairs();return '<h3>Forecasts by elevation</h3>'+wxGridMappingSummary(pairs)+pairs.map(([id,name])=>wxElevationTable(id,name)).join('');
 }
 function wxHistoryLink(e){
  const r=wxBandData(e.band||'upper')?.reports?.find(p=>p.id===e.id&&wxGridKey(p)===e.key);
@@ -7371,13 +7390,13 @@ function wxSkiBandMarkup(b,previous){
  const {r,w}=b;if(!w)return wxSmall(b.reasons.join('; '),'wx-faded');
  const pair=(value,unit)=>wxSkiRange(value)?(value.min===value.max?value.min:value.min+'–'+value.max)+unit:'Unknown';
  const text=types=>wxSkiWeather(types)?types.length?types.join(', ').replaceAll('_',' '):'No weather type listed':'Unknown';
- const shared=previous.find(p=>p.r&&p.w&&wxGridKey(p.r)===wxGridKey(r));
- const source=wxLink(wxPoint(r),r.gridElevationFt.toLocaleString('en-US')+' ft grid');
+ const key=wxGridIdentity(r),shared=key&&previous.find(p=>p.r&&p.w&&wxGridIdentity(p.r)===key);
+ const source=wxLink(wxPoint(r,true),r.gridElevationFt.toLocaleString('en-US')+' ft grid')+wxGridEvidence(r);
  const temp=w.dayTemperature,night=w.nightTemperature;
  const interpretation=!wxSkiRange(temp)||!wxSkiRange(night)?'Air-temperature inference unavailable':w.refreezePossible===true?'Air thaw then freeze forecast; crust possible':night.max<=32&&temp.max<=32?'Freezing air forecast; retention favored':night.min<=32&&temp.max>32?'Night freeze / daytime thaw possible':temp.max>32?'Above-freezing air; thaw possible':'Freezing air possible';
  const snow=wxNumber(w.snow24)?w.snow24.inches+'″ forecast':'Snow total unknown';
  const timing=Array.isArray(w.snowBuckets)?w.snowBuckets.length?w.snowBuckets.map(x=>wxPeriod(x)).join(' · '):'No positive snow bucket listed':'Timing incomplete';
- return source+wxSmall(shared?'Same grid as '+wxBandLabels[shared.band]:'Issued '+dateTime(r.issuedAt))+
+ return source+wxSmall(shared?'Same grid as '+wxBandLabels[shared.band]+(shared.r.gridElevationFt!==r.gridElevationFt?' · reported heights differ; verify source':''):'Issued '+dateTime(r.issuedAt))+
   '<b>'+esc(snow)+'</b>'+wxSmall('24h '+wxPeriod(w.snow24))+wxSmall(wxSkiRevision(r,w))+
   wxSmall('Day '+pair(temp,'°F')+' · gust '+pair(w.dayGust,' mph'))+
   wxSmall('Night '+pair(night,'°F')+' · '+text(w.nightWeather))+wxSmall('Day weather: '+text(w.dayWeather))+
