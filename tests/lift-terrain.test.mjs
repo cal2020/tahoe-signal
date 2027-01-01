@@ -92,15 +92,22 @@ test('Mt Rose HTML fallback and same-issued alternate disagreement preserve unkn
  r=await get(false);assert.equal(r.lifts[0].status,'Unknown');assert.equal(r.lifts[0].sourceConflict,true);assert.equal(r.terrainListing.total,5);assert.equal(r.terrain,null);
 });
 
-test('foreground lift inventory and written operations share one Mt. Rose page retrieval',async()=>{
- const original=globalThis.fetch;let pageReads=0;
- globalThis.fetch=async input=>{
+test('foreground lift inventory, snow report and written operations share exact Mt. Rose retrievals and clocks',async()=>{
+ const original=globalThis.fetch;let pageReads=0,xmlReads=0;
+ globalThis.fetch=async (input,options)=>{
   const url=String(input);
   if(url==='https://skirose.com/snow-report/'){pageReads++;return new Response(rosePageFixture());}
-  if(url.endsWith('/feed/snow-report-xml'))return new Response(rose);
+  if(url.endsWith('/feed/snow-report-xml')){xmlReads++;assert.match(options.headers.Accept,/application\/xml/);return new Response(rose)}
   return new Response('',{status:404});
  };
- try{const response=await site.fetch(new Request('https://site.test/api/lift-terrain'));assert.equal(response.status,200);const data=await response.json();assert.equal(pageReads,1);assert.ok(data.reports.find(r=>r.id==='rose'));}finally{globalThis.fetch=original;}
+ try{
+  const results=await Promise.all(['/api/lift-terrain','/api/snow','/api/operations-news'].map(path=>site.fetch(new Request('https://site.test'+path))));
+  assert.ok(results.every(r=>r.status===200));const [ops,snow]=await Promise.all(results.slice(0,2).map(r=>r.json()));
+  const o=ops.reports.find(r=>r.id==='rose'),s=snow.reports.find(r=>r.id==='rose');
+  assert.equal(pageReads,1);assert.equal(xmlReads,1);assert.ok(o);assert.ok(s);
+  for(const receipt of o.officialOperationSources)assert.equal(receipt.checkedAt,s.officialSnowSources.find(x=>x.source===receipt.source).checkedAt);
+  assert.equal(o.terrainListing.checkedAt,o.officialOperationSources.find(x=>x.source.endsWith('/snow-report/')).checkedAt);
+ }finally{globalThis.fetch=original;}
 });
 
 test('Mt. Rose source budgets allow observed slow responses without extending other resort timeouts or the 25-second foreground deadline',async()=>{
@@ -122,4 +129,38 @@ test('Mt Rose XML and prose schedule spellings reconcile only when the actual op
  for(const v of ['Scheduled to open 9:30 am','Scheduled to open 9:00 pm','Scheduled to open 25:00 am','Open','Scheduled to open 9:00 am weather permitting']){
   r=await get(v);assert.equal(r.lifts[0].status,'Unknown');assert.equal(r.lifts[0].sourceConflict,true);assert.equal(r.lifts[0].openTime,null);
  }
+});
+
+test('shared Rose receipts coalesce overlap, retain actual source time across short reuse and honor denial without repeated requests',async()=>{
+ const {createSharedRoseReader,readRoseSourceReceipt}=await import('../worker/source-check.js');
+ const xml='https://skirose.com/feed/snow-report-xml',html='https://skirose.com/snow-report/';
+ let now=Date.parse('2026-12-31T17:00:00Z'),calls=[],finish;
+ const shared=createSharedRoseReader(async (url,timeout)=>{
+  calls.push([url,timeout]);
+  if(url===html)throw Error('Source returned 403');
+  if(calls.filter(x=>x[0]===xml).length===1)return new Promise(r=>{finish=r});
+  return rose;
+ },{clock:()=>now});
+ const one=shared(xml),two=shared(xml);assert.equal(one,two);
+ await Promise.resolve();now+=2000;finish(rose);
+ const first=await one;assert.equal(first.observedAt,new Date(now).toISOString());assert.equal(first.attempts,1);
+ now+=4000;assert.equal(await shared(xml),first);
+ assert.equal((await readRoseSourceReceipt(shared,xml,()=>now)).observedAt,first.observedAt);
+ const denied=await shared(html);assert.equal(denied.ok,false);assert.equal(denied.httpStatus,403);assert.equal(denied.attempts,1);
+ now+=16000;const next=await shared(xml);assert.notEqual(next.observedAt,first.observedAt);
+ assert.equal(await shared(html),denied);
+ assert.deepEqual(calls,[[xml,18000],[html,18000],[xml,18000]]);
+ assert.throws(()=>shared('https://example.com/report'),/Unknown Mt. Rose/);
+});
+
+test('a shared transient timeout has one two-attempt budget and immutable failure diagnostics for snow and operations',async()=>{
+ const {createSharedRoseReader}=await import('../worker/source-check.js'),{fetchSnowReports}=await import('../worker/snow.js');
+ let calls=[],now=Date.parse('2026-12-31T17:00:00Z');
+ const read=createSharedRoseReader(async (url,timeout)=>{calls.push([url,timeout]);if(url.endsWith('/snow-report/')){now+=1000;throw Error('timeout')}return rose},{clock:()=>now});
+ const wrap=url=>url.startsWith('https://skirose.com/')?read(url):Promise.reject(Error('Source returned 404'));
+ const [s,o]=await Promise.all([fetchSnowReports(wrap),fetchLiftTerrain(wrap)]);
+ const snow=s.reports.find(r=>r.id==='rose').officialSnowSources.find(x=>x.source.endsWith('/snow-report/'));
+ const ops=o.reports.find(r=>r.id==='rose').officialOperationSources.find(x=>x.source.endsWith('/snow-report/'));
+ assert.equal(snow.transportFailure,'timeout');assert.equal(ops.transportFailure,'timeout');assert.equal(snow.attempts,2);assert.equal(ops.attempts,2);assert.equal(snow.checkedAt,ops.checkedAt);
+ assert.deepEqual(calls.filter(x=>x[0].endsWith('/snow-report/')).map(x=>x[1]),[18000,4000]);
 });

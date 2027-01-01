@@ -25,6 +25,46 @@ export function roseReportTransport(load,defaultTimeout){
  };
 }
 
+// One complete Rose source receipt, shared before any parsing. Both the
+// XML and HTML have their own independent two-attempt budget and result.
+// Older raw-reader integrations can still supply strings; a managed reader
+// returns an already completed receipt, so consumers do not retry it again.
+export async function readRoseSourceReceipt(fetchText,source,clock=Date.now){
+ for(let attempts=1;attempts<=2;attempts++){
+  try{
+   const body=await fetchText(source);
+   if(body&&typeof body==='object'&&typeof body.ok==='boolean'&&Number.isFinite(Date.parse(body.checkedAt))&&[1,2].includes(body.attempts))return body;
+   const at=new Date(clock()).toISOString();
+   return {ok:true,text:body,observedAt:at,checkedAt:at,attempts};
+  }catch(error){
+   const failure=sourceTransportFailure(error);
+   if(attempts===2||/\b4\d\d\b/.test(String(error?.message)))return {ok:false,checkedAt:new Date(clock()).toISOString(),attempts,...failure};
+  }
+ }
+}
+// Only these two known public URLs are shared; no arbitrary source is cached.
+// Hold a completed failure briefly too, preventing overlapping endpoints
+// from multiplying retry budgets. The original receipt clock and attempt
+// count are immutable. This is an isolate-local lease, not global coverage.
+export function createSharedRoseReader(load,{clock=Date.now,ttl=15000,failureTtl=5000,rejectionTtl=60000}={}){
+ const entries=new Map();
+ return function read(url){
+  if(!roseReportURLs.has(url))throw Error('Unknown Mt. Rose report URL');
+  const now=clock(),prior=entries.get(url);
+  if(prior&&(prior.pending||prior.expires>now&&now>=prior.completedAt))return prior.promise;
+  const entry={pending:true,expires:Infinity,promise:null};
+  const transport=roseReportTransport(load,7000);
+  entry.promise=readRoseSourceReceipt(transport,url,clock).then(receipt=>{
+   entry.completedAt=Date.parse(receipt.checkedAt);
+   const pause=({401:1800000,403:1800000,429:3600000,451:21600000})[receipt.httpStatus]||0;
+   entry.expires=entry.completedAt+(receipt.ok?ttl:receipt.httpStatus>=400&&receipt.httpStatus<500?Math.max(rejectionTtl,pause):failureTtl);
+   return Object.freeze(receipt);
+  }).finally(()=>{entry.pending=false});
+  entries.set(url,entry);
+  return entry.promise;
+ };
+}
+
 // One short, bounded raw-report lease for the same official resort resource.
 // Consumers get the real response observation clock, never the time at which
 // another consumer reused the bytes. No failed or expired read is made current.

@@ -1,4 +1,4 @@
-import {sourceTransportFailure,readResortReport} from './source-check.js';
+import {readRoseSourceReceipt,readResortReport} from './source-check.js';
 import {northstarWrittenSnow,northstarWrittenForecast} from './written-snow.js';
 // Official measured snowfall only. Missing values remain unknown, never zero.
 const SNOW_VAIL={kirkwood:'https://www.kirkwood.com/the-mountain/mountain-conditions/snow-and-weather-report.aspx',heavenly:'https://www.skiheavenly.com/the-mountain/mountain-conditions/snow-and-weather-report.aspx',northstar:'https://www.northstarcalifornia.com/the-mountain/mountain-conditions/snow-and-weather-report.aspx'};
@@ -343,17 +343,12 @@ export function parseRosePageSnow(html){
 }
 async function fetchRoseSnow(fetchText){
  const read=async(source,parser)=>{
-  let attempts=0,body;
-  // A single bounded repeat only for a transient failed transport, never
-  // for an invalid returned report or an explicit 4xx rejection.
-  for(;attempts<2;){
-   attempts++;
-   try{body=await fetchText(source);break}
-   catch(error){if(attempts===2||/\b4\d\d\b/.test(String(error?.message)))return {id:'rose',source,unavailable:true,reason:'source-unavailable',checkedAt:new Date().toISOString(),attempts,...sourceTransportFailure(error),stations:[]}}
-  }
-  try{const report=parser(body);return {...report,checkedAt:report.observedAt,attempts}}
-  catch{return {id:'rose',source,unavailable:true,reason:'dated-report-unverified',checkedAt:new Date().toISOString(),attempts,stations:[],...(source===SNOW_ROSE_PAGE?roseParkingPage(body):{})}}
+  const {ok,text:body,checkedAt,observedAt,attempts,transportFailure,httpStatus}=await readRoseSourceReceipt(fetchText,source);
+  if(!ok)return {id:'rose',source,unavailable:true,reason:'source-unavailable',checkedAt,attempts,...(transportFailure?{transportFailure}:{}),...(httpStatus?{httpStatus}:{}),stations:[]};
+  try{const report=parser(body);return {...report,observedAt,checkedAt,attempts}}
+  catch{return {id:'rose',source,unavailable:true,reason:'dated-report-unverified',checkedAt,attempts,stations:[],...(source===SNOW_ROSE_PAGE?roseParkingPage(body):{})}}
  };
+
  const reports=await Promise.all([read(SNOW_ROSE,parseRoseSnow),read(SNOW_ROSE_PAGE,parseRosePageSnow)]);
  const count=r=>Object.values(r.stations?.[0]||{}).filter(v=>v!=null).length;
  const valid=reports.filter(r=>!r.unavailable).sort((a,b)=>Date.parse(b.issuedAt)-Date.parse(a.issuedAt)||count(b)-count(a));

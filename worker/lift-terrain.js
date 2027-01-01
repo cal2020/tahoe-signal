@@ -1,4 +1,4 @@
-import {sourceTransportFailure,readResortReport} from './source-check.js';
+import {readRoseSourceReceipt,readResortReport} from './source-check.js';
 // Public operational reports, independent of storage, subscriptions and email delivery.
 import {RESORTS,extractVailLiftFeed,parseLiftFeed,withVailSummary,palisadesOperating,parseRelay,operationClock} from './resorts.js';
 import {parseRoseSnow,snowTime} from './snow.js';
@@ -141,22 +141,17 @@ export function shareHourlyRoseXML(fetchText){
  };
 }
 async function readRoseOperations(fetchText,source=OPS_ROSE,parse=parseRoseOperations){
- let body,attempts=0;
- for(;attempts<2;){
-  attempts++;
-  try{body=await fetchText(source);break}
-  catch(error){
-   if(attempts===2||roseRejected(error))return {id:'rose',source,unavailable:true,operationCheck:{state:'source-unavailable',checkedAt:new Date().toISOString(),attempts,...sourceTransportFailure(error)}};
-  }
- }
+ const {ok,text:body,checkedAt,observedAt,attempts,transportFailure,httpStatus}=await readRoseSourceReceipt(fetchText,source);
+ if(!ok)return {id:'rose',source,unavailable:true,operationCheck:{state:'source-unavailable',checkedAt,attempts,...(transportFailure?{transportFailure}:{}),...(httpStatus?{httpStatus}:{})}};
  // A returned bad report is a schema/availability issue, not another
- // transport attempt. Preserve the reason and actual check time.
+ // transport attempt. Preserve the original receipt time when parsed later.
  try{
   const report=parse(body);
   if(!report.issuedAt)throw Error('Missing official report time');
-  return {...report,operationCheck:{state:'report-read',checkedAt:report.observedAt,attempts}};
- }catch{return {id:'rose',source,unavailable:true,operationCheck:{state:'dated-report-unverified',checkedAt:new Date().toISOString(),attempts}}}
+  return {...report,observedAt,...(report.terrainListing?{terrainListing:{...report.terrainListing,checkedAt}}:{}),operationCheck:{state:'report-read',checkedAt,attempts}};
+ }catch{return {id:'rose',source,unavailable:true,operationCheck:{state:'dated-report-unverified',checkedAt,attempts}}}
 }
+
 async function fetchRoseOperations(fetchText){
  const [xml,page]=await Promise.all([readRoseOperations(fetchText),readRoseOperations(fetchText,OPS_ROSE_PAGE,parseRosePageOperations)]);
  const checks=[xml,page].map(r=>({source:r.source,issuedAt:r.issuedAt||null,...r.operationCheck}));
