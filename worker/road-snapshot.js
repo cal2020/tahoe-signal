@@ -1,6 +1,6 @@
 import {rwisReceipt} from './nevada-rwis.js';
 import {patrolReceipt} from './nevada-patrol.js';
-import {flagBulletinClocks,bulletinClockPrefix,reconcileCheckpointStatus,nvActiveEvents,nvPlannedEvents,nvUnverifiedPlans,nvPlanLabel,nvIncidentCoverage,nvHeadline,nvUnknown,nvStale,checkpointTime,checkpointPlace,mapFresh,checkpointsVerified,checkpointInRoadScope,scopeExcludedControl,checkpointReceipts,checkpointLineResolved} from './road-policy.js';
+import {splitCaltransNoticeLines,flagBulletinClocks,bulletinClockPrefix,reconcileCheckpointStatus,nvActiveEvents,nvPlannedEvents,nvUnverifiedPlans,nvPlanLabel,nvIncidentCoverage,nvHeadline,nvUnknown,nvStale,checkpointTime,checkpointPlace,mapFresh,checkpointsVerified,checkpointInRoadScope,scopeExcludedControl,checkpointReceipts,checkpointLineResolved} from './road-policy.js';
 import {pacificStamp} from './road-scope.js';
 import {nevadaObservation} from './observations.js';
 
@@ -81,7 +81,7 @@ export function coverageOnly(old,road){
  const id=road.id||road.road;
  const oldRows=old.report.split('\n'),newRows=road.report.split('\n');
  // A correction to the source-clock label alone is not another road event.
- const rawClockReport=report=>report.split('\n').map(line=>line.replaceAll(bulletinClockPrefix,'').replace(/^(Caltrans QuickMap · .+?) · Bulletin time conflict · transition unverified$/,'$1')).join('\n');
+ const rawClockReport=report=>splitCaltransNoticeLines(report.split('\n').map(line=>line.replaceAll(bulletinClockPrefix,'').replace(/^(Caltrans QuickMap · .+?) · Bulletin time conflict · transition unverified$/,'$1')).join('\n')).join('\n');
  if(old.status===road.status&&(old.report.includes(bulletinClockPrefix)||road.report.includes(bulletinClockPrefix))&&rawClockReport(old.report)===rawClockReport(road.report))return true;
 
  // When a pre-existing raw 511 event already contained both conflicting

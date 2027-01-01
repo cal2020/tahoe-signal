@@ -19,11 +19,27 @@ function bulletinClockCandidates(hour,month,day,year){
   return v.year===y&&v.month===mo&&v.day===d&&v.hour===h&&v.minute===m;
  });
 }
+// The publisher sometimes puts successive notices on adjacent HTML lines,
+// and earlier captures joined them into one string. A capitalized standalone
+// predicate after a complete notice starts a new assertion. Keep wrapped
+// predicates with their subject and keep planned reopening prose intact.
+function splitCaltransNoticeLines(report){
+ return String(report||'').split('\n').flatMap(line=>{
+  if(line.length>1500||line.includes(bulletinClockPrefix)||/^(?:CHP |NV 511 |Prior |Caltrans QuickMap · )/.test(line))return [line];
+  const parts=[];let start=0;
+  for(const m of line.matchAll(/\s+(?=(?:Is (?:reopened|closed)|Remains closed)\s+(?:from|at|to|between|northbound|southbound|eastbound|westbound|in both directions)\b)/g)){
+   const prefix=line.slice(start,m.index);
+   if(!/\b(?:is|are|remains?)\s+(?:closed|reopened|being held|required|reduced)|\bclosed (?:from|at|to|between)\b/i.test(prefix))continue;
+   parts.push(prefix.trimEnd());start=m.index+m[0].length;
+  }
+  parts.push(line.slice(start));return parts;
+ });
+}
 function flagBulletinClocks(report,...references){
  const valid=references.map(x=>typeof x==='number'?x:Date.parse(x)).filter(Number.isFinite);
  const reference=valid.length?Math.min(...valid):null;
  let conflict=false;
- const text=String(report||'').split('\n').map(line=>{
+ const text=splitCaltransNoticeLines(report).map(line=>{
   if(line.includes(bulletinClockPrefix)){conflict=true;return line}
   if(reference===null||/^(?:CHP |NV 511 |Prior incident |Caltrans QuickMap · )/.test(line))return line;
   for(const match of line.matchAll(/\b(?:at|as of|since|effective(?: at| as of)?)\s+(\d{3,4})\s*hrs?\s+on\s+(\d{1,2})\/(\d{1,2})\/(\d{4}|\d{2})\b/gi)){
@@ -267,4 +283,4 @@ function nvHeadline(group,failed){
  if(!reports.length)return {label:'Unknown',tone:'unavailable',attention:true};
  return {label:'Read report'+partial,tone:'report',attention:!!missing||!reports.every(t=>/^(?:dry|clear|normal)$/i.test(t))||group?.incidentsAt!==undefined&&!nvIncidentCoverage(group,failed).complete};
 }
-export {reconcileCheckpointStatus,nvActiveEvents,nvPlannedEvents,nvUnverifiedPlans,nvPlanLabel,nvIncidentCoverage,nvHeadline,nvUnknown,nvStale,checkpointTime,checkpointPlace,mapFresh,checkpointsVerified,checkpointInRoadScope,scopeExcludedControl,checkpointReceipts,checkpointLineResolved,retainCheckpointReceipts,flagBulletinClocks,bulletinClockPrefix};
+export {reconcileCheckpointStatus,splitCaltransNoticeLines,nvActiveEvents,nvPlannedEvents,nvUnverifiedPlans,nvPlanLabel,nvIncidentCoverage,nvHeadline,nvUnknown,nvStale,checkpointTime,checkpointPlace,mapFresh,checkpointsVerified,checkpointInRoadScope,scopeExcludedControl,checkpointReceipts,checkpointLineResolved,retainCheckpointReceipts,flagBulletinClocks,bulletinClockPrefix};
