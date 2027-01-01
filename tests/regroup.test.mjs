@@ -68,6 +68,7 @@ test('W17 Plan control selections and official schedule remain separate from an 
  assert.match(markup(),/Published cross-valley hours: 5:00 PM PT – 2:00 AM PT next day/);
  assert.match(markup(),/Entered outbound window does not fit.*Entered return window does not fit/);
  assert.match(markup(),/no vehicle, seat, wait, road passage or arrival is confirmed/);
+ assert.match(markup(),/not a daytime gondola replacement.*contact Palisades Tahoe for alternate transportation/);
  p.run("liftView.reports.alpine.lifts[0].status='Closed'");
  assert.equal((markup().match(/Not verified for both skiers/g)||[]).length,2);
  assert.match(markup(),/Base to Base Gondola \(to Palisades\) · closed/);
