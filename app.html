@@ -7039,7 +7039,7 @@ function wxOriginal(r){
  if(!r?.event?.id||r.event.currentConflict||r.event.originalConflict||r.event.startVerified!==true)return null;
  const entries=wxEntries(r);
  const original=entries.filter(x=>x.id===r.id&&x.key===wxGridKey(r)&&x.eventId===r.event.id&&wxNumber(x.original)&&Date.parse(x.issue)<=Date.parse(x.original.start)&&Date.parse(x.original.start)===Date.parse(r.event.originalStart||r.event.start)&&Date.parse(x.original.end)===Date.parse(r.event.originalEnd||r.event.end)).at(-1)||null;
- if(!original||r.originalGridRecovery?.some(x=>x.eventId===r.event.id&&x.state==='same-issue-conflict'&&Date.parse(x.issue)===Date.parse(original.issue)))return null;
+ if(!original||r.originalGridRecovery?.some(x=>x.eventId===r.event.id&&x.state==='same-issue-conflict'&&Date.parse(x.issue)<=Date.parse(original.issue)))return null;
  const variants=wxIssueWindowValues(entries,original.issue,original.original);
  return variants.length>1?{...original,original:{...original.original,disputed:true,variants}}:original;
 }

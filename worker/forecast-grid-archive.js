@@ -41,15 +41,16 @@ function openingGridOriginal(event){
 
 export function gridArchiveRead(db,scope,event){
  const v=openingGridOriginal(event);if(!v)return null;
- // An original that was already captured directly is immutable evidence;
- // do not replace its baseline with a retrospective earlier projection.
+ // If an original was already captured, inspect only earlier or same-issued
+ // raw evidence. A confirmed earlier direct retrieval can correct the baseline,
+ // while the later directly matched issue remains in the separate issue archive.
  // The maximum age at retrieval is 12h; an issue older than that before
  // the original warning was published cannot have a qualifying receipt.
  const original=scope+'original:'+[event.originalStart,event.originalEnd,event.id].join('|');
  return db.prepare(`SELECT payload,observed FROM evidence_cache WHERE cache_key>=? AND cache_key<?
-  AND NOT EXISTS (SELECT 1 FROM evidence_cache WHERE cache_key=?)
+  AND cache_key<coalesce(? || (SELECT json_extract(payload,'$.issue') FROM evidence_cache WHERE cache_key=?) || '~',?)
   ORDER BY cache_key LIMIT ${openingGridLimit}`)
-  .bind(scope+'raw:'+openingGridISO(v.sent-12*openingGridHour),scope+'raw:'+openingGridISO(v.start)+'~',original);
+  .bind(scope+'raw:'+openingGridISO(v.sent-12*openingGridHour),scope+'raw:'+openingGridISO(v.start)+'~',scope+'raw:',original,scope+'raw:'+openingGridISO(v.start)+'~');
 }
 
 function openingGridSnapshot(row,r,bounds,now){
