@@ -207,7 +207,7 @@ async function forecastArchive(db,brief){
  return true;
 }
 
-async function forecastReadPoints(db,fetchJSON,now,points,discussions){
+async function forecastReadPoints(db,fetchJSON,now,points,discussions,fetchText=null){
  // Keep a bounded copy of the newest usable quantitative grid per point.
  // Recompute windows with today's clock and current alerts, never old totals.
  const responses=new Map();
@@ -215,7 +215,7 @@ async function forecastReadPoints(db,fetchJSON,now,points,discussions){
   if(!responses.has(url))responses.set(url,Promise.resolve().then(()=>fetchJSON(url)));
   return responses.get(url);
  };
- const brief=await fetchStormBrief(read,now,points,discussions);
+ const brief=await fetchStormBrief(read,now,points,discussions,fetchText);
  try{
   brief.historyAvailable=await forecastArchive(db,brief);
   if(!brief.historyAvailable)return brief;
@@ -243,7 +243,7 @@ async function forecastReadPoints(db,fetchJSON,now,points,discussions){
    responses.set(r.source,{...await read(r.source),properties:saved.properties});
   }
   if(replaced.size){
-   const current=await fetchStormBrief(read,now,points,discussions);
+   const current=await fetchStormBrief(read,now,points,discussions,fetchText);
    for(const [i,r] of current.reports.entries()){
     r.history=brief.reports[i].history;
     if(replaced.has(r.id))r.olderResponseAt=replaced.get(r.id);
@@ -256,7 +256,7 @@ async function forecastReadPoints(db,fetchJSON,now,points,discussions){
 
 export async function fetchForecastBand(db,fetchJSON,band='upper',now=Date.now(),fetchText=null){
  const [result,sources]=await Promise.all([
-  forecastReadPoints(db,fetchJSON,now,forecastPoints(band),band==='upper'),
+  forecastReadPoints(db,fetchJSON,now,forecastPoints(band),band==='upper',fetchText),
   band==='upper'?stormSources(fetchJSON,fetchText,now):{}
  ]);
  return {...result,...sources,band,comparison:comparableSnowRanges(result.reports,now)};
@@ -281,7 +281,7 @@ function discussionComparison(current,prior){
  if(issue===oldIssue&&!same)return {...base,comparison:'same-clock-conflict',previousIssuedAt:prior.issuedAt,previousProductSource:prior.productSource,previousExcerpts:excerptFields(prior)};
  return {...base,comparison:issue===oldIssue?'same-issue':same?'new-issue-same-excerpts':'new-issue-revised-excerpts',previousIssuedAt:prior.issuedAt,previousProductSource:prior.productSource,...(!same?{previousExcerpts:excerptFields(prior)}:{})};
 }
-export async function captureForecastSweep(db,fetchJSON,now=Date.now(),slot=now){
+export async function captureForecastSweep(db,fetchJSON,now=Date.now(),slot=now,fetchText=null){
  const tick=Math.floor(slot/60000),band=forecastBands[tick%3];
  const point=forecastPoints(band)[Math.floor(tick/3)%SNOW_FORECAST_GRIDS.length];
  const checkedAt=new Date(now).toISOString(),key='forecast-sweep:'+point.id+':'+band;
@@ -290,7 +290,7 @@ export async function captureForecastSweep(db,fetchJSON,now=Date.now(),slot=now)
  const regional=office?stormDiscussion(office,fetchJSON,now):null;
  let result={id:point.id,band,issuedAt:null,events:0,state:'unavailable',gridState:'unavailable',warningState:'unavailable',pointState:'unavailable',pointIssuedAt:null,checkedAt};
  try{
-  const brief=await forecastReadPoints(db,fetchJSON,now,[point],false);
+  const brief=await forecastReadPoints(db,fetchJSON,now,[point],false,fetchText);
   const r=brief.reports[0];
   // A warning's geographic conflict is not a missing quantitative grid;
   // a current text forecast is not proof of an exact numeric snowfall range.
@@ -298,6 +298,7 @@ export async function captureForecastSweep(db,fetchJSON,now=Date.now(),slot=now)
   const warningState=r.alerts?.some(a=>a.scopeConflict)?'disputed':r.alertsUnavailable?'unavailable':'ok';
   const pointState=r.snowRanges.unavailable?'unavailable':'ok';
   result={...result,issuedAt:r.issuedAt||null,events:r.events.length,gridState,warningState,pointState,pointIssuedAt:r.snowRanges.issuedAt||null,
+   ...(r.textBulletinCheck?{textBulletinCheck:r.textBulletinCheck}:{}),
    ...(r.olderResponseAt?{olderResponseAt:r.olderResponseAt}:{}),
    state:gridState==='disputed'?'disputed':gridState==='unavailable'?'unavailable':[gridState,warningState,pointState].every(s=>s==='ok')?'ok':'partial'};
  }catch{}

@@ -237,7 +237,7 @@ const siteHandler={async fetch(request,env={},ctx){const backgroundRoadReports=(
    const receipt={},safe=fn=>Promise.resolve().then(fn).catch(()=>({state:'unavailable'}));
    const loadHourlyText=shareHourlyRoseXML(roseReportTransport((url,timeout)=>remote(url,false,timeout),7000));let liftPoll;const loadHourlyLifts=()=>liftPoll??=fetchLiftTerrain(loadHourlyText,readOfficialResortSource,receipts=>recordVailReceipts(managed.DB,receipts));
    [receipt.forecast,receipt.skiDay,receipt.resortHour]=await Promise.all([
-    safe(()=>captureForecastSweep(managed.DB,url=>remote(url,true,7000),Date.now(),scheduledSlot)),
+    safe(()=>captureForecastSweep(managed.DB,url=>remote(url,true,7000),Date.now(),scheduledSlot,url=>remote(url,false,7000))),
     safe(()=>captureSkiDay(managed.DB,loadHourlyLifts)),
     safe(()=>captureResortHour(managed.DB,()=>fetchSnowReports(loadHourlyText,readOfficialResortSource),loadHourlyLifts,Date.now(),Date.now,
      ()=>checkResortCameras(url=>remote(url,false,7000),url=>fetch(url,{headers:{Accept:'image/jpeg'},signal:AbortSignal.timeout(6000)})),

@@ -1,5 +1,6 @@
 import {skiOutlookGrid} from './ski-outlook.js';
 import {avalancheScopeConflict} from './nws-alert-scope.js';
+import {parseWinterBulletin,selectWinterBulletins,winterBulletinURL} from './nws-winter-bulletin.js';
 import {fetchCssl} from './cssl.js';
 import {fetchCocorahs} from './cocorahs.js';
 import {nwsRangeTime,publishedSnowRanges,sumPublishedSnowRanges} from './forecast-ranges.js';
@@ -147,7 +148,7 @@ function unresolvedZoneSnow(history,zone,now){
  }
  return unresolved;
 }
-async function stormAlerts(s,fetchJSON,now){
+async function stormAlerts(s,fetchJSON,now,fetchText=null){
  const point=s.lat+','+s.lon;
  const alertsSource='https://api.weather.gov/alerts/active?point='+point;
  const result={alertsSource,alerts:[],events:[],alertsUnavailable:false,event:null};
@@ -155,7 +156,7 @@ async function stormAlerts(s,fetchJSON,now){
  // exact official point zone and read its active list once. Only zone-based
  // snow alerts (no polygon) explicitly naming that zone may supplement the
  // point response; a polygon elsewhere in the zone cannot establish scope.
- let features=[],pointOK=false,zone=null,zoneSource=null;
+ let features=[],pointOK=false,zone=null,zoneSource=null,mappedZone=null,zoneHistory=[];
  const activeSnow=p=>p&&p.status==='Actual'&&!/^(?:Cancel|Error|Ack)$/.test(p.messageType)&&stormSnowEvent.test(p.event)&&nwsRangeTime(p.sent)<=now+300000&&nwsRangeTime(p.expires)>now&&(!Number.isFinite(nwsRangeTime(p.ends))||nwsRangeTime(p.ends)>now);
  try{const data=await fetchJSON(alertsSource);if(!Array.isArray(data?.features))throw Error('Bad alerts response');features=data.features;pointOK=true}catch{result.alertsUnavailable=true}
  if(!features.some(f=>activeSnow(f?.properties))){
@@ -163,6 +164,7 @@ async function stormAlerts(s,fetchJSON,now){
   try{
    const meta=await fetchJSON(pointSource),z=meta?.properties?.forecastZone,coords=meta?.geometry?.coordinates;
    if(meta?.geometry?.type!=='Point'||!Array.isArray(coords)||coords.length!==2||coords[0]!==s.lon||coords[1]!==s.lat||!/^https:\/\/api\.weather\.gov\/zones\/forecast\/[A-Z]{2}Z\d{3}$/.test(z??''))throw Error('Unverified point zone');
+   mappedZone=z;
    const code=z.split('/').at(-1),source='https://api.weather.gov/alerts/active?zone='+code,raw=await fetchJSON(source);
    if(!Array.isArray(raw?.features))throw Error('Invalid zone alerts');
    const sameZone=f=>f?.geometry===null&&Array.isArray(f.properties?.affectedZones)&&f.properties.affectedZones.includes(z);
@@ -178,6 +180,7 @@ async function stormAlerts(s,fetchJSON,now){
     const historySource='https://api.weather.gov/alerts?zone='+code+'&limit=40';
     try{
      const history=await fetchJSON(historySource),unresolved=unresolvedZoneSnow(history,z,now);
+     zoneHistory=history.features.filter(sameZone).map(f=>f.properties);
      result.zoneAlertCheck.historySource=historySource;
      if(unresolved.length){
       result.alertsUnavailable=true;
@@ -270,6 +273,41 @@ async function stormAlerts(s,fetchJSON,now){
     }
    }
   }catch{} // An unverified start still cannot receive a full-event total.
+ }
+ // Independently retrieve the latest official winter-weather text product.
+ // Its exact UGC zone must match the point metadata. A current text warning
+ // may constrain travel even when CAP is empty; it never clears other hazards.
+ if(!result.event&&mappedZone&&fetchText){
+  const code=mappedZone.split('/').at(-1);
+  const products=await Promise.all(['REV','STO'].map(async office=>{
+   try{const parsed=parseWinterBulletin(await fetchText(winterBulletinURL(office)),office,code,now);if(parsed)return {...parsed,retrievalSource:winterBulletinURL(office)}}catch{}
+   // The structured product endpoint can still work when the public HTML
+   // host fails. Validate the product's own issue clock against the text.
+   const retrievalSource='https://api.weather.gov/products/types/WSW/locations/'+office+'/latest';
+   try{
+    const raw=await fetchJSON(retrievalSource),parsed=parseWinterBulletin(raw?.productText,office,code,now);
+    return parsed&&raw.issuingOffice==='K'+office&&raw.productCode==='WSW'&&stormDate(raw.issuanceTime)===parsed.issuedAt?{...parsed,retrievalSource}:null;
+   }catch{return null}
+  }));
+  const {current,prior}=selectWinterBulletins(products,[...features.map(f=>f.properties),...zoneHistory],now);
+  result.textBulletinCheck={zone:code,checkedAt:stormISO(now),offices:products.filter(Boolean).map(p=>({office:p.office,issuedAt:p.issuedAt,source:winterBulletinURL(p.office),retrievalSource:p.retrievalSource})),state:current.length?'current-zone-bulletin':prior.length?'expired-zone-bulletin':'unverified'};
+  if(current.length||prior.length){
+   result.alertsUnavailable=true;
+   // Continuation text may lack an original onset. The check time is only a
+   // computation boundary for a remaining forecast, never a storm start.
+   for(const p of current){
+    const start=p.onset||stormISO(now);
+    if(Date.parse(start)>=Date.parse(p.ends))continue;
+    const entry={event:p.event,start,end:p.ends,source:p.source,sent:p.sent,expires:p.expires,id:p.id,startVerified:false,currentVerified:true,originalEnd:null,bulletinZone:code,bulletinOffice:p.office,reportedOnset:p.onset};
+    result.events.push(entry);
+    result.alerts.push({event:p.event,onset:p.onset,ends:p.ends,sent:p.sent,expires:p.expires,source:p.source,description:p.description,area:code,operationalId:p.id,startVerified:false,currentVerified:true,bulletinZone:code,bulletinOffice:p.office,mixedBulletin:p.mixed});
+   }
+   result.event=result.events[0]||null;
+   if(!result.event&&prior.length){
+    const seen=new Set((result.priorSnowWarnings||[]).map(p=>p.source+'|'+p.sent+'|'+p.ends));
+    result.priorSnowWarnings=[...(result.priorSnowWarnings||[]),...prior.filter(p=>!seen.has(p.source+'|'+p.sent+'|'+p.ends)).map(p=>({event:p.event,source:p.source,sent:p.sent,expires:p.expires,ends:p.ends,zone:mappedZone,bulletinOffice:p.office}))];
+   }
+  }
  }
  return result;
 }
@@ -370,15 +408,16 @@ function stormCondition(metric,scale,now){
  return {start:stormISO(start),end:stormISO(end),value:Math.round(value*multiplier)};
 }
 
-export async function fetchStormBrief(fetchJSON,now=Date.now(),locations=SNOW_FORECAST_GRIDS,includeDiscussions=true){
- const grids=new Map();
+export async function fetchStormBrief(fetchJSON,now=Date.now(),locations=SNOW_FORECAST_GRIDS,includeDiscussions=true,fetchText=null){
+ const grids=new Map(),bulletins=new Map();
+ const readBulletin=fetchText?url=>{if(!bulletins.has(url))bulletins.set(url,Promise.resolve().then(()=>fetchText(url)));return bulletins.get(url)}:null;
  const [reports,discussions]=await Promise.all([
   Promise.all(locations.map(async s=>{
    const source='https://api.weather.gov/gridpoints/'+s.office+'/'+s.x+','+s.y;
    const pointSource='https://forecast.weather.gov/MapClick.php?lat='+s.lat+'&lon='+s.lon;
    const [rawFeature,alerts,pointFeature]=await Promise.all([
     Promise.resolve().then(()=>fetchJSON(source)).catch(()=>null),
-    stormAlerts(s,fetchJSON,now),
+    stormAlerts(s,fetchJSON,now,readBulletin),
     Promise.resolve().then(()=>fetchJSON(source+'/forecast')).catch(()=>null)
    ]);
    const raw=rawFeature?.properties,point=pointFeature?.properties;
@@ -394,7 +433,7 @@ export async function fetchStormBrief(fetchJSON,now=Date.now(),locations=SNOW_FO
    // A last stated end is a historical forecast cutoff, NOT an active
    // warning. A fresh grid may still describe snow through that cutoff.
    const prior=alerts.priorSnowWarnings||[],ends=new Set(prior.map(x=>x.ends));
-   const historicalEnd=prior.length&&ends.size===1&&prior.every(x=>/^https:\/\/api\.weather\.gov\/alerts\/urn:oid:[\w.-]+$/.test(x.source))?prior[0].ends:null;
+   const historicalEnd=prior.length&&ends.size===1&&prior.every(x=>/^https:\/\/api\.weather\.gov\/alerts\/urn:oid:[\w.-]+$/.test(x.source)||['REV','STO'].includes(x.bulletinOffice)&&x.source===winterBulletinURL(x.bulletinOffice)&&x.zone?.endsWith('/'+alerts.textBulletinCheck?.zone))?prior[0].ends:null;
    const historical=!alerts.event&&historicalEnd?stormWindows(p,{start:stormISO(now),end:historicalEnd,startVerified:false},now):null;
    const priorProjection=historical?{end:historicalEnd,sources:prior.map(x=>x.source),remaining:historical.remaining,remainingComplete:historical.remainingComplete,currentStatus:'unverified'}:null;
    const events=alerts.events.map(event=>{
