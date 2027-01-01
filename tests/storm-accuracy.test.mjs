@@ -268,9 +268,10 @@ test('catch-up writes are bounded and remaining real measurements are retried wi
  const insert=db.sql.prepare('INSERT OR IGNORE INTO storm_forecast_skill(station,point,valid_start,valid_end,lead,issued,grid_issued,captured,pop,qpf,lat,lon,elevation) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)');
  for(let i=3;i<=12;i++)for(const lead of [1,3,6,12,24,48])insert.run('KVCB','Vacaville',now+(i-1)*hour,now+i*hour,lead,now-10000,now-10000,now,.5,.1,p.lat,p.lon,p.elevationFt);
  const features=Array.from({length:11},(_,i)=>gauge(now+(i+2)*hour,2.54));
- const first=await verifyDueStormForecastSkill(db,async()=>({features}),later);
+ const bounded=async url=>{const p=new URL(url).searchParams;return {features:features.filter(f=>Date.parse(f.properties.timestamp)>=Date.parse(p.get('start'))&&Date.parse(f.properties.timestamp)<=Date.parse(p.get('end')))}};
+ const first=await verifyDueStormForecastSkill(db,bounded,later);
  assert.equal(first.matched,24);
- const second=await verifyDueStormForecastSkill(db,async()=>({features}),later+13*60000);
+ const second=await verifyDueStormForecastSkill(db,bounded,later+13*60000);
  assert.equal(second.matched,24);assert.ok(second.due<first.due);
  const report=await readStormForecastSkill(db,later+13*60000);
  assert.equal(report.leads.reduce((n,x)=>n+x.matched,0),48);

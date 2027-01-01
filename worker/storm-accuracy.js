@@ -64,42 +64,63 @@ export async function captureStormForecastSkill(db,point,read,now=Date.now()){
  await db.batch([db.prepare("UPDATE storm_forecast_skill SET state='missing' WHERE station=? AND state='pending' AND valid_end<?").bind(station,now-48*skillHour),db.prepare("DELETE FROM storm_forecast_skill WHERE station=? AND valid_end<?").bind(station,now-45*skillDay),db.prepare("DELETE FROM storm_gauge_receipt WHERE station=? AND valid_start<?").bind(station,now-45*skillDay-skillHour)]);
  return {state:'ok',station,forecasts:forecasts.length,matched};
 }
-// Match due observations independently of capturing another fresh forecast.
-// An invalid or conflicting primary measurement must not be overridden by a fallback.
-function primaryBlocksFallback(features,p){
+// NWS pagination links can contain only a cursor, dropping the initial
+// start/end filter. Reattach the original documented query bounds on every
+// page. Never declare partial/off-host/circular data complete.
+export async function loadNWSStormGaugeWindow(station,from,to,read){
+ if(!Object.values(stormSkillStations).includes(station)||![from,to].every(Number.isFinite)||from>to||to-from>49*skillHour)return {state:'source-unavailable',complete:false,features:[],pages:[]};
+ const endpoint='https://api.weather.gov/stations/'+station+'/observations',params={start:new Date(from).toISOString(),end:new Date(to).toISOString(),limit:'500'};
+ let url=endpoint+'?'+new URLSearchParams(params),complete=false,state='source-unavailable';
+ const source=url,features=[],seen=new Set(),pages=[];
+ try{for(let i=0;i<3;i++){
+  if(seen.has(url)){state='source-incomplete';break}seen.add(url);
+  const page=await read(url);
+  if(!Array.isArray(page?.features)||page.features.length>500){state=state==='source-incomplete'||features.length?'source-incomplete':'source-unavailable';break}
+  pages.push({url,rows:page.features.length});
+  features.push(...page.features);
+  // An unbounded/malformed reply is not evidence of complete coverage.
+  if(page.features.some(f=>{const t=Date.parse(f?.properties?.timestamp);return !Number.isFinite(t)||t<from||t>to||f?.properties?.station?.split('/').at(-1)!==station})){state='source-incomplete';break}
+  if(!page.pagination?.next){complete=true;state='complete';break}
+  state='source-incomplete';
+  const next=new URL(page.pagination.next,endpoint),cursor=next.searchParams.get('cursor');
+  if(next.origin!=='https://api.weather.gov'||next.pathname!==new URL(endpoint).pathname||next.username||next.password||next.hash||!cursor||cursor.length>4096||next.searchParams.getAll('cursor').length!==1)break;
+  url=endpoint+'?'+new URLSearchParams({...params,cursor});
+ }}catch{state=state==='source-incomplete'||features.length?'source-incomplete':'source-unavailable'}
+ return {state,complete,source,features,pages};
+}
+// A null amount with quality Z means no quality check was applied, not a
+// rejected measurement. NOAA MADIS surface QC notes:
+// https://madis.ncep.noaa.gov/madis_sfc_qc_notes.shtml
+// Never accept a non-null unqualified value or a null explicitly rejected or
+// questioned value. Require the two alternate distributors as before.
+export function primaryBlocksFallback(features,p){
  return features.some(row=>{
   const f=row?.properties;if(typeof f?.station!=='string'||f.station.split('/').at(-1)!==p.station)return false;
   const t=Date.parse(f.timestamp);if(!Number.isFinite(t))return true;
   if(Math.abs(t-p.valid_end)>10*60000)return false;
   const q=f.precipitationLastHour;
-  return q?.value!=null||q?.qualityControl&&!['V','C'].includes(q.qualityControl);
+  return q?.value!=null||q?.qualityControl&&!['V','C','Z'].includes(q.qualityControl);
+ });
+}
+export function primaryRawDisagrees(features,p,m){
+ const clean=s=>typeof s==='string'?s.trim().replace(/^METAR\s+/,'').replace(/=$/,'').trim().replace(/\s+/g,' '):'';
+ return features.some(row=>{
+  const f=row?.properties;
+  if(f?.station?.split('/').at(-1)!==p.station||Date.parse(f.timestamp)!==m.at)return false;
+  const raw=clean(f.rawMessage);return raw&&raw!==m.archive.raw;
  });
 }
 async function scoreStormStation(db,station,read,now,readAlternateText){
  const pending=(await db.prepare("SELECT * FROM storm_forecast_skill WHERE station=? AND state='pending' AND valid_end<=? AND valid_end>=? ORDER BY valid_end,lead LIMIT 294").bind(station,now-10*60000,now-48*skillHour).all()).results||[];
  // Existing hourly point sweeps also recheck alternate matches when the primary
  // distribution later becomes available. A disagreement withdraws that score.
- const rechecking=(await db.prepare("SELECT f.*,r.primary_state AS receipt_primary_state FROM storm_forecast_skill f JOIN storm_gauge_receipt r ON r.station=f.station AND r.valid_start=f.valid_start AND r.lead=f.lead WHERE f.station=? AND f.state='matched' AND r.source='iem-awc' AND (r.primary_state IS NULL OR r.primary_state='agrees') AND f.valid_end>=? ORDER BY f.valid_end,f.lead LIMIT 294").bind(station,now-48*skillHour).all()).results||[];
+ const rechecking=(await db.prepare("SELECT f.*,r.primary_state AS receipt_primary_state,r.payload AS receipt_payload FROM storm_forecast_skill f JOIN storm_gauge_receipt r ON r.station=f.station AND r.valid_start=f.valid_start AND r.lead=f.lead WHERE f.station=? AND f.state='matched' AND r.source='iem-awc' AND (r.primary_state IS NULL OR r.primary_state='agrees') AND f.valid_end>=? ORDER BY f.valid_end,f.lead LIMIT 294").bind(station,now-48*skillHour).all()).results||[];
  const all=[...pending,...rechecking];
  let matched=0,state='not-due',alternateState=null,alternateMatched=0,primaryCorroborated=0,primaryDisputed=0,alternateCheck=null;
  if(all.length){
   const from=Math.min(...all.map(p=>p.valid_end))-10*60000,to=Math.min(now,Math.max(...all.map(p=>p.valid_end))+10*60000);
-  const endpoint='https://api.weather.gov/stations/'+station+'/observations',first=endpoint+'?'+new URLSearchParams({start:new Date(from).toISOString(),end:new Date(to).toISOString(),limit:'500'});
-  const features=[];let url=first,complete=false,seen=new Set();
-  state='source-unavailable';
-  // Bound retrieval (three official same-station pages); a partial or
-  // circular result cannot establish that no conflicting reading exists.
-  try{for(let i=0;i<3;i++){
-   if(seen.has(url)){state='source-incomplete';break}seen.add(url);
-   const page=await read(url);
-   if(!Array.isArray(page?.features)){state=state==='source-incomplete'||features.length?'source-incomplete':'source-unavailable';break}
-   features.push(...page.features);
-   if(!page.pagination?.next){complete=true;break}
-   state='source-incomplete';
-   const next=new URL(page.pagination.next,endpoint);
-   if(next.origin!=='https://api.weather.gov'||next.pathname!==new URL(endpoint).pathname||next.username||next.password||next.hash)break;
-   url=next.href;
-  }}catch{state=state==='source-incomplete'||features.length?'source-incomplete':'source-unavailable'}
+  const primary=await loadNWSStormGaugeWindow(station,from,to,read),{features,complete}=primary;
+  state=primary.state;
   const matches=complete?pending.flatMap(p=>{const m=matchStormGauge(features,p);return m?[{p,m,source:'nws'}]:[]}):[];
   const primaryKeys=new Set(matches.map(({p})=>p.valid_start+':'+p.lead));
   // A genuinely missing primary reading may be recovered only via the
@@ -122,7 +143,7 @@ async function scoreStormStation(db,station,read,now,readAlternateText){
      alternateCheck={sources:alt.sources,sourceStatus:alt.sourceStatus};
      alternateState=Object.values(alt.sourceStatus||{}).some(x=>x.status===429)?'rate-limited':alt.state;
      if(alt.state==='available'){
-      for(const p of candidates){const m=matchAlternateStormGauge(alt.archive,alt.aviation,p);if(m)matches.push({p,m,source:'iem-awc',receipt:{source:'iem-awc',sources:alt.sources,sourceStatus:alt.sourceStatus,checkedAt:new Date(now).toISOString(),primaryState:complete?'no-usable-observation':state,archive:m.archive,aviation:m.aviation,sharedInstrument:true}})}
+      for(const p of candidates){const m=matchAlternateStormGauge(alt.archive,alt.aviation,p);if(m&&!primaryRawDisagrees(features,p,m))matches.push({p,m,source:'iem-awc',receipt:{source:'iem-awc',sources:alt.sources,sourceStatus:alt.sourceStatus,checkedAt:new Date(now).toISOString(),primaryState:complete?'no-usable-observation':state,primaryPages:primary.pages,archive:m.archive,aviation:m.aviation,sharedInstrument:true}})}
       alternateState=matches.some(x=>x.source==='iem-awc')?'candidate':'no-usable-observation';
      }
     }
@@ -153,6 +174,10 @@ async function scoreStormStation(db,station,read,now,readAlternateText){
     // Equally close divergent reports are themselves a dispute. Preserve no
     // arbitrary measurement if the primary endpoint cannot resolve them.
     if(individual.length>1&&individual.some(x=>x.delta===individual[0].delta&&Math.abs(x.amount-individual[0].amount)>1e-8))return [{p,m:{amount:null,at:null},agrees:false}];
+    // A later explicit primary rejection or discrepant raw routine report also
+    // withdraws the alternate receipt. A genuinely missing field alone does not.
+    const receipt=JSON.parse(p.receipt_payload);
+    if(primaryBlocksFallback(features,p)||primaryRawDisagrees(features,p,{at:p.actual_at,archive:receipt.archive}))return [{p,m:{amount:null,at:null},agrees:false}];
     return [];
    }).slice(0,24);
    if(comparisons.length){
