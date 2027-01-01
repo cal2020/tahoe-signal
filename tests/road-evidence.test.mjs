@@ -971,6 +971,63 @@ test('alternate pavement transient recovery preserves failed and successful rece
   assert.equal(d.coverage.current,0);
  }
 });
+test('IEM refusal pauses both pavement distributions across retries and subsequent sweeps, without pausing MADIS',async()=>{
+ const header='station,obtime,tmpf,tfs0,tfs0_text,tfs1,tfs1_text,tfs2,tfs2_text,tfs3,tfs3_text';
+ for(const deniedKind of ['current','archive']){
+  let clock=now,recovered=false;const guard=createPavementSourceCooldown(()=>clock),calls={current:0,archive:0,madis:0};
+  const read=async kind=>{
+   calls[kind]++;
+   if(kind==='madis')return madisHTML(madisRow('CD043','12/29/2026','02:01'));
+   if(recovered)return kind==='current'?{data:[]}:header;
+   const error=Error('Source returned '+(kind===deniedKind?429:503));
+   if(kind===deniedKind)error.retryAfter='7200';
+   throw error;
+  };
+  const json=async url=>{if(url.includes('/api/1/currents.json'))return read('current');throw Error('direct unavailable')};
+  const txt=async url=>{if(url.includes('/cgi-bin/request/rwis.py'))return read('archive');if(url.includes('madis-data'))return read('madis');throw Error('direct unavailable')};
+  const first=await fetchRoadPavement(json,txt,null,clock,CA_PAVEMENT_ROSTER,guard);
+  assert.deepEqual(calls,{current:1,archive:1,madis:1});
+  const denied=deniedKind==='current'?first.currentMirror:first.backup;
+  const other=deniedKind==='current'?first.backup:first.currentMirror;
+  assert.equal(denied.checks[0].httpStatus,429);
+  assert.equal(denied.checks[0].retryAt,new Date(now+7200000).toISOString());
+  assert.deepEqual(other.checks.map(c=>c.httpStatus),[503,429]);
+  const suppressed=other.checks[1];
+  assert.equal(suppressed.requested,false);
+  assert.equal(suppressed.deniedSource,denied.checks[0].url);
+  assert.equal(suppressed.checkedAt,denied.checks[0].checkedAt);
+  assert.equal(first.madis.unavailable,false);
+  clock=now+7199999;
+  const second=await fetchRoadPavement(json,txt,null,clock,CA_PAVEMENT_ROSTER,guard);
+  assert.deepEqual(calls,{current:1,archive:1,madis:2});
+  for(const feed of [second.currentMirror,second.backup]){
+   assert.equal(feed.unavailable,true);assert.equal(feed.checks.length,1);
+   assert.equal(feed.checks[0].requested,false);
+   assert.equal(feed.checks[0].checkedAt,denied.checks[0].checkedAt);
+  }
+  assert.equal(second.coverage.current,0);
+  clock++;recovered=true;
+  const after=await fetchRoadPavement(json,txt,null,clock,CA_PAVEMENT_ROSTER,guard);
+  assert.equal(calls.current,2);assert.ok(calls.archive>1);assert.equal(calls.madis,3);
+  assert.equal(after.currentMirror.unavailable,false);assert.equal(after.backup.unavailable,false);
+  assert.equal(after.coverage.current,0);
+ }
+});
+test('NOAA MADIS refusal pauses its own pavement reads without suppressing IEM',async()=>{
+ let clock=now;const guard=createPavementSourceCooldown(()=>clock),calls={iem:0,madis:0};
+ const header='station,obtime,tmpf,tfs0,tfs0_text,tfs1,tfs1_text,tfs2,tfs2_text,tfs3,tfs3_text';
+ const json=async url=>{if(url.includes('/api/1/currents.json')){calls.iem++;return {data:[]}}throw Error('direct unavailable')};
+ const txt=async url=>{if(url.includes('/cgi-bin/request/rwis.py')){calls.iem++;return header}if(url.includes('madis-data')){calls.madis++;throw Error('HTTP 403')}throw Error('direct unavailable')};
+ const first=await fetchRoadPavement(json,txt,null,clock,CA_PAVEMENT_ROSTER,guard);
+ const iemCalls=calls.iem;clock+=60000;
+ const second=await fetchRoadPavement(json,txt,null,clock,CA_PAVEMENT_ROSTER,guard);
+ assert.equal(calls.madis,1);assert.ok(calls.iem>iemCalls);
+ assert.equal(second.currentMirror.unavailable,false);assert.equal(second.backup.unavailable,false);
+ assert.equal(second.madis.unavailable,true);assert.equal(second.madis.checks[0].requested,false);
+ assert.equal(second.madis.checks[0].httpStatus,403);
+ assert.equal(second.madis.checks[0].checkedAt,first.madis.checks[0].checkedAt);
+ assert.equal(second.coverage.current,0);
+});
 test('browser pavement fallback honors server denial or throttle rather than retrying via another route',async()=>{
  const p=page({now:new Date(now).toISOString()});await p.settle();
  for(const status of [401,403,429,451]){
