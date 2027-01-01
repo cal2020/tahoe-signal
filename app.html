@@ -473,6 +473,13 @@ html{scroll-padding-top:145px}
 }
 .wx-table.wx-scorecard td:last-child:before,.wx-table.wx-daycards td:last-child:before{display:none}
 /* Optional side-by-side report: same cells and evidence as the default resort cards. */
+.wx-road-gap-details{border:1px solid #dce7dc;border-radius:10px;margin:12px 0;padding:0 10px;min-width:0}
+.wx-road-gap-details>summary{min-height:44px;padding:10px 0;cursor:pointer;color:#28573e;font-weight:650}
+.wx-road-gap-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:8px;margin:10px 0}
+.wx-road-gap-grid>article{padding:10px;border:1px solid #dce7dc;border-radius:8px;background:#fafcf9;min-width:0;overflow-wrap:anywhere}
+.wx-road-gap-grid small{display:block;line-height:1.4;font-size:.875rem}
+.wx-road-gap-reason{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:3px 8px;border-top:1px solid #e0e9e3;padding:8px 0;align-items:start;font-size:.9rem}
+.wx-road-gap-reason small{grid-column:1/-1;margin:0}
 .wx-report-controls{display:flex;flex-wrap:wrap;gap:0 20px;align-items:center}
 .wx-report-controls .wx-report-filter{max-width:100%}
 .wx-compare-help{font-size:.875rem;color:#40594e;margin:6px 0;line-height:1.4}
@@ -9048,6 +9055,18 @@ function wxHourlyCheckpointComparison(r,age){
  const count=rows.filter(v=>age&&v.state==='compared').length,changes=rows.reduce((n,v)=>n+(Number.isSafeInteger(v.changes)?v.changes:0),0);
  return '<details class="wx-note"><summary>Caltrans checkpoint comparison · '+count+'/6 corridors compared'+(changes?' · '+changes+' recorded control '+(changes===1?'change':'changes'):count===6?' · no listed control changes':' · incomplete')+'</summary>'+wxSmall('Checkpoint evidence is separate from CHP, highway bulletins and Nevada 511. A changed control applies to that checkpoint, not the whole road; missing listings are not releases.')+rows.map(v=>'<div><strong>'+esc(names[v.road])+'</strong>'+wxSmall((age&&v.state==='compared'?'Listings compared':'Comparison incomplete')+' · '+(v.matched||0)+' matched checkpoint IDs'+(v.checkedAt?' · checked '+dateTime(v.checkedAt):'')+(v.conflicts?' · '+v.conflicts+' conflicting or backdated comparisons':'')+(v.truncated?' · additional changes omitted':''))+(v.events||[]).map(e=>'<div>'+esc(e.place)+' · '+esc(e.from)+' → '+esc(e.to)+wxSmall('Official checkpoint issue '+dateTime(e.issueAt)+' · observed '+dateTime(e.observedAt))+'</div>').join('')+'</div>').join('')+wxLink('https://quickmap.dot.ca.gov/','Official Caltrans QuickMap')+'</details>';
 }
+function wxHourlyRoadGaps(r,rows,names){
+ const labels={'poll-unverified':'Archived poll unverified','route-evidence-missing':'Route evidence not archived','nv-restrictions':'Nevada 511 restrictions unverified','nv-incidents':'Nevada 511 incidents unverified','ca-bulletin':'Caltrans highway bulletin unverified','ca-checkpoints':'Caltrans checkpoints unverified','chp-incidents':'CHP incident coverage unverified','restriction-conflict':'Conflicting restriction reports','route-unavailable':'Combined route report unavailable','unresolved-restriction':'Unresolved restriction or incomplete coverage','coverage-not-verified':'Coverage not verified'};
+ const valid=v=>Number.isSafeInteger(v.gapChecks)&&v.gapChecks>=0&&v.gapChecks<=r.checkCount&&Array.isArray(v.gaps)&&v.gaps.length<=Object.keys(labels).length&&new Set(v.gaps.map(g=>g?.reason)).size===v.gaps.length&&v.gaps.every(g=>!!g&&Object.hasOwn(labels,g.reason)&&Number.isSafeInteger(g.checks)&&g.checks>0&&g.checks<=v.gapChecks&&Number.isFinite(Date.parse(g.lastAt))&&Date.parse(g.lastAt)>=Date.parse(r.from)&&Date.parse(g.lastAt)<=Date.parse(r.through))&&(v.gapChecks===0?v.gaps.length===0:v.gaps.length>0);
+ const missing=rows.filter(v=>v.state!=='compared'),recorded=missing.filter(valid);
+ if(!missing.length)return '';
+ if(!recorded.length)return wxSmall('Individual hourly source-gap reasons were not archived for this comparison.');
+ return '<details class="wx-road-gap-details"><summary>Why these corridor comparisons are incomplete</summary>'+
+  (r.pollContinuity==='unverified'?wxSmall('Archived poll continuity unverified · some intervals or checks may be missing.','wx-older'):'')+
+  wxSmall('These counts describe the archived hour, not the current road status. Several sources can be missing in the same check.')+
+  '<div class="wx-road-gap-grid">'+missing.map(v=>'<article><strong>'+esc(names[v.road])+'</strong>'+
+   (valid(v)?wxSmall(v.gapChecks+'/'+r.checkCount+' archived checks with a route coverage gap')+(v.gaps.length?v.gaps.map(g=>'<div class="wx-road-gap-reason"><span>'+esc(labels[g.reason])+'</span><b>'+g.checks+'/'+r.checkCount+'</b>'+wxSmall('Last recorded '+dateTime(g.lastAt))+'</div>').join(''):wxSmall('Individual checks covered; continuous comparison not verified.')):wxSmall('Source-gap detail unavailable for this archive.'))+'</article>').join('')+'</div></details>';
+}
 function wxHourlyRoadHistory(h,age){
  const r=h?.roadHistory;
  if(!r)return wxSmall('Hourly road comparison not recorded. Recent background checks are not an hourly comparison.');
@@ -9066,7 +9085,7 @@ function wxHourlyRoadHistory(h,age){
   ordered.map(e=>'<div><strong>'+esc(names[e.road])+' · '+esc(dateTime(e.observedAt))+'</strong>'+wxSmall((status[e.from]||'unverified')+' → '+(status[e.to]||'unverified')+(rows.find(v=>v.road===e.road)?.state!=='compared'?' · coverage incomplete':''))+
    (e.added||[]).map(t=>'<div>'+chpIncidentView(humanCheckpointLine(t))+'</div>').join('')+(e.removed?.length?'<details><summary>Previously listed ('+esc(String(e.removedCount??e.removed.length))+') · clearance not confirmed</summary>'+e.removed.map(t=>'<div>'+chpIncidentView(humanCheckpointLine(t))+'</div>').join('')+'</details>':'')+
    (e.addedCount>(e.added||[]).length?wxSmall('Additional changed lines omitted; see Activity log.'):'')+(e.source?wxLink(e.source,'Official source'):'')+'</div>').join('')+
-  wxSmall('Archived scoped Caltrans, CHP and Nevada 511 reports, not a route-clearance guarantee. Observation times are when the app captured each change.')+'</details>'+wxHourlyCheckpointComparison(r,age)+wxHourlyOutboundChp(r,age);
+  wxHourlyRoadGaps(r,rows,names)+wxSmall('Archived scoped Caltrans, CHP and Nevada 511 reports, not a route-clearance guarantee. Observation times are when the app captured each change.')+'</details>'+wxHourlyCheckpointComparison(r,age)+wxHourlyOutboundChp(r,age);
 }
 function wxHourlyRoadSigns(h,age){
  const routes=['I-80','US-50','SR-431','SR-207','SR-28','I-580','SR-88'];

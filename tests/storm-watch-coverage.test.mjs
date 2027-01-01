@@ -193,3 +193,14 @@ test('independent receipt audit preserves bounded warning failure and retry evid
  assert.deepEqual(f.warningCheck,{reasons:['point-listing-unverified','active-warning-access-refused'],point:{state:'unavailable',attempts:[{state:'unavailable',transportFailure:'http-status',httpStatus:403}]},zone:null});
  assert.doesNotMatch(JSON.stringify(d),/private text/);
 });
+
+test('hourly source gap diagnostics remain bounded archived evidence and cannot certify a partial corridor',()=>{
+ const r=receipt(),h=r.hourly.roadHistory;
+ h.pollContinuity='verified';const row=h.rows.find(v=>v.road==='80');
+ row.state='unverified';row.gapChecks=1;row.gaps=[{reason:'chp-incidents',checks:1,lastAt:h.through}];
+ let d=stormWatchReceiptCoverage(r,now);
+ assert.equal(d.status,'receipt-coverage-incomplete');assert.equal(d.hourlyRoads.pollContinuity,'verified');
+ assert.deepEqual(d.hourlyRoads.rows.find(v=>v.road==='80').gaps,[{reason:'chp-incidents',checks:1,lastAt:new Date(h.through).toISOString()}]);
+ row.state='compared';d=stormWatchReceiptCoverage(r,now);assert.equal(d.hourlyRoads.rows.find(v=>v.road==='80').state,'unverified');
+ row.gaps[0].reason='private-field';d=stormWatchReceiptCoverage(r,now);assert.equal(d.hourlyRoads.rows.find(v=>v.road==='80').state,'unverified');assert.equal(d.hourlyRoads.rows.find(v=>v.road==='80').gaps,undefined);
+});
