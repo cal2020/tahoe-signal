@@ -147,8 +147,11 @@ export async function checkLivePavementAgreement({fetcher=fetch,origin=HOST,now}
  // application selected that source; never fetch arbitrary app-provided URLs.
  const clock=now??Date.now(),buckets=new Set(Array.from({length:7},(_,i)=>new Date(clock+(1-i)*60000).toISOString().slice(0,16).replace(/[-T:]/g,'')));
  const urls=[...new Set(list(app?.points).map(p=>p.source).filter(u=>typeof u==='string'&&u.startsWith(ROOT+'json?t=')&&buckets.has(u.slice((ROOT+'json?t=').length))))];
- feeds.push(...await Promise.all(urls.slice(0,2).map(url=>source(url,'json'))));
- return {...comparePavement(app,feeds,now??Date.now()),sources:feeds.map(f=>({format:f.format,url:f.url,available:!f.failed,sourceRows:f.rows.length,checkedAt:f.checkedAt,state:f.state,...(f.transportFailure?{transportFailure:f.transportFailure}:{}),...(f.httpStatus?{httpStatus:f.httpStatus}:{})}))};
+ const denied=feeds.find(f=>[401,403,429,451].includes(f.httpStatus));
+ // A known denial covers the official publisher, not merely the first URL.
+ // Never chase an app-selected minute representation after access is denied.
+ if(!denied)feeds.push(...await Promise.all(urls.slice(0,2).map(url=>source(url,'json'))));
+ return {...(denied?{directAccessBlocked:{host:'cwwp2.dot.ca.gov',httpStatus:denied.httpStatus,checkedAt:denied.checkedAt}}:{}),...comparePavement(app,feeds,now??Date.now()),sources:feeds.map(f=>({format:f.format,url:f.url,available:!f.failed,sourceRows:f.rows.length,checkedAt:f.checkedAt,state:f.state,...(f.transportFailure?{transportFailure:f.transportFailure}:{}),...(f.httpStatus?{httpStatus:f.httpStatus}:{})}))};
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
  try{const result=await checkLivePavementAgreement();console.log(JSON.stringify(result));if(result.status!=='pavement-coverage-verified')process.exitCode=1}

@@ -2593,7 +2593,8 @@ function renderPavementEvidence(){
  const data=geoMap.pavement,rows=data?.points||[],failed=geoMap.pavementFailed,recent=r=>!failed&&mapFresh(data?.retrievedAt,30)&&mapFresh(r.observedAt,30)&&!r.stale;
  const valid=rows.filter(r=>recent(r)&&!r.unavailable&&r.conditions?.length);
  const inventory=data?.directInventory;
- const listing=inventory&&!failed?'<p class="more">Direct Caltrans listings (in-service corridor records): '+esc(inventory.listed)+' distinct stations returned; '+esc(inventory.expectedListed)+' of '+esc(inventory.expected)+' baseline stations listed'+(inventory.expected>inventory.expectedListed?' · '+esc(inventory.expected-inventory.expectedListed)+' baseline station'+(inventory.expected-inventory.expectedListed===1?'':'s')+' not returned':'')+(inventory.unavailableDistricts?.length?' · Source unavailable in district '+esc(inventory.unavailableDistricts.join(', ')):'')+'. Stations not counted here may be absent from the listings or reported out of service. This does not establish that a station has been removed.</p>':'';
+ const access=data?.directSourceAccess,accessNotice=!failed&&[401,403,429,451].includes(access?.httpStatus)&&Number.isFinite(Date.parse(access?.retryAt))?'<p class="notice">Caltrans source access paused (HTTP '+esc(access.httpStatus)+'). No direct follow-up requests before '+esc(dateTime(access.retryAt))+'. Unobserved pavement remains unknown.</p>':'';
+ const listing=inventory&&!failed?'<p class="more">Direct Caltrans listings (in-service corridor records): '+esc(inventory.listed)+' distinct stations returned; '+esc(inventory.expectedListed)+' of '+esc(inventory.expected)+' baseline stations listed'+(inventory.expected>inventory.expectedListed?' · '+esc(inventory.expected-inventory.expectedListed)+' baseline station'+(inventory.expected-inventory.expectedListed===1?'':'s')+' not returned':'')+(inventory.unavailableDistricts?.length?' · Source unavailable in district '+esc(inventory.unavailableDistricts.join(', ')):'')+(inventory.unavailableDistricts?.length?'. Inventory incomplete; an unread district cannot establish which stations are absent. Other stations may be absent from a readable listing or reported out of service.':'. Stations not counted here may be absent from the listings or reported out of service.')+' This does not establish that a station has been removed.</p>':'';
  const text=r=>[r.conditions?.join(' / '),r.surfaceF?.length?r.surfaceF.join(' / ')+'°F surface':''].filter(Boolean).join(' · ');
  const saved=rows.filter(r=>r.previous?.conditions?.length&&!r.previous.stale&&!r.previous.unavailable&&mapFresh(r.previous.observedAt,1440)).sort((a,b)=>Date.parse(b.previous.observedAt)-Date.parse(a.previous.observedAt))[0];
  const earlier=saved&&!valid.length&&!failed?'<p class="pavement-historical"><strong>Last saved surface reading · historical only</strong><br>'+esc([saved.name,text(saved.previous),dateTime(saved.previous.observedAt)].join(' · '))+'<br>Current surface unknown.</p>':'';
@@ -2602,7 +2603,7 @@ function renderPavementEvidence(){
  const unknown=rows.filter(r=>!valid.includes(r));
  const row=r=>{
   const usable=valid.includes(r);
-  const condition=usable?text(r):'Surface unknown · '+(failed?'refresh failed':r.reason==='superseded observation'?'source returned an older reading':r.serviceState?(r.serviceState==='conflict'?'conflicting station service status':r.reason||'station service unverified')+(!recent(r)&&r.observedAt?' · older report':''):!recent(r)&&r.observedAt?'expired':r.reason||'unavailable');
+  const condition=usable?text(r):'Surface unknown · '+(failed?'refresh failed':r.reason==='superseded observation'?'source returned an older reading':r.reason==='future source time'?'source timestamp is in the future':r.serviceState?(r.serviceState==='conflict'?'conflicting station service status':r.reason||'station service unverified')+(!recent(r)&&r.observedAt?' · older report':''):!recent(r)&&r.observedAt?'expired':r.reason||'unavailable');
   const roadside=[recent(r)&&r.airF!=null?'Air '+r.airF+'°F':'',recent(r)?r.precipitation:''].filter(Boolean).join(' · ');
   return '<article class="pavement-station '+(usable?'pavement-current':'pavement-unverified')+'" data-refresh-anchor="station-'+esc(r.key||r.id||r.name)+'"><h4>'+esc(r.name)+'</h4><p>'+esc([r.direction?'Reported direction: '+r.direction:'Direction not separately reported',condition].join(' · '))+'</p>'+(roadside?'<small>Roadside weather · '+esc(roadside)+'</small>':'')+'<small>Observation '+esc(r.observedAt?dateTime(r.observedAt):'time not reported')+'</small>'+(r.hardwareState?.status==='fault'?'<small>'+esc('Last known Caltrans hardware fault or disagreement · '+dateTime(r.hardwareState.observedAt)+' · no newer verified recovery')+'</small>':'')+(r.previous?'<small>'+esc('Last saved measurement · historical only · '+text(r.previous)+' · '+dateTime(r.previous.observedAt))+'</small>':'')+'</article>';
  };
@@ -2610,7 +2611,7 @@ function renderPavementEvidence(){
  const current=valid.length?'<h3>Current readings at reported locations</h3><div class="pavement-station-grid">'+valid.map(row).join('')+'</div>':'';
  const unverified=rows.length?'<details id="pavementSurfaceReadings"><summary>Surface and roadside readings · '+unknown.length+' stations with unverified surface conditions</summary>'+(unknown.length?'<div class="pavement-station-grid">'+unknown.map(row).join('')+'</div>':'<p>All listed stations supplied usable readings for this check. Coverage remains location-specific.</p>')+'</details>':'';
  const metadata=listing?'<details id="pavementInventoryDetails"><summary>Station inventory and source coverage</summary>'+listing+'</details>':'';
- wxSet('pavementEvidence','<h2>Caltrans pavement sensors</h2>'+receipt+coverage+current+earlier+unverified+metadata+
+ wxSet('pavementEvidence','<h2>Caltrans pavement sensors</h2>'+receipt+accessNotice+coverage+current+earlier+unverified+metadata+
  (data?.hardwareHistoryAvailable===false?'<p class="more">Hardware history unavailable; alternate measurements without current direct hardware evidence are withheld.</p>':'')+madisPavementMarkup(data,failed)+mirrorMarkup(data,failed)+pavementArchive(data));
 }
 
@@ -7616,12 +7617,12 @@ async function loadMapSnowfall(force=false){if(geoMap.forecastPending)return geo
  }catch{if(before===geoMap.forecast)geoMap.forecastFailed=true}})();
  renderGeoMap();try{await geoMap.forecastPending}finally{geoMap.forecastPending=null;renderGeoMap();if(typeof drawDecisionViews==='function')drawDecisionViews();if(typeof renderOutlook==='function')renderOutlook(supplementalState.forecast?.data,supplementalState.forecast?.failed)}
 }
-async function refreshPavement(request=fetch){
+async function refreshPavement(request=fetch,force=false){
  geoMap.pavementPending=true;renderPavementEvidence();
  try{
-  // Direct formats are hedged server-side; an archive retry can still take
-  // two 8s source budgets. Allow headroom, without blocking unrelated reports.
-  const res=await request('/api/pavement',{signal:AbortSignal.timeout(25000)});
+  // Each direct publisher phase and archive retry is bounded. Explicit
+  // refresh bypasses the app cache, not a publisher's denial cooldown.
+  const res=await request('/api/pavement',{signal:AbortSignal.timeout(25000),...(force?{cache:'no-store',headers:{'Cache-Control':'no-cache'}}:{})});
   if(!res.ok)throw Error();
   const data=await res.json();
   if(!Array.isArray(data.points)||!Array.isArray(data.districts)||!Number.isFinite(Date.parse(data.retrievedAt)))throw Error();
@@ -7640,7 +7641,7 @@ async function refreshGeoMap(force=false){if(!geoSupported)return;
  if(geoMap.pending)return geoMap.pending;
  if(!force&&geoMap.last&&Date.now()-geoMap.last<120000)return;
  geoMap.pending=(async()=>{
-  await Promise.allSettled([loadSupplemental('stations',force),loadSupplemental('chains',force),loadSupplemental('nevada',force),loadSnowReports(force),loadSupplemental('forecast',force),loadMapSnowfall(force),refreshPavement()]);
+  await Promise.allSettled([loadSupplemental('stations',force),loadSupplemental('chains',force),loadSupplemental('nevada',force),loadSnowReports(force),loadSupplemental('forecast',force),loadMapSnowfall(force),refreshPavement(fetch,force)]);
   geoMap.last=Date.now();renderGeoMap();if(state.view==='sources')renderSourceFreshness();
  })();try{await geoMap.pending}finally{geoMap.pending=null}
 }

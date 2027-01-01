@@ -220,16 +220,16 @@ export async function fetchResortData(fetchText,now=new Date(),readSource=null,l
  const observedAt=now.toISOString(),read=url=>readSource?readSource(url):fetchText(url);
  const resorts=await Promise.all(Object.entries(RESORTS).map(async([id,c])=>{
   if(c.adapter==='mtnfeed'){
-   let u;
-   try{
-    const config=JSON.parse(await fetchText(c.configSource));
+   const configuration=await readResortReport(()=>read(c.configSource),html=>{
+    const config=JSON.parse(html);
     if(!Array.isArray(config.resortIds)||!config.resortIds.includes(61)||!config.bearerToken)throw Error('Feed configuration invalid');
-    u=new URL('https://mtnpowder.com/feed/v3.json');u.searchParams.set('bearer_token',config.bearerToken);u.searchParams.append('resortId[]','61');
-   }catch(error){
-    const check={state:'configuration-unavailable',checkedAt:new Date().toISOString(),...sourceTransportFailure(error)};
+    const u=new URL('https://mtnpowder.com/feed/v3.json');u.searchParams.set('bearer_token',config.bearerToken);u.searchParams.append('resortId[]','61');return u.href;
+   });
+   if(!configuration.ok){
+    const check={...configuration.check,state:configuration.check.state==='report-invalid'?'configuration-invalid':'configuration-unavailable'};
     return {id,observedAt,lift:{ok:false,error:'Official lift feed unavailable',check},relay:{ok:false,error:'Official operations feed unavailable'}};
    }
-   const result=await readResortReport(()=>read(u.href),text=>parsePalisadesFeed(JSON.parse(text)));
+   const result=await readResortReport(()=>read(configuration.report),text=>parsePalisadesFeed(JSON.parse(text)));
    if(!result.ok)return {id,observedAt,lift:{ok:false,error:'Official lift feed unavailable',check:result.check},relay:{ok:false,error:'Official operations feed unavailable'}};
    return {id,observedAt:readSource?result.observedAt:observedAt,lift:{ok:true,...result.report.lift,...(readSource?{observedAt:result.observedAt}:{}),check:result.check},relay:{ok:true,posts:result.report.posts,source:c.liftSource}};
   }

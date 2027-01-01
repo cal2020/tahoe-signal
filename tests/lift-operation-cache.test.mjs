@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import site from '../dist/server/index.js';
 import {rosePageFixture} from './rose-page-fixture.mjs';
 const origin='https://site.test',path='/api/lift-terrain';
-test('explicit lift refresh bypasses edge response cache, revalidates exact Vail sources, and preserves shared raw source clocks',async()=>{
- const clock=new Date(Date.now()-120000).toISOString();
+test('explicit lift refresh bypasses edge response cache, revalidates exact Vail sources, and preserves shared raw source clocks',async t=>{
+ let now=Date.now();t.mock.method(Date,'now',()=>now);const clock=new Date(now-120000).toISOString();
  const routeIds={'www.kirkwood.com':9,'www.skiheavenly.com':7,'www.northstarcalifornia.com':12};
  const raw=(id)=>'FR.TerrainStatusFeed = '+JSON.stringify({IsSuccessful:true,ResortId:id,Date:clock,Lifts:[{Id:1,Name:'Chair',Status:'OnHold'}]});
  const pal={Resorts:[{Name:'Palisades Tahoe',LastUpdate:clock,MountainAreas:[{Name:'Palisades Peak',Lifts:[{Id:3,Name:'Chair P',Status:'Closed'}]},{Name:'Summit Peak',Lifts:[{Id:4,Name:'Chair A',Status:'Open'}]}]}]};
@@ -38,6 +38,8 @@ test('explicit lift refresh bypasses edge response cache, revalidates exact Vail
    r=await get(headers);const next=await r.json();assert.equal(r.headers.get('Cache-Control'),'no-store');assert.equal(next.reports.find(x=>x.id==='northstar').observedAt,byId('northstar').observedAt);
   }
   assert.equal(reads.length,3,'explicit refreshes share the bounded raw-source lease rather than hammering Vail');assert.equal(palReads.length,2,'both Palisades-mtnfeed results retain the same bounded source lease');
+  now+=5001;r=await get({'Cache-Control':'no-cache'});const latest=await r.json();
+  assert.equal(reads.length,6);assert.equal(palReads.length,4);assert.notEqual(latest.reports.find(x=>x.id==='northstar').observedAt,byId('northstar').observedAt);assert.equal(latest.reports.find(x=>x.id==='northstar').issuedAt,clock);
   assert.deepEqual(matches,[origin+path]);await Promise.all(pending);assert.equal(puts.length,0);
   r=await site.fetch(new Request(origin+'/api/operations-news',{headers:{'Cache-Control':'no-cache'}}),{},ctx);
   assert.equal((await r.json()).cached,true,'other endpoint cache behavior is unchanged');
