@@ -849,3 +849,34 @@ test('L07 exact two-of-three weighted coverage, inventory-only changes, duplicat
  ui.run('state.latestError=false;state.latestHourly='+JSON.stringify({checkedAt:now,slot:now,snow:[{id:'heavenly',state:'missing'}],lifts:[row(added,now).lifts[0]],comparison:{state:'partial',previousSlot:before,changes:0,rows:[{id:'heavenly',snowChanges:[],liftChanges:[],liftInventoryChanges:[{id:'new',name:'New listed chair',field:'added',kind:'inventory-change',issuedAt:now}]}]}})+';');
  assert.match(ui.run('wxHourlyReceipt()'),/listed in new inventory \(not an opening\)/);
 });
+
+test('XML-only Mt Rose refresh exposes the separate previous trail listing from a validated hourly page receipt without promoting access',async()=>{
+ const {previousRoseTerrainListing}=await import('../worker/ski-day.js');
+ const {rosePageFixture}=await import('./rose-page-fixture.mjs');
+ const {parseRosePageOperations}=await import('../worker/lift-terrain.js');
+ const now=Date.parse('2026-12-31T18:12:00Z'),checked='2026-12-31T17:08:00.000Z',source='https://skirose.com/snow-report/',db=database();
+ const pageReport=parseRosePageOperations(rosePageFixture('December 31, 2026 9:04 am'));
+ const listing={...pageReport.terrainListing,checkedAt:checked};
+ const row={id:'rose',source,issuedAt:listing.pageIssuedAt,observedAt:checked,state:'partial',terrainListing:listing,officialOperationSources:[{source,state:'report-read',issuedAt:listing.pageIssuedAt,checkedAt:checked}]};
+ const receipt={lifts:[row]};
+ db.sql.prepare('INSERT OR REPLACE INTO evidence_cache(cache_key,payload,observed) VALUES(?,?,?)').run('resort-hour:2026-12-31T17',JSON.stringify(receipt),checked);
+ const r={...live(new Date(now).toISOString(),['Open']),id:'rose',source:'https://skirose.com/feed/snow-report-xml',terrain:null,terrainListing:null,officialOperationSources:[{source,state:'source-unavailable',transportFailure:'timeout',attempts:2,checkedAt:new Date(now).toISOString()}]};
+ const feed=await withSkiDay(db,{reports:[r],retrievedAt:r.observedAt},now),report=feed.reports[0];
+ assert.equal(report.terrain,null);assert.equal(report.terrainListing,null);assert.equal(report.previousTerrainListing.archiveSource,'hourly');
+ assert.equal(report.previousTerrainListing.checkedAt,checked);assert.equal(report.previousTerrainListing.open,listing.open);
+ assert.equal(report.officialOperationSources[0].state,'source-unavailable');assert.equal(report.skiDay.shown.trails,null);
+ assert.equal(previousRoseTerrainListing([{lifts:[{...row,officialOperationSources:[]}]}],now),null);
+ assert.equal(previousRoseTerrainListing([{lifts:[{...row,terrainListing:{...listing,open:listing.open+1}}]}],now),null);
+ assert.equal(previousRoseTerrainListing([receipt],now+13*3600000),null);
+ assert.equal(previousRoseTerrainListing([receipt,{lifts:[{...row,terrainListing:{...listing,trails:listing.trails.map((x,i)=>i?x:{...x,difficulty:x.difficulty==='Green'?'Blue':'Green'})}}]}],now),null);
+ const current=await withSkiDay(db,{reports:[{...r,terrainListing:listing}],retrievedAt:r.observedAt},now);
+ assert.equal(current.reports[0].previousTerrainListing,undefined);
+ const p=page({now:new Date(now).toISOString()});await p.settle();
+ p.run('liftView.reports.rose='+JSON.stringify(report));
+ const markup=p.run('roseListingMarkup(liftView.reports.rose,true)');
+ assert.match(markup,/Previous trail list · current access unverified/);
+ assert.match(markup,/Earlier daily grooming list. No current trail report verified/);
+ assert.match(markup,/previously listed Open/);
+ assert.doesNotMatch(markup,/<summary>\d+\/\d+ listed open/);
+ assert.match(p.run('roseOperationSources(liftView.reports.rose)'),/Timed out/);
+});
