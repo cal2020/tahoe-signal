@@ -2195,17 +2195,32 @@ function showHistoryCoverage(){
 }
 function renderHistory(){if(typeof showHistoryCoverage==='function')showHistoryCoverage();let unavailable=state.historyAvailable===false||state.roadArchiveAvailable===false;tsqa('[data-action=export]').forEach(e=>{e.disabled=false;e.textContent=state.historyAvailable===true&&!state.archiveLoading&&!unavailable?'Export CSV':'About history export';e.title=state.historyAvailable===true&&!state.archiveLoading&&!unavailable?'Download recorded history as CSV':'Explain when recorded history can be exported'});let h=getEvents();tsq('#activityLabel').textContent=unavailable?'ARCHIVE UNAVAILABLE':state.latestError?'REFRESH FAILED':state.latestLoading?'CHECKING ARCHIVE':'SERVER ARCHIVE';tsq('#latestEvents').innerHTML=(state.latestServerEvents||[]).slice(0,3).map(eventMarkup).join('')||(state.latestError||unavailable?'<div class="empty">Change history is temporarily unavailable. No conclusion about changes can be made.</div>':state.latestLoading||!state.latestCheckedAt?'<div class="empty">Checking background change archive…</div>':'<div class="empty">No recent changes returned by the archive.<br>'+esc(recentCheckStatus())+'</div>');if(state.latestServerEvents?.length)tsq('#latestEvents').innerHTML+='<p class="more">'+esc(recentCheckStatus())+'</p>';let filtered=typeof visibleHistory==='function'?visibleHistory():h.filter(e=>(state.historyFilter==='all'||state.historyFilter==='near'&&focusEventMatch(e)||e.id===state.historyFilter)&&(tsq('#eventKindFilter').value==='all'||e.categories?.includes(tsq('#eventKindFilter').value)));const waiting=state.archiveLoading||(!unavailable&&state.historyAvailable!==true);tsq('#historyEvents').innerHTML=(waiting?'<div class="empty">Loading selected history…</div>':unavailable?'<div class="empty">The archive is unavailable. No conclusion about past changes can be made.</div>':'')+(filtered.map(eventMarkup).join('')||(waiting||unavailable?'':'<div class="empty">No matching changes in the available observations for this window.</div>'));tsq('#historyDescription').textContent=waiting?'Loading recorded observations. Live reports are available independently of history.':unavailable?'The background archive could not be verified for this window. Live reports and device history remain separate.':'Durable archive of observed highway and resort updates. Imported relay posts retain their original publication times. Background checks run while the dashboard is closed.'}
 function roadCardReport(r){if(['loading','unavailable'].includes(r.status))return '<p>'+esc(r.report)+'</p>';const s=routeNoticeSummary(r);return s.lines.map(l=>'<p>'+chpIncidentView(l)+'</p>').join('')+(s.more?'<p><strong>'+s.more+' more notice'+(s.more===1?'':'s')+' in the full report</strong></p>':'')}
-// Count each state corridor once. Missing segments don't erase a known restriction.
+// Keep posted signs, scheduled events and disputed reports visible, but separate
+// them from recently timestamped restriction/incident reports. Neither proves
+// unrestricted passage; incomplete coverage can coexist with a known restriction.
+function nvTodayEvidence(group,failed){
+ const all=group?.segments||[],current=failed||group?.unavailable?[]:all.filter(r=>!nvStale(r)&&!nvUnknown(r)&&!r.sourceConflict&&!r.missingFromLatest&&!r.supersededBy);
+ const reports=current.flatMap(r=>[r.status,...(r.secondary||[])]);
+ const active=nvActiveEvents(group,failed),qualified=active.filter(i=>!i.laneConflict&&!i.passageUnverified&&!i.vehicleScopeConflict);
+ const restrictionTone=reports.some(nvClosed)||qualified.some(i=>i.fullClosure)?'closure':
+  reports.some(nvChains)?'chains':
+  qualified.length||reports.some(t=>/\b(?:prohibited|restriction|restricted|not advised|high wind advisory)\b/i.test(t)&&!/^(?:no (?:traffic )?restrictions?|no restrictions? (?:are )?reported)\b/i.test(t))?'advisory':null;
+ const context=nvSignNotice(group,failed)||nvPlannedEvents(group,failed).length||nvUnverifiedPlans(group,failed).length||active.some(i=>!qualified.includes(i))||all.some(r=>!failed&&nvConstraint(r));
+ return {restrictionTone,known:current.length>0||qualified.length>0,context:!!context,
+  incomplete:failed||!all.length||current.length!==all.length||!!group?.missingStretches?.length||group?.incidentsAt!==undefined&&!nvIncidentCoverage(group,failed).complete};
+}
+// Count each of the 12 core state corridors once; the separate NV-88
+// Kirkwood approach is shown with its own coverage, not silently mixed in.
 function renderTodayRoads(roads){
  const nv=supplementalState.nevada,failed=!nv?.data||nv.failed||!mapFresh(nv.data.retrievedAt,30);
  const nevada=Object.keys(nvCorridors).map(route=>{
   const group=nv?.data?.groups?.find(g=>g.route===route);
-  return {route,name:nvDisplay(route),incidentUnverified:group?.incidentsAt!==undefined&&!nvIncidentCoverage(group,failed).complete,context:nvCoverageText(group,failed)+(nv?.data?.retrievedAt?' · checked '+dateTime(nv.data.retrievedAt):''),brief:nvBrief(group,failed),last:nvLastListed(group,failed),display:nvDisplayLabel(group,failed),...nvForegroundHeadline(group,failed)};
+  return {route,name:nvDisplay(route),incidentUnverified:group?.incidentsAt!==undefined&&!nvIncidentCoverage(group,failed).complete,context:nvCoverageText(group,failed)+(nv?.data?.retrievedAt?' · checked '+dateTime(nv.data.retrievedAt):''),brief:nvBrief(group,failed),last:nvLastListed(group,failed),display:nvDisplayLabel(group,failed),...nvForegroundHeadline(group,failed),evidence:nvTodayEvidence(group,failed)};
  });
  const ca=overviewRoads(roads).map(r=>({name:info[r.id].label+(['80','50'].includes(r.id)?' · CA':''),tone:r.status,label:roadStatusLabel(r),road:r,restrictionTone:r.currentRestrictionStatus||r.status}));
- const routes=[...ca,...nevada],restrictionTone=r=>r.restrictionTone||r.tone,known=routes.filter(r=>!['unavailable','loading'].includes(restrictionTone(r)));
+ const routes=[...ca,...nevada],restrictionTone=r=>r.evidence?r.evidence.restrictionTone:r.restrictionTone||r.tone,known=routes.filter(r=>r.evidence?r.evidence.known:!['unavailable','loading'].includes(restrictionTone(r)));
  const restricted=routes.filter(r=>['closure','hold','chains','advisory'].includes(restrictionTone(r)));
- const urgent=routes.some(r=>r.road?.controlGap||restrictionTone(r)==='closure'||restrictionTone(r)==='hold'||r.passageUnverified||r.plannedBlockage);
+ const urgent=routes.some(r=>r.road?.controlGap||r.tone==='closure'||restrictionTone(r)==='closure'||restrictionTone(r)==='hold'||r.passageUnverified||r.plannedBlockage);
  const groups=new Map();
  for(const r of routes){
   if(r.tone==='clear')continue;
@@ -2227,18 +2242,25 @@ function renderTodayRoads(roads){
   compactGroups.get(heading).push(r.name);
  }
  const compact=[...compactGroups].map(([label,names])=>label+': '+names.join(', '));
- const uncertain=routes.filter(r=>['unavailable','loading'].includes(r.tone)||r.signBaseTone==='unavailable'||r.incidentUnverified).length;
+ const uncertain=routes.filter(r=>r.evidence?r.evidence.incomplete:['unavailable','loading'].includes(r.tone)||r.road?.unverified||r.road?.bulletinMissing||r.road?.controlGap||!checkpointsVerified(r.road?.id,supplementalState.chains,info[r.road?.id]?.label)).length;
+ const contextual=nevada.filter(r=>r.evidence.context).length;
+ const signs=nevada.filter(r=>r.signNotice).length;
  const closures=restricted.filter(r=>restrictionTone(r)==='closure').length,holds=restricted.filter(r=>restrictionTone(r)==='hold').length,chains=restricted.filter(r=>restrictionTone(r)==='chains').length,other=restricted.filter(r=>restrictionTone(r)==='advisory').length;
- const count=[closures?closures+' closure'+(closures===1?'':'s'):'',holds?holds+' held route'+(holds===1?'':'s'):'',chains?chains+' with chain controls':'',other?other+' with advisories':'',uncertain?uncertain+' unverified':''].filter(Boolean).join(' · ')+'. '+restricted.length+' of '+routes.length+' routes with verified recent restrictions/advisories.';
- tsq('#roadStat').textContent=known.length?String(restricted.length):state.roadReadState==='error'?'Unavailable':'Loading';
- tsq('#roadStatSuffix').textContent=known.length?'with recent restrictions or advisories':'';
- tsq('#roadStatNote').textContent=compact.map(plainChainLabel).join('\n')+(nevada.some(r=>r.last)?'\nOlder Nevada listings remain visible in road details.':'')+(known.length?'\nView road details →':'');
+ const kinds=[closures?closures+' reported closure'+(closures===1?'':'s'):'',holds?holds+' reported hold'+(holds===1?'':'s'):'',chains?chains+' with chain reports':'',other?other+' with incident/restriction advisories':''].filter(Boolean).join(' · ');
+ const coverage=uncertain?uncertain+' of '+routes.length+' routes have incomplete current coverage.':'';
+ const context=contextual?contextual+' Nevada route'+(contextual===1?' has':'s have')+' separate caution notices'+(signs?' ('+signs+' with posted 511 signs)':'')+'. Signs and scheduled/disputed reports do not confirm current restrictions.':'';
+ const count=restricted.length+' of '+routes.length+' core routes with recent restriction or incident reports.'+(kinds?' '+kinds+'.':'')+(context?' '+context:'')+(coverage?' '+coverage+' These categories can overlap.':'')+' Unrestricted passage remains unverified.';
+ const approach=nv?.data?.approach88,approachFailed=failed||!approach,approachLabel=nvDisplayLabel(approach,approachFailed);
+ const approachMarkup='<details id="todayNevada88"><summary>Additional Nevada coverage · NV-88 Kirkwood approach · '+esc(nvBrief(approach,approachFailed))+'</summary><p>'+esc(approachLabel)+'</p><p>'+esc(nvCoverageText(approach,approachFailed))+'</p><p>California border to US-395 · separate from the 12 core routes. <a href="https://www.nvroads.com/roadconditions" target="_blank" rel="noopener">Nevada 511 restrictions</a> · <a href="https://www.nvroads.com/list/events/traffic" target="_blank" rel="noopener">Traffic listings</a></p></details>';
+ tsq('#roadStat').textContent=known.length?String(restricted.length):['error','ready'].includes(state.roadReadState)?'Unavailable':'Loading';
+ tsq('#roadStatSuffix').textContent=known.length?'with recent restriction or incident reports':'';
+ tsq('#roadStatNote').textContent=[coverage,context,compact.map(plainChainLabel).join('\n'),nevada.some(r=>r.last)?'Older Nevada listings remain visible in road details.':'','NV-88 Kirkwood approach: '+nvBrief(approach,approachFailed),known.length?'View road details →':''].filter(Boolean).join('\n');
  const tile=tsq('#roadStat').closest?.('.stat');
- if(tile)tile.dataset.severity=urgent?'closure':restricted.length||uncertain?'attention':'normal';
+ if(tile)tile.dataset.severity=urgent?'closure':restricted.length||uncertain||contextual?'attention':'normal';
  tsq('#mapFreshness').textContent='Caltrans · '+(state.lastRefresh?'retrieved '+time(state.lastRefresh)+' PT':'waiting for reports');
- const headline=known.length?count:state.roadReadState==='error'?'Road reports unavailable. Retrying automatically.':'Checking Caltrans and Nevada 511…';
+ const headline=known.length||contextual?count:['error','ready'].includes(state.roadReadState)?'Current road reports unverified. Retrying automatically.':'Checking Caltrans and Nevada 511…';
  const banner=tsq('#statusBanner');
- replaceLiveMarkup(banner,'<strong>'+esc(headline)+'</strong> '+esc(compact.map(plainChainLabel).join(' • '))+chainHelp(ca.map(r=>r.label).join(' '))+(nevada.some(r=>r.last)?'<details id="todayNevadaDated"><summary>Dated Nevada restrictions</summary>'+nevada.filter(r=>r.last).map(r=>'<p>'+esc(r.name+' · '+r.last)+'</p>').join('')+'</details>':'')+(notes.join(' • ')!==compact.join(' • ')?'<details id="todayRoadDetails"><summary>Specific checkpoints and report details</summary>'+esc(notes.join(' • '))+'</details>':'')+(state.roadArchiveAvailable===false?' History and email alerts are temporarily unavailable.':''));
+ replaceLiveMarkup(banner,'<strong>'+esc(headline)+'</strong> '+esc(compact.map(plainChainLabel).join(' • '))+chainHelp(ca.map(r=>r.label).join(' '))+(nevada.some(r=>r.last)?'<details id="todayNevadaDated"><summary>Dated Nevada restrictions</summary>'+nevada.filter(r=>r.last).map(r=>'<p>'+esc(r.name+' · '+r.last)+'</p>').join('')+'</details>':'')+approachMarkup+(notes.join(' • ')!==compact.join(' • ')?'<details id="todayRoadDetails"><summary>Specific checkpoints and report details</summary>'+esc(notes.join(' • '))+'</details>':'')+(state.roadArchiveAvailable===false?' History and email alerts are temporarily unavailable.':''));
  const cards=tsq('#routeCards');
  replaceLiveMarkup(cards,ca.map(({road},i)=>i<3||road.controlGap||road.conflict||roadSeverity[road.status]===0?routeTile(road):
   '<button class="scope-chip '+road.status+'" data-road="'+road.id+'"><b>'+info[road.id].label+'</b><span>'+esc(plainChainLabel(roadStatusLabel(road)))+'</span></button>').join('')+
