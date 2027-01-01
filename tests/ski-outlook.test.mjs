@@ -25,7 +25,7 @@ test('ski windows use the next seven Pacific dates, exact ski hours and DST-safe
  assert.equal(spring.dayStart-spring.nightStart,13*h);assert.equal(fall.dayStart-fall.nightStart,15*h);assert.equal(spring.dayEnd-spring.dayStart,8*h);assert.equal(fall.dayEnd-fall.dayStart,8*h);
 });
 test('signed temperatures, continuous weather, cloud, gust, snow level and whole snow buckets are computed without prorating',()=>{
- const r=skiOutlookGrid(data,now,false).days[0];assert.deepEqual(r.nightTemperature,{min:23,max:23});assert.deepEqual(r.dayTemperature,{min:23,max:23});assert.deepEqual(r.dayGust,{min:20,max:20});assert.deepEqual(r.morningCloud,{min:30,max:30});assert.deepEqual(r.snowLevel,{min:3937,max:3937});assert.equal(r.snow24.inches,4);assert.deepEqual(r.dayWeather,['snow']);assert.equal(r.refreezePossible,false);
+ const r=skiOutlookGrid(data,now,false).days[0];assert.deepEqual(r.nightTemperature,{min:23,max:23});assert.deepEqual(r.dayTemperature,{min:23,max:23});assert.deepEqual(r.dayGust,{min:20,max:20});assert.deepEqual(r.morningCloud,{min:30,max:30});assert.deepEqual(r.snowLevel,{min:3937,max:3937});assert.equal(r.snow24.inches,4);assert.deepEqual(r.nightGust,{min:20,max:20});assert.deepEqual(r.nightSnowLevel,{min:3937,max:3937});assert.deepEqual(r.dayWeather,['snow']);assert.equal(r.refreezePossible,false);
  assert.equal(r.snowBuckets.length,1);assert.ok(Date.parse(r.snowBuckets[0].start)<=Date.parse(r.nightStart));assert.ok(Date.parse(r.snowBuckets[0].end)>=Date.parse(r.dayEnd));
  const blank=skiOutlookGrid({...data,snowfallAmount:{...data.snowfallAmount,values:data.snowfallAmount.values.slice(3)}},now,false).days[0];assert.equal(blank.snow24.inches,null);
  const warm=skiOutlookGrid({...data,temperature:{...data.temperature,values:rows(t=>t<Date.parse('2027-01-01T08:00Z')?3:-3)}},now,false).days[0];assert.equal(warm.refreezePossible,true);
@@ -144,4 +144,71 @@ test('natural sweep stores weather snapshots without new fetches; receipt shows 
  const dispute={...target.mountainWeatherComparison.changes[0],date:key,kind:'same-issue-dispute',issuedAt:r.issuedAt};
  const view=browser(f);view.run('state.latestError=false;state.latestForecastSweep='+JSON.stringify({targets:[{...target,checkedAt:iso(now),mountainWeatherComparison:{conflicts:[dispute]}}]}));
  assert.match(view.run('JSON.stringify(wxSkiBand('+JSON.stringify(b.id)+','+JSON.stringify(b.band)+','+JSON.stringify(key)+'))'),/Same-issued weather fields disputed/);
+});
+
+test('W01 overnight snow level and gusts independently affect the seven-day choice and backup',()=>{
+ const f=feeds();
+ // The first candidate has safe daytime values, but the preceding night's
+ // snow level can reach the upper grid. A different area has high night gusts.
+ const high=f.upper.reports[0],wind=f.mid.reports[1],missing=f.base.reports[2],bad=f.base.reports[3],badTiming=f.upper.reports[4];
+ high.skiOutlook.days[0].dayWeather=[];high.skiOutlook.days[0].nightSnowLevel={min:7800,max:9000};
+ wind.skiOutlook.days[0].nightGust={min:30,max:45};
+ missing.skiOutlook.days[0].nightSnowLevel=null;
+ bad.skiOutlook.days[0].nightGust={min:-10,max:-5};
+ badTiming.skiOutlook.days[0].snowBuckets=[{start:'not a date',end:'not a date'}];
+ const p=browser(f),m=plain(p.run('wxSkiModel()')),first=m.rows.filter(x=>x.key==='2027-01-01');
+ assert.equal(m.rows.length,42);assert.equal(m.ranked.length,37);
+ for(const [r,reason] of [[high,'Overnight snow level can reach this grid elevation'],[wind,'Overnight gust forecast ≥40 mph'],[missing,'Incomplete overnight snow level'],[bad,'Incomplete overnight gust'],[badTiming,'Incomplete snow timing']]){
+  const row=first.find(x=>x.id===r.id);assert.equal(row.eligible,false);assert.ok(row.reasons.some(x=>x.includes(reason)),JSON.stringify(row.reasons));
+ }
+ assert.equal(m.primary.id,first.find(x=>x.eligible).id);assert.notEqual(m.primary.key,m.backup.key);
+ assert.match(p.run('wxSkiOutlookMarkup()'),/overnight up to 20 mph/);
+ const html=p.run('wxSkiOutlookMarkup()');
+ assert.match(html,/Night snow level 7800–9000 ft/);assert.match(html,/Overnight gust forecast ≥40 mph/);
+});
+test('overnight provider state windows are separate from day and missing night fields cannot become calm or dry',()=>{
+ const w=skiOutlookWindows(now)[0],night=t=>t>=w.nightStart&&t<w.dayStart;
+ const raw={...data,windGust:{...data.windGust,values:rows(t=>night(t)?72.42048:32.18688)},
+  snowLevel:{...data.snowLevel,values:rows(t=>night(t)?2700:1200)}};
+ const d=skiOutlookGrid(raw,now,false).days[0];
+ assert.deepEqual(d.dayGust,{min:20,max:20});assert.deepEqual(d.nightGust,{min:45,max:45});
+ assert.deepEqual(d.snowLevel,{min:3937,max:3937});assert.deepEqual(d.nightSnowLevel,{min:8858.3,max:8858.3});
+ const incomplete={...raw,windGust:{...raw.windGust,values:raw.windGust.values.filter(r=>!night(Date.parse(r.validTime.split('/')[0])))}};
+ const v=skiOutlookGrid(incomplete,now,false).days[0];assert.equal(v.nightGust,null);assert.deepEqual(v.dayGust,{min:20,max:20});
+});
+test('overnight revisions compare the same future night window and old snapshots disclose missing newly added fields',async()=>{
+ const {mountainWeatherSnapshot,compareMountainWeather}=await import('../worker/mountain-weather-revisions.js');
+ const point=forecastPoints('upper')[0],source='https://api.weather.gov/gridpoints/'+point.office+'/'+point.x+','+point.y;
+ const snapshot=(r,clock,issue)=>mountainWeatherSnapshot({...r,source,gridRead:{state:'direct'},issuedAt:iso(issue)},iso(clock));
+ const a=report('upper',point.id),b=structuredClone(a),next=now+18*60000;
+ b.skiOutlook.days[1].nightGust={min:39,max:42};b.skiOutlook.days[1].nightSnowLevel={min:8100,max:8300};
+ const before=snapshot(a,now,now-h),after=snapshot(b,next,now);
+ const c=compareMountainWeather(after,before,null,iso(next));
+ assert.ok(c.changes.some(r=>r.field==='nightGust'&&r.kind==='revision'&&r.start===b.skiOutlook.days[1].nightStart&&r.end===b.skiOutlook.days[1].dayStart));
+ assert.ok(c.changes.some(r=>r.field==='nightSnowLevel'&&r.kind==='revision'));
+ const old={...before,rows:before.rows.filter(r=>!['nightGust','nightSnowLevel'].includes(r.field))};
+ const missing=compareMountainWeather(after,old,null,iso(next));
+ assert.equal(missing.state,'partial');assert.ok(missing.missing>0);
+ const same=compareMountainWeather(snapshot(b,next,now-h),before,null,iso(next));assert.equal(same.state,'disputed');
+ assert.ok(same.conflicts.some(r=>r.field==='nightGust'));
+});
+test('combined independent grid audit reuses the same 16 source cells to check all 126 ski date windows, flags incorrect overnight values separately',async()=>{
+ const {checkLiveGridAgreement}=await import('../scripts/live-grid-agreement.mjs');
+ const raw=url=>{const m=new URL(url).pathname.match(/\/gridpoints\/([A-Z]+)\/(\d+),(\d+)$/);return m?{properties:{...data,gridId:m[1],gridX:+m[2],gridY:+m[3]}}:null};
+ const read=async url=>url.includes('/alerts')?{features:[]}:raw(url);
+ const db=database(),byPath={};
+ for(const [band,path] of [['base','/api/storm-base'],['mid','/api/storm-mid'],['upper','/api/storm-brief']])byPath[path]=await fetchForecastBand(db,read,band,now);
+ for(const mutated of [false,true]){
+  const feeds=structuredClone(byPath),seen=[];
+  if(mutated)feeds['/api/storm-brief'].reports[0].skiOutlook.days[0].nightSnowLevel.max=9999;
+  const audit=await checkLiveGridAgreement({origin:'https://fixture.test',clock:()=>now,fetcher:async url=>{
+   const u=new URL(url);seen.push(u);
+   return Response.json(u.hostname==='fixture.test'?feeds[u.pathname]:raw(url));
+  }});
+  assert.equal(audit.matched,18);assert.equal(audit.independentGridRequests,16);
+  assert.equal(seen.filter(u=>u.hostname==='api.weather.gov').length,16);
+  assert.equal(audit.skiOutlook.totalDates,126);assert.equal(audit.skiOutlook.matchedDates,mutated?125:126);
+  assert.equal(audit.skiOutlook.status,mutated?'ski-outlook-source-agreement-incomplete':'ski-outlook-source-agreement-verified');
+  if(mutated)assert.ok(audit.skiOutlook.targets.flatMap(x=>x.dates).some(d=>d.differences?.includes('nightSnowLevel')));
+ }
 });

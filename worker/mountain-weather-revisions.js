@@ -7,7 +7,9 @@ const fields={
  dayTemperature:['dayStart','dayEnd',5,32],
  nightTemperature:['nightStart','dayStart',5,32],
  dayGust:['dayStart','dayEnd',10,40],
+ nightGust:['nightStart','dayStart',10,40],
  snowLevel:['dayStart','dayEnd',1000,'elevation'],
+ nightSnowLevel:['nightStart','dayStart',1000,'elevation'],
  morningCloud:['dayStart','morningEnd',25],
  dayWeather:['dayStart','dayEnd'],
  nightWeather:['nightStart','dayStart'],
@@ -52,11 +54,11 @@ function compareMountainWeather(current,prior,previousComparison,checkedAt){
  const conflicts=(previousComparison?.conflicts||[]).filter(c=>time(c.end)>checked&&(!current||current.source===c.source&&current.elevationFt===c.elevationFt&&time(current.issuedAt)<=time(c.issuedAt)));
  const base={state:conflicts.length?'disputed':'unverified',compared:0,missing:0,byDate:{},changes:[],recent:retained,conflicts,previousCheckedAt:prior?.checkedAt??null};
  if(!aligned||!(checked-time(prior.checkedAt)>0&&checked-time(prior.checkedAt)<=30*minute)||time(current.issuedAt)<time(prior.issuedAt))return base;
- const old=new Map(prior.rows.map(r=>[key(r),r])),changes=[],byDate={};let compared=0,missing=0;
+ const old=new Map(prior.rows.map(r=>[key(r),r])),windowKey=r=>JSON.stringify([r.date,r.start,r.end]),oldWindows=new Set(prior.rows.map(windowKey)),changes=[],byDate={};let compared=0,missing=0;
  for(const r of current.rows){
-  const p=old.get(key(r));if(!p||time(r.start)<checked)continue;
+  const p=old.get(key(r));if(time(r.start)<checked||!p&&!oldWindows.has(windowKey(r)))continue;
   const date=byDate[r.date]||(byDate[r.date]={compared:0,missing:0});
-  if(r.value===null||p.value===null){missing++;date.missing++;continue}
+  if(!p||r.value===null||p.value===null){missing++;date.missing++;continue}
   compared++;date.compared++;
   if(same(r.value,p.value))continue;
   const dispute=time(current.issuedAt)===time(prior.issuedAt);

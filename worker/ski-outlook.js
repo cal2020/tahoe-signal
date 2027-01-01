@@ -110,7 +110,8 @@ export function skiOutlookGrid(p,now,stale){
   const dayTemperature=range(temperature,dayStart,dayEnd),dayGust=range(wind,dayStart,dayEnd);
   return {date:w.date,nightStart:skiOutlookISO(nightStart),dayStart:skiOutlookISO(dayStart),morningEnd:skiOutlookISO(morningEnd),dayEnd:skiOutlookISO(dayEnd),
    nightTemperature:skiOutlookRange(overnight),refreezePossible:skiOutlookFreeze(overnight),dayTemperature,dayGust,
-   morningCloud:range(sky,dayStart,morningEnd),snowLevel:range(level,dayStart,dayEnd),
+   nightGust:range(wind,nightStart,dayStart),morningCloud:range(sky,dayStart,morningEnd),
+   snowLevel:range(level,dayStart,dayEnd),nightSnowLevel:range(level,nightStart,dayStart),
    nightWeather:skiOutlookTypes(skiOutlookWindow(weather,nightStart,dayStart)),dayWeather:skiOutlookTypes(skiOutlookWindow(weather,dayStart,dayEnd)),
    snow24:{start:skiOutlookISO(snowStart),end:skiOutlookISO(snowEnd),inches:whole?skiOutlookRound(whole.reduce((sum,r)=>sum+r.value,0)):null},
    snowBuckets:skiOutlookSnowTiming(snow,nightStart,dayEnd)

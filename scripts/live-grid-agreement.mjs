@@ -6,6 +6,7 @@ import {PUBLIC_ORIGIN} from './live-site-origin.mjs';
 // evidence); no monitor run, notification, subscription or deployment is called.
 import {pathToFileURL} from 'node:url';
 import {forecastPoints} from '../worker/forecast-history.js';
+import {compareSkiFields} from './ski-outlook-source-fields.mjs';
 
 const ORIGIN=PUBLIC_ORIGIN;
 const endpoints={base:'/api/storm-base',mid:'/api/storm-mid',upper:'/api/storm-brief'};
@@ -171,6 +172,7 @@ export async function checkLiveGridAgreement({fetcher=fetch,origin=ORIGIN,clock=
   if(a.state==='source-unavailable')return b.state==='source-unavailable'?a:b;
   return older(a)&&b.state!=='source-unavailable'&&!(b.state==='different-issue'&&parse(b.sourceIssue)<parse(a.sourceIssue))?b:a;
  };
+ const skiTargets=[];
  const targets=points.map((point,i)=>{
   const a=initial[i],url=gridURL(point),first=sources.get(url),r=retry.get(url),report=appReport(point,checkedAt),b=second[i],third=alternate.get(url);
   let chosen=r?select(a,b):a;
@@ -181,16 +183,30 @@ export async function checkLiveGridAgreement({fetcher=fetch,origin=ORIGIN,clock=
   const c=third?(report?compareGrid(point,report,third.data,checkedAt):{...a,state:'app-source-unverified'}):null;
   if(c)chosen=select(chosen,c);
   if(!report)chosen={...chosen,state:'app-source-unverified'};
+  // Audit the precise same official bytes used for the quantitative grid.
+  // Any independently read same-issued contradictory weather fields prevent
+  // a pass, even when a shared-cell snow amount matched on another read.
+  const candidate=chosen===c?third:chosen===b?r:first;
+  const ski=compareSkiFields(point,report,candidate?.data,app.get(point.band)?.retrievedAt,chosen);
+  const independentlyMatched=[{comparison:a,read:first},{comparison:b,read:r},{comparison:c,read:third}].filter(x=>x.comparison?.state==='matched-source'&&x.read&&x.read!==candidate);
+  if(ski.state==='matched-source'){
+   for(const x of independentlyMatched){
+    const other=compareSkiFields(point,report,x.read.data,app.get(point.band)?.retrievedAt,x.comparison);
+    if(other.state!=='matched-source'){ski.state='same-issue-weather-disagreement';ski.dates=other.dates;ski.disputedSourceReceipt=x.read.receipt;break}
+   }
+  }
+  const {dates,...basis}=ski;skiTargets.push({...basis,sourceReceipt:candidate?.receipt??null,dates:dates.map(({expected,app,...date})=>date)});
   return {...chosen,sourceReceipt:first.receipt,...(r?{initialState:a.state,initialSourceIssue:a.sourceIssue,revalidation:{state:b.state,sourceIssue:b.sourceIssue,receipt:r.receipt}}:{}),
    ...(third?{alternateRepresentation:{state:c.state,sourceIssue:c.sourceIssue,receipt:third.receipt}}:{})};
  });
- const matched=targets.filter(t=>t.state==='matched-source').length;
+ const matched=targets.filter(t=>t.state==='matched-source').length,matchedSki= skiTargets.filter(t=>t.state==='matched-source').length,dates=skiTargets.flatMap(t=>t.dates);
+ const skiOutlook={status:matchedSki===points.length?'ski-outlook-source-agreement-verified':'ski-outlook-source-agreement-incomplete',checkedAt:stamp(checkedAt),scope:'Same independent NWS grid responses, exact seven Pacific date windows and weather fields. Matching unavailable fields is not complete usable weather coverage or slope/road safety.',matched:matchedSki,total:points.length,matchedDates:dates.filter(d=>d.state==='matched-source').length,totalDates:points.length*7,knownFields:dates.reduce((n,d)=>n+(d.populated?.length||0),0),matchedKnownFields:dates.filter(d=>d.state==='matched-source').reduce((n,d)=>n+(d.populated?.length||0),0),unknownFields:dates.reduce((n,d)=>n+(d.unknown?.length||0),0),targets:skiTargets};
  return {status:matched===points.length?'grid-source-agreement-verified':'grid-source-agreement-incomplete',
   scope:'Exact NWS quantitative forecast intervals and numeric sums only; not measured snowfall, forecast skill, road access or UI. At most one explicit GeoJSON revalidation for an older issue or a transient failure and, if both replies remain older, one JSON-LD representation check; all source receipts preserved.',
-  startedAt:stamp(started),checkedAt:stamp(checkedAt),matched,total:points.length,archiveReceipts:targets.filter(t=>t.state==='matched-source'&&t.archiveReceipt==='matched-receipt').length,independentGridRequests:urls.length+retryUrls.length+alternateUrls.length,initialGridRequests:urls.length,revalidationRequests:retryUrls.length,alternateRepresentationRequests:alternateUrls.length,targets};
+  startedAt:stamp(started),checkedAt:stamp(checkedAt),matched,total:points.length,archiveReceipts:targets.filter(t=>t.state==='matched-source'&&t.archiveReceipt==='matched-receipt').length,independentGridRequests:urls.length+retryUrls.length+alternateUrls.length,initialGridRequests:urls.length,revalidationRequests:retryUrls.length,alternateRepresentationRequests:alternateUrls.length,targets,skiOutlook};
 }
 
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
- try{const r=await checkLiveGridAgreement();console.log(JSON.stringify(r));if(r.status!=='grid-source-agreement-verified')process.exitCode=1}
+ try{const r=await checkLiveGridAgreement(),{skiOutlook,...grid}=r;console.log(JSON.stringify(grid));console.log(JSON.stringify(skiOutlook));if(grid.status!=='grid-source-agreement-verified'||skiOutlook.status!=='ski-outlook-source-agreement-verified')process.exitCode=1}
  catch{console.error('Independent NWS grid audit unavailable');process.exitCode=1}
 }
