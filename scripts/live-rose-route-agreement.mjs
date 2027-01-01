@@ -17,7 +17,7 @@ function interval(s){
  const ms=m?((((+m[1]||0)*24+(+m[2]||0))*60+(+m[3]||0))*60+(+m[4]||0))*1000:0;
  return !extra.length&&finite(a)&&ms>0?[a,a+ms]:null;
 }
-function metric(field,from,to,units,amount=false){
+function metric(field,from,to,units,amount=false,allowNegative=false){
  const factor=units[field?.uom];
  if(!factor||!Array.isArray(field?.values))return null;
  const entries=field.values.map(x=>({x,i:interval(x.validTime)}));
@@ -25,7 +25,7 @@ function metric(field,from,to,units,amount=false){
  const rows=entries.filter(({i:[a,b]})=>a<to&&b>from);
  if(rows.length!==1)return null;
  const {x,i:[a,b]}=rows[0];
- if(!finite(x.value)||a>from||b<to||amount&&(a!==from||b!==to))return null;
+ if(!finite(x.value)||!allowNegative&&x.value<0||a>from||b<to||amount&&(a!==from||b!==to))return null;
  return amount?Math.round(x.value*factor*1000)/1000:Math.round(x.value*factor);
 }
 function expectedHour(h,g){
@@ -37,7 +37,7 @@ function expectedHour(h,g){
   wind:typeof h.windSpeed==='string'&&h.windSpeed?[h.windDirection,h.windSpeed].filter(Boolean).join(' ').slice(0,40):null,
   precipChance:chance?.unitCode==='wmoUnit:percent'&&finite(chance.value)&&chance.value>=0&&chance.value<=100?chance.value:null,
   gustMph:metric(g.windGust,start,end,{'wmoUnit:km_h-1':1/1.609344,'wmoUnit:m_s-1':2.236936,'wmoUnit:mi_h-1':1}),
-  snowLevelFt:metric(g.snowLevel,start,end,{'wmoUnit:m':1/.3048,'wmoUnit:ft':1}),
+  snowLevelFt:metric(g.snowLevel,start,end,{'wmoUnit:m':1/.3048,'wmoUnit:ft':1},false,true),
   precipAmountIn:metric(g.quantitativePrecipitation,start,end,{'wmoUnit:mm':1/25.4,'wmoUnit:m':1000/25.4,'wmoUnit:in':1},true)};
 }
 const warningKey=(event,start,end,expires)=>JSON.stringify([event,start,end,expires]);
@@ -59,7 +59,7 @@ export function compareRoseReference(point,app,metadata,hourly,grid,alerts,now){
  const result={name,grid:id??null,state:'unverified',hourlyMatched:0,knownFields:0,unknownFields:0,alertsMatched:false,
   issues:{hourly:{appAt:app?.issuedAt??null,sourceAt:h?.updateTime??null,relation:issueRelation(app?.issuedAt,h?.updateTime)},grid:{appAt:app?.gridIssuedAt??null,sourceAt:g?.updateTime??null,relation:issueRelation(app?.gridIssuedAt,g?.updateTime)}}};
  if(!app||!p||!h||!g)return {...result,state:'source-unavailable'};
- if(app.name!==name||app.lat!==lat||app.lon!==lon||app.gridId!==id||p.gridId!=='REV'||g.gridId!==p.gridId||g.gridX!==p.gridX||g.gridY!==p.gridY)return {...result,state:'grid-mismatch'};
+ if(app.name!==name||app.lat!==lat||app.lon!==lon||app.gridId!==id||p.gridId!=='REV'||g.gridId!==p.gridId||g.gridX!==p.gridX||g.gridY!==p.gridY||['gridId','gridX','gridY'].some(k=>h[k]!=null&&h[k]!==p[k]))return {...result,state:'grid-mismatch'};
  if(!same(app.issuedAt,h.updateTime)||!same(app.gridIssuedAt,g.updateTime))return {...result,state:'different-issue'};
  if(!recent(h.updateTime,now)||!recent(g.updateTime,now)||app.unavailable||app.archiveConstraint)return {...result,state:'stale-or-disputed'};
  const e=h.elevation,ft=e?.unitCode==='wmoUnit:m'?e.value/.3048:e?.unitCode==='wmoUnit:ft'?e.value:null;
@@ -94,27 +94,62 @@ export function compareRoseReference(point,app,metadata,hourly,grid,alerts,now){
  result.state=mismatch||result.missingHours?'hourly-mismatch':!result.hourlyMatched||!result.knownFields?'no-verified-hours':!result.alertsMatched?'alert-coverage-unverified':'matched-source-issue-and-known-fields';
  return result;
 }
-// Ask for an explicitly fresh app receipt and the exact official public
-// representations, keeping the app and direct clocks separate. No retries,
-// no cache-busting query strings or alternate publisher/location.
+// Re-read only an explicitly older, valid representation, once per product.
+// Keep the first and second receipts; never seek an older issue to match the app.
+// No cache-busting, another publisher or another grid. An NWS refusal stops
+// subsequent requests in this independent session, including revalidation.
 export async function checkRoseRoute({fetcher=fetch,origin=PUBLIC_ORIGIN,clock=Date.now,readApp}={}){
- const read=async url=>{
-  try{const r=await fetcher(url,{headers:{Accept:'application/geo+json, application/json','Cache-Control':'no-cache','User-Agent':'Ridgepop public forecast audit (ridgepop.com)'},cache:'no-store',signal:AbortSignal.timeout(20000)});return r.ok?await r.json():null}catch{return null}
+ let accessBlocked=null,independentRequests=0,revalidationRequests=0;
+ const canonical='application/geo+json, application/json';
+ const read=async(url,accept=canonical,reason='initial')=>{
+  const nws=url.startsWith('https://api.weather.gov/');
+  if(nws&&accessBlocked)return {data:null,receipt:{url,accept,reason,state:'suppressed-after-denial',requested:false,deniedAt:accessBlocked.checkedAt}};
+  const receipt={url,accept,reason,requested:true,startedAt:new Date(clock()).toISOString()};
+  if(nws){independentRequests++;if(reason==='older-issue')revalidationRequests++}
+  try{
+   const r=await fetcher(url,{headers:{Accept:accept,'Cache-Control':'no-cache','User-Agent':'Ridgepop public forecast audit (ridgepop.com)'},cache:'no-store',signal:AbortSignal.timeout(20000)});
+   receipt.status=r.status;receipt.checkedAt=new Date(clock()).toISOString();
+   if(!r.ok){
+    receipt.state='http-error';
+    if(nws&&[401,403,429,451].includes(r.status)&&!accessBlocked)accessBlocked={url,httpStatus:r.status,checkedAt:receipt.checkedAt};
+    return {data:null,receipt};
+   }
+   const data=await r.json();receipt.state='read';receipt.checkedAt=new Date(clock()).toISOString();receipt.issue=data?.properties?.updateTime??null;
+   return {data,receipt};
+  }catch{return {data:null,receipt:{...receipt,state:'transport-or-parse-error',checkedAt:new Date(clock()).toISOString()}}}
  };
- const checkedAt=clock(),app=await (readApp??read)(origin+'/api/return-weather-rose'),results=[];
+ const checkedAt=clock(),app=readApp?await readApp(origin+'/api/return-weather-rose'):(await read(origin+'/api/return-weather-rose')).data,results=[];
  const base={checkedAt:new Date(checkedAt).toISOString(),appRetrievedAt:app?.retrievedAt??null,matched:0,total:points.length};
  if(app?.group!=='rose'||!Array.isArray(app?.points)||app.points.length!==points.length||new Set(app.points.map(p=>p?.name)).size!==points.length)return {...base,status:'app-schema-unverified'};
  const observed=Date.parse(app.retrievedAt),afterApp=clock();
  if(!finite(observed)||observed>afterApp+60000||afterApp-observed>5*60000)return {...base,status:'app-retrieval-clock-unverified'};
+ const matchingCell=(data,p,kind)=>{
+  const prop=data?.properties;if(!prop||!finite(Date.parse(prop.updateTime)))return false;
+  const keys=['gridId','gridX','gridY'];
+  return kind==='grid'?keys.every(k=>prop[k]===p[k]):Array.isArray(prop.periods)&&keys.every(k=>prop[k]==null||prop[k]===p[k]);
+ };
+ const reconcile=async(initial,url,appAt,p,kind)=>{
+  const first=Date.parse(initial.data?.properties?.updateTime),wanted=Date.parse(appAt);
+  const receipts=[initial.receipt];
+  if(accessBlocked||!matchingCell(initial.data,p,kind)||!finite(wanted)||first>=wanted)return {selected:initial,receipts};
+  const next=await read(url,'application/geo+json','older-issue');receipts.push(next.receipt);
+  const later=Date.parse(next.data?.properties?.updateTime);
+  // Select only an independently newer and exact-cell representation.
+  // If newer than the app, the comparison still fails (app older).
+  return {selected:matchingCell(next.data,p,kind)&&later>first?next:initial,receipts};
+ };
  for(const point of points){
-  const [name,lat,lon]=point,key=lat.toFixed(4)+','+lon.toFixed(4);
-  const [metadata,alerts]=await Promise.all([read('https://api.weather.gov/points/'+key),read('https://api.weather.gov/alerts/active?point='+key)]);
-  const p=metadata?.properties;
-  const base=p?.gridId==='REV'&&Number.isSafeInteger(p.gridX)&&Number.isSafeInteger(p.gridY)&&p.gridX>=0&&p.gridY>=0&&p.gridX<1000&&p.gridY<1000?'https://api.weather.gov/gridpoints/REV/'+p.gridX+','+p.gridY:null;
-  const [hourly,grid]=base?await Promise.all([read(base+'/forecast/hourly'),read(base)]):[null,null];
-  results.push(compareRoseReference(point,app.points.find(r=>r?.name===name),metadata,hourly,grid,alerts,observed));
+  const [name,lat,lon]=point,key=lat.toFixed(4)+','+lon.toFixed(4),appPoint=app.points.find(r=>r?.name===name);
+  const [meta,alert]=await Promise.all([read('https://api.weather.gov/points/'+key),read('https://api.weather.gov/alerts/active?point='+key)]);
+  const p=meta.data?.properties;
+  const url=p?.gridId==='REV'&&Number.isSafeInteger(p.gridX)&&Number.isSafeInteger(p.gridY)&&p.gridX>=0&&p.gridY>=0&&p.gridX<1000&&p.gridY<1000?'https://api.weather.gov/gridpoints/REV/'+p.gridX+','+p.gridY:null;
+  const [hourly,grid]=url?await Promise.all([read(url+'/forecast/hourly'),read(url)]):[{data:null,receipt:{state:'mapping-unverified',requested:false}},{data:null,receipt:{state:'mapping-unverified',requested:false}}];
+  const h=url?await reconcile(hourly,url+'/forecast/hourly',appPoint?.issuedAt,p,'hourly'):{selected:hourly,receipts:[hourly.receipt]};
+  const g=url?await reconcile(grid,url,appPoint?.gridIssuedAt,p,'grid'):{selected:grid,receipts:[grid.receipt]};
+  results.push({...compareRoseReference(point,appPoint,meta.data,h.selected.data,g.selected.data,alert.data,observed),
+   sourceReceipts:{metadata:meta.receipt,alerts:alert.receipt,hourly:h.receipts,grid:g.receipts},selectedSourceReceipt:{hourly:h.selected.receipt,grid:g.selected.receipt}});
  }
- const matched=results.filter(r=>r.state==='matched-source-issue-and-known-fields').length;
- return {...base,completedAt:new Date(clock()).toISOString(),scope:'Exact NWS grid, issue, current hourly forecast fields and alert list; no measured road condition, closure clearance or real trip timing',matched,status:matched===points.length?'rose-route-agreement-verified':'rose-route-agreement-incomplete',results};
+ const matched=results.filter(r=>r.state==='matched-source-issue-and-known-fields').length,completed=clock(),receiptFresh=completed-observed<=5*60000&&completed>=observed-60000;
+ return {...base,completedAt:new Date(completed).toISOString(),scope:'Exact NWS grid, issues, hourly forecast fields and alert list; one bounded revalidation per older product; no measured road condition, closure clearance or real trip timing',matched,independentRequests,revalidationRequests,accessBlocked,receiptFresh,status:matched===points.length&&receiptFresh&&!accessBlocked?'rose-route-agreement-verified':'rose-route-agreement-incomplete',results};
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){const r=await checkRoseRoute();console.log(JSON.stringify(r));if(r.status!=='rose-route-agreement-verified')process.exitCode=1}

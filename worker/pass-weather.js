@@ -14,12 +14,14 @@ function passCurrent(issued,now){
  const t=nwsRangeTime(issued);
  return t>=now-12*passHour&&t<=now+300000;
 }
-function passMetric(field,start,end,units){
+function passMetric(field,start,end,units,allowNegative=false){
  const factor=units.get(field?.uom);
  if(!factor||!Array.isArray(field?.values))return null;
- const hits=field.values.map(snowfallInterval).filter(p=>p&&p.start<end&&p.end>start);
+ const entries=field.values.map(snowfallInterval);
+ if(entries.some(p=>!p))return null;
+ const hits=entries.filter(p=>p.start<end&&p.end>start);
  const p=hits[0];
- if(hits.length!==1||p.start>start||p.end<end||!Number.isFinite(p.value))return null;
+ if(hits.length!==1||p.start>start||p.end<end||!Number.isFinite(p.value)||!allowNegative&&p.value<0)return null;
  return Math.round(p.value*factor);
 }
 // Do not prorate a six-hour accumulation into a made-up hourly rain rate.
@@ -27,9 +29,17 @@ function passMetric(field,start,end,units){
 function passHourlyAmount(field,start,end){
  const factor=new Map([['wmoUnit:mm',1/25.4],['wmoUnit:in',1],['wmoUnit:m',1000/25.4]]).get(field?.uom);
  if(!factor||!Array.isArray(field?.values))return null;
- const hits=field.values.map(snowfallInterval).filter(p=>p&&p.start<end&&p.end>start);
+ const entries=field.values.map(snowfallInterval);
+ if(entries.some(p=>!p))return null;
+ const hits=entries.filter(p=>p.start<end&&p.end>start);
  const v=hits[0];
- return hits.length===1&&v.start===start&&v.end===end&&Number.isFinite(v.value)?Math.round(v.value*factor*1000)/1000:null;
+ return hits.length===1&&v.start===start&&v.end===end&&Number.isFinite(v.value)&&v.value>=0?Math.round(v.value*factor*1000)/1000:null;
+}
+// Missing optional identity metadata is not a contradiction; a returned cell
+// that explicitly disagrees with the requested point must never supply fields.
+function matchingPassCell(response,id){
+ const p=response?.properties,[office,xy]=id.split('/'),[x,y]=xy.split(',').map(Number);
+ return p&&!['gridId','gridX','gridY'].some((k,i)=>p[k]!=null&&p[k]!==[office,x,y][i])?p:null;
 }
 function passHours(p,grid,now){
  const e=p?.elevation;
@@ -42,7 +52,7 @@ function passHours(p,grid,now){
   const temperature=Number.isFinite(h.temperature)&&['C','F'].includes(h.temperatureUnit)?h.temperature+'°'+h.temperatureUnit:null;
   const wind=typeof h.windSpeed==='string'&&h.windSpeed?[h.windDirection,h.windSpeed].filter(Boolean).join(' ').slice(0,40):null;
   const gustMph=passMetric(extra?.windGust,start,end,new Map([['wmoUnit:km_h-1',1/1.609344],['wmoUnit:m_s-1',2.236936],['wmoUnit:mi_h-1',1]]));
-  const snowLevelFt=passMetric(extra?.snowLevel,start,end,new Map([['wmoUnit:m',1/.3048],['wmoUnit:ft',1]]));
+  const snowLevelFt=passMetric(extra?.snowLevel,start,end,new Map([['wmoUnit:m',1/.3048],['wmoUnit:ft',1]]),true);
   const temperatureF=temperature?(h.temperatureUnit==='F'?h.temperature:h.temperature*1.8+32):null;
   const pop=h.probabilityOfPrecipitation,precipChance=pop?.unitCode==='wmoUnit:percent'&&Number.isFinite(pop.value)&&pop.value>=0&&pop.value<=100?pop.value:null;
   const precipAmountIn=passHourlyAmount(extra?.quantitativePrecipitation,start,end);
@@ -97,7 +107,7 @@ export async function fetchPassWeather(fetchJSON,now=Date.now(),onlyRoad=null){
   if(!['REV','STO'].includes(p?.gridId)||![p.gridX,p.gridY].every(v=>Number.isInteger(v)&&v>=0&&v<1000))return {unavailable:true,hours:[]};
   const gridId=p.gridId+'/'+p.gridX+','+p.gridY,base='https://api.weather.gov/gridpoints/'+gridId;
   const [hourly,grid]=await Promise.all([safe(base+'/forecast/hourly'),safe(base)]);
-  return {...passHours(hourly?.properties,grid?.properties,+now),gridId};
+  return {...passHours(matchingPassCell(hourly,gridId),matchingPassCell(grid,gridId),+now),gridId};
  };
  const passes=await Promise.all(highwayPasses.filter(p=>onlyRoad===null||p.road===onlyRoad).map(async pass=>{
   const {lat,lon}=pass,key=lat.toFixed(4)+','+lon.toFixed(4);
@@ -146,7 +156,7 @@ export async function fetchReturnWeather(fetchJSON,group,now=Date.now(),onlyName
   if(['REV','STO','MTR'].includes(p?.gridId)&&[p.gridX,p.gridY].every(v=>Number.isInteger(v)&&v>=0&&v<1000)){
    const gridId=p.gridId+'/'+p.gridX+','+p.gridY;
    const [hourly,grid]=await readGrid(gridId);
-   forecast={...passHours(hourly?.properties,grid?.properties,+now),gridId};
+   forecast={...passHours(matchingPassCell(hourly,gridId),matchingPassCell(grid,gridId),+now),gridId};
   }
   // FHWA's surveyed highway high point, not the elevation of the peak, lodge
   // or exact RWIS instrument. Use the same 300-ft grid mismatch guard as CA.
