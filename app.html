@@ -1819,7 +1819,7 @@ function nvTripIncidentsMarkup(routes,only=false){
  return '<'+heading+'>Trip incidents · Nevada</'+heading+'>'+(only?'<p><strong>No California corridors in the selected approach</strong> · CHP does not cover Nevada.</p>':'')+
  '<p><strong>Nevada approach: '+esc(selected.map(nvDisplay).join(' · '))+'</strong> · Both directions. Not a calculated route.</p>'+
  (missing.length?'<p>Traffic list unavailable or stale: '+esc(missing.join(' · '))+'. Check Nevada 511; current impacts unknown.</p>':'<small>Checked '+esc(dateTime(check))+'</small>')+
- current.join('')+(!missing.length&&!current.length?'<p>No recently updated matching traffic events returned.</p>':'')+patrol.join('')+(nv?.data?.trafficHistoryAvailable===false?'<small>Shared prior traffic archive unavailable; earlier reports may be missing.</small>':'')+
+ current.join('')+(!missing.length&&!current.length?'<p>Nevada 511: No recently updated matching traffic events returned.</p>':'')+patrol.join('')+(nv?.data?.trafficHistoryAvailable===false?'<small>Shared prior traffic archive unavailable; earlier reports may be missing.</small>':'')+
  (older.length?'<p><strong>Earlier traffic listing'+(older.length===1?'':'s')+' · current impact unknown</strong></p>'+older.join(''):'')+
  '<p>These corridor reports are not an all-clear. Confirm lane impacts and clearance with <a href="https://www.nvroads.com/list/events/traffic" target="_blank" rel="noopener">Nevada traffic events</a> or call <a href="tel:+18776876237">1-877-NVROADS</a>.</p>';
 }
