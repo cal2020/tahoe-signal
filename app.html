@@ -230,6 +230,9 @@ html{scroll-padding-top:145px}
 #planWorkspace .ski-compare-options legend{font-weight:700;color:var(--green)}
 #planWorkspace .ski-compare-options .btn{white-space:normal;min-width:0}
 #planWorkspace .ski-compare #skiCompareResult{margin-top:12px;padding:12px;background:#edf4ef;border-radius:8px}
+#planWorkspace .parked-replan .ski-compare-options{grid-template-columns:repeat(3,minmax(0,1fr))}
+#planWorkspace .parked-replan #replanResults{margin-top:12px}
+@media(max-width:900px){#planWorkspace .parked-replan .ski-compare-options{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:600px){#planWorkspace .ski-compare-common,#planWorkspace .ski-compare-options{grid-template-columns:minmax(0,1fr)}}
 
 #planWorkspace .trip-box{overflow-wrap:anywhere;margin-bottom:12px}
@@ -3227,7 +3230,7 @@ const tripParkingGuides={
  northstar:'https://www.northstarcalifornia.com/explore-the-resort/about-the-resort/getting-here',
  rose:'https://skirose.com/mountain-information/'
 };
-function tripParkingDestination(area,base){
+function tripParkingDestination(area,base,useSelected=true){
  const addresses={
   heavenly:{ca:'California Lodge, 3860 Saddle Rd, South Lake Tahoe, CA 96150',village:'Heavenly Village Parking Garage, 1 Bellamy Ct, South Lake Tahoe, CA 96150',stage:'Stagecoach Lodge, 375 Quaking Aspen Lane, Stateline, NV 89449',boulder:'Boulder Lodge, 140 S Benjamin Drive, Stateline, NV 89449'},
   palisades:{valley:'The Village at Palisades Tahoe, 1960 Olympic Valley Rd, Olympic Valley, CA 96146',alpine:'Alpine Lodge, 2600 Alpine Meadows Rd, Tahoe City, CA 96145'},
@@ -3235,7 +3238,7 @@ function tripParkingDestination(area,base){
  };
  const key=area==='alpine'?'palisades':area,official=addresses[key]?.[base];
  const source=area==='rose'?'https://skirose.com/venue/'+(base==='winters'?'winters-creek':'main')+'-lodge/':tripParkingGuides[area];
- if(tripChoices.area===area&&tripChoices.base===base&&tripChoices.parkingTarget)return {target:tripChoices.parkingTarget,kind:castlePeakSelected(area,base)?'official':'custom',source};
+ if(useSelected&&tripChoices.area===area&&tripChoices.base===base&&tripChoices.parkingTarget)return {target:tripChoices.parkingTarget,kind:castlePeakSelected(area,base)?'official':'custom',source};
  if(official)return {target:official,kind:'official',source};
  const lodge=accessMap(area).bases[base],resort=base==='alpine'?'Alpine Meadows':base==='valley'?'Palisades Tahoe':liftAreas[area];
  return {target:lodge+', '+resort+', '+(area==='rose'||area==='heavenly'&&['stage','boulder'].includes(base)?'NV':'CA'),kind:'search',source};
@@ -3417,7 +3420,7 @@ function skiBudget(day,roads){
  const {first,last,startBack,end,early,late,missed,windowEnd}=skiTiming(day,b,arrival,exit);
  const notes=['Pass · '+confirmations[b.ticket]+' / Parking · '+confirmations[b.lot]];
  if(Number.isFinite(late)&&Number.isFinite(last)){
-  notes.push('Connector arrival '+stamp(early)+' to '+stamp(late)+' · '+(early>=last?'Too late for the last ride':late>=last?'Possible missed last ride':'Before the entered cutoff')+'. No alternate return verified. Check the resort shuttle before crossing.');
+  notes.push('Connector arrival '+stamp(early)+' to '+stamp(late)+' · '+(early>=last?'Too late for the last ride':late>=last?'Possible missed last ride':'Before the entered cutoff')+'. No alternate return verified by this timing calculation. Check the Back to your lodge section for resort shuttle information; confirm service and pickup before crossing.');
  }
  if([b.ticket,b.lot].includes('no'))notes.push('Blocked. Resolve access before relying on this plan.');
  if(Number.isFinite(eta))notes.push('Estimated lot arrival '+stamp(eta)+(eta>target?' · Late. Recheck parking cutoffs and update Arrival.':''));
@@ -3514,10 +3517,10 @@ function northern89Summary(row,summary){
  const southern=['closure','hold'].includes(row.status)&&southern89Only(row);
  return 'Truckee approach · '+(controls||'local checkpoints unconfirmed')+' · Full SR-89 bulletin · '+summary+(southern?' (reported closure or hold is south of this approach; northern access not confirmed)':/Emerald Bay|Bliss/i.test(summary+' '+row.report)?' (Emerald Bay and Bliss are south of this approach; check other restrictions separately)':'');
 }
-function valleyChecks(roads){
- if(tripChoices.approach!=='west')return [];
+function valleyChecks(roads,origin=tripChoices.origin,approach=tripChoices.approach){
+ if(approach!=='west')return [];
  const ids=roads.filter(id=>id==='80'||id==='50');
- if(ids.includes('50')&&['vallejo','fairfield','vacaville','davis','bayarea','oakland','sf'].includes(tripRouteAnchor(tripOriginArea(tripChoices.origin))))ids.push('80');
+ if(ids.includes('50')&&['vallejo','fairfield','vacaville','davis','bayarea','oakland','sf'].includes(tripRouteAnchor(tripOriginArea(origin))))ids.push('80');
  return ids.map(id=>{
   const row=state.roads?.find(r=>r.id===id),notice=row?.returnReport;
   const current=!row?.failedRefresh&&!row?.stale&&row?.fetchedAt&&notice?.report&&mapFresh(notice.fetchedAt,10)&&(!Object.hasOwn(notice,'bulletinPublishedAt')||mapFresh(notice.bulletinPublishedAt,10))&&!notice.report.startsWith('No geographically matched');
@@ -3533,7 +3536,7 @@ function valleyMarkup(roads){
   '<a class="textlink" href="https://roads.dot.ca.gov/?roadnumber='+id+'" target="_blank" rel="noopener">Check Caltrans '+esc(info[id].label)+'</a>').join('')+'</section>';
 }
 function tripPassageBlocked(gate){return /^(?:Closure or hold reported|Passage unverified on)\b/.test(gate)}
-function tripRoadGate(roads,area){
+function tripRoadGate(roads,area,origin=tripChoices.origin,approach=tripChoices.approach,northOnly=tripNorth89Only(area,origin,approach)){
  const urgent=[],unverified=[],controls=[],passage=[];
  const nv=supplementalState.nevada;
  for(const id of roads){
@@ -3542,7 +3545,7 @@ function tripRoadGate(roads,area){
    if(!tripCaCurrent(r)){unverified.push(name+(r?.controlGap?' ('+roadGapLabel(r)+')':''));continue}
    if(r.pointOnly||r.bulletinMissing)unverified.push(name+' (highway bulletin unavailable)');
    else if(r.missingControls?.length||r.unverified)unverified.push(name+' (other restrictions unverified)');
-   const limits=vehicleNotices(r).length>0,closed=['closure','hold'].includes(r.status),southern=closed&&id==='89'&&tripNorth89Only(area)&&southern89Only(r);
+   const limits=vehicleNotices(r).length>0,closed=['closure','hold'].includes(r.status),southern=closed&&id==='89'&&northOnly&&southern89Only(r);
    // One advisory per route. Preserve the scope of a vehicle exception and
    // an independently located closure instead of listing the same road twice.
    const cautions=[...(limits?['check vehicle limits and exceptions']:[]),...(southern?['check exact location']:[])];
@@ -3557,7 +3560,7 @@ function tripRoadGate(roads,area){
    if(fail||g?.missingStretches?.length||!g?.segments?.length||g.segments.some(r=>nvStale(r)||nvUnknown(r))||g?.incidentsAt!==undefined&&!nvIncidentCoverage(g,fail).complete){const listed=nvListedHeadline(g,fail),traffic=nvTrafficCaution(g,fail).replace(/^ · /,'');const reasons=[listed?.label,traffic].filter(Boolean);unverified.push(name+(reasons.length?' ('+reasons.join('; ')+')':''))}
   }
  }
- for(const {name,notice} of valleyChecks(roads)){
+ for(const {name,notice} of valleyChecks(roads,origin,approach)){
   if(!notice)unverified.push(name);
   else if(['closure','hold'].includes(notice.status))urgent.push(name+' (check direction)');
   else controls.push(name+' (check direction)');
@@ -3727,7 +3730,7 @@ function parkedReturn(area,base,day,basis,blocked=false){
  const lot=tripParkingDestination(area,base),custom=lot.kind==='custom';
  const lotNote=kirkwoodDropOff(area,base)?'<p class="trip-urgent">'+esc(kirkwoodParkingWarning)+'</p>':custom?'<p class="trip-urgent"><strong>Return to your entered lot: '+esc(lot.target)+'</strong><br>Lodge connections do not establish the last leg to this lot. Arrange that leg separately; shuttle timing comparison withheld.</p>':'';
  if(area==='heavenly'&&base==='ca'&&!lines.length)return '<h4>Back to California Lodge</h4>'+lotNote+'<p>'+(basis.mode==='shut'?'Ski access closed. ':'')+'Return unconfirmed. Check the last lift and <a class="textlink" href="'+esc(link)+'" target="_blank" rel="noopener">California route shuttle</a> before crossing. Seats and Nevada connections unconfirmed.</p>';
- const transit=area==='kirkwood'?'Kirkwood lists stops at Timber Creek, Village (eastbound), Cornice (westbound), Red Cliffs Lot and Red Cliffs/East Meadows. Confirm the stop serving your lot and the last pickup before leaving your car.':area==='heavenly'?(['stage','boulder'].includes(base)?'Kingsbury route · Stateline Transit Center to Boulder and Stagecoach.':'California route · Heavenly Village and California Lodge.')+' A connection between the two routes is unverified.':pair?'If the gondola stops, check the shuttle across from Coffeebar in Olympic Valley or outside the Alpine breezeway. Published departures at :20 and :50 can stop in heavy traffic.':area==='northstar'?'Return to the actual selected parking lot must be verified.':'No alternate transport verified.';
+ const transit=area==='kirkwood'?'Kirkwood lists stops at Timber Creek, Village (eastbound), Cornice (westbound), Red Cliffs Lot and Red Cliffs/East Meadows. Confirm the stop serving your lot and the last pickup before leaving your car.':area==='heavenly'?(['stage','boulder'].includes(base)?'Kingsbury route · Stateline Transit Center to Boulder and Stagecoach.':'California route · Heavenly Village and California Lodge.')+' A connection between the two routes is unverified.':pair?'If the gondola stops, check the shuttle across from Coffeebar in Olympic Valley or outside the Alpine breezeway. Published departures at :20 and :50 can stop in heavy traffic.':area==='northstar'?'Highlands Gondola connects the Village and Ritz-Carlton; it does not establish ski access or a ride to the car. Return to the actual selected parking lot must be verified.':'No alternate transport verified.';
  return '<h4>Back to '+esc(lodge)+'</h4>'+lotNote+'<p>'+(!lines.length?'Return unverified for this date. '+(basis.mode==='shut'?'Ski access is closed; do not rely on a ski return or shuttle. ':''):map.zones.some(atRisk)?'Planned return risks a missed lift. ':map.zones.some(z=>z.kind!=='yes'||z.missingCutoff)?'Some returns unverified. ':'Connections reported now only. ')+'Confirm last ride, download and pickup with patrol before crossing.</p>'+(lines.length?'<details data-check-road="ski-return"><summary>Return by ski area</summary><ul>'+lines.join('')+'</ul></details>':'')+'<p>'+esc(transit)+(link?' <a class="textlink" href="'+esc(link)+'" target="_blank" rel="noopener">Resort shuttle details</a> · Service hours and seats unconfirmed.':'')+'</p>'+(area==='heavenly'&&['stage','boulder'].includes(base)?kingsburyReturn(base,day,basis,blocked||custom):pair?mountaineerReturn(base,day,basis,blocked||!current||custom):area==='northstar'?northstarLotReturn(base,day,basis,blocked||!current||custom):'');
 }
 function vehicleNotices(row){
@@ -3838,6 +3841,133 @@ function syncSkiCompare(root,day){
  const result=root.querySelector?.('#skiCompareResult'),html=skiCompareResult(day);
  if(result&&result.innerHTML!==html)result.innerHTML=html;
 }
+// Parked-base comparison is isolated from the editable outbound plan. The
+// captured pass/lot decisions apply only to that original base, never another.
+const replan={context:null,decision:'',spent:'',exit:'',preferred:'',zone:'',shelter:'',alt:'',altPass:'',altLot:'',altRoute:'',wait:{delay:'',last:'',back:''},local:{delay:'',last:'',back:''},switch:{drive:'',delay:'',park:'',walk:'',queue:'',last:'',back:''}};
+const replanLabels={delay:'Wait / access delay',last:'Latest start back · PT',back:'Return from skiing to car',drive:'Drive between lots',park:'Find parking',walk:'Walk / shuttle to lift',queue:'First lift queue'};
+function resetReplan(){
+ replan.context=null;for(const k of ['decision','spent','exit','preferred','zone','shelter','alt','altPass','altLot','altRoute'])replan[k]='';
+ for(const k of ['wait','local','switch'])for(const x of Object.keys(replan[k]))replan[k][x]='';
+}
+function captureReplan(area,base,day){
+ if(!Object.hasOwn(liftAreas,area)||!Object.hasOwn(accessMap(area).bases,base))return false;
+ const lot=tripParkingDestination(area,base);
+ resetReplan();
+ replan.context={area,base,day,lot:lot.target,lotKind:lot.kind,pass:tripBudget.ticket,parking:tripBudget.lot,departure:tripChoices.departure,party:dayPlan.people,skill:dayPlan.level,originalExit:tripBudget.exit};
+ replan.exit=tripBudget.exit;
+ return true;
+}
+function replanAltOptions(c){
+ const options={'':'Select a different resort and base'};
+ for(const [area,name] of Object.entries(liftAreas))if(area!==c.area)for(const [base,label] of Object.entries(accessMap(area).bases))options[area+':'+base]=name+' · '+label;
+ return options;
+}
+function replanLiftOptions(c){
+ const map=accessMap(c.area),ids=[...new Set([...map.links.filter(l=>!Array.isArray(l[2])).map(l=>l[2]),...map.zones.filter(z=>!z[3]?.on||z[3].on===c.area).flatMap(z=>z[3]?.lifts||[])])];
+ return {'':'Select the lift you wanted',...Object.fromEntries(ids.map(id=>[id,map.names[id]||id]))};
+}
+function replanZoneOptions(c){
+ return {'':'Select a candidate zone',...Object.fromEntries(accessMap(c.area).zones.filter(z=>z[0]!==c.base&&!(z[3]?.hide||[]).includes(c.base)&&(!z[3]?.on||z[3].on===c.area)).map(z=>[z[0],z[1]]))};
+}
+function replanChange(key,value){
+ const c=replan.context;if(!c)return false;
+ const [slot,field,...rest]=key.split(':');if(rest.length)return false;
+ if(field){
+  if(!['wait','local','switch'].includes(slot)||!Object.hasOwn(replan[slot],field))return false;
+  if(value!==''&&(field==='last'?!/^([01]\d|2[0-3]):[0-5]\d$/.test(value):!/^\d{1,4}$/.test(value)||Number(value)>1440))return false;
+  replan[slot][field]=value;return true;
+ }
+ if(['decision','exit'].includes(key)){if(value!==''&&!/^([01]\d|2[0-3]):[0-5]\d$/.test(value))return false;if(key==='exit'&&c.originalExit&&(!value||value>c.originalExit))return false;}
+ else if(key==='spent'){if(value!==''&&(!/^\d{1,4}$/.test(value)||Number(value)>1440))return false;}
+ else if(key==='preferred'){if(!Object.hasOwn(replanLiftOptions(c),value))return false;}
+ else if(key==='zone'){if(!Object.hasOwn(replanZoneOptions(c),value))return false;if(value!==replan.zone)replan.shelter='';}
+ else if(key==='alt'){if(!Object.hasOwn(replanAltOptions(c),value))return false;if(value!==replan.alt){replan.altPass='';replan.altLot='';replan.altRoute='';for(const k of Object.keys(replan.switch))replan.switch[k]='';}}
+ else if(['shelter','altPass','altLot','altRoute'].includes(key)){if(!Object.hasOwn(confirmations,value))return false;}
+ else return false;
+ replan[key]=value;return true;
+}
+function replanTiming(c,key){
+ const day=c.day,now=tripInstant(day,replan.decision),exit=tripInstant(day,replan.exit),b=replan[key];
+ const spent=replan.spent===''?NaN:Number(replan.spent);
+ const start=tripInstant(...c.departure.split('T')),elapsed=Number.isFinite(start)&&now>=start?(now-start)/60000:NaN;
+ const used=Number.isFinite(elapsed)?elapsed:spent;
+ const missing=[!Number.isFinite(now)&&'decision time',!Number.isFinite(exit)&&'car deadline',!Number.isFinite(used)&&'time already spent',...Object.entries(b).filter(([,v])=>v==='').map(([k])=>replanLabels[k])].filter(Boolean);
+ if(missing.length)return {state:'missing',missing,used};
+ const last=tripInstant(day,b.last),n=k=>Number(b[k])*60000;
+ const lot=key==='switch'?now+n('drive')+n('delay'):now;
+ const ready=key==='switch'?lot+n('park')+n('walk')+n('queue'):now+n('delay');
+ const end=Math.min(last,exit-n('back')),car=end+n('back');
+ if(!Number.isFinite(last)||exit<=now||end<ready||dayPlanDate(ready)!==day||dayPlanDate(car)!==day||Number.isFinite(start)&&now<start)return {state:'invalid',used};
+ return {state:'ready',used,lot,ready,end,car,minutes:Math.floor((end-ready)/60000)};
+}
+function replanLive(c){
+ const today=c.day===dayPlanToday(),source=displayLiftReport(c.area),fresh=today&&source&&!liftOlder(source)&&navigator.onLine!==false;
+ const lift=fresh?source.lifts?.find(l=>String(l.id)===replan.preferred):null,closure=skiClosure(c.area,c.day);
+ const samePass=c.pass==='no'||c.parking==='no',sameUnknown=c.pass!=='yes'||c.parking!=='yes';
+ const report=lift?lift.name+' · '+lift.status+(lift.rawStatus&&lift.rawStatus!==lift.status?' ('+lift.rawStatus+')':'')+' · issued '+dateTime(source.issuedAt):replan.preferred?'Current selected-lift status unverified.':'Select the preferred lift.';
+ const held=lift?.status==='Hold'||lift?.status==='Delayed'||lift?.status==='Weather risk';
+ const wait={blocked:!!closure||samePass||['Closed','Closed for day'].includes(lift?.status),unconfirmed:!lift||sameUnknown||held||lift.status!=='Open',text:report+(held?' · Opening time is not confirmed; the wait estimate is hypothetical.':''),source:fresh?source.source:null};
+ const reports=Object.fromEntries(Object.entries(displayLiftReports()).filter(([,r])=>today&&!liftOlder(r)&&navigator.onLine!==false));
+ const peer=accessPeer(c.area),mapped=!closure&&fresh&&(!peer||reports[peer]&&!skiClosure(peer,c.day))?accessFrom(c.area,c.base,reports,c.skill):null;
+ const zone=mapped?.zones.find(z=>z.node===replan.zone);
+ const local={blocked:!!closure||samePass||replan.shelter==='no'||!!zone&&['no','hold','oneway'].includes(zone.kind),
+  unconfirmed:sameUnknown||!zone||zone.kind!=='yes'||zone.missingCutoff||replan.shelter!=='yes',
+  text:zone?zone.label+' · '+(zone.kind==='yes'?'Mapped current access and return listed':zone.why||zone.back||'Access or return not verified')+(zone.backCloses?' · listed last return '+zone.backCloses:'')+(zone.missingCutoff?' · Last connection cutoff unknown':'')+' · lift report '+dateTime(source.issuedAt)+'. Actual shelter, trail conditions and return must be checked locally.':'No current mapped access for selected zone. Shelter and return unverified.',source:fresh?source.source:null,zone};
+ const alt={blocked:false,unconfirmed:true,text:'Choose another resort. Its pass, parking and route are independent.',source:null};
+ if(replan.alt&&Object.hasOwn(replanAltOptions(c),replan.alt)){
+  const [area,base]=replan.alt.split(':'),target=tripParkingDestination(area,base,false),timing=replanTiming(c,'switch');
+  const lot=tripResortEvidence(area,base,c.day),policy=parkingFor(area,base,c.day,c.party),a=displayLiftReport(area),open=today&&a&&!liftOlder(a)&&navigator.onLine!==false&&!skiClosure(area,c.day)&&a.lifts?.some(l=>l.status==='Open'&&!(accessMap(area).connectors||[]).includes(String(l.id)))&&dayPlanBasis(area,c.day).mode==='live';
+  // Candidate corridor set only; no automatic route choice or inference of
+  // passage where a closure is on another shore. Keep explicit reports visible.
+  const roads=[...new Set([...(lakeTripCorridors(area,base,c.area)||[]),...(c.area==='heavenly'&&['stage','boulder'].includes(c.base)?['SR-207','US-50']:[])])];
+  const northOnly=tripLakeNorth.includes(c.area)&&tripNorthMountains.includes(area),gate=tripRoadGate(roads,area,c.area,'lake',northOnly);
+  const restrictive=tripPassageBlocked(gate);
+  const before=policy?.until&&(!Number.isFinite(timing.lot)||dayPlanClock(timing.lot)<dayPlanMinutes(policy.until));
+  alt.blocked=!!(skiClosure(area,c.day)||skiClosure(base==='valley'?'palisades':base==='alpine'?'alpine':area,c.day)||lot.closedAccess||lot.full||lot.unresolvedLot||restrictive||[replan.altPass,replan.altLot,replan.altRoute].includes('no'));
+  alt.unconfirmed=!open||[replan.altPass,replan.altLot,replan.altRoute].some(x=>x!=='yes')||!!(policy?.state==='check'||!policy||!roads.length||/unverified/i.test(gate)||before);
+  alt.text=liftAreas[area]+' · '+accessMap(area).bases[base]+'. '+(open?'Current ski operations listed · issued '+dateTime(a.issuedAt)+'; exact runs and return unverified.':'Current ski access unverified or closed.')+' '+(lot.full?'Lot reported full or closed. ':lot.closedAccess?'Resort access road restriction reported. ':lot.unresolvedLot?'Lot status disputed or older. ':'Lot capacity unverified. ')+(policy?.text||'Date-specific parking policy unverified.')+' '+gate;
+  alt.source=policy?.source||target.source;alt.roads=roads;alt.target=target.target;alt.northOnly=northOnly;
+  alt.map='https://www.google.com/maps/dir/?api=1&travelmode=driving&origin='+encodeURIComponent(c.lot)+'&destination='+encodeURIComponent(target.target);
+ }
+ return {wait,local,switch:alt};
+}
+function replanResults(){
+ const c=replan.context;if(!c)return '<p>Capture the parked base to start. Nothing is switched or saved.</p>';
+ const evidence=replanLive(c),labels={wait:'Wait for preferred lift',local:'Ski a sheltered fallback',switch:'Drive to another resort'},names=['wait','local','switch'];
+ const ready=names.map(key=>({key,...replanTiming(c,key),e:evidence[key]}));
+ const format=t=>time(t)+' PT';
+ return '<div role="status" aria-live="polite">'+ready.map(o=>{
+  const e=o.e,returnTooLate=o.key==='local'&&e.zone?.backCloses&&o.state==='ready'&&dayPlanClock(o.end)>=dayPlanMinutes(e.zone.backCloses);
+  const blocked=e.blocked||returnTooLate;
+  const estimate=blocked?'Blocked or reported restriction; no ski-time estimate.':o.state==='missing'?'Estimate unavailable: enter '+o.missing.join(', ')+'.':o.state==='invalid'?'Timing infeasible; recheck the latest start back and hard car deadline.':o.minutes+' min modeled ski time · ready '+format(o.ready)+' · start back by '+format(o.end)+' · car by '+format(o.car)+'.';
+  const safeSource=typeof e.source==='string'&&/^https:\/\//.test(e.source);
+  return '<section class="regroup-option"><h4>'+esc(labels[o.key])+'</h4><p>'+esc(e.text)+(returnTooLate?' Entered start back is at or after the listed cutoff.':'')+'</p><p><strong>'+esc(estimate)+'</strong></p>'+
+   (o.key==='switch'?'<small>Alternate pass: '+esc(confirmations[replan.altPass])+' · Alternate parking: '+esc(confirmations[replan.altLot])+' · Route checked by you: '+esc(confirmations[replan.altRoute])+'</small>':'<small>Original pass: '+esc(confirmations[c.pass])+' · Original parking: '+esc(confirmations[c.parking])+'</small>')+
+   (safeSource?'<small><a class="textlink" target="_blank" rel="noopener" href="'+esc(e.source)+'">Official report or parking policy</a></small>':'')+
+   (e.map?'<small><a class="textlink" target="_blank" rel="noopener" href="'+esc(e.map)+'">Check the lot-to-lot route in Maps</a> · Candidate corridors: '+esc(e.roads.join(', ')||'unverified')+' · Confirm exact lots.</small>'+e.roads.map(id=>tripRoadMarkup(id,e.northOnly)).join(''):'')+
+   (o.state==='ready'&&!blocked?'<small>Conditional timing only; '+(e.unconfirmed?'one or more access, return or service checks are unverified.':'your confirmations are not an operator guarantee.')+'</small>':'')+'</section>';
+ }).join('')+'<p><strong>Time already spent:</strong> '+esc(Number.isFinite(ready[0].used)?ready[0].used+' min (not reset or added to remaining ski time)':'unknown')+'. No automatic recommendation: a longer estimate cannot override a hold, closed route, unavailable parking, invalid pass or unknown return.</p></div>';
+}
+function replanMarkup(){
+ const c=replan.context;
+ if(!c)return '<p>Already parked but a lift has gone on hold? Compare options using your current base, pass and return deadline without changing the trip.</p><button type="button" class="btn light" data-replan-capture>Capture current parked base</button>';
+ const input=(k,label,type,value)=>'<label>'+esc(label)+'<input data-replan="'+k+'" type="'+type+'" '+(type==='number'?'min="0" max="1440" step="1"':'')+' value="'+esc(value)+'"></label>';
+ const select=(k,label,opts,value)=>'<label>'+esc(label)+'<select data-replan="'+k+'">'+tripSelectOptions(opts,value)+'</select></label>';
+ const times=key=>Object.entries(replan[key]).map(([k,v])=>input(key+':'+k,(key==='wait'&&k==='delay'?'Estimated wait until ready':key==='local'&&k==='delay'?'Travel and queue to fallback':replanLabels[k])+(k==='last'?'':' · min'),k==='last'?'time':'number',v)).join('');
+ return '<p><strong>Parked at '+esc(liftAreas[c.area]+' · '+accessMap(c.area).bases[c.base])+'</strong> · '+esc(c.day)+' · '+esc(c.lot)+' · '+esc(c.party>=4?'4+ people':'1 to 3 people')+' · '+esc(dayPlanLevels[c.skill])+'. Original pass: '+esc(confirmations[c.pass])+'. Original parking: '+esc(confirmations[c.parking])+'.'+(c.originalExit?' Original car deadline '+esc(tripArrivalLabel(c.originalExit))+'.':'')+'</p><button type="button" class="btn light" data-replan-capture>Replace with current parked base</button><div class="ski-compare-common">'+input('decision','Decision time · PT','time',replan.decision)+input('spent','Time already spent · min (if no captured departure)','number',replan.spent)+input('exit','Hard car deadline · PT','time',replan.exit)+'</div><small>All times refer to the captured date; elapsed time is modeled from the captured departure when entered. The deadline can be made earlier, not later than the captured deadline. Use the actual lot, confirm return and enter 0 only when a delay does not apply. A future timing estimate is not an opening forecast.</small><div class="ski-compare-options"><fieldset><legend>Wait</legend>'+select('preferred','Preferred lift',replanLiftOptions(c),replan.preferred)+times('wait')+'</fieldset><fieldset><legend>Local fallback</legend>'+select('zone','Mapped fallback zone',replanZoneOptions(c),replan.zone)+select('shelter','Shelter, suitability and return checked by me',confirmations,replan.shelter)+times('local')+'</fieldset><fieldset><legend>Switch resort</legend>'+select('alt','Alternate mountain / base',replanAltOptions(c),replan.alt)+select('altPass','Alternate pass or ticket valid',confirmations,replan.altPass)+select('altLot','Alternate parking arranged',confirmations,replan.altLot)+select('altRoute','Actual road and return route checked',confirmations,replan.altRoute)+times('switch')+'</fieldset></div><div id="replanResults">'+replanResults()+'</div>';
+}
+function replanPanel(){return '<details class="trip-leave ski-compare parked-replan" data-refresh-anchor="parked-replan"><summary>Replan after parking</summary><div id="replanFields">'+replanMarkup()+'</div></details>';}
+function syncReplan(root,rebuild=false){
+ const form=root.querySelector?.('#replanFields');if(!form)return;
+ if(rebuild||!!form.querySelector?.('[data-replan="decision"]')!==!!replan.context){form.innerHTML=replanMarkup();return;}
+ for(const el of form.querySelectorAll('[data-replan]')){
+  if(document.activeElement===el)continue;
+  const [slot,key]=el.dataset.replan.split(':'),v=key?replan[slot][key]:replan[slot];
+  if(el.value!==v)el.value=v;
+ }
+ const result=form.querySelector?.('#replanResults'),html=replanResults();if(result)replaceLiveMarkup(result,html);
+}
+
 function tripPlannerFields(area,base,day){
  const select=(key,name,options,value)=>'<label>'+name+'<select data-trip-input="'+key+'"'+(key==='base'?' data-for-area="'+esc(area)+'"':'')+'>'+tripSelectOptions(options,value)+'</select></label>';
  return '<section class="card trip-inputs" aria-label="Trip details">'+
@@ -3851,7 +3981,7 @@ function tripPlannerFields(area,base,day){
   '<label>Arrival · PT<input type="time" data-trip-input="arrival" value="'+esc(dayPlan.arrival)+'"></label>'+
   select('party','People in car',{'2':'1 to 3 people','4':'4 or more'},dayPlan.people)+select('skill','Easiest level',dayPlanLevels,dayPlan.level)+
   '<label>Drive time · minutes<input type="number" min="0" max="1440" data-trip-input="drive" placeholder="From your map" value="'+esc(tripBudget.drive)+'"></label><label>Extra road delay · minutes<input type="number" min="0" max="1440" data-trip-input="delay" placeholder="e.g. 30" value="'+esc(tripBudget.delay)+'"></label><small class="trip-origin-status">Add drive time and delay for a departure estimate. Changing dates resets timing and confirmations. <a class="textlink" data-trip-map-shortcut target="_blank" rel="noopener" href="'+esc(tripDirections(area,base,tripChoices.origin))+'">Get drive time in Google Maps</a></small>'+
-  '<details class="trip-leave"><summary>Departure time · optional</summary><label>Leave · PT<input type="datetime-local" data-trip-input="departure" value="'+esc(tripChoices.departure)+'"></label></details>'+budgetForm(select)+returnDriveForm(day,area,base)+skiCompareMarkup(day)+'</section>';
+  '<details class="trip-leave"><summary>Departure time · optional</summary><label>Leave · PT<input type="datetime-local" data-trip-input="departure" value="'+esc(tripChoices.departure)+'"></label></details>'+budgetForm(select)+returnDriveForm(day,area,base)+skiCompareMarkup(day)+replanPanel()+'</section>';
 }
 function tripTravelTime(day){
  const departure=tripChoices.departure;
@@ -4243,6 +4373,7 @@ function tripBriefMarkup(area,base,day){
 // midnight. Never reuse the previous day's travel estimates or confirmations.
 function syncTripTimingDay(day){
  if(skiCompare.day!==day)resetSkiCompare(day);
+ if(replan.context&&replan.context.day!==day)resetReplan();
  if(tripChoices.timingDay&&tripChoices.timingDay!==day){
   tripChoices.returnPickup='';tripChoices.parkingTarget='';tripChoices.departure='';
   dayPlan.arrival='';for(const k of Object.keys(tripBudget))tripBudget[k]='';
@@ -4338,7 +4469,9 @@ function renderPlanWorkspace(requested){
    if(e.target.value.trim().slice(0,150)===tripChoices.origin)return;
    tripWorkspaceChange('origin',e.target.value);renderPlanWorkspace();
   };
-  root.onchange=e=>{if(e.target.dataset.skiCompare){
+  root.onchange=e=>{if(e.target.dataset.replan){
+   const key=e.target.dataset.replan;if(!replanChange(key,e.target.value)){const [slot,field]=key.split(':');e.target.value=field?replan[slot][field]:replan[slot];toast('Invalid replan entry; retained previous value.');}syncReplan(root);return;
+  }if(e.target.dataset.skiCompare){
    if(!skiCompareChange(e.target.dataset.skiCompare,e.target.value)){
     skiCompareChange(e.target.dataset.skiCompare,'');e.target.value='';toast('Invalid comparison entry cleared.');
    }syncSkiCompare(root,dayPlanDay());return;
@@ -4350,6 +4483,7 @@ function renderPlanWorkspace(requested){
     tripBudget[key]='';e.target.value='';toast('Invalid trip entry cleared. Check the field and enter a valid value.')}
   }renderPlanWorkspace()};
   root.onclick=e=>{
+   if(e.target.closest('[data-replan-capture]')){captureReplan(tripChoices.area,tripChoices.base,dayPlanDay());syncReplan(root,true);root.querySelector?.('[data-replan="decision"]')?.focus?.();return;}
    const copy=e.target.closest('[data-ski-compare-copy]');
    if(copy){skiCompareCopy(copy.dataset.skiCompareCopy,tripChoices.area,tripChoices.base,dayPlanDay());syncSkiCompare(root,dayPlanDay());return;}
    if(e.target.closest('[data-castle-peak]')&&tripChoices.area==='northstar'&&tripChoices.base==='village'){
@@ -4380,7 +4514,7 @@ function renderPlanWorkspace(requested){
  const suggestions=root.querySelector?.('#tripCitySuggestions'),options=tripOriginOptions(tripChoices.origin);if(suggestions&&suggestions._originOptions!==options){suggestions.innerHTML=options;suggestions._originOptions=options}
  const shortcut=root.querySelector?.('[data-trip-map-shortcut]'),href=tripDirections(area,base,tripChoices.origin);if(shortcut&&shortcut.getAttribute?.('href')!==href)shortcut.href=href;
  for(const el of form.querySelectorAll('[data-trip-input]'))syncTripField(el,fields,area,base);
- syncSkiCompare(root,day);
+ syncSkiCompare(root,day);syncReplan(root);
  replaceLiveMarkup(root.querySelector('#tripBriefResults'),tripBriefMarkup(area,base,day));
  renderChpPanels(state.chp,true);
 }
@@ -4469,7 +4603,18 @@ const liftCount=(r,s)=>r.lifts.filter(l=>l.status===s).length;
 // statuses. Keep the same wording across maps, trip plans and resort cards.
 const liftUnknownCount=r=>(r?.lifts||[]).filter(l=>!l.status||l.status==='Unknown'||l.sourceConflict).length;
 const liftRatio=r=>liftUnknownCount(r)?liftCount(r,'Open')+' known':liftCount(r,'Open')+'/'+r.lifts.length;
-const liftRunningSummary=r=>liftUnknownCount(r)?liftCount(r,'Open')+' listed open · '+liftUnknownCount(r)+' unverified':liftCount(r,'Open')+'/'+r.lifts.length+' lifts open';
+const northstarTransport=(id,l)=>id==='northstar'&&String(l?.id)==='3570'&&/^Highlands Gondola$/i.test(l?.name||'');
+const northstarTransportSource='https://www.northstarcalifornia.com/explore-the-resort/about-the-resort/hours-of-operation.aspx';
+function northstarTransportLabel(id,r){
+ const l=r?.lifts?.find(l=>northstarTransport(id,l));if(!l)return '';
+ const known=l.status==='Open',others=r.lifts.filter(x=>!northstarTransport(id,x)),skiOpen=others.filter(x=>x.status==='Open').length;
+ return (liftOlder(r)?'Prior listing: ':'')+'Highlands Gondola '+l.status+' · Village ↔ Ritz-Carlton transport only'+(known?' · '+skiOpen+' ski lifts listed open'+(others.some(x=>!x.status||x.status==='Unknown'||x.sourceConflict)?'; additional ski lift states unverified':''):'')+'.';
+}
+function northstarTransportNote(id,r){
+ const label=northstarTransportLabel(id,r);if(!label)return '';
+ return '<p class="op-note">'+esc(label)+' Opening of this gondola alone does not reopen skiing. Winter 2026–27 published hours: gondola 7:45 AM–8 PM PT; Ritz–Village shuttle 8–11 PM PT. Actual trips, capacity and last ride not confirmed. <a class="textlink" target="_blank" rel="noopener" href="'+esc(northstarTransportSource)+'">Official operating hours</a> · checked Jan 1, 2027.</p>';
+}
+const liftRunningSummary=r=>(liftUnknownCount(r)?liftCount(r,'Open')+' listed open · '+liftUnknownCount(r)+' unverified':liftCount(r,'Open')+'/'+r.lifts.length+' lifts open')+(r?.id==='northstar'&&r.lifts.some(l=>northstarTransport('northstar',l)&&l.status==='Open')?' · '+northstarTransportLabel('northstar',r):'');
 const liftPartialNote=r=>liftUnknownCount(r)?'<small class="wx-older">'+liftUnknownCount(r)+' of '+r.lifts.length+' lift states unverified · total running count unknown</small>':'';
 const trailRatio=t=>!t?'Not reported':t.sourceConflict?t.reportedOpen+'/'+t.total+' reported · disputed':t.unknown?t.open+' known open · '+t.unknown+' unverified':t.open+'/'+t.total;
 const liftBadge=s=>'<span class="op-badge '+liftClass(s)+'">'+esc(s==='Hold'?'On hold':s)+'</span>';
@@ -4585,7 +4730,7 @@ function renderLiftTerrain(){
   '<div class="op-stats"><div><strong>'+esc(liftUnknownCount(r)?liftRatio(r):liftCount(r,'Open')+' / '+r.lifts.length)+'</strong><span>Listed lifts open</span></div><div><strong>'+liftCount(r,'Scheduled')+'</strong><span>Scheduled</span></div><div><strong>'+liftCount(r,'Hold')+'</strong><span>On hold</span></div><div><strong>'+(liftCount(r,'Closed')+liftCount(r,'Closed for day'))+'</strong><span>Closed (incl. for day)</span></div><div><strong>'+liftCount(r,'Weather risk')+'</strong><span>Weather risk</span></div><div><strong>'+esc(r.terrain&&!r.terrain.unknown&&!r.terrain.sourceConflict?r.terrain.open+' / '+r.terrain.total:trailRatio(r.terrain))+'</strong><span>Listed trails open</span></div></div>'+trailFeedNote(r)+
   (liftCount(r,'Delayed')?'<p>'+liftCount(r,'Delayed')+' delayed lift'+(liftCount(r,'Delayed')===1?'':'s')+' · opening not confirmed.</p>':'')+liftPartialNote(r)+
   (r.terrain?.publishedTotal!=null&&!r.terrain.sourceConflict&&(r.terrain.publishedTotal!==r.terrain.total||r.terrain.publishedOpen!==r.terrain.open)?'<p class="notice">The official aggregate reports '+r.terrain.publishedOpen+' / '+r.terrain.publishedTotal+' trails; the named list differs. Both are shown.</p>':'')+
-  liftSourceNote(liftView.selected,r)+'<p class="op-note">Scheduled does not mean open. “Closed for day” appears only if the resort explicitly reports it. Listed open trails do not guarantee lift access.</p>');
+  liftSourceNote(liftView.selected,r)+northstarTransportNote(liftView.selected,r)+'<p class="op-note">Scheduled does not mean open. “Closed for day” appears only if the resort explicitly reports it. Listed open trails do not guarantee lift access.</p>');
  tsq('#liftModeTabs').hidden=!valid||!!closed;tsq('#liftFilterBar').hidden=!valid||!!closed;tsq('#liftSearch').hidden=!valid||!!closed;
  tsqa('[data-lift-mode]').forEach(b=>{const active=b.dataset.liftMode===liftView.mode;b.classList.toggle('active',active);b.setAttribute('aria-pressed',String(active))});
  renderAccess();renderDayPlan();renderLiftList();
@@ -4602,7 +4747,7 @@ function renderLiftList(){
  const order={'Hold':0,'Delayed':1,'Weather risk':1,'Open':2,'Scheduled':3,'Closed for day':4,'Closed':5,'Unknown':6};
  if(!terrain)items.sort((a,b)=>(order[a.status]??9)-(order[b.status]??9)||a.name.localeCompare(b.name));
  o.innerHTML=(terrain?'<p class="op-note">'+esc(r.terrainNote||'Published trail states.')+'</p>'+roseListingMarkup(r,true):roseOperationSources(r))+
-  (items.length?items.map(l=>'<div class="op-row"><div><strong>'+esc(l.name)+'</strong><small>'+esc([l.area,l.difficulty].filter(Boolean).join(' · '))+'</small>'+(!terrain?'<small class="op-row-hours">'+esc(liftHours(l))+'</small>':'')+(reach?.key.some(k=>k.id===String(l.id))?'<small class="access-key">Key link from '+esc(reach.baseName)+'</small>':'')+(terrain&&l.groomed?'<small>Groomed</small>':'')+(l.facebookNotice?'<small>'+esc(l.facebookNotice.reviewed?l.facebookNotice.title:l.facebookNotice.text)+' · '+esc(dateTime(l.facebookNotice.issuedAt))+'</small>':'')+(l.note?'<small>'+esc(l.note)+'</small>':'')+(l.updatedAt?'<small>Last source change '+esc(dateTime(l.updatedAt))+'</small>':'')+'</div><div class="op-state">'+liftBadge(l.status)+watchButton(terrain?'terrain':'lifts',liftView.selected,String(l.id||l.name),liftAreas[liftView.selected]+' · '+l.name)+(l.rawStatus&&l.rawStatus!==l.status?'<small>'+esc(l.rawStatus)+'</small>':'')+'</div></div>').join(''):'<p class="notice">'+(all.length?'No matches. Try another filter or search.':'The official source does not publish this list.')+'</p>');
+  (items.length?items.map(l=>'<div class="op-row"><div><strong>'+esc(l.name)+'</strong><small>'+esc([l.area,l.difficulty].filter(Boolean).join(' · '))+'</small>'+(!terrain&&northstarTransport(liftView.selected,l)?'<small>Transport only · Village ↔ Ritz-Carlton; not ski access</small>':'')+(!terrain?'<small class="op-row-hours">'+esc(liftHours(l))+'</small>':'')+(reach?.key.some(k=>k.id===String(l.id))?'<small class="access-key">Key link from '+esc(reach.baseName)+'</small>':'')+(terrain&&l.groomed?'<small>Groomed</small>':'')+(l.facebookNotice?'<small>'+esc(l.facebookNotice.reviewed?l.facebookNotice.title:l.facebookNotice.text)+' · '+esc(dateTime(l.facebookNotice.issuedAt))+'</small>':'')+(l.note?'<small>'+esc(l.note)+'</small>':'')+(l.updatedAt?'<small>Last source change '+esc(dateTime(l.updatedAt))+'</small>':'')+'</div><div class="op-state">'+liftBadge(l.status)+watchButton(terrain?'terrain':'lifts',liftView.selected,String(l.id||l.name),liftAreas[liftView.selected]+' · '+l.name)+(l.rawStatus&&l.rawStatus!==l.status?'<small>'+esc(l.rawStatus)+'</small>':'')+'</div></div>').join(''):'<p class="notice">'+(all.length?'No matches. Try another filter or search.':'The official source does not publish this list.')+'</p>');
 }
 async function loadLiftTerrain(){
  if(liftView.pending)return liftView.pending;
@@ -5525,7 +5670,7 @@ function focusedMountain(){return Object.hasOwn(liftAreas,state.selectedResort||
 function mountainReportIds(){return [focusedMountain()]}
 function renderMountainOperations(){const root=tsq('#mountainLiveOps');if(!root)return;const id=focusedMountain(),r=displayLiftReport(id);if(todaySkiClosure(id)){root.innerHTML=closureBanner(id)+skiContext(r)+'<a class="btn light" href="/#lifts/'+id+'" data-go="lifts/'+id+'">Open lifts &amp; terrain</a>';return}if(!r?.lifts?.length){root.innerHTML=skiContext(r)+'<p class="notice">'+(liftView.busy?'Checking official lift & terrain feed…':'Lift & terrain source unavailable. No operating status inferred.')+'</p>'+roseOperationSources(r)+'<a class="btn light" href="/#lifts/'+id+'" data-go="lifts/'+id+'">Open lifts & terrain</a>';return}
  const open=root.dataset.area===id?[...root.querySelectorAll?.('.op-mountain-list')||[]].map(d=>d.open):[],watchRow=(kind,x)=>'<div class="op-state">'+liftBadge(x.status)+watchButton(kind,id,String(x.id||x.name),liftAreas[id]+' · '+x.name)+'</div></div>';root.dataset.area=id;
- root.innerHTML=skiContext(r)+'<div class="op-fresh">'+esc(liftStamp(r))+'</div>'+relayLiftNote(r)+accessLine(id)+'<div class="op-stats"><div><strong>'+esc(liftRatio(r))+'</strong><span>Lifts open</span></div><div><strong>'+liftCount(r,'Hold')+'</strong><span>On hold</span></div><div><strong>'+liftCount(r,'Scheduled')+'</strong><span>Scheduled</span></div><div><strong>'+(liftCount(r,'Closed')+liftCount(r,'Closed for day'))+'</strong><span>Closed</span></div><div><strong>'+liftCount(r,'Weather risk')+'</strong><span>Weather risk</span></div><div><strong>'+esc(trailRatio(r.terrain))+'</strong><span>Trails listed open</span></div></div>'+(liftCount(r,'Delayed')?'<p class="op-note">'+liftCount(r,'Delayed')+' delayed · opening not confirmed.</p>':'')+trailFeedNote(r)+liftPartialNote(r)+roseListingMarkup(r,true)+roseOperationSources(r)+'<p class="op-note">Published mountain hours: <strong>'+esc(r.hours||'Not published in feed')+'</strong> · Planned hours are not proof of operation.</p><div class="op-actions"><a class="btn" href="/#lifts/'+id+'" data-go="lifts/'+id+'">All lift & terrain statuses</a>'+watchButton('lifts',id,'',liftAreas[id]+' lifts')+watchButton('terrain',id,'',liftAreas[id]+' terrain')+'</div><details class="op-mountain-list"'+(open[0]?' open':'')+'><summary>Individual lift statuses & hours ('+r.lifts.length+')</summary>'+r.lifts.map(l=>'<div class="op-row"><div><strong>'+esc(l.name)+'</strong><small>'+esc(liftHours(l))+'</small></div>'+watchRow('lifts',l)).join('')+'</details><details class="op-mountain-list"'+(open[1]?' open':'')+'><summary>Individual terrain statuses'+(r.terrain?' ('+r.terrain.total+')':'')+'</summary><p class="op-note">'+esc(r.terrainNote||'Official listed trails')+'</p>'+(r.terrain?.trails||r.zones||[]).map(t=>'<div class="op-row"><div><strong>'+esc(t.name)+'</strong><small>'+esc(t.difficulty||t.note||'')+'</small></div>'+watchRow('terrain',t)).join('')+'</details>';
+ root.innerHTML=skiContext(r)+'<div class="op-fresh">'+esc(liftStamp(r))+'</div>'+relayLiftNote(r)+northstarTransportNote(id,r)+accessLine(id)+'<div class="op-stats"><div><strong>'+esc(liftRatio(r))+'</strong><span>Lifts open</span></div><div><strong>'+liftCount(r,'Hold')+'</strong><span>On hold</span></div><div><strong>'+liftCount(r,'Scheduled')+'</strong><span>Scheduled</span></div><div><strong>'+(liftCount(r,'Closed')+liftCount(r,'Closed for day'))+'</strong><span>Closed</span></div><div><strong>'+liftCount(r,'Weather risk')+'</strong><span>Weather risk</span></div><div><strong>'+esc(trailRatio(r.terrain))+'</strong><span>Trails listed open</span></div></div>'+(liftCount(r,'Delayed')?'<p class="op-note">'+liftCount(r,'Delayed')+' delayed · opening not confirmed.</p>':'')+trailFeedNote(r)+liftPartialNote(r)+roseListingMarkup(r,true)+roseOperationSources(r)+'<p class="op-note">Published mountain hours: <strong>'+esc(r.hours||'Not published in feed')+'</strong> · Planned hours are not proof of operation.</p><div class="op-actions"><a class="btn" href="/#lifts/'+id+'" data-go="lifts/'+id+'">All lift & terrain statuses</a>'+watchButton('lifts',id,'',liftAreas[id]+' lifts')+watchButton('terrain',id,'',liftAreas[id]+' terrain')+'</div><details class="op-mountain-list"'+(open[0]?' open':'')+'><summary>Individual lift statuses & hours ('+r.lifts.length+')</summary>'+r.lifts.map(l=>'<div class="op-row"><div><strong>'+esc(l.name)+'</strong><small>'+esc(liftHours(l))+'</small></div>'+watchRow('lifts',l)).join('')+'</details><details class="op-mountain-list"'+(open[1]?' open':'')+'><summary>Individual terrain statuses'+(r.terrain?' ('+r.terrain.total+')':'')+'</summary><p class="op-note">'+esc(r.terrainNote||'Official listed trails')+'</p>'+(r.terrain?.trails||r.zones||[]).map(t=>'<div class="op-row"><div><strong>'+esc(t.name)+'</strong><small>'+esc(t.difficulty||t.note||'')+'</small></div>'+watchRow('terrain',t)).join('')+'</details>';
 }
 function refreshMountainFocus(){
  const root=tsq('#mountainAreaTabs');if(!root)return;mountainArea=focusedMountain();if(typeof resortShortcuts==='function')tsq('#mountainJumps').innerHTML=resortShortcuts(mountainArea,false);root.innerHTML=focusMountainPairs(Object.entries(liftAreas)).map(([id,n])=>'<button type="button" class="'+(id===state.selectedResort?'active':'')+(isNearbyMountain(id)?' focus-relevant':'')+'" data-mountain-area="'+id+'" aria-pressed="'+(id===state.selectedResort)+'">'+esc(n)+'</button>').join('');tsq('#mountainHeading').textContent=liftAreas[mountainArea]+' mountain report';tsq('#mountainLiftLink').href='/#lifts/'+mountainArea;tsq('#mountainLiftLink').dataset.go='lifts/'+mountainArea;
@@ -5548,7 +5693,7 @@ const watchWhole={lifts:'all lifts',terrain:'all terrain',snow:'snow',forecast:'
 const watchLabel=(kind,point,on)=>(on?'Watching ':'Watch ')+(point?'':watchWhole[kind]+' ')+'on screen';
 function watchButton(kind,area,point='',name=''){const selected=extraSelected(kind,area,point);return '<button type="button" class="btn light watch-extra" data-watch-kind="'+esc(kind)+'" data-watch-area="'+esc(area)+'" data-watch-point="'+esc(point)+'" data-watch-name="'+esc(name||liftAreas[area]+' '+extraWatchKinds[kind])+'"'+(point?' aria-label="'+esc(watchLabel(kind,point,selected)+': '+name)+'"':'')+' aria-pressed="'+selected+'">'+watchLabel(kind,point,selected)+'</button>'}
 function watchEmit(text,stamp,link='#alerts'){const event={text:String(text).slice(0,400),time:stamp||new Date().toISOString(),link};watchInbox.unshift(event);watchInbox=watchInbox.slice(0,100);save('watchInbox',watchInbox);toast('Watchlist: '+event.text);renderExtraWatches()}
-function watchCompare(w,next,stamp){if(!next||!Object.keys(next).length)return;const key=extraKey(w),old=watchBaselines[key];if(old){const changes=Object.entries(next).filter(([id,value])=>Object.hasOwn(old,id)&&old[id]!==value&&(w.kind!=='snow'||comparedSnowValue(old[id])!==comparedSnowValue(value))&&(!['parking','access'].includes(w.kind)||typeof value!=='string'||typeof old[id]!=='string'||relayDisplay(old[id])!==relayDisplay(value)));if(changes.length){const examples=changes.slice(0,3).map(([id,v])=>id+': '+old[id]+' → '+v).join('; ');watchEmit(liftAreas[w.area]+' · '+examples+(changes.length>3?' (+ '+(changes.length-3)+' more)':''),stamp,'#'+(['lifts','terrain'].includes(w.kind)?'lifts/':'resort/')+w.area)}}watchBaselines[key]=next;save('watchBaselines',watchBaselines)}
+function watchCompare(w,next,stamp){if(!next||!Object.keys(next).length)return;const key=extraKey(w),old=watchBaselines[key];if(old){const changes=Object.entries(next).filter(([id,value])=>Object.hasOwn(old,id)&&old[id]!==value&&(w.kind!=='snow'||comparedSnowValue(old[id])!==comparedSnowValue(value))&&(!['parking','access'].includes(w.kind)||typeof value!=='string'||typeof old[id]!=='string'||relayDisplay(old[id])!==relayDisplay(value)));if(changes.length){const examples=changes.slice(0,3).map(([id,v])=>id+(w.kind==='lifts'&&w.area==='northstar'&&/^Highlands Gondola$/i.test(id)?' (Village–Ritz transport only, not skiing)':'')+': '+old[id]+' → '+v).join('; ');watchEmit(liftAreas[w.area]+' · '+examples+(changes.length>3?' (+ '+(changes.length-3)+' more)':''),stamp,'#'+(['lifts','terrain'].includes(w.kind)?'lifts/':'resort/')+w.area)}}watchBaselines[key]=next;save('watchBaselines',watchBaselines)}
 function processLiftWatches(reports){
  // Use exactly the same dated closures and named conflicts as the lift card.
  const usable=reports.filter(r=>!r.unavailable&&r.operatingAccess?.state!=='closed'&&!todaySkiClosure(r.id)&&!liftOlder(r)).map(r=>displayLiftReport(r.id,r));
@@ -6762,14 +6907,14 @@ function wxLiftCell(id,r,compact=false){
  const closed=todaySkiClosure(id);
  if(closed)return '<button data-go="lifts/'+id+'" class="wx-flag">Closed today</button>'+wxSmall(dayPlanLabel(closed.date))+historicalSki(r,'lifts');
  const d=r?.skiDay;
- if(d&&!d.inDay&&d.high)return '<button data-go="lifts/'+id+'">'+dayPair(d.high.lifts,'lifts')+'</button>'+wxSmall('Daytime high · '+wxTime(d.high.issuedAt))+wxSmall(r.lifts?.length&&!liftOlder(r)?'Latest · '+(liftUnknownCount(r)?liftRunningSummary(r):liftCount(r,'Open')+' running'):'Current status unverified')+relayLiftNote(r);
+ if(d&&!d.inDay&&d.high)return '<button data-go="lifts/'+id+'">'+dayPair(d.high.lifts,'lifts')+'</button>'+wxSmall('Daytime high · '+wxTime(d.high.issuedAt))+wxSmall(r.lifts?.length&&!liftOlder(r)?'Latest · '+(liftUnknownCount(r)?liftRunningSummary(r):liftCount(r,'Open')+' running'):'Current status unverified')+relayLiftNote(r)+wxSmall(northstarTransportLabel(id,r));
  if(!r?.lifts?.length)return liftView.busy?'Checking…':'Unverified';
  const open=liftCount(r,'Open'),held=liftCount(r,'Hold'),old=liftOlder(r),unknown=liftUnknownCount(r);
  const partial=r.lifts.filter(l=>/mid.station only|partially open|open to mid|partial access/i.test(l.rawStatus||'')).length;
  const outside=!old&&!open&&!held&&!partial&&!unknown&&dayPlanDate(r.issuedAt)===dayPlanToday()&&wxOutsideHours(r);
  const html='<button data-go="lifts/'+id+'">'+esc(unknown?open+' listed open':open+'/'+r.lifts.length)+'</button>'+(unknown?wxSmall(unknown+' of '+r.lifts.length+' unverified · running count unknown','wx-older'):!open&&!outside?wxSmall(old?'Prior report: no lifts running':'No lifts running','wx-flag')+wxSmall('Full-day closure not confirmed'):'')+wxSmall(outside?'Outside operating hours':(old?'Previous · ':'')+held+' held'+(partial?' · '+partial+' partial':''),old||held?'wx-older':'');
  const today=mapFresh(r.issuedAt,1440)&&wxTime(r.issuedAt).split(',')[0]===wxTime(new Date().toISOString()).split(',')[0];
- return html+wxSmall(compact&&today&&!old?time(r.issuedAt):wxTime(r.issuedAt),old?'wx-older':'')+(r.olderResponseAt?'<details class="lift-source-note"><summary>Older source response</summary>'+wxSmall(liftStamp(r),'wx-older')+'</details>':'')+liftSourceNote(id,r);
+ return html+wxSmall(compact&&today&&!old?time(r.issuedAt):wxTime(r.issuedAt),old?'wx-older':'')+(r.olderResponseAt?'<details class="lift-source-note"><summary>Older source response</summary>'+wxSmall(liftStamp(r),'wx-older')+'</details>':'')+liftSourceNote(id,r)+wxSmall(northstarTransportLabel(id,r));
 }
 function wxAreaCell(c,name,grid=false){
  const r=grid?c.grid:c.snow;
@@ -6980,10 +7125,13 @@ function wxGridEvidence(r){
 function wxGridMappingSummary(pairs){
  const rows=pairs.flatMap(([id])=>Object.keys(wxBandLabels).map(band=>{
   const r=wxBandData(band)?.reports?.find(x=>x.id===id&&x.band===band),key=wxGridIdentity(r);
-  return r&&wxBandFresh(band)&&!r.unavailable&&!r.stale&&!r.gridDisputes?.length&&!wxIssueDisputes(r).length&&mapFresh(r.issuedAt,720)&&r.gridElevationFt>0&&key&&r.source==='https://api.weather.gov/gridpoints/'+r.office+'/'+r.x+','+r.y?key:null;
+  return r&&wxBandFresh(band)&&!r.unavailable&&!r.stale&&!r.gridDisputes?.length&&!wxIssueDisputes(r).length&&mapFresh(r.issuedAt,720)&&r.gridElevationFt>0&&key&&r.source==='https://api.weather.gov/gridpoints/'+r.office+'/'+r.x+','+r.y?{id,band,key,height:r.gridElevationFt}:null;
  }));
- const mapped=rows.filter(Boolean),count=new Set(mapped).size;
- return wxSmall(mapped.length+' of '+rows.length+' targets mapped · '+count+' distinct NWS grid cells'+(mapped.length!==rows.length?' · coverage incomplete':'')+'. Same grid means the same issuing office and cell coordinates, not just the same height.');
+ const mapped=rows.filter(Boolean),groups=new Map();
+ for(const r of mapped){const group=groups.get(r.key)||[];group.push(r);groups.set(r.key,group)}
+ const shared=[...groups].filter(([,g])=>g.length>1);
+ const note=wxSmall(mapped.length+' of '+rows.length+' targets mapped · '+groups.size+' distinct NWS grid cells'+(mapped.length!==rows.length?' · coverage incomplete':'')+'. Same grid means the same issuing office and cell coordinates, not just the same height.');
+ return note+(shared.length?'<details><summary>Shared forecast cells · '+shared.length+'</summary>'+shared.map(([key,g])=>wxSmall(key+' · '+g.map(r=>liftAreas[r.id]+' '+wxBandLabels[r.band]+' '+r.height.toLocaleString('en-US')+' ft').join(' / ')+(new Set(g.map(r=>r.height)).size>1?' · reported heights disagree; verify grid data':' · one shared NWS forecast, not independent bands'))).join('')+wxSmall('Grid elevations may differ from the named resort base, summit or stake; equal heights alone do not establish a shared cell.')+'</details>':'');
 }
 
 const wxNumber=w=>!w?.disputed&&Number.isFinite(w?.inches)&&w.inches>=0&&Date.parse(w.start)<Date.parse(w.end);
