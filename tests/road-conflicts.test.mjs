@@ -85,7 +85,7 @@ test('both SR-89 closures lead chains even with Bliss first and competing I-80 a
  assert.match(a.run("tripRoadMarkup('89')"),/R-2.*Luther Pass/);
 });
 const nv=(route,...statuses)=>({route,segments:statuses.map((status,i)=>({segment:route+' #'+i,observedAt:now,status}))});
-const today=a=>['statusBanner','roadStatNote','routeCards'].map(id=>text(a.elements.get(id).innerHTML||a.elements.get(id).textContent));
+const today=a=>['statusBanner','routeCards'].map(id=>text(a.elements.get(id).innerHTML||a.elements.get(id).textContent));
 test('Nevada updates recompute the Today banner, count and routes, with no double counting or inferred all-clear',async()=>{
  const a=await check(clear);
  a.feeds.nevada={retrievedAt:now,groups:[nv('I-80','No Report'),nv('US-50','No Report','Chains Required','Chains Required'),nv('SR-431','Closed'),nv('SR-207','Chains Required'),nv('SR-28','Chains Required')]};
@@ -97,11 +97,19 @@ test('Nevada updates recompute the Today banner, count and routes, with no doubl
   assert.match(s,/No road report from 511 · unknown: I-80 · NV|I-80 · NV Unknown · Nevada 511 says/);
   assert.match(s,/Chain notice · 1 unknown: US-50 · NV|US-50 · NV Chain notice · 1 unknown/);
  }
+ const note=a.elements.get('roadStatNote').textContent;
+ assert.match(note,/Nevada closure report: NV-431/);
+ assert.match(note,/Nevada chain reports: US-50 · NV, NV-207, NV-28/);
+ assert.match(note,/Incomplete Nevada reports: I-80 · NV, US-50 · NV, I-580 · NV/);
+ assert.match(note,/Full directional road reports/);
+ assert.doesNotMatch(note,/No road report from 511|Chain notice · 1 unknown/);
  assert.match(a.run("tripRoadMarkup('I-80')"),/Status unknown/);
  assert.match(a.run("tripRoadMarkup('US-50')"),/Chains Required · Some segments unknown/);
  assert.deepEqual(plain(a.run("tripCorridors('rose','main','west')")),['80','267','28','SR-28','SR-431']);
  a.clock.now+=31*60000;a.run('renderRoads()');
  for(const s of today(a)){assert.match(s,/Unknown/);assert.doesNotMatch(s,/Chain notice|Closure notice/)}
+ assert.match(a.elements.get('roadStatNote').textContent,/Incomplete Nevada reports:/);
+ assert.doesNotMatch(a.elements.get('roadStatNote').textContent,/Nevada chain reports:|Nevada closure report:/);
 });
 test('failed Nevada refresh and No Report keep conditions unknown on all three Today surfaces',async()=>{
  const a=await check(clear);
@@ -111,6 +119,9 @@ test('failed Nevada refresh and No Report keep conditions unknown on all three T
  a.feeds.nevada=null;await a.run("loadSupplemental('nevada',true)");
  assert.equal(a.elements.get('roadStat').textContent,'4');
  for(const s of today(a)){assert.match(s,/Earlier chain requirement · current unknown: I-80 · NV|I-80 · NV Unknown · Last reported: Chains Required/);assert.match(s,/No road report from 511 · unknown: US-50 · NV, NV-431, NV-207, NV-28|US-50 · NV Unknown · Nevada 511 says/);}
+ assert.match(a.elements.get('roadStatNote').textContent,/Earlier chain requirement · current unknown: I-80 · NV/);
+ assert.match(a.elements.get('roadStatNote').textContent,/12 of 12 routes have incomplete current coverage/);
+ assert.doesNotMatch(a.elements.get('roadStatNote').textContent,/Nevada chain reports:|Nevada closure report:/);
 });
 test('Nevada 511 SR-28 query accepts only Reno-area SR-28, excluding California, SR-289 and cross streets',async()=>{
  const rows=['From US-50 to Secret Harbor','From Secret Harbor to Memorial Point','From Memorial Point to SR-431','From SR-431 to Crystal Bay'].map((description,id)=>({id,description,area:'Reno',roadway:'SR-28',primaryCondition:'Chains Required'}));
