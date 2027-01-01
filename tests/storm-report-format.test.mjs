@@ -29,6 +29,7 @@ test('scorecards preserve every core metric, 6 distinct resort names, and expand
  assert.match(score,/Resort storm report unavailable/);
  assert.match(score,/No verified window/);
  assert.match(score,/NWS forecast ranges &amp; source/);
+ assert.match(score,/through the check time, or warning end if earlier.*separate resort-report cutoff/);
  assert.match(a.run("sixAreaTable('measured')"),/wx-observed wx-snowcards/);
  assert.match(a.run('wxForecastTable(true)'),/wx-daycards/);
  assert.match(raw,/grid-template-columns:repeat\(2,minmax\(0,1fr\)\)/);
