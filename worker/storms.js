@@ -4,7 +4,7 @@ import {fetchCssl} from './cssl.js';
 import {fetchCocorahs} from './cocorahs.js';
 import {nwsRangeTime,publishedSnowRanges,sumPublishedSnowRanges} from './forecast-ranges.js';
 // Read-only public NWS data. No subscriptions, local observations or database access.
-import {SNOW_FORECAST_GRIDS,gridForecastPage,uniqueSnowIntervals,snowfallInterval,quantitativeSnowfallWindows} from './observations.js';
+import {SNOW_FORECAST_GRIDS,gridForecastPage,uniqueSnowIntervals,snowfallInterval,quantitativeSnowfallWindows,wholeSnowCoverage} from './observations.js';
 
 const STORM_HOUR=3600000, STORM_DAY=24*STORM_HOUR;
 const stormISO=ms=>new Date(ms).toISOString();
@@ -38,6 +38,7 @@ function exactStormAmount(rows,start,end){
    cursor=row.end;
   }
   const result={start:stormISO(start),end:stormISO(end),inches:cursor===end?stormRound(total):null};
+  if(cursor!==end&&rows.length)result.coverage=wholeSnowCoverage(rows,start,end);
   // Only whole, aligned windows can describe missing provider coverage.
   if(cursor!==end&&rows.some(r=>r.start===start)&&rows.some(r=>r.end===end)){
    const known=rows.filter(r=>r.start>=start&&r.end<=end&&Number.isFinite(r.inches));

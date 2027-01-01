@@ -15,7 +15,8 @@ test('warning totals preserve elapsed windows and separate from-now, full-bucket
  assert.equal(r.full.inches,3);
  assert.equal(r.remaining.inches,null);
  assert.deepEqual(r.remainingComplete,{start:at(12),end:at(18),inches:1});
- assert.deepEqual(r.next24,{start:at(7),end:at(31),inches:null});
+ assert.equal(r.next24.start,at(7));assert.equal(r.next24.end,at(31));assert.equal(r.next24.inches,null);
+ assert.deepEqual(r.next24.coverage,{windowHours:24,coveredHours:18,missingHours:6,knownInches:3,gaps:[{start:at(7),end:at(12)},{start:at(30),end:at(31)}]});
  assert.deepEqual(r.complete24,{start:at(12),end:at(36),inches:4});
  assert.deepEqual(r.days2to7,{start:at(36),end:at(180),inches:24});
  assert.deepEqual(r.nextStorm,{start:at(60),end:at(180),inches:20});

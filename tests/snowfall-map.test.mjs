@@ -84,3 +84,11 @@ test('past buttons are distinct from forecast and preserve unavailable states an
 });
 
 test('each daily forecast uses its own exact window, independently of missing earlier data',()=>{const r=quantitativeSnowfallWindows({...grid,snowfallAmount:{...grid.snowfallAmount,values:values.filter((_,i)=>i!==1).map((v,i)=>({...v,value:i>=3?50.8:25.4}))}},now);assert.equal(r.dailyWindows[0].inches,null);assert.equal(r.dailyWindows[1].inches,8);assert.equal(r.dailyWindows[1].start,'2026-12-24T00:00:00.000Z');assert.equal(r.dailyWindows[1].end,'2026-12-25T00:00:00.000Z');});
+
+test('F03 exact rolling gap and complete cumulative window coverage, with no interpolation',()=>{
+ const r=quantitativeSnowfallWindows({...grid,snowfallAmount:{...grid.snowfallAmount,values:values.slice(0,5).filter((_,i)=>i!==2)}},now);
+ assert.equal(r.windows[0].inches,null);assert.deepEqual(r.windows[0].coverage,{windowHours:24,coveredHours:18,missingHours:6,knownInches:3,gaps:[{start:new Date(start+12*3600000).toISOString(),end:new Date(start+18*3600000).toISOString()}]});
+ assert.equal(r.dailyWindows[1].inches,null);assert.equal(r.dailyWindows[1].coverage.windowHours,24);assert.equal(r.dailyWindows[1].coverage.coveredHours,6);
+ for(let i=1;i<7;i++){const w=r.windows[i];assert.equal(w.coverage.windowHours,24*(i+1));assert.equal(w.coverage.coveredHours,24);assert.equal(w.coverage.knownInches,4);assert.equal(w.inches,null);}
+ assert.equal(r.dailyWindows[6].coverage.coveredHours,0);assert.equal(r.dailyWindows[6].coverage.knownInches,null);
+});

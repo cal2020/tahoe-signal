@@ -306,6 +306,19 @@ export function uniqueSnowIntervals(values){
  }
  return [...unique.values()].sort((a,b)=>a.start-b.start);
 }
+// Evidence for an incomplete requested window. Only whole, nonoverlapping
+// source intervals count; the omitted spans are reported, never interpolated.
+export function wholeSnowCoverage(rows,start,end){
+ const hour=3600000;
+ const known=rows.filter(r=>r.start>=start&&r.end<=end&&r.end>r.start&&Number.isFinite(r.inches)&&r.inches>=0&&
+  !rows.some(v=>v!==r&&v.start<r.end&&v.end>r.start)).sort((a,b)=>a.start-b.start);
+ const covered=known.reduce((n,r)=>n+r.end-r.start,0),span=end-start;
+ let cursor=start;const gaps=[];
+ for(const r of known){if(cursor<r.start)gaps.push({start:new Date(cursor).toISOString(),end:new Date(r.start).toISOString()});cursor=r.end;}
+ if(cursor<end)gaps.push({start:new Date(cursor).toISOString(),end:new Date(end).toISOString()});
+ return {windowHours:span/hour,coveredHours:covered/hour,missingHours:(span-covered)/hour,
+  knownInches:known.length?Math.round(known.reduce((n,r)=>n+r.inches,0)*10)/10:null,gaps};
+}
 // Sum only fully covered, contiguous, nonoverlapping forecast intervals. No
 // proportional allocation to partial periods or treating missing values as zeros.
 export function quantitativeSnowfallWindows(properties,now=Date.now()){
@@ -329,7 +342,8 @@ export function quantitativeSnowfallWindows(properties,now=Date.now()){
   const known=intervals.filter(i=>i.start>=start&&i.end<=end&&i.value!==null&&!intervals.some(j=>j!==i&&j.start<i.end&&j.end>i.start));
   const hours=known.reduce((sum,i)=>sum+(i.end-i.start)/SNOW_HOUR,0);
   const pieces=hours>(cursor-start)/SNOW_HOUR?{knownHours:hours,knownInches:Math.round(known.reduce((sum,i)=>sum+i.value/divisor,0)*10)/10}:{};
-  return {...pieces,days,start:new Date(start).toISOString(),end:new Date(end).toISOString(),inches:cursor===end?Math.round(total*10)/10:null,coveredThrough:new Date(cursor).toISOString(),partialInches:cursor>start&&cursor<end?Math.round(total*10)/10:null};
+  const coverage=usable&&cursor!==end?wholeSnowCoverage(intervals.map(i=>({...i,inches:i.value===null?null:i.value/divisor})),start,end):null;
+  return {...pieces,...(coverage?{coverage}:{}),days,start:new Date(start).toISOString(),end:new Date(end).toISOString(),inches:cursor===end?Math.round(total*10)/10:null,coveredThrough:new Date(cursor).toISOString(),partialInches:cursor>start&&cursor<end?Math.round(total*10)/10:null};
  };
  const windows=Array.from({length:7},(_,i)=>sumWindow(start,start+(i+1)*24*SNOW_HOUR,i+1));
  const dailyWindows=Array.from({length:7},(_,i)=>sumWindow(start+i*24*SNOW_HOUR,start+(i+1)*24*SNOW_HOUR,i+1));
