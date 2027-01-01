@@ -475,18 +475,24 @@ export async function fetchStormBrief(fetchJSON,now=Date.now(),locations=SNOW_FO
     // Preserve the pre-onset forecast's exact cumulative amounts, using
     // whole provider intervals only. These are not observed snowfall.
     const originalPrefixes=[],originalIntervals=[];
-    if(Number.isFinite(full?.inches)&&event.originalStart===event.start&&event.originalEnd===event.end&&Date.parse(p?.updateTime)<=start){
-     let cursor=start,total=0;
+    // An EXT/EXA/EXB can change the warning window before the first capture.
+    // Use the independently verified NEW boundaries, never the revised end
+    // or a later grid issue. Keep this original separate from the revision.
+    const originStart=nwsRangeTime(event.originalStart),originEnd=nwsRangeTime(event.originalEnd);
+    const originalFull=event.startVerified&&!event.currentConflict&&!event.originalConflict&&event.originalSource&&
+      nwsRangeTime(p?.updateTime)<=originStart?exactStormAmount(rows,originStart,originEnd):null;
+    if(Number.isFinite(originalFull?.inches)){
+     let cursor=originStart,total=0;
      for(const row of rows){
-      if(row.end<=start)continue;
-      if(row.start!==cursor||row.end>end||!Number.isFinite(row.inches)||row.inches<0)break;
+      if(row.end<=originStart)continue;
+      if(row.start!==cursor||row.end>originEnd||!Number.isFinite(row.inches)||row.inches<0)break;
       originalIntervals.push({start:stormISO(row.start),end:stormISO(row.end),inches:row.inches});
       cursor=row.end;total+=row.inches;
-      if(cursor<end)originalPrefixes.push({start:event.start,end:stormISO(cursor),inches:stormRound(total)});
-      if(cursor===end)break;
+      if(cursor<originEnd)originalPrefixes.push({start:originalFull.start,end:stormISO(cursor),inches:stormRound(total)});
+      if(cursor===originEnd)break;
      }
     }
-    return {event,full:event.currentConflict?null:full,remaining:event.currentConflict?null:remaining,eventRange:event.currentConflict?null:eventRange,originalPrefixes:event.currentConflict?[]:originalPrefixes,originalIntervals:event.currentConflict?[]:originalIntervals};
+    return {event,full:event.currentConflict?null:full,remaining:event.currentConflict?null:remaining,eventRange:event.currentConflict?null:eventRange,originalFull:Number.isFinite(originalFull?.inches)?originalFull:null,originalPrefixes,originalIntervals};
    });
    const gust=forecast.stale?null:stormCondition(p?.windGust,{'wmoUnit:km_h-1':1/1.609344,'wmoUnit:m_s-1':2.236936,'wmoUnit:mi_h-1':1},now);
    const snowLevel=forecast.stale?null:stormCondition(p?.snowLevel,{'wmoUnit:m':1/0.3048,'wmoUnit:ft':1},now);
