@@ -4,6 +4,11 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      require_deployed_build:
+        description: Verify this exact built commit before and after the live audit
+        type: boolean
+        default: true
 permissions:
   contents: read
 jobs:
@@ -20,7 +25,7 @@ jobs:
       - run: npm run validate
       - name: Verify Ridgepop public and platform release parity and legacy redirect
         if: github.event_name != 'pull_request'
-        run: node scripts/live-release-agreement.mjs
+        run: node scripts/live-release-agreement.mjs ${{ inputs.require_deployed_build && '--require-build' || '' }}
       - name: Verify accepted live-report scope and disclose storage outage
         if: github.event_name != 'pull_request'
         run: node scripts/check-live.mjs
@@ -69,3 +74,6 @@ jobs:
       - name: Inspect NOAA public MADIS RWIS schema and guest read interface (research only)
         if: ${{ always() && github.event_name == 'pull_request' && github.head_ref == 'audit/madis-public-rwis-probe' }}
         run: node scripts/check-madis-public-rwis.mjs
+      - name: Recheck exact production build after independent live audits
+        if: ${{ always() && github.event_name == 'workflow_dispatch' && inputs.require_deployed_build }}
+        run: node scripts/live-release-agreement.mjs --require-build
