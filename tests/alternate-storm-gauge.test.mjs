@@ -128,3 +128,21 @@ test('primary null rejected QC or conflicting raw report cannot be bypassed, inc
   const r=await readStormForecastSkill(db,due+13*minute);assert.equal(r.leads[0].disputed,1);
  }
 });
+
+test('primary numeric zero with raw METAR trace or maintenance does not score, including when another close observation is present',async()=>{
+ const {matchStormGauge}=await import('../worker/storm-accuracy.js');
+ for(const suffix of [' P0000',' $',' PNO',' P////']){
+  const primary=gauge(0,{timestamp:new Date(at).toISOString(),rawMessage:raw+suffix});
+  assert.equal(matchStormGauge([primary,gauge(0)],prediction),null);
+  const db=await seeded();let altReads=0;
+  const result=await verifyDueStormForecastSkill(db,fetchJSON({features:[primary]}),due,async()=>{altReads++;return csv()});
+  assert.equal(result.matched,0);assert.equal(altReads,0);
+ }
+});
+test('a previously matched direct number is withdrawn on later trace/maintenance evidence',async()=>{
+ const db=await seeded();await verifyDueStormForecastSkill(db,fetchJSON({features:[gauge(0)]}),due,readText);
+ assert.equal((await readStormForecastSkill(db,due)).leads[0].matched,1);
+ const primary=gauge(0,{timestamp:new Date(at).toISOString(),rawMessage:raw+' P0000 $'});
+ await captureStormForecastSkill(db,{...point,unavailable:true},async()=>({features:[primary]}),due+13*minute);
+ const r=await readStormForecastSkill(db,due+13*minute);assert.equal(r.leads[0].disputed,1);assert.equal(r.leads[0].brier,null);assert.equal(r.disputedObservations[0].source,'nws');
+});
