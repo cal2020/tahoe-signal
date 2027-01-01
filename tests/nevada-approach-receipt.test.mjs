@@ -7,7 +7,7 @@ import {page} from './page-harness.mjs';
 
 const now=Date.now(),at=offset=>new Date(now+offset*60000).toISOString();
 const group=(status='Dry',offset=-2,extra={})=>({route:'SR-88',source:'https://www.nvroads.com/roadconditions',segments:[{id:'79244',segment:'From California border to US-395',direction:'Westbound',status,lastUpdated:at(offset)}],incidents:[],incidentsAt:at(0),...extra});
-const snapshot=g=>roadSnapshot([],{retrievedAt:at(0),points:[]},{retrievedAt:at(0),incidents:[],coverage:[]},{retrievedAt:at(0),groups:[],approach88:g});
+const snapshot=(g,readAt=at(0))=>roadSnapshot([],{retrievedAt:readAt,points:[]},{retrievedAt:readAt,incidents:[],coverage:[]},{retrievedAt:readAt,groups:[],approach88:{...g,incidentsAt:readAt}});
 const event={id:'88-closure',roadway:'SR-88',direction:'Westbound',location:'Mottsville Lane',lanes:'All lanes closed',description:'Road closed',fullClosure:true,observedAt:at(-1)};
 const read=async DB=>(await (await monitorAPI(new Request('https://example.test/api/monitor/latest'),{DB})).json()).lastRun;
 
@@ -42,7 +42,7 @@ test('NV-88 adjacent comparisons preserve matching evidence and do not infer reo
   // Keep fixture ordering deterministic without waiting for the cron interval.
   const current=DB.sql.prepare('SELECT COUNT(*) n FROM monitor_runs').get().n;
   DB.sql.prepare("UPDATE monitor_runs SET started=? WHERE id=(SELECT id FROM monitor_runs ORDER BY started DESC LIMIT 1)").run(new Date(now-60000+current).toISOString());
-  await runMonitor({DB},async()=>snapshot(g));return (await read(DB)).approach88;
+  await runMonitor({DB},async()=>snapshot(g,new Date(now-15000+current*100).toISOString()));return (await read(DB)).approach88;
  };
  assert.equal((await check(group())).comparison,'unverified');
  assert.equal((await check(group())).comparison,'unchanged');
@@ -55,6 +55,10 @@ test('NV-88 adjacent comparisons preserve matching evidence and do not infer reo
  assert.equal((await check(group('No Report',-3))).comparison,'unverified');
  assert.equal((await check(group('Dry',-1))).comparison,'unverified');
  assert.equal((await check(group('Dry',-1,{previousIncidents:[event]}))).incidentsVerified,false);
+ const restored=await check(group('Dry',-1));assert.equal(restored.comparison,'unverified');
+ const east={...group('Dry',-1),segments:[{...group('Dry',-1).segments[0],direction:'Eastbound'}]};
+ assert.equal((await check(east)).comparison,'unverified'); // same ID, different direction
+ assert.equal((await check(east)).comparison,'unchanged');
  assert.equal(DB.sql.prepare("SELECT COUNT(*) n FROM road_events WHERE road='nv:SR-88'").get().n,0);
  assert.equal(DB.sql.prepare('SELECT COUNT(*) n FROM email_outbox').get().n,0);
 });

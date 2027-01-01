@@ -2012,7 +2012,7 @@ function eventMarkup(e){
  (near?'<span class="focus-marker">Focus area</span>':'')+'<small class="event-source">'+esc(source)+'</small><div class="event-actions">'+(e.source?archiveSourceLink(e.source):'')+(e.serverId?'<button class="textlink" data-compare="'+esc(e.serverId)+'">Full comparison</button>':'')+'</div></div>'+(Number.isFinite(at)&&!future?'<span class="event-time">'+esc(ago(e.time))+'</span>':'')+'</article>';
 }
 let latestRead=null;
-async function loadLatestSignal(force=false){if(document.hidden||!['overview','weather','plan'].includes(state.view)||latestRead||(!force&&state.latestCheckedAt&&Date.now()-state.latestCheckedAt<300000))return;state.latestLoading=true;renderHistory();latestRead=(async()=>{try{const response=await fetch('/api/monitor/latest',{signal:AbortSignal.timeout(15000)});if(!response.ok)throw Error();const d=await response.json();if(!Array.isArray(d.latest))throw Error();state.latestRaw=d.latest;state.latestHourly=d.hourly||null;state.latestForecastSweep=d.forecastSweep||null;state.latestServerEvents=d.latest.filter(e=>!['baseline','lift-baseline','operations-baseline'].includes(e.kind)).map(normaliseEvent);state.latestObserved=d.lastRun?.finished||null;state.latestStatus=d.lastRun?.status||null;state.latestGapSources=d.lastRun?.gapSources||{};state.latestChpCheck=d.lastRun?.chpCheck||null;state.latestApproach88=d.lastRun?.approach88||null;state.latestNevadaPatrol=d.lastRun?.nevadaPatrol||null;state.latestNevadaDirectRWIS=d.lastRun?.nevadaDirectRWIS||null;state.latestApproach88Missing=d.lastRun?.approach88Missing===true;state.latestGaps=Array.isArray(d.lastRun?.gaps)?d.lastRun.gaps:[];state.latestResortGaps=Array.isArray(d.lastRun?.resortGaps)?d.lastRun.resortGaps:[];state.latestResortOperationsChecks=d.lastRun?.resortOperationsChecks||{};state.latestChangeCount=Number.isSafeInteger(d.lastRun?.changes)&&d.lastRun.changes>=0?d.lastRun.changes:null;state.latestComparisonComplete=d.lastRun?.comparisonComplete===true;state.latestCheckedAt=Date.now();state.latestError=false}catch{state.latestError=true}finally{state.latestLoading=false;renderHistory();latestRead=null;if(typeof drawDecisionViews==="function")drawDecisionViews()}})();return latestRead}
+async function loadLatestSignal(force=false){if(document.hidden||!['overview','weather','plan'].includes(state.view)||latestRead||(!force&&state.latestCheckedAt&&Date.now()-state.latestCheckedAt<300000))return;state.latestLoading=true;renderHistory();latestRead=(async()=>{try{const response=await fetch('/api/monitor/latest',{signal:AbortSignal.timeout(15000)});if(!response.ok)throw Error();const d=await response.json();if(!Array.isArray(d.latest))throw Error();state.latestRaw=d.latest;state.latestHourly=d.hourly||null;state.latestForecastSweep=d.forecastSweep||null;state.latestServerEvents=d.latest.filter(e=>!['baseline','lift-baseline','operations-baseline'].includes(e.kind)).map(normaliseEvent);state.latestObserved=d.lastRun?.finished||null;state.latestStatus=d.lastRun?.status||null;state.latestGapSources=d.lastRun?.gapSources||{};state.latestGapDiagnostics=d.lastRun?.gapDiagnostics||{};state.latestChpCheck=d.lastRun?.chpCheck||null;state.latestApproach88=d.lastRun?.approach88||null;state.latestNevadaPatrol=d.lastRun?.nevadaPatrol||null;state.latestNevadaDirectRWIS=d.lastRun?.nevadaDirectRWIS||null;state.latestApproach88Missing=d.lastRun?.approach88Missing===true;state.latestGaps=Array.isArray(d.lastRun?.gaps)?d.lastRun.gaps:[];state.latestResortGaps=Array.isArray(d.lastRun?.resortGaps)?d.lastRun.resortGaps:[];state.latestResortOperationsChecks=d.lastRun?.resortOperationsChecks||{};state.latestChangeCount=Number.isSafeInteger(d.lastRun?.changes)&&d.lastRun.changes>=0?d.lastRun.changes:null;state.latestComparisonComplete=d.lastRun?.comparisonComplete===true;state.latestCheckedAt=Date.now();state.latestError=false}catch{state.latestError=true}finally{state.latestLoading=false;renderHistory();latestRead=null;if(typeof drawDecisionViews==="function")drawDecisionViews()}})();return latestRead}
 // Device watches sample Nevada reports and Mt. Rose lift changes separately.
 // The background service retains its own verified road and hourly source evidence.
 const nvCorridors={'I-80':'California line to Reno','US-50':'Tahoe to Carson City','SR-431':'Mt. Rose Highway','SR-207':'Kingsbury Grade','SR-28':'US-50 to Crystal Bay','I-580':'Reno to Carson City · US-395'};
@@ -8658,10 +8658,20 @@ function wxSeparateSources(){
  return '<div class="wx-coverage">'+blog+local+wxVolunteerSnow(data,stale)+wxSnowLab(data,stale)+'<article class="wx-regional">'+wxMountainStationEvidence(state.latestHourly,!state.latestError&&mapFresh(state.latestHourly?.checkedAt,75))+'</article>'+wind.map(o=>'<article class="wx-regional"><h3>Resort-observed wind</h3><p><strong>'+esc(o.mph)+' mph gust · '+esc(o.place)+'</strong></p>'+wxSmall('Published '+dateTime(o.issuedAt)+' · observation time not supplied')+wxLink(o.source,'Official operations report')+'</article>').join('')+'</div>';
 }
 const wxOfficeName=key=>'NWS '+(key==='REV'?'Reno':key==='MTR'?'Bay Area / Monterey':'Sacramento');
+const wxDiscussionOffices=['REV','STO','MTR'];
+function wxDiscussionUnique(rows,office){
+ const matches=(Array.isArray(rows)?rows:[]).filter(r=>r?.office===office);
+ return matches.length===1?matches[0]:{office,state:matches.length?'duplicate':'missing'};
+}
+function wxDiscussionClock(d){
+ const issue=Date.parse(d?.issuedAt),checked=Date.parse(d?.checkedAt);
+ return Number.isFinite(issue)&&Number.isFinite(checked)&&issue<=checked+60000&&issue<=Date.now()+60000&&checked<=Date.now()+60000;
+}
 function wxDiscussionReceipt(){
- const rows=state.latestForecastSweep?.discussions;
- if(!Array.isArray(rows))return '<small class="wx-note">Regional discussion background checks not yet available.</small>';
- const label=d=>d.state==='missing'?'missing':state.latestError||!mapFresh(d.checkedAt,30)?'current check unverified':({'reported':'reported','disputed':'same-issue discrepancy','missing':'missing','unavailable':'unavailable','stale':'stale'})[d.state]||'unknown';
+ const raw=state.latestForecastSweep?.discussions;
+ if(!Array.isArray(raw))return '<small class="wx-note">Regional discussion background checks not yet available.</small>';
+ const rows=wxDiscussionOffices.map(office=>wxDiscussionUnique(raw,office));
+ const label=d=>d.state==='duplicate'?'duplicate receipts · unverified':d.state==='missing'?'missing':d.state==='time-unverified'||(['reported','disputed'].includes(d.state)&&!wxDiscussionClock(d)&&d.checkedAt)?'time unverified':state.latestError||!mapFresh(d.checkedAt,30)?'current check unverified':Date.now()-Date.parse(d.issuedAt)>18*3600000?'stale':({'reported':'reported','disputed':'same-issue discrepancy','missing':'missing','unavailable':'unavailable','stale':'stale'})[d.state]||'unknown';
  const compare=d=>({'same-issue':'Same issued excerpts','new-issue-same-excerpts':'New issuance · excerpts unchanged','new-issue-revised-excerpts':'New issuance · excerpts revised','same-clock-conflict':'Same issue · reports differ'})[d.comparison]||'Prior comparison unverified';
  const count=rows.filter(d=>label(d)==='reported').length;
  return '<details class="wx-note"><summary>Regional discussion checks · '+count+'/3 current</summary>'+rows.map(d=>'<div><strong>'+esc(wxOfficeName(d.office))+'</strong> · '+esc(label(d))+(d.issuedAt?' · issued '+esc(dateTime(d.issuedAt)):'')+(d.checkedAt?' · checked '+esc(dateTime(d.checkedAt)):'')+(label(d)==='reported'||label(d)==='same-issue discrepancy'?' · '+esc(compare(d)):'')+(d.previousIssuedAt?' · vs '+esc(dateTime(d.previousIssuedAt)):'')+'</div>').join('')+'<small>Compares the published discussion excerpts, not a declaration of unchanged roads or snowfall.</small></details>';
@@ -8687,16 +8697,17 @@ function wxDiscussion(){
  const offices=wxState.data?.discussions||[],archive=state.latestForecastSweep?.discussions||[];
  const fields=d=>JSON.stringify([d?.summary||'',d?.outlook||'',d?.travel||[],d?.travelCaution||null,d?.later||[]]);
  return '<div class="wx-coverage">'+['REV','STO','MTR'].map(key=>{
-  const live=offices.find(o=>o.office===key),saved=archive.find(o=>o.office===key);
-  const savedUsable=saved?.issuedAt&&saved.summary&&!saved.unavailable;
-  const fromArchive=savedUsable&&(!live?.issuedAt||live.unavailable||wxState.failed||Date.parse(saved.issuedAt)>Date.parse(live.issuedAt));
+  const live=wxDiscussionUnique(offices,key),saved=wxDiscussionUnique(archive,key);
+  const savedUsable=wxDiscussionClock(saved)&&saved.summary&&!saved.unavailable&&saved.state!=='time-unverified';
+  const fromArchive=savedUsable&&(!wxDiscussionClock(live)||live.unavailable||wxState.failed||Date.parse(saved.issuedAt)>Date.parse(live.issuedAt));
   const d=fromArchive?saved:live;
+  const duplicate=live.state==='duplicate'||saved.state==='duplicate',invalidClock=d?.issuedAt&&!wxDiscussionClock(d);
   const conflict=savedUsable&&saved?.issuedAt===d?.issuedAt&&(saved.state==='disputed'||(!fromArchive&&fields(saved)!==fields(live)));
   const competing=conflict?(saved.state==='disputed'?saved.previousExcerpts:saved):null;
   const excerpts=(row,label)=>row?.length?'<details><summary>'+esc(label)+'</summary>'+row.map(v=>'<p>'+esc(v)+'</p>').join('')+'</details>':'';
   const raw=d?.productSource&&/^https:\/\/api\.weather\.gov\/products\/[a-f0-9-]{36}$/i.test(d.productSource)?'<small><a target="_blank" rel="noopener" href="'+esc(d.productSource)+'">Exact issued bulletin (raw data)</a></small>':'';
-  return '<article class="wx-regional"><h2>'+wxLink(d?.source||'https://www.weather.gov/'+key.toLowerCase()+'/',wxOfficeName(key))+'</h2>'+wxSmall(d?.issuedAt?((fromArchive?'Archived discussion · ':d.stale||wxState.failed?'Earlier discussion · ':'Issued ')+dateTime(d.issuedAt)):wxState.busy?'Checking forecast discussion…':'Discussion unavailable')+
-   (d?.checkedAt?wxSmall('Source checked '+dateTime(d.checkedAt)):'')+(fromArchive?wxSmall('Live read did not verify this newer or archived issue. Check official source for updates.'):'')+
+  return '<article class="wx-regional"><h2>'+wxLink(d?.source||'https://www.weather.gov/'+key.toLowerCase()+'/',wxOfficeName(key))+'</h2>'+wxSmall(d?.issuedAt?((fromArchive?'Archived discussion · ':invalidClock?'Unverified discussion · ':d.stale||wxState.failed?'Earlier discussion · ':'Issued ')+dateTime(d.issuedAt)):wxState.busy?'Checking forecast discussion…':'Discussion unavailable')+
+   (d?.checkedAt?wxSmall('Source checked '+dateTime(d.checkedAt)):'')+(duplicate?wxSmall('Duplicate office receipts; no duplicate selected.','wx-flag'):'')+(invalidClock?wxSmall('Publication or read clock unverified. Not current weather guidance.','wx-flag'):'')+(fromArchive?wxSmall('Live read did not verify this newer or archived issue. Check official source for updates.'):'')+
    (conflict?'<p class="notice">Conflicting excerpts at the same issue time. Check the official bulletin; do not infer travel clearance.</p>':'')+
    (d?.outlook?'<p><strong>Regional snow probabilities</strong> '+esc(d.outlook)+'</p>':'')+
    wxDiscussionKeyMessages(d,key)+
@@ -8705,23 +8716,31 @@ function wxDiscussion(){
    (d?.summary?wxSmall('Regional forecast discussion, not a road report or ski-area measurement.'):'')+raw+'</article>';
  }).join('')+'</div>';
 }
+// A fresh overall check can contain an incomplete or old NV-88 receipt.
+// Keep restrictions and incidents separate; neither implies passage.
+function wxApproach88Quality(a){
+ const checked=Date.parse(a?.checkedAt),prior=Date.parse(a?.previousCheckedAt),current=Number.isFinite(checked)&&checked<=Date.now()+60000&&Date.now()-checked<=600000;
+ const restrictions=current&&a.restrictionsVerified===true,incidents=current&&a.incidentsVerified===true;
+ const comparable=restrictions&&incidents&&Number.isFinite(prior)&&prior<checked&&checked-prior<=600000&&['changed','unchanged'].includes(a.comparison);
+ return {current,restrictions,incidents,comparable};
+}
 function recentCheckStatus(){
  if(state.latestError)return 'Recent changes could not be checked. Previous reports may be incomplete';
  if(state.latestLoading||!state.latestCheckedAt)return 'Checking recent changes…';
  if(!state.latestObserved)return 'Waiting for a completed background check';
  const at=dateTime(state.latestObserved);
- if(!mapFresh(state.latestObserved,10))return 'Archive coverage overdue · last check '+at;
- const gaps=state.latestGaps||[],resortGaps=state.latestResortGaps||[];
+ if(!mapFresh(state.latestObserved,10)||Date.parse(state.latestObserved)>Date.now()+60000)return 'Archive coverage overdue · last check '+at;
+ const gaps=state.latestGaps||[],resortGaps=state.latestResortGaps||[],approach=wxApproach88Quality(state.latestApproach88),approachGap=state.latestApproach88Missing||!!state.latestApproach88&&(!approach.restrictions||!approach.incidents);
  const count=Number.isSafeInteger(state.latestChangeCount)&&state.latestChangeCount>=0?state.latestChangeCount:null;
  const recorded=count===null?'':count===0?' · 0 changes recorded':` · ${count} ${count===1?'change':'changes'} recorded`;
- if(state.latestStatus!=='ok'||gaps.length||resortGaps.length){
+ if(state.latestStatus!=='ok'||gaps.length||resortGaps.length||approachGap){
   const names=gaps.map(id=>id.startsWith('nv:')?id.slice(3)+' NV':id.startsWith('return:')?'Valley '+info[id.slice(7)]?.label:resortLabel(id)+' CA');
-  if(state.latestApproach88Missing||state.latestApproach88&&(!state.latestApproach88.restrictionsVerified||!state.latestApproach88.incidentsVerified))names.push('NV-88 Kirkwood approach');
+  if(approachGap)names.push('NV-88 Kirkwood approach');
   for(const gap of resortGaps){const [id,kind]=gap.split(':');names.push(gap==='resort-sources'?'resort feeds':resortLabel('resort:'+id)+' '+kind+(kind==='operations'&&state.latestResortOperationsChecks?.[id]?.relay?' ('+resortRelayCheckLabel(state.latestResortOperationsChecks[id].relay)+')':''))}
   return 'Archive coverage incomplete · '+at+(names.length?' · Gaps on '+names.join(', '):'')+recorded+'. Changes may be missing';
  }
- if(state.latestComparisonComplete&&count===0&&state.latestApproach88?.comparison!=='changed')return 'Last background check '+at+' · No changes in the verified archive comparison (roads and monitored lift/operations feeds)';
- return 'Last background check '+at+recorded+(!state.latestComparisonComplete?' · Complete comparison not verified':'')+' · Showing recorded changes from the past three hours';
+ if(state.latestComparisonComplete&&count===0&&(!state.latestApproach88||approach.comparable&&state.latestApproach88.comparison==='unchanged'))return 'Last background check '+at+' · No changes in the verified archive comparison (roads and monitored lift/operations feeds)';
+ return 'Last background check '+at+recorded+(approach.comparable&&state.latestApproach88.comparison==='changed'?' · NV-88 changed separately':'')+(!state.latestComparisonComplete||state.latestApproach88&&!approach.comparable?' · Complete comparison not verified':'')+' · Showing recorded changes from the past three hours';
 }
 function wxRoadGaps(){
  if(state.latestError||!mapFresh(state.latestObserved,10))return '';
@@ -8736,7 +8755,17 @@ function wxRoadGaps(){
   }
  }
  if(!grouped.size)return '';
- return '<details class="wx-note"><summary>Which road reports are incomplete?</summary>'+Array.from(grouped,([source,names])=>'<div>'+esc(source)+' · '+esc([...names].join(', '))+'</div>').join('')+(grouped.has('CHP incidents')?chpSourceChecks(state.latestChpCheck):'')+'<small>Missing or stale reports cannot confirm a reopening.</small></details>';
+ const reasons={'quickmap-still-listed':'Still listed by QuickMap','quickmap-disputed':'QuickMap evidence conflicts','quickmap-unverified':'QuickMap unverified','dispatch-center-unverified':'Dispatch center unverified','awaiting-new-dispatch-receipt':'Waiting for a newer dispatch report','awaiting-second-dispatch-check':'Waiting for a second independent-in-time dispatch read','unclassified':'Unclassified'};
+ const corridorDetails=(state.latestGaps||[]).map(id=>{
+  const d=state.latestGapDiagnostics?.[id];if(!d)return '';
+  const name=id.startsWith('nv:')?id.slice(3):id.startsWith('return:')?'Valley '+info[id.slice(7)]?.label:resortLabel(id);
+  const entries=Object.keys(reasons).filter(k=>Number.isSafeInteger(d.reconciliation?.[k])&&d.reconciliation[k]>0).map(k=>wxSmall(d.reconciliation[k]+' · '+reasons[k]));
+  const centers=Array.isArray(d.missingCenters)?d.missingCenters.filter(k=>['TKCC','SACC','GGCC','STCC'].includes(k)).map(k=>({TKCC:'Truckee',SACC:'Sacramento',GGCC:'Bay Area',STCC:'Stockton'}[k])):[];
+  return '<div class="wx-hour-station"><strong>'+esc(name)+'</strong>'+
+   (Number.isSafeInteger(d.priorIncidentCount)&&d.priorIncidentCount>0?wxSmall(d.priorIncidentCount+' previously listed incident'+(d.priorIncidentCount===1?'':'s')+' awaiting reconciliation · not confirmed cleared','wx-flag'):'')+
+   entries.join('')+(centers.length?wxSmall('Incomplete CHP centers · '+centers.join(', ')):'')+(d.bulletinClockConflict?wxSmall('Caltrans bulletin clock conflict · chronology unverified','wx-flag'):'')+'</div>';
+ }).join('');
+ return '<details class="wx-note"><summary>Which road reports are incomplete?</summary>'+Array.from(grouped,([source,names])=>'<div>'+esc(source)+' · '+esc([...names].join(', '))+'</div>').join('')+(corridorDetails?'<details><summary>Why individual corridors remain unverified</summary>'+corridorDetails+'</details>':'')+(grouped.has('CHP incidents')?chpSourceChecks(state.latestChpCheck):'')+'<small>Missing or stale reports cannot confirm a reopening.</small></details>';
 }
 function wxNevadaPatrolReceipt(){
  if(state.latestError||!mapFresh(state.latestObserved,10))return '';
@@ -8756,9 +8785,9 @@ function wxApproach88Receipt(){
  if(state.latestError||!mapFresh(state.latestObserved,10))return '';
  const a=state.latestApproach88;
  if(!a)return '<small class="wx-note">NV-88 Kirkwood approach · background receipt not yet available.</small>';
- const current=mapFresh(a.checkedAt,10),lines=String(a.report||'').split('\n'),headline=current?lines[0]:'Current report unknown';
- const comparison=current&&a.comparison==='changed'?'Changed vs '+dateTime(a.previousCheckedAt):current&&a.comparison==='unchanged'?'No material change vs '+dateTime(a.previousCheckedAt):current&&a.comparison==='conflict'?'Same source time · reports differ':'Comparison unverified';
- const gaps=[!current||!a.restrictionsVerified?'Restrictions unverified':'',!current||!a.incidentsVerified?'Traffic coverage unverified':''].filter(Boolean);
+ const q=wxApproach88Quality(a),current=q.current,lines=String(a.report||'').split('\n'),headline=current?lines[0]||'Current report unknown':'Current report unknown';
+ const comparison=q.comparable&&a.comparison==='changed'?'Changed vs '+dateTime(a.previousCheckedAt):q.comparable&&a.comparison==='unchanged'?'No material change vs '+dateTime(a.previousCheckedAt):current&&a.comparison==='conflict'?'Same source time · reports differ':'Comparison unverified';
+ const gaps=[!q.restrictions?'Restrictions unverified':'',!q.incidents?'Traffic coverage unverified':''].filter(Boolean);
  const details=lines.slice(1).map(v=>'<div>'+esc(v)+'</div>').join('');
  const times=(a.segments||[]).map(([id,at,place])=>'<div>'+esc(place||('Segment '+id))+' · source '+esc(at?dateTime(at):'time unknown')+'</div>').join('');
  const prior=a.previousReport?'<div><strong>Previous report · '+esc(dateTime(a.previousCheckedAt))+'</strong></div>'+a.previousReport.split('\n').map(v=>'<div>'+esc(v)+'</div>').join('')+(a.comparison==='conflict'?'<small>Use the more restrictive report until reconciled.</small>':''):'';
@@ -9035,7 +9064,7 @@ function wxHourlyReceipt(){
  const forecastLabel=v=>({ok:'checked',disputed:'disputed',unavailable:'unavailable',partial:'incomplete',stale:'stale',missing:'missing','not-recorded':'not recorded'}[v]||'unverified');
  const forecastGaps=Array.isArray(f?.targets)?allTargets.filter(r=>!forecastTargets.includes(r)||['gridState','warningState','pointState'].some(k=>forecastState(r,k)!=='ok')):[];
  const forecastDetail=Array.isArray(f?.targets)?'<small>'+esc(forecastClock)+'Grid archive, all-hazard coverage and point-forecast text are counted separately. A point forecast does not guarantee a numeric range.'+(forecastTargets.some(r=>['gridState','warningState','pointState'].some(k=>forecastState(r,k)==='not-recorded'))?' Previous combined receipts do not identify which source failed.':'')+(forecastTargets.some(r=>forecastState(r,'warningState')==='disputed')?' Warning geographic scope disputed; affected checks remain unverified.':'')+'</small>'+(forecastGaps.length?'<details><summary>Incomplete forecast checks · '+forecastGaps.length+'/18 targets</summary>'+forecastGaps.map(r=>{
-  const current=forecastTargets.includes(r),label=k=>r.receiptDuplicateCount>1?'duplicate receipts · unverified':r.receiptDuplicateCount===0?'missing':current?forecastLabel(forecastState(r,k)):'current check unverified';
+  const current=forecastTargets.includes(r),label=k=>r.receiptIdentityUnverified?'identity unverified':r.receiptDuplicateCount>1?'duplicate receipts · unverified':r.receiptDuplicateCount===0?'missing':current?forecastLabel(forecastState(r,k)):'current check unverified';
   return '<div>'+esc((r.id==='palisades'?'Palisades Olympic Valley':resortLabel('resort:'+r.id))+' · '+({base:'Base',mid:'Mid',upper:'Upper'}[r.band]||'Unknown elevation')+' · grid '+label('gridState')+' · all hazards '+label('warningState')+' · point forecast '+label('pointState'))+(r.checkedAt?'<small> · checked '+esc(dateTime(r.checkedAt))+'</small>':'')+(r.issuedAt?'<small> · grid issued '+esc(dateTime(r.issuedAt))+'</small>':'')+(r.pointIssuedAt?'<small> · point issued '+esc(dateTime(r.pointIssuedAt))+'</small>':'')+'</div>';
  }).join('')+'</details>':'')+wxSweepWarningNotices(forecastTargets)+wxSweepWarningChanges(forecastTargets)+wxMountainWeatherChanges(forecastTargets)+snowAlertSummary:'';
  if(!h||!h.checkedAt)return '<small class="wx-note">Hourly six-area source receipt not yet available'+esc(forecast)+'.</small>'+forecastDetail;
@@ -9145,10 +9174,10 @@ function wxRecent(showLog=true){
   return '<article><header><small>'+esc(stamp)+'</small> <strong>'+esc(e.text)+'</strong></header>'+details+action+'</article>';
  };
  const group=(isMountain,title)=>{
-  const priority=e=>({closure:4,hold:3,chains:2,advisory:1}[e.to]||0);
+  const priority=e=>Math.max(({closure:4,hold:3,chains:2,advisory:1}[e.to]||0),({closure:4,hold:3,chains:2,advisory:1}[e.from]||0));
   const items=events.filter(e=>mountain(e)===isMountain);
   if(!isMountain)items.sort((a,b)=>priority(b)-priority(a)||Date.parse(b.time)-Date.parse(a.time));
-  return '<section class="recent-group"><h3>'+title+'</h3>'+(items.length?'<div class="wx-changes">'+items.slice(0,3).map(card).join('')+'</div>'+(items.length>3?wxSmall((items.length-3)+' more in Activity log.','wx-older'):''):'<p class="wx-note">No recent '+(isMountain?'resort':'road')+' updates returned.</p>')+'</section>';
+  return '<section class="recent-group"><h3>'+title+'</h3>'+(!isMountain&&items.length?wxSmall('Dated changes from the last three hours, not a current passage report.'):'')+(items.length?'<div class="wx-changes">'+items.slice(0,3).map(card).join('')+'</div>'+(items.length>3?wxSmall((items.length-3)+' more in Activity log.','wx-older'):''):'<p class="wx-note">No recent '+(isMountain?'resort':'road')+' updates returned.</p>')+'</section>';
  };
  return note+group(false,'Road updates')+roadReceipts+group(true,'Resort updates')+otherReceipts;
 }

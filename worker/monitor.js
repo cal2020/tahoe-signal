@@ -37,18 +37,32 @@ function deliveryPayload(env,e){if(e.road?.startsWith('resort:'))return resortEm
 function compareApproach88(current,previous){
  if(!current)return null;
  const result={...current,comparison:'unverified',previousCheckedAt:null};
- if(!current.restrictionsVerified||!current.incidentsVerified||!previous||!previous.finished||previous.status==='failed')return result;
+ if(current.restrictionsVerified!==true||current.incidentsVerified!==true||!previous||!previous.finished||!['ok','partial'].includes(previous.status))return result;
  let prior;try{prior=JSON.parse(previous.detail)?.coverage?.approach88}catch{return result}
- if(!prior?.restrictionsVerified||!prior.incidentsVerified)return result;
+ if(prior?.restrictionsVerified!==true||prior.incidentsVerified!==true)return result;
  const elapsed=Date.parse(current.checkedAt)-Date.parse(prior.checkedAt);
- if(!Number.isFinite(elapsed)||elapsed<0||elapsed>600000)return result;
- const old=new Map(prior.segments),next=new Map(current.segments);
- if(!old.size||old.size!==next.size||[...old].some(([id,at])=>!next.has(id)||!Number.isFinite(Date.parse(at))||!(Date.parse(next.get(id))>=Date.parse(at))))return result;
- if(!(Date.parse(current.incidentsAt)>=Date.parse(prior.incidentsAt)))return result;
+ if(!Number.isFinite(elapsed)||elapsed<=0||elapsed>600000)return result;
+ // Identity includes the recorded segment and direction, not only the
+ // provider ID. Source timestamps may repeat on genuinely distinct reads.
+ const segments=a=>{
+  if(!Array.isArray(a.segments)||!a.segments.length)return null;
+  const out=new Map(),read=Date.parse(a.checkedAt);
+  for(const row of a.segments){
+   if(!Array.isArray(row))return null;
+   const [id,at,place]=row,t=Date.parse(at);
+   if(typeof id!=='string'||!id||out.has(id)||typeof place!=='string'||!place.trim()||!Number.isFinite(t)||t>read||read-t>3600000)return null;
+   out.set(id,{at:t,place});
+  }
+  return out;
+ };
+ const old=segments(prior),next=segments(current);
+ if(!old||!next||old.size!==next.size||[...old].some(([id,v])=>!next.has(id)||next.get(id).place!==v.place||next.get(id).at<v.at))return result;
+ const incidentClock=a=>{const t=Date.parse(a.incidentsAt),read=Date.parse(a.checkedAt);return Number.isFinite(t)&&t<=read+60000&&read-t<=600000?t:NaN};
+ if(!(incidentClock(current)>=incidentClock(prior)))return result;
  for(const [id,at] of Object.entries(prior.incidentTimes||{}))if(current.incidentTimes?.[id]&&!(Date.parse(current.incidentTimes[id])>=Date.parse(at)))return result;
  const changed=current.status!==prior.status||current.report!==prior.report;
  // Repeated retrieval of a disputed source clock does not resolve it.
- const sameClock=[...next].every(([id,at])=>Date.parse(at)===Date.parse(old.get(id)))&&JSON.stringify(Object.entries(current.incidentTimes||{}).sort())===JSON.stringify(Object.entries(prior.incidentTimes||{}).sort());
+ const sameClock=[...next].every(([id,v])=>v.at===old.get(id).at)&&JSON.stringify(Object.entries(current.incidentTimes||{}).sort())===JSON.stringify(Object.entries(prior.incidentTimes||{}).sort());
  if(prior.comparison==='conflict'){
   if(sameClock)return {...result,comparison:'conflict',previousCheckedAt:prior.previousCheckedAt,previousReport:prior.previousReport};
   return result;
@@ -304,9 +318,16 @@ export async function mcpEndpoint(request,env,fetchRoads,fetchResorts=null,refre
 // Only expose recognized public corridor IDs, never raw run diagnostics.
 async function recentMonitorChanges(db){
  const now=Date.now(),since=new Date(now-3*3600000).toISOString(),retrievedAt=new Date(now).toISOString();
- const recent=mountain=>rowsSQL(db,`SELECT * FROM road_events WHERE time BETWEEN ? AND ?
+ // Restriction starts and releases must not disappear behind a burst of
+ // ordinary updates. Rank both sides of the transition, then by capture
+ // time; a newer reopening is ahead of the older closure at equal rank.
+ const severity=col=>`CASE ${col} WHEN 'closure' THEN 4 WHEN 'hold' THEN 3 WHEN 'chains' THEN 2 WHEN 'advisory' THEN 1 ELSE 0 END`;
+ const recent=mountain=>{
+  const ids=mountain?Object.keys(RESORTS).map(id=>'resort:'+id):MONITORED_ROADS;
+  return rowsSQL(db,`SELECT * FROM road_events WHERE time BETWEEN ? AND ?
   AND kind NOT IN ('baseline','lift-baseline','operations-baseline')
-  AND road ${mountain?'LIKE':'NOT LIKE'} 'resort:%' ORDER BY time DESC,id DESC LIMIT 3`,since,retrievedAt);
+  AND road IN (${ids.map(()=>'?').join(',')}) ORDER BY ${mountain?'':`MAX(${severity('old_status')},${severity('new_status')}) DESC,`} time DESC,id DESC LIMIT 3`,since,retrievedAt,...ids);
+ };
  const [roads,resorts,hourly,forecastSweep,run]=await Promise.all([recent(false),recent(true),latestResortHour(db,true),latestForecastSweep(db,now),
   firstSQL(db,'SELECT started,finished,status,detail FROM monitor_runs WHERE finished IS NOT NULL ORDER BY started DESC LIMIT 1')]);
  const latest=[...roads,...resorts].sort((a,b)=>b.time.localeCompare(a.time));
@@ -344,11 +365,15 @@ async function recentMonitorChanges(db){
   if(p&&['current','stale','unavailable'].includes(p.status)&&Number.isFinite(Date.parse(p.checkedAt)))nevadaPatrol={status:p.status,checkedAt:p.checkedAt,listingAt:Number.isFinite(Date.parse(p.listingAt))?p.listingAt:null,total:Number.isSafeInteger(p.total)&&p.total>=0&&p.total<=500?p.total:null,counts:Object.fromEntries(PATROL_ROUTES.filter(r=>Number.isSafeInteger(p.counts?.[r])&&p.counts[r]>=0&&p.counts[r]<=500).map(r=>[r,p.counts[r]]))};
   const a=d?.coverage?.approach88;
   approach88Missing=d?.coverage?.approach88Missing===true&&!a;
-  if(a&&typeof a.report==='string'&&Number.isFinite(Date.parse(a.checkedAt)))approach88={
-   checkedAt:a.checkedAt,status:a.status,report:a.report,segments:Array.isArray(a.segments)?a.segments:[],incidentsAt:a.incidentsAt||null,
-   restrictionsVerified:a.restrictionsVerified===true,incidentsVerified:a.incidentsVerified===true,
-   comparison:['changed','unchanged','conflict'].includes(a.comparison)?a.comparison:'unverified',previousCheckedAt:a.previousCheckedAt||null,previousReport:typeof a.previousReport==='string'?a.previousReport:null
-  };
+  if(a&&typeof a.report==='string'&&Number.isFinite(Date.parse(a.checkedAt))){
+   const checked=Date.parse(a.checkedAt),prior=Date.parse(a.previousCheckedAt),both=a.restrictionsVerified===true&&a.incidentsVerified===true;
+   const adjacent=Number.isFinite(prior)&&prior<checked&&checked-prior<=600000;
+   approach88={
+    checkedAt:a.checkedAt,status:a.status,report:a.report,segments:Array.isArray(a.segments)?a.segments:[],incidentsAt:a.incidentsAt||null,
+    restrictionsVerified:a.restrictionsVerified===true,incidentsVerified:a.incidentsVerified===true,
+    comparison:both&&adjacent&&['changed','unchanged','conflict'].includes(a.comparison)?a.comparison:a.comparison==='conflict'?'conflict':'unverified',previousCheckedAt:a.previousCheckedAt||null,previousReport:typeof a.previousReport==='string'?a.previousReport:null
+   };
+  }else if(a)approach88Missing=true;
   const failures=Array.isArray(d?.resorts?.failed)?d.resorts.failed:[];
   resortGaps=Object.keys(RESORTS).flatMap(id=>['lifts','operations'].filter(k=>failures.includes(id+':'+k)).map(k=>id+':'+k));
   if(failures.includes('resort-sources'))resortGaps.push('resort-sources');
@@ -362,7 +387,7 @@ async function recentMonitorChanges(db){
    if(!['report-read'].includes(c.state)&&!resortGaps.includes(id+':lifts'))resortGaps.push(id+':lifts');
   }
   if(Number.isSafeInteger(d?.changes)&&d.changes>=0)changes=d.changes;
-  comparisonComplete=run.status==='ok'&&!gaps.length&&!resortGaps.length&&!approach88Missing&&changes!==null&&d?.comparisonComplete===true;
+  comparisonComplete=run.status==='ok'&&!gaps.length&&!resortGaps.length&&!approach88Missing&&(!approach88||approach88.restrictionsVerified&&approach88.incidentsVerified&&['changed','unchanged'].includes(approach88.comparison))&&changes!==null&&d?.comparisonComplete===true;
  }catch{}
  const {started,finished,status}=run;
  return {latest,lastRun:{started,finished,status,gaps,gapSources,gapDiagnostics,resortGaps,resortSourceChecks,resortOperationsChecks,changes,comparisonComplete,approach88,approach88Missing,chpCheck,nevadaPatrol,nevadaDirectRWIS},hourly,forecastSweep,retrievedAt};
