@@ -34,21 +34,27 @@ function forecastCaptures(r){
  if(r.stale||r.unavailable||!(r.gridElevationFt>0)||!Number.isFinite(nwsRangeTime(r.issuedAt)))return [];
  const issue=new Date(r.issuedAt).toISOString(),key=forecastGridKey(r);
  const captures=[];
- for(const {event,full,remaining,eventRange,originalPrefixes,originalIntervals} of r.events.length?r.events:[{}]){
+ for(const {event,full,remaining,eventRange,originalFull,originalPrefixes,originalIntervals} of r.events.length?r.events:[{}]){
   // Each alert keeps its own verified bounds, even while the UI leads with a
   // different alert. Do not convert a late first observation into an original.
+  const originalKnown=event?.startVerified&&!event.originalConflict&&!event.currentConflict&&forecastExact(originalFull)&&event.originalStart===originalFull.start&&event.originalEnd===originalFull.end&&Date.parse(issue)<=Date.parse(originalFull.start);
+  const isOriginal=originalKnown&&forecastEqual(event,originalFull);
   const windows=[full,remaining,...(event===r.event?[r.fullComplete,r.remainingComplete,r.afterAlert]:[]),
-   r.next24,r.complete24,r.days2to7,r.nextStorm,...r.dailyWindows,...(r.skiOutlook?.days||[]).map(d=>d.snow24),...(originalPrefixes||[])].filter(forecastExact)
+   r.next24,r.complete24,r.days2to7,r.nextStorm,...r.dailyWindows,...(r.skiOutlook?.days||[]).map(d=>d.snow24),...(isOriginal?originalPrefixes||[]:[])].filter(forecastExact)
    .filter((w,i,all)=>all.findIndex(other=>forecastEqual(w,other)&&other.inches===w.inches)===i)
    .map(({start,end,inches})=>({start,end,inches}));
-  if(!windows.length)continue;
-  const isOriginal=event?.startVerified&&forecastExact(full)&&forecastEqual(event,full)&&
-   event.originalStart===event.start&&event.originalEnd===event.end&&Date.parse(issue)<=Date.parse(event.start);
   const entry={id:r.id,band:r.band,key,issue,eventId:event?.id||null,eventName:event?.event||null,
    start:event?.startVerified?event.start:null,end:event?.end||null,windows,
-   source:r.source,alertSource:event?.source||null,
-   original:isOriginal?full:null,range:eventRange||null,...(isOriginal&&originalIntervals?.length?{originalIntervals}:{})};
-  captures.push(entry);
+   source:r.source,alertSource:(isOriginal?event.originalSource:event?.source)||null,
+   original:isOriginal?originalFull:null,range:eventRange||null,...(isOriginal&&originalIntervals?.length?{originalIntervals}:{})};
+  if(windows.length)captures.push(entry);
+  if(originalKnown&&!isOriginal){
+   // No current-revision or daily bucket enters this original window record.
+   // The raw amounts and prefixes are all from the same pre-onset grid issue.
+   captures.push({...entry,start:originalFull.start,end:originalFull.end,
+    windows:[originalFull,...originalPrefixes].map(({start,end,inches})=>({start,end,inches})),
+    original:originalFull,alertSource:event.originalSource,range:null,originalIntervals});
+  }
  }
  return captures;
 }

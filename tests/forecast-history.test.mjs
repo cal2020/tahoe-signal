@@ -556,3 +556,34 @@ test('partial direct quantitative grid reads retry once, no repeated HTTP 403/42
  const old=await fetchForecastBand(db,url=>{if(url===source)throw Error('Source returned 403');return feed(13,2,[])(url)},'upper',now+14*hour);
  assert.equal(old.reports[0].priorGrid.stale,true);assert.equal(old.reports[0].priorGrid.complete24.inches,null);
 });
+
+test('first capture after a warning extension retains the verified NEW interval and same-issue prefixes',async()=>{
+ const db=database();
+ const original={...warning,id:'urn:oid:1.2.3.4',expires:at(36)};
+ const revision={...original,id:'urn:oid:1.2.3.5',messageType:'Update',sent:at(1),ends:at(48),expires:at(48),parameters:{VTEC:['/O.EXT.KREV.BZ.W.0001.261229T0600Z-261230T1800Z/']}};
+ const get=(issue=0,history=[original],omit=false)=>url=>{
+  if(url.includes('/alerts?'))return {features:history.map(properties=>({properties}))};
+  const response=feed(issue,1,[revision])(url);
+  if(omit&&response.properties?.snowfallAmount)response.properties.snowfallAmount.values.splice(3,1);
+  return response;
+ };
+ const r=(await fetchForecastBand(db,get(),'upper',now+2*hour)).reports[0];
+ assert.equal(r.event.end,at(48));assert.equal(r.event.originalEnd,at(36));
+ assert.equal(r.full.inches,6);
+ const archived=r.history.find(h=>h.original);
+ assert.equal(archived.issue,at(0));assert.equal(archived.end,at(36));
+ assert.equal(archived.alertSource,'https://api.weather.gov/alerts/'+original.id);
+ assert.deepEqual(archived.original,{start:at(12),end:at(36),inches:4});
+ assert.deepEqual(archived.windows.filter(w=>w.start===at(12)).sort((a,b)=>a.end.localeCompare(b.end)).map(w=>w.inches),[1,2,3,4]);
+ assert.equal(r.history.find(h=>h.end===at(48)).original,null);
+ const later=(await fetchForecastBand(db,get(20),'upper',now+20*hour)).reports[0];
+ const app=page({now:at(20)});await app.settle();
+ const view=app.run(`(()=>{const grid=${JSON.stringify(later)},original=wxOriginal(grid);return {original:original.original,elapsed:wxExpectedSoFar({grid},original)}})()`);
+ assert.equal(view.original.inches,4);assert.match(view.elapsed,/1″.*Original issue/);
+ // Missing original NEW receipt, contradictory NEW receipt, missing exact
+ // source interval and post-onset issue never qualify as the original.
+ for(const [issue,history,omit,check] of [[0,[],false,2],[0,[original,{...original,id:'urn:oid:1.2.3.6',ends:at(42)}],false,2],[0,[original],true,2],[20,[original],false,20]]){
+  const fresh=(await fetchForecastBand(database(),get(issue,history,omit),'upper',now+check*hour)).reports[0];
+  assert.ok(!fresh.history.some(h=>h.original),JSON.stringify([issue,history.length,omit]));
+ }
+});

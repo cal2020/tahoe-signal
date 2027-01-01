@@ -42,3 +42,13 @@ Its 11 GRIB messages have production status 1 and reference time
 ends Dec 31 at 12:00 UTC (4 AM PT), before the Jan 2 warning end.
 It cannot establish a matched operational point forecast or fully
 elapsed original event intervals. No snowfall amounts were imported.
+
+## Additional original-capture recovery check (January 1, 1:26 AM PT)
+The Dec 28 `Tahoe-Signal-Audit-2026-12-28.md` in the user's Library records
+matched aggregate forecasts from the 2:26 PM PT check, not the complete
+provider bucket series. The earlier `Tahoe-Signal-v58-Accuracy-Review.zip`
+(Library version 0, published Dec 28 11:35 AM PT) contains README,
+verification text, changes, source patch and an offline test script—not a
+raw official grid response. Neither provides an independently matched full
+series of unrounded original intervals. No retrospective numbers were
+inserted into the current storm's original forecast.
