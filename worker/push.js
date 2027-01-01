@@ -136,7 +136,7 @@ export function pushSnapshot(w,feeds,now){
   // A contradictory relay cannot confirm an opening or a hold. Only the
   // disputed chair is suppressed, so other verified changes still reach users.
   const relay=w.kind==='lifts'&&w.area==='kirkwood'?kirkwoodRelayLiftConflicts(r,feeds.resorts?.find(f=>f.id===w.area),now):[];
-  const disputed=new Set([...(r.relayLiftConflicts||[]),...relay].map(c=>String(c.id)));
+  const disputed=new Set([...(r.relayLiftConflicts||[]),...relay,...(r.operatingAccess?.liftNotices||[])].map(c=>String(c.id)));
   const list=w.kind==='lifts'?r.lifts:r.terrain?.trails||r.zones||[],out={};for(const l of list){if((w.point&&String(l.id||l.name)!==w.point)||!l.name||!l.status||l.status==='Unknown'||l.sourceConflict||l.relayLiftConflict||w.kind==='lifts'&&disputed.has(String(l.id)))continue;out[l.name]=l.status+(w.kind==='lifts'&&(l.openTime||l.closeTime)?' ('+(l.openTime||'?')+'–'+(l.closeTime||'?')+')':'')}
   return Object.keys(out).length?out:null
  }
