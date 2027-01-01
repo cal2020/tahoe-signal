@@ -70,3 +70,21 @@ test('Today separates CA and NV constraints and keeps exact posted signs availab
  assert.match(source,/<div id="statusBanner" class="status-banner">/);
  assert.match(source,/@media\(max-width:640px\)\{\.today-road-groups\{grid-template-columns:minmax\(0,1fr\)/);
 });
+
+test('source directory uses readable linked Facebook cards, all three weather offices and separate source clocks',async()=>{
+ const a=page({now});await a.settle();
+ a.run('renderSourceFreshness()');
+ const social=a.elements.get('operatorFacebookPages').innerHTML;
+ assert.equal((social.match(/<a class="source-report-row"/g)||[]).length,5);
+ assert.equal((social.match(/<small>/g)||[]).length,5);
+ assert.match(social,/Palisades Tahoe &amp; Alpine Meadows/);
+ assert.match(social,/Automatic checks unverified|Meta access required/);
+ assert.doesNotMatch(social,/class="textlink"/);
+ const sources=a.elements.get('sourceFreshness').innerHTML;
+ for(const office of ['sto','rev','mtr'])assert.match(sources,new RegExp('https://www\.weather\.gov/'+office+'/'));
+ assert.match(source,/Checked means Ridgepop retrieved the source; issued means the provider published a report/);
+ assert.match(source,/id="operatorFacebookPages" class="source-report-grid"/);
+ assert.match(source,/#operatorFacebookPages \.source-report-row small\{display:block;font-size:\.875rem/);
+ a.run('snowSnapshot={reports:[{id:"heavenly",source:"https://www.skiheavenly.com/",issuedAt:"2027-01-01T08:00:00Z",observedAt:"2027-01-01T09:00:00Z",stale:false}]}; renderSourceFreshness()');
+ assert.match(a.elements.get('sourceFreshness').innerHTML,/Heavenly · official snow report<small>Source issued Jan 1, 12:00 AM PT · Checked Jan 1, 1:00 AM PT/);
+});
