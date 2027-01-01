@@ -4039,7 +4039,7 @@ function decisionNvRoadEvidence(g,failed){
  const incidents=nvIncidentCoverage(g,failed),conflicts=nvActiveEvents(g,failed).some(i=>i.laneConflict||i.passageUnverified||i.vehicleScopeConflict);
  return {version:1,listed:all.length,recent,missing,restrictionsComplete:usable&&all.length>0&&recent===all.length&&!missing,
   incidentsChecked:incidents.available,incidentsQualified:incidents.complete&&!conflicts,incidentsAt:decisionStamp(g?.incidentsAt),
-  segments:all.slice(0,40).map(r=>({segment:decisionText(r.segment,200),direction:decisionText(r.direction,60),status:decisionText([r.status,...(r.secondary||[])].filter(Boolean).join(' / '),400),observedAt:decisionStamp(r.observedAt),recent:fresh(r)})),omitted:Math.max(0,all.length-40)};
+  segments:all.slice(0,40).map(r=>({segment:decisionText(r.segment,200),direction:decisionText(r.direction,60),status:decisionText(fresh(r)?[r.status,...(r.secondary||[])].filter(Boolean).join(' / '):r.missingFromLatest&&[r.status,...(r.secondary||[])].filter(Boolean).every(t=>/^(?:dry|clear|normal|no restrictions?|no traffic restrictions(?: are reported)?\.?)$/i.test(t))?'Not in latest list · previous clear condition not verified':nvRowText(r,!usable),400),observedAt:decisionStamp(r.observedAt),recent:fresh(r)})),omitted:Math.max(0,all.length-40)};
 }
 function decisionReceipt(area,base,day,roads,parking,weather,basis,report,summary,roadGate){
  const entry=supplementalState.forecast||{},w=entry.failed?null:planWeather(area,day,entry.data),f=entry.data?.reports?.find(x=>x.id===area);
