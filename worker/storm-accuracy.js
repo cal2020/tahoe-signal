@@ -50,7 +50,7 @@ export async function captureStormForecastSkill(db,point,read,now=Date.now()){
  // Same-issue conflicts learned by later sweeps invalidate that product's
  // historical record; do not quietly retain the earlier contradictory value.
  if(Number.isFinite(issue)&&point.comparison?.hourlyConflict)await db.prepare("UPDATE storm_forecast_skill SET state='disputed' WHERE station=? AND issued=?").bind(station,issue).run();
- if(Number.isFinite(gridIssue)&&point.comparison?.gridConflict)await db.prepare("UPDATE storm_forecast_skill SET qpf=NULL WHERE station=? AND grid_issued=?").bind(station,gridIssue).run();
+ if(Number.isFinite(gridIssue)&&point.comparison?.gridConflict)await db.prepare("UPDATE storm_forecast_skill SET qpf=NULL,state=CASE WHEN pop IS NULL THEN 'disputed' ELSE state END WHERE station=? AND grid_issued=?").bind(station,gridIssue).run();
  const forecasts=stormSkillForecastRows(point,now);
  if(forecasts.length)await db.batch(forecasts.map(p=>db.prepare("INSERT OR IGNORE INTO storm_forecast_skill(station,point,valid_start,valid_end,lead,issued,grid_issued,captured,pop,qpf,lat,lon,elevation) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)").bind(p.station,p.point,p.start,p.end,p.lead,p.issued,p.gridIssued,p.captured,p.pop,p.qpf,p.lat,p.lon,p.elevation)));
  const verification=await scoreStormStation(db,station,read,now);
@@ -87,14 +87,17 @@ export async function verifyDueStormForecastSkill(db,read,now=Date.now()){
 // ≥0.01 inch is the measurable wet event. QPF amount MAE/bias only on exact
 // one-hour forecast accumulation with a matched observation.
 export async function readStormForecastSkill(db,now=Date.now()){
- const empty={state:'collecting',asOf:new Date(now).toISOString(),stationCount:0,stations:Object.keys(stormSkillStations),leads:[],calibration:[],windowDays:30};
- if(!db)return empty;
+ const empty={state:'collecting',asOf:new Date(now).toISOString(),stationCount:0,stations:Object.keys(stormSkillStations),leads:[],calibration:[],windowDays:30,verification:null,matchedRecords:[],pendingExamples:[]};
+ if(!db)return {...empty,state:'unavailable'};
  try{
-  const where="valid_end>=? AND captured<=valid_start AND issued<=captured",since=now-30*skillDay;
+  const where="valid_end>=? AND captured<valid_start AND issued<=captured",since=now-30*skillDay;
   const rows=(await db.prepare("SELECT lead,COUNT(*) AS captured,SUM(CASE WHEN state='pending' THEN 1 ELSE 0 END) AS pending,SUM(CASE WHEN state='matched' THEN 1 ELSE 0 END) AS matched,SUM(CASE WHEN state='missing' THEN 1 ELSE 0 END) AS missing,SUM(CASE WHEN state='disputed' THEN 1 ELSE 0 END) AS disputed,SUM(CASE WHEN state='matched' AND pop IS NOT NULL THEN 1 ELSE 0 END) AS pop_n,AVG(CASE WHEN state='matched' AND pop IS NOT NULL THEN (pop-(CASE WHEN actual>=0.01 THEN 1.0 ELSE 0.0 END))*(pop-(CASE WHEN actual>=0.01 THEN 1.0 ELSE 0.0 END)) END) AS brier,SUM(CASE WHEN state='matched' AND qpf IS NOT NULL THEN 1 ELSE 0 END) AS qpf_n,AVG(CASE WHEN state='matched' AND qpf IS NOT NULL THEN abs(qpf-actual) END) AS mae,AVG(CASE WHEN state='matched' AND qpf IS NOT NULL THEN qpf-actual END) AS bias,AVG(CASE WHEN state='matched' AND qpf IS NOT NULL THEN qpf END) AS forecast_mean,AVG(CASE WHEN state='matched' AND qpf IS NOT NULL THEN actual END) AS actual_mean FROM storm_forecast_skill WHERE "+where+" GROUP BY lead ORDER BY lead").bind(since).all()).results||[];
   const calibration=(await db.prepare("SELECT lead,CAST(min(pop*5,4) AS INTEGER) AS bin,COUNT(*) AS n,AVG(pop) AS forecast,AVG(CASE WHEN actual>=0.01 THEN 1.0 ELSE 0.0 END) AS observed FROM storm_forecast_skill WHERE "+where+" AND state='matched' AND pop IS NOT NULL GROUP BY lead,bin ORDER BY lead,bin").bind(since).all()).results||[];
   const stationRows=(await db.prepare("SELECT station,point,COUNT(*) AS captured,SUM(CASE WHEN state='pending' THEN 1 ELSE 0 END) AS pending,SUM(CASE WHEN state='matched' THEN 1 ELSE 0 END) AS matched,MAX(captured) AS last_capture,MAX(actual_at) AS last_observation FROM storm_forecast_skill WHERE "+where+" GROUP BY station,point ORDER BY point").bind(since).all()).results||[];
+  const verification=await db.prepare("SELECT COUNT(*) AS captured,SUM(CASE WHEN state='pending' AND valid_end<=? AND valid_end>=? THEN 1 ELSE 0 END) AS due,SUM(CASE WHEN state='pending' AND valid_end>? THEN 1 ELSE 0 END) AS notYetDue,SUM(CASE WHEN state='pending' AND valid_end<? THEN 1 ELSE 0 END) AS expiredPending,MIN(CASE WHEN state='pending' AND valid_end>? THEN valid_end+600000 END) AS nextEligibleAt,MAX(captured) AS lastCaptureAt FROM storm_forecast_skill WHERE "+where).bind(now-600000,now-48*skillHour,now-600000,now-48*skillHour,now-600000,since).first();
+  const matchedRecords=(await db.prepare("SELECT station,point,valid_start,valid_end,lead,issued,grid_issued,captured,pop,qpf,actual,actual_at,match_km,match_ft,lat,lon,elevation FROM storm_forecast_skill WHERE "+where+" AND state='matched' AND actual IS NOT NULL AND actual>=0 AND abs(actual_at-valid_end)<=600000 AND match_km BETWEEN 0 AND 10 AND match_ft BETWEEN 0 AND 300 AND (pop IS NOT NULL OR qpf IS NOT NULL) ORDER BY actual_at DESC,station,lead LIMIT 20").bind(since).all()).results||[];
+  const pendingExamples=(await db.prepare("SELECT station,point,valid_start,valid_end,lead,captured,valid_end+600000 AS eligible_at FROM storm_forecast_skill WHERE "+where+" AND state='pending' ORDER BY valid_end,station,lead LIMIT 7").bind(since).all()).results||[];
   let stationChecks=[];try{stationChecks=(await db.prepare('SELECT station,checked,state,matched FROM storm_gauge_check ORDER BY station').bind().all()).results||[]}catch{}
-  return {...empty,stationChecks,state:rows.some(r=>r.matched>0)?'scored':rows.length?'collecting':'no-evidence',stationCount:stationRows.filter(r=>r.matched>0).length,leads:rows,calibration,stationRows};
+  return {...empty,stationChecks,state:rows.some(r=>r.matched>0)?'scored':rows.length?'collecting':'no-evidence',stationCount:stationRows.filter(r=>r.matched>0).length,leads:rows,calibration,stationRows,verification,matchedRecords,pendingExamples};
  }catch(e){return /no such table/i.test(String(e))?empty:{...empty,state:'unavailable'}}
 }

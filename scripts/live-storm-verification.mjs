@@ -1,0 +1,31 @@
+import assert from 'node:assert/strict';
+import {pathToFileURL} from 'node:url';
+import {matchStormGauge,stormSkillStations} from '../worker/storm-accuracy.js';
+export async function checkLiveStormVerification({origin='https://ridgepop.com',fetcher=fetch,now=Date.now()}={}){
+ const read=async url=>{const r=await fetcher(url,{signal:AbortSignal.timeout(25000),headers:{'Accept':'application/json'}});assert.equal(r.status,200,url);return await r.json()};
+ const [version,push,accuracy,sw,anonymous]=await Promise.all([read(origin+'/api/version'),read(origin+'/api/push/config'),read(origin+'/api/storm-accuracy'),fetcher(origin+'/tahoe-watch-sw.js',{signal:AbortSignal.timeout(25000)}),fetcher(origin+'/api/push/status',{signal:AbortSignal.timeout(25000)})]);
+ assert.ok(push.configured&&push.publicKey,'Push configuration absent');
+ assert.ok(push.lastCycle?.state==='ok'&&now-Date.parse(push.lastPoll)<8*60000&&Date.parse(push.lastPoll)<=now+60000,'No fresh completed push cycle');
+ assert.equal(sw.status,200);const worker=await sw.text();assert.match(worker,/addEventListener\(['"]push['"]/);assert.match(worker,/showNotification/);assert.equal(anonymous.status,401);
+ assert.notEqual(accuracy.state,'unavailable');assert.ok(Array.isArray(accuracy.leads));
+ const totals=Object.fromEntries(['captured','pending','matched','missing','disputed'].map(k=>[k,accuracy.leads.reduce((n,row)=>n+Number(row[k]||0),0)]));
+ assert.equal(totals.captured,totals.pending+totals.matched+totals.missing+totals.disputed);
+ if(totals.captured){
+  assert.equal(accuracy.verification?.captured,totals.captured);
+  assert.equal(Number(accuracy.verification.due||0)+Number(accuracy.verification.notYetDue||0)+Number(accuracy.verification.expiredPending||0),totals.pending);
+ }
+ const records=accuracy.matchedRecords||[];
+ assert.equal(records.length,Math.min(20,totals.matched),'Matched counts must have inspectable receipts');
+ const probes=[];
+ for(const p of records){
+  assert.equal(stormSkillStations[p.point],p.station);assert.ok(p.issued<=p.captured&&p.captured<p.valid_start&&p.valid_end-p.valid_start===3600000);
+  assert.ok(p.actual>=0&&Number.isFinite(p.actual)&&Math.abs(p.actual_at-p.valid_end)<=600000&&p.match_km>=0&&p.match_km<=10&&p.match_ft>=0&&p.match_ft<=300);
+  assert.ok(p.pop!==null||p.qpf!==null);
+  const url='https://api.weather.gov/stations/'+p.station+'/observations?'+new URLSearchParams({start:new Date(p.valid_end-600000).toISOString(),end:new Date(p.valid_end+600000).toISOString(),limit:'500'});
+  let state='source-unavailable';
+  try{const actual=matchStormGauge((await read(url)).features,p);state=actual?(actual.at===p.actual_at&&Math.abs(actual.amount-p.actual)<1e-8?'independently-matched':'source-difference'):'no-usable-observation'}catch{}
+  probes.push({station:p.station,validEnd:p.valid_end,lead:p.lead,forecast:p.qpf,actual:p.actual,state});
+ }
+ return {build:version.build,push:{lastPoll:push.lastPoll,nextPoll:push.nextPoll,cycle:push.lastCycle.state,attempted:push.lastCycle.attempted,accepted:push.lastCycle.accepted,anonymousStatus:anonymous.status,worker:'push-handler-present'},forecast:{state:accuracy.state,stationCount:accuracy.stationRows?.length||0,totals,verification:accuracy.verification,probes,stateOfIndependentEvidence:records.length?(probes.every(p=>p.state==='independently-matched')?'verified':'partial'):totals.pending?'awaiting-actuals':'no-evidence'},radar:{health:accuracy.radarHealth,leads:accuracy.radar}};
+}
+if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href)try{console.log(JSON.stringify(await checkLiveStormVerification(),null,2))}catch(e){console.error(e.message);process.exitCode=1}

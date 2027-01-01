@@ -178,3 +178,23 @@ test('directional CHP evidence survives monitor storage independently of WB-only
   assert.deepEqual(snapshot({...partial,...changes}).roads.find(r=>r.id==='return:80').evidence.tripCheck.directions,[]);
  }
 });
+
+test('verification receipts distinguish future and due records, expose only public matched observations and withdraw QPF-only conflicts',async()=>{
+ const db=database(),p=point();
+ assert.equal((await readStormForecastSkill(null,now)).state,'unavailable');
+ await captureStormForecastSkill(db,p,async()=>({features:[]}),now);
+ let r=await readStormForecastSkill(db,now);
+ assert.equal(r.verification.captured,6);assert.equal(r.verification.due,0);assert.equal(r.verification.notYetDue,6);
+ assert.equal(r.verification.nextEligibleAt,now+2*hour+600000);assert.equal(r.pendingExamples[0].eligible_at,r.verification.nextEligibleAt);
+ const later=now+2*hour+600000;
+ r=await readStormForecastSkill(db,later);assert.equal(r.verification.due,1);assert.equal(r.matchedRecords.length,0);
+ await captureStormForecastSkill(db,{...p,unavailable:true},async()=>({features:[gauge(now+2*hour,0)]}),later);
+ r=await readStormForecastSkill(db,later);assert.equal(r.verification.due,0);assert.equal(r.matchedRecords.length,1);
+ assert.equal(r.matchedRecords[0].actual,0);assert.equal(r.matchedRecords[0].station,'KVCB');assert.ok(r.matchedRecords[0].captured<r.matchedRecords[0].valid_start);
+ const only=database(),q={...p,hours:p.hours.map(h=>({...h,precipChance:null}))};
+ await captureStormForecastSkill(only,q,async()=>({features:[]}),now);
+ await captureStormForecastSkill(only,{...q,unavailable:true},async()=>({features:[gauge(now+2*hour,2.54)]}),later);
+ assert.equal((await readStormForecastSkill(only,later)).matchedRecords.length,1);
+ await captureStormForecastSkill(only,{...q,unavailable:true,comparison:{gridConflict:true}},async()=>({features:[]}),later+60000);
+ r=await readStormForecastSkill(only,later+60000);assert.equal(r.matchedRecords.length,0);assert.equal(r.leads[0].disputed,1);assert.equal(r.leads[0].matched,0);
+});
