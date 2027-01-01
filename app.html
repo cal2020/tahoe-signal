@@ -7257,6 +7257,14 @@ function wxPeriod(w,compact=false){
 }
 const wxInches=v=>v==='Disputed'?'Disputed':v==='Trace'?'Trace':/^<(?:\d+(?:\.\d+)?|\.\d+)$/.test(v)?esc(v)+'″':v!==null&&v!==undefined&&/^\d+(?:\.\d+)?(?:\s*[–-]\s*\d+(?:\.\d+)?)?$/.test(String(v))?esc(v)+'″':'—';
 const wxCams={heavenly:'https://www.skiheavenly.com/the-mountain/mountain-conditions/mountain-cams.aspx',kirkwood:'https://www.kirkwood.com/the-mountain/mountain-conditions/mountain-cams.aspx',northstar:'https://www.northstarcalifornia.com/the-mountain/mountain-conditions/mountain-cams.aspx',alpine:'https://www.palisadestahoe.com/mountain-information/webcams',palisades:'https://www.palisadestahoe.com/mountain-information/webcams',rose:'https://skirose.com/the-mountain-web-cams/'};
+function wxStakeImageEvidence(row,recent){
+ if(!recent||row?.listed!==true||row.pageState==='unavailable'||row.imageReceived!==true||row.imageEvidence?.state!=='jpeg-structure-checked')return '';
+ const {width,height}=row.imageEvidence;
+ const dimensions=Number.isInteger(width)&&Number.isInteger(height)&&width>=120&&height>=90?width+' × '+height+' JPEG header checked. ':'';
+ const c=Number.isFinite(Date.parse(row.imageComparison?.previousCheckedAt))&&Date.parse(row.imageComparison.previousCheckedAt)<Date.parse(row.checkedAt)?row.imageComparison:null;
+ const comparison=c?.state==='identical-bytes'?'Identical downloaded image since '+dateTime(c.previousCheckedAt)+'; camera may be frozen. ':c?.state==='different-bytes'?'Downloaded image bytes changed since '+dateTime(c.previousCheckedAt)+'. This does not prove capture time. ':'No adjacent image comparison yet. ';
+ return wxSmall(dimensions+comparison+'Check the source clock.');
+}
 function wxCameraNote(id){
  const row=state.latestHourly?.cameras?.find(c=>c.id===id);
  const stake=['kirkwood','northstar'].includes(id);
@@ -7264,7 +7272,7 @@ function wxCameraNote(id){
  const link=stake?wxLink('https://player.brownrice.com/snapshot/'+id+'snowstake','View snow stake'):'';
  const status=!row?'Camera page not checked':!recent?'Previous camera check':row.pageState==='unavailable'?'Camera page unavailable':!row.listed?'Camera listing unverified':row.imageReceived===true?'Stake image received':row.imageReceived===false?'Stake image unavailable':'Camera listed';
  const clear=recent&&id==='northstar'&&row.clearing?' · Resort clears the stake at '+row.clearing:'';
- return '<p class="wx-note">'+link+wxSmall(status+(row?.checkedAt?' · '+dateTime(row.checkedAt):'')+clear)+
+ return '<p class="wx-note">'+link+wxSmall(status+(row?.checkedAt?' · '+dateTime(row.checkedAt):'')+clear)+(stake?wxStakeImageEvidence(row,recent):'')+
   wxSmall(stake?'Check the clock and markings in the image. Clearing, settling and wind can change the reading. Image time and snowfall unverified.':'Frame time and snowfall unverified.')+'</p>';
 }
 
@@ -8386,7 +8394,7 @@ function wxHourlyCameras(h,age){
    const image=recent&&r.listed===true&&r.pageState!=='unavailable'&&stake?(r.imageReceived===true?' · stake image received':r.imageReceived===false?' · stake image unavailable':' · stake image not checked'):'';
    const clearing=recent&&id==='northstar'&&r.listed===true&&r.pageState!=='unavailable'&&r.clearing?'Resort clears stake '+r.clearing:'';
    return '<div><strong>'+esc(label)+'</strong> · '+wxLink(wxCams[id],'Official webcams')+' · '+esc(status+image)+(r?.checkedAt&&Number.isFinite(Date.parse(r.checkedAt))?wxSmall('Checked '+dateTime(r.checkedAt)):'')+
-    (stake&&recent&&r.listed===true&&r.pageState!=='unavailable'?wxLink('https://player.brownrice.com/snapshot/'+id+'snowstake','View snow stake'):'')+(clearing?wxSmall(clearing):'')+'</div>';
+    (stake&&recent&&r.listed===true&&r.pageState!=='unavailable'?wxLink('https://player.brownrice.com/snapshot/'+id+'snowstake','View snow stake'):'')+(clearing?wxSmall(clearing):'')+(stake?wxStakeImageEvidence(r,recent):'')+'</div>';
   }).join('')+wxSmall('Image receipt does not establish the frame time, calibrated markings, or measured snowfall. Clearing, compaction and wind affect stake readings. No snowfall estimate is derived from these checks.')+'</details>';
 }
 // The hourly measurements come from the exact paired snow archive, never
