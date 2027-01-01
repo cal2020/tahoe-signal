@@ -11,14 +11,14 @@ function publishFile(path, data){
 fs.mkdirSync('dist/server',{recursive:true});
 fs.mkdirSync('dist/.openai',{recursive:true});
 // Every script element carries a mark that the Worker replaces with a fresh nonce
-// on each response. The page must have exactly these two script elements.
+// on each response. The page has two executable scripts and one inert structured-data script.
 const NONCE_MARK='__TAHOE_SCRIPT_NONCE__';
 function markScripts(html){
- for(const [tag,marked] of [['<head><script>','<head><script nonce="'+NONCE_MARK+'">'],['<script type="module">','<script nonce="'+NONCE_MARK+'" type="module">']]){
+ for(const [tag,marked] of [['<head><script>','<head><script nonce="'+NONCE_MARK+'">'],['<script type="module">','<script nonce="'+NONCE_MARK+'" type="module">'],['<script type="application/ld+json">','<script nonce="'+NONCE_MARK+'" type="application/ld+json">']]){
   if(html.split(tag).length!==2)throw Error('Expected exactly one '+tag+' in app.html');
   html=html.replace(tag,()=>marked);
  }
- if(html.split(NONCE_MARK).length!==3||/\son[a-z]+="/.test(html.slice(0,html.indexOf('<script nonce="'+NONCE_MARK+'" type="module">'))))throw Error('app.html must have two marked scripts and no inline event handlers');
+ if(html.split(NONCE_MARK).length!==4||/\son[a-z]+="/.test(html.slice(0,html.indexOf('<script nonce="'+NONCE_MARK+'" type="module">'))))throw Error('app.html must have three marked scripts and no inline event handlers');
  return html;
 }
 const page=markScripts(withPosts(fs.readFileSync('app.html','utf8').replace('/*__CAMERA_ANALYSIS__*/null',()=>'('+createCameraAnalysis.toString()+')()'))).replace('__TAHOE_TOPO__','data:image/jpeg;base64,'+fs.readFileSync('assets/tahoe-usgs-topo.jpg').toString('base64'));
@@ -34,9 +34,12 @@ for(const f of [...moduleFiles,'worker/index.js']){
 const modules=moduleFiles.map(f=>cleanModule(fs.readFileSync(f,'utf8'))).join('\n');
 // Content hash of the shipped source, so production can be compared with this checkout.
 const pictures=JSON.stringify(readPictures());
-const buildId=createHash('sha256').update(modules).update(pictures).update(fs.readFileSync('worker/index.js')).update(page).digest('hex').slice(0,12);
+const brandFiles={'/ridgepop-mark.svg':['ridgepop-mark.svg','image/svg+xml'],'/tahoe-icon.svg':['tahoe-icon.svg','image/svg+xml'],'/apple-touch-icon.png':['apple-touch-icon.png','image/png'],'/favicon.ico':['favicon.ico','image/x-icon'],'/ridgepop-192.png':['ridgepop-192.png','image/png'],'/ridgepop-512.png':['ridgepop-512.png','image/png'],'/ridgepop-maskable-512.png':['ridgepop-maskable-512.png','image/png'],'/ridgepop-share-v1.png':['ridgepop-share.png','image/png']};
+const brandAssets=JSON.stringify(Object.fromEntries(Object.entries(brandFiles).map(([path,[file,type]])=>[path,{type,base64:fs.readFileSync('assets/icon/'+file).toString('base64')}])));
+const labs=fs.readFileSync('labs.html','utf8');
+const buildId=createHash('sha256').update(modules).update(pictures).update(brandAssets).update(labs).update(fs.readFileSync('worker/index.js')).update(page).digest('hex').slice(0,12);
 publishFile('dist/build-id.txt',buildId+'\n');
-const server=modules+'\n'+fs.readFileSync('worker/index.js','utf8').replace(/^import .* from '\.\/.*\.js';\n/gm,'').replace('"__PAGE__"',JSON.stringify(page)).replace('"__BUILD_ID__"',JSON.stringify(buildId)).replace('"__BLOG_PICTURES__"',pictures).replace('"__LABS_PAGE__"',JSON.stringify(fs.readFileSync('labs.html','utf8')));
+const server=modules+'\n'+fs.readFileSync('worker/index.js','utf8').replace(/^import .* from '\.\/.*\.js';\n/gm,'').replace('"__PAGE__"',()=>JSON.stringify(page)).replace('"__BUILD_ID__"',JSON.stringify(buildId)).replace('"__BLOG_PICTURES__"',()=>pictures).replace('"__BRAND_ASSETS__"',()=>brandAssets).replace('"__LABS_PAGE__"',()=>JSON.stringify(labs));
 publishFile('dist/server/index.js',server);
 publishFile('dist/.openai/hosting.json',fs.readFileSync('.openai/hosting.json'));
 console.log('Built Ridgepop Worker '+buildId);

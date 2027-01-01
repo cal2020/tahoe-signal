@@ -81,7 +81,7 @@ test('Home Screen and built-in browsers offer Safari with a clean, shareable URL
   refuse(v);assert.match(help(v),/Safari/);assert.match(help(v),/Copy site link/);
   if(standalone)assert.match(help(v),/Home Screen/);
   const button={};await el(v,'locationDialogHelp').onclick({target:{closest:()=>button}});
-  assert.deepEqual(v.shared,['https://huckfinn.ai/tahoe/']);
+  assert.deepEqual(v.shared,['https://ridgepop.com/']);
   assert.equal(button.textContent,'Link copied');
  }
 });

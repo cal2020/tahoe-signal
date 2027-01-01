@@ -23,6 +23,7 @@ test('every page response runs its scripts under a fresh nonce and nothing else'
  assert.equal(first.headers.get('Content-Security-Policy-Report-Only'),null);
  assert.deepEqual(body.match(/<script\b[^>]*>/g).slice(0,1),['<script nonce="'+nonce+'">']);
  assert.ok(body.includes('<script nonce="'+nonce+'" type="module">'));
+ assert.ok(body.includes('<script nonce="'+nonce+'" type="application/ld+json">'));
  assert.doesNotMatch(body,/__TAHOE_SCRIPT_NONCE__/);
  assert.notEqual(second.headers.get('Content-Security-Policy'),policy,'each response has its own nonce');
 });
@@ -46,7 +47,7 @@ test('the page has no inline event handler and builds no link or attribute from 
  const markup=html.slice(0,html.indexOf('<script type="module">')),script=html.slice(html.indexOf('<script type="module">'));
  assert.doesNotMatch(markup,/\son[a-z]+\s*=/i,'no inline handler in the markup');
  assert.doesNotMatch(script,/\son(?:error|load|click|change|input|submit|focus|blur)\s*=\s*["'\\]/i,'no inline handler in markup the page builds');
- assert.equal((html.match(/<script\b/g)||[]).length,2,'two script elements, which the build marks for a nonce');
+ assert.equal((html.match(/<script\b/g)||[]).length,3,'two executable scripts and one structured-data script, all marked for a nonce');
  assert.deepEqual(script.match(/href="'\+(?!esc\()[^+]{0,40}/g)||[],[]);
  assert.ok(script.includes(`data-compare="'+esc(e.serverId)+'"`));
 });
