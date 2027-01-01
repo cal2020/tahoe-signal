@@ -1,3 +1,4 @@
+import {PUBLIC_ORIGIN} from './live-site-origin.mjs';
 // Independently compare the production forecast JSON against the official
 // NWS numerical grid. Only the audited target roster is shared with the app;
 // no Worker interval conversion, summing, archival or comparison code is used.
@@ -6,7 +7,7 @@
 import {pathToFileURL} from 'node:url';
 import {forecastPoints} from '../worker/forecast-history.js';
 
-const ORIGIN='https://tahoe-signal.escape4242.chatgpt.site';
+const ORIGIN=PUBLIC_ORIGIN;
 const endpoints={base:'/api/storm-base',mid:'/api/storm-mid',upper:'/api/storm-brief'};
 const HOUR=3600000;
 const stamp=t=>Number.isFinite(t)?new Date(t).toISOString():null;
@@ -113,7 +114,7 @@ export async function checkLiveGridAgreement({fetcher=fetch,origin=ORIGIN,clock=
  async function read(url,geojsonOnly=false){
   const accept=geojsonOnly?'application/geo+json':'application/geo+json, application/json';
   try{
-   const r=await fetcher(url,{signal:AbortSignal.timeout(25000),cache:'no-store',headers:{accept,'user-agent':'TahoeSignalAudit/1.0 (https://huckfinn.ai/tahoe)','cache-control':'no-cache'}});
+   const r=await fetcher(url,{signal:AbortSignal.timeout(25000),cache:'no-store',headers:{accept,'user-agent':`TahoeSignalAudit/1.0 (${PUBLIC_ORIGIN})`,'cache-control':'no-cache'}});
    const receipt={url,accept,status:r.status,date:r.headers.get('date'),lastModified:r.headers.get('last-modified'),age:r.headers.get('age'),contentType:r.headers.get('content-type')};
    return {data:r.ok?await r.json():null,receipt};
   }catch{return {data:null,receipt:{url,accept,state:'transport-or-parse-error'}}}

@@ -1,3 +1,4 @@
+import {PUBLIC_ORIGIN} from './live-site-origin.mjs';
 // Independent, read-only audit of official Caltrans checkpoint rows and the
 // production public response. Deliberately does not import the app's bounding
 // boxes, status parser, reconciliation or monitor. The independently reviewed
@@ -5,7 +6,7 @@
 // A new unknown in-service checkpoint name requires scope review, not a pass.
 import {pathToFileURL} from 'node:url';
 
-const ORIGIN='https://tahoe-signal.escape4242.chatgpt.site';
+const ORIGIN=PUBLIC_ORIGIN;
 const SOURCES=[3,10].map(d=>({district:d,url:'https://cwwp2.dot.ca.gov/data/d'+d+'/cc/ccStatusD'+String(d).padStart(2,'0')+'.json'}));
 const names=s=>new Set(s.split('|').map(x=>x.toLowerCase()));
 const included={
@@ -94,7 +95,7 @@ export function compareCheckpoints(districtReads,app,now=Date.now()){
   discrepancies:results.filter(r=>r.state!=='matched-source')};
 }
 export async function checkLiveCheckpointAgreement({fetcher=fetch,origin=ORIGIN,clock=Date.now}={}){
- async function read(url){try{const r=await fetcher(url,{signal:AbortSignal.timeout(25000),headers:{accept:'application/json','user-agent':'TahoeSignalAudit/1.0 (https://huckfinn.ai/tahoe)'}});return r.ok?await r.json():null}catch{return null}}
+ async function read(url){try{const r=await fetcher(url,{signal:AbortSignal.timeout(25000),headers:{accept:'application/json','user-agent':`TahoeSignalAudit/1.0 (${PUBLIC_ORIGIN})`}});return r.ok?await r.json():null}catch{return null}}
  const run=async()=>{
   const [app,...data]=await Promise.all([read(origin+'/api/chain-points'),...SOURCES.map(s=>read(s.url))]);
   return compareCheckpoints(SOURCES.map((s,i)=>({district:s.district,data:data[i]})),app,clock());

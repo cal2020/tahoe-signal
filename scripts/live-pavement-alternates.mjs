@@ -1,9 +1,10 @@
+import {PUBLIC_ORIGIN} from './live-site-origin.mjs';
 // Independent public fallback-source verification. A quality-checked
 // temperature or matched historical distributor row is NOT a verified
 // surface-condition observation, independent instrument, or road clearance.
 import {pathToFileURL} from 'node:url';
 import {PAVEMENT_AUDIT_ROSTER as roster} from './live-pavement-agreement.mjs';
-const ORIGIN='https://tahoe-signal.escape4242.chatgpt.site';
+const ORIGIN=PUBLIC_ORIGIN;
 const currentURL='https://mesonet.agron.iastate.edu/api/1/currents.json?network=CA_RWIS';
 const ids=new Map(roster.map(r=>[r[0],r]));
 const fields=['tmpf','tfs0','tfs0_text','tfs1','tfs1_text','tfs2','tfs2_text','tfs3','tfs3_text'];

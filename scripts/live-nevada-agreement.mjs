@@ -1,10 +1,11 @@
+import {PUBLIC_ORIGIN} from './live-site-origin.mjs';
 // Independent source comparison of Nevada 511 road segment listings and
 // explicit, all-lane mainline closure notices. Do not import app parsers.
 import {nevadaAuditReader} from './nevada-audit-reader.mjs';
 // Agreement with stale agency reports is NOT evidence of current passage.
 import {pathToFileURL} from 'node:url';
 
-const ORIGIN='https://tahoe-signal.escape4242.chatgpt.site';
+const ORIGIN=PUBLIC_ORIGIN;
 const routes=['I-80','US-50','SR-431','SR-207','SR-28','I-580','SR-88'];
 // Reviewed against the Dec 31 official Reno road-condition listing. The
 // Keystone–McCarran row straddles Reno; keep the source's undivided extent.

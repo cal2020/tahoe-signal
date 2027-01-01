@@ -1,9 +1,10 @@
+import {PUBLIC_ORIGIN} from './live-site-origin.mjs';
 // Separate verification of the official roadside weather listing.  A matching
 // station report is neither a verified pavement reading nor a road clearance.
 import {nevadaAuditReader} from './nevada-audit-reader.mjs';
 import {pathToFileURL} from 'node:url';
 import {nvClock} from './live-nevada-agreement.mjs';
-const ORIGIN='https://tahoe-signal.escape4242.chatgpt.site';
+const ORIGIN=PUBLIC_ORIGIN;
 const groups={
  'I-80':['I-80 Gold Ranch','I-80 Gold Ranch NI'],
  'US-50':['US-50 Spooner Summit','US-50 Glenbrook','US-50 Cave Rock','US-50 Zephyr Cove','US-50 Kahle Drive','US-50 Spooner/Carson','US-50 Spooner Summit NI','US-50 Spooner/Carson NI','US-50 Spooner/Carson SW'],
