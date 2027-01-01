@@ -2261,14 +2261,27 @@ function parseArchive(text,points,now){
  }
  return [...latest.values()].sort((a,b)=>a.id.localeCompare(b.id));
 }
+function alternatePavementBlocked(data){
+ return [data?.backup,data?.currentMirror].some(feed=>(feed?.checks||[]).some(c=>[401,403,429,451].includes(c.httpStatus))||[401,403,429,451].includes(feed?.browserCheck?.httpStatus));
+}
+function alternatePavementStatus(feed){
+ const c=feed?.browserCheck||feed?.checks?.at(-1);
+ if(c?.httpStatus===429)return 'Provider rate limit (HTTP 429)';
+ if([401,403,451].includes(c?.httpStatus))return 'Provider access denied (HTTP '+c.httpStatus+')';
+ if(c?.httpStatus)return 'Provider unavailable (HTTP '+c.httpStatus+')';
+ if(c?.state==='report-invalid')return 'Provider response could not be verified';
+ if(c?.transportFailure==='timeout')return 'Provider request timed out';
+ if(c?.transportFailure)return 'Provider connection unavailable';
+ return '';
+}
 async function recoverStationArchive(data,request=fetch,now=Date.now()){
- if(!data||window.tahoePublicCopy||data.backup?.rows?.length)return;
+ if(!data||window.tahoePublicCopy||data.backup?.rows?.length||data.backup?.checks?.at(-1)?.state==='report-invalid'||data.backup?.browserCheck||alternatePavementBlocked(data))return;
  const source=archiveURL(now);
  try{
   const response=await request(source,{credentials:'omit',redirect:'error',referrerPolicy:'no-referrer',signal:AbortSignal.timeout(9000)});
-  if(!response.ok)return;
+  if(!response.ok){data.backup={rows:[],source,unavailable:true,...data.backup,browserCheck:{state:'source-unavailable',httpStatus:response.status,checkedAt:new Date(now).toISOString()}};return}
   const rows=parseArchive(await response.text(),data.points||[],now);
-  if(rows.length)data.backup={rows,source,unavailable:false,browser:true};
+  if(rows.length)data.backup={...data.backup,rows,source,unavailable:false,browser:true,browserCheck:{state:'report-read',checkedAt:new Date(now).toISOString()}};
  }catch{}
 }
 const browserPavementRoster=[
@@ -2307,32 +2320,32 @@ function browserCurrentProbes(body,points,now,roster=browserPavementRoster){
 }
 const browserCurrentIEM='https://mesonet.agron.iastate.edu/api/1/currents.json?network=CA_RWIS';
 async function recoverCurrentMirror(data,request=fetch,now=Date.now()){
- if(!data||window.tahoePublicCopy||data.currentMirror?.unavailable===false||!mapFresh(data.retrievedAt,30))return;
+ if(!data||window.tahoePublicCopy||data.currentMirror?.unavailable===false||!mapFresh(data.retrievedAt,30)||data.currentMirror?.checks?.at(-1)?.state==='report-invalid'||data.currentMirror?.browserCheck||alternatePavementBlocked(data))return;
  try{
   const response=await request(browserCurrentIEM,{credentials:'omit',redirect:'error',referrerPolicy:'no-referrer',signal:AbortSignal.timeout(9000)});
-  if(!response.ok)return;
+  if(!response.ok){data.currentMirror={rows:[],source:browserCurrentIEM,unavailable:true,...data.currentMirror,browserCheck:{state:'source-unavailable',httpStatus:response.status,checkedAt:new Date(now).toISOString()}};return}
   const rows=browserCurrentProbes(await response.json(),data.points||[],now);
-  data.currentMirror={rows,source:browserCurrentIEM,unavailable:false,browser:true,checkedAt:new Date(now).toISOString()};
+  data.currentMirror={...data.currentMirror,rows,source:browserCurrentIEM,unavailable:false,browser:true,checkedAt:new Date(now).toISOString(),browserCheck:{state:'report-read',checkedAt:new Date(now).toISOString()}};
  }catch{}
 }
 function mirrorMarkup(data,failed){
  const feed=data?.currentMirror;if(!feed)return '';
  const rows=(feed.rows||[]).filter(r=>!failed&&!feed.unavailable&&r.samples?.length&&r.reason==='quality flag unavailable'&&mapFresh(r.observedAt,30)&&Date.parse(r.observedAt)<=Date.now());
  const link='<a href="https://mesonet.agron.iastate.edu/api/1/currents.json?network=CA_RWIS" target="_blank" rel="noopener">Iowa State station feed</a>'+(feed.browser?' · browser fallback':'');
- return '<p class="more">'+link+' · '+(failed||feed.unavailable?'Current check unavailable.':!rows.length?'No additional recent pavement measurements.':'Supplemental pavement measurements lack quality flags. Excluded from verified coverage.')+'</p>'+rows.map(r=>'<p>'+esc([r.route,r.name,dateTime(r.observedAt),...r.samples.map(s=>s.surfaceF+'°F · '+s.condition)].join(' · '))+'</p>').join('');
+ return '<p class="more">'+link+' · '+(failed||feed.unavailable?'Current check unavailable.'+(!failed&&alternatePavementStatus(feed)?' '+esc(alternatePavementStatus(feed))+'.':''):!rows.length?'No additional recent pavement measurements.':'Supplemental pavement measurements lack quality flags. Excluded from verified coverage.')+'</p>'+rows.map(r=>'<p>'+esc([r.route,r.name,dateTime(r.observedAt),...r.samples.map(s=>s.surfaceF+'°F · '+s.condition)].join(' · '))+'</p>').join('');
 }
 function pavementArchive(data){
  if(!data)return '';
  const secondary=data.backup||{unavailable:true,rows:[]};
  const exportLink='<p><a class="textlink" href="'+esc(archiveURL(Date.now()))+'" target="_blank" rel="noopener noreferrer">Download Sierra station CSV · last 3 hours</a><br><small>Raw archive · may include failed probes. Do not use it to infer traction.</small></p>';
  const lines=(secondary.rows||[]).map(r=>'<p data-refresh-anchor="station-'+esc(r.key||r.id||r.name)+'"><strong>'+esc(r.name)+'</strong> · '+esc(dateTime(r.observedAt))+' · '+esc(r.samples.map(v=>v.condition+' '+v.surfaceF+'°F').join(' / ')||'Withheld')+' · '+esc(r.reason)+(r.hardwareFaultAt?' · Last Caltrans fault '+esc(dateTime(r.hardwareFaultAt)):'')+'</p>');
- return ((!lines.length||secondary.unavailable)?exportLink:'')+'<details id="pavementArchiveReadings"><summary>California station archive · '+(secondary.unavailable?'unavailable':lines.length+' stations'+(secondary.browser?' · direct read':''))+'</summary><p>Iowa Environmental Mesonet republishes Caltrans observations without all instrument quality flags. These are historical comparisons only. Ambiguous freezing-point readings and known faults are withheld.</p>'+lines.join('')+'<a class="textlink" href="https://mesonet.agron.iastate.edu/request/rwis/fe.phtml" target="_blank" rel="noopener">IEM station data</a></details>';
+ return ((!lines.length||secondary.unavailable)?exportLink:'')+'<details id="pavementArchiveReadings"><summary>California station archive · '+(secondary.unavailable?'unavailable':lines.length+' stations'+(secondary.browser?' · direct read':''))+(alternatePavementStatus(secondary)?' · '+esc(alternatePavementStatus(secondary)):'')+'</summary><p>Iowa Environmental Mesonet republishes Caltrans observations without all instrument quality flags. These are historical comparisons only. Ambiguous freezing-point readings and known faults are withheld.</p>'+lines.join('')+'<a class="textlink" href="https://mesonet.agron.iastate.edu/request/rwis/fe.phtml" target="_blank" rel="noopener">IEM station data</a></details>';
 }
 function madisPavementMarkup(data,failed=false){
  const d=data?.madis;if(!d)return '';
  const rows=Array.isArray(d.rows)?d.rows:[],usable=r=>!failed&&mapFresh(data.retrievedAt,30)&&mapFresh(r.observedAt,30)&&r.reason==='temperature only; hardware status not confirmed'&&r.probes?.length;
  const count=rows.filter(usable).length;
- return '<details id="pavementMadisReadings"><summary>NOAA pavement temperatures · '+(failed?'refresh failed; previous observations only':d.unavailable?'source unavailable':count+' quality-checked, '+rows.length+' stations returned')+'</summary><p>NOAA redistributes the same Caltrans instruments with meteorological quality checks. These temperatures are separate from verified pavement conditions. Known instrument faults stay withheld until a newer valid Caltrans report; expired and failed observations are withheld. Temperature alone does not confirm ice or traction.</p>'+
+ return '<details id="pavementMadisReadings"><summary>NOAA pavement temperatures · '+(failed?'refresh failed; previous observations only':d.unavailable?'source unavailable'+(alternatePavementStatus(d)?' · '+esc(alternatePavementStatus(d)):''):count+' quality-checked, '+rows.length+' stations returned')+'</summary><p>NOAA redistributes the same Caltrans instruments with meteorological quality checks. These temperatures are separate from verified pavement conditions. Known instrument faults stay withheld until a newer valid Caltrans report; expired and failed observations are withheld. Temperature alone does not confirm ice or traction.</p>'+
  rows.map(r=>'<p data-refresh-anchor="station-'+esc(r.key||r.id||r.name)+'"><strong>'+esc(r.name)+'</strong> · '+esc(dateTime(r.observedAt))+' · '+esc(usable(r)?r.probes.map(p=>'Probe '+p.sensor+': '+p.surfaceF+'°F').join(' / ')+' · Hardware status unconfirmed':'Withheld · '+(failed?'refresh failed':mapFresh(r.observedAt,30)&&mapFresh(data.retrievedAt,30)?r.reason:'expired'))+(r.hardwareFaultAt?' · Last Caltrans fault '+esc(dateTime(r.hardwareFaultAt)):'')+'</p>').join('')+'<a class="textlink" href="https://madis-data.ncep.noaa.gov/public/sfcdump.shtml" target="_blank" rel="noopener">NOAA MADIS source</a> · <a class="textlink" href="https://madis.ncep.noaa.gov/sfc_mesonet_variable_list.shtml" target="_blank" rel="noopener">Temperature definitions</a></details>';
 }
 function renderPavementEvidence(){
