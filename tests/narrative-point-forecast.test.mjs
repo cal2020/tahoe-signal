@@ -186,3 +186,33 @@ test('public nearby forecast requests bypass the HTTP cache only on exact daily 
  assert.ok(daily.every(r=>r.cache==='no-store'&&r.header==='no-cache'));
  assert.ok(seen.filter(r=>!daily.includes(r)).every(r=>r.cache===undefined));
 });
+
+test('matching exact future narrative periods survive a stale rolling first window without enabling watches or trip forecasts',async()=>{
+ const p=points[0],db=database(),later=now+hour;
+ const make=(gen,start=at(.5))=>{const f=grid(p);f.properties.generatedAt=gen;const first=f.properties.periods[0];first.startTime=start;first.endTime=at(6);f.properties.periods.push({...first,name:'Friday',startTime:at(6),endTime:at(18)},{...first,name:'Friday Night',startTime:at(18),endTime:at(30),temperature:18});return f};
+ const saved=make(at(.9)),canonical=make(at(.1),at(-.5)),alternate=make(at(.2),at(-.5));
+ const read=(a,b)=>async url=>url===gridURL(p)?a:url===gridURL(p)+'?units=us'?b:reader(url);
+ await fetchMountainForecasts(read(saved,saved),db,later);
+ const result=await fetchMountainForecasts(read(canonical,alternate),db,later+1000),r=result.reports[0];
+ assert.equal(r.forecastRead,'older-generation-returned');assert.equal(r.unavailable,true);assert.equal(r.periods,undefined);assert.equal(r.issuedAt,undefined);
+ assert.equal(r.partialForecast.state,'matched-future-periods-only');assert.deepEqual(r.partialForecast.periods.map(p=>p.name),['Friday','Friday Night']);assert.equal(r.partialForecast.issuedAt,r.priorForecast.issuedAt);assert.equal(r.partialForecast.gridElevationFt,8802);assert.equal(r.partialForecast.reads.length,2);assert.equal(r.partialForecast.savedActivePeriods,3);
+ const {pushSnapshot}=await import('../worker/push.js');assert.equal(pushSnapshot({kind:'forecast',area:'kirkwood'},{'mountain-forecast':result},later+1000),null);
+ const h=page({now:new Date(later+1000).toISOString()});await h.settle();h.run('renderOutlook('+JSON.stringify(result)+')');const html=h.elements.get('resortOutlook').innerHTML;
+ assert.match(html,/Kirkwood<\/strong> · 2 matching future periods · near-term unverified/);assert.match(html,/2 matching future forecast periods/);assert.match(html,/Near-term forecast unverified/);assert.match(html,/not a complete current forecast or a travel recommendation/i);assert.match(html,/8,802 ft NWS forecast elevation/);assert.match(html,/Source and generation times/);
+ assert.equal(h.run('planWeather("kirkwood","2027-01-01",'+JSON.stringify(result)+')'),null);
+ // A failed refresh or expired receipt cannot advertise even these prior matches.
+ h.run('renderOutlook('+JSON.stringify(result)+',true)');assert.doesNotMatch(h.elements.get('resortOutlook').innerHTML,/matching future period/);
+ const expired=page({now:new Date(later+21*60000).toISOString()});await expired.settle();expired.run('renderOutlook('+JSON.stringify(result)+')');assert.doesNotMatch(expired.elements.get('resortOutlook').innerHTML,/matching future period/);
+ // One conflicting same-issue alternate excludes that entire window, not just the differing field.
+ const changed=structuredClone(alternate);changed.properties.periods[1].temperature++;
+ const partial=await fetchMountainForecasts(read(canonical,changed),db,later+2000);
+ assert.deepEqual(partial.reports[0].partialForecast.periods.map(p=>p.name),['Friday Night']);
+ // A duplicate/overlapping interval is not counted as matching evidence.
+ const duplicated=structuredClone(alternate);duplicated.properties.periods.push(duplicated.properties.periods[2]);
+ const one=await fetchMountainForecasts(read(canonical,duplicated),db,later+3000);assert.deepEqual(one.reports[0].partialForecast.periods.map(p=>p.name),['Friday']);
+ for(const mutate of [f=>f.properties.updateTime=at(-2),f=>f.properties.elevation.value++,f=>delete f.properties.generatedAt,f=>{delete f.properties.gridId;delete f.properties.gridX;delete f.properties.gridY}]){
+  const invalid=structuredClone(canonical);mutate(invalid);const out=await fetchMountainForecasts(read(invalid,invalid),db,later+4000);assert.equal(out.reports[0].partialForecast,undefined);
+ }
+ const wrongAlt=structuredClone(alternate);wrongAlt.properties.elevation.value++;
+ const out=await fetchMountainForecasts(read(canonical,wrongAlt),db,later+5000);assert.equal(out.reports[0].partialForecast,undefined);
+});
