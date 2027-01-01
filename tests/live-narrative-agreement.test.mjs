@@ -47,3 +47,18 @@ test('audit reads the exact selected official representation, reports canonical 
  const changed=await checkLiveNarrativeAgreement(async url=>url.endsWith('/api/version')?Response.json({build:++versions===1?before.build:'aaaaaaaaaaaa'}):fetcher(url));
  assert.equal(changed.buildStable,false);assert.equal(changed.build,null);assert.equal(changed.status,'narrative-agreement-incomplete');
 });
+
+test('dual prior-hour receipt independently matches future windows, not total coverage or an invented saved generation',async()=>{
+ const {checkLiveNarrativeAgreement}=await import('../scripts/live-narrative-agreement.mjs');
+ const gen='2027-01-01T09:45:00Z',canonicalGen='2027-01-01T09:20:00Z',alternate=source+'?units=us';
+ const revalidated={...report,forecastRead:'rolling-generation-unverified',forecastReadSource:alternate,returnedIssue:issue,returnedGeneratedAt:gen,
+  partialForecast:{...report.partialForecast,basis:'two-presentations',readSource:alternate,referenceGenerationAt:gen,reads:[{source,generatedAt:canonicalGen},{source:alternate,generatedAt:gen}]}};
+ const result=compareNarrative('kirkwood',revalidated,raw,clock);
+ assert.equal(result.state,'matched-future-subset');assert.equal(result.appGeneration,gen);assert.equal(result.matched,1);
+ const bad=structuredClone(revalidated);bad.partialForecast.reads[0].source=alternate;
+ assert.equal(compareNarrative('kirkwood',bad,raw,clock).state,'window-or-content-differs');
+ const calls=[],fetcher=async url=>{calls.push(url);if(url.endsWith('/api/version'))return Response.json({build:'0123456789ab'});if(url.endsWith('/api/mountain-forecast'))return Response.json({retrievedAt:clock,reports:[revalidated]});if(url===source||url===alternate)return Response.json(raw);return new Response(null,{status:503})};
+ const live=await checkLiveNarrativeAgreement(fetcher);
+ assert.equal(live.rows[0].selectedSource,alternate);assert.equal(live.rows[0].futureSubsetAgreement,true);
+ assert.equal(live.partialMatched,1);assert.equal(live.liveMatched,0);assert.equal(live.status,'narrative-agreement-incomplete');assert.ok(calls.includes(alternate));
+});
