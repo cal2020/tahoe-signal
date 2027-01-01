@@ -487,3 +487,7 @@ warnings. Regression tests cover actual transitions, expiry, partial and
 disputed comparisons, six separate resorts, road filters, source links,
 and channel labels. No scheduling, subscription, notification or
 forecast/measurement rules were changed by the layout refresh.
+
+### Jan 1, 1:17 AM PT — two-way hourly valley history (C09/C12/C14; D03/D08/W04/W09)
+
+The legacy westbound notification archive did not store I-80/US-50 EB CHP listings. The live 1:17 AM PT incident receipt contained an I-80 EB SR-113 connector collision. Preserve these two independent hourly source comparisons in the existing monitor receipt without changing watch scope or adding notification events. Direction-specific checkpoint and prior-restriction notices keep their own direction even after a downstream bulletin heading. A missing earlier comparison or listing does not certify passage or all-clear; see continuing checklist for exact source receipt and regression scope.
