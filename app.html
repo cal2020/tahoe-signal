@@ -467,6 +467,7 @@ html{scroll-padding-top:145px}
 .wx-forecast-key i{display:inline-block;width:11px;height:11px;border-radius:3px;border:1px solid #8eaa9c;background:#e4f1e8}
 .wx-forecast-key .forecast-key-original{background:#f0f3f6;border-color:#a3b6c4}
 .wx-forecast-key .forecast-key-future{background:#e9f3fb;border-color:#91bad4}
+.snow-timing-compare{margin:12px 0 4px;border:1px solid #ceddd4;border-radius:12px;padding:12px 14px}.snow-timing-compare>summary{font-weight:700;cursor:pointer}.snow-timing-compare[open]>summary{margin-bottom:10px}
 .wx-snowcards .snow-revision-details,.wx-scorecard .snow-revision-details{max-width:100%}
 .wx-scorecard .wx-ranges,.wx-daycards .wx-ranges{max-width:100%}
 @media(max-width:1100px){
@@ -1358,7 +1359,7 @@ function wxDetailedSnowStation(c,t){
  const fields=[...(c.id==='rose'?[['New snow (period unspecified)','newSnow']]:[]),['24h','last24'],['Snowpack depth','base'],['Overnight','overnight'],['Since lifts closed','sinceLiftsClosed'],['48h','last48'],['72h','last72'],['7 days','last7'],['Storm','storm'],['Season','season']];
  if(t.summit!=null)fields.push(['Summit depth','summit']);
  const value=(label,key)=>'<div>'+esc(label)+' '+wxMeasured({...c,station:t},key,true,true)+'</div>';
- return '<div class="category-report"><h4>'+esc(t.name)+'</h4>'+wxSmall(t.locationsNote)+(t.elevationFt!=null?wxSmall(t.elevationFt+' ft'):'')+'<div class="wx-fact">'+fields.map(([label,key])=>value(label,key)).join('')+'</div></div>';
+ return '<div class="category-report"><h4>'+esc(t.name)+'</h4>'+wxSmall(t.locationsNote)+(t.elevationFt!=null?wxSmall(t.elevationFt+' ft'):'')+'<div class="wx-fact">'+fields.map(([label,key])=>value(label,key)).join('')+'</div>'+snowStationWindowNote({...c,station:t})+'</div>';
 }
 // The resort report clock is not a separate weather sensor observation. Mt.
 // Rose's XML names the wind field Base, but does not publish its speed unit.
@@ -5070,12 +5071,12 @@ function renderPushServiceStatus(config){
  'Server check '+dateTime(at)+' · '+(age>7*60000?'delayed; notification timing unverified':config.pollState==='failed'?'last cycle failed':config.pollState==='checking'?'next check in progress':'server responsive')+'. Device delivery requires a separate background test.';
 }
 function devicePushText(message){const n=tsq('#notifyWatchStatus');if(n)n.textContent=message}
-function devicePushControls(){if(window.tahoePublicCopy)return;if(typeof renderChannelMatrix==='function')renderChannelMatrix();tsq('#enableDeviceNotify').disabled=pushBusy||pushEnabled;tsq('#disableDeviceNotify').disabled=pushBusy||!pushDeviceToken();tsq('#testDeviceNotify').disabled=pushBusy||!pushEnabled}
+function devicePushControls(){if(window.tahoePublicCopy)return;if(typeof renderChannelMatrix==='function')renderChannelMatrix();tsq('#enableDeviceNotify').disabled=pushBusy||pushEnabled||load('pushRevocationPending',false);tsq('#disableDeviceNotify').disabled=pushBusy||!pushDeviceToken();tsq('#testDeviceNotify').disabled=pushBusy||!pushEnabled}
 function pushClientB64(bytes){return btoa(String.fromCharCode(...bytes)).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'')}
 function pushClientKey(value){return Uint8Array.from(atob(value.replace(/-/g,'+').replace(/_/g,'/')+'='.repeat((4-value.length%4)%4)),c=>c.charCodeAt(0))}
 async function devicePushRequest(action,body,token=pushDeviceToken()){const options={method:body===undefined?'GET':'POST',headers:{...(token?{'X-Tahoe-Push-Key':token}:{}),...(body!==undefined?{'Content-Type':'application/json'}:{})},cache:'no-store',...(body!==undefined?{body:JSON.stringify(body),keepalive:true}:{})};const r=await fetch('/api/push/'+action,options),d=await r.json();if(!r.ok)throw Error(d.error||('Push service returned '+(d.state||r.status)));return d}
 async function pushRegistration(){if(!pushReg)pushReg=navigator.serviceWorker.register('/tahoe-watch-sw.js',{scope:'/'}).catch(e=>{pushReg=null;throw e});await pushReg;return Promise.race([navigator.serviceWorker.ready,new Promise((_,reject)=>setTimeout(()=>reject(Error('Push service worker not ready; reopen Ridgepop and try again')),10000))])}
-function devicePushReceipt(d){pushEnabled=d.enabled===true;pushStormTrips=Array.isArray(d.stormTrips)?d.stormTrips:[];renderStormWatchReceipt();renderRainWatchReceipt();const detail=d.lastAccepted?' · Push service accepted '+dateTime(d.lastAccepted):'',checked=d.lastChecked?' · Last watch check '+dateTime(d.lastChecked):' · Waiting for first matching source check';devicePushText(pushEnabled?'Background push enabled · '+d.watchCount+' saved '+(d.watchCount===1?'watch':'watches')+(d.watchCount?checked:' · Add a highway or mountain watch')+detail+(d.testState==='queued'?' · Test queued; close the app now':d.testState==='accepted'?' · Test accepted by push service':d.testState==='uncertain'||d.testState==='rejected'||d.testState==='expired_test'?' · Test not confirmed':'')+(d.deliveryState==='rate_limited'?' · Daily notification limit reached':d.deliveryState==='uncertain'||d.deliveryState==='rejected'?' · Latest delivery not confirmed':''):'Background push off. On-screen watches still work.');devicePushControls()}
+function devicePushReceipt(d){if(load('pushRevocationPending',false))return;if(d.enabled&&pushPermissionRevoked()){pushEnabled=false;save('pushRevocationPending',true);setTimeout(checkDevicePushPermission,0);devicePushControls();return;}pushEnabled=d.enabled===true;pushStormTrips=Array.isArray(d.stormTrips)?d.stormTrips:[];renderStormWatchReceipt();renderRainWatchReceipt();const detail=d.lastAccepted?' · Push service accepted '+dateTime(d.lastAccepted):'',checked=d.lastChecked?' · Last watch check '+dateTime(d.lastChecked):' · Waiting for first matching source check';devicePushText(pushEnabled?'Background push enabled · '+d.watchCount+' saved '+(d.watchCount===1?'watch':'watches')+(d.watchCount?checked:' · Add a highway or mountain watch')+detail+(d.testState==='queued'?' · Test queued; close the app now':d.testState==='accepted'?' · Test accepted by push service':d.testState==='uncertain'||d.testState==='rejected'||d.testState==='expired_test'?' · Test not confirmed':'')+(d.deliveryState==='rate_limited'?' · Daily notification limit reached':d.deliveryState==='uncertain'||d.deliveryState==='rejected'?' · Latest delivery not confirmed':''):'Background push off. On-screen watches still work.');devicePushControls()}
 function parkingTimingText(r,deadline){
  if(!r||!Number.isFinite(r.receivedAt))return 'No device receipt. Arrival time unverified.';
  const fields=[['Published',Date.parse(r.publishedAt)],['Fetched',r.capturedAt],['Processed',r.processedAt],['Sent to push service',r.dispatchedAt],['Received by browser',r.receivedAt]];
@@ -5113,6 +5114,35 @@ async function readTestReceipt(){
  }catch{}
 }
 if(!window.tahoePublicCopy&&window.navigator?.serviceWorker?.addEventListener)navigator.serviceWorker.addEventListener('message',e=>{if(e.data?.type==='tahoe-test-receipt')readTestReceipt();if(e.data?.type==='tahoe-parking-receipt')readParkingReceipt()});
+// A local permission revocation is device-specific, not an email opt-out.
+// Keep the same key until server deletion is acknowledged; an offline failure
+// must not silently leave the old enrollment active or re-enable it.
+const pushPermissionRevoked=()=>typeof Notification!=='undefined'&&['denied','default'].includes(Notification.permission);
+async function retireRevokedPush(token=pushDeviceToken()){
+ if(!token)return;
+ pushEnabled=false;pushStormTrips=[];clearTimeout(pushRetry);save('pushRevocationPending',true);save('pushWatchSyncPending',false);save('pushTestStart',0);
+ const proof=tsq('#deviceTestReceipt');if(proof)proof.textContent='';
+ renderStormWatchReceipt();renderRainWatchReceipt();devicePushControls();
+ devicePushText('Notification permission or browser subscription removed. Confirming background push is off…');
+ try{
+  // An in-flight preference save could otherwise recreate the deleted row.
+  await pushQueue.catch(()=>{});const result=await devicePushRequest('disable',{},token);if(result.enabled!==false)throw Error('Removal not confirmed');
+  if(pushDeviceToken()===token){save('pushDeviceKey','');save('pushRevocationPending',false)}
+  devicePushText('Background push off for this device. On-screen watches and email preferences unchanged.');
+ }catch(e){devicePushText('Notifications disabled on this device; server removal unconfirmed. Will retry when Ridgepop reconnects.');}
+ finally{devicePushControls()}
+}
+function checkDevicePushPermission(){
+ if(!window.tahoePublicCopy&&!pushBusy&&pushDeviceToken())restoreDevicePush();
+}
+function bindPushPermissionChanges(){
+ if(window.tahoePublicCopy)return;
+ // Not supported by every browser; focus, visibility and online events are
+ // independent fallbacks. Never request permission automatically.
+ try{navigator.permissions?.query({name:'notifications'}).then(p=>p.addEventListener?.('change',checkDevicePushPermission)).catch(()=>{})}catch{}
+ window.addEventListener('focus',checkDevicePushPermission);
+ window.addEventListener('online',checkDevicePushPermission);
+}
 async function restoreDevicePush(){
  readTestReceipt();readParkingReceipt();
  if(window.tahoePublicCopy){
@@ -5121,12 +5151,13 @@ async function restoreDevicePush(){
  }
  if(!pushSupported()){devicePushText('To receive notifications on iPhone, open Ridgepop in Safari, add it to Home Screen, then launch that icon.');devicePushControls();return}
  const token=pushDeviceToken();pushBusy=true;devicePushControls();devicePushText('Checking background push availability…');
- try{[pushReady,pushConfig]=await Promise.all([pushRegistration(),devicePushRequest('config')]);renderPushServiceStatus(pushConfig);if(!pushConfig.configured||!pushConfig.publicKey)throw Error('Background push is not configured');if(!token){devicePushText('Background push off. Enable it when you are ready.');return}const reg=pushReady,sub=await reg.pushManager.getSubscription(),data=await devicePushRequest('status');if(!sub||Notification.permission!=='granted'){pushEnabled=false;devicePushText('Permission or browser subscription is missing. Enable background push again.');devicePushControls();return}devicePushReceipt(data);if(data.enabled&&load('pushWatchSyncPending',false))syncDevicePush()}catch(e){devicePushText('Push status unavailable: '+e.message)}finally{pushBusy=false;devicePushControls()}
+ try{if(token&&(load('pushRevocationPending',false)||pushPermissionRevoked())){await retireRevokedPush(token);return}[pushReady,pushConfig]=await Promise.all([pushRegistration(),devicePushRequest('config')]);renderPushServiceStatus(pushConfig);if(!pushConfig.configured||!pushConfig.publicKey)throw Error('Background push is not configured');if(!token){devicePushText('Background push off. Enable it when you are ready.');return}const reg=pushReady,sub=await reg.pushManager.getSubscription();if(!sub||pushPermissionRevoked()){await retireRevokedPush(token);return}const data=await devicePushRequest('status');if(Notification.permission!=='granted'){pushEnabled=false;devicePushText('Browser permission unverified. Enable background push again.');return}devicePushReceipt(data);if(data.enabled&&load('pushWatchSyncPending',false))syncDevicePush()}catch(e){devicePushText('Push status unavailable: '+e.message)}finally{pushBusy=false;devicePushControls()}
 }
 async function enableDevicePush(){
  if(!pushSupported()){devicePushText('On iPhone: open in Safari, Share → Add to Home Screen, then launch from the Home Screen.');return}
  pushBusy=true;devicePushControls();
  try{
+  if(load('pushRevocationPending',false)){await retireRevokedPush();throw Error('Previous device enrollment must be removed before enabling. Tap Enable again after removal is confirmed.')}
   // Subscribe directly on the button gesture. The service worker and VAPID key
   // were preloaded without prompting, so iOS retains the user activation.
   if(!pushReady||!pushConfig?.publicKey){await restoreDevicePush();throw Error('Push initialization refreshed; tap Enable background push again.')}
@@ -5138,13 +5169,13 @@ async function enableDevicePush(){
  }catch(e){pushEnabled=false;devicePushText('Not enabled: '+e.message)}finally{pushBusy=false;devicePushControls()}
 }
 function syncDevicePush(){
- if(!pushEnabled)return;save('pushWatchSyncPending',true);const watches=pushWatchConfig();devicePushText('Saving device watch preferences…');pushQueue=pushQueue.catch(()=>{}).then(async()=>{if(!pushEnabled)return;const reg=await pushRegistration(),sub=await reg.pushManager.getSubscription();if(!sub)throw Error('Browser subscription missing');const d=await devicePushRequest('subscribe',{subscription:sub.toJSON(),watches});if(JSON.stringify(watches)===JSON.stringify(pushWatchConfig())){save('pushWatchSyncPending',false);devicePushReceipt(d)}}).catch(e=>{devicePushText('Watch changes saved locally; background sync not confirmed. '+e.message);clearTimeout(pushRetry);pushRetry=setTimeout(()=>{if(pushEnabled&&load('pushWatchSyncPending',false))syncDevicePush()},30000)})
+ if(!pushEnabled)return;save('pushWatchSyncPending',true);const watches=pushWatchConfig();devicePushText('Saving device watch preferences…');pushQueue=pushQueue.catch(()=>{}).then(async()=>{if(!pushEnabled||load('pushRevocationPending',false))return;const reg=await pushRegistration(),sub=await reg.pushManager.getSubscription();if(!sub||pushPermissionRevoked()){pushEnabled=false;save('pushRevocationPending',true);setTimeout(checkDevicePushPermission,0);return}if(load('pushRevocationPending',false)||!pushEnabled)return;const d=await devicePushRequest('subscribe',{subscription:sub.toJSON(),watches});if(JSON.stringify(watches)===JSON.stringify(pushWatchConfig())){save('pushWatchSyncPending',false);devicePushReceipt(d)}}).catch(e=>{devicePushText('Watch changes saved locally; background sync not confirmed. '+e.message);clearTimeout(pushRetry);pushRetry=setTimeout(()=>{if(pushEnabled&&load('pushWatchSyncPending',false))syncDevicePush()},30000)})
 }
 async function disableDevicePush(){
- pushBusy=true;devicePushControls();try{await pushQueue;await devicePushRequest('disable',{});pushEnabled=false;pushStormTrips=[];renderStormWatchReceipt();renderRainWatchReceipt();save('pushTestStart',0);const testNote=tsq('#deviceTestReceipt');if(testNote)testNote.textContent='';save('pushWatchSyncPending',false);const reg=await navigator.serviceWorker.getRegistration('/');const sub=await reg?.pushManager.getSubscription();if(sub)await sub.unsubscribe();save('pushDeviceKey','');devicePushText('Background push turned off. On-screen watches and email preferences unchanged.')}catch(e){devicePushText('Could not confirm push was turned off: '+e.message+'. Try again.')}finally{pushBusy=false;devicePushControls()}
+ pushBusy=true;devicePushControls();try{await pushQueue;await devicePushRequest('disable',{});pushEnabled=false;pushStormTrips=[];renderStormWatchReceipt();renderRainWatchReceipt();save('pushTestStart',0);const testNote=tsq('#deviceTestReceipt');if(testNote)testNote.textContent='';save('pushWatchSyncPending',false);const reg=await navigator.serviceWorker.getRegistration('/');const sub=await reg?.pushManager.getSubscription();if(sub)await sub.unsubscribe();save('pushDeviceKey','');save('pushRevocationPending',false);devicePushText('Background push turned off. On-screen watches and email preferences unchanged.')}catch(e){devicePushText('Could not confirm push was turned off: '+e.message+'. Try again.')}finally{pushBusy=false;devicePushControls()}
 }
 async function testDevicePush(){pushBusy=true;devicePushControls();devicePushText('Sending a real background push test…');try{const result=await devicePushRequest('test',{});if(result.state==='queued'&&Number.isSafeInteger(result.testAt)){save('pushTestStart',result.testAt);const n=tsq('#deviceTestReceipt');if(n)n.textContent='Waiting for this device to receive the test.'}devicePushText(result.state==='queued'?'Test queued. Close Ridgepop or lock your iPhone now. Look for a notification in about 20–90 seconds.':'Test delivery not confirmed.')}catch(e){devicePushText('Test not confirmed: '+e.message)}finally{pushBusy=false;devicePushControls()}}
-function setupMountainWatchUI(){const select=tsq('#extraWatchArea'),kind=tsq('#extraWatchKind');if(select)select.innerHTML=Object.entries(liftAreas).map(([id,n])=>'<option value="'+id+'">'+esc(n)+'</option>').join('');if(kind)kind.innerHTML=Object.entries(extraWatchKinds).map(([id,n])=>'<option value="'+id+'">'+esc(n)+'</option>').join('');tsq('#extraWatchForm').onsubmit=e=>{e.preventDefault();const k=kind.value,a=select.value;if(!extraSelected(k,a))toggleExtraWatch(k,a);else toast('This watch already exists')};tsq('#enableDeviceNotify').onclick=enableDevicePush;tsq('#disableDeviceNotify').onclick=disableDevicePush;tsq('#testDeviceNotify').onclick=testDevicePush;restoreDevicePush();document.addEventListener('visibilitychange',()=>{if(!document.hidden&&!pushBusy&&pushDeviceToken())restoreDevicePush()});renderExtraWatches()}
+function setupMountainWatchUI(){const select=tsq('#extraWatchArea'),kind=tsq('#extraWatchKind');if(select)select.innerHTML=Object.entries(liftAreas).map(([id,n])=>'<option value="'+id+'">'+esc(n)+'</option>').join('');if(kind)kind.innerHTML=Object.entries(extraWatchKinds).map(([id,n])=>'<option value="'+id+'">'+esc(n)+'</option>').join('');tsq('#extraWatchForm').onsubmit=e=>{e.preventDefault();const k=kind.value,a=select.value;if(!extraSelected(k,a))toggleExtraWatch(k,a);else toast('This watch already exists')};tsq('#enableDeviceNotify').onclick=enableDevicePush;tsq('#disableDeviceNotify').onclick=disableDevicePush;tsq('#testDeviceNotify').onclick=testDevicePush;restoreDevicePush();bindPushPermissionChanges();document.addEventListener('visibilitychange',()=>{if(!document.hidden)checkDevicePushPermission()});renderExtraWatches()}
 document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;if(b.id==='clearIndividualLiftWatches'){clearIndividualLiftWatches()}else if(b.dataset.mountainArea){toggleReportArea(b,'mountains',b.dataset.mountainArea)}else if(b.dataset.mountainPanel){mountainPanel=b.dataset.mountainPanel;refreshMountainFocus()}else if(b.dataset.watchKind){toggleExtraWatch(b.dataset.watchKind,b.dataset.watchArea,b.dataset.watchPoint,b.dataset.watchName)}else if(b.dataset.extraRemove!==undefined){const w=extraWatches[Number(b.dataset.extraRemove)];if(w)toggleExtraWatch(w.kind,w.area,w.point,w.name)}});
 
 function emailDefaults(){return {roads:[],resorts:{},cadenceMinutes:30,verbosity:'standard',urgentRoads:true,quietResorts:true,hours:{start:'06:00',end:'16:00'}}}
@@ -6313,6 +6344,63 @@ function snowSortToolbar(){
 }
 document.addEventListener('change',e=>{if(e.target?.dataset?.snowReportSort!==undefined){const value=e.target.value;if(['resort','lower','higher'].includes(value)){snowReportSort=value;drawDecisionViews()}}});
 document.addEventListener('click',e=>{if(e.target.closest?.('[data-snow-report-export]'))downloadSnowReport()});
+// A report publication clock is not a measurement cutoff. These optional
+// normalized per-field receipts must come from explicit publisher evidence;
+// no current widget adapter manufactures them from LastUpdate or lift hours.
+// An exact amount, named stake, issue, bounds, method and source must all
+// agree before arithmetic. A changed amount or disputed field invalidates it.
+function snowExactWindow(c,key){
+ const r=c.snow,s=c.station,m=s?.measurementWindows?.[key],value=comparedSnowValue(s?.[key]);
+ if(c.missing||!r||!s?.name||r.stations?.filter(x=>snowStationKey(x)===snowStationKey(s)).length!==1||!m||snowFieldStatus(s,key)!=='exact'||value===null||!/^\d+(?:\.\d+)?$/.test(value))return null;
+ const iso=v=>typeof v==='string'&&Number.isFinite(Date.parse(v))&&new Date(v).toISOString()===v;
+ if(!iso(m.start)||!iso(m.end)||!iso(m.issuedAt)||!iso(r.issuedAt)||m.issuedAt!==r.issuedAt||m.source!==r.source||!/^https:\/\//.test(m.source||'')||
+    m.stationKey!==snowStationKey(s)||m.quantity!=='new-snowfall'||m.unit!=='in'||m.evidence!=='explicit-publisher-window'||typeof m.method!=='string'||!m.method.trim()||
+    comparedSnowValue(m.amount)!==value||Date.parse(m.start)>=Date.parse(m.end)||Date.parse(m.end)>Date.parse(r.issuedAt)||Date.parse(r.issuedAt)>Date.now()+300000)return null;
+ const duration=(Date.parse(m.end)-Date.parse(m.start))/3600000;
+ if(key==='last24'&&duration!==24||key==='last48'&&duration!==48||key==='sinceLiftsClosed'&&(!iso(m.closureAt)||m.closureAt!==m.start))return null;
+ return {start:m.start,end:m.end,issuedAt:m.issuedAt,method:m.method,amount:Number(value),duration,source:m.source};
+}
+function snowDisjoint24(c){
+ const older=snowExactWindow(c,'last48'),recent=snowExactWindow(c,'last24');
+ if(!older||!recent||older.end!==recent.end||older.method!==recent.method||older.amount<recent.amount||Date.parse(recent.start)-Date.parse(older.start)!==86400000)return null;
+ return {amount:Math.round((older.amount-recent.amount)*1000000)/1000000,start:older.start,end:recent.start,method:older.method,source:older.source};
+}
+function snowCloseWindow(c){
+ const after=snowExactWindow(c,'sinceLiftsClosed'),day=snowExactWindow(c,'last24');
+ if(!after||c.old||c.before)return null;
+ // When a qualified daily total contains this exact post-close interval,
+ // inconsistent amounts cannot become a comparative result.
+ if(day&&day.method===after.method&&Date.parse(day.start)<=Date.parse(after.start)&&Date.parse(day.end)>=Date.parse(after.end)&&day.amount<after.amount)return null;
+ return after;
+}
+function snowStationWindowNote(c){
+ const close=snowExactWindow(c,'sinceLiftsClosed'),disjoint=snowDisjoint24(c),prior=c.old||c.before;
+ const bounds=w=>dateTime(w.start)+' – '+dateTime(w.end)+' · '+w.method;
+ return (snowFieldStatus(c.station,'sinceLiftsClosed')!=='missing'?(close?wxSmall('Since-close measurement: '+bounds(close)):wxSmall('Since-close cutoff and method not verified','wx-older')):'')+
+ (snowFieldStatus(c.station,'last48')!=='missing'?(disjoint?wxSmall((prior?'Prior · ':'')+'Calculated earlier 24h: '+wxInches(disjoint.amount)+' · '+bounds(disjoint)):wxSmall('Earlier 24h not calculated · common cutoff and method not verified. Rolling totals are not additive.','wx-faded')):'');
+}
+function snowTimingComparison(pairs){
+ const rows=pairs.map(([id,name])=>{const c=wxInfo(id);return {id,name,c,after:snowCloseWindow(c),disjoint:snowDisjoint24(c)}});
+ const comparable=rows.filter(x=>x.after),cohorts=new Map();
+ // Amounts for the same close-to-observation span, method and end time can
+ // be ranked; otherwise show each actual window without a freshness ranking.
+ for(const row of comparable){const a=row.after,k=JSON.stringify([a.start,a.end,a.method]);const group=cohorts.get(k)||[];group.push(row);cohorts.set(k,group)}
+ const ranking=[...cohorts.values()].filter(g=>g.length>1).flatMap(g=>{
+  const best=Math.max(...g.map(r=>r.after.amount)),leaders=g.filter(r=>r.after.amount===best),names=leaders.map(r=>r.name).join(' / ');
+  return g.filter(r=>r.after.amount<best).map(r=>names+' received '+wxInches(Math.round((best-r.after.amount)*1000000)/1000000)+' more since closing than '+r.name+' · same measured period');
+ });
+ const clock=w=>dateTime(w.start)+' – '+dateTime(w.end)+' · '+w.method;
+ const cell=(row,key)=>wxMeasured(row.c,key,true,true);
+ const table=wxTable(['Resort · measuring station','24h new snow','Since lifts closed','24h before latest 24h'],rows.map(r=>{
+  const prior=r.c.old||r.c.before,close=r.after,disjoint=r.disjoint,reported=snowFieldStatus(r.c.station,'sinceLiftsClosed')!=='missing';
+  const msg=close?wxSmall(clock(close)):reported?wxSmall(prior?'Prior report; current comparison unavailable':'Exact cutoff or method unverified; not ranked','wx-older'):'';
+  return ['<button data-go="resort/'+esc(r.id)+'">'+esc(r.name)+'</button>'+wxSmall(r.c.station?.name),cell(r,'last24'),cell(r,'sinceLiftsClosed')+msg,
+   disjoint?(prior?wxSmall('Prior '+wxInches(disjoint.amount),'wx-older'):wxValue(disjoint.amount))+wxSmall('Calculated from nested 48h and 24h totals')+wxSmall(clock(disjoint)):wxSmall('Not calculated · matched windows/method not verified','wx-faded')];
+ }),'wx-snowcards');
+ return '<details class="snow-timing-compare" '+(comparable.length||rows.some(r=>r.disjoint)?'open':'')+'><summary>Snowfall timing · since close &amp; separate 24h periods · '+comparable.length+'/'+rows.length+' cutoff-qualified</summary>'+
+  '<p class="more">A 24h total alone does not tell you how much fell after lifts closed. Overnight, since-close and rolling totals are different reports. Never add overlapping windows; a falling rolling total is not evidence of melt.</p>'+
+  (ranking.length?'<p class="notice">'+ranking.map(esc).join('<br>')+'</p>':'<p class="more">No comparable after-close ranking · exact shared measurement windows and method are not verified.</p>')+table+'</details>';
+}
 function sixAreaTable(mode='today'){
  const full=mode==='measured',compare=mode==='compare';
  const head=full?['Resort · PT','Night','24h','48h','Storm','Depth','7d','Lifts','Trails']:['Resort · PT','24h snow','Lifts','Trails','Wind','Access'];
@@ -6343,7 +6431,7 @@ function sixAreaTable(mode='today'){
   if(compare)approach+='<small><button data-plan-resort="'+id+'">Check arrival &amp; parking</button></small>';
   return [area,reported('last24'),wxLiftCell(id,r,true),trails,windText,approach];
  });
- return mountainRefreshToolbar()+(full||compare?snowSortToolbar():'')+wxTable(head,rows,full?'wx-observed wx-snowcards':'wx-quick')+'<p class="wx-foot">'+(full?'Night means overnight unless marked since close. Depth is snowpack at the listed station. Resort storm totals may cover a different event than the NWS forecast. ':'')+'Pacific time · inches. Prior values belong to the dated report. “Not published” means the report omits a value. '+(full?'See station details for shared totals.':'Trail listings are not proof of lift-served access. Approach reports include specific highway segments; check the location and direction for your trip.')+'</p>';
+ return mountainRefreshToolbar()+(full||compare?snowSortToolbar():'')+wxTable(head,rows,full?'wx-observed wx-snowcards':'wx-quick')+'<p class="wx-foot">'+(full?'Night means overnight unless marked since close. Depth is snowpack at the listed station. Resort storm totals may cover a different event than the NWS forecast. ':'')+'Pacific time · inches. Prior values belong to the dated report. “Not published” means the report omits a value. '+(full?'See station details for shared totals.':'Trail listings are not proof of lift-served access. Approach reports include specific highway segments; check the location and direction for your trip.')+'</p>'+((full||compare)?snowTimingComparison(full?wxReportPairs():wxPairs()):'');
 }
 // A stored forecast belongs to one grid, one elevation and exact boundaries.
 // Keep the earliest pre-onset issue and never replace it with a rolling remainder.

@@ -225,3 +225,63 @@ test('S03 qualified snow observations persist in a scheduled test-device baselin
  await tick(null,{measurementErrors:['last24']});await tick(null);
  assert.equal(sent.length,1);
 });
+
+test('A05 revoked local permission removes only that server enrollment, even after the watch batch was reserved; retry and no email fallback',async()=>{
+ const {page}=await import('./page-harness.mjs');
+ const e=env(),second={...subscription,endpoint:subscription.endpoint+'-two'};
+ await register(e);await pushAPI(req('subscribe',{subscription:second,watches:[watch]},other),e);
+ const p=page();await p.settle();
+ p.run('window.isSecureContext=true;window.Notification={permission:"granted"};var Notification=window.Notification;window.PushManager={};navigator.serviceWorker={};save("pushDeviceKey",'+JSON.stringify(token)+');pushEnabled=true;save("pushWatchSyncPending",true);save("pushTestStart",123)');
+ // No live network, no real device: the actual client code calls the actual
+ // worker API through a synthetic transport with its own device credential.
+ let fail=true,attempts=[];
+ const transport=async(action,body,key)=>{
+  attempts.push({action,key});if(fail)throw Error('offline');
+  const response=await pushAPI(req(action,body,key),e);if(!response.ok)throw Error('HTTP '+response.status);return response.json();
+ };
+ p.run('window.testTransport=null');p.run('window').testTransport=transport;p.run('devicePushRequest=(action,body,key=pushDeviceToken())=>window.testTransport(action,body,key)');
+ p.run('Notification.permission="denied"');
+ await p.run('restoreDevicePush()');
+ assert.equal(p.run('pushEnabled'),false);assert.equal(p.run("load('pushRevocationPending',false)"),true);assert.equal(p.run('pushDeviceToken()'),token);
+ assert.match(p.elements.get('notifyWatchStatus').textContent,/server removal unconfirmed/);
+ assert.equal((await (await pushAPI(req('status'),e)).json()).enabled,true);
+ let now=Date.UTC(2026,11,30,15),sent=[];
+ const send=async(_,s)=>{sent.push(s.endpoint);return {state:'accepted'}};
+ await runPushCycle(e,()=>freshRoad(now,'chains','Chains required'),now,send,true);now+=300001;
+ const batch=e.DB.batch.bind(e.DB);let edited=false;fail=false;
+ e.DB.batch=async statements=>{
+  const result=await batch(statements);
+  if(!edited&&e.DB.sql.prepare("SELECT count(*) n FROM push_devices WHERE delivery_state='attempted'").get().n===2){edited=true;await p.run('restoreDevicePush()')}
+  return result;
+ };
+ const run=await runPushCycle(e,()=>freshRoad(now,'clear','No restrictions'),now,send,true);
+ assert.equal(edited,true);assert.deepEqual(sent,[second.endpoint]);assert.equal(run.attempted,1);assert.equal(p.run("load('pushRevocationPending',false)"),false);assert.equal(p.run('pushDeviceToken()'),'');assert.equal(p.run("load('pushTestStart',0)"),0);
+ assert.deepEqual(attempts.map(a=>a.key),[token,token]);assert.deepEqual(attempts.map(a=>a.action),['disable','disable']);
+ assert.equal((await (await pushAPI(req('status'),e)).json()).enabled,false);assert.equal((await (await pushAPI(req('status',undefined,other),e)).json()).enabled,true);
+ assert.equal(e.DB.sql.prepare('SELECT COUNT(*) n FROM email_outbox').get().n,0);
+});
+test('A05 provider expiration retires only the revoked device; no repeat or email fallback, other device continues',async()=>{
+ const e=env(),second={...subscription,endpoint:subscription.endpoint+'-two'};
+ await register(e);await pushAPI(req('subscribe',{subscription:second,watches:[watch]},other),e);
+ let now=Date.UTC(2026,11,30,15),sent=[];
+ const send=async(_,s)=>{sent.push(s.endpoint);return {state:s.endpoint===subscription.endpoint?'expired':'accepted',status:s.endpoint===subscription.endpoint?410:201}};
+ await runPushCycle(e,()=>freshRoad(now,'chains','Chains required'),now,send,true);now+=300001;
+ let run=await runPushCycle(e,()=>freshRoad(now,'clear','No restrictions'),now,send,true);
+ assert.equal(run.attempted,2);assert.equal(run.accepted,1);
+ assert.equal((await (await pushAPI(req('status'),e)).json()).enabled,false);
+ assert.equal((await (await pushAPI(req('status',undefined,other),e)).json()).enabled,true);
+ sent=[];now+=300001;run=await runPushCycle(e,()=>freshRoad(now,'chains','Chains required'),now,send,true);
+ assert.deepEqual(sent,[second.endpoint]);assert.equal(run.accepted,1);assert.equal(e.DB.sql.prepare('SELECT COUNT(*) n FROM email_outbox').get().n,0);
+});
+test('A05 queued test is rechecked after claim, disabling one synthetic enrollment does not send its queued test or affect another',async()=>{
+ const e=env(),second={...subscription,endpoint:subscription.endpoint+'-two'};
+ await register(e);await pushAPI(req('subscribe',{subscription:second,watches:[watch]},other),e);
+ const first=await (await pushAPI(req('test',{}),e)).json(),next=await (await pushAPI(req('test',{},other),e)).json();let revoked=false;
+ const prepare=e.DB.prepare.bind(e.DB);
+ e.DB.prepare=query=>{const statement=prepare(query);if(!query.startsWith("UPDATE push_devices SET test_state='attempted'"))return statement;
+  return {bind(...args){const bound=statement.bind(...args);return {...bound,async run(){const result=await bound.run();if(!revoked&&args[1]===JSON.stringify(subscription)){revoked=true;assert.equal((await pushAPI(req('disable',{}),e)).status,200)}return result}}}}};
+ const sent=[],result=await runPushTests(e,Math.max(Date.parse(first.due),Date.parse(next.due))+1,async(_,s)=>{sent.push(s.endpoint);return {state:'accepted'}});
+ assert.equal(revoked,true);assert.deepEqual(sent,[second.endpoint]);assert.equal(result.attempted,1);assert.equal(result.accepted,1);
+ assert.equal((await (await pushAPI(req('status'),e)).json()).enabled,false);assert.equal((await (await pushAPI(req('status',undefined,other),e)).json()).testState,'accepted');
+ assert.equal(e.DB.sql.prepare('SELECT COUNT(*) n FROM email_outbox').get().n,0);
+});
