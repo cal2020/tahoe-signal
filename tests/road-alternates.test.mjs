@@ -193,3 +193,11 @@ test('sign lists are paginated, retry only invalid primary lists and never turn 
  assert.deepEqual(calls,['www.nvroads.com','prod-nv.ibi511.com','prod-nv.ibi511.com']);assert.equal(a.rows.length,2);assert.equal(a.recovered,true);assert.equal(a.attempts,2);assert.equal(a.sourceHost,'prod-nv.ibi511.com');
  calls=[];const b=await signEvidence('SR-28',async u=>{calls.push(u);return list()},now);assert.equal(b.unavailable,false);assert.equal(b.rows.length,0);assert.equal(calls.length,1);
 });
+
+test('Carson City Clearview cross-post preserves explicit US-50 westbound closure warning without claiming segment status',()=>{
+ const r={...sign,DT_RowId:'70544',area:'Carson City',direction:'Southbound',name:'I-580 SB MM1.7 (N of Clearview)',message:'US-50 WB<br/>CLOSED<br/>USE ALT ROUTE',message2:''};
+ const rows=nvSigns('US-50',list(r),now);
+ assert.equal(rows.length,1);assert.equal(rows[0].place,r.name);assert.equal(rows[0].direction,'Southbound');assert.deepEqual(rows[0].phases,['US-50 WB CLOSED USE ALT ROUTE']);
+ assert.equal(nvSigns('I-580',list(r),now).length,0);
+ for(const fields of [{direction:'Northbound'},{message:'US-50 EB CLOSED'},{name:'I-580 SB MM17.7 (N of Clearview)'},{message:'US-50 WB WINTER DRIVING CONDITIONS'}])assert.deepEqual(nvSigns('US-50',list({...r,...fields}),now),[]);
+});

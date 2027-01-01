@@ -554,7 +554,11 @@ function scopedSign(route,place,text,direction){
   return namedWest||postedWest;
  }
  if(route==='US-50'){
-  return /Echo Summit|Kingsbury|Stateline|South Lake Tahoe|Spooner Summit|Glenbrook|Cave Rock|Zephyr|SR-207|SR-28/i.test(text)||
+  // Reviewed Carson City approach: a sign on I-580 can explicitly warn
+  // about the westbound US-50 connection. Do not infer an exact closure
+  // location from the sign's physical posting or its southbound direction.
+  const clearviewClosure=/^I-580 SB MM1\.7 \(N of Clearview\)$/i.test(place)&&/^Southbound$/i.test(direction)&&/\bUS[- ]?50\s+(?:WB|WESTBOUND)\s+CLOSED\b/i.test(text);
+  return clearviewClosure||/Echo Summit|Kingsbury|Stateline|South Lake Tahoe|Spooner Summit|Glenbrook|Cave Rock|Zephyr|SR-207|SR-28/i.test(text)||
    !/Dayton|Silver Springs|Fallon|Stagecoach|Mound House|east of Carson/i.test(place)&&/Stateline|Tahoe|Round Hill|Kingsbury|Spooner|Glenbrook|Cave Rock|Zephyr|Carson|W of US-395|US-395.*west|SR-207|SR-28|Kahle/i.test(place);
  }
  return true;
