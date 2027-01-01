@@ -120,3 +120,49 @@ test('statewide QuickMap INFSP tickets do not prevent scoped dispatch reconcilia
  assert.equal(second.snapshot.priorIncidents.length,0);
  assert.equal(second.snapshot.incidents.length,0);
 });
+
+test('actual Jan 1 QuickMap landmark revision preserves the exact prior ticket header, not a new route fact',async()=>{
+ const prior={...A,id:'270101TK0109',type:'1125-Traffic Hazard',location:'0 I80 E'};
+ const updated={...prior,location:'EB JWO BLUE CANYON'};
+ const initial=await read([prior],[prior],[prior]);
+ const changed=await read([],[],[updated],{at:now+60000,history:initial.history});
+ assert.deepEqual(changed.snapshot.incidents,[]);
+ const item=changed.snapshot.priorIncidents[0];
+ assert.equal(item.road,'80');assert.equal(item.direction,'EB');assert.equal(item.location,'0 I80 E');
+ assert.equal(item.reconciliationState,'quickmap-disputed');
+ assert.deepEqual(item.quickMapReport,{id:prior.id,checkedAt:new Date(now+60000).toISOString(),reportedAt:initial.snapshot.incidents[0].reportedAt,location:updated.location,type:updated.type,state:'disputed'});
+ const u=page({now:new Date(now+60000).toISOString()});await u.settle();u.run('renderChp('+JSON.stringify(changed.snapshot)+')');
+ const h=u.elements.get('mountainIncidents').innerHTML;
+ assert.match(h,/status unknown.*I-80.*Eastbound.*Traffic hazard/is);
+ assert.match(h,/Caltrans QuickMap.*same ticket ID; details differ.*EB JWO BLUE CANYON.*incident time.*Not a confirmed current CHP route report or reopening/s);
+ assert.match(h,/https:\/\/quickmap\.dot\.ca\.gov\//);
+ assert.doesNotMatch(h,/No matching incidents|PRIVATE DISPATCH NOTES|Find nearby cameras/);
+ const stale=await read([],[],[updated],{at:now+120000,history:changed.history,stale:true});
+ assert.equal(stale.snapshot.priorIncidents[0].quickMapReport.checkedAt,item.quickMapReport.checkedAt);
+});
+
+test('landmark-only CHP ticket remains listed; scope filtering cannot count it as a first or second absence',async()=>{
+ const initial=await read([A],[A],[A]);
+ const first=await read([],[],[],{at:now+60000,history:initial.history});
+ assert.equal(first.snapshot.priorIncidents[0].reconciliationState,'awaiting-second-dispatch-check');
+ const landmark={...A,location:'EB JWO BLUE CANYON'};
+ const changed=await read([landmark],[landmark],[],{at:now+120000,history:first.history});
+ assert.deepEqual(changed.snapshot.incidents,[]);
+ const item=changed.snapshot.priorIncidents[0];
+ assert.equal(item.reconciliationState,'dispatch-ticket-scope-unverified');
+ assert.equal(item.dispatchAbsentSince,undefined);assert.equal(item.missingSince,undefined);
+ assert.equal(item.quickMapReport,undefined);
+ assert.deepEqual(item.dispatchScopeReceipt.presentations,[{center:'TKCC',presentation:'CHP mobile'},{center:'TKCC',presentation:'CHP dispatch XML'}]);
+ assert.equal(changed.snapshot.dispatchTicketInventory,undefined);
+ assert.ok(changed.snapshot.coverage.every(c=>!Object.hasOwn(c,'ticketIds')));
+ assert.doesNotMatch(JSON.stringify(changed.snapshot),new RegExp(unrelated.id));
+ const u=page({now:new Date(now+120000).toISOString()});await u.settle();u.run('renderChp('+JSON.stringify(changed.snapshot)+')');
+ const h=u.elements.get('mountainIncidents').innerHTML;
+ assert.match(h,/CHP last listed ticket 270101TK0081.*route\/location scope unverified/s);
+ assert.doesNotMatch(h,/Missing from the scoped CHP listing|No matching incidents/);
+ const gone1=await read([],[],[],{at:now+180000,history:changed.history});
+ assert.equal(gone1.snapshot.priorIncidents[0].reconciliationState,'awaiting-second-dispatch-check');
+ assert.equal(gone1.snapshot.priorIncidents[0].dispatchScopeReceipt,undefined);
+ const gone2=await read([],[],[],{at:now+240000,history:gone1.history});
+ assert.deepEqual(gone2.snapshot.priorIncidents,[]);
+});

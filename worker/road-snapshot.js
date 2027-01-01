@@ -126,7 +126,7 @@ function priorChpRows(chp,road,scope){
  return (chp?.priorIncidents||[]).filter(i=>i.unverified&&i.road===road&&i.scope===scope&&(scope!=='return'||i.direction!=='EB')&&mapFresh(i.lastSeenAt,1440));
 }
 function priorChpIds(chp,road,scope){return priorChpRows(chp,road,scope).map(i=>i.id)}
-const priorStates=['quickmap-still-listed','quickmap-disputed','quickmap-unverified','dispatch-center-unverified','awaiting-new-dispatch-receipt','awaiting-second-dispatch-check'];
+const priorStates=['quickmap-still-listed','quickmap-disputed','quickmap-unverified','dispatch-ticket-scope-unverified','dispatch-center-unverified','awaiting-new-dispatch-receipt','awaiting-second-dispatch-check'];
 function priorChpDiagnostics(chp,road,scope){
  const counts={};for(const row of priorChpRows(chp,road,scope)){
   const state=priorStates.includes(row.reconciliationState)?row.reconciliationState:'unclassified';
