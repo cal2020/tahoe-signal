@@ -156,6 +156,12 @@ export function stormWatchReceiptCoverage(body,now=Date.now()){
  const allCameras=cameraChecks.every(x=>x.listing==='listed'&&['received','not-supported'].includes(x.stake));
  const allWritten=writtenChecks.every(x=>['calendar-snowfall','dated-snowfall','target-date','empty','no-dated-snowfall'].includes(x.state))&&narrativeChecks.every(x=>x.state==='reported'||x.id.startsWith('lsr-')&&x.state==='no-scoped-observations');
  const gaps=asArray(r?.gaps),resortGaps=asArray(r?.resortGaps);
+ const allowedGapSources=['Road group not returned','Caltrans bulletin','QuickMap checkpoints','CHP incidents','CHP prior incidents awaiting reconciliation','Caltrans bulletin clock conflict','Nevada 511 restrictions','Nevada 511 incidents'];
+ const gapSources=Object.fromEntries(ROADS.filter(id=>gaps.includes(id)).map(id=>[id,allowedGapSources.filter(label=>asArray(r?.gapSources?.[id]).includes(label))]));
+ const reconciliationStates=['quickmap-still-listed','quickmap-disputed','quickmap-unverified','dispatch-center-unverified','awaiting-new-dispatch-receipt','awaiting-second-dispatch-check','unclassified'];
+ const gapDiagnostics=Object.fromEntries(ROADS.filter(id=>gaps.includes(id)&&r?.gapDiagnostics?.[id]).map(id=>{
+  const d=r.gapDiagnostics[id];return [id,{priorIncidentCount:Number.isSafeInteger(d.priorIncidentCount)&&d.priorIncidentCount>=0&&d.priorIncidentCount<=150?d.priorIncidentCount:null,reconciliation:Object.fromEntries(reconciliationStates.filter(k=>Number.isSafeInteger(d.reconciliation?.[k])&&d.reconciliation[k]>0&&d.reconciliation[k]<=150).map(k=>[k,d.reconciliation[k]])),missingCenters:['TKCC','SACC','GGCC','STCC'].filter(k=>asArray(d.missingCenters).includes(k)),bulletinClockConflict:d.bulletinClockConflict===true}];
+ }));
  const roadComparison=receiptFresh&&fresh(r?.finished,now,600000)&&r?.status==='ok'&&r?.comparisonComplete===true&&Array.isArray(r.gaps)&&gaps.length===0&&Array.isArray(r.resortGaps)&&resortGaps.length===0;
  const rh=h?.roadHistory, roadEvents=asArray(rh?.events);
  const roadWindow=previousHour&&rh?.checkedAt===h.checkedAt&&rh?.previousCheckedAt===h.comparison?.previousCheckedAt&&
@@ -175,7 +181,7 @@ export function stormWatchReceiptCoverage(body,now=Date.now()){
  return {status:full?'receipt-coverage-verified':'receipt-coverage-incomplete',
   scope:'Stored source coverage only; independent observations, forecast accuracy, road passage and site UI still require separate verification.',
   retrievedAt:date(body?.retrievedAt),hourlyAt:date(h?.checkedAt),previousHour:previousHour?date(h.comparison.previousSlot):null,
-  roads:{comparison:roadComparison?'compared':'unverified',finishedAt:date(r?.finished),gaps:ROADS.filter(id=>gaps.includes(id)),legacyResortFailures:resortGaps.length,unknownRoadGapCount:new Set(gaps.filter(id=>!ROADS.includes(id))).size},
+  roads:{comparison:roadComparison?'compared':'unverified',finishedAt:date(r?.finished),gaps:ROADS.filter(id=>gaps.includes(id)),gapSources,gapDiagnostics,legacyResortFailures:resortGaps.length,unknownRoadGapCount:new Set(gaps.filter(id=>!ROADS.includes(id))).size},
   hourlyRoads:{comparison:hourlyRoadComparison?'compared':'unverified',from:date(rh?.from),through:date(rh?.through),changes:roadWindow?rh.changes:null,compared:hourlyRoads.filter(v=>v.state==='compared').length,rows:hourlyRoads,outboundChp,checkpointComparison},
   counts:{snow:areas.filter(a=>a.snow.state==='reported').length,lifts:areas.filter(a=>a.lift.state==='reported').length,terrain:areas.filter(a=>a.terrain==='reported').length,compared:areas.filter(a=>a.comparison==='compared').length,forecasts:forecasts.filter(a=>a.state==='ok').length,discussions:discussions.filter(d=>d.state==='reported').length},
   snowAlertTargets:forecasts.filter(a=>a.snowAlertState==='published-alert').length,

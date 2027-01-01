@@ -269,27 +269,35 @@ export function reconcileChpHistory(current,prior,now=Date.now()){
  const known=new Map(),currentIds=new Set(current.incidents.map(i=>i.id));
  for(const i of prior||[])if(i?.id&&Number.isFinite(Date.parse(i.lastSeenAt))&&Date.parse(i.lastSeenAt)<=now&&now-Date.parse(i.lastSeenAt)<=24*3600000)known.set(i.id,i);
  for(const i of current.incidents)known.set(i.id,{...i,lastSeenAt:current.retrievedAt});
- // Remove absent tickets from active results immediately. For a recently
- // seen ticket, wait for a second independent poll before announcing removal.
- // Browser reloads and failed reads cannot count as a second observation.
+ // A prior incident is not active, but disappearance requires two distinct
+ // successful observations of its original dispatch center, separated by
+ // at least 45 seconds. A map-only listing, failed center, cached clock or
+ // elapsed time is not evidence of a second dispatch absence.
  const checked=Date.parse(current.retrievedAt);
  for(const [id,i] of known){
   if(currentIds.has(id))continue;
+  const last=Date.parse(i.lastSeenAt),valid=Number.isFinite(checked)&&checked>last&&checked<=now+60000;
+  const previousCheck=Date.parse(i.reconciliationCheckedAt);
+  if(Number.isFinite(previousCheck)&&(!valid||checked<=previousCheck))continue;
+  const complete=valid&&current.coverage.some(c=>c.center===(i.listedBy||i.center)&&c.status==='ok');
+  const previous=Date.parse(i.dispatchAbsentSince);
+  const first=Number.isFinite(previous)&&previous>last&&previous<=checked?previous:null;
+  let next={...i};
+  if(complete)next={...next,dispatchAbsentSince:new Date(first??checked).toISOString(),missingSince:i.missingSince||current.retrievedAt};
+  const retain=state=>known.set(id,{...next,reconciliationState:state,...(valid?{reconciliationCheckedAt:current.retrievedAt}:{})});
   if(quickMapInventory?.has(id)){
-   const q=quickMapInventory.get(id);
-   // A map-only sighting cannot restore active status or change the CHP issue.
-   known.set(id,{...i,quickMapPresence:ticketAgreement(i,q)?'still-listed':'disputed',quickMapCheckedAt:current.quickMapCheck?.checkedAt,missingSince:i.missingSince||current.retrievedAt});continue;
+   const q=quickMapInventory.get(id),matched=ticketAgreement(i,q);
+   next={...next,quickMapPresence:matched?'still-listed':'disputed',quickMapCheckedAt:current.quickMapCheck?.checkedAt};
+   retain(matched?'quickmap-still-listed':'quickmap-disputed');continue;
   }
   if(current.quickMapCheck){
-   if(current.quickMapCheck.state!=='complete')continue;
-   if(i.quickMapPresence){const {quickMapPresence,quickMapCheckedAt,...clean}=i;known.set(id,clean);}
+   if(current.quickMapCheck.state!=='complete'){retain('quickmap-unverified');continue;}
+   if(next.quickMapPresence){delete next.quickMapPresence;delete next.quickMapCheckedAt;}
   }
-  const complete=current.coverage.some(c=>c.center===(i.listedBy||i.center)&&c.status==='ok');
-  if(!complete)continue;
-  const age=checked-Date.parse(i.lastSeenAt),first=Date.parse(i.missingSince);
-  if(age>0&&age<=15*60000&&(!Number.isFinite(first)||checked-first<45000)){
-   known.set(id,{...known.get(id),missingSince:i.missingSince||current.retrievedAt});
-  }else known.delete(id);
+  if(!valid){retain('awaiting-new-dispatch-receipt');continue;}
+  if(!complete){retain('dispatch-center-unverified');continue;}
+  if(first===null||checked-first<45000){retain('awaiting-second-dispatch-check');continue;}
+  known.delete(id);
  }
  const priorIncidents=[...known.values()].filter(i=>!currentIds.has(i.id)).map(i=>({...i,unverified:true})).sort((a,b)=>b.lastSeenAt.localeCompare(a.lastSeenAt));
  return {snapshot:{...publicCurrent,priorIncidents},history:[...known.values()].slice(-150)};

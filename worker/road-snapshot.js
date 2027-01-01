@@ -122,8 +122,16 @@ export function coverageOnly(old,road){
  return JSON.stringify(canonical(old))===JSON.stringify(canonical(road));
 }
 const chpNotices=rows=>rows.map(i=>'CHP '+i.id+' · '+pacificStamp(i.reportedAt)+' · '+(i.direction==='unknown'?'direction unknown':i.direction)+' · '+i.location+' · '+i.type+' · '+i.sourceUrl).sort();
-function priorChpIds(chp,road,scope){
- return (chp?.priorIncidents||[]).filter(i=>i.unverified&&i.road===road&&i.scope===scope&&(scope!=='return'||i.direction!=='EB')&&mapFresh(i.lastSeenAt,1440)).map(i=>i.id);
+function priorChpRows(chp,road,scope){
+ return (chp?.priorIncidents||[]).filter(i=>i.unverified&&i.road===road&&i.scope===scope&&(scope!=='return'||i.direction!=='EB')&&mapFresh(i.lastSeenAt,1440));
+}
+function priorChpIds(chp,road,scope){return priorChpRows(chp,road,scope).map(i=>i.id)}
+const priorStates=['quickmap-still-listed','quickmap-disputed','quickmap-unverified','dispatch-center-unverified','awaiting-new-dispatch-receipt','awaiting-second-dispatch-check'];
+function priorChpDiagnostics(chp,road,scope){
+ const counts={};for(const row of priorChpRows(chp,road,scope)){
+  const state=priorStates.includes(row.reconciliationState)?row.reconciliationState:'unclassified';
+  counts[state]=(counts[state]||0)+1;
+ }return counts;
 }
 function missingCenters(chp,centers){
  const fresh=mapFresh(chp?.retrievedAt,15)&&Array.isArray(chp?.incidents);
@@ -143,7 +151,7 @@ function californiaSnapshot(bulletin,feed,chp){
  const current=!bulletin.failedRefresh&&!bulletin.stale&&!['unavailable','loading'].includes(bulletin.status)&&mapFresh(bulletin.fetchedAt,30);
  const checkedPlaces=verified?feed.data.points.filter(p=>p.route===route&&checkpointInRoadScope(route,p.name)).map(checkpointPlace):[];
  const evidence={bulletinAt:current?(bulletin.publishedAt||bulletin.fetchedAt):null,bulletinPublishedAt:current?(bulletin.publishedAt||null):null,bulletinAsOf:bulletin.sourceTime||null,bulletinSource:bulletin.source||null,bulletinPrimarySource:bulletin.primarySource||null,bulletinSourceFormat:bulletin.sourceFormat||null,pointsVerified:verified,checkedPlaces,pointTimes,checkpointReceipts:mapFresh(feed.data?.retrievedAt,30)?checkpointReceipts(feed.data.points,route):[],
-  chpCovered:covered,chpMissing,unverifiedIncidentIds,incidentIds:incidents.map(i=>i.id),conflict:!!match.conflict||!!match.clockConflict,...(match.clockConflict?{incomplete:true,bulletinClockConflict:true}:{})};
+  chpCovered:covered,chpMissing,unverifiedIncidentIds,chpReconciliation:priorChpDiagnostics(chp,id,'mountain'),incidentIds:incidents.map(i=>i.id),conflict:!!match.conflict||!!match.clockConflict,...(match.clockConflict?{incomplete:true,bulletinClockConflict:true}:{})};
  // A fresh query alone does not establish coverage in either direction.
  if(verified&&covered&&current&&match.status==='clear'&&!match.conflict&&!match.clockConflict&&!incidents.length){
   const checks=evidence.checkpointReceipts;
@@ -226,7 +234,7 @@ export function roadSnapshot(bulletins,checkpoints,chp,nevada=null){
    const directions=byway?.allRegionsChecked&&byway.status==='clear'&&!chpMissing.length?
     ['east','west'].filter(dir=>blockers.every(i=>i.direction===(dir==='east'?'WB':'EB'))):[];
    const tripCheck={directions,chpAt:chp?.retrievedAt||null};
-   roads.push({id:'return:'+road,source:byway?bulletin.source:chpHome,status,fetchedAt:byway?bulletin.fetchedAt:chp.retrievedAt,report,evidence:{tripCheck,eastboundChp,chpCovered:ready,chpMissing,unverifiedIncidentIds,incidentIds:incidents.map(i=>i.id),bulletinAt:!bulletin||bulletin.failedRefresh||bulletin.stale||!mapFresh(bulletin.fetchedAt,10)?null:(bulletin.publishedAt||bulletin.fetchedAt),bulletinPublishedAt:byway?(bulletin.publishedAt||null):null,bulletinSource:bulletin?.source||null,bulletinPrimarySource:bulletin?.primarySource||null,bulletinSourceFormat:bulletin?.sourceFormat||null,incomplete:!ready||!!byway?.clockConflict||!byway&&bulletin?.returnReport!==undefined,...(byway?.clockConflict?{bulletinClockConflict:true,conflict:true}:{})}});
+   roads.push({id:'return:'+road,source:byway?bulletin.source:chpHome,status,fetchedAt:byway?bulletin.fetchedAt:chp.retrievedAt,report,evidence:{tripCheck,eastboundChp,chpCovered:ready,chpMissing,unverifiedIncidentIds,chpReconciliation:priorChpDiagnostics(chp,road,'return'),incidentIds:incidents.map(i=>i.id),bulletinAt:!bulletin||bulletin.failedRefresh||bulletin.stale||!mapFresh(bulletin.fetchedAt,10)?null:(bulletin.publishedAt||bulletin.fetchedAt),bulletinPublishedAt:byway?(bulletin.publishedAt||null):null,bulletinSource:bulletin?.source||null,bulletinPrimarySource:bulletin?.primarySource||null,bulletinSourceFormat:bulletin?.sourceFormat||null,incomplete:!ready||!!byway?.clockConflict||!byway&&bulletin?.returnReport!==undefined,...(byway?.clockConflict?{bulletinClockConflict:true,conflict:true}:{})}});
   }
  }
  // The Nevada SR-88 approach is supplemental evidence, not a seventh
@@ -235,7 +243,7 @@ export function roadSnapshot(bulletins,checkpoints,chp,nevada=null){
  const approach88=approach?{checkedAt:approach.fetchedAt,status:approach.status,report:approach.report,
   segments:approach.evidence.segments.map(([id,at])=>{const row=nevada.approach88.segments.find(s=>s.id===id);return [id,at,[row?.direction,row?.segment].filter(Boolean).join(' · ')]}),incidentTimes:approach.evidence.incidentTimes,incidentsAt:nevada.approach88.incidentsAt||null,
   restrictionsVerified:!approach.evidence.restrictionsIncomplete,incidentsVerified:approach.evidence.incidentCovered===true}:null;
- const coverage={approach88,nevadaPatrol:patrolReceipt(nevada?.patrol),nevadaDirectRWIS:rwisReceipt(nevada?.directRWIS),checkpointsAt:checkpoints.retrievedAt,checkpointDistricts:checkpoints.districts||[],chpAt:chp.retrievedAt,centers:chp.coverage,chpDispatchCheck:chp.dispatchCheck||null,nevadaAt:nevada?.retrievedAt,nevadaEvidence:nevada?.coverage,
+ const coverage={approach88,nevadaPatrol:patrolReceipt(nevada?.patrol),nevadaDirectRWIS:rwisReceipt(nevada?.directRWIS),checkpointsAt:checkpoints.retrievedAt,checkpointDistricts:checkpoints.districts||[],chpAt:chp.retrievedAt,centers:chp.coverage,chpDispatchCheck:chp.dispatchCheck||null,chpQuickMapCheck:chp.quickMapCheck||null,nevadaAt:nevada?.retrievedAt,nevadaEvidence:nevada?.coverage,
   byRoad:Object.fromEntries(roads.map(r=>[r.id,r.evidence]))};
  const incomplete=roads.filter(r=>r.evidence.incomplete||r.evidence.pointsVerified===false||r.evidence.chpCovered===false||!r.fetchedAt||r.status==='unavailable'||r.evidence.bulletinAt===null).map(r=>r.id);
  return {roads,retrievedAt:new Date().toISOString(),coverage,incomplete};

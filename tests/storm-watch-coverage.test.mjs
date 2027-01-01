@@ -175,3 +175,13 @@ test('independent checkpoint receipts do not turn incomplete combined road cover
  const d=stormWatchReceiptCoverage(r,now);assert.equal(d.hourlyRoads.checkpointComparison.filter(v=>v.state==='compared').length,6);assert.equal(d.hourlyRoads.compared,13);assert.equal(d.status,'receipt-coverage-incomplete');
  r.hourly.roadHistory.checkpointComparison[0].conflicts=1;assert.equal(stormWatchReceiptCoverage(r,now).hourlyRoads.checkpointComparison[0].state,'unverified');
 });
+
+test('road gap diagnostics preserve known bounded reasons and never expose unrelated ticket metadata',()=>{
+ const r=receipt();
+ r.lastRun={...r.lastRun,status:'partial',comparisonComplete:false,gaps:['80','nv:I-80'],gapSources:{'80':['CHP incidents','CHP prior incidents awaiting reconciliation','private ticket text'],'nv:I-80':['Nevada 511 restrictions']},gapDiagnostics:{'80':{priorIncidentCount:2,reconciliation:{'awaiting-second-dispatch-check':1,'quickmap-unverified':1,'private ticket text':2},missingCenters:['TKCC','private center'],bulletinClockConflict:false}}};
+ const d=stormWatchReceiptCoverage(r,now);
+ assert.equal(d.status,'receipt-coverage-incomplete');
+ assert.deepEqual(d.roads.gapSources,{'80':['CHP incidents','CHP prior incidents awaiting reconciliation'],'nv:I-80':['Nevada 511 restrictions']});
+ assert.deepEqual(d.roads.gapDiagnostics['80'],{priorIncidentCount:2,reconciliation:{'awaiting-second-dispatch-check':1,'quickmap-unverified':1},missingCenters:['TKCC'],bulletinClockConflict:false});
+ assert.doesNotMatch(JSON.stringify(d),/private ticket text|private center/);
+});

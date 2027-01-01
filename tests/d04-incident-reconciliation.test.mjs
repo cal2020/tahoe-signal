@@ -86,3 +86,19 @@ test('Nevada pair includes third same-publisher map marker only with current mat
  assert.equal(relateNevadaIncidents({...g,incidents:[{...i,publicMarkerCheckedAt:new Date(now-16*60000).toISOString()}]},now)[0].marker,undefined);
  assert.equal(relateNevadaIncidents({...g,incidents:[{...i,publicMarkerStatus:'conflict'}]},now)[0].marker,undefined);
 });
+
+test('map-only sighting and elapsed time cannot replace a verified second dispatch absence',async()=>{
+ const initial=await read([A],[A],[A]);
+ const at=now+20*60000,stamp=new Date(at).toISOString();
+ const gap=reconcileChpHistory({retrievedAt:stamp,incidents:[],coverage:[{center:'TKCC',status:'unknown'}],quickMapCheck:{state:'complete',checkedAt:stamp},quickMapInventory:new Map([[A.id,initial.snapshot.incidents[0]]])},initial.history,at);
+ assert.equal(gap.snapshot.priorIncidents.length,1);
+ assert.equal(gap.snapshot.priorIncidents[0].dispatchAbsentSince,undefined);
+ const first=await read([],[],[],{at:at+60000,history:gap.history});
+ assert.equal(first.snapshot.priorIncidents.length,1);
+ assert.equal(first.snapshot.priorIncidents[0].reconciliationState,'awaiting-second-dispatch-check');
+ assert.equal(first.snapshot.priorIncidents[0].dispatchAbsentSince,new Date(at+60000).toISOString());
+ const repeated=await read([],[],[],{at:at+60000,history:first.history});
+ assert.equal(repeated.snapshot.priorIncidents.length,1);
+ const second=await read([],[],[],{at:at+120000,history:repeated.history});
+ assert.equal(second.snapshot.priorIncidents.length,0);
+});

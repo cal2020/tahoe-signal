@@ -311,7 +311,7 @@ async function recentMonitorChanges(db){
   firstSQL(db,'SELECT started,finished,status,detail FROM monitor_runs WHERE finished IS NOT NULL ORDER BY started DESC LIMIT 1')]);
  const latest=[...roads,...resorts].sort((a,b)=>b.time.localeCompare(a.time));
  if(!run)return {latest,lastRun:null,hourly,forecastSweep,retrievedAt};
- let gaps=[],gapSources={},resortGaps=[],resortSourceChecks={},resortOperationsChecks={},changes=null,comparisonComplete=false,approach88=null,approach88Missing=false,chpCheck=null,nevadaPatrol=null,nevadaDirectRWIS=null;
+ let gaps=[],gapSources={},gapDiagnostics={},resortGaps=[],resortSourceChecks={},resortOperationsChecks={},changes=null,comparisonComplete=false,approach88=null,approach88Missing=false,chpCheck=null,nevadaPatrol=null,nevadaDirectRWIS=null;
  try{
   const d=JSON.parse(run.detail);
   gaps=MONITORED_ROADS.filter(id=>[d?.unavailableRoads,d?.incomplete].some(list=>Array.isArray(list)&&list.includes(id)));
@@ -322,6 +322,10 @@ async function recentMonitorChanges(db){
    if(e?.bulletinAt===null)sources.push('Caltrans bulletin');
    if(e?.pointsVerified===false)sources.push('QuickMap checkpoints');
    if(e?.chpCovered===false)sources.push('CHP incidents');
+   if(e?.unverifiedIncidentIds?.length)sources.push('CHP prior incidents awaiting reconciliation');
+   if(e?.bulletinClockConflict===true)sources.push('Caltrans bulletin clock conflict');
+   const states=['quickmap-still-listed','quickmap-disputed','quickmap-unverified','dispatch-center-unverified','awaiting-new-dispatch-receipt','awaiting-second-dispatch-check','unclassified'];
+   if(e?.chpCovered===false||e?.bulletinClockConflict===true)gapDiagnostics[id]={priorIncidentCount:Array.isArray(e?.unverifiedIncidentIds)?e.unverifiedIncidentIds.length:null,reconciliation:Object.fromEntries(states.filter(k=>Number.isSafeInteger(e?.chpReconciliation?.[k])&&e.chpReconciliation[k]>0&&e.chpReconciliation[k]<=150).map(k=>[k,e.chpReconciliation[k]])),missingCenters:['TKCC','SACC','GGCC','STCC'].filter(k=>e?.chpMissing?.includes(k)),bulletinClockConflict:e?.bulletinClockConflict===true};
    if(e?.restrictionsIncomplete===true)sources.push('Nevada 511 restrictions');
    if(e?.incidentCovered===false)sources.push('Nevada 511 incidents');
    if(sources.length)gapSources[id]=sources;
@@ -333,7 +337,7 @@ async function recentMonitorChanges(db){
    const pickCheck=c=>c?Object.fromEntries(['state','timeState','reason','timeReason','transportFailure','httpStatus','responseDate','lastModified','ageSeconds','checkedAt','attempts'].filter(k=>typeof c[k]==='string'||Number.isFinite(c[k])).map(k=>[k,c[k]])):null;
    chpCheck={retrievedAt:d.coverage.chpAt,coverage:d.coverage.centers.filter(c=>Object.hasOwn(names,c.center)).slice(0,4)
     .map(c=>({center:c.center,name:names[c.center],status:c.status,reason:c.reason,mobileStatus:c.mobileStatus,mobileReason:c.mobileReason,mobileCheck:pickCheck(c.mobileCheck),sourceMode:c.sourceMode})),
-    dispatchCheck:pickCheck(d.coverage.chpDispatchCheck)};
+    dispatchCheck:pickCheck(d.coverage.chpDispatchCheck),quickMapCheck:pickCheck(d.coverage.chpQuickMapCheck)};
   }
   nevadaDirectRWIS=rwisReceipt(d?.coverage?.nevadaDirectRWIS);
   const p=d?.coverage?.nevadaPatrol;
@@ -351,7 +355,7 @@ async function recentMonitorChanges(db){
   for(const id of Object.keys(RESORTS)){
    const operations=resortOperationsReceipt(id,d?.resorts?.operationsSourceChecks?.[id]);if(operations)resortOperationsChecks[id]=operations;
    const c=d?.resorts?.sourceChecks?.[id];
-   if(!c||!['report-read','source-unavailable','report-invalid','configuration-unavailable','older-response','historical-or-undated','reused-receipt','shared-receipt'].includes(c.state))continue;
+   if(!c||!['report-read','source-unavailable','report-invalid','configuration-unavailable','configuration-invalid','older-response','historical-or-undated','reused-receipt','shared-receipt'].includes(c.state))continue;
    const timestamp=v=>Number.isFinite(Date.parse(v))?new Date(Date.parse(v)).toISOString():null;
    resortSourceChecks[id]={state:c.state,checkedAt:timestamp(c.checkedAt),issuedAt:timestamp(c.issuedAt),observedAt:timestamp(c.observedAt),...(['http-status','timeout','aborted','network-error'].includes(c.transportFailure)?{transportFailure:c.transportFailure}:{}),...(Number.isInteger(c.httpStatus)&&c.httpStatus>=400&&c.httpStatus<=599?{httpStatus:c.httpStatus}:{}),...(c.retry?.attempts===2&&[502,503,504,520].includes(c.retry.initialHttpStatus)&&typeof c.retry.recovered==="boolean"?{retry:{attempts:2,initialHttpStatus:c.retry.initialHttpStatus,recovered:c.retry.recovered}}:{})};
    const rollback=resortRollbackReceipt(c.rollback);if(rollback)resortSourceChecks[id].rollback=rollback;
@@ -361,5 +365,5 @@ async function recentMonitorChanges(db){
   comparisonComplete=run.status==='ok'&&!gaps.length&&!resortGaps.length&&!approach88Missing&&changes!==null&&d?.comparisonComplete===true;
  }catch{}
  const {started,finished,status}=run;
- return {latest,lastRun:{started,finished,status,gaps,gapSources,resortGaps,resortSourceChecks,resortOperationsChecks,changes,comparisonComplete,approach88,approach88Missing,chpCheck,nevadaPatrol,nevadaDirectRWIS},hourly,forecastSweep,retrievedAt};
+ return {latest,lastRun:{started,finished,status,gaps,gapSources,gapDiagnostics,resortGaps,resortSourceChecks,resortOperationsChecks,changes,comparisonComplete,approach88,approach88Missing,chpCheck,nevadaPatrol,nevadaDirectRWIS},hourly,forecastSweep,retrievedAt};
 }

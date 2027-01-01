@@ -66,3 +66,20 @@ test('candidate corridor profile proves four exact independent reference points 
  payload.points[3].gridIssuedAt=iso(now-3*hour);
  r=await check();assert.equal(r.status,'candidate-listing-agreement-incomplete');assert.equal(r.results.roseCorridor.matched,3);assert.equal(r.results.roseCorridor.results[3].issues.grid.relation,'app-older');
 });
+
+test('candidate pavement profile checks direct and alternate evidence separately without unrelated requests',async()=>{
+ const appCalls=[],sourceCalls=[];
+ const worker={fetch:async(req,env)=>{
+  assert.deepEqual(env,{});const path=new URL(req.url).pathname;appCalls.push(path);
+  assert.ok(['/api/version','/api/pavement'].includes(path));
+  return Response.json(path==='/api/version'?{build}:{retrievedAt:iso(now),stations:[]});
+ }};
+ const sourceFetch=async u=>{sourceCalls.push(new URL(u).hostname);return new Response('',{status:403})};
+ const result=await checkCandidate({worker,sourceFetch,clock:()=>now,profile:'pavement',expectedBuild:build});
+ assert.equal(result.buildVerified,true);assert.equal(result.total,2);assert.equal(result.matched,0);
+ assert.equal(result.status,'candidate-listing-agreement-incomplete');assert.deepEqual(Object.keys(result.results),['pavement','pavementAlternates']);
+ assert.ok(appCalls.includes('/api/pavement'));assert.ok(sourceCalls.length>0);
+ appCalls.length=0;sourceCalls.length=0;
+ const wrong=await checkCandidate({worker,sourceFetch,clock:()=>now,profile:'pavement',expectedBuild:'ffffffffffff'});
+ assert.equal(wrong.status,'candidate-build-unverified');assert.deepEqual(appCalls,['/api/version']);assert.deepEqual(sourceCalls,[]);
+});
