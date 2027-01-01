@@ -20,6 +20,14 @@ Live Tahoe highway and mountain reports with durable change history and backgrou
 
 Palisades feed configuration is read from the integration publicly embedded on its mountain-report page. Its feed URL is used only server-side; no publisher token is stored in source or exposed by dashboard responses. Parking status is a published label, never a space count or reservation guarantee.
 
+### Official Facebook updates
+
+Today shows lift disruptions. Mountains and Lifts show the original post, Pacific publication time, a direct Page link and a viewer that loads Meta’s timeline only on request. Sources & trust lists the five publishers for six ski areas. Palisades Tahoe covers both sides. The [Dec 31 Kirkwood notice](https://www.facebook.com/KirkwoodMtn/posts/pfbid0qSfxWXV78WrZrUhD9cY2aMuTn48y7bv8gLCMk88Zwa56bWG1xuA7TkzauYwmhfKml) is a manually checked seven-day advisory. A later lift opening supersedes its warning. Its display window says nothing about the repair date.
+
+The existing protected scheduler reads five fixed Page IDs every five minutes at minutes ending in 2 and 7. See each operator’s About > Page transparency record when reviewing the registry in worker/facebook-operations.js. Enable automatic reads with a server-side secret named `FACEBOOK_PAGE_ACCESS_TOKEN` for a system user with [Meta Page Public Content Access](https://developers.facebook.com/docs/features-reference/page-public-content-access/) approved for the app. Keep the token out of URLs, browsers and the repository. The Page viewer works independently. Without authorization, automatic checks are off and the scheduler sends no request to Meta.
+
+After activation, verify the five `facebook.pages` states and timestamps at [/api/operations-news](https://ridgepop.com/api/operations-news) and [/api/lift-terrain](https://ridgepop.com/api/lift-terrain) across two cycles. Public reads use the existing evidence cache. The last 48 hours are considered, up to 50 feed items and 20 operational excerpts per Page. A missing identity field or more results sets partial coverage. Only complete, recent checks can create new full-day decisions. Visitor posts, undated messages and unpublished posts are excluded. Ambiguous text stays advisory. Reopening decisions supersede earlier Facebook closures for the same date and area. A failed or old check cannot establish current status. Raw inventory and history are preserved. No new outbound notifications are enabled.
+
 ## Run and verify
 
 Node.js 24 or newer. Run `npm install`, `npm run build`, `npm test`, `npm run validate`, then `npm run dev`. Preview opens at http://localhost:4173. Recorded fixtures are tests, not live fallback data.

@@ -98,7 +98,7 @@ export function withOperatingAccess(feed,ops,now=Date.now()){
  const date=localSkiTime(now).date,closures=(ops?.closures||[]).filter(c=>c.date===date),closed=new Set(closures.flatMap(c=>c.areas));
  const ids=['heavenly','kirkwood','northstar','palisades','alpine','rose'],areas=ids.map(id=>({id,state:closed.has(id)?'closed':'not-confirmed',notice:closures.find(c=>c.areas.includes(id))||null}));
  const access={date,closed:areas.filter(a=>a.state==='closed').length,total:ids.length,allClosed:areas.every(a=>a.state==='closed'),areas,rawInventory:true};
- return {...feed,closures:ops?.closures||[],plans:ops?.plans||[],overall:{...feed.overall,access},reports:feed.reports.map(r=>({...r,operatingAccess:areas.find(a=>a.id===r.id)||null}))};
+ return {...feed,...(ops?.facebook?{facebook:ops.facebook}:{}),closures:ops?.closures||[],plans:ops?.plans||[],overall:{...feed.overall,access},reports:feed.reports.map(r=>({...r,operatingAccess:areas.find(a=>a.id===r.id)||null}))};
 }
 // Preserve exactly what the sampled operator inventory establishes. An Open
 // record is not a skier's passage, a closed lift is not a closed terrain zone,
