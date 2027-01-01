@@ -29,12 +29,12 @@ test('hourly receipt retains intermediate December 31 closure and WB incident ev
  const receipt=await readHourlyRoadHistory(db,prior,check);
  assert.equal(receipt.state,'partial');assert.equal(receipt.checkCount,13);assert.equal(receipt.changes,3);assert.equal(receipt.rows.find(v=>v.road==='nv:SR-431').state,'unverified');assert.equal(receipt.rows.find(v=>v.road==='267').state,'compared');assert.equal(receipt.events[0].added[0],closure);assert.equal(receipt.events[1].added[0],collision);assert.equal(receipt.events[2].removed[0],collision);
  const p=page({now:check});await p.settle();const html=p.run('wxHourlyRoadHistory({roadHistory:'+JSON.stringify(receipt)+'},true)');
- assert.match(html,/3 recorded changes · 13\/14 corridors compared/);assert.match(html,/Kings Beach.*spinouts/);assert.match(html,/I80 W \/ I680/);assert.match(html,/clearance not confirmed/);assert.doesNotMatch(html,/No changes in verified road checks/);
+ assert.match(html,/3 recorded changes · 13\/14 corridors compared/);assert.match(html,/Kings Beach.*spinouts/);assert.match(html,/I80 W \/ I680/);assert.match(html,/clearance not confirmed/);assert.doesNotMatch(html,/No changes in this road-control \/ westbound valley CHP comparison/);
  assert.match(p.run('wxHourlyRoadHistory({roadHistory:'+JSON.stringify(receipt)+'},false)'),/Previous hourly road comparison.*0\/14 corridors compared/);
 });
 test('valid adjacent complete checks may report zero only within the covered source scope',async()=>{
  const db=fixture();const r=await readHourlyRoadHistory(db,prior,check);assert.equal(r.state,'compared');assert.equal(r.changes,0);
- const p=page({now:check});await p.settle();assert.match(p.run('wxHourlyRoadHistory({roadHistory:'+JSON.stringify(r)+'},true)'),/No changes in verified road checks/);
+ const p=page({now:check});await p.settle();assert.match(p.run('wxHourlyRoadHistory({roadHistory:'+JSON.stringify(r)+'},true)'),/No changes in this road-control \/ westbound valley CHP comparison/);
  db.sql.prepare('UPDATE monitor_runs SET status=?,detail=? WHERE id=?').run('failed','Source down','run-5');const bad=await readHourlyRoadHistory(db,prior,check);assert.equal(bad.state,'partial');assert.equal(bad.rows.filter(x=>x.state==='compared').length,0);
  db.sql.prepare('DELETE FROM monitor_runs WHERE id IN (?,?,?)').run('run-5','run-6','run-7');assert.equal((await readHourlyRoadHistory(db,prior,check)).state,'partial');
  assert.equal((await readHourlyRoadHistory(db,null,check)).state,'baseline-missing');
@@ -74,4 +74,38 @@ test('archived Dec 31 westbound high-wind notice keeps its content when the retu
  change(db,'wind','return:80','2026-12-31T20:50:50.000Z','report','advisory','No restrictions are reported','**For Westbound Traffic: '+notice);
  const h=await readHourlyRoadHistory(db,prior,check);assert.deepEqual(h.events[0].added,['Westbound · '+notice]);
  const p=page({now:check});await p.settle();assert.match(p.run('eventChangeLines('+JSON.stringify({road:'return:80',old_status:'report',new_status:'advisory',old_report:'No restrictions are reported',report:'**For Westbound Traffic: '+notice})+')').join(' '),/Westbound · A high wind advisory.*permit loads/);
+});
+
+test('eastbound valley CHP listing changes are archived independently of legacy westbound notifications',async()=>{
+ const db=fixture();
+ // Real source-shaped I-80 eastbound ticket retrieved Jan 1 at 1:17 AM PT;
+ // timeline and second corridor are controlled replay inputs.
+ const ticket='CHP 261231GG2298 · Dec 31, 2026, 11:37 PM PT · EB · I80 E / I80 E SR113 N CON · 1183-Trfc Collision-Unkn Inj · https://m.chp.ca.gov/incident.aspx?id=261231GG2298';
+ for(const run of db.sql.prepare('SELECT * FROM monitor_runs').all()){
+  const d=JSON.parse(run.detail),i=+run.id.split('-')[1];
+  for(const road of ['return:80','return:50'])d.coverage.byRoad[road].eastboundChp={checkedAt:run.started,complete:true,truncated:false,rows:road==='return:80'&&i>=4&&i<10?[ticket]:[],prior:[]};
+  db.sql.prepare('UPDATE monitor_runs SET detail=? WHERE id=?').run(JSON.stringify(d),run.id);
+ }
+ const h=await readHourlyRoadHistory(db,prior,check),east=h.outboundChp[0];
+ assert.equal(east.state,'compared');assert.equal(east.events.length,2);assert.deepEqual(east.events[0].added,[ticket]);assert.deepEqual(east.events[1].removed,[ticket]);assert.equal(h.outboundChp[1].events.length,0);assert.equal(h.changes,0);
+ assert.equal(db.sql.prepare('SELECT COUNT(*) n FROM road_events').get().n,0);assert.equal(db.sql.prepare('SELECT COUNT(*) n FROM email_outbox').get().n,0);
+ const p=page({now:check});await p.settle();const html=p.run('wxHourlyRoadHistory({roadHistory:'+JSON.stringify(h)+'},true)');assert.match(html,/Eastbound valley CHP comparison · 2\/2 corridors compared/);assert.match(html,/I80 E SR113 N connector/);assert.match(html,/not confirmation of clearance/);
+ const run=db.sql.prepare('SELECT * FROM monitor_runs WHERE id=?').get('run-5'),d=JSON.parse(run.detail);d.coverage.byRoad['return:80'].eastboundChp.complete=false;db.sql.prepare('UPDATE monitor_runs SET detail=? WHERE id=?').run(JSON.stringify(d),run.id);
+ assert.equal((await readHourlyRoadHistory(db,prior,check)).outboundChp[0].state,'unverified');
+ const last=db.sql.prepare('SELECT * FROM monitor_runs WHERE id=?').get('run-12'),end=JSON.parse(last.detail);end.coverage.byRoad['return:80'].eastboundChp={checkedAt:last.started,complete:false,truncated:false,rows:[],prior:[ticket]};db.sql.prepare('UPDATE monitor_runs SET detail=? WHERE id=?').run(JSON.stringify(end),last.id);
+ const partial=await readHourlyRoadHistory(db,prior,check);assert.equal(partial.outboundChp[0].state,'unverified');assert.deepEqual(partial.outboundChp[0].prior,[ticket]);
+});
+test('independently directed checkpoint and prior restrictions never inherit a preceding opposite-direction heading',async()=>{
+ const db=fixture(),head='Caltrans downstream bulletin · **For Westbound Traffic: A high wind advisory is in effect',line='Prior restriction unverified · TS · East · Applegate',other='MIN · East · Fred\'s Place';
+ change(db,'opposite','return:80','2026-12-31T20:50:50.000Z','chains','chains',head,head+'\n'+line+'\n'+other);
+ const h=await readHourlyRoadHistory(db,prior,check);assert.deepEqual(h.events[0].added,[line,other]);
+ const p=page({now:check});await p.settle();const v=JSON.parse(JSON.stringify(p.run('eventChangeLines('+JSON.stringify({road:'return:80',old_status:'chains',new_status:'chains',old_report:head,report:head+'\n'+line+'\n'+other})+')')));assert.deepEqual(v,[line,other]);
+});
+
+test('road snapshot captures eastern ticket without mutating legacy notification fingerprint',async()=>{
+ const {roadSnapshot}=await import('../worker/road-snapshot.js');const now=new Date().toISOString(),ticket={id:'261231GG2298',direction:'EB',road:'80',scope:'return',location:'I80 E / I80 E SR113 N CON',type:'1183-Trfc Collision-Unkn Inj',reportedAt:now,sourceUrl:'https://m.chp.ca.gov/incident.aspx?id=261231GG2298'};
+ const chp={retrievedAt:now,incidents:[ticket],priorIncidents:[],coverage:['SACC','GGCC'].map(center=>({center,status:'ok'}))};
+ const evidence=x=>roadSnapshot([],{points:[]},x,{groups:[],retrievedAt:now}).roads.find(r=>r.id==='return:80');
+ const east=evidence(chp),without=evidence({...chp,incidents:[]});assert.equal(east.report,without.report);assert.equal(east.status,without.status);assert.equal(east.evidence.eastboundChp.complete,true);assert.match(east.evidence.eastboundChp.rows[0],/261231GG2298.*EB.*SR113/);
+ const prior=evidence({...chp,incidents:[],priorIncidents:[{...ticket,unverified:true,lastSeenAt:now}]});assert.equal(prior.evidence.eastboundChp.complete,false);assert.equal(prior.evidence.eastboundChp.prior.length,1);
 });

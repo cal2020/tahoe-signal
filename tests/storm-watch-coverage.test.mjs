@@ -14,7 +14,7 @@ function receipt(){
    roadSigns:['I-80','US-50','SR-431','SR-207','SR-28','I-580','SR-88'].map(route=>({route,source:'https://www.nvroads.com/messagesigns',checkedAt:stamp,unavailable:false,rows:[],...(route==='SR-88'?{queries:['SR-88','NV-88','88'].map(query=>({query,listed:0}))}:{})})),
    roadSignComparison:['I-80','US-50','SR-431','SR-207','SR-28','I-580','SR-88'].map(route=>({route,state:'compared',previousCheckedAt:'2026-12-31T12:08:00Z',changes:[]})),
    snowForegroundArchive:'available',snowMeasurementArchive:'available',operationForegroundArchive:'available',
-   roadHistory:{state:'compared',previousCheckedAt:'2026-12-31T12:08:00Z',checkedAt:stamp,from:'2026-12-31T12:07:00Z',through:'2026-12-31T13:07:00Z',checkCount:13,changes:0,truncated:false,events:[],rows:['80','50','88','89','267','28','nv:I-80','nv:US-50','nv:SR-431','nv:SR-207','nv:SR-28','nv:I-580','return:80','return:50'].map(road=>({road,state:'compared',changes:0}))},
+   roadHistory:{state:'compared',previousCheckedAt:'2026-12-31T12:08:00Z',checkedAt:stamp,from:'2026-12-31T12:07:00Z',through:'2026-12-31T13:07:00Z',checkCount:13,changes:0,truncated:false,events:[],outboundChp:['return:80','return:50'].map(road=>({road,state:'compared',checkedAt:'2026-12-31T13:07:00Z',listingComplete:true,truncated:false,compared:12})),rows:['80','50','88','89','267','28','nv:I-80','nv:US-50','nv:SR-431','nv:SR-207','nv:SR-28','nv:I-580','return:80','return:50'].map(road=>({road,state:'compared',changes:0}))},
    comparison:{previousSlot:'2026-12-31T12:00:00Z',previousCheckedAt:'2026-12-31T12:08:00Z',state:'compared',sharedSnow:{state:'compared'},rows:ids.map(id=>({id,snowComplete:true,liftComplete:true,terrainComplete:true}))}},
   forecastSweep:{targets:ids.flatMap(id=>['base','mid','upper'].map(band=>({id,band,state:'ok',checkedAt:recent,issuedAt:issue}))),discussions:['REV','STO','MTR'].map(office=>({office,state:'reported',checkedAt:recent,issuedAt:issue}))}};
 }
@@ -164,4 +164,8 @@ test('independent receipt counts only current canonical snow alerts, without cer
  r.forecastSweep.targets[3].snowAlerts=[{...a,source:'https://forecast.weather.gov/product.php?site=REV&issuedby=REV&product=WSW&format=CI&version=1&glossary=0',zone:'NVZ002',office:'REV'}];
  const d=stormWatchReceiptCoverage(r,now);assert.equal(d.snowAlertTargets,2);assert.equal(d.forecastCoverage.warnings,0);assert.equal(d.status,'receipt-coverage-incomplete');
  assert.doesNotMatch(JSON.stringify(d),/fixture.001.1|example.test/);
+});
+
+test('legacy westbound road comparison cannot certify the two outbound valley CHP comparisons',()=>{
+ const r=receipt();delete r.hourly.roadHistory.outboundChp;const d=stormWatchReceiptCoverage(r,now);assert.equal(d.status,'receipt-coverage-incomplete');assert.equal(d.hourlyRoads.outboundChp.every(x=>x.state==='unverified'),true);
 });

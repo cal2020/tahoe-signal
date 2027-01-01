@@ -1686,14 +1686,15 @@ function operationTitle(categories){
 }
 function eventChangeLines(e,detail){const lines=[];if(e.road?.startsWith('resort:')){if(e.kind?.startsWith('lift-')){let prior;try{prior=JSON.parse(e.old_report)}catch{}const previous=new Map((prior?.lifts||[]).map(l=>[l.id||l.name,l]));for(const l of detail?.lifts||[]){const old=previous.get(l.id||l.name);const status=l.status||'Status not reported',hours=[l.openTime,l.closeTime].filter(Boolean).join('–');if(!old||old.status!==l.status||old.openTime!==l.openTime||old.closeTime!==l.closeTime)lines.push((l.name||l.id||'Lift')+': '+(old&&old.status!==l.status?(old.status||'Unknown')+' → ':'')+status+(hours?' · '+hours+' PT':'')+(old&&old.status===l.status&&(old.openTime!==l.openTime||old.closeTime!==l.closeTime)?' (hours updated)':''));}if(!lines.length&&detail?.lifts?.length)lines.push('Reported list changed; see comparison for details.');}else if(detail?.text)lines.push(relayDisplay(detail.text));}else{const directional=report=>{
  let direction='';const notices=[];
- for(const line of String(report||'').split('\n').map(x=>x.trim()).filter(Boolean)){
+ for(let line of String(report||'').split('\n').map(x=>x.trim()).filter(Boolean)){
+  line=line.replace(/^Caltrans downstream bulletin · (?=\*\*For )/,'');
   if(line.startsWith('[')){direction='';continue}
   const heading=line.match(/^\*\*For (North|South|East|West)bound Traffic:\s*/i);
   let statement=line;
   if(heading){direction=heading[1][0].toUpperCase()+heading[1].slice(1).toLowerCase()+'bound';statement=line.slice(heading[0].length);if(!statement)continue}
   else if(line.startsWith('**')){direction='';continue}
   const chp=statement.match(/\bCHP [A-Za-z0-9]+ · .+/);
-  const independent=/^(?:CHP |Prior incident unverified · |Caltrans QuickMap · |NV 511 |(?:R-[0-3]|R-1M|HT|RC|ROAD CLOSED|TS|TH|TTA|TTS|TTSD|MIN|MAX|ESC|VM|W) · |(?:Incomplete CHP|CHP coverage|CHP incident list|Lane impact))/i.test(statement);
+  const independent=/^(?:CHP |Prior incident unverified · |Prior restriction unverified · |Caltrans QuickMap · |Caltrans downstream bulletin · |NV 511 |(?:R-[0-3]|R-1M|HT|RC|ROAD CLOSED|TS|TH|TTA|TTS|TTSD|MIN|MAX|ESC|VM|W) · |(?:Incomplete CHP|CHP coverage|CHP incident list|Lane impact))/i.test(statement);
   notices.push(chp?(statement.includes('Prior incident unverified · ')?'Prior incident unverified · ':'')+chp[0]:direction&&!independent&&!statement.toLowerCase().startsWith(direction.toLowerCase())?direction+' · '+statement:statement);
  }
  return notices;
@@ -7517,6 +7518,12 @@ function wxHourlyMeasurements(r,age){
     }).join(''):'<div>No measured snowfall/depth values published for this station.</div>')+'</div>';
   }).join('')+wxSmall('Only source-published periods are shown; exact start/end hours were not supplied. Snow depth is not snowfall. Missing fields are not zero. Shared Palisades totals are listed separately.')+'</details>';
 }
+function wxHourlyOutboundChp(r,age){
+ const names={'return:80':'I-80 Vallejo toward Tahoe','return:50':'US-50 Sacramento toward Tahoe'};
+ const rows=Object.keys(names).map(road=>{const hits=(r?.outboundChp||[]).filter(v=>v.road===road);return hits.length===1?hits[0]:{road,state:'unverified',events:[],current:[],prior:[]}});
+ const count=rows.filter(v=>age&&v.state==='compared').length,changes=rows.reduce((n,v)=>n+(v.events||[]).reduce((m,e)=>m+e.added.length+e.removed.length,0),0);
+ return '<details class="wx-note"><summary>Eastbound valley CHP comparison · '+count+'/2 corridors compared'+(changes?' · '+changes+' listing changes':count===2?' · no listing changes':' · incomplete')+'</summary>'+wxSmall('Separate CHP incident listing evidence, not a road opening or closure confirmation. Westbound subscription is unchanged.')+rows.map(v=>'<div><strong>'+esc(names[v.road])+'</strong>'+wxSmall((age&&v.state==='compared'?'Compared':'Comparison incomplete')+(v.checkedAt?' · checked '+dateTime(v.checkedAt):' · no archived comparison'))+(v.current?.length?wxSmall('Incident listings at that check')+v.current.map(t=>'<div>'+chpIncidentView(t)+'</div>').join(''):wxSmall(v.listingComplete?'No eastbound tickets listed at that check; lane status unknown.':'Listing coverage unavailable or incomplete.'))+(v.prior?.length?wxSmall('Earlier tickets · current status unverified')+v.prior.map(t=>'<div>'+chpIncidentView(t)+'</div>').join(''):'')+(v.events||[]).map(e=>wxSmall('Compared '+dateTime(e.from)+' – '+dateTime(e.through))+e.added.map(t=>'<div>'+chpIncidentView(t)+'</div>').join('')+e.removed.map(t=>'<div>'+chpIncidentView('No longer listed (not confirmation of clearance) · '+t)+'</div>').join('')).join('')+'</div>').join('')+'</details>';
+}
 function wxHourlyRoadHistory(h,age){
  const r=h?.roadHistory;
  if(!r)return wxSmall('Hourly road comparison not recorded. Recent background checks are not an hourly comparison.');
@@ -7526,7 +7533,7 @@ function wxHourlyRoadHistory(h,age){
  const compared=age?rows.filter(v=>v.state==='compared').length:0;
  const events=r.events.filter(e=>Object.hasOwn(names,e.road));
  const count=events.length,full=compared===rows.length&&r.state==='compared'&&!r.truncated&&Number.isInteger(r.changes)&&r.changes===count;
- const title=(age?'Hourly road comparison':'Previous hourly road comparison')+' · '+(count?count+' recorded '+(count===1?'change':'changes'):full?'No changes in verified road checks':'No verified changes · incomplete')+' · '+compared+'/'+rows.length+' corridors compared';
+ const title=(age?'Hourly road comparison · controls / westbound valley CHP':'Previous hourly road comparison · controls / westbound valley CHP')+' · '+(count?count+' recorded '+(count===1?'change':'changes'):full?'No changes in this road-control / westbound valley CHP comparison':'No verified changes · incomplete')+' · '+compared+'/'+rows.length+' corridors compared';
  const rank={closure:4,hold:3,chains:2,advisory:1,report:0,clear:0};
  const status={closure:'closure reported',hold:'traffic hold reported',chains:'chain restrictions',advisory:'advisory',report:'report',clear:'no restriction listed',unavailable:'unverified'};
  const ordered=[...events].sort((a,b)=>((rank[b.to]??0)>(rank[b.from]??0)?rank[b.to]:0)-((rank[a.to]??0)>(rank[a.from]??0)?rank[a.to]:0)||Date.parse(b.observedAt)-Date.parse(a.observedAt));
@@ -7535,7 +7542,7 @@ function wxHourlyRoadHistory(h,age){
   ordered.map(e=>'<div><strong>'+esc(names[e.road])+' · '+esc(dateTime(e.observedAt))+'</strong>'+wxSmall((status[e.from]||'unverified')+' → '+(status[e.to]||'unverified')+(rows.find(v=>v.road===e.road)?.state!=='compared'?' · coverage incomplete':''))+
    (e.added||[]).map(t=>'<div>'+chpIncidentView(humanCheckpointLine(t))+'</div>').join('')+(e.removed?.length?'<details><summary>Previously listed ('+esc(String(e.removedCount??e.removed.length))+') · clearance not confirmed</summary>'+e.removed.map(t=>'<div>'+chpIncidentView(humanCheckpointLine(t))+'</div>').join('')+'</details>':'')+
    (e.addedCount>(e.added||[]).length?wxSmall('Additional changed lines omitted; see Activity log.'):'')+(e.source?wxLink(e.source,'Official source'):'')+'</div>').join('')+
-  wxSmall('Archived scoped Caltrans, CHP and Nevada 511 reports, not a route-clearance guarantee. Observation times are when the app captured each change.')+'</details>';
+  wxSmall('Archived scoped Caltrans, CHP and Nevada 511 reports, not a route-clearance guarantee. Observation times are when the app captured each change.')+'</details>'+wxHourlyOutboundChp(r,age);
 }
 function wxHourlyRoadSigns(h,age){
  const routes=['I-80','US-50','SR-431','SR-207','SR-28','I-580','SR-88'];
