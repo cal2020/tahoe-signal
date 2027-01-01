@@ -1243,7 +1243,7 @@ test('Caltrans denial pauses both districts before any alternate format or minut
   };
   const first=await fetchRoadPavement(refuse,refuse,null,clock,CA_PAVEMENT_ROSTER,guard);
   assert.ok(directCalls.length>=1&&directCalls.length<=4);
-  assert.ok(directCalls.every(u=>/\\.(?:json|csv)$/.test(u)));
+  assert.ok(directCalls.every(u=>/\.(?:json|csv)$/.test(u)));
   assert.equal(first.directSourceAccess.httpStatus,status);assert.equal(first.directSourceAccess.checkedAt,new Date(now).toISOString());
   const pause=status===429?7200000:minimum;
   assert.equal(first.directSourceAccess.retryAt,new Date(now+pause).toISOString());
@@ -1260,5 +1260,5 @@ test('a known Caltrans denial and a future timestamp have distinct visible expla
  const data={retrievedAt:new Date(now).toISOString(),directSourceAccess:{httpStatus:403,checkedAt:new Date(now).toISOString(),retryAt:new Date(now+1800000).toISOString()},points:[{name:'Future station',key:'future',observedAt:new Date(now+180000).toISOString(),stale:true,unavailable:true,reason:'future source time'}],directInventory:{listed:1,expected:12,expectedListed:1,unavailableDistricts:[10]}};
  p.run('geoMap.pavement='+JSON.stringify(data)+';geoMap.pavementFailed=false;renderPavementEvidence()');
  const markup=p.elements.get('pavementEvidence').innerHTML;
- assert.match(markup,/Caltrans source access paused \\(HTTP 403\\)/);assert.match(markup,/No direct follow-up requests before/);assert.match(markup,/source timestamp is in the future/);assert.match(markup,/Inventory incomplete; an unread district cannot establish which stations are absent/);
+ assert.match(markup,/Caltrans source access paused \(HTTP 403\)/);assert.match(markup,/No direct follow-up requests before/);assert.match(markup,/source timestamp is in the future/);assert.match(markup,/Inventory incomplete; an unread district cannot establish which stations are absent/);
 });
