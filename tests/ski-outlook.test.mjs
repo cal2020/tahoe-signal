@@ -212,3 +212,56 @@ test('combined independent grid audit reuses the same 16 source cells to check a
   if(mutated)assert.ok(audit.skiOutlook.targets.flatMap(x=>x.dates).some(d=>d.differences?.includes('nightSnowLevel')));
  }
 });
+
+test('ski-day cards put snowfall, issue, temperature and wind first, with source and exact timing one disclosure away',()=>{
+ const p=browser(feeds());
+ p.run("wxSkiSelectedDate='2027-01-01';wxSkiDatePinned=true");
+ const markup=p.run('wxSkiOutlookMarkup()');
+ assert.equal((markup.match(/class="wx-ski-reading"/g)||[]).length,18);
+ assert.equal((markup.match(/<summary>Snow timing, weather &amp; source<\/summary>/g)||[]).length,18);
+ assert.match(markup,/data-refresh-anchor="ski-evidence-kirkwood-base-2027-01-01"/);
+ const card=p.run("wxSkiBandMarkup(wxSkiBand('kirkwood','upper','2027-01-01'),[])");
+ const split=card.indexOf('<details ');
+ assert.ok(split>0);
+ const main=card.slice(0,split),evidence=card.slice(split);
+ assert.match(main,/24h snowfall forecast/);
+ assert.match(main,/4″/);
+ assert.match(main,/forecast elevation/);
+ assert.match(main,/Issued /);
+ assert.match(main,/Ski hours/);
+ assert.match(main,/Previous night/);
+ assert.match(main,/Gust 20 mph/);
+ assert.doesNotMatch(main,/NWS grid|Target coordinates|Forecast snow timing/);
+ for(const label of ['Day snow level','Night snow level','Day weather','Night weather','Morning cloud','Same-window revision unavailable','Forecast snow timing','Official forecast evidence','NWS grid','Whole provider buckets, not exact storm onset or observed snowfall.'])assert.ok(evidence.includes(label),label);
+ assert.match(markup,/not a road, lift, avalanche or safety clearance/);
+ assert.match(markup,/<summary>How ski dates qualify<\/summary>/);
+ p.run("wxSkiSelectedDate='2027-01-02';wxSkiDatePinned=true");
+ const next=p.run('wxSkiOutlookMarkup()');
+ assert.match(next,/data-refresh-anchor="ski-evidence-kirkwood-base-2027-01-02"/);
+ assert.doesNotMatch(next,/data-refresh-anchor="ski-evidence-kirkwood-base-2027-01-01"/);
+});
+
+test('ski-day compact layout never conceals exclusion reasons or replaces missing snow totals with zero',()=>{
+ const f=feeds();
+ const high=f.upper.reports[0],missing=f.base.reports[1],stale=f.mid.reports[2];
+ high.skiOutlook.days[0].nightGust={min:24,max:45};
+ high.skiOutlook.days[0].nightSnowLevel={min:7800,max:9000};
+ high.alerts=[{event:'Winter Storm Warning',onset:iso(now),ends:'2027-01-03T12:00:00Z'}];
+ missing.skiOutlook.days[0].snow24.inches=null;
+ stale.olderResponseAt=iso(now-h);
+ const p=browser(f);
+ const card=(id,band)=>p.run("wxSkiBandMarkup(wxSkiBand("+JSON.stringify(id)+","+JSON.stringify(band)+",'2027-01-01'),[])");
+ const warning=card(high.id,'upper'),main=warning.slice(0,warning.indexOf('<details '));
+ assert.match(main,/Winter Storm Warning/);
+ assert.match(main,/Overnight gust forecast ≥40 mph/);
+ assert.match(main,/Overnight snow level can reach this grid elevation/);
+ assert.match(main,/Gust 24–45 mph/);
+ const unknown=card(missing.id,'base');
+ assert.match(unknown,/Snow total unknown/);
+ assert.match(unknown,/Incomplete 24h snow/);
+ assert.doesNotMatch(unknown,/<span class="wx-value">0″/);
+ const gap=card(stale.id,'mid');
+ assert.match(gap,/Forecast unavailable/);
+ assert.match(gap,/Current grid unavailable or disputed/);
+ assert.doesNotMatch(gap,/24h snowfall forecast/);
+});
