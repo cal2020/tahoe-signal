@@ -110,33 +110,55 @@ async function limited(items,limit,fn){
 export async function checkLiveGridAgreement({fetcher=fetch,origin=ORIGIN,clock=Date.now}={}){
  const bands=Object.keys(endpoints),points=bands.flatMap(band=>forecastPoints(band));
  const urls=[...new Set(points.map(gridURL))];
- async function read(url){
+ async function read(url,geojsonOnly=false){
+  const accept=geojsonOnly?'application/geo+json':'application/geo+json, application/json';
   try{
-   const r=await fetcher(url,{signal:AbortSignal.timeout(25000),headers:{accept:'application/geo+json, application/json','user-agent':'TahoeSignalAudit/1.0 (https://huckfinn.ai/tahoe)'}});
-   return r.ok?await r.json():null;
-  }catch{return null}
+   const r=await fetcher(url,{signal:AbortSignal.timeout(25000),cache:'no-store',headers:{accept,'user-agent':'TahoeSignalAudit/1.0 (https://huckfinn.ai/tahoe)','cache-control':'no-cache'}});
+   const receipt={url,accept,status:r.status,date:r.headers.get('date'),lastModified:r.headers.get('last-modified'),age:r.headers.get('age'),contentType:r.headers.get('content-type')};
+   return {data:r.ok?await r.json():null,receipt};
+  }catch{return {data:null,receipt:{url,accept,state:'transport-or-parse-error'}}}
  }
  const started=clock();
  const [appReads,rawReads]=await Promise.all([
   Promise.all(bands.map(band=>read(origin+endpoints[band]))),
-  limited(urls,4,read)
+  limited(urls,4,url=>read(url))
  ]);
- const checkedAt=clock();
- const app=new Map(bands.map((b,i)=>[b,appReads[i]]));
+ const firstCheck=clock();
+ const app=new Map(bands.map((b,i)=>[b,appReads[i].data]));
  const sources=new Map(urls.map((url,i)=>[url,rawReads[i]]));
- const targets=points.map(point=>{
-  const feed=app.get(point.band);
-  const reports=list(feed?.reports).filter(r=>r?.id===point.id);
-  const age=parse(feed?.retrievedAt);
-  if(feed?.band!==point.band||reports.length!==1||!Number.isFinite(age)||age>checkedAt+60000||checkedAt-age>15*60000)
-   return {id:point.id,band:point.band,grid:gridId(point),state:'app-source-unverified'};
-  return compareGrid(point,reports[0],sources.get(gridURL(point)),checkedAt);
+ const appReport=(point,checkedAt)=>{
+  const feed=app.get(point.band),reports=list(feed?.reports).filter(r=>r?.id===point.id),age=parse(feed?.retrievedAt);
+  return feed?.band===point.band&&reports.length===1&&Number.isFinite(age)&&age<=checkedAt+60000&&checkedAt-age<=15*60000?reports[0]:null;
+ };
+ const initial=points.map(point=>{
+  const report=appReport(point,firstCheck);
+  return report?compareGrid(point,report,sources.get(gridURL(point)).data,firstCheck):{id:point.id,band:point.band,grid:gridId(point),state:'app-source-unverified'};
+ });
+ // The NWS endpoint can serve older cached representations for a negotiated
+ // Accept header. Revalidate once in the documented explicit GeoJSON format,
+ // only where a valid source issue is older than the app issue. Do not retry
+ // access refusals or replace a newer official issue with an older one.
+ const retryUrls=[...new Set(points.flatMap((point,i)=>initial[i].state==='different-issue'&&parse(initial[i].sourceIssue)<parse(initial[i].appIssue)?[gridURL(point)]:[]))];
+ const retryReads=await limited(retryUrls,4,url=>read(url,true)),retry=new Map(retryUrls.map((url,i)=>[url,retryReads[i]])),checkedAt=clock();
+ const targets=points.map((point,i)=>{
+  const a=initial[i],url=gridURL(point),first=sources.get(url),r=retry.get(url),report=appReport(point,checkedAt);
+  const result={...a,sourceReceipt:first.receipt};
+  if(!r)return result;
+  const second=report?compareGrid(point,report,r.data,checkedAt):{...a,state:'app-source-unverified'};
+  // If a shared cell was re-read for another named target, a same-issue
+  // contradictory second representation must invalidate even a first pass.
+  if(a.state==='matched-source'&&second.state==='matched-source')return {...result,revalidation:{state:second.state,sourceIssue:second.sourceIssue,receipt:r.receipt}};
+  if(a.state==='matched-source'&&((second.sourceIssue===a.appIssue&&second.state!=='matched-source')||second.state==='app-source-unverified'||second.state==='stale-or-unavailable'))return {...second,initialState:a.state,initialSourceIssue:a.sourceIssue,sourceReceipt:first.receipt,revalidation:{state:second.state,sourceIssue:second.sourceIssue,receipt:r.receipt}};
+  if(a.state==='matched-source'&&second.state==='different-issue'&&parse(second.sourceIssue)>parse(a.appIssue))return {...second,initialState:a.state,initialSourceIssue:a.sourceIssue,sourceReceipt:first.receipt,revalidation:{state:second.state,sourceIssue:second.sourceIssue,receipt:r.receipt}};
+  const eligible=a.state==='different-issue'&&parse(a.sourceIssue)<parse(a.appIssue);
+  return {...(eligible&&second.state!=='source-unavailable'&&!(second.state==='different-issue'&&parse(second.sourceIssue)<parse(a.sourceIssue))?second:a),initialState:a.state,initialSourceIssue:a.sourceIssue,sourceReceipt:first.receipt,revalidation:{state:second.state,sourceIssue:second.sourceIssue,receipt:r.receipt}};
  });
  const matched=targets.filter(t=>t.state==='matched-source').length;
  return {status:matched===points.length?'grid-source-agreement-verified':'grid-source-agreement-incomplete',
-  scope:'Exact NWS quantitative forecast intervals and numeric sums only; not measured snowfall, forecast skill, road access or UI.',
-  startedAt:stamp(started),checkedAt:stamp(checkedAt),matched,total:points.length,independentGridRequests:urls.length,targets};
+  scope:'Exact NWS quantitative forecast intervals and numeric sums only; not measured snowfall, forecast skill, road access or UI. At most one explicit GeoJSON revalidation for an older independently retrieved issue; both receipts preserved.',
+  startedAt:stamp(started),checkedAt:stamp(checkedAt),matched,total:points.length,independentGridRequests:urls.length+retryUrls.length,initialGridRequests:urls.length,revalidationRequests:retryUrls.length,targets};
 }
+
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
  try{const r=await checkLiveGridAgreement();console.log(JSON.stringify(r));if(r.status!=='grid-source-agreement-verified')process.exitCode=1}
  catch{console.error('Independent NWS grid audit unavailable');process.exitCode=1}

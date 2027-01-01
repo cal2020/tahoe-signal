@@ -96,6 +96,31 @@ function stormAlertSource(p,fallback){
  if(/^urn:oid:[\w.-]+$/.test(id))return 'https://api.weather.gov/alerts/'+id;
  return /^https:\/\/api\.weather\.gov\/alerts\/[\w:.-]+$/.test(id)?id:fallback;
 }
+// Keep the exact original published warning outlook separate from numerical
+// point-grid totals. A warning covers an area and may include more than one
+// hazard; it cannot establish a particular resort's accumulation to date.
+export function originalWarningOutlook(p,event){
+ const source=stormAlertSource(p,null),sent=stormDate(p?.sent),start=stormDate(p?.onset),end=stormDate(p?.ends);
+ if(p?.status!=='Actual'||p.messageType!=='Alert'||p.event!==event||!stormSnowEvent.test(event)||!source||!/^https:\/\/api\.weather\.gov\/alerts\/urn:oid:[\w.-]+$/.test(source)||!sent||!start||!end||Date.parse(end)<=Date.parse(start)||Date.parse(sent)>=Date.parse(end))return null;
+ const area=typeof p.areaDesc==='string'?p.areaDesc.replace(/\s+/g,' ').trim():'';
+ if(!area||area.length>1600||typeof p.description!=='string'||p.description.length>12000)return null;
+ const whatSections=[...p.description.matchAll(/(?:^|\n)\s*\*\s*WHAT\s*(?:\.{3}|:)\s*([\s\S]*?)(?=\n\s*\*\s*[A-Z][A-Z ]+\s*(?:\.{3}|:)|$)/gi)];
+ if(whatSections.length!==1)return null;
+ const full=whatSections[0][1].replace(/\s+/g,' ').trim();
+ if(!full||full.length>1800)return null;
+ // Some NWS alert text has separate advisory and warning clauses. Only
+ // isolate a uniquely named clause. Keep entire WHAT when no hazard-specific
+ // labels exist; never attach an advisory amount to a blizzard by guessing.
+ const labels=[...full.matchAll(/\bFor the ((?:Winter Storm|Winter Weather|Blizzard|Snow Squall|Heavy Snow|Lake Effect Snow|Ice Storm|Freezing Rain|High Wind) (?:Warning|Advisory|Watch)),\s*/gi)];
+ let what=full,scope='full-what-section';
+ if(labels.length){const exact=labels.map((x,i)=>({x,i})).filter(({x})=>x[1].toLowerCase()===event.toLowerCase());if(exact.length!==1)return null;
+  const {x,i}=exact[0];what=full.slice(x.index+x[0].length,labels[i+1]?.index??full.length).trim();scope='named-event-clause';}
+ if(!what||what.length>1500)return null;
+ return {source,event,sent,start,end,area,what,scope,preOnset:Date.parse(sent)<=Date.parse(start)};
+}
+function originalWarningIdentity(p,historySource){
+ return JSON.stringify([stormAlertSource(p,historySource),stormDate(p.sent),stormDate(p.onset),stormDate(p.ends),p.status||null,p.messageType||null,p.areaDesc||null,p.description||null]);
+}
 async function stormAlerts(s,fetchJSON,now){
  const point=s.lat+','+s.lon;
  const alertsSource='https://api.weather.gov/alerts/active?point='+point;
@@ -126,12 +151,15 @@ async function stormAlerts(s,fetchJSON,now){
    alert.startVerified=startVerified;
    const entry={event:alert.event,start:onset,end,source,sent,rank,startVerified,expires,
     id:vtec?.code||[s.id,alert.event,onset].join(':'),originalEnd:startVerified&&(vtec?vtec.action==='NEW':p.messageType==='Alert')?end:null};
-   if(entry.originalEnd)Object.assign(entry,{originalStart:onset,originalSent:sent,originalSource:source});
+   if(entry.originalEnd)Object.assign(entry,{originalStart:onset,originalSent:sent,originalSource:source,originalOutlook:originalWarningOutlook(p,entry.event)});
    // Overlapping advisory, watch and warning forecasts are separate histories.
    // Prefer the newest CAP revision of the same operational event.
    const ix=result.events.findIndex(e=>e.id===entry.id);
    if(ix===-1)result.events.push(entry);
    else if(entry.sent>result.events[ix].sent)result.events[ix]=entry;
+   else if(entry.sent===result.events[ix].sent&&(entry.originalEnd||result.events[ix].originalEnd)&&JSON.stringify([entry.originalSource,entry.originalStart,entry.originalEnd,entry.originalOutlook])!==JSON.stringify([result.events[ix].originalSource,result.events[ix].originalStart,result.events[ix].originalEnd,result.events[ix].originalOutlook])){
+    const disputed=result.events[ix];Object.assign(disputed,{originalConflict:true,originalEnd:null,originalStart:null,originalSource:null,originalSent:null,originalOutlook:null});
+   }
   }
  }catch{return {...result,alertsUnavailable:true}}
  result.events.sort((a,b)=>b.rank-a.rank||b.sent.localeCompare(a.sent));
@@ -139,22 +167,27 @@ async function stormAlerts(s,fetchJSON,now){
  for(const e of result.events)delete e.rank;
  // Recover the original window for all continuations with one point-scoped
  // lookup. Never infer the start from an effective time or from another zone.
- const pending=result.events.filter(e=>!e.originalEnd&&/^[A-Z]{4}\.[A-Z]{2}\.[A-Z]\.\d{4}$/.test(e.id));
+ const pending=result.events.filter(e=>!e.originalEnd&&!e.originalConflict&&/^[A-Z]{4}\.[A-Z]{2}\.[A-Z]\.\d{4}$/.test(e.id));
  if(pending.length){
   const historySource='https://api.weather.gov/alerts?point='+point+'&limit=40';
   try{
    const prior=await fetchJSON(historySource);
    for(const current of pending){
-    const origin=prior.features.map(x=>x.properties).find(p=>{
+    const candidates=prior.features.map(x=>x.properties).filter(p=>{
      const m=stormIdentity(p);
-     return m?.code===current.id&&m.action==='NEW'&&(!p.status||p.status==='Actual')&&
+     return m?.code===current.id&&m.action==='NEW'&&p.status==='Actual'&&p.messageType==='Alert'&&
       p.event===current.event&&nwsRangeTime(p.sent)<=Date.parse(current.sent)&&nwsRangeTime(p.onset)<nwsRangeTime(p.ends);
     });
-    if(!origin)continue;
+    // Identical retransmissions count once, conflicting NEW bulletins do not
+    // authorize selecting a convenient original issue or snowfall outlook.
+    const distinct=new Map(candidates.map(p=>[originalWarningIdentity(p,historySource),p]));
+    if(distinct.size!==1){if(distinct.size>1)current.originalConflict=true;continue;}
+    const origin=[...distinct.values()][0];
     current.originalStart=stormDate(origin.onset);
     current.originalEnd=stormDate(origin.ends);
     current.originalSent=stormDate(origin.sent);
     current.originalSource=stormAlertSource(origin,historySource);
+    current.originalOutlook=originalWarningOutlook(origin,current.event);
     if(!current.startVerified&&Date.parse(origin.onset)<=Date.parse(current.start)){
      current.start=current.originalStart;
      current.startVerified=true;

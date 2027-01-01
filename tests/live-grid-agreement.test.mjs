@@ -73,3 +73,25 @@ test('three public forecast reads and distinct direct official grid calls verify
  const missing=await checkLiveGridAgreement({...options,fetcher:async (url,opt)=>url===source(point)?new Response(null,{status:503}):fetcher(url,opt)});
  assert.equal(missing.status,'grid-source-agreement-incomplete');assert.ok(missing.matched<18);
 });
+test('older cached grid responses revalidate once through explicit GeoJSON, retaining both source receipts',async()=>{
+ const bands=['base','mid','upper'],points=bands.flatMap(forecastPoints),calls=[];
+ const fetcher=async(url,opt)=>{
+  calls.push([url,opt.headers.accept]);
+  if(url.startsWith('https://fixture.test/')){
+   const band=url.endsWith('storm-brief')?'upper':url.split('-').at(-1);
+   return Response.json({band,retrievedAt:new Date(now).toISOString(),reports:forecastPoints(band).map(p=>pair(p).app)});
+  }
+  const p=points.find(p=>source(p)===url),raw=pair(p).raw;
+  if(opt.headers.accept!=='application/geo+json')raw.properties.updateTime='2026-12-31T13:00:00Z';
+  return Response.json(raw,{headers:{date:new Date(now).toUTCString()}});
+ };
+ const r=await checkLiveGridAgreement({fetcher,origin:'https://fixture.test',clock:()=>now});
+ assert.equal(r.matched,18);assert.equal(r.revalidationRequests,r.initialGridRequests);
+ assert.equal(r.independentGridRequests,2*r.initialGridRequests);
+ assert.ok(r.targets.every(t=>t.initialState==='different-issue'&&t.revalidation.state==='matched-source'&&t.sourceReceipt.date&&t.revalidation.receipt.accept==='application/geo+json'));
+ const partial=await checkLiveGridAgreement({fetcher:async(url,opt)=>{
+  if(url===source(point)&&opt.headers.accept==='application/geo+json')return new Response(null,{status:403});
+  return fetcher(url,opt);
+ },origin:'https://fixture.test',clock:()=>now});
+ assert.ok(partial.matched<18);assert.equal(partial.targets.find(t=>t.id===point.id&&t.band===point.band).revalidation.receipt.status,403);
+});

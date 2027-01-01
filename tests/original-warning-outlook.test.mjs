@@ -1,0 +1,60 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {originalWarningOutlook,fetchStormBrief} from '../worker/storms.js';
+import {page} from './page-harness.mjs';
+const base=Date.parse('2026-12-29T12:00:00Z'),at=h=>new Date(base+h*3600000).toISOString(),event='Blizzard Warning';
+const original={id:'urn:oid:1.2.3.4.1',status:'Actual',messageType:'Alert',event,sent:at(-24),onset:at(0),ends:at(72),expires:at(30),areaDesc:'Example   Sierra Area',description:'* WHAT...For the Winter Weather Advisory, up to 3 inches. For the Blizzard\nWarning, 2 to 5 feet below 7000 ft and <6 feet> above.\n\n* WHERE...Example Sierra Area.',parameters:{VTEC:['/O.NEW.KREV.BZ.W.0001.261229T1200Z-270101T1200Z/']}};
+const active={...original,id:'urn:oid:1.2.3.4.2',messageType:'Update',sent:at(3),onset:at(3),ends:at(72),parameters:{VTEC:['/O.CON.KREV.BZ.W.0001.000000T0000Z-270101T1200Z/']}};
+const expected={source:'https://api.weather.gov/alerts/'+original.id,event,sent:at(-24),start:at(0),end:at(72),area:'Example Sierra Area',what:'2 to 5 feet below 7000 ft and <6 feet> above.',scope:'named-event-clause',preOnset:true};
+const features=(...ps)=>({features:ps.map(properties=>({properties}))});
+function fetcher(history=[original],act=[active]){return async url=>{
+ if(url.includes('/alerts/active?'))return features(...act);
+ if(url.includes('/alerts?'))return features(...history);
+ if(url.includes('/gridpoints/'))return {properties:{updateTime:at(0),elevation:{unitCode:'wmoUnit:m',value:2500},snowfallAmount:{uom:'wmoUnit:mm',values:[{validTime:at(0)+'/PT6H',value:25.4}]}}};
+ throw Error('unavailable');
+}}
+test('original official warning separates named advisory and warning clauses with exact source and original times',()=>{
+ assert.deepEqual(originalWarningOutlook(original,event),expected);
+ assert.deepEqual(originalWarningOutlook({...original,id:expected.source,sent:at(2)},event),{...expected,sent:at(2),preOnset:false});
+ assert.equal(originalWarningOutlook({...original,description:'* WHAT...Heavy snow.\n* WHERE...Sierra.'},event).scope,'full-what-section');
+ for(const changes of [{status:'Test'},{status:undefined},{messageType:'Update'},{id:'https://example.test/alert'},{id:'https://api.weather.gov/alerts/active'},{areaDesc:''},{description:'No WHAT section'},{description:'* WHAT...For the Winter Weather Advisory, 6 inches.'},{description:'* WHAT...For the Blizzard Warning, 2 feet. For the Blizzard Warning, 6 feet.'},{description:'* WHAT...Snow.\n* WHAT...Rain.'},{sent:at(73)}])assert.equal(originalWarningOutlook({...original,...changes},event),null);
+});
+test('continued event retains the point-matched original, deduplicates repeats, and withholds competing NEW alerts',async()=>{
+ const b=await fetchStormBrief(fetcher([original,original]),base+4*3600000);
+ assert.equal(b.reports.length,6);
+ for(const r of b.reports){assert.deepEqual(r.event.originalOutlook,expected);assert.equal(r.event.originalSent,expected.sent);assert.equal(r.event.originalStart,expected.start);assert.equal(r.full.inches,null);}
+ const c=await fetchStormBrief(fetcher([original,{...original,description:original.description.replace('2 to 5','5 to 6')}]),base+4*3600000);
+ for(const r of c.reports){assert.equal(r.event.originalConflict,true);assert.equal(r.event.originalOutlook,undefined);assert.equal(r.event.originalEnd,null);}
+ const d=await fetchStormBrief(fetcher([], [original,{...original,description:original.description.replace('2 to 5','5 to 6')}]),base+4*3600000);
+ assert.ok(d.reports.every(r=>r.event.originalConflict&&r.event.originalOutlook===null));
+});
+test('weather table groups duplicate regional warning, escapes its content, and does not present it as exact resort amounts',async()=>{
+ const b=await fetchStormBrief(fetcher(),base+4*3600000);
+ const a=page({now:at(4)});await a.settle();
+ a.run('wxState.data='+JSON.stringify(b));
+ const html=a.run('wxForecastTable(false)');
+ assert.match(html,/Original regional snow outlooks/);
+ assert.match(html,/2 to 5 feet below 7000 ft and &lt;6 feet&gt; above/);
+ assert.doesNotMatch(html,/up to 3 inches/);
+ assert.equal((html.match(/Exact original NWS warning/g)||[]).length,1);
+ assert.match(html,/Pre-storm issue unavailable/);
+ assert.match(html,/not individual resort forecasts/);
+ assert.doesNotMatch(a.run('wxForecastTable(true)'),/Original regional snow outlooks/);
+ a.run('wxState.data.reports[0].event.originalOutlook.what="conflict"');
+ assert.match(a.run('wxForecastTable(false)'),/Conflicting original warning text withheld/);
+ assert.doesNotMatch(a.run('wxForecastTable(false)'),/Exact original NWS warning/);
+});
+test('independent source audit confirms original alert IDs and clauses, not an arbitrary warning',async()=>{
+ const {compareOriginalWarning,checkOriginalWarnings}=await import('../scripts/live-original-warning-agreement.mjs');
+ const {forecastPoints}=await import('../worker/forecast-history.js');
+ const e={event,originalSource:expected.source,originalStart:expected.start,originalEnd:expected.end,originalSent:expected.sent,originalOutlook:expected};
+ assert.equal(compareOriginalWarning(e,{properties:original}),'matched-original-regional-warning');
+ assert.equal(compareOriginalWarning({...e,originalOutlook:{...expected,what:'3 inches'}},{properties:original}),'text-mismatch');
+ assert.equal(compareOriginalWarning(e,{properties:{...original,sent:at(0)}}),'identity-or-window-mismatch');
+ const r=await checkOriginalWarnings({origin:'https://fixture.test',clock:()=>base+4*3600000,fetcher:async url=>{
+  if(url===expected.source)return Response.json({properties:original});
+  const band=url.endsWith('storm-brief')?'upper':url.split('-').at(-1);
+  return Response.json({band,retrievedAt:at(4),reports:forecastPoints(band).map(p=>({...p,event:e}))});
+ }});
+ assert.equal(r.matched,18);assert.equal(r.independentAlertRequests,1);
+});

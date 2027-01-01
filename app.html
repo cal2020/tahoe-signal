@@ -301,6 +301,7 @@ html{scroll-padding-top:145px}
 .wx-section,.wx-regional,.more-list>*{border:1px solid #d8e2d7;border-radius:13px;background:#fff;padding:clamp(14px,2vw,23px);min-width:0}
 .wx-section,.wx-regional,#stormTimeline{margin:0 0 18px}.wx-section h2,.wx-regional h2{font:750 1.23rem/1.3 Manrope,sans-serif;letter-spacing:-.035em;margin:0}
 .wx-head>span,.wx-note,.wx-section small,.wx-regional small,.wx-foot,.wx-point{font-size:.84rem;line-height:1.48;color:#52635c}.wx-head>span{font-size:.88rem}.wx-head{gap:8px}.wx-note{margin:10px 0 0}.wx-head+.wx-scroll{margin-top:14px}
+.wx-original-outlooks{border-bottom:1px solid #d8e2d7;padding:0 0 14px;margin:0 0 16px}.wx-original-warning{border-top:1px solid #e5ece4;margin-top:8px}.wx-original-warning p{margin:6px 0;overflow-wrap:anywhere}.wx-original-warning summary{color:#235b43}
 .wx-section summary,.wx-regional summary{font-weight:700;cursor:pointer;padding-block:8px;font-size:1rem;line-height:1.4}.wx-section p,.wx-regional p{line-height:1.55}.wx-section a,.wx-regional a{color:#235b43;text-underline-offset:3px}
 .wx-scroll{overflow-x:auto;max-width:100%;overscroll-behavior-inline:contain}
 .wx-table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums;text-align:left;line-height:1.35;font-size:.94rem}
@@ -6191,7 +6192,7 @@ function wxRecord(data){
   const event=r.event,full=r.full,key=wxGridKey(r);
   const windows=[full,r.fullComplete,r.remaining,r.remainingComplete,r.next24,r.complete24,r.days2to7,r.nextStorm,r.afterAlert,...(r.dailyWindows||[]),...(r.events?.find(t=>t.event?.id===event?.id)?.originalPrefixes||[])].filter(wxNumber).filter((w,i,a)=>a.findIndex(u=>wxSame(u,w)&&u.inches===w.inches)===i).map(({start,end,inches})=>({start,end,inches,capturedAt:data.retrievedAt||new Date(Date.now()).toISOString()}));
   if(!windows.length)continue;
-  const first=event?.id&&event.startVerified&&(!r.band||event.originalStart&&event.originalEnd)&&wxNumber(full)&&wxSame(full,event)&&Date.parse(r.issuedAt)<=Date.parse(event.start)&&(!event.originalEnd||Date.parse(event.originalEnd)===Date.parse(event.end))&&(!event.originalStart||Date.parse(event.originalStart)===Date.parse(event.start));
+  const first=event?.id&&!event.originalConflict&&event.startVerified&&(!r.band||event.originalStart&&event.originalEnd)&&wxNumber(full)&&wxSame(full,event)&&Date.parse(r.issuedAt)<=Date.parse(event.start)&&(!event.originalEnd||Date.parse(event.originalEnd)===Date.parse(event.end))&&(!event.originalStart||Date.parse(event.originalStart)===Date.parse(event.start));
   const entry={id:r.id,key,issue:r.issuedAt,eventId:event?.id||null,start:event?.startVerified?event.start:null,end:event?.end||null,windows,original:first?{start:full.start,end:full.end,inches:full.inches}:null};
   const existing=store.find(x=>x.key===key&&x.id===r.id&&x.issue===r.issuedAt&&x.eventId===entry.eventId);
   if(existing){for(const w of windows)if(!existing.windows.some(y=>wxSame(y,w)&&y.inches===w.inches))existing.windows.push(w);if(!existing.original&&entry.original)existing.original=entry.original}
@@ -6232,7 +6233,7 @@ function wxPrevious(r,w){
  return {issue:prior.issue,value:priorValue,diff:d};
 }
 function wxOriginal(r){
- if(!r?.event?.id||r.event.startVerified!==true)return null;
+ if(!r?.event?.id||r.event.originalConflict||r.event.startVerified!==true)return null;
  const entries=wxEntries(r);
  const original=entries.filter(x=>x.id===r.id&&x.key===wxGridKey(r)&&x.eventId===r.event.id&&wxNumber(x.original)&&Date.parse(x.issue)<=Date.parse(x.original.start)&&Date.parse(x.original.start)===Date.parse(r.event.originalStart||r.event.start)&&Date.parse(x.original.end)===Date.parse(r.event.originalEnd||r.event.end)).at(-1)||null;
  if(!original)return null;
@@ -6466,6 +6467,25 @@ function wxRemaining(c){
  if(Date.parse(part.end)<Date.parse(e.end))omitted.push(wxPeriod({start:part.end,end:e.end}));
  return wxSmall('Partial window')+wxWindowCell(r,part)+ends+(omitted.length?wxSmall('Not included · '+omitted.join(' and ')):'');
 }
+// Original official alert text is historical regional context, never a
+// substitute for a missing resort-grid forecast or a comparable observation.
+function wxOriginalWarningEntry(r){
+ const e=r?.event,o=e?.originalOutlook;
+ if(e?.originalConflict||!o||o.event!==e.event||o.source!==e.originalSource||!/^https:\/\/api\.weather\.gov\/alerts\/urn:oid:[\w.-]+$/.test(o.source)||o.sent!==e.originalSent||o.start!==e.originalStart||o.end!==e.originalEnd||!(Date.parse(o.start)<Date.parse(o.end))||!Number.isFinite(Date.parse(o.sent))||o.preOnset!==(Date.parse(o.sent)<=Date.parse(o.start))||typeof o.what!=='string'||!o.what.trim()||o.what.length>1500||typeof o.area!=='string'||!o.area.trim()||o.area.length>1600||!['named-event-clause','full-what-section'].includes(o.scope))return null;
+ return o;
+}
+function wxOriginalWarningForecasts(){
+ const groups=new Map(),conflicts=new Set();
+ for(const [id,name] of wxPairs()){
+  const r=wxState.data?.reports?.find(r=>r.id===id),o=wxOriginalWarningEntry(r);if(!o)continue;
+  const key=o.source,prior=groups.get(key);if(prior&&JSON.stringify(prior.o)!==JSON.stringify(o)){conflicts.add(key);continue;}
+  if(prior)prior.names.push(name);else groups.set(key,{o,names:[name]});
+ }
+ for(const key of conflicts)groups.delete(key);
+ if(!groups.size&&!conflicts.size)return '';
+ const rows=[...groups.values()].map(({o,names})=>'<details class="wx-original-warning"><summary>'+esc(o.event)+' · '+esc(names.join(', '))+' · issued '+esc(wxTime(o.sent))+'</summary><p><strong>Original '+(o.scope==='named-event-clause'?'event outlook':'WHAT section (may include multiple hazards)')+'</strong> · '+esc(wxPeriod(o))+'</p><p>'+esc(o.what)+'</p>'+wxSmall('Area: '+o.area)+(!o.preOnset?wxSmall('Issued after the warning began; not a pre-storm estimate.'):'')+'<small><a target="_blank" rel="noopener" href="'+esc(o.source)+'">Exact original NWS warning (raw data)</a></small></details>').join('');
+ return '<div class="wx-original-outlooks"><h3>Original regional snow outlooks</h3><p class="wx-note">Original NWS warning text for the broader area and elevation bands. These are not individual resort forecasts, snowfall measurements, or expected-to-date amounts. The original resort-grid totals below remain separate.</p>'+rows+(conflicts.size?wxSmall('Conflicting original warning text withheld.','wx-flag'):'')+'</div>';
+}
 function wxForecastTable(sequence){
  const head=sequence?['NWS forecast','First full 24h','Day 2','Days 3–7','Days 2–7 total']:['Resort · PT','Original full storm','Expected so far (original)','Measured storm','Remaining forecast','Next 24h','Days 3–7'];
  const rows=wxPairs().map(([id,name])=>{
@@ -6475,14 +6495,14 @@ function wxForecastTable(sequence){
   const exact=c.freshGrid&&wxNumber(r.next24),day=c.freshGrid?(exact?r.next24:r.complete24||r.dailyWindows?.[0]):null;
   const first=exact?wxWindowCell(r,day,'From check time'):wxSmall(c.freshGrid?'Exact 24h unavailable':'Forecast unavailable','wx-faded')+(wxNumber(day)?wxSmall('Next full period')+wxWindowCell(r,day):'');
   const value=w=>wxWindowCell(r,c.freshGrid?w:null);
-  const full=original?wxWindowCell(r,original.original,'First saved · '+wxTime(original.issue)+(original.shared?' · shared':' · this device'),false):wxSmall(event?'Pre-storm issue unavailable':r?.alertsUnavailable?'Warning feed unavailable':'No verified window');
+  const full=original?wxWindowCell(r,original.original,'First saved · '+wxTime(original.issue)+(original.shared?' · shared':' · this device'),false):wxSmall(event?.originalConflict?'Conflicting original alert issues':event?'Pre-storm issue unavailable':r?.alertsUnavailable?'Warning feed unavailable':'No verified window')+(wxOriginalWarningEntry(r)?wxSmall('Original regional outlook above · not a resort total'):'');
   const current=wxRemaining(c);
   const after=r?.afterAlert;
   const showAfter=c.freshGrid&&!r.alertsUnavailable&&Date.parse(event?.end)>Date.now()&&Date.parse(after?.start)>=Date.parse(event.end)&&Date.parse(after.end)>Date.parse(after.start);
   const following=showAfter?'<div><strong>After this alert</strong>'+wxWindowCell(r,after,Date.parse(after.start)>Date.parse(event.end)?'First full interval onward':'Through the end of the forecast')+'</div>':'';
   return [base,full,wxExpectedSoFar(c,original),wxStormReport(c),current,first,value(r?.nextStorm)+following,wxRanges(r,c.freshGrid)];
  });
- return (sequence?'':wxSharedWarning())+wxTable([...head,'NWS ranges by period'],rows,sequence?'wx-grid wx-periods wx-sequence':'wx-grid wx-periods')+'<p class="wx-note">'+(sequence?'The first full day starts at the next full forecast period.':'The original is the earliest complete pre-storm forecast saved for that NWS alert window. Shared records survive clearing this browser. Expected so far uses only complete archived intervals from that original issue, ending at or before the resort report time (or check time if no report). Resort totals may use different stations and windows; no forecast error is calculated unless those match. Remaining and next 24h can overlap. Partial windows include only complete forecast intervals. Days 3–7 and the period after this alert can overlap. Do not add them. Alert end is not a forecast of when snow stops.')+' Amounts are in inches.</p>';
+ return (sequence?'':wxOriginalWarningForecasts()+wxSharedWarning())+wxTable([...head,'NWS ranges by period'],rows,sequence?'wx-grid wx-periods wx-sequence':'wx-grid wx-periods')+'<p class="wx-note">'+(sequence?'The first full day starts at the next full forecast period.':'The original is the earliest complete pre-storm forecast saved for that NWS alert window. Shared records survive clearing this browser. Expected so far uses only complete archived intervals from that original issue, ending at or before the resort report time (or check time if no report). Resort totals may use different stations and windows; no forecast error is calculated unless those match. Remaining and next 24h can overlap. Partial windows include only complete forecast intervals. Days 3–7 and the period after this alert can overlap. Do not add them. Alert end is not a forecast of when snow stops.')+' Amounts are in inches.</p>';
 }
 function wxEvidence(c,name){
  const {id,snow,lift,point,sensor,grid:r}=c;
