@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {createSharedResortReader,readResortReport} from '../worker/source-check.js';
+import {createSharedResortReader,readResortReport,resortResponseCache} from '../worker/source-check.js';
 import {fetchResortData,recordResortData,resortStatus,RESORTS,parseLiftFeed} from '../worker/resorts.js';
 import {fetchLiftTerrain} from '../worker/lift-terrain.js';
 import {database} from './database.mjs';
@@ -112,4 +112,16 @@ test('explicit successful refresh uses a five-second floor, coherent known rollb
  assert.equal((await run('https://example.test/other')).ok,false);assert.equal(deniedCalls,1);
  assert.deepEqual(await run(url,{refresh:true}),first);assert.equal(deniedCalls,1);
  n=when+1800000;await run(url,{repair:true});assert.equal(deniedCalls,2);
+});
+
+test('successful and invalid resort reports retain bounded HTTP cache evidence without retiming or exposing raw headers',async()=>{
+ const headers=new Headers({Date:new Date(when-400000).toUTCString(),Age:'450','Cache-Control':'public, max-age=600, s-maxage=900, must-revalidate, private-directive=secret','Vary':'Accept-Encoding, User-Agent, private-header','Last-Modified':new Date(when-3600000).toUTCString(),'X-Secret':'private-value'});
+ const responseCache=resortResponseCache(headers);
+ assert.deepEqual(responseCache,{responseDate:at(-400000),lastModified:at(-3600000),ageSeconds:450,maxAgeSeconds:600,sharedMaxAgeSeconds:900,mustRevalidate:true,vary:['accept-encoding','user-agent']});
+ let n=when,calls=0;const reader=createSharedResortReader(async()=>{calls++;return {text:body,responseCache:{...responseCache,private:'secret',vary:[...responseCache.vary,'private-header']}}},{now:()=>n});
+ const one=await readResortReport(()=>reader(url),text=>parseLiftFeed(text,'heavenly'));
+ n+=1000;const two=await readResortReport(()=>reader(url),()=>{throw Error('invalid')});
+ assert.equal(calls,1);assert.equal(one.observedAt,at(0));assert.equal(two.check.checkedAt,at(0));assert.deepEqual(one.check.responseCache,responseCache);assert.deepEqual(two.check.responseCache,responseCache);
+ assert.doesNotMatch(JSON.stringify([one.check,two.check]),/secret|private-header|private-value/);
+ assert.equal(resortResponseCache(new Headers({Age:'-1','Cache-Control':'max-age=-5','Vary':'private-header'})),null);
 });

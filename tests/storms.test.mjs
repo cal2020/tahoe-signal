@@ -251,3 +251,32 @@ test('regional discussion retains qualified travel lull and later storm outlook 
   assert.match(d.later[0],office==='REV'?/Sunday morning/:office==='STO'?/60 to 80 percent/:/another system Sunday/);
  }
 });
+
+test('point warning transient reply gets one exact fresh read; access denial and invalid listing do not retry or create clearance',async()=>{
+ const {SNOW_FORECAST_GRIDS}=await import('../worker/observations.js'),locations=[SNOW_FORECAST_GRIDS[0]];
+ for(const mode of ['recover','denied','invalid','timeout']){
+  const calls=[];let deniedFollowup=0;
+  const fetcher=async (url,refresh)=>{
+   if(url.includes('/alerts/active?point=')){
+    calls.push({url,refresh});
+    if(mode==='recover'&&calls.length===1)throw Error('Source returned 503');
+    if(mode==='denied')throw Error('Source returned 403');
+    if(mode==='invalid')return {unexpected:[]};
+    if(mode==='timeout')throw Object.assign(Error('timed out'),{name:'TimeoutError'});
+    return sample(url);
+   }
+   if(mode==='denied'&&(url.includes('/points/')||url.includes('/alerts/active?zone=')))deniedFollowup++;
+   return sample(url);
+  };
+  const r=(await fetchStormBrief(fetcher,base+7*hour,locations,false)).reports[0];
+  assert.equal(calls.length,mode==='recover'||mode==='timeout'?2:1);
+  if(calls.length===2){assert.equal(calls[0].url,calls[1].url);assert.equal(calls[1].refresh,true);}
+  if(mode==='recover'){
+   assert.equal(r.alertsUnavailable,false);assert.equal(r.warningCheck.point.state,'read');assert.deepEqual(r.warningCheck.point.attempts,[{state:'unavailable',transportFailure:'http-status',httpStatus:503},{state:'read'}]);
+  }else{
+   assert.equal(r.alertsUnavailable,true);assert.equal(r.event,null);assert.ok(r.warningCheck.reasons.includes('point-listing-unverified'));
+   if(mode==='denied'){assert.ok(r.warningCheck.reasons.includes('active-warning-access-refused'));assert.equal(deniedFollowup,0);}
+   if(mode==='invalid')assert.equal(r.warningCheck.point.state,'invalid-listing');
+  }
+ }
+});

@@ -105,6 +105,22 @@ function listIssues(expected,found,kind){
  for(const a of actual)if(!seen.has(String(a.id)))issues.push({kind,id:a.id,state:'extra-app-record'});
  return issues;
 }
+// Independent cache-envelope checks: never interpret HTTP Date/Age as
+// the operation publication clock. Unknown or arbitrary headers stay absent.
+function cacheEnvelope(raw){
+ const out={};
+ for(const k of ['responseDate','lastModified'])if(typeof raw?.[k]==='string'&&Number.isFinite(Date.parse(raw[k])))out[k]=new Date(Date.parse(raw[k])).toISOString();
+ for(const k of ['ageSeconds','maxAgeSeconds','sharedMaxAgeSeconds'])if(Number.isSafeInteger(raw?.[k])&&raw[k]>=0&&raw[k]<=315360000)out[k]=raw[k];
+ for(const k of ['noCache','noStore','mustRevalidate'])if(raw?.[k]===true)out[k]=true;
+ const vary=['accept','accept-encoding','accept-language','user-agent','*'].filter(k=>Array.isArray(raw?.vary)&&raw.vary.includes(k));if(vary.length)out.vary=vary;
+ return Object.keys(out).length?out:null;
+}
+function responseEnvelope(headers){
+ const h=name=>headers?.get?.(name)??null,parts=(h('cache-control')||'').split(',').map(s=>s.trim().toLowerCase());
+ const integer=s=>typeof s==='string'&&/^\d{1,10}$/.test(s.trim())?Number(s):null;
+ const age=k=>integer(parts.find(s=>s.startsWith(k+'='))?.split('=')[1]?.replace(/^"|"$/g,''));
+ return cacheEnvelope({responseDate:h('date'),lastModified:h('last-modified'),ageSeconds:integer(h('age')),maxAgeSeconds:age('max-age'),sharedMaxAgeSeconds:age('s-maxage'),noCache:parts.includes('no-cache'),noStore:parts.includes('no-store'),mustRevalidate:parts.includes('must-revalidate'),vary:(h('vary')||'').split(',').map(s=>s.trim().toLowerCase())});
+}
 export function compareOperations(raw,app,now=Date.now()){
  const reports=asArray(app?.reports);
  const result=ids.map(id=>{
@@ -112,7 +128,8 @@ export function compareOperations(raw,app,now=Date.now()){
   const d=Object.hasOwn(vail,id)?vailRead(raw?.[id],id):id==='rose'?[xml,page].filter(Boolean).sort((a,b)=>Date.parse(b.at)-Date.parse(a.at))[0]:palRead(raw?.pal,id);
   const listed=reports.filter(x=>x.id===id),a=listed[0],sourceAt=d?.at??null,appAt=a?.issuedAt??null;
   const delta=Date.parse(appAt)-Date.parse(sourceAt),issueRelation=!Number.isFinite(delta)?'clock-unverified':delta>0?'independent-source-older':delta<0?'app-older':'same';
-  const common={id,sourceAt,appAt,appObservedAt:a?.observedAt??null,issueRelation,issueDifferenceMs:Number.isFinite(delta)?delta:null,sourceCurrent:!!d&&recent(d.at,now,7200000),appCurrent:!!a&&!a.stale&&!a.olderResponseAt&&recent(a.issuedAt,now,7200000)&&recent(a.observedAt,now,600000),...(a?.olderResponseAt?{olderResponseAt:a.olderResponseAt,newerIssuedAt:a.newerIssuedAt??null}:{}),...(id==='rose'&&a?.officialOperationSources?{appSourceChecks:a.officialOperationSources.map(({source,state,checkedAt,issuedAt,attempts,transportFailure,httpStatus})=>({source,state,checkedAt,issuedAt,attempts,transportFailure,httpStatus}))}:{})};
+  const appResponseCache=cacheEnvelope(a?.operationCheck?.responseCache);
+  const common={id,sourceAt,appAt,appObservedAt:a?.observedAt??null,...(appResponseCache?{appResponseCache}:{}),issueRelation,issueDifferenceMs:Number.isFinite(delta)?delta:null,sourceCurrent:!!d&&recent(d.at,now,7200000),appCurrent:!!a&&!a.stale&&!a.olderResponseAt&&recent(a.issuedAt,now,7200000)&&recent(a.observedAt,now,600000),...(a?.olderResponseAt?{olderResponseAt:a.olderResponseAt,newerIssuedAt:a.newerIssuedAt??null}:{}),...(id==='rose'&&a?.officialOperationSources?{appSourceChecks:a.officialOperationSources.map(({source,state,checkedAt,issuedAt,attempts,transportFailure,httpStatus})=>({source,state,checkedAt,issuedAt,attempts,transportFailure,httpStatus}))}:{})};
   if(!d)return {...common,state:'official-source-unavailable-or-invalid'};
   if(listed.length!==1||a.unavailable)return {...common,state:'app-report-missing-or-ambiguous'};
   if(a.source!==d.source)return {...common,state:'source-mismatch'};
@@ -153,9 +170,10 @@ export async function checkLiveOperationsAgreement({fetcher=fetch,origin=ROOT,cl
  let sourceReceipts=[];
  const read=async(url,label)=>{
   const receipt={label,startedAt:new Date(clock()).toISOString()};
-  try{const r=await fetcher(url,{signal:AbortSignal.timeout(25000),cache:'no-store',headers:{'user-agent':`TahoeSignalAudit/1.0 (${PUBLIC_ORIGIN})`,'cache-control':'no-cache'}});
-   if(!r.ok){sourceReceipts.push({...receipt,checkedAt:new Date(clock()).toISOString(),state:'source-unavailable',...(Number.isInteger(r.status)?{httpStatus:r.status}:{})});return null}
-   const body=await r.text();sourceReceipts.push({...receipt,checkedAt:new Date(clock()).toISOString(),state:'response-read'});return body;
+  try{const r=await fetcher(url,{signal:AbortSignal.timeout(25000),cache:'no-store',headers:{'user-agent':`TahoeSignalAudit/1.0 (${PUBLIC_ORIGIN})`,'cache-control':'no-cache','accept':label==='rose-xml'?'application/xml, text/xml, */*':label==='app-lift-terrain'?'application/json':'text/html'}});
+   const responseCache=responseEnvelope(r.headers);
+   if(!r.ok){sourceReceipts.push({...receipt,checkedAt:new Date(clock()).toISOString(),state:'source-unavailable',...(Number.isInteger(r.status)?{httpStatus:r.status}:{}),...(responseCache?{responseCache}:{})});return null}
+   const body=await r.text();sourceReceipts.push({...receipt,checkedAt:new Date(clock()).toISOString(),state:'response-read',...(responseCache?{responseCache}:{})});return body;
   }catch(e){sourceReceipts.push({...receipt,checkedAt:new Date(clock()).toISOString(),state:'source-unavailable',transportFailure:e?.name==='TimeoutError'?'timeout':e?.name==='AbortError'?'aborted':'network-error'});return null}
  };
  const parsed=s=>{try{return JSON.parse(s)}catch{return null}};

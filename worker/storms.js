@@ -1,3 +1,4 @@
+import {sourceTransportFailure} from './source-check.js';
 import {skiOutlookGrid} from './ski-outlook.js';
 import {verifiedPointZone} from './nws-point-receipts.js';
 import {avalancheScopeConflict} from './nws-alert-scope.js';
@@ -168,7 +169,27 @@ function unresolvedZoneSnow(history,zone,now){
 async function stormAlerts(s,fetchJSON,now,fetchText=null,lookupOriginal=null,lookupZone=null){
  const point=s.lat+','+s.lon;
  const alertsSource='https://api.weather.gov/alerts/active?point='+point;
- const result={alertsSource,alerts:[],events:[],alertsUnavailable:false,event:null};
+ const warningCheck={reasons:[]};let activeAccessRefused=false;
+ const result={alertsSource,alerts:[],events:[],alertsUnavailable:false,event:null,warningCheck};
+ const gap=reason=>{result.alertsUnavailable=true;if(!warningCheck.reasons.includes(reason))warningCheck.reasons.push(reason);};
+ // Retry only a transient server response or actual timeout, once, on the
+ // same public active-alert URL. No retry on invalid body, denial or rate limit.
+ const readActive=async(url,kind)=>{
+  const attempts=[];
+  for(let n=0;n<2;n++){
+   try{
+    const raw=await fetchJSON(url,n===1);
+    if(!Array.isArray(raw?.features)){attempts.push({state:'invalid-listing'});warningCheck[kind]={state:'invalid-listing',attempts};throw Error('Invalid active warning list')}
+    attempts.push({state:'read'});warningCheck[kind]={state:'read',attempts};return raw;
+   }catch(error){
+    if(warningCheck[kind]?.state==='invalid-listing')throw error;
+    const failure=sourceTransportFailure(error);attempts.push({state:'unavailable',...failure});
+    warningCheck[kind]={state:'unavailable',attempts};
+    if([401,403,429,451].includes(failure.httpStatus)){activeAccessRefused=true;gap('active-warning-access-refused');}
+    if(n===1||!([502,503,504,520].includes(failure.httpStatus)||failure.transportFailure==='timeout'))throw error;
+   }
+  }
+ };
  // An empty point response is not proof of no weather warning. Resolve the
  // exact official point zone and read its active list once. Only zone-based
  // snow alerts (no polygon) explicitly naming that zone may supplement the
@@ -178,22 +199,21 @@ async function stormAlerts(s,fetchJSON,now,fetchText=null,lookupOriginal=null,lo
   if(!lookupZone)return verifiedPointZone(await fetchJSON('https://api.weather.gov/points/'+point),s).zone;
   const mapping=await lookupZone(s);
   result.pointZoneMapping=mapping;
-  if(mapping.cached)result.alertsUnavailable=true;
+  if(mapping.cached)gap('cached-point-zone');
   return mapping.zone;
  };
  const activeSnow=p=>p&&p.status==='Actual'&&!/^(?:Cancel|Error|Ack)$/.test(p.messageType)&&stormSnowEvent.test(p.event)&&nwsRangeTime(p.sent)<=now+300000&&nwsRangeTime(p.expires)>now&&(!Number.isFinite(nwsRangeTime(p.ends))||nwsRangeTime(p.ends)>now);
- try{const data=await fetchJSON(alertsSource);if(!Array.isArray(data?.features))throw Error('Bad alerts response');features=data.features;pointOK=true}catch{result.alertsUnavailable=true}
- if(!features.some(f=>activeSnow(f?.properties))){
+ try{const data=await readActive(alertsSource,'point');features=data.features;pointOK=true}catch{gap('point-listing-unverified')}
+ if(!activeAccessRefused&&!features.some(f=>activeSnow(f?.properties))){
   const checkedAt=stormISO(now),pointSource='https://api.weather.gov/points/'+point;
   try{
    const z=await resolveZone();
    mappedZone=z;
-   const code=z.split('/').at(-1),source='https://api.weather.gov/alerts/active?zone='+code,raw=await fetchJSON(source);
-   if(!Array.isArray(raw?.features))throw Error('Invalid zone alerts');
+   const code=z.split('/').at(-1),source='https://api.weather.gov/alerts/active?zone='+code,raw=await readActive(source,'zone');
    const sameZone=f=>f?.geometry===null&&Array.isArray(f.properties?.affectedZones)&&f.properties.affectedZones.includes(z);
    const supplements=raw.features.filter(f=>activeSnow(f.properties)&&sameZone(f));
    const withheld=raw.features.some(f=>activeSnow(f.properties)&&!sameZone(f));
-   if(withheld)result.alertsUnavailable=true;
+   if(withheld)gap('zone-scope-unverified');
    result.zoneAlertCheck={source,pointSource,zone:z,checkedAt,state:supplements.length?'zone-snow-alert-found':withheld?'zone-scope-unverified':'no-zone-snow-alert-listed',pointState:pointOK?'no-active-point-snow-alert':'point-unavailable'};
    if(supplements.length){
     zone=z;zoneSource=source;
@@ -206,17 +226,17 @@ async function stormAlerts(s,fetchJSON,now,fetchText=null,lookupOriginal=null,lo
      zoneHistory=history.features.filter(sameZone).map(f=>f.properties);
      result.zoneAlertCheck.historySource=historySource;
      if(unresolved.length){
-      result.alertsUnavailable=true;
+      gap('zone-history-unresolved');
       result.zoneAlertCheck.state='zone-history-unresolved';
       result.priorSnowWarnings=unresolved;
      }else if(history.pagination?.next){
-      result.alertsUnavailable=true;result.zoneAlertCheck.state='zone-history-incomplete';
+      gap('zone-history-incomplete');result.zoneAlertCheck.state='zone-history-incomplete';
      }
     }catch{
-     result.alertsUnavailable=true;result.zoneAlertCheck.state='zone-history-unavailable';
+     gap('zone-history-unavailable');result.zoneAlertCheck.state='zone-history-unavailable';
     }
    }
-  }catch{result.alertsUnavailable=true;result.zoneAlertCheck={pointSource,checkedAt,...(mappedZone?{zone:mappedZone,source:'https://api.weather.gov/alerts/active?zone='+mappedZone.split('/').at(-1)}:{}),state:'zone-source-unverified',pointState:pointOK?'no-active-point-snow-alert':'point-unavailable'}}
+  }catch{gap(mappedZone?'zone-listing-unverified':'point-zone-unverified');result.zoneAlertCheck={pointSource,checkedAt,...(mappedZone?{zone:mappedZone,source:'https://api.weather.gov/alerts/active?zone='+mappedZone.split('/').at(-1)}:{}),state:'zone-source-unverified',pointState:pointOK?'no-active-point-snow-alert':'point-unavailable'}}
  }
  try{
   for(const feature of features){
@@ -224,13 +244,13 @@ async function stormAlerts(s,fetchJSON,now,fetchText=null,lookupOriginal=null,lo
    if(!p||p.status&&p.status!=='Actual'||/^(?:Cancel|Error|Ack)$/.test(p.messageType))continue;
    if(!/winter|snow|blizzard|ice storm|high wind|avalanche|freezing rain/i.test(p.event))continue;
    const sent=stormDate(p.sent),explicitOnset=stormDate(p.onset),onset=explicitOnset||stormDate(p.effective),expires=stormDate(p.expires),end=stormDate(p.ends);
-   if(!expires||!sent||Date.parse(sent)>now+300000){result.alertsUnavailable=true;continue}
+   if(!expires||!sent||Date.parse(sent)>now+300000){gap('warning-clock-unverified');continue}
    if(Date.parse(expires)<=now||end&&Date.parse(end)<=now)continue;
    const source=stormAlertSource(p,alertsSource);
    const alert={event:stormText(p.event,100),headline:stormText(p.headline,500),source,
     sent,onset,ends:end,expires,description:stormText(p.description,4000),area:stormText(p.areaDesc,500)};
    const conflict=avalancheScopeConflict(p);
-   if(conflict){alert.scopeConflict=conflict;result.alertsUnavailable=true}
+   if(conflict){alert.scopeConflict=conflict;gap('warning-scope-conflict')}
    result.alerts.push(alert);
    // Expiration of a bulletin is not necessarily the end of the weather event.
    if(!stormSnowEvent.test(alert.event)||!onset||!end||Date.parse(onset)>=Date.parse(end))continue;
@@ -258,13 +278,13 @@ async function stormAlerts(s,fetchJSON,now,fetchText=null,lookupOriginal=null,lo
     // Equal-time revisions with different hazard boundaries cannot support
     // a verified remaining window, even when a canonical source is present.
     if(JSON.stringify([entry.event,entry.start,entry.end,entry.expires,entry.source,entry.notice||null])!==JSON.stringify([disputed.event,disputed.start,disputed.end,disputed.expires,disputed.source,disputed.notice||null])){
-     Object.assign(disputed,{currentConflict:true,currentVerified:false});result.alertsUnavailable=true;
+     Object.assign(disputed,{currentConflict:true,currentVerified:false});gap('same-issue-warning-conflict');
     }
     if((entry.originalEnd||disputed.originalEnd)&&JSON.stringify([entry.originalSource,entry.originalStart,entry.originalEnd,entry.originalOutlook])!==JSON.stringify([disputed.originalSource,disputed.originalStart,disputed.originalEnd,disputed.originalOutlook]))
      Object.assign(disputed,{originalConflict:true,originalEnd:null,originalStart:null,originalSource:null,originalSent:null,originalOutlook:null});
    }
   }
- }catch{return {...result,alertsUnavailable:true}}
+ }catch{gap('warning-parse-unverified');return result}
  result.events.sort((a,b)=>b.rank-a.rank||b.sent.localeCompare(a.sent));
  result.event=result.events[0]||null;
  for(const e of result.events)delete e.rank;
@@ -307,6 +327,7 @@ async function stormAlerts(s,fetchJSON,now,fetchText=null,lookupOriginal=null,lo
    try{const parsed=parseWinterBulletin(await fetchText(winterBulletinURL(office)),office,code,now);if(parsed)return {...parsed,retrievalSource:winterBulletinURL(office)}}catch{}
    // The structured product endpoint can still work when the public HTML
    // host fails. Validate the product's own issue clock against the text.
+   if(activeAccessRefused)return null;
    const retrievalSource='https://api.weather.gov/products/types/WSW/locations/'+office+'/latest';
    try{
     const raw=await fetchJSON(retrievalSource),parsed=parseWinterBulletin(raw?.productText,office,code,now);
@@ -316,7 +337,7 @@ async function stormAlerts(s,fetchJSON,now,fetchText=null,lookupOriginal=null,lo
   const {current,prior}=selectWinterBulletins(products,[...features.map(f=>f.properties),...zoneHistory],now);
   result.textBulletinCheck={zone:code,checkedAt:stormISO(now),offices:products.filter(Boolean).map(p=>({office:p.office,issuedAt:p.issuedAt,source:winterBulletinURL(p.office),retrievalSource:p.retrievalSource})),state:current.length?'current-zone-bulletin':prior.length?'expired-zone-bulletin':'unverified'};
   if(current.length||prior.length){
-   result.alertsUnavailable=true;
+   gap(current.length?'text-warning-not-in-active-list':'expired-text-warning-context');
    // Continuation text may lack an original onset. The check time is only a
    // computation boundary for a remaining forecast, never a storm start.
    for(const p of current){

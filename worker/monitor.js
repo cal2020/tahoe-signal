@@ -1,3 +1,4 @@
+import {resortCacheReceipt} from './source-check.js';
 import {rwisReceipt} from './nevada-rwis.js';
 import {PATROL_ROUTES} from './nevada-patrol.js';
 import {retainCheckpointReceipts} from './road-policy.js';
@@ -383,6 +384,7 @@ async function recentMonitorChanges(db){
    if(!c||!['report-read','source-unavailable','report-invalid','configuration-unavailable','configuration-invalid','older-response','historical-or-undated','reused-receipt','shared-receipt'].includes(c.state))continue;
    const timestamp=v=>Number.isFinite(Date.parse(v))?new Date(Date.parse(v)).toISOString():null;
    resortSourceChecks[id]={state:c.state,checkedAt:timestamp(c.checkedAt),issuedAt:timestamp(c.issuedAt),observedAt:timestamp(c.observedAt),...(['http-status','timeout','aborted','network-error'].includes(c.transportFailure)?{transportFailure:c.transportFailure}:{}),...(Number.isInteger(c.httpStatus)&&c.httpStatus>=400&&c.httpStatus<=599?{httpStatus:c.httpStatus}:{}),...(c.retry?.attempts===2&&[502,503,504,520].includes(c.retry.initialHttpStatus)&&typeof c.retry.recovered==="boolean"?{retry:{attempts:2,initialHttpStatus:c.retry.initialHttpStatus,recovered:c.retry.recovered}}:{})};
+   const responseCache=resortCacheReceipt(c.responseCache);if(responseCache)resortSourceChecks[id].responseCache=responseCache;
    const rollback=resortRollbackReceipt(c.rollback);if(rollback)resortSourceChecks[id].rollback=rollback;
    if(!['report-read'].includes(c.state)&&!resortGaps.includes(id+':lifts'))resortGaps.push(id+':lifts');
   }

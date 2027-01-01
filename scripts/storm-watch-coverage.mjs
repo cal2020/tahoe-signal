@@ -48,6 +48,15 @@ export function stormWatchReceiptCoverage(body,now=Date.now()){
   return {id,snow,lift,terrain:lift.state==='reported'&&counts(lr?.trails)&&!lr.terrainDisputed&&!comparison?.terrainDisputed?'reported':'unverified',
    comparison:previousHour&&comparison?.snowComplete===true&&comparison?.liftComplete===true&&comparison?.terrainComplete===true&&snow.state==='reported'&&lift.state==='reported'?'compared':'unverified'};
  });
+ const warningReasons=['cached-point-zone','point-listing-unverified','active-warning-access-refused','zone-scope-unverified','zone-history-unresolved','zone-history-incomplete','zone-history-unavailable','zone-listing-unverified','point-zone-unverified','warning-clock-unverified','warning-scope-conflict','same-issue-warning-conflict','warning-parse-unverified','text-warning-not-in-active-list','expired-text-warning-context'];
+ const warningCheck=c=>{
+  if(!c||!Array.isArray(c.reasons))return null;
+  const attempt=k=>{
+   const x=c[k];
+   if(!x||!['read','unavailable','invalid-listing'].includes(x.state)||!Array.isArray(x.attempts)||x.attempts.length<1||x.attempts.length>2)return null;
+   return {state:x.state,attempts:x.attempts.map(a=>({state:['read','unavailable','invalid-listing'].includes(a?.state)?a.state:'unverified',...(['http-status','timeout','aborted','network-error'].includes(a?.transportFailure)?{transportFailure:a.transportFailure}:{}),...(Number.isInteger(a?.httpStatus)&&a.httpStatus>=400&&a.httpStatus<=599?{httpStatus:a.httpStatus}:{})}))};
+  };return {reasons:warningReasons.filter(k=>c.reasons.includes(k)),point:attempt('point'),zone:attempt('zone')};
+ };
  const forecasts=AREAS.flatMap(id=>BANDS.map(band=>{
   const {row,reason}=unique(f?.targets,x=>x?.id===id&&x?.band===band);
   const at=date(row?.checkedAt),issue=date(row?.issuedAt);
@@ -66,7 +75,7 @@ export function stormWatchReceiptCoverage(body,now=Date.now()){
   if(pointState==='ok'&&row?.pointState!==undefined&&(!pointIssue||Date.parse(pointIssue)>Date.parse(at)+5*60000||Date.parse(at)-Date.parse(pointIssue)>12*3600000))pointState='time-unverified';
   if(state==='ok'&&[gridState,warningState,pointState].some(s=>s!=='ok'))state='partial';
   const a=row?.rawGridArchive,p=forecastPoints(band).find(p=>p.id===id),rawGridArchive=gridState==='ok'&&clockValid&&a?.state==='retained'&&a.source==='https://api.weather.gov/gridpoints/'+p.office+'/'+p.x+','+p.y&&date(a.issue)===issue&&date(a.checkedAt)===at&&Number.isInteger(a.intervals)&&a.intervals>0&&Number.isInteger(a.numericIntervals)&&a.numericIntervals>0&&a.numericIntervals<=a.intervals?'retained':'unverified';
-  return {id,band,state,gridState,warningState,pointState,rawGridArchive,checkedAt:at,issuedAt:issue,pointIssuedAt:pointIssue,
+  return {id,band,state,gridState,warningState,pointState,rawGridArchive,checkedAt:at,issuedAt:issue,pointIssuedAt:pointIssue,warningCheck:warningCheck(row?.warningCheck),
    snowAlertState:!row||!clockValid?'unverified':currentSweepSnowAlerts(row,now).length?'published-alert':Array.isArray(row.snowAlerts)?'no-verified-alert':'not-recorded'};
  }));
  const discussions=OFFICES.map(office=>{

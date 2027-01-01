@@ -130,3 +130,18 @@ test('independent issue direction and sanitized transport receipt are retained w
  assert.equal(receipts.length,8);assert.deepEqual(receipts.find(r=>r.label==='kirkwood'),{label:'kirkwood',startedAt:new Date(now).toISOString(),checkedAt:new Date(now).toISOString(),state:'source-unavailable',httpStatus:403});
  assert.ok(!JSON.stringify(receipts).includes('fixture-secret'));assert.ok(!JSON.stringify(receipts).includes('https://'));
 });
+
+test('independent operation comparison discloses bounded HTTP cache age but never treats it as publication evidence',async()=>{
+ const app=make();app.reports[0].issuedAt='2026-12-31T14:45:00.000Z';app.reports[0].operationCheck={responseCache:{ageSeconds:400,responseDate:new Date(now-400000).toISOString(),vary:['user-agent','private-header'],secret:'secret'}};
+ const reads=[];
+ const r=await checkLiveOperationsAgreement({fetcher:async (url,options)=>{
+  const p=new URL(url);reads.push({host:p.hostname,accept:options.headers.accept});
+  const v=p.pathname==='/api/lift-terrain'?JSON.stringify(app):p.hostname==='www.kirkwood.com'?raw.kirkwood:p.hostname==='www.skiheavenly.com'?raw.heavenly:p.hostname==='www.northstarcalifornia.com'?raw.northstar:p.hostname==='v4.mtnfeed.com'?JSON.stringify({resortIds:[61],bearerToken:'fixture-secret'}):p.hostname==='mtnpowder.com'?JSON.stringify(raw.pal):p.pathname==='/snow-report/'?raw.roseHTML:raw.roseXML;
+  return new Response(v,{headers:{Date:new Date(now-600000).toUTCString(),Age:'600','Cache-Control':'max-age=900','Vary':'Accept-Encoding, private-header','X-Private':'secret'}});
+ },clock:()=>now,wait:async()=>{}});
+ assert.equal(r.status,'operations-listing-agreement-incomplete');assert.equal(r.areas[0].state,'different-source-issue');
+ assert.deepEqual(r.areas[0].appResponseCache,{responseDate:new Date(now-400000).toISOString(),ageSeconds:400,vary:['user-agent']});
+ const source=r.attempts[0].sourceReceipts.find(x=>x.label==='kirkwood');assert.equal(source.responseCache.ageSeconds,600);assert.equal(source.responseCache.maxAgeSeconds,900);assert.deepEqual(source.responseCache.vary,['accept-encoding']);
+ assert.ok(reads.some(x=>x.host==='www.kirkwood.com'&&x.accept==='text/html'));
+ assert.doesNotMatch(JSON.stringify(r.attempts),/secret|private-header/);
+});
