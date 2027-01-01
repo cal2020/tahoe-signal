@@ -6452,12 +6452,17 @@ const wxGridKey=r=>[r.office,r.x,r.y,r.gridElevationFt].join('/');
 // Grid identity is the issuing office and cell coordinates, not the displayed
 // elevation or the cell-center MapClick URL (different offices can overlap).
 const wxGridIdentity=r=>/^[A-Z]{3}$/.test(r?.office||'')&&Number.isInteger(r.x)&&r.x>=0&&Number.isInteger(r.y)&&r.y>=0?[r.office,r.x,r.y].join('/'):null;
+function wxPointZoneNote(r){
+ const m=r?.pointZoneMapping;
+ if(!m?.cached||!/^https:\/\/api\.weather\.gov\/zones\/forecast\/[A-Z]{2}Z\d{3}$/.test(m.zone||'')||m.source!=='https://api.weather.gov/points/'+r.lat+','+r.lon||!Number.isFinite(Date.parse(m.checkedAt)))return '';
+ return wxSmall('Last verified NWS point zone · '+m.zone.split('/').at(-1)+' · checked '+dateTime(m.checkedAt)+' · current mapping request failed','wx-older')+'<small>'+wxLink(m.source,'Official point mapping')+'</small>';
+}
 function wxGridEvidence(r){
  const key=wxGridIdentity(r);
  if(!key)return wxSmall('Grid identity unavailable','wx-faded');
  const target=Number.isFinite(r.lat)&&Number.isFinite(r.lon)&&Math.abs(r.lat)<=90&&Math.abs(r.lon)<=180?'Target '+r.lat.toFixed(5)+', '+r.lon.toFixed(5):'Target coordinates unavailable';
  const url='https://api.weather.gov/gridpoints/'+r.office+'/'+r.x+','+r.y;
- return wxSmall('NWS grid '+key)+wxSmall(target)+wxSmall(r.source===url?'':'Exact grid source unavailable','wx-faded');
+ return wxSmall('NWS grid '+key)+wxSmall(target)+wxSmall(r.source===url?'':'Exact grid source unavailable','wx-faded')+wxPointZoneNote(r);
 }
 function wxGridMappingSummary(pairs){
  const rows=pairs.flatMap(([id])=>Object.keys(wxBandLabels).map(band=>{
@@ -6804,14 +6809,15 @@ function wxDuration(start,end){
 }
 function wxRemaining(c,retrievedAt=wxState.data?.retrievedAt){
  const r=c.grid,e=r?.event,p=r?.priorProjection,prior=r?.priorSnowWarnings||[],now=Date.now();
- if(!c.freshGrid)return wxSmall('No verified window');
+ const mapping=wxPointZoneNote(r);
+ if(!c.freshGrid)return wxSmall('No verified window')+mapping;
  const current=wxVerifiedSnowEvent(r);
  const historical=!e&&p?.currentStatus==='unverified'&&prior.length&&Date.parse(p.end)>now&&prior.every(x=>x.ends===p.end&&p.sources?.includes(x.source)&&(/^https:\/\/api\.weather\.gov\/alerts\/urn:oid:[\w.-]+$/.test(x.source)||['REV','STO'].includes(x.bulletinOffice)&&x.source==='https://forecast.weather.gov/product.php?site='+x.bulletinOffice+'&issuedby='+x.bulletinOffice+'&product=WSW&format=CI&version=1&glossary=0'&&x.zone?.endsWith('/'+r.textBulletinCheck?.zone)));
- if(!current&&!historical)return wxSmall(e?.currentConflict?'Conflicting warning windows':'No verified window');
+ if(!current&&!historical)return wxSmall(e?.currentConflict?'Conflicting warning windows':'No verified window')+mapping;
  const end=current?e.end:p.end,check=Date.parse(retrievedAt);
  const start=current?Math.max(Date.parse(e.start),check):check;
  const w=current?r.remaining:p.remaining,part=current?r.remainingComplete:p.remainingComplete;
- const context=historical?wxSmall('Forecast through last stated hazard end · current warning unverified','wx-older'):e?.bulletinOffice?wxSmall('NWS zone bulletin · other warning coverage incomplete','wx-older')+wxSmall('Issued '+dateTime(e.sent)+' · '+e.bulletinZone+' · bulletin valid until '+dateTime(e.expires))+'<small>'+wxLink(e.source,'Official NWS winter bulletin')+'</small>':r.alertsUnavailable?wxSmall('Verified snow-warning window · other warning coverage incomplete','wx-older'):'';
+ const context=mapping+(historical?wxSmall('Forecast through last stated hazard end · current warning unverified','wx-older'):e?.bulletinOffice?wxSmall('NWS zone bulletin · other warning coverage incomplete','wx-older')+wxSmall('Issued '+dateTime(e.sent)+' · '+e.bulletinZone+' · bulletin valid until '+dateTime(e.expires))+'<small>'+wxLink(e.source,'Official NWS winter bulletin')+'</small>':r.alertsUnavailable?wxSmall('Verified snow-warning window · other warning coverage incomplete','wx-older'):'');
  const timeLeft=wxDuration(new Date(now).toISOString(),end),ends=wxSmall((historical?'Last stated hazard end ':'Alert ends ')+dateTime(end)+(timeLeft?' · '+timeLeft+' from now':''));
  const duration=w=>wxSmall('Forecast window · '+wxDuration(w.start,w.end));
  if(wxNumber(w)&&Date.parse(w.start)===start&&Date.parse(w.end)===Date.parse(end))return context+wxWindowCell(r,w,current&&Date.parse(e.start)>now?'From warning start':'From check time')+duration(w)+ends;

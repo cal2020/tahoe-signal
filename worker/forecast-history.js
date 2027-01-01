@@ -1,6 +1,7 @@
 import {SNOW_FORECAST_GRIDS} from './observations.js';
 import {fetchStormBrief,stormSources,stormDiscussion} from './storms.js';
 import {winterOriginReader} from './nws-winter-bulletin.js';
+import {pointZoneReader} from './nws-point-receipts.js';
 import {nwsRangeTime,comparableSnowRanges} from './forecast-ranges.js';
 
 // NWS /points response grid IDs at the representative coordinates. A grid's
@@ -218,7 +219,9 @@ async function forecastReadPoints(db,fetchJSON,now,points,discussions,fetchText=
  };
  const texts=new Map(),readText=fetchText?url=>{if(!texts.has(url))texts.set(url,Promise.resolve().then(()=>fetchText(url)));return texts.get(url)}:null;
  const lookupOriginal=winterOriginReader(db,readText,now);
- const brief=await fetchStormBrief(read,now,points,discussions,readText,lookupOriginal);
+ const lookupZone=pointZoneReader(db,read,now,points);
+ const brief=await fetchStormBrief(read,now,points,discussions,readText,lookupOriginal,lookupZone);
+ await lookupZone.flush();
  try{
   brief.historyAvailable=await forecastArchive(db,brief);
   if(!brief.historyAvailable)return brief;
@@ -246,7 +249,7 @@ async function forecastReadPoints(db,fetchJSON,now,points,discussions,fetchText=
    responses.set(r.source,{...await read(r.source),properties:saved.properties});
   }
   if(replaced.size){
-   const current=await fetchStormBrief(read,now,points,discussions,readText,lookupOriginal);
+   const current=await fetchStormBrief(read,now,points,discussions,readText,lookupOriginal,lookupZone);
    for(const [i,r] of current.reports.entries()){
     r.history=brief.reports[i].history;
     if(replaced.has(r.id))r.olderResponseAt=replaced.get(r.id);
@@ -328,6 +331,7 @@ export async function captureForecastSweep(db,fetchJSON,now=Date.now(),slot=now,
   const pointState=r.snowRanges.unavailable?'unavailable':'ok';
   result={...result,issuedAt:r.issuedAt||null,events:r.events.length,gridState,warningState,pointState,pointIssuedAt:r.snowRanges.issuedAt||null,snowAlerts:captureSweepSnowAlerts(r,checkedAt),
    ...(r.textBulletinCheck?{textBulletinCheck:r.textBulletinCheck}:{}),
+   ...(r.pointZoneMapping?{pointZoneMapping:r.pointZoneMapping}:{}),
    ...(r.olderResponseAt?{olderResponseAt:r.olderResponseAt}:{}),
    state:gridState==='disputed'?'disputed':gridState==='unavailable'?'unavailable':[gridState,warningState,pointState].every(s=>s==='ok')?'ok':'partial'};
  }catch{}
