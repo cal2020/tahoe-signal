@@ -30,7 +30,7 @@ test('two estimated arrival profiles retain common downstream warnings, independ
  a.run(`corridorPlan.data.valley={retrievedAt:'${stamp}',points:${JSON.stringify(points)}};supplementalState.nevada.failed=true;state.chp={retrievedAt:'${stamp}',incidents:[{id:'X',road:'80',scope:'return',location:'Davis',direction:'WB',type:'Traffic Collision',reportedAt:'${stamp}'}]}`);
  const html=a.run("westPassComparisonMarkup(Date.now())");
  assert.equal((html.match(/Flood Warning/g)||[]).length,2);
- assert.match(html,/I-580 NV/);assert.match(html,/I-80 NV/);assert.match(html,/Unverified coverage/);
+ assert.match(html,/I-580 NV/);assert.match(html,/I-80 NV/);assert.match(html,/Unverified coverage/);assert.match(html,/I-80 · Nevada evidence · Reno → Truckee/);assert.match(html,/I-80 · California evidence · Reno → Truckee/);assert.match(html,/Cross-border reference leg; exact state-line crossing time not calculated/);assert.match(html,/gust evidence incomplete/);
  assert.equal((html.match(/Traffic Collision · Davis · current report, future impact unknown/g)||[]).length,2);
  assert.match(html,/fixed reference highways|Fixed reference highways/);assert.doesNotMatch(html,/recommended route|road cleared|safe to travel/i);
  a.run("passTripComparison.origin='South Lake Tahoe';laneView.data={retrievedAt:new Date(Date.now()).toISOString(),districts:[],rows:[{road:'SR-89',scope:'mountain',direction:'Northbound',from:'Emerald Bay',to:'Tahoe City',mainline:true,seasonal:true,status:'active',recordedAt:new Date(Date.now()).toISOString()}]}");

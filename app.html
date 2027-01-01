@@ -9103,7 +9103,7 @@ function westPassTimedConstraints(route,result){
    const matches=i=>['unknown','both',leg[2]].includes(stormJourneyDirectionCode(i.direction))&&stormNvTripScope(meta,i.location)!=='outside';
    const plans=[...nvPlannedEvents(g,failed),...nvUnverifiedPlans(g,failed)].filter(matches).filter(i=>Date.parse(i.starts)<end&&(!i.ends||Date.parse(i.ends)>start));
    const details=plans.map(i=>nvPlanLabel(i,nvUnverifiedPlans(g,failed).includes(i))+' · overlaps estimated traversal; passage unverified');
-   constraints.push({name:road+' · '+meta.from+' → '+meta.to,start,end,summary:[summary,...details].join(' · ')});
+   constraints.push({name:road+' · Nevada evidence · '+meta.from+' → '+meta.to,start,end,summary:[summary,...details,...(leg[0]!=='nv'?['Cross-border reference leg; exact state-line crossing time not calculated']:[])].join(' · ')});
 
   }
   if(leg[0]==='nv')continue;
@@ -9117,14 +9117,14 @@ function westPassTimedConstraints(route,result){
    if(overlap)labels.push((c.seasonal?'Seasonal closure':'Full highway closure/listing')+' · '+c.from+' – '+c.to+' · '+(c.legScope==='unknown'?'extent unverified; ':'')+'confirm passage at estimated traversal');
   }
   if(!e.current||e.pointsUnknown||e.dispatchIncomplete||e.conflict||e.lanesUnknown||stormLegPossibleScope(e))labels.push('Coverage incomplete');
-  constraints.push({name:info[e.id].label+' · '+meta.from+' → '+meta.to,start,end,summary:labels.join(' · ')||'No matching hazard verified; passage unknown'});
+  constraints.push({name:info[e.id].label+' · California evidence · '+meta.from+' → '+meta.to,start,end,summary:[labels.join(' · ')||'No matching hazard verified; passage unknown',...(meta.nv?['Cross-border reference leg; exact state-line crossing time not calculated']:[])].join(' · ')});
  }
  return constraints;
 }
 function westPassComparisonMarkup(now){
  const floor=Math.floor(now/3600000)*3600000,departure=passTripComparison.departure??floor,actual=Math.max(now,departure),expired=departure<floor;
  const opts=Object.keys(westPassRoutes).map(n=>'<option'+(n===passTripComparison.origin?' selected':'')+'>'+esc(n)+'</option>').join('');
- const hours=Array.from({length:48},(_,i)=>floor+i*3600000).map(t=>'<option value="'+t+'"'+(t===departure?' selected':'')+'>'+esc(dateTime(t))+(t===floor?' · now':'')+'</option>').join('');
+ const hours=Array.from({length:48},(_,i)=>floor+i*3600000).map(t=>'<option value="'+t+'"'+(t===departure?' selected':'')+'>'+esc(t===floor?'Now · '+dateTime(now):dateTime(t))+'</option>').join('');
  const points=westPassPoints(now);
  return '<article style="grid-column:1/-1" data-refresh-anchor="west-pass-complete"><h3>Compare complete westbound trips to Vallejo</h3><p>Same origin and departure, separate travel estimates. Fixed reference highways only; no closure detours or automatic recommendations.</p><label>Starting point<select data-pass-trip-origin>'+opts+'</select></label><label>Departure<select data-pass-trip-departure>'+(expired?'<option value="" selected disabled>Previous hour ended · select again</option>':'')+hours+'</select></label><div class="trip-grid">'+['80','50'].map(road=>{
   const route=westPassReference(passTripComparison.origin,road),minutes=Number(passTripComparison.minutes[road]);
@@ -9132,7 +9132,7 @@ function westPassComparisonMarkup(now){
   const result=!expired&&departureLeads.includes(minutes)?stormRouteScreen(route,points,actual,minutes,'east',now):null;
   const controls='<label>Your total drive estimate, including delay<select data-pass-trip-minutes="'+road+'"><option value="">Enter time</option>'+departureLeads.map(v=>'<option value="'+v+'"'+(minutes===v?' selected':'')+'>'+Math.floor(v/60)+'h'+(v%60?' 30m':'')+'</option>').join('')+'</select></label>';
   const title=road==='80'?'Via Donner Summit':'Via Echo Summit';
-  const forecast=result?'<p><strong>Estimated arrival '+esc(dateTime(result.arrival))+'</strong> · '+result.weatherUnknown+' reference points with unknown weather; '+result.alertsUnknown+' with alert coverage unknown.</p><div class="storm-checkpoints">'+result.rows.map(r=>'<div class="storm-checkpoint"><div><b>'+esc(r.name)+'</b><small>'+esc(dateTime(r.at))+'</small></div><div><strong>'+esc(r.reason)+'</strong><small>'+esc([...r.warnings,...r.hazards,...(!r.alertsKnown?['Alert coverage unknown']:[]),...(r.state==='unknown'?['Weather evidence incomplete']:[])].join(' · '))+'</small></div></div>').join('')+'</div><h4>Road constraints at estimated traversal</h4>'+westPassTimedConstraints(route,result).map(c=>'<p><strong>'+esc(c.name)+'</strong> · '+esc(dateTime(c.start+15*stormMinute)+' – '+dateTime(c.end-15*stormMinute))+'<br>'+esc(c.summary)+'</p>').join(''):'<p>Enter your total travel estimate for timing. Current road evidence below.</p>';
+  const forecast=result?'<p><strong>Estimated arrival '+esc(dateTime(result.arrival))+'</strong> · '+result.weatherUnknown+' reference points with unknown precipitation phase; '+result.alertsUnknown+' with alert coverage unknown; '+result.rows.filter(r=>!r.windKnown).length+' with gust evidence incomplete.</p><div class="storm-checkpoints">'+result.rows.map(r=>'<div class="storm-checkpoint"><div><b>'+esc(r.name)+'</b><small>'+esc(dateTime(r.at))+'</small></div><div><strong>'+esc(r.reason)+'</strong><small>'+esc([...r.warnings,...r.hazards,...(!r.alertsKnown?['Alert coverage unknown']:[]),...(r.state==='unknown'?['Weather evidence incomplete']:[])].join(' · '))+'</small></div></div>').join('')+'</div><h4>Road constraints at estimated traversal</h4>'+westPassTimedConstraints(route,result).map(c=>'<p><strong>'+esc(c.name)+'</strong> · '+esc(dateTime(c.start+15*stormMinute)+' – '+dateTime(c.end-15*stormMinute))+'<br>'+esc(c.summary)+'</p>').join(''):'<p>Enter your total travel estimate for timing. Current road evidence below.</p>';
   return '<section><h4>'+title+'</h4><p>'+esc(route.names.join(' → '))+'</p>'+controls+forecast+'<details><summary>Current independent road evidence</summary>'+stormJourneyRoadMarkup(route,'east')+'</details></section>';
  }).join('')+'</div><small>Forecasts sampled at estimated checkpoint times ±15 min. Timing weights are approximate, not navigation. The I-80 stretch west of Sacramento is shared; hazards may affect both choices at different times. Road observations are current, not future clearance. Verify every local and state segment in the official reports before departure; closed or seasonal roads must not be used.</small></article>';
 }
