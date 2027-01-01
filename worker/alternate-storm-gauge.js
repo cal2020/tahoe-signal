@@ -81,7 +81,7 @@ export function matchAlternateStormGauge(archive,aviation,prediction){
 function agSourceFailure(reason){
  const message=String(reason?.message||reason||'');
  const status=message.match(/(?:HTTP |Source returned |status[ =:]+)([45]\d\d)\b/i)?.[1];
- return status?{state:'http-error',status:Number(status)}:{state:'transport-error'};
+ return status?{state:'http-error',status:Number(status),...(typeof reason?.retryAfter==='string'&&reason.retryAfter.length<=128?{retryAfter:reason.retryAfter}:{})}:{state:'transport-error'};
 }
 export async function loadAlternateStormGauge(station,start,end,readJSON,readText){
  const sources=alternateGaugeURLs(station,start,end);if(!sources)return {state:'unavailable',sourceStatus:{archive:{state:'invalid-request'},aviation:{state:'invalid-request'}}};
