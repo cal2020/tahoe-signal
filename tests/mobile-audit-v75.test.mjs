@@ -68,7 +68,9 @@ test('an older pavement mirror shows saved evidence separately from current cove
  const previous={conditions:['Trace moisture'],surfaceF:[36],observedAt:old};
  a.run("geoMap.pavement="+JSON.stringify({retrievedAt:now,points:[{name:'Riverton Barn',stale:true,unavailable:true,previous}]})+";renderPavementEvidence()");
  const s=a.elements.get('pavementEvidence').innerHTML.split('<details')[0];
- assert.match(s,/historical only.*Riverton Barn.*36°F surface.*Dec 30.*Current surface unknown.*0 of 1/);
+ assert.match(s,/<strong>0 \/ 1<\/strong><span>Stations with current usable pavement readings/);
+ assert.match(s,/0 of 1.*historical only.*Riverton Barn.*36°F surface.*Dec 30.*Current surface unknown/);
+ assert.doesNotMatch(s,/Current readings at reported locations/);
 });
 
 test('Nevada shows change times by stretch without counting every notice as a closure',async()=>{

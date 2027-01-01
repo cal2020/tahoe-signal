@@ -16,7 +16,9 @@ test('D06 controlled replay: current wet pavement, stale freezing reading, missi
  assert.match(markup,/Reported direction: Eastbound/);
  assert.match(markup,/Reported direction: Westbound/);
  assert.match(markup,/Direction not separately reported/);
- assert.match(markup,/Riverton Barn[\s\S]*Wet · 35\.1°F surface · Air 34°F · Dec 31, 2:47 PM PT/);
+ const current=markup.split('<details id="pavementSurfaceReadings">')[0];
+ assert.match(current,/Riverton Barn[\s\S]*Wet · 35\.1°F surface<\/p><small>Roadside weather · Air 34°F<\/small><small>Observation Dec 31, 2:47 PM PT/);
+ assert.doesNotMatch(current,/Donner Summit|Echo Summit|30\.2°F/);
  assert.match(markup,/Donner Summit[\s\S]*Surface unknown · expired[\s\S]*Last saved measurement · historical only · Snow\/Ice Warning · 30\.2°F surface/);
  assert.match(markup,/Echo Summit[\s\S]*Surface unknown · expected station not listed/);
  assert.match(markup,/Air temperature alone cannot confirm ice/);
