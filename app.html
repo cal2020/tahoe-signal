@@ -6643,18 +6643,19 @@ function wxVerifiedSnowEvent(r){
  const e=r?.event,now=Date.now();
  if(!e||e.currentConflict||!(Date.parse(e.end)>now)||!(Date.parse(e.start)<Date.parse(e.end))||e.expires&&!(Date.parse(e.expires)>now))return false;
  if(!r.alertsUnavailable)return true;
- return e.currentVerified===true&&Date.parse(e.expires)>now&&/^https:\/\/api\.weather\.gov\/alerts\/urn:oid:[\w.-]+$/.test(e.source||'');
+ const bulletin=e.bulletinOffice&&['REV','STO'].includes(e.bulletinOffice)&&/^[A-Z]{2}Z\d{3}$/.test(e.bulletinZone||'')&&r.textBulletinCheck?.zone===e.bulletinZone&&r.textBulletinCheck?.state==='current-zone-bulletin'&&e.source==='https://forecast.weather.gov/product.php?site='+e.bulletinOffice+'&issuedby='+e.bulletinOffice+'&product=WSW&format=CI&version=1&glossary=0';
+ return e.currentVerified===true&&Date.parse(e.expires)>now&&(bulletin||/^https:\/\/api\.weather\.gov\/alerts\/urn:oid:[\w.-]+$/.test(e.source||''));
 }
 function wxRemaining(c,retrievedAt=wxState.data?.retrievedAt){
  const r=c.grid,e=r?.event,p=r?.priorProjection,prior=r?.priorSnowWarnings||[],now=Date.now();
  if(!c.freshGrid)return wxSmall('No verified window');
  const current=wxVerifiedSnowEvent(r);
- const historical=!e&&p?.currentStatus==='unverified'&&prior.length&&Date.parse(p.end)>now&&prior.every(x=>x.ends===p.end&&p.sources?.includes(x.source)&&/^https:\/\/api\.weather\.gov\/alerts\/urn:oid:[\w.-]+$/.test(x.source));
+ const historical=!e&&p?.currentStatus==='unverified'&&prior.length&&Date.parse(p.end)>now&&prior.every(x=>x.ends===p.end&&p.sources?.includes(x.source)&&(/^https:\/\/api\.weather\.gov\/alerts\/urn:oid:[\w.-]+$/.test(x.source)||['REV','STO'].includes(x.bulletinOffice)&&x.source==='https://forecast.weather.gov/product.php?site='+x.bulletinOffice+'&issuedby='+x.bulletinOffice+'&product=WSW&format=CI&version=1&glossary=0'&&x.zone?.endsWith('/'+r.textBulletinCheck?.zone)));
  if(!current&&!historical)return wxSmall(e?.currentConflict?'Conflicting warning windows':'No verified window');
  const end=current?e.end:p.end,check=Date.parse(retrievedAt);
  const start=current?Math.max(Date.parse(e.start),check):check;
  const w=current?r.remaining:p.remaining,part=current?r.remainingComplete:p.remainingComplete;
- const context=historical?wxSmall('Forecast through last stated hazard end · current warning unverified','wx-older'):r.alertsUnavailable?wxSmall('Verified snow-warning window · other warning coverage incomplete','wx-older'):'';
+ const context=historical?wxSmall('Forecast through last stated hazard end · current warning unverified','wx-older'):e?.bulletinOffice?wxSmall('NWS zone bulletin · other warning coverage incomplete','wx-older')+wxSmall('Issued '+dateTime(e.sent)+' · '+e.bulletinZone+' · bulletin valid until '+dateTime(e.expires))+'<small>'+wxLink(e.source,'Official NWS winter bulletin')+'</small>':r.alertsUnavailable?wxSmall('Verified snow-warning window · other warning coverage incomplete','wx-older'):'';
  const timeLeft=Math.max(0,(Date.parse(end)-now)/3600000),ends=wxSmall((historical?'Last stated hazard end ':'Alert ends ')+dateTime(end)+' · '+Math.ceil(timeLeft)+'h from now');
  if(wxNumber(w)&&Date.parse(w.start)===start&&Date.parse(w.end)===Date.parse(end))return context+wxWindowCell(r,w,current&&Date.parse(e.start)>now?'From warning start':'From check time')+ends;
  if((!wxNumber(part)&&!part?.knownHours)||!(Date.parse(part.start)>=start&&Date.parse(part.end)<=Date.parse(end)&&Date.parse(part.start)<Date.parse(part.end)))return context+wxSmall('No exact total')+ends;
@@ -6740,6 +6741,7 @@ function wxAlertList(useFallback=true){
   if(r.zoneAlertCheck?.state==='zone-snow-alert-found')zoneSupplement.add(name);
   for(const prior of r.priorSnowWarnings||[]){
    if(!(Date.parse(prior.ends)>now)||!prior.source)continue;
+   if(r.event?.bulletinOffice&&wxVerifiedSnowEvent(r)&&prior.event===r.event.event&&prior.ends===r.event.end)continue;
    const key=JSON.stringify([prior.source,prior.sent,prior.expires,prior.ends]);
    if(!priorWarnings.has(key))priorWarnings.set(key,{...prior,areas:new Set()});
    priorWarnings.get(key).areas.add(name);
@@ -6773,9 +6775,9 @@ function wxAlertList(useFallback=true){
   const when=(g.pending?'Starts '+dateTime(g.pending)+' · ':'')+(g.ends?'Until '+dateTime(g.ends):'Bulletin expires '+dateTime(g.expires));
   const details=[...g.bulletins.values()].map(a=>{
    const office=a.headline?.match(/\bby (NWS [^,]+)$/i)?.[1]||'NWS';
-   const amount=(a.description||'').match(/\b(?:Total|Additional) snow accumulations?[^.]*[.]/i)?.[0]||'';
+   const amount=!a.mixedBulletin&&(a.description||'').match(/\b(?:Total|Additional) snow accumulations?[^.]*[.]/i)?.[0]||'';
    return '<section><strong>'+esc(office)+' · '+esc([...a.areas].join(', '))+'</strong>'+
-    wxSmall('Issued '+dateTime(a.sent))+(a.scopeConflict?wxSmall('NWS metadata lists '+a.scopeConflict.metadataZones.join(', ')+'; bulletin text lists '+a.scopeConflict.narrativeZones.join(', ')+'. Local applicability unverified.','wx-flag'):'')+(amount?'<p><strong>'+esc(amount)+'</strong></p>':'')+
+    wxSmall('Issued '+dateTime(a.sent))+(a.bulletinOffice?wxSmall('Official NWS zone text · '+a.bulletinZone+' · valid until '+dateTime(a.expires))+'<small>'+wxLink(a.source,'Official NWS winter bulletin')+'</small>'+(a.mixedBulletin?wxSmall('Shared zone bulletin covers multiple hazards; amounts are regional, not resort totals'):''):'')+(a.scopeConflict?wxSmall('NWS metadata lists '+a.scopeConflict.metadataZones.join(', ')+'; bulletin text lists '+a.scopeConflict.narrativeZones.join(', ')+'. Local applicability unverified.','wx-flag'):'')+(amount?'<p><strong>'+esc(amount)+'</strong></p>':'')+
     (a.window?wxSmall(wxPeriod(a.window)):!g.ends?wxSmall('No separate hazard end time supplied'):'')+
     '<p>'+esc(a.description||a.headline||'No description supplied')+'</p>'+
     (a.point?wxLink(a.point,'Current NWS alerts · '+[...a.areas][0]):'')+'</section>';
