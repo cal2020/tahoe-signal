@@ -192,7 +192,7 @@ export function previousRoseTerrainListing(receipts,now){
  if(!newest||candidates.some(t=>t.checkedAt===newest.checkedAt&&JSON.stringify(t)!==JSON.stringify(newest)))return null;
  return {...newest,archiveSource:'hourly'};
 }
-export async function withSkiDay(db,feed,now=Date.now(),closures=[],refreshOlder=null){
+export async function withSkiDay(db,feed,now=Date.now(),closures=[],refreshOlder=null,memory=null){
  let history=[],archive=false;
  const today=localSkiTime(now).date,earliest=calendarShift(today,-1);
  if(db)try{
@@ -226,7 +226,10 @@ export async function withSkiDay(db,feed,now=Date.now(),closures=[],refreshOlder
  const operations=await recentOperationReceipts(db,now);
  const samples=sampleOperationReceipt(history);
  const foreground=await observeForegroundOperations(db,feed,[...(operations||[]),samples],now);
- const evidence=operations||archive||foreground.receipt?[...(operations||[]),samples,...(foreground.receipt?[foreground.receipt]:[])]:null;
+ const persistent=[...(operations||[]),samples,...(foreground.receipt?[foreground.receipt]:[])];
+ const observedMemory=memory?.(feed,persistent,now);
+ let evidence=operations||archive||foreground.receipt||observedMemory?.receipt?[...persistent,...(observedMemory?.receipt?[observedMemory.receipt]:[])]:null;
+ let memoryState=observedMemory?.state??'not-checked';
  let reconciled=reconcileOperationHistory(feed,evidence,now),archiveState=foreground.state;
  // A publisher edge can replay an older issue even after our archive has
  // recorded a newer one. Attempt a bounded genuine reread. Alpine and
@@ -257,11 +260,14 @@ export async function withSkiDay(db,feed,now=Date.now(),closures=[],refreshOlder
    const refreshAt=Math.max(now,...repaired.filter(Boolean).map(r=>Date.parse(r.observedAt)));
    const refreshed=await observeForegroundOperations(db,refreshedFeed,evidence||[],refreshAt);
    const combined=[...(evidence||[]),...(refreshed.receipt?[refreshed.receipt]:[])];
-   reconciled=reconcileOperationHistory(refreshedFeed,combined,refreshAt);
+   const retained=memory?.(refreshedFeed,combined,refreshAt);
+   evidence=[...combined,...(retained?.receipt?[retained.receipt]:[])];
+   memoryState=retained?.state??memoryState;
+   reconciled=reconcileOperationHistory(refreshedFeed,evidence,refreshAt);
    archiveState=refreshed.state;
   }
  }
- const current={...reconciled,operationHistoryHours:operations?.length??null,operationSampleCount:samples.lifts.length,operationForegroundArchive:archiveState};
+ const current={...reconciled,operationHistoryHours:operations?.length??null,operationSampleCount:samples.lifts.length,operationForegroundArchive:archiveState,operationForegroundMemory:memoryState};
  const conflicts=operationIssueDisputes(evidence,current.reports);
  history=history.map(sample=>{
   const dispute=conflicts.get(operationIssueKey(sample));
@@ -270,7 +276,7 @@ export async function withSkiDay(db,feed,now=Date.now(),closures=[],refreshOlder
  });
  const {days,overall}=summarizeSkiDay(current.reports,history,now);
  const previousRose=current.reports.some(r=>r.id==='rose'&&!r.terrainListing)?previousRoseTerrainListing(operations,now):null;
- return {...current,reports:current.reports.map(r=>({...r,...(r.id==='rose'&&!r.terrainListing&&previousRose?{previousTerrainListing:previousRose}:{}),skiDay:days[r.id],opportunityHistory:opportunityHistory(r,history,now,closures),operationForegroundArchive:archiveState})),overall,archive};
+ return {...current,reports:current.reports.map(r=>({...r,...(r.id==='rose'&&!r.terrainListing&&previousRose?{previousTerrainListing:previousRose}:{}),skiDay:days[r.id],opportunityHistory:opportunityHistory(r,history,now,closures),operationForegroundArchive:archiveState,operationForegroundMemory:memoryState})),overall,archive};
 }
 export async function captureSkiDay(db,load,now=Date.now()){
  const {date,minute}=localSkiTime(now);
@@ -607,6 +613,18 @@ function advanceForeground(ledger,feed,evidence,now){
  const retained=hourAreas.flatMap(id=>groups.filter(g=>g.rows[0].id===id).sort((a,b)=>Date.parse(b.rows.at(-1).observedAt)-Date.parse(a.rows.at(-1).observedAt)).slice(0,3));
  const markers=hourAreas.flatMap(id=>[...new Map(disputes.filter(r=>r.id===id).sort((a,b)=>Date.parse(b.observedAt)-Date.parse(a.observedAt)).map(r=>[operationIssueKey(r),r])).values()].slice(0,144));
  return {groups:retained,disputes:markers};
+}
+// Isolate-local continuity is a bounded fallback, not a durable archive.
+export function createOperationForegroundMemory(){
+ let ledger={groups:[],disputes:[]};
+ return (feed,evidence,now)=>{
+  try{
+   const next=advanceForeground(ledger,feed,evidence,now);
+   if(new TextEncoder().encode(JSON.stringify(next)).length>1500000)return {receipt:foregroundReceipt(ledger,now),state:'read-only'};
+   ledger=next;
+   return {receipt:foregroundReceipt(ledger,now),state:'isolate-local'};
+  }catch{return {receipt:foregroundReceipt(ledger,now),state:'read-only'};}
+ };
 }
 async function observeForegroundOperations(db,feed,evidence,now){
  if(!db)return {receipt:null,state:'unavailable'};

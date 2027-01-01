@@ -67,6 +67,9 @@ jobs:
       - name: Independently verify alternate pavement rows and quarantine (not direct surface coverage)
         if: ${{ always() && github.event_name != 'pull_request' }}
         run: node scripts/live-pavement-alternates.mjs
+      - name: Compare exact built candidate pavement and alternate distributor evidence
+        if: ${{ always() && github.event_name != 'pull_request' }}
+        run: node scripts/check-candidate.mjs --pavement-only
       - name: Independently compare Nevada direct NDOT weather and surface field availability (not pavement verification)
         if: ${{ always() && github.event_name != 'pull_request' }}
         run: node scripts/live-nevada-rwis-agreement.mjs

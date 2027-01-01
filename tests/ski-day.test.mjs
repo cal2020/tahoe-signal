@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {database} from './database.mjs';
-import {skiSample,summarizeSkiDay,withSkiDay,captureSkiDay} from '../worker/ski-day.js';
+import {skiSample,summarizeSkiDay,withSkiDay,captureSkiDay,createOperationForegroundMemory} from '../worker/ski-day.js';
 import {page} from './page-harness.mjs';
 const at=(h,m=0)=>new Date(Date.UTC(2026,11,28,h+8,m)).toISOString();
 const live=(time,counts=['Open','Hold','Scheduled','Closed'])=>({id:'heavenly',issuedAt:time,observedAt:time,lifts:counts.map((status,i)=>({status,id:i+'',name:'Chair '+i})),terrain:{open:2,total:3,unknown:0,trails:[]}});
@@ -879,4 +879,21 @@ test('XML-only Mt Rose refresh exposes the separate previous trail listing from 
  assert.match(markup,/previously listed Open/);
  assert.doesNotMatch(markup,/<summary>\d+\/\d+ listed open/);
  assert.match(p.run('roseOperationSources(liftView.reports.rose)'),/Timed out/);
+});
+
+test('isolate-local foreground continuity detects rollback and same-clock disputes without claiming durable history',async()=>{
+ const at=Date.parse('2026-12-31T17:01Z'),stamp=t=>new Date(t).toISOString(),source='https://example.org/heavenly',memory=createOperationForegroundMemory();
+ const make=(read,issue,status)=>({id:'heavenly',source,issuedAt:stamp(issue),observedAt:stamp(read),lifts:[{id:'a',name:'Chair A',status}]});
+ const read=(r,repair=null,mem=memory)=>withSkiDay(null,{reports:[r]},Date.parse(r.observedAt),[],repair,mem);
+ const first=await read(make(at+2000,at+1000,'Open'));
+ assert.equal(first.archive,false);assert.equal(first.operationForegroundArchive,'unavailable');assert.equal(first.operationForegroundMemory,'isolate-local');assert.equal(first.operationHistoryHours,null);
+ let calls=0;
+ const rolled=await read(make(at+3000,at,'Closed'),async()=>{calls++;return make(at+4000,at,'Closed')});
+ assert.equal(calls,1);assert.equal(rolled.reports[0].olderResponseAt,stamp(at));assert.equal(rolled.reports[0].stale,true);
+ const repaired=await read(make(at+5000,at,'Closed'),async()=>make(at+6000,at+1000,'Open'));
+ assert.equal(repaired.reports[0].olderResponseAt,undefined);assert.equal(repaired.reports[0].lifts[0].status,'Open');
+ const conflict=await read(make(at+7000,at+1000,'Closed'));
+ assert.equal(conflict.reports[0].operationDispute.lifts,true);assert.equal(conflict.reports[0].lifts[0].status,'Unknown');
+ const isolated=await read(make(at+8000,at,'Closed'),null,createOperationForegroundMemory());
+ assert.equal(isolated.reports[0].olderResponseAt,undefined);assert.equal(isolated.operationForegroundArchive,'unavailable');
 });
