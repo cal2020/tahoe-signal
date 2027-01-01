@@ -3115,6 +3115,8 @@ function returnDriveNote(day,area,base){
  if(!roads.length)return 'Choose an approach to check roads first.';
  const gate=tripRoadGate(roads,area);
  if(tripPassageBlocked(gate))return 'Return estimate withheld. '+gate.split('. ')[0]+'. Check the affected segment.';
+ const local=tripResortEvidence(area,base,day,tripChoices.parkingTarget);
+ if(local.closedAccess||local.full)return 'Return estimate withheld. '+[local.closedAccess?'Resort access restriction reported.':'',local.full?'Selected parking unavailable.':''].filter(Boolean).join(' ');
  const connection=returnConnectionProblem(day,area,base,leave,lot,target);
  if(connection)return 'Return estimate withheld. '+connection;
  const end=leave+(Number(b.returnDrive)+Number(b.returnDelay))*60000;
@@ -3491,15 +3493,17 @@ function castlePeakCheck(day,basis,blocked){
  const s=dayPlanMinutes(tripBudget.startBack),entered=tripBudget.transfer!==''&&tripBudget.reserve!=='',ready=entered&&Number.isFinite(s)?s+Number(tripBudget.transfer)+Number(tripBudget.reserve):null;
  const live=day===dayPlanToday()&&basis.mode==='live'&&!basis.conditional&&!blocked;
  const compare=chosen&&end!==null&&live&&ready!==null&&s>=dayPlanClock(Date.now())&&ready<1440;
- const reason=end===null?'Castle Peak shuttle cutoff is unconfirmed.':!compare?'Castle Peak pickup timing is unverified.':ready>=end?'Pickup would be at or after the Castle Peak shuttle cutoff.':'';
- return {title,hours,inSeason,chosen,end,live,compare,ready,fmt,reason};
+ const enteredLast=tripBudget.last&&Number.isFinite(dayPlanMinutes(tripBudget.last))?dayPlanMinutes(tripBudget.last):null;
+ const cutoff=end===null?null:enteredLast===null?end:Math.min(end,enteredLast);
+ const reason=end===null?'Castle Peak shuttle cutoff is unconfirmed.':!compare?'Castle Peak pickup timing is unverified.':ready>=end?'Pickup would be at or after the Castle Peak shuttle cutoff.':enteredLast!==null&&ready>=enteredLast?'Pickup would be at or after your entered earlier connector cutoff.':'';
+ return {title,hours,inSeason,chosen,end,live,compare,ready,fmt,reason,enteredLast,cutoff};
 }
 function northstarLotReturn(base,day,basis,blocked){
  if(base!=='village')return '<p>Ask the Ritz-Carlton about the actual parking lot and return transport. No public hotel parking or shuttle is confirmed.</p>';
- const {title,hours,inSeason,chosen,end,live,compare,ready,fmt}=castlePeakCheck(day,basis,blocked);
- return title+'<p><strong>'+esc(hours)+'</strong> No vehicle, pickup, seat, headway or service confirmation. Verify with the resort before relying on the shuttle.</p>'+
+ const {title,hours,inSeason,chosen,end,live,compare,ready,fmt,enteredLast,cutoff}=castlePeakCheck(day,basis,blocked);
+ return title+'<p><strong>'+esc(hours)+'</strong>'+(chosen&&enteredLast!==null?' Your entered connector cutoff: '+esc(fmt(enteredLast))+'. Earlier cutoff applies.':'')+' No vehicle, pickup, seat, headway or service confirmation. Verify with the resort before relying on the shuttle.</p>'+
  (inSeason?'<button type="button" class="btn light" data-castle-peak'+(chosen?' disabled':'')+'>'+ (chosen?'Castle Peak selected':'Use Castle Peak parking address')+'</button>':'')+
- (chosen?(end===null?'<p class="trip-urgent">Return time unverified. Confirm service before parking here.</p>':!live?'<p>Timing comparison withheld for closed, conditional, restricted or non-live ski access.</p>':compare?'<p'+(ready>=end?' class="trip-urgent"':'')+'>Estimated pickup readiness '+esc(fmt(ready))+ (ready>=end?' is at or after the published cutoff. Do not rely on the shuttle.':' is before the published cutoff. This does not reserve a seat or confirm a ride.')+'</p>':ready!==null?'<p>Enter a future, same-day pickup estimate to compare with the published cutoff.</p>':'<p>Enter Start transfer, Transfer minutes and Extra transfer buffer to compare your estimate with the published cutoff.</p>'):'<p>If you park at Castle Peak, choose that destination to compare your own return timing. Do not treat the Village as the car park.</p>')+
+ (chosen?(end===null?'<p class="trip-urgent">Return time unverified. Confirm service before parking here.</p>':!live?'<p>Timing comparison withheld for closed, conditional, restricted or non-live ski access.</p>':compare?'<p'+(ready>=cutoff?' class="trip-urgent"':'')+'>Estimated pickup readiness '+esc(fmt(ready))+ (ready>=cutoff?' is at or after the applicable cutoff. Do not rely on the shuttle.':' is before both applicable cutoffs. This does not reserve a seat or confirm a ride.')+'</p>':ready!==null?'<p>Enter a future, same-day pickup estimate to compare with the published cutoff.</p>':'<p>Enter Start transfer, Transfer minutes and Extra transfer buffer to compare your estimate with the published cutoff.</p>'):'<p>If you park at Castle Peak, choose that destination to compare your own return timing. Do not treat the Village as the car park.</p>')+
  '<small><a class="textlink" href="https://tahoetruckeetransit.com/tart-connect/" target="_blank" rel="noopener">TART Connect</a> links Northstar to neighboring communities in the evening; no rides within Northstar. It is not a verified substitute for the Castle Peak shuttle.</small>';
 }
 function kirkwoodDropOff(area,base){
@@ -3541,6 +3545,19 @@ function vehicleNotices(row){
  const points=(row?.points||[]).filter(p=>Object.hasOwn(truckTurnaroundLabels,p.status)).map(p=>humanCheckpointLine(p.status+' · '+checkpointPlace(p)));
  return [...new Set([...points,...String(row?.report||'').split(/\n/).map(humanCheckpointLine).filter(line=>/\b(?:trucks?|commercial vehicles?|trailers?|tractor[- ](?:semi[- ]?)?trailers?|semi[- ]?trailers?|high[- ]profile|towing|except|exempt|oversi[sz]ed?|buses|rvs?|vehicles? over \d[\d,]*(?:\.\d+)?|emergency vehicles?|residents only|local traffic only|recreational vehicles?|campers?|permit loads?|four[- ]wheel drive|all[- ]wheel drive)\b/i.test(line))])];
 }
+function tripFallbackChainMarkup(area,base,day,parking,weather,basis,blocked,advice){
+ if(tripChoices.area!==area||tripChoices.base!==base||!tripChoices.parkingTarget)return '';
+ const lot=tripParkingDestination(area,base),castle=castlePeakSelected(area,base);
+ const title='<h4>Selected fallback: from arrival to skiing and back</h4>';
+ if(!castle)return '<section class="regroup-option" data-check-road="fallback-chain">'+title+'<p class="trip-urgent">Exact lot entered, but no confirmed lot-to-lodge walking or shuttle connection. Do not treat this as a verified fallback. Check the actual lot, connection in both directions, and deadline.</p></section>';
+ const q=castlePeakCheck(day,basis,blocked),b=tripBudget,clock=t=>Number.isFinite(t)?q.fmt(t):'unverified';
+ const reach=basis.mode==='live'&&day===dayPlanToday()?dayPlanAccess(area,base):null;
+ const suitable=!!reach?.zones?.some(z=>z.kind==='yes'&&!z.transferRisk&&!z.missingCutoff)&&!!planRuns(area,base,dayPlan.level,dayPlanReports())?.open;
+ const arrival=tripChoices.departure?tripLotEstimate():tripInstant(day,dayPlan.arrival);
+ const timing=/\b[1-9]\d* min maximum ski window\b/.test(advice);
+ const missing=[...(!Number.isFinite(arrival)?['lot arrival']:[]),...(b.lot!=='yes'?['parking confirmation']:[]),...(b.ticket!=='yes'?['ticket confirmation']:[]),...(['park','walk','queue','first'].some(k=>b[k]==='')?['arrival-to-lift timing']:[]),...(!suitable?['current suitable skiing and return route']:[]),...(!timing||q.reason?['complete return timing before cutoff']:[])];
+ return '<section class="regroup-option" data-check-road="fallback-chain">'+title+'<p>Arrival '+esc(Number.isFinite(arrival)?time(arrival)+' PT':'unverified')+' → '+esc(lot.target)+' → resort shuttle → '+esc(accessMap(area).bases[base])+' → '+esc(dayPlanLevels[dayPlan.level])+' skiing → return shuttle → car by '+esc(b.exit?tripArrivalLabel(b.exit):'unverified')+'.</p><p>Published shuttle cutoff '+esc(q.end===null?'unverified':clock(q.end))+(q.enteredLast!==null?' · entered connector cutoff '+esc(clock(q.enteredLast)):'')+' · buffered pickup '+esc(clock(q.ready))+'.</p><p'+(blocked||missing.length?' class="trip-urgent"':'')+'>'+(blocked?'Fallback blocked by the current access, parking, weather or road restriction.':missing.length?'Fallback not verified: '+esc(missing.join(', '))+' .':'Conditional timing chain fits the entered estimates and current suitable lift/trail reports. Actual parking space, shuttle seat and future operations remain unconfirmed.')+'</p></section>';
+}
 function decisionPanel(area,base,day,roads,parking,weather,basis,report){
  const legs=roads;
  const prior=load('skiDecisions',[]),items=Array.isArray(prior)?prior.filter(x=>typeof x?.text==='string'&&Array.isArray(x.legs)).slice(0,5):[];
@@ -3552,7 +3569,7 @@ function decisionPanel(area,base,day,roads,parking,weather,basis,report){
   castlePeakSelected(area,base)?castlePeakCheck(day,basis,blocked).reason:'';
  const advice=wasOffline?'Ski-time estimate withheld. Wait for the connection and source checks to resume.':parking.badge==='Drop-off only'?'Ski-time estimate withheld. '+kirkwoodParkingWarning:blocked?'No confirmed ski access. Resolve the closure or access issue first.':blizzard||roadBlocked?'Ski-time estimate withheld. '+(blizzard?'A Blizzard Warning applies to the selected day. Check NWS travel guidance. ':roadGate.startsWith('Passage unverified on')?'Possible full blockage on a tracked road; lane reports differ. ':'A closure or hold is reported on a tracked road. ')+'Do not assume passage; confirm conditions before leaving.':returnProblem?'Ski-time estimate withheld. '+returnProblem:skiBudget(day,legs);
  const summary=decisionSummary(area,base,day,legs,parking,weather,basis,report,advice);
- return '<article class="card trip-box" data-refresh-anchor="trip-readiness"><h3>Trip readiness · today’s evidence</h3>'+(lakeShoreOptions(area,base)||'<p class="trip-road-gate">'+esc(roadGate)+'</p>')+parkedReturn(area,base,day,basis,blocked||blizzard||roadBlocked||timed.withhold)+timedClosureMarkup(day,legs)+'<h4>Personal timing estimates</h4><ul class="trip-timing-list">'+advice.split(' • ').map(line=>'<li>'+esc(line)+'</li>').join('')+'</ul><button class="btn light" data-pin-trip="'+esc(summary)+'" data-legs="'+esc(legs.join(','))+'">Save for comparison on this device</button>'+
+ return '<article class="card trip-box" data-refresh-anchor="trip-readiness"><h3>Trip readiness · today’s evidence</h3>'+(lakeShoreOptions(area,base)||'<p class="trip-road-gate">'+esc(roadGate)+'</p>')+parkedReturn(area,base,day,basis,blocked||blizzard||roadBlocked||timed.withhold)+timedClosureMarkup(day,legs)+tripResortConstraintMarkup(area,base,day)+tripFallbackChainMarkup(area,base,day,parking,weather,basis,blocked||blizzard||roadBlocked||timed.withhold,advice)+'<h4>Personal timing estimates</h4><ul class="trip-timing-list">'+advice.split(' • ').map(line=>'<li>'+esc(line)+'</li>').join('')+'</ul><button class="btn light" data-pin-trip="'+esc(summary)+'" data-legs="'+esc(legs.join(','))+'">Save for comparison on this device</button>'+
  (items.length?'<details data-check-road="history"><summary>Compare '+items.length+' saved checks · historical only</summary>'+items.map(x=>'<p><strong>'+esc(dateTime(x.at))+' · Shared roads '+esc(legs.filter(r=>x.legs.includes(r)).join(', ')||'none modeled')+'</strong><br>'+esc(x.text)+'</p>').join('')+'<button class="textlink" data-clear-trip>Clear comparisons</button></details>':'')+'</article>';
 }
 function tripPlannerFields(area,base,day){
@@ -4774,6 +4791,44 @@ function upcomingOperatingMarkup(){const list=upcomingOperatingHeads();return li
 function dayPlanBases(area){const map=accessMap(area),mine=accessBase(area),own=area==='alpine'?'alpine':'';return Object.keys(map.bases).sort((a,b)=>(b===mine)-(a===mine)||(b===own)-(a===own))}
 // A reservation stops mattering once its cut-off time has passed that day.
 const dayPlanMinutes=text=>{const [,h,m,half]=String(text).match(/^(\d{1,2})(?::(\d\d))? ?([AP]M)?$/i)||[];return h&&(m||half)?(half?Number(h)%12+(/p/i.test(half)?12:0):Number(h))*60+Number(m||0):Infinity}; // "4:00 PM" or "16:00"
+// Keep the resort road and lot reports separate from highway clearance,
+// booking rules, and personal timings. A reported lot's name must match the
+// selected lot, not merely the resort. Fresh retrieval is not a vacancy clock.
+const tripLotAliases={
+ rose:{main:['Main lot','Main Lodge'],winters:['Winters Creek','Winters Creek Lodge']},
+ palisades:{valley:['The Village at Palisades Lot','Village at Palisades Lot','Village at Palisades','Village at Palisades Tahoe','Olympic Valley'],alpine:['Alpine Lots','Alpine Lodge']},
+ alpine:{valley:['The Village at Palisades Lot','Village at Palisades Lot','Village at Palisades','Village at Palisades Tahoe','Olympic Valley'],alpine:['Alpine Lots','Alpine Lodge']},
+ northstar:{village:['Village View','Village View lots','Village View parking','The Village']}
+};
+function tripReportLotNames(area,base,target=''){
+ const clean=x=>String(x||'').toLowerCase().trim().replace(/\s+/g,' ');
+ const names=target===castlePeakTarget&&area==='northstar'?['Castle Peak','Castle Peak lot','Castle Peak lots']:target?[target]:[accessMap(area)?.bases?.[base],...(tripLotAliases[area]?.[base]||[])];
+ return new Set(names.map(clean).filter(Boolean));
+}
+function tripResortEvidence(area,base,day,target=''){
+ const id=base==='valley'?'palisades':base==='alpine'?'alpine':area;
+ const report=snowSnapshot?.reports?.find(r=>r.id===id),feed=state.resortFeeds?.find(r=>r.id===id);
+ const recent=t=>Number.isFinite(Date.parse(t))&&Date.parse(t)<=Date.now()&&Date.parse(t)>=Date.now()-600000;
+ const today=day===dayPlanToday(),current=t=>today&&recent(t);
+ const access=feed?.latestAccess,parking=feed?.latestParking;
+ const names=tripReportLotNames(area,base,target);
+ const lots=(report?.parking||[]).filter(p=>typeof p?.name==='string'&&typeof p?.status==='string');
+ const selected=lots.filter(p=>names.has(p.name.toLowerCase().trim().replace(/\s+/g,' ')));
+ const lotsCurrent=today&&!snowFocusFailed&&!report?.stale&&recent(report?.observedAt);
+ const closedAccess=!!(current(access?.publishedAt)&&/\b(?:road|drive|access) (?:is )?(?:closed|blocked)\b/i.test(access?.text||''));
+ const allFull=!!(current(parking?.publishedAt)&&/\ball (?:parking )?lots (?:are )?(?:full|closed|sold out)\b/i.test(parking?.text||''));
+ const selectedFull=lotsCurrent&&selected.some(p=>/^(full|closed|sold out)$/i.test(p.status.trim()));
+ return {id,today,access,parking,lots,selected,lotsCurrent,closedAccess,allFull,selectedFull,full:allFull||selectedFull,observedAt:report?.observedAt||null,source:report?.source||feed?.parkingSource||null};
+}
+function tripResortConstraintMarkup(area,base,day){
+ const target=tripChoices.area===area&&tripChoices.base===base?tripChoices.parkingTarget:'';
+ const e=tripResortEvidence(area,base,day,target);
+ const road=e.closedAccess?'Resort access restriction reported · '+(e.access?.text||''):'Current resort-road passage unverified'+(e.access?.text?' · latest report: '+e.access.text:'');
+ const lots=e.lots.map(p=>'<li>'+esc(p.name)+' · '+esc(p.status)+(e.selected.includes(p)?' · selected-lot match':'')+'</li>').join('');
+ const lot=e.full?'Selected lot (or all lots) reported full or closed.':e.selected.length?'Selected lot listing found; actual space and lot update time unverified.':'Selected lot availability unverified.';
+ const policy=target&&castlePeakSelected(area,base)?'Castle Peak free/no reservation policy, where applicable; availability and shuttle separate.':parkingFor(area,base,day,dayPlan.people)?.text;
+ return '<section class="regroup-option" data-check-road="resort-constraints"><h4>Resort road and parking constraints</h4><p'+(e.closedAccess?' class="trip-urgent"':'')+'><strong>Resort access road</strong> · '+esc(road)+(e.access?.publishedAt?' · published '+esc(dateTime(e.access.publishedAt)):'')+'</p><p'+(e.full?' class="trip-urgent"':'')+'><strong>Parking capacity</strong> · '+esc(lot)+(e.parking?.text?' Latest parking report: '+esc(e.parking.text)+' · published '+esc(dateTime(e.parking.publishedAt)):'')+'</p>'+(lots?'<ul>'+lots+'</ul><small>'+(e.lotsCurrent?'Recent retrieval':'Earlier or unverified retrieval')+' · '+esc(dateTime(e.observedAt))+' · lot update times and spaces unconfirmed.</small>':'')+'<p><strong>Reservation and carpool policy</strong> · '+esc(dayPlan.people>=4?'4+ people: ':'1 to 3 people: ')+esc(policy||'Published policy unverified for this date')+' · policy is not capacity or permission to drive.</p></section>';
+}
 function dayPlanPark(area,base,day,estimatedLot=undefined){
  if(estimatedLot===undefined)estimatedLot=typeof tripChoices!=='undefined'&&tripChoices.area===area&&tripChoices.base===base&&tripChoices.timingDay===day&&!tripChoices.parkingTarget?tripLotEstimate():NaN;
  const lodgeArea=base==='valley'?'palisades':base==='alpine'?'alpine':area,other=lodgeArea!==area;
@@ -4790,14 +4845,9 @@ function dayPlanPark(area,base,day,estimatedLot=undefined){
  }
  if(conditional||lodgeConditional)return {state:'check',badge:'Conditional opening',text:'Wait for confirmed operations and parking availability before leaving. '+[...new Set([conditional?.text,lodgeConditional?.text].filter(Boolean))].join(' '),details:[],booking:null,source:(conditional||lodgeConditional).source};
  if(day===dayPlanToday()){
-  const id=base==='valley'?'palisades':base==='alpine'?'alpine':area;
-  const report=snowSnapshot?.reports?.find(r=>r.id===id),feed=state.resortFeeds?.find(r=>r.id===id);
-  const recent=t=>Date.parse(t)<=Date.now()&&Date.parse(t)>=Date.now()-600000;
-  const name=accessMap(area)?.bases[base],lot=report?.parking?.find(p=>name&&p.name?.toLowerCase()===name.toLowerCase());
-  const full=(!snowFocusFailed&&!report?.stale&&recent(report?.observedAt)&&/^(full|closed|sold out)$/i.test(lot?.status))||
-   (recent(feed?.latestParking?.publishedAt)&&/\ball (?:parking )?lots (?:are )?(?:full|closed)\b/i.test(feed.latestParking.text));
-  const blocked=recent(feed?.latestAccess?.publishedAt)&&/\b(?:road|drive|access) (?:is )?(?:closed|blocked)\b/i.test(feed.latestAccess.text);
-  if(full||blocked)return {state:'check',badge:blocked?'Check access':'Lot unavailable',text:blocked?'Resort access restriction reported. Verify your route before booking.':'Full or closed lot reported. Confirm a different lot and shuttle before driving.',details:[],booking:null};
+  const target=tripChoices.area===area&&tripChoices.base===base?tripChoices.parkingTarget:'';
+  const e=tripResortEvidence(area,base,day,target);
+  if(e.full||e.closedAccess)return {state:'check',badge:e.closedAccess?'Check access':'Lot unavailable',text:[e.closedAccess?'Resort access restriction reported. Verify your route before booking.':'',e.full?'Full or closed lot reported. Confirm a different lot and shuttle before driving.':''].filter(Boolean).join(' '),details:[],booking:null};
  }
  const p=parkingFor(area,base,day,dayPlan.people);
  if(!p?.until)return p;
