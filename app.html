@@ -3002,6 +3002,19 @@ function planSelectedCorridors(){
 function planChpCorridors(routes=planSelectedCorridors()){
  return [...new Set(routes.filter(id=>Object.hasOwn(info,id)))];
 }
+function priorChpLine(i){
+   const q=i.quickMapReport,scopeReceipt=i.dispatchScopeReceipt;
+   const sameTicket=!!q&&q.id===i.id&&q.checkedAt===i.quickMapCheckedAt&&Number.isFinite(Date.parse(q.checkedAt))&&Date.parse(q.checkedAt)<=Date.now()&&['matched','disputed'].includes(q.state);
+   const scoped=scopeReceipt?.presentations?.length&&Number.isFinite(Date.parse(scopeReceipt.checkedAt))&&Date.parse(scopeReceipt.checkedAt)<=Date.now();
+   return '<p class="incident-prior" data-refresh-anchor="chp-prior-'+esc(i.id)+'"><strong class="incident-summary">'+esc(info[i.road]?.label)+' · '+esc(chpDirectionLabel(i.direction))+' · '+esc(chpTypeLabel(i.type))+'</strong>'+
+    esc(chpPlaceLabel(i.location))+'<small>Prior CHP report · '+esc(dateTime(i.reportedAt)||'issue time unknown')+' · Last seen '+esc(dateTime(i.lastSeenAt))+'</small>'+
+    (scoped?'<small>CHP last listed ticket '+esc(i.id)+' at '+esc(dateTime(scopeReceipt.checkedAt))+'; route/location scope unverified. </small>':i.missingSince?'<small>Missing from the scoped CHP listing. Clearance unconfirmed.</small>':'')+
+    (i.quickMapPresence?'<small>'+wxLink('https://quickmap.dot.ca.gov/','Caltrans QuickMap')+' · '+(i.quickMapPresence==='still-listed'?'same ticket last listed':'same ticket ID; details differ')+' · checked '+esc(dateTime(i.quickMapCheckedAt))+'</small>':'')+
+    (sameTicket?'<small>QuickMap report: '+esc(chpTypeLabel(q.type))+' · '+esc(chpPlaceLabel(q.location))+' · incident time '+esc(dateTime(q.reportedAt)||'unknown')+'</small>':'')+
+    (sameTicket&&q.state==='disputed'&&i.quickMapDifferences?'<small>'+esc((i.quickMapDifferences.fields?.length?'Different '+i.quickMapDifferences.fields.join(', ')+'. ':'')+(i.quickMapDifferences.routeOrDirectionUnidentified?'QuickMap road or direction not explicitly identified.':''))+'</small>':'')+
+    (i.quickMapPresence?'<small>Not a confirmed current CHP route report or reopening.</small>':'')+
+    '<span class="incident-actions">'+wxLink(/^\d{6}[A-Z]{2}\d{4,6}$/.test(i.id)?'https://m.chp.ca.gov/incident.aspx?id='+i.id:'https://m.chp.ca.gov/','Check CHP')+'</span></p>';
+}
 function renderChp(data){
  const previous=state.chp;
  if(!data&&previous)data={retrievedAt:previous.retrievedAt,unavailable:true,partial:true,incidents:[],coverage:[],priorIncidents:[...(previous.incidents||[]).map(i=>({...i,lastSeenAt:previous.retrievedAt})),...(previous.priorIncidents||[])]};
@@ -3068,19 +3081,7 @@ function renderChpPanels(data,onlyPlan=false){
   const distant=rows.filter(western);
   const detail=rows.filter(i=>!western(i)).map(incidentLine).join('')+(distant.length?'<details data-refresh-anchor="western-chp"><summary>Farther west on I-80 · '+distant.length+' outside the eastern approach</summary>'+distant.map(incidentLine).join('')+'</details>':'');
   const prior=(data?.priorIncidents||[]).filter(matches).filter(i=>Number.isFinite(Date.parse(i.lastSeenAt))&&Date.parse(i.lastSeenAt)<=Date.now()&&Date.now()-Date.parse(i.lastSeenAt)<86400000);
-  const priorLine=i=>{
-   const q=i.quickMapReport,scopeReceipt=i.dispatchScopeReceipt;
-   const sameTicket=!!q&&q.id===i.id&&q.checkedAt===i.quickMapCheckedAt&&Number.isFinite(Date.parse(q.checkedAt))&&Date.parse(q.checkedAt)<=Date.now()&&['matched','disputed'].includes(q.state);
-   const scoped=scopeReceipt?.presentations?.length&&Number.isFinite(Date.parse(scopeReceipt.checkedAt))&&Date.parse(scopeReceipt.checkedAt)<=Date.now();
-   return '<p class="incident-prior" data-refresh-anchor="chp-prior-'+esc(i.id)+'"><strong class="incident-summary">'+esc(info[i.road]?.label)+' · '+esc(chpDirectionLabel(i.direction))+' · '+esc(chpTypeLabel(i.type))+'</strong>'+
-    esc(chpPlaceLabel(i.location))+'<small>Prior CHP report · '+esc(dateTime(i.reportedAt)||'issue time unknown')+' · Last seen '+esc(dateTime(i.lastSeenAt))+'</small>'+
-    (scoped?'<small>CHP last listed ticket '+esc(i.id)+' at '+esc(dateTime(scopeReceipt.checkedAt))+'; route/location scope unverified. </small>':i.missingSince?'<small>Missing from the scoped CHP listing. Clearance unconfirmed.</small>':'')+
-    (i.quickMapPresence?'<small>'+wxLink('https://quickmap.dot.ca.gov/','Caltrans QuickMap')+' · '+(i.quickMapPresence==='still-listed'?'same ticket last listed':'same ticket ID; details differ')+' · checked '+esc(dateTime(i.quickMapCheckedAt))+'</small>':'')+
-    (sameTicket?'<small>QuickMap report: '+esc(chpTypeLabel(q.type))+' · '+esc(chpPlaceLabel(q.location))+' · incident time '+esc(dateTime(q.reportedAt)||'unknown')+'</small>':'')+
-    (i.quickMapPresence?'<small>Not a confirmed current CHP route report or reopening.</small>':'')+
-    '<span class="incident-actions">'+wxLink(/^\d{6}[A-Z]{2}\d{4,6}$/.test(i.id)?'https://m.chp.ca.gov/incident.aspx?id='+i.id:'https://m.chp.ca.gov/','Check CHP')+'</span></p>';
-  };
-  const older=prior.length?'<details data-refresh-anchor="chp-prior"'+(prior.some(i=>i.missingSince||i.dispatchScopeReceipt)?' open':'')+'><summary>'+prior.length+' previously reported incident'+(prior.length===1?'':'s')+' · status unknown</summary>'+prior.map(priorLine).join('')+'</details>':'';
+  const older=prior.length?'<details data-refresh-anchor="chp-prior"'+(prior.some(i=>i.missingSince||i.dispatchScopeReceipt)?' open':'')+'><summary>'+prior.length+' previously reported incident'+(prior.length===1?'':'s')+' · status unknown</summary>'+prior.map(priorChpLine).join('')+'</details>':'';
   root.hidden=false;
   const scope=plan?'<p><strong>'+(nvOnly?'No California corridors in the selected approach':corridors.length?'Selected approach: '+esc(corridors.map(r=>info[r].label).join(' · ')):'All monitored California roads')+'</strong> · '+(nvOnly?'Check Nevada 511 for the selected corridors. CHP does not cover Nevada.':'Both directions. These are corridor reports, not a calculated route; other roads and local streets may be unmonitored.')+'</p>':'';
   const markup=nvOnly?nvTripIncidentsMarkup(routes,true):'<h2>'+title+'</h2>'+scope+'<small>'+esc(status)+'</small>'+chpSourceChecks(data)+detail+older+'<p>'+(fresh&&!nvOnly&&!failed.length&&data.coverage?.length===4&&!rows.length&&!prior.length?'No matching incidents in the available reports. ':'')+'Confirm lane impacts and clearance on <a href="https://quickmap.dot.ca.gov/" target="_blank" rel="noopener">QuickMap</a>.'+(plan&&!routes.some(id=>id==='SR-88'||validNV(id))?' Check <a href="https://www.nvroads.com/list/events/traffic" target="_blank" rel="noopener">Nevada traffic events</a> for Nevada segments.':'')+'</p>'+(plan&&routes.length?nvTripIncidentsMarkup(routes):'');
@@ -11149,7 +11150,7 @@ function returnValleyIncidents(now=Date.now()){
  return '<section><h4>Downstream CHP reports</h4><small>'+esc(coverage)+'</small>'+chpSourceChecks(d)+
   (west.length?west.map(render).join(''):fresh?'<p>No listed westbound or other non-eastbound incident in this snapshot. Clearance unknown.</p>':'')+
   (east.length?'<details><summary>Eastbound incidents ('+east.length+')</summary>'+east.map(render).join('')+'</details>':'')+
-  (prior.length?'<details><summary>Previously listed incidents · clearance unverified ('+prior.length+')</summary>'+prior.map(i=>'<p>'+esc((info[i.road]?.label||i.road)+' · '+(chpDirectionLabel(i.direction)||'Direction unknown')+' · '+chpPlaceLabel(i.location)+' · Last seen '+dateTime(i.lastSeenAt))+'</p>').join('')+'</details>':'')+
+  (prior.length?'<details><summary>Previously listed incidents · clearance unverified ('+prior.length+')</summary>'+prior.map(priorChpLine).join('')+'</details>':'')+
   '<small>Lane impact and clearance must be confirmed with '+wxLink('https://quickmap.dot.ca.gov/','QuickMap')+' / '+wxLink('https://m.chp.ca.gov/','CHP')+'.</small></section>';
 }
 function returnValleyMarkup(){

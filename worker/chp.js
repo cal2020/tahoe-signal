@@ -250,6 +250,24 @@ function ticketAgreement(i,r){
  if(!r)return false;
  return i.road===r.road&&i.direction===r.direction&&i.reportedAt===r.reportedAt&&sameTicketLocation(i.location,r.location)&&normalizedType(i.type)===normalizedType(r.type);
 }
+// An HTTP fetch timestamp is not a new source receipt. Prefer the actual
+// Last-Modified clock, otherwise use a fresh origin response Date (not a
+// known cached response). Compare only clocks from the same presentation.
+function dispatchReceiptClocks(current,center,last,checked){
+ const c=current.coverage.find(x=>x.center===center&&x.status==='ok');
+ if(!c)return {};
+ const out={};
+ const add=(source,receipt)=>{
+  if(receipt?.timeState!=='checked')return;
+  const field=receipt.lastModified?'lastModified':'responseDate';
+  if(field==='responseDate'&&receipt.ageSeconds>0)return;
+  const at=Date.parse(receipt[field]);
+  if(Number.isFinite(at)&&at>last&&at<=checked+60000)out[source+':'+field]=new Date(at).toISOString();
+ };
+ if(c.sourceMode!=='dispatch XML'||c.mobileStatus==='ok')add('mobile',c.mobileCheck);
+ if(current.dispatchCheck?.centers?.some(x=>x.center===center&&x.status==='ok'))add('xml',current.dispatchCheck);
+ return out;
+}
 function attachTicketSources(incidents,mobile,dispatch,quickMap,checkedAt){
  const collect=(groups,id)=>groups.flatMap(g=>g.rows.filter(r=>r.id===id).map(r=>({r,g})));
  for(const i of incidents){
@@ -286,18 +304,23 @@ export function reconcileChpHistory(current,prior,now=Date.now()){
   const previousCheck=Date.parse(i.reconciliationCheckedAt);
   if(Number.isFinite(previousCheck)&&(!valid||checked<=previousCheck))continue;
   const complete=valid&&current.coverage.some(c=>c.center===(i.listedBy||i.center)&&c.status==='ok');
-  const previous=Date.parse(i.dispatchAbsentSince);
-  const first=Number.isFinite(previous)&&previous>last&&previous<=checked?previous:null;
+  const clocks=complete?dispatchReceiptClocks(current,i.listedBy||i.center,last,checked):{};
+  const priorClocks=i.dispatchAbsenceReceipts||{},nextClocks={...priorClocks};
+  let second=false;
+  for(const [key,at] of Object.entries(clocks)){
+   const baseline=priorClocks[key],first=Date.parse(baseline?.checkedAt);
+   if(baseline&&Number.isFinite(first)&&first>last&&first<=checked&&Date.parse(baseline.at)>last){
+    if(Date.parse(at)>Date.parse(baseline.at)&&checked-first>=45000)second=true;
+   }else nextClocks[key]={at,checkedAt:current.retrievedAt};
+  }
   let next={...i};
-  // A ticket may remain on the official list but change from an explicit
-  // highway to a landmark-only location. Filtering it out of the current
-  // route inventory is not an observed disappearance from CHP.
+  // Scope loss is a positive ID sighting, not an absence: reset both clocks.
   const listed=valid?dispatchTicketInventory?.get(id):null;
   if(listed?.length){
    next.dispatchScopeReceipt={checkedAt:current.retrievedAt,presentations:listed};
-   delete next.dispatchAbsentSince;delete next.missingSince;
-  }else if(complete){
-   next={...next,dispatchAbsentSince:new Date(first??checked).toISOString(),missingSince:i.missingSince||current.retrievedAt};
+   delete next.dispatchAbsentSince;delete next.missingSince;delete next.dispatchAbsenceReceipts;
+  }else if(Object.keys(clocks).length){
+   next={...next,dispatchAbsenceReceipts:nextClocks,dispatchAbsentSince:i.dispatchAbsentSince||current.retrievedAt,missingSince:i.missingSince||current.retrievedAt};
    delete next.dispatchScopeReceipt;
   }
   const retain=state=>known.set(id,{...next,reconciliationState:state,...(valid?{reconciliationCheckedAt:current.retrievedAt}:{})});
@@ -308,16 +331,26 @@ export function reconcileChpHistory(current,prior,now=Date.now()){
    // Do not copy raw dispatch notes, coordinates or inferred lane impact.
    next.quickMapReport=q&&q.id===id&&current.quickMapCheck?.checkedAt===current.retrievedAt?
     {id,checkedAt:current.retrievedAt,reportedAt:q.reportedAt,location:q.location,type:q.type,state:matched?'matched':'disputed'}:null;
+   if(next.quickMapReport){
+    const differences=[];
+    if(q.road&&i.road!==q.road)differences.push('road');
+    if(q.direction&&i.direction!==q.direction)differences.push('direction');
+    if(i.reportedAt!==q.reportedAt)differences.push('report time');
+    if(!sameTicketLocation(i.location,q.location))differences.push('location');
+    if(normalizedType(i.type)!==normalizedType(q.type))differences.push('incident type');
+    next.quickMapDifferences={fields:differences,routeOrDirectionUnidentified:!q.road||!q.direction};
+   }else delete next.quickMapDifferences;
    retain(listed?.length?'dispatch-ticket-scope-unverified':matched?'quickmap-still-listed':'quickmap-disputed');continue;
   }
   if(current.quickMapCheck){
    if(current.quickMapCheck.state!=='complete'){retain(listed?.length?'dispatch-ticket-scope-unverified':'quickmap-unverified');continue;}
-   if(valid&&next.quickMapPresence){delete next.quickMapPresence;delete next.quickMapCheckedAt;delete next.quickMapReport;}
+   if(valid&&next.quickMapPresence){delete next.quickMapPresence;delete next.quickMapCheckedAt;delete next.quickMapReport;delete next.quickMapDifferences;}
   }
   if(listed?.length){retain('dispatch-ticket-scope-unverified');continue;}
   if(!valid){retain('awaiting-new-dispatch-receipt');continue;}
   if(!complete){retain('dispatch-center-unverified');continue;}
-  if(first===null||checked-first<45000){retain('awaiting-second-dispatch-check');continue;}
+  if(!Object.keys(clocks).length||Object.entries(clocks).every(([key,at])=>priorClocks[key]&&Date.parse(at)<=Date.parse(priorClocks[key].at))){retain('awaiting-new-dispatch-receipt');continue;}
+  if(!second){retain('awaiting-second-dispatch-check');continue;}
   known.delete(id);
  }
  const priorIncidents=[...known.values()].filter(i=>!currentIds.has(i.id)).map(i=>({...i,unverified:true})).sort((a,b)=>b.lastSeenAt.localeCompare(a.lastSeenAt));
