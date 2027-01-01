@@ -1,5 +1,6 @@
 import {pacificStamp} from './road-scope.js';
 import {readResortReport,sourceTransportFailure} from './source-check.js';
+import {readRecentVailReceipts} from './vail-receipts.js';
 export const RESORTS={heavenly:{name:'Heavenly',liftSource:'https://www.skiheavenly.com/the-mountain/mountain-conditions/terrain-and-lift-status.aspx',relaySource:'https://lists.merlins.org/archives/hvconditions/',parkingSource:'https://www.skiheavenly.com/explore-the-resort/about-the-resort/getting-here-and-parking.aspx',resortId:7},kirkwood:{name:'Kirkwood',liftSource:'https://www.kirkwood.com/the-mountain/mountain-conditions/terrain-and-lift-status.aspx',relaySource:'https://lists.merlins.org/archives/kwconditions/',parkingSource:'https://www.kirkwood.com/explore-the-resort/about-the-resort/getting-here.aspx',resortId:9},northstar:{name:'Northstar',liftSource:'https://www.northstarcalifornia.com/the-mountain/mountain-conditions/terrain-and-lift-status.aspx',parkingSource:'https://www.northstarcalifornia.com/explore-the-resort/about-the-resort/getting-here.aspx',resortId:12,adapter:'notices'},palisades:{name:'Palisades Tahoe',liftSource:'https://www.palisadestahoe.com/mountain-information/mountain-report',parkingSource:'https://www.palisadestahoe.com/mountain-information/parking-and-road-conditions/parking-program',adapter:'mtnfeed',configSource:'https://v4.mtnfeed.com/resorts/palisades-tahoe.json'}};
 const rsRun=(db,q,...args)=>db.prepare(q).bind(...args).run();
 const rsFirst=(db,q,...args)=>db.prepare(q).bind(...args).first();
@@ -120,7 +121,7 @@ async function currentRelayArchive(fetchText,config,now){
  if(!posts.length)throw Error('Current operations archive unavailable or empty');
  return {posts,source};
 }
-export async function fetchResortData(fetchText,now=new Date(),readSource=null){
+export async function fetchResortData(fetchText,now=new Date(),readSource=null,loadSharedReceipts=null){
  const observedAt=now.toISOString(),read=url=>readSource?readSource(url):fetchText(url);
  const resorts=await Promise.all(Object.entries(RESORTS).map(async([id,c])=>{
   if(c.adapter==='mtnfeed'){
@@ -145,6 +146,17 @@ export async function fetchResortData(fetchText,now=new Date(),readSource=null){
   ]);
   return {id,observedAt,lift:lift.ok?{ok:true,...lift.report,...(readSource?{observedAt:lift.observedAt}:{}),check:lift.check}:{ok:false,error:'Official lift feed unavailable',check:lift.check},relay};
  }));
+ // A separate request may have acquired the same official page successfully.
+ // Reuse only a verified, unexpired observation after a transport failure;
+ // never use it to conceal an invalid report or invent a new observation.
+ if(loadSharedReceipts&&resorts.some(r=>r.lift.check?.state==='source-unavailable'))try{
+  const shared=await loadSharedReceipts();
+  for(const r of resorts){
+   if(r.lift.check?.state!=='source-unavailable'||!['heavenly','kirkwood','northstar'].includes(r.id))continue;
+   const entry=shared.find(e=>e.id===r.id&&e.source===RESORTS[r.id].liftSource&&!e.disputed&&resortLiftIsCurrent(e.report?.issuedAt,e.observedAt,+now));
+   if(entry)r.lift={ok:true,...entry.report,observedAt:entry.observedAt,check:{...r.lift.check,state:'shared-receipt'}};
+  }
+ }catch{}
  return {resorts,observedAt};
 }
 export function changedLifts(oldLifts,newLifts){let previous=new Map(oldLifts.map(l=>[l.id,l]));let current=new Map(newLifts.map(l=>[l.id,l]));let changes=[];for(let l of newLifts){let old=previous.get(l.id);if(!old)changes.push({name:l.name,before:'not listed',after:liftLabel(l)});else if(JSON.stringify(old)!==JSON.stringify(l))changes.push({name:l.name,before:liftLabel(old),after:liftLabel(l),hoursChanged:old.openTime!==l.openTime||old.closeTime!==l.closeTime})}for(let l of oldLifts)if(!current.has(l.id))changes.push({name:l.name,before:liftLabel(l),after:'not listed'});return changes}
@@ -200,14 +212,16 @@ export async function recordResortData(env,result,cfg){
   const liftObservedAt=r.lift.observedAt||r.observedAt;
   const storedIssuedAt=Date.parse(oldReport?.issuedAt),observed=Date.parse(liftObservedAt),issued=Date.parse(r.lift?.issuedAt);
   const staleLift=r.lift.ok&&(Number.isFinite(storedIssuedAt)&&storedIssuedAt<=observed+300000&&issued<storedIssuedAt||Number.isFinite(Date.parse(old?.observed))&&Date.parse(old.observed)>observed);
+  const sharedLift=r.lift.check?.state==='shared-receipt';
   const datedLiftCurrent=Number.isFinite(issued)&&issued<=observed+60000&&observed-issued<=24*3600000;
   if(r.lift.check){
-   const state=!r.lift.ok?r.lift.check.state:staleLift?'older-response':!datedLiftCurrent?'historical-or-undated':Date.parse(old?.observed)===observed?'reused-receipt':'report-read';
+   const state=!r.lift.ok?r.lift.check.state:staleLift?'older-response':!datedLiftCurrent?'historical-or-undated':Date.parse(old?.observed)===observed?'reused-receipt':sharedLift?'shared-receipt':'report-read';
    sourceChecks[r.id]={...r.lift.check,state,issuedAt:r.lift.issuedAt||null,observedAt:r.lift.ok?liftObservedAt:null};
   }
   const comparable=(state,at)=>state&&Number.isFinite(Date.parse(state.observed))&&Date.parse(at)>Date.parse(state.observed)&&Date.parse(at)-Date.parse(state.observed)<=600000;
-  if(r.lift.ok&&!staleLift&&r.relay.ok&&datedLiftCurrent&&Array.isArray(oldReport?.lifts)&&comparable(old,liftObservedAt)&&comparable(relayOld,r.observedAt))compared.add(r.id);
-  if(staleLift){}else if(r.lift.ok){
+  if(r.lift.ok&&!staleLift&&!sharedLift&&r.relay.ok&&datedLiftCurrent&&Array.isArray(oldReport?.lifts)&&comparable(old,liftObservedAt)&&comparable(relayOld,r.observedAt))compared.add(r.id);
+  if(sharedLift)failed.push(r.id+':lifts'); // direct scheduled check remains unverified
+  if(staleLift||r.lift.ok&&r.lift.observedAt&&Date.parse(old?.observed)===observed){}else if(r.lift.ok){
    const snapshot={...r.lift,id:r.id,source:config.liftSource,observedAt:liftObservedAt};delete snapshot.ok;
    const report=JSON.stringify(snapshot),hash=await rsHash(JSON.stringify(r.lift.lifts)),id=crypto.randomUUID();
    if(old?.hash!==hash&&JSON.stringify(oldReport?.lifts)!==JSON.stringify(r.lift.lifts)){
@@ -275,11 +289,19 @@ export function resortLiftIsCurrent(issuedAt,observedAt,now=Date.now()){
 }
 export async function resortStatus(env){
  const keys=Object.keys(RESORTS).flatMap(id=>['resort:'+id,'resort:'+id+':relay']),states=await rsRows(env.DB,'SELECT * FROM road_state WHERE road IN ('+keys.map(()=>'?').join(',')+')',...keys);
+ // A shared receipt can be quarantined by an out-of-order contradictory
+ // observation after an earlier monitor stored it. Retain the archive, but
+ // do not continue to present that stored receipt as a current verified one.
+ const parsed=new Map(states.filter(s=>!s.road.endsWith(':relay')).map(s=>[s.road,JSON.parse(s.report)]));
+ const needsShared=[...parsed.values()].some(r=>r?.check?.state==='shared-receipt');
+ const shared=needsShared?await readRecentVailReceipts(env.DB):[];
  const resorts=await Promise.all(Object.entries(RESORTS).map(async([id,c])=>{
   const lift=states.find(s=>s.road==='resort:'+id),relay=states.find(s=>s.road==='resort:'+id+':relay'),meta=relayMetadata(relay),cache=publicPostCache(meta);
   const entries=cache?cache.entries:(await rsRows(env.DB,recentPublicPostsSQL,'resort:'+id)).map((e,index)=>publicPostEntry(e,100-index));
-  const liftReport=lift?JSON.parse(lift.report):null;
+  const liftReport=parsed.get('resort:'+id)||null;
+  const sharedUnverified=liftReport?.check?.state==='shared-receipt'&&!shared.some(r=>r.id===id&&r.report.issuedAt===liftReport.issuedAt&&Date.parse(r.observedAt)>=Date.parse(lift.observed));
+
   const posts=entries.filter(e=>e.post).map(e=>e.post),category=kind=>{const p=entries.find(e=>e.categories.includes(kind))?.post;if(!p)return null;const {eventId,observedAt,...original}=p;return original};
-  return {id,name:c.name,operationsLabel:c.adapter==='mtnfeed'?'OFFICIAL OPERATIONS FEED':c.adapter==='notices'?'OFFICIAL SITE NOTICES':'PUBLIC OPERATIONS RELAY',operationsNote:c.adapter==='notices'?'Northstar sitewide access and parking notices are monitored. No live parking capacity or Northstar Drive status feed is available. Check the official operations channels before arrival.':c.adapter==='mtnfeed'?'Published lot status does not guarantee a space. Empty road reports do not confirm access.':'Public conditions posts may be delayed.',liftSource:c.liftSource,parkingSource:c.parkingSource,lifts:liftReport,liftObservedAt:lift?.observed||null,liftCheck:liftReport?.check||null,liftStale:!resortLiftIsCurrent(liftReport?.issuedAt,lift?.observed),relay:relay?{source:relay.source||meta?.source,latestPublishedAt:meta?.latestPublishedAt||null,observedAt:relay.observed}:null,posts,latestAccess:category('access'),latestParking:category('parking'),...(meta?.publicPosts?.limited?{postsLimited:true}:{})};
+  return {id,name:c.name,operationsLabel:c.adapter==='mtnfeed'?'OFFICIAL OPERATIONS FEED':c.adapter==='notices'?'OFFICIAL SITE NOTICES':'PUBLIC OPERATIONS RELAY',operationsNote:c.adapter==='notices'?'Northstar sitewide access and parking notices are monitored. No live parking capacity or Northstar Drive status feed is available. Check the official operations channels before arrival.':c.adapter==='mtnfeed'?'Published lot status does not guarantee a space. Empty road reports do not confirm access.':'Public conditions posts may be delayed.',liftSource:c.liftSource,parkingSource:c.parkingSource,lifts:liftReport,liftObservedAt:lift?.observed||null,liftCheck:liftReport?.check||null,liftStale:sharedUnverified||!resortLiftIsCurrent(liftReport?.issuedAt,lift?.observed),...(sharedUnverified?{liftRefreshCheck:{state:'shared-receipt-unverified',checkedAt:new Date().toISOString()}}:{}),relay:relay?{source:relay.source||meta?.source,latestPublishedAt:meta?.latestPublishedAt||null,observedAt:relay.observed}:null,posts,latestAccess:category('access'),latestParking:category('parking'),...(meta?.publicPosts?.limited?{postsLimited:true}:{})};
  }));return {resorts,retrievedAt:new Date().toISOString()};
 }

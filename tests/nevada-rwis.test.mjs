@@ -54,3 +54,17 @@ test('independent live gate identifies missing station, unmatched value and acti
  const mutated=structuredClone(d);mutated.groups[1].directRWIS.stations[0].fields.airF.value=5;mutated.groups[1].directRWIS.stations[0].activation='active';
  const bad=compareDirectRWIS(sample,sample,mutated,now);assert.equal(bad.matched,0);assert.match(bad.details.find(x=>x.id===12).mismatches.join(' '),/identity\/activation.*airF source value/);
 });
+
+test('distinct NDOT table indexes: one field with a no-data sibling is measurable; two valid or unidentified rows remain ambiguous',async()=>{
+ const first=raw('essAirTemperature',22.5,{SensorId:1,TableIndex:1});
+ const missing=raw('essAirTemperature',0,{SensorId:1,TableIndex:2,DateTime:'0001-01-01T00:00:00-08:00',DataThere:'NO DATA'});
+ const sourceRows=[[first,missing]];
+ const result=parseDirectRWIS(sourceRows,now),f=result.stations[0].fields.airF;
+ assert.deepEqual(f,{observedAt:obs,value:22.5,status:'dated-reading',sensorId:1,tableIndex:1,unavailableSiblingCount:1});
+ for(const alternate of [{...missing,TableIndex:1},{...missing,TableIndex:undefined},{...missing,DataThere:'SENSOR AVAILABLE',DateTime:stamp,Value:23},{...missing,DataThere:'fault'}]){
+  assert.equal(parseDirectRWIS([[first,alternate]],now).stations[0].fields.airF.status,'ambiguous');
+ }
+ const d=attachDirectRWIS(before,result),{compareDirectRWIS}=await import('../scripts/live-nevada-rwis-agreement.mjs');
+ assert.equal(compareDirectRWIS(sourceRows,sourceRows,d,now).matched,1);
+ const p=page({now:at});await p.settle();assert.match(p.run('nvDirectRWISMarkup('+JSON.stringify(d.groups[1].directRWIS)+',false)'),/Air 22.5°F.*other sensor\(s\) report no data/);
+});

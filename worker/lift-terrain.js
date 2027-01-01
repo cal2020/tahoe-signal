@@ -1,6 +1,6 @@
 import {sourceTransportFailure,readResortReport} from './source-check.js';
 // Public operational reports, independent of storage, subscriptions and email delivery.
-import {RESORTS,extractVailLiftFeed,withVailSummary,palisadesOperating,parseRelay,operationClock} from './resorts.js';
+import {RESORTS,extractVailLiftFeed,parseLiftFeed,withVailSummary,palisadesOperating,parseRelay,operationClock} from './resorts.js';
 import {parseRoseSnow,snowTime} from './snow.js';
 const OPS_ROSE='https://skirose.com/feed/snow-report-xml';
 const OPS_ROSE_PAGE='https://skirose.com/snow-report/';
@@ -175,12 +175,24 @@ async function fetchRoseOperations(fetchText){
  }
  return {...primary,lifts,zones,officialOperationSources:checks,terrainListing:page.terrainListing||null,terrainNote:page.terrainListing?'Daily named trail listing is separate; current trail issue time not published.':primary.terrainNote};
 }
-export async function fetchLiftTerrain(fetchText,readSource=null){
+export async function fetchLiftTerrain(fetchText,readSource=null,saveReceipts=null){
+ const receipts=[];
  const read=url=>readSource?readSource(url):fetchText(url);
  const fail=(id,source,check)=>({id,source,unavailable:true,operationCheck:check});
  const reports=await Promise.all([
  ...['heavenly','kirkwood','northstar'].map(async id=>{
-  const source=RESORTS[id].liftSource,result=await readResortReport(()=>read(source),html=>parseVailOperations(html,id));
+  const source=RESORTS[id].liftSource;let legacy=null;
+  const result=await readResortReport(()=>read(source),html=>{
+   const modern=parseVailOperations(html,id);
+   // Verify both parsers against the same actual bytes. Never create a
+   // legacy receipt by converting the modern view's normalized states.
+   if(saveReceipts)try{
+    const strict=parseLiftFeed(html,id),named=modern.lifts.map(l=>l.id).sort(),legacyIds=strict.lifts.map(l=>l.id).sort();
+    if(strict.issuedAt===modern.issuedAt&&JSON.stringify(named)===JSON.stringify(legacyIds))legacy=strict;
+   }catch{}
+   return modern;
+  });
+  if(result.ok&&legacy)receipts.push({id,source,observedAt:result.observedAt,report:legacy});
   return [result.ok?{...result.report,observedAt:result.observedAt,operationCheck:result.check}:fail(id,source,result.check)];
  }),
  (async()=>{
@@ -191,6 +203,9 @@ export async function fetchLiftTerrain(fetchText,readSource=null){
   return result.ok?result.report.map(r=>({...r,observedAt:result.observedAt,operationCheck:result.check})):[fail('palisades',OPS_PAL,result.check),fail('alpine',OPS_PAL,result.check)];
  })(),
  (async()=>[await fetchRoseOperations(fetchText)])()]);
+ // Persist only confirmed official public source reads. Failure to save
+ // evidence cannot make a successful detailed source read unavailable.
+ if(saveReceipts&&receipts.length)try{await saveReceipts(receipts)}catch{}
  return {reports:reports.flat(),retrievedAt:new Date().toISOString()};
 }
 

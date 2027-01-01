@@ -31,6 +31,21 @@ function rwisFieldValue(r,now,range){
  const valid=r.SensorAvailability==='SENSOR AVAILABLE'&&r.DataThere==='SENSOR AVAILABLE'&&numeric;
  return {observedAt,value:valid&&recent?r.Value:null,status:!valid?'unavailable':!recent?'expired-or-invalid-clock':'dated-reading'};
 }
+// The live NDOT dashboard shows Diamond Peak air temperature from
+// table index 1 while index 2 explicitly reports NO DATA. A missing
+// sibling is not a conflicting observation. Only accept a unique usable
+// row when every sibling is explicitly absent and has distinct identity.
+// Multiple measured rows (even identical values) remain ambiguous.
+function rwisFieldRows(rows,now,range){
+ if(rows.length===1)return rwisFieldValue(rows[0],now,range);
+ const empty={observedAt:null,value:null,status:rows.length?'ambiguous':'unavailable'};
+ if(rows.length<2||rows.some(r=>!Number.isInteger(r.SensorId)||r.SensorId<0||!Number.isInteger(r.TableIndex)||r.TableIndex<0)||new Set(rows.map(r=>r.SensorId+':'+r.TableIndex)).size!==rows.length)return empty;
+ const notMeasured=r=>['NO DATA','NO SENSOR'].includes(r.DataThere)||r.SensorAvailability==='NO SENSOR'&&r.DataThere==='NO SENSOR';
+ const measured=rows.filter(r=>!notMeasured(r));
+ if(measured.length!==1)return empty;
+ const value=rwisFieldValue(measured[0],now,range);
+ return {...value,sensorId:measured[0].SensorId,tableIndex:measured[0].TableIndex,unavailableSiblingCount:rows.length-1};
+}
 const rwisBlank=now=>({source:RWIS_SOURCE,checkedAt:new Date(now).toISOString(),status:'unavailable',listed:null,stations:[],issues:[],expected:rwisStationById.size});
 export function parseDirectRWIS(body,now=Date.now()){
  if(!Array.isArray(body)||!body.length||body.length>200||body.some(g=>!Array.isArray(g)||!g.length||g.length>80))throw Error('Invalid direct RWIS inventory');
@@ -50,7 +65,7 @@ export function parseDirectRWIS(body,now=Date.now()){
   const values={};
   for(const [param,range] of Object.entries(rwisFields)){
    const matching=group.filter(x=>x.Parameter===param);
-   values[range[0]]=matching.length===1?rwisFieldValue(matching[0],now,range):{observedAt:null,value:null,status:matching.length?'ambiguous':'unavailable'};
+   values[range[0]]=rwisFieldRows(matching,now,range);
   }
   result.stations.push({id:String(id),...r,activation,fields:values});
  }
