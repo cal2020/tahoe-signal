@@ -123,20 +123,35 @@ function stormPhaseCrossing(rows,passName){
 function stormPassTiming(point,pass,now){
  if(!point||!pass||pass.phase==='unknown'||!Number.isFinite(point.roadElevationFt)||!Number.isFinite(point.gridElevationDifferenceFt))return {kind:'unknown',reason:'Pass grid or elevation not verified'};
  if(Math.abs(point.gridElevationDifferenceFt)>300)return {kind:'unknown',reason:'Forecast grid is '+Math.abs(point.gridElevationDifferenceFt)+' ft '+(point.gridElevationDifferenceFt>0?'above':'below')+' the highway reference; exceeds 300 ft limit'};
- const hours=(point.hours||[]).filter(h=>h.end>now&&h.start<now+36*3600000).sort((a,b)=>a.start-b.start);
- let cursor=now,levelComplete=true;
+ // Compare the whole ETA buffer with modeled wintry intervals. A storm
+ // already active at the check has no verified onset in the available future
+ // hours. A completed modeled wintry spell is not a current overlapping one.
+ const hours=(point.hours||[]).filter(h=>h.end>now&&h.start<now+72*3600000).sort((a,b)=>a.start-b.start);
+ const windowStart=Math.max(now,pass.at-15*stormMinute),windowEnd=pass.at+15*stormMinute;
+ let cursor=now,levelComplete=true,spell=null,priorWintryEnd=null;
+ const after=(through,nextOnset=null)=>({kind:'after-wintry',priorWintryEnd,through,nextOnset,levelComplete,reason:'Pass ETA buffer follows a modeled wintry period; roadway condition remains unverified'});
  for(const h of hours){
-  if(h.start>cursor||h.end<=cursor)return {kind:'unknown',reason:'Hourly pass forecast has a gap'};
+  if(h.start>cursor||h.end<=cursor||cursor!==now&&h.start!==cursor)return {kind:'unknown',reason:'Hourly pass forecast has a gap or overlapping interval'};
   const p=stormRoutePoint(point,Math.max(h.start,now),now);
   if(p.phase==='unknown'||p.phase==='wet')return {kind:'unknown',reason:'Pass precipitation phase incomplete'};
   if(!p.gridKnown||!Number.isFinite(p.hour?.snowLevelFt))levelComplete=false;
   if(['snow','mixed'].includes(p.phase)){
-   const onset=Math.max(h.start,now),margin=Math.floor((onset-pass.at-15*stormMinute)/stormMinute);
-   return {kind:margin>0?'before':'overlap',onset,margin,levelComplete,reason:margin>0?'Pass ETA + 15 min precedes first modeled wintry hour':'Pass ETA margin overlaps or follows modeled wintry onset'};
+   if(!spell)spell={onset:h.start>now?h.start:null,currentWintryAt:h.start<=now?now:null};
+   const margin=spell.onset===null?null:Math.floor((spell.onset-windowEnd)/stormMinute);
+   if(h.start>windowEnd&&margin>0){
+    if(priorWintryEnd!==null)return after(cursor,spell.onset);
+    return {kind:'before',onset:spell.onset,margin,levelComplete,reason:'Pass ETA + 15 min precedes the modeled wintry hour'};
+   }
+   if(h.end>windowStart&&h.start<=windowEnd||h.start>windowEnd&&margin===0)
+    return {kind:'overlap',...spell,margin,levelComplete,reason:spell.currentWintryAt!==null?'Wintry precipitation is already modeled at check time; earlier onset unknown':'Pass ETA buffer overlaps or is within one minute of a modeled wintry period'};
+  }else if(spell){
+   priorWintryEnd=h.start;spell=null;
   }
   cursor=h.end;
  }
- return cursor>=pass.at+15*stormMinute?{kind:'no-onset',through:cursor,levelComplete,reason:'No modeled wintry onset in available hours'}:{kind:'unknown',reason:'Pass forecast does not reach ETA'};
+ if(cursor<windowEnd)return {kind:'unknown',reason:'Pass forecast does not reach ETA'};
+ if(priorWintryEnd!==null)return after(cursor);
+ return {kind:'no-onset',through:cursor,levelComplete,reason:'No modeled wintry onset in available hours'};
 }
 function stormRouteScreen(route,points,departure,duration,direction,now=Date.now()){
  if(!route||!Number.isFinite(departure)||!Number.isFinite(duration)||duration<5||duration>720||!['east','west'].includes(direction))return null;
@@ -160,7 +175,7 @@ function stormRouteScreen(route,points,departure,duration,direction,now=Date.now
  const passTimings=passes.map(pass=>({name:pass.name,eta:pass.at,...stormPassTiming(points.find(p=>p.name===pass.name),pass,now)}));
  // Preserve travel order in the detail list, and use the most restrictive
  // timing for eligibility. A missing later summit cannot be masked by the first.
- const timingRank={overlap:0,unknown:1,before:2,'no-onset':3};
+ const timingRank={overlap:0,unknown:1,'after-wintry':2,before:3,'no-onset':4};
  const timing=[...passTimings].sort((a,b)=>timingRank[a.kind]-timingRank[b.kind]||(a.margin??0)-(b.margin??0))[0]||{kind:'not-applicable',reason:'No monitored highway summit in the selected corridor'};
  return {departure,arrival:departure+duration*stormMinute,rows,state,daylight:rows.every(r=>r.daylight===true)?true:rows.some(r=>r.daylight===false)?false:null,totals,counts,weatherUnknown,alertsUnknown,
   warningCount:rows.filter(r=>r.warnings.length).length,hazardCount:rows.filter(r=>r.hazards.length).length,
@@ -251,7 +266,7 @@ function stormRoadsVerified(route,travel,roads,now){
 }
 function stormWindowEligible(s,horizon){
  return !!s&&!s.weatherUnknown&&!s.alertsUnknown&&!s.warningCount&&!s.hazardCount&&['lower','wet'].includes(s.state)&&
-  !s.totals.snow&&!s.totals.mixed&&['before','no-onset','not-applicable'].includes(s.passTiming.kind)&&(!s.passTimings||s.passTimings.every(p=>['before','no-onset'].includes(p.kind)))&&(horizon<24||s.daylight===true);
+  !s.totals.snow&&!s.totals.mixed&&['before','after-wintry','no-onset','not-applicable'].includes(s.passTiming.kind)&&(!s.passTimings||s.passTimings.every(p=>['before','after-wintry','no-onset'].includes(p.kind)))&&(horizon<24||s.daylight===true);
 }
 export {stormRoadsVerified,stormWindowEligible};
 // Only complete, low-hazard forecast scenarios may generate an improvement
