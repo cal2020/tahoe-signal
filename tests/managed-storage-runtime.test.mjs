@@ -46,7 +46,7 @@ test('public managed road fallback does not depend on proof reads or the email r
   assert.equal(r.status,200);assert.equal(d.archiveAvailable,false);
   assert.deepEqual(d.roads.map(r=>r.id),['80','50','88','89','267','28']);
   assert.ok(d.roads.every(road=>road.fetchedAt&&road.status==='report'));
-  assert.deepEqual(calls.sort(),[...Array(4).fill('cwwp2.dot.ca.gov.json'),...Array(2).fill('cwwp2.dot.ca.gov.txt'),...Array(4).fill('m.chp.ca.gov'),'media.chp.ca.gov',...Array(6).fill('roads.dot.ca.gov')]);
+  assert.deepEqual(calls.sort(),[...Array(4).fill('cwwp2.dot.ca.gov.json'),...Array(2).fill('cwwp2.dot.ca.gov.txt'),...Array(4).fill('m.chp.ca.gov'),'media.chp.ca.gov','quickmap.dot.ca.gov',...Array(6).fill('roads.dot.ca.gov')]);
  }finally{globalThis.fetch=before}
 });
 test('proof-only public reads never wait for email configuration even when that relay is down',async()=>{

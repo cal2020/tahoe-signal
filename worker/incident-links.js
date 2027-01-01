@@ -39,5 +39,8 @@ export function relateNevadaIncidents(g,now=Date.now()){
   pairs.filter(x=>x.i.id===i.id).length===1&&pairs.filter(x=>x.row.id===row.id).length===1)
  .map(({i,row})=>({kind:'possible-same-collision',trafficId:i.id,patrolId:row.id,route:g.route,trafficStartedAt:i.starts,trafficUpdatedAt:i.observedAt,patrolCallAt:row.callAt,patrolListingAt:p.listingAt,
   basis:'Exact primary route, explicit direction, normalized named junction and call/start within five minutes; unique in both listings',trafficSource:i.source,patrolSource:p.source,
+  ...(i.publicMarkerStatus==='matched'&&i.publicMarkerSource==='https://www.nvroads.com/map/mapIcons/Incidents'&&freshAt(i.publicMarkerCheckedAt,now,15)?{
+   marker:{source:i.publicMarkerSource,id:i.id,checkedAt:i.publicMarkerCheckedAt,scope:'Same-publisher 511 map marker; no incident observation timestamp or independent collision report'}
+  }:{}),
   ...(i.pointSource==='Nevada 511 event'?{samePublisherLocation:'Nevada 511 developer event point (not an independent incident report)'}:{})}));
 }

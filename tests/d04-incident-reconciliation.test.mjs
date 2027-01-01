@@ -1,0 +1,88 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {fetchChpIncidents,reconcileChpHistory,parseQuickMapIncidents} from '../worker/chp.js';
+import {relateNevadaIncidents} from '../worker/incident-links.js';
+import {page} from './page-harness.mjs';
+const now=Date.parse('2027-01-01T09:20:00Z'), stamp='Jan 1 2027 1:12AM', later='Jan 1 2027 1:13AM';
+const type='1182-Trfc Collision-No Inj',mobile='https://m.chp.ca.gov/incident.aspx',xml='https://media.chp.ca.gov/sa_xml/sa.xml',qm='https://quickmap.dot.ca.gov/data/chp-only.kml';
+const A={id:'270101TK0081',type,location:'I80 E / Donner Summit',time:stamp};
+const B={id:'270101TK0082',type,location:'I80 E / Donner Summit',time:later};
+const unrelated={id:'270101GG0082',type:'Traffic Hazard',location:'SR65 N / Lincoln',time:stamp};
+const centers={TKCC:'Truckee',SACC:'Sacramento',GGCC:'Bay Area',STCC:'Stockton'};
+const mobileRow=x=>'<li><a href="incident.aspx?id='+x.id+'"><h3>'+x.type+'</h3><p>Truckee</p><p>'+x.location+'</p><p>'+x.time+'</p></a></li>';
+const mobilePage=(c,rows)=>'<ul><li><h2>Traffic for '+centers[c]+'</h2></li>'+rows.map(mobileRow).join('')+'<li></li></ul><a href="#">Back to Top</a>';
+const xmlRow=x=>'<Log ID="'+x.id+'"><Area>"Truckee"</Area><Location>"'+x.location+'"</Location><LogType>"'+x.type+'"</LogType><LogTime>"'+x.time+'"</LogTime>'+ (x.detail?'<details><DetailTime>"Jan 1 2027 1:15AM"</DetailTime><IncidentDetail>"'+x.detail+'"</IncidentDetail></details>':'')+'</Log>';
+const xmlPage=rows=>'<State>'+Object.keys(centers).map(c=>'<Dispatch ID="'+c+'">'+(c==='TKCC'?rows.map(xmlRow).join(''):'')+'</Dispatch>').join('')+'</State>';
+const placemark=x=>'<Placemark><description><![CDATA[<div>CHP Incident '+x.id+'</div><h2 class="iw-title">'+x.type+'</h2><p class="iw-text">'+x.time+' <br> '+x.location+'</p><p>PRIVATE DISPATCH NOTES NOT EXPOSED</p>]]></description><styleUrl>#full-closure</styleUrl><Point><coordinates>-120.1,39.3,0</coordinates></Point></Placemark>';
+const kmlPage=rows=>'<kml xmlns="http://www.opengis.net/kml/2.2"><Document><name>CHP Incidents</name>'+[...rows,unrelated].map(placemark).join('')+'</Document></kml>';
+async function read(m,x,k,{at=now,history=[],stale=false,malformed=false}={}){
+ const f=await fetchChpIncidents(async url=>{
+  const headers={Date:new Date(stale&&url===qm?at-60*60000:at).toUTCString()};
+  if(url===qm)return new Response(malformed?kmlPage(k).replace('</Placemark>',''):kmlPage(k),{headers});
+  if(url===xml)return new Response(xmlPage(x),{headers});
+  const c=new URL(url).searchParams.get('DispatchId');assert.ok(centers[c]);return new Response(mobilePage(c,c==='TKCC'?m:[]),{headers});
+ },at,true,true,{reconcileSources:true});
+ return reconcileChpHistory(f,history,at);
+}
+test('D04 original: one exact collision in three sources; second at same place distinct; one source removal not clearance; first disappears on two complete checks, second remains',async()=>{
+ const a=await read([A],[A],[A]);
+ assert.equal(a.snapshot.incidents.length,1);assert.equal(a.snapshot.incidents[0].sourceAgreement,'three-presentations');
+ assert.deepEqual(a.snapshot.incidents[0].sourceReports.map(r=>[r.presentation,r.state,r.id]),[['CHP mobile','matched',A.id],['CHP dispatch XML','matched',A.id],['Caltrans QuickMap','matched',A.id]]);
+ assert.equal(a.snapshot.incidents[0].sourceReports[2].republished,true);
+ assert.equal(a.snapshot.quickMapInventory,undefined);assert.doesNotMatch(JSON.stringify(a.snapshot),/PRIVATE DISPATCH NOTES|full-closure/);
+ const two=await read([A,B],[A,B],[A,B],{at:now+60000,history:a.history});
+ assert.deepEqual(two.snapshot.incidents.map(i=>i.id).sort(),[A.id,B.id]);assert.ok(two.snapshot.incidents.every(i=>i.sourceReports.length===3));
+ const oneMissing=await read([B],[A,B],[A,B],{at:now+120000,history:two.history});
+ assert.equal(oneMissing.snapshot.incidents.length,2);assert.equal(oneMissing.snapshot.coverage.find(c=>c.center==='TKCC').listingConflict,true);
+ const markerOnly=await read([B],[B],[A,B],{at:now+180000,history:oneMissing.history});
+ assert.deepEqual(markerOnly.snapshot.incidents.map(i=>i.id),[B.id]);assert.equal(markerOnly.snapshot.priorIncidents[0].quickMapPresence,'still-listed');
+ const firstGone=await read([B],[B],[B],{at:now+240000,history:markerOnly.history});
+ // Two independently retrieved CHP inventories have omitted A; QuickMap
+ // also now omits A. Removing the prior listing never confirms clearance.
+ assert.deepEqual(firstGone.snapshot.incidents.map(i=>i.id),[B.id]);assert.equal(firstGone.snapshot.priorIncidents.length,0);
+ assert.equal(firstGone.snapshot.incidents[0].sourceAgreement,'three-presentations');
+ const rendered=page({now:new Date(now+60000).toISOString()});await rendered.settle();rendered.run('renderChp('+JSON.stringify(two.snapshot)+')');
+ const h=rendered.elements.get('mountainIncidents').innerHTML;
+ assert.equal((h.match(/data-refresh-anchor="chp-\d/g)||[]).length,2);
+ assert.match(h,/3 source presentations · Ticket 270101TK0081/);assert.match(h,/3 source presentations · Ticket 270101TK0082/);
+ assert.match(h,/QuickMap republishes CHP/);assert.match(h,/CHP dispatch XML/);assert.match(h,/Caltrans QuickMap/);
+ assert.doesNotMatch(h,/three independent|3 separate collisions/);
+});
+test('a mismatched same-ID timestamp, route, direction or location is disputed, not spliced or counted as another event',async()=>{
+ for(const diff of [{time:later},{location:'I80 W / Donner Summit'},{location:'I80 E / Kingvale'},{type:'Traffic Hazard'}]){
+  const r=await read([A],[{...A,detail:'#2 LN BLOCKED'}],[{...A,...diff}]);const i=r.snapshot.incidents[0];
+  assert.equal(r.snapshot.incidents.length,1);assert.equal(i.sourceAgreement,'disputed');assert.equal(i.sourceReports[2].state,'disputed');assert.equal(i.detail,undefined);
+ }
+});
+test('invalid or outdated QuickMap inventory cannot create active events or clear retained CHP ticket',async()=>{
+ const first=await read([A],[A],[A]);
+ const stale=await read([],[],[A],{at:now+60000,history:first.history,stale:true});
+ assert.equal(stale.snapshot.quickMapCheck.state,'stale');assert.equal(stale.snapshot.incidents.length,0);assert.equal(stale.snapshot.priorIncidents.length,1);
+ const bad=await read([],[],[],{at:now+120000,history:stale.history,malformed:true});
+ assert.equal(bad.snapshot.quickMapCheck.state,'unverified');assert.equal(bad.snapshot.priorIncidents.length,1);
+ const duplicate=parseQuickMapIncidents(kmlPage([A,A]),now);assert.equal(duplicate.status,'partial');assert.equal(duplicate.rows.get(A.id),null);
+ const markerOnly=await read([],[],[A]);assert.deepEqual(markerOnly.snapshot.incidents,[]);assert.deepEqual(markerOnly.snapshot.priorIncidents,[]);
+});
+test('explicit shoulder and numbered lane facts distinct from ramp/connector and mainline holds; no inferred lane count or mainline closure from map icon',async()=>{
+ const u=page({now:new Date(now).toISOString()});await u.settle();
+ for(const [location,detail,label] of [
+  ['I80 E / Donner Summit','RIGHT SHOULDER BLOCKED','Shoulder impact reported · travel lane impact unverified'],
+  ['I80 E / Donner Summit','#2 LN BLOCKED','Travel lane impact reported · number of blocked lanes not established'],
+  ['I80 E / Donner Summit OFR','#2 LN BLOCKED','Ramp location · mainline impact unverified'],
+  ['I80 E / I80 E SR89 N CON','#2 LN BLOCKED','Connector location · mainline impact unverified'],
+  ['I80 E / Donner Summit','CALTRANS IS HOLDING TRAFFIC IN BOTH DIRECTIONS ON I-80','Mainline traffic hold reported · clearance unverified']
+ ]){
+  const a={...A,location,detail};const r=await read([a],[a],[a]);const i=r.snapshot.incidents[0];assert.equal(i.sourceAgreement,'three-presentations');
+  assert.equal(u.run('chpImpactLabel('+JSON.stringify(i)+')'),label);
+  assert.doesNotMatch(JSON.stringify(i),/"fullClosure"|2 lanes blocked/i);
+ }
+ const noDetail=await read([A],[A],[A]);assert.equal(u.run('chpImpactLabel('+JSON.stringify(noDetail.snapshot.incidents[0])+')'),'');
+});
+test('Nevada pair includes third same-publisher map marker only with current matching ID and receipt',()=>{
+ const at=new Date(now).toISOString(),callAt=new Date(now-5*60000).toISOString();
+ const i={id:'123',route:'I-580',roadway:'I-580',direction:'South',type:'accidentBlockingLanes',location:'Neil Road',starts:callAt,observedAt:at,source:'https://www.nvroads.com/map#Incidents-123',publicMarkerStatus:'matched',publicMarkerSource:'https://www.nvroads.com/map/mapIcons/Incidents',publicMarkerCheckedAt:at};
+ const g={route:'I-580',incidentsAt:at,incidents:[i],patrol:{status:'current',listingAt:at,source:'https://roadhazards.nv.gov/',rows:[{route:'I-580',id:'123NHP',type:'Vehicle Accident-Injury',location:'IR580 S / NEIL RD; SB',callAt}]}};
+ const links=relateNevadaIncidents(g,now);assert.equal(links.length,1);assert.equal(links[0].marker.id,'123');assert.match(links[0].marker.scope,/no incident observation timestamp or independent collision report/);
+ assert.equal(relateNevadaIncidents({...g,incidents:[{...i,publicMarkerCheckedAt:new Date(now-16*60000).toISOString()}]},now)[0].marker,undefined);
+ assert.equal(relateNevadaIncidents({...g,incidents:[{...i,publicMarkerStatus:'conflict'}]},now)[0].marker,undefined);
+});
