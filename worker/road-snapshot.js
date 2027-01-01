@@ -12,7 +12,7 @@ const quickMap='https://quickmap.dot.ca.gov/';
 const chpHome='https://m.chp.ca.gov/';
 export const restrictionRank={closure:4,hold:3,chains:2,advisory:1,report:0,clear:0};
 export const priorRestriction='Prior restriction unverified · ';
-const controlRow=/^(?:RC|ROAD CLOSED|HT|R-[123]|R-1M|MIN|MAX|TTSD|TS|TTA|TTS|ESC|VM|W) · (.+)$/;
+const controlRow=/^(?:RC|ROAD CLOSED|HT|R-[123]|R-1M|MIN|MAX|TTSD|TS|TH|TTA|TTS|ESC|VM|W) · (.+)$/;
 // Preserve the place and direction across polls, including a prior omission
 // recorded alongside a newer restriction. Only a reading there can resolve it.
 export function missingRestrictions(old,road){
