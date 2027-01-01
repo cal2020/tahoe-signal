@@ -121,6 +121,31 @@ export function originalWarningOutlook(p,event){
 function originalWarningIdentity(p,historySource){
  return JSON.stringify([stormAlertSource(p,historySource),stormDate(p.sent),stormDate(p.onset),stormDate(p.ends),p.status||null,p.messageType||null,p.areaDesc||null,p.description||null]);
 }
+// Active-list absence is not clearance for a verified forecast zone when its
+// newest operational snow bulletin has elapsed before the stated hazard end.
+// Historical records are only caution evidence, never current alerts or totals.
+function unresolvedZoneSnow(history,zone,now){
+ if(!Array.isArray(history?.features))throw Error('Invalid zone alert history');
+ const latest=new Map();
+ for(const f of history.features){
+  const p=f?.properties,v=stormIdentity(p),sent=stormDate(p?.sent);
+  if(p?.status!=='Actual'||!stormSnowEvent.test(p.event)||f.geometry!==null||!Array.isArray(p.affectedZones)||!p.affectedZones.includes(zone)||!v||!sent||Date.parse(sent)>now+300000)continue;
+  const rows=latest.get(v.code)||[];
+  if(!rows.length||sent>rows[0].sent)latest.set(v.code,[{p,v,sent}]);
+  else if(sent===rows[0].sent)rows.push({p,v,sent});
+ }
+ const unresolved=[];
+ for(const rows of latest.values())for(const {p,v,sent} of rows){
+  if(/^(?:CAN|EXP|UPG)$/.test(v.action)||/^(?:Cancel|Error|Ack)$/.test(p.messageType))continue;
+  const expires=stormDate(p.expires),ends=stormDate(p.ends),source=stormAlertSource(p,null);
+  if(!ends||Date.parse(ends)<=now||!expires||!source)continue;
+  // If a newer bulletin was issued but the active feed omits it, the same
+  // discrepancy is unverified. Do not resurrect any older superseded issue.
+  const item={event:stormText(p.event,100),source,sent,expires,ends,zone};
+  if(!unresolved.some(x=>x.source===source))unresolved.push(item);
+ }
+ return unresolved;
+}
 async function stormAlerts(s,fetchJSON,now){
  const point=s.lat+','+s.lon;
  const alertsSource='https://api.weather.gov/alerts/active?point='+point;
@@ -148,6 +173,21 @@ async function stormAlerts(s,fetchJSON,now){
     zone=z;zoneSource=source;
     const ids=new Set(features.map(f=>f?.properties?.id));
     features=[...features,...supplements.filter(f=>!ids.has(f.properties.id))];
+   }else if(!withheld){
+    const historySource='https://api.weather.gov/alerts?zone='+code+'&limit=40';
+    try{
+     const history=await fetchJSON(historySource),unresolved=unresolvedZoneSnow(history,z,now);
+     result.zoneAlertCheck.historySource=historySource;
+     if(unresolved.length){
+      result.alertsUnavailable=true;
+      result.zoneAlertCheck.state='zone-history-unresolved';
+      result.priorSnowWarnings=unresolved;
+     }else if(history.pagination?.next){
+      result.alertsUnavailable=true;result.zoneAlertCheck.state='zone-history-incomplete';
+     }
+    }catch{
+     result.alertsUnavailable=true;result.zoneAlertCheck.state='zone-history-unavailable';
+    }
    }
   }catch{result.alertsUnavailable=true;result.zoneAlertCheck={pointSource,checkedAt,state:'zone-source-unverified',pointState:pointOK?'no-active-point-snow-alert':'point-unavailable'}}
  }

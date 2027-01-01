@@ -6631,11 +6631,17 @@ function wxEvidence(c,name){
  operationHeadline(id)+'</details>';
 }
 function wxAlertList(useFallback=true){
- const groups=new Map(),missing=new Set(),zoneSupplement=new Set(),now=Date.now();
+ const groups=new Map(),missing=new Set(),zoneSupplement=new Set(),priorWarnings=new Map(),now=Date.now();
  for(const r of wxState.data?.reports||[]){
   const name=areaNames[r.id];if(!name)continue;
   if(r.alertsUnavailable)missing.add(name);
   if(r.zoneAlertCheck?.state==='zone-snow-alert-found')zoneSupplement.add(name);
+  for(const prior of r.priorSnowWarnings||[]){
+   if(!(Date.parse(prior.ends)>now)||!prior.source)continue;
+   const key=JSON.stringify([prior.source,prior.sent,prior.expires,prior.ends]);
+   if(!priorWarnings.has(key))priorWarnings.set(key,{...prior,areas:new Set()});
+   priorWarnings.get(key).areas.add(name);
+  }
   for(const a of r.alerts||[]){
    if(!Number.isFinite(Date.parse(a.expires))){missing.add(name);continue}
    if(Date.parse(a.expires)<=now||Date.parse(a.ends)<=now)continue;
@@ -6674,7 +6680,8 @@ function wxAlertList(useFallback=true){
   }).join('');
   return '<details class="wx-warn"><summary>'+esc(title)+'<span>'+esc(scope)+'</span><span>'+esc(when)+'</span></summary>'+details+'</details>';
  }).join('');
- return (note?'<p class="notice">'+esc(note)+' '+wxLink('https://www.weather.gov/rev/','Reno')+' · '+wxLink('https://www.weather.gov/sto/','Sacramento')+'</p>':'')+(zoneSupplement.size?'<p class="notice">Snow warnings from the verified NWS forecast zone (point feed did not list them): '+esc([...zoneSupplement].join(', '))+'.</p>':'')+(alerts||(useFallback&&!wxState.data&&!fallback?.hidden?fallback?.innerHTML:'')||'');
+ const priorNotes=[...priorWarnings.values()].map(a=>'<p class="notice">'+esc(a.event+' · '+[...a.areas].join(', '))+' · last bulletin '+esc(Date.parse(a.expires)<=now?'expired '+dateTime(a.expires):'not confirmed in active feed')+'; stated hazard end '+esc(dateTime(a.ends))+'. Current status unverified; do not infer clearance. '+wxLink(a.source,'Last official bulletin')+'</p>').join('');
+ return (note?'<p class="notice">'+esc(note)+' '+wxLink('https://www.weather.gov/rev/','Reno')+' · '+wxLink('https://www.weather.gov/sto/','Sacramento')+'</p>':'')+priorNotes+(zoneSupplement.size?'<p class="notice">Snow warnings from the verified NWS forecast zone (point feed did not list them): '+esc([...zoneSupplement].join(', '))+'.</p>':'')+(alerts||(useFallback&&!wxState.data&&!fallback?.hidden?fallback?.innerHTML:'')||'');
 }
 function wxVolunteerSnow(data,stale){
  const reports=data?.cocorahs||[],fmt=v=>v==='trace'?'Trace':v===null||v===undefined?'Not reported':wxInches(v);
