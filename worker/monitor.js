@@ -203,8 +203,11 @@ export function overnightReport(history,road){
  for(const event of changes){const at=Date.parse(event.time);if(at>cursor)segments.push({start:cursor,end:at,status});cursor=at;status=effective(event)}if(cursor<end)segments.push({start:cursor,end,status});
  const receipts=[...(history.runs||[]),...(!history.runsTruncated&&history.runBefore?[history.runBefore]:[]),...(history.runAfter?[history.runAfter]:[])].map(run=>{
   const begun=Date.parse(run.started),at=Date.parse(run.finished);let detail;try{detail=typeof run.detail==='string'?JSON.parse(run.detail):run.detail}catch{}
-  const unavailable=detail?.unavailableRoads,good=(run.status==='ok'&&(!Array.isArray(unavailable)||!unavailable.includes(road)))||(run.status==='partial'&&Array.isArray(unavailable)&&!unavailable.includes(road));
-  return {begun,at,good:good&&!detail?.incomplete?.includes(road)&&Number.isFinite(begun)&&Number.isFinite(at)&&at>=begun&&at-begun<=maxGap};
+  const unavailable=detail?.unavailableRoads,incomplete=detail?.incomplete;
+  // A malformed receipt cannot establish that a named road was checked.
+  const valid=!!detail&&typeof detail==='object'&&!Array.isArray(detail)&&(unavailable==null||Array.isArray(unavailable))&&(incomplete==null||Array.isArray(incomplete));
+  const good=valid&&((run.status==='ok'&&(!Array.isArray(unavailable)||!unavailable.includes(road)))||(run.status==='partial'&&Array.isArray(unavailable)&&!unavailable.includes(road)));
+  return {begun,at,good:good&&!incomplete?.includes(road)&&Number.isFinite(begun)&&Number.isFinite(at)&&at>=begun&&at-begun<=maxGap};
  }).sort((a,b)=>a.begun-b.begun);
  if(receipts.some(r=>!Number.isFinite(r.begun)))return {road,closureMs:0,coveredMs:0,unknownMs:total,incompleteHistory:false};
  // Overlapping runs do not prove a clean observation boundary.
@@ -215,20 +218,32 @@ export function overnightReport(history,road){
  for(const interval of intervals){while(j<segments.length&&segments[j].end<=interval.start)j++;for(let k=j;k<segments.length&&segments[k].start<interval.end;k++){const segment=segments[k],duration=Math.min(interval.end,segment.end)-Math.max(interval.start,segment.start);if(duration>0&&validStatus(segment.status)){coveredMs+=duration;if(segment.status==='closure')closureMs+=duration}}}
  return {road,closureMs,coveredMs,unknownMs:Math.max(0,total-coveredMs),incompleteHistory:false};
 }
+// A single monitor receipt contains large per-source checkpoint, forecast and
+// delivery diagnostics. Public history needs only run clocks/status and these
+// coverage fields. Project inside SQL, before the DB transport, not after a
+// potentially tens-of-megabytes result. Full original records stay in storage.
+const HISTORY_RUN_FIELDS=`started,finished,status,
+ CASE WHEN json_valid(detail) THEN
+  CASE WHEN json_type(detail)='object' THEN json_object(
+   'unavailableRoads',json_extract(detail,'$.unavailableRoads'),
+   'incomplete',json_extract(detail,'$.incomplete'),
+   'trigger',json_extract(detail,'$.trigger')
+  ) ELSE NULL END
+ ELSE NULL END AS detail`;
 export async function archiveHistory(env,url){
  const since=url.searchParams.get('since')||new Date(Date.now()-7*86400000).toISOString(),until=url.searchParams.get('until')||new Date().toISOString();
  if(!Number.isFinite(Date.parse(since))||!Number.isFinite(Date.parse(until))||Date.parse(until)<=Date.parse(since))throw Error('Invalid time range');
  const road=url.searchParams.get('road'),args=[since,until];let clause='time >= ? AND time <= ?';
  if(road&&(MONITORED_ROADS.includes(road)||Object.keys(RESORTS).map(id=>'resort:'+id).includes(road))){clause+=' AND road=?';args.push(road)}
  const events=await rowsSQL(env.DB,'SELECT * FROM road_events WHERE '+clause+' ORDER BY time DESC LIMIT 1001',...args);
- const runs=await rowsSQL(env.DB,'SELECT started,finished,status,detail FROM monitor_runs WHERE started >= ? AND started <= ? ORDER BY started DESC LIMIT 2001',since,until);
- const edges=await env.DB.batch([env.DB.prepare('SELECT started,finished,status,detail FROM monitor_runs WHERE started < ? ORDER BY started DESC LIMIT 1').bind(since),env.DB.prepare('SELECT started,finished,status,detail FROM monitor_runs WHERE started > ? ORDER BY started ASC LIMIT 1').bind(until)]);
+ const runs=await rowsSQL(env.DB,`SELECT ${HISTORY_RUN_FIELDS} FROM monitor_runs WHERE started >= ? AND started <= ? ORDER BY started DESC LIMIT 2001`,since,until);
+ const edges=await env.DB.batch([env.DB.prepare(`SELECT ${HISTORY_RUN_FIELDS} FROM monitor_runs WHERE started < ? ORDER BY started DESC LIMIT 1`).bind(since),env.DB.prepare(`SELECT ${HISTORY_RUN_FIELDS} FROM monitor_runs WHERE started > ? ORDER BY started ASC LIMIT 1`).bind(until)]);
  // Preserve normal timestamp ties, but a large first-import batch must not make
  // a public history response grow with the entire retained archive.
  const pages=await Promise.all((args.length>2?[road]:[...MONITORED_ROADS,...Object.keys(RESORTS).map(id=>'resort:'+id)]).map(id=>rowsSQL(env.DB,'SELECT * FROM road_events WHERE road=? AND time=(SELECT time FROM road_events WHERE road=? AND time<? ORDER BY time DESC LIMIT 1) ORDER BY rowid LIMIT 101',id,id,since)));
  const eventsTruncated=events.length>1000,runsTruncated=runs.length>2000,baselineTruncated=pages.some(page=>page.length>100);
  const latest=await rowsSQL(env.DB,"SELECT * FROM road_events WHERE kind <> 'operations-baseline' ORDER BY time DESC LIMIT 3");
- const history={events:events.slice(0,1000),latest,baseline:pages.flatMap(page=>page.slice(0,100)),runs:runs.slice(0,2000),runBefore:edges[0].results?.[0]||null,runAfter:edges[1].results?.[0]||null,eventsTruncated,runsTruncated,baselineTruncated,truncated:eventsTruncated||runsTruncated||baselineTruncated,since,until,road:road||null};
+ const history={events:events.slice(0,1000),latest,baseline:pages.flatMap(page=>page.slice(0,100)),runDetailProjection:'coverage-v1',runs:runs.slice(0,2000),runBefore:edges[0].results?.[0]||null,runAfter:edges[1].results?.[0]||null,eventsTruncated,runsTruncated,baselineTruncated,truncated:eventsTruncated||runsTruncated||baselineTruncated,since,until,road:road||null};
  history.coverage={maxGapMinutes:10,method:'Adjacent successful road checks only; failed checks, long gaps and unbracketed edges are unknown',roads:MONITORED_ROADS.map(id=>overnightReport(history,id))};
  return history;
 }
