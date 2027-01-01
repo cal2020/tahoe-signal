@@ -42,3 +42,32 @@ test('W20 rejects stale unrelated dates, unobserved or different-source samples 
  p.run("supplementalState.forecast.failed=true");const failed=plain(p.run("decisionReceipt('heavenly','ca','2027-01-16',[],tripSelectedParking('heavenly','ca','2027-01-16'),dayPlanWeather('heavenly','2027-01-16'),dayPlanBasis('heavenly','2027-01-16'),displayLiftReport('heavenly'),'summary','')"));
  assert.equal(failed.weather.period,null);assert.match(failed.weather.text,/refresh failed/);
 });
+
+test('W20 saved receipt does not identify stale, missing, conflicting or superseded Nevada segments as current',async()=>{
+ const {p}=await setup();
+ const fresh={id:'a',segment:'Stateline – Kingsbury',direction:'Eastbound',status:'Chains required',secondary:[],observedAt:now,sourceStale:false};
+ const variants=[{...fresh,observedAt:'2027-01-16T14:00:00Z'},{...fresh,status:'No Report'},{...fresh,sourceConflict:true},{...fresh,missingFromLatest:true},{...fresh,supersededBy:'b'}];
+ const capture=rows=>{
+  p.run("supplementalState.nevada={data:"+q({retrievedAt:now,groups:[{route:'SR-207',segments:rows,incidentsAt:now,incidents:[]}]})+"}");
+  return plain(p.run("decisionReceipt('heavenly','ca','2027-01-16',['50','SR-207'],tripSelectedParking('heavenly','ca','2027-01-16'),dayPlanWeather('heavenly','2027-01-16'),dayPlanBasis('heavenly','2027-01-16'),displayLiftReport('heavenly'),'Original plan','Road checks')"));
+ };
+ for(const row of variants){
+  const r=capture([row]);assert.equal(r.roads[1].current,false);assert.equal(r.roads[1].evidence.recent,0);assert.equal(r.roads[1].evidence.segments[0].recent,false);
+ }
+ const mixed=capture([fresh,{...variants[0],id:'b',direction:'Westbound'}]);assert.equal(mixed.roads[1].current,false);assert.equal(mixed.roads[1].evidence.recent,1);
+ const html=p.run("decisionReceiptMarkup({receipt:"+q(mixed)+",at:Date.now(),legs:['50','SR-207'],text:'Original plan'},['50'])");
+ assert.match(html,/Saved decision \(unchanged\)/);assert.match(html,/1 of 2 listed segments qualified/);assert.match(html,/Incomplete or unverified road evidence/);assert.match(html,/Eastbound/);assert.match(html,/Westbound/);assert.match(html,/Older, conflicting or unverified/);assert.match(html,/Parking shown/);assert.match(html,/Source retrieval/);assert.match(html,/Captured highway report/);
+ const current=capture([fresh]);assert.equal(current.roads[1].current,true);
+ p.run("supplementalState.nevada.data.groups[0].missingStretches=['other stretch']");
+ const gap=plain(p.run("decisionNvRoadEvidence(supplementalState.nevada.data.groups[0],false)"));
+ assert.equal(gap.restrictionsComplete,false);assert.equal(gap.missing,1);
+ p.run("supplementalState.nevada.data.groups[0].incidentsAt='2027-01-16T14:00:00Z'");
+ assert.equal(p.run("decisionNvRoadEvidence(supplementalState.nevada.data.groups[0],false).incidentsQualified"),false);
+ delete current.roads[1].evidence;
+ assert.match(p.run("decisionReceiptMarkup({receipt:"+q(current)+",at:Date.now(),legs:['SR-207'],text:'Original plan'},['SR-207'])"),/Legacy receipt · contemporaneous freshness not independently established/);
+});
+test('W20 later review discloses requested roads omitted from the bounded archive lookup',async()=>{
+ const {p,receipt}=await setup();const result=plain(p.run("decisionOutcome("+[receipt,null,null,[{id:'50',data:null}],Date.parse(next)].map(q).join(',')+")"));
+ assert.equal(result.coverage.find(c=>c.id==='SR-207').reason,'Not checked in this later review');
+ assert.match(p.run('decisionOutcomeMarkup('+q(receipt)+','+q(result)+')'),/SR-207 · Archive unavailable · Not checked in this later review/);
+});
