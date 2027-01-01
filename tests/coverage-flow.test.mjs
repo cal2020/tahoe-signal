@@ -7,10 +7,10 @@ const html=(app,id)=>app.elements.get(id).innerHTML;
 const at=seconds=>new Date(Date.parse(now)+seconds*1000).toISOString();
 const nv=(seconds=0,status='Chains Required',stale=false)=>({retrievedAt:at(seconds),groups:[{route:'SR-431',segments:[{segment:'Incline Lake to Mt. Rose',observedAt:at(seconds),status,stale,secondary:[]},{segment:'Wedge Pkwy',status:'No Report',secondary:[]}]}]});
 const routeRow=(app,label)=>html(app,'channelRows').split('<tr>').find(s=>s.startsWith('<th scope="row">'+label+'</th>'));
-test('road board includes all twelve CA and NV entries, unknown coverage, and last-good safeguards',async()=>{
+test('road board includes all twelve core CA and NV entries plus the separately scoped NV-88 approach, unknown coverage, and last-good safeguards',async()=>{
  const app=page({now,nevada:nv()});await app.settle();app.run("navigate('roads')");await app.settle();
  const grid=html(app,'roadScopeGrid');
- assert.equal((grid.match(/scope-chip/g)||[]).length,12);assert.match(grid,/I-580/);
+ assert.equal((grid.match(/scope-chip/g)||[]).length,13);assert.equal((grid.match(/data-road=/g)||[]).length,6);assert.equal((grid.match(/data-nv-detail=/g)||[]).length,7);assert.match(grid,/I-580/);assert.match(grid,/NV-88.*Kirkwood approach.*additional/);
  assert.match(grid,/NV-431<\/b><span>Chain notice · 1 unknown/);
  assert.match(html(app,'nevadaRoads'),/Not reported — current condition unknown/);
  app.run("supplementalState.nevada.failed=true;renderRoads()");

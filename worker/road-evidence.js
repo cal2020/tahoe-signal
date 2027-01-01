@@ -7,6 +7,8 @@ const nvRoadSite='https://www.nvroads.com/roadconditions';
 const nvEventSite='https://www.nvroads.com/list/events/traffic';
 const nvWeatherSite='https://www.nvroads.com/list/weatherstations';
 const evidenceRoutes=['I-80','US-50','SR-431','SR-207','SR-28','I-580'];
+const signRoutes=[...evidenceRoutes,'SR-88'];
+const signQueries=route=>route==='SR-88'?['SR-88','NV-88','88']:[route];
 // Exact public 511 stretch names in the Dec 31 inventory. A match checks
 // listing coverage only. Renamed, missing or retained stretches stay unverified.
 const nvKnownStretches={
@@ -598,7 +600,7 @@ function scopedSign(route,place,text,direction){
  return true;
 }
 export function nvSigns(route,body,now){
- if(!evidenceRoutes.includes(route)||!Array.isArray(body?.data)||body.recordsFiltered!==body.data.length||body.data.length>400)throw Error('Incomplete sign list');
+ if(!signRoutes.includes(route)||!Array.isArray(body?.data)||body.recordsFiltered!==body.data.length||body.data.length>400)throw Error('Incomplete sign list');
  const seen=new Set(),rows=[];
  for(const r of body.data){
   const id=String(r?.DT_RowId??'');
@@ -610,40 +612,62 @@ export function nvSigns(route,body,now){
   const place=evidenceText(r.name),direction=evidenceText(r.direction);
   const phases=[r.message,r.message2,r.message3].map(evidenceText).filter(Boolean);
   const text=phases.join(' ');
-  const target=new RegExp('(?:^|[^A-Z0-9])'+route.replace('-','[- ]?')+'(?![A-Z0-9])','i');
+  const routePattern=route==='SR-88'?'(?:SR|NV|State Route|Highway|Hwy)[- ]?88':route.replace('-','[- ]?');
+  const target=new RegExp('(?:^|[^A-Z0-9])'+routePattern+'(?![A-Z0-9])','i');
   // A nearby crossroad in a posting location is not the road on which
   // a message applies. If the phases name a highway, use those references.
-  const named=/(?:^|[^A-Z0-9])(?:I|US|SR|NV)[- ]?\d+(?![A-Z0-9])/i.test(text);
-  const posted=new RegExp('^'+route.replace('-','[- ]?')+'(?![A-Z0-9])','i').test(place);
+  const named=/(?:^|[^A-Z0-9])(?:I|US|SR|NV|State Route|Highway|Hwy)[- ]?\d+(?![A-Z0-9])/i.test(text);
+  const roadway=route==='SR-88'&&new RegExp('^'+routePattern+'(?![A-Z0-9])','i').test(evidenceText(r.roadwayName))?evidenceText(r.roadwayName):'';
+  const posted=new RegExp('^'+routePattern+'(?![A-Z0-9])','i').test(place)||!!roadway;
   if(!place||!(target.test(text)||!named&&posted)||!scopedSign(route,place,text,direction)||!/chain|snow|ice\b|icy|winter|truck|clos|block|hold|delay|wind|flood|crash|prohib|restrict|traction|tire|avalanche|fog|visibility/i.test(text))continue;
   const postedCode=/^(?:I|US|SR|NV)[- ]?\d+(?:\s+\([^)]*\))?\s+([NSEW]B)\b/i.exec(place)?.[1]?.toUpperCase();
   const publishedDirection=direction==='Unknown'?'':direction,postedDirection={NB:'Northbound',SB:'Southbound',EB:'Eastbound',WB:'Westbound'}[postedCode];
   const directionConflict=!!postedDirection&&/^(?:Northbound|Southbound|Eastbound|Westbound)$/i.test(publishedDirection)&&postedDirection.toLowerCase()!==publishedDirection.toLowerCase();
-  rows.push({id,place,direction:publishedDirection,...(directionConflict?{directionConflict:true,postedDirection}:{}),phases,observedAt});
+  rows.push({id,place,...(roadway?{roadway}:{}),direction:publishedDirection,...(directionConflict?{directionConflict:true,postedDirection}:{}),phases,observedAt});
  }
  return rows;
 }
 export async function signEvidence(route,fetchJSON,now,clock=null){
  const source='https://www.nvroads.com/messagesigns';
- const stamp=()=>clock?{checkedAt:new Date(clock()).toISOString()}:{};
+ const stamp=()=>({checkedAt:new Date(clock?clock():now).toISOString()});
+ const queries=signQueries(route);
  for(const [i,mirror] of [false,true].entries())try{
-  const data=await nvList(fetchJSON,'MessageSigns',route,mirror),checked=clock?clock():now;
-  const rows=nvSigns(route,{data,recordsFiltered:data.length},checked);
-  return {source,rows,unavailable:false,sourceHost:mirror?'prod-nv.ibi511.com':'www.nvroads.com',attempts:i+1,recovered:mirror,...(mirror?{mirrorHost:'prod-nv.ibi511.com'}:{}),...(clock?{checkedAt:new Date(checked).toISOString()}:{})};
+  // NV-88 is also named SR-88 and the numeric search catches alternate
+  // spellings. A partial query is not a checked empty list. Retry the
+  // complete query set on the same agency's mirror, never mix partial sets.
+  const lists=await Promise.all(queries.map(q=>nvList(fetchJSON,'MessageSigns',q,mirror))),checked=clock?clock():now;
+  const merged=new Map();
+  for(const data of lists){
+   const ids=new Set();
+   for(const r of data){
+   const key=String(r.DT_RowId),prior=merged.get(key);
+   if(!/^\d+$/.test(key)||ids.has(key))throw Error('Invalid sign inventory');ids.add(key);
+   if(prior){
+    const a=Date.parse(evidenceDate(prior.lastUpdated)),b=Date.parse(evidenceDate(r.lastUpdated));
+    const shape=v=>JSON.stringify([v.area,v.name,v.roadwayName,v.direction,v.status,v.message,v.message2,v.message3]);
+    if(!Number.isFinite(a)||!Number.isFinite(b)||a===b&&shape(prior)!==shape(r))throw Error('Disputed sign query overlap');
+    if(b<a)continue;
+   }
+   merged.set(key,r);
+   }
+  }
+  const data=[...merged.values()],rows=nvSigns(route,{data,recordsFiltered:data.length},checked);
+  return {source,rows,unavailable:false,sourceHost:mirror?'prod-nv.ibi511.com':'www.nvroads.com',attempts:i+1,recovered:mirror,...(mirror?{mirrorHost:'prod-nv.ibi511.com'}:{}),checkedAt:new Date(checked).toISOString(),queries:queries.map((query,k)=>({query,listed:lists[k].length}))};
  }catch{}
- return {source,rows:[],unavailable:true,attempts:2,...stamp()};
+ return {source,rows:[],unavailable:true,attempts:2,...stamp(),queries:queries.map(query=>({query,listed:null}))};
 }
 
 // Hourly signs are independent dated message evidence, not segment status.
 // The scheduled resort receipt calls this once for its immutable hour.
 export async function fetchHourlyRoadSigns(fetchJSON,clock=Date.now){
- return Promise.all(evidenceRoutes.map(async route=>({route,...await signEvidence(route,fetchJSON,clock(),clock)})));
+ return Promise.all(signRoutes.map(async route=>({route,...await signEvidence(route,fetchJSON,clock(),clock)})));
 }
 const signSource='https://www.nvroads.com/messagesigns';
-const signShape=v=>JSON.stringify([v.place,v.direction,v.phases]);
+const signShape=v=>JSON.stringify([v.place,v.roadway||null,v.direction,v.phases]);
 function checkedSignGroup(g,checkedAt){
  const t=Date.parse(g?.checkedAt),end=Date.parse(checkedAt);
  if(g?.source!==signSource||g.unavailable!==false||!Number.isFinite(t)||!Number.isFinite(end)||t>end||end-t>600000||!Array.isArray(g.rows)||g.rows.length>100)return false;
+ if(g.route==='SR-88'&&(!Array.isArray(g.queries)||g.queries.length!==3||signQueries(g.route).some(q=>g.queries.filter(x=>x?.query===q&&Number.isSafeInteger(x.listed)&&x.listed>=0).length!==1)||g.rows.length>g.queries.reduce((n,q)=>n+q.listed,0)))return false;
  const ids=new Set();
  for(const r of g.rows){
   const observed=Date.parse(r.observedAt);
@@ -653,7 +677,7 @@ function checkedSignGroup(g,checkedAt){
  return true;
 }
 export function hourlyRoadSigns(groups,checkedAt){
- const lists=evidenceRoutes.map(route=>{
+ const lists=signRoutes.map(route=>{
   const matches=Array.isArray(groups)?groups.filter(g=>g?.route===route):[];
   const g=matches.length===1?matches[0]:null;
   return checkedSignGroup(g,checkedAt)?{...g,sameClockConflictIds:[]}:{route,source:signSource,checkedAt:g?.checkedAt&&Number.isFinite(Date.parse(g.checkedAt))?g.checkedAt:checkedAt,unavailable:true,rows:[]};
@@ -687,7 +711,7 @@ export function compareHourlyRoadSigns(current,prior,checkedAt,previousCheckedAt
  });
 }
 export async function fetchNVEvidence(fetchJSON,db=null,now=Date.now(),developerKey=null,signReader=null){
- const signs=signReader?Promise.all(evidenceRoutes.map(route=>signEvidence(route,signReader,now))):null;
+ const signs=signReader?Promise.all(signRoutes.map(async route=>({route,...await signEvidence(route,signReader,now)}))):null;
  const get=async (name,mirror=false)=>{try{return await nvList(fetchJSON,name,undefined,mirror)}catch{return null}};
  const [rows,firstTraffic,firstWeather,warnings,developer]=await Promise.all([...['RoadConditions','traffic','WeatherStations'].map(name=>get(name)),Promise.resolve().then(()=>fetchJSON(warningSource)).catch(()=>null),readNVDeveloper(fetchJSON,db,now,developerKey)]);
  const {rows:developerRows,events}=developer;
@@ -751,7 +775,7 @@ export async function fetchNVEvidence(fetchJSON,db=null,now=Date.now(),developer
   return {route,retrievalMode,regionalAlerts:roadWarnings(warnings,route,now),source:nvRoadSite,segments,counts,unavailable,incidents:incidents.filter(i=>i.route===route),incidentsAt:traffic?retrievedAt:null,stations:routeStations,weatherCoverage};
  };
  const [groups,approach88,publicMarkers]=await Promise.all([Promise.all(evidenceRoutes.map(groupFor)),groupFor('SR-88'),publicMarkersPending]);
- if(signs)(await signs).forEach((report,i)=>{groups[i].signs=report});
+ if(signs)for(const {route,...report} of await signs){const g=route==='SR-88'?approach88:groups.find(g=>g.route===route);if(g)g.signs=report;}
  // A missing listing is not a clearance. Maintain its identity and previous
  // source timestamp separately from the time it appeared in our inventory.
  const allGroups=[...groups,approach88];
@@ -841,6 +865,7 @@ export async function fetchNVEvidence(fetchJSON,db=null,now=Date.now(),developer
  return {groups,approach88,retrievedAt,source:nvRoadSite,historyAvailable:history.available&&inventory.available,trafficHistoryAvailable:trafficHistory.available,developerApi:!developerKey?'not configured':developerRows?'available':'unavailable',coverage:{
   developer:{state:developer.state,requestedAt:developer.requestedAt,cached:developer.cached,roadRows:developerRows?.length??null,eventPoints:events?.length??null,roadFailure:developer.roadFailure,eventFailure:developer.eventFailure,rateGuard:!developerKey?'not configured':developer.state==='shared rate guard unavailable'?'unavailable':'shared lease'},
   roadMirror:{attempted:mirrorNeeded,available:mirrorRows!==null,sameProvider:true},
+  signs:Object.fromEntries(allGroups.map(g=>[g.route,{unavailable:g.signs?.unavailable!==false,checkedAt:g.signs?.checkedAt||null,qualifying:g.signs?.unavailable===false?g.signs.rows.length:null,queries:g.signs?.queries||[]}])),
   roads:Object.fromEntries(groups.map(g=>[g.route,{...g.counts,inventory:g.inventoryCoverage,missingStretches:g.missingStretches,unavailable:g.unavailable,latest:g.segments.filter(s=>s.observedAt&&!/^(no report|unknown|unavailable)$/i.test(s.status)).map(s=>s.observedAt).sort().at(-1)||null}])),
   incidents:{source:nvEventSite,matchedPoints,publicMarkers,attempts:firstTraffic===null?2:1,recovered:firstTraffic===null&&traffic!==null,unavailable:!traffic,current:incidents.filter(i=>!i.stale&&!i.scheduled).length,planned:incidents.filter(i=>i.scheduled).length,unverified:incidents.filter(i=>i.stale).length},
   weather:{source:nvWeatherSite,attempts:firstWeather===null?2:1,recovered:firstWeather===null&&weather!==null,unavailable:!weather,current:stations.filter(s=>!s.stale).length,total:stations.length,unverifiedSurfaceFields:stations.filter(s=>s.surfaceFieldUnverified).length}

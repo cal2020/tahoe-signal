@@ -18,7 +18,10 @@ export function nevadaAuditReader(fetcher){
  async function list(kind,query,host){
   const rows=[],ids=new Set(),path='/List/GetData/'+kind;
   let total=null;
-  for(let page=1;page<=6;page++){
+  // The complete statewide message-sign directory is larger than six pages.
+  // Cap this independently requested inventory at 1,200 records.
+  const limit=kind==='MessageSigns'&&query===''?12:6;
+  for(let page=1;page<=limit;page++){
    const u=new URL('https://'+host+path);
    u.searchParams.set('query',JSON.stringify({columns:[],order:[],start:rows.length,length:100,search:{value:query}}));
    u.searchParams.set('lang','en');

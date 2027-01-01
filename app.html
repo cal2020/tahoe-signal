@@ -1726,14 +1726,15 @@ function nvSignDirection(s){
 }
 function nvSignNotice(group,failed){
  const report=group?.signs,route=group?.route;
- if(failed||report?.unavailable||!validNV(route))return null;
- const target=new RegExp('(?:^|[^A-Z0-9])'+route.replace('-','[- ]?')+'(?![A-Z0-9])','i');
- const posted=new RegExp('^'+route.replace('-','[- ]?')+'(?![A-Z0-9])','i');
+ if(failed||report?.unavailable||!(validNV(route)||route==='SR-88'))return null;
+ const routePattern=route==='SR-88'?'(?:SR|NV|State Route|Highway|Hwy)[- ]?88':route.replace('-','[- ]?');
+ const target=new RegExp('(?:^|[^A-Z0-9])'+routePattern+'(?![A-Z0-9])','i');
+ const posted=new RegExp('^'+routePattern+'(?![A-Z0-9])','i');
  const candidates=[];
  for(const s of report?.rows||[]){
   if(!Array.isArray(s.phases)||!s.place||!mapFresh(s.observedAt,15)||Date.parse(s.observedAt)>Date.now())continue;
-  const message=s.phases.join(' / '),named=/(?:^|[^A-Z0-9])(?:I|US|SR|NV)[- ]?\d+(?![A-Z0-9])/i.test(message);
-  if(!target.test(message)&&(named||!posted.test(s.place)))continue;
+  const message=s.phases.join(' / '),named=/(?:^|[^A-Z0-9])(?:I|US|SR|NV|State Route|Highway|Hwy)[- ]?\d+(?![A-Z0-9])/i.test(message);
+  if(!target.test(message)&&(named||!posted.test(s.place)&&!(route==='SR-88'&&posted.test(s.roadway||''))))continue;
   const vehicleOnly=/(?:closed to (?:all )?trucks|trucks? (?:prohibited|not advised|only)|turning (?:all )?trucks|no (?:large )?trucks)/i.test(message);
   const closure=/\bclos(?:ed|ure)\b|\bblock(?:ed|age)\b|\btraffic hold\b/i.test(message);
   const chains=/\bchains?\b|traction|snow tires/i.test(message);
@@ -1839,7 +1840,7 @@ function nvBriefRoad(group,failed){
  return 'Unknown';
 }
 function openNevadaRoad(route){
- if(!validNV(route))return;
+ if(!validNV(route)&&route!=='SR-88')return;
  if(state.view!=='roads'){
   state.roadFilter='all';
   tsqa('#roadFilters button[data-filter]').forEach(b=>b.classList.toggle('active',b.dataset.filter==='all'));
@@ -1853,10 +1854,10 @@ function renderRoadScope(){
  const chip=(key,title,subtitle,tone,attrs)=>'<button type="button" class="scope-chip '+tone+'" '+attrs+'><b>'+esc(key)+'</b><span>'+esc(title)+'</span><small>'+esc(subtitle)+'</small></button>';
  const ca=focusRoadOrder(state.roads.map(roadDisplay)).filter(r=>state.roadFilter==='all'||(state.roadFilter==='saved'?state.rules.some(w=>w.road===r.id):['closure','hold','chains','advisory','loading','unavailable','report'].includes(r.status)));
  const california=ca.map(r=>chip(info[r.id].label+' · CA',plainChainLabel(roadStatusLabel(r)),freshness(r.fetchedAt),r.status,'data-road="'+r.id+'"')).join('');
- const nevada=Object.keys(nvCorridors).map(route=>{
-  const g=groups.find(g=>g.route===route),h=nvForegroundHeadline(g,nv.failed||!mapFresh(nv.data?.retrievedAt,30));
+ const nevada=[...Object.keys(nvCorridors),'SR-88'].map(route=>{
+  const g=route==='SR-88'?nv.data?.approach88:groups.find(g=>g.route===route),h=nvForegroundHeadline(g,nv.failed||!mapFresh(nv.data?.retrievedAt,30));
   if(state.roadFilter==='saved'&&!nvWatches.has(route)||state.roadFilter==='restrictions'&&!h.attention)return '';
-  return chip(nvDisplay(route),!nv.data&&!nv.failed?'Checking…':nvDisplayLabel(g,nv.failed||!mapFresh(nv.data?.retrievedAt,30)),nvCorridors[route]+(nv.data?.retrievedAt?' · checked '+dateTime(nv.data.retrievedAt):''),(nvListedHeadline(g,nv.failed||!mapFresh(nv.data?.retrievedAt,30))&&h.tone==='unavailable'?'listed':h.tone),'data-nv-detail="'+route+'"');
+  return chip(nvDisplay(route),!nv.data&&!nv.failed?'Checking…':nvDisplayLabel(g,nv.failed||!mapFresh(nv.data?.retrievedAt,30)),(route==='SR-88'?'Kirkwood approach · CA border to US-395 (additional)':nvCorridors[route])+(nv.data?.retrievedAt?' · checked '+dateTime(nv.data.retrievedAt):''),(nvListedHeadline(g,nv.failed||!mapFresh(nv.data?.retrievedAt,30))&&h.tone==='unavailable'?'listed':h.tone),'data-nv-detail="'+route+'"');
  }).join('');
  replaceLiveMarkup(panel,california+nevada||'<p>No corridors match this filter.</p>');replaceLiveMarkup(tsq('#chainRequirementGuide'),chainHelp(ca.map(roadStatusLabel).join(' ')));
  panel.onclick=e=>openNevadaRoad(e.target.closest('[data-nv-detail]')?.dataset.nvDetail);
@@ -1954,12 +1955,13 @@ function nvRecentNotices(group,failed){
  return (group?.segments||[]).filter(r=>!nvUnknown(r)&&!nvStale(r)&&[r.status,...r.secondary||[]].some(t=>nvClosed(t)||nvChains(t))).sort((a,b)=>Date.parse(b.observedAt)-Date.parse(a.observedAt));
 }
 function signMarkup(g,failed){
- const report=g.signs;if(!report)return '';
- const signs=(report.rows||[]).filter(s=>!failed&&!report.unavailable&&mapFresh(s.observedAt,15)&&Date.parse(s.observedAt)<=Date.now());
- const link='<a href="https://www.nvroads.com/messagesigns" target="_blank" rel="noopener">Nevada 511 signs</a>';
- if(!signs.length)return '<p class="more">'+link+' · '+(failed||report.unavailable?'Sign check unavailable.':'No recent matching sign messages.')+' Restrictions may still apply.</p>';
+ const report=g?.signs,link='<a href="https://www.nvroads.com/messagesigns" target="_blank" rel="noopener">Nevada 511 signs</a>';
+ const current=!failed&&report?.unavailable===false&&mapFresh(report.checkedAt,15)&&Date.parse(report.checkedAt)<=Date.now();
+ const qualified88=g?.route!=='SR-88'||Array.isArray(report?.queries)&&report.queries.length===3&&['SR-88','NV-88','88'].every(q=>report.queries.filter(x=>x?.query===q&&Number.isSafeInteger(x.listed)&&x.listed>=0).length===1);
+ const signs=(report?.rows||[]).filter(s=>!failed&&!report?.unavailable&&mapFresh(s.observedAt,15)&&Date.parse(s.observedAt)<=Date.now());
+ if(!signs.length)return '<p class="more">'+link+' · '+(current&&qualified88?'Checked '+esc(dateTime(report.checkedAt))+' · No recent matching sign messages.':'Sign check unavailable or not recently verified.')+' Restrictions may still apply.</p>';
  const item=s=>'<p><strong>'+esc(s.phases.join(' / '))+'</strong><br>'+esc([s.place,nvSignDirection(s),dateTime(s.observedAt)].filter(Boolean).join(' · '))+'</p>';
- return '<section data-refresh-anchor="nv-signs"><h4>Roadside signs · '+signs.length+'</h4>'+item(signs[0])+(signs.length>1?'<details><summary>More signs ('+(signs.length-1)+')</summary>'+signs.slice(1).map(item).join('')+'</details>':'')+'<small>'+link+' · Locations show where signs are posted. A message can refer to another road. Check posted controls for your vehicle.</small></section>';
+ return '<section data-refresh-anchor="nv-signs"><h4>Roadside signs · '+signs.length+'</h4>'+(current?'<small>Checked '+esc(dateTime(report.checkedAt))+'</small>':'')+item(signs[0])+(signs.length>1?'<details><summary>More signs ('+(signs.length-1)+')</summary>'+signs.slice(1).map(item).join('')+'</details>':'')+'<small>'+link+' · Locations show where signs are posted. A message can refer to another road. Check posted controls for your vehicle.</small></section>';
 }
 function nvMissingStretchDetails(g){
  const missing=g?.missingStretches;
@@ -2133,7 +2135,7 @@ function renderPavementEvidence(){
 function renderNevadaGroups(data,root,failed=false){
  const stale=failed||!mapFresh(data?.retrievedAt,30);
  const notice=failed?'<p class="notice">Refresh failed. The following reports are older. Current conditions are unknown.</p>':'';
- const shown=(data?.groups||[]).filter(g=>validNV(g.route)&&(state.roadFilter==='all'||(state.roadFilter==='saved'?nvWatches.has(g.route):nvForegroundHeadline(g,stale).attention)));
+ const shown=[...(data?.groups||[]).filter(g=>validNV(g.route)),data?.approach88||{route:'SR-88',segments:[],unavailable:true}].filter(g=>state.roadFilter==='all'||(state.roadFilter==='saved'?nvWatches.has(g.route):nvForegroundHeadline(g,stale).attention));
  const listed=shown.flatMap(g=>nvListedHeadline(g,stale)?.rows||[]);
  const note=listed.length?'<p class="notice"><strong>Nevada 511 still lists notices on '+listed.length+' segments.</strong> These notices were last updated more than 30 minutes ago. Check the posted signs and <a class="textlink" href="https://www.nvroads.com/roadconditions" target="_blank" rel="noopener">Nevada 511</a> before driving.</p>':'';
  replaceLiveMarkup(root,notice+note+(shown.map(g=>{
@@ -2142,7 +2144,7 @@ function renderNevadaGroups(data,root,failed=false){
   const row=r=>'<div class="category-report"><h4>'+esc([r.direction,r.segment].filter(Boolean).join(' · '))+'</h4><p>'+esc(nvUnknown(r)&&!r.sourceConflict&&!r.supersededBy&&!r.missingFromLatest?'Not reported — current condition unknown':nvRowText(r,stale))+'</p><small>Source update '+esc(nvRowTime(r))+'</small></div>';
   const detail=(!latest.length?'<p>No latest segment listing. Current restrictions are unknown.</p>':(latest.every(r=>nvUnknown(r)&&!r.sourceConflict&&!r.supersededBy)?'<p>Nevada 511 has no report for any of these '+latest.length+' segments. Current conditions are unknown, not clear.</p>':'')+latest.map(row).join(''))+
    (retained.length?'<details data-refresh-anchor="nv-retained-segments"><summary>'+retained.length+' earlier report'+(retained.length===1?'':'s')+' no longer listed · current effect unknown</summary>'+retained.map(row).join('')+'</details>':'');
-  return '<article class="card large-pad" id="nvDetail-'+g.route+'" tabindex="-1"><h3>'+nvLabel(g.route)+' · '+nvCorridors[g.route]+'</h3><p><button class="btn light" type="button" data-nv-camera-route="'+esc(g.route)+'">View Nevada 511 cameras</button></p><p><strong>'+esc(nvDisplayLabel(g,stale)).replace('\n','</strong></p><p><strong>')+'</strong><br><small>Source checked '+esc(dateTime(data.retrievedAt))+'</small></p><button type="button" class="btn light" data-nv-watch="'+g.route+'" aria-pressed="'+watched+'">'+(watched?'Stop watching ':'Watch ')+nvLabel(g.route)+' on screen</button>'+nvEvidenceMarkup(g,stale,true)+'<details id="nvSegments-'+g.route+'"><summary>Segment reports · '+latest.length+' listed'+(retained.length?' · '+retained.length+' earlier, not listed':'')+'</summary>'+detail+'</details><a class="textlink" href="https://www.nvroads.com/roadconditions" target="_blank" rel="noopener">Official Nevada 511 list</a> <button type="button" class="textlink" data-road-top>Back to road summaries</button></article>';
+  return '<article class="card large-pad" id="nvDetail-'+g.route+'" tabindex="-1"><h3>'+nvLabel(g.route)+' · '+(g.route==='SR-88'?'Kirkwood approach · CA border to US-395':nvCorridors[g.route])+'</h3><p><button class="btn light" type="button" data-nv-camera-route="'+esc(g.route)+'">View Nevada 511 cameras</button></p><p><strong>'+esc(nvDisplayLabel(g,stale)).replace('\n','</strong></p><p><strong>')+'</strong><br><small>Source checked '+esc(dateTime(data.retrievedAt))+'</small></p>'+(validNV(g.route)?'<button type="button" class="btn light" data-nv-watch="'+g.route+'" aria-pressed="'+watched+'">'+(watched?'Stop watching ':'Watch ')+nvLabel(g.route)+' on screen</button>':'')+nvEvidenceMarkup(g,stale,true)+'<details id="nvSegments-'+g.route+'"><summary>Segment reports · '+latest.length+' listed'+(retained.length?' · '+retained.length+' earlier, not listed':'')+'</summary>'+detail+'</details><a class="textlink" href="https://www.nvroads.com/roadconditions" target="_blank" rel="noopener">Official Nevada 511 list</a> <button type="button" class="textlink" data-road-top>Back to road summaries</button></article>';
  }).join('')||'<p>No Nevada reports match this filter.</p>'));
  root.onclick=e=>{if(e.target.closest('[data-road-top]')){const top=tsq('#roadScopeGrid');top?.focus?.({preventScroll:true});top?.scrollIntoView?.({block:'start'});return}const route=e.target.closest('[data-nv-watch]')?.dataset.nvWatch;if(validNV(route))setNvWatch(route,!nvWatches.has(route))};
 }
@@ -2251,12 +2253,13 @@ function renderTodayRoads(roads){
  const context=contextual?contextual+' Nevada route'+(contextual===1?' has':'s have')+' separate caution notices'+(signs?' ('+signs+' with posted 511 signs)':'')+'. Signs and scheduled/disputed reports do not confirm current restrictions.':'';
  const count=restricted.length+' of '+routes.length+' core routes with recent restriction or incident reports.'+(kinds?' '+kinds+'.':'')+(context?' '+context:'')+(coverage?' '+coverage+' These categories can overlap.':'')+' Unrestricted passage remains unverified.';
  const approach=nv?.data?.approach88,approachFailed=failed||!approach,approachLabel=nvDisplayLabel(approach,approachFailed);
- const approachMarkup='<details id="todayNevada88"><summary>Additional Nevada coverage · NV-88 Kirkwood approach · '+esc(nvBrief(approach,approachFailed))+'</summary><p>'+esc(approachLabel)+'</p><p>'+esc(nvCoverageText(approach,approachFailed))+'</p><p>California border to US-395 · separate from the 12 core routes. <a href="https://www.nvroads.com/roadconditions" target="_blank" rel="noopener">Nevada 511 restrictions</a> · <a href="https://www.nvroads.com/list/events/traffic" target="_blank" rel="noopener">Traffic listings</a></p></details>';
+ const approachHeadline=nvForegroundHeadline(approach,approachFailed);
+ const approachMarkup='<details id="todayNevada88"><summary>Additional Nevada coverage · NV-88 Kirkwood approach · '+esc(nvBrief(approach,approachFailed))+'</summary><p>'+esc(approachLabel)+'</p><p>'+esc(nvCoverageText(approach,approachFailed))+'</p>'+signMarkup(approach,approachFailed)+'<p>California border to US-395 · separate from the 12 core routes. <a href="https://www.nvroads.com/roadconditions" target="_blank" rel="noopener">Nevada 511 restrictions</a> · <a href="https://www.nvroads.com/list/events/traffic" target="_blank" rel="noopener">Traffic listings</a></p></details>';
  tsq('#roadStat').textContent=known.length?String(restricted.length):['error','ready'].includes(state.roadReadState)?'Unavailable':'Loading';
  tsq('#roadStatSuffix').textContent=known.length?'with recent restriction or incident reports':'';
  tsq('#roadStatNote').textContent=[coverage,context,compact.map(plainChainLabel).join('\n'),nevada.some(r=>r.last)?'Older Nevada listings remain visible in road details.':'','NV-88 Kirkwood approach: '+nvBrief(approach,approachFailed),known.length?'View road details →':''].filter(Boolean).join('\n');
  const tile=tsq('#roadStat').closest?.('.stat');
- if(tile)tile.dataset.severity=urgent?'closure':restricted.length||uncertain||contextual?'attention':'normal';
+ if(tile)tile.dataset.severity=urgent||approachHeadline.passageUnverified||approachHeadline.tone==='closure'?'closure':restricted.length||uncertain||contextual?'attention':'normal';
  tsq('#mapFreshness').textContent='Caltrans · '+(state.lastRefresh?'retrieved '+time(state.lastRefresh)+' PT':'waiting for reports');
  const headline=known.length||contextual?count:['error','ready'].includes(state.roadReadState)?'Current road reports unverified. Retrying automatically.':'Checking Caltrans and Nevada 511…';
  const banner=tsq('#statusBanner');
@@ -7285,14 +7288,14 @@ function wxHourlyRoadHistory(h,age){
   wxSmall('Archived scoped Caltrans, CHP and Nevada 511 reports, not a route-clearance guarantee. Observation times are when the app captured each change.')+'</details>';
 }
 function wxHourlyRoadSigns(h,age){
- const routes=['I-80','US-50','SR-431','SR-207','SR-28','I-580'];
+ const routes=['I-80','US-50','SR-431','SR-207','SR-28','I-580','SR-88'];
  if(!Array.isArray(h.roadSigns))return '<div>'+wxSmall('Hourly Nevada 511 sign check not recorded.')+'</div>';
  const groups=routes.map(route=>{const matches=h.roadSigns.filter(g=>g.route===route);return matches.length===1?matches[0]:{route,unavailable:true,rows:[]}});
- const verified=g=>g.unavailable===false&&Number.isFinite(Date.parse(g.checkedAt))&&Date.parse(g.checkedAt)<=Date.parse(h.checkedAt)&&Date.parse(h.checkedAt)-Date.parse(g.checkedAt)<=600000;
+ const verified=g=>g.unavailable===false&&Number.isFinite(Date.parse(g.checkedAt))&&Date.parse(g.checkedAt)<=Date.parse(h.checkedAt)&&Date.parse(h.checkedAt)-Date.parse(g.checkedAt)<=600000&&(g.route!=='SR-88'||Array.isArray(g.queries)&&g.queries.length===3&&['SR-88','NV-88','88'].every(q=>g.queries.filter(x=>x?.query===q&&Number.isSafeInteger(x.listed)&&x.listed>=0).length===1));
  const valid=groups.filter(verified),compared=(h.roadSignComparison||[]).filter(c=>valid.some(g=>g.route===c.route)&&c.state==='compared');
- const summary=(age?'':'Previous check · ')+valid.length+'/6 lists checked'+(age?' · '+compared.length+'/6 compared':' · current coverage unverified');
+ const summary=(age?'':'Previous check · ')+valid.length+'/'+routes.length+' lists checked'+(age?' · '+compared.length+'/'+routes.length+' compared':' · current coverage unverified');
  const unique=new Map(),updates=new Map();
- const key=v=>JSON.stringify([v.id,v.place,v.direction,v.phases,v.observedAt]);
+ const key=v=>JSON.stringify([v.id,v.place,v.roadway||null,v.direction,v.phases,v.observedAt]);
  for(const g of valid)for(const v of g.rows||[]){
   const k=key(v),r=unique.get(k)||{v,routes:[]};r.routes.push(g.route);unique.set(k,r);
  }
@@ -7307,7 +7310,7 @@ function wxHourlyRoadSigns(h,age){
  const labels={'new-listing':'Newly listed message','changed-message':'Changed sign message','disputed':'Disputed sign publication','no-longer-listed':'No longer in checked message list · clearance unverified'};
  return '<details><summary>Nevada 511 roadside signs · '+esc(summary)+'</summary>'+wxLink('https://www.nvroads.com/messagesigns','Official message signs')+
   groups.map(g=>'<div><strong>'+esc(g.route)+'</strong> · '+esc(verified(g)?(g.rows||[]).length+' qualifying messages at check'+(g.sameClockConflictIds?.length?' · same-clock message discrepancy':''):'list unavailable')+(g.checkedAt?wxSmall('Checked '+dateTime(g.checkedAt)):'')+'</div>').join('')+
-  (age&&updates.size?'<div><strong>Changes since preceding hour</strong></div>'+[...updates.values()].map(({x,routes})=>'<div><strong>'+esc(routes.join(' / ')+' · '+(labels[x.kind]||'Unverified change'))+'</strong><div>'+message(x.current||x.previous)+'</div>'+(x.previous&&x.current?wxSmall('Earlier: '+(x.previous.phases||[]).join(' · ')+' · '+dateTime(x.previous.observedAt)):'')+'</div>').join(''):age?wxSmall(compared.length===6?'No changes in compared qualifying sign messages.':'No verified sign changes · comparison incomplete.'):'')+
+  (age&&updates.size?'<div><strong>Changes since preceding hour</strong></div>'+[...updates.values()].map(({x,routes})=>'<div><strong>'+esc(routes.join(' / ')+' · '+(labels[x.kind]||'Unverified change'))+'</strong><div>'+message(x.current||x.previous)+'</div>'+(x.previous&&x.current?wxSmall('Earlier: '+(x.previous.phases||[]).join(' · ')+' · '+dateTime(x.previous.observedAt)):'')+'</div>').join(''):age?wxSmall(compared.length===routes.length?'No changes in compared qualifying sign messages.':'No verified sign changes · comparison incomplete.'):'')+
   '<details><summary>'+unique.size+' distinct qualifying messages at capture</summary>'+[...unique.values()].map(({v,routes})=>'<div><strong>'+esc(routes.join(' / '))+'</strong> · '+message(v)+'</div>').join('')+'</details>'+
   wxSmall('Signs are dated supplemental observations, not confirmation of current road restrictions. An empty list or disappearance does not establish reopening, lane status or safe passage.')+'</details>';
 }

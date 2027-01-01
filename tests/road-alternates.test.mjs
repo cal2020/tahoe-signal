@@ -78,15 +78,15 @@ test('hourly sign lists are bounded, independently checked, deduplicated in the 
   return ['US-50','SR-207'].includes(route)?list(sign):list();
  },clock);
  const snapshot=await captureResortHour(db,()=>null,()=>null,now,clock,null,null,null,null,null,null,null,load);
- assert.equal(reads,7);assert.equal(snapshot.roadSigns.filter(g=>!g.unavailable).length,5);
+ assert.equal(reads,10);assert.equal(snapshot.roadSigns.filter(g=>!g.unavailable).length,6);
  assert.equal(snapshot.roadSignComparison.filter(g=>g.state==='compared').length,0);
  assert.equal(snapshot.roadSigns.find(g=>g.route==='US-50').checkedAt,new Date(now).toISOString());
  assert.equal((await captureResortHour(db,()=>null,()=>null,now,clock,null,null,null,null,null,null,null,load)).state,'already-recorded');
- assert.equal(reads,7);
+ assert.equal(reads,10);
  assert.deepEqual((await latestResortHour(db)).roadSigns,snapshot.roadSigns);
  const p=page({now:new Date(now).toISOString()});await p.settle();
  const first=p.run('wxHourlyRoadSigns('+JSON.stringify(snapshot)+',true)');
- assert.match(first,/5\/6 lists checked · 0\/6 compared/);assert.match(first,/1 distinct qualifying messages at capture/);
+ assert.match(first,/6\/7 lists checked · 0\/7 compared/);assert.match(first,/1 distinct qualifying messages at capture/);
  assert.match(first,/US-50 \/ SR-207/);assert.match(first,/list unavailable/);assert.match(first,/empty list or disappearance does not establish reopening/);
  const later=now+3600000,latest=await captureResortHour(db,()=>null,()=>null,later,()=>later,null,null,null,null,null,null,null,()=>fetchHourlyRoadSigns(async url=>{
   const route=JSON.parse(new URL(url).searchParams.get('query')).search.value;
@@ -100,7 +100,7 @@ test('hourly sign lists are bounded, independently checked, deduplicated in the 
  const html=p.run('wxHourlyRoadSigns('+JSON.stringify(latest)+',true)');
  assert.match(html,/No longer in checked message list · clearance unverified/);assert.match(html,/Newly listed message/);
  p.clock.now+=180*60000;const archived=p.run('wxHourlyRoadSigns('+JSON.stringify(latest)+',false)');
- assert.match(archived,/Previous check · 5\/6 lists checked/);assert.match(archived,/TRUCKS PROHIBITED OVER SUMMIT/);assert.doesNotMatch(archived,/Newly listed message|Changes since preceding hour/);
+ assert.match(archived,/Previous check · 6\/7 lists checked/);assert.match(archived,/TRUCKS PROHIBITED OVER SUMMIT/);assert.doesNotMatch(archived,/Newly listed message|Changes since preceding hour/);
 });
 test('hourly sign comparisons respect actual check clocks and never compare malformed or incomplete lists',async()=>{
  const checkedAt=new Date(now).toISOString(),rows=nvSigns('US-50',list(sign),now);
@@ -226,4 +226,45 @@ test('Today separates fresh signs, disputed incidents, plans and incomplete segm
  p.run('renderTodayRoads([])');
  assert.notEqual(p.elements.get('roadStat').textContent,'3');
  assert.doesNotMatch(p.elements.get('statusBanner').innerHTML,/3 of 6 core routes/);
+});
+
+test('NV-88 sign collection requires three complete alias queries, deduplicates overlapping inventory, and never clears passage',async()=>{
+ const posted={...sign,DT_RowId:'8801',name:'US-395 NB near Minden',direction:'Northbound',message:'NV-88 CLOSED AT STATE LINE',message2:''};
+ const other={...sign,DT_RowId:'8802',name:'SR-88 WB at California border',direction:'Westbound',message:'CHAINS REQUIRED',message2:''};
+ const decoy={...sign,DT_RowId:'8803',name:'I-80 EB MM88',message:'WINTER DRIVING',message2:''};
+ const irrelevant={...other,DT_RowId:'8804',message:'US-395 CLOSED',message2:''};
+ const queries=[];
+ const read=async url=>{
+  const q=JSON.parse(new URL(url).searchParams.get('query')).search.value;queries.push(q);
+  return q==='SR-88'?list(other,irrelevant):q==='NV-88'?list(posted):list(posted,other,decoy);
+ };
+ const receipt=await signEvidence('SR-88',read,now);
+ assert.equal(receipt.unavailable,false);assert.deepEqual(queries.sort(),['88','NV-88','SR-88']);
+ assert.deepEqual(new Set(receipt.rows.map(r=>r.id)),new Set(['8801','8802']));
+ assert.equal(receipt.checkedAt,new Date(now).toISOString());
+ assert.deepEqual(receipt.queries.map(q=>q.listed),[2,1,3]);
+ assert.equal(nvSigns('SR-88',list({...posted,message:'HIGHWAY 88 CLOSED'}),now).length,1);
+ assert.equal(nvSigns('SR-88',list({...posted,message:'NV-880 CLOSED'}),now).length,0);
+ const sourceRoadway={...other,name:'Near Minden',roadwayName:'SR-88',message:'CHAINS REQUIRED'};
+ assert.equal(nvSigns('SR-88',list(sourceRoadway),now)[0].roadway,'SR-88');
+ const empty=await signEvidence('SR-88',async()=>list(),now);
+ assert.equal(empty.unavailable,false);assert.deepEqual(empty.queries.map(q=>q.listed),[0,0,0]);
+ const unavailable=await signEvidence('SR-88',async url=>{if(JSON.parse(new URL(url).searchParams.get('query')).search.value==='NV-88')throw Error('transport');return list()},now);
+ assert.equal(unavailable.unavailable,true);assert.ok(unavailable.queries.every(q=>q.listed===null));
+ const sameClock=await signEvidence('SR-88',async url=>JSON.parse(new URL(url).searchParams.get('query')).search.value==='NV-88'?list({...posted,message:'NV-88 CHAINS REQUIRED'}):list(posted),now);
+ assert.equal(sameClock.unavailable,true);
+ const mirror=await signEvidence('SR-88',async url=>{if(new URL(url).hostname==='www.nvroads.com'&&JSON.parse(new URL(url).searchParams.get('query')).search.value==='88')throw Error('transport');return list()},now);
+ assert.equal(mirror.recovered,true);assert.equal(mirror.unavailable,false);assert.equal(mirror.sourceHost,'prod-nv.ibi511.com');
+ const group={route:'SR-88',segments:[{status:'No Report',segment:'CA border–US-395'}],signs:receipt},p=page({now:new Date(now).toISOString()});await p.settle();
+ p.run('supplementalState.nevada={data:'+JSON.stringify({retrievedAt:new Date(now).toISOString(),groups:[],approach88:group})+'};renderRoads()');
+ assert.match(p.elements.get('statusBanner').innerHTML,/Additional Nevada coverage · NV-88 Kirkwood approach · Possible closure/);
+ assert.match(p.elements.get('nevadaRoads').innerHTML,/NV-88 · Kirkwood approach.*NV-88 CLOSED AT STATE LINE/s);
+ assert.match(p.elements.get('roadScopeGrid').innerHTML,/data-nv-detail="SR-88"/);
+ assert.doesNotMatch(p.elements.get('nevadaRoads').innerHTML,/data-nv-watch="SR-88"/);
+ assert.match(p.run("tripRoadGate(['SR-88'],'kirkwood')"),/Passage unverified.*SR-88 NV|Passage unverified.*NV-88/i);
+ assert.match(p.run('signMarkup('+JSON.stringify({...group,signs:empty})+',false)'),/Checked.*No recent matching sign messages.*Restrictions may still apply/);
+ assert.match(p.run('signMarkup('+JSON.stringify({...group,signs:unavailable})+',false)'),/Sign check unavailable/);
+ assert.equal(hourlyRoadSigns([{route:'SR-88',...empty}],empty.checkedAt).at(-1).unavailable,false);
+ assert.equal(hourlyRoadSigns([{route:'SR-88',...empty,queries:[]}],empty.checkedAt).at(-1).unavailable,true);
+ assert.equal(hourlyRoadSigns([],empty.checkedAt).at(-1).unavailable,true);
 });

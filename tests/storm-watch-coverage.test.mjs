@@ -11,8 +11,8 @@ function receipt(){
   hourly:{slot:'2026-12-31T13:00:00Z',checkedAt:stamp,snow:rows.map(r=>({...r,measurementArchive:'matched',stations:[{name:'Fixture station',last24:'0'}],writtenCheck:{status:'empty',checkedAt:stamp}})),lifts:rows.map(r=>({...r,lifts:{open:0,total:10},trails:{open:0,total:100}})),
    cameras:ids.map(id=>({id,listed:true,checkedAt:stamp,...(['kirkwood','northstar'].includes(id)?{imageReceived:true}:{})})),
    narratives:['palisades-weather','palisades-operations','lsr-rev','lsr-sto'].map(id=>({id,state:'reported',issuedAt:issue,checkedAt:stamp})),
-   roadSigns:['I-80','US-50','SR-431','SR-207','SR-28','I-580'].map(route=>({route,source:'https://www.nvroads.com/messagesigns',checkedAt:stamp,unavailable:false,rows:[]})),
-   roadSignComparison:['I-80','US-50','SR-431','SR-207','SR-28','I-580'].map(route=>({route,state:'compared',previousCheckedAt:'2026-12-31T12:08:00Z',changes:[]})),
+   roadSigns:['I-80','US-50','SR-431','SR-207','SR-28','I-580','SR-88'].map(route=>({route,source:'https://www.nvroads.com/messagesigns',checkedAt:stamp,unavailable:false,rows:[],...(route==='SR-88'?{queries:['SR-88','NV-88','88'].map(query=>({query,listed:0}))}:{})})),
+   roadSignComparison:['I-80','US-50','SR-431','SR-207','SR-28','I-580','SR-88'].map(route=>({route,state:'compared',previousCheckedAt:'2026-12-31T12:08:00Z',changes:[]})),
    snowForegroundArchive:'available',snowMeasurementArchive:'available',operationForegroundArchive:'available',
    roadHistory:{state:'compared',previousCheckedAt:'2026-12-31T12:08:00Z',checkedAt:stamp,from:'2026-12-31T12:07:00Z',through:'2026-12-31T13:07:00Z',checkCount:13,changes:0,truncated:false,events:[],rows:['80','50','88','89','267','28','nv:I-80','nv:US-50','nv:SR-431','nv:SR-207','nv:SR-28','nv:I-580','return:80','return:50'].map(road=>({road,state:'compared',changes:0}))},
    comparison:{previousSlot:'2026-12-31T12:00:00Z',previousCheckedAt:'2026-12-31T12:08:00Z',state:'compared',sharedSnow:{state:'compared'},rows:ids.map(id=>({id,snowComplete:true,liftComplete:true,terrainComplete:true}))}},
@@ -140,10 +140,10 @@ test('independent snowpack and observer coverage never changes resort snowfall c
  assert.doesNotMatch(JSON.stringify(d.corroboration),/Fixture/);
 });
 
-test('hourly signs must have independently dated lists and adjacent comparisons for all six groups',()=>{
- const r=receipt();assert.deepEqual(stormWatchReceiptCoverage(r,now).signCoverage,{lists:6,compared:6});
+test('hourly signs must have independently dated lists and adjacent comparisons for all seven groups',()=>{
+ const r=receipt();assert.deepEqual(stormWatchReceiptCoverage(r,now).signCoverage,{lists:7,compared:7});
  r.hourly.roadSigns[1].unavailable=true;r.hourly.roadSignComparison[3].previousCheckedAt=stamp;
- const d=stormWatchReceiptCoverage(r,now);assert.deepEqual(d.signCoverage,{lists:5,compared:4});assert.equal(d.status,'receipt-coverage-incomplete');
+ const d=stormWatchReceiptCoverage(r,now);assert.deepEqual(d.signCoverage,{lists:6,compared:5});assert.equal(d.status,'receipt-coverage-incomplete');
  delete r.hourly.roadSigns;assert.equal(stormWatchReceiptCoverage(r,now).signCoverage.lists,0);
 });
 
