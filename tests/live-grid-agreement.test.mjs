@@ -151,3 +151,55 @@ test('newer alternate publication of a shared cell invalidates an earlier matche
  assert.equal(result.matched,17);assert.equal(mid.initialState,'matched-source');assert.equal(mid.state,'different-issue');assert.equal(upper.state,'matched-source');
  assert.equal(mid.alternateRepresentation.state,'different-issue');assert.equal(upper.alternateRepresentation.state,'matched-source');
 });
+
+test('a transient exact-grid source failure gets one verified GeoJSON retry, never on denial, rate limit or requested delay',async()=>{
+ const points=['base','mid','upper'].flatMap(forecastPoints),target=source(point);
+ for(const [mode,expected] of [['recover',18],['wrong-grid',17],['unavailable',17],['403',17],['429',17],['retry-after',17],['invalid',17]]){
+  const calls=[];const fetcher=async(url,opt)=>{
+   if(url.startsWith('https://fixture.test/')){
+    const band=url.endsWith('storm-brief')?'upper':url.split('-').at(-1);
+    return Response.json({band,retrievedAt:new Date(now).toISOString(),reports:forecastPoints(band).map(p=>pair(p).app)});
+   }
+   const raw=pair(points.find(p=>source(p)===url)).raw;
+   if(url===target){
+    calls.push(opt.headers.accept);assert.equal(opt.cache,'no-store');
+    if(calls.length===1){
+     if(mode==='invalid')return new Response('bad-json',{status:200});
+     return new Response(null,{status:mode==='403'?403:mode==='429'?429:503,headers:mode==='retry-after'?{'retry-after':'60'}:{}});
+    }
+    if(mode==='wrong-grid')raw.properties.gridX++;
+    if(mode==='unavailable')return new Response(null,{status:503});
+   }
+   return Response.json(raw);
+  };
+  const result=await checkLiveGridAgreement({fetcher,origin:'https://fixture.test',clock:()=>now});
+  const actual=result.targets.find(t=>t.id===point.id&&t.band===point.band);
+  assert.equal(result.matched,expected,mode);
+  const retry=['recover','wrong-grid','unavailable'].includes(mode);
+  assert.equal(calls.length,retry?2:1,mode);assert.equal(result.revalidationRequests,retry?1:0,mode);
+  assert.equal(result.alternateRepresentationRequests,0);
+  if(retry){assert.equal(actual.sourceReceipt.status,503);assert.equal(actual.revalidation.receipt.accept,'application/geo+json');assert.equal(actual.initialState,'source-unavailable');}
+  if(mode==='recover')assert.equal(actual.state,'matched-source');
+  if(mode==='wrong-grid')assert.equal(actual.state,'grid-mismatch');
+  if(mode==='invalid')assert.equal(actual.sourceReceipt.state,'response-invalid');
+ }
+});
+test('JSON-LD requires the correct MIME and context even when a properties wrapper exists',async()=>{
+ const points=['base','mid','upper'].flatMap(forecastPoints),target=source(point);
+ for(const mode of ['wrong-mime','no-context','valid']){
+  const fetcher=async(url,opt)=>{
+   if(url.startsWith('https://fixture.test/')){
+    const band=url.endsWith('storm-brief')?'upper':url.split('-').at(-1);
+    return Response.json({band,retrievedAt:new Date(now).toISOString(),reports:forecastPoints(band).map(p=>pair(p).app)});
+   }
+   const raw=pair(points.find(p=>source(p)===url)).raw;
+   if(url!==target)return Response.json(raw);
+   if(opt.headers.accept==='application/ld+json')return Response.json({...(mode==='no-context'?{}:{'@context':{}}),properties:raw.properties},{headers:{'content-type':mode==='wrong-mime'?'application/json':'application/ld+json'}});
+   raw.properties.updateTime='2026-12-31T13:00:00Z';return Response.json(raw);
+  };
+  const result=await checkLiveGridAgreement({fetcher,origin:'https://fixture.test',clock:()=>now});
+  assert.equal(result.matched,mode==='valid'?18:17);
+  const x=result.targets.find(t=>t.id===point.id&&t.band===point.band);
+  if(mode!=='valid')assert.equal(x.alternateRepresentation.receipt.state,'representation-invalid');
+ }
+});

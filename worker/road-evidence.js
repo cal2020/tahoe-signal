@@ -305,7 +305,7 @@ function applyPavementHardwareHistory(points,history,now,roster){
   // On a history outage do not let an alternate source compensate for absent
   // direct hardware evidence. Never label a remembered fault as a new sample.
   p.hardwareContinuityUnknown=!history.available&&!direct;
-  if(known?.status==='fault'&&(!direct||direct.status!=='fault'||known.observedAt!==direct.observedAt)){
+  if(!p.serviceState&&known?.status==='fault'&&(!direct||direct.status!=='fault'||known.observedAt!==direct.observedAt)){
    p.conditions=[];p.surfaceF=[];p.unavailable=true;p.reason='last known Caltrans hardware fault or disagreement';
   }
  }
@@ -352,7 +352,7 @@ export function parseMadisPavement(text,points,now,roster=CA_PAVEMENT_ROSTER){
   const prev=latest.get(id);
   if(prev?.ms>ms)continue;
   const conflict=prev?.ms===ms&&(prev.conflict||JSON.stringify(prev.probes)!==JSON.stringify(probes));
-  latest.set(id,{id,name:station.name,ms,observedAt:iso,probes,conflict,...(fault&&primary.hardwareState?.status==='fault'?{hardwareFaultAt:primary.hardwareState.observedAt}:{}),reason:fault?'Caltrans sensor fault or disagreement':historyUnknown?'Caltrans hardware history unavailable':conflict?'conflicting NOAA rows':now-ms>1800000?'older than 30 minutes':!probes.length?'no quality-passing temperature':'temperature only; hardware status not confirmed'});
+  latest.set(id,{id,name:station.name,ms,observedAt:iso,probes,conflict,...(fault&&primary.hardwareState?.status==='fault'?{hardwareFaultAt:primary.hardwareState.observedAt}:{}),reason:primary?.serviceState?'Caltrans station service unavailable or disputed':fault?'Caltrans sensor fault or disagreement':historyUnknown?'Caltrans hardware history unavailable':conflict?'conflicting NOAA rows':now-ms>1800000?'older than 30 minutes':!probes.length?'no quality-passing temperature':'temperature only; hardware status not confirmed'});
  }
  return [...latest.values()].sort((a,b)=>a.id.localeCompare(b.id)).map(({ms,conflict,probes,...r})=>({...r,probes:r.reason==='temperature only; hardware status not confirmed'?probes:[]}));
 }
@@ -387,8 +387,8 @@ export function parseArchive(text,points,now){
   }
   const duplicate=latest.get(id);
   if(duplicate?.ms===ms&&JSON.stringify(duplicate.samples)!==JSON.stringify(samples))samples.length=0;
-  const reason=primary&&(['sensor error','source disagreement'].includes(primary.reason)||primary.hardwareState?.status==='fault')?'Caltrans fault':primary?.hardwareContinuityUnknown?'Caltrans hardware history unavailable':!samples.length?'value missing, ambiguous or invalid':now-ms>1800000?'older than 30 minutes':'quality flag unavailable';
-  latest.set(id,{id,name,ms,observedAt:new Date(ms).toISOString(),reason,...(primary?.hardwareState?.status==='fault'?{hardwareFaultAt:primary.hardwareState.observedAt}:{}),samples:['Caltrans fault','Caltrans hardware history unavailable'].includes(reason)?[]:samples});
+  const reason=primary?.serviceState?'Caltrans station service unavailable or disputed':primary&&(['sensor error','source disagreement'].includes(primary.reason)||primary.hardwareState?.status==='fault')?'Caltrans fault':primary?.hardwareContinuityUnknown?'Caltrans hardware history unavailable':!samples.length?'value missing, ambiguous or invalid':now-ms>1800000?'older than 30 minutes':'quality flag unavailable';
+  latest.set(id,{id,name,ms,observedAt:new Date(ms).toISOString(),reason,...(primary?.hardwareState?.status==='fault'?{hardwareFaultAt:primary.hardwareState.observedAt}:{}),samples:['Caltrans fault','Caltrans hardware history unavailable','Caltrans station service unavailable or disputed'].includes(reason)?[]:samples});
  }
  return [...latest.values()].sort((a,b)=>a.id.localeCompare(b.id));
 }
@@ -919,14 +919,15 @@ function pavementF(t){
  if(!/^-?\d+$/.test(String(t))||Number(t)<-600||Number(t)>800)return null;
  return Math.round((Number(t)*0.18+32)*10)/10;
 }
-export function pavementEvidence(body,district,source,now=Date.now()){
+export function pavementEvidence(body,district,source,now=Date.now(),includeInactive=false){
  if(typeof body==='string')body=source.endsWith('.xml')?evidenceXML(body):evidenceCSV(body,source.endsWith('.txt'));
  // Keep each interpreted record paired to its own raw sensor row. A
  // duplicate index or a later out-of-service row must not replace the raw
  // sensors belonging to another observation at the same station.
  if(!Array.isArray(body?.data)||!body.data.length)throw Error('Invalid RWIS data');
- return body.data.flatMap(item=>parsePavement({data:[item]},now).map(p=>{
+ return body.data.flatMap(item=>parsePavement({data:[item]},now,includeInactive).map(p=>{
   const r=item.rwis,raw=r.rwisData||{};
+  if(p.serviceState)return {...p,district,source,direction:r.location.direction||null,airF:null,surfaceF:[],reason:p.serviceState==='out-of-service'?'station reported out of service':'station service status unverified',hardwareFault:false,key:[district,p.route,p.name,p.lat,p.lon].join(':')};
   const sensors=(raw.pavementSensorData?.essPavementSensorTable||[]).map(x=>x.essPavementSensorEntry).filter(x=>x&&String(x.essPavementSensorError)==='2');
   const surfaceF=p.unavailable?[]:[...new Set(sensors.filter(s=>/^([3-9]|1[0-4])$/.test(s.essSurfaceStatus)).map(s=>pavementF(s.essSurfaceTemperature)).filter(Number.isFinite))];
   const airF=p.stale?null:pavementF(raw.temperatureData?.essTemperatureSensorTable?.[0]?.essTemperatureSensorEntry?.essAirTemperature);
@@ -953,8 +954,8 @@ export function currentProbes(body,points,now,roster=CA_PAVEMENT_ROSTER){
  }
  return parseArchive(rows.join('\n'),points,now).map(x=>{
   const r=roster.find(r=>r.stationId===x.id),p=points.find(p=>p.key===r.key);
-  const blocked=p&&(p.hardwareContinuityUnknown||p.hardwareState?.status==='fault'||['sensor error','source disagreement'].includes(p.reason)||Date.parse(p.observedAt)>=x.ms);
-  return {...x,route:r.route,...(blocked?{reason:'direct fault, unknown hardware or newer direct observation',samples:[]}:{} )};
+  const blocked=p&&(p.serviceState||p.hardwareContinuityUnknown||p.hardwareState?.status==='fault'||['sensor error','source disagreement'].includes(p.reason)||Date.parse(p.observedAt)>=x.ms);
+  return {...x,route:r.route,...(blocked?{reason:p.serviceState?'Caltrans station service unavailable or disputed':'direct fault, unknown hardware or newer direct observation',samples:[]}:{} )};
  });
 }
 export async function fetchRoadPavement(fetchJSON,fetchText,db=null,now=Date.now(),roster=CA_PAVEMENT_ROSTER){
@@ -980,7 +981,10 @@ export async function fetchRoadPavement(fetchJSON,fetchText,db=null,now=Date.now
  const madisRaw=roster.length?Promise.resolve().then(()=>fetchText(madisPavementURL())).catch(()=>null):Promise.resolve(null);
  const districts=await Promise.all([3,10].map(async district=>{
   const source='https://cwwp2.dot.ca.gov/data/d'+district+'/rwis/rwisStatusD'+String(district).padStart(2,'0')+'.json';
-  const read=async url=>{try{return {url,points:pavementEvidence(await (new URL(url).pathname.endsWith('.json')?fetchJSON:fetchText)(url),district,url,now)}}catch{return {url,unavailable:true,points:[]}}};
+  const read=async url=>{try{
+   const rows=pavementEvidence(await (new URL(url).pathname.endsWith('.json')?fetchJSON:fetchText)(url),district,url,now,true);
+   return {url,points:rows.filter(p=>!p.serviceState),services:rows.filter(p=>p.serviceState)};
+  }catch{return {url,unavailable:true,points:[],services:[]}}};
   const main=Promise.all([source,source.replace('.json','.csv')].map(read));
   // Hedge slow primary formats; fallback starts after 1.2s, not after the
   // full upstream timeout. If the primary data is complete, avoid extra reads.
@@ -1015,7 +1019,23 @@ export async function fetchRoadPavement(fetchJSON,fetchText,db=null,now=Date.now
     merged.set(p.key,{...existing,conditions:[],surfaceF:[],unavailable:true,reason:'source disagreement'});
    }
   }
-  return {district,source,healthReports,unavailable:attempts.every(a=>a.unavailable),sources:attempts.map(a=>({url:a.url,available:!a.unavailable,count:a.points.length,recentObservations:a.points.filter(p=>!p.stale).length})),points:[...merged.values()]};
+  // Inactive records remain separate from the in-service inventory. A
+  // same-clock or undated contrary service declaration blocks the surface
+  // reading; a newer inactive declaration supersedes an older active one.
+  const serviceReports=new Map();
+  for(const p of attempts.flatMap(a=>a.services||[]).map(p=>stationIdentity(p,roster))){
+   const old=serviceReports.get(p.key),at=Date.parse(p.observedAt),previous=Date.parse(old?.observedAt);
+   if(!old||!Number.isFinite(at)&&Number.isFinite(previous)||Number.isFinite(at)&&Number.isFinite(previous)&&at>previous)serviceReports.set(p.key,p);
+   else if(at===previous&&p.serviceState!==old.serviceState)serviceReports.set(p.key,{...old,serviceState:'unverified',reason:'station service status unverified'});
+  }
+  for(const [key,service] of serviceReports){
+   const active=merged.get(key);if(!active)continue;
+   const a=Date.parse(active.observedAt),s=Date.parse(service.observedAt);
+   if(Number.isFinite(a)&&Number.isFinite(s)&&s<a)continue;
+   if(Number.isFinite(s)&&(!Number.isFinite(a)||s>a))merged.set(key,service);
+   else merged.set(key,{...active,serviceState:'conflict',serviceObservedAt:service.observedAt,serviceSource:service.source,reason:'source disagreement',unavailable:true,conditions:[],surfaceF:[],airF:null,precipitation:null});
+  }
+  return {district,source,healthReports,serviceReports:[...serviceReports.values()],unavailable:attempts.every(a=>a.unavailable),sources:attempts.map(a=>({url:a.url,available:!a.unavailable,count:a.points.length,recentObservations:a.points.filter(p=>!p.stale).length,serviceRecords:(a.services||[]).length})),points:[...merged.values()]};
  }));
  const points=districts.flatMap(d=>d.points);
  const hardware=await pavementHardwareHistory(db,districts.flatMap(d=>[...d.healthReports,...d.points]),now,roster);
@@ -1023,7 +1043,8 @@ export async function fetchRoadPavement(fetchJSON,fetchText,db=null,now=Date.now
  // Count distinct in-service corridor stations in the direct provider responses before adding
  // missing baseline or historical rows. Multiple formats are not multiple stations.
  const directInventory={listed:byKey.size,expected:roster.length,expectedListed:roster.filter(r=>byKey.has(r.key)).length,unavailableDistricts:districts.filter(d=>d.unavailable).map(d=>d.district)};
- const inventory=await previousEvidence(db,'pavement:inventory',points.map(p=>({key:p.key,id:p.id,route:p.route,name:p.name,lat:p.lat,lon:p.lon,district:p.district,source:p.source,observedAt:new Date(now).toISOString()})),now);
+ const inventory=await previousEvidence(db,'pavement:inventory',points.filter(p=>!p.serviceState||p.serviceState==='conflict').map(p=>({key:p.key,id:p.id,route:p.route,name:p.name,lat:p.lat,lon:p.lon,district:p.district,source:p.source,observedAt:new Date(now).toISOString()})),now);
+ for(const service of districts.flatMap(d=>d.serviceReports))if(!byKey.has(service.key)){points.push(service);byKey.set(service.key,service)}
  for(const old of inventory.prior.map(p=>stationIdentity(p,roster)))if(!byKey.has(old.key)){
   const missing={...old,conditions:[],airF:null,precipitation:null,surfaceF:[],observedAt:null,lastListedAt:old.observedAt,reason:'station missing from latest lists',unavailable:true,stale:true};
   points.push(missing);byKey.set(old.key,missing);
@@ -1055,7 +1076,7 @@ export async function fetchRoadPavement(fetchJSON,fetchText,db=null,now=Date.now
  }catch{}
  let currentMirror={source:currentIEM,unavailable:true,rows:[]};
  try{currentMirror={source:currentIEM,unavailable:false,rows:currentProbes(await currentRead,points,now,roster)}}catch{}
- return {backup,madis,currentMirror,districts:districts.map(({points,healthReports,...d})=>({...d,count:points.length})),points,directInventory,historyAvailable:history.available,hardwareHistoryAvailable:hardware.available,
+ return {backup,madis,currentMirror,districts:districts.map(({points,healthReports,serviceReports,...d})=>({...d,count:points.length,serviceRecords:serviceReports.length})),points,directInventory,historyAvailable:history.available,hardwareHistoryAvailable:hardware.available,
   coverage:{current:usable.length,total:points.length,expired:points.filter(p=>p.stale).length,failed:points.filter(p=>p.unavailable&&!p.stale).length,roadsideWeather:points.filter(p=>!p.stale&&(p.airF!=null||p.precipitation)).length},
   retrievedAt:new Date(now).toISOString()};
 }

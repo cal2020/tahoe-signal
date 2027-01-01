@@ -375,9 +375,9 @@ export async function fetchAtmosphere(fetchJSON){
 // NTCIP 1204 surface status: warnings are sensor reports, not continuous pavement coverage.
 // Reject failed sensors (including cut cable) and stale records, never substitute air temp.
 const PAVEMENT_STATUS={3:'Dry',4:'Trace moisture',5:'Wet',6:'Chemically wet',7:'Ice warning',8:'Ice watch',9:'Snow warning',10:'Snow watch',11:'Absorption',12:'Dew',13:'Frost',14:'Absorption at dewpoint'};
-export function parsePavement(body,now=Date.now()){
+export function parsePavement(body,now=Date.now(),includeInactive=false){
  if(!Array.isArray(body?.data)||!body.data.length)throw Error('Invalid RWIS data');
- return body.data.map(x=>x.rwis).filter(r=>r&&String(r.inService)==='true'&&corridorLocation(r.location)).map(r=>{
+ return body.data.map(x=>x.rwis).filter(r=>r&&(includeInactive||String(r.inService)==='true')&&corridorLocation(r.location)).map(r=>{
   const loc=r.location;
   // Record date/time are the provider's Pacific timestamps; epoch can be malformed.
   const date=r.recordTimestamp?.recordDate,time=r.recordTimestamp?.recordTime;
@@ -396,6 +396,9 @@ export function parsePavement(body,now=Date.now()){
    else if(candidates.includes(epoch))at=epoch;
   }
   const fresh=Number.isFinite(at)&&now-at<=30*60000&&at<=now+300000;
+  // Preserve explicit service inventory without interpreting a probe value
+  // or air reading from an inactive or unverified instrument.
+  if(String(r.inService)!=='true')return {id:r.index,route:loc.route,name:loc.locationName,lat:Number(loc.latitude),lon:Number(loc.longitude),observedAt:Number.isFinite(at)?new Date(at).toISOString():null,conditions:[],precipitation:null,stale:!fresh,unavailable:true,serviceState:String(r.inService)==='false'?'out-of-service':'unverified'};
   const rows=(r.rwisData?.pavementSensorData?.essPavementSensorTable||[]).map(x=>x.essPavementSensorEntry).filter(x=>x&&String(x.essPavementSensorError)==='2'&&Object.hasOwn(PAVEMENT_STATUS,x.essSurfaceStatus));
   const conditions=[...new Set(rows.map(x=>PAVEMENT_STATUS[x.essSurfaceStatus]))];
   const precipitation=fresh?({3:'No precipitation',7:'Light snow',8:'Moderate snow',9:'Heavy snow',10:'Light rain',11:'Moderate rain',12:'Heavy rain',13:'Light frozen precipitation',14:'Moderate frozen precipitation',15:'Heavy frozen precipitation'})[r.rwisData?.humidityPrecipData?.essPrecipSituation]||null:null;

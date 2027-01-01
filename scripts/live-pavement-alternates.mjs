@@ -76,7 +76,7 @@ export function independentMadis(text,now){
  return m;
 }
 function knownFault(p,now){
- return !!p&&(['sensor error','source disagreement'].includes(p.reason)||p.hardwareState?.status==='fault'||p.hardwareContinuityUnknown||p.hardwareFault&&recent(Date.parse(p.observedAt),now,60));
+ return !!p&&(p.serviceState||['sensor error','source disagreement'].includes(p.reason)||p.hardwareState?.status==='fault'||p.hardwareContinuityUnknown||p.hardwareFault&&recent(Date.parse(p.observedAt),now,60));
 }
 export function compareAlternatePavement(app,sources,now=Date.now()){
  const sourceResults={},appAt=Date.parse(app?.retrievedAt);

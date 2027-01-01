@@ -114,18 +114,19 @@ export async function checkLiveGridAgreement({fetcher=fetch,origin=ORIGIN,clock=
  const bands=Object.keys(endpoints),points=bands.flatMap(band=>forecastPoints(band));
  const urls=[...new Set(points.map(gridURL))];
  async function read(url,accept='application/geo+json, application/json'){
-  try{
-   const r=await fetcher(url,{signal:AbortSignal.timeout(25000),cache:'no-store',headers:{accept,'user-agent':`TahoeSignalAudit/1.0 (${PUBLIC_ORIGIN})`,'cache-control':'no-cache'}});
-   const receipt={url,accept,status:r.status,date:r.headers.get('date'),lastModified:r.headers.get('last-modified'),age:r.headers.get('age'),contentType:r.headers.get('content-type')};
-   let data=r.ok?await r.json():null;
-   // NWS documents JSON-LD and GeoJSON content negotiation. Some endpoints
-   // may not supply JSON-LD; fail closed rather than guessing a shape.
-   if(accept==='application/ld+json'&&data&&!data.properties){
-    if(/^application\/ld\+json(?:\s*;|$)/i.test(receipt.contentType||'')&&typeof data==='object'&&!Array.isArray(data)&&Object.hasOwn(data,'@context'))data={properties:data};
-    else data=null;
-   }
-   return {data,receipt};
-  }catch{return {data:null,receipt:{url,accept,state:'transport-or-parse-error'}}}
+  let r;
+  try{r=await fetcher(url,{signal:AbortSignal.timeout(25000),cache:'no-store',headers:{accept,'user-agent':`TahoeSignalAudit/1.0 (${PUBLIC_ORIGIN})`,'cache-control':'no-cache'}})}
+  catch(e){return {data:null,receipt:{url,accept,checkedAt:stamp(clock()),state:'transport-error',transportFailure:e?.name==='TimeoutError'?'timeout':e?.name==='AbortError'?'aborted':'network-error'}}}
+  const receipt={url,accept,checkedAt:stamp(clock()),status:r.status,date:r.headers.get('date'),lastModified:r.headers.get('last-modified'),age:r.headers.get('age'),contentType:r.headers.get('content-type'),retryAfter:r.headers.get('retry-after')};
+  if(!r.ok)return {data:null,receipt:{...receipt,state:'http-error'}};
+  let data;try{data=await r.json()}catch{return {data:null,receipt:{...receipt,state:'response-invalid'}}}
+  // JSON-LD requires both the documented MIME type and its context, even
+  // when the JSON document happens to contain a properties object.
+  if(accept==='application/ld+json'){
+   if(!/^application\/ld\+json(?:\s*;|$)/i.test(receipt.contentType||'')||!data||typeof data!=='object'||Array.isArray(data)||!Object.hasOwn(data,'@context'))return {data:null,receipt:{...receipt,state:'representation-invalid'}};
+   if(!data.properties)data={properties:data};
+  }
+  return {data,receipt:{...receipt,state:'response-read'}};
  }
  const started=clock();
  const [appReads,rawReads]=await Promise.all([
@@ -143,14 +144,20 @@ export async function checkLiveGridAgreement({fetcher=fetch,origin=ORIGIN,clock=
   const report=appReport(point,firstCheck);
   return report?compareGrid(point,report,sources.get(gridURL(point)).data,firstCheck):{id:point.id,band:point.band,grid:gridId(point),state:'app-source-unverified'};
  });
- // The NWS endpoint can serve older cached representations for a negotiated
- // Accept header. Revalidate once in the documented explicit GeoJSON format,
- // only where a valid source issue is older than the app issue. Do not retry
- // access refusals or replace a newer official issue with an older one.
- const retryUrls=[...new Set(points.flatMap((point,i)=>initial[i].state==='different-issue'&&parse(initial[i].sourceIssue)<parse(initial[i].appIssue)?[gridURL(point)]:[]))];
+ // Revalidate the exact official cell once for an older issue or a transient
+ // service failure. Never immediately retry a denial, throttle, malformed
+ // response or a publisher-directed wait (Retry-After).
+ const retryable=receipt=>{
+  if(receipt?.retryAfter!=null&&String(receipt.retryAfter).trim()!=='0')return false;
+  return [408,500,502,503,504,520].includes(receipt?.status)||receipt?.state==='transport-error'&&['timeout','network-error'].includes(receipt.transportFailure);
+ };
+ const older=a=>a?.state==='different-issue'&&parse(a.sourceIssue)<parse(a.appIssue);
+ const retryUrls=[...new Set(points.flatMap((point,i)=>{
+  const url=gridURL(point),report=appReport(point,firstCheck),a=initial[i];
+  return older(a)||a.state==='source-unavailable'&&report&&!report.stale&&!report.unavailable&&fresh(report.issuedAt,firstCheck)&&retryable(sources.get(url)?.receipt)?[url]:[];
+ }))];
  const retryReads=await limited(retryUrls,4,url=>read(url,'application/geo+json')),retry=new Map(retryUrls.map((url,i)=>[url,retryReads[i]])),retryAt=clock();
  const second=points.map(point=>{const r=retry.get(gridURL(point)),report=appReport(point,retryAt);return !r?null:report?compareGrid(point,report,r.data,retryAt):{state:'app-source-unverified'}});
- const older=a=>a?.state==='different-issue'&&parse(a.sourceIssue)<parse(a.appIssue);
  // One final alternate official representation only when BOTH earlier
  // responses were valid older issues. Never retry a denial or malformed
  // response, invent a cache-busting URL, or compare different issue values.
@@ -161,6 +168,7 @@ export async function checkLiveGridAgreement({fetcher=fetch,origin=ORIGIN,clock=
    if((b.sourceIssue===a.appIssue&&b.state!=='matched-source')||b.state==='app-source-unverified'||b.state==='stale-or-unavailable'||b.state==='different-issue'&&parse(b.sourceIssue)>parse(a.appIssue))return b;
    return a;
   }
+  if(a.state==='source-unavailable')return b.state==='source-unavailable'?a:b;
   return older(a)&&b.state!=='source-unavailable'&&!(b.state==='different-issue'&&parse(b.sourceIssue)<parse(a.sourceIssue))?b:a;
  };
  const targets=points.map((point,i)=>{
@@ -178,7 +186,7 @@ export async function checkLiveGridAgreement({fetcher=fetch,origin=ORIGIN,clock=
  });
  const matched=targets.filter(t=>t.state==='matched-source').length;
  return {status:matched===points.length?'grid-source-agreement-verified':'grid-source-agreement-incomplete',
-  scope:'Exact NWS quantitative forecast intervals and numeric sums only; not measured snowfall, forecast skill, road access or UI. At most one explicit GeoJSON revalidation and, if both replies remain older, one JSON-LD representation check; all source receipts preserved.',
+  scope:'Exact NWS quantitative forecast intervals and numeric sums only; not measured snowfall, forecast skill, road access or UI. At most one explicit GeoJSON revalidation for an older issue or a transient failure and, if both replies remain older, one JSON-LD representation check; all source receipts preserved.',
   startedAt:stamp(started),checkedAt:stamp(checkedAt),matched,total:points.length,archiveReceipts:targets.filter(t=>t.state==='matched-source'&&t.archiveReceipt==='matched-receipt').length,independentGridRequests:urls.length+retryUrls.length+alternateUrls.length,initialGridRequests:urls.length,revalidationRequests:retryUrls.length,alternateRepresentationRequests:alternateUrls.length,targets};
 }
 
