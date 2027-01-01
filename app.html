@@ -9055,11 +9055,100 @@ function returnValleyIncidents(now=Date.now()){
 function returnValleyMarkup(){
  return '<article style="grid-column:1/-1" data-refresh-anchor="west-return-valley"><h3>Westbound return · downstream constraints</h3><p>Independent of your selected ski base. Compare both routes through Sacramento; do not assume a pass weather window also clears the valley.</p>'+returnValleyBulletin('80')+returnValleyBulletin('50')+returnValleyIncidents()+'</article>';
 }
+// Complete westbound reference alternatives. No automatic shortcuts, even when
+// a route is closed: the user must choose a different confirmed itinerary.
+const passTripComparison={origin:'Reno',departure:null,minutes:{'80':'','50':''}};
+const westPassRoutes={
+ 'Reno':{'80':['Reno','Truckee'],'50':['Reno','Washoe Valley','Carson City','Spooner Junction','South Lake Tahoe','Meyers']},
+ 'Carson City':{'80':['Carson City','Washoe Valley','Reno','Truckee'],'50':['Carson City','Spooner Junction','South Lake Tahoe','Meyers']},
+ 'Truckee':{'80':['Truckee'],'50':['Truckee','Tahoe City','Emerald Bay','South Lake Tahoe','Meyers']},
+ 'Tahoe City':{'80':['Tahoe City','Truckee'],'50':['Tahoe City','Emerald Bay','South Lake Tahoe','Meyers']},
+ 'South Lake Tahoe':{'80':['South Lake Tahoe','Emerald Bay','Tahoe City','Truckee'],'50':['South Lake Tahoe','Meyers']},
+ 'Incline Village':{'80':['Incline Village','Crystal Bay','Kings Beach','Truckee'],'50':['Incline Village','Spooner Junction','South Lake Tahoe','Meyers']}
+};
+const westPassTails={'80':['Donner Summit','Colfax','Auburn','Roseville','Sacramento'],'50':['Echo Summit','Kyburz','Placerville','Sacramento']};
+const westSharedTail=['West Sacramento','Davis','Vacaville','Fairfield','Vallejo'];
+function westPassReference(origin,road){
+ const lead=westPassRoutes[origin]?.[road];if(!lead)return null;
+ const names=[...lead,...westPassTails[road],...westSharedTail];
+ const edges=stormRouteCorridors.flatMap(([road,scope,forward,back,names,weights,nv])=>weights.flatMap((weight,i)=>[
+  {from:names[i],to:names[i+1],road,scope,dir:forward,reverse:back,weight,nv},{from:names[i+1],to:names[i],road,scope,dir:back,reverse:forward,weight,nv}
+ ]));
+ const legs=[],fractions=[0],selected=[];
+ for(let i=0;i<names.length-1;i++){
+  const e=edges.find(e=>e.from===names[i]&&e.to===names[i+1]);if(!e)return null;
+  selected.push(e);
+  const last=legs.at(-1);
+  if(last&&last[0]===e.road&&last[1]===e.scope&&last[2]===e.dir&&last[4].nv===e.nv)last[4].to=e.to;
+  else legs.push([e.road,e.scope,e.dir,e.reverse,{from:e.from,to:e.to,nv:e.nv}]);
+ }
+ const total=selected.reduce((n,e)=>n+e.weight,0);let elapsed=0;
+ for(const e of selected)fractions.push((elapsed+=e.weight)/total);
+ return {pair:true,label:'Vallejo',names,coords:names.map(n=>stormRouteLocations[n].coords),fractions,legs,pass:road,groups:[...new Set(names.map(n=>stormRouteLocations[n].group).filter(g=>g!=='passes'))]};
+}
+function westPassPoints(now){
+ const sources=Object.values(corridorPlan.data).filter(d=>mapFresh(d?.retrievedAt,15));
+ const points=sources.flatMap(d=>d.points||[]);
+ if(mapFresh(passPlan.data?.retrievedAt,15))points.push(...(passPlan.data.passes||[]).map(p=>({...p,name:p.road==='80'?'Donner Summit':'Echo Summit'})));
+ return points;
+}
+function westPassTimedConstraints(route,result){
+ const times=new Map(result.rows.map(r=>[r.name,r.at]));
+ const constraints=[];
+ for(const leg of route.legs){
+  const meta=leg[4],start=times.get(meta.from)-15*stormMinute,end=times.get(meta.to)+15*stormMinute;
+  if(leg[0]==='nv'||meta.nv){
+   const road=meta.nv,feed=supplementalState.nevada,g=feed?.data?.groups?.find(x=>x.route===road),failed=feed?.failed||!mapFresh(feed?.data?.retrievedAt,30);
+   const summary=tripRoadGate([road]);
+   const matches=i=>['unknown','both',leg[2]].includes(stormJourneyDirectionCode(i.direction))&&stormNvTripScope(meta,i.location)!=='outside';
+   const plans=[...nvPlannedEvents(g,failed),...nvUnverifiedPlans(g,failed)].filter(matches).filter(i=>Date.parse(i.starts)<end&&(!i.ends||Date.parse(i.ends)>start));
+   const details=plans.map(i=>nvPlanLabel(i,nvUnverifiedPlans(g,failed).includes(i))+' · overlaps estimated traversal; passage unverified');
+   constraints.push({name:road+' · '+meta.from+' → '+meta.to,start,end,summary:[summary,...details].join(' · ')});
+
+  }
+  if(leg[0]==='nv')continue;
+  const e=stormJourneyEvidence(leg,'east'),labels=[];
+  if(e.current&&e.notices.some(n=>stormLegClosureNotice(n))||[...e.checked,...e.unscoped,...e.unlocated].some(p=>['RC','HT'].includes(checkpointCode(p.status))))labels.push('Closure / hold listed now; passage and reopening unverified');
+  if(e.dispatchFresh&&e.tickets.length)labels.push(...e.tickets.map(i=>chpTypeLabel(i.type)+' · '+chpPlaceLabel(i.location)+' · '+(i.legScope==='unknown'?'location relative to leg unverified; ':'')+'current report, future impact unknown'));
+  for(const c of e.closures){
+   if(!c.current||!c.mainline)continue;
+   const a=Date.parse(c.startedAt||c.scheduledStart),b=Date.parse(c.scheduledEnd);
+   const overlap=c.status==='active'||c.seasonal||!Number.isFinite(a)||a<end&&(!Number.isFinite(b)||b>start);
+   if(overlap)labels.push((c.seasonal?'Seasonal closure':'Full highway closure/listing')+' · '+c.from+' – '+c.to+' · '+(c.legScope==='unknown'?'extent unverified; ':'')+'confirm passage at estimated traversal');
+  }
+  if(!e.current||e.pointsUnknown||e.dispatchIncomplete||e.conflict||e.lanesUnknown||stormLegPossibleScope(e))labels.push('Coverage incomplete');
+  constraints.push({name:info[e.id].label+' · '+meta.from+' → '+meta.to,start,end,summary:labels.join(' · ')||'No matching hazard verified; passage unknown'});
+ }
+ return constraints;
+}
+function westPassComparisonMarkup(now){
+ const floor=Math.floor(now/3600000)*3600000,departure=passTripComparison.departure??floor,actual=Math.max(now,departure),expired=departure<floor;
+ const opts=Object.keys(westPassRoutes).map(n=>'<option'+(n===passTripComparison.origin?' selected':'')+'>'+esc(n)+'</option>').join('');
+ const hours=Array.from({length:48},(_,i)=>floor+i*3600000).map(t=>'<option value="'+t+'"'+(t===departure?' selected':'')+'>'+esc(dateTime(t))+(t===floor?' · now':'')+'</option>').join('');
+ const points=westPassPoints(now);
+ return '<article style="grid-column:1/-1" data-refresh-anchor="west-pass-complete"><h3>Compare complete westbound trips to Vallejo</h3><p>Same origin and departure, separate travel estimates. Fixed reference highways only; no closure detours or automatic recommendations.</p><label>Starting point<select data-pass-trip-origin>'+opts+'</select></label><label>Departure<select data-pass-trip-departure>'+(expired?'<option value="" selected disabled>Previous hour ended · select again</option>':'')+hours+'</select></label><div class="trip-grid">'+['80','50'].map(road=>{
+  const route=westPassReference(passTripComparison.origin,road),minutes=Number(passTripComparison.minutes[road]);
+  if(!route)return '<section>Reference route unavailable</section>';
+  const result=!expired&&departureLeads.includes(minutes)?stormRouteScreen(route,points,actual,minutes,'east',now):null;
+  const controls='<label>Your total drive estimate, including delay<select data-pass-trip-minutes="'+road+'"><option value="">Enter time</option>'+departureLeads.map(v=>'<option value="'+v+'"'+(minutes===v?' selected':'')+'>'+Math.floor(v/60)+'h'+(v%60?' 30m':'')+'</option>').join('')+'</select></label>';
+  const title=road==='80'?'Via Donner Summit':'Via Echo Summit';
+  const forecast=result?'<p><strong>Estimated arrival '+esc(dateTime(result.arrival))+'</strong> · '+result.weatherUnknown+' reference points with unknown weather; '+result.alertsUnknown+' with alert coverage unknown.</p><div class="storm-checkpoints">'+result.rows.map(r=>'<div class="storm-checkpoint"><div><b>'+esc(r.name)+'</b><small>'+esc(dateTime(r.at))+'</small></div><div><strong>'+esc(r.reason)+'</strong><small>'+esc([...r.warnings,...r.hazards,...(!r.alertsKnown?['Alert coverage unknown']:[]),...(r.state==='unknown'?['Weather evidence incomplete']:[])].join(' · '))+'</small></div></div>').join('')+'</div><h4>Road constraints at estimated traversal</h4>'+westPassTimedConstraints(route,result).map(c=>'<p><strong>'+esc(c.name)+'</strong> · '+esc(dateTime(c.start+15*stormMinute)+' – '+dateTime(c.end-15*stormMinute))+'<br>'+esc(c.summary)+'</p>').join(''):'<p>Enter your total travel estimate for timing. Current road evidence below.</p>';
+  return '<section><h4>'+title+'</h4><p>'+esc(route.names.join(' → '))+'</p>'+controls+forecast+'<details><summary>Current independent road evidence</summary>'+stormJourneyRoadMarkup(route,'east')+'</details></section>';
+ }).join('')+'</div><small>Forecasts sampled at estimated checkpoint times ±15 min. Timing weights are approximate, not navigation. The I-80 stretch west of Sacramento is shared; hazards may affect both choices at different times. Road observations are current, not future clearance. Verify every local and state segment in the official reports before departure; closed or seasonal roads must not be used.</small></article>';
+}
+function loadWestPassTripWeather(force=false){
+ for(const group of new Set(['80','50'].flatMap(road=>westPassReference(passTripComparison.origin,road)?.groups||[])))loadCorridorWeather(force,group);
+}
+
 function drawPassComparison(){
  const root=tsq('#passComparison');if(!root)return;
  const now=Date.now();
- replaceLiveMarkup(root,returnValleyMarkup()+['80','50'].map(road=>passCard(road,now)).join(''));
+ replaceLiveMarkup(root,westPassComparisonMarkup(now)+returnValleyMarkup()+['80','50'].map(road=>passCard(road,now)).join(''));
  root.onchange=e=>{
+  const inputData=e.target.dataset;
+  if(Object.hasOwn(inputData,'passTripOrigin')&&Object.hasOwn(westPassRoutes,e.target.value)){passTripComparison.origin=e.target.value;drawPassComparison();loadWestPassTripWeather();return}
+  if(Object.hasOwn(inputData,'passTripDeparture')&&e.target.value){passTripComparison.departure=Number(e.target.value);drawPassComparison();return}
+  if(['80','50'].includes(inputData.passTripMinutes)&&(e.target.value===''||departureLeads.includes(Number(e.target.value)))){passTripComparison.minutes[inputData.passTripMinutes]=e.target.value;drawPassComparison();loadWestPassTripWeather();return}
   const road=e.target.dataset.passHour||e.target.dataset.departureOrigin||e.target.dataset.departureMinutes;
   if(!['80','50'].includes(road))return;
   if(e.target.dataset.passHour){if(!e.target.value)return;passPlan.hours[road]=Number(e.target.value);drawPassComparison();root.querySelector?.('[data-pass-hour="'+road+'"]')?.focus?.({preventScroll:true});return}
@@ -9073,6 +9162,7 @@ function drawPassComparison(){
 }
 async function loadPassComparison(force=false){
  if((!tsq('#returnPasses')?.open&&state.view!=='plan')||passPlan.busy)return;
+ if(tsq('#returnPasses')?.open)loadWestPassTripWeather(force);
  if(!force&&Date.now()-passPlan.checked<300000){drawPassComparison();return}
  for(const group of new Set(Object.entries(passPlan.departure).filter(([,d])=>d.minutes).map(([road,d])=>departureOrigins[road][d.origin])))loadCorridorWeather(force,group);
  passPlan.busy=true;tsq('#passUpdate').disabled=true;tsq('#passUpdate').textContent='Checking NWS…';
