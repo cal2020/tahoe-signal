@@ -749,3 +749,86 @@ test('raw receipt reads back the exact persisted minute-bucket clock, not a late
  assert.equal(corrupt.rawGridArchive,undefined,'a corrupt digest row cannot prove an exact retained receipt');assert.equal(corrupt.issuedAt,at(0));
  db.sql.close();
 });
+
+
+// Real cell identity is mandatory for negotiated representation recovery.
+const exactGridFixture=(issue,amount)=>url=>{
+ const raw=feed(issue,amount,[])(url),m=/\/gridpoints\/([A-Z]{3})\/(\d+),(\d+)$/.exec(url);
+ return m?{properties:{...raw.properties,gridId:m[1],gridX:+m[2],gridY:+m[3]}}:raw;
+};
+test('scheduled check revalidates a genuine rollback and archives only the exact recovered issue',async()=>{
+ const db=database(),slot=Array.from({length:18},(_,i)=>now+i*60000).find(t=>Math.floor(t/60000)%18===2),point=forecastPoints('upper')[0],source='https://api.weather.gov/gridpoints/'+point.office+'/'+point.x+','+point.y;
+ const seed=await captureForecastSweep(db,exactGridFixture(1,2),now+hour,slot);
+ assert.equal(seed.gridState,'ok');assert.equal(seed.issuedAt,at(1));
+ const reads=[],seen=now+hour+60000;
+ const result=await captureForecastSweep(db,(url,refresh,format)=>{
+  if(url!==source)return exactGridFixture(1,2)(url);
+  reads.push([refresh,format]);return format==='jsonld'?exactGridFixture(1,2)(url):exactGridFixture(0,1)(url);
+ },seen,slot);
+ assert.deepEqual(reads,[[false,null],[true,'geojson'],[true,'jsonld']]);
+ assert.equal(result.gridState,'ok');assert.equal(result.warningState,'unavailable','empty alert fixture has no verified zone mapping');assert.equal(result.pointState,'ok');assert.equal(result.state,'partial','a recovered grid must not promote the separate warning coverage');assert.equal(result.issuedAt,at(1));assert.equal(result.olderResponseAt,undefined);
+ assert.equal(result.rawGridArchive.issue,at(1));assert.equal(result.rawGridArchive.checkedAt,new Date(seen).toISOString());
+ assert.equal(result.gridRepresentationCheck.selected,'jsonld');
+ assert.deepEqual(result.gridRepresentationCheck.attempts.map(x=>[x.format,x.issue,x.state]),[['default',at(0),'verified-grid'],['geojson',at(0),'verified-grid'],['jsonld',at(1),'verified-grid']]);
+ const saved=await latestForecastSweep(db,seen);const target=saved.targets.find(x=>x.id===point.id&&x.band==='upper');
+ assert.equal(target.gridState,'ok');assert.equal(target.rawGridArchive.issue,at(1));assert.equal(target.gridRepresentationCheck.selected,'jsonld');
+ db.sql.close();
+});
+test('recovery rejects denial, wrong grid, malformed or contradictory intervals, and stops when GeoJSON already verifies the issue',async()=>{
+ const point=forecastPoints('base')[0],source='https://api.weather.gov/gridpoints/'+point.office+'/'+point.x+','+point.y;
+ for(const mode of ['geo-match','geo-denied','geo-invalid','older','jsonld-denied','wrong-grid','wrong-height','malformed','same-issue-conflict','newer']){
+  const db=database();await fetchForecastBand(db,exactGridFixture(1,2),'base',now+hour);
+  const calls=[],clock=now+2*hour;
+  const result=await fetchForecastBand(db,(url,refresh,format)=>{
+   if(url!==source)return exactGridFixture(1,2)(url);
+   calls.push([refresh,format]);
+   if(format==='geojson'){
+    if(mode==='geo-denied')throw Error('Source returned 403');
+    if(mode==='geo-invalid')return {};
+    if(mode==='geo-match')return exactGridFixture(1,2)(url);
+   }
+   if(format!=='jsonld')return exactGridFixture(0,1)(url);
+   if(mode==='jsonld-denied')throw Error('Source returned 429');
+   if(mode==='older')return exactGridFixture(0,1)(url);
+   if(mode==='newer')return exactGridFixture(2,3)(url);
+   const raw=exactGridFixture(1,2)(url);
+   if(mode==='wrong-grid')raw.properties.gridX+=1;
+   if(mode==='wrong-height')raw.properties.elevation.value+=100;
+   if(mode==='malformed')raw.properties.snowfallAmount.values[0].validTime='invalid';
+   if(mode==='same-issue-conflict')raw.properties.snowfallAmount.values[0].value=99;
+   return raw;
+  },'base',clock),r=result.reports[0],pass=['geo-match','newer'].includes(mode);
+  assert.equal(r.issuedAt,mode==='newer'?at(2):at(1),mode);
+  assert.equal(r.gridRead.state,pass?'direct':'older-response-retained',mode);
+  assert.deepEqual(calls,[[false,null],[true,'geojson'],...(['geo-match','geo-denied','geo-invalid'].includes(mode)?[]:[[true,'jsonld']])],mode);
+  if(pass){assert.equal(r.rawGridArchive.issue,r.issuedAt);assert.equal(r.rawGridArchive.checkedAt,at(2));assert.equal(r.gridRead.selectedRepresentation,mode==='geo-match'?'geojson':'jsonld');}
+  else{assert.equal(r.rawGridArchive,undefined,mode);assert.equal(r.olderResponseAt,at(0));assert.equal(r.retainedGridArchive.issue,at(1));}
+  if(mode==='same-issue-conflict')assert.equal(r.gridRead.representationAttempts.at(-1).state,'same-issue-grid-conflict');
+  db.sql.close();
+ }
+});
+test('built forecast API requests exact official formats, validates JSON-LD MIME, and displays recovery evidence',async()=>{
+ const worker=(await import('../dist/server/index.js')).default,point=forecastPoints('base')[0],source='https://api.weather.gov/gridpoints/'+point.office+'/'+point.x+','+point.y,originalFetch=globalThis.fetch,clock=Date.now;
+ try{
+  for(const mode of ['valid','wrong-mime']){
+   const db=database();await fetchForecastBand(db,exactGridFixture(1,2),'base',now+hour);
+   Date.now=()=>now+2*hour;const reads=[];
+   globalThis.fetch=async(url,opt)=>{
+    const u=String(url);
+    if(u!==source)return Response.json(exactGridFixture(1,2)(u));
+    const accept=opt.headers.Accept;reads.push([accept,opt.headers['Cache-Control']||null,opt.cache||null]);
+    if(accept==='application/ld+json')return Response.json({'@context':{},...exactGridFixture(1,2)(u).properties},{headers:{'content-type':mode==='valid'?'application/ld+json':'application/json'}});
+    return Response.json(exactGridFixture(0,1)(u));
+   };
+   const response=await worker.fetch(new Request('https://ridgepop.com/api/storm-base'),{DB:db});assert.equal(response.status,200);
+   const r=(await response.json()).reports[0];
+   assert.deepEqual(reads,[['application/geo+json, application/json',null,null],['application/geo+json','no-cache','no-store'],['application/ld+json','no-cache','no-store']]);
+   assert.equal(r.gridRead.state,mode==='valid'?'direct':'older-response-retained');
+   if(mode==='valid')assert.equal(r.rawGridArchive.issue,at(1));else assert.equal(r.gridRead.representationAttempts.at(-1).state,'representation-unverified');
+   const p=page({now:at(2)});await p.settle();const markup=p.run('wxGridEvidence('+JSON.stringify(r)+')');
+   assert.match(markup,mode==='valid'?/Current official grid recovered via JSON-LD/:/Official format rechecks did not verify a newer live issue/);
+   if(mode==='wrong-mime')assert.doesNotMatch(markup,/Exact snowfall intervals archived/);
+   db.sql.close();
+  }
+ }finally{globalThis.fetch=originalFetch;Date.now=clock}
+});
