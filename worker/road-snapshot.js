@@ -1,6 +1,6 @@
 import {rwisReceipt} from './nevada-rwis.js';
 import {patrolReceipt} from './nevada-patrol.js';
-import {reconcileCheckpointStatus,nvActiveEvents,nvPlannedEvents,nvUnverifiedPlans,nvPlanLabel,nvIncidentCoverage,nvHeadline,nvUnknown,nvStale,checkpointTime,checkpointPlace,mapFresh,checkpointsVerified,checkpointInRoadScope,scopeExcludedControl,checkpointReceipts,checkpointLineResolved} from './road-policy.js';
+import {flagBulletinClocks,bulletinClockPrefix,reconcileCheckpointStatus,nvActiveEvents,nvPlannedEvents,nvUnverifiedPlans,nvPlanLabel,nvIncidentCoverage,nvHeadline,nvUnknown,nvStale,checkpointTime,checkpointPlace,mapFresh,checkpointsVerified,checkpointInRoadScope,scopeExcludedControl,checkpointReceipts,checkpointLineResolved} from './road-policy.js';
 import {pacificStamp} from './road-scope.js';
 import {nevadaObservation} from './observations.js';
 
@@ -80,6 +80,10 @@ export function coverageOnly(old,road){
  // can change with the scoped checkpoint set.
  const id=road.id||road.road;
  const oldRows=old.report.split('\n'),newRows=road.report.split('\n');
+ // A correction to the source-clock label alone is not another road event.
+ const rawClockReport=report=>report.split('\n').map(line=>line.replaceAll(bulletinClockPrefix,'').replace(/^(Caltrans QuickMap · .+?) · Bulletin time conflict · transition unverified$/,'$1')).join('\n');
+ if(old.status===road.status&&(old.report.includes(bulletinClockPrefix)||road.report.includes(bulletinClockPrefix))&&rawClockReport(old.report)===rawClockReport(road.report))return true;
+
  // When a pre-existing raw 511 event already contained both conflicting
  // fields, the explicit vehicle-scope warning is a display clarification,
  // not a second report or physical closure. Every raw fact must still match.
@@ -139,9 +143,9 @@ function californiaSnapshot(bulletin,feed,chp){
  const current=!bulletin.failedRefresh&&!bulletin.stale&&!['unavailable','loading'].includes(bulletin.status)&&mapFresh(bulletin.fetchedAt,30);
  const checkedPlaces=verified?feed.data.points.filter(p=>p.route===route&&checkpointInRoadScope(route,p.name)).map(checkpointPlace):[];
  const evidence={bulletinAt:current?(bulletin.publishedAt||bulletin.fetchedAt):null,bulletinPublishedAt:current?(bulletin.publishedAt||null):null,bulletinAsOf:bulletin.sourceTime||null,bulletinSource:bulletin.source||null,bulletinPrimarySource:bulletin.primarySource||null,bulletinSourceFormat:bulletin.sourceFormat||null,pointsVerified:verified,checkedPlaces,pointTimes,checkpointReceipts:mapFresh(feed.data?.retrievedAt,30)?checkpointReceipts(feed.data.points,route):[],
-  chpCovered:covered,chpMissing,unverifiedIncidentIds,incidentIds:incidents.map(i=>i.id),conflict:!!match.conflict};
+  chpCovered:covered,chpMissing,unverifiedIncidentIds,incidentIds:incidents.map(i=>i.id),conflict:!!match.conflict||!!match.clockConflict,...(match.clockConflict?{incomplete:true,bulletinClockConflict:true}:{})};
  // A fresh query alone does not establish coverage in either direction.
- if(verified&&covered&&current&&match.status==='clear'&&!match.conflict&&!incidents.length){
+ if(verified&&covered&&current&&match.status==='clear'&&!match.conflict&&!match.clockConflict&&!incidents.length){
   const checks=evidence.checkpointReceipts;
   const directions=['east','west','north','south'].filter(dir=>checks.some(p=>{
    const travel=p.line.split(' · ')[1]?.toLowerCase();
@@ -205,7 +209,8 @@ export function roadSnapshot(bulletins,checkpoints,chp,nevada=null){
   for(const road of ['80','50']){
    const chpMissing=missingCenters(chp,road==='80'?['SACC','GGCC']:['SACC']),unverifiedIncidentIds=priorChpIds(chp,road,'return'),ready=!chpMissing.length&&!unverifiedIncidentIds.length;
    const incidents=mapFresh(chp?.retrievedAt,15)?chp.incidents.filter(i=>i.scope==='return'&&i.road===road&&i.direction!=='EB'):[];
-   const bulletin=bulletins.find(b=>b.id===road),byway=!bulletin?.failedRefresh&&!bulletin?.stale&&mapFresh(bulletin?.fetchedAt,10)?bulletin.returnReport:null;
+   const bulletin=bulletins.find(b=>b.id===road),downstream=!bulletin?.failedRefresh&&!bulletin?.stale&&mapFresh(bulletin?.fetchedAt,10)?bulletin.returnReport:null;
+   const clock=downstream?flagBulletinClocks(downstream.report,bulletin.publishedAt,bulletin.fetchedAt):null,byway=clock?.conflict?{...downstream,report:clock.report,clockConflict:true,allRegionsChecked:false,status:downstream.status==='clear'?'report':downstream.status}:downstream;
    const report=[...(byway?['Caltrans downstream bulletin · '+byway.report]:[]),...chpNotices(incidents),ready?chpOnlyReady:chpOnlyGap].join('\n');
    const status=byway&&restrictionRank[byway.status]>restrictionRank.advisory?byway.status:incidents.length||byway?.status==='advisory'?'advisory':ready?'report':'unavailable';
    // Archive eastbound listings independently of the legacy westbound
@@ -221,7 +226,7 @@ export function roadSnapshot(bulletins,checkpoints,chp,nevada=null){
    const directions=byway?.allRegionsChecked&&byway.status==='clear'&&!chpMissing.length?
     ['east','west'].filter(dir=>blockers.every(i=>i.direction===(dir==='east'?'WB':'EB'))):[];
    const tripCheck={directions,chpAt:chp?.retrievedAt||null};
-   roads.push({id:'return:'+road,source:byway?bulletin.source:chpHome,status,fetchedAt:byway?bulletin.fetchedAt:chp.retrievedAt,report,evidence:{tripCheck,eastboundChp,chpCovered:ready,chpMissing,unverifiedIncidentIds,incidentIds:incidents.map(i=>i.id),bulletinAt:!bulletin||bulletin.failedRefresh||bulletin.stale||!mapFresh(bulletin.fetchedAt,10)?null:(bulletin.publishedAt||bulletin.fetchedAt),bulletinPublishedAt:byway?(bulletin.publishedAt||null):null,bulletinSource:bulletin?.source||null,bulletinPrimarySource:bulletin?.primarySource||null,bulletinSourceFormat:bulletin?.sourceFormat||null,incomplete:!ready||!byway&&bulletin?.returnReport!==undefined}});
+   roads.push({id:'return:'+road,source:byway?bulletin.source:chpHome,status,fetchedAt:byway?bulletin.fetchedAt:chp.retrievedAt,report,evidence:{tripCheck,eastboundChp,chpCovered:ready,chpMissing,unverifiedIncidentIds,incidentIds:incidents.map(i=>i.id),bulletinAt:!bulletin||bulletin.failedRefresh||bulletin.stale||!mapFresh(bulletin.fetchedAt,10)?null:(bulletin.publishedAt||bulletin.fetchedAt),bulletinPublishedAt:byway?(bulletin.publishedAt||null):null,bulletinSource:bulletin?.source||null,bulletinPrimarySource:bulletin?.primarySource||null,bulletinSourceFormat:bulletin?.sourceFormat||null,incomplete:!ready||!!byway?.clockConflict||!byway&&bulletin?.returnReport!==undefined,...(byway?.clockConflict?{bulletinClockConflict:true,conflict:true}:{})}});
   }
  }
  // The Nevada SR-88 approach is supplemental evidence, not a seventh

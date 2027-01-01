@@ -1,3 +1,4 @@
+import {bulletinClockPrefix} from './road-policy.js';
 // Caltrans headings cover hundreds of miles; classify individual notices, not headings.
 // Preserve unknown locations for safety, and do not treat an omitted notice as proof of an open road.
 const outsideTahoe=/\b(?:West Sacramento|Sacramento|Yolo|Solano|Vacaville|Fairfield|Davis|Vallejo|Richmond|Oakland|San Francisco|Bay Bridge|Carquinez|Crockett|Berkeley|Emeryville|Plumas|Shasta|Siskiyou|Crescent Mills|Greenville|Graeagle|Canyon Dam|Bartle|Dead Horse Summit|Lake Almanor|Quincy|Sierra\/Plumas|Jct of SR 36|Jct of SR 299)\b/i;
@@ -145,7 +146,7 @@ export const roadStatusWords={hold:'traffic held',clear:'no restrictions',chains
 // has to be understood; otherwise this returns '' and the general status word stays.
 // app.html holds the same rule, because the page cannot import this file.
 export function localRoadPhrase(report,label,status=routeStatus(report)){
- if(!['chains','advisory','report'].includes(status))return '';
+ if(!['chains','advisory','report'].includes(status)||String(report||'').includes(bulletinClockPrefix))return '';
  const shut=[],lanes=[],back=[],freed=[],other=new Set();let heading='',held=false;
  for(const line of String(report||'').split('\n')){
   if(line.length>1500)return '';
@@ -179,7 +180,7 @@ export function roadChangeWords(before,after,label,oldReport,report){
 export function oneWayControl(report,status){
  if(status!=='advisory')return '';
  for(const row of String(report||'').split('\n')){
-  if(/^(?:CHP |Prior |Caltrans QuickMap)|\b(?:ended|lifted|removed|cancelled|canceled|no longer|will be|scheduled|from [0-9]+ hrs|all lanes (?:are )?open|unrestricted|both lanes (?:are )?open)\b/i.test(row))continue;
+  if(row.includes(bulletinClockPrefix)||/^(?:CHP |Prior |Caltrans QuickMap)|\b(?:ended|lifted|removed|cancelled|canceled|no longer|will be|scheduled|from [0-9]+ hrs|all lanes (?:are )?open|unrestricted|both lanes (?:are )?open)\b/i.test(row))continue;
   const match=row.match(/\b(?:1|one)[ -]way (?:controlled traffic|traffic control)\b/i);
   if(!match)continue;
   const where=row.slice(match.index+match[0].length).match(/^\s+(?:is in effect )?at\s+([A-Za-z0-9 .’'/-]{1,60}?)(?=\s*(?:\(| - | at \d{3,4} hrs|$))/i);
