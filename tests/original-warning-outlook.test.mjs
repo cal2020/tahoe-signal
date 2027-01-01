@@ -121,3 +121,39 @@ test('missing active zone warning retains only latest unresolved bulletin as cau
  const failed=(await replay(null)).reports[0];assert.equal(failed.alertsUnavailable,true);assert.equal(failed.zoneAlertCheck.state,'zone-history-unavailable');
  const partial=(await replay({features:[],pagination:{next:'https://api.weather.gov/alerts?cursor=x'}})).reports[0];assert.equal(partial.alertsUnavailable,true);assert.equal(partial.zoneAlertCheck.state,'zone-history-incomplete');
 });
+
+test('verified specific snow window survives an unrelated avalanche scope dispute without clearing other warnings',async()=>{
+ const {forecastPoints}=await import('../worker/forecast-history.js'),point=forecastPoints('upper')[0],now=base+4*3600000;
+ const avalanche={...active,id:'urn:oid:1.2.3.9.1',event:'Avalanche Warning',ends:null,geocode:{UGC:['CAZ072','NVZ002']},description:'Following areas: NWS Reno NV - CA-073 (Eastern Sierra in Mono County)\n* WHAT...Avalanche danger remains HIGH.'};
+ const grid={properties:{updateTime:at(0),elevation:{unitCode:'wmoUnit:m',value:2500},snowfallAmount:{uom:'wmoUnit:mm',values:Array.from({length:12},(_,i)=>({validTime:at(i*6)+'/PT6H',value:25.4}))}}};
+ const replay=async acts=>fetchStormBrief(url=>url.includes('/gridpoints/')?grid:fetcher([original],acts)(url),now,[point],false);
+ const b=await replay([active,avalanche]),r=b.reports[0];
+ assert.equal(r.alertsUnavailable,true);assert.equal(r.event.currentVerified,true);assert.equal(r.remaining.inches,null);assert.equal(r.remainingComplete.inches,11);
+ const a=page({now:at(4)});await a.settle();a.run('wxState.failed=false;wxState.data='+JSON.stringify(b));
+ const cell=()=>a.run('wxRemaining({freshGrid:true,grid:wxState.data.reports[0]})');
+ assert.match(cell(),/Verified snow-warning window · other warning coverage incomplete/);assert.match(cell(),/11″/);assert.match(cell(),/Not included/);
+ a.run('wxState.data.reports[0].event.expires=wxState.data.retrievedAt');assert.match(cell(),/No verified window/);
+ for(const acts of [[{...active,id:'unqualified'},avalanche],[active,{...active,ends:at(66),id:'urn:oid:1.2.3.4.9'},avalanche]]){
+  const q=await replay(acts);assert.equal(q.reports[0].event.currentVerified,false);a.run('wxState.data='+JSON.stringify(q));assert.doesNotMatch(cell(),/11″|Verified snow-warning window/);
+ }
+});
+
+test('historical warning cutoff offers only dated grid forecast; conflicting historical ends and stale grids remain withheld',async()=>{
+ const {forecastPoints}=await import('../worker/forecast-history.js'),point=forecastPoints('upper')[0],z='https://api.weather.gov/zones/forecast/CAZ136',now=base+4*3600000;
+ const expired={...active,expires:at(3.5)},other={...expired,id:'urn:oid:1.2.3.4.8',ends:at(66),parameters:{VTEC:['/O.CON.KREV.BZ.W.0002.000000T0000Z-270101T0600Z/']}};
+ const replay=async (rows,issue=at(0))=>fetchStormBrief(url=>{
+  if(url.includes('/alerts/active?'))return {features:[]};
+  if(url.includes('/points/'))return {geometry:{type:'Point',coordinates:[point.lon,point.lat]},properties:{forecastZone:z}};
+  if(url.includes('/alerts?zone='))return {features:rows.map(p=>({geometry:null,properties:{...p,affectedZones:[z]}}))};
+  if(url.includes('/gridpoints/'))return {properties:{updateTime:issue,elevation:{unitCode:'wmoUnit:m',value:2500},snowfallAmount:{uom:'wmoUnit:mm',values:Array.from({length:12},(_,i)=>({validTime:at(i*6)+'/PT6H',value:25.4}))}}};
+ },now,[point],false);
+ const a=page({now:at(4)});await a.settle();
+ const cell=()=>a.run('wxRemaining({freshGrid:true,grid:wxState.data.reports[0]})');
+ const b=await replay([expired]),r=b.reports[0];
+ assert.equal(r.event,null);assert.equal(r.full,null);assert.equal(r.remaining,null);assert.equal(r.alertsUnavailable,true);assert.equal(r.priorProjection.remainingComplete.inches,11);
+ a.run('wxState.data='+JSON.stringify(b));
+ assert.match(cell(),/last stated hazard end · current warning unverified/);assert.match(cell(),/11″/);assert.match(cell(),/Not included/);assert.doesNotMatch(cell(),/Alert ends/);
+ const bad=await replay([expired,other]);assert.equal(bad.reports[0].priorProjection,null);
+ a.run('wxState.data='+JSON.stringify(bad));assert.match(cell(),/No verified window/);
+ const stale=await replay([expired],at(-24));assert.equal(stale.reports[0].priorProjection.remainingComplete?.inches??null,null);
+});

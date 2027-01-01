@@ -213,16 +213,27 @@ async function stormAlerts(s,fetchJSON,now){
    // CAP effective is the bulletin time. It cannot verify the storm onset.
    const startVerified=!!explicitOnset&&(vtec?vtec.knownStart||vtec.action==='NEW':p.messageType!=='Update'||Date.parse(onset)>Date.parse(sent));
    alert.startVerified=startVerified;
-   const entry={event:alert.event,start:onset,end,source,sent,rank,startVerified,expires,
+   // This particular snow alert can be verified even while an unrelated
+   // hazard is disputed. The overall alert coverage flag remains fail-closed.
+   const currentVerified=activeSnow(p)&&/^https:\/\/api\.weather\.gov\/alerts\/urn:oid:[\w.-]+$/.test(source);
+   const entry={event:alert.event,start:onset,end,source,sent,rank,startVerified,expires,currentVerified,
     id:vtec?.code||[s.id,alert.event,onset].join(':'),originalEnd:startVerified&&(vtec?vtec.action==='NEW':p.messageType==='Alert')?end:null};
+   alert.operationalId=entry.id;alert.currentVerified=currentVerified;
    if(entry.originalEnd)Object.assign(entry,{originalStart:onset,originalSent:sent,originalSource:source,originalOutlook:originalWarningOutlook(p,entry.event)});
    // Overlapping advisory, watch and warning forecasts are separate histories.
    // Prefer the newest CAP revision of the same operational event.
    const ix=result.events.findIndex(e=>e.id===entry.id);
    if(ix===-1)result.events.push(entry);
    else if(entry.sent>result.events[ix].sent)result.events[ix]=entry;
-   else if(entry.sent===result.events[ix].sent&&(entry.originalEnd||result.events[ix].originalEnd)&&JSON.stringify([entry.originalSource,entry.originalStart,entry.originalEnd,entry.originalOutlook])!==JSON.stringify([result.events[ix].originalSource,result.events[ix].originalStart,result.events[ix].originalEnd,result.events[ix].originalOutlook])){
-    const disputed=result.events[ix];Object.assign(disputed,{originalConflict:true,originalEnd:null,originalStart:null,originalSource:null,originalSent:null,originalOutlook:null});
+   else if(entry.sent===result.events[ix].sent){
+    const disputed=result.events[ix];
+    // Equal-time revisions with different hazard boundaries cannot support
+    // a verified remaining window, even when a canonical source is present.
+    if(JSON.stringify([entry.event,entry.start,entry.end,entry.expires,entry.source])!==JSON.stringify([disputed.event,disputed.start,disputed.end,disputed.expires,disputed.source])){
+     Object.assign(disputed,{currentConflict:true,currentVerified:false});result.alertsUnavailable=true;
+    }
+    if((entry.originalEnd||disputed.originalEnd)&&JSON.stringify([entry.originalSource,entry.originalStart,entry.originalEnd,entry.originalOutlook])!==JSON.stringify([disputed.originalSource,disputed.originalStart,disputed.originalEnd,disputed.originalOutlook]))
+     Object.assign(disputed,{originalConflict:true,originalEnd:null,originalStart:null,originalSource:null,originalSent:null,originalOutlook:null});
    }
   }
  }catch{return {...result,alertsUnavailable:true}}
@@ -318,7 +329,7 @@ export async function stormDiscussion(office,fetchJSON,now){
 // A current advisory can outrank tomorrow's warning at just some of the points.
 // Match the warning separately, never changing the event used for storm history.
 function sharedWarning(reports,grids){
- const candidates=reports.flatMap(r=>r.alerts.filter(a=>a.startVerified===true&&
+ const candidates=reports.flatMap(r=>r.alerts.filter(a=>a.startVerified===true&&(!r.alertsUnavailable||a.currentVerified===true)&&!r.events.some(x=>x.event.id===a.operationalId&&x.event.currentConflict)&&
   /^(?:Blizzard|Winter Storm) Warning$/i.test(a.event)).map(a=>({id:r.id,...a})));
  // Check each distinct onset for the widest resort coverage. Never span two
  // non-overlapping warnings or count a point twice for a duplicate bulletin.
@@ -377,8 +388,14 @@ export async function fetchStormBrief(fetchJSON,now=Date.now(),locations=SNOW_FO
    const snowRanges={...publishedSnowRanges(point,now),source:source+'/forecast',gridPointSource:gridForecastPage(pointFeature,s)};
    // Publish individual point periods even if a continuation lacks its original
    // onset. Only a verified event can receive a sum of those periods.
-   snowRanges.eventRange=alerts.event?.startVerified===true?sumPublishedSnowRanges(snowRanges,alerts.event.start,alerts.event.end):null;
-   const forecast=stormWindows(p,alerts.event,now);
+   snowRanges.eventRange=alerts.event?.startVerified===true&&!alerts.event.currentConflict?sumPublishedSnowRanges(snowRanges,alerts.event.start,alerts.event.end):null;
+   const forecast=stormWindows(p,alerts.event?.currentConflict?null:alerts.event,now);
+   // A last stated end is a historical forecast cutoff, NOT an active
+   // warning. A fresh grid may still describe snow through that cutoff.
+   const prior=alerts.priorSnowWarnings||[],ends=new Set(prior.map(x=>x.ends));
+   const historicalEnd=prior.length&&ends.size===1&&prior.every(x=>/^https:\/\/api\.weather\.gov\/alerts\/urn:oid:[\w.-]+$/.test(x.source))?prior[0].ends:null;
+   const historical=!alerts.event&&historicalEnd?stormWindows(p,{start:stormISO(now),end:historicalEnd,startVerified:false},now):null;
+   const priorProjection=historical?{end:historicalEnd,sources:prior.map(x=>x.source),remaining:historical.remaining,remainingComplete:historical.remainingComplete,currentStatus:'unverified'}:null;
    const events=alerts.events.map(event=>{
     const start=Date.parse(event.start),end=Date.parse(event.end);
     const rows=stormBuckets(p,forecast.stale);
@@ -399,11 +416,11 @@ export async function fetchStormBrief(fetchJSON,now=Date.now(),locations=SNOW_FO
       if(cursor===end)break;
      }
     }
-    return {event,full,remaining,eventRange,originalPrefixes,originalIntervals};
+    return {event,full:event.currentConflict?null:full,remaining:event.currentConflict?null:remaining,eventRange:event.currentConflict?null:eventRange,originalPrefixes:event.currentConflict?[]:originalPrefixes,originalIntervals:event.currentConflict?[]:originalIntervals};
    });
    const gust=forecast.stale?null:stormCondition(p?.windGust,{'wmoUnit:km_h-1':1/1.609344,'wmoUnit:m_s-1':2.236936,'wmoUnit:mi_h-1':1},now);
    const snowLevel=forecast.stale?null:stormCondition(p?.snowLevel,{'wmoUnit:m':1/0.3048,'wmoUnit:ft':1},now);
-   return {...s,source,pointSource,gridPointSource,snowRanges,unavailable:!p?.snowfallAmount,...alerts,...forecast,events,gust,snowLevel,skiOutlook:skiOutlookGrid(p,now,forecast.stale)};
+   return {...s,source,pointSource,gridPointSource,snowRanges,unavailable:!p?.snowfallAmount,...alerts,...forecast,event:alerts.event,priorProjection,events,gust,snowLevel,skiOutlook:skiOutlookGrid(p,now,forecast.stale)};
   })),
   includeDiscussions?Promise.all(['REV','STO','MTR'].map(office=>stormDiscussion(office,fetchJSON,now))):[]
  ]);
