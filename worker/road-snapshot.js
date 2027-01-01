@@ -1,6 +1,6 @@
 import {rwisReceipt} from './nevada-rwis.js';
 import {patrolReceipt} from './nevada-patrol.js';
-import {splitCaltransNoticeLines,flagBulletinClocks,bulletinClockPrefix,reconcileCheckpointStatus,nvActiveEvents,nvPlannedEvents,nvUnverifiedPlans,nvPlanLabel,nvIncidentCoverage,nvHeadline,nvUnknown,nvStale,checkpointTime,checkpointPlace,mapFresh,checkpointsVerified,checkpointInRoadScope,scopeExcludedControl,checkpointReceipts,checkpointLineResolved} from './road-policy.js';
+import {splitCaltransNoticeLines,flagBulletinClocks,bulletinClockPrefix,reconcileCheckpointStatus,nvActiveEvents,nvPlannedEvents,nvUnverifiedPlans,nvPlanLabel,nvIncidentCoverage,nvHeadline,nvUnknown,nvStale,nvSegmentCurrent,checkpointTime,checkpointPlace,mapFresh,checkpointsVerified,checkpointInRoadScope,scopeExcludedControl,checkpointReceipts,checkpointLineResolved} from './road-policy.js';
 import {pacificStamp} from './road-scope.js';
 import {nevadaObservation} from './observations.js';
 
@@ -183,9 +183,9 @@ function californiaSnapshot(bulletin,feed,chp){
 function nevadaSnapshot(group,at){
  const now=Date.now(),segments=(group.segments||[]).map(row=>nevadaObservation(row,now));
  const {route,source}=group,id='nv:'+route,headline=nvHeadline({...group,segments},!mapFresh(at,30));
- const restrictionsIncomplete=!!group.missingStretches?.length||!!group.unavailable||!mapFresh(at,30)||!segments.length||segments.some(s=>nvStale(s)||nvUnknown(s)||s.sourceConflict);
+ const restrictionsIncomplete=!!group.missingStretches?.length||!!group.unavailable||!mapFresh(at,30)||!segments.length||segments.some(s=>!nvSegmentCurrent(s));
  const rows=segments.map(s=>{
-  const unknown=headline.tone==='unavailable'||s.stale||!s.status||/^\s*(?:no report|unknown|unavailable)\s*$/i.test(s.status);
+  const unknown=headline.tone==='unavailable'||group.unavailable||!mapFresh(at,30)||!nvSegmentCurrent(s);
   return [s.direction,s.segment].filter(Boolean).join(' · ')+' · '+(unknown?'Unknown':[s.status,...(s.secondary||[]).slice().sort()].join(' · '));
  });
  const events=nvActiveEvents(group,!mapFresh(at,30));

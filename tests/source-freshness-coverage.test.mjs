@@ -61,3 +61,54 @@ test('recognized special checkpoint codes remain current in source coverage',asy
  const {show}=await sources({chains:{data}});
  assert.match(show(),/9\/9 checkpoints current/);
 });
+
+test('Nevada current coverage and planner agree on omitted, superseded, conflicting and future rows',async()=>{
+ const row={status:'No traffic restrictions are reported',observedAt:now,stale:false,sourceStale:false,direction:'Eastbound'};
+ const data={retrievedAt:now,groups:[{route:'SR-431',segments:[
+  {...row,id:'current',segment:'Current stretch'},
+  {...row,id:'retained',segment:'Retained stretch',missingFromLatest:true},
+  {...row,id:'superseded',segment:'Superseded stretch',supersededBy:now},
+  {...row,id:'conflict',segment:'Conflicting stretch',sourceConflict:['Dry','Road Closed'],constraintReports:['Road Closed']},
+  {...row,id:'future',segment:'Future stretch',observedAt:'2026-12-28T22:20:00Z'},
+  {...row,id:'stale',segment:'Stale stretch',sourceStale:true}
+ ]}]};
+ const {app,show}=await sources({nevada:{data}});
+ assert.match(show(),/1\/6 reported segments current · 5 unknown/);
+ assert.match(show(),/NV-88 · Kirkwood approach No current segment listing/);
+ assert.match(app.run('nvHeadline(supplementalState.nevada.data.groups[0],false).label'),/Observe closure.*4 unknown.*1 earlier reports unverified/);
+ assert.equal(app.run('nvTodayEvidence(supplementalState.nevada.data.groups[0],false).incomplete'),true);
+ assert.equal(app.run('decisionNvRoadEvidence(supplementalState.nevada.data.groups[0],false).recent'),1);
+ assert.equal(app.run('decisionNvRoadEvidence(supplementalState.nevada.data.groups[0],false).restrictionsComplete'),false);
+ assert.match(app.run('nvRowText(supplementalState.nevada.data.groups[0].segments[4])'),/future.*unknown/);
+ assert.match(app.run('nvCoverageText(supplementalState.nevada.data.groups[0],false)'),/1\/5 recently updated/);
+});
+test('Sources displays six independent snow receipts, missing and shared measurements distinctly',async()=>{
+ const {app,show}=await sources();
+ app.run('snowFocusFailed=false;snowSnapshot='+JSON.stringify({reports:[
+  {id:'kirkwood',source:'https://www.kirkwood.com/',issuedAt:now,observedAt:now,stations:[{name:'Upper',last24:3}]},
+  {id:'heavenly',issuedAt:old,observedAt:now,stations:[{name:'Upper',last24:0}]},
+  {id:'alpine',issuedAt:now,observedAt:now,stations:[],combinedTotals:{storm:12}},
+  {id:'northstar',issuedAt:now,observedAt:now,stations:[]},
+  {id:'northstar',issuedAt:now,observedAt:now,stations:[{name:'Upper',last24:5}]},
+  {id:'rose',issuedAt:now,observedAt:now,stations:[{name:'Base',base:34}]}
+ ]}));
+ const words=show();
+ assert.equal((words.match(/· official snow report/g)||[]).length,6);
+ assert.match(words,/Kirkwood · official snow report Recent official new-snow report received/);
+ assert.match(words,/Heavenly · official snow report Older report · current snow unverified/);
+ assert.match(words,/Northstar · official snow report Duplicate reports/);
+ assert.match(words,/Alpine Meadows · official snow report No separate new-snow measurement.*Shared Palisades totals not counted/);
+ assert.match(words,/Palisades · Olympic Valley · official snow report No separate report received/);
+ assert.match(words,/Mt. Rose · official snow report No separate new-snow measurement/);
+ assert.equal(app.run('sourceSnowReceipts().filter(r=>r.current).length'),1);
+});
+test('Sources separates all 18 archived forecast checks and never promotes duplicates or a missing band',async()=>{
+ const {app,show}=await sources();
+ const base={id:'rose',band:'base',checkedAt:now,issuedAt:now,gridState:'ok',warningState:'disputed',pointState:'unavailable'};
+ app.run('state.latestError=false;state.latestForecastSweep='+JSON.stringify({targets:[base,{...base,band:'mid'},{...base,band:'mid'},{...base,band:'upper',checkedAt:'2026-12-28T22:25:00Z'}]}));
+ const words=show(),html=app.elements.get('sourceFreshness').innerHTML;
+ assert.equal((html.match(/class="source-forecast-band"/g)||[]).length,18);
+ assert.match(words,/Mt. Rose Base Grid checked · warnings disputed · point forecast unavailable/);
+ assert.match(words,/Mid-mountain duplicate receipts · unknown/);
+ assert.match(words,/Upper mountain current check unverified/);
+});
