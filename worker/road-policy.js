@@ -21,13 +21,13 @@ function checkpointInRoadScope(route,name){
 }
 function scopeExcludedControl(id,line){
  if(id!=='89')return false;
- const match=String(line||'').replace(/^Prior restriction unverified · /,'').match(/^(?:RC|ROAD CLOSED|HT|R-[123]|R-1M|MIN|MAX|TTSD|TS|TTA|TTS|ESC|VM|W) · (?:North|South) · (.+)$/i);
+ const match=String(line||'').replace(/^Prior restriction unverified · /,'').match(/^(?:RC|ROAD CLOSED|HT|R-[123]|R-1M|MIN|MAX|TTSD|TS|TH|TTA|TTS|ESC|VM|W) · (?:North|South) · (.+)$/i);
  return !!match&&!checkpointInRoadScope('SR-89',match[1]);
 }
 // Caltrans districts whose checkpoints cover each highway.
 const checkpointDistricts={'80':[3],'50':[3],'88':[3,10],'89':[3,10],'267':[3],'28':[3]};
-function checkpointCode(value){const code=String(value||'').trim().toUpperCase();return code==='ROAD CLOSED'?'RC':code;}
-const knownCheckpoint=/^(?:R-[0-3]|R-1M|HT|RC|MIN|MAX|TTSD|TS|TTA|TTS|ESC|VM|W)$/;
+function checkpointCode(value){const code=String(value||'').trim().toUpperCase();return code==='ROAD CLOSED'?'RC':code==='R-1 MODIFIED'?'R-1M':code;}
+const knownCheckpoint=/^(?:R-[0-3]|R-1M|HT|RC|MIN|MAX|TTSD|TS|TH|TTA|TTS|ESC|VM|W)$/;
 // The source can publish independent passenger, commercial and other
 // controls at the same direction/place. Match releases by checkpoint ID.
 function checkpointReceipts(points,route){
@@ -120,7 +120,7 @@ function reconcileCheckpointStatus(r,feed,route,closureLabel,showTime){
  });
  const stops=active.filter(p=>p.status==='HT'),closed=active.filter(p=>p.status==='RC');
  const controls=active.filter(p=>/^R-[123]$/.test(p.status)).sort((a,b)=>b.status.localeCompare(a.status));
- const trucks=active.filter(p=>['MIN','MAX','TTSD','TS','TTA','TTS','R-1M'].includes(p.status));
+ const trucks=active.filter(p=>['MIN','MAX','TTSD','TS','TH','TTA','TTS','R-1M'].includes(p.status));
  const other=active.filter(p=>!closed.includes(p)&&!stops.includes(p)&&!controls.includes(p)&&!trucks.includes(p));
  const facts=[...closed,...stops,...controls,...trucks,...other],first=facts[0];
  const level=controls[0]?.status,printed=Math.max(0,...Array.from(String(base.report).matchAll(/\bR-?([123])\b/gi),m=>Number(m[1])));
