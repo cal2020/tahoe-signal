@@ -4,6 +4,7 @@ import {avalancheScopeConflict} from './nws-alert-scope.js';
 // Independent evidence layers. A weather station, traffic event or receipt time
 // must never fill in a missing road restriction or pavement observation.
 import {parseNevadaRoads,nevadaObservation,parsePavement} from './observations.js';
+import {nvSegmentCurrentAt} from './road-policy.js';
 const nvRoadSite='https://www.nvroads.com/roadconditions';
 const nvEventSite='https://www.nvroads.com/list/events/traffic';
 const nvWeatherSite='https://www.nvroads.com/list/weatherstations';
@@ -160,9 +161,11 @@ function nvPublicListGuard(clock=Date.now,cooldown=null){
  return {list,checks,blocked:receipt};
 }
 function evidenceSegments(route,rows,now){
- const byId=new Map(rows.map(r=>[String(r.id??r.DT_RowId),r]));
+ const byId=new Map();
+ for(const row of rows){const id=String(row.id??row.DT_RowId);byId.set(id,byId.has(id)?null:row)}
  return scopedNVRows(route,rows,now).map(s=>{
   const row=byId.get(s.id);
+  if(!row)throw Error('Ambiguous Nevada road segment identity');
   const direction=evidenceText(row.direction||row.travelDirection||'');
   return {...s,roadway:row.roadway,...(direction?{direction}:{})};
  });
@@ -280,15 +283,17 @@ async function previousEvidence(db,key,values,now){
    if(key==='nv:inventory'){
     const old=best.get(p.key)?.listed,row=p.listed;
     const a=Date.parse(old?.observedAt),b=Date.parse(row.observedAt);
+    // A future clock cannot establish the latest archived observation, even for a new ID.
+    if(Number.isFinite(b)&&b>now)continue;
     // A new poll is not a new source observation. Preserve the latest
     // dated listing across rollbacks, including an intervening outage.
     if(old&&evidenceValid(old.observedAt,now,7*1440)){
-     if(!Number.isFinite(b)||b<a||b>now+300000)continue;
-     if(a===b&&(old.sourceConflict||row.sourceConflict||nvStatusKey(old)!==nvStatusKey(row))){
-      p.listed={...row,...nvDispute(old,row)};
+     if(!Number.isFinite(b)||b<a||b>now)continue;
+     if(nvScopeMismatch(old,row)||a===b&&(old.sourceConflict||row.sourceConflict||nvStatusKey(old)!==nvStatusKey(row)||old.sourceStale!==row.sourceStale&&(old.sourceStale===true||row.sourceStale===true))){
+      p.listed={...row,...nvDispute(old,row,now)};
      }
     }
-    if(!old||old.observedAt!==p.listed.observedAt||nvStatusKey(old)!==nvStatusKey(p.listed)||JSON.stringify(old.sourceConflict)!==JSON.stringify(p.listed.sourceConflict)||JSON.stringify(old.constraintReports)!==JSON.stringify(p.listed.constraintReports))changedListing=true;
+    if(!old||old.observedAt!==p.listed.observedAt||nvStatusKey(old)!==nvStatusKey(p.listed)||JSON.stringify(old.sourceConflict)!==JSON.stringify(p.listed.sourceConflict)||JSON.stringify(old.constraintReports)!==JSON.stringify(p.listed.constraintReports)||JSON.stringify(old.scopeConflict)!==JSON.stringify(p.listed.scopeConflict)||old.sourceFreshnessConflict!==p.listed.sourceFreshnessConflict||nvScopeMismatch(old,p.listed))changedListing=true;
    }
    best.set(p.key,p);newer=true;
   }
@@ -489,24 +494,41 @@ export function parseNVDeveloper(raw){
 }
 const nvMissing=r=>!r||/^(?:no report|unknown|unavailable)$/i.test(r.status||'Unknown');
 const nvStatusKey=r=>[r.status,...(r.secondary||[])].map(x=>evidenceText(x).toLowerCase()).sort().join('|');
-// Keep the disputed status unknown. Preserve only current, matching-scope
-// restrictions for the travel decision, separately from the raw disagreement.
-function nvDispute(a,b){
+const nvScopeRoad=r=>r.roadway==='SR-431 (Mt. Rose Hwy)'?'SR-431':r.roadway||'';
+const nvScopeDirection=r=>String(r.direction||'').trim().toLowerCase().replace(/bound$/,'').replace(/^([nsew])b$/,(_,d)=>({n:'north',s:'south',e:'east',w:'west'}[d])).replace(/^both directions$/,'both');
+// Unknown direction is not a contradictory direction. It is also not proof of
+// the explicit direction of another source. A named ID must not move a fact
+// between distinct roadways, endpoints or opposing direction on a reissue.
+function nvScopeMismatch(a,b){
+ const ar=nvScopeRoad(a),br=nvScopeRoad(b),ad=nvScopeDirection(a),bd=nvScopeDirection(b);
+ return !!(ar&&br&&ar!==br||a.segment!==b.segment||ad&&bd&&ad!==bd);
+}
+const nvScopeRecord=r=>({roadway:r.roadway||null,direction:r.direction||null,segment:r.segment||null,observedAt:r.observedAt||null,conditions:r.sourceConflict||[r.status,...r.secondary||[]]});
+function nvDispute(a,b,now){
  const raw=r=>r.sourceConflict||[r.status,...r.secondary||[]];
- const usable=r=>r.sourceConflict?r.constraintReports||[]:r.stale||r.sourceStale===true?[]:raw(r);
- const same=a.segment===b.segment&&(a.direction||'')===(b.direction||'');
+ const same=!nvScopeMismatch(a,b)&&nvScopeRoad(a)===nvScopeRoad(b)&&nvScopeDirection(a)===nvScopeDirection(b);
+ const scope=nvScopeMismatch(a,b)||a.scopeConflict||b.scopeConflict;
+ const freshness=a.sourceFreshnessConflict||b.sourceFreshnessConflict||Date.parse(a.observedAt)===Date.parse(b.observedAt)&&a.sourceStale!==b.sourceStale&&(a.sourceStale===true||b.sourceStale===true)&&!a.sourceConflict&&!b.sourceConflict;
+ const usable=r=>r.scopeConflict||Date.parse(r.observedAt)>now||!evidenceValid(r.observedAt,now)?[]:r.sourceConflict?r.constraintReports||[]:nvSegmentCurrentAt(r,now)?raw(r):[];
  return {status:'Unknown',secondary:[],stale:true,sourceStale:true,
   sourceConflict:[...new Set([...raw(a),...raw(b)])],
-  constraintReports:same?[...new Set([...usable(a),...usable(b)])]:[]};
+  constraintReports:same&&!scope?[...new Set([...usable(a),...usable(b)])]:[],...(freshness?{sourceFreshnessConflict:true}:{}),
+  ...(scope?{scopeConflict:[...new Map([...(a.scopeConflict||[nvScopeRecord(a)]),...(b.scopeConflict||[nvScopeRecord(b)])].map(r=>[JSON.stringify(r),r])).values()].slice(0,8)}:{})};
 }
-function mergeNVSegments(segments,extra){
+function mergeNVSegments(segments,extra,now){
  const merged=new Map(segments.map(s=>[s.id,s]));
  for(const s of extra){
   const old=merged.get(s.id),a=Date.parse(old?.observedAt),b=Date.parse(s.observedAt);
   if(!old){merged.set(s.id,s);continue}
-
-  if(Number.isFinite(a)&&a===b&&nvStatusKey(old)!==nvStatusKey(s)){
-   merged.set(s.id,{...old,...nvDispute(old,s)});
+  if(nvScopeMismatch(old,s)){
+   const newest=Number.isFinite(b)&&(!Number.isFinite(a)||b>a)?s:old;
+   merged.set(s.id,{...newest,...nvDispute(old,s,now)});
+  }else if(Number.isFinite(a)&&a===b&&(old.sourceConflict||s.sourceConflict||nvStatusKey(old)!==nvStatusKey(s))){
+   merged.set(s.id,{...old,...nvDispute(old,s,now)});
+  }else if(Number.isFinite(a)&&a===b&&old.sourceStale!==s.sourceStale&&(old.sourceStale===true||s.sourceStale===true)){
+   // A conflicting explicit source-stale flag at the same issue is not
+   // repaired by a mirror transport. The listing is held as unverified.
+   merged.set(s.id,{...old,...nvDispute(old,s,now)});
   }else if(Number.isFinite(b)&&(!Number.isFinite(a)||b>a)){
    merged.set(s.id,s);
   }else if(!Number.isFinite(a)&&!Number.isFinite(b)&&nvMissing(old)&&!nvMissing(s)){
@@ -516,6 +538,12 @@ function mergeNVSegments(segments,extra){
  }
  return [...merged.values()];
 }
+const nvCounts=(segments,now)=>segments.reduce((counts,s)=>{
+ if(nvMissing(s))counts.unreported++;
+ else if(nvSegmentCurrentAt(s,now))counts.current++;
+ else counts.expired++;
+ return counts;
+},{current:0,unreported:0,expired:0});
 // A developer event can locate an existing public listing, never create or
 // renew it. List timestamps have minute precision and API times use seconds.
 function locateNVEvents(incidents,traffic,events){
@@ -808,7 +836,7 @@ export async function fetchNVEvidence(fetchJSON,db=null,now=Date.now(),developer
  // data, not an independent observation. Probe it if the primary list
  // failed or cannot establish any current condition in one of our groups.
  const mirrorNeeded=[...evidenceRoutes,'SR-88'].some(route=>{
-  try{const segments=evidenceSegments(route,rows,now);return !segments.length||nvMissingStretches(route,segments).length>0||segments.some(s=>s.stale||nvMissing(s))}catch{return true}
+  try{const segments=evidenceSegments(route,rows,now);return !segments.length||nvMissingStretches(route,segments).length>0||segments.some(s=>!nvSegmentCurrentAt(s,now))}catch{return true}
  });
  const [traffic,weather,mirrorRows]=await Promise.all([
   firstTraffic===null?get('traffic',true):Promise.resolve(firstTraffic),
@@ -824,11 +852,11 @@ export async function fetchNVEvidence(fetchJSON,db=null,now=Date.now(),developer
   try{segments=evidenceSegments(route,rows,now)}catch{}
   if(mirrorRows)try{
    const alternate=evidenceSegments(route,mirrorRows,now);
-   if(alternate.length){retrievalMode=segments.length?'regional + 511 production mirror':'511 production mirror';segments=mergeNVSegments(segments,alternate)}
+   if(alternate.length){retrievalMode=segments.length?'regional + 511 production mirror':'511 production mirror';segments=mergeNVSegments(segments,alternate,now)}
   }catch{}
   // If the multi-route list fails or leaves any segment unverified, query that
   // corridor independently. The same official scope and timestamps apply.
-  if(!segments.length||nvMissingStretches(route,segments).length>0||segments.some(s=>s.stale||nvMissing(s))){
+  if(!segments.length||nvMissingStretches(route,segments).length>0||segments.some(s=>!nvSegmentCurrentAt(s,now))){
    for(const mirror of [false,true]){
     try{
      const {rows:routeRows}=await guard.list(fetchJSON,'RoadConditions',route,mirror);
@@ -837,28 +865,23 @@ export async function fetchNVEvidence(fetchJSON,db=null,now=Date.now(),developer
      const mode=mirror?'route-specific 511 production mirror':'route-specific list';
      if(extra.length){
       retrievalMode=segments.length?retrievalMode+' + '+mode:mode;
-      segments=mergeNVSegments(segments,extra);
+      segments=mergeNVSegments(segments,extra,now);
      }
      // A complete primary result needs no retry. A missing corridor
      // can still be recovered even when the regional lists were incomplete.
-     if(segments.length&&!nvMissingStretches(route,segments).length&&segments.every(s=>!s.stale&&!nvMissing(s)))break;
+     if(segments.length&&!nvMissingStretches(route,segments).length&&segments.every(s=>nvSegmentCurrentAt(s,now)))break;
     }catch{}
    }
   }
 
   if(developerRows)try{
    const extra=evidenceSegments(route,developerRows,now);
-   if(extra.length){segments=mergeNVSegments(segments,extra);retrievalMode+=' + developer API'}
+   if(extra.length){segments=mergeNVSegments(segments,extra,now);retrievalMode+=' + developer API'}
   }catch{}
   const unavailable=!segments.length;
   const routeStations=stations.filter(s=>s.route===route);
   const weatherCoverage={unavailable:weather===null,current:routeStations.filter(s=>!s.stale).length,total:routeStations.length,unverifiedSurfaceFields:routeStations.filter(s=>s.surfaceFieldUnverified).length,source:nvWeatherSite};
-  const counts={current:0,unreported:0,expired:0};
-  for(const s of segments){
-   if(!s.status||/^(?:no report|unknown|unavailable)$/i.test(s.status))counts.unreported++;
-   else if(s.stale)counts.expired++;
-   else counts.current++;
-  }
+  const counts=nvCounts(segments,now);
   return {route,retrievalMode,regionalAlerts:roadWarnings(warnings,route,now),source:nvRoadSite,segments,counts,unavailable,incidents:incidents.filter(i=>i.route===route),incidentsAt:traffic?retrievedAt:null,stations:routeStations,weatherCoverage};
  };
  const [groups,approach88,publicMarkers]=await Promise.all([Promise.all(evidenceRoutes.map(groupFor)),groupFor('SR-88'),publicMarkersPending]);
@@ -874,18 +897,15 @@ export async function fetchNVEvidence(fetchJSON,db=null,now=Date.now(),developer
   const old=lastById.get(g.route+':'+row.id);
   if(!old||!evidenceValid(old.observedAt,now,7*1440))continue;
   const a=Date.parse(old.observedAt),b=Date.parse(row.observedAt);
-  const rolledBack=b<a,conflict=a===b&&(old.sourceConflict||nvStatusKey(old)!==nvStatusKey(row));
+  const rolledBack=b<a,conflict=nvScopeMismatch(old,row)||a===b&&(old.sourceConflict||row.sourceConflict||nvStatusKey(old)!==nvStatusKey(row)||old.sourceStale!==row.sourceStale&&(old.sourceStale===true||row.sourceStale===true));
   if(!rolledBack&&!conflict)continue;
-  if(nvMissing(row))g.counts.unreported--;else if(row.stale)g.counts.expired--;else g.counts.current--;
   if(rolledBack)row.supersededBy=old.observedAt;
-  else Object.assign(row,nvDispute(old,row));
+  if(conflict)Object.assign(row,nvDispute(old,row,now));
   Object.assign(row,{status:'Unknown',secondary:[],stale:true,sourceStale:true});
-  g.counts.unreported++;
  }
  for(const g of allGroups)for(const prior of inventory.prior.filter(p=>p.route===g.route&&!g.segments.some(s=>s.id===p.listed?.id))){
   const old=prior.listed;if(!old)continue;
   g.segments.push({...old,stale:true,sourceStale:true,missingFromLatest:true,lastListedAt:prior.observedAt});
-  if(nvMissing(old))g.counts.unreported++;else g.counts.expired++;
  }
  // 511 can replace a blank listing under a new ID. Keep the raw inventory
  // for history, but count that exact directed stretch once in the public view.
@@ -902,7 +922,7 @@ export async function fetchNVEvidence(fetchJSON,db=null,now=Date.now(),developer
   };
   // Expiry changes confidence, not which directed stretches exist.
   const latestListed=new Map();
-  for(const s of g.segments)if(!s.missingFromLatest&&evidenceValid(s.observedAt,now,7*1440)&&!nvMissing(s)&&s.roadway&&/^From .+ to .+$/i.test(s.segment)){
+  for(const s of g.segments)if(!s.missingFromLatest&&!s.sourceConflict&&!s.scopeConflict&&!s.supersededBy&&Date.parse(s.observedAt)<=now&&evidenceValid(s.observedAt,now,7*1440)&&!nvMissing(s)&&s.roadway&&/^From .+ to .+$/i.test(s.segment)){
    const key=scope(s);
    latestListed.set(key,Math.max(latestListed.get(key)||0,Date.parse(s.observedAt)));
   }
@@ -913,7 +933,7 @@ export async function fetchNVEvidence(fetchJSON,db=null,now=Date.now(),developer
   // missing condition, conflicting report or rollback cannot erase a hazard.
   const sameFacts=new Map();
   const identity=s=>JSON.stringify([s.roadway,s.direction||'',s.segment,nvStatusKey(s)]);
-  for(const s of g.segments)if(!s.missingFromLatest&&s.roadway&&!s.sourceConflict&&!s.supersededBy&&evidenceValid(s.observedAt,now,7*1440)&&/^From .+ to .+$/i.test(s.segment)){
+  for(const s of g.segments)if(!s.missingFromLatest&&s.roadway&&!s.sourceConflict&&!s.scopeConflict&&!s.supersededBy&&Date.parse(s.observedAt)<=now&&evidenceValid(s.observedAt,now,7*1440)&&/^From .+ to .+$/i.test(s.segment)){
    const key=identity(s),old=sameFacts.get(key);
    if(!old||Date.parse(old.observedAt)<Date.parse(s.observedAt))sameFacts.set(key,s);
   }
@@ -922,11 +942,9 @@ export async function fetchNVEvidence(fetchJSON,db=null,now=Date.now(),developer
    const replacement=s.missingFromLatest&&s.roadway&&!s.sourceConflict&&!s.supersededBy?sameFacts.get(identity(s)):null;
    if(replacement&&Date.parse(replacement.observedAt)>Date.parse(s.observedAt)){
     g.replacedInventory.push({...s,replacedById:replacement.id,replacedByObservedAt:replacement.observedAt});
-    if(nvMissing(s))g.counts.unreported--;else g.counts.expired--;
     return false;
    }
    if(!/^no report$/i.test(s.status)||s.secondary?.length||s.sourceConflict||!(latestListed.get(scope(s))>Date.parse(s.observedAt)))return true;
-   g.counts.unreported--;
    return false;
   });
   // Displaced historical IDs may still be unresolved hazards, but are not
@@ -937,7 +955,8 @@ export async function fetchNVEvidence(fetchJSON,db=null,now=Date.now(),developer
    g.knownStretches=nvKnownStretches[g.route].length;
    g.missingStretches=nvMissingStretches(g.route,listed);
   }
-  g.inventoryCoverage={listed:listed.length,listedCurrent:listed.filter(s=>!s.stale&&!nvMissing(s)).length,retained:retained.length,retainedReported:retained.filter(s=>!nvMissing(s)).length};
+  g.counts=nvCounts(g.segments,now);
+  g.inventoryCoverage={listed:listed.length,listedCurrent:listed.filter(s=>nvSegmentCurrentAt(s,now)).length,retained:retained.length,retainedReported:retained.filter(s=>!nvMissing(s)).length};
  }
  // A current or upcoming source-dated event may create a historical reference.
  // Missing/failed lists cannot prove clearance. Prior events never enter the
@@ -948,7 +967,7 @@ export async function fetchNVEvidence(fetchJSON,db=null,now=Date.now(),developer
   const listed=new Set(g.incidents.map(i=>i.id));
   g.previousIncidents=trafficHistory.prior.filter(i=>i.route===g.route&&!listed.has(i.id)&&evidenceValid(i.observedAt,now,1440)).map(i=>({...i,stale:true,prior:true}));
  }
- const values=allGroups.flatMap(g=>g.segments.filter(s=>!s.stale&&!nvMissing(s)).map(s=>({key:g.route+':'+s.id,route:g.route,segment:s.segment,direction:s.direction,status:s.status,secondary:s.secondary,observedAt:s.observedAt})));
+ const values=allGroups.flatMap(g=>g.segments.filter(s=>nvSegmentCurrentAt(s,now)).map(s=>({key:g.route+':'+s.id,route:g.route,segment:s.segment,direction:s.direction,status:s.status,secondary:s.secondary,observedAt:s.observedAt})));
  const history=await previousEvidence(db,'nv:segments',values,now);
  for(const g of allGroups)g.previous=history.prior.filter(p=>p.route===g.route&&!values.some(v=>v.key===p.key));
  return {groups,approach88,retrievedAt,source:nvRoadSite,historyAvailable:history.available&&inventory.available,trafficHistoryAvailable:trafficHistory.available,developerApi:!developerKey?'not configured':developerRows?'available':'unavailable',coverage:{
@@ -956,7 +975,7 @@ export async function fetchNVEvidence(fetchJSON,db=null,now=Date.now(),developer
   roadMirror:{attempted:attempted('RoadConditions','Reno',true)>0,available:mirrorRows!==null,sameProvider:true},
   publicLists:{accessBlocked:guard.blocked(),requests:guard.checks.reduce((n,c)=>n+c.requests,0),checks:guard.checks},
   signs:Object.fromEntries(allGroups.map(g=>[g.route,{unavailable:g.signs?.unavailable!==false,checkedAt:g.signs?.checkedAt||null,qualifying:g.signs?.unavailable===false?g.signs.rows.length:null,queries:g.signs?.queries||[]}])),
-  roads:Object.fromEntries(groups.map(g=>[g.route,{...g.counts,inventory:g.inventoryCoverage,missingStretches:g.missingStretches,unavailable:g.unavailable,latest:g.segments.filter(s=>s.observedAt&&!/^(no report|unknown|unavailable)$/i.test(s.status)).map(s=>s.observedAt).sort().at(-1)||null}])),
+  roads:Object.fromEntries(groups.map(g=>[g.route,{...g.counts,inventory:g.inventoryCoverage,missingStretches:g.missingStretches,unavailable:g.unavailable,latest:g.segments.filter(s=>s.observedAt&&Date.parse(s.observedAt)<=now&&!s.missingFromLatest&&!s.sourceConflict&&!s.scopeConflict&&!s.supersededBy&&!nvMissing(s)).map(s=>s.observedAt).sort().at(-1)||null}])),
   incidents:{source:nvEventSite,matchedPoints,publicMarkers,attempts:attempted('traffic',''),recovered:firstTraffic===null&&traffic!==null,unavailable:!traffic,current:incidents.filter(i=>!i.stale&&!i.scheduled).length,planned:incidents.filter(i=>i.scheduled).length,unverified:incidents.filter(i=>i.stale).length},
   weather:{source:nvWeatherSite,attempts:attempted('WeatherStations',''),recovered:firstWeather===null&&weather!==null,unavailable:!weather,current:stations.filter(s=>!s.stale).length,total:stations.length,unverifiedSurfaceFields:stations.filter(s=>s.surfaceFieldUnverified).length}
  }};
