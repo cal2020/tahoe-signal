@@ -3573,16 +3573,71 @@ function tripLotEstimate(){
 // A published closure schedule is not a routing engine and a scheduled
 // end is not a reopening. Selection binds the exact named source record;
 // users supply a travel estimate to that location in their actual direction.
-const closureOptionKey=r=>JSON.stringify([r.district,r.id,r.road,r.direction,r.from,r.to]);
+const closureOptionKey=r=>JSON.stringify([r.district,r.id,r.road,r.direction,r.from,r.to,...(r.sourceProvider==='Nevada 511'?[r.source]:[])]);
 // A manual review is bound to all other candidate locations and schedule identities,
 // plus the trip timing. Refreshing unchanged receipt clocks does not invalidate it.
 function closureReviewKey(candidates,choice,day,departure,b){
  const others=candidates.filter(r=>closureOptionKey(r)!==choice);
- return others.length?JSON.stringify([day,departure,b.drive,b.cross,b.delay,choice,others.map(r=>JSON.stringify([closureOptionKey(r),r.status,r.scheduledStart,r.scheduledEnd,r.indefinite===true])).sort()]):'';
+ return others.length?JSON.stringify([day,departure,b.drive,b.cross,b.delay,choice,others.map(r=>JSON.stringify([closureOptionKey(r),r.status,r.scheduledStart,r.scheduledEnd,r.indefinite===true,...(r.sourceProvider==='Nevada 511'?[r.reason||'']:[])] )).sort()]):'';
+}
+const nvClosureRoutes=new Set(['I-80','US-50','I-580','SR-431','SR-207','SR-28','SR-88']);
+function nvClosureGroup(road,feed){
+ const d=feed?.data;
+ return road==='SR-88'?d?.approach88:d?.groups?.find(g=>g.route===road);
+}
+function nvClosureFresh(at,minutes,now){
+ const t=Date.parse(at);return Number.isFinite(t)&&t<=now&&now-t<=minutes*60000;
+}
+function nvClosureListCurrent(road,feed,now){
+ const g=nvClosureGroup(road,feed);
+ return navigator.onLine!==false&&!feed?.failed&&nvClosureFresh(feed?.data?.retrievedAt,30,now)&&g?.route===road&&nvClosureFresh(g.incidentsAt,15,now)&&Array.isArray(g.incidents);
+}
+// Public 511 events use their own source receipt and record clocks; a fresh
+// Caltrans receipt neither verifies nor gates Nevada. These are candidate
+// locations for the user's route review, not computed route intersections.
+function nvTimedClosureCandidates(at,after,roads,now,feed=supplementalState.nevada){
+ const rows=[],expected=tripChoices.approach==='west'?'east':tripChoices.approach==='east'?'west':null;
+ for(const road of new Set(roads.filter(r=>nvClosureRoutes.has(r)))){
+  const g=nvClosureGroup(road,feed);
+  if(g?.route!==road)continue;
+  const current=Array.isArray(g.incidents)?g.incidents:[],prior=Array.isArray(g.previousIncidents)?g.previousIncidents:[];
+  const receipt=nvClosureListCurrent(road,feed,now);
+  for(const [i,previous] of [...current.map(i=>[i,false]),...prior.filter(i=>!current.some(c=>c.id===i.id&&c.source===i.source)).map(i=>[i,true])]){
+   if(i.route!==road||!/^\d+$/.test(String(i.id))||typeof i.location!=='string'||!i.location.trim()||i.ramp||i.vehicleOnly||!(i.fullClosure===true||i.passageUnverified===true)||
+    !/^https:\/\/www\.nvroads\.com\/map#(?:Incidents|Closures|Construction|Roadwork|SpecialEvents|RoadConditions)-\d+$/.test(i.source||'')||!i.source.endsWith('-'+i.id)||
+    !nvClosureFresh(i.observedAt,1440,now))continue;
+   const d=stormJourneyDirectionCode(i.direction);
+   // On east-west approach corridors exclude only an explicitly opposite
+   // direction; an unknown or north/south direction must be reviewed.
+   if(expected&&['I-80','US-50','SR-88'].includes(road)&&['east','west'].includes(d)&&d!==expected)continue;
+   const start=Date.parse(i.starts),end=Date.parse(i.ends);
+   if(Number.isFinite(start)&&start>=after||Number.isFinite(end)&&end<=Math.max(at,now)||Number.isFinite(start)&&Number.isFinite(end)&&end<=start)continue;
+   const conflicts=!!(i.laneConflict||i.vehicleScopeConflict||i.passageUnverified||i.fullClosure!==true);
+   const directionUnknown=d==='unknown'||expected&&['I-80','US-50','SR-88'].includes(road)&&!['east','west','both'].includes(d);
+   const stale=previous||!receipt||i.stale||!nvClosureFresh(i.observedAt,30,now);
+   const elapsed=!!i.scheduled&&!(start>now);
+   const timestamps=!!i.starts&&!Number.isFinite(start)||!!i.ends&&!Number.isFinite(end);
+   const reason=conflicts?'Conflicting closure scope; verify the official event':directionUnknown?'Direction unverified':stale?'Source record or list not recently confirmed':elapsed?'Scheduled start passed without a confirmed active report':timestamps?'Schedule timestamp unverified':'';
+   const status=reason?'scope-unverified':start>now?'planned':'active';
+   rows.push({district:'nv',sourceProvider:'Nevada 511',id:String(i.id),road,direction:i.direction||'Unknown',from:i.location,to:i.location,mainline:true,status,recordedAt:i.observedAt,scheduledStart:Number.isFinite(start)?i.starts:null,scheduledEnd:Number.isFinite(end)?i.ends:null,indefinite:!Number.isFinite(end),source:i.source,reason});
+  }
+ }
+ // Contradictory duplicate source identities cannot be used for a timing
+ // estimate, even if one record independently appears recent.
+ const counts=new Map();
+ for(const r of rows){const key=r.road+'|'+r.source;counts.set(key,(counts.get(key)||0)+1)}
+ const unique=new Map();
+ for(const r of rows){
+  if(counts.get(r.road+'|'+r.source)>1){r.status='scope-unverified';r.reason='Duplicate event identity; verify the official listing'}
+  unique.set(closureOptionKey(r),r);
+ }
+ return [...unique.values()];
 }
 function timedClosureCandidates(day,roads,data=laneView.data,now=Date.now()){
  const at=tripInstant(day,'00:00'),after=tripInstant(dayPlanShift(day,1),'00:00');
- if(!data||!Number.isFinite(at)||!Number.isFinite(after)||!mapFresh(data.retrievedAt,12)||navigator.onLine===false)return [];
+ if(!Number.isFinite(at)||!Number.isFinite(after)||navigator.onLine===false)return [];
+ const nv=nvTimedClosureCandidates(at,after,roads,now);
+ if(!data||!mapFresh(data.retrievedAt,12))return nv;
  const routeNames=new Set(roads.filter(r=>Object.hasOwn(info,r)).map(r=>info[r].label));
  const expected=tripChoices.approach==='west'?'east':tripChoices.approach==='east'?'west':null;
  const dated=t=>Number.isFinite(Date.parse(t))&&Date.parse(t)<=now+120000&&now-Date.parse(t)<=12*60000;
@@ -3595,7 +3650,7 @@ function timedClosureCandidates(day,roads,data=laneView.data,now=Date.now()){
   if(r.status!=='planned')return true;
   const start=Date.parse(r.scheduledStart),end=Date.parse(r.scheduledEnd);
   return Number.isFinite(start)&&start<after&&(r.indefinite||Number.isFinite(end)&&end>Math.max(at,start,now));
- }).filter((r,i,rows)=>rows.filter(x=>closureOptionKey(x)===closureOptionKey(r)).length===1);
+ }).filter((r,i,rows)=>rows.filter(x=>closureOptionKey(x)===closureOptionKey(r)).length===1).concat(nv);
 }
 function timedClosureCheck(day,roads,b=tripBudget,departure=tripChoices.departure,data=laneView.data){
  const leave=tripInstant(...departure.split('T')),n=k=>b[k]===''||b[k]==null?NaN:Number(b[k])*60000;
@@ -3611,13 +3666,14 @@ function timedClosureCheck(day,roads,b=tripBudget,departure=tripChoices.departur
  if(choice){
   if(!selected)official='unverified';
   else if(invalid)official='timing-unknown';
+  else if(selected.status==='scope-unverified')official='scope-unverified';
   else if(selected.status!=='planned')official='active';
   else {
    const start=Date.parse(selected.scheduledStart),end=Date.parse(selected.scheduledEnd);
    official=crossing<start?'before':!selected.indefinite&&Number.isFinite(end)&&crossing>=end?'after-estimated-end':'intersects';
   }
  }
- const withhold=manualUnknown||manualHit||(reviewNeeded&&!reviewed)||['unverified','timing-unknown','active','intersects','after-estimated-end'].includes(official);
+ const withhold=manualUnknown||manualHit||(reviewNeeded&&!reviewed)||['unverified','scope-unverified','timing-unknown','active','intersects','after-estimated-end'].includes(official);
  return {candidates,selected,choice,reviewKey,reviewNeeded,reviewed,crossing,lot,invalid,manual,manualUnknown,manualHit,official,withhold};
 }
 function timedClosureText(q){
@@ -3626,9 +3682,9 @@ function timedClosureText(q){
  else if(q.choice||Number.isFinite(q.manual))lines.push('Crossing time unverified. Enter a valid Pacific departure, drive-to-location time and delay (0 if none). Crossing must occur on the selected date and before the lot arrival if entered.');
  if(q.selected){
   const r=q.selected;
-  lines.push(r.road+' · '+r.direction+' · '+r.from+(r.to!==r.from?' → '+r.to:'')+' · '+(r.status==='planned'?'Published planned full closure':'Full closure recorded; end not confirmed')+' · scheduled start '+f(r.scheduledStart)+(r.scheduledEnd?' · scheduled end '+f(r.scheduledEnd):'')+' · source record '+f(r.recordedAt)+'.');
+  lines.push(r.road+' · '+r.direction+' · '+r.from+(r.to!==r.from?' → '+r.to:'')+' · '+(r.sourceProvider?r.sourceProvider+' · ':'')+(r.status==='planned'?'Published planned full closure':r.status==='scope-unverified'?'Possible full closure; '+r.reason:'Full closure recorded; end not confirmed')+(r.scheduledStart?' · scheduled start '+f(r.scheduledStart):' · start not listed')+(r.scheduledEnd?' · scheduled end '+f(r.scheduledEnd):'')+' · source record '+f(r.recordedAt)+'.');
  }
- const messages={unverified:'The selected official closure record is missing, stale, revised in location/direction or no longer in scope. Passage unverified; recheck the official report and select again.', 'timing-unknown':'Official closure timing comparison unavailable.', active:'Full closure recorded; future passage remains unverified even after a scheduled end. Stop before the relevant junction and verify an alternative.', before:'Estimated arrival before published start. This is not confirmation the road will be open; verify actual conditions before departure.', intersects:'Estimated crossing falls within the published closure window. Stop before the relevant junction and verify an alternative.', 'after-estimated-end':'Estimated crossing is after the published end, but the end is not confirmation of reopening. Verify passage or an alternative before committing.'};
+ const messages={unverified:'The selected official closure record is missing, stale, revised in location/direction or no longer in scope. Passage unverified; recheck the official report and select again.', 'scope-unverified':'Closure scope, schedule or source freshness is unverified. Do not use this notice to estimate safe passage; verify the official listing.', 'timing-unknown':'Official closure timing comparison unavailable.', active:'Full closure recorded; future passage remains unverified even after a scheduled end. Stop before the relevant junction and verify an alternative.', before:'Estimated arrival before published start. This is not confirmation the road will be open; verify actual conditions before departure.', intersects:'Estimated crossing falls within the published closure window. Stop before the relevant junction and verify an alternative.', 'after-estimated-end':'Estimated crossing is after the published end, but the end is not confirmation of reopening. Verify passage or an alternative before committing.'};
  if(messages[q.official])lines.push(messages[q.official]);
  if(q.reviewNeeded)lines.push(q.reviewed?'You marked '+(q.selected?'the other':'all')+' listed closure candidates as not affecting this itinerary. This is your manual assessment, not confirmed passage.':'Full-closure candidates remain unreviewed. Check their locations, directions and times against your itinerary before the relevant junction. A ski-time estimate is withheld until the candidates are reviewed.');
  if(Number.isFinite(q.manual)&&!q.manualUnknown)lines.push('Your entered closure cutoff: '+f(q.manual)+' · '+(q.manualHit?'crossing at or after cutoff; stop and verify an alternative.':'crossing before cutoff; passage not confirmed.'));
@@ -3637,10 +3693,12 @@ function timedClosureText(q){
 }
 function timedClosureMarkup(day,roads){
  const q=timedClosureCheck(day,roads),options={'':'Choose a closure to calculate crossing time'};
- for(const r of q.candidates)options[closureOptionKey(r)]=r.road+' '+r.direction+' · '+r.from+(r.to!==r.from?' → '+r.to:'')+' · '+(r.status==='planned'?'planned '+dateTime(r.scheduledStart):'started / end unconfirmed');
+ for(const r of q.candidates)options[closureOptionKey(r)]=r.road+' '+r.direction+' · '+r.from+(r.to!==r.from?' → '+r.to:'')+' · '+(r.sourceProvider?r.sourceProvider+' · ':'')+(r.status==='planned'?'planned '+dateTime(r.scheduledStart):r.status==='scope-unverified'?'possible closure / unverified':'started / end unconfirmed');
  if(q.choice&&!Object.hasOwn(options,q.choice))options[q.choice]='Previously selected record · unverified';
- const source='<a class="textlink" href="https://cwwp2.dot.ca.gov/lane-closure.html" target="_blank" rel="noopener">Caltrans Lane Closure System</a> · <a class="textlink" href="https://quickmap.dot.ca.gov/" target="_blank" rel="noopener">QuickMap</a>';
- const state=q.candidates.length?q.candidates.length+' current full-closure candidate'+(q.candidates.length===1?'':'s')+' on selected California corridors.':laneView.busy?'Checking official closure schedules…':!laneView.data||!mapFresh(laneView.data.retrievedAt,12)||navigator.onLine===false?'Official closure schedule unavailable or stale.':'No matching current full-closure schedule in this response. No road clearance confirmed.';
+ const nvRoads=[...new Set(roads.filter(r=>nvClosureRoutes.has(r)))],caRoads=roads.some(r=>Object.hasOwn(info,r));
+ const now=Date.now(),nvMissing=nvRoads.filter(r=>!nvClosureListCurrent(r,supplementalState.nevada,now)),caMissing=caRoads&&(!laneView.data||!mapFresh(laneView.data.retrievedAt,12)||navigator.onLine===false);
+ const source=[...(caRoads?['<a class="textlink" href="https://cwwp2.dot.ca.gov/lane-closure.html" target="_blank" rel="noopener">Caltrans Lane Closure System</a>','<a class="textlink" href="https://quickmap.dot.ca.gov/" target="_blank" rel="noopener">QuickMap</a>']:[]),...(nvRoads.length?['<a class="textlink" href="https://www.nvroads.com/map" target="_blank" rel="noopener">Nevada 511</a>']:[]),...(q.selected?.sourceProvider==='Nevada 511'?['<a class="textlink" href="'+esc(q.selected.source)+'" target="_blank" rel="noopener">Selected Nevada 511 event</a>']:[])].join(' · ');
+ const state=(q.candidates.length?q.candidates.length+' full-closure candidate'+(q.candidates.length===1?'':'s')+' on selected corridors, including any unverified notices.':laneView.busy&&caRoads?'Checking official closure schedules…':caMissing||nvMissing.length?'Official closure schedule unavailable or stale.':'No matching current full-closure schedule in this response.')+(caMissing?' California schedule unverified.':'')+(nvMissing.length?' Nevada 511 listing unverified: '+nvMissing.join(', ')+'.':'')+' No road clearance confirmed.';
  const lines=timedClosureText(q);
  const reviewOptions={'':'Not reviewed'};
  if(q.reviewNeeded)reviewOptions[q.reviewKey]=q.selected?'I checked the other listed closures; none affects this itinerary':'I checked all listed closures; none affects this itinerary';
