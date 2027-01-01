@@ -85,3 +85,45 @@ test('NTCIP directional and precipitation codes: exact integers with documented 
  assert.match(render([[raw(),precip(1)]]),/moisture detected/);assert.match(render([[raw(),precip(3)]]),/Precipitation sensor: no usable recent reading/);
  assert.doesNotMatch(render([[raw(),precip(3)]]),/no moisture detected/);assert.match(html,/do not confirm restrictions or road surface/);
 });
+
+test('independent direct gate never assembles a station out of different bracketing snapshots',async()=>{
+ const {compareDirectRWIS}=await import('../scripts/live-nevada-rwis-agreement.mjs');
+ const first=[[raw('essAirTemperature',19),raw('windSensorGustSpeed',20,{ValueError:65535})]],second=[[raw('essAirTemperature',21),raw('windSensorGustSpeed',25,{ValueError:65535})]];
+ const mixed=[[first[0][0],second[0][1]]],app=attachDirectRWIS(before,parseDirectRWIS(mixed,now));
+ const r=compareDirectRWIS(first,second,app,now);assert.equal(r.matched,0);
+ assert.ok(r.details.find(d=>d.id===12).mismatches.includes('no complete bracketing station snapshot'));
+ for(const list of [first,second]){
+  const complete=attachDirectRWIS(before,parseDirectRWIS(list,now));
+  assert.equal(compareDirectRWIS(first,second,complete,now).matched,1);
+ }
+ const wrong=structuredClone(app);wrong.groups.push(wrong.groups[1]);
+ assert.ok(compareDirectRWIS(first,second,wrong,now).issues.includes('Unexpected or duplicate road group'));
+});
+test('surface parameter inventory records presence and publisher flag only, never raw pavement values or coverage',async()=>{
+ const {inventorySurfaceFields,compareDirectRWIS}=await import('../scripts/live-nevada-rwis-agreement.mjs');
+ const a=[[raw(),raw('essSurfaceTemperature',28.73,{ValueError:9999}),raw('essSurfaceStatus',3,{DataThere:'NO DATA'}),raw('essSurfaceFreezePoint',4,{DateTime:'2026-12-31T14:49:27-08:00'}),raw('essSurfaceBlackIceSignal',2,{DateTime:'2026-02-30T23:50:00Z'}),raw('essPavementTemperature',4,{ValueError:4}),raw('essUnreviewed',55)]];
+ const b=[[raw()]],app=attachDirectRWIS(before,parseDirectRWIS(a,now));
+ const x=inventorySurfaceFields(a,now).groups['US-50'];
+ assert.equal(x.validListings,1);assert.deepEqual(x.parameters.essSurfaceTemperature,{listedStations:1,recentPublisherAvailableStations:1});
+ for(const key of ['essSurfaceStatus','essSurfaceFreezePoint','essSurfaceBlackIceSignal','essPavementTemperature'])assert.deepEqual(x.parameters[key],{listedStations:1,recentPublisherAvailableStations:0});
+ assert.equal(x.parameters.essUnreviewed,undefined);
+ const r=compareDirectRWIS(a,b,app,now);
+ assert.equal(r.matched,1);
+ assert.deepEqual(r.surfaceFieldReceipts.after.groups['US-50'].parameters,{});
+ assert.deepEqual(r.surfaceFieldReceipts.before.groups['US-50'],x);
+ assert.doesNotMatch(JSON.stringify(r.surfaceFieldReceipts),/28\.73/);
+ assert.equal(inventorySurfaceFields(null,now).state,'unavailable');
+ assert.equal(inventorySurfaceFields([a[0],a[0]],now).groups['US-50'].validListings,0);
+ assert.equal(app.groups[1].directRWIS.stations[0].fields.surfaceF,undefined);
+});
+test('direct RWIS independent audit stops rereading a denied public source but still checks app receipt',async()=>{
+ const {checkLiveDirectRWIS}=await import('../scripts/live-nevada-rwis-agreement.mjs');const seen=[];
+ const r=await checkLiveDirectRWIS({clock:()=>now,fetcher:async url=>{
+  seen.push(new URL(url).hostname);
+  return new URL(url).hostname==='rwis.its.nv.gov'?new Response('',{status:403}):Response.json(attachDirectRWIS(before,parseDirectRWIS(sample,now)));
+ }});
+ assert.deepEqual(seen,['rwis.its.nv.gov','ridgepop.com']);
+ assert.equal(r.status,'direct-rwis-agreement-incomplete');
+ assert.equal(r.surfaceFieldReceipts.before.state,'unavailable');assert.equal(r.surfaceFieldReceipts.after.state,'unavailable');
+ assert.equal(r.failures[0].reason,'http-403');
+});

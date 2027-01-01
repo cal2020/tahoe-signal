@@ -6,6 +6,8 @@ import {checkLiveCheckpointAgreement} from './live-checkpoint-agreement.mjs';
 import {checkLiveNevadaAgreement} from './live-nevada-agreement.mjs';
 import {checkLiveNevadaSignAgreement} from './live-nevada-sign-agreement.mjs';
 import {checkLiveNevadaWeatherAgreement} from './live-nevada-weather-agreement.mjs';
+import {checkLiveDirectRWIS} from './live-nevada-rwis-agreement.mjs';
+import {checkLivePatrolAgreement} from './live-nevada-patrol-agreement.mjs';
 import {checkLiveSnowAgreement} from './live-snow-agreement.mjs';
 import {checkLiveOperationsAgreement} from './live-operations-agreement.mjs';
 import {checkLiveGridAgreement} from './live-grid-agreement.mjs';
@@ -13,7 +15,7 @@ import {checkLivePavementAgreement} from './live-pavement-agreement.mjs';
 import {checkLivePavementAlternates} from './live-pavement-alternates.mjs';
 const origin='https://candidate.invalid';
 const publicPaths=new Set(['/api/version','/api/pavement','/api/chain-points','/api/nevada-roads','/api/snow','/api/lift-terrain','/api/storm-base','/api/storm-mid','/api/storm-brief']);
-const comparisons=[['checkpoints',checkLiveCheckpointAgreement,'checkpoint-source-agreement-verified'],['nevada',checkLiveNevadaAgreement,'nevada-listing-agreement-verified'],['nevadaSigns',checkLiveNevadaSignAgreement,'nevada-sign-listing-agreement-verified'],['nevadaWeather',checkLiveNevadaWeatherAgreement,'nevada-weather-listing-verified'],['snow',checkLiveSnowAgreement,'snow-listing-agreement-verified'],['operations',checkLiveOperationsAgreement,'operations-listing-agreement-verified'],['grid',checkLiveGridAgreement,'grid-source-agreement-verified'],['pavement',checkLivePavementAgreement,'pavement-coverage-verified'],['pavementAlternates',checkLivePavementAlternates,'alternate-listing-agreement-verified']];
+const comparisons=[['checkpoints',checkLiveCheckpointAgreement,'checkpoint-source-agreement-verified'],['nevada',checkLiveNevadaAgreement,'nevada-listing-agreement-verified'],['nevadaSigns',checkLiveNevadaSignAgreement,'nevada-sign-listing-agreement-verified'],['nevadaWeather',checkLiveNevadaWeatherAgreement,'nevada-weather-listing-verified'],['nevadaDirectRWIS',checkLiveDirectRWIS,'direct-rwis-agreement-verified'],['nevadaPatrol',({fetcher,origin,clock})=>checkLivePatrolAgreement({fetcher,base:origin,now:clock}),'patrol-listing-agreement-verified'],['snow',checkLiveSnowAgreement,'snow-listing-agreement-verified'],['operations',checkLiveOperationsAgreement,'operations-listing-agreement-verified'],['grid',checkLiveGridAgreement,'grid-source-agreement-verified'],['pavement',checkLivePavementAgreement,'pavement-coverage-verified'],['pavementAlternates',checkLivePavementAlternates,'alternate-listing-agreement-verified']];
 export function readOnlyCandidateFetcher(worker,sourceFetch=fetch){
  return async (url,options={})=>{
   const p=new URL(url);

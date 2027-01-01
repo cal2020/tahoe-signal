@@ -51,6 +51,12 @@ jobs:
       - name: Independently verify Nevada roadside weather inventory and unverified surface fields
         if: ${{ always() && github.event_name != 'pull_request' }}
         run: node scripts/live-nevada-weather-agreement.mjs
+      - name: Independently compare Nevada direct NDOT weather and surface field availability (not pavement verification)
+        if: ${{ always() && github.event_name != 'pull_request' }}
+        run: node scripts/live-nevada-rwis-agreement.mjs
+      - name: Independently compare Nevada Highway Patrol regional dispatch listing
+        if: ${{ always() && github.event_name != 'pull_request' }}
+        run: node scripts/live-nevada-patrol-agreement.mjs
       - name: Independently verify Nevada message signs and disputed directions
         if: ${{ always() && github.event_name != 'pull_request' }}
         run: node scripts/live-nevada-sign-agreement.mjs
