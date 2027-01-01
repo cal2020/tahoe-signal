@@ -91,7 +91,7 @@ test('an exact narrative rollback receives one bounded revalidation, preserving 
  await fetchMountainForecasts(reader,db,now);
  const calls=[];
  const result=await fetchMountainForecasts(async(url,revalidate)=>{
-  if(url===gridURL(p)){
+  if([gridURL(p),gridURL(p)+'?units=us'].includes(url)){
    calls.push({url,revalidate});
    if(calls.length===1)return {properties:{...grid(p).properties,updateTime:at(-2)}};
    const f=grid(p);f.properties.generatedAt=new Date(later).toISOString();f.properties.periods[0].startTime=at(-1);
@@ -99,11 +99,12 @@ test('an exact narrative rollback receives one bounded revalidation, preserving 
   }return reader(url);
  },db,later);
  const r=result.reports[0];
- assert.deepEqual(calls,[{url:gridURL(p),revalidate:true},{url:gridURL(p),revalidate:true}]);
+ assert.deepEqual(calls,[{url:gridURL(p),revalidate:true},{url:gridURL(p)+'?units=us',revalidate:true}]);
  assert.equal(r.forecastRead,'direct');assert.equal(r.issuedAt,at(-1));
  assert.equal(r.generatedAt,new Date(later).toISOString());
  assert.equal(r.periods[0].startTime,at(-1));
- assert.deepEqual(r.revalidation,{initialIssue:at(-2),returnedIssue:at(-1),recovered:true});
+ assert.deepEqual(r.revalidation,{source:gridURL(p)+'?units=us',reason:'rollback',initialIssue:at(-2),initialGeneratedAt:null,returnedIssue:at(-1),returnedGeneratedAt:new Date(later).toISOString(),recovered:true});
+ assert.equal(r.forecastReadSource,gridURL(p)+'?units=us');
  assert.equal(r.priorForecast,undefined);
 });
 test('failed, incorrect-grid, incomplete or still-older revalidation never publishes a current forecast',async()=>{
@@ -111,7 +112,7 @@ test('failed, incorrect-grid, incomplete or still-older revalidation never publi
  for(const bad of ['wrong','empty','older','transport','unidentified']){
   const db=database();await fetchMountainForecasts(reader,db,now);let calls=0;
   const result=await fetchMountainForecasts(async(url,refresh)=>{
-   if(url!==gridURL(p))return reader(url);
+   if(![gridURL(p),gridURL(p)+'?units=us'].includes(url))return reader(url);
    assert.equal(refresh,true);calls++;
    if(calls===1||bad==='older')return {properties:{...grid(p).properties,updateTime:at(-2)}};
    if(bad==='transport')throw Error('transport');
@@ -124,5 +125,28 @@ test('failed, incorrect-grid, incomplete or still-older revalidation never publi
   const r=result.reports[0];assert.equal(calls,2,bad);assert.equal(r.forecastRead,'older-issue-returned',bad);
   assert.equal(r.revalidation.recovered,false,bad);assert.equal(r.periods,undefined,bad);
   assert.equal(r.priorForecast.issuedAt,at(-1),bad);
+ }
+});
+
+test('documented US units representation preserves newer source generation and exact first period, even with same issue',async()=>{
+ const db=database(),p=points[0],t=now+hour,oldGenerated=at(-.2),newGenerated=at(1),calls=[];
+ const make=(generated,start)=>{const f=grid(p);f.properties.generatedAt=generated;f.properties.periods[0].startTime=start;return f};
+ const next=await fetchMountainForecasts(async(url,refresh)=>{
+  if(url===gridURL(p)||url===gridURL(p)+'?units=us'){
+   calls.push({url,refresh});return url.endsWith('?units=us')?make(newGenerated,at(.5)):make(oldGenerated,at(-.5));
+  }return reader(url);
+ },db,t);
+ const r=next.reports[0];
+ assert.equal(r.issuedAt,at(-1));assert.equal(r.generatedAt,newGenerated);assert.equal(r.forecastReadSource,gridURL(p)+'?units=us');assert.equal(r.periods[0].startTime,at(.5));assert.equal(r.revalidation.reason,'rolling-generation');assert.equal(r.revalidation.recovered,true);
+ assert.deepEqual(calls,[{url:gridURL(p),refresh:true},{url:gridURL(p)+'?units=us',refresh:true}]);
+ const h=page({now:at(1)});await h.settle();h.run('renderOutlook('+JSON.stringify(next)+')');const html=h.elements.get('resortOutlook').innerHTML;
+ assert.match(html,/forecast\?units=us" target="_blank"/);assert.match(html,/generated Jan 1, 12:30 AM PT/);
+ const subsequent=await fetchMountainForecasts(async(url)=>[gridURL(p),gridURL(p)+'?units=us'].includes(url)?make(oldGenerated,at(-.5)):reader(url),db,t+60000);
+ const prior=subsequent.reports[0];assert.equal(prior.forecastRead,'older-generation-returned');assert.equal(prior.periods,undefined);assert.equal(prior.priorForecast.generatedAt,newGenerated);assert.equal(prior.priorForecast.readSource,gridURL(p)+'?units=us');assert.equal(prior.priorForecast.periods[0].startTime,at(.5));
+});
+test('transport failure can recover from exact documented representation, but wrong-grid alternate cannot',async()=>{
+ const p=points[0];for(const wrong of [false,true]){
+  const x=await fetchMountainForecasts(async(url)=>{if(url===gridURL(p))throw Error('canonical failed');if(url===gridURL(p)+'?units=us'){const f=grid(p);if(wrong)f.properties.gridY=88;return f}return reader(url)},database(),now);
+  const r=x.reports[0];assert.equal(r.revalidation.reason,'transport');assert.equal(r.revalidation.recovered,!wrong);if(wrong){assert.equal(r.unavailable,true);assert.equal(r.periods,undefined)}else{assert.equal(r.forecastReadSource,gridURL(p)+'?units=us');assert.equal(r.issuedAt,at(-1))}
  }
 });

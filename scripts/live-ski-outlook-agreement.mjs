@@ -80,7 +80,7 @@ export function compareSkiOutlook(point,app,raw,checkedAt,feedAt){
 }
 export async function checkLiveSkiOutlook({origin='https://ridgepop.com',fetcher=fetch,clock=Date.now}={}){
  const bands={base:'storm-base',mid:'storm-mid',upper:'storm-brief'},points=Object.keys(bands).flatMap(forecastPoints),urls=[...new Set(points.map(p=>'https://api.weather.gov/gridpoints/'+p.office+'/'+p.x+','+p.y))];
- const read=async url=>{try{const r=await fetcher(url,{signal:AbortSignal.timeout(25000),headers:{Accept:'application/geo+json,application/json'}});return r.ok?await r.json():null}catch{return null}};
+ const read=async url=>{try{const r=await fetcher(url,{signal:AbortSignal.timeout(25000),headers:{Accept:'application/geo+json,application/json',...(new URL(url).hostname==='api.weather.gov'?{'User-Agent':'Ridgepop independent audit (https://ridgepop.com)','Cache-Control':'no-cache'}:{})}});return r.ok?await r.json():null}catch{return null}};
  const [feeds,raws]=await Promise.all([Promise.all(Object.values(bands).map(x=>read(origin+'/api/'+x))), (async()=>{const map=new Map();for(let i=0;i<urls.length;i+=4)await Promise.all(urls.slice(i,i+4).map(async url=>map.set(url,await read(url))));return map})()]);
  const checkedAt=clock(),appByBand=Object.fromEntries(Object.keys(bands).map((b,i)=>[b,feeds[i]]));
  const targets=points.map(p=>{
