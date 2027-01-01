@@ -35,7 +35,7 @@ test('two estimated arrival profiles retain common downstream warnings, independ
  assert.match(html,/fixed reference highways|Fixed reference highways/);assert.doesNotMatch(html,/recommended route|road cleared|safe to travel/i);
  a.run("passTripComparison.origin='South Lake Tahoe';laneView.data={retrievedAt:new Date(Date.now()).toISOString(),districts:[],rows:[{road:'SR-89',scope:'mountain',direction:'Northbound',from:'Emerald Bay',to:'Tahoe City',mainline:true,seasonal:true,status:'active',recordedAt:new Date(Date.now()).toISOString()}]}");
  const seasonal=a.run("westPassComparisonMarkup(Date.now())");
- assert.match(seasonal,/Seasonal closure/);assert.match(seasonal,/South Lake Tahoe → Emerald Bay → Tahoe City → Truckee/);
+ assert.match(seasonal,/Seasonal closure/);assert.match(seasonal,/South Lake Tahoe → Emerald Bay → Tahoe City → Olympic Valley → Truckee/);
 });
 test('removing only I-580 preserves US-50 and I-80 records, and a planned closure overlaps only the matching segment time',async()=>{
  const a=page({now:stamp});await a.settle();
