@@ -435,3 +435,25 @@ unresolved locations, lane/time records and departure-to-arrival order.
 The background departure gate remains conservative (corridor-group
 coverage); Nevada lacks precise, fresh coverage for many locations and
 is explicitly corridor context, not a complete leg-specific clearance.
+
+### Dec 31, 11:50 PM PT — Nevada trip evidence (C09/C10/C12/C14)
+
+Reproduced against the 11:49 PM PT public Ridgepop Nevada receipt: the
+directional trip detail omitted the still-listed 7:41 AM PT I-80 westbound
+Gold Ranch Rd closure with contradictory vehicle/lane wording because
+the individual event timestamp was stale. It showed only an incomplete
+incident feed. The specific earlier closure, last-update time, direction,
+contradiction and original 511 incident link are now retained as prior-only
+context even when it disappears from the current list or a refresh fails.
+They cannot establish an active blockage or reopening. The conservative
+departure-watch gate is unchanged. Earlier traffic events are separately
+collapsible; a known prior closure is surfaced in the direction-matched
+summary. For US-50/SR-28, official named junction ranges provably outside
+the selected trip are excluded; a town boundary or a range touching the
+selected junction stays visible as unverified rather than a definite
+closure extent. Other Nevada corridors remain corridor context pending
+exact geometry/coverage. No direction is inferred from a posting sign or
+an unscoped condition record. Tests cover stale/omitted/failed versus
+current closure, conflicting vehicle scope, opposite direction,
+known non-overlapping segments and unresolved boundary overlap. No new
+Nevada API key, fabricated freshness, or route-clearance assertion.

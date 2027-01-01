@@ -8335,24 +8335,76 @@ function stormUnscopedCheckpointNotice(points){
  const levels=[...new Set(points.map(p=>checkpointCode(p.status)).filter(code=>/^R-[123]$/.test(code)))];
  return (levels.length?levels.join(' / '):'Checkpoint notice')+' · direction unverified';
 }
+// Nevada's public condition list provides named ranges, not a current
+// closure extent or road geometry. Only compare the reviewed, ordered
+// SR-28 / US-50 junction inventory. Town endpoints that span several
+// named stretches remain bounds, not a guessed coordinate.
+const stormNvAnchorOrder={
+ 'SR-28':[['US-50','Spooner Junction'],['Secret Harbor Chain Up Area'],['Memorial Point Scenic Overlook'],['SR-431 (Mt. Rose Hwy)'],['Crystal Bay, Nevada','Crystal Bay']],
+ 'US-50':[['California border','South Lake Tahoe'],['Glenbrook, Nevada','Glenbrook Creek','Glenbrook'],['SR-28','Spooner Junction'],['Carson City line'],['Mile Marker CC-1'],['Mile Marker CC-6'],['US-395']]
+};
+function stormNvBounds(road,name){
+ const key=String(name||'').trim().toLowerCase(),anchors=stormNvAnchorOrder[road];
+ if(!anchors)return null;
+ // Incline Village is a town, not the SR-431 junction. Keep adjacent
+ // overlapping provider ranges uncertain, without assigning a precise stop.
+ if(road==='SR-28'&&key==='incline village')return [2,4];
+ if(road==='US-50'&&key==='carson city')return [3,6];
+ const n=anchors.findIndex(a=>a.some(v=>v.toLowerCase()===key));
+ return n<0?null:[n,n];
+}
+function stormNvTripScope(meta,value,isRange=false){
+ const road=meta.nv;
+ if(!stormNvAnchorOrder[road])return 'corridor';
+ const origin=stormNvBounds(road,meta.from),destination=stormNvBounds(road,meta.to);
+ const range=isRange?String(value||'').match(/^From (.+?) to (.+)$/i):null;
+ const a=stormNvBounds(road,range?range[1]:isRange?'':value),b=range?stormNvBounds(road,range[2]):a;
+ if(!origin||!destination||!a||!b)return 'unknown';
+ const routeLow=Math.min(origin[0],destination[0]),routeHigh=Math.max(origin[1],destination[1]);
+ const definiteLow=Math.min(origin[1],destination[1]),definiteHigh=Math.max(origin[0],destination[0]);
+ const low=Math.min(a[0],b[0]),high=Math.max(a[1],b[1]);
+ if(high<routeLow||low>routeHigh)return 'outside';
+ // Boundary-only contact does not prove that a restriction extends into
+ // the chosen drive. Preserve it as context, not a matched stretch.
+ if(low===routeHigh&&high>routeHigh||high===routeLow&&low<routeLow)return 'unknown';
+ return low>=definiteLow&&high<=definiteHigh?'within':'unknown';
+}
+function stormNvEarlierEvents(group,failed){
+ const already=new Set(nvUnverifiedPlans(group,failed).map(i=>i.id));
+ return nvPastEvents(group,failed).filter(i=>!already.has(i.id)&&(!i.observedAt||mapFresh(i.observedAt,1440))).sort((a,b)=>Number(!!(b.fullClosure||b.passageUnverified))-Number(!!(a.fullClosure||a.passageUnverified))||Date.parse(b.observedAt)-Date.parse(a.observedAt));
+}
+function stormNvEarlierLabel(i){
+ return (i.fullClosure?'Earlier closure listing':i.passageUnverified?'Earlier possible blockage':'Earlier traffic listing')+' · '+stormJourneyDirection[stormJourneyDirectionCode(i.direction)]+' · '+(i.location||'Location unverified')+' · '+(i.observedAt?dateTime(i.observedAt):'Update time unknown')+(i.vehicleScopeConflict?' · vehicle/lane scope disputed':i.laneConflict?' · lane scope disputed':'')+' · Current impact unknown';
+}
 function stormNevadaLeg(leg,direction){
  const meta=leg[4],road=meta.nv,dir=direction==='east'?leg[2]:leg[3],feed=supplementalState.nevada,g=feed?.data?.groups?.find(x=>x.route===road),failed=feed?.failed||!mapFresh(feed?.data?.retrievedAt,30);
  const matches=r=>['unknown','both',dir].includes(stormJourneyDirectionCode(r.direction));
  // A missing condition list does not invalidate separately timed traffic events or signs.
- const rows=(g?.segments||[]).filter(matches),segmentsFailed=failed||g?.unavailable;
+ const select=(items,location,isRange=false)=>(items||[]).filter(matches).map(r=>({...r,legScope:stormNvTripScope(meta,r[location],isRange)})).filter(r=>r.legScope!=='outside');
+ const rows=select(g?.segments,'segment',true),segmentsFailed=failed||g?.unavailable;
  const from=direction==='east'?meta.from:meta.to,to=direction==='east'?meta.to:meta.from;
- const scoped={...g,segments:rows,incidents:Array.isArray(g?.incidents)?g.incidents.filter(matches):undefined,previousIncidents:(g?.previousIncidents||[]).filter(matches)};
+ const scoped={...g,segments:rows,incidents:Array.isArray(g?.incidents)?select(g.incidents,'location'):undefined,previousIncidents:select(g?.previousIncidents,'location')};
  const events=nvActiveEvents(scoped,failed),plans=nvPlannedEvents(scoped,failed),unverifiedPlans=nvUnverifiedPlans(scoped,failed);
  // A sign reports its posting direction; unless the message explicitly states
  // the affected direction we cannot certify that only one direction is blocked.
  if(g?.signs)scoped.signs={...g.signs,rows:(g.signs.rows||[]).filter(s=>{const message=(s.phases||[]).join(' '),explicit=stormExplicitDirections(message);return explicit.length!==1||explicit[0]===dir})};
- const headline=nvForegroundHeadline(scoped,failed);
+ const earlier=stormNvEarlierEvents(scoped,failed),priorBlock=earlier.find(i=>i.fullClosure||i.passageUnverified);
+ // An uncertain town boundary or unknown location is still visible, but
+ // cannot turn into a confirmed closure of the selected section.
+ const matched={...scoped,segments:rows.filter(r=>r.legScope!=='unknown'),incidents:scoped.incidents?.filter(i=>i.legScope!=='unknown'),previousIncidents:scoped.previousIncidents.filter(i=>i.legScope!=='unknown')};
+ const headline=nvForegroundHeadline(matched,failed);
  const older=nvListingSummary(scoped,failed)||nvLastListed(scoped,segmentsFailed);
- const summary=[headline.label,older,'Passage unverified'].filter(Boolean).join(' · ');
- return '<details class="storm-trip-row"><summary><strong>'+esc(nvDisplay(road)+' · '+from+' → '+to)+'</strong> · '+esc(stormJourneyDirection[dir])+'<small style="display:block">'+esc(summary)+'</small></summary><p class="more">Official corridor listings; some segments may lie outside this selected leg. Check the exact location. Unknown direction is not an assertion about both directions. Roadside signs show their posting direction, not necessarily the direction of the restriction.</p>'+
- nvMissingStretchDetails(g)+(rows.length?rows.map(r=>'<p>'+esc(stormJourneyDirection[stormJourneyDirectionCode(r.direction)]+' · '+r.segment+' · '+nvRowText(r,segmentsFailed)+' · '+nvRowTime(r))+'</p>').join(''):'<p>No verified segment listing.</p>')+
- events.map(i=>'<p>'+esc((i.fullClosure?'Closure notice':i.vehicleOnly?'Vehicle restriction':'Incident notice')+' · '+stormJourneyDirection[stormJourneyDirectionCode(i.direction)]+' · '+i.location+' · '+(i.lanes||'')+' · '+dateTime(i.observedAt))+'</p>').join('')+
- plans.map(i=>'<p>'+esc(nvPlanLabel(i))+'</p>').join('')+unverifiedPlans.map(i=>'<p>'+esc(nvPlanLabel(i,true))+'</p>').join('')+(!nvIncidentCoverage(scoped,failed).complete?'<p>Incident coverage incomplete.</p>':'')+wxLink('https://www.nvroads.com/roadconditions','Nevada 511')+'</details>';
+ const scopeUnknown=[...rows,...events,...plans,...unverifiedPlans,...earlier].some(r=>r.legScope==='unknown');
+ const unverifiedHold=events.some(i=>i.legScope==='unknown'&&(i.fullClosure||i.passageUnverified))||rows.some(r=>r.legScope==='unknown'&&!segmentsFailed&&!nvStale(r)&&(nvClosed(r.status)||nvConstraint(r)==='Observe closure'));
+ const unverifiedChain=rows.some(r=>r.legScope==='unknown'&&!segmentsFailed&&!nvStale(r)&&(nvChains(r.status)||nvConstraint(r)==='Follow chain rules'));
+ const locationNote=r=>r.legScope==='unknown'?'Location relative to leg unverified · ':'';
+ const summary=[headline.label,unverifiedHold?'Possible blockage · location unverified':unverifiedChain?'Possible chain controls · location unverified':scopeUnknown?'Some locations unverified for this leg':'',older,priorBlock?locationNote(priorBlock)+stormNvEarlierLabel(priorBlock):'','Passage unverified'].filter(Boolean).join(' · ');
+ return '<details class="storm-trip-row"><summary><strong>'+esc(nvDisplay(road)+' · '+from+' → '+to)+'</strong> · '+esc(stormJourneyDirection[dir])+'<small style="display:block">'+esc(summary)+'</small></summary><p class="more">Official corridor listings; known non-overlapping SR-28 and US-50 stretches are excluded. Unresolved locations and other corridors are context only, not verified closure extents. Unknown direction is not an assertion about both directions. Roadside signs show their posting direction, not necessarily the direction of the restriction.</p>'+
+ nvMissingStretchDetails(g?{...g,missingStretches:(g.missingStretches||[]).filter(name=>stormNvTripScope(meta,name,true)!=='outside')}:g)+(rows.length?rows.map(r=>'<p>'+esc(locationNote(r)+stormJourneyDirection[stormJourneyDirectionCode(r.direction)]+' · '+r.segment+' · '+nvRowText(r,segmentsFailed)+' · '+nvRowTime(r))+'</p>').join(''):'<p>No verified segment listing.</p>')+
+ events.map(i=>'<p>'+esc(locationNote(i)+(i.fullClosure?'Closure notice':i.vehicleOnly?'Vehicle restriction':'Incident notice')+' · '+stormJourneyDirection[stormJourneyDirectionCode(i.direction)]+' · '+i.location+' · '+(i.lanes||'')+' · '+dateTime(i.observedAt)+(i.vehicleScopeConflict?' · Conflicting vehicle/lane reports; treat more restrictive listing as constraint.':i.laneConflict?' · Lane reports differ.':''))+'</p>').join('')+
+ plans.map(i=>'<p>'+esc(locationNote(i)+nvPlanLabel(i))+'</p>').join('')+unverifiedPlans.map(i=>'<p>'+esc(locationNote(i)+nvPlanLabel(i,true))+'</p>').join('')+(!nvIncidentCoverage(scoped,failed).complete?'<p>Incident coverage incomplete.</p>':'')+
+ (earlier.length?'<details><summary>Earlier traffic listings ('+earlier.length+') · current impact unknown</summary>'+earlier.map(i=>'<p>'+esc(locationNote(i)+stormNvEarlierLabel(i))+'<br>'+esc(nvEventText(i))+' · '+wxLink(/^https:\/\/www\.nvroads\.com\/map#[A-Za-z]+-\d+$/.test(i.source||'')?i.source:'https://www.nvroads.com/list/events/traffic','Nevada 511 incident')+'</p>').join('')+'</details>':'')+
+ wxLink('https://www.nvroads.com/roadconditions','Nevada 511')+'</details>';
 }
 function stormJourneyRoadMarkup(route,direction){
  if(!route?.legs||!['east','west'].includes(direction))return '<p>Choose two different supported locations.</p>';
