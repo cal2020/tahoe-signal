@@ -121,7 +121,10 @@ const returnWeatherPoints={
  '80':[['Reno',39.5296,-119.8138],['Truckee',39.3279,-120.1833],['Tahoe City',39.1677,-120.1452],['Kings Beach',39.2377,-120.0266],['Colfax',39.1007,-120.9533],['Auburn',38.8966,-121.0769],['Roseville',38.7521,-121.2880]],
  '50':[['Carson City',39.1638,-119.7674],['South Lake Tahoe',38.9399,-119.9772],['Meyers',38.8535,-120.0124],['Kyburz',38.7749,-120.2977],['Placerville',38.7296,-120.7985]],
  'valley':[['Sacramento',38.5816,-121.4944],['West Sacramento',38.5805,-121.5302],['Davis',38.5449,-121.7405],['Vacaville',38.3566,-121.9877],['Fairfield',38.2494,-122.0400],['Vallejo',38.1041,-122.2566]],
- 'lake':[['Emerald Bay',38.9541,-120.1104],['Crystal Bay',39.2269,-120.0022],['Incline Village',39.2510,-119.9729],['Spooner Junction',39.1050,-119.9030],['Washoe Valley',39.2500,-119.7980],['Olympic Valley',39.20212,-120.20086]]
+ 'lake':[['Emerald Bay',38.9541,-120.1104],['Crystal Bay',39.2269,-120.0022],['Incline Village',39.2510,-119.9729],['Spooner Junction',39.1050,-119.9030],['Washoe Valley',39.2500,-119.7980],['Olympic Valley',39.20212,-120.20086]],
+ // Public NDOT roadside references and existing Mt. Rose base forecast point.
+ // They establish NWS grid locations, not actual pavement or lodge access.
+ 'rose':[['South Reno',39.44975,-119.77658],['SR-431 Bulls Eye',39.33788,-119.86161],['Mt. Rose ski area',39.328,-119.885],['Mt. Rose Highway summit',39.31163,-119.89983]]
 };
 export async function fetchReturnWeather(fetchJSON,group,now=Date.now(),onlyName=null){
  const safe=async url=>{try{return await fetchJSON(url)}catch{return null}};
@@ -151,15 +154,16 @@ export async function fetchReturnWeather(fetchJSON,group,now=Date.now(),onlyName
 }
 
 // One independent corridor/pass check every third scheduled minute; both passes and all 18
-// city reference locations are attempted once in 60 minutes, plus six local Tahoe/Nevada reference points in independent slots. This is evidence
+// city reference locations are attempted once in 60 minutes, plus six local Tahoe/Nevada and four Mt. Rose reference points in independent slots. This is evidence
 // capture only: never a subscriber alert, road clearance or travel ETA.
 const returnSweepPrefix='return-weather-sweep:';
 const returnSweepTargets=[
  ...highwayPasses.map(p=>({group:'passes',id:p.road,name:p.name})),
  ...Object.entries(returnWeatherPoints).flatMap(([group,rows])=>rows.map(([name])=>({group,id:name,name})))
 ];
-const primaryReturnSweepTargets=returnSweepTargets.filter(t=>t.group!=='lake');
+const primaryReturnSweepTargets=returnSweepTargets.filter(t=>!['lake','rose'].includes(t.group));
 const localReturnSweepTargets=returnSweepTargets.filter(t=>t.group==='lake'&&t.id!=='Olympic Valley');
+const roseSweepTargets=returnSweepTargets.filter(t=>t.group==='rose');
 const olympicSweepTarget=returnSweepTargets.find(t=>t.group==='lake'&&t.id==='Olympic Valley');
 const returnSweepKey=t=>returnSweepPrefix+t.group+':'+t.id;
 const returnCompareFields=['temperatureF','forecast','wind','precipChance','gustMph','snowLevelFt','daylight','precipAmountIn'];
@@ -219,7 +223,7 @@ function compareReturnWeather(current,prior,now,evidence){
 export async function captureReturnWeatherSweep(db,fetchJSON,now=Date.now(),slot=now){
  const minute=Math.floor(slot/60000);
  if(!Number.isFinite(minute)||!db)return {state:'not-due'};
- const target=minute%3===1?primaryReturnSweepTargets[Math.floor(minute/3)%primaryReturnSweepTargets.length]:minute%12===2?localReturnSweepTargets[Math.floor(minute/12)%localReturnSweepTargets.length]:minute%60===5?olympicSweepTarget:null;
+ const target=minute%3===1?primaryReturnSweepTargets[Math.floor(minute/3)%primaryReturnSweepTargets.length]:minute%12===2?localReturnSweepTargets[Math.floor(minute/12)%localReturnSweepTargets.length]:minute%60===5?olympicSweepTarget:minute%15===0?roseSweepTargets[Math.floor(minute/15)%roseSweepTargets.length]:null;
  if(!target)return {state:'not-due'};
  const checkedAt=new Date(now).toISOString(),key=returnSweepKey(target);
  let row;

@@ -37,6 +37,9 @@ jobs:
       - name: Independently compare live NWS grid amounts and published windows
         if: ${{ always() && github.event_name != 'pull_request' }}
         run: node scripts/live-grid-agreement.mjs
+      - name: Independently compare Reno–Mt. Rose corridor NWS reference forecasts
+        if: ${{ always() && github.event_name != 'pull_request' }}
+        run: node scripts/live-rose-route-agreement.mjs
       - name: Compare exact built candidate with independent seven-day NWS grid and weather fields
         if: ${{ always() && github.event_name != 'pull_request' }}
         run: node scripts/check-candidate.mjs --forecast-only

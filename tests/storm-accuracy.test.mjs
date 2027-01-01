@@ -83,7 +83,7 @@ test('public rain watch rejects old imagery, expired watches and overlapping rep
 test('server and browser share every supported directed endpoint pair; arbitrary addresses cannot become watches',()=>{
  const p=page({now:stamp(now)});
  const front=plain(p.run('stormEndpointNames.flatMap(a=>stormEndpointNames.filter(b=>a!==b).map(b=>[a,b,stormPairRoute(a,b)]))'));
- assert.equal(front.length,24*23);
+ assert.equal(front.length,28*27);
  for(const [a,b,selection] of front){
   assert.deepEqual(selection,plain(stormPairRoute(a,b)));
   if(!selection.route.pair)continue;
@@ -365,4 +365,16 @@ test('explicit NWS access denial does not trigger a focused reread or erase a pr
   assert.equal(reads,1);assert.equal(r.focusedRecheck,undefined);assert.equal(r.verificationState,'source-unavailable');
   assert.equal((await readStormForecastSkill(db,now+5*hour)).leads.find(x=>x.lead===1).matched,1);
  }
+});
+
+test('W04 Mt. Rose watch needs both exact directions and every forecast point; a missing SR-431 receipt cannot trigger an improvement',()=>{
+ const w=normalizeStormTripWatch({route:'pair:Reno|Mt. Rose ski area',direction:'east',duration:55,horizon:6,expires:now+6*hour},now);
+ const route=stormWatchRoute(w.route,w.direction);
+ const points=route.names.map(name=>({...forecast(now)[0],name}));
+ assert.equal(stormTripSnapshot(w,{'storm-trip':{points:points.slice(0,-1)},roads:[]},now),null);
+ const direct=road=>({road,observed:stamp(now),status:'report',nvTripCheck:{incidentsAt:stamp(now),oldestPoint:stamp(now),directions:['south','north','east','west']}});
+ const snapshot=stormTripSnapshot(w,{'storm-trip':{points},roads:[direct('nv:I-580')]},now);
+ assert.ok(snapshot);assert.equal(snapshot.roadsVerified,false);
+ assert.equal(stormRoadsVerified(route,w.direction,[direct('nv:I-580'),{...direct('nv:SR-431'),nvTripCheck:{incidentsAt:stamp(now),oldestPoint:stamp(now),directions:['east']}}],now),false);
+ assert.equal(stormRoadsVerified(route,w.direction,[direct('nv:I-580'),direct('nv:SR-431')],now),true); // controlled complete-report fixture only
 });

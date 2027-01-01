@@ -9102,7 +9102,7 @@ async function loadStormBrief(force=false){
 }
 const passPlan={hours:{},departure:{'80':{origin:'Reno',minutes:''},'50':{origin:'Carson City',minutes:''}},checked:0,data:null,busy:false};
 const corridorPlan={group:'valley',hour:null,checked:{},data:{},busy:{}};
-const corridorLabels={'80':'I-80 · Reno, North Lake & Roseville','50':'US-50 · Carson City, South Lake & Placerville',valley:'Sacramento to Vallejo',lake:'Tahoe shore & Washoe Valley'};
+const corridorLabels={'80':'I-80 · Reno, North Lake & Roseville','50':'US-50 · Carson City, South Lake & Placerville',valley:'Sacramento to Vallejo',lake:'Tahoe shore & Washoe Valley',rose:'SR-431 · South Reno & Mt. Rose'};
 function returnWeatherReceipt(row){
  if(!row||row.state==='missing')return '<small style="display:block">Scheduled weather check not yet verified.</small>';
  const fresh=mapFresh(row.checkedAt,65)&&row.state!=='stale';
@@ -9366,7 +9366,13 @@ Object.assign(stormRouteLocations,{
  'Crystal Bay':{coords:[39.2269,-120.0022],group:'lake'},
  'Incline Village':{coords:[39.2510,-119.9729],group:'lake'},
  'Spooner Junction':{coords:[39.1050,-119.9030],group:'lake'},
- 'Washoe Valley':{coords:[39.2500,-119.7980],group:'lake'}
+ 'Washoe Valley':{coords:[39.2500,-119.7980],group:'lake'},
+ // Fixed weather references, not the precise junction or parking lot.
+ // NDOT RWIS station IDs 46, 44 and 227; resort base forecast reference.
+ 'South Reno':{coords:[39.44975,-119.77658],group:'rose'},
+ 'SR-431 Bulls Eye':{coords:[39.33788,-119.86161],group:'rose'},
+ 'Mt. Rose ski area':{coords:[39.328,-119.885],group:'rose'},
+ 'Mt. Rose Highway summit':{coords:[39.31163,-119.89983],group:'rose'}
 });
 // [route, scope, forward direction, reverse direction, names, approximate weights]
 const stormRouteCorridors=[
@@ -9384,7 +9390,8 @@ const stormRouteCorridors=[
  ['28','lake28','east','west',['Kings Beach','Crystal Bay'],[5]],
  ['nv','NV-28','east','west',['Crystal Bay','Incline Village'],[9],'SR-28'],
  ['nv','NV-28','south','north',['Incline Village','Spooner Junction'],[22],'SR-28'],
- ['nv','I-580','south','north',['Reno','Washoe Valley','Carson City'],[26,18],'I-580']
+ ['nv','I-580','south','north',['Reno','South Reno','Washoe Valley','Carson City'],[13,13,18],'I-580'],
+ ['nv','SR-431','west','east',['South Reno','SR-431 Bulls Eye','Mt. Rose ski area','Mt. Rose Highway summit','Incline Village'],[20,10,7,15],'SR-431']
 ];
 // A separate explicit east-shore reference, not a replacement for the
 // user's chosen west-shore route. It retains each state and direction's
@@ -9432,7 +9439,7 @@ function stormPairRoute(origin,destination){
  const pass=names.includes('Donner Summit')?'80':names.includes('Echo Summit')?'50':null;
  return {route:{pair:true,label:destination,names,coords,fractions,legs,pass,groups:[...new Set(names.map(n=>stormRouteLocations[n].group).filter(g=>g!=='passes'))],passes:names.filter(n=>n==='Donner Summit'||n==='Echo Summit')},direction:'east'};
 }
-const stormEndpointNames=['Vallejo','Fairfield','Vacaville','Davis','West Sacramento','Sacramento','Roseville','Auburn','Colfax','Truckee','Olympic Valley','Tahoe City','Kings Beach','Crystal Bay','Incline Village','Spooner Junction','Emerald Bay','South Lake Tahoe','Meyers','Kyburz','Placerville','Reno','Washoe Valley','Carson City'];
+const stormEndpointNames=['Vallejo','Fairfield','Vacaville','Davis','West Sacramento','Sacramento','Roseville','Auburn','Colfax','Truckee','Olympic Valley','Tahoe City','Kings Beach','Crystal Bay','Incline Village','Spooner Junction','Emerald Bay','South Lake Tahoe','Meyers','Kyburz','Placerville','Reno','South Reno','SR-431 Bulls Eye','Mt. Rose ski area','Mt. Rose Highway summit','Washoe Valley','Carson City'];
 let stormPairMode=false;
 function stormSelection(){
  if(stormPairMode)return stormPairRoute(tsq('#stormOrigin')?.value,tsq('#stormDestination')?.value)||{route:null,direction:'east'};
@@ -9831,6 +9838,10 @@ function stormNvBounds(road,name){
 }
 function stormNvTripScope(meta,value,isRange=false){
  const road=meta.nv;
+ // The Mt. Rose highway points are forecast references rather than
+ // exact 511 range endpoints. An applicable-direction report is useful
+ // context, but a corridor notice cannot establish the selected leg.
+ if(road==='SR-431'||road==='I-580'&&(meta.from==='South Reno'||meta.to==='South Reno'))return 'unknown';
  if(!stormNvAnchorOrder[road])return 'corridor';
  const origin=stormNvBounds(road,meta.from),destination=stormNvBounds(road,meta.to);
  const range=isRange?String(value||'').match(/^From (.+?) to (.+)$/i):null;
@@ -9880,7 +9891,7 @@ function stormNevadaLeg(leg,direction){
  events.map(i=>'<p>'+esc(locationNote(i)+(i.fullClosure?'Closure notice':i.vehicleOnly?'Vehicle restriction':'Incident notice')+' · '+stormJourneyDirection[stormJourneyDirectionCode(i.direction)]+' · '+i.location+' · '+(i.lanes||'')+' · '+dateTime(i.observedAt)+(i.vehicleScopeConflict?' · Conflicting vehicle/lane reports; treat more restrictive listing as constraint.':i.laneConflict?' · Lane reports differ.':''))+'</p>').join('')+
  plans.map(i=>'<p>'+esc(locationNote(i)+nvPlanLabel(i))+'</p>').join('')+unverifiedPlans.map(i=>'<p>'+esc(locationNote(i)+nvPlanLabel(i,true))+'</p>').join('')+(!nvIncidentCoverage(scoped,failed).complete?'<p>Incident coverage incomplete.</p>':'')+
  (earlier.length?'<details><summary>Earlier traffic listings ('+earlier.length+') · current impact unknown</summary>'+earlier.map(i=>'<p>'+esc(locationNote(i)+stormNvEarlierLabel(i))+'<br>'+esc(nvEventText(i))+' · '+wxLink(/^https:\/\/www\.nvroads\.com\/map#[A-Za-z]+-\d+$/.test(i.source||'')?i.source:'https://www.nvroads.com/list/events/traffic','Nevada 511 incident')+'</p>').join('')+'</details>':'')+
- stormVehicleRulesMarkup('NV',stormNvVehicleRecords(rows,segmentsFailed,headline.signNotice))+wxLink('https://www.nvroads.com/roadconditions','Nevada 511')+'</details>';
+ stormVehicleRulesMarkup('NV',stormNvVehicleRecords(rows,segmentsFailed,headline.signNotice))+'<div class="op-actions"><button class="btn light" type="button" data-nv-camera-route="'+esc(road)+'">Highway camera directory</button>'+wxLink('https://www.nvroads.com/roadconditions','Nevada 511')+'</div></details>';
 }
 function stormJourneyRoadMarkup(route,direction){
  if(!route?.legs||!['east','west'].includes(direction))return '<p>Choose two different supported locations.</p>';
@@ -9940,7 +9951,7 @@ function drawStormDirectionRoads(){
  const selected=tsq('#stormRoute')?.value,{route,direction:dir}=stormSelection();
  const picks=tsq('#stormJourneys');
  if(picks)replaceLiveMarkup(picks,['north','south'].flatMap(k=>['east','west'].map(d=>'<button type="button" class="btn light" data-storm-journey="'+k+'" data-journey-direction="'+d+'" aria-pressed="'+String(route===stormRoutes[k]&&d===dir)+'"><strong>'+esc(stormTravelLabel(stormRoutes[k],d))+'</strong><small>'+esc(stormJourneyHeadline(stormRoutes[k],d))+'</small></button>')).join(''));
- replaceLiveMarkup(el,(route?.pair?'<p><strong>Reference route</strong> · '+esc(route.names.join(' → '))+'</p><p class="more">Fixed monitored road network; no automatic closure detours. Enter your actual drive estimate.</p>'+(route.names.includes('Olympic Valley')?'<p class="more">Olympic Valley is the SR-89 junction-area reference. The local resort access road and lodge arrival are not verified by this route.</p>':''):'')+stormJourneyRoadMarkup(route,dir)+stormEastShoreComparison(route,dir));
+ replaceLiveMarkup(el,(route?.pair?'<p><strong>Reference route</strong> · '+esc(route.names.join(' → '))+'</p><p class="more">Fixed monitored road network; no automatic closure detours. Enter your actual drive estimate.</p>'+(route.names.includes('Olympic Valley')?'<p class="more">Olympic Valley is the SR-89 junction-area reference. The local resort access road and lodge arrival are not verified by this route.</p>':'')+(route.names.includes('Mt. Rose ski area')?'<p class="more">Mt. Rose ski area is the existing base forecast reference. South Reno, Bulls Eye and the highway summit are NDOT roadside reference points; exact junction, lodge arrival, ice and parking are not verified by this route. <a class="textlink" href="https://skirose.com/mountain-information/" target="_blank" rel="noopener">Resort directions</a>.</p>':''):'')+stormJourneyRoadMarkup(route,dir)+stormEastShoreComparison(route,dir));
 }
 function stormWindowGroups(rows,step=30*stormMinute){
  const groups=[];
@@ -10424,8 +10435,8 @@ function returnValleyMarkup(){
 // a route is closed: the user must choose a different confirmed itinerary.
 const passTripComparison={origin:'Reno',departure:null,minutes:{'80':'','50':''}};
 const westPassRoutes={
- 'Reno':{'80':['Reno','Truckee'],'50':['Reno','Washoe Valley','Carson City','Spooner Junction','South Lake Tahoe','Meyers']},
- 'Carson City':{'80':['Carson City','Washoe Valley','Reno','Truckee'],'50':['Carson City','Spooner Junction','South Lake Tahoe','Meyers']},
+ 'Reno':{'80':['Reno','Truckee'],'50':['Reno','South Reno','Washoe Valley','Carson City','Spooner Junction','South Lake Tahoe','Meyers']},
+ 'Carson City':{'80':['Carson City','Washoe Valley','South Reno','Reno','Truckee'],'50':['Carson City','Spooner Junction','South Lake Tahoe','Meyers']},
  'Truckee':{'80':['Truckee'],'50':['Truckee','Olympic Valley','Tahoe City','Emerald Bay','South Lake Tahoe','Meyers']},
  'Tahoe City':{'80':['Tahoe City','Olympic Valley','Truckee'],'50':['Tahoe City','Emerald Bay','South Lake Tahoe','Meyers']},
  'South Lake Tahoe':{'80':['South Lake Tahoe','Emerald Bay','Tahoe City','Olympic Valley','Truckee'],'50':['South Lake Tahoe','Meyers']},
