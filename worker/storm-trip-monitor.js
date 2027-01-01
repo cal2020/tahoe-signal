@@ -19,7 +19,13 @@ Object.assign(stormRouteLocations,{
  'Crystal Bay':{coords:[39.2269,-120.0022],group:'lake'},
  'Incline Village':{coords:[39.2510,-119.9729],group:'lake'},
  'Spooner Junction':{coords:[39.1050,-119.9030],group:'lake'},
- 'Washoe Valley':{coords:[39.2500,-119.7980],group:'lake'}
+ 'Washoe Valley':{coords:[39.2500,-119.7980],group:'lake'},
+ // Fixed weather references, not the precise junction or parking lot.
+ // NDOT RWIS station IDs 46, 44 and 227; resort base forecast reference.
+ 'South Reno':{coords:[39.44975,-119.77658],group:'rose'},
+ 'SR-431 Bulls Eye':{coords:[39.33788,-119.86161],group:'rose'},
+ 'Mt. Rose ski area':{coords:[39.328,-119.885],group:'rose'},
+ 'Mt. Rose Highway summit':{coords:[39.31163,-119.89983],group:'rose'}
 });
 // [route, scope, forward direction, reverse direction, names, approximate weights]
 const stormRouteCorridors=[
@@ -37,7 +43,8 @@ const stormRouteCorridors=[
  ['28','lake28','east','west',['Kings Beach','Crystal Bay'],[5]],
  ['nv','NV-28','east','west',['Crystal Bay','Incline Village'],[9],'SR-28'],
  ['nv','NV-28','south','north',['Incline Village','Spooner Junction'],[22],'SR-28'],
- ['nv','I-580','south','north',['Reno','Washoe Valley','Carson City'],[26,18],'I-580']
+ ['nv','I-580','south','north',['Reno','South Reno','Washoe Valley','Carson City'],[13,13,18],'I-580'],
+ ['nv','SR-431','west','east',['South Reno','SR-431 Bulls Eye','Mt. Rose ski area','Mt. Rose Highway summit','Incline Village'],[20,10,7,15],'SR-431']
 ];
 function stormPairRoute(origin,destination){
  if(origin===destination||!Object.hasOwn(stormRouteLocations,origin)||!Object.hasOwn(stormRouteLocations,destination))return null;
@@ -65,7 +72,7 @@ function stormPairRoute(origin,destination){
  const pass=names.includes('Donner Summit')?'80':names.includes('Echo Summit')?'50':null;
  return {route:{pair:true,label:destination,names,coords,fractions,legs,pass,groups:[...new Set(names.map(n=>stormRouteLocations[n].group).filter(g=>g!=='passes'))],passes:names.filter(n=>n==='Donner Summit'||n==='Echo Summit')},direction:'east'};
 }
-const stormEndpointNames=['Vallejo','Fairfield','Vacaville','Davis','West Sacramento','Sacramento','Roseville','Auburn','Colfax','Truckee','Olympic Valley','Tahoe City','Kings Beach','Crystal Bay','Incline Village','Spooner Junction','Emerald Bay','South Lake Tahoe','Meyers','Kyburz','Placerville','Reno','Washoe Valley','Carson City'];
+const stormEndpointNames=['Vallejo','Fairfield','Vacaville','Davis','West Sacramento','Sacramento','Roseville','Auburn','Colfax','Truckee','Olympic Valley','Tahoe City','Kings Beach','Crystal Bay','Incline Village','Spooner Junction','Emerald Bay','South Lake Tahoe','Meyers','Kyburz','Placerville','Reno','South Reno','SR-431 Bulls Eye','Mt. Rose ski area','Mt. Rose Highway summit','Washoe Valley','Carson City'];
 function stormWatchRoute(key,direction){
  if(Object.hasOwn(stormRoutes,key))return stormRoutes[key];
  const match=typeof key==='string'&&key.match(/^pair:([^|]+)\|([^|]+)$/);

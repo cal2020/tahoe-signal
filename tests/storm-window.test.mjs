@@ -224,8 +224,8 @@ test('all selectable start and destination pairs support both directions and ret
   return {count:names.length,fail,local,reverse,shore,short:short.passTiming,road:stormJourneyRoadMarkup(local.route,local.direction)};
  })()`));
  assert.ok(result.count>=20);assert.deepEqual(result.fail,[]);
- assert.deepEqual(result.local.route.names,['Reno','Washoe Valley','Carson City']);
- assert.deepEqual(result.reverse.route.names,['Carson City','Washoe Valley','Reno']);
+ assert.deepEqual(result.local.route.names,['Reno','South Reno','Washoe Valley','Carson City']);
+ assert.deepEqual(result.reverse.route.names,['Carson City','Washoe Valley','South Reno','Reno']);
  assert.equal(result.local.route.legs[0][2],'south');assert.equal(result.reverse.route.legs[0][2],'north');
  assert.deepEqual(result.shore.route.names,['Kings Beach','Crystal Bay','Incline Village']);
  assert.deepEqual(result.shore.route.legs.map(l=>l[0]),['28','nv']);
@@ -476,4 +476,38 @@ test('Nevada selected US-50 and SR-28 stretches use official named bounds and re
   assert.match(html,/Location relative to leg unverified · Direction not stated · From Memorial Point Scenic Overlook/);
   assert.match(html,/Passage unverified/);
  }
+});
+
+test('W04 Mt. Rose road-weather route has actual chosen endpoints, directional road notices, exact user-entered timing and no inferred clearance',()=>{
+ const p=page({now:new Date(now).toISOString()});
+ const r=plain(p.run(`(()=>{
+  const issued=new Date(Date.now()).toISOString(),departure=Date.now()+3600000;
+  const stamp=new Date(Date.now()).toISOString();
+  const hours=Array.from({length:9},(_,i)=>({start:Date.now()-1800000+i*3600000,end:Date.now()-1800000+(i+1)*3600000,precipChance:10,temperatureF:48,gustMph:15,daylight:true,forecast:'Cloudy'}));
+  const f=stormPairRoute('Reno','Mt. Rose ski area'),b=stormPairRoute('Mt. Rose ski area','Reno'),west=stormPairRoute('Incline Village','Mt. Rose ski area');
+  const rows=f.route.names.map(name=>({name,issuedAt:issued,gridIssuedAt:issued,hours,warnings:[],incomplete:false}));
+  const screen=stormRouteScreen(f.route,rows,departure,55,f.direction);
+  const missing=stormRouteScreen(f.route,rows.slice(0,-1),departure,55,f.direction);
+  supplementalState.nevada={data:{retrievedAt:stamp,groups:[{route:'SR-431',segments:[
+   {segment:'From Mt. Rose (Mile Marker 10) to Old Mt. Rose Hwy',direction:'West',status:'Road Closed',observedAt:stamp},
+   {segment:'From Sunridge Dr to Douglas Fir Dr',direction:'East',status:'Chains Required',observedAt:stamp}],incidents:[]}]}};
+  return {f,b,west,screen,missing,forward:stormJourneyRoadMarkup(f.route,f.direction),back:stormJourneyRoadMarkup(b.route,b.direction)};
+ })()`));
+ assert.deepEqual(r.f.route.names,['Reno','South Reno','SR-431 Bulls Eye','Mt. Rose ski area']);
+ assert.deepEqual(r.b.route.names,[...r.f.route.names].reverse());
+ assert.deepEqual(r.f.route.legs.map(l=>[l[4].nv,l[2]]),[['I-580','south'],['SR-431','west']]);
+ assert.deepEqual(r.b.route.legs.map(l=>[l[4].nv,l[2]]),[['SR-431','east'],['I-580','north']]);
+ assert.deepEqual(r.west.route.names,['Incline Village','Mt. Rose Highway summit','Mt. Rose ski area']);
+ assert.deepEqual(r.west.route.groups,['lake','rose']);
+ assert.equal(r.screen.rows[0].at,r.screen.departure);
+ assert.equal(r.screen.rows.at(-1).at-r.screen.departure,55*minute);
+ assert.equal(r.screen.state,'lower');assert.equal(r.missing.state,'unknown');
+ assert.equal(r.screen.passTiming.kind,'not-applicable'); // No Donner or Echo crossing.
+ assert.match(r.forward,/Possible blockage · location unverified/);
+ assert.match(r.forward,/Location relative to leg unverified/);
+ assert.doesNotMatch(r.forward,/Sunridge Dr to Douglas Fir Dr/);
+ assert.match(r.back,/Sunridge Dr to Douglas Fir Dr/);
+ assert.doesNotMatch(r.back,/Mt\. Rose \(Mile Marker 10\) to Old Mt\. Rose Hwy/);
+ assert.match(r.forward,/Passage unverified/);assert.match(r.back,/Passage unverified/);
+ assert.match(r.forward,/data-nv-camera-route="SR-431"/);assert.match(r.back,/data-nv-camera-route="I-580"/);
 });
