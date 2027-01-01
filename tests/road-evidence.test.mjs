@@ -1109,3 +1109,38 @@ test('Nevada cooldown limits parallel requests and honors longer concurrent prov
  assert.equal(cooldown.blocked().retryAt,new Date(clock+21600000).toISOString());
  clock=Date.parse(cooldown.blocked().retryAt);assert.equal(cooldown.blocked(),null);
 });
+
+test('pavement cards put current observations ahead of unknown stations and source details',async()=>{
+ const p=page({now:'2027-01-01T17:00:00Z'});await p.settle();
+ const retrievedAt='2027-01-01T16:59:00Z',observedAt='2027-01-01T16:56:00Z';
+ const data={retrievedAt,points:[
+  {key:'older',name:'Old station',direction:'Westbound',observedAt:'2027-01-01T15:00:00Z',conditions:['Ice'],surfaceF:[25]},
+  {key:'current',name:'Current station',direction:'Eastbound',observedAt,conditions:['Wet'],surfaceF:[34.9],airF:33,precipitation:'Rain'},
+  {key:'missing',name:'Missing station',direction:'Eastbound',unavailable:true,reason:'sensor error',previous:{observedAt:'2027-01-01T16:00:00Z',conditions:['Snow'],surfaceF:[29]}}
+ ],directInventory:{listed:2,expected:3,expectedListed:2,unavailableDistricts:[10]}};
+ const render=(d,f=false)=>{p.run('geoMap.pavement='+JSON.stringify(d)+';geoMap.pavementFailed='+f+';geoMap.pavementPending=false;renderPavementEvidence()');return p.elements.get('pavementEvidence').innerHTML};
+ const markup=render(data),current=markup.split('<details id="pavementSurfaceReadings">')[0],details=markup.slice(current.length);
+ assert.match(current,/<strong>1 \/ 3<\/strong><span>Stations with current usable pavement readings/);
+ assert.match(current,/<strong>2 \/ 3<\/strong><span>Stations with unknown surface conditions/);
+ assert.match(current,/Current station.*Reported direction: Eastbound · Wet · 34\.9°F surface/);
+ assert.match(current,/Roadside weather · Air 33°F · Rain/);
+ assert.match(current,/Observation .*8:56/);
+ assert.doesNotMatch(current,/Old station|Missing station|25°F|29°F/);
+ assert.match(details,/Old station.*Surface unknown · expired/);
+ assert.doesNotMatch(details,/25°F/);
+ assert.match(details,/Missing station.*Last saved measurement · historical only · Snow · 29°F/);
+ assert.match(details,/Station inventory and source coverage.*2 distinct stations returned/);
+ const failed=render(data,true),front=failed.split('<details id="pavementSurfaceReadings">')[0];
+ assert.match(front,/Latest pavement check failed/);
+ assert.match(front,/<strong>0 \/ 3<\/strong>/);
+ assert.match(front,/<strong>3 \/ 3<\/strong>/);
+ assert.doesNotMatch(failed,/34\.9°F|Air 33°F|Current readings at reported locations/);
+ assert.match(failed,/Current station.*Surface unknown · refresh failed/);
+});
+test('pavement has its own Road surface section and does not turn an empty feed into a clear road',async()=>{
+ const p=page({now:'2027-01-01T17:00:00Z'});await p.settle();
+ p.run('geoMap.pavement={retrievedAt:"2027-01-01T16:59:00Z",points:[]};geoMap.pavementPending=false;geoMap.pavementFailed=false;renderPavementEvidence()');
+ const markup=p.elements.get('pavementEvidence').innerHTML;
+ assert.match(markup,/No verified pavement observations available/);
+ assert.doesNotMatch(markup,/0 \/ 0|Current readings at reported locations|All listed stations/);
+});
