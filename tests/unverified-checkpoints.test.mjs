@@ -50,3 +50,40 @@ test('the page and the worker compare road reports with the same code',()=>{
  const cut=(s,to)=>s.slice(s.indexOf('// Caltrans adds, drops and rephrases'),s.indexOf(to)).trim(),html=readFileSync('app.html','utf8'),worker=readFileSync('worker/road-scope.js','utf8');
  const ours=cut(html,'// Reconcile checkpoint observations');assert.ok(ours.length>500);assert.equal(ours,cut(worker,'export function pacificStamp').replace('export function','function'));
 });
+
+test('checkpoint detail separates fresh directional listings, older controls, and bulletin-only restrictions without claiming clearance',async()=>{
+ const p=page({now,roads:['80','50','88','89','267','28'].map(id=>road(id,id==='88'?'Chains are required from Dew Drop to Kirkwood':clear))});await p.settle();
+ const data=checkpoints(now,[
+  {id:'current-east',route:'I-80',name:'Donner Summit',direction:'East',status:'R-2',description:'Passenger chain control',issueTime:{statusDate:'2026-12-26',statusTime:'12:35:00'}},
+  {id:'closure',route:'I-80',name:'Colfax',direction:'West',status:'ROAD CLOSED',description:'Closed at point',issueTime:{statusDate:'2026-12-26',statusTime:'12:37:00'}},
+  {id:'older',route:'I-80',name:'Truckee',direction:'East',status:'HT',recordTime:{recordDate:'2026-12-26',recordTime:'11:00:00'}},
+  {id:'truck',route:'US-50',name:'Echo Summit',direction:'West',status:'TS'},
+  {id:'clock',route:'SR-267',name:'Brockway Summit',direction:'North',status:'R-1',recordTime:{recordDate:'2026-12-26',recordTime:'12:33:00'},issueTime:{statusDate:'2026-12-26',statusTime:'12:36:00'}},
+  {id:'unknown',route:'SR-28',name:'Kings Beach',status:'X-9'},
+  {id:'excluded',route:'SR-89',name:'Hobart Mills',direction:'North',status:'R-3'},
+  {id:'included',route:'SR-89',name:'Prosser Dam Road',direction:'South',status:'R-1M'},
+  {id:'cleared',route:'I-80',name:'Floriston',direction:'West',status:'R-0'}
+ ]);
+ data.districts[1]={district:10,unavailable:true};
+ const render=(data,failed=false)=>{p.run('renderSupplemental("chains",'+JSON.stringify(data)+',tsq("#chainPoints"),'+failed+')');return p.elements.get('chainPoints').innerHTML};
+ const markup=render(data),i80=markup.split('data-refresh-anchor="ca-points-I-80"')[1].split('data-refresh-anchor="ca-points-US-50"')[0],fresh=i80.split('<details id="chainPrior-I-80">')[0],prior=i80.slice(fresh.length);
+ assert.match(markup,/District 10: unavailable/);
+ assert.match(markup,/not a continuous road report/);assert.match(markup,/later highway bulletin may differ/);
+ assert.match(fresh,/2 fresh non-clear point reports/);assert.match(fresh,/1 unverified listing/);
+ assert.match(fresh,/West<\/span><h4>Colfax<\/h4><p class="chain-point-status">RC · Road closed/);
+ assert.ok(fresh.indexOf('Colfax')<fresh.indexOf('Donner Summit'));
+ assert.match(fresh,/East<\/span><h4>Donner Summit<\/h4><p class="chain-point-status">R-2/);
+ assert.match(fresh,/Passenger chain control/);assert.match(fresh,/Data record: Dec 26, 12:38 PM PT/);
+ assert.match(fresh,/Status changed: Dec 26, 12:35 PM PT/);assert.doesNotMatch(fresh,/Truckee|Floriston/);
+ assert.match(prior,/Truckee.*Current status unverified · last listed HT · Traffic held/);
+ assert.match(markup,/TS · All trucks must stop for chain screening/);
+ assert.match(markup,/Status changed: Dec 26, 12:36 PM PT · conflicts with data record; transition unverified/);
+ assert.match(markup,/Direction not supplied.*Kings Beach.*Current status unverified · last listed X-9/);
+ assert.match(markup,/Prosser Dam Road.*R-1M/);assert.doesNotMatch(markup,/Hobart Mills/);
+ assert.match(markup,/No non-clear point supplied. This does not verify an unrestricted highway/);
+ assert.match(markup,/The Caltrans corridor report lists chain controls here/);
+ const stale=render(data,true);
+ assert.match(stale,/Refresh failed · previous observations only/);assert.match(stale,/Current response unverified/);
+ assert.doesNotMatch(stale,/class="chain-point chain-point-fresh/);
+ assert.match(stale,/Colfax.*Current status unverified · last listed RC · Road closed/);
+});
