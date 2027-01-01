@@ -55,7 +55,9 @@ function alertsMatch(app,source,now){
 export function compareRoseReference(point,app,metadata,hourly,grid,alerts,now){
  const [name,lat,lon]=point,p=metadata?.properties,h=hourly?.properties,g=grid?.properties;
  const id=p&&[p.gridId,p.gridX+','+p.gridY].join('/');
- const result={name,grid:id??null,state:'unverified',hourlyMatched:0,knownFields:0,unknownFields:0,alertsMatched:false};
+ const issueRelation=(appAt,sourceAt)=>!finite(Date.parse(appAt))||!finite(Date.parse(sourceAt))?'clock-unverified':same(appAt,sourceAt)?'same':Date.parse(appAt)<Date.parse(sourceAt)?'app-older':'independent-source-older';
+ const result={name,grid:id??null,state:'unverified',hourlyMatched:0,knownFields:0,unknownFields:0,alertsMatched:false,
+  issues:{hourly:{appAt:app?.issuedAt??null,sourceAt:h?.updateTime??null,relation:issueRelation(app?.issuedAt,h?.updateTime)},grid:{appAt:app?.gridIssuedAt??null,sourceAt:g?.updateTime??null,relation:issueRelation(app?.gridIssuedAt,g?.updateTime)}}};
  if(!app||!p||!h||!g)return {...result,state:'source-unavailable'};
  if(app.name!==name||app.lat!==lat||app.lon!==lon||app.gridId!==id||p.gridId!=='REV'||g.gridId!==p.gridId||g.gridX!==p.gridX||g.gridY!==p.gridY)return {...result,state:'grid-mismatch'};
  if(!same(app.issuedAt,h.updateTime)||!same(app.gridIssuedAt,g.updateTime))return {...result,state:'different-issue'};
@@ -70,7 +72,10 @@ export function compareRoseReference(point,app,metadata,hourly,grid,alerts,now){
  const raw=h.periods.map(x=>expectedHour(x,g)).filter(x=>x.end-x.start===H);
  const valid=raw.filter(a=>!raw.some(b=>a!==b&&a.start<b.end&&a.end>b.start));
  let mismatch=0;
- for(const hour of app.hours.filter(r=>r.end>now&&r.start<now+72*H)){
+ const liveHours=app.hours.filter(r=>r.end>now&&r.start<now+72*H);
+ const keys=liveHours.map(r=>r.start+':'+r.end);
+ if(new Set(keys).size!==keys.length)return {...result,state:'duplicate-app-hours'};
+ for(const hour of liveHours){
   const rows=valid.filter(r=>r.start===hour.start&&r.end===hour.end);
   if(rows.length!==1){mismatch++;continue}
   let agree=true;
@@ -89,20 +94,27 @@ export function compareRoseReference(point,app,metadata,hourly,grid,alerts,now){
  result.state=mismatch||result.missingHours?'hourly-mismatch':!result.hourlyMatched||!result.knownFields?'no-verified-hours':!result.alertsMatched?'alert-coverage-unverified':'matched-source-issue-and-known-fields';
  return result;
 }
-async function read(url){
- try{const r=await fetch(url,{headers:{Accept:'application/geo+json, application/json','User-Agent':'Ridgepop public forecast audit (ridgepop.com)'},cache:'no-store',signal:AbortSignal.timeout(20000)});return r.ok?await r.json():null}catch{return null}
-}
-export async function checkRoseRoute({readApp=read}={}){
- const checkedAt=Date.now(),app=await readApp(PUBLIC_ORIGIN+'/api/return-weather-rose'),results=[];
- if(app?.group!=='rose'||!Array.isArray(app?.points)||app.points.length!==points.length)return {checkedAt:new Date(checkedAt).toISOString(),matched:0,total:points.length,status:'app-schema-unverified'};
+// Ask for an explicitly fresh app receipt and the exact official public
+// representations, keeping the app and direct clocks separate. No retries,
+// no cache-busting query strings or alternate publisher/location.
+export async function checkRoseRoute({fetcher=fetch,origin=PUBLIC_ORIGIN,clock=Date.now,readApp}={}){
+ const read=async url=>{
+  try{const r=await fetcher(url,{headers:{Accept:'application/geo+json, application/json','Cache-Control':'no-cache','User-Agent':'Ridgepop public forecast audit (ridgepop.com)'},cache:'no-store',signal:AbortSignal.timeout(20000)});return r.ok?await r.json():null}catch{return null}
+ };
+ const checkedAt=clock(),app=await (readApp??read)(origin+'/api/return-weather-rose'),results=[];
+ const base={checkedAt:new Date(checkedAt).toISOString(),appRetrievedAt:app?.retrievedAt??null,matched:0,total:points.length};
+ if(app?.group!=='rose'||!Array.isArray(app?.points)||app.points.length!==points.length||new Set(app.points.map(p=>p?.name)).size!==points.length)return {...base,status:'app-schema-unverified'};
+ const observed=Date.parse(app.retrievedAt),afterApp=clock();
+ if(!finite(observed)||observed>afterApp+60000||afterApp-observed>5*60000)return {...base,status:'app-retrieval-clock-unverified'};
  for(const point of points){
   const [name,lat,lon]=point,key=lat.toFixed(4)+','+lon.toFixed(4);
   const [metadata,alerts]=await Promise.all([read('https://api.weather.gov/points/'+key),read('https://api.weather.gov/alerts/active?point='+key)]);
   const p=metadata?.properties;
-  const base=p?.gridId==='REV'&&Number.isSafeInteger(p.gridX)&&Number.isSafeInteger(p.gridY)?'https://api.weather.gov/gridpoints/REV/'+p.gridX+','+p.gridY:null;
+  const base=p?.gridId==='REV'&&Number.isSafeInteger(p.gridX)&&Number.isSafeInteger(p.gridY)&&p.gridX>=0&&p.gridY>=0&&p.gridX<1000&&p.gridY<1000?'https://api.weather.gov/gridpoints/REV/'+p.gridX+','+p.gridY:null;
   const [hourly,grid]=base?await Promise.all([read(base+'/forecast/hourly'),read(base)]):[null,null];
-  results.push(compareRoseReference(point,app.points.find(r=>r.name===name),metadata,hourly,grid,alerts,Date.parse(app.retrievedAt)));
+  results.push(compareRoseReference(point,app.points.find(r=>r?.name===name),metadata,hourly,grid,alerts,observed));
  }
- return {checkedAt:new Date(checkedAt).toISOString(),scope:'Exact NWS grid, issue, current hourly forecast fields and alert list; no measured road condition, closure clearance or real trip timing',matched:results.filter(r=>r.state==='matched-source-issue-and-known-fields').length,total:points.length,results};
+ const matched=results.filter(r=>r.state==='matched-source-issue-and-known-fields').length;
+ return {...base,completedAt:new Date(clock()).toISOString(),scope:'Exact NWS grid, issue, current hourly forecast fields and alert list; no measured road condition, closure clearance or real trip timing',matched,status:matched===points.length?'rose-route-agreement-verified':'rose-route-agreement-incomplete',results};
 }
-if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){const r=await checkRoseRoute();console.log(JSON.stringify(r,null,2));if(r.matched!==r.total)process.exitCode=1}
+if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){const r=await checkRoseRoute();console.log(JSON.stringify(r));if(r.status!=='rose-route-agreement-verified')process.exitCode=1}
