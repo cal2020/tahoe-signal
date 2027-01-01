@@ -103,7 +103,7 @@ async function readCorridors(ids,background=false,retry=false,db=null,nvKey=null
  return background?{...result,expectedRoads:Object.keys(CORRIDOR_NAMES),approach88Expected:true}:result;
 }
 const PUBLIC_VIEWS={today:'overview',plan:'plan',more:'more',storms:'weather',overview:'overview',roads:'roads',mountains:'mountains',lifts:'lifts','lift-terrain':'lifts',cameras:'cameras',history:'history',alerts:'alerts',sources:'sources',weather:'weather',blog:'blog','live-cameras':'cameras','road-conditions':'roads','activity-log':'history','my-alerts':'alerts'};
-async function remote(url,json=false,timeout=12000){const chainText=/^https:\/\/cwwp2\.dot\.ca\.gov\/data\/d(?:3|10)\/cc\/ccStatusD(?:03|10)\.txt$/.test(url);const r=await fetch(url,{headers:{'User-Agent':/skiheavenly\.com|kirkwood\.com|northstarcalifornia\.com/.test(new URL(url).hostname)?'curl/8.7.1':'TahoeSignal/1.0 (Tahoe road conditions dashboard)','Accept':json?'application/geo+json, application/json':chainText?'text/plain':url.startsWith('https://mesonet.agron.iastate.edu/cgi-bin/request/rwis.py?')?'text/csv, application/octet-stream, */*':'text/html',...(['www.nvroads.com','prod-nv.ibi511.com'].includes(new URL(url).hostname)?{'Referer':new URL(url).origin+'/roadconditions','X-Requested-With':'XMLHttpRequest'}:{})},signal:AbortSignal.timeout(timeout)});if(!r.ok)throw Error('Source returned '+r.status);return json?r.json():chainText?decodeChainText(await r.arrayBuffer()):r.text()}
+async function remote(url,json=false,timeout=12000){const chainText=/^https:\/\/cwwp2\.dot\.ca\.gov\/data\/d(?:3|10)\/cc\/ccStatusD(?:03|10)\.txt$/.test(url);const r=await fetch(url,{headers:{'User-Agent':/skiheavenly\.com|kirkwood\.com|northstarcalifornia\.com/.test(new URL(url).hostname)?'curl/8.7.1':'TahoeSignal/1.0 (Tahoe road conditions dashboard)','Accept':json?'application/geo+json, application/json':chainText?'text/plain':(/^https:\/\/mesonet\.agron\.iastate\.edu\/cgi-bin\/request\/(?:rwis|asos)\.py\?/.test(url))?'text/csv, application/octet-stream, */*':'text/html',...(['www.nvroads.com','prod-nv.ibi511.com'].includes(new URL(url).hostname)?{'Referer':new URL(url).origin+'/roadconditions','X-Requested-With':'XMLHttpRequest'}:{})},signal:AbortSignal.timeout(timeout)});if(!r.ok)throw Error('Source returned '+r.status);return json?r.json():chainText?decodeChainText(await r.arrayBuffer()):r.text()}
 // The background monitor, public legacy fallback and detailed Lifts endpoint
 // use the same actual source reader. The short lease coalesces demand within a
 // worker isolate, retains the real observation time and never bypasses an error.
@@ -240,7 +240,7 @@ const siteHandler={async fetch(request,env={},ctx){const backgroundRoadReports=(
    ]);
    if(new Date().getUTCMinutes()%10===3)receipt.pavement=await safe(()=>data('pavement',managed.DB).then(feed=>feed.coverage));
    receipt.returnWeather=await safe(()=>captureReturnWeatherSweep(managed.DB,url=>remote(url,true,6000),Date.now(),scheduledSlot));
-   receipt.forecastVerification=await safe(()=>verifyDueStormForecastSkill(managed.DB,url=>remote(url,true,6000)));
+   receipt.forecastVerification=await safe(()=>verifyDueStormForecastSkill(managed.DB,url=>remote(url,true,6000),Date.now(),url=>remote(url,false,6000)));
    return receipt;
   }
  );
