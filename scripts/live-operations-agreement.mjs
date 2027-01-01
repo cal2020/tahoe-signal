@@ -148,7 +148,7 @@ export function compareOperations(raw,app,now=Date.now()){
  return {status:matched===ids.length&&!extras.length&&recent(app?.retrievedAt,now,600000)?'operations-listing-agreement-verified':'operations-listing-agreement-incomplete',scope:'Dated named lift and trail listings only; different issue times, stale reports, closure decisions and ski access remain distinct.',checkedAt:new Date(now).toISOString(),matched,total:ids.length,currentMatched:result.filter(x=>x.state==='matched-source'&&x.sourceCurrent&&x.appCurrent).length,extras,areas:result};
 }
 export async function checkLiveOperationsAgreement({fetcher=fetch,origin=ROOT,clock=Date.now}={}){
- const read=async url=>{try{const r=await fetcher(url,{signal:AbortSignal.timeout(25000),headers:{'user-agent':`TahoeSignalAudit/1.0 (${PUBLIC_ORIGIN})`,'cache-control':'no-cache'}});return r.ok?await r.text():null}catch{return null}};
+ const read=async url=>{try{const r=await fetcher(url,{signal:AbortSignal.timeout(25000),cache:'no-store',headers:{'user-agent':`TahoeSignalAudit/1.0 (${PUBLIC_ORIGIN})`,'cache-control':'no-cache'}});return r.ok?await r.text():null}catch{return null}};
  const parsed=s=>{try{return JSON.parse(s)}catch{return null}};
  async function readPal(){const c=parsed(await read('https://v4.mtnfeed.com/resorts/palisades-tahoe.json'));if(!c?.resortIds?.includes(61)||!c.bearerToken)return null;const u=new URL('https://mtnpowder.com/feed/v3.json');u.searchParams.set('bearer_token',c.bearerToken);u.searchParams.append('resortId[]','61');return parsed(await read(u.href))}
  // The publisher can issue a new timestamp between two otherwise identical
@@ -158,6 +158,26 @@ export async function checkLiveOperationsAgreement({fetcher=fetch,origin=ROOT,cl
  for(let attempt=0;attempt<2;attempt++){
   const [kirkwood,heavenly,northstar,roseXML,roseHTML,pal,app]=await Promise.all([read(vail.kirkwood[0]),read(vail.heavenly[0]),read(vail.northstar[0]),read(rose),read(rosePage),readPal(),read(origin+'/api/lift-terrain')]);
   result=compareOperations({kirkwood,heavenly,northstar,roseXML,roseHTML,pal},parsed(app),clock());
+  // A later agreement on a lower publication clock is still a rollback,
+  // not successful recovery. Retain exact clocks from the prior complete
+  // comparison, including a newer issue the app proved it had observed.
+  // Never assemble an agreement by mixing listings from separate attempts.
+  if(attempts.length){
+   const prior=attempts.at(-1);
+   const areas=result.areas.map(a=>{
+    const p=prior.areas.find(x=>x.id===a.id);if(!p)return a;
+    const priorIssues=[p.sourceAt,p.appAt,p.newerIssuedAt].filter(t=>Number.isFinite(Date.parse(t))&&Date.parse(t)<=Date.parse(prior.checkedAt)+300000);
+    const floor=priorIssues.sort((x,y)=>Date.parse(y)-Date.parse(x))[0];
+    if(!floor)return a;
+    const regressedSources=['sourceAt','appAt'].filter(k=>Number.isFinite(Date.parse(a[k]))&&Date.parse(a[k])<Date.parse(floor));
+    if(!regressedSources.length)return a;
+    return {...a,priorHighestIssueAt:floor,belowPriorHighestIssue:regressedSources,
+     ...(a.state==='matched-source'?{state:'regressed-within-audit',appCurrent:false}:{} )};
+   });
+   const matched=areas.filter(a=>a.state==='matched-source').length;
+   result={...result,areas,matched,currentMatched:areas.filter(a=>a.state==='matched-source'&&a.sourceCurrent&&a.appCurrent).length,
+    status:matched===ids.length&&result.status==='operations-listing-agreement-verified'?'operations-listing-agreement-verified':'operations-listing-agreement-incomplete'};
+  }
   attempts.push({checkedAt:result.checkedAt,status:result.status,matched:result.matched,currentMatched:result.currentMatched,extras:result.extras,areas:result.areas});
   const clockOnly=!result.extras.length&&result.areas.some(a=>['different-source-issue','older-response'].includes(a.state))&&result.areas.every(a=>a.state==='matched-source'||(a.valuesMatch===true&&a.sourceCurrent&&(a.state==='different-source-issue'&&a.appCurrent||a.state==='older-response'&&Number.isFinite(Date.parse(a.newerIssuedAt)))));
   if(!clockOnly)break;

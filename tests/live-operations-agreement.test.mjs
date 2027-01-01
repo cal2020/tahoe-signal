@@ -33,12 +33,12 @@ test('missing or invalid official sources cannot pass; transport fixture checks 
 
 test('one complete repeat may resolve a clock-only disagreement, but never by clock tolerance or mixing issues',async()=>{
  let attempts=0,sourceReads=0;const f=async url=>{const p=new URL(url);let v;
- if(p.pathname==='/api/lift-terrain'){attempts++;const app=make();if(attempts===1)app.reports[0].issuedAt='2026-12-31T14:45:00.000Z';v=JSON.stringify(app)}
+ if(p.pathname==='/api/lift-terrain'){attempts++;const app=make();if(attempts===1)app.reports[0].issuedAt='2026-12-31T14:43:00.000Z';v=JSON.stringify(app)}
  else{sourceReads++;v=p.hostname==='www.kirkwood.com'?raw.kirkwood:p.hostname==='www.skiheavenly.com'?raw.heavenly:p.hostname==='www.northstarcalifornia.com'?raw.northstar:p.hostname==='v4.mtnfeed.com'?JSON.stringify({resortIds:[61],bearerToken:'fixture-only'}):p.hostname==='mtnpowder.com'?JSON.stringify(raw.pal):p.pathname==='/snow-report/'?raw.roseHTML:raw.roseXML}
  return {ok:true,text:async()=>v}};
  const recovered=await checkLiveOperationsAgreement({fetcher:f,clock:()=>now});assert.equal(attempts,2);assert.equal(sourceReads,14);assert.equal(recovered.status,'operations-listing-agreement-verified');assert.equal(recovered.attempts[0].areas[0].state,'different-source-issue');assert.equal(recovered.attempts[1].matched,6);
  attempts=0;sourceReads=0;const persistent=await checkLiveOperationsAgreement({fetcher:async url=>{if(new URL(url).pathname!=='/api/lift-terrain')return f(url);attempts++;const app=make();app.reports[attempts-1].issuedAt='2026-12-31T14:45:00.000Z';return {ok:true,text:async()=>JSON.stringify(app)}},clock:()=>now});
- assert.equal(attempts,2);assert.equal(persistent.status,'operations-listing-agreement-incomplete');assert.equal(persistent.attempts[0].matched,5);assert.equal(persistent.attempts[1].matched,5);assert.equal(persistent.matched,5);
+ assert.equal(attempts,2);assert.equal(persistent.status,'operations-listing-agreement-incomplete');assert.equal(persistent.attempts[0].matched,5);assert.equal(persistent.attempts[1].matched,4);assert.equal(persistent.matched,4);assert.equal(persistent.areas[0].state,'regressed-within-audit');
 });
 test('no retries for a changed listing or unavailable source',async()=>{
  for(const bad of ['value','unavailable']){let count=0;
@@ -80,4 +80,20 @@ test('independent Rose verification reconciles equal explicit schedule clocks wi
  }
  const a=make();a.reports[5].lifts[0].rawStatus='Scheduled to open 9:00 am';
  assert.equal(compareOperations({...raw,roseHTML:same},a,now).areas[5].state,'listing-mismatch');
+});
+
+test('independent comparison rejects an apparently matching older listing after observing a newer publisher issue',async()=>{
+ let attempt=0;const highest='2026-12-31T14:45:00.000Z',calls=[];
+ const result=await checkLiveOperationsAgreement({fetcher:async (url,options)=>{
+  const p=new URL(url);calls.push({cache:options.cache,header:options.headers['cache-control']});
+  if(p.pathname==='/api/lift-terrain'){attempt++;return {ok:true,text:async()=>JSON.stringify(make())}}
+  const data=p.hostname==='www.kirkwood.com'?(attempt===0?raw.kirkwood.replace('07:44:28.0000000','07:45:00.0000000'):raw.kirkwood):p.hostname==='www.skiheavenly.com'?raw.heavenly:p.hostname==='www.northstarcalifornia.com'?raw.northstar:p.hostname==='v4.mtnfeed.com'?JSON.stringify({resortIds:[61],bearerToken:'fixture-only'}):p.hostname==='mtnpowder.com'?JSON.stringify(raw.pal):p.pathname==='/snow-report/'?raw.roseHTML:raw.roseXML;
+  return {ok:true,text:async()=>data};
+ },clock:()=>now});
+ assert.equal(attempt,2);assert.equal(result.attempts[0].areas[0].sourceAt,highest);
+ assert.equal(result.areas[0].state,'regressed-within-audit');
+ assert.equal(result.areas[0].priorHighestIssueAt,highest);
+ assert.deepEqual(result.areas[0].belowPriorHighestIssue,['sourceAt','appAt']);
+ assert.equal(result.matched,5);assert.equal(result.currentMatched,4);assert.equal(result.status,'operations-listing-agreement-incomplete');
+ assert.ok(calls.every(x=>x.cache==='no-store'&&x.header==='no-cache'));
 });
