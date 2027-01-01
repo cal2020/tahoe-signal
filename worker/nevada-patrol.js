@@ -1,5 +1,6 @@
 // Public Nevada Highway Patrol active-dispatch board. This is not a road
 // condition bulletin, a lane report, an individual event update, or clearance.
+import {relateNevadaIncidents} from './incident-links.js';
 import {nevadaObservation} from './observations.js';
 export const PATROL_URL='https://roadhazards.nv.gov/';
 export const PATROL_ROUTES=['I-80','US-50','SR-28','SR-431','SR-207','I-580','SR-88'];
@@ -62,7 +63,10 @@ export async function fetchNevadaPatrol(fetchText,clock=Date.now){
  catch{return patrolBase(clock());}
 }
 export function attachNevadaPatrol(nevada,patrol){
- const group=g=>({...g,patrol:{source:patrol.source,checkedAt:patrol.checkedAt,listingAt:patrol.listingAt,status:patrol.status,rows:patrol.rows.filter(r=>r.route===g.route)}});
+ const group=g=>{
+  const result={...g,patrol:{source:patrol.source,checkedAt:patrol.checkedAt,listingAt:patrol.listingAt,status:patrol.status,rows:patrol.rows.filter(r=>r.route===g.route)}};
+  return {...result,incidentLinks:relateNevadaIncidents(result,Date.parse(patrol.checkedAt))};
+ };
  return {...nevada,groups:(nevada.groups||[]).map(group),approach88:nevada.approach88?group(nevada.approach88):nevada.approach88,patrol};
 }
 export function patrolReceipt(p){
