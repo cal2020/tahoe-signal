@@ -351,7 +351,7 @@ test('partial Mt. Rose status retains known lift and named zone evidence without
  assert.deepEqual(row.zoneChanges.map(v=>[v.name,v.from,v.to]),[['Chutes gates','Closed','Open']]);
  const ui=page({now:second.checkedAt});await ui.settle();
  ui.run('state.latestError=false;state.latestHourly='+JSON.stringify(first));let html=ui.run('wxHourlyReceipt()');
- assert.match(html,/Mt\. Rose · snow missing · lifts partial/);assert.match(html,/2\/3 lift states reported.*Zephyr Express unverified/);assert.match(html,/Chutes gates: Closed/);
+ assert.match(html,/Mt\. Rose · snow missing[^]*?<strong>Lifts · partial<\/strong>/);assert.match(html,/2\/3 lift states reported.*Zephyr Express unverified/);assert.match(html,/Chutes gates: Closed/);
  ui.run('state.latestHourly='+JSON.stringify(second));html=ui.run('wxHourlyReceipt()');
  assert.match(html,/Chutes gates · terrain zone Closed → Open/);assert.match(html,/comparison incomplete/);
  assert.doesNotMatch(html,/Zephyr Express · Unknown → Open/);
@@ -388,7 +388,7 @@ test('same-clock operation disputes survive an unavailable hour, preserve named 
  const ui=page({now:recovered.checkedAt});await ui.settle();
  ui.run('state.latestError=false;state.latestHourly='+JSON.stringify(recovered));
  const html=ui.run('wxHourlyReceipt()');
- assert.match(html,/Mt\. Rose · snow missing · lifts disputed/);
+ assert.match(html,/Mt\. Rose · snow missing[^]*?<strong>Lifts · disputed<\/strong>/);
  assert.match(html,/Northwest Express · Scheduled vs Open · same report time/);
  assert.match(html,/Chutes · Closed vs Open · same report time/);
  assert.match(html,/Trail count · 2\/10 vs 3\/10 · same report time/);
