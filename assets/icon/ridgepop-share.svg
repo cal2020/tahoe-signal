@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630">
+<defs><linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#365f4c"/><stop offset="1" stop-color="#132d24"/></linearGradient><linearGradient id="trail" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#8db89d" stop-opacity=".22"/><stop offset="1" stop-color="#d8f8ff" stop-opacity=".02"/></linearGradient><linearGradient id="pine" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#54886b"/><stop offset=".63" stop-color="#24543e"/><stop offset="1" stop-color="#173a2d"/></linearGradient></defs>
+<rect width="1200" height="630" fill="url(#bg)"/>
+<g fill="none" stroke="#d8f8ff" stroke-opacity=".10" stroke-width="2.2"><path d="M-60 610C150 396 353 667 574 448S990 407 1260 149"/><path d="M-60 665C160 445 360 716 580 493S996 452 1260 195"/><path d="M-60 558C150 344 348 615 568 397S984 355 1260 98"/><path d="M-60 515C140 300 343 570 561 352S982 310 1260 53"/><path d="M-60 472C140 257 334 527 552 309S967 267 1260 10"/></g>
+<path d="M0 630 175 535 310 584 563 385 675 474 754 409 936 550 1200 398V630Z" fill="url(#trail)"/>
+<path d="M0 630 182 567 305 606 571 433 670 523 758 463 932 600 1200 450V630Z" fill="#d4f386" opacity=".075"/>
+<g transform="translate(76 125) scale(3.02)">
+  <rect x="2" y="2" width="60" height="60" rx="18" fill="url(#pine)"/>
+  <path d="M9 43 26 15l11 16 5-10 14 22H9Z" fill="#d8f8ff"/>
+  <path d="m14 38 12-13 6 9 4-3 9 9 10 3H9Z" fill="#c5eb7d"/>
+  <path d="m33 17 3.2-7.8 3.1 7.8 7.8 3.2-7.8 3.2-3.1 7.8-3.2-7.8-7.8-3.2 7.8-3.2Z" fill="#f7ffff" stroke="#24543e" stroke-width="1.2"/>
+  <circle cx="49" cy="12" r="2.2" fill="#e9ffc0"/><circle cx="53" cy="17" r="1.4" fill="#d8f8ff"/>
+  <path d="M14 48c9.8 3.4 24.8 3.5 36 0" fill="none" stroke="#92c7b2" stroke-width="2" stroke-linecap="round"/>
+</g>
+<text x="292" y="265" fill="#f1f9f0" font-family="Manrope" font-size="126" font-weight="700" letter-spacing="-8">ridge<tspan fill="#cbea78" font-family="DM Sans" font-style="italic">pop</tspan></text>
+<text x="301" y="319" fill="#def3e8" font-family="DM Sans" font-size="24" font-weight="700" letter-spacing="5">KNOW BEFORE YOU GO.</text>
+<path d="M82 361h1036" stroke="#d8f8ff" stroke-opacity=".22"/>
+<text x="82" y="420" fill="#fff" font-family="Manrope" font-size="34" font-weight="700">Roads. Snow. Mountains. Weather.</text>
+<text x="82" y="466" fill="#c6dfcf" font-family="DM Sans" font-size="28">Plan better days in the mountains.</text>
+<text x="82" y="550" fill="#cbea78" font-family="DM Sans" font-size="26" font-weight="700">ridgepop.com</text>
+<g fill="#d8f8ff" opacity=".8"><path d="m1035 111 4 11 11 4-11 4-4 11-4-11-11-4 11-4Z"/><circle cx="1085" cy="167" r="4"/><circle cx="1005" cy="180" r="3"/></g>
+</svg>

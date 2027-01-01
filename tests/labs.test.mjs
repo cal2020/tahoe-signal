@@ -15,7 +15,7 @@ test('one global accessible Labs fold links to the public directory without pass
 test('Labs is a standalone public directory with a reciprocal app link and no fake listed apps',()=>{
   assert.match(labs,/<title>Labs — HuckFinn.ai<\/title>/);
   assert.equal((labs.match(/<article class="app"/g)||[]).length,1);
-  assert.ok(labs.includes('href="https://huckfinn.ai/tahoe/"'));assert.match(labs,/href="https:\/\/huckfinn.ai\/"/);
+  assert.ok(labs.includes('href="https://ridgepop.com/"'));assert.match(labs,/href="https:\/\/huckfinn.ai\/"/);
   assert.match(labs,/The jokes are still satire. The tools aren't./);
   assert.doesNotMatch(labs,/localStorage|sessionStorage|\/api\/|<script/);
 });
