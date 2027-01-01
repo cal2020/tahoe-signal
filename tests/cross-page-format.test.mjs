@@ -46,3 +46,9 @@ test('section shortcuts point to existing unique targets, including disclosures;
  assert.match(source,/#channelOverview td\[data-label\]:before\{content:attr\(data-label\)/);
  assert.match(source,/@media\(max-width:400px\)\{\s*#roadScopeGrid\{grid-template-columns:minmax\(0,1fr\)/);
 });
+test('four bidirectional route buttons display destination and constraint on separate lines with responsive card padding',()=>{
+ assert.match(source,/#view-plan>\.trip-box\{padding:clamp\(14px,2vw,22px\)\}/);
+ assert.match(source,/#stormJourneys\{display:grid;grid-template-columns:repeat\(2,minmax\(0,1fr\)\)/);
+ assert.match(source,/#stormJourneys button\{display:flex;flex-direction:column;align-items:flex-start;justify-content:flex-start/);
+ assert.match(source,/@media\(max-width:540px\)\{#stormJourneys\{grid-template-columns:minmax\(0,1fr\)\}/);
+});

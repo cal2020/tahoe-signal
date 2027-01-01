@@ -577,6 +577,20 @@ html{scroll-padding-top:145px}
 .wx-table.wx-quick .wx-older{color:#85501e}
 /* Trip planning and operations: keep decisions bold and separate from qualifications. */
 #view-plan .trip-box,#view-plan .trip-inputs{border-color:#ceddd5;border-radius:13px}
+#view-plan>.trip-box{padding:clamp(14px,2vw,22px)}
+#view-plan>.trip-box>summary{font-size:1.12rem;line-height:1.4;min-height:44px;padding:8px 0}
+#stormJourneys{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:14px 0}
+#stormJourneys button{display:flex;flex-direction:column;align-items:flex-start;justify-content:flex-start;gap:5px;padding:13px 15px;border-radius:10px;min-width:0;min-height:84px;font-weight:600}
+#stormJourneys button strong{font-size:1.05rem;line-height:1.35}
+#stormJourneys button small{font-weight:500;color:#40594e;margin:0;font-size:.875rem;line-height:1.45}
+#stormJourneys button[aria-pressed="true"]{background:#e4f1e8;border-color:#659d7a}
+#view-plan .storm-fields{align-items:end;gap:10px}
+#view-plan .storm-trip-row summary{padding:6px 0;min-height:44px}
+#roadScopeGrid .scope-chip{align-self:start;min-height:104px}
+#roadScopeGrid .scope-chip span{font-weight:550}
+#roadScopeGrid .scope-chip.closure span,#roadScopeGrid .scope-chip.hold span{font-weight:650}
+@media(max-width:540px){#stormJourneys{grid-template-columns:minmax(0,1fr)}#stormJourneys button{min-height:70px}}
+
 #view-plan .storm-fields label,#view-plan .trip-inputs label{font-size:.92rem;font-weight:650;line-height:1.4}
 #view-plan .storm-best strong{font-size:clamp(1.35rem,2.6vw,1.75rem);overflow-wrap:anywhere}
 #view-plan .storm-matrix-scroll,#view-plan .storm-selector{max-width:100%;overscroll-behavior-x:contain}
