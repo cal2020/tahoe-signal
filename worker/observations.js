@@ -132,27 +132,64 @@ export async function fetchScopedCameras(fetchJSON){
 // Existing nearby narrative locations also have exact NWS cells. This is
 // deliberately not the separate base/mid/upper forecast scorecard or SNOTEL height.
 const narrativeGridById={kirkwood:['STO',94,63],heavenly:['REV',36,80],northstar:['REV',30,98],alpine:['REV',28,92],palisades:['STO',88,87],rose:['REV',41,97]};
+const narrativeCacheKey=s=>'nws-narrative:'+s.id+':'+[s.office,s.x,s.y].join('/')+':'+[s.lat,s.lon].join(',');
+const narrativeForecastURL=s=>'https://api.weather.gov/gridpoints/'+s.office+'/'+s.x+','+s.y+'/forecast';
+const narrativeMaxPriorAge=24*3600000;
+// Preserve the original issue, capture and period windows. The archived
+// narrative is never assigned to the live periods field, a current watch,
+// the quantitative scorecard, or the trip planner.
+function narrativePrior(row,s,now){
+ try{
+  const p=JSON.parse(row?.payload),issue=Date.parse(p.issuedAt),saved=Date.parse(p.savedAt);
+  if(p.source!==narrativeForecastURL(s)||JSON.stringify(p.target)!==JSON.stringify([s.lat,s.lon])||
+     JSON.stringify(p.grid)!==JSON.stringify([s.office,s.x,s.y])||!Number.isFinite(issue)||issue>now||
+     !Number.isFinite(saved)||saved<issue||saved>now||now-issue>narrativeMaxPriorAge||Date.parse(row.observed)!==issue||
+     !Number.isFinite(p.gridElevationFt)||p.gridElevationFt<=0||!Array.isArray(p.periods)||p.periods.length>14)return null;
+  const periods=p.periods.filter(v=>v&&Number.isFinite(Date.parse(v.startTime))&&Date.parse(v.startTime)<Date.parse(v.endTime)&&Date.parse(v.endTime)>now&&(typeof v.detailedForecast==='string'||typeof v.shortForecast==='string'));
+  return periods.length?{...p,periods}:null;
+ }catch{return null}
+}
 export async function fetchMountainForecasts(fetchJSON,db=null,now=Date.now()){
  const points=AREA_STATIONS.map(s=>{const [office,x,y]=narrativeGridById[s.id];return {...s,office,x,y}});
  const readMap=new Map(),read=url=>{if(!readMap.has(url))readMap.set(url,Promise.resolve().then(()=>fetchJSON(url)));return readMap.get(url)};
  const lookupZone=pointZoneReader(db,read,now,points),checkedAt=new Date(now).toISOString();
- const reports=await Promise.all(points.map(async s=>{
-  const source='https://forecast.weather.gov/MapClick.php?lat='+s.lat+'&lon='+s.lon,forecastSource='https://api.weather.gov/gridpoints/'+s.office+'/'+s.x+','+s.y+'/forecast';
+ const mappings=await Promise.allSettled(points.map(lookupZone));
+ const savedRows=Promise.resolve().then(async()=>{
+  if(!db)return [];try{return await db.batch(points.map(s=>db.prepare('SELECT payload,observed FROM evidence_cache WHERE cache_key=?').bind(narrativeCacheKey(s))))}catch{return []}
+ });
+ const writes=[];
+ const reports=await Promise.all(points.map(async (s,i)=>{
+  const source='https://forecast.weather.gov/MapClick.php?lat='+s.lat+'&lon='+s.lon,forecastSource=narrativeForecastURL(s);
   // Never publish the independent snow sensor elevation as the point forecast height.
   const report={...s,source,forecastSource,stationElevationFt:s.elevation,elevation:null,gridElevationFt:null,checkedAt,forecastZone:null};
-  try{
-   const mapping=await lookupZone(s);report.pointZoneMapping=mapping;report.forecastZone=mapping.zone.split('/').at(-1);
-   const feature=await read(forecastSource),f=feature?.properties,issue=Date.parse(f?.updateTime),e=f?.elevation;
-   if(!f||!Array.isArray(f.periods)||!Number.isFinite(issue)||issue>now+300000||['gridId','gridX','gridY'].some((k,i)=>f[k]!=null&&f[k]!==[s.office,s.x,s.y][i]))throw Error('Unverified point forecast');
-   // NWS periodic forecast polygon, when present, must be for this cell.
-   if(feature.geometry&&!gridForecastPage(feature,s))throw Error('Mismatched forecast grid geometry');
-   const gridElevationFt=e?.unitCode==='wmoUnit:m'&&Number.isFinite(e.value)&&e.value>0?Math.round(e.value/0.3048):e?.unitCode==='wmoUnit:ft'&&Number.isFinite(e.value)&&e.value>0?Math.round(e.value):null;
-   const periods=f.periods.filter(p=>p&&Number.isFinite(Date.parse(p.startTime))&&Date.parse(p.startTime)<Date.parse(p.endTime)&&Date.parse(p.endTime)>now).slice(0,14).map(({name,startTime,endTime,temperature,temperatureUnit,windSpeed,windDirection,shortForecast,detailedForecast})=>({name,startTime,endTime,temperature,temperatureUnit,windSpeed,windDirection,shortForecast,detailedForecast}));
-   if(!periods.length)throw Error('No current forecast periods');
-   return {...report,elevation:gridElevationFt,gridElevationFt,issuedAt:f.updateTime,stale:now-issue>12*3600000,periods};
-  }catch{return {...report,unavailable:true}}
+  if(mappings[i].status!=='fulfilled')return {...report,unavailable:true,forecastRead:'point-unverified'};
+  const mapping=mappings[i].value;report.pointZoneMapping=mapping;report.forecastZone=mapping.zone.split('/').at(-1);
+  const saved=async()=>narrativePrior((await savedRows)[i]?.results?.[0],s,now);
+  let feature;
+  try{feature=await read(forecastSource)}catch{
+   const prior=await saved();return {...report,unavailable:true,forecastRead:'transport-unavailable',...(prior?{priorForecast:prior}:{})};
+  }
+  const f=feature?.properties,issue=Date.parse(f?.updateTime),e=f?.elevation;
+  if(!f||!Array.isArray(f.periods)||!Number.isFinite(issue)||issue>now+300000||['gridId','gridX','gridY'].some((k,i)=>f[k]!=null&&f[k]!==[s.office,s.x,s.y][i]))return {...report,unavailable:true,forecastRead:'grid-unverified'};
+  // NWS periodic forecast polygon, when present, must be for this cell.
+  if(feature.geometry&&!gridForecastPage(feature,s))return {...report,unavailable:true,forecastRead:'grid-unverified'};
+  const gridElevationFt=e?.unitCode==='wmoUnit:m'&&Number.isFinite(e.value)&&e.value>0?Math.round(e.value/0.3048):e?.unitCode==='wmoUnit:ft'&&Number.isFinite(e.value)&&e.value>0?Math.round(e.value):null;
+  const periods=f.periods.filter(p=>p&&Number.isFinite(Date.parse(p.startTime))&&Date.parse(p.startTime)<Date.parse(p.endTime)&&Date.parse(p.endTime)>now&&(typeof p.detailedForecast==='string'||typeof p.shortForecast==='string')).slice(0,14).map(({name,startTime,endTime,temperature,temperatureUnit,windSpeed,windDirection,shortForecast,detailedForecast})=>({name,startTime,endTime,temperature,temperatureUnit,windSpeed,windDirection,shortForecast,detailedForecast}));
+  if(!periods.length)return {...report,unavailable:true,forecastRead:'grid-unverified'};
+  const prior=await saved();
+  if(prior&&Date.parse(prior.issuedAt)>issue)return {...report,unavailable:true,forecastRead:'older-issue-returned',returnedIssue:f.updateTime,priorForecast:prior};
+  const exactGrid=!!feature.geometry||[f.gridId,f.gridX,f.gridY].every((v,i)=>v===[s.office,s.x,s.y][i]);
+  if(db&&exactGrid&&gridElevationFt>0&&issue<=now&&now-issue<=12*3600000&&(!prior||issue>Date.parse(prior.issuedAt))){
+   const record={source:forecastSource,target:[s.lat,s.lon],grid:[s.office,s.x,s.y],gridElevationFt,issuedAt:f.updateTime,savedAt:checkedAt,periods};
+   writes.push(db.prepare(`INSERT INTO evidence_cache(cache_key,payload,observed) VALUES(?,?,?)
+    ON CONFLICT(cache_key) DO UPDATE SET payload=excluded.payload,observed=excluded.observed
+    WHERE excluded.observed>evidence_cache.observed`).bind(narrativeCacheKey(s),JSON.stringify(record),new Date(issue).toISOString()));
+  }
+  return {...report,elevation:gridElevationFt,gridElevationFt,issuedAt:f.updateTime,stale:now-issue>12*3600000,forecastRead:'direct',periods};
  }));
+ await savedRows;
  await lookupZone.flush();
+ if(writes.length)try{await db.batch(writes)}catch{}
  return {reports,retrievedAt:checkedAt};
 }
 export async function fetchWinterWarnings(fetchJSON,reports=[]){

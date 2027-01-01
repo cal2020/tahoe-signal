@@ -362,3 +362,49 @@ official grid reply replay under point transport failure, six separate
 reference locations, missing or conflicting data, warning completeness,
 and the rendering labels and links. This change does not reconstruct
 missing historical forecasts or certify unavailable observations.
+
+**Dec 31, 11:33–11:34 PM PT — deployed narrative outlook/source continuity (C04/C06/C14/C15).**
+v272 build `3c9da602fdba` (PR #341, 1,568 passing tests) served
+identically on both hosts. All six narrative endpoints at 11:33:45 PM PT
+matched independently captured official NWS issues, actual grid altitude
+and all 14 periods/fields each. All six upper quantitative grids reported
+direct, non-stale responses. Current payload replay rendered six exact
+grid links with correct elevation and scope; this was not device testing.
+The immutable original REV and STO warning text independently matched
+again at 11:34:29 PM. Natural monitor 11:33:49 PM passed freshness,
+privacy, six California road-report and four legacy lift-feed smoke
+checks, while Nevada condition segment clocks were not current in all
+six groups. No current road passage or complete six-resort lift listing
+is inferred from this smoke test.
+
+A second remaining source-resilience gap was reproduced by replaying
+the six actual official narrative grid replies, then a transport failure.
+The secondary card previously had no saved context in a fresh client.
+An exact-grid receipt is now retained for at most 24 hours from issue,
+with the separate original issue, capture time, elevation, and provider
+periods. On transport failure or an older returned issue, the earlier
+verified text is displayed as prior-only, never occupying current
+periods, a watch, route/departure decision, or quantitative forecast.
+Contradictory live mapping/grid and corrupt/expired receipts are
+unavailable, not rescued. Partial and stale forecast API results are
+not cached for a normal ten-minute success TTL. The station detail
+also uses the actual NWS reference grid altitude label. The original
+warning archive's missing elapsed intervals remain unavailable, not
+interpolated from a later narrative.
+
+11:37 PM PT independent source comparison on v272: Caltrans/monitor
+check above is separate from exact listing comparisons. All six resort
+snow listings (including issue times) matched; only Mt. Rose's numeric
+new snow was current under the report-age check. The three Vail reports
+retain same-issue disputes, and both Palisades area reports are aged.
+Lift listings matched 5/6 with 4/6 current: Kirkwood's older returned
+issue was distinguished from the newer saved issue; Mt. Rose's official
+source still showed a 6:32 PM timestamp, not a current tonight inventory.
+Nevada independently matched 34/34 currently listed segment records
+and one explicit closure record; 0/34 segment timestamps were current
+and the closure listing had a vehicle-scope conflict and stale clock.
+The live archive/accuracy check recorded 384 captured forecast/gauge
+comparisons, 16 matched at two of seven stations, one disputed, and 367
+pending (76 due); push cycle was present and fresh at that check, with
+zero attempted or accepted deliveries. This is not subscriber-receipt
+proof, a complete accuracy score, or a global unchanged/clear assertion.
