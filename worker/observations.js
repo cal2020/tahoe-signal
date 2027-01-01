@@ -145,6 +145,34 @@ function equivalentNarrativePeriods(a,b,now){
  const x=active(a),y=active(b);
  return x.length>0&&x.length===y.length&&x.every((p,i)=>Date.parse(p.startTime)===Date.parse(y[i].startTime)&&Date.parse(p.endTime)===Date.parse(y[i].endTime)&&narrativePeriodFields.every(k=>p[k]===y[i][k]));
 }
+// A rolling first-period disagreement must not hide independently matching
+// future periods. Never promote a partial match into the current periods field
+// (which is used by the trip planner and watches). Require the entire provider
+// interval, at the same point, grid, elevation and issue; no trimming.
+function narrativeFutureAgreement(prior,reads,s,now){
+ const issue=Date.parse(prior?.issuedAt),savedGeneration=narrativeGeneration(prior,now);
+ if(!Number.isFinite(issue)||issue>now||now-issue>12*3600000||!Number.isFinite(savedGeneration)||!reads.length)return null;
+ const valid=reads.every(({feature})=>{
+  const f=feature?.properties;
+  return Date.parse(f?.updateTime)===issue&&Number.isFinite(narrativeGeneration(f,now))&&
+   narrativeHeight(f?.elevation)===prior.gridElevationFt&&Array.isArray(f.periods);
+ });
+ if(!valid)return null;
+ const active=p=>Number.isFinite(Date.parse(p?.startTime))&&Date.parse(p.startTime)<Date.parse(p.endTime)&&Date.parse(p.endTime)>now;
+ const published=p=>typeof p.detailedForecast==='string'&&p.detailedForecast.trim()||typeof p.shortForecast==='string'&&p.shortForecast.trim();
+ const same=(p,q)=>Date.parse(p.startTime)===Date.parse(q.startTime)&&Date.parse(p.endTime)===Date.parse(q.endTime)&&narrativePeriodFields.every(k=>p[k]===q[k]);
+ const overlaps=(p,q)=>Date.parse(p.startTime)<Date.parse(q.endTime)&&Date.parse(p.endTime)>Date.parse(q.startTime);
+ const all=[prior.periods,...reads.map(r=>r.feature.properties.periods)].map(rows=>rows.filter(active));
+ const future=all[0].filter(p=>Date.parse(p.startTime)>=now&&published(p));
+ const matched=future.filter(p=>all.every(rows=>{
+  const overlap=rows.filter(q=>overlaps(p,q));return overlap.length===1&&same(p,overlap[0]);
+ }));
+ if(!matched.length)return null;
+ return {state:'matched-future-periods-only',issuedAt:prior.issuedAt,grid:[s.office,s.x,s.y],gridElevationFt:prior.gridElevationFt,
+  checkedAt:new Date(now).toISOString(),savedGenerationAt:prior.generatedAt,
+  reads:reads.map(({source,feature})=>({source,generatedAt:feature.properties.generatedAt})),
+  savedActivePeriods:all[0].length,periods:matched};
+}
 const narrativeHeight=e=>e?.unitCode==='wmoUnit:m'&&Number.isFinite(e.value)&&e.value>0?Math.round(e.value/0.3048):e?.unitCode==='wmoUnit:ft'&&Number.isFinite(e.value)&&e.value>0?Math.round(e.value):null;
 
 const narrativeGeneration=(f,now)=>{const n=Date.parse(f?.generatedAt);return Number.isFinite(n)&&n>=Date.parse(f?.updateTime||f?.issuedAt)&&n<=now+300000?n:NaN};
@@ -179,7 +207,7 @@ export async function fetchMountainForecasts(fetchJSON,db=null,now=Date.now()){
   const mapping=mappings[i].value;report.pointZoneMapping=mapping;report.forecastZone=mapping.zone.split('/').at(-1);
   const saved=async()=>narrativePrior((await savedRows)[i]?.results?.[0],s,now);
   const prior=await saved();
-  let feature,readSource=forecastSource,transportMissing=false;
+  let feature,readSource=forecastSource,transportMissing=false,alternateFeature=null;
   // NWS generates rolling first periods independently of the issue clock.
   // Request the exact canonical source; on rollback, transport failure, or
   // an older active generation, try its documented US-units representation.
@@ -204,6 +232,7 @@ export async function fetchMountainForecasts(fetchJSON,db=null,now=Date.now()){
    const revalidation={source:alternateSource,reason,initialIssue:first?.updateTime??null,initialGeneratedAt:first?.generatedAt??null};
    try{
     const candidate=await fetchJSON(alternateSource,true),p=candidate?.properties;
+    if(exactFeature(candidate)&&hasExactCell(candidate))alternateFeature=candidate;
     const issue=Date.parse(p?.updateTime),generated=narrativeGeneration(p,now);
     revalidation.returnedIssue=p?.updateTime??null;revalidation.returnedGeneratedAt=p?.generatedAt??null;
     const nonregress=!prior||issue>priorIssue||issue===priorIssue&&(!Number.isFinite(priorGenerated)||Number.isFinite(generated)&&generated>=priorGenerated||equivalentPrior(p));
@@ -223,7 +252,14 @@ export async function fetchMountainForecasts(fetchJSON,db=null,now=Date.now()){
   const periods=f.periods.filter(p=>p&&Number.isFinite(Date.parse(p.startTime))&&Date.parse(p.startTime)<Date.parse(p.endTime)&&Date.parse(p.endTime)>now&&(typeof p.detailedForecast==='string'||typeof p.shortForecast==='string')).slice(0,14).map(({name,startTime,endTime,temperature,temperatureUnit,windSpeed,windDirection,shortForecast,detailedForecast})=>({name,startTime,endTime,temperature,temperatureUnit,windSpeed,windDirection,shortForecast,detailedForecast}));
   if(!periods.length)return {...report,unavailable:true,forecastRead:'grid-unverified'};
   const generated=narrativeGeneration(f,now);
-  if(prior&&(priorIssue>issue||priorIssue===issue&&Number.isFinite(priorGenerated)&&(!Number.isFinite(generated)||generated<priorGenerated)&&!equivalentPrior(f)))return {...report,unavailable:true,forecastRead:priorIssue>issue?'older-issue-returned':'older-generation-returned',returnedIssue:f.updateTime,...(Number.isFinite(generated)?{returnedGeneratedAt:f.generatedAt}:{}),priorForecast:prior};
+  if(prior&&(priorIssue>issue||priorIssue===issue&&Number.isFinite(priorGenerated)&&(!Number.isFinite(generated)||generated<priorGenerated)&&!equivalentPrior(f))){
+   const exactReads=exactFeature(feature)&&hasExactCell(feature)?[{source:readSource,feature}]:[];
+   // A second exact representation of the same issue is competing evidence:
+   // do not choose a matching period if it disagrees in the other response.
+   if(alternateFeature&&readSource!==alternateSource&&Date.parse(alternateFeature.properties.updateTime)===issue)exactReads.push({source:alternateSource,feature:alternateFeature});
+   const partial=priorIssue===issue&&Number.isFinite(generated)&&exactReads[0]?.source===readSource?narrativeFutureAgreement(prior,exactReads,s,now):null;
+   return {...report,unavailable:true,forecastRead:priorIssue>issue?'older-issue-returned':'older-generation-returned',returnedIssue:f.updateTime,...(Number.isFinite(generated)?{returnedGeneratedAt:f.generatedAt}:{}),priorForecast:prior,...(partial?{partialForecast:partial}:{})};
+  }
   const exactGrid=!!feature.geometry||[f.gridId,f.gridX,f.gridY].every((v,i)=>v===[s.office,s.x,s.y][i]);
   if(db&&exactGrid&&gridElevationFt>0&&issue<=now&&now-issue<=12*3600000&&(!prior||issue>priorIssue||issue===priorIssue&&Number.isFinite(generated)&&generated<=now&&(!Number.isFinite(priorGenerated)||generated>priorGenerated))){
    const record={source:forecastSource,readSource,target:[s.lat,s.lon],grid:[s.office,s.x,s.y],gridElevationFt,issuedAt:f.updateTime,...(Number.isFinite(generated)&&generated<=now?{generatedAt:f.generatedAt}:{}),savedAt:checkedAt,periods};
