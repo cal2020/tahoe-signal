@@ -832,3 +832,25 @@ test('built forecast API requests exact official formats, validates JSON-LD MIME
   }
  }finally{globalThis.fetch=originalFetch;Date.now=clock}
 });
+
+test('scheduled forecast sweep persists exact warning recovery or denial separately from healthy grid and point forecasts',async()=>{
+ const db=database(),slot=Array.from({length:18},(_,i)=>now+i*60000).find(t=>Math.floor(t/60000)%3===0&&Math.floor(Math.floor(t/60000)/3)%6===4);
+ assert.ok(slot);
+ for(const denied of [false,true]){
+  const reads=[];let followup=0;
+  const receipt=await captureForecastSweep(db,async (url,refresh)=>{
+   if(url.includes('/alerts/active?point=')){
+    reads.push({url,refresh});
+    if(denied)throw Error('Source returned 429');
+    if(reads.length===1)throw Error('Source returned 503');
+   }
+   if(denied&&(url.includes('/points/')||url.includes('/alerts/active?zone=')))followup++;
+   return feed()(url);
+  },now+(denied?60000:0),slot);
+  assert.equal(receipt.id,'palisades');assert.equal(receipt.band,'base');assert.equal(receipt.gridState,'ok');assert.equal(receipt.pointState,'ok');
+  assert.equal(receipt.warningState,denied?'unavailable':'ok');assert.equal(receipt.state,denied?'partial':'ok');assert.equal(reads.length,denied?1:2);
+  if(denied){assert.equal(followup,0);assert.ok(receipt.warningCheck.reasons.includes('active-warning-access-refused'));}else{assert.equal(reads[1].refresh,true);assert.equal(reads[1].url,reads[0].url);}
+  const recorded=(await latestForecastSweep(db,now+60000)).targets.find(x=>x.id==='palisades'&&x.band==='base');
+  assert.deepEqual(recorded.warningCheck,receipt.warningCheck);
+ }
+});

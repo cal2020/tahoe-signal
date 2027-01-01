@@ -185,3 +185,11 @@ test('road gap diagnostics preserve known bounded reasons and never expose unrel
  assert.deepEqual(d.roads.gapDiagnostics['80'],{priorIncidentCount:2,reconciliation:{'awaiting-second-dispatch-check':1,'quickmap-unverified':1},missingCenters:['TKCC'],bulletinClockConflict:false});
  assert.doesNotMatch(JSON.stringify(d),/private ticket text|private center/);
 });
+
+test('independent receipt audit preserves bounded warning failure and retry evidence without leaking arbitrary strings',()=>{
+ const r=receipt(),t=r.forecastSweep.targets[0];Object.assign(t,{state:'partial',gridState:'ok',pointState:'ok',pointIssuedAt:issue,warningState:'unavailable',warningCheck:{reasons:['point-listing-unverified','active-warning-access-refused','private text'],point:{state:'unavailable',attempts:[{state:'unavailable',transportFailure:'http-status',httpStatus:403,error:'private text'}]},zone:{state:'private text',attempts:[]}}});
+ const d=stormWatchReceiptCoverage(r,now),f=d.forecasts.find(x=>x.id===t.id&&x.band===t.band);
+ assert.equal(d.status,'receipt-coverage-incomplete');assert.equal(f.warningState,'unavailable');
+ assert.deepEqual(f.warningCheck,{reasons:['point-listing-unverified','active-warning-access-refused'],point:{state:'unavailable',attempts:[{state:'unavailable',transportFailure:'http-status',httpStatus:403}]},zone:null});
+ assert.doesNotMatch(JSON.stringify(d),/private text/);
+});

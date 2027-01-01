@@ -65,6 +65,25 @@ export function createSharedRoseReader(load,{clock=Date.now,ttl=15000,failureTtl
  };
 }
 
+// HTTP cache clocks are transport diagnostics, never a resort publication
+// timestamp. Only bounded numeric/date/directive fields are retained.
+export function resortCacheReceipt(value){
+ const out={};
+ for(const key of ['responseDate','lastModified'])if(typeof value?.[key]==='string'&&Number.isFinite(Date.parse(value[key])))out[key]=new Date(Date.parse(value[key])).toISOString();
+ for(const key of ['ageSeconds','maxAgeSeconds','sharedMaxAgeSeconds'])if(Number.isSafeInteger(value?.[key])&&value[key]>=0&&value[key]<=315360000)out[key]=value[key];
+ for(const key of ['noCache','noStore','mustRevalidate'])if(value?.[key]===true)out[key]=true;
+ const vary=['accept','accept-encoding','accept-language','user-agent','*'].filter(k=>Array.isArray(value?.vary)&&value.vary.includes(k));
+ if(vary.length)out.vary=vary;
+ return Object.keys(out).length?out:null;
+}
+export function resortResponseCache(headers){
+ const get=k=>headers?.get?.(k)??null;
+ const max=get('cache-control')||'',seconds=v=>typeof v==='string'&&/^\d{1,10}$/.test(v.trim())?Number(v):null;
+ const directive=k=>max.split(',').map(s=>s.trim()).find(s=>s.toLowerCase().startsWith(k+'='))?.split('=')[1]?.replace(/^"|"$/g,'');
+ const has=k=>max.split(',').some(s=>s.trim().toLowerCase()===k);
+ return resortCacheReceipt({responseDate:get('date'),lastModified:get('last-modified'),ageSeconds:seconds(get('age')),maxAgeSeconds:seconds(directive('max-age')),sharedMaxAgeSeconds:seconds(directive('s-maxage')),noCache:has('no-cache'),noStore:has('no-store'),mustRevalidate:has('must-revalidate'),vary:(get('vary')||'').toLowerCase().split(',').map(s=>s.trim())});
+}
+
 // One short, bounded raw-report lease for the same official resort resource.
 // Consumers get the real response observation clock, never the time at which
 // another consumer reused the bytes. No failed or expired read is made current.
@@ -92,12 +111,13 @@ export function createSharedResortReader(load,{now=Date.now,ttl=30000,refreshFlo
    if(!retryLoad||![502,503,504,520].includes(httpStatus))throw error;
    retry={attempts:2,initialHttpStatus:httpStatus,recovered:false};
    return Promise.resolve().then(()=>retryLoad(url)).then(text=>{retry.recovered=true;return text});
-  }).then(text=>{
+  }).then(raw=>{
+   const text=typeof raw==='string'?raw:raw?.text,responseCache=resortCacheReceipt(raw?.responseCache);
    if(typeof text!=='string')throw Error('Invalid resort response');
    entry.completedAt=now();entry.success=true;
    const observedAt=new Date(entry.completedAt).toISOString();
    entry.expires=entry.completedAt+ttl;
-   return {text,observedAt,...(retry?{retry}:{})};
+   return {text,observedAt,...(responseCache?{responseCache}:{}),...(retry?{retry}:{})};
   }).catch(error=>{
    const failure=sourceTransportFailure(error),pause=({401:1800000,403:1800000,429:3600000,451:21600000})[failure.httpStatus]||0;
    entry.completedAt=now();entry.success=false;entry.expires=entry.completedAt+Math.max(failureTtl,pause);
@@ -120,7 +140,7 @@ export async function readResortReport(read,parse,clock=Date.now){
   if(typeof receipt?.text!=='string'||!Number.isFinite(Date.parse(receipt.observedAt)))throw Error('Invalid source receipt');
  }catch(error){return {ok:false,check:error?.[sharedResortFailureReceipt]||{state:'source-unavailable',checkedAt:new Date(clock()).toISOString(),...sourceTransportFailure(error)}}}
  try{
-  const report=parse(receipt.text);
-  return {ok:true,report,observedAt:receipt.observedAt,check:{state:'report-read',checkedAt:receipt.observedAt,...(receipt.retry?{retry:receipt.retry}:{})}};
- }catch{return {ok:false,check:{state:'report-invalid',checkedAt:receipt.observedAt,...(receipt.retry?{retry:receipt.retry}:{})}}}
+  const report=parse(receipt.text),responseCache=resortCacheReceipt(receipt.responseCache);
+  return {ok:true,report,observedAt:receipt.observedAt,check:{state:'report-read',checkedAt:receipt.observedAt,...(responseCache?{responseCache}:{}),...(receipt.retry?{retry:receipt.retry}:{})}};
+ }catch{const responseCache=resortCacheReceipt(receipt.responseCache);return {ok:false,check:{state:'report-invalid',checkedAt:receipt.observedAt,...(responseCache?{responseCache}:{}),...(receipt.retry?{retry:receipt.retry}:{})}}}
 }

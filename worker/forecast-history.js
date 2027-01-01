@@ -348,9 +348,13 @@ async function forecastReadPoints(db,fetchJSON,now,points,discussions,fetchText=
    ...(representationAttempts.length?{representationAttempts,selectedRepresentation:chosen.representation||'default'}:{})});
   return chosen.raw;
  }
- const read=url=>{
-  if(!responses.has(url))responses.set(url,Promise.resolve().then(()=>gridPoints.has(url)?readGrid(url,gridPoints.get(url)):fetchJSON(url)));
-  return responses.get(url);
+ const read=(url,refresh=false)=>{
+  // Only the exact active warning query may use a second shared fresh read.
+  // Grid representation retries remain isolated in readGrid.
+  const activeRefresh=refresh===true&&/^https:\/\/api\.weather\.gov\/alerts\/active\?(?:point=-?\d{1,3}\.\d{1,5},-?\d{1,3}\.\d{1,5}|zone=[A-Z]{2}Z\d{3})$/.test(url);
+  const key=activeRefresh?url+'#explicit-fresh-read':url;
+  if(!responses.has(key))responses.set(key,Promise.resolve().then(()=>gridPoints.has(url)?readGrid(url,gridPoints.get(url)):activeRefresh?fetchJSON(url,true):fetchJSON(url)));
+  return responses.get(key);
  };
  const texts=new Map(),readText=fetchText?url=>{if(!texts.has(url))texts.set(url,Promise.resolve().then(()=>fetchText(url)));return texts.get(url)}:null;
  const lookupOriginal=winterOriginReader(db,readText,now);
@@ -545,6 +549,7 @@ export async function captureForecastSweep(db,fetchJSON,now=Date.now(),slot=now,
    ...(r.rawGridArchive?{rawGridArchive:r.rawGridArchive}:{}),
    ...(r.gridRead?.representationAttempts?{gridRepresentationCheck:{attempts:r.gridRead.representationAttempts,selected:r.gridRead.selectedRepresentation,state:r.gridRead.state}}:{}),
    ...(r.textBulletinCheck?{textBulletinCheck:r.textBulletinCheck}:{}),
+   ...(r.warningCheck?{warningCheck:r.warningCheck}:{}),
    ...(r.pointZoneMapping?{pointZoneMapping:r.pointZoneMapping}:{}),
    ...(r.olderResponseAt?{olderResponseAt:r.olderResponseAt,olderResponseCheckedAt:r.olderResponseCheckedAt,retainedGrid:r.retainedGrid,...(r.olderGridArchive?{olderGridArchive:r.olderGridArchive}:{}),...(r.retainedGridArchive?{retainedGridArchive:r.retainedGridArchive}:{})}:{}),
    state:gridState==='disputed'?'disputed':gridState==='unavailable'?'unavailable':[gridState,warningState,pointState].every(s=>s==='ok')?'ok':'partial'};
