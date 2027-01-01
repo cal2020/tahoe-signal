@@ -473,3 +473,18 @@ test('conflicting elapsed paths cannot fall back to a direct or separate amount'
   assert.equal(result.amount,null);assert.match(result.html,/intervals conflict/);assert.doesNotMatch(result.html,/″|Separate pre-storm forecast/);
  }
 });
+
+test('elevation storm detail uses each band retrieval clock and preserves verified snow-only and historical cutoffs',async()=>{
+ const checkedAt=at(5/60),end=at(12),start=at(-1),part={start:at(6),end,inches:7};
+ const source='https://api.weather.gov/alerts/urn:oid:1.2.3.4',active={id:'KREV.BZ.W.0001',event:'Blizzard Warning',start,end,expires:at(3),source,currentVerified:true,startVerified:true};
+ const base={id:'kirkwood',band:'base',office:'STO',x:1,y:2,gridElevationFt:8000,issuedAt:at(-1),alertsUnavailable:true,event:active,events:[{event:active}],remaining:{start:checkedAt,end,inches:null},remainingComplete:part};
+ const historical={id:'kirkwood',band:'mid',office:'STO',x:3,y:4,gridElevationFt:9000,issuedAt:at(-1),alertsUnavailable:true,event:null,events:[],priorSnowWarnings:[{end,ends:end,source}],priorProjection:{currentStatus:'unverified',end,sources:[source],remaining:{start:at(0),end,inches:null},remainingComplete:{...part,inches:8}}};
+ const upper={...base,band:'upper',gridElevationFt:10000,x:5,y:6,event:{...active,currentConflict:true,currentVerified:false},events:[]};
+ const app=page({now:at(10/60)});await app.settle();
+ app.run('wxState.failed=false;wxState.data='+JSON.stringify({retrievedAt:at(10/60),reports:[upper]})+';wxBands.base='+JSON.stringify({retrievedAt:checkedAt,reports:[base]})+';wxBands.mid='+JSON.stringify({retrievedAt:at(0),reports:[historical]}));
+ const html=app.run("wxElevationTable('kirkwood','Kirkwood')");
+ assert.match(html,/Storms &amp; remaining forecast/);
+ assert.match(html,/Verified snow-warning window · other warning coverage incomplete/);assert.match(html,/7″/);assert.match(html,/Dec 28, 10:05 AM – 4:00 PM PT/);
+ assert.match(html,/last stated hazard end · current warning unverified/);assert.match(html,/8″/);assert.match(html,/Dec 28, 10:00 AM – 4:00 PM PT/);
+ assert.match(html,/Conflicting warning windows/);
+});
