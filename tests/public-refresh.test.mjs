@@ -11,6 +11,7 @@ const resortIds=['heavenly','kirkwood','palisades','northstar'];
 const liftReports=()=>[...resortIds,'alpine','rose'].map(id=>({id,lifts:[{id:'1',name:'Lift',status:'Open'}],issuedAt:new Date().toISOString(),observedAt:new Date().toISOString()}));
 const roads=()=>roadIds.map(id=>({id,status:'clear',report:'Verified '+id,source:'https://roads.dot.ca.gov/?roadnumber='+id,fetchedAt:new Date().toISOString()}));
 const resort=id=>({id,name:id,lifts:{open:1,total:1,holds:0,lifts:[{id:'1',name:'Lift',status:'Open'}]},liftStale:false,liftObservedAt:new Date().toISOString(),posts:[]});
+const weatherFixture=()=>{const now=Date.now(),iso=t=>new Date(t).toISOString();return {updated:iso(now-600000),retrievedAt:iso(now),periods:[{name:'Tonight',startTime:iso(now-60000),endTime:iso(now+3600000),temperature:27,shortForecast:'Clear'}]}};
 const camera={location:{route:'I-80',locationName:'Donner'},imageData:{static:{currentImageURL:'https://cwwp2.dot.ca.gov/donner.jpg'}}};
 function deferred(){let resolve;const promise=new Promise(done=>resolve=done);return {promise,resolve}}
 function controller(overrides={}){
@@ -18,8 +19,8 @@ function controller(overrides={}){
  const state={roads:[],liveRoads:[],history:[],rules:[],resortFeeds:[],resortLoadState:'loading',cameras:[],camFilter:'all'};
  function makeNode(textContent=''){return {textContent,innerHTML:'',disabled:false,dataset:{},attributes:{},setAttribute(key,value){this.attributes[key]=value}}}
  const node=id=>{if(!nodes.has(id))nodes.set(id,makeNode());return nodes.get(id)};
- const defaults={ '/api/lift-terrain':()=>({reports:liftReports()}),'/api/incidents':()=>({incidents:[],coverage:['TKCC','SACC','GGCC','STCC'].map(center=>({center,status:'ok'})),retrievedAt:new Date().toISOString()}),'/api/roads':()=>({roads:roads(),retrievedAt:new Date().toISOString()}),'/api/weather':()=>({periods:[{name:'Tonight',temperature:27,shortForecast:'Clear'}]}),'/api/cameras':()=>({cameras:[camera]}),'/api/monitor/resorts':()=>({resorts:resortIds.map(resort),archiveAvailable:false})};
- const context=vm.createContext({state,ids:roadIds,labels:{clear:'Clear',closure:'Closure',chains:'Chains',advisory:'Advisory',report:'Report',unavailable:'Unavailable'},info:Object.fromEntries(roadIds.map(id=>[id,{label:id}])),document:{hidden:false,createElement:()=>makeNode()},
+ const defaults={ '/api/lift-terrain':()=>({reports:liftReports()}),'/api/incidents':()=>({incidents:[],coverage:['TKCC','SACC','GGCC','STCC'].map(center=>({center,status:'ok'})),retrievedAt:new Date().toISOString()}),'/api/roads':()=>({roads:roads(),retrievedAt:new Date().toISOString()}),'/api/weather':weatherFixture,'/api/cameras':()=>({cameras:[camera]}),'/api/monitor/resorts':()=>({resorts:resortIds.map(resort),archiveAvailable:false})};
+ const context=vm.createContext({state,ids:roadIds,labels:{clear:'Clear',closure:'Closure',chains:'Chains',advisory:'Advisory',report:'Report',unavailable:'Unavailable'},info:Object.fromEntries(roadIds.map(id=>[id,{label:id}])),document:{hidden:false,createElement:()=>makeNode()},window:{navigator:{onLine:true}},
   tsq:node,tsqa:selector=>buttons[selector.match(/^\[data-action="([^"]+)"\]$/)?.[1]]||[],
   renderLiftTerrain(){},trackAccess(){},renderMountainOperations(){},processLiftWatches(){},toast:value=>notices.push(value),loadMonitor:async()=>{},renderRoads(){node('#road-count').textContent=state.roads.filter(r=>r.fetchedAt).length},renderHistory(){},savedList:()=>[],save(){},
   mountainArt:()=>'<svg></svg>',followControl:()=>'',liftRows:()=>'',categoryReport:()=>'',time:()=> '9:00 PM',dateTime:value=>value||'Not supplied',icon:()=>'',
@@ -32,7 +33,7 @@ function controller(overrides={}){
  const resorts=html.slice(html.indexOf('function renderResorts(){'),html.indexOf('\nfunction normaliseEvent'));
  const refresh=html.slice(html.indexOf('let roadRetryTimer='),html.indexOf('\nfunction maybeRefreshRoads'));
  const feeds=html.slice(html.indexOf('function bulletinMissing('),html.indexOf('function roadDisplay('))+html.slice(html.indexOf('let weatherLoadPromise='),html.indexOf('\nfunction roadDetail'));
- vm.runInContext(line('function mapFresh(')+'\n'+['chpTypeLabel','chpDirectionLabel','chpPlaceLabel'].map(k=>line('const '+k+'=')).join('\n')+'\n'+line('const esc=')+'\n'+config+'\n'+resorts+'\n'+refresh+'\n'+line('function forecastPeriodLabel(')+'\n'+line('function renderWeather(')+'\n'+feeds,context);
+ vm.runInContext(line('function mapFresh(')+'\n'+['chpTypeLabel','chpDirectionLabel','chpPlaceLabel'].map(k=>line('const '+k+'=')).join('\n')+'\n'+line('const esc=')+'\n'+config+'\n'+resorts+'\n'+refresh+'\n'+line('function forecastPeriodLabel(')+'\n'+html.slice(html.indexOf('function currentWeatherPeriods('),html.indexOf('function renderWeather('))+'\n'+line('function renderWeather(')+'\n'+feeds,context);
  return {context,state,node,requests,signals,notices,buttons,run:value=>vm.runInContext(value,context),async settled(){for(let n=0;n<3;n++)await new Promise(done=>setImmediate(done))}};
 }
 
@@ -67,15 +68,15 @@ test('a later highway retry remains part of the public refresh until it settles'
  const weather=deferred(),retry=deferred();let reads=0;
  const h=controller({'/api/roads':()=>++reads===1?{roads:roads().map((r,i)=>i?{...r,fetchedAt:undefined,status:'unavailable'}:r)}:retry.promise,'/api/weather':()=>weather.promise});
  const group=h.run('refreshPublicFeeds()');let finished=false;group.then(()=>finished=true);await h.settled();
- const later=h.run('refresh()');await h.settled();weather.resolve({periods:[{name:'Tonight',temperature:27,shortForecast:'Clear'}]});await h.settled();
+ const later=h.run('refresh()');await h.settled();weather.resolve(weatherFixture());await h.settled();
  assert.equal(h.state.busy,true);assert.equal(finished,false);assert.ok(h.buttons.refresh.every(button=>button.disabled));assert.ok(!h.notices.some(message=>message.startsWith('Source check:')));
  retry.resolve({roads:roads()});await Promise.all([later,group]);assert.ok(h.buttons.refresh.every(button=>!button.disabled));assert.match(h.notices.at(-1),/6\/6 highways/);
 });
 
-test('weather checks coalesce, have a bounded abort and clear an older forecast when the next read fails',async()=>{
+test('weather checks coalesce, have a bounded abort and retain only a dated prior reference when the next read fails',async()=>{
  const wait=deferred();let calls=0;const h=controller({'/api/weather':options=>++calls===1?wait.promise:new Promise((resolve,reject)=>options.signal.addEventListener('abort',()=>reject(new Error('timeout'))))});
- const first=h.run('loadWeather()'),second=h.run('loadWeather()');assert.equal(calls,1);assert.equal(h.signals[0].ms,15000);assert.match(h.node('#weatherSource').textContent,/Checking/);wait.resolve({periods:[{name:'Tonight',temperature:27,shortForecast:'Clear'}]});await Promise.all([first,second]);assert.equal(h.state.weatherReadState,'ready');
- const failed=h.run('loadWeather()');h.signals.at(-1).controller.abort();await failed;assert.equal(h.state.weatherReadState,'error');assert.equal(h.state.weather,null);assert.match(h.node('#weatherDescription').innerHTML,/Forecast unavailable/);
+ const first=h.run('loadWeather()'),second=h.run('loadWeather()');assert.equal(calls,1);assert.equal(h.signals[0].ms,15000);assert.match(h.node('#weatherSource').textContent,/Checking/);wait.resolve(weatherFixture());await Promise.all([first,second]);assert.equal(h.state.weatherReadState,'ready');const {updated,retrievedAt}=h.state.weather;
+ const failed=h.run('loadWeather()');h.signals.at(-1).controller.abort();await failed;assert.equal(h.state.weatherReadState,'error');assert.equal(h.state.weather.unavailable,true);assert.equal(h.state.weather.updated,updated);assert.equal(h.state.weather.retrievedAt,retrievedAt);assert.equal(h.run('currentWeatherPeriods(state.weather).length'),0);assert.match(h.node('#weatherDescription').innerHTML,/Current forecast unavailable/);
 });
 
 test('camera and resort refreshes expose pending state immediately and finish with truthful failure feedback',async()=>{
