@@ -6685,19 +6685,29 @@ function wxRemaining(c,retrievedAt=wxState.data?.retrievedAt){
 // substitute for a missing resort-grid forecast or a comparable observation.
 function wxOriginalWarningEntry(r){
  const e=r?.event,o=e?.originalOutlook;
- if(e?.originalConflict||!o||o.event!==e.event||o.source!==e.originalSource||!/^https:\/\/api\.weather\.gov\/alerts\/urn:oid:[\w.-]+$/.test(o.source)||o.sent!==e.originalSent||o.start!==e.originalStart||o.end!==e.originalEnd||!(Date.parse(o.start)<Date.parse(o.end))||!Number.isFinite(Date.parse(o.sent))||o.preOnset!==(Date.parse(o.sent)<=Date.parse(o.start))||typeof o.what!=='string'||!o.what.trim()||o.what.length>1500||typeof o.area!=='string'||!o.area.trim()||o.area.length>1600||!['named-event-clause','full-what-section'].includes(o.scope))return null;
- return o;
+ if(e?.originalConflict)return null;
+ const valid=x=>x&&Date.parse(x.start)<Date.parse(x.end)&&Number.isFinite(Date.parse(x.sent))&&x.preOnset===(Date.parse(x.sent)<=Date.parse(x.start))&&typeof x.what==='string'&&x.what.trim()&&x.what.length<=1500&&typeof x.area==='string'&&x.area.trim()&&x.area.length<=1600&&['named-event-clause','full-what-section'].includes(x.scope);
+ if(valid(o)&&o.event===e.event&&o.source===e.originalSource&&/^https:\/\/api\.weather\.gov\/alerts\/urn:oid:[\w.-]+$/.test(o.source)&&o.sent===e.originalSent&&o.start===e.originalStart&&o.end===e.originalEnd)return o;
+ const a=r?.originalRegionalOutlook,prior=r?.priorSnowWarnings||[];
+ if(!valid(a)||a.sourceKind!=='WSW-archive'||a.preOnset!==true||!['REV','STO'].includes(a.office)||!Number.isInteger(a.version)||a.version<1||a.version>12||a.source!=='https://forecast.weather.gov/product.php?site='+a.office+'&issuedby='+a.office+'&product=WSW&format=CI&version='+a.version+'&glossary=0'||!new RegExp('^K'+a.office+'\\.[A-Z]{2}\\.[A-Z]\\.\\d{4}$').test(a.id)||!(/^[A-Z]{2}Z\d{3}$/).test(a.zone)||r.originalRegionalZone!=='https://api.weather.gov/zones/forecast/'+a.zone||!(Date.parse(a.capturedAt)>=Date.parse(a.sent)&&Date.parse(a.capturedAt)<=Date.now()+300000))return null;
+ const refs=e?.currentVerified&&!e.currentConflict?[e]:!e&&prior.length&&prior.every(p=>p.id===a.id&&p.event===a.event&&p.zone===r.originalRegionalZone)?prior:[];
+ if(!refs.length||!refs.every(p=>p.id===a.id&&p.event===a.event&&Date.parse(p.sent)>=Date.parse(a.sent)&&Date.parse(p.end||p.ends)>Date.parse(a.start)))return null;
+ if(e&&(e.originalStart&&e.originalStart!==a.start||e.originalEnd&&e.originalEnd!==a.end||e.originalSent&&e.originalSent!==a.sent||e.startVerified&&e.start!==a.start))return null;
+ return a;
 }
 function wxOriginalWarningForecasts(){
  const groups=new Map(),conflicts=new Set();
  for(const [id,name] of wxPairs()){
   const r=wxState.data?.reports?.find(r=>r.id===id),o=wxOriginalWarningEntry(r);if(!o)continue;
-  const key=o.source,prior=groups.get(key);if(prior&&JSON.stringify(prior.o)!==JSON.stringify(o)){conflicts.add(key);continue;}
-  if(prior)prior.names.push(name);else groups.set(key,{o,names:[name]});
+  const archive=o.sourceKind==='WSW-archive';
+  const key=archive?JSON.stringify([o.id,o.sent,o.area]):o.source;
+  const identity=archive?JSON.stringify([o.event,o.sent,o.start,o.end,o.area,o.what,o.scope]):JSON.stringify(o);
+  const prior=groups.get(key);if(prior&&prior.identity!==identity){conflicts.add(key);continue;}
+  if(prior)prior.names.push(name);else groups.set(key,{o,names:[name],identity});
  }
  for(const key of conflicts)groups.delete(key);
  if(!groups.size&&!conflicts.size)return '';
- const rows=[...groups.values()].map(({o,names})=>'<details class="wx-original-warning"><summary>'+esc(o.event)+' · '+esc(names.join(', '))+' · issued '+esc(wxTime(o.sent))+'</summary><p><strong>Original '+(o.scope==='named-event-clause'?'event outlook':'WHAT section (may include multiple hazards)')+'</strong> · '+esc(wxPeriod(o))+'</p><p>'+esc(o.what)+'</p>'+wxSmall('Area: '+o.area)+(!o.preOnset?wxSmall('Issued after the warning began; not a pre-storm estimate.'):'')+'<small><a target="_blank" rel="noopener" href="'+esc(o.source)+'">Exact original NWS warning (raw data)</a></small></details>').join('');
+ const rows=[...groups.values()].map(({o,names})=>'<details class="wx-original-warning"><summary>'+esc(o.event)+' · '+esc(names.join(', '))+' · issued '+esc(wxTime(o.sent))+'</summary><p><strong>Original '+(o.scope==='named-event-clause'?'event outlook':'WHAT section (may include multiple hazards)')+'</strong> · '+esc(wxPeriod(o))+'</p><p>'+esc(o.what)+'</p>'+wxSmall('Area: '+o.area)+(!o.preOnset?wxSmall('Issued after the warning began; not a pre-storm estimate.'):'')+(o.sourceKind==='WSW-archive'?wxSmall('Historical NWS bulletin captured '+dateTime(o.capturedAt)+' · archive version '+o.version+' at capture; newer issues may shift that index.'):'')+'<small><a target="_blank" rel="noopener" href="'+esc(o.source)+'">'+(o.sourceKind==='WSW-archive'?'Official NWS archive page':'Exact original NWS warning (raw data)')+'</a></small></details>').join('');
  return '<div class="wx-original-outlooks"><h3>Original regional snow outlooks</h3><p class="wx-note">Original NWS warning text for the broader area and elevation bands. These are not individual resort forecasts, snowfall measurements, or expected-to-date amounts. The original resort-grid totals below remain separate.</p>'+rows+(conflicts.size?wxSmall('Conflicting original warning text withheld.','wx-flag'):'')+'</div>';
 }
 function wxForecastRangeDisclosure(id,r,fresh){return '<details id="wx-range-'+esc(id)+'" class="wx-range-disclosure"><summary>NWS forecast ranges &amp; source</summary>'+wxRanges(r,fresh)+'</details>'}

@@ -1,5 +1,6 @@
 import {SNOW_FORECAST_GRIDS} from './observations.js';
 import {fetchStormBrief,stormSources,stormDiscussion} from './storms.js';
+import {winterOriginReader} from './nws-winter-bulletin.js';
 import {nwsRangeTime,comparableSnowRanges} from './forecast-ranges.js';
 
 // NWS /points response grid IDs at the representative coordinates. A grid's
@@ -215,7 +216,9 @@ async function forecastReadPoints(db,fetchJSON,now,points,discussions,fetchText=
   if(!responses.has(url))responses.set(url,Promise.resolve().then(()=>fetchJSON(url)));
   return responses.get(url);
  };
- const brief=await fetchStormBrief(read,now,points,discussions,fetchText);
+ const texts=new Map(),readText=fetchText?url=>{if(!texts.has(url))texts.set(url,Promise.resolve().then(()=>fetchText(url)));return texts.get(url)}:null;
+ const lookupOriginal=winterOriginReader(db,readText,now);
+ const brief=await fetchStormBrief(read,now,points,discussions,readText,lookupOriginal);
  try{
   brief.historyAvailable=await forecastArchive(db,brief);
   if(!brief.historyAvailable)return brief;
@@ -243,7 +246,7 @@ async function forecastReadPoints(db,fetchJSON,now,points,discussions,fetchText=
    responses.set(r.source,{...await read(r.source),properties:saved.properties});
   }
   if(replaced.size){
-   const current=await fetchStormBrief(read,now,points,discussions,fetchText);
+   const current=await fetchStormBrief(read,now,points,discussions,readText,lookupOriginal);
    for(const [i,r] of current.reports.entries()){
     r.history=brief.reports[i].history;
     if(replaced.has(r.id))r.olderResponseAt=replaced.get(r.id);

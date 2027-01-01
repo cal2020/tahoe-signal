@@ -123,3 +123,102 @@ test('hourly fallback receipt retains WSW verification route without claiming co
  const after=await captureForecastSweep(db,fetcher,Date.parse('2027-01-02T02:00:00Z'),now,async url=>{if(url===source)return bulletin;throw Error('other office unavailable')});
  assert.equal(after.snowAlerts.length,0);assert.equal(after.textBulletinCheck.state,'expired-zone-bulletin');
 });
+
+// Reduced historical WSW fixtures preserve source UGC, VTEC, issue and
+// forecast amounts; the separate advisory is not part of the original storm.
+import {originalWinterOutlook,winterOriginReader} from '../worker/nws-winter-bulletin.js';
+const archiveReno=`WWUS45 KREV 281813
+WSWREV
+URGENT - WINTER WEATHER MESSAGE
+National Weather Service Reno NV
+1013 AM PST Mon Dec 28 2026
+
+CAZ072-NVZ002-291815-
+/O.UPG.KREV.WS.A.0010.261229T1800Z-270102T1200Z/
+/O.NEW.KREV.BZ.W.0001.261229T1800Z-270102T1200Z/
+/O.CON.KREV.WW.Y.0018.261229T0000Z-261229T1200Z/
+Greater Lake Tahoe Area
+* WHAT...For the Winter Weather Advisory, snow accumulations up to 3 inches.
+ For the Blizzard
+ Warning, 2 to 5 feet below 7000 ft and 6 to 9 feet above 7000 ft,
+ locally up to 10 feet at the highest peaks.
+* WHERE...Greater Lake Tahoe Area.
+* WHEN...Tuesday through Saturday.
+
+$$
+CAZ073-291815-
+/O.NEW.KREV.BZ.W.0001.261229T1800Z-270102T1200Z/
+* WHAT...Mono County, 11 feet.
+* WHERE...Mono County.
+* WHEN...Tuesday through Saturday.
+
+$$`;
+const archiveSac=`WWUS46 KSTO 281821
+WSWSTO
+URGENT - WINTER WEATHER MESSAGE
+National Weather Service Sacramento CA
+1021 AM PST Mon Dec 28 2026
+
+CAZ133-136-139-300015-
+/O.NEW.KSTO.BZ.W.0001.261229T1200Z-270102T1200Z/
+/O.CON.KSTO.WW.Y.0007.000000T0000Z-261229T1200Z/
+* WHAT...For the Winter Weather Advisory, snow expected up to 12 inches.
+ For the Blizzard Warning, 2 to 5 feet between 5000 and 7000 feet,
+ 6 to 9 feet above 7000 feet and 10 to 11 feet near the highest peaks.
+* WHERE...Northern Sierra above 5000 feet.
+* WHEN...Tuesday through Saturday.
+$$`;
+const archiveRef={id:'KREV.BZ.W.0001',event:'Blizzard Warning',sent:'2026-12-31T22:04:00.000Z',end:'2027-01-02T12:00:00.000Z'};
+const archiveParse=(raw=archiveReno,zone='CAZ072',office='REV',version=6)=>({...parseWinterBulletin(raw,office,zone,now,{historical:true,version}),capturedAt:new Date(now).toISOString()});
+test('recover exact pre-onset regional warning beyond live bulletin age without promoting it to current',()=>{
+ assert.equal(parseWinterBulletin(archiveReno,'REV','CAZ072',now),null);
+ const p=archiveParse();
+ assert.equal(p.records.length,3);assert.equal(p.records.some(r=>r.current),false);
+ const o=originalWinterOutlook([p],archiveRef,'CAZ072',now);
+ assert.equal(o.sent,'2026-12-28T18:13:00.000Z');assert.equal(o.start,'2026-12-29T18:00:00.000Z');
+ assert.equal(o.end,archiveRef.end);assert.equal(o.source,winterBulletinURL('REV',6));assert.match(o.what,/6 to 9 feet/);assert.doesNotMatch(o.what,/3 inches|Mono County/);
+ assert.equal(originalWinterOutlook([p],archiveRef,'CAZ136',now),null);
+ assert.equal(originalWinterOutlook([p],{...archiveRef,id:'KREV.BZ.W.0002'},'CAZ072',now),null);
+ assert.equal(originalWinterOutlook([p,archiveParse(archiveReno.replace('6 to 9','3 to 4'))],archiveRef,'CAZ072',now),null);
+ assert.ok(originalWinterOutlook([p,archiveParse(archiveReno,'CAZ072','REV',7)],archiveRef,'CAZ072',now));
+ assert.equal(originalWinterOutlook([archiveParse(archiveReno.replace('For the Blizzard','For the Winter Storm'))],archiveRef,'CAZ072',now),null);
+ assert.equal(originalWinterOutlook([p],{...archiveRef,startVerified:true,start:'2026-12-29T12:00:00.000Z'},'CAZ072',now),null);
+});
+test('historical archive read is shared and persists across requests without repeated source traffic',async()=>{
+ const db=database(),reads=[];
+ const reader=winterOriginReader(db,async url=>{reads.push(url);if(url.endsWith('version=6&glossary=0'))return archiveReno;throw Error('not available')},now);
+ const zones=['CAZ072','NVZ002','CAZ072','NVZ002'].map(c=>'https://api.weather.gov/zones/forecast/'+c);
+ const o=await Promise.all(zones.map(z=>reader(archiveRef,z)));
+ assert.ok(o.every(x=>x?.what.includes('6 to 9 feet')));
+ assert.equal(reads.length,8);
+ const later=winterOriginReader(db,async()=>{throw Error('unexpected request')},now+60000);
+ assert.equal((await later(archiveRef,zones[0])).capturedAt,new Date(now).toISOString());
+});
+test('expired Sacramento bulletin has regional original, no current warning or grid original, visible provenance',async()=>{
+ const point=forecastPoints('upper').find(p=>p.id==='kirkwood'),zone='https://api.weather.gov/zones/forecast/CAZ136';
+ const current=`WWUS46 KSTO 312137
+WSWSTO
+National Weather Service Sacramento CA
+137 PM PST Thu Dec 31 2026
+
+CAZ133-136-139-010545-
+/O.CON.KSTO.BZ.W.0001.000000T0000Z-270102T1200Z/
+* WHAT...More snow
+* WHERE...Northern Sierra
+$$`;
+ const reads=[],db=database(),fetchText=async url=>{reads.push(url);if(url===winterBulletinURL('STO'))return current;if(url===winterBulletinURL('STO',6))return archiveSac;throw Error('unavailable')};
+ const r=await fetchStormBrief(async url=>{
+   if(url.includes('/points/'))return {geometry:{type:'Point',coordinates:[point.lon,point.lat]},properties:{forecastZone:zone}};
+   if(url.includes('/alerts'))return {features:[]};
+   return null;
+ },now,[point],false,fetchText,winterOriginReader(db,fetchText,now));
+ const row=r.reports[0];assert.equal(row.event,null);assert.equal(row.alertsUnavailable,true);assert.equal(row.full,null);assert.equal(row.priorSnowWarnings[0].id,'KSTO.BZ.W.0001');
+ assert.equal(row.originalRegionalOutlook.start,'2026-12-29T12:00:00.000Z');assert.match(row.originalRegionalOutlook.what,/10 to 11 feet/);assert.doesNotMatch(row.originalRegionalOutlook.what,/12 inches/);
+ const ui=page({now:new Date(now).toISOString()});await ui.settle();ui.run('wxState.data='+JSON.stringify(r));
+ assert.match(ui.run('wxOriginalWarningForecasts()'),/Official NWS archive page/);
+ assert.match(ui.run('wxOriginalWarningForecasts()'),/10 to 11 feet/);
+ assert.match(ui.run('wxForecastTable(false)'),/Original regional outlook above · not a resort total/);
+ assert.doesNotMatch(ui.run('wxOriginalWarningForecasts()'),/12 inches/);
+ ui.run('wxState.data.reports[0].originalRegionalOutlook.zone="CAZ072"');
+ assert.equal(ui.run('wxOriginalWarningEntry(wxState.data.reports[0])'),null);
+});

@@ -107,7 +107,7 @@ test('missing active zone warning retains only latest unresolved bulletin as cau
  },now,[p],false);
  const r=(await replay({features:[feature(older),feature(expired)]})).reports[0];
  assert.equal(r.event,null);assert.equal(r.alerts.length,0);assert.equal(r.alertsUnavailable,true);assert.equal(r.zoneAlertCheck.state,'zone-history-unresolved');
- assert.deepEqual(r.priorSnowWarnings,[{event,source:'https://api.weather.gov/alerts/'+expired.id,sent:expired.sent,expires:expired.expires,ends:expired.ends,zone:z}]);assert.equal(r.full?.inches??null,null);
+ assert.deepEqual(r.priorSnowWarnings,[{event,source:'https://api.weather.gov/alerts/'+expired.id,sent:expired.sent,expires:expired.expires,ends:expired.ends,zone:z,id:'KREV.BZ.W.0001'}]);assert.equal(r.full?.inches??null,null);
  const a=page({now:at(4)});await a.settle();a.run('wxState.data='+JSON.stringify({reports:[r],retrievedAt:at(4)}));const html=a.run('wxAlertList(false)');
  assert.match(html,/last bulletin expired/);assert.match(html,/Current status unverified; do not infer clearance/);assert.match(html,/Last official bulletin/);
  for(const history of [
