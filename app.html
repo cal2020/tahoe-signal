@@ -6556,13 +6556,13 @@ function wxVerifiedSnowEvent(r){
  if(!r.alertsUnavailable)return true;
  return e.currentVerified===true&&Date.parse(e.expires)>now&&/^https:\/\/api\.weather\.gov\/alerts\/urn:oid:[\w.-]+$/.test(e.source||'');
 }
-function wxRemaining(c){
+function wxRemaining(c,retrievedAt=wxState.data?.retrievedAt){
  const r=c.grid,e=r?.event,p=r?.priorProjection,prior=r?.priorSnowWarnings||[],now=Date.now();
  if(!c.freshGrid)return wxSmall('No verified window');
  const current=wxVerifiedSnowEvent(r);
  const historical=!e&&p?.currentStatus==='unverified'&&prior.length&&Date.parse(p.end)>now&&prior.every(x=>x.ends===p.end&&p.sources?.includes(x.source)&&/^https:\/\/api\.weather\.gov\/alerts\/urn:oid:[\w.-]+$/.test(x.source));
  if(!current&&!historical)return wxSmall(e?.currentConflict?'Conflicting warning windows':'No verified window');
- const end=current?e.end:p.end,check=Date.parse(wxState.data?.retrievedAt);
+ const end=current?e.end:p.end,check=Date.parse(retrievedAt);
  const start=current?Math.max(Date.parse(e.start),check):check;
  const w=current?r.remaining:p.remaining,part=current?r.remainingComplete:p.remainingComplete;
  const context=historical?wxSmall('Forecast through last stated hazard end · current warning unverified','wx-older'):r.alertsUnavailable?wxSmall('Verified snow-warning window · other warning coverage incomplete','wx-older'):'';
@@ -7162,21 +7162,26 @@ function wxElevationTable(id,name){
    wxSmall('Shared hours · '+wxPeriod({start:compare.startTime,end:compare.endTime}))+wxSmall('Sum of published bounds'):'')+wxRanges(r);
   const events=(r.events||[]).filter(t=>Date.parse(t.event.expires)>Date.now()&&Date.parse(t.event.end)>Date.now()).map(t=>{
    const e=t.event,source=wxLink(wxPoint(r,true),e.event),local={...r,event:e},old=wxOriginal(local);
+   if(e.currentConflict)return source+wxSmall('Conflicting warning windows · current status unverified','wx-flag');
+   if(!wxVerifiedSnowEvent(local))return source+wxSmall('Current snow-warning window unverified','wx-older');
    if(!e.startVerified)return source+wxSmall('Start unverified');
    const range=t.eventRange&&Date.parse(e.start)===Date.parse(t.eventRange.startTime)&&Date.parse(e.end)===Date.parse(t.eventRange.endTime)?t.eventRange:null;
    return '<div>'+source+wxSmall(wxPeriod(e))+
     (old?wxWindowCell(local,old.original,'Original · '+wxTime(old.issue),false):wxSmall('Original unavailable'))+
     (fresh&&wxNumber(t.full)?wxWindowCell(local,t.full,'Full alert window'):'')+
-    (fresh&&Date.parse(e.start)<=Date.now()&&wxNumber(t.remaining)&&!wxSame(t.full,t.remaining)?wxWindowCell(local,t.remaining,'Remaining'):'')+
+    (fresh&&e.id!==r.event?.id&&Date.parse(e.start)<=Date.now()&&wxNumber(t.remaining)&&!wxSame(t.full,t.remaining)?wxWindowCell(local,t.remaining,'Remaining'):'')+
     (range&&mapFresh(range.issuedAt,720)?wxSmall('Published bounds · '+range.gridElevationFt+' ft · '+wxInches(range.lowInches+'–'+range.highInches)+' · '+dateTime(range.issuedAt)):'')+
-    (!wxNumber(t.full)&&!wxNumber(t.remaining)&&!range?wxSmall('Exact amount unavailable'):'')+'</div>';
+    (!wxNumber(t.full)&&!wxNumber(t.remaining)&&!range&&e.id!==r.event?.id?wxSmall('Exact amount unavailable'):'')+'</div>';
   }).join('');
   const metric=(v,label,unit)=>fresh&&v&&Date.parse(v.start)<=Date.now()&&Date.now()<Date.parse(v.end)?wxSmall(label+' '+v.value+' '+unit)+wxSmall(wxPeriod(v)):'';
-  rows.push([title,first,later,point,events||wxSmall(r.alertsUnavailable?'Alerts unavailable':'No verified window'),
+  // The selected forecast cutoff must use this band's retrieval time,
+  // not the upper-mountain fetch clock. A historical cutoff is not an event.
+  const selected=(r.event||r.priorProjection)?'<div class="wx-snow-window"><strong>Selected snowfall window</strong>'+wxRemaining({freshGrid:fresh,grid:r},d.retrievedAt)+'</div>':'';
+  rows.push([title,first,later,point,selected+events||wxSmall(r.alertsUnavailable?'Alerts unavailable':'No verified window'),
    (metric(r.gust,'Gusts','mph')+metric(r.snowLevel,'Snow level','ft'))||fallback]);
  }
  return '<details class="wx-row" id="wxElevations-'+id+'"><summary>'+esc(name)+' · Base, mid-mountain &amp; upper forecasts</summary>'+
-  wxTable(['NWS location','24h snowfall forecast','Days 2–7','Point forecast','Storms','Wind & snow level'],rows,'wx-grid')+
+  wxTable(['NWS location','24h snowfall forecast','Days 2–7','Point forecast','Storms & remaining forecast','Wind & snow level'],rows,'wx-grid')+
   '<p class="wx-note">Elevations belong to NWS cells near the named locations. A cell can span two locations. Shared hours compare matching periods within one elevation band. Ranges add published bounds and carry no confidence level. Forecast windows can overlap.</p></details>';
 }
 function wxElevations(){
