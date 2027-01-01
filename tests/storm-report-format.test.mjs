@@ -48,3 +48,17 @@ test('resort filter narrows both scorecards without altering Today or mountain c
  a.elements.get('wxReportArea').onchange({target:{value:'all'}});
  assert.match(a.run('wxForecastTable(false)'),/data-go="resort\/kirkwood"/);
 });
+
+test('phone scorecards pair original and expected forecasts, then keep measured evidence and later storms full width',async()=>{
+ const a=page({now:today});await a.settle();
+ const score=a.run('wxForecastTable(false)');
+ const rows=[...score.matchAll(/<tr>([\s\S]*?)<\/tr>/g)].slice(1);
+ assert.equal(rows.length,6);
+ for(const [,row] of rows){
+  const labels=[...row.matchAll(/<td[^>]*data-label="([^"]+)"/g)].map(m=>m[1]);
+  assert.deepEqual(labels,['Original full storm','Expected so far (original)','Measured storm','Remaining forecast','Next 24h','Days 3–7','NWS ranges by period']);
+ }
+ // CSS must apply at the same breakpoint as the narrow grid, to every resort,
+ // without changing desktop columns or the measured-only snowcards.
+ assert.match(raw,/@media\(max-width:760px\)\{\s*\.wx-table\.wx-scorecard td\[data-label="Measured storm"\],\.wx-table\.wx-scorecard td\[data-label="Days 3–7"\]\{grid-column:1\/-1\}\s*\}/);
+});
