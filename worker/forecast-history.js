@@ -1,5 +1,5 @@
 import {SNOW_FORECAST_GRIDS} from './observations.js';
-import {fetchStormBrief,stormSources,stormDiscussion} from './storms.js';
+import {fetchStormBrief,stormSources,stormDiscussion,stormWindows} from './storms.js';
 import {winterOriginReader} from './nws-winter-bulletin.js';
 import {pointZoneReader} from './nws-point-receipts.js';
 import {nwsRangeTime,comparableSnowRanges} from './forecast-ranges.js';
@@ -209,12 +209,56 @@ async function forecastArchive(db,brief){
  return true;
 }
 
+// One bounded revalidation for a transient transport failure or malformed
+// quantitative grid. Never retry denial/rate-limit responses, and never
+// request a different location as though it were the original grid.
+function gridReadProblem(feature,point,now){
+ const p=feature?.properties;
+ if(!p||!p.snowfallAmount||!['wmoUnit:mm','wmoUnit:cm','wmoUnit:m','wmoUnit:in'].includes(p.snowfallAmount.uom)||!Array.isArray(p.snowfallAmount.values)||!p.snowfallAmount.values.length)return 'grid-incomplete';
+ if((p.gridId!=null&&p.gridId!==point.office)||(p.gridX!=null&&p.gridX!==point.x)||(p.gridY!=null&&p.gridY!==point.y))return 'grid-identity-mismatch';
+ const issued=Date.parse(p.updateTime);
+ if(!Number.isFinite(issued)||issued>now+300000||now-issued>12*3600000)return 'grid-issue-unusable';
+ return null;
+}
+function gridTransportProblem(error){
+ const status=/Source returned (\d{3})/.exec(error?.message||'')?.[1];
+ return status?'http-'+status:'transport-unavailable';
+}
+function gridRetryable(problem){
+ return !/^http-4\d\d$/.test(problem)||problem==='http-408';
+}
+function savedGrid(row,r,now){
+ try{
+  const saved=JSON.parse(row?.payload),p=saved.properties,issue=Date.parse(row.observed);
+  if(!(issue<=now)||Date.parse(p?.updateTime)!==issue||!saved.key?.startsWith([r.office,r.x,r.y].join('/')+'/')||
+     saved.source!=null&&saved.source!==r.source||
+     (p.gridId!=null&&p.gridId!==r.office)||(p.gridX!=null&&p.gridX!==r.x)||(p.gridY!=null&&p.gridY!==r.y))return null;
+  const forecast=stormWindows(p,null,now);
+  if(!(forecast.gridElevationFt>0)||saved.key!==[r.office,r.x,r.y,forecast.gridElevationFt].join('/'))return null;
+  const checked=Date.parse(saved.capturedAt);
+  return {saved,prior:{issuedAt:forecast.issuedAt,capturedAt:Number.isFinite(checked)&&checked>=issue-300000&&checked<=now?saved.capturedAt:null,
+   source:r.source,gridElevationFt:forecast.gridElevationFt,stale:forecast.stale,complete24:forecast.complete24,
+   state:'prior-only; current grid source not verified'}};
+ }catch{return null}
+}
 async function forecastReadPoints(db,fetchJSON,now,points,discussions,fetchText=null){
- // Keep a bounded copy of the newest usable quantitative grid per point.
- // Recompute windows with today's clock and current alerts, never old totals.
- const responses=new Map();
+ const responses=new Map(),gridReceipts=new Map(),gridPoints=new Map(points.map(p=>['https://api.weather.gov/gridpoints/'+p.office+'/'+p.x+','+p.y,p]));
+ async function readGrid(url,point){
+  const attempts=[];
+  const run=async refresh=>{
+   try{const raw=await fetchJSON(url,refresh),problem=gridReadProblem(raw,point,now);attempts.push(problem||'verified-grid');return {raw,problem};}
+   catch(e){const problem=gridTransportProblem(e);attempts.push(problem);return {raw:null,problem};}
+  };
+  let first=await run(false),chosen=first;
+  if(first.problem&&gridRetryable(first.problem)){
+   const retry=await run(true);
+   if(!retry.problem||!first.raw&&retry.raw)chosen=retry;
+  }
+  gridReceipts.set(url,{state:chosen.problem?'unverified':'direct',attempts,problem:chosen.problem});
+  return chosen.raw;
+ }
  const read=url=>{
-  if(!responses.has(url))responses.set(url,Promise.resolve().then(()=>fetchJSON(url)));
+  if(!responses.has(url))responses.set(url,Promise.resolve().then(()=>gridPoints.has(url)?readGrid(url,gridPoints.get(url)):fetchJSON(url)));
   return responses.get(url);
  };
  const texts=new Map(),readText=fetchText?url=>{if(!texts.has(url))texts.set(url,Promise.resolve().then(()=>fetchText(url)));return texts.get(url)}:null;
@@ -222,39 +266,47 @@ async function forecastReadPoints(db,fetchJSON,now,points,discussions,fetchText=
  const lookupZone=pointZoneReader(db,read,now,points);
  const brief=await fetchStormBrief(read,now,points,discussions,readText,lookupOriginal,lookupZone);
  await lookupZone.flush();
+ for(const r of brief.reports)r.gridRead=gridReceipts.get(r.source);
  try{
   brief.historyAvailable=await forecastArchive(db,brief);
-  if(!brief.historyAvailable)return brief;
-  const writes=[],reads=[],targets=[];
-  for(const r of brief.reports){
-   if(!forecastCaptures(r).length)continue;
-   const {updateTime,elevation,snowfallAmount,windGust,snowLevel,temperature,weather,skyCover}= (await read(r.source)).properties;
-   const key='grid-latest:'+r.id+':'+r.band,issue=new Date(updateTime).toISOString();
-   const record=JSON.stringify({key:forecastGridKey(r),properties:{updateTime,elevation,snowfallAmount,windGust,snowLevel,temperature,weather,skyCover}});
-   writes.push(db.prepare(`INSERT INTO evidence_cache(cache_key,payload,observed) VALUES(?,?,?)
-    ON CONFLICT(cache_key) DO UPDATE SET payload=excluded.payload,observed=excluded.observed
-    WHERE excluded.observed>evidence_cache.observed`).bind(key,record,issue));
+  if(!db)return brief;
+  const writes=[],reads=[],targets=brief.reports;
+  for(const r of targets){
+   const key='grid-latest:'+r.id+':'+r.band;
+   if(forecastCaptures(r).length&&r.gridRead?.state==='direct'){
+    const {updateTime,elevation,snowfallAmount,windGust,snowLevel,temperature,weather,skyCover,gridId,gridX,gridY}= (await read(r.source)).properties;
+    const issue=new Date(updateTime).toISOString();
+    const record=JSON.stringify({key:forecastGridKey(r),source:r.source,capturedAt:brief.retrievedAt,properties:{updateTime,elevation,snowfallAmount,windGust,snowLevel,temperature,weather,skyCover,gridId,gridX,gridY}});
+    writes.push(db.prepare(`INSERT INTO evidence_cache(cache_key,payload,observed) VALUES(?,?,?)
+     ON CONFLICT(cache_key) DO UPDATE SET payload=excluded.payload,observed=excluded.observed
+     WHERE excluded.observed>evidence_cache.observed`).bind(key,record,issue));
+   }
    reads.push(db.prepare('SELECT payload,observed FROM evidence_cache WHERE cache_key=?').bind(key));
-   targets.push(r);
   }
-  if(!targets.length)return markGridDisputes(brief);
-  const results=await db.batch([...writes,...reads]);
-  const replaced=new Map();
+  const results=await db.batch([...writes,...reads]),replaced=new Map();
   for(const [i,r] of targets.entries()){
-   const row=results[i+writes.length].results[0];
-   if(!(Date.parse(row?.observed)>Date.parse(r.issuedAt))||Date.parse(row.observed)>now)continue;
-   const saved=JSON.parse(row.payload);
-   if(saved.key!==forecastGridKey(r)||Date.parse(saved.properties.updateTime)!==Date.parse(row.observed))continue;
+   const prior=savedGrid(results[i+writes.length]?.results?.[0],r,now);
+   if(!prior)continue;
+   if(r.gridRead?.state!=='direct'||r.unavailable||r.stale){
+    // Dated context only: never let a failed live read contribute to current
+    // totals, recommendations or re-capture the saved forecast as fresh.
+    r.priorGrid=prior.prior;
+    continue;
+   }
+   if(!(Date.parse(prior.prior.issuedAt)>Date.parse(r.issuedAt))||prior.saved.key!==forecastGridKey(r))continue;
    replaced.set(r.id,r.issuedAt);
-   responses.set(r.source,{...await read(r.source),properties:saved.properties});
+   responses.set(r.source,{...await read(r.source),properties:prior.saved.properties});
   }
   if(replaced.size){
    const current=await fetchStormBrief(read,now,points,discussions,readText,lookupOriginal,lookupZone);
    for(const [i,r] of current.reports.entries()){
-    r.history=brief.reports[i].history;
-    if(replaced.has(r.id))r.olderResponseAt=replaced.get(r.id);
+    const old=brief.reports[i];
+    r.history=old.history;
+    r.gridRead=old.gridRead;
+    if(old.priorGrid)r.priorGrid=old.priorGrid;
+    if(replaced.has(r.id)){r.olderResponseAt=replaced.get(r.id);r.gridRead={...r.gridRead,state:'older-response-retained'};}
    }
-   return markGridDisputes({...current,historyAvailable:true});
+   return markGridDisputes({...current,historyAvailable:brief.historyAvailable});
   }
  }catch{brief.historyAvailable=false;for(const r of brief.reports)r.history=[]}
  return markGridDisputes(brief);
