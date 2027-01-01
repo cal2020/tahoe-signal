@@ -28,3 +28,13 @@ test('candidate transport refuses writes, non-public routes and unencrypted sour
  assert.equal(calls,0);
  await assert.rejects(()=>checkCandidate({profile:'other'}),/Unknown candidate/);
 });
+
+test('candidate resort profile keeps numeric snow and named operations as separate exact-build gates, with no unrelated source calls',async()=>{
+ const calls=[],reads=[];
+ const worker={fetch:async(req,env)=>{assert.deepEqual(env,{});assert.equal(req.method,'GET');const p=new URL(req.url).pathname;calls.push(p);return Response.json(p==='/api/version'?{build}:{retrievedAt:iso(now),reports:[]})}};
+ const sourceFetch=async u=>{const host=new URL(u).hostname;reads.push(host);return new Response('',{status:404})};
+ const check=expectedBuild=>checkCandidate({worker,sourceFetch,clock:()=>now,profile:'resorts',expectedBuild});
+ const r=await check(build);assert.equal(r.buildVerified,true);assert.equal(r.total,2);assert.equal(r.matched,0);assert.equal(r.status,'candidate-listing-agreement-incomplete');assert.deepEqual(Object.keys(r.results),['snow','operations']);
+ assert.ok(calls.includes('/api/snow')&&calls.includes('/api/lift-terrain'));assert.ok(calls.every(p=>['/api/version','/api/snow','/api/lift-terrain'].includes(p)));assert.ok(reads.length>0);assert.ok(reads.every(h=>/kirkwood|skiheavenly|northstarcalifornia|palisadestahoe|mtnfeed|skirose/.test(h)));
+ calls.length=0;reads.length=0;const wrong=await check('ffffffffffff');assert.equal(wrong.status,'candidate-build-unverified');assert.equal(wrong.total,2);assert.deepEqual(calls,['/api/version']);assert.deepEqual(reads,[]);
+});
