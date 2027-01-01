@@ -94,9 +94,10 @@ export function createSharedResortReader(load,{now=Date.now,ttl=30000,failureTtl
    entry.expires=now()+ttl;
    return {text,observedAt,...(retry?{retry}:{})};
   }).catch(error=>{
-   entry.expires=now()+failureTtl;
+   const failure=sourceTransportFailure(error),pause=({401:1800000,403:1800000,429:3600000,451:21600000})[failure.httpStatus]||0;
+   entry.expires=now()+Math.max(failureTtl,pause);
    // Preserve the failed request clock even when another consumer joins/reuses it.
-   const failure=Error("Resort source unavailable");failure[sharedResortFailureReceipt]={state:"source-unavailable",checkedAt:new Date(now()).toISOString(),...sourceTransportFailure(error),...(retry?{retry:{...retry,recovered:false}}:{})};throw failure;
+   const denied=Error("Resort source unavailable");denied[sharedResortFailureReceipt]={state:"source-unavailable",checkedAt:new Date(now()).toISOString(),...failure,...(retry?{retry:{...retry,recovered:false}}:{})};throw denied;
   }).finally(()=>{entry.pending=false});
   if(entries.size<maxEntries)entries.set(url,entry);
   return entry.promise;

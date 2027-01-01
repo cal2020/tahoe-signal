@@ -84,3 +84,15 @@ test('targeted Palisades reader returns both area reports from one config and on
  });
  assert.deepEqual(calls,['config','feed']);assert.equal(out.length,2);assert.deepEqual(out.map(r=>[r.id,r.issuedAt,r.observedAt,r.lifts[0].name]),[['palisades',at(0),at(300),'Pal Chair'],['alpine',at(0),at(300),'Alpine Chair']]);assert.doesNotMatch(JSON.stringify(out),/test-credential/);
 });
+
+test('shared official resort denial is not retried after the ordinary transient failure lease',async()=>{
+ for(const [status,pause] of [[401,1800000],[403,1800000],[429,3600000],[451,21600000]]){
+  let n=when,calls=0,retries=0;
+  const reader=createSharedResortReader(async()=>{calls++;throw Error('Source returned '+status)},{now:()=>n,retryLoad:async()=>{retries++;return body}});
+  const read=()=>readResortReport(()=>reader(url),()=>({}),()=>n);
+  const first=await read();assert.equal(first.check.httpStatus,status);
+  n+=5000;assert.deepEqual(await read(),first);assert.equal(calls,1);
+  n=when+pause-1;assert.deepEqual(await read(),first);assert.equal(calls,1);
+  n++;const later=await read();assert.equal(calls,2);assert.equal(retries,0);assert.notEqual(later.check.checkedAt,first.check.checkedAt);
+ }
+});

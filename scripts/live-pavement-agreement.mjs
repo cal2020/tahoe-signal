@@ -26,9 +26,19 @@ const time=(date,clock,epoch)=>{
 };
 const recent=(t,now)=>Number.isFinite(t)&&t<=now+60000&&now-t<=30*60000;
 const matching=(r,station)=>r.route===station[2]&&String(r.name).toLowerCase().includes(station[1].toLowerCase())&&Number.isFinite(r.lat)&&Number.isFinite(r.lon)&&Math.abs(r.lat-station[3])<.006&&Math.abs(r.lon-station[4])<.006;
-function csvRow(line){
- const tokens=line.match(/(?:^|,)(?:"(?:[^"]|"")*"|[^,]*)/g)||[];
- return tokens.map((s,i)=>{s=i?s.slice(1):s;return s.startsWith('"')?s.slice(1,-1).replaceAll('""','"'):s});
+// Independent delimited reader: sticky tokenization of the entire body,
+// including quoted commas/newlines, instead of the product state machine.
+function csvMatrix(body){
+ const input=String(body).replace(/^\uFEFF/,''),rows=[];let row=[],pos=0;
+ const token=/(?:"((?:[^"]|"")*)"|([^",\r\n]*))(,|\r\n|\n|$)/y;
+ while(pos<input.length){
+  token.lastIndex=pos;const m=token.exec(input);if(!m||token.lastIndex===pos)throw Error('Invalid CSV token');
+  row.push(m[1]===undefined?m[2]:m[1].replaceAll('""','"'));pos=token.lastIndex;
+  if(m[3]!==','){rows.push(row);row=[]}
+  else if(pos===input.length){row.push('');rows.push(row);row=[]}
+  if(rows.length>1001||row.length>1000)throw Error('Oversized inventory');
+ }
+ return rows;
 }
 export function directRows(body,format){
  const normalized=(x,probes)=>({name:x.locationName,route:x.route,lat:Number(x.latitude),lon:Number(x.longitude),inService:String(x.inService)==='true'?true:String(x.inService)==='false'?false:null,at:time(x.recordDate,x.recordTime,x.recordEpoch),probes});
@@ -42,17 +52,44 @@ export function directRows(body,format){
   const rows=[...body.matchAll(/<rwis>([\s\S]*?)<\/rwis>/g)].map(([,r])=>normalized(fields(r,['locationName','route','latitude','longitude','recordDate','recordTime','recordEpoch','inService']),[...r.matchAll(/<essPavementSensorEntry>([\s\S]*?)<\/essPavementSensorEntry>/g)].map(([,p])=>fields(p,['essSurfaceStatus','essSurfaceTemperature','essPavementSensorError']))));
   if(!rows.length)throw Error('Empty XML listing');return rows;
  }
- const lines=String(body).trim().split(/\r?\n/),split=format==='txt'?s=>s.split(/[\u00ff\ufffd]/):csvRow;
- const header=split(lines.shift());
- if(!['locationName','route','latitude','longitude','recordDate','recordTime','inService','essSurfaceStatus.1','essPavementSensorError.1'].every(k=>header.includes(k)))throw Error('Invalid delimited listing');
- return lines.map(split).filter(r=>r.length===header.length).map(row=>{
-  const x=Object.fromEntries(header.map((k,i)=>[k,row[i]]));
+ const matrix=format==='txt'?String(body).replace(/^\uFEFF/,'').replace(/(?:\r?\n)+$/,'').split(/\r?\n/).map(row=>row.split(/[\u00ff\ufffd]/)):csvMatrix(body);
+ const [header,...rows]=matrix,keys=header?.map(k=>k.trim());
+ if(!keys||keys.length>1000||new Set(keys).size!==keys.length||!['locationName','route','latitude','longitude','recordDate','recordTime','inService','essSurfaceStatus.1','essPavementSensorError.1'].every(k=>keys.includes(k))||!rows.length||rows.length>1000||rows.some(r=>r.length!==keys.length))throw Error('Invalid or incomplete delimited listing');
+ return rows.map(row=>{
+  const x=Object.fromEntries(keys.map((k,i)=>[k,row[i].trim()]));
   return normalized(x,Array.from({length:8},(_,i)=>Object.fromEntries(['essSurfaceStatus','essSurfaceTemperature','essPavementSensorError'].map(k=>[k,x[k+'.'+(i+1)]]))));
  });
 }
 function reading(row){
  const usable=list(row.probes).filter(p=>p&&String(p.essPavementSensorError)==='2'&&/^(?:[3-9]|1[0-4])$/.test(String(p.essSurfaceStatus)));
  return {conditions:uniq(usable.map(p=>statuses[Number(p.essSurfaceStatus)-3])),surfaceF:uniq(usable.map(p=>p.essSurfaceTemperature).filter(v=>/^-?\d+$/.test(String(v))&&Number(v)>=-600&&Number(v)<=800).map(v=>Math.round((Number(v)*.18+32)*10)/10))};
+}
+// Diagnose independently observed latest direct evidence even when the
+// app has no timestamp or still retains an older unavailable observation.
+function sourceDiagnosis(listed,availableFeeds,now){
+ const latestAt=Math.max(-Infinity,...listed.filter(r=>Number.isFinite(r.at)).map(r=>r.at));
+ const latest=listed.filter(r=>r.at===latestAt),formats=uniq(latest.map(r=>r.format));
+ const base={latestSourceAt:Number.isFinite(latestAt)?new Date(latestAt).toISOString():null,latestSourceFormats:formats};
+ const state=sourceState=>({...base,sourceState});
+ if(!listed.length)return state(availableFeeds.length?'station-not-listed':'source-unavailable');
+ if(!Number.isFinite(latestAt))return state('source-clock-unverified');
+ if(latestAt>now+60000)return state('future-source-clock');
+ if(!recent(latestAt,now))return state('expired-source-clock');
+ const uncertainService=listed.some(r=>r.inService!==true&&!Number.isFinite(r.at));
+ if(uncertainService||latest.some(r=>r.inService!==true)){
+  if(!uncertainService&&latest.every(r=>r.inService===false))return state('out-of-service');
+  if(!uncertainService&&latest.every(r=>r.inService===null))return state('service-unverified');
+  return state('service-disagreement-or-undated');
+ }
+ const facts=latest.map(r=>({...reading(r),codes:list(r.probes).map(p=>String(p?.essPavementSensorError??'')).filter(v=>/^\d{1,2}$/.test(v))}));
+ const errorCodes=uniq(facts.flatMap(r=>r.codes));
+ const reportStates=facts.map(r=>!r.codes.length?'sensor-health-unverified':!r.codes.includes('2')?'sensor-error':!r.conditions.length?'no-surface-status':'usable');
+ const health={...base,sourceSensorErrorCodes:errorCodes};
+ if(reportStates.every(x=>x==='usable')){
+  const first=facts[0];
+  return {...health,sourceState:facts.every(r=>same(first.conditions,r.conditions)&&same(first.surfaceF,r.surfaceF))?'current-direct-candidate':'probe-disagreement'};
+ }
+ return {...health,sourceState:new Set(reportStates).size===1?reportStates[0]:'probe-disagreement'};
 }
 export function comparePavement(app,feeds,now=Date.now()){
  const appFresh=Number.isFinite(Date.parse(app?.retrievedAt))&&Date.parse(app.retrievedAt)<=now+60000&&now-Date.parse(app.retrievedAt)<=5*60000;
@@ -61,7 +98,7 @@ export function comparePavement(app,feeds,now=Date.now()){
   const candidates=list(app?.points).filter(p=>p?.stationId===station[0]||matching(p,station));
   const listed=availableFeeds.flatMap(f=>list(f.rows).filter(r=>matching(r,station)).map(r=>({...r,format:f.format})));
   const direct=listed.filter(r=>r.inService).map(r=>({...r,...reading(r)}));
-  const base={station:station[0],name:station[1],listedFormats:uniq(listed.map(r=>r.format)),outOfServiceFormats:uniq(listed.filter(r=>r.inService===false).map(r=>r.format)),unknownServiceFormats:uniq(listed.filter(r=>r.inService===null).map(r=>r.format)),directFormats:uniq(direct.map(r=>r.format)),latestDirectAt:direct.some(r=>Number.isFinite(r.at))?new Date(Math.max(...direct.map(r=>r.at??-Infinity))).toISOString():null};
+  const base={station:station[0],name:station[1],...sourceDiagnosis(listed,availableFeeds,now),listedFormats:uniq(listed.map(r=>r.format)),outOfServiceFormats:uniq(listed.filter(r=>r.inService===false).map(r=>r.format)),unknownServiceFormats:uniq(listed.filter(r=>r.inService===null).map(r=>r.format)),directFormats:uniq(direct.map(r=>r.format)),latestDirectAt:direct.some(r=>Number.isFinite(r.at))?new Date(Math.max(...direct.map(r=>r.at??-Infinity))).toISOString():null};
   if(candidates.length!==1)return {...base,state:candidates.length?'duplicate-app-station':'missing-app-station'};
   const p=candidates[0],at=Date.parse(p.observedAt),current=p.stale===false&&p.unavailable===false;
   const exact=direct.filter(r=>r.at===at),newest=direct.filter(r=>Number.isFinite(r.at)).sort((a,b)=>b.at-a.at)[0];
@@ -77,7 +114,10 @@ export function comparePavement(app,feeds,now=Date.now()){
   }
   if(list(p.conditions).length||list(p.surfaceF).length)return {...evidence,state:'unsafe-unavailable-values'};
   if(p.unavailable!==true&&p.stale!==true)return {...evidence,state:'unavailability-not-disclosed'};
-  if(newest&&recent(newest.at,now)&&newest.conditions.length&&exact.some(r=>r.conditions.length))return {...evidence,state:'unavailable-needs-reconciliation'};
+  // A current, coherent direct candidate newer than (or missing from) the
+  // app is a reconciliation gap, not merely an honest unavailable display.
+  const latest=Date.parse(base.latestSourceAt),known=Date.parse(p.hardwareState?.observedAt);
+  if(base.sourceState==='current-direct-candidate'&&(!Number.isFinite(at)||latest>=at)&&(!Number.isFinite(known)||latest>=known))return {...evidence,state:'unavailable-needs-reconciliation'};
   // A missing station in a successful official listing is not equivalent
   // to a failed whole source or an explicitly out-of-service instrument.
   // All three are honest unavailable displays, never current coverage.
@@ -88,7 +128,7 @@ export function comparePavement(app,feeds,now=Date.now()){
  const disclosed=rows.filter(r=>r.state.endsWith('-disclosed')&&r.state!=='unavailability-not-disclosed').length;
  const extras=list(app?.points).filter(p=>!roster.some(s=>matching(p,s))).map(p=>({name:p.name,route:p.route,current:p.stale===false&&p.unavailable===false}));
  return {status:verified===roster.length&&appFresh&&extras.length===0?'pavement-coverage-verified':'pavement-coverage-incomplete',
-  scope:'Twelve known California Caltrans D3 surface stations; exact-clock direct probe agreement and freshness, not continuous route safety or alternate-temperature verification.',
+  scope:'Twelve known California Caltrans D3 surface stations; exact-clock direct probe agreement, latest source diagnosis and freshness, not continuous route safety or alternate-temperature verification.',
   checkedAt:new Date(now).toISOString(),appRetrievedAt:app?.retrievedAt??null,appFresh,currentVerified:verified,unavailableDisclosed:disclosed,sourceMissingDisclosed,sourceOutOfServiceDisclosed,sourceUnavailableDisclosed,sourceServiceUnverifiedDisclosed,total:roster.length,extras,
   alternateSources:Object.fromEntries(['backup','currentMirror','madis'].map(k=>[k,{available:app?.[k]?.unavailable===false,rows:list(app?.[k]?.rows).length}])),rows};
 }
