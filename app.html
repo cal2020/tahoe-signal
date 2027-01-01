@@ -1234,7 +1234,10 @@ function retainPriorSnow(report,prior){
  }
  const old=newer||[report.newerReport,report.previousReport,...prior].filter(validSaved).sort((a,b)=>Date.parse(b.issuedAt)-Date.parse(a.issuedAt))[0];
  if(!old)return report;
- const forecast=report.forecast?.widget||report.forecast?.narrative?report.forecast:{...(old.forecast|| (old.narrative?{narrative:old.narrative}:null)),...(report.forecast?.writtenCheck?{writtenCheck:report.forecast.writtenCheck}:{})};
+ const {advisory:priorAdvisory,...priorForecast}=old.forecast||{...(old.narrative?{narrative:old.narrative}:{}),...(old.resortAdvisory?{advisory:old.resortAdvisory}:{})};
+ const newForecast=report.forecast;
+ const retainAdvisory=!newForecast?.advisory&&(!newForecast?.writtenCheck||newForecast.writtenCheck.status==='source-unavailable')&&priorAdvisory;
+ const forecast=newForecast?.widget||newForecast?.narrative?{...newForecast,...(retainAdvisory?{advisory:priorAdvisory,advisoryStale:true}:{})}:{...priorForecast,...(newForecast?.writtenCheck?{writtenCheck:newForecast.writtenCheck}:{}),...(newForecast?.advisory?{advisory:newForecast.advisory}:retainAdvisory?{advisory:priorAdvisory,advisoryStale:true}:{})};
  const failureRevisions=(report.historicalRevisions||[]).find(h=>h.issuedAt===old.issuedAt);
  const oldVariants=[...(old.sameStampRevisions||[]),...(failureRevisions?[failureRevisions.latest,...failureRevisions.earlier]:[])].filter(p=>snowStationsFingerprint(p.stations)!==snowStationsFingerprint(old.stations));
  const retained={...retainSharedSnow(old,prior),forecast,stale:true,writtenStale:true,...(newer?{olderResponseAt:report.issuedAt,olderResponseCheckedAt:report.observedAt}:{}),historicalRevisions:report.historicalRevisions||old.historicalRevisions,snowForegroundArchive:report.snowForegroundArchive,snowHistoryTruncated:report.snowHistoryTruncated||old.snowHistoryTruncated,snowCoverageTruncated:report.snowCoverageTruncated||old.snowCoverageTruncated,sameStampRevisions:[...new Map(oldVariants.map(p=>[JSON.stringify([snowStationsFingerprint(p.stations),p.source,p.alternateSource||false]),p])).values()],forecastStale:!(report.forecast?.widget||report.forecast?.narrative)};
@@ -1345,9 +1348,18 @@ function writtenForecastStatus(c){
   const day=c.targetDate?new Date(c.targetDate+'T12:00:00-08:00').toLocaleDateString('en-US',{month:'short',day:'numeric',timeZone:'America/Los_Angeles'}):null;
   return c.status==='target-date'&&day?'Forecast for '+day+' · publication time unknown · '+(c.targetDate<dayPlanToday()?'Previous period; not a current forecast':'No dated numerical snowfall amount verified'):({ 'section-unverified':'Written forecast section not verified',empty:'No text in the resort commentary section','dated-snowfall':'Dated snowfall outlook found','calendar-snowfall':'Calendar-dated snowfall outlook · publication time unknown','no-dated-snowfall':'Commentary present; no dated numerical snowfall forecast verified','source-unavailable':'Written forecast source unavailable'})[c.status]||'Written forecast status unverified';
 }
+function wxResortAdvisory(a,source,failed=false){
+ if(!a||source!=='https://www.skiheavenly.com/the-mountain/mountain-conditions/snow-and-weather-report.aspx'||!Number.isFinite(Date.parse(a.issuedAt))||!Number.isFinite(Date.parse(a.checkedAt))||Date.parse(a.issuedAt)>Date.parse(a.checkedAt)+60000||Date.parse(a.checkedAt)>Date.now()+60000)return '';
+ const valid=n=>Array.isArray(n)&&n.length===2&&n.every(v=>Number.isInteger(v)&&v>=0&&v<=200)&&n[0]<=n[1];
+ const w=a.forecastWind,wind=valid(w?.windMph)&&valid(w?.gustMph)?'Forecast wind '+w.windMph.join('–')+' mph · gusts '+w.gustMph.join('–')+' mph':'';
+ const facts=[a.heavySnowExpected?'Heavy snowfall expected during the day described in the note':'',wind,a.delaysExpected?'Resort anticipated delays and difficult travel':'',a.liftPreparation?'Resort crews were preparing lifts; no named-lift opening confirmed':'',a.baseAccessAdvisory?'Resort advised chains or 4WD with snow tires for base-area access; not an official checkpoint or road-clearance report':''].filter(Boolean);
+ if(!facts.length)return '';
+ const prior=failed||a.previousDay||dayPlanDate(a.issuedAt)!==dayPlanToday()||!mapFresh(a.issuedAt,360)||!mapFresh(a.checkedAt,75);
+ return '<div class="category-report"><h4>'+wxLink(source,'Resort weather and access note')+'</h4>'+wxSmall((prior?'Prior advisory · ':'Dated advisory · ')+'published '+dateTime(a.issuedAt)+' · checked '+dateTime(a.checkedAt))+facts.map(x=>'<p>'+esc(x)+'</p>').join('')+wxSmall('Forecast, not measured wind. Exact forecast hours and elevation not published. Not a current lift or highway status.')+(a.baseAccessAdvisory?'<small>Verify '+wxLink('https://quickmap.dot.ca.gov/','Caltrans QuickMap')+' / '+wxLink('https://www.nvroads.com/','Nevada 511')+' before driving.</small>':'')+'</div>';
+}
 function resortForecastMarkup(r){
- const f=r?.forecast,w=f?.widget,n=f?.narrative,c=f?.writtenCheck;
- if(!w&&!n&&!c)return '';
+ const f=r?.forecast,w=f?.widget,n=f?.narrative,c=f?.writtenCheck,a=f?.advisory;
+ if(!w&&!n&&!c&&!a)return '';
  let out='<div class="category-report"><h4>Official resort forecast — not measured snowfall</h4>'+(r.forecastStale?'<p>Earlier numerical forecast retained; latest numerical forecast unavailable.</p>':'');
  if(w){
   const target=d=>d.targetDate||(/^\d{4}-\d{2}-\d{2}(?:T00:00(?::00(?:\.0+)?)?)?$/.test(d.date||'')?d.date.slice(0,10):null);
@@ -1363,7 +1375,7 @@ function resortForecastMarkup(r){
   const note=calendar?'Page snow heading '+day(n.reportDate)+' · forecast publication time and elevation unknown · day/night clock boundaries not published; not measured snow or a recalculated remaining total':'Published '+dateTime(n.issuedAt)+' · Original outlook; clock boundaries not published, not current measured snow';
   out+='<div class="category-report"><h4>Dated resort storm outlook</h4><small>'+esc(note)+'</small>'+n.amounts.map(a=>'<p>'+esc(a.targetDate?day(a.targetDate)+' · '+a.period+(a.targetDate<dayPlanToday()?' · prior target date':''):a.period)+' '+snowValue(a.snow)+'</p>').join('')+'</div>';
  }
- return out+'</div>';
+ return out+wxResortAdvisory(a,r.source,!!f?.advisoryStale||snowFocusFailed)+'</div>';
 }
 // The dedicated Mountains > Snow panel must apply the same evidence rules
 // as Today, the comparison table and the expandable station evidence.
@@ -7395,6 +7407,16 @@ function wxHourlyWrittenForecast(comparison,age){
  const matched=rows.filter(r=>r.writtenForecastComparison?.matchedTargets>0).length;
  return '<details><summary>Resort commentary forecast changes · '+esc(!age?'previous check':count===null||!matched?'matched comparison unavailable':count+' differing matched target ranges · '+matched+'/3 areas compared'+(matched<3?' · incomplete':''))+'</summary>'+output+wxSmall('Published target labels only; exact accumulation boundaries and forecast elevation are unverified. Not measured snowfall or a revised remaining storm total.')+'</details>';
 }
+function wxHourlyResortAdvisory(h,age){
+ const row=h.snow?.find(r=>r.id==='heavenly'),cmp=h.comparison?.rows?.find(r=>r.id==='heavenly')?.resortAdvisoryComparison;
+ if(!row?.resortAdvisory&&!cmp)return '';
+ const labels={'current-note-unverified':'Current advisory not verified','baseline-missing':'Preceding-hour advisory unavailable','older-publication':'Older advisory returned; current comparison unverified','same-issue-dispute':'Same-publication discrepancy; unverified','published-note-differs':'Published advisory differs','same-published-facts':'Same published advisory facts'};
+ const fieldLabels={forecastWind:'Forecast wind',heavySnowExpected:'Heavy snowfall expectation',delaysExpected:'Anticipated delays',liftPreparation:'Lift preparations',baseAccessAdvisory:'Resort access advice'};
+ const format=(field,v)=>v==null?'not stated':field==='forecastWind'?v.windMph.join('–')+' mph · gusts '+v.gustMph.join('–')+' mph':'stated';
+ const changes=age?(cmp?.changes||[]).map(x=>wxSmall(fieldLabels[x.field]+' · '+format(x.field,x.from)+' → '+format(x.field,x.to)+(x.kind==='same-issue-dispute'?' · same-publication discrepancy':x.kind==='no-longer-stated'?' · not a cancellation or clearance':''))).join(''):'';
+ const old=age&&cmp?.retainedDispute?'<details><summary>Earlier same-publication advisory discrepancy remains unresolved</summary>'+wxResortAdvisory(cmp.retainedDispute.from,cmp.source,true)+wxResortAdvisory(cmp.retainedDispute.to,cmp.source,true)+'</details>':'';
+ return '<details><summary>Heavenly resort weather and access note · '+esc(!age?'previous check':labels[cmp?.state]||'comparison not recorded')+'</summary>'+wxResortAdvisory(row?.resortAdvisory,row?.source,!age)+(cmp?.from?.issuedAt?wxSmall('Previous publication '+dateTime(cmp.from.issuedAt)+' · checked '+dateTime(cmp.from.checkedAt)):'')+changes+old+'</details>';
+}
 function wxHourlyReceipt(){
  const h=state.latestHourly,f=state.latestForecastSweep;
  const forecastTargets=f&&Array.isArray(f.targets)&&!state.latestError?f.targets.filter(r=>mapFresh(r.checkedAt,30)):[];
@@ -7485,7 +7507,7 @@ function wxHourlyReceipt(){
  const compared=age&&c?.state==='compared',count=age&&Number.isInteger(c?.changes)?c.changes:null;
  const inventoryChanges=age?(c?.rows||[]).reduce((n,r)=>n+(r.liftInventoryChanges?.length||0),0):0;
  const comparisonNote=(count===null||!c?.previousSlot?'Previous-hour comparison unavailable':count>0?count+' reported changes'+(compared?'':' · comparison incomplete'):compared?'No changes in compared resort fields':'No verified changes · comparison incomplete')+(inventoryChanges?' · '+inventoryChanges+' lift inventory change'+(inventoryChanges===1?'':'s')+' separately listed':'');
- return '<details class="wx-note"><summary>'+esc(label)+' · '+esc(dateTime(h.checkedAt))+' · snow '+snow+'/6 · lifts '+lifts+'/6 · terrain '+trails+'/6'+esc(forecast)+'</summary>'+forecastDetail+'<div><strong>'+esc(comparisonNote)+'</strong>'+(age&&c?.previousCheckedAt?' · vs '+esc(dateTime(c.previousCheckedAt)):'')+'</div>'+ (h.operationForegroundArchive!=='available'?'<div>'+wxSmall('Between-hour browser evidence unavailable; scheduled observations only.','wx-older')+'</div>':'')+(h.snowForegroundArchive!=='available'?'<div>'+wxSmall('Between-hour snow archive not verified; scheduled observations do not cover every revision.','wx-older')+'</div>':'')+(age?items:'')+wxHourlyWrittenForecast(c,age)+ rows+wxHourlyCameras(h,age)+sharedDetail+volunteer+snowLab+snowpack+wxMountainStationEvidence(h,age)+narratives+wxHourlyRoadSigns(h,age)+travelTimeMarkup(h.travelTimes,'return',Date.now(),h.travelTimeComparison)+'<small>Source coverage only, not proof of unchanged snowfall or ski-area opening. Reported snowfall windows may overlap. Forecast check times are shown separately.</small></details>';
+ return '<details class="wx-note"><summary>'+esc(label)+' · '+esc(dateTime(h.checkedAt))+' · snow '+snow+'/6 · lifts '+lifts+'/6 · terrain '+trails+'/6'+esc(forecast)+'</summary>'+forecastDetail+'<div><strong>'+esc(comparisonNote)+'</strong>'+(age&&c?.previousCheckedAt?' · vs '+esc(dateTime(c.previousCheckedAt)):'')+'</div>'+ (h.operationForegroundArchive!=='available'?'<div>'+wxSmall('Between-hour browser evidence unavailable; scheduled observations only.','wx-older')+'</div>':'')+(h.snowForegroundArchive!=='available'?'<div>'+wxSmall('Between-hour snow archive not verified; scheduled observations do not cover every revision.','wx-older')+'</div>':'')+(age?items:'')+wxHourlyWrittenForecast(c,age)+wxHourlyResortAdvisory(h,age)+ rows+wxHourlyCameras(h,age)+sharedDetail+volunteer+snowLab+snowpack+wxMountainStationEvidence(h,age)+narratives+wxHourlyRoadSigns(h,age)+travelTimeMarkup(h.travelTimes,'return',Date.now(),h.travelTimeComparison)+'<small>Source coverage only, not proof of unchanged snowfall or ski-area opening. Reported snowfall windows may overlap. Forecast check times are shown separately.</small></details>';
 }
 function wxRecent(showLog=true){
  const seen=new Set();

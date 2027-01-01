@@ -209,6 +209,23 @@ export function heavenlyWrittenSnow(html,now=new Date()){
  const reportDate=forecastPT.format(new Date(issuedAt));
  return {reportDate,issuedAt,station:null,previousDay:reportDate<forecastPT.format(now),morningFresh:rows[0][1],differences:[]};
 }
+// A dated resort editorial note may contain valuable qualitative weather and
+// access guidance even when no snowfall range is printed. Extract only the
+// explicit forecast/advisory forms; never classify a highway checkpoint or
+// a named lift status from unscoped resort prose.
+function heavenlyAdvisory(body,issuedAt,now){
+ if(!body||!issuedAt)return null;
+ const text=snowPlain(body.replace(/<\/?(?:span|strong|b|em|i)\b[^>]*>/gi,''));
+ const wind=[...text.matchAll(/(?:^|[.!?]\s+)heavy snowfall is expected to continue throughout the day,\s*along with strong winds of (\d{1,3})\s*[-–—]\s*(\d{1,3})\s*mph and gusts reaching (\d{1,3})\s*[-–—]\s*(\d{1,3})\s*mph\b/gi)];
+ const values=wind.length===1?wind[0].slice(1).map(Number):null;
+ const forecastWind=values&&values[0]<=values[1]&&values[2]<=values[3]&&values[3]<=200&&values[1]<=200&&values[2]>=values[0]?{windMph:values.slice(0,2),gustMph:values.slice(2)}:null;
+ const heavySnowExpected=/(?:^|[.!?]\s+)heavy snowfall is expected to continue throughout the day\b/i.test(text);
+ const delaysExpected=/(?:^|[.!?]\s+)guests should anticipate delays and challenging travel conditions\b/i.test(text);
+ const liftPreparation=/(?:^|[.!?]\s+)our mountain teams are working hard to dig out lifts and prepare the mountain\b/i.test(text);
+ const baseAccessAdvisory=/(?:^|[.!?]\s+)at this time, all roads leading to Heavenly(?:'|’)s base areas require chains or 4WD (?:w\/|with) snow tires\b/i.test(text);
+ if(!forecastWind&&!heavySnowExpected&&!delaysExpected&&!liftPreparation&&!baseAccessAdvisory)return null;
+ return {issuedAt,checkedAt:now.toISOString(),scope:'resort-commentary',previousDay:forecastPT.format(new Date(issuedAt))<forecastPT.format(now),...(forecastWind?{forecastWind}:{}),...(heavySnowExpected?{heavySnowExpected:true}:{}),...(delaysExpected?{delaysExpected:true}:{}),...(liftPreparation?{liftPreparation:true}:{}),...(baseAccessAdvisory?{baseAccessAdvisory:true}:{})};
+}
 export function parseVailForecast(html,now=new Date(),id=null){
  const f=vailJSON(html,'forecasts')[0],location=vailJSON(html,'locations')[0];
  const days=(f?.ForecastData||[]).flatMap(x=>{const targetDate=widgetTarget(x.Date);return targetDate?[{date:x.Date,targetDate,snowDay:snowVal(x.SnowFallDayStandard),snowNight:snowVal(x.SnowFallNightStandard),weather:x.WeatherShortDescription||null}]:[]});
@@ -232,7 +249,8 @@ export function parseVailForecast(html,now=new Date(),id=null){
  const calendar=id==='northstar'?northstarWrittenForecast(html,+now):null;
  const narrative=calendar||(issuedAt&&amounts.length?{issuedAt,amounts}:null);
  const writtenCheck={checkedAt:now.toISOString(),status:calendar?'calendar-snowfall':body===null?'section-unverified':!snowPlain(body)?'empty':narrative?'dated-snowfall':targetDate?'target-date':'no-dated-snowfall',targetDate,previousPeriod:!!targetDate&&targetDate<today,...(calendar?{targetDates:[...new Set(calendar.amounts.map(a=>a.targetDate))]}:{})};
- return {widget,narrative,writtenCheck};
+ const advisory=id==='heavenly'?heavenlyAdvisory(body,issuedAt,now):null;
+ return {widget,narrative,writtenCheck,...(advisory?{advisory}:{})};
 }
 export function parseVailSnow(html,id){const m=html.match(/FR\.snowReportData\s*=\s*(\{[^\n]+\});/);if(!m)throw Error('Snow report data not supplied');const d=JSON.parse(m[1]),s=html.match(/FR\.snowReportSettings\s*=\s*(\{[^\n]+\});/);const settings=s?JSON.parse(s[1]):{};if(settings.HideSnowReport===true)throw Error('Official snow report hidden');const report=snowEntry(id,SNOW_VAIL[id],snowTime(d.LastUpdatedText),[snowStationInput({name:settings.UseSummitSnowReadings?'Summit reporting':'Resort reporting station',locationsNote:settings.UseSummitSnowReadings?'Summit snow readings; separate base station not supplied':'Measuring elevation not supplied'},{overnight:d.OvernightSnowfall?.Inches,last24:d.TwentyFourHourSnowfall?.Inches,last48:d.FortyEightHourSnowfall?.Inches,last7:d.SevenDaySnowfall?.Inches,base:d.BaseDepth?.Inches,season:d.CurrentSeason?.Inches,storm:d.StormTotal?.Inches})],{forecast:parseVailForecast(html,new Date(),id)});
  if(id==='northstar')report.writtenSnow=northstarWrittenSnow(html,report);
