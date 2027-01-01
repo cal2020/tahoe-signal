@@ -313,3 +313,30 @@ conflicts, prior/invalid sources, and hourly comparison behavior.
 Original forecast archive qualification remains documented in
 `original-warning-archive-audit.md`. Broader scenario dispositions
 remain unchanged unless independently verified.
+
+### Dec 31 — discoverable measured evidence and time-to-go (C02/C04/C07/C15)
+
+v267 live check at 11:09 PM PT: build `68d9d38b9eca` served
+identically from the public and hosting URLs; the legacy URL redirected.
+The exact source bulletin and public `/api/storm-brief` agreed on Kirkwood's
+22-inch public 24h estimate and 49-inch storm estimate. The scorecard
+rendered the same report, direct source, separate reporting clocks and
+unknown event onset; no other row received Kirkwood's estimate.
+
+The measured-only table still substituted since-close for a separately
+published overnight amount; the resort page did not show the named
+corroborating report. The updated measured card preserves both exact fields
+when present, including disputed overnight data, with an expandable
+independent named bulletin in a visually distinct section of the resort
+heading. Resort detail and station evidence expose the original bulletin;
+the detail refreshes independently of the widget and retains the prior
+label on failure. Conflicting estimates do not select a single headline
+number. Source links remain separate from resort stake measurements or
+forecast matching.
+
+Time-to-go now labels the actual forecast-window duration independently of
+the countdown to warning end, including future-start warnings and partial
+covered intervals, and shows a requested window even when there is no
+exact forecast amount. Tests in `named-lsr-storm.test.mjs`,
+`storm-report-format.test.mjs` and `screenshot-regressions.test.mjs`
+retain the prior verification boundaries and cover the corrected UI.
