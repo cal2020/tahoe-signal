@@ -2508,8 +2508,10 @@ function nvEventMarkup(i,route){
 // County-published emergency closures are a supplemental manual check,
 // not Nevada 511 road-condition, chain-control or statewide coverage.
 function nvEmergencyMapMarkup(routes){
- if(!routes.some(r=>['I-80','I-580','SR-431','SR-28'].includes(r)))return '';
- return '<p class="more"><a class="textlink" href="https://perimetermap.com/" target="_blank" rel="noopener noreferrer">Washoe County emergency closure and hazard map</a> · Zoom to the Reno / Incline Village / Mt. Rose area. <a href="https://washoecounty.gov/em/regional-alerts/index.php" target="_blank" rel="noopener noreferrer">County source</a>. Supplemental local emergency reports only; not a complete road-condition or chain-control listing. Check Nevada 511 and posted signs.</p>';
+ const maps=[];
+ if(routes.some(r=>['I-80','I-580','SR-431','SR-28'].includes(r)))maps.push('<a class="textlink" href="https://perimetermap.com/" target="_blank" rel="noopener noreferrer">Washoe County emergency closure and hazard map</a> · Zoom to the Reno / Incline Village / Mt. Rose area. <a href="https://washoecounty.gov/em/regional-alerts/index.php" target="_blank" rel="noopener noreferrer">County source</a>.');
+ if(routes.some(r=>['US-50','SR-207','SR-28','SR-88'].includes(r)))maps.push('<a class="textlink" href="https://perimetermap.com/douglas" target="_blank" rel="noopener noreferrer">Douglas County emergency closure and hazard map</a> · Only updated during active county emergencies. <a href="https://www.douglascountynv.gov/cms/One.aspx?pageId=19790165&amp;portalId=12493103" target="_blank" rel="noopener noreferrer">County source</a>.');
+ return maps.length?maps.map(m=>'<p class="more">'+m+'</p>').join('')+'<p class="more">Supplemental local emergency reports only; not a complete road-condition or chain-control listing. An empty map does not establish road clearance. Check Nevada 511 and posted signs.</p>':'';
 }
 function nvTripIncidentsMarkup(routes,only=false){
  const selected=routes.filter(id=>id==='SR-88'||validNV(id));

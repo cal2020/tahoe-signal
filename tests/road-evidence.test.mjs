@@ -1383,20 +1383,20 @@ test('same-issue contradictory source-stale flags never create a verified curren
 });
 
 
-test('Washoe emergency map is a scoped supplemental source in Nevada road and trip views',async()=>{
+test('Washoe and Douglas emergency maps are scoped supplemental sources in all Nevada road and trip groups',async()=>{
  const p=page({now:new Date(now).toISOString()});await p.settle();
- for(const route of ['I-80','I-580','SR-431','SR-28']){
-  const html=p.run('nvEmergencyMapMarkup('+JSON.stringify([route])+')');
-  assert.match(html,/https:\/\/perimetermap\.com\//);assert.match(html,/https:\/\/washoecounty\.gov\/em\/regional-alerts\/index\.php/);
-  assert.match(html,/Supplemental local emergency reports only; not a complete road-condition or chain-control listing/);
-  assert.match(p.run('nvTripIncidentsMarkup('+JSON.stringify([route])+')'),/Washoe County emergency closure and hazard map/);
+ const washoe=['I-80','I-580','SR-431','SR-28'],douglas=['US-50','SR-207','SR-28','SR-88'];
+ for(const route of new Set([...washoe,...douglas])){
+  for(const html of [p.run('nvEmergencyMapMarkup('+JSON.stringify([route])+')'),p.run('nvTripIncidentsMarkup('+JSON.stringify([route])+')')]){
+   if(washoe.includes(route)){assert.match(html,/Washoe County emergency closure and hazard map/);assert.match(html,/https:\/\/washoecounty\.gov\/em\/regional-alerts\/index\.php/)}else assert.doesNotMatch(html,/Washoe County emergency closure and hazard map/);
+   if(douglas.includes(route)){assert.match(html,/Douglas County emergency closure and hazard map/);assert.match(html,/https:\/\/perimetermap\.com\/douglas/);assert.match(html,/Only updated during active county emergencies/);assert.match(html,/douglascountynv\.gov\/cms\/One\.aspx/)}else assert.doesNotMatch(html,/Douglas County emergency closure and hazard map/);
+   assert.match(html,/Supplemental local emergency reports only; not a complete road-condition or chain-control listing/);assert.match(html,/An empty map does not establish road clearance/);
+  }
  }
- for(const route of ['US-50','SR-207','SR-88']){
-  assert.equal(p.run('nvEmergencyMapMarkup('+JSON.stringify([route])+')'),'');
-  assert.doesNotMatch(p.run('nvTripIncidentsMarkup('+JSON.stringify([route])+')'),/Washoe County emergency closure and hazard map/);
- }
- const html=p.run(`(()=>{const root={};renderNevadaGroups({retrievedAt:new Date().toISOString(),groups:[{route:'SR-431',segments:[],unavailable:true}]},root);return root.innerHTML})()`);
+ assert.equal(p.run('nvEmergencyMapMarkup(["not-a-route"])'),'');
+ const html=p.run(`(()=>{const root={};renderNevadaGroups({retrievedAt:new Date().toISOString(),groups:[{route:'SR-431',segments:[],unavailable:true},{route:'US-50',segments:[],unavailable:true}]},root);return root.innerHTML})()`);
  assert.match(html,/Washoe County emergency closure and hazard map/);
+ assert.match(html,/Douglas County emergency closure and hazard map/);
  assert.match(html,/Current restrictions are unknown/);
  assert.doesNotMatch(html,/Emergency map verified|all roads clear/i);
 });
