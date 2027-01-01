@@ -117,9 +117,15 @@ function relayArchiveMonth(at){
 }
 async function currentRelayArchive(fetchText,config,now){
  const month=relayArchiveMonth(now),source=config.relaySource+month+'.txt';
- const posts=parseRelay(await fetchText(source),source).filter(p=>Date.parse(p.publishedAt)<=+now+60000&&relayArchiveMonth(new Date(p.publishedAt))===month);
- if(!posts.length)throw Error('Current operations archive unavailable or empty');
- return {posts,source};
+ const base={source,sourceLabel:'Marc Merlin conditions relay',archiveMonth:month};
+ const fail=(state,details={})=>({...base,ok:false,check:{state,checkedAt:new Date().toISOString(),...details},error:'Public conditions relay unavailable'});
+ let body,posts;
+ try{body=await fetchText(source)}catch(error){return fail('source-unavailable',sourceTransportFailure(error))}
+ try{posts=parseRelay(body,source).filter(p=>Date.parse(p.publishedAt)<=+now+60000&&relayArchiveMonth(new Date(p.publishedAt))===month)}catch{return fail('report-invalid')}
+ // An archive with no usable current-month posts cannot verify that access
+ // or parking remains unchanged; older messages never fill this gap.
+ if(!posts.length)return fail('no-current-month-posts');
+ return {...base,ok:true,posts,check:{state:'report-read',checkedAt:new Date().toISOString()}};
 }
 export async function fetchResortData(fetchText,now=new Date(),readSource=null,loadSharedReceipts=null){
  const observedAt=now.toISOString(),read=url=>readSource?readSource(url):fetchText(url);
@@ -191,7 +197,7 @@ export async function recordResortData(env,result,cfg){
  // Primary-key seeks are independent of retained history size. One JSON bind
  // also keeps large feeds below D1's bound-parameter limit.
  const prior=await rsRows(db,'SELECT * FROM road_state WHERE road IN (SELECT value FROM json_each(?))',JSON.stringify([...keys]));
- const states=new Map(prior.map(s=>[s.road,s])),statements=[],candidates=[],failed=[],relayUpdates=new Map(),cacheEntries=new Map(),seedResorts=[],sourceChecks={};let changes=0;
+ const states=new Map(prior.map(s=>[s.road,s])),statements=[],candidates=[],failed=[],relayUpdates=new Map(),cacheEntries=new Map(),seedResorts=[],sourceChecks={},operationsChecks={};let changes=0;
  // A first observation, a recovered gap, or an older cached lift response
  // cannot establish that nothing changed between two complete checks.
  const compared=new Set();
@@ -231,6 +237,8 @@ export async function recordResortData(env,result,cfg){
    }
    statements.push(db.prepare('INSERT INTO road_state(road,hash,status,report,observed,changed,source) VALUES(?,?,?,?,?,?,?) ON CONFLICT(road) DO UPDATE SET hash=excluded.hash,status=excluded.status,report=excluded.report,observed=excluded.observed,changed=CASE WHEN road_state.hash<>excluded.hash THEN excluded.changed ELSE road_state.changed END,source=excluded.source').bind(key,hash,r.lift.open+'/'+r.lift.total,report,liftObservedAt,liftObservedAt,config.liftSource));
   }else failed.push(r.id+':lifts');
+  const operationsSource=config.relaySource?config.relaySource+relayArchiveMonth(new Date(r.observedAt))+'.txt':config.liftSource;
+  operationsChecks[r.id]={source:operationsSource,sourceLabel:config.relaySource?'Marc Merlin conditions relay':config.adapter==='mtnfeed'?'Official Palisades mountain report':'Official Northstar site notice',state:r.relay.ok?'report-read':r.relay.check?.state||'source-unavailable',checkedAt:r.relay.check?.checkedAt||r.observedAt,lastSuccessfulCheckAt:r.relay.ok?r.observedAt:relayOld?.observed||null,...(r.relay.check?.transportFailure?{transportFailure:r.relay.check.transportFailure}:{}),...(r.relay.check?.httpStatus?{httpStatus:r.relay.check.httpStatus}:{})};
   if(!r.relay.ok){failed.push(r.id+':operations');continue}
   const source=r.relay.source,posts=r.relay.posts;
   // Source observation/issue timestamps alone do not change an operations post.
@@ -279,7 +287,7 @@ export async function recordResortData(env,result,cfg){
  // The relay hash, snapshot checkpoints, immutable events and notices commit
  // together. A failed batch cannot hide an unrecorded post on the next check.
  if(statements.length)await db.batch(statements);
- return {changes,failed,...(Object.keys(sourceChecks).length?{sourceChecks}:{}),comparisonComplete:failed.length===0&&Object.keys(RESORTS).every(id=>compared.has(id))};
+ return {changes,failed,...(Object.keys(sourceChecks).length?{sourceChecks}:{}),operationsChecks,comparisonComplete:failed.length===0&&Object.keys(RESORTS).every(id=>compared.has(id))};
 }
 // The publication clock and retrieval clock are independent. A fresh HTTP
 // response to yesterday's cached page is a historical report, not a new one.
@@ -303,6 +311,6 @@ export async function resortStatus(env){
 
   const displayPost=p=>p?.sourceLabel==='Marc Merlin conditions relay'?{...p,text:relayReportText(p.text)}:p;
   const posts=entries.filter(e=>e.post).map(e=>displayPost(e.post)),category=kind=>{const p=displayPost(entries.find(e=>e.categories.includes(kind))?.post);if(!p)return null;const {eventId,observedAt,...original}=p;return original};
-  return {id,name:c.name,liftScope:id==='palisades'?'combined-olympic-alpine':'single-resort',operationsLabel:c.adapter==='mtnfeed'?'OFFICIAL OPERATIONS FEED':c.adapter==='notices'?'OFFICIAL SITE NOTICES':'PUBLIC OPERATIONS RELAY',operationsNote:c.adapter==='notices'?'Northstar sitewide access and parking notices are monitored. No live parking capacity or Northstar Drive status feed is available. Check the official operations channels before arrival.':c.adapter==='mtnfeed'?'Published lot status does not guarantee a space. Empty road reports do not confirm access.':'Public conditions posts may be delayed.',liftSource:c.liftSource,parkingSource:c.parkingSource,lifts:liftReport,liftObservedAt:lift?.observed||null,liftCheck:liftReport?.check||null,liftStale:sharedUnverified||!resortLiftIsCurrent(liftReport?.issuedAt,lift?.observed),...(sharedUnverified?{liftRefreshCheck:{state:'shared-receipt-unverified',checkedAt:new Date().toISOString()}}:{}),relay:relay?{source:relay.source||meta?.source,latestPublishedAt:meta?.latestPublishedAt||null,observedAt:relay.observed}:null,posts,latestAccess:category('access'),latestParking:category('parking'),...(meta?.publicPosts?.limited?{postsLimited:true}:{})};
+  return {id,name:c.name,liftScope:id==='palisades'?'combined-olympic-alpine':'single-resort',operationsLabel:c.adapter==='mtnfeed'?'OFFICIAL OPERATIONS FEED':c.adapter==='notices'?'OFFICIAL SITE NOTICES':'PUBLIC OPERATIONS RELAY',operationsNote:c.adapter==='notices'?'Northstar sitewide access and parking notices are monitored. No live parking capacity or Northstar Drive status feed is available. Check the official operations channels before arrival.':c.adapter==='mtnfeed'?'Published lot status does not guarantee a space. Empty road reports do not confirm access.':'Third-party public conditions relay, separate from official lift reports. If the current archive is unavailable, older notices are historical only; they do not verify present access or parking.',liftSource:c.liftSource,parkingSource:c.parkingSource,lifts:liftReport,liftObservedAt:lift?.observed||null,liftCheck:liftReport?.check||null,liftStale:sharedUnverified||!resortLiftIsCurrent(liftReport?.issuedAt,lift?.observed),...(sharedUnverified?{liftRefreshCheck:{state:'shared-receipt-unverified',checkedAt:new Date().toISOString()}}:{}),relay:relay?{source:relay.source||meta?.source,latestPublishedAt:meta?.latestPublishedAt||null,observedAt:relay.observed}:null,posts,latestAccess:category('access'),latestParking:category('parking'),...(meta?.publicPosts?.limited?{postsLimited:true}:{})};
  }));return {resorts,retrievedAt:new Date().toISOString()};
 }
