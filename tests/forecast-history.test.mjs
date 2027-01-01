@@ -58,7 +58,7 @@ test('monitor rotation covers every band, prunes expired data and a D1 outage le
   const r=await captureForecastSweep(db,url=>{if(url.includes('/products/types/AFD/'))afd++;else calls++;return feed()(url)},now+i*60000);
   assert.equal(r.state,'ok');assert.ok(calls<=4);assert.ok(afd<=1);seen.add(r.id+r.band);
  }
- assert.equal(seen.size,18);const status=await latestForecastSweep(db,now+18*60000);assert.equal(status.count,18);assert.equal((await latestForecastSweep(db,now+61*60000)).count,0);assert.equal(db.sql.prepare('SELECT * FROM evidence_cache WHERE observed=?').get(expires),undefined);
+ assert.equal(seen.size,18);const status=await latestForecastSweep(db,now+18*60000);assert.equal(status.count,18);assert.equal(status.rawGridArchiveCount,18);assert.equal((await latestForecastSweep(db,now+61*60000)).count,0);assert.equal(db.sql.prepare('SELECT * FROM evidence_cache WHERE observed=?').get(expires),undefined);
  const out=await fetchForecastBand({prepare(){throw Error('storage')}} ,feed(),'mid',now);
  assert.equal(out.historyAvailable,false);assert.equal(out.reports[0].full.inches,2);
 });
@@ -306,7 +306,7 @@ test('independent forecast receipt distinguishes verified grid captures from dis
   assert.equal(r.warningState,i<12?'disputed':'ok');assert.equal(r.state,i<12?'partial':'ok');
  }
  const clock=now+18*60000,receipt=await latestForecastSweep(db,clock);
- assert.deepEqual([receipt.count,receipt.gridCount,receipt.warningCount,receipt.pointCount],[6,18,6,18]);
+ assert.deepEqual([receipt.count,receipt.gridCount,receipt.warningCount,receipt.pointCount,receipt.rawGridArchiveCount],[6,18,6,18,18]);
  const ui=page({now:new Date(clock).toISOString()});await ui.settle();
  ui.run('state.latestError=false;state.latestForecastSweep='+JSON.stringify(receipt));
  assert.match(ui.run('wxHourlyReceipt()'),/NWS grid archive 18\/18 · all-hazard checks 6\/18 · point forecasts 18\/18/);
@@ -585,5 +585,62 @@ test('first capture after a warning extension retains the verified NEW interval 
  for(const [issue,history,omit,check] of [[0,[],false,2],[0,[original,{...original,id:'urn:oid:1.2.3.6',ends:at(42)}],false,2],[0,[original],true,2],[20,[original],false,20]]){
   const fresh=(await fetchForecastBand(database(),get(issue,history,omit),'upper',now+check*hour)).reports[0];
   assert.ok(!fresh.history.some(h=>h.original),JSON.stringify([issue,history.length,omit]));
+ }
+});
+
+test('direct pre-onset grid receipts survive a missing warning feed and recover original full and elapsed amounts after onset',async()=>{
+ const db=database(),active={...warning,id:'urn:oid:1.2.3.4',sent:at(2),expires:at(36)};
+ // The original grid is retrieved before the alert is published and while
+ // alert retrieval is unavailable. Only the second actual check qualifies.
+ for(const t of [0,3,3])await fetchForecastBand(db,feed(0,0.16,[]),'upper',now+t*hour);
+ const stored=db.sql.prepare("SELECT * FROM evidence_cache WHERE cache_key LIKE 'forecast:kirkwood:upper:%:raw:%'").all();
+ assert.equal(stored.length,1);const receipt=JSON.parse(stored[0].payload);
+ assert.deepEqual(Object.values(receipt.receipts),[at(0),at(3)]);assert.equal(receipt.intervals[0].inches,0.16);
+ assert.equal(receipt.source,'https://api.weather.gov/gridpoints/STO/91,62');
+ const report=(await fetchForecastBand(db,feed(20,4,[active]),'upper',now+20*hour)).reports[0];
+ const original=report.history.find(h=>h.original);
+ assert.deepEqual(report.rawGridArchive,{state:'retained',issue:at(20),checkedAt:at(20),source:receipt.source,intervals:30,numericIntervals:30});
+ assert.deepEqual(original.original,{start:at(12),end:at(36),inches:0.6});
+ assert.equal(original.issue,at(0));assert.equal(original.capturedAt,at(3));
+ assert.deepEqual(original.originalGridRecovery,{checkedAt:at(3),matchedAt:at(20),warningIssuedAt:at(2)});
+ assert.deepEqual(original.windows.filter(w=>w.start===at(12)).sort((a,b)=>a.end.localeCompare(b.end)).map(w=>w.inches),[0.2,0.3,0.5,0.6]);
+ assert.equal(report.full.inches,16); // current issue, not the archived baseline
+ const app=page({now:at(20)});await app.settle();
+ app.run('wxState.failed=false;wxState.data='+JSON.stringify({retrievedAt:at(20),band:'upper',reports:[report]})+';wxBands.base=null;wxBands.mid=null');
+ const html=app.run('wxForecastTable(false)');assert.match(html,/0\.6″.*Recovered from grid checked.*Matched original warning/s);assert.match(html,/0\.2″.*Original issue/s);
+ assert.ok(html.includes('https://api.weather.gov/alerts/'+active.id));
+ assert.match(app.run("wxElevationTable('kirkwood','Kirkwood')"),/Recovered from grid checked/);
+ assert.match(app.run('wxHistory()'),/Recovered from grid checked/);
+ // Once persisted the recovered baseline is available on new devices, even
+ // after raw receipts rotate away or the warning is over.
+ db.sql.exec("DELETE FROM evidence_cache WHERE cache_key LIKE 'forecast:%:raw:%'");
+ const later=(await fetchForecastBand(db,feed(25,5,[active]),'upper',now+25*hour)).reports[0];
+ assert.equal(later.history.find(h=>h.original).original.inches,0.6);
+ assert.equal(later.history.find(h=>h.original).originalGridRecovery.checkedAt,at(3));
+});
+
+test('recovering an original requires a complete same-grid single issue receipt during the original warning before onset',async()=>{
+ const active={...warning,id:'urn:oid:1.2.3.4',sent:at(2),expires:at(36)};
+ const fetcher=(issue,amount,omit=[],height=2520,alerts=[])=>url=>{
+  const x=feed(issue,amount,alerts)(url);
+  if(x.properties?.snowfallAmount){x.properties.snowfallAmount.values=x.properties.snowfallAmount.values.filter((_,i)=>!omit.includes(i));x.properties.elevation.value=height;}
+  return x;
+ };
+ const scenarios=[
+  {name:'before alert only',readings:[[0,1,[],2520,0]],state:'no-complete-archived-grid'},
+  {name:'first receipt after onset',readings:[[6,1,[],2520,13]],state:'no-complete-archived-grid'},
+  {name:'different source elevation',readings:[[0,1,[],2500,3]],state:'no-complete-archived-grid'},
+  {name:'two incomplete complements not stitched',readings:[[0,1,[2],2520,3],[0,1,[3],2520,4]],state:'no-complete-archived-grid'},
+  {name:'same issue conflict',readings:[[0,1,[],2520,3],[0,2,[],2520,4]],state:'same-issue-conflict'},
+  {name:'incomplete same issue conflict',readings:[[0,1,[],2520,3],[0,2,[2],2520,4]],state:'same-issue-conflict'}
+ ];
+ for(const scenario of scenarios){
+  const db=database();for(const [issue,amount,omit,height,check] of scenario.readings)await fetchForecastBand(db,fetcher(issue,amount,omit,height),'upper',now+check*hour);
+  const r=(await fetchForecastBand(db,fetcher(20,3,[],2520,[active]),'upper',now+20*hour)).reports[0];
+  assert.ok(!r.history.some(h=>h.original),scenario.name);assert.equal(r.originalGridRecovery[0].state,scenario.state,scenario.name);
+  if(scenario.state==='same-issue-conflict'){
+   const app=page({now:at(20)});await app.settle();app.run('wxState.failed=false;wxState.data='+JSON.stringify({retrievedAt:at(20),reports:[r]})+';wxBands.base=null;wxBands.mid=null');
+   assert.match(app.run('wxForecastTable(false)'),/Original grid archive disputed/);
+  }
  }
 });

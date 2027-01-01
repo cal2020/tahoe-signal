@@ -95,3 +95,11 @@ test('older cached grid responses revalidate once through explicit GeoJSON, reta
  },origin:'https://fixture.test',clock:()=>now});
  assert.ok(partial.matched<18);assert.equal(partial.targets.find(t=>t.id===point.id&&t.band===point.band).revalidation.receipt.status,403);
 });
+
+
+test('archive receipt is a separate check and must match exact source, issue and direct interval counts',()=>{
+ const {raw,app}=pair();
+ const r={state:'retained',issue:app.issuedAt,checkedAt:new Date(now).toISOString(),source:app.source,intervals:2,numericIntervals:2};
+ assert.equal(compareGrid(point,{...app,rawGridArchive:r},raw,now).archiveReceipt,'matched-receipt');
+ for(const wrong of [{...r,intervals:3},{...r,issue:'2026-12-31T13:00:00Z'},{...r,source:'https://api.weather.gov/gridpoints/REV/1,2'},{...r,checkedAt:'2026-12-31T13:00:00Z'}]){const x=compareGrid(point,{...app,rawGridArchive:wrong},raw,now);assert.equal(x.state,'matched-source');assert.equal(x.archiveReceipt,'unverified');}
+});

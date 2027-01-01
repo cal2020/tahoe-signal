@@ -28,6 +28,12 @@ function stormBuckets(properties,stale){
  });
 }
 
+// Unrounded provider intervals for durable forecast evidence. The caller must
+// independently validate the direct source, issue clock and grid identity.
+export function stormProviderIntervals(properties){
+ return stormBuckets(properties,false).map(r=>({start:stormISO(r.start),end:stormISO(r.end),inches:r.inches}));
+}
+
 // A partial bucket cannot be apportioned by duration. Gaps, conflicting observations,
 // unsupported units and stale data all produce an unknown amount, never an inferred 0.
 function exactStormAmount(rows,start,end){
