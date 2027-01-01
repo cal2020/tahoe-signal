@@ -1,0 +1,9 @@
+# Compact monitor history and Nevada decision replay
+
+The 2027-01-01 v315 live audit found that a full-day historical request returned HTTP 503, while a selected two-hour I-80 request returned roughly 3.4 MB. The monitor run's detailed source records include repeated checkpoint inventories and other large diagnostics; history coverage uses only its start/end time, status, unavailable and incomplete road IDs. This is a measured response-size risk, not yet proof of the upstream failure cause.
+
+This change projects the minimum coverage receipt in SQLite before the database response reaches the Worker. The response identifies the `coverage-v1` run-detail projection. The original `monitor_runs.detail` record, original event payloads, query windows, event limits, indexed boundary receipts and truncation flags remain unchanged. Malformed coverage receipts cannot establish a successful road observation. Latest monitor diagnostics remain available via the existing status endpoint.
+
+W20 saved-decision review now queries the six Nevada event streams with their exact `nv:` IDs rather than marking every Nevada archive unavailable without a read. The separate NV-88 approach does not have a dedicated event stream and is labeled accordingly. Missing/partial/unknown coverage, source publication time and physical route passage remain distinct. A later report change is not an observation of the user's trip.
+
+Controlled verification: `tests/compact-monitor-history.test.mjs` exercises a full 1,441-run day with large diagnostic records, asserts compact SQL output before transport and original record preservation, tests malformed receipts and Nevada ID scoping. Production verification must repeat the exact long-day history request, road-specific requests, the W20 review, and the 96-scenario source audit against the deployed build. Do not mark live coverage or source access as verified from this test alone.

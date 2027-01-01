@@ -3708,6 +3708,11 @@ function decisionTiming(issued,observed,captured){
  if(Number.isFinite(a)&&a<=c&&b>c)return 'Later receipt of earlier-issued information; delivery lag or cause not established';
  return 'Publication time unverified; cannot attribute delay';
 }
+// The monitor stores six Nevada corridors with an explicit nv: prefix.
+// NV-88 has a separate approach receipt, not a dedicated archived event stream.
+function decisionArchiveRoad(id){
+ return Object.hasOwn(info,id)?id:['I-80','US-50','SR-431','SR-207','SR-28','I-580'].includes(id)?'nv:'+id:null;
+}
 function decisionOutcome(r,liftData,snowData,roadData,now=Date.now()){
  const cap=Date.parse(r.capturedAt),start=tripInstant(r.day,'00:00'),end=tripInstant(dayPlanShift(r.day,1),'00:00'),until=Math.min(end,now),inDay=t=>Number.isFinite(Date.parse(t))&&Date.parse(t)>=start&&Date.parse(t)<end,
  later=t=>Number.isFinite(Date.parse(t))&&Date.parse(t)>cap&&Date.parse(t)<=now+300000;
@@ -3735,12 +3740,12 @@ function decisionOutcome(r,liftData,snowData,roadData,now=Date.now()){
  }
  const clock=t=>Date.parse(t),routeIds=r.roads.map(x=>x.id),events=[],coverage=[];
  for(const result of roadData||[]){
-  const id=result.id,d=result.data;
+  const id=result.id,d=result.data,archiveRoad=decisionArchiveRoad(id);
   if(!routeIds.includes(id))continue;
-  if(!d||!Array.isArray(d.events)||!Number.isFinite(clock(d.since))||!Number.isFinite(clock(d.until))){coverage.push({id,unavailable:true});continue}
-  const c=d.coverage?.roads?.find(x=>x.road===id);
+  if(!archiveRoad||!d||d.road&&d.road!==archiveRoad||!Array.isArray(d.events)||!Number.isFinite(clock(d.since))||!Number.isFinite(clock(d.until))||clock(d.until)<=clock(d.since)){coverage.push({id,unavailable:true,...(!archiveRoad&&id==='SR-88'?{reason:'No dedicated Nevada SR-88 event stream'}:{})});continue}
+  const c=d.coverage?.roads?.find(x=>x.road===archiveRoad);
   coverage.push({id,since:d.since,until:d.until,truncated:!!d.truncated,coveredMs:Number.isFinite(c?.coveredMs)?c.coveredMs:null,unknownMs:Number.isFinite(c?.unknownMs)?c.unknownMs:null});
-  for(const e of d.events){if(e.road!==id||e.kind!=='change'||!inDay(e.time)||!later(e.time)||clock(e.time)<clock(d.since)||clock(e.time)>clock(d.until))continue;
+  for(const e of d.events){if(e.road!==archiveRoad||e.kind!=='change'||!inDay(e.time)||!later(e.time)||clock(e.time)<clock(d.since)||clock(e.time)>clock(d.until))continue;
    if(events.some(x=>x.id===e.id))continue;
    events.push({id:e.id,road:id,observedAt:e.time,published:e.published||null,status:e.new_status,report:decisionText(e.report,600),source:e.source||'',timing:decisionTiming(e.published,e.time,r.capturedAt)});
   }
@@ -3754,7 +3759,7 @@ function decisionOutcomeMarkup(r,o){
  if(!o)return '';
  const ops=o.ops.length?o.ops.map(x=>p(x.label+' · '+x.lifts.open+' of '+x.lifts.total+' listed open'+(x.lifts.unknown?'; '+x.lifts.unknown+' unverified':'')+(Number.isFinite(x.held)?'; '+x.held+' on hold':'')+(Number.isFinite(x.trails?.open)?'; '+x.trails.open+' of '+x.trails.total+' trails listed open':'')+' · Issued '+stamp(x.issuedAt)+' · Received '+stamp(x.observedAt)+' · '+x.timing+' · '+x.source)).join(''):p('No qualifying later operations sample for this exact date. Older or other-date counts are not substituted.');
  const snow=o.snow.length?o.snow.map(x=>p('Report issued '+stamp(x.issuedAt)+' · Received '+stamp(x.observedAt)+' · '+x.timing+' · '+x.source)+x.stations.map(s=>p(s.name+' · '+Object.entries(s.values).map(([k,v])=>({overnight:'Overnight',last24:'Last 24h',newSnow:'New snow (window unspecified)',base:'Base depth'}[k])+': '+v+(v==='Disputed'||v==='Not verified'?'':' in')).join(' · '))).join('')).join(''):p('No later dated station report for the selected date was returned.');
- const coverage=o.coverage.map(c=>p(c.id+' · '+(c.unavailable?'Archive unavailable':stamp(c.since)+' – '+stamp(c.until)+(c.truncated?' · truncated':'')+(c.coveredMs!==null?' · '+(c.coveredMs/3600000).toFixed(1)+'h monitored; '+(c.unknownMs===null?'unknown coverage not supplied':(c.unknownMs/3600000).toFixed(1)+'h unknown'):' · coverage not supplied')))).join('');
+ const coverage=o.coverage.map(c=>p(c.id+' · '+(c.unavailable?'Archive unavailable'+(c.reason?' · '+c.reason:''):stamp(c.since)+' – '+stamp(c.until)+(c.truncated?' · truncated':'')+(c.coveredMs!==null?' · '+(c.coveredMs/3600000).toFixed(1)+'h monitored; '+(c.unknownMs===null?'unknown coverage not supplied':(c.unknownMs/3600000).toFixed(1)+'h unknown'):' · coverage not supplied')))).join('');
  return '<div class="notice"><h4>Later evidence · '+esc(r.day)+'</h4><small>Checked '+esc(stamp(o.checkedAt))+' · Selected ski date only; not a record of your actual trip.</small><h4>Lift access and holds</h4>'+ops+o.notices.map(n=>p((n.relayed?'Relayed resort notice':'Dated resort notice')+' · '+n.status+' · '+n.text+' · Issued '+stamp(n.issuedAt)+' · '+n.source)).join('')+(o.changed.length?p('Named lift changes vs the saved listing ('+o.ref.label+'): '+o.changed.map(x=>x.name+' '+x.before+' → '+x.after).join('; ')):p('No matching later, changed lift states verified. This does not establish continuous operation.'))+'<h4>Measured snow · reported windows</h4>'+snow+p('Forecast accuracy not scored: a resort report does not establish the identical location, elevation and accumulation interval of the saved NWS grid period.')+'<h4>Travel changes</h4>'+coverage+(o.events.length?o.events.map(e=>p(e.road+' · '+stamp(e.observedAt)+' · '+e.status+' · '+e.timing+' · '+e.report+' · '+e.source)).join(''):p('No matching road changes returned. This is not proof of clear roads or uninterrupted travel.'))+(o.eventsOmitted?p(o.eventsOmitted+' earlier returned changes not displayed here.'): '')+p('App error vs source update: a later-issued report is a source update; an earlier issue received later does not establish why it arrived late. No independent proof of an app error is supplied by these differences.')+p('Next time: reopen the lift and return-connection report just before travel; verify both road directions, exact parking lot, and matching snow station and forecast window. Missing sources remain unknown.')+'</div>';
 }
 function decisionReceiptMarkup(x,legs){
@@ -3770,14 +3775,15 @@ async function checkDecisionReceipt(r){
  decisionReviews.set(k,{pending:true});renderPlanWorkspace();
  const read=async(path)=>{try{const response=await fetch(path,{signal:AbortSignal.timeout(12000),cache:'no-cache'});return response.ok?await response.json():null}catch{return null}};
  const road=async id=>{
-  const request=(a,b)=>read('/api/monitor/history?road='+encodeURIComponent(id)+'&since='+encodeURIComponent(new Date(a).toISOString())+'&until='+encodeURIComponent(new Date(b).toISOString()));
+  const archiveRoad=decisionArchiveRoad(id);if(!archiveRoad)return {id,data:null};
+  const request=(a,b)=>read('/api/monitor/history?road='+encodeURIComponent(archiveRoad)+'&since='+encodeURIComponent(new Date(a).toISOString())+'&until='+encodeURIComponent(new Date(b).toISOString()));
   let data=await request(since,until);
   // A full-day response may be unavailable. Fall back to an explicitly
   // bounded two-hour departure window, never present it as full-day evidence.
   if(!data&&until-since>7200000){const departure=r.departure?tripInstant(r.day,r.departure):since,a=Math.max(since,Math.min(Number.isFinite(departure)?departure:since,until-7200000));data=await request(a,Math.min(until,a+7200000))}
   return {id,data};
  };
- const [lifts,snow,roads]=await Promise.all([read('/api/lift-terrain'),read('/api/snow'),Promise.all(r.roads.slice(0,8).map(x=>Object.hasOwn(info,x.id)?road(x.id):Promise.resolve({id:x.id,data:null})))]);
+ const [lifts,snow,roads]=await Promise.all([read('/api/lift-terrain'),read('/api/snow'),Promise.all(r.roads.slice(0,8).map(x=>road(x.id)))]);
  decisionReviews.set(k,decisionOutcome(r,lifts,snow,roads));if(decisionReviews.size>10)decisionReviews.delete(decisionReviews.keys().next().value);renderPlanWorkspace();
 }
 
