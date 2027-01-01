@@ -141,7 +141,8 @@ export async function runMonitor(env,fetchRoads,fetchResorts=null){
   changes+=resortSummary.changes;
   const approach88=compareApproach88(result.coverage?.approach88,previous);
   if(approach88)result.coverage.approach88=approach88;
-  const partial=failed.length||result.incomplete?.length||resortSummary.failed.length||approach88Missing||!!(approach88&&(!approach88.restrictionsVerified||!approach88.incidentsVerified));
+  const resortUnverified=Object.values(resortSummary.sourceChecks||{}).some(c=>['older-response','historical-or-undated','reused-receipt'].includes(c.state));
+  const partial=failed.length||result.incomplete?.length||resortSummary.failed.length||resortUnverified||approach88Missing||!!(approach88&&(!approach88.restrictionsVerified||!approach88.incidentsVerified));
   await queueSubscriberEvents(env,cfg);
   const mail=await flushOutbox(env);
   const comparisonComplete=!partial&&(!approach88||['unchanged','changed'].includes(approach88.comparison))&&MONITORED_ROADS.every(id=>comparedRoads.has(id))&&resortSummary.comparisonComplete===true;
@@ -251,7 +252,7 @@ async function recentMonitorChanges(db){
   firstSQL(db,'SELECT started,finished,status,detail FROM monitor_runs WHERE finished IS NOT NULL ORDER BY started DESC LIMIT 1')]);
  const latest=[...roads,...resorts].sort((a,b)=>b.time.localeCompare(a.time));
  if(!run)return {latest,lastRun:null,hourly,forecastSweep,retrievedAt};
- let gaps=[],gapSources={},resortGaps=[],changes=null,comparisonComplete=false,approach88=null,approach88Missing=false,chpCheck=null,nevadaPatrol=null,nevadaDirectRWIS=null;
+ let gaps=[],gapSources={},resortGaps=[],resortSourceChecks={},changes=null,comparisonComplete=false,approach88=null,approach88Missing=false,chpCheck=null,nevadaPatrol=null,nevadaDirectRWIS=null;
  try{
   const d=JSON.parse(run.detail);
   gaps=MONITORED_ROADS.filter(id=>[d?.unavailableRoads,d?.incomplete].some(list=>Array.isArray(list)&&list.includes(id)));
@@ -288,9 +289,16 @@ async function recentMonitorChanges(db){
   const failures=Array.isArray(d?.resorts?.failed)?d.resorts.failed:[];
   resortGaps=Object.keys(RESORTS).flatMap(id=>['lifts','operations'].filter(k=>failures.includes(id+':'+k)).map(k=>id+':'+k));
   if(failures.includes('resort-sources'))resortGaps.push('resort-sources');
+  for(const id of Object.keys(RESORTS)){
+   const c=d?.resorts?.sourceChecks?.[id];
+   if(!c||!['report-read','source-unavailable','report-invalid','configuration-unavailable','older-response','historical-or-undated','reused-receipt'].includes(c.state))continue;
+   const timestamp=v=>Number.isFinite(Date.parse(v))?new Date(Date.parse(v)).toISOString():null;
+   resortSourceChecks[id]={state:c.state,checkedAt:timestamp(c.checkedAt),issuedAt:timestamp(c.issuedAt),observedAt:timestamp(c.observedAt),...(['http-status','timeout','aborted','network-error'].includes(c.transportFailure)?{transportFailure:c.transportFailure}:{}),...(Number.isInteger(c.httpStatus)&&c.httpStatus>=400&&c.httpStatus<=599?{httpStatus:c.httpStatus}:{})};
+   if(!['report-read'].includes(c.state)&&!resortGaps.includes(id+':lifts'))resortGaps.push(id+':lifts');
+  }
   if(Number.isSafeInteger(d?.changes)&&d.changes>=0)changes=d.changes;
   comparisonComplete=run.status==='ok'&&!gaps.length&&!resortGaps.length&&!approach88Missing&&changes!==null&&d?.comparisonComplete===true;
  }catch{}
  const {started,finished,status}=run;
- return {latest,lastRun:{started,finished,status,gaps,gapSources,resortGaps,changes,comparisonComplete,approach88,approach88Missing,chpCheck,nevadaPatrol,nevadaDirectRWIS},hourly,forecastSweep,retrievedAt};
+ return {latest,lastRun:{started,finished,status,gaps,gapSources,resortGaps,resortSourceChecks,changes,comparisonComplete,approach88,approach88Missing,chpCheck,nevadaPatrol,nevadaDirectRWIS},hourly,forecastSweep,retrievedAt};
 }

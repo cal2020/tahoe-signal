@@ -1,4 +1,5 @@
 import {pacificStamp} from './road-scope.js';
+import {readResortReport,sourceTransportFailure} from './source-check.js';
 export const RESORTS={heavenly:{name:'Heavenly',liftSource:'https://www.skiheavenly.com/the-mountain/mountain-conditions/terrain-and-lift-status.aspx',relaySource:'https://lists.merlins.org/archives/hvconditions/',parkingSource:'https://www.skiheavenly.com/explore-the-resort/about-the-resort/getting-here-and-parking.aspx',resortId:7},kirkwood:{name:'Kirkwood',liftSource:'https://www.kirkwood.com/the-mountain/mountain-conditions/terrain-and-lift-status.aspx',relaySource:'https://lists.merlins.org/archives/kwconditions/',parkingSource:'https://www.kirkwood.com/explore-the-resort/about-the-resort/getting-here.aspx',resortId:9},northstar:{name:'Northstar',liftSource:'https://www.northstarcalifornia.com/the-mountain/mountain-conditions/terrain-and-lift-status.aspx',parkingSource:'https://www.northstarcalifornia.com/explore-the-resort/about-the-resort/getting-here.aspx',resortId:12,adapter:'notices'},palisades:{name:'Palisades Tahoe',liftSource:'https://www.palisadestahoe.com/mountain-information/mountain-report',parkingSource:'https://www.palisadestahoe.com/mountain-information/parking-and-road-conditions/parking-program',adapter:'mtnfeed',configSource:'https://v4.mtnfeed.com/resorts/palisades-tahoe.json'}};
 const rsRun=(db,q,...args)=>db.prepare(q).bind(...args).run();
 const rsFirst=(db,q,...args)=>db.prepare(q).bind(...args).first();
@@ -119,7 +120,33 @@ async function currentRelayArchive(fetchText,config,now){
  if(!posts.length)throw Error('Current operations archive unavailable or empty');
  return {posts,source};
 }
-export async function fetchResortData(fetchText,now=new Date()){let observedAt=now.toISOString();let resorts=await Promise.all(Object.entries(RESORTS).map(async([id,c])=>{if(c.adapter==='mtnfeed'){try{let config=JSON.parse(await fetchText(c.configSource));if(!Array.isArray(config.resortIds)||!config.resortIds.includes(61)||!config.bearerToken)throw Error('Feed configuration invalid');let u=new URL('https://mtnpowder.com/feed/v3.json');u.searchParams.set('bearer_token',config.bearerToken);u.searchParams.append('resortId[]','61');let parsed=parsePalisadesFeed(JSON.parse(await fetchText(u.href)));return {id,observedAt,lift:{ok:true,...parsed.lift},relay:{ok:true,posts:parsed.posts,source:c.liftSource}}}catch{return {id,observedAt,lift:{ok:false,error:'Official lift feed unavailable'},relay:{ok:false,error:'Official operations feed unavailable'}}}}let htmlPromise=fetchText(c.liftSource);let [lift,relay]=await Promise.allSettled([htmlPromise.then(html=>parseLiftFeed(html,id)),c.adapter==='notices'?htmlPromise.then(html=>({posts:parseNorthstarNotices(html),source:c.liftSource})):(async()=>{return currentRelayArchive(fetchText,c,now)})()]);return {id,observedAt,lift:lift.status==='fulfilled'?{ok:true,...lift.value}:{ok:false,error:'Official lift feed unavailable'},relay:relay.status==='fulfilled'?{ok:true,...relay.value}:{ok:false,error:'Operations feed unavailable'}}}));return {resorts,observedAt}}
+export async function fetchResortData(fetchText,now=new Date(),readSource=null){
+ const observedAt=now.toISOString(),read=url=>readSource?readSource(url):fetchText(url);
+ const resorts=await Promise.all(Object.entries(RESORTS).map(async([id,c])=>{
+  if(c.adapter==='mtnfeed'){
+   let u;
+   try{
+    const config=JSON.parse(await fetchText(c.configSource));
+    if(!Array.isArray(config.resortIds)||!config.resortIds.includes(61)||!config.bearerToken)throw Error('Feed configuration invalid');
+    u=new URL('https://mtnpowder.com/feed/v3.json');u.searchParams.set('bearer_token',config.bearerToken);u.searchParams.append('resortId[]','61');
+   }catch(error){
+    const check={state:'configuration-unavailable',checkedAt:new Date().toISOString(),...sourceTransportFailure(error)};
+    return {id,observedAt,lift:{ok:false,error:'Official lift feed unavailable',check},relay:{ok:false,error:'Official operations feed unavailable'}};
+   }
+   const result=await readResortReport(()=>read(u.href),text=>parsePalisadesFeed(JSON.parse(text)));
+   if(!result.ok)return {id,observedAt,lift:{ok:false,error:'Official lift feed unavailable',check:result.check},relay:{ok:false,error:'Official operations feed unavailable'}};
+   return {id,observedAt:readSource?result.observedAt:observedAt,lift:{ok:true,...result.report.lift,...(readSource?{observedAt:result.observedAt}:{}),check:result.check},relay:{ok:true,posts:result.report.posts,source:c.liftSource}};
+  }
+  // Northstar site notices must still share the same page bytes as its lifts.
+  const htmlPromise=Promise.resolve().then(()=>read(c.liftSource));
+  const [lift,relay]=await Promise.all([
+   readResortReport(()=>htmlPromise,html=>parseLiftFeed(html,id)),
+   (c.adapter==='notices'?htmlPromise.then(raw=>({posts:parseNorthstarNotices(typeof raw==='string'?raw:raw.text),source:c.liftSource})):currentRelayArchive(fetchText,c,now)).then(value=>({ok:true,...value})).catch(()=>({ok:false,error:'Operations feed unavailable'}))
+  ]);
+  return {id,observedAt,lift:lift.ok?{ok:true,...lift.report,...(readSource?{observedAt:lift.observedAt}:{}),check:lift.check}:{ok:false,error:'Official lift feed unavailable',check:lift.check},relay};
+ }));
+ return {resorts,observedAt};
+}
 export function changedLifts(oldLifts,newLifts){let previous=new Map(oldLifts.map(l=>[l.id,l]));let current=new Map(newLifts.map(l=>[l.id,l]));let changes=[];for(let l of newLifts){let old=previous.get(l.id);if(!old)changes.push({name:l.name,before:'not listed',after:liftLabel(l)});else if(JSON.stringify(old)!==JSON.stringify(l))changes.push({name:l.name,before:liftLabel(old),after:liftLabel(l),hoursChanged:old.openTime!==l.openTime||old.closeTime!==l.closeTime})}for(let l of oldLifts)if(!current.has(l.id))changes.push({name:l.name,before:liftLabel(l),after:'not listed'});return changes}
 export function resortSubscribed(cfg,resort,kinds){let selected=JSON.parse(cfg.resorts||'["heavenly","kirkwood","palisades","northstar"]'),categories=JSON.parse(cfg.resort_kinds||'["lifts","access","parking"]');return selected.includes(resort)&&kinds.some(k=>categories.includes(k))}
 export function resortEmail(env,event){let resort=event.road.split(':')[1],name=RESORTS[resort]?.name||resort,data=JSON.parse(event.report),isLift=event.kind==='lift-change',old=isLift?JSON.parse(event.old_report||'{"lifts":[]}'):null;let changes=isLift?changedLifts(old.lifts||[],data.lifts||[]):[];let detail=isLift?changes.map(c=>c.name+': '+c.before+' → '+c.after+(c.hoursChanged?' (hours updated)':'')).join('\n'):data.sourceLabel==='Marc Merlin conditions relay'?relayReportText(data.text):data.text;return {from:env.ALERT_FROM_EMAIL,to:[env.ALERT_TO_EMAIL],subject:'[Ridgepop] '+name+' · '+(isLift?changes.length+' lift updates':data.categories.join(' / ')+' update'),text:name+' operations update\n\n'+detail+'\n\nSource: '+(isLift?'Official resort lift status':data.sourceLabel)+'\n'+event.source+'\nPublished: '+pacificStamp(event.published||data.issuedAt||data.publishedAt)+'\nObserved: '+pacificStamp(event.time)+'\n\nDashboard: https://huckfinn.ai/tahoe/#mountains\n\nSources may publish late or omit an update. Parking statuses are published labels, not a count of available spaces. A previous access-road or parking post is not confirmation of current access or available spaces. Check official sources before travel. Manage or stop alerts in My alerts.'}}
@@ -152,7 +179,7 @@ export async function recordResortData(env,result,cfg){
  // Primary-key seeks are independent of retained history size. One JSON bind
  // also keeps large feeds below D1's bound-parameter limit.
  const prior=await rsRows(db,'SELECT * FROM road_state WHERE road IN (SELECT value FROM json_each(?))',JSON.stringify([...keys]));
- const states=new Map(prior.map(s=>[s.road,s])),statements=[],candidates=[],failed=[],relayUpdates=new Map(),cacheEntries=new Map(),seedResorts=[];let changes=0;
+ const states=new Map(prior.map(s=>[s.road,s])),statements=[],candidates=[],failed=[],relayUpdates=new Map(),cacheEntries=new Map(),seedResorts=[],sourceChecks={};let changes=0;
  // A first observation, a recovered gap, or an older cached lift response
  // cannot establish that nothing changed between two complete checks.
  const compared=new Set();
@@ -170,20 +197,25 @@ export async function recordResortData(env,result,cfg){
     return {...l,status:liftStatus(l.rawStatus)};
    });
   }
-  const storedIssuedAt=Date.parse(oldReport?.issuedAt),observed=Date.parse(r.observedAt),issued=Date.parse(r.lift?.issuedAt);
-  const staleLift=r.lift.ok&&Number.isFinite(storedIssuedAt)&&storedIssuedAt<=observed+300000&&issued<storedIssuedAt;
+  const liftObservedAt=r.lift.observedAt||r.observedAt;
+  const storedIssuedAt=Date.parse(oldReport?.issuedAt),observed=Date.parse(liftObservedAt),issued=Date.parse(r.lift?.issuedAt);
+  const staleLift=r.lift.ok&&(Number.isFinite(storedIssuedAt)&&storedIssuedAt<=observed+300000&&issued<storedIssuedAt||Number.isFinite(Date.parse(old?.observed))&&Date.parse(old.observed)>observed);
   const datedLiftCurrent=Number.isFinite(issued)&&issued<=observed+60000&&observed-issued<=24*3600000;
-  const comparable=state=>state&&Number.isFinite(Date.parse(state.observed))&&Date.parse(r.observedAt)>=Date.parse(state.observed)&&Date.parse(r.observedAt)-Date.parse(state.observed)<=600000;
-  if(r.lift.ok&&!staleLift&&r.relay.ok&&datedLiftCurrent&&Array.isArray(oldReport?.lifts)&&comparable(old)&&comparable(relayOld))compared.add(r.id);
+  if(r.lift.check){
+   const state=!r.lift.ok?r.lift.check.state:staleLift?'older-response':!datedLiftCurrent?'historical-or-undated':Date.parse(old?.observed)===observed?'reused-receipt':'report-read';
+   sourceChecks[r.id]={...r.lift.check,state,issuedAt:r.lift.issuedAt||null,observedAt:r.lift.ok?liftObservedAt:null};
+  }
+  const comparable=(state,at)=>state&&Number.isFinite(Date.parse(state.observed))&&Date.parse(at)>Date.parse(state.observed)&&Date.parse(at)-Date.parse(state.observed)<=600000;
+  if(r.lift.ok&&!staleLift&&r.relay.ok&&datedLiftCurrent&&Array.isArray(oldReport?.lifts)&&comparable(old,liftObservedAt)&&comparable(relayOld,r.observedAt))compared.add(r.id);
   if(staleLift){}else if(r.lift.ok){
-   const snapshot={...r.lift,id:r.id,source:config.liftSource,observedAt:r.observedAt};delete snapshot.ok;
+   const snapshot={...r.lift,id:r.id,source:config.liftSource,observedAt:liftObservedAt};delete snapshot.ok;
    const report=JSON.stringify(snapshot),hash=await rsHash(JSON.stringify(r.lift.lifts)),id=crypto.randomUUID();
    if(old?.hash!==hash&&JSON.stringify(oldReport?.lifts)!==JSON.stringify(r.lift.lifts)){
-    const event={id,road:key,time:r.observedAt,previous_time:old?.observed||null,old_status:old?.status||null,new_status:'lifts',old_report:oldReport?JSON.stringify(oldReport):old?.report||null,report,source:config.liftSource,kind:old?'lift-change':'lift-baseline',published:r.lift.issuedAt};
+    const event={id,road:key,time:liftObservedAt,previous_time:old?.observed||null,old_status:old?.status||null,new_status:'lifts',old_report:oldReport?JSON.stringify(oldReport):old?.report||null,report,source:config.liftSource,kind:old?'lift-change':'lift-baseline',published:r.lift.issuedAt};
     statements.push(db.prepare('INSERT INTO road_events(id,road,time,previous_time,old_status,new_status,old_report,report,source,kind,published) VALUES(?,?,?,?,?,?,?,?,?,?,?)').bind(...Object.values(event)));
-    if(old){changes++;const shownChange=!oldReport||liftFacts(oldReport.lifts)!==liftFacts(r.lift.lifts);if(shownChange&&cfg.email_enabled&&resortSubscribed(cfg,r.id,['lifts']))statements.push(db.prepare('INSERT INTO email_outbox(id,event_id,payload,state,created) VALUES(?,?,?,?,?)').bind(id,id,'','queued',r.observedAt))}
+    if(old){changes++;const shownChange=!oldReport||liftFacts(oldReport.lifts)!==liftFacts(r.lift.lifts);if(shownChange&&cfg.email_enabled&&resortSubscribed(cfg,r.id,['lifts']))statements.push(db.prepare('INSERT INTO email_outbox(id,event_id,payload,state,created) VALUES(?,?,?,?,?)').bind(id,id,'','queued',liftObservedAt))}
    }
-   statements.push(db.prepare('INSERT INTO road_state(road,hash,status,report,observed,changed,source) VALUES(?,?,?,?,?,?,?) ON CONFLICT(road) DO UPDATE SET hash=excluded.hash,status=excluded.status,report=excluded.report,observed=excluded.observed,changed=CASE WHEN road_state.hash<>excluded.hash THEN excluded.changed ELSE road_state.changed END,source=excluded.source').bind(key,hash,r.lift.open+'/'+r.lift.total,report,r.observedAt,r.observedAt,config.liftSource));
+   statements.push(db.prepare('INSERT INTO road_state(road,hash,status,report,observed,changed,source) VALUES(?,?,?,?,?,?,?) ON CONFLICT(road) DO UPDATE SET hash=excluded.hash,status=excluded.status,report=excluded.report,observed=excluded.observed,changed=CASE WHEN road_state.hash<>excluded.hash THEN excluded.changed ELSE road_state.changed END,source=excluded.source').bind(key,hash,r.lift.open+'/'+r.lift.total,report,liftObservedAt,liftObservedAt,config.liftSource));
   }else failed.push(r.id+':lifts');
   if(!r.relay.ok){failed.push(r.id+':operations');continue}
   const source=r.relay.source,posts=r.relay.posts;
@@ -233,7 +265,7 @@ export async function recordResortData(env,result,cfg){
  // The relay hash, snapshot checkpoints, immutable events and notices commit
  // together. A failed batch cannot hide an unrecorded post on the next check.
  if(statements.length)await db.batch(statements);
- return {changes,failed,comparisonComplete:failed.length===0&&Object.keys(RESORTS).every(id=>compared.has(id))};
+ return {changes,failed,...(Object.keys(sourceChecks).length?{sourceChecks}:{}),comparisonComplete:failed.length===0&&Object.keys(RESORTS).every(id=>compared.has(id))};
 }
 // The publication clock and retrieval clock are independent. A fresh HTTP
 // response to yesterday's cached page is a historical report, not a new one.
@@ -248,6 +280,6 @@ export async function resortStatus(env){
   const entries=cache?cache.entries:(await rsRows(env.DB,recentPublicPostsSQL,'resort:'+id)).map((e,index)=>publicPostEntry(e,100-index));
   const liftReport=lift?JSON.parse(lift.report):null;
   const posts=entries.filter(e=>e.post).map(e=>e.post),category=kind=>{const p=entries.find(e=>e.categories.includes(kind))?.post;if(!p)return null;const {eventId,observedAt,...original}=p;return original};
-  return {id,name:c.name,operationsLabel:c.adapter==='mtnfeed'?'OFFICIAL OPERATIONS FEED':c.adapter==='notices'?'OFFICIAL SITE NOTICES':'PUBLIC OPERATIONS RELAY',operationsNote:c.adapter==='notices'?'Northstar sitewide access and parking notices are monitored. No live parking capacity or Northstar Drive status feed is available. Check the official operations channels before arrival.':c.adapter==='mtnfeed'?'Published lot status does not guarantee a space. Empty road reports do not confirm access.':'Public conditions posts may be delayed.',liftSource:c.liftSource,parkingSource:c.parkingSource,lifts:liftReport,liftObservedAt:lift?.observed||null,liftStale:!resortLiftIsCurrent(liftReport?.issuedAt,lift?.observed),relay:relay?{source:relay.source||meta?.source,latestPublishedAt:meta?.latestPublishedAt||null,observedAt:relay.observed}:null,posts,latestAccess:category('access'),latestParking:category('parking'),...(meta?.publicPosts?.limited?{postsLimited:true}:{})};
+  return {id,name:c.name,operationsLabel:c.adapter==='mtnfeed'?'OFFICIAL OPERATIONS FEED':c.adapter==='notices'?'OFFICIAL SITE NOTICES':'PUBLIC OPERATIONS RELAY',operationsNote:c.adapter==='notices'?'Northstar sitewide access and parking notices are monitored. No live parking capacity or Northstar Drive status feed is available. Check the official operations channels before arrival.':c.adapter==='mtnfeed'?'Published lot status does not guarantee a space. Empty road reports do not confirm access.':'Public conditions posts may be delayed.',liftSource:c.liftSource,parkingSource:c.parkingSource,lifts:liftReport,liftObservedAt:lift?.observed||null,liftCheck:liftReport?.check||null,liftStale:!resortLiftIsCurrent(liftReport?.issuedAt,lift?.observed),relay:relay?{source:relay.source||meta?.source,latestPublishedAt:meta?.latestPublishedAt||null,observedAt:relay.observed}:null,posts,latestAccess:category('access'),latestParking:category('parking'),...(meta?.publicPosts?.limited?{postsLimited:true}:{})};
  }));return {resorts,retrievedAt:new Date().toISOString()};
 }

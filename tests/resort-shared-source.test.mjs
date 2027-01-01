@@ -1,0 +1,53 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {createSharedResortReader,readResortReport} from '../worker/source-check.js';
+import {fetchResortData,recordResortData,resortStatus,RESORTS,parseLiftFeed} from '../worker/resorts.js';
+import {fetchLiftTerrain} from '../worker/lift-terrain.js';
+import {database} from './database.mjs';
+const when=Date.parse('2026-12-31T23:50:00Z'),at=offset=>new Date(when+offset).toISOString();
+const body=readFileSync('tests/fixtures/heavenly-lifts.html','utf8').replace(/("Date"\s*:\s*)"[^"]+"/,'$1"'+at(0)+'"');
+const url=RESORTS.heavenly.liftSource;
+test('same official raw source coalesces in-flight and short lease consumers without retiming; expiry reads anew',async()=>{
+ let n=when,calls=0,resolve;
+ const reader=createSharedResortReader(()=>{calls++;return new Promise(r=>resolve=r)},{now:()=>n});
+ const one=reader(url),two=reader(url);assert.equal(one,two);
+ await Promise.resolve();assert.equal(calls,1);
+ n+=250;resolve(body);const first=await one;assert.equal(first.observedAt,at(250));
+ n+=1000;assert.equal(await reader(url),first);assert.equal(calls,1);
+ n+=30001;const fresh=reader(url);await Promise.resolve();assert.equal(calls,2);resolve(body);
+ assert.equal((await fresh).observedAt,new Date(n).toISOString());
+});
+test('shared reader fails closed and bounded diagnostics do not leak credential URL or exception text',async()=>{
+ let n=when,calls=0;
+ const reader=createSharedResortReader(async()=>{calls++;throw Error('Source returned 503')},{now:()=>n});
+ const one=await readResortReport(()=>reader(url),()=>({}),()=>n);n+=500;const two=await readResortReport(()=>reader(url),()=>({}),()=>n);
+ assert.equal(calls,1);assert.equal(one.check.state,'source-unavailable');assert.equal(one.check.httpStatus,503);assert.deepEqual(one,two);
+ n+=2001;await readResortReport(()=>reader(url),()=>({}),()=>n);assert.equal(calls,2);
+ const bad=await readResortReport(()=>{throw Error('secret https://example.test/?token=secret')},()=>({}),()=>n);
+ assert.equal(bad.check.transportFailure,'network-error');assert.doesNotMatch(JSON.stringify(bad),/secret/);
+ const invalid=await readResortReport(()=>({text:'not a report',observedAt:at(0)}),()=>{throw Error('private raw exception')},()=>n);
+ assert.deepEqual(invalid,{ok:false,check:{state:'report-invalid',checkedAt:at(0)}});
+});
+test('legacy monitor and detailed six-area view use identical raw source clock and lift identity; independent relay failure stays explicit',async()=>{
+ let n=when,calls=0;
+ const reader=createSharedResortReader(async u=>{if(u===url){calls++;return body}throw Error('Source returned 503')},{now:()=>n});
+ const text=async()=>{throw Error('Source returned 503')};
+ const legacy=await fetchResortData(text,new Date(n),reader);
+ n+=1000;const modern=await fetchLiftTerrain(text,reader),h=legacy.resorts.find(r=>r.id==='heavenly'),d=modern.reports.find(r=>r.id==='heavenly');
+ assert.equal(calls,1);assert.ok(h.lift.ok);assert.equal(h.relay.ok,false);assert.equal(h.lift.issuedAt,d.issuedAt);assert.equal(h.lift.observedAt,d.observedAt);assert.equal(h.lift.observedAt,at(0));
+ assert.deepEqual(h.lift.lifts.map(l=>l.id).sort(),d.lifts.map(l=>l.id).sort());
+ const fail=modern.reports.find(r=>r.id==='kirkwood');assert.equal(fail.unavailable,true);assert.equal(fail.operationCheck.httpStatus,503);
+ assert.equal(legacy.resorts.find(r=>r.id==='kirkwood').lift.check.httpStatus,503);
+});
+test('reused or older raw receipt cannot retime durable lift state or establish a second independent comparison',async()=>{
+ const DB=database(),cfg={email_enabled:1,resorts:'["heavenly"]',resort_kinds:'["lifts"]'};
+ const original=parseLiftFeed(body,'heavenly');
+ const sample=(checked,receipt,report=original)=>({resorts:[{id:'heavenly',observedAt:at(checked),lift:{ok:true,...report,observedAt:at(receipt),check:{state:'report-read',checkedAt:at(receipt)}},relay:{ok:true,source:'https://example.test/',posts:[]}}]});
+ let r=await recordResortData({DB},sample(500,1000),cfg);assert.equal(r.sourceChecks.heavenly.state,'report-read');
+ r=await recordResortData({DB},sample(5000,1000),cfg);assert.equal(r.sourceChecks.heavenly.state,'reused-receipt');assert.equal(r.comparisonComplete,false);
+ const changed={...original,lifts:original.lifts.map((l,i)=>i?l:{...l,status:'Open',rawStatus:'Open'})};
+ r=await recordResortData({DB},sample(10000,0,changed),cfg);assert.equal(r.sourceChecks.heavenly.state,'older-response');assert.equal(r.changes,0);
+ const view=(await resortStatus({DB})).resorts.find(x=>x.id==='heavenly');
+ assert.equal(view.liftObservedAt,at(1000));assert.equal(view.lifts.observedAt,at(1000));assert.equal(view.lifts.lifts[0].status,original.lifts[0].status);assert.equal(DB.sql.prepare('SELECT COUNT(*) n FROM email_outbox').get().n,0);
+});
