@@ -571,3 +571,26 @@ test('route restore validates preferences and rejects malformed, unsupported or 
  const equal=page({stored:{'ts-stormTripSelection-v1':JSON.stringify({origin:'Reno',destination:'Reno',duration:55,horizon:6})}});
  assert.equal(equal.run('stormSelection().route'),null);assert.match(equal.elements.get('stormRouteResult').textContent,/choose different start and destination/);
 });
+
+test('W04/W09 pass timing distinguishes current, completed, recurrent and distant modeled wintry periods without certifying road conditions',()=>{
+ const p=page({now:new Date(now).toISOString()});
+ const r=plain(p.run(`(()=>{
+  const at=Date.now(),hour=3600000,sel=stormPairRoute('Incline Village','Mt. Rose ski area'),issued=new Date(at).toISOString(),summit='Mt. Rose Highway summit';
+  const make=name=>({name,issuedAt:issued,gridIssuedAt:issued,roadElevationFt:name===summit?8911:null,gridElevationDifferenceFt:name===summit?-200:null,elevationFt:8711,warnings:[],hours:Array.from({length:73},(_,i)=>{const snow=name===summit&&(i<=1||i===9||i===51);return {start:at-hour/2+i*hour,end:at-hour/2+(i+1)*hour,temperatureF:snow?28:48,forecast:snow?'Snow':'Cloudy',precipChance:10,gustMph:15,snowLevelFt:10000,daylight:true}})});
+  const pts=sel.route.names.map(make),screen=(departure,data=pts)=>stormRouteScreen(sel.route,data,departure,40,sel.direction,at);
+  const current=screen(at),later=screen(at+3*hour),again=screen(at+8.5*hour),far=screen(at+49*hour),farSnow=screen(at+50.5*hour),farAfter=screen(at+52*hour);
+  const gap=screen(at+3*hour,pts.map(p=>p.name===summit?{...p,hours:p.hours.filter((h,i)=>i!==2)}:p));
+  stormPairMode=true;tsq('#stormOrigin').value='Incline Village';tsq('#stormDestination').value='Mt. Rose ski area';stormTripState.selected=0;
+  stormTripOutput('',[current]);const nowHtml=tsq('#stormRouteResult').innerHTML;stormTripOutput('',[later]);const afterHtml=tsq('#stormRouteResult').innerHTML;
+  return {current,later,again,far,farSnow,farAfter,gap,nowHtml,afterHtml,eligibleLater:stormWindowEligible(later,6),eligibleFar:stormWindowEligible(far,72),eligibleGap:stormWindowEligible(gap,6)};
+ })()`));
+ assert.equal(r.current.passTiming.kind,'overlap');assert.equal(r.current.passTiming.onset,null);assert.equal(r.current.passTiming.margin,null);assert.equal(r.current.passTiming.currentWintryAt,now);
+ assert.equal(r.later.passTiming.kind,'after-wintry');assert.equal(r.later.passTiming.priorWintryEnd,now+90*minute);assert.equal(r.later.passTiming.nextOnset,now+510*minute);
+ assert.equal(r.again.passTiming.kind,'overlap');assert.equal(r.again.passTiming.onset,now+510*minute);assert.equal(r.again.passTiming.currentWintryAt,null);
+ assert.equal(r.far.passTiming.kind,'after-wintry');assert.equal(r.far.passTiming.priorWintryEnd,now+570*minute);assert.equal(r.far.passTiming.nextOnset,now+3030*minute);
+ assert.equal(r.farSnow.passTiming.kind,'overlap');assert.equal(r.farSnow.passTiming.onset,now+3030*minute);
+ assert.equal(r.farAfter.passTiming.kind,'after-wintry');assert.equal(r.farAfter.passTiming.priorWintryEnd,now+3090*minute);assert.ok(r.farAfter.passTiming.through>now+52*3600000);
+ assert.equal(r.gap.passTiming.kind,'unknown');assert.equal(r.eligibleLater,true);assert.equal(r.eligibleFar,true);assert.equal(r.eligibleGap,false);
+ assert.match(r.nowHtml,/Wintry precipitation already modeled at .*earlier onset unknown/);assert.doesNotMatch(r.nowHtml,/First modeled wintry hour/i);
+ assert.match(r.afterHtml,/Pass ETA follows modeled wintry period/);assert.match(r.afterHtml,/Modeled wintry period ended .*Roadway condition unverified/);
+});

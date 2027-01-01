@@ -389,3 +389,21 @@ test('background multi-summit comparison exactly mirrors browser and a missing l
   assert.equal(stormWindowEligible(result,6),data.every(x=>x.roadElevationFt!==null));
  }
 });
+
+test('W04/W09 worker and browser agree throughout repeated wintry periods; later low weather exposure is not verified roadway passage',()=>{
+ const sel=stormPairRoute('Incline Village','Mt. Rose ski area'),summit='Mt. Rose Highway summit',p=page({now:stamp(now)});
+ const points=sel.route.names.map(name=>({...forecast(now)[0],name,roadElevationFt:name===summit?8911:null,gridElevationDifferenceFt:name===summit?-200:null,elevationFt:8711,hours:Array.from({length:73},(_,i)=>{
+  const snow=name===summit&&(i<=1||i===9||i===51);
+  return {start:now-hour/2+i*hour,end:now-hour/2+(i+1)*hour,temperatureF:snow?28:48,forecast:snow?'Snow':'Cloudy',precipChance:10,gustMph:15,snowLevelFt:10000,daylight:true};
+ })}));
+ for(const [delay,kind,eligible] of [[0,'overlap',false],[3,'after-wintry',true],[8.5,'overlap',false],[49,'after-wintry',true],[50.5,'overlap',false],[52,'after-wintry',true]]){
+  const departure=now+delay*hour,result=stormRouteScreen(sel.route,points,departure,40,sel.direction,now);
+  assert.equal(result.passTiming.kind,kind);assert.equal(stormWindowEligible(result,72),eligible);
+  assert.deepEqual(plain(p.run('stormRouteScreen('+JSON.stringify(sel.route)+','+JSON.stringify(points)+','+departure+',40,'+JSON.stringify(sel.direction)+',Date.now())')),plain(result));
+ }
+ const incomplete=points.map(x=>x.name===summit?{...x,hours:x.hours.filter((h,i)=>i!==2)}:x);
+ const missing=stormRouteScreen(sel.route,incomplete,now+3*hour,40,sel.direction,now);
+ assert.equal(missing.passTiming.kind,'unknown');assert.equal(stormWindowEligible(missing,6),false);
+ assert.deepEqual(plain(p.run('stormRouteScreen('+JSON.stringify(sel.route)+','+JSON.stringify(incomplete)+','+(now+3*hour)+',40,'+JSON.stringify(sel.direction)+',Date.now())')),plain(missing));
+ assert.equal(stormRoadsVerified(sel.route,sel.direction,[],now),false);
+});
