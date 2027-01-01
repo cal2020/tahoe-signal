@@ -150,3 +150,22 @@ test('transport failure can recover from exact documented representation, but wr
   const r=x.reports[0];assert.equal(r.revalidation.reason,'transport');assert.equal(r.revalidation.recovered,!wrong);if(wrong){assert.equal(r.unavailable,true);assert.equal(r.periods,undefined)}else{assert.equal(r.forecastReadSource,gridURL(p)+'?units=us');assert.equal(r.issuedAt,at(-1))}
  }
 });
+
+test('same-issue identical active period representation remains current when cached generation is seconds newer, including alternate recovery',async()=>{
+ const p=points[0],db=database(),t=now+hour;
+ const make=(gen,start=at(.5))=>{const f=grid(p);f.properties.generatedAt=gen;f.properties.periods[0].startTime=start;return f};
+ const savedGen=new Date(t-1000).toISOString(), earlierGen=new Date(t-5000).toISOString(),oldGen=at(-.2);
+ const read=(canonical,alternate)=>async url=>url===gridURL(p)?canonical:url===gridURL(p)+'?units=us'?alternate:reader(url);
+ const saved=await fetchMountainForecasts(read(make(savedGen),make(savedGen)),db,t);
+ assert.equal(saved.reports[0].generatedAt,savedGen);
+ const equivalent=await fetchMountainForecasts(read(make(earlierGen),make(earlierGen)),db,t+1000);
+ const same=equivalent.reports[0];assert.equal(same.forecastRead,'direct');assert.equal(same.generatedAt,earlierGen);assert.equal(same.lastVerifiedGenerationAt,savedGen);assert.equal(same.generationAgreement,'same-active-periods');
+ const recovered=await fetchMountainForecasts(read(make(oldGen,at(-.5)),make(earlierGen)),db,t+2000);
+ const r=recovered.reports[0];assert.equal(r.forecastRead,'direct');assert.equal(r.generatedAt,earlierGen);assert.equal(r.forecastReadSource,gridURL(p)+'?units=us');assert.equal(r.revalidation.recovered,true);assert.equal(r.generationAgreement,'same-active-periods');assert.deepEqual(r.periods,saved.reports[0].periods);
+ const cache=db.sql.prepare("SELECT payload FROM evidence_cache WHERE cache_key LIKE 'nws-narrative:kirkwood:%'").get();assert.equal(JSON.parse(cache.payload).generatedAt,savedGen);
+ const h=page({now:new Date(t+2000).toISOString()});await h.settle();h.run('renderOutlook('+JSON.stringify(recovered)+')');assert.match(h.elements.get('resortOutlook').innerHTML,/same issue and active periods independently re-read/);
+ for(const mutate of [f=>f.properties.periods[0].temperature++,f=>f.properties.periods[0].detailedForecast+=' changed',f=>f.properties.periods[0].startTime=at(-.5),f=>f.properties.elevation.value++,f=>delete f.properties.generatedAt]){
+  const different=make(earlierGen);mutate(different);const response=await fetchMountainForecasts(read(different,different),db,t+3000);
+  assert.equal(response.reports[0].forecastRead,'older-generation-returned');assert.equal(response.reports[0].periods,undefined);assert.equal(response.reports[0].priorForecast.generatedAt,savedGen);
+ }
+});
