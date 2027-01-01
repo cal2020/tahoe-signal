@@ -114,7 +114,7 @@ test('January relay failure is distinguished from an empty, invalid or wrong-mon
  const absent=await h(Error('Source returned 404'),fixture('heavenly').replace(/FR\.sitewideAlertData\s*=\s*[^\n]+;/,''));assert.equal(absent.officialNotice.state,'widget-missing');
  const wrong=await h(Error('Source returned 404'),fixture('kirkwood')+'\nFR.sitewideAlertData = '+JSON.stringify({SitewideAlert:{TitleAndBody:'Parking full'}})+';\n');assert.equal(wrong.officialNotice.state,'page-unverified');
  assert.equal(calls.filter(x=>x===source).length,10,'the official page is read once for each check');
- assert.equal(calls.includes('https://lists.merlins.org/archives/hvconditions/2026-December.txt'),false);
+ assert.equal(calls.filter(x=>x==='https://lists.merlins.org/archives/hvconditions/2026-December.txt').length,5,'only missing or empty rollover archives get a historical read');
 });
 test('official alternate notice and failed relay receipt remain visible without replacing historical reports or sending alerts',async()=>{
  const DB=database(),env={DB},now=new Date(),source='https://www.skiheavenly.com/the-mountain/mountain-conditions/terrain-and-lift-status.aspx',month='https://lists.merlins.org/archives/hvconditions/2027-January.txt',at=now.toISOString();
@@ -130,5 +130,27 @@ test('official alternate notice and failed relay receipt remain visible without 
  assert.equal(resortOperationsReceipt('heavenly',{relay:{...r.relay.check,source:'https://unknown.invalid'},officialNotice:{...r.officialNotice,source:'https://unknown.invalid'}}),null);
  const p=page();await p.settle();const markup=p.run('resortOperationsSourceMarkup('+JSON.stringify(h.operationsSourceCheck)+')');
  assert.match(markup,/Public operations relay · HTTP 404/);assert.match(markup,/Current relay verification incomplete/);assert.match(markup,/Official sitewide notice/);assert.match(markup,/Publication time not supplied/);assert.match(markup,/Parking lot full/);assert.match(markup,/cannot verify available parking spaces, road passage, or missing relay coverage/);
+ DB.sql.close();
+});
+
+test('month rollover preserves independently read December history without promoting it or sending any alerts',async()=>{
+ const now=new Date('2027-01-01T12:00:00Z'),url='https://lists.merlins.org/archives/hvconditions/2027-January.txt',prev='https://lists.merlins.org/archives/hvconditions/2026-December.txt',source='https://www.skiheavenly.com/the-mountain/mountain-conditions/terrain-and-lift-status.aspx';
+ const old='From test Thu Dec 31 19:00:00 2026\nDate: Thu, 31 Dec 2026 19:00:00 -0800\nMessage-ID: <prior@source.invalid>\n\nParking lot full at 7 PM\n';
+ async function read(at,primary=Error('Source returned 404'),previous=old){
+  const calls=[];const data=await fetchResortData(async u=>{calls.push(u);if(u===source)return fixture('heavenly');if(u===url){if(primary instanceof Error)throw primary;return primary}if(u===prev)return previous;throw Error('Source unavailable')},at);
+  return {r:data.resorts.find(x=>x.id==='heavenly'),calls};
+ }
+ const {r,calls}=await read(now);assert.equal(r.relay.ok,false);assert.equal(r.relay.check.httpStatus,404);assert.equal(calls.filter(x=>x===prev).length,1);
+ const history=r.relay.check.previousArchive;assert.equal(history.state,'report-read');assert.equal(history.source,prev);assert.equal(history.latestPublishedAt,'2027-01-01T03:00:00.000Z');assert.equal(history.lastText,'Parking lot full at 7 PM');
+ const DB=database(),summary=await recordResortData({DB},{resorts:[r]},cfg);
+ assert.deepEqual(summary.failed,['heavenly:operations']);assert.equal(summary.comparisonComplete,false);assert.equal(summary.changes,0);assert.equal(count(DB,'email_outbox'),0);
+ assert.equal(DB.sql.prepare("SELECT COUNT(*) n FROM road_state WHERE road='resort:heavenly:relay'").get().n,0);
+ assert.deepEqual(summary.operationsSourceChecks.heavenly.relay.previousArchive,history);
+ const p=page();await p.settle();const markup=p.run('resortOperationsSourceMarkup('+JSON.stringify(summary.operationsSourceChecks.heavenly)+')');
+ assert.match(markup,/Previous month · historical only/);assert.match(markup,/Parking lot full at 7 PM/);assert.match(markup,/does not verify current access/);
+ const fake={...r.relay.check,previousArchive:{...history,source:url}};assert.equal(resortOperationsReceipt('heavenly',{relay:fake}).relay.previousArchive,undefined);
+ const wrongClock={...r.relay.check,previousArchive:{...history,latestPublishedAt:'2027-01-01T12:00:00Z'}};assert.equal(resortOperationsReceipt('heavenly',{relay:wrongClock}).relay.previousArchive.state,'report-invalid');assert.equal(resortOperationsReceipt('heavenly',{relay:wrongClock}).relay.previousArchive.lastText,undefined);
+ for(const state of [403,429,503])assert.ok(!(await read(now,Error('Source returned '+state))).calls.includes(prev));
+ assert.ok(!(await read(new Date('2027-01-03T12:00:00Z'))).calls.includes(prev));
  DB.sql.close();
 });

@@ -118,8 +118,8 @@ function relayArchiveMonth(at){
 // An empty new-month relay, invalid response, and actual transport error are
 // different failures. Preserve the requested archive identity and exact check
 // clock without publishing arbitrary exception text or pretending it was read.
-async function currentRelayArchive(fetchText,config,now){
- const month=relayArchiveMonth(now),source=config.relaySource+month+'.txt',stamp=()=>new Date().toISOString();
+async function readRelayArchive(fetchText,config,now,month){
+ const source=config.relaySource+month+'.txt',stamp=()=>new Date().toISOString();
  let raw;
  try{raw=await fetchText(source)}catch(error){return {ok:false,error:'Operations feed unavailable',check:{state:'source-unavailable',source,checkedAt:stamp(),...sourceTransportFailure(error)}}}
  const checkedAt=stamp(),failure=state=>({ok:false,error:'Operations feed unavailable',check:{state,source,checkedAt}});
@@ -130,6 +130,25 @@ async function currentRelayArchive(fetchText,config,now){
  const posts=parsed.filter(p=>Date.parse(p.publishedAt)<=+now+60000&&relayArchiveMonth(new Date(p.publishedAt))===month);
  if(!posts.length)return failure('no-current-month-posts');
  return {posts,source,check:{state:'report-read',source,checkedAt,latestPublishedAt:posts.at(-1).publishedAt,postCount:posts.length}};
+}
+function previousRelayMonth(month){
+ const [year,name]=month.split('-'),i=relayMonths.indexOf(name);
+ if(i<0)return null;
+ return (i===0?Number(year)-1:year)+'-'+relayMonths[(i+11)%12];
+}
+const rolloverGap=c=>['empty-archive','no-current-month-posts'].includes(c?.state)||c?.state==='source-unavailable'&&[404,410].includes(c.httpStatus);
+async function currentRelayArchive(fetchText,config,now){
+ const month=relayArchiveMonth(now),current=await readRelayArchive(fetchText,config,now,month);
+ const day=Number(new Intl.DateTimeFormat('en-US',{timeZone:'America/Los_Angeles',day:'numeric'}).format(now));
+ // At the start of the month a public mailing-list archive may not yet
+ // exist. Read the exact prior-month archive once as dated history only.
+ // Never retry an access denial or throttled response; never promote
+ // earlier posts to current coverage or replay them as alerts.
+ if(!rolloverGap(current.check)||day>2)return current;
+ const previous=await readRelayArchive(fetchText,config,now,previousRelayMonth(month));
+ const last=previous.posts?.at(-1);
+ return {...current,check:{...current.check,previousArchive:{...previous.check,
+  ...(last?{lastText:last.text.slice(0,600),lastTextTruncated:last.text.length>600}:{})}}};
 }
 // Heavenly/Kirkwood have first-party sitewide notices on the same Vail
 // page format. Only inspect a page whose lift inventory already passed
@@ -154,10 +173,20 @@ export function resortOperationsReceipt(id,r){
  const config=RESORTS[id];if(!config?.relaySource||!r)return null;
  const validRelaySource=v=>typeof v==='string'&&v.startsWith(config.relaySource)&&/^\d{4}-(?:January|February|March|April|May|June|July|August|September|October|November|December)\.txt$/.test(v.slice(config.relaySource.length));
  const c=r.relay,n=r.officialNotice,out={};
- if(c&&validRelaySource(c.source)&&operationsClock(c.checkedAt)&&['report-read','source-unavailable','report-invalid','empty-archive','no-current-month-posts'].includes(c.state)){
-  const validPosts=operationsClock(c.latestPublishedAt)&&Number.isSafeInteger(c.postCount)&&c.postCount>=1&&c.postCount<=500;
-  out.relay={state:c.state==='report-read'&&!validPosts?'report-invalid':c.state,source:c.source,checkedAt:operationsClock(c.checkedAt),...(['http-status','timeout','aborted','network-error'].includes(c.transportFailure)?{transportFailure:c.transportFailure}:{}),...(Number.isInteger(c.httpStatus)&&c.httpStatus>=400&&c.httpStatus<=599?{httpStatus:c.httpStatus}:{}),
+ const receipt=c=>{
+  if(!c||!validRelaySource(c.source)||!operationsClock(c.checkedAt)||!['report-read','source-unavailable','report-invalid','empty-archive','no-current-month-posts'].includes(c.state))return null;
+  const month=c.source.slice(config.relaySource.length,-4);
+  const validPosts=operationsClock(c.latestPublishedAt)&&relayArchiveMonth(new Date(c.latestPublishedAt))===month&&Number.isSafeInteger(c.postCount)&&c.postCount>=1&&c.postCount<=500;
+  return {state:c.state==='report-read'&&!validPosts?'report-invalid':c.state,source:c.source,checkedAt:operationsClock(c.checkedAt),...(['http-status','timeout','aborted','network-error'].includes(c.transportFailure)?{transportFailure:c.transportFailure}:{}),...(Number.isInteger(c.httpStatus)&&c.httpStatus>=400&&c.httpStatus<=599?{httpStatus:c.httpStatus}:{}),
    ...(c.state==='report-read'&&validPosts?{latestPublishedAt:operationsClock(c.latestPublishedAt),postCount:c.postCount}:{})};
+ };
+ const primary=receipt(c);
+ if(primary){
+  out.relay=primary;
+  const month=primary.source.slice(config.relaySource.length,-4),prior=receipt(c.previousArchive);
+  if(rolloverGap(primary)&&prior?.source===config.relaySource+previousRelayMonth(month)+'.txt'){
+   out.relay.previousArchive={...prior,...(prior.state==='report-read'&&typeof c.previousArchive.lastText==='string'&&c.previousArchive.lastText.trim()?{lastText:c.previousArchive.lastText.slice(0,600),lastTextTruncated:c.previousArchive.lastTextTruncated===true||c.previousArchive.lastText.length>600}:{})};
+  }
  }
  if(n&&n.source===config.liftSource&&operationsClock(n.checkedAt)&&['notice-read','no-relevant-notice','widget-missing','widget-invalid','page-unverified'].includes(n.state)){
   if(n.state!=='notice-read'||typeof n.text==='string'&&n.text.trim()){
