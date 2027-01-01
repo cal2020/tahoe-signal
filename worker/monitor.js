@@ -230,10 +230,54 @@ const HISTORY_RUN_FIELDS=`started,finished,status,
    'trigger',json_extract(detail,'$.trigger')
   ) ELSE NULL END
  ELSE NULL END AS detail`;
+// SR-88 is deliberately not a subscriber event stream. Its scheduled
+// approach receipts already retain the exact observation/check clocks and
+// comparison outcome. Project only that public evidence before D1 transport.
+async function approach88History(db,since,until){
+ const start=Date.parse(since),end=Date.parse(until);
+ const rows=await rowsSQL(db,`WITH receipt_window AS (
+  SELECT started,finished,status AS runStatus,
+   CASE WHEN json_valid(detail) THEN CASE WHEN json_type(detail,'$.coverage.approach88')='object'
+    THEN json_extract(detail,'$.coverage.approach88') END END AS a
+  FROM monitor_runs WHERE started BETWEEN ? AND ? ORDER BY started DESC LIMIT 2001
+ )
+ SELECT started,finished,runStatus,json_extract(a,'$.checkedAt') AS checkedAt,
+  json_extract(a,'$.status') AS status,json_extract(a,'$.comparison') AS comparison,
+  json_extract(a,'$.previousCheckedAt') AS previousCheckedAt,
+  json_type(a,'$.restrictionsVerified')='true' AS restrictionsVerified,
+  json_type(a,'$.incidentsVerified')='true' AS incidentsVerified,
+  CASE WHEN json_extract(a,'$.comparison')='changed' AND json_type(a,'$.report')='text'
+   THEN substr(json_extract(a,'$.report'),1,600) END AS report,
+  CASE WHEN json_extract(a,'$.comparison')='changed' AND json_type(a,'$.report')='text'
+   THEN length(json_extract(a,'$.report'))>600 END AS reportTruncated
+ FROM receipt_window ORDER BY started DESC`,new Date(start-180000).toISOString(),new Date(end).toISOString());
+ const truncated=rows.length>2000,receipts=[],changes=[];let missing=0,unverified=0,restrictionsVerified=0,incidentsVerified=0,verified=0;
+ for(const row of rows.slice(0,2000)){
+  const checked=Date.parse(row.checkedAt),began=Date.parse(row.started),finished=Date.parse(row.finished);
+  if(!(began>=start&&began<=end||checked>=start&&checked<=end))continue;
+  if(!['ok','partial'].includes(row.runStatus)||typeof row.checkedAt!=='string'||!Number.isFinite(checked)||checked<start||checked>end||checked<began||!Number.isFinite(finished)||checked>finished){missing++;continue}
+  const restrictions=row.restrictionsVerified===1,incidents=row.incidentsVerified===1,both=restrictions&&incidents;
+  if(restrictions)restrictionsVerified++;
+  if(incidents)incidentsVerified++;
+  if(both)verified++;else unverified++;
+  const status=both&&typeof row.status==='string'&&['report','closure','chains','advisory'].includes(row.status)?row.status:null;
+  const previous=Date.parse(row.previousCheckedAt);
+  const comparison=both&&['changed','unchanged','conflict'].includes(row.comparison)&&Number.isFinite(previous)&&previous<checked&&checked-previous<=600000?row.comparison:'unverified';
+  const receipt={checkedAt:row.checkedAt,status,restrictionsVerified:restrictions,incidentsVerified:incidents,comparison};
+  receipts.push(receipt);
+  if(comparison==='changed'&&status&&typeof row.report==='string'&&row.report.trim())changes.push({...receipt,previousCheckedAt:row.previousCheckedAt,report:row.report,reportTruncated:row.reportTruncated===1});
+ }
+ return {road:'nv:SR-88',since,until,events:[],baseline:[],latest:[],runs:[],truncated,
+  approach88:{scope:'Nevada SR-88 monitor approach receipts only; not a road event stream or continuous passage verification',
+   receipts:receipts.length,missing,unverified,restrictionsVerified,incidentsVerified,verified,latest:receipts[0]||null,
+   changes:changes.slice(0,20).reverse(),changesOmitted:Math.max(0,changes.length-20)}};
+}
 export async function archiveHistory(env,url){
  const since=url.searchParams.get('since')||new Date(Date.now()-7*86400000).toISOString(),until=url.searchParams.get('until')||new Date().toISOString();
  if(!Number.isFinite(Date.parse(since))||!Number.isFinite(Date.parse(until))||Date.parse(until)<=Date.parse(since))throw Error('Invalid time range');
- const road=url.searchParams.get('road'),args=[since,until];let clause='time >= ? AND time <= ?';
+ const road=url.searchParams.get('road');
+ if(road==='nv:SR-88')return approach88History(env.DB,since,until);
+ const args=[since,until];let clause='time >= ? AND time <= ?';
  if(road&&(MONITORED_ROADS.includes(road)||Object.keys(RESORTS).map(id=>'resort:'+id).includes(road))){clause+=' AND road=?';args.push(road)}
  const events=await rowsSQL(env.DB,'SELECT * FROM road_events WHERE '+clause+' ORDER BY time DESC LIMIT 1001',...args);
  const runs=await rowsSQL(env.DB,`SELECT ${HISTORY_RUN_FIELDS} FROM monitor_runs WHERE started >= ? AND started <= ? ORDER BY started DESC LIMIT 2001`,since,until);
