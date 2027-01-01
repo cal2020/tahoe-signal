@@ -323,7 +323,7 @@ async function recentMonitorChanges(db){
  // time; a newer reopening is ahead of the older closure at equal rank.
  const severity=col=>`CASE ${col} WHEN 'closure' THEN 4 WHEN 'hold' THEN 3 WHEN 'chains' THEN 2 WHEN 'advisory' THEN 1 ELSE 0 END`;
  const recent=mountain=>{
-  const ids=mountain?Object.keys(RESORTS).map(id=>'resort:'+id):MONITORED_ROADS;
+  const ids=mountain?['kirkwood','heavenly','northstar','alpine','palisades','rose'].map(id=>'resort:'+id):MONITORED_ROADS;
   return rowsSQL(db,`SELECT * FROM road_events WHERE time BETWEEN ? AND ?
   AND kind NOT IN ('baseline','lift-baseline','operations-baseline')
   AND road IN (${ids.map(()=>'?').join(',')}) ORDER BY ${mountain?'':`MAX(${severity('old_status')},${severity('new_status')}) DESC,`} time DESC,id DESC LIMIT 3`,since,retrievedAt,...ids);
