@@ -118,13 +118,14 @@ async function publicRadarFrame(at,now,fetcher,budget){
  for(const t of tiles)for(let j=0;j<256;j++)mask.set(t.result.mask.subarray(j*256,j*256+256),(t.y*256+j)*publicRadarSize+t.x*256);
  return {details,frame:{at,mask}};
 }
-function publicRadarObserved(frame){
+export function publicRadarObserved(frame){
  const x=Math.round(publicRadarPoint.x),y=Math.round(publicRadarPoint.y);let n=0,echo=0;
- for(let j=-3;j<=3;j++)for(let i=-3;i<=3;i++)if(i*i+j*j<=9){n++;echo+=frame.mask[(y+j)*publicRadarSize+x+i]}
+ if(frame?.mask?.length!==publicRadarSize**2)return 'unknown';
+ for(let j=-3;j<=3;j++)for(let i=-3;i<=3;i++)if(i*i+j*j<=9){const cell=frame.mask[(y+j)*publicRadarSize+x+i];if(cell!==0&&cell!==1)return 'unknown';n++;echo+=cell}
  return echo===0?'no-echo':echo===n?'echo':'mixed';
 }
 async function publicRadarTrack(db,frames,receipt,now,source='tiles'){
- if(!db)return;const table=source==='native'?'storm_radar_skill_native':'storm_radar_skill';await db.prepare(publicRadarSchema.replace('storm_radar_skill',table)).bind().run();
+ if(!db)return;const table=source==='native'?'storm_radar_skill_native_v2':source==='native-v1'?'storm_radar_skill_native':'storm_radar_skill';await db.prepare(publicRadarSchema.replace('storm_radar_skill',table)).bind().run();
  const latest=frames.at(-1).at;
  const pending=(await db.prepare("SELECT * FROM "+table+" WHERE state='pending' AND target<=? LIMIT 150").bind(latest+3*publicRadarMinute).all()).results||[];
  const updates=[];
@@ -186,13 +187,17 @@ export async function capturePublicRadarTiles(db,read,now=Date.now(),fetcher=fet
  let skill='recorded';try{await publicRadarTrack(db,frames,receipt,now)}catch{skill='storage-unavailable'}
  return radarHealth(db,now,receipt?{state:skill==='recorded'?'reported':skill,at:receipt.at,windows:receipt.windows,motion:receipt.motion,tileCheck}:{state:skill==='recorded'?'abstained':skill,at,windows:[],tileCheck});
 }
-// Scheduled prediction now uses the underlying indexed MRMS archive. All
-// three frames must be complete; unknown coverage blocks motion and dry windows.
-export async function capturePublicRadar(db,read,now=Date.now(),fetcher=fetch){
- let meta,latest;
- try{meta=(await read('https://mesonet.agron.iastate.edu/data/gis/images/4326/mrms/lcref.json'))?.meta;latest=Date.parse(meta?.end_valid)}catch{return radarHealth(db,now,{state:'metadata-unavailable',windows:[]})}
- if(meta?.product!=='lcref'||Date.parse(meta?.start_valid)!==latest||latest%120000!==0||!Number.isFinite(latest)||latest>now+publicRadarMinute||now-latest>12*publicRadarMinute)return radarHealth(db,now,{state:'metadata-stale',windows:[]});
- const nativeCheck={source:'iem-indexed-mrms',metadataAt:latest,requestedFrames:3,completeFrames:0,thresholdDbz:11,zeroIsUnknown:true,frames:[]},frames=[];
+// Fixed-lag selection uses the documented archive filename's valid UTC
+// time, not a claim about the publisher's latest frame. No metadata call is
+// required for this job. A missing exact file fails closed without guessing
+// another time or retrying a refused request.
+export function publicRadarArchiveTime(now){
+ return Number.isSafeInteger(now)&&now>=30*publicRadarMinute?Math.floor((now-8*publicRadarMinute)/(2*publicRadarMinute))*2*publicRadarMinute:null;
+}
+export async function capturePublicRadar(db,now=Date.now(),fetcher=fetch){
+ const latest=publicRadarArchiveTime(now);
+ if(latest===null)return radarHealth(db,Date.now(),{state:'invalid-schedule-time',windows:[]});
+ const nativeCheck={source:'iem-indexed-mrms',selection:'fixed-lag-archive',referenceFrameAt:latest,requestedAt:now,lagMinutes:(now-latest)/publicRadarMinute,requestedFrames:3,completeFrames:0,thresholdDbz:11,zeroIsUnknown:true,frames:[]},frames=[];
  for(const at of [latest-20*publicRadarMinute,latest-10*publicRadarMinute,latest]){
   const result=await readNativeRadarFrame(at,now,fetcher);nativeCheck.frames.push(result.details);
   if(!result.frame)return radarHealth(db,now,{state:'native-raster-unavailable',windows:[],nativeCheck});
@@ -203,7 +208,7 @@ export async function capturePublicRadar(db,read,now=Date.now(),fetcher=fetch){
  return radarHealth(db,now,receipt?{state:skill==='recorded'?'reported':skill,at:receipt.at,windows:receipt.windows,motion:receipt.motion,nativeCheck}:{state:skill==='recorded'?'abstained':skill,at:latest,windows:[],nativeCheck});
 }
 export async function readPublicRadarSkill(db,now=Date.now(),source='tiles'){
- const table=source==='native'?'storm_radar_skill_native':'storm_radar_skill';
+ const table=source==='native'?'storm_radar_skill_native_v2':source==='native-v1'?'storm_radar_skill_native':'storm_radar_skill';
  if(!db)return [];
  try{return (await db.prepare("SELECT lead,COUNT(*) AS captured,SUM(CASE WHEN state='pending' THEN 1 ELSE 0 END) AS pending,SUM(CASE WHEN state='matched' THEN 1 ELSE 0 END) AS matched,SUM(CASE WHEN state='matched' AND actual=predicted THEN 1 ELSE 0 END) AS correct,SUM(CASE WHEN state='matched' AND predicted='no-echo' THEN 1 ELSE 0 END) AS predicted_dry,SUM(CASE WHEN state='matched' AND predicted='no-echo' AND actual='echo' THEN 1 ELSE 0 END) AS false_dry,SUM(CASE WHEN state='abstained' THEN 1 ELSE 0 END) AS abstained,SUM(CASE WHEN state='missing' THEN 1 ELSE 0 END) AS missing FROM "+table+" WHERE issued>=? GROUP BY lead ORDER BY lead").bind(now-30*86400000).all()).results||[]}catch{return []}
 }

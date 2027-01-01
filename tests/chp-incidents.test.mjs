@@ -251,3 +251,30 @@ test('failed alternate is not fetched again for detail, and cannot remove a stil
  assert.equal(result.dispatchCheck.state,'stale');assert.equal(result.incidents.length,1);
  assert.equal(result.incidents[0].detail,undefined);assert.equal(result.partial,true);
 });
+
+test('scheduled CHP checks one complete official XML listing without mobile fanout',async()=>{
+ const requests=[];
+ const xml='<State><Center ID = "SAHB">'+Object.keys(centers).map(c=>'<Dispatch ID = "'+c+'">'+(c==='TKCC'?kingvaleLog().replace('<LogTime>','<LogType>"1125-Traffic Hazard"</LogType><Area>"Gold Run"</Area><LogTime>'):'')+'</Dispatch>').join('')+'</Center></State>';
+ const result=await fetchChpIncidents(async url=>{requests.push(url);assert.equal(url,dispatchUrl);return new Response(xml,{headers:{Date:date}})},snapshot,true,true,{dispatchFirst:true});
+ assert.deepEqual(requests,[dispatchUrl]);assert.equal(result.partial,false);assert.equal(result.dispatchCheck.state,'complete');
+ assert.ok(result.coverage.every(x=>x.sourceMode==='dispatch XML'&&x.status==='ok'));
+ assert.equal(result.incidents[0].detail.summary,'Semi reported in lane 2');
+});
+test('scheduled CHP incomplete XML only uses mobile for absent/unverified centers',async()=>{
+ const requests=[];
+ const result=await fetchChpIncidents(async url=>{
+  requests.push(url);
+  if(url===dispatchUrl)return xmlResponse(kingvaleLog().replace('<LogTime>','<LogType>"1125-Traffic Hazard"</LogType><Area>"Gold Run"</Area><LogTime>'));
+  const c=new URL(url).searchParams.get('DispatchId');assert.notEqual(c,'TKCC');
+  return new Response(page(c));
+ },snapshot,true,true,{dispatchFirst:true});
+ assert.equal(requests[0],dispatchUrl);assert.equal(requests.length,4);assert.equal(result.partial,false);assert.equal(result.dispatchCheck.state,'partial');
+ assert.equal(result.coverage[0].sourceMode,'dispatch XML');assert.equal(result.incidents.length,1);
+});
+test('scheduled dispatch access refusal remains unverified without additional source requests',async()=>{
+ for(const reply of [()=>new Response('',{status:429}),()=>{throw new DOMException('access denied','NotAllowedError')}]){
+  const requests=[];
+  const result=await fetchChpIncidents(async url=>{requests.push(url);return reply()},snapshot,true,true,{dispatchFirst:true});
+  assert.deepEqual(requests,[dispatchUrl]);assert.equal(result.unavailable,true);assert.ok(result.coverage.every(c=>c.status==='unknown'));
+ }
+});

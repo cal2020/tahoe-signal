@@ -151,10 +151,10 @@ function chpResponseClock(response,now,requireDate){
  }
  return {...result,timeState:'checked'};
 }
-async function readDispatchXML(fetcher,now){
+async function readDispatchXML(fetcher,now,timeout=3000){
  const base={sourceUrl:CHP_DISPATCH,checkedAt:new Date(now).toISOString(),state:'unavailable'};
  try{
-  const r=await fetcher(CHP_DISPATCH,{headers:{Accept:'application/xml, text/xml','Cache-Control':'no-cache'},signal:AbortSignal.timeout(3000)});
+  const r=await fetcher(CHP_DISPATCH,{headers:{Accept:'application/xml, text/xml','Cache-Control':'no-cache'},signal:AbortSignal.timeout(timeout)});
   const clock=chpResponseClock(r,now,true),meta={...base,...clock};
   if(!r.ok)return {check:{...meta,transportFailure:'http-status',httpStatus:r.status}};
   if(clock.timeState!=='checked')return {check:{...meta,state:clock.timeState,reason:clock.timeReason}};
@@ -162,7 +162,7 @@ async function readDispatchXML(fetcher,now){
   const xml=await r.text();
   if(typeof xml!=='string'||xml.length>3000000||!/<State>[\s\S]*<\/State>\s*$/i.test(xml)||/<!DOCTYPE|<!ENTITY/i.test(xml))return {check:{...meta,reason:'Unrecognized dispatch XML'}};
   return {xml,check:{...meta,state:'read'}};
- }catch(error){return {check:{...base,...sourceTransportFailure(error)}}}
+ }catch(error){return {check:{...base,...sourceTransportFailure(error),...(/NotAllowedError|SecurityError|denied|blocked|not allowed|forbidden|unauthorized|restricted|EACCES|EPERM/i.test(String(error))?{accessRefused:true}:{})}}}
 }
 function addChpDetails(incidents,xml,now){
  if(!incidents.length||!xml)return;
@@ -222,12 +222,31 @@ export function reconcileChpHistory(current,prior,now=Date.now()){
  const priorIncidents=[...known.values()].filter(i=>!currentIds.has(i.id)).map(i=>({...i,unverified:true})).sort((a,b)=>b.lastSeenAt.localeCompare(a.lastSeenAt));
  return {snapshot:{...current,priorIncidents},history:[...known.values()].slice(-150)};
 }
-export async function fetchChpIncidents(fetcher=fetch,now=Date.now(),withDetails=false,allowFallback=false){
+export async function fetchChpIncidents(fetcher=fetch,now=Date.now(),withDetails=false,allowFallback=false,{dispatchFirst=false}={}){
  const retrievedAt=new Date(now).toISOString();
+ let dispatch=[],dispatchRead=null;
+ const loadDispatch=async timeout=>{
+  dispatchRead=await readDispatchXML(fetcher,+now,timeout);
+  if(dispatchRead.xml){
+   dispatch=parseChpDispatch(dispatchRead.xml,+now);
+   dispatchRead.check={...dispatchRead.check,state:dispatch.length===4&&dispatch.every(d=>d.status==='ok')?'complete':dispatch.length?'partial':'unverified',
+    centers:dispatch.map(d=>({center:d.center,status:d.status,count:d.rows.length})),...(!dispatch.length?{reason:'No verified scoped XML dispatch centers'}:{})};
+  }
+ };
+ // Scheduled reads prefer one official all-center XML response (instead of
+ // four simultaneous mobile requests and a late 3s XML fallback).
+ // Missing/stale/partial centers can use the regular mobile source when
+ // permitted. A denied XML response does not trigger alternate requests.
+ if(allowFallback&&dispatchFirst)await loadDispatch(7000);
  const groups=await Promise.all(Object.entries(CHP_CENTERS).map(async([center,name])=>{
   const sourceUrl=CHP_URL+'?DispatchId='+center;
   const base={center,name,sourceUrl,checkedAt:retrievedAt};let check={},attempts=0;
   const unknown=(reason,receipt={})=>({...base,status:'unknown',reason,rows:[],mobileCheck:{...check,...receipt,checkedAt:retrievedAt,attempts}});
+  if(dispatchFirst&&dispatchRead){
+   const d=dispatch.find(x=>x.center===center);
+   if(d?.status==='ok')return {...d,checkedAt:retrievedAt};
+   if([401,403,429].includes(dispatchRead.check.httpStatus)||dispatchRead.check.accessRefused)return {...base,sourceUrl:CHP_DISPATCH,status:'unknown',reason:'Official dispatch access refused; mobile not requested',rows:[]};
+  }
   // Four centers run concurrently. Reserve 3s for optional dispatch details
   // within the 13s web deadline. Never retry an HTTP or policy refusal.
   for(const timeout of [6000,withDetails?3000:5000]){
@@ -251,15 +270,7 @@ export async function fetchChpIncidents(fetcher=fetch,now=Date.now(),withDetails
  }));
  // A failed alternate read must leave a receipt, not disappear into an
  // empty array. Reuse that one response for any detail supplement.
- let dispatch=[],dispatchRead=null;
- if(allowFallback&&groups.some(g=>g.status!=='ok')){
-  dispatchRead=await readDispatchXML(fetcher,+now);
-  if(dispatchRead.xml){
-   dispatch=parseChpDispatch(dispatchRead.xml,+now);
-   dispatchRead.check={...dispatchRead.check,state:dispatch.length===4&&dispatch.every(d=>d.status==='ok')?'complete':dispatch.length?'partial':'unverified',
-    centers:dispatch.map(d=>({center:d.center,status:d.status,count:d.rows.length})),...(!dispatch.length?{reason:'No verified scoped XML dispatch centers'}:{})};
-  }
- }
+ if(allowFallback&&!dispatchRead&&groups.some(g=>g.status!=='ok'))await loadDispatch(3000);
  const reconciled=groups.map(g=>{const d=dispatch.find(x=>x.center===g.center);if(!d)return g;
   // A fresh alternate listing cannot erase a valid incident in the other
   // listing. The two sources are checked at different moments; unmatched
