@@ -70,3 +70,14 @@ test('matching older source copies are not current agreement after a newer issue
  assert.equal(r.matched,5);assert.equal(r.areas[0].state,'older-response');assert.equal(r.areas[0].appCurrent,false);assert.equal(r.areas[0].valuesMatch,true);
  assert.equal(r.areas[0].newerIssuedAt,'2026-12-31T14:45:00.000Z');
 });
+
+test('independent Rose verification reconciles equal explicit schedule clocks without weakening primary raw or distinct-time checks',()=>{
+ const same=rosePageFixture('December 30, 2026 7:04 pm',[['Northwest Express','Scheduled to open 9:00 am']]);
+ assert.equal(compareOperations({...raw,roseHTML:same},make(),now).matched,6);
+ for(const different of ['Scheduled to open 09:30 am','Scheduled to open 9:00 pm','Scheduled to open 25:00 am','Scheduled to open 9:00 am weather permitting']){
+  const html=rosePageFixture('December 30, 2026 7:04 pm',[['Northwest Express',different]]);
+  assert.equal(compareOperations({...raw,roseHTML:html},make(),now).areas[5].state,'listing-mismatch');
+ }
+ const a=make();a.reports[5].lifts[0].rawStatus='Scheduled to open 9:00 am';
+ assert.equal(compareOperations({...raw,roseHTML:same},a,now).areas[5].state,'listing-mismatch');
+});

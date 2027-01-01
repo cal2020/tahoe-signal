@@ -114,3 +114,12 @@ test('Mt. Rose source budgets allow observed slow responses without extending ot
  assert.equal(await next(xml),18000);assert.equal(await next(other),8000);
  assert.ok(18000+4000<25000);
 });
+
+test('Mt Rose XML and prose schedule spellings reconcile only when the actual opening clock agrees',async()=>{
+ const xml=rose.replace(date,'December 30, 2026 7:04 pm');
+ const get=async wording=>(await fetchLiftTerrain(async url=>{if(url.endsWith('/snow-report/'))return rosePageFixture('December 30, 2026 7:04 pm',[['Northwest Express',wording],['Chuter','Closed']]);if(url.endsWith('/snow-report-xml'))return xml;throw Error('HTTP 404')})).reports.find(r=>r.id==='rose');
+ let r=await get('Scheduled to open 9:00 am');assert.equal(r.lifts[0].status,'Scheduled');assert.equal(r.lifts[0].openTime,'9:00 AM');assert.equal(r.lifts[0].rawStatus,'SCHED 9:00 AM');assert.equal(r.lifts[0].sourceConflict,undefined);
+ for(const v of ['Scheduled to open 9:30 am','Scheduled to open 9:00 pm','Scheduled to open 25:00 am','Open','Scheduled to open 9:00 am weather permitting']){
+  r=await get(v);assert.equal(r.lifts[0].status,'Unknown');assert.equal(r.lifts[0].sourceConflict,true);assert.equal(r.lifts[0].openTime,null);
+ }
+});

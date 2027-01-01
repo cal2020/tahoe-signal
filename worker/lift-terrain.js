@@ -10,7 +10,8 @@ const opsDate=operationClock;
 const blogDate=v=>{const iso=opsDate(v);if(iso)return iso;const m=String(v??'').match(/^(?:[A-Za-z]{3}, )?(\d{1,2}) ([A-Za-z]{3}) (\d{4}) (\d{2}):(\d{2}):(\d{2}) (GMT|UTC|[+-]\d{4})$/i);if(!m)return null;const month=['jan','feb','mar','apr','may','jun','jul','aug','sep','oct','nov','dec'].indexOf(m[2].toLowerCase())+1;return month?opsDate(m[3]+'-'+String(month).padStart(2,'0')+'-'+m[1].padStart(2,'0')+'T'+m[4]+':'+m[5]+':'+m[6]+(/^(?:UTC|GMT)$/i.test(m[7])?'Z':m[7])):null};
 const opsText=v=>String(v??'').replace(/<[^>]*>/g,' ').replace(/&nbsp;|&#160;/g,' ').replace(/&amp;/g,'&').replace(/\s+/g,' ').trim();
 function opsTime(v){const s=opsText(v);if(!s||s==='--')return null;const t=s.match(/^(\d{1,2}):(\d{2})(?:\s*([AP]M))?$/i);if(!t)return null;let h=+t[1],m=+t[2],ap=t[3]?.toUpperCase();if(m>59||h>23||(ap&&(h<1||h>12)))return null;if(ap)h=h%12+(ap==='PM'?12:0);return (h%12||12)+':'+t[2]+' '+(h<12?'AM':'PM')}
-export function opsStatus(v){const key=String(v??'').trim().toLowerCase().replace(/[\s_-]+/g,'');if(key==='open')return 'Open';if(/^(closedfortheday|closedforday|closedtoday|closedday)$/.test(key))return 'Closed for day';if(/^(?:closed|(?:wind|weather|patrol)closure)$/.test(key))return 'Closed';if(/^(onhold|hold|windhold|weatherhold|mechanicalhold|patrolhold)$/.test(key))return 'Hold';if(/^sched(?:uled)?(?:\d{1,2}:\d{2}(?:am|pm)?)?$/.test(key))return 'Scheduled';if(/^(?:delay|delayed|openingdelayed|delayedopening)$/.test(key))return 'Delayed';if(key==='anticipatedweatherimpact')return 'Weather risk';return 'Unknown'}
+function roseScheduledTime(v){return opsTime(opsText(v).match(/^SCHED(?:ULED)?(?: TO OPEN)?\s+(.*)$/i)?.[1])}
+export function opsStatus(v){if(/^scheduled to open /i.test(opsText(v))&&roseScheduledTime(v))return 'Scheduled';const key=String(v??'').trim().toLowerCase().replace(/[\s_-]+/g,'');if(key==='open')return 'Open';if(/^(closedfortheday|closedforday|closedtoday|closedday)$/.test(key))return 'Closed for day';if(/^(?:closed|(?:wind|weather|patrol)closure)$/.test(key))return 'Closed';if(/^(onhold|hold|windhold|weatherhold|mechanicalhold|patrolhold)$/.test(key))return 'Hold';if(/^sched(?:uled)?(?:\d{1,2}:\d{2}(?:am|pm)?)?$/.test(key))return 'Scheduled';if(/^(?:delay|delayed|openingdelayed|delayedopening)$/.test(key))return 'Delayed';if(key==='anticipatedweatherimpact')return 'Weather risk';return 'Unknown'}
 const opsUnique=items=>{
  const result=new Map();
  for(const row of items){
@@ -48,7 +49,7 @@ export function parsePalOperations(data,now=new Date()){
  });
 }
 export function parseRoseOperations(xml){
- const r=parseRoseSnow(xml),lifts=opsUnique(r.lifts.map(l=>({id:l.name,name:l.name,area:'',status:opsStatus(l.status),rawStatus:l.status,openTime:opsTime(l.status.match(/^SCHED(?:ULED)?\s+(.*)$/i)?.[1]),closeTime:null})));
+ const r=parseRoseSnow(xml),lifts=opsUnique(r.lifts.map(l=>({id:l.name,name:l.name,area:'',status:opsStatus(l.status),rawStatus:l.status,openTime:roseScheduledTime(l.status),closeTime:null})));
  return opsReport('rose',OPS_ROSE,r.issuedAt,lifts,null,{notice:r.chutes.notes?{text:r.chutes.notes,source:'https://skirose.com/snow-report-lite/',issuedAt:r.issuedAt}:null,hours:null,terrainNote:'The official Mt. Rose XML feed publishes grooming, parks and chutes, not current open ski trail counts. Groomed does not mean open.',zones:[{name:'Chutes gates',status:opsStatus(r.chutes.status),rawStatus:r.chutes.status,note:r.chutes.notes},...r.terrainParks.map(t=>({name:t.name,status:opsStatus(t.status),rawStatus:t.status}))]});
 }
 // The HTML report contains explicit run-open/closed symbols in a separate
@@ -112,7 +113,7 @@ export function parseRosePageOperations(html){
  const raw=[...block.matchAll(/<div class="rose-data pad-12 row data b-border">/g)],lifts=raw.map(m=>{
   const row=roseDiv(block,m.index),name=opsText(row?.match(/<div class="rose-name">([\s\S]*?)<\/div>/)?.[1]),status=opsText(row?.match(/<div class="column column-status">([\s\S]*?)<\/div>/)?.[1]);
   if(!name||!status)throw Error('Incomplete lift row');
-  return {id:name,name,area:'',status:opsStatus(status),rawStatus:status,openTime:opsTime(status.match(/^SCHED(?:ULED)?\s+(.*)$/i)?.[1]),closeTime:null};
+  return {id:name,name,area:'',status:opsStatus(status),rawStatus:status,openTime:roseScheduledTime(status),closeTime:null};
  });
  if(!lifts.length||new Set(lifts.map(l=>l.id)).size!==lifts.length)throw Error('Missing or duplicate lift inventory');
  const chutes=html.match(/<h3\b[^>]*>\s*Chutes STATUS\s*(?:&#8211;|&ndash;|–|-)\s*([^<]+)<\/h3>/i),zones=chutes?[{name:'Chutes gates',status:opsStatus(chutes[1]),rawStatus:opsText(chutes[1])}]:[];
