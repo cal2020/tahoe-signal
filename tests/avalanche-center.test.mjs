@@ -22,6 +22,9 @@ test('official no-rating listing verifies region membership but never implies no
  const audit=compareRegionalAvalanche(data,appPayload(r),now);
  assert.equal(audit.status,'regional-listing-agreement-verified');assert.equal(audit.matched,18);assert.equal(audit.currentRatingVerified,false);assert.equal(audit.activeRegionalWarningVerified,false);
  const p=page({now:iso(now)});await p.settle();p.run('wxState.failed=false;wxState.data='+JSON.stringify(appPayload(r)));const html=p.run('wxAlertList(false)');
+ assert.match(html,/<article class="notice wx-avalanche"><strong>Backcountry avalanche · Central Sierra Nevada<\/strong><div class="wx-avalanche-status"><p>No current danger rating published<\/p><small class="wx-older">Current regional warning status unverified<\/small><\/div>/);
+ assert.match(html,/<div class="wx-avalanche-scope"><small[^>]*>18\/18 named forecast coordinates[^<]+<\/small><small[^>]*>Sierra Avalanche Center[^<]+<\/small><\/div><div class="wx-avalanche-clocks"><small[^>]*>Map feed checked[^<]+<\/small><\/div>/);
+ assert.match(html,/href="https:\/\/www.sierraavalanchecenter.org\/forecasts\/avalanche\/central-sierra-nevada"/);
  assert.match(html,/No current danger rating published/);assert.match(html,/Current regional warning status unverified/);assert.match(html,/18\/18 named forecast coordinates/);assert.match(html,/not slope-specific danger, resort patrol clearance, road access/);assert.doesNotMatch(html,/0\/5|Regional danger [1-5]\/5|No active warning listed/);
 });
 test('current danger and warning are timestamped separately, expire independently, and never satisfy NWS or patrol coverage',async()=>{
@@ -35,7 +38,9 @@ test('current danger and warning are timestamped separately, expire independentl
  assert.equal(regionalAvalancheReceipt(r,now+31*minute).rating.state,'stale');
  for(const clock of [now,now+5*minute]){
   const p=page({now:iso(clock)});await p.settle();p.run('wxState.failed=false;wxState.data='+JSON.stringify(appPayload(r)));
+  p.run('state.latestForecastSweep={regionalAvalanche:'+JSON.stringify(r)+'}');
   const html=p.run('wxAlertList(false)');
+  assert.match(html,/<div class="wx-avalanche-clocks"><small[^>]*>Map feed checked[^<]+<\/small><small[^>]*>Background check[^<]+<\/small><\/div>/);
   if(clock===now){assert.match(html,/Regional danger 4\/5 · High/);assert.match(html,/Regional warning · valid from/);}
   else{assert.doesNotMatch(html,/Regional danger 4\/5|Regional warning · valid from/);assert.match(html,/Previous rating expired/);}
  }

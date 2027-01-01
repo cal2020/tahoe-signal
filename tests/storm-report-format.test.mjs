@@ -78,3 +78,33 @@ test('remaining snowfall duration, warning-end countdown and omitted time are in
  const future=get({event:{...event,start:'2027-01-01T12:00:00Z'},remaining:{start:'2027-01-01T12:00:00Z',end,inches:3}});
  assert.match(future,/From warning start/);assert.match(future,/Forecast window · 24h/);assert.match(future,/36h 40m from now/);
 });
+
+test('side-by-side layout uses the exact same cells, dates, links and filters as resort cards',async()=>{
+ const a=page({now:today});await a.settle();
+ a.run("navigate('weather/forecast')");
+ const extract=html=>html.match(/<table class="wx-table [^"]*"[^>]*>[\s\S]*?<\/table>/)?.[0];
+ const views=["wxForecastTable(false)","wxForecastTable(true)","sixAreaTable('measured')"];
+ const before=views.map(v=>extract(a.run(v)));
+ const layout=a.elements.get('wxReportLayout');
+ layout.onchange({target:{value:'table'}});
+ assert.equal(a.run('wxState.layout'),'table');
+ for(const [i,view] of views.entries()){
+  const html=a.run(view);
+  assert.match(html,/class="wx-scroll wx-comparison" tabindex="0" role="region" aria-label="Scrollable resort comparison"/);
+  assert.equal(extract(html),before[i]);
+ }
+ assert.doesNotMatch(a.run("sixAreaTable('today')"),/wx-scroll wx-comparison/);
+ assert.doesNotMatch(a.run("sixAreaTable('compare')"),/wx-scroll wx-comparison/);
+ a.elements.get('wxReportArea').onchange({target:{value:'alpine'}});
+ const filtered=a.run('wxForecastTable(false)');
+ assert.match(filtered,/wx-scroll wx-comparison/);
+ assert.match(filtered,/data-go="resort\/alpine"/);
+ assert.doesNotMatch(filtered,/data-go="resort\/palisades"/);
+ layout.onchange({target:{value:'bad-layout'}});
+ assert.equal(a.run('wxState.layout'),'table');
+ layout.onchange({target:{value:'cards'}});
+ assert.doesNotMatch(a.run('wxForecastTable(false)'),/wx-scroll wx-comparison/);
+ assert.match(raw,/\.wx-comparison \.wx-table\.wx-table tbody\{display:table-row-group\}/);
+ assert.match(raw,/\.wx-comparison \.wx-table\.wx-table th\[scope=row\],\.wx-comparison \.wx-table\.wx-table th:first-child\{position:sticky;left:0/);
+ assert.match(raw,/@media\(max-width:760px\)\{\s*\.wx-report-controls\{gap:0 12px\}/);
+});
