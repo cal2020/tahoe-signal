@@ -11,13 +11,14 @@ const eastPostings=new Set(['I-80 EB MM16.0 (W of Rock)','I-80 EB MM21.0 (near L
 const clean=x=>typeof x==='string'?x.replace(/<[^>]*>/g,' ').replace(/&nbsp;/gi,' ').replace(/&amp;/gi,'&').replace(/\s+/g,' ').trim().slice(0,450):'';
 const routeRefs=s=>[...s.matchAll(/(?:^|[^a-z0-9])((?:US|SR|NV|I|State Route|Highway|Hwy)[ -]?\d+)(?![a-z0-9])/gi)].map(m=>{const key=m[1].toUpperCase().replace(/[- ]/g,'').replace(/^([A-Z]+)(\d+)$/,'$1-$2');return /^(?:NV|STATEROUTE|HIGHWAY|HWY)-88$/.test(key)?'SR-88':key});
 const inScope=(route,place,message,direction,issues)=>{
- if(!['I-80','US-50'].includes(route))return true;
- if(westPostings.has(place))return true;
- if(route==='I-80'&&(/\b(WEST OF RENO|GOLD RANCH|VERDI|DONNER|TRUCKEE|BOOMTOWN|MOGUL|GARSON|CABELA)\b|(?:CA|California)\s*[/–-]\s*(?:NV|Nevada)\s*state line|(?:CA|California|Nevada) state line/i.test(message)||place.startsWith('I-80 WB')&&direction==='Westbound'&&/I-80 CLOSED TO (?:ALL TRAFFIC|ALL VEHICLES|ALL TRUCKS) AT STATE LINE EXIT 1\b/i.test(message)))return true;
- if(route==='US-50'&&place==='I-580 SB MM1.7 (N of Clearview)'&&direction==='Southbound'&&/\bUS[- ]?50\s+(?:WB|WESTBOUND)\s+CLOSED\b/i.test(message))return true;
- if(route==='US-50'&&/\b(ECHO SUMMIT|KINGSBURY|STATELINE|SOUTH LAKE TAHOE|SPOONER SUMMIT|GLENBROOK|CAVE ROCK|ZEPHYR|SR-207|SR-28)\b/i.test(message))return true;
+ if(!['I-80','US-50'].includes(route))return 'scoped';
+ if(westPostings.has(place)&&routeRefs(place)[0]===route)return 'scoped';
+ if(route==='I-80'&&(/\b(WEST OF RENO|GOLD RANCH|VERDI|DONNER|TRUCKEE|BOOMTOWN|MOGUL|GARSON|CABELA)\b|(?:CA|California)\s*[/–-]\s*(?:NV|Nevada)\s*state line|(?:CA|California|Nevada) state line/i.test(message)||place.startsWith('I-80 WB')&&direction==='Westbound'&&/I-80 CLOSED TO (?:ALL TRAFFIC|ALL VEHICLES|ALL TRUCKS) AT STATE LINE EXIT 1\b/i.test(message)))return 'scoped';
+ if(route==='US-50'&&place==='I-580 SB MM1.7 (N of Clearview)'&&direction==='Southbound'&&/\bUS[- ]?50\s+(?:WB|WESTBOUND)\s+CLOSED\b/i.test(message))return 'scoped';
+ if(route==='US-50'&&/\b(ECHO SUMMIT|KINGSBURY|STATELINE|SOUTH LAKE TAHOE|SPOONER SUMMIT|GLENBROOK|CAVE ROCK|ZEPHYR|SR-207|SR-28)\b/i.test(message))return 'scoped';
+ if(routeRefs(place)[0]!==route){issues.push(route+' geographic scope unverified for sign posted at '+place);return 'unverified'}
  if(!eastPostings.has(place))issues.push(route+' unreviewed geographical sign '+place);
- return false;
+ return 'outside';
 };
 export function compareNevadaSigns(source,app,now=Date.now()){
  const issues=[],groups={},results=[];
@@ -40,10 +41,12 @@ export function compareNevadaSigns(source,app,now=Date.now()){
    if(!['Washoe','Carson City','Douglas','Storey','Lyon','Reno'].includes(r.area)||r.status!=='Ok'||!observedAt||Date.parse(observedAt)>basis||basis-Date.parse(observedAt)>900000)continue;
    const phases=[r.message,r.message2,r.message3].map(clean).filter(Boolean),message=phases.join(' '),refs=routeRefs(message);
    const roadway=route==='SR-88'&&routeRefs(clean(r.roadwayName))[0]===route?clean(r.roadwayName):null;
-   if(!place||!(refs.includes(route)||!refs.length&&(routeRefs(place)[0]===route||roadway))||!/chain|snow|ice\b|icy|winter|truck|clos|block|hold|delay|wind|flood|crash|prohib|restrict|traction|tire|avalanche|fog|visibility/i.test(message)||!inScope(route,place,message,direction,issues))continue;
+   if(!place||!(refs.includes(route)||!refs.length&&(routeRefs(place)[0]===route||roadway))||!/chain|snow|ice\b|icy|winter|truck|clos|block|hold|delay|wind|flood|crash|prohib|restrict|traction|tire|avalanche|fog|visibility/i.test(message) )continue;
+   const scope=inScope(route,place,message,direction,issues);if(scope==='outside')continue;
+   if(scope==='unverified')count.scopeUnverified=(count.scopeUnverified||0)+1;
    const code=place.match(/\b([NSEW]B)\b/)?.[1],postedDirection={NB:'Northbound',SB:'Southbound',EB:'Eastbound',WB:'Westbound'}[code],directionConflict=Boolean(postedDirection&&['Northbound','Southbound','Eastbound','Westbound'].includes(direction)&&direction!==postedDirection);
    if(expected.has(id))issues.push(route+' duplicate source ID '+id);
-   expected.set(id,{id,place,roadway,direction,observedAt,phases,directionConflict,postedDirection:directionConflict?postedDirection:null});
+   expected.set(id,{id,place,roadway,direction,observedAt,phases,scopeUnverified:scope==='unverified',directionConflict,postedDirection:directionConflict?postedDirection:null});
    if(directionConflict)count.directionConflicts++;
   }
   count.qualifying=expected.size;
@@ -55,15 +58,16 @@ export function compareNevadaSigns(source,app,now=Date.now()){
     for(const k of ['place','direction','observedAt'])if(e[k]!==r[k])mismatch.push(k);
     if(JSON.stringify(e.phases)!==JSON.stringify(r.phases))mismatch.push('phases');
     if(e.roadway!==(r.roadway||null))mismatch.push('posting roadway');
+    if(e.scopeUnverified!==Boolean(r.scopeUnverified))mismatch.push('geographic scope disposition');
     if(e.directionConflict!==Boolean(r.directionConflict)||e.postedDirection!==(r.postedDirection||null))mismatch.push('direction dispute');
    }
    seen.add(r.id);if(!mismatch.length)count.matched++;
-   results.push({route,id:r.id,place:r.place,observedAt:r.observedAt,state:mismatch.length?'discrepant':'matched-source',mismatch});
+   results.push({route,id:r.id,place:r.place,observedAt:r.observedAt,state:mismatch.length?'discrepant':e?.scopeUnverified?'matched-message-scope-unverified':'matched-source',mismatch,...(e?.scopeUnverified||mismatch.length?{appPhases:r.phases,sourcePhases:e?.phases??null,sourcePlace:e?.place??null,sourceDirection:e?.direction??null,scopeUnverified:e?.scopeUnverified??null}:{})});
   }
-  for(const e of expected.values())if(!seen.has(e.id))results.push({route,id:e.id,place:e.place,observedAt:e.observedAt,state:'missing-app-row'});
+  for(const e of expected.values())if(!seen.has(e.id))results.push({route,id:e.id,place:e.place,observedAt:e.observedAt,state:'missing-app-row',sourcePhases:e.phases,sourceDirection:e.direction,scopeUnverified:e.scopeUnverified});
   if(count.qualifying!==count.matched||g.rows.length!==expected.size)issues.push(route+' sign list mismatch');
  }
- return {status:!issues.length&&results.every(r=>r.state==='matched-source')?'nevada-sign-listing-agreement-verified':'nevada-sign-listing-incomplete',checkedAt:new Date(now).toISOString(),scope:'Seven Nevada road-group message sign lists, exact eligible messages, receipt clocks, phase order and disputed directions. NV-88 independently checked against complete statewide directory plus three alias queries; empty signs do not establish clearance.',total:Object.values(groups).reduce((s,c)=>s+c.qualifying,0),matched:Object.values(groups).reduce((s,c)=>s+c.matched,0),groups,issues,results};
+ return {status:!issues.length&&results.every(r=>r.state==='matched-source')?'nevada-sign-listing-agreement-verified':'nevada-sign-listing-incomplete',checkedAt:new Date(now).toISOString(),scope:'Seven Nevada road-group message sign lists, exact eligible messages, receipt clocks, phase order and disputed directions. A matching cross-posted message does not verify geographic scope. NV-88 independently checked against complete statewide directory plus three alias queries; empty signs do not establish clearance.',total:Object.values(groups).reduce((s,c)=>s+c.qualifying,0),matched:Object.values(groups).reduce((s,c)=>s+c.matched,0),groups,issues,results};
 }
 export async function checkLiveNevadaSignAgreement({fetcher=fetch,origin=ORIGIN,clock=Date.now}={}){
  const run=async()=>{
