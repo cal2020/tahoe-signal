@@ -15,10 +15,11 @@ test('W20 saved receipt freezes the selected date, exact narrative period, build
  assert.equal(receipt.capturedAt,new Date(now).toISOString());assert.equal(receipt.build,p.run('ridgepopPageBuild'));assert.equal(receipt.day,day);assert.equal(receipt.departure,'07:00');
  assert.equal(receipt.weather.grid,'REV/20,30');assert.equal(receipt.weather.elevation,8500);assert.equal(receipt.weather.period.startTime,now);assert.match(receipt.weather.period.detailedForecast,/1 to 3 inches/);
  assert.equal(receipt.operations.mode,'planned');assert.equal(receipt.operations.lifts[0].status,'Scheduled');assert.match(receipt.roads[0].report,/R-2/);assert.doesNotMatch(q(receipt),/Private Street|Private Lot|google.com\/maps/);
+ receipt.parking.checked='2027-01-15';
  const old=q(receipt);
  p.run("liftView.reports.heavenly.lifts[0].status='Hold';supplementalState.forecast.data.reports[0].periods[0].detailedForecast='Changed';dayPlan.pick='2027-01-17'");
  const html=p.run("decisionReceiptMarkup({receipt:"+old+",at:Date.now(),legs:['50'],text:'Original displayed plan'},['80'])");
- assert.match(html,/Original displayed plan/);assert.match(html,/Forecast period Saturday/);assert.match(html,/1 to 3 inches/);assert.match(html,/published plan/);assert.doesNotMatch(html,/Changed|Private Street/);assert.equal(q(receipt),old);
+ assert.match(html,/2027-01-15 · date only/);assert.match(html,/Original displayed plan/);assert.match(html,/Forecast period Saturday/);assert.match(html,/1 to 3 inches/);assert.match(html,/published plan/);assert.doesNotMatch(html,/Changed|Private Street/);assert.equal(q(receipt),old);
  assert.match(p.run("decisionReceiptMarkup({at:Date.now(),legs:['50'],text:'Old text'},['50'])"),/Legacy summary only/);
  const markup=p.run("decisionPanel('heavenly','ca','2027-01-16',['50'],tripSelectedParking('heavenly','ca','2027-01-16'),dayPlanWeather('heavenly','2027-01-16'),dayPlanBasis('heavenly','2027-01-16'),displayLiftReport('heavenly'))");
  assert.match(markup,/data-decision-receipt=/);
