@@ -148,7 +148,10 @@ export async function fetchReturnWeather(fetchJSON,group,now=Date.now(),onlyName
    const [hourly,grid]=await readGrid(gridId);
    forecast={...passHours(hourly?.properties,grid?.properties,+now),gridId};
   }
-  return {name,lat,lon,source,...passWarnings(alerts,now),...forecast};
+  // FHWA's surveyed highway high point, not the elevation of the peak, lodge
+  // or exact RWIS instrument. Use the same 300-ft grid mismatch guard as CA.
+  const roadElevation=name==='Mt. Rose Highway summit'?{roadElevationFt:8911,elevationSource:'https://fhwaapps.fhwa.dot.gov/bywaysp/byway/2034',gridElevationDifferenceFt:Number.isFinite(forecast.elevationFt)?forecast.elevationFt-8911:null}:{};
+  return {name,lat,lon,source,...passWarnings(alerts,now),...forecast,...roadElevation};
  }));
  return {group,points,retrievedAt:new Date(now).toISOString()};
 }

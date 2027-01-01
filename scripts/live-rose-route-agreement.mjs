@@ -62,6 +62,11 @@ export function compareRoseReference(point,app,metadata,hourly,grid,alerts,now){
  if(!recent(h.updateTime,now)||!recent(g.updateTime,now)||app.unavailable||app.archiveConstraint)return {...result,state:'stale-or-disputed'};
  const e=h.elevation,ft=e?.unitCode==='wmoUnit:m'?e.value/.3048:e?.unitCode==='wmoUnit:ft'?e.value:null;
  if(!finite(ft)||Math.round(ft)!==app.elevationFt||!Array.isArray(h.periods)||!Array.isArray(app.hours))return {...result,state:'elevation-or-hourly-schema'};
+ if(name==='Mt. Rose Highway summit'){
+  result.roadElevationFt=8911;result.gridElevationFt=Math.round(ft);result.gridElevationDifferenceFt=Math.round(ft)-8911;
+  if(app.roadElevationFt!==8911||app.elevationSource!=='https://fhwaapps.fhwa.dot.gov/bywaysp/byway/2034'||app.gridElevationDifferenceFt!==result.gridElevationDifferenceFt)return {...result,state:'road-elevation-mismatch'};
+  result.passGridComparable=Math.abs(result.gridElevationDifferenceFt)<=300;
+ }
  const raw=h.periods.map(x=>expectedHour(x,g)).filter(x=>x.end-x.start===H);
  const valid=raw.filter(a=>!raw.some(b=>a!==b&&a.start<b.end&&a.end>b.start));
  let mismatch=0;

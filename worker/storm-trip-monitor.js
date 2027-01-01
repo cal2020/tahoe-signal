@@ -11,6 +11,7 @@ const stormRoutes={
 // The route catalog is a fixed reference network, independent of incident status.
 // Each edge owns its official road, travel direction and evidence corridor.
 // Distances/time weights are schematic only; the user supplies total drive time.
+const stormSummitNames=['Donner Summit','Echo Summit','Mt. Rose Highway summit'];
 const stormRouteLocations=Object.fromEntries(Object.values(stormRoutes).flatMap(r=>r.names.map((name,i)=>[name,{coords:r.coords[i],group:name==='Donner Summit'||name==='Echo Summit'?'passes':r.groups[0]==='valley'&&stormRoutes.north.names.slice(0,6).includes(name)?'valley':r.pass}])));
 Object.assign(stormRouteLocations,{
  // SR-89 at Olympic Valley: Caltrans checkpoint 3-PLA-89-13.52-S-226, not the resort lodge.
@@ -70,7 +71,7 @@ function stormPairRoute(origin,destination){
   else legs.push([e.road,e.scope,e.dir,e.reverse,{from:e.from,to:e.to,nv:e.nv}]);
  }
  const pass=names.includes('Donner Summit')?'80':names.includes('Echo Summit')?'50':null;
- return {route:{pair:true,label:destination,names,coords,fractions,legs,pass,groups:[...new Set(names.map(n=>stormRouteLocations[n].group).filter(g=>g!=='passes'))],passes:names.filter(n=>n==='Donner Summit'||n==='Echo Summit')},direction:'east'};
+ return {route:{pair:true,label:destination,names,coords,fractions,legs,pass,groups:[...new Set(names.map(n=>stormRouteLocations[n].group).filter(g=>g!=='passes'))],passes:names.filter(n=>stormSummitNames.includes(n))},direction:'east'};
 }
 const stormEndpointNames=['Vallejo','Fairfield','Vacaville','Davis','West Sacramento','Sacramento','Roseville','Auburn','Colfax','Truckee','Olympic Valley','Tahoe City','Kings Beach','Crystal Bay','Incline Village','Spooner Junction','Emerald Bay','South Lake Tahoe','Meyers','Kyburz','Placerville','Reno','South Reno','SR-431 Bulls Eye','Mt. Rose ski area','Mt. Rose Highway summit','Washoe Valley','Carson City'];
 function stormWatchRoute(key,direction){
@@ -120,7 +121,8 @@ function stormPhaseCrossing(rows,passName){
  return {kind:'candidate',rainStart:rows[first],rainEnd:rows[lastRain],exit,passAhead:!!pass&&exit.at<=pass.at,reason:'Rain followed by lower precipitation at downstream reference points; not a confirmed moving rain band'};
 }
 function stormPassTiming(point,pass,now){
- if(!point||!pass||pass.phase==='unknown'||!Number.isFinite(point.gridElevationDifferenceFt)||Math.abs(point.gridElevationDifferenceFt)>300)return {kind:'unknown',reason:'Pass grid or elevation not verified'};
+ if(!point||!pass||pass.phase==='unknown'||!Number.isFinite(point.roadElevationFt)||!Number.isFinite(point.gridElevationDifferenceFt))return {kind:'unknown',reason:'Pass grid or elevation not verified'};
+ if(Math.abs(point.gridElevationDifferenceFt)>300)return {kind:'unknown',reason:'Forecast grid is '+Math.abs(point.gridElevationDifferenceFt)+' ft '+(point.gridElevationDifferenceFt>0?'above':'below')+' the highway reference; exceeds 300 ft limit'};
  const hours=(point.hours||[]).filter(h=>h.end>now&&h.start<now+36*3600000).sort((a,b)=>a.start-b.start);
  let cursor=now,levelComplete=true;
  for(const h of hours){
@@ -154,12 +156,16 @@ function stormRouteScreen(route,points,departure,duration,direction,now=Date.now
  const counts=Object.fromEntries(Object.keys(totals).map(k=>[k,rows.filter(r=>r.phase===k).length]));
  const weatherUnknown=rows.filter(r=>r.phase==='unknown').length,alertsUnknown=rows.filter(r=>!r.alertsKnown).length;
  const state=rows.some(r=>r.state==='hazard')?'hazard':rows.some(r=>r.state==='unknown')?'unknown':rows.some(r=>r.state==='wet')?'wet':'lower';
- const summit=rows.find(r=>['Donner Summit','Echo Summit'].includes(r.name))?.name||null,pass=rows.find(r=>r.name===summit);
- const timing=summit?stormPassTiming(points.find(p=>p.name===summit),pass,now):{kind:'not-applicable',reason:'No Donner or Echo Summit in the selected corridor'};
+ const passes=rows.filter(r=>stormSummitNames.includes(r.name));
+ const passTimings=passes.map(pass=>({name:pass.name,eta:pass.at,...stormPassTiming(points.find(p=>p.name===pass.name),pass,now)}));
+ // Preserve travel order in the detail list, and use the most restrictive
+ // timing for eligibility. A missing later summit cannot be masked by the first.
+ const timingRank={overlap:0,unknown:1,before:2,'no-onset':3};
+ const timing=[...passTimings].sort((a,b)=>timingRank[a.kind]-timingRank[b.kind]||(a.margin??0)-(b.margin??0))[0]||{kind:'not-applicable',reason:'No monitored highway summit in the selected corridor'};
  return {departure,arrival:departure+duration*stormMinute,rows,state,daylight:rows.every(r=>r.daylight===true)?true:rows.some(r=>r.daylight===false)?false:null,totals,counts,weatherUnknown,alertsUnknown,
   warningCount:rows.filter(r=>r.warnings.length).length,hazardCount:rows.filter(r=>r.hazards.length).length,
   peakPop:rows.every(r=>r.peakPop!==null)?Math.max(...rows.map(r=>r.peakPop)):null,
-  crossing:stormPhaseCrossing(rows,summit),passTiming:timing};
+  crossing:stormPhaseCrossing(rows,passes[0]?.name),passTiming:timing,passTimings};
 }
 // Lexicographic ranking of weather exposure only: wintry forecast first,
 // then unclear/rain zones. No ranking if any checkpoint phase is missing.
@@ -245,7 +251,7 @@ function stormRoadsVerified(route,travel,roads,now){
 }
 function stormWindowEligible(s,horizon){
  return !!s&&!s.weatherUnknown&&!s.alertsUnknown&&!s.warningCount&&!s.hazardCount&&['lower','wet'].includes(s.state)&&
-  !s.totals.snow&&!s.totals.mixed&&['before','no-onset','not-applicable'].includes(s.passTiming.kind)&&(horizon<24||s.daylight===true);
+  !s.totals.snow&&!s.totals.mixed&&['before','no-onset','not-applicable'].includes(s.passTiming.kind)&&(!s.passTimings||s.passTimings.every(p=>['before','no-onset'].includes(p.kind)))&&(horizon<24||s.daylight===true);
 }
 export {stormRoadsVerified,stormWindowEligible};
 // Only complete, low-hazard forecast scenarios may generate an improvement

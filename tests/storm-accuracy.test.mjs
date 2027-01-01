@@ -378,3 +378,14 @@ test('W04 Mt. Rose watch needs both exact directions and every forecast point; a
  assert.equal(stormRoadsVerified(route,w.direction,[direct('nv:I-580'),{...direct('nv:SR-431'),nvTripCheck:{incidentsAt:stamp(now),oldestPoint:stamp(now),directions:['east']}}],now),false);
  assert.equal(stormRoadsVerified(route,w.direction,[direct('nv:I-580'),direct('nv:SR-431')],now),true); // controlled complete-report fixture only
 });
+
+test('background multi-summit comparison exactly mirrors browser and a missing later summit cannot qualify for improved trip watch',()=>{
+ const sel=stormPairRoute('Colfax','Mt. Rose ski area'),back=stormPairRoute('Mt. Rose ski area','Colfax');
+ const template=forecast(now)[0],make=name=>({...template,name,roadElevationFt:8911,gridElevationDifferenceFt:0,elevationFt:8911});
+ const pts=sel.route.names.map(make),p=page({now:stamp(now)});
+ for(const route of [sel.route,back.route])for(const data of [pts,pts.map(x=>x.name==='Mt. Rose Highway summit'?{...x,roadElevationFt:null,gridElevationDifferenceFt:null}:x)]){
+  const result=stormRouteScreen(route,data,now+hour,240,'east',now);
+  assert.deepEqual(plain(p.run('stormRouteScreen('+JSON.stringify(route)+','+JSON.stringify(data)+','+(now+hour)+',240,"east",Date.now())')),plain(result));
+  assert.equal(stormWindowEligible(result,6),data.every(x=>x.roadElevationFt!==null));
+ }
+});

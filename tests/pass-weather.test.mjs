@@ -300,3 +300,18 @@ test('foreground same-issue conflict is detected without waiting for another sch
  // Public receipts never leak a raw archived forecast or mutate stored evidence.
  assert.equal((await latestReturnWeatherSweep(db,first.group,now)).find(r=>r.id===first.id).foregroundComparison,undefined);
 });
+
+test('Mt. Rose highway summit uses independently published road high point, not resort base or the NWS grid elevation',async()=>{
+ const data=await fetchReturnWeather(async url=>{
+  if(url.includes('/points/'))return {properties:{gridId:'REV',gridX:40,gridY:97}};
+  if(url.includes('/alerts/'))return {features:[]};
+  if(url.endsWith('/forecast/hourly'))return {properties:{updateTime:stamp(-1),elevation:{unitCode:'wmoUnit:ft',value:8600},periods:[period(0),period(1)]}};
+  return {};
+ },'rose',now);
+ const summit=data.points.find(p=>p.name==='Mt. Rose Highway summit');
+ assert.equal(summit.roadElevationFt,8911);assert.equal(summit.gridElevationDifferenceFt,-311);
+ assert.equal(summit.elevationSource,'https://fhwaapps.fhwa.dot.gov/bywaysp/byway/2034');
+ assert.equal(data.points.find(p=>p.name==='Mt. Rose ski area').roadElevationFt,undefined);
+ const absent=(await fetchReturnWeather(()=>null,'rose',now)).points.at(-1);
+ assert.equal(absent.roadElevationFt,8911);assert.equal(absent.gridElevationDifferenceFt,null);
+});
