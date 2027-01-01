@@ -64,3 +64,60 @@ test('background thresholds never turn trace or upper bounds into exact inches',
  for(const [a,b] of [['Trace','3″'],['<0.5″','3″'],['3″','<0.5″'],['0″','Trace'],['0″','<0.5″'],['0″','1.5″']])assert.equal(pushChange(w,row(a),row(b),at),null);
  assert.match(pushChange(w,row('0″'),row('2″'),at).body,/0″ → 2″/);
 });
+
+test('S03 every original meaning of one 24h field survives real headline, map detail, sort, comparison, alert and CSV paths',async()=>{
+ const p=page({now});await p.settle();
+ const cases=[
+  ['0',{},issue,'exact','0″','0','current-report',true],
+  ['Trace',{},issue,'trace','Trace','Trace','current-report',false],
+  ['<0.5',{},issue,'upper-bound','<0.5″','<0.5','current-report',false],
+  ['1–3',{},issue,'range','1–3″','1-3','current-report',true],
+  [null,{},issue,'missing','Not published','','current-report',false],
+  [null,{measurementErrors:['last24']},issue,'error','Invalid measurement · unverified','','current-report',false],
+  ['5',{},prior,'exact','Prior 5″','5','prior',false]
+ ];
+ const esc=x=>x.replaceAll('<','&lt;');
+ for(const [v,meta,stamp,kind,display,exportValue,reportState,ranked] of cases){
+  const target={...reports(v,meta),issuedAt:stamp,stations:[{name:'Summit',last24:'80'},{name:'Base',last24:v,...meta}]};
+  const other={...reports('2'),id:'heavenly'};
+  p.run('snowFocusFailed=false;snowSnapshot={reports:'+JSON.stringify([target,other])+'};geoMap.pastDays=1;geoMap.records=buildGeoRecords()');
+  // The actual table row, not just an unrelated amount elsewhere in the page.
+  for(const mode of ['today','compare','measured']){
+   const html=p.run("sixAreaTable('"+mode+"')"),row=html.match(/<tr><th scope="row">(?:(?!<\/tr>).)*?Kirkwood(?:(?!<\/tr>).)*?<\/tr>/s)?.[0];
+   assert.ok(row,mode);
+   assert.ok(row.includes(esc(display)),mode+' '+display);
+   assert.doesNotMatch(row,/80″/,'headline comparison is the same base station');
+  }
+  p.run("state.selectedResort='kirkwood';drawSnowReports(snowSnapshot)");
+  assert.ok(p.elements.get('snowReports').innerHTML.includes(esc(display)),display);
+  const map=plain(p.run("geoMap.records.find(r=>r.kind==='pastSnowfall'&&r.area==='kirkwood')"));
+  assert.equal(map.station,'Base');assert.ok(map.label.includes(stamp===prior?'prior report':display.replace('Prior ','')),map.label);
+  assert.equal(map.window.kind,kind==='exact'||kind==='range'?'reported':['trace','upper-bound'].includes(kind)?'qualified':kind);
+  p.run("showGeoDetail([geoMap.records.findIndex(r=>r.kind==='pastSnowfall'&&r.area==='kirkwood')])");
+  assert.ok(p.elements.get('modalBody').innerHTML.includes(esc(display.replace('Prior ',''))));
+  const order=plain(p.run("snowOrderedPairs([['kirkwood','K'],['heavenly','H']],'lower').map(x=>x[0])"));
+  assert.equal(order[0],ranked?'kirkwood':'heavenly',display);
+  const row=plain(p.run("snowExportRows().find(r=>r[0]==='Kirkwood'&&r[1]==='Base'&&r[3]==='24h')"));
+  assert.deepEqual(row.slice(4,7),[exportValue,kind,reportState]);assert.equal(row[7],stamp);
+  p.run('extraWatches=[{kind:"snow",area:"kirkwood",point:"",name:"Snow"}];watchBaselines={};watchInbox=[];processSnowWatches(snowSnapshot)');
+  const fg=plain(p.run('watchBaselines[extraKey(extraWatches[0])]||{}'));
+  const bg=pushSnapshot({kind:'snow',area:'kirkwood'},{snow:{reports:[target]}},at)||{};
+  assert.equal(fg['Base 24h snow'],bg['Base 24h snow'],display);
+  assert.equal(fg['Base 24h snow'],kind==='missing'||kind==='error'||stamp===prior?undefined:display);
+  assert.equal(p.run('watchInbox.length'),0);
+ }
+});
+test('S03 station identity and Pacific report freshness prevent false numeric alert comparisons',async()=>{
+ const p=page({now});await p.settle();
+ const both={...reports('1'),stations:[{name:'Stake',elevationFt:6000,last24:'0'},{name:'Stake',elevationFt:8000,last24:'9'}]};
+ const w={kind:'snow',area:'kirkwood'};
+ const snapshot=pushSnapshot(w,{snow:{reports:[both]}},at);
+ assert.deepEqual(snapshot,{'Stake · 6000 ft 24h snow':'0″','Stake · 8000 ft 24h snow':'9″'});
+ const moved={...both,stations:[{name:'Stake',elevationFt:7000,last24:'12'}]};
+ assert.equal(pushChange(w,snapshot,pushSnapshot(w,{snow:{reports:[moved]}},at),at),null);
+ assert.equal(pushSnapshot(w,{snow:{reports:[{...both,stations:[both.stations[0],both.stations[0]]}]}},at),null);
+ const sameClock={...both,sameStampRevisions:[{issuedAt:issue,stations:[{name:'Stake',elevationFt:6000,last24:'2'}]}]};
+ assert.deepEqual(pushSnapshot(w,{snow:{reports:[sameClock]}},at),{'Stake · 8000 ft 24h snow':'9″'});
+ assert.equal(pushSnapshot(w,{snow:{reports:[{...both,issuedAt:'2026-12-31T07:59:00Z'}]}},Date.parse('2026-12-31T08:10:00Z')),null,'previous Pacific day even without marker');
+ assert.equal(pushSnapshot(w,{snow:{reports:[{...both,issuedAt:'2026-12-31T08:10:00Z'}]}},at),null,'older than twelve hours');
+});
