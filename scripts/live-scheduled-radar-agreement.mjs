@@ -6,6 +6,7 @@ import {createHash} from 'node:crypto';
 import {pathToFileURL} from 'node:url';
 import {stormRadarTileTarget} from '../worker/storm-radar.js';
 import {publicRadarDecodePNG} from '../worker/storm-radar-monitor.js';
+import {nativeRadarArchiveTarget,decodeNativeRadarPNG} from '../worker/native-radar.js';
 export async function compareScheduledRadarTiles(health,{fetcher=fetch,now=Date.now()}={}){
  const check=health?.tileCheck,scope='Independent exact image-byte reconciliation of successful scheduled source reads; not proof of forecast accuracy or absence of rain.';
  if(!check||!Array.isArray(check.frames)||!check.frames.length)return {status:'no-scheduled-tile-receipt',scope,checkedAt:new Date(now).toISOString(),health};
@@ -39,12 +40,47 @@ export async function compareScheduledRadarTiles(health,{fetcher=fetch,now=Date.
  result.status=all?'complete-scheduled-inputs-matched':result.matched?'partial-scheduled-inputs-matched':'scheduled-inputs-unverified';
  return result;
 }
+// Native archive receipts verify both source files and the reconstructed
+// crop. A successful later read cannot erase an initially failed capture.
+export async function compareScheduledNativeRadar(health,{fetcher=fetch,now=Date.now()}={}){
+ const c=health?.nativeCheck,scope='Independent exact archived raster and world-file byte reconciliation, plus reconstructed crop; not physical rainfall or forecast skill.';
+ const out={scope,checkedAt:new Date(now).toISOString(),health,rows:[],matched:0,total:0,failedAtCapture:0,unavailable:0};
+ const fail=state=>({...out,status:state});
+ if(!c||!Array.isArray(c.frames)||!c.frames.length)return fail('no-scheduled-native-receipt');
+ if(c.source!=='iem-indexed-mrms'||c.thresholdDbz!==11||c.zeroIsUnknown!==true||c.requestedFrames!==3||c.frames.length>3||!Number.isSafeInteger(c.metadataAt)||c.metadataAt%120000||c.frames.some((f,i)=>f.at!==c.metadataAt-(2-i)*600000))return fail('invalid-scheduled-native-receipt');
+ let denied=false;
+ for(const frame of c.frames){
+  if(frame.state!=='complete'){out.failedAtCapture++;continue}
+  const row={at:frame.at,matched:false,files:{}};out.rows.push(row);out.total++;
+  const base=nativeRadarArchiveTarget(frame.at,now);
+  if(!base||!frame.files||!frame.counts||!/^[0-9a-f]{64}$/.test(frame.maskSha256||'')){row.state='invalid-receipt';continue}
+  if(denied){row.state='source-refused';out.unavailable++;continue}
+  let raw={};try{
+   for(const ext of ['wld','png']){
+    const expected=frame.files[ext],limit=ext==='wld'?128:2097152;
+    if(expected?.state!=='read'||!/^[0-9a-f]{64}$/.test(expected.sha256||''))throw Error('invalid receipt');
+    const r=await fetcher(base+'.'+ext,{redirect:'manual',cache:'no-store',signal:AbortSignal.timeout(15000),headers:{Accept:ext==='png'?'image/png':'text/plain, application/octet-stream, */*'}});
+    const file=row.files[ext]={httpStatus:r.status,expected:expected.sha256};
+    if([401,403,429].includes(r.status))denied=true;
+    if(!r.ok||Number(r.headers.get('content-length')||0)>limit||ext==='png'&&!/^image\/png(?:;|$)/i.test(r.headers.get('content-type')||''))throw Error('source unavailable');
+    raw[ext]=new Uint8Array(await r.arrayBuffer());if(raw[ext].length>limit)throw Error('source size');
+    file.actual=createHash('sha256').update(raw[ext]).digest('hex');file.matched=file.actual===file.expected&&raw[ext].length===expected.bytes;
+   }
+   const d=await decodeNativeRadarPNG(raw.png,new TextDecoder().decode(raw.wld));
+   row.maskSha256=createHash('sha256').update(d.mask).digest('hex');row.counts=d.counts;
+   row.matched=Object.values(row.files).every(f=>f.matched)&&row.maskSha256===frame.maskSha256&&['echo','belowThreshold','unknown'].every(k=>row.counts[k]===frame.counts[k]);
+   row.state=row.matched?'matched':'different-bytes-or-crop';if(row.matched)out.matched++;
+  }catch{row.state='source-unavailable';out.unavailable++}
+ }
+ const all=c.frames.length===3&&c.completeFrames===3&&out.total===3&&out.matched===3;
+ return fail(all?'complete-scheduled-native-inputs-matched':out.matched?'partial-scheduled-native-inputs-matched':'scheduled-native-inputs-unverified');
+}
 export async function checkLiveScheduledRadar({origin='https://ridgepop.com',fetcher=fetch,now=Date.now()}={}){
  const read=async path=>{const r=await fetcher(origin+path,{cache:'no-store',signal:AbortSignal.timeout(15000)});if(!r.ok)throw Error('HTTP '+r.status);return r.json()};
  const [version,accuracy]=await Promise.all([read('/api/version'),read('/api/storm-accuracy')]);
- return {build:version.build,...await compareScheduledRadarTiles(accuracy.radarHealth,{fetcher,now})};
+ return {build:version.build,...await (accuracy.radarHealth?.nativeCheck?compareScheduledNativeRadar:compareScheduledRadarTiles)(accuracy.radarHealth,{fetcher,now})};
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
  const r=await checkLiveScheduledRadar();console.log(JSON.stringify(r,null,2));
- if(r.status!=='complete-scheduled-inputs-matched')process.exitCode=1;
+ if(!['complete-scheduled-inputs-matched','complete-scheduled-native-inputs-matched'].includes(r.status))process.exitCode=1;
 }

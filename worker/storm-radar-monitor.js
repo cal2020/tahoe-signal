@@ -1,16 +1,17 @@
 import {stormRadarTileTarget,transientRadarStatus} from './storm-radar.js';
+import {readNativeRadarFrame} from './native-radar.js';
 // Fixed public Vallejo point (not a subscriber address) and bounded 2×2
 // mosaic. Public verification runs independently of device subscriptions.
 const publicRadarMinute=60000,publicRadarPoint={x:271.865,y:167.047},publicRadarSize=512;
 const publicRadarSchema="CREATE TABLE IF NOT EXISTS storm_radar_skill (issued INTEGER NOT NULL,lead INTEGER NOT NULL,target INTEGER NOT NULL,predicted TEXT NOT NULL,actual TEXT,state TEXT NOT NULL DEFAULT 'pending',PRIMARY KEY(issued,lead))";
-function publicRadarMotion(older,newer,w,h,maxShift=32){
+export function publicRadarMotion(older,newer,w,h,maxShift=32){
  if(older?.length!==w*h||newer?.length!==w*h||w<=2*maxShift||h<=2*maxShift)return null;
  const score=(dx,dy,stride)=>{
-  let both=0,union=0,aCount=0,bCount=0;
+  let both=0,union=0,aCount=0,bCount=0,known=0,sampled=0;
   for(let y=maxShift;y<h-maxShift;y+=stride)for(let x=maxShift;x<w-maxShift;x+=stride){
-   const a=older[(y-dy)*w+x-dx],b=newer[y*w+x];aCount+=a;bCount+=b;both+=a&&b?1:0;union+=a||b?1:0;
+   const a=older[(y-dy)*w+x-dx],b=newer[y*w+x];sampled++;if(a>1||b>1)continue;known++;aCount+=a;bCount+=b;both+=a&&b?1:0;union+=a||b?1:0;
   }
-  return aCount>=15&&bCount>=15&&union?both/union:-1;
+  return known>=sampled*.70&&aCount>=15&&bCount>=15&&union?both/union:-1;
  };
  let best={score:-1,dx:0,dy:0};
  for(let dy=-maxShift;dy<=maxShift;dy+=4)for(let dx=-maxShift;dx<=maxShift;dx+=4){
@@ -25,7 +26,7 @@ function publicRadarMotion(older,newer,w,h,maxShift=32){
  if(refined.score<.46||Math.abs(refined.dx)>=maxShift||Math.abs(refined.dy)>=maxShift)return null;
  return refined;
 }
-function publicRadarProject(frames,w,h,target,now=Date.now()){
+export function publicRadarProject(frames,w,h,target,now=Date.now()){
  if(!Array.isArray(frames)||frames.length!==3||frames.some(f=>f.mask?.length!==w*h||!Number.isFinite(f.at)))return null;
  const [a,b,c]=frames,step=b.at-a.at;
  if(step!==10*publicRadarMinute||c.at-b.at!==step||now-c.at>12*publicRadarMinute||c.at>now+publicRadarMinute)return null;
@@ -39,9 +40,9 @@ function publicRadarProject(frames,w,h,target,now=Date.now()){
   if(t<0||t>12)continue;
   const x=Math.round(target.x-dx*t),y=Math.round(target.y-dy*t),radius=Math.ceil(3+Math.max(1,disagreement)*t);
   if(x-radius<0||x+radius>=w||y-radius<0||y+radius>=h){buckets.push({at,state:'unknown'});continue}
-  let echo=0,total=0;
-  for(let j=-radius;j<=radius;j++)for(let i=-radius;i<=radius;i++)if(i*i+j*j<=radius*radius){echo+=c.mask[(y+j)*w+x+i];total++}
-  buckets.push({at,state:echo===0?'no-echo':echo===total?'echo':'mixed'});
+  let echo=0,total=0,unknown=0;
+  for(let j=-radius;j<=radius;j++)for(let i=-radius;i<=radius;i++)if(i*i+j*j<=radius*radius){const cell=c.mask[(y+j)*w+x+i];if(cell>1)unknown++;else echo+=cell;total++}
+  buckets.push({at,state:unknown?'unknown':echo===0?'no-echo':echo===total?'echo':'mixed'});
  }
  const windows=[];let start=null,end=null;
  for(const row of [...buckets,{state:'unknown'}]){
@@ -122,23 +123,23 @@ function publicRadarObserved(frame){
  for(let j=-3;j<=3;j++)for(let i=-3;i<=3;i++)if(i*i+j*j<=9){n++;echo+=frame.mask[(y+j)*publicRadarSize+x+i]}
  return echo===0?'no-echo':echo===n?'echo':'mixed';
 }
-async function publicRadarTrack(db,frames,receipt,now){
- if(!db)return;await db.prepare(publicRadarSchema).bind().run();
+async function publicRadarTrack(db,frames,receipt,now,source='tiles'){
+ if(!db)return;const table=source==='native'?'storm_radar_skill_native':'storm_radar_skill';await db.prepare(publicRadarSchema.replace('storm_radar_skill',table)).bind().run();
  const latest=frames.at(-1).at;
- const pending=(await db.prepare("SELECT * FROM storm_radar_skill WHERE state='pending' AND target<=? LIMIT 150").bind(latest+3*publicRadarMinute).all()).results||[];
+ const pending=(await db.prepare("SELECT * FROM "+table+" WHERE state='pending' AND target<=? LIMIT 150").bind(latest+3*publicRadarMinute).all()).results||[];
  const updates=[];
  for(const p of pending){
   const f=frames.filter(f=>f.at>p.issued&&Math.abs(f.at-p.target)<=3*publicRadarMinute).sort((a,b)=>Math.abs(a.at-p.target)-Math.abs(b.at-p.target))[0];
-  if(f){const actual=publicRadarObserved(f);updates.push(db.prepare("UPDATE storm_radar_skill SET actual=?,state=? WHERE issued=? AND lead=? AND state='pending'").bind(actual,['echo','no-echo'].includes(actual)&&['echo','no-echo'].includes(p.predicted)?'matched':'abstained',p.issued,p.lead))}
-  else if(latest>p.target+3*publicRadarMinute)updates.push(db.prepare("UPDATE storm_radar_skill SET state='missing' WHERE issued=? AND lead=? AND state='pending'").bind(p.issued,p.lead));
+  if(f){const actual=publicRadarObserved(f);updates.push(db.prepare("UPDATE "+table+" SET actual=?,state=? WHERE issued=? AND lead=? AND state='pending'").bind(actual,['echo','no-echo'].includes(actual)&&['echo','no-echo'].includes(p.predicted)?'matched':'abstained',p.issued,p.lead))}
+  else if(latest>p.target+3*publicRadarMinute)updates.push(db.prepare("UPDATE "+table+" SET state='missing' WHERE issued=? AND lead=? AND state='pending'").bind(p.issued,p.lead));
  }
  for(const lead of [15,30,60,90,120]){
   const target=latest+lead*publicRadarMinute;
   if(target<=now)continue;
   const b=receipt?.buckets.filter(x=>Math.abs(x.at-target)<=3*publicRadarMinute&&x.at>now).sort((a,b)=>Math.abs(a.at-target)-Math.abs(b.at-target))[0];
-  updates.push(db.prepare("INSERT OR IGNORE INTO storm_radar_skill(issued,lead,target,predicted,state) VALUES(?,?,?,?,?)").bind(latest,lead,b?.at??target,b?.state??'unknown',b?'pending':'abstained'));
+  updates.push(db.prepare("INSERT OR IGNORE INTO "+table+"(issued,lead,target,predicted,state) VALUES(?,?,?,?,?)").bind(latest,lead,b?.at??target,b?.state??'unknown',b&&['echo','no-echo'].includes(b.state)?'pending':'abstained'));
  }
- updates.push(db.prepare("DELETE FROM storm_radar_skill WHERE issued<?").bind(latest-30*86400000));
+ updates.push(db.prepare("DELETE FROM "+table+" WHERE issued<?").bind(latest-30*86400000));
  // Bound batches to comfortably fit the D1 prepared statement limit.
  for(let i=0;i<updates.length;i+=50)await db.batch(updates.slice(i,i+50));
 }
@@ -150,7 +151,7 @@ async function radarHealth(db,checked,result){
   await db.prepare(radarHealthDetailSchema).bind().run();
   await db.batch([
    db.prepare("INSERT INTO storm_radar_health(id,checked,state,frame) VALUES('vallejo',?,?,?) ON CONFLICT(id) DO UPDATE SET checked=excluded.checked,state=excluded.state,frame=excluded.frame WHERE excluded.checked>=storm_radar_health.checked").bind(checked,result.state,result.at??null),
-   db.prepare("INSERT INTO storm_radar_health_detail(id,checked,payload) VALUES('vallejo',?,?) ON CONFLICT(id) DO UPDATE SET checked=excluded.checked,payload=excluded.payload WHERE excluded.checked>=storm_radar_health_detail.checked").bind(checked,JSON.stringify(result.tileCheck??null))
+   db.prepare("INSERT INTO storm_radar_health_detail(id,checked,payload) VALUES('vallejo',?,?) ON CONFLICT(id) DO UPDATE SET checked=excluded.checked,payload=excluded.payload WHERE excluded.checked>=storm_radar_health_detail.checked").bind(checked,JSON.stringify(result.nativeCheck?{nativeCheck:result.nativeCheck}:result.tileCheck??null))
   ]);
  }}catch{}
  return result;
@@ -162,12 +163,13 @@ export async function readPublicRadarHealth(db){
   if(!health)return {state:'not-yet-checked'};
   try{
    const detail=await db.prepare("SELECT checked,payload FROM storm_radar_health_detail WHERE id='vallejo'").bind().first();
-   if(detail?.checked===health.checked){const tileCheck=JSON.parse(detail.payload);if(tileCheck)return {...health,tileCheck}}
+   if(detail?.checked===health.checked){const tileCheck=JSON.parse(detail.payload);if(tileCheck)return tileCheck.nativeCheck?{...health,nativeCheck:tileCheck.nativeCheck}:{...health,tileCheck}}
   }catch{}
   return health;
  }catch(e){return {state:/no such table/i.test(String(e))?'not-yet-checked':'storage-unavailable'}}
 }
-export async function capturePublicRadar(db,read,now=Date.now(),fetcher=fetch){
+// Retained for archival tile-based controlled replays only.
+export async function capturePublicRadarTiles(db,read,now=Date.now(),fetcher=fetch){
  let latest;
  try{const metadata=await read('https://mesonet.agron.iastate.edu/data/gis/images/4326/mrms/lcref.json');latest=Date.parse(metadata?.meta?.end_valid)}catch{return radarHealth(db,now,{state:'metadata-unavailable',windows:[]})}
  if(!Number.isFinite(latest)||latest>now+publicRadarMinute||now-latest>12*publicRadarMinute)return radarHealth(db,now,{state:'metadata-stale',windows:[]});
@@ -184,9 +186,26 @@ export async function capturePublicRadar(db,read,now=Date.now(),fetcher=fetch){
  let skill='recorded';try{await publicRadarTrack(db,frames,receipt,now)}catch{skill='storage-unavailable'}
  return radarHealth(db,now,receipt?{state:skill==='recorded'?'reported':skill,at:receipt.at,windows:receipt.windows,motion:receipt.motion,tileCheck}:{state:skill==='recorded'?'abstained':skill,at,windows:[],tileCheck});
 }
-export async function readPublicRadarSkill(db,now=Date.now()){
+// Scheduled prediction now uses the underlying indexed MRMS archive. All
+// three frames must be complete; unknown coverage blocks motion and dry windows.
+export async function capturePublicRadar(db,read,now=Date.now(),fetcher=fetch){
+ let meta,latest;
+ try{meta=(await read('https://mesonet.agron.iastate.edu/data/gis/images/4326/mrms/lcref.json'))?.meta;latest=Date.parse(meta?.end_valid)}catch{return radarHealth(db,now,{state:'metadata-unavailable',windows:[]})}
+ if(meta?.product!=='lcref'||Date.parse(meta?.start_valid)!==latest||latest%120000!==0||!Number.isFinite(latest)||latest>now+publicRadarMinute||now-latest>12*publicRadarMinute)return radarHealth(db,now,{state:'metadata-stale',windows:[]});
+ const nativeCheck={source:'iem-indexed-mrms',metadataAt:latest,requestedFrames:3,completeFrames:0,thresholdDbz:11,zeroIsUnknown:true,frames:[]},frames=[];
+ for(const at of [latest-20*publicRadarMinute,latest-10*publicRadarMinute,latest]){
+  const result=await readNativeRadarFrame(at,now,fetcher);nativeCheck.frames.push(result.details);
+  if(!result.frame)return radarHealth(db,now,{state:'native-raster-unavailable',windows:[],nativeCheck});
+  frames.push(result.frame);nativeCheck.completeFrames++;
+ }
+ const receipt=publicRadarProject(frames,publicRadarSize,publicRadarSize,publicRadarPoint,now);
+ let skill='recorded';try{await publicRadarTrack(db,frames,receipt,now,'native')}catch{skill='storage-unavailable'}
+ return radarHealth(db,now,receipt?{state:skill==='recorded'?'reported':skill,at:receipt.at,windows:receipt.windows,motion:receipt.motion,nativeCheck}:{state:skill==='recorded'?'abstained':skill,at:latest,windows:[],nativeCheck});
+}
+export async function readPublicRadarSkill(db,now=Date.now(),source='tiles'){
+ const table=source==='native'?'storm_radar_skill_native':'storm_radar_skill';
  if(!db)return [];
- try{return (await db.prepare("SELECT lead,COUNT(*) AS captured,SUM(CASE WHEN state='pending' THEN 1 ELSE 0 END) AS pending,SUM(CASE WHEN state='matched' THEN 1 ELSE 0 END) AS matched,SUM(CASE WHEN state='matched' AND actual=predicted THEN 1 ELSE 0 END) AS correct,SUM(CASE WHEN state='matched' AND predicted='no-echo' THEN 1 ELSE 0 END) AS predicted_dry,SUM(CASE WHEN state='matched' AND predicted='no-echo' AND actual='echo' THEN 1 ELSE 0 END) AS false_dry,SUM(CASE WHEN state='abstained' THEN 1 ELSE 0 END) AS abstained,SUM(CASE WHEN state='missing' THEN 1 ELSE 0 END) AS missing FROM storm_radar_skill WHERE issued>=? GROUP BY lead ORDER BY lead").bind(now-30*86400000).all()).results||[]}catch{return []}
+ try{return (await db.prepare("SELECT lead,COUNT(*) AS captured,SUM(CASE WHEN state='pending' THEN 1 ELSE 0 END) AS pending,SUM(CASE WHEN state='matched' THEN 1 ELSE 0 END) AS matched,SUM(CASE WHEN state='matched' AND actual=predicted THEN 1 ELSE 0 END) AS correct,SUM(CASE WHEN state='matched' AND predicted='no-echo' THEN 1 ELSE 0 END) AS predicted_dry,SUM(CASE WHEN state='matched' AND predicted='no-echo' AND actual='echo' THEN 1 ELSE 0 END) AS false_dry,SUM(CASE WHEN state='abstained' THEN 1 ELSE 0 END) AS abstained,SUM(CASE WHEN state='missing' THEN 1 ELSE 0 END) AS missing FROM "+table+" WHERE issued>=? GROUP BY lead ORDER BY lead").bind(now-30*86400000).all()).results||[]}catch{return []}
 }
 export function normalizeRainWatch(w,now=Date.now()){
  if(w.area!=='vallejo'||!Number.isSafeInteger(w.expires)||w.expires>now+24*3600000+60000)throw Error('Invalid public rain watch');
@@ -201,5 +220,5 @@ export function rainWatchChange(w,old,next,now){
  const a=next?.window,b=old?.window;if(!a||a.start<now||a.end>w.expires||!Number.isFinite(a.minutes))return null;
  if(b&&a.start<=b.end&&a.end>=b.start)return null;
  const time=t=>new Date(t).toLocaleTimeString('en-US',{timeZone:'America/Los_Angeles',hour:'numeric',minute:'2-digit'});
- return {body:'Central Vallejo radar: possible echo-free window '+time(a.start)+'–'+time(a.end)+' PT ('+a.minutes+' min). Experimental; not your exact address or guaranteed dry weather. Check live radar.',url:'/#weather'};
+ return {body:'Central Vallejo radar: possible below-11-dBZ window '+time(a.start)+'–'+time(a.end)+' PT ('+a.minutes+' min). Experimental; not your exact address or guaranteed dry weather. Check live radar.',url:'/#weather'};
 }
