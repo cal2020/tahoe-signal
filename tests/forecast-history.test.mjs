@@ -684,3 +684,27 @@ test('disputed earliest raw issue never silently falls back to a later matched o
  assert.equal(app.run(`wxOriginal(${JSON.stringify(r)})`),null);
  assert.equal(app.run(`wxMissingOriginal(${JSON.stringify(r)},'unavailable')`),'Original grid archive disputed');
 });
+
+test('live provider offset timestamps match normalized raw archive receipts across API and browser, without weakening provenance',async()=>{
+ const db=database();
+ const offset=(url)=>{const body=feed()(url);if(body.properties?.updateTime)body.properties.updateTime=body.properties.updateTime.replace('.000Z','+00:00');return body};
+ for(let i=0;i<18;i++)await captureForecastSweep(db,offset,now+i*60000);
+ const clock=now+18*60000,receipt=await latestForecastSweep(db,clock);
+ assert.equal(receipt.rawGridArchiveCount,18);
+ for(const target of receipt.targets){assert.match(target.issuedAt,/\+00:00$/);assert.match(target.rawGridArchive.issue,/\.000Z$/)}
+ const ui=page({now:new Date(clock).toISOString()});await ui.settle();
+ ui.run('state.latestError=false;state.latestForecastSweep='+JSON.stringify(receipt));
+ assert.match(ui.run('wxHourlyReceipt()'),/exact interval receipts 18\/18/);
+ const brief=await fetchForecastBand(db,offset,'upper',clock),r=brief.reports[0];
+ assert.match(ui.run('wxGridEvidence('+JSON.stringify(r)+')'),/Exact snowfall intervals archived · 30/);
+ for(const bad of [{issue:at(1)},{issue:at(0).replace('.000Z','')},{checkedAt:at(1)},{numericIntervals:0},{numericIntervals:31},{source:'https://api.weather.gov/gridpoints/REV/0,0'}]){
+  const target=receipt.targets[0],key='forecast-sweep:'+target.id+':'+target.band;
+  const modified={...target,rawGridArchive:{...target.rawGridArchive,...bad}};
+  db.sql.prepare('UPDATE evidence_cache SET payload=? WHERE cache_key=?').run(JSON.stringify(modified),key);
+  const read=await latestForecastSweep(db,clock);
+  assert.equal(read.rawGridArchiveCount,17,JSON.stringify(bad));
+  assert.equal(read.targets.find(t=>t.id===target.id&&t.band===target.band).rawGridArchive,undefined);
+  ui.run('state.latestForecastSweep='+JSON.stringify(read));
+  assert.match(ui.run('wxHourlyReceipt()'),/exact interval receipts 17\/18/);
+ }
+});
