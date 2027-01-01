@@ -88,6 +88,9 @@ jobs:
       - name: Inspect official neighboring Caltrans district pavement inventories (research only)
         if: ${{ always() && github.event_name == 'pull_request' && (github.head_ref == 'audit/caltrans-neighbor-rwis' || github.head_ref == 'audit/caltrans-neighbor-rwis-csv') }}
         run: node scripts/check-caltrans-neighbor-rwis.mjs
+      - name: Inspect explicitly linked public NDOT historical RWIS interface (research only)
+        if: ${{ always() && github.event_name == 'pull_request' && github.head_ref == 'audit/ndot-rwis-public-history' }}
+        run: node scripts/check-ndot-rwis-public-history.mjs --station-probe
       - name: Recheck exact production build after independent live audits
         if: ${{ always() && github.event_name == 'workflow_dispatch' && inputs.require_deployed_build }}
         run: node scripts/live-release-agreement.mjs --require-build
