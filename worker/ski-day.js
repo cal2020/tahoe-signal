@@ -1,3 +1,4 @@
+import {stakeImageReceipt,compareStakeImages} from './camera-receipt.js';
 import {kirkwoodRelayLiftConflicts} from './relay-lifts.js';
 import {hourlyRoadSigns,compareHourlyRoadSigns} from './road-evidence.js';
 import {compareMountainObservations} from './mountain-observations.js';
@@ -296,8 +297,9 @@ export async function checkResortCameras(readPage,readImage,clock=Date.now){
    row.snapshot='https://player.brownrice.com/snapshot/'+id+'snowstake';
    try{
     const response=await readImage(row.snapshot);
-    const bytes=new Uint8Array(await response.arrayBuffer());
-    row.imageReceived=response.ok&&response.headers.get('content-type')?.split(';')[0]==='image/jpeg'&&bytes.length>100&&bytes[0]===255&&bytes[1]===216&&bytes.at(-2)===255&&bytes.at(-1)===217;
+    const evidence=await stakeImageReceipt(response);
+    row.imageReceived=!!evidence;
+    if(evidence)row.imageEvidence=evidence;
    }catch{row.imageReceived=false}
    if(id==='northstar'&&/Northstar Snow\s*stake camera is cleared daily at 4:30 p\.?m\.?/i.test(html))row.clearing='4:30 PM PT daily';
   }
@@ -887,6 +889,7 @@ export async function captureResortHour(db,loadSnow,loadLifts,now=Date.now(),clo
   const read=key=>JSON.parse(res.results.find(x=>x.cache_key===key)?.payload||'null');
   const past=await db.prepare('SELECT payload FROM evidence_cache WHERE cache_key >= ? AND cache_key < ? ORDER BY cache_key DESC LIMIT 12').bind('resort-hour:'+hourSlot(now-12*3600000),'resort-hour:'+slot).all();
   const history=past.results.map(r=>JSON.parse(r.payload));
+  if(loadCameras)receipt.cameras=compareStakeImages(receipt.cameras,read('resort-hour:'+prior),receipt.slot);
   if(loadRoadHistory){const previous=read('resort-hour:'+prior);receipt.roadHistory=await safe(()=>loadRoadHistory(previous?.slot===prior+':00:00Z'?previous.checkedAt:null,checkedAt))||{state:'unavailable'}}
   if(loadRoadSigns){const previous=read('resort-hour:'+prior);receipt.roadSignComparison=compareHourlyRoadSigns(receipt.roadSigns,previous?.roadSigns,checkedAt,previous?.checkedAt)}
   if(loadTravelTimes){receipt.travelTimeComparison=compareTravelTimes(receipt.travelTimes,read('resort-hour:'+prior)?.travelTimes);receipt.travelTimes=reconcileTravelTimes(receipt.travelTimes,receipt.travelTimeComparison)}

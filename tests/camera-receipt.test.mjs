@@ -1,0 +1,30 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {jpegStructure,stakeImageReceipt,compareStakeImages} from '../worker/camera-receipt.js';
+const fixture=Buffer.from('/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAoHBwgHBgoICAgLCgoLDhgQDg0NDh0VFhEYIx8lJCIfIiEmKzcvJik0KSEiMEExNDk7Pj4+JS5ESUM8SDc9Pjv/2wBDAQoLCw4NDhwQEBw7KCIoOzs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozv/wAARCABkAKADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwCaiiiuo5QooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigD/2Q==','base64');
+const image=(bytes,headers={})=>new Response(bytes,{headers:{'Content-Type':'image/jpeg',...headers}});
+test('real bounded JPEG structure/hash is not capture-time proof; reject fake marker envelope and truncation',async()=>{
+ const r=await stakeImageReceipt(image(fixture,{Date:'Fri, 01 Jan 2027 16:21:00 GMT'}));
+ assert.equal(r.width,160);assert.equal(r.height,100);assert.equal(r.bytes,fixture.length);
+ assert.match(r.sha256,/^[a-f0-9]{64}$/);assert.equal(r.frameAt,undefined);
+ assert.deepEqual(jpegStructure(fixture),{width:160,height:100});
+ assert.equal(await stakeImageReceipt(image(new Uint8Array([255,216,...Array(110).fill(0),255,217]))),null);
+ assert.equal(await stakeImageReceipt(image(fixture.subarray(0,-2))),null);
+ assert.equal(await stakeImageReceipt(image(fixture,{'Content-Type':'text/html'})),null);
+ assert.equal(await stakeImageReceipt(image(fixture,{'Content-Length':'3000001'})),null);
+ assert.equal(await stakeImageReceipt(image(new Uint8Array(3000001))),null);
+});
+test('only paired adjacent exact camera bytes can flag a potentially frozen image; changes cannot prove fresh capture',async()=>{
+ const evidence=await stakeImageReceipt(image(fixture));
+ const row={id:'kirkwood',listed:true,pageState:'read',snapshot:'https://player.brownrice.com/snapshot/kirkwoodsnowstake',checkedAt:'2027-01-01T16:07:00Z',imageReceived:true,imageEvidence:evidence,frameAt:null};
+ const prev={slot:'2027-01-01T15:00:00Z',cameras:[{...row,checkedAt:'2027-01-01T15:07:00Z'}]};
+ const slot='2027-01-01T16:00:00Z';
+ assert.equal(compareStakeImages([row],prev,slot)[0].imageComparison.state,'identical-bytes');
+ assert.equal(compareStakeImages([row],prev,slot)[0].frameAt,null);
+ const changed={...row,imageEvidence:{...evidence,sha256:'b'.repeat(64)}};
+ assert.equal(compareStakeImages([changed],prev,slot)[0].imageComparison.state,'different-bytes');
+ assert.equal(compareStakeImages([row],{...prev,slot:'2027-01-01T14:00:00Z'},slot)[0].imageComparison.state,'not-compared');
+ assert.equal(compareStakeImages([row],{...prev,cameras:[...prev.cameras,...prev.cameras]},slot)[0].imageComparison.state,'not-compared');
+ assert.equal(compareStakeImages([row],{...prev,cameras:[{...prev.cameras[0],checkedAt:row.checkedAt}]},slot)[0].imageComparison.state,'not-compared');
+ assert.equal(compareStakeImages([row],{...prev,cameras:[{...prev.cameras[0],snapshot:'https://player.brownrice.com/snapshot/northstarsnowstake'}]},slot)[0].imageComparison.state,'not-compared');
+});

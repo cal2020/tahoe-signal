@@ -252,7 +252,7 @@ const siteHandler={async fetch(request,env={},ctx){const backgroundRoadReports=(
     safe(()=>captureForecastSweep(managed.DB,(url,refresh,format)=>remote(url,true,refresh?5000:7000,refresh,format),Date.now(),scheduledSlot,url=>remote(url,false,7000))),
     safe(()=>captureSkiDay(managed.DB,loadHourlyLifts)),
     safe(()=>captureResortHour(managed.DB,()=>fetchSnowReports(loadHourlyText,readOfficialResortSource),loadHourlyLifts,Date.now(),Date.now,
-     ()=>checkResortCameras(url=>remote(url,false,7000),url=>fetch(url,{headers:{Accept:'image/jpeg'},signal:AbortSignal.timeout(6000)})),
+     ()=>checkResortCameras(url=>remote(url,false,7000),url=>fetch(url,{headers:{Accept:'image/jpeg','Cache-Control':'no-cache'},cache:'no-store',signal:AbortSignal.timeout(6000)})),
      ()=>fetchCocorahs(url=>remote(url,false,7000)),()=>fetchCssl(url=>remote(url,false,7000)),()=>fetchSnowStations(url=>remote(url,false,10000)),()=>fetchHourlyStormNarratives(url=>remote(url,true,7000),url=>remote(url,false,7000)),()=>fetchTravelTimes(url=>remote(url,true,7000)),()=>fetchMountainObservations(url=>remote(url,true,7000)),()=>fetchHourlyRoadSigns(url=>remote(url,true,5500),Date.now,nvPublicCooldown),()=>resortStatus(managed),(previous,checked)=>readHourlyRoadHistory(managed.DB,previous,checked)))
    ]);
    if(new Date().getUTCMinutes()%10===3)receipt.pavement=await safe(()=>data('pavement',managed.DB).then(feed=>feed.coverage));

@@ -99,7 +99,11 @@ export function stormWatchReceiptCoverage(body,now=Date.now()){
   const listing=reason||(!current?'time-unverified':row.pageState==='unavailable'?'unavailable':row.listed===true?'listed':'listing-unverified');
   const supported=['kirkwood','northstar'].includes(id);
   const stake=!supported?'not-supported':listing!=='listed'?'unverified':row.imageReceived===true?'received':row.imageReceived===false?'unavailable':'not-recorded';
-  return {id,checkedAt,listing,stake,frame:'unverified'};
+  const evidence=row?.imageEvidence;
+  const imageIntegrity=stake==='received'&&evidence?.state==='jpeg-structure-checked'&&Number.isInteger(evidence.width)&&evidence.width>=120&&Number.isInteger(evidence.height)&&evidence.height>=90&&evidence.width*evidence.height<=24000000&&Number.isInteger(evidence.bytes)&&evidence.bytes>=100&&evidence.bytes<=3000000&&/^[a-f0-9]{64}$/.test(evidence.sha256)&&row.snapshot==='https://player.brownrice.com/snapshot/'+id+'snowstake'?'structure-checked':'unverified';
+  const c=row?.imageComparison,prior=date(c?.previousCheckedAt),previousSlot=Date.parse(h?.slot)-3600000;
+  const imageComparison=imageIntegrity==='structure-checked'&&prior&&Date.parse(prior)>=previousSlot&&Date.parse(prior)<previousSlot+3600000&&Date.parse(prior)<Date.parse(checkedAt)&&['identical-bytes','different-bytes'].includes(c.state)?c.state:'unverified';
+  return {id,checkedAt,listing,stake,imageIntegrity,imageComparison,frame:'unverified'};
  });
  const writtenChecks=['kirkwood','heavenly','northstar'].map(id=>{
   const {row,reason}=unique(h?.snow,x=>x?.id===id),w=row?.writtenCheck,at=date(w?.checkedAt);
@@ -178,6 +182,7 @@ export function stormWatchReceiptCoverage(body,now=Date.now()){
   originalGridArchiveReceipts:forecasts.filter(a=>a.rawGridArchive==='retained').length,
   forecastCoverage:{grids:forecasts.filter(a=>a.gridState==='ok').length,warnings:forecasts.filter(a=>a.warningState==='ok').length,pointForecasts:forecasts.filter(a=>a.pointState==='ok').length},
   cameraCoverage:{listings:cameraChecks.filter(x=>x.listing==='listed').length,stakeImages:cameraChecks.filter(x=>x.stake==='received').length,validatedFrames:0},
+  stakeImageEvidence:{structureChecked:cameraChecks.filter(x=>x.imageIntegrity==='structure-checked').length,identicalBytes:cameraChecks.filter(x=>x.imageComparison==='identical-bytes').length,differentBytes:cameraChecks.filter(x=>x.imageComparison==='different-bytes').length},
   writtenCoverage:{resortChecks:writtenChecks.filter(x=>['calendar-snowfall','dated-snowfall','target-date','empty','no-dated-snowfall'].includes(x.state)).length,narrativeChecks:narrativeChecks.filter(x=>x.state==='reported'||x.id.startsWith('lsr-')&&x.state==='no-scoped-observations').length},
   signCoverage:{lists:roadSigns.filter(r=>r.state==='checked').length,compared:roadSigns.filter(r=>r.comparison==='compared').length},roadSigns,archives,cameraChecks,writtenChecks,narrativeChecks,corroboration:{volunteer,snowLab,stations},areas,forecasts,discussions,mountainWeather};
 }
