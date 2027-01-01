@@ -854,3 +854,49 @@ test('scheduled forecast sweep persists exact warning recovery or denial separat
   assert.deepEqual(recorded.warningCheck,receipt.warningCheck);
  }
 });
+
+test('foreground and scheduled archive receipts share the exact digest but retain independent check clocks',async()=>{
+ const spec=feed(0,1,[]),tick=Math.floor(now/60000),band=['base','mid','upper'][tick%3],point=forecastPoints(band)[Math.floor(tick/3)%6];
+ for(const foregroundFirst of [true,false]){
+  const db=database(),first=now+10000,second=now+40000;
+  let sweep,foreground;
+  if(foregroundFirst){
+   foreground=(await fetchForecastBand(db,spec,band,first)).reports.find(x=>x.id===point.id);
+   sweep=await captureForecastSweep(db,spec,second,now);
+  }else{
+   sweep=await captureForecastSweep(db,spec,first,now);
+   foreground=(await fetchForecastBand(db,spec,band,second)).reports.find(x=>x.id===point.id);
+  }
+  const sweepAt=new Date(foregroundFirst?second:first).toISOString(),fgAt=new Date(foregroundFirst?first:second).toISOString();
+  assert.equal(sweep.rawGridArchive.checkedAt,sweepAt);
+  assert.equal(foreground.rawGridArchive.checkedAt,fgAt);
+  const verified=await latestForecastSweep(db,now+50000);
+  assert.equal(verified.rawGridArchiveCount,1);
+  assert.equal(verified.targets.find(x=>x.id===point.id&&x.band===band).rawGridArchive.checkedAt,sweepAt);
+  const rows=db.sql.prepare("SELECT payload FROM evidence_cache WHERE cache_key LIKE ?").all('forecast:'+point.id+':'+band+':%:raw:%');
+  assert.equal(rows.length,1,'one shared interval digest row');
+  const {receipts}=JSON.parse(rows[0].payload);
+  assert.deepEqual(Object.values(receipts).sort(),[fgAt,sweepAt].sort());
+  assert.equal(receipts['sweep:'+tick],sweepAt);assert.equal(receipts[String(tick)],fgAt);
+  const repeated=await captureForecastSweep(db,spec,now+55000,now);
+  assert.equal(repeated.rawGridArchive.checkedAt,sweepAt,'a duplicate scheduled capture cannot claim its later exact clock was newly persisted');
+  db.sql.close();
+ }
+});
+
+test('scheduled-only pre-onset receipt can recover the earliest original full and elapsed snowfall forecast',async()=>{
+ const db=database(),active={...warning,id:'urn:oid:1.2.3.4',sent:at(2),expires:at(36)},checked=now+3*hour;
+ const slot=Array.from({length:18},(_,i)=>checked+i*60000).find(t=>{
+  const tick=Math.floor(t/60000);return tick%3===2&&Math.floor(tick/3)%6===0;
+ });
+ const sweep=await captureForecastSweep(db,feed(0,0.16,[]),checked,slot);
+ assert.equal(sweep.id,'kirkwood');assert.equal(sweep.band,'upper');
+ const raw=JSON.parse(db.sql.prepare("SELECT payload FROM evidence_cache WHERE cache_key LIKE 'forecast:kirkwood:upper:%:raw:%'").get().payload);
+ assert.deepEqual(raw.receipts,{['sweep:'+Math.floor(checked/60000)]:at(3)});
+ const later=(await fetchForecastBand(db,feed(20,4,[active]),'upper',now+20*hour)).reports[0],original=later.history.find(h=>h.original);
+ assert.deepEqual(original.original,{start:at(12),end:at(36),inches:0.6});
+ assert.equal(original.originalGridRecovery.checkedAt,at(3));
+ assert.equal(original.issue,at(0));
+ assert.deepEqual(original.windows.filter(w=>w.start===at(12)).sort((a,b)=>a.end.localeCompare(b.end)).map(w=>w.inches),[0.2,0.3,0.5,0.6]);
+ db.sql.close();
+});
