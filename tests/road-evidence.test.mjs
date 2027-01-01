@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {CA_PAVEMENT_ROSTER,nvList,fetchNVEvidence,fetchRoadPavement,parseNVEvents,parseNVWeather} from '../worker/road-evidence.js';
+import {CA_PAVEMENT_ROSTER,nvList,fetchNVEvidence,fetchRoadPavement,parseNVEvents,parseNVWeather,pavementEvidence} from '../worker/road-evidence.js';
 import {roadSnapshot,missingRestrictions,coverageOnly} from '../worker/road-snapshot.js';
 import {page} from './page-harness.mjs';
 import {database} from './database.mjs';
@@ -921,4 +921,19 @@ test('live Nevada evidence includes the seventh sign group and independently sta
  assert.equal(nv.coverage.signs['SR-88'].qualifying,0);
  const missing=await fetchNVEvidence(mock(),null,now);
  assert.equal(missing.coverage.signs['SR-88'].unavailable,true);assert.equal(missing.coverage.signs['SR-88'].qualifying,null);
+});
+
+test('inactive station listings retain explicit service evidence and same-clock conflict blocks every surface reading',async()=>{
+ const r=CA_PAVEMENT_ROSTER.find(p=>p.stationId==='CD043'),at='2026-12-28',source='https://cwwp2.dot.ca.gov/data/d3/rwis/rwisStatusD03.json';
+ const raw=(service,time='18:03:04')=>({data:[{rwis:{index:'2',inService:service,recordTimestamp:{recordDate:at,recordTime:time},location:{locationName:'50EB at Riverton Barn',route:r.route,latitude:String(r.lat),longitude:String(r.lon)},rwisData:{pavementSensorData:{essPavementSensorTable:[{essPavementSensorEntry:{essSurfaceStatus:'4',essPavementSensorError:'2',essSurfaceTemperature:'16'}}]}}}}]});
+ const inactive=pavementEvidence(raw('false'),3,source,now,true)[0];assert.equal(inactive.serviceState,'out-of-service');assert.equal(inactive.unavailable,true);assert.deepEqual(inactive.surfaceF,[]);assert.equal(inactive.airF,null);
+ assert.equal(pavementEvidence(raw('false'),3,source,now).length,0);
+ const body=raw('false'),h='index,recordDate,recordTime,locationName,longitude,latitude,route,inService,essSurfaceStatus.1,essPavementSensorError.1,essSurfaceTemperature.1';
+ const csv=service=>h+'\n2,2026-12-28,18:03:04,50EB at Riverton Barn,'+r.lon+','+r.lat+','+r.route+','+service+',4,2,16';
+ async function sweep(active,service,serviceTime='18:03:04'){
+  return fetchRoadPavement(async url=>{if(url.includes('/d3/')&&url.includes('.json'))return active?raw('true'):raw(service,serviceTime);throw Error('Unavailable')},async url=>{if(url.includes('/d3/')&&url.endsWith('.csv'))return csv(service);throw Error('Unavailable')},null,now,[r]);
+ }
+ const absent=await sweep(false,'false');assert.equal(absent.directInventory.expectedListed,0);assert.equal(absent.points[0].serviceState,'out-of-service');assert.equal(absent.coverage.current,0);
+ const conflict=await sweep(true,'false');assert.equal(conflict.directInventory.expectedListed,1);assert.equal(conflict.points[0].serviceState,'conflict');assert.equal(conflict.points[0].reason,'source disagreement');assert.equal(conflict.coverage.current,0);assert.deepEqual(conflict.points[0].conditions,[]);assert.deepEqual(conflict.points[0].surfaceF,[]);
+ const okay=await sweep(true,'true');assert.equal(okay.coverage.current,1);
 });

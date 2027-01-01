@@ -32,3 +32,37 @@ test('independent audit checks the precise official minute bucket without accept
  const fetcher=async url=>{urls.push(url);if(url.endsWith('/api/pavement'))return Response.json({retrievedAt:new Date(now).toISOString(),points:[{...point,source:exact},{source:'https://untrusted.example/?t=202612312135'}]});if(url===exact)return Response.json(raw);return new Response('',{status:503})};
  const result=await checkLivePavementAgreement({fetcher,now});assert.equal(result.currentVerified,1);assert.ok(urls.includes(exact));assert.ok(!urls.some(u=>u.includes('untrusted.example')));
 });
+
+test('missing station, explicitly out-of-service instrument and whole-source outage are separate disclosed cases, not current coverage',()=>{
+ const missing={...point,stationId:'CD026',name:'Hwy 80 at Cisco Grove',lat:39.3092,lon:-120.5444,observedAt:null,conditions:[],surfaceF:[],unavailable:true,stale:true,reason:'station missing from latest lists'};
+ const app={retrievedAt:new Date(now).toISOString(),points:[missing]};
+ const one=comparePavement(app,[{format:'json',rows:direct}],now);
+ assert.equal(one.rows[1].state,'source-missing-disclosed');assert.equal(one.sourceMissingDisclosed,1);assert.equal(one.unavailableDisclosed,1);assert.equal(one.currentVerified,0);
+ const inactive={...direct[0],name:missing.name,lat:missing.lat,lon:missing.lon,inService:false};
+ const two=comparePavement(app,[{format:'json',rows:[inactive]}],now);
+ assert.equal(two.rows[1].state,'source-out-of-service-disclosed');assert.deepEqual(two.rows[1].outOfServiceFormats,['json']);assert.equal(two.sourceOutOfServiceDisclosed,1);
+ const three=comparePavement(app,[{format:'json',rows:[],failed:true}],now);
+ assert.equal(three.rows[1].state,'source-unavailable-disclosed');assert.equal(three.sourceUnavailableDisclosed,1);assert.equal(three.sourceMissingDisclosed,0);
+ const bad=comparePavement({...app,points:[{...missing,unavailable:undefined,stale:undefined}]},[{format:'json',rows:direct}],now);
+ assert.equal(bad.rows[1].state,'unavailability-not-disclosed');assert.equal(bad.unavailableDisclosed,0);
+});
+test('direct pavement source read distinguishes an HTTP refusal from a malformed listing',async()=>{
+ const {checkLivePavementAgreement}=await import('../scripts/live-pavement-agreement.mjs');
+ const f=async(url,opt)=>{
+  assert.equal(opt.cache,'no-store');
+  if(url.endsWith('/api/pavement'))return Response.json({retrievedAt:new Date(now).toISOString(),points:[point]});
+  if(url.endsWith('.json'))return Response.json(raw);
+  if(url.endsWith('.csv'))return new Response(null,{status:403});
+  return new Response('invalid listing');
+ };
+ const r=await checkLivePavementAgreement({fetcher:f,now});assert.equal(r.currentVerified,1);
+ assert.equal(r.sources.find(s=>s.format==='csv').httpStatus,403);assert.equal(r.sources.find(s=>s.format==='xml').state,'report-invalid');
+});
+
+test('same-clock station service disagreement cannot validate an otherwise matching direct surface measurement',()=>{
+ const disputed=check(point,[{format:'json',rows:direct},{format:'csv',rows:[{...direct[0],inService:false}]}]);
+ assert.equal(disputed.currentVerified,0);assert.equal(disputed.rows[0].state,'current-source-service-disagreement');
+ const p={...point,unavailable:true,stale:true,conditions:[],surfaceF:[]};
+ const uncertain=check(p,[{format:'json',rows:[{...direct[0],inService:null}]}]);
+ assert.equal(uncertain.rows[0].state,'source-service-unverified-disclosed');assert.equal(uncertain.sourceServiceUnverifiedDisclosed,1);
+});

@@ -31,7 +31,7 @@ function csvRow(line){
  return tokens.map((s,i)=>{s=i?s.slice(1):s;return s.startsWith('"')?s.slice(1,-1).replaceAll('""','"'):s});
 }
 export function directRows(body,format){
- const normalized=(x,probes)=>({name:x.locationName,route:x.route,lat:Number(x.latitude),lon:Number(x.longitude),inService:String(x.inService)==='true',at:time(x.recordDate,x.recordTime,x.recordEpoch),probes});
+ const normalized=(x,probes)=>({name:x.locationName,route:x.route,lat:Number(x.latitude),lon:Number(x.longitude),inService:String(x.inService)==='true'?true:String(x.inService)==='false'?false:null,at:time(x.recordDate,x.recordTime,x.recordEpoch),probes});
  if(format==='json'){
   if(!Array.isArray(body?.data)||!body.data.length)throw Error('Invalid JSON listing');
   return body.data.map(({rwis:r})=>normalized({...r.location,...r.recordTimestamp,inService:r.inService},list(r.rwisData?.pavementSensorData?.essPavementSensorTable).map(p=>p.essPavementSensorEntry)));
@@ -56,10 +56,12 @@ function reading(row){
 }
 export function comparePavement(app,feeds,now=Date.now()){
  const appFresh=Number.isFinite(Date.parse(app?.retrievedAt))&&Date.parse(app.retrievedAt)<=now+60000&&now-Date.parse(app.retrievedAt)<=5*60000;
+ const availableFeeds=feeds.filter(f=>!f.failed&&Array.isArray(f.rows));
  const rows=roster.map(station=>{
   const candidates=list(app?.points).filter(p=>p?.stationId===station[0]||matching(p,station));
-  const direct=feeds.flatMap(f=>list(f.rows).filter(r=>r.inService&&matching(r,station)).map(r=>({...r,...reading(r),format:f.format})));
-  const base={station:station[0],name:station[1],directFormats:uniq(direct.map(r=>r.format)),latestDirectAt:direct.some(r=>Number.isFinite(r.at))?new Date(Math.max(...direct.map(r=>r.at??-Infinity))).toISOString():null};
+  const listed=availableFeeds.flatMap(f=>list(f.rows).filter(r=>matching(r,station)).map(r=>({...r,format:f.format})));
+  const direct=listed.filter(r=>r.inService).map(r=>({...r,...reading(r)}));
+  const base={station:station[0],name:station[1],listedFormats:uniq(listed.map(r=>r.format)),outOfServiceFormats:uniq(listed.filter(r=>r.inService===false).map(r=>r.format)),unknownServiceFormats:uniq(listed.filter(r=>r.inService===null).map(r=>r.format)),directFormats:uniq(direct.map(r=>r.format)),latestDirectAt:direct.some(r=>Number.isFinite(r.at))?new Date(Math.max(...direct.map(r=>r.at??-Infinity))).toISOString():null};
   if(candidates.length!==1)return {...base,state:candidates.length?'duplicate-app-station':'missing-app-station'};
   const p=candidates[0],at=Date.parse(p.observedAt),current=p.stale===false&&p.unavailable===false;
   const exact=direct.filter(r=>r.at===at),newest=direct.filter(r=>Number.isFinite(r.at)).sort((a,b)=>b.at-a.at)[0];
@@ -69,31 +71,44 @@ export function comparePavement(app,feeds,now=Date.now()){
    if(!recent(at,now)||!list(p.conditions).length||p.hardwareState?.status==='fault')return {...evidence,state:'unsafe-current-claim'};
    if(newest&&newest.at>at&&recent(newest.at,now))return {...evidence,state:'newer-source-observation'};
    if(!exact.length)return {...evidence,state:'current-source-time-unmatched'};
+   if(listed.some(r=>r.inService!==true&&(!Number.isFinite(r.at)||r.at>=at)))return {...evidence,state:'current-source-service-disagreement'};
    if(exact.some(r=>!same(r.conditions,list(p.conditions))||!same(r.surfaceF,list(p.surfaceF))))return {...evidence,state:'current-source-disagreement'};
    return {...evidence,state:'current-verified'};
   }
   if(list(p.conditions).length||list(p.surfaceF).length)return {...evidence,state:'unsafe-unavailable-values'};
+  if(p.unavailable!==true&&p.stale!==true)return {...evidence,state:'unavailability-not-disclosed'};
   if(newest&&recent(newest.at,now)&&newest.conditions.length&&exact.some(r=>r.conditions.length))return {...evidence,state:'unavailable-needs-reconciliation'};
-  return {...evidence,state:direct.length?'unavailable-disclosed':'source-missing'};
+  // A missing station in a successful official listing is not equivalent
+  // to a failed whole source or an explicitly out-of-service instrument.
+  // All three are honest unavailable displays, never current coverage.
+  return {...evidence,state:direct.length?'unavailable-disclosed':listed.length?listed.every(r=>r.inService===false)?'source-out-of-service-disclosed':'source-service-unverified-disclosed':availableFeeds.length?'source-missing-disclosed':'source-unavailable-disclosed'};
  });
  const verified=rows.filter(r=>r.state==='current-verified').length;
- const disclosed=rows.filter(r=>r.state==='unavailable-disclosed').length;
+ const sourceMissingDisclosed=rows.filter(r=>r.state==='source-missing-disclosed').length,sourceOutOfServiceDisclosed=rows.filter(r=>r.state==='source-out-of-service-disclosed').length,sourceUnavailableDisclosed=rows.filter(r=>r.state==='source-unavailable-disclosed').length,sourceServiceUnverifiedDisclosed=rows.filter(r=>r.state==='source-service-unverified-disclosed').length;
+ const disclosed=rows.filter(r=>r.state.endsWith('-disclosed')&&r.state!=='unavailability-not-disclosed').length;
  const extras=list(app?.points).filter(p=>!roster.some(s=>matching(p,s))).map(p=>({name:p.name,route:p.route,current:p.stale===false&&p.unavailable===false}));
  return {status:verified===roster.length&&appFresh&&extras.length===0?'pavement-coverage-verified':'pavement-coverage-incomplete',
   scope:'Twelve known California Caltrans D3 surface stations; exact-clock direct probe agreement and freshness, not continuous route safety or alternate-temperature verification.',
-  checkedAt:new Date(now).toISOString(),appRetrievedAt:app?.retrievedAt??null,appFresh,currentVerified:verified,unavailableDisclosed:disclosed,total:roster.length,extras,
+  checkedAt:new Date(now).toISOString(),appRetrievedAt:app?.retrievedAt??null,appFresh,currentVerified:verified,unavailableDisclosed:disclosed,sourceMissingDisclosed,sourceOutOfServiceDisclosed,sourceUnavailableDisclosed,sourceServiceUnverifiedDisclosed,total:roster.length,extras,
   alternateSources:Object.fromEntries(['backup','currentMirror','madis'].map(k=>[k,{available:app?.[k]?.unavailable===false,rows:list(app?.[k]?.rows).length}])),rows};
 }
 export async function checkLivePavementAgreement({fetcher=fetch,origin=HOST,now}={}){
- const read=async(url,format)=>{const r=await fetcher(url,{signal:AbortSignal.timeout(20000)});if(!r.ok)throw Error('HTTP '+r.status);return format==='json'?r.json():r.text()};
- const source=async(url,format)=>{try{return {url,format,rows:directRows(await read(url,format),format),checkedAt:new Date().toISOString()}}catch{return {url,format,rows:[],failed:true,checkedAt:new Date().toISOString()}}};
+ const read=async(url,format)=>{const r=await fetcher(url,{signal:AbortSignal.timeout(20000),cache:'no-store',headers:{'Cache-Control':'no-cache',Accept:format==='json'?'application/json':format==='xml'?'application/xml, text/xml, */*':'text/plain, text/csv, */*'}});if(!r.ok)throw Error('HTTP '+r.status);return format==='json'?r.json():r.text()};
+ const source=async(url,format)=>{
+  let body;
+  try{body=await read(url,format)}catch(e){
+   const status=String(e?.message||'').match(/^HTTP ([45]\d{2})$/);
+   return {url,format,rows:[],failed:true,checkedAt:new Date().toISOString(),state:e?.name==='SyntaxError'?'report-invalid':'source-unavailable',...(e?.name==='SyntaxError'?{}:{transportFailure:status?'http-status':e?.name==='TimeoutError'?'timeout':e?.name==='AbortError'?'aborted':'network-error',...(status?{httpStatus:Number(status[1])}:{})})};
+  }
+  try{return {url,format,rows:directRows(body,format),checkedAt:new Date().toISOString(),state:'listing-read'}}catch{return {url,format,rows:[],failed:true,checkedAt:new Date().toISOString(),state:'report-invalid'}}
+ };
  const [app,...feeds]=await Promise.all([read(origin+'/api/pavement','json'),...['json','csv','xml','txt'].map(format=>source(ROOT+format,format))]);
  // Independently retrieve the exact official minute-bucket URL if the
  // application selected that source; never fetch arbitrary app-provided URLs.
  const clock=now??Date.now(),buckets=new Set(Array.from({length:7},(_,i)=>new Date(clock+(1-i)*60000).toISOString().slice(0,16).replace(/[-T:]/g,'')));
  const urls=[...new Set(list(app?.points).map(p=>p.source).filter(u=>typeof u==='string'&&u.startsWith(ROOT+'json?t=')&&buckets.has(u.slice((ROOT+'json?t=').length))))];
  feeds.push(...await Promise.all(urls.slice(0,2).map(url=>source(url,'json'))));
- return {...comparePavement(app,feeds,now??Date.now()),sources:feeds.map(f=>({format:f.format,url:f.url,available:!f.failed,sourceRows:f.rows.length,checkedAt:f.checkedAt}))};
+ return {...comparePavement(app,feeds,now??Date.now()),sources:feeds.map(f=>({format:f.format,url:f.url,available:!f.failed,sourceRows:f.rows.length,checkedAt:f.checkedAt,state:f.state,...(f.transportFailure?{transportFailure:f.transportFailure}:{}),...(f.httpStatus?{httpStatus:f.httpStatus}:{})}))};
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
  try{const result=await checkLivePavementAgreement();console.log(JSON.stringify(result));if(result.status!=='pavement-coverage-verified')process.exitCode=1}
