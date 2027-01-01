@@ -495,6 +495,11 @@ test('exact target links and grid identities distinguish shared office cells fro
  for(const band of ['base','mid','upper'])bands[band]={retrievedAt:at(0),reports:forecastPoints(band).map(r=>({...r,source:'https://api.weather.gov/gridpoints/'+r.office+'/'+r.x+','+r.y,gridPointSource:'https://forecast.weather.gov/MapClick.php?lat=39.14650&lon=-120.24250',gridElevationFt:8235,issuedAt:at(-1)}))};
  app.run('wxState.failed=false;wxState.data='+JSON.stringify(bands.upper)+';wxBands.base='+JSON.stringify(bands.base)+';wxBands.mid='+JSON.stringify(bands.mid));
  assert.match(app.run('wxElevations()'),/18 of 18 targets mapped · 16 distinct NWS grid cells/);
+ assert.match(app.run('wxElevations()'),/Shared forecast cells · 2/);
+ assert.match(app.run('wxElevations()'),/STO\/91\/63 · Kirkwood Base 8,235 ft \/ Kirkwood Mid-mountain 8,235 ft/);
+ assert.match(app.run('wxElevations()'),/REV\/41\/97 · Mt\. Rose Mid-mountain 8,235 ft \/ Mt\. Rose Upper mountain 8,235 ft/);
+ assert.match(app.run('wxElevations()'),/equal heights alone do not establish a shared cell/);
+
  const alpine=app.run("wxElevationTable('alpine','Alpine Meadows')");
  assert.match(alpine,/NWS grid REV\/27\/92/);
  assert.match(alpine,/NWS grid STO\/89\/85/);

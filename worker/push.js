@@ -183,7 +183,7 @@ export function pushChange(w,old,next,at=Date.now()){
  if(w.kind==='forecast')changes=changes.filter(([k,v])=>{const a=old[k].match(/(-?\d+)°F/),b=v.match(/(-?\d+)°F/);return old[k].replace(/-?\d+°F/,'TEMP')!==v.replace(/-?\d+°F/,'TEMP')||a&&b&&Math.abs(+a[1]-+b[1])>=5});
  if(!changes.length)return null;
  if(w.kind==='lifts')changes.sort((a,b)=>Number(/^(?:Closed|Hold)/i.test(b[1]))-Number(/^(?:Closed|Hold)/i.test(a[1])));
- const text=changes.slice(0,2).map(([k,v])=>w.kind==='forecast'?'Forecast '+old[k]+' → '+v:k+': '+old[k]+' → '+v).join('; ');
+ const text=changes.slice(0,2).map(([k,v])=>w.kind==='forecast'?'Forecast '+old[k]+' → '+v:k+(w.kind==='lifts'&&w.area==='northstar'&&/^Highlands Gondola$/i.test(k)?' (Village–Ritz transport only, not skiing)':'')+': '+old[k]+' → '+v).join('; ');
  return {body:label+' · '+text.slice(0,275)+(changes.length>2?' (+'+(changes.length-2)+' more)':''),url:'/#'+(['lifts','terrain'].includes(w.kind)?'lifts/':'resort/')+w.area+(w.kind==='lifts'?'/event/'+at+'/'+encodeURIComponent(changes[0][0]):'')}
 }
 export async function runPushTests(env,now=Date.now(),send=sendDevicePush){
