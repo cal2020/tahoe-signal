@@ -9055,14 +9055,23 @@ function wxSkiModel(){
  const dates=wxSkiDates(),areas=Object.entries(areaNames),rows=[];
  for(const key of dates)for(const [id,name] of areas){
   const bands=Object.keys(wxBandLabels).map(b=>wxSkiBand(id,b,key)),reasons=[...new Set(bands.flatMap(b=>b.reasons))];
-  const complete=bands.every(b=>b.complete);
+  // A shared grid is one forecast, not an independent elevation sample.
+  // Three different cell IDs alone also do not establish three modeled
+  // elevations: the provider heights must increase from base through upper.
+  const identities=bands.map(b=>b.w?wxGridIdentity(b.r):null),distinctCells=new Set(identities.filter(Boolean)).size;
+  const heights=bands.map(b=>b.w?b.r.gridElevationFt:null);
+  const orderedHeights=heights.every(Number.isFinite)&&heights[0]<heights[1]&&heights[1]<heights[2];
+  const elevationComplete=distinctCells===bands.length&&orderedHeights;
+  if(distinctCells!==bands.length)reasons.push('Only '+distinctCells+'/'+bands.length+' distinct forecast cells; separate elevations unverified');
+  else if(!orderedHeights)reasons.push('Grid elevations do not increase from base through upper; separate elevations unverified');
+  const complete=bands.every(b=>b.complete)&&elevationComplete;
   const eligible=complete&&!reasons.length;
   const dayGust=eligible?Math.max(...bands.map(b=>b.w.dayGust.max)):null,
    nightGust=eligible?Math.max(...bands.map(b=>b.w.nightGust.max)):null,
    gust=eligible?Math.max(dayGust,nightGust):null,
    thaw=eligible?bands.filter(b=>b.w.dayTemperature.max>32).length:null,
    snow=eligible?bands[2].w.snow24.inches:null;
-  rows.push({key,id,name,bands,reasons,complete,eligible,gust,dayGust,nightGust,thaw,snow});
+  rows.push({key,id,name,bands,reasons,complete,eligible,gust,dayGust,nightGust,thaw,snow,distinctCells,elevationComplete});
  }
  // Preference, not a ski-access or safety score: fewer thawing bands,
  // lower gust band, more forecast upper-grid pre-ski snow, then lower gust.
@@ -9111,10 +9120,10 @@ function wxSkiOutlookMarkup(){
  const selected=rows.filter(r=>r.key===wxSkiSelectedDate);
  return '<div class="wx-ski-picks">'+choice('Weather preference',primary)+choice('Backup date',backup)+'</div>'+
   '<p class="wx-note">'+esc(ranked.length+' of 42 area-days qualify for this weather comparison. This is not a road, lift, avalanche or safety clearance.')+'</p>'+
-  '<details class="wx-ski-rules"><summary>How ski dates qualify</summary><p>Preference: fewer daytime thawing bands, lower maximum day/overnight gust band, then more forecast upper-grid pre-ski snow. Missing fields, current applicable alerts, non-snow weather, forecast day or overnight snow level reaching a grid during precipitation, or gusts ≥40 mph exclude a candidate. Overnight wind can redistribute snow; the gust cutoff is a comparison preference, not a lift operating limit.</p></details>'+
+  '<details class="wx-ski-rules"><summary>How ski dates qualify</summary><p>Preference: fewer daytime thawing bands, lower maximum day/overnight gust band, then more forecast upper-grid pre-ski snow. Three distinct grid cells with increasing reported elevations are required for the full comparison. Shared cells and non-increasing grid elevations remain visible but cannot establish separate elevation conditions. Missing fields, current applicable alerts, non-snow weather, forecast day or overnight snow level reaching a grid during precipitation, or gusts ≥40 mph exclude a candidate. Overnight wind can redistribute snow; the gust cutoff is a comparison preference, not a lift operating limit.</p></details>'+
   '<label class="wx-ski-date" for="wxSkiDate">Compare date <select id="wxSkiDate">'+dates.map(key=>'<option value="'+esc(key)+'"'+(key===wxSkiSelectedDate?' selected':'')+'>'+esc(wxSkiDateLabel(key)+' · '+rows.filter(x=>x.key===key&&x.eligible).length+'/6 qualify')+'</option>').join('')+'</select></label>'+
   '<p class="wx-note">Pacific time: skiing 8 AM–4 PM · preceding night 6 PM–8 AM · morning cloud 8–11 AM. Snow is a separate exact 24-hour forecast ending at the preceding full UTC 6-hour boundary; an elapsed forecast is not a measurement. All six areas are shown.</p>'+
-  wxTable(['Ski area','Base','Mid-mountain','Upper mountain'],selected.map(row=>[esc(row.name)+wxSmall(row.eligible?'Qualifies for weather comparison':row.complete?'Excluded by weather or alert':'Incomplete comparison'),...row.bands.map((band,i)=>wxSkiBandMarkup(band,row.bands.slice(0,i)))]),'wx-grid wx-ski-table')+
+  wxTable(['Ski area','Base','Mid-mountain','Upper mountain'],selected.map(row=>[esc(row.name)+wxSmall(row.distinctCells+'/3 distinct forecast cells')+wxSmall(row.eligible?'Qualifies for weather comparison':row.complete?'Excluded by weather or alert':'Incomplete comparison')+(!row.elevationComplete?wxSmall(row.reasons.filter(r=>r.includes('separate elevations unverified')).join('; '),'wx-faded'):''),...row.bands.map((band,i)=>wxSkiBandMarkup(band,row.bands.slice(0,i)))]),'wx-grid wx-ski-table')+
   '<p class="wx-note">Forecasts can change, especially farther out. Recheck the snow amount and line, cloud, gusts, alerts, lift operations and road conditions before travel. Air temperatures and cloud cover suggest thaw or refreeze potential, not actual snow quality, aspect-specific sun, crust, avalanche risk or turn-by-turn access. Snowfall-window revisions are compared separately. Recent weather-field revisions use adjacent verified sweeps of identical future windows.</p>'+wxMountainWeatherChanges((state.latestError?[]:state.latestForecastSweep?.targets||[]).filter(r=>mapFresh(r.checkedAt,30)),wxSkiSelectedDate);
 }
 function wxPaint(){
