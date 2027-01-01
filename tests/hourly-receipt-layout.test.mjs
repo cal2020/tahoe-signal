@@ -1,0 +1,55 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {page} from './page-harness.mjs';
+import {database} from './database.mjs';
+import {captureResortHour,latestResortHour} from '../worker/ski-day.js';
+
+const now='2027-01-01T19:12:00.000Z',stamp=Date.parse(now);
+const ids=['kirkwood','heavenly','northstar','alpine','palisades','rose'];
+const report=(id)=>({id,issuedAt:now,observedAt:now,source:'https://example.org/'+id,state:'reported'});
+test('hourly view keeps six area cards, shows independent lifts and marks duplicate reports and missing forecasts',async()=>{
+ const p=page({now});await p.settle();
+ const snow=[...ids.filter(id=>id!=='alpine').map(report),report('heavenly'),report('other')];
+ const lifts=ids.map(id=>({...report(id),lifts:{open:1,total:2,percent:50},trails:{open:2,total:3,percent:67}}));
+ const targets=[...ids.flatMap(id=>['base','mid','upper'].map(band=>({id,band,checkedAt:now,gridState:'ok',warningState:'ok',pointState:'ok'}))).filter(r=>!(r.id==='rose'&&r.band==='upper')),{id:'heavenly',band:'base',checkedAt:now,gridState:'ok',warningState:'ok',pointState:'ok'},{id:'other',band:'upper',checkedAt:now,state:'ok'}];
+ const comparison={state:'compared',changes:0,previousSlot:'2027-01-01T18:00:00Z',rows:ids.map(id=>({id,snowComplete:true,liftComplete:true,terrainComplete:true,snowChanges:[],liftChanges:[]}))};
+ p.run('state.latestError=false;state.latestHourly='+JSON.stringify({checkedAt:now,snow,lifts,comparison})+';state.latestForecastSweep='+JSON.stringify({targets}));
+ const h=p.run('wxHourlyReceipt()');
+ assert.equal((h.match(/<article class="wx-hour-area">/g)||[]).length,6);
+ assert.match(h,/snow 4\/6 · lifts 6\/6 · terrain 6\/6/);
+ assert.match(h,/Heavenly · snow disputed/);
+ assert.match(h,/Multiple receipts for this area; no single value selected/);
+ assert.match(h,/Alpine Meadows · snow missing[^]*?Lifts · reported/);
+ assert.match(h,/NWS grid archive 16\/18 · all-hazard checks 16\/18 · point forecasts 16\/18/);
+ assert.match(h,/Incomplete forecast checks · 2\/18 targets/);
+ assert.match(h,/Heavenly · Base · grid duplicate receipts · unverified/);
+ assert.match(h,/Mt\. Rose · Upper · grid missing/);
+ assert.doesNotMatch(h,/No changes in compared snow, lift and terrain fields/);
+ p.run('state.latestHourly.comparison.rows.pop()');
+ assert.match(p.run('wxHourlyReceipt()'),/Previous-hour comparison unavailable/);
+});
+test('duplicate upstream reports do not become a measured snowfall or selected lift inventory',async()=>{
+ const db=database(),snow={retrievedAt:now,reports:[{...report('heavenly'),stations:[{name:'Summit',last24:'3'}]},{...report('heavenly'),stations:[{name:'Summit',last24:'12'}]},{...report('kirkwood'),stations:[{name:'Summit',last24:'4'}]}]};
+ const lift=(id,status)=>({...report(id),lifts:[{id:'1',name:'Chair 1',status}]});
+ const lifts={retrievedAt:now,reports:[lift('heavenly','Open'),lift('heavenly','Hold'),lift('alpine','Open')]};
+ const h=await captureResortHour(db,async()=>snow,async()=>lifts,stamp,()=>stamp);
+ assert.equal(h.state,'partial');
+ assert.equal(h.snow.find(r=>r.id==='heavenly').sourceDuplicateCount,2);
+ assert.equal(h.snow.find(r=>r.id==='heavenly').state,'disputed');
+ assert.equal(h.lifts.find(r=>r.id==='heavenly').state,'disputed');
+ assert.equal(h.lifts.find(r=>r.id==='heavenly').lifts,null);
+ assert.equal(h.lifts.find(r=>r.id==='alpine').state,'reported');
+ const archived=await latestResortHour(db,true);
+ assert.deepEqual(archived.snow.find(r=>r.id==='heavenly').stations,[]);
+ assert.equal(archived.snow.find(r=>r.id==='kirkwood').stations[0].last24,'4');
+});
+test('recent road restrictions precede resort updates and source detail, with closure ranked first',async()=>{
+ const p=page({now});await p.settle();
+ const events=[{serverId:'r1',id:'80',to:'advisory',text:'Wind update',time:now},{serverId:'r2',id:'50',to:'closure',text:'US-50 closed',time:'2027-01-01T19:05:00Z'},{serverId:'s1',id:'resort:heavenly',text:'Snow update',time:now}];
+ p.run('state.latestError=false;state.latestServerEvents='+JSON.stringify(events));
+ const h=p.run('wxRecent()');
+ assert.ok(h.indexOf('US-50 closed')>=0);
+ assert.ok(h.indexOf('US-50 closed')<h.indexOf('Wind update'));
+ assert.ok(h.indexOf('Wind update')<h.indexOf('Snow update'));
+ assert.ok(h.indexOf('Wind update')<h.indexOf('Hourly road comparison'));
+});
