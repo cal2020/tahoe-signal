@@ -80,7 +80,7 @@ jobs:
         if: ${{ always() && github.event_name == 'pull_request' && github.head_ref == 'audit/madis-public-rwis-probe' }}
         run: node scripts/check-madis-public-rwis.mjs
       - name: Inspect official neighboring Caltrans district pavement inventories (research only)
-        if: ${{ always() && github.event_name == 'pull_request' && github.head_ref == 'audit/caltrans-neighbor-rwis' }}
+        if: ${{ always() && github.event_name == 'pull_request' && (github.head_ref == 'audit/caltrans-neighbor-rwis' || github.head_ref == 'audit/caltrans-neighbor-rwis-csv') }}
         run: node scripts/check-caltrans-neighbor-rwis.mjs
       - name: Recheck exact production build after independent live audits
         if: ${{ always() && github.event_name == 'workflow_dispatch' && inputs.require_deployed_build }}
