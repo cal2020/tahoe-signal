@@ -1,17 +1,35 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {page,plain} from './page-harness.mjs';
-import {stormRadarTileTarget,stormRadarResponse} from '../worker/storm-radar.js';
+import {deflateSync} from 'node:zlib';
+import {stormRadarTileTarget,stormRadarResponse,validRadarPNG} from '../worker/storm-radar.js';
 const now=Date.parse('2026-12-31T19:10:00Z'),minute=60000;
+function radarTestPNG(){
+ const h=Buffer.alloc(13);h.writeUInt32BE(256);h.writeUInt32BE(256,4);h[8]=8;h[9]=6;
+ const chunk=(type,bytes)=>{const p=Buffer.alloc(8);p.writeUInt32BE(bytes.length);p.write(type,4);return Buffer.concat([p,bytes,Buffer.alloc(4)])};
+ return Buffer.concat([Buffer.from([137,80,78,71,13,10,26,10]),chunk('IHDR',h),chunk('IDAT',deflateSync(Buffer.alloc(1025*256))),chunk('IEND',Buffer.alloc(0))]);
+}
 test('public radar relay accepts only recent canonical regional tile indices',async()=>{
  const url='https://signal.example/api/storm-radar-tile?at='+now+'&x=41&y=98';
  assert.match(stormRadarTileTarget(url,now),/mesonet1\.agron\.iastate\.edu.*lcref-202612311910\/8\/41\/98\.png$/);
  for(const invalid of [url+'&lat=38.1234',url.replace('x=41','x=1'),url.replace('y=98','y=0'),url.replace(String(now),String(now-61*minute)),url+'&x=42',url.replace(String(now),String(now+2*minute))])assert.equal(stormRadarTileTarget(invalid,now),null);
- const png=new Uint8Array(33);png.set([137,80,78,71,13,10,26,10],0);png.set([73,72,68,82],12);new DataView(png.buffer).setUint32(16,256);new DataView(png.buffer).setUint32(20,256);
+ const png=radarTestPNG();
  const r=await stormRadarResponse(new Request(url),null,async target=>{assert.equal(target,stormRadarTileTarget(url,now));return new Response(png,{headers:{'Content-Type':'image/png'}})},now);
  assert.equal(r.status,200);assert.equal(r.headers.get('Content-Type'),'image/png');
  assert.equal((await stormRadarResponse(new Request(url),null,async()=>new Response('<html>error</html>',{headers:{'Content-Type':'image/png'}}),now)).status,502);
  assert.equal((await stormRadarResponse(new Request(url,{method:'POST'}),null,async()=>{throw Error('should not fetch')},now)).status,405);
+});
+test('radar relay bounds exact retry and rejects refusal, malformed and incomplete PNG without retry',async()=>{
+ const url='https://signal.example/api/storm-radar-tile?at='+now+'&x=41&y=98',png=radarTestPNG(),calls=[];
+ const image=()=>new Response(png,{headers:{'Content-Type':'image/png'}});
+ const recovered=await stormRadarResponse(new Request(url),null,async target=>{calls.push(target);return calls.length===1?new Response(null,{status:502}):image()},now);
+ assert.equal(recovered.status,200);assert.equal(calls.length,2);assert.equal(new URL(calls[0]).pathname,new URL(calls[1]).pathname);assert.equal(new URL(calls[1]).origin,'https://iem.weather.im');assert.equal(recovered.headers.get('X-Ridgepop-Radar-Endpoint'),'iem-reliability');assert.equal(recovered.headers.get('X-Ridgepop-Radar-Attempts'),'2');assert.equal(recovered.headers.get('X-Ridgepop-Radar-Initial-Status'),'502');
+ assert.deepEqual(Buffer.from(await recovered.arrayBuffer()),png);
+ for(const code of [401,403,429,404,502,520]){
+  let n=0;const r=await stormRadarResponse(new Request(url),null,async()=>{n++;return new Response(null,{status:code})},now);
+  assert.equal(r.status,502);assert.equal(n,[502,520].includes(code)?2:1);assert.equal(r.headers.get('Cache-Control'),'no-store');assert.equal(r.headers.get('X-Ridgepop-Radar-Source-Status'),String(code));
+ }
+ for(const bad of [png.subarray(0,33),png.subarray(0,-12),Buffer.concat([png,Buffer.from([0])])]){let n=0;assert.equal(validRadarPNG(bad),false);const r=await stormRadarResponse(new Request(url),null,async()=>{n++;return new Response(bad,{headers:{'Content-Type':'image/png'}})},now);assert.equal(n,1);assert.equal(r.status,502)}
 });
 test('radar motion projects a moving band and rejects stale, empty, and inconsistent frames',()=>{
  const p=page({now:new Date(now).toISOString()});

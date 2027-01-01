@@ -31,3 +31,10 @@ test('a retained partial scheduled receipt can verify recorded bytes but never i
  const health=await readPublicRadarHealth(db),r=await compareScheduledRadarTiles(health,{now,fetcher:async()=>image()});
  assert.equal(health.state,'tiles-unavailable');assert.equal(r.matched,3);assert.equal(r.failedAtCapture,1);assert.equal(r.status,'partial-scheduled-inputs-matched');
 });
+
+test('scheduled receipt replays the actual approved reliability endpoint and rejects a foreign one',async()=>{
+ const db=database();let n=0;await capturePublicRadar(db,async()=>({meta:{end_valid:new Date(now-120000).toISOString()}}),now,async()=>++n===1?new Response(null,{status:502}):image());
+ const h=await readPublicRadarHealth(db),urls=[];const r=await compareScheduledRadarTiles(h,{now,fetcher:async url=>{urls.push(url);return image()}});
+ assert.equal(r.matched,12);assert.equal(new URL(urls[0]).origin,'https://iem.weather.im');assert.ok(urls.slice(1).every(u=>new URL(u).origin==='https://mesonet1.agron.iastate.edu'));
+ h.tileCheck.frames[0].tiles[0].sourceEndpoint='https://evil.test';urls.length=0;const bad=await compareScheduledRadarTiles(h,{now,fetcher:async url=>{urls.push(url);return image()}});assert.equal(bad.matched,11);assert.equal(urls.length,11);
+});

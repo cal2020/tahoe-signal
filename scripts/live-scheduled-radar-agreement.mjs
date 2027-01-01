@@ -21,8 +21,8 @@ export async function compareScheduledRadarTiles(health,{fetcher=fetch,now=Date.
   for(const t of f.tiles){
    if(t.state!=='read'){result.failedAtCapture++;continue}
    result.total++;
-   const row={at:f.at,x:t.x,y:t.y,expected:t.sha256||null,matched:false};result.rows.push(row);
-   const url=stormRadarTileTarget('https://ridgepop.com/api/storm-radar-tile?at='+f.at+'&x='+t.x+'&y='+t.y,now);
+   const row={at:f.at,x:t.x,y:t.y,sourceEndpoint:t.sourceEndpoint??'iem',expected:t.sha256||null,matched:false};result.rows.push(row);
+   const url=stormRadarTileTarget('https://ridgepop.com/api/storm-radar-tile?at='+f.at+'&x='+t.x+'&y='+t.y,now,row.sourceEndpoint);
    if(!url||!Number.isInteger(t.x)||![40,41].includes(t.x)||![98,99].includes(t.y)||!/^([0-9a-f]{64})$/.test(t.sha256||'')){row.state='receipt-unavailable';result.unavailable++;continue}
    if(denied){row.state='source-refused';result.unavailable++;continue}
    try{

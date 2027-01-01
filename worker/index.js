@@ -199,7 +199,7 @@ async function liveResortFallback(db=null){
  const entry={db,expires:Date.now()+60000,promise:null};
  entry.promise=fetchResortData(url=>remote(url,false,4000),new Date(),readOfficialResortSource,()=>readRecentVailReceipts(db)).then(result=>({archiveAvailable:false,retrievedAt:result.observedAt,resorts:result.resorts.map(r=>{
   const c=RESORTS[r.id],posts=(r.relay.ok?r.relay.posts:[]).slice().sort((a,b)=>String(b.publishedAt||'').localeCompare(String(a.publishedAt||''))).slice(0,100).map((p,i)=>({...p,eventId:'live-'+r.id+'-'+i,observedAt:r.observedAt}));
-  return {id:r.id,name:c.name,liftSource:c.liftSource,parkingSource:c.parkingSource,lifts:r.lift.ok?{...r.lift,source:c.liftSource,observedAt:r.lift.observedAt||r.observedAt}:null,liftObservedAt:r.lift.ok?r.lift.observedAt||r.observedAt:null,liftStale:!r.lift.ok||!resortLiftIsCurrent(r.lift.issuedAt,r.lift.observedAt||r.observedAt),liftCheck:r.lift.check||null,
+  return {id:r.id,name:c.name,liftScope:r.id==='palisades'?'combined-olympic-alpine':'single-resort',liftSource:c.liftSource,parkingSource:c.parkingSource,lifts:r.lift.ok?{...r.lift,source:c.liftSource,observedAt:r.lift.observedAt||r.observedAt}:null,liftObservedAt:r.lift.ok?r.lift.observedAt||r.observedAt:null,liftStale:!r.lift.ok||!resortLiftIsCurrent(r.lift.issuedAt,r.lift.observedAt||r.observedAt),liftCheck:r.lift.check||null,
    operationsLabel:c.adapter==='mtnfeed'?'OFFICIAL OPERATIONS FEED':c.adapter==='notices'?'OFFICIAL SITE NOTICES':'PUBLIC OPERATIONS RELAY',
    operationsNote:c.adapter==='notices'?'No live parking capacity or Northstar Drive status feed is available. Missing reports remain unknown.':'Published reports may be delayed. A parking label does not guarantee a space.',
    relay:r.relay.ok?{source:r.relay.source,observedAt:r.observedAt,latestPublishedAt:posts[0]?.publishedAt||null}:null,posts,latestAccess:posts.find(p=>p.categories.includes('access'))||null,latestParking:posts.find(p=>p.categories.includes('parking'))||null};
@@ -208,7 +208,7 @@ async function liveResortFallback(db=null){
 async function currentResortReports(snapshot,db=null){
  const now=Date.now(),stale=r=>!r?.lifts||r.liftStale||!resortLiftIsCurrent(r.lifts?.issuedAt,r.liftObservedAt||r.lifts?.observedAt,now);
  if(!Array.isArray(snapshot.resorts))return liveResortFallback(db);
- const archived=Object.keys(RESORTS).map(id=>snapshot.resorts.find(r=>r?.id===id)||{id,name:RESORTS[id].name,liftSource:RESORTS[id].liftSource,parkingSource:RESORTS[id].parkingSource,lifts:null,liftObservedAt:null,liftStale:true,posts:[],latestAccess:null,latestParking:null,archiveMissing:true});
+ const archived=Object.keys(RESORTS).map(id=>snapshot.resorts.find(r=>r?.id===id)||{id,name:RESORTS[id].name,liftScope:id==='palisades'?'combined-olympic-alpine':'single-resort',liftSource:RESORTS[id].liftSource,parkingSource:RESORTS[id].parkingSource,lifts:null,liftObservedAt:null,liftStale:true,posts:[],latestAccess:null,latestParking:null,archiveMissing:true});
  if(!archived.some(stale))return snapshot;
  const retained={...snapshot,resorts:archived.map(r=>stale(r)?{...r,liftStale:true}:r)};
  try{
