@@ -1,7 +1,10 @@
 // Read-only comparison of an already-built worker with independently fetched
 // public listings. No deployed URL, database, account, or notification binding.
 // Run npm run build first, then node scripts/check-candidate.mjs.
+// --forecast-only checks both quantitative snowfall and seven-day outlook
+// fields with the same independent NWS responses, without re-reading 511.
 import {pathToFileURL} from 'node:url';
+import {readFile} from 'node:fs/promises';
 import {checkLiveCheckpointAgreement} from './live-checkpoint-agreement.mjs';
 import {checkLiveNevadaAgreement} from './live-nevada-agreement.mjs';
 import {checkLiveNevadaSignAgreement} from './live-nevada-sign-agreement.mjs';
@@ -28,18 +31,30 @@ export function readOnlyCandidateFetcher(worker,sourceFetch=fetch){
   return sourceFetch(url,options);
  };
 }
-export async function checkCandidate({worker,sourceFetch=fetch,clock=Date.now}={}){
+export async function checkCandidate({worker,sourceFetch=fetch,clock=Date.now,profile='all',expectedBuild=null}={}){
+ if(!['all','forecast'].includes(profile))throw Error('Unknown candidate comparison profile');
+ const selected=profile==='forecast'?comparisons.filter(([name])=>name==='grid'):comparisons;
+ const gates=[...selected.map(([name,,status])=>[name,status]),['skiOutlook','ski-outlook-source-agreement-verified']];
  const startedAt=new Date(clock()).toISOString(),fetcher=readOnlyCandidateFetcher(worker,sourceFetch),results={};
- const version=await (await fetcher(origin+'/api/version')).json();
+ const versionResponse=await fetcher(origin+'/api/version'),version=versionResponse.ok?await versionResponse.json():{};
+ const candidateBuild=version.build??null,buildVerified=typeof candidateBuild==='string'&&/^[a-f0-9]{12}$/.test(candidateBuild)&&(expectedBuild===null||candidateBuild===expectedBuild);
+ if(!buildVerified)return {candidateBuild,expectedBuild,buildVerified,profile,startedAt,checkedAt:new Date(clock()).toISOString(),status:'candidate-build-unverified',matched:0,total:gates.length,results};
  // Sequential independent comparisons avoid a large simultaneous burst of
  // official source requests. Each gate has its own real retrieval clock.
- for(const [name,check] of comparisons){
-  try{results[name]=await check({fetcher,origin,clock})}catch(e){results[name]={status:'comparison-unavailable',error:String(e.message)}}
+ for(const [name,check] of selected){
+  try{
+   const result=await check({fetcher,origin,clock});
+   if(name==='grid'){
+    const {skiOutlook,...grid}=result;results.grid=grid;results.skiOutlook=skiOutlook??{status:'comparison-unavailable',error:'No independent outlook result'};
+   }else results[name]=result;
+  }catch(e){results[name]={status:'comparison-unavailable',error:String(e.message)};if(name==='grid')results.skiOutlook={status:'comparison-unavailable',error:'Grid/outlook comparison failed'}}
  }
- const matched=comparisons.filter(([name,,result])=>results[name]?.status===result).length;
- return {candidateBuild:version.build??null,startedAt,checkedAt:new Date(clock()).toISOString(),status:version.build&&matched===comparisons.length?'candidate-listing-agreement-verified':'candidate-listing-agreement-incomplete',matched,total:comparisons.length,scope:'Local built worker only, with no persistent archive. Exact source listing agreement does not establish freshness, travel safety, physical ski access, deployment, or full Storm Watch acceptance.',results};
+ const matched=gates.filter(([name,status])=>results[name]?.status===status).length;
+ return {candidateBuild,expectedBuild,buildVerified,profile,startedAt,checkedAt:new Date(clock()).toISOString(),status:matched===gates.length?'candidate-listing-agreement-verified':'candidate-listing-agreement-incomplete',matched,total:gates.length,scope:'Local built worker only, with no persistent archive. Grid and seven-day weather field listing agreement are separate gates; unknown source fields remain unknown. No proof of physical ski access, travel safety, archive persistence, production deployment, or full Storm Watch acceptance.',results};
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
+ const args=process.argv.slice(2);if(args.length>1||args.length&&args[0]!=='--forecast-only')throw Error('Usage: node scripts/check-candidate.mjs [--forecast-only]');
  const {default:worker}=await import('../dist/server/index.js');
- const result=await checkCandidate({worker});console.log(JSON.stringify(result));if(result.status!=='candidate-listing-agreement-verified')process.exitCode=1;
+ const expectedBuild=(await readFile(new URL('../dist/build-id.txt',import.meta.url),'utf8')).trim();
+ const result=await checkCandidate({worker,expectedBuild,profile:args.length?'forecast':'all'});console.log(JSON.stringify(result));if(result.status!=='candidate-listing-agreement-verified')process.exitCode=1;
 }
