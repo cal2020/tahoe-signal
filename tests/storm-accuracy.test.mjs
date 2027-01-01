@@ -297,3 +297,39 @@ test('public radar processes at most one four-tile frame at a time and never use
  for(let i=0;i<12;i+=4)assert.equal(new Set(all.frames.slice(i,i+4)).size,1);
  const bad=await capture(true);assert.equal(bad.result.state,'tiles-unavailable');assert.equal(bad.frames.length,4);assert.equal(bad.active,0);assert.deepEqual(bad.result.windows,[]);
 });
+
+test('a revised NWS amount withdraws the frozen primary match and exposes both amounts, not a replaced score',async()=>{
+ const db=database(),p=point(),at=now+2*hour,due=at+600000;
+ await captureStormForecastSkill(db,p,async()=>({features:[]}),now);
+ await captureStormForecastSkill(db,{...p,unavailable:true},async()=>({features:[gauge(at,0)]}),due);
+ const old=await readStormForecastSkill(db,due);assert.equal(old.leads[0].matched,1);
+ await captureStormForecastSkill(db,{...p,unavailable:true},async()=>({features:[gauge(at,2.54)]}),due+60000);
+ const r=await readStormForecastSkill(db,due+60000),dispute=r.disputedObservations[0];
+ assert.equal(r.leads[0].matched,0);assert.equal(r.leads[0].disputed,1);assert.equal(r.leads[0].brier,null);assert.equal(r.calibration.length,0);assert.equal(r.stationRows[0].last_observation,null);
+ assert.equal(dispute.original_amount,0);assert.equal(dispute.primary_amount,.1);assert.equal(dispute.primary_at,at);assert.equal(dispute.observationReceipt.original.amount,0);assert.equal(dispute.observationReceipt.original.at,at);
+ const browser=page({now:stamp(due+60000)});browser.run('fetch=async()=>Response.json('+JSON.stringify(r)+')');await browser.run('stormLoadAccuracy()');
+ assert.match(browser.elements.get('stormAccuracyResult').innerHTML,/NWS 0\.000 in withdrawn: Later NWS amount differs from the original match · later 0\.100 in/);
+});
+
+test('primary rechecks distinguish changed clock, tied conflicting observations, explicit rejection, and missing evidence',async()=>{
+ const at=now+2*hour,due=at+600000,p=point();
+ for(const [features,reason] of [
+  [[gauge(at+60000,0)],'different observation time'],
+  [[gauge(at,0),gauge(at,2.54)],'Equally close'],
+  [[gauge(at,0,{precipitationLastHour:{unitCode:'wmoUnit:mm',value:0,qualityControl:'X'}})],'rejected or unusable'],
+  [[],null],[[gauge(at,null,{precipitationLastHour:{unitCode:'wmoUnit:mm',value:null,qualityControl:'Z'}})],null],[[gauge(at,0)],null]
+ ]){
+  const db=database();await captureStormForecastSkill(db,p,async()=>({features:[]}),now);
+  await captureStormForecastSkill(db,{...p,unavailable:true},async()=>({features:[gauge(at,0)]}),due);
+  await captureStormForecastSkill(db,{...p,unavailable:true},async()=>({features}),due+60000);
+  const r=await readStormForecastSkill(db,due+60000);assert.equal(r.leads[0].matched,reason?0:1);
+  if(reason)assert.ok(r.disputedObservations[0].observationReceipt.reason.includes(reason));
+ }
+});
+test('incomplete observation recheck cannot withdraw a valid earlier primary match',async()=>{
+ const db=database(),p=point(),at=now+2*hour,due=at+600000;
+ await captureStormForecastSkill(db,p,async()=>({features:[]}),now);
+ await captureStormForecastSkill(db,{...p,unavailable:true},async()=>({features:[gauge(at,0)]}),due);
+ await captureStormForecastSkill(db,{...p,unavailable:true},async()=>({features:[gauge(at,2.54)],pagination:{next:'https://untrusted.example/'}}),due+60000);
+ const r=await readStormForecastSkill(db,due+60000);assert.equal(r.leads[0].matched,1);assert.equal(r.disputedObservations.length,0);
+});

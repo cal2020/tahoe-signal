@@ -122,6 +122,21 @@ export function primaryRawDisagrees(features,p,m){
   const raw=clean(f.rawMessage);return raw&&raw!==m.archive.raw;
  });
 }
+// A matched primary receipt is frozen evidence, not a license to retain a
+// score after the publisher revises the amount, selected clock, or quality.
+// Missing/temporarily unavailable records alone do not prove a contradiction.
+export function directStormGaugeDispute(features,p){
+ const window=(features||[]).filter(row=>row?.properties?.station?.split('/').at(-1)===p.station&&Math.abs(Date.parse(row.properties.timestamp)-p.valid_end)<=600000);
+ const raw=window.filter(row=>primaryRawUnsuitable([row],p)).map(row=>({at:row.properties.timestamp,raw:row.properties.rawMessage}));
+ if(raw.length)return {reason:'Trace or maintenance/quality remark contradicts exact amount',raw};
+ const m=matchStormGauge(window,p);
+ if(m&&(Math.abs(m.amount-p.actual)>1e-8||m.at!==p.actual_at))return {reason:Math.abs(m.amount-p.actual)>1e-8?'Later NWS amount differs from the original match':'Later NWS selected a different observation time',amount:m.amount,at:m.at};
+ const individual=window.flatMap(row=>{const v=matchStormGauge([row],p);return v?[v]:[]}).sort((a,b)=>a.delta-b.delta);
+ if(individual.length>1&&individual.some(x=>x.delta===individual[0].delta&&Math.abs(x.amount-individual[0].amount)>1e-8))return {reason:'Equally close NWS observations disagree',candidates:individual.filter(x=>x.delta===individual[0].delta).map(x=>({amount:x.amount,at:x.at}))};
+ const rejected=window.filter(row=>Date.parse(row.properties.timestamp)===p.actual_at&&primaryBlocksFallback([row],p)&&!matchStormGauge([row],p));
+ if(rejected.length)return {reason:'Previously matched NWS observation now has rejected or unusable measurement evidence',observations:rejected.map(row=>({at:row.properties.timestamp,quantity:row.properties.precipitationLastHour,raw:row.properties.rawMessage}))};
+ return null;
+}
 async function scoreStormStation(db,station,read,now,readAlternateText){
  const pending=(await db.prepare("SELECT * FROM storm_forecast_skill WHERE station=? AND state='pending' AND valid_end<=? AND valid_end>=? ORDER BY valid_end,lead LIMIT 294").bind(station,now-10*60000,now-48*skillHour).all()).results||[];
  // Existing hourly point sweeps also recheck alternate matches when the primary
@@ -180,10 +195,10 @@ async function scoreStormStation(db,station,read,now,readAlternateText){
   // An eventual valid primary report agrees or disagrees with the alternate
   // receipt's amount. Do not replace frozen forecast or original evidence.
   if(complete&&rechecking.length){
-   const directDisputes=rechecking.filter(p=>p.receipt_source!=='iem-awc'&&primaryRawUnsuitable(features,p)).slice(0,24);
+   const directDisputes=rechecking.filter(p=>p.receipt_source!=='iem-awc').flatMap(p=>{const dispute=directStormGaugeDispute(features,p);return dispute?[{p,dispute}]:[]}).slice(0,24);
    if(directDisputes.length){
-    const changes=await db.batch(directDisputes.flatMap(p=>[
-     db.prepare("INSERT OR IGNORE INTO storm_gauge_receipt(station,valid_start,lead,source,payload,primary_state) VALUES(?,?,?,?,?,'disputed')").bind(p.station,p.valid_start,p.lead,'nws',JSON.stringify({source:'nws',checkedAt:new Date(now).toISOString(),primaryPages:primary.pages,reason:'Trace or maintenance/quality remark contradicts exact amount',raw:features.filter(f=>primaryRawUnsuitable([f],p)).map(f=>({at:f.properties.timestamp,raw:f.properties.rawMessage}))})),
+    const changes=await db.batch(directDisputes.flatMap(({p,dispute})=>[
+     db.prepare("INSERT OR IGNORE INTO storm_gauge_receipt(station,valid_start,lead,source,payload,primary_state,primary_at,primary_amount) SELECT station,valid_start,lead,?,?, 'disputed',?,? FROM storm_forecast_skill WHERE station=? AND valid_start=? AND lead=? AND state='matched'").bind('nws',JSON.stringify({source:'nws',checkedAt:new Date(now).toISOString(),primaryPages:primary.pages,original:{amount:p.actual,at:p.actual_at,km:p.match_km,ft:p.match_ft},...dispute}),dispute.at??null,dispute.amount??null,p.station,p.valid_start,p.lead),
      db.prepare("UPDATE storm_forecast_skill SET state='disputed' WHERE station=? AND valid_start=? AND lead=? AND state='matched'").bind(p.station,p.valid_start,p.lead)
     ]));
     primaryDisputed+=changes.filter((_,i)=>i%2===1).reduce((n,x)=>n+Number(x.meta?.changes||0),0);
@@ -232,7 +247,7 @@ export async function readStormForecastSkill(db,now=Date.now()){
   const where="valid_end>=? AND captured<valid_start AND issued<=captured AND valid_end-valid_start=3600000 AND ("+publicPairs+")",since=now-30*skillDay;
   const rows=(await db.prepare("SELECT lead,COUNT(*) AS captured,SUM(CASE WHEN state='pending' THEN 1 ELSE 0 END) AS pending,SUM(CASE WHEN state='matched' THEN 1 ELSE 0 END) AS matched,SUM(CASE WHEN state='missing' THEN 1 ELSE 0 END) AS missing,SUM(CASE WHEN state='disputed' THEN 1 ELSE 0 END) AS disputed,SUM(CASE WHEN state='matched' AND pop IS NOT NULL THEN 1 ELSE 0 END) AS pop_n,AVG(CASE WHEN state='matched' AND pop IS NOT NULL THEN (pop-(CASE WHEN actual>=0.01 THEN 1.0 ELSE 0.0 END))*(pop-(CASE WHEN actual>=0.01 THEN 1.0 ELSE 0.0 END)) END) AS brier,SUM(CASE WHEN state='matched' AND qpf IS NOT NULL THEN 1 ELSE 0 END) AS qpf_n,AVG(CASE WHEN state='matched' AND qpf IS NOT NULL THEN abs(qpf-actual) END) AS mae,AVG(CASE WHEN state='matched' AND qpf IS NOT NULL THEN qpf-actual END) AS bias,AVG(CASE WHEN state='matched' AND qpf IS NOT NULL THEN qpf END) AS forecast_mean,AVG(CASE WHEN state='matched' AND qpf IS NOT NULL THEN actual END) AS actual_mean FROM storm_forecast_skill WHERE "+where+" GROUP BY lead ORDER BY lead").bind(since).all()).results||[];
   const calibration=(await db.prepare("SELECT lead,CAST(min(pop*5,4) AS INTEGER) AS bin,COUNT(*) AS n,AVG(pop) AS forecast,AVG(CASE WHEN actual>=0.01 THEN 1.0 ELSE 0.0 END) AS observed FROM storm_forecast_skill WHERE "+where+" AND state='matched' AND pop IS NOT NULL GROUP BY lead,bin ORDER BY lead,bin").bind(since).all()).results||[];
-  const stationRows=(await db.prepare("SELECT station,point,COUNT(*) AS captured,SUM(CASE WHEN state='pending' THEN 1 ELSE 0 END) AS pending,SUM(CASE WHEN state='matched' THEN 1 ELSE 0 END) AS matched,MAX(captured) AS last_capture,MAX(actual_at) AS last_observation FROM storm_forecast_skill WHERE "+where+" GROUP BY station,point ORDER BY point").bind(since).all()).results||[];
+  const stationRows=(await db.prepare("SELECT station,point,COUNT(*) AS captured,SUM(CASE WHEN state='pending' THEN 1 ELSE 0 END) AS pending,SUM(CASE WHEN state='matched' THEN 1 ELSE 0 END) AS matched,MAX(captured) AS last_capture,MAX(CASE WHEN state='matched' THEN actual_at END) AS last_observation FROM storm_forecast_skill WHERE "+where+" GROUP BY station,point ORDER BY point").bind(since).all()).results||[];
   const verification=await db.prepare("SELECT COUNT(*) AS captured,SUM(CASE WHEN state='pending' AND valid_end<=? AND valid_end>=? THEN 1 ELSE 0 END) AS due,SUM(CASE WHEN state='pending' AND valid_end>? THEN 1 ELSE 0 END) AS notYetDue,SUM(CASE WHEN state='pending' AND valid_end<? THEN 1 ELSE 0 END) AS expiredPending,MIN(CASE WHEN state='pending' AND valid_end>? THEN valid_end+600000 END) AS nextEligibleAt,MAX(captured) AS lastCaptureAt FROM storm_forecast_skill WHERE "+where).bind(now-600000,now-48*skillHour,now-600000,now-48*skillHour,now-600000,since).first();
   let matchedRecords=(await db.prepare("SELECT station,point,valid_start,valid_end,lead,issued,grid_issued,captured,pop,qpf,actual,actual_at,match_km,match_ft,lat,lon,elevation FROM storm_forecast_skill WHERE "+where+" AND state='matched' AND actual IS NOT NULL AND actual>=0 AND abs(actual_at-valid_end)<=600000 AND match_km BETWEEN 0 AND 10 AND match_ft BETWEEN 0 AND 300 AND (pop IS NOT NULL OR qpf IS NOT NULL) ORDER BY actual_at DESC,station,lead LIMIT 20").bind(since).all()).results||[];
   // Legacy matches used the NWS observation endpoint. Alternate receipts
@@ -241,7 +256,7 @@ export async function readStormForecastSkill(db,now=Date.now()){
   try{
    const rec=(await db.prepare("SELECT r.* FROM storm_gauge_receipt r JOIN storm_forecast_skill f ON f.station=r.station AND f.valid_start=r.valid_start AND f.lead=r.lead WHERE f.state='matched' AND f.valid_end>=? AND f.captured<f.valid_start AND f.issued<=f.captured AND f.valid_end-f.valid_start=3600000 AND f.actual IS NOT NULL AND f.actual>=0 AND abs(f.actual_at-f.valid_end)<=600000 AND f.match_km BETWEEN 0 AND 10 AND f.match_ft BETWEEN 0 AND 300 AND (f.pop IS NOT NULL OR f.qpf IS NOT NULL) AND ("+publicPairs.replace(/\bstation=/g,'f.station=').replace(/\bpoint=/g,'f.point=')+") ORDER BY f.actual_at DESC,f.station,f.lead LIMIT 20").bind(since).all()).results||[];
    alternateReceipts=rec;
-   disputedObservations=(await db.prepare("SELECT r.station,r.valid_start,r.lead,r.source,r.primary_state,r.primary_at,r.primary_amount,r.payload,f.actual AS alternate_amount FROM storm_gauge_receipt r JOIN storm_forecast_skill f ON f.station=r.station AND f.valid_start=r.valid_start AND f.lead=r.lead WHERE f.state='disputed' AND r.primary_state='disputed' AND f.valid_end>=? AND ("+publicPairs.replace(/\bstation=/g,'f.station=').replace(/\bpoint=/g,'f.point=')+") ORDER BY f.valid_end DESC LIMIT 20").bind(since).all()).results||[];
+   disputedObservations=(await db.prepare("SELECT r.station,r.valid_start,r.lead,r.source,r.primary_state,r.primary_at,r.primary_amount,r.payload,f.actual AS original_amount,f.actual AS alternate_amount FROM storm_gauge_receipt r JOIN storm_forecast_skill f ON f.station=r.station AND f.valid_start=r.valid_start AND f.lead=r.lead WHERE f.state='disputed' AND r.primary_state='disputed' AND f.valid_end>=? AND ("+publicPairs.replace(/\bstation=/g,'f.station=').replace(/\bpoint=/g,'f.point=')+") ORDER BY f.valid_end DESC LIMIT 20").bind(since).all()).results||[];
   }catch(e){if(!/no such table/i.test(String(e)))throw e}
   matchedRecords=matchedRecords.map(p=>{const r=alternateReceipts.find(x=>x.station===p.station&&x.valid_start===p.valid_start&&x.lead===p.lead);return {...p,observationSource:r?.source||'nws',observationReceipt:r?{...JSON.parse(r.payload),primaryComparison:r.primary_state?{state:r.primary_state,at:r.primary_at,amount:r.primary_amount}:null}:null}});
   disputedObservations=disputedObservations.map(({payload,...r})=>({...r,observationReceipt:JSON.parse(payload)}));
