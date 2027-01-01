@@ -1262,3 +1262,60 @@ test('a known Caltrans denial and a future timestamp have distinct visible expla
  const markup=p.elements.get('pavementEvidence').innerHTML;
  assert.match(markup,/Caltrans source access paused \(HTTP 403\)/);assert.match(markup,/No direct follow-up requests before/);assert.match(markup,/source timestamp is in the future/);assert.match(markup,/Inventory incomplete; an unread district cannot establish which stations are absent/);
 });
+
+test('future Nevada clocks cannot count as current, enter the observation archive or block the next real report',async t=>{
+ t.mock.method(Date,'now',()=>now);
+ const db=database(),future={...road,lastUpdated:'12/28/26, 6:08 PM',primaryCondition:'Dry'};
+ const first=await fetchNVEvidence(mock([future],[],[]),db,now);
+ const f=first.groups.find(g=>g.route==='I-580');
+ assert.deepEqual(f.counts,{current:0,expired:1,unreported:0});
+ assert.equal(f.inventoryCoverage.listedCurrent,0);
+ assert.equal(first.coverage.roads['I-580'].latest,null);
+ assert.equal(roadSnapshot([],{},{},first).roads.find(r=>r.id==='nv:I-580').status,'unavailable');
+ const next=await fetchNVEvidence(mock([{...future,lastUpdated:pt,primaryCondition:'Chains required'}],[],[]),db,now+60000);
+ const n=next.groups.find(g=>g.route==='I-580');
+ assert.equal(n.counts.current,1);
+ assert.equal(n.segments[0].supersededBy,undefined);
+ assert.equal(n.previous.length,0);
+ const p=page({now:new Date(now).toISOString()});await p.settle();
+ p.run('supplementalState.nevada={data:'+JSON.stringify({...first,coverage:{roads:{'I-580':{current:99}}}})+'}');
+ assert.equal(p.run('currentNevadaCount(supplementalState.nevada.data)'),0);
+});
+test('same ID cannot attach a reissued restriction to an opposing direction or different exact stretch',async t=>{
+ t.mock.method(Date,'now',()=>now);
+ const closed={...road,id:75,primaryCondition:'Road Closed',direction:'West',lastUpdated:pt};
+ const changed={...closed,description:'From Eastlake Blvd to US-395-ALT',direction:'East',primaryCondition:'Dry',lastUpdated:pt};
+ const split=async url=>mock([new URL(url).hostname==='prod-nv.ibi511.com'?changed:closed],[],[])(url);
+ const nv=await fetchNVEvidence(split,null,now),g=nv.groups.find(g=>g.route==='I-580'),row=g.segments[0];
+ assert.deepEqual(g.counts,{current:0,expired:0,unreported:1});
+ assert.equal(g.inventoryCoverage.listedCurrent,0);
+ assert.equal(row.scopeConflict.length,2);
+ assert.deepEqual(row.scopeConflict.map(r=>[r.direction,r.segment,r.conditions[0]]),[['West',closed.description,'Road Closed'],['East',changed.description,'Dry']]);
+ assert.equal(row.constraintReports.length,0);
+ const p=page({now:new Date(now).toISOString()});await p.settle();
+ assert.equal(p.run('nvHeadline('+JSON.stringify(g)+',false).tone'),'unavailable');
+ const wording=p.run('nvRowText('+JSON.stringify(row)+')');
+ assert.match(wording,/segment or direction differs.*West.*Road Closed.*East.*Dry/);
+ assert.match(wording,/5:49 PM PT/);
+ assert.doesNotMatch(wording,/Observe closure/);
+ // Across successive regional polls, preserve the old location/condition as
+ // unverified rather than recasting a westbound closure as eastbound clear.
+ const db=database(),before=await fetchNVEvidence(mock([closed],[],[]),db,now);
+ const newer={...changed,lastUpdated:'12/28/26, 6:04 PM'};
+ const after=await fetchNVEvidence(mock([newer],[],[]),db,now+60000);
+ const group=after.groups.find(g=>g.route==='I-580');
+ assert.equal(group.counts.current,0);assert.equal(group.segments[0].scopeConflict.length,2);
+ const snap=x=>roadSnapshot([],{},{},x).roads.find(r=>r.id==='nv:I-580');
+ assert.match(snap(before).report,/West · From US-395 to Eastlake Blvd · Road Closed/);
+ assert.ok(missingRestrictions(snap(before),snap(after)).some(line=>/West.*Road Closed/.test(line)));
+});
+test('same-issue contradictory source-stale flags never create a verified current segment',async()=>{
+ const listed={...road,primaryCondition:'Road Closed',lastUpdated:pt};
+ const read=async url=>mock([{...listed,stale:new URL(url).hostname==='prod-nv.ibi511.com'}],[],[])(url);
+ const result=await fetchNVEvidence(read,database(),now),g=result.groups.find(g=>g.route==='I-580');
+ assert.deepEqual(g.counts,{current:0,expired:0,unreported:1});
+ assert.equal(g.segments[0].sourceFreshnessConflict,true);
+ assert.deepEqual(g.segments[0].constraintReports,['Road Closed']);
+ const p=page({now:new Date(now).toISOString()});await p.settle();
+ assert.match(p.run('nvRowText('+JSON.stringify(g.segments[0])+')'),/disagree on freshness.*Observe closure/);
+});
