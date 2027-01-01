@@ -222,3 +222,45 @@ $$`;
  ui.run('wxState.data.reports[0].originalRegionalOutlook.zone="CAZ072"');
  assert.equal(ui.run('wxOriginalWarningEntry(wxState.data.reports[0])'),null);
 });
+
+test('exact recently checked point mapping recovers positive WSW evidence when live point lookup fails, never clears alerts',async()=>{
+ const {pointZoneReader}=await import('../worker/nws-point-receipts.js');
+ const p=forecastPoints('upper').find(p=>p.id==='rose'),t=Date.parse('2027-01-01T07:30:00Z');
+ const db=database(),sourceURL='https://api.weather.gov/points/'+p.lat+','+p.lon,zone='https://api.weather.gov/zones/forecast/NVZ002';
+ const failing=async url=>{if(url.includes('/alerts'))return {features:[]};throw Error('unavailable')};
+ const lookup=pointZoneReader(db,failing,t,[p]);
+ const r=(await fetchStormBrief(failing,t,[p],false,async u=>{if(u===source)return bulletin;throw Error('unavailable')},null,lookup)).reports[0];
+ assert.equal(r.pointZoneMapping.cached,true);assert.equal(r.pointZoneMapping.zone,zone);assert.equal(r.pointZoneMapping.source,sourceURL);
+ // The text issuance remains subject to its original bulletin clock; a cached
+ // zone receipt doesn't extend warning validity or imply clearance.
+ assert.equal(r.alertsUnavailable,true);assert.equal(r.textBulletinCheck.zone,'NVZ002');
+ const ui=page({now:new Date(t).toISOString()});await ui.settle();
+ ui.run('wxState.data='+JSON.stringify({reports:[r],retrievedAt:new Date(t).toISOString()}));
+ assert.match(ui.run('wxRemaining({freshGrid:false,grid:wxState.data.reports[0]})'),/Last verified NWS point zone/);
+ const noEvidence=(await fetchStormBrief(failing,t,[p],false,async()=>{throw Error('unavailable')},null,lookup)).reports[0];
+ assert.equal(noEvidence.event,null);assert.equal(noEvidence.alertsUnavailable,true);
+});
+
+test('durable exact zone receipt is refreshed by official response, never used for mismatched live response, wrong grid or expired clock',async()=>{
+ const {pointZoneReader}=await import('../worker/nws-point-receipts.js');
+ const p=forecastPoints('upper').find(p=>p.id==='rose'),db=database(),t=Date.parse('2027-02-01T00:00:00Z');
+ const z='https://api.weather.gov/zones/forecast/NVZ002',good={geometry:{type:'Point',coordinates:[p.lon,p.lat]},properties:{forecastZone:z,gridId:p.office,gridX:p.x,gridY:p.y}};
+ const first=pointZoneReader(db,async()=>good,t,[p]);assert.equal((await first(p)).cached,false);await first.flush();
+ const fail=async()=>{throw Error('unavailable')};
+ const held=await pointZoneReader(db,fail,t+3600000,[p])(p);assert.equal(held.cached,true);assert.equal(held.checkedAt,new Date(t).toISOString());
+ const changed={...p,x:p.x+1};await assert.rejects(pointZoneReader(db,fail,t+3600000,[changed])(changed));
+ await assert.rejects(pointZoneReader(db,async()=>({...good,geometry:{type:'Point',coordinates:[p.lon+0.01,p.lat]}}),t+3600000,[p])(p));
+ await assert.rejects(pointZoneReader(db,async()=>({...good,properties:{...good.properties,gridY:p.y+1}}),t+3600000,[p])(p));
+ await assert.rejects(pointZoneReader(db,fail,t+8*86400000,[p])(p));
+});
+
+test('all eighteen bootstrap mappings have exact coordinates and grid identity including differing Alpine and Olympic zones by elevation',async()=>{
+ const {pointZoneReader}=await import('../worker/nws-point-receipts.js');
+ const ps=['base','mid','upper'].flatMap(forecastPoints),now=Date.parse('2027-01-01T07:30Z'),fail=async()=>{throw Error('unavailable')};
+ const lookup=pointZoneReader(null,fail,now,ps),receipts=await Promise.all(ps.map(lookup));
+ assert.equal(receipts.length,18);assert.ok(receipts.every(r=>r.cached));
+ const zone=(id,band)=>receipts[ps.findIndex(p=>p.id===id&&p.band===band)].zone.split('/').at(-1);
+ assert.deepEqual(['base','mid','upper'].map(b=>zone('alpine',b)),['CAZ072','CAZ072','CAZ133']);
+ assert.deepEqual(['base','mid','upper'].map(b=>zone('palisades',b)),['CAZ072','CAZ133','CAZ133']);
+ const expired=pointZoneReader(null,fail,now+8*86400000,ps);await assert.rejects(expired(ps[0]));
+});

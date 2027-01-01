@@ -1,4 +1,5 @@
 import {skiOutlookGrid} from './ski-outlook.js';
+import {verifiedPointZone} from './nws-point-receipts.js';
 import {avalancheScopeConflict} from './nws-alert-scope.js';
 import {parseWinterBulletin,selectWinterBulletins,winterBulletinURL} from './nws-winter-bulletin.js';
 import {fetchCssl} from './cssl.js';
@@ -148,7 +149,7 @@ function unresolvedZoneSnow(history,zone,now){
  }
  return unresolved;
 }
-async function stormAlerts(s,fetchJSON,now,fetchText=null,lookupOriginal=null){
+async function stormAlerts(s,fetchJSON,now,fetchText=null,lookupOriginal=null,lookupZone=null){
  const point=s.lat+','+s.lon;
  const alertsSource='https://api.weather.gov/alerts/active?point='+point;
  const result={alertsSource,alerts:[],events:[],alertsUnavailable:false,event:null};
@@ -157,13 +158,19 @@ async function stormAlerts(s,fetchJSON,now,fetchText=null,lookupOriginal=null){
  // snow alerts (no polygon) explicitly naming that zone may supplement the
  // point response; a polygon elsewhere in the zone cannot establish scope.
  let features=[],pointOK=false,zone=null,zoneSource=null,mappedZone=null,zoneHistory=[];
+ const resolveZone=async()=>{
+  if(!lookupZone)return verifiedPointZone(await fetchJSON('https://api.weather.gov/points/'+point),s).zone;
+  const mapping=await lookupZone(s);
+  result.pointZoneMapping=mapping;
+  if(mapping.cached)result.alertsUnavailable=true;
+  return mapping.zone;
+ };
  const activeSnow=p=>p&&p.status==='Actual'&&!/^(?:Cancel|Error|Ack)$/.test(p.messageType)&&stormSnowEvent.test(p.event)&&nwsRangeTime(p.sent)<=now+300000&&nwsRangeTime(p.expires)>now&&(!Number.isFinite(nwsRangeTime(p.ends))||nwsRangeTime(p.ends)>now);
  try{const data=await fetchJSON(alertsSource);if(!Array.isArray(data?.features))throw Error('Bad alerts response');features=data.features;pointOK=true}catch{result.alertsUnavailable=true}
  if(!features.some(f=>activeSnow(f?.properties))){
   const checkedAt=stormISO(now),pointSource='https://api.weather.gov/points/'+point;
   try{
-   const meta=await fetchJSON(pointSource),z=meta?.properties?.forecastZone,coords=meta?.geometry?.coordinates;
-   if(meta?.geometry?.type!=='Point'||!Array.isArray(coords)||coords.length!==2||coords[0]!==s.lon||coords[1]!==s.lat||!/^https:\/\/api\.weather\.gov\/zones\/forecast\/[A-Z]{2}Z\d{3}$/.test(z??''))throw Error('Unverified point zone');
+   const z=await resolveZone();
    mappedZone=z;
    const code=z.split('/').at(-1),source='https://api.weather.gov/alerts/active?zone='+code,raw=await fetchJSON(source);
    if(!Array.isArray(raw?.features))throw Error('Invalid zone alerts');
@@ -193,7 +200,7 @@ async function stormAlerts(s,fetchJSON,now,fetchText=null,lookupOriginal=null){
      result.alertsUnavailable=true;result.zoneAlertCheck.state='zone-history-unavailable';
     }
    }
-  }catch{result.alertsUnavailable=true;result.zoneAlertCheck={pointSource,checkedAt,state:'zone-source-unverified',pointState:pointOK?'no-active-point-snow-alert':'point-unavailable'}}
+  }catch{result.alertsUnavailable=true;result.zoneAlertCheck={pointSource,checkedAt,...(mappedZone?{zone:mappedZone,source:'https://api.weather.gov/alerts/active?zone='+mappedZone.split('/').at(-1)}:{}),state:'zone-source-unverified',pointState:pointOK?'no-active-point-snow-alert':'point-unavailable'}}
  }
  try{
   for(const feature of features){
@@ -316,8 +323,7 @@ async function stormAlerts(s,fetchJSON,now,fetchText=null,lookupOriginal=null){
   const ref=result.event?.currentVerified&&!result.event.currentConflict?result.event:!result.event&&ids.size===1&&prior.every(p=>p.id&&p.event===prior[0].event&&p.ends===prior[0].ends)?{...prior.slice().sort((a,b)=>b.sent.localeCompare(a.sent))[0],end:prior[0].ends}:null;
   if(ref)try{
    if(!mappedZone){
-    const meta=await fetchJSON('https://api.weather.gov/points/'+point),coords=meta?.geometry?.coordinates,z=meta?.properties?.forecastZone;
-    if(meta?.geometry?.type==='Point'&&Array.isArray(coords)&&coords.length===2&&coords[0]===s.lon&&coords[1]===s.lat&&/^https:\/\/api\.weather\.gov\/zones\/forecast\/[A-Z]{2}Z\d{3}$/.test(z??''))mappedZone=z;
+    mappedZone=await resolveZone();
    }
    if(mappedZone){const o=await lookupOriginal(ref,mappedZone);if(o){result.originalRegionalOutlook=o;result.originalRegionalZone=mappedZone;}}
   }catch{} // unavailable history is not zero snowfall or warning clearance
@@ -421,7 +427,7 @@ function stormCondition(metric,scale,now){
  return {start:stormISO(start),end:stormISO(end),value:Math.round(value*multiplier)};
 }
 
-export async function fetchStormBrief(fetchJSON,now=Date.now(),locations=SNOW_FORECAST_GRIDS,includeDiscussions=true,fetchText=null,lookupOriginal=null){
+export async function fetchStormBrief(fetchJSON,now=Date.now(),locations=SNOW_FORECAST_GRIDS,includeDiscussions=true,fetchText=null,lookupOriginal=null,lookupZone=null){
  const grids=new Map(),bulletins=new Map();
  const readBulletin=fetchText?url=>{if(!bulletins.has(url))bulletins.set(url,Promise.resolve().then(()=>fetchText(url)));return bulletins.get(url)}:null;
  const [reports,discussions]=await Promise.all([
@@ -430,7 +436,7 @@ export async function fetchStormBrief(fetchJSON,now=Date.now(),locations=SNOW_FO
    const pointSource='https://forecast.weather.gov/MapClick.php?lat='+s.lat+'&lon='+s.lon;
    const [rawFeature,alerts,pointFeature]=await Promise.all([
     Promise.resolve().then(()=>fetchJSON(source)).catch(()=>null),
-    stormAlerts(s,fetchJSON,now,readBulletin,lookupOriginal),
+    stormAlerts(s,fetchJSON,now,readBulletin,lookupOriginal,lookupZone),
     Promise.resolve().then(()=>fetchJSON(source+'/forecast')).catch(()=>null)
    ]);
    const raw=rawFeature?.properties,point=pointFeature?.properties;
