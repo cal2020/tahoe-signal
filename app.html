@@ -7399,12 +7399,16 @@ function stormProject(frames,w,h,target,now=Date.now()){
  const [a,b,c]=frames,step=b.at-a.at;
  if(step!==10*stormMinute||c.at-b.at!==step||now-c.at>12*stormMinute||c.at>now+stormMinute)return null;
  const u=stormMotion(a.mask,b.mask,w,h),v=stormMotion(b.mask,c.mask,w,h);
- if(!u||!v||Math.hypot(u.dx-v.dx,u.dy-v.dy)>6)return null;
+ if(!u||!v)return null;
+ const actual=frames.map(f=>f.observedAt??f.at),d1=actual[1]-actual[0],d2=actual[2]-actual[1];
+ if(actual.some((t,i)=>!Number.isFinite(t)||t<frames[i].at||t>=frames[i].at+120000)||Math.abs(d1-10*stormMinute)>=120000||Math.abs(d2-10*stormMinute)>=120000||actual[2]>now+stormMinute)return null;
+ u.dx*=10*stormMinute/d1;u.dy*=10*stormMinute/d1;v.dx*=10*stormMinute/d2;v.dy*=10*stormMinute/d2;
+ if(Math.hypot(u.dx-v.dx,u.dy-v.dy)>6)return null;
  const dx=(u.dx+v.dx)/2,dy=(u.dy+v.dy)/2;
  const disagreement=Math.hypot(u.dx-v.dx,u.dy-v.dy);
  const buckets=[];
  for(let mins=0;mins<=120;mins+=5){
-  const at=Math.ceil(now/(5*stormMinute))*5*stormMinute+mins*stormMinute,t=(at-c.at)/step;
+  const at=Math.ceil(now/(5*stormMinute))*5*stormMinute+mins*stormMinute,t=(at-actual[2])/step;
   if(t<0||t>12)continue;
   const x=Math.round(target.x-dx*t),y=Math.round(target.y-dy*t),radius=Math.ceil(3+Math.max(1,disagreement)*t);
   if(x-radius<0||x+radius>=w||y-radius<0||y+radius>=h){buckets.push({at,state:'unknown'});continue}
@@ -7418,24 +7422,43 @@ function stormProject(frames,w,h,target,now=Date.now()){
   if(start!==null&&end-start>=15*stormMinute)windows.push({start,end,minutes:(end-start)/stormMinute});
   start=end=null;
  }
- return {at:c.at,buckets,windows,motion:{dx,dy,agreement:Math.min(u.score,v.score)}};
+ return {at:c.at,observedAt:actual[2],buckets,windows,motion:{dx,dy,agreement:Math.min(u.score,v.score)}};
 }
 // The three-valued mask preserves missing coverage, which a transparent
 // rendered overlay cannot distinguish from below-threshold reflectivity.
-async function stormReadRaster(at,bounds){
+async function stormReadRaster(at,bounds,source='raw'){
  const query=new URLSearchParams({at:String(at),x:String(bounds.x),y:String(bounds.y)});
- const r=await fetch('/api/storm-radar-mask?'+query,{signal:AbortSignal.timeout(32000)});
- if(!r.ok||!/^application\/octet-stream/i.test(r.headers.get('Content-Type')||'')||r.headers.get('X-Ridgepop-Radar-Frame')!==String(at)||r.headers.get('X-Ridgepop-Radar-Grid')!==bounds.x+','+bounds.y+',768'||r.headers.get('X-Ridgepop-Radar-Endpoint')!=='iem-indexed-mrms')throw Error('Indexed radar unavailable');
+ let r;
+ try{r=await fetch((source==='raw'?'/api/storm-raw-radar-mask?':'/api/storm-radar-mask?')+query,{signal:AbortSignal.timeout(32000)})}
+ catch(error){throw Object.assign(Error('Radar transport unavailable'),{transient:true})}
+ if(!r.ok){
+  const statuses=['Directory','RAL','RQI'].map(k=>Number(r.headers.get('X-Ridgepop-Radar-'+k+'-Status')));
+  const state=r.headers.get('X-Ridgepop-Radar-Result');
+  const refused=statuses.some(x=>[401,403,429].includes(x))||[401,403,429].includes(r.status);
+  throw Object.assign(Error('Radar source unavailable'),{transient:!refused&&(['directory-transport-error','transport-error'].includes(state)||statuses.some(x=>[502,503,504,520].includes(x))||!state&&[502,503,504,520].includes(r.status))});
+ }
+ if(!/^application\/octet-stream/i.test(r.headers.get('Content-Type')||'')||r.headers.get('X-Ridgepop-Radar-Frame')!==String(at)||r.headers.get('X-Ridgepop-Radar-Grid')!==bounds.x+','+bounds.y+',768'||r.headers.get('X-Ridgepop-Radar-Endpoint')!==(source==='raw'?'noaa-raw-mrms-rqi':'iem-indexed-mrms'))throw Error('Invalid radar receipt');
+ const observedAt=source==='raw'?Number(r.headers.get('X-Ridgepop-Radar-Observed')):at,qualityAt=Number(r.headers.get('X-Ridgepop-Radar-Quality-At'));
+ if(!Number.isSafeInteger(observedAt)||observedAt<at||observedAt>=at+120000||source==='raw'&&(qualityAt!==at||r.headers.get('X-Ridgepop-Radar-RQI-Min')!=='0.5'))throw Error('Invalid radar source time');
  const mask=new Uint8Array(await r.arrayBuffer());
- if(mask.length!==bounds.width*bounds.height||mask.some(v=>v>2))throw Error('Invalid indexed radar mask');
+ if(mask.length!==bounds.width*bounds.height||mask.some(v=>v>2))throw Error('Invalid radar mask');
  let unknown=0;for(const cell of mask)if(cell===2)unknown++;
- return {at,mask,unknown};
+ return {at,observedAt,mask,unknown,source};
+}
+async function stormReadFrameSet(at,bounds){
+ const times=[at-20*stormMinute,at-10*stormMinute,at];
+ let source='raw',reads=await Promise.allSettled(times.map(t=>stormReadRaster(t,bounds,source)));
+ const failures=reads.filter(r=>r.status==='rejected'),rawReceived=3-failures.length;
+ // Fall back only on explicitly temporary failure, never refusal, invalid
+ // receipt or missing/ambiguous slot. Do not combine source semantics.
+ if(failures.length&&failures.every(r=>r.reason?.transient===true)){source='indexed';reads=await Promise.allSettled(times.map(t=>stormReadRaster(t,bounds,source)))}
+ return {source,rawReceived,frames:reads.filter(r=>r.status==='fulfilled').map(r=>r.value)};
 }
 // Compare old predictions only with later, timestamp-matched radar imagery.
 // Exact point, pending forecasts and per-session scores remain memory-only.
 function stormLocalSkillUpdate(skill,frames,w,h,target,receipt=null){
  if(!skill||!frames.length)return;
- const latest=frames.at(-1).at;
+ const frameAt=f=>f.observedAt??f.at,latest=frameAt(frames.at(-1));
  const observed=mask=>{
   const x=Math.round(target.x),y=Math.round(target.y);if(x<3||y<3||x+3>=w||y+3>=h)return 'unknown';
   let total=0,echo=0;for(let j=-3;j<=3;j++)for(let i=-3;i<=3;i++)if(i*i+j*j<=9){const cell=mask[(y+j)*w+x+i];if(cell!==0&&cell!==1)return 'unknown';total++;echo+=cell}
@@ -7444,7 +7467,7 @@ function stormLocalSkillUpdate(skill,frames,w,h,target,receipt=null){
  const leads=[15,30,60,90,120];
  for(const p of skill.pending){
   if(p.done)continue;
-  const frame=frames.filter(f=>f.at>p.issued&&Math.abs(f.at-p.target)<=3*stormMinute).sort((a,b)=>Math.abs(a.at-p.target)-Math.abs(b.at-p.target))[0];
+  const frame=frames.filter(f=>frameAt(f)>p.issued&&Math.abs(frameAt(f)-p.target)<=3*stormMinute).sort((a,b)=>Math.abs(frameAt(a)-p.target)-Math.abs(frameAt(b)-p.target))[0];
   if(frame){
    const actual=observed(frame.mask),stat=skill.stats[p.lead]??={matched:0,correct:0,falseDry:0,predictedDry:0,abstained:0,missing:0};
    p.done=true;
@@ -7453,18 +7476,18 @@ function stormLocalSkillUpdate(skill,frames,w,h,target,receipt=null){
   }else if(latest>p.target+3*stormMinute){p.done=true;(skill.stats[p.lead]??={matched:0,correct:0,falseDry:0,predictedDry:0,abstained:0,missing:0}).missing++}
  }
  skill.pending=skill.pending.filter(p=>!p.done);
- if(receipt&&receipt.at!==skill.lastIssue){
-  skill.lastIssue=receipt.at;
+ if(receipt&&(receipt.observedAt??receipt.at)!==skill.lastIssue){
+  skill.lastIssue=receipt.observedAt??receipt.at;
   for(const lead of leads){
-   const targetAt=receipt.at+lead*stormMinute,b=receipt.buckets.filter(b=>Math.abs(b.at-targetAt)<=3*stormMinute).sort((a,b)=>Math.abs(a.at-targetAt)-Math.abs(b.at-targetAt))[0];
-   if(b)skill.pending.push({lead,issued:receipt.at,target:b.at,state:b.state});
+   const targetAt=(receipt.observedAt??receipt.at)+lead*stormMinute,b=receipt.buckets.filter(b=>Math.abs(b.at-targetAt)<=3*stormMinute).sort((a,b)=>Math.abs(a.at-targetAt)-Math.abs(b.at-targetAt))[0];
+   if(b)skill.pending.push({lead,issued:receipt.observedAt??receipt.at,target:b.at,state:b.state});
   }
  }
  skill.pending=skill.pending.slice(-150);
 }
 function stormLocalSkillMarkup(skill){
  const rows=Object.entries(skill.stats||{});
- return '<details><summary>Radar prediction accuracy · this open session</summary>'+(rows.length?'<div class="storm-matrix-scroll"><table class="storm-matrix"><thead><tr><th>Lead</th><th>Correct / matched</th><th>False-dry / dry guesses</th><th>Abstained / missed</th></tr></thead><tbody>'+rows.sort((a,b)=>Number(a[0])-Number(b[0])).map(([lead,r])=>'<tr><th>'+lead+'m</th><td>'+r.correct+' / '+r.matched+'</td><td>'+r.falseDry+' / '+r.predictedDry+'</td><td>'+r.abstained+' / '+r.missing+'</td></tr>').join('')+'</tbody></table></div>':'<p>Waiting for later radar frames to verify earlier predictions.</p>')+'<small>Echo agreement is not rain-gauge accuracy. Mixed, unknown and missing samples are not scored. Point and scores clear when you change location or close the page.</small></details>';
+ return '<details><summary>Radar prediction accuracy · this open session</summary>'+(rows.length?'<div class="storm-matrix-scroll"><table class="storm-matrix"><thead><tr><th>Lead</th><th>Correct / matched</th><th>False low-echo / predicted low-echo</th><th>Abstained / missed</th></tr></thead><tbody>'+rows.sort((a,b)=>Number(a[0])-Number(b[0])).map(([lead,r])=>'<tr><th>'+lead+'m</th><td>'+r.correct+' / '+r.matched+'</td><td>'+r.falseDry+' / '+r.predictedDry+'</td><td>'+r.abstained+' / '+r.missing+'</td></tr>').join('')+'</tbody></table></div>':'<p>Waiting for later radar frames to verify earlier predictions.</p>')+'<small>Echo agreement is not rain-gauge accuracy. Mixed, unknown and missing samples are not scored. Point and scores clear when you change location or close the page.</small></details>';
 }
 
 function stormLocalOutput(message,receipt=null){
@@ -7472,23 +7495,24 @@ function stormLocalOutput(message,receipt=null){
  if(!receipt){el.textContent=message;return}
  const windows=receipt.windows.map(w=>'<li><strong>'+esc(dateTime(w.start))+' – '+esc(dateTime(w.end))+'</strong> · '+w.minutes+' min candidate</li>').join('');
  const timeline=receipt.buckets.map(b=>'<span aria-label="'+esc(dateTime(b.at)+' '+b.state)+'" title="'+esc(dateTime(b.at)+' '+b.state)+'" class="storm-bar '+b.state+'"></span>').join('');
- el.innerHTML='<div class="storm-strip" role="img" aria-label="Projected radar echo in five-minute intervals">'+timeline+'</div><p><small>Blue: echo · amber: mixed · green: no projected echo · gray: unknown</small></p>'+
+ el.innerHTML='<div class="storm-strip" role="img" aria-label="Projected radar echo in five-minute intervals">'+timeline+'</div><p><small>Blue: echo · amber: mixed · green: projected below-threshold or no identified echo · gray: unknown</small></p>'+
  (windows?'<h3>Possible rain breaks</h3><ul>'+windows+'</ul>':'<strong>No 15-minute projected echo-free window found.</strong>')+
- '<p class="more">Indexed radar observed '+esc(dateTime(receipt.at))+' · three-frame motion agreement '+Math.round(receipt.motion.agreement*100)+'% (image overlap, not forecast probability). Beyond 90 min is experimental and increasingly uncertain. Refresh before acting. Drizzle, new cells and changing motion can invalidate a break.</p>'+stormLocalSkillMarkup(stormPointState.skill);
+ '<p class="more">'+(receipt.source==='indexed'?'IEM indexed fallback archive frame ':'NOAA raw radar scan ')+esc(dateTime(receipt.observedAt??receipt.at))+' · three-frame motion agreement '+Math.round(receipt.motion.agreement*100)+'% (image overlap, not forecast probability). Beyond 90 min is experimental and increasingly uncertain. Refresh before acting. '+(receipt.source==='indexed'?'Indexed zero and missing pixels are unknown.':'Low echo can include quality-controlled no-return pixels; RQI under 0.5 is withheld.')+' Drizzle, new cells and changing motion can invalidate a break.</p>'+stormLocalSkillMarkup(stormPointState.skill);
 }
 async function stormLocalCheck(){
  if(stormPointState.busy||!stormPointState.point)return;
  const point=stormPointState.point,id=++stormPointState.request;stormPointState.busy=true;stormPointState.receipt=null;
- stormLocalOutput('Checking three recent indexed radar archive frames…');
+ stormLocalOutput('Checking three recent NOAA radar scans and coverage-quality fields…');
  try{
   const now=Date.now(),at=Math.floor((now-8*stormMinute)/(2*stormMinute))*2*stormMinute,bounds=stormTileBounds(point);
-  const reads=await Promise.allSettled([at-20*stormMinute,at-10*stormMinute,at].map(t=>stormReadRaster(t,bounds)));
+  const {source,rawReceived,frames}=await stormReadFrameSet(at,bounds);
   if(id!==stormPointState.request)return;
-  const frames=reads.filter(r=>r.status==='fulfilled').map(r=>r.value);
-  if(frames.length!==3){stormLocalOutput('Radar archive incomplete: '+frames.length+'/3 exact frames received. No reliable projection; do not assume a dry window.');return}
+  if(frames.length!==3){stormLocalOutput((source==='indexed'?'IEM indexed fallback; NOAA '+rawReceived+'/3. ':'NOAA raw; ')+'Radar archive incomplete: '+frames.length+'/3 exact frames received. No reliable projection; do not assume a dry window.');return}
   const receipt=stormProject(frames,bounds.width,bounds.height,bounds.point,Date.now());
+  if(stormPointState.skill.source!==source)stormPointState.skill={source,pending:[],stats:{},lastIssue:null};
+  if(receipt)receipt.source=source;
   stormLocalSkillUpdate(stormPointState.skill,frames,bounds.width,bounds.height,bounds.point,receipt);
-  if(!receipt){const fraction=Math.round(frames.reduce((n,f)=>n+f.unknown,0)/(3*bounds.width*bounds.height)*100);stormLocalOutput('No reliable radar projection. '+fraction+'% of sampled pixels across the three frames have unknown coverage. Motion or recent coverage could not be verified. Do not assume a dry window.');return}
+  if(!receipt){const fraction=Math.round(frames.reduce((n,f)=>n+f.unknown,0)/(3*bounds.width*bounds.height)*100);stormLocalOutput((source==='indexed'?'IEM indexed fallback; NOAA '+rawReceived+'/3. ':'NOAA raw radar + quality. ')+'No reliable radar projection. '+fraction+'% of sampled pixels across the three frames have unknown coverage. Motion or recent coverage could not be verified. Do not assume a dry window.');return}
   stormPointState.receipt=receipt;stormLocalOutput('',receipt);
  }catch{if(id===stormPointState.request)stormLocalOutput('No reliable radar projection available. Coverage may be missing, old, or changing too quickly. Transparent radar is not proof of a dry window.')}
  finally{if(id===stormPointState.request)stormPointState.busy=false}
@@ -7929,7 +7953,11 @@ function stormRadarMotion(frames,w,h,now){
  if(frames.length!==3||now-frames[2].at>12*stormMinute||frames[2].at>now+stormMinute)return null;
  const [a,b,c]=frames;if(b.at-a.at!==10*stormMinute||c.at-b.at!==10*stormMinute)return null;
  const u=stormMotion(a.mask,b.mask,w,h),v=stormMotion(b.mask,c.mask,w,h);
- if(!u||!v||Math.hypot(u.dx-v.dx,u.dy-v.dy)>6)return null;
+ if(!u||!v)return null;
+ const actual=frames.map(f=>f.observedAt??f.at),d1=actual[1]-actual[0],d2=actual[2]-actual[1];
+ if(actual.some((t,i)=>!Number.isFinite(t)||t<frames[i].at||t>=frames[i].at+120000)||Math.abs(d1-10*stormMinute)>=120000||Math.abs(d2-10*stormMinute)>=120000||actual[2]>now+stormMinute)return null;
+ u.dx*=10*stormMinute/d1;u.dy*=10*stormMinute/d1;v.dx*=10*stormMinute/d2;v.dy*=10*stormMinute/d2;
+ if(Math.hypot(u.dx-v.dx,u.dy-v.dy)>6)return null;
  return {dx:(u.dx+v.dx)/2,dy:(u.dy+v.dy)/2,disagreement:Math.hypot(u.dx-v.dx,u.dy-v.dy),agreement:Math.min(u.score,v.score)};
 }
 function stormRadarAt(radar,px,at){
@@ -7955,17 +7983,16 @@ function stormRadarDrive(radar,route,direction,trip){
 async function stormTripRadarLoad(){
  const result=tsq('#stormTripRadarResult');if(!result||stormTripState.radarBusy)return;
  const route=stormTripState.timing?.route||stormSelection().route,id=stormTripState.request;if(!route)return;
- stormTripState.radarBusy=true;result.textContent='Checking three recent indexed radar archive frames…';
+ stormTripState.radarBusy=true;result.textContent='Checking three recent NOAA radar scans and coverage-quality fields…';
  try{
   const now=Date.now(),at=Math.floor((now-8*stormMinute)/(2*stormMinute))*2*stormMinute,mid=stormRoutePixel(route,'east',.5),bounds=stormTileBounds(mid);
-  const reads=await Promise.allSettled([at-20*stormMinute,at-10*stormMinute,at].map(t=>stormReadRaster(t,bounds)));
+  const {source,rawReceived,frames}=await stormReadFrameSet(at,bounds);
   if(id!==stormTripState.request)return;
-  const frames=reads.filter(r=>r.status==='fulfilled').map(r=>r.value);
-  if(frames.length!==3)throw Error('Radar archive incomplete: '+frames.length+'/3 exact frames received.');
+  if(frames.length!==3)throw Error('Radar archive incomplete: '+(source==='indexed'?'IEM indexed fallback; NOAA '+rawReceived+'/3; ':'NOAA raw; ')+frames.length+'/3 exact frames received.');
   const motion=stormRadarMotion(frames,bounds.width,bounds.height,Date.now());
-  if(!motion){const missing=Math.round(frames.reduce((n,f)=>n+f.unknown,0)/(3*bounds.width*bounds.height)*100);throw Error('Motion not verified; '+missing+'% of sampled pixels have unknown coverage.');}
+  if(!motion){const missing=Math.round(frames.reduce((n,f)=>n+f.unknown,0)/(3*bounds.width*bounds.height)*100);throw Error('Motion not verified; '+(source==='indexed'?'IEM indexed fallback; NOAA '+rawReceived+'/3; ':'NOAA raw + quality; ')+missing+'% of sampled pixels have unknown coverage.');}
   if(id!==stormTripState.request)return;
-  stormTripState.radar={at,bounds,mask:frames[2].mask,motion};stormTripState.radarOffset=0;stormTripDrawRadar();
+  stormTripState.radar={at:frames[2].observedAt??at,bounds,mask:frames[2].mask,motion,source};stormTripState.radarOffset=0;stormTripDrawRadar();
  }catch(error){if(id===stormTripState.request){stormTripState.radar=null;const el=tsq('#stormTripRadarResult');if(el)el.textContent='Reliable radar motion unavailable. '+(/^(Radar archive incomplete:|Motion not verified;)/.test(error?.message||'')?error.message+' ':'')+'No radar crossing estimate; use forecast comparison only.'}}
  finally{if(id===stormTripState.request)stormTripState.radarBusy=false}
 }
@@ -7974,7 +8001,7 @@ function stormTripDrawRadar(){
  if(!el||!radar||!trip||!route)return;
  if(Date.now()-radar.at>12*stormMinute){el.textContent='Radar is stale. Load fresh frames before reviewing a crossing.';return}
  const drive=stormRadarDrive(radar,route,direction,trip),summit=trip.rows.find(p=>['Donner Summit','Echo Summit'].includes(p.name)),combined=drive.exit&&summit&&drive.exit<=summit.at&&trip.passTiming.kind==='before'?'Projected exit precedes pass ETA; modeled wintry onset is later. Verify warnings, restrictions, and timing before travel.':drive.exit?'Projected echo exit is not enough to establish a before-snow crossing.':'Radar does not establish a crossing.';
- el.innerHTML='<p><strong>'+esc(drive.exit?'Possible projected echo exit · '+stormShort(drive.exit):drive.rows.length?'No sustained radar exit confirmed within projection':'Departure outside radar projection')+'</strong></p><p class="more">'+esc(combined)+' '+(drive.rows.length?'Radar examines approximately '+stormMin((drive.rows.at(-1).at-drive.rows[0].at)/stormMinute)+' of selected drive; '+drive.rows.filter(r=>r.state==='unknown').length+'/'+drive.rows.length+' samples have unknown coverage.':'')+'</p><canvas id="stormTripCanvas" width="768" height="768" aria-label="Schematic route with radar echo and approximate vehicle position"></canvas><div class="storm-radar-controls"><button type="button" class="btn light" id="stormTripPlay">Play</button><label>Projection time <input id="stormTripSlider" type="range" min="0" max="120" step="5" value="'+stormTripState.radarOffset+'"></label><strong id="stormTripRadarTime"></strong></div><div class="storm-legend"><span><i class="phase-rain"></i>Projected echo</span><span>■ Gray: unknown coverage</span><span>■ Pale: below echo threshold</span><span>● Approx. vehicle</span></div><small>Archive frame '+esc(dateTime(radar.at))+' · motion agreement '+Math.round(radar.motion.agreement*100)+'% (image overlap). Schematic checkpoint line; projection beyond 90 min is experimental; no radar beyond 120 min, no phase or road condition from echo. Missing coverage is not a known dry window; below-threshold echo is not dry pavement.</small>';
+ el.innerHTML='<p><strong>'+esc(drive.exit?'Possible projected echo exit · '+stormShort(drive.exit):drive.rows.length?'No sustained radar exit confirmed within projection':'Departure outside radar projection')+'</strong></p><p class="more">'+esc(combined)+' '+(drive.rows.length?'Radar examines approximately '+stormMin((drive.rows.at(-1).at-drive.rows[0].at)/stormMinute)+' of selected drive; '+drive.rows.filter(r=>r.state==='unknown').length+'/'+drive.rows.length+' samples have unknown coverage.':'')+'</p><canvas id="stormTripCanvas" width="768" height="768" aria-label="Schematic route with radar echo and approximate vehicle position"></canvas><div class="storm-radar-controls"><button type="button" class="btn light" id="stormTripPlay">Play</button><label>Projection time <input id="stormTripSlider" type="range" min="0" max="120" step="5" value="'+stormTripState.radarOffset+'"></label><strong id="stormTripRadarTime"></strong></div><div class="storm-legend"><span><i class="phase-rain"></i>Projected echo</span><span>■ Gray: unknown coverage</span><span>■ Pale: below echo threshold</span><span>● Approx. vehicle</span></div><small>'+(radar.source==='indexed'?'IEM indexed fallback archive frame ':'NOAA radar scan ')+esc(dateTime(radar.at))+' · motion agreement '+Math.round(radar.motion.agreement*100)+'% (image overlap). Schematic checkpoint line; projection beyond 90 min is experimental; no radar beyond 120 min, no phase or road condition from echo. '+(radar.source==='indexed'?'Indexed zero and missing coverage are withheld.':'Missing coverage or RQI under 0.5 is withheld.')+' Below-threshold or quality-controlled no-return is not dry pavement.</small>';
  const canvas=tsq('#stormTripCanvas'),slider=tsq('#stormTripSlider');if(!canvas||!slider||!canvas.getContext)return;
  const ctx=canvas.getContext('2d'),base=document.createElement('canvas');base.width=radar.bounds.width;base.height=radar.bounds.height;
  const bctx=base.getContext('2d'),image=bctx.createImageData(base.width,base.height);
@@ -8143,11 +8170,14 @@ async function stormLoadAccuracy(){
   '<h3>Central Vallejo radar verification</h3>'+
   (d.radarHealth?'<p>'+esc(d.radarHealth.state.replace(/-/g,' ')+(d.radarHealth.checked?' · checked '+dateTime(d.radarHealth.checked):'')+(d.radarHealth.frame?' · frame '+dateTime(d.radarHealth.frame):''))+'</p>':'')+
   (d.radarHealth?.tileCheck&&Array.isArray(d.radarHealth.tileCheck.frames)?'<details><summary>Radar source tile checks · '+esc(d.radarHealth.tileCheck.completeFrames+' / '+d.radarHealth.tileCheck.requestedFrames+' complete frames')+'</summary><p>Source frame '+esc(dateTime(d.radarHealth.tileCheck.metadataAt))+'. A missing tile prevents an echo-free prediction.</p>'+d.radarHealth.tileCheck.frames.map(f=>'<p><b>'+esc(dateTime(f.at)+' · '+f.state.replace(/-/g,' '))+'</b><br><small>'+esc(f.tiles.map(t=>'Tile '+t.x+'/'+t.y+' '+t.state.replace(/-/g,' ')+(t.httpStatus?' HTTP '+t.httpStatus:'')+(t.initialHttpStatus?' · initial HTTP '+t.initialHttpStatus+(t.recovered?', retry recovered':', retry failed'):'')).join(' · '))+'</small></p>').join('')+'</details>':'')+
+  (d.radarHealth?.rawCheck&&Array.isArray(d.radarHealth.rawCheck.frames)?'<details><summary>NOAA raw radar + quality · '+esc(d.radarHealth.rawCheck.completeFrames+' / '+d.radarHealth.rawCheck.requestedFrames+' complete frames')+'</summary><p>Exact nominal archive slots with actual scan seconds. Low radar-quality (under 0.5), no coverage and unsupported values are unknown. No identified return is not proof of dry weather. Echo threshold: 11 dBZ.</p>'+d.radarHealth.rawCheck.frames.map(f=>'<p><b>'+esc(dateTime(f.at)+' · '+f.state.replace(/-/g,' '))+'</b><br><small>'+esc((f.observedAt?'Scan '+dateTime(f.observedAt)+' · quality '+dateTime(f.qualityAt)+' · ':'')+Object.entries(f.files||{}).map(([k,v])=>k+' '+v.state.replace(/-/g,' ')+(v.httpStatus?' HTTP '+v.httpStatus:'')).join(' · ')+(f.counts?' · '+f.counts.unknown+' unknown / '+(f.counts.unknown+f.counts.echo+f.counts.belowThreshold)+' pixels':''))+'</small></p>').join('')+'</details>':'')+
+  (d.radarHealth?.rawFallbackCheck?'<p>NOAA raw feed temporarily unavailable; using the separate conservative IEM indexed archive. NOAA raw scores are not updated from fallback frames.</p>':'')+
   (d.radarHealth?.nativeCheck&&Array.isArray(d.radarHealth.nativeCheck.frames)?'<details><summary>Indexed radar archive · '+esc(d.radarHealth.nativeCheck.completeFrames+' / '+d.radarHealth.nativeCheck.requestedFrames+' complete frames')+'</summary><p>Source frame '+esc(dateTime(d.radarHealth.nativeCheck.referenceFrameAt??d.radarHealth.nativeCheck.metadataAt))+(d.radarHealth.nativeCheck.selection==='fixed-lag-archive'?' · fixed archive time, '+Math.round(d.radarHealth.nativeCheck.lagMinutes)+' min before check (not necessarily latest)':'')+'. Zero and missing pixels are unknown, not dry. Echo threshold: 11 dBZ.</p>'+d.radarHealth.nativeCheck.frames.map(f=>'<p><b>'+esc(dateTime(f.at)+' · '+f.state.replace(/-/g,' '))+'</b><br><small>'+esc(Object.entries(f.files||{}).map(([k,v])=>k+' '+v.state.replace(/-/g,' ')+(v.httpStatus?' HTTP '+v.httpStatus:'')+(v.endpoint?' · '+(v.endpoint==='iem-reliability'?'IEM reliability archive':'IEM canonical archive'):'')+(v.attempts?.length>1?' · retry after '+v.attempts[0].state.replace(/-/g,' ')+(v.attempts[0].httpStatus?' HTTP '+v.attempts[0].httpStatus:''):'')).join(' · ')+(f.counts?' · '+f.counts.unknown+' unknown / '+(f.counts.unknown+f.counts.echo+f.counts.belowThreshold)+' pixels':''))+'</small></p>').join('')+'</details>':'')+
   (Array.isArray(d.radar)&&d.radar.length?'<div class="storm-matrix-scroll"><table class="storm-matrix"><thead><tr><th>Lead</th><th>Matched / captured</th><th>Correct</th><th>False low-echo / predicted low-echo</th><th>Pending</th><th>Abstained / missing</th></tr></thead><tbody>'+d.radar.map(x=>'<tr><th>'+esc(x.lead+' min')+'</th><td>'+esc(x.matched+' / '+x.captured)+'</td><td>'+esc(String(x.correct))+'</td><td>'+esc(x.false_dry+' / '+x.predicted_dry)+'</td><td>'+esc(String(x.pending??'—'))+'</td><td>'+esc(x.abstained+' / '+x.missing)+'</td></tr>').join('')+'</tbody></table></div>':'<p>No public radar verification records yet.</p>')+
-  (Array.isArray(d.radarLegacy)&&d.radarLegacy.length?'<details><summary>Previous rendered-tile radar records</summary><p>Historical records use a different coverage rule and are not pooled with the indexed-raster scores.</p>'+d.radarLegacy.map(x=>'<p>'+esc(x.lead+' min · '+x.matched+' matched / '+x.captured+' captured · '+x.abstained+' abstained')+'</p>').join('')+'</details>':'')+
+  (Array.isArray(d.radarLegacy)&&d.radarLegacy.length?'<details><summary>Previous rendered-tile radar records</summary><p>Historical records use a different coverage rule and are not pooled with current scores.</p>'+d.radarLegacy.map(x=>'<p>'+esc(x.lead+' min · '+x.matched+' matched / '+x.captured+' captured · '+x.abstained+' abstained')+'</p>').join('')+'</details>':'')+
+  (Array.isArray(d.radarIndexedLegacy)&&d.radarIndexedLegacy.length?'<details><summary>Previous IEM indexed radar records</summary><p>Coverage rules differ from the current NOAA raw + quality source; scores are not pooled.</p>'+d.radarIndexedLegacy.map(x=>'<p>'+esc(x.lead+' min · '+x.matched+' matched / '+x.captured+' captured · '+x.abstained+' abstained')+'</p>').join('')+'</details>':'')+
   (Array.isArray(d.radarNativeLegacy)&&d.radarNativeLegacy.length?'<details><summary>Previous indexed radar records · unvalidated outcome rule</summary><p>These historical scores are not counted in current scores because unknown target pixels may have affected the outcome classification.</p>'+d.radarNativeLegacy.map(x=>'<p>'+esc(x.lead+' min · '+x.matched+' previously matched / '+x.captured+' captured · '+x.abstained+' abstained')+'</p>').join('')+'</details>':'')+
-  '<p class="more">Indexed radar scores use the corrected coverage-aware outcome rule; earlier scores remain separate. No-motion or unknown coverage estimates are counted as abstentions. Echo-free is not the same as rain-free; the 120-minute horizon is experimental.</p>'+
+  '<p class="more">NOAA raw radar scores with quality filtering are separate from previous indexed radar scores. No-motion or unknown coverage estimates are counted as abstentions. Echo-free is not the same as rain-free; the 120-minute horizon is experimental.</p>'+
   '<p class="more">Brier measures probability error (0 is perfect). MAE is mean absolute amount error; positive bias means overprediction. Wet = at least 0.01 in water equivalent. Forecasts are frozen before validity; gauge matches within 10 km, 300 ft and 10 minutes of hour end. Unreported, trace or questionable values are excluded, not treated as zero. When NWS lacks a usable measurement, an explicit numeric Iowa State airport archive amount may be used only with the identical NOAA routine METAR; these are two distributions of the same airfield instrument. Later NWS disagreements withdraw the score. Small samples are not calibrated probabilities.</p>';
  }catch{el.textContent='Accuracy data unavailable. No accuracy score can be verified.'}
 }
