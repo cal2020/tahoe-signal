@@ -74,3 +74,25 @@ test('six fresh source rows are independently discoverable without a combined su
  const panel=html(app,'sourceFreshness');
  for(const area of ['Kirkwood','Heavenly','Northstar','Alpine Meadows','Palisades Olympic Valley','Mt. Rose'])assert.ok(panel.includes(area+' · lift report'));
 });
+test('history filters isolate Nevada I-580, California SR-28 and valley CHP from other corridors',async()=>{
+ const app=page({now});await app.settle();
+ const create=(road,source,report)=>({id:'event-'+road,kind:'change',road,time:now,old_status:'clear',new_status:'closure',old_report:'Prior report',report,source});
+ const events=[
+  create('nv:I-580','https://www.nvroads.com/','I-580 independent closure'),
+  create('nv:I-80','https://www.nvroads.com/','Nevada I-80 independent closure'),
+  create('28','https://roads.dot.ca.gov/?roadnumber=28','SR-28 independent closure'),
+  create('return:80','https://m.chp.ca.gov/','Valley I-80 independent closure'),
+  create('return:50','https://m.chp.ca.gov/','Valley US-50 independent closure'),
+ ];
+ app.run('state.archive={events:'+JSON.stringify(events)+'};state.historyAvailable=true;state.roadArchiveAvailable=true;state.archiveLoading=false;state.serverEvents=state.archive.events.map(normaliseEvent)');
+ for(const e of events){
+  app.run('state.historyFilter='+JSON.stringify(e.road)+';renderHistory()');
+  const body=html(app,'historyEvents');
+  assert.ok(body.includes(e.report),body);
+  for(const other of events.filter(o=>o.road!==e.road))assert.ok(!body.includes(other.report),body);
+ }
+ app.run("state.historyFilter='nv:I-580';renderHistory()");
+ assert.match(app.elements.get('coverageHint').textContent,/Nevada 511 background road-change archive/);
+ app.run("state.historyFilter='return:80';renderHistory()");
+ assert.match(app.elements.get('coverageHint').textContent,/Valley corridor CHP incident changes/);
+});
