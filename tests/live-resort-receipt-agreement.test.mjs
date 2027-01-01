@@ -22,3 +22,24 @@ test('matching raw weather-risk labels are not a conflict yet remain distinct fr
  m.reports[1].lifts[0].rawStatus='Other';assert.equal(compare(l,m).state,'status-disagreement');
  m.reports[1].lifts[0]={...row('2','Open'),rawStatus:'Anticipated Weather Impact'};assert.equal(compare(l,m).state,'status-disagreement');
 });
+
+import {checkLiveResortReceipts} from '../scripts/live-resort-receipt-agreement.mjs';
+test('legacy/modern receipt audit checks both build boundaries and cannot certify mixed source releases',async()=>{
+ const l=structuredClone(legacy),m=structuredClone(modern);
+ for(const id of ['heavenly','kirkwood','northstar']){
+  l.resorts.push({id,lifts:{issuedAt,lifts:[row(id)]},liftObservedAt:observedAt,liftStale:false});m.reports.push({id,issuedAt,observedAt,lifts:[row(id)]});
+ }
+ for(const last of ['012345abcdef','abcdef012345',null]){
+  let reads=0;
+  const f=async u=>{
+   const p=new URL(u).pathname;
+   if(p==='/api/version'){const build=reads++===0?'012345abcdef':last;return build?Response.json({build}):new Response('',{status:503});}
+   if(p==='/api/monitor/resorts')return Response.json(l);
+   if(p==='/api/lift-terrain')return Response.json(m);
+   if(p==='/api/monitor/latest')return Response.json({lastRun:{}});
+   throw Error('unexpected request');
+  };
+  const result=await checkLiveResortReceipts('https://ridgepop.invalid',f);
+  assert.equal(result.matched,4);assert.equal(result.total,4);assert.equal(result.buildAfter,last);assert.equal(result.buildStable,last==='012345abcdef');assert.equal(result.status,last==='012345abcdef'?'resort-receipt-agreement-verified':'resort-receipt-build-unverified');
+ }
+});

@@ -27,9 +27,9 @@ jobs:
       - run: npm run validate
       - name: Verify Ridgepop public and platform release parity and legacy redirect
         if: github.event_name != 'pull_request'
-        run: node scripts/live-release-agreement.mjs ${{ inputs.require_deployed_build && '--require-build' || '' }}
+        run: node scripts/live-release-agreement.mjs ${{ (github.event_name == 'push' || inputs.require_deployed_build) && '--require-build' || '' }}
       - name: Verify accepted live-report scope and disclose storage outage
-        if: github.event_name != 'pull_request'
+        if: ${{ always() && github.event_name != 'pull_request' }}
         run: node scripts/check-live.mjs
       - name: Verify expanded Storm Watch source receipt coverage
         if: ${{ always() && github.event_name != 'pull_request' }}
@@ -85,6 +85,27 @@ jobs:
       - name: Read explicit public NDOT NDEX incident export (no segment coverage claim)
         if: ${{ always() && github.event_name != 'pull_request' }}
         run: node scripts/check-ndex-public-interface.mjs
+      - name: Independently verify sampled frozen storm predictions and gauge receipts; server push poll only
+        if: ${{ always() && github.event_name != 'pull_request' }}
+        run: node scripts/live-storm-verification.mjs --compact --require-reproduced-sample ${{ (github.event_name == 'push' || inputs.require_deployed_build) && '--require-build' || '' }}
+      - name: Independently compare scheduled radar bytes and masks (not measured rain or forecast skill)
+        if: ${{ always() && github.event_name != 'pull_request' }}
+        run: node scripts/live-scheduled-radar-agreement.mjs
+      - name: Independently compare original archived regional warning receipts
+        if: ${{ always() && github.event_name != 'pull_request' }}
+        run: node scripts/live-original-warning-agreement.mjs
+      - name: Compare legacy and current named resort operation receipts and issues
+        if: ${{ always() && github.event_name != 'pull_request' }}
+        run: node scripts/live-resort-receipt-agreement.mjs --require-complete
+      - name: Independently compare bounded Washoe County snowplow GPS listing
+        if: ${{ always() && github.event_name != 'pull_request' }}
+        run: node scripts/live-local-plow-agreement.mjs
+      - name: Independently compare Carson City municipal road-work schedules
+        if: ${{ always() && github.event_name != 'pull_request' }}
+        run: node scripts/live-municipal-work-agreement.mjs
+      - name: Independently compare Reno municipal road-work schedules
+        if: ${{ always() && github.event_name != 'pull_request' }}
+        run: node scripts/live-municipal-work-agreement.mjs --reno
       - name: Inspect NOAA public MADIS RWIS schema and guest read interface (research only)
         if: ${{ always() && github.event_name == 'pull_request' && github.head_ref == 'audit/madis-public-rwis-probe' }}
         run: node scripts/check-madis-public-rwis.mjs
@@ -95,5 +116,5 @@ jobs:
         if: ${{ always() && github.event_name == 'pull_request' && github.head_ref == 'audit/ndot-rwis-public-history' }}
         run: node scripts/check-ndot-rwis-public-history.mjs --station-probe
       - name: Recheck exact production build after independent live audits
-        if: ${{ always() && github.event_name == 'workflow_dispatch' && inputs.require_deployed_build }}
-        run: node scripts/live-release-agreement.mjs --require-build
+        if: ${{ always() && github.event_name != 'pull_request' }}
+        run: node scripts/live-release-agreement.mjs ${{ (github.event_name == 'push' || inputs.require_deployed_build) && '--require-build' || '' }}
