@@ -242,14 +242,23 @@ async function scoreStormStation(db,station,read,now,readAlternateText){
    }
   }
  }
- if(pending.length)await db.prepare("INSERT INTO storm_gauge_check(station,checked,state,matched) VALUES(?,?,?,?) ON CONFLICT(station) DO UPDATE SET checked=excluded.checked,state=excluded.state,matched=excluded.matched WHERE excluded.checked>=storm_gauge_check.checked").bind(station,now,state,matched).run();
+ // A matched-only reconciliation consumes the same scheduled budget and
+ // must advance the station check clock even when no new score is added.
+ // A complete listing can establish a correction; it cannot make a missing
+ // prior observation a new positive match.
+ if(!pending.length&&rechecking.length&&state==='no-usable-observation')state=primaryDisputed?'prior-observation-disputed':'prior-observation-check-complete';
+ if(all.length)await db.prepare("INSERT INTO storm_gauge_check(station,checked,state,matched) VALUES(?,?,?,?) ON CONFLICT(station) DO UPDATE SET checked=excluded.checked,state=excluded.state,matched=excluded.matched WHERE excluded.checked>=storm_gauge_check.checked").bind(station,now,state,matched).run();
  return {state,station,matched,due:pending.length,alternateState,alternateMatched,primaryCorroborated,primaryDisputed,...(focusedRecheck?{focusedRecheck}:{})};
 }
 export async function verifyDueStormForecastSkill(db,read,now=Date.now(),readAlternateText){
  if(!db)return {state:'unavailable'};await skillSchema(db);
- // At most one extra station per scheduled cycle, with fair retries. Alternate
- // distribution is only queried on this independent due pass, not every capture.
- const due=await db.prepare("SELECT s.station FROM storm_forecast_skill s LEFT JOIN storm_gauge_check c ON c.station=s.station WHERE s.state='pending' AND s.valid_end<=? AND s.valid_end>=? AND (c.checked IS NULL OR c.checked<=?) GROUP BY s.station ORDER BY COALESCE(MAX(c.checked),0),MIN(s.valid_end),s.station LIMIT 1").bind(now-10*60000,now-48*skillHour,now-12*60000).first();
+ // At most one extra station per scheduled cycle, with fair retries. Recent
+ // scored observations need the same correction check even when the station
+ // has no due pending forecast; otherwise a trace/revised amount can stay
+ // in the score until the next forecast capture. Preserve the 12-minute
+ // station check floor, 48-hour window, and one-station budget.
+ // Alternate distribution is still only queried for due pending candidates.
+ const due=await db.prepare("SELECT s.station FROM storm_forecast_skill s LEFT JOIN storm_gauge_check c ON c.station=s.station LEFT JOIN storm_gauge_receipt r ON r.station=s.station AND r.valid_start=s.valid_start AND r.lead=s.lead WHERE (s.state='pending' OR (s.state='matched' AND (r.primary_state IS NULL OR r.primary_state='agrees'))) AND s.valid_end<=? AND s.valid_end>=? AND (c.checked IS NULL OR c.checked<=?) GROUP BY s.station ORDER BY COALESCE(MAX(c.checked),0),MIN(s.valid_end),s.station LIMIT 1").bind(now-10*60000,now-48*skillHour,now-12*60000).first();
  await db.prepare("UPDATE storm_forecast_skill SET state='missing' WHERE state='pending' AND valid_end<?").bind(now-48*skillHour).run();
  return due?scoreStormStation(db,due.station,read,now,readAlternateText):{state:'not-due'};
 }
