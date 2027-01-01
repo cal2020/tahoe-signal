@@ -47,7 +47,9 @@ export async function compareScheduledNativeRadar(health,{fetcher=fetch,now=Date
  const out={scope,checkedAt:new Date(now).toISOString(),health,rows:[],matched:0,total:0,failedAtCapture:0,unavailable:0};
  const fail=state=>({...out,status:state});
  if(!c||!Array.isArray(c.frames)||!c.frames.length)return fail('no-scheduled-native-receipt');
- if(c.source!=='iem-indexed-mrms'||c.thresholdDbz!==11||c.zeroIsUnknown!==true||c.requestedFrames!==3||c.frames.length>3||!Number.isSafeInteger(c.metadataAt)||c.metadataAt%120000||c.frames.some((f,i)=>f.at!==c.metadataAt-(2-i)*600000))return fail('invalid-scheduled-native-receipt');
+ const reference=c.selection==='fixed-lag-archive'?c.referenceFrameAt:c.metadataAt;
+ if(c.selection==='fixed-lag-archive'&&(!Number.isSafeInteger(c.requestedAt)||reference!==Math.floor((c.requestedAt-480000)/120000)*120000||c.lagMinutes!==(c.requestedAt-reference)/60000||health.checked!==c.requestedAt))return fail('invalid-scheduled-native-receipt');
+ if(c.source!=='iem-indexed-mrms'||c.thresholdDbz!==11||c.zeroIsUnknown!==true||c.requestedFrames!==3||c.frames.length>3||!Number.isSafeInteger(reference)||reference%120000||c.frames.some((f,i)=>f.at!==reference-(2-i)*600000))return fail('invalid-scheduled-native-receipt');
  let denied=false;
  for(const frame of c.frames){
   if(frame.state!=='complete'){out.failedAtCapture++;continue}
@@ -78,7 +80,7 @@ export async function compareScheduledNativeRadar(health,{fetcher=fetch,now=Date
 export async function checkLiveScheduledRadar({origin='https://ridgepop.com',fetcher=fetch,now=Date.now()}={}){
  const read=async path=>{const r=await fetcher(origin+path,{cache:'no-store',signal:AbortSignal.timeout(15000)});if(!r.ok)throw Error('HTTP '+r.status);return r.json()};
  const [version,accuracy]=await Promise.all([read('/api/version'),read('/api/storm-accuracy')]);
- return {build:version.build,...await (accuracy.radarHealth?.nativeCheck?compareScheduledNativeRadar:compareScheduledRadarTiles)(accuracy.radarHealth,{fetcher,now})};
+ return {build:version.build,...await (accuracy.radarHealth?.nativeCheck||(!accuracy.radarHealth?.tileCheck&&Array.isArray(accuracy.radar))?compareScheduledNativeRadar:compareScheduledRadarTiles)(accuracy.radarHealth,{fetcher,now})};
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
  const r=await checkLiveScheduledRadar();console.log(JSON.stringify(r,null,2));

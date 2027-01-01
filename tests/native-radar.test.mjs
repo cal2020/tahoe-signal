@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {deflateSync} from 'node:zlib';
 import {nativeRadarCRC,nativeRadarWorld,nativeRadarCell,nativeRadarArchiveTarget,decodeNativeRadarPNG,readNativeRadarFrame} from '../worker/native-radar.js';
-import {capturePublicRadar,readPublicRadarHealth,readPublicRadarSkill,publicRadarMotion,publicRadarProject} from '../worker/storm-radar-monitor.js';
+import {capturePublicRadar,readPublicRadarHealth,readPublicRadarSkill,publicRadarMotion,publicRadarProject,publicRadarObserved,publicRadarArchiveTime} from '../worker/storm-radar-monitor.js';
 import {compareScheduledNativeRadar} from '../scripts/live-scheduled-radar-agreement.mjs';
 import {database} from './database.mjs';
 const world='0.01\n0.00\n0.00\n-0.01\n-129.995\n54.995',now=Date.parse('2027-01-01T04:20:00Z'),at=now-4*60000;
@@ -14,7 +14,6 @@ function png(index=0){
  return Buffer.concat([Buffer.from([137,80,78,71,13,10,26,10]),chunk('IHDR',h),chunk('PLTE',palette),chunk('IDAT',deflateSync(raw)),chunk('IEND',Buffer.alloc(0))]);
 }
 const zero=png(),echo=png(100);
-const read=async()=>({meta:{product:'lcref',start_valid:new Date(at).toISOString(),end_valid:new Date(at).toISOString()}});
 const response=(u,b=zero)=>u.endsWith('.wld')?new Response(world):new Response(b,{headers:{'Content-Type':'image/png'}});
 test('native exact timestamp, world transform and zero/missing semantics',async()=>{
  assert.equal(nativeRadarArchiveTarget(at,now),'https://mesonet.agron.iastate.edu/archive/data/2027/01/01/GIS/mrms/lcref_202701010416');
@@ -31,8 +30,11 @@ test('unknown coverage cannot create matching motion or low-echo windows',()=>{
 });
 test('complete native frames retain exact receipts but unknowns abstain, with separate legacy scores',async()=>{
  const db=database(),urls=[];
- const r=await capturePublicRadar(db,read,now,async u=>{urls.push(u);return response(u)});
+ const r=await capturePublicRadar(db,now,async u=>{urls.push(u);return response(u)});
  assert.equal(r.state,'abstained');assert.equal(r.nativeCheck.completeFrames,3);assert.equal(urls.length,6);
+ assert.equal(r.nativeCheck.selection,'fixed-lag-archive');assert.equal(r.nativeCheck.referenceFrameAt,now-8*60000);assert.equal(r.nativeCheck.requestedAt,now);assert.equal(r.nativeCheck.lagMinutes,8);
+ assert.deepEqual(urls,[now-28*60000,now-18*60000,now-8*60000].flatMap(t=>['.wld','.png'].map(ext=>nativeRadarArchiveTarget(t,now)+ext)));
+
  const health=await readPublicRadarHealth(db);assert.equal(health.nativeCheck.completeFrames,3);assert.equal(health.tileCheck,undefined);
  const native=await readPublicRadarSkill(db,now,'native');assert.ok(native.length===5&&native.every(row=>row.abstained===1&&row.matched===0));
  assert.deepEqual(await readPublicRadarSkill(db,now),[]);
@@ -40,10 +42,40 @@ test('complete native frames retain exact receipts but unknowns abstain, with se
  assert.equal(match.status,'complete-scheduled-native-inputs-matched');assert.equal(match.matched,3);
  const disputed=await compareScheduledNativeRadar(health,{now,fetcher:async u=>response(u,echo)});
  assert.equal(disputed.matched,0);
+ const fabricated={...health,nativeCheck:{...health.nativeCheck,referenceFrameAt:health.nativeCheck.referenceFrameAt-120000}};
+ assert.equal((await compareScheduledNativeRadar(fabricated,{now,fetcher:()=>{throw Error('must not fetch')}})).status,'invalid-scheduled-native-receipt');
 });
 test('denials, wrong coordinates and missing native frames never request another frame or predict',async()=>{
  let urls=[];const db=database();
- const denied=await capturePublicRadar(db,read,now,async u=>{urls.push(u);return new Response('',{status:429})});
+ const denied=await capturePublicRadar(db,now,async u=>{urls.push(u);return new Response('',{status:429})});
  assert.equal(denied.state,'native-raster-unavailable');assert.equal(urls.length,1);assert.equal(denied.nativeCheck.completeFrames,0);assert.deepEqual(denied.windows,[]);
  urls=[];const bad=await readNativeRadarFrame(at,now,async u=>{urls.push(u);return new Response('0.01\n0\n0\n-0.01\n-130\n55')});assert.equal(bad.frame,null);assert.equal(urls.length,1);
+});
+
+test('fixed archive selection uses an even UTC minute and only 8–10 minute latency',()=>{
+ assert.equal(publicRadarArchiveTime(now),now-8*60000);
+ assert.equal(publicRadarArchiveTime(now+119999),now-8*60000);
+ assert.equal(publicRadarArchiveTime(now+120000),now-6*60000);
+ const midnight=Date.parse('2027-01-01T00:05:00Z');
+ assert.equal(new Date(publicRadarArchiveTime(midnight)).toISOString(),'2026-12-31T23:56:00.000Z');
+ assert.equal(publicRadarArchiveTime(NaN),null);
+});
+test('missing target pixels abstain; cannot accidentally sum to an all-echo score',()=>{
+ const m=new Uint8Array(512*512).fill(1),index=167*512+272;
+ assert.equal(publicRadarObserved({mask:m}),'echo');
+ m[index]=2;m[index+1]=0; // 2 + 0 equals 1 + 1, but clearly not all echo.
+ assert.equal(publicRadarObserved({mask:m}),'unknown');
+ m.fill(0);assert.equal(publicRadarObserved({mask:m}),'no-echo');
+ m[index]=1;assert.equal(publicRadarObserved({mask:m}),'mixed');
+ m[index]=255;assert.equal(publicRadarObserved({mask:m}),'unknown');
+ assert.equal(publicRadarObserved({mask:[]}), 'unknown');
+});
+test('legacy indexed scores are not pooled with corrected outcomes',async()=>{
+ const db=database();
+ await db.prepare("CREATE TABLE storm_radar_skill_native (issued INTEGER NOT NULL,lead INTEGER NOT NULL,target INTEGER NOT NULL,predicted TEXT NOT NULL,actual TEXT,state TEXT NOT NULL,PRIMARY KEY(issued,lead))").bind().run();
+ await db.prepare("INSERT INTO storm_radar_skill_native VALUES(?,?,?,?,?,?)").bind(now-600000,15,now+300000,'echo','echo','matched').run();
+ assert.equal((await readPublicRadarSkill(db,now,'native-v1'))[0].matched,1);
+ const r=await capturePublicRadar(db,now,async u=>response(u));assert.equal(r.state,'abstained');
+ assert.ok((await readPublicRadarSkill(db,now,'native')).every(x=>x.matched===0));
+ assert.equal((await readPublicRadarSkill(db,now,'native-v1'))[0].matched,1);
 });
