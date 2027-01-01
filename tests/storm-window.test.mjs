@@ -548,7 +548,7 @@ test('W08/W12 named route, swap, estimate and horizon persist across refresh but
  a.elements.get('stormHorizon').value='12';fire(a,'stormHorizon','change');
  a.run("stormTripState.results=[{test:'stale result'}];stormTripState.watch=true;stormTripState.radar={test:'stale radar'}");
  const stored=Object.fromEntries(a.storage),prefs=JSON.parse(stored['ts-stormTripSelection-v1']);
- assert.deepEqual(prefs,{origin:'Mt. Rose ski area',destination:'Reno',duration:55,horizon:12});
+ assert.deepEqual(prefs,{origin:'Mt. Rose ski area',destination:'Reno',duration:55,horizon:12,durationConfirmed:true});
  const b=page({now:new Date(now+5*minute).toISOString(),stored});
  assert.equal(b.elements.get('stormOrigin').value,'Mt. Rose ski area');assert.equal(b.elements.get('stormDestination').value,'Reno');
  assert.equal(b.elements.get('stormDuration').value,'55');assert.equal(b.elements.get('stormHorizon').value,'12');
@@ -558,6 +558,10 @@ test('W08/W12 named route, swap, estimate and horizon persist across refresh but
  fire(b,'stormSwap','click');const c=page({now:new Date(now+6*minute).toISOString(),stored:Object.fromEntries(b.storage)});
  assert.deepEqual(plain(c.run('stormSelection().route.names')),['Reno','South Reno','SR-431 Bulls Eye','Mt. Rose ski area']);
  assert.equal(c.elements.get('stormDuration').value,'55');
+ assert.equal(c.run('stormDurationConfirmed()'),false);
+ assert.match(c.elements.get('stormRouteResult').textContent,/Confirm the previous estimate/);
+ assert.equal(c.elements.get('stormDurationConfirm').hidden,false);
+ fire(c,'stormDurationConfirm','click');assert.equal(c.run('stormDurationConfirmed()'),true);
  c.elements.get('stormDuration').value='';fire(c,'stormDuration','input');
  const d=page({stored:Object.fromEntries(c.storage)});assert.equal(d.elements.get('stormDuration').value,'');
  assert.match(d.elements.get('stormRouteResult').textContent,/Enter a drive estimate/);
@@ -622,4 +626,57 @@ test('selected trip summary presents dated Pacific departure and arrival, unknow
  assert.match(got.second,/id="stormTripMatrixDetails" class="storm-matrix-detail" open>/);
  assert.equal(got.matrixScroll,123);assert.equal(got.selectorScroll,45);
  assert.doesNotMatch(got.first,/safe to leave|recommended departure/i);
+});
+
+test('W04/W09 default and legacy duration cannot authorize a comparison or a background watch; confirmation is direction-specific',async()=>{
+ const p=page({now:new Date(now).toISOString()});
+ const fire=(id,type)=>p.elements.get(id).handlers[type].forEach(fn=>fn());
+ assert.equal(p.elements.get('stormDuration').value,'');
+ assert.equal(p.run('stormDurationConfirmed()'),false);
+ assert.equal(p.elements.get('stormDurationConfirm').hidden,true);
+ await p.run('stormTripCheck()');
+ assert.match(p.elements.get('stormRouteResult').textContent,/enter a whole-minute drive estimate/);
+ const old={origin:'Vallejo',destination:'Tahoe City',duration:220,horizon:6};
+ const q=page({stored:{'ts-stormTripSelection-v1':JSON.stringify(old)}});
+ assert.equal(q.elements.get('stormDuration').value,'220');
+ assert.equal(q.run('stormDurationConfirmed()'),false);
+ assert.equal(q.elements.get('stormDurationConfirm').hidden,false);
+ await q.run('stormTripCheck()');
+ assert.match(q.elements.get('stormRouteResult').textContent,/Confirm the drive estimate/);
+ await q.run('stormEnableBackground()');
+ assert.equal(q.run('stormSavedWatches().length'),0);
+ q.elements.get('stormDurationConfirm').handlers.click.forEach(fn=>fn());
+ assert.equal(q.run('stormDurationConfirmed()'),true);
+ q.elements.get('stormHorizon').value='12';q.elements.get('stormHorizon').handlers.change.forEach(fn=>fn());
+ assert.equal(q.run('stormDurationConfirmed()'),true);
+ q.elements.get('stormSwap').handlers.click.forEach(fn=>fn());
+ assert.equal(q.elements.get('stormDuration').value,'220');
+ assert.equal(q.run('stormDurationConfirmed()'),false);
+ await q.run('stormTripCheck()');
+ assert.match(q.elements.get('stormRouteResult').textContent,/Confirm the drive estimate/);
+ await q.run('stormEnableBackground()');
+ assert.equal(q.run('stormSavedWatches().length'),0);
+ p.elements.get('stormDuration').value='220.5';fire('stormDuration','input');
+ assert.equal(p.run('stormDurationConfirmed()'),false);
+ p.elements.get('stormDuration').value='65';fire('stormDuration','input');
+ assert.equal(p.run('stormDurationConfirmed()'),true);
+ assert.equal(p.elements.get('stormDurationConfirm').hidden,true);
+});
+
+test('W04/W09 phase labels conserve rounded total and retain travel order at tied westbound ETAs',()=>{
+ const p=page({now:new Date(now).toISOString()});
+ const result=plain(p.run(`(()=>{
+  const observed={totals:{lower:61.5,rain:115,wet:0,mixed:0,snow:43.5,unknown:0}};
+  const best={totals:{lower:205.5,rain:0,wet:0,mixed:0,snow:14.5,unknown:0}};
+  const trip=stormRouteScreen(stormRoutes.south,[],Date.now(),5,'west');
+  return {observed:stormDisplayMinutes(observed),best:stormDisplayMinutes(best),bars:stormTripBars(observed),trip,reverse:[...stormRoutes.south.names].reverse()};
+ })()`));
+ assert.deepEqual(result.observed,{lower:61,rain:115,wet:0,mixed:0,snow:44,unknown:0});
+ assert.deepEqual(result.best,{lower:205,rain:0,wet:0,mixed:0,snow:15,unknown:0});
+ assert.equal(Object.values(result.observed).reduce((a,b)=>a+b,0),220);
+ assert.equal(Object.values(result.best).reduce((a,b)=>a+b,0),220);
+ assert.match(result.bars,/Lower precip 61 min, Rain 115 min, Snow \/ ice 44 min/);
+ assert.deepEqual(result.trip.rows.map(r=>r.name),result.reverse);
+ assert.equal(new Set(result.trip.rows.map(r=>r.at)).size<result.trip.rows.length,true);
+ assert.equal(Object.values(result.trip.totals).reduce((a,b)=>a+b,0),5);
 });
