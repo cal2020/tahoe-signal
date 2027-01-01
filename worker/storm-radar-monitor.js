@@ -1,4 +1,4 @@
-import {stormRadarTileTarget} from './storm-radar.js';
+import {stormRadarTileTarget,transientRadarStatus} from './storm-radar.js';
 // Fixed public Vallejo point (not a subscriber address) and bounded 2×2
 // mosaic. Public verification runs independently of device subscriptions.
 const publicRadarMinute=60000,publicRadarPoint={x:271.865,y:167.047},publicRadarSize=512;
@@ -72,22 +72,22 @@ export async function publicRadarDecodePNG(buffer){
  }}
  return {mask,transparent:pixels.some((v,i)=>i%4===3&&v===0)};
 }
-// Retry a transient server failure at most once in a whole capture. Never
-// change the tile URL/time, retry an access denial, or construct a partial mosaic.
-const radarTransient=new Set([502,503,504]);
+// Retry each eligible tile at most once, with three retries per capture. Never
+// change the frame time/coordinates, retry an access denial, or construct a partial mosaic.
 async function publicRadarFrame(at,now,fetcher,budget){
  const mask=new Uint8Array(publicRadarSize**2);
  const tile=async i=>{
   const x=i%2,y=Math.floor(i/2),column=40+x,row=98+y;
-  const target=stormRadarTileTarget('https://ridgepop.com/api/storm-radar-tile?at='+at+'&x='+column+'&y='+row,now);
-  const details={x:column,y:row,attempts:0};
+  const tileURL='https://ridgepop.com/api/storm-radar-tile?at='+at+'&x='+column+'&y='+row;
+  const details={x:column,y:row,attempts:0,sourceEndpoint:'iem'};
   const read=async()=>{
-   details.attempts++;
+   details.attempts++;details.sourceEndpoint=details.attempts===1?'iem':'iem-reliability';
+   const target=stormRadarTileTarget(tileURL,now,details.sourceEndpoint);
    if(!target)return {state:'invalid-tile-time'};
    let r;
-   try{r=await fetcher(target,{redirect:'manual',signal:AbortSignal.timeout(12000),headers:{Accept:'image/png'}})}
+   try{r=await fetcher(target,{redirect:'manual',signal:AbortSignal.timeout(details.attempts===1?12000:4500),headers:{Accept:'image/png'}})}
    catch(e){return {state:e?.name==='TimeoutError'?'timeout':e?.name==='AbortError'?'aborted':'transport-error'}}
-   if(!r.ok)return {state:'http-error',httpStatus:r.status};
+   if(!r.ok){try{await r.body?.cancel()}catch{}return {state:'http-error',httpStatus:r.status}}
    if(!/^image\/png(?:;|$)/i.test(r.headers.get('content-type')||''))return {state:'invalid-content-type'};
    if(Number(r.headers.get('content-length')||0)>1048576)return {state:'oversized-tile'};
    try{
@@ -104,7 +104,7 @@ async function publicRadarFrame(at,now,fetcher,budget){
  const tiles=await Promise.all([0,1,2,3].map(tile));
  const denied=tiles.some(t=>t.result.state==='http-error'&&[401,403,429].includes(t.result.httpStatus));
  if(!denied&&budget.remaining>0){
-  const failed=tiles.filter(t=>t.result.state==='http-error'&&radarTransient.has(t.result.httpStatus));
+  const failed=tiles.filter(t=>t.result.state==='http-error'&&transientRadarStatus(t.result.httpStatus));
   for(const t of failed.slice(0,budget.remaining)){
    budget.remaining--;
    t.details.initialHttpStatus=t.result.httpStatus;t.result=await t.read();
@@ -173,8 +173,8 @@ export async function capturePublicRadar(db,read,now=Date.now(),fetcher=fetch){
  if(!Number.isFinite(latest)||latest>now+publicRadarMinute||now-latest>12*publicRadarMinute)return radarHealth(db,now,{state:'metadata-stale',windows:[]});
  const at=Math.floor(latest/(2*publicRadarMinute))*2*publicRadarMinute;
  // The Worker permits six simultaneous requests awaiting headers. Read one
- // four-tile frame at a time and allow one additional exact transient retry.
- const frames=[],checks=[],budget={remaining:1},tileCheck={metadataAt:latest,requestedFrames:3,frames:checks,completeFrames:0,retryBudget:1};
+ // four-tile frame at a time and allow three exact-frame alternate retries.
+ const frames=[],checks=[],budget={remaining:3},tileCheck={metadataAt:latest,requestedFrames:3,frames:checks,completeFrames:0,retryBudget:3};
  for(const t of [at-20*publicRadarMinute,at-10*publicRadarMinute,at]){
   const result=await publicRadarFrame(t,now,fetcher,budget);checks.push(result.details);
   if(!result.frame)return radarHealth(db,now,{state:'tiles-unavailable',windows:[],tileCheck});
