@@ -13,13 +13,25 @@ test('D06 controlled replay: current wet pavement, stale freezing reading, missi
  p.run('geoMap.pavement='+JSON.stringify(data)+';geoMap.pavementFailed=false;renderPavementEvidence()');
  const markup=p.elements.get('pavementEvidence').innerHTML;
  assert.match(markup,/1 of 3 known or listed stations report usable pavement conditions/);
+ assert.match(markup,/Reported direction: Eastbound/);
+ assert.match(markup,/Reported direction: Westbound/);
+ assert.match(markup,/Direction not separately reported/);
  assert.match(markup,/Riverton Barn[\s\S]*Wet · 35\.1°F surface · Air 34°F · Dec 31, 2:47 PM PT/);
  assert.match(markup,/Donner Summit[\s\S]*Surface unknown · expired[\s\S]*Last saved measurement · historical only · Snow\/Ice Warning · 30\.2°F surface/);
  assert.match(markup,/Echo Summit[\s\S]*Surface unknown · expected station not listed/);
  assert.match(markup,/Air temperature alone cannot confirm ice/);
+ // Separate camera listing, source file modification, later frame check, and unknown shutter clock.
  const {inspect}=createCameraAnalysis(),camera='https://cwwp2.dot.ca.gov/data/d3/cctv/image/hwy80atkingvalewb/hwy80atkingvalewb.jpg',pixels=new Uint8ClampedArray(96*54*4).fill(120);
- inspect(camera,stamp(2),pixels,now);
+ p.run('state.camFilter="all";state.cameraRetrievedAt='+JSON.stringify(stamp(4))+';state.cameras='+JSON.stringify([{location:{locationName:'Hwy 80 at Kingvale',route:'I-80',direction:'West',milepost:'172.1'},inService:'true',imageData:{static:{currentImageURL:camera}}}])+';renderCameras()');
+ const card=p.elements.get('cameraGrid').innerHTML;
+ assert.match(card,/Hwy 80 at Kingvale/);assert.match(card,/Route I-80 · Mile 172.1 · Reported camera direction: West · Capture time unverified/);
+ assert.match(card,/Directory checked.*capture time may differ/);
+ const before=inspect(camera,stamp(2),pixels,now-60000);
+ const sameFile=inspect(camera,stamp(2),pixels,now);
+ assert.match(before,/Frame checked Dec 31, 2:49:00 PM PT.*Capture time unverified/);
+ assert.match(sameFile,/No newer file timestamp; image may be frozen.*Frame checked Dec 31, 2:50:00 PM PT.*Capture time unverified/);
  const cue=inspect(camera,stamp(1),pixels,now);
+ assert.match(cue,/Frame checked Dec 31, 2:50:00 PM PT.*Capture time unverified; file time is not capture time/);
  assert.match(cue,/File updated Dec 31, 2:49:00 PM PT.*camera may be frozen/);
  assert.doesNotMatch(cue,/traction|mph|clear road|traffic flowing|shutter time/i);
  assert.doesNotMatch(markup,/safe to drive|corridor clear|mph/);

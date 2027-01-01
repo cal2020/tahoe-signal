@@ -12,13 +12,14 @@ export function createCameraAnalysis(){
   }catch{return false}
  }
  function inspect(url,modified,rgba,now=Date.now()){
+  const receipt=text=>text+' · Frame checked '+stamp(now)+' · Capture time unverified; file time is not capture time.';
   const at=Date.parse(modified);
-  if(!accepts(url)||!Number.isFinite(at)||at>now+30000)return 'File time unavailable or invalid. Comparison skipped.';
+  if(!accepts(url)||!Number.isFinite(at)||at>now+30000)return receipt('File time unavailable or invalid. Comparison skipped.');
   const parsed=new URL(url),key=parsed.origin+parsed.pathname, previous=history.get(key);
   const label='File updated '+stamp(at)+' · ';
-  if(now-at>maxAge)return label+'over 5 minutes old. Comparison skipped.';
-  if(previous&&previous.at>at)return label+'older than the previous file. Comparison skipped.';
-  if(!rgba||rgba.length!==96*54*4)return label+'image analysis unavailable.';
+  if(now-at>maxAge)return receipt(label+'over 5 minutes old. Comparison skipped.');
+  if(previous&&previous.at>at)return receipt(label+'older than the previous file. Comparison skipped.');
+  if(!rgba||rgba.length!==96*54*4)return receipt(label+'image analysis unavailable.');
   const pixels=new Uint8Array(rgba.length/4), hist=new Uint16Array(256);
   // Sparse red highlights can identify a view worth a closer look. Reflection,
   // signs, lights, signals and artifacts cannot be distinguished reliably.
@@ -37,7 +38,7 @@ export function createCameraAnalysis(){
   const low=quantile(.05),high=quantile(.95),median=quantile(.5);
   const tone=median<28?'Very dark image':median>230?'Very bright image':high-low<40?'Low image contrast':'Distinct light and dark areas';
   const quality=redCount>=6&&redCount<=160&&redBands.size>=2?tone+' · Multiple bright red areas. Check the image for queues or signals':tone;
-  if(previous?.at===at)return label+quality+'. No newer file timestamp; image may be frozen. Check the source overlay.';
+  if(previous?.at===at)return receipt(label+quality+'. No newer file timestamp; image may be frozen. Check the source overlay.');
   let comparison='';
   if(previous&&at-previous.at<=maxAge&&at-previous.at>=15000){
    let changed=0,identical=true;
@@ -50,7 +51,7 @@ export function createCameraAnalysis(){
   for(const [path,frame] of history)if(now-frame.at>maxAge)history.delete(path);
   if(history.size>=100)history.delete(history.keys().next().value);
   history.set(key,{at,pixels});
-  return label+quality+comparison+'.';
+  return receipt(label+quality+comparison+'.');
  }
  function readPixels(img){
   const w=img.naturalWidth,h=img.naturalHeight;
@@ -66,7 +67,7 @@ export function createCameraAnalysis(){
   const url=img.dataset.frame;
   const note=img.closest('.camera')?.querySelector('[data-camera-analysis]');
   if(!img.isConnected||!url||!note)return;
-  note.textContent='Checking image and file time…';
+  note.textContent='Checking image and file time… Capture time unverified.';
   let objectURL;
   try{
    if(!accepts(url))throw Error('Unsupported camera');
@@ -83,7 +84,7 @@ export function createCameraAnalysis(){
    note.textContent=inspect(url,response.headers.get('Last-Modified'),readPixels(img));
   }catch{
    if(!img.isConnected)return;
-   note.textContent='Image analysis unavailable. Verify the source overlay.';
+   note.textContent='Image analysis unavailable. Capture time unverified; check the source overlay.';
    if(!objectURL)img.src=url;
   }finally{
    if(objectURL)URL.revokeObjectURL(objectURL);
@@ -98,7 +99,7 @@ export function createCameraAnalysis(){
     }
    });
    images.forEach(img=>observer.observe(img));
-  }else images.forEach(img=>{img.src=img.dataset.frame;const note=img.closest('.camera')?.querySelector('[data-camera-analysis]');if(note)note.textContent='Image analysis unavailable in this browser.'});
+  }else images.forEach(img=>{img.src=img.dataset.frame;const note=img.closest('.camera')?.querySelector('[data-camera-analysis]');if(note)note.textContent='Image analysis unavailable in this browser. Capture time unverified.'});
  }
  // Sort only the same highway, never a nearer camera on a crossing road.
  function nearIncident(incident,cameras,getMiles){
@@ -108,6 +109,6 @@ export function createCameraAnalysis(){
    .filter(x=>Number.isFinite(x.distance)&&x.distance>=0&&x.distance<=5)
    .sort((a,b)=>a.distance-b.distance).slice(0,6);
  }
- function inspectImage(img,sourceURL,modified){try{return inspect(sourceURL,modified,readPixels(img))}catch{return 'Image quality unavailable. Check the source overlay.'}}
+ function inspectImage(img,sourceURL,modified){try{return inspect(sourceURL,modified,readPixels(img))}catch{return 'Image quality unavailable. Capture time unverified; check the source overlay.'}}
  return {inspect,inspectImage,accepts,watch,nearIncident,sample};
 }

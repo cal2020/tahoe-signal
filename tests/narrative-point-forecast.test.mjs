@@ -85,3 +85,44 @@ test('a rollback is not current, and invalid, corrupt or expired evidence never 
  const corrupt=await fetchMountainForecasts(async url=>{if(url===gridURL(p))throw Error();return reader(url)},db,later);
  assert.equal(corrupt.reports[0].priorForecast,undefined);
 });
+
+test('an exact narrative rollback receives one bounded revalidation, preserving actual rolling period times',async()=>{
+ const db=database(),p=points[0],later=now+60000;
+ await fetchMountainForecasts(reader,db,now);
+ const calls=[];
+ const result=await fetchMountainForecasts(async(url,revalidate)=>{
+  if(url===gridURL(p)){
+   calls.push({url,revalidate});
+   if(calls.length===1)return {properties:{...grid(p).properties,updateTime:at(-2)}};
+   const f=grid(p);f.properties.generatedAt=new Date(later).toISOString();f.properties.periods[0].startTime=at(-1);
+   return f;
+  }return reader(url);
+ },db,later);
+ const r=result.reports[0];
+ assert.deepEqual(calls,[{url:gridURL(p),revalidate:true},{url:gridURL(p),revalidate:true}]);
+ assert.equal(r.forecastRead,'direct');assert.equal(r.issuedAt,at(-1));
+ assert.equal(r.generatedAt,new Date(later).toISOString());
+ assert.equal(r.periods[0].startTime,at(-1));
+ assert.deepEqual(r.revalidation,{initialIssue:at(-2),returnedIssue:at(-1),recovered:true});
+ assert.equal(r.priorForecast,undefined);
+});
+test('failed, incorrect-grid, incomplete or still-older revalidation never publishes a current forecast',async()=>{
+ const p=points[0],later=now+60000;
+ for(const bad of ['wrong','empty','older','transport','unidentified']){
+  const db=database();await fetchMountainForecasts(reader,db,now);let calls=0;
+  const result=await fetchMountainForecasts(async(url,refresh)=>{
+   if(url!==gridURL(p))return reader(url);
+   assert.equal(refresh,true);calls++;
+   if(calls===1||bad==='older')return {properties:{...grid(p).properties,updateTime:at(-2)}};
+   if(bad==='transport')throw Error('transport');
+   const f=grid(p);
+   if(bad==='wrong')f.properties.gridX=999;
+   if(bad==='empty')f.properties.periods=[];
+   if(bad==='unidentified'){delete f.properties.gridId;delete f.properties.gridX;delete f.properties.gridY}
+   return f;
+  },db,later);
+  const r=result.reports[0];assert.equal(calls,2,bad);assert.equal(r.forecastRead,'older-issue-returned',bad);
+  assert.equal(r.revalidation.recovered,false,bad);assert.equal(r.periods,undefined,bad);
+  assert.equal(r.priorForecast.issuedAt,at(-1),bad);
+ }
+});
