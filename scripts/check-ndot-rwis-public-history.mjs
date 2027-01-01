@@ -187,7 +187,12 @@ const selectedStations=[{id:54,name:'US-50 Spooner Summit',route:'US-50'},{id:22
 const rawPath='/RWIS/api/EssRawData/GetLatestById';
 const safeShapeKeys=new Set('EssId CenterId DeviceDescription IsActive LatitudeInMicroDegs LongitudeInMicroDegs SensorId TableIndex DateTime Parameter Value ValueError SensorAvailability DataThere Data data Result result Rows rows Items items Observations observations Parameters parameters Name name Timestamp timestamp Unit Units unit units'.split(' '));
 const surfaceName=x=>typeof x==='string'&&/^[A-Za-z][A-Za-z0-9_]{0,69}$/.test(x)&&/surface|pavement|road(?:temperature|temp|status|condition)|friction|freezingpoint/i.test(x);
-const knownAtmosphericParameters=new Set('essAirTemperature essDewpointTemperature essRelativeHumidity windSensorAvgSpeed windSensorGustSpeed essVisibility windSensorAvgDirection windSensorGustDirection essPrecipYesNo'.split(' '));
+// NTCIP 1204 v04.26 sections 5.8.7, 5.8.9 and 5.10.2 distinguish
+// precipitation rate/type and visibility category from pavement sensors.
+// A roadway snow-depth field would be useful evidence but is not a
+// pavement temperature, sensor-health, or road-condition measurement.
+const knownAtmosphericParameters=new Set('essAirTemperature essDewpointTemperature essRelativeHumidity windSensorAvgSpeed windSensorGustSpeed essVisibility windSensorAvgDirection windSensorGustDirection essPrecipYesNo essPrecipRate essPrecipSituation essVisibilitySituation'.split(' '));
+const knownRoadwaySnowParameters=new Set(['essRoadwaySnowDepth','essRoadwaySnowPackDepth']);
 function rosterStation(body,s){
  if(!Array.isArray(body)||body.length>200)return false;
  const matches=body.filter(g=>Array.isArray(g)&&g.some(r=>r?.EssId===s.id));
@@ -211,7 +216,8 @@ export function inspectRawStation(body,station,now){
  visit(body,0);
  const parameterRows=objects.filter(v=>typeof v.Parameter==='string');
  const knownAtmosphericRows=parameterRows.filter(v=>knownAtmosphericParameters.has(v.Parameter));
- const unclassifiedParameterRows=parameterRows.filter(v=>!knownAtmosphericParameters.has(v.Parameter)&&!surfaceName(v.Parameter));
+ const roadwaySnowRows=parameterRows.filter(v=>knownRoadwaySnowParameters.has(v.Parameter));
+ const unclassifiedParameterRows=parameterRows.filter(v=>!knownAtmosphericParameters.has(v.Parameter)&&!knownRoadwaySnowParameters.has(v.Parameter)&&!surfaceName(v.Parameter));
  const stationRows=objects.filter(v=>Object.hasOwn(v,'EssId'));
  const exact=stationRows.filter(v=>v.EssId===station.id&&v.CenterId===2&&typeof v.DeviceDescription==='string'&&v.DeviceDescription.replace(/ \([A-Z]\d+\)$/,'')===station.name);
  const recentQuality=rows.filter(v=>{
@@ -219,7 +225,7 @@ export function inspectRawStation(body,station,now){
   const t=Date.parse(v.DateTime),day=new Date(v.DateTime.slice(0,10)+'T00:00:00Z');
   return Number.isFinite(t)&&Number.isFinite(+day)&&day.toISOString().slice(0,10)===v.DateTime.slice(0,10)&&t<=now&&now-t<=30*60000&&v.SensorAvailability==='SENSOR AVAILABLE'&&v.DataThere==='SENSOR AVAILABLE'&&Number.isFinite(v.Value)&&Number.isFinite(v.ValueError)&&v.Value!==v.ValueError;
  });
- return {rootShape:Array.isArray(body)?'array':body&&typeof body==='object'?'object':'other',objectsInspected:objects.length,truncated,knownKeys:[...keys].sort(),surfaceFieldNames:[...surfaceFields].sort(),surfaceParameterNames:[...parameters].sort(),surfaceParameterRows:rows.length,parameterRows:parameterRows.length,knownAtmosphericParameterRows:knownAtmosphericRows.length,unclassifiedParameterRows:unclassifiedParameterRows.length,stationIdentityRows:stationRows.length,exactStationIdentityRows:exact.length,otherOrUnverifiedIdentityRows:stationRows.length-exact.length,recentActiveSurfaceQualityFlagRows:recentQuality.length};
+ return {rootShape:Array.isArray(body)?'array':body&&typeof body==='object'?'object':'other',objectsInspected:objects.length,truncated,knownKeys:[...keys].sort(),surfaceFieldNames:[...surfaceFields].sort(),surfaceParameterNames:[...parameters].sort(),surfaceParameterRows:rows.length,parameterRows:parameterRows.length,knownAtmosphericParameterRows:knownAtmosphericRows.length,roadwaySnowDepthParameterRows:roadwaySnowRows.length,unclassifiedParameterRows:unclassifiedParameterRows.length,stationIdentityRows:stationRows.length,exactStationIdentityRows:exact.length,otherOrUnverifiedIdentityRows:stationRows.length-exact.length,recentActiveSurfaceQualityFlagRows:recentQuality.length};
 }
 export async function probeReviewedRawStations(discovery,{fetcher=fetch,clock=Date.now}={}){
  const result={scope:'Research only: official public map raw station GET, one reviewed ID in each of six primary road groups. No road-condition or pavement measurement verified; no raw values retained.',status:'public-binding-unverified',requests:0,stations:[],denied:null};

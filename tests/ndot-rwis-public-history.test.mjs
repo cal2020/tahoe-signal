@@ -93,3 +93,11 @@ test('raw station denial stops further reads and bad identity, stale or inactive
  const schema=inspectRawStation([{...basis,EssId:227},{...basis,IsActive:false},{...basis,DateTime:new Date(now-3600000).toISOString()},{...basis,Value:-999},{...basis,DateTime:'2027-01-01T19:59:00'}],{id:54,name:'US-50 Spooner Summit'},now);
  assert.equal(schema.surfaceParameterRows,5);assert.equal(schema.recentActiveSurfaceQualityFlagRows,0);
 });
+
+test('documented precipitation, visibility and roadway snow-depth parameters remain distinct from pavement observations',()=>{
+ const fields=['essPrecipRate','essPrecipSituation','essVisibilitySituation','essRoadwaySnowDepth','essRoadwaySnowPackDepth','unknownParameter'];
+ const rows=fields.map(Parameter=>({...spooner,Parameter,DateTime:new Date(now-60000).toISOString(),IsActive:true,SensorAvailability:'SENSOR AVAILABLE',DataThere:'SENSOR AVAILABLE',Value:12,ValueError:-999}));
+ const r=inspectRawStation(rows,{id:54,name:'US-50 Spooner Summit'},now);
+ assert.equal(r.knownAtmosphericParameterRows,3);assert.equal(r.roadwaySnowDepthParameterRows,2);assert.equal(r.unclassifiedParameterRows,1);
+ assert.equal(r.surfaceParameterRows,0);assert.equal(r.recentActiveSurfaceQualityFlagRows,0);
+});
