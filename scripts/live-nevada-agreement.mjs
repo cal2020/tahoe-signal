@@ -93,6 +93,16 @@ export function nvClock(s){
  return options.length===1?new Date(options[0]).toISOString():null;
 }
 function recent(t,now,minutes){return !!t&&Date.parse(t)<=now+300000&&now-Date.parse(t)<=minutes*60000}
+const reportedCondition=s=>!!s&&!/^(?:no report|unknown|unavailable)$/i.test(s);
+function segmentGapReasons(r,status,at,now){
+ const result=[];
+ if(!at)result.push('missing-or-ambiguous-source-clock');
+ else if(Date.parse(at)>now+300000)result.push('future-source-clock');
+ else if(now-Date.parse(at)>30*60000)result.push('expired-source-clock');
+ if(r.stale===true)result.push('publisher-marked-stale');
+ if(!reportedCondition(status))result.push('condition-unreported');
+ return result;
+}
 function segmentScope(r){
  if(r.area!=='Reno')return null;
  const route=String(r.roadway||'').split(' ')[0];
@@ -100,6 +110,9 @@ function segmentScope(r){
  if(!['I-80','I-580','US-395','US-50','SR-88'].includes(route))return null;
  const pair=route+'|'+clean(r.description);
  if(reviewedCorridorPairs.has(pair))return reviewedCorridorPairs.get(pair);
+ // The supplemental Kirkwood approach has one reviewed exact published
+ // extent. Reusing an old identifier never confirms a changed extent.
+ if(route==='SR-88')return 'review';
  const id=Number(r.id??r.DT_RowId);
  for(const [key,roster] of Object.entries(inventory))if(roster.has(id))return key;
  return excluded.has(id)?null:'review';
@@ -135,11 +148,12 @@ export function compareNevada(segments,traffic,app,now=Date.now()){
   if(!route)continue;
   if(route==='review'){issues.push('unclassified official segment '+id+' '+clean(r.description));continue}
   if(expectedS.has(id)){issues.push('duplicate official segment '+id);continue}expectedS.add(id);
-  const matches=arr(byRoute.get(route)?.segments).filter(s=>s.id===id),s=matches[0],at=nvClock(r.lastUpdated);
+  const matches=arr(byRoute.get(route)?.segments).filter(s=>s.id===id&&!s.missingFromLatest),s=matches[0],at=nvClock(r.lastUpdated);
   const status=clean(r.primaryCondition)||'No Report',secondary=arr(r.secondaryConditions).map(clean).sort(),stale=r.stale===true||!recent(at,now,30);
   const matchesFacts=s&&s.roadway===r.roadway&&s.segment===clean(r.description)&&clean(s.direction)===clean(r.direction??r.travelDirection)&&s.status===status&&JSON.stringify(arr(s.secondary).slice().sort())===JSON.stringify(secondary)&&s.observedAt===at&&s.stale===stale;
   const state=matches.length!==1?'missing-or-duplicate-app-row':!matchesFacts?'different-listing-or-clock':!at?'unverified-source-clock':'matched-source';
-  segmentResults.push({id,route,segment:clean(r.description),sourceAt:at,sourceStatus:status,current:!stale&&!/^no report$/i.test(status),state});
+  const gapReasons=segmentGapReasons(r,status,at,now);
+  segmentResults.push({id,route,segment:clean(r.description),direction:clean(r.direction??r.travelDirection)||null,sourceAt:at,sourceStatus:status,current:gapReasons.length===0,gapReasons,state});
  }
  if(Array.isArray(segments))for(const g of groups)for(const s of arr(g.segments))if(!expectedS.has(s.id)&&!s.missingFromLatest)issues.push('extra app segment '+g.route+' '+s.id);
  for(const r of arr(traffic)){
@@ -160,16 +174,16 @@ export function compareNevada(segments,traffic,app,now=Date.now()){
  const groupCounts=Object.fromEntries(routes.map(route=>{const r=segmentResults.filter(s=>s.route===route);return [route,{listed:r.length,matched:r.filter(s=>s.state==='matched-source').length,current:r.filter(s=>s.current).length}]}));
  const inventoryCoverage={};
  for(const g of groups){
-  const rows=arr(g.segments),retained=rows.filter(s=>s.missingFromLatest),listed=rows.filter(s=>!s.missingFromLatest),reported=s=>!!s.status&&!/^(?:no report|unknown|unavailable)$/i.test(s.status);
+  const rows=arr(g.segments),retained=rows.filter(s=>s.missingFromLatest),listed=rows.filter(s=>!s.missingFromLatest),reported=s=>reportedCondition(s.status);
   if(g.inventoryCoverage){
-   const expected={listed:groupCounts[g.route]?.listed,listedCurrent:listed.filter(s=>!s.stale&&reported(s)).length,retained:retained.length,retainedReported:retained.filter(reported).length};
-   const matches=Object.entries(expected).every(([k,v])=>g.inventoryCoverage[k]===v)&&listed.length===expected.listed;
+   const expected={listed:groupCounts[g.route]?.listed,listedCurrent:groupCounts[g.route]?.current,retained:retained.length,retainedReported:retained.filter(reported).length};
+   const matches=Object.entries(expected).every(([k,v])=>g.inventoryCoverage[k]===v)&&listed.length===expected.listed&&listed.filter(s=>!s.stale&&reported(s)).length===expected.listedCurrent;
    inventoryCoverage[g.route]={...expected,matched:matches};
    if(!matches)issues.push('Latest listing/retained inventory mismatch '+g.route);
   }
  }
  const verified=recent(app?.retrievedAt,now,15)&&!issues.length&&routes.every(r=>groupCounts[r].listed>0&&groupCounts[r].matched===groupCounts[r].listed)&&closureResults.every(r=>r.state==='matched-source');
- return {status:verified?'nevada-listing-agreement-verified':'nevada-listing-agreement-incomplete',scope:'Direct official listing values and explicit full-closure start/end only. Stale or missing segment observations remain unknown; no proof of clearance.',checkedAt:new Date(now).toISOString(),appRetrievedAt:app?.retrievedAt??null,groupCounts,inventoryCoverage,segmentsMatched:segmentResults.filter(s=>s.state==='matched-source').length,segmentsTotal:segmentResults.length,closuresMatched:closureResults.filter(s=>s.state==='matched-source').length,closuresTotal:closureResults.length,closures:closureResults,issues,segmentDiscrepancies:segmentResults.filter(s=>s.state!=='matched-source')};
+ return {status:verified?'nevada-listing-agreement-verified':'nevada-listing-agreement-incomplete',scope:'Direct official listing values and explicit full-closure start/end only. Current counts reflect publisher clocks and reported condition; nonCurrentSegments identifies each gap even when listing agreement passes. Stale or missing observations remain unknown; no proof of clearance.',checkedAt:new Date(now).toISOString(),appRetrievedAt:app?.retrievedAt??null,groupCounts,inventoryCoverage,segmentsMatched:segmentResults.filter(s=>s.state==='matched-source').length,segmentsTotal:segmentResults.length,closuresMatched:closureResults.filter(s=>s.state==='matched-source').length,closuresTotal:closureResults.length,closures:closureResults,issues,segmentDiscrepancies:segmentResults.filter(s=>s.state!=='matched-source'),nonCurrentSegments:Array.isArray(segments)?segmentResults.filter(s=>!s.current):null};
 }
 export async function checkLiveNevadaAgreement({fetcher=fetch,origin=ORIGIN,clock=Date.now,session}={}){
  const {read,official,failures,blocked,publicRequests}=nevadaAuditReader(fetcher,session);

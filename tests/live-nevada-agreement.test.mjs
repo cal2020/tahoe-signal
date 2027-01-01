@@ -4,7 +4,7 @@ import {compareNevada,nvClock,checkLiveNevadaAgreement} from '../scripts/live-ne
 
 const now=Date.parse('2026-12-31T14:23:00Z'),at='2026-12-31T13:57:00.000Z',starts='2026-12-31T14:30:00.000Z';
 const records=[['I-80',79453],['US-50',79292],['SR-431',79262],['SR-207',79274],['SR-28',79270],['I-580',79455],['SR-88',79546]];
-const segments=records.map(([roadway,id])=>({id,area:'Reno',roadway,description:'Test segment '+id,stale:false,primaryCondition:'Chains or Snow Tires Required',secondaryConditions:[],lastUpdated:'12/30/26, 5:19 PM'}));
+const segments=records.map(([roadway,id])=>({id,area:'Reno',roadway,description:roadway==='SR-88'?'From California border to US-395':'Test segment '+id,stale:false,primaryCondition:'Chains or Snow Tires Required',secondaryConditions:[],lastUpdated:'12/30/26, 5:19 PM'}));
 const groups=segments.map(s=>({route:s.roadway,segments:[{id:String(s.id),roadway:s.roadway,segment:s.description,status:s.primaryCondition,secondary:[],observedAt:'2026-12-31T01:19:00.000Z',stale:true}],incidentsAt:new Date(now).toISOString(),incidents:[]}));
 const row={id:346963,region:'Reno',state:'Nevada',roadwayName:'SR-431',layerName:'Closures',isFullClosure:true,direction:'Both',locationDescription:'Mt Rose Summit Parking Lot',laneDescription:'All lanes blocked - use other routes',startDate:'12/31/26, 6:30 AM',endDate:null,lastUpdated:'12/31/26, 5:57 AM',recurrenceDescription:'<b>Mon, Tue, Wed, Thu, Fri, Sat, Sun:</b><br/>Active all day<br/><br/>'};
 const make=()=>{const a={retrievedAt:new Date(now).toISOString(),groups:structuredClone(groups.slice(0,-1)),approach88:structuredClone(groups.at(-1))};a.groups[2].incidents.push({id:'346963',fullClosure:true,direction:'Both',location:row.locationDescription,lanes:row.laneDescription,observedAt:at,starts,ends:null,scheduled:true,stale:false,source:'https://www.nvroads.com/map#Closures-346963'});return a};
@@ -195,4 +195,42 @@ test('independent Nevada audit pauses both public-list hosts on access denial an
  assert.equal(result.status,'nevada-listing-agreement-incomplete');
  assert.equal(result.segmentsTotal,null);assert.equal(result.closuresTotal,null);assert.equal(result.groupCounts['SR-88'].listed,null);
  assert.equal(result.accessBlocked.httpStatus,403);
+});
+
+test('independent Nevada gap evidence identifies unknown, expired, future and publisher-stale records without inflating current counts',()=>{
+ const source=structuredClone(segments),app=make(),all=[...app.groups,app.approach88];
+ const cases=[
+  ['Dry','12/31/26, 6:20 AM',false,[]],
+  ['Unknown','12/31/26, 6:20 AM',false,['condition-unreported']],
+  ['Unavailable','12/31/26, 6:20 AM',false,['condition-unreported']],
+  ['No Report','12/31/26, 6:20 AM',false,['condition-unreported']],
+  ['Dry','12/31/26, 6:20 AM',true,['publisher-marked-stale']],
+  ['Dry','12/31/26, 6:40 AM',false,['future-source-clock']],
+  ['Dry','12/31/26, 5:40 AM',false,['expired-source-clock']]
+ ];
+ cases.forEach(([status,stamp,stale,reasons],i)=>{
+  Object.assign(source[i],{primaryCondition:status,lastUpdated:stamp,stale});
+  Object.assign(all[i].segments[0],{status,observedAt:nvClock(stamp),stale:reasons.some(r=>r!=='condition-unreported')});
+  all[i].inventoryCoverage={listed:1,listedCurrent:reasons.length?0:1,retained:0,retainedReported:0};
+ });
+ let r=compareNevada(source,[row],app,now);
+ assert.equal(r.status,'nevada-listing-agreement-verified');
+ assert.equal(Object.values(r.groupCounts).reduce((n,g)=>n+g.current,0),1);
+ assert.deepEqual(r.nonCurrentSegments.map(s=>s.gapReasons),cases.slice(1).map(c=>c[3]));
+ assert.equal(r.nonCurrentSegments[0].route,'US-50');assert.equal(r.nonCurrentSegments[0].sourceAt,'2026-12-31T14:20:00.000Z');
+ all[1].inventoryCoverage.listedCurrent=1;
+ assert.equal(compareNevada(source,[row],app,now).inventoryCoverage['US-50'].matched,false);
+ source[6].lastUpdated=null;all[6].segments[0].observedAt=null;
+ r=compareNevada(source,[row],app,now);
+ assert.equal(r.status,'nevada-listing-agreement-incomplete');
+ assert.deepEqual(r.nonCurrentSegments.at(-1).gapReasons,['missing-or-ambiguous-source-clock']);
+ assert.equal(compareNevada(null,[row],app,now).nonCurrentSegments,null);
+});
+test('latest segment matching rejects carried-forward identity and changed SR-88 endpoints under an old ID',()=>{
+ const app=make();app.approach88.segments[0].missingFromLatest=true;
+ assert.equal(compareNevada(segments,[row],app,now).segmentDiscrepancies[0].state,'missing-or-duplicate-app-row');
+ const changed=structuredClone(segments);changed[6].description='From California border to unknown endpoint';
+ const r=compareNevada(changed,[row],make(),now);
+ assert.match(r.issues.join(' '),/unclassified official segment 79546/);
+ assert.equal(r.status,'nevada-listing-agreement-incomplete');
 });
