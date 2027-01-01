@@ -28,7 +28,7 @@ test('Stagecoach return requires a verified, suitable Skyline Trail and last rid
 });
 test('Full California Lodge report blocks the current booking action',async()=>{
  const p=page({now:'2026-12-29T17:00:00Z'});await p.settle();
- p.run('snowFocusFailed=false;snowSnapshot={reports:[{id:"heavenly",observedAt:new Date().toISOString(),parking:[{name:"California Lodge",status:"Full"}]}]}');
+ p.run('snowFocusFailed=false;snowSnapshot={reports:[{id:"heavenly",issuedAt:new Date().toISOString(),observedAt:new Date().toISOString(),parking:[{name:"California Lodge",status:"Full"}]}]}');
  const park=p.run("dayPlanPark('heavenly','ca',dayPlanToday())");
  assert.equal(park.booking,null);assert.match(park.badge,/unavailable/);
 });

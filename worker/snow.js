@@ -290,7 +290,7 @@ export function parseVailSnow(html,id){const m=html.match(/FR\.snowReportData\s*
  if(id==='heavenly')report.writtenSnow=heavenlyWrittenSnow(html);
  return report;
 }
-export function parsePalisadesSnow(data){const r=data.Resorts?.find(x=>x.Name==='Palisades Tahoe'),d=r?.SnowReport;if(!d)throw Error('Official snow report unavailable');const stations=Object.values(d).filter(v=>v&&typeof v==='object'&&typeof v.Name==='string'&&/^(Palisades|Alpine)\b/.test(v.Name)).map(v=>snowStationInput({name:v.Name},{sinceLiftsClosed:v.SinceLiftsClosedIn,last72:v.Last72HoursIn,last24:v.Last24HoursIn,last48:v.Last48HoursIn,last7:v.Last7DaysIn,base:v.BaseIn}));return ['palisades','alpine'].map(id=>{if(!stations.some(v=>v.name.toLowerCase().startsWith(id)))return {id,source:SNOW_PAL,unavailable:true,stations:[]};return snowEntry(id,SNOW_PAL,snowTime(d.LastUpdate),stations.filter(v=>v.name.toLowerCase().startsWith(id)),{combinedTotals:{storm:snowVal(d.StormTotalIn),season:snowVal(d.SeasonTotalIn),baseRange:snowVal(d.SnowBaseRangeIn),note:'Palisades Tahoe combined resort report, not individual mountain or station totals'},terrain:palAreaTerrain(r,id),parking:(r.ParkingLots||[]).filter(p=>p.Name&&p.Status).filter(p=>id==='alpine'?/Alpine Lots|Deer Park/i.test(p.Name):/Village at Palisades/i.test(p.Name)).map(p=>({name:p.Name,status:p.Status,note:p.Price&&p.Price!=='0'?p.Price:null})),parkingTimestampNote:'Official lot status; source does not supply a lot-specific update time or a count of available spaces.'})})}
+export function parsePalisadesSnow(data){const r=data.Resorts?.find(x=>x.Name==='Palisades Tahoe'),d=r?.SnowReport;if(!d)throw Error('Official snow report unavailable');const stations=Object.values(d).filter(v=>v&&typeof v==='object'&&typeof v.Name==='string'&&/^(Palisades|Alpine)\b/.test(v.Name)).map(v=>snowStationInput({name:v.Name},{sinceLiftsClosed:v.SinceLiftsClosedIn,last72:v.Last72HoursIn,last24:v.Last24HoursIn,last48:v.Last48HoursIn,last7:v.Last7DaysIn,base:v.BaseIn}));return ['palisades','alpine'].map(id=>{if(!stations.some(v=>v.name.toLowerCase().startsWith(id)))return {id,source:SNOW_PAL,unavailable:true,stations:[]};return snowEntry(id,SNOW_PAL,snowTime(d.LastUpdate),stations.filter(v=>v.name.toLowerCase().startsWith(id)),{combinedTotals:{storm:snowVal(d.StormTotalIn),season:snowVal(d.SeasonTotalIn),baseRange:snowVal(d.SnowBaseRangeIn),note:'Palisades Tahoe combined resort report, not individual mountain or station totals'},terrain:palAreaTerrain(r,id),parking:(r.ParkingLots||[]).filter(p=>p.Name&&p.Status).filter(p=>id==='alpine'?/Alpine Lots|Deer Park/i.test(p.Name):/Village at Palisades/i.test(p.Name)).map(p=>({name:p.Name,status:p.Status,note:p.Price&&p.Price!=='0'?p.Price:null})),parkingIssuedAt:snowTime(r.LastUpdate||data.LastUpdate),parkingTimestampNote:'Official lot status; source does not supply a lot-specific update time or a count of available spaces.'})})}
 function palAreaTerrain(r,id){
  const names=id==='palisades'?['Palisades Peak','Emigrant Peak','High Camp','Granite Peak','Snow King Peak','KT Peak']:['Summit Peak','Scott/Lakeview Peak','Sherwood Bowl'];
  const areas=(r.MountainAreas||[]).filter(a=>names.includes(a.Name)),lifts=[...new Map(areas.flatMap(a=>(a.Lifts||[]).map(l=>[String(l.Id),{name:l.Name,status:l.Status,area:a.Name}]))).values()];
@@ -300,7 +300,31 @@ function palAreaTerrain(r,id){
 }
 function roseTag(xml,name){return xml.match(new RegExp('<'+name+'>([^<]*)</'+name+'>','i'))?.[1]?.trim()||''}
 // The XML supplies no duration for New_Snow. Keep it out of rolling totals.
-export function parseRoseSnow(xml){if(!/<Skirose>/i.test(xml))throw Error('Invalid Mt Rose XML');const liftsRaw=xml.match(/<Lift_Status>([\s\S]*?)<\/Lift_Status>/i)?.[1]||'',lifts=[...liftsRaw.matchAll(/<([A-Za-z_]+)>([^<]*)<\/\1>/g)].map(m=>({name:m[1].replace(/_/g,' '),status:m[2].trim()}));return snowEntry('rose',SNOW_ROSE,snowTime(roseTag(xml,'Updated_Time')),[snowStationInput({name:'Official resort snow report'},{newSnow:roseTag(xml,'New_Snow'),last24:null,storm:roseTag(xml,'Storm_Total'),base:roseTag(xml,'Base_Depth'),season:roseTag(xml,'Season_Total')})],{lifts,current:{temperature:roseTag(xml,'Temperature'),weather:roseTag(xml,'Weather'),wind:roseTag(xml,'Base'),windDirection:roseTag(xml,'Basedirection')},chutes:{status:roseTag(xml,'Chutes_Gates_Status'),notes:roseTag(xml,'Chutes_Gates_Notes')},terrainParks:[...(xml.match(/<Terrain_Parks>([\s\S]*?)<\/Terrain_Parks>/i)?.[1]||'').matchAll(/<([A-Za-z_]+)>([^<]*)<\/\1>/g)].map(m=>({name:m[1].replace(/_/g,' '),status:m[2].trim()})),parking:[{name:'Main lot',status:roseTag(xml,'Main_Lot_Parking')},{name:'Winters Creek',status:roseTag(xml,'Winters_Creek_Parking')}].filter(p=>p.status)})}
+export function parseRoseSnow(xml){if(!/<Skirose>/i.test(xml))throw Error('Invalid Mt Rose XML');const liftsRaw=xml.match(/<Lift_Status>([\s\S]*?)<\/Lift_Status>/i)?.[1]||'',lifts=[...liftsRaw.matchAll(/<([A-Za-z_]+)>([^<]*)<\/\1>/g)].map(m=>({name:m[1].replace(/_/g,' '),status:m[2].trim()}));return snowEntry('rose',SNOW_ROSE,snowTime(roseTag(xml,'Updated_Time')),[snowStationInput({name:'Official resort snow report'},{newSnow:roseTag(xml,'New_Snow'),last24:null,storm:roseTag(xml,'Storm_Total'),base:roseTag(xml,'Base_Depth'),season:roseTag(xml,'Season_Total')})],{lifts,current:{temperature:roseTag(xml,'Temperature'),weather:roseTag(xml,'Weather'),wind:roseTag(xml,'Base'),windDirection:roseTag(xml,'Basedirection')},chutes:{status:roseTag(xml,'Chutes_Gates_Status'),notes:roseTag(xml,'Chutes_Gates_Notes')},terrainParks:[...(xml.match(/<Terrain_Parks>([\s\S]*?)<\/Terrain_Parks>/i)?.[1]||'').matchAll(/<([A-Za-z_]+)>([^<]*)<\/\1>/g)].map(m=>({name:m[1].replace(/_/g,' '),status:m[2].trim()})),parking:[['Main lot','Main_Lot_Parking'],['Winters Creek','Winters_Creek_Parking']].flatMap(([name,tag])=>{const matches=[...xml.matchAll(new RegExp('<'+tag+'>([^<]*)</'+tag+'>','gi'))],status=matches.length===1?matches[0][1].trim():null;return status&&/^(Open|Closed|Full|Sold out|TBD|Unknown)$/i.test(status)?[{name,status}]:[]})})}
+// Rose publishes lot rows and a separately untimed Mountain Notes block.
+const roseParkingNames={'Main Lot Parking':'Main lot','Winters Creek Parking':'Winters Creek'};
+function roseParkingPage(html){
+ const body=String(html||'').replace(/<!--[\s\S]*?-->|<(script|style)\b[^>]*>[\s\S]*?<\/\1>/gi,' ');
+ const rows=[...body.matchAll(/<div\b[^>]*class="[^"]*\bcolumn-parking-name\b[^"]*"[^>]*>[\s\S]{0,500}?<div\b[^>]*class="[^"]*\brose-name\b[^"]*"[^>]*>([\s\S]{0,120}?)<\/div>[\s\S]{0,240}?<div\b[^>]*class="[^"]*\bcolumn-parking-status\b[^"]*"[^>]*>([\s\S]{0,250}?)<\/div>/gi)].flatMap(m=>{
+  const name=roseParkingNames[snowPlain(m[1])],status=snowPlain(m[2]);
+  return name&&/^(Open|Closed|Full|Sold out|TBD|Unknown)$/i.test(status)?[{name,status}]:[];
+ });
+ const parking=Object.values(roseParkingNames).flatMap(name=>{const matches=rows.filter(p=>p.name===name);return matches.length===1?matches:[]});
+ const notes=[...body.matchAll(/<div\b[^>]*id="mountain-notes"[^>]*>[\s\S]{0,300}?<h3\b[^>]*>Mountain Notes<\/h3>[\s\S]{0,500}?<div\b[^>]*class="[^"]*\bflex-cell\b[^"]*"[^>]*>([\s\S]{0,3000}?)<\/div>/gi)];
+ const note=notes.length===1&&/\bWinters Creek Parking TBD\.\s*Will depend on NDOT Progress tonight\./i.test(snowPlain(notes[0][1]))?{lot:'Winters Creek',state:'pending',dependsOn:'NDOT progress',targetDate:null,issuedAt:null}:null;
+ return {...(parking.length?{parking}:{}),...(note?{parkingNote:note}:{})};
+}
+function roseParkingEvidence(reports){
+ const sources=reports.map(r=>({source:r.source,reportIssuedAt:r.issuedAt||null,checkedAt:r.checkedAt||r.observedAt||null,unavailable:!!r.unavailable,parking:r.parking||[],...(r.parkingNote?{note:r.parkingNote}:{})}));
+ const valid=sources.filter(s=>!s.unavailable&&s.parking.length&&Number.isFinite(Date.parse(s.reportIssuedAt)));
+ const newest=valid.map(s=>s.reportIssuedAt).sort().at(-1)||null,latest=valid.filter(s=>s.reportIssuedAt===newest);
+ const names=[...new Set(latest.flatMap(s=>s.parking.map(p=>p.name)))],parking=names.map(name=>{
+  const entries=latest.flatMap(s=>s.parking.filter(p=>p.name===name).map(p=>({source:s.source,status:p.status})));
+  const distinct=new Set(entries.map(p=>p.status.toLowerCase().trim()));
+  return distinct.size===1?{name,status:entries[0].status}:{name,status:'Disputed',sourceStates:entries};
+ });
+ return {parking,parkingIssuedAt:newest,parkingCheckedAt:latest.map(s=>s.checkedAt).sort().at(-1)||null,parkingSources:sources,parkingTimestampNote:'Lot-specific update times and available spaces are not published.',...(sources.find(s=>s.note)?{parkingNote:{...sources.find(s=>s.note).note,source:SNOW_ROSE_PAGE,checkedAt:sources.find(s=>s.note).checkedAt}}:{})};
+}
 // Read the dated official page independently of the XML. Ignore unrelated
 // numbers in forecasts, lift notices and the untimed page body.
 export function parseRosePageSnow(html){
@@ -315,7 +339,7 @@ export function parseRosePageSnow(html){
  }
  if(Object.keys(values).length!==4)throw Error('Incomplete Mt. Rose snow card');
  const issuedAt=snowTime(snowPlain(date).replace(/^Updated:\s*/i,''));
- return snowEntry('rose',SNOW_ROSE_PAGE,issuedAt,[{name:'Official resort snow report',last24:null,...values}]);
+ return snowEntry('rose',SNOW_ROSE_PAGE,issuedAt,[{name:'Official resort snow report',last24:null,...values}],roseParkingPage(html));
 }
 async function fetchRoseSnow(fetchText){
  const read=async(source,parser)=>{
@@ -328,13 +352,13 @@ async function fetchRoseSnow(fetchText){
    catch(error){if(attempts===2||/\b4\d\d\b/.test(String(error?.message)))return {id:'rose',source,unavailable:true,reason:'source-unavailable',checkedAt:new Date().toISOString(),attempts,...sourceTransportFailure(error),stations:[]}}
   }
   try{const report=parser(body);return {...report,checkedAt:report.observedAt,attempts}}
-  catch{return {id:'rose',source,unavailable:true,reason:'dated-report-unverified',checkedAt:new Date().toISOString(),attempts,stations:[]}}
+  catch{return {id:'rose',source,unavailable:true,reason:'dated-report-unverified',checkedAt:new Date().toISOString(),attempts,stations:[],...(source===SNOW_ROSE_PAGE?roseParkingPage(body):{})}}
  };
  const reports=await Promise.all([read(SNOW_ROSE,parseRoseSnow),read(SNOW_ROSE_PAGE,parseRosePageSnow)]);
  const count=r=>Object.values(r.stations?.[0]||{}).filter(v=>v!=null).length;
  const valid=reports.filter(r=>!r.unavailable).sort((a,b)=>Date.parse(b.issuedAt)-Date.parse(a.issuedAt)||count(b)-count(a));
  const primary=valid[0]||reports[0],alternate=valid[1];
- return {...primary,officialSnowSources:reports.map(r=>({source:r.source,issuedAt:r.issuedAt||null,observedAt:r.observedAt||null,checkedAt:r.checkedAt||null,attempts:r.attempts??null,unavailable:!!r.unavailable,...(r.reason?{reason:r.reason}:{}),...(r.transportFailure?{transportFailure:r.transportFailure}:{}),...(r.httpStatus?{httpStatus:r.httpStatus}:{}),stations:r.stations})),
+ return {...primary,...roseParkingEvidence(reports),officialSnowSources:reports.map(r=>({source:r.source,issuedAt:r.issuedAt||null,observedAt:r.observedAt||null,checkedAt:r.checkedAt||null,attempts:r.attempts??null,unavailable:!!r.unavailable,...(r.reason?{reason:r.reason}:{}),...(r.transportFailure?{transportFailure:r.transportFailure}:{}),...(r.httpStatus?{httpStatus:r.httpStatus}:{}),stations:r.stations})),
   ...(alternate&&alternate.issuedAt===primary.issuedAt&&snowStationsFingerprint(alternate.stations)!==snowStationsFingerprint(primary.stations)?{sameStampRevisions:[{...alternate,alternateSource:true}]}:{}),
   ...(alternate&&Date.parse(alternate.issuedAt)<Date.parse(primary.issuedAt)?{previousReport:alternate}:{})};
 }
