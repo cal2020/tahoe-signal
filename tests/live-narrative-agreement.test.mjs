@@ -7,7 +7,7 @@ const report={id:'kirkwood',office:'STO',x:94,y:63,forecastSource:source,checked
 test('independent live report comparison separates verified future subset from complete current forecast',()=>{
  const compare=(r=report,f=raw)=>compareNarrative('kirkwood',r,f,clock);
  assert.equal(compare().state,'matched-future-subset');assert.equal(compare().matched,1);
- const live={...report,partialForecast:undefined,unavailable:false,issuedAt:issue,gridElevationFt:8802,periods:[first,period]};assert.equal(compare(live).state,'live-source-matched');
+ const live={...report,partialForecast:undefined,unavailable:false,forecastRead:'direct',issuedAt:issue,gridElevationFt:8802,periods:[first,period]};assert.equal(compare(live).state,'live-source-matched');
  for(const props of [{...raw.properties,gridY:99},{...raw.properties,elevation:{unitCode:'wmoUnit:ft',value:8800}}])assert.equal(compare(report,{properties:props}).state,'target-unverified');
  assert.equal(compare(report,{properties:{...raw.properties,updateTime:'2027-01-01T09:10:00Z'}}).state,'different-issue');
  assert.equal(compare(report,{properties:{...raw.properties,periods:[first,{...period,detailedForecast:'Rain'}]}}).state,'window-or-content-differs');
@@ -27,10 +27,11 @@ test('audit reads the exact selected official representation, reports canonical 
   if(url===source+'?units=us')return Response.json({properties:{...raw.properties,generatedAt:live.generatedAt,periods:[newer,period]}});
   return new Response(null,{status:503});
  };
- const x=await checkLiveNarrativeAgreement(fetcher),r=x.rows[0];
+ const x=await checkLiveNarrativeAgreement(fetcher,()=>Date.parse(clock)),r=x.rows[0];
  assert.equal(x.build,before.build);assert.equal(x.buildStable,true);
  assert.equal(x.status,'narrative-agreement-incomplete');assert.equal(x.liveMatched,0);assert.equal(x.selectedRepresentationMatched,1);
  assert.equal(r.state,'window-or-content-differs');assert.equal(r.selectedComparison.state,'live-source-matched');assert.equal(r.selectedSource,source+'?units=us');assert.equal(r.fullAgreement,false);
+ assert.equal(r.futureWindowAgreement,true);assert.equal(x.futureWindowsMatched,1);assert.equal(x.partialMatched,0);
  assert.deepEqual(r.differences[0].differentFields,['startTime','detailedForecast']);assert.equal(r.differences[0].officialStart,first.startTime);
  assert.equal(x.independentRequests,7);assert.ok(!calls.includes('https://bad.example/'));assert.equal(x.rows[1].selectedSource,null);
  // A refused canonical request stops the alternate; never treat access
@@ -41,11 +42,14 @@ test('audit reads the exact selected official representation, reports canonical 
   if(url.endsWith('/api/version'))return Response.json(before);
   if(url.endsWith('/api/mountain-forecast'))return Response.json({retrievedAt:clock,reports:[live]});
   return new Response(null,{status:403});
- });
+ },()=>Date.parse(clock));
  assert.equal(denied.accessDenied,403);assert.ok(!deniedCalls.some(u=>u.endsWith('?units=us')));assert.equal(denied.rows[0].alternateComparison.failure,'source-denied');
  let versions=0;
- const changed=await checkLiveNarrativeAgreement(async url=>url.endsWith('/api/version')?Response.json({build:++versions===1?before.build:'aaaaaaaaaaaa'}):fetcher(url));
- assert.equal(changed.buildStable,false);assert.equal(changed.build,null);assert.equal(changed.status,'narrative-agreement-incomplete');
+ const changed=await checkLiveNarrativeAgreement(async url=>url.endsWith('/api/version')?Response.json({build:++versions===1?before.build:'aaaaaaaaaaaa'}):fetcher(url),()=>Date.parse(clock));
+ assert.equal(changed.buildStable,false);assert.equal(changed.build,null);assert.equal(changed.status,'narrative-agreement-incomplete');assert.equal(changed.futureWindowsMatched,0);
+ const cached=await checkLiveNarrativeAgreement(fetcher,()=>Date.parse(clock)+16*60000);
+ assert.equal(cached.receiptFresh,false);assert.equal(cached.productionEvidenceEligible,false);assert.equal(cached.liveMatched,0);assert.equal(cached.selectedRepresentationMatched,0);assert.equal(cached.futureWindowsMatched,0);
+ assert.equal(cached.rows[0].selectedComparison.state,'live-source-matched');assert.equal(cached.status,'narrative-agreement-incomplete');
 });
 
 test('dual prior-hour receipt independently matches future windows, not total coverage or an invented saved generation',async()=>{
@@ -58,7 +62,37 @@ test('dual prior-hour receipt independently matches future windows, not total co
  const bad=structuredClone(revalidated);bad.partialForecast.reads[0].source=alternate;
  assert.equal(compareNarrative('kirkwood',bad,raw,clock).state,'window-or-content-differs');
  const calls=[],fetcher=async url=>{calls.push(url);if(url.endsWith('/api/version'))return Response.json({build:'0123456789ab'});if(url.endsWith('/api/mountain-forecast'))return Response.json({retrievedAt:clock,reports:[revalidated]});if(url===source||url===alternate)return Response.json(raw);return new Response(null,{status:503})};
- const live=await checkLiveNarrativeAgreement(fetcher);
+ const live=await checkLiveNarrativeAgreement(fetcher,()=>Date.parse(clock));
  assert.equal(live.rows[0].selectedSource,alternate);assert.equal(live.rows[0].futureSubsetAgreement,true);
- assert.equal(live.partialMatched,1);assert.equal(live.liveMatched,0);assert.equal(live.status,'narrative-agreement-incomplete');assert.ok(calls.includes(alternate));
+ assert.equal(live.partialMatched,1);assert.equal(live.futureWindowsMatched,1);assert.equal(live.liveMatched,0);assert.equal(live.status,'narrative-agreement-incomplete');assert.ok(calls.includes(alternate));
+});
+
+test('identical stale, future-dated, or unverified-clock text is not a live narrative match',()=>{
+ const live={...report,unavailable:false,partialForecast:undefined,forecastRead:'direct',issuedAt:issue,gridElevationFt:8802,periods:[first,period]};
+ for(const candidate of [
+  {...live,stale:true},
+  {...live,forecastRead:'older-generation-returned'},
+  {...live,checkedAt:'2027-01-01T10:34:00Z'},
+  {...live,issuedAt:'2026-12-31T21:00:00Z'},
+  {...live,issuedAt:'2027-01-01T10:36:00Z'}
+ ]){
+  const result=compareNarrative('kirkwood',candidate,{properties:{...raw.properties,updateTime:candidate.issuedAt}},clock);
+  assert.equal(result.matched,2);assert.equal(result.state,'matching-source-not-current');assert.equal(result.futureWindow.complete,false);
+ }
+});
+test('future-window evidence must be one-to-one, complete, fresh and independent of a differing ongoing period',()=>{
+ const newer={...first,startTime:'2027-01-01T10:15:00Z',detailedForecast:'Snow, rolling current period'};
+ const live={...report,unavailable:false,partialForecast:undefined,forecastRead:'direct',issuedAt:issue,gridElevationFt:8802,periods:[newer,period]};
+ const exact=compareNarrative('kirkwood',live,raw,clock);
+ assert.equal(exact.state,'window-or-content-differs');
+ assert.deepEqual(exact.futureWindow,{appPeriods:1,officialPeriods:1,matched:1,complete:true});
+ const extra={...period,startTime:period.endTime,endTime:'2027-01-02T14:00:00Z'};
+ const excess=compareNarrative('kirkwood',live,{properties:{...raw.properties,periods:[first,period,extra]}},clock);
+ assert.equal(excess.futureWindow.complete,false);assert.equal(excess.futureWindow.officialPeriods,2);
+ const duplicate=compareNarrative('kirkwood',{...live,periods:[period,period]},raw,clock);
+ assert.equal(duplicate.matched,2);assert.equal(duplicate.scheduleValid,false);
+ assert.equal(duplicate.state,'window-or-content-differs');assert.equal(duplicate.futureWindow.complete,false);
+ const malformed=compareNarrative('kirkwood',live,{properties:{...raw.properties,periods:[null,first,period]}},clock);
+ assert.equal(malformed.scheduleValid,false);assert.equal(malformed.futureWindow.complete,false);
+ assert.equal(malformed.state,'window-or-content-differs');
 });
