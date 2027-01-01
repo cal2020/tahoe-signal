@@ -14,6 +14,9 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
+      - name: Observe official Sierra Avalanche Center source schema
+        if: github.event_name == 'pull_request' && github.head_ref == 'fix/avalanche-center-source-evidence'
+        run: node scripts/probe-avalanche-source.mjs
       - run: npm ci
       - run: npm run build
       - run: npm test
