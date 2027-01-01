@@ -1,6 +1,6 @@
 import {mountainWeatherSnapshot,compareMountainWeather} from './mountain-weather-revisions.js';
-import {SNOW_FORECAST_GRIDS} from './observations.js';
-import {fetchStormBrief,stormSources,stormDiscussion,stormWindows} from './storms.js';
+import {SNOW_FORECAST_GRIDS,uniqueSnowIntervals} from './observations.js';
+import {fetchStormBrief,stormSources,stormDiscussion,stormWindows,stormProviderIntervals} from './storms.js';
 import {winterOriginReader} from './nws-winter-bulletin.js';
 import {pointZoneReader} from './nws-point-receipts.js';
 import {nwsRangeTime,comparableSnowRanges} from './forecast-ranges.js';
@@ -260,6 +260,7 @@ function gridReadProblem(feature,point,now){
  return null;
 }
 function gridTransportProblem(error){
+ if(error?.message==='Unverified grid representation')return 'representation-unverified';
  const status=/Source returned (\d{3})/.exec(error?.message||'')?.[1];
  return status?'http-'+status:'transport-unavailable';
 }
@@ -280,20 +281,70 @@ function savedGrid(row,r,now){
    state:'prior-only; current grid source not verified'}};
  }catch{return null}
 }
+// A previous exact cell issue is a reason to revalidate an older current
+// response, never proof of a current source. One bounded indexed preflight
+// keeps the foreground and the single-target scheduled sweep on the same path.
+async function gridHighwater(db,points){
+ if(!db||!points.length)return new Map();
+ try{
+  const keys=points.map(p=>'grid-latest:'+p.id+':'+p.band);
+  const {results}=await db.prepare('SELECT cache_key,payload,observed FROM evidence_cache WHERE cache_key IN ('+keys.map(()=>'?').join(',')+')').bind(...keys).all();
+  return new Map(results.map(row=>[row.cache_key,row]));
+ }catch{return new Map()}
+}
+function exactRepresentationProblem(raw,point,prior,now){
+ const p=raw?.properties,problem=gridReadProblem(raw,point,now);
+ if(problem)return problem;
+ if(p.gridId!==point.office||p.gridX!==point.x||p.gridY!==point.y)return 'grid-identity-unverified';
+ if(p.elevation?.unitCode!=='wmoUnit:m'||!Number.isFinite(p.elevation.value)||Math.round(p.elevation.value/0.3048)!==prior.prior.gridElevationFt)return 'grid-elevation-mismatch';
+ const values=p.snowfallAmount.values;
+ if(values.length>128||values.some(v=>{const row=uniqueSnowIntervals([v])[0];return !row||!Number.isFinite(new Date(row.end).getTime())||(v.value!==null&&!(typeof v.value==='number'&&Number.isFinite(v.value)&&v.value>=0))}))return 'grid-intervals-unverified';
+ const intervals=stormProviderIntervals(p);
+ if(!intervals.some(w=>Number.isFinite(w.inches)&&w.inches>=0))return 'grid-intervals-unverified';
+ if(Date.parse(p.updateTime)===Date.parse(prior.prior.issuedAt)&&JSON.stringify(intervals)!==JSON.stringify(stormProviderIntervals(prior.saved.properties)))return 'same-issue-grid-conflict';
+ return null;
+}
 async function forecastReadPoints(db,fetchJSON,now,points,discussions,fetchText=null){
  const responses=new Map(),gridReceipts=new Map(),gridPoints=new Map(points.map(p=>['https://api.weather.gov/gridpoints/'+p.office+'/'+p.x+','+p.y,p]));
+ const highwater=gridHighwater(db,points);
  async function readGrid(url,point){
-  const attempts=[];
-  const run=async refresh=>{
-   try{const raw=await fetchJSON(url,refresh),problem=gridReadProblem(raw,point,now);attempts.push(problem||'verified-grid');return {raw,problem};}
-   catch(e){const problem=gridTransportProblem(e);attempts.push(problem);return {raw:null,problem};}
+  const attempts=[],representationAttempts=[];
+  const run=async (refresh,representation=null,prior=null)=>{
+   try{
+    const raw=await fetchJSON(url,refresh,representation),problem=prior?exactRepresentationProblem(raw,point,prior,now):gridReadProblem(raw,point,now);
+    attempts.push(problem||'verified-grid');return {raw,problem,representation};
+   }catch(e){const problem=gridTransportProblem(e);attempts.push(problem);return {raw:null,problem,representation};}
   };
+  const issue=read=>Date.parse(read?.raw?.properties?.updateTime);
+  const record=(read,format)=>representationAttempts.push({format,state:read.problem||'verified-grid',issue:Number.isFinite(issue(read))?new Date(issue(read)).toISOString():null});
   let first=await run(false),chosen=first;
   if(first.problem&&gridRetryable(first.problem)){
-   const retry=await run(true);
+   const retry=await run(true,'geojson');
    if(!retry.problem||!first.raw&&retry.raw)chosen=retry;
+  }else if(!first.problem){
+   const rows=await highwater,prior=savedGrid(rows.get('grid-latest:'+point.id+':'+point.band),{...point,source:url},now);
+   const priorIssue=Date.parse(prior?.prior?.issuedAt);
+   // Only revalidate a genuine rollback of a previously usable same-cell
+   // forecast, never an unavailable read, guessed issue or changed elevation.
+   if(prior&&!prior.prior.stale&&issue(first)<priorIssue&&first.raw.properties.elevation?.unitCode==='wmoUnit:m'&&Math.round(first.raw.properties.elevation.value/0.3048)===prior.prior.gridElevationFt){
+    record(first,'default');
+    const second=await run(true,'geojson',prior);record(second,'geojson');
+    const sameIssueConflict=(a,b)=>issue(a)===issue(b)&&JSON.stringify(stormProviderIntervals(a.raw.properties))!==JSON.stringify(stormProviderIntervals(b.raw.properties));
+    if(!second.problem&&sameIssueConflict(first,second)){representationAttempts.at(-1).state='same-issue-grid-conflict';}
+    else if(!second.problem){
+     if(issue(second)>=issue(first))chosen=second;
+     // At most one extra JSON-LD request, only if both direct readings
+     // remained valid older issues. Never retry access denials or malformed data.
+     if(issue(second)<priorIssue){
+      const third=await run(true,'jsonld',prior);record(third,'jsonld');
+      if(!third.problem&&(sameIssueConflict(first,third)||sameIssueConflict(second,third)))representationAttempts.at(-1).state='same-issue-grid-conflict';
+      else if(!third.problem&&issue(third)>=issue(chosen))chosen=third;
+     }
+    }
+   }
   }
-  gridReceipts.set(url,{state:chosen.problem?'unverified':'direct',attempts,problem:chosen.problem});
+  gridReceipts.set(url,{state:chosen.problem?'unverified':'direct',attempts,problem:chosen.problem,
+   ...(representationAttempts.length?{representationAttempts,selectedRepresentation:chosen.representation||'default'}:{})});
   return chosen.raw;
  }
  const read=url=>{
@@ -487,6 +538,7 @@ export async function captureForecastSweep(db,fetchJSON,now=Date.now(),slot=now,
   const pointState=r.snowRanges.unavailable?'unavailable':'ok';
   result={...result,issuedAt:r.issuedAt||null,events:r.events.length,gridState,warningState,pointState,pointIssuedAt:r.snowRanges.issuedAt||null,snowAlerts:captureSweepSnowAlerts(r,checkedAt),
    ...(r.rawGridArchive?{rawGridArchive:r.rawGridArchive}:{}),
+   ...(r.gridRead?.representationAttempts?{gridRepresentationCheck:{attempts:r.gridRead.representationAttempts,selected:r.gridRead.selectedRepresentation,state:r.gridRead.state}}:{}),
    ...(r.textBulletinCheck?{textBulletinCheck:r.textBulletinCheck}:{}),
    ...(r.pointZoneMapping?{pointZoneMapping:r.pointZoneMapping}:{}),
    ...(r.olderResponseAt?{olderResponseAt:r.olderResponseAt,olderResponseCheckedAt:r.olderResponseCheckedAt,retainedGrid:r.retainedGrid,...(r.olderGridArchive?{olderGridArchive:r.olderGridArchive}:{}),...(r.retainedGridArchive?{retainedGridArchive:r.retainedGridArchive}:{})}:{}),
