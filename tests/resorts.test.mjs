@@ -1,6 +1,6 @@
 import test from 'node:test';import assert from 'node:assert/strict';import {readFileSync} from 'node:fs';
 import {database,ownerAllHours} from './database.mjs';
-import {parseLiftFeed,parseRelay,postCategories,recordResortData,resortStatus,resortEmail,fetchResortData,parsePalisadesFeed,parseNorthstarNotices,liftLabel,changedLifts,resortOperationsReceipt} from '../worker/resorts.js';
+import {parseLiftFeed,parseRelay,postCategories,recordResortData,resortStatus,resortEmail,fetchResortData,parsePalisadesFeed,parseNorthstarNotices,liftLabel,changedLifts,resortOperationsReceipt,refreshLegacyVailOperation,resortRollbackReceipt} from '../worker/resorts.js';
 import {page} from './page-harness.mjs';
 import {flushOutbox,monitorAPI,runMonitor} from '../worker/monitor.js';
 import {selectedLiftChanges} from '../worker/subscriptions.js';
@@ -153,4 +153,36 @@ test('month rollover preserves independently read December history without promo
  for(const state of [403,429,503])assert.ok(!(await read(now,Error('Source returned '+state))).calls.includes(prev));
  assert.ok(!(await read(new Date('2027-01-03T12:00:00Z'))).calls.includes(prev));
  DB.sql.close();
+});
+
+test('background monitor genuinely revalidates a rolled-back lift issue with the exact official URL',async()=>{
+ const DB=database(),env={DB},base=Date.now()-120000,at=m=>new Date(base+m*1000).toISOString(),source='https://www.skiheavenly.com/the-mountain/mountain-conditions/terrain-and-lift-status.aspx';
+ const html=(issue,status)=>'FR.TerrainStatusFeed = '+JSON.stringify({IsSuccessful:true,ResortId:7,Date:at(issue),Lifts:[{Id:1,Name:'Chair',Status:status}]})+';\nFR.sitewideAlertData = '+JSON.stringify({SitewideAlert:{TitleAndBody:'Lift report '+status}})+';\n';
+ const read=async(issue,observed,status)=>refreshLegacyVailOperation('heavenly',async url=>{assert.equal(url,source);return {text:html(issue,status),observedAt:at(observed)}});
+ const sample=x=>({resorts:[{id:'heavenly',observedAt:x.lift.observedAt,lift:x.lift,officialNotice:x.officialNotice,relay:{ok:false}}]});
+ const first=await read(0,1,'Open');await recordResortData(env,sample(first),cfg);
+ let calls=0;
+ const stale=await read(-60,10,'Closed'),fresh=await read(11,12,'Open');
+ const r=await runMonitor(env,async()=>({roads:[]}),async()=>sample(stale),async id=>{assert.equal(id,'heavenly');calls++;return fresh});
+ assert.equal(calls,1);assert.equal(r.resorts.sourceChecks.heavenly.state,'report-read');assert.equal(r.resorts.sourceChecks.heavenly.rollback.state,'recovered');assert.equal(r.resorts.sourceChecks.heavenly.rollback.firstIssuedAt,at(-60));
+ assert.equal(r.resorts.sourceChecks.heavenly.rollback.previousIssuedAt,at(0));assert.equal(r.resorts.sourceChecks.heavenly.rollback.returnedIssuedAt,at(11));
+ assert.equal(r.resorts.operationsSourceChecks.heavenly.officialNotice.checkedAt,at(12));assert.match(r.resorts.operationsSourceChecks.heavenly.officialNotice.text,/Open/);
+ const row=DB.sql.prepare("SELECT report FROM road_state WHERE road='resort:heavenly'").get();
+ assert.equal(JSON.parse(row.report).issuedAt,at(11));assert.equal(JSON.parse(row.report).lifts[0].status,'Open');
+ assert.equal(DB.sql.prepare('SELECT COUNT(*) n FROM email_outbox').get().n,0);
+ const publicStatus=await (await monitorAPI(new Request('https://test/api/monitor/latest'),env,async()=>({roads:[]}))).json();
+ assert.deepEqual(publicStatus.lastRun.resortSourceChecks.heavenly.rollback,r.resorts.sourceChecks.heavenly.rollback);
+ assert.equal(resortRollbackReceipt({state:'recovered',firstIssuedAt:'bad'}),null);
+ DB.sql.close();
+});
+test('background revalidation rejects an older, conflicting, reused or wrongly scoped receipt without writing an alert',async()=>{
+ const base=Date.now()-120000,at=m=>new Date(base+m*1000).toISOString(),source='https://www.skiheavenly.com/the-mountain/mountain-conditions/terrain-and-lift-status.aspx';
+ const read=async(issue,observed,status)=>refreshLegacyVailOperation('heavenly',async()=>({text:'FR.TerrainStatusFeed = '+JSON.stringify({IsSuccessful:true,ResortId:7,Date:at(issue),Lifts:[{Id:1,Name:'Chair',Status:status}]})+';',observedAt:at(observed)}));
+ const sample=x=>({resorts:[{id:'heavenly',observedAt:x.lift.observedAt,lift:x.lift,relay:{ok:false}}]});
+ for(const [next,state] of [[await read(-2,12,'Closed'),'still-older'],[await read(0,12,'Closed'),'same-issue-dispute'],[await read(1,10,'Closed'),'unverified'],[{...await read(1,12,'Closed'),source:'https://wrong.invalid/'},'unverified'],[null,'unverified']]){
+  const DB=database();await recordResortData({DB},sample(await read(0,1,'Open')),cfg);let calls=0;
+  const r=await recordResortData({DB},sample(await read(-4,10,'Closed')),cfg,async()=>{calls++;return next});
+  assert.equal(calls,1);assert.equal(r.sourceChecks.heavenly.state,'older-response');assert.equal(r.sourceChecks.heavenly.rollback.state,state);assert.equal(r.comparisonComplete,false);
+  assert.equal(JSON.parse(DB.sql.prepare("SELECT report FROM road_state WHERE road='resort:heavenly'").get().report).issuedAt,at(0));assert.equal(DB.sql.prepare('SELECT COUNT(*) n FROM email_outbox').get().n,0);DB.sql.close();
+ }
 });
