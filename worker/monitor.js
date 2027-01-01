@@ -346,7 +346,7 @@ async function recentMonitorChanges(db){
    if(e?.chpCovered===false)sources.push('CHP incidents');
    if(e?.unverifiedIncidentIds?.length)sources.push('CHP prior incidents awaiting reconciliation');
    if(e?.bulletinClockConflict===true)sources.push('Caltrans bulletin clock conflict');
-   const states=['quickmap-still-listed','quickmap-disputed','quickmap-unverified','dispatch-center-unverified','awaiting-new-dispatch-receipt','awaiting-second-dispatch-check','unclassified'];
+   const states=['quickmap-still-listed','quickmap-disputed','quickmap-unverified','dispatch-ticket-scope-unverified','dispatch-center-unverified','awaiting-new-dispatch-receipt','awaiting-second-dispatch-check','unclassified'];
    if(e?.chpCovered===false||e?.bulletinClockConflict===true)gapDiagnostics[id]={priorIncidentCount:Array.isArray(e?.unverifiedIncidentIds)?e.unverifiedIncidentIds.length:null,reconciliation:Object.fromEntries(states.filter(k=>Number.isSafeInteger(e?.chpReconciliation?.[k])&&e.chpReconciliation[k]>0&&e.chpReconciliation[k]<=150).map(k=>[k,e.chpReconciliation[k]])),missingCenters:['TKCC','SACC','GGCC','STCC'].filter(k=>e?.chpMissing?.includes(k)),bulletinClockConflict:e?.bulletinClockConflict===true};
    if(e?.restrictionsIncomplete===true)sources.push('Nevada 511 restrictions');
    if(e?.incidentCovered===false)sources.push('Nevada 511 incidents');

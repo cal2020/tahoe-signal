@@ -167,7 +167,7 @@ export function stormWatchReceiptCoverage(body,now=Date.now()){
  const gaps=asArray(r?.gaps),resortGaps=asArray(r?.resortGaps);
  const allowedGapSources=['Road group not returned','Caltrans bulletin','QuickMap checkpoints','CHP incidents','CHP prior incidents awaiting reconciliation','Caltrans bulletin clock conflict','Nevada 511 restrictions','Nevada 511 incidents'];
  const gapSources=Object.fromEntries(ROADS.filter(id=>gaps.includes(id)).map(id=>[id,allowedGapSources.filter(label=>asArray(r?.gapSources?.[id]).includes(label))]));
- const reconciliationStates=['quickmap-still-listed','quickmap-disputed','quickmap-unverified','dispatch-center-unverified','awaiting-new-dispatch-receipt','awaiting-second-dispatch-check','unclassified'];
+ const reconciliationStates=['quickmap-still-listed','quickmap-disputed','quickmap-unverified','dispatch-ticket-scope-unverified','dispatch-center-unverified','awaiting-new-dispatch-receipt','awaiting-second-dispatch-check','unclassified'];
  const gapDiagnostics=Object.fromEntries(ROADS.filter(id=>gaps.includes(id)&&r?.gapDiagnostics?.[id]).map(id=>{
   const d=r.gapDiagnostics[id];return [id,{priorIncidentCount:Number.isSafeInteger(d.priorIncidentCount)&&d.priorIncidentCount>=0&&d.priorIncidentCount<=150?d.priorIncidentCount:null,reconciliation:Object.fromEntries(reconciliationStates.filter(k=>Number.isSafeInteger(d.reconciliation?.[k])&&d.reconciliation[k]>0&&d.reconciliation[k]<=150).map(k=>[k,d.reconciliation[k]])),missingCenters:['TKCC','SACC','GGCC','STCC'].filter(k=>asArray(d.missingCenters).includes(k)),bulletinClockConflict:d.bulletinClockConflict===true}];
  }));
