@@ -336,9 +336,14 @@ export function resortLiftIsCurrent(issuedAt,observedAt,now=Date.now()){
 }
 export async function resortStatus(env){
  const keys=Object.keys(RESORTS).flatMap(id=>['resort:'+id,'resort:'+id+':relay']);
- const [states,run]=await Promise.all([rsRows(env.DB,'SELECT * FROM road_state WHERE road IN ('+keys.map(()=>'?').join(',')+')',...keys),
-  rsFirst(env.DB,"SELECT finished,CASE WHEN json_valid(detail) THEN json_extract(detail,'$.resorts.operationsSourceChecks') END AS operationsChecks FROM monitor_runs WHERE finished IS NOT NULL ORDER BY started DESC LIMIT 1").catch(()=>null)]);
- let diagnostics={};try{diagnostics=JSON.parse(run?.operationsChecks||'{}')||{}}catch{}
+ // Keep the warm public snapshot to one D1 request. The extra indexed
+ // monitor receipt is a single projected row, not a scan or a raw run payload.
+ const rows=await rsRows(env.DB,`SELECT road,hash,status,report,observed,changed,source FROM road_state WHERE road IN (${keys.map(()=>'?').join(',')})
+  UNION ALL SELECT 'resort:operations-source-checks',NULL,status,
+   CASE WHEN json_valid(detail) THEN json_extract(detail,'$.resorts.operationsSourceChecks') END,
+   finished,finished,NULL FROM (SELECT finished,status,detail FROM monitor_runs WHERE finished IS NOT NULL ORDER BY started DESC LIMIT 1)`,...keys);
+ const states=rows.filter(s=>s.road!=='resort:operations-source-checks');
+ let diagnostics={};try{diagnostics=JSON.parse(rows.find(s=>s.road==='resort:operations-source-checks')?.report||'{}')||{}}catch{}
  // A shared receipt can be quarantined by an out-of-order contradictory
  // observation after an earlier monitor stored it. Retain the archive, but
  // do not continue to present that stored receipt as a current verified one.

@@ -1347,28 +1347,6 @@ function mountainArt(r,i){return '<svg viewBox="0 0 260 105" preserveAspectRatio
 function resortLabel(id){return id==='resort:heavenly'?'Heavenly':id==='resort:kirkwood'?'Kirkwood':id==='resort:palisades'?'Palisades Tahoe (combined)':id==='resort:olympic'?'Palisades Olympic Valley':id?.startsWith('nv:')?nvDisplay(id.slice(3)):id?.startsWith('return:')?extraRoadNames[id]:id==='resort:alpine'?'Alpine Meadows':id==='resort:rose'?'Mt. Rose':id==='resort:northstar'?'Northstar':info[id]?.label||id}
 function dateTime(v){return v&&Number.isFinite(new Date(v).getTime())?new Date(v).toLocaleString('en-US',{month:'short',day:'numeric',hour:'numeric',minute:'2-digit',timeZone:'America/Los_Angeles'})+' PT':'Not supplied'}
 function liftRows(lifts,resortId=null){return '<div class="lift-list">'+(lifts||[]).map(l=>'<div class="lift-row"><span>'+esc(l.name)+'<small>'+esc(l.mountain)+(l.openTime?' · '+esc(l.openTime)+'–'+esc(l.closeTime||'—'):'')+'</small></span><span class="lift-state '+(l.status==='On-Hold'||l.rawStatus==='Anticipated Weather Impact'?'hold':l.status==='Closed'?'closed':'')+'">'+esc(l.rawStatus==='Anticipated Weather Impact'?'Anticipated weather impact':l.status==='Unknown'&&l.rawStatus?l.rawStatus:l.qualifiedOpen?'Open · '+l.rawStatus:l.status)+'</span>'+(resortId?followControl('lift',resortId,l.id,l.name):'')+'</div>').join('')+'</div>'}
-function resortRelayCheckLabel(c){
- if(c?.state==='source-unavailable')return c.transportFailure==='http-status'&&Number.isInteger(c.httpStatus)?'HTTP '+c.httpStatus:c.transportFailure==='timeout'?'source timed out':c.transportFailure==='aborted'?'source request interrupted':'source could not be reached';
- return ({'report-read':'archive read','report-invalid':'archive response could not be verified','empty-archive':'archive returned empty','no-current-month-posts':'no dated usable posts in the requested month'})[c?.state]||'latest relay attempt not recorded';
-}
-function newestResortOperationsCheck(a,b){
- const newest=(x,y)=>!x?y:!y?x:(Date.parse(y.checkedAt)||0)>(Date.parse(x.checkedAt)||0)?y:x;
- const relay=newest(a?.relay,b?.relay),officialNotice=newest(a?.officialNotice,b?.officialNotice);return relay||officialNotice?{relay,officialNotice}:null;
-}
-function resortOperationsSourceMarkup(c){
- if(!c)return '';
- const r=c.relay,n=c.officialNotice,checked=v=>Number.isFinite(Date.parse(v))?dateTime(v):'Unknown',out=[];
- if(r){
-  const good=r.state==='report-read',old=!mapFresh(r.checkedAt,10);
-  out.push('<div class="resort-freshness"><strong>Public operations relay · '+esc(resortRelayCheckLabel(r))+'</strong> · Attempt '+esc(checked(r.checkedAt))+(old?' · Older check':'')+'. '+(good?'Latest dated post '+esc(checked(r.latestPublishedAt))+'. Reading the archive does not establish current access or parking.':'Current relay verification incomplete. Earlier posts are not current access or parking evidence.')+'</div>');
-  if(typeof r.source==='string'&&/^https:\/\/lists\.merlins\.org\/archives\/(?:hvconditions|kwconditions)\/\d{4}-[A-Za-z]+\.txt$/.test(r.source))out.push('<a class="textlink" href="'+esc(r.source)+'" target="_blank" rel="noopener">Requested relay archive</a>');
- }
- if(n){
-  const labels={'notice-read':'Sitewide notice observed','no-relevant-notice':'No relevant notice in returned widget','widget-missing':'Notice widget not returned','widget-invalid':'Notice widget unverified','page-unverified':'Official page unverified'};
-  out.push('<div class="category-report"><h4>Official sitewide notice</h4><small>'+esc(labels[n.state]||'Source unverified')+' · Checked '+esc(checked(n.checkedAt))+(!mapFresh(n.checkedAt,10)?' · Older check':'')+'</small>'+(n.state==='notice-read'&&typeof n.text==='string'?'<p>'+esc(n.text)+(n.textTruncated?'…':'')+'</p><small>Publication time not supplied. This is an observed notice, not confirmation of current conditions.</small>':'<p>No qualifying alternate notice establishes current conditions.</p>')+'<p class="resort-source-help">An operator site notice cannot verify available parking spaces, road passage, or missing relay coverage.</p></div>');
- }
- return out.join('');
-}
 function categoryReport(feed,kind){let post=kind==='access'?feed.latestAccess:feed.latestParking;if(kind==='access'&&post&&/\bparking\b|\blots?\b/i.test(post.text||'')&&!/\b(?:chain controls?|chains? (?:are )?required|road closures?|road conditions?|roads? (?:is |are )?(?:closed|open|blocked|icy|clear|slick|snow.covered)|(?:closures?|closed|blocked|reopened|icy|clear|slick|snow.covered|spinouts?|traffic hold|delays?)\b.{0,90}\b(?:roads?|highways?|hwy|drive|grade)|(?:roads?|highways?|hwy|drive|grade)\b.{0,90}\b(?:closures?|closed|blocked|reopened|icy|clear|slick|snow.covered|spinouts?|traffic hold|delays?))/i.test(post.text||''))post=null;if(!post||typeof post.text!=='string'||!post.text.trim())post=null;return '<div class="category-report"><h4>'+(kind==='access'?'Access roads':'Parking')+'</h4>'+(post?'<span class="source-badge">'+(/relay/i.test(feed.operationsLabel||'')?'LATEST RELAYED POST':'LATEST SOURCE REPORT')+'</span><p>'+esc(post.text.slice(0,900))+'</p><small>'+(!post.publishedAt||Date.now()-Date.parse(post.publishedAt)>6*3600000?'OLDER OR UNDATED POST · ':'')+'Published '+dateTime(post.publishedAt)+'</small>':'<p>Not reported in the available operations posts. Current '+(kind==='access'?'resort-road access':'parking availability')+' is unknown.</p>')+'<p class="resort-source-help">'+(kind==='access'?'A previous report does not confirm that the road is currently open.':'A reservation policy or an old post does not confirm available spaces.')+'</p></div>'}
 let snowRead=null,snowLast=0,snowSnapshot=null,snowFocusFailed=false;
 const areaNames={kirkwood:'Kirkwood',heavenly:'Heavenly',northstar:'Northstar',alpine:'Alpine Meadows',palisades:'Palisades · Olympic Valley',rose:'Mt. Rose'};
@@ -1645,6 +1623,28 @@ function renderResorts(){
  if(selected&&!['alpine','rose'].includes(selected)){const feed=feeds.find(f=>f.id===selected),name=resorts.find(r=>r.id===selected)?.name||({alpine:'Alpine Meadows',rose:'Mt. Rose'})[selected]||selected;if(loading)tsq('#resortNotice').textContent='Checking '+name+' reports… Previous observations, if any, remain dated below.';else if(!feed?.lifts?.lifts?.length)tsq('#resortNotice').textContent=name+' lift data is unavailable. Access and parking below may contain dated source reports; missing information remains unknown. Use Retry or the official report.'}
  const tripPanel=tsq('#tripResortConditions');if(tripPanel&&state.tripResortId){const r=resorts.find(r=>r.id===state.tripResortId);if(r)tripPanel.innerHTML=resortReport(r,resorts.indexOf(r),true)}
  renderSourceFreshness();
+}
+function resortRelayCheckLabel(c){
+ if(c?.state==='source-unavailable')return c.transportFailure==='http-status'&&Number.isInteger(c.httpStatus)?'HTTP '+c.httpStatus:c.transportFailure==='timeout'?'source timed out':c.transportFailure==='aborted'?'source request interrupted':'source could not be reached';
+ return ({'report-read':'archive read','report-invalid':'archive response could not be verified','empty-archive':'archive returned empty','no-current-month-posts':'no dated usable posts in the requested month'})[c?.state]||'latest relay attempt not recorded';
+}
+function newestResortOperationsCheck(a,b){
+ const newest=(x,y)=>!x?y:!y?x:(Date.parse(y.checkedAt)||0)>(Date.parse(x.checkedAt)||0)?y:x;
+ const relay=newest(a?.relay,b?.relay),officialNotice=newest(a?.officialNotice,b?.officialNotice);return relay||officialNotice?{relay,officialNotice}:null;
+}
+function resortOperationsSourceMarkup(c){
+ if(!c)return '';
+ const r=c.relay,n=c.officialNotice,checked=v=>Number.isFinite(Date.parse(v))?dateTime(v):'Unknown',out=[];
+ if(r){
+  const good=r.state==='report-read',old=!mapFresh(r.checkedAt,10);
+  out.push('<div class="resort-freshness"><strong>Public operations relay · '+esc(resortRelayCheckLabel(r))+'</strong> · Attempt '+esc(checked(r.checkedAt))+(old?' · Older check':'')+'. '+(good?'Latest dated post '+esc(checked(r.latestPublishedAt))+'. Reading the archive does not establish current access or parking.':'Current relay verification incomplete. Earlier posts are not current access or parking evidence.')+'</div>');
+  if(typeof r.source==='string'&&/^https:\/\/lists\.merlins\.org\/archives\/(?:hvconditions|kwconditions)\/\d{4}-[A-Za-z]+\.txt$/.test(r.source))out.push('<a class="textlink" href="'+esc(r.source)+'" target="_blank" rel="noopener">Requested relay archive</a>');
+ }
+ if(n){
+  const labels={'notice-read':'Sitewide notice observed','no-relevant-notice':'No relevant notice in returned widget','widget-missing':'Notice widget not returned','widget-invalid':'Notice widget unverified','page-unverified':'Official page unverified'};
+  out.push('<div class="category-report"><h4>Official sitewide notice</h4><small>'+esc(labels[n.state]||'Source unverified')+' · Checked '+esc(checked(n.checkedAt))+(!mapFresh(n.checkedAt,10)?' · Older check':'')+'</small>'+(n.state==='notice-read'&&typeof n.text==='string'?'<p>'+esc(n.text)+(n.textTruncated?'…':'')+'</p><small>Publication time not supplied. This is an observed notice, not confirmation of current conditions.</small>':'<p>No qualifying alternate notice establishes current conditions.</p>')+'<p class="resort-source-help">An operator site notice cannot verify available parking spaces, road passage, or missing relay coverage.</p></div>');
+ }
+ return out.join('');
 }
 function resortReport(r,i,compact=false){
  const feed=state.resortFeeds?.find(f=>f.id===r.id),l=feed?.lifts,lifts=Array.isArray(l?.lifts)?l.lifts:[],loading=state.resortLoadState==='loading',stale=state.resortLoadState==='error'||feed?.liftStale;
