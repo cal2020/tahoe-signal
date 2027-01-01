@@ -143,6 +143,20 @@ export function directStormGaugeDispute(features,p){
  if(rejected.length)return {reason:'Previously matched NWS observation now has rejected or unusable measurement evidence',observations:rejected.map(row=>({at:row.properties.timestamp,quantity:row.properties.precipitationLastHour,raw:row.properties.rawMessage}))};
  return null;
 }
+// The two fallback distributions share a global request budget. Persist the
+// next eligible check across stations and worker isolates; repeated provider
+// rate limits lengthen the pause rather than retrying every five minutes.
+function alternateRetryAfter(value,now){
+ if(typeof value!=='string'||!value.trim())return 0;
+ if(/^\d+$/.test(value.trim())){const seconds=Number(value);return Number.isSafeInteger(seconds)&&seconds<=Math.floor((8640000000000000-now)/1000)?now+seconds*1000:0}
+ const at=Date.parse(value);return Number.isFinite(at)&&at>now?at:0;
+}
+function alternateBackoff(last,status,now){
+ let previous={};try{previous=JSON.parse(last?.details||'{}')}catch{}
+ const streak=last?.state==='rate-limited'?Math.min(5,Math.max(1,Number.isInteger(previous.rateLimitStreak)?previous.rateLimitStreak:1)+1):1;
+ const provider=Math.max(0,...Object.values(status||{}).filter(x=>x.status===429).map(x=>alternateRetryAfter(x.retryAfter,now)));
+ return {rateLimitStreak:streak,retryNotBefore:Math.max(now+Math.min(60,5*2**(streak-1))*60000,provider)};
+}
 async function scoreStormStation(db,station,read,now,readAlternateText){
  const pending=(await db.prepare("SELECT * FROM storm_forecast_skill WHERE station=? AND state='pending' AND valid_end<=? AND valid_end>=? ORDER BY valid_end,lead LIMIT 294").bind(station,now-10*60000,now-48*skillHour).all()).results||[];
  // Existing hourly point sweeps also recheck alternate matches when the primary
@@ -174,18 +188,17 @@ async function scoreStormStation(db,station,read,now,readAlternateText){
   if(readAlternateText&&candidates.length&&(complete||state==='source-unavailable')&&matches.length<24){
    const start=Math.min(...candidates.map(p=>p.valid_end))-10*60000,end=Math.min(now,Math.max(...candidates.map(p=>p.valid_end))+10*60000);
    // One bounded alternate request pair per minute across all stations.
-   // Explicit 429s pause this source pair for five minutes. A claim also
-   // guards overlapping capture jobs from rapidly repeating a provider read.
-   const last=await db.prepare("SELECT checked,state FROM storm_gauge_alternate_check ORDER BY checked DESC LIMIT 1").bind().first();
-   const delay=last?.state==='rate-limited'?5*60000:60000;
-   if(last&&now-last.checked<delay)alternateState='rate-limited-wait';
-   else{
-    const claim=await db.prepare("INSERT INTO storm_gauge_alternate_check(station,checked,state,details) SELECT ?,?,'checking','{}' WHERE NOT EXISTS (SELECT 1 FROM storm_gauge_alternate_check WHERE checked>? OR (state='rate-limited' AND checked>?)) ON CONFLICT(station) DO UPDATE SET checked=excluded.checked,state=excluded.state,details=excluded.details").bind(station,now,now-60000,now-5*60000).run();
+   // The atomic claim enforces the persisted pause even when a second
+   // invocation read the last receipt just before the first one finished.
+   const last=await db.prepare("SELECT checked,state,details FROM storm_gauge_alternate_check ORDER BY checked DESC LIMIT 1").bind().first();
+   {
+    const claim=await db.prepare("INSERT INTO storm_gauge_alternate_check(station,checked,state,details) SELECT ?,?,'checking','{}' WHERE NOT EXISTS (SELECT 1 FROM storm_gauge_alternate_check WHERE checked>? OR (state='rate-limited' AND MAX(checked+300000,COALESCE(json_extract(details,'$.retryNotBefore'),0))>?)) ON CONFLICT(station) DO UPDATE SET checked=excluded.checked,state=excluded.state,details=excluded.details").bind(station,now,now-60000,now).run();
     if(!claim.meta?.changes)alternateState='rate-limited-wait';
     else{
      const alt=await loadAlternateStormGauge(station,start,end,read,readAlternateText);
      alternateCheck={sources:alt.sources,sourceStatus:alt.sourceStatus};
      alternateState=Object.values(alt.sourceStatus||{}).some(x=>x.status===429)?'rate-limited':alt.state;
+     if(alternateState==='rate-limited')Object.assign(alternateCheck,alternateBackoff(last,alt.sourceStatus,now));
      if(alt.state==='available'){
       for(const p of candidates){const m=matchAlternateStormGauge(alt.archive,alt.aviation,p);if(m&&!primaryRawDisagrees(features,p,m))matches.push({p,m,source:'iem-awc',receipt:{source:'iem-awc',sources:alt.sources,sourceStatus:alt.sourceStatus,checkedAt:new Date(now).toISOString(),primaryState:complete?'no-usable-observation':state,primaryPages:primary.pages,archive:m.archive,aviation:m.aviation,sharedInstrument:true}})}
       alternateState=matches.some(x=>x.source==='iem-awc')?'candidate':'no-usable-observation';

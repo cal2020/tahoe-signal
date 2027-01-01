@@ -146,3 +146,29 @@ test('a previously matched direct number is withdrawn on later trace/maintenance
  await captureStormForecastSkill(db,{...point,unavailable:true},async()=>({features:[primary]}),due+13*minute);
  const r=await readStormForecastSkill(db,due+13*minute);assert.equal(r.leads[0].disputed,1);assert.equal(r.leads[0].brier,null);assert.equal(r.disputedObservations[0].source,'nws');
 });
+
+test('persistent provider rate limits increase the retry interval without interrupting primary verification',async()=>{
+ const db=await seeded();let attempts=0,primary=0;
+ const read=async url=>{if(url.startsWith('https://aviationweather.gov/')){attempts++;throw Error('Source returned 429')}primary++;return {features:[]}};
+ for(const [offset,streak,delay] of [[0,1,5],[13,2,10],[26,3,20]]){
+  const t=due+offset*minute,r=await verifyDueStormForecastSkill(db,read,t,readText);
+  assert.equal(r.alternateState,'rate-limited');
+  const receipt=(await readStormForecastSkill(db,t)).alternateChecks[0];assert.equal(receipt.rateLimitStreak,streak);assert.equal(receipt.retryNotBefore,t+delay*minute);
+ }
+ assert.equal(attempts,3);
+ const wait=await verifyDueStormForecastSkill(db,read,due+39*minute,readText);assert.equal(wait.alternateState,'rate-limited-wait');assert.equal(attempts,3);assert.equal(primary,4);
+ const success=await verifyDueStormForecastSkill(db,fetchJSON({features:[]}),due+52*minute,readText);assert.equal(success.alternateMatched,1);
+ const receipt=(await readStormForecastSkill(db,due+52*minute)).alternateChecks[0];assert.equal(receipt.state,'matched');assert.equal(receipt.retryNotBefore,undefined);
+});
+
+test('provider Retry-After applies across stations; pending evidence is not converted to a zero',async()=>{
+ for(const header of ['1800',new Date(due+30*minute).toUTCString()]){
+  const db=await seeded();await captureStormForecastSkill(db,{...point,name:'Sacramento',lat:38.5816,lon:-121.4944,elevationFt:16},async()=>({features:[]}),now);
+  let attempts=0;
+  const read=async url=>{if(url.startsWith('https://aviationweather.gov/')){attempts++;return []}return {features:[]}};
+  const archive=async()=>{throw Object.assign(Error('Source returned 429'),{retryAfter:header})};
+  const first=await verifyDueStormForecastSkill(db,read,due,archive);assert.equal(first.alternateState,'rate-limited');assert.equal(attempts,1);
+  const second=await verifyDueStormForecastSkill(db,read,due+13*minute,archive);assert.equal(second.alternateState,'rate-limited-wait');assert.equal(attempts,1);
+  const report=await readStormForecastSkill(db,due+13*minute);assert.equal(report.alternateChecks[0].retryNotBefore,due+30*minute);assert.equal(report.alternateChecks[0].sourceStatus.archive.retryAfter,header);assert.equal(report.leads[0].matched,0);assert.ok(report.verification.due>0);
+ }
+});
