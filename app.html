@@ -7981,6 +7981,27 @@ function wxEvidence(c,name){
  (sensor?'<div class="category-report"><h3>'+wxLink(sensor.source,'USDA snowpack · '+sensor.name)+'</h3>'+wxSmall(sensor.elevation+' ft')+stationPack(sensor,supplementalState.stations?.failed)+'</div>':'')+
  operationHeadline(id)+'</details>';
 }
+function wxRegionalAvalanche(){
+ const r=wxState.data?.avalancheCenter,s=state.latestForecastSweep?.regionalAvalanche;
+ if(!r&&!s)return '';
+ const source='https://api.avalanche.org/v2/public/products/map-layer/SAC',forecast='https://www.sierraavalanchecenter.org/forecasts/avalanche/central-sierra-nevada',now=Date.now();
+ const exact=a=>a?.source===source&&a.zoneId===2458&&a.center==='Sierra Avalanche Center'&&a.zone==='Central Sierra Nevada';
+ const age=a=>{const t=Date.parse(a?.checkedAt);return Number.isFinite(t)&&t<=now+60000&&now-t<=15*60000};
+ const fresh=exact(r)&&age(r)&&!wxState.failed&&mapFresh(wxState.data?.retrievedAt,15)&&r.listing==='verified';
+ const current=fresh&&r.rating?.state==='current'&&Number.isInteger(r.rating.level)&&r.rating.level>=1&&r.rating.level<=5&&Date.parse(r.rating.issuedAt)<=now&&now<Date.parse(r.rating.expiresAt);
+ const names=['','Low','Moderate','Considerable','High','Extreme'];
+ const status=current?'Regional danger '+r.rating.level+'/5 · '+names[r.rating.level]:fresh&&r.rating?.state==='no-rating'?'No current danger rating published':fresh?'Current danger rating unverified':'Current regional listing unavailable';
+ const ratingTime=current?wxSmall('Issued '+dateTime(r.rating.issuedAt)+' · expires '+dateTime(r.rating.expiresAt)):'';
+ const expired=fresh&&!current&&r.rating?.expiresAt&&Date.parse(r.rating.expiresAt)<=now?wxSmall('Previous rating expired '+dateTime(r.rating.expiresAt)+'; not current'):'';
+ const warning=fresh&&r.warning?.state==='active'&&/^(?:avalanche )?(?:warning|watch|advisory)$/.test(r.warning.product||'')&&Date.parse(r.warning.issuedAt)<=now&&now<Date.parse(r.warning.expiresAt)?wxSmall('Regional '+r.warning.product.replace(/^avalanche /,'')+' · issued '+dateTime(r.warning.issuedAt)+' · expires '+dateTime(r.warning.expiresAt),'wx-flag'):fresh&&r.warning?.state==='not-listed'&&current?wxSmall('No active warning listed by this map feed; not clearance'):wxSmall('Current regional warning status unverified','wx-older');
+ const targets=fresh&&Array.isArray(r.targets)?r.targets.filter(t=>Object.hasOwn(liftAreas,t.id)&&Object.hasOwn(wxBandLabels,t.band)):[];
+ const unique=new Set(targets.map(t=>t.id+'|'+t.band));
+ const inside=targets.filter(t=>t.state==='inside').length;
+ const scope=targets.length===18&&unique.size===18?wxSmall(inside+'/18 named forecast coordinates inside the published regional boundary; outside or boundary-uncertain targets are not attributed this rating'):'';
+ const check=r&&exact(r)&&Number.isFinite(Date.parse(r.checkedAt))?wxSmall('Map feed checked '+dateTime(r.checkedAt)):'';
+ const scheduled=exact(s)&&Number.isFinite(Date.parse(s.checkedAt))?wxSmall('Background check '+dateTime(s.checkedAt)+' · '+(!state.latestError&&mapFresh(s.checkedAt,30)&&s.listing==='verified'?'regional listing received':'not verified current')):'';
+ return '<article class="notice"><strong>Backcountry avalanche · Central Sierra Nevada</strong><p>'+esc(status)+'</p>'+ratingTime+expired+warning+scope+check+scheduled+wxSmall('Sierra Avalanche Center via National Avalanche Center. Regional backcountry forecast, not slope-specific danger, resort patrol clearance, road access, or resolution of an NWS scope dispute.')+wxLink(forecast,'Full official avalanche forecast')+'</article>';
+}
 function wxAlertList(useFallback=true){
  const groups=new Map(),missing=new Set(),zoneSupplement=new Set(),priorWarnings=new Map(),now=Date.now();
  for(const r of wxState.data?.reports||[]){
@@ -8033,7 +8054,7 @@ function wxAlertList(useFallback=true){
   return '<details class="wx-warn"><summary>'+esc(title)+'<span>'+esc(scope)+'</span><span>'+esc(when)+'</span></summary>'+details+'</details>';
  }).join('');
  const priorNotes=[...priorWarnings.values()].map(a=>'<p class="notice">'+esc(a.event+' · '+[...a.areas].join(', '))+' · last bulletin '+esc(Date.parse(a.expires)<=now?'expired '+dateTime(a.expires):'not confirmed in active feed')+'; stated hazard end '+esc(dateTime(a.ends))+'. Current status unverified; do not infer clearance. '+wxLink(a.source,'Last official bulletin')+'</p>').join('');
- return (note?'<p class="notice">'+esc(note)+' '+wxLink('https://www.weather.gov/rev/','Reno')+' · '+wxLink('https://www.weather.gov/sto/','Sacramento')+'</p>':'')+priorNotes+(zoneSupplement.size?'<p class="notice">Snow warnings from the verified NWS forecast zone (point feed did not list them): '+esc([...zoneSupplement].join(', '))+'.</p>':'')+(alerts||(useFallback&&!wxState.data&&!fallback?.hidden?fallback?.innerHTML:'')||'');
+ return (note?'<p class="notice">'+esc(note)+' '+wxLink('https://www.weather.gov/rev/','Reno')+' · '+wxLink('https://www.weather.gov/sto/','Sacramento')+'</p>':'')+priorNotes+(zoneSupplement.size?'<p class="notice">Snow warnings from the verified NWS forecast zone (point feed did not list them): '+esc([...zoneSupplement].join(', '))+'.</p>':'')+(alerts||(useFallback&&!wxState.data&&!fallback?.hidden?fallback?.innerHTML:'')||'')+wxRegionalAvalanche();
 }
 function wxVolunteerSnow(data,stale){
  const reports=data?.cocorahs||[],fmt=v=>v==='trace'?'Trace':v===null||v===undefined?'Not reported':wxInches(v);
