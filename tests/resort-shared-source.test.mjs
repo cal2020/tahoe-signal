@@ -74,3 +74,13 @@ test('snow and operations share Palisades config and feed bytes, observation clo
  assert.equal(snow.reports.find(r=>r.id==='alpine').stations[0].last24,'2');
  const o=ops.reports.find(r=>r.id==='palisades');assert.equal(o.operationCheck.checkedAt,at(0));assert.equal(o.operationCheck.retry.recovered,true);assert.doesNotMatch(JSON.stringify({snow,ops}),/test-credential/);
 });
+
+test('targeted Palisades reader returns both area reports from one config and one exact feed receipt',async()=>{
+ const {fetchPalOperations}=await import('../worker/lift-terrain.js'),cfg=RESORTS.palisades.configSource;
+ const pal=JSON.stringify({Resorts:[{Name:'Palisades Tahoe',LastUpdate:at(0),MountainAreas:[{Name:'Palisades Peak',Lifts:[{Id:1,Name:'Pal Chair',Status:'Open'}]},{Name:'Summit Peak',Lifts:[{Id:2,Name:'Alpine Chair',Status:'Closed'}]}]}]});
+ const calls=[],out=await fetchPalOperations(async url=>{
+  if(url===cfg){calls.push('config');return {text:JSON.stringify({resortIds:[61],bearerToken:'test-credential'}),observedAt:at(200)}}
+  calls.push('feed');assert.match(url,/^https:\/\/mtnpowder\.com\/feed\/v3\.json\?/);return {text:pal,observedAt:at(300)}
+ });
+ assert.deepEqual(calls,['config','feed']);assert.equal(out.length,2);assert.deepEqual(out.map(r=>[r.id,r.issuedAt,r.observedAt,r.lifts[0].name]),[['palisades',at(0),at(300),'Pal Chair'],['alpine',at(0),at(300),'Alpine Chair']]);assert.doesNotMatch(JSON.stringify(out),/test-credential/);
+});
