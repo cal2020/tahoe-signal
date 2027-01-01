@@ -2505,6 +2505,12 @@ function nvEventMarkup(i,route){
  const source=/^https:\/\/www\.nvroads\.com\/map#[A-Za-z]+-\d+$/.test(i.source||'')?i.source:'https://www.nvroads.com/list/events/traffic';
  return '<p data-refresh-anchor="nv-event-'+esc(route||i.route||'')+'-'+esc(i.id)+'"><strong>'+esc(where)+'</strong><br>'+esc(description)+'<br><small>Updated '+esc(dateTime(i.observedAt)||'time unknown')+'</small> · <a class="textlink" href="'+esc(source)+'" target="_blank" rel="noopener">Nevada 511 source</a>'+(i.pointSource==='Nevada 511 public map marker'&&Number.isFinite(i.lat)&&Number.isFinite(i.lon)?'<br><small>Official map marker checked '+esc(dateTime(i.pointRetrievedAt))+' · not closure extent</small>':i.publicMarkerStatus==='conflict'?'<br><small>Map coordinates disputed; location withheld.</small>':'')+((route||i.route)&&/^\d+$/.test(i.id)?'<br><button class="btn light" type="button" data-nv-camera-route="'+esc(route||i.route)+'" data-nv-camera-event="'+esc(i.id)+'">Find cameras on this road</button>':'')+'</p>';
 }
+// County-published emergency closures are a supplemental manual check,
+// not Nevada 511 road-condition, chain-control or statewide coverage.
+function nvEmergencyMapMarkup(routes){
+ if(!routes.some(r=>['I-80','I-580','SR-431','SR-28'].includes(r)))return '';
+ return '<p class="more"><a class="textlink" href="https://perimetermap.com/" target="_blank" rel="noopener noreferrer">Washoe County emergency closure and hazard map</a> · Zoom to the Reno / Incline Village / Mt. Rose area. <a href="https://washoecounty.gov/em/regional-alerts/index.php" target="_blank" rel="noopener noreferrer">County source</a>. Supplemental local emergency reports only; not a complete road-condition or chain-control listing. Check Nevada 511 and posted signs.</p>';
+}
 function nvTripIncidentsMarkup(routes,only=false){
  const selected=routes.filter(id=>id==='SR-88'||validNV(id));
  if(!selected.length)return '';
@@ -2522,7 +2528,7 @@ function nvTripIncidentsMarkup(routes,only=false){
  (missing.length?'<p>Traffic list unavailable or stale: '+esc(missing.join(' · '))+'. Check Nevada 511; current impacts unknown.</p>':'<small>Checked '+esc(dateTime(check))+'</small>')+
  current.join('')+(!missing.length&&!current.length?'<p>Nevada 511: No recently updated matching traffic events returned.</p>':'')+patrol.join('')+(nv?.data?.trafficHistoryAvailable===false?'<small>Shared prior traffic archive unavailable; earlier reports may be missing.</small>':'')+
  (older.length?'<p><strong>Earlier traffic listing'+(older.length===1?'':'s')+' · current impact unknown</strong></p>'+older.join(''):'')+
- '<p>These corridor reports are not an all-clear. Confirm lane impacts and clearance with <a href="https://www.nvroads.com/list/events/traffic" target="_blank" rel="noopener">Nevada traffic events</a> or call <a href="tel:+18776876237">1-877-NVROADS</a>.</p>';
+ '<p>These corridor reports are not an all-clear. Confirm lane impacts and clearance with <a href="https://www.nvroads.com/list/events/traffic" target="_blank" rel="noopener">Nevada traffic events</a> or call <a href="tel:+18776876237">1-877-NVROADS</a>.</p>'+nvEmergencyMapMarkup(selected);
 }
 function nvRecentNotices(group,failed){
  if(failed||group?.unavailable)return [];
@@ -2745,7 +2751,7 @@ function renderNevadaGroups(data,root,failed=false){
  const shown=[...(data?.groups||[]).filter(g=>validNV(g.route)),data?.approach88||{route:'SR-88',segments:[],unavailable:true}].filter(g=>state.roadFilter==='all'||(state.roadFilter==='saved'?nvWatches.has(g.route):nvForegroundHeadline(g,stale).attention));
  const listed=shown.flatMap(g=>nvListedHeadline(g,stale)?.rows||[]);
  const note=listed.length?'<p class="notice"><strong>Nevada 511 still lists notices on '+listed.length+' segments.</strong> These notices were last updated more than 30 minutes ago. Check the posted signs and <a class="textlink" href="https://www.nvroads.com/roadconditions" target="_blank" rel="noopener">Nevada 511</a> before driving.</p>':'';
- replaceLiveMarkup(root,notice+note+(shown.map(g=>{
+ replaceLiveMarkup(root,notice+note+nvEmergencyMapMarkup(shown.map(g=>g.route))+(shown.map(g=>{
   const watched=nvWatches.has(g.route),unavailable=stale||g.unavailable;
   const rows=g.segments||[],latest=rows.filter(r=>!r.missingFromLatest),retained=rows.filter(r=>r.missingFromLatest);
   // LastUpdated is the source's most recent change, not proof of continuous observation.
