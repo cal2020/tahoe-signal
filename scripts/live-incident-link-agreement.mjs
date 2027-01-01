@@ -22,11 +22,49 @@ function point(p){
 }
 const collision=r=>['accidentBlockingLanes','accident','accidentNoLanesBlocked','crash'].includes(r.type);
 const within=(a,b,ms)=>Number.isFinite(Date.parse(a))&&Number.isFinite(Date.parse(b))&&Math.abs(Date.parse(a)-Date.parse(b))<=ms;
+// Audit the whole statewide inventory before applying reviewed Tahoe/Reno
+// scopes. A search for "Reno" returns an empty 511 table despite actual
+// regional records; an empty text search is the authorized complete list.
+function officialCollisionScope(r,now){
+ if(r.region!=='Reno'||r.state!=='Nevada'||r.showOnMap===false||!collision({type:r.eventSubType})||!['Incidents','Closures','Construction','Roadwork','SpecialEvents','RoadConditions'].includes(r.layerName))return null;
+ const end=nvClock(r.endDate),start=nvClock(r.startDate);
+ if(end&&Date.parse(end)<=now||start&&Date.parse(start)>now&&r.isFullClosure!==true)return null;
+ const route=clean(r.roadwayName).replace(/^NV-/,'SR-'),place=clean(r.locationDescription);
+ if(!place)return 'review';
+ if(['I-580','SR-431','SR-207','SR-28','SR-88'].includes(route))return route;
+ if(route==='I-80'){
+  if(/Fernley|Wadsworth|Sparks|Mustang|Lovelock|USA Pkwy/i.test(place))return null;
+  if(/California|CA state|Verdi|Gold Ranch|Boomtown|Cabela|Garson|Mogul|Robb|McCarran|Keystone|Virginia St|Wells Ave|West Reno|Downtown Reno|I-580|US-395|4th St|Exit (?:[1-9]|1[0-5])\b|WA-0?(?:[1-9]|1[0-5])\b/i.test(place))return route;
+  return 'review';
+ }
+ if(route==='US-50'){
+  if(/Dayton|Fallon|Stagecoach|Silver Springs|Arrowhead|SR-341|US-95|US-50-ALT/i.test(place))return null;
+  if(/Tahoe|Stateline|Kingsbury|Zephyr|Glenbrook|Spooner|Cave Rock|Kahle|Carson City|Carson St|SR-28|SR-207|US-395|California border|CC-[1-6]\b/i.test(place))return route;
+  return 'review';
+ }
+ if(route==='US-395'){
+  if(/Gardnerville|Minden|Stead|Red Rock|Sun Valley|Sutro|Oddie/i.test(place))return null;
+  return /Washoe Valley|Eastlake|Damonte|Bowers Mansion|S\.? Virginia|Mt\.? Rose|Steamboat|Neil Rd|Meadowood|Moana|Plumb|Mill St|Reno Tahoe|Arrowhead|Carson City|Fairview|US-50|I-580/i.test(place)?'I-580':'review';
+ }
+ if(/^W\.? 4th St$/i.test(route)&&/I-80 Westbound/i.test(place)&&/ramp/i.test(r.laneDescription))return 'I-80';
+ return null;
+}
 const recent=(s,now,m)=>within(s,new Date(now).toISOString(),m*60000)&&Date.parse(s)<=now;
 export function compareIncidentLinks(traffic,patrolHTML,app,now=Date.now()){
  const p=comparePatrol(patrolHTML,app,now),issues=[],directMatches=[],reportedLinks=[],expectedLinks=[],g=[...(app.groups||[]),app.approach88].filter(Boolean);
  if(!p.appMatches||!p.sourceFresh)issues.push('patrol source changed, incomplete or stale');
  if(!Array.isArray(traffic))issues.push('traffic list unavailable');
+ const expectedCollisionIds=[],appCollisionIds=g.flatMap(group=>(group.incidents||[]).filter(collision).map(i=>group.route+'|'+i.id));
+ const checked=Date.parse(app.retrievedAt);
+ for(const row of traffic||[]){
+  const route=officialCollisionScope(row,Number.isFinite(checked)?checked:now),id=String(row.DT_RowId??row.id);
+  if(route==='review'){issues.push('unclassified official collision '+id);continue}
+  if(!route)continue;
+  const key=route+'|'+id;expectedCollisionIds.push(key);
+  if(appCollisionIds.filter(x=>x===key).length!==1)issues.push('missing or duplicate app collision '+key);
+ }
+ for(const key of appCollisionIds)if(!expectedCollisionIds.includes(key))issues.push('unexpected app collision '+key);
+
  for(const group of g){
   const latest=group.incidents||[],older=(group.previousIncidents||[]).filter(i=>!latest.some(j=>j.id===i.id)),all=[...latest,...older],calls=p.expected.filter(r=>r.route===group.route);
   if(!Array.isArray(group.incidentLinks))issues.push(group.route+': link inventory missing');
@@ -53,12 +91,12 @@ export function compareIncidentLinks(traffic,patrolHTML,app,now=Date.now()){
  }
  const k=x=>[x.route,x.trafficId,x.patrolId].join('|');
  if(JSON.stringify(expectedLinks.map(k).sort())!==JSON.stringify(reportedLinks.map(k).sort()))issues.push('link inventory differs');
- return {status:issues.length?'incomplete':reportedLinks.length?'sample-links-matched':'sample-no-link-candidates',scope:'Observed current public 511 collision and NHP dispatch listings; not verified incident identity or clearance. Zero candidates is not a positive match test.',checkedAt:new Date(now).toISOString(),patrol:{total:p.total,regional:p.regional,matched:p.matched,sourceFresh:p.sourceFresh,listingAt:p.listingAt,appListingAt:p.appListingAt},collisionListings:directMatches,expectedLinks,reportedLinks,issues};
+ return {status:issues.length?'incomplete':reportedLinks.length?'sample-links-matched':'sample-no-link-candidates',scope:'Observed current public 511 collision and NHP dispatch listings; not verified incident identity or clearance. Zero candidates is not a positive match test.',checkedAt:new Date(now).toISOString(),patrol:{total:p.total,regional:p.regional,matched:p.matched,sourceFresh:p.sourceFresh,listingAt:p.listingAt,appListingAt:p.appListingAt},officialInventorySize:Array.isArray(traffic)?traffic.length:null,officialCollisionCount:expectedCollisionIds.length,collisionListings:directMatches,expectedLinks,reportedLinks,issues};
 }
 export async function checkLiveIncidentLinks({origin='https://ridgepop.com',fetcher=fetch}={}){
  const reader=nevadaAuditReader(fetcher),attempts=[];
  for(let n=0;n<2;n++)try{
-  const [traffic,h,r]=await Promise.all([reader.official('traffic','Reno'),fetcher('https://roadhazards.nv.gov/',{signal:AbortSignal.timeout(12000)}),fetcher(origin+'/api/nevada-roads',{signal:AbortSignal.timeout(25000),cache:'no-store'})]);
+  const [traffic,h,r]=await Promise.all([reader.official('traffic',''),fetcher('https://roadhazards.nv.gov/',{signal:AbortSignal.timeout(12000)}),fetcher(origin+'/api/nevada-roads',{signal:AbortSignal.timeout(25000),cache:'no-store'})]);
   if(!h.ok||!r.ok)throw Error('HTTP '+h.status+'/'+r.status);
   const result=compareIncidentLinks(traffic.rows,await h.text(),await r.json());attempts.push({...result,trafficHost:traffic.host});
   if(result.status!=='incomplete')break;
