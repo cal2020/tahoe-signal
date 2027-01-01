@@ -594,3 +594,32 @@ test('W04/W09 pass timing distinguishes current, completed, recurrent and distan
  assert.match(r.nowHtml,/Wintry precipitation already modeled at .*earlier onset unknown/);assert.doesNotMatch(r.nowHtml,/First modeled wintry hour/i);
  assert.match(r.afterHtml,/Pass ETA follows modeled wintry period/);assert.match(r.afterHtml,/Modeled wintry period ended .*Roadway condition unverified/);
 });
+
+
+test('selected trip summary presents dated Pacific departure and arrival, unknown phase and pass timing before optional full comparison',()=>{
+ const p=page({now:'2027-01-01T07:30:00Z'});
+ const got=plain(p.run(`(()=>{
+  stormPairMode=true;tsq('#stormOrigin').value='Vallejo';tsq('#stormDestination').value='Truckee';tsq('#stormHorizon').value='6';
+  const {route,direction}=stormSelection(),depart=Date.now();
+  const results=[stormRouteScreen(route,[],depart,120,direction,depart),stormRouteScreen(route,[],depart+30*stormMinute,120,direction,depart)];
+  stormTripState.selected=0; stormTripOutput('',results);
+  const root=tsq('#stormRouteResult'),first=root.innerHTML;
+  const matrix={scrollLeft:123},selector={scrollLeft:45};
+  root.querySelector=s=>s==='#stormTripMatrixDetails'?{open:true}:s==='.storm-matrix-scroll'?matrix:s==='.storm-selector'?selector:null;
+  stormTripState.selected=1;stormTripOutput('',results);
+  return {first,second:root.innerHTML,matrixScroll:matrix.scrollLeft,selectorScroll:selector.scrollLeft};
+ })()`));
+ assert.match(got.first,/Dec 31, 11:30 PM PT/);
+ assert.match(got.first,/Jan 1, 1:30 AM PT/);
+ assert.match(got.first,/Entered drive estimate<\/small><strong>120 min/);
+ assert.match(got.first,/120 min<\/strong><small>Unknown forecast phase/);
+ assert.match(got.first,/No complete weather comparison/);
+ assert.match(got.first,/Alert coverage incomplete/);
+ assert.match(got.first,/id="stormTripMatrixDetails" class="storm-matrix-detail">/);
+ const order=['class="storm-selected-panel"','Cross the band before snow','Weather along the selected trip','id="stormTripMatrixDetails"','Moving radar'];
+ for(let i=1;i<order.length;i++)assert.ok(got.first.indexOf(order[i-1])>=0 && got.first.indexOf(order[i-1])<got.first.indexOf(order[i]));
+ assert.match(got.second,/Jan 1, 12:00 AM PT/);assert.match(got.second,/Jan 1, 2:00 AM PT/);
+ assert.match(got.second,/id="stormTripMatrixDetails" class="storm-matrix-detail" open>/);
+ assert.equal(got.matrixScroll,123);assert.equal(got.selectorScroll,45);
+ assert.doesNotMatch(got.first,/safe to leave|recommended departure/i);
+});
