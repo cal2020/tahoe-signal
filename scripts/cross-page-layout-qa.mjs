@@ -44,7 +44,7 @@ const chains={retrievedAt:now,districts:[{district:3,count:4},{district:10,count
  ['I-80','East','Donner Summit','R-2'],['I-80','West','Gold Run','R-1'],['US-50','East','Echo Summit','R-2'],['US-50','West','Kyburz','HT'],['SR-89','Both','Emerald Bay','RC']
 ].map(([route,direction,name,status],i)=>({id:'qa-'+i,route,direction,name,status,recordTime:{recordDate:'2027-01-01',recordTime:'00:43:00'}}))};
 const qmUrl='https://quickmap.dot.ca.gov/data/chp-only.kml';
-const chp={retrievedAt:now,unavailable:true,partial:true,incidents:[],priorIncidents:[],coverage:['TKCC','SACC','GGCC','STCC'].map(center=>({center,name:center,status:'unavailable'})),quickMapCheck:{state:'complete',timeState:'checked',checkedAt:now,sourceUrl:qmUrl},quickMapCandidateCount:3,quickMapCandidates:[
+const chp={retrievedAt:now,unavailable:false,partial:true,incidents:[{id:'270101TK0099',road:'80',scope:'mountain',direction:'EB',location:'I80 E / Colfax',area:'Truckee',type:'1182-Trfc Collision-No Inj',reportedAt:stamp}],priorIncidents:[],coverage:['TKCC','SACC','GGCC','STCC'].map(center=>({center,name:center,status:center==='TKCC'?'ok':'unavailable'})), quickMapCheck:{state:'complete',timeState:'checked',checkedAt:now,sourceUrl:qmUrl},quickMapCandidateCount:3,quickMapCandidates:[
  ['270101TK0001','80','mountain','EB','I80 E / Donner Summit'],['270101GG0002','80','return','WB','I80 W / Fairfield'],['270101TK0003','50','mountain','EB','US50 E / Echo Summit']
 ].map(([id,road,scope,direction,location])=>({id,road,scope,direction,location,type:'1182-Trfc Collision-No Inj',reportedAt:stamp,checkedAt:now,sourceUrl:qmUrl,kind:'republished-map-only'}))};
 const laneReceipt={retrievedAt:now,source:'https://cwwp2.dot.ca.gov/lane-closure.html',districts:[{district:3,current:true,issuedAt:stamp}],rows:[{road:'I-80',scope:'mountain',direction:'east',from:'Colfax',to:'Donner Summit',status:'active',mainline:true,recordedAt:stamp,delay:16}],travelTimes:{checkedAt:now,rows:[{id:'qa-time-1',road:'I-80',scope:'mountain',direction:'east',from:'Colfax',to:'Donner Summit',state:'reported',minutes:48,issuedAt:stamp,recordedAt:stamp}]}};
@@ -218,6 +218,46 @@ try{
        assert.match(await page.locator('#stormDurationStatus').innerText(),/Your estimate for this direction/);
        await run.click();assert.match(await result.innerText(),/unavailable while offline or reconnecting/);
        await measure('plan-offline-last-known');
+       // Across pages, cached restrictions remain readable but never count as
+       // currently verified, even before their source-age window would expire.
+       await go('overview');
+       const banner=page.locator('#statusBanner');
+       assert.match(await banner.innerText(),/Last known road reports · Current status unverified/);
+       assert.doesNotMatch(await banner.innerText(),/\d+ of 12 core routes with recent restriction or incident reports/);
+       const mapToggle=page.locator('#mapTrafficToggle');
+       if(await mapToggle.getAttribute('aria-pressed')!=='true')await mapToggle.click();
+       const mapTraffic=page.locator('#mapTrafficList');
+       await mapTraffic.getByText(/Last known traffic listings/).waitFor({state:'visible'});
+       assert.match(await mapTraffic.innerText(),/California incidents · status unknown/);
+       assert.match(await mapTraffic.innerText(),/Last known · current status unknown/);
+       assert.match(await page.locator('#mapNevadaConditions').textContent(),/Last known Nevada 511 segments/);
+       await measure('overview-offline-last-known');
+       await go('roads');
+       const scope=page.locator('#roadScopeGrid');
+       assert.match(await scope.innerText(),/Current status unverified/i);
+       const checkpoints=page.locator('#chainPoints');
+       assert.match(await checkpoints.innerText(),/Last known checkpoints/);
+       assert.match(await checkpoints.innerText(),/0 fresh non-clear point reports/);
+       const priorPoints=checkpoints.locator('#chainPrior-80, #chainPrior-I-80').first();
+       if(!await priorPoints.evaluate(e=>e.open))await priorPoints.locator('summary').click();
+       assert.match(await priorPoints.innerText(),/Current status unverified · last listed R-2/);
+       assert.match(await page.locator('#nevadaRoads').innerText(),/Last known Nevada 511 reports/);
+       const incidents=page.locator('#mountainIncidents');
+       assert.match(await incidents.innerText(),/Last known CHP reports/);
+       assert.match(await incidents.innerText(),/previously reported incident · status unknown/);
+       assert.match(await incidents.innerText(),/Last known listing · current status unverified/);
+       await scope.locator('[data-road="80"]').first().click();
+       const modal=page.locator('#modalBody');
+       await modal.getByText('Last known road report',{exact:true}).waitFor({state:'visible'});
+       assert.match(await modal.innerText(),/Colfax/);
+       assert.match(await modal.innerText(),/Current status unverified/i);
+       await measure('road-modal-offline-last-known');
+       await page.locator('#closeModal').click();
+       await measure('roads-offline-last-known');
+       await go('plan');
+       if(!await page.locator('#stormRouteCard').evaluate(e=>e.open))await page.locator('#stormRouteCard > summary').click();
+       assert.equal(await page.locator('#stormDuration').inputValue(),'240');
+       assert.equal(await page.locator('#stormOrigin').inputValue(),'Vallejo');
        let release;resumeGate=new Promise(resolve=>{release=resolve});
        qaOffline=false;
        try{
@@ -235,7 +275,12 @@ try{
        assert.equal(await page.locator('#stormDuration').inputValue(),'240');
        assert.doesNotMatch(await result.innerText(),/Weather-only daylight departure windows/);
        await measure('plan-reconnect-fresh-check');
+       await go('roads');
+       assert.doesNotMatch(await page.locator('#chainPoints').innerText(),/Last known checkpoints/);
+       assert.doesNotMatch(await page.locator('#mountainIncidents').innerText(),/Last known CHP reports/);
+       await measure('roads-reconnect-fresh-check');
        tracked.add('offline-reconnect-road-and-window-gate');
+       tracked.add('offline-overview-road-map-and-modal');
       }
      }
      if(mode==='rich'&&p==='history'){
@@ -273,5 +318,5 @@ try{
 assert.equal(errors.length,0,JSON.stringify(errors));
 assert.equal(failures.length,0,JSON.stringify(failures));
 assert.ok(results.length>=60,'Expected multi-page and multi-viewport coverage');
-for(const check of ['historical-filter-and-layout','road-candidate-and-nevada-disclosure','directional-road-evidence','history-clock-and-partial-receipt','alert-status-read-only','offline-reconnect-road-and-window-gate'])assert.ok(tracked.has(check),check);
+for(const check of ['historical-filter-and-layout','road-candidate-and-nevada-disclosure','directional-road-evidence','history-clock-and-partial-receipt','alert-status-read-only','offline-reconnect-road-and-window-gate','offline-overview-road-map-and-modal'])assert.ok(tracked.has(check),check);
 console.log('PASS',results.length,'real Chromium viewport checks; isolated synthetic/unknown inputs only');
