@@ -119,6 +119,7 @@ try{
     }
     if(mode==='rich'&&['overview','weather'].includes(p)){
      const panel=page.locator(p==='overview'?'#todayChanges':'#wxChanges');
+     if(p==='weather'){const disclosure=panel.locator('..');if(!await disclosure.evaluate(e=>e.open))await disclosure.locator(':scope > summary').click();}
      const summary=panel.getByText('Which road reports are incomplete?',{exact:true});
      await summary.waitFor({state:'visible',timeout:10000});
      if(!await summary.locator('..').evaluate(e=>e.open))await summary.click();
