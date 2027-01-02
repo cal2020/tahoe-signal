@@ -33,7 +33,7 @@ function controller(overrides={}){
  const resorts=html.slice(html.indexOf('function renderResorts(){'),html.indexOf('\nfunction normaliseEvent'));
  const refresh=html.slice(html.indexOf('let roadRetryTimer='),html.indexOf('\nfunction maybeRefreshRoads'));
  const feeds=html.slice(html.indexOf('function bulletinMissing('),html.indexOf('function roadDisplay('))+html.slice(html.indexOf('let weatherLoadPromise='),html.indexOf('\nfunction roadDetail'));
- vm.runInContext(line('function mapFresh(')+'\n'+['chpTypeLabel','chpDirectionLabel','chpPlaceLabel'].map(k=>line('const '+k+'=')).join('\n')+'\n'+line('const esc=')+'\n'+config+'\n'+resorts+'\n'+refresh+'\n'+line('function forecastPeriodLabel(')+'\n'+html.slice(html.indexOf('function currentWeatherPeriods('),html.indexOf('function renderWeather('))+'\n'+line('function renderWeather(')+'\n'+feeds,context);
+ vm.runInContext('let wasOffline=false;\n'+line('function stormTripConnectionReady(')+'\n'+line('function mapFresh(')+'\n'+['chpTypeLabel','chpDirectionLabel','chpPlaceLabel'].map(k=>line('const '+k+'=')).join('\n')+'\n'+line('const esc=')+'\n'+config+'\n'+resorts+'\n'+refresh+'\n'+line('function forecastPeriodLabel(')+'\n'+html.slice(html.indexOf('function currentWeatherPeriods('),html.indexOf('function renderWeather('))+'\n'+line('function renderWeather(')+'\n'+feeds,context);
  return {context,state,node,requests,signals,notices,buttons,run:value=>vm.runInContext(value,context),async settled(){for(let n=0;n<3;n++)await new Promise(done=>setImmediate(done))}};
 }
 
@@ -164,4 +164,22 @@ test('an older publication keeps the device prior, records the actual failed sou
  assert.equal(retained.issuedAt,newer);assert.equal(retained.lifts[0].status,'Open');assert.equal(retained.olderResponseAt,older);assert.equal(retained.olderResponseCheckedAt,checked);assert.equal(retained.newerIssuedAt,newer);assert.equal(retained.stale,true);assert.equal(retained.failedRefresh,true);assert.equal(retained.newerRecordedOperations.lifts.open,1);
  await h.run('loadLiftTerrain()');
  const alternate=h.run('liftView.reports.northstar');assert.equal(alternate.source,'https://example.org/alternate');assert.equal(alternate.olderResponseAt,undefined);assert.equal(alternate.lifts[0].status,'Closed');
+});
+
+test('CHP cached incidents become last known during offline and deferred reconnect',async()=>{
+ const reportedAt=new Date().toISOString(),incident={id:'270101TK0099',road:'80',type:'1125-Traffic Hazard',direction:'EB',location:'I80 E / Colfax',scope:'mountain',reportedAt};
+ const h=controller({'/api/incidents':()=>({retrievedAt:reportedAt,coverage:['TKCC','SACC','GGCC','STCC'].map(center=>({center,status:'ok'})),incidents:[incident]})});
+ await h.run('refresh()');await h.settled();
+ assert.match(h.node('#mountainIncidents').innerHTML,/incident-actions/);
+ h.run('window.navigator.onLine=false;wasOffline=true;renderChpPanels(state.chp)');
+ for(const phase of ['offline','reconnecting']){
+  const markup=h.node('#mountainIncidents').innerHTML;
+  assert.match(markup,/Last known CHP reports · Current status unverified/,phase);
+  assert.match(markup,/1 previously reported incident · status unknown/,phase);
+  assert.match(markup,/Colfax/,phase);
+  assert.doesNotMatch(markup,/class="incident-actions"|No matching incidents/,phase);
+  h.run('window.navigator.onLine=true;renderChpPanels(state.chp)');
+ }
+ h.run('wasOffline=false;renderChpPanels(state.chp)');
+ assert.match(h.node('#mountainIncidents').innerHTML,/incident-actions/);
 });
