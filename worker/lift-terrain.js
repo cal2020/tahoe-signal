@@ -1,7 +1,7 @@
 import {operationWatchStatus} from './operation-watch-status.js';
 import {readRoseSourceReceipt,readResortReport} from './source-check.js';
 // Public operational reports, independent of storage, subscriptions and email delivery.
-import {RESORTS,extractVailLiftFeed,parseLiftFeed,withVailSummary,palisadesOperating,parseRelay,operationClock,validOperationAsset,vailSkiingTrailRows} from './resorts.js';
+import {RESORTS,extractVailLiftFeed,parseLiftFeed,withVailSummary,palisadesOperating,palisadesLabelConflict,parseRelay,operationClock,validOperationAsset,vailSkiingTrailRows} from './resorts.js';
 import {parseRoseSnow,snowTime} from './snow.js';
 const OPS_ROSE='https://skirose.com/feed/snow-report-xml';
 const OPS_ROSE_PAGE='https://skirose.com/snow-report/';
@@ -18,7 +18,7 @@ const opsUnique=items=>{
  for(const row of items){
   const old=result.get(row.id);
   if(!old){result.set(row.id,row);continue}
-  if(old.name!==row.name||old.status!==row.status||old.openTime!==row.openTime||old.closeTime!==row.closeTime||operationWatchStatus(old)!==operationWatchStatus(row)||old.sourceConflict){
+  if(old.name!==row.name||old.status!==row.status||old.openTime!==row.openTime||old.closeTime!==row.closeTime||operationWatchStatus(old)!==operationWatchStatus(row)||old.sourceConflict||row.sourceConflict){
    result.set(row.id,{...old,status:'Unknown',rawStatus:'Conflicting official records: '+[old.rawStatus||old.status,row.rawStatus||row.status].join(' / '),sourceConflict:true,openTime:null,closeTime:null,...('groomed' in old?{groomed:null}:{})});
   }else if('groomed' in old&&old.groomed!==row.groomed)result.set(row.id,{...old,groomed:null});
  }
@@ -42,9 +42,9 @@ export function parsePalOperations(data,now=new Date()){
  return Object.entries(OPS_AREAS).map(([id,names])=>{
   const areas=r.MountainAreas.filter(a=>names.includes(a?.Name));
   if(areas.some(a=>!Array.isArray(a.Lifts)||!a.Lifts.every(validOperationAsset)))return {id,source:OPS_PAL,unavailable:true,invalidInventory:true};
-  const lifts=opsUnique(areas.flatMap(a=>a.Lifts.map(l=>({id:String(l.Id),name:l.Name,area:a.Name,status:palisadesOperating(l)?'Open':opsStatus(l.StatusEnglish||l.Status),rawStatus:opsText(l.Status),openTime:opsTime(l.Hours?.[day]?.Open),closeTime:opsTime(l.Hours?.[day]?.Close),updatedAt:opsDate(l.UpdateDate)}))));
+  const lifts=opsUnique(areas.flatMap(a=>a.Lifts.map(l=>({id:String(l.Id),name:l.Name,area:a.Name,status:palisadesOperating(l)?'Open':opsStatus(l.StatusEnglish||l.Status),rawStatus:opsText(l.Status||l.StatusEnglish),openTime:opsTime(l.Hours?.[day]?.Open),closeTime:opsTime(l.Hours?.[day]?.Close),updatedAt:opsDate(l.UpdateDate),...(palisadesLabelConflict(l)?{...palisadesLabelConflict(l),openTime:null,closeTime:null}:{})}))));
   const invalidTrails=areas.some(a=>a.Trails!=null&&(!Array.isArray(a.Trails)||!a.Trails.every(validOperationAsset))||a.Trails==null&&a.TotalTrailsCount>0);
-  const trails=invalidTrails?[]:opsUnique(areas.flatMap(a=>(a.Trails||[]).map(t=>({id:String(t.Id),name:t.Name,area:a.Name,status:opsStatus(t.StatusEnglish||t.Status),difficulty:opsText(t.Difficulty),groomed:t.Grooming==='Yes',updatedAt:opsDate(t.UpdateDate)}))));
+  const trails=invalidTrails?[]:opsUnique(areas.flatMap(a=>(a.Trails||[]).map(t=>({id:String(t.Id),name:t.Name,area:a.Name,status:opsStatus(t.StatusEnglish||t.Status),difficulty:opsText(t.Difficulty),groomed:t.Grooming==='Yes',updatedAt:opsDate(t.UpdateDate),...(palisadesLabelConflict(t)?{...palisadesLabelConflict(t),groomed:null}:{})}))));
   if(!lifts.length)return {id,source:OPS_PAL,unavailable:true};
   const report=opsReport(id,OPS_PAL,opsDate(r.LastUpdate||data.LastUpdate),lifts,trails.length?trails:null,{hours:null,...(invalidTrails?{terrainInventoryInvalid:true}:{}),terrainNote:invalidTrails?'Official trail inventory could not be verified; current counts withheld.':'Individual ski-area trails; shared resort-wide totals are not used.'});
   // The source has explicit aggregate counts; if the named trails differ show both rather than hiding the discrepancy.

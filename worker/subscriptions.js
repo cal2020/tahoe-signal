@@ -65,7 +65,7 @@ const shown=l=>l&&{status:l.status,openTime:l.openTime,closeTime:l.closeTime};
 export function selectedLiftChanges(event,choice){
  let next,old;try{next=JSON.parse(event.report).lifts||[];old=JSON.parse(event.old_report||'{"lifts":[]}').lifts||[]}catch{return []}
  const before=new Map(old.map(l=>[l.id,l])),after=new Map(next.map(l=>[l.id,l]));
- return [...new Set([...before.keys(),...after.keys()])].filter(id=>(choice==='all'||choice.includes(id))&&JSON.stringify(shown(before.get(id)))!==JSON.stringify(shown(after.get(id))));
+ return [...new Set([...before.keys(),...after.keys()])].filter(id=>!before.get(id)?.sourceConflict&&!after.get(id)?.sourceConflict&&(choice==='all'||choice.includes(id))&&JSON.stringify(shown(before.get(id)))!==JSON.stringify(shown(after.get(id))));
 }
 export function eventDecision(p,event,now=Date.now()){
  if(!event)return {selected:false,reason:'removed'};

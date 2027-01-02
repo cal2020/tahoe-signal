@@ -200,3 +200,13 @@ test('an unrelated same-issue dispute does not suppress a clean scoped Vail cloc
   assert.equal(r.scopedRecheck.areas[0].state,mode==='resolved'?'matched-source':mode==='rollback'?'regressed-within-audit':'app-envelope-unverified');
  }
 });
+
+test('same-issue conflicting official Palisades labels cannot be a complete live operations match',()=>{
+ const source=structuredClone(raw),app=make(),r=source.pal.Resorts[0].MountainAreas[0].Lifts[0];
+ r.Status='Open';r.StatusEnglish='Delayed';
+ const lift=app.reports.find(x=>x.id==='palisades').lifts[0];
+ Object.assign(lift,{status:'Unknown',rawStatus:'Conflicting official labels: Open / Delayed',sourceConflict:true});
+ const result=compareOperations(source,app,now).areas.find(x=>x.id==='palisades');
+ assert.equal(result.state,'source-disputed');
+ assert.ok(result.issues.some(x=>x.state==='publisher-label-conflict'));
+});

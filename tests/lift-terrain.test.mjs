@@ -207,3 +207,28 @@ test('Palisades invalid Olympic lift inventory leaves valid Alpine report and in
  assert.equal(olympic.operationCheck.state,'report-invalid');assert.equal(alpine.operationCheck.state,'report-read');assert.equal(both.lift.ok,false);assert.equal(both.lift.check.state,'report-invalid');assert.equal(both.relay.ok,true);assert.match(both.relay.posts[0].text,/Alpine Lots: Open/);
  assert.doesNotMatch(JSON.stringify([modern,legacy]),/fixture-only/);
 });
+
+test('Palisades contradictory lift and trail labels are never qualified as operating',async()=>{
+ const {parsePalisadesFeed}=await import('../worker/resorts.js');
+ const d=structuredClone(pal),[ov,al]=d.Resorts[0].MountainAreas;
+ ov.Lifts=[
+  {Id:1,Name:'Headwall',Status:'Open',StatusEnglish:'Delayed'},
+  {Id:5,Name:'KT',Status:'Anticipated Weather Impact',StatusEnglish:'Open'},
+  {Id:6,Name:'Funitel',Status:'Open to Mid Station Only',StatusEnglish:'Open',StatusIcon:'open'},
+  {Id:7,Name:'Gold Coast',Status:'Open to Mid Station Only',StatusEnglish:'open_to_mid_station_only',StatusIcon:'open'},
+  {Id:8,Name:'Other',Status:'Open',StatusEnglish:'Closure under review'}
+ ];
+ ov.Trails=[{Id:3,Name:'Run 1',Status:'Closed',StatusEnglish:'Open',Grooming:'Yes'}];
+ al.Lifts[0]={Id:2,Name:'Summit',Status:'Scheduled',StatusEnglish:'Wind Hold'};
+ const [p,a]=parsePalOperations(d),combined=parsePalisadesFeed(d).lift;
+ for(const id of ['1','5','6','8','2']){
+  const modern=[...p.lifts,...a.lifts].find(x=>x.id===id),legacy=combined.lifts.find(x=>x.id===id);
+  assert.equal(modern.status,'Unknown');assert.equal(legacy.status,'Unknown');
+  assert.equal(modern.sourceConflict,true);assert.equal(legacy.sourceConflict,true);
+  assert.equal(modern.rawStatus,legacy.rawStatus);assert.match(modern.rawStatus,/Conflicting official labels:/);
+ }
+ assert.equal(p.lifts.find(x=>x.id==='7').status,'Open');
+ assert.equal(combined.open,1);assert.equal(combined.holds,0);
+ assert.equal(p.terrain.open,0);assert.equal(p.terrain.unknown,1);
+ assert.equal(p.terrain.trails[0].sourceConflict,true);
+});
