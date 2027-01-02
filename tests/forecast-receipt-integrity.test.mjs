@@ -70,3 +70,14 @@ test('foreground and background forecast watches reject unverified, stale, dupli
  assert.equal(pushChange(watch,latest,equivalent),null);
  assert.equal(pushChange(watch,{[at(-30)]:'Cloudy · 30°F'},latest),null);
 });
+
+test('individual narrative receipt clocks, not a slower sweep, qualify foreground and background watches',async()=>{
+ const app=page({now:at(0)});await app.settle();
+ const healthy=feed(at(-5),at(-1),[p1,p2,p3],{sourceReadAt:at(-1.3),checkedAt:at(-1.2),generatedAt:at(-1.4)});
+ assert.ok(verifiedMountainForecastReceipt(healthy,watch.area,now));assert.ok(pushSnapshot(watch,{'mountain-forecast':healthy},now));
+ const read=d=>plain(app.run('mountainWeatherReceipt('+JSON.stringify(d)+',"kirkwood")'));
+ assert.equal(read(healthy).unavailable,false);assert.equal(read(healthy).retrievedAt,at(-1.3));
+ for(const extra of [{generatedAt:at(-1.25)},{checkedAt:at(-1.4)},{checkedAt:at(-.9)},{sourceReadAt:at(-3)},{sourceReadAt:'wrong'},{sourceReadAt:at(-6),checkedAt:at(-1.2)}]){
+  const bad={...healthy,reports:[{...healthy.reports[0],...extra}]};assert.equal(verifiedMountainForecastReceipt(bad,watch.area,now),null);assert.equal(pushSnapshot(watch,{'mountain-forecast':bad},now),null);assert.equal(read(bad).unavailable,true);
+ }
+});

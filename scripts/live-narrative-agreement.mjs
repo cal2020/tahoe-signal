@@ -24,6 +24,10 @@ function futureWindow(a,b,clock,eligible){
  const matched=x.filter(r=>{const q=y.filter(v=>overlap(r,v));return q.length===1&&samePeriod(r,q[0])}).length;
  return {appPeriods:x.length,officialPeriods:y.length,matched,complete:!!eligible&&x.length>0&&x.length===y.length&&matched===x.length};
 }
+const sweepReceipt=(r,finished)=>{
+ const end=exactClock(finished),checked=exactClock(r?.checkedAt),at=exactClock(r?.sourceReadAt??r?.checkedAt);
+ return r?.sourceReadAt==null?sameTime(r?.checkedAt,finished):Number.isFinite(end)&&Number.isFinite(checked)&&Number.isFinite(at)&&at<=checked&&checked<=end&&end-at<=90000;
+};
 const urlFor=id=>{const [office,x,y]=roster[id];return `https://api.weather.gov/gridpoints/${office}/${x},${y}/forecast`};
 function selectedSource(id,report){
  const canonical=urlFor(id),selected=report?.unavailable?(report?.partialForecast?.readSource||report?.priorForecast?.readSource):report?.forecastReadSource;
@@ -31,7 +35,7 @@ function selectedSource(id,report){
 }
 export function compareNarrative(id,report,raw,checkedAt,readSource=urlFor(id),sourceReadAt=checkedAt){
  const cell=roster[id],canonical=urlFor(id),p=raw?.properties,basis=report?.unavailable?(report?.partialForecast||report?.priorForecast):report;
- const row={id,source:readSource,appStatus:report?.forecastRead,appIssue:basis?.issuedAt,appGeneration:basis?.generatedAt||basis?.savedGenerationAt||basis?.referenceGenerationAt,appCheckedAt:report?.checkedAt,officialIssue:p?.updateTime,officialGeneration:p?.generatedAt};
+ const row={id,source:readSource,appStatus:report?.forecastRead,appIssue:basis?.issuedAt,appGeneration:basis?.generatedAt||basis?.savedGenerationAt||basis?.referenceGenerationAt,appCheckedAt:report?.checkedAt,appSourceReadAt:report?.sourceReadAt,officialIssue:p?.updateTime,officialGeneration:p?.generatedAt};
  if(![canonical,canonical+'?units=us'].includes(readSource))return {...row,state:'target-unverified'};
  if(report?.forecastRead==='same-generation-disputed'||report?.priorForecast?.generationDisputed===true)return {...row,state:'same-generation-disputed'};
  if(!p||!basis||!Array.isArray(p.periods)||!Array.isArray(basis.periods))return {...row,state:'source-unavailable'};
@@ -54,16 +58,18 @@ export function compareNarrative(id,report,raw,checkedAt,readSource=urlFor(id),s
  const allMatch=scheduleValid&&matched===a.length&&a.length>0,partial=!!report.partialForecast;
  const dual=report.forecastRead==='rolling-generation-unverified';
  const validDual=!dual||basis.basis==='two-presentations'&&basis.readSource===report.forecastReadSource&&[canonical,canonical+'?units=us'].includes(basis.readSource)&&sameTime(basis.issuedAt,report.returnedIssue)&&sameTime(basis.referenceGenerationAt,report.returnedGeneratedAt)&&Array.isArray(basis.reads)&&basis.reads.length===2&&new Set(basis.reads.map(r=>r.source)).size===2&&basis.reads.every(r=>[canonical,canonical+'?units=us'].includes(r.source)&&Number.isFinite(stamp(r.generatedAt))&&stamp(r.generatedAt)>=stamp(basis.issuedAt)&&stamp(r.generatedAt)<=clock+300000)&&basis.reads.some(r=>r.source===basis.readSource&&sameTime(r.generatedAt,basis.referenceGenerationAt));
- const validPartial=partial&&report.unavailable&&basis.state==='matched-future-periods-only'&&validDual&&sameTime(basis.checkedAt,report.checkedAt)&&clock-stamp(basis.issuedAt)<=12*3600000&&stamp(basis.issuedAt)<=clock&&a.every(r=>stamp(r.startTime)>=clock);
+ const validReadClocks=!report.sourceReadAt||Array.isArray(basis.reads)&&basis.reads.length>0&&basis.reads.every(r=>Number.isFinite(exactClock(r.readAt))&&exactClock(r.generatedAt)>=exactClock(basis.issuedAt)&&exactClock(r.generatedAt)<=exactClock(r.readAt)&&exactClock(r.readAt)<=exactClock(report.checkedAt)&&exactClock(report.checkedAt)-exactClock(r.readAt)<=90000);
+ const validPartial=partial&&report.unavailable&&sweepReceipt(report,checkedAt)&&validReadClocks&&basis.state==='matched-future-periods-only'&&validDual&&sameTime(basis.checkedAt,report.checkedAt)&&clock-stamp(basis.issuedAt)<=12*3600000&&stamp(basis.issuedAt)<=clock&&a.every(r=>stamp(r.startTime)>=clock);
  // Equality of an old or future-dated issue is listing agreement, not a
  // current forecast. Require the actual direct-read clock and source state.
  const issue=exactClock(basis.issuedAt),freshIssue=Number.isFinite(clock)&&issue<=clock&&clock-issue<=12*3600000;
  // Field/window equality across independently generated presentations is
  // still listing evidence, but do not imply a verified generation clock.
  const generationState=(value,limit)=>value==null?'missing':Number.isFinite(exactClock(value))&&exactClock(value)>=issue&&exactClock(value)<=limit?'qualified':'invalid';
- const appGenerationState=generationState(row.appGeneration,clock),sourceGenerationState=generationState(p.generatedAt,stamp(sourceReadAt));
+ const applicationReceipt=stamp(basis.sourceReadAt??(report.unavailable?(basis.savedAt??report.checkedAt):report.sourceReadAt??report.checkedAt));
+ const appGenerationState=generationState(row.appGeneration,applicationReceipt),sourceGenerationState=generationState(p.generatedAt,stamp(sourceReadAt));
  const generationAgreement=appGenerationState==='qualified'&&sourceGenerationState==='qualified'?(sameTime(row.appGeneration,p.generatedAt)?'same-generation':'different-generation'):'generation-unverified';
- const currentDirect=!report.unavailable&&!partial&&report.forecastRead==='direct'&&report.stale!==true&&sameTime(report.checkedAt,checkedAt)&&freshIssue&&appGenerationState!=='invalid'&&sourceGenerationState!=='invalid';
+ const currentDirect=!report.unavailable&&!partial&&report.forecastRead==='direct'&&report.stale!==true&&sweepReceipt(report,checkedAt)&&issue<=applicationReceipt&&freshIssue&&appGenerationState!=='invalid'&&sourceGenerationState!=='invalid';
  const future=futureWindow(a,b,clock,scheduleValid&&(currentDirect||validPartial));
  const state=validPartial&&allMatch?'matched-future-subset':!partial&&allMatch&&a.length===b.length?(report.unavailable?'saved-reference-matched':currentDirect?'live-source-matched':'matching-source-not-current'):'window-or-content-differs';
  return {...row,elevationFt:elevation,matched,appPeriods:a.length,officialPeriods:b.length,state,freshIssue,currentDirect,scheduleValid,generationAgreement,appGenerationState,sourceGenerationState,futureWindow:future,differences:differences.slice(0,14)};
@@ -75,7 +81,7 @@ function declaredConflict(id,report,checkedAt){
  const c=report?.generationConflict,canonical=urlFor(id),clock=stamp(checkedAt),issue=stamp(c?.issue),generation=stamp(c?.generatedAt);
  return !!c&&report.unavailable===true&&['same-generation-disputed','older-issue-returned','older-generation-returned'].includes(report.forecastRead)&&
   report.forecastSource===canonical&&[report.office,report.x,report.y].every((v,i)=>v===roster[id][i])&&
-  sameTime(c.checkedAt,checkedAt)&&sameTime(report.returnedIssue,c.issue)&&sameTime(report.returnedGeneratedAt,c.generatedAt)&&
+  sameTime(c.checkedAt,report.checkedAt)&&sweepReceipt(report,checkedAt)&&sameTime(report.returnedIssue,c.issue)&&sameTime(report.returnedGeneratedAt,c.generatedAt)&&
   Number.isFinite(issue)&&issue<=clock&&clock-issue<=12*3600000&&Number.isFinite(generation)&&issue<=generation&&generation<=clock&&
   Array.isArray(c.sources)&&c.sources.length===2&&new Set(c.sources).size===2&&c.sources.every(url=>[canonical,canonical+'?units=us'].includes(url));
 }
@@ -146,8 +152,8 @@ export async function checkLiveNarrativeAgreement(fetcher=fetch,clock=Date.now){
   const recheck=async(result,source)=>{
    const first=compare(result,source),p=result.body?.properties;
    const appIssue=exactClock(first.appIssue),appGen=exactClock(first.appGeneration),sourceIssue=exactClock(first.officialIssue),sourceGen=exactClock(first.officialGeneration),readClock=exactClock(result.readAt);
-   const candidate=stopped===null&&receiptFresh&&selected!=null&&report?.forecastRead==='direct'&&!report.unavailable&&report.stale!==true&&sameTime(report.checkedAt,app.retrievedAt)&&
-    Number.isFinite(appIssue)&&appIssue<=appClock&&appClock-appIssue<=12*3600000&&appGen>=appIssue&&appGen<=appClock&&sourceGen>=sourceIssue&&sourceGen<=readClock&&
+   const candidate=stopped===null&&receiptFresh&&selected!=null&&report?.forecastRead==='direct'&&!report.unavailable&&report.stale!==true&&sweepReceipt(report,app.retrievedAt)&&
+    Number.isFinite(appIssue)&&appIssue<=appClock&&appClock-appIssue<=12*3600000&&appGen>=appIssue&&appGen<=stamp(report.sourceReadAt??report.checkedAt)&&sourceGen>=sourceIssue&&sourceGen<=readClock&&
     Array.isArray(p?.periods)&&validSchedule(p.periods)&&Array.isArray(report.periods)&&validSchedule(report.periods)&&
     ((first.state==='different-issue'&&sourceIssue<appIssue)||(first.state==='window-or-content-differs'&&sourceIssue===appIssue&&sourceGen<appGen));
    if(!candidate)return first;

@@ -417,3 +417,37 @@ test('matching two malformed future rows cannot escape qualification as a verifi
  assert.equal(r.forecastRead,'rolling-generation-unverified');assert.equal(r.unavailable,true);assert.equal(r.periods,undefined);
  assert.deepEqual(r.partialForecast.periods.map(p=>p.name),['Valid future']);
 });
+
+test('a forecast generated in flight uses the actual source receipt clock, not the sweep start; future source clocks remain rejected',async()=>{
+ const p=points[0],u=gridURL(p),db=database(),t=now+10000;let wall=t;
+ const f=grid(p);f.properties.updateTime=new Date(t+1000).toISOString();f.properties.generatedAt=new Date(t+1500).toISOString();
+ const delayed=async url=>{if(url!==u)return reader(url);await new Promise(r=>setImmediate(r));wall=t+2000;return structuredClone(f)};
+ const result=await fetchMountainForecasts(delayed,db,t,()=>wall),r=result.reports[0];
+ assert.equal(r.forecastRead,'direct');assert.equal(r.issuedAt,f.properties.updateTime);assert.equal(r.generatedAt,f.properties.generatedAt);
+ assert.equal(r.sourceReadAt,new Date(t+2000).toISOString());assert.equal(r.checkedAt,r.sourceReadAt);assert.equal(result.retrievedAt,r.sourceReadAt);
+ const saved=JSON.parse(db.sql.prepare("SELECT payload FROM evidence_cache WHERE cache_key LIKE 'nws-narrative:kirkwood:%'").get().payload);
+ assert.equal(saved.generatedAt,r.generatedAt);assert.equal(saved.sourceReadAt,r.sourceReadAt);assert.equal(saved.savedAt,r.checkedAt);
+ // A publisher clock that is still in the future at the instant its own
+ // response is received cannot be rescued by another slower point.
+ const future=structuredClone(f);future.properties.generatedAt=new Date(t+4000).toISOString();wall=t;
+ const different=await fetchMountainForecasts(async url=>{if(url===u){await new Promise(r=>setImmediate(r));wall=t+2000;return future}if(url===gridURL(points[5])){await new Promise(r=>setImmediate(()=>setImmediate(r)));wall=t+5000;return reader(url)}return reader(url)},database(),t,()=>wall);
+ assert.equal(different.reports[0].sourceReadAt,new Date(t+2000).toISOString());assert.equal(different.reports[0].forecastRead,'source-details-unverified');assert.equal(different.reports[0].sourceDetail,'generation-clock');assert.equal(different.reports[0].periods,undefined);
+ assert.equal(different.retrievedAt,new Date(t+5000).toISOString());
+});
+
+test('a bounded revalidation may return a newly generated valid source but cannot retroactively certify the first response',async()=>{
+ const p=points[0],u=gridURL(p),alt=u+'?units=us',t=now+hour;const db=database();
+ const saved=grid(p);saved.properties.generatedAt=at(.95);saved.properties.periods[0].startTime=at(.8);
+ await fetchMountainForecasts(async url=>url===u?structuredClone(saved):reader(url),db,t);
+ let wall=t+1000;
+ const first=structuredClone(saved);first.properties.generatedAt=new Date(t+4000).toISOString();first.properties.periods[0].startTime=at(.7);
+ const fresh=structuredClone(saved);fresh.properties.generatedAt=new Date(t+6000).toISOString();fresh.properties.periods[0].startTime=at(1);
+ const calls=[];const read=async url=>{if(url===u){await new Promise(r=>setImmediate(r));wall=t+2000;calls.push(url);return structuredClone(first)}if(url===alt){wall=t+7000;calls.push(url);return structuredClone(fresh)}return reader(url)};
+ const r=(await fetchMountainForecasts(read,db,t+1000,()=>wall)).reports[0];
+ assert.deepEqual(calls,[u,alt]);assert.equal(r.forecastRead,'direct');assert.equal(r.forecastReadSource,alt);assert.equal(r.generatedAt,fresh.properties.generatedAt);assert.equal(r.sourceReadAt,new Date(t+7000).toISOString());
+ // Do not accept the canonical future generation just because an unsuccessful
+ // retry's receipt clock would now make its earlier timestamp look possible.
+ wall=t+1000;const laterDB=database();await fetchMountainForecasts(async url=>url===u?structuredClone(saved):reader(url),laterDB,t);
+ const rejected=(await fetchMountainForecasts(async url=>{if(url===u){await new Promise(r=>setImmediate(r));wall=t+2000;return structuredClone(first)}if(url===alt){wall=t+7000;throw Error('Source returned 503')}return reader(url)},laterDB,t+1000,()=>wall)).reports[0];
+ assert.equal(rejected.unavailable,true);assert.equal(rejected.periods,undefined);assert.equal(rejected.sourceReadAt,new Date(t+2000).toISOString());assert.equal(rejected.checkedAt,new Date(t+7000).toISOString());assert.equal(rejected.priorForecast.generatedAt,saved.properties.generatedAt);
+});

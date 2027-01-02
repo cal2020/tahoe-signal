@@ -22,8 +22,13 @@ export function verifiedNarrativePeriods(rows,now){
 }
 export function verifiedMountainForecastReceipt(data,area,now){
  const rows=Array.isArray(data?.reports)?data.reports.filter(r=>r?.id===area):[],r=rows.length===1?rows[0]:null;
- const checked=Date.parse(data?.retrievedAt),issued=Date.parse(r?.issuedAt);
- if(!r||r.unavailable||r.stale||r.narrativeSequenceVerified!==true||!checkTime(data?.retrievedAt)||!checkTime(r.checkedAt)||checked!==Date.parse(r.checkedAt)||!validIssue(r.issuedAt,now)||checked>now||checked<issued||now-checked>20*60000)return null;
+ const checked=Date.parse(data?.retrievedAt),reportChecked=Date.parse(r?.checkedAt),issued=Date.parse(r?.issuedAt),readAt=Date.parse(r?.sourceReadAt??r?.checkedAt);
+ // Legacy receipts use one clock; new sweeps retain each representation's
+ // receipt and the final sweep completion. Never freshen an older point by
+ // replacing its timestamp with the aggregate clock.
+ const bounded=r?.sourceReadAt==null?checked===reportChecked:checkTime(r.sourceReadAt)&&readAt<=reportChecked&&reportChecked<=checked&&checked-readAt<=90000;
+ const generationOK=r?.generatedAt==null||checkTime(r.generatedAt)&&Date.parse(r.generatedAt)>=issued&&Date.parse(r.generatedAt)<=readAt;
+ if(!r||r.unavailable||r.stale||r.narrativeSequenceVerified!==true||!checkTime(data?.retrievedAt)||!checkTime(r.checkedAt)||!bounded||!generationOK||!validIssue(r.issuedAt,now)||checked>now||readAt<issued||now-readAt>20*60000)return null;
  const periods=verifiedNarrativePeriods(r.periods,now);
  return periods.length?{issuedAt:new Date(issued).toISOString(),periods}:null;
 }
