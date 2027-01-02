@@ -112,7 +112,7 @@ test('written source evidence remains separate from station widget and renders n
 });
 test('hourly comparison identifies written amount change without manufacturing numeric snowfall',()=>{
  const row=(e,amount)=>({id:'heavenly',source:'https://www.skiheavenly.com/the-mountain/mountain-conditions/snow-and-weather-report.aspx',issuedAt:'2026-12-31T23:00:00Z',observedAt:e,state:'reported',stations:[{name:'Stake',last24:'38'}],writtenSnow:{reportDate:'2026-12-31',issuedAt:'2027-01-01T00:30:00Z',morningFresh:amount}});
- const prev={slot:'2027-01-01T06:00:00Z',lifts:[]},cur={slot:'2027-01-01T07:00:00Z',lifts:[]};
+ const prev={slot:'2027-01-01T06:00:00Z',checkedAt:'2027-01-01T06:10:00Z',lifts:[]},cur={slot:'2027-01-01T07:00:00Z',checkedAt:'2027-01-01T07:10:00Z',lifts:[]};
  const first=row('2027-01-01T06:10:00Z','17'),last=row('2027-01-01T07:10:00Z','38');
  const r=compareResortHours(cur,[last],prev,[first]).rows.find(r=>r.id==='heavenly');
  assert.equal(r.writtenComparison.state,'written-values-differ');assert.equal(r.snowComplete,false);assert.deepEqual(r.snowChanges,[]);

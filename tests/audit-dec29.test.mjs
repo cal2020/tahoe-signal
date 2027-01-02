@@ -67,8 +67,8 @@ test('F11 same source timestamp keeps both numeric variants',async()=>{
  const {database}=await import('./database.mjs');
  const {archiveSnowHour,withSnowHistory}=await import('../worker/ski-day.js');
  const db=database(),issuedAt='2026-12-29T13:33:00Z';
- const original={id:'kirkwood',issuedAt,stations:[{name:'Mountain',overnight:'7',last24:'7',last48:'7'}]};
- const revised={...original,stations:[{...original.stations[0],overnight:'0'}]};
+ const original={id:'kirkwood',source:'https://example.org/kirkwood',issuedAt,observedAt:'2026-12-29T22:00:00Z',stations:[{name:'Mountain',overnight:'7',last24:'7',last48:'7'}]};
+ const revised={...original,observedAt:'2026-12-29T23:05:00Z',stations:[{...original.stations[0],overnight:'0'}]};
  await archiveSnowHour(db,{reports:[original],retrievedAt:'2026-12-29T22:00:00Z'},Date.parse('2026-12-29T22:00:00Z'));
  const report=(await withSnowHistory(db,{reports:[revised]},Date.parse('2026-12-29T23:05:00Z'))).reports[0];
  assert.equal(report.stations[0].overnight,'0');

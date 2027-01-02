@@ -39,7 +39,7 @@ test('scheduled capture works with no open browser and does not overwrite earlie
 });
 import {archiveSnowHour,withSnowHistory} from '../worker/ski-day.js';
 test('central hourly archive retains sourced zeros and leaves gaps marked unavailable',async()=>{
- const db=database(),r={id:'alpine',issuedAt:at(6),stations:[{name:'Alpine Base',last24:'0'}]},gap={id:'alpine',unavailable:true,stations:[]};
+ const db=database(),r={id:'alpine',source:'https://example.org/alpine',issuedAt:at(6),observedAt:at(7),stations:[{name:'Alpine Base',last24:'0'}]},gap={id:'alpine',unavailable:true,stations:[]};
  for(const [h,report] of [[7,r],[8,gap]])await archiveSnowHour(db,{reports:[report],retrievedAt:at(h)},Date.parse(at(h)));
  const d=await withSnowHistory(db,{reports:[gap]},Date.parse(at(9)));
  assert.equal(d.historyHours,2);assert.equal(d.reports[0].unavailable,true);

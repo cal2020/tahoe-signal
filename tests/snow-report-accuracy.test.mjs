@@ -165,7 +165,7 @@ test('same-source older snow response cannot replace a newer saved report or not
  const recovered={...newer,issuedAt:at,observedAt:at};
  const fresh=plain(a.run('retainPriorSnow('+JSON.stringify(recovered)+',['+JSON.stringify(retained)+'])'));
  assert.equal(fresh.olderResponseAt,undefined);assert.equal(fresh.stale,undefined);
- const comparison=compareResortHours({slot:'2026-12-31T14:00:00Z',lifts:[]},[older],{slot:'2026-12-31T13:00:00Z',lifts:[]},[newer]);
+ const comparison=compareResortHours({slot:'2026-12-31T14:00:00Z',checkedAt:at,lifts:[]},[older],{slot:'2026-12-31T13:00:00Z',checkedAt:priorAt,lifts:[]},[newer]);
  const c=comparison.rows.find(x=>x.id==='heavenly');assert.equal(c.snowComplete,false);assert.equal(c.snowChanges.length,0);assert.equal(c.snowRollback.returnedAt,oldIssue);assert.equal(comparison.state,'partial');
 });
 
