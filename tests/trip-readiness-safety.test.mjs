@@ -109,3 +109,32 @@ test('resort approach tables separate known southern SR-89 closure without imply
  const row=a.run("sixAreaTable('compare')").split('<tr>').find(r=>r.includes('data-go="resort/alpine"'));
  assert.match(row,/Olympic Valley/);assert.doesNotMatch(row,/reported closure or hold is south/);
 });
+
+test('resort approach rows keep California and Nevada routes distinct and preserve signs when segment coverage is missing',async()=>{
+ const a=await app();
+ const sign=(place,phases)=>({place,phases,direction:'Eastbound',observedAt:now});
+ const group=(route,signs)=>({route,unavailable:true,segments:[],incidentsAt:now,incidents:[],signs:{rows:signs}});
+ const nv={retrievedAt:now,groups:[group('US-50',[sign('US-50 EB Stateline',['CHAINS OR 4WD WITH SNOW TIRES','REQUIRED ON US-50'])]),group('SR-207',[]),group('SR-431',[sign('SR-431 NB Mt Rose',['LARGE TRUCKS PROHIBITED'])]),group('SR-28',[])],approach88:group('SR-88',[sign('SR-88 EB CA Border',['SR-88 CLOSED'])])};
+ evidence(a,[report('50'),report('88'),report('28')],[point('US-50','Echo Summit','HT'),point('SR-88','Carson Spur','RC')]);
+ a.run('supplementalState.nevada={data:'+JSON.stringify(nv)+'}');
+ const row=(mode,id)=>a.run('sixAreaTable('+JSON.stringify(mode)+')').split('<tr>').find(r=>r.includes('data-go="resort/'+id+'"'));
+ const access=(mode,id)=>row(mode,id).match(/<ul class="wx-access-list"[^>]*>([\s\S]*?)<\/ul>/)?.[1]||'';
+ for(const mode of ['today','compare']){
+  const heavenly=access(mode,'heavenly');
+  assert.equal((heavenly.match(/<li>/g)||[]).length,3);
+  assert.match(heavenly,/data-road="50">US-50 · CA<\/button><div class="wx-access-text">[^<]*Traffic held at[^<]*Echo Summit/);
+  assert.match(heavenly,/data-resort-nv-route="US-50">US-50 · NV<\/button><div class="wx-access-text">[^<]*511 sign:[^<]*REQUIRED ON US-50[^<]*Current restriction coverage incomplete/);
+  assert.match(heavenly,/data-resort-nv-route="SR-207">NV-207<\/button><div class="wx-access-text">[^<]*Unknown[^<]*Current restriction coverage incomplete/);
+  const kirkwood=access(mode,'kirkwood');
+  assert.equal((kirkwood.match(/<li>/g)||[]).length,2);
+  assert.match(kirkwood,/data-road="88">SR-88 · CA<\/button><div class="wx-access-text">[^<]*Closed at[^<]*Carson Spur/);
+  assert.match(kirkwood,/data-resort-nv-route="SR-88">NV-88<\/button><div class="wx-access-text">[^<]*Possible closure[^<]*SR-88 CLOSED[^<]*Current restriction coverage incomplete/);
+  assert.match(access(mode,'rose'),/data-resort-nv-route="SR-431">NV-431<\/button><div class="wx-access-text">[^<]*LARGE TRUCKS PROHIBITED[^<]*Current restriction coverage incomplete/);
+  assert.doesNotMatch(access(mode,'rose'),/Possible closure/);
+ }
+ a.clock.now+=31*60000;
+ assert.doesNotMatch(access('today','heavenly'),/511 sign:|REQUIRED ON US-50/);
+ assert.match(access('today','heavenly'),/Current restriction coverage incomplete/);
+ a.run('supplementalState.nevada={failed:true}');
+ assert.match(access('today','kirkwood'),/NV-88<\/button><div class="wx-access-text">Unverified · Current restriction coverage incomplete/);
+});

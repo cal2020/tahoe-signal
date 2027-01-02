@@ -699,6 +699,14 @@ html{scroll-padding-top:145px}
 .wx-table.wx-quick td .wx-value{display:block;font-size:clamp(1.25rem,2vw,1.65rem);font-weight:750;white-space:normal;line-height:1.15}
 .wx-table.wx-quick td small,.wx-table.wx-quick th small{display:block;overflow-wrap:anywhere;font-size:.875rem;line-height:1.42;margin:4px 0 0}
 .wx-table.wx-quick td[data-label="Access"] button{margin:3px 3px 3px 0;min-height:36px}
+.wx-access-list{list-style:none;padding:0;margin:0;display:grid;gap:0}
+.wx-access-list li{display:grid;grid-template-columns:minmax(5.5rem,auto) minmax(0,1fr);gap:10px;align-items:start;padding:8px 0;border-top:1px solid #e3e8e1}
+.wx-access-list li:first-child{border-top:0;padding-top:0}
+.wx-access-list .wx-access-text{min-width:0;white-space:pre-line;overflow-wrap:anywhere}
+.wx-access-list .wx-access-route{align-self:start;max-width:100%;min-width:0}
+.wx-table.wx-quick td[data-label="Access"] .wx-access-route{margin:0;min-height:44px;padding:4px 0}
+@media(max-width:480px){.wx-access-list li{grid-template-columns:1fr;gap:0}.wx-table.wx-quick td[data-label="Access"] .wx-access-route{min-height:44px}}
+
 .wx-table.wx-quick .wx-flag{color:#8b3b1e}
 .wx-table.wx-quick .wx-older{color:#85501e}
 /* Trip planning and operations: keep decisions bold and separate from qualifications. */
@@ -8135,6 +8143,7 @@ function snowTimingComparison(pairs){
   '<p class="more">A 24h total alone does not tell you how much fell after lifts closed. Overnight, since-close and rolling totals are different reports. Never add overlapping windows; a falling rolling total is not evidence of melt.</p>'+
   (ranking.length?'<p class="notice">'+ranking.map(esc).join('<br>')+'</p>':'<p class="more">No comparable after-close ranking · exact shared measurement windows and method are not verified.</p>')+table+'</details>';
 }
+document.addEventListener('click',e=>{const button=e.target.closest?.('[data-resort-nv-route]');if(button)openNevadaRoad(button.dataset.resortNvRoute)});
 function sixAreaTable(mode='today'){
  const full=mode==='measured',compare=mode==='compare';
  const head=full?['Resort · PT','Night','24h','48h','Storm','Depth','7d','Lifts','Trails']:['Resort · PT','24h snow','Lifts','Trails','Wind','Access'];
@@ -8159,15 +8168,22 @@ function sixAreaTable(mode='today'){
   const wind=r?.lifts?.filter(l=>/wind/i.test(l.rawStatus||l.status||''))||[];
   const point=c.point?.periods?.find(p=>Date.parse(p.startTime)<=Date.now()&&Date.parse(p.endTime)>Date.now());
   const windText=wind.length?'<span class="wx-flag">'+wind.length+' affected</span>'+wxSmall(liftOlder(r)?'Previous report':'Wind status'):point?.windSpeed&&!supplementalState.forecast?.failed&&!c.point.stale&&mapFresh(c.point.issuedAt,720)?esc(point.windSpeed)+wxSmall('Forecast'):'—';
-  const routes={heavenly:['50','207'],kirkwood:['88'],northstar:['80','267'],alpine:['80','89'],palisades:['80','89'],rose:['28','SR-28','431']}[id];
-  let approach=routes.map(k=>{const road=Object.hasOwn(info,k)?tripCaRow(k):null;
+  // Each approach is its own labeled row. The California and Nevada portions
+  // of US-50, SR-88 and SR-28 are different reports, not a single status.
+  const routes={heavenly:['50','US-50','SR-207'],kirkwood:['88','SR-88'],northstar:['80','267'],alpine:['80','89'],palisades:['80','89'],rose:['28','SR-28','SR-431']}[id];
+  const accessLine=(attrs,label,summary)=>'<li><button type="button" class="wx-access-route" '+attrs+'>'+esc(label)+'</button><div class="wx-access-text">'+esc(summary)+'</div></li>';
+  let approach='<ul class="wx-access-list" aria-label="'+esc(name)+' approach road reports">'+routes.map(k=>{const road=Object.hasOwn(info,k)?tripCaRow(k):null;
    if(road){const current=tripCaCurrent(road),summary=current?plainChainLabel(roadStatusLabel(road))+(road.pointOnly&&!road.bulletinMissing?' · Bulletin unverified':''):road.controlGap?plainChainLabel(roadGapLabel(road)):road.status==='loading'?'Checking…':'Unverified';
-    return '<button data-road="'+k+'">'+esc(info[k].label+(k==='28'?' · CA':''))+'</button> '+esc(current&&k==='89'&&['alpine','palisades'].includes(id)?northern89Summary(road,summary):summary);
+    return accessLine('data-road="'+k+'"',info[k].label+(['50','88','28'].includes(k)?' · CA':''),current&&k==='89'&&['alpine','palisades'].includes(id)?northern89Summary(road,summary):summary);
    }
-   const nv=supplementalState.nevada,g=nv?.data?.groups?.find(x=>x.route===(k.startsWith('SR-')?k:'SR-'+k)),segments=g?.segments||[];
-   const nvSummary=!nv?.data||nv.failed||!mapFresh(nv.data.retrievedAt,30)||g?.unavailable||!segments.length?'Unverified':nvDisplayLabel(g,false);
-   return '<button data-go="roads">NV-'+k.replace(/^SR-/,'')+'</button> '+esc(nvSummary);
-  }).join(' · ');
+   const nv=supplementalState.nevada,g=k==='SR-88'?nv?.data?.approach88:nv?.data?.groups?.find(x=>x.route===k);
+   const failed=!nv?.data||nv.failed||!mapFresh(nv.data.retrievedAt,30);
+   // Missing segment records do not erase independently dated signs or
+   // incidents. A stale envelope can only contribute retained cautions.
+   const summary=g?nvScopeLabel(g,failed):'Unverified';
+   const coverage=failed||!g||g.unavailable||!g.segments?.length;
+   return accessLine('data-resort-nv-route="'+k+'"',nvDisplay(k),summary+(coverage?' · Current restriction coverage incomplete':''));
+  }).join('')+'</ul>';
   if(compare)approach+='<small><button data-plan-resort="'+id+'">Check arrival &amp; parking</button></small>';
   return [area,reported('last24'),wxLiftCell(id,r,true),trails,windText,approach];
  });
