@@ -62,6 +62,58 @@ function passHours(p,grid,now){
  const unique=hours.filter(a=>!hours.some(b=>a!==b&&a.start<b.end&&a.end>b.start));
  return {issuedAt:p.updateTime,gridIssuedAt:extra?.updateTime||null,elevationFt:Math.round(ft),hours:unique,unavailable:!unique.length};
 }
+// The hourly text and quantitative grid are independently issued. A gap of
+// three hours is a bounded recovery signal, not evidence of the correct issue.
+// The initial raw request is already explicit no-cache GeoJSON. One JSON-LD
+// representation of the same exact cell may resolve a delayed publisher edge.
+const corridorGridLag=3*passHour;
+const corridorRawFields=['gustMph','snowLevelFt','precipAmountIn'];
+function exactCorridorIdentity(p,id){
+ const [office,xy]=id.split('/'),[x,y]=xy.split(',').map(Number);
+ return p?.gridId===office&&p.gridX===x&&p.gridY===y;
+}
+function corridorGridHeight(p){
+ const e=p?.elevation;
+ return Number.isFinite(e?.value)?e.unitCode==='wmoUnit:m'?Math.round(e.value/.3048):e.unitCode==='wmoUnit:ft'?Math.round(e.value):null:null;
+}
+function corridorGridReader(fetchJSON,now){
+ const shared=new Map();let alternateDenied=false;
+ const safe=async (url,format)=>{try{return {data:await (format?fetchJSON(url,format):fetchJSON(url)),failure:null}}catch(e){
+  const status=/Source returned (\d{3})/.exec(e?.message||'')?.[1];
+  return {data:null,failure:status?'http-'+status:e?.message==='Unverified grid representation'?'representation-unverified':'transport-unavailable'};
+ }};
+ const known=rows=>rows.some(h=>corridorRawFields.some(f=>Number.isFinite(h[f])));
+ return gridId=>{
+  if(!shared.has(gridId))shared.set(gridId,(async()=>{
+   const base='https://api.weather.gov/gridpoints/'+gridId;
+   const [h,g]=await Promise.all([safe(base+'/forecast/hourly'),safe(base)]);
+   const hourly=matchingPassCell(h.data,gridId),raw=matchingPassCell(g.data,gridId),first=passHours(hourly,raw,now);
+   if(first.unavailable||!passCurrent(raw?.updateTime,now)||nwsRangeTime(hourly.updateTime)-nwsRangeTime(raw.updateTime)<corridorGridLag)return {...first,gridId};
+   const receipt={state:'older-grid-unresolved',hourlyIssue:hourly.updateTime,attempts:[{format:'geojson',issue:raw.updateTime,state:'older-grid'}],selected:'geojson'};
+   const height=corridorGridHeight(raw);
+   if(!alternateDenied&&exactCorridorIdentity(raw,gridId)&&Number.isFinite(height)&&known(first.hours)){
+    const next=await safe(base,'jsonld'),candidate=matchingPassCell(next.data,gridId),second=passHours(hourly,candidate,now);
+    if(/^http-(?:401|403|429|451)$/.test(next.failure||''))alternateDenied=true;
+    let state=next.failure||'grid-identity-unverified';
+    if(!next.failure&&exactCorridorIdentity(candidate,gridId)&&corridorGridHeight(candidate)===height&&passCurrent(candidate.updateTime,now)&&known(second.hours)){
+     const oldTime=nwsRangeTime(raw.updateTime),newTime=nwsRangeTime(candidate.updateTime);
+     if(newTime===oldTime&&first.hours.some((a,i)=>corridorRawFields.some(f=>Number.isFinite(a[f])&&Number.isFinite(second.hours[i]?.[f])&&a[f]!==second.hours[i][f]))){
+      state='same-issue-grid-conflict';receipt.state=state;
+     }else if(newTime>oldTime&&nwsRangeTime(hourly.updateTime)-newTime<corridorGridLag){
+      receipt.attempts.push({format:'jsonld',issue:candidate.updateTime,state:'newer-grid-verified'});
+      return {...second,gridId,gridRepresentationCheck:{...receipt,state:'recovered',selected:'jsonld'}};
+     }else state=newTime>oldTime?'newer-but-still-lagging':'older-or-unchanged';
+    }
+    receipt.attempts.push({format:'jsonld',issue:passCurrent(candidate?.updateTime,now)?candidate.updateTime:null,state});
+   }else receipt.attempts.push({format:'jsonld',issue:null,state:alternateDenied?'suppressed-after-denial':'not-requested-initial-grid-unverified'});
+   // Do not silently merge a materially lagging or contradictory raw grid
+   // into a lower-risk route forecast. Preserve the actual old issue and
+   // the receipt, but withhold quantitative fields until a verified new read.
+   return {...passHours(hourly,null,now),gridId,gridIssuedAt:raw.updateTime,gridRepresentationCheck:receipt};
+  })());
+  return shared.get(gridId);
+ };
+}
 function passWarnings(response,now){
  const warnings=[];
  let incomplete=!Array.isArray(response?.features);
@@ -82,6 +134,7 @@ export function screenPassForecast(pass,now=Date.now()){
  const base={windows:[],screened:0,warningBlocked:0,weatherBlocked:0,unknown:0,reason:null};
  if(pass?.unavailable||!passCurrent(pass?.issuedAt,now)||!Array.isArray(pass?.hours))return {...base,reason:'forecast-unavailable'};
  if(!Number.isFinite(pass.gridElevationDifferenceFt)||Math.abs(pass.gridElevationDifferenceFt)>300)return {...base,reason:'elevation-mismatch'};
+ if(pass.gridRepresentationCheck&&pass.gridRepresentationCheck.state!=='recovered')return {...base,reason:'forecast-history-unverified'};
  if(pass.incomplete||!Array.isArray(pass.warnings)||pass.warnings.some(a=>!(a.expires>now)))return {...base,reason:'alerts-unverified'};
  const rows=pass.hours.filter(h=>h.start>=now&&h.end<=now+72*passHour&&h.end-h.start===passHour).sort((a,b)=>a.start-b.start);
  let run=null;
@@ -102,12 +155,12 @@ export function screenPassForecast(pass,now=Date.now()){
 }
 export async function fetchPassWeather(fetchJSON,now=Date.now(),onlyRoad=null){
  const safe=async url=>{try{return await fetchJSON(url)}catch{return null}};
+ const readGrid=corridorGridReader(fetchJSON,+now);
  const gridAt=async(lat,lon)=>{
   const key=lat.toFixed(4)+','+lon.toFixed(4),point=await safe('https://api.weather.gov/points/'+key),p=point?.properties;
   if(!['REV','STO'].includes(p?.gridId)||![p.gridX,p.gridY].every(v=>Number.isInteger(v)&&v>=0&&v<1000))return {unavailable:true,hours:[]};
-  const gridId=p.gridId+'/'+p.gridX+','+p.gridY,base='https://api.weather.gov/gridpoints/'+gridId;
-  const [hourly,grid]=await Promise.all([safe(base+'/forecast/hourly'),safe(base)]);
-  return {...passHours(matchingPassCell(hourly,gridId),matchingPassCell(grid,gridId),+now),gridId};
+  const gridId=p.gridId+'/'+p.gridX+','+p.gridY;
+  return readGrid(gridId);
  };
  const passes=await Promise.all(highwayPasses.filter(p=>onlyRoad===null||p.road===onlyRoad).map(async pass=>{
   const {lat,lon}=pass,key=lat.toFixed(4)+','+lon.toFixed(4);
@@ -140,14 +193,7 @@ export async function fetchReturnWeather(fetchJSON,group,now=Date.now(),onlyName
  const safe=async url=>{try{return await fetchJSON(url)}catch{return null}};
  // Reuse requests if two reference locations map to the same official grid.
  // Warnings remain point-specific. Raw grid values retain their own issue time.
- const gridRequests=new Map();
- const readGrid=gridId=>{
-  if(!gridRequests.has(gridId)){
-   const base='https://api.weather.gov/gridpoints/'+gridId;
-   gridRequests.set(gridId,Promise.all([safe(base+'/forecast/hourly'),safe(base)]));
-  }
-  return gridRequests.get(gridId);
- };
+ const readGrid=corridorGridReader(fetchJSON,+now);
  const points=await Promise.all((returnWeatherPoints[group]||[]).filter(([name])=>onlyName===null||name===onlyName).map(async([name,lat,lon])=>{
   const key=lat.toFixed(4)+','+lon.toFixed(4),source='https://forecast.weather.gov/MapClick.php?lat='+lat+'&lon='+lon;
   const [point,alerts]=await Promise.all([safe('https://api.weather.gov/points/'+key),safe('https://api.weather.gov/alerts/active?point='+key)]);
@@ -155,8 +201,7 @@ export async function fetchReturnWeather(fetchJSON,group,now=Date.now(),onlyName
   let forecast={unavailable:true,hours:[]};
   if(['REV','STO','MTR'].includes(p?.gridId)&&[p.gridX,p.gridY].every(v=>Number.isInteger(v)&&v>=0&&v<1000)){
    const gridId=p.gridId+'/'+p.gridX+','+p.gridY;
-   const [hourly,grid]=await readGrid(gridId);
-   forecast={...passHours(matchingPassCell(hourly,gridId),matchingPassCell(grid,gridId),+now),gridId};
+   forecast=await readGrid(gridId);
   }
   // FHWA's surveyed highway high point, not the elevation of the peak, lodge
   // or exact RWIS instrument. Use the same 300-ft grid mismatch guard as CA.
@@ -199,6 +244,7 @@ function returnIssueEvidence(current,prior){
   const time=Date.parse(current[field]),old=Date.parse(evidence[field]);
   if(Number.isFinite(time)&&(!Number.isFinite(old)||time>old)){evidence[field]=current[field];evidence[flag]=false}
  }
+ if(current.gridRepresentationCheck?.state==='same-issue-grid-conflict'&&equalReturnIssue(current.gridIssuedAt,evidence.gridIssuedAt))evidence.gridConflict=true;
  return evidence;
 }
 function compareReturnWeather(current,prior,now,evidence){
@@ -244,7 +290,7 @@ export async function captureReturnWeatherSweep(db,fetchJSON,now=Date.now(),slot
   row=target.group==='passes'?(await fetchPassWeather(fetchJSON,now,target.id)).passes[0]:(await fetchReturnWeather(fetchJSON,target.group,now,target.name)).points[0];
  }catch{}
  const current={...target,checkedAt,lat:row?.lat??null,lon:row?.lon??null,roadElevationFt:row?.roadElevationFt??null,gridElevationDifferenceFt:row?.gridElevationDifferenceFt??null,gridId:row?.gridId||null,elevationFt:row?.elevationFt??null,issuedAt:row?.issuedAt||null,gridIssuedAt:row?.gridIssuedAt||null,
-  unavailable:!row||!!row.unavailable,incomplete:!row||!!row.incomplete,warnings:row?.warnings||[],hours:row?.hours||[]};
+  unavailable:!row||!!row.unavailable,incomplete:!row||!!row.incomplete,warnings:row?.warnings||[],hours:row?.hours||[],...(row?.gridRepresentationCheck?{gridRepresentationCheck:row.gridRepresentationCheck}:{})};
  let prior=null;try{const p=await db.prepare('SELECT payload FROM evidence_cache WHERE cache_key=?').bind(key).first();prior=p?JSON.parse(p.payload):null}catch{}
  current.issueEvidence=returnIssueEvidence(current,prior);
  current.comparison=compareReturnWeather(current,prior,now,current.issueEvidence);
@@ -296,14 +342,14 @@ export async function latestReturnWeatherSweep(db,group,now=Date.now(),current=n
    if(!row)return {...t,state:'missing'};
    const age=now-Date.parse(row.checkedAt);
    const expired=!Number.isFinite(age)||age< -60000||age>65*60000||!row.unavailable&&!passCurrent(row.issuedAt,now);
-   const gridCurrent=passCurrent(row.gridIssuedAt,now)&&!row.comparison?.gridRollback&&!row.comparison?.gridConflict;
+   const gridCurrent=passCurrent(row.gridIssuedAt,now)&&!row.comparison?.gridRollback&&!row.comparison?.gridConflict&&(!row.gridRepresentationCheck||row.gridRepresentationCheck.state==='recovered');
    const warningGap=row.incomplete||row.warnings.some(a=>a.expires<=now&&(a.end==null||a.end>now));
    const hours=row.hours.filter(h=>h.end>now),gustHours=gridCurrent?hours.filter(h=>Number.isFinite(h.gustMph)).length:0,snowLevelHours=gridCurrent?hours.filter(h=>Number.isFinite(h.snowLevelFt)).length:0;
    const disputed=row.comparison?.hourlyConflict||row.comparison?.gridConflict;
    const foreground=(current?.passes||current?.points||[]).find(p=>(p.road||p.name)===t.id);
    const foregroundComparison=compareForegroundReturnWeather(foreground,row,now);
    const sample={...t,...(foregroundComparison?{foregroundComparison}:{}),checkedAt:row.checkedAt,issuedAt:row.issuedAt,gridIssuedAt:row.gridIssuedAt,state:expired?'stale':row.unavailable||!hours.length?'unavailable':row.comparison?.hourlyRollback||row.comparison?.gridRollback?'older-issue':disputed?'disputed':warningGap||!gridCurrent||gustHours<hours.length||snowLevelHours<hours.length?'partial':'reported',
-    hours:hours.length,gustHours,snowLevelHours,warningGap,gridCurrent,comparison:row.comparison,issueEvidence:row.issueEvidence||null};
+    hours:hours.length,gustHours,snowLevelHours,warningGap,gridCurrent,comparison:row.comparison,issueEvidence:row.issueEvidence||null,...(row.gridRepresentationCheck?{gridRepresentationCheck:row.gridRepresentationCheck}:{})};
    return sample;
   });
  }catch{return null}

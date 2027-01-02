@@ -336,3 +336,27 @@ test('return weather ignores contradictory grid identity and malformed or negati
   assert.equal(point.gridIssuedAt,kind==='wrong-grid'?null:stamp(-1));
  }
 });
+
+test('scheduled exact raw-grid recheck preserves same-issue uncertainty until a newer verified issue and blocks route advice',async()=>{
+ const db=database(),at=sweepAt+hour,old=at-4*hour,slot=sweepAt;
+ const read=(mode,clock=at)=>async(url,format)=>{
+  const alternative=format==='jsonld',gridIssue=mode==='recovered'&&alternative?clock:old;
+  const raw=await sweepFeed({issue:clock,gridIssue,gust:alternative&&mode==='conflict'?60:32})(url);
+  if(url.includes('/gridpoints/')&&!url.endsWith('/forecast/hourly'))return {properties:{...raw.properties,gridId:'REV',gridX:22,gridY:50,elevation:{unitCode:'wmoUnit:ft',value:7000}}};
+  return raw;
+ };
+ const result=await captureReturnWeatherSweep(db,read('conflict'),at,slot);
+ assert.equal(result.group,'rose');assert.equal(result.state,'disputed');
+ const lookup=async t=>(await latestReturnWeatherSweep(db,'rose',t)).find(r=>r.id===result.id);
+ let receipt=await lookup(at);assert.equal(receipt.gridRepresentationCheck.state,'same-issue-grid-conflict');assert.equal(receipt.issueEvidence.gridConflict,true);assert.equal(receipt.gustHours,0);
+ const passes=await fetchPassWeather(read('conflict'),at,'80');
+ assert.equal(passes.passes[0].weatherScreen.reason,'forecast-history-unverified');
+ const p=page({now:new Date(at).toISOString()});await p.settle();
+ assert.match(p.run('corridorGridReadNote('+JSON.stringify(passes.passes[0])+')'),/Official grid values disagree at the same issue time/);
+ assert.match(p.run('passWindowMarkup('+JSON.stringify(passes.passes[0])+',Date.now())'),/No verified daylight pass window/);
+ await captureReturnWeatherSweep(db,read('unchanged',at+60000),at+60000,slot);
+ receipt=await lookup(at+60000);assert.equal(receipt.state,'disputed');assert.equal(receipt.issueEvidence.gridConflict,true);
+ await captureReturnWeatherSweep(db,read('recovered',at+120000),at+120000,slot);
+ receipt=await lookup(at+120000);assert.equal(receipt.state,'reported');assert.equal(receipt.issueEvidence.gridConflict,false);assert.equal(receipt.gridRepresentationCheck.state,'recovered');assert.equal(receipt.gustHours,5);
+ db.sql.close();
+});
