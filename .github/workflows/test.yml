@@ -176,6 +176,12 @@ jobs:
         run: python3 scripts/check-ndfd-snow-archive.py --self-test
       - name: Test NDFD archive sample selection (offline)
         run: PYTHONDONTWRITEBYTECODE=1 python3 scripts/check-ndfd-snow-sample.py --self-test
+      - name: Test NDFD fixed-sample production-status qualification (offline)
+        run: PYTHONDONTWRITEBYTECODE=1 python3 scripts/check-ndfd-sample-status.py --self-test
+      - name: Inspect the two exact published NOAA sample product statuses (research only)
+        if: ${{ always() && github.event_name == 'pull_request' && github.head_ref == 'audit/ndfd-fixed-sample-status' }}
+        timeout-minutes: 3
+        run: PYTHONDONTWRITEBYTECODE=1 python3 scripts/check-ndfd-sample-status.py
       - name: Verify read-only desktop and narrow layout against actual public app
         if: ${{ always() && github.event_name != 'pull_request' }}
         timeout-minutes: 4
