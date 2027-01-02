@@ -262,7 +262,7 @@ test('NV-88 sign collection requires three complete alias queries, deduplicates 
  assert.match(p.elements.get('statusBanner').innerHTML,/Additional Nevada coverage · NV-88 Kirkwood approach · Possible closure/);
  assert.match(p.elements.get('nevadaRoads').innerHTML,/NV-88 · Kirkwood approach.*NV-88 CLOSED AT STATE LINE/s);
  assert.match(p.elements.get('roadScopeGrid').innerHTML,/data-nv-detail="SR-88"/);
- assert.doesNotMatch(p.elements.get('nevadaRoads').innerHTML,/data-nv-watch="SR-88"/);
+ assert.match(p.elements.get('nevadaRoads').innerHTML,/data-nv-watch="SR-88"/);
  assert.match(p.run("tripRoadGate(['SR-88'],'kirkwood')"),/Passage unverified.*SR-88 NV|Passage unverified.*NV-88/i);
  assert.match(p.run('signMarkup('+JSON.stringify({...group,signs:empty})+',false)'),/Checked.*No recent matching sign messages.*Restrictions may still apply/);
  assert.match(p.run('signMarkup('+JSON.stringify({...group,signs:unavailable})+',false)'),/Sign check unavailable/);

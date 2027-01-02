@@ -171,16 +171,18 @@ function relayArchiveMonth(at){
 // different failures. Preserve the requested archive identity and exact check
 // clock without publishing arbitrary exception text or pretending it was read.
 async function readRelayArchive(fetchText,config,now,month){
- const source=config.relaySource+month+'.txt',stamp=()=>new Date().toISOString();
- let raw;
- try{raw=await fetchText(source)}catch(error){return {ok:false,error:'Operations feed unavailable',check:{state:'source-unavailable',source,checkedAt:stamp(),...sourceTransportFailure(error)}}}
- const checkedAt=stamp(),failure=state=>({ok:false,error:'Operations feed unavailable',check:{state,source,checkedAt}});
- if(typeof raw!=='string')return failure('report-invalid');
- if(!raw.trim())return failure('empty-archive');
- let parsed;try{parsed=parseRelay(raw,source)}catch{return failure('report-invalid')}
- if(!parsed.length)return failure('report-invalid');
- const posts=parsed.filter(p=>Date.parse(p.publishedAt)<=+now+60000&&relayArchiveMonth(new Date(p.publishedAt))===month);
- if(!posts.length)return failure('no-current-month-posts');
+ const source=config.relaySource+month+'.txt';
+ const receipt=await readResortReport(()=>fetchText(source),raw=>{
+  if(!raw.trim())return {state:'empty-archive'};
+  const parsed=parseRelay(raw,source);
+  if(!parsed.length)return {state:'report-invalid'};
+  const posts=parsed.filter(p=>Date.parse(p.publishedAt)<=+now+60000&&relayArchiveMonth(new Date(p.publishedAt))===month);
+  return posts.length?{state:'report-read',posts}:{state:'no-current-month-posts'};
+ });
+ const checkedAt=receipt.check.checkedAt;
+ if(!receipt.ok)return {ok:false,error:'Operations feed unavailable',check:{...receipt.check,source}};
+ if(receipt.report.state!=='report-read')return {ok:false,error:'Operations feed unavailable',check:{state:receipt.report.state,source,checkedAt}};
+ const posts=receipt.report.posts;
  return {posts,source,check:{state:'report-read',source,checkedAt,latestPublishedAt:posts.at(-1).publishedAt,postCount:posts.length}};
 }
 function previousRelayMonth(month){
@@ -257,7 +259,7 @@ export async function refreshLegacyVailOperation(id,read){
  const lift={ok:true,...receipt.report,observedAt:receipt.observedAt,check:receipt.check};
  const officialNotice=id==='northstar'?null:vailOfficialNotice(raw,id,receipt.observedAt);
  let relay=null;
- if(id==='northstar')try{relay={ok:true,source,posts:parseNorthstarNotices(typeof raw==='string'?raw:raw.text)}}catch{relay={ok:false,error:'Official operations feed unavailable'}};
+ if(id==='northstar')try{relay={ok:true,source,observedAt:receipt.observedAt,posts:parseNorthstarNotices(typeof raw==='string'?raw:raw.text)}}catch{relay={ok:false,error:'Official operations feed unavailable'}};
  return {id,source,lift,...(officialNotice?{officialNotice}:{}),...(relay?{relay}:{})};
 }
 // Bounded receipt for the monitor summary and its public diagnostic.
@@ -268,7 +270,7 @@ export function resortRollbackReceipt(c){
  for(const k of clocks)out[k]=operationsClock(c[k]);
  return out.firstIssuedAt&&out.firstObservedAt&&out.previousIssuedAt&&out.checkedAt?out:null;
 }
-export async function fetchResortData(fetchText,now=new Date(),readSource=null,loadSharedReceipts=null){
+export async function fetchResortData(fetchText,now=new Date(),readSource=null,loadSharedReceipts=null,readRelaySource=null){
  const observedAt=now.toISOString(),read=url=>readSource?readSource(url):fetchText(url);
  const resorts=await Promise.all(Object.entries(RESORTS).map(async([id,c])=>{
   if(c.adapter==='mtnfeed'){
@@ -283,16 +285,21 @@ export async function fetchResortData(fetchText,now=new Date(),readSource=null,l
    }
    const result=await readResortReport(()=>read(configuration.report),text=>parsePalisadesFeed(JSON.parse(text)));
    if(!result.ok)return {id,observedAt,lift:{ok:false,error:'Official lift feed unavailable',check:result.check},relay:{ok:false,error:'Official operations feed unavailable'}};
-   return {id,observedAt:readSource?result.observedAt:observedAt,lift:result.report.lift?{ok:true,...result.report.lift,...(readSource?{observedAt:result.observedAt}:{}),check:result.check}:{ok:false,error:'Official lift inventory unverified',check:{...result.check,state:'report-invalid'}},relay:{ok:true,posts:result.report.posts,source:c.liftSource}};
+   return {id,observedAt:readSource?result.observedAt:observedAt,lift:result.report.lift?{ok:true,...result.report.lift,...(readSource?{observedAt:result.observedAt}:{}),check:result.check}:{ok:false,error:'Official lift inventory unverified',check:{...result.check,state:'report-invalid'}},relay:{ok:true,posts:result.report.posts,source:c.liftSource,observedAt:readSource?result.observedAt:observedAt}};
   }
   // Northstar site notices must still share the same page bytes as its lifts.
   const htmlPromise=Promise.resolve().then(()=>read(c.liftSource));
   const [lift,relay]=await Promise.all([
    readResortReport(()=>htmlPromise,html=>parseLiftFeed(html,id)),
-   (c.adapter==='notices'?htmlPromise.then(raw=>({posts:parseNorthstarNotices(typeof raw==='string'?raw:raw.text),source:c.liftSource})):currentRelayArchive(fetchText,c,now)).then(value=>({ok:true,...value})).catch(()=>({ok:false,error:'Operations feed unavailable'}))
+   (c.adapter==='notices'?htmlPromise.then(raw=>({posts:parseNorthstarNotices(typeof raw==='string'?raw:raw.text),source:c.liftSource})):currentRelayArchive(readRelaySource||fetchText,c,now)).then(value=>({ok:true,...value})).catch(()=>({ok:false,error:'Operations feed unavailable'}))
   ]);
   const officialNotice=c.relaySource?(lift.ok?vailOfficialNotice(await htmlPromise,id,lift.observedAt):{source:c.liftSource,checkedAt:lift.check?.checkedAt,state:'page-unverified'}):null;
-  return {id,observedAt,lift:lift.ok?{ok:true,...lift.report,...(readSource?{observedAt:lift.observedAt}:{}),check:lift.check}:{ok:false,error:'Official lift feed unavailable',check:lift.check},relay,...(officialNotice?{officialNotice}:{})};
+  // The mailing-list archive is fetched independently of the lift page.
+  // A shared-page lease also carries its original read time, not this batch's
+  // start time. Test/legacy callers without a direct reader keep their supplied
+  // observation clock; production direct readers always use the source check.
+  const relayClock=readSource?(c.adapter==='notices'?lift.check?.checkedAt:relay.check?.checkedAt):observedAt;
+  return {id,observedAt,lift:lift.ok?{ok:true,...lift.report,...(readSource?{observedAt:lift.observedAt}:{}),check:lift.check}:{ok:false,error:'Official lift feed unavailable',check:lift.check},relay:relay.ok?{...relay,observedAt:operationsClock(relayClock)}:relay,...(officialNotice?{officialNotice}:{})};
  }));
  // A separate request may have acquired the same official page successfully.
  // Reuse only a verified, unexpired observation after a transport failure;
@@ -307,11 +314,134 @@ export async function fetchResortData(fetchText,now=new Date(),readSource=null,l
  }catch{}
  return {resorts,observedAt};
 }
+// Prefer the individual source read. Older stored/synthetic inputs used a
+// batch timestamp; do not fall back to it when an explicit receipt is invalid.
+export function resortRelayObservedAt(r){
+ return r?.relay?.ok?operationsClock(Object.hasOwn(r.relay,'observedAt')?r.relay.observedAt:r.observedAt):null;
+}
+function categorySourceReceipt(id,c){
+ const config=RESORTS[id];if(!config||!c)return null;
+ const source=c.source,checkedAt=operationsClock(c.checkedAt);
+ const exact=config.relaySource?typeof source==='string'&&source.startsWith(config.relaySource)&&/^\d{4}-(?:January|February|March|April|May|June|July|August|September|October|November|December)\.txt$/.test(source.slice(config.relaySource.length)):source===config.liftSource;
+ if(!exact||!checkedAt||!['report-read','source-unavailable','report-invalid','empty-archive','no-current-month-posts','configuration-invalid','configuration-unavailable'].includes(c.state))return null;
+ return {source,checkedAt,state:c.state,...(Number.isInteger(c.httpStatus)&&c.httpStatus>=400&&c.httpStatus<=599?{httpStatus:c.httpStatus}:{})};
+}
+export function resortCategorySourceCheck(r){
+ const config=RESORTS[r?.id];if(!config)return null;
+ const a=r.relay?.check,b=config.relaySource?null:r.lift?.check,checkedAt=resortRelayObservedAt(r);
+ if(checkedAt)return categorySourceReceipt(r.id,{source:r.relay.source,checkedAt,state:'report-read'});
+ const check=a||b;
+ if(!check)return null;
+ return categorySourceReceipt(r.id,{source:a?.source||config.liftSource,checkedAt:check.checkedAt,state:check.state==='report-read'?'report-invalid':check.state,httpStatus:check.httpStatus});
+}
 export function changedLifts(oldLifts,newLifts){let previous=new Map(oldLifts.map(l=>[l.id,l]));let current=new Map(newLifts.map(l=>[l.id,l]));let changes=[];for(let l of newLifts){let old=previous.get(l.id);if(!old)changes.push({name:l.name,before:'not listed',after:liftLabel(l)});else if(JSON.stringify(old)!==JSON.stringify(l))changes.push({name:l.name,before:liftLabel(old),after:liftLabel(l),hoursChanged:old.openTime!==l.openTime||old.closeTime!==l.closeTime})}for(let l of oldLifts)if(!current.has(l.id))changes.push({name:l.name,before:liftLabel(l),after:'not listed'});return changes}
 export function resortSubscribed(cfg,resort,kinds){let selected=JSON.parse(cfg.resorts||'["heavenly","kirkwood","palisades","northstar"]'),categories=JSON.parse(cfg.resort_kinds||'["lifts","access","parking"]');return selected.includes(resort)&&kinds.some(k=>categories.includes(k))}
 export function resortEmail(env,event){let resort=event.road.split(':')[1],name=RESORTS[resort]?.name||resort,data=JSON.parse(event.report),isLift=event.kind==='lift-change',old=isLift?JSON.parse(event.old_report||'{"lifts":[]}'):null;let changes=isLift?changedLifts(old.lifts||[],data.lifts||[]):[];let detail=isLift?changes.map(c=>c.name+': '+c.before+' → '+c.after+(c.hoursChanged?' (hours updated)':'')).join('\n'):data.sourceLabel==='Marc Merlin conditions relay'?relayReportText(data.text):data.text;return {from:env.ALERT_FROM_EMAIL,to:[env.ALERT_TO_EMAIL],subject:'[Ridgepop] '+name+' · '+(isLift?changes.length+' lift updates':data.categories.join(' / ')+' update'),text:name+' operations update\n\n'+detail+'\n\nSource: '+(isLift?'Official resort lift status':data.sourceLabel)+'\n'+event.source+'\nPublished: '+pacificStamp(event.published||data.issuedAt||data.publishedAt)+'\nObserved: '+pacificStamp(event.time)+'\n\nDashboard: https://ridgepop.com/#mountains\n\nSources may publish late or omit an update. Parking statuses are published labels, not a count of available spaces. A previous access-road or parking post is not confirmation of current access or available spaces. Check official sources before travel. Manage or stop alerts in My alerts.'}}
 const PUBLIC_POST_CACHE_VERSION=1,PUBLIC_POST_CACHE_BYTES=1800000;
 const publicPostOrder=(a,b)=>b.sortTime.localeCompare(a.sortTime)||b.order-a.order;
+// Exact category observation receipts are separate from whole-feed checks.
+// A new unrelated read must not stamp a historical post as newly observed.
+const publicCategoryText=p=>p?.sourceLabel==='Marc Merlin conditions relay'?relayReportText(p.text):p?.text;
+async function categoryReceiptKey(p,kind){
+ const time=Date.parse(p?.publishedAt),value=publicCategoryText(p);
+ if(!Number.isFinite(time)||typeof value!=='string'||!value.trim()||!/^https:\/\//.test(p?.source||'')||kind==='access'&&!resortAccessRelevant(value))return null;
+ return rsHash(JSON.stringify([new Date(time).toISOString(),p.source,value.trim()]));
+}
+export async function resortCategoryReceipts(posts,observedAt){
+ const checked=Date.parse(observedAt),result={};
+ for(const kind of ['access','parking']){
+  const relevant=posts.filter(p=>p.categories?.includes(kind)&&Number.isFinite(Date.parse(p.publishedAt))&&Date.parse(p.publishedAt)<=checked&&(kind!=='access'||resortAccessRelevant(publicCategoryText(p))));
+  const latest=Math.max(...relevant.map(p=>Date.parse(p.publishedAt)));
+  const keys=await Promise.all(relevant.filter(p=>Date.parse(p.publishedAt)===latest).map(p=>categoryReceiptKey(p,kind)));
+  const distinct=[...new Set(keys)];
+  result[kind]=distinct.length===1&&distinct[0]?{state:'observed',key:distinct[0],issuedAt:new Date(latest).toISOString()}:distinct.length>1?{state:'same-issue-dispute',issuedAt:new Date(latest).toISOString()}:null;
+ }
+ return result;
+}
+export async function verifiedResortCategory(p,kind,receipts,checkedAt){
+ if(!p)return null;
+ const receipt=receipts?.[kind],key=await categoryReceiptKey(p,kind),checked=Date.parse(checkedAt),issue=Date.parse(p.publishedAt);
+ const current=receipt?.state==='observed'&&key&&receipt.key===key&&Date.parse(receipt.issuedAt)===issue&&Number.isFinite(checked)&&checked>=issue;
+ const {eventId,observedAt,...original}=p;
+ return current?{...original,categoryObservedAt:new Date(checked).toISOString()}:{...original,categoryObservedAt:null,retainedFromPreviousRead:true,previousRelayCheckedAt:observedAt||null,...(receipt?.state==='same-issue-dispute'&&Date.parse(receipt.issuedAt)===issue?{categoryDisputed:true}:{})};
+}
+// Keep restrictive evidence visible when the same clock is disputed or
+// a newer category message never clears the earlier named restriction.
+export async function selectResortCategory(posts,kind,receipts,checkedAt){
+ const matching=posts.filter(p=>p?.categories?.includes(kind)&&(kind!=='access'||resortAccessRelevant(publicCategoryText(p))));
+ let primary=matching[0];if(!primary)return null;
+ const accessState=/\b(?:road|drive|highway|hwy|grade|spur)(?:\s+\d+)?\s+(?:(?:is|are|remain|remains|still|now|has been|have been)\s+)*(?:closed|blocked)\b/i;
+ const lotState=/\ball (?:parking )?lots (?:are )?(?:full|closed|sold out)\b/i;
+ const restrictive=p=>(kind==='access'?accessState:lotState).test(publicCategoryText(p)||'');
+ const clock=Date.parse(primary.publishedAt),same=matching.filter(p=>Number.isFinite(clock)&&Date.parse(p.publishedAt)===clock);
+ let other=null;
+ // Archived conflicting versions of the same publisher issue stay
+ // disputed even if a later read repeats only one of those versions.
+ const historicalKeys=[...new Set(await Promise.all(same.map(p=>categoryReceiptKey(p,kind))))].filter(Boolean);
+ if(historicalKeys.length>1)receipts={...receipts,[kind]:{state:'same-issue-dispute',issuedAt:new Date(clock).toISOString()}};
+ if(receipts?.[kind]?.state==='same-issue-dispute'){
+  primary=same.find(restrictive)||primary;
+  other=same.find(p=>publicCategoryText(p)!==publicCategoryText(primary));
+ }
+ const output=await verifiedResortCategory(primary,kind,receipts,checkedAt);
+ if(other)output.conflictingCategoryPost=publicCategoryText(other);
+ const date=t=>Number.isFinite(t)?new Intl.DateTimeFormat('en-CA',{timeZone:'America/Los_Angeles',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(t)):null;
+ const observed=Date.parse(checkedAt),today=date(observed);
+ const earlier=matching.find(p=>restrictive(p)&&Date.parse(p.publishedAt)<clock&&date(Date.parse(p.publishedAt))===today);
+ if(earlier&&!restrictive(primary)){
+  const prev=publicCategoryText(earlier),next=publicCategoryText(primary);
+  const road=/\b((?:[A-Za-z0-9-]+[ \t]+){1,3}(?:road|drive|highway|hwy|grade|spur)(?:\s+\d+)?)\s+(?:(?:is|are|remain|remains|still|now|has been|have been)\s+)*(?:closed|blocked)\b/i.exec(prev)?.[1];
+  const cleared=kind==='parking'?/\b(?:all|some) (?:parking )?lots (?:are |have )?(?:open|available|spaces|reopened)\b/i.test(next):road&&(prev.match(new RegExp(accessState.source,'gi'))||[]).length===1&&new RegExp('\\b'+road+'\\s+(?:(?:is|are|now|has been|have been)\\s+)*(?:open|reopened|cleared)\\b','i').test(next);
+  if(!cleared||!output.categoryObservedAt)output.earlierCategoryRestriction=await verifiedResortCategory(earlier,kind,null,null);
+ }
+ return output;
+}
+const retainedCategory=p=>p?{...p,categoryObservedAt:null,retainedFromPreviousRead:true,previousRelayCheckedAt:p.categoryObservedAt||p.previousRelayCheckedAt||null}:null;
+const categoryPostFingerprint=p=>JSON.stringify([p?.source,p?.publishedAt,publicCategoryText(p)?.trim(),(p?.categories||[]).slice().sort()]);
+// A foreground read can repair a category even when lifts are stale or the
+// opposite happens. Keep archive identity/time, merged history, and each
+// category's actual source receipt separate. Missing is not an open road.
+export async function mergeResortCategoryReports(previous,fresh,now=Date.now()){
+ if(!fresh||fresh.id!==previous?.id)return previous;
+ const old=categorySourceReceipt(previous.id,previous.categorySourceCheck),next=categorySourceReceipt(previous.id,fresh.categorySourceCheck);
+ const oldAt=Math.max(Date.parse(previous.relay?.observedAt)||0,Date.parse(old?.checkedAt)||0);
+ const nextAt=Date.parse(next?.checkedAt);
+ const diagnostics={...(previous.operationsSourceCheck||{})};
+ for(const key of ['relay','officialNotice']){
+  const c=fresh.operationsSourceCheck?.[key],before=diagnostics[key],at=Date.parse(c?.checkedAt);
+  if(Number.isFinite(at)&&at<=now+60000&&(!Number.isFinite(Date.parse(before?.checkedAt))||at>=Date.parse(before.checkedAt)))diagnostics[key]=c;
+ }
+ const base={...previous,...(Object.keys(diagnostics).length?{operationsSourceCheck:diagnostics}:{})};
+ if(!next||nextAt<oldAt||nextAt>now+60000)return base;
+ if(next.state!=='report-read'){
+  return {...base,categorySourceCheck:next,latestAccess:retainedCategory(previous.latestAccess),latestParking:retainedCategory(previous.latestParking),liveSourceFallback:true};
+ }
+ // A successful but older cached lease, or a claim detached from its
+ // original source/read time, cannot replace an accepted archived read.
+ if(nextAt>now||now-nextAt>600000||fresh.relay?.source!==next.source||Date.parse(fresh.relay?.observedAt)!==nextAt||!Array.isArray(fresh.posts))return base;
+ const freshPosts=fresh.posts.filter(p=>p?.source===next.source&&typeof p.text==='string'&&p.text.trim()&&Array.isArray(p.categories)&&p.categories.every(k=>typeof k==='string')&&Date.parse(p.observedAt)===nextAt);
+ const archivedPosts=Array.isArray(previous.posts)?previous.posts:[];
+ const ordered=rows=>rows.slice().sort((a,b)=>(Date.parse(b.publishedAt)||0)-(Date.parse(a.publishedAt)||0)||(Date.parse(b.observedAt)||0)-(Date.parse(a.observedAt)||0));
+ const unique=rows=>[...new Map(rows.map(p=>[categoryPostFingerprint(p),p]).reverse()).values()];
+ const posts=ordered(unique([...archivedPosts,...freshPosts]));
+ // A compacted archive can still retain a specifically selected closure.
+ // Use those exact historical texts for selection, but do not invent events.
+ const earlier=[previous.latestAccess,previous.latestParking,previous.latestAccess?.earlierCategoryRestriction,previous.latestParking?.earlierCategoryRestriction].filter(p=>p&&typeof p.text==='string'&&Array.isArray(p.categories));
+ const candidates=ordered(unique([...posts,...earlier]));
+ const receipts=await resortCategoryReceipts(freshPosts,next.checkedAt);
+ const choose=async(kind,prior)=>{
+  const selected=await selectResortCategory(candidates,kind,receipts,next.checkedAt);
+  if(!selected)return null;
+  const sameIssue=prior&&Number.isFinite(Date.parse(prior.publishedAt))&&Date.parse(prior.publishedAt)===Date.parse(selected.publishedAt);
+  if(sameIssue&&prior.categoryDisputed)return retainedCategory({...prior,categoryDisputed:true});
+  if(sameIssue&&!selected.categoryObservedAt&&categoryPostFingerprint(selected)===categoryPostFingerprint(prior)){
+   return {...selected,previousRelayCheckedAt:prior.categoryObservedAt||prior.previousRelayCheckedAt||selected.previousRelayCheckedAt||null};
+  }
+  return selected;
+ };
+ const [latestAccess,latestParking]=await Promise.all([choose('access',previous.latestAccess),choose('parking',previous.latestParking)]);
+ return {...base,categorySourceCheck:next,relay:fresh.relay,posts:posts.slice(0,100),latestAccess,latestParking,liveSourceFallback:true};
+}
 function relayMetadata(row){try{return row?JSON.parse(row.report):null}catch{return null}}
 function publicPostCache(meta){
  const cache=meta?.publicPosts;
@@ -339,7 +469,7 @@ export async function recordResortData(env,result,cfg,refreshOlder=null){
  // Primary-key seeks are independent of retained history size. One JSON bind
  // also keeps large feeds below D1's bound-parameter limit.
  const prior=await rsRows(db,'SELECT * FROM road_state WHERE road IN (SELECT value FROM json_each(?))',JSON.stringify([...keys]));
- const states=new Map(prior.map(s=>[s.road,s])),statements=[],candidates=[],failed=[],relayUpdates=new Map(),cacheEntries=new Map(),seedResorts=[],sourceChecks={},operationsSourceChecks={};let changes=0;
+ const states=new Map(prior.map(s=>[s.road,s])),statements=[],candidates=[],failed=[],relayUpdates=new Map(),cacheEntries=new Map(),seedResorts=[],sourceChecks={},operationsSourceChecks={},categorySourceChecks={};let changes=0;
  // A successful scheduled source read can still be an older publisher copy.
  // Revalidate only that exact Vail URL once, based on the genuine stored
  // publication clock, not on wall-clock age or a different source's report.
@@ -389,8 +519,9 @@ export async function recordResortData(env,result,cfg,refreshOlder=null){
    const state=issueDispute?'same-issue-dispute':!r.lift.ok?r.lift.check.state:staleLift?'older-response':!datedLiftCurrent?'historical-or-undated':Date.parse(old?.observed)===observed?'reused-receipt':sharedLift?'shared-receipt':'report-read';
    sourceChecks[r.id]={...r.lift.check,state,issuedAt:issueDispute?.issuedAt||r.lift.issuedAt||null,observedAt:r.lift.ok?candidateObserved:null,...(issueDispute?{checkedAt:candidateObserved,issueDispute}:{})};
   }
+  const relayObservedAt=resortRelayObservedAt(r);
   const comparable=(state,at)=>state&&Number.isFinite(Date.parse(state.observed))&&Date.parse(at)>Date.parse(state.observed)&&Date.parse(at)-Date.parse(state.observed)<=600000;
-  if(r.lift.ok&&!staleLift&&!sharedLift&&!priorDisputed&&!issueDispute&&r.relay.ok&&datedLiftCurrent&&Array.isArray(oldReport?.lifts)&&comparable(old,liftObservedAt)&&comparable(relayOld,r.observedAt))compared.add(r.id);
+  if(r.lift.ok&&!staleLift&&!sharedLift&&!priorDisputed&&!issueDispute&&r.relay.ok&&datedLiftCurrent&&Array.isArray(oldReport?.lifts)&&comparable(old,liftObservedAt)&&comparable(relayOld,relayObservedAt))compared.add(r.id);
   if(sharedLift||issueDispute)failed.push(r.id+':lifts'); // direct scheduled check remains unverified
   if(issueDispute){
    // Preserve the original receipt and observation clock. A conflicting
@@ -407,15 +538,17 @@ export async function recordResortData(env,result,cfg,refreshOlder=null){
    statements.push(db.prepare('INSERT INTO road_state(road,hash,status,report,observed,changed,source) VALUES(?,?,?,?,?,?,?) ON CONFLICT(road) DO UPDATE SET hash=excluded.hash,status=excluded.status,report=excluded.report,observed=excluded.observed,changed=CASE WHEN road_state.hash<>excluded.hash THEN excluded.changed ELSE road_state.changed END,source=excluded.source').bind(key,hash,r.lift.open+'/'+r.lift.total,report,liftObservedAt,liftObservedAt,config.liftSource));
   }else failed.push(r.id+':lifts');
   const diagnostic=resortOperationsReceipt(r.id,{relay:r.relay?.check,officialNotice:r.officialNotice});if(diagnostic)operationsSourceChecks[r.id]=diagnostic;
-  if(!r.relay.ok){failed.push(r.id+':operations');continue}
+  const categoryCheck=resortCategorySourceCheck(r);if(categoryCheck)categorySourceChecks[r.id]=categoryCheck;
+  if(!r.relay.ok||!relayObservedAt||Date.parse(relayObservedAt)<Date.parse(relayOld?.observed)){failed.push(r.id+':operations');continue}
   const source=r.relay.source,posts=r.relay.posts;
   // Source observation/issue timestamps alone do not change an operations post.
   // Preserve the same messageId+text identity as the historical importer.
   const hash='posts-v2:'+await rsHash(JSON.stringify(posts.map(p=>[p.messageId,relayIdentityText(p),p.snapshot?(p.snapshotKey||p.categories.join(',')):null])));
+  const categoryReceipts=await resortCategoryReceipts(posts,relayObservedAt);
   if(relayOld?.hash===hash){
-   // A ready snapshot is immutable until source content changes. Do not parse or
-   // serialize its post texts just to advance the source-check timestamp.
-   statements.push(db.prepare('UPDATE road_state SET observed=?,source=? WHERE road=?').bind(r.observedAt,source,relayKey));continue;
+   // Keep the same keyed atomic write and event identity. Update only the
+   // tiny exact-category receipts, not the historical post array.
+   statements.push(db.prepare("UPDATE road_state SET observed=?,source=?,report=json_set(CASE WHEN json_valid(report) THEN report ELSE '{}' END,'$.categoryReceipts',json(?)) WHERE road=?").bind(relayObservedAt,source,JSON.stringify(categoryReceipts),relayKey));continue;
   }
   const previousCache=publicPostCache(relayMetadata(relayOld));
   if(previousCache)cacheEntries.set(r.id,previousCache.entries.map(e=>({...e})));else seedResorts.push(r.id);
@@ -425,15 +558,15 @@ export async function recordResortData(env,result,cfg,refreshOlder=null){
     if(post.snapshot){
      const checkpointKey=key+':snapshot:'+(post.snapshotKey||post.categories.join(',')),fingerprint=await rsHash(post.text);
      if(states.get(checkpointKey)?.hash===fingerprint)continue;
-     post={...post,messageId:post.messageId+'@'+r.observedAt};
-     checkpoint=db.prepare('INSERT INTO road_state(road,hash,status,report,observed,changed,source) VALUES(?,?,?,?,?,?,?) ON CONFLICT(road) DO UPDATE SET hash=excluded.hash,report=excluded.report,observed=excluded.observed,changed=excluded.changed,source=excluded.source').bind(checkpointKey,fingerprint,'snapshot',JSON.stringify(post),r.observedAt,r.observedAt,post.source);
+     post={...post,messageId:post.messageId+'@'+relayObservedAt};
+     checkpoint=db.prepare('INSERT INTO road_state(road,hash,status,report,observed,changed,source) VALUES(?,?,?,?,?,?,?) ON CONFLICT(road) DO UPDATE SET hash=excluded.hash,report=excluded.report,observed=excluded.observed,changed=excluded.changed,source=excluded.source').bind(checkpointKey,fingerprint,'snapshot',JSON.stringify(post),relayObservedAt,relayObservedAt,post.source);
     }
     const id='resort-post-'+r.id+'-'+await rsHash(post.messageId+'\n'+relayIdentityText(post));
-    candidates.push({id,post,checkpoint,relayOld,resort:r.id,event:{id,road:key,time:r.observedAt,previous_time:null,old_status:null,new_status:post.categories.join(','),old_report:null,report:JSON.stringify(post),source:post.source,kind:relayOld?'operations-post':'operations-baseline',published:post.publishedAt}});
+    candidates.push({id,post,checkpoint,relayOld,resort:r.id,event:{id,road:key,time:relayObservedAt,previous_time:null,old_status:null,new_status:post.categories.join(','),old_report:null,report:JSON.stringify(post),source:post.source,kind:relayOld?'operations-post':'operations-baseline',published:post.publishedAt}});
    }
   }
-  const meta={source,latestPublishedAt:posts.at(-1)?.publishedAt||null,observedAt:r.observedAt};
-  relayUpdates.set(r.id,{meta,relayKey,hash,observedAt:r.observedAt,source});
+  const meta={source,latestPublishedAt:posts.at(-1)?.publishedAt||null,observedAt:relayObservedAt,categoryReceipts};
+  relayUpdates.set(r.id,{meta,relayKey,hash,observedAt:relayObservedAt,source});
  }
  const ids=[...new Set(candidates.map(p=>p.id))];let existing=[];
  if(seedResorts.length){
@@ -455,7 +588,7 @@ export async function recordResortData(env,result,cfg,refreshOlder=null){
  // The relay hash, snapshot checkpoints, immutable events and notices commit
  // together. A failed batch cannot hide an unrecorded post on the next check.
  if(statements.length)await db.batch(statements);
- return {changes,failed,...(Object.keys(sourceChecks).length?{sourceChecks}:{}),...(Object.keys(operationsSourceChecks).length?{operationsSourceChecks}:{}),comparisonComplete:failed.length===0&&Object.keys(RESORTS).every(id=>compared.has(id))};
+ return {changes,failed,...(Object.keys(sourceChecks).length?{sourceChecks}:{}),...(Object.keys(operationsSourceChecks).length?{operationsSourceChecks}:{}),...(Object.keys(categorySourceChecks).length?{categorySourceChecks}:{}),comparisonComplete:failed.length===0&&Object.keys(RESORTS).every(id=>compared.has(id))};
 }
 // The publication clock and retrieval clock are independent. A fresh HTTP
 // response to yesterday's cached page is a historical report, not a new one.
@@ -469,7 +602,7 @@ export async function resortStatus(env){
  // monitor receipt is a single projected row, not a scan or a raw run payload.
  const rows=await rsRows(env.DB,`SELECT road,hash,status,report,observed,changed,source FROM road_state WHERE road IN (${keys.map(()=>'?').join(',')})
   UNION ALL SELECT 'resort:operations-source-checks',NULL,status,
-   CASE WHEN json_valid(detail) THEN json_extract(detail,'$.resorts.operationsSourceChecks') END,
+   CASE WHEN json_valid(detail) THEN json_object('operations',json_extract(detail,'$.resorts.operationsSourceChecks'),'categories',json_extract(detail,'$.resorts.categorySourceChecks')) END,
    finished,finished,NULL FROM (SELECT finished,status,detail FROM monitor_runs WHERE finished IS NOT NULL ORDER BY started DESC LIMIT 1)`,...keys);
  const states=rows.filter(s=>s.road!=='resort:operations-source-checks');
  let diagnostics={};try{diagnostics=JSON.parse(rows.find(s=>s.road==='resort:operations-source-checks')?.report||'{}')||{}}catch{}
@@ -486,7 +619,12 @@ export async function resortStatus(env){
   const sharedUnverified=liftReport?.check?.state==='shared-receipt'&&!shared.some(r=>r.id===id&&r.report.issuedAt===liftReport.issuedAt&&Date.parse(r.observedAt)>=Date.parse(lift.observed));
 
   const displayPost=p=>p?.sourceLabel==='Marc Merlin conditions relay'?{...p,text:relayReportText(p.text)}:p;
-  const posts=entries.filter(e=>e.post).map(e=>displayPost(e.post)),category=kind=>{const p=displayPost(entries.find(e=>e.categories.includes(kind)&&(kind!=='access'||resortAccessRelevant(displayPost(e.post)?.text)))?.post);if(!p)return null;const {eventId,observedAt,...original}=p;return original};
-  return {id,name:c.name,liftScope:id==='palisades'?'combined-olympic-alpine':'single-resort',operationsLabel:c.adapter==='mtnfeed'?'OFFICIAL OPERATIONS FEED':c.adapter==='notices'?'OFFICIAL SITE NOTICES':'PUBLIC OPERATIONS RELAY',operationsNote:c.adapter==='notices'?'Northstar sitewide access and parking notices are monitored. No live parking capacity or Northstar Drive status feed is available. Check the official operations channels before arrival.':c.adapter==='mtnfeed'?'Published lot status does not guarantee a space. Empty road reports do not confirm access.':'Public conditions posts may be delayed.',liftSource:c.liftSource,parkingSource:c.parkingSource,lifts:liftReport,liftObservedAt:lift?.observed||null,liftCheck:liftReport?.check||null,liftStale:!!liftReport?.issueDispute||sharedUnverified||!resortLiftIsCurrent(liftReport?.issuedAt,lift?.observed),operationsSourceCheck:resortOperationsReceipt(id,diagnostics[id]),...(liftReport?.issueDispute?{liftRefreshCheck:{state:'same-issue-dispute',checkedAt:liftReport.issueDispute.conflictingObservedAt,issuedAt:liftReport.issueDispute.issuedAt}}:sharedUnverified?{liftRefreshCheck:{state:'shared-receipt-unverified',checkedAt:new Date().toISOString()}}:{}),relay:relay?{source:relay.source||meta?.source,latestPublishedAt:meta?.latestPublishedAt||null,observedAt:relay.observed}:null,posts,latestAccess:category('access'),latestParking:category('parking'),...(meta?.publicPosts?.limited?{postsLimited:true}:{})};
+  const posts=entries.filter(e=>e.post).map(e=>displayPost(e.post)),category=kind=>selectResortCategory(posts,kind,meta?.categoryReceipts,relay?.observed);
+  let [latestAccess,latestParking]=await Promise.all([category('access'),category('parking')]);
+  const categorySourceCheck=categorySourceReceipt(id,diagnostics.categories?.[id]);
+  if(categorySourceCheck&&categorySourceCheck.state!=='report-read'&&Date.parse(categorySourceCheck.checkedAt)>=(Date.parse(relay?.observed)||0)){
+   latestAccess=retainedCategory(latestAccess);latestParking=retainedCategory(latestParking);
+  }
+  return {id,name:c.name,liftScope:id==='palisades'?'combined-olympic-alpine':'single-resort',operationsLabel:c.adapter==='mtnfeed'?'OFFICIAL OPERATIONS FEED':c.adapter==='notices'?'OFFICIAL SITE NOTICES':'PUBLIC OPERATIONS RELAY',operationsNote:c.adapter==='notices'?'Northstar sitewide access and parking notices are monitored. No live parking capacity or Northstar Drive status feed is available. Check the official operations channels before arrival.':c.adapter==='mtnfeed'?'Published lot status does not guarantee a space. Empty road reports do not confirm access.':'Public conditions posts may be delayed.',liftSource:c.liftSource,parkingSource:c.parkingSource,lifts:liftReport,liftObservedAt:lift?.observed||null,liftCheck:liftReport?.check||null,liftStale:!!liftReport?.issueDispute||sharedUnverified||!resortLiftIsCurrent(liftReport?.issuedAt,lift?.observed),operationsSourceCheck:resortOperationsReceipt(id,diagnostics.operations?.[id]),categorySourceCheck,...(liftReport?.issueDispute?{liftRefreshCheck:{state:'same-issue-dispute',checkedAt:liftReport.issueDispute.conflictingObservedAt,issuedAt:liftReport.issueDispute.issuedAt}}:sharedUnverified?{liftRefreshCheck:{state:'shared-receipt-unverified',checkedAt:new Date().toISOString()}}:{}),relay:relay?{source:relay.source||meta?.source,latestPublishedAt:meta?.latestPublishedAt||null,observedAt:relay.observed}:null,posts,latestAccess,latestParking,...(meta?.publicPosts?.limited?{postsLimited:true}:{})};
  }));return {resorts,retrievedAt:new Date().toISOString()};
 }

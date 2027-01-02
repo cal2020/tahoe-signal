@@ -19,10 +19,10 @@ function controller(overrides={}){
  const state={roads:[],liveRoads:[],history:[],rules:[],resortFeeds:[],resortLoadState:'loading',cameras:[],camFilter:'all'};
  function makeNode(textContent=''){return {textContent,innerHTML:'',disabled:false,dataset:{},attributes:{},setAttribute(key,value){this.attributes[key]=value}}}
  const node=id=>{if(!nodes.has(id))nodes.set(id,makeNode());return nodes.get(id)};
- const defaults={ '/api/lift-terrain':()=>({reports:liftReports()}),'/api/incidents':()=>({incidents:[],coverage:['TKCC','SACC','GGCC','STCC'].map(center=>({center,status:'ok'})),retrievedAt:new Date().toISOString()}),'/api/roads':()=>({roads:roads(),retrievedAt:new Date().toISOString()}),'/api/weather':weatherFixture,'/api/cameras':()=>({cameras:[camera]}),'/api/monitor/resorts':()=>({resorts:resortIds.map(resort),archiveAvailable:false})};
+ const defaults={ '/api/monitor/latest':()=>({latest:[],lastRun:{finished:new Date().toISOString(),status:'ok'}}),'/api/lift-terrain':()=>({reports:liftReports()}),'/api/incidents':()=>({incidents:[],coverage:['TKCC','SACC','GGCC','STCC'].map(center=>({center,status:'ok'})),retrievedAt:new Date().toISOString()}),'/api/roads':()=>({roads:roads(),retrievedAt:new Date().toISOString()}),'/api/weather':weatherFixture,'/api/cameras':()=>({cameras:[camera]}),'/api/monitor/resorts':()=>({resorts:resortIds.map(resort),archiveAvailable:false})};
  const context=vm.createContext({state,ids:roadIds,labels:{clear:'Clear',closure:'Closure',chains:'Chains',advisory:'Advisory',report:'Report',unavailable:'Unavailable'},info:Object.fromEntries(roadIds.map(id=>[id,{label:id}])),document:{hidden:false,createElement:()=>makeNode()},window:{navigator:{onLine:true}},
   tsq:node,tsqa:selector=>buttons[selector.match(/^\[data-action="([^"]+)"\]$/)?.[1]]||[],
-  renderLiftTerrain(){},trackAccess(){},renderMountainOperations(){},processLiftWatches(){},toast:value=>notices.push(value),loadMonitor:async()=>{},renderRoads(){node('#road-count').textContent=state.roads.filter(r=>r.fetchedAt).length},renderHistory(){},savedList:()=>[],save(){},
+  renderLiftTerrain(){},trackAccess(){},renderMountainOperations(){},processLiftWatches(){},toast:value=>notices.push(value),loadMonitor:async()=>{},renderRoads(){node('#road-count').textContent=state.roads.filter(r=>r.fetchedAt).length},renderHistory(){},wxSkiRetainConflicts(){},normaliseEvent:e=>e,savedList:()=>[],save(){},
   mountainArt:()=>'<svg></svg>',followControl:()=>'',liftRows:()=>'',categoryReport:()=>'',time:()=> '9:00 PM',dateTime:value=>value||'Not supplied',icon:()=>'',
   setTimeout:()=>1,clearTimeout(){},URL,Response,Date,Array,Number,Object,String,Error,JSON,Math,
   AbortSignal:{timeout(ms){const controller=new AbortController();signals.push({ms,controller});return controller.signal}},
@@ -32,15 +32,16 @@ function controller(overrides={}){
  const config=html.slice(html.indexOf('const resorts='),html.indexOf('\nlet state='));
  const resorts=html.slice(html.indexOf('function renderResorts(){'),html.indexOf('\nfunction normaliseEvent'));
  const refresh=html.slice(html.indexOf('let roadRetryTimer='),html.indexOf('\nfunction maybeRefreshRoads'));
+ const latest=html.slice(html.indexOf('let latestRead=null;'),html.indexOf('// Device watches sample Nevada reports'));
  const feeds=html.slice(html.indexOf('function bulletinMissing('),html.indexOf('function roadDisplay('))+html.slice(html.indexOf('let weatherLoadPromise='),html.indexOf('\nfunction roadDetail'));
- vm.runInContext('let wasOffline=false;\n'+line('function stormTripConnectionReady(')+'\n'+line('function mapFresh(')+'\n'+['chpTypeLabel','chpDirectionLabel','chpPlaceLabel'].map(k=>line('const '+k+'=')).join('\n')+'\n'+line('const esc=')+'\n'+line('const wxLink=')+'\n'+config+'\n'+resorts+'\n'+refresh+'\n'+line('function forecastPeriodLabel(')+'\n'+html.slice(html.indexOf('function currentWeatherPeriods('),html.indexOf('function renderWeather('))+'\n'+line('function renderWeather(')+'\n'+feeds,context);
+ vm.runInContext('let wasOffline=false;\n'+line('function stormTripConnectionReady(')+'\n'+line('function mapFresh(')+'\n'+['chpTypeLabel','chpDirectionLabel','chpPlaceLabel'].map(k=>line('const '+k+'=')).join('\n')+'\n'+line('const esc=')+'\n'+line('const wxLink=')+'\n'+config+'\n'+resorts+'\n'+latest+'\n'+refresh+'\n'+line('function forecastPeriodLabel(')+'\n'+html.slice(html.indexOf('function currentWeatherPeriods('),html.indexOf('function renderWeather('))+'\n'+line('function renderWeather(')+'\n'+feeds,context);
  return {context,state,node,requests,signals,notices,buttons,run:value=>vm.runInContext(value,context),async settled(){for(let n=0;n<3;n++)await new Promise(done=>setImmediate(done))}};
 }
 
 test('public refresh stays busy until an already-running highway read completes and performs only reads',async()=>{
  const wait=deferred(),h=controller({'/api/roads':()=>wait.promise});
  const initial=h.run('refresh()'),publicRead=h.run('refreshPublicFeeds()');let finished=false;publicRead.then(()=>finished=true);await h.settled();
- assert.equal(h.requests.filter(r=>r.url==='/api/roads').length,1);assert.equal(h.requests.filter(r=>r.url==='/api/incidents').length,1);assert.equal(finished,false);assert.ok(h.buttons.refresh.every(b=>b.disabled&&b.attributes['aria-busy']==='true'));assert.match(h.buttons.refresh[0].textContent,/Checking/);assert.match(h.notices[0],/Checking highway/);
+ assert.equal(h.requests.filter(r=>r.url==='/api/roads').length,1);assert.equal(h.requests.filter(r=>r.url==='/api/incidents').length,1);assert.equal(h.requests.filter(r=>r.url==='/api/monitor/latest').length,1);assert.equal(finished,false);assert.ok(h.buttons.refresh.every(b=>b.disabled&&b.attributes['aria-busy']==='true'));assert.match(h.buttons.refresh[0].textContent,/Checking/);assert.match(h.notices[0],/Checking highway/);
  wait.resolve({roads:roads()});await Promise.all([initial,publicRead]);assert.ok(h.buttons.refresh.every(b=>!b.disabled&&b.attributes['aria-busy']==='false'));assert.match(h.notices.at(-1),/6\/6 highways; 6\/6 complete current lift reports; weather available; 1 camera entries/);assert.ok(h.requests.every(r=>!r.options?.method||r.options.method==='GET'));
 });
 
@@ -183,4 +184,15 @@ test('CHP cached incidents become last known during offline and deferred reconne
  }
  h.run('wasOffline=false;renderChpPanels(state.chp)');
  assert.match(h.node('#mountainIncidents').innerHTML,/data-route-cameras=/);
+});
+
+test('explicit public refresh from Lifts waits for the read-only background receipt before completing',async()=>{
+ const wait=deferred(),h=controller({'/api/monitor/latest':()=>wait.promise});
+ h.state.view='lifts';h.state.latestObserved='2026-12-31T00:00:00Z';
+ let finished=false;const read=h.run('refreshPublicFeeds()');read.then(()=>finished=true);await h.settled();
+ assert.equal(h.requests.filter(r=>r.url==='/api/monitor/latest').length,1);
+ assert.equal(finished,false);assert.ok(h.buttons.refresh.every(b=>b.disabled));
+ const now=new Date().toISOString();wait.resolve({latest:[],lastRun:{finished:now,status:'partial',comparisonComplete:false}});
+ await read;assert.equal(h.state.latestObserved,now);assert.equal(h.state.latestStatus,'partial');assert.equal(h.state.latestComparisonComplete,false);
+ assert.ok(h.requests.every(r=>!r.options?.method||r.options.method==='GET'));assert.ok(h.buttons.refresh.every(b=>!b.disabled));
 });

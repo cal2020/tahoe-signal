@@ -50,9 +50,9 @@ test('Nevada coverage requires dated, available segments even if the envelope an
   {route:'US-50',segments:[{...segment,observedAt:old}]},{route:'SR-431',segments:[{status:'Dry',stale:false}]},
   {route:'SR-207',unavailable:true,segments:[segment]}]};
  const {app,show}=await sources({nevada:{data}});
- assert.match(show(),/1\/5 reported segments current · 4 unknown · Unknown for I-80, US-50, NV-431, NV-207, NV-28/);
+ assert.match(show(),/3\/7 groups with segment listings · 1\/4 latest-listed segment records recently updated · 1 earlier records retained separately · Current conditions incomplete or unverified: I-80, US-50, NV-431, NV-207, NV-28, I-580, NV-88/);
  app.run('supplementalState.nevada.failed=true');
- assert.match(show(),/0\/5 reported segments current · 5 unknown.*refresh failed/);
+ assert.match(show(),/3\/7 groups with last-known segment listings · 0\/4 latest-listed segment records recently updated · 1 earlier records retained separately.*refresh failed/);
 });
 
 test('recognized special checkpoint codes remain current in source coverage',async()=>{
@@ -73,7 +73,7 @@ test('Nevada current coverage and planner agree on omitted, superseded, conflict
   {...row,id:'stale',segment:'Stale stretch',sourceStale:true}
  ]}]};
  const {app,show}=await sources({nevada:{data}});
- assert.match(show(),/1\/6 reported segments current · 5 unknown/);
+ assert.match(show(),/1\/5 latest-listed segment records recently updated · 1 earlier records retained separately/);
  assert.match(show(),/NV-88 · Kirkwood approach No current segment listing/);
  assert.match(app.run('nvHeadline(supplementalState.nevada.data.groups[0],false).label'),/Observe closure.*4 unknown.*1 earlier reports unverified/);
  assert.equal(app.run('nvTodayEvidence(supplementalState.nevada.data.groups[0],false).incomplete'),true);

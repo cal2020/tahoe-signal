@@ -1,0 +1,22 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {page,plain} from './page-harness.mjs';
+test('W04/D08 Reno and Carson City snow operations links are limited to their actual local jurisdiction and never qualify highway pavement',async()=>{
+ const p=page();await p.settle();
+ const sites=(area,base,roads,origin)=>plain(p.run('localPlowSites(...'+JSON.stringify([area,base,roads,origin])+').map(x=>x.id)'));
+ assert.ok(plain(p.run('localPlowSites().map(s=>s.id)')).includes('reno'));
+ assert.ok(plain(p.run('localPlowSites().map(s=>s.id)')).includes('carson'));
+ assert.ok(sites('rose','main',['I-580','SR-431'],'reno').includes('reno'));
+ assert.ok(!sites('rose','main',['I-580','SR-431'],'reno').includes('carson'));
+ assert.ok(sites('heavenly','stage',['US-50','SR-207'],'carson').includes('carson'));
+ assert.ok(!sites('rose','main',['I-580','SR-431'],'sparks').includes('reno'));
+ assert.ok(!sites('northstar','village',['80','267'],'west').includes('reno'));
+ const reno=p.run('localPlowMarkup("rose","main",["I-580","SR-431"],"reno")');
+ assert.match(reno,/City-maintained streets only, not NDOT highways, Washoe County or Sparks/);
+ assert.match(reno,/current plow activity, pavement and clearance unverified by Ridgepop/);
+ assert.match(reno,/https:\/\/www\.reno\.gov\/government\/departments\/maintenance-operations\/snow-ice-control\.php/);
+ const carson=p.run('localPlowMarkup("heavenly","stage",["US-50","SR-207"],"carson")');
+ assert.match(carson,/dashboard data could not be independently read/);
+ assert.match(carson,/not state highway clearance or pavement evidence/);
+ assert.match(carson,/https:\/\/www\.carsoncity\.gov\/government\/departments-g-z\/public-works/);
+});

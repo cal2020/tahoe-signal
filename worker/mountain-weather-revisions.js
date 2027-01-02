@@ -11,6 +11,14 @@ const fields={
  snowLevel:['dayStart','dayEnd',1000,'elevation'],
  nightSnowLevel:['nightStart','dayStart',1000,'elevation'],
  morningCloud:['dayStart','morningEnd',25],
+ morningTemperature:['dayStart','morningEnd',5,32],
+ middayTemperature:['morningEnd','middayEnd',5,32],
+ afternoonTemperature:['middayEnd','dayEnd',5,32],
+ middayCloud:['morningEnd','middayEnd',25],
+ afternoonCloud:['middayEnd','dayEnd',25],
+ morningWeather:['dayStart','morningEnd'],
+ middayWeather:['morningEnd','middayEnd'],
+ afternoonWeather:['middayEnd','dayEnd'],
  dayWeather:['dayStart','dayEnd'],
  nightWeather:['nightStart','dayStart'],
  refreezePossible:['nightStart','dayStart']
@@ -54,9 +62,9 @@ function compareMountainWeather(current,prior,previousComparison,checkedAt){
  const conflicts=(previousComparison?.conflicts||[]).filter(c=>time(c.end)>checked&&(!current||current.source===c.source&&current.elevationFt===c.elevationFt&&time(current.issuedAt)<=time(c.issuedAt)));
  const base={state:conflicts.length?'disputed':'unverified',compared:0,missing:0,byDate:{},changes:[],recent:retained,conflicts,previousCheckedAt:prior?.checkedAt??null};
  if(!aligned||!(checked-time(prior.checkedAt)>0&&checked-time(prior.checkedAt)<=30*minute)||time(current.issuedAt)<time(prior.issuedAt))return base;
- const old=new Map(prior.rows.map(r=>[key(r),r])),windowKey=r=>JSON.stringify([r.date,r.start,r.end]),oldWindows=new Set(prior.rows.map(windowKey)),changes=[],byDate={};let compared=0,missing=0;
+ const old=new Map(prior.rows.map(r=>[key(r),r])),windowKey=r=>JSON.stringify([r.date,r.start,r.end]),oldWindows=new Set(prior.rows.map(windowKey)),oldDates=new Set(prior.rows.map(r=>r.date)),changes=[],byDate={};let compared=0,missing=0;
  for(const r of current.rows){
-  const p=old.get(key(r));if(time(r.start)<checked||!p&&!oldWindows.has(windowKey(r)))continue;
+  const p=old.get(key(r));if(time(r.start)<checked||!p&&!oldWindows.has(windowKey(r))&&!oldDates.has(r.date))continue;
   const date=byDate[r.date]||(byDate[r.date]={compared:0,missing:0});
   if(!p||r.value===null||p.value===null){missing++;date.missing++;continue}
   compared++;date.compared++;

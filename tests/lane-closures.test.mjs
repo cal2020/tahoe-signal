@@ -25,3 +25,10 @@ test('missing and stale district listing never counts as current coverage',async
  const d=await fetchLaneClosures(async url=>url.includes('/d3/')?{data:[record()]}:url.includes('/d4/')?{data:[]}:({data:[record({age:60})]}),now);
  assert.deepEqual(d.districts.map(x=>x.current),[true,false,false]);assert.equal(d.rows.length,2);
 });
+
+test('exact same-highway endpoints preserve official coordinates for route timing; mismatched highway does not',()=>{
+ const one=record(),two=record({id:'2'});two.lcs.location.end.endRoute='US-50';
+ const rows=parse(one,two).rows;
+ assert.deepEqual(rows.find(r=>r.id==='1').coordinates,[39.32,-120.36,39.32,-120.36]);
+ assert.equal(rows.find(r=>r.id==='2').coordinates,undefined);
+});

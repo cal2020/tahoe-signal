@@ -63,6 +63,7 @@ export function parseLaneClosures(raw,district,now=Date.now()){
   rows.push({id:key,road:a.route||b.route,scope,district,direction:lcsText(r.location.travelFlowDirection)||'Direction unknown',
    from:[a.place,a.name].filter(Boolean).join(' · ')||'Start not named',to:[b.place,b.name].filter(Boolean).join(' · ')||'End not named',
    facility:lcsText(c.facility),type:lcsText(c.typeOfClosure),reason:lcsText(c.typeOfWork),
+   ...(a.route===b.route&&a.route&&[a.lat,a.lon,b.lat,b.lon].every(Number.isFinite)?{coordinates:[a.lat,a.lon,b.lat,b.lon]}:{}),
    seasonal:/^winter closure$/i.test(c.typeOfWork||''),mainline,status,recordedAt:lcsISO(stamp),startedAt:lcsISO(actualStart),scheduledStart:lcsISO(start),scheduledEnd:indefinite?null:lcsISO(end),indefinite,delay,lanes:lcsText(c.lanesClosed)});
  }
  return {district,source:lcsURL(district),issuedAt:lcsISO(issuedAt),current:lcsCurrent(issuedAt,now),unknown,rows};

@@ -13,7 +13,7 @@ test('fixed complete pass alternatives use common endpoints, explicit corridors 
   assert.deepEqual(Array.from(paths[0].names.slice(-6)),Array.from(paths[1].names.slice(-6)));
  }
  const r=a.run("westPassReference('Reno','50')");
- assert.ok(r.names.includes('Washoe Valley'));assert.ok(r.legs.some(l=>l[4].nv==='I-580'));
+ assert.ok(r.names.includes('Washoe Valley'));assert.ok(r.names.includes('Kingsbury Grade (US-50)'));assert.ok(r.groups.includes('kingsbury'));assert.equal(a.run("Object.hasOwn(corridorLabels,'kingsbury')"),true);assert.equal(a.run("Object.hasOwn(corridorLabels,'approach88')"),true);assert.ok(r.legs.some(l=>l[4].nv==='I-580'));
  assert.ok(r.legs.some(l=>l[4].nv==='US-50'));
  assert.ok(a.run("westPassReference('Reno','80').legs.some(l=>l[4].nv==='I-80')"));
  assert.ok(a.run("westPassReference('South Lake Tahoe','80').legs.some(l=>l[1]==='west89')"));

@@ -99,6 +99,9 @@ export async function runMonitor(env,fetchRoads,fetchResorts=null,refreshOlder=n
    END AS verified_status FROM road_state s WHERE s.road IN (${roadSlots})`,...MONITORED_ROADS);
   let bulletinSources={};try{bulletinSources=JSON.parse(previousRoads[0]?.bulletin_sources||'{}')}catch{}
   const result=roadResult.value,oldRoads=new Map(previousRoads.map(r=>[r.road,{...r,status:r.verified_status||r.status,checkpointReceipts:bulletinSources[r.road]?.checkpointReceipts}])),writes=[];
+  // The official event-list receipt is independent of restriction availability.
+  // A failed list replaces its current receipt, not the last restriction.
+  if(Object.hasOwn(result,'nevadaClosures'))bulletinSources.__nevadaClosures=result.nevadaClosures;
   let changes=0;const failed=[],comparedRoads=new Set();
   const expected=Array.isArray(result.expectedRoads)?MONITORED_ROADS.filter(id=>result.expectedRoads.includes(id)):[];
   const returned=new Set(result.roads.map(r=>r.id));
@@ -114,9 +117,26 @@ export async function runMonitor(env,fetchRoads,fetchResorts=null,refreshOlder=n
   }
   const approach88Missing=result.approach88Expected===true&&!result.coverage?.approach88;
   if(approach88Missing){result.coverage??={};result.coverage.approach88Missing=true;}
+  const approach88=compareApproach88(result.coverage?.approach88,previous);
+  if(approach88)result.coverage.approach88=approach88;
+  // Replace a failed/missing expected receipt, never reuse prior current directions.
+  if(result.approach88Expected===true||approach88)bulletinSources.__approach88=approach88?{checkedAt:approach88.checkedAt,status:approach88.status,restrictionsVerified:approach88.restrictionsVerified,incidentsVerified:approach88.incidentsVerified,comparison:approach88.comparison,previousCheckedAt:approach88.previousCheckedAt,report:approach88.report,segments:approach88.segments,incidentsAt:approach88.incidentsAt,nvTripCheck:approach88.nvTripCheck}:null;
   for(let road of result.roads){
    if(!Object.hasOwn(CORRIDOR_NAMES,road.id))continue;
    const old=oldRoads.get(road.id);
+   // SR-88 changes require the independent, immediately preceding
+   // compared approach receipt. A first sample or post-gap recovery
+   // establishes a quiet baseline, never an alert. A disputed issue does
+   // not replace the last verified observation.
+   const isApproach=road.id==='nv:SR-88';
+   const approachReady=!isApproach||!!(approach88&&approach88.restrictionsVerified===true&&approach88.incidentsVerified===true&&approach88.comparison!=='conflict'&&road.fetchedAt===approach88.checkedAt&&road.report===approach88.report&&road.status===approach88.status);
+   if(!approachReady){
+    failed.push(road.id);
+    if(old)writes.push(db.prepare("UPDATE road_state SET status='unavailable' WHERE road=?").bind(road.id));
+    continue;
+   }
+   const approachBaseline=isApproach&&(!old||!['changed','unchanged'].includes(approach88.comparison)||old.observed!==approach88.previousCheckedAt||
+     (approach88.comparison==='changed'?old.report!==approach88.previousReport:old.report!==road.report));
    road=withChpCoverage(old,road);
    const missing=missingRestrictions(old,road);
    if(!road.fetchedAt||road.status==='unavailable'||unverifiedDowngrade(old,road,missing)){
@@ -135,18 +155,18 @@ export async function runMonitor(env,fetchRoads,fetchResorts=null,refreshOlder=n
    if(road.evidence&&Object.hasOwn(road.evidence,'bulletinPublishedAt'))bulletinSources[road.id]={observed:road.fetchedAt,...(road.evidence.tripCheck?{tripCheck:road.evidence.tripCheck}:{}),publishedAt:road.evidence.bulletinPublishedAt,source:road.evidence.bulletinSource||null,primarySource:road.evidence.bulletinPrimarySource||null,sourceFormat:road.evidence.bulletinSourceFormat||null,...(Array.isArray(road.evidence.checkpointReceipts)?{checkpointReceipts:retainCheckpointReceipts(old?.checkpointReceipts,road.evidence.checkpointReceipts)}:{})};
    if(road.evidence?.nvTripCheck)bulletinSources[road.id]={observed:road.fetchedAt,nvTripCheck:road.evidence.nvTripCheck};
    const previous=previousRoads.find(r=>r.road===road.id);
-   if(previous&&previous.status!=='unavailable'&&!missing.length&&Number.isFinite(Date.parse(previous.observed))&&Date.parse(road.fetchedAt)>=Date.parse(previous.observed)&&Date.parse(road.fetchedAt)-Date.parse(previous.observed)<=600000)comparedRoads.add(road.id);
+   if(!approachBaseline&&previous&&previous.status!=='unavailable'&&!missing.length&&Number.isFinite(Date.parse(previous.observed))&&Date.parse(road.fetchedAt)>=Date.parse(previous.observed)&&Date.parse(road.fetchedAt)-Date.parse(previous.observed)<=600000)comparedRoads.add(road.id);
    const hash=await hashReport(road.report);
    const previousScoped=old?.report?.startsWith('[')?scopedRoadReport(road.id,old.report):null;
-   if(coverageOnly(old,road)||previousScoped&&await hashReport(previousScoped.report)===hash){writes.push(db.prepare('UPDATE road_state SET hash=?,status=?,report=?,observed=?,source=? WHERE road=?').bind(hash,road.status,road.report,road.fetchedAt,road.source,road.id));continue}
-   if(old?.hash===hash){writes.push(db.prepare('UPDATE road_state SET observed=?,source=?,status=? WHERE road=?').bind(road.fetchedAt,road.source,road.status,road.id));continue}
+   if(!approachBaseline&&(coverageOnly(old,road)||previousScoped&&await hashReport(previousScoped.report)===hash)){writes.push(db.prepare('UPDATE road_state SET hash=?,status=?,report=?,observed=?,source=? WHERE road=?').bind(hash,road.status,road.report,road.fetchedAt,road.source,road.id));continue}
+   if(!approachBaseline&&old?.hash===hash){writes.push(db.prepare('UPDATE road_state SET observed=?,source=?,status=? WHERE road=?').bind(road.fetchedAt,road.source,road.status,road.id));continue}
    // A start time that is only added, dropped or rephrased is archived, but nobody is alerted again.
    let reworded=!!old&&old.status===road.status&&sameRoadReport(previousScoped?.report||old.report,road.report,old.observed);
    // Two silent steps can add up to a new start time, so the report people were last told about has to match too.
    if(reworded){const told=await firstSQL(db,"SELECT report FROM road_events WHERE road=? AND kind<>'rewording' ORDER BY time DESC,rowid DESC LIMIT 1",road.id);reworded=!!told&&sameRoadReport(told.report,road.report,old.observed)}
-   const event={id:crypto.randomUUID(),road:road.id,time:road.fetchedAt,previous_time:old?.observed||null,old_status:previousScoped?.status||old?.status||null,new_status:road.status,old_report:previousScoped?.report||old?.report||null,report:road.report,source:road.source,kind:!old?'baseline':reworded?'rewording':'change'};
+   const event={id:crypto.randomUUID(),road:road.id,time:road.fetchedAt,previous_time:old?.observed||null,old_status:previousScoped?.status||old?.status||null,new_status:road.status,old_report:previousScoped?.report||old?.report||null,report:road.report,source:road.source,kind:!old||approachBaseline?'baseline':reworded?'rewording':'change'};
    writes.push(db.prepare('INSERT INTO road_events(id,road,time,previous_time,old_status,new_status,old_report,report,source,kind) VALUES(?,?,?,?,?,?,?,?,?,?)').bind(...Object.values(event)),db.prepare('INSERT INTO road_state(road,hash,status,report,observed,changed,source) VALUES(?,?,?,?,?,?,?) ON CONFLICT(road) DO UPDATE SET hash=excluded.hash,status=excluded.status,report=excluded.report,observed=excluded.observed,changed=excluded.changed,source=excluded.source').bind(road.id,hash,road.status,road.report,road.fetchedAt,road.fetchedAt,road.source));
-   if(old&&!reworded){changes++;if(cfg.email_enabled&&JSON.parse(cfg.roads).includes(road.id)){const payload=emailConfigured(env)?JSON.stringify(deliveryPayload(env,event)):'';writes.push(db.prepare('INSERT INTO email_outbox(id,event_id,payload,state,created) VALUES(?,?,?,?,?)').bind(event.id,event.id,payload,'queued',event.time))}}
+   if(old&&!reworded&&!approachBaseline){changes++;if(cfg.email_enabled&&JSON.parse(cfg.roads).includes(road.id)){const payload=emailConfigured(env)?JSON.stringify(deliveryPayload(env,event)):'';writes.push(db.prepare('INSERT INTO email_outbox(id,event_id,payload,state,created) VALUES(?,?,?,?,?)').bind(event.id,event.id,payload,'queued',event.time))}}
   }
   // All road observations commit together in one D1 subrequest. Events and
   // their snapshots/outbox rows remain atomic; batching never skips a change.
@@ -156,8 +176,6 @@ export async function runMonitor(env,fetchRoads,fetchResorts=null,refreshOlder=n
   if(writes.length)await db.batch(writes);
   const resortSummary=resortResult.status==='fulfilled'&&resortResult.value?await recordResortData(env,resortResult.value,cfg,refreshOlder):{changes:0,failed:resortResult.status==='rejected'?['resort-sources']:[]};
   changes+=resortSummary.changes;
-  const approach88=compareApproach88(result.coverage?.approach88,previous);
-  if(approach88)result.coverage.approach88=approach88;
   const resortUnverified=Object.values(resortSummary.sourceChecks||{}).some(c=>['older-response','historical-or-undated','reused-receipt','shared-receipt','same-issue-dispute'].includes(c.state));
   const partial=failed.length||result.incomplete?.length||resortSummary.failed.length||resortUnverified||approach88Missing||!!(approach88&&(!approach88.restrictionsVerified||!approach88.incidentsVerified));
   await queueSubscriberEvents(env,cfg);
@@ -175,17 +193,17 @@ export async function roadSnapshots(env){
  if(!env.DB)return {available:false,error:'Archive database not connected'};
  // One indexed singleton alongside the bounded road-state keys, not a
  // monitor_runs scan. Match metadata to the exact archived observation.
- const rows=await rowsSQL(env.DB,"SELECT road_state.*, (SELECT payload FROM evidence_cache WHERE cache_key='road:bulletin-source-times') AS bulletin_sources FROM road_state WHERE road IN ("+roadSlots+") ORDER BY road",...MONITORED_ROADS);
+ const rows=await rowsSQL(env.DB,"SELECT road_state.*, (SELECT payload FROM evidence_cache WHERE cache_key='road:bulletin-source-times') AS bulletin_sources, (SELECT kind FROM road_events WHERE road=road_state.road AND time=road_state.changed ORDER BY rowid DESC LIMIT 1) AS lastChangeKind FROM road_state WHERE road IN ("+roadSlots+") ORDER BY road",...MONITORED_ROADS);
  let metadata={};try{metadata=JSON.parse(rows[0]?.bulletin_sources||'{}')}catch{}
- const bulletinSources={},roads=rows.map(({bulletin_sources,...r})=>{
+ const bulletinSources={},roads=rows.map(({bulletin_sources,lastChangeKind,...r})=>{
   const source=metadata?.[r.road],at=Date.parse(source?.publishedAt);
   if(source?.observed===r.observed&&r.status!=='unavailable'&&Object.hasOwn(source,'publishedAt')){
    bulletinSources[r.road]={...(source.tripCheck?{tripCheck:source.tripCheck}:{}),publishedAt:Number.isFinite(at)&&at<=Date.parse(r.observed)+120000?new Date(at).toISOString():null,checkedAt:source.observed,source:source.source||null,primarySource:source.primarySource||null,sourceFormat:source.sourceFormat||null};
   }
   const nvTripCheck=source?.observed===r.observed&&r.status==='report'?source.nvTripCheck:null;
-  return {...r,...(nvTripCheck?{nvTripCheck}:{}),...(Array.isArray(source?.checkpointReceipts)?{checkpointReceipts:source.checkpointReceipts}:{})};
+  return {...r,...(r.road==='nv:SR-88'?{lastChangeKind}:{}),...(nvTripCheck?{nvTripCheck}:{}),...(Array.isArray(source?.checkpointReceipts)?{checkpointReceipts:source.checkpointReceipts}:{})};
  });
- return {available:true,roads,bulletinSources,retrievedAt:new Date().toISOString()};
+ return {available:true,roads,bulletinSources,...(Object.hasOwn(metadata,'__nevadaClosures')?{nevadaClosures:metadata.__nevadaClosures}:{}),...(Object.hasOwn(metadata,'__approach88')?{approach88:metadata.__approach88}:{}),retrievedAt:new Date().toISOString()};
 }
 export async function archiveStatus(env,privateAudit=false){
  if(env.BACKGROUND_MONITOR_URL)return (await proxyMonitor(new Request('https://site.internal/api/monitor/status'),env)).json();
