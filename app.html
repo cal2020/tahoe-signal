@@ -5168,8 +5168,8 @@ function tripAccessUpdate(area,base){
 }
 function parkingReportIssue(r){return r&&Object.hasOwn(r,'parkingIssuedAt')?r.parkingIssuedAt:r?.issuedAt||null}
 function parkingReportRecent(r,failed=snowFocusFailed){
- const issued=parkingReportIssue(r),checked=r?.parkingCheckedAt||r?.observedAt;
- return !!r&&!failed&&!r.unavailable&&!r.stale&&!r.olderResponseAt&&Date.parse(issued)<=Date.now()&&Date.parse(checked)<=Date.now()&&dayPlanDate(issued)===dayPlanToday()&&mapFresh(issued,10)&&mapFresh(checked,10);
+ const issued=parkingReportIssue(r),checked=r&&Object.hasOwn(r,'parkingCheckedAt')?r.parkingCheckedAt:r?.observedAt;
+ return !!r&&!failed&&!r.unavailable&&!r.stale&&!r.olderResponseAt&&Date.parse(issued)<=Date.parse(checked)&&Date.parse(checked)<=Date.now()&&dayPlanDate(issued)===dayPlanToday()&&mapFresh(issued,10)&&mapFresh(checked,10);
 }
 function parkingPendingNote(r){
  const n=r?.parkingNote;
@@ -5180,7 +5180,7 @@ function parkingLotCaption(p){
  return esc(p.name)+' · '+esc(p.status)+(p.note?' · '+esc(p.note):'')+(p.status==='Disputed'&&Array.isArray(p.sourceStates)?'<small>'+p.sourceStates.map(s=>wxLink(s.source,s.source==='https://skirose.com/feed/snow-report-xml'?'Official XML':'Official page')+' · '+esc(s.status)).join(' / ')+' · Do not infer a reopening.</small>':'');
 }
 function parkingListingClock(r,failed=snowFocusFailed){
- const issued=parkingReportIssue(r),checked=r?.parkingCheckedAt||r?.observedAt;
+ const issued=parkingReportIssue(r),checked=r&&Object.hasOwn(r,'parkingCheckedAt')?r.parkingCheckedAt:r?.observedAt;
  return '<small>'+esc((parkingReportRecent(r,failed)?'Recent dated listing':'Earlier or unverified listing; current lot status unknown')+' · '+(Number.isFinite(Date.parse(issued))?'Report issued '+dateTime(issued):'Report issue time unverified')+(checked?' · Checked '+dateTime(checked):'')+' · Lot-specific update times and available spaces unconfirmed.')+'</small>';
 }
 function parkingListingMarkup(r,failed=snowFocusFailed){
@@ -6840,10 +6840,11 @@ function operationWatchRows(w,r,disputed=new Set()){
 }
 const operationWatchKind=w=>w.kind==='lifts'||w.kind==='terrain';
 const relayPostWatchKind=w=>['access','parking'].includes(w.kind)&&!['alpine','rose'].includes(w.area);
+const snowReportWatchKind=w=>w.kind==='snow'||w.kind==='parking'&&['rose','alpine'].includes(w.area);
 function operationWatchSameIdentity(old,next,name){
  return Object.hasOwn(old.__ids||{},name)&&Object.hasOwn(next.__ids||{},name)&&old.__ids[name]===next.__ids[name];
 }
-function watchCompare(w,next,stamp){if(!next||!Object.keys(next).length)return;const key=extraKey(w),old=watchBaselines[key];if((operationWatchKind(w)||relayPostWatchKind(w))&&Number.isFinite(Date.parse(old?.__issue))&&Date.parse(next.__issue)<=Date.parse(old.__issue))return;if(old&&(!(operationWatchKind(w)||relayPostWatchKind(w))||Number.isFinite(Date.parse(old.__issue)))){const changes=Object.entries(next).filter(([id,value])=>!((w.kind==='forecast'||operationWatchKind(w)||relayPostWatchKind(w))&&id.startsWith('__'))&&Object.hasOwn(old,id)&&old[id]!==value&&(!operationWatchKind(w)||operationWatchSameIdentity(old,next,id))&&(w.kind!=='snow'||comparedSnowValue(old[id])!==comparedSnowValue(value))&&(!['parking','access'].includes(w.kind)||typeof value!=='string'||typeof old[id]!=='string'||relayDisplay(old[id])!==relayDisplay(value)));if(changes.length){const examples=changes.slice(0,3).map(([id,v])=>(w.kind==='forecast'?dateTime(id):id)+(w.kind==='lifts'&&w.area==='northstar'&&/^Highlands Gondola$/i.test(id)?' (Village–Ritz transport only, not skiing)':'')+': '+old[id]+' → '+v).join('; ');watchEmit(liftAreas[w.area]+' · '+(w.kind==='terrain'?'Published terrain status (lift access not confirmed) · ':'')+examples+(changes.length>3?' (+ '+(changes.length-3)+' more)':''),stamp,'#'+(['lifts','terrain'].includes(w.kind)?'lifts/':'resort/')+w.area)}}watchBaselines[key]=next;save('watchBaselines',watchBaselines)}
+function watchCompare(w,next,stamp){if(!next||!Object.keys(next).length)return;const key=extraKey(w),old=watchBaselines[key];if((operationWatchKind(w)||relayPostWatchKind(w)||snowReportWatchKind(w))&&Number.isFinite(Date.parse(old?.__issue))&&Date.parse(next.__issue)<=Date.parse(old.__issue))return;if(old&&(!(operationWatchKind(w)||relayPostWatchKind(w)||snowReportWatchKind(w))||Number.isFinite(Date.parse(old.__issue)))){const changes=Object.entries(next).filter(([id,value])=>!((w.kind==='forecast'||operationWatchKind(w)||relayPostWatchKind(w)||snowReportWatchKind(w))&&id.startsWith('__'))&&Object.hasOwn(old,id)&&old[id]!==value&&(!operationWatchKind(w)||operationWatchSameIdentity(old,next,id))&&(w.kind!=='snow'||comparedSnowValue(old[id])!==comparedSnowValue(value))&&(!['parking','access'].includes(w.kind)||typeof value!=='string'||typeof old[id]!=='string'||relayDisplay(old[id])!==relayDisplay(value)));if(changes.length){const examples=changes.slice(0,3).map(([id,v])=>(w.kind==='forecast'?dateTime(id):id)+(w.kind==='lifts'&&w.area==='northstar'&&/^Highlands Gondola$/i.test(id)?' (Village–Ritz transport only, not skiing)':'')+': '+old[id]+' → '+v).join('; ');watchEmit(liftAreas[w.area]+' · '+(w.kind==='terrain'?'Published terrain status (lift access not confirmed) · ':'')+examples+(changes.length>3?' (+ '+(changes.length-3)+' more)':''),stamp,'#'+(['lifts','terrain'].includes(w.kind)?'lifts/':'resort/')+w.area)}}watchBaselines[key]=next;save('watchBaselines',watchBaselines)}
 function processLiftWatches(reports){
  // Use exactly the same dated closures and named conflicts as the lift card.
  const now=Date.now();if(typeof navigator!=='undefined'&&navigator.onLine===false)return;
@@ -6855,7 +6856,29 @@ function processLiftWatches(reports){
   watchCompare(w,operationWatchRows(w,r,disputed),r.issuedAt);
  }
 }
-function processSnowWatches(data){for(const w of extraWatches.filter(w=>['snow','parking'].includes(w.kind))){const r=data?.reports?.find(x=>x.id===w.area);if(!r||r.unavailable||snowIsPrior(r))continue;if(w.kind==='snow'){const next={},stations=snowStations(r),labels=stations.map(snowWatchStationName);for(const s of stations.filter(t=>labels.filter(n=>n===snowWatchStationName(t)).length===1&&t.name))for(const [k,label] of [['newSnow','New snow (period unspecified)'],['last24','24h snow'],['sinceLiftsClosed','Since lifts closed'],['overnight','Overnight'],['storm','Storm snow']])if(['exact','range','trace','upper-bound'].includes(snowFieldStatus(s,k))){const v=comparedSnowValue(s[k]);next[snowWatchStationName(s)+' '+label]=v==='Trace'?v:v.replace('-', '–')+'″';}watchCompare(w,next,r.issuedAt)}else if(['rose','alpine'].includes(w.area)&&r.parking?.length&&parkingReportRecent(r)&&!r.parking.some(p=>p.status==='Disputed'))watchCompare(w,Object.fromEntries(r.parking.map(p=>[p.name,p.status])),parkingReportIssue(r))}}
+function processSnowWatches(data){
+ if(snowFocusFailed||typeof navigator!=='undefined'&&navigator.onLine===false)return;
+ const now=Date.now(),rows=Array.isArray(data?.reports)?data.reports:[];
+ for(const w of extraWatches.filter(snowReportWatchKind)){
+  const matches=rows.filter(r=>r?.id===w.area),r=matches.length===1?matches[0]:null;
+  if(!r||r.unavailable||r.stale||r.previousDay||r.olderResponseAt)continue;
+  const snow=w.kind==='snow',issued=snow?r.issuedAt:parkingReportIssue(r),checked=snow?r.observedAt:Object.hasOwn(r,'parkingCheckedAt')?r.parkingCheckedAt:r.observedAt;
+  const issue=Date.parse(issued),read=Date.parse(checked),envelope=Date.parse(data.retrievedAt);
+  if(!Number.isFinite(issue)||!Number.isFinite(read)||issue>read||read>now||now-read>600000||dayPlanDate(issued)!==dayPlanToday()||now-issue>(snow?43200000:600000)||data.retrievedAt!=null&&(!Number.isFinite(envelope)||envelope<read||envelope>now))continue;
+  const next={__issue:new Date(issue).toISOString()};
+  if(snow){
+   const stations=snowStations(r),labels=stations.map(snowWatchStationName);
+   for(const s of stations.filter(t=>labels.filter(n=>n===snowWatchStationName(t)).length===1&&t.name))for(const [k,label] of [['newSnow','New snow (period unspecified)'],['last24','24h snow'],['sinceLiftsClosed','Since lifts closed'],['overnight','Overnight'],['storm','Storm snow']])if(['exact','range','trace','upper-bound'].includes(snowFieldStatus(s,k))){
+    const v=comparedSnowValue(s[k]);next[snowWatchStationName(s)+' '+label]=v==='Trace'?v:v.replace('-', '–')+'″';
+   }
+  }else{
+   const lots=Array.isArray(r.parking)?r.parking:[],names=lots.map(p=>typeof p?.name==='string'?p.name.trim().toLowerCase():'');
+   if(!parkingReportRecent(r)||lots.some(p=>p?.status==='Disputed')||names.some(n=>!n)||new Set(names).size!==names.length)continue;
+   for(const p of lots)if(typeof p.status==='string'&&p.status&&p.status!=='Unknown'&&!p.name.startsWith('__')&&!['constructor','prototype'].includes(p.name))next[p.name]=p.status;
+  }
+  if(Object.keys(next).length>1)watchCompare(w,next,issued);
+ }
+}
 function processAccessWatches(){
  if(state.resortLoadState==='error'||typeof navigator!=='undefined'&&navigator.onLine===false)return;
  const now=Date.now(),feeds=Array.isArray(state.resortFeeds)?state.resortFeeds:[];

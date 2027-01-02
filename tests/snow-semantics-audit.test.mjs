@@ -41,8 +41,8 @@ test('S03 same report across headline, comparison, past snowfall map, sort, watc
  assert.match(p.run('snowReportCSV()'),/"<0.5","upper-bound","current-report"/);
  assert.match(p.run("snowSnapshot.reports[0].stations[0].name='=2+2';snowReportCSV()"),/"'=2\+2"/);
  p.run('extraWatches=[{kind:"snow",area:"kirkwood",point:"",name:"Snow"}];watchBaselines={};watchInbox=[]');
- for(const [v,status,expected] of terms){
-  const r=reports(v);
+ for(const [index,[v,status,expected]] of terms.entries()){
+  const r={...reports(v),issuedAt:new Date(Date.parse(issue)+index*1000).toISOString()};
   p.run('snowSnapshot={reports:['+JSON.stringify(r)+']};processSnowWatches(snowSnapshot)');
   const snapshot=plain(p.run("watchBaselines[extraKey(extraWatches[0])]"));
   if(expected)assert.equal(snapshot['Base 24h snow'],expected);
@@ -60,9 +60,9 @@ test('S03 same report across headline, comparison, past snowfall map, sort, watc
  assert.equal(p.run('watchInbox.length'),3);
 });
 test('background thresholds never turn trace or upper bounds into exact inches',()=>{
- const w={kind:'snow',area:'kirkwood'},row=v=>({'Base 24h snow':v});
- for(const [a,b] of [['Trace','3″'],['<0.5″','3″'],['3″','<0.5″'],['0″','Trace'],['0″','<0.5″'],['0″','1.5″']])assert.equal(pushChange(w,row(a),row(b),at),null);
- assert.match(pushChange(w,row('0″'),row('2″'),at).body,/0″ → 2″/);
+ const w={kind:'snow',area:'kirkwood'},row=(v,latest=false)=>({__issue:latest?issue:new Date(Date.parse(issue)-60000).toISOString(),'Base 24h snow':v});
+ for(const [a,b] of [['Trace','3″'],['<0.5″','3″'],['3″','<0.5″'],['0″','Trace'],['0″','<0.5″'],['0″','1.5″']])assert.equal(pushChange(w,row(a),row(b,true),at),null);
+ assert.match(pushChange(w,row('0″'),row('2″',true),at).body,/0″ → 2″/);
 });
 
 test('S03 every original meaning of one 24h field survives real headline, map detail, sort, comparison, alert and CSV paths',async()=>{
@@ -112,12 +112,47 @@ test('S03 station identity and Pacific report freshness prevent false numeric al
  const both={...reports('1'),stations:[{name:'Stake',elevationFt:6000,last24:'0'},{name:'Stake',elevationFt:8000,last24:'9'}]};
  const w={kind:'snow',area:'kirkwood'};
  const snapshot=pushSnapshot(w,{snow:{reports:[both]}},at);
- assert.deepEqual(snapshot,{'Stake · 6000 ft 24h snow':'0″','Stake · 8000 ft 24h snow':'9″'});
- const moved={...both,stations:[{name:'Stake',elevationFt:7000,last24:'12'}]};
+ assert.deepEqual(snapshot,{__issue:new Date(issue).toISOString(),'Stake · 6000 ft 24h snow':'0″','Stake · 8000 ft 24h snow':'9″'});
+ const moved={...both,issuedAt:now,stations:[{name:'Stake',elevationFt:7000,last24:'12'}]};
  assert.equal(pushChange(w,snapshot,pushSnapshot(w,{snow:{reports:[moved]}},at),at),null);
  assert.equal(pushSnapshot(w,{snow:{reports:[{...both,stations:[both.stations[0],both.stations[0]]}]}},at),null);
  const sameClock={...both,sameStampRevisions:[{issuedAt:issue,stations:[{name:'Stake',elevationFt:6000,last24:'2'}]}]};
- assert.deepEqual(pushSnapshot(w,{snow:{reports:[sameClock]}},at),{'Stake · 8000 ft 24h snow':'9″'});
+ assert.deepEqual(pushSnapshot(w,{snow:{reports:[sameClock]}},at),{__issue:new Date(issue).toISOString(),'Stake · 8000 ft 24h snow':'9″'});
  assert.equal(pushSnapshot(w,{snow:{reports:[{...both,issuedAt:'2026-12-31T07:59:00Z'}]}},Date.parse('2026-12-31T08:10:00Z')),null,'previous Pacific day even without marker');
  assert.equal(pushSnapshot(w,{snow:{reports:[{...both,issuedAt:'2026-12-31T08:10:00Z'}]}},at),null,'older than twelve hours');
+});
+
+test('snow watch receipts require unique areas and ordered fresh source clocks; late same-issue or older reports cannot reset either path',async()=>{
+ const p=page({now});await p.settle();
+ const w={kind:'snow',area:'kirkwood',point:''},stamp=ms=>new Date(ms).toISOString(),read=rows=>pushSnapshot(w,{snow:{reports:rows}},at);
+ const old=reports('3'),newer={...reports('7'),issuedAt:stamp(at-60000)};
+ p.run('snowFocusFailed=false;extraWatches='+JSON.stringify([w])+';watchBaselines={};watchInbox=[]');
+ const run=rows=>p.run('processSnowWatches('+JSON.stringify({reports:rows})+')');
+ run([old]);const initial=plain(p.run('watchBaselines'));
+ for(const rows of [[old,old],[{...newer,observedAt:null}],[{...newer,observedAt:stamp(at+1)}],[{...newer,issuedAt:stamp(at+1)}],[{...old,observedAt:stamp(at-600001)}],[{...newer,olderResponseAt:old.issuedAt}]]){
+  assert.equal(read(rows),null);run(rows);assert.deepEqual(plain(p.run('watchBaselines')),initial);
+ }
+ run([newer]);assert.equal(p.run('watchInbox.length'),1);
+ const current=plain(p.run('watchBaselines'));
+ run([old]);run([{...newer,stations:[{name:'Base',last24:'0'}]}]);
+ assert.equal(p.run('watchInbox.length'),1);assert.deepEqual(plain(p.run('watchBaselines')),current);
+ assert.equal(pushChange(w,read([newer]),read([old]),at),null);
+ assert.equal(pushChange(w,read([newer]),read([{...newer,stations:[{name:'Base',last24:'0'}]}]),at),null);
+ assert.equal(pushChange(w,{'Base 24h snow':'0″'},read([newer]),at),null,'legacy baseline silently reestablishes');
+});
+test('direct Mt Rose parking watch requires its own current dated lot report, rejects duplicate or disputed lots',async()=>{
+ const p=page({now});await p.settle();
+ const w={kind:'parking',area:'rose',point:''},read=rows=>pushSnapshot(w,{snow:{reports:rows}},at);
+ const fresh={id:'rose',issuedAt:issue,observedAt:now,parkingIssuedAt:issue,parkingCheckedAt:now,parking:[{name:'Main lot',status:'Open'}]};
+ p.run('snowFocusFailed=false;extraWatches='+JSON.stringify([w])+';watchBaselines={};watchInbox=[]');
+ const run=rows=>p.run('processSnowWatches('+JSON.stringify({reports:rows})+')');
+ for(const rows of [[{...fresh,parkingIssuedAt:null}],[{...fresh,parkingCheckedAt:null}],[{...fresh,parkingIssuedAt:prior}],[{...fresh,parking:[{name:'Main lot',status:'Disputed'}]}],[{...fresh,parking:[...fresh.parking,...fresh.parking]}],[fresh,fresh]]){
+  assert.equal(read(rows),null);run(rows);assert.deepEqual(plain(p.run('watchBaselines')),{});
+ }
+ assert.equal(p.run('parkingReportRecent('+JSON.stringify({...fresh,parkingCheckedAt:null})+')'),false);
+ assert.equal(read([fresh])['Main lot'],'Open');run([fresh]);const current=plain(p.run('watchBaselines'));
+ const same={...fresh,parking:[{name:'Main lot',status:'Closed'}]};run([same]);assert.deepEqual(plain(p.run('watchBaselines')),current);
+ const next={...same,parkingIssuedAt:now};run([next]);assert.equal(p.run('watchInbox.length'),1);
+ assert.match(pushChange(w,read([fresh]),read([next]),at).body,/Open → Closed/);
+ assert.equal(pushChange(w,read([next]),read([fresh]),at),null);
 });
