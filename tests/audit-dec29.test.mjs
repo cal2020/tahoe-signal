@@ -50,11 +50,13 @@ check('R07-trails',result.overall.trails?.open??null,403);
 const a=page({now:'2026-12-30T01:30:00Z'});await a.settle();
 const sampleNv=(minute,stale,status)=>{
  a.clock.now=Date.parse('2026-12-30T01:'+minute+':00Z');const ts=new Date(a.clock.now).toISOString();
- const data={retrievedAt:ts,groups:[{route:'SR-431',segments:[{segment:'A',status,stale,observedAt:stale?new Date(a.clock.now-3600000).toISOString():ts},{segment:'B',status:'Dry',stale:false,observedAt:ts}]}]};
+ const data={retrievedAt:ts,groups:[{route:'SR-431',segments:[{id:'431-A',segment:'A',status,stale,observedAt:stale?new Date(a.clock.now-3600000).toISOString():ts},{id:'431-B',segment:'B',status:'Dry',stale:false,observedAt:ts}]}]};
  a.run('sampleNevada('+JSON.stringify(data)+')')
 };
 sampleNv(30,false,'Dry');sampleNv(31,true,'Dry');sampleNv(32,false,'Road Closed');
 check('F06-NV-gap',a.run('coverageChanges.length'),1,'Coverage gap must preserve last verified per-segment state for comparisons, not for display.');
+check('F06-NV-gap-qualified',a.run('coverageChanges[0].kind'), 'recovery','Two verified readings after a gap are comparable, but cannot establish the transition time.');
+check('F06-NV-gap-no-alert',a.run('watchInbox.length'),0,'No ordinary change alert for a recovery comparison.');
 const onset='2026-12-29T18:00:00Z',end='2027-01-02T12:00:00Z';
 const vals=Array.from({length:15},(_,i)=>({validTime:new Date(Date.parse(onset)+i*21600000).toISOString()+'/PT6H',value:25.4}));
 const property={updateTime:'2026-12-29T17:00:00Z',snowfallAmount:{uom:'wmoUnit:mm',values:vals}};

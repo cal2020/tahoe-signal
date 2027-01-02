@@ -604,7 +604,7 @@ test('same named Nevada segments in opposite directions retain independent devic
  const p=page({now:new Date(now).toISOString()});await p.settle();
  const sample=(age,west,east)=>{
   const retrievedAt=new Date(now-age*60000).toISOString();
-  const segments=['West','East'].map((direction,i)=>({direction,segment:'From A to B',status:i?east:west,observedAt:retrievedAt}));
+  const segments=['West','East'].map((direction,i)=>({id:'80-'+direction,direction,segment:'From A to B',status:i?east:west,observedAt:retrievedAt}));
   p.run('sampleNevada('+JSON.stringify({retrievedAt,groups:[{route:'I-80',segments}]})+')');
  };
  sample(2,'Dry','Closed');sample(1,'Chains required','Closed');

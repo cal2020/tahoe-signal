@@ -66,3 +66,5 @@ This follow-up closes three additional defects:
 - One road transition can match chains and closure modes simultaneously. Push cycle advances both watch baselines and counts the logical road transition once; the device quota and notification body cannot double-count it.
 
 Controlled SQLite/API/browser tests pending exact candidate CI; independent production deployment, provider source completeness and real device delivery remain unverified.
+
+First follow-up CI 53316819402: 2,184/2,186 JS passed. A historical F06-NV-gap regression explicitly requires preserving the prior verified reading for later comparison; there were also two legacy fixtures without provider identifiers. The corrected implementation retains a distinct, persistently tagged recovery-comparison record with both verified source clocks when a newer qualified reading differs after an ordinary gap. It is not a confirmed change, is excluded from the recent-change summary, and never sends a routine notification. Disputed same-clock recovery remains a quiet baseline. Updated legacy fixtures supply exact provider IDs; original F06 comparison assertion is retained and strengthened. Corrected CI pending.

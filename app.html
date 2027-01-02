@@ -2325,7 +2325,7 @@ const nvPushRules=new Map(savedList('nvPushRulesV1',r=>Array.isArray(r)&&r.lengt
 const deviceScope=id=>id==='resort:rose'||(typeof id==='string'&&id.startsWith('nv:')&&validNV(id.slice(3)));
 const localRoadData=load('localCoverageV1',{});
 const coverageLast=localRoadData?.last&&typeof localRoadData.last==='object'&&!Array.isArray(localRoadData.last)?localRoadData.last:{};
-let coverageChanges=(Array.isArray(localRoadData?.changes)?localRoadData.changes:[]).filter(e=>deviceScope(e?.id)&&typeof e?.time==='string'&&Date.parse(e.time)>=Date.now()-7*86400000&&typeof e.text==='string'&&Array.isArray(e.updates)&&e.updates.every(t=>typeof t==='string')).slice(0,200).map(e=>({id:e.id,time:e.time,text:e.text,updates:e.updates}));
+let coverageChanges=(Array.isArray(localRoadData?.changes)?localRoadData.changes:[]).filter(e=>deviceScope(e?.id)&&typeof e?.time==='string'&&Date.parse(e.time)>=Date.now()-7*86400000&&typeof e.text==='string'&&Array.isArray(e.updates)&&e.updates.every(t=>typeof t==='string')).slice(0,200).map(e=>({id:e.id,time:e.time,text:e.text,updates:e.updates,...(e.kind==='recovery'?{kind:'recovery'}:{})}));
 function noteCoverage(id,stamp,values){
  const nv=typeof id==='string'&&id.startsWith('nv:'),at=Date.parse(stamp),stored=coverageLast[id];
  // Older Nevada device baselines lacked stable provider identities. Keep
@@ -2333,7 +2333,7 @@ function noteCoverage(id,stamp,values){
  const prev=nv&&stored?.identityVersion!==2?null:stored;
  if(!deviceScope(id)||!Number.isFinite(at)||at<Date.now()-10*60000||at>Date.now()+60000||at<=Date.parse(prev?.stamp)||nv&&at<=Date.parse(prev?.gapAt)||!values.length&&(!nv||!prev))return;
  const priorTimes=prev?.times||Object.fromEntries(Object.keys(prev?.values||{}).map(k=>[k,prev.stamp]));
- const valuesKept={},times={},conflicts={},gaps={},changes=[];
+ const valuesKept={},times={},conflicts={},gaps={},changes=[],recoveries=[];
  for(const [key,val] of Object.entries(prev?.values||{}))if(Date.parse(priorTimes[key])>=at-7*86400000){
   valuesKept[key]=val;times[key]=priorTimes[key];
  }
@@ -2360,10 +2360,14 @@ function noteCoverage(id,stamp,values){
   if(Number.isFinite(oldAt)&&clock<oldAt||Number.isFinite(conflictAt)&&clock<conflictAt){if(nv)gaps[key]=true;continue}
   if(Number.isFinite(oldAt)&&clock===oldAt&&old!==val){conflicts[key]=sourceAt;if(nv)gaps[key]=true;continue}
   if(Number.isFinite(conflictAt)&&clock<=conflictAt){if(nv)gaps[key]=true;continue}
-  if(typeof old==='string'&&old!==val&&!Number.isFinite(conflictAt)&&!gaps[key])changes.push((nv?label:key)+': '+old+' → '+val);
+  if(typeof old==='string'&&old!==val&&!Number.isFinite(conflictAt)){
+   if(!gaps[key])changes.push((nv?label:key)+': '+old+' → '+val);
+   else if(nv&&clock>oldAt)recoveries.push(label+': earlier verified '+old+' (source '+dateTime(times[key])+'); latest reported '+val+' (source '+dateTime(sourceAt)+'). Change time between readings unverified.');
+  }
   valuesKept[key]=val;times[key]=sourceAt;delete conflicts[key];delete gaps[key];
  }
  coverageLast[id]={stamp,values:valuesKept,times,conflicts,...(nv?{identityVersion:2,gaps}: {})};
+ if(recoveries.length)coverageChanges.unshift({id,time:stamp,kind:'recovery',text:nvLabel(id.slice(3))+' · Nevada · recovery comparison (not a confirmed change)',updates:recoveries});
  if(changes.length){
   const name=id==='resort:rose'?'Mt. Rose lifts':nvLabel(id.slice(3))+' · Nevada';
   coverageChanges.unshift({id,time:stamp,text:name+' · observed change',updates:changes});
@@ -2371,7 +2375,7 @@ function noteCoverage(id,stamp,values){
  }
  coverageChanges=coverageChanges.filter(e=>Date.parse(e.time)>=Date.now()-7*86400000).slice(0,200);
  save('localCoverageV1',{last:coverageLast,changes:coverageChanges});
- if(changes.length&&state.view==='history')renderHistory();
+ if((changes.length||recoveries.length)&&state.view==='history')renderHistory();
 }
 function nvRowText(r,failed=false){
  if(r.scopeConflict)return '511 segment or direction differs · current condition unknown: '+r.scopeConflict.map(x=>typeof x==='string'?x:[x.roadway||'Roadway not published',x.direction||'Direction not published',x.segment||'Segment not published',x.observedAt?dateTime(x.observedAt):'Time unknown',...(x.conditions||[])].join(' · ')).join(' / ')+(r.supersededBy?' · Newer record from '+dateTime(r.supersededBy):'');
@@ -3256,14 +3260,14 @@ function historyByMountain(e,filter){
 function visibleHistory(){
  const filter=state.historyFilter,kind=tsq('#eventKindFilter').value;
  const w=state.archiveSelection||state.archive||archiveWindow();
- const local=coverageChanges.filter(e=>Date.parse(e.time)>=Date.parse(w.since)&&Date.parse(e.time)<=Date.parse(w.until)).map(e=>({...e,sourceLabel:'Observed on this device',categories:[e.id==='resort:rose'?'lifts':'roads']}));
+ const local=coverageChanges.filter(e=>Date.parse(e.time)>=Date.parse(w.since)&&Date.parse(e.time)<=Date.parse(w.until)).map(e=>({...e,sourceLabel:e.kind==='recovery'?'Device comparison after coverage gap':'Observed on this device',categories:[e.id==='resort:rose'?'lifts':'roads']}));
  const events=state.historyAvailable===true&&!state.archiveLoading&&state.roadArchiveAvailable!==false?getEvents():[];
  return [...events,...local].map(e=>historyByMountain(e,filter)).filter(e=>e&&(filter==='all'||filter==='near'&&focusEventMatch(e)||e.id===filter)&&(kind==='all'||e.categories?.includes(kind))).sort((a,b)=>Date.parse(b.time)-Date.parse(a.time));
 }
 function showHistoryCoverage(){
  const node=tsq('#coverageHint');if(!node)return;
  const id=state.historyFilter;
- node.textContent=id==='resort:rose'?'Detailed Mt. Rose lift changes: device history only, from fresh reports seen while the app is open. Continuous coverage is not established.':id==='resort:olympic'||id==='resort:alpine'?'Only lifts with confirmed mountain zones are included. See Palisades combined for shared access, parking and unassigned updates.':id.startsWith('return:')?'Valley corridor CHP incident changes. A report disappearing does not confirm clearance.':id.startsWith('nv:')?'Nevada 511 background road-change archive. Device observations are labeled separately; a gap or disputed segment requires a new baseline. Missing reports do not establish unrestricted travel.':'California and Nevada road changes use the background archive when verified. Device observations are labeled separately. Detailed Mt. Rose lift changes are local to this device.';
+ node.textContent=id==='resort:rose'?'Detailed Mt. Rose lift changes: device history only, from fresh reports seen while the app is open. Continuous coverage is not established.':id==='resort:olympic'||id==='resort:alpine'?'Only lifts with confirmed mountain zones are included. See Palisades combined for shared access, parking and unassigned updates.':id.startsWith('return:')?'Valley corridor CHP incident changes. A report disappearing does not confirm clearance.':id.startsWith('nv:')?'Nevada 511 background road-change archive. Device observations are labeled separately; recovery comparisons retain earlier and latest readings without a confirmed change time. Missing reports do not establish unrestricted travel.':'California and Nevada road changes use the background archive when verified. Device observations are labeled separately. Detailed Mt. Rose lift changes are local to this device.';
 }
 function renderHistory(){if(typeof showHistoryCoverage==='function')showHistoryCoverage();let unavailable=state.historyAvailable===false||state.roadArchiveAvailable===false;tsqa('[data-action=export]').forEach(e=>{e.disabled=false;e.textContent=state.historyAvailable===true&&!state.archiveLoading&&!unavailable?'Export CSV':'About history export';e.title=state.historyAvailable===true&&!state.archiveLoading&&!unavailable?'Download recorded history as CSV':'Explain when recorded history can be exported'});let h=getEvents();tsq('#activityLabel').textContent=unavailable?'ARCHIVE UNAVAILABLE':state.latestError?'REFRESH FAILED':state.latestLoading?'CHECKING ARCHIVE':'SERVER ARCHIVE';tsq('#latestEvents').innerHTML=(state.latestServerEvents||[]).slice(0,3).map(eventMarkup).join('')||(state.latestError||unavailable?'<div class="empty">Change history is temporarily unavailable. No conclusion about changes can be made.</div>':state.latestLoading||!state.latestCheckedAt?'<div class="empty">Checking background change archive…</div>':'<div class="empty">No recent changes returned by the archive.<br>'+esc(recentCheckStatus())+'</div>');if(state.latestServerEvents?.length)tsq('#latestEvents').innerHTML+='<p class="more">'+esc(recentCheckStatus())+'</p>';let filtered=typeof visibleHistory==='function'?visibleHistory():h.filter(e=>(state.historyFilter==='all'||state.historyFilter==='near'&&focusEventMatch(e)||e.id===state.historyFilter)&&(tsq('#eventKindFilter').value==='all'||e.categories?.includes(tsq('#eventKindFilter').value)));const waiting=state.archiveLoading||(!unavailable&&state.historyAvailable!==true);tsq('#historyEvents').innerHTML=(waiting?'<div class="empty">Loading selected history…</div>':unavailable?'<div class="empty">The archive is unavailable. No conclusion about past changes can be made.</div>':'')+(filtered.map(eventMarkup).join('')||(waiting||unavailable?'':'<div class="empty">No matching changes in the available observations for this window.</div>'));tsq('#historyDescription').textContent=waiting?'Loading recorded observations. Live reports are available independently of history.':unavailable?'The background archive could not be verified for this window. Live reports and device history remain separate.':'Durable archive of observed highway and resort updates. Imported relay posts retain their original publication times. Background checks run while the dashboard is closed.'}
 function roadCardReport(r){if(!r.offlinePrior&&!r.controlGap&&['loading','unavailable'].includes(r.status))return '<p>'+esc(r.report)+'</p>';const s=routeNoticeSummary(r);return s.lines.map(l=>'<p>'+chpIncidentView(l)+'</p>').join('')+(s.more?'<p><strong>'+s.more+' more '+(s.moreLabel||'notice')+(s.more===1?'':'s')+' in the full report</strong></p>':'')}
@@ -10384,7 +10388,7 @@ function wxHourlyReceipt(){
 }
 function wxRecent(showLog=true){
  const seen=new Set();
- const events=[...(state.latestServerEvents||[]),...coverageChanges].filter(e=>!e.initial&&e.time&&mapFresh(e.time,180)).sort((a,b)=>Date.parse(b.time)-Date.parse(a.time)).filter(e=>{
+ const events=[...(state.latestServerEvents||[]),...coverageChanges].filter(e=>!e.initial&&e.kind!=='recovery'&&e.time&&mapFresh(e.time,180)).sort((a,b)=>Date.parse(b.time)-Date.parse(a.time)).filter(e=>{
   if(e.from!==e.to||String(e.id||'').startsWith('resort:'))return true;
   const lines=(e.updates||[]).filter(Boolean).map(v=>v.replace(/^No longer listed \(not confirmation of clearance\) · /,'').replace(/^Prior incident unverified · /,'').replace(/^Last seen in a previous report · /,''));
   const incident=lines.filter(v=>/^CHP [A-Z0-9]+ · /.test(v));

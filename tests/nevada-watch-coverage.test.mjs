@@ -92,13 +92,14 @@ test('W11/O04/O08: Nevada device segment gaps, hidden intervals, transport failu
  const p=page({now:iso(now)});p.run('nvWatches.add("SR-88")');
  const sample=(m,rows,missing=false)=>{p.clock.now=now+m*minute;const d=nv(p.clock.now);if(missing)delete d.approach88;else d.approach88.segments=rows;p.run('sampleNevada('+JSON.stringify(d)+')')};
  const x=(m,status,id='88-1',extra={})=>({...row(now+m*minute,status),id,...extra});
- const count=()=>p.run('coverageChanges.length');
+ const count=()=>p.run('coverageChanges.filter(e=>e.kind!=="recovery").length');
  sample(0,[x(0,'Dry'),x(0,'Dry','88-2')]);assert.equal(count(),0);
  sample(1,[x(1,'Chains Required'),x(1,'Dry','88-2')]);assert.equal(count(),1);
  assert.match(p.run('coverageChanges[0].updates[0]'),/511 #88-1.*Dry → Chains Required/);
  // A missing row affects only its identity; an adjacent independent row can change.
  sample(2,[x(2,'Road Closed','88-2')]);assert.equal(count(),2);
  sample(3,[x(3,'Dry'),x(3,'Road Closed','88-2')]);assert.equal(count(),2);
+ assert.match(p.run('coverageChanges.find(e=>e.kind==="recovery").updates[0]'),/earlier verified Chains Required.*latest reported Dry.*Change time between readings unverified/);
  sample(4,[x(4,'Chains Required'),x(4,'Road Closed','88-2')]);assert.equal(count(),3);
  // A fully missing group, stale source row and ID reused for a different location
  // must never manufacture a transition or disturb an unrelated road.
@@ -114,6 +115,8 @@ test('W11/O04/O08: Nevada device segment gaps, hidden intervals, transport failu
  // A rollback creates its own gap; later recovery cannot be a manufactured change.
  sample(25,[x(23,'Dry','88-1',{segment:'Different approach'})]);sample(26,[x(26,'Dry','88-1',{segment:'Different approach'})]);assert.equal(count(),5);
  assert.equal(p.run('watchInbox.length'),5);
+ const saved=JSON.parse(p.storage.get('ts-localCoverageV1'));assert.ok(saved.changes.some(e=>e.kind==='recovery'));
+ const reopened=page({now:iso(now+26*minute),stored:{'ts-localCoverageV1':JSON.stringify(saved)}});assert.ok(reopened.run('coverageChanges.some(e=>e.kind==="recovery")'));
 });
 test('W11/A01/A06: road push choices show exact server registration, legacy unknown, pending change/removal and stale receipt',()=>{
  const p=page({now:iso(now)});
