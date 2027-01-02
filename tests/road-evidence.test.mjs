@@ -1172,9 +1172,10 @@ test('newer out-of-service declaration does not count an earlier active station 
 });
 
 test('Nevada public listing access denial pauses both same-provider hosts and keeps earlier restrictions historical',async()=>{
- const db=database(),closure={...road,primaryCondition:'Closed',lastUpdated:pt};
- await fetchNVEvidence(mock([closure],[],[]),db,now);
+ const closure={...road,primaryCondition:'Closed',lastUpdated:pt};
  for(const status of [401,403,429,451]){
+  const db=database();
+  await fetchNVEvidence(mock([closure],[],[]),db,now);
   const calls=[],other=[];
   const read=async url=>{const u=new URL(url);if(u.pathname.startsWith('/List/GetData/')){calls.push(u);throw Error('Source returned '+status)}other.push(u.hostname);return {features:[]}};
   const d=await fetchNVEvidence(read,db,now+60000);
@@ -1189,7 +1190,8 @@ test('Nevada public listing access denial pauses both same-provider hosts and ke
   const g=d.groups.find(g=>g.route==='I-580');assert.equal(g.segments[0].missingFromLatest,true);assert.equal(g.segments[0].stale,true);assert.equal(g.segments[0].status,'Closed');
   const p=page({now:new Date(now+60000).toISOString()});await p.settle();
   const html=p.run('nvEvidenceMarkup('+JSON.stringify(g)+',false)');
-  assert.match(html,status===429?/Nevada 511 rate-limited this check \(HTTP 429\)/:/Nevada 511 denied this check/);
+  assert.match(html,status===429?/Nevada 511 public list access paused after rate limit \(HTTP 429\)/:/Nevada 511 public list access paused after denial/);
+  assert.match(html,/Retry not before/);
   assert.match(html,/Unverified conditions remain unknown/);
  }
 });
