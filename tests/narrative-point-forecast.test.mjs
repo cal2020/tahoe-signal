@@ -359,4 +359,13 @@ test('first capture of conflicting exact same-clock NWS representations quaranti
  // A malformed representation is not qualified evidence of a same-clock dispute.
  const broken=structuredClone(alternate);broken.properties.periods[0].temperature=null;
  const invalid=await fetchMountainForecasts(read(canonical,broken),database(),t);assert.notEqual(invalid.reports[0].forecastRead,'same-generation-disputed');
+ const db2=database(),laterConflict=structuredClone(canonical),laterAlternate=structuredClone(alternate);
+ laterConflict.properties.generatedAt=laterAlternate.properties.generatedAt=at(.3);
+ await fetchMountainForecasts(read(laterConflict,laterAlternate),db2,t);
+ const olderPair=await fetchMountainForecasts(read(canonical,alternate),db2,t+1000);
+ assert.equal(olderPair.reports[0].priorForecast.generationDisputed,true);
+ assert.equal(olderPair.reports[0].priorForecast.generatedAt,at(.3));
+ const warning=h.run('pointForecastPriorMarkup('+JSON.stringify(olderPair.reports[0])+')');
+ assert.ok(warning.includes('generation '+h.run('dateTime('+JSON.stringify(at(.3))+')')));
+ assert.ok(!warning.includes('generation '+h.run('dateTime('+JSON.stringify(gen)+')')));
 });
