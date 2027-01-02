@@ -189,7 +189,7 @@ export async function archiveStatus(env,privateAudit=false){
  if(env.BACKGROUND_MONITOR_URL)return (await proxyMonitor(new Request('https://site.internal/api/monitor/status'),env)).json();
  if(!env.DB)return {available:false,error:'Archive database not connected'};
  const cfg=await settingsFor(env.DB),recent=await rowsSQL(env.DB,'SELECT * FROM monitor_runs ORDER BY started DESC LIMIT 20'),last=recent[0]||null,states=(await roadSnapshots(env)).roads;
- const completed=recent.find(r=>r.finished&&['ok','partial','failed'].includes(r.status))||await firstSQL(env.DB,"SELECT * FROM monitor_runs WHERE finished IS NOT NULL AND status IN ('ok','partial','failed') ORDER BY started DESC LIMIT 1")||null;
+ const completed=recent.find(r=>r.finished&&['ok','partial','failed'].includes(r.status))||null;
  let receipt=null;try{receipt=JSON.parse(completed?.detail||'{}').email?.budget}catch{}
  let ownerSubscription=null,deliveryCounts=null;if(privateAudit){try{const [owner,budget,counts]=await Promise.all([firstSQL(env.DB,'SELECT email,enabled,preferences,version,last_delivered FROM subscribers WHERE id=?','owner'),emailBudget(env.DB),rowsSQL(env.DB,'SELECT state,COUNT(*) AS count FROM email_outbox WHERE first_attempt>=? GROUP BY state',new Date(Date.now()-31*86400000).toISOString())]);ownerSubscription=owner?{...owner,preferences:JSON.parse(owner.preferences),enabled:!!owner.enabled}:null;receipt=budget;deliveryCounts=counts}catch{}}
  const usage={};for(const name of ['usedLast24Hours','usedLast31Days','routineUsedLast24Hours'])usage[name]=Number.isFinite(receipt?.[name])&&receipt[name]>=0?receipt[name]:null;
