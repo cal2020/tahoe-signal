@@ -30,12 +30,12 @@ const sweepReceipt=(r,finished)=>{
 };
 const urlFor=id=>{const [office,x,y]=roster[id];return `https://api.weather.gov/gridpoints/${office}/${x},${y}/forecast`};
 function selectedSource(id,report){
- const canonical=urlFor(id),selected=report?.unavailable?(report?.partialForecast?.readSource||report?.priorForecast?.readSource):report?.forecastReadSource;
+ const canonical=urlFor(id),selected=report?.forecastReadSource??(report?.unavailable?(report?.partialForecast?.readSource||report?.priorForecast?.readSource):null);
  return selected==null?canonical:[canonical,canonical+'?units=us'].includes(selected)?selected:null;
 }
 export function compareNarrative(id,report,raw,checkedAt,readSource=urlFor(id),sourceReadAt=checkedAt){
  const cell=roster[id],canonical=urlFor(id),p=raw?.properties,basis=report?.unavailable?(report?.partialForecast||report?.priorForecast):report;
- const row={id,source:readSource,appStatus:report?.forecastRead,appIssue:basis?.issuedAt,appGeneration:basis?.generatedAt||basis?.savedGenerationAt||basis?.referenceGenerationAt,appCheckedAt:report?.checkedAt,appSourceReadAt:report?.sourceReadAt,officialIssue:p?.updateTime,officialGeneration:p?.generatedAt};
+ const row={id,source:readSource,appStatus:report?.forecastRead,appBasis:report?.unavailable?(report.partialForecast?.basis|| (report.partialForecast?'legacy-future-subset':'saved-reference')):'direct',appReadSource:report?.forecastReadSource??null,appReturnedIssue:report?.returnedIssue??null,appReturnedGeneration:report?.returnedGeneratedAt??null,appBasisSource:basis?.savedSource??basis?.readSource??null,appBasisReadAt:basis?.savedSourceReadAt??basis?.sourceReadAt??null,appIssue:basis?.issuedAt,appGeneration:basis?.generatedAt||basis?.savedGenerationAt||basis?.referenceGenerationAt,appCheckedAt:report?.checkedAt,appSourceReadAt:report?.sourceReadAt,officialIssue:p?.updateTime,officialGeneration:p?.generatedAt};
  if(![canonical,canonical+'?units=us'].includes(readSource))return {...row,state:'target-unverified'};
  if(report?.forecastRead==='same-generation-disputed'||report?.priorForecast?.generationDisputed===true)return {...row,state:'same-generation-disputed'};
  if(!p||!basis||!Array.isArray(p.periods)||!Array.isArray(basis.periods))return {...row,state:'source-unavailable'};
@@ -59,14 +59,24 @@ export function compareNarrative(id,report,raw,checkedAt,readSource=urlFor(id),s
  const dual=report.forecastRead==='rolling-generation-unverified';
  const validDual=!dual||basis.basis==='two-presentations'&&basis.readSource===report.forecastReadSource&&[canonical,canonical+'?units=us'].includes(basis.readSource)&&sameTime(basis.issuedAt,report.returnedIssue)&&sameTime(basis.referenceGenerationAt,report.returnedGeneratedAt)&&Array.isArray(basis.reads)&&basis.reads.length===2&&new Set(basis.reads.map(r=>r.source)).size===2&&basis.reads.every(r=>[canonical,canonical+'?units=us'].includes(r.source)&&Number.isFinite(stamp(r.generatedAt))&&stamp(r.generatedAt)>=stamp(basis.issuedAt)&&stamp(r.generatedAt)<=clock+300000)&&basis.reads.some(r=>r.source===basis.readSource&&sameTime(r.generatedAt,basis.referenceGenerationAt));
  const validReadClocks=!report.sourceReadAt||Array.isArray(basis.reads)&&basis.reads.length>0&&basis.reads.every(r=>Number.isFinite(exactClock(r.readAt))&&exactClock(r.generatedAt)>=exactClock(basis.issuedAt)&&exactClock(r.generatedAt)<=exactClock(r.readAt)&&exactClock(r.readAt)<=exactClock(report.checkedAt)&&exactClock(report.checkedAt)-exactClock(r.readAt)<=90000);
- const validPartial=partial&&report.unavailable&&sweepReceipt(report,checkedAt)&&validReadClocks&&basis.state==='matched-future-periods-only'&&validDual&&sameTime(basis.checkedAt,report.checkedAt)&&clock-stamp(basis.issuedAt)<=12*3600000&&stamp(basis.issuedAt)<=clock&&a.every(r=>stamp(r.startTime)>=clock);
+ // New saved-issue receipts retain their own read clock and exact checked
+ // source, rather than assigning the archived representation's link/clock
+ // to a rejected current response. Legacy snapshots without sourceReadAt
+ // remain explicitly legacy evidence.
+ const selectedReadMatches=!report.sourceReadAt||!partial||Array.isArray(basis.reads)&&basis.readSource===report.forecastReadSource&&basis.reads.some(r=>r.source===basis.readSource&&sameTime(r.readAt,report.sourceReadAt)&&sameTime(r.generatedAt,report.returnedGeneratedAt));
+ const savedReceiptMatches=report.forecastRead!=='older-generation-returned'||!report.sourceReadAt||!partial||
+  basis.basis==='saved-issue'&&report.priorForecast?.source===canonical&&[canonical,canonical+'?units=us'].includes(basis.savedSource)&&
+  basis.savedSource===(report.priorForecast.readSource||report.priorForecast.source)&&sameTime(basis.issuedAt,report.priorForecast.issuedAt)&&
+  sameTime(basis.savedGenerationAt,report.priorForecast.generatedAt)&&sameTime(basis.savedSourceReadAt,report.priorForecast.sourceReadAt||report.priorForecast.savedAt)&&sameTime(basis.savedAt,report.priorForecast.savedAt)&&
+  exactClock(basis.issuedAt)<=exactClock(basis.savedGenerationAt)&&exactClock(basis.savedGenerationAt)<=exactClock(basis.savedSourceReadAt)&&exactClock(basis.savedSourceReadAt)<=exactClock(basis.savedAt)&&exactClock(basis.savedAt)<=exactClock(report.sourceReadAt);
+ const validPartial=partial&&report.unavailable&&sweepReceipt(report,checkedAt)&&validReadClocks&&selectedReadMatches&&savedReceiptMatches&&basis.state==='matched-future-periods-only'&&validDual&&sameTime(basis.checkedAt,report.checkedAt)&&clock-stamp(basis.issuedAt)<=12*3600000&&stamp(basis.issuedAt)<=clock&&a.every(r=>stamp(r.startTime)>=clock);
  // Equality of an old or future-dated issue is listing agreement, not a
  // current forecast. Require the actual direct-read clock and source state.
  const issue=exactClock(basis.issuedAt),freshIssue=Number.isFinite(clock)&&issue<=clock&&clock-issue<=12*3600000;
  // Field/window equality across independently generated presentations is
  // still listing evidence, but do not imply a verified generation clock.
  const generationState=(value,limit)=>value==null?'missing':Number.isFinite(exactClock(value))&&exactClock(value)>=issue&&exactClock(value)<=limit?'qualified':'invalid';
- const applicationReceipt=stamp(basis.sourceReadAt??(report.unavailable?(basis.savedAt??report.checkedAt):report.sourceReadAt??report.checkedAt));
+ const applicationReceipt=stamp(basis.savedSourceReadAt??basis.sourceReadAt??(partial&&report.sourceReadAt?report.sourceReadAt:report.unavailable?(basis.savedAt??report.checkedAt):report.sourceReadAt??report.checkedAt));
  const appGenerationState=generationState(row.appGeneration,applicationReceipt),sourceGenerationState=generationState(p.generatedAt,stamp(sourceReadAt));
  const generationAgreement=appGenerationState==='qualified'&&sourceGenerationState==='qualified'?(sameTime(row.appGeneration,p.generatedAt)?'same-generation':'different-generation'):'generation-unverified';
  const currentDirect=!report.unavailable&&!partial&&report.forecastRead==='direct'&&report.stale!==true&&sweepReceipt(report,checkedAt)&&issue<=applicationReceipt&&freshIssue&&appGenerationState!=='invalid'&&sourceGenerationState!=='invalid';

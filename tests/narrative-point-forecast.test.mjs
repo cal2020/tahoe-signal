@@ -29,7 +29,7 @@ test('legacy narrative point forecasts keep original geographic targets but use 
  }
  const app=page({now:at(0)});await app.settle();
  app.run('renderOutlook('+JSON.stringify(brief)+')');const html=app.elements.get('resortOutlook').innerHTML;
- assert.match(html,/8,802 ft NWS forecast elevation/);assert.match(html,/8,146 ft NWS forecast elevation/);assert.match(html,/9,416 ft NWS forecast elevation/);assert.match(html,/not a resort stake or summit reading/);assert.match(html,/Exact issued NWS forecast data/);assert.doesNotMatch(html,/8360 ft|8540 ft|8810 ft|8,360 ft|8,540 ft|8,810 ft/);
+ assert.match(html,/8,802 ft NWS forecast elevation/);assert.match(html,/8,146 ft NWS forecast elevation/);assert.match(html,/9,416 ft NWS forecast elevation/);assert.match(html,/not a resort stake or summit reading/);assert.match(html,/NWS forecast data \(live link\)/);assert.doesNotMatch(html,/8360 ft|8540 ft|8810 ft|8,360 ft|8,540 ft|8,810 ft/);
 });
 
 test('a transport outage on /points preserves exact official forecast retrieval, records retained mapping, and cannot verify clear warning coverage',async()=>{
@@ -103,7 +103,7 @@ test('an exact narrative rollback receives one bounded revalidation, preserving 
  assert.equal(r.forecastRead,'direct');assert.equal(r.issuedAt,at(-1));
  assert.equal(r.generatedAt,new Date(later).toISOString());
  assert.equal(r.periods[0].startTime,at(-1));
- assert.deepEqual(r.revalidation,{source:gridURL(p)+'?units=us',reason:'rollback',initialIssue:at(-2),initialGeneratedAt:null,returnedIssue:at(-1),returnedGeneratedAt:new Date(later).toISOString(),recovered:true});
+ assert.deepEqual(r.revalidation,{source:gridURL(p)+'?units=us',reason:'rollback',initialIssue:at(-2),initialGeneratedAt:null,initialReadAt:new Date(later).toISOString(),returnedIssue:at(-1),returnedGeneratedAt:new Date(later).toISOString(),readAt:new Date(later).toISOString(),recovered:true});
  assert.equal(r.forecastReadSource,gridURL(p)+'?units=us');
  assert.equal(r.priorForecast,undefined);
 });
@@ -196,6 +196,9 @@ test('matching exact future narrative periods survive a stale rolling first wind
  const result=await fetchMountainForecasts(read(canonical,alternate),db,later+1000),r=result.reports[0];
  assert.equal(r.forecastRead,'older-generation-returned');assert.equal(r.unavailable,true);assert.equal(r.periods,undefined);assert.equal(r.issuedAt,undefined);
  assert.equal(r.partialForecast.state,'matched-future-periods-only');assert.deepEqual(r.partialForecast.periods.map(p=>p.name),['Friday','Friday Night']);assert.equal(r.partialForecast.issuedAt,r.priorForecast.issuedAt);assert.equal(r.partialForecast.gridElevationFt,8802);assert.equal(r.partialForecast.reads.length,2);assert.equal(r.partialForecast.savedActivePeriods,3);
+ assert.equal(r.forecastReadSource,gridURL(p));assert.equal(r.partialForecast.basis,'saved-issue');assert.equal(r.partialForecast.readSource,r.forecastReadSource);
+ assert.equal(r.partialForecast.savedSourceReadAt,r.priorForecast.sourceReadAt);assert.equal(r.partialForecast.savedSource,r.priorForecast.readSource);
+ assert.equal(r.partialForecast.reads.find(x=>x.source===r.forecastReadSource).readAt,r.sourceReadAt);
  const {pushSnapshot}=await import('../worker/push.js');assert.equal(pushSnapshot({kind:'forecast',area:'kirkwood'},{'mountain-forecast':result},later+1000),null);
  const h=page({now:new Date(later+1000).toISOString()});await h.settle();h.run('renderOutlook('+JSON.stringify(result)+')');const html=h.elements.get('resortOutlook').innerHTML;
  assert.match(html,/Kirkwood<\/strong> · 2 matching future periods · near-term unverified/);assert.match(html,/2 matching future forecast periods/);assert.match(html,/Near-term forecast unverified/);assert.match(html,/not a complete current forecast or a travel recommendation/i);assert.match(html,/8,802 ft NWS forecast elevation/);assert.match(html,/Source and generation times/);
@@ -450,4 +453,34 @@ test('a bounded revalidation may return a newly generated valid source but canno
  wall=t+1000;const laterDB=database();await fetchMountainForecasts(async url=>url===u?structuredClone(saved):reader(url),laterDB,t);
  const rejected=(await fetchMountainForecasts(async url=>{if(url===u){await new Promise(r=>setImmediate(r));wall=t+2000;return structuredClone(first)}if(url===alt){wall=t+7000;throw Error('Source returned 503')}return reader(url)},laterDB,t+1000,()=>wall)).reports[0];
  assert.equal(rejected.unavailable,true);assert.equal(rejected.periods,undefined);assert.equal(rejected.sourceReadAt,new Date(t+2000).toISOString());assert.equal(rejected.checkedAt,new Date(t+7000).toISOString());assert.equal(rejected.priorForecast.generatedAt,saved.properties.generatedAt);
+});
+
+test('saved alternate reference and rejected canonical receipt retain separate sources and exact clocks',async()=>{
+ const p=points[0],db=database(),t=now+hour,canonical=gridURL(p),alt=canonical+'?units=us';
+ const make=(gen,start)=>{const f=grid(p);f.properties.generatedAt=gen;const first=f.properties.periods[0];first.startTime=start;first.endTime=at(6);f.properties.periods.push({...first,name:'Friday',startTime:at(6),endTime:at(18)});return f};
+ const older=make(at(.1),at(-.5)),saved=make(at(.9),at(.5)),second=make(at(.2),at(-.5));
+ const run=(a,b,time)=>fetchMountainForecasts(async u=>u===canonical?a:u===alt?b:reader(u),db,time);
+ assert.equal((await run(older,saved,t)).reports[0].forecastReadSource,alt);
+ const app=await run(older,second,t+1000),r=app.reports[0];
+ assert.equal(r.forecastRead,'older-generation-returned');assert.equal(r.forecastReadSource,canonical);
+ assert.equal(r.priorForecast.readSource,alt);assert.equal(r.partialForecast.readSource,canonical);assert.equal(r.partialForecast.savedSource,alt);
+ assert.equal(r.sourceReadAt,new Date(t+1000).toISOString());assert.equal(r.partialForecast.savedSourceReadAt,new Date(t).toISOString());
+ assert.equal(r.revalidation.initialReadAt,r.sourceReadAt);assert.equal(r.revalidation.readAt,r.sourceReadAt);
+ const {compareNarrative,checkLiveNarrativeAgreement}=await import('../scripts/live-narrative-agreement.mjs');
+ assert.equal(compareNarrative('kirkwood',r,older,app.retrievedAt,canonical,app.retrievedAt).state,'matched-future-subset');
+ const h=page({now:app.retrievedAt});await h.settle();
+ const links=h.run('pointForecastSources('+JSON.stringify(r)+')');
+ assert.ok(links.includes('href="'+canonical+'"'));assert.match(links,/NWS response checked \(live link\)/);assert.doesNotMatch(links,/units=us|Exact issued/);
+ const details=h.run('pointForecastPartialMarkup('+JSON.stringify(r)+')');
+ assert.ok(details.includes('href="'+alt+'" target="_blank" rel="noopener">Saved reference source (live link)'));
+ assert.ok(details.includes('href="'+canonical+'" target="_blank" rel="noopener">Selected response (live link)'));
+ for(const mutate of [x=>x.partialForecast.readSource=alt,x=>x.partialForecast.savedSource=canonical,x=>x.partialForecast.savedSourceReadAt=x.checkedAt,x=>x.partialForecast.reads[0].readAt=new Date(t).toISOString()]){
+  const invalid=structuredClone(r);mutate(invalid);
+  assert.notEqual(compareNarrative('kirkwood',invalid,older,app.retrievedAt,canonical,app.retrievedAt).state,'matched-future-subset');
+  assert.equal(h.run('pointForecastPartialMarkup('+JSON.stringify(invalid)+')'),'');
+ }
+ const checked=await checkLiveNarrativeAgreement(async url=>url.endsWith('/api/version')?Response.json({build:'0123456789ab'}):url.endsWith('/api/mountain-forecast')?Response.json(app):url===canonical?Response.json(older):url===alt?Response.json(second):new Response(null,{status:503}),()=>t+1000);
+ const audit=checked.rows[0];
+ assert.equal(audit.selectedSource,canonical);assert.equal(audit.appReadSource,canonical);assert.equal(audit.appBasisSource,alt);assert.equal(audit.appBasisReadAt,r.priorForecast.sourceReadAt);assert.equal(audit.appBasis,'saved-issue');
+ assert.equal(audit.futureSubsetAgreement,true);assert.equal(audit.fullAgreement,false);
 });

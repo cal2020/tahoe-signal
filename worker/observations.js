@@ -186,7 +186,7 @@ function narrativeFutureAgreement(prior,reads,s,now,{twoPresentations=false,read
  }));
  if(!matched.length)return null;
  return {state:'matched-future-periods-only',issuedAt:prior.issuedAt,grid:[s.office,s.x,s.y],gridElevationFt:prior.gridElevationFt,
-  checkedAt:new Date(now).toISOString(),...(twoPresentations?{basis:'two-presentations',readSource,referenceGenerationAt:prior.generatedAt,referenceActivePeriods:all[0].length}:{savedGenerationAt:prior.generatedAt,savedActivePeriods:all[0].length}),
+  checkedAt:new Date(now).toISOString(),...(twoPresentations?{basis:'two-presentations',readSource,referenceGenerationAt:prior.generatedAt,referenceActivePeriods:all[0].length}:{basis:'saved-issue',readSource,savedGenerationAt:prior.generatedAt,savedSource:prior.readSource||prior.source,savedSourceReadAt:prior.sourceReadAt||prior.savedAt,savedAt:prior.savedAt,savedActivePeriods:all[0].length}),
   reads:reads.map(({source,feature,receivedAt=now})=>({source,generatedAt:feature.properties.generatedAt,readAt:new Date(receivedAt).toISOString()})),periods:matched};
 }
 const narrativeHeight=e=>e?.unitCode==='wmoUnit:m'&&Number.isFinite(e.value)&&e.value>0?Math.round(e.value/0.3048):e?.unitCode==='wmoUnit:ft'&&Number.isFinite(e.value)&&e.value>0?Math.round(e.value):null;
@@ -266,13 +266,13 @@ export async function fetchMountainForecasts(fetchJSON,db=null,requestedAt,recei
   const rollback=prior&&(firstIssue<priorIssue||firstIssue===priorIssue&&Number.isFinite(priorGenerated)&&(!Number.isFinite(firstGenerated)||firstGenerated<priorGenerated)&&!equivalentPrior(first));
   if(deniedStatus===null&&(transportMissing||exactFeature(feature)&&(rollback||rolling))){
    const reason=transportMissing?'transport':rollback?'rollback':'rolling-generation';
-   const revalidation={source:alternateSource,reason,initialIssue:first?.updateTime??null,initialGeneratedAt:first?.generatedAt??null};
+   const revalidation={source:alternateSource,reason,initialIssue:first?.updateTime??null,initialGeneratedAt:first?.generatedAt??null,initialReadAt:new Date(firstReceivedAt).toISOString()};
    try{
     const candidate=await fetchJSON(alternateSource,true),p=candidate?.properties;
     alternateReceivedAt=received();now=alternateReceivedAt;checkedAt=report.checkedAt=new Date(now).toISOString();
     if(exactFeature(candidate,alternateReceivedAt)&&hasExactCell(candidate))alternateFeature=candidate;
     const issue=Date.parse(p?.updateTime),generated=narrativeGeneration(p,now);
-    revalidation.returnedIssue=p?.updateTime??null;revalidation.returnedGeneratedAt=p?.generatedAt??null;
+    revalidation.returnedIssue=p?.updateTime??null;revalidation.returnedGeneratedAt=p?.generatedAt??null;revalidation.readAt=new Date(alternateReceivedAt).toISOString();
     const nonregress=!prior||issue>priorIssue||issue===priorIssue&&(!Number.isFinite(priorGenerated)||Number.isFinite(generated)&&generated>=priorGenerated||equivalentPrior(p));
     const improves=transportMissing||issue>firstIssue||issue===firstIssue&&Number.isFinite(generated)&&(!Number.isFinite(firstGenerated)||generated>firstGenerated);
     if(exactFeature(candidate)&&hasExactCell(candidate)&&narrativeHeight(p.elevation)>0&&verifiedNarrativePeriods(p.periods,now).length>0&&(p.generatedAt==null||Number.isFinite(generated))&&nonregress&&improves){
@@ -283,6 +283,7 @@ export async function fetchMountainForecasts(fetchJSON,db=null,requestedAt,recei
   }
   if(transportMissing)return {...report,unavailable:true,forecastRead:'transport-unavailable',transportFailure:initialFailure,...(prior?{priorForecast:prior}:{})};
   report.sourceReadAt=new Date(selectedReceivedAt).toISOString();
+  report.forecastReadSource=readSource;
   const f=feature?.properties,issue=narrativeClock(f?.updateTime),e=f?.elevation;
   if(!f||!Array.isArray(f.periods)||!Number.isFinite(issue)||issue>now+300000||['gridId','gridX','gridY'].some((k,i)=>f[k]!=null&&f[k]!==[s.office,s.x,s.y][i]))return {...report,unavailable:true,forecastRead:'grid-unverified'};
   // NWS periodic forecast polygon, when present, must be for this cell.
@@ -306,6 +307,7 @@ export async function fetchMountainForecasts(fetchJSON,db=null,requestedAt,recei
    verifiedNarrativePeriods(first.periods,now).length>0&&verifiedNarrativePeriods(competing.periods,now).length>0;
   const pairConflict=pairClockVerified&&(narrativeHeight(first.elevation)!==narrativeHeight(competing.elevation)||!equivalentNarrativePeriods(first.periods,competing.periods,now));
   if(pairConflict){
+   report.sourceReadAt=new Date(firstReceivedAt).toISOString();
    const generationConflict={issue:first.updateTime,generatedAt:first.generatedAt,checkedAt,sources:[forecastSource,alternateSource]};
    const older=prior&&(firstIssue<priorIssue||firstIssue===priorIssue&&Number.isFinite(priorGenerated)&&firstGenerated<priorGenerated);
    if(older)return {...report,unavailable:true,forecastRead:priorIssue>firstIssue?'older-issue-returned':'older-generation-returned',forecastReadSource:forecastSource,returnedIssue:first.updateTime,returnedGeneratedAt:first.generatedAt,generationConflict,priorForecast:prior};
@@ -343,7 +345,7 @@ export async function fetchMountainForecasts(fetchJSON,db=null,requestedAt,recei
    // A second exact representation of the same issue is competing evidence:
    // do not choose a matching period if it disagrees in the other response.
    if(alternateFeature&&readSource!==alternateSource&&Date.parse(alternateFeature.properties.updateTime)===issue)exactReads.push({source:alternateSource,feature:alternateFeature,receivedAt:alternateReceivedAt});
-   const partial=priorIssue===issue&&Number.isFinite(generated)&&exactReads[0]?.source===readSource?narrativeFutureAgreement(prior,exactReads,s,now):null;
+   const partial=priorIssue===issue&&Number.isFinite(generated)&&exactReads[0]?.source===readSource?narrativeFutureAgreement(prior,exactReads,s,now,{readSource}):null;
    return {...report,unavailable:true,forecastRead:priorIssue>issue?'older-issue-returned':'older-generation-returned',returnedIssue:f.updateTime,...(Number.isFinite(generated)?{returnedGeneratedAt:f.generatedAt}:{}),priorForecast:prior,...(partial?{partialForecast:partial}:{})};
   }
   // A canonical URL alone does not verify that the returned representation
