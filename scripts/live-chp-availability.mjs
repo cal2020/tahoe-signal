@@ -66,9 +66,9 @@ function presentationComparison(xml,center,xmlRoster,mobileBody,mobileRoster){
 const safeReceipt=(v)=>v&&typeof v==='object'?Object.fromEntries(['state','status','reason','httpStatus','transportFailure','timeState','timeReason','checkedAt','responseDate','lastModified','ageSeconds','attempts','accessRefused'].filter(k=>['string','number','boolean'].includes(typeof v[k])).map(k=>[k,typeof v[k]==='string'?v[k].slice(0,160):v[k]])):null;
 // This audit uses Python's separate XML/HTML parsers, not the production
 // QuickMap parser. Only bounded identifier counts leave the process.
-export function independentQuickMapInventory(body){
+export function independentQuickMapInventory(body,dispatchBody=null){
  if(typeof body!=='string'||Buffer.byteLength(body)>3000000)return null;
- const result=spawnSync('python3',[fileURLToPath(new URL('./quickmap-inventory.py',import.meta.url))],{input:body,encoding:'utf8',timeout:5000,maxBuffer:4096});
+ const result=spawnSync('python3',[fileURLToPath(new URL('./quickmap-inventory.py',import.meta.url))],{input:body+(typeof dispatchBody==='string'&&Buffer.byteLength(dispatchBody)<=3000000?'\0'+dispatchBody:''),encoding:'utf8',timeout:5000,maxBuffer:4096});
  if(result.status!==0||result.error)return null;
  try{
   const x=JSON.parse(result.stdout),n=v=>Number.isSafeInteger(v)&&v>=0&&v<=5000;
@@ -130,7 +130,7 @@ export async function checkChpAvailability({fetcher=fetch,clock=Date.now,origin=
   if(denied||refused(app.quickMapCheck.httpStatus)||app.quickMapCheck.accessRefused===true)map={state:'paused-after-refusal'};
   else {
    const q=await read(quickMap,'application/vnd.google-earth.kml+xml, application/xml');map=q.receipt;
-   if(map.state==='current')inventory=independentQuickMapInventory(q.body);
+   if(map.state==='current')inventory=independentQuickMapInventory(q.body,x.receipt.state==='current'?x.body:null);
   }
  }
  const finished=clock(),appFresh=Number.isFinite(retrieved)&&retrieved<=finished&&finished-retrieved<=600000;

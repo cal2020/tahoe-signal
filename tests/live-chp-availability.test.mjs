@@ -114,3 +114,18 @@ test('QuickMap independent audit withholds missing clocks or explicit refusal an
  const noClock=await run({application:qmApplication({lastModified:null}),quickMapBody:qmDoc(...qIds),quickMapHeaders:qmHeaders});
  assert.equal(noClock.result.quickMapInventory.state,'unverified');
 });
+
+
+test('separate independent XML and HTML parser accepts OCFSP and requires exact fresh roster evidence for unknown FSP',async()=>{
+ const id='270101ZZFSP0001',oc='270101OCFSP0001',log='<Log ID="'+id+'"><IncidentDetail>PRIVATE NOTES</IncidentDetail></Log>';
+ const roster=(body=log,c='ZZCC')=>xml.replace('</Center>','<Dispatch ID="'+c+'">'+body+'</Dispatch></Center>');
+ const k=qmDoc(id,oc);
+ assert.equal(independentQuickMapInventory(k,roster()).completeIdentityInventory,true);
+ assert.equal(independentQuickMapInventory(k.replace('CHP Incident '+id,'CHP Incident '+id+' CHP Incident 270101ZZFSP0002'),roster()).invalid,1);
+ for(const bad of [null,roster(log,'OCCC'),roster(log+log),roster('<!--'+log+'-->'),roster().replace('</Log>',''),roster().replace(id,'270101ZZFSP0002')])assert.equal(independentQuickMapInventory(k,bad).invalid,1);
+ const fresh=await run({application:qmApplication(),source:roster(),quickMapBody:k,quickMapHeaders:qmHeaders});
+ assert.equal(fresh.result.quickMapInventory.state,'same-issue-identifier-counts-match');
+ assert.doesNotMatch(JSON.stringify(fresh.result),/270101ZZFSP0001|270101OCFSP0001|PRIVATE NOTES/);
+ const stale=await run({application:qmApplication(),source:roster(),sourceHeaders:{Date:new Date(at-901000).toUTCString()},quickMapBody:k,quickMapHeaders:qmHeaders});
+ assert.equal(stale.result.quickMapInventory.state,'independent-identity-inventory-incomplete');
+});
