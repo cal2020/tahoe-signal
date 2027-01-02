@@ -10806,6 +10806,11 @@ function returnWeatherReceipt(row){
  return '<small style="display:block">'+esc('Scheduled check '+dateTime(row.checkedAt)+' · '+state+counts+delta+warnings)+'</small>';
 }
 function corridorGridReadNote(p){
+ const peer=p?.officePeerLag;
+ if(peer){
+  const msg=peer.state==='recovered'?'Exact hourly and grid products recovered on recheck.':'Older exact corridor products; freshness unresolved. Current hourly and quantitative forecasts withheld.';
+  return '<small style="display:block">'+esc(msg+' Initial hourly/grid issues '+dateTime(peer.initialHourlyIssue)+' / '+dateTime(peer.initialGridIssue)+' · peer cell '+peer.peerGrid+' issued '+dateTime(peer.peerHourlyIssue)+' / '+dateTime(peer.peerGridIssue)+' · no peer values substituted.')+'</small>';
+ }
  const r=p?.gridRepresentationCheck;if(!r)return '';
  const message=r.state==='recovered'?'Newer exact grid recovered via JSON-LD. Hourly and grid issue times remain separate.':r.state==='same-issue-grid-conflict'?'Official grid values disagree at the same issue time. Gust, snow level and exact precipitation unverified.':'Raw grid remains materially older than hourly forecast. Gust, snow level and exact precipitation withheld.';
  return '<small style="display:block">'+esc(message)+'</small>';
