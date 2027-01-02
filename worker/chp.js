@@ -225,6 +225,66 @@ export function parseChpDispatch(xml,now=Date.now()){
 // QuickMap republishes CHP records. The third presentation is useful for
 // identity/listing reconciliation, not independent verification of a crash.
 // Read only the public ticket header, not its narrative or dispatch details.
+// A QuickMap marker is a republished CHP listing, not a dispatch confirmation.
+// Publish an unmatched header only with an explicit monitored primary road,
+// compatible direction and a named reference location backed by the source's
+// own point. The reference coordinates are the same fixed trip/weather and
+// snow-station references used elsewhere in Ridgepop; proximity selects a
+// broad report group, not a lane, milepost, route or measured condition.
+// Unnamed roads, coordinates alone and ambiguous/cross-road markers stay private.
+const qmPlaces=[
+ ['80','mountain',['TKCC','SACC'],['EB','WB'],[
+  ['Colfax',39.1007,-120.9533],['Donner Summit',39.339,-120.3477],['Donner Pass',39.339,-120.3477],['Truckee',39.3279,-120.1833]]],
+ ['80','return',['GGCC','SACC'],['EB','WB'],[
+  ['Vallejo',38.1041,-122.2566],['Fairfield',38.2494,-122.04],['Vacaville',38.3566,-121.9877],['Davis',38.5449,-121.7405],['West Sacramento',38.5805,-121.5302],['Sacramento',38.5816,-121.4944],['Roseville',38.7521,-121.288],['Auburn',38.8966,-121.0769]]],
+ ['50','mountain',['TKCC','SACC'],['EB','WB'],[
+  ['Placerville',38.7296,-120.7985],['Kyburz',38.7749,-120.2977],['Echo Summit',38.8132,-120.0299],['Meyers',38.8535,-120.0124],['South Lake Tahoe',38.9399,-119.9772]]],
+ ['50','return',['SACC'],['EB','WB'],[
+  ['West Sacramento',38.5805,-121.5302],['Sacramento',38.5816,-121.4944]]],
+ ['89','mountain',['TKCC','SACC'],['NB','SB'],[
+  ['Truckee',39.3279,-120.1833],['Olympic Valley',39.20212,-120.20086],['Tahoe City',39.1677,-120.1452],['Emerald Bay',38.9541,-120.1104],['South Lake Tahoe',38.9399,-119.9772]]],
+ ['267','mountain',['TKCC','SACC'],['NB','SB'],[
+  ['Truckee',39.3279,-120.1833],['Kings Beach',39.2377,-120.0266]]],
+ ['28','mountain',['TKCC','SACC'],['EB','WB'],[
+  ['Tahoe City',39.1677,-120.1452],['Kings Beach',39.2377,-120.0266]]],
+ ['88','mountain',['STCC','TKCC'],['EB','WB'],[
+  ['Carson Pass',38.69,-120.00],['Kirkwood',38.685,-120.065]]]
+];
+function qmMarkerPoint(body){
+ // Ignore icon, description text and other geometries. A single Point is
+ // required; this geolocation is never returned as a traffic/camera point.
+ const geometry=body.replace(/<description>[\s\S]*?<\/description>/gi,'');
+ if((geometry.match(/<Point\b/gi)||[]).length!==1||(geometry.match(/<coordinates\b/gi)||[]).length!==1)return null;
+ const points=[...geometry.matchAll(/<Point\b[^>]*>\s*<coordinates>\s*(-?\d+(?:\.\d+)?),\s*(-?\d+(?:\.\d+)?)(?:,\s*-?\d+(?:\.\d+)?)?\s*<\/coordinates>\s*<\/Point>/gi)];
+ if(points.length!==1)return null;
+ const lon=Number(points[0][1]),lat=Number(points[0][2]);
+ return lat>=38.05&&lat<=39.65&&lon>=-122.30&&lon<=-119.95?{lat,lon}:null;
+}
+function qmCandidateScope(row){
+ if(!row?.markerPoint||!row.road||row.direction==='unknown'||/\b(?:Carquinez|Crockett|Richmond|Oakland|Berkeley|Sierraville|Sattley|Graeagle|Loyalton|Markleeville|Monitor Pass)\b/i.test(row.location))return null;
+ const center=row.id.slice(6,8)+'CC';
+ const choices=qmPlaces.filter(([road,scope,centers,dirs,places])=>road===row.road&&centers.includes(center)&&dirs.includes(row.direction)&&places.some(([name,lat,lon])=>{
+  if(!new RegExp('\\b'+name+'\\b','i').test(row.location))return false;
+  // Conservative small proximity gate; never assign a point to a detailed
+  // segment by nearest neighbor. There must also be the exact published name.
+  const dx=(row.markerPoint.lon-lon)*87,dy=(row.markerPoint.lat-lat)*111;
+  return Math.hypot(dx,dy)<=12;
+ }));
+ return choices.length===1?{center,scope:choices[0][1]}:null;
+}
+export function scopedQuickMapCandidates(rows,check,current=[],ticketInventory=new Map(),disputed=new Set(),now=Date.now()){
+ if(!(rows instanceof Map)||check?.timeState!=='checked'||!['complete','partial'].includes(check.state))return [];
+ const at=Date.parse(check.checkedAt);
+ if(!Number.isFinite(at)||at>now+60000||now-at>900000)return [];
+ const known=new Set(current.map(i=>i.id)),out=[];
+ for(const row of rows.values()){
+  if(!row||known.has(row.id)||ticketInventory.has(row.id)||disputed.has(row.id))continue;
+  const reported=Date.parse(row.reportedAt),scope=qmCandidateScope(row);
+  if(!scope||!Number.isFinite(reported)||reported>at+60000||at-reported>86400000)continue;
+  out.push({id:row.id,...scope,road:row.road,direction:row.direction,location:row.location,type:row.type,reportedAt:row.reportedAt,checkedAt:check.checkedAt,sourceUrl:CHP_QUICKMAP,kind:'republished-map-only'});
+ }
+ return out.sort((a,b)=>b.reportedAt.localeCompare(a.reportedAt)||a.id.localeCompare(b.id)).slice(0,50);
+}
 export function parseQuickMapIncidents(kml,now=Date.now()){
  const rows=new Map();let malformed=0;
  if(typeof kml!=='string'||kml.length>3000000||!/<kml\b[^>]*>[\s\S]*<\/kml>\s*$/i.test(kml)||!/<name>CHP Incidents<\/name>/i.test(kml)||/<!DOCTYPE|<!ENTITY/i.test(kml))return {status:'unverified',rows};
@@ -243,11 +303,11 @@ export function parseQuickMapIncidents(kml,now=Date.now()){
   const reportedAt=dispatchTime(header?.[1]),location=chpText(header?.[2]||'');
   if(!id||!type||type.length>100||!reportedAt||Date.parse(reportedAt)>now+300000||!location||location.length>200){malformed++;continue}
   if(rows.has(id)){rows.set(id,null);malformed++;continue}
-  rows.set(id,{id,type,reportedAt,location,...chpRoute(location)});
+  rows.set(id,{id,type,reportedAt,location,...chpRoute(location),markerPoint:qmMarkerPoint(body)});
  }
  return {status:!places.length?'unverified':malformed?'partial':'complete',rows,listed:places.length,rejected:places.length-[...rows.values()].filter(Boolean).length};
 }
-async function readQuickMapIncidents(fetcher,now){
+export async function readQuickMapIncidents(fetcher,now){
  const base={sourceUrl:CHP_QUICKMAP,checkedAt:new Date(now).toISOString(),state:'unavailable'};
  try{
   const r=await fetcher(CHP_QUICKMAP,{headers:{Accept:'application/vnd.google-earth.kml+xml, application/xml','Cache-Control':'no-cache'},signal:AbortSignal.timeout(5500)});
@@ -376,7 +436,7 @@ export function reconcileChpHistory(current,prior,now=Date.now()){
   known.delete(id);
  }
  const priorIncidents=[...known.values()].filter(i=>!currentIds.has(i.id)).map(i=>({...i,unverified:true})).sort((a,b)=>b.lastSeenAt.localeCompare(a.lastSeenAt));
- return {snapshot:{...publicCurrent,priorIncidents},history:[...known.values()].slice(-150)};
+ return {snapshot:{...publicCurrent,quickMapCandidates:(publicCurrent.quickMapCandidates||[]).filter(i=>!known.has(i.id)),priorIncidents},history:[...known.values()].slice(-150)};
 }
 export async function fetchChpIncidents(fetcher=fetch,now=Date.now(),withDetails=false,allowFallback=false,{dispatchFirst=false,reconcileSources=false}={}){
  const retrievedAt=new Date(now).toISOString();
@@ -465,6 +525,13 @@ export async function fetchChpIncidents(fetcher=fetch,now=Date.now(),withDetails
   addChpDetails(incidents,dispatchRead?.xml,+now);
  }
  const quickMap=quickMapPromise?await quickMapPromise:null;
+ const quickMapCandidates=scopedQuickMapCandidates(quickMap?.rows,quickMap?.check,incidents,dispatchTicketInventory,disputedIds,+now);
+ // A map-only positive listing makes the corresponding center incomplete,
+ // even when a primary listing succeeded. No new alert event or full coverage.
+ for(const c of coverage){
+  const count=quickMapCandidates.filter(i=>i.center===c.center).length;
+  if(count){c.quickMapOnlyCount=count;if(c.status==='ok'){c.status='partial';c.reason='Additional scoped QuickMap listing not verified by dispatch';}}
+ }
  if(reconcileSources){
   attachTicketSources(incidents,groups.filter(g=>g.sourceMode!=='dispatch XML'),dispatch,quickMap,retrievedAt);
   for(const c of coverage){
@@ -478,5 +545,5 @@ export async function fetchChpIncidents(fetcher=fetch,now=Date.now(),withDetails
    }
   }
  }
- return {retrievedAt,incidents,coverage,...(reconcileSources?{dispatchTicketInventory}:{}),dispatchCheck:dispatchRead?.check||null,...(quickMap?{quickMapCheck:quickMap.check,quickMapInventory:quickMap.rows}:{}),partial:coverage.some(c=>c.status!=='ok'),unavailable:coverage.every(c=>c.status==='unknown')};
+ return {retrievedAt,incidents,coverage,...(reconcileSources?{dispatchTicketInventory}:{}),dispatchCheck:dispatchRead?.check||null,...(quickMap?{quickMapCheck:quickMap.check,quickMapInventory:quickMap.rows,quickMapCandidates}:{}),partial:coverage.some(c=>c.status!=='ok'),unavailable:coverage.every(c=>c.status==='unknown')};
 }
