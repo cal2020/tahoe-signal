@@ -41,7 +41,7 @@ const stormRouteCorridors=[
  ['50','valley','east','west',['Sacramento','Placerville'],[44]],
  ['50','south','east','west',['Placerville','Kyburz','Echo Summit','Meyers','South Lake Tahoe'],[39,25,12,15]],
  ['50','carson','east','west',['South Lake Tahoe','Spooner Junction','Carson City'],[23,20],'US-50'],
- ['28','lake28','east','west',['Kings Beach','Crystal Bay'],[5]],
+ ['28','lake28','east','west',['Kings Beach','Crystal Bay'],[5],'SR-28'],
  ['nv','NV-28','east','west',['Crystal Bay','Incline Village'],[9],'SR-28'],
  ['nv','NV-28','south','north',['Incline Village','Spooner Junction'],[22],'SR-28'],
  ['nv','I-580','south','north',['Reno','South Reno','Washoe Valley','Carson City'],[13,13,18],'I-580'],
@@ -231,6 +231,67 @@ function stormClosureContext(route,travel,feed,now){
  }
  return {applicable:true,complete,districts,matches};
 }
+// Nevada road-event coverage is independent of California lane work and
+// of the current restrictions feed. The shared monitor receipt carries its
+// own event-list clock; an unavailable 511 source cannot certify a window.
+function stormNevadaRouteLegs(route,travel){
+ const roads=new Map(),names=route?.names||[],fractions=route?.fractions||[];
+ if(!['east','west'].includes(travel))return roads;
+ for(const l of route?.legs||[]){
+  const nv=l[4]?.nv||(l[0]==='nv'?{'NV-28':'SR-28'}[l[1]]||l[1]:null)||(
+   route.nv&&stormRouteCorridors.some(c=>c[0]===l[0]&&c[1]===l[1]&&c[6]===route.nv)?route.nv:null);
+  if(!nv)continue;
+  if(!roads.has(nv))roads.set(nv,{dirs:new Set(),ranges:[]});
+  const r=roads.get(nv),dir=l[travel==='east'?2:3];r.dirs.add(dir);
+  for(const c of stormRouteCorridors.filter(c=>c[6]===nv&&c[0]===l[0]&&c[1]===l[1])){
+   for(let i=0;i<names.length-1;i++){
+    const a=c[4].indexOf(names[i]),b=c[4].indexOf(names[i+1]);
+    if(a<0||b<0||a===b||(travel==='east'?a<b:b<a)!==(dir===c[2]))continue;
+    const f=travel==='east'?fractions[i]:1-fractions[i],g=travel==='east'?fractions[i+1]:1-fractions[i+1];
+    if(Number.isFinite(f)&&Number.isFinite(g))r.ranges.push(f,g);
+   }
+  }
+ }
+ if(route?.nv&&!roads.has(route.nv))roads.set(route.nv,{dirs:new Set([travel]),ranges:[]});
+ return roads;
+}
+function stormCombinedClosureContext(route,travel,caFeed,nvFeed,now){
+ const ca=stormClosureContext(route,travel,caFeed,now),legs=stormNevadaRouteLegs(route,travel);
+ if(!legs.size)return ca;
+ const fresh=(t,min)=>Number.isFinite(Date.parse(t))&&Date.parse(t)<=now&&now-Date.parse(t)<=min*stormMinute;
+ const direction=v=>{
+  const d=String(v||'').trim().toLowerCase();
+  if(/^(?:north\s*[/&]\s*south|south\s*[/&]\s*north|east\s*[/&]\s*west|west\s*[/&]\s*east|both directions)$/.test(d))return 'both';
+  return ({e:'east',eb:'east',east:'east',eastbound:'east',w:'west',wb:'west',west:'west',westbound:'west',n:'north',nb:'north',north:'north',northbound:'north',s:'south',sb:'south',south:'south',southbound:'south',both:'both'})[d]||'unknown';
+ };
+ const receipt=nvFeed?.source==='https://www.nvroads.com/list/events/traffic'&&fresh(nvFeed.retrievedAt,15);
+ const nevada=[],matches=[...ca.matches];
+ const validEvent=(i,road)=>!!i&&i.route===road&&/^\d+$/.test(String(i.id))&&typeof i.location==='string'&&!!i.location.trim()&&/^https:\/\/www\.nvroads\.com\/map#(?:Incidents|Closures|Construction|Roadwork|SpecialEvents|RoadConditions)-\d+$/.test(i.source||'')&&i.source.endsWith('-'+i.id);
+ const opposite={east:'west',west:'east',north:'south',south:'north'};
+ for(const [road,leg] of legs){
+  const groups=Array.isArray(nvFeed?.groups)?nvFeed.groups.filter(g=>g?.route===road):[],g=groups.length===1?groups[0]:null;
+  const current=!!(receipt&&g?.complete===true&&fresh(g.incidentsAt,15)&&Array.isArray(g.events)&&g.events.every(i=>validEvent(i,road)));
+  nevada.push({road,current,checkedAt:g?.incidentsAt||null});
+  const seen=new Map();
+  for(const i of Array.isArray(g?.events)?g.events:[])if(i?.source)seen.set(i.source,(seen.get(i.source)||0)+1);
+  for(const i of Array.isArray(g?.events)?g.events:[]){
+   if(!validEvent(i,road))continue;
+   // A definite opposite direction may be excluded, but a different axis
+   // on a curved highway is uncertain. Do not invent a precise crossing.
+   const d=direction(i.direction);
+   if(d!=='both'&&leg.dirs.size===1&&leg.dirs.has(opposite[d]))continue;
+   const start=Date.parse(i.starts),end=Date.parse(i.ends);
+   const validDates=(!i.starts||Number.isFinite(start))&&(!i.ends||Number.isFinite(end))&&(!Number.isFinite(start)||!Number.isFinite(end)||end>start);
+   const knownDirection=d==='both'||leg.dirs.has(d);
+   const qualified=current&&seen.get(i.source)===1&&!i.previous&&!i.stale&&!i.disputed&&knownDirection&&validDates&&fresh(i.observedAt,30)&&(!i.scheduled||start>now)&&(!Number.isFinite(end)||end>now);
+   const status=!qualified?'unverified':start>now?'planned':'active';
+   const range=leg.ranges.length?[Math.min(...leg.ranges),Math.max(...leg.ranges)]:[0,1];
+   matches.push({provider:'Nevada 511',source:i.source,id:i.id,road,direction:i.direction,from:i.location,to:i.location,recordedAt:i.observedAt,scheduledStart:i.starts,scheduledEnd:i.ends,indefinite:!Number.isFinite(end),status,mapped:false,range});
+  }
+ }
+ return {applicable:true,complete:ca.complete&&nevada.every(g=>g.current),districts:ca.districts,nevada,matches};
+}
+
 function stormClosureScreen(context,departure,duration){
  if(!context)return undefined; // pure weather-only fixtures
  if(!context.applicable)return {state:'not-applicable',withhold:false,items:[],districts:[]};
@@ -246,7 +307,7 @@ function stormClosureScreen(context,departure,duration){
   return {...r,etaStart,etaEnd,earliest,latest,state};
  });
  const blocked=items.some(r=>r.state==='active'||r.state==='intersects'),uncertain=!context.complete||items.some(r=>r.state==='unverified'||r.state==='after-estimated-end');
- return {state:blocked?'conflict':uncertain?'unverified':'screened',withhold:blocked||uncertain,items,districts:context.districts};
+ return {state:blocked?'conflict':uncertain?'unverified':'screened',withhold:blocked||uncertain,items,districts:context.districts,...(context.nevada?{nevada:context.nevada}:{})};
 }
 
 function stormRouteScreen(route,points,departure,duration,direction,now=Date.now(),closureContext=null){
@@ -380,7 +441,7 @@ function stormWindowEligible(s,horizon){
  return !!s&&!s.closureScreen?.withhold&&!s.weatherUnknown&&!s.alertsUnknown&&!s.warningCount&&!s.hazardCount&&['lower','wet'].includes(s.state)&&
   !s.totals.snow&&!s.totals.mixed&&['before','after-wintry','no-onset','not-applicable'].includes(s.passTiming.kind)&&(!s.passTimings||s.passTimings.every(p=>['before','after-wintry','no-onset'].includes(p.kind)))&&(horizon<24||s.daylight===true);
 }
-export {stormRoadsVerified,stormWindowEligible,stormClosureContext,stormClosureScreen};
+export {stormRoadsVerified,stormWindowEligible,stormClosureContext,stormCombinedClosureContext,stormClosureScreen,stormNevadaRouteLegs};
 // Only complete, low-hazard forecast scenarios may generate an improvement
 // alert. Current restrictions are independently checked; no future road
 // clearance or safe travel claim is inferred from them.
@@ -391,7 +452,7 @@ export function stormTripSnapshot(w,feeds,now){
  if(route.names.some(name=>!points.some(p=>p.name===name)))return null;
  const roadsVerified=stormRoadsVerified(route,w.direction,feeds.roads,now);
  const timedRoute=stormTripTiming(route,feeds['storm-trip'].travelTimes,w.direction,w.duration,now).route;
- const closureContext=stormClosureContext(timedRoute,w.direction,feeds['storm-trip'].laneClosures,now);
+ const closureContext=stormCombinedClosureContext(timedRoute,w.direction,feeds['storm-trip'].laneClosures,feeds['storm-trip'].nevadaClosures,now);
  const scenarios=[],step=(w.horizon>=24?60:30)*stormMinute;
  for(let at=Math.ceil((now+15*stormMinute)/step)*step;at<=Math.min(now+w.horizon*3600000,w.expires);at+=step){
   if(w.horizon>=24&&at+w.duration*stormMinute>now+w.horizon*3600000)break;

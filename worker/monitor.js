@@ -99,6 +99,9 @@ export async function runMonitor(env,fetchRoads,fetchResorts=null,refreshOlder=n
    END AS verified_status FROM road_state s WHERE s.road IN (${roadSlots})`,...MONITORED_ROADS);
   let bulletinSources={};try{bulletinSources=JSON.parse(previousRoads[0]?.bulletin_sources||'{}')}catch{}
   const result=roadResult.value,oldRoads=new Map(previousRoads.map(r=>[r.road,{...r,status:r.verified_status||r.status,checkpointReceipts:bulletinSources[r.road]?.checkpointReceipts}])),writes=[];
+  // The official event-list receipt is independent of restriction availability.
+  // A failed list replaces its current receipt, not the last restriction.
+  if(Object.hasOwn(result,'nevadaClosures'))bulletinSources.__nevadaClosures=result.nevadaClosures;
   let changes=0;const failed=[],comparedRoads=new Set();
   const expected=Array.isArray(result.expectedRoads)?MONITORED_ROADS.filter(id=>result.expectedRoads.includes(id)):[];
   const returned=new Set(result.roads.map(r=>r.id));
@@ -185,7 +188,7 @@ export async function roadSnapshots(env){
   const nvTripCheck=source?.observed===r.observed&&r.status==='report'?source.nvTripCheck:null;
   return {...r,...(nvTripCheck?{nvTripCheck}:{}),...(Array.isArray(source?.checkpointReceipts)?{checkpointReceipts:source.checkpointReceipts}:{})};
  });
- return {available:true,roads,bulletinSources,retrievedAt:new Date().toISOString()};
+ return {available:true,roads,bulletinSources,...(Object.hasOwn(metadata,'__nevadaClosures')?{nevadaClosures:metadata.__nevadaClosures}:{}),retrievedAt:new Date().toISOString()};
 }
 export async function archiveStatus(env,privateAudit=false){
  if(env.BACKGROUND_MONITOR_URL)return (await proxyMonitor(new Request('https://site.internal/api/monitor/status'),env)).json();
