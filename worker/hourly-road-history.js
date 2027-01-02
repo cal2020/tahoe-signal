@@ -50,6 +50,21 @@ function outboundRead(run,road){
  if(!good(v.rows)||!good(v.prior))return null;
  return {...v,at,complete:v.complete===true&&v.truncated===false&&!v.prior.length};
 }
+// A complete eastbound listing can coexist with incomplete westbound coverage.
+// Expose bounded public ticket summaries only, never raw dispatch or unrelated roads.
+export function latestOutboundChpReceipt(run,coverage,now=Date.now()){
+ const start=roadHourTime(run?.started),end=roadHourTime(run?.finished);
+ const empty=road=>({road,checkedAt:null,listingComplete:false,current:[],prior:[],truncated:false});
+ return outboundIds.map(road=>{
+  if(!Number.isFinite(start)||!Number.isFinite(end)||start>end||end>now||!['ok','partial','failed'].includes(run?.status))return empty(road);
+  const v=outboundRead({start,end,outboundChp:{[road]:coverage?.byRoad?.[road]?.eastboundChp}},road);
+  if(!v||v.at>end)return empty(road);
+  const official=line=>line.endsWith(' · https://m.chp.ca.gov/incident.aspx?id='+line.match(outboundLine)[1]);
+  const current=v.rows.filter(official),prior=v.prior.filter(official);
+  const valid=current.length===v.rows.length&&prior.length===v.prior.length;
+  return {road,checkedAt:v.checkedAt,listingComplete:run.status!=='failed'&&v.complete&&valid,current,prior,truncated:!!v.truncated};
+ });
+}
 function outboundComparison(sampled,clean,truncated){
  return outboundIds.map(road=>{
   const captures=sampled.map(r=>outboundRead(r,road));

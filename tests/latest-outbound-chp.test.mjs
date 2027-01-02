@@ -1,0 +1,34 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {database} from './database.mjs';
+import {monitorAPI} from '../worker/monitor.js';
+import {page} from './page-harness.mjs';
+const line='CHP 270101GG1702 · Jan 1, 2027, 6:52 PM PT · EB · I80 E / TRAVIS BLVD OFR · 1125-Traffic Hazard · https://m.chp.ca.gov/incident.aspx?id=270101GG1702';
+const stamp=t=>new Date(t).toISOString();
+test('latest completed directional valley listing survives an incomplete westbound return corridor',async()=>{
+ const DB=database(),now=Date.now(),at=stamp(now-15000),start=stamp(now-20000),finish=stamp(now-10000);
+ const record={checkedAt:at,complete:true,rows:[line],prior:[],truncated:false};
+ const run={changes:0,comparisonComplete:false,unavailableRoads:['return:80'],incomplete:['return:80'],coverage:{byRoad:{'return:80':{chpCovered:false,unverifiedIncidentIds:['270101SA0832'],eastboundChp:record},'return:50':{eastboundChp:{...record,rows:[]}},'private':{eastboundChp:{...record,rows:['private']}}}}};
+ const insert=DB.sql.prepare('INSERT INTO monitor_runs(id,started,finished,status,detail) VALUES(?,?,?,?,?)');
+ insert.run('completed',start,finish,'partial',JSON.stringify(run));
+ insert.run('running',stamp(now-5000),null,'running','private');
+ const data=await (await monitorAPI(new Request('https://example.test/api/monitor/latest'),{DB})).json();
+ assert.equal(data.lastRun.comparisonComplete,false);assert.deepEqual(data.lastRun.gaps,['return:80']);
+ assert.equal(data.lastRun.outboundChp.length,2);assert.equal(data.lastRun.outboundChp[0].listingComplete,true);assert.deepEqual(data.lastRun.outboundChp[0].current,[line]);assert.equal(data.lastRun.outboundChp[1].listingComplete,true);assert.doesNotMatch(JSON.stringify(data.lastRun),/private|270101SA0832/);
+ const ui=page({now:stamp(now)});await ui.settle();
+ ui.run('state.latestError=false;state.latestObserved='+JSON.stringify(data.lastRun.finished)+';state.latestOutboundChp='+JSON.stringify(data.lastRun.outboundChp));
+ let html=ui.run('wxLatestOutboundChp()');assert.match(html,/Latest eastbound valley CHP · 2\/2 listings verified · 1 ticket listed/);assert.match(html,/TRAVIS BLVD/);assert.match(html,/No eastbound tickets listed at that check · lane status unknown/);assert.match(html,/independent of westbound travel coverage/);assert.match(html,/CHP source/);
+ ui.run('state.latestError=true');html=ui.run('wxLatestOutboundChp()');assert.match(html,/Previous or unverified eastbound valley CHP · 0\/2 listings verified/);assert.match(html,/Previously listed · current status unknown/);
+});
+test('malformed or future directional records are not accepted as current, partial listing is explicit',async()=>{
+ const now=Date.now(),run={started:stamp(now-20000),finished:stamp(now-10000),status:'partial'};
+ const {latestOutboundChpReceipt}=await import('../worker/hourly-road-history.js');
+ const record={checkedAt:stamp(now-15000),complete:true,rows:[line],prior:[],truncated:false};
+ const check=record=>latestOutboundChpReceipt(run,{byRoad:{'return:80':{eastboundChp:record}}},now)[0];
+ assert.equal(check({...record,checkedAt:stamp(now-9000)}).checkedAt,null);
+ assert.equal(check({...record,rows:[line,line]}).listingComplete,false);
+ assert.equal(check({...record,rows:[line.replace(' · EB · ',' · WB · ')]}).listingComplete,false);
+ const mixed=check({...record,rows:[line.replace('https://m.chp.ca.gov/incident.aspx?id=270101GG1702','https://example.test/private')]});
+ assert.equal(mixed.listingComplete,false);assert.deepEqual(mixed.current,[]);
+ const prior=check({...record,prior:[line],rows:[]});assert.equal(prior.listingComplete,false);assert.deepEqual(prior.prior,[line]);
+});
