@@ -31,7 +31,12 @@ export async function checkLiveMunicipalAgreement({fetcher=fetch,clock=Date.now,
   const info={kind,appState:layer.status,appReason:layer.reason??null,appListed:layer.listed??null,appInvalid:layer.invalid??null,receipt:sourceRead.receipt,sourceCount:Array.isArray(original?.features)?original.features.length:null,matched:0};
   if(!original||!Array.isArray(original.features)||original.exceededTransferLimit===true||original.features.length>100)return {...info,state:'source-incomplete'};
   const schema=Object.fromEntries((Array.isArray(original.fields)?original.fields:[]).map(f=>[f?.name,f?.type]));
-  if(original.features.length===0?original.objectIdFieldName!=='OBJECTID':schema.OBJECTID!=='esriFieldTypeOID'||['street','description','activeincid'].some(k=>schema[k]!=='esriFieldTypeString')||['starttime','endtime','last_edited_date'].some(k=>schema[k]!=='esriFieldTypeDate'))return {...info,state:'source-schema-unverified'};
+  const typedSchema=schema.OBJECTID==='esriFieldTypeOID'&&['street','description','activeincid'].every(k=>schema[k]==='esriFieldTypeString')&&['starttime','endtime','last_edited_date'].every(k=>schema[k]==='esriFieldTypeDate');
+  // ArcGIS MapServer may omit objectIdFieldName on a zero-result layer
+  // while retaining the complete typed fields. Either exact identifier on
+  // an empty inventory or full typed schema is qualified; a bare [] is not.
+  const sourceSchemaEvidence={typedSchema,explicitObjectId:original.objectIdFieldName==='OBJECTID'};
+  if(!typedSchema&&!(original.features.length===0&&sourceSchemaEvidence.explicitObjectId))return {...info,sourceSchemaEvidence,state:'source-schema-unverified'};
   if(layer.status!=='listed'||layer.invalid!==0||!Array.isArray(layer.notices)||layer.listed!==original.features.length||layer.notices.length!==original.features.length)return {...info,state:'app-incomplete-or-count-mismatch'};
   const ids=original.features.map(f=>f?.attributes?.OBJECTID);
   if(ids.some(id=>!Number.isSafeInteger(id)||id<1)||new Set(ids).size!==ids.length)return {...info,state:'source-identity-unverified'};
@@ -42,7 +47,7 @@ export async function checkLiveMunicipalAgreement({fetcher=fetch,clock=Date.now,
    const records=layer.notices.filter(r=>r?.id===a.OBJECTID),r=records[0],street=safeText(a.street),description=safeText(a.description),startAt=time(a.starttime),endAt=time(a.endtime),editedAt=time(a.last_edited_date);
    if(records.length===1&&street&&description&&startAt&&endAt&&editedAt&&a.starttime<=a.endtime&&a.starttime<=end&&a.endtime>=checked&&a.last_edited_date<=checked&&[null,'Yes','No'].includes(a.activeincid)&&r.street===street&&r.description===description&&r.startAt===startAt&&r.endAt===endAt&&r.editedAt===editedAt&&r.incidentFlag===a.activeincid)matched++;
   }
-  return {...info,matched,state:matched===original.features.length?'matched-source':'field-mismatch'};
+  return {...info,sourceSchemaEvidence,matched,state:matched===original.features.length?'matched-source':'field-mismatch'};
  }));
  const matchedLayers=matches.filter(m=>m.state==='matched-source').length;
  return {...base,status:matchedLayers===3&&app.status==='listed'?'municipal-listing-agreement-verified':'municipal-listing-agreement-incomplete',matchedLayers,totalLayers:3,matches};

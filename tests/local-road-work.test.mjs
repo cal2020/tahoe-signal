@@ -92,3 +92,19 @@ test('independent municipal audit compares all layers even when partial and reta
  const conflict=await checkLiveMunicipalAgreement({reno:true,clock:()=>now,origin:'https://test.invalid',fetcher:async url=>Response.json(url.startsWith('https://test.invalid/')?complete:url.includes('/1/query')?body([row(1,{street:'Different street'})]):body([]))});
  assert.equal(conflict.status,'municipal-listing-agreement-incomplete');assert.equal(conflict.matches[0].state,'field-mismatch');
 });
+
+test('independent municipal comparison permits empty layers with the complete typed schema, not unqualified empty replies',async()=>{
+ const {checkLiveMunicipalAgreement}=await import('../scripts/live-municipal-work-agreement.mjs');
+ const {fetchRenoWork}=await import('../worker/local-road-work.js');
+ const emptyTyped={fields,features:[]},verifiedEmpty={objectIdFieldName:'OBJECTID',features:[]};
+ const app=await fetchRenoWork(async url=>url.includes('/1/query')?body([row(1)]):url.includes('/0/query')?emptyTyped:verifiedEmpty,()=>now);
+ assert.equal(app.status,'listed');
+ const run=async unknown=>checkLiveMunicipalAgreement({reno:true,clock:()=>now,origin:'https://test.invalid',fetcher:async url=>Response.json(url.startsWith('https://test.invalid/')?app:url.includes('/1/query')?body([row(1)]):url.includes('/0/query')?unknown:verifiedEmpty)});
+ const valid=await run(emptyTyped);
+ assert.equal(valid.status,'municipal-listing-agreement-verified');
+ assert.deepEqual(valid.matches[1].sourceSchemaEvidence,{typedSchema:true,explicitObjectId:false});
+ const bad=await run({features:[]});
+ assert.equal(bad.status,'municipal-listing-agreement-incomplete');
+ assert.equal(bad.matches[1].state,'source-schema-unverified');
+ assert.equal(bad.matches[1].sourceCount,0);
+});
