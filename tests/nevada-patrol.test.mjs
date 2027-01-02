@@ -39,3 +39,24 @@ test('all seven groups independent of 511 restrictions, source receipt persists 
  assert.match(render(after.groups[1].patrol,true),/listing unavailable/);
  assert.doesNotMatch(render(after.groups[1].patrol,true),/GOLF CLUB/);
 });
+
+test('background Nevada Patrol listing shows seven independently scoped counts, not direction-specific clearance',async()=>{
+ const patrol=parseNevadaPatrol(board(),now);
+ const groups=['I-80','US-50','SR-431','SR-207','SR-28','I-580','SR-88'];
+ const counts=Object.fromEntries(groups.map(route=>[route,patrol.rows.filter(r=>r.route===route).length]));
+ const r={status:patrol.status,listingAt:patrol.listingAt,checkedAt:at,total:patrol.total,counts};
+ const p=page({now:at});await p.settle();
+ const render=(record,finished=at,error=false)=>p.run('state.latestObserved='+JSON.stringify(finished)+';state.latestError='+error+';state.latestNevadaPatrol='+JSON.stringify(record)+';wxNevadaPatrolReceipt()');
+ const html=render(r);
+ assert.match(html,/Board updated.*4 regional listings/);
+ assert.match(html,/US-50<\/strong> · 2 regional calls listed/);
+ assert.match(html,/NV-88<\/strong> · 0 regional calls listed/);
+ assert.match(html,/not direction-specific road status, restrictions or clearance/);
+ assert.match(html,/No listed call does not establish road clearance/);
+ assert.match(html,/Official dispatch board/);
+ const missing={...r,counts:{...counts,'SR-431':null}};
+ const m=render(missing);assert.match(m,/regional counts incomplete/);assert.match(m,/NV-431<\/strong> · Current listing unknown/);
+ assert.match(m,/US-50<\/strong> · 2 regional calls listed/);
+ const bad=render({...r,total:1});assert.match(bad,/regional counts incomplete/);assert.doesNotMatch(bad,/2 regional calls listed/);
+ for(const s of [render({...r,status:'stale'}),render({...r,checkedAt:new Date(now+1000).toISOString()}),render(r,at,true)]){assert.match(s,/Current dispatch listing unverified/);assert.doesNotMatch(s,/2 regional calls listed|0 regional calls listed/);}
+});

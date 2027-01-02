@@ -9332,19 +9332,45 @@ function wxRoadGaps(){
  }).join('');
  return '<details class="wx-note"><summary>Which road reports are incomplete?</summary>'+Array.from(grouped,([source,names])=>'<div>'+esc(source)+' · '+esc([...names].join(', '))+'</div>').join('')+(corridorDetails?'<details><summary>Why individual corridors remain unverified</summary>'+corridorDetails+'</details>':'')+(grouped.has('CHP incidents')?chpSourceChecks(state.latestChpCheck):'')+'<small>Missing or stale reports cannot confirm a reopening.</small></details>';
 }
+const wxNevadaReceiptRoutes=['I-80','US-50','SR-431','SR-207','SR-28','I-580','SR-88'];
+function wxNevadaReceiptCurrent(checkedAt,minutes=10){
+ const now=Date.now(),finished=Date.parse(state.latestObserved),checked=Date.parse(checkedAt);
+ return !state.latestError&&Number.isFinite(finished)&&Number.isFinite(checked)&&checked<=finished&&finished<=now&&now-finished<=600000&&now-checked<=minutes*60000;
+}
 function wxNevadaPatrolReceipt(){
- if(state.latestError||!mapFresh(state.latestObserved,10))return '';
  const p=state.latestNevadaPatrol;
+ if(!p&&!state.latestObserved)return '';
  if(!p)return '<small class="wx-note">Nevada Highway Patrol · background receipt not yet available.</small>';
- const current=p.status==='current'&&mapFresh(p.listingAt,10)&&Date.parse(p.listingAt)<=Date.now()+60000;
- const labels=Object.entries(p.counts||{}).map(([r,n])=>nvLabel(r)+' '+n).join(' · ');
- return '<small class="wx-note">Nevada Highway Patrol · '+esc(current?'Board updated '+dateTime(p.listingAt)+' · regional listings: '+labels:'Current dispatch listing unverified')+' · <a href="https://roadhazards.nv.gov/" target="_blank" rel="noopener">Source</a> · not a restrictions or clearance check.</small>';
+ const listing=Date.parse(p.listingAt),checked=Date.parse(p.checkedAt),now=Date.now();
+ const current=p.status==='current'&&wxNevadaReceiptCurrent(p.checkedAt)&&Number.isFinite(listing)&&listing<=checked&&now-listing<=600000;
+ const count=n=>Number.isSafeInteger(n)&&n>=0&&n<=500;
+ const rows=wxNevadaReceiptRoutes.map(route=>({route,count:count(p.counts?.[route])?p.counts[route]:null}));
+ const known=rows.filter(r=>r.count!==null),valid=count(p.total)&&known.reduce((n,r)=>n+r.count,0)<=p.total;
+ const complete=current&&valid&&known.length===rows.length;
+ const caption=complete?'Board updated '+dateTime(p.listingAt)+' · '+known.reduce((n,r)=>n+r.count,0)+' regional listings':current?'Current dispatch listing · regional counts incomplete':'Current dispatch listing unverified';
+ return '<details class="wx-note"><summary>Nevada Highway Patrol · '+esc(caption)+'</summary>'+
+  (Number.isFinite(checked)?wxSmall((current?'Checked ':'Previous check ')+dateTime(p.checkedAt)):'')+(Number.isFinite(listing)&&!complete?wxSmall('Board time '+dateTime(p.listingAt)):'')+
+  wxSmall('Regional route listings, not direction-specific road status, restrictions or clearance.')+
+  rows.map(r=>'<div class="wx-hour-station"><strong>'+esc(nvLabel(r.route))+'</strong> · '+esc(current&&valid&&r.count!==null?r.count+' regional call'+(r.count===1?'':'s')+' listed':'Current listing unknown')+'</div>').join('')+
+  (complete?wxSmall('No listed call does not establish road clearance.'):'')+wxLink('https://roadhazards.nv.gov/','Official dispatch board')+'</details>';
 }
 function wxDirectRWISReceipt(){
- if(state.latestError||!mapFresh(state.latestObserved,10))return '';
- const d=state.latestNevadaDirectRWIS,c=d?.coverage;
- if(!d||!c||d.status==='unavailable'||!mapFresh(d.checkedAt,15)||Date.parse(d.checkedAt)>Date.now())return '<small class="wx-note">NDOT direct weather · background source unavailable.</small>';
- return '<small class="wx-note">NDOT direct weather · checked '+esc(dateTime(d.checkedAt))+' · '+esc(c.recentTimestamped+'/'+c.listed+' station reports with recent field timestamps; '+c.activationUnconfirmed+' activation unconfirmed')+' · '+esc(c.agreesWith511+' match 511 values/time')+' · not independent weather instruments or pavement verification.</small>';
+ const d=state.latestNevadaDirectRWIS;
+ if(!d&&!state.latestObserved)return '';
+ if(!d)return '<small class="wx-note">NDOT direct weather · background source unavailable.</small>';
+ const fields=['expected','listed','recentTimestamped','active','activationUnconfirmed','agreesWith511'];
+ const valid=c=>c&&fields.every(k=>Number.isSafeInteger(c[k])&&c[k]>=0&&c[k]<=200)&&c.listed<=c.expected&&c.recentTimestamped<=c.listed&&c.active+c.activationUnconfirmed===c.recentTimestamped&&c.agreesWith511<=c.recentTimestamped;
+ const rows=wxNevadaReceiptRoutes.map(route=>({route,c:d.groups?.[route]})),c=d.coverage;
+ const current=['listed','partial'].includes(d.status)&&wxNevadaReceiptCurrent(d.checkedAt,15);
+ const totals=current&&valid(c)&&rows.every(r=>valid(r.c))&&fields.every(k=>rows.reduce((n,r)=>n+r.c[k],0)===c[k]);
+ const title=totals?(c.listed?c.recentTimestamped+'/'+c.listed+' station reports with recent field timestamps':'No reviewed station reports available')+(d.status==='partial'?' · incomplete source inventory':''):'Current weather receipt unverified';
+ const describe=c=>c.active+' activation confirmed · '+c.activationUnconfirmed+' activation unconfirmed · '+c.agreesWith511+' match 511 values/time';
+ return '<details class="wx-note"><summary>NDOT direct weather · '+esc(title)+'</summary>'+
+  (Number.isFinite(Date.parse(d.checkedAt))?wxSmall((current?'Checked ':'Previous check ')+dateTime(d.checkedAt)):'')+
+  (totals?wxSmall(c.listed+'/'+c.expected+' reviewed stations listed · '+describe(c)):wxSmall(current?'Route/total counts missing or inconsistent · coverage unknown':'Background source unavailable or previous check · current data unknown'))+
+  rows.map(({route,c})=>'<div class="wx-hour-station"><strong>'+esc(nvLabel(route))+'</strong> · '+(totals&&valid(c)?c.expected===0?esc('No reviewed stations mapped · weather coverage unknown'):c.listed===0?esc('0/'+c.expected+' reviewed stations listed · current weather coverage unknown'):esc(c.recentTimestamped+'/'+c.listed+' recent field timestamps · '+c.listed+'/'+c.expected+' reviewed stations listed')+wxSmall(describe(c)):esc('Current weather coverage unknown'))+'</div>').join('')+
+  wxSmall('Field timestamps do not establish activation. Matching distributions are not independent weather instruments or pavement verification; no restriction or clearance inference.')+
+  wxLink('https://rwis.its.nv.gov/RWIS/','Official NDOT roadside weather')+'</details>';
 }
 function wxApproach88Receipt(){
  if(state.latestError||!mapFresh(state.latestObserved,10))return '';

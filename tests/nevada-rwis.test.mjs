@@ -127,3 +127,22 @@ test('direct RWIS independent audit stops rereading a denied public source but s
  assert.equal(r.surfaceFieldReceipts.before.state,'unavailable');assert.equal(r.surfaceFieldReceipts.after.state,'unavailable');
  assert.equal(r.failures[0].reason,'http-403');
 });
+
+test('background NDOT weather history shows individual road coverage, activation gaps and no-map distinction',async()=>{
+ const p=page({now:at});await p.settle();
+ const feed=attachDirectRWIS(before,parseDirectRWIS(sample,now)).directRWIS;
+ const render=(value,finished=at,error=false)=>p.run('state.latestObserved='+JSON.stringify(finished)+';state.latestError='+error+';state.latestNevadaDirectRWIS='+JSON.stringify(value)+';wxDirectRWISReceipt()');
+ const html=render(feed);
+ assert.match(html,/NDOT direct weather.*1\/1 station reports with recent field timestamps.*incomplete source inventory/);
+ assert.match(html,/US-50<\/strong> · 1\/1 recent field timestamps · 1\/8 reviewed stations listed/);
+ assert.match(html,/NV-431<\/strong> · 0\/5 reviewed stations listed · current weather coverage unknown/);
+ assert.match(html,/NV-88<\/strong> · No reviewed stations mapped · weather coverage unknown/);
+ assert.match(html,/0 activation confirmed · 1 activation unconfirmed/);
+ assert.match(html,/not independent weather instruments or pavement verification/);
+ assert.match(html,/https:\/\/rwis.its.nv.gov\/RWIS\//);
+ for(const altered of [{...feed,coverage:{...feed.coverage,active:null}},{...feed,groups:{...feed.groups,'SR-431':null}},{...feed,coverage:{...feed.coverage,expected:27}},{...feed,checkedAt:new Date(now+1000).toISOString()},{...feed,status:'unavailable'}]){
+  const s=render(altered);assert.match(s,/Current weather receipt unverified/);assert.doesNotMatch(s,/1\/1 recent field timestamps|1 activation unconfirmed|null\//);
+ }
+ const previous=render(feed,new Date(now-1000).toISOString());assert.match(previous,/current data unknown/);
+ assert.doesNotMatch(render(feed,at,true),/1\/1 recent field timestamps/);
+});
