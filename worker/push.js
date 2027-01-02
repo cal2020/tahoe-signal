@@ -1,6 +1,6 @@
 import {nvClosureGroup,newNvClosureNotices} from './nevada-closure-receipt.js';
 import {operationWatchStatus} from './operation-watch-status.js';
-import {publishedSnowValue} from './snow.js';
+import {publishedSnowValue,qualifyLegacyVailSnow} from './snow.js';
 import {verifiedMountainForecastReceipt} from './local-weather.js';
 import {kirkwoodRelayLiftConflicts} from './relay-lifts.js';
 import {resortAccessRelevant} from './resorts.js';
@@ -177,7 +177,7 @@ export function pushSnapshot(w,feeds,now){
   return operationWatchRows(w,r,disputed);
  }
  if(snowReportWatchKind(w)){
-  const feed=feeds.snow,matches=(Array.isArray(feed?.reports)?feed.reports:[]).filter(r=>r?.id===w.area),r=matches.length===1?matches[0]:null;
+  const feed=feeds.snow,matches=(Array.isArray(feed?.reports)?feed.reports:[]).filter(r=>r?.id===w.area),r=matches.length===1?qualifyLegacyVailSnow(matches[0]):null;
   if(!r||r.unavailable||r.stale||r.previousDay||r.olderResponseAt)return null;
   const snow=w.kind==='snow',issued=snow?r.issuedAt:Object.hasOwn(r,'parkingIssuedAt')?r.parkingIssuedAt:r.issuedAt,checked=snow?r.observedAt:Object.hasOwn(r,'parkingCheckedAt')?r.parkingCheckedAt:r.observedAt;
   const issue=Date.parse(issued),read=Date.parse(checked),envelope=Date.parse(feed.retrievedAt);

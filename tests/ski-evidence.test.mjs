@@ -34,7 +34,7 @@ test('known snow after a gap counts as partial, no invented total',()=>{
  assert.equal(w.inches,null);assert.equal(w.partialInches,1);assert.equal(w.knownInches,3);assert.equal(w.knownHours,18);
 });
 test('trace and upper bounds survive source parsing and since-close reaches phone snapshots',()=>{
- const r=parseVailSnow('FR.snowReportData = {"LastUpdatedText":"Updated December 29, 2026 at 6:56 AM PST","OvernightSnowfall":{"Inches":"T"},"TwentyFourHourSnowfall":{"Inches":"<0.5"}};','northstar');
+ const r=parseVailSnow('FR.snowReportSettings = {"HideSnowReport":false,"Show12Hr":true,"TwelveHrSnowfallLabel":"Overnight Snowfall","Show24Hr":true,"Show48Hr":true,"Show7Day":true,"BaseDepth":true,"ShowTotalSeasonSnowfall":true};\nFR.snowReportData = {"LastUpdatedText":"Updated December 29, 2026 at 6:56 AM PST","OvernightSnowfall":{"Inches":"T"},"TwentyFourHourSnowfall":{"Inches":"<0.5"}};','northstar');
  assert.equal(r.stations[0].last24,'<0.5');assert.equal(r.stations[0].overnight,'Trace');
  const snapshot=pushSnapshot({kind:'snow',area:'alpine'},{snow:{reports:[{id:'alpine',issuedAt:now,observedAt:now,stations:[{name:'Top',sinceLiftsClosed:7}]}]}},Date.parse(now));
  assert.equal(snapshot['Top Since lifts closed'],'7″');

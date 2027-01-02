@@ -56,7 +56,7 @@ test('S02 original nested 8/14 rolling reports remain separate; 6 disjoint only 
  p.run("state.selectedResort='alpine';drawSnowReports(snowSnapshot)");assert.match(words(p.elements.get('snowReports').innerHTML),/Earlier 24h not calculated · common cutoff and method not verified/);
 });
 test('current publisher adapters never substitute a report clock for a measurement cutoff or lift close',()=>{
- const v=parseVailSnow('FR.snowReportData = '+JSON.stringify({LastUpdatedText:'December 31, 2026 6:00 AM',OvernightSnowfall:{Inches:'2'},TwentyFourHourSnowfall:{Inches:'8'},FortyEightHourSnowfall:{Inches:'14'}})+';','heavenly');assert.equal(v.stations[0].measurementWindows,undefined);
+ const v=parseVailSnow('FR.snowReportSettings = {"HideSnowReport":false,"Show12Hr":true,"TwelveHrSnowfallLabel":"Overnight Snowfall","Show24Hr":true,"Show48Hr":true,"Show7Day":true,"BaseDepth":true,"ShowTotalSeasonSnowfall":true};\nFR.snowReportData = '+JSON.stringify({LastUpdatedText:'December 31, 2026 6:00 AM',OvernightSnowfall:{Inches:'2'},TwentyFourHourSnowfall:{Inches:'8'},FortyEightHourSnowfall:{Inches:'14'}})+';','heavenly');assert.equal(v.stations[0].measurementWindows,undefined);
  const p=parsePalisadesSnow({Resorts:[{Name:'Palisades Tahoe',SnowReport:{LastUpdate:issue,Alpine:{Name:'Alpine Base',SinceLiftsClosedIn:10,Last24HoursIn:12}}}]}).find(x=>x.id==='alpine');assert.equal(p.stations[0].measurementWindows,undefined);
  const r=parseRoseSnow('<Skirose><Updated_Time>December 31, 2026 6:00 AM</Updated_Time><New_Snow>8</New_Snow></Skirose>');assert.equal(r.stations[0].measurementWindows,undefined);assert.equal(r.stations[0].last24,null);
 });

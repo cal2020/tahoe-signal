@@ -226,7 +226,7 @@ test('exact overnight and since-close fields compare their own windows, and stat
  assert.match(html,/<div>Since lifts closed <span class="wx-value">7″/);
  assert.match(html,/<div>Overnight <span class="wx-value">8″/);
  assert.match(html,/<div>Since lifts closed <span class="wx-value">9″/);
- assert.match(row(a.run("sixAreaTable('measured')"),'alpine'),/<td data-label="Night"><strong class="wx-flag">Disputed.*?earlier 3″ vs latest 4″.*?Overnight<\/small><span class="wx-value">7″<\/span><small class="">Since lifts closed/);
+ assert.match(row(a.run("sixAreaTable('measured')"),'alpine'),/<td data-label="Overnight \/ 12h"><strong class="wx-flag">Disputed.*?earlier 3″ vs latest 4″.*?Overnight<\/small><span class="wx-value">7″<\/span><small class="">Since lifts closed/);
 });
 
 test('the archived Heavenly 7 AM escaped relay is readable with its original inch quote and wind range',async()=>{

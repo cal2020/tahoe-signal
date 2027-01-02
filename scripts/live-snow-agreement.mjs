@@ -53,8 +53,8 @@ const expectedFresh=(at,now)=>!!at&&Date.parse(at)<=now+300000&&now-Date.parse(a
 // Extract a JSON assignment with a bracket/string scanner to avoid a
 // one-line regex depending on the app parser's assumptions.
 function assignment(text,key){
- const start=String(text||'').match(new RegExp('(?:^|[;>\\n\\s])FR\\.'+key+'\\s*=\\s*'));
- if(!start)return null;
+ const matches=[...String(text||'').matchAll(new RegExp('(?:^|[;>\\n\\s])FR\\.'+key+'\\s*=\\s*','g'))];
+ if(matches.length!==1)return null;const start=matches[0];
  const pos=start.index+start[0].length;if(text[pos]!=='{')return null;
  let depth=0,quoted=false,escaped=false;
  for(let i=pos;i<text.length;i++){
@@ -65,12 +65,16 @@ function assignment(text,key){
  }
  return null;
 }
-const vailFields={overnight:'OvernightSnowfall',last24:'TwentyFourHourSnowfall',last48:'FortyEightHourSnowfall',last7:'SevenDaySnowfall',base:'BaseDepth',season:'CurrentSeason',storm:'StormTotal'};
+const vailFields={last24:['Show24Hr','TwentyFourHourSnowfall'],last48:['Show48Hr','FortyEightHourSnowfall'],last7:['Show7Day','SevenDaySnowfall'],base:['BaseDepth','BaseDepth'],season:['ShowTotalSeasonSnowfall','CurrentSeason']};
 function vail(text,id){
  const raw=assignment(text,'snowReportData'),settings=assignment(text,'snowReportSettings');
- if(!raw||!settings||settings.HideSnowReport===true)return null;
+ if(!raw||!settings||settings.HideSnowReport!==false)return null;
  const at=realClock(raw.LastUpdatedText);if(!at)return null;
- const station={name:settings.UseSummitSnowReadings===true?'Summit reporting':'Resort reporting station',...Object.fromEntries(Object.entries(vailFields).map(([field,k])=>[field,snowAmount(raw[k]?.Inches)]))};
+ const station={name:settings.UseSummitSnowReadings===true?'Summit reporting':'Resort reporting station',overnight:null,last12:null,storm:null,...Object.fromEntries(Object.entries(vailFields).map(([field,[flag,k]])=>[field,settings[flag]===true?snowAmount(raw[k]?.Inches):null]))};
+ const nightKey=label=>{const s=clean(label).toLowerCase();return /^12[ -]*hrs?\.? snow(?:fall)?$|^12[ -]*hours?\.? snow(?:fall)?$/.test(s)?'last12':/^overnight snow(?:fall)?$/.test(s)?'overnight':null};
+ const night=nightKey(settings.TwelveHrSnowfallLabel),contexts=[...text.matchAll(/FR\.snowReportContext\s*=\s*\{([\s\S]{0,6000}?)\};/g)];
+ const contextLabels=contexts.flatMap(m=>[...m[1].matchAll(/(?:^|[,\n])\s*['"]?OvernightSnowfall['"]?\s*:\s*(['"])(.*?)\1/g)]);
+ if(settings.Show12Hr===true&&night&&(!contexts.length||contexts.length===1&&contextLabels.length===1&&nightKey(contextLabels[0][2])===night))station[night]=snowAmount(raw.OvernightSnowfall?.Inches);
  return {id,source:VAIL[id],at,stations:[station]};
 }
 const palFields={sinceLiftsClosed:'SinceLiftsClosedIn',last24:'Last24HoursIn',last48:'Last48HoursIn',last72:'Last72HoursIn',last7:'Last7DaysIn',base:'BaseIn'};
@@ -98,8 +102,8 @@ function pageRose(html){
  if(Object.keys(values).length!==4)return null;
  return {id:'rose',source:ROSE_PAGE,at,stations:[{name:'Official resort snow report',...values,last24:null}]};
 }
-const measuredFields=['overnight','sinceLiftsClosed','newSnow','last24','last48','last72','last7','storm'];
-const keys=['overnight','sinceLiftsClosed','newSnow','last24','last48','last72','last7','storm','base','season'];
+const measuredFields=['overnight','sinceLiftsClosed','newSnow','last12','last24','last48','last72','last7','storm'];
+const keys=['overnight','sinceLiftsClosed','newSnow','last12','last24','last48','last72','last7','storm','base','season'];
 function compareStations(expected,actual){
  const issues=[],list=arr(actual),used=new Set();
  for(const s of expected){

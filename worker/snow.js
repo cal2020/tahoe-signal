@@ -36,7 +36,7 @@ export function publishedSnowValue(value){
 const snowMeasurementFields=new Set(['newSnow','overnight','sinceLiftsClosed','last12','last24','last48','last72','last4','last5','last6','last7','storm','base','summit','season']);
 export function snowStationsFingerprint(stations){
  if(!Array.isArray(stations))return null;
- const rows=stations.map(station=>JSON.stringify(Object.fromEntries(Object.keys(station).sort().flatMap(key=>{
+ const rows=stations.map(station=>JSON.stringify(Object.fromEntries(Object.keys(station).filter(key=>key!=='vailWidgetFields').sort().flatMap(key=>{
   const v=snowMeasurementFields.has(key)?publishedSnowValue(station[key]):station[key];
   return v==null||v===''?[]:[[key,v]];
  }))));
@@ -303,10 +303,76 @@ export function parseVailForecast(html,now=new Date(),id=null){
  const advisory=id==='heavenly'?heavenlyAdvisory(body,issuedAt,now):id==='northstar'?northstarAdvisory(body,now):null;
  return {widget,narrative,writtenCheck,...(advisory?{advisory}:{})};
 }
-export function parseVailSnow(html,id){const m=html.match(/FR\.snowReportData\s*=\s*(\{[^\n]+\});/);if(!m)throw Error('Snow report data not supplied');const d=JSON.parse(m[1]),s=html.match(/FR\.snowReportSettings\s*=\s*(\{[^\n]+\});/);const settings=s?JSON.parse(s[1]):{};if(settings.HideSnowReport===true)throw Error('Official snow report hidden');const report=snowEntry(id,SNOW_VAIL[id],snowTime(d.LastUpdatedText),[snowStationInput({name:settings.UseSummitSnowReadings?'Summit reporting':'Resort reporting station',locationsNote:settings.UseSummitSnowReadings?'Summit snow readings; separate base station not supplied':'Measuring elevation not supplied'},{overnight:d.OvernightSnowfall?.Inches,last24:d.TwentyFourHourSnowfall?.Inches,last48:d.FortyEightHourSnowfall?.Inches,last7:d.SevenDaySnowfall?.Inches,base:d.BaseDepth?.Inches,season:d.CurrentSeason?.Inches,storm:d.StormTotal?.Inches})],{forecast:parseVailForecast(html,new Date(),id)});
+// The public widget uses explicit visibility switches. Embedded values are
+// not measurements published to skiers when their field is hidden.
+function vailObject(html,key){
+ const matches=[...String(html).matchAll(new RegExp('FR\\.'+key+'\\s*=\\s*','g'))];
+ if(matches.length!==1)throw Error('Official '+key+' missing or ambiguous');
+ const start=matches[0].index+matches[0][0].length;
+ if(html[start]!=='{')throw Error('Invalid official '+key);
+ let depth=0,quoted=false,escaped=false;
+ for(let i=start;i<html.length;i++){
+  const c=html[i];
+  if(quoted){if(escaped)escaped=false;else if(c==='\\')escaped=true;else if(c==='"')quoted=false;continue}
+  if(c==='"'){quoted=true;continue}
+  if(c==='{')depth++;
+  if(c==='}'&&!--depth)return JSON.parse(html.slice(start,i+1));
+ }
+ throw Error('Incomplete official '+key);
+}
+function vailNightLabel(html,settings){
+ const classify=value=>{
+  const label=snowPlain(value).toLowerCase();
+  if(/^12\s*[- ]?\s*(?:hr|hour)s?\.?\s+snow(?:fall)?$/.test(label))return 'last12';
+  if(/^overnight\s+snow(?:fall)?$/.test(label))return 'overnight';
+  return null;
+ };
+ const key=classify(settings.TwelveHrSnowfallLabel);
+ const contexts=[...html.matchAll(/FR\.snowReportContext\s*=\s*\{([\s\S]{0,6000}?)\};/g)];
+ if(contexts.length){
+  const labels=[...contexts[0][1].matchAll(/(?:^|[,\n])\s*['"]?OvernightSnowfall['"]?\s*:\s*(['"])(.*?)\1/g)];
+  if(contexts.length!==1||labels.length!==1||classify(labels[0][2])!==key)return null;
+ }
+ return key;
+}
+export function parseVailSnow(html,id){
+ const d=vailObject(html,'snowReportData'),settings=vailObject(html,'snowReportSettings');
+ if(settings.HideSnowReport!==false)throw Error(settings.HideSnowReport===true?'Official snow report hidden':'Official snow report visibility unverified');
+ const raw={},vailWidgetFields={};
+ const take=(field,flag,source)=>{
+  const visibility=settings[flag];
+  vailWidgetFields[field]=visibility===true?'published':visibility===false?'publisher-hidden':'visibility-unverified';
+  raw[field]=visibility===true?d[source]?.Inches:null;
+ };
+ for(const [field,flag,source] of [['last24','Show24Hr','TwentyFourHourSnowfall'],['last48','Show48Hr','FortyEightHourSnowfall'],['last7','Show7Day','SevenDaySnowfall'],['base','BaseDepth','BaseDepth'],['season','ShowTotalSeasonSnowfall','CurrentSeason']])take(field,flag,source);
+ const night=vailNightLabel(html,settings);
+ raw.overnight=null;raw.last12=null;raw.storm=null;
+ vailWidgetFields.overnight='not-published';vailWidgetFields.last12='not-published';
+ if(night)take(night,'Show12Hr','OvernightSnowfall');
+ else if(settings.Show12Hr!==false)vailWidgetFields.overnight=vailWidgetFields.last12='window-unverified';
+ // No public storm metric exists in the inspected Vail widget mapping.
+ vailWidgetFields.storm=d.StormTotal!=null?'visibility-unverified':'not-published';
+ const summit=settings.UseSummitSnowReadings===true,report=snowEntry(id,SNOW_VAIL[id],snowTime(d.LastUpdatedText),[snowStationInput({name:summit?'Summit reporting':'Resort reporting station',locationsNote:summit?'Summit snow readings; separate base station not supplied':'Measuring elevation not supplied',vailWidgetFields},raw)],{forecast:parseVailForecast(html,new Date(),id)});
  if(id==='northstar')report.writtenSnow=northstarWrittenSnow(html,report);
  if(id==='heavenly')report.writtenSnow=heavenlyWrittenSnow(html,new Date(),report);
  return report;
+}
+// Earlier parsers treated an embedded 12h field as overnight and assumed
+// an embedded storm field was visible. Preserve the stored receipt, but
+// do not publish those unsupported interpretations as historical snowfall.
+export function qualifyLegacyVailSnow(report,source=report?.source){
+ if(!report||!Object.values(SNOW_VAIL).includes(source))return report;
+ const stations=report.stations?.map(s=>{
+  if(s.vailWidgetFields)return s;
+  const vailWidgetFields={legacy:"unverified"};const copy={...s};
+  for(const key of ['overnight','last12','storm']){
+   if(copy[key]!=null)vailWidgetFields[key]='legacy-visibility-unverified';
+   copy[key]=null;
+  }
+  return {...copy,vailWidgetFields};
+ });
+ const qualify=r=>qualifyLegacyVailSnow(r,r?.source||source);
+ return {...report,...(stations?{stations}:{}),...(report.sameStampRevisions?{sameStampRevisions:report.sameStampRevisions.map(qualify)}:{}),...(report.previousReport?{previousReport:qualify(report.previousReport)}:{}),...(report.newerReport?{newerReport:qualify(report.newerReport)}:{}),...(report.historicalRevisions?{historicalRevisions:report.historicalRevisions.map(h=>({...h,latest:qualify(h.latest),earlier:(h.earlier||[]).map(qualify)}))}:{})};
 }
 export function parsePalisadesSnow(data){const r=data.Resorts?.find(x=>x.Name==='Palisades Tahoe'),d=r?.SnowReport;if(!d)throw Error('Official snow report unavailable');const stations=Object.values(d).filter(v=>v&&typeof v==='object'&&typeof v.Name==='string'&&/^(Palisades|Alpine)\b/.test(v.Name)).map(v=>snowStationInput({name:v.Name},{sinceLiftsClosed:v.SinceLiftsClosedIn,last72:v.Last72HoursIn,last24:v.Last24HoursIn,last48:v.Last48HoursIn,last7:v.Last7DaysIn,base:v.BaseIn}));return ['palisades','alpine'].map(id=>{if(!stations.some(v=>v.name.toLowerCase().startsWith(id)))return {id,source:SNOW_PAL,unavailable:true,stations:[]};return snowEntry(id,SNOW_PAL,snowTime(d.LastUpdate),stations.filter(v=>v.name.toLowerCase().startsWith(id)),{combinedTotals:{storm:snowVal(d.StormTotalIn),season:snowVal(d.SeasonTotalIn),baseRange:snowVal(d.SnowBaseRangeIn),note:'Palisades Tahoe combined resort report, not individual mountain or station totals'},terrain:palAreaTerrain(r,id),parking:(r.ParkingLots||[]).filter(p=>p.Name&&p.Status).filter(p=>id==='alpine'?/Alpine Lots|Deer Park/i.test(p.Name):/Village at Palisades/i.test(p.Name)).map(p=>({name:p.Name,status:p.Status,note:p.Price&&p.Price!=='0'?p.Price:null})),parkingIssuedAt:snowTime(r.LastUpdate||data.LastUpdate),parkingTimestampNote:'Official lot status; source does not supply a lot-specific update time or a count of available spaces.'})})}
 function palAreaTerrain(r,id){

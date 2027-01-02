@@ -4,7 +4,7 @@ import {compareSnow,checkLiveSnowAgreement,snowAmount} from '../scripts/live-sno
 
 const now=Date.parse('2026-12-31T14:36:00Z'),current='2026-12-31T13:23:00.000Z',yesterday='2026-12-30T15:14:16.000Z',roseAt='2026-12-31T03:04:00.000Z';
 const stem='/the-mountain/mountain-conditions/snow-and-weather-report.aspx',urls={kirkwood:'https://www.kirkwood.com'+stem,heavenly:'https://www.skiheavenly.com'+stem,northstar:'https://www.northstarcalifornia.com'+stem,palisades:'https://www.palisadestahoe.com/mountain-information/mountain-report',rose:'https://skirose.com/feed/snow-report-xml',rosePage:'https://skirose.com/snow-report/'};
-const vail=(clock,n,summit=false)=>`<script>FR.snowReportSettings = {"UseSummitSnowReadings":${summit},"HideSnowReport":false};\nFR.snowReportData = {"LastUpdatedText":"${clock}","OvernightSnowfall":{"Inches":"${n}"},"TwentyFourHourSnowfall":{"Inches":"${n}"},"FortyEightHourSnowfall":{"Centimeters":42},"BaseDepth":{"Inches":"50"},"CurrentSeason":{"Inches":"100"}};</script>`;
+const vail=(clock,n,summit=false)=>`<script>FR.snowReportSettings = {"UseSummitSnowReadings":${summit},"HideSnowReport":false,"Show12Hr":true,"TwelveHrSnowfallLabel":"Overnight Snowfall","Show24Hr":true,"Show48Hr":true,"Show7Day":true,"BaseDepth":true,"ShowTotalSeasonSnowfall":true};\nFR.snowReportData = {"LastUpdatedText":"${clock}","OvernightSnowfall":{"Inches":"${n}"},"TwentyFourHourSnowfall":{"Inches":"${n}"},"FortyEightHourSnowfall":{"Centimeters":42},"BaseDepth":{"Inches":"50"},"CurrentSeason":{"Inches":"100"}};</script>`;
 const raw={
  kirkwood:vail('Updated December 31, 2026 at 5:23 AM PST',22),
  heavenly:vail('Updated December 30, 2026 at 7:14:16 AM PST',0),
@@ -27,7 +27,7 @@ test('a hidden report, missing unit, mismatched issue and duplicate station cann
  let r=compareSnow(raw,app,now);assert.equal(r.status,'snow-listing-agreement-incomplete');assert.equal(r.areas[0].issues[0].field,'last48');
  app.reports[1].issuedAt=current;assert.equal(compareSnow(raw,app,now).areas[1].state,'different-source-issue');
  app.reports[2].stations.push(app.reports[2].stations[0]);assert.equal(compareSnow(raw,app,now).areas[2].state,'listing-mismatch');
- r=compareSnow({...raw,kirkwood:raw.kirkwood.replace('"HideSnowReport":false','"HideSnowReport":true')},make(),now);assert.equal(r.areas[0].state,'official-source-unavailable-or-invalid');
+ r=compareSnow({...raw,kirkwood:raw.kirkwood.replace('"HideSnowReport":false,"Show12Hr":true,"TwelveHrSnowfallLabel":"Overnight Snowfall","Show24Hr":true,"Show48Hr":true,"Show7Day":true,"BaseDepth":true,"ShowTotalSeasonSnowfall":true','"HideSnowReport":true')},make(),now);assert.equal(r.areas[0].state,'official-source-unavailable-or-invalid');
 });
 test('never allocate combined Palisades totals to a mountain or relabel Rose untimed New Snow as a 24h total',()=>{
  const app=make();app.reports[3].stations[0].storm='45';app.reports[5].stations[0].last24='0';
