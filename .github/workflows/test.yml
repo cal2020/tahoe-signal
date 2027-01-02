@@ -176,6 +176,21 @@ jobs:
         run: python3 scripts/check-ndfd-snow-archive.py --self-test
       - name: Test NDFD archive sample selection (offline)
         run: PYTHONDONTWRITEBYTECODE=1 python3 scripts/check-ndfd-snow-sample.py --self-test
+      - name: Verify read-only desktop and narrow layout against actual public app
+        if: ${{ always() && github.event_name != 'pull_request' }}
+        timeout-minutes: 4
+        run: |
+          npm install --prefix "$RUNNER_TEMP/ridgepop-live-browser" --no-save --ignore-scripts playwright@1.58.2
+          export PLAYWRIGHT_MODULE="$RUNNER_TEMP/ridgepop-live-browser/node_modules/playwright/index.mjs"
+          export CHROMIUM_EXECUTABLE_PATH="$(command -v google-chrome || command -v chromium)"
+          node scripts/live-browser-smoke.mjs "$RUNNER_TEMP/ridgepop-live-browser-evidence"
+      - name: Retain actual public browser evidence
+        if: ${{ always() && github.event_name != 'pull_request' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: ridgepop-live-browser-evidence
+          path: ${{ runner.temp }}/ridgepop-live-browser-evidence
+          if-no-files-found: ignore
       - name: Recheck exact production build after independent live audits
         if: ${{ always() && github.event_name != 'pull_request' }}
         run: node scripts/live-release-agreement.mjs ${{ (github.event_name == 'push' || inputs.require_deployed_build) && '--require-build' || '' }}

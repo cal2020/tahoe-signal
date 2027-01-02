@@ -140,7 +140,7 @@ export async function checkLivePavementAlternates({fetcher=fetch,origin=ORIGIN,c
  const archiveOne=archiveURL(end,60),archiveThree=archiveURL(end,180);
  const archive=app.backup?.source===archiveOne?archiveOne:archiveThree;
  const tasks=[['backup',archive,false,independentArchive],['currentMirror',currentURL,true,independentCurrent],['madis',madisURL(),false,independentMadis]];
- const results=await Promise.all(tasks.map(async([key,url,json,parse])=>{
+ const readTask=async([key,url,json,parse])=>{
   let raw;
   try{raw=await read(url,json)}catch(e){
    if(e?.auditPause)return [key,{check:{source:url,checkedAt:new Date(clock()).toISOString(),...e.auditPause}}];
@@ -150,11 +150,18 @@ export async function checkLivePavementAlternates({fetcher=fetch,origin=ORIGIN,c
   }
   const checkedAt=new Date(clock()).toISOString();
   try{return [key,{rows:parse(raw,end),check:{source:url,checkedAt,state:'listing-read'}}]}catch{return [key,{check:{source:url,checkedAt,state:'report-invalid'}}]}
- }));
+ };
+ // IEM's archive and currents share one publisher. The guarded session
+ // serializes HTTP response headers, but parsing the first response body
+ // can still be in progress when a queued second request starts. Await the
+ // complete body and parse before starting a fresh timeout for the mirror.
+ // NOAA is an independent publisher and may proceed concurrently.
+ const [iem,madis]=await Promise.all([(async()=>[await readTask(tasks[0]),await readTask(tasks[1])])(),readTask(tasks[2])]);
+ const results=[...iem,madis],completed=clock();
  const r=compareAlternatePavement(app,Object.fromEntries(results),end);
  // `end` is the reconstructed archive window; coverage freshness uses the
- // actual comparison clock, not a possibly future app clock.
- if(!Number.isFinite(appAt)||appAt>now||now-appAt>300000){r.primaryCoverageConsistent=false;r.status='alternate-listing-agreement-incomplete'}
+ // actual comparison clocks, not a possibly future app clock.
+ if(!Number.isFinite(appAt)||appAt>now||completed<now||completed-appAt>300000){r.primaryCoverageConsistent=false;r.status='alternate-listing-agreement-incomplete'}
  r.sourceWindows={archive:archive===archiveOne?'60 minutes':'180 minutes'};
  return r;
  };
@@ -169,8 +176,11 @@ export async function checkLivePavementAlternates({fetcher=fetch,origin=ORIGIN,c
  const transient=s=>s.sourceCheck?.state==='source-unavailable'&&(!s.sourceCheck.httpStatus||[500,502,503,504,520].includes(s.sourceCheck.httpStatus));
  const retry=!denied&&checks.some(s=>s.status==='unavailable'&&(s.sourceAvailable||transient(s))||s.rows.some(r=>r.state==='different-source-clock'));
  if(!retry)return first;
- const second=await compare();
- return {...second,attempts:[first,{...second}]};
+ const second=await compare(),attempts=[first,{...second}];
+ // A source may match in only one sweep. Expose dated scoped evidence for
+ // each, without combining two different app receipts into a 3/3 pass.
+ const independentlyVerifiedAcrossAttempts=Object.keys(second.sources).filter(k=>attempts.some(a=>a.primaryCoverageConsistent&&a.sources[k]?.status==='listing-agreement-verified'));
+ return {...second,attempts,independentlyVerifiedAcrossAttempts,acrossAttemptsScope:'Sources observed to agree in at least one qualified app receipt; not a simultaneous listing or verified pavement coverage.'};
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
  try{const r=await checkLivePavementAlternates();console.log(JSON.stringify(r));if(r.status!=='alternate-listing-agreement-verified')process.exitCode=1}catch(e){console.error('Alternate pavement check unavailable: '+e.message);process.exitCode=1}
