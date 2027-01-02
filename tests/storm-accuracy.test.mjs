@@ -9,7 +9,7 @@ const now=Date.parse('2026-12-31T20:00:00Z'),hour=3600000,stamp=t=>new Date(t).t
 const verifiedLaneFeed=(t=now,rows=[])=>({retrievedAt:stamp(t),districts:[3,4,10].map(district=>({district,current:true,issuedAt:stamp(t),unknown:0})),rows});
 const point=(t=now)=>({name:'Vacaville',lat:38.3566,lon:-121.9877,elevationFt:100,issuedAt:stamp(t-10000),gridIssuedAt:stamp(t-10000),hours:Array.from({length:72},(_,n)=>({start:t+n*hour,end:t+(n+1)*hour,precipChance:50,precipAmountIn:.1}))});
 const gauge=(t,amount,options={})=>({geometry:{coordinates:[-121.9877,38.3566]},properties:{station:'https://api.weather.gov/stations/KVCB',timestamp:stamp(t),elevation:{unitCode:'wmoUnit:ft',value:100},precipitationLastHour:{unitCode:'wmoUnit:mm',value:amount,qualityControl:'V'},...options}});
-test('prospective forecast skill freezes pre-valid predictions and scores only usable gauge evidence',async()=>{
+test('prospective forecast skill freezes pre-valid predictions and retains usable gauge evidence without scoring unproven intervals',async()=>{
  const db=database(),p=point();const first=stormSkillForecastRows(p,now);assert.equal(first.length,6);
  await captureStormForecastSkill(db,p,async()=>{throw Error('no read expected')},now);
  await captureStormForecastSkill(db,{...p,hours:p.hours.map(h=>({...h,precipChance:99}))},async()=>({features:[]}),now+1000);
@@ -17,7 +17,7 @@ test('prospective forecast skill freezes pre-valid predictions and scores only u
  assert.equal(pred.pop,.5);assert.ok(pred.captured<pred.valid_start);
  await captureStormForecastSkill(db,{...p,unavailable:true},async url=>{assert.match(url,/stations\/KVCB\/observations/);return {features:[gauge(now+2*hour,2.54)]}},now+2*hour+11*60000);
  const report=await readStormForecastSkill(db,now+2*hour+11*60000),lead=report.leads.find(r=>r.lead===1);
- assert.equal(report.state,'scored');assert.equal(lead.matched,1);assert.equal(lead.brier,.25);assert.ok(Math.abs(lead.mae)<1e-10);assert.equal(report.calibration[0].observed,1);
+ assert.equal(report.state,'observations-unqualified');assert.equal(lead.matched,1);assert.equal(lead.approximateMatched,1);assert.equal(lead.exactMatched,0);assert.equal(lead.brier,null);assert.equal(lead.mae,null);assert.equal(report.calibration.length,0);assert.equal(report.matchedRecords[0].scoreEligible,false);
 });
 test('gauge matcher rejects missing, wrong station/height/time, non-QC and contradictory readings; confirmed zero is valid',()=>{
  const p={station:'KVCB',lat:38.3566,lon:-121.9877,elevation:100,valid_end:now};
@@ -130,7 +130,7 @@ test('due gauge verification runs without a new forecast and retries unavailable
  assert.equal((await verifyDueStormForecastSkill(db,async()=>{throw Error('too early')},later+60000)).state,'not-due');
  const b=await verifyDueStormForecastSkill(db,async()=>({features:[gauge(now+2*hour,2.54)]}),later+13*60000);
  assert.equal(b.state,'matched');assert.equal(b.matched,1);
- const d=await readStormForecastSkill(db,later+13*60000);assert.equal(d.state,'scored');assert.equal(d.stationChecks[0].state,'matched');assert.equal(d.leads[0].pending,0);
+ const d=await readStormForecastSkill(db,later+13*60000);assert.equal(d.state,'observations-unqualified');assert.equal(d.stationChecks[0].state,'matched');assert.equal(d.leads[0].pending,0);
  assert.equal(matchStormGauge([{...gauge(now,2.54),geometry:{coordinates:[]}}],{station:'KVCB',valid_end:now,lat:38.3566,lon:-121.9877,elevation:100}),null);
 });
 test('public radar capture uses bounded live-source shape and archives abstention rather than dry guesses',async()=>{
@@ -515,5 +515,26 @@ test('background improvement is withheld when planned full-closure timing confli
  for(const laneClosures of [undefined,verifiedLaneFeed(now,[closure])]){
   const next=stormTripSnapshot(w,{'storm-trip':{points,laneClosures},roads},now);
   assert.equal(next.eligible,false);assert.equal(stormTripChange(w,{eligible:false},next,now),null);
+ }
+});
+
+test('early, late and exactly timed routine reports do not prove the forecast accumulation interval',async()=>{
+ for(const offset of [-7,0,7]){
+  const db=database(),p=point(),end=now+2*hour,at=end+offset*60000;
+  await captureStormForecastSkill(db,p,async()=>({features:[]}),now);
+  await captureStormForecastSkill(db,{...p,unavailable:true},async()=>({features:[gauge(at,offset<0?0:2.54,{rawMessage:'KVCB routine observation',id:'original-report'})]}),end+30*60000);
+  const r=await readStormForecastSkill(db,end+30*60000),m=r.matchedRecords[0],l=r.leads.find(x=>x.lead===1);
+  assert.equal(r.exactMatched,0);assert.equal(r.approximateMatched,1);assert.equal(l.exactMatched,0);assert.equal(l.approximateMatched,1);assert.equal(l.pop_n,0);assert.equal(l.qpf_n,0);
+  assert.equal(l.brier,null);assert.equal(l.mae,null);assert.equal(l.bias,null);assert.deepEqual(r.calibration,[]);
+  assert.equal(m.reportOffsetMs,offset*60000);assert.equal(m.accumulationStart,null);assert.equal(m.accumulationEnd,null);assert.equal(m.scoreEligible,false);
+  assert.equal(m.observationReceipt.observation.timestamp,stamp(at));assert.equal(m.observationReceipt.observation.quantity.value,offset<0?0:2.54);
+  assert.equal(m.observationReceipt.checkedAt,stamp(end+30*60000));assert.equal(m.observationReceipt.intervalEvidence,'unverified');
+  // A pre-fix legacy association had no direct receipt. Retain the actual
+  // amount and report time, but never promote the sample to an exact score.
+  db.sql.prepare('DELETE FROM storm_gauge_receipt').run();
+  const legacy=await readStormForecastSkill(db,end+30*60000);
+  assert.equal(legacy.matchedRecords[0].actual,m.actual);assert.equal(legacy.matchedRecords[0].actual_at,at);
+  assert.equal(legacy.matchedRecords[0].scoreEligible,false);assert.equal(legacy.matchedRecords[0].observationReceipt,null);
+  assert.equal(legacy.leads[0].pop_n,0);assert.equal(legacy.exactMatched,0);
  }
 });
