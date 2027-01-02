@@ -21,6 +21,9 @@ import urllib.request
 spec = importlib.util.spec_from_file_location("archive_inventory", Path(__file__).with_name("check-ndfd-snow-archive.py"))
 archive = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(archive)
+status_spec = importlib.util.spec_from_file_location("archive_status", Path(__file__).with_name("check-ndfd-archive.py"))
+archive_status = importlib.util.module_from_spec(status_spec)
+status_spec.loader.exec_module(archive_status)
 MAX_OBJECT = 16 * 1024 * 1024
 CUTS = (("2026-12-19", "2026-12-20T00:00:00Z"),
         ("2026-12-30", "2026-12-31T00:00:00Z"))
@@ -86,20 +89,22 @@ def decode(item, body, cutoff, tool):
     with tempfile.TemporaryDirectory(prefix="ndfd-audit-") as temp:
         path = str(Path(temp) / "sample.grb2")
         Path(path).write_bytes(body)
+        status = archive_status.inspect(Path(path))
         verbose = run_decoder([tool, path, "-d", "1", "-V"])
         grid = run_decoder([tool, path, "-d", "1", "-grid"])
         args = [tool, path, "-s", "-T", "-start_FT", "-end_FT"]
         for _, lat, lon in POINTS:
             args.extend(["-lon", str(lon), str(lat)])
         lines = run_decoder(args).splitlines()
-        if not 0 < len(lines) <= 80:
-            raise ValueError("invalid record count")
+        if not 0 < len(lines) <= 80 or len(status["messages"]) != len(lines):
+            raise ValueError("invalid or mismatched record count")
         # Preserve decoder output exactly. It remains a mosaic sample and the
         # numerical rows must not be treated as matched WFO forecast values.
         print(json.dumps({"state": "decoded-research-sample", "researchCutoffUTC": cutoff,
                           "object": item, "sha256": hashlib.sha256(body).hexdigest(),
                           "grid": grid, "firstFieldMetadata": verbose,
                           "targetPoints": POINTS, "inventoryWithValues": lines,
+                          "productStatus": status, "operationalStatusOnly": status["operationalStatusOnly"],
                           "originalPointGridMatch": "not established", "backfill": "none"}), flush=True)
 
 def main():

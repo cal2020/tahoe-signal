@@ -57,29 +57,42 @@ test('forecast comparison keeps method details collapsed and links historical ar
  // Independent historical file links remain available without an active warning.
  const noWarning=p.run('wxForecastTable(false)');
  assert.ok(!noWarning.includes(url));
- assert.match(noWarning,/Historical NOAA forecasts/);
+ assert.match(noWarning,/Historical NOAA archive/);
  assert.doesNotMatch(p.run('wxForecastMethod(false)'),/noaa-ndfd/);
 });
 
 
-test('historical NOAA mosaic sample shows six separate locations, fixed forecast windows and no matched storm claim',async()=>{
+test('historical NOAA test products retain all six locations and source provenance, withhold numerical forecasts',async()=>{
  const {readFileSync}=await import('node:fs');
  const evidence=JSON.parse(readFileSync('docs/ndfd-snow-sample-receipts-20270102.json','utf8'));
+ const status=JSON.parse(readFileSync('docs/ndfd-snow-sample-status-20270102.json','utf8'));
  const a=await setup();
  const samples=a.run('wxNdfdSamples');
- const expected=evidence.samples.map(({normalized:{cycle,start,end,source,object,points,intervals}})=>({cycle,start,end,source,storedAt:object.lastModified,points:points.map(({id,grid,metres})=>({id,grid,metres})),intervals}));
+ const expected=evidence.samples.map(({normalized:{cycle,start,end,source,object,points,intervals,sha256}})=>{
+  const s=status.samples.find(r=>r.source===source&&r.sha256===sha256);
+  assert.ok(s);assert.equal(s.object.bytes,object.bytes);assert.equal(s.object.lastModified,object.lastModified);
+  assert.deepEqual(s.statusCodes,[1]);assert.equal(s.messages.length,12);assert.ok(s.messages.every(m=>m.statusCode===1));
+  assert.equal(s.operationalStatusOnly,false);assert.equal(s.admittedAsOriginalForecast,false);
+  return {cycle,start,end,source,storedAt:object.lastModified,points:points.map(({id,grid})=>({id,grid})),intervals,
+   productStatus:{statusCodes:s.statusCodes,messageCount:s.messages.length,checkedAt:s.checkedAt,sha256:s.sha256}};
+ });
  assert.deepEqual(JSON.parse(JSON.stringify(samples)),expected);
- for(const s of expected){assert.equal(s.points.length,6);assert.equal(s.intervals.length,12);assert.equal(Date.parse(s.end)-Date.parse(s.start),72*60*60*1000);for(const p of s.points)assert.equal(p.metres.length,12)}
- assert.deepEqual(JSON.parse(JSON.stringify(a.run('wxNdfdSamples.map(s=>s.points.map(p=>wxNdfdInches(p.metres)))'))),[[22.6,9.2,11.5,22.6,25.2,8.7],[33.9,18.5,19.8,27.4,27.2,14.1]]);
- assert.equal(a.run('wxNdfdInches([0,null])'),null);
- const html=a.run('wxForecastTable(false)');
- assert.match(html,/Historical NOAA forecasts · Dec 19 &amp; Dec 30/);
- assert.match(html,/not the original resort point forecast, measured snowfall, full-storm totals or today’s remaining forecast/);
+ for(const s of expected){assert.equal(s.points.length,6);assert.equal(s.intervals.length,12);assert.equal(Date.parse(s.end)-Date.parse(s.start),72*60*60*1000);for(const p of s.points)assert.equal(p.metres,undefined)}
+ const html=a.run('wxHistoricalNdfd()');
+ assert.match(html,/Historical NOAA archive · Dec 19 &amp; Dec 30/);
+ assert.match(html,/identified as test products, not operational forecasts/);
+ assert.equal(html.split('All 12 fields are marked operational test; snowfall amounts withheld.').length-1,2);
  assert.match(html,/cell elevation not supplied/);
  assert.match(html,/Dec 19, 4:00 PM.*Dec 22, 4:00 PM PT/);
  assert.match(html,/Dec 30, 4:00 PM.*Jan 2, 4:00 PM PT/);
+ assert.doesNotMatch(html,/72h forecast sample|class="wx-value"|22\.6|33\.9/);
  for(const id of ['kirkwood','heavenly','northstar','alpine','palisades','rose'])assert.equal(html.split('data-ndfd-resort="'+id+'"').length-1,2);
- assert.doesNotMatch(a.run('wxForecastTable(true)'),/Historical NOAA forecasts/);
+ assert.match(a.run('wxForecastTable(false)'),/Historical NOAA archive/);
+ assert.equal(a.run('wxNdfdTestOnly(wxNdfdSamples[0])'),true);
+ assert.equal(a.run('wxNdfdTestOnly({...wxNdfdSamples[0],productStatus:{...wxNdfdSamples[0].productStatus,statusCodes:[0,1]}})'),false);
+ assert.equal(a.run('wxNdfdTestOnly({productStatus:{statusCodes:[1]}})'),false);
+ assert.equal(a.run('wxNdfdTestOnly({...wxNdfdSamples[0],productStatus:{...wxNdfdSamples[0].productStatus,checkedAt:null}})'),false);
+ assert.doesNotMatch(a.run('wxForecastTable(true)'),/Historical NOAA archive/);
  a.run("wxState.reportArea='alpine'");
  const filtered=a.run('wxHistoricalNdfd()');assert.equal(filtered.split('data-ndfd-resort="alpine"').length-1,2);assert.doesNotMatch(filtered,/data-ndfd-resort="palisades"/);
 });
