@@ -25,6 +25,9 @@ The exact response-derived object examples, WMO heading counts and storage clock
 - Archival filenames and object modification clocks are insufficient to establish an original WFO issue. The registry describes a combined mosaic; the [NWS API documentation](https://www.weather.gov/documentation/services-web-api) describes separate local WFO grid definitions. No equality of grid, exact issue, elevation, or original forecast windows has been demonstrated.
 - No original resort expected-to-date totals were filled from this inventory. Unknown stays unknown; later forecasts are never subtracted from an earlier total.
 
-## Next evidence gate
+## Subsequent decoding and remaining evidence gate
 
 Identify the relevant geographic WMO product using authoritative metadata. Inspect GRIB2 issuance and accumulation metadata, then use a NOAA-recommended decoder to check location/grid/clock/units, exact interval coverage and any same-issue disagreements. A separately labeled historical mosaic may be useful if the original WFO point-grid mapping cannot be proved; it must never overwrite the original forecast scorecard, be represented as a snowfall measurement, or substitute its entire interval for an elapsed one. Existing forward point-grid capture remains the preferred original-issue evidence. Unknown historical equality is an external evidence limitation, not a numerical zero.
+
+
+**Jan 1, 8:35 PM PT update:** the [follow-up decode](ndfd-snow-sample-receipts.md) succeeded for two actual objects, each with twelve six-hour snowfall grids and six separately sampled locations. The central NDFD production-cycle reference is not the WFO point API issue. A separate historical forecast disclosure is now provided in the candidate app; original totals and expected-to-date remain unavailable wherever exact WFO identity cannot be established.

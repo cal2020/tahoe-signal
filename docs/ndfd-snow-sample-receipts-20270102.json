@@ -1,0 +1,588 @@
+{
+  "checkedStart": "2027-01-02T04:34:58.7647418Z",
+  "checkedEnd": "2027-01-02T04:35:04.1605036Z",
+  "decoder": {
+    "tool": "wgrib2",
+    "version": "3.8.0",
+    "package": "conda-forge",
+    "jasper": "4.2.9",
+    "source": "https://registry.opendata.aws/noaa-ndfd/"
+  },
+  "workflowRun": "https://github.com/cal2020/tahoe-signal/actions/runs/53248811654",
+  "job": 164901056478,
+  "head": "db8fac56fc54c1e4fd751b4c3d1cea720e341978",
+  "product": "NDFD CONUS snowfall accumulation, ASNOW [m]",
+  "projection": "Lambert conformal, 2145 x 1377, spacing 2539.703m",
+  "definition": "NDFD central production-cycle reference time is not a WFO point-grid issue timestamp; elevation not supplied",
+  "backfill": "none",
+  "samples": [
+    {
+      "normalized": {
+        "cycle": "2026-12-20T00:00:00Z",
+        "start": "2026-12-20T00:00:00Z",
+        "end": "2026-12-23T00:00:00Z",
+        "object": {
+          "key": "wmo/snow/2026/12/19/YSUZ98_KWBN_202612192347",
+          "lastModified": "2026-12-19T23:51:31.000Z",
+          "bytes": 3396291
+        },
+        "sha256": "1ba27b3d969acd1fa63c10ed9882d779a05e1437c28b13c615fcbf2b86483956",
+        "source": "https://noaa-ndfd-pds.s3.amazonaws.com/wmo/snow/2026/12/19/YSUZ98_KWBN_202612192347",
+        "points": [
+          {
+            "id": "kirkwood",
+            "target": {
+              "lat": 38.665,
+              "lon": -120.068
+            },
+            "grid": {
+              "lat": 38.67565,
+              "lon": -120.0708,
+              "elevationFt": null
+            },
+            "metres": [
+              0,
+              0,
+              0,
+              0,
+              0.358,
+              0.14,
+              0.036,
+              0.041,
+              0,
+              0,
+              0,
+              0
+            ]
+          },
+          {
+            "id": "heavenly",
+            "target": {
+              "lat": 38.923,
+              "lon": -119.897
+            },
+            "grid": {
+              "lat": 38.925902,
+              "lon": -119.899337,
+              "elevationFt": null
+            },
+            "metres": [
+              0,
+              0,
+              0,
+              0,
+              0.142,
+              0.066,
+              0.01,
+              0.015,
+              0,
+              0,
+              0,
+              0
+            ]
+          },
+          {
+            "id": "northstar",
+            "target": {
+              "lat": 39.238,
+              "lon": -120.139
+            },
+            "grid": {
+              "lat": 39.227772,
+              "lon": -120.145888,
+              "elevationFt": null
+            },
+            "metres": [
+              0,
+              0,
+              0,
+              0,
+              0.18,
+              0.069,
+              0.02,
+              0.023,
+              0,
+              0,
+              0,
+              0
+            ]
+          },
+          {
+            "id": "alpine",
+            "target": {
+              "lat": 39.15,
+              "lon": -120.25
+            },
+            "grid": {
+              "lat": 39.146232,
+              "lon": -120.242229,
+              "elevationFt": null
+            },
+            "metres": [
+              0,
+              0,
+              0,
+              0.003,
+              0.348,
+              0.132,
+              0.043,
+              0.048,
+              0,
+              0,
+              0,
+              0
+            ]
+          },
+          {
+            "id": "palisades",
+            "target": {
+              "lat": 39.181,
+              "lon": -120.27
+            },
+            "grid": {
+              "lat": 39.1856,
+              "lon": -120.280828,
+              "elevationFt": null
+            },
+            "metres": [
+              0,
+              0,
+              0,
+              0.003,
+              0.394,
+              0.145,
+              0.046,
+              0.051,
+              0,
+              0,
+              0,
+              0
+            ]
+          },
+          {
+            "id": "rose",
+            "target": {
+              "lat": 39.31,
+              "lon": -119.885
+            },
+            "grid": {
+              "lat": 39.311779,
+              "lon": -119.875685,
+              "elevationFt": null
+            },
+            "metres": [
+              0,
+              0,
+              0,
+              0,
+              0.15,
+              0.048,
+              0.008,
+              0.015,
+              0,
+              0,
+              0,
+              0
+            ]
+          }
+        ],
+        "intervals": [
+          {
+            "start": "2026-12-20T00:00:00Z",
+            "end": "2026-12-20T06:00:00Z"
+          },
+          {
+            "start": "2026-12-20T06:00:00Z",
+            "end": "2026-12-20T12:00:00Z"
+          },
+          {
+            "start": "2026-12-20T12:00:00Z",
+            "end": "2026-12-20T18:00:00Z"
+          },
+          {
+            "start": "2026-12-20T18:00:00Z",
+            "end": "2026-12-21T00:00:00Z"
+          },
+          {
+            "start": "2026-12-21T00:00:00Z",
+            "end": "2026-12-21T06:00:00Z"
+          },
+          {
+            "start": "2026-12-21T06:00:00Z",
+            "end": "2026-12-21T12:00:00Z"
+          },
+          {
+            "start": "2026-12-21T12:00:00Z",
+            "end": "2026-12-21T18:00:00Z"
+          },
+          {
+            "start": "2026-12-21T18:00:00Z",
+            "end": "2026-12-22T00:00:00Z"
+          },
+          {
+            "start": "2026-12-22T00:00:00Z",
+            "end": "2026-12-22T06:00:00Z"
+          },
+          {
+            "start": "2026-12-22T06:00:00Z",
+            "end": "2026-12-22T12:00:00Z"
+          },
+          {
+            "start": "2026-12-22T12:00:00Z",
+            "end": "2026-12-22T18:00:00Z"
+          },
+          {
+            "start": "2026-12-22T18:00:00Z",
+            "end": "2026-12-23T00:00:00Z"
+          }
+        ],
+        "originalPointGridMatch": "not established",
+        "kind": "historical regional NDFD forecast sample"
+      },
+      "decoderOutput": {
+        "state": "decoded-research-sample",
+        "researchCutoffUTC": "2026-12-20T00:00:00Z",
+        "object": {
+          "key": "wmo/snow/2026/12/19/YSUZ98_KWBN_202612192347",
+          "lastModified": "2026-12-19T23:51:31.000Z",
+          "bytes": 3396291
+        },
+        "sha256": "1ba27b3d969acd1fa63c10ed9882d779a05e1437c28b13c615fcbf2b86483956",
+        "grid": "1:80:grid_template=30:winds(N/S):\n\tLambert Conformal: (2145 x 1377) input WE|EW:SN output WE:SN res 0\n\tLat1 20.191999 Lon1 238.445999 LoV 265.000000\n\tLatD 25.000000 Latin1 25.000000 Latin2 25.000000\n\tLatSP -90.000000 LonSP 0.000000\n\tNorth Pole (2145 x 1377) Dx 2539.703000 m Dy 2539.703000 m",
+        "firstFieldMetadata": "1:80:vt=2026122006:surface:0-6 hour acc fcst:ASNOW Total Snowfall [m]:\n    ndata=2953665:undef=1454641:mean=0.00131168:min=0:max=0.185\n    grid_template=30:winds(N/S):\n\tLambert Conformal: (2145 x 1377) input WE|EW:SN output WE:SN res 0\n\tLat1 20.191999 Lon1 238.445999 LoV 265.000000\n\tLatD 25.000000 Latin1 25.000000 Latin2 25.000000\n\tLatSP -90.000000 LonSP 0.000000\n\tNorth Pole (2145 x 1377) Dx 2539.703000 m Dy 2539.703000 m",
+        "targetPoints": [
+          [
+            "kirkwood",
+            38.665,
+            -120.068
+          ],
+          [
+            "heavenly",
+            38.923,
+            -119.897
+          ],
+          [
+            "northstar",
+            39.238,
+            -120.139
+          ],
+          [
+            "alpine",
+            39.15,
+            -120.25
+          ],
+          [
+            "palisades",
+            39.181,
+            -120.27
+          ],
+          [
+            "rose",
+            39.31,
+            -119.885
+          ]
+        ],
+        "inventoryWithValues": [
+          "1:80:d=2026122000:ASNOW:surface:0-6 hour acc fcst::D=20261220000000:start_FT=20261220000000:end_FT=20261220060000:lon=239.929200,lat=38.675650,val=0:lon=240.100663,lat=38.925902,val=0:lon=239.854112,lat=39.227772,val=0:lon=239.757771,lat=39.146232,val=0:lon=239.719172,lat=39.185600,val=0:lon=240.124315,lat=39.311779,val=0",
+          "2:270823:d=2026122000:ASNOW:surface:6-12 hour acc fcst::D=20261220000000:start_FT=20261220060000:end_FT=20261220120000:lon=239.929200,lat=38.675650,val=0:lon=240.100663,lat=38.925902,val=0:lon=239.854112,lat=39.227772,val=0:lon=239.757771,lat=39.146232,val=0:lon=239.719172,lat=39.185600,val=0:lon=240.124315,lat=39.311779,val=0",
+          "3:531594:d=2026122000:ASNOW:surface:12-18 hour acc fcst::D=20261220000000:start_FT=20261220120000:end_FT=20261220180000:lon=239.929200,lat=38.675650,val=0:lon=240.100663,lat=38.925902,val=0:lon=239.854112,lat=39.227772,val=0:lon=239.757771,lat=39.146232,val=0:lon=239.719172,lat=39.185600,val=0:lon=240.124315,lat=39.311779,val=0",
+          "4:796780:d=2026122000:ASNOW:surface:18-24 hour acc fcst::D=20261220000000:start_FT=20261220180000:end_FT=20261221000000:lon=239.929200,lat=38.675650,val=0:lon=240.100663,lat=38.925902,val=0:lon=239.854112,lat=39.227772,val=0:lon=239.757771,lat=39.146232,val=0.003:lon=239.719172,lat=39.185600,val=0.003:lon=240.124315,lat=39.311779,val=0",
+          "5:1056002:d=2026122000:ASNOW:surface:24-30 hour acc fcst::D=20261220000000:start_FT=20261221000000:end_FT=20261221060000:lon=239.929200,lat=38.675650,val=0.358:lon=240.100663,lat=38.925902,val=0.142:lon=239.854112,lat=39.227772,val=0.18:lon=239.757771,lat=39.146232,val=0.348:lon=239.719172,lat=39.185600,val=0.394:lon=240.124315,lat=39.311779,val=0.15",
+          "6:1339288:d=2026122000:ASNOW:surface:30-36 hour acc fcst::D=20261220000000:start_FT=20261221060000:end_FT=20261221120000:lon=239.929200,lat=38.675650,val=0.14:lon=240.100663,lat=38.925902,val=0.066:lon=239.854112,lat=39.227772,val=0.069:lon=239.757771,lat=39.146232,val=0.132:lon=239.719172,lat=39.185600,val=0.145:lon=240.124315,lat=39.311779,val=0.048",
+          "7:1660124:d=2026122000:ASNOW:surface:36-42 hour acc fcst::D=20261220000000:start_FT=20261221120000:end_FT=20261221180000:lon=239.929200,lat=38.675650,val=0.036:lon=240.100663,lat=38.925902,val=0.01:lon=239.854112,lat=39.227772,val=0.02:lon=239.757771,lat=39.146232,val=0.043:lon=239.719172,lat=39.185600,val=0.046:lon=240.124315,lat=39.311779,val=0.008",
+          "8:1971544:d=2026122000:ASNOW:surface:42-48 hour acc fcst::D=20261220000000:start_FT=20261221180000:end_FT=20261222000000:lon=239.929200,lat=38.675650,val=0.041:lon=240.100663,lat=38.925902,val=0.015:lon=239.854112,lat=39.227772,val=0.023:lon=239.757771,lat=39.146232,val=0.048:lon=239.719172,lat=39.185600,val=0.051:lon=240.124315,lat=39.311779,val=0.015",
+          "9:2281170:d=2026122000:ASNOW:surface:48-54 hour acc fcst::D=20261220000000:start_FT=20261222000000:end_FT=20261222060000:lon=239.929200,lat=38.675650,val=0:lon=240.100663,lat=38.925902,val=0:lon=239.854112,lat=39.227772,val=0:lon=239.757771,lat=39.146232,val=0:lon=239.719172,lat=39.185600,val=0:lon=240.124315,lat=39.311779,val=0",
+          "10:2568616:d=2026122000:ASNOW:surface:54-60 hour acc fcst::D=20261220000000:start_FT=20261222060000:end_FT=20261222120000:lon=239.929200,lat=38.675650,val=0:lon=240.100663,lat=38.925902,val=0:lon=239.854112,lat=39.227772,val=0:lon=239.757771,lat=39.146232,val=0:lon=239.719172,lat=39.185600,val=0:lon=240.124315,lat=39.311779,val=0",
+          "11:2843165:d=2026122000:ASNOW:surface:60-66 hour acc fcst::D=20261220000000:start_FT=20261222120000:end_FT=20261222180000:lon=239.929200,lat=38.675650,val=0:lon=240.100663,lat=38.925902,val=0:lon=239.854112,lat=39.227772,val=0:lon=239.757771,lat=39.146232,val=0:lon=239.719172,lat=39.185600,val=0:lon=240.124315,lat=39.311779,val=0",
+          "12:3112864:d=2026122000:ASNOW:surface:66-72 hour acc fcst::D=20261220000000:start_FT=20261222180000:end_FT=20261223000000:lon=239.929200,lat=38.675650,val=0:lon=240.100663,lat=38.925902,val=0:lon=239.854112,lat=39.227772,val=0:lon=239.757771,lat=39.146232,val=0:lon=239.719172,lat=39.185600,val=0:lon=240.124315,lat=39.311779,val=0"
+        ],
+        "originalPointGridMatch": "not established",
+        "backfill": "none"
+      }
+    },
+    {
+      "normalized": {
+        "cycle": "2026-12-31T00:00:00Z",
+        "start": "2026-12-31T00:00:00Z",
+        "end": "2027-01-03T00:00:00Z",
+        "object": {
+          "key": "wmo/snow/2026/12/30/YSUZ98_KWBN_202612302347",
+          "lastModified": "2026-12-30T23:50:23.000Z",
+          "bytes": 3442256
+        },
+        "sha256": "c9a51c20856170bde893606f231e35e5e70ae5082725a6ae4c9326e86b201ec3",
+        "source": "https://noaa-ndfd-pds.s3.amazonaws.com/wmo/snow/2026/12/30/YSUZ98_KWBN_202612302347",
+        "points": [
+          {
+            "id": "kirkwood",
+            "target": {
+              "lat": 38.665,
+              "lon": -120.068
+            },
+            "grid": {
+              "lat": 38.67565,
+              "lon": -120.0708,
+              "elevationFt": null
+            },
+            "metres": [
+              0.137,
+              0.165,
+              0.175,
+              0.086,
+              0.015,
+              0.005,
+              0.076,
+              0.081,
+              0.048,
+              0.046,
+              0.018,
+              0.008
+            ]
+          },
+          {
+            "id": "heavenly",
+            "target": {
+              "lat": 38.923,
+              "lon": -119.897
+            },
+            "grid": {
+              "lat": 38.925902,
+              "lon": -119.899337,
+              "elevationFt": null
+            },
+            "metres": [
+              0.091,
+              0.107,
+              0.137,
+              0.038,
+              0.008,
+              0,
+              0.03,
+              0.03,
+              0.015,
+              0.015,
+              0,
+              0
+            ]
+          },
+          {
+            "id": "northstar",
+            "target": {
+              "lat": 39.238,
+              "lon": -120.139
+            },
+            "grid": {
+              "lat": 39.227772,
+              "lon": -120.145888,
+              "elevationFt": null
+            },
+            "metres": [
+              0.091,
+              0.107,
+              0.137,
+              0.053,
+              0.008,
+              0,
+              0.03,
+              0.046,
+              0.015,
+              0.015,
+              0,
+              0
+            ]
+          },
+          {
+            "id": "alpine",
+            "target": {
+              "lat": 39.15,
+              "lon": -120.25
+            },
+            "grid": {
+              "lat": 39.146232,
+              "lon": -120.242229,
+              "elevationFt": null
+            },
+            "metres": [
+              0.132,
+              0.132,
+              0.16,
+              0.069,
+              0.013,
+              0.003,
+              0.041,
+              0.058,
+              0.028,
+              0.033,
+              0.018,
+              0.008
+            ]
+          },
+          {
+            "id": "palisades",
+            "target": {
+              "lat": 39.181,
+              "lon": -120.27
+            },
+            "grid": {
+              "lat": 39.1856,
+              "lon": -120.280828,
+              "elevationFt": null
+            },
+            "metres": [
+              0.122,
+              0.13,
+              0.152,
+              0.071,
+              0.013,
+              0.003,
+              0.038,
+              0.064,
+              0.033,
+              0.038,
+              0.02,
+              0.008
+            ]
+          },
+          {
+            "id": "rose",
+            "target": {
+              "lat": 39.31,
+              "lon": -119.885
+            },
+            "grid": {
+              "lat": 39.311779,
+              "lon": -119.875685,
+              "elevationFt": null
+            },
+            "metres": [
+              0.061,
+              0.076,
+              0.107,
+              0.023,
+              0,
+              0,
+              0.03,
+              0.03,
+              0.015,
+              0.015,
+              0,
+              0
+            ]
+          }
+        ],
+        "intervals": [
+          {
+            "start": "2026-12-31T00:00:00Z",
+            "end": "2026-12-31T06:00:00Z"
+          },
+          {
+            "start": "2026-12-31T06:00:00Z",
+            "end": "2026-12-31T12:00:00Z"
+          },
+          {
+            "start": "2026-12-31T12:00:00Z",
+            "end": "2026-12-31T18:00:00Z"
+          },
+          {
+            "start": "2026-12-31T18:00:00Z",
+            "end": "2027-01-01T00:00:00Z"
+          },
+          {
+            "start": "2027-01-01T00:00:00Z",
+            "end": "2027-01-01T06:00:00Z"
+          },
+          {
+            "start": "2027-01-01T06:00:00Z",
+            "end": "2027-01-01T12:00:00Z"
+          },
+          {
+            "start": "2027-01-01T12:00:00Z",
+            "end": "2027-01-01T18:00:00Z"
+          },
+          {
+            "start": "2027-01-01T18:00:00Z",
+            "end": "2027-01-02T00:00:00Z"
+          },
+          {
+            "start": "2027-01-02T00:00:00Z",
+            "end": "2027-01-02T06:00:00Z"
+          },
+          {
+            "start": "2027-01-02T06:00:00Z",
+            "end": "2027-01-02T12:00:00Z"
+          },
+          {
+            "start": "2027-01-02T12:00:00Z",
+            "end": "2027-01-02T18:00:00Z"
+          },
+          {
+            "start": "2027-01-02T18:00:00Z",
+            "end": "2027-01-03T00:00:00Z"
+          }
+        ],
+        "originalPointGridMatch": "not established",
+        "kind": "historical regional NDFD forecast sample"
+      },
+      "decoderOutput": {
+        "state": "decoded-research-sample",
+        "researchCutoffUTC": "2026-12-31T00:00:00Z",
+        "object": {
+          "key": "wmo/snow/2026/12/30/YSUZ98_KWBN_202612302347",
+          "lastModified": "2026-12-30T23:50:23.000Z",
+          "bytes": 3442256
+        },
+        "sha256": "c9a51c20856170bde893606f231e35e5e70ae5082725a6ae4c9326e86b201ec3",
+        "grid": "1:80:grid_template=30:winds(N/S):\n\tLambert Conformal: (2145 x 1377) input WE|EW:SN output WE:SN res 0\n\tLat1 20.191999 Lon1 238.445999 LoV 265.000000\n\tLatD 25.000000 Latin1 25.000000 Latin2 25.000000\n\tLatSP -90.000000 LonSP 0.000000\n\tNorth Pole (2145 x 1377) Dx 2539.703000 m Dy 2539.703000 m",
+        "firstFieldMetadata": "1:80:vt=2026123106:surface:0-6 hour acc fcst:ASNOW Total Snowfall [m]:\n    ndata=2953665:undef=1454641:mean=0.00214663:min=0:max=0.432\n    grid_template=30:winds(N/S):\n\tLambert Conformal: (2145 x 1377) input WE|EW:SN output WE:SN res 0\n\tLat1 20.191999 Lon1 238.445999 LoV 265.000000\n\tLatD 25.000000 Latin1 25.000000 Latin2 25.000000\n\tLatSP -90.000000 LonSP 0.000000\n\tNorth Pole (2145 x 1377) Dx 2539.703000 m Dy 2539.703000 m",
+        "targetPoints": [
+          [
+            "kirkwood",
+            38.665,
+            -120.068
+          ],
+          [
+            "heavenly",
+            38.923,
+            -119.897
+          ],
+          [
+            "northstar",
+            39.238,
+            -120.139
+          ],
+          [
+            "alpine",
+            39.15,
+            -120.25
+          ],
+          [
+            "palisades",
+            39.181,
+            -120.27
+          ],
+          [
+            "rose",
+            39.31,
+            -119.885
+          ]
+        ],
+        "inventoryWithValues": [
+          "1:80:d=2026123100:ASNOW:surface:0-6 hour acc fcst::D=20261231000000:start_FT=20261231000000:end_FT=20261231060000:lon=239.929200,lat=38.675650,val=0.137:lon=240.100663,lat=38.925902,val=0.091:lon=239.854112,lat=39.227772,val=0.091:lon=239.757771,lat=39.146232,val=0.132:lon=239.719172,lat=39.185600,val=0.122:lon=240.124315,lat=39.311779,val=0.061",
+          "2:299123:d=2026123100:ASNOW:surface:6-12 hour acc fcst::D=20261231000000:start_FT=20261231060000:end_FT=20261231120000:lon=239.929200,lat=38.675650,val=0.165:lon=240.100663,lat=38.925902,val=0.107:lon=239.854112,lat=39.227772,val=0.107:lon=239.757771,lat=39.146232,val=0.132:lon=239.719172,lat=39.185600,val=0.13:lon=240.124315,lat=39.311779,val=0.076",
+          "3:582648:d=2026123100:ASNOW:surface:12-18 hour acc fcst::D=20261231000000:start_FT=20261231120000:end_FT=20261231180000:lon=239.929200,lat=38.675650,val=0.175:lon=240.100663,lat=38.925902,val=0.137:lon=239.854112,lat=39.227772,val=0.137:lon=239.757771,lat=39.146232,val=0.16:lon=239.719172,lat=39.185600,val=0.152:lon=240.124315,lat=39.311779,val=0.107",
+          "4:867048:d=2026123100:ASNOW:surface:18-24 hour acc fcst::D=20261231000000:start_FT=20261231180000:end_FT=20270101000000:lon=239.929200,lat=38.675650,val=0.086:lon=240.100663,lat=38.925902,val=0.038:lon=239.854112,lat=39.227772,val=0.053:lon=239.757771,lat=39.146232,val=0.069:lon=239.719172,lat=39.185600,val=0.071:lon=240.124315,lat=39.311779,val=0.023",
+          "5:1134501:d=2026123100:ASNOW:surface:24-30 hour acc fcst::D=20261231000000:start_FT=20270101000000:end_FT=20270101060000:lon=239.929200,lat=38.675650,val=0.015:lon=240.100663,lat=38.925902,val=0.008:lon=239.854112,lat=39.227772,val=0.008:lon=239.757771,lat=39.146232,val=0.013:lon=239.719172,lat=39.185600,val=0.013:lon=240.124315,lat=39.311779,val=0",
+          "6:1424371:d=2026123100:ASNOW:surface:30-36 hour acc fcst::D=20261231000000:start_FT=20270101060000:end_FT=20270101120000:lon=239.929200,lat=38.675650,val=0.005:lon=240.100663,lat=38.925902,val=0:lon=239.854112,lat=39.227772,val=0:lon=239.757771,lat=39.146232,val=0.003:lon=239.719172,lat=39.185600,val=0.003:lon=240.124315,lat=39.311779,val=0",
+          "7:1702519:d=2026123100:ASNOW:surface:36-42 hour acc fcst::D=20261231000000:start_FT=20270101120000:end_FT=20270101180000:lon=239.929200,lat=38.675650,val=0.076:lon=240.100663,lat=38.925902,val=0.03:lon=239.854112,lat=39.227772,val=0.03:lon=239.757771,lat=39.146232,val=0.041:lon=239.719172,lat=39.185600,val=0.038:lon=240.124315,lat=39.311779,val=0.03",
+          "8:1965628:d=2026123100:ASNOW:surface:42-48 hour acc fcst::D=20261231000000:start_FT=20270101180000:end_FT=20270102000000:lon=239.929200,lat=38.675650,val=0.081:lon=240.100663,lat=38.925902,val=0.03:lon=239.854112,lat=39.227772,val=0.046:lon=239.757771,lat=39.146232,val=0.058:lon=239.719172,lat=39.185600,val=0.064:lon=240.124315,lat=39.311779,val=0.03",
+          "9:2224639:d=2026123100:ASNOW:surface:48-54 hour acc fcst::D=20261231000000:start_FT=20270102000000:end_FT=20270102060000:lon=239.929200,lat=38.675650,val=0.048:lon=240.100663,lat=38.925902,val=0.015:lon=239.854112,lat=39.227772,val=0.015:lon=239.757771,lat=39.146232,val=0.028:lon=239.719172,lat=39.185600,val=0.033:lon=240.124315,lat=39.311779,val=0.015",
+          "10:2505185:d=2026123100:ASNOW:surface:54-60 hour acc fcst::D=20261231000000:start_FT=20270102060000:end_FT=20270102120000:lon=239.929200,lat=38.675650,val=0.046:lon=240.100663,lat=38.925902,val=0.015:lon=239.854112,lat=39.227772,val=0.015:lon=239.757771,lat=39.146232,val=0.033:lon=239.719172,lat=39.185600,val=0.038:lon=240.124315,lat=39.311779,val=0.015",
+          "11:2813486:d=2026123100:ASNOW:surface:60-66 hour acc fcst::D=20261231000000:start_FT=20270102120000:end_FT=20270102180000:lon=239.929200,lat=38.675650,val=0.018:lon=240.100663,lat=38.925902,val=0:lon=239.854112,lat=39.227772,val=0:lon=239.757771,lat=39.146232,val=0.018:lon=239.719172,lat=39.185600,val=0.02:lon=240.124315,lat=39.311779,val=0",
+          "12:3131763:d=2026123100:ASNOW:surface:66-72 hour acc fcst::D=20261231000000:start_FT=20270102180000:end_FT=20270103000000:lon=239.929200,lat=38.675650,val=0.008:lon=240.100663,lat=38.925902,val=0:lon=239.854112,lat=39.227772,val=0:lon=239.757771,lat=39.146232,val=0.008:lon=239.719172,lat=39.185600,val=0.008:lon=240.124315,lat=39.311779,val=0"
+        ],
+        "originalPointGridMatch": "not established",
+        "backfill": "none"
+      }
+    }
+  ]
+}
