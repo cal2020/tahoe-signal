@@ -2166,7 +2166,7 @@ function resortCategoryMerge(incoming,previous,now=Date.now()){
  const date=t=>new Intl.DateTimeFormat('en-CA',{timeZone:'America/Los_Angeles',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(t));
  const day=date(now),valid=(p,kind)=>typeof p?.text==='string'&&!!p.text.trim()&&(kind!=='access'||resortAccessRelevant(p.text))&&Number.isFinite(Date.parse(p.publishedAt))&&Date.parse(p.publishedAt)<=now;
  const recent=p=>Number.isFinite(Date.parse(p?.publishedAt))&&Date.parse(p.publishedAt)<=now&&date(Date.parse(p.publishedAt))===day;
- const retained=(p,f,conflict=false)=>({...p,retainedFromPreviousRead:true,previousRelayCheckedAt:Object.hasOwn(p,'previousRelayCheckedAt')?p.previousRelayCheckedAt:f?.relay?.observedAt??null,...(conflict?{categoryDisputed:true}:{})});
+ const retained=(p,f,conflict=false)=>({...p,retainedFromPreviousRead:true,previousRelayCheckedAt:Object.hasOwn(p,'previousRelayCheckedAt')?p.previousRelayCheckedAt:p.categoryObservedAt??null,...(conflict?{categoryDisputed:true}:{})});
  const accessState=/\b(?:road|drive|highway|hwy|grade|spur)(?:\s+\d+)?\s+(?:(?:is|are|remain|remains|still|now|has been|have been)\s+)*(?:closed|blocked)\b/i;
  const lotState=/\ball (?:parking )?lots (?:are )?(?:full|closed|sold out)\b/i;
  const restriction=(p,kind)=>(kind==='access'?accessState:lotState).test(p?.text||'');
@@ -2195,7 +2195,7 @@ function resortCategoryMerge(incoming,previous,now=Date.now()){
    }else if(!valid(after,kind)||newTime<oldTime||before.categoryDisputed&&newTime===oldTime)merged[key]=retained(before,old);
    else{
     const prior=restriction(before,kind)?before:before.earlierCategoryRestriction;
-    const checked=Date.parse(f?.relay?.observedAt);
+    const checked=Date.parse(after?.categoryObservedAt);
     if(valid(prior,kind)&&recent(prior)&&!restriction(after,kind)&&(!(newTime>Date.parse(prior.publishedAt)&&Number.isFinite(checked)&&checked<=now&&checked>=newTime&&now-checked<=600000)||!knownClear(prior,after,kind)))merged[key]={...after,earlierCategoryRestriction:retained({...prior,earlierCategoryRestriction:undefined},old)};
    }
   }
@@ -6765,7 +6765,7 @@ function tripResortEvidence(area,base,day,target=''){
  const id=base==='valley'?'palisades':base==='alpine'?'alpine':area;
  const report=snowReportFor(snowSnapshot,id),feed=state.resortFeeds?.find(r=>r.id===id);
  const recent=t=>Number.isFinite(Date.parse(t))&&Date.parse(t)<=Date.now()&&Date.parse(t)>=Date.now()-600000;
- const today=day===dayPlanToday(),sameDay=t=>Number.isFinite(Date.parse(t))&&Date.parse(t)<=Date.now()&&dayPlanDate(t)===day,current=p=>today&&!p?.retainedFromPreviousRead&&!p?.categoryDisputed&&recent(p?.publishedAt)&&recent(feed?.relay?.observedAt)&&Date.parse(p.publishedAt)<=Date.parse(feed.relay.observedAt)&&!(typeof stormTripConnectionReady==='function'&&!stormTripConnectionReady())&&state.resortLoadState==='ready';
+ const today=day===dayPlanToday(),sameDay=t=>Number.isFinite(Date.parse(t))&&Date.parse(t)<=Date.now()&&dayPlanDate(t)===day,current=p=>today&&!p?.retainedFromPreviousRead&&!p?.categoryDisputed&&recent(p?.publishedAt)&&recent(p?.categoryObservedAt)&&Date.parse(p.publishedAt)<=Date.parse(p.categoryObservedAt)&&!(typeof stormTripConnectionReady==='function'&&!stormTripConnectionReady())&&state.resortLoadState==='ready';
  const access=resortAccessRelevant(feed?.latestAccess?.text)?feed.latestAccess:null,parking=feed?.latestParking;
  const names=tripReportLotNames(area,base,target);
  const lots=(report?.parking||[]).filter(p=>typeof p?.name==='string'&&typeof p?.status==='string');
@@ -7287,7 +7287,7 @@ function processAccessWatches(){
  const now=Date.now(),feeds=Array.isArray(state.resortFeeds)?state.resortFeeds:[];
  for(const w of extraWatches.filter(relayPostWatchKind)){
   const matches=feeds.filter(f=>f?.id===w.area),f=matches.length===1?matches[0]:null,p=w.kind==='access'?f?.latestAccess:f?.latestParking;
-  const issued=Date.parse(p?.publishedAt),checked=Date.parse(f?.relay?.observedAt);
+  const issued=Date.parse(p?.publishedAt),checked=Date.parse(p?.categoryObservedAt);
   if(p?.retainedFromPreviousRead||p?.categoryDisputed||p?.earlierCategoryRestriction||typeof p?.text!=='string'||!p.text.trim()||w.kind==='access'&&!resortAccessRelevant(p.text)||!Number.isFinite(issued)||!Number.isFinite(checked)||issued>checked||checked>now||now-issued>86400000||now-checked>600000)continue;
   watchCompare(w,{__issue:new Date(issued).toISOString(),[extraWatchKinds[w.kind]]:p.text.slice(0,300)},p.publishedAt);
  }

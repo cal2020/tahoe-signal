@@ -30,7 +30,7 @@ import {fetchSnowReports} from './snow.js';
 import {bulletinPublishedAt,pacificStamp,archivedValleyNotice,scopedRoadReport,scopedReturnReport} from './road-scope.js';
 import {flagBulletinClocks} from './road-policy.js';
 import {emailAccessAPI} from './email-access.js';
-import {fetchResortData,RESORTS,resortLiftIsCurrent,resortOperationsReceipt,refreshLegacyVailOperation,legacyIssueDispute} from './resorts.js';
+import {fetchResortData,RESORTS,resortLiftIsCurrent,resortOperationsReceipt,refreshLegacyVailOperation,legacyIssueDispute,resortCategoryReceipts,selectResortCategory} from './resorts.js';
 import {facebookOperations,captureFacebookOperations} from './facebook-operations.js';
 import {mergeOperatingNotices,fetchLiftTerrain,fetchVailOperation,fetchPalOperations,fetchOperationsNews} from './lift-terrain.js';
 import {emailSessionCookie,emailSessionFromCookie,emailAlertsMode} from './subscriptions.js';
@@ -243,13 +243,15 @@ let fallbackResortRead=null;
 async function liveResortFallback(db=null){
  if(fallbackResortRead&&fallbackResortRead.db===db&&fallbackResortRead.expires>Date.now())return fallbackResortRead.promise;
  const entry={db,expires:Date.now()+60000,promise:null};
- entry.promise=fetchResortData(url=>remote(url,false,4000),new Date(),readOfficialResortSource,()=>readRecentVailReceipts(db)).then(result=>({archiveAvailable:false,retrievedAt:result.observedAt,resorts:result.resorts.map(r=>{
+ entry.promise=fetchResortData(url=>remote(url,false,4000),new Date(),readOfficialResortSource,()=>readRecentVailReceipts(db)).then(async result=>({archiveAvailable:false,retrievedAt:result.observedAt,resorts:await Promise.all(result.resorts.map(async r=>{
   const c=RESORTS[r.id],posts=(r.relay.ok?r.relay.posts:[]).slice().sort((a,b)=>String(b.publishedAt||'').localeCompare(String(a.publishedAt||''))).slice(0,100).map((p,i)=>({...p,eventId:'live-'+r.id+'-'+i,observedAt:r.observedAt}));
+  const receipts=await resortCategoryReceipts(posts,r.observedAt);
+  const [latestAccess,latestParking]=await Promise.all(['access','parking'].map(kind=>selectResortCategory(posts,kind,receipts,r.observedAt)));
   return {id:r.id,name:c.name,liftScope:r.id==='palisades'?'combined-olympic-alpine':'single-resort',liftSource:c.liftSource,parkingSource:c.parkingSource,lifts:r.lift.ok?{...r.lift,source:c.liftSource,observedAt:r.lift.observedAt||r.observedAt}:null,liftObservedAt:r.lift.ok?r.lift.observedAt||r.observedAt:null,liftStale:!r.lift.ok||!resortLiftIsCurrent(r.lift.issuedAt,r.lift.observedAt||r.observedAt),liftCheck:r.lift.check||null,
    operationsLabel:c.adapter==='mtnfeed'?'OFFICIAL OPERATIONS FEED':c.adapter==='notices'?'OFFICIAL SITE NOTICES':'PUBLIC OPERATIONS RELAY',
    operationsNote:c.adapter==='notices'?'No live parking capacity or Northstar Drive status feed is available. Missing reports remain unknown.':'Published reports may be delayed. A parking label does not guarantee a space.',
-   operationsSourceCheck:resortOperationsReceipt(r.id,{relay:r.relay?.check,officialNotice:r.officialNotice}),relay:r.relay.ok?{source:r.relay.source,observedAt:r.observedAt,latestPublishedAt:posts[0]?.publishedAt||null}:null,posts,latestAccess:posts.find(p=>p.categories.includes('access'))||null,latestParking:posts.find(p=>p.categories.includes('parking'))||null};
- })})).then(result=>{entry.expires=Math.min(Date.now()+(result.resorts.every(r=>r.lifts&&!r.liftStale)?60000:2000),...result.resorts.filter(r=>r.lifts&&!r.liftStale).map(r=>Date.parse(r.liftObservedAt)+600000));return result}).catch(error=>{if(fallbackResortRead===entry)fallbackResortRead=null;throw error});fallbackResortRead=entry;return entry.promise;
+   operationsSourceCheck:resortOperationsReceipt(r.id,{relay:r.relay?.check,officialNotice:r.officialNotice}),relay:r.relay.ok?{source:r.relay.source,observedAt:r.observedAt,latestPublishedAt:posts[0]?.publishedAt||null}:null,posts,latestAccess,latestParking};
+ }))})).then(result=>{entry.expires=Math.min(Date.now()+(result.resorts.every(r=>r.lifts&&!r.liftStale)?60000:2000),...result.resorts.filter(r=>r.lifts&&!r.liftStale).map(r=>Date.parse(r.liftObservedAt)+600000));return result}).catch(error=>{if(fallbackResortRead===entry)fallbackResortRead=null;throw error});fallbackResortRead=entry;return entry.promise;
 }
 async function currentResortReports(snapshot,db=null){
  const now=Date.now(),stale=r=>!r?.lifts||r.liftStale||!!r.lifts.issueDispute||!resortLiftIsCurrent(r.lifts?.issuedAt,r.liftObservedAt||r.lifts?.observedAt,now);

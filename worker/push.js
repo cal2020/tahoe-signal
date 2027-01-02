@@ -196,8 +196,8 @@ export function pushSnapshot(w,feeds,now){
  }
  if(relayPostWatchKind(w)){
   const matches=(Array.isArray(feeds.resorts)?feeds.resorts:[]).filter(r=>r?.id===w.area),resort=matches.length===1?matches[0]:null,p=w.kind==='access'?resort?.latestAccess:resort?.latestParking;
-  const issued=Date.parse(p?.publishedAt),checked=Date.parse(resort?.relay?.observedAt);
-  return typeof p?.text==='string'&&p.text.trim()&&(w.kind!=='access'||resortAccessRelevant(p.text))&&Number.isFinite(issued)&&Number.isFinite(checked)&&issued<=checked&&checked<=now&&now-issued<=86400000&&now-checked<=600000?{__issue:new Date(issued).toISOString(),[w.kind]:pushClean(p.text)}:null;
+  const issued=Date.parse(p?.publishedAt),checked=Date.parse(p?.categoryObservedAt);
+  return !p?.retainedFromPreviousRead&&!p?.categoryDisputed&&!p?.earlierCategoryRestriction&&typeof p?.text==='string'&&p.text.trim()&&(w.kind!=='access'||resortAccessRelevant(p.text))&&Number.isFinite(issued)&&Number.isFinite(checked)&&issued<=checked&&checked<=now&&now-issued<=86400000&&now-checked<=600000?{__issue:new Date(issued).toISOString(),[w.kind]:pushClean(p.text)}:null;
  }
  if(w.kind==='forecast'){
   const receipt=verifiedMountainForecastReceipt(feeds['mountain-forecast'],w.area,now);if(!receipt)return null;

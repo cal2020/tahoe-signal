@@ -312,6 +312,59 @@ export function resortSubscribed(cfg,resort,kinds){let selected=JSON.parse(cfg.r
 export function resortEmail(env,event){let resort=event.road.split(':')[1],name=RESORTS[resort]?.name||resort,data=JSON.parse(event.report),isLift=event.kind==='lift-change',old=isLift?JSON.parse(event.old_report||'{"lifts":[]}'):null;let changes=isLift?changedLifts(old.lifts||[],data.lifts||[]):[];let detail=isLift?changes.map(c=>c.name+': '+c.before+' → '+c.after+(c.hoursChanged?' (hours updated)':'')).join('\n'):data.sourceLabel==='Marc Merlin conditions relay'?relayReportText(data.text):data.text;return {from:env.ALERT_FROM_EMAIL,to:[env.ALERT_TO_EMAIL],subject:'[Ridgepop] '+name+' · '+(isLift?changes.length+' lift updates':data.categories.join(' / ')+' update'),text:name+' operations update\n\n'+detail+'\n\nSource: '+(isLift?'Official resort lift status':data.sourceLabel)+'\n'+event.source+'\nPublished: '+pacificStamp(event.published||data.issuedAt||data.publishedAt)+'\nObserved: '+pacificStamp(event.time)+'\n\nDashboard: https://ridgepop.com/#mountains\n\nSources may publish late or omit an update. Parking statuses are published labels, not a count of available spaces. A previous access-road or parking post is not confirmation of current access or available spaces. Check official sources before travel. Manage or stop alerts in My alerts.'}}
 const PUBLIC_POST_CACHE_VERSION=1,PUBLIC_POST_CACHE_BYTES=1800000;
 const publicPostOrder=(a,b)=>b.sortTime.localeCompare(a.sortTime)||b.order-a.order;
+// Exact category observation receipts are separate from whole-feed checks.
+// A new unrelated read must not stamp a historical post as newly observed.
+const publicCategoryText=p=>p?.sourceLabel==='Marc Merlin conditions relay'?relayReportText(p.text):p?.text;
+async function categoryReceiptKey(p,kind){
+ const time=Date.parse(p?.publishedAt),value=publicCategoryText(p);
+ if(!Number.isFinite(time)||typeof value!=='string'||!value.trim()||!/^https:\/\//.test(p?.source||'')||kind==='access'&&!resortAccessRelevant(value))return null;
+ return rsHash(JSON.stringify([new Date(time).toISOString(),p.source,value.trim()]));
+}
+export async function resortCategoryReceipts(posts,observedAt){
+ const checked=Date.parse(observedAt),result={};
+ for(const kind of ['access','parking']){
+  const relevant=posts.filter(p=>p.categories?.includes(kind)&&Number.isFinite(Date.parse(p.publishedAt))&&Date.parse(p.publishedAt)<=checked&&(kind!=='access'||resortAccessRelevant(publicCategoryText(p))));
+  const latest=Math.max(...relevant.map(p=>Date.parse(p.publishedAt)));
+  const keys=await Promise.all(relevant.filter(p=>Date.parse(p.publishedAt)===latest).map(p=>categoryReceiptKey(p,kind)));
+  const distinct=[...new Set(keys)];
+  result[kind]=distinct.length===1&&distinct[0]?{state:'observed',key:distinct[0],issuedAt:new Date(latest).toISOString()}:distinct.length>1?{state:'same-issue-dispute',issuedAt:new Date(latest).toISOString()}:null;
+ }
+ return result;
+}
+export async function verifiedResortCategory(p,kind,receipts,checkedAt){
+ if(!p)return null;
+ const receipt=receipts?.[kind],key=await categoryReceiptKey(p,kind),checked=Date.parse(checkedAt),issue=Date.parse(p.publishedAt);
+ const current=receipt?.state==='observed'&&key&&receipt.key===key&&Date.parse(receipt.issuedAt)===issue&&Number.isFinite(checked)&&checked>=issue;
+ const {eventId,observedAt,...original}=p;
+ return current?{...original,categoryObservedAt:new Date(checked).toISOString()}:{...original,categoryObservedAt:null,retainedFromPreviousRead:true,previousRelayCheckedAt:observedAt||null,...(receipt?.state==='same-issue-dispute'&&Date.parse(receipt.issuedAt)===issue?{categoryDisputed:true}:{})};
+}
+// Keep restrictive evidence visible when the same clock is disputed or
+// a newer category message never clears the earlier named restriction.
+export async function selectResortCategory(posts,kind,receipts,checkedAt){
+ const matching=posts.filter(p=>p?.categories?.includes(kind)&&(kind!=='access'||resortAccessRelevant(publicCategoryText(p))));
+ let primary=matching[0];if(!primary)return null;
+ const accessState=/\b(?:road|drive|highway|hwy|grade|spur)(?:\s+\d+)?\s+(?:(?:is|are|remain|remains|still|now|has been|have been)\s+)*(?:closed|blocked)\b/i;
+ const lotState=/\ball (?:parking )?lots (?:are )?(?:full|closed|sold out)\b/i;
+ const restrictive=p=>(kind==='access'?accessState:lotState).test(publicCategoryText(p)||'');
+ const clock=Date.parse(primary.publishedAt),same=matching.filter(p=>Number.isFinite(clock)&&Date.parse(p.publishedAt)===clock);
+ let other=null;
+ if(receipts?.[kind]?.state==='same-issue-dispute'){
+  primary=same.find(restrictive)||primary;
+  other=same.find(p=>publicCategoryText(p)!==publicCategoryText(primary));
+ }
+ const output=await verifiedResortCategory(primary,kind,receipts,checkedAt);
+ if(other)output.conflictingCategoryPost=publicCategoryText(other);
+ const date=t=>Number.isFinite(t)?new Intl.DateTimeFormat('en-CA',{timeZone:'America/Los_Angeles',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(t)):null;
+ const observed=Date.parse(checkedAt),today=date(observed);
+ const earlier=matching.find(p=>restrictive(p)&&Date.parse(p.publishedAt)<clock&&date(Date.parse(p.publishedAt))===today);
+ if(earlier&&!restrictive(primary)){
+  const prev=publicCategoryText(earlier),next=publicCategoryText(primary);
+  const road=/\b((?:[A-Za-z0-9-]+[ \t]+){1,3}(?:road|drive|highway|hwy|grade|spur)(?:\s+\d+)?)\s+(?:(?:is|are|remain|remains|still|now|has been|have been)\s+)*(?:closed|blocked)\b/i.exec(prev)?.[1];
+  const cleared=kind==='parking'?/\b(?:all|some) (?:parking )?lots (?:are |have )?(?:open|available|spaces|reopened)\b/i.test(next):road&&(prev.match(new RegExp(accessState.source,'gi'))||[]).length===1&&new RegExp('\\b'+road+'\\s+(?:(?:is|are|now|has been|have been)\\s+)*(?:open|reopened|cleared)\\b','i').test(next);
+  if(!cleared||!output.categoryObservedAt)output.earlierCategoryRestriction=await verifiedResortCategory(earlier,kind,null,null);
+ }
+ return output;
+}
 function relayMetadata(row){try{return row?JSON.parse(row.report):null}catch{return null}}
 function publicPostCache(meta){
  const cache=meta?.publicPosts;
@@ -412,10 +465,11 @@ export async function recordResortData(env,result,cfg,refreshOlder=null){
   // Source observation/issue timestamps alone do not change an operations post.
   // Preserve the same messageId+text identity as the historical importer.
   const hash='posts-v2:'+await rsHash(JSON.stringify(posts.map(p=>[p.messageId,relayIdentityText(p),p.snapshot?(p.snapshotKey||p.categories.join(',')):null])));
+  const categoryReceipts=await resortCategoryReceipts(posts,r.observedAt);
   if(relayOld?.hash===hash){
-   // A ready snapshot is immutable until source content changes. Do not parse or
-   // serialize its post texts just to advance the source-check timestamp.
-   statements.push(db.prepare('UPDATE road_state SET observed=?,source=? WHERE road=?').bind(r.observedAt,source,relayKey));continue;
+   // Keep the same keyed atomic write and event identity. Update only the
+   // tiny exact-category receipts, not the historical post array.
+   statements.push(db.prepare("UPDATE road_state SET observed=?,source=?,report=json_set(CASE WHEN json_valid(report) THEN report ELSE '{}' END,'$.categoryReceipts',json(?)) WHERE road=?").bind(r.observedAt,source,JSON.stringify(categoryReceipts),relayKey));continue;
   }
   const previousCache=publicPostCache(relayMetadata(relayOld));
   if(previousCache)cacheEntries.set(r.id,previousCache.entries.map(e=>({...e})));else seedResorts.push(r.id);
@@ -432,7 +486,7 @@ export async function recordResortData(env,result,cfg,refreshOlder=null){
     candidates.push({id,post,checkpoint,relayOld,resort:r.id,event:{id,road:key,time:r.observedAt,previous_time:null,old_status:null,new_status:post.categories.join(','),old_report:null,report:JSON.stringify(post),source:post.source,kind:relayOld?'operations-post':'operations-baseline',published:post.publishedAt}});
    }
   }
-  const meta={source,latestPublishedAt:posts.at(-1)?.publishedAt||null,observedAt:r.observedAt};
+  const meta={source,latestPublishedAt:posts.at(-1)?.publishedAt||null,observedAt:r.observedAt,categoryReceipts};
   relayUpdates.set(r.id,{meta,relayKey,hash,observedAt:r.observedAt,source});
  }
  const ids=[...new Set(candidates.map(p=>p.id))];let existing=[];
@@ -486,7 +540,8 @@ export async function resortStatus(env){
   const sharedUnverified=liftReport?.check?.state==='shared-receipt'&&!shared.some(r=>r.id===id&&r.report.issuedAt===liftReport.issuedAt&&Date.parse(r.observedAt)>=Date.parse(lift.observed));
 
   const displayPost=p=>p?.sourceLabel==='Marc Merlin conditions relay'?{...p,text:relayReportText(p.text)}:p;
-  const posts=entries.filter(e=>e.post).map(e=>displayPost(e.post)),category=kind=>{const p=displayPost(entries.find(e=>e.categories.includes(kind)&&(kind!=='access'||resortAccessRelevant(displayPost(e.post)?.text)))?.post);if(!p)return null;const {eventId,observedAt,...original}=p;return original};
-  return {id,name:c.name,liftScope:id==='palisades'?'combined-olympic-alpine':'single-resort',operationsLabel:c.adapter==='mtnfeed'?'OFFICIAL OPERATIONS FEED':c.adapter==='notices'?'OFFICIAL SITE NOTICES':'PUBLIC OPERATIONS RELAY',operationsNote:c.adapter==='notices'?'Northstar sitewide access and parking notices are monitored. No live parking capacity or Northstar Drive status feed is available. Check the official operations channels before arrival.':c.adapter==='mtnfeed'?'Published lot status does not guarantee a space. Empty road reports do not confirm access.':'Public conditions posts may be delayed.',liftSource:c.liftSource,parkingSource:c.parkingSource,lifts:liftReport,liftObservedAt:lift?.observed||null,liftCheck:liftReport?.check||null,liftStale:!!liftReport?.issueDispute||sharedUnverified||!resortLiftIsCurrent(liftReport?.issuedAt,lift?.observed),operationsSourceCheck:resortOperationsReceipt(id,diagnostics[id]),...(liftReport?.issueDispute?{liftRefreshCheck:{state:'same-issue-dispute',checkedAt:liftReport.issueDispute.conflictingObservedAt,issuedAt:liftReport.issueDispute.issuedAt}}:sharedUnverified?{liftRefreshCheck:{state:'shared-receipt-unverified',checkedAt:new Date().toISOString()}}:{}),relay:relay?{source:relay.source||meta?.source,latestPublishedAt:meta?.latestPublishedAt||null,observedAt:relay.observed}:null,posts,latestAccess:category('access'),latestParking:category('parking'),...(meta?.publicPosts?.limited?{postsLimited:true}:{})};
+  const posts=entries.filter(e=>e.post).map(e=>displayPost(e.post)),category=kind=>selectResortCategory(posts,kind,meta?.categoryReceipts,relay?.observed);
+  const [latestAccess,latestParking]=await Promise.all([category('access'),category('parking')]);
+  return {id,name:c.name,liftScope:id==='palisades'?'combined-olympic-alpine':'single-resort',operationsLabel:c.adapter==='mtnfeed'?'OFFICIAL OPERATIONS FEED':c.adapter==='notices'?'OFFICIAL SITE NOTICES':'PUBLIC OPERATIONS RELAY',operationsNote:c.adapter==='notices'?'Northstar sitewide access and parking notices are monitored. No live parking capacity or Northstar Drive status feed is available. Check the official operations channels before arrival.':c.adapter==='mtnfeed'?'Published lot status does not guarantee a space. Empty road reports do not confirm access.':'Public conditions posts may be delayed.',liftSource:c.liftSource,parkingSource:c.parkingSource,lifts:liftReport,liftObservedAt:lift?.observed||null,liftCheck:liftReport?.check||null,liftStale:!!liftReport?.issueDispute||sharedUnverified||!resortLiftIsCurrent(liftReport?.issuedAt,lift?.observed),operationsSourceCheck:resortOperationsReceipt(id,diagnostics[id]),...(liftReport?.issueDispute?{liftRefreshCheck:{state:'same-issue-dispute',checkedAt:liftReport.issueDispute.conflictingObservedAt,issuedAt:liftReport.issueDispute.issuedAt}}:sharedUnverified?{liftRefreshCheck:{state:'shared-receipt-unverified',checkedAt:new Date().toISOString()}}:{}),relay:relay?{source:relay.source||meta?.source,latestPublishedAt:meta?.latestPublishedAt||null,observedAt:relay.observed}:null,posts,latestAccess,latestParking,...(meta?.publicPosts?.limited?{postsLimited:true}:{})};
  }));return {resorts,retrievedAt:new Date().toISOString()};
 }

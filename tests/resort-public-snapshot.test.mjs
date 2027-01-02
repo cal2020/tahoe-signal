@@ -41,3 +41,18 @@ test('a malformed cached version uses the indexed legacy query and cannot hide a
 test('an unchanged warm relay does not parse or reserialize its cached post report',async()=>{
  const DB=database(),posts=[post('warm')];await recordResortData({DB},feed(posts),cfg);const native=JSON.parse;JSON.parse=()=>{throw Error('Cached report must not be parsed on an unchanged source check')};try{const result=await recordResortData({DB},feed(posts,'2026-12-06T08:01:00.000Z'),cfg);assert.equal(result.changes,0)}finally{JSON.parse=native}const report=heavenly(await resortStatus({DB}));assert.equal(report.relay.observedAt,'2026-12-06T08:01:00.000Z');assert.equal(report.posts[0].observedAt,'2026-12-06T08:00:00.000Z');
 });
+
+test('category receipt is proven by exact dated post in latest publisher inventory, not unrelated whole-feed clock',async()=>{
+ const DB=database(),start='2026-12-06T08:00:00.000Z',second='2026-12-06T08:01:00.000Z',third='2026-12-06T08:02:00.000Z',fourth='2026-12-06T08:03:00.000Z';
+ const access=post('access','Northstar Drive closed',['access'],start),lot=post('lot','All parking lots full',['parking'],start);
+ await recordResortData({DB},feed([access,lot],start),cfg);
+ let f=heavenly(await resortStatus({DB}));assert.equal(f.latestAccess.categoryObservedAt,start);assert.equal(f.latestParking.categoryObservedAt,start);
+ await recordResortData({DB},feed([access,lot],second),cfg);
+ f=heavenly(await resortStatus({DB}));assert.equal(f.latestAccess.categoryObservedAt,second);assert.equal(f.latestParking.categoryObservedAt,second);assert.equal(f.posts.find(x=>x.messageId==='access').observedAt,start);
+ await recordResortData({DB},feed([lot],third),cfg);f=heavenly(await resortStatus({DB}));
+ assert.equal(f.relay.observedAt,third);assert.equal(f.latestAccess.publishedAt,start);assert.equal(f.latestAccess.categoryObservedAt,null);assert.equal(f.latestAccess.retainedFromPreviousRead,true);assert.equal(f.latestAccess.previousRelayCheckedAt,start);assert.equal(f.latestParking.categoryObservedAt,third);
+ const contradictory=post('conflicting','Northstar Drive open',['access'],start);
+ await recordResortData({DB},feed([access,contradictory,lot],fourth),cfg);f=heavenly(await resortStatus({DB}));
+ assert.equal(f.latestAccess.categoryObservedAt,null);assert.equal(f.latestAccess.categoryDisputed,true);assert.equal(f.latestAccess.retainedFromPreviousRead,true);assert.equal(f.latestParking.categoryObservedAt,fourth);
+ DB.sql.close();
+});

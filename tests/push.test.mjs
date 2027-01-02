@@ -139,7 +139,7 @@ test('A07 parking timing follows a synthetic notification from feed capture thro
  let now=start-300001,full=false,payload;
  t.mock.method(Date,'now',()=>now);
  await register(e,[{kind:'parking',area:'heavenly',point:''}]);
- const read=()=>[{id:'heavenly',relay:{observedAt:new Date(now).toISOString()},latestParking:{text:full?'Lot full':'Lot open',publishedAt:new Date(now).toISOString()}}];
+ const read=()=>[{id:'heavenly',relay:{observedAt:new Date(now).toISOString()},latestParking:{text:full?'Lot full':'Lot open',publishedAt:new Date(now).toISOString(),categoryObservedAt:new Date(now).toISOString()}}];
  const send=async(_,sub,p)=>{payload=p;return {state:'accepted'}};
  await runPushCycle(e,read,now,send,true);
  full=true;now=start;
