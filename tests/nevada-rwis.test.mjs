@@ -189,3 +189,59 @@ test('NDOT and 511 field comparisons classify same-minute differences separately
  const staleDirect=structuredClone(disputed);staleDirect.groups[1].directRWIS.checkedAt='2026-12-31T23:20:00Z';
  assert.match(render(staleDirect),/Air 2°F/);assert.doesNotMatch(render(staleDirect),/same-minute distributor discrepancy/);
 });
+
+test('candidate replay verifies build independently, reuses two captures and never upgrades live production evidence',async()=>{
+ const {checkLiveDirectRWIS,replayDirectRWISCandidate}=await import('../scripts/live-nevada-rwis-agreement.mjs');
+ const expectedBuild='123456789abc',localCalls=[];
+ const candidate={parseDirectRWIS,attachDirectRWIS,default:{fetch:async(req,env)=>{
+  localCalls.push(req.url);assert.deepEqual(env,{});return Response.json({build:expectedBuild});
+ }}};
+ const legacy=attachDirectRWIS(before,parseDirectRWIS(sample,now));
+ delete legacy.groups[1].directRWIS.stations[0].fields.airF.comparison511;
+ const reads=[];
+ const result=await checkLiveDirectRWIS({clock:()=>now,candidate,expectedBuild,fetcher:async url=>{
+  reads.push(new URL(url).hostname);
+  return Response.json(new URL(url).hostname==='rwis.its.nv.gov'?sample:legacy);
+ }});
+ assert.deepEqual(reads,['rwis.its.nv.gov','ridgepop.com','rwis.its.nv.gov']);
+ assert.deepEqual(localCalls,['https://candidate.invalid/api/version']);
+ assert.equal(result.status,'direct-rwis-agreement-incomplete');assert.equal(result.comparisonDiagnostics.missing,1);
+ const r=result.candidateReplay;
+ assert.equal(r.status,'candidate-direct-rwis-replay-incomplete');assert.equal(r.buildVerified,true);assert.equal(r.candidateBuild,expectedBuild);
+ assert.equal(r.matched,0);assert.equal(r.total,2);assert.equal(r.results.before.matched,1);assert.equal(r.results.before.total,28);
+ assert.equal(r.results.before.comparisonDiagnostics.verified,2);assert.equal(r.results.before.comparisonDiagnostics.missing,0);
+ assert.match(r.results.before.sha256,/^[a-f0-9]{64}$/);assert.equal(r.results.before.sha256,r.results.after.sha256);
+ assert.equal(legacy.groups[1].directRWIS.stations[0].fields.airF.comparison511,undefined);
+ const options={candidate,expectedBuild,before:sample,after:sample,app:legacy,now};
+ const wrong=await replayDirectRWISCandidate({...options,expectedBuild:'abcdef123456'});
+ assert.equal(wrong.status,'candidate-direct-rwis-replay-unavailable');assert.equal(wrong.buildVerified,false);assert.deepEqual(wrong.results,{});
+ const stale=await replayDirectRWISCandidate({...options,app:{...legacy,retrievedAt:'2026-12-31T22:00:00Z'}});
+ assert.equal(stale.status,'candidate-direct-rwis-replay-unavailable');assert.equal(stale.buildVerified,true);
+ const denied=await replayDirectRWISCandidate({...options,after:null});
+ assert.equal(denied.results.after.status,'capture-unavailable');assert.equal(denied.status,'candidate-direct-rwis-replay-incomplete');
+ const mutation={...candidate,attachDirectRWIS:(app,d)=>{
+  const result=attachDirectRWIS(app,d);result.groups[1].directRWIS.stations[0].fields.airF.comparison511.status='different-value-same-minute';return result;
+ }};
+ const bad=await replayDirectRWISCandidate({...options,candidate:mutation});
+ assert.equal(bad.results.before.comparisonDiagnostics.discrepant,1);assert.equal(bad.results.before.status,'direct-rwis-agreement-incomplete');
+});
+
+test('candidate replay only passes with both complete 28-station captures and all 56 comparison explanations',async()=>{
+ const {replayDirectRWISCandidate}=await import('../scripts/live-nevada-rwis-agreement.mjs');
+ // Controlled synthetic observations, not live sensor readings.
+ const identities=[
+ [413,'I-80 Gold Ranch NI'],[414,'I-80 Gold Ranch'],[12,'US-50 Kahle Drive'],[14,'US-50 Glenbrook'],[54,'US-50 Spooner Summit'],[56,'US-50 Cave Rock'],[58,'US-50 Zephyr Cove'],[60,'US-50 Spooner/Carson'],[216,'US-50 Spooner/Carson NI'],[431,'US-50 Spooner/Carson SW'],
+ [10,'SR-431 Incline Village'],[40,'SR-431 Diamond Peak'],[42,'SR-431 Mt Rose Dugway'],[44,'SR-431 Bulls Eye'],[227,'SR-431 Mt Rose Summit'],[26,'SR-207 Kingsbury'],[48,'SR-28 Crystal Bay'],[50,'SR-28 Sand Harbor'],[52,'SR-28 Secret Creek'],[583,'SR28 Crystal Bay NI'],
+ [16,'I-580 Washoe Valley'],[24,'I-580 Browns Creek'],[46,'I-580 S. Virginia'],[62,'US-395/US-50'],[64,'US-395 Airport Rd'],[74,'I-580 Reno Yard'],[88,'I-580 Arrowhead'],[222,'I-580 Washoe Valley NEW']];
+ const snapshot=identities.map(([EssId,DeviceDescription])=>[raw('essAirTemperature',20,{EssId,DeviceDescription})]);
+ const build='abcdef123456',candidate={parseDirectRWIS,attachDirectRWIS,default:{fetch:async()=>Response.json({build})}};
+ const opts={candidate,expectedBuild:build,before:snapshot,after:snapshot,app:before,now};
+ const result=await replayDirectRWISCandidate(opts);
+ assert.equal(result.status,'candidate-direct-rwis-replay-verified');assert.equal(result.matched,2);
+ for(const r of Object.values(result.results)){
+  assert.equal(r.matched,28);assert.equal(r.total,28);assert.equal(r.comparisonDiagnostics.verified,56);assert.equal(r.coverage.active,0);
+ }
+ const partial=await replayDirectRWISCandidate({...opts,after:snapshot.slice(1)});
+ assert.equal(partial.status,'candidate-direct-rwis-replay-incomplete');assert.equal(partial.matched,1);
+ assert.equal(partial.results.after.matched,27);
+});
