@@ -374,6 +374,29 @@ test('elapsed forecast advances after resort reports and retains a separate stor
  assert.match(render({storm:'3–5'},14),/2″.*no complete archived interval/);
  assert.match(render({storm:2},25),/same complete interval/);
  assert.doesNotMatch(render({storm:2},28),/At resort report/);
+ assert.doesNotMatch(render({storm:4,measurementErrors:['storm']}),/At resort report/);
+ // The measurement can end hours before the report is published. Use the
+ // actual explicit cutoff, with a qualified amount allowed as context only.
+ const source='https://example.test/official-stake',station={name:'Summit board',elevationFt:8268,storm:'3–5',last24:2};
+ const identity=JSON.stringify([station.name,station.elevationFt,null]);
+ const receipt=(amount,start,end)=>({start:at(start),end:at(end),issuedAt:at(25),source,stationKey:identity,quantity:'new-snowfall',unit:'in',evidence:'explicit-publisher-window',method:'Manual stake reading',amount});
+ station.measurementWindows={storm:receipt('3–5',12,19),last24:receipt(2,-5,19)};
+ const snow={id:'kirkwood',source,issuedAt:at(25),observedAt:at(26),stations:[station]};
+ const view=()=>app.run(`(()=>{const grid=wxState.data.reports[0],snow=${JSON.stringify(snow)},c={grid,snow,station:snow.stations[0],old:false};return {elapsed:wxExpectedSoFar(c,wxOriginal(grid)),report:wxStormReport(c),detail:snowStationWindowNote(c),exact:snowExactWindow(c,'storm')}})()`);
+ let x=view();
+ assert.match(x.elapsed,/2″.*Check time.*1″.*At published storm measurement cutoff.*measured from.*Summit board.*before measurement cutoff/);
+ assert.doesNotMatch(x.elapsed,/At resort report publication|forecast error/);
+ assert.match(x.report,/3–5″.*Measured window.*Manual stake reading.*Separate 24h report.*Measured window/);
+ assert.match(x.detail,/Published measurement windows.*24h.*Manual stake reading.*Resort storm/);
+ assert.equal(x.exact,null);
+ station.measurementWindows.storm.start=at(13);
+ assert.match(view().elapsed,/different warning start/);
+ station.measurementWindows.storm.amount='5–7';
+ x=view();
+ assert.match(x.elapsed,/At resort report publication.*cutoff not verified/);
+ assert.doesNotMatch(x.report,/3–5″.*Measured window.*Separate 24h report/);
+ station.measurementErrors=['storm'];
+ assert.doesNotMatch(view().elapsed,/At resort report|At published storm measurement cutoff/);
 });
 
 test('opening issue sibling survives rotation but different warnings and later issues stay separate from the original score',async()=>{
