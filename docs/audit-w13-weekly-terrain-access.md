@@ -1,0 +1,8 @@
+# W13 — sampled terrain access history
+The previous comparison described seven days of evidence, but used only two recent days of five-minute samples and a single older positive observation for each area when needed. That selectively omitted earlier closed or mixed operation records.
+
+This candidate keeps the ski-day peak/last-sample totals independent. It reads a bounded canonical-key hourly archive range for seven completed Pacific dates and the current Pacific date, projecting only relevant lift receipts. Rows with invalid receipt clocks, stale or different publisher identities, and explicit same-issue disputes do not establish access. Repeated checks of the same publication do not become multiple publications. The named lift history shows the distinct Open, closed/hold, and other sample counts per date, including dates without qualified samples. A newer same-issue dispute invalidates earlier positive archive and five-minute evidence.
+
+The archive query is bounded to 217 keys (normally at most 192 hours plus the Pacific/UTC boundary), uses a five-minute per-binding cache, and runs after the existing day summary. Read failure is explicitly displayed as unavailable; a successful read does not mean full lift coverage. The browser keeps the date list in an expandable narrow-width disclosure.
+
+Acceptance boundaries: no sampled lift list proves actual skier passage, continuous closure or marketable untouched snow. Snowfall since actual last verified zone access, past localized wind/rain exposure and patrol clearance remain unverified unless directly sourced. Synthetic fixtures test this logic; they do not establish the original real-world W13 scenario. See the 96-row crosswalk for the unchanged outstanding evidence.

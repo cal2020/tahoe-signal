@@ -5595,7 +5595,7 @@ function opportunityZone(area,zone,day,reports){
  const last=opens[0]||null;
  const full=entries.length>0&&entries.every(e=>e.open);
  const closed=!!skiClosure(owner,day),conditional=!!skiConditional(owner,day);
- return {key,label,owner,source,checkedAt:history?.checkedAt,entries,last,full,closed,conditional,sampleCount:entries.reduce((sum,e)=>sum+(e.h?.sampleCount||0),0)};
+ return {key,label,owner,source,checkedAt:history?.checkedAt,windowStart:source?history.windowStart:null,windowEnd:source?history.windowEnd:null,archive:source?history.archive:null,entries,last,full,closed,conditional,sampleCount:entries.reduce((sum,e)=>sum+(e.h?.sampleCount||0),0)};
 }
 function opportunityWeather(owner,hourly,failed){
  const r=hourly?.mountainWeather?.stations?.find(r=>r.id===owner),comparison=hourly?.mountainWeatherComparison?.find(c=>c.station===r?.station);
@@ -5633,10 +5633,12 @@ function opportunityMarkup(area,day){
     const last=e.open?'Last listed Open '+dateTime(e.open.issuedAt):'No verified Open sample';
     const history=e.h?' · '+e.h.sampleCount+' distinct sampled publications; '+e.h.openDays.length+' day'+(e.h.openDays.length===1?'':'s')+' with an Open listing'+(e.h.closedAfter?' · '+e.h.closedAfter+' closed/hold publications '+(e.open?'after last Open':'with no observed Open'):''):' · No matching history';
     const status=q.closed?'Dated area closure':e.current?(e.current==='Scheduled'?'Scheduled'+(e.scheduled?' '+e.scheduled:'')+'; opening not confirmed':e.current):q.conditional?'Conditional area plan; lift reopening not confirmed':'Selected-date lift state unverified';
-    return '<small><strong>'+esc(e.name)+'</strong> · '+esc(status)+'<br>'+esc(last+history)+(e.raw&&/patrol|wind|weather/i.test(e.raw)?'<br>Publisher status: '+esc(e.raw):'')+'</small>';
+    const daily=Array.isArray(e.h?.daily)&&e.h.daily.length===8?'<details class="lift-source-note"><summary>Daily sampled history ('+esc(e.h.sampleDays+'/8 dates')+')</summary>'+e.h.daily.map(d=>'<small>'+esc(dayPlanLabel(d.date)+' · '+(d.count?d.open+' Open · '+d.closedHold+' closed/hold · '+d.other+' other publications':'No qualified sample'))+'</small>').join('')+'</details>':q.windowStart&&q.windowEnd?'<small>No qualified named lift sample in this history window.</small>':'';
+    return '<small><strong>'+esc(e.name)+'</strong> · '+esc(status)+'<br>'+esc(last+history)+(e.raw&&/patrol|wind|weather/i.test(e.raw)?'<br>Publisher status: '+esc(e.raw):'')+'</small>'+daily;
    }).join('');
    const confidence=q.sampleCount?'Sampled lift listings only; '+(q.full?'all mapped lifts have a positive observation.':'one or more mapped lifts lack a positive observation.'):'Insufficient matching archived lift evidence.';
-   return '<div class="regroup-option"><h4>'+esc(q.label)+'</h4>'+entries+'<p><strong>Most recent listed Open lift:</strong> '+esc(q.last?dateTime(q.last.issuedAt):'Unknown')+'</p>'+
+   const archive=q.windowStart&&q.windowEnd?'<small>Sample window: '+esc(dayPlanLabel(q.windowStart)+' – '+dayPlanLabel(q.windowEnd))+' (PT). '+(q.archive?.state==='read'||q.archive?.state==='partial'?esc(q.archive.rowsRead+' hourly receipts read'+(q.archive.rowsRejected?'; '+q.archive.rowsRejected+' rejected':'')+'. Receipt count is not lift coverage.'):q.archive?.state==='unavailable'?'Hourly archive unavailable; showing other qualified samples only.':'')+'</small>':'';
+   return '<div class="regroup-option"><h4>'+esc(q.label)+'</h4>'+archive+entries+'<p><strong>Most recent listed Open lift:</strong> '+esc(q.last?dateTime(q.last.issuedAt):'Unknown')+'</p>'+
     '<small>'+esc(confidence)+' Archive may contain gaps; cannot establish continuous running or closure through the storm.'+(q.checkedAt?' Archive checked '+esc(dateTime(q.checkedAt))+'.':'')+'</small>'+
     opportunitySnow(q.owner,q.full?q.last:null,snow,hourly,failed)+opportunityWeather(q.owner,hourly,failed)+
     '<small>Patrol/avalanche clearance and past rain exposure: not verified. Follow official terrain gates and patrol directions.</small>'+(q.source?'<small><a class="textlink" href="'+esc(q.source)+'" target="_blank" rel="noopener">Operator lift source</a></small>':'')+'</div>';

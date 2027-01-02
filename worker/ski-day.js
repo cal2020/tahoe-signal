@@ -143,15 +143,69 @@ export function withOperatingAccess(feed,ops,now=Date.now()){
 // record is not a skier's passage, a closed lift is not a closed terrain zone,
 // and repeated reads of one publication aren't separate operating samples.
 const fullNamedLift=l=>l&&l.id!=null&&l.status==='Open'&&!l.sourceConflict&&!/partial|limited|mid[- ]?station|foot passenger|pedestrian/i.test(l.rawStatus||'');
-export function opportunityHistory(report,history,now,closures=[]){
- const earliest=calendarShift(localSkiTime(now).date,-7),source=report?.source;
+// Read a bounded archive range, projecting lift publications only. The
+// receipt is a sample, not an assertion about what happened between reads.
+const opportunityHoursCache=new WeakMap();
+export async function readOpportunityHours(db,now){
+ const today=localSkiTime(now).date,start=calendarShift(today,-7);
+ const checkedAt=new Date(now).toISOString();
+ const unavailable={state:'unavailable',checkedAt,rowsRead:0,rowsRejected:0,samples:[]};
+ if(!db)return unavailable;
+ const cached=opportunityHoursCache.get(db);
+ if(cached?.today===today&&now>=cached.at&&now-cached.at<300000)return cached.value;
+ try{
+  const result=await db.prepare(`SELECT cache_key,json_extract(payload,'$.slot') AS slot,
+   json_extract(payload,'$.checkedAt') AS checked_at,
+   (SELECT json_group_array(json_object(
+    'id',json_extract(j.value,'$.id'),'source',json_extract(j.value,'$.source'),
+    'issuedAt',json_extract(j.value,'$.issuedAt'),'observedAt',json_extract(j.value,'$.observedAt'),
+    'state',json_extract(j.value,'$.state'),'inventory',json_extract(j.value,'$.inventory'),
+    'sameStampConflict',json_extract(j.value,'$.sameStampConflict'),
+    'olderResponseAt',json_extract(j.value,'$.olderResponseAt'),
+    'relayLiftConflicts',json_extract(j.value,'$.relayLiftConflicts')))
+    FROM json_each(e.payload,'$.lifts') j) AS lift_rows
+   FROM evidence_cache e WHERE cache_key>=? AND cache_key<? ORDER BY cache_key LIMIT 217`)
+   .bind('resort-hour:'+start+'T00','resort-hour:'+hourSlot(now+3600000)).all();
+  const rows=result.results;
+  if(!Array.isArray(rows)||rows.length>=217)return unavailable;
+  let rowsRejected=0;const samples=[];
+  for(const row of rows){
+   const slot=Date.parse(row.slot),check=Date.parse(row.checked_at);
+   if(!Number.isFinite(slot)||!Number.isFinite(check)||row.slot!==hourSlot(slot)+':00:00Z'||row.cache_key!=='resort-hour:'+hourSlot(slot)||check<slot||check>=slot+3600000||check>now){rowsRejected++;continue}
+   const lifts=JSON.parse(row.lift_rows);
+   if(!Array.isArray(lifts)||lifts.length>6){rowsRejected++;continue}
+   const seen=new Set(),duplicates=new Set();
+   for(const r of lifts){if(seen.has(r.id))duplicates.add(r.id);seen.add(r.id)}
+   for(const r of lifts){
+    const issue=Date.parse(r.issuedAt),observed=Date.parse(r.observedAt);
+    if(!r.id||!r.source||!Number.isFinite(issue)||!Number.isFinite(observed)||observed>check||issue>observed+60000||observed-issue>7200000)continue;
+    const date=localSkiTime(issue).date;
+    if(date<start||date>today)continue;
+    const disputed=duplicates.has(r.id)||!!r.sameStampConflict||r.state==='disputed';
+    if(!disputed&&(r.olderResponseAt||!['reported','partial'].includes(r.state)))continue;
+    const affected=new Set((Array.isArray(r.relayLiftConflicts)?r.relayLiftConflicts:[]).map(x=>x.name));
+    const inventory=Array.isArray(r.inventory)&&r.inventory.length<=150?r.inventory.map(l=>({...l,...(affected.has(l.name)?{sourceConflict:true}:{})})):[];
+    samples.push({id:r.id,source:r.source,date,issuedAt:r.issuedAt,observedAt:r.observedAt,
+     rawOperations:{inventory,...(disputed?{sameStampConflict:true}:{})}});
+   }
+  }
+  const value={state:rowsRejected?'partial':'read',checkedAt,rowsRead:rows.length,rowsRejected,samples};
+  opportunityHoursCache.set(db,{today,at:now,value});return value;
+ }catch{return unavailable}
+}
+export function opportunityHistory(report,history,now,closures=[],archive=null){
+ const latest=localSkiTime(now).date,earliest=calendarShift(latest,-7),source=report?.source;
+ const dates=Array.from({length:8},(_,i)=>calendarShift(earliest,i));
  const allowed=new Set(['Open','Closed','Closed for day','Hold','Delayed','Scheduled','Weather risk']);
  const samples=new Map(),current=skiSample(report,now);
- if(current&&!report.operationDispute?.lifts)current.rawOperations={inventory:report.lifts};
- for(const row of [...history,...(current?[current]:[])]){
-  if(!source||row.id!==report.id||row.source!==source||row.historyLiftDisputed||row.rawOperations?.sameStampConflict)continue;
+ if(current)current.rawOperations={inventory:report.lifts,...(report.operationDispute?.lifts?{sameStampConflict:true}:{})};
+ const rows=[...history,...(current?[current]:[])];
+ const disputed=new Set(rows.filter(row=>row.id===report.id&&row.source===source&&(row.historyLiftDisputed||row.rawOperations?.sameStampConflict)&&Number.isFinite(Date.parse(row.observedAt))&&Date.parse(row.observedAt)<=now).map(row=>Date.parse(row.issuedAt)));
+ if(report.operationDispute?.lifts&&Date.parse(report.observedAt)<=now)disputed.add(Date.parse(report.issuedAt));
+ for(const row of rows){
+  if(!source||row.id!==report.id||row.source!==source||disputed.has(Date.parse(row.issuedAt)))continue;
   const issue=Date.parse(row.issuedAt),check=Date.parse(row.observedAt);
-  if(!Number.isFinite(issue)||!Number.isFinite(check)||issue>check+60000||check>now||check-issue>7200000||row.date<earliest||row.date!==localSkiTime(issue).date)continue;
+  if(!Number.isFinite(issue)||!Number.isFinite(check)||issue>check+60000||check>now||check-issue>7200000||row.date<earliest||row.date>latest||row.date!==localSkiTime(issue).date)continue;
   const minute=localSkiTime(issue).minute;if(minute<510||minute>=960)continue;
   const dateClosed=closures.some(c=>c.date===row.date&&c.areas?.includes(row.id)&&(!c.status||c.status==='closed'));
   // Legacy open-only samples lack raw status context; skip them.
@@ -181,10 +235,14 @@ export function opportunityHistory(report,history,now,closures=[]){
   const open=rows.filter(r=>r.status==='Open'),lastOpen=open.at(-1)||null;
   const since=rows.filter(r=>!lastOpen||Date.parse(r.issuedAt)>Date.parse(lastOpen.issuedAt));
   const closed=since.filter(r=>['Closed','Closed for day','Hold'].includes(r.status));
-  return {id,firstAt:rows[0].issuedAt,last:rows.at(-1),lastOpen,openDays:[...new Set(open.map(r=>r.date))],sampleCount:rows.length,closedAfter:closed.length,
+  const daily=dates.map(date=>{
+   const dayRows=rows.filter(r=>r.date===date),open=dayRows.filter(r=>r.status==='Open').length,closedHold=dayRows.filter(r=>['Closed','Closed for day','Hold'].includes(r.status)).length;
+   return {date,count:dayRows.length,open,closedHold,other:dayRows.length-open-closedHold};
+  });
+  return {id,daily,sampleDays:daily.filter(d=>d.count).length,firstAt:rows[0].issuedAt,last:rows.at(-1),lastOpen,openDays:[...new Set(open.map(r=>r.date))],sampleCount:rows.length,closedAfter:closed.length,
    closedAfterDays:[...new Set(closed.map(r=>r.date))],otherAfter:since.length-closed.length};
  });
- return {source:source||null,checkedAt:new Date(now).toISOString(),scope:'selected daytime inventory samples; gaps possible; not continuous access',lifts};
+ return {source:source||null,checkedAt:new Date(now).toISOString(),windowStart:earliest,windowEnd:latest,archive:archive?{state:archive.state,checkedAt:archive.checkedAt,rowsRead:archive.rowsRead,rowsRejected:archive.rowsRejected}:null,scope:'selected daytime inventory samples; gaps possible; not continuous access',lifts};
 }
 // These days have finished. Reuse their small summary until Pacific midnight.
 const earlierSkiDays=new WeakMap();
@@ -298,8 +356,9 @@ export async function withSkiDay(db,feed,now=Date.now(),closures=[],refreshOlder
   return {...sample,...(dispute.lifts?{lifts:null,openLiftIds:undefined,held:null,historyLiftDisputed:true}:{}),...(dispute.terrain?{trails:null}:{})};
  });
  const {days,overall}=summarizeSkiDay(current.reports,history,now);
+ const opportunityArchive=await readOpportunityHours(db,now),opportunitySamples=[...history,...opportunityArchive.samples];
  const previousRose=current.reports.some(r=>r.id==='rose'&&!r.terrainListing)?previousRoseTerrainListing(operations,now):null;
- return {...current,reports:current.reports.map(r=>({...r,...(r.id==='rose'&&!r.terrainListing&&previousRose?{previousTerrainListing:previousRose}:{}),skiDay:days[r.id],opportunityHistory:opportunityHistory(r,history,now,closures),operationForegroundArchive:archiveState,operationForegroundMemory:memoryState})),overall,archive};
+ return {...current,reports:current.reports.map(r=>({...r,...(r.id==='rose'&&!r.terrainListing&&previousRose?{previousTerrainListing:previousRose}:{}),skiDay:days[r.id],opportunityHistory:opportunityHistory(r,opportunitySamples,now,closures,opportunityArchive),operationForegroundArchive:archiveState,operationForegroundMemory:memoryState})),overall,archive};
 }
 export async function captureSkiDay(db,load,now=Date.now()){
  const {date,minute}=localSkiTime(now);

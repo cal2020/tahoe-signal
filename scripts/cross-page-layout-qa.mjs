@@ -5,7 +5,7 @@ import {mkdir,writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {stormWindows} from '../worker/storms.js';
 import {skiOutlookGrid} from '../worker/ski-outlook.js';
-import {skiSample,summarizeSkiDay} from '../worker/ski-day.js';
+import {skiSample,summarizeSkiDay,opportunityHistory} from '../worker/ski-day.js';
 const out=process.argv[2]||'layout-qa';
 await mkdir(out,{recursive:true});
 const {chromium}=await import(process.env.PLAYWRIGHT_MODULE||'playwright');
@@ -44,7 +44,13 @@ const w10First=w10Report(9,['A','B'],31),w10Peak=w10Report(12,['A','C','D'],52),
 const w10History=[w10First,{...w10First,observedAt:w10At(9,5)},w10First,w10Peak,w10Latest].map(r=>skiSample(r,Date.parse(r.observedAt)));
 const w10Summary=summarizeSkiDay(lifts.reports,w10History,Date.parse(now));
 lifts.archive=true;lifts.overall=w10Summary.overall;
-lifts.reports=lifts.reports.map(r=>({...r,skiDay:w10Summary.days[r.id]}));
+lifts.reports=lifts.reports.map(r=>{
+ const history=r.id==='heavenly'?['2026-12-25','2026-12-28','2026-12-31'].map((date,i)=>{
+  const at=date+'T18:00:00Z';
+  return {id:r.id,source:r.source,date,issuedAt:at,observedAt:at,rawOperations:{inventory:[{id:'2775',name:'Sky Express',status:i?'Closed':'Open'},{id:'2772',name:'Canyon Express',status:'Open'}]}};
+ }):[];
+ return {...r,skiDay:w10Summary.days[r.id],opportunityHistory:opportunityHistory(r,history,Date.parse(now),[],{state:'read',checkedAt:now,rowsRead:3,rowsRejected:0})};
+});
 // Isolated, intentionally conflicting/missing road evidence. No live travel
 // advice: these receipts only exercise the rendering and navigation contract.
 const stamp=new Date(Date.parse(now)-180000).toISOString(),older=new Date(Date.parse(now)-3600000).toISOString();
@@ -287,6 +293,17 @@ try{
        await terrain.selectOption('powder');await routePreference.selectOption('');await originInput.fill('Reno, NV');await draft.locator('[data-load-plan]').click();
        assert.equal(await originInput.inputValue(),'Vallejo, CA');assert.equal(await terrain.inputValue(),'groomed');assert.equal(await routePreference.inputValue(),'flat');assert.equal(await arrival.inputValue(),'08:30');
        const named=page.locator('[data-check-road="terrain-candidates"]');await named.locator('summary').click();assert.match(await named.innerText(),/No route is confirmed flat-free/);await measure('plan-W06-unverified-snowboard-exit');tracked.add('W06-route-preference-and-disclosure');
+       // W13 isolated selected historical lift publications, not resort access.
+       await page.locator('[data-trip-input="area"]').selectOption('heavenly');
+       const opportunity=page.locator('[data-refresh-anchor="trip-opportunity"]');
+       await opportunity.locator(':scope > summary').click();
+       const daily=opportunity.locator('details.lift-source-note').first();
+       await daily.locator('summary').click();
+       assert.match(await daily.innerText(),/3\/8 dates/);assert.match(await daily.innerText(),/Dec 26 · No qualified sample/);
+       assert.match(await daily.innerText(),/Dec 31 · 0 Open · 1 closed\/hold/);
+       assert.match(await opportunity.innerText(),/Snowfall since last verified zone access: Not established/);
+       await measure('plan-W13-daily-lift-history-402');tracked.add('W13-hourly-archive-disclosure');
+
        await draft.locator('[data-clear-plan]').click();assert.equal(await draft.locator('[data-load-plan]').count(),0);
        await measure('plan-draft-local-save-load-clear');tracked.add('W02-local-draft-controls');
        // Real Chromium network-state transition. No POST or external requests.
