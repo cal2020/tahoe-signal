@@ -49,7 +49,7 @@ function stormAuditFixture({versions=[build,build],matched=true,sourceAmount=0}=
 test('strict storm audit gates only reproducible receipt sample, never physical device delivery',async()=>{
  const f=stormAuditFixture(),result=await checkLiveStormVerification({origin,fetcher:f.fetcher,now,expectedBuild:build});
  assert.equal(result.status,'forecast-sample-reproduced');assert.equal(result.buildStable,true);assert.equal(result.expectedBuildVerified,true);assert.equal(result.forecast.probes[0].state,'independently-matched');assert.equal(stormAuditPassed(result,{requireReproducedSample:true}),true);
- assert.equal(result.push.accepted,1);assert.equal(result.push.deviceDelivery,'not-verified');assert.match(result.forecast.sampleScope,/not all scored records/);
+ assert.equal(result.push.accepted,1);assert.equal(result.push.deviceDelivery,'not-verified');assert.match(result.forecast.sampleScope,/not exact-hour scores/);
  assert.equal(f.requests.filter(u=>u===origin+'/api/version').length,2);
 });
 test('strict storm sample gate rejects missing and revised observations instead of passing an empty sample',async()=>{
