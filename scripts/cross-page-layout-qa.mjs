@@ -337,6 +337,15 @@ try{
        assert.match(await page.locator('#stormDurationStatus').innerText(),/Your estimate for this direction/);
        await run.click();assert.match(await result.innerText(),/unavailable while offline or reconnecting/);
        await measure('plan-offline-last-known');
+       await go('lifts/heavenly');
+       assert.match(await page.locator('#liftSummary').innerText(),/Last known lift and terrain listing; current status unverified/);
+       assert.match(await page.locator('#liftList').innerText(),/Prior listing · current status unverified/);
+       assert.match(await page.locator('#liftList').innerText(),/Prior: On hold/);
+       await measure('W08-W12-lifts-offline');
+       await go('resort/heavenly');
+       assert.match(await page.locator('#snowReports').textContent(),/last known reports; current conditions unverified/);
+       assert.match(await page.locator('#mountainLiveOps').textContent(),/Last known lift and terrain listing; current status unverified/);
+       await measure('W08-W12-mountains-offline');
        // Across pages, cached restrictions remain readable but never count as
        // currently verified, even before their source-age window would expire.
        await go('overview');
@@ -384,6 +393,8 @@ try{
         await page.waitForFunction(()=>navigator.onLine===true&&document.querySelector('#networkStatus')?.textContent.includes('Reconnected. Checking'),{},{timeout:10000});
         assert.match(await rows.innerText(),/last known road evidence/i);
         await run.click();assert.match(await result.innerText(),/unavailable while offline or reconnecting/);
+        assert.match(await page.locator('#liftSummary').textContent(),/Last known lift and terrain listing; current status unverified/);
+        assert.match(await page.locator('#snowReports').textContent(),/last known reports; current conditions unverified/);
         await measure('plan-reconnect-pending');
        }finally{resumeGate=null;release()}
        await result.getByText(/Connection restored. Compare departures again/).waitFor({state:'visible',timeout:15000});
@@ -393,6 +404,8 @@ try{
        assert.match(await rows.innerText(),/48 min \(reported/);
        assert.equal(await page.locator('#stormDuration').inputValue(),'240');
        assert.doesNotMatch(await result.innerText(),/Weather-only daylight departure windows/);
+       assert.doesNotMatch(await page.locator('#liftSummary').textContent(),/Connection offline or refresh pending/);
+       assert.doesNotMatch(await page.locator('#snowReports').textContent(),/Connection offline or refresh pending/);
        await measure('plan-reconnect-fresh-check');
        await go('roads');
        assert.doesNotMatch(await page.locator('#chainPoints').innerText(),/Last known checkpoints/);
@@ -400,6 +413,7 @@ try{
        await measure('roads-reconnect-fresh-check');
        tracked.add('offline-reconnect-road-and-window-gate');
        tracked.add('offline-overview-road-map-and-modal');
+       tracked.add('W08-W12-offline-reconnect-mountain-and-watch-gate');
       }
      }
      if(mode==='rich'&&p==='history'){
