@@ -1,3 +1,4 @@
+import {createPavementAuditSession} from './pavement-audit-session.mjs';
 import {PUBLIC_ORIGIN} from './live-site-origin.mjs';
 // Independent public fallback-source verification. A quality-checked
 // temperature or matched historical distributor row is NOT a verified
@@ -125,10 +126,12 @@ function madisURL(){
  Object.entries({qctype:'1',qcsel:'0',xml:'5',csvmiss:'0'}).forEach(([k,v])=>u.searchParams.set(k,v));
  return u.href;
 }
-export async function checkLivePavementAlternates({fetcher=fetch,origin=ORIGIN,clock=Date.now}={}){
+export async function checkLivePavementAlternates({fetcher=fetch,origin=ORIGIN,clock=Date.now,pavementSession=createPavementAuditSession(clock)}={}){
+ const guarded=pavementSession.wrap(fetcher);
  const compare=async()=>{
- const read=async(url,json)=>{const r=await fetcher(url,{signal:AbortSignal.timeout(25000),cache:'no-store',headers:{'Cache-Control':'no-cache','User-Agent':'RidgepopAudit/1.0 (https://ridgepop.com)',Accept:json?'application/json':url.includes('/rwis.py')?'text/csv, application/octet-stream, */*':'text/html, text/plain, */*'}});if(!r.ok)throw Error('HTTP '+r.status);return json?r.json():r.text()};
+ const read=async(url,json)=>{const r=await guarded(url,{signal:AbortSignal.timeout(25000),cache:'no-store',headers:{'Cache-Control':'no-cache','User-Agent':'RidgepopAudit/1.0 (https://ridgepop.com)',Accept:json?'application/json':url.includes('/rwis.py')?'text/csv, application/octet-stream, */*':'text/html, text/plain, */*'}});if(!r.ok)throw Error('HTTP '+r.status);return json?r.json():r.text()};
  const app=await read(origin+'/api/pavement',true);
+ pavementSession.observeApp(app);
  const now=clock(),appAt=Date.parse(app.retrievedAt);
  // Reconstruct only trusted URLs; never execute an arbitrary app-supplied URL.
  const end=Number.isFinite(appAt)&&Math.abs(appAt-now)<=300000?appAt:now;
@@ -140,6 +143,7 @@ export async function checkLivePavementAlternates({fetcher=fetch,origin=ORIGIN,c
  const results=await Promise.all(tasks.map(async([key,url,json,parse])=>{
   let raw;
   try{raw=await read(url,json)}catch(e){
+   if(e?.auditPause)return [key,{check:{source:url,checkedAt:new Date(clock()).toISOString(),...e.auditPause}}];
    if(e?.name==='SyntaxError')return [key,{check:{source:url,checkedAt:new Date(clock()).toISOString(),state:'report-invalid'}}];
    const status=String(e?.message||'').match(/^HTTP ([45]\d{2})$/);
    return [key,{check:{source:url,checkedAt:new Date(clock()).toISOString(),state:'source-unavailable',transportFailure:status?'http-status':e?.name==='TimeoutError'?'timeout':e?.name==='AbortError'?'aborted':'network-error',...(status?{httpStatus:Number(status[1])}:{})}}];
@@ -148,6 +152,9 @@ export async function checkLivePavementAlternates({fetcher=fetch,origin=ORIGIN,c
   try{return [key,{rows:parse(raw,end),check:{source:url,checkedAt,state:'listing-read'}}]}catch{return [key,{check:{source:url,checkedAt,state:'report-invalid'}}]}
  }));
  const r=compareAlternatePavement(app,Object.fromEntries(results),end);
+ // `end` is the reconstructed archive window; coverage freshness uses the
+ // actual comparison clock, not a possibly future app clock.
+ if(!Number.isFinite(appAt)||appAt>now||now-appAt>300000){r.primaryCoverageConsistent=false;r.status='alternate-listing-agreement-incomplete'}
  r.sourceWindows={archive:archive===archiveOne?'60 minutes':'180 minutes'};
  return r;
  };
@@ -158,7 +165,7 @@ export async function checkLivePavementAlternates({fetcher=fetch,origin=ORIGIN,c
  const checks=Object.values(first.sources);
  // Access denial and rate limits are real blockers; do not run a whole
  // second multi-source request sweep through such a response.
- const denied=checks.some(s=>[401,403,429].includes(s.sourceCheck?.httpStatus));
+ const denied=checks.some(s=>[401,403,429,451].includes(s.sourceCheck?.httpStatus)||['provider-suppressed','provider-pause-unverified'].includes(s.sourceCheck?.state));
  const transient=s=>s.sourceCheck?.state==='source-unavailable'&&(!s.sourceCheck.httpStatus||[500,502,503,504,520].includes(s.sourceCheck.httpStatus));
  const retry=!denied&&checks.some(s=>s.status==='unavailable'&&(s.sourceAvailable||transient(s))||s.rows.some(r=>r.state==='different-source-clock'));
  if(!retry)return first;
