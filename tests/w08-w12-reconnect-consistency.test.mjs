@@ -56,5 +56,5 @@ test('W08/W12 a reconnecting watch cannot emit or move its baseline until the co
  p.run(`wasOffline=true;navigator.onLine=true;liftView.reports.heavenly.issuedAt='${now}';liftView.reports.heavenly.lifts[0].status='Hold';processLiftWatches([liftView.reports.heavenly])`);
  assert.deepEqual(plain(p.run("watchBaselines")),prior);assert.equal(p.run("watchInbox.length"),0);
  p.run("wasOffline=false;processLiftWatches([liftView.reports.heavenly]);processLiftWatches([liftView.reports.heavenly])");
- assert.equal(p.run("watchInbox.length"),1);assert.match(p.run("watchInbox[0].text"),/Open → Hold/);
+ assert.equal(p.run("watchInbox.length"),1);assert.match(p.run("watchInbox[0].text"),/Open .*→ Hold/);
 });

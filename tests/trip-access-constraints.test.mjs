@@ -43,7 +43,7 @@ test('known resort lot listing names and unknown custom lots remain independent'
 test('a single parking-address post appears only under parking, while mixed actual road restrictions remain visible',async()=>{
  const p=page({now});await p.settle();
  const notice="Heavenly Conditions - 11:30 AM | PARKING UPDATE: California Base and Boulder parking lots are full. Parking is available at approved street locations, at 1 College Drive (CA), and at 175 Hwy 50 (Douglas County parking garage) with free shuttle service 'til 5 PM.",post={text:notice,publishedAt:now,sourceLabel:'Marc Merlin conditions relay',source:'https://lists.merlins.org/archives/hvconditions/2027-January.txt'};
- p.run('state.resortFeeds='+JSON.stringify([{id:'heavenly',latestAccess:post,latestParking:post,relay:{observedAt:now}}]));
+ p.run("state.resortLoadState='ready';state.resortFeeds="+JSON.stringify([{id:'heavenly',latestAccess:post,latestParking:post,relay:{observedAt:now}}]));
  assert.equal(p.run("tripResortEvidence('heavenly','california',dayPlanToday()).access"),null);
  assert.equal(p.run("tripAccessUpdate('heavenly','california')"),'');
  const markup=()=>p.run("tripResortConstraintMarkup('heavenly','california',dayPlanToday())");
