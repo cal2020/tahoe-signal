@@ -33,10 +33,24 @@ export function publishedSnowValue(value){
  const numbers=v.split(/\s*[-–]\s*/).map(Number);
  return numbers[0]===numbers.at(-1)?String(numbers[0]):numbers.join('-');
 }
+// The Palisades publisher includes the measuring elevation in each station's
+// exact name. Only accept an explicitly labelled, feet-qualified suffix.
+// Retain old station keys when the new field is redundant with the name.
+export function embeddedSnowStationElevation(station){
+ const m=String(station?.name??'').match(/^(?:Palisades|Alpine)\b.+,\s*el\.\s*(\d{4,5})\s*(?:['′]|ft\.?|feet)\s*$/i);
+ const feet=m?Number(m[1]):null;
+ return feet>=1000&&feet<=20000?feet:null;
+}
+export function comparableSnowStationElevation(station){
+ const embedded=embeddedSnowStationElevation(station);
+ return embedded!==null&&station?.elevationFt===embedded?null:station?.elevationFt??null;
+}
+export const snowStationIdentity=s=>JSON.stringify([s?.name,comparableSnowStationElevation(s),s?.locationsNote??null]);
+export const snowStationWatchLabel=s=>[s?.name,Number.isFinite(comparableSnowStationElevation(s))?comparableSnowStationElevation(s)+' ft':'',s?.locationsNote||''].filter(Boolean).join(' · ');
 const snowMeasurementFields=new Set(['newSnow','overnight','sinceLiftsClosed','last12','last24','last48','last72','last4','last5','last6','last7','storm','base','summit','season']);
 export function snowStationsFingerprint(stations){
  if(!Array.isArray(stations))return null;
- const rows=stations.map(station=>JSON.stringify(Object.fromEntries(Object.keys(station).filter(key=>key!=='vailWidgetFields').sort().flatMap(key=>{
+ const rows=stations.map(station=>JSON.stringify(Object.fromEntries(Object.keys(station).filter(key=>key!=='vailWidgetFields'&&(key!=='elevationFt'||comparableSnowStationElevation(station)!==null)).sort().flatMap(key=>{
   const v=snowMeasurementFields.has(key)?publishedSnowValue(station[key]):station[key];
   return v==null||v===''?[]:[[key,v]];
  }))));
@@ -374,7 +388,7 @@ export function qualifyLegacyVailSnow(report,source=report?.source){
  const qualify=r=>qualifyLegacyVailSnow(r,r?.source||source);
  return {...report,...(stations?{stations}:{}),...(report.sameStampRevisions?{sameStampRevisions:report.sameStampRevisions.map(qualify)}:{}),...(report.previousReport?{previousReport:qualify(report.previousReport)}:{}),...(report.newerReport?{newerReport:qualify(report.newerReport)}:{}),...(report.historicalRevisions?{historicalRevisions:report.historicalRevisions.map(h=>({...h,latest:qualify(h.latest),earlier:(h.earlier||[]).map(qualify)}))}:{})};
 }
-export function parsePalisadesSnow(data){const r=data.Resorts?.find(x=>x.Name==='Palisades Tahoe'),d=r?.SnowReport;if(!d)throw Error('Official snow report unavailable');const stations=Object.values(d).filter(v=>v&&typeof v==='object'&&typeof v.Name==='string'&&/^(Palisades|Alpine)\b/.test(v.Name)).map(v=>snowStationInput({name:v.Name},{sinceLiftsClosed:v.SinceLiftsClosedIn,last72:v.Last72HoursIn,last24:v.Last24HoursIn,last48:v.Last48HoursIn,last7:v.Last7DaysIn,base:v.BaseIn}));return ['palisades','alpine'].map(id=>{if(!stations.some(v=>v.name.toLowerCase().startsWith(id)))return {id,source:SNOW_PAL,unavailable:true,stations:[]};return snowEntry(id,SNOW_PAL,snowTime(d.LastUpdate),stations.filter(v=>v.name.toLowerCase().startsWith(id)),{combinedTotals:{storm:snowVal(d.StormTotalIn),season:snowVal(d.SeasonTotalIn),baseRange:snowVal(d.SnowBaseRangeIn),note:'Palisades Tahoe combined resort report, not individual mountain or station totals'},terrain:palAreaTerrain(r,id),parking:(r.ParkingLots||[]).filter(p=>p.Name&&p.Status).filter(p=>id==='alpine'?/Alpine Lots|Deer Park/i.test(p.Name):/Village at Palisades/i.test(p.Name)).map(p=>({name:p.Name,status:p.Status,note:p.Price&&p.Price!=='0'?p.Price:null})),parkingIssuedAt:snowTime(r.LastUpdate||data.LastUpdate),parkingTimestampNote:'Official lot status; source does not supply a lot-specific update time or a count of available spaces.'})})}
+export function parsePalisadesSnow(data){const r=data.Resorts?.find(x=>x.Name==='Palisades Tahoe'),d=r?.SnowReport;if(!d)throw Error('Official snow report unavailable');const stations=Object.values(d).filter(v=>v&&typeof v==='object'&&typeof v.Name==='string'&&/^(Palisades|Alpine)\b/.test(v.Name)).map(v=>snowStationInput({name:v.Name,...(embeddedSnowStationElevation({name:v.Name})!==null?{elevationFt:embeddedSnowStationElevation({name:v.Name})}:{})},{sinceLiftsClosed:v.SinceLiftsClosedIn,last72:v.Last72HoursIn,last24:v.Last24HoursIn,last48:v.Last48HoursIn,last7:v.Last7DaysIn,base:v.BaseIn}));return ['palisades','alpine'].map(id=>{if(!stations.some(v=>v.name.toLowerCase().startsWith(id)))return {id,source:SNOW_PAL,unavailable:true,stations:[]};return snowEntry(id,SNOW_PAL,snowTime(d.LastUpdate),stations.filter(v=>v.name.toLowerCase().startsWith(id)),{combinedTotals:{storm:snowVal(d.StormTotalIn),season:snowVal(d.SeasonTotalIn),baseRange:snowVal(d.SnowBaseRangeIn),note:'Palisades Tahoe combined resort report, not individual mountain or station totals'},terrain:palAreaTerrain(r,id),parking:(r.ParkingLots||[]).filter(p=>p.Name&&p.Status).filter(p=>id==='alpine'?/Alpine Lots|Deer Park/i.test(p.Name):/Village at Palisades/i.test(p.Name)).map(p=>({name:p.Name,status:p.Status,note:p.Price&&p.Price!=='0'?p.Price:null})),parkingIssuedAt:snowTime(r.LastUpdate||data.LastUpdate),parkingTimestampNote:'Official lot status; source does not supply a lot-specific update time or a count of available spaces.'})})}
 function palAreaTerrain(r,id){
  const names=id==='palisades'?['Palisades Peak','Emigrant Peak','High Camp','Granite Peak','Snow King Peak','KT Peak']:['Summit Peak','Scott/Lakeview Peak','Sherwood Bowl'];
  const areas=(r.MountainAreas||[]).filter(a=>names.includes(a.Name)),lifts=[...new Map(areas.flatMap(a=>(a.Lifts||[]).map(l=>[String(l.Id),{name:l.Name,status:l.Status,area:a.Name}]))).values()];

@@ -1,6 +1,6 @@
 import {nvClosureGroup,newNvClosureNotices} from './nevada-closure-receipt.js';
 import {operationWatchStatus} from './operation-watch-status.js';
-import {publishedSnowValue,qualifyLegacyVailSnow} from './snow.js';
+import {publishedSnowValue,qualifyLegacyVailSnow,snowStationIdentity,snowStationWatchLabel} from './snow.js';
 import {verifiedMountainForecastReceipt} from './local-weather.js';
 import {kirkwoodRelayLiftConflicts} from './relay-lifts.js';
 import {resortAccessRelevant} from './resorts.js';
@@ -122,8 +122,8 @@ export async function pushAPI(req,env,send=sendDevicePush){
  return pushJson({error:'Not found'},404)
 }
 const pushSnowDate=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Los_Angeles',year:'numeric',month:'2-digit',day:'2-digit'});
-const pushSnowStationKey=s=>JSON.stringify([s?.name,s?.elevationFt??null,s?.locationsNote??null]);
-const pushSnowStationName=s=>[s?.name,Number.isFinite(s?.elevationFt)?s.elevationFt+' ft':'',s?.locationsNote||''].filter(Boolean).join(' · ');
+const pushSnowStationKey=snowStationIdentity;
+const pushSnowStationName=snowStationWatchLabel;
 function pushFresh(t,now,age){const d=Date.parse(t);return Number.isFinite(d)&&d<=now+300000&&now-d<=age}
 function pushClean(value){return String(value||'').replace(/\s+/g,' ').trim().slice(0,500)}
 function operationWatchReceipt(r,now){
