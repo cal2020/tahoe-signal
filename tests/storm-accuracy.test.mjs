@@ -430,3 +430,15 @@ test('matched-only completed check records a clock and does not requery in the s
  assert.equal((await verifyDueStormForecastSkill(db,read,later+60000)).state,'not-due');assert.equal(calls,1);
  const report=await readStormForecastSkill(db,later);assert.equal(report.leads[0].matched,1);assert.equal(report.stationChecks[0].checked,later);
 });
+
+test('equally close distinct NWS observation clocks cannot be selected by source row order, even when amounts agree',async()=>{
+ const {directStormGaugeDispute,compareAlternateStormGaugePrimary}=await import('../worker/storm-accuracy.js');
+ const p={station:'KVCB',valid_end:now,actual_at:now-60000,actual:0,lat:38.3566,lon:-121.9877,elevation:100};
+ const observations=[gauge(now-60000,0),gauge(now+60000,0)];
+ for(const rows of [observations,[...observations].reverse()]){
+  assert.equal(matchStormGauge(rows,p),null);
+  assert.match(directStormGaugeDispute(rows,p).reason,/observation time/);
+  assert.equal(compareAlternateStormGaugePrimary(rows,p,{archive:{raw:'fixture'}}).state,'disputed');
+ }
+ assert.equal(matchStormGauge([observations[0],observations[0]],p).at,p.actual_at);
+});
