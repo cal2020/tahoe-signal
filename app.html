@@ -10352,12 +10352,13 @@ function wxSkiModel(){
   // A shared grid is one forecast, not an independent elevation sample.
   // Three different cell IDs alone also do not establish three modeled
   // elevations: the provider heights must increase from base through upper.
-  const identities=bands.map(b=>b.w?wxGridIdentity(b.r):null),distinctCells=new Set(identities.filter(Boolean)).size;
+  const identities=bands.map(b=>b.w?wxGridIdentity(b.r):null),qualifiedLevels=identities.filter(Boolean).length,distinctCells=new Set(identities.filter(Boolean)).size;
   const heights=bands.map(b=>b.w?b.r.gridElevationFt:null);
   const orderedHeights=heights.every(Number.isFinite)&&heights[0]<heights[1]&&heights[1]<heights[2];
-  const elevationComplete=distinctCells===bands.length&&orderedHeights;
-  if(distinctCells!==bands.length)reasons.push('Only '+distinctCells+'/'+bands.length+' distinct forecast cells; separate elevations unverified');
-  else if(!orderedHeights)reasons.push('Grid elevations do not increase from base through upper; separate elevations unverified');
+  const geometryState=qualifiedLevels!==bands.length?'missing-evidence':distinctCells!==bands.length?'shared-cell':!orderedHeights?'non-increasing':'qualified',elevationComplete=geometryState==='qualified';
+  if(geometryState==='missing-evidence')reasons.push('Only '+qualifiedLevels+'/'+bands.length+' forecast levels have qualified grid evidence; separate elevations unverified');
+  else if(geometryState==='shared-cell')reasons.push('Only '+distinctCells+'/'+bands.length+' distinct forecast cells; separate elevations unverified');
+  else if(geometryState==='non-increasing')reasons.push('Grid elevations do not increase from base through upper; separate elevations unverified');
   const complete=bands.every(b=>b.complete)&&elevationComplete;
   const eligible=complete&&!reasons.length;
   const dayGust=eligible?Math.max(...bands.map(b=>b.w.dayGust.max)):null,
@@ -10365,13 +10366,38 @@ function wxSkiModel(){
    gust=eligible?Math.max(dayGust,nightGust):null,
    thaw=eligible?bands.filter(b=>b.w.dayTemperature.max>32).length:null,
    snow=eligible?bands[2].w.snow24.inches:null;
-  rows.push({key,id,name,bands,reasons,complete,eligible,gust,dayGust,nightGust,thaw,snow,distinctCells,elevationComplete});
+  rows.push({key,id,name,bands,reasons,complete,eligible,gust,dayGust,nightGust,thaw,snow,distinctCells,qualifiedLevels,geometryState,elevationComplete});
  }
  // Preference, not a ski-access or safety score: fewer thawing bands,
  // lower gust band, more forecast upper-grid pre-ski snow, then lower gust.
  const ranked=rows.filter(x=>x.eligible).sort((a,b)=>a.thaw-b.thaw||Math.floor(a.gust/10)-Math.floor(b.gust/10)||b.snow-a.snow||a.gust-b.gust||a.key.localeCompare(b.key)||a.id.localeCompare(b.id));
  const primary=ranked[0]||null,backup=ranked.find(x=>x.key!==primary?.key)||null;
  return {dates,rows,primary,backup,ranked};
+}
+// Count each area/date once per reason, even when multiple elevation bands
+// report the same constraint. These are explanatory counts, not a new score.
+function wxSkiExclusionSummary(rows){
+ const excluded=rows.filter(r=>!r.eligible),has=(r,prefix)=>r.reasons.some(reason=>reason.startsWith(prefix));
+ const checks=[
+  ['night-gust','Overnight gust forecast ≥40 mph',r=>has(r,'Overnight gust forecast')],
+  ['day-gust','Day gust forecast ≥40 mph',r=>has(r,'Day gust forecast')],
+  ['active-alert','Applicable weather alert',r=>has(r,'Alert:')],
+  ['shared-grid','Forecast levels share a grid cell',r=>r.geometryState==='shared-cell'],
+  ['grid-heights','Grid heights do not increase',r=>r.geometryState==='non-increasing'],
+  ['grid-unavailable','Missing or disputed grid-level evidence',r=>r.geometryState==='missing-evidence'],
+  ['fields-incomplete','Weather fields or warning check incomplete',r=>has(r,'Incomplete ')],
+  ['mixed-weather','Non-snow weather types listed',r=>has(r,'Non-snow weather type')],
+  ['day-snow-level','Day snow level reaches a grid',r=>has(r,'Day snow level can reach')],
+  ['night-snow-level','Overnight snow level reaches a grid',r=>has(r,'Overnight snow level can reach')],
+  ['connection','Forecast refresh or connection unverified',r=>has(r,'Forecast checks in progress')||has(r,'Offline or reconnecting')]
+ ];
+ const reasons=checks.map(([id,label,match])=>({id,label,count:excluded.filter(match).length})).filter(r=>r.count).sort((a,b)=>b.count-a.count);
+ return {total:rows.length,excluded:excluded.length,incomplete:excluded.filter(r=>!r.complete).length,weatherExcluded:excluded.filter(r=>r.complete).length,reasons};
+}
+function wxSkiExclusionMarkup(model){
+ const summary=wxSkiExclusionSummary(model.rows);if(!summary.excluded)return '';
+ if(!stormTripConnectionReady()||wxState.busy)return '<p class="wx-note">Current date preferences withheld until forecast and connection checks finish.</p>';
+ return '<details class="wx-ski-rules" data-refresh-anchor="ski-exclusion-summary"'+(!model.primary?' open':'')+'><summary>Why '+summary.excluded+' of '+summary.total+' area-days do not qualify</summary><p>'+summary.incomplete+' incomplete evidence · '+summary.weatherExcluded+' fully compared but excluded by weather or an alert. A single area-day may have several reasons.</p><ul class="wx-ski-reasons">'+summary.reasons.map(r=>'<li><strong>'+r.count+' / '+summary.total+'</strong> · '+esc(r.label)+'</li>').join('')+'</ul><p>Wind is a weather-comparison preference, not a lift operating limit. Missing or shared grid data cannot establish separate elevation conditions.</p></details>';
 }
 function wxSkiRevision(r,w){
  const entries=(r.history||[]).filter(e=>e.id===r.id&&e.band===r.band&&e.key===wxGridKey(r)&&Date.parse(e.issue)<Date.parse(r.issuedAt));
@@ -10413,7 +10439,7 @@ function wxSkiOutlookMarkup(){
  const choice=(label,c)=>'<article class="wx-ski-pick"><small>'+esc(label)+'</small><strong>'+esc(c?wxSkiDateLabel(c.key)+' · '+c.name:'Not enough qualifying evidence')+'</strong>'+ (c?wxSmall(c.snow+'″ upper-grid pre-ski forecast · day gust up to '+c.dayGust+' mph · overnight up to '+c.nightGust+' mph · '+c.thaw+'/3 bands above freezing by day'):'')+'</article>';
  const selected=rows.filter(r=>r.key===wxSkiSelectedDate);
  return '<div class="wx-ski-picks">'+choice('Weather preference',primary)+choice('Backup date',backup)+'</div>'+
-  '<p class="wx-note">'+esc(ranked.length+' of 42 area-days qualify for this weather comparison. This is not a road, lift, avalanche or safety clearance.')+'</p>'+(wxSkiConflictSaved?'':'<p class="wx-note">Known weather conflicts are retained for this visit; browser storage is unavailable.</p>')+
+  '<p class="wx-note">'+esc(ranked.length+' of 42 area-days qualify for this weather comparison. This is not a road, lift, avalanche or safety clearance.')+'</p>'+wxSkiExclusionMarkup(model)+(wxSkiConflictSaved?'':'<p class="wx-note">Known weather conflicts are retained for this visit; browser storage is unavailable.</p>')+
   '<details class="wx-ski-rules"><summary>How ski dates qualify</summary><p>Preference: fewer daytime thawing bands, lower maximum day/overnight gust band, then more forecast upper-grid pre-ski snow. Three distinct grid cells with increasing reported elevations are required for the full comparison. Shared cells and non-increasing grid elevations remain visible but cannot establish separate elevation conditions. Missing fields, current applicable alerts, non-snow weather, forecast day or overnight snow level reaching a grid during precipitation, or gusts ≥40 mph exclude a candidate. Overnight wind can redistribute snow; the gust cutoff is a comparison preference, not a lift operating limit.</p></details>'+
   '<label class="wx-ski-date" for="wxSkiDate">Compare date <select id="wxSkiDate">'+dates.map(key=>'<option value="'+esc(key)+'"'+(key===wxSkiSelectedDate?' selected':'')+'>'+esc(wxSkiDateLabel(key)+' · '+rows.filter(x=>x.key===key&&x.eligible).length+'/6 qualify')+'</option>').join('')+'</select></label>'+
   '<p class="wx-note">Pacific time: skiing 8 AM–4 PM · preceding night 6 PM–8 AM · morning cloud 8–11 AM. Snow is a separate exact 24-hour forecast ending at the preceding full UTC 6-hour boundary; an elapsed forecast is not a measurement. All six areas are shown.</p>'+

@@ -438,3 +438,13 @@ test('the application byte comparison isolates only the observed terminal Cloudf
  assert.equal(compareChoiceDocument(ours,wrapped.replace('</body>','<script nonce="x">other()</script></body>')),null);
  assert.equal(compareChoiceDocument(ours,ours.replace('abc','xyz')),'byte-match-except-script-nonce');
 });
+
+test('W01 explains zero qualifying days without inventing a third elevation or counting one reason per band',()=>{
+ const f=feeds({actualCells:true});const heights={kirkwood:[8268,8268,8583],heavenly:[6352,8146,9193],northstar:[6467,7598,7799],alpine:[7772,8235,8235],palisades:[6283,7385,8599],rose:[7864,9416,9416]};
+ for(const [i,band] of ['base','mid','upper'].entries())for(const r of f[band].reports){r.gridElevationFt=heights[r.id][i];for(const day of r.skiOutlook.days)day.nightGust={min:20,max:45};}
+ const p=browser(f),m=plain(p.run('wxSkiModel()')),s=plain(p.run('wxSkiExclusionSummary(wxSkiModel().rows)')),counts=Object.fromEntries(s.reasons.map(r=>[r.id,r.count]));
+ assert.equal(m.ranked.length,0);assert.equal(m.primary,null);assert.equal(m.backup,null);assert.equal(s.excluded,42);assert.equal(s.incomplete,21);assert.equal(s.weatherExcluded,21);assert.equal(counts['night-gust'],42);assert.equal(counts['shared-grid'],14);assert.equal(counts['grid-heights'],7);
+ const html=p.run('wxSkiOutlookMarkup()');assert.match(html,/Why 42 of 42 area-days do not qualify/);assert.match(html,/42 \/ 42<\/strong> · Overnight gust/);assert.match(html,/14 \/ 42<\/strong> · Forecast levels share a grid cell/);assert.match(html,/A single area-day may have several reasons/);
+ f.base.reports[0].olderResponseAt=iso(now-h);const q=browser(f),summary=plain(q.run('wxSkiExclusionSummary(wxSkiModel().rows)')),reasons=Object.fromEntries(summary.reasons.map(r=>[r.id,r.count]));assert.equal(reasons['grid-unavailable'],7);assert.equal(reasons['shared-grid'],7);assert.ok(plain(q.run('wxSkiModel().rows')).filter(r=>r.id==='kirkwood').every(r=>r.geometryState==='missing-evidence'));
+ q.run('window.navigator={onLine:false}');assert.match(q.run('wxSkiOutlookMarkup()'),/Current date preferences withheld/);assert.doesNotMatch(q.run('wxSkiOutlookMarkup()'),/Why 42 of 42 area-days/);
+});
