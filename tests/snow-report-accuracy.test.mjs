@@ -96,7 +96,7 @@ test('forecast identifies future warning, earlier resort total, next complete gr
 const written='<h2>December 28, 2026</h2><p>Snowfall in the past 12 hours: 0 inches</p><p>Snowfall in the past 24 hours: 0 inches</p><p>Snowfall in the past 7 days: 28 inches</p>';
 test('Northstar compares a dated written report and a prior widget without asserting a same-window conflict',async t=>{
  t.mock.method(Date,'now',()=>Date.parse('2026-12-28T17:30:00Z'));
- const report=parseVailSnow(written+'\nFR.snowReportData = {"TwentyFourHourSnowfall":{"Inches":"20"},"LastUpdatedText":"Updated December 27, 2026 at 6:56 AM PST"};','northstar');
+ const report=parseVailSnow(written+'\nFR.snowReportSettings = {"HideSnowReport":false,"Show12Hr":true,"TwelveHrSnowfallLabel":"Overnight Snowfall","Show24Hr":true,"Show48Hr":true,"Show7Day":true,"BaseDepth":true,"ShowTotalSeasonSnowfall":true};\nFR.snowReportData = {"TwentyFourHourSnowfall":{"Inches":"20"},"LastUpdatedText":"Updated December 27, 2026 at 6:56 AM PST"};','northstar');
  const a=await setup([report],'2026-12-28T17:30:00Z');
  const row=area(a.run("sixAreaTable('measured')"),'northstar');
  assert.match(row,/Written report · Dec 28 · time unknown 12h 0″ · 24h 0″ · 7d 28″/);

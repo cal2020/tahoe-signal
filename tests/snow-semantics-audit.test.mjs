@@ -5,7 +5,7 @@ import {parseVailSnow,parsePalisadesSnow,parseRoseSnow} from '../worker/snow.js'
 import {pushSnapshot,pushChange} from '../worker/push.js';
 const now='2026-12-31T23:00:00Z',at=Date.parse(now),issue='2026-12-31T22:55:00Z',prior='2026-12-30T22:55:00Z';
 const reports=(value,extra={})=>({id:'kirkwood',source:'https://example.test/snow',issuedAt:issue,observedAt:now,stations:[{name:'Base',last24:value,...extra}]});
-const sourceHTML=v=>'FR.snowReportData = '+JSON.stringify({LastUpdatedText:'December 31, 2026 2:55 PM',TwentyFourHourSnowfall:{Inches:v}})+';';
+const sourceHTML=v=>'FR.snowReportSettings = {"HideSnowReport":false,"Show12Hr":true,"TwelveHrSnowfallLabel":"Overnight Snowfall","Show24Hr":true,"Show48Hr":true,"Show7Day":true,"BaseDepth":true,"ShowTotalSeasonSnowfall":true};\nFR.snowReportData = '+JSON.stringify({LastUpdatedText:'December 31, 2026 2:55 PM',TwentyFourHourSnowfall:{Inches:v}})+';';
 const terms=[['0','exact','0″'],['Trace','trace','Trace'],['<0.5','upper-bound','<0.5″'],['1–3','range','1–3″'],[null,'missing',null],['SENSOR_ERROR','error',null]];
 test('S03 publisher parsing retains exact zero, trace, upper bound, range, missing, malformed per-field errors',()=>{
  for(const [v,status] of terms){
