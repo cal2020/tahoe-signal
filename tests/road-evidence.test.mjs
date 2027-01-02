@@ -1392,7 +1392,7 @@ test('Nevada list access failures remain prominent while independent signs and t
  const stamp=min=>new Date(now-min*60000).toISOString(),g={route:'SR-431',unavailable:true,segments:[],
   publicListAccess:{httpStatus:429,checkedAt:stamp(0),retryAt:stamp(-15)},incidents:[],incidentsAt:stamp(0)};
  const markup=p.run('(()=>{const root={};renderNevadaGroups('+JSON.stringify({retrievedAt:stamp(0),groups:[g]})+',root);return root.innerHTML})()');
- const section=markup.split('<section class="nv-segment-section">')[1].split('</section>')[0];
+ const section=markup.split('id="nvDetail-SR-431"')[1].split('<section class="nv-segment-section">')[1].split('</section>')[0];
  assert.match(section,/Current segment list unavailable for this road/);
  assert.match(section,/Nevada 511 public list access paused after rate limit \(HTTP 429\).*Retry not before/);
  assert.match(section,/No latest segment listing. Current restrictions are unknown/);
