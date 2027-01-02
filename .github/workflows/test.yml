@@ -151,6 +151,9 @@ jobs:
       - name: Independently compare historical provisional hourly gauge archive (not scored)
         if: ${{ always() && github.event_name != 'pull_request' }}
         run: node scripts/live-cnrfc-hourly-gauge.mjs --archive
+      - name: Independently compare quality-controlled six-hour precipitation listing (partial source scope, not scored)
+        if: ${{ always() && github.event_name != 'pull_request' }}
+        run: node scripts/audit-cnrfc-six-hour-source.mjs --live
       - name: Independently compare scheduled radar bytes and masks (not measured rain or forecast skill)
         if: ${{ always() && github.event_name != 'pull_request' }}
         run: node scripts/live-scheduled-radar-agreement.mjs

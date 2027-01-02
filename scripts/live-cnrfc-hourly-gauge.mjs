@@ -38,7 +38,7 @@ export function compareCnrfcPublications(app,observed){
 export async function checkCnrfcPublication({origin='https://ridgepop.com',fetcher=fetch,clock=Date.now}={}){
  const before=await fetcher(origin+'/api/version',{signal:AbortSignal.timeout(10000),cache:'no-store'}).then(r=>r.json()),a=await fetcher(origin+'/api/storm-accuracy',{signal:AbortSignal.timeout(10000),cache:'no-store'}).then(r=>r.json()),app=a.provisionalHourlyGauge;
  let sourceStatus=null,observed=null,reason=null;
- if(app?.latest?.retryAt>clock()||a.historicalHourlyGauge?.latest?.retryAt>clock())reason='publisher-pause-active';
+ if(app?.latest?.retryAt>clock()||a.historicalHourlyGauge?.latest?.retryAt>clock()||a.qualityControlledSixHour?.latest?.retryAt>clock())reason='publisher-pause-active';
  else if(!app?.latestReport)reason='awaiting-scheduled-source-capture';
  else try{const r=await fetcher(source,{headers:{Accept:'text/html','User-Agent':'Ridgepop independent audit (ridgepop.com)'},signal:AbortSignal.timeout(12000),redirect:'manual',cache:'no-store'});sourceStatus=r.status;if(r.ok&&/^text\/html(?:;|$)/i.test(r.headers.get('content-type')||''))observed=independentCnrfcPublication(await r.text(),clock());else await r.body?.cancel()}catch{reason='independent-read-failed'}
  const after=await fetcher(origin+'/api/version',{signal:AbortSignal.timeout(10000),cache:'no-store'}).then(r=>r.json()),result=compareCnrfcPublications(app,observed);
@@ -47,7 +47,7 @@ export async function checkCnrfcPublication({origin='https://ridgepop.com',fetch
 export async function checkCnrfcArchivePublication({origin='https://ridgepop.com',fetcher=fetch,clock=Date.now}={}){
  const before=await fetcher(origin+'/api/version',{signal:AbortSignal.timeout(10000),cache:'no-store'}).then(r=>r.json()),a=await fetcher(origin+'/api/storm-accuracy',{signal:AbortSignal.timeout(10000),cache:'no-store'}).then(r=>r.json()),app=a.historicalHourlyGauge;
  let sourceStatus=null,observed=null,reason=null,url=app?.latestReport?.source;
- if(app?.latest?.retryAt>clock()||a.provisionalHourlyGauge?.latest?.retryAt>clock())reason='publisher-pause-active';
+ if(app?.latest?.retryAt>clock()||a.provisionalHourlyGauge?.latest?.retryAt>clock()||a.qualityControlledSixHour?.latest?.retryAt>clock())reason='publisher-pause-active';
  else if(!app?.latestReport)reason='awaiting-scheduled-archive-capture';
  else if(typeof url!=='string'||!/^https:\/\/www\.cnrfc\.noaa\.gov\/archive\/\d{4}\/[A-Z][a-z]{2}\/fstpro\/RNOFSTPRO\.\d{8}\.\d{2}z$/.test(url))reason='unqualified-archive-url';
  else try{const r=await fetcher(url,{headers:{Accept:'text/plain','User-Agent':'Ridgepop independent audit (ridgepop.com)'},signal:AbortSignal.timeout(12000),redirect:'manual',cache:'no-store'});sourceStatus=r.status;if(r.ok&&/^text\/plain(?:;|$)/i.test(r.headers.get('content-type')||''))observed=independentCnrfcPublication(await r.text(),clock(),url);else await r.body?.cancel()}catch{reason='independent-archive-read-failed'}
