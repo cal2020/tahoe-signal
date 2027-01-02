@@ -102,12 +102,27 @@ export function compareSixHourReceipts(app,source){
  return {status:sameIssue&&exactRows&&matched.length===represented&&!unmatched.length?'quality-source-representation-agreement':'quality-source-agreement-incomplete',
  sameIssue,matched,unmatched,represented,sourceCoverageComplete,sourceStationQualified:source.stationQualified,sourceStationTotal:source.stationTotal,sourceNonEstimated:source.intervalQualified};
 }
+// One independent public read only; skip while any of the three CNRFC
+// products is paused. Verify the exact build and retained same-issue receipt.
+export async function checkCnrfcSixHour({origin='https://ridgepop.com',fetcher=fetch,clock=Date.now}={}){
+ const read=async path=>{const r=await fetcher(origin+path,{cache:'no-store',signal:AbortSignal.timeout(10000)});if(!r.ok)throw Error('App HTTP '+r.status);return r.json()};
+ const b=await read('/api/version'),d=await read('/api/storm-accuracy'),app=d.qualityControlledSixHour;
+ let source=null,sourceStatus=null,reason=null;
+ const pause=Math.max(0,...[app,d.provisionalHourlyGauge,d.historicalHourlyGauge].map(g=>g?.latest?.retryAt||0));
+ if(pause>clock())reason='publisher-pause-active';else if(!app?.latestReport)reason='awaiting-scheduled-quality-capture';
+ else try{const r=await fetcher(QUALITY_SOURCE,{headers:{Accept:'text/html','User-Agent':'Ridgepop independent audit (ridgepop.com)'},cache:'no-store',redirect:'manual',signal:AbortSignal.timeout(12000)});sourceStatus=r.status;if(r.ok&&/^text\/html(?:;|$)/i.test(r.headers.get('content-type')||''))source=independentSixHourPublication(await r.text(),clock());else await r.body?.cancel()}catch{reason='independent-read-failed'}
+ const after=await read('/api/version'),buildStable=typeof b.build==='string'&&b.build===after.build;
+ const agreement=compareSixHourReceipts(app?.latestReport,source),noScores=Array.isArray(app?.records)&&app.records.every(r=>r.scoreEligible===false);
+ return {...agreement,scope:'Exact same-issue six-hour QC publication representation only; partial source coverage does not verify all airports, physical observations or forecast skill.',checkedAt:new Date(clock()).toISOString(),buildBefore:b.build,buildAfter:after.build,buildStable,sourceStatus,noScores,...(reason?{reason}:{}),state:app?.state||'not-deployed',frozenForecasts:app?.frozenForecasts??null,pairedWindows:app?.distinctMatchedWindows??null,status:buildStable&&noScores?agreement.status:'quality-source-agreement-incomplete'};
+}
 // Offline source receipt for reproducible independent replay. Do not fetch
 // a second publisher copy during a shared pause, or call this a live read.
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
+ if(process.argv.includes('--live')){const result=await checkCnrfcSixHour();console.log(JSON.stringify(result));if(result.status!=='quality-source-representation-agreement')process.exitCode=1;}else{
  const [path,asOf]=process.argv.slice(2);
  if(!path||!asOf)throw Error('Usage: node scripts/audit-cnrfc-six-hour-source.mjs saved-publisher.html observation-time-ISO');
  const source=independentSixHourPublication(await readFile(path,'utf8'),Date.parse(asOf));
  console.log(JSON.stringify({...source,evidenceKind:'saved-source-replay'}));
  if(source.status!=='quality-source-representation-read')process.exitCode=1;
+ }
 }

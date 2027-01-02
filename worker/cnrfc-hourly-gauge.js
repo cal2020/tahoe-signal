@@ -87,7 +87,7 @@ const get=async(db,key)=>{const r=await db.prepare('SELECT payload,observed FROM
 function retryDeadline(response,now){const code=response.status,min=code===429?hour:code===451?6*hour:[401,403].includes(code)?30*60000:0;if(!min)return null;const raw=response.headers.get('Retry-After'),parsed=raw&&/^\d+$/.test(raw)?now+Number(raw)*1000:Date.parse(raw||'');return Math.max(now+min,Number.isFinite(parsed)?parsed:0)}
 async function captureCnrfcHourlyGauge(db,now=Date.now(),slot=now,fetcher=fetch){
  if(!db||new Date(slot).getUTCMinutes()%10!==7)return {state:'not-due'};
- const archivePause=await get(db,archiveCheck);if(archivePause?.retryAt>now)return {state:'publisher-pause-active',retryAt:archivePause.retryAt};
+ const archivePause=await get(db,archiveCheck),qcPause=await get(db,'cnrfc:qc-six-hour-check');const retryAt=Math.max(archivePause?.retryAt||0,qcPause?.retryAt||0);if(retryAt>now)return {state:'publisher-pause-active',retryAt};
  const prior=await get(db,checkKey);if(prior&&(!Number.isFinite(prior.checked)||now-prior.checked<hour||prior.retryAt>now))return {state:'not-due'};
  // Existing scheduler is single-flight; this additional atomic claim keeps a
  // duplicate or delayed invocation from re-reading the publisher.
@@ -157,8 +157,8 @@ function independentArchiveObservations(archived,live){
 }
 async function captureCnrfcGaugeArchive(db,now=Date.now(),slot=now,fetcher=fetch){
  if(!db||new Date(slot).getUTCMinutes()%10!==9)return {state:'not-due'};
- const prior=await get(db,archiveCheck),liveCheck=await get(db,checkKey);
- if(prior&&(!Number.isFinite(prior.checked)||now-prior.checked<archiveCadence||prior.retryAt>now)||liveCheck?.retryAt>now)return {state:'not-due'};
+ const prior=await get(db,archiveCheck),liveCheck=await get(db,checkKey),qcCheck=await get(db,'cnrfc:qc-six-hour-check');
+ if(prior&&(!Number.isFinite(prior.checked)||now-prior.checked<archiveCadence||prior.retryAt>now)||liveCheck?.retryAt>now||qcCheck?.retryAt>now)return {state:'not-due'};
  const claim={state:'checking',checked:now,source:CNRFC_ARCHIVE_SEARCH};
  const claimed=await db.prepare('INSERT INTO evidence_cache(cache_key,payload,observed) VALUES(?,?,?) ON CONFLICT(cache_key) DO UPDATE SET payload=excluded.payload,observed=excluded.observed WHERE evidence_cache.observed<=?').bind(archiveCheck,JSON.stringify(claim),iso(now),iso(now-archiveCadence)).run();
  if(!claimed.meta?.changes)return {state:'not-due'};
