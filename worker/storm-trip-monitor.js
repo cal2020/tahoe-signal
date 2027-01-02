@@ -442,9 +442,15 @@ export async function readStormTripArchive(db,now=Date.now()){
 // Require a fresh, compared archive observation with independent restriction and incident coverage.
 function stormApproach88Roads(roads,approach){
  if(!Array.isArray(roads))return [];
- const base=roads.filter(r=>r?.road!=='nv:SR-88');
- if(base.length!==roads.length)return base; // unexpected duplicate or synthetic input: withhold this route
+ const base=roads.filter(r=>r?.road!=='nv:SR-88'),matches=roads.filter(r=>r?.road==='nv:SR-88');
  if(!approach||approach.restrictionsVerified!==true||approach.incidentsVerified!==true||!['unchanged','changed'].includes(approach.comparison))return base;
+ // A new integrated road-state row must agree with the distinct approach
+ // receipt. Older deployments have only the separate scoped receipt.
+ if(matches.length){
+  const r=matches[0],a=approach.nvTripCheck,n=r.nvTripCheck;
+  if(matches.length!==1||r.observed!==approach.checkedAt||r.status!==approach.status||typeof r.report!=='string'||!r.report.trim()||!/^https:\/\/(?:www\.)?nvroads\.com\//.test(r.source||'')||
+     !a||!n||!Array.isArray(a.directions)||!Array.isArray(n.directions)||JSON.stringify([...a.directions].sort())!==JSON.stringify([...n.directions].sort())||a.oldestPoint!==n.oldestPoint||a.incidentsAt!==n.incidentsAt)return base;
+ }
  return [...base,{road:'nv:SR-88',status:approach.status,observed:approach.checkedAt,nvTripCheck:approach.nvTripCheck}];
 }
 function stormRoadsVerified(route,travel,roads,now){

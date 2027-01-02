@@ -153,8 +153,13 @@ export function pushSnapshot(w,feeds,now){
  if(w.kind==='storm-trip')return stormTripSnapshot(w,feeds,now);
  if(w.kind==='rain-break')return rainWatchSnapshot(w,feeds,now);
  if(w.kind==='road'){
-  const r=feeds.roads?.find(r=>r.road===w.road);if(!r||!pushFresh(r.observed,now,600000)||r.status==='unavailable')return null;
-  return {report:String(r.report||'').replace(/[^\S\n]+/g,' ').trim().slice(0,15000),status:r.status,observed:r.observed} // one notice per line
+  const matches=(Array.isArray(feeds.roads)?feeds.roads:[]).filter(r=>r?.road===w.road),r=matches.length===1?matches[0]:null;
+  if(!r||!pushFresh(r.observed,now,600000)||r.status==='unavailable')return null;
+  if(w.road==='nv:SR-88'){
+   const a=r.approach88;
+   if(!a||a.checkedAt!==r.observed||a.status!==r.status||a.restrictionsVerified!==true||a.incidentsVerified!==true||!['unchanged','changed','unverified'].includes(a.comparison))return null;
+  }
+  return {report:String(r.report||'').replace(/[^\S\n]+/g,' ').trim().slice(0,15000),status:r.status,observed:r.observed,...(w.road==='nv:SR-88'?{changedAt:r.changed||null,lastChangeKind:r.lastChangeKind||null}: {})} // one notice per line
  }
  const find=k=>feeds[k]?.reports?.find(r=>r.id===w.area);
  if(['lifts','terrain'].includes(w.kind)){
@@ -214,7 +219,7 @@ const snowPushNumeric=value=>{
 };
 export function pushChange(w,old,next,at=Date.now()){
  if(w.kind==='rain-break')return rainWatchChange(w,old,next,at);if(!old||!next)return null;if(w.kind==='storm-trip')return stormTripChange(w,old,next,at);const label=w.kind==='road'?PUSH_ROADS[w.road]:PUSH_AREAS[w.area];
- if(w.kind==='road'){if(coverageOnly(old,{...next,id:w.road})||old.status===next.status&&sameRoadReport(old.report,next.report,old.observed))return null;if(w.mode==='closure'&&old.status!=='closure'&&next.status!=='closure'||w.mode==='chains'&&old.status!=='chains'&&next.status!=='chains')return null;
+ if(w.kind==='road'){if(w.road==='nv:SR-88'&&(next.lastChangeKind!=='change'||!Number.isFinite(Date.parse(old.observed))||!(Date.parse(next.changedAt)>Date.parse(old.observed))||Date.parse(next.changedAt)>Date.parse(next.observed)))return null;if(coverageOnly(old,{...next,id:w.road})||old.status===next.status&&sameRoadReport(old.report,next.report,old.observed))return null;if(w.mode==='closure'&&old.status!=='closure'&&next.status!=='closure'||w.mode==='chains'&&old.status!=='chains'&&next.status!=='chains')return null;
   const summary=roadAlertSummary(next.report,next.status);if(summary)return {body:label+' · '+summary,url:'/#roads'};
   const local=localRoadPhrase(next.report,label);return {body:label+' · '+(old.status===next.status?'report updated'+(local?': '+local:' ('+roadChangeWords(null,next.status).replace(/ \(was.*/,'')+')'):roadChangeWords(old.status,next.status,label,old.report,next.report)),url:'/#roads'}}
  if((w.kind==='forecast'||operationWatchKind(w)||relayPostWatchKind(w)||snowReportWatchKind(w))&&(!Number.isFinite(Date.parse(old.__issue))||!Number.isFinite(Date.parse(next.__issue))||Date.parse(next.__issue)<=Date.parse(old.__issue)))return null;
@@ -267,7 +272,7 @@ export async function runPushCycle(env,readFeed,now=Date.now(),send=sendDevicePu
      change.parking={area:w.area,publishedAt:published||null,capturedAt:captured[mountain?'snow':'resorts'],processedAt:Date.now()};
     }
     changes.push(change);
-   }if(previous&&!change&&(w.kind==='snow'||w.kind==='forecast')&&Number.isFinite(priorIssue)){baseline[key]=Object.fromEntries(Object.entries(next).map(([k,v])=>[k,k==='__issue'||w.kind==='snow'&&(!snowPushNumeric(previous[k])||!snowPushNumeric(v))?v:previous[k]??v]))}else if(previous&&!change&&w.kind==='road')baseline[key]={...next,report:lastToldReport(previous.report,next.report)};else baseline[key]=previous&&!snowReportWatchKind(w)&&!['road','forecast','snow','storm-trip','rain-break','lifts','terrain'].includes(w.kind)?{...previous,...next}:next}if(!seen)continue;
+   }if(previous&&!change&&(w.kind==='snow'||w.kind==='forecast')&&Number.isFinite(priorIssue)){baseline[key]=Object.fromEntries(Object.entries(next).map(([k,v])=>[k,k==='__issue'||w.kind==='snow'&&(!snowPushNumeric(previous[k])||!snowPushNumeric(v))?v:previous[k]??v]))}else if(previous&&!change&&w.kind==='road')baseline[key]=w.road==='nv:SR-88'&&next.lastChangeKind==='baseline'?next:{...next,report:lastToldReport(previous.report,next.report)};else baseline[key]=previous&&!snowReportWatchKind(w)&&!['road','forecast','snow','storm-trip','rain-break','lifts','terrain'].includes(w.kind)?{...previous,...next}:next}if(!seen)continue;
    checked++;const activeWindow=now-d.daily_window<86400000,day=activeWindow?d.daily_window:now,count=activeWindow?d.daily_count:0;if(changes.length&&count<PUSH_DAILY&&attempted>=PUSH_SENDS)continue;const eligible=changes.length>0&&count<PUSH_DAILY;
    if(eligible)attempted++;
    claims.push(pushStmt(db,"UPDATE push_devices SET baseline=?,last_checked=?,daily_window=?,daily_count=?,delivery_state=CASE WHEN ? THEN 'attempted' WHEN ? THEN 'rate_limited' ELSE delivery_state END WHERE id=? AND revision=?",JSON.stringify(baseline),now,day,count+(eligible?1:0),+eligible,+(changes.length>0&&!eligible),d.id,d.revision));jobs.push({d,changes,eligible});
