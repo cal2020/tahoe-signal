@@ -1018,3 +1018,33 @@ test('a verified earlier original may replace a disputed later original index wi
  assert.ok(repaired.history.some(h=>h.issue===at(1)&&h.original.inches===8&&h.originalGridDispute?.issue===at(1)));
  db.sql.close();
 });
+
+test('archived hourly snow details show exact published windows, missing cutoffs and disputed fields separately',async()=>{
+ const app=page({now:at(26)});await app.settle();
+ const source='https://example.test/official-stake',station={name:'Summit board',elevationFt:8268,last12:1,last24:2,last48:5,storm:'3–5',base:40,season:100};
+ const receipt=(amount,start,end)=>({start:at(start),end:at(end),issuedAt:at(25),source,stationKey:JSON.stringify([station.name,station.elevationFt,null]),quantity:'new-snowfall',unit:'in',evidence:'explicit-publisher-window',method:'Manual stake reading',amount});
+ station.measurementWindows={storm:receipt('3–5',12,19),last24:receipt(2,-5,19),last48:receipt(5,-28,19)};
+ const report={id:'kirkwood',source,issuedAt:at(25),observedAt:at(26),state:'reported',measurementArchive:'matched',stations:[station]};
+ const show=(r=report,age=true)=>app.run('wxHourlyMeasurements('+JSON.stringify(r)+','+age+')');
+ const block=(html,label)=>html.split('<div class="wx-hour-measurement"><strong>'+label+'</strong>')[1].split('</div>')[0];
+ let html=show();
+ const daily=block(html,'24h'),storm=block(html,'Storm');
+ assert.match(daily,/2.*Measured window.*Manual stake reading/);
+ assert.match(daily,/Dec 28.*Dec 29.*PT/);
+ assert.match(storm,/3–5.*Measured window.*Manual stake reading/);
+ assert.match(block(html,'12h'),/1.*Measurement start\/end not verified/);
+ assert.match(block(html,'48h'),/5.*Measurement start\/end not verified/);
+ assert.doesNotMatch(block(html,'Snowpack depth'),/Measured window|Measurement start\/end/);
+ assert.doesNotMatch(block(html,'Season total'),/Measured window|Measurement start\/end/);
+ assert.doesNotMatch(html,/exact start\/end hours were not supplied/);
+ assert.match(show(report,false),/Prior published report.*Measured window/);
+ const conflict={...report,sameStampConflict:true,sameStampRevisions:[{issuedAt:report.issuedAt,stations:[{...station,last24:3}]}]};
+ assert.match(block(show(conflict),'24h'),/Disputed.*3.*vs.*2.*Measurement start\/end not verified/);
+ assert.doesNotMatch(block(show(conflict),'24h'),/Measured window/);
+ assert.match(block(show({...report,state:'time-unverified'}),'24h'),/Measurement start\/end not verified/);
+ assert.match(block(show({...report,observedAt:at(24)}),'24h'),/Measurement start\/end not verified/);
+ const invalid={...report,stations:[{...station,measurementErrors:['last24'],last12:'Disputed'}]};
+ assert.match(block(show(invalid),'24h'),/Invalid measurement.*Measurement start\/end not verified/);
+ assert.match(block(show(invalid),'12h'),/Disputed.*amount unverified/);
+ assert.doesNotMatch(show({...report,measurementArchive:'unverified'}),/2″|Measured window/);
+});
