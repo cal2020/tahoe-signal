@@ -2131,6 +2131,11 @@ function nvWeatherCurrent(group,station,failed=false){
  return !failed&&stormTripConnectionReady()&&group?.weatherCoverage?.unavailable!==true&&!!station&&!station.stale&&!station.unavailable&&roadClockCurrent(station.observedAt,30);
 }
 
+function quickMapInventoryNote(receipt){
+ const n=v=>Number.isSafeInteger(v)&&v>=0&&v<=5000;
+ if(!receipt||!['complete','partial'].includes(receipt.state)||![receipt.listed,receipt.count,receipt.rejected].every(n)||receipt.count+receipt.rejected!==receipt.listed)return '';
+ return ' · Receipt: '+receipt.count+'/'+receipt.listed+' statewide markers parsed · '+receipt.rejected+' rejected';
+}
 function renderSourceFreshness(){
  if(typeof facebookDirectory==='function')facebookDirectory();
  const panel=tsq('#sourceFreshness');if(!panel)return;
@@ -3722,11 +3727,6 @@ function renderChp(data){
  if(state.view==='sources'&&typeof renderSourceFreshness==='function')renderSourceFreshness();
  renderChpPanels(data);
  if(state.view==='plan'&&tsq('#returnPasses')?.open&&!passPlan.busy)drawPassComparison();
-}
-function quickMapInventoryNote(receipt){
- const n=v=>Number.isSafeInteger(v)&&v>=0&&v<=5000;
- if(!receipt||!['complete','partial'].includes(receipt.state)||![receipt.listed,receipt.count,receipt.rejected].every(n)||receipt.count+receipt.rejected!==receipt.listed)return '';
- return ' · Receipt: '+receipt.count+'/'+receipt.listed+' statewide markers parsed · '+receipt.rejected+' rejected';
 }
 function chpSourceChecks(data){
  const centers=Array.isArray(data?.coverage)?data.coverage:[],dispatch=data?.dispatchCheck;
