@@ -112,7 +112,7 @@ test('focused Nevada and map snow receipts are dated references throughout offli
  const report={id:'heavenly',issuedAt:weather.updated,observedAt:weather.retrievedAt,stations:[{name:'Reporting stake',last24:8}]};
  const forecast={id:'heavenly',name:'Heavenly',issuedAt:weather.updated,windows:[{days:1,start:iso(start+minute),end:iso(start+1441*minute),inches:6}]};
  const station={id:'heavenly',name:'Local snowpack station',depth:24,measuredAt:weather.retrievedAt};
- p.run('window.navigator.onLine=true;wasOffline=false;geoMap.focus=focusArea("heavenly");geoMap.focusTab="roads";snowFocusFailed=false;snowSnapshot='+JSON.stringify({reports:[report]})+
+ p.run('window.navigator={onLine:true};wasOffline=false;geoMap.focus=focusArea("heavenly");geoMap.focusTab="roads";snowFocusFailed=false;snowSnapshot='+JSON.stringify({reports:[report]})+
   ';supplementalState.nevada='+JSON.stringify({failed:false,data:nv})+
   ';geoMap.forecastFailed=false;geoMap.forecast={reports:[{...'+JSON.stringify(forecast)+',lat:FOCUS_AREAS.heavenly.lat,lon:FOCUS_AREAS.heavenly.lon}]};supplementalState.stations={failed:false,data:{stations:[{...'+JSON.stringify(station)+',lat:FOCUS_AREAS.heavenly.lat,lon:FOCUS_AREAS.heavenly.lon}]} };renderLocalFocus()');
  const local=()=>p.elements.get('localFocusBody').innerHTML,road=()=>p.elements.get('localRoadDetails').innerHTML;
