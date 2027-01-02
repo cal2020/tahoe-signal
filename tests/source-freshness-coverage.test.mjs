@@ -155,3 +155,33 @@ test('Sources excludes invalid numeric snow fields and impossible receipt chrono
  assert.match(show(),/Northstar · official snow report Refresh failed · current values unverified/);
  assert.equal(app.run('sourceSnowReceipts().filter(r=>r.current).length'),0);
 });
+
+test('All snow views exclude duplicate area reports and keep stale or unverified source checks out of current measurements',async()=>{
+ const {app,show}=await sources(),earlier='2026-12-28T22:00:00Z',fresh='2026-12-28T22:18:00Z',future='2026-12-28T22:20:00Z';
+ const row=(id,issuedAt,observedAt,last24)=>({id,issuedAt,observedAt,stations:[{name:'Base',last24}]});
+ const reports=[row('kirkwood',earlier,now,42),row('kirkwood',earlier,now,0),row('heavenly',earlier,earlier,5),row('northstar',fresh,earlier,7),row('alpine',fresh,future,9),row('palisades',fresh,null,11),row('rose',fresh,now,2)];
+ app.run('snowFocusFailed=false;snowSnapshot='+JSON.stringify({reports})+';geoMap.pastDays=1');
+ assert.match(show(),/Kirkwood · official snow report Duplicate reports/);
+ const table=app.run("sixAreaTable('measured')").replace(/<[^>]+>/g,' ').replace(/\s+/g,' ');
+ assert.match(table,/Kirkwood Duplicate resort reports · current values unverified/);
+ assert.match(table,/Prior 5″/);
+ assert.match(table,/Prior 7″/);
+ assert.match(table,/Prior 9″/);
+ assert.match(table,/Prior 11″/);
+ assert.doesNotMatch(table,/42″/);
+ assert.equal(app.run("wxInfo('kirkwood').missing"),true);
+ assert.equal(app.run("wxInfo('heavenly').old"),true);
+ assert.equal(app.run("wxInfo('rose').old"),false);
+ assert.equal(app.run("buildGeoRecords().find(r=>r.kind==='pastSnowfall'&&r.area==='kirkwood').known"),false);
+ assert.equal(app.run("buildGeoRecords().find(r=>r.kind==='pastSnowfall'&&r.area==='heavenly').older"),true);
+ const rows=JSON.parse(app.run("JSON.stringify(snowExportRows().filter(r=>r[3]==='24h'))"));
+ assert.deepEqual(rows.find(r=>r[0]==='Kirkwood').slice(4,7),['','missing','duplicate-reports']);
+ assert.deepEqual(rows.find(r=>r[0]==='Heavenly').slice(4,7),['5','exact','prior']);
+ assert.deepEqual(rows.find(r=>r[0]==='Northstar').slice(4,7),['7','exact','time-unverified']);
+ app.run("state.selectedResort='kirkwood';drawSnowReports(snowSnapshot)");
+ assert.match(app.elements.get('snowReports').innerHTML,/Duplicate resort reports · current values unverified/);
+ app.run("snowSnapshot.reports[5].observedAt="+JSON.stringify(now));
+ assert.equal(app.run("wxInfo('palisades').old"),false);
+ app.clock.now+=11*60000;
+ assert.equal(app.run("wxInfo('palisades').old"),true);
+});

@@ -43,7 +43,7 @@ test('Today and Mountains maintain six separate rows. Resort-to-lifts-to-plan ke
 });
 test('pre-warning and prior-day reports stay dated in evidence while new-snow cells stay unknown. Sensors remain separate',async()=>{
  const a=await setup();
- const reading={id:'heavenly',issuedAt:issue,stations:[{name:'Reporting stake',last24:'0',base:29,sinceLiftsClosed:'1',storm:'0'}]};
+ const reading={id:'heavenly',issuedAt:issue,observedAt:now,stations:[{name:'Reporting stake',last24:'0',base:29,sinceLiftsClosed:'1',storm:'0'}]};
  a.run('snowSnapshot={reports:['+JSON.stringify(reading)+']};snowFocusFailed=false;supplementalState.stations={data:{stations:[{id:"heavenly",depthChange24h:17,depth:39,swe:8,elevation:8100,name:"Test SNOTEL",measuredAt:"'+now+'"}]}}');
  set(a,[grid()]);
  assert.equal(a.run("wxMeasured(wxInfo('heavenly'),'last24')"),'—');

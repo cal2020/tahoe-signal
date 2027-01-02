@@ -9,7 +9,7 @@ const text=s=>s.replace(/<[^>]+>/g,' ').replace(/\s+/g,' ').trim();
 const area=(html,id)=>text(html.split('<tbody>')[1].split('</tr>').find(r=>r.includes('data-go="resort/'+id+'"')));
 async function setup(reports,at=now){
  const a=page({now:at});await a.settle();
- a.run('snowFocusFailed=false;snowSnapshot='+JSON.stringify({reports}));
+ a.run('snowFocusFailed=false;snowSnapshot='+JSON.stringify({reports:reports.map(r=>r.unavailable?r:{observedAt:at,...r})}));
  return a;
 }
 test('overnight after midnight PT, the last report remains visible without implying current snowfall',async()=>{

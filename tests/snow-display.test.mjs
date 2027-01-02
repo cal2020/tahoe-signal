@@ -8,7 +8,7 @@ const now='2026-12-28T09:31:00Z',issuedAt='2026-12-28T09:00:00Z';
 const start='2026-12-28T12:00:00Z',end='2026-12-29T12:00:00Z';
 const words=html=>html.replace(/<[^>]+>/g,' ').replace(/\s+/g,' ').trim();
 const setup=async()=>{const a=page({now});await a.settle();return a};
-const snap=(a,reports)=>a.run('snowFocusFailed=false;snowSnapshot={reports:'+JSON.stringify(reports)+'}');
+const snap=(a,reports)=>a.run('snowFocusFailed=false;snowSnapshot={reports:'+JSON.stringify(reports.map(r=>r.previousDay||r.stale?r:{observedAt:new Date(a.clock.now).toISOString(),...r}))+'}');
 const brief=(a,reports)=>a.run('wxState.failed=false;wxState.data='+JSON.stringify({retrievedAt:now,reports}));
 
 test('after midnight the last dated readings remain visible across views, including the report window',async()=>{

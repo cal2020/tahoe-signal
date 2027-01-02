@@ -155,7 +155,7 @@ test('A same-day explicitly dated resort-wide closure in the conditions relay bl
 test('same-stamp Heavenly 4 to 0 is disputed, not a measured zero, and not used in past-snow bounds',async()=>{
  const stamp='2026-12-30T14:43:00Z',a=page({now:'2026-12-30T20:58:09Z'});await a.settle();
  const prior={id:'heavenly',issuedAt:stamp,stations:[{name:'Resort reporting station',last24:'4',overnight:'4',last48:'6',last7:'14'}]};
- const latest={...prior,stations:[{...prior.stations[0],last24:'0',overnight:'0'}]};
+ const latest={...prior,observedAt:'2026-12-30T20:58:09Z',stations:[{...prior.stations[0],last24:'0',overnight:'0'}]};
  a.run('snowSnapshot={reports:[retainPriorSnow('+JSON.stringify(latest)+',['+JSON.stringify(prior)+'])]};snowFocusFailed=false');
  const t=words(row(a.run('sixAreaTable()'),'heavenly'));
  assert.match(t,/Disputed.*earlier 4″ vs latest 0″.*neither confirmed/);
@@ -219,7 +219,7 @@ test('dedicated mountain snow panel does not promote disputed or unverified meas
 });
 test('exact overnight and since-close fields compare their own windows, and station identity includes elevation',async()=>{
  const a=page({now});await a.settle();
- const r={id:'alpine',issuedAt:now,stations:[{name:'Base',elevationFt:6500,overnight:'4',sinceLiftsClosed:'7'},{name:'Base',elevationFt:7000,overnight:'8',sinceLiftsClosed:'9'}],sameStampRevisions:[{issuedAt:now,stations:[{name:'Base',elevationFt:6500,overnight:'3',sinceLiftsClosed:'7'},{name:'Base',elevationFt:7000,overnight:'8',sinceLiftsClosed:'9'}]}]};
+ const r={id:'alpine',issuedAt:now,observedAt:now,stations:[{name:'Base',elevationFt:6500,overnight:'4',sinceLiftsClosed:'7'},{name:'Base',elevationFt:7000,overnight:'8',sinceLiftsClosed:'9'}],sameStampRevisions:[{issuedAt:now,stations:[{name:'Base',elevationFt:6500,overnight:'3',sinceLiftsClosed:'7'},{name:'Base',elevationFt:7000,overnight:'8',sinceLiftsClosed:'9'}]}]};
  a.run('state.selectedResort="alpine";snowFocusFailed=false;snowSnapshot={reports:['+JSON.stringify(r)+']};drawSnowReports(snowSnapshot)');
  const html=a.elements.get('snowReports').innerHTML;
  assert.match(html,/<div>Overnight <strong class="wx-flag">Disputed.*?earlier 3″ vs latest 4″/);
