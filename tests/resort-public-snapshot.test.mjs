@@ -54,5 +54,10 @@ test('category receipt is proven by exact dated post in latest publisher invento
  const contradictory=post('conflicting','Northstar Drive open',['access'],start);
  await recordResortData({DB},feed([access,contradictory,lot],fourth),cfg);f=heavenly(await resortStatus({DB}));
  assert.equal(f.latestAccess.categoryObservedAt,null);assert.equal(f.latestAccess.categoryDisputed,true);assert.equal(f.latestAccess.retainedFromPreviousRead,true);assert.equal(f.latestParking.categoryObservedAt,fourth);
+ const fifth='2026-12-06T08:04:00.000Z',sixth='2026-12-06T08:05:00.000Z';
+ await recordResortData({DB},feed([contradictory,lot],fifth),cfg);f=heavenly(await resortStatus({DB}));
+ assert.equal(f.latestAccess.categoryDisputed,true);assert.equal(f.latestAccess.categoryObservedAt,null);assert.equal(f.latestAccess.text,'Northstar Drive closed');
+ await recordResortData({DB},feed([post('new','Northstar Drive reopened',['access'],sixth),lot],sixth),cfg);f=heavenly(await resortStatus({DB}));
+ assert.equal(f.latestAccess.categoryDisputed,undefined);assert.equal(f.latestAccess.categoryObservedAt,sixth);assert.equal(f.latestAccess.earlierCategoryRestriction,undefined);
  DB.sql.close();
 });

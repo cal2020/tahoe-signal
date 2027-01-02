@@ -348,6 +348,10 @@ export async function selectResortCategory(posts,kind,receipts,checkedAt){
  const restrictive=p=>(kind==='access'?accessState:lotState).test(publicCategoryText(p)||'');
  const clock=Date.parse(primary.publishedAt),same=matching.filter(p=>Number.isFinite(clock)&&Date.parse(p.publishedAt)===clock);
  let other=null;
+ // Archived conflicting versions of the same publisher issue stay
+ // disputed even if a later read repeats only one of those versions.
+ const historicalKeys=[...new Set(await Promise.all(same.map(p=>categoryReceiptKey(p,kind))))].filter(Boolean);
+ if(historicalKeys.length>1)receipts={...receipts,[kind]:{state:'same-issue-dispute',issuedAt:new Date(clock).toISOString()}};
  if(receipts?.[kind]?.state==='same-issue-dispute'){
   primary=same.find(restrictive)||primary;
   other=same.find(p=>publicCategoryText(p)!==publicCategoryText(primary));
