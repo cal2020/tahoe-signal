@@ -6358,6 +6358,9 @@ function accessHeadline(a){
  return wait.length?{tone:'wait',text:'Not open yet: '+names(wait)+'.'}:{tone:'ok',text:'Every area is connected in the reported network. Check ability, transfer time and return hours before crossing.'};
 }
 const accessWords={yes:['Yes','op-open'],oneway:['One way','op-hold'],planned:['Planned','op-neutral'],risk:['Weather risk','op-hold'],unsure:['Not confirmed','op-neutral'],hold:['On hold','op-hold'],no:['No','op-closed']};
+function operationLimitedService(l){
+ return l?.status==='Open'&&/mid.station only|partially open|open to mid|partial access|limited opening|limited access|partial opening/i.test(String(l.rawStatus||''));
+}
 const accessBases=(v=>v&&typeof v==='object'&&!Array.isArray(v)?v:{})(load('liftBase',{}));
 let accessSeen=(v=>v&&typeof v==='object'&&!Array.isArray(v)?v:{})(load('liftAccessSeen',{}));
 let accessPicking='';
@@ -7150,9 +7153,6 @@ function watchButton(kind,area,point='',name=''){const selected=extraSelected(ki
 function watchEmit(text,stamp,link='#alerts'){const event={text:String(text).slice(0,400),time:stamp||new Date().toISOString(),link};watchInbox.unshift(event);watchInbox=watchInbox.slice(0,100);save('watchInbox',watchInbox);toast('Watchlist: '+event.text);renderExtraWatches()}
 // Keep named operational qualifications separate from open/closed counts.
 // Only exact publisher labels are watchable; arbitrary notes do not prove an opening.
-function operationLimitedService(l){
- return l?.status==='Open'&&/mid.station only|partially open|open to mid|partial access|limited opening|limited access|partial opening/i.test(String(l.rawStatus||''));
-}
 function operationWatchStatus(l){
  if(!l||l.sourceConflict||l.relayLiftConflict||l.facebookClosure)return null;
  const raw=typeof l.rawStatus==='string'?l.rawStatus.trim().toLowerCase().replace(/[\s_-]+/g,' '):'';
