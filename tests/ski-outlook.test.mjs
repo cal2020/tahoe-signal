@@ -472,7 +472,7 @@ test('W14 exact three daytime forecast windows separate firm, softening and wett
  const partial=plain(browser(gap).run('wxSurfaceOutlook('+expr+')'));assert.equal(partial.state,'partial');assert.equal(partial.periods[1].temperature,null);assert.match(partial.periods[1].air,/no firm\/soft period inferred/);
  const inconsistent=structuredClone(f);inconsistent.base.reports[0].skiOutlook.days[0].middayTemperature.max=100;
  assert.equal(plain(browser(inconsistent).run('wxSurfaceOutlook('+expr+')')).state,'unverified');
- sunny.run('window.navigator.onLine=false');assert.equal(plain(sunny.run('wxSurfaceOutlook('+expr+')')).state,'unverified');
+ sunny.run('window.navigator={onLine:false};wasOffline=true');assert.equal(plain(sunny.run('wxSurfaceOutlook('+expr+')')).state,'unverified');
 });
 
 test('W14 independent source comparison verifies all daytime values and rejects shifted midday boundary',async()=>{
