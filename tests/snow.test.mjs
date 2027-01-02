@@ -28,7 +28,10 @@ test('independent official narrative survives a missing numeric widget',async()=
 
 test('missing Alpine stake does not erase Olympic Valley snow and vice versa',()=>{for(const id of ['palisades','alpine']){const data={Resorts:[{Name:'Palisades Tahoe',SnowReport:{LastUpdate:'2026-12-20T19:02:33-0800',Station:{Name:(id==='alpine'?'Alpine':'Palisades')+' Base',Last24HoursIn:'7'}}}]};const reports=parsePalisadesSnow(data);assert.equal(reports.find(r=>r.id===id).stations[0].last24,'7');assert.equal(reports.find(r=>r.id!==id).unavailable,true)}});
 
-test('Mt Rose written page and XML are independently dated, preserve the unspecified snow window and surface source disputes',async()=>{
+test('Mt Rose written page and XML are independently dated, preserve the unspecified snow window and surface source disputes',async t=>{
+ // The actual production history window is 48h. Test the dated source
+ // disagreement within that window, not relative to the CI runner's date.
+ t.mock.timers.enable({apis:['Date'],now:Date.parse('2026-12-31T03:06:00Z')});
  const {parseRosePageSnow,fetchSnowReports}=await import('../worker/snow.js');
  const {withSnowHistory}=await import('../worker/ski-day.js'),{database}=await import('./database.mjs'),{page}=await import('./page-harness.mjs');
  const card=(storm,date='December 30, 2026 7:04 pm')=>'<div class="weather-card summary-stat">'+[['TBD','New Snow'],[storm,'Storm Total'],['48-60&quot;','Base Depth'],['125-150&quot;','Season Total']].map(([v,k])=>'<div><h2 class="stat">'+v+'</h2><p class="subtitle">'+k+'</p></div>').join('')+'</div><div class="weather-updated">Updated: '+date+'</div>';
