@@ -9,8 +9,8 @@ function index(rows){
  const result=new Map(),conflicts=[];
  for(const row of rows){
   if(typeof row.id!=='string'||!row.id||typeof row.name!=='string'||!row.name||typeof row.status!=='string'){conflicts.push('invalid-row');continue}
-  const facts={name:row.name.trim(),status:status(row.status),raw:tidy(row.rawStatus)},prior=result.get(row.id);
-  if(prior&&(prior.name!==facts.name||prior.status!==facts.status||prior.raw!==facts.raw))conflicts.push(row.id);
+  const facts={name:row.name.trim(),status:status(row.status),raw:tidy(row.rawStatus),sourceConflict:row.sourceConflict===true},prior=result.get(row.id);
+  if(prior&&(prior.name!==facts.name||prior.status!==facts.status||prior.raw!==facts.raw||prior.sourceConflict!==facts.sourceConflict))conflicts.push(row.id);
   else result.set(row.id,facts);
  }
  return {result,conflicts};
@@ -24,15 +24,17 @@ export function compareResortReceipts(legacy,modern){
   const l=legacy?.resorts?.find(r=>r.id===id),reports=areas.map(area=>modern?.reports?.find(r=>r.id===area)),old=l?.lifts;
   const row={id,scope:areas,legacyScope:l?.liftScope??null,legacyIssued:old?.issuedAt??null,legacyObserved:l?.liftObservedAt??null,legacyStale:l?.liftStale??null,legacyCheck:l?.liftRefreshCheck??l?.liftCheck??null,modernIssues:reports.map(r=>r?.issuedAt??null),modernObserved:reports.map(r=>r?.observedAt??null),modernChecks:reports.map(r=>r?.operationCheck??null)};
   if(!Array.isArray(old?.lifts)||!old.lifts.length||reports.some(r=>!r||r.unavailable||!Array.isArray(r.lifts)||!r.lifts.length)){results.push({...row,state:'unavailable'});continue}
-  const a=index(old.lifts),b=index(reports.flatMap(r=>r.lifts)),missing=[...a.result.keys()].filter(id=>!b.result.has(id)),extra=[...b.result.keys()].filter(id=>!a.result.has(id)),classificationDifferences=[],factsDisagree=[],rawDifferences=[];
+  const a=index(old.lifts),b=index(reports.flatMap(r=>r.lifts)),missing=[...a.result.keys()].filter(id=>!b.result.has(id)),extra=[...b.result.keys()].filter(id=>!a.result.has(id)),classificationDifferences=[],factsDisagree=[],rawDifferences=[],differenceDetails=[],publisherDisputes=[];
   for(const [id,old] of a.result){const detail=b.result.get(id);if(!detail)continue;
+   if(old.sourceConflict||detail.sourceConflict)publisherDisputes.push(id);
+   if(old.name!==detail.name||old.raw!==detail.raw||old.status!==detail.status){if(!riskEquivalent(old,detail))differenceDetails.push({id,legacy:old,detail});}
    if(old.name!==detail.name){factsDisagree.push(id);continue}
    if(old.raw&&detail.raw&&old.raw!==detail.raw)rawDifferences.push(id);
    if(old.status!==detail.status){if(riskEquivalent(old,detail))classificationDifferences.push({id,legacy:old.status,detail:detail.status,raw:old.raw});else factsDisagree.push(id)}
   }
   const sameIssue=Number.isFinite(Date.parse(row.legacyIssued))&&row.modernIssues.every(t=>t===row.legacyIssued),sameReceipt=Number.isFinite(Date.parse(row.legacyObserved))&&row.modernObserved.every(t=>t===row.legacyObserved),sameInventory=!missing.length&&!extra.length&&!a.conflicts.length&&!b.conflicts.length,sameStatus=sameInventory&&!factsDisagree.length&&!classificationDifferences.length,sameFacts=sameInventory&&!factsDisagree.length&&!rawDifferences.length;
-  const state=!sameInventory?'inventory-disagreement':!sameFacts?'status-disagreement':!sameIssue?'different-source-issue':l.liftStale?'historical':'matched-source-issue-and-facts';
-  results.push({...row,legacyCount:a.result.size,modernCount:b.result.size,sameIssue,sameReceipt,sameInventory,sameStatus,sameFacts,classificationDifferences,rawDifferences,missing,extra,factsDisagree,conflicts:[...a.conflicts,...b.conflicts],state});
+  const state=!sameInventory?'inventory-disagreement':!sameFacts?'status-disagreement':!sameIssue?'different-source-issue':publisherDisputes.length?'source-disputed':l.liftStale?'historical':'matched-source-issue-and-facts';
+  results.push({...row,legacyCount:a.result.size,modernCount:b.result.size,sameIssue,sameReceipt,sameInventory,sameStatus,sameFacts,classificationDifferences,rawDifferences,differenceDetails,publisherDisputes,missing,extra,factsDisagree,conflicts:[...a.conflicts,...b.conflicts],state});
  }
  return {scope:'Legacy combined Palisades versus both Olympic Valley and Alpine Meadows modern lists, comparison of named lift IDs and broad status classes, exact raw status when available, and explicitly disclosed risk-label classifications. Separate issue, receipt and freshness; no proof of actual operations.',matched:results.filter(r=>r.state==='matched-source-issue-and-facts').length,total:results.length,results};
 }

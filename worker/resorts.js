@@ -47,6 +47,22 @@ export function palisadesOperating(lift){
  const status=key(lift.StatusEnglish||lift.Status);
  return (status==='windyconditions'||status==='opentomidstationonly')&&key(lift.Status)===status;
 }
+// Compare the two publisher labels before either parser can count a lift or
+// trail as operating. An open icon only qualifies an exactly matching label.
+export function palisadesLabelConflict(row){
+ const raw=cleanReport(row.Status),english=cleanReport(row.StatusEnglish);
+ if(!raw||!english)return null;
+ const key=s=>s.toLowerCase().replace(/[\s_-]+/g,'');
+ const state=s=>{const k=key(s),basic=liftStatus(s);return basic!=='Unknown'?basic:/^(?:delay|delayed|openingdelayed|delayedopening)$/.test(k)?'Delayed':k==='anticipatedweatherimpact'?'Weather risk':k==='closedday'?'Closed':/^sched(?:uled)?(?:\d{1,2}:\d{2}(?:am|pm)?)?$/.test(k)?'Scheduled':['windyconditions','opentomidstationonly'].includes(k)?'Qualified':null};
+ const a=state(raw),b=state(english);
+ if(key(raw)===key(english)||!(a&&b&&a!==b||a==='Open'&&b===null||b==='Open'&&a===null))return null;
+ return {status:'Unknown',rawStatus:'Conflicting official labels: '+raw+' / '+english,sourceStatus:raw,sourceStatusEnglish:english,sourceConflict:true};
+}
+function legacyPalLift(l){
+ const rawStatus=String(l.Status||l.StatusEnglish||'Unknown'),english=liftStatus(l.StatusEnglish),qualifiedOpen=palisadesOperating(l);
+ return palisadesLabelConflict(l)||{status:qualifiedOpen?'Open':english==='Unknown'?liftStatus(rawStatus):english,rawStatus,...(qualifiedOpen?{qualifiedOpen}:{})};
+}
+function disputedLiftIDs(...lists){return new Set(lists.flatMap(list=>(list||[]).filter(l=>l.sourceConflict).map(l=>l.id)))}
 export const liftLabel=l=>l.status==='Unknown'&&l.rawStatus?l.rawStatus:l.qualifiedOpen?'Open · '+l.rawStatus:l.status;
 // What can trigger an alert. New wording for a lift that is still Unknown goes in the history but does not send one.
 const liftFacts=lifts=>JSON.stringify((lifts||[]).map(l=>[l.id,l.status,l.openTime,l.closeTime]).sort((a,b)=>String(a[0]).localeCompare(String(b[0]))));
@@ -54,7 +70,7 @@ const liftFacts=lifts=>JSON.stringify((lifts||[]).map(l=>[l.id,l.status,l.openTi
 // later retrieval is not a new publication. Compare named facts by ID.
 function legacyIssueFacts(lifts){
  if(!Array.isArray(lifts)||!lifts.length)return null;
- const rows=lifts.map(l=>[String(l.id),String(l.name||''),l.status==='Unknown'?liftStatus(l.rawStatus):l.status,l.openTime??null,l.closeTime??null]);
+ const rows=lifts.map(l=>[String(l.id),String(l.name||''),l.sourceConflict?'Unknown':l.status==='Unknown'?liftStatus(l.rawStatus):l.status,l.openTime??null,l.closeTime??null]);
  if(new Set(rows.map(l=>l[0])).size!==rows.length)return null;
  return JSON.stringify(rows.sort((a,b)=>a[0].localeCompare(b[0])));
 }
@@ -68,7 +84,7 @@ export function legacyIssueDispute(previous,incoming,previousObserved,incomingOb
  const lifts=!!(a&&b&&a!==b),terrain=!!(ta&&tb&&JSON.stringify(ta)!==JSON.stringify(tb));
  if(!lifts&&!terrain)return null;
  return {state:'same-issue-dispute',issuedAt:new Date(issued).toISOString(),priorObservedAt:new Date(first).toISOString(),conflictingObservedAt:new Date(last).toISOString(),lifts,terrain,
-  ...(lifts?{conflictingLifts:incoming.lifts.slice(0,200).map(l=>({id:String(l.id),name:String(l.name||''),status:l.status,rawStatus:l.rawStatus,openTime:l.openTime??null,closeTime:l.closeTime??null}))}:{}),
+  ...(lifts?{conflictingLifts:incoming.lifts.slice(0,200).map(l=>({id:String(l.id),name:String(l.name||''),status:l.status,rawStatus:l.rawStatus,...(l.sourceConflict?{sourceConflict:true}:{}),openTime:l.openTime??null,closeTime:l.closeTime??null}))}:{}),
   ...(terrain?{conflictingTerrain:{open:tb[0],total:tb[1]}}:{})};
 }
 // Vail publishes top-line counts separately from individual statuses. The page
@@ -157,7 +173,7 @@ export function parseRelay(mbox,source){
 }
 function sourceDate(value){const at=operationClock(value);if(!at)throw Error('Source timestamp unavailable');return at}
 function cleanReport(value){return String(value||'').replace(/<[^>]*>/g,' ').replace(/&nbsp;/g,' ').replace(/&amp;/g,'&').replace(/\s+/g,' ').trim()}
-export function parsePalisadesFeed(data){let r=data.Resorts?.find(r=>r.Name==='Palisades Tahoe');if(!r||!Array.isArray(r.MountainAreas))throw Error('Unverified Palisades feed');let seen=new Set(),lifts=[],invalidLifts=r.MountainAreas.some(a=>typeof a?.Name!=='string'||!a.Name.trim()||!Array.isArray(a.Lifts)||!a.Lifts.every(validOperationAsset));if(!invalidLifts)for(let area of r.MountainAreas)for(let l of area.Lifts||[]){let id=String(l.Id);if(seen.has(id)){const old=lifts.find(x=>x.id===id),candidate=palisadesOperating(l)?'Open':liftStatus(l.StatusEnglish)==='Unknown'?liftStatus(l.Status):liftStatus(l.StatusEnglish);if(old&&(old.status!==candidate||old.name!==String(l.Name))){old.status='Unknown';old.rawStatus='Conflicting official lift records';delete old.qualifiedOpen}continue}seen.add(id);let rawStatus=String(l.Status||'Unknown'),english=liftStatus(l.StatusEnglish),qualifiedOpen=palisadesOperating(l),status=qualifiedOpen?'Open':english==='Unknown'?liftStatus(rawStatus):english;lifts.push({id,name:String(l.Name),status,rawStatus,mountain:area.Name||'',openTime:null,closeTime:null,...(qualifiedOpen?{qualifiedOpen}:{})})}lifts.sort((a,b)=>a.id.localeCompare(b.id));let issuedAt=sourceDate(r.LastUpdate||data.LastUpdate),posts=[];for(let [kind,items] of [['parking',r.ParkingLots],['access',r.Roads]]){if(items&&typeof items==='object'&&!Array.isArray(items))items=Object.values(items);if(!Array.isArray(items)||!items.length)continue;let entries=items.map(v=>({name:cleanReport(v.Name),status:cleanReport(v.Status),message:cleanReport(v.Summary||v.Message||v.Description),chains:kind==='access'?cleanReport(v.ChainsRequired):'',policy:kind==='parking'?cleanReport(v.Price):''})).sort((a,b)=>a.name.localeCompare(b.name));let text=entries.map(v=>v.name+': '+(v.status||'Not supplied')+(v.message&&v.message!=='--'?' — '+v.message:'')+(v.chains?' · Chains required: '+v.chains:'')+(v.policy&&v.policy!=='0'?' · '+v.policy:'')).join('\n');posts.push({snapshot:true,messageId:'palisades-'+kind+'-'+JSON.stringify(entries),publishedAt:issuedAt,text,source:RESORTS.palisades.liftSource,sourceLabel:'Official Palisades mountain report',categories:[kind]})}return {lift:!lifts.length||invalidLifts?null:{lifts,issuedAt,open:lifts.filter(l=>l.status==='Open').length,total:lifts.length,holds:lifts.filter(l=>l.status==='On-Hold').length},posts}}
+export function parsePalisadesFeed(data){let r=data.Resorts?.find(r=>r.Name==='Palisades Tahoe');if(!r||!Array.isArray(r.MountainAreas))throw Error('Unverified Palisades feed');let seen=new Set(),lifts=[],invalidLifts=r.MountainAreas.some(a=>typeof a?.Name!=='string'||!a.Name.trim()||!Array.isArray(a.Lifts)||!a.Lifts.every(validOperationAsset));if(!invalidLifts)for(let area of r.MountainAreas)for(let l of area.Lifts||[]){let id=String(l.Id);if(seen.has(id)){const old=lifts.find(x=>x.id===id),candidate=legacyPalLift(l);if(old&&(old.sourceConflict||candidate.sourceConflict||old.status!==candidate.status||old.name!==String(l.Name))){old.status='Unknown';old.rawStatus='Conflicting official lift records: '+old.rawStatus+' / '+candidate.rawStatus;old.sourceConflict=true;delete old.qualifiedOpen}continue}seen.add(id);lifts.push({id,name:String(l.Name),...legacyPalLift(l),mountain:area.Name||'',openTime:null,closeTime:null})}lifts.sort((a,b)=>a.id.localeCompare(b.id));let issuedAt=sourceDate(r.LastUpdate||data.LastUpdate),posts=[];for(let [kind,items] of [['parking',r.ParkingLots],['access',r.Roads]]){if(items&&typeof items==='object'&&!Array.isArray(items))items=Object.values(items);if(!Array.isArray(items)||!items.length)continue;let entries=items.map(v=>({name:cleanReport(v.Name),status:cleanReport(v.Status),message:cleanReport(v.Summary||v.Message||v.Description),chains:kind==='access'?cleanReport(v.ChainsRequired):'',policy:kind==='parking'?cleanReport(v.Price):''})).sort((a,b)=>a.name.localeCompare(b.name));let text=entries.map(v=>v.name+': '+(v.status||'Not supplied')+(v.message&&v.message!=='--'?' — '+v.message:'')+(v.chains?' · Chains required: '+v.chains:'')+(v.policy&&v.policy!=='0'?' · '+v.policy:'')).join('\n');posts.push({snapshot:true,messageId:'palisades-'+kind+'-'+JSON.stringify(entries),publishedAt:issuedAt,text,source:RESORTS.palisades.liftSource,sourceLabel:'Official Palisades mountain report',categories:[kind]})}return {lift:!lifts.length||invalidLifts?null:{lifts,issuedAt,open:lifts.filter(l=>l.status==='Open').length,total:lifts.length,holds:lifts.filter(l=>l.status==='On-Hold').length},posts}}
 export function parseNorthstarNotices(html){let m=html.match(/FR\.sitewideAlertData\s*=\s*([^\n]+);/);if(!m)parseLiftFeed(html,'northstar');let d=m?JSON.parse(m[1]):{},alert=d.SitewideAlert,text=cleanReport(alert?.TitleAndBody);if(!text||!postCategories(text).some(k=>k==='access'||k==='parking'))return [{snapshot:true,snapshotKey:'notices',messageId:'northstar-notice-none',publishedAt:null,text:'No current access-road or parking notice is published in the Northstar sitewide notice. Current resort-road access and parking availability are unknown.',source:RESORTS.northstar.liftSource,sourceLabel:'Official Northstar site notice',categories:['access','parking']}];return [{snapshot:true,snapshotKey:'notices',messageId:'northstar-notice-'+text,publishedAt:null,text,source:RESORTS.northstar.liftSource,sourceLabel:'Official Northstar site notice',categories:postCategories(text)}]}
 // The relay's documented month files have stable names. Fetch the Pacific
 // calendar month directly; a failed/unpopulated archive is an unknown source,
@@ -336,7 +352,7 @@ export function resortCategorySourceCheck(r){
 }
 export function changedLifts(oldLifts,newLifts){let previous=new Map(oldLifts.map(l=>[l.id,l]));let current=new Map(newLifts.map(l=>[l.id,l]));let changes=[];for(let l of newLifts){let old=previous.get(l.id);if(!old)changes.push({name:l.name,before:'not listed',after:liftLabel(l)});else if(JSON.stringify(old)!==JSON.stringify(l))changes.push({name:l.name,before:liftLabel(old),after:liftLabel(l),hoursChanged:old.openTime!==l.openTime||old.closeTime!==l.closeTime})}for(let l of oldLifts)if(!current.has(l.id))changes.push({name:l.name,before:liftLabel(l),after:'not listed'});return changes}
 export function resortSubscribed(cfg,resort,kinds){let selected=JSON.parse(cfg.resorts||'["heavenly","kirkwood","palisades","northstar"]'),categories=JSON.parse(cfg.resort_kinds||'["lifts","access","parking"]');return selected.includes(resort)&&kinds.some(k=>categories.includes(k))}
-export function resortEmail(env,event){let resort=event.road.split(':')[1],name=RESORTS[resort]?.name||resort,data=JSON.parse(event.report),isLift=event.kind==='lift-change',old=isLift?JSON.parse(event.old_report||'{"lifts":[]}'):null;let changes=isLift?changedLifts(old.lifts||[],data.lifts||[]):[];let detail=isLift?changes.map(c=>c.name+': '+c.before+' → '+c.after+(c.hoursChanged?' (hours updated)':'')).join('\n'):data.sourceLabel==='Marc Merlin conditions relay'?relayReportText(data.text):data.text;return {from:env.ALERT_FROM_EMAIL,to:[env.ALERT_TO_EMAIL],subject:'[Ridgepop] '+name+' · '+(isLift?changes.length+' lift updates':data.categories.join(' / ')+' update'),text:name+' operations update\n\n'+detail+'\n\nSource: '+(isLift?'Official resort lift status':data.sourceLabel)+'\n'+event.source+'\nPublished: '+pacificStamp(event.published||data.issuedAt||data.publishedAt)+'\nObserved: '+pacificStamp(event.time)+'\n\nDashboard: https://ridgepop.com/#mountains\n\nSources may publish late or omit an update. Parking statuses are published labels, not a count of available spaces. A previous access-road or parking post is not confirmation of current access or available spaces. Check official sources before travel. Manage or stop alerts in My alerts.'}}
+export function resortEmail(env,event){let resort=event.road.split(':')[1],name=RESORTS[resort]?.name||resort,data=JSON.parse(event.report),isLift=event.kind==='lift-change',old=isLift?JSON.parse(event.old_report||'{"lifts":[]}'):null;let excluded=isLift?disputedLiftIDs(old.lifts,data.lifts):new Set(),changes=isLift?changedLifts((old.lifts||[]).filter(l=>!excluded.has(l.id)),(data.lifts||[]).filter(l=>!excluded.has(l.id))):[];let detail=isLift?changes.map(c=>c.name+': '+c.before+' → '+c.after+(c.hoursChanged?' (hours updated)':'')).join('\n'):data.sourceLabel==='Marc Merlin conditions relay'?relayReportText(data.text):data.text;return {from:env.ALERT_FROM_EMAIL,to:[env.ALERT_TO_EMAIL],subject:'[Ridgepop] '+name+' · '+(isLift?changes.length+' lift updates':data.categories.join(' / ')+' update'),text:name+' operations update\n\n'+detail+'\n\nSource: '+(isLift?'Official resort lift status':data.sourceLabel)+'\n'+event.source+'\nPublished: '+pacificStamp(event.published||data.issuedAt||data.publishedAt)+'\nObserved: '+pacificStamp(event.time)+'\n\nDashboard: https://ridgepop.com/#mountains\n\nSources may publish late or omit an update. Parking statuses are published labels, not a count of available spaces. A previous access-road or parking post is not confirmation of current access or available spaces. Check official sources before travel. Manage or stop alerts in My alerts.'}}
 const PUBLIC_POST_CACHE_VERSION=1,PUBLIC_POST_CACHE_BYTES=1800000;
 const publicPostOrder=(a,b)=>b.sortTime.localeCompare(a.sortTime)||b.order-a.order;
 // Exact category observation receipts are separate from whole-feed checks.
@@ -502,7 +518,7 @@ export async function recordResortData(env,result,cfg,refreshOlder=null){
   if(Array.isArray(oldReport?.lifts)){
    const qualified=new Map((r.lift?.lifts||[]).filter(l=>l.qualifiedOpen).map(l=>[l.id,l]));
    oldReport.lifts=oldReport.lifts.map(l=>{
-    if(l.status!=='Unknown')return l;
+    if(l.sourceConflict||l.status!=='Unknown')return l;
     if(qualified.has(l.id)&&qualified.get(l.id).rawStatus===l.rawStatus)return {...l,status:'Open',qualifiedOpen:true};
     return {...l,status:liftStatus(l.rawStatus)};
    });
@@ -515,14 +531,15 @@ export async function recordResortData(env,result,cfg,refreshOlder=null){
   const priorDisputed=oldReport?.issueDispute?.state==='same-issue-dispute'&&Date.parse(oldReport.issueDispute.issuedAt)===storedIssuedAt;
   const candidate=r.contradictoryLift||r.lift,candidateObserved=candidate.observedAt||liftObservedAt;
   const issueDispute=r.lift.ok&&oldReport?legacyIssueDispute(oldReport,candidate,old?.observed,candidateObserved):null;
-  if(r.lift.check||issueDispute){
-   const state=issueDispute?'same-issue-dispute':!r.lift.ok?r.lift.check.state:staleLift?'older-response':!datedLiftCurrent?'historical-or-undated':Date.parse(old?.observed)===observed?'reused-receipt':sharedLift?'shared-receipt':'report-read';
+  const labelConflict=r.lift.lifts?.some(l=>l.sourceConflict),priorLabelConflict=oldReport?.lifts?.some(l=>l.sourceConflict);
+  if(r.lift.check||issueDispute||labelConflict){
+   const state=issueDispute?'same-issue-dispute':!r.lift.ok?r.lift.check.state:labelConflict?'report-invalid':staleLift?'older-response':!datedLiftCurrent?'historical-or-undated':Date.parse(old?.observed)===observed?'reused-receipt':sharedLift?'shared-receipt':'report-read';
    sourceChecks[r.id]={...r.lift.check,state,issuedAt:issueDispute?.issuedAt||r.lift.issuedAt||null,observedAt:r.lift.ok?candidateObserved:null,...(issueDispute?{checkedAt:candidateObserved,issueDispute}:{})};
   }
   const relayObservedAt=resortRelayObservedAt(r);
   const comparable=(state,at)=>state&&Number.isFinite(Date.parse(state.observed))&&Date.parse(at)>Date.parse(state.observed)&&Date.parse(at)-Date.parse(state.observed)<=600000;
-  if(r.lift.ok&&!staleLift&&!sharedLift&&!priorDisputed&&!issueDispute&&r.relay.ok&&datedLiftCurrent&&Array.isArray(oldReport?.lifts)&&comparable(old,liftObservedAt)&&comparable(relayOld,relayObservedAt))compared.add(r.id);
-  if(sharedLift||issueDispute)failed.push(r.id+':lifts'); // direct scheduled check remains unverified
+  if(r.lift.ok&&!staleLift&&!sharedLift&&!priorDisputed&&!issueDispute&&!labelConflict&&!priorLabelConflict&&r.relay.ok&&datedLiftCurrent&&Array.isArray(oldReport?.lifts)&&comparable(old,liftObservedAt)&&comparable(relayOld,relayObservedAt))compared.add(r.id);
+  if(sharedLift||issueDispute||labelConflict)failed.push(r.id+':lifts'); // direct scheduled check remains unverified
   if(issueDispute){
    // Preserve the original receipt and observation clock. A conflicting
    // same-issue read cannot be a transition or overwrite the baseline.
@@ -531,9 +548,12 @@ export async function recordResortData(env,result,cfg,refreshOlder=null){
    const snapshot={...r.lift,id:r.id,source:config.liftSource,observedAt:liftObservedAt};delete snapshot.ok;
    const report=JSON.stringify(snapshot),hash=await rsHash(JSON.stringify(r.lift.lifts)),id=crypto.randomUUID();
    if(priorDisputed||old?.hash!==hash&&JSON.stringify(oldReport?.lifts)!==JSON.stringify(r.lift.lifts)){
-    const event={id,road:key,time:liftObservedAt,previous_time:old?.observed||null,old_status:old?.status||null,new_status:'lifts',old_report:oldReport?JSON.stringify(oldReport):old?.report||null,report,source:config.liftSource,kind:old&&!priorDisputed?'lift-change':'lift-baseline',published:r.lift.issuedAt};
+    const excluded=disputedLiftIDs(oldReport?.lifts,r.lift.lifts),comparableLifts=rows=>(rows||[]).filter(l=>!excluded.has(l.id));
+    const shownChange=!oldReport||liftFacts(comparableLifts(oldReport.lifts))!==liftFacts(comparableLifts(r.lift.lifts));
+    const transition=old&&!priorDisputed&&(shownChange||!excluded.size);
+    const event={id,road:key,time:liftObservedAt,previous_time:old?.observed||null,old_status:old?.status||null,new_status:'lifts',old_report:oldReport?JSON.stringify(oldReport):old?.report||null,report,source:config.liftSource,kind:transition?'lift-change':'lift-baseline',published:r.lift.issuedAt};
     statements.push(db.prepare('INSERT INTO road_events(id,road,time,previous_time,old_status,new_status,old_report,report,source,kind,published) VALUES(?,?,?,?,?,?,?,?,?,?,?)').bind(...Object.values(event)));
-    if(old&&!priorDisputed){changes++;const shownChange=!oldReport||liftFacts(oldReport.lifts)!==liftFacts(r.lift.lifts);if(shownChange&&cfg.email_enabled&&resortSubscribed(cfg,r.id,['lifts']))statements.push(db.prepare('INSERT INTO email_outbox(id,event_id,payload,state,created) VALUES(?,?,?,?,?)').bind(id,id,'','queued',liftObservedAt))}
+    if(transition){changes++;if(shownChange&&cfg.email_enabled&&resortSubscribed(cfg,r.id,['lifts']))statements.push(db.prepare('INSERT INTO email_outbox(id,event_id,payload,state,created) VALUES(?,?,?,?,?)').bind(id,id,'','queued',liftObservedAt))}
    }
    statements.push(db.prepare('INSERT INTO road_state(road,hash,status,report,observed,changed,source) VALUES(?,?,?,?,?,?,?) ON CONFLICT(road) DO UPDATE SET hash=excluded.hash,status=excluded.status,report=excluded.report,observed=excluded.observed,changed=CASE WHEN road_state.hash<>excluded.hash THEN excluded.changed ELSE road_state.changed END,source=excluded.source').bind(key,hash,r.lift.open+'/'+r.lift.total,report,liftObservedAt,liftObservedAt,config.liftSource));
   }else failed.push(r.id+':lifts');

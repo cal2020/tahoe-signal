@@ -292,3 +292,15 @@ test('scheduled category-source failure preserves historical post but withholds 
  const stale=page({now:catAt(20)});await stale.settle();
  assert.match(stale.run('categoryReport('+JSON.stringify(expired)+',"access")'),/CURRENT STATUS UNVERIFIED/);
 });
+
+test('contradictory publisher labels cannot create a lift alert or complete comparison on either side of a recovery',async()=>{
+ const DB=database(),env={DB},base=Date.now()-180000,at=m=>new Date(base+m*60000).toISOString();
+ const make=(m,disputed)=>{const l={...lift(),issuedAt:at(m),observedAt:at(m),check:{state:'report-read',checkedAt:at(m)}};l.lifts[0]={...l.lifts[0],status:disputed?'Unknown':'Open',rawStatus:disputed?'Conflicting official labels: Open / Delayed':'Open',...(disputed?{sourceConflict:true}:{})};return {resorts:[{...result(l).resorts[0],id:'palisades',observedAt:at(m)}]}};
+ const settings={...cfg,resorts:'["palisades"]'};
+ await recordResortData(env,make(0,false),settings);
+ const incident=await recordResortData(env,make(1,true),settings);
+ assert.equal(incident.changes,0);assert.equal(incident.comparisonComplete,false);assert.ok(incident.failed.includes('palisades:lifts'));assert.equal(incident.sourceChecks.palisades.state,'report-invalid');
+ const recovery=await recordResortData(env,make(2,false),settings);assert.equal(recovery.changes,0);
+ assert.equal(DB.sql.prepare('SELECT COUNT(*) n FROM email_outbox').get().n,0);
+ const events=DB.sql.prepare("SELECT * FROM road_events WHERE kind='lift-change'").all();for(const event of events)assert.deepEqual(selectedLiftChanges(event,'all'),[]);
+});
