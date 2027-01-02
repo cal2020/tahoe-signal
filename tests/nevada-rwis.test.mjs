@@ -225,3 +225,23 @@ test('candidate replay verifies build independently, reuses two captures and nev
  const bad=await replayDirectRWISCandidate({...options,candidate:mutation});
  assert.equal(bad.results.before.comparisonDiagnostics.discrepant,1);assert.equal(bad.results.before.status,'direct-rwis-agreement-incomplete');
 });
+
+test('candidate replay only passes with both complete 28-station captures and all 56 comparison explanations',async()=>{
+ const {replayDirectRWISCandidate}=await import('../scripts/live-nevada-rwis-agreement.mjs');
+ // Controlled synthetic observations, not live sensor readings.
+ const identities=[
+ [413,'I-80 Gold Ranch NI'],[414,'I-80 Gold Ranch'],[12,'US-50 Kahle Drive'],[14,'US-50 Glenbrook'],[54,'US-50 Spooner Summit'],[56,'US-50 Cave Rock'],[58,'US-50 Zephyr Cove'],[60,'US-50 Spooner/Carson'],[216,'US-50 Spooner/Carson NI'],[431,'US-50 Spooner/Carson SW'],
+ [10,'SR-431 Incline Village'],[40,'SR-431 Diamond Peak'],[42,'SR-431 Mt Rose Dugway'],[44,'SR-431 Bulls Eye'],[227,'SR-431 Mt Rose Summit'],[26,'SR-207 Kingsbury'],[48,'SR-28 Crystal Bay'],[50,'SR-28 Sand Harbor'],[52,'SR-28 Secret Creek'],[583,'SR28 Crystal Bay NI'],
+ [16,'I-580 Washoe Valley'],[24,'I-580 Browns Creek'],[46,'I-580 S. Virginia'],[62,'US-395/US-50'],[64,'US-395 Airport Rd'],[74,'I-580 Reno Yard'],[88,'I-580 Arrowhead'],[222,'I-580 Washoe Valley NEW']];
+ const snapshot=identities.map(([EssId,DeviceDescription])=>[raw('essAirTemperature',20,{EssId,DeviceDescription})]);
+ const build='abcdef123456',candidate={parseDirectRWIS,attachDirectRWIS,default:{fetch:async()=>Response.json({build})}};
+ const opts={candidate,expectedBuild:build,before:snapshot,after:snapshot,app:before,now};
+ const result=await replayDirectRWISCandidate(opts);
+ assert.equal(result.status,'candidate-direct-rwis-replay-verified');assert.equal(result.matched,2);
+ for(const r of Object.values(result.results)){
+  assert.equal(r.matched,28);assert.equal(r.total,28);assert.equal(r.comparisonDiagnostics.verified,56);assert.equal(r.coverage.active,0);
+ }
+ const partial=await replayDirectRWISCandidate({...opts,after:snapshot.slice(1)});
+ assert.equal(partial.status,'candidate-direct-rwis-replay-incomplete');assert.equal(partial.matched,1);
+ assert.equal(partial.results.after.matched,27);
+});
