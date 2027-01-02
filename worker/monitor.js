@@ -356,7 +356,7 @@ async function recentMonitorChanges(db){
    // These are bounded server-generated transport receipts, not dispatch
    // notes or the raw incident feed. Do not expose the remainder of the run.
    const names={TKCC:'Truckee',SACC:'Sacramento',GGCC:'Bay Area',STCC:'Stockton'};
-   const pickCheck=c=>c?Object.fromEntries(['state','timeState','reason','timeReason','transportFailure','httpStatus','responseDate','lastModified','ageSeconds','checkedAt','attempts'].filter(k=>typeof c[k]==='string'||Number.isFinite(c[k])).map(k=>[k,c[k]])):null;
+   const pickCheck=c=>c?Object.fromEntries(['state','timeState','reason','timeReason','transportFailure','httpStatus','responseDate','lastModified','ageSeconds','checkedAt','attempts','count','listed','rejected'].filter(k=>typeof c[k]==='string'||Number.isFinite(c[k])).map(k=>[k,c[k]])):null;
    chpCheck={retrievedAt:d.coverage.chpAt,coverage:d.coverage.centers.filter(c=>Object.hasOwn(names,c.center)).slice(0,4)
     .map(c=>({center:c.center,name:names[c.center],status:c.status,reason:c.reason,mobileStatus:c.mobileStatus,mobileReason:c.mobileReason,mobileCheck:pickCheck(c.mobileCheck),sourceMode:c.sourceMode})),
     dispatchCheck:pickCheck(d.coverage.chpDispatchCheck),quickMapCheck:pickCheck(d.coverage.chpQuickMapCheck)};

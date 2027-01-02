@@ -105,17 +105,17 @@ test('map-only sighting and elapsed time cannot replace a verified second dispat
  assert.equal(second.snapshot.priorIncidents.length,0);
 });
 
-test('statewide QuickMap INFSP tickets do not prevent scoped dispatch reconciliation or create active incidents',async()=>{
+test('statewide QuickMap verified INFSP and LAFSP tickets do not prevent scoped dispatch reconciliation or create active incidents',async()=>{
  const other={...unrelated,id:'270101INFSP0007'};
- const others=[other,{...other,id:'270101INFSP0006'}];
+ const others=[other,{...other,id:'270101INFSP0006'},{...other,id:'270101LAFSP0001',location:'I110 N / Pacific Coast Hwy Ofr'}];
  const listing=parseQuickMapIncidents(kmlPage(others),now);
- assert.equal(listing.status,'complete');assert.ok(others.every(x=>listing.rows.get(x.id)?.id===x.id));
+ assert.equal(listing.status,'complete');assert.equal(listing.listed,4);assert.equal(listing.rejected,0);assert.ok(others.every(x=>listing.rows.get(x.id)?.id===x.id));
  // Do not silently accept unreviewed longer prefixes or duplicate tickets.
- assert.equal(parseQuickMapIncidents(kmlPage([{...other,id:'270101ABCDEF0007'}]),now).status,'partial');
- assert.equal(parseQuickMapIncidents(kmlPage([other,other]),now).status,'partial');
+ const unknown=parseQuickMapIncidents(kmlPage([{...other,id:'270101ABCDEF0007'}]),now);assert.equal(unknown.status,'partial');assert.equal(unknown.listed,2);assert.equal(unknown.rejected,1);
+ const duplicate=parseQuickMapIncidents(kmlPage([other,other]),now);assert.equal(duplicate.status,'partial');assert.equal(duplicate.listed,3);assert.equal(duplicate.rejected,2);
  const initial=await read([A],[A],[A,...others]);
  const first=await read([],[],others,{at:now+60000,history:initial.history});
- assert.equal(first.snapshot.quickMapCheck.state,'complete');
+ assert.equal(first.snapshot.quickMapCheck.state,'complete');assert.equal(first.snapshot.quickMapCheck.listed,4);assert.equal(first.snapshot.quickMapCheck.rejected,0);
  assert.equal(first.snapshot.incidents.length,0);
  assert.equal(first.snapshot.priorIncidents[0].reconciliationState,'awaiting-second-dispatch-check');
  const second=await read([],[],others,{at:now+120000,history:first.history});

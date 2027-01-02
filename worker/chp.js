@@ -219,10 +219,10 @@ export function parseQuickMapIncidents(kml,now=Date.now()){
  for(const [,body] of places){
   const cdata=body.match(/<description>\s*<!\[CDATA\[([\s\S]*?)\]\]>\s*<\/description>/i)?.[1];
   // QuickMap includes statewide dispatch inventories, not just the four
-  // scoped CHP centers. Official INCC XML uses the explicit INFSP prefix
-  // for some entries; retain that exact format without widening the
+  // scoped CHP centers. Official INCC and LACC XML use the explicit INFSP and LAFSP
+  // prefixes on Freeway Service Patrol entries; retain those exact formats without widening the
   // scoped mobile/dispatch ticket grammar or accepting arbitrary IDs.
-  const id=cdata?.match(/\bCHP Incident (\d{6}(?:[A-Z]{2}|INFSP)\d{4,6})\b/)?.[1];
+  const id=cdata?.match(/\bCHP Incident (\d{6}(?:[A-Z]{2}|INFSP|LAFSP)\d{4,6})\b/)?.[1];
   const type=chpText(cdata?.match(/<h2 class="iw-title">([^<]+)<\/h2>/i)?.[1]||'');
   const header=cdata?.match(/<p class="iw-text">([^<]+)<br\s*\/?>([^<]+)<\/p>/i);
   const reportedAt=dispatchTime(header?.[1]),location=chpText(header?.[2]||'');
@@ -230,7 +230,7 @@ export function parseQuickMapIncidents(kml,now=Date.now()){
   if(rows.has(id)){rows.set(id,null);malformed++;continue}
   rows.set(id,{id,type,reportedAt,location,...chpRoute(location)});
  }
- return {status:!places.length?'unverified':malformed?'partial':'complete',rows};
+ return {status:!places.length?'unverified':malformed?'partial':'complete',rows,listed:places.length,rejected:places.length-[...rows.values()].filter(Boolean).length};
 }
 async function readQuickMapIncidents(fetcher,now){
  const base={sourceUrl:CHP_QUICKMAP,checkedAt:new Date(now).toISOString(),state:'unavailable'};
@@ -241,7 +241,7 @@ async function readQuickMapIncidents(fetcher,now){
   if(clock.timeState!=='checked')return {check:{...meta,state:clock.timeState,reason:clock.timeReason}};
   if(Number(r.headers.get('content-length'))>3000000)return {check:{...meta,reason:'Oversize QuickMap response'}};
   const result=parseQuickMapIncidents(await r.text(),now);
-  return {rows:result.rows,check:{...meta,state:result.status,count:[...result.rows.values()].filter(Boolean).length}};
+  return {rows:result.rows,check:{...meta,state:result.status,count:[...result.rows.values()].filter(Boolean).length,...(Number.isSafeInteger(result.listed)?{listed:result.listed,rejected:result.rejected}:{})}};
  }catch(e){return {check:{...base,...sourceTransportFailure(e)}}}
 }
 const sameTicketLocation=(a,b)=>String(a||'').toUpperCase().replace(/\s+/g,' ').replace(/\s*\/\s*/g,' / ').trim()===String(b||'').toUpperCase().replace(/\s+/g,' ').replace(/\s*\/\s*/g,' / ').trim();
