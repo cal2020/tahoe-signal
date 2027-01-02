@@ -45,8 +45,8 @@ test('scheduled fallback persists genuine-shaped source receipts atomically with
  const db=await seeded(),result=await verifyDueStormForecastSkill(db,fetchJSON({features:[]}),due,readText);
  assert.equal(result.matched,1);assert.equal(result.alternateMatched,1);assert.equal(result.alternateState,'matched');
  const r=await readStormForecastSkill(db,due),p=r.matchedRecords[0];
- assert.equal(r.state,'scored');assert.equal(p.observationSource,'iem-awc');assert.equal(p.actual,0);assert.equal(p.observationReceipt.archive.amountText,'0.00');assert.equal(p.observationReceipt.aviation.raw,raw);assert.equal(p.observationReceipt.sharedInstrument,true);
- assert.equal(r.leads[0].brier,.0625);assert.equal(r.leads[0].pop_n,1);assert.equal(r.leads[0].mae,.1);
+ assert.equal(r.state,'observations-unqualified');assert.equal(p.observationSource,'iem-awc');assert.equal(p.actual,0);assert.equal(p.observationReceipt.archive.amountText,'0.00');assert.equal(p.observationReceipt.aviation.raw,raw);assert.equal(p.observationReceipt.sharedInstrument,true);
+ assert.equal(r.leads[0].brier,null);assert.equal(r.leads[0].pop_n,0);assert.equal(r.leads[0].mae,null);assert.equal(r.leads[0].approximateMatched,1);assert.equal(p.scoreEligible,false);assert.equal(p.observationReceipt.intervalEvidence,'unverified');
  const again=await verifyDueStormForecastSkill(db,fetchJSON({features:[]}),due+13*minute,async()=>{throw Error('no alternate read without pending forecasts')});assert.equal(again.state,'prior-observation-check-complete');assert.equal(again.matched,0);assert.equal((await readStormForecastSkill(db,due+13*minute)).leads[0].matched,1);
  const ui=page({now:new Date(due).toISOString()});ui.run('fetch=async()=>Response.json('+JSON.stringify(r)+')');await ui.run('stormLoadAccuracy()');
  const rendered=ui.elements.get('stormAccuracyResult').innerHTML;
@@ -181,7 +181,7 @@ test('later same amount at different clock, or same-clock contradictory raw repo
   const r=await readStormForecastSkill(db,due+13*minute),d=r.disputedObservations[0];
   assert.equal(r.leads[0].matched,0);assert.equal(r.leads[0].disputed,1);assert.equal(r.leads[0].brier,null);assert.equal(d.primary_amount,0);assert.equal(d.observationReceipt.archive.at,at);assert.equal(d.primary_at,Date.parse(feature.properties.timestamp));assert.match(d.observationReceipt.primaryDispute,new RegExp(reason));
   const ui=page({now:new Date(due+13*minute).toISOString()});ui.run('fetch=async()=>Response.json('+JSON.stringify(r)+')');await ui.run('stormLoadAccuracy()');
-  assert.match(ui.elements.get('stormAccuracyResult').innerHTML,new RegExp(reason));assert.match(ui.elements.get('stormAccuracyResult').innerHTML,/Disputed; removed from scores/);
+  assert.match(ui.elements.get('stormAccuracyResult').innerHTML,new RegExp(reason));assert.match(ui.elements.get('stormAccuracyResult').innerHTML,/Disputed; excluded from verification/);
  }
 });
 test('stored amount-only agreement is repaired using durable clock evidence beyond rolling recheck window; matching clock untouched',async()=>{

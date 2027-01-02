@@ -62,6 +62,15 @@ export async function checkLiveStormVerification({origin='https://ridgepop.com',
   assert.ok(r.correct<=r.matched&&r.false_dry<=r.predicted_dry&&r.predicted_dry<=r.matched);
  }
  const records=accuracy.matchedRecords||[],pending=accuracy.pendingExamples||[];
+ // Independently enforce the interval gate without using the matching helper.
+ // The currently supported API and METAR observation products describe reports
+ // near the hour; they do not establish the exact accumulation interval.
+ if(accuracy.scoreBasis==='exact-interval-required'){
+  assert.equal(accuracy.exactMatched,0);assert.equal(accuracy.approximateMatched,totals.matched);
+  assert.ok(accuracy.leads.every(r=>r.exactMatched===0&&r.approximateMatched===r.matched&&r.pop_n===0&&r.qpf_n===0&&r.brier===null&&r.mae===null&&r.bias===null),'Unverified intervals must not enter exact scores');
+  assert.deepEqual(accuracy.calibration,[]);
+  assert.ok(records.every(r=>r.scoreEligible===false&&r.intervalEvidence==='unverified'&&r.accumulationStart===null&&r.accumulationEnd===null&&r.reportOffsetMs===r.actual_at-r.valid_end),'Nearby reports must preserve report and forecast time separately');
+ }
  const validateReceipt=p=>{
   assert.equal(stormSkillStations[p.point],p.station);
   assert.ok(p.issued<=p.captured&&p.captured<p.valid_start&&p.valid_end-p.valid_start===3600000);
@@ -79,7 +88,7 @@ export async function checkLiveStormVerification({origin='https://ridgepop.com',
   let state='source-unavailable',candidate=null;
   try{const observed=await loadNWSStormGaugeWindow(p.station,p.valid_end-600000,p.valid_end+600000,read);
    if(!observed.complete)state=observed.state;
-   else{candidate=matchStormGauge(observed.features,p);state=candidate?'usable-observation-pending-score':'no-usable-observation'}}catch{}
+   else{candidate=matchStormGauge(observed.features,p);state=candidate?'nearby-observation-pending-association':'no-usable-observation'}}catch{}
   pendingProbes.push({...receipt,source:url,scope:'NWS primary only; alternate scoring status is reported separately',state,candidate});
  }
 
@@ -118,7 +127,7 @@ export async function checkLiveStormVerification({origin='https://ridgepop.com',
  const buildStable=!!buildBefore&&buildAfter===buildBefore;
  const sampleReproduced=records.length>0&&probes.every(p=>p.state==='independently-matched');
  const status=!buildStable?'forecast-sample-unverified-release':sampleReproduced?'forecast-sample-reproduced':records.length?'forecast-sample-incomplete':'forecast-sample-not-available';
- return {status,scope,build:buildBefore,buildBefore,buildAfter,buildStable,expectedBuild,expectedBuildVerified:expectedBuild===null?null:buildStable&&buildBefore===expectedBuild,push:{lastPoll:push.lastPoll,nextPoll:push.nextPoll,cycle:push.lastCycle.state,attempted:push.lastCycle.attempted,accepted:push.lastCycle.accepted,anonymousStatus:anonymous.status,worker:'push-handler-present',deviceDelivery:'not-verified'},forecast:{state:accuracy.state,sampleScope:'Displayed matched records only, not all scored records or pending forecasts',stationCount:accuracy.stationRows?.length||0,matchedStationCount:accuracy.stationCount||0,totals,verification:accuracy.verification,stationChecks:accuracy.stationChecks,alternateChecks:accuracy.alternateChecks,pendingProbes,probes,sourceReads:sourceReader.stats,providerDeferrals,observationWindows:{sampled:new Set(probes.map(p=>p.station+'|'+p.actualAt)).size,reproduced:new Set(probes.filter(p=>p.state==='independently-matched').map(p=>p.station+'|'+p.actualAt)).size,scope:'Distinct station and observation timestamps in the displayed sample, not distinct instruments or independent forecast outcomes'},stateOfIndependentEvidence:!buildStable?'unverified-release':records.length?(sampleReproduced?'verified':'partial'):totals.pending?'awaiting-actuals':'no-evidence'},radar:{health:accuracy.radarHealth,leads:accuracy.radar}};
+ return {status,scope,build:buildBefore,buildBefore,buildAfter,buildStable,expectedBuild,expectedBuildVerified:expectedBuild===null?null:buildStable&&buildBefore===expectedBuild,push:{lastPoll:push.lastPoll,nextPoll:push.nextPoll,cycle:push.lastCycle.state,attempted:push.lastCycle.attempted,accepted:push.lastCycle.accepted,anonymousStatus:anonymous.status,worker:'push-handler-present',deviceDelivery:'not-verified'},forecast:{state:accuracy.state,scoreBasis:accuracy.scoreBasis??'legacy-unqualified',exactMatched:accuracy.exactMatched??null,approximateMatched:accuracy.approximateMatched??null,sampleScope:'Displayed nearby-report associations only, not exact-hour scores, all scored records or pending forecasts',stationCount:accuracy.stationRows?.length||0,matchedStationCount:accuracy.stationCount||0,totals,verification:accuracy.verification,stationChecks:accuracy.stationChecks,alternateChecks:accuracy.alternateChecks,pendingProbes,probes,sourceReads:sourceReader.stats,providerDeferrals,observationWindows:{sampled:new Set(probes.map(p=>p.station+'|'+p.actualAt)).size,reproduced:new Set(probes.filter(p=>p.state==='independently-matched').map(p=>p.station+'|'+p.actualAt)).size,scope:'Distinct station and observation timestamps in the displayed sample, not distinct instruments or independent forecast outcomes'},stateOfIndependentEvidence:!buildStable?'unverified-release':records.length?(sampleReproduced?'verified':'partial'):totals.pending?'awaiting-actuals':'no-evidence'},radar:{health:accuracy.radarHealth,leads:accuracy.radar}};
 }
 export function stormAuditPassed(report,{requireReproducedSample=false}={}){
  return report.buildStable===true&&report.expectedBuildVerified!==false&&(!requireReproducedSample||report.status==='forecast-sample-reproduced');
