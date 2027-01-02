@@ -267,12 +267,15 @@ function northstarAdvisory(body,now){
  const provisionalOpenings=/\bOpening & Status:\s*Terrain and lift openings are provisional and storm-dependent\b/i.test(plan);
  const priorityLifts=provisionalOpenings?list(/\bfrontside priorities \(such as ([^)]+)\) targeted first as safety work clears\b/gi):null;
  const scheduledLifts=provisionalOpenings?list(/\bScheduled \/ Featured Lifts \(when cleared\):\s*([^.]+)\s*\./gi):null;
+ // The publisher distinguishes the featured list from additional lifts that are only possible.
+ const tentative=scheduledLifts?list(/\bScheduled \/ Featured Lifts \(when cleared\):\s*[^.]+\s*\.\s+([A-Za-z0-9][A-Za-z0-9 ,'-]+?) are possible but not guaranteed\s*\./gi):null;
+ const possibleLifts=tentative&&!tentative.some(n=>scheduledLifts.some(p=>p.toLowerCase()===n.toLowerCase()))?tentative:null;
  const learningCarpetsClosed=/\bLearning Terrain:\s*No Carpets will be open today for learning terrain\s*\./i.test(plan);
  const terrainParksClosed=/\bTerrain Parks:\s*Closed while crews dig out and rebuild features after the storm\s*\./i.test(plan);
  const undatedAvalancheWork=/\bOur Mountain Operations teams are actively working to clear lifts, downed trees, and trails for the safety of our guests, alongside ongoing avalanche control work\s*\./i.test(prefix);
  const undatedWindHoldRisk=/\bExpect delays, wind holds, and dynamic openings throughout the day\s*[–—-]/i.test(prefix);
  if(!provisionalOpenings&&!learningCarpetsClosed&&!terrainParksClosed&&!undatedAvalancheWork&&!undatedWindHoldRisk)return null;
- return {scope:'resort-calendar-operations',reportDate:date.reportDate,issuedAt:null,checkedAt:now.toISOString(),previousDay:date.previousDay,...(provisionalOpenings?{provisionalOpenings:true}:{}),...(priorityLifts?{priorityLifts}:{}),...(scheduledLifts?{scheduledLifts}:{}),...(learningCarpetsClosed?{learningCarpetsClosed:true}:{}),...(terrainParksClosed?{terrainParksClosed:true}:{}),...(undatedAvalancheWork?{undatedAvalancheWork:true}:{}),...(undatedWindHoldRisk?{undatedWindHoldRisk:true}:{})};
+ return {scope:'resort-calendar-operations',reportDate:date.reportDate,issuedAt:null,checkedAt:now.toISOString(),previousDay:date.previousDay,...(provisionalOpenings?{provisionalOpenings:true}:{}),...(priorityLifts?{priorityLifts}:{}),...(scheduledLifts?{scheduledLifts}:{}),...(possibleLifts?{possibleLifts}:{}),...(learningCarpetsClosed?{learningCarpetsClosed:true}:{}),...(terrainParksClosed?{terrainParksClosed:true}:{}),...(undatedAvalancheWork?{undatedAvalancheWork:true}:{}),...(undatedWindHoldRisk?{undatedWindHoldRisk:true}:{})};
 }
 export function parseVailForecast(html,now=new Date(),id=null){
  const f=vailJSON(html,'forecasts')[0],location=vailJSON(html,'locations')[0];
