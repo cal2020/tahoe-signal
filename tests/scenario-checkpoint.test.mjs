@@ -41,3 +41,16 @@ test('recovered v209 crosswalk retains the exact historical 96-row classificatio
   assert.equal(parsed.filter(row=>row[3]===''&&row[4]==='').length,90);
   assert.match(checkpoint,/a blank v315 cell means not recovered, never a new partial or pass/);
 });
+
+test('complete v315 recovery preserves every exact historic row disposition and separates all v358 scoped evidence',()=>{
+ const text=readFileSync(new URL('../docs/storm-watch-v315-complete-index.csv',import.meta.url),'utf8').trimEnd();
+ // Original content fields contain commas and escaped quotes; parse them
+ // rather than splitting on commas or inferring a disposition from a prefix.
+ const parseLine=line=>{const cells=[];let value='',quoted=false;for(let i=0;i<line.length;i++){const c=line[i];if(c==='"'){if(quoted&&line[i+1]==='"'){value+='"';i++}else quoted=!quoted;}else if(c===','&&!quoted){cells.push(value);value='';}else value+=c;}assert.equal(quoted,false);cells.push(value);return cells;};
+ const [header,...lines]=text.split(/\r?\n/),columns=parseLine(header),rows=lines.map(l=>{const values=parseLine(l);assert.equal(values.length,columns.length);return Object.fromEntries(columns.map((key,i)=>[key,values[i]]));});
+ assert.equal(rows.length,96);assert.deepEqual(rows.map(r=>r.ID),idRows(source,3).map(r=>r.id));assert.ok(rows.every(r=>r['Original scenario']&&r['v315 scenario evidence']&&r['v315 build']==='fd91befb9f5d'));
+ const count=prefix=>rows.filter(r=>r['v315 acceptance disposition'].startsWith(prefix)).length;
+ assert.deepEqual([count('FULL PASS'),count('Scoped'),count('Partial')],[25,5,66]);
+ assert.ok(rows.every(r=>r['v358 full scenario reverified in this sweep']==='No full original scenario verdict assigned from this cross-cutting sweep'));
+ assert.match(checkpoint,/b813c822ec659825d3ca3ee7b05bcef26409219971f0d84f6bc153dfb0d746a9/);
+});
