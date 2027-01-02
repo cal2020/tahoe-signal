@@ -1,8 +1,8 @@
 // A compact, read-only receipt of the existing Nevada 511 event check.
 // Do not infer event-list coverage from restriction rows, cameras or weather.
-const roadNames=['I-80','US-50','SR-431','SR-207','SR-28','I-580','SR-88'];
-const source='https://www.nvroads.com/list/events/traffic';
 export function nvClosureArchive(feed){
+ const roadNames=['I-80','US-50','SR-431','SR-207','SR-28','I-580','SR-88'];
+ const source='https://www.nvroads.com/list/events/traffic';
  if(!feed||!Array.isArray(feed.groups))return null;
  const inventory=feed.coverage?.incidents;
  const groups=[];
