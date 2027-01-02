@@ -119,6 +119,10 @@ test('independent audit rechecks a declared first-capture same-generation disput
  assert.equal((await run(conflict,original)).result.rows[0].conflictEvidence.state,'no-disagreement-in-recheck');
  const wrong=structuredClone(different);wrong.properties.gridX=8;
  assert.equal((await run(conflict,wrong)).result.rows[0].conflictEvidence.state,'target-unverified');
+ const malformed=structuredClone(different);malformed.properties.periods[0].temperature=1000;
+ assert.equal((await run(conflict,malformed)).result.rows[0].conflictEvidence.state,'incomplete-source-sequence');
+ malformed.properties.periods[0].temperature=20;malformed.properties.elevation.value='8802';
+ assert.equal((await run(conflict,malformed)).result.rows[0].conflictEvidence.state,'incomplete-source-sequence');
  const invalid={...conflict,generationConflict:{...conflict.generationConflict,sources:[source,'https://example.com/unsafe']}};
  const bad=await run(invalid,different);assert.equal(bad.result.rows[0].conflictEvidence.state,'invalid-conflict-receipt');assert.ok(!bad.seen.includes(alternate));assert.ok(!bad.seen.includes('https://example.com/unsafe'));
 });
