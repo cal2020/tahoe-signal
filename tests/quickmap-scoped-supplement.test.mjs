@@ -88,3 +88,24 @@ test('limiting the public map supplement does not hide a center coverage gap',as
  const p=page({now:at});await p.settle();p.run('renderChp('+JSON.stringify(snapshot)+')');
  assert.match(p.elements.get('mountainIncidents').innerHTML,/Additional listings are not shown here/);
 });
+
+test('journey evidence includes only directional and geographically relevant map-only receipts, not verified blockage',async()=>{
+ const {snapshot}=await read([a,b,c,other]);
+ const p=page({now:at});await p.settle();
+ p.run('renderChp('+JSON.stringify(snapshot)+')');
+ const get=(from,to)=>p.run(`(()=>{const x=stormPairRoute(${JSON.stringify(from)},${JSON.stringify(to)});return stormJourneyRoadMarkup(x.route,x.direction)})()`);
+ const outbound=get('Vallejo','Tahoe City'),back=get('Tahoe City','Vallejo');
+ assert.match(outbound,/Additional QuickMap reports.*I80 E \/ Donner Summit/s);
+ assert.doesNotMatch(outbound,/I80 W \/ Fairfield|I80 W \/ Sacramento|SR88 W \/ Kirkwood/);
+ assert.match(back,/Additional QuickMap reports.*I80 W \/ Fairfield/s);
+ assert.match(back,/I80 W \/ Sacramento/);
+ assert.doesNotMatch(back,/I80 E \/ Donner Summit|SR88 W \/ Kirkwood/);
+ assert.match(outbound,/QuickMap listing · dispatch unconfirmed/);
+ assert.match(outbound,/Lane impact, clearance and completeness are unknown/);
+ assert.doesNotMatch(outbound,/Reported blockage on this reference leg|Active full highway closure listed/);
+ const near=get('Colfax','Truckee'),otherSegment=get('Vallejo','Fairfield');
+ assert.match(near,/I80 E \/ Donner Summit/);
+ assert.doesNotMatch(otherSegment,/Donner Summit|I80 W \/ Fairfield/);
+ p.run('state.chp.quickMapCheck.checkedAt='+JSON.stringify(new Date(now-16*60000).toISOString()));
+ assert.doesNotMatch(get('Vallejo','Tahoe City'),/Additional QuickMap reports/);
+});

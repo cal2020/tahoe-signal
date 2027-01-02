@@ -31,7 +31,27 @@ const report=band=>({retrievedAt:now,band,reports:ids.map((id,i)=>{
 })});
 const snow={retrievedAt:now,reports:ids.map((id,i)=>id==='alpine'?{id,unavailable:true,stations:[]}:{id,issuedAt:id==='heavenly'?'2026-12-31T14:44:00Z':now,observedAt:now,source:'https://example.invalid/synthetic-snow-report',stations:[{name:'Synthetic upper-mountain reporting stake · test only',elevationFt:8000+i*100,overnight:i*2,last24:i*3,last48:i*4,storm:i*5,base:44+i,summit:60+i}]})};
 const lifts={retrievedAt:now,reports:ids.map((id,i)=>({id,source:'https://example.invalid/synthetic-operations',issuedAt:now,observedAt:now,hours:'9 AM - 4 PM',lifts:[{name:'Synthetic summit chairlift',status:'Hold',rawStatus:'Wind hold'},{name:'Synthetic base chairlift',status:'Scheduled'}],terrain:{open:0,total:14+i}}))};
-const fixture={'/api/snow':snow,'/api/lift-terrain':lifts,'/api/storm-brief':report('upper'),'/api/storm-base':report('base'),'/api/storm-mid':report('mid')};
+// Isolated, intentionally conflicting/missing road evidence. No live travel
+// advice: these receipts only exercise the rendering and navigation contract.
+const stamp=new Date(Date.parse(now)-180000).toISOString(),older=new Date(Date.parse(now)-3600000).toISOString();
+const bulletin=(id,status,report,returnText)=>({id,status,report,source:'https://roads.dot.ca.gov/?roadnumber='+id,fetchedAt:now,evidence:{bulletinPublishedAt:stamp,pointsVerified:false},...(returnText?{returnReport:{status:'advisory',report:returnText,fetchedAt:now,bulletinPublishedAt:stamp}}:{})});
+const roads={retrievedAt:now,archiveAvailable:true,roads:[
+ bulletin('80','hold','**For Eastbound Traffic:\nTraffic is being held at Colfax\n**For Westbound Traffic:\nChains are required at Gold Run','**For Westbound Traffic:\nA high wind advisory is in effect at Fairfield'),
+ bulletin('50','chains','**For Eastbound Traffic:\nChains are required at Echo Summit\n**For Westbound Traffic:\nTraffic is being held at Kyburz','No restrictions are reported'),
+ bulletin('88','chains','Chains are required at Kirkwood'),
+ bulletin('89','closure','Is closed from Emerald Bay to Bliss State Park - Due to snow'),bulletin('267','report','No restrictions are reported'),bulletin('28','report','No restrictions are reported')]};
+const chains={retrievedAt:now,districts:[{district:3,count:4},{district:10,count:1}],points:[
+ ['I-80','East','Donner Summit','R-2'],['I-80','West','Gold Run','R-1'],['US-50','East','Echo Summit','R-2'],['US-50','West','Kyburz','HT'],['SR-89','Both','Emerald Bay','RC']
+].map(([route,direction,name,status],i)=>({id:'qa-'+i,route,direction,name,status,recordTime:{recordDate:'2027-01-01',recordTime:'00:43:00'}}))};
+const qmUrl='https://quickmap.dot.ca.gov/data/chp-only.kml';
+const chp={retrievedAt:now,unavailable:true,partial:true,incidents:[],priorIncidents:[],coverage:['TKCC','SACC','GGCC','STCC'].map(center=>({center,name:center,status:'unavailable'})),quickMapCheck:{state:'complete',timeState:'checked',checkedAt:now,sourceUrl:qmUrl},quickMapCandidateCount:3,quickMapCandidates:[
+ ['270101TK0001','80','mountain','EB','I80 E / Donner Summit'],['270101GG0002','80','return','WB','I80 W / Fairfield'],['270101TK0003','50','mountain','EB','US50 E / Echo Summit']
+].map(([id,road,scope,direction,location])=>({id,road,scope,direction,location,type:'1182-Trfc Collision-No Inj',reportedAt:stamp,checkedAt:now,sourceUrl:qmUrl,kind:'republished-map-only'}))};
+const nv={retrievedAt:now,groups:[{route:'SR-431',segments:[{id:'qa-431',segment:'From Mt. Rose (Mile Marker 10) to Old Mt. Rose Hwy',direction:'West',status:'Chains Required',observedAt:older,sourceStale:false}],incidents:[],incidentsAt:now,missingStretches:['Synthetic missing segment · test only']},{route:'I-580',unavailable:true,segments:[],incidents:[],incidentsAt:now}],approach88:{route:'SR-88',unavailable:true,segments:[]}};
+const archiveEvent={id:'qa-history-only',road:'80',time:stamp,previous_time:older,old_status:'chains',new_status:'hold',old_report:'**For Eastbound Traffic:\nChains are required at Colfax',report:'**For Eastbound Traffic:\nTraffic is being held at Colfax',published:stamp,kind:'change',source:'https://roads.dot.ca.gov/?roadnumber=80'};
+const completed={started:new Date(Date.parse(now)-240000).toISOString(),finished:stamp,status:'partial'};
+const monitor={canManage:false,settings:{enabled:true,emailEnabled:true,roads:[],resorts:[],resortKinds:[]},email:{configured:true,countsAvailable:false,counts:{}},lastRun:{started:new Date(Date.parse(now)-60000).toISOString(),finished:null,status:'running'},lastCompletedRun:completed};
+const fixture={'/api/snow':snow,'/api/lift-terrain':lifts,'/api/storm-brief':report('upper'),'/api/storm-base':report('base'),'/api/storm-mid':report('mid'),'/api/roads':roads,'/api/chain-points':chains,'/api/nevada-roads':nv,'/api/incidents':chp,'/api/monitor/status':monitor,'/api/monitor/latest':{latest:[archiveEvent],lastRun:{...completed,gaps:['nv:SR-431'],changes:1,comparisonComplete:false}}};
 const pages=['overview','weather','weather/forecast','weather/sequence','plan','roads','mountains','lifts','cameras','history','alerts','sources','blog','more','resort/heavenly','lifts/rose'];
 const browser=await chromium.launch({headless:true,...(process.env.CHROMIUM_EXECUTABLE_PATH?{executablePath:process.env.CHROMIUM_EXECUTABLE_PATH}:{}),args:['--disable-dev-shm-usage']});
 const results=[],failures=[],errors=[],requests={};
@@ -52,7 +72,11 @@ try{
    if(url.pathname==='/')return route.fulfill({status:200,headers,body:html});
    const pathname=url.pathname.replace(/^\/tahoe(?=\/|$)/,'');
    if(pathname.startsWith('/api/')){
-    const body=mode==='rich'?fixture[pathname]:null;
+    let body=mode==='rich'?fixture[pathname]:null;
+    if(mode==='rich'&&pathname==='/api/monitor/history'&&!url.searchParams.has('road')){
+     const since=url.searchParams.get('since'),until=url.searchParams.get('until');
+     body={since,until,runs:[completed],events:Date.parse(stamp)>=Date.parse(since)&&Date.parse(stamp)<=Date.parse(until)?[archiveEvent]:[],truncated:false,coverage:{roads:[]}};
+    }
     return route.fulfill({status:body?200:503,contentType:'application/json',body:JSON.stringify(body||{error:'QA fixture unavailable'})});
    }
    return route.fulfill({status:404,body:'Not included in offline QA'});
@@ -117,6 +141,73 @@ try{
      tracked.add('historical-filter-and-layout');
     }else{
      await measure(p);
+     if(mode==='rich'&&p==='roads'){
+      const incidents=page.locator('#mountainIncidents');
+      await incidents.getByText('Additional QuickMap reports',{exact:true}).waitFor({state:'visible',timeout:10000});
+      assert.match(await incidents.innerText(),/Donner Summit/);
+      assert.doesNotMatch(await incidents.innerText(),/I80 W \/ Fairfield/);
+      assert.match(await incidents.innerText(),/Lane impact, clearance and completeness are unknown/);
+      const nv=page.locator('#roadScopeGrid [data-nv-detail="SR-431"]');
+      await nv.getByText(/Full directional report/).waitFor({state:'visible'});
+      await page.locator('#nvDetail-SR-431').getByText(/Mt\. Rose \(Mile Marker 10\)/).first().waitFor({state:'attached',timeout:10000});
+      await nv.click();
+      assert.equal(await page.locator('#nvSegments-SR-431').evaluate(el=>el.open),true);
+      assert.match(await page.locator('#nvDetail-SR-431').innerText(),/Mt\. Rose \(Mile Marker 10\)/);
+      assert.match(await page.locator('#nvDetail-SR-431').innerText(),/Chains Required/i);
+      await measure('roads-nevada-expanded');
+      tracked.add('road-candidate-and-nevada-disclosure');
+     }
+     if(mode==='rich'&&p==='plan'){
+      await page.locator('#stormRouteCard > summary').click();
+      const rows=page.locator('#stormDirectionRoads');
+      await page.waitForFunction(()=>document.querySelector('#stormDirectionRoads')?.textContent.includes('Traffic is being held at Colfax')||document.querySelector('#stormDirectionRoads')?.textContent.includes('QuickMap listing · dispatch unconfirmed'),{},{timeout:10000});
+      await page.locator('#stormJourneys [data-storm-journey="north"][data-journey-direction="east"]').waitFor({state:'visible'});
+      const expand=async()=>{for(const detail of await rows.locator(':scope > details.storm-trip-row').all())if(!await detail.evaluate(e=>e.open))await detail.locator(':scope > summary').click()};
+      for(const [area,dir,expect,exclude] of [
+       ['north','east','I80 E / Donner Summit','I80 W / Fairfield'],
+       ['north','west','I80 W / Fairfield','I80 E / Donner Summit'],
+       ['south','east','US50 E / Echo Summit','I80 E / Donner Summit'],
+       ['south','west',null,'US50 E / Echo Summit']
+      ]){
+       await page.locator('#stormJourneys [data-storm-journey="'+area+'"][data-journey-direction="'+dir+'"]').click();
+       await expand();
+       const maps=await rows.locator('.journey-map-only').allTextContents(),joined=maps.join(' ');
+       if(expect)assert.ok(joined.includes(expect),JSON.stringify({area,dir,joined}));
+       assert.ok(!joined.includes(exclude),JSON.stringify({area,dir,joined}));
+       assert.match(await rows.innerText(),/CHP coverage incomplete/);
+       if(area==='north'&&dir==='east'){
+        assert.match(await rows.innerText(),/Traffic is being held at Colfax/);
+        assert.doesNotMatch(await rows.innerText(),/Chains are required at Gold Run/);
+       }
+       if(area==='north'&&dir==='west'){
+        assert.match(await rows.innerText(),/Chains are required at Gold Run/);
+        assert.doesNotMatch(await rows.innerText(),/Traffic is being held at Colfax/);
+       }
+       await measure('plan-'+area+'-'+dir+'-expanded');
+      }
+      await page.locator('#stormOrigin').selectOption('Vallejo');await page.locator('#stormDestination').selectOption('Fairfield');await expand();
+      assert.doesNotMatch(await rows.innerText(),/I80 E \/ Donner Summit/);
+      await page.locator('#stormSwap').click();await expand();
+      assert.match(await rows.innerText(),/I80 W \/ Fairfield/);
+      await measure('plan-local-pair-reversed');
+      tracked.add('directional-road-evidence');
+     }
+     if(mode==='rich'&&p==='history'){
+      await page.waitForFunction(()=>document.querySelector('#monitorHealth')?.textContent.includes('Check in progress since'),{},{timeout:10000});
+      await page.locator('#historyEvents').getByText(/Traffic is being held at Colfax/).first().waitFor({state:'visible',timeout:10000});
+      assert.match(await page.locator('#historyEvents').innerText(),/Observed \/ captured/);
+      assert.match(await page.locator('#historyEvents').innerText(),/Published by source/);
+      assert.match(await page.locator('#monitorHealth').innerText(),/Partial source coverage/);
+      await measure('history-populated');
+      tracked.add('history-clock-and-partial-receipt');
+     }
+     if(mode==='rich'&&p==='alerts'){
+      await page.waitForFunction(()=>document.querySelector('#emailServiceNotice')?.textContent.includes('New check in progress'),{},{timeout:10000});
+      assert.match(await page.locator('#emailServiceNotice').innerText(),/partial source coverage/i);
+      assert.match(await page.locator('#emailServiceNotice').innerText(),/No alert does not mean no change/);
+      await measure('alerts-partial-receipt');
+      tracked.add('alert-status-read-only');
+     }
      if(p==='cameras'){
       await page.locator('[data-camera-page="nevada"]').click();
       await page.locator('#nevadaCameraPanel').waitFor({state:'visible'});
@@ -136,5 +227,5 @@ try{
 assert.equal(errors.length,0,JSON.stringify(errors));
 assert.equal(failures.length,0,JSON.stringify(failures));
 assert.ok(results.length>=60,'Expected multi-page and multi-viewport coverage');
-assert.ok(tracked.has('historical-filter-and-layout'));
+for(const check of ['historical-filter-and-layout','road-candidate-and-nevada-disclosure','directional-road-evidence','history-clock-and-partial-receipt','alert-status-read-only'])assert.ok(tracked.has(check),check);
 console.log('PASS',results.length,'real Chromium viewport checks; isolated synthetic/unknown inputs only');
