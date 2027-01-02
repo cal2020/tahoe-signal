@@ -130,3 +130,28 @@ test('Sources separates mobile CHP, dispatch XML and QuickMap listing receipts w
  app.clock.now+=16*60000;
  assert.match(show(),/Caltrans QuickMap incident listing Current listing unverified/);
 });
+
+test('Sources excludes invalid numeric snow fields and impossible receipt chronology from current coverage',async()=>{
+ const {app,show}=await sources();
+ const earlier='2026-12-28T22:18:00Z';
+ const reports=[
+  {id:'kirkwood',issuedAt:now,observedAt:now,stations:[{name:'Upper',last24:3,measurementErrors:['last24']}]},
+  {id:'heavenly',issuedAt:now,observedAt:earlier,stations:[{name:'Upper',last24:0}]},
+  {id:'northstar',issuedAt:earlier,observedAt:now,stations:[{name:'Upper',last24:3,overnight:2,measurementErrors:['overnight']}]},
+  {id:'alpine',issuedAt:earlier,observedAt:now,stations:[{name:'Mid',last24:'Trace'}]},
+  {id:'palisades',issuedAt:earlier,observedAt:now,olderResponseAt:'2026-12-28T21:18:00Z',stations:[{name:'Upper',last24:4}]},
+  {id:'rose',issuedAt:earlier,observedAt:now,stations:[{name:'Base',last24:2,measurementErrors:['last24']}]}
+ ];
+ app.run('snowFocusFailed=false;snowSnapshot='+JSON.stringify({reports}));
+ const words=show();
+ assert.match(words,/Kirkwood · official snow report Invalid new-snow measurement · unverified/);
+ assert.match(words,/Heavenly · official snow report Source or check time unverified/);
+ assert.match(words,/Northstar · official snow report Recent official new-snow report received · Other new-snow values invalid/);
+ assert.match(words,/Alpine Meadows · official snow report Recent official new-snow report received/);
+ assert.match(words,/Palisades · Olympic Valley · official snow report Older report · current snow unverified/);
+ assert.match(words,/Mt. Rose · official snow report Invalid new-snow measurement · unverified/);
+ assert.equal(app.run('sourceSnowReceipts().filter(r=>r.current).length'),2);
+ app.run('snowFocusFailed=true');
+ assert.match(show(),/Northstar · official snow report Refresh failed · current values unverified/);
+ assert.equal(app.run('sourceSnowReceipts().filter(r=>r.current).length'),0);
+});
