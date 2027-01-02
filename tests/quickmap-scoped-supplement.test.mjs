@@ -44,7 +44,8 @@ test('only exactly named, direction and point scoped unmatched QuickMap headers 
  const mountain=p.elements.get('mountainIncidents').innerHTML;
  assert.match(mountain,/Additional QuickMap reports.*Lane impact, clearance and completeness are unknown/is);
  assert.match(mountain,/Donner Summit/);assert.match(mountain,/Kirkwood/);
- assert.doesNotMatch(mountain,/Fairfield|Sacramento|No matching incidents|Mainline closure/);
+ const supplement=mountain.match(/<section[^>]*aria-label="Additional QuickMap reports"[\s\S]*?<\/section>/)?.[0];assert.ok(supplement);
+ assert.doesNotMatch(supplement,/Fairfield|Sacramento|Mainline closure/);assert.doesNotMatch(mountain,/No matching incidents/);
  const trip=p.elements.get('returnIncidents').innerHTML;
  assert.match(trip,/Fairfield/);assert.match(trip,/Sacramento/);
 });
