@@ -2736,6 +2736,14 @@ function nvMissingStretchDetails(g){
  if(!Array.isArray(missing)||!missing.length)return '';
  return '<details><summary>'+missing.length+' previously listed stretch'+(missing.length===1?'':'es')+' unmatched · restrictions unknown</summary><p>'+missing.map(s=>esc(s)).join('<br>')+'</p></details>';
 }
+// Only an exact, still-current comparison receipt can qualify or dispute a
+// visible 511 field. An older NDOT snapshot cannot suppress a newer 511 row.
+function nv511FieldDisputed(g,station,key){
+ const d=g?.directRWIS,at=d?.checkedAt;
+ if(!d||d.status==='unavailable'||!mapFresh(at,15)||Date.parse(at)>Date.now())return false;
+ const matches=(d.stations||[]).filter(s=>s.name===station.name),f=matches.length===1?matches[0].fields?.[key]:null,c=f?.comparison511;
+ return !!(f?.status==='dated-reading'&&mapFresh(f.observedAt,30)&&Date.parse(f.observedAt)<=Date.now()&&c?.status==='different-value-same-minute'&&c.observedAt===station.observedAt&&c.value===station[key]);
+}
 function nvDirectRWISMarkup(d,failed){
  if(!d)return '';
  const source='<a class="textlink" href="https://rwis.its.nv.gov/RWIS/" target="_blank" rel="noopener">NDOT RWIS dashboard</a>';
@@ -2745,10 +2753,16 @@ function nvDirectRWISMarkup(d,failed){
  const count=rows.filter(s=>Object.values(s.fields||{}).some(recent)).length;
  const labels={airF:['Air','°F'],dewF:['Dewpoint','°F'],humidityPct:['Humidity','%'],windMph:['Wind',' mph'],gustMph:['Gust',' mph'],visibilityFt:['Visibility',' ft'],windDirectionDeg:['Wind direction','° true'],gustDirectionDeg:['Gust direction','° true'],precipitationCode:['Precipitation sensor','']};
  const display=(k,v)=>k==='precipitationCode'?(v===1?'moisture detected':'no moisture detected'):(k==='windDirectionDeg'||k==='gustDirectionDeg')?(v===0?'calm/variable':'from '+v+'° true'):v+labels[k][1];
+ const fieldText=(k,f)=>{
+  const c=f.comparison511,base=labels[k][0]+' '+display(k,f.value),time=' · '+dateTime(f.observedAt);
+  if(c?.status==='different-value-same-minute')return labels[k][0]+' unverified · same reported minute has different values (NDOT '+display(k,f.value)+'; Nevada 511 '+display(k,c.value)+')'+time;
+  const note=c?.status==='different-observation-minute'?' · Nevada 511 observation '+dateTime(c.observedAt)+'; different source minute':c?.status==='primary-not-listed'?' · no matching 511 station listed':c?.status==='primary-ambiguous'?' · multiple matching 511 station reports':c?.status==='primary-unavailable'?' · comparable current 511 reading unavailable':f.agreesWith511?' · matches current 511 value/time':'';
+  return base+time+note;
+ };
  return '<details data-refresh-anchor="nv-direct-rwis"><summary>NDOT direct weather · '+(available?count+'/'+rows.length+' timestamped station reports':'source unavailable')+'</summary>'+
  '<p>Alternate distributor of NDOT instruments, not independent pavement measurements. Station activation and field timestamps are shown separately; these readings do not confirm restrictions or road surface.</p>'+
  (available?(d.status==='partial'?'<p>Direct inventory incomplete.</p>':'')+(!rows.length?'<p>No reviewed direct station for this route.</p>':'')+rows.map(s=>{
- const fields=Object.entries(s.fields||{}).filter(([key,f])=>Object.hasOwn(labels,key)&&recent(f)).map(([key,f])=>esc(labels[key][0]+' '+display(key,f.value)+' · '+dateTime(f.observedAt)+(f.agreesWith511?' · matches current 511 value/time':'')+(f.unavailableSiblingCount?' · '+f.unavailableSiblingCount+' other sensor(s) report no data':'')));
+ const fields=Object.entries(s.fields||{}).filter(([key,f])=>Object.hasOwn(labels,key)&&recent(f)).map(([key,f])=>esc(fieldText(key,f)+(f.unavailableSiblingCount?' · '+f.unavailableSiblingCount+' other sensor(s) report no data':'')));
  return '<p><strong>'+esc(s.name)+'</strong> · '+esc(s.activation==='active'?'listed active':s.activation==='inactive'?'listed inactive — current measurement unconfirmed':'activation unknown — current measurement unconfirmed')+'<br>'+ (fields.length?fields.join('<br>'):'No usable recent fields')+(recent(s.fields?.precipitationCode)?'':'<br>Precipitation sensor: no usable recent reading')+'</p>';
  }).join(''):'<p>Current direct readings unavailable. No prior value reused as current.</p>')+'<small>'+source+'</small></details>';
 }
@@ -2767,7 +2781,7 @@ function nvEvidenceMarkup(g,failed,summaryShown=false,segmentCardsShown=false){
  const active=[...nvActiveEvents(g,failed),...nvPlannedEvents(g,failed)],past=nvPastEvents(g,failed),event=i=>nvEventMarkup(i);
  const weatherRows=g.stations||[],current=weatherRows.filter(s=>!failed&&!s.stale&&mapFresh(s.observedAt,30)&&Date.parse(s.observedAt)<=Date.now());
  const weatherUnavailable=failed||g.weatherCoverage?.unavailable;
- const stationText=s=>esc([s.name,s.airF==null?'':'Air '+s.airF+'°F',s.gustMph==null?'':'Gusts '+s.gustMph+' mph',s.precipitation,dateTime(s.observedAt)].filter(Boolean).join(' · '));
+ const stationText=s=>esc([s.name,s.airF==null?'':nv511FieldDisputed(g,s,'airF')?'Air unverified (same-minute distributor discrepancy)':'Air '+s.airF+'°F',s.gustMph==null?'':nv511FieldDisputed(g,s,'gustMph')?'Gusts unverified (same-minute distributor discrepancy)':'Gusts '+s.gustMph+' mph',s.precipitation,dateTime(s.observedAt)].filter(Boolean).join(' · '));
  const weatherMarkup=Array.isArray(g.stations)?'<details data-refresh-anchor="nv-roadside-weather"><summary>Roadside weather · '+(weatherUnavailable?'source unavailable':current.length+'/'+weatherRows.length+' current station reports')+'</summary>'+current.map(s=>'<p>'+stationText(s)+'</p>').join('')+(!weatherUnavailable&&!weatherRows.length?'<p>No in-scope station reports returned.</p>':'')+weatherRows.filter(s=>!current.includes(s)).map(s=>'<p>'+esc([s.name,'Current weather unknown',weatherUnavailable?'refresh unavailable':s.reason||'expired',s.observedAt?dateTime(s.observedAt):'No observation time'].join(' · '))+'</p>').join('')+'<small>Weather stations do not confirm pavement conditions or restrictions. '+(weatherRows.some(s=>s.surfaceFieldUnverified)?'Unlabelled surface temperature fields withheld. ':'')+'<a class="textlink" href="https://www.nvroads.com/list/weatherstations" target="_blank" rel="noopener">Nevada 511 weather stations</a></small></details>':'';
  const traffic=failed||!mapFresh(g.incidentsAt,15)?'<p>Traffic list unavailable. Check Nevada 511.</p>':active.map(event).join('')+(g.incidentInventoryRejected?'<p>Traffic coverage incomplete: '+esc(g.incidentInventoryRejected)+' published row(s) could not be identified or scoped. Check Nevada 511 for current impacts.</p>':!active.length?'<p>No recently updated traffic events returned; '+past.length+' older listing(s). Not an all-clear.</p>':'');
  const recent=segmentCardsShown?'':nvRecentNotices(g,failed).map(r=>'<p><strong>'+esc([r.direction,r.segment].filter(Boolean).join(' · '))+'</strong><br>'+esc([r.status,...r.secondary||[]].join(' / '))+' · '+esc(dateTime(r.observedAt))+'</p>').join('');
@@ -9437,7 +9451,7 @@ function wxDirectRWISReceipt(){
  const current=['listed','partial'].includes(d.status)&&wxNevadaReceiptCurrent(d.checkedAt,15);
  const totals=current&&valid(c)&&rows.every(r=>valid(r.c))&&fields.every(k=>rows.reduce((n,r)=>n+r.c[k],0)===c[k]);
  const title=totals?(c.listed?c.recentTimestamped+'/'+c.listed+' station reports with recent field timestamps':'No reviewed station reports available')+(d.status==='partial'?' · incomplete source inventory':''):'Current weather receipt unverified';
- const describe=c=>c.active+' activation confirmed · '+c.activationUnconfirmed+' activation unconfirmed · '+c.agreesWith511+' match 511 values/time';
+ const describe=c=>c.active+' activation confirmed · '+c.activationUnconfirmed+' activation unconfirmed · '+c.agreesWith511+' station(s) match at least one 511 air/gust value and minute';
  return '<details class="wx-note"><summary>NDOT direct weather · '+esc(title)+'</summary>'+
   (Number.isFinite(Date.parse(d.checkedAt))?wxSmall((current?'Checked ':'Previous check ')+dateTime(d.checkedAt)):'')+
   (totals?wxSmall(c.listed+'/'+c.expected+' reviewed stations listed · '+describe(c)):wxSmall(current?'Route/total counts missing or inconsistent · coverage unknown':'Background source unavailable or previous check · current data unknown'))+

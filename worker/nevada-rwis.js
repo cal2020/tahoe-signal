@@ -91,18 +91,28 @@ function rwisSummarize(stations,route=null){
   active:stations.filter(s=>s.activation==='active'&&rwisUsable(s)).length,activationUnconfirmed:stations.filter(s=>s.activation!=='active'&&rwisUsable(s)).length,
   agreesWith511:stations.filter(s=>Object.values(s.fields).some(f=>f.agreesWith511===true)).length};
 }
-function rwisCompareField(f,primary,key){
- // 511's public list rounds its timestamp to a minute. Agreement is a
- // corroborated distribution of a reading, not independent hardware.
- return f.status==='dated-reading'&&primary&&!primary.stale&&Number.isFinite(primary[key])&&f.value===primary[key]&&
-  Math.floor(Date.parse(f.observedAt)/60000)===Math.floor(Date.parse(primary.observedAt)/60000);
+function rwisCompareField(f,matches,key,checkedAt){
+ // A matching minute and value corroborate distribution, not independent
+ // hardware. Different values within the minute do not establish which is
+ // correct, nor prove that the two feeds sampled at the exact same second.
+ const basis=Date.parse(checkedAt),recent=t=>Number.isFinite(Date.parse(t))&&Date.parse(t)<=basis&&basis-Date.parse(t)<=30*60000;
+ if(f.status!=='dated-reading'||!Number.isFinite(f.value)||!recent(f.observedAt))return {status:'direct-unavailable'};
+ if(!matches.length)return {status:'primary-not-listed'};
+ if(matches.length!==1)return {status:'primary-ambiguous'};
+ const p=matches[0];
+ if(p.stale!==false||!Number.isFinite(p[key])||!recent(p.observedAt))return {status:'primary-unavailable'};
+ const value=p[key],observedAt=p.observedAt,sameMinute=Math.floor(Date.parse(f.observedAt)/60000)===Math.floor(Date.parse(observedAt)/60000);
+ return {status:!sameMinute?'different-observation-minute':f.value===value?'matched':'different-value-same-minute',value,observedAt};
 }
 export function attachDirectRWIS(nevada,direct){
  const existing=[...(nevada.groups||[]),nevada.approach88].filter(Boolean);
  const stations=direct.stations.map(s=>{
   const matches=existing.find(g=>g.route===s.route)?.stations?.filter(row=>row.name===s.name)||[];
-  const primary=matches.length===1?matches[0]:null;
-  const fields=Object.fromEntries(Object.entries(s.fields).map(([key,f])=>[key,{...f,...(['airF','gustMph'].includes(key)?{agreesWith511:!!rwisCompareField(f,primary,key)}:{})}]));
+  const fields=Object.fromEntries(Object.entries(s.fields).map(([key,f])=>{
+   if(!['airF','gustMph'].includes(key))return [key,f];
+   const comparison511=rwisCompareField(f,matches,key,direct.checkedAt);
+   return [key,{...f,agreesWith511:comparison511.status==='matched',comparison511}];
+  }));
   return {...s,fields};
  });
  const make=g=>{
