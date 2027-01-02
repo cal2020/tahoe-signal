@@ -52,11 +52,11 @@ test('direct pavement source read distinguishes an HTTP refusal from a malformed
   assert.equal(opt.cache,'no-store');
   if(url.endsWith('/api/pavement'))return Response.json({retrievedAt:new Date(now).toISOString(),points:[point]});
   if(url.endsWith('.json'))return Response.json(raw);
-  if(url.endsWith('.csv'))return new Response(null,{status:403});
+  if(url.endsWith('.xml'))return new Response(null,{status:403});
   return new Response('invalid listing');
  };
  const r=await checkLivePavementAgreement({fetcher:f,now});assert.equal(r.currentVerified,1);
- assert.equal(r.sources.find(s=>s.format==='csv').httpStatus,403);assert.equal(r.sources.find(s=>s.format==='xml').state,'report-invalid');
+ assert.equal(r.sources.find(s=>s.format==='xml').httpStatus,403);assert.equal(r.sources.find(s=>s.format==='csv').state,'report-invalid');assert.equal(r.sources.find(s=>s.format==='txt').state,'provider-suppressed');
 });
 
 test('same-clock station service disagreement cannot validate an otherwise matching direct surface measurement',()=>{
