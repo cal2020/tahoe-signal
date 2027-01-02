@@ -154,9 +154,35 @@ jobs:
       - name: Independently compare quality-controlled six-hour precipitation listing (partial source scope, not scored)
         if: ${{ always() && github.event_name != 'pull_request' }}
         run: node scripts/audit-cnrfc-six-hour-source.mjs --live
+      - name: Restore latest independent native QPF refusal receipt
+        if: ${{ always() && github.event_name != 'pull_request' }}
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/native-qpf-pause.json
+          key: ridgepop-native-qpf-pause-v1-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: ridgepop-native-qpf-pause-v1-
       - name: Independently compare one recent native six-hour QPF issue (not scored)
         if: ${{ always() && github.event_name != 'pull_request' }}
-        run: node scripts/audit-cnrfc-native-forecast.mjs
+        run: node scripts/audit-cnrfc-native-forecast.mjs --pause-file "$RUNNER_TEMP/native-qpf-pause.json" --evidence-file "$RUNNER_TEMP/native-qpf-evidence.json"
+      - name: Check native QPF refusal receipt
+        if: ${{ always() && github.event_name != 'pull_request' }}
+        id: native-qpf-pause
+        run: |
+          if [ -f "$RUNNER_TEMP/native-qpf-pause.json" ]; then echo "present=true" >> "$GITHUB_OUTPUT"; fi
+      - name: Persist independent native QPF refusal receipt
+        if: ${{ always() && github.event_name != 'pull_request' && steps.native-qpf-pause.outputs.present == 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/native-qpf-pause.json
+          key: ridgepop-native-qpf-pause-v1-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Retain exact native QPF audit receipt
+        if: ${{ always() && github.event_name != 'pull_request' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-qpf-source-receipt
+          path: ${{ runner.temp }}/native-qpf-evidence.json
+          if-no-files-found: warn
+          retention-days: 30
       - name: Independently compare scheduled radar bytes and masks (not measured rain or forecast skill)
         if: ${{ always() && github.event_name != 'pull_request' }}
         run: node scripts/live-scheduled-radar-agreement.mjs

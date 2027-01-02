@@ -3190,7 +3190,7 @@ function browserCurrentProbes(body,points,now,roster=browserPavementRoster){
  }
  return parseArchive(rows.join('\n'),points,now).map(x=>{
   const r=roster.find(r=>r.stationId===x.id),p=points.find(p=>p.key===r.key);
-  const blocked=!p||p.hardwareContinuityUnknown||p.hardwareState?.status==='fault'||['sensor error','source disagreement'].includes(p.reason)||Date.parse(p.observedAt)>=x.ms;
+  const blocked=!p||p.serviceState||p.hardwareContinuityUnknown||p.hardwareState?.status==='fault'||['sensor error','source disagreement'].includes(p.reason)||[p.observedAt,p.previous?.observedAt,p.hardwareState?.observedAt].some(at=>Date.parse(at)>=x.ms);
   return {...x,route:r.route,...(blocked?{reason:'direct fault, unknown hardware or newer direct observation',samples:[]}:{} )};
  });
 }
@@ -3239,8 +3239,8 @@ function pavementGapSummary(data,blocked=false){
    ['station missing from latest lists','expected station not listed','station missing'].includes(reason)?'station not listed':
    reason==='direct source unavailable'?'direct source unavailable':
    time>now||time>Date.parse(data.retrievedAt)?'timestamp unverified':
-   Number.isFinite(time)&&now-time>1800000?'expired observation':
    reason==='superseded observation'?'older observation returned':
+   Number.isFinite(time)&&now-time>1800000?'expired observation':
    reason==='source disagreement'||r.hardwareState?.reason==='source disagreement'?'disputed reading':
    reason==='sensor error'||r.hardwareFault||r.hardwareState?.status==='fault'?'sensor fault or unresolved earlier fault':
    r.hardwareContinuityUnknown?'hardware history unverified':'other unavailable reading';

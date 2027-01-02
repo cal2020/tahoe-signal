@@ -90,7 +90,7 @@ export function compareAlternatePavement(app,sources,now=Date.now()){
   for(const r of array(feed.rows)){
    const s=sourceRows.get(r.id),p=array(app.points).find(p=>p.stationId===r.id||p.key==='rwis:'+r.id);
    const ts=Date.parse(r.observedAt),values=array(key==='madis'?r.probes:r.samples);
-   const fault=knownFault(p,now),newer=key==='currentMirror'&&p&&Date.parse(p.observedAt)>=ts;
+   const fault=knownFault(p,now),newer=key==='currentMirror'&&p&&[p.observedAt,p.previous?.observedAt,p.hardwareState?.observedAt].some(at=>Date.parse(at)>=ts);
    const expired=key==='madis'&&!recent(ts,now,30);
    let state='matched-source';
    if(seen.has(r.id))state='duplicate-app-row';

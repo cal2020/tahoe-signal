@@ -1221,7 +1221,8 @@ export function currentProbes(body,points,now,roster=CA_PAVEMENT_ROSTER){
  }
  return parseArchive(rows.join('\n'),points,now).map(x=>{
   const r=roster.find(r=>r.stationId===x.id),p=points.find(p=>p.key===r.key);
-  const blocked=p&&(p.serviceState||p.hardwareContinuityUnknown||p.hardwareState?.status==='fault'||['sensor error','source disagreement'].includes(p.reason)||Date.parse(p.observedAt)>=x.ms);
+  const newer=p&&[p.observedAt,p.previous?.observedAt,p.hardwareState?.observedAt].some(at=>Date.parse(at)>=x.ms);
+  const blocked=p&&(p.serviceState||p.hardwareContinuityUnknown||p.hardwareState?.status==='fault'||['sensor error','source disagreement'].includes(p.reason)||newer);
   return {...x,route:r.route,...(blocked?{reason:p.serviceState?'Caltrans station service unavailable or disputed':'direct fault, unknown hardware or newer direct observation',samples:[]}:{} )};
  });
 }
@@ -1391,8 +1392,11 @@ export async function fetchRoadPavement(fetchJSON,fetchText,db=null,now=Date.now
   const p=byKey.get(old.key);
   // A lagging mirror can still be within the freshness window. Do not
   // present its superseded surface state as the latest station observation.
-  if(p&&!p.unavailable&&Date.parse(old.observedAt)>Date.parse(p.observedAt)){
+  if(p&&!p.serviceState&&(!p.unavailable||p.reason==='expired')&&Date.parse(old.observedAt)>Date.parse(p.observedAt)){
+   // The provider can roll back even to a months-old expired listing.
+   // Keep both clocks, not a misleading generic expiration or new surface.
    p.stale=true;p.unavailable=true;p.conditions=[];p.surfaceF=[];p.airF=null;p.precipitation=null;p.reason='superseded observation';
+   p.sourceRollback={returnedAt:p.observedAt,retainedAt:old.observedAt};
   }
   if(p?.unavailable&&!(p.reason==='source disagreement'&&old.observedAt===p.observedAt)&&!(p.hardwareState?.reason==='source disagreement'&&p.hardwareState.observedAt===old.observedAt))p.previous=old;
   else if(!p)points.push({...old,conditions:[],airF:null,precipitation:null,surfaceF:[],observedAt:null,reason:'station missing',unavailable:true,stale:true,previous:old});

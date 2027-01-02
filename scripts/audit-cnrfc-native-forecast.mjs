@@ -1,9 +1,22 @@
 // Independent native QPF receipt comparison. No production parser or station
 // mapping import. A frozen forecast is not an observed outcome or score.
 import {pathToFileURL} from 'node:url';
+import {readFile,writeFile} from 'node:fs/promises';
 const H=3600000,W=6*H;
 const airports={KRNO:[39.50776,-119.76819,4403],KSAC:[38.50674,-121.49597,16],KSUU:[38.26667,-121.95,62],KVCB:[38.37755,-121.95853,105]};
 const finite=v=>typeof v==='number'&&Number.isFinite(v);
+const minPause={401:30*60000,403:30*60000,429:H,451:6*H};
+const official=url=>/^https:\/\/api\.weather\.gov\/(?:points\/|gridpoints\/)/.test(url);
+function refusal(status,header,at){
+ if(!minPause[status])return null;
+ const p=/^\d+$/.test(header||'')?at+Number(header)*1000:Date.parse(header||'');
+ return {httpStatus:status,checkedAt:at,retryAt:Math.max(at+minPause[status],finite(p)?p:0)};
+}
+export function validNativePause(p){return p&&Object.hasOwn(minPause,p.httpStatus)&&finite(p.checkedAt)&&finite(p.retryAt)&&p.retryAt>=p.checkedAt+minPause[p.httpStatus]}
+export async function loadNativePause(path){
+ if(!path)return {independentPause:null};
+ try{const p=JSON.parse(await readFile(path,'utf8'));return validNativePause(p)?{independentPause:p}:{pauseUnverified:true}}catch(e){return e?.code==='ENOENT'?{independentPause:null}:{pauseUnverified:true}}
+}
 const scale={'wmoUnit:mm':1/25.4,'wmoUnit:m':1000/25.4,'wmoUnit:in':1};
 const lead=x=>x>=24*H&&x<48*H?24:x>=12*H&&x<24*H?12:x>=6*H&&x<12*H?6:x>0&&x<6*H?0:null;
 function interval(x){
@@ -23,7 +36,7 @@ export function compareNativeForecasts(station,receipts,point,grid,now=Date.now(
  const checks=receipts.map(r=>{
   let state='matched-raw-forecast';
   if(r.issued!==issue)state='different-source-issue';
-  else if(r.state!=='frozen'||r.rawEvidenceAvailable!==true||r.scoreEligible!==false||r.station!==station||r.lat!==a[0]||r.lon!==a[1]||r.gridId!==id||r.source!==uri||r.elevationFt!==Math.round(elevation)||!finite(r.captured)||r.issued>r.captured||r.captured>=r.start||r.end-r.start!==W||r.end%W!==0||r.lead!==lead(r.start-r.captured)||r.lead===null)state='receipt-unqualified';
+  else if(r.state!=='frozen'||r.rawEvidenceAvailable!==true||r.scoreEligible!==false||r.station!==station||r.lat!==a[0]||r.lon!==a[1]||r.gridId!==id||r.source!==uri||r.elevationFt!==Math.round(elevation)||!finite(r.captured)||r.captured>now||r.issued>r.captured||r.captured>=r.start||r.end-r.start!==W||r.end%W!==0||r.lead!==lead(r.start-r.captured)||r.lead===null)state='receipt-unqualified';
   else{
    const overlaps=unique.filter(v=>v.s<r.end&&v.e>r.start);
    if(overlaps.length!==1||overlaps[0].s!==r.start||overlaps[0].e!==r.end||!finite(overlaps[0].value))state='source-window-unverified';
@@ -36,21 +49,41 @@ export function compareNativeForecasts(station,receipts,point,grid,now=Date.now(
 }
 // One most-recent station only, at most a point and grid read. No blind retry,
 // no browsing alternate hosts after refusal, no claim of all-station coverage.
-export async function checkNativeForecast({origin='https://ridgepop.com',fetcher=fetch,clock=Date.now}={}){
- const read=async url=>{const r=await fetcher(url,{headers:{Accept:'application/geo+json, application/json','User-Agent':'Ridgepop independent audit (ridgepop.com)'},cache:'no-store',redirect:'manual',signal:AbortSignal.timeout(12000)});if(!r.ok){await r.body?.cancel();throw Error('HTTP '+r.status)}return r.json()};
+export async function checkNativeForecast({origin='https://ridgepop.com',fetcher=fetch,clock=Date.now,independentPause=null,pauseUnverified=false,evidenceSink}={}){
+ let accessBlocked=null,sourceReads=0,receipt=null;
+ const read=async url=>{const isOfficial=official(url);if(isOfficial)sourceReads++;const r=await fetcher(url,{headers:{Accept:'application/geo+json, application/json','User-Agent':'Ridgepop independent audit (ridgepop.com)'},cache:'no-store',redirect:'manual',signal:AbortSignal.timeout(12000)});if(!r.ok){if(isOfficial)accessBlocked=refusal(r.status,r.headers.get('Retry-After'),clock());await r.body?.cancel();throw Error('HTTP '+r.status)}return r.json()};
  const b=await read(origin+'/api/version'),d=await read(origin+'/api/storm-accuracy'),app=d.qualityControlledSixHour;
  const all=Array.isArray(app?.forecastEvidence)?app.forecastEvidence:[],checks=app?.forecastChecks||[];
  const candidates=all.filter(r=>r.state==='frozen'&&r.rawEvidenceAvailable===true&&r.start>clock()&&Object.hasOwn(airports,r.station)).sort((a,b)=>b.captured-a.captured);
- const chosen=candidates[0],pause=Math.max(0,...checks.map(x=>x.retryAt||0));
+ const chosen=candidates[0],pause=Math.max(0,validNativePause(independentPause)?independentPause.retryAt:0,...checks.map(x=>x.retryAt||0));
  let result={status:'native-forecast-agreement-incomplete',reason:'awaiting-raw-frozen-forecast',matched:0,total:0};
- if(pause>clock())result.reason='publisher-pause-active';
+ if(pauseUnverified||independentPause&&!validNativePause(independentPause))result.reason='publisher-pause-unverified';
+ else if(pause>clock())result.reason='publisher-pause-active';
  else if(chosen){const selected=all.filter(r=>r.station===chosen.station&&r.issued===chosen.issued&&r.start>clock());try{
   const [lat,lon]=airports[chosen.station],point=await read('https://api.weather.gov/points/'+lat.toFixed(4)+','+lon.toFixed(4));
   const uri=point?.properties?.forecastGridData;
   if(typeof uri!=='string'||!/^https:\/\/api\.weather\.gov\/gridpoints\/(REV|STO|MTR)\/\d{1,3},\d{1,3}$/.test(uri))throw Error('point mapping unqualified');
-  const grid=await read(uri);result=compareNativeForecasts(chosen.station,selected,point,grid,clock());
+  const grid=await read(uri),comparedAt=clock();result=compareNativeForecasts(chosen.station,selected,point,grid,comparedAt);
+  // Preserve only exact public forecast evidence required for replay. No
+  // user/device records, secrets, or unrelated grid fields.
+  const p=point.properties,g=grid.properties;
+  if(Array.isArray(g?.quantitativePrecipitation?.values)&&g.quantitativePrecipitation.values.length<=1500)receipt={station:chosen.station,comparedAt,appReceipts:selected,point:{geometry:point.geometry,properties:{gridId:p.gridId,gridX:p.gridX,gridY:p.gridY,forecastGridData:p.forecastGridData}},grid:{properties:{gridId:g.gridId,gridX:g.gridX,gridY:g.gridY,updateTime:g.updateTime,elevation:g.elevation,quantitativePrecipitation:g.quantitativePrecipitation}}};
  }catch(e){result={...result,station:chosen.station,total:selected.length,reason:String(e.message).slice(0,120)}}}
  const after=await read(origin+'/api/version'),buildStable=typeof b.build==='string'&&b.build===after.build;
- return {...result,status:buildStable?result.status:'native-forecast-agreement-incomplete',buildBefore:b.build,buildAfter:after.build,buildStable,checkedAt:new Date(clock()).toISOString(),scope:'One most-recent station, exact same-issue still-future native QPF representation only; not observations, complete coverage or forecast skill.'};
+ const output={...result,sourceReads,...(accessBlocked?{accessBlocked}:{}),...(pause>clock()?{retryAt:pause}:{}),status:buildStable?result.status:'native-forecast-agreement-incomplete',buildBefore:b.build,buildAfter:after.build,buildStable,checkedAt:new Date(clock()).toISOString(),scope:'One most-recent station, exact same-issue still-future native QPF representation only; not observations, complete coverage or forecast skill.'};
+ if(evidenceSink)await evidenceSink({evidenceKind:receipt?'live-public-source-read':sourceReads?'live-source-attempt':'app-only-no-source-request',result:output,receipt});
+ return output;
 }
-if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){const r=await checkNativeForecast();console.log(JSON.stringify(r));if(r.status!=='native-forecast-representation-agreement')process.exitCode=1;}
+if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
+ const arg=k=>process.argv.includes(k)?process.argv[process.argv.indexOf(k)+1]:null;
+ const replay=arg('--replay'),pauseFile=arg('--pause-file'),evidenceFile=arg('--evidence-file');
+ if(replay){const saved=JSON.parse(await readFile(replay,'utf8')),r=saved.receipt;
+  const result=r?compareNativeForecasts(r.station,r.appReceipts,r.point,r.grid,r.comparedAt):{status:'native-forecast-agreement-incomplete',reason:'no-saved-source-receipt'};
+  console.log(JSON.stringify({...result,evidenceKind:'saved-source-replay',originalBuild:saved.result?.buildBefore}));
+  if(result.status!=='native-forecast-representation-agreement'||saved.result?.buildStable!==true)process.exitCode=1;
+ }else{
+  const pause=await loadNativePause(pauseFile),r=await checkNativeForecast({...pause,...(evidenceFile?{evidenceSink:x=>writeFile(evidenceFile,JSON.stringify(x,null,2)+'\n')}: {})});
+  if(pauseFile&&validNativePause(r.accessBlocked))await writeFile(pauseFile,JSON.stringify(r.accessBlocked)+'\n');
+  console.log(JSON.stringify(r));if(r.status!=='native-forecast-representation-agreement')process.exitCode=1;
+ }
+}
