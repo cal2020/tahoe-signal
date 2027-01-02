@@ -56,6 +56,26 @@ export function skiRollup(samples,key){
  const value=skiCount(open,total);
  return value&&{...value,resorts:list.length};
 }
+// Coverage describes actual dated check receipts, not a reconstruction of
+// operations between observations. An identical stored row is not a reread,
+// and a repeated publication cannot create a new independent issue.
+function skiDayCoverage(rows,date,elapsedMinute,now){
+ const end=Math.min(959,elapsedMinute),expectedBuckets=end<510?0:Math.floor((end-510)/5)+1;
+ const issues=new Set(),reads=new Set(),buckets=new Set();let first=null,last=null;
+ for(const row of rows){
+  const issue=Date.parse(row.issuedAt),check=Date.parse(row.observedAt);
+  if(![issue,check].every(Number.isFinite)||check>now||issue>check+60000||check-issue>7200000)continue;
+  const published=localSkiTime(issue),observed=localSkiTime(check);
+  const validCount=c=>c&&!!skiCount(c.open,c.total);
+  if(published.date!==date||published.minute<510||published.minute>=960||observed.date!==date||observed.minute<510||observed.minute>end||!validCount(row.lifts)&&!validCount(row.trails))continue;
+  const key=JSON.stringify([row.source||null,issue]);
+  issues.add(key);reads.add(JSON.stringify([key,check]));buckets.add(Math.floor((observed.minute-510)/5));
+  first=first===null?check:Math.min(first,check);last=last===null?check:Math.max(last,check);
+ }
+ return {date,expectedBuckets,observedBuckets:buckets.size,missingBuckets:expectedBuckets-buckets.size,distinctIssues:issues.size,repeatedReads:reads.size-issues.size,
+  firstObservedAt:first===null?null:new Date(first).toISOString(),lastObservedAt:last===null?null:new Date(last).toISOString(),
+  scope:'Five-minute daytime check buckets with a valid published lift or trail count; not continuous access or proof of publisher coverage.'};
+}
 export function summarizeSkiDay(reports,history,now){
  const {date,minute}=localSkiTime(now),inDay=minute>=510&&minute<960;
  const yesterday=calendarShift(date,-1);
@@ -73,7 +93,7 @@ export function summarizeSkiDay(reports,history,now){
   const prior=rows.filter(s=>s.id===report.id&&s.date<date&&s.lifts?.open>0).sort((a,b)=>b.date.localeCompare(a.date)||b.lifts.open-a.lifts.open||b.issuedAt.localeCompare(a.issuedAt))[0]||null;
   const shown=inDay?live:high;
   if(shown)display.push(shown);else if(!inDay&&terrainHigh)display.push(terrainHigh);
-  days[report.id]={date:day,inDay,high,terrainHigh,latest,previousOperating:prior,shown:shown||null,samples:new Set(own.map(s=>s.issuedAt)).size};
+  days[report.id]={date:day,inDay,high,terrainHigh,latest,previousOperating:prior,shown:shown||null,samples:new Set(own.map(s=>s.issuedAt)).size,coverage:skiDayCoverage(own,day,day===date?minute:959,now)};
  }
  // A common five-minute observation bucket measures simultaneous coverage,
  // independently of the sum of individual mountain peaks.
@@ -91,7 +111,8 @@ export function summarizeSkiDay(reports,history,now){
  // then the latest actual observation bucket for an exact tie.
  const peak=key=>combined.filter(s=>s[key]).sort((a,b)=>b[key].resorts-a[key].resorts||b[key].open-a[key].open||Date.parse(b.at)-Date.parse(a.at))[0]||null;
  const liftRows=rows.filter(s=>s.date===day&&Array.isArray(s.openLiftIds));const distinct=new Set(liftRows.flatMap(s=>s.openLiftIds.map(id=>(['palisades','alpine'].includes(s.id)?'palisades':s.id)+':'+id)));
- return {days,overall:{date:day,inDay,expectedResorts:new Set(reports.map(r=>r.id)).size,lifts:skiRollup(display,'lifts'),trails:skiRollup(display,'trails'),represented:display.length,simultaneous:{lifts:peak('lifts'),trails:peak('trails')},distinctLifts:liftRows.length?{open:distinct.size,resorts:new Set(liftRows.map(s=>s.id)).size}:null}};
+ const coverage=Object.values(days).map(d=>d.coverage).reduce((sum,c)=>({expectedBuckets:sum.expectedBuckets+c.expectedBuckets,observedBuckets:sum.observedBuckets+c.observedBuckets,missingBuckets:sum.missingBuckets+c.missingBuckets,distinctIssues:sum.distinctIssues+c.distinctIssues,repeatedReads:sum.repeatedReads+c.repeatedReads}),{expectedBuckets:0,observedBuckets:0,missingBuckets:0,distinctIssues:0,repeatedReads:0});
+ return {days,overall:{date:day,inDay,coverage,expectedResorts:new Set(reports.map(r=>r.id)).size,lifts:skiRollup(display,'lifts'),trails:skiRollup(display,'trails'),represented:display.length,simultaneous:{lifts:peak('lifts'),trails:peak('trails')},distinctLifts:liftRows.length?{open:distinct.size,resorts:new Set(liftRows.map(s=>s.id)).size}:null}};
 }
 // Keep the observational archive intact. Operational access comes from dated
 // resort notices, never from assuming a zero lift sample means a day closure.
