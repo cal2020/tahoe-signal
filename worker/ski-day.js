@@ -8,7 +8,7 @@ import {compareTravelTimes,reconcileTravelTimes} from './travel-times.js';
 import {writtenSnowPageDifference} from './written-snow.js';
 import {compareWrittenForecast} from './written-forecast-comparison.js';
 import {compareResortAdvisory} from './resort-commentary-advisory.js';
-import {publishedSnowValue,snowStationsFingerprint,qualifyLegacyVailSnow} from './snow.js';
+import {publishedSnowValue,snowStationsFingerprint,qualifyLegacyVailSnow,snowStationIdentity} from './snow.js';
 import {RESORTS} from './resorts.js';
 // Ski-day observations are samples of the operator's inventory, never a
 // reconstruction of unsampled hours or a promise of access tomorrow.
@@ -583,7 +583,7 @@ function hourlyLiftRows(feed,now){
 // from a resort's dated day-opening announcements. Missing sources or changed
 // measurement stations cannot demonstrate unchanged conditions.
 const comparableRows=(a,b)=>a?.source&&a.source===b?.source&&hourOrdered(a)&&hourOrdered(b)&&Date.parse(a.issuedAt)>=Date.parse(b.issuedAt)&&Date.parse(a.observedAt)>Date.parse(b.observedAt);
-const stationKey=s=>JSON.stringify([s.name,s.elevationFt??null,s.locationsNote??null]);
+const stationKey=snowStationIdentity;
 const keyed=(rows,key)=>{if(!Array.isArray(rows)||!rows.length)return null;const map=new Map(rows.map(r=>[key(r),r]));return map.size===rows.length&&[...map.keys()].every(k=>k)?map:null};
 const atSameStations=(a,b)=>a&&b&&a.size===b.size&&[...a.keys()].every(k=>b.has(k));
 const trailById=list=>keyed(list,t=>t[0]);

@@ -46,3 +46,16 @@ test('unavailable alternate source and invalid dates fail without inventing a mi
  const f=await checkLiveSnowAgreement({fetcher:async url=>{const u=new URL(url);let v=u.pathname==='/api/snow'?JSON.stringify(app):u.hostname==='www.kirkwood.com'?raw.kirkwood:u.hostname==='www.skiheavenly.com'?raw.heavenly:u.hostname==='www.northstarcalifornia.com'?raw.northstar:u.hostname==='v4.mtnfeed.com'?JSON.stringify({resortIds:[61],bearerToken:'fixture'}):u.hostname==='mtnpowder.com'?JSON.stringify(raw.pal):u.pathname.includes('xml')?raw.roseXML:raw.rosePage;return {ok:true,text:async()=>v}},clock:()=>now});
  assert.equal(f.status,'snow-listing-agreement-verified');
 });
+
+test('independent source verification catches omitted or invented station elevation, without a false same-time snow revision',()=>{
+ const official=structuredClone(raw),app=make();
+ const station=official.pal.Resorts[0].SnowReport.AlpineBase,area=app.reports.find(r=>r.id==='alpine');
+ station.Name="Alpine Base, el. 6950'";area.stations[0].name=station.Name;
+ function result(){return compareSnow(official,app,now).areas.find(r=>r.id==='alpine')}
+ assert.equal(result().issues[0].field,'elevationFt');
+ area.stations[0].elevationFt=7000;assert.equal(result().state,'listing-mismatch');
+ area.stations[0].elevationFt=6950;assert.equal(result().state,'matched-source');
+ area.sameStampRevisions=[{issuedAt:area.issuedAt,stations:area.stations.map(({elevationFt,...s})=>s)}];
+ assert.equal(result().disputedCurrentIssue,false);
+ station.Name='Alpine Base, el. 6950';area.stations[0].name=station.Name;assert.equal(result().issues[0].field,'elevationFt');
+});

@@ -78,11 +78,18 @@ function vail(text,id){
  return {id,source:VAIL[id],at,stations:[station]};
 }
 const palFields={sinceLiftsClosed:'SinceLiftsClosedIn',last24:'Last24HoursIn',last48:'Last48HoursIn',last72:'Last72HoursIn',last7:'Last7DaysIn',base:'BaseIn'};
+// Independent publisher check: the name itself contains an explicit unit.
+function publishedPalElevation(name){
+ const suffix=String(name).split(',').at(-1).trim();
+ const measurement=/^el\.\s*(\d{4,5})\s*(?:['′]|ft\.?|feet)$/i.exec(suffix);
+ const feet=measurement?Number(measurement[1]):null;
+ return feet>=1000&&feet<=20000?feet:null;
+}
 function pal(raw,id){
  const d=arr(raw?.Resorts).find(x=>x.Name==='Palisades Tahoe')?.SnowReport,at=realClock(d?.LastUpdate);
  if(!at)return null;
  const prefix=id==='alpine'?'Alpine ':'Palisades ';
- const stations=Object.values(d).filter(s=>typeof s?.Name==='string'&&s.Name.startsWith(prefix)).map(s=>({name:s.Name,...Object.fromEntries(Object.entries(palFields).map(([field,k])=>[field,snowAmount(s[k])]))}));
+ const stations=Object.values(d).filter(s=>typeof s?.Name==='string'&&s.Name.startsWith(prefix)).map(s=>({name:s.Name,elevationFt:publishedPalElevation(s.Name),...Object.fromEntries(Object.entries(palFields).map(([field,k])=>[field,snowAmount(s[k])]))}));
  if(!stations.length)return null;
  return {id,source:PAL,at,stations,combined:{storm:snowAmount(d.StormTotalIn),season:snowAmount(d.SeasonTotalIn),baseRange:snowAmount(d.SnowBaseRangeIn)}};
 }
@@ -104,12 +111,16 @@ function pageRose(html){
 }
 const measuredFields=['overnight','sinceLiftsClosed','newSnow','last12','last24','last48','last72','last7','storm'];
 const keys=['overnight','sinceLiftsClosed','newSnow','last12','last24','last48','last72','last7','storm','base','season'];
-function compareStations(expected,actual){
+function compareStations(expected,actual,{legacyNameElevation=false}={}){
  const issues=[],list=arr(actual),used=new Set();
  for(const s of expected){
   const rows=list.filter(r=>r.name===s.name);
   if(rows.length!==1){issues.push({station:s.name,field:'station',state:'missing-or-duplicate-app-station'});continue}
   used.add(s.name);
+  if(Object.hasOwn(s,'elevationFt')){
+   const expectedFeet=s.elevationFt??null,actualFeet=rows[0].elevationFt??null;
+   if(expectedFeet!==actualFeet&&!(legacyNameElevation&&actualFeet===null))issues.push({station:s.name,field:'elevationFt',sourceValue:expectedFeet,appValue:actualFeet,state:'station-elevation-mismatch'});
+  }
   for(const field of keys){
    // Missing source value must not acquire a numeric value in the app.
    const source=s[field]??null,shown=rows[0][field],normalized=snowAmount(shown);
@@ -136,7 +147,7 @@ function reportComparison(expected,actual,now){
  if(!!actual.previousDay!==previousDay||!!actual.stale!==stale)issues.push({field:'freshness',state:'freshness-mismatch'});
  // A reported trace still has value, but it is not numeric accumulation.
  const currentNumericNewSnow=expectedFresh(at,now)&&stations.some(s=>measuredFields.some(k=>/^\d/.test(s[k]||'')));
- const conflicts=arr(actual.sameStampRevisions).filter(other=>other.issuedAt===at).flatMap(other=>compareStations(stations,other.stations).filter(i=>i.state==='value-mismatch'&&i.sourceValue!=null&&i.appValue!=null));
+ const conflicts=arr(actual.sameStampRevisions).filter(other=>other.issuedAt===at).flatMap(other=>compareStations(stations,other.stations,{legacyNameElevation:true}).filter(i=>i.state==='value-mismatch'&&i.sourceValue!=null&&i.appValue!=null));
  // If there is a contradictory current source observation, do not count it
  // as a verified numeric snowfall measurement even when listings match.
  return {...result,issues,state:issues.length?'listing-mismatch':'matched-source',currentNumericNewSnow:currentNumericNewSnow&&!issues.length&&!conflicts.length,disputedCurrentIssue:!!conflicts.length,previousDay,stale};
