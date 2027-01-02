@@ -112,3 +112,21 @@ test('Sources separates all 18 archived forecast checks and never promotes dupli
  assert.match(words,/Mid-mountain duplicate receipts · unknown/);
  assert.match(words,/Upper mountain current check unverified/);
 });
+
+test('Sources separates mobile CHP, dispatch XML and QuickMap listing receipts without asserting road clearance',async()=>{
+ const chp={retrievedAt:now,unavailable:true,partial:true,incidents:[],coverage:['TKCC','SACC','GGCC','STCC'].map(center=>({center,status:'unknown',count:0})),dispatchCheck:{state:'unavailable',checkedAt:now},quickMapCheck:{state:'complete',checkedAt:now,lastModified:now}};
+ const {app,show}=await sources({chp});
+ const words=show();
+ assert.match(words,/CHP traffic incidents 0\/4 dispatch centers current · 4 unknown/);
+ assert.match(words,/CHP dispatch XML Source unavailable · Checked Dec 28/);
+ assert.match(words,/Caltrans QuickMap incident listing Listing checked · Checked Dec 28.*Source updated Dec 28.*Listing only; road clearance not established.*Republishes CHP/);
+ assert.doesNotMatch(words,/4\/4 dispatch centers current|No incidents|All clear/);
+ assert.match(app.elements.get('sourceFreshness').innerHTML,/href="https:\/\/quickmap\.dot\.ca\.gov\/"[^>]*><strong>Caltrans QuickMap incident listing/);
+ app.run("state.chp.quickMapCheck.state='partial'");
+ assert.match(show(),/Caltrans QuickMap incident listing Incomplete listing/);
+ app.run("state.chp.quickMapCheck.state='complete';state.chp.quickMapCheck.checkedAt='2026-12-28T22:20:00Z'");
+ assert.match(show(),/Caltrans QuickMap incident listing Current listing unverified · Check time unknown/);
+ app.run("state.chp.quickMapCheck.checkedAt="+JSON.stringify(now));
+ app.clock.now+=16*60000;
+ assert.match(show(),/Caltrans QuickMap incident listing Current listing unverified/);
+});

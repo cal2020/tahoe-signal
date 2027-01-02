@@ -2040,6 +2040,13 @@ function renderSourceFreshness(){
  const chp=state.chp,centers={TKCC:'Truckee',SACC:'Sacramento',GGCC:'Bay Area',STCC:'Stockton'};
  const missingCenters=Object.keys(centers).filter(id=>!chp||chp.unavailable||!mapFresh(chp.retrievedAt,15)||!Array.isArray(chp?.incidents)||!list(chp?.coverage).some(c=>c?.center===id&&c.status==='ok'));
  const incidentText=coverage(4,4-missingCenters.length,'dispatch centers')+gaps(missingCenters.map(id=>centers[id]))+stamp(chp);
+ // A fallback listing receipt and a dispatch-center observation are different
+ // evidence. Show each separately; the listing cannot establish road clearance.
+ const incidentReceipt=(receipt,labels)=>{
+  const at=receipt?.checkedAt,valid=Number.isFinite(Date.parse(at))&&Date.parse(at)<=Date.now(),fresh=valid&&mapFresh(at,15)&&mapFresh(chp?.retrievedAt,15)&&Date.parse(chp.retrievedAt)<=Date.now();
+  const label=!receipt?'Not checked':!fresh?'Current listing unverified':labels[receipt.state]||'Listing unverified';
+  return label+(receipt?.checkedAt&&valid?' · Checked '+dateTime(at):' · Check time unknown')+(receipt?.lastModified&&Number.isFinite(Date.parse(receipt.lastModified))&&Date.parse(receipt.lastModified)<=Date.now()?' · Source updated '+dateTime(receipt.lastModified):'')+' · Listing only; road clearance not established';
+ };
  const nv=feeds.nevada,groups=list(nv?.data?.groups),routes=typeof nvCorridors==='undefined'?[]:Object.keys(nvCorridors);
  let segments=0,verified=0;
  const missingRoutes=routes.filter(route=>{
@@ -2065,7 +2072,9 @@ function renderSourceFreshness(){
   +row('https://www.nvroads.com/list/weatherstations','Nevada roadside weather',!nv?.data||nv.failed||!mapFresh(nv.data.retrievedAt,30)||nv?.data?.coverage?.weather?.unavailable!==false?'Weather feed unverified':coverage(groups.flatMap(g=>list(g.stations)).length,groups.flatMap(g=>list(g.stations)).filter(s=>!s.stale&&mapFresh(s.observedAt,30)).length,'roadside stations')))
   +sourceGroup('California checkpoints, pavement & traffic',row('https://cwwp2.dot.ca.gov/chain-controls.html','Caltrans chain-control data',chainText)
   +row('https://cwwp2.dot.ca.gov/roadway-weather-information-systems.html','Caltrans pavement sensors',sensorText)
-  +row('https://m.chp.ca.gov/','CHP traffic incidents',incidentText))
+  +row('https://m.chp.ca.gov/','CHP traffic incidents',incidentText)
+  +row('https://media.chp.ca.gov/sa_xml/sa.xml','CHP dispatch XML',incidentReceipt(chp?.dispatchCheck,{complete:'Scoped dispatch listing checked',partial:'Incomplete scoped listing',read:'Response read; incident detail only',stale:'Older listing; not used',unverified:'Listing unverified',unavailable:'Source unavailable'}))
+  +row('https://quickmap.dot.ca.gov/','Caltrans QuickMap incident listing',incidentReceipt(chp?.quickMapCheck,{complete:'Listing checked',partial:'Incomplete listing',stale:'Older listing; not used',unverified:'Listing unverified',unavailable:'Source unavailable'})+' · Republishes CHP; not independent confirmation'))
   +sourceGroup('Snowpack & weather agencies',row('https://www.nrcs.usda.gov/programs-initiatives/sswsf-snow-survey-and-water-supply-forecasting-program/snow-and-water-products','USDA SNOTEL snow stations','Independent hourly depth and water equivalent, not resort snowfall')+row('https://www.weather.gov/sto/','NWS Sacramento','Western Sierra and Sacramento Valley forecasts and warnings')+row('https://www.weather.gov/rev/','NWS Reno','Tahoe and western Nevada forecasts and warnings')+row('https://www.weather.gov/mtr/','NWS San Francisco Bay Area / Monterey','Bay Area and western return-corridor forecasts and warnings'))+sourceGroup('Resort snow reports',sourceSnowReceipts().map(r=>row(r.source,sourceAreaName(r.id)+' · official snow report',r.detail)).join(''))+sourceGroup('Independent snow stations',(typeof supplementalState!=='undefined'&&supplementalState.stations?.data?supplementalState.stations.data.stations.map(r=>row(r.source,(areaNames[r.id]||r.id)+' · USDA '+r.name,r.unavailable?'Sensor unavailable':(r.stale?'Older reading · ':'')+'Measured '+dateTime(r.measuredAt))).join(''):''))+sourceGroup('NWS forecast sweep · base, mid-mountain and upper mountain',sourceForecastReceiptCards())+sourceGroup('Resort point forecasts (separate foreground read)',(typeof supplementalState!=='undefined'&&supplementalState.forecast?.data?supplementalState.forecast.data.reports.map(r=>row(r.source,(areaNames[r.id]||r.id)+' · NWS forecast',r.unavailable?'Forecast unavailable':(r.stale?'Older forecast · ':'')+'Issued '+dateTime(r.issuedAt))).join(''):''));
 }
 
