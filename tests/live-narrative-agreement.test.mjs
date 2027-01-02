@@ -33,7 +33,7 @@ test('audit reads the exact selected official representation, reports canonical 
  assert.equal(r.state,'window-or-content-differs');assert.equal(r.selectedComparison.state,'live-source-matched');assert.equal(r.selectedSource,source+'?units=us');assert.equal(r.fullAgreement,false);
  assert.equal(r.futureWindowAgreement,true);assert.equal(x.futureWindowsMatched,1);assert.equal(x.partialMatched,0);
  assert.deepEqual(r.differences[0].differentFields,['startTime','detailedForecast']);assert.equal(r.differences[0].officialStart,first.startTime);
- assert.equal(x.independentRequests,7);assert.ok(!calls.includes('https://bad.example/'));assert.equal(x.rows[1].selectedSource,null);
+ assert.equal(x.independentRequests,8);assert.equal(r.revalidation.state,"no-qualified-advance");assert.ok(!calls.includes('https://bad.example/'));assert.equal(x.rows[1].selectedSource,null);
  // A refused canonical request stops the alternate; never treat access
  // denial as an alternate representation or a source agreement.
  const deniedCalls=[];
@@ -152,4 +152,34 @@ test('canonical URL alone is not cell identity and invalid matching content or g
  assert.equal(bad.state,'window-or-content-differs');assert.equal(bad.scheduleValid,false);
  const gap=[first,{...period,startTime:'2027-01-01T15:00:00Z'}],gapResult=compare({...live,periods:gap},{properties:{...exact.properties,periods:gap}});
  assert.equal(gapResult.state,'window-or-content-differs');assert.equal(gapResult.scheduleValid,false);
+});
+
+test('bounded exact-URL revalidation retains stale initial evidence and only uses a qualified advanced publisher clock',async()=>{
+ const {checkLiveNarrativeAgreement}=await import('../scripts/live-narrative-agreement.mjs');
+ const newPeriod={...first,startTime:'2027-01-01T10:15:00Z',detailedForecast:'New rolling window'};
+ const appGen='2027-01-01T10:20:00Z',live={...report,partialForecast:undefined,unavailable:false,forecastRead:'direct',issuedAt:issue,generatedAt:appGen,gridElevationFt:8802,periods:[newPeriod,period],forecastReadSource:source};
+ const oldIssue='2027-01-01T08:00:00Z',oldGen='2027-01-01T10:05:00Z';
+ const mk=(i,g,periods=[first,period])=>({properties:{...raw.properties,updateTime:i,generatedAt:g,periods}});
+ const fresh=mk(issue,appGen,[newPeriod,period]);
+ async function run(initial,second,{app=live,delay=0,denied=false}={}){
+  const calls=[];let reads=0;
+  const result=await checkLiveNarrativeAgreement(async url=>{
+   calls.push(url);if(url.endsWith('/api/version'))return Response.json({build:'0123456789ab'});
+   if(url.endsWith('/api/mountain-forecast'))return Response.json({retrievedAt:clock,reports:[app]});
+   if(url===source)return ++reads===1?Response.json(initial):denied?new Response(null,{status:403}):Response.json(second);
+   return new Response(null,{status:503});
+  },()=>Date.parse(clock)+delay);
+  return {r:result.rows[0],result,reads,calls};
+ }
+ for(const [initial,reason] of [[mk(oldIssue,oldGen),'older-issue'],[mk(issue,oldGen),'older-generation']]){
+  const x=await run(initial,fresh);assert.equal(x.reads,2);assert.equal(x.r.state,'live-source-matched');assert.equal(x.r.generationAgreement,'same-generation');assert.equal(x.r.revalidation.state,'advanced-qualified-clock');assert.equal(x.r.revalidation.reason,reason);assert.equal(x.r.revalidation.first.officialGeneration,oldGen);assert.equal(x.r.revalidation.second.officialGeneration,appGen);assert.equal(x.result.liveMatched,1);assert.equal(x.result.canonicalExactGenerationMatched,1);assert.equal(x.result.status,'narrative-agreement-incomplete');assert.ok(!x.calls.some(s=>s.endsWith('?units=us')));
+ }
+ const same=await run(mk(issue,oldGen),mk(issue,oldGen,[newPeriod,period]));assert.equal(same.reads,2);assert.equal(same.r.revalidation.state,'no-qualified-advance');assert.equal(same.r.state,'window-or-content-differs');assert.equal(same.result.liveMatched,0);
+ const newer=await run(mk('2027-01-01T09:10:00Z',oldGen),fresh);assert.equal(newer.reads,1);assert.equal(newer.r.state,'different-issue');
+ const conflict=await run(mk(issue,appGen),fresh);assert.equal(conflict.reads,1);assert.equal(conflict.r.state,'window-or-content-differs');
+ const malformed=await run(mk(issue,oldGen,[first,first]),fresh);assert.equal(malformed.reads,1);assert.equal(malformed.result.liveMatched,0);
+ const expired=await run(mk(oldIssue,oldGen),fresh,{delay:16*60000});assert.equal(expired.reads,1);assert.equal(expired.result.liveMatched,0);
+ const reject=await run(mk(oldIssue,oldGen),fresh,{denied:true});assert.equal(reject.reads,2);assert.equal(reject.result.accessDenied,403);assert.equal(reject.r.revalidation.second.httpStatus,403);assert.equal(reject.result.liveMatched,0);
+ const wrong=structuredClone(fresh);wrong.properties.gridX=11;
+ const wrongResult=await run(mk(oldIssue,oldGen),wrong);assert.equal(wrongResult.r.revalidation.state,'no-qualified-advance');assert.equal(wrongResult.result.liveMatched,0);
 });

@@ -122,29 +122,56 @@ export async function checkLiveNarrativeAgreement(fetcher=fetch,clock=Date.now){
  // it, not just by the issue relative to its own potentially cached clock.
  const receiptFresh=Number.isFinite(receiptClock)&&appClock<=receiptClock&&receiptClock-appClock<=15*60000;
  const receipt={appRetrievedAt:app.retrievedAt,auditReadAt:Number.isFinite(receiptClock)?new Date(receiptClock).toISOString():null,receiptFresh};
- // Read canonical once per cell. Only after this batch finishes, revisit the
- // fixed alternate representation explicitly used by the app or in a prior
- // or partial receipt. Never use a caller-provided arbitrary URL, probe
- // unreviewed variants, or retry a denied host via another representation.
+ // Read canonical once per cell in the initial batch. Only after this batch
+ // finishes, read the fixed alternate representation explicitly used by the
+ // app or in a prior or partial receipt. Never use a caller-provided URL,
+ // probe unreviewed variants, or retry a denied host via another representation.
  const ids=Object.keys(roster),canonicals=await Promise.all(ids.map(id=>read(urlFor(id),true)));
- const rows=await Promise.all(ids.map(async(id,i)=>{
+ const initialRows=await Promise.all(ids.map(async(id,i)=>{
   const report=app.reports.find(r=>r.id===id),canonical=urlFor(id),selected=selectedSource(id,report),initial=canonicals[i];
   const compare=(result,source)=>({...compareNarrative(id,report,result.body,app.retrievedAt,source,result.readAt||app.retrievedAt),...(result.failure?{failure:result.failure,httpStatus:result.httpStatus}: {})});
-  const canonicalComparison=compare(initial,canonical);
   const alternateNeeded=selected===canonical+'?units=us'||report?.partialForecast?.reads?.some(x=>x.source===canonical+'?units=us')||declaredConflict(id,report,app.retrievedAt);
   const alternateRead=alternateNeeded?await read(canonical+'?units=us',true):null;
-  const alternateComparison=alternateRead?compare(alternateRead,canonical+'?units=us'):null;
+  return {id,report,canonical,selected,initial,alternateRead,compare};
+ }));
+ // A publisher may return an older issue or generated presentation to the
+ // independent reader. Re-read that exact URL once, sequentially, only if
+ // its identity, sequence and clocks are qualified and the app's direct
+ // receipt is fresh. Do not retry same-generation content disagreement,
+ // a newer publisher issue, malformed data, a denied source, or old app data.
+ // Preserve both attempts; a subsequent match is a separate observation,
+ // not retroactive agreement with the first response.
+ const rows=[];
+ for(const {id,report,canonical,selected,initial,alternateRead,compare} of initialRows){
+  const recheck=async(result,source)=>{
+   const first=compare(result,source),p=result.body?.properties;
+   const appIssue=exactClock(first.appIssue),appGen=exactClock(first.appGeneration),sourceIssue=exactClock(first.officialIssue),sourceGen=exactClock(first.officialGeneration),readClock=exactClock(result.readAt);
+   const candidate=stopped===null&&receiptFresh&&selected!=null&&report?.forecastRead==='direct'&&!report.unavailable&&report.stale!==true&&sameTime(report.checkedAt,app.retrievedAt)&&
+    Number.isFinite(appIssue)&&appIssue<=appClock&&appClock-appIssue<=12*3600000&&appGen>=appIssue&&appGen<=appClock&&sourceGen>=sourceIssue&&sourceGen<=readClock&&
+    Array.isArray(p?.periods)&&validSchedule(p.periods)&&Array.isArray(report.periods)&&validSchedule(report.periods)&&
+    ((first.state==='different-issue'&&sourceIssue<appIssue)||(first.state==='window-or-content-differs'&&sourceIssue===appIssue&&sourceGen<appGen));
+   if(!candidate)return first;
+   const next=await read(source,true),second=compare(next,source),q=next.body?.properties;
+   const nextIssue=exactClock(second.officialIssue),nextGen=exactClock(second.officialGeneration),nextClock=exactClock(next.readAt);
+   const advanced=Number.isFinite(nextIssue)&&Number.isFinite(nextGen)&&nextGen>=nextIssue&&nextGen<=nextClock&&
+    (nextIssue>sourceIssue||(nextIssue===sourceIssue&&nextGen>sourceGen))&&exactPairCell(id,next.body)&&Array.isArray(q?.periods)&&validSchedule(q.periods)&&second.state!=='target-unverified';
+   // Equal-generation changes cannot repair the original disagreement.
+   // An older, malformed or unavailable second read also cannot replace it.
+   return {...(advanced?second:first),revalidation:{state:advanced?'advanced-qualified-clock':'no-qualified-advance',reason:sourceIssue<appIssue?'older-issue':'older-generation',first:{...first,readAt:result.readAt},second:{...second,readAt:next.readAt??null}}};
+  };
+  const canonicalComparison=await recheck(initial,canonical);
+  const alternateComparison=alternateRead?await recheck(alternateRead,canonical+'?units=us'):null;
   const conflictEvidence=checkReportedPairConflict(id,report,initial,alternateRead,app.retrievedAt);
   const selectedComparison=selected===canonical?canonicalComparison:selected===canonical+'?units=us'?alternateComparison:null;
   const required=[canonicalComparison,...(alternateComparison?[alternateComparison]:[])];
-  return {...canonicalComparison,selectedSource:selected,selectedComparison,alternateComparison,conflictEvidence,
+  rows.push({...canonicalComparison,selectedSource:selected,selectedComparison,alternateComparison,conflictEvidence,
    fullAgreement:receiptFresh&&!!selectedComparison&&required.every(x=>x.state==='live-source-matched'),
    futureSubsetAgreement:receiptFresh&&!!selectedComparison&&required.every(x=>x.state==='matched-future-subset'),
    // Exact complete future period agreement is a separate diagnostic.
    // A direct but differing ongoing window must not hide matching later
    // windows, and a later-window match never promotes full agreement.
-   futureWindowAgreement:receiptFresh&&!!selectedComparison&&required.every(x=>x.futureWindow?.complete)};
- }));
+   futureWindowAgreement:receiptFresh&&!!selectedComparison&&required.every(x=>x.futureWindow?.complete)});
+ }
  const after=await read(PUBLIC_ORIGIN+'/api/version');
  const build=before.body?.build,buildStable=typeof build==='string'&&/^[0-9a-f]{12}$/i.test(build)&&build===after.body?.build;
  const productionEvidenceEligible=receiptFresh&&buildStable;
@@ -152,7 +179,7 @@ export async function checkLiveNarrativeAgreement(fetcher=fetch,clock=Date.now){
  return {status:buildStable&&liveMatched===ids.length?'narrative-agreement-verified':'narrative-agreement-incomplete',
   checkedAt:new Date().toISOString(),build:buildStable?build:null,buildStable,buildBefore:build??null,buildAfter:after.body?.build??null,
   ...receipt,productionEvidenceEligible,
-  scope:'Exact same-cell canonical and selected NWS representations; one publisher. Separate issue, generation, period boundaries and fields. Future-window agreement and stale matching are not complete current forecasts or actual snowfall.',
+  scope:'Exact same-cell canonical and selected NWS representations; one publisher. Separate issue, generation, period boundaries and fields. One bounded exact-URL revalidation of qualified older clocks retains both attempts. Future-window agreement and stale matching are not complete current forecasts or actual snowfall.',
   liveMatched,selectedRepresentationMatched,canonicalMatched:productionEvidenceEligible?rows.filter(r=>r.state==='live-source-matched').length:0,partialMatched:productionEvidenceEligible?rows.filter(r=>r.futureSubsetAgreement).length:0,futureWindowsMatched:productionEvidenceEligible?rows.filter(r=>r.futureWindowAgreement).length:0,
   canonicalExactGenerationMatched:productionEvidenceEligible?rows.filter(r=>r.state==='live-source-matched'&&r.generationAgreement==='same-generation').length:0,
   selectedExactGenerationMatched:productionEvidenceEligible?rows.filter(r=>r.selectedComparison?.state==='live-source-matched'&&r.selectedComparison.generationAgreement==='same-generation').length:0,

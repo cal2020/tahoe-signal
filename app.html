@@ -4531,7 +4531,10 @@ function skiBudget(day,roads){
  else if(unresolved)notes.push('Closure timing unknown. Check the closure time and enter departure, drive to pass and road delay (0 if none).');
  if(official.choice||official.reviewNeeded)notes.push(...timedClosureText(official));
  if(withhold)notes.push('Ski-time estimate withheld. Verify the route before leaving.');
- if(!withhold&&ticket!=='no'&&Number.isFinite(first))notes.push('Estimated first ride '+stamp(first));
+ if(!withhold&&![ticket,b.lot].includes('no')&&Number.isFinite(first)&&dayPlanDate(first)===day){
+  const earliest=tripInstant(day,b.first);
+  notes.push('Estimated first ride '+stamp(first)+ (first===earliest?' · At your entered earliest lift time.':' · '+Math.round((first-earliest)/60000)+' min after your entered earliest lift time.')+' Opening, queue and lot access not verified by this estimate.');
+ }
  if(Number.isFinite(exit)&&b.toCar==='')notes.push('Enter the wait, ride and walk from connector to car to calculate your return deadline. Enter 0 only if you are already at the car at that point.');
  if(Number.isFinite(end)){
   if(dayPlanDate(end)!==day)notes.push('Return would need to start before the ski date. Check your times.');
@@ -4960,7 +4963,7 @@ const kirkwoodParkingWarning='Chair 9 is for drop-off only. Choose a parking lot
 function tripSelectedParking(area,base,day){
  const usual=dayPlanPark(area,base,day,tripLotEstimate());
  if(partyPass.rows.length>=4&&dayPlan.people<4)return {...usual,state:'check',badge:'Check parking',price:null,booking:null,text:'At least four riders selected but People in car is set to 1–3. Correct car occupancy before relying on parking rules.',details:[]};
- if(['Skiing closed','Selected mountain closed','Lodge-side closed','Conditional opening','Lot unavailable','Check access','Check parking'].includes(usual.badge))return usual;
+ if(['Skiing closed','Selected mountain closed','Lodge-side closed','Conditional opening','Lot unavailable','Check access','Check parking','Check arrival date'].includes(usual.badge))return usual;
  if(kirkwoodDropOff(area,base))return {...usual,state:'check',badge:'Drop-off only',text:kirkwoodParkingWarning,price:null,booking:null,details:[]};
  if(!castlePeakSelected(area,base)){
   if(tripChoices.area===area&&tripChoices.base===base&&tripChoices.parkingTarget)return {...usual,state:'check',badge:'Check exact lot',price:null,booking:null,text:'Published policy for the selected base, not verified for your entered lot: '+usual.text};
@@ -5010,7 +5013,7 @@ function decisionPanel(area,base,day,roads,parking,weather,basis,report){
  const legs=roads;
  const prior=load('skiDecisions',[]),items=Array.isArray(prior)?prior.filter(x=>typeof x?.text==='string'&&Array.isArray(x.legs)).slice(0,5):[];
 
- const blocked=basis.mode==='shut'||basis.conditional||['Skiing closed','Selected mountain closed','Lodge-side closed','Conditional opening','Lot unavailable','Check access','Check parking','Drop-off only'].includes(parking.badge);
+ const blocked=basis.mode==='shut'||basis.conditional||['Skiing closed','Selected mountain closed','Lodge-side closed','Conditional opening','Lot unavailable','Check access','Check parking','Check arrival date','Drop-off only'].includes(parking.badge);
  const blizzard=weather.alerts?.some(a=>/blizzard warning/i.test(a));
  const roadGate=tripRoadGate(legs,area),shoreMissing=shoreTrip(area)&&!tripChoices.shore,roadBlocked=!shoreMissing&&tripPassageBlocked(roadGate),timed=timedClosureCheck(day,legs);
  const returnProblem=area==='heavenly'&&['stage','boulder'].includes(base)&&tripChoices.returnPickup?kingsburyCheck(base,day,basis,blocked).reason:
@@ -6517,6 +6520,7 @@ const parkingRules={
         reserve:{details:[
           'With no reservation, use the Castle Peak lots, which are free and have a free shuttle to the Village.',
           'From 1:00 PM Village View is free with no reservation, although part of the resort page says 11:30 AM.',
+          'Village View asks for arrival by 11 AM for reserved spaces.',
           'The Preferred lot is the closest and costs $50 that day.',
           'Cancel by 8 AM if you cannot go.'
         ]},
@@ -6703,18 +6707,21 @@ function dayPlanPark(area,base,day,estimatedLot=undefined){
   if(e.full||e.closedAccess||e.unresolvedLot)return {state:'check',badge:e.closedAccess?'Check access':e.full?'Lot unavailable':'Check parking',text:[e.closedAccess?'Resort access restriction reported. Verify your route before booking.':'',e.full?'Full or closed lot reported. Confirm a different lot and shuttle before driving.':'',e.unresolvedLot?'Earlier, disputed or pending lot status. Confirm current parking before relying on this plan.':''].filter(Boolean).join(' '),details:[],booking:null};
  }
  const p=parkingFor(area,base,day,dayPlan.people);
+ if(p&&Number.isFinite(estimatedLot)&&dayPlanDate(estimatedLot)!==day)return {...p,state:'check',badge:'Check arrival date',price:null,booking:null,text:'Estimated lot arrival falls outside the ski date. Correct your departure or drive time before relying on parking rules.'};
  if(!p?.until)return p;
  const arrival=dayPlan.arrival?dayPlanMinutes(dayPlan.arrival):day===dayPlanToday()?dayPlanClock(Date.now()):0;
  const cutoff=dayPlanMinutes(p.until);
  if(Number.isFinite(estimatedLot)){
-  if(dayPlanDate(estimatedLot)!==day)return {...p,state:'check',badge:'Check arrival date',price:null,text:'Estimated lot arrival falls outside the ski date. Correct your departure or drive time before relying on parking rules.'};
   const estimate=dayPlanClock(estimatedLot);
   if((estimate<cutoff)!==(arrival<cutoff)){
    p.text='Estimated lot arrival '+time(estimatedLot)+' PT and '+(dayPlan.arrival?'your target arrival':'the default arrival')+' fall on opposite sides of the '+p.until+' cutoff. Plan for the earlier time. '+p.text;
   }
  }
  const earliest=Number.isFinite(estimatedLot)?Math.min(arrival,dayPlanClock(estimatedLot)):arrival;
- if(area==='northstar'&&earliest<cutoff)p.text='Conflicting published cutoffs (11:30 AM and 1 PM). Verify with the lot before relying on the later time. '+p.text;
+ if(area==='northstar'&&earliest<cutoff){
+  p.text='Conflicting published cutoffs (11:30 AM and 1 PM). Verify with the lot before relying on the later time. '+p.text;
+  if(Math.max(arrival,Number.isFinite(estimatedLot)?dayPlanClock(estimatedLot):arrival)>=11*60)p.text+=' Village View asks guests to arrive by 11 AM to guarantee the reservation. Confirm your space or the Castle Peak shuttle; a reservation policy is not current lot availability.';
+ }
  if(earliest<cutoff)return p;
  const late=parkingFor(area,base,day,dayPlan.people,true);
  if(dayPlan.arrival)late.text=late.text.replace('You no longer need a reservation today. ','');
