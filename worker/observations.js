@@ -454,8 +454,17 @@ function snowfallInterval(v){
  if(extra||!Number.isFinite(start)||ms<=0)return null;
  return {start,end:start+ms,value:typeof v.value==='number'&&Number.isFinite(v.value)&&v.value>=0?v.value:null};
 }
+export function validSnowIntervalInventory(values){
+ // A malformed or out-of-range row has an unknown footprint. It cannot be
+ // dropped to manufacture apparently complete coverage from the remaining rows.
+ return Array.isArray(values)&&values.length>0&&values.every(v=>{
+  if(typeof v?.validTime!=='string'||v.value!==null&&!(typeof v.value==='number'&&Number.isFinite(v.value)&&v.value>=0))return false;
+  const interval=snowfallInterval(v);return !!interval&&Number.isFinite(new Date(interval.end).getTime());
+ });
+}
 export function uniqueSnowIntervals(values){
  // Identical retransmissions count once. Conflicting overlaps remain unverified.
+ if(!validSnowIntervalInventory(values))return [];
  const unique=new Map();
  for(const raw of values){
   const interval=snowfallInterval(raw);
@@ -485,7 +494,7 @@ export function quantitativeSnowfallWindows(properties,now=Date.now()){
  // Use the next complete six-hour boundary (00/06/12/18 UTC) for comparable,
  // exact windows across all six resorts, including when the latest bucket has begun.
  const start=Math.ceil(now/(6*SNOW_HOUR))*6*SNOW_HOUR;
- const usable=Number.isFinite(issued)&&issued<=now+5*60000&&now-issued<=12*SNOW_HOUR&&!!divisor&&Array.isArray(snowfall?.values);
+ const usable=Number.isFinite(issued)&&issued<=now+5*60000&&now-issued<=12*SNOW_HOUR&&!!divisor&&validSnowIntervalInventory(snowfall?.values);
  const intervals=usable?uniqueSnowIntervals(snowfall.values):[];
  const sumWindow=(start,end,days)=>{
   let cursor=start,total=0;
@@ -532,7 +541,7 @@ export async function fetchSnowfallGridForecasts(fetchJSON,now=Date.now()){
  const reports=await Promise.all(SNOW_FORECAST_GRIDS.map(async s=>{
   const source='https://api.weather.gov/gridpoints/'+s.office+'/'+s.x+','+s.y;
   const pointSource='https://forecast.weather.gov/MapClick.php?lat='+s.lat+'&lon='+s.lon;
-  try{const feature=await fetchJSON(source),p=feature?.properties;if(!p)throw Error('Grid unavailable');
+  try{const feature=await fetchJSON(source),p=feature?.properties;if(!p||['gridId','gridX','gridY'].some((k,i)=>p[k]!=null&&p[k]!==[s.office,s.x,s.y][i]))throw Error('Grid unavailable');
    return {...s,source,pointSource,gridPointSource:gridForecastPage(feature,s),...quantitativeSnowfallWindows(p,now)};
   }catch{return {...s,source,pointSource,unavailable:true,...quantitativeSnowfallWindows(null,now)}}
  }));

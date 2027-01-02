@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
+import {stormWindows,stormProviderIntervals} from '../worker/storms.js';
 import {quantitativeSnowfallWindows,fetchSnowfallGridForecasts} from '../worker/observations.js';
 const now=Date.parse('2026-12-22T22:35:00Z'),start=Date.parse('2026-12-23T00:00:00Z');
 const values=Array.from({length:28},(_,i)=>({validTime:new Date(start+i*21600000).toISOString()+'/PT6H',value:25.4}));
@@ -91,4 +92,16 @@ test('F03 exact rolling gap and complete cumulative window coverage, with no int
  assert.equal(r.dailyWindows[1].inches,null);assert.equal(r.dailyWindows[1].coverage.windowHours,24);assert.equal(r.dailyWindows[1].coverage.coveredHours,6);
  for(let i=1;i<7;i++){const w=r.windows[i];assert.equal(w.coverage.windowHours,24*(i+1));assert.equal(w.coverage.coveredHours,24);assert.equal(w.coverage.knownInches,4);assert.equal(w.inches,null);}
  assert.equal(r.dailyWindows[6].coverage.coveredHours,0);assert.equal(r.dailyWindows[6].coverage.knownInches,null);
+});
+
+
+test('malformed snowfall inventory cannot be dropped to publish a complete total or archive intervals',async()=>{
+ for(const bad of [{validTime:'not-a-time',value:12},{validTime:values[0].validTime,value:-1},{validTime:values[0].validTime},{validTime:values[0].validTime,value:'10'},null,{validTime:values[0].validTime.replace('PT6H','PT999999999999999H'),value:1}]){
+  const raw={...grid,snowfallAmount:{...grid.snowfallAmount,values:[...values,bad]}};
+  const summary=quantitativeSnowfallWindows(raw,now);
+  assert.equal(summary.stale,true);assert.ok(summary.windows.every(w=>w.inches===null&&w.partialInches===null));
+  assert.deepEqual(stormProviderIntervals(raw),[]);assert.deepEqual(stormWindows(raw,null,now).intervals,[]);
+ }
+ const result=await fetchSnowfallGridForecasts(async url=>({properties:{...grid,...(url.endsWith('37,80')?{gridId:'REV',gridX:36,gridY:80}:{})}}),now);
+ assert.equal(result.reports.find(r=>r.id==='heavenly').unavailable,true);
 });

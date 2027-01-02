@@ -1,6 +1,6 @@
 import {fetchRegionalAvalanche,regionalAvalancheReceipt} from './avalanche-center.js';
 import {mountainWeatherSnapshot,compareMountainWeather} from './mountain-weather-revisions.js';
-import {SNOW_FORECAST_GRIDS,uniqueSnowIntervals} from './observations.js';
+import {SNOW_FORECAST_GRIDS,validSnowIntervalInventory} from './observations.js';
 import {fetchStormBrief,stormSources,stormDiscussion,stormWindows,stormProviderIntervals} from './storms.js';
 import {winterOriginReader} from './nws-winter-bulletin.js';
 import {pointZoneReader} from './nws-point-receipts.js';
@@ -255,6 +255,7 @@ async function forecastArchive(db,brief,read,scheduled=false){
 function gridReadProblem(feature,point,now){
  const p=feature?.properties;
  if(!p||!p.snowfallAmount||!['wmoUnit:mm','wmoUnit:cm','wmoUnit:m','wmoUnit:in'].includes(p.snowfallAmount.uom)||!Array.isArray(p.snowfallAmount.values)||!p.snowfallAmount.values.length)return 'grid-incomplete';
+ if(!validSnowIntervalInventory(p.snowfallAmount.values))return 'grid-intervals-unverified';
  if((p.gridId!=null&&p.gridId!==point.office)||(p.gridX!=null&&p.gridX!==point.x)||(p.gridY!=null&&p.gridY!==point.y))return 'grid-identity-mismatch';
  const issued=Date.parse(p.updateTime);
  if(!Number.isFinite(issued)||issued>now+300000||now-issued>12*3600000)return 'grid-issue-unusable';
@@ -266,12 +267,12 @@ function gridTransportProblem(error){
  return status?'http-'+status:'transport-unavailable';
 }
 function gridRetryable(problem){
- return !/^http-4\d\d$/.test(problem)||problem==='http-408';
+ return problem!=='grid-intervals-unverified'&&(!/^http-4\d\d$/.test(problem)||problem==='http-408');
 }
 function savedGrid(row,r,now){
  try{
   const saved=JSON.parse(row?.payload),p=saved.properties,issue=Date.parse(row.observed);
-  if(!(issue<=now)||Date.parse(p?.updateTime)!==issue||!saved.key?.startsWith([r.office,r.x,r.y].join('/')+'/')||
+  if(!validSnowIntervalInventory(p?.snowfallAmount?.values)||!(issue<=now)||Date.parse(p?.updateTime)!==issue||!saved.key?.startsWith([r.office,r.x,r.y].join('/')+'/')||
      saved.source!=null&&saved.source!==r.source||
      (p.gridId!=null&&p.gridId!==r.office)||(p.gridX!=null&&p.gridX!==r.x)||(p.gridY!=null&&p.gridY!==r.y))return null;
   const forecast=stormWindows(p,null,now);
@@ -299,7 +300,7 @@ function exactRepresentationProblem(raw,point,prior,now){
  if(p.gridId!==point.office||p.gridX!==point.x||p.gridY!==point.y)return 'grid-identity-unverified';
  if(p.elevation?.unitCode!=='wmoUnit:m'||!Number.isFinite(p.elevation.value)||Math.round(p.elevation.value/0.3048)!==prior.prior.gridElevationFt)return 'grid-elevation-mismatch';
  const values=p.snowfallAmount.values;
- if(values.length>128||values.some(v=>{const row=uniqueSnowIntervals([v])[0];return !row||!Number.isFinite(new Date(row.end).getTime())||(v.value!==null&&!(typeof v.value==='number'&&Number.isFinite(v.value)&&v.value>=0))}))return 'grid-intervals-unverified';
+ if(values.length>128||!validSnowIntervalInventory(values))return 'grid-intervals-unverified';
  const intervals=stormProviderIntervals(p);
  if(!intervals.some(w=>Number.isFinite(w.inches)&&w.inches>=0))return 'grid-intervals-unverified';
  if(Date.parse(p.updateTime)===Date.parse(prior.prior.issuedAt)&&JSON.stringify(intervals)!==JSON.stringify(stormProviderIntervals(prior.saved.properties)))return 'same-issue-grid-conflict';

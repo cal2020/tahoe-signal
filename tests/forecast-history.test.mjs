@@ -904,3 +904,20 @@ test('scheduled-only pre-onset receipt can recover the earliest original full an
  assert.deepEqual(original.windows.filter(w=>w.start===at(12)).sort((a,b)=>a.end.localeCompare(b.end)).map(w=>w.inches),[0.2,0.3,0.5,0.6]);
  db.sql.close();
 });
+
+
+test('first malformed quantitative snowfall read stays unverified and cannot replace a dated prior grid or archive current values',async()=>{
+ const db=database(),p=forecastPoints('upper')[0],source='https://api.weather.gov/gridpoints/'+p.office+'/'+p.x+','+p.y;
+ const prior=await fetchForecastBand(db,feed(0,1,[]),'upper',now);
+ assert.equal(prior.reports[0].rawGridArchive?.state,'retained');
+ let calls=0;
+ const result=await fetchForecastBand(db,url=>{
+  const raw=feed(1,2,[])(url);
+  if(url===source){calls++;raw.properties.snowfallAmount.values.push({validTime:'bad',value:1})}
+  return raw;
+ },'upper',now+hour);
+ const current=result.reports[0];
+ assert.equal(calls,1);assert.equal(current.gridRead.state,'unverified');assert.deepEqual(current.gridRead.attempts,['grid-intervals-unverified']);
+ assert.equal(current.unavailable,true);assert.equal(current.stale,true);assert.equal(current.complete24.inches,null);
+ assert.equal(current.priorGrid.issuedAt,at(0));assert.equal(current.rawGridArchive?.state==='retained',false);
+});
