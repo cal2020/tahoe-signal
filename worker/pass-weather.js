@@ -218,7 +218,10 @@ const returnWeatherPoints={
  'lake':[['Emerald Bay',38.9541,-120.1104],['Crystal Bay',39.2269,-120.0022],['Incline Village',39.2510,-119.9729],['Spooner Junction',39.1050,-119.9030],['Washoe Valley',39.2500,-119.7980],['Olympic Valley',39.20212,-120.20086]],
  // Public NDOT roadside references and existing Mt. Rose base forecast point.
  // They establish NWS grid locations, not actual pavement or lodge access.
- 'rose':[['South Reno',39.44975,-119.77658],['SR-431 Bulls Eye',39.33788,-119.86161],['Mt. Rose ski area',39.328,-119.885],['Mt. Rose Highway summit',39.31163,-119.89983]]
+ 'rose':[['South Reno',39.44975,-119.77658],['SR-431 Bulls Eye',39.33788,-119.86161],['Mt. Rose ski area',39.328,-119.885],['Mt. Rose Highway summit',39.31163,-119.89983]],
+ // Source geometry identifies the reference location, not a surveyed highway elevation.
+ 'kingsbury':[['Kingsbury Grade (US-50)',38.967689,-119.936352],['Daggett Pass',38.976522,-119.888738],['SR-207 Kingsbury',38.9608,-119.846901],['Kingsbury Grade (SR-206)',38.928562,-119.839054]],
+ 'approach88':[['Luther Pass',38.7871,-119.9428],['Picketts Junction',38.7794,-119.9191],['Woodfords',38.773676,-119.827173],['SR-88 state line',38.847162,-119.779019],['Minden (US-395)',38.961072,-119.778603]]
 };
 export async function fetchReturnWeather(fetchJSON,group,now=Date.now(),onlyName=null){
  const safe=async url=>{try{return await fetchJSON(url)}catch{return null}};
@@ -261,9 +264,12 @@ const returnSweepTargets=[
  ...highwayPasses.map(p=>({group:'passes',id:p.road,name:p.name})),
  ...Object.entries(returnWeatherPoints).flatMap(([group,rows])=>rows.map(([name])=>({group,id:name,name})))
 ];
-const primaryReturnSweepTargets=returnSweepTargets.filter(t=>!['lake','rose'].includes(t.group));
+const primaryReturnSweepTargets=returnSweepTargets.filter(t=>!['lake','rose','kingsbury','approach88'].includes(t.group));
 const localReturnSweepTargets=returnSweepTargets.filter(t=>t.group==='lake'&&t.id!=='Olympic Valley');
 const roseSweepTargets=returnSweepTargets.filter(t=>t.group==='rose');
+const approachSweepTargets=returnSweepTargets.filter(t=>['kingsbury','approach88'].includes(t.group));
+// Nine previously idle minutes, one source point each; no existing slot is displaced.
+const approachSweepMinutes=[3,6,9,18,21,24,33,36,39];
 const olympicSweepTarget=returnSweepTargets.find(t=>t.group==='lake'&&t.id==='Olympic Valley');
 const returnSweepKey=t=>returnSweepPrefix+t.group+':'+t.id;
 const returnCompareFields=['temperatureF','forecast','wind','precipChance','gustMph','snowLevelFt','daylight','precipAmountIn'];
@@ -324,7 +330,7 @@ function compareReturnWeather(current,prior,now,evidence){
 export async function captureReturnWeatherSweep(db,fetchJSON,now=Date.now(),slot=now){
  const minute=Math.floor(slot/60000);
  if(!Number.isFinite(minute)||!db)return {state:'not-due'};
- const target=minute%3===1?primaryReturnSweepTargets[Math.floor(minute/3)%primaryReturnSweepTargets.length]:minute%12===2?localReturnSweepTargets[Math.floor(minute/12)%localReturnSweepTargets.length]:minute%60===5?olympicSweepTarget:minute%15===0?roseSweepTargets[Math.floor(minute/15)%roseSweepTargets.length]:null;
+ const target=minute%3===1?primaryReturnSweepTargets[Math.floor(minute/3)%primaryReturnSweepTargets.length]:minute%12===2?localReturnSweepTargets[Math.floor(minute/12)%localReturnSweepTargets.length]:minute%60===5?olympicSweepTarget:minute%15===0?roseSweepTargets[Math.floor(minute/15)%roseSweepTargets.length]:approachSweepTargets[approachSweepMinutes.indexOf(((minute%60)+60)%60)]||null;
  if(!target)return {state:'not-due'};
  const checkedAt=new Date(now).toISOString(),key=returnSweepKey(target);
  let row;

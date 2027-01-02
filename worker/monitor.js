@@ -117,6 +117,10 @@ export async function runMonitor(env,fetchRoads,fetchResorts=null,refreshOlder=n
   }
   const approach88Missing=result.approach88Expected===true&&!result.coverage?.approach88;
   if(approach88Missing){result.coverage??={};result.coverage.approach88Missing=true;}
+  const approach88=compareApproach88(result.coverage?.approach88,previous);
+  if(approach88)result.coverage.approach88=approach88;
+  // Replace a failed/missing expected receipt, never reuse prior current directions.
+  if(result.approach88Expected===true||approach88)bulletinSources.__approach88=approach88?{checkedAt:approach88.checkedAt,status:approach88.status,restrictionsVerified:approach88.restrictionsVerified,incidentsVerified:approach88.incidentsVerified,comparison:approach88.comparison,nvTripCheck:approach88.nvTripCheck}:null;
   for(let road of result.roads){
    if(!Object.hasOwn(CORRIDOR_NAMES,road.id))continue;
    const old=oldRoads.get(road.id);
@@ -159,8 +163,6 @@ export async function runMonitor(env,fetchRoads,fetchResorts=null,refreshOlder=n
   if(writes.length)await db.batch(writes);
   const resortSummary=resortResult.status==='fulfilled'&&resortResult.value?await recordResortData(env,resortResult.value,cfg,refreshOlder):{changes:0,failed:resortResult.status==='rejected'?['resort-sources']:[]};
   changes+=resortSummary.changes;
-  const approach88=compareApproach88(result.coverage?.approach88,previous);
-  if(approach88)result.coverage.approach88=approach88;
   const resortUnverified=Object.values(resortSummary.sourceChecks||{}).some(c=>['older-response','historical-or-undated','reused-receipt','shared-receipt','same-issue-dispute'].includes(c.state));
   const partial=failed.length||result.incomplete?.length||resortSummary.failed.length||resortUnverified||approach88Missing||!!(approach88&&(!approach88.restrictionsVerified||!approach88.incidentsVerified));
   await queueSubscriberEvents(env,cfg);
@@ -188,7 +190,7 @@ export async function roadSnapshots(env){
   const nvTripCheck=source?.observed===r.observed&&r.status==='report'?source.nvTripCheck:null;
   return {...r,...(nvTripCheck?{nvTripCheck}:{}),...(Array.isArray(source?.checkpointReceipts)?{checkpointReceipts:source.checkpointReceipts}:{})};
  });
- return {available:true,roads,bulletinSources,...(Object.hasOwn(metadata,'__nevadaClosures')?{nevadaClosures:metadata.__nevadaClosures}:{}),retrievedAt:new Date().toISOString()};
+ return {available:true,roads,bulletinSources,...(Object.hasOwn(metadata,'__nevadaClosures')?{nevadaClosures:metadata.__nevadaClosures}:{}),...(Object.hasOwn(metadata,'__approach88')?{approach88:metadata.__approach88}:{}),retrievedAt:new Date().toISOString()};
 }
 export async function archiveStatus(env,privateAudit=false){
  if(env.BACKGROUND_MONITOR_URL)return (await proxyMonitor(new Request('https://site.internal/api/monitor/status'),env)).json();

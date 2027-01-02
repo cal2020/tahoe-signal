@@ -11061,7 +11061,7 @@ const stormRoutes={
 // The route catalog is a fixed reference network, independent of incident status.
 // Each edge owns its official road, travel direction and evidence corridor.
 // Distances/time weights are schematic only; the user supplies total drive time.
-const stormSummitNames=['Donner Summit','Echo Summit','Mt. Rose Highway summit'];
+const stormSummitNames=['Donner Summit','Echo Summit','Mt. Rose Highway summit','Daggett Pass','Luther Pass'];
 const stormRouteLocations=Object.fromEntries(Object.values(stormRoutes).flatMap(r=>r.names.map((name,i)=>[name,{coords:r.coords[i],group:name==='Donner Summit'||name==='Echo Summit'?'passes':r.groups[0]==='valley'&&stormRoutes.north.names.slice(0,6).includes(name)?'valley':r.pass}])));
 Object.assign(stormRouteLocations,{
  // SR-89 at Olympic Valley: Caltrans checkpoint 3-PLA-89-13.52-S-226, not the resort lodge.
@@ -11076,7 +11076,18 @@ Object.assign(stormRouteLocations,{
  'South Reno':{coords:[39.44975,-119.77658],group:'rose'},
  'SR-431 Bulls Eye':{coords:[39.33788,-119.86161],group:'rose'},
  'Mt. Rose ski area':{coords:[39.328,-119.885],group:'rose'},
- 'Mt. Rose Highway summit':{coords:[39.31163,-119.89983],group:'rose'}
+ 'Mt. Rose Highway summit':{coords:[39.31163,-119.89983],group:'rose'},
+ // Official NDOT route geometry / RWIS reference and Caltrans checkpoint or roadside references.
+ // These are forecast sample locations, not surveyed road heights or point-condition receipts.
+ 'Kingsbury Grade (US-50)':{coords:[38.967689,-119.936352],group:'kingsbury'},
+ 'Daggett Pass':{coords:[38.976522,-119.888738],group:'kingsbury'},
+ 'SR-207 Kingsbury':{coords:[38.9608,-119.846901],group:'kingsbury'},
+ 'Kingsbury Grade (SR-206)':{coords:[38.928562,-119.839054],group:'kingsbury'},
+ 'Luther Pass':{coords:[38.7871,-119.9428],group:'approach88'},
+ 'Picketts Junction':{coords:[38.7794,-119.9191],group:'approach88'},
+ 'Woodfords':{coords:[38.773676,-119.827173],group:'approach88'},
+ 'SR-88 state line':{coords:[38.847162,-119.779019],group:'approach88'},
+ 'Minden (US-395)':{coords:[38.961072,-119.778603],group:'approach88'}
 });
 // [route, scope, forward direction, reverse direction, names, approximate weights]
 const stormRouteCorridors=[
@@ -11090,18 +11101,23 @@ const stormRouteCorridors=[
  ['89','west89','south','north',['Tahoe City','Emerald Bay','South Lake Tahoe'],[35,24]],
  ['50','valley','east','west',['Sacramento','Placerville'],[44]],
  ['50','south','east','west',['Placerville','Kyburz','Echo Summit','Meyers','South Lake Tahoe'],[39,25,12,15]],
- ['50','carson','east','west',['South Lake Tahoe','Spooner Junction','Carson City'],[23,20],'US-50'],
+ ['50','carson','east','west',['South Lake Tahoe','Kingsbury Grade (US-50)','Spooner Junction','Carson City'],[4,19,20],'US-50'],
  ['28','lake28','east','west',['Kings Beach','Crystal Bay'],[5],'SR-28'],
  ['nv','NV-28','east','west',['Crystal Bay','Incline Village'],[9],'SR-28'],
  ['nv','NV-28','south','north',['Incline Village','Spooner Junction'],[22],'SR-28'],
  ['nv','I-580','south','north',['Reno','South Reno','Washoe Valley','Carson City'],[13,13,18],'I-580'],
- ['nv','SR-431','west','east',['South Reno','SR-431 Bulls Eye','Mt. Rose ski area','Mt. Rose Highway summit','Incline Village'],[20,10,7,15],'SR-431']
+ ['nv','SR-431','west','east',['South Reno','SR-431 Bulls Eye','Mt. Rose ski area','Mt. Rose Highway summit','Incline Village'],[20,10,7,15],'SR-431'],
+ // SR-207 terminates at SR-206. No Mottsville Lane, SR-206 or US-395 shortcut is modeled.
+ ['nv','SR-207','east','west',['Kingsbury Grade (US-50)','Daggett Pass','SR-207 Kingsbury','Kingsbury Grade (SR-206)'],[10,14,6],'SR-207'],
+ ['89','luther89','south','north',['Meyers','Luther Pass','Picketts Junction'],[13,8]],
+ ['88','approach88','east','west',['Picketts Junction','Woodfords','SR-88 state line'],[11,13]],
+ ['nv','SR-88','north','south',['SR-88 state line','Minden (US-395)'],[12],'SR-88']
 ];
 // A separate explicit east-shore reference, not a replacement for the
 // user's chosen west-shore route. It retains each state and direction's
 // independent reports and never qualifies as a verified open detour.
 function stormEastShoreReference(origin,destination){
- const forward=['South Lake Tahoe','Spooner Junction','Incline Village','Crystal Bay','Kings Beach','Tahoe City'];
+ const forward=['South Lake Tahoe','Kingsbury Grade (US-50)','Spooner Junction','Incline Village','Crystal Bay','Kings Beach','Tahoe City'];
  if(!((origin===forward[0]&&destination===forward.at(-1))||(destination===forward[0]&&origin===forward.at(-1))))return null;
  const names=origin===forward[0]?forward:[...forward].reverse();
  const edges=stormRouteCorridors.flatMap(([road,scope,out,back,points,weights,nv])=>weights.flatMap((weight,i)=>[
@@ -11143,7 +11159,7 @@ function stormPairRoute(origin,destination){
  const pass=names.includes('Donner Summit')?'80':names.includes('Echo Summit')?'50':null;
  return {route:{pair:true,label:destination,names,coords,fractions,legs,pass,groups:[...new Set(names.map(n=>stormRouteLocations[n].group).filter(g=>g!=='passes'))],passes:names.filter(n=>stormSummitNames.includes(n))},direction:'east'};
 }
-const stormEndpointNames=['Vallejo','Fairfield','Vacaville','Davis','West Sacramento','Sacramento','Roseville','Auburn','Colfax','Truckee','Olympic Valley','Tahoe City','Kings Beach','Crystal Bay','Incline Village','Spooner Junction','Emerald Bay','South Lake Tahoe','Meyers','Kyburz','Placerville','Reno','South Reno','SR-431 Bulls Eye','Mt. Rose ski area','Mt. Rose Highway summit','Washoe Valley','Carson City'];
+const stormEndpointNames=['Vallejo','Fairfield','Vacaville','Davis','West Sacramento','Sacramento','Roseville','Auburn','Colfax','Truckee','Olympic Valley','Tahoe City','Kings Beach','Crystal Bay','Incline Village','Spooner Junction','Emerald Bay','South Lake Tahoe','Meyers','Kyburz','Placerville','Reno','South Reno','SR-431 Bulls Eye','Mt. Rose ski area','Mt. Rose Highway summit','Washoe Valley','Carson City','Kingsbury Grade (US-50)','Daggett Pass','SR-207 Kingsbury','Kingsbury Grade (SR-206)','Luther Pass','Picketts Junction','Woodfords','SR-88 state line','Minden (US-395)'];
 let stormPairMode=false;
 function stormSelection(){
  if(stormPairMode)return stormPairRoute(tsq('#stormOrigin')?.value,tsq('#stormDestination')?.value)||{route:null,direction:'east'};
@@ -11288,7 +11304,7 @@ function stormClosureContext(route,travel,feed,now){
  const fresh=t=>Number.isFinite(Date.parse(t))&&Date.parse(t)<=now+120000&&now-Date.parse(t)<=12*stormMinute;
  const required=new Set([3]);
  if(caLegs.some(l=>l[0]==='80')&&names.some(n=>['Vallejo','Fairfield','Vacaville'].includes(n)))required.add(4);
- if(caLegs.some(l=>l[0]==='88'))required.add(10);
+ if(caLegs.some(l=>l[0]==='88'||l[1]==='luther89'))required.add(10);
  const received=fresh(feed?.retrievedAt)&&Array.isArray(feed?.rows)&&Array.isArray(feed?.districts);
  const districts=[...required].sort((a,b)=>a-b).map(id=>{
   const rows=received?feed.districts.filter(d=>d.district===id):[];
@@ -11589,8 +11605,9 @@ function stormJourneyNotices(report,direction,scope){
 // area, mileage offset, or an ambiguous description by guessing.
 const stormLegAnchors={
  '80':[['Vallejo'],['Fairfield'],['Vacaville'],['Davis'],['West Sacramento'],['Sacramento'],['Roseville'],['Auburn'],['Applegate','Applegate - End of Control'],['Colfax'],['Gold Run','Alta','Baxter','Drum','Drum (Whitmore)','Whitmore','Nyack','Kingvale','Cisco Grove','Rainbow','Yuba Gap','Eagle Lakes'],['Donner Summit'],['DLI (Donner Lake Interchange)','Donner Lake Interchange'],['Truckee'],['Boca','Floriston','Floriston On-ramp'],['Nevada State Line','Nevada Stateline','CA / NV Stateline - Gold Ranch','CA / NV Stateline- Gold Ranch (End of Control)'],['Mogul','Overland Trail - OTL Truck Screens'],['Reno']],
- '50':[['Sacramento'],['Placerville','Placerville East City Limits(Pointview)'],['Camino Heights','Saw Mill Under Crossing','Pollock Pines (Sly Park)','Fresh Pond','Riverton','Riverton (unselect for split control)'],['Sand Flat','Kyburz'],["Fred's Place","Wright's Lake",'Strawberry','Twin Bridges'],['Echo Summit','Echo Summit (Holding only)'],['Chiapa (Holding only)','Meyers'],['South Lake Tahoe'],['Spooner Junction'],['Carson City']],
- '89':[['Truckee','Truckee - West River St'],['Olympic Valley'],['Tahoe City'],['Tahoma ( Co line / Sugar Pine )','Tahoma - Eldo / Placer Co Line'],['Bliss State Park','Bliss Park','D.L. Bliss State Park','D. L. Bliss State Park','D L Bliss State Park','Bliss SP','D.L. Bliss SP','D. L. Bliss SP'],['Emerald Bay','Emerald Bay State Park'],['South Lake Tahoe']],
+ '50':[['Sacramento'],['Placerville','Placerville East City Limits(Pointview)'],['Camino Heights','Saw Mill Under Crossing','Pollock Pines (Sly Park)','Fresh Pond','Riverton','Riverton (unselect for split control)'],['Sand Flat','Kyburz'],["Fred's Place","Wright's Lake",'Strawberry','Twin Bridges'],['Echo Summit','Echo Summit (Holding only)'],['Chiapa (Holding only)','Meyers'],['South Lake Tahoe'],['Kingsbury Grade (US-50)'],['Spooner Junction'],['Carson City']],
+ '89':[['Truckee','Truckee - West River St'],['Olympic Valley'],['Tahoe City'],['Tahoma ( Co line / Sugar Pine )','Tahoma - Eldo / Placer Co Line'],['Bliss State Park','Bliss Park','D.L. Bliss State Park','D. L. Bliss State Park','D L Bliss State Park','Bliss SP','D.L. Bliss SP','D. L. Bliss SP'],['Emerald Bay','Emerald Bay State Park'],['South Lake Tahoe'],['Meyers'],['Luther Pass','ALP/ELD CNTY LINE LUTHER PASS'],['Picketts Junction','Picketts Jct']],
+ '88':[['Silver Lake','Kirkwood'],['Carson Pass','EAST OF CAPLES LAKE - CARSON PASS','RED LAKE CREEK - CARSON PASS'],['Picketts Junction','Picketts Jct'],['Woodfords','East Jct SR-89','East Jct of SR 89'],['SR-88 state line','Nevada State Line','Nevada Stateline']],
  '267':[['Truckee','Truckee - Jct I-80 (aka - Bypass)'],['Truckee Airport Rd','Martis Creek','Northstar Rd'],['Kings Beach','Kings Beach - (Jct. 267/28 - Stewart Way)']],
  '28':[['Tahoe City','Tahoe City (SR28/89 Jct)'],['Lardin Way (Dollar Hill)'],['Kings Beach'],['Nevada Stateline','Nevada State Line','Crystal Bay']]
 };
@@ -11782,7 +11799,9 @@ function stormUnscopedCheckpointNotice(points){
 // named stretches remain bounds, not a guessed coordinate.
 const stormNvAnchorOrder={
  'SR-28':[['US-50','Spooner Junction'],['Secret Harbor Chain Up Area'],['Memorial Point Scenic Overlook'],['SR-431 (Mt. Rose Hwy)'],['Crystal Bay, Nevada','Crystal Bay']],
- 'US-50':[['California border','South Lake Tahoe'],['Glenbrook, Nevada','Glenbrook Creek','Glenbrook'],['SR-28','Spooner Junction'],['Carson City line'],['Mile Marker CC-1'],['Mile Marker CC-6'],['US-395']]
+ 'US-50':[['California border','South Lake Tahoe'],['Glenbrook, Nevada','Glenbrook Creek','Glenbrook'],['SR-28','Spooner Junction'],['Carson City line'],['Mile Marker CC-1'],['Mile Marker CC-6'],['US-395']],
+ 'SR-207':[['US-50','Kingsbury Grade (US-50)'],['Dagget Pass Chain-Up Area'],['Mile Marker DO-7'],['SR-206','Kingsbury Grade (SR-206)']],
+ 'SR-88':[['California border','SR-88 state line'],['US-395','Minden (US-395)']]
 };
 function stormNvBounds(road,name){
  const key=String(name||'').trim().toLowerCase(),anchors=stormNvAnchorOrder[road];
@@ -11791,6 +11810,10 @@ function stormNvBounds(road,name){
  // overlapping provider ranges uncertain, without assigning a precise stop.
  if(road==='SR-28'&&key==='incline village')return [2,4];
  if(road==='US-50'&&key==='carson city')return [3,6];
+ // Kingsbury junction lies within the California border–Glenbrook listing;
+ // the pass and RWIS are not the same point as a chain-up area's named boundary.
+ if(road==='US-50'&&key==='kingsbury grade (us-50)')return [0,1];
+ if(road==='SR-207'&&['daggett pass','sr-207 kingsbury'].includes(key))return null;
  const n=anchors.findIndex(a=>a.some(v=>v.toLowerCase()===key));
  return n<0?null:[n,n];
 }
@@ -11821,8 +11844,8 @@ function stormNvEarlierEvents(group,failed){
 function stormNvEarlierLabel(i){
  return (i.fullClosure?'Earlier closure listing':i.passageUnverified?'Earlier possible blockage':'Earlier traffic listing')+' · '+stormJourneyDirection[stormJourneyDirectionCode(i.direction)]+' · '+(i.location||'Location unverified')+' · '+(i.observedAt?dateTime(i.observedAt):'Update time unknown')+(i.vehicleScopeConflict?' · vehicle/lane scope disputed':i.laneConflict?' · lane scope disputed':'')+' · Current impact unknown';
 }
-function stormNevadaLeg(leg,direction){
- const meta=leg[4],road=meta.nv,dir=direction==='east'?leg[2]:leg[3],feed=supplementalState.nevada,g=feed?.data?.groups?.find(x=>x.route===road),failed=!stormTripConnectionReady()||feed?.failed||!mapFresh(feed?.data?.retrievedAt,30);
+function stormNevadaLeg(leg,direction,summaryOnly=false){
+ const meta=leg[4],road=meta.nv,dir=direction==='east'?leg[2]:leg[3],feed=supplementalState.nevada,g=road==='SR-88'?feed?.data?.approach88:feed?.data?.groups?.find(x=>x.route===road),failed=!stormTripConnectionReady()||feed?.failed||!mapFresh(feed?.data?.retrievedAt,30);
  const matches=r=>['unknown','both',dir].includes(stormJourneyDirectionCode(r.direction));
  // A missing condition list does not invalidate separately timed traffic events or signs.
  const select=(items,location,isRange=false)=>(items||[]).filter(matches).map(r=>({...r,legScope:stormNvTripScope(meta,r[location],isRange)})).filter(r=>r.legScope!=='outside');
@@ -11843,8 +11866,9 @@ function stormNevadaLeg(leg,direction){
  const unverifiedHold=events.some(i=>i.legScope==='unknown'&&(i.fullClosure||i.passageUnverified))||rows.some(r=>r.legScope==='unknown'&&!segmentsFailed&&(nvSegmentCurrent(r)&&nvClosed(r.status)||nvConstraint(r)==='Observe closure'));
  const unverifiedChain=rows.some(r=>r.legScope==='unknown'&&!segmentsFailed&&(nvSegmentCurrent(r)&&nvChains(r.status)||nvConstraint(r)==='Follow chain rules'));
  const locationNote=r=>r.legScope==='unknown'?'Location relative to leg unverified · ':'';
+ if(summaryOnly)return [nvDisplay(road)+': '+headline.label,unverifiedHold?'Possible blockage · location unverified':unverifiedChain?'Possible chain controls · location unverified':scopeUnknown?'Some locations unverified for this leg':'','Passage unverified'].filter(Boolean).join(' · ');
  const summary=[headline.label,unverifiedHold?'Possible blockage · location unverified':unverifiedChain?'Possible chain controls · location unverified':scopeUnknown?'Some locations unverified for this leg':'',older,priorBlock?locationNote(priorBlock)+stormNvEarlierLabel(priorBlock):'','Passage unverified'].filter(Boolean).join(' · ');
- return '<details class="storm-trip-row" data-refresh-anchor="'+esc('journey-nv-'+road+'-'+from+'-'+to)+'"><summary><strong>'+esc((leg[0]!=='nv'?road+' · Nevada evidence':nvDisplay(road))+' · '+from+' → '+to)+'</strong> · '+esc(stormJourneyDirection[dir])+'<small style="display:block">'+esc(summary)+'</small></summary><p class="more">Official corridor listings; known non-overlapping SR-28 and US-50 stretches are excluded. Unresolved locations and other corridors are context only, not verified closure extents. Unknown direction is not an assertion about both directions. Roadside signs show their posting direction, not necessarily the direction of the restriction.</p>'+
+ return '<details class="storm-trip-row" data-refresh-anchor="'+esc('journey-nv-'+road+'-'+from+'-'+to)+'"><summary><strong>'+esc((leg[0]!=='nv'?road+' · Nevada evidence':nvDisplay(road))+' · '+from+' → '+to)+'</strong> · '+esc(stormJourneyDirection[dir])+'<small style="display:block">'+esc(summary)+'</small></summary><p class="more">Official corridor listings; proven non-overlapping stretches are excluded. Unresolved locations and other corridors are context only, not verified closure extents. Unknown direction is not an assertion about both directions. Roadside signs show their posting direction, not necessarily the direction of the restriction.</p>'+
  nvMissingStretchDetails(g?{...g,missingStretches:(g.missingStretches||[]).filter(name=>stormNvTripScope(meta,name,true)!=='outside')}:g)+(rows.length?rows.map(r=>'<p>'+esc(locationNote(r)+stormJourneyDirection[stormJourneyDirectionCode(r.direction)]+' · '+r.segment+' · '+nvRowText(r,segmentsFailed)+' · '+nvRowTime(r))+'</p>').join(''):'<p>No verified segment listing.</p>')+
  events.map(i=>'<p>'+esc(locationNote(i)+(i.fullClosure?'Closure notice':i.vehicleOnly?'Vehicle restriction':'Incident notice')+' · '+stormJourneyDirection[stormJourneyDirectionCode(i.direction)]+' · '+i.location+' · '+(i.lanes||'')+' · '+dateTime(i.observedAt)+(i.vehicleScopeConflict?' · Conflicting vehicle/lane reports; treat more restrictive listing as constraint.':i.laneConflict?' · Lane reports differ.':''))+'</p>').join('')+
  plans.map(i=>'<p>'+esc(locationNote(i)+nvPlanLabel(i))+'</p>').join('')+unverifiedPlans.map(i=>'<p>'+esc(locationNote(i)+nvPlanLabel(i,true))+'</p>').join('')+(!nvIncidentCoverage(scoped,failed).complete?'<p>Incident coverage incomplete.</p>':'')+
@@ -11899,7 +11923,9 @@ function stormJourneyHeadline(route,dir){
  const uncertain=[stormUnscopedCheckpointNotice(legs.flatMap(e=>e.unscoped)),...new Set(legs.map(stormLegPossibleScope).filter(Boolean))].filter(Boolean).join(' · ');
  const notice=block?'Closure / hold notice':levels.length?levels.join(' / ')+' reported':'';
  const truck=legs.some(e=>e.checked.some(p=>stormCaTruckCodes.includes(checkpointCode(p.status)))||e.current&&e.notices.some(n=>stormCaBulletinVehicleCode(n.text)==='CA-TRUCK-NOTICE'));
- return ([notice,truck?'Truck-specific notice · passenger controls separate':'',uncertain,legs.some(e=>e.mapOnly.length)?'QuickMap listing · dispatch unconfirmed':''].filter(Boolean).join(' · ')||(legs.some(e=>e.current&&e.notices.length||e.dispatchFresh&&e.tickets.length)?'Notices listed':'Passage unverified'))+(gap?' · Coverage incomplete':'');
+ const nvLegs=route.legs.filter(l=>l[4]?.nv);if(route.nv&&!nvLegs.length)nvLegs.push([...route.legs.at(-1).slice(0,4),{nv:route.nv,from:route.names.at(-2),to:route.names.at(-1)}]);
+ const nvSummary=nvLegs.map(l=>stormNevadaLeg(l,dir,true)).join(' · ');
+ return ([notice,truck?'Truck-specific notice · passenger controls separate':'',uncertain,legs.some(e=>e.mapOnly.length)?'QuickMap listing · dispatch unconfirmed':'',nvSummary].filter(Boolean).join(' · ')||(legs.some(e=>e.current&&e.notices.length||e.dispatchFresh&&e.tickets.length)?'Notices listed':'Passage unverified'))+(gap?' · Coverage incomplete':'');
 }
 function stormEastShoreComparison(route,direction){
  if(!route?.pair)return '';
@@ -12071,6 +12097,15 @@ function stormTripDrawRadar(){
   stormTripState.play=setInterval(()=>{if(!canvas.isConnected||Date.now()-radar.at>12*stormMinute||Number(slider.value)>=120){clearInterval(stormTripState.play);stormTripState.play=null;play.textContent='Play';return}slider.value=Number(slider.value)+5;draw()},550);
  });
 }
+// Nevada SR-88 is a supplemental approach receipt, not a subscription road.
+// Require a fresh, compared archive observation with independent restriction and incident coverage.
+function stormApproach88Roads(roads,approach){
+ if(!Array.isArray(roads))return [];
+ const base=roads.filter(r=>r?.road!=='nv:SR-88');
+ if(base.length!==roads.length)return base; // unexpected duplicate or synthetic input: withhold this route
+ if(!approach||approach.restrictionsVerified!==true||approach.incidentsVerified!==true||!['unchanged','changed'].includes(approach.comparison))return base;
+ return [...base,{road:'nv:SR-88',status:approach.status,observed:approach.checkedAt,nvTripCheck:approach.nvTripCheck}];
+}
 function stormRoadsVerified(route,travel,roads,now){
  if(!route?.legs?.length||!Array.isArray(roads)||!['east','west'].includes(travel))return false;
  // Forecast improvements require current evidence for every actual leg.
@@ -12128,7 +12163,7 @@ async function stormTripCheck(watching=false){
   const best=stormRank(results.filter(r=>r.departure>=now+15*stormMinute&&stormWindowEligible(r,horizon)))[0],status=tsq('#stormTripWatchStatus');
   if(watching&&hadRadar)stormTripRadarLoad();
   if(watching&&status){
-   const roads=Array.isArray(roadCheck?.roads)?roadCheck.roads.map(r=>({...r,bulletin:roadCheck.bulletinSources?.[r.road]})):[];
+   const roads=stormApproach88Roads(Array.isArray(roadCheck?.roads)?roadCheck.roads.map(r=>({...r,bulletin:roadCheck.bulletinSources?.[r.road]})):[],roadCheck?.approach88);
    if(!stormRoadsVerified(route,direction,roads,now)){
     status.textContent='Watching · Road restrictions or missing coverage prevent a departure alert.';
     return;
@@ -12507,7 +12542,7 @@ function westPassTimedConstraints(route,result){
  for(const leg of route.legs){
   const meta=leg[4],start=times.get(meta.from)-15*stormMinute,end=times.get(meta.to)+15*stormMinute;
   if(leg[0]==='nv'||meta.nv){
-   const road=meta.nv,feed=supplementalState.nevada,g=feed?.data?.groups?.find(x=>x.route===road),failed=feed?.failed||!mapFresh(feed?.data?.retrievedAt,30);
+   const road=meta.nv,feed=supplementalState.nevada,g=road==='SR-88'?feed?.data?.approach88:feed?.data?.groups?.find(x=>x.route===road),failed=feed?.failed||!mapFresh(feed?.data?.retrievedAt,30);
    const summary=tripRoadGate([road]);
    const matches=i=>['unknown','both',leg[2]].includes(stormJourneyDirectionCode(i.direction))&&stormNvTripScope(meta,i.location)!=='outside';
    const plans=[...nvPlannedEvents(g,failed),...nvUnverifiedPlans(g,failed)].filter(matches).filter(i=>Date.parse(i.starts)<end&&(!i.ends||Date.parse(i.ends)>start));
@@ -12535,7 +12570,7 @@ function westPassComparisonMarkup(now){
  const opts=Object.keys(westPassRoutes).map(n=>'<option'+(n===passTripComparison.origin?' selected':'')+'>'+esc(n)+'</option>').join('');
  const hours=Array.from({length:48},(_,i)=>floor+i*3600000).map(t=>'<option value="'+t+'"'+(t===departure?' selected':'')+'>'+esc(t===floor?'Now · '+dateTime(now):dateTime(t))+'</option>').join('');
  const points=westPassPoints(now);
- return '<article style="grid-column:1/-1" data-refresh-anchor="west-pass-complete"><h3>Compare complete westbound trips to Vallejo</h3><p>Same origin and departure, separate travel estimates. Fixed reference highways only; no closure detours or automatic recommendations.</p><label>Starting point<select data-pass-trip-origin>'+opts+'</select></label><label>Departure<select data-pass-trip-departure>'+(expired?'<option value="" selected disabled>Previous hour ended · select again</option>':'')+hours+'</select></label><div class="trip-grid">'+['80','50'].map(road=>{
+ return '<article style="grid-column:1/-1" data-refresh-anchor="west-pass-complete"><h3>Compare complete westbound trips to Vallejo</h3><p>Same origin and departure, separate travel estimates. Fixed reference highways only; no closure detours or automatic recommendations. Kingsbury Grade ends at SR-206 in this planner; the SR-88 approach ends at US-395 in Minden. Local roads and US-395 beyond Minden are not modeled.</p><label>Starting point<select data-pass-trip-origin>'+opts+'</select></label><label>Departure<select data-pass-trip-departure>'+(expired?'<option value="" selected disabled>Previous hour ended · select again</option>':'')+hours+'</select></label><div class="trip-grid">'+['80','50'].map(road=>{
   const route=westPassReference(passTripComparison.origin,road),minutes=Number(passTripComparison.minutes[road]);
   if(!route)return '<section>Reference route unavailable</section>';
   const result=stormTripConnectionReady()&&!expired&&departureLeads.includes(minutes)?stormRouteScreen(route,points,actual,minutes,'east',now):null;

@@ -135,7 +135,7 @@ const sweepFeed=({gust=32,failed=false,missingGrid=false,issue=sweepAt,gridIssue
  if(missingGrid)throw Error('grid unavailable');
  return {properties:{updateTime:new Date(gridIssue).toISOString(),windGust:{uom:'wmoUnit:km_h-1',values:[{validTime,value:gust}]},snowLevel:{uom:'wmoUnit:m',values:[{validTime,value:1300}]},quantitativePrecipitation:{uom:'wmoUnit:mm',values:Array.from({length:5},(_,i)=>({validTime:new Date(sweepLater+i*hour).toISOString()+'/PT1H',value:qpf}))}}};
 };
-test('unattended return weather rotates both passes and all 18 city points plus six local and four Mt. Rose points in 60 minutes with bounded requests',async()=>{
+test('unattended return weather rotates both passes and all 18 city points, six local, four Mt. Rose and nine approach points in 60 minutes with bounded requests',async()=>{
  const db=database(),seen=new Set();
  for(let i=0;i<60;i++){
   let calls=0;const at=sweepAt+i*60000,feed=sweepFeed();
@@ -144,8 +144,8 @@ test('unattended return weather rotates both passes and all 18 city points plus 
   assert.equal(r.state,'reported');assert.ok(calls<=7);
   seen.add(r.group+'/'+r.id);
  }
- assert.equal(seen.size,30);
- for(const [group,n] of [['passes',2],['80',7],['50',5],['valley',6],['lake',6],['rose',4]]){
+ assert.equal(seen.size,39);
+ for(const [group,n] of [['passes',2],['80',7],['50',5],['valley',6],['lake',6],['rose',4],['kingsbury',4],['approach88',5]]){
   const rows=await latestReturnWeatherSweep(db,group,sweepAt+60*60000);
   assert.equal(rows.length,n);assert.ok(rows.every(r=>r.state==='reported'&&r.hours===5&&r.gustHours===5&&r.snowLevelHours===5));
  }
