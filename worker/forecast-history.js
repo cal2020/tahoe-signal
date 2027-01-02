@@ -347,7 +347,10 @@ async function forecastReadPoints(db,fetchJSON,now,points,discussions,fetchText=
   }
   gridReceipts.set(url,{state:chosen.problem?'unverified':'direct',attempts,problem:chosen.problem,
    ...(representationAttempts.length?{representationAttempts,selectedRepresentation:chosen.representation||'default'}:{})});
-  return chosen.raw;
+  // An unverified grid has no authority to populate any current forecast.
+  // The receipt retains the reason and the last verified grid is recovered
+  // separately as dated context, never as a current observation.
+  return chosen.problem?null:chosen.raw;
  }
  const read=(url,refresh=false)=>{
   // Only the exact active warning query may use a second shared fresh read.
