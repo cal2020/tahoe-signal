@@ -124,7 +124,7 @@ test('resort approach rows keep California and Nevada routes distinct and preser
   assert.equal((heavenly.match(/<li>/g)||[]).length,3);
   assert.match(heavenly,/data-road="50">US-50 · CA<\/button><div class="wx-access-text">[^<]*Traffic held at[^<]*Echo Summit/);
   assert.match(heavenly,/data-resort-nv-route="US-50">US-50 · NV<\/button><div class="wx-access-text">[^<]*511 sign:[^<]*REQUIRED ON US-50[^<]*Current restriction coverage incomplete/);
-  assert.match(heavenly,/data-resort-nv-route="SR-207">NV-207<\/button><div class="wx-access-text">[^<]*Unknown[^<]*Current restriction coverage incomplete/);
+  assert.match(heavenly,/data-resort-nv-route="SR-207">NV-207<\/button><div class="wx-access-text">[^<]*Current segment status unknown[^<]*Current restriction coverage incomplete/);
   const kirkwood=access(mode,'kirkwood');
   assert.equal((kirkwood.match(/<li>/g)||[]).length,2);
   assert.match(kirkwood,/data-road="88">SR-88 · CA<\/button><div class="wx-access-text">[^<]*Closed at[^<]*Carson Spur/);

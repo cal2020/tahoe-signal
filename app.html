@@ -730,6 +730,10 @@ html{scroll-padding-top:145px}
 #roadScopeGrid .scope-chip.partial-coverage{border-style:dashed;border-width:2px}
 #roadScopeGrid .scope-chip.partial-coverage small{font-weight:650}
 #roadScopeGrid .scope-chip.closure span,#roadScopeGrid .scope-chip.hold span{font-weight:650}
+#roadScopeGrid .scope-chip .nv-summary-primary{font-weight:700;line-height:1.35}
+#roadScopeGrid .scope-chip .nv-summary-fact{display:block;border-top:1px solid #ded9cc;padding-top:6px;font-weight:500;line-height:1.42;color:#354b40}
+#roadScopeGrid .scope-chip .nv-summary-source{font-size:.8125rem;color:#506459}
+
 @media(max-width:540px){#stormJourneys{grid-template-columns:minmax(0,1fr)}#stormJourneys button{min-height:70px}}
 
 #view-plan .storm-fields label,#view-plan .trip-inputs label{font-size:.92rem;font-weight:650;line-height:1.4}
@@ -2371,17 +2375,72 @@ function nvDisplayLabel(group,failed){
  const prior=(group.incidents||[]).filter(i=>!mapFresh(i.observedAt,30)&&mapFresh(i.observedAt,1440)&&i.location&&i.lanes&&(!i.ends||Date.parse(i.ends)>Date.now()));
  return label+prior.map(i=>' · Earlier incident · '+dateTime(i.observedAt)+' · '+i.direction+' · '+i.location+' · '+i.lanes+' · unverified').join('');
 }
-// The road overview is a signpost to the complete route report. The current
-// constraint, exact current sign, past listed notice clocks and gap counts
-// remain visible. Previous traffic narratives belong in the selected route;
-// preserve a warning if any earlier potentially full blockage remains unknown.
+// Summaries keep current constraints, sign evidence and older listings in
+// distinct rows. Counts refer to segment records, never snowfall-style
+// accumulation or a claim that every segment of a road is restricted.
+function nvScopeSummary(group,failed){
+ const h=nvHeadline(group,failed),sign=nvSignNotice(group,failed),listed=nvListedHeadline(group,failed);
+ let headline=h.tone==='unavailable'?'Current segment status unknown':h.label;
+ // A provider may repeat the same location on either side of a pipe.
+ // Suppress only exact duplicate location components in this summary;
+ // the detailed source text below the jump remains unchanged.
+ for(const i of [...(group?.incidents||[]),...(group?.previousIncidents||[])]){
+  const location=i.location||'',parts=location.split(' | '),unique=[...new Set(parts)].join(' | ');
+  if(location&&unique!==location)headline=headline.replace(location,unique);
+ }
+ const facts=[],rows=group?.segments||[];
+ const plural=(n,word)=>n+' '+word+(n===1?'':'s');
+ const counts=items=>{
+  const tally={closure:0,chain:0,alternative:0,advisory:0};
+  for(const r of items){
+   const values=[r.status,...(r.secondary||[])].filter(Boolean);
+   if(values.some(nvClosed))tally.closure++;
+   else if(values.some(v=>nvChains(v)&&!/chains? or snow tires/i.test(v)))tally.chain++;
+   else if(values.some(v=>/chains? or snow tires/i.test(v)))tally.alternative++;
+   else tally.advisory++;
+  }
+  return [tally.closure&&plural(tally.closure,'closure notice'),tally.chain&&plural(tally.chain,'chain notice'),tally.alternative&&plural(tally.alternative,'chain or snow-tire notice'),tally.advisory&&plural(tally.advisory,'other advisory')].filter(Boolean).join(' · ');
+ };
+ const clock=items=>{
+  const times=items.map(r=>Date.parse(r.observedAt)).filter(t=>Number.isFinite(t)&&t<=Date.now()).sort((a,b)=>a-b);
+  if(!times.length)return 'source time unknown';
+  return times[0]===times.at(-1)?dateTime(times[0]):dateTime(times[0])+' – '+dateTime(times.at(-1));
+ };
+ if(sign)facts.push(sign.label+(sign.possibleBlockage?' · passage unverified':''));
+ const recent=nvRecentNotices(group,failed);
+ if(recent.length)facts.push(plural(recent.length,'recent restriction report')+' · latest '+dateTime(recent[0].observedAt));
+ const currentEvents=nvActiveEvents(group,failed).sort((a,b)=>Date.parse(b.observedAt)-Date.parse(a.observedAt));
+ if(currentEvents.length)facts.push(plural(currentEvents.length,'current traffic listing')+' · latest '+dateTime(currentEvents[0].observedAt));
+ if(listed)facts.push('511 lists '+counts(listed.rows)+' · Not recently confirmed · '+clock(listed.rows));
+ const listedSet=new Set(listed?.rows||[]);
+ const older=rows.filter(r=>!listedSet.has(r)&&!nvUnknown(r)&&(failed||group?.unavailable||nvStale(r)||r.missingFromLatest||r.scopeConflict||r.sourceConflict||r.supersededBy)&&[r.status,...(r.secondary||[])].some(t=>t&&!/^(?:dry|clear|normal|no restrictions?|no traffic restrictions(?: are reported)?\.?)$/i.test(t)));
+ if(older.length)facts.push('Earlier or disputed reports: '+counts(older)+' · current status unverified · '+clock(older));
+ const no=rows.filter(nvUnknown).length,retained=rows.filter(r=>r.missingFromLatest).length;
+ if(no||retained||group?.missingStretches?.length)facts.push([no&&plural(no,'segment')+' with no report',retained&&plural(retained,'earlier report')+' no longer listed',group?.missingStretches?.length&&plural(group.missingStretches.length,'unmatched stretch')].filter(Boolean).join(' · ')+' · current status unknown');
+ // Keep a source-dated earlier blockage conspicuous, without repeating
+ // its lane narrative or every ordinary incident in the overview.
+ const previous=new Map();
+ const active=new Set(nvActiveEvents(group,failed).map(i=>i.id));
+ for(const i of [...(group?.incidents||[]),...(group?.previousIncidents||[])]){
+  if(active.has(i.id)||i.scheduled||i.scheduledStart||!mapFresh(i.observedAt,1440)||Date.parse(i.observedAt)>Date.now()||!i.location||!i.lanes||i.ends&&Date.parse(i.ends)<=Date.now())continue;
+  if(!previous.has(i.id))previous.set(i.id,i);
+ }
+ const prior=[...previous.values()];
+ const blockage=prior.find(i=>i.fullClosure||i.passageUnverified||/all lanes (?:blocked|closed)|closed to all traffic/i.test(i.lanes));
+ if(blockage)facts.push('Earlier possible blockage · '+[blockage.direction,blockage.location,dateTime(blockage.observedAt)].filter(Boolean).join(' · ')+' · current effect unknown'+(prior.length>1?' · '+plural(prior.length-1,'other earlier traffic listing')+' in full report':''));
+ else if(prior.length)facts.push(plural(prior.length,'earlier traffic listing')+' · current effect unknown · see full report');
+ const traffic=group?.incidentsAt===undefined?null:nvIncidentCoverage(group,failed);
+ if(traffic&&!traffic.available)facts.push('Traffic list unverified');
+ else if(traffic?.unverified>prior.length)facts.push(plural(traffic.unverified,'traffic listing')+' unverified');
+ if(failed||group?.unavailable)facts.push('Current segment feed unavailable');
+ const possible=sign?.possibleBlockage;
+ const primary=possible&&h.tone!=='closure'?(sign.scopeUnverified?'Possible closure sign · geographic scope unverified':'Possible closure sign · passage unverified')+' · '+headline:headline;
+ const priority=h.tone==='closure'?0:h.passageUnverified||possible?1:h.plannedBlockage||blockage||listed?.rows.some(r=>[r.status,...(r.secondary||[])].some(nvClosed))||older.some(r=>[r.status,...(r.secondary||[])].some(nvClosed))?2:h.tone==='chains'?3:listed||recent.length||sign?4:h.tone==='advisory'?5:6;
+ return {headline:primary,facts,priority};
+}
 function nvScopeLabel(group,failed){
- const label=nvCurrentLabel(group,failed)+nvTrafficCaution(group,failed);
- if(failed||!mapFresh(group?.incidentsAt,15))return label;
- const older=(group.incidents||[]).filter(i=>!mapFresh(i.observedAt,30)&&mapFresh(i.observedAt,1440)&&i.location&&i.lanes&&(!i.ends||Date.parse(i.ends)>Date.now()));
- const blockage=older.find(i=>i.fullClosure||i.passageUnverified||/all lanes (?:blocked|closed)|closed to all traffic/i.test(i.lanes));
- if(blockage)return label+'\nEarlier possible blockage · '+[blockage.direction,blockage.location,dateTime(blockage.observedAt)].filter(Boolean).join(' · ')+' · current effect unknown'+(older.length>1?' · '+(older.length-1)+' other earlier traffic listing'+(older.length===2?'':'s')+' in full report':'');
- return label+(older.length?'\n'+older.length+' earlier traffic listing'+(older.length===1?'':'s')+' · current effect unknown · see full report':'');
+ const summary=nvScopeSummary(group,failed);
+ return [summary.headline,...summary.facts].join('\n');
 }
 // On cards with dated 511 notices the coverage line already accounts for older segments.
 function nvListingHeadline(group,failed){
@@ -2434,11 +2493,15 @@ function renderRoadScope(){
  const priority={closure:0,hold:1,chains:2,advisory:3,unavailable:4,loading:4,report:5,clear:6};
  const ca=focusRoadOrder(state.roads.map(roadDisplay)).filter(r=>state.roadFilter==='all'||(state.roadFilter==='saved'?state.rules.some(w=>w.road===r.id):['closure','hold','chains','advisory','loading','unavailable','report'].includes(r.status))).sort((a,b)=>(priority[restrictionTone(a)]??7)-(priority[restrictionTone(b)]??7));
  const california=ca.map(r=>chip(info[r.id].label+' · CA',roadStatusLabel(r),freshness(r.fetchedAt),restrictionTone(r),'data-road="'+r.id+'"',!!(r.controlGap||r.unverified||r.bulletinMissing))).join('');
+ const failed=nv.failed||!mapFresh(nv.data?.retrievedAt,30);
  const nevada=[...Object.keys(nvCorridors),'SR-88'].map(route=>{
-  const g=route==='SR-88'?nv.data?.approach88:groups.find(g=>g.route===route),h=nvForegroundHeadline(g,nv.failed||!mapFresh(nv.data?.retrievedAt,30));
-  if(state.roadFilter==='saved'&&!nvWatches.has(route)||state.roadFilter==='restrictions'&&!h.attention)return '';
-  return chip(nvDisplay(route),!nv.data&&!nv.failed?'Checking…':nvScopeLabel(g,nv.failed||!mapFresh(nv.data?.retrievedAt,30)),(route==='SR-88'?'Kirkwood approach · CA border to US-395 (additional)':nvCorridors[route])+(nv.data?.retrievedAt?' · checked '+dateTime(nv.data.retrievedAt):''),(nvListedHeadline(g,nv.failed||!mapFresh(nv.data?.retrievedAt,30))&&h.tone==='unavailable'?'listed':h.tone),'data-nv-detail="'+route+'"');
- }).join('');
+  const g=route==='SR-88'?nv.data?.approach88:groups.find(g=>g.route===route),h=nvForegroundHeadline(g,failed);
+  if(state.roadFilter==='saved'&&!nvWatches.has(route)||state.roadFilter==='restrictions'&&!h.attention)return null;
+  const summary=!nv.data&&!nv.failed?{headline:'Checking…',facts:[],priority:6}:nvScopeSummary(g,failed);
+  const subtitle=(route==='SR-88'?'Kirkwood approach · CA border to US-395 (additional)':nvCorridors[route])+(nv.data?.retrievedAt?' · checked '+dateTime(nv.data.retrievedAt):'');
+  const tone=nvListedHeadline(g,failed)&&h.tone==='unavailable'?'listed':h.tone;
+  return {priority:summary.priority,markup:'<button type="button" class="scope-chip '+tone+'" data-nv-detail="'+route+'"><b>'+esc(nvDisplay(route))+'</b><span class="nv-summary-primary">'+esc(summary.headline)+'</span>'+summary.facts.map(f=>'<small class="nv-summary-fact">'+esc(f)+'</small>').join('')+'<small class="nv-summary-source">'+esc(subtitle)+'</small><small class="scope-open">Full directional report</small></button>'};
+ }).filter(Boolean).sort((a,b)=>a.priority-b.priority).map(r=>r.markup).join('');
  replaceLiveMarkup(panel,(california?'<h2 class="road-scope-heading">California</h2>'+california:'')+(nevada?'<h2 class="road-scope-heading">Nevada</h2>'+nevada:'')||'<p>No corridors match this filter.</p>');const codes=Object.keys(shortChainRequirement).filter(code=>ca.some(r=>new RegExp('\\b'+code+'\\b').test(roadStatusLabel(r))));
  const guide=codes.map(code=>code+' · '+shortChainRequirement[code]).join(' | ');
  replaceLiveMarkup(tsq('#chainRequirementGuide'),guide?'<details id="roadScopeChainGuide"><summary>'+esc(guide)+'</summary>'+chainHelp(codes.join(' '))+'</details>':'');
