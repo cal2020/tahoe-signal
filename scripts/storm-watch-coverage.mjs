@@ -28,6 +28,50 @@ function reportState(rows,id,checkedAt,maxAge){
 // This is the complete six-area / 18-target archive receipt check, not a
 // numerical agreement check with every official agency/station. Never print
 // the private archive, report bodies or URLs supplied by an upstream payload.
+// Keep the already-recorded schedule's source receipts separate from the
+// public endpoint's later foreground read. These clocks and listing states
+// diagnose missing coverage; they are not evidence of an open road.
+function scheduledChpReceipt(c,run,receiptFresh,now){
+ const roster=['TKCC','SACC','GGCC','STCC'];
+ const at=date(c?.retrievedAt),finished=date(run?.finished);
+ const current=receiptFresh&&fresh(finished,now,600000)&&fresh(at,Date.parse(finished),600000);
+ const reason=v=>{
+  if(typeof v!=='string')return null;
+  if(/^CHP HTTP [45]\d\d$/.test(v))return 'http-status';
+  if(/^Stale (Age|Date|Last-Modified) header$/.test(v)||v==='Stale or invalid CHP response time')return 'response-clock';
+  if(/^Invalid (Age|Date|Last-Modified) header$/.test(v)||v==='Missing response time headers')return 'response-clock';
+  const reasons={
+   'Unrecognized CHP list':'unrecognized-listing','No verifiable CHP rows':'unverified-listing',
+   'Some CHP rows could not be verified':'partial-listing','Some dispatch rows could not be verified':'partial-listing',
+   'No verified scoped XML dispatch centers':'unverified-roster','Unrecognized dispatch XML':'unrecognized-listing',
+   'Oversize dispatch XML':'oversize-listing','Oversize QuickMap response':'oversize-listing',
+   'Official dispatch access refused; mobile not requested':'dispatch-access-refused',
+   'CHP request failed':'request-failed','Fresh mobile and dispatch listings differ; unmatched incidents retained':'listing-conflict',
+   'Conflicting duplicate CHP ticket records; affected status withheld':'duplicate-ticket-conflict',
+   'Additional scoped QuickMap listing not verified by dispatch':'map-only-listing',
+   'Same CHP ticket has differing source details; impacts unverified':'ticket-conflict',
+   'Same CHP ticket listed without verified road scope in another presentation':'ticket-scope-unverified'
+  };
+  return Object.hasOwn(reasons,v)?reasons[v]:null;
+ };
+ const read=x=>{
+  if(!x||typeof x!=='object')return null;
+  const checkedAt=date(x.checkedAt),responseDate=date(x.responseDate),lastModified=date(x.lastModified);
+  const ageSeconds=Number.isSafeInteger(x.ageSeconds)&&x.ageSeconds>=0?x.ageSeconds:null;
+  const localClock=current&&fresh(checkedAt,Date.parse(at),60000);
+  const providerClocks=[responseDate,lastModified].filter(Boolean);
+  const providerClockValid=providerClocks.length>0&&(x.responseDate==null||!!responseDate)&&(x.lastModified==null||!!lastModified)&&providerClocks.every(v=>Date.parse(v)<=Date.parse(checkedAt)+300000&&Date.parse(checkedAt)-Date.parse(v)<=900000)&&!(ageSeconds>900)&&(x.ageSeconds==null||ageSeconds!==null);
+  return {state:stateName(x.state,['read','complete','partial','unverified','unavailable','stale','unknown']),timeState:stateName(x.timeState,['checked','stale','unverified']),receiptClock:!localClock?'time-unverified':x.timeState==='stale'?'stale':x.timeState==='checked'&&providerClockValid?'checked':'unverified',checkedAt,responseDate,lastModified,ageSeconds,
+   reason:reason(x.reason)||reason(x.timeReason),transportFailure:['http-status','timeout','aborted','network-error'].includes(x.transportFailure)?x.transportFailure:null,httpStatus:Number.isInteger(x.httpStatus)&&x.httpStatus>=400&&x.httpStatus<=599?x.httpStatus:null,attempts:Number.isInteger(x.attempts)&&x.attempts>=1&&x.attempts<=2?x.attempts:null};
+ };
+ const centers=roster.map(center=>{
+  const {row,reason:missing}=unique(c?.coverage,x=>x?.center===center);
+  if(missing)return {center,status:missing,sourceMode:'unknown',reason:null,mobileStatus:'not-recorded',mobile:null};
+  return {center,status:stateName(row.status,['ok','partial','unknown']),sourceMode:row.sourceMode==='dispatch XML'?'dispatch XML':row.mobileCheck?'mobile':'unknown',reason:reason(row.reason),
+   mobileStatus:row.mobileCheck?stateName(row.mobileStatus??(row.sourceMode==='dispatch XML'?null:row.status),['ok','partial','unknown']):'not-recorded',mobileReason:reason(row.mobileReason),mobile:read(row.mobileCheck)};
+ });
+ return {state:!c?'not-recorded':current?'current-receipt':'time-unverified',retrievedAt:at,finishedAt:finished,centers,dispatch:read(c?.dispatchCheck),quickMap:read(c?.quickMapCheck)};
+}
 export function stormWatchReceiptCoverage(body,now=Date.now()){
  const h=body?.hourly,f=body?.forecastSweep,r=body?.lastRun;
  const receiptFresh=fresh(body?.retrievedAt,now,600000);
@@ -196,7 +240,7 @@ export function stormWatchReceiptCoverage(body,now=Date.now()){
  return {status:full?'receipt-coverage-verified':'receipt-coverage-incomplete',
   scope:'Stored source coverage only; independent observations, forecast accuracy, road passage and site UI still require separate verification.',
   retrievedAt:date(body?.retrievedAt),hourlyAt:date(h?.checkedAt),previousHour:previousHour?date(h.comparison.previousSlot):null,
-  roads:{comparison:roadComparison?'compared':'unverified',finishedAt:date(r?.finished),gaps:ROADS.filter(id=>gaps.includes(id)),gapSources,gapDiagnostics,nevada511Check:qualifyNevadaMonitorReceipt(r?.nevada511Check,r?.finished),legacyResortFailures:resortGaps.length,unknownRoadGapCount:new Set(gaps.filter(id=>!ROADS.includes(id))).size},
+  roads:{comparison:roadComparison?'compared':'unverified',finishedAt:date(r?.finished),gaps:ROADS.filter(id=>gaps.includes(id)),gapSources,gapDiagnostics,chpCheck:scheduledChpReceipt(r?.chpCheck,r,receiptFresh,now),nevada511Check:qualifyNevadaMonitorReceipt(r?.nevada511Check,r?.finished),legacyResortFailures:resortGaps.length,unknownRoadGapCount:new Set(gaps.filter(id=>!ROADS.includes(id))).size},
   hourlyRoads:{comparison:hourlyRoadComparison?'compared':'unverified',from:date(rh?.from),through:date(rh?.through),changes:roadWindow?rh.changes:null,pollContinuity:rh?.pollContinuity==='verified'?'verified':'unverified',compared:hourlyRoads.filter(v=>v.state==='compared').length,rows:hourlyRoads,outboundChp,checkpointComparison},
   counts:{snow:areas.filter(a=>a.snow.state==='reported').length,lifts:areas.filter(a=>a.lift.state==='reported').length,terrain:areas.filter(a=>a.terrain==='reported').length,compared:areas.filter(a=>a.comparison==='compared').length,forecasts:forecasts.filter(a=>a.state==='ok').length,discussions:discussions.filter(d=>d.state==='reported').length},
   snowAlertTargets:forecasts.filter(a=>a.snowAlertState==='published-alert').length,
