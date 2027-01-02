@@ -25,3 +25,19 @@ test('checkpoint distinguishes explicitly recovered historical evidence from unr
   assert.match(checkpoint, /no proof that this candidate was deployed/);
   assert.match(checkpoint, /do not silently assign missing statuses/);
 });
+
+test('recovered v209 crosswalk retains the exact historical 96-row classification without filling truncated v315 cells', () => {
+  const text=readFileSync(new URL('../docs/storm-watch-v209-v315-extracted-index.csv',import.meta.url),'utf8').trimEnd();
+  const [header,...rows]=text.split('\n');
+  assert.equal(header,'id,v209_exact_disposition,v209_source_build,v315_exact_extracted_disposition,v315_source_build');
+  const parsed=rows.map(row=>row.split(','));
+  assert.ok(parsed.every(row=>row.length===5));
+  assert.deepEqual(parsed.map(row=>row[0]),idRows(source,3).map(row=>row.id));
+  const scoped='Scoped controlled replay pass carried forward; no full independent original live acceptance',partial='Partial; original acceptance not fully verified';
+  assert.deepEqual(parsed.filter(row=>row[1]===scoped).map(row=>row[0]),['W16','W18','R08','R10','R11','S01','S02','S03','F01','F02','F04','F07','L06','D05','D06','A05','A07']);
+  assert.equal(parsed.filter(row=>row[1]===partial).length,79);
+  assert.ok(parsed.every(row=>row[2]==='35b6da40f662'));
+  assert.deepEqual(parsed.filter(row=>row[3]===partial&&row[4]==='fd91befb9f5d').map(row=>row[0]),['W01','W02','W03','W04','W05','W06']);
+  assert.equal(parsed.filter(row=>row[3]===''&&row[4]==='').length,90);
+  assert.match(checkpoint,/a blank v315 cell means not recovered, never a new partial or pass/);
+});
