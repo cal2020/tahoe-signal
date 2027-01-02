@@ -182,6 +182,19 @@ function vailTrailTransition(a){
  return counts.every(x=>Object.hasOwn(delta,x.field)&&Number.isSafeInteger(x.sourceValue)&&Number.isSafeInteger(x.appValue)&&x.sourceValue>=0&&x.appValue>=0&&x.sourceValue-x.appValue===delta[x.field])&&
   Object.entries(delta).every(([field,n])=>n===0?!counts.some(x=>x.field===field):counts.some(x=>x.field===field));
 }
+function retainOperationHighwater(areas,prior){
+ return areas.map(a=>{
+    const p=prior.areas.find(x=>x.id===a.id);if(!p)return a;
+    const priorIssues=[p.sourceAt,p.appAt,p.newerIssuedAt].filter(t=>Number.isFinite(Date.parse(t))&&Date.parse(t)<=Date.parse(prior.checkedAt)+300000);
+    const floor=priorIssues.sort((x,y)=>Date.parse(y)-Date.parse(x))[0];
+    if(!floor)return a;
+    const regressedSources=['sourceAt','appAt'].filter(k=>Number.isFinite(Date.parse(a[k]))&&Date.parse(a[k])<Date.parse(floor));
+    if(!regressedSources.length)return a;
+    return {...a,priorHighestIssueAt:floor,belowPriorHighestIssue:regressedSources,
+     ...(regressedSources.includes('sourceAt')?{sourceCurrent:false}:{}),...(regressedSources.includes('appAt')?{appCurrent:false}:{}),
+     ...(a.state==='matched-source'?{state:'regressed-within-audit',appCurrent:false}:{} )};
+ });
+}
 export async function checkLiveOperationsAgreement({fetcher=fetch,origin=ROOT,clock=Date.now,wait=ms=>new Promise(resolve=>setTimeout(resolve,ms))}={}){
  let sourceReceipts=[];
  const read=async(url,label)=>{
@@ -209,17 +222,7 @@ export async function checkLiveOperationsAgreement({fetcher=fetch,origin=ROOT,cl
   // Never assemble an agreement by mixing listings from separate attempts.
   if(attempts.length){
    const prior=attempts.at(-1);
-   const areas=result.areas.map(a=>{
-    const p=prior.areas.find(x=>x.id===a.id);if(!p)return a;
-    const priorIssues=[p.sourceAt,p.appAt,p.newerIssuedAt].filter(t=>Number.isFinite(Date.parse(t))&&Date.parse(t)<=Date.parse(prior.checkedAt)+300000);
-    const floor=priorIssues.sort((x,y)=>Date.parse(y)-Date.parse(x))[0];
-    if(!floor)return a;
-    const regressedSources=['sourceAt','appAt'].filter(k=>Number.isFinite(Date.parse(a[k]))&&Date.parse(a[k])<Date.parse(floor));
-    if(!regressedSources.length)return a;
-    return {...a,priorHighestIssueAt:floor,belowPriorHighestIssue:regressedSources,
-     ...(regressedSources.includes('sourceAt')?{sourceCurrent:false}:{}),...(regressedSources.includes('appAt')?{appCurrent:false}:{}),
-     ...(a.state==='matched-source'?{state:'regressed-within-audit',appCurrent:false}:{} )};
-   });
+   const areas=retainOperationHighwater(result.areas,prior);
    const matched=areas.filter(a=>a.state==='matched-source').length;
    result={...result,areas,matched,currentMatched:areas.filter(a=>a.state==='matched-source'&&a.sourceCurrent&&a.appCurrent).length,
     status:matched===ids.length&&result.status==='operations-listing-agreement-verified'?'operations-listing-agreement-verified':'operations-listing-agreement-incomplete'};
@@ -232,7 +235,26 @@ export async function checkLiveOperationsAgreement({fetcher=fetch,origin=ROOT,cl
   // deployed older builds. Do not retry conflicts or access failures.
   if(attempt===0)await wait(31000);
  }
- return {...result,attempts};
+ // A genuine dispute in one resort must not prevent investigating a
+ // different resort's clean clock-only disagreement. Preserve the complete
+ // initial result: this bounded, paired diagnostic does not create a new
+ // six-resort snapshot or promote any unrelated dispute. Skip if any first
+ // transport failed, so a known publisher refusal never triggers rereads.
+ let scopedRecheck=null;
+ if(attempts.length===1&&!result.extras.length&&result.areas.some(a=>a.state==='source-disputed')&&attempts[0].sourceReceipts.every(r=>r.state==='response-read')){
+  const targets=result.areas.filter(a=>Object.hasOwn(vail,a.id)&&(vailTrailTransition(a)||(a.state==='different-source-issue'&&a.valuesMatch===true&&a.sourceCurrent&&a.appCurrent))).map(a=>a.id);
+  if(targets.length){
+   await wait(31000);
+   sourceReceipts=[];
+   const [readings,app]=await Promise.all([Promise.all(targets.map(async id=>[id,await read(vail[id][0],id)])),read(origin+'/api/lift-terrain','app-lift-terrain')]);
+   const payload=parsed(app),checked=clock(),paired=compareOperations(Object.fromEntries(readings),payload,checked);
+   const validEnvelope=!paired.extras.length&&recent(payload?.retrievedAt,checked,600000);
+   const areas=retainOperationHighwater(paired.areas.filter(a=>targets.includes(a.id)).map(a=>validEnvelope?a:{...a,state:'app-envelope-unverified',appCurrent:false}),attempts[0]);
+   const matched=areas.filter(a=>a.state==='matched-source').length;
+   scopedRecheck={scope:'Individually paired Vail clock diagnostics only; initial full six-resort result retained.',checkedAt:paired.checkedAt,matched,total:targets.length,areas,sourceReceipts:sourceReceipts.slice().sort((a,b)=>a.label.localeCompare(b.label))};
+  }
+ }
+ return {...result,attempts,...(scopedRecheck?{scopedRecheck}:{})};
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
  const r=await checkLiveOperationsAgreement();console.log(JSON.stringify(r));if(r.status!=='operations-listing-agreement-verified')process.exitCode=1;
