@@ -24,7 +24,7 @@ test('one independent audit session respects real Nevada denial for all scopes, 
   assert.equal(calls.filter(u=>u.hostname==='prod-nv.ibi511.com').length,0);
   assert.equal(road.segmentsTotal,null);assert.equal(road.closuresTotal,null);
   for(const route of routes){assert.equal(road.groupCounts[route].listed,null);assert.equal(sign.groups[route].listed,null);assert.equal(sign.groups[route].matched,null);}
-  for(const route of routes.slice(0,6)){assert.equal(weather.groupCounts[route].listed,null);assert.equal(weather.groupCounts[route].current,null)}
+  for(const route of routes){assert.equal(weather.groupCounts[route].listed,null);assert.equal(weather.groupCounts[route].current,null)}
   assert.equal(sign.matched,null);
   assert.equal(weather.sourceInventoryComplete,false);
   assert.ok([...weather.failures,...sign.failures].every(f=>f.reason==='provider-access-paused'&&f.networkRequested===false&&f.denialCheckedAt===road.accessBlocked.checkedAt));

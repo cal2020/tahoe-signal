@@ -2081,6 +2081,7 @@ function renderSourceFreshness(){
   return label+(receipt?.checkedAt&&valid?' · Checked '+dateTime(at):' · Check time unknown')+(receipt?.lastModified&&Number.isFinite(Date.parse(receipt.lastModified))&&Date.parse(receipt.lastModified)<=Date.now()?' · Source updated '+dateTime(receipt.lastModified):'')+' · Listing only; road clearance not established';
  };
  const nv=feeds.nevada,groups=list(nv?.data?.groups),routes=typeof nvCorridors==='undefined'?[]:Object.keys(nvCorridors);
+ const weatherGroups=[...groups,nv?.data?.approach88].filter(Boolean);
  let segments=0,verified=0;
  const missingRoutes=routes.filter(route=>{
   const matches=groups.filter(g=>g?.route===route),group=matches.length===1?matches[0]:null,rows=matches.flatMap(g=>list(g.segments));
@@ -2102,7 +2103,7 @@ function renderSourceFreshness(){
   +sourceGroup('Nevada road & weather feeds',row('https://www.nvroads.com/roadconditions','Nevada 511 road reports',nvText+nvDeveloperSourceNote(nv?.data))
   +row('https://www.nvroads.com/roadconditions','NV-88 · Kirkwood approach',(nv?.data?.approach88?nvCoverageText(nv.data.approach88,nv.failed||!mapFresh(nv.data.retrievedAt,30)):'No current segment listing')+stamp(nv?.data,nv?.failed))
   +row('https://www.nvroads.com/list/events/traffic','Nevada traffic events',!nv?.data||nv.failed||!mapFresh(nv.data.retrievedAt,15)||nv?.data?.coverage?.incidents?.unavailable!==false?'Traffic list unverified':groups.flatMap(g=>nvActiveEvents(g,false)).length+' current listings · '+groups.reduce((n,g)=>n+nvIncidentCoverage(g,false).unverified,0)+' unverified listings'+(nv.data.coverage?.incidents?.inventoryRejected?' · '+nv.data.coverage.incidents.inventoryRejected+' unclassified rows · coverage incomplete':'')+' · check lane status before travel')
-  +row('https://www.nvroads.com/list/weatherstations','Nevada roadside weather',!nv?.data||nv.failed||!mapFresh(nv.data.retrievedAt,30)||nv?.data?.coverage?.weather?.unavailable!==false?'Weather feed unverified':coverage(groups.flatMap(g=>list(g.stations)).length,groups.flatMap(g=>list(g.stations)).filter(s=>!s.stale&&mapFresh(s.observedAt,30)).length,'roadside stations')))
+  +row('https://www.nvroads.com/list/weatherstations','Nevada roadside weather',!nv?.data||nv.failed||!mapFresh(nv.data.retrievedAt,30)||nv?.data?.coverage?.weather?.unavailable!==false?'Weather feed unverified':coverage(weatherGroups.flatMap(g=>list(g.stations)).length,weatherGroups.flatMap(g=>list(g.stations)).filter(s=>!s.stale&&mapFresh(s.observedAt,30)&&Date.parse(s.observedAt)<=Date.now()).length,'roadside stations')+gaps([...routes,'SR-88'].filter(route=>!weatherGroups.some(g=>g.route===route&&g.weatherCoverage?.unavailable===false&&list(g.stations).length)).map(route=>nvLabel(route)))))
   +sourceGroup('California checkpoints, pavement & traffic',row('https://cwwp2.dot.ca.gov/chain-controls.html','Caltrans chain-control data',chainText)
   +row('https://cwwp2.dot.ca.gov/roadway-weather-information-systems.html','Caltrans pavement sensors',sensorText)
   +row('https://m.chp.ca.gov/','CHP traffic incidents',incidentText)
