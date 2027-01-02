@@ -67,7 +67,8 @@ test('complete same-endpoint east shore reference checks each state independentl
  assert.deepEqual(x.alt.names,['South Lake Tahoe','Spooner Junction','Incline Village','Crystal Bay','Kings Beach','Tahoe City']);
  assert.deepEqual(x.rev.names,[...x.alt.names].reverse());
  assert.equal(x.alt.legs[0][4].nv,'US-50');assert.ok(x.alt.legs.some(l=>l[4].nv==='SR-28'));assert.ok(x.alt.legs.some(l=>l[0]==='28'));
- assert.match(x.before,/US-50 · California evidence/);assert.match(x.before,/US-50 · Nevada evidence/);assert.match(x.before,/NV-28 · Spooner Junction → Incline Village/);assert.match(x.before,/SR-28 · Crystal Bay → Tahoe City/);
+ assert.match(x.before,/US-50 · California evidence/);assert.match(x.before,/US-50 · Nevada evidence/);assert.match(x.before,/NV-28 · Spooner Junction → Incline Village/);assert.match(x.before,/SR-28 · Nevada evidence · Crystal Bay → Kings Beach/);assert.match(x.before,/SR-28 · California evidence · Crystal Bay → Kings Beach/);assert.match(x.before,/SR-28 · Kings Beach → Tahoe City/);
+ const anchors=[...x.before.matchAll(/data-refresh-anchor="([^"]+)"/g)].map(m=>m[1]);assert.equal(new Set(anchors).size,anchors.length,'each state and modeled road section retains its own refresh identity');
  assert.match(x.before,/Is closed at Kings Beach/);assert.match(x.before,/Road Closed|Closure reported|Closure notice/i);
  assert.match(x.noNv,/No verified segment listing/);assert.match(x.noNv,/US-50 · Nevada evidence/);assert.match(x.noNv,/Is closed at Kings Beach/);
  assert.match(x.noNv,/not a verified detour/);assert.match(x.noNv,/No drive time or open route is established/);
