@@ -102,3 +102,28 @@ test('future app receipt cannot certify alternate coverage even if source rows m
  }});
  assert.equal(r.verified,3);assert.equal(r.primaryCoverageConsistent,false);assert.equal(r.status,'alternate-listing-agreement-incomplete');
 });
+
+
+test('IEM mirror begins only after archive body is parsed; NOAA is independent',async()=>{
+ let readingArchive=false,archiveDone=false,mirrorStarted=false,madisStarted=false;
+ const r=await checkLivePavementAlternates({origin:'https://example.invalid',clock:()=>now,fetcher:async url=>{
+  if(url.endsWith('/api/pavement'))return Response.json(app());
+  if(url.includes('/rwis.py')){
+   return {ok:true,status:200,headers:new Headers(),text:async()=>{readingArchive=true;await new Promise(resolve=>setTimeout(resolve,15));readingArchive=false;archiveDone=true;return h+'\n'+csv();}};
+  }
+  if(url.includes('/currents.json')){assert.equal(readingArchive,false);assert.equal(archiveDone,true);mirrorStarted=true;return Response.json({data:[current]});}
+  madisStarted=true;return new Response(madis(mrow()));
+ }});
+ assert.equal(r.status,'alternate-listing-agreement-verified');assert.equal(mirrorStarted,true);assert.equal(madisStarted,true);
+});
+test('two incomplete attempts can record all three separate matches but cannot pass the joint listing check',async()=>{
+ let appReads=0;
+ const result=await checkLivePavementAlternates({origin:'https://example.invalid',clock:()=>now,fetcher:async url=>{
+  if(url.endsWith('/api/pavement')){appReads++;return Response.json(app());}
+  if(url.includes('/rwis.py')){if(appReads===1)throw Error('transient');return new Response(h+'\n'+csv());}
+  if(url.includes('/currents.json')){if(appReads===2)throw Error('transient');return Response.json({data:[current]});}
+  return new Response(madis(mrow()));
+ }});
+ assert.equal(result.verified,2);assert.equal(result.status,'alternate-listing-agreement-incomplete');assert.equal(result.attempts.length,2);
+ assert.deepEqual(result.independentlyVerifiedAcrossAttempts,['backup','currentMirror','madis']);assert.match(result.acrossAttemptsScope,/not a simultaneous/);
+});
