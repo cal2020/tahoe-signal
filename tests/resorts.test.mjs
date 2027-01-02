@@ -233,3 +233,62 @@ test('same-issue terrain-count disagreement also quarantines the combined legacy
  assert.equal(d.lifts,false);assert.equal(d.terrain,true);assert.deepEqual(d.conflictingTerrain,{open:0,total:2});
  assert.equal(legacyIssueDispute(prev,{...prev,terrain:null},at(1),at(2)),null);
 });
+
+import {RESORTS as CATEGORY_CONFIG,resortRelayObservedAt,resortCategorySourceCheck,mergeResortCategoryReports,resortCategoryReceipts,selectResortCategory} from '../worker/resorts.js';
+const catAt=(m=0)=>new Date(Date.UTC(2027,0,1,17,m)).toISOString();
+const catSource=CATEGORY_CONFIG.kirkwood.relaySource+'2027-January.txt';
+const catPost=(text,kind,issue,checked,id='fixture')=>({messageId:id,eventId:id,publishedAt:issue,observedAt:checked,text,source:catSource,sourceLabel:'Marc Merlin conditions relay',categories:[kind]});
+async function catFeed(posts,check,source=catSource,state='report-read'){
+ const receipt=await resortCategoryReceipts(posts,check),[latestAccess,latestParking]=await Promise.all(['access','parking'].map(kind=>selectResortCategory(posts,kind,receipt,check)));
+ return {id:'kirkwood',posts,latestAccess,latestParking,categorySourceCheck:{source,checkedAt:check,state},relay:state==='report-read'?{source,observedAt:check,latestPublishedAt:posts[0]?.publishedAt||null}:null};
+}
+test('operations relay keeps its exact independent observed time through source, category and archive; older checks never rewrite the accepted source',async()=>{
+ const now=new Date(catAt(4)),reader=async u=>{if(u===CATEGORY_CONFIG.kirkwood.liftSource)return {text:fixture('kirkwood'),observedAt:catAt(4)};throw Error('fixture only')};
+ const body='From test Fri Jan 1 09:00:00 2027\nDate: Fri, 1 Jan 2027 09:00:00 -0800\nMessage-ID: <receipt@fixture.invalid>\n\nKirkwood Meadows Drive is closed.\n';
+ const get=async checked=>(await fetchResortData(async()=>{throw Error('fixture only')},now,reader,null,async u=>{if(u===catSource)return {text:body,observedAt:checked};throw Error('fixture only')})).resorts.find(r=>r.id==='kirkwood');
+ const r=await get(catAt(5));assert.equal(r.relay.ok,true);assert.equal(r.observedAt,catAt(4));assert.equal(r.lift.observedAt,catAt(4));assert.equal(resortRelayObservedAt(r),catAt(5));assert.equal(resortCategorySourceCheck(r).checkedAt,catAt(5));
+ const DB=database();await recordResortData({DB},{resorts:[r]},cfg);
+ const saved=await resortStatus({DB}),k=saved.resorts.find(x=>x.id==='kirkwood');
+ assert.equal(k.relay.observedAt,catAt(5));assert.equal(k.latestAccess.categoryObservedAt,catAt(5));assert.equal(k.posts[0].observedAt,catAt(5));
+ const older=await get(catAt(3)),summary=await recordResortData({DB},{resorts:[older]},cfg);
+ assert.ok(summary.failed.includes('kirkwood:operations'));assert.equal((await resortStatus({DB})).resorts.find(x=>x.id==='kirkwood').relay.observedAt,catAt(5));
+});
+test('foreground category merge independently accepts newer access, preserves archived parking and exact closure clearance',async()=>{
+ const prior=await catFeed([catPost('Kirkwood Meadows Drive is closed.','access',catAt(0),catAt(2),'road'),catPost('All parking lots are full.','parking',catAt(0),catAt(2),'parking')],catAt(2));
+ const fresh=await catFeed([catPost('Kirkwood Meadows Drive is open.','access',catAt(3),catAt(4),'road-open')],catAt(4));
+ const r=await mergeResortCategoryReports(prior,fresh,Date.parse(catAt(5)));
+ assert.equal(r.latestAccess.text,'Kirkwood Meadows Drive is open.');assert.equal(r.latestAccess.categoryObservedAt,catAt(4));assert.equal(r.latestAccess.earlierCategoryRestriction,undefined);
+ assert.equal(r.latestParking.text,'All parking lots are full.');assert.equal(r.latestParking.categoryObservedAt,null);assert.equal(r.latestParking.previousRelayCheckedAt,catAt(2));assert.equal(r.latestParking.retainedFromPreviousRead,true);
+ assert.equal(r.posts.find(p=>p.eventId==='road').observedAt,catAt(2));assert.equal(r.posts.length,3);
+ const unrelated=await catFeed([catPost('Highway 88 is open.','access',catAt(3),catAt(4),'highway')],catAt(4));
+ const withheld=await mergeResortCategoryReports(prior,unrelated,Date.parse(catAt(5)));
+ assert.equal(withheld.latestAccess.earlierCategoryRestriction.text,'Kirkwood Meadows Drive is closed.');
+});
+test('same-issue category conflict remains restrictive after a repeated single copy; failed and older reads do not manufacture current status',async()=>{
+ const prior=await catFeed([catPost('Kirkwood Meadows Drive is open.','access',catAt(0),catAt(2),'one')],catAt(2));
+ const changed=await catFeed([catPost('Kirkwood Meadows Drive is closed.','access',catAt(0),catAt(4),'two')],catAt(4));
+ const now=Date.parse(catAt(5)),disputed=await mergeResortCategoryReports(prior,changed,now);
+ assert.equal(disputed.latestAccess.text,'Kirkwood Meadows Drive is closed.');assert.equal(disputed.latestAccess.categoryDisputed,true);assert.equal(disputed.latestAccess.categoryObservedAt,null);
+ const repeated=await mergeResortCategoryReports(disputed,await catFeed([catPost('Kirkwood Meadows Drive is open.','access',catAt(0),catAt(5),'three')],catAt(5)),now);
+ assert.equal(repeated.latestAccess.categoryDisputed,true);assert.equal(repeated.latestAccess.text,'Kirkwood Meadows Drive is closed.');
+ const denied=await mergeResortCategoryReports(prior,await catFeed([],catAt(4),catSource,'source-unavailable'),now);
+ assert.equal(denied.latestAccess.categoryObservedAt,null);assert.equal(denied.latestAccess.previousRelayCheckedAt,catAt(2));assert.equal(denied.relay.observedAt,catAt(2));
+ const old=await mergeResortCategoryReports(prior,await catFeed([catPost('Kirkwood Meadows Drive is closed.','access',catAt(0),catAt(1))],catAt(1)),now);
+ assert.equal(old.latestAccess.categoryObservedAt,catAt(2));assert.equal(old.latestAccess.text,prior.latestAccess.text);
+ const wrong=await mergeResortCategoryReports(prior,await catFeed([],catAt(4),'https://example.test/unrelated'),now);
+ assert.equal(wrong.latestAccess.categoryObservedAt,catAt(2));
+});
+test('scheduled category-source failure preserves historical post but withholds a current receipt on a fresh public/archive read',async()=>{
+ const DB=database(),old=catAt(2),check=catAt(4);
+ const p=catPost('Kirkwood Meadows Drive is closed.','access',catAt(0),old);
+ await recordResortData({DB},{resorts:[{id:'kirkwood',observedAt:old,lift:{ok:false},relay:{ok:true,source:catSource,posts:[p],observedAt:old}}]},cfg);
+ const summary=await recordResortData({DB},{resorts:[{id:'kirkwood',observedAt:check,lift:{ok:false},relay:{ok:false,check:{state:'source-unavailable',source:catSource,checkedAt:check,httpStatus:403}}}]},cfg);
+ await DB.prepare("INSERT INTO monitor_runs(id,started,finished,status,detail) VALUES(?,?,?,?,?)").bind('category-failed',old,check,'partial',JSON.stringify({resorts:summary})).run();
+ const row=(await resortStatus({DB})).resorts.find(x=>x.id==='kirkwood');
+ assert.equal(row.categorySourceCheck.state,'source-unavailable');assert.equal(row.categorySourceCheck.checkedAt,check);assert.equal(row.latestAccess.text,p.text);assert.equal(row.latestAccess.categoryObservedAt,null);assert.equal(row.latestAccess.previousRelayCheckedAt,old);
+ const ui=page({now:catAt(5)});await ui.settle();
+ assert.match(ui.run('categoryReport('+JSON.stringify(row)+',"access")'),/LAST KNOWN POST.*CURRENT STATUS UNVERIFIED.*Prior check/s);
+ const expired={latestAccess:{...p,categoryObservedAt:old}};
+ const stale=page({now:catAt(20)});await stale.settle();
+ assert.match(stale.run('categoryReport('+JSON.stringify(expired)+',"access")'),/CURRENT STATUS UNVERIFIED/);
+});
