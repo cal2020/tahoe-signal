@@ -332,7 +332,13 @@ function exactRepresentationProblem(raw,point,prior,now){
 }
 async function forecastReadPoints(db,fetchJSON,now,points,discussions,fetchText=null,scheduled=false){
  const responses=new Map(),gridReceipts=new Map(),gridPoints=new Map(points.map(p=>['https://api.weather.gov/gridpoints/'+p.office+'/'+p.x+','+p.y,p]));
- const highwater=gridHighwater(db,points);
+ // A named resort's base and mid targets can be the exact same NWS
+ // grid. A newer direct issue already observed for that cell must also
+ // trigger revalidation of its sibling; it is not a different forecast.
+ const exactCell=(a,b)=>a.office===b.office&&a.x===b.x&&a.y===b.y;
+ const highwaterPoints=forecastBands.flatMap(forecastPoints).filter(candidate=>points.some(point=>exactCell(candidate,point)));
+ const highwater=gridHighwater(db,highwaterPoints);
+
  async function readGrid(url,point){
   const attempts=[],representationAttempts=[];
   const run=async (refresh,representation=null,prior=null)=>{
@@ -343,12 +349,23 @@ async function forecastReadPoints(db,fetchJSON,now,points,discussions,fetchText=
   };
   const issue=read=>Date.parse(read?.raw?.properties?.updateTime);
   const record=(read,format)=>representationAttempts.push({format,state:read.problem||'verified-grid',issue:Number.isFinite(issue(read))?new Date(issue(read)).toISOString():null});
-  let first=await run(false),chosen=first;
+  let first=await run(false),chosen=first,sharedCellHighwater=null,sharedCellUnverified=false;
   if(first.problem&&gridRetryable(first.problem)){
    const retry=await run(true,'geojson');
    if(!retry.problem||!first.raw&&retry.raw)chosen=retry;
   }else if(!first.problem){
-   const rows=await highwater,prior=savedGrid(rows.get('grid-latest:'+point.id+':'+point.band),{...point,source:url},now);
+   const rows=await highwater,own=savedGrid(rows.get('grid-latest:'+point.id+':'+point.band),{...point,source:url},now);
+   const firstHeight=first.raw.properties.elevation?.unitCode==='wmoUnit:m'?Math.round(first.raw.properties.elevation.value/0.3048):null;
+   let prior=own?.prior.gridElevationFt===firstHeight?own:null;
+   for(const sibling of highwaterPoints){
+    if(!exactCell(sibling,point)||sibling.id===point.id&&sibling.band===point.band)continue;
+    const saved=savedGrid(rows.get('grid-latest:'+sibling.id+':'+sibling.band),{...sibling,source:url},now);
+    const p=saved?.saved.properties;
+    if(!saved||saved.prior.stale||saved.prior.gridElevationFt!==firstHeight||p.gridId!==point.office||p.gridX!==point.x||p.gridY!==point.y||
+       !saved.prior.capturedAt||Date.parse(saved.prior.issuedAt)<=issue(first)||prior&&!prior.prior.stale&&Date.parse(saved.prior.issuedAt)<=Date.parse(prior.prior.issuedAt))continue;
+    prior=saved;
+    sharedCellHighwater={id:sibling.id,band:sibling.band,issuedAt:saved.prior.issuedAt,capturedAt:saved.prior.capturedAt,source:url};
+   }
    const priorIssue=Date.parse(prior?.prior?.issuedAt);
    // Only revalidate a genuine rollback of a previously usable same-cell
    // forecast, never an unavailable read, guessed issue or changed elevation.
@@ -368,9 +385,16 @@ async function forecastReadPoints(db,fetchJSON,now,points,discussions,fetchText=
      }
     }
    }
+   // Do not silently show an older direct issue as current for a named
+   // target just because the newer observation was saved for its sibling.
+   // Do not copy its historical archive as this target's live receipt.
+   sharedCellUnverified=!!sharedCellHighwater&&issue(chosen)<priorIssue;
   }
-  gridReceipts.set(url,{state:chosen.problem?'unverified':'direct',attempts,problem:chosen.problem,
+  const problem=sharedCellUnverified?'shared-cell-newer-issue-unverified':chosen.problem;
+  gridReceipts.set(url,{state:problem?'unverified':'direct',attempts,problem,
+   ...(sharedCellHighwater?{sharedCellHighwater}:{}),
    ...(representationAttempts.length?{representationAttempts,selectedRepresentation:chosen.representation||'default'}:{})});
+  if(sharedCellUnverified)return null;
   // A rejected grid has no authority to populate a current forecast. A
   // structurally valid exact-cell but expired issue may retain its dated
   // identity only: stormWindows marks it stale, and the archive uses the

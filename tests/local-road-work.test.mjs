@@ -107,4 +107,11 @@ test('independent municipal comparison permits empty layers with the complete ty
  assert.equal(bad.status,'municipal-listing-agreement-incomplete');
  assert.equal(bad.matches[1].state,'source-schema-unverified');
  assert.equal(bad.matches[1].sourceCount,0);
+ // Preserve the negative variants specifically witnessed in the additional
+ // candidate replay, after integrating the already-merged independent fix.
+ for(const badEmpty of [{...emptyTyped,fields:fields.map(f=>f.name==='starttime'?{...f,type:'esriFieldTypeString'}:f)},{...emptyTyped,exceededTransferLimit:true}]){
+  const invalid=await run(badEmpty);
+  assert.equal(invalid.status,'municipal-listing-agreement-incomplete');
+  assert.notEqual(invalid.matches[1].state,'matched-source');
+ }
 });

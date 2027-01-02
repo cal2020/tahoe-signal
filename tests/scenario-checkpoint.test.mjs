@@ -54,3 +54,19 @@ test('complete v315 recovery preserves every exact historic row disposition and 
  assert.ok(rows.every(r=>r['v358 full scenario reverified in this sweep']==='No full original scenario verdict assigned from this cross-cutting sweep'));
  assert.match(checkpoint,/b813c822ec659825d3ca3ee7b05bcef26409219971f0d84f6bc153dfb0d746a9/);
 });
+
+test('v361 exact-build replay checkpoint keeps all original IDs, selected test-level proof and no new scenario promotion',()=>{
+ const csv=readFileSync(new URL('../docs/storm-watch-v361-replay-crosswalk.csv',import.meta.url),'utf8').trimEnd();
+ const parse=line=>{const cells=[];let val='',q=false;for(let i=0;i<line.length;i++){const c=line[i];if(c==='"'){if(q&&line[i+1]==='"'){val+='"';i++;}else q=!q;}else if(c===','&&!q){cells.push(val);val='';}else val+=c;}assert.equal(q,false);return cells.concat(val);};
+ const [header,...lines]=csv.split(/\r?\n/),keys=parse(header),rows=lines.map(l=>{const vals=parse(l);assert.equal(vals.length,keys.length);return Object.fromEntries(keys.map((k,i)=>[k,vals[i]]));});
+ assert.deepEqual(rows.map(r=>r.ID),idRows(source,3).map(r=>r.id));
+ const count=p=>rows.filter(r=>r['Historical v315 disposition'].startsWith(p)).length;
+ assert.deepEqual([count('FULL PASS'),count('Scoped'),count('Partial')],[25,5,66]);
+ assert.equal(rows.filter(r=>Number(r['v361 explicit controlled test count'])>0).length,38);
+ assert.ok(rows.every(r=>r['v361 fresh full original acceptance verdict'].startsWith('Not promoted')));
+ const f=rows.find(r=>r.ID==='F01');
+ assert.match(f['v361 controlled test evidence (selected, not full scenario proof)'],/identical retransmissions, gaps and revised amounts/);
+ assert.doesNotMatch(f['v361 controlled test evidence (selected, not full scenario proof)'],/truck-only/);
+ assert.match(rows.find(r=>r.ID==='W01')['v361 scoped independent check (not full scenario proof)'],/zero qualifying area-days/);
+ assert.match(rows.find(r=>r.ID==='R10')['v361 scoped independent check (not full scenario proof)'],/0\/12 usable/);
+});

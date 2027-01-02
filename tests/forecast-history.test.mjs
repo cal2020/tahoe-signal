@@ -801,6 +801,39 @@ test('scheduled check revalidates a genuine rollback and archives only the exact
  assert.equal(target.gridState,'ok');assert.equal(target.rawGridArchive.issue,at(1));assert.equal(target.gridRepresentationCheck.selected,'jsonld');
  db.sql.close();
 });
+test('shared exact-cell recent issue revalidates a sibling target without copying its live archive',async()=>{
+ const point=forecastPoints('base')[0],mid=forecastPoints('mid')[0],source='https://api.weather.gov/gridpoints/'+point.office+'/'+point.x+','+point.y;
+ assert.deepEqual([mid.office,mid.x,mid.y],[point.office,point.x,point.y]);
+ for(const mode of ['recovery','unresolved','denied','wrong-height','corrupt-identity']){
+  const db=database(),seen=now+2*hour;
+  await fetchForecastBand(db,exactGridFixture(1,2),'mid',now+hour);
+  const key='grid-latest:kirkwood:mid';
+  if(mode==='wrong-height'||mode==='corrupt-identity'){
+   const row=db.sql.prepare('SELECT payload FROM evidence_cache WHERE cache_key=?').get(key),saved=JSON.parse(row.payload);
+   if(mode==='wrong-height'){saved.properties.elevation.value+=100;saved.key=[mid.office,mid.x,mid.y,Math.round(saved.properties.elevation.value/0.3048)].join('/')}
+   else delete saved.properties.gridX;
+   db.sql.prepare('UPDATE evidence_cache SET payload=? WHERE cache_key=?').run(JSON.stringify(saved),key);
+  }
+  const calls=[],r=(await fetchForecastBand(db,(url,refresh,format)=>{
+   if(url!==source)return exactGridFixture(0,1)(url);
+   calls.push([refresh,format]);
+   if(format==='geojson'&&mode==='denied')throw Error('Source returned 403');
+   if(format==='geojson'&&mode==='recovery')return exactGridFixture(1,2)(url);
+   return exactGridFixture(0,1)(url);
+  },'base',seen)).reports[0];
+  if(mode==='wrong-height'||mode==='corrupt-identity'){
+   assert.deepEqual(calls,[[false,null]],mode);assert.equal(r.gridRead.state,'direct');assert.equal(r.issuedAt,at(0));
+  }else{
+   assert.deepEqual(r.gridRead.sharedCellHighwater,{id:'kirkwood',band:'mid',issuedAt:at(1),capturedAt:at(1),source});
+   assert.deepEqual(calls,[[false,null],[true,'geojson'],...(mode==='unresolved'?[[true,'jsonld']]:[])]);
+   if(mode==='recovery'){assert.equal(r.gridRead.state,'direct');assert.equal(r.issuedAt,at(1));assert.equal(r.rawGridArchive.checkedAt,at(2));}
+   else{assert.equal(r.gridRead.state,'unverified');assert.equal(r.gridRead.problem,'shared-cell-newer-issue-unverified');assert.equal(r.unavailable,true);assert.equal(r.rawGridArchive,undefined);assert.equal(r.complete24?.inches??null,null);}
+   const p=page({now:at(2)});await p.settle();
+   assert.match(p.run('wxGridEvidence('+JSON.stringify(r)+')'),mode==='recovery'?/Newer issue previously observed.*direct grid rechecked/s:/Newer issue previously observed.*current grid withheld/s);
+  }
+  db.sql.close();
+ }
+});
 test('recovery rejects denial, wrong grid, malformed or contradictory intervals, and stops when GeoJSON already verifies the issue',async()=>{
  const point=forecastPoints('base')[0],source='https://api.weather.gov/gridpoints/'+point.office+'/'+point.x+','+point.y;
  for(const mode of ['geo-match','geo-denied','geo-invalid','older','jsonld-denied','wrong-grid','wrong-height','malformed','same-issue-conflict','newer']){

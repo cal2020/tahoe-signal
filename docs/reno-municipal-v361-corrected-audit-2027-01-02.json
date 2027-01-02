@@ -1,0 +1,86 @@
+{
+  "build": "8b20e9be4b86",
+  "version": 361,
+  "audit": "scripts/live-municipal-work-agreement.mjs (candidate schema verification only)",
+  "result": {
+    "city": "Reno",
+    "scope": "Municipal published schedules only; not current highway restrictions, lane status or road clearance.",
+    "appReceipt": {
+      "url": "https://ridgepop.com/api/reno-road-work",
+      "startedAt": "2027-01-02T08:35:17.180Z",
+      "checkedAt": "2027-01-02T08:35:21.560Z",
+      "httpStatus": 200,
+      "date": "Sat, 02 Jan 2027 08:35:21 GMT",
+      "lastModified": null,
+      "state": "response-read"
+    },
+    "appStatus": "listed",
+    "appCheckedAt": "2027-01-02T08:35:20.000Z",
+    "windowEnd": "2027-01-04T08:35:20.000Z",
+    "status": "municipal-listing-agreement-verified",
+    "matchedLayers": 3,
+    "totalLayers": 3,
+    "matches": [
+      {
+        "kind": "projects",
+        "appState": "listed",
+        "appReason": null,
+        "appListed": 8,
+        "appInvalid": 0,
+        "receipt": {
+          "url": "https://pwmaps.reno.gov/server/rest/services/PublicWorks/Reno_Road_Construction_VIEW/MapServer/1/query?f=json&where=endtime+%3E%3D+TIMESTAMP+%272027-01-02+08%3A35%3A20%27+AND+starttime+%3C%3D+TIMESTAMP+%272027-01-04+08%3A35%3A20%27&outFields=OBJECTID%2Cstreet%2Cdescription%2Cstarttime%2Cendtime%2Clast_edited_date%2Cactiveincid&returnGeometry=false&orderByFields=starttime+ASC%2COBJECTID+ASC&resultRecordCount=100",
+          "startedAt": "2027-01-02T08:35:21.591Z",
+          "checkedAt": "2027-01-02T08:35:25.414Z",
+          "httpStatus": 200,
+          "date": "Sat, 02 Jan 2027 08:35:25 GMT",
+          "lastModified": null,
+          "state": "response-read"
+        },
+        "sourceCount": 8,
+        "matched": 8,
+        "schemaEvidence": "complete-requested-fields",
+        "state": "matched-source"
+      },
+      {
+        "kind": "maintenance",
+        "appState": "listed",
+        "appReason": null,
+        "appListed": 0,
+        "appInvalid": 0,
+        "receipt": {
+          "url": "https://pwmaps.reno.gov/server/rest/services/PublicWorks/Reno_Road_Construction_VIEW/MapServer/0/query?f=json&where=endtime+%3E%3D+TIMESTAMP+%272027-01-02+08%3A35%3A20%27+AND+starttime+%3C%3D+TIMESTAMP+%272027-01-04+08%3A35%3A20%27&outFields=OBJECTID%2Cstreet%2Cdescription%2Cstarttime%2Cendtime%2Clast_edited_date%2Cactiveincid&returnGeometry=false&orderByFields=starttime+ASC%2COBJECTID+ASC&resultRecordCount=100",
+          "startedAt": "2027-01-02T08:35:21.592Z",
+          "checkedAt": "2027-01-02T08:35:25.522Z",
+          "httpStatus": 200,
+          "date": "Sat, 02 Jan 2027 08:35:25 GMT",
+          "lastModified": null,
+          "state": "response-read"
+        },
+        "sourceCount": 0,
+        "matched": 0,
+        "schemaEvidence": "complete-requested-fields",
+        "state": "matched-source"
+      },
+      {
+        "kind": "detours",
+        "appState": "listed",
+        "appReason": null,
+        "appListed": 0,
+        "appInvalid": 0,
+        "receipt": {
+          "url": "https://pwmaps.reno.gov/server/rest/services/PublicWorks/Reno_Road_Construction_VIEW/MapServer/2/query?f=json&where=endtime+%3E%3D+TIMESTAMP+%272027-01-02+08%3A35%3A20%27+AND+starttime+%3C%3D+TIMESTAMP+%272027-01-04+08%3A35%3A20%27&outFields=OBJECTID%2Cstreet%2Cdescription%2Cstarttime%2Cendtime%2Clast_edited_date%2Cactiveincid&returnGeometry=false&orderByFields=starttime+ASC%2COBJECTID+ASC&resultRecordCount=100",
+          "startedAt": "2027-01-02T08:35:21.607Z",
+          "checkedAt": "2027-01-02T08:35:25.378Z",
+          "httpStatus": 200,
+          "date": "Sat, 02 Jan 2027 08:35:25 GMT",
+          "lastModified": null,
+          "state": "response-read"
+        },
+        "sourceCount": 0,
+        "matched": 0,
+        "schemaEvidence": "complete-requested-fields",
+        "state": "matched-source"
+      }
+    ]
+  }
+}
