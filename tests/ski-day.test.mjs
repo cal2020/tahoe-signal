@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {database} from './database.mjs';
-import {skiSample,summarizeSkiDay,withSkiDay,captureSkiDay,createOperationForegroundMemory} from '../worker/ski-day.js';
+import {skiSample,summarizeSkiDay,withSkiDay,captureSkiDay,prepareScheduledOperationFeed,createOperationForegroundMemory} from '../worker/ski-day.js';
 import {page} from './page-harness.mjs';
 const at=(h,m=0)=>new Date(Date.UTC(2026,11,28,h+8,m)).toISOString();
 const live=(time,counts=['Open','Hold','Scheduled','Closed'])=>({id:'heavenly',issuedAt:time,observedAt:time,lifts:counts.map((status,i)=>({status,id:i+'',name:'Chair '+i})),terrain:{open:2,total:3,unknown:0,trails:[]}});
@@ -738,9 +738,9 @@ test('publisher rollback gets one genuine targeted reread; repeated older issue 
  let calls=0;
  const rolled=make(at+3000,at);
  const failed=await withSkiDay(db,{reports:[rolled]},at+3000,[],async id=>{assert.equal(id,'northstar');calls++;return make(at+4000,at)});
- assert.equal(calls,1);assert.equal(failed.reports[0].olderResponseAt,stamp(at));assert.equal(failed.reports[0].stale,true);
+ assert.equal(calls,1);assert.equal(failed.reports[0].olderResponseAt,stamp(at));assert.equal(failed.reports[0].stale,true);assert.equal(failed.reports[0].operationRepair.state,'older-issue');assert.equal(failed.reports[0].operationRepair.attemptObservedAt,stamp(at+4000));
  const recovered=await withSkiDay(db,{retrievedAt:stamp(at+5000),reports:[make(at+5000,at)]},at+5000,[],async id=>{assert.equal(id,'northstar');calls++;return make(at+6000,at+1000,'Open')});
- assert.equal(calls,2);assert.equal(recovered.retrievedAt,stamp(at+6000));assert.equal(recovered.reports[0].issuedAt,stamp(at+1000));assert.equal(recovered.reports[0].observedAt,stamp(at+6000));assert.equal(recovered.reports[0].olderResponseAt,undefined);assert.equal(recovered.reports[0].lifts[0].status,'Open');
+ assert.equal(calls,2);assert.equal(recovered.retrievedAt,stamp(at+6000));assert.equal(recovered.reports[0].issuedAt,stamp(at+1000));assert.equal(recovered.reports[0].observedAt,stamp(at+6000));assert.equal(recovered.reports[0].olderResponseAt,undefined);assert.equal(recovered.reports[0].lifts[0].status,'Open');assert.deepEqual(recovered.reports[0].operationRepair,{state:'recovered',initialIssuedAt:stamp(at),initialObservedAt:stamp(at+5000),requiredIssueAt:stamp(at+1000),attemptIssuedAt:stamp(at+1000),attemptObservedAt:stamp(at+6000)});
 });
 
 test('shared Palisades rollback rereads both areas atomically; mismatched issues, missing area or reused receipt never replace either report',async()=>{
@@ -759,6 +759,59 @@ test('shared Palisades rollback rereads both areas atomically; mismatched issues
   calls.push(id);return make(id,at+12000,at+1000,'Open')
  });
  assert.deepEqual(calls.sort(),['alpine','palisades']);assert.ok(r.reports.every(x=>!x.olderResponseAt&&x.issuedAt===stamp(at+1000)&&x.observedAt===stamp(at+12000)&&x.lifts[0].status==='Open'));
+});
+
+test('scheduled hourly and daylight consumers share one bounded rollback recovery and archive its actual clocks',async()=>{
+ const db=database(),at=Date.parse('2027-01-02T17:10Z'),stamp=t=>new Date(t).toISOString(),source='https://example.org/northstar';
+ const make=(read,issue,status='Closed')=>({id:'northstar',source,issuedAt:stamp(issue),observedAt:stamp(read),lifts:[{id:'a',name:'Chair A',status}]});
+ const feed=(read,issue,status)=>({retrievedAt:stamp(read),reports:[make(read,issue,status)]});
+ const prior=feed(at,at-1000,'Open');
+ await captureResortHour(db,()=>null,()=>prior,at,()=>at);
+ let reads=0,repairs=0,poll;
+ const now=at+3600000,initial=feed(now,at-2000,'Closed');
+ const load=()=>poll??=Promise.resolve().then(()=>{reads++;return prepareScheduledOperationFeed(db,initial,async id=>{assert.equal(id,'northstar');repairs++;return make(now+1000,now,'Open')})});
+ const [hour,day]=await Promise.all([captureResortHour(db,()=>null,load,now,()=>now+1500),captureSkiDay(db,load,now)]);
+ assert.equal(reads,1);assert.equal(repairs,1);assert.equal(day.count,1);
+ const row=hour.lifts.find(r=>r.id==='northstar');
+ assert.equal(row.state,'reported');assert.equal(row.lifts.open,1);assert.equal(row.issuedAt,stamp(now));assert.equal(row.observedAt,stamp(now+1000));
+ assert.equal(row.operationRepair.state,'recovered');assert.equal(row.operationRepair.initialIssuedAt,stamp(at-2000));
+ const saved=await latestResortHour(db);assert.deepEqual(saved.lifts.find(r=>r.id==='northstar').operationRepair,row.operationRepair);
+ assert.equal(initial.reports[0].issuedAt,stamp(at-2000));assert.equal(initial.reports[0].operationRepair,undefined);
+ const p=page({now:stamp(now+1500)});await p.settle();p.run('state.latestHourly='+JSON.stringify(hour));
+ assert.match(p.run('wxHourlyReceipt()'),/Newer report recovered/);
+ const noRollback=feed(now+2000,now,'Open');
+ assert.strictEqual(await prepareScheduledOperationFeed(db,noRollback,()=>{throw Error('unexpected retry')}),noRollback);
+});
+test('scheduled rollback reread that fails or has an older issue remains stale; no invented attempt clock',async()=>{
+ const db=database(),at=Date.parse('2027-01-02T17:10Z'),stamp=t=>new Date(t).toISOString(),source='https://example.org/northstar';
+ const make=(read,issue,status='Closed')=>({id:'northstar',source,issuedAt:stamp(issue),observedAt:stamp(read),lifts:[{id:'a',name:'Chair A',status}]});
+ const feed=(read,issue,status)=>({retrievedAt:stamp(read),reports:[make(read,issue,status)]});
+ await captureResortHour(db,()=>null,()=>feed(at,at-1000,'Open'),at,()=>at);
+ for(const [i,state] of ['source-unavailable','older-issue','no-new-read','invalid-receipt'].entries()){
+  const now=at+(i+1)*3600000,raw=feed(now,at-2000),clock=now+1000;
+  let calls=0;
+  const result=await prepareScheduledOperationFeed(db,raw,async id=>{
+   assert.equal(id,'northstar');calls++;
+   if(i===0)throw Error('unavailable');
+   if(i===1)return make(clock,at-2000);
+   if(i===2)return make(now,at-1000);
+   return {...make(clock,at-1000),source:'https://example.org/other'};
+  });
+  assert.equal(calls,1);assert.equal(result.retrievedAt,stamp(now));assert.equal(result.reports[0].issuedAt,stamp(at-2000));assert.equal(result.reports[0].operationRepair.state,state);
+  if(i===0||i===3)assert.equal(result.reports[0].operationRepair.attemptObservedAt,null);
+  const hour=await captureResortHour(db,()=>null,()=>result,now,()=>clock),r=hour.lifts.find(r=>r.id==='northstar');
+  assert.equal(r.state,'stale');assert.equal(r.operationRepair.state,state);assert.equal(hour.comparison.rows.find(r=>r.id==='northstar').liftComplete,false);
+ }
+});
+test('scheduled shared Palisades reread rejects an incomplete pair, without promoting the successful half',async()=>{
+ const db=database(),at=Date.parse('2027-01-02T17:10Z'),now=at+3600000,stamp=t=>new Date(t).toISOString(),source='https://example.org/palisades';
+ const make=(id,read,issue,status='Closed')=>({id,source,issuedAt:stamp(issue),observedAt:stamp(read),lifts:[{id:id+'-chair',name:'Chair',status}]});
+ const pair=(read,issue,status)=>({retrievedAt:stamp(read),reports:['alpine','palisades'].map(id=>make(id,read,issue,status))});
+ await captureResortHour(db,()=>null,()=>pair(at,at-1000,'Open'),at,()=>at);
+ const calls=[],feed=await prepareScheduledOperationFeed(db,pair(now,at-2000),async id=>{calls.push(id);return id==='alpine'?make(id,now+1000,now,'Open'):null});
+ assert.deepEqual(calls.sort(),['alpine','palisades']);assert.equal(feed.retrievedAt,stamp(now));
+ assert.ok(feed.reports.every(r=>r.issuedAt===stamp(at-2000)));assert.equal(feed.reports[0].operationRepair.state,'shared-pair-incomplete');assert.equal(feed.reports[1].operationRepair.state,'source-unavailable');
+ const hour=await captureResortHour(db,()=>null,()=>feed,now,()=>now+1000);assert.ok(hour.lifts.filter(r=>['alpine','palisades'].includes(r.id)).every(r=>r.state==='stale'));
 });
 
 test('L06 same-count lift identity swap: the latest tied peak pairs with its own trails, not an earlier sample',async()=>{
@@ -970,4 +1023,20 @@ test('five-minute scheduler withholds a detailed operating-day sample behind a d
  const result=await captureSkiDay(db,async()=>({retrievedAt:legacyClock(legacyAnchor),reports:[detailLegacy(id)]}),legacyAnchor);
  assert.equal(result.state,'unavailable');
  assert.equal(db.sql.prepare("SELECT COUNT(*) AS n FROM evidence_cache WHERE cache_key LIKE 'ski:%'").get().n,before);
+});
+
+test('hourly legacy-source floor prevents a stale detailed report being counted on a cold start or failed reread',async()=>{
+ for(const repair of [false,true]){
+  const db=database(),id='heavenly',prior=legacyDirect(id),older=detailLegacy(id);
+  await saveLegacyDirect(db,prior);
+  const feed={retrievedAt:legacyClock(legacyAnchor),reports:[older]};
+  let retries=0;
+  const chosen=repair?await prepareScheduledOperationFeed(db,feed,async()=>{retries++;return detailLegacy(id,legacyAnchor-180000,legacyAnchor+1000)}):feed;
+  const hour=await captureResortHour(db,()=>null,()=>chosen,legacyAnchor+120000,()=>legacyAnchor+121000);
+  assert.equal(retries,repair?1:0);
+  const row=hour.lifts.find(r=>r.id===id);
+  assert.equal(row.state,'stale');assert.equal(row.newerIssuedAt,prior.issuedAt);assert.equal(row.issuedAt,older.issuedAt);
+  const c=hour.comparison.rows.find(r=>r.id===id);assert.equal(c.liftComplete,false);assert.equal(c.liftRollback.newerRecordedOperations,null);
+  if(repair)assert.equal(row.operationRepair.state,'older-issue');
+ }
 });
