@@ -84,3 +84,63 @@ test('Independent push watch: initial baseline silent; only any/closure modes no
   assert.equal(pushChange(w,current,current,now),null);
  }
 });
+
+test('W11: on-screen watches receive exact independent Nevada closure notices without complete restrictions, persist provenance, and do not replay',async()=>{
+ const now=Date.parse('2027-01-02T15:00:00Z'),p=page({now:iso(now-1000)});await p.settle();
+ p.run('for(const route of Object.keys(nvScreenTopics))nvWatches.add(route)');
+ const feed=(at,events=[],extra={})=>{const r=raw(at,events,extra);return {...r,closureReceipt:nvClosureArchive(r)}};
+ const read=(at,events=[],extra={})=>{p.clock.now=at;p.run('sampleNevada('+JSON.stringify(feed(at,events,extra))+')')};
+ const count=()=>p.run('coverageChanges.filter(e=>e.kind==="nv-closure-notice").length');
+ read(now);assert.equal(count(),0);
+ const items=roads.map(r=>incident(r,now+minute,{roadway:r==='I-580'?'US-395':r}));
+ read(now+2*minute,items);assert.equal(count(),7);assert.equal(p.run('watchInbox.length'),7);
+ const e=JSON.parse(p.run('JSON.stringify(coverageChanges.find(e=>e.id==="nv:I-580"))'));
+ assert.equal(e.deviceEventId,'nvclosure-device-I-580-105');assert.match(e.updates[0],/US-395.*Fixture junction.*west/);
+ assert.equal(e.published,iso(now+minute));assert.equal(e.previousTime,iso(now));assert.match(e.source,/Closures-105$/);
+ read(now+2*minute,items);read(now+3*minute);assert.equal(count(),7);assert.equal(p.run('watchInbox.length'),7);
+ // A later same provider ID does not create a new notice; explicit gap and
+ // unknown restrictions remain independent of the closure list.
+ read(now+4*minute,items.map(i=>({...i,observedAt:iso(now+3.5*minute)})));assert.equal(count(),7);
+ const saved=p.storage.get('ts-localCoverageV1');const reopened=page({now:iso(now+4*minute),stored:{'ts-localCoverageV1':saved}});
+ await reopened.settle();assert.equal(reopened.run('coverageChanges.filter(e=>e.kind==="nv-closure-notice").length'),7);
+ const markup=reopened.run('eventMarkup({...coverageChanges.find(e=>e.id==="nv:I-580"),sourceLabel:"Nevada 511 · observed on this device"})');
+ assert.match(markup,/Device-observed official closure notice.*US-395.*Fixture junction/s);assert.match(markup,/Closures-105/);
+});
+
+test('W11: on-screen closure comparisons withhold gaps, contradictory rows, rollback, stale issues, and pre-opt-in notices',async()=>{
+ const now=Date.parse('2027-01-02T15:00:00Z'),road='SR-88',p=page({now:iso(now-1000)});await p.settle();
+ const at=m=>now+m*minute,evt=(m,id,extra={})=>incident(road,at(m),{id:String(id),source:'https://www.nvroads.com/map#Closures-'+id,...extra});
+ const feed=(m,events=[],extra={})=>{const r=raw(at(m),events);return {...r,closureReceipt:nvClosureArchive(r),...extra}};
+ const read=(m,events=[],extra={})=>{p.clock.now=at(m);p.run('sampleNevada('+JSON.stringify(feed(m,events,extra))+')')};
+ const notices=()=>p.run('coverageChanges.filter(e=>e.kind==="nv-closure-notice").length');
+ read(0);p.clock.now=at(1);p.run('nvWatches.add("SR-88");screenNvWatchOptIn.set("SR-88",Date.now())');
+ read(2,[evt(.5,201)]);assert.equal(notices(),1);assert.equal(p.run('watchInbox.length'),0,'No retroactive watch alert');
+ read(3);read(4,[evt(3.5,202,{stale:true})]);assert.equal(notices(),1);
+ // An incomplete inventory and an explicit hidden/disconnect gap cannot
+ // bridge two apparent positives. First recovery is quiet.
+ read(5,[],{closureReceipt:null});read(6,[evt(5.5,203)]);assert.equal(notices(),1);
+ p.clock.now=at(7);p.run('markNevadaWatchGap()');read(8,[evt(7.5,204)]);assert.equal(notices(),1);
+ // The foreground reconciler's retained same-issue disagreement also wins
+ // over a newly returned compact receipt.
+ const i=evt(8.5,205),conflict={...i,issueConflict:{prior:i,conflicting:{...i,location:'Different junction'}}};
+ const f=feed(9,[i]);f.approach88.incidents=[conflict];p.clock.now=at(9);p.run('sampleNevada('+JSON.stringify(f)+')');assert.equal(notices(),1);
+ read(10);read(11,[evt(10.5,206)]);assert.equal(notices(),2);assert.equal(p.run('watchInbox.length'),1);
+ // Same retrieval timestamp with changed identity quarantines this baseline.
+ read(11,[evt(10.6,207)]);read(12,[evt(11.5,208)]);assert.equal(notices(),2);
+ read(13);read(14,[evt(13.5,209)]);assert.equal(notices(),3);assert.equal(p.run('watchInbox.length'),2);
+});
+
+test('W20/O08: saved trip and CSV keep exact official local notice identity, source clocks, channel and unknown road status',async()=>{
+ const now=Date.parse('2027-01-02T18:00:00Z'),p=page({now:iso(now)});await p.settle();
+ const cap=Date.parse('2027-01-02T10:00:00Z'),observed=iso(cap+5*minute),published=iso(cap+4*minute);
+ const event={id:'nvclosure-SR-88-106',road:'nv:SR-88',kind:'nv-closure-notice',time:observed,previous_time:iso(cap),published,new_status:'closure',old_status:'unavailable',report:'Official Nevada 511 closure notice · Fixture junction · west\nThis is a listed local closure; complete road restrictions and passage are not established.',source:'https://www.nvroads.com/map#Closures-106'};
+ const receipt={area:'rose',day:'2027-01-02',capturedAt:iso(cap-1),roads:[{id:'SR-88'}],operations:{mode:'none',source:'',lifts:[]}};
+ const h={road:'nv:SR-88',since:iso(cap-5*minute),until:iso(now),events:[event,{...event,id:'nvclosure-SR-88-extra-106'},{...event,id:'nvclosure-SR-88-107',road:'88'}, {...event,id:'nvclosure-SR-88-108',source:'https://www.nvroads.com/map#Closures-108',previous_time:published}],approach88:{receipts:1,missing:0,verified:0,unverified:1,restrictionsVerified:0,incidentsVerified:1,latest:null,changes:[]}};
+ const out=JSON.parse(p.run('JSON.stringify(decisionOutcome('+[receipt,null,null,[{id:'SR-88',data:h}],now].map(JSON.stringify).join(',')+'))'));
+ assert.equal(out.events.length,1);assert.equal(out.events[0].id,event.id);assert.equal(out.events[0].published,published);assert.equal(out.coverage[0].coveredMs,null);
+ const markup=p.run('decisionOutcomeMarkup('+JSON.stringify(receipt)+','+JSON.stringify(out)+')');assert.match(markup,/Official local closure notice.*Prior closure-list check.*Not a full-road status or passage report/s);
+ const csv=JSON.parse(p.run('JSON.stringify(historyCSVRows([normaliseEvent('+JSON.stringify(event)+'),{...normaliseEvent('+JSON.stringify(event)+'),serverId:null,deviceEventId:"nvclosure-device-SR-88-106",sourceLabel:"Nevada 511 · observed on this device"}]))'));
+ assert.deepEqual(csv[0].slice(-5),['event_id','event_kind','source_url','previous_observed_at','scope_id']);
+ assert.deepEqual(csv[1].slice(-5),[event.id,event.kind,event.source,event.previous_time,event.road]);assert.equal(csv[1][4],'');assert.equal(csv[2][0],'device');assert.equal(csv[2][7],'nvclosure-device-SR-88-106');
+ assert.equal(p.run('historyCSVText([["=danger","plain"]])'),"\"'=danger\",\"plain\"");
+});

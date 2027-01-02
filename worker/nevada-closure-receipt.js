@@ -23,7 +23,7 @@ export function nvClosureArchive(feed){
    const i={...incoming,...possible[0],direction:issueDisputed&&facts.some(f=>f.direction!==possible[0].direction)?'Unknown':possible[0].direction};
    if(i.route!==route||!/^\d+$/.test(String(i.id))||typeof i.location!=='string'||!i.location.trim()||
     !/^https:\/\/www\.nvroads\.com\/map#(?:Incidents|Closures|Construction|Roadwork|SpecialEvents|RoadConditions)-\d+$/.test(i.source||'')||!i.source.endsWith('-'+i.id)){complete=false;continue}
-   events.push({id:String(i.id),route,location:i.location.slice(0,400),direction:typeof i.direction==='string'?i.direction.slice(0,80):null,source:i.source,
+   events.push({id:String(i.id),route,...(typeof i.roadway==='string'&&i.roadway.trim()?{roadway:i.roadway.trim().slice(0,100)}:{}),location:i.location.slice(0,400),direction:typeof i.direction==='string'?i.direction.slice(0,80):null,source:i.source,
     observedAt:i.observedAt||null,starts:i.starts||null,ends:i.ends||null,scheduled:i.scheduled===true,stale:i.stale===true||previous,previous,
     disputed:issueDisputed||i.fullClosure!==true||i.passageUnverified===true||i.laneConflict===true||i.vehicleScopeConflict===true});
   }
@@ -66,7 +66,7 @@ export function newNvClosureNotices(prior,next,now){
  }).map(i=>({...i,direction:direction(i.direction),checkedAt:next.incidentsAt,previousCheckedAt:prior.incidentsAt}));
 }
 export function nvClosureNoticeReport(i){
- return 'Official Nevada 511 closure notice · '+i.location.replace(/\s+/g,' ').trim()+' · '+i.direction+'\nThis is a listed local closure; complete road restrictions and passage are not established.\nVerify the official source before travel.';
+ return 'Official Nevada 511 closure notice · '+(i.roadway&&i.roadway!==i.route?i.roadway.replace(/\s+/g,' ')+' · ':'')+i.location.replace(/\s+/g,' ').trim()+' · '+i.direction+'\nThis is a listed local closure; complete road restrictions and passage are not established.\nVerify the official source before travel.';
 }
 export function nvClosureNoticeSubject(i){return 'Official 511 local closure notice · '+String(i.report||'').split('\n')[0].replace(/^Official Nevada 511 closure notice · /,'').slice(0,180)}
 export function nvClosurePushRoads(s){

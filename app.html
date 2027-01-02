@@ -2276,7 +2276,7 @@ function archiveSourceLink(url,title='Source report',className='textlink'){
 }
 function eventMarkup(e){
  const near=typeof focusEventMatch==='function'&&focusEventMatch(e),at=Date.parse(e.time),future=Number.isFinite(at)&&at>Date.now()+60000;
- const source=e.sourceLabel||'Source not supplied',kind=e.kind==='nv-closure-notice'?'Official local closure notice':e.initial?'Initial archived reference':source==='Observed on this device'?'Device observation':'Recorded change';
+ const source=e.sourceLabel||'Source not supplied',kind=e.kind==='nv-closure-notice'?(e.deviceEventId?'Device-observed official closure notice':'Official local closure notice'):e.initial?'Initial archived reference':source==='Observed on this device'?'Device observation':'Recorded change';
  return '<article class="event'+(near?' focus-relevant':'')+'"><span class="event-dot '+(e.to==='closure'?'red':e.to==='chains'||e.to==='advisory'?'amber':'')+'" aria-hidden="true"></span><div class="event-body"><div class="event-kind">'+esc(kind)+'</div><p class="event-heading">'+esc(e.text)+'</p>'+
  '<div class="event-clocks"><div><small>Observed / captured</small><strong>'+esc(archiveClock(e.time))+'</strong>'+(future?'<small>Future time · chronology unverified</small>':'')+'</div><div><small>Published by source</small><strong>'+esc(e.published?archiveClock(e.published):'Not supplied')+'</strong></div>'+(e.previousTime?'<div><small>Compared with</small><strong>'+esc(archiveClock(e.previousTime))+'</strong></div>':'')+'</div>'+
  (e.updates?.length?'<div class="signal-update">'+e.updates.slice(0,6).map(line=>'<div>'+chpIncidentView(humanCheckpointLine(line))+'</div>').join('')+(e.updates.length>6?e.serverId?'<small>+'+(e.updates.length-6)+' more in full comparison</small>':'<details><summary>Show '+(e.updates.length-6)+' more</summary>'+e.updates.slice(6).map(line=>'<div>'+chpIncidentView(humanCheckpointLine(line))+'</div>').join('')+'</details>':'')+'</div>':'')+
@@ -2352,7 +2352,90 @@ const nvPushRules=new Map(savedList('nvPushRulesV1',r=>Array.isArray(r)&&r.lengt
 const deviceScope=id=>id==='resort:rose'||(typeof id==='string'&&id.startsWith('nv:')&&validNV(id.slice(3)));
 const localRoadData=load('localCoverageV1',{});
 const coverageLast=localRoadData?.last&&typeof localRoadData.last==='object'&&!Array.isArray(localRoadData.last)?localRoadData.last:{};
-let coverageChanges=(Array.isArray(localRoadData?.changes)?localRoadData.changes:[]).filter(e=>deviceScope(e?.id)&&typeof e?.time==='string'&&Date.parse(e.time)>=Date.now()-7*86400000&&typeof e.text==='string'&&Array.isArray(e.updates)&&e.updates.every(t=>typeof t==='string')).slice(0,200).map(e=>({id:e.id,time:e.time,text:e.text,updates:e.updates,...(e.kind==='recovery'?{kind:'recovery'}:{})}));
+let coverageChanges=(Array.isArray(localRoadData?.changes)?localRoadData.changes:[]).filter(e=>deviceScope(e?.id)&&typeof e?.time==='string'&&Date.parse(e.time)>=Date.now()-7*86400000&&typeof e.text==='string'&&Array.isArray(e.updates)&&e.updates.every(t=>typeof t==='string')&&(e.kind!=='nv-closure-notice'||nvDeviceClosureIdentity(e))).slice(0,200).map(e=>({id:e.id,time:e.time,text:e.text,updates:e.updates,...(e.kind==='recovery'?{kind:'recovery'}:e.kind==='nv-closure-notice'&&nvDeviceClosureIdentity(e)?{kind:e.kind,deviceEventId:e.deviceEventId,source:e.source,published:e.published,previousTime:e.previousTime,to:'closure'}:{})}));
+
+ // Keep the same conservative receipt and positive-comparison rules as the scheduled worker.
+ const nvScreenClosureTools=(()=>{
+const closureSource='https://www.nvroads.com/list/events/traffic';
+const closureRoutes=['I-80','US-50','SR-431','SR-207','SR-28','I-580','SR-88'];
+const clock=(t,now,age)=>typeof t==='string'&&Number.isFinite(Date.parse(t))&&Date.parse(t)<=now&&now-Date.parse(t)<=age;
+const direction=v=>{
+ const d=String(v||'').trim().toLowerCase();
+ if(/^(?:north\s*[/&]\s*south|south\s*[/&]\s*north|east\s*[/&]\s*west|west\s*[/&]\s*east|both directions)$/.test(d))return 'both';
+ return ({e:'east',eb:'east',east:'east',eastbound:'east',w:'west',wb:'west',west:'west',westbound:'west',n:'north',nb:'north',north:'north',northbound:'north',s:'south',sb:'south',south:'south',southbound:'south',both:'both'})[d]||null;
+};
+// An independently verified incident-list comparison is positive evidence
+// only. It never proves that restrictions are complete or a road reopened.
+function nvClosureGroup(receipt,route,now){
+ if(!closureRoutes.includes(route)||receipt?.source!==closureSource||!clock(receipt.retrievedAt,now,900000)||!Array.isArray(receipt.groups))return null;
+ const matches=receipt.groups.filter(g=>g?.route===route),g=matches.length===1?matches[0]:null;
+ if(g?.complete!==true||!clock(g.incidentsAt,now,900000)||Date.parse(g.incidentsAt)>Date.parse(receipt.retrievedAt)||!Array.isArray(g.events)||g.events.length>100)return null;
+ const valid=i=>i?.route===route&&typeof i.id==='string'&&/^\d+$/.test(i.id)&&typeof i.location==='string'&&!!i.location.trim()&&/^https:\/\/www\.nvroads\.com\/map#(?:Incidents|Closures|Construction|Roadwork|SpecialEvents|RoadConditions)-\d+$/.test(i.source||'')&&i.source.endsWith('-'+i.id);
+ if(!g.events.every(valid)||new Set(g.events.map(i=>i.source)).size!==g.events.length||new Set(g.events.map(i=>i.id)).size!==g.events.length)return null;
+ const other=receipt.groups.filter(x=>x?.route!==route).flatMap(x=>Array.isArray(x?.events)?x.events:[]);
+ if(g.events.some(i=>other.some(o=>o?.source===i.source)))return null;
+ return {route,incidentsAt:g.incidentsAt,events:g.events};
+}
+function newNvClosureNotices(prior,next,now){
+ if(!prior||!next||prior.route!==next.route||!Array.isArray(prior.events)||!Array.isArray(next.events))return [];
+ const before=Date.parse(prior.incidentsAt),after=Date.parse(next.incidentsAt);
+ if(!clock(prior.incidentsAt,now,900000)||!clock(next.incidentsAt,now,900000)||!(after>before&&after-before<=600000))return [];
+ return next.events.filter(i=>{
+  const start=Date.parse(i.starts),end=Date.parse(i.ends),issue=Date.parse(i.observedAt);
+  return i.scheduled===false&&i.previous===false&&i.stale===false&&i.disputed===false&&direction(i.direction)&&clock(i.observedAt,after,1800000)&&issue>before&&
+   (!i.starts||Number.isFinite(start)&&start<=now)&&(!i.ends||Number.isFinite(end)&&end>now)&&(!Number.isFinite(start)||!Number.isFinite(end)||end>start)&&
+   !prior.events.some(old=>old.id===i.id||old.source===i.source);
+ }).map(i=>({...i,direction:direction(i.direction),checkedAt:next.incidentsAt,previousCheckedAt:prior.incidentsAt}));
+}
+function nvClosureNoticeReport(i){
+ return 'Official Nevada 511 closure notice · '+(i.roadway&&i.roadway!==i.route?i.roadway.replace(/\s+/g,' ')+' · ':'')+i.location.replace(/\s+/g,' ').trim()+' · '+i.direction+'\nThis is a listed local closure; complete road restrictions and passage are not established.\nVerify the official source before travel.';
+}
+
+ return {nvClosureGroup,newNvClosureNotices,nvClosureNoticeReport};
+ })();
+ const screenNvClosureBaseline=new Map(),screenNvClosureBarrier=new Map(),screenNvWatchOptIn=new Map();
+ function nvDeviceClosureSource(i){return typeof i==='string'&&/^https:\/\/www\.nvroads\.com\/map#(?:Incidents|Closures|Construction|Roadwork|SpecialEvents|RoadConditions)-\d+$/.test(i)}
+ function nvDeviceClosureIdentity(e){return typeof e?.deviceEventId==='string'&&/^nvclosure-device-(?:I-80|US-50|SR-431|SR-207|SR-28|I-580|SR-88)-\d+$/.test(e.deviceEventId)&&nvDeviceClosureSource(e.source)&&e.source.endsWith('-'+e.deviceEventId.split('-').at(-1))&&Number.isFinite(Date.parse(e.published))&&Date.parse(e.published)<=Date.parse(e.time)&&Number.isFinite(Date.parse(e.previousTime))&&Date.parse(e.previousTime)<Date.parse(e.published)}
+ function invalidateNvScreenClosure(route,at){
+  const old=screenNvClosureBaseline.get(route),previous=screenNvClosureBarrier.get(route)||0;
+  screenNvClosureBarrier.set(route,Math.max(previous,Date.parse(old?.incidentsAt)||0,Number.isFinite(at)?at:0));
+  screenNvClosureBaseline.delete(route);
+ }
+ function sampleNvScreenClosure(data,now){
+  const r=data?.closureReceipt,checked=Date.parse(data?.retrievedAt);
+  for(const route of Object.keys(nvScreenTopics)){
+   const {nvClosureGroup,newNvClosureNotices,nvClosureNoticeReport}=nvScreenClosureTools;
+   const next=r?.retrievedAt===data?.retrievedAt?nvClosureGroup(r,route,now):null,group=nvInventoryGroup(data,route);
+   // The foreground also has a retained local issue comparison. A receipt
+   // cannot overrule an exact same-clock or rollback conflict detected here.
+   if(!next||!group){invalidateNvScreenClosure(route,checked);continue}
+   const at=Date.parse(next.incidentsAt),barrier=screenNvClosureBarrier.get(route)||0,prior=screenNvClosureBaseline.get(route);
+   if(at<=barrier)continue;
+   const disputed=next.events.some(i=>{
+    if(i.previous||i.disputed||i.stale)return false;
+    const matches=(group.incidents||[]).filter(v=>String(v?.id)===i.id&&v?.source===i.source);
+    return matches.length!==1||matches[0].issueConflict||matches[0].issueRollback||matches[0].stale||matches[0].fullClosure!==true||matches[0].route!==route||matches[0].observedAt!==i.observedAt||String(matches[0].location||'').slice(0,400)!==i.location||String(matches[0].direction||'').slice(0,80)!==i.direction;
+   });
+   if(disputed){invalidateNvScreenClosure(route,at);continue}
+   if(prior&&at<=Date.parse(prior.incidentsAt)){
+    const fingerprint=g=>JSON.stringify(g.events.map(i=>JSON.stringify(i)).sort());
+    if(at<Date.parse(prior.incidentsAt)||fingerprint(prior)!==fingerprint(next))invalidateNvScreenClosure(route,at);
+    continue;
+   }
+   screenNvClosureBaseline.set(route,next);screenNvClosureBarrier.delete(route);
+   for(const i of newNvClosureNotices(prior,next,now)){
+    const id='nv:'+route,deviceEventId='nvclosure-device-'+route+'-'+i.id;
+    if(coverageChanges.some(e=>e.deviceEventId===deviceEventId))continue;
+    const updates=nvClosureNoticeReport(i).split('\n'),event={id,deviceEventId,kind:'nv-closure-notice',time:i.checkedAt,previousTime:i.previousCheckedAt,published:i.observedAt,source:i.source,to:'closure',text:nvLabel(route)+' · Official 511 local closure notice',updates};
+    coverageChanges.unshift(event);
+    if(nvWatches.has(route)&&Date.parse(i.observedAt)>(screenNvWatchOptIn.get(route)||0))watchEmit(nvLabel(route)+' · '+updates[0],i.checkedAt,'#roads');
+   }
+  }
+  coverageChanges=coverageChanges.filter(e=>Date.parse(e.time)>=now-7*86400000).slice(0,200);
+  save('localCoverageV1',{last:coverageLast,changes:coverageChanges});
+  if(state.view==='history')renderHistory();
+ }
+
 function noteCoverage(id,stamp,values){
  const nv=typeof id==='string'&&id.startsWith('nv:'),at=Date.parse(stamp),stored=coverageLast[id];
  // Older Nevada device baselines lacked stable provider identities. Keep
@@ -2421,6 +2504,7 @@ function nvRowTime(r){return r.observedAt?dateTime(r.observedAt):'Time unverifie
 function markNevadaWatchGap(at=Date.now()){
  const stamp=new Date(at).toISOString();let changed=false;
  for(const route of Object.keys(nvScreenTopics)){
+  invalidateNvScreenClosure(route,at);
   const id='nv:'+route,prev=coverageLast[id];
   if(!prev||prev.identityVersion!==2||at<Date.parse(prev.stamp)||at<=Date.parse(prev.gapAt))continue;
   coverageLast[id]={...prev,gapAt:stamp};changed=true;
@@ -2428,9 +2512,11 @@ function markNevadaWatchGap(at=Date.now()){
  if(changed)save('localCoverageV1',{last:coverageLast,changes:coverageChanges});
 }
 function sampleNevada(data){
- if(typeof stormTripConnectionReady==='function'&&!stormTripConnectionReady())return;
+ if(document.hidden){markNevadaWatchGap();return}
+ if(typeof stormTripConnectionReady==='function'&&!stormTripConnectionReady()){markNevadaWatchGap();return}
  const checked=Date.parse(data?.retrievedAt),now=Date.now();
  if(!Number.isFinite(checked)||checked>now||now-checked>10*60000){markNevadaWatchGap(now);return}
+ sampleNvScreenClosure(data,now);
  for(const g of nvInventoryGroups(data,true)){
   const rows=g.unavailable?[]:(g.segments||[]).filter(r=>r.id!=null&&String(r.id).trim()&&typeof r.segment==='string'&&r.segment.trim()&&nvSegmentCurrent(r)&&Date.parse(r.observedAt)<=checked);
   const label=r=>[r.direction||'Direction not published',r.segment].join(' · '),counts=new Map();
@@ -2447,7 +2533,7 @@ function sampleRose(reports){
 }
 function setNvWatch(route,enabled){
  if(!validNV(route))return;
- if(enabled)nvWatches.add(route);else nvWatches.delete(route);
+ if(enabled){if(!nvWatches.has(route))screenNvWatchOptIn.set(route,Date.now());nvWatches.add(route)}else{nvWatches.delete(route);screenNvWatchOptIn.delete(route)}
  save('nvWatches',[...nvWatches]);renderNVWatches();updateAlertBadge();renderRoads();
  if(enabled)loadSupplemental('nevada');
  toast(nvLabel(route)+(enabled?' watched while this page is open':' screen watch removed'));
@@ -3287,7 +3373,7 @@ function historyByMountain(e,filter){
 function visibleHistory(){
  const filter=state.historyFilter,kind=tsq('#eventKindFilter').value;
  const w=state.archiveSelection||state.archive||archiveWindow();
- const local=coverageChanges.filter(e=>Date.parse(e.time)>=Date.parse(w.since)&&Date.parse(e.time)<=Date.parse(w.until)).map(e=>({...e,sourceLabel:e.kind==='recovery'?'Device comparison after coverage gap':'Observed on this device',categories:[e.id==='resort:rose'?'lifts':'roads']}));
+ const local=coverageChanges.filter(e=>Date.parse(e.time)>=Date.parse(w.since)&&Date.parse(e.time)<=Date.parse(w.until)).map(e=>({...e,sourceLabel:e.kind==='recovery'?'Device comparison after coverage gap':e.kind==='nv-closure-notice'?'Nevada 511 · observed on this device':'Observed on this device',categories:[e.id==='resort:rose'?'lifts':'roads']}));
  const events=state.historyAvailable===true&&!state.archiveLoading&&state.roadArchiveAvailable!==false?getEvents():[];
  return [...events,...local].map(e=>historyByMountain(e,filter)).filter(e=>e&&(filter==='all'||filter==='near'&&focusEventMatch(e)||e.id===filter)&&(kind==='all'||e.categories?.includes(kind))).sort((a,b)=>Date.parse(b.time)-Date.parse(a.time));
 }
@@ -3937,7 +4023,7 @@ window.addEventListener('offline',noteOffline);
 window.addEventListener('online',recoverConnection);
 window.addEventListener('pageshow',recoverConnection);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&wasOffline)recoverConnection()});
-window.addEventListener('focus',maybeRefreshRoads);document.addEventListener('visibilitychange',()=>{if(document.hidden)clearTimeout(roadRetryTimer);else maybeRefreshRoads()});
+window.addEventListener('focus',maybeRefreshRoads);document.addEventListener('visibilitychange',()=>{if(document.hidden){clearTimeout(roadRetryTimer);markNevadaWatchGap()}else maybeRefreshRoads()});
 let weatherLoadPromise=null;
 function refreshWeatherOnResume(){
  if(document.hidden)return;
@@ -4832,7 +4918,7 @@ function decisionTiming(issued,observed,captured){
  return 'Publication time unverified; cannot attribute delay';
 }
 // The monitor stores seven distinct Nevada corridors with an explicit nv: prefix.
-// NV-88 has a separate approach receipt, not a dedicated archived event stream.
+// NV-88 retains independent approach receipts alongside its exact archived event stream.
 function decisionArchiveRoad(id){
  return Object.hasOwn(info,id)?id:['I-80','US-50','SR-431','SR-207','SR-28','I-580','SR-88'].includes(id)?'nv:'+id:null;
 }
@@ -4866,6 +4952,11 @@ function decisionOutcome(r,liftData,snowData,roadData,now=Date.now()){
   const id=result.id,d=result.data,archiveRoad=decisionArchiveRoad(id);
   if(!routeIds.includes(id))continue;
   if(!archiveRoad||!d||d.road&&d.road!==archiveRoad||!Array.isArray(d.events)||!Number.isFinite(clock(d.since))||!Number.isFinite(clock(d.until))||clock(d.until)<=clock(d.since)){coverage.push({id,unavailable:true,...(id==='SR-88'?{reason:'No qualifying Nevada SR-88 approach archive returned'}:{})});continue}
+  for(const e of d.events){
+   const notice=e.kind==='nv-closure-notice'&&archiveRoad.startsWith('nv:')&&typeof e.id==='string'&&e.id.startsWith('nvclosure-'+archiveRoad.slice(3)+'-')&&nvDeviceClosureSource(e.source)&&e.id==='nvclosure-'+archiveRoad.slice(3)+'-'+e.source.split('-').at(-1)&&e.new_status==='closure'&&typeof e.report==='string'&&e.report.startsWith('Official Nevada 511 closure notice · ')&&Number.isFinite(clock(e.published))&&clock(e.published)<=clock(e.time)&&Number.isFinite(clock(e.previous_time))&&clock(e.previous_time)<clock(e.published)&&clock(e.time)-clock(e.previous_time)<=600000;
+   if(e.road!==archiveRoad||!notice||!inDay(e.time)||!later(e.time)||clock(e.time)<clock(d.since)||clock(e.time)>clock(d.until)||events.some(x=>x.id===e.id))continue;
+   events.push({id:e.id,road:id,kind:e.kind,observedAt:e.time,published:e.published,previousObservedAt:e.previous_time,status:'Official local closure notice',report:decisionText(e.report,600),source:e.source,timing:decisionTiming(e.published,e.time,r.capturedAt)});
+  }
   if(archiveRoad==='nv:SR-88'){
    const h=d.approach88,count=v=>Number.isSafeInteger(v)&&v>=0&&v<=2000;
    if(d.road!==archiveRoad||!h||!['receipts','missing','unverified','restrictionsVerified','incidentsVerified','verified'].every(k=>count(h[k]))||h.verified+h.unverified!==h.receipts||h.restrictionsVerified>h.receipts||h.incidentsVerified>h.receipts||h.verified>Math.min(h.restrictionsVerified,h.incidentsVerified)||!Array.isArray(h.changes)){
@@ -4897,7 +4988,7 @@ function decisionOutcomeMarkup(r,o){
  const snow=o.snow.length?o.snow.map(x=>p('Report issued '+stamp(x.issuedAt)+' · Received '+stamp(x.observedAt)+' · '+x.timing+' · '+x.source)+x.stations.map(s=>p(s.name+' · '+Object.entries(s.values).map(([k,v])=>({overnight:'Overnight',last24:'Last 24h',newSnow:'New snow (window unspecified)',base:'Base depth'}[k])+': '+v+(v==='Disputed'||v==='Not verified'?'':' in')).join(' · '))).join('')).join(''):p('No later dated station report for the selected date was returned.');
  const coverage=o.coverage.map(c=>c.approach88?(p(c.id+' · '+stamp(c.since)+' – '+stamp(c.until)+(c.truncated?' · truncated':'')+' · '+c.approach88.receipts+' dated monitor approach receipts; '+c.approach88.verified+' both restriction and incident checks qualified; '+c.approach88.unverified+' unverified; '+c.approach88.missing+' missing or failed checks. Restriction checks qualified '+c.approach88.restrictionsVerified+'; incident checks qualified '+c.approach88.incidentsVerified+'. No continuous passage or closure-duration estimate.')+(c.approach88.latest?p('Latest SR-88 approach receipt · '+stamp(c.approach88.latest.checkedAt)+' · '+(c.approach88.latest.status||'Road conditions unverified')+' · '+c.approach88.latest.comparison):'')+c.approach88.changes.map(x=>p('SR-88 approach report changed · Checked '+stamp(x.checkedAt)+' · Previous check '+stamp(x.previousCheckedAt)+' · '+x.status+' · '+x.report+(x.reportTruncated?' · Report excerpt truncated':'')+' · Nevada 511; source report change, not passage verification.')).join('')+(c.approach88.changesOmitted?p(c.approach88.changesOmitted+' earlier SR-88 report changes omitted.'):''))
  :p(c.id+' · '+(c.unavailable?'Archive unavailable'+(c.reason?' · '+c.reason:''):stamp(c.since)+' – '+stamp(c.until)+(c.truncated?' · truncated':'')+(c.coveredMs!==null?' · '+(c.coveredMs/3600000).toFixed(1)+'h monitored; '+(c.unknownMs===null?'unknown coverage not supplied':(c.unknownMs/3600000).toFixed(1)+'h unknown'):' · coverage not supplied')))).join('');
- return '<div class="decision-later-evidence"><h4>Later evidence · '+esc(r.day)+'</h4><small>Checked '+esc(stamp(o.checkedAt))+' · Selected ski date only; not a record of your actual trip.</small>'+decisionEvidenceCard('Lift access and holds',ops+o.notices.map(n=>p((n.relayed?'Relayed resort notice':'Dated resort notice')+' · '+n.status+' · '+n.text+' · Issued '+stamp(n.issuedAt)+' · '+n.source)).join('')+(o.changed.length?p('Named lift changes vs the saved listing ('+o.ref.label+'): '+o.changed.map(x=>x.name+' '+x.before+' → '+x.after).join('; ')):p('No matching later, changed lift states verified. This does not establish continuous operation.')))+decisionEvidenceCard('Measured snow · reported windows',snow+p('Forecast accuracy not scored: a resort report does not establish the identical location, elevation and accumulation interval of the saved NWS grid period.'))+decisionEvidenceCard('Travel changes',coverage+(o.events.length?o.events.map(e=>p(e.road+' · '+stamp(e.observedAt)+' · '+e.status+' · '+e.timing+' · '+e.report+' · '+e.source)).join(''):p('No matching road changes returned. This is not proof of clear roads or uninterrupted travel.'))+(o.eventsOmitted?p(o.eventsOmitted+' earlier returned changes not displayed here.'): ''))+p('App error vs source update: a later-issued report is a source update; an earlier issue received later does not establish why it arrived late. No independent proof of an app error is supplied by these differences.')+p('Next time: reopen the lift and return-connection report just before travel; verify both road directions, exact parking lot, and matching snow station and forecast window. Missing sources remain unknown.')+'</div>';
+ return '<div class="decision-later-evidence"><h4>Later evidence · '+esc(r.day)+'</h4><small>Checked '+esc(stamp(o.checkedAt))+' · Selected ski date only; not a record of your actual trip.</small>'+decisionEvidenceCard('Lift access and holds',ops+o.notices.map(n=>p((n.relayed?'Relayed resort notice':'Dated resort notice')+' · '+n.status+' · '+n.text+' · Issued '+stamp(n.issuedAt)+' · '+n.source)).join('')+(o.changed.length?p('Named lift changes vs the saved listing ('+o.ref.label+'): '+o.changed.map(x=>x.name+' '+x.before+' → '+x.after).join('; ')):p('No matching later, changed lift states verified. This does not establish continuous operation.')))+decisionEvidenceCard('Measured snow · reported windows',snow+p('Forecast accuracy not scored: a resort report does not establish the identical location, elevation and accumulation interval of the saved NWS grid period.'))+decisionEvidenceCard('Travel changes',coverage+(o.events.length?o.events.map(e=>p(e.road+' · '+stamp(e.observedAt)+' · '+e.status+' · '+e.timing+(e.kind==='nv-closure-notice'?' · Source issued '+stamp(e.published)+' · Prior closure-list check '+stamp(e.previousObservedAt)+' · Not a full-road status or passage report':'')+' · '+e.report+' · '+e.source)).join(''):p('No matching road changes returned. This is not proof of clear roads or uninterrupted travel.'))+(o.eventsOmitted?p(o.eventsOmitted+' earlier returned changes not displayed here.'): ''))+p('App error vs source update: a later-issued report is a source update; an earlier issue received later does not establish why it arrived late. No independent proof of an app error is supplied by these differences.')+p('Next time: reopen the lift and return-connection report just before travel; verify both road directions, exact parking lot, and matching snow station and forecast window. Missing sources remain unknown.')+'</div>';
 }
 function decisionEvidenceCard(title,body){
  return '<section class="decision-evidence-card"><h4>'+esc(title)+'</h4>'+body+'</section>';
@@ -6088,7 +6179,9 @@ function renderPlanWorkspace(requested){
 }
 // A compact brief remains available to older shells without the Plan workspace.
 function trip(){if(typeof renderPlanWorkspace==='function'&&tsq('#planWorkspace')){navigate('plan');return}state.tripResortId=null;const areas=typeof liftAreas==='object'?Object.entries(liftAreas).map(([id,name])=>({id,name})):resorts;modal('Make the journey part of the plan.','<p>A route brief built around your mountain, with the reports you need before departure.</p><form id="tripForm"><div class="field"><label for="origin">Starting from</label><input id="origin" placeholder="e.g. San Francisco, CA" required maxlength="150" value="'+esc(load('origin','San Francisco, CA'))+'"></div><div class="field"><label for="destination">Heading to</label><select id="destination">'+areas.map((r,i)=>'<option value="'+i+'">'+esc(r.name)+'</option>').join('')+'</select></div><button class="btn" type="submit">Build my trip brief</button></form>');tsq('#tripForm').onsubmit=e=>{e.preventDefault();let origin=tsq('#origin').value.trim();if(!origin)return;save('origin',origin);const choice=areas[Number(tsq('#destination').value)];if(!choice)return;const i=resorts.findIndex(r=>r===choice||r.id===choice.id),corridors=(typeof tripCorridors==='function'?tripCorridors(choice.id,'','west'):[['50'],['88'],['80','89'],['80','267']][i]||[]).map(id=>state.roads.find(r=>r.id===id)).filter(Boolean).map(roadDisplay),name=choice.name,url='https://www.google.com/maps/dir/?api=1&origin='+encodeURIComponent(origin)+'&destination='+encodeURIComponent(name+(choice.id==='rose'?' Nevada':' California')),checklist=savedList('checklist',id=>Number.isInteger(id)&&id>=0&&id<4);state.tripResortId=choice.id;tsq('#modalBody').innerHTML='<div class="eyebrow">'+'YOUR TRIP BRIEF</div><p><strong>'+esc(origin)+'</strong> to <strong>'+name+'</strong></p><h3>'+(corridors.length>1?'Corridors':'Corridor')+' to review: '+corridors.map(r=>info[r.id].label).join(' + ')+'</h3>'+corridors.map(r=>'<div class="trip-corridor"><strong>'+info[r.id].label+'</strong> <span class="pill '+r.status+'">'+esc(roadStatusLabel(r))+'</span>'+roadEvidence(r)+'</div>').join('')+'<div class="notice">These corridors are a planning starting point from the west. They are not a routing or safety recommendation. Live traffic, travel times, closure detours, and alternative routes are available in Google Maps and Caltrans QuickMap.</div><section id="tripResortConditions">'+(i>=0?resortReport(resorts[i],i,true):'<a href="#resort/'+choice.id+'" data-go="resort/'+choice.id+'">Mountain conditions</a>')+'</section>'+(typeof dayPlanTrip==='function'?dayPlanTrip(choice.id):'')+'<h3>Before you leave</h3>'+['Read the full Caltrans report','Carry correctly sized chains and practice fitting them','Check resort access and parking reservations','Pack water, warm layers, food, and a charged phone'].map((t,i)=>'<label class="check"><input type="checkbox" data-checklist="'+i+'" '+(checklist.includes(i)?'checked':'')+'>'+t+'</label>').join('')+'<a class="btn" target="_blank" rel="noopener" href="'+esc(url)+'">Open directions in Google Maps</a> <a class="btn light" target="_blank" rel="noopener" href="'+esc(corridors[0]?.source||'https://quickmap.dot.ca.gov/')+'">Check highway report</a>';tsq('#closeModal').focus();}}
-function exportCSV(){if(state.archiveLoading||state.historyAvailable!==true||state.roadArchiveAvailable===false){modal('History export unavailable','<p>Recorded history is temporarily unavailable. Live reports continue to refresh.</p><p>Your existing archive has not been deleted. A CSV can be downloaded after history access is restored. No file was downloaded.</p><a class="btn light" href="/roads">View live road reports</a>');return}let rows=[['mode','route','observed_at','published_at','previous_status','new_status','description'],...(typeof visibleHistory==='function'?visibleHistory():getEvents().filter(e=>(state.historyFilter==='all'||state.historyFilter==='near'&&focusEventMatch(e)||e.id===state.historyFilter)&&(tsq('#eventKindFilter').value==='all'||e.categories?.includes(tsq('#eventKindFilter').value)))).map(e=>[e.sourceLabel==='Observed on this device'?'device':'observed',resortLabel(e.id),e.time,e.published||'',e.from||'',e.to,[e.text,...(e.updates||[])].join(' · ')])];let blob=new Blob([rows.map(r=>r.map(s=>'"'+String(s).replace(/"/g,'""')+'"').join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'});let a=document.createElement('a'),url=URL.createObjectURL(blob);a.href=url;a.download='ridgepop-'+('observed')+'-history.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),2000);toast('Activity log exported as CSV')}
+function historyCSVRows(events){return [['mode','route','observed_at','published_at','previous_status','new_status','description','event_id','event_kind','source_url','previous_observed_at','scope_id'],...events.map(e=>[e.deviceEventId||e.sourceLabel==='Observed on this device'||e.kind==='recovery'?'device':'observed',resortLabel(e.id),e.time,e.published||'',e.from||'',e.to||'',[e.text,...(e.updates||[])].join(' · '),e.serverId||e.deviceEventId||'',e.kind||'',e.source||'',e.previousTime||'',e.id])];}
+function historyCSVText(rows){return rows.map(r=>r.map(s=>{let v=String(s??'');if(/^[\s]*[=+\-@]/.test(v))v="'"+v;return '"'+v.replace(/"/g,'""')+'"'}).join(',')).join('\r\n');}
+function exportCSV(){if(state.archiveLoading||state.historyAvailable!==true||state.roadArchiveAvailable===false){modal('History export unavailable','<p>Recorded history is temporarily unavailable. Live reports continue to refresh.</p><p>Your existing archive has not been deleted. A CSV can be downloaded after history access is restored. No file was downloaded.</p><a class="btn light" href="/roads">View live road reports</a>');return}let rows=historyCSVRows(typeof visibleHistory==='function'?visibleHistory():getEvents().filter(e=>(state.historyFilter==='all'||state.historyFilter==='near'&&focusEventMatch(e)||e.id===state.historyFilter)&&(tsq('#eventKindFilter').value==='all'||e.categories?.includes(tsq('#eventKindFilter').value))));let blob=new Blob([historyCSVText(rows)],{type:'text/csv;charset=utf-8'});let a=document.createElement('a'),url=URL.createObjectURL(blob);a.href=url;a.download='ridgepop-'+('observed')+'-history.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),2000);toast('Activity log exported as CSV')}
 document.addEventListener('click',e=>{const jump=e.target.closest('[data-section-jump],[data-alert-jump]');if(jump?.dataset?.sectionJump||jump?.dataset?.alertJump){const id=jump.dataset.sectionJump||jump.dataset.alertJump,target=document.getElementById(id);if(target){e.preventDefault();if(jump.dataset.sectionJump){if(target.hidden){toast('This section is not available yet. Try refreshing reports.');return}for(let n=target;n;n=n.parentElement)if(n.tagName==='DETAILS')n.open=true;}target.scrollIntoView({behavior:typeof matchMedia==='function'&&matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth',block:'start'});return}}let el=e.target.closest('button,[data-go],[data-road],[data-resort]');if(!el)return;if(el.dataset.view)navigate(el.dataset.view);if(el.dataset.go){e.preventDefault?.();if(el.dataset.go.startsWith('resort/')&&el.closest?.('#mountainComparisonRows'))toggleReportArea(el,'mountains',el.dataset.go.slice(7));else navigate(el.dataset.go)}if(el.dataset.road)roadDetail(el.dataset.road);if(el.dataset.resort)resortDetail(Number(el.dataset.resort));if(el.dataset.watch){closeModal();if(highwayWatch(el.dataset.watch)==='off')setHighwayWatch(el.dataset.watch,'any');renderRules();navigate('alerts')}if(el.dataset.action==='trip')trip();if(el.dataset.action==='radar'){if(state.view!=='weather')navigate('weather');radarOpen()}if(el.dataset.action==='refresh'){refreshPublicFeeds();if(state.view==='roads'){loadSupplemental('chains',true);loadSupplemental('nevada',true)}}if(el.dataset.action==='resorts')refreshMountainReports();if(el.dataset.resortPost)showResortPost(el.dataset.resortPost);if(el.dataset.action==='cameras')refreshCameraReports();if(el.dataset.action==='export')exportCSV();if(el.dataset.action==='monitor')checkMonitor();if(el.dataset.compare)compareEvent(el.dataset.compare);if(el.dataset.filter){state.roadFilter=el.dataset.filter;tsqa('#roadFilters button[data-filter]').forEach(b=>b.classList.toggle('active',b===el));renderRoads()}if(el.dataset.history){state.historyFilter=el.dataset.history;tsqa('#historyFilters button[data-history]').forEach(b=>b.classList.toggle('active',b===el));renderHistory();if(state.view==='history')loadArchive().catch(()=>toast('History could not be refreshed'))}if(el.dataset.cam){state.cameraIncident=null;state.camFilter=el.dataset.cam;tsqa('[data-cam]').forEach(b=>b.classList.toggle('active',b===el));renderCameras()}});
 tsq('#savedRules').onchange=e=>{if(e.target?.dataset?.highwayWatch)setHighwayWatch(e.target.dataset.highwayWatch,e.target.value)};
 tsq('#closeModal').onclick=closeModal;tsq('#modalBackdrop').onclick=e=>{if(e.target===tsq('#modalBackdrop'))closeModal()};document.addEventListener('keydown',e=>{if(e.key==='Escape')closeModal();if((e.key==='Enter'||e.key===' ')&&e.target.matches('.route-pin')){e.preventDefault();roadDetail(e.target.dataset.road)}if(e.key==='Tab'&&tsq('#modalBackdrop').classList.contains('open')){let f=tsqa('.modal button,.modal a,.modal input,.modal select,.modal textarea,.modal summary').filter(e=>!e.disabled),first=f[0],last=f[f.length-1];if(e.shiftKey&&document.activeElement===first){e.preventDefault();last.focus()}else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first.focus()}}});document.addEventListener('change',e=>{if(e.target.dataset.checklist!==undefined)save('checklist',[...new Set(tsqa('[data-checklist]:checked').map(x=>x.dataset.checklist).filter(id=>/^[0-3]$/.test(id)).map(Number))])});
@@ -10419,7 +10512,8 @@ function wxHourlyReceipt(){
 }
 function wxRecent(showLog=true){
  const seen=new Set();
- const events=[...(state.latestServerEvents||[]),...coverageChanges].filter(e=>!e.initial&&e.kind!=='recovery'&&e.time&&mapFresh(e.time,180)).sort((a,b)=>Date.parse(b.time)-Date.parse(a.time)).filter(e=>{
+ const serverClosureIds=new Set((state.latestServerEvents||[]).filter(e=>e.kind==='nv-closure-notice').map(e=>e.serverId));
+ const events=[...(state.latestServerEvents||[]),...coverageChanges.filter(e=>!e.deviceEventId||!serverClosureIds.has(e.deviceEventId.replace('nvclosure-device-','nvclosure-')))].filter(e=>!e.initial&&e.kind!=='recovery'&&e.time&&mapFresh(e.time,180)).sort((a,b)=>Date.parse(b.time)-Date.parse(a.time)).filter(e=>{
   if(e.from!==e.to||String(e.id||'').startsWith('resort:'))return true;
   const lines=(e.updates||[]).filter(Boolean).map(v=>v.replace(/^No longer listed \(not confirmation of clearance\) · /,'').replace(/^Prior incident unverified · /,'').replace(/^Last seen in a previous report · /,''));
   const incident=lines.filter(v=>/^CHP [A-Z0-9]+ · /.test(v));
@@ -10449,7 +10543,7 @@ function wxRecent(showLog=true){
   const priority=e=>Math.max(({closure:4,hold:3,chains:2,advisory:1}[e.to]||0),({closure:4,hold:3,chains:2,advisory:1}[e.from]||0));
   const items=events.filter(e=>mountain(e)===isMountain);
   if(!isMountain)items.sort((a,b)=>priority(b)-priority(a)||Date.parse(b.time)-Date.parse(a.time));
-  return '<section class="recent-group"><h3>'+title+'</h3>'+(!isMountain&&items.length?wxSmall('Dated changes from the last three hours, not a current passage report.'):'')+(items.length?'<div class="wx-changes">'+items.slice(0,3).map(card).join('')+'</div>'+(items.length>3?wxSmall((items.length-3)+' more in Activity log.','wx-older'):''):'<p class="wx-note">No recent '+(isMountain?'resort':'road')+' updates returned.</p>')+'</section>';
+  return '<section class="recent-group"><h3>'+title+'</h3>'+(!isMountain&&items.length?wxSmall('Dated changes and closure notices from the last three hours, not a current passage report.'):'')+(items.length?'<div class="wx-changes">'+items.slice(0,3).map(card).join('')+'</div>'+(items.length>3?wxSmall((items.length-3)+' more in Activity log.','wx-older'):''):'<p class="wx-note">No recent '+(isMountain?'resort':'road')+' updates returned.</p>')+'</section>';
  };
  return note+group(false,'Road updates')+roadReceipts+group(true,'Resort updates')+otherReceipts;
 }
