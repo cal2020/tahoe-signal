@@ -275,6 +275,34 @@ export async function fetchMountainForecasts(fetchJSON,db=null,now=Date.now()){
   const sameGeneration=prior&&issue===priorIssue&&Number.isFinite(priorGenerated)&&generated===priorGenerated;
   const newClock=verifiedIdentity&&(issue>priorIssue||issue===priorIssue&&Number.isFinite(generated)&&generated>priorGenerated&&generated<=now);
   const competing=alternateFeature?.properties;
+  // Two exact representations at the same issue AND generation may conflict
+  // before any archived report exists. An earlier-hour retry must not turn
+  // that conflict into even a partial current forecast. Only complete,
+  // identity-qualified source sequences establish the dispute.
+  const pairClockVerified=!!competing&&exactFeature(initialFeature)&&hasExactCell(initialFeature)&&
+   firstIssue===Date.parse(competing.updateTime)&&Number.isFinite(firstGenerated)&&firstGenerated===narrativeGeneration(competing,now)&&
+   firstIssue<=now&&now-firstIssue<=12*3600000&&firstGenerated<=now&&narrativeHeight(first.elevation)>0&&narrativeHeight(competing.elevation)>0&&
+   verifiedNarrativePeriods(first.periods,now).length>0&&verifiedNarrativePeriods(competing.periods,now).length>0;
+  const pairConflict=pairClockVerified&&(narrativeHeight(first.elevation)!==narrativeHeight(competing.elevation)||!equivalentNarrativePeriods(first.periods,competing.periods,now));
+  if(pairConflict){
+   const generationConflict={issue:first.updateTime,generatedAt:first.generatedAt,checkedAt,sources:[forecastSource,alternateSource]};
+   const older=prior&&(firstIssue<priorIssue||firstIssue===priorIssue&&Number.isFinite(priorGenerated)&&firstGenerated<priorGenerated);
+   if(older)return {...report,unavailable:true,forecastRead:priorIssue>firstIssue?'older-issue-returned':'older-generation-returned',forecastReadSource:forecastSource,returnedIssue:first.updateTime,returnedGeneratedAt:first.generatedAt,generationConflict,priorForecast:prior};
+   // Persist only a dispute marker (no arbitrary winner's weather values).
+   // Preserve an existing exact archived receipt and its first dispute clock;
+   // a concurrent newer issue/generation is never overwritten by this marker.
+   const marker={source:forecastSource,readSource:forecastSource,target:[s.lat,s.lon],grid:[s.office,s.x,s.y],gridElevationFt:narrativeHeight(first.elevation),issuedAt:first.updateTime,generatedAt:first.generatedAt,savedAt:checkedAt,periods:[],generationDisputed:true,disputeCheckedAt:checkedAt};
+   if(db){
+    writes.push(db.prepare(`INSERT INTO evidence_cache(cache_key,payload,observed) VALUES(?,?,?)
+     ON CONFLICT(cache_key) DO UPDATE SET payload=excluded.payload,observed=excluded.observed
+     WHERE excluded.observed>evidence_cache.observed OR (excluded.observed=evidence_cache.observed AND julianday(json_extract(excluded.payload,'$.generatedAt'))>COALESCE(julianday(json_extract(evidence_cache.payload,'$.generatedAt')),0))`).bind(narrativeCacheKey(s),JSON.stringify(marker),new Date(firstIssue).toISOString()));
+    writes.push(db.prepare(`UPDATE evidence_cache SET payload=json_set(payload,'$.generationDisputed',json('true'),'$.disputeCheckedAt',?)
+     WHERE cache_key=? AND observed=? AND julianday(json_extract(payload,'$.generatedAt'))=julianday(?) AND COALESCE(json_extract(payload,'$.generationDisputed'),0)<>1`).bind(checkedAt,narrativeCacheKey(s),new Date(firstIssue).toISOString(),first.generatedAt));
+   }
+   const exactPrior=prior&&firstIssue===priorIssue&&firstGenerated===priorGenerated;
+   return {...report,unavailable:true,forecastRead:'same-generation-disputed',forecastReadSource:forecastSource,returnedIssue:first.updateTime,returnedGeneratedAt:first.generatedAt,generationConflict,
+    ...(exactPrior?{priorForecast:{...prior,generationDisputed:true,disputeCheckedAt:prior.disputeCheckedAt||checkedAt}}:{})};
+  }
   const alternateConflict=prior&&competing&&Date.parse(competing.updateTime)===priorIssue&&narrativeGeneration(competing,now)===priorGenerated&&
    Number.isFinite(priorGenerated)&&narrativeHeight(competing.elevation)>0&&verifiedNarrativePeriods(competing.periods,now).length>0&&!equivalentPrior(competing);
   const sameClockConflict=sameGeneration&&verifiedIdentity&&!equivalentPrior(f)||alternateConflict&&!newClock;

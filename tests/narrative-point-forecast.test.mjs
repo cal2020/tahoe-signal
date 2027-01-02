@@ -329,3 +329,43 @@ test('a conflicting exact alternate response at the archived generation is not h
  assert.equal(result.reports[0].revalidation.reason,'rolling-generation');assert.equal(result.reports[0].forecastRead,'same-generation-disputed');assert.equal(result.reports[0].partialForecast,undefined);
  assert.equal(result.reports[0].priorForecast.generationDisputed,true);
 });
+
+test('first capture of conflicting exact same-clock NWS representations quarantines both and persists only a dispute marker',async()=>{
+ const p=points[0],db=database(),t=now+hour,gen=at(.2),url=gridURL(p),altURL=url+'?units=us';
+ const canonical=grid(p);canonical.properties.generatedAt=gen;canonical.properties.periods.push({...canonical.properties.periods[0],name:'Friday',startTime:at(6),endTime:at(18)});
+ const alternate=structuredClone(canonical);alternate.properties.periods[0].temperature=18;
+ const calls=[],read=(c,a)=>async u=>{if(u===url||u===altURL){calls.push(u);return structuredClone(u===url?c:a)}return reader(u)};
+ const result=await fetchMountainForecasts(read(canonical,alternate),db,t),r=result.reports[0];
+ assert.deepEqual(calls,[url,altURL]);assert.equal(r.forecastRead,'same-generation-disputed');assert.equal(r.unavailable,true);
+ assert.equal(r.periods,undefined);assert.equal(r.partialForecast,undefined);assert.equal(r.priorForecast,undefined);
+ assert.deepEqual(r.generationConflict,{issue:at(-1),generatedAt:gen,checkedAt:at(1),sources:[url,altURL]});
+ const archived=()=>JSON.parse(db.sql.prepare("SELECT payload FROM evidence_cache WHERE cache_key LIKE 'nws-narrative:kirkwood:%'").get().payload);
+ assert.equal(archived().generationDisputed,true);assert.equal(archived().generatedAt,gen);assert.equal(archived().disputeCheckedAt,at(1));assert.deepEqual(archived().periods,[]);
+ const {pushSnapshot}=await import('../worker/push.js');assert.equal(pushSnapshot({kind:'forecast',area:'kirkwood'},{'mountain-forecast':result},t),null);
+ const h=page({now:at(1)});await h.settle();h.run('renderOutlook('+JSON.stringify(result)+')');
+ const html=h.elements.get('resortOutlook').innerHTML;assert.match(html,/Kirkwood<\/strong> · Forecast unavailable · source conflict/);assert.match(html,/same issue and generation.*Issue .*generation/);
+ assert.equal(h.run('planWeather("kirkwood","2027-01-01",'+JSON.stringify(result)+')'),null);
+ const replay=await fetchMountainForecasts(read(canonical,canonical),db,t+1000);
+ assert.equal(replay.reports[0].forecastRead,'same-generation-disputed');assert.equal(replay.reports[0].partialForecast,undefined);assert.equal(replay.reports[0].priorForecast.generationDisputed,true);assert.equal(archived().disputeCheckedAt,at(1));
+ // The exact newer publisher clock may recover; an older disputed pair
+ // must not overwrite that recently verified archive.
+ const newer=structuredClone(canonical);newer.properties.generatedAt=at(1);
+ const recovered=await fetchMountainForecasts(read(newer,newer),db,t+2000);
+ assert.equal(recovered.reports[0].forecastRead,'direct');assert.equal(archived().generationDisputed,undefined);assert.equal(archived().generatedAt,at(1));
+ const older=await fetchMountainForecasts(read(canonical,alternate),db,t+3000),old=older.reports[0];
+ assert.equal(old.forecastRead,'older-generation-returned');assert.equal(old.generationConflict.generatedAt,gen);assert.equal(old.partialForecast,undefined);assert.equal(old.priorForecast.generationDisputed,undefined);assert.equal(archived().generatedAt,at(1));
+ h.run('renderOutlook('+JSON.stringify(older)+')');assert.match(h.elements.get('resortOutlook').innerHTML,/Two official NWS representations disagree at an older issue or generation/);
+ const noStorage=await fetchMountainForecasts(read(canonical,alternate),null,t);assert.equal(noStorage.reports[0].forecastRead,'same-generation-disputed');
+ // A malformed representation is not qualified evidence of a same-clock dispute.
+ const broken=structuredClone(alternate);broken.properties.periods[0].temperature=null;
+ const invalid=await fetchMountainForecasts(read(canonical,broken),database(),t);assert.notEqual(invalid.reports[0].forecastRead,'same-generation-disputed');
+ const db2=database(),laterConflict=structuredClone(canonical),laterAlternate=structuredClone(alternate);
+ laterConflict.properties.generatedAt=laterAlternate.properties.generatedAt=at(.3);
+ await fetchMountainForecasts(read(laterConflict,laterAlternate),db2,t);
+ const olderPair=await fetchMountainForecasts(read(canonical,alternate),db2,t+1000);
+ assert.equal(olderPair.reports[0].priorForecast.generationDisputed,true);
+ assert.equal(olderPair.reports[0].priorForecast.generatedAt,at(.3));
+ const warning=h.run('pointForecastPriorMarkup('+JSON.stringify(olderPair.reports[0])+')');
+ assert.ok(warning.includes('generation '+h.run('dateTime('+JSON.stringify(at(.3))+')')));
+ assert.ok(!warning.includes('generation '+h.run('dateTime('+JSON.stringify(gen)+')')));
+});
