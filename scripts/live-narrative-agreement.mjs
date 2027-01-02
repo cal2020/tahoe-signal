@@ -86,8 +86,9 @@ function checkReportedPairConflict(id,report,canonical,alternate,checkedAt){
  const c=report.generationConflict,reads=[canonical.body,alternate.body],ps=reads.map(r=>r.properties);
  if(!reads.every(r=>exactPairCell(id,r)))return {state:'target-unverified'};
  if(!ps.every(p=>sameTime(p.updateTime,c.issue)&&sameTime(p.generatedAt,c.generatedAt)))return {state:'different-source-clock'};
- const heights=ps.map(p=>p.elevation?.unitCode==='wmoUnit:m'?Math.round(p.elevation.value/.3048):p.elevation?.unitCode==='wmoUnit:ft'?Math.round(p.elevation.value):null);
- const complete=p=>Array.isArray(p.periods)&&p.periods.length>0&&p.periods.every((r,i)=>validPeriod(r)&&(!i||sameTime(p.periods[i-1].endTime,r.startTime))&&typeof r.name==='string'&&r.name.trim()&&Number.isFinite(r.temperature)&&['F','C'].includes(r.temperatureUnit)&&typeof r.shortForecast==='string'&&r.shortForecast.trim());
+ const heights=ps.map(p=>!Number.isFinite(p.elevation?.value)||p.elevation.value<=0?null:p.elevation.unitCode==='wmoUnit:m'?Math.round(p.elevation.value/.3048):p.elevation.unitCode==='wmoUnit:ft'?Math.round(p.elevation.value):null);
+ const dated=v=>typeof v==='string'&&/T.*(?:Z|[+-]\d\d:\d\d)$/.test(v)&&Number.isFinite(stamp(v));
+ const complete=p=>Array.isArray(p.periods)&&p.periods.length>0&&p.periods.every((r,i)=>validPeriod(r)&&dated(r.startTime)&&dated(r.endTime)&&(!i||sameTime(p.periods[i-1].endTime,r.startTime))&&typeof r.name==='string'&&r.name.trim()&&r.name.length<=100&&Number.isFinite(r.temperature)&&r.temperature>=-100&&r.temperature<=140&&['F','C'].includes(r.temperatureUnit)&&typeof r.shortForecast==='string'&&r.shortForecast.trim()&&r.shortForecast.length<=200);
  if(!heights.every(h=>Number.isFinite(h)&&h>0)||!ps.every(complete))return {state:'incomplete-source-sequence'};
  const windows=ps.map(p=>p.periods.filter(r=>stamp(r.endTime)>stamp(checkedAt)));
  if(!windows.every(x=>x.length>0))return {state:'no-active-periods'};
