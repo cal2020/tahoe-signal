@@ -1,0 +1,1384 @@
+{
+  "productionBuild": "50123fe0f5ee",
+  "sourceVersion": 364,
+  "scope": "Independent official listing vs public app after recorded access-denial pause; not full current roads or surface safety.",
+  "pauseExpiredAt": "2027-01-02T08:57:46.303Z",
+  "receipts": [
+    {
+      "auditCheck": "segments-and-closures",
+      "requiredStatus": "nevada-listing-agreement-verified",
+      "status": "nevada-listing-agreement-verified",
+      "scope": "Direct official listing values and explicit full-closure start/end only. Current counts reflect publisher clocks and reported condition; nonCurrentSegments identifies each gap even when listing agreement passes. Stale or missing observations remain unknown; no proof of clearance.",
+      "checkedAt": "2027-01-02T08:58:05.155Z",
+      "appRetrievedAt": "2027-01-02T08:58:02.387Z",
+      "groupCounts": {
+        "I-80": {
+          "listed": 5,
+          "matched": 5,
+          "current": 0
+        },
+        "US-50": {
+          "listed": 6,
+          "matched": 6,
+          "current": 0
+        },
+        "SR-431": {
+          "listed": 11,
+          "matched": 11,
+          "current": 0
+        },
+        "SR-207": {
+          "listed": 3,
+          "matched": 3,
+          "current": 0
+        },
+        "SR-28": {
+          "listed": 4,
+          "matched": 4,
+          "current": 0
+        },
+        "I-580": {
+          "listed": 4,
+          "matched": 4,
+          "current": 0
+        },
+        "SR-88": {
+          "listed": 1,
+          "matched": 1,
+          "current": 0
+        }
+      },
+      "inventoryCoverage": {
+        "I-80": {
+          "listed": 5,
+          "listedCurrent": 0,
+          "retained": 0,
+          "retainedReported": 0,
+          "matched": true,
+          "appCounts": {
+            "listed": 5,
+            "listedCurrent": 0,
+            "retained": 0,
+            "retainedReported": 0
+          },
+          "appAccountingMatched": true,
+          "sourceState": "available",
+          "sourceComparedAt": "2027-01-02T08:58:02.387Z"
+        },
+        "US-50": {
+          "listed": 6,
+          "listedCurrent": 0,
+          "retained": 2,
+          "retainedReported": 2,
+          "matched": true,
+          "appCounts": {
+            "listed": 6,
+            "listedCurrent": 0,
+            "retained": 2,
+            "retainedReported": 2
+          },
+          "appAccountingMatched": true,
+          "sourceState": "available",
+          "sourceComparedAt": "2027-01-02T08:58:02.387Z"
+        },
+        "SR-431": {
+          "listed": 11,
+          "listedCurrent": 0,
+          "retained": 5,
+          "retainedReported": 5,
+          "matched": true,
+          "appCounts": {
+            "listed": 11,
+            "listedCurrent": 0,
+            "retained": 5,
+            "retainedReported": 5
+          },
+          "appAccountingMatched": true,
+          "sourceState": "available",
+          "sourceComparedAt": "2027-01-02T08:58:02.387Z"
+        },
+        "SR-207": {
+          "listed": 3,
+          "listedCurrent": 0,
+          "retained": 0,
+          "retainedReported": 0,
+          "matched": true,
+          "appCounts": {
+            "listed": 3,
+            "listedCurrent": 0,
+            "retained": 0,
+            "retainedReported": 0
+          },
+          "appAccountingMatched": true,
+          "sourceState": "available",
+          "sourceComparedAt": "2027-01-02T08:58:02.387Z"
+        },
+        "SR-28": {
+          "listed": 4,
+          "listedCurrent": 0,
+          "retained": 0,
+          "retainedReported": 0,
+          "matched": true,
+          "appCounts": {
+            "listed": 4,
+            "listedCurrent": 0,
+            "retained": 0,
+            "retainedReported": 0
+          },
+          "appAccountingMatched": true,
+          "sourceState": "available",
+          "sourceComparedAt": "2027-01-02T08:58:02.387Z"
+        },
+        "I-580": {
+          "listed": 4,
+          "listedCurrent": 0,
+          "retained": 4,
+          "retainedReported": 4,
+          "matched": true,
+          "appCounts": {
+            "listed": 4,
+            "listedCurrent": 0,
+            "retained": 4,
+            "retainedReported": 4
+          },
+          "appAccountingMatched": true,
+          "sourceState": "available",
+          "sourceComparedAt": "2027-01-02T08:58:02.387Z"
+        },
+        "SR-88": {
+          "listed": 1,
+          "listedCurrent": 0,
+          "retained": 0,
+          "retainedReported": 0,
+          "matched": true,
+          "appCounts": {
+            "listed": 1,
+            "listedCurrent": 0,
+            "retained": 0,
+            "retainedReported": 0
+          },
+          "appAccountingMatched": true,
+          "sourceState": "available",
+          "sourceComparedAt": "2027-01-02T08:58:02.387Z"
+        }
+      },
+      "segmentsMatched": 34,
+      "segmentsTotal": 34,
+      "closuresMatched": 2,
+      "closuresTotal": 2,
+      "closures": [
+        {
+          "id": "346983",
+          "route": "I-80",
+          "location": "Gold Ranch Rd",
+          "sourceAt": "2026-12-31T15:41:00.000Z",
+          "starts": "2026-12-31T15:40:00.000Z",
+          "ends": null,
+          "scheduled": false,
+          "sourceFresh": false,
+          "vehicleScopeConflict": true,
+          "state": "matched-source"
+        },
+        {
+          "id": "347321",
+          "route": "SR-431",
+          "location": "Mt Rose Summit Parking Lot | Mt Rose Summit Parking Lot",
+          "sourceAt": "2027-01-01T14:15:00.000Z",
+          "starts": "2027-01-01T15:30:00.000Z",
+          "ends": null,
+          "scheduled": false,
+          "sourceFresh": false,
+          "vehicleScopeConflict": false,
+          "state": "matched-source"
+        }
+      ],
+      "issues": [],
+      "segmentDiscrepancies": [],
+      "nonCurrentSegments": [
+        {
+          "id": "79976",
+          "route": "US-50",
+          "segment": "From Mile Marker CC-1 to Mile Marker CC-6",
+          "direction": null,
+          "sourceAt": "2027-01-01T13:47:00.000Z",
+          "sourceStatus": "Chains Required, All Vehicles except 4-wheel drive with Snow tires",
+          "current": false,
+          "gapReasons": [
+            "expired-source-clock"
+          ],
+          "state": "matched-source"
+        },
+        {
+          "id": "79977",
+          "route": "US-50",
+          "segment": "From Mile Marker CC-6 to US-395",
+          "direction": null,
+          "sourceAt": "2027-01-01T13:47:00.000Z",
+          "sourceStatus": "Chains Required, All Vehicles except 4-wheel drive with Snow tires",
+          "current": false,
+          "gapReasons": [
+            "expired-source-clock"
+          ],
+          "state": "matched-source"
+        },
+        {
+          "id": "79992",
+          "route": "I-80",
+          "segment": "From Keystone Ave (Exit 12) to McCarran Blvd East (Exit 19)",
+          "direction": null,
+          "sourceAt": "2027-01-01T16:05:00.000Z",
+          "sourceStatus": "Chains or Snow Tires Required",
+          "current": false,
+          "gapReasons": [
+            "expired-source-clock"
+          ],
+          "state": "matched-source"
+        },
+        {
+          "id": "80053",
+          "route": "US-50",
+          "segment": "From Carson City line to Mile Marker CC-1",
+          "direction": null,
+          "sourceAt": "2027-01-01T18:38:00.000Z",
+          "sourceStatus": "Chains Required, All Vehicles except 4-wheel drive with Snow tires",
+          "current": false,
+          "gapReasons": [
+            "expired-source-clock"
+          ],
+          "state": "matched-source"
+        },
+        {
+          "id": "80054",
+          "route": "US-50",
+          "segment": "From SR-28 to Carson City line",
+          "direction": null,
+          "sourceAt": "2027-01-01T18:38:00.000Z",
+          "sourceStatus": "Chains Required, All Vehicles except 4-wheel drive with Snow tires",
+          "current": false,
+          "gapReasons": [
+            "expired-source-clock"
+          ],
+          "state": "matched-source"
+        },
+        {
+          "id": "80055",
+          "route": "US-50",
+          "segment": "From Glenbrook, Nevada to SR-28",
+          "direction": null,
+          "sourceAt": "2027-01-01T18:38:00.000Z",
+          "sourceStatus": "Chains Required, All Vehicles except 4-wheel drive with Snow tires",
+          "current": false,
+          "gapReasons": [
+            "expired-source-clock"
+          ],
+          "state": "matched-source"
+        },
+        {
+          "id": "80056",
+          "route": "US-50",
+          "segment": "From California border to Glenbrook, Nevada",
+          "direction": null,
+          "sourceAt": "2027-01-01T18:38:00.000Z",
+          "sourceStatus": "Chains Required, All Vehicles except 4-wheel drive with Snow tires",
+          "current": false,
+          "gapReasons": [
+            "expired-source-clock"
+          ],
+          "state": "matched-source"
+        },
+        {
+          "id": "80070",
+          "route": "SR-88",
+          "segment": "From California border to US-395",
+          "direction": null,
+          "sourceAt": "2027-01-01T18:38:00.000Z",
+          "sourceStatus": "Adverse Driving Conditions",
+          "current": false,
+          "gapReasons": [
+            "expired-source-clock"
+          ],
+          "state": "matched-source"
+        },
+        {
+          "id": "80078",
+          "route": "SR-431",
+          "segment": "From Timberline Dr to Thomas Creek Rd",
+          "direction": null,
+          "sourceAt": "2027-01-01T18:39:00.000Z",
+          "sourceStatus": "Chains Required, All Vehicles except 4-wheel drive with Snow tires",
+          "current": false,
+          "gapReasons": [
+            "expired-source-clock"
+          ],
+          "state": "matched-source"
+        },
+        {
+          "id": "80079",
+          "route": "SR-431",
+          "segment": "From Douglas Fir Dr to Timberline Dr",
+          "direction": null,
+          "sourceAt": "2027-01-01T18:39:00.000Z",
+          "sourceStatus": "Chains Required, All Vehicles except 4-wheel drive with Snow tires",
+          "current": false,
+          "gapReasons": [
+            "expired-source-clock"
+          ],
+          "state": "matched-source"
+        },
+        {
+          "id": "80080",
+          "route": "SR-431",
+          "segment": "From Sunridge Dr to Douglas Fir Dr",
+          "direction": null,
+          "sourceAt": "2027-01-01T18:39:00.000Z",
+          "sourceStatus": "Chains Required, All Vehicles except 4-wheel drive with Snow tires",
+          "current": false,
+          "gapReasons": [
+            "expired-source-clock"
+          ],
+          "state": "matched-source"
+        },
+        {
+          "id": "80081",
+          "route": "SR-431",
+          "segment": "From Old Mt. Rose Hwy to Sunridge Dr",
+          "direction": null,
+          "sourceAt": "2027-01-01T18:39:00.000Z",
+          "sourceStatus": "Chains Required, All Vehicles except 4-wheel drive with Snow tires",
+          "current": false,
+          "gapReasons": [
+            "expired-source-clock"
+          ],
+          "state": "matched-source"
+        },
+        {
+          "id": "80082",
+          "route": "SR-431",
+          "segment": "From Mt. Rose (Mile Marker 10) to Old Mt. Rose Hwy",
+          "direction": null,
+          "sourceAt": "2027-01-01T18:39:00.000Z",
+          "sourceStatus": "Chains Required, All Vehicles except 4-wheel drive with Snow tires",
+          "current": false,
+          "gapReasons": [
+            "expired-source-clock"
+          ],
+          "state": "matched-source"
+        },
+        {
+          "id": "80083",
+          "route": "SR-431",
+          "segment": "From Incline Lake Recreation Area to Mt. Rose (Mile Marker 10)",
+          "direction": null,
+          "sourceAt": "2027-01-01T18:39:00.000Z",
+          "sourceStatus": "Chains Required, All Vehicles except 4-wheel drive with Snow tires",
+          "current": false,
+          "gapReasons": [
+            "expired-source-clock"
+          ],
+          "state": "matched-source"
+        },
+        {
+          "id": "80084",
+          "route": "SR-431",
+          "segment": "From Fairview Blvd to Diamond Peak",
+          "direction": null,
+          "sourceAt": "2027-01-01T18:39:00.000Z",
+          "sourceStatus": "Chains Required, All Vehicles except 4-wheel drive with Snow tires",
+          "current": false,
+          "gapReasons": [
+            "expired-source-clock"
+          ],
+          "state": "matched-source"
+        },
+        {
+          "id": "80085",
+          "route": "SR-431",
+          "segment": "From Diamond Peak to Incline Lake Recreation Area",
+          "direction": null,
+          "sourceAt": "2027-01-01T18:39:00.000Z",
+          "sourceStatus": "Chains Required, All Vehicles except 4-wheel drive with Snow tires",
+          "current": false,
+          "gapReasons": [
+            "expired-source-clock"
+          ],
+          "state": "matched-source"
+        },
+        {
+          "id": "80086",
+          "route": "SR-431",
+          "segment": "From SR-28 to Fairview Blvd",
+          "direction": null,
+          "sourceAt": "2027-01-01T18:39:00.000Z",
+          "sourceStatus": "Chains Required, All Vehicles except 4-wheel drive with Snow tires",
+          "current": false,
+          "gapReasons": [
+            "expired-source-clock"
+          ],
+          "state": "matched-source"
+        },
+        {
+          "id": "80087",
+          "route": "SR-431",
+          "segment": "From Thomas Creek Road to S. Virginia St",
+          "direction": null,
+          "sourceAt": "2027-01-01T18:39:00.000Z",
+          "sourceStatus": "Chains Required, All Vehicles except 4-wheel drive with Snow tires",
+          "current": false,
+          "gapReasons": [
+            "expired-source-clock"
+          ],
+          "state": "matched-source"
+        },
+        {
+          "id": "80088",
+          "route": "SR-431",
+          "segment": "From Wedge Pkwy to US-395-ALT",
+          "direction": null,
+          "sourceAt": "2027-01-01T18:39:00.000Z",
+          "sourceStatus": "Chains Required, All Vehicles except 4-wheel drive with Snow tires",
+          "current": false,
+          "gapReasons": [
+            "expired-source-clock"
+          ],
+          "state": "matched-source"
+        },
+        {
+          "id": "80104",
+          "route": "SR-28",
+          "segment": "From SR-431 (Mt. Rose Hwy) to Crystal Bay, Nevada",
+          "direction": null,
+          "sourceAt": "2027-01-01T18:39:00.000Z",
+          "sourceStatus": "Chains or Snow Tires Required",
+          "current": false,
+          "gapReasons": [
+            "expired-source-clock"
+          ],
+          "state": "matched-source"
+        },
+        {
+          "id": "80105",
+          "route": "SR-28",
+          "segment": "From Memorial Point Scenic Overlook to SR-431 (Mt. Rose Hwy)",
+          "direction": null,
+          "sourceAt": "2027-01-01T18:39:00.000Z",
+          "sourceStatus": "Chains or Snow Tires Required",
+          "current": false,
+          "gapReasons": [
+            "expired-source-clock"
+          ],
+          "state": "matched-source"
+        },
+        {
+          "id": "80106",
+          "route": "SR-28",
+          "segment": "From Secret Harbor Chain Up Area to Memorial Point Scenic Overlook",
+          "direction": null,
+          "sourceAt": "2027-01-01T18:39:00.000Z",
+          "sourceStatus": "Chains or Snow Tires Required",
+          "current": false,
+          "gapReasons": [
+            "expired-source-clock"
+          ],
+          "state": "matched-source"
+        },
+        {
+          "id": "80107",
+          "route": "SR-28",
+          "segment": "From US-50 to Secret Harbor Chain Up Area",
+          "direction": null,
+          "sourceAt": "2027-01-01T18:39:00.000Z",
+          "sourceStatus": "Chains or Snow Tires Required",
+          "current": false,
+          "gapReasons": [
+            "expired-source-clock"
+          ],
+          "state": "matched-source"
+        },
+        {
+          "id": "80121",
+          "route": "SR-207",
+          "segment": "From Mile Marker DO-7 to SR-206",
+          "direction": null,
+          "sourceAt": "2027-01-01T18:40:00.000Z",
+          "sourceStatus": "Chains Required, All Vehicles except 4-wheel drive with Snow tires",
+          "current": false,
+          "gapReasons": [
+            "expired-source-clock"
+          ],
+          "state": "matched-source"
+        },
+        {
+          "id": "80122",
+          "route": "SR-207",
+          "segment": "From Dagget Pass Chain-Up Area to Mile Marker DO-7",
+          "direction": null,
+          "sourceAt": "2027-01-01T18:40:00.000Z",
+          "sourceStatus": "Chains Required, All Vehicles except 4-wheel drive with Snow tires",
+          "current": false,
+          "gapReasons": [
+            "expired-source-clock"
+          ],
+          "state": "matched-source"
+        },
+        {
+          "id": "80123",
+          "route": "SR-207",
+          "segment": "From US-50 to Dagget Pass Chain-Up Area",
+          "direction": null,
+          "sourceAt": "2027-01-01T18:40:00.000Z",
+          "sourceStatus": "Chains Required, All Vehicles except 4-wheel drive with Snow tires",
+          "current": false,
+          "gapReasons": [
+            "expired-source-clock"
+          ],
+          "state": "matched-source"
+        },
+        {
+          "id": "80125",
+          "route": "I-80",
+          "segment": "From Robb Dr (Exit 9) to Keystone Ave (Exit 12)",
+          "direction": null,
+          "sourceAt": "2027-01-01T18:40:00.000Z",
+          "sourceStatus": "Chains or Snow Tires Required",
+          "current": false,
+          "gapReasons": [
+            "expired-source-clock"
+          ],
+          "state": "matched-source"
+        },
+        {
+          "id": "80126",
+          "route": "I-80",
+          "segment": "From Mogul, Nevada (Exit 7) to Robb Dr (Exit 9)",
+          "direction": null,
+          "sourceAt": "2027-01-01T18:40:00.000Z",
+          "sourceStatus": "Chains or Snow Tires Required",
+          "current": false,
+          "gapReasons": [
+            "expired-source-clock"
+          ],
+          "state": "matched-source"
+        },
+        {
+          "id": "80127",
+          "route": "I-80",
+          "segment": "From Mile Marker WA-5 (Boomtown Casino) to Mogul, Nevada (Exit 7)",
+          "direction": null,
+          "sourceAt": "2027-01-01T18:40:00.000Z",
+          "sourceStatus": "Chains or Snow Tires Required",
+          "current": false,
+          "gapReasons": [
+            "expired-source-clock"
+          ],
+          "state": "matched-source"
+        },
+        {
+          "id": "80128",
+          "route": "I-80",
+          "segment": "From California border to Mile Marker WA-5 (Boomtown Casino)",
+          "direction": null,
+          "sourceAt": "2027-01-01T18:40:00.000Z",
+          "sourceStatus": "Chains or Snow Tires Required",
+          "current": false,
+          "gapReasons": [
+            "expired-source-clock"
+          ],
+          "state": "matched-source"
+        },
+        {
+          "id": "80131",
+          "route": "I-580",
+          "segment": "From SR-431 (Mt. Rose Hwy) to I-80",
+          "direction": null,
+          "sourceAt": "2027-01-01T18:40:00.000Z",
+          "sourceStatus": "Chains or Snow Tires Required",
+          "current": false,
+          "gapReasons": [
+            "expired-source-clock"
+          ],
+          "state": "matched-source"
+        },
+        {
+          "id": "80132",
+          "route": "I-580",
+          "segment": "From US-395-ALT to SR-431 (Mt. Rose Hwy)",
+          "direction": null,
+          "sourceAt": "2027-01-01T18:40:00.000Z",
+          "sourceStatus": "Chains or Snow Tires Required",
+          "current": false,
+          "gapReasons": [
+            "expired-source-clock"
+          ],
+          "state": "matched-source"
+        },
+        {
+          "id": "80133",
+          "route": "I-580",
+          "segment": "From Eastlake Blvd to US-395-ALT",
+          "direction": null,
+          "sourceAt": "2027-01-01T18:40:00.000Z",
+          "sourceStatus": "Chains or Snow Tires Required",
+          "current": false,
+          "gapReasons": [
+            "expired-source-clock"
+          ],
+          "state": "matched-source"
+        },
+        {
+          "id": "80290",
+          "route": "I-580",
+          "segment": "From US-395 to Eastlake Blvd",
+          "direction": null,
+          "sourceAt": "2027-01-02T02:39:00.000Z",
+          "sourceStatus": "No Report",
+          "current": false,
+          "gapReasons": [
+            "expired-source-clock",
+            "condition-unreported"
+          ],
+          "state": "matched-source"
+        }
+      ],
+      "sourceInventoryComplete": {
+        "segments": true,
+        "traffic": true
+      },
+      "failures": [],
+      "publicListRequests": 3,
+      "accessBlocked": null,
+      "officialHosts": {
+        "segments": "www.nvroads.com",
+        "traffic": "www.nvroads.com",
+        "samePublisher": true
+      },
+      "auditPauseState": "restored-expired"
+    },
+    {
+      "auditCheck": "weather-stations",
+      "requiredStatus": "nevada-weather-listing-verified",
+      "status": "nevada-weather-listing-incomplete",
+      "listingAgreement": true,
+      "coverageComplete": false,
+      "checkedAt": "2027-01-02T08:58:05.856Z",
+      "scope": "Exact publisher station reports, air/gust/precipitation, dates, status and omission of unverified surface fields; NI reports may share instruments. No pavement/traction/clearance verification.",
+      "total": 35,
+      "current": 24,
+      "unverifiedSurfaceFields": 14,
+      "matched": 35,
+      "groupCounts": {
+        "I-80": {
+          "listed": 2,
+          "matched": 2,
+          "current": 1,
+          "unverifiedSurfaceFields": 0,
+          "coverageState": "current-reports-listed"
+        },
+        "US-50": {
+          "listed": 9,
+          "matched": 9,
+          "current": 4,
+          "unverifiedSurfaceFields": 2,
+          "coverageState": "current-reports-listed"
+        },
+        "SR-431": {
+          "listed": 6,
+          "matched": 6,
+          "current": 5,
+          "unverifiedSurfaceFields": 4,
+          "coverageState": "current-reports-listed"
+        },
+        "SR-207": {
+          "listed": 1,
+          "matched": 1,
+          "current": 0,
+          "unverifiedSurfaceFields": 0,
+          "coverageState": "no-current-reports"
+        },
+        "SR-28": {
+          "listed": 6,
+          "matched": 6,
+          "current": 4,
+          "unverifiedSurfaceFields": 0,
+          "coverageState": "current-reports-listed"
+        },
+        "I-580": {
+          "listed": 11,
+          "matched": 11,
+          "current": 10,
+          "unverifiedSurfaceFields": 8,
+          "coverageState": "current-reports-listed"
+        },
+        "SR-88": {
+          "listed": 0,
+          "matched": 0,
+          "current": 0,
+          "unverifiedSurfaceFields": 0,
+          "coverageState": "no-stations-listed"
+        }
+      },
+      "issues": [
+        "SR-88 has no station reports in the official inventory"
+      ],
+      "results": [
+        {
+          "id": "182217",
+          "route": "I-80",
+          "name": "I-80 Gold Ranch",
+          "state": "matched-source",
+          "mismatch": [],
+          "observedAt": "2027-01-02T08:48:00.000Z",
+          "stale": true
+        },
+        {
+          "id": "182218",
+          "route": "I-80",
+          "name": "I-80 Gold Ranch NI",
+          "state": "matched-source",
+          "mismatch": [],
+          "observedAt": "2027-01-02T08:47:00.000Z",
+          "stale": false
+        },
+        {
+          "id": "182169",
+          "route": "US-50",
+          "name": "US-50 Spooner Summit",
+          "state": "matched-source",
+          "mismatch": [],
+          "observedAt": "2026-11-10T18:46:00.000Z",
+          "stale": true
+        },
+        {
+          "id": "182170",
+          "route": "US-50",
+          "name": "US-50 Glenbrook",
+          "state": "matched-source",
+          "mismatch": [],
+          "observedAt": "2027-01-01T00:17:00.000Z",
+          "stale": true
+        },
+        {
+          "id": "182171",
+          "route": "US-50",
+          "name": "US-50 Cave Rock",
+          "state": "matched-source",
+          "mismatch": [],
+          "observedAt": "2027-01-02T08:47:00.000Z",
+          "stale": true
+        },
+        {
+          "id": "182172",
+          "route": "US-50",
+          "name": "US-50 Zephyr Cove",
+          "state": "matched-source",
+          "mismatch": [],
+          "observedAt": "2026-08-19T16:06:00.000Z",
+          "stale": true
+        },
+        {
+          "id": "182173",
+          "route": "US-50",
+          "name": "US-50 Kahle Drive",
+          "state": "matched-source",
+          "mismatch": [],
+          "observedAt": "2027-01-02T08:51:00.000Z",
+          "stale": false
+        },
+        {
+          "id": "182174",
+          "route": "US-50",
+          "name": "US-50 Spooner/Carson",
+          "state": "matched-source",
+          "mismatch": [],
+          "observedAt": "2027-01-02T08:47:00.000Z",
+          "stale": false
+        },
+        {
+          "id": "182203",
+          "route": "US-50",
+          "name": "US-50 Spooner Summit NI",
+          "state": "matched-source",
+          "mismatch": [],
+          "observedAt": "2026-11-10T18:45:00.000Z",
+          "stale": true
+        },
+        {
+          "id": "182210",
+          "route": "US-50",
+          "name": "US-50 Spooner/Carson NI",
+          "state": "matched-source",
+          "mismatch": [],
+          "observedAt": "2027-01-02T08:47:00.000Z",
+          "stale": false
+        },
+        {
+          "id": "182224",
+          "route": "US-50",
+          "name": "US-50 Spooner/Carson SW",
+          "state": "matched-source",
+          "mismatch": [],
+          "observedAt": "2027-01-02T08:53:00.000Z",
+          "stale": false
+        },
+        {
+          "id": "182160",
+          "route": "SR-431",
+          "name": "SR-431 Incline Village",
+          "state": "matched-source",
+          "mismatch": [],
+          "observedAt": "2027-01-02T08:48:00.000Z",
+          "stale": false
+        },
+        {
+          "id": "182161",
+          "route": "SR-431",
+          "name": "SR-431 Diamond Peak",
+          "state": "matched-source",
+          "mismatch": [],
+          "observedAt": "2027-01-02T08:53:00.000Z",
+          "stale": false
+        },
+        {
+          "id": "182162",
+          "route": "SR-431",
+          "name": "SR-431 Mt Rose Dugway",
+          "state": "matched-source",
+          "mismatch": [],
+          "observedAt": "2026-11-22T09:48:00.000Z",
+          "stale": true
+        },
+        {
+          "id": "182163",
+          "route": "SR-431",
+          "name": "SR-431 Bulls Eye",
+          "state": "matched-source",
+          "mismatch": [],
+          "observedAt": "2027-01-02T08:45:00.000Z",
+          "stale": false
+        },
+        {
+          "id": "182200",
+          "route": "SR-431",
+          "name": "SR-431 Incline NI",
+          "state": "matched-source",
+          "mismatch": [],
+          "observedAt": "2027-01-02T08:53:00.000Z",
+          "stale": false
+        },
+        {
+          "id": "182213",
+          "route": "SR-431",
+          "name": "SR-431 Mt Rose Summit",
+          "state": "matched-source",
+          "mismatch": [],
+          "observedAt": "2027-01-02T08:49:00.000Z",
+          "stale": false
+        },
+        {
+          "id": "182181",
+          "route": "SR-207",
+          "name": "SR-207 Kingsbury",
+          "state": "matched-source",
+          "mismatch": [],
+          "observedAt": "2027-01-02T08:51:00.000Z",
+          "stale": true
+        },
+        {
+          "id": "182166",
+          "route": "SR-28",
+          "name": "SR-28 Crystal Bay",
+          "state": "matched-source",
+          "mismatch": [],
+          "observedAt": "2027-01-02T08:46:00.000Z",
+          "stale": false
+        },
+        {
+          "id": "182167",
+          "route": "SR-28",
+          "name": "SR-28 Sand Harbor",
+          "state": "matched-source",
+          "mismatch": [],
+          "observedAt": "2027-01-02T08:47:00.000Z",
+          "stale": false
+        },
+        {
+          "id": "182168",
+          "route": "SR-28",
+          "name": "SR-28 Secret Creek",
+          "state": "matched-source",
+          "mismatch": [],
+          "observedAt": "2026-12-29T15:08:00.000Z",
+          "stale": true
+        },
+        {
+          "id": "182201",
+          "route": "SR-28",
+          "name": "SR-28 Sand Harbor NI",
+          "state": "matched-source",
+          "mismatch": [],
+          "observedAt": "2027-01-02T08:51:00.000Z",
+          "stale": false
+        },
+        {
+          "id": "182202",
+          "route": "SR-28",
+          "name": "SR-28 Secret Creek NI",
+          "state": "matched-source",
+          "mismatch": [],
+          "observedAt": "2026-12-29T15:04:00.000Z",
+          "stale": true
+        },
+        {
+          "id": "182233",
+          "route": "SR-28",
+          "name": "SR28 Crystal Bay NI",
+          "state": "matched-source",
+          "mismatch": [],
+          "observedAt": "2027-01-02T08:46:00.000Z",
+          "stale": false
+        },
+        {
+          "id": "182164",
+          "route": "I-580",
+          "name": "I-580 S. Virginia",
+          "state": "matched-source",
+          "mismatch": [],
+          "observedAt": "2027-01-02T08:48:00.000Z",
+          "stale": false
+        },
+        {
+          "id": "182165",
+          "route": "I-580",
+          "name": "I-580 Washoe Valley",
+          "state": "matched-source",
+          "mismatch": [],
+          "observedAt": "2026-12-31T03:36:00.000Z",
+          "stale": true
+        },
+        {
+          "id": "182175",
+          "route": "I-580",
+          "name": "US-395/US-50",
+          "state": "matched-source",
+          "mismatch": [],
+          "observedAt": "2027-01-02T08:50:00.000Z",
+          "stale": false
+        },
+        {
+          "id": "182176",
+          "route": "I-580",
+          "name": "US-395 Airport Rd",
+          "state": "matched-source",
+          "mismatch": [],
+          "observedAt": "2027-01-02T08:46:00.000Z",
+          "stale": false
+        },
+        {
+          "id": "182186",
+          "route": "I-580",
+          "name": "I-580 Reno Yard",
+          "state": "matched-source",
+          "mismatch": [],
+          "observedAt": "2027-01-02T08:54:00.000Z",
+          "stale": false
+        },
+        {
+          "id": "182193",
+          "route": "I-580",
+          "name": "I-580 Arrowhead",
+          "state": "matched-source",
+          "mismatch": [],
+          "observedAt": "2027-01-02T08:46:00.000Z",
+          "stale": false
+        },
+        {
+          "id": "182205",
+          "route": "I-580",
+          "name": "I-580 Galena Creek",
+          "state": "matched-source",
+          "mismatch": [],
+          "observedAt": "2027-01-02T08:46:00.000Z",
+          "stale": false
+        },
+        {
+          "id": "182206",
+          "route": "I-580",
+          "name": "I-580 Browns Creek",
+          "state": "matched-source",
+          "mismatch": [],
+          "observedAt": "2027-01-02T08:52:00.000Z",
+          "stale": false
+        },
+        {
+          "id": "182207",
+          "route": "I-580",
+          "name": "I-580 Galena Creek NI",
+          "state": "matched-source",
+          "mismatch": [],
+          "observedAt": "2027-01-02T08:50:00.000Z",
+          "stale": false
+        },
+        {
+          "id": "182208",
+          "route": "I-580",
+          "name": "I-580 Browns Creek NI",
+          "state": "matched-source",
+          "mismatch": [],
+          "observedAt": "2027-01-02T08:52:00.000Z",
+          "stale": false
+        },
+        {
+          "id": "182211",
+          "route": "I-580",
+          "name": "I-580 Washoe Valley NEW",
+          "state": "matched-source",
+          "mismatch": [],
+          "observedAt": "2027-01-02T08:50:00.000Z",
+          "stale": false
+        }
+      ],
+      "sourceInventoryComplete": true,
+      "failures": [],
+      "publicListRequests": 2,
+      "accessBlocked": null,
+      "sourceHost": "www.nvroads.com",
+      "samePublisher": true,
+      "auditPauseState": "restored-expired"
+    },
+    {
+      "auditCheck": "message-signs",
+      "requiredStatus": "nevada-sign-listing-agreement-verified",
+      "status": "nevada-sign-listing-agreement-verified",
+      "checkedAt": "2027-01-02T08:58:30.560Z",
+      "scope": "Seven Nevada road-group message sign lists, exact eligible messages, receipt clocks, phase order and disputed directions. A matching cross-posted message does not verify geographic scope. NV-88 independently checked against complete statewide directory plus three alias queries; empty signs do not establish clearance.",
+      "total": 30,
+      "matched": 30,
+      "groups": {
+        "I-80": {
+          "listed": 55,
+          "qualifying": 9,
+          "matched": 9,
+          "directionConflicts": 0
+        },
+        "US-50": {
+          "listed": 10,
+          "qualifying": 3,
+          "matched": 3,
+          "directionConflicts": 0
+        },
+        "SR-431": {
+          "listed": 11,
+          "qualifying": 6,
+          "matched": 6,
+          "directionConflicts": 0
+        },
+        "SR-207": {
+          "listed": 4,
+          "qualifying": 3,
+          "matched": 3,
+          "directionConflicts": 1
+        },
+        "SR-28": {
+          "listed": 0,
+          "qualifying": 0,
+          "matched": 0,
+          "directionConflicts": 0
+        },
+        "I-580": {
+          "listed": 33,
+          "qualifying": 9,
+          "matched": 9,
+          "directionConflicts": 0
+        },
+        "SR-88": {
+          "listed": 709,
+          "qualifying": 0,
+          "matched": 0,
+          "directionConflicts": 0,
+          "aliasQueries": [
+            {
+              "query": "SR-88",
+              "listed": 0,
+              "host": "www.nvroads.com"
+            },
+            {
+              "query": "NV-88",
+              "listed": 0,
+              "host": "www.nvroads.com"
+            },
+            {
+              "query": "88",
+              "listed": 0,
+              "host": "www.nvroads.com"
+            }
+          ],
+          "independentlyCheckedStatewide": true
+        }
+      },
+      "issues": [],
+      "results": [
+        {
+          "route": "I-80",
+          "id": "70827",
+          "place": "I-80 EB MM13.5 (E of Evans)",
+          "observedAt": "2027-01-02T08:57:00.000Z",
+          "state": "matched-source",
+          "mismatch": []
+        },
+        {
+          "route": "I-80",
+          "id": "70832",
+          "place": "I-80 EB MM11.6 (W of Stoker)",
+          "observedAt": "2027-01-02T08:57:00.000Z",
+          "state": "matched-source",
+          "mismatch": []
+        },
+        {
+          "route": "I-80",
+          "id": "70833",
+          "place": "I-80 EB MM9.3 (W of McCarran)",
+          "observedAt": "2027-01-02T08:57:00.000Z",
+          "state": "matched-source",
+          "mismatch": []
+        },
+        {
+          "route": "I-80",
+          "id": "70835",
+          "place": "I-80 WB MM11.6 (E of McCarran)",
+          "observedAt": "2027-01-02T08:57:00.000Z",
+          "state": "matched-source",
+          "mismatch": []
+        },
+        {
+          "route": "I-80",
+          "id": "70836",
+          "place": "I-80 WB MM17.5 (W of McCarran)",
+          "observedAt": "2027-01-02T08:57:00.000Z",
+          "state": "matched-source",
+          "mismatch": []
+        },
+        {
+          "route": "I-80",
+          "id": "70837",
+          "place": "I-80 WB MM0.7 (near Fernley)",
+          "observedAt": "2027-01-02T08:57:00.000Z",
+          "state": "matched-source",
+          "mismatch": []
+        },
+        {
+          "route": "I-80",
+          "id": "70839",
+          "place": "I-80 WB MM7.0 (W of Mogul)",
+          "observedAt": "2027-01-02T08:57:00.000Z",
+          "state": "matched-source",
+          "mismatch": []
+        },
+        {
+          "route": "I-80",
+          "id": "70840",
+          "place": "I-80 WB MM24.0 (near Mustang)",
+          "observedAt": "2027-01-02T08:57:00.000Z",
+          "state": "matched-source",
+          "mismatch": []
+        },
+        {
+          "route": "I-80",
+          "id": "70843",
+          "place": "I-80 WB MM14.3 (W of I-580)",
+          "observedAt": "2027-01-02T08:57:00.000Z",
+          "state": "matched-source",
+          "mismatch": []
+        },
+        {
+          "route": "US-50",
+          "id": "70879",
+          "place": "US-50 EB DO0.6 (near Stateline)",
+          "observedAt": "2027-01-02T08:57:00.000Z",
+          "state": "matched-source",
+          "mismatch": []
+        },
+        {
+          "route": "US-50",
+          "id": "70880",
+          "place": "US-50 WB DO1.1 (near Round Hill Village)",
+          "observedAt": "2027-01-02T08:57:00.000Z",
+          "state": "matched-source",
+          "mismatch": []
+        },
+        {
+          "route": "US-50",
+          "id": "70882",
+          "place": "US-50 WB CC7.5 (W of US-395)",
+          "observedAt": "2027-01-02T08:57:00.000Z",
+          "state": "matched-source",
+          "mismatch": []
+        },
+        {
+          "route": "SR-431",
+          "id": "70822",
+          "place": "I-580 SB MM17.4 (N of Damonte Ranch)",
+          "observedAt": "2027-01-02T08:57:00.000Z",
+          "state": "matched-source",
+          "mismatch": []
+        },
+        {
+          "route": "SR-431",
+          "id": "70845",
+          "place": "SR-431 (Mt. Rose) NB WA2.6 (N of Country Club)",
+          "observedAt": "2027-01-02T08:57:00.000Z",
+          "state": "matched-source",
+          "mismatch": []
+        },
+        {
+          "route": "SR-431",
+          "id": "70846",
+          "place": "SR-431 (Mt. Rose) NB WA23.4 (W of I-580)",
+          "observedAt": "2027-01-02T08:57:00.000Z",
+          "state": "matched-source",
+          "mismatch": []
+        },
+        {
+          "route": "SR-431",
+          "id": "70847",
+          "place": "SR-431 (Mt. Rose) SB WA5.0 (near Incline Lake)",
+          "observedAt": "2027-01-02T08:57:00.000Z",
+          "state": "matched-source",
+          "mismatch": []
+        },
+        {
+          "route": "SR-431",
+          "id": "70848",
+          "place": "SR-431 (Mt. Rose) SB WA24.0 (E of I-580)",
+          "observedAt": "2027-01-02T08:57:00.000Z",
+          "state": "matched-source",
+          "mismatch": []
+        },
+        {
+          "route": "SR-431",
+          "id": "70849",
+          "place": "SR-431 (Mt. Rose) SB WA21.9 (W of Thomas Creek)",
+          "observedAt": "2027-01-02T08:57:00.000Z",
+          "state": "matched-source",
+          "mismatch": []
+        },
+        {
+          "route": "SR-207",
+          "id": "70844",
+          "place": "SR-207 (Kingsbury Grade) WB DO11.0 (near Mottsville)",
+          "observedAt": "2027-01-02T08:57:00.000Z",
+          "state": "matched-source",
+          "mismatch": []
+        },
+        {
+          "route": "SR-207",
+          "id": "70879",
+          "place": "US-50 EB DO0.6 (near Stateline)",
+          "observedAt": "2027-01-02T08:57:00.000Z",
+          "state": "matched-source",
+          "mismatch": []
+        },
+        {
+          "route": "SR-207",
+          "id": "70880",
+          "place": "US-50 WB DO1.1 (near Round Hill Village)",
+          "observedAt": "2027-01-02T08:57:00.000Z",
+          "state": "matched-source",
+          "mismatch": []
+        },
+        {
+          "route": "I-580",
+          "id": "70815",
+          "place": "I-580 NB MM4.3 (S of E 5th)",
+          "observedAt": "2027-01-02T08:57:00.000Z",
+          "state": "matched-source",
+          "mismatch": []
+        },
+        {
+          "route": "I-580",
+          "id": "70816",
+          "place": "I-580 NB MM5.3 (near Washoe City)",
+          "observedAt": "2027-01-02T08:57:00.000Z",
+          "state": "matched-source",
+          "mismatch": []
+        },
+        {
+          "route": "I-580",
+          "id": "70817",
+          "place": "I-580 NB MM7.4 (N of College)",
+          "observedAt": "2027-01-02T08:57:00.000Z",
+          "state": "matched-source",
+          "mismatch": []
+        },
+        {
+          "route": "I-580",
+          "id": "70818",
+          "place": "I-580 NB MM20.3 (S of Neil)",
+          "observedAt": "2027-01-02T08:57:00.000Z",
+          "state": "matched-source",
+          "mismatch": []
+        },
+        {
+          "route": "I-580",
+          "id": "70820",
+          "place": "I-580 NB MM23.2 (S of Plumb)",
+          "observedAt": "2027-01-02T08:57:00.000Z",
+          "state": "matched-source",
+          "mismatch": []
+        },
+        {
+          "route": "I-580",
+          "id": "70821",
+          "place": "I-580 SB MM1.7 (N of Clearview)",
+          "observedAt": "2027-01-02T08:57:00.000Z",
+          "state": "matched-source",
+          "mismatch": []
+        },
+        {
+          "route": "I-580",
+          "id": "70823",
+          "place": "I-580 SB MM24.1 (S of Mill)",
+          "observedAt": "2027-01-02T08:57:00.000Z",
+          "state": "matched-source",
+          "mismatch": []
+        },
+        {
+          "route": "I-580",
+          "id": "70824",
+          "place": "I-580 SB MM8.7 (N of N Carson)",
+          "observedAt": "2027-01-02T08:57:00.000Z",
+          "state": "matched-source",
+          "mismatch": []
+        },
+        {
+          "route": "I-580",
+          "id": "70825",
+          "place": "I-580 SB MM20.5 (S of Neil)",
+          "observedAt": "2027-01-02T08:57:00.000Z",
+          "state": "matched-source",
+          "mismatch": []
+        }
+      ],
+      "sourceInventoryComplete": {
+        "I-80": true,
+        "US-50": true,
+        "SR-431": true,
+        "SR-207": true,
+        "SR-28": true,
+        "I-580": true,
+        "SR-88": true
+      },
+      "failures": [],
+      "publicListRequests": 17,
+      "accessBlocked": null,
+      "sourceHosts": {
+        "I-80": "www.nvroads.com",
+        "US-50": "www.nvroads.com",
+        "SR-431": "www.nvroads.com",
+        "SR-207": "www.nvroads.com",
+        "SR-28": "www.nvroads.com",
+        "I-580": "www.nvroads.com",
+        "SR-88": "www.nvroads.com"
+      },
+      "auditPauseState": "restored-expired"
+    }
+  ]
+}
