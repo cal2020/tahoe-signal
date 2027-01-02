@@ -146,3 +146,43 @@ test('background NDOT weather history shows individual road coverage, activation
  const previous=render(feed,new Date(now-1000).toISOString());assert.match(previous,/current data unknown/);
  assert.doesNotMatch(render(feed,at,true),/1\/1 recent field timestamps/);
 });
+
+test('NDOT and 511 field comparisons classify same-minute differences separately from different or unqualified observations',async()=>{
+ const direct=parseDirectRWIS(sample,now);
+ const scenario=(stationRows)=>{const n=structuredClone(before);n.groups[1].stations=stationRows;return attachDirectRWIS(n,direct);};
+ const comparison=(n,key='airF')=>n.groups[1].directRWIS.stations[0].fields[key];
+ assert.deepEqual(comparison(scenario([primary])).comparison511,{status:'matched',value:0,observedAt:primary.observedAt});
+ const disputed=scenario([{...primary,airF:2}]),f=comparison(disputed);
+ assert.equal(f.agreesWith511,false);assert.deepEqual(f.comparison511,{status:'different-value-same-minute',value:2,observedAt:primary.observedAt});
+ assert.equal(comparison(disputed,'gustMph').agreesWith511,true);
+ assert.equal(disputed.groups[1].stations[0].airF,2);assert.equal(f.value,0);
+ const older=scenario([{...primary,observedAt:'2026-12-31T23:48:00Z',airF:2}]);
+ assert.equal(comparison(older).comparison511.status,'different-observation-minute');
+ assert.equal(comparison(scenario([])).comparison511.status,'primary-not-listed');
+ assert.equal(comparison(scenario([primary,primary])).comparison511.status,'primary-ambiguous');
+ for(const p of [{...primary,stale:true},{...primary,airF:null},{...primary,observedAt:'2026-12-31T22:00:00Z'},{...primary,observedAt:'2026-12-31T23:55:00Z'}]){
+  assert.deepEqual(comparison(scenario([p])).comparison511,{status:'primary-unavailable'});
+ }
+ assert.equal(attachDirectRWIS(before,parseDirectRWIS([[raw('essAirTemperature',1001)]],now)).groups[1].directRWIS.stations[0].fields.airF.comparison511.status,'direct-unavailable');
+ const {compareDirectRWIS}=await import('../scripts/live-nevada-rwis-agreement.mjs');
+ const independent=compareDirectRWIS(sample,sample,disputed,now);
+ assert.equal(independent.matched,1);assert.deepEqual(independent.comparisonDiagnostics,{expected:2,verified:2,missing:0,discrepant:0,sameMinuteValueDifferences:1,differentObservationMinutes:0});
+ assert.equal(independent.details.find(x=>x.id===12).fieldComparisons.airF.expected,'different-value-same-minute');
+ const legacy=structuredClone(disputed);delete comparison(legacy).comparison511;
+ const old=compareDirectRWIS(sample,sample,legacy,now);assert.equal(old.matched,1);assert.equal(old.comparisonDiagnostics.missing,1);
+ assert.ok(old.issues.includes('511 per-field comparison explanations missing or discrepant'));
+ const mutated=structuredClone(disputed);comparison(mutated).comparison511.status='matched';
+ assert.equal(compareDirectRWIS(sample,sample,mutated,now).comparisonDiagnostics.discrepant,1);
+ const p=page({now:at});await p.settle();
+ const render=(n)=>p.run('nvEvidenceMarkup('+JSON.stringify(n.groups[1])+',false)');
+ const html=render(disputed);
+ assert.match(html,/Air unverified \(same-minute distributor discrepancy\)/);
+ assert.match(html,/Air unverified · same reported minute has different values \(NDOT 0°F; Nevada 511 2°F\)/);
+ assert.doesNotMatch(html,/Air 2°F|Air 0°F/);
+ assert.match(render(older),/Air 2°F/);assert.match(render(older),/different source minute/);
+ assert.match(render(scenario([])),/no matching 511 station listed/);
+ const newer=structuredClone(disputed);newer.groups[1].stations[0].observedAt='2026-12-31T23:50:00Z';newer.groups[1].stations[0].airF=3;
+ assert.match(render(newer),/Air 3°F/);
+ const staleDirect=structuredClone(disputed);staleDirect.groups[1].directRWIS.checkedAt='2026-12-31T23:20:00Z';
+ assert.match(render(staleDirect),/Air 2°F/);assert.doesNotMatch(render(staleDirect),/same-minute distributor discrepancy/);
+});
