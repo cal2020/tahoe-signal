@@ -138,6 +138,7 @@ test('background NDOT weather history shows individual road coverage, activation
  assert.match(html,/NV-431<\/strong> · 0\/5 reviewed stations listed · current weather coverage unknown/);
  assert.match(html,/NV-88<\/strong> · No reviewed stations mapped · weather coverage unknown/);
  assert.match(html,/0 activation confirmed · 1 activation unconfirmed/);
+ assert.match(html,/1 station\(s\) match at least one 511 air\/gust value and minute/);
  assert.match(html,/not independent weather instruments or pavement verification/);
  assert.match(html,/https:\/\/rwis.its.nv.gov\/RWIS\//);
  for(const altered of [{...feed,coverage:{...feed.coverage,active:null}},{...feed,groups:{...feed.groups,'SR-431':null}},{...feed,coverage:{...feed.coverage,expected:27}},{...feed,checkedAt:new Date(now+1000).toISOString()},{...feed,status:'unavailable'}]){
