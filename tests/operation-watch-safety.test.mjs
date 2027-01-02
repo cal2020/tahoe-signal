@@ -163,3 +163,25 @@ test('scheduler preserves the newest verified baseline and never sends a migrati
  assert.deepEqual(await tick('2026-12-31T20:40:00Z','Closed'),a);
  const b=await tick('2026-12-31T21:00:00Z','Closed');assert.equal(sent.length,1);assert.match(sent[0].body,/Open → Closed/);assert.notEqual(b.__issue,a.__issue);
 });
+
+test('relay access watches reject address-only posts, future, duplicate and regressed source clocks without rewriting baselines',async()=>{
+ const p=page({now});await p.settle();
+ const watch={kind:'access',area:'heavenly',point:''},stamp=ms=>new Date(ms).toISOString(),t=Date.parse(now);
+ const feed=(text,issued,checked=t)=>({id:'heavenly',relay:{observedAt:stamp(checked)},latestAccess:{text,publishedAt:stamp(issued)}});
+ const parking="Heavenly Conditions - 11:30 AM | PARKING UPDATE: California Base and Boulder parking lots are full. Parking is available at approved street locations, at 1 College Drive (CA), and at 175 Hwy 50 (Douglas County parking garage) with free shuttle service 'til 5 PM.";
+ const baseline=feed('Access road open',t-300000),incoming=feed('Access road closed',t-100000);
+ const run=rows=>{p.run('state.resortLoadState="ready";state.resortFeeds='+JSON.stringify(rows)+';processAccessWatches()')};
+ const read=rows=>pushSnapshot(watch,{resorts:rows},t);
+ p.run('extraWatches='+JSON.stringify([watch]));
+ run([baseline]);assert.deepEqual(plain(p.run('watchInbox')),[]);
+ const original=plain(p.run('watchBaselines'));
+ for(const rows of [[feed(parking,t-60000)],[feed('Access road closed',t+1,t)],[feed('Access road closed',t-700000,t-600001)],[baseline,baseline]]){
+  assert.equal(read(rows),null);run(rows);assert.deepEqual(plain(p.run('watchBaselines')),original);
+ }
+ assert.ok(read([baseline]));run([incoming]);assert.equal(p.run('watchInbox.length'),1);
+ const accepted=plain(p.run('watchBaselines'));
+ run([baseline]);run([feed('Access road open',t-100000)]);assert.deepEqual(plain(p.run('watchBaselines')),accepted);assert.equal(p.run('watchInbox.length'),1);
+ assert.equal(pushChange(watch,read([incoming]),read([baseline]),t),null);
+ assert.equal(pushChange(watch,read([incoming]),read([feed('Access road open',t-100000)]),t),null);
+ assert.match(pushChange(watch,read([baseline]),read([incoming]),t).body,/Access road closed/);
+});
