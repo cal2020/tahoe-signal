@@ -9428,7 +9428,7 @@ function wxHourlyMeasurements(r,age){
  const prior=!age||r.previousDay||r.state==='stale',timeUnverified=r.state==='time-unverified'||!snowReceiptClock(r);
  const disputed=r.state==='disputed'||r.sameStampConflict||r.writtenConflict||r.writtenDifference;
  const raw=prior?'Prior published report':timeUnverified?'Report time unverified':disputed?'Disputed report · raw published values':'Source report captured in this hourly check';
- const fields=[['overnight','Overnight'],['sinceLiftsClosed','Since lifts closed'],['last12','12h'],['last24','24h'],['last48','48h'],['last72','72h'],['last4','4 days'],['last5','5 days'],['last6','6 days'],['last7','7 days'],['storm','Storm'],['newSnow','New snow (resort label)'],['base','Snowpack depth'],['summit','Summit depth'],['season','Season total']];
+ const fields=[['overnight','Overnight'],['sinceLiftsClosed','Since lifts closed'],['last12','12h'],['last24','24h'],['last48','48h'],['last72','72h'],['last4','4 days'],['last5','5 days'],['last6','6 days'],['last7','7 days'],['storm','Storm'],['newSnow','New snow (period unspecified)'],['base','Snowpack depth'],['summit','Summit depth'],['season','Season total']];
  const depthFields=new Set(['base','summit','season']);
  const revisions=snowRevisionFacts(r);
  return '<details><summary>'+esc(raw)+' · '+r.stations.length+' reporting station'+(r.stations.length===1?'':'s')+'</summary>'+
@@ -9443,7 +9443,7 @@ function wxHourlyMeasurements(r,age){
      const value=field==='error'?'Invalid measurement · unverified':field==='disputed'?'Disputed · amount unverified':conflicts.length?'Disputed · '+[...new Set(conflicts.map(c=>snowValueText(c.earlier)))].join(' / ')+' vs '+snowValueText(t[k]):written?'Disputed · written '+snowValueText(written.written)+' vs '+snowValueText(t[k]):snowValueText(t[k])+(disputed&&!revisions.length?' · unverified':'');
      const w=depthFields.has(k)||uncertain||timeUnverified?null:snowPublishedWindow({snow:r,station:t},k);
      const note=depthFields.has(k)?'':w?wxSmall('Measured window · '+wxPeriod(w)+' · '+w.method):wxSmall('Measurement start/end not verified','wx-faded');
-     return '<div class="wx-hour-measurement">'+esc(label+' · '+value)+note+'</div>';
+     return '<div class="wx-hour-measurement">'+esc((k==='newSnow'&&w?'New snow':label)+' · '+value)+note+'</div>';
     }).join(''):'<div>No measured snowfall/depth values published for this station.</div>')+'</div>';
   }).join('')+wxSmall('Exact measurement windows are shown where verified; a report publication time is not a measurement cutoff. Snow depth is not snowfall. Missing fields are not zero. Shared Palisades totals are listed separately.')+'</details>';
 }
