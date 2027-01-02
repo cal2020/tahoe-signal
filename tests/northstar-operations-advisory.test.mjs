@@ -68,3 +68,20 @@ test('Jan 1 ordinal heading without a year comma retains the prior-day provision
  const r=d.reports.find(x=>x.id==='northstar');
  assert.equal(r.unavailable,true);assert.deepEqual(r.stations,[]);assert.equal(r.writtenSnow.last12,'2');assert.equal(r.writtenSnow.last24,'20');assert.equal(r.forecast.advisory.scheduledLifts.length,7);
 });
+
+test('Jan 1 Northstar lifts possible but not guaranteed are a distinct plan, not scheduled or open inventory',async()=>{
+ const receipt={slot:'2027-01-02T14:00:00Z',checkedAt:'2027-01-02T14:32:00Z',lifts:[]};
+ const names='Arrow Express, Big Springs Gondola, Comstock Express, Highlands Gondola, Tahoe Zephyr Express, The Big Easy Quad, and Vista Express';
+ const body=note('Friday, January 1st 2027',names).replace('.</p><p>Learning Terrain:', '. Backside Express and Martis Camp Express are possible but not guaranteed.</p><p>Learning Terrain:');
+ const r=row(receipt,body),f=r.resortAdvisory;
+ assert.equal(f.scheduledLifts.length,7);assert.deepEqual(f.possibleLifts,['Backside Express','Martis Camp Express']);assert.equal(f.previousDay,true);
+ assert.ok(!f.scheduledLifts.includes('Backside Express'));
+ for(const bad of [body.replace('possible but not guaranteed','guaranteed'),body.replace('Backside Express and Martis Camp Express','Backside Express and Arrow Express'),body.replace('Backside Express and Martis Camp Express','Backside Express and Backside Express')])assert.equal(parse(bad,receipt).advisory.possibleLifts,undefined);
+ const prev={...receipt,slot:'2027-01-02T13:00:00Z',checkedAt:'2027-01-02T13:32:00Z'};
+ const first=row(prev,body.replace(' Backside Express and Martis Camp Express are possible but not guaranteed.',''));
+ const cmp=compareResortAdvisory('northstar',r,first,receipt,prev,true);
+ assert.equal(cmp.state,'same-report-date-differs');assert.deepEqual(cmp.changes,[{field:'possibleLifts',from:null,to:['Backside Express','Martis Camp Express'],kind:'newly-stated'}]);
+ const ui=page({now:receipt.checkedAt});await ui.settle();
+ const h=ui.run('resortForecastMarkup('+JSON.stringify(r)+')');
+ assert.match(h,/Conditional lift list · 7 named/);assert.match(h,/Possible, not guaranteed · 2 named/);assert.match(h,/Backside Express, Martis Camp Express/);assert.match(h,/Not a current lift or terrain status/);assert.match(h,/Prior-day or earlier note/);
+});
