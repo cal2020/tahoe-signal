@@ -8224,7 +8224,7 @@ function bindGeoMap(){if(!geoSupported)return;window.addEventListener('resize',r
  tsqa('[data-past-days]').forEach(b=>b.onclick=()=>{geoMap.snowDays=0;geoMap.pastDays=Number(b.dataset.pastDays);geoMap.showMountains=true;tsq('#mapSnowToggle').setAttribute('aria-pressed','true');loadSnowReports();renderGeoMap()});
  tsq('#mapSnowToggle').onclick=()=>{geoMap.showMountains=!geoMap.showMountains;tsq('#mapSnowToggle').setAttribute('aria-pressed',String(geoMap.showMountains));renderGeoMap()};
  tsq('#todayMapJump').onclick=()=>tsq('#todayMapCard').scrollIntoView({block:'start'});
- tsq('#mapTrafficToggle').onclick=()=>{geoMap.showTraffic=!geoMap.showTraffic;tsq('#mapTrafficToggle').setAttribute('aria-pressed',String(geoMap.showTraffic));renderGeoMap();if(geoMap.showTraffic)refreshChp().catch(()=>{})};
+ tsq('#mapTrafficToggle').onclick=()=>{geoMap.showTraffic=!geoMap.showTraffic;tsq('#mapTrafficToggle').setAttribute('aria-pressed',String(geoMap.showTraffic));renderGeoMap();if(geoMap.showTraffic&&stormTripConnectionReady())refreshChp().catch(()=>{})};
  tsq('#mapRoadToggle').onclick=()=>{geoMap.showRoads=!geoMap.showRoads;tsq('#mapRoadToggle').setAttribute('aria-pressed',String(geoMap.showRoads));renderGeoMap()};
  document.addEventListener('click',e=>{const target=e.target.closest('[data-map-reports]');if(target){e.preventDefault();showGeoDetail(target.dataset.mapReports.split(',').map(Number))}});
  document.addEventListener('keydown',e=>{const target=e.target.closest('g[data-map-reports]');if(target&&['Enter',' '].includes(e.key)){e.preventDefault();showGeoDetail(target.dataset.mapReports.split(',').map(Number))}});
