@@ -52,6 +52,9 @@ jobs:
       - name: Independently compare official Caltrans checkpoint scope and records
         if: ${{ always() && github.event_name != 'pull_request' }}
         run: node scripts/live-checkpoint-agreement.mjs
+      - name: Independently compare published Caltrans travel-time segments and clock coverage
+        if: ${{ always() && github.event_name != 'pull_request' }}
+        run: node scripts/live-travel-time-agreement.mjs
       - name: Independently diagnose live California CHP source roster availability and app coverage
         if: ${{ always() && github.event_name != 'pull_request' }}
         run: node scripts/live-chp-availability.mjs

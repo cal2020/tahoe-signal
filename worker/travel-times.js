@@ -76,3 +76,11 @@ export function reconcileTravelTimes(feed,comparison){
  const currentRows=rows.filter(r=>r.state==='reported').length;
  return {...feed,rows,currentRows,state:currentRows!==feed.currentRows?(currentRows?'partial':'unverified'):feed.state};
 }
+
+// Foreground lane-closure payload and unattended trip watch must use exactly
+// the same archived comparison before allowing a modeled duration to refine
+// reference timing. An archive outage does not invent a prior observation.
+export async function fetchReconciledTravelTimes(read,loadPreceding,now=Date.now(),clock=Date.now){
+ const [feed,preceding]=await Promise.all([fetchTravelTimes(read,now,clock),Promise.resolve().then(loadPreceding).catch(()=>null)]);
+ return reconcileTravelTimes(feed,compareTravelTimes(feed,preceding));
+}

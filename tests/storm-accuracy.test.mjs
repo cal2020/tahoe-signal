@@ -4,6 +4,7 @@ import {database} from './database.mjs';
 import {captureStormForecastSkill,stormSkillForecastRows,matchStormGauge,readStormForecastSkill} from '../worker/storm-accuracy.js';
 import {stormRoadsVerified,stormWindowEligible,normalizeStormTripWatch,stormTripSnapshot,stormTripChange,stormRoutes,stormRouteScreen,stormTripTiming,stormPairRoute,stormWatchRoute} from '../worker/storm-trip-monitor.js';
 import {page,plain} from './page-harness.mjs';
+import {parseTravelTimes} from '../worker/travel-times.js';
 const now=Date.parse('2026-12-31T20:00:00Z'),hour=3600000,stamp=t=>new Date(t).toISOString();
 const point=(t=now)=>({name:'Vacaville',lat:38.3566,lon:-121.9877,elevationFt:100,issuedAt:stamp(t-10000),gridIssuedAt:stamp(t-10000),hours:Array.from({length:72},(_,n)=>({start:t+n*hour,end:t+(n+1)*hour,precipChance:50,precipAmountIn:.1}))});
 const gauge=(t,amount,options={})=>({geometry:{coordinates:[-121.9877,38.3566]},properties:{station:'https://api.weather.gov/stations/KVCB',timestamp:stamp(t),elevation:{unitCode:'wmoUnit:ft',value:100},precipitationLastHour:{unitCode:'wmoUnit:mm',value:amount,qualityControl:'V'},...options}});
@@ -47,11 +48,29 @@ test('server trip matches browser model; improved windows require verified road 
  const p=page({now:stamp(now)}),backend=stormRouteScreen(route,points,now+hour,220,'east',now),front=plain(p.run('stormRouteScreen(stormRoutes.north,'+JSON.stringify(points)+','+(now+hour)+',220,"east",Date.now())'));
  assert.deepEqual(plain(backend),front);
 });
-test('fresh directional segment estimation refines checkpoints but leaves total unchanged',()=>{
- const t={state:'reported',road:'80',direction:'East',from:'Auburn',to:'Colfax',coordinates:[...route.coords[7],...route.coords[8]],minutes:40,issuedAt:stamp(now),recordedAt:stamp(now)};
- const r=stormTripTiming(route,{rows:[t]},'east',220,now),opposite=stormTripTiming(route,{rows:[t]},'west',220,now);
+test('official Caltrans parsed directional segment refines only its exact route edges and leaves total unchanged',()=>{
+ const model=route,endpoint=(p,name,coord,road,county,dir)=>({[p+'District']:'3',[p+'LocationName']:name,[p+'Latitude']:String(coord[0]),[p+'Longitude']:String(coord[1]),[p+'Direction']:dir,[p+'County']:county,[p+'Route']:road});
+ const raw=(a,b,road,county,dir='East',m=model)=>({data:[{tt:{index:'official-segment',recordTimestamp:{recordEpoch:String(now/1000)},location:{trafficFlowDirection:dir,begin:endpoint('begin',m.names[a],m.coords[a],road,county,dir),end:endpoint('end',m.names[b],m.coords[b],road,county,dir)},traveltime:{traveltimeTimestamp:{traveltimeEpoch:String(now/1000)},calculatedTraveltime:'40'}}}]});
+ const feed=parseTravelTimes(raw(7,8,'I-80','Placer'),now,now),t=feed.rows[0];
+ assert.equal(t.road,'I-80');assert.equal(t.state,'reported');
+ const r=stormTripTiming(model,feed,'east',220,now),opposite=stormTripTiming(model,feed,'west',220,now);
  assert.equal(r.used.length,1);assert.ok(Math.abs((r.route.fractions[8]-r.route.fractions[7])*220-40)<.001);assert.equal(r.route.fractions.at(-1),1);assert.equal(opposite.used.length,0);
- assert.equal(stormTripTiming(route,{rows:[{...t,issuedAt:stamp(now-hour)}]},'east',220,now).used.length,0);
+ const p=page({now:stamp(now)}),front=(f,d='east')=>plain(p.run('stormTripTiming(stormRoutes.north,'+JSON.stringify(f)+','+JSON.stringify(d)+',220,Date.now())'));
+ assert.deepEqual(plain(r),front(feed));
+ const west=parseTravelTimes(raw(8,7,'I-80','Placer','West'),now,now);
+ assert.equal(stormTripTiming(model,west,'west',220,now).used.length,1);assert.deepEqual(plain(stormTripTiming(model,west,'west',220,now)),front(west,'west'));
+ for(const bad of [{...feed,checkedAt:stamp(now-hour)},{...feed,rows:[{...t,issuedAt:stamp(now-hour)}]},{...feed,rows:[{...t,road:'80'}]},{...feed,rows:[{...t,state:'disputed'}]},{...feed,rows:[{...t,road:'US-50'}]},{...feed,rows:[{...t,coordinates:[...model.coords[9],...model.coords[11]]}]}]){
+  assert.equal(stormTripTiming(model,bad,'east',220,now).used.length,0);assert.equal(front(bad).used.length,0);
+ }
+ // For a south preset, an I-80 duration may not extend through the US-50
+ // connector even when both roads are present in the overall itinerary.
+ const south=stormRoutes.south,cross={...feed,rows:[{...t,coordinates:[...south.coords[4],...south.coords[6]]}]};
+ assert.equal(stormTripTiming(south,cross,'east',220,now).used.length,0);
+ const fifty=parseTravelTimes(raw(6,7,'US-50','El Dorado','East',south),now,now),fiftyResult=stormTripTiming(south,fifty,'east',220,now);
+ assert.equal(fifty.rows[0].road,'US-50');assert.equal(fiftyResult.used.length,1);
+ assert.deepEqual(plain(fiftyResult),plain(p.run('stormTripTiming(stormRoutes.south,'+JSON.stringify(fifty)+',"east",220,Date.now())')));
+ const paired=stormPairRoute('Truckee','Vallejo').route;
+ assert.equal(stormTripTiming(paired,west,'east',220,now).used.length,1);
 });
 test('local radar verification records false dry only from a matched later echo; unknown is abstention',()=>{
  const p=page({now:stamp(now)});const r=plain(p.run(`(()=>{const s={pending:[{issued:Date.now()-15*60000,target:Date.now(),lead:15,state:'no-echo'},{issued:Date.now()-30*60000,target:Date.now(),lead:30,state:'mixed'}],stats:{},lastIssue:null};const mask=new Uint8Array(256*256).fill(1);stormLocalSkillUpdate(s,[{at:Date.now(),mask}],256,256,{x:120,y:120});return s.stats})()`));
