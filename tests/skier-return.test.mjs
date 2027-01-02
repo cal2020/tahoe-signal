@@ -73,3 +73,15 @@ test('partial named inventory cannot become a zero-running assertion on Today or
  assert.match(p.elements.get('liftComparison').innerHTML,/0 listed open · 1 unverified/);
  assert.equal(p.run('currentLiftCount()'),0);
 });
+
+test('malformed trail inventory is unverified rather than empty while running-lift evidence stays available',async()=>{
+ const now='2027-01-01T18:00:00Z',p=page({now});await p.settle();
+ const r=mountain(p.run,'heavenly',{'*':'Open'},{now:Date.parse(now)});
+ r.terrain=null;r.terrainInventoryInvalid=true;r.terrainNote='Official trail inventory could not be verified; current counts withheld.';
+ p.run('liftView.reports.heavenly='+JSON.stringify(r)+';liftView.selected="heavenly";liftView.attempted=true;liftView.mode="terrain";dayPlanSeen={};renderLiftTerrain()');
+ assert.match(p.elements.get('liftSummary').innerHTML,/Current trail counts unverified/);
+ assert.match(p.elements.get('liftComparison').innerHTML,/Trail count unverified/);
+ assert.match(p.elements.get('liftList').innerHTML,/counts are withheld/);
+ assert.equal(p.elements.get('liftFilterBar').innerHTML,'');
+ assert.ok(p.run('liftCount(liftView.reports.heavenly,"Open")')>0);
+});
