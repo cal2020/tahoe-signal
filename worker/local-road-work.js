@@ -18,29 +18,33 @@ export function renoWorkQuery(layer,now){return workQuery(renoWorkRoot,layer,now
 function workQuery(root,layer,now){
  return root+'/'+layer+'/query?'+new URLSearchParams({f:'json',where:"endtime >= TIMESTAMP '"+carsonWorkStamp(now)+"' AND starttime <= TIMESTAMP '"+carsonWorkStamp(now+2*carsonWorkDay)+"'",outFields:carsonWorkFields,returnGeometry:'false',orderByFields:'starttime ASC,OBJECTID ASC',resultRecordCount:'100'});
 }
-function carsonWorkBlank(kind){return {kind,status:'unavailable',listed:null,invalid:null,notices:[]}}
+function carsonWorkBlank(kind,reason='source-response-unverified'){return {kind,status:'unavailable',listed:null,invalid:null,notices:[],reason}}
 function carsonWorkDate(t){return Number.isSafeInteger(t)&&t>=Date.UTC(2000,0,1)&&t<=Date.UTC(2100,0,1)}
 function carsonWorkText(v,n){return typeof v==='string'&&v.trim()&&v.length<=n?v.trim().replace(/\s+/g,' '):null}
 export function parseCarsonWork(body,kind,now){
  const blank=carsonWorkBlank(kind);
- if(!body?.error&&body?.objectIdFieldName==='OBJECTID'&&Array.isArray(body?.features)&&body.features.length===0&&body.exceededTransferLimit!==true)return {...blank,status:'listed',listed:0,invalid:0};
+ if(body?.error)return {...blank,reason:'publisher-error'};
+ if(body?.exceededTransferLimit===true||Array.isArray(body?.features)&&body.features.length>100)return {...blank,reason:'inventory-truncated'};
+ if(body?.objectIdFieldName==='OBJECTID'&&Array.isArray(body?.features)&&body.features.length===0)return {...blank,status:'listed',listed:0,invalid:0,reason:null};
  const fields=Object.fromEntries((Array.isArray(body?.fields)?body.fields:[]).map(f=>[f?.name,f?.type]));
- if(body?.error||!Array.isArray(body?.features)||body.features.length>100||body.exceededTransferLimit===true||fields.OBJECTID!=='esriFieldTypeOID'||['starttime','endtime','last_edited_date'].some(k=>fields[k]!=='esriFieldTypeDate')||['street','description','activeincid'].some(k=>fields[k]!=='esriFieldTypeString'))return blank;
+ if(!Array.isArray(body?.features)||fields.OBJECTID!=='esriFieldTypeOID'||['starttime','endtime','last_edited_date'].some(k=>fields[k]!=='esriFieldTypeDate')||['street','description','activeincid'].some(k=>fields[k]!=='esriFieldTypeString'))return {...blank,reason:'schema-unverified'};
  const rows=body.features.map(f=>f?.attributes),ids=rows.map(r=>r?.OBJECTID);
- if(ids.some(id=>!Number.isSafeInteger(id)||id<1)||new Set(ids).size!==ids.length)return blank;
- const notices=[];
+ if(ids.some(id=>!Number.isSafeInteger(id)||id<1)||new Set(ids).size!==ids.length)return {...blank,reason:'record-identity-unverified'};
+ const notices=[],rejectedReasons={};
  for(const r of rows){
   const street=carsonWorkText(r.street,200),description=carsonWorkText(r.description,4000),start=r.starttime,end=r.endtime,edited=r.last_edited_date;
-  if(!street||!description||!carsonWorkDate(start)||!carsonWorkDate(end)||start>end||end<now||start>now+2*carsonWorkDay||!carsonWorkDate(edited)||edited>now||![null,'Yes','No'].includes(r.activeincid))continue;
+  const reason=!street||!description?'missing-notice-text':!carsonWorkDate(start)||!carsonWorkDate(end)||start>end||!carsonWorkDate(edited)||edited>now?'invalid-record-clock':end<now||start>now+2*carsonWorkDay?'outside-query-window':![null,'Yes','No'].includes(r.activeincid)?'unrecognized-incident-flag':null;
+  if(reason){rejectedReasons[reason]=(rejectedReasons[reason]||0)+1;continue}
   notices.push({id:r.OBJECTID,street,description,startAt:new Date(start).toISOString(),endAt:new Date(end).toISOString(),editedAt:new Date(edited).toISOString(),incidentFlag:r.activeincid});
  }
- return {...blank,status:notices.length===rows.length?'listed':'partial',listed:rows.length,invalid:rows.length-notices.length,notices};
+ const invalid=rows.length-notices.length;
+ return {...blank,status:invalid?'partial':'listed',listed:rows.length,invalid,notices,reason:invalid?'invalid-records':null,...(invalid?{rejectedReasons}:{})};
 }
 export async function fetchCarsonWork(fetchJSON,clock=Date.now){return fetchMunicipalWork(fetchJSON,clock,carsonWorkLayers,carsonWorkQuery,CARSON_WORK_MAP,'Carson City municipal road work')}
 export async function fetchRenoWork(fetchJSON,clock=Date.now){return fetchMunicipalWork(fetchJSON,clock,renoWorkLayers,renoWorkQuery,RENO_WORK_MAP,'Reno municipal road work')}
 async function fetchMunicipalWork(fetchJSON,clock,definitions,query,source,scope){
  const now=Math.floor(clock()/1000)*1000,layers=await Promise.all(definitions.map(async ([kind,layer])=>{
-  try{return parseCarsonWork(await fetchJSON(query(layer,now)),kind,now)}catch{return carsonWorkBlank(kind)}
+  try{return parseCarsonWork(await fetchJSON(query(layer,now)),kind,now)}catch(error){const status=/^Source returned (\d{3})$/.exec(error?.message||'');return {...carsonWorkBlank(kind,status?'http-error':error?.name==='TimeoutError'?'request-timeout':'request-failed'),...(status?{httpStatus:Number(status[1])}:{})}}
  }));
  return {source,scope,checkedAt:new Date(now).toISOString(),windowEnd:new Date(now+2*carsonWorkDay).toISOString(),status:layers.every(l=>l.status==='listed')?'listed':layers.every(l=>l.status==='unavailable')?'unavailable':'partial',layers};
 }
