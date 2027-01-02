@@ -222,6 +222,14 @@ try{
     }else{
      await measure(p);
      if(mode==='rich'&&p==='roads'){
+      if(width===402){
+       const card=page.locator('#localPlows .category-report').filter({hasText:'Unincorporated Placer County / North Lake Tahoe, CA'});
+       await card.waitFor({state:'visible',timeout:7000});
+       assert.match(await card.innerText(),/County-maintained local roads only, not incorporated cities or state highways/);
+       assert.match(await card.innerText(),/current routes, pavement and clearance unverified by Ridgepop/);
+       assert.equal(await card.getByRole('link',{name:'Official Find My Plow map information'}).getAttribute('href'),'https://www.placer.ca.gov/11208/Find-My-Plow');
+       await measure('placer-local-plow-source');tracked.add('placer-local-plow-source');
+      }
       const incidents=page.locator('#mountainIncidents');
       await incidents.getByText('Additional QuickMap reports',{exact:true}).waitFor({state:'visible',timeout:10000});
       assert.match(await incidents.innerText(),/Donner Summit/);
@@ -405,5 +413,5 @@ try{
 assert.equal(errors.length,0,JSON.stringify(errors));
 assert.equal(failures.length,0,JSON.stringify(failures));
 assert.ok(results.length>=60,'Expected multi-page and multi-viewport coverage');
-for(const check of ['W07-named-operation-update','W14-surface-outlook','W10-sampled-day-coverage','historical-filter-and-layout','nevada-background-source-diagnostics','road-candidate-and-nevada-disclosure','directional-road-evidence','history-clock-and-partial-receipt','alert-status-read-only','offline-reconnect-road-and-window-gate','offline-overview-road-map-and-modal'])assert.ok(tracked.has(check),check);
+for(const check of ['placer-local-plow-source','W07-named-operation-update','W14-surface-outlook','W10-sampled-day-coverage','historical-filter-and-layout','nevada-background-source-diagnostics','road-candidate-and-nevada-disclosure','directional-road-evidence','history-clock-and-partial-receipt','alert-status-read-only','offline-reconnect-road-and-window-gate','offline-overview-road-map-and-modal'])assert.ok(tracked.has(check),check);
 console.log('PASS',results.length,'real Chromium viewport checks; isolated synthetic/unknown inputs only');

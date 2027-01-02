@@ -5291,6 +5291,7 @@ function tripTravelTime(day){
 // Public municipal map links are useful even if telemetry cannot be read.
 const localPlowSources=[
  {id:'truckee',name:'Truckee, CA',source:'https://www.townoftruckee.gov/347/Winter-Maps',map:'https://citizeninsights.geotab.com/#/truckee',note:'Town-maintained streets; map may lag about 15 minutes.'},
+ {id:'placer',name:'Unincorporated Placer County / North Lake Tahoe, CA',source:'https://www.placer.ca.gov/11208/Find-My-Plow',sourceLabel:'Official Find My Plow map information',note:'County-maintained local roads only, not incorporated cities or state highways. GPS activity generally appears within 15 minutes; current routes, pavement and clearance unverified by Ridgepop.'},
  {id:'south-lake',name:'South Lake Tahoe, CA',source:'https://cityofslt.gov/336/Snow-Removal-and-Winter-Preparedness',map:'https://citizeninsights.geotab.com/#/southlaketahoe',note:'City-maintained streets; map may lag up to 15 minutes.'},
  {id:'incline',name:'Incline Village / Crystal Bay, NV',source:'https://www.washoecounty.gov/csd/operations/op-roads/snow-ice/snow_ice_ops_incline.php',note:'Washoe County equipment and plow history map.'}
 ];
@@ -5325,7 +5326,8 @@ function localPlowSites(area,base,roads=[],origin=''){
  const north=['northstar','alpine','palisades'].includes(area)||roads.some(r=>['80','267','I-80'].includes(r))||origin==='truckee';
  const south=area==='heavenly'&&!['stage','boulder'].includes(base)||roads.includes('50')||origin==='south-lake';
  const incline=roads.some(r=>['SR-28','SR-431'].includes(r))||origin==='incline'||area==='rose';
- return localPlowSources.filter(s=>s.id==='truckee'?north:s.id==='south-lake'?south:incline);
+ const placer=north||roads.includes('28')||['tahoe-city','kings-beach','carnelian-bay','tahoe-vista'].includes(origin);
+ return localPlowSources.filter(s=>s.id==='truckee'?north:s.id==='south-lake'?south:s.id==='placer'?placer:s.id==='incline'?incline:false);
 }
 function localPlowReceiptMarkup(data,failed,now=Date.now()){
  if(data?.status==='disputed'||data?.agreement?.state==='disputed')return '<p>County map counts or GPS times disagree. Current equipment reports not verified. Open the county map.</p>';
@@ -5338,7 +5340,7 @@ function localPlowReceiptMarkup(data,failed,now=Date.now()){
 function localPlowMarkup(area=null,base=null,roads=[],origin=''){
  const sites=localPlowSites(area,base,roads,origin);
  if(!sites.length)return '';
- const contents=sites.map(s=>'<div class="category-report"><h4>'+esc(s.name)+'</h4><p>'+esc(s.note)+'</p>'+(s.id==='incline'?localPlowCombinedMarkup(localPlowView.data,localPlowView.failed,localPlowView.direct):'')+'<div class="op-actions">'+(s.map?'<a class="textlink" href="'+esc(s.map)+'" target="_blank" rel="noopener">Open snowplow map</a>':'')+'<a class="textlink" href="'+esc(s.source)+'" target="_blank" rel="noopener">'+(s.map?'Official information':'Official map and priorities')+'</a></div></div>').join('');
+ const contents=sites.map(s=>'<div class="category-report"><h4>'+esc(s.name)+'</h4><p>'+esc(s.note)+'</p>'+(s.id==='incline'?localPlowCombinedMarkup(localPlowView.data,localPlowView.failed,localPlowView.direct):'')+'<div class="op-actions">'+(s.map?'<a class="textlink" href="'+esc(s.map)+'" target="_blank" rel="noopener">Open snowplow map</a>':'')+'<a class="textlink" href="'+esc(s.source)+'" target="_blank" rel="noopener">'+esc(s.sourceLabel||(s.map?'Official information':'Official map and priorities'))+'</a></div></div>').join('');
  return (area?'<details data-refresh-anchor="trip-local-plows"><summary>Local snow removal</summary>':'<h2>Local snow removal</h2>')+'<p>Check the last local streets separately from the highway. Equipment location and plow history do not verify a clear, treated or passable road. Maps cover only the named jurisdiction, not resort/private roads.</p>'+contents+(area?'</details>':'');
 }
 // Municipal work schedules are separate from real-time highway closure evidence.
