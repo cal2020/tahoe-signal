@@ -4,7 +4,7 @@ import {avalancheScopeConflict} from './nws-alert-scope.js';
 // Independent evidence layers. A weather station, traffic event or receipt time
 // must never fill in a missing road restriction or pavement observation.
 import {parseNevadaRoads,nevadaObservation,parsePavement} from './observations.js';
-import {nvSegmentCurrentAt} from './road-policy.js';
+import {nvSegmentCurrentAt,reconcileNVTrafficIssue} from './road-policy.js';
 const nvRoadSite='https://www.nvroads.com/roadconditions';
 const nvEventSite='https://www.nvroads.com/list/events/traffic';
 const nvWeatherSite='https://www.nvroads.com/list/weatherstations';
@@ -236,7 +236,7 @@ export function parseNVEvents(rows,now=Date.now()){
   // additional inactive interval. Any other recurrence is unverified.
   const recurrence=evidenceText(row.recurrenceDescription);
   const allDay=/^Mon, Tue, Wed, Thu, Fri, Sat, Sun:\s*Active all day$/i.test(recurrence);
-  const stale=!!row.stale||!evidenceValid(observedAt,now)||!!row.startDate&&!starts||!!row.endDate&&!ends||!!recurrence&&!allDay;
+  const stale=!!row.stale||!evidenceValid(observedAt,now)||Date.parse(observedAt)>now||!!row.startDate&&!starts||!!row.endDate&&!ends||!!recurrence&&!allDay;
   const lat=Number(row.latitude??row.lat),lon=Number(row.longitude??row.lon);
   const point=Number.isFinite(lat)&&Number.isFinite(lon)&&lat>=38.3&&lat<=39.7&&lon>=-120.2&&lon<=-119.5?{lat,lon}:{};
   result.push({id,route,...point,roadway:evidenceText(row.roadwayName),direction:evidenceText(row.direction)||'Unknown',location,
@@ -279,7 +279,16 @@ async function previousEvidence(db,key,values,now){
   const stored=await db.prepare('SELECT payload, observed FROM evidence_cache WHERE cache_key=?').bind(key).first();
   prior=(stored?JSON.parse(stored.payload):[]).filter(p=>p&&typeof p.key==='string'&&evidenceValid(p.observedAt,now,7*1440));
   const best=new Map(prior.map(p=>[p.key,p]));let newer=false,changedListing=false;
-  for(const p of values)if(evidenceValid(p.observedAt,now)&&(!best.has(p.key)||Date.parse(best.get(p.key).observedAt)<Date.parse(p.observedAt))){
+  for(let p of values)if(evidenceValid(p.observedAt,now)&&(!best.has(p.key)||Date.parse(best.get(p.key).observedAt)<Date.parse(p.observedAt)||key==='nv:traffic'&&best.get(p.key).observedAt===p.observedAt)){
+   if(key==='nv:traffic'){
+    const old=best.get(p.key);
+    if(Date.parse(p.observedAt)>now)continue;
+    if(old?.observedAt===p.observedAt){
+     const reconciled=reconcileNVTrafficIssue(old,p,now);
+     if(!reconciled.issueConflict||old.issueConflict)continue;
+     p={...reconciled,key:p.key};
+    }else if(p.stale)continue;
+   }
    if(key==='nv:inventory'){
     const old=best.get(p.key)?.listed,row=p.listed;
     const a=Date.parse(old?.observedAt),b=Date.parse(row.observedAt);
@@ -874,9 +883,16 @@ export async function fetchNVEvidence(fetchJSON,db=null,now=Date.now(),developer
   firstWeather===null?get('WeatherStations',true):Promise.resolve(firstWeather),
   mirrorNeeded?get('RoadConditions',true):Promise.resolve(null)
  ]);
- const incidents=parseNVEvents(traffic||[],now),stations=parseNVWeather(weather||[],now);
- const matchedPoints=locateNVEvents(incidents,traffic,events);
- const publicMarkersPending=locateNVPublicMarkers(incidents,traffic,fetchJSON);
+ let incidents=parseNVEvents(traffic||[],now);
+ const stations=parseNVWeather(weather||[],now);
+ // Compare the exact publisher issue before attaching current point evidence.
+ // The bounded history keeps a conflict sticky; older clocks cannot replace it.
+ const trafficHistory=await previousEvidence(db,'nv:traffic',incidents.map(i=>({...i,key:i.route+':'+i.id})),now);
+ const lastIncident=new Map(trafficHistory.prior.map(i=>[i.key,i]));
+ incidents=incidents.map(i=>reconcileNVTrafficIssue(lastIncident.get(i.route+':'+i.id),i,now));
+ const usableForMarkers=incidents.filter(i=>!i.issueConflict&&!i.issueRollback);
+ const matchedPoints=locateNVEvents(usableForMarkers,traffic,events);
+ const publicMarkersPending=locateNVPublicMarkers(usableForMarkers,traffic,fetchJSON);
  const retrievedAt=new Date(now).toISOString();
  const groupFor=async route=>{
   let segments=[],retrievalMode='regional list';
@@ -992,8 +1008,6 @@ export async function fetchNVEvidence(fetchJSON,db=null,now=Date.now(),developer
  // A current or upcoming source-dated event may create a historical reference.
  // Missing/failed lists cannot prove clearance. Prior events never enter the
  // current list or trigger a fresh closure, including after a successful empty list.
- const currentEvents=incidents.filter(i=>!i.stale).map(i=>({...i,key:i.route+':'+i.id}));
- const trafficHistory=await previousEvidence(db,'nv:traffic',currentEvents,now);
  for(const g of allGroups){
   const listed=new Set(g.incidents.map(i=>i.id));
   g.previousIncidents=trafficHistory.prior.filter(i=>i.route===g.route&&!listed.has(i.id)&&evidenceValid(i.observedAt,now,1440)).map(i=>({...i,stale:true,prior:true}));

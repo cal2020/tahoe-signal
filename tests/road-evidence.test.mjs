@@ -429,6 +429,68 @@ test('rapid Nevada revisions survive a rollback, missing listing and conflicting
  const fresh=await get([{...dry,lastUpdated:'12/28/26, 6:10 PM'}],6);
  assert.equal(fresh.counts.current,1);assert.equal(fresh.segments[0].status,'Dry');
 });
+test('Nevada 511 same-issue incident closure contradictions survive successive polls and missing lists without a false reopening',async t=>{
+ let clock=now;t.mock.method(Date,'now',()=>clock);
+ const full={...crash,lastUpdated:'12/28/26, 6:02 PM',isFullClosure:true,laneDescription:'All lanes blocked',description:'Road closed. All lanes blocked.'};
+ const reopened={...full,isFullClosure:false,laneDescription:'All lanes open',description:'Road reopened. All lanes open.'};
+ const db=database(),read=async(rows,min)=>{clock=now+min*60000;return fetchNVEvidence(mock([road],rows),db,clock)};
+ const group=d=>d.groups.find(g=>g.route==='I-580'),snapshot=d=>roadSnapshot([],{},{},d).roads.find(r=>r.id==='nv:I-580');
+ const first=await read([full],0),prior=snapshot(first);
+ assert.equal(prior.status,'closure');assert.equal(first.coverage.incidents.current,1);
+ const disputed=await read([reopened],1),row=group(disputed).incidents[0];
+ assert.equal(row.stale,true);assert.equal(disputed.coverage.incidents.current,0);
+ assert.equal(row.issueConflict.observedAt,'2026-12-29T02:02:00.000Z');
+ assert.equal(row.issueConflict.prior.fullClosure,true);assert.equal(row.issueConflict.conflicting.fullClosure,false);
+ assert.equal(row.issueConflict.conflicting.description,reopened.description);
+ const result=snapshot(disputed);
+ assert.equal(result.status,'advisory');assert.equal(result.evidence.incidentCovered,false);
+ assert.deepEqual(result.evidence.disputedIncidentIds,[row.id]);assert.deepEqual(result.evidence.incidentIds,[]);
+ assert.match(result.report,/Possible full blockage · North · S Virginia St · 511 incident issue disputed or rolled back · verify passage/);
+ assert.ok(missingRestrictions(prior,result).some(l=>l.startsWith('NV 511 #346000')));
+ const app=page({now:new Date(clock).toISOString()});await app.settle();
+ app.run('supplementalState.nevada={data:'+JSON.stringify(disputed)+'};renderRoads()');
+ assert.match(app.run("tripRoadGate(['I-580'],'rose')"),/Passage unverified on I-580 NV.*Possible full blockage/);
+ assert.equal(app.run("tripPassageBlocked(tripRoadGate(['I-580'],'rose'))"),true);
+ const html=app.elements.get('nevadaRoads').innerHTML;
+ assert.match(html,/Conflicting reports at the same publisher update/);
+ assert.match(html,/Earlier report:.*All lanes blocked/);
+ assert.match(html,/Contradictory report:.*All lanes open/);
+ const absent=await read([],2),retained=group(absent).previousIncidents[0];
+ assert.deepEqual(retained.issueConflict,row.issueConflict);
+ assert.match(snapshot(absent).report,/Possible full blockage/);
+ const repeat=await read([full],3);
+ assert.deepEqual(group(repeat).incidents[0].issueConflict,row.issueConflict);
+ assert.equal(repeat.coverage.incidents.current,0);
+ const later=await read([{...reopened,lastUpdated:'12/28/26, 6:09 PM'}],4);
+ assert.equal(later.coverage.incidents.current,1);assert.equal(snapshot(later).evidence.incidentCovered,true);
+ assert.equal(group(later).incidents[0].issueConflict,undefined);
+ assert.doesNotMatch(snapshot(later).report,/Possible full blockage/);
+});
+test('Nevada 511 incident clock rollback retains latest source facts without inventing a new active closure; browser fallback remembers conflicts',async t=>{
+ let clock=now;t.mock.method(Date,'now',()=>clock);
+ const full={...crash,lastUpdated:'12/28/26, 6:02 PM',isFullClosure:true,laneDescription:'All lanes blocked',description:'Road closed. All lanes blocked.'};
+ const older={...full,lastUpdated:'12/28/26, 5:59 PM',isFullClosure:false,laneDescription:'All lanes open',description:'Road reopened. All lanes open.'};
+ const db=database(),group=d=>d.groups.find(g=>g.route==='I-580');
+ const first=await fetchNVEvidence(mock([road],[full]),db,clock);
+ clock+=60000;
+ const rolled=await fetchNVEvidence(mock([road],[older]),db,clock),row=group(rolled).incidents[0];
+ assert.equal(row.stale,true);assert.equal(row.observedAt,'2026-12-29T02:02:00.000Z');assert.equal(row.issueRollback.returnedAt,'2026-12-29T01:59:00.000Z');
+ assert.equal(rolled.coverage.incidents.current,0);
+ assert.match(roadSnapshot([],{},{},rolled).roads.find(r=>r.id==='nv:I-580').report,/Possible full blockage/);
+ clock+=60000;
+ const recovered=await fetchNVEvidence(mock([road],[full]),db,clock);
+ assert.equal(recovered.coverage.incidents.current,1);assert.equal(group(recovered).incidents[0].issueRollback,undefined);
+ const same={...older,lastUpdated:full.lastUpdated};
+ const noArchive=await fetchNVEvidence(mock([road],[same]),null,clock);
+ assert.equal(group(noArchive).incidents[0].issueConflict,undefined);
+ const app=page({now:new Date(clock).toISOString()});await app.settle();
+ app.run('window.next='+JSON.stringify(noArchive)+';window.prior='+JSON.stringify(first)+';retainNvEventContext(window.next,window.prior);supplementalState.nevada={data:window.next}');
+ assert.equal(app.run("window.next.groups.find(g=>g.route==='I-580').incidents[0].stale"),true);
+ assert.match(app.run("tripRoadGate(['I-580'],'rose')"),/Passage unverified.*Possible full blockage/);
+ // A future source publication is not a current incident, even if <=5m ahead.
+ assert.equal(parseNVEvents([{...full,lastUpdated:'12/28/26, 6:08 PM'}],now)[0].stale,true);
+});
+
 test('a listed wind advisory cannot hide a separate historical chain restriction',async()=>{
  const p=page({now:new Date(now).toISOString()});await p.settle();
  const g={segments:[{status:'High winds',sourceStale:false,stale:true,observedAt:new Date(now-3600000).toISOString()},{status:'Chains required',sourceStale:true,stale:true,observedAt:new Date(now-7200000).toISOString()}]};

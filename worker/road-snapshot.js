@@ -189,6 +189,7 @@ function nevadaSnapshot(group,at){
   return [s.direction,s.segment].filter(Boolean).join(' · ')+' · '+(unknown?'Unknown':[s.status,...(s.secondary||[]).slice().sort()].join(' · '));
  });
  const events=nvActiveEvents(group,!mapFresh(at,30));
+ const disputedIncidentIds=[...new Set([...(group.incidents||[]),...(group.previousIncidents||[])].filter(i=>(i.issueConflict||i.issueRollback)&&mapFresh(i.observedAt,1440)).map(i=>i.id))];
  const plans=nvPlannedEvents(group,!mapFresh(at,30)),unverifiedPlans=nvUnverifiedPlans(group,!mapFresh(at,30));
  const notices=events.map(i=>['NV 511 #'+i.id,i.roadway,i.direction,i.location,i.lanes,i.description,i.source].filter(Boolean).join(' · ')).sort();
  notices.push(...[...plans,...unverifiedPlans].map(i=>['NV 511 planned #'+i.id,nvPlanLabel(i,unverifiedPlans.includes(i)),i.source].join(' · ')).sort());
@@ -205,8 +206,8 @@ function nevadaSnapshot(group,at){
   return new Set(scoped.map(s=>s.segment)).size===new Set(segments.map(s=>s.segment)).size;
  }):[];
  const nvTripCheck={directions,incidentsAt:group.incidentsAt||null,oldestPoint:segments.map(s=>s.observedAt).sort()[0]||null};
- return {id,source:events.length||plans.length||unverifiedPlans.length?'https://www.nvroads.com/list/events/traffic':source,status:headline.tone,report:[headline.label,...notices,...rows.sort()].join('\n'),fetchedAt:at,
-  evidence:{nvTripCheck,segments:segments.map(s=>[s.id,s.observedAt]),incidentCovered,incidentListingChecked:incidentCoverage.available,unverifiedIncidents:incidentCoverage.unverified,restrictionsIncomplete,plannedClosureIds:plans.map(i=>i.id),plannedClosureTimes:Object.fromEntries([...plans,...unverifiedPlans].map(i=>[i.id,{starts:i.starts,ends:i.ends,observedAt:i.observedAt}])),possibleBlockageIds:events.filter(i=>i.passageUnverified).map(i=>i.id),incidentIds:events.map(i=>i.id),incidentTimes:Object.fromEntries(events.map(i=>[i.id,i.observedAt])),incomplete:incidentCovered===false||restrictionsIncomplete}};
+ return {id,source:events.length||plans.length||unverifiedPlans.length||disputedIncidentIds.length?'https://www.nvroads.com/list/events/traffic':source,status:headline.tone,report:[headline.label,...notices,...rows.sort()].join('\n'),fetchedAt:at,
+  evidence:{nvTripCheck,segments:segments.map(s=>[s.id,s.observedAt]),incidentCovered,incidentListingChecked:incidentCoverage.available,unverifiedIncidents:incidentCoverage.unverified,disputedIncidentIds,restrictionsIncomplete,plannedClosureIds:plans.map(i=>i.id),plannedClosureTimes:Object.fromEntries([...plans,...unverifiedPlans].map(i=>[i.id,{starts:i.starts,ends:i.ends,observedAt:i.observedAt}])),possibleBlockageIds:events.filter(i=>i.passageUnverified).map(i=>i.id),incidentIds:events.map(i=>i.id),incidentTimes:Object.fromEntries(events.map(i=>[i.id,i.observedAt])),incomplete:incidentCovered===false||restrictionsIncomplete}};
 }
 export function roadSnapshot(bulletins,checkpoints,chp,nevada=null){
  const roads=bulletins.map(r=>californiaSnapshot(r,{data:checkpoints},chp));

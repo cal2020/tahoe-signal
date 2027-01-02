@@ -2224,6 +2224,38 @@ function nvUnknown(r){return !r.status||/^\s*(?:no report|unknown|unavailable)\s
 // Only qualified individual reports count as current; a fresh list does not repair an omitted, disputed or superseded row.
 function nvSegmentCurrentAt(r,now){return !!r&&!r.sourceConflict&&!r.scopeConflict&&!r.missingFromLatest&&!r.supersededBy&&!nvStaleAt(r,now)&&!nvUnknown(r)}
 function nvSegmentCurrent(r){return nvSegmentCurrentAt(r,Date.now())}
+// A later download is not a newer incident publication. Preserve exact
+// source-scoped facts, and never allow an older or contradictory issue to
+// establish a current change, clearance, or new map point.
+function nvEventFacts(i){
+ return {roadway:i.roadway||'',direction:i.direction||'',location:i.location||'',type:i.type||'',description:i.sourceDescription||i.description||'',lanes:i.lanes||'',
+  fullClosure:!!i.fullClosure,passageUnverified:!!i.passageUnverified,vehicleOnly:!!i.vehicleOnly,ramp:!!i.ramp,laneConflict:!!i.laneConflict,vehicleScopeConflict:!!i.vehicleScopeConflict,vehicleDetails:i.vehicleDetails||'',starts:i.starts||null,ends:i.ends||null,source:i.source||''};
+}
+function reconcileNVTrafficIssue(old,next,now=Date.now()){
+ if(!old||!next||old.id!==next.id||old.route!==next.route)return next;
+ const a=Date.parse(old.observedAt),b=Date.parse(next.observedAt);
+ if(!Number.isFinite(a)||!Number.isFinite(b)||a>now||b>now||b>a||now-a>86400000)return next;
+ const prior=nvEventFacts(old),incoming=nvEventFacts(next);
+ const conflict=old.issueConflict||(a===b&&JSON.stringify(prior)!==JSON.stringify(incoming)?{observedAt:old.observedAt,prior,conflicting:incoming}:null);
+ if(a===b&&!conflict)return next;
+ const result={...old,stale:true};
+ for(const k of ['key','prior','lat','lon','pointSource','pointRetrievedAt','publicMarkerStatus','publicMarkerSource','publicMarkerCheckedAt','issueRollback'])delete result[k];
+ if(conflict)result.issueConflict=conflict;
+ if(b<a)result.issueRollback={returnedAt:next.observedAt,returned:incoming};
+ return result;
+}
+function nvEventIssueCaution(group,failed){
+ if(failed)return null;
+ const now=Date.now();
+ for(const i of [...(group?.incidents||[]),...(group?.previousIncidents||[])]){
+  if(!(i.issueConflict||i.issueRollback)||!mapFresh(i.observedAt,30)||Date.parse(i.observedAt)>now)continue;
+  const facts=[i.issueConflict?.prior||nvEventFacts(i),i.issueConflict?.conflicting,i.issueRollback?.returned].filter(Boolean);
+  const candidate=facts.find(f=>(f.fullClosure||f.passageUnverified)&&!(f.starts&&Date.parse(f.starts)>now)&&!(f.ends&&Date.parse(f.ends)<=now))||
+   facts.find(f=>f.fullClosure&&Date.parse(f.starts)>now&&Date.parse(f.starts)-now<=72*3600000&&!(f.ends&&Date.parse(f.ends)<=now));
+  if(candidate)return {id:i.id,fact:candidate,planned:!!candidate.starts&&Date.parse(candidate.starts)>now};
+ }
+ return null;
+}
 function nvActiveEvents(group,failed){
  if(failed||!mapFresh(group?.incidentsAt,15)||!Array.isArray(group?.incidents))return [];
  return group.incidents.filter(i=>!i.scheduled&&!i.stale&&mapFresh(i.observedAt,30)&&(!i.starts||Date.parse(i.starts)<=Date.now())&&(!i.ends||Date.parse(i.ends)>Date.now()));
@@ -2232,7 +2264,7 @@ function nvActiveEvents(group,failed){
 // the clock crosses its start. A source refresh must check the start again.
 function nvPlannedEvents(group,failed){
  if(failed||!mapFresh(group?.incidentsAt,15)||!Array.isArray(group?.incidents))return [];
- return group.incidents.filter(i=>i.scheduled&&i.fullClosure&&Date.parse(i.starts)>Date.now()&&(!i.ends||Date.parse(i.ends)>Date.now()));
+ return group.incidents.filter(i=>i.scheduled&&i.fullClosure&&!i.issueConflict&&!i.issueRollback&&Date.parse(i.starts)>Date.now()&&(!i.ends||Date.parse(i.ends)>Date.now()));
 }
 function nvPlanTime(at){
  return new Date(at).toLocaleString('en-US',{timeZone:'America/Los_Angeles',month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})+' PT';
@@ -2257,6 +2289,7 @@ function nvIncidentCoverage(group,failed){
  const confirmed=new Set(nvActiveEvents(group,failed).filter(i=>!i.laneConflict).map(i=>i.id));
  const unresolved=new Set(),planned=new Set(nvPlannedEvents(group,failed).map(i=>i.id));
  for(const i of [...(group?.incidents||[]),...(group?.previousIncidents||[])]){
+  if((i.issueConflict||i.issueRollback)&&mapFresh(i.observedAt,1440)){unresolved.add(i.id);continue;}
   if(confirmed.has(i.id)||planned.has(i.id)&&!i.stale&&mapFresh(i.observedAt,30)||!i.scheduled&&i.starts&&Date.parse(i.starts)>Date.now()||i.ends&&Date.parse(i.ends)<=Date.now())continue;
   unresolved.add(i.id);
  }
@@ -2287,6 +2320,12 @@ function nvHeadline(group,failed){
  if(uncertain){
   const chain=reports.some(nvChains)||!!conflict;
   return {label:'Possible full blockage · '+[uncertain.direction,uncertain.location].filter(Boolean).join(' · ')+' · lane reports differ · verify passage'+(chain?' · Chain notice'+caution:'')+partial+vehicle,tone:chain?'chains':'advisory',attention:true,passageUnverified:true};
+ }
+ const issue=nvEventIssueCaution(group,failed);
+ if(issue){
+  const chain=reports.some(nvChains)||!!conflict;
+  const label=(issue.planned?'Disputed planned closure':'Possible full blockage')+' · '+[issue.fact.direction,issue.fact.location].filter(Boolean).join(' · ')+(issue.planned?' · scheduled start '+nvPlanTime(issue.fact.starts):'')+' · 511 incident issue disputed or rolled back · verify passage';
+  return {label:label+(chain?' · Chain notice'+caution:'')+partial+vehicle,tone:chain?'chains':'advisory',attention:true,passageUnverified:true,...(issue.planned?{plannedBlockage:true}:{})};
  }
  const plans=nvPlannedEvents(group,failed),plan=plans.sort((a,b)=>Date.parse(a.starts)-Date.parse(b.starts))[0]||nvUnverifiedPlans(group,failed)[0];
  if(plan){
@@ -2551,8 +2590,10 @@ function retainNvEventContext(data,previous){
  const groups=d=>[...(Array.isArray(d?.groups)?d.groups:[]),d?.approach88].filter(Boolean);
  for(const g of groups(data)){
   const old=groups(previous).find(r=>r.route===g.route);
-  const current=new Set((g.incidents||[]).map(i=>i.id)),retained=new Map();
-  const earlier=[...(g.previousIncidents||[]),...(old?.previousIncidents||[]),...(old?.incidents||[]).filter(i=>!i.stale)];
+  const priorById=new Map([...(old?.previousIncidents||[]),...(old?.incidents||[])].map(i=>[i.id,i]));
+  g.incidents=(g.incidents||[]).map(i=>reconcileNVTrafficIssue(priorById.get(i.id),i));
+  const current=new Set(g.incidents.map(i=>i.id)),retained=new Map();
+  const earlier=[...(g.previousIncidents||[]),...(old?.previousIncidents||[]),...(old?.incidents||[]).filter(i=>!i.stale||i.issueConflict||i.issueRollback)];
   for(const i of earlier)if(!current.has(i.id)&&mapFresh(i.observedAt,1440)&&(!retained.has(i.id)||Date.parse(retained.get(i.id).observedAt)<Date.parse(i.observedAt)))retained.set(i.id,{...i,stale:true,prior:true});
   g.previousIncidents=[...retained.values()].slice(-150);
  }
@@ -2560,14 +2601,19 @@ function retainNvEventContext(data,previous){
 function nvPastEvents(g,failed){
  const active=new Set([...nvActiveEvents(g,failed),...nvPlannedEvents(g,failed)].map(i=>i.id)),dedup=new Map();
  for(const i of [...(g?.incidents||[]),...(g?.previousIncidents||[])]){
-  if(active.has(i.id)||dedup.has(i.id)||i.ends&&Date.parse(i.ends)<=Date.now())continue;
+  if(active.has(i.id)||dedup.has(i.id)||!i.issueConflict&&!i.issueRollback&&i.ends&&Date.parse(i.ends)<=Date.now())continue;
   dedup.set(i.id,i);
  }
  return [...dedup.values()];
 }
-function nvEventText(i){return [i.vehicleScopeConflict?'Conflicting lane/vehicle reports: treat the more restrictive blockage as the travel constraint until Nevada 511 confirms passage.':'',i.description,i.lanes].filter((v,j,a)=>v&&!a.slice(0,j).some(text=>text&&text.toLowerCase().includes(v.toLowerCase()))).join(' · ')||i.type||'Event details not supplied';}
+function nvEventText(i){
+ const describe=f=>[f?.roadway,f?.direction,f?.location,f?.lanes,f?.description].filter(Boolean).join(' · ');
+ if(i.issueConflict)return 'Conflicting reports at the same publisher update · both unverified. Earlier report: '+describe(i.issueConflict.prior)+' · Contradictory report: '+describe(i.issueConflict.conflicting)+(i.issueRollback?' · Older returned report: '+describe(i.issueRollback.returned)+' · '+dateTime(i.issueRollback.returnedAt):'');
+ if(i.issueRollback)return 'Older report returned ('+dateTime(i.issueRollback.returnedAt)+'); latest prior report is unverified for present conditions. Prior report: '+describe(nvEventFacts(i))+' · Older returned report: '+describe(i.issueRollback.returned);
+ return [i.vehicleScopeConflict?'Conflicting lane/vehicle reports: treat the more restrictive blockage as the travel constraint until Nevada 511 confirms passage.':'',i.description,i.lanes].filter((v,j,a)=>v&&!a.slice(0,j).some(text=>text&&text.toLowerCase().includes(v.toLowerCase()))).join(' · ')||i.type||'Event details not supplied';}
 function nvImpactScope(i){
  const where=String(i.location||''),lanes=String(i.lanes||''),impact=where+' '+lanes+' '+String(i.description||'');
+ if(i.issueConflict||i.issueRollback)return 'Unverified incident publication';
  if(i.laneConflict)return 'Conflicting impact reports';
  if(/\bconnectors?\b/i.test(impact))return 'Connector impact';
  if(i.ramp)return /\bramps?\b|\b(?:onramps?|offramps?)\b/i.test(impact)?'Ramp impact':'Ramp or connector impact';

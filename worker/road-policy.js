@@ -211,6 +211,38 @@ function nvUnknown(r){return !r.status||/^\s*(?:no report|unknown|unavailable)\s
 // Only qualified individual reports count as current; a fresh list does not repair an omitted, disputed or superseded row.
 function nvSegmentCurrentAt(r,now){return !!r&&!r.sourceConflict&&!r.scopeConflict&&!r.missingFromLatest&&!r.supersededBy&&!nvStaleAt(r,now)&&!nvUnknown(r)}
 function nvSegmentCurrent(r){return nvSegmentCurrentAt(r,Date.now())}
+// A later download is not a newer incident publication. Preserve exact
+// source-scoped facts, and never allow an older or contradictory issue to
+// establish a current change, clearance, or new map point.
+function nvEventFacts(i){
+ return {roadway:i.roadway||'',direction:i.direction||'',location:i.location||'',type:i.type||'',description:i.sourceDescription||i.description||'',lanes:i.lanes||'',
+  fullClosure:!!i.fullClosure,passageUnverified:!!i.passageUnverified,vehicleOnly:!!i.vehicleOnly,ramp:!!i.ramp,laneConflict:!!i.laneConflict,vehicleScopeConflict:!!i.vehicleScopeConflict,vehicleDetails:i.vehicleDetails||'',starts:i.starts||null,ends:i.ends||null,source:i.source||''};
+}
+function reconcileNVTrafficIssue(old,next,now=Date.now()){
+ if(!old||!next||old.id!==next.id||old.route!==next.route)return next;
+ const a=Date.parse(old.observedAt),b=Date.parse(next.observedAt);
+ if(!Number.isFinite(a)||!Number.isFinite(b)||a>now||b>now||b>a||now-a>86400000)return next;
+ const prior=nvEventFacts(old),incoming=nvEventFacts(next);
+ const conflict=old.issueConflict||(a===b&&JSON.stringify(prior)!==JSON.stringify(incoming)?{observedAt:old.observedAt,prior,conflicting:incoming}:null);
+ if(a===b&&!conflict)return next;
+ const result={...old,stale:true};
+ for(const k of ['key','prior','lat','lon','pointSource','pointRetrievedAt','publicMarkerStatus','publicMarkerSource','publicMarkerCheckedAt','issueRollback'])delete result[k];
+ if(conflict)result.issueConflict=conflict;
+ if(b<a)result.issueRollback={returnedAt:next.observedAt,returned:incoming};
+ return result;
+}
+function nvEventIssueCaution(group,failed){
+ if(failed)return null;
+ const now=Date.now();
+ for(const i of [...(group?.incidents||[]),...(group?.previousIncidents||[])]){
+  if(!(i.issueConflict||i.issueRollback)||!mapFresh(i.observedAt,30)||Date.parse(i.observedAt)>now)continue;
+  const facts=[i.issueConflict?.prior||nvEventFacts(i),i.issueConflict?.conflicting,i.issueRollback?.returned].filter(Boolean);
+  const candidate=facts.find(f=>(f.fullClosure||f.passageUnverified)&&!(f.starts&&Date.parse(f.starts)>now)&&!(f.ends&&Date.parse(f.ends)<=now))||
+   facts.find(f=>f.fullClosure&&Date.parse(f.starts)>now&&Date.parse(f.starts)-now<=72*3600000&&!(f.ends&&Date.parse(f.ends)<=now));
+  if(candidate)return {id:i.id,fact:candidate,planned:!!candidate.starts&&Date.parse(candidate.starts)>now};
+ }
+ return null;
+}
 function nvActiveEvents(group,failed){
  if(failed||!mapFresh(group?.incidentsAt,15)||!Array.isArray(group?.incidents))return [];
  return group.incidents.filter(i=>!i.scheduled&&!i.stale&&mapFresh(i.observedAt,30)&&(!i.starts||Date.parse(i.starts)<=Date.now())&&(!i.ends||Date.parse(i.ends)>Date.now()));
@@ -219,7 +251,7 @@ function nvActiveEvents(group,failed){
 // the clock crosses its start. A source refresh must check the start again.
 function nvPlannedEvents(group,failed){
  if(failed||!mapFresh(group?.incidentsAt,15)||!Array.isArray(group?.incidents))return [];
- return group.incidents.filter(i=>i.scheduled&&i.fullClosure&&Date.parse(i.starts)>Date.now()&&(!i.ends||Date.parse(i.ends)>Date.now()));
+ return group.incidents.filter(i=>i.scheduled&&i.fullClosure&&!i.issueConflict&&!i.issueRollback&&Date.parse(i.starts)>Date.now()&&(!i.ends||Date.parse(i.ends)>Date.now()));
 }
 function nvPlanTime(at){
  return new Date(at).toLocaleString('en-US',{timeZone:'America/Los_Angeles',month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})+' PT';
@@ -244,6 +276,7 @@ function nvIncidentCoverage(group,failed){
  const confirmed=new Set(nvActiveEvents(group,failed).filter(i=>!i.laneConflict).map(i=>i.id));
  const unresolved=new Set(),planned=new Set(nvPlannedEvents(group,failed).map(i=>i.id));
  for(const i of [...(group?.incidents||[]),...(group?.previousIncidents||[])]){
+  if((i.issueConflict||i.issueRollback)&&mapFresh(i.observedAt,1440)){unresolved.add(i.id);continue;}
   if(confirmed.has(i.id)||planned.has(i.id)&&!i.stale&&mapFresh(i.observedAt,30)||!i.scheduled&&i.starts&&Date.parse(i.starts)>Date.now()||i.ends&&Date.parse(i.ends)<=Date.now())continue;
   unresolved.add(i.id);
  }
@@ -275,6 +308,12 @@ function nvHeadline(group,failed){
   const chain=reports.some(nvChains)||!!conflict;
   return {label:'Possible full blockage · '+[uncertain.direction,uncertain.location].filter(Boolean).join(' · ')+' · lane reports differ · verify passage'+(chain?' · Chain notice'+caution:'')+partial+vehicle,tone:chain?'chains':'advisory',attention:true,passageUnverified:true};
  }
+ const issue=nvEventIssueCaution(group,failed);
+ if(issue){
+  const chain=reports.some(nvChains)||!!conflict;
+  const label=(issue.planned?'Disputed planned closure':'Possible full blockage')+' · '+[issue.fact.direction,issue.fact.location].filter(Boolean).join(' · ')+(issue.planned?' · scheduled start '+nvPlanTime(issue.fact.starts):'')+' · 511 incident issue disputed or rolled back · verify passage';
+  return {label:label+(chain?' · Chain notice'+caution:'')+partial+vehicle,tone:chain?'chains':'advisory',attention:true,passageUnverified:true,...(issue.planned?{plannedBlockage:true}:{})};
+ }
  const plans=nvPlannedEvents(group,failed),plan=plans.sort((a,b)=>Date.parse(a.starts)-Date.parse(b.starts))[0]||nvUnverifiedPlans(group,failed)[0];
  if(plan){
   const chain=reports.some(nvChains)||!!conflict;
@@ -287,4 +326,4 @@ function nvHeadline(group,failed){
  if(!reports.length)return {label:'Unknown',tone:'unavailable',attention:true};
  return {label:'Read report'+partial,tone:'report',attention:!!missing||!reports.every(t=>/^(?:dry|clear|normal)$/i.test(t))||group?.incidentsAt!==undefined&&!nvIncidentCoverage(group,failed).complete};
 }
-export {reconcileCheckpointStatus,splitCaltransNoticeLines,nvActiveEvents,nvPlannedEvents,nvUnverifiedPlans,nvPlanLabel,nvIncidentCoverage,nvHeadline,nvUnknown,nvStale,nvSegmentCurrent,nvSegmentCurrentAt,checkpointTime,checkpointPlace,mapFresh,checkpointsVerified,checkpointInRoadScope,scopeExcludedControl,checkpointReceipts,checkpointLineResolved,retainCheckpointReceipts,flagBulletinClocks,bulletinClockPrefix};
+export {reconcileNVTrafficIssue,nvEventIssueCaution,reconcileCheckpointStatus,splitCaltransNoticeLines,nvActiveEvents,nvPlannedEvents,nvUnverifiedPlans,nvPlanLabel,nvIncidentCoverage,nvHeadline,nvUnknown,nvStale,nvSegmentCurrent,nvSegmentCurrentAt,checkpointTime,checkpointPlace,mapFresh,checkpointsVerified,checkpointInRoadScope,scopeExcludedControl,checkpointReceipts,checkpointLineResolved,retainCheckpointReceipts,flagBulletinClocks,bulletinClockPrefix};
