@@ -2024,7 +2024,7 @@ function sourceSnowReceipts(){
   const states=stations.flatMap(s=>fields.map(k=>snowFieldStatus(s,k)));
   const measured=states.some(s=>['exact','range','trace','upper-bound'].includes(s)),invalid=states.includes('error');
   const disputed=states.includes('disputed')||!!r&&snowRevisionFacts(r).length>0;
-  const ordered=snowReceiptClock(r);
+  const ordered=!!r&&snowReceiptClock(r);
   const current=!!r&&!snowFocusFailed&&!r.unavailable&&!r.olderResponseAt&&!snowIsPrior(r)&&ordered&&mapFresh(r.observedAt,10)&&measured&&!disputed;
   const status=matches.length>1?'Duplicate reports · current values unverified':!r?'No separate report received':r.unavailable?'Source unavailable':snowFocusFailed?'Refresh failed · current values unverified':!ordered?'Source or check time unverified':r.olderResponseAt||snowIsPrior(r)||!mapFresh(r.observedAt,10)?'Older report · current snow unverified':disputed?'Snow reports differ · affected values unverified':!measured?invalid?'Invalid new-snow measurement · unverified':'No separate new-snow measurement reported':'Recent official new-snow report received'+(invalid?' · Other new-snow values invalid':'');
   return {id,current,source:r?.source&&/^https:\/\//.test(r.source)?r.source:sourceSnowLinks[id],detail:status+(r?.issuedAt?' · Source issued '+dateTime(r.issuedAt):' · Source issue time unknown')+(r?.observedAt?' · Checked '+dateTime(r.observedAt):' · Check time unknown')+(r?.combinedTotals?' · Shared Palisades totals not counted as individual snowfall':'')};
@@ -7904,7 +7904,7 @@ function showGeoDetail(indices){
    shown+='<p class="more">The source report supplies rolling periods, not necessarily exact start/end timestamps. Map pin indicates the resort area, not the precise measuring stake. '+(r.older?'Older report; current totals not verified.':'')+'</p>';
    shown+=(r.stationDetails.length?r.stationDetails.map(st=>'<div class="category-report"><h4>'+esc(st.name)+(snowStationKey(st)===r.stationKey?' · map circle':'')+'</h4>'+pastSnowWindows(st).map(w=>'<p><strong>'+w.days+'d: '+(w.range||w.kind==='qualified'?esc(w.display):w.kind==='error'?'Invalid measurement · unverified':w.kind==='disputed'?'Disputed':'Not published')+'</strong> · '+esc(w.note)+'</p>').join('')+'</div>').join(''):'<p>No measuring station available.</p>');
   }
-  if(r.kind==='station'){const report=snowReportFor(snowSnapshot,r.area);if(report?.duplicateReports)shown+='<p>Duplicate resort reports · current values unverified.</p>';else if(report&&!report.unavailable){shown+='<p><strong>Nearby resort snow report</strong> · '+esc(dateTime(report.issuedAt))+(snowIsPrior(report)?' · older report':'')+'</p>'+snowStations(report).map(v=>'<p>'+esc(v.name)+': '+(report.id==='rose'?'New snow (period unspecified) '+snowValue(v.newSnow):'24h new snow '+(snowFieldStatus(v,'last24')==='error'?'Invalid measurement · unverified':snowValue(v.last24)))+' · depth '+(snowFieldStatus(v,'base')==='error'?'Invalid measurement · unverified':snowValue(v.base))+'</p>').join('')+'<a class="textlink" href="'+esc(report.source)+'" target="_blank" rel="noopener">Official resort report</a>'}}
+  if(r.kind==='station'){const report=snowReportFor(snowSnapshot,r.area);if(report?.duplicateReports)shown+='<p>Duplicate resort reports · current values unverified.</p>';else if(report&&!report.unavailable){shown+='<p><strong>Nearby resort snow report</strong> · '+esc(dateTime(report.issuedAt))+(snowIsPrior(report)?' · older report':'')+'</p>'+snowStations(report).map(v=>'<p>'+esc(v.name)+': '+(report.id==='rose'?'New snow (period unspecified) '+(snowFieldStatus(v,'newSnow')==='error'?'Invalid measurement · unverified':snowValue(v.newSnow)):'24h new snow '+(snowFieldStatus(v,'last24')==='error'?'Invalid measurement · unverified':snowValue(v.last24)))+' · depth '+(snowFieldStatus(v,'base')==='error'?'Invalid measurement · unverified':snowValue(v.base))+'</p>').join('')+'<a class="textlink" href="'+esc(report.source)+'" target="_blank" rel="noopener">Official resort report</a>'}}
   return shown+'</div>';
  }).join(''));
 }
@@ -8202,7 +8202,7 @@ function wxLiftCell(id,r,compact=false){
 function wxAreaCell(c,name,grid=false){
  const r=grid?c.grid:c.snow;
  const mark=grid?(c.freshGrid?'Issued ':'Unverified · '):c.old?'Last reported · ':c.before?'Before warning · ':!c.missing?'Snow report · ':'';
- return '<button data-go="resort/'+c.id+'">'+esc(name)+'</button>'+wxSmall(!grid&&r?.duplicateReports?'Duplicate resort reports · current values unverified':r?.issuedAt?mark+(grid?dateTime(r.issuedAt):wxTime(r.issuedAt)):!grid&&r?.writtenSnow?'Snow widget unavailable':'Time unavailable',grid?!c.freshGrid?'wx-older':'':c.old||c.before?'wx-older':'')+(grid&&r&&wxIssueDisputes(r).length?wxSmall('Same-issued snowfall forecast disputed','wx-flag'):'')+(grid&&r?.olderResponseAt?wxSmall('Newer saved forecast shown · feed returned '+dateTime(r.olderResponseAt),'wx-older'):'')+(grid?wxSmall(Number.isFinite(r?.gridElevationFt)?r.gridElevationFt.toLocaleString('en-US')+' ft forecast elevation':'Forecast elevation unknown'):wxSmall(c.station?.name)+(c.station?.elevationFt!=null?wxSmall(c.station.elevationFt+' ft'):'')+(!c.old&&!c.missing&&!c.before&&!mapFresh(c.snow?.issuedAt,240)?wxSmall('Source report over 4h old','wx-older'):'')+wxSmall(r?.observedAt?'Source checked '+wxTime(r.observedAt)+' PT':!grid&&r&&!r.unavailable?'Source check time unavailable':'',c.old?'wx-older':'')+(!grid&&r&&!r.unavailable&&!snowReceiptClock(r)?wxSmall('Source/check chronology unverified','wx-older'):'')+(snowFocusFailed?wxSmall('Latest check failed','wx-older'):''));
+ return '<button data-go="resort/'+c.id+'">'+esc(name)+'</button>'+wxSmall(!grid&&r?.duplicateReports?'Duplicate resort reports · current values unverified':r?.issuedAt?mark+(grid?dateTime(r.issuedAt):wxTime(r.issuedAt)):!grid&&r?.writtenSnow?'Snow widget unavailable':'Time unavailable',grid?!c.freshGrid?'wx-older':'':c.old||c.before?'wx-older':'')+(grid&&r&&wxIssueDisputes(r).length?wxSmall('Same-issued snowfall forecast disputed','wx-flag'):'')+(grid&&r?.olderResponseAt?wxSmall('Newer saved forecast shown · feed returned '+dateTime(r.olderResponseAt),'wx-older'):'')+(!grid&&r&&!r.unavailable&&!snowReceiptClock(r)?wxSmall(r.observedAt?'Source/check chronology unverified':'Source check time unavailable','wx-older'):'')+(grid?wxSmall(Number.isFinite(r?.gridElevationFt)?r.gridElevationFt.toLocaleString('en-US')+' ft forecast elevation':'Forecast elevation unknown'):wxSmall(c.station?.name)+(c.station?.elevationFt!=null?wxSmall(c.station.elevationFt+' ft'):'')+(!c.old&&!c.missing&&!c.before&&!mapFresh(c.snow?.issuedAt,240)?wxSmall('Source report over 4h old','wx-older'):'')+wxSmall(r?.observedAt?'Source checked '+wxTime(r.observedAt)+' PT':'',c.old?'wx-older':'')+(snowFocusFailed?wxSmall('Latest check failed','wx-older'):''));
 }
 // A zero in the overnight widget can reset while the dated Vail report is unchanged.
 function wxNightReset(id,station,old){
@@ -8713,7 +8713,7 @@ function wxWindowCell(r,w,caption='',compare=true){
 }
 function wxStormStation(c,when){
  const station=wxSmall(c.station?.name)+wxSmall(c.station?.elevationFt!=null?c.station.elevationFt+' ft measurement station':'');
- if(!when)return wxSmall('Resort storm report unavailable')+station;
+ if(!when)return wxSmall(c.snow?.duplicateReports?'Duplicate resort reports · current values unverified':'Resort storm report unavailable')+station;
  const stamp=wxSmall('Resort report · '+when+(c.old?' · older report':''));
  // Every published accumulation has its own reporting window. A storm
  // total must never hide shorter observations or absorb unwindowed snow.
@@ -8758,7 +8758,7 @@ function wxNamedStormEvidence(id,compact=false){
 }
 function wxStormReport(c){
  const event=c.grid?.event,now=Date.now(),sourceAt=Date.parse(c.snow?.issuedAt);
- const when=!c.missing&&Number.isFinite(sourceAt)&&sourceAt<=now+300000?wxTime(c.snow.issuedAt):'';
+ const when=!c.missing&&Number.isFinite(sourceAt)&&sourceAt<=now?wxTime(c.snow.issuedAt):'';
  const report=wxStormStation(c,when);
  // A selected base station cannot stand in for an independently named
  // upper station. Present every additional station without combining them.
@@ -8956,7 +8956,7 @@ function wxEvidence(c,name){
  const p=point?.periods?.filter(p=>Date.parse(p.endTime)>Date.now()).slice(0,2)||[];
  const wind=lift?.lifts?.filter(l=>l.status==='Hold'||l.status==='Delayed'||l.status==='Weather risk'||/wind/i.test(l.rawStatus||''))||[];
  const totals=snow?.combinedTotals;
- const observation=c.missing?(snow?.writtenSnow?'Written report only':'Official new snow unavailable'):(c.old?'Earlier report only · ':c.before?'Before the warning began · ':'Report issued ')+dateTime(snow.issuedAt);
+ const observation=c.missing?(snow?.duplicateReports?'Duplicate resort reports · current values unverified':snow?.writtenSnow?'Written report only':'Official new snow unavailable'):(c.old?'Earlier report only · ':c.before?'Before the warning began · ':'Report issued ')+dateTime(snow.issuedAt);
  const forecastIssue=point?.stale||supplementalState.forecast?.failed?'Prior forecast':'Forecast';
  return '<details class="wx-row" id="wxStation-'+id+'"><summary>'+esc(name)+' <span> · '+esc(observation)+'</span></summary>'+
  '<div class="wx-source-links">'+wxLink(snow?.source,'Snow report')+wxLink(wxCams[id],'Webcams')+wxLink(liftSources[id],'Lift status')+wxLink(wxPoint(r),r?.gridPointSource?'NWS point forecast':'Nearby NWS forecast')+'<button data-go="resort/'+id+'">Mountain details</button><button data-plan-resort="'+id+'">Plan</button></div>'+

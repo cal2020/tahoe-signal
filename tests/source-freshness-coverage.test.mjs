@@ -178,7 +178,7 @@ test('All snow views exclude duplicate area reports and keep stale or unverified
  assert.deepEqual(rows.find(r=>r[0]==='Kirkwood').slice(4,7),['','missing','duplicate-reports']);
  assert.deepEqual(rows.find(r=>r[0]==='Heavenly').slice(4,7),['5','exact','prior']);
  assert.deepEqual(rows.find(r=>r[0]==='Northstar').slice(4,7),['7','exact','time-unverified']);
- app.run('drawSnowReports(snowSnapshot)');
+ app.run("state.selectedResort='kirkwood';drawSnowReports(snowSnapshot)");
  assert.match(app.elements.get('snowReports').innerHTML,/Duplicate resort reports · current values unverified/);
  app.run("snowSnapshot.reports[5].observedAt="+JSON.stringify(now));
  assert.equal(app.run("wxInfo('palisades').old"),false);
