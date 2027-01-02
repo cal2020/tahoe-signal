@@ -280,7 +280,8 @@ function nvIncidentCoverage(group,failed){
   if(confirmed.has(i.id)||planned.has(i.id)&&!i.stale&&mapFresh(i.observedAt,30)||!i.scheduled&&i.starts&&Date.parse(i.starts)>Date.now()||i.ends&&Date.parse(i.ends)<=Date.now())continue;
   unresolved.add(i.id);
  }
- return {available,unverified:unresolved.size,complete:available&&!unresolved.size};
+ const inventoryRejected=Number.isSafeInteger(group?.incidentInventoryRejected)&&group.incidentInventoryRejected>0?group.incidentInventoryRejected:0;
+ return {available,unverified:unresolved.size,inventoryRejected,complete:available&&!unresolved.size&&!inventoryRejected};
 }
 function nvConstraint(r){
  if(!r.sourceConflict||r.scopeConflict||r.missingFromLatest||r.supersededBy||!mapFresh(r.observedAt,30)||Date.parse(r.observedAt)>Date.now())return '';

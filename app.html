@@ -2092,7 +2092,7 @@ function renderSourceFreshness(){
  panel.innerHTML=sourceGroup('California highway bulletins',(state.roads||[]).map(r=>row(bulletinSourceURL(r)||r.source||'https://roads.dot.ca.gov/?roadnumber='+r.id,info[r.id]?.label||r.id,r.fetchedAt?(bulletinMissing(r)?'Highway bulletin unavailable · other sources checked ':'Checked ')+dateTime(r.fetchedAt)+' · '+bulletinIssueLabel(r):'Current report unavailable')).join(''))+sourceGroup('Resort lift & terrain reports',(liftRowsCurrent()||resorts.map(r=>{const feed=state.resortFeeds?.find(f=>f.id===r.id);return row(r.url,r.name+' official lift report',feed?.lifts?'Source issued '+dateTime(feed.lifts.issuedAt)+' · Checked '+dateTime(feed.liftObservedAt)+(feed.liftStale||state.resortLoadState==='error'?' · stale':''):'Current lift data unavailable')})).join(''))+sourceGroup('Regional weather & camera feeds',row('https://forecast.weather.gov/MapClick.php?lat=38.9399&lon=-119.9772','NWS · South Lake Tahoe forecast',state.weather?.updated?'Forecast issued '+dateTime(state.weather.updated)+(currentWeatherPeriods(state.weather).length?' · forecast, not a live resort measurement':' · prior reference; current forecast unverified'):'Forecast issue time unavailable')+row('https://quickmap.dot.ca.gov/','Caltrans QuickMap cameras',state.cameraRetrievedAt?'Directory retrieved '+dateTime(state.cameraRetrievedAt)+' · check the image overlay for its own capture time':'Directory not yet retrieved; image age varies'))
   +sourceGroup('Nevada road & weather feeds',row('https://www.nvroads.com/roadconditions','Nevada 511 road reports',nvText+nvDeveloperSourceNote(nv?.data))
   +row('https://www.nvroads.com/roadconditions','NV-88 · Kirkwood approach',(nv?.data?.approach88?nvCoverageText(nv.data.approach88,nv.failed||!mapFresh(nv.data.retrievedAt,30)):'No current segment listing')+stamp(nv?.data,nv?.failed))
-  +row('https://www.nvroads.com/list/events/traffic','Nevada traffic events',!nv?.data||nv.failed||!mapFresh(nv.data.retrievedAt,15)||nv?.data?.coverage?.incidents?.unavailable!==false?'Traffic list unverified':groups.flatMap(g=>nvActiveEvents(g,false)).length+' current listings · '+groups.reduce((n,g)=>n+nvIncidentCoverage(g,false).unverified,0)+' unverified listings · check lane status before travel')
+  +row('https://www.nvroads.com/list/events/traffic','Nevada traffic events',!nv?.data||nv.failed||!mapFresh(nv.data.retrievedAt,15)||nv?.data?.coverage?.incidents?.unavailable!==false?'Traffic list unverified':groups.flatMap(g=>nvActiveEvents(g,false)).length+' current listings · '+groups.reduce((n,g)=>n+nvIncidentCoverage(g,false).unverified,0)+' unverified listings'+(nv.data.coverage?.incidents?.inventoryRejected?' · '+nv.data.coverage.incidents.inventoryRejected+' unclassified rows · coverage incomplete':'')+' · check lane status before travel')
   +row('https://www.nvroads.com/list/weatherstations','Nevada roadside weather',!nv?.data||nv.failed||!mapFresh(nv.data.retrievedAt,30)||nv?.data?.coverage?.weather?.unavailable!==false?'Weather feed unverified':coverage(groups.flatMap(g=>list(g.stations)).length,groups.flatMap(g=>list(g.stations)).filter(s=>!s.stale&&mapFresh(s.observedAt,30)).length,'roadside stations')))
   +sourceGroup('California checkpoints, pavement & traffic',row('https://cwwp2.dot.ca.gov/chain-controls.html','Caltrans chain-control data',chainText)
   +row('https://cwwp2.dot.ca.gov/roadway-weather-information-systems.html','Caltrans pavement sensors',sensorText)
@@ -2326,7 +2326,8 @@ function nvIncidentCoverage(group,failed){
   if(confirmed.has(i.id)||planned.has(i.id)&&!i.stale&&mapFresh(i.observedAt,30)||!i.scheduled&&i.starts&&Date.parse(i.starts)>Date.now()||i.ends&&Date.parse(i.ends)<=Date.now())continue;
   unresolved.add(i.id);
  }
- return {available,unverified:unresolved.size,complete:available&&!unresolved.size};
+ const inventoryRejected=Number.isSafeInteger(group?.incidentInventoryRejected)&&group.incidentInventoryRejected>0?group.incidentInventoryRejected:0;
+ return {available,unverified:unresolved.size,inventoryRejected,complete:available&&!unresolved.size&&!inventoryRejected};
 }
 function nvConstraint(r){
  if(!r.sourceConflict||r.scopeConflict||r.missingFromLatest||r.supersededBy||!mapFresh(r.observedAt,30)||Date.parse(r.observedAt)>Date.now())return '';
@@ -2455,7 +2456,7 @@ function nvLastListed(group,failed){
 function nvTrafficCaution(group,failed){
  if(group?.incidentsAt===undefined)return '';
  const c=nvIncidentCoverage(group,failed);
- return !c.available?' · traffic list unverified':c.unverified?' · '+c.unverified+' traffic listing'+(c.unverified===1?'':'s')+' unverified':'';
+ return !c.available?' · traffic list unverified':(c.unverified?' · '+c.unverified+' traffic listing'+(c.unverified===1?'':'s')+' unverified':'')+(c.inventoryRejected?' · '+c.inventoryRejected+' traffic row'+(c.inventoryRejected===1?'':'s')+' could not be identified or scoped':'');
 }
 function nvDisplayLabel(group,failed){
  const label=nvCurrentLabel(group,failed)+nvTrafficCaution(group,failed);
@@ -2520,6 +2521,7 @@ function nvScopeSummary(group,failed){
  const traffic=group?.incidentsAt===undefined?null:nvIncidentCoverage(group,failed);
  if(traffic&&!traffic.available)facts.push('Traffic list unverified');
  else if(traffic?.unverified>prior.length)facts.push(plural(traffic.unverified,'traffic listing')+' unverified');
+ if(traffic?.inventoryRejected)facts.push(plural(traffic.inventoryRejected,'traffic row')+' could not be identified or scoped · coverage incomplete');
  if(failed||group?.unavailable)facts.push('Current segment feed unavailable');
  const possible=sign?.possibleBlockage;
  const primary=possible&&h.tone!=='closure'?(sign.scopeUnverified?'Possible closure sign · geographic scope unverified':'Possible closure sign · passage unverified')+' · '+headline:headline;
@@ -2682,10 +2684,11 @@ function nvEmergencyMapMarkup(routes){
 function nvTripIncidentsMarkup(routes,only=false){
  const selected=routes.filter(id=>id==='SR-88'||validNV(id));
  if(!selected.length)return '';
- const nv=supplementalState.nevada,failed=nv?.failed||!mapFresh(nv?.data?.retrievedAt,30),current=[],older=[],missing=[],patrol=[];
+ const nv=supplementalState.nevada,failed=nv?.failed||!mapFresh(nv?.data?.retrievedAt,30),current=[],older=[],missing=[],partial=[],patrol=[];
  for(const id of selected){
   const g=id==='SR-88'?nv?.data?.approach88:nv?.data?.groups?.find(x=>x.route===id);
   if(!g||failed||!mapFresh(g.incidentsAt,15)||!Array.isArray(g.incidents))missing.push(nvDisplay(id));
+  else if(g.incidentInventoryRejected)partial.push(nvDisplay(id));
   current.push(...[...nvActiveEvents(g,failed),...nvPlannedEvents(g,failed)].map(i=>nvEventMarkup(i,id)));
   older.push(...nvPastEvents(g,failed).map(i=>nvEventMarkup(i,id)));
   patrol.push('<section><h4>'+esc(nvDisplay(id))+' · dispatch reports</h4>'+nvIncidentLinkMarkup(g,failed)+nvPatrolMarkup(g?.patrol,failed)+'</section>');
@@ -2694,7 +2697,8 @@ function nvTripIncidentsMarkup(routes,only=false){
  return '<'+heading+'>Trip incidents · Nevada</'+heading+'>'+(only?'<p><strong>No California corridors in the selected approach</strong> · CHP does not cover Nevada.</p>':'')+
  '<p><strong>Nevada approach: '+esc(selected.map(nvDisplay).join(' · '))+'</strong> · Both directions. Not a calculated route.</p>'+
  (missing.length?'<p>Traffic list unavailable or stale: '+esc(missing.join(' · '))+'. Check Nevada 511; current impacts unknown.</p>':'<small>Checked '+esc(dateTime(check))+'</small>')+
- current.join('')+(!missing.length&&!current.length?'<p>Nevada 511: No recently updated matching traffic events returned.</p>':'')+patrol.join('')+(nv?.data?.trafficHistoryAvailable===false?'<small>Shared prior traffic archive unavailable; earlier reports may be missing.</small>':'')+
+ (partial.length?'<p>Traffic coverage incomplete: '+esc(partial.join(' · '))+'. Some published rows could not be identified or scoped. Check Nevada 511.</p>':'')+
+ current.join('')+(!missing.length&&!partial.length&&!current.length?'<p>Nevada 511: No recently updated matching traffic events returned.</p>':'')+patrol.join('')+(nv?.data?.trafficHistoryAvailable===false?'<small>Shared prior traffic archive unavailable; earlier reports may be missing.</small>':'')+
  (older.length?'<p><strong>Earlier traffic listing'+(older.length===1?'':'s')+' · current impact unknown</strong></p>'+older.join(''):'')+
  '<p>These corridor reports are not an all-clear. Confirm lane impacts and clearance with <a href="https://www.nvroads.com/list/events/traffic" target="_blank" rel="noopener">Nevada traffic events</a> or call <a href="tel:+18776876237">1-877-NVROADS</a>.</p>'+nvEmergencyMapMarkup(selected);
 }
@@ -2755,7 +2759,7 @@ function nvEvidenceMarkup(g,failed,summaryShown=false,segmentCardsShown=false){
  const weatherUnavailable=failed||g.weatherCoverage?.unavailable;
  const stationText=s=>esc([s.name,s.airF==null?'':'Air '+s.airF+'°F',s.gustMph==null?'':'Gusts '+s.gustMph+' mph',s.precipitation,dateTime(s.observedAt)].filter(Boolean).join(' · '));
  const weatherMarkup=Array.isArray(g.stations)?'<details data-refresh-anchor="nv-roadside-weather"><summary>Roadside weather · '+(weatherUnavailable?'source unavailable':current.length+'/'+weatherRows.length+' current station reports')+'</summary>'+current.map(s=>'<p>'+stationText(s)+'</p>').join('')+(!weatherUnavailable&&!weatherRows.length?'<p>No in-scope station reports returned.</p>':'')+weatherRows.filter(s=>!current.includes(s)).map(s=>'<p>'+esc([s.name,'Current weather unknown',weatherUnavailable?'refresh unavailable':s.reason||'expired',s.observedAt?dateTime(s.observedAt):'No observation time'].join(' · '))+'</p>').join('')+'<small>Weather stations do not confirm pavement conditions or restrictions. '+(weatherRows.some(s=>s.surfaceFieldUnverified)?'Unlabelled surface temperature fields withheld. ':'')+'<a class="textlink" href="https://www.nvroads.com/list/weatherstations" target="_blank" rel="noopener">Nevada 511 weather stations</a></small></details>':'';
- const traffic=failed||!mapFresh(g.incidentsAt,15)?'<p>Traffic list unavailable. Check Nevada 511.</p>':active.map(event).join('')+(!active.length?'<p>No recently updated traffic events returned; '+past.length+' older listing(s). Not an all-clear.</p>':'');
+ const traffic=failed||!mapFresh(g.incidentsAt,15)?'<p>Traffic list unavailable. Check Nevada 511.</p>':active.map(event).join('')+(g.incidentInventoryRejected?'<p>Traffic coverage incomplete: '+esc(g.incidentInventoryRejected)+' published row(s) could not be identified or scoped. Check Nevada 511 for current impacts.</p>':!active.length?'<p>No recently updated traffic events returned; '+past.length+' older listing(s). Not an all-clear.</p>':'');
  const recent=segmentCardsShown?'':nvRecentNotices(g,failed).map(r=>'<p><strong>'+esc([r.direction,r.segment].filter(Boolean).join(' · '))+'</strong><br>'+esc([r.status,...r.secondary||[]].join(' / '))+' · '+esc(dateTime(r.observedAt))+'</p>').join('');
  const completeSummary=summaryShown&&nvListedHeadline(g,failed)&&g.segments.every(r=>nvListedRow(r,failed)||nvUnknown(r));
  const access=!failed&&!segmentCardsShown?nvPublicAccessText(g.publicListAccess):'';
@@ -4338,7 +4342,7 @@ function timedClosureMarkup(day,roads){
  for(const r of q.candidates)options[closureOptionKey(r)]=r.road+' '+r.direction+' · '+r.from+(r.to!==r.from?' → '+r.to:'')+' · '+(r.sourceProvider?r.sourceProvider+' · ':'')+(r.status==='planned'?'planned '+dateTime(r.scheduledStart):r.status==='scope-unverified'?'possible closure / unverified':'started / end unconfirmed');
  if(q.choice&&!Object.hasOwn(options,q.choice))options[q.choice]='Previously selected record · unverified';
  const nvRoads=[...new Set(roads.filter(r=>nvClosureRoutes.has(r)))],caRoads=roads.some(r=>Object.hasOwn(info,r));
- const now=Date.now(),nvMissing=nvRoads.filter(r=>!nvClosureListCurrent(r,supplementalState.nevada,now)),caMissing=caRoads&&(!laneView.data||!mapFresh(laneView.data.retrievedAt,12)||navigator.onLine===false);
+ const now=Date.now(),nvMissing=nvRoads.filter(r=>!nvClosureListCurrent(r,supplementalState.nevada,now)||nvClosureGroup(r,supplementalState.nevada)?.incidentInventoryRejected),caMissing=caRoads&&(!laneView.data||!mapFresh(laneView.data.retrievedAt,12)||navigator.onLine===false);
  const source=[...(caRoads?['<a class="textlink" href="https://cwwp2.dot.ca.gov/lane-closure.html" target="_blank" rel="noopener">Caltrans Lane Closure System</a>','<a class="textlink" href="https://quickmap.dot.ca.gov/" target="_blank" rel="noopener">QuickMap</a>']:[]),...(nvRoads.length?['<a class="textlink" href="https://www.nvroads.com/map" target="_blank" rel="noopener">Nevada 511</a>']:[]),...(q.selected?.sourceProvider==='Nevada 511'?['<a class="textlink" href="'+esc(q.selected.source)+'" target="_blank" rel="noopener">Selected Nevada 511 event</a>']:[])].join(' · ');
  const state=(q.candidates.length?q.candidates.length+' full-closure candidate'+(q.candidates.length===1?'':'s')+' on selected corridors, including any unverified notices.':laneView.busy&&caRoads?'Checking official closure schedules…':caMissing||nvMissing.length?'Official closure schedule unavailable or stale.':'No matching current full-closure schedule in this response.')+(caMissing?' California schedule unverified.':'')+(nvMissing.length?' Nevada 511 listing unverified: '+nvMissing.join(', ')+'.':'')+' No road clearance confirmed.';
  const lines=timedClosureText(q);
@@ -8009,7 +8013,8 @@ function nvTrafficMapSummary(nv){
  const events=groups.flatMap(g=>nvActiveEvents(g,false));
  const unverified=groups.reduce((n,g)=>n+nvIncidentCoverage(g,false).unverified,0);
  const plans=groups.flatMap(g=>nvPlannedEvents(g,false)).length;
- const caution=(plans?' · '+plans+' planned closure'+(plans===1?'':'s'):'')+(unverified?' · '+unverified+' unverified listing'+(unverified===1?'':'s'):'');
+ const rejected=nv.data.coverage?.incidents?.inventoryRejected||0;
+ const caution=(plans?' · '+plans+' planned closure'+(plans===1?'':'s'):'')+(unverified?' · '+unverified+' unverified listing'+(unverified===1?'':'s'):'')+(rejected?' · '+rejected+' unclassified traffic row'+(rejected===1?'':'s')+' · incomplete':'');
  if(!events.length)return 'No recent updates'+caution;
  const located=events.filter(i=>geoXY(i.lat,i.lon)).length;
  return events.length+' recent · '+located+' mapped · '+(events.length-located)+' list only'+caution;

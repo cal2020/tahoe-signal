@@ -28,15 +28,15 @@ test('independent official narrative survives a missing numeric widget',async()=
 
 test('missing Alpine stake does not erase Olympic Valley snow and vice versa',()=>{for(const id of ['palisades','alpine']){const data={Resorts:[{Name:'Palisades Tahoe',SnowReport:{LastUpdate:'2026-12-20T19:02:33-0800',Station:{Name:(id==='alpine'?'Alpine':'Palisades')+' Base',Last24HoursIn:'7'}}}]};const reports=parsePalisadesSnow(data);assert.equal(reports.find(r=>r.id===id).stations[0].last24,'7');assert.equal(reports.find(r=>r.id!==id).unavailable,true)}});
 
-test('Mt Rose written page and XML are independently dated, preserve the unspecified snow window and surface source disputes',async()=>{
+test('Mt Rose written page and XML are independently dated, preserve the unspecified snow window and surface source disputes',async t=>{
+ // The actual production history window is 48h. Test the dated source
+ // disagreement within that window, not relative to the CI runner's date.
+ t.mock.timers.enable({apis:['Date'],now:Date.parse('2026-12-31T03:06:00Z')});
  const {parseRosePageSnow,fetchSnowReports}=await import('../worker/snow.js');
  const {withSnowHistory}=await import('../worker/ski-day.js'),{database}=await import('./database.mjs'),{page}=await import('./page-harness.mjs');
- // Keep the explicit historical parser assertion, but exercise the freshness-sensitive history path with a current test receipt.
- const formatRoseDate=t=>{const f=Object.fromEntries(new Intl.DateTimeFormat('en-US',{timeZone:'America/Los_Angeles',month:'long',day:'numeric',year:'numeric',hour:'numeric',minute:'2-digit',hour12:true}).formatToParts(t).map(p=>[p.type,p.value]));return f.month+' '+f.day+', '+f.year+' '+f.hour+':'+f.minute+' '+f.dayPeriod.toLowerCase()};
- const issue=Date.now()-3600000,issueText=formatRoseDate(issue);
- const card=(storm,date=issueText)=>'<div class="weather-card summary-stat">'+[['TBD','New Snow'],[storm,'Storm Total'],['48-60&quot;','Base Depth'],['125-150&quot;','Season Total']].map(([v,k])=>'<div><h2 class="stat">'+v+'</h2><p class="subtitle">'+k+'</p></div>').join('')+'</div><div class="weather-updated">Updated: '+date+'</div>';
- const xml='<Skirose><Updated_Time>'+issueText+'</Updated_Time><New_Snow>TBD</New_Snow><Storm_Total>30-32</Storm_Total><Base_Depth>48-60</Base_Depth><Season_Total>125-150</Season_Total></Skirose>';
- const r=parseRosePageSnow(card('TBD','December 30, 2026 7:04 pm'));
+ const card=(storm,date='December 30, 2026 7:04 pm')=>'<div class="weather-card summary-stat">'+[['TBD','New Snow'],[storm,'Storm Total'],['48-60&quot;','Base Depth'],['125-150&quot;','Season Total']].map(([v,k])=>'<div><h2 class="stat">'+v+'</h2><p class="subtitle">'+k+'</p></div>').join('')+'</div><div class="weather-updated">Updated: '+date+'</div>';
+ const xml='<Skirose><Updated_Time>December 30, 2026 7:04 pm</Updated_Time><New_Snow>TBD</New_Snow><Storm_Total>30-32</Storm_Total><Base_Depth>48-60</Base_Depth><Season_Total>125-150</Season_Total></Skirose>';
+ const r=parseRosePageSnow(card('TBD'));
  assert.equal(r.issuedAt,'2026-12-31T03:04:00.000Z');assert.equal(r.stations[0].storm,null);assert.equal(r.stations[0].last24,null);
  assert.throws(()=>parseRosePageSnow(card('30-32')+card('40-42')));
  const get=async (page,feed=xml)=>fetchSnowReports(async url=>{
@@ -56,7 +56,7 @@ test('Mt Rose written page and XML are independently dated, preserve the unspeci
  assert.equal(app.run('snowRevisionFacts('+JSON.stringify(duplicate)+')').filter(d=>d.field==='storm').length,1);
  const fallback=(await get(card('32-34'),null)).reports.find(r=>r.id==='rose');
  assert.equal(fallback.source,'https://skirose.com/snow-report/');assert.equal(fallback.stations[0].storm,'32-34');assert.equal(fallback.stations[0].last24,null);
- const newer=(await get(card('TBD',formatRoseDate(issue+60000)))).reports.find(r=>r.id==='rose');
+ const newer=(await get(card('TBD','December 30, 2026 7:05 pm'))).reports.find(r=>r.id==='rose');
  assert.equal(newer.stations[0].storm,null);assert.equal(newer.previousReport.stations[0].storm,'30-32');
 });
 

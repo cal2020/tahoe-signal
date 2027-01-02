@@ -142,7 +142,7 @@ export function compareNevada(segments,traffic,app,now=Date.now()){
  for(const g of groups){if(byRoute.has(g.route))issues.push('duplicate app group '+g.route);byRoute.set(g.route,g)}
  if(!Array.isArray(segments))issues.push('official road-condition list unavailable');
  if(!Array.isArray(traffic))issues.push('official traffic list unavailable');
- for(const route of routes){const g=byRoute.get(route);if(!g||g.unavailable||!arr(g.segments).length)issues.push('missing or unavailable app group '+route);if(!g||!recent(g.incidentsAt,now,15)||!Array.isArray(g.incidents))issues.push('app traffic list unavailable '+route)}
+ for(const route of routes){const g=byRoute.get(route);if(!g||g.unavailable||!arr(g.segments).length)issues.push('missing or unavailable app group '+route);if(!g||!recent(g.incidentsAt,now,15)||!Array.isArray(g.incidents))issues.push('app traffic list unavailable '+route);else if(g.incidentInventoryRejected>0)issues.push('app traffic inventory incomplete '+route+' ('+g.incidentInventoryRejected+' unclassified rows)')}
  for(const r of arr(segments)){
   const route=segmentScope(r),id=String(r.id??r.DT_RowId);
   if(!route)continue;
@@ -158,7 +158,15 @@ export function compareNevada(segments,traffic,app,now=Date.now()){
  if(Array.isArray(segments))for(const g of groups)for(const s of arr(g.segments))if(!expectedS.has(s.id)&&!s.missingFromLatest)issues.push('extra app segment '+g.route+' '+s.id);
  for(const r of arr(traffic)){
   const route=closureScope(r),id=String(r.id??r.DT_RowId),starts=nvClock(r.startDate),ends=nvClock(r.endDate),at=nvClock(r.lastUpdated);
-  if(!route||ends&&Date.parse(ends)<=now)continue;
+  if(ends&&Date.parse(ends)<=now)continue;
+  // Do not silently exclude an unidentified highway closure from the
+  // independent numerator. The full-closure comparison is narrower than
+  // all incident coverage, even when every classified row agrees.
+  const highway=clean(r.roadwayName).replace(/^NV-/,'SR-');
+  if(r.showOnMap!==false&&r.region==='Reno'&&r.state==='Nevada'&&(routes.includes(highway)||highway==='US-395')&&(!/^\d+$/.test(id)||!clean(r.locationDescription)||!clean(r.layerName))){
+   issues.push('unclassified official traffic row '+highway);continue;
+  }
+  if(!route)continue;
   const scheduled=!!starts&&Date.parse(starts)>now;
   if(scheduled&&Date.parse(starts)>now+72*3600000)continue;
   if(route==='review'){issues.push('unclassified full-closure scope '+id+' '+clean(r.locationDescription));continue}
