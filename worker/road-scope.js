@@ -53,11 +53,6 @@ function northOnly89Notice(text){
  const point=location.match(/\bat\s+(.+)$/i);
  return !!point&&north89Location.test(point[1].trim());
 }
-// A named Tahoe range is a physical segment, not a regional summary. The
-// publisher can print the same range under two adjacent regional headings.
-// Keep regional scope for generic notices and keep each traffic direction.
-const namedTahoeRange=s=>beginsNotice.test(s)&&/\b(?:from\s+.+?\s+to\s+|between\s+.+?\s+and\s+)/i.test(s)&&inTahoe.test(s.replace(/\([^)]*\)/g,''));
-const noticeTextKey=s=>s.replace(/\s+/g,' ').trim().toLowerCase();
 export function scopedRoadReport(id,body){
  const blocks=String(body).split(/(?=\[(?:IN|BUSINESS|CAPITAL))/i).filter(Boolean);
  const accepted=[],seen=new Set();let omitted=0, ambiguous=0, inForce='';
@@ -211,6 +206,16 @@ export function roadAlertSummary(report,status){
 export function roadSubject(e,label){const summary=roadAlertSummary(e.report,e.new_status);if(summary)return summary;const local=localRoadPhrase(e.report,label);return e.old_status===e.new_status?'Report updated'+(local&&': '+local):roadChangeWords(e.old_status,e.new_status,label,e.old_report,e.report)}
 // Caltrans adds, drops and rephrases "at 1019 hrs on 12/24/26" while a restriction stands. That is not news if the
 // time had already passed at the previous check. A different time, a later one, or a planned one is.
+// A named physical range is not a regional summary: adjacent regions can
+// publish an identical range. Match explicit named endpoints, not a county
+// alone, an unnamed "this area", or a time range.
+function namedTahoeRange(s){
+ if(!/^(?:Chains?\b|(?:Is |Remains )?closed\b|(?:Is )?reopened\b|There (?:is|are)\b|(?:All |The )?(?:eastbound|westbound|northbound|southbound|trucks?)\b|One[- ]way\b|Traffic\b|(?:Lane|Long[- ]term|Intermittent)\b)/i.test(s))return false;
+ const location=s.replace(/\([^)]*\)/g,'').split(/\s+-\s+/)[0].trim();
+ const range=location.match(/\bfrom\s+(.+?)\s+to\s+(.+)$/i)||location.match(/\bbetween\s+(.+?)\s+and\s+(.+)$/i);
+ return !!range&&!/^\d{1,4}\s*(?:hrs?|am|pm)\b/i.test(range[1])&&/\b(?:Truckee|Donner|Nyack|Baxter|Gold Run|Applegate|Colfax|Reno|Mogul|Meyers|Twin Bridges|Echo Summit|Pollock Pines|Placerville|Kirkwood|Peddler Hill|Picketts|Carson Pass|Hope Valley|Olympic Valley|Bliss State Park|Kings Beach|Tahoe)\b/i.test(range[1]+' '+range[2]);
+}
+const noticeTextKey=s=>s.replace(/\s+/g,' ').trim().toLowerCase();
 const startTime=/\s*\b(?:at|as of|since|effective(?: at| as of)?)\s+(\d{3,4})\s*hrs?\s+on\s+(\d{1,2})\/(\d{1,2})\/(\d{2,4})/gi,plannedTime=/\b(?:expected|estimated|scheduled|anticipated|will|to be|until(?! further notice)|till|next update)\b|\b(?:from|to|thru|through|between)\s+\d{1,4}(?:\s*hrs|\/)/i;
 const flatReport=s=>String(s||'').replace(/^\[[^\]\n]*\]$/gm,'').replace(/\s+/g,' ').trim(),two=n=>n.padStart(2,'0');
 function pacificClock(value){const at=new Date(value??NaN);if(!Number.isFinite(+at))return '';const p=Object.fromEntries(new Intl.DateTimeFormat('en-US',{timeZone:'America/Los_Angeles',year:'2-digit',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).formatToParts(at).map(x=>[x.type,x.value]));return p.year+p.month+p.day+p.hour+p.minute}
