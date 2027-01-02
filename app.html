@@ -10234,7 +10234,7 @@ const wxSkiConflictFields={dayTemperature:['dayStart','dayEnd',-100,150],nightTe
 let wxSkiConflictLedger=null,wxSkiConflictSerialized='',wxSkiConflictOverflowUntil=0,wxSkiConflictSaved=true;
 const wxSkiCanonicalClock=value=>{const ms=Date.parse(value);return Number.isFinite(ms)&&new Date(ms).toISOString()===value?ms:NaN};
 function wxSkiConflictRecord(t,c,now){
- const field=wxSkiConflictFields[c?.field],start=wxSkiCanonicalClock(c?.start),end=wxSkiCanonicalClock(c?.end),issue=wxSkiCanonicalClock(c?.issuedAt),previous=Date.parse(c?.previousCheckedAt),checked=Date.parse(c?.checkedAt),receipt=Date.parse(t?.checkedAt);
+ const field=Object.hasOwn(wxSkiConflictFields,c?.field)?wxSkiConflictFields[c.field]:null,start=wxSkiCanonicalClock(c?.start),end=wxSkiCanonicalClock(c?.end),issue=wxSkiCanonicalClock(c?.issuedAt),previous=Date.parse(c?.previousCheckedAt),checked=Date.parse(c?.checkedAt),receipt=Date.parse(t?.checkedAt);
  if(!Object.hasOwn(areaNames,t?.id)||!Object.hasOwn(wxBandLabels,t?.band)||!field||c.kind!=='same-issue-dispute'||!/^\d{4}-\d{2}-\d{2}$/.test(c.date||'')||!/^https:\/\/api\.weather\.gov\/gridpoints\/[A-Z]{3}\/\d+,\d+$/.test(c.source||'')||!Number.isFinite(c.elevationFt)||c.elevationFt<=0||!Number.isFinite(issue)||Date.parse(c.previousIssuedAt)!==issue||!(issue<=previous&&previous<checked&&checked-previous<=30*60000&&checked<=receipt&&receipt<=now&&checked<=start&&start<end&&end>now&&end-start<=16*3600000&&start<=now+8*86400000))return null;
  const valid=v=>c.field==='refreezePossible'?typeof v==='boolean':c.field.endsWith('Weather')?wxSkiWeather(v):wxSkiRange(v,field[2],field[3]);
  if(!valid(c.from)||!valid(c.to)||JSON.stringify(c.from)===JSON.stringify(c.to))return null;
@@ -10268,7 +10268,7 @@ function wxSkiBand(id,band,key,conflicts=wxSkiRetainConflicts()){
  const days=Array.isArray(r?.skiOutlook?.days)?r.skiOutlook.days.filter(x=>x?.date===key):[],w=days.length===1?days[0]:null;
  const reasons=[],checked=Date.parse(d?.retrievedAt),issue=Date.parse(r?.issuedAt),now=Date.now(),grid=wxGridIdentity(r);
  const source=grid?'https://api.weather.gov/gridpoints/'+r.office+'/'+r.x+','+r.y:null;
- if(!r||d?.band!==band||!grid||r.source!=null&&r.source!==source||!wxBandFresh(band)||!(issue<=checked&&checked<=now&&now-checked<=15*60000&&now-issue<=720*60000)||r.stale||r.unavailable||r.gridRead?.state&&r.gridRead.state!=='direct'||!wxSkiHistoryShape(r)||r.gridDisputes?.length||wxIssueDisputes(r).length||r.olderResponseAt||!Number.isFinite(r.gridElevationFt)||r.gridElevationFt<=0)
+ if(!r||d?.band!==band||!grid||r.source!=null&&r.source!==source||!wxBandFresh(band)||!(issue<=checked&&checked<=now&&now-checked<=15*60000&&now-issue<=720*60000)||r.stale||r.unavailable||r.gridRead!=null&&r.gridRead.state!=='direct'||!wxSkiHistoryShape(r)||r.gridDisputes?.length||wxIssueDisputes(r).length||r.olderResponseAt||!Number.isFinite(r.gridElevationFt)||r.gridElevationFt<=0)
   return {r,w:null,band,reasons:[reports.length>1?'Duplicate area/grid reports; current choice unverified':'Current grid unavailable or disputed'],complete:false};
  if(!wxSkiValidWindow(w,key))return {r,w:null,band,reasons:['Exact date window unavailable'],complete:false};
  const weatherDisputes=conflicts.filter(c=>wxSkiConflictMatches(c,r,w));
