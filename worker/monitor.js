@@ -1,5 +1,6 @@
 import {resortCacheReceipt} from './source-check.js';
 import {rwisReceipt} from './nevada-rwis.js';
+import {nevadaMonitorReceipt} from './nevada-monitor-receipt.js';
 import {PATROL_ROUTES} from './nevada-patrol.js';
 import {retainCheckpointReceipts} from './road-policy.js';
 import {latestForecastSweep} from './forecast-history.js';
@@ -335,7 +336,7 @@ async function recentMonitorChanges(db){
   firstSQL(db,'SELECT started,finished,status,detail FROM monitor_runs WHERE finished IS NOT NULL ORDER BY started DESC LIMIT 1')]);
  const latest=[...roads,...resorts].sort((a,b)=>b.time.localeCompare(a.time));
  if(!run)return {latest,lastRun:null,hourly,forecastSweep,retrievedAt};
- let gaps=[],gapSources={},gapDiagnostics={},resortGaps=[],resortSourceChecks={},resortOperationsChecks={},changes=null,comparisonComplete=false,approach88=null,approach88Missing=false,chpCheck=null,nevadaPatrol=null,nevadaDirectRWIS=null,outboundChp=[];
+ let gaps=[],gapSources={},gapDiagnostics={},resortGaps=[],resortSourceChecks={},resortOperationsChecks={},changes=null,comparisonComplete=false,approach88=null,approach88Missing=false,chpCheck=null,nevadaPatrol=null,nevadaDirectRWIS=null,nevada511Check=null,outboundChp=[];
  try{
   const d=JSON.parse(run.detail);
   outboundChp=latestOutboundChpReceipt(run,d?.coverage,now);
@@ -365,6 +366,7 @@ async function recentMonitorChanges(db){
     dispatchCheck:pickCheck(d.coverage.chpDispatchCheck),quickMapCheck:pickCheck(d.coverage.chpQuickMapCheck)};
   }
   nevadaDirectRWIS=rwisReceipt(d?.coverage?.nevadaDirectRWIS);
+  nevada511Check=nevadaMonitorReceipt(d?.coverage,run.finished);
   const p=d?.coverage?.nevadaPatrol;
   if(p&&['current','stale','unavailable'].includes(p.status)&&Number.isFinite(Date.parse(p.checkedAt)))nevadaPatrol={status:p.status,checkedAt:p.checkedAt,listingAt:Number.isFinite(Date.parse(p.listingAt))?p.listingAt:null,total:Number.isSafeInteger(p.total)&&p.total>=0&&p.total<=500?p.total:null,counts:Object.fromEntries(PATROL_ROUTES.filter(r=>Number.isSafeInteger(p.counts?.[r])&&p.counts[r]>=0&&p.counts[r]<=500).map(r=>[r,p.counts[r]]))};
   const a=d?.coverage?.approach88;
@@ -395,5 +397,5 @@ async function recentMonitorChanges(db){
   comparisonComplete=run.status==='ok'&&!gaps.length&&!resortGaps.length&&!approach88Missing&&(!approach88||approach88.restrictionsVerified&&approach88.incidentsVerified&&['changed','unchanged'].includes(approach88.comparison))&&changes!==null&&d?.comparisonComplete===true;
  }catch{}
  const {started,finished,status}=run;
- return {latest,lastRun:{started,finished,status,gaps,gapSources,gapDiagnostics,resortGaps,resortSourceChecks,resortOperationsChecks,changes,comparisonComplete,approach88,approach88Missing,chpCheck,nevadaPatrol,nevadaDirectRWIS,outboundChp},hourly,forecastSweep,retrievedAt};
+ return {latest,lastRun:{started,finished,status,gaps,gapSources,gapDiagnostics,resortGaps,resortSourceChecks,resortOperationsChecks,changes,comparisonComplete,approach88,approach88Missing,chpCheck,nevadaPatrol,nevadaDirectRWIS,nevada511Check,outboundChp},hourly,forecastSweep,retrievedAt};
 }
