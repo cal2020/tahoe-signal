@@ -966,7 +966,8 @@ test('combined legacy Palisades issue floor requires both named areas and a cohe
 test('five-minute scheduler withholds a detailed operating-day sample behind a direct legacy issue',async()=>{
  const db=database(),id='heavenly';
  await saveLegacyDirect(db,legacyDirect(id));
+ const before=db.sql.prepare("SELECT COUNT(*) AS n FROM evidence_cache WHERE cache_key LIKE 'ski:%'").get().n;
  const result=await captureSkiDay(db,async()=>({retrievedAt:legacyClock(legacyAnchor),reports:[detailLegacy(id)]}),legacyAnchor);
  assert.equal(result.state,'unavailable');
- assert.equal(db.sql.prepare("SELECT COUNT(*) AS n FROM evidence_cache WHERE cache_key LIKE 'ski:%'").get().n,0);
+ assert.equal(db.sql.prepare("SELECT COUNT(*) AS n FROM evidence_cache WHERE cache_key LIKE 'ski:%'").get().n,before);
 });
