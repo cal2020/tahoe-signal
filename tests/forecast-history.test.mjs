@@ -882,7 +882,7 @@ test('built forecast API requests exact official formats, validates JSON-LD MIME
    };
    const response=await worker.fetch(new Request('https://ridgepop.com/api/storm-base'),{DB:db});assert.equal(response.status,200);
    const r=(await response.json()).reports[0];
-   assert.deepEqual(reads,[['application/geo+json, application/json',null,null],['application/geo+json','no-cache','no-store'],['application/ld+json','no-cache','no-store']]);
+   assert.deepEqual(reads,[['application/geo+json, application/json','no-cache','no-store'],['application/geo+json','no-cache','no-store'],['application/ld+json','no-cache','no-store']]);
    assert.equal(r.gridRead.state,mode==='valid'?'direct':'older-response-retained');
    if(mode==='valid')assert.equal(r.rawGridArchive.issue,at(1));else assert.equal(r.gridRead.representationAttempts.at(-1).state,'representation-unverified');
    const p=page({now:at(2)});await p.settle();const markup=p.run('wxGridEvidence('+JSON.stringify(r)+')');
@@ -1225,4 +1225,34 @@ test('first-known interval evidence survives an initially missing same-issue buc
  const third=(await fetchForecastBand(db,input(1.01),'base',now+120000)).reports[0];
  assert.equal(third.gridIssueConflict.issue,at(0));assert.equal(third.gridIssueConflict.windows[0].variants[0].capturedAt,new Date(now+60000).toISOString());
  assert.equal(third.stale,true);db.sql.close();
+});
+
+test('same-office generation lag rechecks only the older exact target, never imports a peer forecast',async()=>{
+ const points=forecastPoints('upper'),point=points.find(p=>points.some(q=>q.id!==p.id&&q.office===p.office&&(q.x!==p.x||q.y!==p.y))),peer=points.find(q=>q.id!==point.id&&q.office===point.office&&(q.x!==point.x||q.y!==point.y));
+ const sourceOf=p=>'https://api.weather.gov/gridpoints/'+p.office+'/'+p.x+','+p.y,source=sourceOf(point);
+ for(const mode of ['recovered','unresolved','denied','other-office']){
+  const db=database(),calls=[],clock=now+6*hour;
+  const payload=await fetchForecastBand(db,(url,refresh,format)=>{
+   if(url===source){
+    calls.push([refresh,format]);
+    if(mode==='denied'&&format==='geojson')throw Error('Source returned 403');
+    if(mode==='recovered'&&format==='jsonld')return exactGridFixture(5,2)(url);
+    return exactGridFixture(0,1)(url);
+   }
+   if(mode!=='other-office'&&url.includes('/gridpoints/'+point.office+'/'))return exactGridFixture(5,9)(url);
+   if(mode==='other-office'&&/\/gridpoints\/[A-Z]{3}\/\d+,\d+$/.test(url)&&!url.includes('/'+point.office+'/'))return exactGridFixture(5,9)(url);
+   return exactGridFixture(0,1)(url);
+  },'upper',clock);
+  const r=payload.reports.find(x=>x.id===point.id);
+  if(mode==='other-office'){assert.deepEqual(calls,[[false,null]]);assert.equal(r.gridRead.officePeerLag,undefined);assert.equal(r.gridRead.state,'direct');}
+  else{
+   assert.deepEqual(calls,mode==='denied'?[[false,null],[true,'geojson']]:[[false,null],[true,'geojson'],[true,'jsonld']],mode);
+   assert.equal(r.gridRead.officePeerLag.initialIssue,at(0));assert.equal(r.gridRead.officePeerLag.peerIssue,at(5));
+   if(mode==='recovered'){assert.equal(r.gridRead.state,'direct');assert.equal(r.gridRead.officePeerLag.state,'recovered');assert.equal(r.issuedAt,at(5));assert.equal(r.rawGridArchive.issue,at(5));}
+   else{assert.equal(r.gridRead.state,'unverified');assert.equal(r.gridRead.officePeerLag.state,'unresolved');assert.equal(r.gridRead.problem,'office-peer-lag-unresolved');assert.equal(r.rawGridArchive,undefined);assert.ok(r.unavailable);}
+   const p=page({now:new Date(clock).toISOString()});await p.settle();
+   assert.match(p.run('wxGridEvidence('+JSON.stringify(r)+')'),mode==='recovered'?/exact target rechecked successfully/:/exact target freshness unresolved; current values withheld/);
+  }
+  db.sql.close();
+ }
 });

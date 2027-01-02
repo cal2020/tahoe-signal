@@ -140,12 +140,13 @@ const corridorWeatherReader=(url,representation=null)=>{
  const alerts=/^https:\/\/api\.weather\.gov\/alerts\/active\?point=-?\d+\.\d{4},-?\d+\.\d{4}$/.test(url);
  return remote(url,true,6000,raw||hourly||alerts,raw?(representation==='jsonld'?'jsonld':'geojson'):null);
 };
-// Refresh the exact published grid and narrative on demand and in the unattended sweep.
+// Revalidate every actual upstream exact-grid or narrative request, including
+// ordinary cache misses. The short-lived public response cache is separate.
 // Do not add a source request, change Accept on the initial read, or bypass a denial.
-function stormForecastReader(forceFresh=false,timeout=8000){
+function stormForecastReader(_forceFresh=false,timeout=8000){
  return (url,refresh,format)=>{
   const exactProduct=/^https:\/\/api\.weather\.gov\/gridpoints\/[A-Z]{3}\/\d+,\d+(?:\/forecast(?:\?units=us)?)?$/.test(url);
-  return remote(url,true,refresh?5000:timeout,refresh||forceFresh&&exactProduct,format);
+  return remote(url,true,refresh?5000:timeout,refresh||exactProduct,format);
  };
 }
 const revalidateLegacyVail=id=>refreshLegacyVailOperation(id,url=>readOfficialResortSource(url,{repair:true}));
