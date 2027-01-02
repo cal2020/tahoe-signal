@@ -139,6 +139,11 @@ jobs:
       - name: Inspect explicitly linked public NDOT historical RWIS interface (research only)
         if: ${{ always() && github.event_name == 'pull_request' && github.head_ref == 'audit/ndot-rwis-public-history' }}
         run: node scripts/check-ndot-rwis-public-history.mjs --station-probe
+      - name: Test NDFD archive inventory scope (offline)
+        run: python3 scripts/check-ndfd-snow-archive.py --self-test
+      - name: Inspect official NOAA historical snow archive listing (research only)
+        if: ${{ always() && github.event_name == 'pull_request' && github.head_ref == 'audit/ndfd-snow-archive-inventory' }}
+        run: python3 scripts/check-ndfd-snow-archive.py
       - name: Recheck exact production build after independent live audits
         if: ${{ always() && github.event_name != 'pull_request' }}
         run: node scripts/live-release-agreement.mjs ${{ (github.event_name == 'push' || inputs.require_deployed_build) && '--require-build' || '' }}
