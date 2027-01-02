@@ -98,7 +98,53 @@ test('focused map, shared page banner and Weather use the same exact current rec
  set(feed,true);redraw();rejected();
  set(feed);redraw();
  p.run('window.navigator.onLine=false;noteOffline()');rejected();
- p.run('window.navigator.onLine=true');set(feed);redraw();
+ p.run('window.navigator.onLine=true');set(feed);redraw();rejected();
+ p.run('wasOffline=false');redraw();assert.equal(p.elements.get('weatherTemp').textContent,'28°');
  p.clock.now=start+21*minute;p.run('refreshWeatherOnResume()');rejected();
  await p.settle();rejected();
+});
+
+
+test('focused Nevada and map snow receipts are dated references throughout offline and reconnect',async()=>{
+ const p=page({now:iso(start)});await p.settle();
+ const segment={direction:'Westbound',segment:'Stateline to Spooner Junction',status:'Road Closed',observedAt:weather.retrievedAt};
+ const nv={retrievedAt:weather.retrievedAt,groups:[{route:'US-50',segments:[segment]}]};
+ const report={id:'heavenly',issuedAt:weather.updated,observedAt:weather.retrievedAt,stations:[{name:'Reporting stake',last24:8}]};
+ const forecast={id:'heavenly',name:'Heavenly',issuedAt:weather.updated,windows:[{days:1,start:iso(start+minute),end:iso(start+1441*minute),inches:6}]};
+ const station={id:'heavenly',name:'Local snowpack station',depth:24,measuredAt:weather.retrievedAt};
+ p.run('window.navigator={onLine:true};wasOffline=false;geoMap.focus=focusArea("heavenly");geoMap.focusTab="roads";snowFocusFailed=false;snowSnapshot='+JSON.stringify({reports:[report]})+
+  ';supplementalState.nevada='+JSON.stringify({failed:false,data:nv})+
+  ';geoMap.forecastFailed=false;geoMap.forecast={reports:[{...'+JSON.stringify(forecast)+',lat:FOCUS_AREAS.heavenly.lat,lon:FOCUS_AREAS.heavenly.lon}]};supplementalState.stations={failed:false,data:{stations:[{...'+JSON.stringify(station)+',lat:FOCUS_AREAS.heavenly.lat,lon:FOCUS_AREAS.heavenly.lon}]} };renderLocalFocus()');
+ const local=()=>p.elements.get('localFocusBody').innerHTML,road=()=>p.elements.get('localRoadDetails').innerHTML;
+ const record=(mode)=>plain(p.run('geoMap.pastDays='+Number(mode==='past')+';geoMap.snowDays='+Number(mode==='forecast')+';buildGeoRecords().find(r=>r.area==="heavenly"&&r.kind==='+JSON.stringify(mode==='past'?'pastSnowfall':mode==='forecast'?'snowfall':'station')+')'));
+ assert.match(local(),/Westbound · Stateline to Spooner Junction · Road Closed/);
+ assert.doesNotMatch(local(),/Earlier notice/);
+ assert.equal(record('past').older,false);
+ assert.equal(record('forecast').known,true);
+ assert.equal(record('depth').older,false);
+ p.run('window.navigator.onLine=false;wasOffline=true');
+ for(const phase of ['offline','reconnecting']){
+  p.run('geoMap.focusTab="roads";renderLocalFocus()');
+  for(const markup of [local(),road()]){
+   assert.match(markup,/Last known Nevada 511 listings · Current conditions unverified/,phase);
+   assert.match(markup,/Westbound · Stateline to Spooner Junction · Unknown · Earlier notice · Road Closed/,phase);
+  }
+  p.run('geoMap.focusTab="mountains";geoMap.pastDays=1;renderLocalFocus()');
+  assert.match(local(),/Last known · Past 1d new snow:<\/strong> Reporting stake: 8″/,phase);
+  assert.match(local(),/Current lift status unverified/,phase);
+  assert.equal(record('past').known,true,phase);
+  assert.equal(record('past').older,true,phase);
+  assert.equal(record('forecast').known,false,phase);
+  assert.equal(record('depth').known,true,phase);
+  assert.equal(record('depth').older,true,phase);
+  assert.match(record('depth').label,/Last known · 24″ measured depth/,phase);
+  p.run('window.navigator.onLine=true');
+ }
+ p.run('wasOffline=false;geoMap.focusTab="roads";renderLocalFocus()');
+ assert.doesNotMatch(local(),/Last known Nevada 511 listings|Earlier notice/);
+ assert.equal(record('forecast').known,true);
+ assert.equal(record('past').older,false);
+ assert.equal(record('depth').older,false);
+ assert.deepEqual(plain(p.run('snowSnapshot.reports[0]')),report);
+ assert.deepEqual(plain(p.run('supplementalState.nevada.data.groups[0].segments[0]')),segment);
 });
