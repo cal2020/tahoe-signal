@@ -369,3 +369,51 @@ test('first capture of conflicting exact same-clock NWS representations quaranti
  assert.ok(warning.includes('generation '+h.run('dateTime('+JSON.stringify(at(.3))+')')));
  assert.ok(!warning.includes('generation '+h.run('dateTime('+JSON.stringify(gen)+')')));
 });
+
+test('unidentified grid, missing or invalid elevation, future issue or malformed supplied generation never becomes current planning or watch evidence',async()=>{
+ const p=points[0],url=gridURL(p),fixture=()=>{const f=grid(p);f.properties.periods[0].endTime=at(20);return f};
+ const {pushSnapshot}=await import('../worker/push.js');
+ const h=page({now:at(0)});await h.settle();
+ const healthy=await fetchMountainForecasts(async u=>u===url?fixture():reader(u),database(),now);
+ assert.equal(healthy.reports[0].forecastRead,'direct');assert.equal(healthy.reports[0].generationClock,'not-published');
+ assert.ok(h.run('planWeather("kirkwood","2027-01-01",'+JSON.stringify(healthy)+')'));
+ assert.ok(pushSnapshot({kind:'forecast',area:'kirkwood'},{'mountain-forecast':healthy},now));
+ const cases=[
+  ['grid-identity',f=>{delete f.properties.gridId;delete f.properties.gridX;delete f.properties.gridY},/did not verify the returned forecast grid identity/],
+  ['grid-identity',f=>{delete f.properties.gridX},/did not verify the returned forecast grid identity/],
+  ['grid-elevation',f=>{f.properties.elevation=null},/NWS forecast elevation unavailable or invalid/],
+  ['grid-elevation',f=>{f.properties.elevation.value='8802'},/NWS forecast elevation unavailable or invalid/],
+  ['issue-clock',f=>{f.properties.updateTime=new Date(now+1000).toISOString()},/issue time after this check/],
+  ['generation-clock',f=>{f.properties.generatedAt=new Date(now+1000).toISOString()},/invalid or future forecast generation time/],
+  ['generation-clock',f=>{f.properties.generatedAt='2027-01-01T07:00:00'},/invalid or future forecast generation time/],
+  ['generation-clock',f=>{f.properties.generatedAt=at(-2)},/invalid or future forecast generation time/]
+ ];
+ for(const [detail,patch,notice] of cases){
+  const db=database(),bad=fixture();patch(bad);
+  const result=await fetchMountainForecasts(async u=>u===url?bad:reader(u),db,now),r=result.reports[0];
+  assert.equal(r.forecastRead,'source-details-unverified',detail);assert.equal(r.sourceDetail,detail);
+  assert.equal(r.unavailable,true);assert.equal(r.periods,undefined);assert.equal(r.issuedAt,undefined);
+  assert.equal(r.partialForecast,undefined);
+  assert.equal(db.sql.prepare("SELECT COUNT(*) n FROM evidence_cache WHERE cache_key LIKE 'nws-narrative:kirkwood:%'").get().n,0);
+  assert.equal(h.run('planWeather("kirkwood","2027-01-01",'+JSON.stringify(result)+')'),null);
+  assert.equal(pushSnapshot({kind:'forecast',area:'kirkwood'},{'mountain-forecast':result},now),null);
+  const html=h.run('pointForecastPriorMarkup('+JSON.stringify(r)+')');assert.match(html,notice);assert.match(html,/Current forecast withheld/);
+  assert.doesNotMatch(h.run('pointForecastSources('+JSON.stringify(r)+')'),/Exact issued NWS forecast data/);
+  assert.ok(result.reports.slice(1).every(r=>!r.unavailable),'valid unrelated areas remain available');
+ }
+ const db=database();await fetchMountainForecasts(async u=>u===url?fixture():reader(u),db,now);
+ const bad=fixture();delete bad.properties.gridY;
+ const prior=(await fetchMountainForecasts(async u=>u===url?bad:reader(u),db,now+60000)).reports[0];
+ assert.equal(prior.sourceDetail,'grid-identity');assert.equal(prior.priorForecast.issuedAt,at(-1));
+ assert.match(h.run('pointForecastPriorMarkup('+JSON.stringify(prior)+')'),/Prior reference only, not current weather or a travel window/);
+});
+
+test('matching two malformed future rows cannot escape qualification as a verified future subset',async()=>{
+ const p=points[0],url=gridURL(p),t=now+hour;
+ const make=(gen)=>{const f=grid(p);f.properties.generatedAt=gen;const first=f.properties.periods[0];
+  f.properties.periods.push({...first,name:'Invalid future',startTime:at(6),endTime:at(18),temperature:1000},
+   {...first,name:'Valid future',startTime:at(18),endTime:at(30),temperature:18});return f};
+ const result=await fetchMountainForecasts(async u=>u===url?make(at(.1)):u===url+'?units=us'?make(at(.2)):reader(u),database(),t),r=result.reports[0];
+ assert.equal(r.forecastRead,'rolling-generation-unverified');assert.equal(r.unavailable,true);assert.equal(r.periods,undefined);
+ assert.deepEqual(r.partialForecast.periods.map(p=>p.name),['Valid future']);
+});
