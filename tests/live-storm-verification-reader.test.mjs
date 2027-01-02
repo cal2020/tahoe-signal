@@ -67,3 +67,37 @@ test('stale deployment skips independent gauge requests; changed or unreadable p
   assert.equal(result.status,'forecast-sample-unverified-release');assert.equal(result.buildAfter,last);assert.equal(result.buildStable,false);assert.equal(result.expectedBuildVerified,false);assert.equal(result.forecast.stateOfIndependentEvidence,'unverified-release');assert.equal(stormAuditPassed(result,{requireReproducedSample:true}),false);
  }
 });
+
+test('provider deferral is not a network request; status and deadline are retained while another host stays readable',async()=>{
+ let calls=0;const a=makeAuditSourceReader(async()=>{calls++;return Response.json({ok:true})});
+ a.defer('https://example.invalid',now+hour);
+ await assert.rejects(a.text(url),e=>e.status===429&&e.deferredUntil===now+hour);
+ assert.equal(calls,0);assert.equal(a.stats.deferred,1);
+ assert.deepEqual(await a.json('https://other.invalid/data'),{ok:true});assert.equal(calls,1);
+});
+
+test('strict live gate reports independent aviation component, honors active archive cooldown, and never promotes a partial receipt',async()=>{
+ const raw='KVCB 011753Z AUTO 15004KT 10SM FEW029 BKN050 12/08 A2980 RMK AO2 SLP089',at=end-7*60000;
+ const archive={station:'KVCB',at,lat:pair.lat,lon:pair.lon,elevationM:30,amountText:'0.00',raw};
+ const aviation={station:'KVCB',at,reportAt:end,lat:pair.lat,lon:pair.lon,elevationM:30,raw};
+ const p={...pair,actual_at:at,observationSource:'iem-awc',observationReceipt:{archive,aviation,sources:{archive:'fixture',aviation:'fixture'},sharedInstrument:true}};
+ for(const changed of [false,true]){
+  const fixture=stormAuditFixture(),fetcher=async u=>{
+   if(u===origin+'/api/storm-accuracy'){
+    const a=await (await fixture.fetcher(u)).json();
+    return Response.json({...a,matchedRecords:[p],alternateChecks:[{state:'rate-limited',checked:now-60000,retryNotBefore:now+hour,sourceStatus:{archive:{status:429}}}]});
+   }
+   if(u.startsWith('https://mesonet.agron.iastate.edu/')){assert.fail('active provider cooldown must not be bypassed')}
+   if(u.startsWith('https://aviationweather.gov/'))return Response.json([{icaoId:'KVCB',obsTime:at/1000,reportTime:new Date(end).toISOString(),metarType:'METAR',lat:pair.lat,lon:pair.lon,elev:30,rawOb:raw+(changed?' P0001':'')}]);
+   if(u.startsWith('https://api.weather.gov/'))return Response.json({features:[]});
+   return fixture.fetcher(u);
+  };
+  const result=await checkLiveStormVerification({origin,fetcher,now,expectedBuild:build});
+  assert.equal(result.status,'forecast-sample-incomplete');
+  assert.equal(result.forecast.providerDeferrals['https://mesonet.agron.iastate.edu'],now+hour);
+  assert.equal(result.forecast.sourceReads.deferred,1);
+  assert.equal(result.forecast.probes[0].alternate.components.aviation.state,changed?'component-differs':'component-agrees');
+  assert.equal(result.forecast.probes[0].state,changed?'source-difference':'source-unavailable');
+  assert.equal(result.forecast.observationWindows.reproduced,0);assert.equal(stormAuditPassed(result,{requireReproducedSample:true}),false);
+ }
+});

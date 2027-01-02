@@ -75,19 +75,42 @@ export function matchAlternateStormGauge(archive,aviation,prediction){
  }
  // Same scheduled hour with discrepant eligible amounts is a disagreement.
  candidates.sort((a,b)=>a.delta-b.delta);
- const a=candidates[0];if(!a||candidates.some(b=>b.amount!==a.amount))return null;
+ const a=candidates[0];if(!a||candidates.some(b=>b.amount!==a.amount||b.delta===a.delta&&b.at!==a.at))return null;
  return a;
 }
 function agSourceFailure(reason){
  const message=String(reason?.message||reason||'');
- const status=message.match(/(?:HTTP |Source returned |status[ =:]+)([45]\d\d)\b/i)?.[1];
- return status?{state:'http-error',status:Number(status),...(typeof reason?.retryAfter==='string'&&reason.retryAfter.length<=128?{retryAfter:reason.retryAfter}:{})}:{state:'transport-error'};
+ const status=Number(reason?.status??message.match(/(?:HTTP |Source returned |status[ =:]+)([45]\d\d)\b/i)?.[1]);
+ return Number.isInteger(status)&&status>=400&&status<=599?{state:'http-error',status,...(typeof reason?.retryAfter==='string'&&reason.retryAfter.length<=128?{retryAfter:reason.retryAfter}:{}),...(Number.isFinite(reason?.deferredUntil)?{deferredUntil:reason.deferredUntil}:{})}:{state:'transport-error'};
 }
 export async function loadAlternateStormGauge(station,start,end,readJSON,readText){
  const sources=alternateGaugeURLs(station,start,end);if(!sources)return {state:'unavailable',sourceStatus:{archive:{state:'invalid-request'},aviation:{state:'invalid-request'}}};
  const [i,a]=await Promise.allSettled([Promise.resolve().then(()=>readText(sources.archive)),Promise.resolve().then(()=>readJSON(sources.aviation))]);
  const archive=i.status==='fulfilled'?parseArchiveGauge(i.value,station):null,aviation=a.status==='fulfilled'&&Array.isArray(a.value)&&a.value.length<=1000?a.value:null;
  const sourceStatus={archive:i.status==='rejected'?agSourceFailure(i.reason):archive?{state:'read',rows:archive.length}:{state:'invalid-response'},aviation:a.status==='rejected'?agSourceFailure(a.reason):aviation?{state:'read',rows:aviation.length}:{state:'invalid-response'}};
- if(!archive||!aviation)return {state:'unavailable',sources,sourceStatus};
+ if(!archive||!aviation)return {state:'unavailable',sources,sourceStatus,archive,aviation};
  return {state:'available',sources,sourceStatus,archive,aviation};
+}
+
+// Check each independently retrieved component against the frozen match. A
+// readable component is evidence about that distribution only, not a second
+// instrument or an independent reproduction of its unavailable peer.
+// Missing/invalid lists are not evidence of a changed observation.
+export function inspectAlternateGaugeReceipt(alt,p,receipt){
+ const archive=receipt?.archive,aviation=receipt?.aviation;
+ const storedAviation=aviation?{icaoId:aviation.station,obsTime:aviation.at/1000,reportTime:Number.isFinite(aviation.reportAt)&&Math.abs(aviation.reportAt)<=8640000000000000?new Date(aviation.reportAt).toISOString():null,metarType:'METAR',lat:aviation.lat,lon:aviation.lon,elev:aviation.elevationM,rawOb:aviation.raw}:null;
+ const agrees=m=>!!m&&m.at===p.actual_at&&Math.abs(m.amount-p.actual)<1e-8&&m.archive.raw===archive?.raw&&m.aviation.raw===aviation?.raw;
+ const result={archive:{state:'source-unavailable'},aviation:{state:'source-unavailable'}};
+ if(!archive||!storedAviation)return result;
+ if(Array.isArray(alt.archive)){
+  const peers=alt.archive.filter(x=>x.station===p.station&&x.at===p.actual_at);
+  const m=matchAlternateStormGauge(alt.archive,[storedAviation],p);
+  result.archive={state:agrees(m)?'component-agrees':peers.length?'component-differs':'observation-not-returned',records:peers.length};
+ }
+ if(Array.isArray(alt.aviation)){
+  const peers=alt.aviation.filter(x=>x.icaoId===p.station&&x.obsTime*1000===p.actual_at);
+  const m=matchAlternateStormGauge([archive],alt.aviation,p);
+  result.aviation={state:agrees(m)?'component-agrees':peers.length?'component-differs':'observation-not-returned',records:peers.length};
+ }
+ return result;
 }

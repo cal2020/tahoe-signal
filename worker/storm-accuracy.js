@@ -42,7 +42,7 @@ export function matchStormGauge(features,prediction){
   candidates.push({amount,at:t,km,ft,delta:Math.abs(t-end)});
  }
  candidates.sort((a,b)=>a.delta-b.delta);
- const a=candidates[0];if(!a||candidates.some(b=>b.delta===a.delta&&b.amount!==a.amount))return null;
+ const a=candidates[0];if(!a||candidates.some(b=>b.delta===a.delta&&(b.amount!==a.amount||b.at!==a.at)))return null;
  return a;
 }
 export function stormSkillForecastRows(point,now){
@@ -139,7 +139,7 @@ export function compareAlternateStormGaugePrimary(features,p,receipt){
   return {state:reason?'disputed':'agrees',at:m.at,amount:m.amount,...(reason?{reason}:{})};
  }
  const individual=features.flatMap(row=>{const v=matchStormGauge([row],p);return v?[v]:[]}).sort((a,b)=>a.delta-b.delta);
- if(individual.length>1&&individual.some(x=>x.delta===individual[0].delta&&Math.abs(x.amount-individual[0].amount)>1e-8))return {state:'disputed',at:null,amount:null,reason:'Equally close NWS observations disagree'};
+ if(individual.length>1&&individual.some(x=>x.delta===individual[0].delta&&(x.at!==individual[0].at||Math.abs(x.amount-individual[0].amount)>1e-8)))return {state:'disputed',at:null,amount:null,reason:'Equally close NWS observations disagree on amount or observation time'};
  if(primaryBlocksFallback(features,p)||rawDisagrees)return {state:'disputed',at:null,amount:null,reason:rawDisagrees?'Later NWS raw report differs from the original alternate report':'Later NWS reports rejected, trace or unusable measurement evidence'};
  return {state:'no-usable-observation',at:null,amount:null};
 }
@@ -163,7 +163,7 @@ export function directStormGaugeDispute(features,p){
  const m=matchStormGauge(window,p);
  if(m&&(Math.abs(m.amount-p.actual)>1e-8||m.at!==p.actual_at))return {reason:Math.abs(m.amount-p.actual)>1e-8?'Later NWS amount differs from the original match':'Later NWS selected a different observation time',amount:m.amount,at:m.at};
  const individual=window.flatMap(row=>{const v=matchStormGauge([row],p);return v?[v]:[]}).sort((a,b)=>a.delta-b.delta);
- if(individual.length>1&&individual.some(x=>x.delta===individual[0].delta&&Math.abs(x.amount-individual[0].amount)>1e-8))return {reason:'Equally close NWS observations disagree',candidates:individual.filter(x=>x.delta===individual[0].delta).map(x=>({amount:x.amount,at:x.at}))};
+ if(individual.length>1&&individual.some(x=>x.delta===individual[0].delta&&(x.at!==individual[0].at||Math.abs(x.amount-individual[0].amount)>1e-8)))return {reason:'Equally close NWS observations disagree on amount or observation time',candidates:individual.filter(x=>x.delta===individual[0].delta).map(x=>({amount:x.amount,at:x.at}))};
  const rejected=window.filter(row=>Date.parse(row.properties.timestamp)===p.actual_at&&primaryBlocksFallback([row],p)&&!matchStormGauge([row],p));
  if(rejected.length)return {reason:'Previously matched NWS observation now has rejected or unusable measurement evidence',observations:rejected.map(row=>({at:row.properties.timestamp,quantity:row.properties.precipitationLastHour,raw:row.properties.rawMessage}))};
  return null;

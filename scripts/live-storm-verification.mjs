@@ -2,30 +2,31 @@ import assert from 'node:assert/strict';
 import {pathToFileURL} from 'node:url';
 import {readFileSync} from 'node:fs';
 import {matchStormGauge,stormSkillStations,loadNWSStormGaugeWindow,compareAlternateStormGaugePrimary,directStormGaugeDispute} from '../worker/storm-accuracy.js';
-import {loadAlternateStormGauge,matchAlternateStormGauge} from '../worker/alternate-storm-gauge.js';
+import {loadAlternateStormGauge,matchAlternateStormGauge,inspectAlternateGaugeReceipt} from '../worker/alternate-storm-gauge.js';
 // One fresh read per exact historical source URL in each audit. Multiple
 // forecast leads can refer to the same observation or day archive. Reusing
 // this run's response does not make those distinct physical measurements.
 // Preserve failures (including HTTP status) and do not keep querying a
 // distributor that explicitly refused access or rate-limited the audit.
 export function makeAuditSourceReader(fetcher=fetch){
- const requests=new Map(),blocked=new Map(),stats={requests:0,reused:0,failures:0,refused:0,byHost:{}};
+ const requests=new Map(),blocked=new Map(),deferred=new Map(),stats={requests:0,reused:0,failures:0,refused:0,byHost:{}};
  const get=async(url,type)=>{
   const key=type+'|'+url,host=new URL(url).origin;
   const tally=stats.byHost[host]??=( {requests:0,reused:0,failures:0,refused:0} );
   if(requests.has(key)){stats.reused++;tally.reused++;return requests.get(key)}
-  if(blocked.has(host)){stats.refused++;tally.refused++;throw Error('HTTP '+blocked.get(host))}
+  if(blocked.has(host)){stats.refused++;tally.refused++;throw blocked.get(host)}
+  if(deferred.has(host)){stats.deferred=(stats.deferred||0)+1;tally.deferred=(tally.deferred||0)+1;throw deferred.get(host)}
   const task=(async()=>{
    stats.requests++;tally.requests++;
    try{
     const r=await fetcher(url,{signal:AbortSignal.timeout(25000),headers:{Accept:type==='text'?'text/csv, application/octet-stream, */*':'application/json'},cache:'no-store'});
-    if(r.status!==200){if([401,403,429,451].includes(r.status))blocked.set(host,r.status);throw Object.assign(Error('HTTP '+r.status),{status:r.status})}
+    if(r.status!==200){const e=Object.assign(Error('HTTP '+r.status),{status:r.status,retryAfter:r.headers.get('retry-after')});if([401,403,429,451].includes(r.status))blocked.set(host,e);throw e}
     return await (type==='text'?r.text():r.json());
    }catch(e){stats.failures++;tally.failures++;throw e}
   })();
   requests.set(key,task);return task;
  };
- return {json:url=>get(url,'json'),text:url=>get(url,'text'),stats};
+ return {json:url=>get(url,'json'),text:url=>get(url,'text'),stats,defer:(host,until)=>deferred.set(host,Object.assign(Error('HTTP 429 — provider retry deferred'),{status:429,deferredUntil:until}))};
 }
 export async function checkLiveStormVerification({origin='https://ridgepop.com',fetcher=fetch,now=Date.now(),expectedBuild=null}={}){
  const live=async url=>{const r=await fetcher(url,{signal:AbortSignal.timeout(25000),headers:{Accept:'application/json'},cache:'no-store'});if(r.status!==200)throw Error('HTTP '+r.status);return r.json()};
@@ -40,6 +41,16 @@ export async function checkLiveStormVerification({origin='https://ridgepop.com',
  assert.ok(push.lastCycle?.state==='ok'&&now-Date.parse(push.lastPoll)<8*60000&&Date.parse(push.lastPoll)<=now+60000,'No fresh completed push cycle');
  assert.equal(sw.status,200);const worker=await sw.text();assert.match(worker,/addEventListener\(['"]push['"]/);assert.match(worker,/showNotification/);assert.equal(anonymous.status,401);
  assert.notEqual(accuracy.state,'unavailable');assert.ok(Array.isArray(accuracy.leads));
+ // The scheduler shares a provider budget across stations. Do not use
+ // independent CI egress to probe an alternate distributor while a known
+ // provider Retry-After/backoff is still active. Other providers remain
+ // independently readable. Do not turn this deferral into a receipt match.
+ const alternateHosts={archive:'https://mesonet.agron.iastate.edu',aviation:'https://aviationweather.gov'},providerDeferrals={};
+ for(const c of accuracy.alternateChecks||[]){
+  if(c.state!=='rate-limited'||!Number.isFinite(c.checked)||c.checked>now+60000||!Number.isFinite(c.retryNotBefore)||c.retryNotBefore<=now||c.retryNotBefore<=c.checked)continue;
+  for(const [source,host] of Object.entries(alternateHosts))if(c.sourceStatus?.[source]?.status===429)providerDeferrals[host]=Math.max(providerDeferrals[host]||0,c.retryNotBefore);
+ }
+ for(const [host,until] of Object.entries(providerDeferrals))sourceReader.defer(host,until);
  const totals=Object.fromEntries(['captured','pending','matched','missing','disputed'].map(k=>[k,accuracy.leads.reduce((n,row)=>n+Number(row[k]||0),0)]));
  assert.equal(totals.captured,totals.pending+totals.matched+totals.missing+totals.disputed);
  if(totals.captured){
@@ -86,11 +97,13 @@ export async function checkLiveStormVerification({origin='https://ridgepop.com',
    // Reconstruct a fixed narrow time request rather than trust a URL from app data.
    const alt=await loadAlternateStormGauge(p.station,p.valid_end-600000,p.valid_end+600000,read,readText);
    const match=alt.state==='available'?matchAlternateStormGauge(alt.archive,alt.aviation,p):null;
-   alternate={sources:alt.sources,sourceStatus:alt.sourceStatus,receipt,match};
+   const components=inspectAlternateGaugeReceipt(alt,p,receipt);
+   alternate={sources:alt.sources,sourceStatus:alt.sourceStatus,receipt,match,components};
    state=match?(match.at===p.actual_at&&Math.abs(match.amount-p.actual)<1e-8&&match.archive.raw===receipt.archive.raw&&match.aviation.raw===receipt.aviation.raw?'independently-matched':'source-difference'):alt.state==='available'?'no-usable-observation':'source-unavailable';
+   if(Object.values(components).some(c=>c.state==='component-differs'))state='source-difference';
    // Independent primary query can reveal later disagreement before the next sweep.
    try{const observed=await loadNWSStormGaugeWindow(p.station,p.valid_end-600000,p.valid_end+600000,read);alternate.primaryState=observed.state;alternate.primaryPages=observed.pages;alternate.primary=observed.complete?matchStormGauge(observed.features,p):null;alternate.primaryComparison=observed.complete?compareAlternateStormGaugePrimary(observed.features,p,receipt):null;
-    if(alternate.primaryComparison?.state==='disputed')state='source-difference';else if(observed.state==='source-incomplete')state='source-incomplete'}catch{}
+    if(alternate.primaryComparison?.state==='disputed')state='source-difference';else if(observed.state==='source-incomplete'&&state!=='source-difference')state='source-incomplete'}catch{}
    // A stored amount-only comparison with a different timestamp is itself
    // contradictory evidence, even if the publisher no longer returns it.
    if(receipt.primaryComparison?.state==='agrees'&&(receipt.primaryComparison.at!==p.actual_at||!Number.isFinite(receipt.primaryComparison.amount)||Math.abs(receipt.primaryComparison.amount-p.actual)>1e-8))state='source-difference';
@@ -105,7 +118,7 @@ export async function checkLiveStormVerification({origin='https://ridgepop.com',
  const buildStable=!!buildBefore&&buildAfter===buildBefore;
  const sampleReproduced=records.length>0&&probes.every(p=>p.state==='independently-matched');
  const status=!buildStable?'forecast-sample-unverified-release':sampleReproduced?'forecast-sample-reproduced':records.length?'forecast-sample-incomplete':'forecast-sample-not-available';
- return {status,scope,build:buildBefore,buildBefore,buildAfter,buildStable,expectedBuild,expectedBuildVerified:expectedBuild===null?null:buildStable&&buildBefore===expectedBuild,push:{lastPoll:push.lastPoll,nextPoll:push.nextPoll,cycle:push.lastCycle.state,attempted:push.lastCycle.attempted,accepted:push.lastCycle.accepted,anonymousStatus:anonymous.status,worker:'push-handler-present',deviceDelivery:'not-verified'},forecast:{state:accuracy.state,sampleScope:'Displayed matched records only, not all scored records or pending forecasts',stationCount:accuracy.stationRows?.length||0,matchedStationCount:accuracy.stationCount||0,totals,verification:accuracy.verification,stationChecks:accuracy.stationChecks,alternateChecks:accuracy.alternateChecks,pendingProbes,probes,sourceReads:sourceReader.stats,observationWindows:{sampled:new Set(probes.map(p=>p.station+'|'+p.actualAt)).size,reproduced:new Set(probes.filter(p=>p.state==='independently-matched').map(p=>p.station+'|'+p.actualAt)).size,scope:'Distinct station and observation timestamps in the displayed sample, not distinct instruments or independent forecast outcomes'},stateOfIndependentEvidence:!buildStable?'unverified-release':records.length?(sampleReproduced?'verified':'partial'):totals.pending?'awaiting-actuals':'no-evidence'},radar:{health:accuracy.radarHealth,leads:accuracy.radar}};
+ return {status,scope,build:buildBefore,buildBefore,buildAfter,buildStable,expectedBuild,expectedBuildVerified:expectedBuild===null?null:buildStable&&buildBefore===expectedBuild,push:{lastPoll:push.lastPoll,nextPoll:push.nextPoll,cycle:push.lastCycle.state,attempted:push.lastCycle.attempted,accepted:push.lastCycle.accepted,anonymousStatus:anonymous.status,worker:'push-handler-present',deviceDelivery:'not-verified'},forecast:{state:accuracy.state,sampleScope:'Displayed matched records only, not all scored records or pending forecasts',stationCount:accuracy.stationRows?.length||0,matchedStationCount:accuracy.stationCount||0,totals,verification:accuracy.verification,stationChecks:accuracy.stationChecks,alternateChecks:accuracy.alternateChecks,pendingProbes,probes,sourceReads:sourceReader.stats,providerDeferrals,observationWindows:{sampled:new Set(probes.map(p=>p.station+'|'+p.actualAt)).size,reproduced:new Set(probes.filter(p=>p.state==='independently-matched').map(p=>p.station+'|'+p.actualAt)).size,scope:'Distinct station and observation timestamps in the displayed sample, not distinct instruments or independent forecast outcomes'},stateOfIndependentEvidence:!buildStable?'unverified-release':records.length?(sampleReproduced?'verified':'partial'):totals.pending?'awaiting-actuals':'no-evidence'},radar:{health:accuracy.radarHealth,leads:accuracy.radar}};
 }
 export function stormAuditPassed(report,{requireReproducedSample=false}={}){
  return report.buildStable===true&&report.expectedBuildVerified!==false&&(!requireReproducedSample||report.status==='forecast-sample-reproduced');

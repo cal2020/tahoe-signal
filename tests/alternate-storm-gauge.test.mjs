@@ -222,3 +222,35 @@ test('independent live-audit replay identifies same-amount different-time primar
  assert.match(report.forecast.probes[0].alternate.primaryComparison.reason,/different observation time/);
  assert.equal(report.forecast.stateOfIndependentEvidence,'partial');
 });
+
+test('equidistant distinct routine clocks with the same amount cannot match by source order',()=>{
+ const earlier=raw.replace('312153Z','312153Z'),later=raw.replace('312153Z','312207Z');
+ const rows=parseArchiveGauge(csv()+csv('0.00',later).split('\n')[1].replace('21:53','22:07')+'\n','KVCB');
+ const aviation=[awc(earlier),awc(later,{obsTime:(end+7*minute)/1000})];
+ for(const list of [rows,[...rows].reverse()])assert.equal(matchAlternateStormGauge(list,aviation,prediction),null);
+ assert.equal(matchAlternateStormGauge([rows[0],rows[0]],[aviation[0]],prediction).at,at);
+});
+
+test('a readable distribution is checked independently against its frozen peer, not counted as a complete match',async()=>{
+ const {inspectAlternateGaugeReceipt}=await import('../worker/alternate-storm-gauge.js');
+ const m=match(),p={...prediction,actual:0,actual_at:at},receipt={archive:m.archive,aviation:m.aviation};
+ const unavailable=await loadAlternateStormGauge('KVCB',end-10*minute,end+10*minute,async()=>[awc()],async()=>{throw Object.assign(Error('deferred'),{status:429,deferredUntil:due+hour})});
+ assert.equal(unavailable.state,'unavailable');assert.equal(unavailable.archive,null);
+ assert.equal(unavailable.sourceStatus.archive.deferredUntil,due+hour);
+ assert.deepEqual(inspectAlternateGaugeReceipt(unavailable,p,receipt),{archive:{state:'source-unavailable'},aviation:{state:'component-agrees',records:1}});
+ assert.equal(inspectAlternateGaugeReceipt({...unavailable,aviation:[awc(raw+' P0001')]},p,receipt).aviation.state,'component-differs');
+ assert.equal(inspectAlternateGaugeReceipt({...unavailable,aviation:[]},p,receipt).aviation.state,'observation-not-returned');
+ assert.equal(inspectAlternateGaugeReceipt({archive:parseArchiveGauge(csv(),'KVCB'),aviation:null},p,receipt).archive.state,'component-agrees');
+ assert.equal(inspectAlternateGaugeReceipt({archive:parseArchiveGauge(csv('0.01',raw+' P0001'),'KVCB'),aviation:null},p,receipt).archive.state,'component-differs');
+});
+
+test('a prior NWS score is withdrawn if an equally close distinct observation clock is later published',async()=>{
+ const db=await seeded(),near=gauge(0,{timestamp:new Date(end-minute).toISOString()}),peer=gauge(0,{timestamp:new Date(end+minute).toISOString()});
+ await verifyDueStormForecastSkill(db,fetchJSON({features:[near]}),due,readText);
+ assert.equal((await readStormForecastSkill(db,due)).leads[0].matched,1);
+ const result=await verifyDueStormForecastSkill(db,fetchJSON({features:[peer,near]}),due+13*minute,readText);
+ assert.equal(result.primaryDisputed,1);
+ const r=await readStormForecastSkill(db,due+13*minute);
+ assert.equal(r.leads[0].matched,0);assert.equal(r.leads[0].disputed,1);assert.equal(r.leads[0].brier,null);
+ assert.match(r.disputedObservations[0].observationReceipt.reason,/observation time/);
+});
