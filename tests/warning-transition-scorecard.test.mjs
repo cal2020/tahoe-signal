@@ -54,7 +54,10 @@ test('forecast comparison keeps method details collapsed and links historical ar
  assert.match(html,/Missing original forecast\?.*not verified matches.*Missing totals remain unavailable/);
  assert.doesNotMatch(p.run('wxForecastTable(true)'),/noaa-ndfd|How the storm totals are compared/);
  p.run('wxState.data.reports[0].event.currentVerified=false');
- assert.doesNotMatch(p.run('wxForecastTable(false)'),/noaa-ndfd/);
+ // Independent historical file links remain available without an active warning.
+ const noWarning=p.run('wxForecastTable(false)');
+ assert.ok(!noWarning.includes(url));
+ assert.match(noWarning,/Historical NOAA forecasts/);
  assert.doesNotMatch(p.run('wxForecastMethod(false)'),/noaa-ndfd/);
 });
 
