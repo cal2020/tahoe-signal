@@ -117,6 +117,7 @@ def main():
             decode(item, body, cutoff, tool)
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
         print(json.dumps({"state": "sample-unavailable", "reason": str(exc)[:300],
+                          "decoderDiagnostic": (getattr(exc, "stderr", "") or "")[:600],
                           "originalPointGridMatch": "not established", "backfill": "none"}), flush=True)
 
 def self_test():
