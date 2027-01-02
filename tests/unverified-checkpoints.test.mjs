@@ -46,6 +46,17 @@ test('an on-screen watch stays quiet when Caltrans only rewords a start time, an
  assert.deepEqual(await run(base,base+at),{sent:[],noted:1});
  for(const after of [base.replace('1 lane','2 lanes'),base+' - Due to snow',base+' at 1300 hrs on 12/26/26'])assert.equal((await run(base,after)).sent.length,1,after);
 });
+test('an archived duplicate named range is not another on-screen road alert',async()=>{
+ const notice='Chains are required from Truckee to Gold Run',changed='Chains are required from Truckee to Nyack',first='2026-12-26T20:30:00Z';
+ const run=async(after)=>{
+  const before={...road('80',notice,first),report:notice+'\n'+notice};
+  const a=page({now,chains:good,roads:['80','50','88','89','267'].map(id=>road(id,id==='80'?after:clear)),stored:{'ts-rules':JSON.stringify([{road:'80',kind:'any'}]),'ts-snapshot':JSON.stringify([before])}});
+  a.run('globalThis.sent=[];watchEmit=t=>sent.push(t)');await a.run('refresh()');await a.settle();
+  return {sent:JSON.parse(a.run('JSON.stringify(sent)')),noted:a.run("state.history.filter(e=>e.id==='80'&&!e.initial).length")};
+ };
+ assert.deepEqual(await run(notice),{sent:[],noted:1});
+ assert.equal((await run(changed)).sent.length,1);
+});
 test('the page and the worker compare road reports with the same code',()=>{
  const cut=(s,to)=>s.slice(s.indexOf('// Caltrans adds, drops and rephrases'),s.indexOf(to)).trim(),html=readFileSync('app.html','utf8'),worker=readFileSync('worker/road-scope.js','utf8');
  const ours=cut(html,'// Reconcile checkpoint observations');assert.ok(ours.length>500);assert.equal(ours,cut(worker,'export function pacificStamp').replace('export function','function'));

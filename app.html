@@ -1222,6 +1222,16 @@ function localRoadPhrase(report,label,status){
 const onlyLocalClosure=line=>{const closed=line.split(/;\s*|\s+-\s+/).filter(c=>/\bclosed\b/i.test(c));return closed.length>0&&closed.every(c=>c.match(/\bclosed\b/gi).length===1&&localSubject(c.slice(0,c.search(/\b(?:(?:is|are|remains?|will be) )?(?:no longer )?closed\b/i))))};
 // Caltrans adds, drops and rephrases "at 1019 hrs on 12/24/26" while a restriction stands. That is not news if the
 // time had already passed at the previous check. A different time, a later one, or a planned one is.
+// A named physical range is not a regional summary: adjacent regions can
+// publish an identical range. Match explicit named endpoints, not a county
+// alone, an unnamed "this area", or a time range.
+function namedTahoeRange(s){
+ if(!/^(?:Chains?\b|(?:Is |Remains )?closed\b|(?:Is )?reopened\b|There (?:is|are)\b|(?:All |The )?(?:eastbound|westbound|northbound|southbound|trucks?)\b|One[- ]way\b|Traffic\b|(?:Lane|Long[- ]term|Intermittent)\b)/i.test(s))return false;
+ const location=s.replace(/\([^)]*\)/g,'').split(/\s+-\s+/)[0].trim();
+ const range=location.match(/\bfrom\s+(.+?)\s+to\s+(.+)$/i)||location.match(/\bbetween\s+(.+?)\s+and\s+(.+)$/i);
+ return !!range&&!/^\d{1,4}\s*(?:hrs?|am|pm)\b/i.test(range[1])&&/\b(?:Truckee|Donner|Nyack|Baxter|Gold Run|Applegate|Colfax|Reno|Mogul|Meyers|Twin Bridges|Echo Summit|Pollock Pines|Placerville|Kirkwood|Peddler Hill|Picketts|Carson Pass|Hope Valley|Olympic Valley|Bliss State Park|Kings Beach|Tahoe)\b/i.test(range[1]+' '+range[2]);
+}
+const noticeTextKey=s=>s.replace(/\s+/g,' ').trim().toLowerCase();
 const startTime=/\s*\b(?:at|as of|since|effective(?: at| as of)?)\s+(\d{3,4})\s*hrs?\s+on\s+(\d{1,2})\/(\d{1,2})\/(\d{2,4})/gi,plannedTime=/\b(?:expected|estimated|scheduled|anticipated|will|to be|until(?! further notice)|till|next update)\b|\b(?:from|to|thru|through|between)\s+\d{1,4}(?:\s*hrs|\/)/i;
 const flatReport=s=>String(s||'').replace(/^\[[^\]\n]*\]$/gm,'').replace(/\s+/g,' ').trim(),two=n=>n.padStart(2,'0');
 function pacificClock(value){const at=new Date(value??NaN);if(!Number.isFinite(+at))return '';const p=Object.fromEntries(new Intl.DateTimeFormat('en-US',{timeZone:'America/Los_Angeles',year:'2-digit',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).formatToParts(at).map(x=>[x.type,x.value]));return p.year+p.month+p.day+p.hour+p.minute}
@@ -1233,7 +1243,23 @@ function timedNotices(report,seen){
  }
  return notices;
 }
+// Treat removal of an exact duplicate physical-range line as a formatting
+// correction rather than a new travel hazard. Do not collapse directions,
+// generic region-wide notices, or text that differs in time or restriction.
+function withoutRepeatedRanges(report){
+ const seen=new Set();let heading='';
+ return String(report||'').split('\n').filter(raw=>{
+  const s=raw.trim(),dir=s.match(/^(\*\*For (?:Eastbound|Westbound|Northbound|Southbound) Traffic:)\s*(.*)$/i);
+  if(dir){heading=dir[1].toLowerCase();return true}
+  if(/^\[/.test(s)){heading='';return true}
+  if(!namedTahoeRange(s))return true;
+  const key=JSON.stringify([heading,noticeTextKey(s)]);
+  if(seen.has(key))return false;
+  seen.add(key);return true;
+ }).join('\n');
+}
 function sameRoadReport(before,after,observed){
+ before=withoutRepeatedRanges(before);after=withoutRepeatedRanges(after);
  if(flatReport(before)===flatReport(after))return true;const seen=pacificClock(observed),old=timedNotices(before,seen),next=timedNotices(after,seen);
  return old.length===next.length&&next.every((n,i)=>n.text===old[i].text&&(!n.times.length||!old[i].times.length||n.times.join()===old[i].times.join()));
 }
