@@ -1,3 +1,4 @@
+import {createPavementAuditSession} from '../scripts/pavement-audit-session.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {checkCandidate,readOnlyCandidateFetcher} from '../scripts/check-candidate.mjs';
@@ -75,7 +76,7 @@ test('candidate pavement profile checks direct and alternate evidence separately
   return Response.json(path==='/api/version'?{build}:{retrievedAt:iso(now),stations:[]});
  }};
  const sourceFetch=async u=>{sourceCalls.push(new URL(u).hostname);return new Response('',{status:403})};
- const result=await checkCandidate({worker,sourceFetch,clock:()=>now,profile:'pavement',expectedBuild:build});
+ const result=await checkCandidate({worker,sourceFetch,clock:()=>now,profile:'pavement',expectedBuild:build,pavementSession:createPavementAuditSession(()=>now)});
  assert.equal(result.buildVerified,true);assert.equal(result.total,2);assert.equal(result.matched,0);
  assert.equal(result.status,'candidate-listing-agreement-incomplete');assert.deepEqual(Object.keys(result.results),['pavement','pavementAlternates']);
  assert.ok(appCalls.includes('/api/pavement'));assert.ok(sourceCalls.length>0);
@@ -93,4 +94,11 @@ test('all candidate profile retains five deferred Nevada gates and never reads u
  assert.equal(r.buildVerified,true);assert.ok(r.matched<r.total);
  for(const key of ['nevada','nevadaSigns','nevadaWeather','nevadaDirectRWIS','nevadaPatrol'])assert.equal(r.results[key].status,'comparison-deferred-provider-pause-unverified');
  assert.ok(!requests.includes('/api/nevada-roads'));assert.ok(sources.every(h=>!['www.nvroads.com','prod-nv.ibi511.com'].includes(h)));
+});
+
+test('standalone unbound pavement profile explicitly defers both gates without invoking worker pavement reads',async()=>{
+ const reads=[];
+ const result=await checkCandidate({worker:{fetch:async req=>{reads.push(new URL(req.url).pathname);return Response.json({build})}},sourceFetch:async()=>{throw Error('no upstream reads')},profile:'pavement',expectedBuild:build,clock:()=>now});
+ assert.deepEqual(reads,['/api/version']);assert.equal(result.total,2);assert.equal(result.matched,0);
+ assert.ok(Object.values(result.results).every(r=>r.status==='comparison-deferred-provider-pause-unverified'));
 });
