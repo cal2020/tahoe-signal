@@ -49,7 +49,28 @@ export function palisadesOperating(lift){
 }
 export const liftLabel=l=>l.status==='Unknown'&&l.rawStatus?l.rawStatus:l.qualifiedOpen?'Open · '+l.rawStatus:l.status;
 // What can trigger an alert. New wording for a lift that is still Unknown goes in the history but does not send one.
-const liftFacts=lifts=>JSON.stringify((lifts||[]).map(l=>[l.id,l.status,l.openTime,l.closeTime]));
+const liftFacts=lifts=>JSON.stringify((lifts||[]).map(l=>[l.id,l.status,l.openTime,l.closeTime]).sort((a,b)=>String(a[0]).localeCompare(String(b[0]))));
+// Legacy and detailed operations must obey the same issue identity: a
+// later retrieval is not a new publication. Compare named facts by ID.
+function legacyIssueFacts(lifts){
+ if(!Array.isArray(lifts)||!lifts.length)return null;
+ const rows=lifts.map(l=>[String(l.id),String(l.name||''),l.status==='Unknown'?liftStatus(l.rawStatus):l.status,l.openTime??null,l.closeTime??null]);
+ if(new Set(rows.map(l=>l[0])).size!==rows.length)return null;
+ return JSON.stringify(rows.sort((a,b)=>a[0].localeCompare(b[0])));
+}
+const legacyTerrainFacts=t=>t&&[t.open,t.total].every(Number.isSafeInteger)&&t.open>=0&&t.total>=t.open?[t.open,t.total]:null;
+export function legacyIssueDispute(previous,incoming,previousObserved,incomingObserved){
+ const issued=Date.parse(previous?.issuedAt),next=Date.parse(incoming?.issuedAt),first=Date.parse(previousObserved),last=Date.parse(incomingObserved);
+ if(![issued,next,first,last].every(Number.isFinite)||issued!==next||last<first||issued>first+60000||issued>last+60000)return null;
+ const old=previous.issueDispute;
+ if(old?.state==='same-issue-dispute'&&Date.parse(old.issuedAt)===issued)return old;
+ const a=legacyIssueFacts(previous.lifts),b=legacyIssueFacts(incoming.lifts),ta=legacyTerrainFacts(previous.terrain),tb=legacyTerrainFacts(incoming.terrain);
+ const lifts=!!(a&&b&&a!==b),terrain=!!(ta&&tb&&JSON.stringify(ta)!==JSON.stringify(tb));
+ if(!lifts&&!terrain)return null;
+ return {state:'same-issue-dispute',issuedAt:new Date(issued).toISOString(),priorObservedAt:new Date(first).toISOString(),conflictingObservedAt:new Date(last).toISOString(),lifts,terrain,
+  ...(lifts?{conflictingLifts:incoming.lifts.slice(0,200).map(l=>({id:String(l.id),name:String(l.name||''),status:l.status,rawStatus:l.rawStatus,openTime:l.openTime??null,closeTime:l.closeTime??null}))}:{}),
+  ...(terrain?{conflictingTerrain:{open:tb[0],total:tb[1]}}:{})};
+}
 // Vail publishes top-line counts separately from individual statuses. The page
 // summary has no independent issue time and can use a different inventory.
 export function withVailSummary(report,html){
@@ -331,10 +352,10 @@ export async function recordResortData(env,result,cfg,refreshOlder=null){
   let next=null;try{next=await refreshOlder(r.id)}catch{}
   const l=next?.lift,at=Date.parse(l?.observedAt),issue=Date.parse(l?.issuedAt),checked=l?.check?.checkedAt;
   const exact=next?.id===r.id&&next.source===RESORTS[r.id].liftSource&&l?.ok===true&&l.check?.state==='report-read'&&Array.isArray(l.lifts)&&l.lifts.length>0&&Number.isFinite(at)&&Number.isFinite(issue)&&Date.parse(checked)===at&&at>first&&at-first<=60000&&at<=Date.now()+60000&&at>previousObserved&&issue<=at+60000&&at-issue<=24*3600000;
-  const conflicting=exact&&issue===floor&&(liftFacts(previous.lifts)!==liftFacts(l.lifts)||JSON.stringify(previous.terrain??null)!==JSON.stringify(l.terrain??null));
+  const conflicting=exact&&!!legacyIssueDispute(previous,l,row.observed,l.observedAt);
   const recovered=exact&&issue>=floor&&!conflicting;
   const rollback=resortRollbackReceipt({state:recovered?'recovered':conflicting?'same-issue-dispute':exact&&issue<floor?'still-older':'unverified',firstIssuedAt:r.lift.issuedAt,firstObservedAt:firstAt,previousIssuedAt:previous.issuedAt,checkedAt:operationsClock(checked)||new Date().toISOString(),returnedIssuedAt:exact?l.issuedAt:null,returnedObservedAt:exact?l.observedAt:null});
-  if(!recovered)return {...r,lift:{...r.lift,check:{...r.lift.check,rollback}}};
+  if(!recovered)return {...r,lift:{...r.lift,check:{...r.lift.check,rollback}},...(conflicting?{contradictoryLift:l}:{})};
   // Northstar's notices must belong to the same newly read page as its
   // lifts. Other resorts' independently read mailing-list clocks remain.
   return {...r,lift:{...l,check:{...l.check,rollback}},...(r.id==='northstar'?{observedAt:l.observedAt,relay:next.relay||{ok:false,error:'Official operations feed unavailable'}}:{officialNotice:next.officialNotice||{source:next.source,checkedAt:l.observedAt,state:'page-unverified'}})};
@@ -361,20 +382,27 @@ export async function recordResortData(env,result,cfg,refreshOlder=null){
   const staleLift=r.lift.ok&&(Number.isFinite(storedIssuedAt)&&storedIssuedAt<=observed+300000&&issued<storedIssuedAt||Number.isFinite(Date.parse(old?.observed))&&Date.parse(old.observed)>observed);
   const sharedLift=r.lift.check?.state==='shared-receipt';
   const datedLiftCurrent=Number.isFinite(issued)&&issued<=observed+60000&&observed-issued<=24*3600000;
-  if(r.lift.check){
-   const state=!r.lift.ok?r.lift.check.state:staleLift?'older-response':!datedLiftCurrent?'historical-or-undated':Date.parse(old?.observed)===observed?'reused-receipt':sharedLift?'shared-receipt':'report-read';
-   sourceChecks[r.id]={...r.lift.check,state,issuedAt:r.lift.issuedAt||null,observedAt:r.lift.ok?liftObservedAt:null};
+  const priorDisputed=oldReport?.issueDispute?.state==='same-issue-dispute'&&Date.parse(oldReport.issueDispute.issuedAt)===storedIssuedAt;
+  const candidate=r.contradictoryLift||r.lift,candidateObserved=candidate.observedAt||liftObservedAt;
+  const issueDispute=r.lift.ok&&oldReport?legacyIssueDispute(oldReport,candidate,old?.observed,candidateObserved):null;
+  if(r.lift.check||issueDispute){
+   const state=issueDispute?'same-issue-dispute':!r.lift.ok?r.lift.check.state:staleLift?'older-response':!datedLiftCurrent?'historical-or-undated':Date.parse(old?.observed)===observed?'reused-receipt':sharedLift?'shared-receipt':'report-read';
+   sourceChecks[r.id]={...r.lift.check,state,issuedAt:issueDispute?.issuedAt||r.lift.issuedAt||null,observedAt:r.lift.ok?candidateObserved:null,...(issueDispute?{checkedAt:candidateObserved,issueDispute}:{})};
   }
   const comparable=(state,at)=>state&&Number.isFinite(Date.parse(state.observed))&&Date.parse(at)>Date.parse(state.observed)&&Date.parse(at)-Date.parse(state.observed)<=600000;
-  if(r.lift.ok&&!staleLift&&!sharedLift&&r.relay.ok&&datedLiftCurrent&&Array.isArray(oldReport?.lifts)&&comparable(old,liftObservedAt)&&comparable(relayOld,r.observedAt))compared.add(r.id);
-  if(sharedLift)failed.push(r.id+':lifts'); // direct scheduled check remains unverified
-  if(staleLift||r.lift.ok&&r.lift.observedAt&&Date.parse(old?.observed)===observed){}else if(r.lift.ok){
+  if(r.lift.ok&&!staleLift&&!sharedLift&&!priorDisputed&&!issueDispute&&r.relay.ok&&datedLiftCurrent&&Array.isArray(oldReport?.lifts)&&comparable(old,liftObservedAt)&&comparable(relayOld,r.observedAt))compared.add(r.id);
+  if(sharedLift||issueDispute)failed.push(r.id+':lifts'); // direct scheduled check remains unverified
+  if(issueDispute){
+   // Preserve the original receipt and observation clock. A conflicting
+   // same-issue read cannot be a transition or overwrite the baseline.
+   if(!priorDisputed)statements.push(db.prepare('UPDATE road_state SET report=? WHERE road=? AND report=? AND observed=?').bind(JSON.stringify({...JSON.parse(old.report),issueDispute}),key,old.report,old.observed));
+  }else if(staleLift||r.lift.ok&&r.lift.observedAt&&Date.parse(old?.observed)===observed){}else if(r.lift.ok){
    const snapshot={...r.lift,id:r.id,source:config.liftSource,observedAt:liftObservedAt};delete snapshot.ok;
    const report=JSON.stringify(snapshot),hash=await rsHash(JSON.stringify(r.lift.lifts)),id=crypto.randomUUID();
-   if(old?.hash!==hash&&JSON.stringify(oldReport?.lifts)!==JSON.stringify(r.lift.lifts)){
-    const event={id,road:key,time:liftObservedAt,previous_time:old?.observed||null,old_status:old?.status||null,new_status:'lifts',old_report:oldReport?JSON.stringify(oldReport):old?.report||null,report,source:config.liftSource,kind:old?'lift-change':'lift-baseline',published:r.lift.issuedAt};
+   if(priorDisputed||old?.hash!==hash&&JSON.stringify(oldReport?.lifts)!==JSON.stringify(r.lift.lifts)){
+    const event={id,road:key,time:liftObservedAt,previous_time:old?.observed||null,old_status:old?.status||null,new_status:'lifts',old_report:oldReport?JSON.stringify(oldReport):old?.report||null,report,source:config.liftSource,kind:old&&!priorDisputed?'lift-change':'lift-baseline',published:r.lift.issuedAt};
     statements.push(db.prepare('INSERT INTO road_events(id,road,time,previous_time,old_status,new_status,old_report,report,source,kind,published) VALUES(?,?,?,?,?,?,?,?,?,?,?)').bind(...Object.values(event)));
-    if(old){changes++;const shownChange=!oldReport||liftFacts(oldReport.lifts)!==liftFacts(r.lift.lifts);if(shownChange&&cfg.email_enabled&&resortSubscribed(cfg,r.id,['lifts']))statements.push(db.prepare('INSERT INTO email_outbox(id,event_id,payload,state,created) VALUES(?,?,?,?,?)').bind(id,id,'','queued',liftObservedAt))}
+    if(old&&!priorDisputed){changes++;const shownChange=!oldReport||liftFacts(oldReport.lifts)!==liftFacts(r.lift.lifts);if(shownChange&&cfg.email_enabled&&resortSubscribed(cfg,r.id,['lifts']))statements.push(db.prepare('INSERT INTO email_outbox(id,event_id,payload,state,created) VALUES(?,?,?,?,?)').bind(id,id,'','queued',liftObservedAt))}
    }
    statements.push(db.prepare('INSERT INTO road_state(road,hash,status,report,observed,changed,source) VALUES(?,?,?,?,?,?,?) ON CONFLICT(road) DO UPDATE SET hash=excluded.hash,status=excluded.status,report=excluded.report,observed=excluded.observed,changed=CASE WHEN road_state.hash<>excluded.hash THEN excluded.changed ELSE road_state.changed END,source=excluded.source').bind(key,hash,r.lift.open+'/'+r.lift.total,report,liftObservedAt,liftObservedAt,config.liftSource));
   }else failed.push(r.id+':lifts');
@@ -459,6 +487,6 @@ export async function resortStatus(env){
 
   const displayPost=p=>p?.sourceLabel==='Marc Merlin conditions relay'?{...p,text:relayReportText(p.text)}:p;
   const posts=entries.filter(e=>e.post).map(e=>displayPost(e.post)),category=kind=>{const p=displayPost(entries.find(e=>e.categories.includes(kind)&&(kind!=='access'||resortAccessRelevant(displayPost(e.post)?.text)))?.post);if(!p)return null;const {eventId,observedAt,...original}=p;return original};
-  return {id,name:c.name,liftScope:id==='palisades'?'combined-olympic-alpine':'single-resort',operationsLabel:c.adapter==='mtnfeed'?'OFFICIAL OPERATIONS FEED':c.adapter==='notices'?'OFFICIAL SITE NOTICES':'PUBLIC OPERATIONS RELAY',operationsNote:c.adapter==='notices'?'Northstar sitewide access and parking notices are monitored. No live parking capacity or Northstar Drive status feed is available. Check the official operations channels before arrival.':c.adapter==='mtnfeed'?'Published lot status does not guarantee a space. Empty road reports do not confirm access.':'Public conditions posts may be delayed.',liftSource:c.liftSource,parkingSource:c.parkingSource,lifts:liftReport,liftObservedAt:lift?.observed||null,liftCheck:liftReport?.check||null,liftStale:sharedUnverified||!resortLiftIsCurrent(liftReport?.issuedAt,lift?.observed),operationsSourceCheck:resortOperationsReceipt(id,diagnostics[id]),...(sharedUnverified?{liftRefreshCheck:{state:'shared-receipt-unverified',checkedAt:new Date().toISOString()}}:{}),relay:relay?{source:relay.source||meta?.source,latestPublishedAt:meta?.latestPublishedAt||null,observedAt:relay.observed}:null,posts,latestAccess:category('access'),latestParking:category('parking'),...(meta?.publicPosts?.limited?{postsLimited:true}:{})};
+  return {id,name:c.name,liftScope:id==='palisades'?'combined-olympic-alpine':'single-resort',operationsLabel:c.adapter==='mtnfeed'?'OFFICIAL OPERATIONS FEED':c.adapter==='notices'?'OFFICIAL SITE NOTICES':'PUBLIC OPERATIONS RELAY',operationsNote:c.adapter==='notices'?'Northstar sitewide access and parking notices are monitored. No live parking capacity or Northstar Drive status feed is available. Check the official operations channels before arrival.':c.adapter==='mtnfeed'?'Published lot status does not guarantee a space. Empty road reports do not confirm access.':'Public conditions posts may be delayed.',liftSource:c.liftSource,parkingSource:c.parkingSource,lifts:liftReport,liftObservedAt:lift?.observed||null,liftCheck:liftReport?.check||null,liftStale:!!liftReport?.issueDispute||sharedUnverified||!resortLiftIsCurrent(liftReport?.issuedAt,lift?.observed),operationsSourceCheck:resortOperationsReceipt(id,diagnostics[id]),...(liftReport?.issueDispute?{liftRefreshCheck:{state:'same-issue-dispute',checkedAt:liftReport.issueDispute.conflictingObservedAt,issuedAt:liftReport.issueDispute.issuedAt}}:sharedUnverified?{liftRefreshCheck:{state:'shared-receipt-unverified',checkedAt:new Date().toISOString()}}:{}),relay:relay?{source:relay.source||meta?.source,latestPublishedAt:meta?.latestPublishedAt||null,observedAt:relay.observed}:null,posts,latestAccess:category('access'),latestParking:category('parking'),...(meta?.publicPosts?.limited?{postsLimited:true}:{})};
  }));return {resorts,retrievedAt:new Date().toISOString()};
 }

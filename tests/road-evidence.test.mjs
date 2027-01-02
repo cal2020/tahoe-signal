@@ -239,6 +239,52 @@ test('a known Caltrans fault persists through total outage, older healthy feeds,
  assert.equal(noHistory.madis.rows[0].reason,'Caltrans hardware history unavailable');
  assert.equal(noHistory.backup.rows[0].samples.length,0);
 });
+test('same-clock healthy Caltrans surface contradictions remain disputed across polls, outages, alternate distributors and legacy archives',async()=>{
+ // Two valid-format receipts from the same named station and exact issue.
+ const first=riverton('18:03:04','2'),second=first.replace(/,16,47$/,',40,47');
+ assert.notEqual(first,second);
+ for(const legacy of [false,true]){
+  const db=database(),read=(input,min)=>fetchRoadPavement(fail,rwisRead(input),db,now+min*60000);
+  const station=d=>d.points.find(p=>p.stationId==='CD043');
+  const original=await read(first,0);
+  assert.equal(original.coverage.current,1);
+  assert.deepEqual(station(original).surfaceF,[34.9]);
+  if(legacy)await db.prepare("UPDATE evidence_cache SET payload=json_remove(payload,'$.surface') WHERE cache_key=?").bind('pavement:health:rwis:CD043').run();
+  const disputed=await read(second,1),p=station(disputed);
+  assert.equal(disputed.coverage.current,0);assert.equal(p.reason,'source disagreement');assert.deepEqual(p.conditions,[]);
+  assert.equal(p.hardwareState.status,'fault');assert.equal(p.hardwareState.reason,'source disagreement');
+  assert.deepEqual(p.hardwareState.priorSurface.surfaceF,[34.9]);
+  assert.deepEqual(p.hardwareState.conflictingSurface.surfaceF,[39.2]);
+  assert.equal(p.previous,undefined);assert.equal(disputed.madis.currentTemperatureCount,0);
+  assert.equal(disputed.backup.rows[0].samples.length,0);
+  const persisted=await db.prepare("SELECT payload FROM evidence_cache WHERE cache_key=?").bind('pavement:health:rwis:CD043').first();
+  assert.equal(JSON.parse(persisted.payload).reason,'source disagreement');
+  for(const [input,m] of [[null,2],[first,3],[second,4]]){
+   const again=await read(input,m),row=station(again);
+   assert.equal(again.coverage.current,0);assert.equal(again.madis.currentTemperatureCount,0);
+   assert.deepEqual(row.hardwareState,p.hardwareState);assert.equal(row.previous,undefined);
+  }
+  const app=page({now:new Date(now+60000).toISOString()});await app.settle();
+  app.run('window.tahoePublicCopy=true;window.sample='+JSON.stringify(disputed));
+  await app.run("refreshPavement(async()=>Response.json(window.sample))");
+  const markup=app.elements.get('pavementEvidence').innerHTML;
+  assert.match(markup,/Surface unknown · source disagreement/);
+  assert.match(markup,/Conflicting reports at the same observation time/);
+  assert.match(markup,/34\.9°F surface/);assert.match(markup,/39\.2°F surface/);
+  assert.doesNotMatch(markup,/Last saved surface reading · historical only/);
+  const next=await read(riverton('18:10:00','2'),5);
+  assert.equal(next.coverage.current,1);assert.equal(station(next).hardwareState.status,'healthy');
+ }
+});
+test('concurrent different healthy receipts at the same Caltrans timestamp cannot erase the disputed issue',async()=>{
+ const db=database(),a=riverton('18:03:04','2'),b=a.replace(/,16,47$/,',40,47');
+ await Promise.all([fetchRoadPavement(fail,rwisRead(a),db,now),fetchRoadPavement(fail,rwisRead(b),db,now)]);
+ const after=await fetchRoadPavement(fail,rwisRead(a),db,now+60000);
+ assert.equal(after.coverage.current,0);
+ const h=after.points.find(p=>p.stationId==='CD043').hardwareState;
+ assert.equal(h.reason,'source disagreement');
+ assert.deepEqual([h.priorSurface.surfaceF[0],h.conflictingSurface.surfaceF[0]].sort((a,b)=>a-b),[34.9,39.2]);
+});
 test('a fault is retained even beyond observation expiry until a newer direct healthy report, without promoting old conditions',async()=>{
  const db=database();await fetchRoadPavement(fail,rwisRead(riverton()),db,now);
  const late=now+86400000;
@@ -383,6 +429,68 @@ test('rapid Nevada revisions survive a rollback, missing listing and conflicting
  const fresh=await get([{...dry,lastUpdated:'12/28/26, 6:10 PM'}],6);
  assert.equal(fresh.counts.current,1);assert.equal(fresh.segments[0].status,'Dry');
 });
+test('Nevada 511 same-issue incident closure contradictions survive successive polls and missing lists without a false reopening',async t=>{
+ let clock=now;t.mock.method(Date,'now',()=>clock);
+ const full={...crash,lastUpdated:'12/28/26, 6:02 PM',isFullClosure:true,laneDescription:'All lanes blocked',description:'Road closed. All lanes blocked.'};
+ const reopened={...full,isFullClosure:false,laneDescription:'All lanes open',description:'Road reopened. All lanes open.'};
+ const db=database(),read=async(rows,min)=>{clock=now+min*60000;return fetchNVEvidence(mock([road],rows),db,clock)};
+ const group=d=>d.groups.find(g=>g.route==='I-580'),snapshot=d=>roadSnapshot([],{},{},d).roads.find(r=>r.id==='nv:I-580');
+ const first=await read([full],0),prior=snapshot(first);
+ assert.equal(prior.status,'closure');assert.equal(first.coverage.incidents.current,1);
+ const disputed=await read([reopened],1),row=group(disputed).incidents[0];
+ assert.equal(row.stale,true);assert.equal(disputed.coverage.incidents.current,0);
+ assert.equal(row.issueConflict.observedAt,'2026-12-29T02:02:00.000Z');
+ assert.equal(row.issueConflict.prior.fullClosure,true);assert.equal(row.issueConflict.conflicting.fullClosure,false);
+ assert.equal(row.issueConflict.conflicting.description,reopened.description);
+ const result=snapshot(disputed);
+ assert.equal(result.status,'advisory');assert.equal(result.evidence.incidentCovered,false);
+ assert.deepEqual(result.evidence.disputedIncidentIds,[row.id]);assert.deepEqual(result.evidence.incidentIds,[]);
+ assert.match(result.report,/Possible full blockage · North · S Virginia St · 511 incident issue disputed or rolled back · verify passage/);
+ assert.ok(missingRestrictions(prior,result).some(l=>l.startsWith('NV 511 #346000')));
+ const app=page({now:new Date(clock).toISOString()});await app.settle();
+ app.run('supplementalState.nevada={data:'+JSON.stringify(disputed)+'};renderRoads()');
+ assert.match(app.run("tripRoadGate(['I-580'],'rose')"),/Passage unverified on I-580 NV.*Possible full blockage/);
+ assert.equal(app.run("tripPassageBlocked(tripRoadGate(['I-580'],'rose'))"),true);
+ const html=app.elements.get('nevadaRoads').innerHTML;
+ assert.match(html,/Conflicting reports at the same publisher update/);
+ assert.match(html,/Earlier report:.*All lanes blocked/);
+ assert.match(html,/Contradictory report:.*All lanes open/);
+ const absent=await read([],2),retained=group(absent).previousIncidents[0];
+ assert.deepEqual(retained.issueConflict,row.issueConflict);
+ assert.match(snapshot(absent).report,/Possible full blockage/);
+ const repeat=await read([full],3);
+ assert.deepEqual(group(repeat).incidents[0].issueConflict,row.issueConflict);
+ assert.equal(repeat.coverage.incidents.current,0);
+ const later=await read([{...reopened,lastUpdated:'12/28/26, 6:09 PM'}],4);
+ assert.equal(later.coverage.incidents.current,1);assert.equal(snapshot(later).evidence.incidentCovered,true);
+ assert.equal(group(later).incidents[0].issueConflict,undefined);
+ assert.doesNotMatch(snapshot(later).report,/Possible full blockage/);
+});
+test('Nevada 511 incident clock rollback retains latest source facts without inventing a new active closure; browser fallback remembers conflicts',async t=>{
+ let clock=now;t.mock.method(Date,'now',()=>clock);
+ const full={...crash,lastUpdated:'12/28/26, 6:02 PM',isFullClosure:true,laneDescription:'All lanes blocked',description:'Road closed. All lanes blocked.'};
+ const older={...full,lastUpdated:'12/28/26, 5:59 PM',isFullClosure:false,laneDescription:'All lanes open',description:'Road reopened. All lanes open.'};
+ const db=database(),group=d=>d.groups.find(g=>g.route==='I-580');
+ const first=await fetchNVEvidence(mock([road],[full]),db,clock);
+ clock+=60000;
+ const rolled=await fetchNVEvidence(mock([road],[older]),db,clock),row=group(rolled).incidents[0];
+ assert.equal(row.stale,true);assert.equal(row.observedAt,'2026-12-29T02:02:00.000Z');assert.equal(row.issueRollback.returnedAt,'2026-12-29T01:59:00.000Z');
+ assert.equal(rolled.coverage.incidents.current,0);
+ assert.match(roadSnapshot([],{},{},rolled).roads.find(r=>r.id==='nv:I-580').report,/Possible full blockage/);
+ clock+=60000;
+ const recovered=await fetchNVEvidence(mock([road],[full]),db,clock);
+ assert.equal(recovered.coverage.incidents.current,1);assert.equal(group(recovered).incidents[0].issueRollback,undefined);
+ const same={...older,lastUpdated:full.lastUpdated};
+ const noArchive=await fetchNVEvidence(mock([road],[same]),null,clock);
+ assert.equal(group(noArchive).incidents[0].issueConflict,undefined);
+ const app=page({now:new Date(clock).toISOString()});await app.settle();
+ app.run('window.next='+JSON.stringify(noArchive)+';window.prior='+JSON.stringify(first)+';retainNvEventContext(window.next,window.prior);supplementalState.nevada={data:window.next}');
+ assert.equal(app.run("window.next.groups.find(g=>g.route==='I-580').incidents[0].stale"),true);
+ assert.match(app.run("tripRoadGate(['I-580'],'rose')"),/Passage unverified.*Possible full blockage/);
+ // A future source publication is not a current incident, even if <=5m ahead.
+ assert.equal(parseNVEvents([{...full,lastUpdated:'12/28/26, 6:08 PM'}],now)[0].stale,true);
+});
+
 test('a listed wind advisory cannot hide a separate historical chain restriction',async()=>{
  const p=page({now:new Date(now).toISOString()});await p.settle();
  const g={segments:[{status:'High winds',sourceStale:false,stale:true,observedAt:new Date(now-3600000).toISOString()},{status:'Chains required',sourceStale:true,stale:true,observedAt:new Date(now-7200000).toISOString()}]};
@@ -1083,6 +1191,40 @@ test('Nevada public listing access denial pauses both same-provider hosts and ke
   const html=p.run('nvEvidenceMarkup('+JSON.stringify(g)+',false)');
   assert.match(html,status===429?/Nevada 511 rate-limited this check \(HTTP 429\)/:/Nevada 511 denied this check/);
   assert.match(html,/Unverified conditions remain unknown/);
+ }
+});
+test('Nevada 511 map markers honor the same public access pause without withholding independent traffic listings',async()=>{
+ const {createNVPublicCooldown}=await import('../worker/road-evidence.js');
+ for(const denialAt of ['RoadConditions','map']){
+  const calls=[],cooldown=createNVPublicCooldown(()=>now,1),feed=mock([road],[crash],[wx]);
+  let denied=false;
+  const data=await fetchNVEvidence(async url=>{
+   const u=new URL(url);
+   if(u.hostname==='api.weather.gov')return {features:[]};
+   const path=u.pathname;
+   assert.equal(denied,false,'no public request may start after the provider refuses access');
+   calls.push(path);
+   if(denialAt==='RoadConditions'&&path.endsWith('/RoadConditions')&&calls.some(x=>x.endsWith('/traffic'))||denialAt==='map'&&path.includes('/map/mapIcons/')){
+    denied=true;throw Error('Source returned 429');
+   }
+   return feed(url);
+  },null,now,null,null,cooldown);
+  // Road listings start in parallel first; arrange the denial at a later
+  // list read so that the independent already returned traffic is retained.
+  assert.equal(denied,true);
+  assert.equal(data.coverage.incidents.current,1);
+  assert.equal(data.coverage.publicLists.accessBlocked.httpStatus,429);
+  const markers=data.coverage.incidents.publicMarkers;
+  if(denialAt==='RoadConditions'){
+   assert.equal(markers.requested,0);
+   assert.equal(markers.layers[0].state,'provider-suppressed');
+  }else{
+   assert.equal(markers.requested,1);
+   assert.equal(markers.layers[0].state,'source-unavailable');
+   assert.equal(data.coverage.publicLists.accessBlocked.name,'MapMarkers');
+  }
+  assert.equal(data.groups.find(g=>g.route==='I-580').incidents[0].publicMarkerStatus,'unavailable');
+  assert.ok(data.coverage.publicLists.checks.some(c=>c.state==='provider-suppressed'));
  }
 });
 test('denial during Nevada pagination does not publish a partial list or retry through the mirror',async()=>{

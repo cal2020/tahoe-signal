@@ -4,7 +4,7 @@ import {avalancheScopeConflict} from './nws-alert-scope.js';
 // Independent evidence layers. A weather station, traffic event or receipt time
 // must never fill in a missing road restriction or pavement observation.
 import {parseNevadaRoads,nevadaObservation,parsePavement} from './observations.js';
-import {nvSegmentCurrentAt} from './road-policy.js';
+import {nvSegmentCurrentAt,reconcileNVTrafficIssue} from './road-policy.js';
 const nvRoadSite='https://www.nvroads.com/roadconditions';
 const nvEventSite='https://www.nvroads.com/list/events/traffic';
 const nvWeatherSite='https://www.nvroads.com/list/weatherstations';
@@ -158,7 +158,25 @@ function nvPublicListGuard(clock=Date.now,cooldown=null){
    return {rows:null,check};
   }
  }
- return {list,checks,blocked:receipt};
+ // The map marker route is the same public provider, not an independent
+ // alternate lane-status source. Respect an existing refusal and share its
+ // concurrency budget; any new refusal also stops later list/map requests.
+ async function map(fetchJSON,url,layer){
+  return run(async()=>{
+   const denied=receipt();if(denied)return {state:'provider-suppressed',requested:false,checkedAt:stamp(),blockedHttpStatus:denied.httpStatus};
+   const requestedAt=stamp();
+   try{const raw=await fetchJSON(url);return {state:'read',requested:true,requestedAt,checkedAt:stamp(),raw}}
+   catch(error){
+    const failure=sourceTransportFailure(error);
+    if([401,403,429,451].includes(failure.httpStatus)){
+     const denied={httpStatus:failure.httpStatus,host:'www.nvroads.com',name:'MapMarkers',query:layer,checkedAt:stamp()};
+     if(cooldown)accessBlocked=cooldown.deny(denied,error?.retryAfter);else if(!accessBlocked)accessBlocked=denied;
+    }
+    return {state:'source-unavailable',requested:true,requestedAt,checkedAt:stamp(),...failure};
+   }
+  });
+ }
+ return {list,map,checks,blocked:receipt,clock};
 }
 function evidenceSegments(route,rows,now){
  const byId=new Map();
@@ -236,7 +254,7 @@ export function parseNVEvents(rows,now=Date.now()){
   // additional inactive interval. Any other recurrence is unverified.
   const recurrence=evidenceText(row.recurrenceDescription);
   const allDay=/^Mon, Tue, Wed, Thu, Fri, Sat, Sun:\s*Active all day$/i.test(recurrence);
-  const stale=!!row.stale||!evidenceValid(observedAt,now)||!!row.startDate&&!starts||!!row.endDate&&!ends||!!recurrence&&!allDay;
+  const stale=!!row.stale||!evidenceValid(observedAt,now)||Date.parse(observedAt)>now||!!row.startDate&&!starts||!!row.endDate&&!ends||!!recurrence&&!allDay;
   const lat=Number(row.latitude??row.lat),lon=Number(row.longitude??row.lon);
   const point=Number.isFinite(lat)&&Number.isFinite(lon)&&lat>=38.3&&lat<=39.7&&lon>=-120.2&&lon<=-119.5?{lat,lon}:{};
   result.push({id,route,...point,roadway:evidenceText(row.roadwayName),direction:evidenceText(row.direction)||'Unknown',location,
@@ -279,7 +297,16 @@ async function previousEvidence(db,key,values,now){
   const stored=await db.prepare('SELECT payload, observed FROM evidence_cache WHERE cache_key=?').bind(key).first();
   prior=(stored?JSON.parse(stored.payload):[]).filter(p=>p&&typeof p.key==='string'&&evidenceValid(p.observedAt,now,7*1440));
   const best=new Map(prior.map(p=>[p.key,p]));let newer=false,changedListing=false;
-  for(const p of values)if(evidenceValid(p.observedAt,now)&&(!best.has(p.key)||Date.parse(best.get(p.key).observedAt)<Date.parse(p.observedAt))){
+  for(let p of values)if(evidenceValid(p.observedAt,now)&&(!best.has(p.key)||Date.parse(best.get(p.key).observedAt)<Date.parse(p.observedAt)||key==='nv:traffic'&&best.get(p.key).observedAt===p.observedAt)){
+   if(key==='nv:traffic'){
+    const old=best.get(p.key);
+    if(Date.parse(p.observedAt)>now)continue;
+    if(old?.observedAt===p.observedAt){
+     const reconciled=reconcileNVTrafficIssue(old,p,now);
+     if(!reconciled.issueConflict||old.issueConflict)continue;
+     p={...reconciled,key:p.key};
+    }else if(p.stale)continue;
+   }
    if(key==='nv:inventory'){
     const old=best.get(p.key)?.listed,row=p.listed;
     const a=Date.parse(old?.observedAt),b=Date.parse(row.observedAt);
@@ -334,34 +361,65 @@ function stationIdentity(p,roster){
  // A blank, expired or older publication cannot undo a known fault. Store only
  // the bounded roster, with the source observation time, not retrieval time.
 const hardwarePrefix='pavement:health:';
+const surfaceReceipt=p=>({conditions:[...new Set(p.conditions||[])].sort(),surfaceF:[...new Set(p.surfaceF||[])].sort((a,b)=>a-b)});
 const healthCandidate=(p,now)=>{
  if(!p||p.stale||!evidenceValid(p.observedAt,now)||Date.parse(p.observedAt)>now)return null;
  const status=['sensor error','source disagreement'].includes(p.reason)?'fault':!p.unavailable&&p.conditions?.length?'healthy':null;
- return status?{status,observedAt:p.observedAt,source:p.source,reason:p.reason||'valid surface sensor report'}:null;
+ return status?{status,observedAt:p.observedAt,source:p.source,reason:p.reason||'valid surface sensor report',...(status==='healthy'?{surface:surfaceReceipt(p)}:{})}:null;
 };
-const preferHealth=(old,next)=>!old||Date.parse(next.observedAt)>Date.parse(old.observedAt)||next.observedAt===old.observedAt&&next.status==='fault'&&old.status!=='fault';
+// Two apparently healthy readings at the same instrument clock can still
+// contradict each other. A later poll is not a new observation; keep both
+// surface receipts and make the issue sticky until a newer healthy issue.
+function reconcileHealth(old,next){
+ if(!old||Date.parse(next.observedAt)>Date.parse(old.observedAt))return next;
+ if(next.observedAt!==old.observedAt||old.status==='fault')return old;
+ if(next.status==='fault')return next;
+ if(!old.surface&&next.surface)return next;
+ if(old.surface&&next.surface&&JSON.stringify(old.surface)!==JSON.stringify(next.surface)){
+  return {status:'fault',observedAt:old.observedAt,source:next.source,reason:'source disagreement',priorSurface:{source:old.source,...old.surface},conflictingSurface:{source:next.source,...next.surface}};
+ }
+ return old;
+}
 async function pavementHardwareHistory(db,points,now,roster){
  const values=new Map(),allowed=new Set(roster.map(r=>r.key)),candidates=new Map();
  for(const p of points)if(allowed.has(p.key)){
-  const next=healthCandidate(p,now);if(next&&preferHealth(candidates.get(p.key),next))candidates.set(p.key,next);
+  const next=healthCandidate(p,now);if(next)candidates.set(p.key,reconcileHealth(candidates.get(p.key),next));
  }
- const merge=(key,next)=>{if(allowed.has(key)&&next&&['fault','healthy'].includes(next.status)&&Number.isFinite(Date.parse(next.observedAt))&&Date.parse(next.observedAt)<=now&&preferHealth(values.get(key),next))values.set(key,next)};
+ const merge=(key,next)=>{if(allowed.has(key)&&next&&['fault','healthy'].includes(next.status)&&Number.isFinite(Date.parse(next.observedAt))&&Date.parse(next.observedAt)<=now)values.set(key,reconcileHealth(values.get(key),next))};
  const read=async()=>{
-  const rows=await db.prepare('SELECT cache_key,payload,observed FROM evidence_cache WHERE cache_key>=? AND cache_key<?').bind(hardwarePrefix,'pavement:health;').all();
+  const rows=await db.prepare("SELECT cache_key,payload,observed FROM evidence_cache WHERE (cache_key>=? AND cache_key<?) OR cache_key='pavement:stations'").bind(hardwarePrefix,'pavement:health;').all();
   if(!Array.isArray(rows?.results))throw Error('No hardware history');
   for(const r of rows.results){
-   const next=JSON.parse(r.payload);if(next?.observedAt===r.observed)merge(r.cache_key.slice(hardwarePrefix.length),next);
+   const next=JSON.parse(r.payload);
+   // Older releases archived the surface facts separately from health.
+   // Recover them only from the exact stored station observation.
+   if(r.cache_key==='pavement:stations'){
+    if(!Array.isArray(next))throw Error('Invalid pavement station history');
+    for(const p of next){const h=healthCandidate(p,now);if(h?.status==='healthy')merge(p.key,h)}
+   }else if(next?.observedAt===r.observed)merge(r.cache_key.slice(hardwarePrefix.length),next);
   }
  };
  let available=false;
  if(db&&allowed.size)try{
   await read();
-  const changes=[...candidates].filter(([key,next])=>preferHealth(values.get(key),next));
+  const changes=[...candidates].map(([key,next])=>[key,reconcileHealth(values.get(key),next)]).filter(([key,next])=>next!==values.get(key));
   if(changes.length){
    const writes=changes.map(([key,next])=>db.prepare(`INSERT INTO evidence_cache(cache_key,payload,observed) VALUES(?,?,?)
-    ON CONFLICT(cache_key) DO UPDATE SET payload=excluded.payload,observed=excluded.observed
+    ON CONFLICT(cache_key) DO UPDATE SET payload=CASE
+     WHEN evidence_cache.observed=excluded.observed
+      AND json_extract(evidence_cache.payload,'$.status')='healthy' AND json_extract(excluded.payload,'$.status')='healthy'
+      AND json_extract(evidence_cache.payload,'$.surface') IS NOT NULL
+      AND json_extract(evidence_cache.payload,'$.surface')!=json_extract(excluded.payload,'$.surface')
+     THEN json_object('status','fault','observedAt',excluded.observed,'source',json_extract(excluded.payload,'$.source'),'reason','source disagreement',
+      'priorSurface',json_set(json_extract(evidence_cache.payload,'$.surface'),'$.source',json_extract(evidence_cache.payload,'$.source')),
+      'conflictingSurface',json_set(json_extract(excluded.payload,'$.surface'),'$.source',json_extract(excluded.payload,'$.source')))
+     ELSE excluded.payload END,observed=excluded.observed
     WHERE evidence_cache.observed<excluded.observed OR
-    (evidence_cache.observed=excluded.observed AND json_extract(excluded.payload,'$.status')='fault' AND json_extract(evidence_cache.payload,'$.status')!='fault')`)
+    (evidence_cache.observed=excluded.observed AND json_extract(evidence_cache.payload,'$.status')='healthy' AND (
+     json_extract(excluded.payload,'$.status')='fault' OR
+     (json_extract(excluded.payload,'$.status')='healthy' AND json_extract(excluded.payload,'$.surface') IS NOT NULL AND
+      (json_extract(evidence_cache.payload,'$.surface') IS NULL OR json_extract(evidence_cache.payload,'$.surface')!=json_extract(excluded.payload,'$.surface')))
+    ))`)
     .bind(hardwarePrefix+key,JSON.stringify(next),next.observedAt));
    if(db.batch)await db.batch(writes);else for(const w of writes)await w.run();
    await read();
@@ -381,7 +439,7 @@ function applyPavementHardwareHistory(points,history,now,roster){
   // direct hardware evidence. Never label a remembered fault as a new sample.
   p.hardwareContinuityUnknown=!history.available&&!direct;
   if(!p.serviceState&&known?.status==='fault'&&(!direct||direct.status!=='fault'||known.observedAt!==direct.observedAt)){
-   p.conditions=[];p.surfaceF=[];p.unavailable=true;p.reason='last known Caltrans hardware fault or disagreement';
+   p.conditions=[];p.surfaceF=[];p.unavailable=true;p.reason=known.reason==='source disagreement'&&known.observedAt===p.observedAt?'source disagreement':'last known Caltrans hardware fault or disagreement';
   }
  }
 }
@@ -575,17 +633,24 @@ function locateNVEvents(incidents,traffic,events){
 // ID and layer must agree; the map does not publish an observation clock.
 // A marker never creates or refreshes an incident or asserts its extent.
 const nvPublicLayers=['Incidents','Closures','Construction','SpecialEvents'];
-export async function locateNVPublicMarkers(incidents,traffic,fetchJSON,clock=()=>Date.now()){
+export async function locateNVPublicMarkers(incidents,traffic,fetchJSON,clock=()=>Date.now(),guard=null){
  const candidates=incidents.filter(i=>nvPublicLayers.some(layer=>i.source==='https://www.nvroads.com/map#'+layer+'-'+i.id));
  const report={source:'https://www.nvroads.com/map',scope:'Same-provider public map marker; not incident observation time or closure extent',requested:0,matched:0,unmatched:0,conflicts:0,layers:[]};
  const unique=new Map();for(const r of traffic||[]){const id=String(r.DT_RowId??r.id),key=r.layerName+':'+id;unique.set(key,unique.has(key)?null:r)}
  await Promise.all(nvPublicLayers.map(async layer=>{
   const layerCandidates=candidates.filter(i=>i.source==='https://www.nvroads.com/map#'+layer+'-'+i.id);
   if(!layerCandidates.length)return;
-  const source='https://www.nvroads.com/map/mapIcons/'+layer;report.requested++;const receipt={layer,source,checkedAt:null,status:'unavailable',listed:null,matched:0};
+  const source='https://www.nvroads.com/map/mapIcons/'+layer;const receipt={layer,source,checkedAt:null,status:'unavailable',listed:null,matched:0};
   const mark=(i,status)=>{i.publicMarkerStatus=status;if(status==='conflict'){report.conflicts++;delete i.lat;delete i.lon;delete i.pointSource;delete i.pointRetrievedAt}else if(status!=='matched')report.unmatched++};
   try{
-   const raw=await fetchJSON(source);receipt.checkedAt=new Date(clock()).toISOString();
+   let raw;
+   if(guard){
+    const result=await guard.map(fetchJSON,source,layer);
+    if(result.requested)report.requested++;
+    const {raw:body,...check}=result;Object.assign(receipt,check);
+    if(result.state!=='read'){for(const i of layerCandidates)mark(i,'unavailable');report.layers.push(receipt);return}
+    raw=body;
+   }else{report.requested++;raw=await fetchJSON(source);receipt.checkedAt=new Date(clock()).toISOString();}
    if(!Array.isArray(raw?.item2)||raw.item2.length>5000)throw Error('Invalid public map inventory');
    const byId=new Map();for(const r of raw.item2){if(typeof r?.itemId!=='string'||!/^\d+$/.test(r.itemId))throw Error('Invalid marker ID');byId.set(r.itemId,byId.has(r.itemId)?null:r)}
    receipt.status='listed';receipt.listed=raw.item2.length;
@@ -843,9 +908,16 @@ export async function fetchNVEvidence(fetchJSON,db=null,now=Date.now(),developer
   firstWeather===null?get('WeatherStations',true):Promise.resolve(firstWeather),
   mirrorNeeded?get('RoadConditions',true):Promise.resolve(null)
  ]);
- const incidents=parseNVEvents(traffic||[],now),stations=parseNVWeather(weather||[],now);
- const matchedPoints=locateNVEvents(incidents,traffic,events);
- const publicMarkersPending=locateNVPublicMarkers(incidents,traffic,fetchJSON);
+ let incidents=parseNVEvents(traffic||[],now);
+ const stations=parseNVWeather(weather||[],now);
+ // Compare the exact publisher issue before attaching current point evidence.
+ // The bounded history keeps a conflict sticky; older clocks cannot replace it.
+ const trafficHistory=await previousEvidence(db,'nv:traffic',incidents.map(i=>({...i,key:i.route+':'+i.id})),now);
+ const lastIncident=new Map(trafficHistory.prior.map(i=>[i.key,i]));
+ incidents=incidents.map(i=>reconcileNVTrafficIssue(lastIncident.get(i.route+':'+i.id),i,now));
+ const usableForMarkers=incidents.filter(i=>!i.issueConflict&&!i.issueRollback);
+ const matchedPoints=locateNVEvents(usableForMarkers,traffic,events);
+ const publicMarkersPending=locateNVPublicMarkers(usableForMarkers,traffic,fetchJSON,guard.clock||Date.now,guard);
  const retrievedAt=new Date(now).toISOString();
  const groupFor=async route=>{
   let segments=[],retrievalMode='regional list';
@@ -961,8 +1033,6 @@ export async function fetchNVEvidence(fetchJSON,db=null,now=Date.now(),developer
  // A current or upcoming source-dated event may create a historical reference.
  // Missing/failed lists cannot prove clearance. Prior events never enter the
  // current list or trigger a fresh closure, including after a successful empty list.
- const currentEvents=incidents.filter(i=>!i.stale).map(i=>({...i,key:i.route+':'+i.id}));
- const trafficHistory=await previousEvidence(db,'nv:traffic',currentEvents,now);
  for(const g of allGroups){
   const listed=new Set(g.incidents.map(i=>i.id));
   g.previousIncidents=trafficHistory.prior.filter(i=>i.route===g.route&&!listed.has(i.id)&&evidenceValid(i.observedAt,now,1440)).map(i=>({...i,stale:true,prior:true}));
@@ -1215,7 +1285,7 @@ export async function fetchRoadPavement(fetchJSON,fetchText,db=null,now=Date.now
   if(p&&!p.unavailable&&Date.parse(old.observedAt)>Date.parse(p.observedAt)){
    p.stale=true;p.unavailable=true;p.conditions=[];p.surfaceF=[];p.airF=null;p.precipitation=null;p.reason='superseded observation';
   }
-  if(p?.unavailable&&!(p.reason==='source disagreement'&&old.observedAt===p.observedAt))p.previous=old;
+  if(p?.unavailable&&!(p.reason==='source disagreement'&&old.observedAt===p.observedAt)&&!(p.hardwareState?.reason==='source disagreement'&&p.hardwareState.observedAt===old.observedAt))p.previous=old;
   else if(!p)points.push({...old,conditions:[],airF:null,precipitation:null,surfaceF:[],observedAt:null,reason:'station missing',unavailable:true,stale:true,previous:old});
  }
  const usable=points.filter(p=>!p.unavailable&&!p.stale);

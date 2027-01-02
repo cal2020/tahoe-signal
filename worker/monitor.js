@@ -156,7 +156,7 @@ export async function runMonitor(env,fetchRoads,fetchResorts=null,refreshOlder=n
   changes+=resortSummary.changes;
   const approach88=compareApproach88(result.coverage?.approach88,previous);
   if(approach88)result.coverage.approach88=approach88;
-  const resortUnverified=Object.values(resortSummary.sourceChecks||{}).some(c=>['older-response','historical-or-undated','reused-receipt','shared-receipt'].includes(c.state));
+  const resortUnverified=Object.values(resortSummary.sourceChecks||{}).some(c=>['older-response','historical-or-undated','reused-receipt','shared-receipt','same-issue-dispute'].includes(c.state));
   const partial=failed.length||result.incomplete?.length||resortSummary.failed.length||resortUnverified||approach88Missing||!!(approach88&&(!approach88.restrictionsVerified||!approach88.incidentsVerified));
   await queueSubscriberEvents(env,cfg);
   const mail=await flushOutbox(env);
@@ -381,7 +381,7 @@ async function recentMonitorChanges(db){
   for(const id of Object.keys(RESORTS)){
    const operations=resortOperationsReceipt(id,d?.resorts?.operationsSourceChecks?.[id]);if(operations)resortOperationsChecks[id]=operations;
    const c=d?.resorts?.sourceChecks?.[id];
-   if(!c||!['report-read','source-unavailable','report-invalid','configuration-unavailable','configuration-invalid','older-response','historical-or-undated','reused-receipt','shared-receipt'].includes(c.state))continue;
+   if(!c||!['report-read','source-unavailable','report-invalid','configuration-unavailable','configuration-invalid','older-response','historical-or-undated','reused-receipt','shared-receipt','same-issue-dispute'].includes(c.state))continue;
    const timestamp=v=>Number.isFinite(Date.parse(v))?new Date(Date.parse(v)).toISOString():null;
    resortSourceChecks[id]={state:c.state,checkedAt:timestamp(c.checkedAt),issuedAt:timestamp(c.issuedAt),observedAt:timestamp(c.observedAt),...(['http-status','timeout','aborted','network-error'].includes(c.transportFailure)?{transportFailure:c.transportFailure}:{}),...(Number.isInteger(c.httpStatus)&&c.httpStatus>=400&&c.httpStatus<=599?{httpStatus:c.httpStatus}:{}),...(c.retry?.attempts===2&&[502,503,504,520].includes(c.retry.initialHttpStatus)&&typeof c.retry.recovered==="boolean"?{retry:{attempts:2,initialHttpStatus:c.retry.initialHttpStatus,recovered:c.retry.recovered}}:{})};
    const responseCache=resortCacheReceipt(c.responseCache);if(responseCache)resortSourceChecks[id].responseCache=responseCache;

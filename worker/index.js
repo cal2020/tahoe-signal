@@ -30,7 +30,7 @@ import {fetchSnowReports} from './snow.js';
 import {bulletinPublishedAt,pacificStamp,archivedValleyNotice,scopedRoadReport,scopedReturnReport} from './road-scope.js';
 import {flagBulletinClocks} from './road-policy.js';
 import {emailAccessAPI} from './email-access.js';
-import {fetchResortData,RESORTS,resortLiftIsCurrent,resortOperationsReceipt,refreshLegacyVailOperation} from './resorts.js';
+import {fetchResortData,RESORTS,resortLiftIsCurrent,resortOperationsReceipt,refreshLegacyVailOperation,legacyIssueDispute} from './resorts.js';
 import {facebookOperations,captureFacebookOperations} from './facebook-operations.js';
 import {mergeOperatingNotices,fetchLiftTerrain,fetchVailOperation,fetchPalOperations,fetchOperationsNews} from './lift-terrain.js';
 import {emailSessionCookie,emailSessionFromCookie,emailAlertsMode} from './subscriptions.js';
@@ -243,7 +243,7 @@ async function liveResortFallback(db=null){
  })})).then(result=>{entry.expires=Math.min(Date.now()+(result.resorts.every(r=>r.lifts&&!r.liftStale)?60000:2000),...result.resorts.filter(r=>r.lifts&&!r.liftStale).map(r=>Date.parse(r.liftObservedAt)+600000));return result}).catch(error=>{if(fallbackResortRead===entry)fallbackResortRead=null;throw error});fallbackResortRead=entry;return entry.promise;
 }
 async function currentResortReports(snapshot,db=null){
- const now=Date.now(),stale=r=>!r?.lifts||r.liftStale||!resortLiftIsCurrent(r.lifts?.issuedAt,r.liftObservedAt||r.lifts?.observedAt,now);
+ const now=Date.now(),stale=r=>!r?.lifts||r.liftStale||!!r.lifts.issueDispute||!resortLiftIsCurrent(r.lifts?.issuedAt,r.liftObservedAt||r.lifts?.observedAt,now);
  if(!Array.isArray(snapshot.resorts))return liveResortFallback(db);
  const archived=Object.keys(RESORTS).map(id=>snapshot.resorts.find(r=>r?.id===id)||{id,name:RESORTS[id].name,liftScope:id==='palisades'?'combined-olympic-alpine':'single-resort',liftSource:RESORTS[id].liftSource,parkingSource:RESORTS[id].parkingSource,lifts:null,liftObservedAt:null,liftStale:true,posts:[],latestAccess:null,latestParking:null,archiveMissing:true});
  if(!archived.some(stale))return snapshot;
@@ -257,7 +257,10 @@ async function currentResortReports(snapshot,db=null){
    // When a refresh was needed for one area, its other genuinely newer
    // reports may repair the same response. Preserve existing operation history.
    if(previous.archiveMissing&&fresh)return {...fresh,archiveMissing:true,liveSourceFallback:true};
-   if((stale(previous)||newer)&&fresh?.lifts&&!fresh.liftStale&&resortLiftIsCurrent(fresh.lifts.issuedAt,fresh.liftObservedAt,now)&&!older)return {...previous,lifts:fresh.lifts,liftObservedAt:fresh.liftObservedAt,liftStale:false,liftCheck:fresh.liftCheck,liveSourceFallback:true};
+   const conflict=fresh?.lifts?legacyIssueDispute(previous.lifts,fresh.lifts,previous.liftObservedAt||previous.lifts?.observedAt,fresh.liftObservedAt):null;
+   if(conflict)return {...previous,lifts:{...previous.lifts,issueDispute:conflict},liftStale:true,liftRefreshCheck:{state:'same-issue-dispute',issuedAt:conflict.issuedAt,checkedAt:conflict.conflictingObservedAt}};
+   if(previous.lifts?.issueDispute&&!newer)return previous;
+   if((stale(previous)||newer)&&fresh?.lifts&&!fresh.liftStale&&resortLiftIsCurrent(fresh.lifts.issuedAt,fresh.liftObservedAt,now)&&!older)return {...previous,lifts:fresh.lifts,liftObservedAt:fresh.liftObservedAt,liftStale:false,liftCheck:fresh.liftCheck,liftRefreshCheck:null,liveSourceFallback:true};
    if(stale(previous)&&fresh?.liftCheck)return {...previous,liftRefreshCheck:older?{...fresh.liftCheck,state:'older-response',issuedAt:fresh.lifts.issuedAt}:fresh.liftCheck};
    return previous;
   })};

@@ -65,3 +65,21 @@ test('old archive publication is explicitly stale despite recent retrieval and f
  try{const d=await (await worker.fetch(new Request('https://site.test/api/monitor/resorts'),env)).json();assert.equal(d.resorts[0].liftStale,true);assert.equal(d.resorts[0].lifts.issuedAt,issued)}
  finally{globalThis.fetch=original}
 });
+
+test('a direct same-issue refresh cannot requalify a known disputed archive; only a newer publication can recover',async()=>{
+ const issued=nowStamp(3*60000),observed=nowStamp(2*60000);
+ const fixture=await import('../worker/resorts.js'),prior=fixture.parseLiftFeed(vail('heavenly',issued),'heavenly');
+ const dispute={state:'same-issue-dispute',issuedAt:issued,priorObservedAt:observed,conflictingObservedAt:nowStamp(60000),lifts:true,terrain:false};
+ for(const update of [false,true]){
+  const worker=(await import('../dist/server/index.js?disputed-legacy-'+update)).default;
+  globalThis.fetch=async input=>{
+   const u=new URL(input);
+   if(u.hostname==='backend.test')return Response.json({available:true,resorts:[{id:'heavenly',name:'Heavenly',lifts:{...prior,issueDispute:dispute},liftObservedAt:observed,liftStale:true,posts:[]}]});
+   if(u.hostname.endsWith('skiheavenly.com'))return new Response(vail('heavenly',update?nowStamp(1000):issued));
+   throw Error('other source unavailable');
+  };
+  try{const d=await(await worker.fetch(new Request('https://site.test/api/monitor/resorts'),env)).json(),h=d.resorts.find(x=>x.id==='heavenly');
+   assert.equal(h.liftStale,!update);if(update)assert.equal(h.lifts.issueDispute,undefined);else assert.deepEqual(h.lifts.issueDispute,dispute);
+  }finally{globalThis.fetch=original}
+ }
+});
