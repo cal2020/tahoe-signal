@@ -1599,7 +1599,7 @@ function resortAccessRelevant(text){
  /\b(?:roads?|highways?|hwy|(?:kirkwood )?meadows drive|northstar drive|kingsbury grade|spur)(?:\s+\d+)?\s+(?:(?:is|are|remain|remains|still|now|has been|have been)\s+)*(?:closed|blocked|reopened|open|icy|clear|slick|snow.covered)\b/i.test(value)||
  /\b(?:closure|blockage)\s+(?:of|on)\s+(?:the\s+)?(?:road|highway|hwy|(?:kirkwood )?meadows drive|northstar drive|kingsbury grade|spur)\b/i.test(value);
 }
-function categoryReport(feed,kind){let post=kind==='access'?feed.latestAccess:feed.latestParking;if(kind==='access'&&!resortAccessRelevant(post?.text))post=null;if(!post||typeof post.text!=='string'||!post.text.trim())post=null;return '<div class="category-report"><h4>'+(kind==='access'?'Access roads':'Parking')+'</h4>'+(post?'<span class="source-badge">'+(/relay/i.test(feed.operationsLabel||'')?'LATEST RELAYED POST':'LATEST SOURCE REPORT')+'</span><p>'+esc(post.text.slice(0,900))+'</p><small>'+((typeof stormTripConnectionReady==='function'&&!stormTripConnectionReady())||typeof state!=='undefined'&&state.resortLoadState==='error'?'LAST KNOWN POST · CURRENT STATUS UNVERIFIED · ':!post.publishedAt||Date.now()-Date.parse(post.publishedAt)>6*3600000?'OLDER OR UNDATED POST · ':'')+'Published '+dateTime(post.publishedAt)+'</small>':'<p>Not reported in the available operations posts. Current '+(kind==='access'?'resort-road access':'parking availability')+' is unknown.</p>')+'<p class="resort-source-help">'+(kind==='access'?'A previous report does not confirm that the road is currently open.':'A reservation policy or an old post does not confirm available spaces.')+'</p></div>'}
+function categoryReport(feed,kind){let post=kind==='access'?feed.latestAccess:feed.latestParking;if(kind==='access'&&!resortAccessRelevant(post?.text))post=null;if(!post||typeof post.text!=='string'||!post.text.trim())post=null;return '<div class="category-report"><h4>'+(kind==='access'?'Access roads':'Parking')+'</h4>'+(post?'<span class="source-badge">'+(/relay/i.test(feed.operationsLabel||'')?'LATEST RELAYED POST':'LATEST SOURCE REPORT')+'</span><p>'+esc(post.text.slice(0,900))+'</p><small>'+(post.categoryDisputed?'CONFLICTING SAME-TIME REPORT · CURRENT STATUS UNVERIFIED · ':post.retainedFromPreviousRead||(typeof stormTripConnectionReady==='function'&&!stormTripConnectionReady())||typeof state!=='undefined'&&state.resortLoadState==='error'?'LAST KNOWN POST · CURRENT STATUS UNVERIFIED · ':!post.publishedAt||Date.now()-Date.parse(post.publishedAt)>6*3600000?'OLDER OR UNDATED POST · ':'')+'Published '+dateTime(post.publishedAt)+'</small>'+(post.conflictingCategoryPost?'<p>Conflicting report: '+esc(post.conflictingCategoryPost.slice(0,900))+'</p>':'')+(post.earlierCategoryRestriction?'<p><strong>Earlier restriction · current passage or capacity unverified</strong> · '+esc(dateTime(post.earlierCategoryRestriction.publishedAt))+' · '+esc(post.earlierCategoryRestriction.text.slice(0,900))+'</p>':''):'<p>Not reported in the available operations posts. Current '+(kind==='access'?'resort-road access':'parking availability')+' is unknown.</p>')+'<p class="resort-source-help">'+(kind==='access'?'A previous report does not confirm that the road is currently open.':'A reservation policy or an old post does not confirm available spaces.')+'</p></div>'}
 let snowRead=null,snowLast=0,snowSnapshot=null,snowFocusFailed=false;
 const areaNames={kirkwood:'Kirkwood',heavenly:'Heavenly',northstar:'Northstar',alpine:'Alpine Meadows',palisades:'Palisades · Olympic Valley',rose:'Mt. Rose'};
 const snowValueText=x=>{if(x==null||x==='')return 'Not reported';if(x==='Disputed')return x;const v=comparedSnowValue(x);return v===null?'Unverified':v==='Trace'?'Trace':String(x).trim()+'″'};
@@ -2156,8 +2156,52 @@ let resortLoadPromise=null;
 async function loadResorts(){
  if(resortLoadPromise)return resortLoadPromise;
  const request=(async()=>{state.resortLoadState='loading';setFeedBusy('resorts',true,'Checking mountain reports…');try{renderResorts();const r=await fetch('/api/monitor/resorts',{signal:AbortSignal.timeout(15000)});if(!r.ok)throw Error('Resort reports unavailable');const data=await r.json(),feeds=Array.isArray(data.resorts)?data.resorts.filter(f=>f&&resorts.some(r=>r.id===f.id)):[];if(!feeds.length||!feeds.some(f=>(f.lifts&&Array.isArray(f.lifts.lifts)&&f.lifts.lifts.length>0)||(Array.isArray(f.posts)&&f.posts.length>0)))throw Error('No resort reports returned');const formatPost=p=>p?.text?{...p,text:relayDisplay(p.text)}:p;
- state.resortFeeds=feeds.map(f=>({...f,posts:Array.isArray(f.posts)?f.posts.map(formatPost):[],latestAccess:formatPost(f.latestAccess),latestParking:formatPost(f.latestParking)}));for(const f of state.resortFeeds)if(typeof knownLiftIds==='function'&&f.lifts?.lifts?.length)knownLiftIds(f.id);state.resortArchiveAvailable=data.archiveAvailable!==false;state.backgroundUnavailable=state.roadArchiveAvailable===false||state.resortArchiveAvailable===false||state.monitorUnavailable===true;state.resortLoadState='ready';if(typeof renderOperationsHeadlines==='function'){renderOperationsHeadlines();renderMountainAccess();processAccessWatches()}}catch{state.resortLoadState='error';state.resortFeeds=(state.resortFeeds||[]).map(f=>({...f,liftStale:true}))}finally{renderResorts();setFeedBusy('resorts',false)}return state.resortFeeds})();
+ state.resortFeeds=resortCategoryMerge(feeds.map(f=>({...f,posts:Array.isArray(f.posts)?f.posts.map(formatPost):[],latestAccess:formatPost(f.latestAccess),latestParking:formatPost(f.latestParking)})),state.resortFeeds||[]);for(const f of state.resortFeeds)if(typeof knownLiftIds==='function'&&f.lifts?.lifts?.length)knownLiftIds(f.id);state.resortArchiveAvailable=data.archiveAvailable!==false;state.backgroundUnavailable=state.roadArchiveAvailable===false||state.resortArchiveAvailable===false||state.monitorUnavailable===true;state.resortLoadState='ready';if(typeof renderOperationsHeadlines==='function'){renderOperationsHeadlines();renderMountainAccess();processAccessWatches()}}catch{state.resortLoadState='error';state.resortFeeds=(state.resortFeeds||[]).map(f=>({...f,liftStale:true}))}finally{renderResorts();setFeedBusy('resorts',false)}return state.resortFeeds})();
  resortLoadPromise=request;try{return await request}finally{if(resortLoadPromise===request)resortLoadPromise=null;if(typeof renderSkiSummary==='function')renderSkiSummary();if(state.view==='lifts'&&typeof renderLiftTerrain==='function')renderLiftTerrain();if(state.view==='mountains'&&typeof renderMountainOperations==='function')renderMountainOperations();if(typeof drawDecisionViews==='function')drawDecisionViews()}
+}
+// A partial successful resort response cannot erase a dated restriction.
+ // Keep the original publication and receipt clocks, never stamp them with a
+ // different category's new relay check. Only same-day reports are retained.
+function resortCategoryMerge(incoming,previous,now=Date.now()){
+ const date=t=>new Intl.DateTimeFormat('en-CA',{timeZone:'America/Los_Angeles',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(t));
+ const day=date(now),valid=(p,kind)=>typeof p?.text==='string'&&!!p.text.trim()&&(kind!=='access'||resortAccessRelevant(p.text))&&Number.isFinite(Date.parse(p.publishedAt))&&Date.parse(p.publishedAt)<=now;
+ const recent=p=>Number.isFinite(Date.parse(p?.publishedAt))&&Date.parse(p.publishedAt)<=now&&date(Date.parse(p.publishedAt))===day;
+ const retained=(p,f,conflict=false)=>({...p,retainedFromPreviousRead:true,previousRelayCheckedAt:Object.hasOwn(p,'previousRelayCheckedAt')?p.previousRelayCheckedAt:f?.relay?.observedAt??null,...(conflict?{categoryDisputed:true}:{})});
+ const accessState=/\b(?:road|drive|highway|hwy|grade|spur)(?:\s+\d+)?\s+(?:(?:is|are|remain|remains|still|now|has been|have been)\s+)*(?:closed|blocked)\b/i;
+ const lotState=/\ball (?:parking )?lots (?:are )?(?:full|closed|sold out)\b/i;
+ const restriction=(p,kind)=>(kind==='access'?accessState:lotState).test(p?.text||'');
+ const knownClear=(before,after,kind)=>{
+  if(kind==='parking')return /\b(?:all|some) (?:parking )?lots (?:are |have )?(?:open|available|spaces|reopened)\b/i.test(after.text);
+  // Only the same explicit road name, not a nearby reopening or general
+  // travel update, can resolve the earlier named restriction.
+  const road=/\b((?:[A-Za-z0-9-]+[ \t]+){1,3}(?:road|drive|highway|hwy|grade|spur)(?:\s+\d+)?)\s+(?:(?:is|are|remain|remains|still|now|has been|have been)\s+)*(?:closed|blocked)\b/i.exec(before.text)?.[1];
+  if(!road||(before.text.match(new RegExp(accessState.source,'gi'))||[]).length!==1)return false;
+  return new RegExp('\\b'+road+'\\s+(?:(?:is|are|now|has been|have been)\\s+)*(?:open|reopened|cleared)\\b','i').test(after.text);
+ };
+ const ids=[...new Set([...incoming,...previous].map(f=>f?.id).filter(Boolean))],result=[];
+ for(const id of ids){
+  const fresh=incoming.filter(f=>f?.id===id),history=previous.filter(f=>f?.id===id);
+  const f=fresh.length===1?fresh[0]:null,old=history.length===1?history[0]:null;
+  // Never retain old lift inventory for a missing feed as current.
+  const merged=f?{...f}:{id,posts:[],liftStale:true,retainedCategoryOnly:true};
+  for(const [kind,key] of [['access','latestAccess'],['parking','latestParking']]){
+   const before=old?.[key],after=f?.[key];
+   if(!valid(before,kind)||!recent(before))continue;
+   const oldTime=Date.parse(before.publishedAt),newTime=Date.parse(after?.publishedAt);
+   const conflict=valid(after,kind)&&newTime===oldTime&&before.text.trim()!==after.text.trim();
+   if(conflict){
+    const useAfter=restriction(after,kind)&&!restriction(before,kind);
+    merged[key]={...retained(useAfter?after:before,useAfter?f:old,true),conflictingCategoryPost:useAfter?before.text:after.text};
+   }else if(!valid(after,kind)||newTime<oldTime||before.categoryDisputed&&newTime===oldTime)merged[key]=retained(before,old);
+   else{
+    const prior=restriction(before,kind)?before:before.earlierCategoryRestriction;
+    const checked=Date.parse(f?.relay?.observedAt);
+    if(valid(prior,kind)&&recent(prior)&&!restriction(after,kind)&&(!(newTime>Date.parse(prior.publishedAt)&&Number.isFinite(checked)&&checked<=now&&checked>=newTime&&now-checked<=600000)||!knownClear(prior,after,kind)))merged[key]={...after,earlierCategoryRestriction:retained({...prior,earlierCategoryRestriction:undefined},old)};
+   }
+  }
+  if(f||merged.latestAccess||merged.latestParking)result.push(merged);
+ }
+ return result;
 }
 // Render older relay messages without rewriting the archive or triggering watches.
 function relayDisplay(text){
@@ -6721,7 +6765,7 @@ function tripResortEvidence(area,base,day,target=''){
  const id=base==='valley'?'palisades':base==='alpine'?'alpine':area;
  const report=snowReportFor(snowSnapshot,id),feed=state.resortFeeds?.find(r=>r.id===id);
  const recent=t=>Number.isFinite(Date.parse(t))&&Date.parse(t)<=Date.now()&&Date.parse(t)>=Date.now()-600000;
- const today=day===dayPlanToday(),sameDay=t=>Number.isFinite(Date.parse(t))&&Date.parse(t)<=Date.now()&&dayPlanDate(t)===day,current=t=>today&&recent(t)&&!(typeof stormTripConnectionReady==='function'&&!stormTripConnectionReady())&&state.resortLoadState!=='error';
+ const today=day===dayPlanToday(),sameDay=t=>Number.isFinite(Date.parse(t))&&Date.parse(t)<=Date.now()&&dayPlanDate(t)===day,current=p=>today&&!p?.retainedFromPreviousRead&&!p?.categoryDisputed&&recent(p?.publishedAt)&&recent(feed?.relay?.observedAt)&&Date.parse(p.publishedAt)<=Date.parse(feed.relay.observedAt)&&!(typeof stormTripConnectionReady==='function'&&!stormTripConnectionReady())&&state.resortLoadState==='ready';
  const access=resortAccessRelevant(feed?.latestAccess?.text)?feed.latestAccess:null,parking=feed?.latestParking;
  const names=tripReportLotNames(area,base,target);
  const lots=(report?.parking||[]).filter(p=>typeof p?.name==='string'&&typeof p?.status==='string');
@@ -6729,12 +6773,12 @@ function tripResortEvidence(area,base,day,target=''){
  const lotsCurrent=today&&parkingReportRecent(report);
  const accessRestricted=!!(/\b(?:road|drive|highway|hwy|grade|spur)(?:\s+\d+)?\s+(?:(?:is|are|remain|remains|still|now|has been|have been)\s+)*(?:closed|blocked)\b/i.test(access?.text||''));
  const parkingRestricted=!!(/\ball (?:parking )?lots (?:are )?(?:full|closed|sold out)\b/i.test(parking?.text||''));
- const closedAccess=!!(current(access?.publishedAt)&&accessRestricted),allFull=!!(current(parking?.publishedAt)&&parkingRestricted);
- const unresolvedAccess=!!(today&&!closedAccess&&sameDay(access?.publishedAt)&&accessRestricted);
+ const closedAccess=!!(current(access)&&accessRestricted),allFull=!!(current(parking)&&parkingRestricted);
+ const unresolvedAccess=!!(today&&!closedAccess&&(sameDay(access?.publishedAt)&&accessRestricted||sameDay(access?.earlierCategoryRestriction?.publishedAt)));
  const restrictive=p=>/^(full|closed|sold out)$/i.test(p.status.trim());
  const selectedFull=lotsCurrent&&selected.some(restrictive);
  const olderSelected=(report?.parkingSources||[]).flatMap(s=>s.parking||[]).filter(p=>typeof p?.name==='string'&&typeof p?.status==='string'&&names.has(p.name.toLowerCase().trim().replace(/\s+/g,' ')));
- const unresolvedLot=!!(today&&(!allFull&&sameDay(parking?.publishedAt)&&parkingRestricted||report?.duplicateReports||selected.some(p=>p.status==='Disputed')||!lotsCurrent&&selected.some(restrictive)||!selected.length&&olderSelected.some(restrictive)||id==='rose'&&names.has('winters creek')&&!!parkingPendingNote(report)));
+ const unresolvedLot=!!(today&&(!allFull&&sameDay(parking?.publishedAt)&&parkingRestricted||sameDay(parking?.earlierCategoryRestriction?.publishedAt)||report?.duplicateReports||selected.some(p=>p.status==='Disputed')||!lotsCurrent&&selected.some(restrictive)||!selected.length&&olderSelected.some(restrictive)||id==='rose'&&names.has('winters creek')&&!!parkingPendingNote(report)));
  return {id,today,access,parking,lots,selected,lotsCurrent,closedAccess,unresolvedAccess,allFull,selectedFull,unresolvedLot,full:allFull||selectedFull,observedAt:report?.observedAt||null,report,source:report?.source||feed?.parkingSource||null};
 }
 function tripResortConstraintMarkup(area,base,day){
@@ -6745,8 +6789,8 @@ function tripResortConstraintMarkup(area,base,day){
  const policy=target&&castlePeakSelected(area,base)?'Castle Peak free/no reservation policy, where applicable; availability and shuttle separate.':parkingFor(area,base,day,dayPlan.people)?.text;
  const road=e.closedAccess?'Resort access restriction reported':e.unresolvedAccess?'Earlier access restriction; current road passage unverified':'Current resort-road passage unverified';
  const same=!!(e.access?.text&&e.parking?.text&&e.access.publishedAt===e.parking.publishedAt&&e.access.text===e.parking.text);
- const sourcePost=(post,label)=>post?.text?'<div class="trip-source-post"><strong>'+esc(label)+'</strong><small>'+esc(post.sourceLabel||'Operations post')+' · Published '+esc(dateTime(post.publishedAt))+'</small><p>'+esc(post.text)+'</p>'+(/^https:\/\//.test(post.source||'')?'<small>'+wxLink(post.source,'Read source report')+'</small>':'')+'</div>':'';
- const sourceReports=(same?sourcePost(e.access,'Road access and parking report'):sourcePost(e.access,'Road access report')+sourcePost(e.parking,'Parking report'))||'<p>No separate dated access or parking post available.</p>';
+ const sourcePost=(post,label)=>post?.text?'<div class="trip-source-post"><strong>'+esc(label)+'</strong><small>'+esc(post.sourceLabel||'Operations post')+(post.categoryDisputed?' · conflicting same-time reports; current status unverified':post.retainedFromPreviousRead?' · prior retained; current status unverified':'')+' · Published '+esc(dateTime(post.publishedAt))+'</small><p>'+esc(post.text)+'</p>'+(/^https:\/\//.test(post.source||'')?'<small>'+wxLink(post.source,'Read source report')+'</small>':'')+'</div>':'';
+ const sourceReports=((same?sourcePost(e.access,'Road access and parking report'):sourcePost(e.access,'Road access report')+sourcePost(e.parking,'Parking report'))+sourcePost(e.access?.earlierCategoryRestriction,'Earlier access restriction')+sourcePost(e.parking?.earlierCategoryRestriction,'Earlier parking restriction'))||'<p>No separate dated access or parking post available.</p>';
  return '<section class="regroup-option" data-check-road="resort-constraints"><h4>Resort road and parking constraints</h4><div class="trip-resort-evidence-grid"><div><h4>Resort access road</h4><p'+(e.closedAccess||e.unresolvedAccess?' class="trip-urgent"':'')+'>'+esc(road)+'</p></div><div><h4>Parking capacity</h4><p'+(e.full||e.unresolvedLot?' class="trip-urgent"':'')+'>'+esc(lot)+'</p>'+(lots?'<ul>'+lots+'</ul>'+parkingListingClock(e.report):'')+parkingPendingNote(e.report)+'</div><div><h4>Reservation and carpool policy</h4><p>'+esc(dayPlan.people>=4?'4+ people: ':'1 to 3 people: ')+esc(policy||'Published policy unverified for this date')+' · policy is not capacity or permission to drive.</p></div></div><details id="tripResortSourceReports" data-refresh-anchor="trip-resort-source-reports"'+(e.closedAccess||e.unresolvedAccess||e.full||e.unresolvedLot?' open':'')+'><summary>Read access and parking source reports</summary>'+sourceReports+'<small>Published posts do not establish current road passage or available spaces.</small></details></section>';
 }
 function dayPlanPark(area,base,day,estimatedLot=undefined){
@@ -7244,7 +7288,7 @@ function processAccessWatches(){
  for(const w of extraWatches.filter(relayPostWatchKind)){
   const matches=feeds.filter(f=>f?.id===w.area),f=matches.length===1?matches[0]:null,p=w.kind==='access'?f?.latestAccess:f?.latestParking;
   const issued=Date.parse(p?.publishedAt),checked=Date.parse(f?.relay?.observedAt);
-  if(typeof p?.text!=='string'||!p.text.trim()||w.kind==='access'&&!resortAccessRelevant(p.text)||!Number.isFinite(issued)||!Number.isFinite(checked)||issued>checked||checked>now||now-issued>86400000||now-checked>600000)continue;
+  if(p?.retainedFromPreviousRead||p?.categoryDisputed||p?.earlierCategoryRestriction||typeof p?.text!=='string'||!p.text.trim()||w.kind==='access'&&!resortAccessRelevant(p.text)||!Number.isFinite(issued)||!Number.isFinite(checked)||issued>checked||checked>now||now-issued>86400000||now-checked>600000)continue;
   watchCompare(w,{__issue:new Date(issued).toISOString(),[extraWatchKinds[w.kind]]:p.text.slice(0,300)},p.publishedAt);
  }
 }

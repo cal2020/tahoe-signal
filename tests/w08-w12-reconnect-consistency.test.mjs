@@ -9,7 +9,7 @@ async function setup(){
  await p.settle();
  const report=mountain(p.run,'heavenly',{},{now:Date.parse(now),closeTime:'4:00 PM'});
  const snow={id:'heavenly',source:'https://example.invalid/synthetic-snow',issuedAt:issue,observedAt:now,stations:[{name:'Test stake',last24:3}],parking:[{name:'California Lodge',status:'Full'}]};
- const feeds=[{id:'heavenly',latestAccess:{text:'Kingsbury Grade is closed',publishedAt:issue},latestParking:{text:'All parking lots are full',publishedAt:issue}}];
+ const feeds=[{id:'heavenly',relay:{observedAt:now},latestAccess:{text:'Kingsbury Grade is closed',publishedAt:issue},latestParking:{text:'All parking lots are full',publishedAt:issue}}];
  p.run(`liftView.reports={heavenly:${JSON.stringify(report)}};liftView.selected='heavenly';state.selectedResort='heavenly';accessBases.heavenly='ca';
  snowSnapshot={reports:[${JSON.stringify(snow)}]};snowFocusFailed=false;state.resortFeeds=${JSON.stringify(feeds)};state.resortLoadState='ready';state.latestObserved='${issue}';state.latestCheckedAt='${now}';state.latestError=false;state.latestLoading=false;
  window.navigator=navigator;navigator.onLine=true;wasOffline=false;liftView.filter='Hold';liftView.query='Sky';dayPlan.pick=dayPlanToday();tripChoices.area='heavenly';tripChoices.base='ca';`);
@@ -82,4 +82,41 @@ test('W08/W12 recent background and Nevada road receipts remain prior until the 
  assert.match(p.run('recentCheckStatus()'),/Current changes unverified/);
  assert.doesNotMatch(p.run('recentCheckStatus()'),/No changes in the verified archive/);
  p.run('wasOffline=false');assert.equal(p.run("wxNevadaReceiptCurrent(state.latestObserved)"),true);
+});
+
+test('W08/D07 partial resort responses retain exact prior restrictions, without promoting them to current or moving a watch',async()=>{
+ const {p}=await setup(),initial=plain(p.run('state.resortFeeds'));
+ const read=()=>plain(p.run("tripResortEvidence('heavenly','ca',dayPlanToday())"));
+ const merge=rows=>p.run('state.resortFeeds=resortCategoryMerge('+JSON.stringify(rows)+',state.resortFeeds)');
+ const w={kind:'access',area:'heavenly',point:'',name:'Heavenly access'};
+ p.run('extraWatches='+JSON.stringify([w])+';watchBaselines={};watchInbox=[];processAccessWatches()');
+ const baseline=plain(p.run('watchBaselines'));assert.equal(Object.keys(baseline).length,1);
+ const other={id:'northstar',posts:[{text:'A new Northstar report'}],relay:{observedAt:now}};
+ merge([other]);p.run('processAccessWatches()');
+ const prior=read();assert.equal(prior.closedAccess,false);assert.equal(prior.unresolvedAccess,true);assert.equal(prior.allFull,false);assert.equal(prior.unresolvedLot,true);
+ assert.equal(prior.access.publishedAt,issue);assert.equal(prior.access.previousRelayCheckedAt,now);
+ assert.equal(p.run("state.resortFeeds.find(f=>f.id==='heavenly').lifts"),undefined);
+ assert.match(p.run("categoryReport(state.resortFeeds.find(f=>f.id==='heavenly'),'access')"),/LAST KNOWN POST/);
+ assert.deepEqual(plain(p.run('watchBaselines')),baseline);assert.equal(p.run('watchInbox.length'),0);
+ merge([{id:'heavenly',relay:{observedAt:now},latestAccess:{text:'Northstar Drive reopened',publishedAt:now},latestParking:{text:'Parking update soon',publishedAt:now}},other]);
+ const mixed=read();assert.equal(mixed.unresolvedAccess,true);assert.equal(mixed.unresolvedLot,true);
+ assert.equal(mixed.access.earlierCategoryRestriction.publishedAt,issue);
+ assert.match(p.run("tripResortConstraintMarkup('heavenly','ca',dayPlanToday())"),/Earlier access restriction/);
+ p.run('processAccessWatches()');assert.deepEqual(plain(p.run('watchBaselines')),baseline);
+ p.run('state.resortFeeds='+JSON.stringify(initial));
+ merge([{id:'heavenly',relay:{observedAt:now},latestAccess:{text:'Kingsbury Grade is open',publishedAt:issue},latestParking:{text:'Some lots have spaces',publishedAt:issue}}]);
+ const disputed=read();assert.equal(disputed.closedAccess,false);assert.equal(disputed.unresolvedAccess,true);assert.equal(disputed.access.categoryDisputed,true);
+ assert.match(p.run("categoryReport(state.resortFeeds[0],'access')"),/CONFLICTING SAME-TIME REPORT/);
+ merge(initial);assert.equal(read().access.categoryDisputed,true,'repeated same issue cannot clear dispute');
+ merge([{id:'heavenly',relay:{observedAt:now},latestAccess:{text:'Kingsbury Grade is open',publishedAt:now},latestParking:{text:'Some lots have spaces',publishedAt:now}}]);
+ p.run("snowSnapshot.reports[0].parking=[{name:'California Lodge',status:'Open'}]");
+ const cleared=read();assert.equal(cleared.unresolvedAccess,false);assert.equal(cleared.unresolvedLot,false);
+ p.run('processAccessWatches()');assert.equal(p.run('watchInbox.length'),1);
+});
+test('D07 a newly received category with unverified publisher relay time never becomes current',async()=>{
+ const {p}=await setup();
+ p.run('delete state.resortFeeds[0].relay');
+ const evidence=plain(p.run("tripResortEvidence('heavenly','ca',dayPlanToday())"));
+ assert.equal(evidence.closedAccess,false);assert.equal(evidence.allFull,false);
+ assert.equal(evidence.unresolvedAccess,true);assert.equal(evidence.unresolvedLot,true);
 });
