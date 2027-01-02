@@ -365,7 +365,7 @@ html{scroll-padding-top:145px}
 .wx-ski-reading .wx-ski-when{font-size:.875rem;color:#3f5562}.wx-ski-reading .wx-ski-metrics{display:grid;gap:6px;margin:11px 0}.wx-ski-metrics>div{padding:7px 9px;background:#edf3f8;border-radius:7px;font-size:.875rem;line-height:1.4}.wx-ski-metrics>div>strong{display:block;font-size:.875rem;color:#28485b}
 .wx-ski-reading .wx-ski-reasons{list-style:none;margin:9px 0;padding:0;display:grid;gap:5px}.wx-ski-reasons li{padding:6px 8px;border-left:3px solid #b66b29;background:#fdf3e7;border-radius:3px;font-size:.875rem;line-height:1.4;color:#713d13}
 .wx-ski-reading details{margin-top:10px;border-top:1px solid #d3e0e8;padding-top:6px}.wx-ski-reading details summary{cursor:pointer;font-size:.875rem;line-height:1.4;font-weight:650;min-height:34px;padding:5px 0;color:#28573e}
-.wx-ski-reading details small{display:block;white-space:normal;font-size:.875rem;line-height:1.45}.wx-ski-rules{margin:8px 0 12px;color:#40594e}.wx-ski-rules summary{font-size:.875rem;font-weight:650;cursor:pointer;min-height:34px;padding:6px 0}.wx-ski-rules p{font-size:.875rem;line-height:1.5;margin:4px 0 8px}
+.wx-ski-reading details small{display:block;white-space:normal;font-size:.875rem;line-height:1.45}.wx-surface-period{min-width:0;overflow-wrap:anywhere;padding:7px 0;border-bottom:1px solid #d3e0e8}.wx-surface-period>strong{display:block;color:#28485b;font-size:.875rem}.wx-ski-rules{margin:8px 0 12px;color:#40594e}.wx-ski-rules summary{font-size:.875rem;font-weight:650;cursor:pointer;min-height:34px;padding:6px 0}.wx-ski-rules p{font-size:.875rem;line-height:1.5;margin:4px 0 8px}
 #view-weather .forecast-table-scroll{margin:10px 0}#wxDailyBody .forecast-snow-table td,#wxDailyBody .forecast-snow-table th{font-size:.89rem}#wxDailyBody .forecast-snow-table th small{font-size:.8rem}
 #view-weather,#view-plan,#wxTable,#wxDailyBody,#wxStations,.wx-head>*{min-width:0;max-width:100%}
 .wx-section,#stormTimeline,#roadCameraPanel,#nevadaCameraPanel,#resortCameraPanel,#wxStations details{scroll-margin-top:145px}
@@ -9949,12 +9949,12 @@ function wxSweepWarningChanges(targets){
   return '<div><strong>'+esc(labels[c.kind])+'</strong>'+wxSmall([...targets].join(' · '))+wxSmall('Adjacent source checks '+dateTime(new Date(first).toISOString())+' – '+dateTime(new Date(last).toISOString()))+(from?wxSmall('Earlier issue · '+from.event+' · '+dateTime(from.sent))+wxSweepAlertSource(from,'Earlier official bulletin'):'')+(to?wxSmall('Later issue · '+to.event+' · '+dateTime(to.sent))+wxSweepAlertSource(to,'Later official bulletin'):'')+(c.fields||[]).filter(k=>Object.hasOwn(fieldNames,k)).map(k=>wxSmall(fieldNames[k]+': '+read(from,k)+' → '+read(to,k))).join('')+'</div>';
  }).join('')+'</details>';
 }
-const wxMountainWeatherLabels={dayTemperature:'Day temperature',nightTemperature:'Overnight temperature',dayGust:'Day gusts',nightGust:'Overnight gusts',snowLevel:'Day snow level',nightSnowLevel:'Overnight snow level',morningCloud:'Morning cloud',dayWeather:'Day weather',nightWeather:'Overnight weather',refreezePossible:'Air thaw then freeze'};
+const wxMountainWeatherLabels={dayTemperature:'Day temperature',nightTemperature:'Overnight temperature',dayGust:'Day gusts',nightGust:'Overnight gusts',snowLevel:'Day snow level',nightSnowLevel:'Overnight snow level',morningCloud:'Morning cloud',morningTemperature:'Morning temperature',middayTemperature:'Midday temperature',afternoonTemperature:'Afternoon temperature',middayCloud:'Midday cloud',afternoonCloud:'Afternoon cloud',morningWeather:'Morning weather',middayWeather:'Midday weather',afternoonWeather:'Afternoon weather',dayWeather:'Day weather',nightWeather:'Overnight weather',refreezePossible:'Air thaw then freeze'};
 function wxMountainWeatherValue(field,v){
  if(v==null)return 'Unknown';
  if(field==='refreezePossible')return v?'Possible':'Not indicated';
  if(Array.isArray(v))return v.length?v.join(', ').replaceAll('_',' '):'No weather type listed';
- const unit={dayTemperature:'°F',nightTemperature:'°F',dayGust:' mph',nightGust:' mph',snowLevel:' ft',nightSnowLevel:' ft',morningCloud:'%'}[field]||'';
+ const unit={dayTemperature:'°F',nightTemperature:'°F',morningTemperature:'°F',middayTemperature:'°F',afternoonTemperature:'°F',dayGust:' mph',nightGust:' mph',snowLevel:' ft',nightSnowLevel:' ft',morningCloud:'%',middayCloud:'%',afternoonCloud:'%'}[field]||'';
  return Number.isFinite(v.min)&&Number.isFinite(v.max)?(v.min===v.max?v.min:v.min+'–'+v.max)+unit:'Unknown';
 }
 function wxMountainWeatherChanges(targets,day=null){
@@ -10400,7 +10400,7 @@ function wxSkiWarnings(r,w){
 // A witnessed same-issued weather conflict remains relevant until a newer
 // qualified issue or an elapsed window. A failed/partial monitor refresh is
 // not evidence that the conflicting publisher values have been resolved.
-const wxSkiConflictFields={dayTemperature:['dayStart','dayEnd',-100,150],nightTemperature:['nightStart','dayStart',-100,150],dayGust:['dayStart','dayEnd',0,300],nightGust:['nightStart','dayStart',0,300],snowLevel:['dayStart','dayEnd',0,30000],nightSnowLevel:['nightStart','dayStart',0,30000],morningCloud:['dayStart','morningEnd',0,100],dayWeather:['dayStart','dayEnd'],nightWeather:['nightStart','dayStart'],refreezePossible:['nightStart','dayStart']};
+const wxSkiConflictFields={dayTemperature:['dayStart','dayEnd',-100,150],nightTemperature:['nightStart','dayStart',-100,150],dayGust:['dayStart','dayEnd',0,300],nightGust:['nightStart','dayStart',0,300],snowLevel:['dayStart','dayEnd',0,30000],nightSnowLevel:['nightStart','dayStart',0,30000],morningCloud:['dayStart','morningEnd',0,100],morningTemperature:['dayStart','morningEnd',-100,150],middayTemperature:['morningEnd','middayEnd',-100,150],afternoonTemperature:['middayEnd','dayEnd',-100,150],middayCloud:['morningEnd','middayEnd',0,100],afternoonCloud:['middayEnd','dayEnd',0,100],morningWeather:['dayStart','morningEnd'],middayWeather:['morningEnd','middayEnd'],afternoonWeather:['middayEnd','dayEnd'],dayWeather:['dayStart','dayEnd'],nightWeather:['nightStart','dayStart'],refreezePossible:['nightStart','dayStart']};
 let wxSkiConflictLedger=null,wxSkiConflictSerialized='',wxSkiConflictOverflowUntil=0,wxSkiConflictSaved=true;
 const wxSkiCanonicalClock=value=>{const ms=Date.parse(value);return Number.isFinite(ms)&&new Date(ms).toISOString()===value?ms:NaN};
 function wxSkiConflictRecord(t,c,now){
@@ -10530,6 +10530,49 @@ function wxSkiRevision(r,w){
  const diff=Math.round((w.inches-values[0])*10)/10;
  return 'Prior '+values[0]+'″ · '+(diff>0?'+':'')+diff+'″ · '+dateTime(prior[0].issue);
 }
+// W14: use independently checkable NWS forecast windows only. Solar
+// orientation is a conditional explanation, never a slope-specific model,
+// observed surface measurement, corn-snow time or avalanche clearance.
+function wxSurfaceOutlook(b){
+ const w=b?.w;
+ if(!w||b.referenceOnly)return {state:'unverified',reason:'Current forecast not qualified',periods:[]};
+ const a=Date.parse(w.dayStart),m=Date.parse(w.morningEnd),q=Date.parse(w.middayEnd),e=Date.parse(w.dayEnd);
+ if(!wxSkiValidWindow(w,w.date)||![a,m,q,e].every(Number.isFinite)||m-a!==3*3600000||q-m!==3*3600000||e-q!==2*3600000||wxSkiDateKey(m)!==w.date||wxSkiDateKey(q)!==w.date||wxSkiHourFormatter.format(new Date(m))!=='11:00'||wxSkiHourFormatter.format(new Date(q))!=='14:00')return {state:'unverified',reason:'Exact daytime forecast windows unavailable',periods:[]};
+ const definitions=[['Morning','8–11 AM',a,m,'morning'],['Midday','11 AM–2 PM',m,q,'midday'],['Afternoon','2–4 PM',q,e,'afternoon']];
+ const range=(v,lo,hi)=>wxSkiRange(v,lo,hi)?v:null,types=v=>wxSkiWeather(v)?v:null;
+ const periods=definitions.map(([label,time,start,end,key])=>({label,time,start:new Date(start).toISOString(),end:new Date(end).toISOString(),temperature:range(w[key+'Temperature'],-100,150),cloud:range(w[key+'Cloud'],0,100),weather:types(w[key+'Weather'])}));
+ const day=range(w.dayTemperature,-100,150),allTypes=types(w.dayWeather);
+ const tempWithin=p=>!day||p.temperature.min>=day.min&&p.temperature.max<=day.max;
+ const temps=periods.map(p=>p.temperature).filter(Boolean);
+ const temperatureConflict=temps.length&&day&&(!periods.filter(p=>p.temperature).every(tempWithin)||temps.length===3&&(Math.min(...temps.map(t=>t.min))!==day.min||Math.max(...temps.map(t=>t.max))!==day.max));
+ const seenTypes=[...new Set(periods.flatMap(p=>p.weather||[]))].sort();
+ const weatherConflict=allTypes&&(!seenTypes.every(t=>allTypes.includes(t))||periods.every(p=>p.weather!==null)&&JSON.stringify(seenTypes)!==JSON.stringify([...new Set(allTypes)].sort()));
+ if(temperatureConflict||weatherConflict)return {state:'unverified',reason:'Daytime forecast fields disagree with the whole-day report',periods:[]};
+ const night=range(w.nightTemperature,-100,150);
+ const freeze=night&&night.min<=32;
+ const antecedent=night&&typeof w.refreezePossible==='boolean'?w.refreezePossible&&night.min<=32&&night.max>32?'Overnight air thaw then freeze forecast. Previously wet snow may have firmed or crusted.':night.max<=32?'Overnight freezing air forecast. Previously wet snow may have firmed; surface not observed.':freeze?'Overnight air reaches freezing; sequence or actual snow firmness is not established.':'No overnight freezing air indicated by this forecast. Snow-surface temperature may differ.':'Overnight freeze/thaw sequence unverified.';
+ for(const p of periods){
+  if(!p.temperature)p.air='Air-temperature evidence missing; no firm/soft period inferred.';
+  else if(p.temperature.max<=32)p.air=freeze?'Air at or below freezing; a firm/crusted surface may persist if wet snow froze.':'Air at or below freezing; firmness is conditional on earlier snow conditions.';
+  else if(p.temperature.min>32)p.air='Above-freezing air throughout this window; softening or meltwater is possible.';
+  else p.air='Air range straddles freezing; firm to softer conditions are possible, but timing is unverified.';
+  const freezing=p.weather?.some(t=>/freezing_(rain|drizzle)|ice_pellets/.test(t));
+  const rain=p.weather?.some(t=>/rain|drizzle/.test(t));
+  p.moisture=p.weather===null?'Weather type unverified; wetting/icing cannot be assessed.':freezing?'Freezing precipitation forecast; icing possible.':rain?'Liquid precipitation forecast; wet snow possible, or icing where surfaces freeze.':p.temperature?.min>32?'Wet snow possible if existing snow melts; no surface measurement.':'No liquid precipitation type listed; that does not establish dry snow.';
+  p.sun=!p.cloud?'Cloud forecast unavailable; sun/shade contrast unverified.':p.cloud.max<=35?'Lower cloud forecast; sun-facing slopes may soften sooner than shade.':p.cloud.min>=75?'Cloudy forecast; direct-sun contrast may be reduced.':'Variable/intermediate cloud forecast; sun-driven timing uncertain.';
+ }
+ return {state:periods.every(p=>p.temperature&&p.cloud&&p.weather!==null)&&night&&typeof w.refreezePossible==='boolean'?'forecast-inference':'partial',antecedent,periods};
+}
+function wxSurfaceMarkup(b){
+ const s=wxSurfaceOutlook(b);
+ const pair=(v,u)=>v?(v.min===v.max?v.min:v.min+'–'+v.max)+u:'Unknown';
+ const body=s.state==='unverified'?wxSmall(s.reason+'; no current surface inference.'):wxSmall(s.antecedent)+s.periods.map(p=>'<div class="wx-surface-period"><strong>'+esc(p.label+' · '+p.time+' PT')+'</strong>'+wxSmall('Forecast air '+pair(p.temperature,'°F')+' · cloud '+pair(p.cloud,'%'))+wxSmall('Weather: '+(p.weather===null?'Unknown':p.weather.length?p.weather.join(', ').replaceAll('_',' '):'No type listed'))+wxSmall(p.air)+wxSmall(p.moisture)+wxSmall(p.sun)+'</div>').join('');
+ return '<details data-refresh-anchor="ski-surface-'+esc(b.r?.id||'')+'-'+esc(b.band||'')+'-'+esc(b.w?.date||'')+'"><summary>Surface outlook · forecast inference</summary>'+body+
+  wxSmall('Aspect is slope direction. East-facing slopes can get earlier sun, south more exposure, west later and north more shade. Cloud, trees, slope angle, wind and local horizon change that pattern. Not modeled for an individual trail.')+
+  wxSmall('Cloud cues use lower ≤35% and cloudy ≥75% forecast ranges; these are product display cues, not observed solar radiation, thaw or icing thresholds.')+
+  wxSmall('No measured snow-surface temperature, moisture, crust, grooming time or aspect-specific softening is established. No ski or avalanche clearance.')+
+  wxLink('https://avalanche.org/avalanche-encyclopedia/terrain/slope-characteristics/aspect/','Aspect and sun exposure · Avalanche.org')+'</details>';
+}
 function wxSkiBandMarkup(b,previous){
  const {r,w}=b;
  const reasons=b.reasons.length?'<ul class="wx-ski-reasons" aria-label="Weather constraints">'+b.reasons.map(reason=>'<li>'+esc(reason)+'</li>').join('')+'</ul>':'';
@@ -10551,7 +10594,7 @@ function wxSkiBandMarkup(b,previous){
   wxSmall('Day snow level '+pair(w.snowLevel,' ft',0,30000))+wxSmall('Night snow level '+pair(w.nightSnowLevel,' ft',0,30000))+
   wxSmall('Day weather: '+text(w.dayWeather))+wxSmall('Night weather: '+text(w.nightWeather))+wxSmall('Morning cloud '+pair(w.morningCloud,'%',0,100))+
   wxSmall(wxSkiRevision(r,w))+'<strong>Forecast snow timing</strong>'+wxSmall(timing)+wxSmall('Whole provider buckets, not exact storm onset or observed snowfall.')+
-  '<strong>Official forecast evidence</strong>'+source+'</details></div>';
+  '<strong>Official forecast evidence</strong>'+source+'</details>'+wxSurfaceMarkup(b)+'</div>';
 }
 function wxSkiOutlookMarkup(){
  const model=wxSkiModel();
@@ -10566,7 +10609,7 @@ function wxSkiOutlookMarkup(){
   '<label class="wx-ski-date" for="wxSkiDate">Compare date <select id="wxSkiDate">'+dates.map(key=>'<option value="'+esc(key)+'"'+(key===wxSkiSelectedDate?' selected':'')+'>'+esc(wxSkiDateLabel(key)+' · '+rows.filter(x=>x.key===key&&x.eligible).length+'/6 qualify')+'</option>').join('')+'</select></label>'+
   '<p class="wx-note">Pacific time: skiing 8 AM–4 PM · preceding night 6 PM–8 AM · morning cloud 8–11 AM. Snow is a separate exact 24-hour forecast ending at the preceding full UTC 6-hour boundary; an elapsed forecast is not a measurement. All six areas are shown.</p>'+
   wxTable(['Ski area','Base','Mid-mountain','Upper mountain'],selected.map(row=>[esc(row.name)+wxSmall(row.distinctCells+'/3 distinct forecast cells')+wxSmall(row.eligible?'Qualifies for weather comparison':row.complete?'Excluded by weather or alert':'Incomplete comparison')+(!row.elevationComplete?wxSmall(row.reasons.filter(r=>r.includes('separate elevations unverified')).join('; '),'wx-faded'):''),...row.bands.map((band,i)=>wxSkiBandMarkup(band,row.bands.slice(0,i)))]),'wx-grid wx-ski-table')+
-  '<p class="wx-note">Forecasts can change, especially farther out. Recheck the snow amount and line, cloud, gusts, alerts, lift operations and road conditions before travel. Air temperatures and cloud cover suggest thaw or refreeze potential, not actual snow quality, aspect-specific sun, crust, avalanche risk or turn-by-turn access. Snowfall-window revisions are compared separately. Recent weather-field revisions use adjacent verified sweeps of identical future windows.</p>'+wxMountainWeatherChanges((state.latestError?[]:state.latestForecastSweep?.targets||[]).filter(r=>mapFresh(r.checkedAt,30)),wxSkiSelectedDate);
+  '<p class="wx-note">Forecasts can change, especially farther out. Recheck the snow amount and line, cloud, gusts, alerts, lift operations and road conditions before travel. Air temperatures and cloud cover suggest thaw or refreeze potential, not actual snow quality, aspect-specific sun, crust, avalanche risk or turn-by-turn access. Expand Surface outlook for exact daytime air and weather windows; slope response is only conditional. Snowfall-window revisions are compared separately. Recent weather-field revisions use adjacent verified sweeps of identical future windows.</p>'+wxMountainWeatherChanges((state.latestError?[]:state.latestForecastSweep?.targets||[]).filter(r=>mapFresh(r.checkedAt,30)),wxSkiSelectedDate);
 }
 function wxPaint(){
  const mode=wxState.mode;

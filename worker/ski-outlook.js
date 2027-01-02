@@ -18,11 +18,11 @@ export function skiOutlookWindows(now){
  const p=skiOutlookParts(now),today=Date.UTC(p.year,p.month-1,p.day);
  return Array.from({length:7},(_,i)=>{
   const d=new Date(today+(i+1)*24*skiOutlookHour),prev=new Date(+d-24*skiOutlookHour);
-  const dayStart=skiOutlookLocal(d,8),dayEnd=skiOutlookLocal(d,16),morningEnd=skiOutlookLocal(d,11),nightStart=skiOutlookLocal(prev,18);
+  const dayStart=skiOutlookLocal(d,8),dayEnd=skiOutlookLocal(d,16),morningEnd=skiOutlookLocal(d,11),middayEnd=skiOutlookLocal(d,14),nightStart=skiOutlookLocal(prev,18);
   // Quantitative accumulation is published in whole provider buckets. Use
   // one exact UTC six-hour-boundary 24h period ending before ski hours.
   const snowEnd=Math.floor(dayStart/(6*skiOutlookHour))*6*skiOutlookHour;
-  return {date:d.toISOString().slice(0,10),nightStart,dayStart,morningEnd,dayEnd,snowStart:snowEnd-24*skiOutlookHour,snowEnd};
+  return {date:d.toISOString().slice(0,10),nightStart,dayStart,morningEnd,middayEnd,dayEnd,snowStart:snowEnd-24*skiOutlookHour,snowEnd};
  });
 }
 function skiOutlookBounds(validTime){
@@ -105,12 +105,17 @@ export function skiOutlookGrid(p,now,stale){
   level=skiOutlookRows(p.snowLevel,skiOutlookLevel),sky=skiOutlookRows(p.skyCover,skiOutlookSky),weather=skiOutlookRows(p.weather,skiOutlookWeather),snow=skiOutlookRows(p.snowfallAmount,skiOutlookSnow);
  const range=(rows,a,b)=>skiOutlookRange(skiOutlookWindow(rows,a,b));
  return {days:windows.map(w=>{
-  const {nightStart,dayStart,morningEnd,dayEnd,snowStart,snowEnd}=w;
+  const {nightStart,dayStart,morningEnd,middayEnd,dayEnd,snowStart,snowEnd}=w;
   const overnight=skiOutlookWindow(temperature,nightStart,dayStart),whole=skiOutlookWindow(snow,snowStart,snowEnd,true);
   const dayTemperature=range(temperature,dayStart,dayEnd),dayGust=range(wind,dayStart,dayEnd);
-  return {date:w.date,nightStart:skiOutlookISO(nightStart),dayStart:skiOutlookISO(dayStart),morningEnd:skiOutlookISO(morningEnd),dayEnd:skiOutlookISO(dayEnd),
+  return {date:w.date,nightStart:skiOutlookISO(nightStart),dayStart:skiOutlookISO(dayStart),morningEnd:skiOutlookISO(morningEnd),middayEnd:skiOutlookISO(middayEnd),dayEnd:skiOutlookISO(dayEnd),
    nightTemperature:skiOutlookRange(overnight),refreezePossible:skiOutlookFreeze(overnight),dayTemperature,dayGust,
    nightGust:range(wind,nightStart,dayStart),morningCloud:range(sky,dayStart,morningEnd),
+   // These are exact NWS air/weather state windows. No slope surface
+   // temperature, radiation, grooming or aspect is inferred by the worker.
+   morningTemperature:range(temperature,dayStart,morningEnd),middayTemperature:range(temperature,morningEnd,middayEnd),afternoonTemperature:range(temperature,middayEnd,dayEnd),
+   middayCloud:range(sky,morningEnd,middayEnd),afternoonCloud:range(sky,middayEnd,dayEnd),
+   morningWeather:skiOutlookTypes(skiOutlookWindow(weather,dayStart,morningEnd)),middayWeather:skiOutlookTypes(skiOutlookWindow(weather,morningEnd,middayEnd)),afternoonWeather:skiOutlookTypes(skiOutlookWindow(weather,middayEnd,dayEnd)),
    snowLevel:range(level,dayStart,dayEnd),nightSnowLevel:range(level,nightStart,dayStart),
    nightWeather:skiOutlookTypes(skiOutlookWindow(weather,nightStart,dayStart)),dayWeather:skiOutlookTypes(skiOutlookWindow(weather,dayStart,dayEnd)),
    snow24:{start:skiOutlookISO(snowStart),end:skiOutlookISO(snowEnd),inches:whole?skiOutlookRound(whole.reduce((sum,r)=>sum+r.value,0)):null},
