@@ -93,19 +93,21 @@ function nativeInterval(v){
 }
 function qualifiedNativeQPF(station,point,raw,now){
  const id=cnrfcGaugeStations[station],pp=point?.properties,g=raw?.properties,coords=point?.geometry?.coordinates;
- if(!names[station]||!id||point?.geometry?.type!=='Point'||!Array.isArray(coords)||!coords.slice(0,2).every(number)||Math.abs(coords[0]-id[3])>.0002||Math.abs(coords[1]-id[2])>.0002)return null;
+ if(!names[station]||!id||point?.geometry?.type!=='Point'||!Array.isArray(coords)||coords.length!==2||!coords.every(number)||Math.abs(coords[0]-id[3])>.0002||Math.abs(coords[1]-id[2])>.0002)return null;
  if(!['REV','STO','MTR'].includes(pp?.gridId)||![pp.gridX,pp.gridY].every(x=>Number.isInteger(x)&&x>=0&&x<1000))return null;
  const gridId=pp.gridId+'/'+pp.gridX+','+pp.gridY,uri='https://api.weather.gov/gridpoints/'+gridId;
  if(pp.forecastGridData!==uri||g?.gridId!==pp.gridId||g.gridX!==pp.gridX||g.gridY!==pp.gridY)return null;
  const issued=nwsRangeTime(g.updateTime),e=g.elevation,elevation=number(e?.value)?e.unitCode==='wmoUnit:m'?e.value/.3048:e.unitCode==='wmoUnit:ft'?e.value:null:null;
  if(!number(issued)||issued>now||now-issued>12*hour||!number(elevation)||Math.abs(elevation-id[4])>300)return null;
  const q=g.quantitativePrecipitation,scale={'wmoUnit:mm':1/25.4,'wmoUnit:m':1000/25.4,'wmoUnit:in':1}[q?.uom];
- if(!scale||!Array.isArray(q?.values)||!q.values.length||q.values.length>1500)return null;
+ if(!number(scale)||scale<=0||!Array.isArray(q?.values)||!q.values.length||q.values.length>1500)return null;
  const parsed=q.values.map(nativeInterval);
  if(parsed.some(x=>!x))return null;
  const unique=[...new Map(parsed.map(v=>[v.start+'|'+v.end+'|'+v.value,v])).values()];
- const windows=unique.filter(v=>v.end-v.start===window&&v.end%window===0&&number(v.value)&&!unique.some(x=>x!==v&&x.start<v.end&&x.end>v.start)).map(v=>({start:v.start,end:v.end,amountIn:Math.round(v.value*scale*1000)/1000}));
- return {station,point:id[1],lat:id[2],lon:id[3],elevationFt:Math.round(elevation),gridId,issued,checked:now,source:uri,windows};
+ const exact=unique.filter(v=>v.end-v.start===window&&v.end%window===0),overlap=v=>unique.some(x=>x!==v&&x.start<v.end&&x.end>v.start);
+ const windows=exact.filter(v=>number(v.value)&&!overlap(v)).map(v=>({start:v.start,end:v.end,amountIn:Math.round(v.value*scale*1000)/1000}));
+ const disputed=exact.filter(v=>overlap(v)).map(v=>v.start+'|'+v.end);
+ return {station,point:id[1],lat:id[2],lon:id[3],elevationFt:Math.round(elevation),gridId,issued,checked:now,source:uri,windows,disputed};
 }
 function leadBucket(delta){return delta>=24*hour&&delta<48*hour?24:delta>=12*hour&&delta<24*hour?12:delta>=6*hour&&delta<12*hour?6:delta>0&&delta<6*hour?0:null}
 const predKey=(p,s,l)=>predPrefix+p.station+':'+iso(s)+':'+String(l).padStart(2,'0');
@@ -115,7 +117,7 @@ async function freezeQCForecasts(db,p,observedAt){
  const priorCheck=await get(db,nwsCheck+':'+p.station);
  if(number(priorCheck?.issued)&&p.issued<priorCheck.issued)return {state:'older-grid',issued:p.issued,retainedIssue:priorCheck.issued,storedIssue:priorCheck.issued};
  const known=new Map(p.windows.map(w=>[w.start+'|'+w.end,w]));
- const conflicts=new Set();
+ const conflicts=new Set(p.disputed||[]);
  for(const {value:x} of prior){
   const w=known.get(x.start+'|'+x.end);
   if(x.issued===p.issued&&(x.gridId!==p.gridId||x.elevationFt!==p.elevationFt||w&&x.amountIn!==w.amountIn))conflicts.add(x.start+'|'+x.end);
@@ -179,7 +181,7 @@ function pairQCForecasts(reports,forecasts){
  const obs=reconcileQCReports(reports),pairs=[];
  for(const p of forecasts){
   const id=cnrfcGaugeStations[p.station],m=obs.get(p.station+'|'+p.end);
-  if(!names[p.station]||!id||!m||!m.nonEstimated||!['reported','no-measurable-precipitation'].includes(m.state)||p.state!=='frozen'||p.start!==m.start||p.end-p.start!==window||!number(p.captured)||!number(p.issued)||!(p.issued<=p.captured&&p.captured<p.start)||p.lead!==leadBucket(p.start-p.captured)||!number(p.amountIn)||p.amountIn<0||p.lat!==id[2]||p.lon!==id[3]||!number(p.elevationFt)||Math.abs(p.elevationFt-id[4])>300||!/^https:\/\/api\.weather\.gov\/gridpoints\/(?:REV|STO|MTR)\/\d{1,3},\d{1,3}$/.test(p.source)||p.source!=='https://api.weather.gov/gridpoints/'+p.gridId)continue;
+  if(!names[p.station]||!id||p.point!==id[1]||!m||!m.nonEstimated||!['reported','no-measurable-precipitation'].includes(m.state)||p.state!=='frozen'||p.start!==m.start||p.end-p.start!==window||!number(p.captured)||!number(p.issued)||!(p.issued<=p.captured&&p.captured<p.start)||p.lead!==leadBucket(p.start-p.captured)||!number(p.amountIn)||p.amountIn<0||p.lat!==id[2]||p.lon!==id[3]||!number(p.elevationFt)||Math.abs(p.elevationFt-id[4])>300||!/^https:\/\/api\.weather\.gov\/gridpoints\/(?:REV|STO|MTR)\/\d{1,3},\d{1,3}$/.test(p.source)||p.source!=='https://api.weather.gov/gridpoints/'+p.gridId)continue;
   pairs.push({station:p.station,point:p.point,start:p.start,end:p.end,lead:p.lead,captured:p.captured,forecastIssued:p.issued,gridId:p.gridId,forecastSource:p.source,qpf:p.amountIn,actual:m.amountIn,observationIssue:m.issued,observationChecked:m.checked,observationSource:m.source,scoreEligible:false});
  }
  return {stationWindows:obs.size,nonEstimatedWindows:[...obs.values()].filter(x=>x.nonEstimated).length,estimatedWindows:[...obs.values()].filter(x=>x.state==='estimated').length,missingWindows:[...obs.values()].filter(x=>x.state==='missing').length,disputedWindows:[...obs.values()].filter(x=>x.state==='disputed').length,matchedForecasts:pairs.length,distinctMatchedWindows:new Set(pairs.map(p=>p.station+'|'+p.end)).size,records:pairs.sort((a,b)=>b.end-a.end||a.station.localeCompare(b.station)||a.lead-b.lead).slice(0,28)};
