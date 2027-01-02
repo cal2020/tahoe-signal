@@ -145,6 +145,9 @@ jobs:
       - name: Independently verify sampled frozen storm predictions and gauge receipts; server push poll only
         if: ${{ always() && github.event_name != 'pull_request' }}
         run: node scripts/live-storm-verification.mjs --compact --require-reproduced-sample ${{ (github.event_name == 'push' || inputs.require_deployed_build) && '--require-build' || '' }}
+      - name: Independently compare provisional hour-ending CNRFC gauge receipts (not scored)
+        if: ${{ always() && github.event_name != 'pull_request' }}
+        run: node scripts/live-cnrfc-hourly-gauge.mjs
       - name: Independently compare scheduled radar bytes and masks (not measured rain or forecast skill)
         if: ${{ always() && github.event_name != 'pull_request' }}
         run: node scripts/live-scheduled-radar-agreement.mjs
