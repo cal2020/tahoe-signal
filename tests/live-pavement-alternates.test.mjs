@@ -127,3 +127,9 @@ test('two incomplete attempts can record all three separate matches but cannot p
  assert.equal(result.verified,2);assert.equal(result.status,'alternate-listing-agreement-incomplete');assert.equal(result.attempts.length,2);
  assert.deepEqual(result.independentlyVerifiedAcrossAttempts,['backup','currentMirror','madis']);assert.match(result.acrossAttemptsScope,/not a simultaneous/);
 });
+
+test('independent current mirror audit treats retained newer direct clock as the superseding source even after a stale publisher rollback',()=>{
+ const a=app(),s=sources(),p=a.points[0];Object.assign(p,{reason:'superseded observation',observedAt:'2026-05-19T19:56:03Z',hardwareState:{status:'healthy',observedAt:'2026-12-31T22:06:00Z'},previous:{observedAt:'2026-12-31T22:06:00Z'}});
+ let r=compareAlternatePavement(a,s,now);assert.equal(r.sources.currentMirror.rows[0].state,'withheld-confirmed');
+ a.currentMirror.rows[0].samples=[{surfaceF:35.1,condition:'Wet'}];r=compareAlternatePavement(a,s,now);assert.equal(r.sources.currentMirror.rows[0].state,'unsafe-alternate-claim');
+});

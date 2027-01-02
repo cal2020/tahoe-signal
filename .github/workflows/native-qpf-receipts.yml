@@ -1,0 +1,47 @@
+name: Independent native precipitation receipts
+on:
+  schedule:
+    # After the site's hourly :11 capture; actual start may be delayed by GitHub.
+    - cron: '23 * * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ridgepop-native-qpf-receipts
+  cancel-in-progress: false
+jobs:
+  verify-one-station:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Restore latest independent NWS refusal receipt
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/native-qpf-pause.json
+          key: ridgepop-native-qpf-pause-v1-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: ridgepop-native-qpf-pause-v1-
+      - name: Compare one exact same-issue still-future native grid against production
+        run: node scripts/audit-cnrfc-native-forecast.mjs --pause-file "$RUNNER_TEMP/native-qpf-pause.json" --evidence-file "$RUNNER_TEMP/native-qpf-evidence.json"
+      - name: Persist independent publisher refusal if present
+        if: ${{ always() }}
+        id: pause
+        run: |
+          if [ -f "$RUNNER_TEMP/native-qpf-pause.json" ]; then echo "present=true" >> "$GITHUB_OUTPUT"; fi
+      - name: Cache independent NWS refusal receipt
+        if: ${{ always() && steps.pause.outputs.present == 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/native-qpf-pause.json
+          key: ridgepop-native-qpf-pause-v1-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Retain exact public source and app receipt or explicit missing evidence
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-qpf-source-receipt
+          path: ${{ runner.temp }}/native-qpf-evidence.json
+          if-no-files-found: warn
+          retention-days: 30

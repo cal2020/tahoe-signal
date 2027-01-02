@@ -1746,3 +1746,15 @@ test('missing Nevada event roadway is an unscoped gap across seven groups, not s
  assert.equal(valid.coverage.incidents.inventoryComplete,true);assert.equal(valid.coverage.incidents.inventoryRejected,0);
  assert.ok([...valid.groups,valid.approach88].every(g=>g.incidentInventoryRejected===0));
 });
+
+test('months-old provider rollback retains both station clocks and withholds older current mirror on worker and browser',async()=>{
+ const {currentProbes}=await import('../worker/road-evidence.js'),db=database(),r=CA_PAVEMENT_ROSTER.find(x=>x.stationId==='CD043');
+ await fetchRoadPavement(fail,rwisRead(riverton('18:04:00','2')),db,now+60000);
+ const rolled=await fetchRoadPavement(fail,rwisRead(riverton('11:56:03','2','2026-05-19')),db,now+120000),p=rolled.points.find(x=>x.stationId==='CD043');
+ assert.equal(rolled.coverage.current,0);assert.equal(p.reason,'superseded observation');assert.equal(p.sourceRollback.returnedAt,p.observedAt);assert.equal(p.sourceRollback.retainedAt,'2026-12-29T02:04:00.000Z');assert.equal(p.previous.observedAt,p.sourceRollback.retainedAt);assert.deepEqual(p.conditions,[]);assert.deepEqual(p.surfaceF,[]);
+ const mirror={data:[{station:'CD043',network:'CA_RWIS',state:'CA',lat:r.lat,lon:r.lon,utc_valid:'2026-12-29T02:03:00Z',tsf0:35.1,scond0:'Wet'}]};
+ const worker=currentProbes(mirror,rolled.points,now+120000)[0];assert.equal(worker.samples.length,0);assert.match(worker.reason,/newer direct observation/);
+ const ui=page({now:new Date(now+120000).toISOString()});await ui.settle();const browser=ui.run('browserCurrentProbes('+JSON.stringify(mirror)+','+JSON.stringify(rolled.points)+','+(now+120000)+')');assert.equal(browser[0].samples.length,0);
+ const summary=ui.run('pavementGapSummary('+JSON.stringify(rolled)+')');assert.equal(summary['older observation returned'],1);
+ const fresh=await fetchRoadPavement(fail,rwisRead(riverton('18:07:00','2')),db,now+180000);assert.equal(fresh.coverage.current,1);
+});

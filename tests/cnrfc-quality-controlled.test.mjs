@@ -96,3 +96,17 @@ test('independent native-QPF audit verifies exact retained raw amount and reject
  const result=await checkNativeForecast({fetcher,clock:()=>t});assert.equal(result.status,'native-forecast-representation-agreement');assert.equal(result.matched,1);assert.equal(requests,2);
  const paused=await checkNativeForecast({fetcher:async u=>u.endsWith('/api/storm-accuracy')?Response.json({qualityControlledSixHour:{...app,forecastChecks:[{retryAt:t+h}]}}):fetcher(u),clock:()=>t});assert.equal(paused.reason,'publisher-pause-active');assert.equal(requests,2);
 });
+test('scheduled independent native audit retains replayable exact public receipts and pauses after refusal',async()=>{
+ const {checkNativeForecast,compareNativeForecasts,validNativePause}=await import('../scripts/audit-cnrfc-native-forecast.mjs');
+ const t=Date.parse('2027-01-01T08:11Z'),s=Date.parse('2027-01-01T18:00Z'),db=database(),a=qpf('KRNO',t,[v(s,2.54)]),reader=async u=>u.includes('/points/')?a[0]:a[1];
+ await captureQCForecast(db,reader,t,t);const app=await readCnrfcQC(db,t);let calls=0,evidence;
+ const fetcher=async u=>{if(u.endsWith('/api/version'))return Response.json({build:'exact'});if(u.endsWith('/api/storm-accuracy'))return Response.json({qualityControlledSixHour:app});calls++;return Response.json(await reader(u))};
+ const r=await checkNativeForecast({fetcher,clock:()=>t,evidenceSink:x=>{evidence=x}});assert.equal(r.status,'native-forecast-representation-agreement');assert.equal(r.sourceReads,2);assert.equal(evidence.evidenceKind,'live-public-source-read');
+ const saved=JSON.parse(JSON.stringify(evidence)).receipt;assert.equal(compareNativeForecasts(saved.station,saved.appReceipts,saved.point,saved.grid,saved.comparedAt).matched,1);assert.deepEqual(Object.keys(saved.grid.properties).sort(),['elevation','gridId','gridX','gridY','quantitativePrecipitation','updateTime']);
+ const future=structuredClone(saved.appReceipts);future[0].captured=t+60000;assert.equal(compareNativeForecasts(saved.station,future,saved.point,saved.grid,t).checks[0].state,'receipt-unqualified');
+ const denied=await checkNativeForecast({fetcher:async u=>u.startsWith('https://api.weather.gov/')?new Response(null,{status:429,headers:{'Retry-After':'7200'}}):fetcher(u),clock:()=>t});assert.equal(denied.sourceReads,1);assert.equal(denied.accessBlocked.retryAt,t+2*h);assert.ok(validNativePause(denied.accessBlocked));
+ for(const args of [{independentPause:denied.accessBlocked},{pauseUnverified:true}]){
+  const skipped=await checkNativeForecast({fetcher,clock:()=>t,evidenceSink:x=>{evidence=x},...args});assert.equal(skipped.sourceReads,0);assert.equal(evidence.evidenceKind,'app-only-no-source-request');assert.equal(evidence.receipt,null);
+ }
+ assert.equal(calls,2);
+});

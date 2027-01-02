@@ -103,7 +103,7 @@ export function comparePavement(app,feeds,now=Date.now()){
   if(candidates.length!==1)return {...base,state:candidates.length?'duplicate-app-station':'missing-app-station'};
   const p=candidates[0],at=Date.parse(p.observedAt),current=p.stale===false&&p.unavailable===false;
   const exact=direct.filter(r=>r.at===at),newest=direct.filter(r=>Number.isFinite(r.at)).sort((a,b)=>b.at-a.at)[0];
-  const evidence={...base,appAt:p.observedAt??null,appCurrent:current,appReason:p.reason??null};
+  const evidence={...base,appAt:p.observedAt??null,appCurrent:current,appReason:p.reason??null,appPriorAt:p.previous?.observedAt??null,appHardwareAt:p.hardwareState?.observedAt??null,appSourceRollback:p.sourceRollback??null};
   if(!appFresh||!matching(p,station))return {...evidence,state:'invalid-app-observation'};
   if(current){
    if(!recent(at,now)||!list(p.conditions).length||p.hardwareState?.status==='fault')return {...evidence,state:'unsafe-current-claim'};
@@ -131,6 +131,7 @@ export function comparePavement(app,feeds,now=Date.now()){
  return {status:verified===roster.length&&appFresh&&extras.length===0?'pavement-coverage-verified':'pavement-coverage-incomplete',
   scope:'Twelve known California Caltrans D3 surface stations; exact-clock direct probe agreement, latest source diagnosis and freshness, not continuous route safety or alternate-temperature verification.',
   checkedAt:new Date(now).toISOString(),appRetrievedAt:app?.retrievedAt??null,appFresh,currentVerified:verified,unavailableDisclosed:disclosed,sourceMissingDisclosed,sourceOutOfServiceDisclosed,sourceUnavailableDisclosed,sourceServiceUnverifiedDisclosed,total:roster.length,extras,
+  appDirectSources:list(app?.districts).flatMap(d=>list(d.sources).map(s=>({district:d.district,url:s.url,state:s.state,available:s.available,checkedAt:s.checkedAt,requestedAt:s.requestedAt,recentObservations:s.recentObservations,httpStatus:s.httpStatus,transportFailure:s.transportFailure}))),
   alternateSources:Object.fromEntries(['backup','currentMirror','madis'].map(k=>[k,{available:app?.[k]?.unavailable===false,rows:list(app?.[k]?.rows).length}])),rows};
 }
 export async function checkLivePavementAgreement({fetcher=fetch,origin=HOST,now,clock=now===undefined?Date.now:()=>now,pavementSession=createPavementAuditSession(clock)}={}){
