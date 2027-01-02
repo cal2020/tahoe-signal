@@ -1,7 +1,28 @@
 // Independent public-list transport. Never substitute the app response for an official list.
-export function createNevadaAuditSession(clock=Date.now){
- let denial=null,active=0;const waiting=[];
- return {blocked:()=>denial,deny:failure=>denial??=({...failure,checkedAt:new Date(clock()).toISOString()}),run:async task=>{
+const hosts=['www.nvroads.com','prod-nv.ibi511.com'];
+const paths=['/List/GetData/RoadConditions','/List/GetData/traffic','/List/GetData/WeatherStations','/List/GetData/MessageSigns'];
+const minimumPause=status=>[401,403,429,451].includes(status)?({401:1800000,403:1800000,429:3600000,451:21600000})[status]:0;
+// Only the exact publisher, finite observation clock and valid deadline are
+// eligible for reuse. A restored receipt is not a new provider observation.
+export function normalizeNevadaAuditPause(value,now){
+ const checked=Date.parse(value?.checkedAt),retry=Date.parse(value?.retryAt),minimum=minimumPause(value?.httpStatus);
+ if(!hosts.includes(value?.host)||!paths.includes(value?.path)||!minimum||!Number.isFinite(checked)||checked>now||!Number.isFinite(retry)||retry<checked+minimum)return null;
+ return {host:value.host,path:value.path,httpStatus:value.httpStatus,checkedAt:new Date(checked).toISOString(),retryAt:new Date(retry).toISOString()};
+}
+export function createNevadaAuditSession(clock=Date.now,{priorDenial=null,pauseStateUnverified=false}={}){
+ let denial=normalizeNevadaAuditPause(priorDenial,clock()),freshDenial=false,active=0;const waiting=[];
+ const blocked=()=>denial&&clock()<Date.parse(denial.retryAt)?denial:null;
+ const deny=(failure,retryAfter)=>{
+  const now=clock(),minimum=minimumPause(failure?.httpStatus);
+  if(!minimum||!hosts.includes(failure?.host)||!paths.includes(failure?.path))return blocked();
+  const value=typeof retryAfter==='string'?retryAfter.trim():'',requested=/^\d+$/.test(value)?now+Number(value)*1000:Date.parse(value);
+  const retryAt=new Date(Math.max(now+minimum,Number.isFinite(requested)&&requested<=8640000000000000?requested:0)).toISOString();
+  const previous=blocked();freshDenial=true;
+  if(previous){if(Date.parse(retryAt)>Date.parse(previous.retryAt))denial={...previous,retryAt};}
+  else denial={host:failure.host,path:failure.path,httpStatus:failure.httpStatus,checkedAt:new Date(now).toISOString(),retryAt};
+  return denial;
+ };
+ return {blocked,deny,newDenial:()=>freshDenial,pauseStateUnverified:()=>pauseStateUnverified,run:async task=>{
   if(active>=3)await new Promise(resolve=>waiting.push(resolve));else active++;
   try{return await task()}finally{const next=waiting.shift();if(next)next();else active--}
  }};
@@ -18,12 +39,13 @@ export function nevadaAuditReader(fetcher,session=createNevadaAuditSession()){
   const fail=(reason,extra={})=>{failures.push({host:u.hostname,path:u.pathname,reason,...extra});return null};
   const request=async()=>{
   const blocked=session.blocked();
-  if(officialList&&blocked)return fail('provider-access-paused',{blockedHttpStatus:blocked.httpStatus,denialCheckedAt:blocked.checkedAt,networkRequested:false});
+  if(officialList&&blocked)return fail('provider-access-paused',{blockedHttpStatus:blocked.httpStatus,denialCheckedAt:blocked.checkedAt,retryAt:blocked.retryAt,networkRequested:false});
+  if(officialList&&session.pauseStateUnverified())return fail('provider-pause-state-unverified',{networkRequested:false});
   if(officialList)publicRequests++;
   try{
    const response=await fetcher(url,{headers,signal:AbortSignal.timeout(25000)});
    if(!response.ok){
-    if(officialList&&[401,403,429,451].includes(response.status))session.deny({host:u.hostname,path:u.pathname,httpStatus:response.status});
+    if(officialList&&[401,403,429,451].includes(response.status))session.deny({host:u.hostname,path:u.pathname,httpStatus:response.status},response.headers?.get?.('Retry-After'));
     return fail('http-'+(response.status||'unknown'));
    }
    try{return await response.json()}catch{return fail('invalid-json')}
@@ -62,7 +84,7 @@ export function nevadaAuditReader(fetcher,session=createNevadaAuditSession()){
   for(const host of ['www.nvroads.com','prod-nv.ibi511.com']){
    const rows=await list(kind,query,host);
    if(rows!==null)return {rows,host};
-   if(session.blocked())break;
+   if(session.blocked()||session.pauseStateUnverified())break;
   }
   return {rows:null,host:null};
  }

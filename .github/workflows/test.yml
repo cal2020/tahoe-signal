@@ -61,9 +61,24 @@ jobs:
       - name: Diagnose public CHP source clocks and app coverage (candidate research)
         if: ${{ always() && github.event_name == 'pull_request' && github.head_ref == 'audit/chp-receipt-integrity' }}
         run: node scripts/live-chp-availability.mjs --diagnostic
-      - name: Independently compare Nevada 511 segments, closures, roadside weather and message signs in one source session
+      - name: Restore independent Nevada 511 publisher pause receipt
+        id: nv_pause_restore
         if: ${{ always() && github.event_name != 'pull_request' }}
-        run: node scripts/live-nevada-public-audit.mjs
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/ridgepop-nevada-audit-pause.json
+          key: ridgepop-nevada-audit-pause-v1-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: ridgepop-nevada-audit-pause-v1-
+      - name: Independently compare Nevada 511 segments, closures, roadside weather and message signs in one source session
+        id: nv_public_audit
+        if: ${{ always() && github.event_name != 'pull_request' }}
+        run: node scripts/live-nevada-public-audit.mjs --pause-file "$RUNNER_TEMP/ridgepop-nevada-audit-pause.json" --pause-seed docs/nevada-511-audit-pause-bootstrap.json ${{ steps.nv_pause_restore.outcome != 'success' && '--pause-state-unavailable' || '' }} ${{ steps.nv_pause_restore.outputs.cache-matched-key != '' && '--pause-cache-expected' || '' }}
+      - name: Save newly observed independent Nevada 511 publisher pause receipt
+        if: ${{ always() && github.event_name != 'pull_request' && steps.nv_public_audit.outputs.new_denial == 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/ridgepop-nevada-audit-pause.json
+          key: ridgepop-nevada-audit-pause-v1-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Independently compare official numeric resort snow listings
         if: ${{ always() && github.event_name != 'pull_request' }}
         run: node scripts/live-snow-agreement.mjs

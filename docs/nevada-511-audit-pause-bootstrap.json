@@ -1,0 +1,9 @@
+{
+  "host": "www.nvroads.com",
+  "path": "/List/GetData/RoadConditions",
+  "httpStatus": 403,
+  "checkedAt": "2027-01-02T03:59:02.154Z",
+  "retryAt": "2027-01-02T04:29:02.154Z",
+  "evidence": "https://github.com/cal2020/tahoe-signal/actions/runs/53245070790",
+  "note": "Pre-cache independent HTTP 403; the original audit did not capture Retry-After. Apply the 30-minute minimum without claiming a later publisher-supplied deadline."
+}
