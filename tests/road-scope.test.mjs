@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {scopedRoadReport,scopedReturnReport,routeStatus,roadChangeWords,pacificStamp} from '../worker/road-scope.js';
+import {scopedRoadReport,scopedReturnReport,routeStatus,roadChangeWords,pacificStamp,sameRoadReport} from '../worker/road-scope.js';
 test('US-50 filters fog and retains mountain chains across wrapped lines',()=>{
  const r=scopedRoadReport('50','[IN THE SACRAMENTO VALLEY & THE LAKE TAHOE BASIN]\nChains are required on all vehicles except 4-wheel-drive vehicles with snow\ntires on all 4 wheels from Twin Bridges to Meyers (El Dorado Co)\nPlease research chain control locations as Caltrans is currently working to\nupdate chain control descriptions for consistency with quickmap.dot.ca.gov\nThere is a dense fog advisory in effect from the Jct of I 80\n/in West Sacramento/ to the Yolo/Sacramento Co line - Motorists are advised to\ndrive with caution');
  assert.equal(r.status,'chains');assert.match(r.report,/Twin Bridges to Meyers/);assert.doesNotMatch(r.report,/Sacramento|Yolo|fog|Please research/);
@@ -88,6 +88,28 @@ test('SR89 excludes explicit north-only notices and retains a segment reaching T
  assert.match(r.report,/from Truckee \(Nevada Co\) to 12.2 mi north/);
  assert.match(r.report,/Is closed from Truckee to the Sierra\/Plumas Co Line/);
  assert.doesNotMatch(r.report,/Sierraville/);assert.equal(r.omitted,2);
+});
+// Official SR-89 bulletin, Jan 2 at 03:45 PT: the same Luther Pass range
+// appeared under Central Sierra and Northern California headings. The
+// fixture uses concise equivalent wording, not a current road assertion.
+test('identical named physical range across regional headings appears once',()=>{
+ const notice='Chains are required from Picketts Jct to US 50 near Luther Pass';
+ const c='[IN THE CENTRAL CALIFORNIA AREA & SIERRA NEVADA]',n='[IN THE NORTHERN CALIFORNIA AREA]';
+ const closure='Is closed from Emerald Bay to Bliss State Park - Due to snow';
+ const r=scopedRoadReport('89',[c,notice,n,closure,notice].join('\n'));
+ assert.equal(r.status,'closure');assert.equal(r.report.split(notice).length-1,1);
+ assert.match(r.report,/Emerald Bay to Bliss State Park/);
+ const directed=scopedRoadReport('89',[c,'**For Northbound Traffic:',notice,n,'**For Southbound Traffic:',notice].join('\n'));
+ assert.equal(directed.report.split(notice).length-1,2);
+ assert.match(directed.report,/Northbound Traffic/);assert.match(directed.report,/Southbound Traffic/);
+ const generic='No traffic restrictions are reported for this area.';
+ assert.equal(scopedRoadReport('89',[c,generic,n,generic].join('\n')).report.split(generic).length-1,2);
+ const at='2027-01-02T12:00:00Z';
+ assert.equal(sameRoadReport([notice,closure,notice].join('\n'),[notice,closure].join('\n'),at),true);
+ assert.equal(sameRoadReport([notice,closure,notice].join('\n'),[notice].join('\n'),at),false);
+ assert.equal(sameRoadReport(['**For Northbound Traffic:',notice,'**For Southbound Traffic:',notice].join('\n'),['**For Northbound Traffic:',notice].join('\n'),at),false);
+ assert.equal(sameRoadReport([notice,notice].join('\n'),'Traction devices are required from Picketts Jct to US 50 near Luther Pass',at),false);
+ assert.equal(sameRoadReport([generic,generic].join('\n'),generic,at),false);
 });
 test('identical notice text retains distinct directions',()=>{
  const notice='Chains are required from Truckee to Tahoe City';

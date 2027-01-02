@@ -53,6 +53,11 @@ function northOnly89Notice(text){
  const point=location.match(/\bat\s+(.+)$/i);
  return !!point&&north89Location.test(point[1].trim());
 }
+// A named Tahoe range is a physical segment, not a regional summary. The
+// publisher can print the same range under two adjacent regional headings.
+// Keep regional scope for generic notices and keep each traffic direction.
+const namedTahoeRange=s=>beginsNotice.test(s)&&/\b(?:from\s+.+?\s+to\s+|between\s+.+?\s+and\s+)/i.test(s)&&inTahoe.test(s.replace(/\([^)]*\)/g,''));
+const noticeTextKey=s=>s.replace(/\s+/g,' ').trim().toLowerCase();
 export function scopedRoadReport(id,body){
  const blocks=String(body).split(/(?=\[(?:IN|BUSINESS|CAPITAL))/i).filter(Boolean);
  const accepted=[],seen=new Set();let omitted=0, ambiguous=0, inForce='';
@@ -85,7 +90,7 @@ export function scopedRoadReport(id,body){
    if(outsideTahoe.test(s)&&inTahoe.test(s)){ambiguous++;if(!['closure','chains'].includes(routeStatus(s))&&!classBan(s))continue}
    // A duplicated same-direction notice is not another restriction.
    // Opposite directions remain separate even when the wording is identical.
-   const key=JSON.stringify([title.toLowerCase(),item.direction.toLowerCase(),s.replace(/\s+/g,' ').trim().toLowerCase()]);
+   const key=JSON.stringify([namedTahoeRange(s)?'':title.toLowerCase(),item.direction.toLowerCase(),noticeTextKey(s)]);
    if(seen.has(key))continue;
    seen.add(key);
    // An area without a traffic heading must not inherit the direction of the area before it.
@@ -217,7 +222,23 @@ function timedNotices(report,seen){
  }
  return notices;
 }
+// Treat removal of an exact duplicate physical-range line as a formatting
+// correction rather than a new travel hazard. Do not collapse directions,
+// generic region-wide notices, or text that differs in time or restriction.
+function withoutRepeatedRanges(report){
+ const seen=new Set();let heading='';
+ return String(report||'').split('\n').filter(raw=>{
+  const s=raw.trim(),dir=s.match(/^(\*\*For (?:Eastbound|Westbound|Northbound|Southbound) Traffic:)\s*(.*)$/i);
+  if(dir){heading=dir[1].toLowerCase();return true}
+  if(/^\[/.test(s)){heading='';return true}
+  if(!namedTahoeRange(s))return true;
+  const key=JSON.stringify([heading,noticeTextKey(s)]);
+  if(seen.has(key))return false;
+  seen.add(key);return true;
+ }).join('\n');
+}
 export function sameRoadReport(before,after,observed){
+ before=withoutRepeatedRanges(before);after=withoutRepeatedRanges(after);
  if(flatReport(before)===flatReport(after))return true;const seen=pacificClock(observed),old=timedNotices(before,seen),next=timedNotices(after,seen);
  return old.length===next.length&&next.every((n,i)=>n.text===old[i].text&&(!n.times.length||!old[i].times.length||n.times.join()===old[i].times.join()));
 }
