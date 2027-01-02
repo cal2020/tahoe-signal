@@ -6,9 +6,10 @@ export const pageSource=html.match(/<script type="module">([\s\S]*?)<\/script>/)
 export const accessBlock=pageSource.slice(pageSource.indexOf('const accessMaps='),pageSource.indexOf('const accessBases='));
 export const plain=value=>JSON.parse(JSON.stringify(value));
 export function clockAt(iso){const at={now:Date.parse(iso)};return {at,Date:class extends Date{constructor(...args){if(args.length)super(...args);else super(at.now)}static now(){return at.now}}}}
-export function page({now='2026-12-24T18:00:00Z',lifts=null,forecast=null,roads=null,nevada=null,chains=null,stored={},session=new Map(),device={},navigation='navigate',posts=null,initialHidden=false}={}){
- const scrolls=[],source=posts?pageSource.replace('"__BLOG_POSTS__"',()=>JSON.stringify(posts)):pageSource;
- const markup=html.slice(0,html.indexOf('<script type="module">')),storage=new Map(Object.entries(stored)),elements=new Map(),handlers={},clock=clockAt(now),feeds={lifts,forecast,roads,nevada,chains},shared=[],reloads=[];
+export function page({now='2026-12-24T18:00:00Z',lifts=null,forecast=null,roads=null,nevada=null,chains=null,stored={},session=new Map(),device={},navigation='navigate',posts=null,initialHidden=false,htmlDocument=html}={}){
+ const module=htmlDocument.match(/<script(?: nonce="[^"]+")? type="module">([\s\S]*?)<\/script>/);if(!module)throw Error('Page module missing');const moduleSource=module[1];
+ const scrolls=[],source=posts?moduleSource.replace('"__BLOG_POSTS__"',()=>JSON.stringify(posts)):moduleSource;
+ const markup=htmlDocument.slice(0,module.index),storage=new Map(Object.entries(stored)),elements=new Map(),handlers={},clock=clockAt(now),feeds={lifts,forecast,roads,nevada,chains},shared=[],reloads=[];
  const make=id=>({id,textContent:'',innerHTML:'',value:({archiveRange:'night',eventKindFilter:'all',alertRoad:'80',alertKind:'any'})[id]||'',hidden:false,checked:false,disabled:false,style:{},dataset:{},handlers:{},classList:{add(){},remove(){},contains:()=>false,toggle(){}},setAttribute(){},addEventListener(type,fn){(this.handlers[type]||=[]).push(fn)},scrollIntoView(){},focus(){},closest:()=>null});
  for(const m of markup.matchAll(/\bid="([^"]+)"/g))elements.set(m[1],make(m[1]));
  const dialog=elements.get('locationDialog');

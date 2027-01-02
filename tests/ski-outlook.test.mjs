@@ -1,4 +1,6 @@
 import test from 'node:test';
+import {readFileSync} from 'node:fs';
+import {checkCapturedSkiChoice,referenceSkiChoice} from '../scripts/ski-choice-replay.mjs';
 import assert from 'node:assert/strict';
 import {skiOutlookGrid,skiOutlookWindows} from '../worker/ski-outlook.js';
 import {fetchStormBrief} from '../worker/storms.js';
@@ -362,4 +364,66 @@ test('W01 pre-disconnect forecast read cannot become the new current evidence af
  const f=feeds(),p=browser(f);p.run("window.navigator={onLine:true};state.view='history';window.oldSkiFeeds="+JSON.stringify(f)+";fetch=async url=>{if(url==='/api/storm-brief')return new Promise(resolve=>{window.releaseOldUpper=()=>resolve(Response.json(window.oldSkiFeeds.upper))});if(url==='/api/storm-base')return Response.json(window.oldSkiFeeds.base);if(url==='/api/storm-mid')return Response.json(window.oldSkiFeeds.mid);return new Response('',{status:503})};window.oldRead=loadStormBrief(true)");
  await p.settle();p.run("networkGeneration++;wasOffline=true;window.navigator.onLine=false;window.releaseOldUpper()");await p.run('window.oldRead');
  p.run('window.navigator.onLine=true;wasOffline=false');assert.equal(p.run('wxState.failed'),true);assert.equal(plain(p.run('wxSkiModel()')).ranked.length,0);
+});
+
+test('W01 a monitor receipt viewed from Today or Plan retains an exact conflict before a later partial sweep or Weather visit',async()=>{
+ const f=feeds(),{r,w,target}=observedDispute(f),p=browser(f);
+ await p.settle();
+ p.run('state.view="plan";window.monitorReply='+JSON.stringify({latest:[],forecastSweep:{targets:[target]}})+';fetch=async url=>url==="/api/monitor/latest"?Response.json(window.monitorReply):new Response("",{status:503})');
+ await p.run('loadLatestSignal(true)');
+ assert.ok(p.storage.get('ts-ski-weather-disputes-v1'),'receipt persisted without rendering Weather');
+ p.run('window.monitorReply={latest:[],forecastSweep:{targets:[]}}');
+ await p.run('loadLatestSignal(true)');
+ const q=browser(f,{stored:Object.fromEntries(p.storage)});
+ const band=plain(q.run('wxSkiBand('+JSON.stringify(r.id)+',"upper",'+JSON.stringify(w.date)+')'));
+ assert.equal(band.complete,false);assert.ok(band.reasons.some(x=>x.includes('Same-issued weather fields disputed')));
+});
+test('W01 an unrelated area or grid in history cannot falsely dispute the current target',()=>{
+ const f=feeds(),r=f.upper.reports[0],w=r.skiOutlook.days[1].snow24;
+ const make=(id,key,inches)=>({id,band:r.band,key,issue:r.issuedAt,eventId:'event',windows:[{...w,inches}]});
+ const grid=[r.office,r.x,r.y,r.gridElevationFt].join('/');
+ r.history=[make(r.id,grid,4),make('unrelated',grid,9),make(r.id,'REV/1/2/100',10)];
+ let p=browser(f);assert.equal(plain(p.run('wxSkiModel()')).ranked.length,42);
+ const conflict=make(r.id,grid,5);conflict.windows[0].start=conflict.windows[0].start.replace('Z','+00:00');conflict.windows[0].end=conflict.windows[0].end.replace('Z','+00:00');r.history.push(conflict);
+ p=browser(f);assert.equal(plain(p.run('wxSkiModel()')).ranked.length,35);assert.equal(referenceSkiChoice(controlledChoiceCapture(f)).ranked.length,35);
+});
+function controlledChoiceCapture(f){
+ return {checkedAt:now,accessBlocked:null,feeds:f,targets:Object.values(f).flatMap(feed=>feed.reports.map(r=>({id:r.id,band:r.band,grid:[r.office,r.x,r.y].join('/'),elevationFt:r.gridElevationFt,state:'matched-source',dates:r.skiOutlook.days.map(d=>({date:d.date,state:'matched-source',expected:structuredClone(d)}))})))};
+}
+test('W01 separately calculate the exact served page choice and date views, detect ranking mutation and reject version mismatch',async()=>{
+ const f=feeds(),r=f.upper.reports[0],w=r.skiOutlook.days[2];w.snow24.inches=25;
+ f.mid.reports[1].skiOutlook.days[2].nightGust={min:40,max:45};
+ const capture=controlledChoiceCapture(f),expected=referenceSkiChoice(capture),build='123456789abc';
+ assert.equal(expected.rows.length,42);assert.equal(expected.ranked.length,41);
+ assert.equal(expected.primary.id,r.id);assert.equal(expected.primary.key,w.date);assert.notEqual(expected.backup.key,w.date);
+ const html=readFileSync('app.html','utf8').replace('__RIDGEPOP_APP_BUILD__',build);
+ const replay=async(document=html,after=build)=>checkCapturedSkiChoice({capture,origin:'https://fixture.invalid',buildBefore:build,localCandidate:true,fetcher:async u=>u.endsWith('/api/version')?Response.json({build:after}):new Response(document)});
+ const ok=await replay();assert.equal(ok.status,'ski-choice-replay-verified',JSON.stringify(ok));
+ assert.equal(ok.matchedRows,42);assert.equal(ok.matchedDateViews,7);assert.equal(ok.realChoiceEvidence,'primary-and-backup-in-captured-inputs');assert.equal(ok.primary,w.date+'|'+r.id);
+ const wrong=await replay(html.replace('b.snow-a.snow','a.snow-b.snow'));
+ assert.equal(wrong.status,'ski-choice-replay-incomplete');assert.ok(wrong.issues.includes('Eligible ordering differs from independent reference'));
+ assert.equal((await replay(html,'ffffffffffff')).status,'ski-choice-replay-incomplete');
+ assert.equal((await replay(html.replace(build,'ffffffffffff'))).status,'ski-choice-replay-incomplete');
+ capture.targets[0].dates[0].state='field-mismatch';assert.equal(referenceSkiChoice(capture),null);
+ assert.equal((await replay()).realChoiceEvidence,undefined);
+});
+
+test('W01 exact compiled Worker page, CSP nonce and reported release are replayed with no network or account bindings',async()=>{
+ const {default:worker}=await import('../dist/server/index.js'),origin='https://candidate.invalid';
+ const calls=[],fetcher=async url=>{const path=new URL(url).pathname;assert.ok(['/','/api/version'].includes(path));calls.push(path);return worker.fetch(new Request(url),{})};
+ const build=(await (await fetcher(origin+'/api/version')).json()).build;
+ const f=feeds(),capture=controlledChoiceCapture(f);
+ const result=await checkCapturedSkiChoice({capture,fetcher,origin,buildBefore:build,localCandidate:true});
+ assert.equal(result.status,'ski-choice-replay-verified',JSON.stringify(result));assert.equal(result.pageBuild,build);assert.equal(result.buildAfter,build);assert.equal(result.matchedRows,42);assert.equal(result.matchedDateViews,7);
+ assert.deepEqual(calls,['/api/version','/','/api/version']);
+});
+
+test('W01 public document replay requires identical trusted compiled markup except response script nonce',async()=>{
+ const build='123456789abc',capture=controlledChoiceCapture(feeds()),origin='https://ridgepop.com';
+ const ours=readFileSync('app.html','utf8').replace('__RIDGEPOP_APP_BUILD__',build).replace('<script type="module">','<script nonce="local_N0" type="module">');
+ const remote=ours.replace('local_N0','remote_N1');
+ const check=(html,withTrusted=true)=>checkCapturedSkiChoice({capture,origin,buildBefore:build,fetcher:async u=>u.endsWith('/api/version')?Response.json({build}):new Response(html),trustedPage:withTrusted?async()=>ours:null});
+ let r=await check(remote);assert.equal(r.status,'ski-choice-replay-verified',JSON.stringify(r));assert.equal(r.documentAgreement,'byte-match-except-script-nonce');
+ r=await check(remote.replace('b.snow-a.snow','a.snow-b.snow'));assert.equal(r.status,'ski-choice-replay-incomplete');assert.equal(r.matchedRows,0);assert.ok(r.issues.some(x=>x.includes('trusted compiled build')));
+ r=await check(remote,false);assert.equal(r.status,'ski-choice-replay-incomplete');assert.equal(r.matchedRows,0);
 });

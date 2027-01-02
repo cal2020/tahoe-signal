@@ -1,5 +1,6 @@
 import {createPavementAuditSession} from '../scripts/pavement-audit-session.mjs';
 import test from 'node:test';
+import {readFileSync} from 'node:fs';
 import assert from 'node:assert/strict';
 import {checkCandidate,readOnlyCandidateFetcher} from '../scripts/check-candidate.mjs';
 import {forecastPoints} from '../worker/forecast-history.js';
@@ -12,14 +13,14 @@ const raw=p=>({properties:{gridId:p.office,gridX:p.x,gridY:p.y,updateTime:iso(no
 test('candidate forecast profile separately requires exact grid amounts and seven-day weather fields without repeating the independent source requests',async()=>{
  const calls=[],reads=[],feeds=Object.fromEntries(await Promise.all(bands.map(async band=>[band,await fetchStormBrief(async u=>u.includes('/alerts')?{features:[]}:u.endsWith('/forecast')?null:raw(points.find(p=>url(p)===u)),now,forecastPoints(band),false)])));
  for(const [b,f] of Object.entries(feeds))f.band=b;
- const worker={fetch:async(req,env)=>{assert.deepEqual(env,{});assert.equal(req.method,'GET');const p=new URL(req.url).pathname;calls.push(p);return Response.json(p==='/api/version'?{build}:feeds[p.endsWith('storm-brief')?'upper':p.split('-').at(-1)])}};
+ const worker={fetch:async(req,env)=>{assert.deepEqual(env,{});assert.equal(req.method,'GET');const p=new URL(req.url).pathname;calls.push(p);if(p==='/')return new Response(readFileSync('app.html','utf8').replace('__RIDGEPOP_APP_BUILD__',build).replace('<script type="module">','<script nonce="fixture" type="module">'));return Response.json(p==='/api/version'?{build}:feeds[p.endsWith('storm-brief')?'upper':p.split('-').at(-1)])}};
  const sourceFetch=async u=>{reads.push(u);const p=points.find(p=>url(p)===u);assert.ok(p);return Response.json(raw(p))};
  const check=()=>checkCandidate({worker,sourceFetch,clock:()=>now,profile:'forecast',expectedBuild:build});
- const r=await check();assert.equal(r.status,'candidate-listing-agreement-verified');assert.equal(r.matched,2);assert.equal(r.total,2);assert.equal(r.buildVerified,true);assert.equal(r.results.grid.matched,18);assert.equal(r.results.skiOutlook.matchedDates,126);
- assert.deepEqual(calls.sort(),['/api/storm-base','/api/storm-brief','/api/storm-mid','/api/version']);assert.equal(reads.length,new Set(points.map(url)).size);
+ const r=await check();assert.equal(r.status,'candidate-listing-agreement-verified');assert.equal(r.matched,3);assert.equal(r.total,3);assert.equal(r.buildVerified,true);assert.equal(r.results.grid.matched,18);assert.equal(r.results.skiOutlook.matchedDates,126);assert.equal(r.results.skiChoice.matchedRows,42);assert.equal(r.results.skiChoice.matchedDateViews,7);assert.equal(r.results.skiChoice.realChoiceEvidence,'no-two-qualified-dates-in-captured-inputs');
+ assert.deepEqual(calls.sort(),['/','/api/storm-base','/api/storm-brief','/api/storm-mid','/api/version','/api/version']);assert.equal(reads.length,new Set(points.map(url)).size);
  // Exact old-production defect: snowfall unchanged but overnight gust and snow line absent.
  for(const f of Object.values(feeds))for(const p of f.reports)for(const d of p.skiOutlook.days){delete d.nightGust;delete d.nightSnowLevel}
- const bad=await check();assert.equal(bad.results.grid.matched,18);assert.equal(bad.results.skiOutlook.matchedDates,0);assert.equal(bad.status,'candidate-listing-agreement-incomplete');assert.equal(bad.matched,1);
+ const bad=await check();assert.equal(bad.results.grid.matched,18);assert.equal(bad.results.skiOutlook.matchedDates,0);assert.equal(bad.status,'candidate-listing-agreement-incomplete');assert.equal(bad.matched,1);assert.equal(bad.total,3);assert.equal(bad.results.skiChoice.status,'ski-choice-replay-incomplete');
  calls.length=0;reads.length=0;
  const wrong=await checkCandidate({worker,sourceFetch,clock:()=>now,profile:'forecast',expectedBuild:'ffffffffffff'});assert.equal(wrong.status,'candidate-build-unverified');assert.deepEqual(calls,['/api/version']);assert.deepEqual(reads,[]);
 });
@@ -90,7 +91,7 @@ test('all candidate profile retains five deferred Nevada gates and never reads u
  const worker={fetch:async req=>{const p=new URL(req.url).pathname;requests.push(p);if(p==='/api/version')return Response.json({build});return new Response('',{status:503})}};
  const sourceFetch=async u=>{sources.push(new URL(u).hostname);return new Response('',{status:403})};
  const r=await checkCandidate({worker,sourceFetch,clock:()=>now,profile:'all',expectedBuild:build,wait:async()=>{}});
- assert.equal(r.total,13);assert.equal(r.status,'candidate-listing-agreement-incomplete');
+ assert.equal(r.total,14);assert.equal(r.status,'candidate-listing-agreement-incomplete');
  assert.equal(r.buildVerified,true);assert.ok(r.matched<r.total);
  for(const key of ['nevada','nevadaSigns','nevadaWeather','nevadaDirectRWIS','nevadaPatrol'])assert.equal(r.results[key].status,'comparison-deferred-provider-pause-unverified');
  assert.ok(!requests.includes('/api/nevada-roads'));assert.ok(sources.every(h=>!['www.nvroads.com','prod-nv.ibi511.com'].includes(h)));
