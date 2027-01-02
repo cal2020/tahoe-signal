@@ -118,3 +118,33 @@ test('hourly comparison identifies written amount change without manufacturing n
  assert.equal(r.writtenComparison.state,'written-values-differ');assert.equal(r.snowComplete,false);assert.deepEqual(r.snowChanges,[]);
  assert.equal(compareResortHours(cur,[last],prev,[{...last,observedAt:first.observedAt}]).rows.find(r=>r.id==='heavenly').writtenComparison.state,'same-published-values');
 });
+
+const jan2=Date.parse('2027-01-02T13:18:00Z');
+const heavenlyJan='<div class="resort_commentary__body"><p><strong>1/1/2027 Heavenly Powder Report: Fresh powder</strong></p><p>We\'ve scored 33&quot; of fresh powder in the last 48 hours.</p></div>';
+test('Heavenly Jan 1 calendar-only powder report records the stated 48h period without manufacturing station, issue clock or storm total',()=>{
+ const r=heavenlyWrittenSnow(heavenlyJan,new Date(jan2));
+ assert.deepEqual(r,{reportDate:'2027-01-01',issuedAt:null,station:null,previousDay:true,last48:'33',differences:[]});
+ assert.equal(parseVailForecast(heavenlyJan,new Date(jan2),'heavenly').narrative,null);
+ const w={issuedAt:'2027-01-01T14:30:00Z',stations:[{name:'Summit reporting',last48:'30'}]};
+ assert.deepEqual(heavenlyWrittenSnow(heavenlyJan,new Date(jan2),w).differences,[{field:'last48',written:'33',widget:'30',widgetStation:'Summit reporting',widgetIssuedAt:w.issuedAt,reason:'unmatched'}]);
+ assert.equal(heavenlyWrittenSnow(heavenlyJan,new Date(jan2),{...w,issuedAt:'2027-01-02T13:00:00Z'}).differences[0].reason,'different-date');
+ assert.equal(w.stations[0].last48,'30');
+ for(const bad of [heavenlyJan.replace('1/1/2027','1/3/2027'),heavenlyJan.replace('1/1/2027','2/30/2026'),heavenlyJan.replace("We've scored",'We expect'),heavenlyJan.replace('48 hours','storm'),heavenlyJan.replace('</div>',"<p>We\'ve scored 40 inches of fresh powder in the last 48 hours.</p></div>"),heavenlyJan.replace('</div>','<p>12/31/2026 Heavenly Powder Report:</p></div>'),'<script>'+heavenlyJan+'</script>',heavenlyJan.replace('resort_commentary__body','external')])assert.equal(heavenlyWrittenSnow(bad,new Date(jan2)),null);
+});
+test('Heavenly rolling 48h written note survives a failed widget and stays separate in the resort details',async t=>{
+ t.mock.timers.enable({apis:['Date'],now:jan2});
+ const source='https://www.skiheavenly.com/the-mountain/mountain-conditions/snow-and-weather-report.aspx';
+ const d=await fetchSnowReports(async u=>{if(u===source)return heavenlyJan;throw Error('unavailable')});
+ const r=d.reports.find(x=>x.id==='heavenly');
+ assert.equal(r.unavailable,true);assert.deepEqual(r.stations,[]);assert.equal(r.writtenSnow.last48,'33');
+ const p=page({now:new Date(jan2).toISOString()});await p.settle();
+ const html=p.run('writtenSnowMarkup('+JSON.stringify(r)+',false)');
+ assert.match(html,/Prior written report · Jan 1 · time unknown/);
+ assert.match(html,/48h 33″/);assert.match(html,/Reporting station not specified/);assert.match(html,/exact measurement end time not supplied; not a storm total/);
+});
+test('a revised calendar-only 48h note is a written change, not a matched fresh snow measurement',()=>{
+ const row=(e,amount)=>({id:'heavenly',source:'https://www.skiheavenly.com/the-mountain/mountain-conditions/snow-and-weather-report.aspx',issuedAt:'2027-01-01T14:00:00Z',observedAt:e,state:'reported',stations:[{name:'Stake',last24:'8'}],writtenSnow:{reportDate:'2027-01-01',issuedAt:null,station:null,last48:amount}});
+ const prev={slot:'2027-01-02T12:00:00Z',checkedAt:'2027-01-02T12:10:00Z',lifts:[]},cur={slot:'2027-01-02T13:00:00Z',checkedAt:'2027-01-02T13:10:00Z',lifts:[]};
+ const r=compareResortHours(cur,[row(cur.checkedAt,'33')],prev,[row(prev.checkedAt,'30')]).rows.find(x=>x.id==='heavenly');
+ assert.equal(r.writtenComparison.state,'written-values-differ');assert.deepEqual(r.snowChanges,[]);assert.equal(r.snowComplete,false);
+});

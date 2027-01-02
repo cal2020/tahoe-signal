@@ -733,7 +733,7 @@ function writtenHourlyComparison(a,b,baseline){
  if(!current&&!prior)return null;
  const facts=w=>{
   if(!/^\d{4}-\d{2}-\d{2}$/.test(w?.reportDate||''))return null;
-  const values=[...['morningFresh','last12','last24','last7'].flatMap(field=>{
+  const values=[...['morningFresh','last12','last24','last48','last7'].flatMap(field=>{
    const v=publishedSnowValue(w[field]);return v===null?[]:[[field,w.station||null,v]];
   }),...(w.stationAmounts||[]).flatMap(x=>{
    const v=publishedSnowValue(x.inches);return v===null||!x.station?[]:[[x.field,x.station,v]];
