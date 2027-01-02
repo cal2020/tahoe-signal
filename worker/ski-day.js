@@ -350,11 +350,14 @@ const sharedSnowFingerprint=report=>report?.combinedTotals&&sharedSnowArea(repor
 const sharedSnowDisputed=report=>!!report?.combinedRevisions?.some(other=>Date.parse(other.issuedAt)===Date.parse(report.issuedAt)&&sharedSnowFields.some(k=>{
  const a=publishedSnowValue(report.combinedTotals?.[k]),b=publishedSnowValue(other.combinedTotals?.[k]);return a!==null&&b!==null&&a!==b;
 }));
+// A batch retrieval clock is not the publication's own read time.
+const hourClock=v=>typeof v==='string'&&v.trim()?Date.parse(v):NaN;
+const hourOrdered=(r,ceiling=Infinity)=>{const issue=hourClock(r?.issuedAt),read=hourClock(r?.observedAt);return Number.isFinite(issue)&&Number.isFinite(read)&&issue<=read&&read<=ceiling};
 function hourSourceState(report,observed,now,maxAge,hasValues){
  if(!report)return 'missing';
  if(report.unavailable)return 'unavailable';
  const issue=Date.parse(report.issuedAt),read=Date.parse(observed);
- if(!Number.isFinite(issue)||!Number.isFinite(read)||issue>read+60000||read>now+60000)return 'time-unverified';
+ if(!hourOrdered({issuedAt:report.issuedAt,observedAt:observed},now))return 'time-unverified';
  if(report.stale||read-issue>maxAge||now-read>600000)return 'stale';
  return hasValues?'reported':'not-reported';
 }
@@ -384,7 +387,7 @@ function hourlySnowRows(feed,now){
   if(r?.sourceDuplicateCount)return {id,source:null,issuedAt:null,observedAt:null,state:'disputed',unavailable:true,sourceDuplicateCount:r.sourceDuplicateCount,stations:[]};
   const conflict=sameStampSnowConflict(r);
   const measured=stations.some(st=>hourSnowFields.some(k=>publishedSnowValue(st[k])!==null));
-  const sourceState=hourSourceState(r,r?.observedAt||feed?.retrievedAt,now,12*3600000,measured);
+  const sourceState=hourSourceState(r,r?.observedAt,now,12*3600000,measured);
   const state=sourceState==='reported'?(conflict?'disputed':r?.snowCoverageTruncated?'partial':sourceState):sourceState;
   const writtenDifference=writtenSnowPageDifference(r?.writtenSnow);
   const officialSnowChecks=(r?.officialSnowSources||[]).map(p=>({source:p.source,issuedAt:p.issuedAt||null,checkedAt:p.checkedAt||null,observedAt:p.observedAt||null,reason:p.reason||null,attempts:p.attempts??null,transportFailure:p.transportFailure||null,httpStatus:p.httpStatus??null,state:hourSourceState(p,p.observedAt,now,12*3600000,p.stations?.some(st=>hourSnowFields.some(k=>publishedSnowValue(st[k])!==null)))}));
@@ -392,7 +395,7 @@ function hourlySnowRows(feed,now){
   return {id,source:r?.source||null,issuedAt:r?.issuedAt||null,
    ...(officialSnowChecks.length?{officialSnowChecks,alternateSnowIncomplete}:{}),...(writtenDifference?{writtenDifference}:{}),...(writtenConflict(r)?{writtenConflict:true}:{}),...(conflict?{sameStampConflict:true}:{}),...(r?.snowCoverageTruncated?{snowCoverageTruncated:true}:{}),
    unavailable:['missing','unavailable','time-unverified'].includes(state),stale:state==='stale',
-   previousDay:!!r?.previousDay,state,observedAt:r?.observedAt||feed?.retrievedAt||null,stations,
+   previousDay:!!r?.previousDay,state,observedAt:r?.observedAt||null,stations,
    ...(r?.olderResponseAt&&r.newerReport?.issuedAt?{olderResponseAt:r.olderResponseAt,newerIssuedAt:r.newerReport.issuedAt}:{}),
    ...(r?.forecast?.writtenCheck?{writtenCheck:r.forecast.writtenCheck}:{}),...(id==='rose'&&r?.parkingSources?{parking:r.parking||[],parkingIssuedAt:r.parkingIssuedAt||null,parkingCheckedAt:r.parkingCheckedAt||null,parkingSources:r.parkingSources,parkingNote:r.parkingNote||null}:{}),...(r?.combinedTotals?{combinedTotals:r.combinedTotals}:{}),...(r?.combinedRevisions?.length?{combinedRevisions:r.combinedRevisions}:{}),writtenSnow:r?.writtenSnow||null,narrative:r?.forecast?.narrative||null,...(r?.forecast?.advisory?{resortAdvisory:r.forecast.advisory}:{}),
    ...(r?.sameStampRevisions?.length?{sameStampRevisions:r.sameStampRevisions}:{}),...(r?.officialSnowSources?{officialSnowSources:r.officialSnowSources}:{})};
@@ -428,9 +431,9 @@ function hourlyLiftRows(feed,now){
   const r=uniqueHourlyReport(feed,id),inventory=r?.lifts||[],terrain=r?.terrain,zones=r?.zones||[];
   if(r?.sourceDuplicateCount)return {id,source:null,issuedAt:null,observedAt:null,state:'disputed',unavailable:true,sourceDuplicateCount:r.sourceDuplicateCount,inventory:[],zones:[],lifts:null,trails:null};
   const valid=l=>l.status&&l.status!=='Unknown',knownCount=inventory.filter(valid).length,identity=liftIdentityVerified(inventory),known=identity&&knownCount===inventory.length;
-  const sourceState=hourSourceState(r,r?.observedAt||feed?.retrievedAt,now,2*3600000,knownCount>0);
+  const sourceState=hourSourceState(r,r?.observedAt,now,2*3600000,knownCount>0);
   const state=sourceState==='reported'&&(!known||r?.officialOperationSources?.some(s=>s.state!=='report-read'))?'partial':sourceState;
-  return {id,source:r?.source||null,issuedAt:r?.issuedAt||null,observedAt:r?.observedAt||feed?.retrievedAt||null,state,
+  return {id,source:r?.source||null,issuedAt:r?.issuedAt||null,observedAt:r?.observedAt||null,state,
    ...(r?.operationCheck?{operationCheck:r.operationCheck}:{}),
    ...(r?.officialOperationSources?{officialOperationSources:r.officialOperationSources}:{}),
    ...(r?.terrainListing?{terrainListing:r.terrainListing}:{}),
@@ -451,7 +454,7 @@ function hourlyLiftRows(feed,now){
 // Compare the exact preceding scheduled hour. Raw inventory remains distinct
 // from a resort's dated day-opening announcements. Missing sources or changed
 // measurement stations cannot demonstrate unchanged conditions.
-const comparableRows=(a,b)=>a?.source&&a.source===b?.source&&Date.parse(a.issuedAt)>=Date.parse(b.issuedAt)&&Date.parse(a.observedAt)>Date.parse(b.observedAt);
+const comparableRows=(a,b)=>a?.source&&a.source===b?.source&&hourOrdered(a)&&hourOrdered(b)&&Date.parse(a.issuedAt)>=Date.parse(b.issuedAt)&&Date.parse(a.observedAt)>Date.parse(b.observedAt);
 const stationKey=s=>JSON.stringify([s.name,s.elevationFt??null,s.locationsNote??null]);
 const keyed=(rows,key)=>{if(!Array.isArray(rows)||!rows.length)return null;const map=new Map(rows.map(r=>[key(r),r]));return map.size===rows.length&&[...map.keys()].every(k=>k)?map:null};
 const atSameStations=(a,b)=>a&&b&&a.size===b.size&&[...a.keys()].every(k=>b.has(k));
@@ -494,8 +497,8 @@ function newerOperationSummary(newer,prior,current){
 // check as the preceding scheduled hour. Only compare known named readings
 // from the same source, and retain the actual read time for each discrepancy.
 function operationHistoryEvidence(current,receipts){
- if(!current?.source||!Number.isFinite(Date.parse(current.issuedAt))||!Number.isFinite(Date.parse(current.observedAt)))return {conflicts:[],rollback:null,liftDisputed:false,terrainDisputed:false,trailDisputed:false,zoneDisputed:false,unidentifiedCountConflict:false,coverageTruncated:false};
- const prior=receipts.flatMap(h=>(h?.lifts||[]).filter(r=>r.id===current.id&&r.source===current.source&&['reported','partial','not-reported','disputed','stale'].includes(r.state)&&Number.isFinite(Date.parse(r.issuedAt))&&Date.parse(r.issuedAt)<=Date.parse(r.observedAt)+60000&&(Date.parse(r.observedAt)<=Date.parse(current.observedAt)||Date.parse(r.issuedAt)===Date.parse(current.issuedAt))&&(r.inventory?.length||r.trails||r.zones?.length||r.trailInventory?.length||r.publishedTrails||r.sameStampConflict||r.terrainDisputed||r.trailDisputed||r.operationCoverageTruncated)).map(r=>({r,comparison:h.comparison?.rows?.find(c=>c.id===r.id)})));
+ if(!current?.source||!hourOrdered(current))return {conflicts:[],rollback:null,liftDisputed:false,terrainDisputed:false,trailDisputed:false,zoneDisputed:false,unidentifiedCountConflict:false,coverageTruncated:false};
+ const prior=receipts.flatMap(h=>(h?.lifts||[]).filter(r=>r.id===current.id&&r.source===current.source&&['reported','partial','not-reported','disputed','stale'].includes(r.state)&&hourOrdered(r)&&(Date.parse(r.observedAt)<=Date.parse(current.observedAt)||Date.parse(r.issuedAt)===Date.parse(current.issuedAt))&&(r.inventory?.length||r.trails||r.zones?.length||r.trailInventory?.length||r.publishedTrails||r.sameStampConflict||r.terrainDisputed||r.trailDisputed||r.operationCoverageTruncated)).map(r=>({r,comparison:h.comparison?.rows?.find(c=>c.id===r.id)})));
  const newer=prior.filter(({r})=>Date.parse(r.issuedAt)>Date.parse(current.issuedAt)&&Date.parse(r.observedAt)<=Date.parse(current.observedAt)).sort((a,b)=>Date.parse(b.r.issuedAt)-Date.parse(a.r.issuedAt)||Date.parse(b.r.observedAt)-Date.parse(a.r.observedAt))[0]?.r;
  const rollback=newer?{returnedAt:current.issuedAt,previousIssuedAt:newer.issuedAt,checkedAt:current.observedAt,source:current.source,newerRecordedOperations:newerOperationSummary(newer,prior,current)}:null;
  const same=prior.filter(({r})=>Date.parse(r.issuedAt)===Date.parse(current.issuedAt));
@@ -701,17 +704,17 @@ export function reconcileOperationHistory(feed,receipts,now){
 }
 // This is a resort-wide publisher total, not two separate mountain
 // measurements. Compare it once, independent of individual stake changes.
-function sharedSnowComparison(current,prior,baseline){
+function sharedSnowComparison(current,prior,baseline,currentAt,priorAt){
  const pick=rows=>(rows||[]).filter(r=>sharedSnowArea(r)&&r.combinedTotals);
  const a=pick(current),b=pick(prior);
  if(!a.length&&!b.length)return null;
  const latest=a[0],earlier=b[0];
- const disagreement=rows=>rows.length>1&&(rows.some(r=>r.source!==rows[0].source||Date.parse(r.issuedAt)!==Date.parse(rows[0].issuedAt))||new Set(rows.map(sharedSnowFingerprint)).size>1);
+ const disagreement=rows=>rows.length>1&&(new Set(rows.map(r=>r.id)).size!==rows.length||rows.some(r=>r.source!==rows[0].source||Date.parse(r.issuedAt)!==Date.parse(rows[0].issuedAt))||new Set(rows.map(sharedSnowFingerprint)).size>1);
  const facts={source:latest?.source||null,issuedAt:latest?.issuedAt||null,observedAt:latest?.observedAt||null,combinedTotals:latest?.combinedTotals||null,changes:[]};
- if(!latest||latest.unavailable||latest.stale||latest.previousDay)return {...facts,state:'unverified'};
+ if(!latest||latest.unavailable||latest.stale||latest.previousDay||a.some(r=>!hourOrdered(r,currentAt)))return {...facts,state:'unverified'};
  const disputed=disagreement(a)||a.some(sharedSnowDisputed);
  const result=state=>({...facts,state,...(disputed?{combinedRevisions:latest.combinedRevisions||[]}: {})});
- if(!baseline||!earlier||earlier.unavailable||earlier.stale||disagreement(b)||!comparableRows(latest,earlier))return result(disputed?'disputed':'unverified');
+ if(!baseline||!earlier||earlier.unavailable||earlier.stale||b.some(r=>!hourOrdered(r,priorAt))||disagreement(b)||!comparableRows(latest,earlier))return result(disputed?'disputed':'unverified');
  const sameIssue=Date.parse(latest.issuedAt)===Date.parse(earlier.issuedAt);
  let missing=false,matched=0;
  for(const field of sharedSnowFields){
@@ -745,14 +748,18 @@ function writtenHourlyComparison(a,b,baseline){
  return {state:'written-values-differ',from,to};
 }
 export function compareResortHours(receipt,snow,previous,priorSnow,operationHistory=[]){
- const baseline=!!previous&&Date.parse(receipt.slot)-Date.parse(previous.slot)===3600000;
+ const currentAt=hourClock(receipt.checkedAt),priorAt=hourClock(previous?.checkedAt);
+ const baseline=!!previous&&Number.isFinite(currentAt)&&Number.isFinite(priorAt)&&currentAt>priorAt&&Date.parse(receipt.slot)-Date.parse(previous.slot)===3600000;
+ const unique=(rows,id)=>{const matches=(Array.isArray(rows)?rows:[]).filter(r=>r?.id===id);return matches.length===1?matches[0]:null};
+ const qualify=(r,at)=>hourOrdered(r,at)?r:null;
  const rows=hourAreas.map(id=>{
-  const a=snow.find(r=>r.id===id),b=priorSnow?.find(r=>r.id===id),l=receipt.lifts.find(r=>r.id===id),p=previous?.lifts?.find(r=>r.id===id);
+  const rawA=unique(snow,id),rawB=unique(priorSnow,id),rawL=unique(receipt.lifts,id),rawP=unique(previous?.lifts,id);
+  const a=qualify(rawA,currentAt),b=qualify(rawB,priorAt),l=qualify(rawL,currentAt),p=qualify(rawP,priorAt);
   const snowChanges=[],liftChanges=[],liftInventoryChanges=[],zoneChanges=[],trailChanges=[];
   const snowRollback=a?.olderResponseAt&&a.newerIssuedAt?{returnedAt:a.olderResponseAt,previousIssuedAt:a.newerIssuedAt,checkedAt:a.observedAt,source:a.source}:baseline&&a?.source&&a.source===b?.source&&Date.parse(a.observedAt)>Date.parse(b.observedAt)&&Date.parse(a.issuedAt)<Date.parse(b.issuedAt)?{returnedAt:a.issuedAt,previousIssuedAt:b.issuedAt,checkedAt:a.observedAt,source:a.source}:null;
   const historical=operationHistoryEvidence(l,[...(previous?[previous]:[]),...operationHistory]);
   let snowComplete=false,liftComplete=false,terrainComplete=false,snowDisputed=!!(a?.sameStampConflict||sameStampSnowConflict(a)),liftDisputed=historical.liftDisputed,terrainDisputed=historical.terrainDisputed,trailDisputed=historical.trailDisputed,zoneDisputed=historical.zoneDisputed,terrainChange=null;
-  const priorCompare=previous?.comparison?.rows?.find(r=>r.id===id);
+  const priorComparisons=(previous?.comparison?.rows||[]).filter(r=>r.id===id),priorCompare=priorComparisons.length===1?priorComparisons[0]:null;
   const liftRollback=historical.rollback||(baseline&&l?.source&&l.source===p?.source&&Date.parse(l.observedAt)>Date.parse(p.observedAt)&&Date.parse(l.issuedAt)<Date.parse(p.issuedAt)?{returnedAt:l.issuedAt,previousIssuedAt:p.issuedAt,checkedAt:l.observedAt,source:l.source}:null);
   if(baseline&&comparableRows(a,b)&&!a.unavailable&&!b.unavailable){
    const current=keyed(a.stations,stationKey),prior=keyed(b.stations,stationKey),sameIssue=Date.parse(a.issuedAt)===Date.parse(b.issuedAt);
@@ -769,7 +776,7 @@ export function compareResortHours(receipt,snow,previous,priorSnow,operationHist
     }
     const disputed=[a,b].some(report=>report.sameStampConflict||sameStampSnowConflict(report));
     snowDisputed=snowDisputed||snowChanges.some(x=>x.kind==='disputed')||(sameIssue&&disputed);
-    snowComplete=matched>0&&!missing&&!disputed&&receipt.snowForegroundArchive!=='unavailable'&&receipt.snowForegroundArchive!=='read-only'&&verifiedSnowRow(a)&&verifiedSnowRow(b)&&!snowChanges.some(x=>x.kind==='disputed');
+    snowComplete=matched>0&&!missing&&!disputed&&priorComparisons.length<=1&&receipt.snowForegroundArchive!=='unavailable'&&receipt.snowForegroundArchive!=='read-only'&&verifiedSnowRow(a)&&verifiedSnowRow(b)&&!snowChanges.some(x=>x.kind==='disputed');
    }
   }
   if(baseline&&!liftRollback&&comparableRows(l,p)&&['reported','partial','not-reported'].includes(l.state)&&['reported','partial','not-reported','disputed'].includes(p.state)){
@@ -799,7 +806,7 @@ export function compareResortHours(receipt,snow,previous,priorSnow,operationHist
      }
     }
     liftDisputed=liftDisputed||liftChanges.some(x=>x.kind==='disputed');
-    liftComplete=l.state==='reported'&&p.state==='reported'&&!liftDisputed&&!priorCompare?.liftDisputed;
+    liftComplete=l.state==='reported'&&p.state==='reported'&&priorComparisons.length<=1&&!liftDisputed&&!priorCompare?.liftDisputed;
    }
    // Parks, Chutes, and other published named zones are independent of
    // a ski trail denominator. Never turn a zone opening into a trail count.
@@ -828,7 +835,7 @@ export function compareResortHours(receipt,snow,previous,priorSnow,operationHist
    // Old archives without named terrain are counts-only, not evidence that
    // a specific trail did not change. A missing or changed inventory must
    // never yield a complete comparison across the transition.
-   terrainComplete=sameInventory&&!!allNamed&&!terrainDisputed&&!priorCompare?.terrainDisputed&&!historicalTrailFlag(p,priorCompare);
+   terrainComplete=sameInventory&&!!allNamed&&priorComparisons.length<=1&&!terrainDisputed&&!priorCompare?.terrainDisputed&&!historicalTrailFlag(p,priorCompare);
   }
   if(historical.coverageTruncated){liftComplete=false;terrainComplete=false;}
   // The raw inventory still describes the operator's publication. An
@@ -841,14 +848,14 @@ export function compareResortHours(receipt,snow,previous,priorSnow,operationHist
    for(let i=liftChanges.length-1;i>=0;i--)if(affected.has(liftChanges[i].name)&&liftChanges[i].kind!=='disputed')liftChanges.splice(i,1);
   }
 
-  const writtenComparison=writtenHourlyComparison(a,b,baseline);
-  const writtenForecastComparison=compareWrittenForecast(id,a,b,receipt,previous,baseline,operationHistory);
-  const resortAdvisoryComparison=compareResortAdvisory(id,a,b,receipt,previous,baseline,operationHistory);
-  const parkingComparison=id==='rose'?roseParkingComparison(a,b,receipt.checkedAt,previous?.checkedAt,baseline):null;
+  const writtenComparison=writtenHourlyComparison(rawA,rawB,baseline);
+  const writtenForecastComparison=compareWrittenForecast(id,rawA,rawB,receipt,previous,baseline,operationHistory);
+  const resortAdvisoryComparison=compareResortAdvisory(id,rawA,rawB,receipt,previous,baseline,operationHistory);
+  const parkingComparison=id==='rose'?roseParkingComparison(rawA,rawB,receipt.checkedAt,previous?.checkedAt,baseline):null;
   if(writtenComparison&&!['same-published-values','new-publication-same-values'].includes(writtenComparison.state))snowComplete=false;
   return {id,snowComplete,liftComplete,terrainComplete,...(writtenComparison?{writtenComparison}:{}),...(writtenForecastComparison?{writtenForecastComparison}:{}),...(resortAdvisoryComparison?{resortAdvisoryComparison}:{}),...(parkingComparison?{parkingComparison}:{}),...(historical.coverageTruncated?{operationCoverageTruncated:true}:{}),snowChanges,liftChanges,...(liftInventoryChanges.length?{liftInventoryChanges}:{}),terrainChange,...(historical.conflicts.length?{operationConflicts:historical.conflicts}:{}),...(zoneChanges.length?{zoneChanges}:{}),...(trailChanges.length?{trailChanges}:{}),...(terrainDisputed?{trailDisputed:!!trailDisputed,zoneDisputed:!!zoneDisputed}:{}),...(snowDisputed?{snowDisputed:true}:{}),...(snowRollback?{snowRollback}:{}),...(liftDisputed?{liftDisputed:true}:{}),...(terrainDisputed?{terrainDisputed:true}:{}),...(liftRollback?{liftRollback}:{})};
  });
- const shared=sharedSnowComparison(snow,priorSnow,baseline);
+ const shared=sharedSnowComparison(snow,priorSnow,baseline,currentAt,priorAt);
  return {previousSlot:baseline?previous.slot:null,previousCheckedAt:baseline?previous.checkedAt:null,
   state:!baseline?'baseline-missing':rows.every(r=>r.snowComplete&&r.liftComplete&&r.terrainComplete)&&(!shared||shared.state==='compared')?'compared':'partial',
   ...(shared?{sharedSnow:shared}:{}),rows,writtenForecastChanges:rows.reduce((n,r)=>n+(r.writtenForecastComparison?.changes?.length||0),0),changes:rows.reduce((n,r)=>n+r.snowChanges.length+Number(r.writtenComparison?.state==='written-values-differ')+r.liftChanges.length+(r.zoneChanges?.length||0)+(r.trailChanges?.length||0)+Number(!!r.terrainChange),0)+(shared?.changes.length||0)};
@@ -1002,7 +1009,7 @@ export async function latestResortHour(db,includeSnowEvidence=false){
 const snowForegroundKey='snow-foreground:v1',snowForegroundLifetime=48*3600000,snowVariantLimit=4,snowIssueLimit=24;
 const snowIssueKey=r=>JSON.stringify([r.id,r.source,Date.parse(r.issuedAt)]);
 const snowVariantFingerprint=r=>JSON.stringify([snowStationsFingerprint(r.stations),sharedSnowFingerprint(r),(r.sameStampRevisions||[]).filter(v=>snowStationsFingerprint(v.stations)!==snowStationsFingerprint(r.stations)).map(v=>JSON.stringify([v.source,snowStationsFingerprint(v.stations),v.alternateSource||false])).sort()]);
-const snowRowValid=(r,now)=>r?.id&&r.source&&!r.unavailable&&r.stations?.length&&Number.isFinite(Date.parse(r.issuedAt))&&Number.isFinite(Date.parse(r.observedAt))&&Date.parse(r.issuedAt)<=Date.parse(r.observedAt)+60000&&Date.parse(r.issuedAt)>=now-snowForegroundLifetime&&Date.parse(r.observedAt)<=now+60000;
+const snowRowValid=(r,now)=>r?.id&&r.source&&!r.unavailable&&r.stations?.length&&hourOrdered(r,now)&&Date.parse(r.issuedAt)>=now-snowForegroundLifetime;
 function snowForegroundRows(ledger,now){
  return (ledger?.groups||[]).flatMap(g=>g.rows.filter(r=>snowRowValid(r,now)).map(r=>({...r,...(g.truncated?{snowCoverageTruncated:true}:{})})));
 }
