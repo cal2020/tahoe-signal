@@ -27,7 +27,7 @@ function controller(overrides={}){
   setTimeout:()=>1,clearTimeout(){},URL,Response,Date,Array,Number,Object,String,Error,JSON,Math,
   AbortSignal:{timeout(ms){const controller=new AbortController();signals.push({ms,controller});return controller.signal}},
   fetch:async(url,options)=>{requests.push({url,options});const read=overrides[url]||defaults[url];if(!read)throw Error('Unexpected fetch '+url);const result=await read(options);if(result instanceof Error)throw result;return result instanceof Response?result:Response.json(result)}});
- const lifts=[line('const liftAreas='),line('const liftSources='),line('function liftStamp('),line('const liftView='),html.slice(html.indexOf('function kirkwoodRelayLiftConflicts('),html.indexOf('const liftClass=')),line('function liftOlder('),line('const liftUnknownCount='),html.slice(html.indexOf('async function loadLiftTerrain(){'),html.indexOf('function openLiftView('))].join('\n');
+ const lifts=[line('const liftAreas='),line('const liftSources='),html.slice(html.indexOf('function operationRepairNote('),html.indexOf('function liftStamp(')),line('function liftStamp('),line('const liftView='),html.slice(html.indexOf('function kirkwoodRelayLiftConflicts('),html.indexOf('const liftClass=')),line('function liftOlder('),line('const liftUnknownCount='),html.slice(html.indexOf('async function loadLiftTerrain(){'),html.indexOf('function openLiftView('))].join('\n');
  vm.runInContext(lifts,context);
  const config=html.slice(html.indexOf('const resorts='),html.indexOf('\nlet state='));
  const resorts=html.slice(html.indexOf('function renderResorts(){'),html.indexOf('\nfunction normaliseEvent'));

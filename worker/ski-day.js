@@ -290,6 +290,54 @@ export function previousRoseTerrainListing(receipts,now){
  if(!newest||candidates.some(t=>t.checkedAt===newest.checkedAt&&JSON.stringify(t)!==JSON.stringify(newest)))return null;
  return {...newest,archiveSource:'hourly'};
 }
+// Bounded reread of a proven publisher rollback. Never replace a raw
+// report with a reconciled/disputed inventory or a reused observation.
+// The two Palisades areas must originate from one coherent new publication.
+async function repairOperationFeed(feed,reconciled,refreshOlder){
+ const vailIds=['heavenly','kirkwood','northstar'],palIds=['alpine','palisades'];
+ const unique=r=>feed.reports.filter(x=>x.id===r.id).length===1;
+ const needs=r=>unique(r)&&r.olderResponseAt&&(vailIds.includes(r.id)||palIds.includes(r.id));
+ if(!refreshOlder||!reconciled.reports.some(needs))return {feed,attempted:false,recovered:false};
+ const attempt=async r=>{
+  let next=null;
+  try{next=await refreshOlder(r.id)}catch{}
+  const issue=Date.parse(next?.issuedAt),observed=Date.parse(next?.observedAt),floor=Date.parse(r.newerIssuedAt||r.issuedAt),initial=Date.parse(r.observedAt);
+  const sameSource=next?.id===r.id&&next.source===r.source;
+  const valid= sameSource&&!next.unavailable&&Number.isFinite(issue)&&Number.isFinite(observed)&&Number.isFinite(floor)&&Number.isFinite(initial)&&issue<=observed;
+  const state=!next||sameSource&&next.unavailable?'source-unavailable':!valid?'invalid-receipt':observed<=initial?'no-new-read':issue<floor?'older-issue':'recovered';
+  return {next:state==='recovered'?next:null,receipt:{state,initialIssuedAt:r.issuedAt,initialObservedAt:r.observedAt,requiredIssueAt:r.newerIssuedAt||r.issuedAt,attemptIssuedAt:sameSource&&Number.isFinite(issue)?next.issuedAt:null,attemptObservedAt:sameSource&&Number.isFinite(observed)?next.observedAt:null,...(sameSource&&next.operationCheck?{sourceCheck:next.operationCheck}:{})}};
+ };
+ const palPair=reconciled.reports.filter(r=>palIds.includes(r.id));
+ const retryPal=palPair.length===2&&palPair.every(unique)&&palPair.some(needs)&&palPair[0].source===palPair[1].source;
+ const repairs=new Map();
+ await Promise.all([
+  ...reconciled.reports.filter(r=>vailIds.includes(r.id)&&needs(r)).map(async r=>repairs.set(r.id,await attempt(r))),
+  ...(retryPal?[Promise.all(palPair.map(attempt)).then(pair=>{
+   const coherent=pair.every(x=>x.next)&&pair[0].next.issuedAt===pair[1].next.issuedAt&&pair[0].next.observedAt===pair[1].next.observedAt;
+   pair.forEach((x,i)=>repairs.set(palPair[i].id,coherent?x:{next:null,receipt:{...x.receipt,state:x.next?'shared-pair-incomplete':x.receipt.state}}));
+  })]:[])
+ ]);
+ if(!repairs.size)return {feed,attempted:false,recovered:false};
+ const recovered=[...repairs.values()].map(x=>x.next).filter(Boolean);
+ const retrievedAt=recovered.length?new Date(Math.max(Number.isFinite(Date.parse(feed.retrievedAt))?Date.parse(feed.retrievedAt):0,...recovered.map(r=>Date.parse(r.observedAt)))).toISOString():feed.retrievedAt;
+ return {feed:{...feed,...(retrievedAt?{retrievedAt}:{}),reports:feed.reports.map(r=>{const x=repairs.get(r.id);return x?{...(x.next||r),operationRepair:x.receipt}:r})},attempted:true,recovered:recovered.length>0};
+}
+// Both scheduled consumers share this one bounded decision. Record the
+// original publication before choosing a reread, so an older or conflicting
+// source reply remains evidence rather than silently vanishing.
+export async function prepareScheduledOperationFeed(db,feed,refreshOlder){
+ const now=Date.parse(feed?.retrievedAt);
+ if(!db||!refreshOlder||!Number.isFinite(now)||!Array.isArray(feed?.reports))return feed;
+ const [operations,samples,foreground]=await Promise.all([recentOperationReceipts(db,now),recentSkiOperationReceipt(db,now),readForegroundOperations(db,now)]);
+ const evidence=operations||samples||foreground.receipt?[...(operations||[]),...(samples?[samples]:[]),...(foreground.receipt?[foreground.receipt]:[])]:null;
+ if(!evidence)return feed;
+ const reconciled=reconcileOperationHistory(feed,evidence,now);
+ if(!reconciled.reports.some(r=>r.olderResponseAt))return feed;
+ const before=await observeForegroundOperations(db,feed,evidence,now);
+ const repair=await repairOperationFeed(feed,reconciled,refreshOlder);
+ if(repair.recovered)await observeForegroundOperations(db,repair.feed,[...evidence,...(before.receipt?[before.receipt]:[])],Math.max(now,Date.parse(repair.feed.retrievedAt)));
+ return repair.feed;
+}
 export async function withSkiDay(db,feed,now=Date.now(),closures=[],refreshOlder=null,memory=null){
  let history=[],archive=false;
  const today=localSkiTime(now).date,earliest=calendarShift(today,-1);
@@ -329,42 +377,20 @@ export async function withSkiDay(db,feed,now=Date.now(),closures=[],refreshOlder
  let evidence=operations||archive||foreground.receipt||observedMemory?.receipt?[...persistent,...(observedMemory?.receipt?[observedMemory.receipt]:[])]:null;
  let memoryState=observedMemory?.state??'not-checked';
  let reconciled=reconcileOperationHistory(feed,evidence,now),archiveState=foreground.state;
- // A publisher edge can replay an older issue even after our archive has
- // recorded a newer one. Attempt a bounded genuine reread. Alpine and
- // Olympic Valley share one feed: accept a refresh only as a coherent pair.
- const vailIds=['heavenly','kirkwood','northstar'],palIds=['alpine','palisades'];
- const needs=r=>r.olderResponseAt&&(vailIds.includes(r.id)||palIds.includes(r.id));
- if(refreshOlder&&reconciled.reports.some(needs)){
-  const acceptable=(r,next)=>{
-   const floor=Date.parse(r.newerIssuedAt||r.issuedAt);
-   return next?.id===r.id&&next.source===r.source&&!next.unavailable&&
-    Number.isFinite(Date.parse(next.observedAt))&&Number.isFinite(floor)&&
-    Date.parse(next.issuedAt)>=floor&&Date.parse(next.issuedAt)<=Date.parse(next.observedAt)&&Date.parse(next.observedAt)>Date.parse(r.observedAt);
-  };
-  const palPair=reconciled.reports.filter(r=>palIds.includes(r.id));
-  const retryPal=palPair.length===2&&palPair.some(needs);
-  const repairPal=retryPal?Promise.all(palPair.map(async r=>{
-   try{const next=await refreshOlder(r.id);return acceptable(r,next)?next:null}catch{return null}
-  })).then(rows=>rows.every(Boolean)&&rows[0].issuedAt===rows[1].issuedAt&&rows[0].observedAt===rows[1].observedAt?rows:[]):Promise.resolve([]);
-  const repaired=await Promise.all(reconciled.reports.map(async r=>{
-   if(palIds.includes(r.id))return (await repairPal).find(next=>next.id===r.id)||null;
-   if(!needs(r))return null;
-   try{const next=await refreshOlder(r.id);return acceptable(r,next)?next:null}catch{return null}
-  }));
-  if(repaired.some(Boolean)){
-   const retrievedAt=new Date(Math.max(Number.isFinite(Date.parse(feed.retrievedAt))?Date.parse(feed.retrievedAt):0,...repaired.filter(Boolean).map(r=>Date.parse(r.observedAt)))).toISOString();
-   const refreshedFeed={...feed,retrievedAt,reports:feed.reports.map((r,i)=>repaired[i]||r)};
-   // Keep prior evidence in the comparison; saving an actual reread
+ const repair=await repairOperationFeed(feed,reconciled,refreshOlder);
+ if(repair.attempted){
+  if(repair.recovered){
+   // Keep prior evidence in the comparison; saving a genuine reread
    // must not erase a previously detected same-issue disagreement.
-   const refreshAt=Math.max(now,...repaired.filter(Boolean).map(r=>Date.parse(r.observedAt)));
-   const refreshed=await observeForegroundOperations(db,refreshedFeed,evidence||[],refreshAt);
+   const refreshAt=Math.max(now,Date.parse(repair.feed.retrievedAt));
+   const refreshed=await observeForegroundOperations(db,repair.feed,evidence||[],refreshAt);
    const combined=[...(evidence||[]),...(refreshed.receipt?[refreshed.receipt]:[])];
-   const retained=memory?.(refreshedFeed,combined,refreshAt);
+   const retained=memory?.(repair.feed,combined,refreshAt);
    evidence=[...combined,...(retained?.receipt?[retained.receipt]:[])];
    memoryState=retained?.state??memoryState;
-   reconciled=reconcileOperationHistory(refreshedFeed,evidence,refreshAt);
    archiveState=refreshed.state;
   }
+  reconciled=reconcileOperationHistory(repair.feed,evidence,Math.max(now,Date.parse(repair.feed.retrievedAt)||0));
  }
  const current={...reconciled,operationHistoryHours:operations?.filter(r=>r.kind!=='legacy-source-floor').length??null,operationSampleCount:samples.lifts.length,operationForegroundArchive:archiveState,operationForegroundMemory:memoryState};
  const conflicts=operationIssueDisputes(evidence,current.reports);
@@ -536,6 +562,7 @@ function hourlyLiftRows(feed,now){
   const state=sourceState==='reported'&&(!known||r?.officialOperationSources?.some(s=>s.state!=='report-read'))?'partial':sourceState;
   return {id,source:r?.source||null,issuedAt:r?.issuedAt||null,observedAt:r?.observedAt||null,state,
    ...(r?.operationCheck?{operationCheck:r.operationCheck}:{}),
+   ...(r?.operationRepair?{operationRepair:r.operationRepair}:{}),
    ...(r?.officialOperationSources?{officialOperationSources:r.officialOperationSources}:{}),
    ...(r?.terrainListing?{terrainListing:r.terrainListing}:{}),
    lifts:known?skiCount(inventory.filter(l=>l.status==='Open').length,inventory.length):null,
@@ -803,11 +830,18 @@ function operationIssueDisputes(receipts,reports){
  for(const r of reports)add(r,r.operationDispute?.lifts,r.operationDispute?.terrainCount);
  return issues;
 }
+function repairRollback(r){
+ const a=r?.operationRepair;
+ // A previously verified rollback must remain unresolved when the reread
+ // still returned the initial raw report and a later archive read fails.
+ if(!r?.source||!a||a.state==='recovered'||a.initialIssuedAt!==r.issuedAt||a.initialObservedAt!==r.observedAt||!hourOrdered(r)||!(Date.parse(a.requiredIssueAt)>Date.parse(r.issuedAt))||Date.parse(a.requiredIssueAt)>Date.parse(r.observedAt))return null;
+ return {returnedAt:r.issuedAt,previousIssuedAt:a.requiredIssueAt,checkedAt:r.observedAt,source:r.source,newerRecordedOperations:null};
+}
 export function reconcileOperationHistory(feed,receipts,now){
- if(!Array.isArray(receipts))return {...feed,operationHistoryHours:null};
  const rows=hourlyLiftRows(feed,now);
- return {...feed,operationHistoryHours:receipts.filter(r=>r.kind!=='legacy-source-floor').length,reports:feed.reports.map(r=>{
-  const current=rows.find(x=>x.id===r.id),evidence=operationHistoryEvidence(current,receipts);
+ return {...feed,operationHistoryHours:Array.isArray(receipts)?receipts.filter(r=>r.kind!=='legacy-source-floor').length:null,reports:feed.reports.map(r=>{
+  const current=rows.find(x=>x.id===r.id),evidence=operationHistoryEvidence(current,receipts||[]);
+  evidence.rollback??=repairRollback(current);
   if(!evidence.rollback&&!evidence.liftDisputed&&!evidence.terrainDisputed)return evidence.coverageTruncated?{...r,operationCoverageTruncated:true}:r;
   const disputedNames=new Set(evidence.conflicts.filter(x=>x.scope==='lift').map(x=>x.name)),zoneNames=new Set(evidence.conflicts.filter(x=>x.scope==='terrain'&&x.field!=='count').map(x=>x.name));
   // If earlier history contains only the unresolved flag, no exact lift
@@ -891,7 +925,7 @@ export function compareResortHours(receipt,snow,previous,priorSnow,operationHist
   const historical=operationHistoryEvidence(l,[...(previous?[previous]:[]),...operationHistory]);
   let snowComplete=false,liftComplete=false,terrainComplete=false,snowDisputed=!!(a?.sameStampConflict||sameStampSnowConflict(a)),liftDisputed=historical.liftDisputed,terrainDisputed=historical.terrainDisputed,trailDisputed=historical.trailDisputed,zoneDisputed=historical.zoneDisputed,terrainChange=null;
   const priorComparisons=(previous?.comparison?.rows||[]).filter(r=>r.id===id),priorCompare=priorComparisons.length===1?priorComparisons[0]:null;
-  const liftRollback=historical.rollback||(baseline&&l?.source&&l.source===p?.source&&Date.parse(l.observedAt)>Date.parse(p.observedAt)&&Date.parse(l.issuedAt)<Date.parse(p.issuedAt)?{returnedAt:l.issuedAt,previousIssuedAt:p.issuedAt,checkedAt:l.observedAt,source:l.source}:null);
+  const liftRollback=historical.rollback||repairRollback(l)||(baseline&&l?.source&&l.source===p?.source&&Date.parse(l.observedAt)>Date.parse(p.observedAt)&&Date.parse(l.issuedAt)<Date.parse(p.issuedAt)?{returnedAt:l.issuedAt,previousIssuedAt:p.issuedAt,checkedAt:l.observedAt,source:l.source}:null);
   if(baseline&&comparableRows(a,b)&&!a.unavailable&&!b.unavailable){
    const current=keyed(a.stations,stationKey),prior=keyed(b.stations,stationKey),sameIssue=Date.parse(a.issuedAt)===Date.parse(b.issuedAt);
    // Same-clock disputes remain useful even after the report becomes historical.
@@ -1088,9 +1122,9 @@ export async function captureResortHour(db,loadSnow,loadLifts,now=Date.now(),clo
   if(loadTravelTimes){receipt.travelTimeComparison=compareTravelTimes(receipt.travelTimes,read('resort-hour:'+prior)?.travelTimes);receipt.travelTimes=reconcileTravelTimes(receipt.travelTimes,receipt.travelTimeComparison)}
   if(loadMountainWeather)receipt.mountainWeatherComparison=compareMountainObservations(receipt.mountainWeather,read('resort-hour:'+prior)?.mountainWeather,history);
   if(loadNarratives)receipt.narrativeComparison=compareHourlyNarratives(receipt.narratives,read('resort-hour:'+prior),history);
-  const samples=await recentSkiOperationReceipt(db,now),foreground=await readForegroundOperations(db,now);
+  const [samples,foreground,operations]=await Promise.all([recentSkiOperationReceipt(db,now),readForegroundOperations(db,now),recentOperationReceipts(db,check)]);
   receipt.operationForegroundArchive=foreground.state;
-  receipt.comparison=compareResortHours(receipt,snowDetails,read('resort-hour:'+prior),read('snow:'+prior),[...history,...(samples?[samples]:[]),...(foreground.receipt?[foreground.receipt]:[])]);
+  receipt.comparison=compareResortHours(receipt,snowDetails,read('resort-hour:'+prior),read('snow:'+prior),[...history,...(operations||[]).filter(r=>r.kind==='legacy-source-floor'),...(samples?[samples]:[]),...(foreground.receipt?[foreground.receipt]:[])]);
  }catch{receipt.comparison={state:'unavailable',changes:null,rows:[]}};
  // The adjacent hourly archive may reveal another same-clock discrepancy
  // even when the source did not return its earlier revision directly.
