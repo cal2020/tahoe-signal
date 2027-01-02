@@ -1,5 +1,7 @@
 // Independent comparison: do not import worker parser or call the app as its own source.
 import {pathToFileURL} from 'node:url';
+import {readFile} from 'node:fs/promises';
+import {createHash} from 'node:crypto';
 import {nevadaAuditReader} from './nevada-audit-reader.mjs';
 const source='https://rwis.its.nv.gov/RWIS/api/EssFlash/GetLatestByCenterId?id=2',publisher='https://rwis.its.nv.gov/RWIS/';
 const roster={
@@ -130,11 +132,52 @@ export function compareDirectRWIS(before,after,app,now=Date.now()){
  if(comparisonDiagnostics.missing||comparisonDiagnostics.discrepant)issues.push('511 per-field comparison explanations missing or discrepant');
  return {status:matched===total&&!issues.length?'direct-rwis-agreement-verified':'direct-rwis-agreement-incomplete',checkedAt:new Date(now).toISOString(),appCheckedAt:d.checkedAt,scope:'Exact publisher distribution values and field clocks; active metadata and 511 timestamp/value agreement only. No independent physical instrument, pavement or restrictions verification.',matched,total,coverage:sums,groups:counts,issues,details,comparisonDiagnostics,surfaceFieldReceipts};
 }
-export async function checkLiveDirectRWIS({origin='https://ridgepop.com',fetcher=fetch,clock=Date.now}={}){
+// Separate from the production comparison: replay captured inputs into the
+// exact compiled worker exports, without another publisher request. The app
+// rows are its reported 511 weather data, not an independent 511 retrieval.
+// Check each complete raw snapshot independently rather than mixing reads.
+export async function replayDirectRWISCandidate({candidate,expectedBuild,before,after,app,now}){
+ const scope='Captured NDOT distribution snapshots replayed through compiled candidate parser and attachment, at the audit receipt clock, using production-reported 511 weather rows. Not a live candidate endpoint, independent 511 source, physical instrument, pavement or restriction check.';
+ const base={scope,expectedBuild,candidateBuild:null,buildVerified:false,checkedAt:new Date(now).toISOString(),appRetrievedAt:app?.retrievedAt??null,matched:0,total:2,results:{}};
+ try{
+  if(!/^[a-f0-9]{12}$/.test(expectedBuild||''))throw Error('Expected compiled build ID unavailable');
+  if(typeof candidate?.parseDirectRWIS!=='function'||typeof candidate?.attachDirectRWIS!=='function'||typeof candidate?.default?.fetch!=='function')throw Error('Compiled candidate exports unavailable');
+  const response=await candidate.default.fetch(new Request('https://candidate.invalid/api/version'),{});
+  const version=response.ok?await response.json():{};
+  base.candidateBuild=version.build??null;
+  if(base.candidateBuild!==expectedBuild)throw Error('Compiled candidate build differs from expected build');
+  base.buildVerified=true;
+  const appClock=Date.parse(app?.retrievedAt),groups=[...(app?.groups||[]),app?.approach88].filter(Boolean);
+  if(!Number.isFinite(appClock)||appClock>now||now-appClock>900000||groups.length!==Object.keys(roster).length||new Set(groups.map(g=>g.route)).size!==Object.keys(roster).length||groups.some(g=>!Object.hasOwn(roster,g.route)||!Array.isArray(g.stations)))throw Error('Fresh production-reported seven-group weather rows unavailable');
+  // Replay only the exact group/row inputs; never accept the previous
+  // production direct receipt or metadata as a candidate observation.
+  const primary={retrievedAt:app.retrievedAt,groups:app.groups.map(g=>({route:g.route,stations:g.stations})),approach88:{route:app.approach88.route,stations:app.approach88.stations}};
+  for(const [name,snapshot] of [['before',before],['after',after]]){
+   if(!validSnapshot(snapshot)){base.results[name]={status:'capture-unavailable'};continue}
+   try{
+    const sha256=createHash('sha256').update(JSON.stringify(snapshot)).digest('hex');
+    const candidateReport=candidate.attachDirectRWIS(structuredClone(primary),candidate.parseDirectRWIS(structuredClone(snapshot),now));
+    const r=compareDirectRWIS(snapshot,snapshot,candidateReport,now);
+    base.results[name]={sha256,status:r.status,matched:r.matched,total:r.total,coverage:r.coverage,comparisonDiagnostics:r.comparisonDiagnostics,issues:r.issues,details:r.details};
+    if(r.status==='direct-rwis-agreement-verified')base.matched++;
+   }catch(e){base.results[name]={status:'replay-unavailable',error:String(e.message)}}
+  }
+  return {...base,status:base.matched===base.total?'candidate-direct-rwis-replay-verified':'candidate-direct-rwis-replay-incomplete'};
+ }catch(e){return {...base,status:'candidate-direct-rwis-replay-unavailable',error:String(e.message)}}
+}
+export async function checkLiveDirectRWIS({origin='https://ridgepop.com',fetcher=fetch,clock=Date.now,candidate=null,expectedBuild=null}={}){
  const {read,failures}=nevadaAuditReader(fetcher);
  const before=await read(source),app=await read(origin+'/api/nevada-roads');
  const denied=!before&&failures.some(f=>f.host==='rwis.its.nv.gov'&&['http-401','http-403','http-429','http-451'].includes(f.reason));
  const after=denied?null:await read(source);
- return {...compareDirectRWIS(before,after,app,clock()),failures};
+ const now=clock(),live={...compareDirectRWIS(before,after,app,now),failures};
+ return candidate?{...live,candidateReplay:await replayDirectRWISCandidate({candidate,expectedBuild,before,after,app,now})}:live;
 }
-if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){const r=await checkLiveDirectRWIS();console.log(JSON.stringify(r));if(r.status!=='direct-rwis-agreement-verified')process.exitCode=1}
+if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
+ let candidate,expectedBuild,loadError;
+ try{candidate=await import('../dist/server/index.js');expectedBuild=(await readFile(new URL('../dist/build-id.txt',import.meta.url),'utf8')).trim()}catch(e){loadError=String(e.message)}
+ const result=await checkLiveDirectRWIS({candidate,expectedBuild});
+ if(loadError)result.candidateReplay={status:'candidate-direct-rwis-replay-unavailable',error:loadError};
+ console.log(JSON.stringify(result));
+ if(result.status!=='direct-rwis-agreement-verified'||result.candidateReplay?.status!=='candidate-direct-rwis-replay-verified')process.exitCode=1;
+}
