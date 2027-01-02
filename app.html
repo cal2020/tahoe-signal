@@ -5293,7 +5293,9 @@ const localPlowSources=[
  {id:'truckee',name:'Truckee, CA',source:'https://www.townoftruckee.gov/347/Winter-Maps',map:'https://citizeninsights.geotab.com/#/truckee',note:'Town-maintained streets; map may lag about 15 minutes.'},
  {id:'placer',name:'Unincorporated Placer County / North Lake Tahoe, CA',source:'https://www.placer.ca.gov/11208/Find-My-Plow',sourceLabel:'Official Find My Plow map information',note:'County-maintained local roads only, not incorporated cities or state highways. GPS activity generally appears within 15 minutes; current routes, pavement and clearance unverified by Ridgepop.'},
  {id:'south-lake',name:'South Lake Tahoe, CA',source:'https://cityofslt.gov/336/Snow-Removal-and-Winter-Preparedness',map:'https://citizeninsights.geotab.com/#/southlaketahoe',note:'City-maintained streets; map may lag up to 15 minutes.'},
- {id:'incline',name:'Incline Village / Crystal Bay, NV',source:'https://www.washoecounty.gov/csd/operations/op-roads/snow-ice/snow_ice_ops_incline.php',note:'Washoe County equipment and plow history map.'}
+ {id:'incline',name:'Incline Village / Crystal Bay, NV',source:'https://www.washoecounty.gov/csd/operations/op-roads/snow-ice/snow_ice_ops_incline.php',note:'Washoe County equipment and plow history map.'},
+ {id:'reno',name:'Reno, NV',source:'https://www.reno.gov/government/departments/maintenance-operations/snow-ice-control.php',sourceLabel:'Official snowplow coverage map and priorities',note:'City-maintained streets only, not NDOT highways, Washoe County or Sparks. The city map supports address and date-range history; current plow activity, pavement and clearance unverified by Ridgepop.'},
+ {id:'carson',name:'Carson City, NV',source:'https://www.carsoncity.gov/government/departments-g-z/public-works',sourceLabel:'Official Public Works winter information',note:'City Public Works links to its Safe Winter Roads dashboard. The current dashboard data could not be independently read; city roads only, not state highway clearance or pavement evidence.'}
 ];
 const localPlowView={data:null,failed:false,direct:null,pending:null,at:0};
 const countyPlowAggregateRoot='https://utility.arcgis.com/usrsvcs/servers/6c41265a990641519c0a05fe4394d5a7/rest/services/Assets/Assets_SnowRemoval/MapServer/36/query';
@@ -5327,7 +5329,7 @@ function localPlowSites(area,base,roads=[],origin=''){
  const south=area==='heavenly'&&!['stage','boulder'].includes(base)||roads.includes('50')||origin==='south-lake';
  const incline=roads.some(r=>['SR-28','SR-431'].includes(r))||origin==='incline'||area==='rose';
  const placer=north||roads.includes('28')||['tahoe-city','kings-beach','carnelian-bay','tahoe-vista'].includes(origin);
- return localPlowSources.filter(s=>s.id==='truckee'?north:s.id==='south-lake'?south:s.id==='placer'?placer:s.id==='incline'?incline:false);
+ return localPlowSources.filter(s=>s.id==='truckee'?north:s.id==='south-lake'?south:s.id==='placer'?placer:s.id==='incline'?incline:s.id==='reno'?origin==='reno':s.id==='carson'?origin==='carson':false);
 }
 function localPlowReceiptMarkup(data,failed,now=Date.now()){
  if(data?.status==='disputed'||data?.agreement?.state==='disputed')return '<p>County map counts or GPS times disagree. Current equipment reports not verified. Open the county map.</p>';

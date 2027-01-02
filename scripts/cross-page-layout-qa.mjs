@@ -235,6 +235,13 @@ try{
        assert.match(await card.innerText(),/current routes, pavement and clearance unverified by Ridgepop/);
        assert.equal(await card.getByRole('link',{name:'Official Find My Plow map information'}).getAttribute('href'),'https://www.placer.ca.gov/11208/Find-My-Plow');
        await measure('placer-local-plow-source');tracked.add('placer-local-plow-source');
+       const reno=page.locator('#localPlows .category-report').filter({hasText:'Reno, NV'}),carson=page.locator('#localPlows .category-report').filter({hasText:'Carson City, NV'});
+       assert.match(await reno.innerText(),/not NDOT highways, Washoe County or Sparks/);
+       assert.equal(await reno.getByRole('link',{name:'Official snowplow coverage map and priorities'}).getAttribute('href'),'https://www.reno.gov/government/departments/maintenance-operations/snow-ice-control.php');
+       assert.match(await carson.innerText(),/dashboard data could not be independently read/);
+       assert.equal(await carson.getByRole('link',{name:'Official Public Works winter information'}).getAttribute('href'),'https://www.carsoncity.gov/government/departments-g-z/public-works');
+       await measure('reno-carson-local-plow-sources');tracked.add('reno-carson-local-plow-sources');
+
       }
       const incidents=page.locator('#mountainIncidents');
       await incidents.getByText('Additional QuickMap reports',{exact:true}).waitFor({state:'visible',timeout:10000});
