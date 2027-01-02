@@ -27,7 +27,7 @@ test('IEM station identity, actual surface field, condition, freshness and prima
 });
 test('alternate evidence ages off screen without promoting a sign or probe to verified coverage',async()=>{
  const p=page({now:new Date(now).toISOString()});await p.settle();
- const render=()=>p.run('signMarkup('+JSON.stringify({signs:{rows:nvSigns('US-50',list(sign),now)}})+',false)+mirrorMarkup('+JSON.stringify({currentMirror:{rows:probe()}})+',false)');
+ const render=()=>p.run('signMarkup('+JSON.stringify({signs:{rows:nvSigns('US-50',list(sign),now)}})+',false)+mirrorMarkup('+JSON.stringify({retrievedAt:new Date(now).toISOString(),currentMirror:{unavailable:false,checks:[{state:'report-read',checkedAt:new Date(now).toISOString()}],rows:probe()}})+',false)');
  assert.match(render(),/CHAINS OR.*SR-207/);assert.match(render(),/35.1°F/);
  p.clock.now+=31*60000;assert.doesNotMatch(render(),/CHAINS OR|35.1°F/);
 });

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import {readFileSync} from 'node:fs';
-import {checkCapturedSkiChoice,referenceSkiChoice} from '../scripts/ski-choice-replay.mjs';
+import {checkCapturedSkiChoice,referenceSkiChoice,compareChoiceDocument} from '../scripts/ski-choice-replay.mjs';
 import assert from 'node:assert/strict';
 import {skiOutlookGrid,skiOutlookWindows} from '../worker/ski-outlook.js';
 import {fetchStormBrief} from '../worker/storms.js';
@@ -426,4 +426,15 @@ test('W01 public document replay requires identical trusted compiled markup exce
  let r=await check(remote);assert.equal(r.status,'ski-choice-replay-verified',JSON.stringify(r));assert.equal(r.documentAgreement,'byte-match-except-script-nonce');
  r=await check(remote.replace('b.snow-a.snow','a.snow-b.snow'));assert.equal(r.status,'ski-choice-replay-incomplete');assert.equal(r.matchedRows,0);assert.ok(r.issues.some(x=>x.includes('trusted compiled build')));
  r=await check(remote,false);assert.equal(r.status,'ski-choice-replay-incomplete');assert.equal(r.matchedRows,0);
+});
+
+test('the application byte comparison isolates only the observed terminal Cloudflare wrapper; any app tampering fails',()=>{
+ const ours='<body><script nonce="abc">trusted()</script></body></html>\n';
+ const cf='<script nonce="xyz">(function(){function c(){var b=a.contentDocument; b.__CF$cv$params={};b.src="/cdn-cgi/challenge-platform/";}c()})();</script>';
+ const wrapped=ours.replace('</body>',cf+'</body>');
+ assert.equal(compareChoiceDocument(ours,wrapped),'application-byte-match-hosting-wrapper-unverified');
+ assert.equal(compareChoiceDocument(ours,wrapped.replace('trusted()','tampered()')),null);
+ assert.equal(compareChoiceDocument(ours,ours.replace('</body>','<script nonce="x">arbitrary()</script></body>')),null);
+ assert.equal(compareChoiceDocument(ours,wrapped.replace('</body>','<script nonce="x">other()</script></body>')),null);
+ assert.equal(compareChoiceDocument(ours,ours.replace('abc','xyz')),'byte-match-except-script-nonce');
 });
