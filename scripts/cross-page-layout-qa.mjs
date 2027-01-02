@@ -47,11 +47,12 @@ const qmUrl='https://quickmap.dot.ca.gov/data/chp-only.kml';
 const chp={retrievedAt:now,unavailable:true,partial:true,incidents:[],priorIncidents:[],coverage:['TKCC','SACC','GGCC','STCC'].map(center=>({center,name:center,status:'unavailable'})),quickMapCheck:{state:'complete',timeState:'checked',checkedAt:now,sourceUrl:qmUrl},quickMapCandidateCount:3,quickMapCandidates:[
  ['270101TK0001','80','mountain','EB','I80 E / Donner Summit'],['270101GG0002','80','return','WB','I80 W / Fairfield'],['270101TK0003','50','mountain','EB','US50 E / Echo Summit']
 ].map(([id,road,scope,direction,location])=>({id,road,scope,direction,location,type:'1182-Trfc Collision-No Inj',reportedAt:stamp,checkedAt:now,sourceUrl:qmUrl,kind:'republished-map-only'}))};
+const laneReceipt={retrievedAt:now,source:'https://cwwp2.dot.ca.gov/lane-closure.html',districts:[{district:3,current:true,issuedAt:stamp}],rows:[{road:'I-80',scope:'mountain',direction:'east',from:'Colfax',to:'Donner Summit',status:'active',mainline:true,recordedAt:stamp,delay:16}],travelTimes:{checkedAt:now,rows:[{id:'qa-time-1',road:'I-80',scope:'mountain',direction:'east',from:'Colfax',to:'Donner Summit',state:'reported',minutes:48,issuedAt:stamp,recordedAt:stamp}]}};
 const nv={retrievedAt:now,groups:[{route:'SR-431',segments:[{id:'qa-431',segment:'From Mt. Rose (Mile Marker 10) to Old Mt. Rose Hwy',direction:'West',status:'Chains Required',observedAt:older,sourceStale:false}],incidents:[],incidentsAt:now,missingStretches:['Synthetic missing segment · test only']},{route:'I-580',unavailable:true,segments:[],incidents:[],incidentsAt:now}],approach88:{route:'SR-88',unavailable:true,segments:[]}};
 const archiveEvent={id:'qa-history-only',road:'80',time:stamp,previous_time:older,old_status:'chains',new_status:'hold',old_report:'**For Eastbound Traffic:\nChains are required at Colfax',report:'**For Eastbound Traffic:\nTraffic is being held at Colfax',published:stamp,kind:'change',source:'https://roads.dot.ca.gov/?roadnumber=80'};
 const completed={started:new Date(Date.parse(now)-240000).toISOString(),finished:stamp,status:'partial'};
 const monitor={canManage:false,settings:{enabled:true,emailEnabled:true,roads:[],resorts:[],resortKinds:[]},email:{configured:true,countsAvailable:false,counts:{}},lastRun:{started:new Date(Date.parse(now)-60000).toISOString(),finished:null,status:'running'},lastCompletedRun:completed};
-const fixture={'/api/snow':snow,'/api/lift-terrain':lifts,'/api/storm-brief':report('upper'),'/api/storm-base':report('base'),'/api/storm-mid':report('mid'),'/api/roads':roads,'/api/chain-points':chains,'/api/nevada-roads':nv,'/api/incidents':chp,'/api/monitor/status':monitor,'/api/monitor/latest':{latest:[archiveEvent],lastRun:{...completed,gaps:['nv:SR-431'],changes:1,comparisonComplete:false}}};
+const fixture={'/api/snow':snow,'/api/lift-terrain':lifts,'/api/storm-brief':report('upper'),'/api/storm-base':report('base'),'/api/storm-mid':report('mid'),'/api/roads':roads,'/api/chain-points':chains,'/api/lane-closures':laneReceipt,'/api/nevada-roads':nv,'/api/incidents':chp,'/api/monitor/status':monitor,'/api/monitor/latest':{latest:[archiveEvent],lastRun:{...completed,gaps:['nv:SR-431'],changes:1,comparisonComplete:false}}};
 const pages=['overview','weather','weather/forecast','weather/sequence','plan','roads','mountains','lifts','cameras','history','alerts','sources','blog','more','resort/heavenly','lifts/rose'];
 const browser=await chromium.launch({headless:true,...(process.env.CHROMIUM_EXECUTABLE_PATH?{executablePath:process.env.CHROMIUM_EXECUTABLE_PATH}:{}),args:['--disable-dev-shm-usage']});
 const results=[],failures=[],errors=[],requests={};
@@ -61,17 +62,18 @@ try{
  for(const [width,mode] of [[320,'rich'],[375,'rich'],[402,'rich'],[440,'rich'],[760,'rich'],[1280,'rich'],[320,'unavailable'],[402,'unavailable'],[1280,'unavailable']]){
   const context=await browser.newContext({viewport:{width,height:width>760?900:874},deviceScaleFactor:1,hasTouch:width<=760,isMobile:width<=760,timezoneId:'America/Los_Angeles',locale:'en-US',serviceWorkers:'block',reducedMotion:'reduce'});
   const page=await context.newPage();
-  let label=width+'-'+mode;
+  let label=width+'-'+mode,qaOffline=false,resumeGate=null;
   page.on('pageerror',e=>{errors.push({case:label,error:e.message});console.error('PAGE ERROR',label,e.message);});
   await page.clock.setFixedTime(new Date(now));
   await context.route('**/*',async route=>{
    const req=route.request(),url=new URL(req.url());
-   if(url.origin!==origin)return route.abort();
+   if(url.origin!==origin||qaOffline)return route.abort();
    requests[url.pathname]=(requests[url.pathname]||0)+1;
    if(req.method()!=='GET')return route.fulfill({status:403,body:'Read-only local QA'});
    if(url.pathname==='/')return route.fulfill({status:200,headers,body:html});
    const pathname=url.pathname.replace(/^\/tahoe(?=\/|$)/,'');
    if(pathname.startsWith('/api/')){
+    if(pathname==='/api/roads'&&resumeGate)await resumeGate;
     let body=mode==='rich'?fixture[pathname]:null;
     if(mode==='rich'&&pathname==='/api/monitor/history'&&!url.searchParams.has('road')){
      const since=url.searchParams.get('since'),until=url.searchParams.get('until');
@@ -191,6 +193,50 @@ try{
       assert.match(await rows.innerText(),/I80 W \/ Fairfield/);
       await measure('plan-local-pair-reversed');
       tracked.add('directional-road-evidence');
+      if(width===402){
+       // Real Chromium network-state transition. No POST or external requests.
+       await page.locator('#stormJourneys [data-storm-journey="north"][data-journey-direction="east"]').click();
+       await expand();
+       await page.locator('#stormHorizon').selectOption('24');
+       await page.locator('#stormDuration').fill('240');
+       const run=page.locator('#stormRouteRun'),result=page.locator('#stormRouteResult');
+       await run.click();
+       await result.getByText('Weather-only daylight departure windows (PT)',{exact:true}).waitFor({state:'visible',timeout:10000});
+       await expand();
+       assert.match(await rows.innerText(),/Active full highway closure/);
+       assert.match(await rows.innerText(),/48 min \(reported/);
+       qaOffline=true;await context.setOffline(true);
+       await page.waitForFunction(()=>navigator.onLine===false&&document.querySelector('#networkStatus')?.textContent.includes('Offline.'),{},{timeout:10000});
+       await expand();
+       assert.match(await rows.innerText(),/last known road evidence/i);
+       assert.match(await rows.innerText(),/Prior \/ unverified · Eastbound: Traffic is being held at Colfax/);
+       assert.match(await rows.innerText(),/Stale · status unknown/);
+       assert.doesNotMatch(await rows.innerText(),/Active full highway closure|48 min \(reported|current road evidence/i);
+       assert.match(await result.innerText(),/unavailable while offline or reconnecting/);
+       assert.equal(await page.locator('#stormDuration').inputValue(),'240');
+       assert.equal(await page.locator('#stormOrigin').inputValue(),'Vallejo');
+       assert.match(await page.locator('#stormDurationStatus').innerText(),/Your estimate for this direction/);
+       await run.click();assert.match(await result.innerText(),/unavailable while offline or reconnecting/);
+       await measure('plan-offline-last-known');
+       let release;resumeGate=new Promise(resolve=>{release=resolve});
+       qaOffline=false;
+       try{
+        await context.setOffline(false);
+        await page.waitForFunction(()=>navigator.onLine===true&&document.querySelector('#networkStatus')?.textContent.includes('Reconnected. Checking'),{},{timeout:10000});
+        assert.match(await rows.innerText(),/last known road evidence/i);
+        await run.click();assert.match(await result.innerText(),/unavailable while offline or reconnecting/);
+        await measure('plan-reconnect-pending');
+       }finally{resumeGate=null;release()}
+       await result.getByText(/Connection restored. Compare departures again/).waitFor({state:'visible',timeout:15000});
+       await expand();
+       assert.match(await rows.innerText(),/current road evidence/i);
+       assert.match(await rows.innerText(),/Active full highway closure/);
+       assert.match(await rows.innerText(),/48 min \(reported/);
+       assert.equal(await page.locator('#stormDuration').inputValue(),'240');
+       assert.doesNotMatch(await result.innerText(),/Weather-only daylight departure windows/);
+       await measure('plan-reconnect-fresh-check');
+       tracked.add('offline-reconnect-road-and-window-gate');
+      }
      }
      if(mode==='rich'&&p==='history'){
       await page.waitForFunction(()=>document.querySelector('#monitorHealth')?.textContent.includes('Check in progress since'),{},{timeout:10000});
@@ -227,5 +273,5 @@ try{
 assert.equal(errors.length,0,JSON.stringify(errors));
 assert.equal(failures.length,0,JSON.stringify(failures));
 assert.ok(results.length>=60,'Expected multi-page and multi-viewport coverage');
-for(const check of ['historical-filter-and-layout','road-candidate-and-nevada-disclosure','directional-road-evidence','history-clock-and-partial-receipt','alert-status-read-only'])assert.ok(tracked.has(check),check);
+for(const check of ['historical-filter-and-layout','road-candidate-and-nevada-disclosure','directional-road-evidence','history-clock-and-partial-receipt','alert-status-read-only','offline-reconnect-road-and-window-gate'])assert.ok(tracked.has(check),check);
 console.log('PASS',results.length,'real Chromium viewport checks; isolated synthetic/unknown inputs only');
