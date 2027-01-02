@@ -10253,7 +10253,7 @@ function wxSkiRetainConflicts(){
  if(merged.size>4096)for(const v of merged.values())wxSkiConflictOverflowUntil=Math.max(wxSkiConflictOverflowUntil,Date.parse(v.conflict.end));
  wxSkiConflictLedger=[...merged.values()].sort((a,b)=>Date.parse(b.conflict.issuedAt)-Date.parse(a.conflict.issuedAt)).slice(0,4096);
  const serialized=JSON.stringify({records:wxSkiConflictLedger,overflowUntil:wxSkiConflictOverflowUntil});
- if(serialized!==wxSkiConflictSerialized){try{localStorage.setItem('ts-ski-weather-disputes-v1',serialized);wxSkiConflictSaved=true}catch{wxSkiConflictSaved=false}wxSkiConflictSerialized=serialized}
+ if(serialized!==wxSkiConflictSerialized||!wxSkiConflictSaved){try{localStorage.setItem('ts-ski-weather-disputes-v1',serialized);wxSkiConflictSaved=true}catch{wxSkiConflictSaved=false}wxSkiConflictSerialized=serialized}
  return wxSkiConflictLedger;
 }
 function wxSkiConflictMatches(record,r,w){
