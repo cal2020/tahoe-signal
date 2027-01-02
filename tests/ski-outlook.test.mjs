@@ -417,3 +417,13 @@ test('W01 exact compiled Worker page, CSP nonce and reported release are replaye
  assert.equal(result.status,'ski-choice-replay-verified',JSON.stringify(result));assert.equal(result.pageBuild,build);assert.equal(result.buildAfter,build);assert.equal(result.matchedRows,42);assert.equal(result.matchedDateViews,7);
  assert.deepEqual(calls,['/api/version','/','/api/version']);
 });
+
+test('W01 public document replay requires identical trusted compiled markup except response script nonce',async()=>{
+ const build='123456789abc',capture=controlledChoiceCapture(feeds()),origin='https://ridgepop.com';
+ const ours=readFileSync('app.html','utf8').replace('__RIDGEPOP_APP_BUILD__',build).replace('<script type="module">','<script nonce="local_N0" type="module">');
+ const remote=ours.replace('local_N0','remote_N1');
+ const check=(html,withTrusted=true)=>checkCapturedSkiChoice({capture,origin,buildBefore:build,fetcher:async u=>u.endsWith('/api/version')?Response.json({build}):new Response(html),trustedPage:withTrusted?async()=>ours:null});
+ let r=await check(remote);assert.equal(r.status,'ski-choice-replay-verified',JSON.stringify(r));assert.equal(r.documentAgreement,'byte-match-except-script-nonce');
+ r=await check(remote.replace('b.snow-a.snow','a.snow-b.snow'));assert.equal(r.status,'ski-choice-replay-incomplete');assert.equal(r.matchedRows,0);assert.ok(r.issues.some(x=>x.includes('trusted compiled build')));
+ r=await check(remote,false);assert.equal(r.status,'ski-choice-replay-incomplete');assert.equal(r.matchedRows,0);
+});
