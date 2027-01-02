@@ -122,8 +122,10 @@ test('Sources separates mobile CHP, dispatch XML and QuickMap listing receipts w
  assert.match(words,/Caltrans QuickMap incident listing Listing checked · Checked Dec 28.*Source updated Dec 28.*Listing only; road clearance not established.*Republishes CHP/);
  assert.doesNotMatch(words,/4\/4 dispatch centers current|No incidents|All clear/);
  assert.match(app.elements.get('sourceFreshness').innerHTML,/href="https:\/\/quickmap\.dot\.ca\.gov\/"[^>]*><strong>Caltrans QuickMap incident listing/);
- app.run("state.chp.quickMapCheck.state='partial'");
+ app.run("Object.assign(state.chp.quickMapCheck,{state:'partial',listed:242,count:241,rejected:1})");
  assert.match(show(),/Caltrans QuickMap incident listing Incomplete listing/);
+ assert.match(show(),/Receipt: 241\/242 statewide markers parsed · 1 rejected/);
+ app.run("state.chp.quickMapCheck.rejected=0");assert.doesNotMatch(show(),/241\/242 statewide markers/);
  app.run("state.chp.quickMapCheck.state='complete';state.chp.quickMapCheck.checkedAt='2026-12-28T22:20:00Z'");
  assert.match(show(),/Caltrans QuickMap incident listing Current listing unverified · Check time unknown/);
  app.run("state.chp.quickMapCheck.checkedAt="+JSON.stringify(now));

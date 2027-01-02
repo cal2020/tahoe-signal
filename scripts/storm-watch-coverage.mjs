@@ -61,7 +61,11 @@ function scheduledChpReceipt(c,run,receiptFresh,now){
   const localClock=current&&fresh(checkedAt,Date.parse(at),60000);
   const providerClocks=[responseDate,lastModified].filter(Boolean);
   const providerClockValid=providerClocks.length>0&&(x.responseDate==null||!!responseDate)&&(x.lastModified==null||!!lastModified)&&providerClocks.every(v=>Date.parse(v)<=Date.parse(checkedAt)+300000&&Date.parse(checkedAt)-Date.parse(v)<=900000)&&!(ageSeconds>900)&&(x.ageSeconds==null||ageSeconds!==null);
-  return {state:stateName(x.state,['read','complete','partial','unverified','unavailable','stale','unknown']),timeState:stateName(x.timeState,['checked','stale','unverified']),receiptClock:!localClock?'time-unverified':x.timeState==='stale'?'stale':x.timeState==='checked'&&providerClockValid?'checked':'unverified',checkedAt,responseDate,lastModified,ageSeconds,
+  // Complete statewide listing accounting is an independent diagnostic;
+  // never use a parsed count to establish scoped incident clearance.
+  const bounded=n=>Number.isSafeInteger(n)&&n>=0&&n<=5000;
+  const inventory=bounded(x.listed)&&bounded(x.count)&&bounded(x.rejected)&&x.count+x.rejected===x.listed?{listed:x.listed,parsed:x.count,rejected:x.rejected}:null;
+  return {...(inventory?{inventory}:{}),state:stateName(x.state,['read','complete','partial','unverified','unavailable','stale','unknown']),timeState:stateName(x.timeState,['checked','stale','unverified']),receiptClock:!localClock?'time-unverified':x.timeState==='stale'?'stale':x.timeState==='checked'&&providerClockValid?'checked':'unverified',checkedAt,responseDate,lastModified,ageSeconds,
    reason:reason(x.reason)||reason(x.timeReason),transportFailure:['http-status','timeout','aborted','network-error'].includes(x.transportFailure)?x.transportFailure:null,httpStatus:Number.isInteger(x.httpStatus)&&x.httpStatus>=400&&x.httpStatus<=599?x.httpStatus:null,attempts:Number.isInteger(x.attempts)&&x.attempts>=1&&x.attempts<=2?x.attempts:null};
  };
  const centers=roster.map(center=>{
