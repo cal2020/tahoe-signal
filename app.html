@@ -753,6 +753,15 @@ html{scroll-padding-top:145px}
 #view-lifts .op-hours span,#view-lifts .op-hours small{font-size:.875rem;line-height:1.4}
 #view-lifts .op-headline,#view-mountains .op-headline{padding:15px;border:1px solid #cbdbcf;border-radius:12px;background:#f5f8f5;margin:12px 0}
 #view-lifts .op-headline p,#view-mountains .op-headline p{line-height:1.5}
+/* Camera controls and empty/live cards must fit the viewport without shrinking the entire page. */
+#view-cameras #cameraOrderLabel[hidden]{display:none!important}
+#view-cameras .camera-grid{grid-template-columns:repeat(auto-fit,minmax(min(100%,18rem),1fr))}
+#view-cameras .camera-grid>*{min-width:0;max-width:100%;overflow-wrap:anywhere}
+#view-cameras .filter-row>*{min-width:0;max-width:100%;white-space:normal;overflow-wrap:anywhere}
+#view-cameras .wx-switch{min-width:0;max-width:100%;grid-template-columns:repeat(3,minmax(0,1fr))}
+#view-cameras .wx-switch button{min-width:0;overflow-wrap:anywhere;white-space:normal}
+#view-cameras :is(#roadCameraPanel,#nevadaCameraPanel,#resortCameraPanel){min-width:0;max-width:100%;overflow-wrap:anywhere}
+#view-cameras .forecast-resort-select select{min-width:0;max-width:100%}
 #view-cameras .camera .large-pad{padding:15px}
 #view-cameras .camera h3{font-size:1.08rem;line-height:1.4;margin:0 0 8px}
 #view-cameras .camera p,#cameraFreshness,#nvCameraStatus{font-size:.9rem;line-height:1.45}
