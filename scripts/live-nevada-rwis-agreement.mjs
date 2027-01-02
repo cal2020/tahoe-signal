@@ -64,7 +64,7 @@ export function inventorySurfaceFields(snapshot,now){
  return {state:'presence-only',groups};
 }
 export function compareDirectRWIS(before,after,app,now=Date.now()){
- const issues=[],details=[],counts={},d=app?.directRWIS,basis=Date.parse(d?.checkedAt);
+ const issues=[],details=[],counts={},comparisonDiagnostics={expected:0,verified:0,missing:0,discrepant:0,sameMinuteValueDifferences:0,differentObservationMinutes:0},d=app?.directRWIS,basis=Date.parse(d?.checkedAt);
  const surfaceFieldReceipts={scope:'Presence and reported availability only; no verified pavement values, units, condition, traction or station activation.',before:inventorySurfaceFields(before,now),after:inventorySurfaceFields(after,now)};
  if(!validSnapshot(before)||!validSnapshot(after)||!d||!Number.isFinite(basis)||basis>now||now-basis>900000)return {status:'direct-rwis-agreement-incomplete',checkedAt:new Date(now).toISOString(),issues:['Independent source or fresh app receipt unavailable'],matched:0,total:28,surfaceFieldReceipts};
  const groups=[...(app.groups||[]),app.approach88].filter(Boolean);
@@ -79,7 +79,7 @@ export function compareDirectRWIS(before,after,app,now=Date.now()){
   if(rows.length!==ids.length||new Set(rows.map(x=>x.id)).size!==rows.length)issues.push(route+' direct inventory differs');
   for(const id of ids){
    const station=rows.find(x=>x.id===String(id)),candidates=snapshots.map(snapshot=>snapshot.filter(x=>Array.isArray(x)&&x[0]?.EssId===id)).filter(x=>x.length===1&&stationIdentity(x[0],id)).map(x=>x[0]);
-   let mismatches=[];
+   let mismatches=[],fieldComparisons={};
    if(!station||!candidates.length){mismatches.push('missing source or app station')}
    else{
     const identityMatches=x=>{const identity=stationIdentity(x,id);return station.route===route&&station.name===identity?.name&&station.activation===identity?.activation};
@@ -90,9 +90,24 @@ export function compareDirectRWIS(before,after,app,now=Date.now()){
      const f=station.fields?.[kind];
      if(!f||!candidates.some(x=>fieldMatches(x,kind)))mismatches.push(kind+' source value/clock');
      if(['airF','gustMph'].includes(kind)&&f){
-      const same=(g.stations||[]).filter(x=>x.name===station.name),p=same.length===1?same[0]:null;
-      const match=f.status==='dated-reading'&&p&&!p.stale&&p[kind]===f.value&&Math.floor(Date.parse(p.observedAt)/60000)===Math.floor(Date.parse(f.observedAt)/60000);
-      if(f.agreesWith511!==!!match)mismatches.push(kind+' 511 comparison');
+      const same=(g.stations||[]).filter(x=>x.name===station.name),p=same[0],valid=t=>Number.isFinite(Date.parse(t))&&basis>=Date.parse(t)&&basis-Date.parse(t)<=1800000;
+      let expectedComparison;
+      if(f.status!=='dated-reading'||!Number.isFinite(f.value)||!valid(f.observedAt))expectedComparison={status:'direct-unavailable'};
+      else if(same.length===0)expectedComparison={status:'primary-not-listed'};
+      else if(same.length>1)expectedComparison={status:'primary-ambiguous'};
+      else if(p.stale!==false||!Number.isFinite(p[kind])||!valid(p.observedAt))expectedComparison={status:'primary-unavailable'};
+      else {
+       const minuteDiff=Math.floor(Date.parse(p.observedAt)/60000)!==Math.floor(Date.parse(f.observedAt)/60000);
+       expectedComparison={status:minuteDiff?'different-observation-minute':p[kind]===f.value?'matched':'different-value-same-minute',observedAt:p.observedAt,value:p[kind]};
+      }
+      if(f.agreesWith511!==(expectedComparison.status==='matched'))mismatches.push(kind+' 511 comparison');
+      comparisonDiagnostics.expected++;
+      const actual=f.comparison511,good=actual&&Object.keys(actual).length===Object.keys(expectedComparison).length&&Object.entries(expectedComparison).every(([k,v])=>actual[k]===v);
+      const diagnosticState=!actual?'missing':good?'verified':'discrepant';
+      comparisonDiagnostics[diagnosticState]++;
+      if(expectedComparison.status==='different-value-same-minute')comparisonDiagnostics.sameMinuteValueDifferences++;
+      if(expectedComparison.status==='different-observation-minute')comparisonDiagnostics.differentObservationMinutes++;
+      fieldComparisons[kind]={state:diagnosticState,expected:expectedComparison.status,reported:actual?.status||null};
      }
     }
     // Do not assemble an apparently perfect station from fields that never coexisted in either independent read.
@@ -102,7 +117,7 @@ export function compareDirectRWIS(before,after,app,now=Date.now()){
     if(values.some(x=>x.agreesWith511===true))c.agreesWith511++;
    }
    if(!mismatches.length)c.matched++;
-   details.push({route,id,name:station?.name,activation:station?.activation,state:mismatches.length?'discrepant':'matched-source',mismatches});
+   details.push({route,id,name:station?.name,activation:station?.activation,state:mismatches.length?'discrepant':'matched-source',mismatches,fieldComparisons});
   }
   const appCov=g?.directRWIS?.coverage,summary=d.groups?.[route];
   for(const k of ['expected','listed','recentTimestamped','active','activationUnconfirmed','agreesWith511'])if(appCov?.[k]!==c[k]||summary?.[k]!==c[k])issues.push(route+' '+k+' coverage mismatch');
@@ -112,7 +127,8 @@ export function compareDirectRWIS(before,after,app,now=Date.now()){
  for(const [k,v] of Object.entries(sums))if(d.coverage?.[k]!==v)issues.push('Global '+k+' coverage mismatch');
  const matched=details.filter(x=>x.state==='matched-source').length,total=details.length;
  if(d.status!=='listed')issues.push('App direct inventory not fully listed');
- return {status:matched===total&&!issues.length?'direct-rwis-agreement-verified':'direct-rwis-agreement-incomplete',checkedAt:new Date(now).toISOString(),appCheckedAt:d.checkedAt,scope:'Exact publisher distribution values and field clocks; active metadata and 511 timestamp/value agreement only. No independent physical instrument, pavement or restrictions verification.',matched,total,coverage:sums,groups:counts,issues,details,surfaceFieldReceipts};
+ if(comparisonDiagnostics.missing||comparisonDiagnostics.discrepant)issues.push('511 per-field comparison explanations missing or discrepant');
+ return {status:matched===total&&!issues.length?'direct-rwis-agreement-verified':'direct-rwis-agreement-incomplete',checkedAt:new Date(now).toISOString(),appCheckedAt:d.checkedAt,scope:'Exact publisher distribution values and field clocks; active metadata and 511 timestamp/value agreement only. No independent physical instrument, pavement or restrictions verification.',matched,total,coverage:sums,groups:counts,issues,details,comparisonDiagnostics,surfaceFieldReceipts};
 }
 export async function checkLiveDirectRWIS({origin='https://ridgepop.com',fetcher=fetch,clock=Date.now}={}){
  const {read,failures}=nevadaAuditReader(fetcher);
