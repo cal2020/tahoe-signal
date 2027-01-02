@@ -59,6 +59,41 @@ export function compareNarrative(id,report,raw,checkedAt,readSource=urlFor(id)){
  const state=validPartial&&allMatch?'matched-future-subset':!partial&&allMatch&&a.length===b.length?(report.unavailable?'saved-reference-matched':currentDirect?'live-source-matched':'matching-source-not-current'):'window-or-content-differs';
  return {...row,elevationFt:elevation,matched,appPeriods:a.length,officialPeriods:b.length,state,freshIssue,currentDirect,scheduleValid,futureWindow:future,differences:differences.slice(0,14)};
 }
+// Verify a reported two-presentation conflict separately from historical
+// or current forecast agreement, using only the two permitted URLs.
+const locations={kirkwood:[38.69,-120],heavenly:[38.92,-119.92],northstar:[39.3,-120.18],alpine:[39.14,-120.22],palisades:[39.19,-120.27],rose:[39.32,-119.89]};
+function declaredConflict(id,report,checkedAt){
+ const c=report?.generationConflict,canonical=urlFor(id),clock=stamp(checkedAt),issue=stamp(c?.issue),generation=stamp(c?.generatedAt);
+ return !!c&&report.unavailable===true&&['same-generation-disputed','older-issue-returned','older-generation-returned'].includes(report.forecastRead)&&
+  report.forecastSource===canonical&&[report.office,report.x,report.y].every((v,i)=>v===roster[id][i])&&
+  sameTime(c.checkedAt,checkedAt)&&sameTime(report.returnedIssue,c.issue)&&sameTime(report.returnedGeneratedAt,c.generatedAt)&&
+  Number.isFinite(issue)&&issue<=clock&&clock-issue<=12*3600000&&Number.isFinite(generation)&&issue<=generation&&generation<=clock&&
+  Array.isArray(c.sources)&&c.sources.length===2&&new Set(c.sources).size===2&&c.sources.every(url=>[canonical,canonical+'?units=us'].includes(url));
+}
+function exactPairCell(id,raw){
+ const p=raw?.properties,keys=['gridId','gridX','gridY'],cell=roster[id];
+ if(!p||keys.some((k,i)=>p[k]!=null&&p[k]!==cell[i]))return false;
+ if(!raw.geometry)return keys.every((k,i)=>p[k]===cell[i]);
+ const [lat,lon]=locations[id],g=raw.geometry,ring=g?.coordinates?.[0];
+ if(!(g?.type==='Polygon'&&g.coordinates.length===1&&Array.isArray(ring)&&ring.length===5&&ring.every(v=>Array.isArray(v)&&Number.isFinite(v[0])&&Number.isFinite(v[1])&&Math.abs(v[0]-lon)<.09&&Math.abs(v[1]-lat)<.09)&&ring[0][0]===ring[4][0]&&ring[0][1]===ring[4][1]))return false;
+ const corners=ring.slice(0,4),turns=corners.map(([x,y],i)=>{const [u,v]=corners[(i+1)%4],[a,b]=corners[(i+2)%4];return (u-x)*(b-y)-(v-y)*(a-x)});
+ return turns.every(v=>v>0)||turns.every(v=>v<0);
+}
+function checkReportedPairConflict(id,report,canonical,alternate,checkedAt){
+ if(!report?.generationConflict)return null;
+ if(!declaredConflict(id,report,checkedAt))return {state:'invalid-conflict-receipt'};
+ if(!canonical?.body||!alternate?.body)return {state:'source-unavailable'};
+ const c=report.generationConflict,reads=[canonical.body,alternate.body],ps=reads.map(r=>r.properties);
+ if(!reads.every(r=>exactPairCell(id,r)))return {state:'target-unverified'};
+ if(!ps.every(p=>sameTime(p.updateTime,c.issue)&&sameTime(p.generatedAt,c.generatedAt)))return {state:'different-source-clock'};
+ const heights=ps.map(p=>p.elevation?.unitCode==='wmoUnit:m'?Math.round(p.elevation.value/.3048):p.elevation?.unitCode==='wmoUnit:ft'?Math.round(p.elevation.value):null);
+ const complete=p=>Array.isArray(p.periods)&&p.periods.length>0&&p.periods.every((r,i)=>validPeriod(r)&&(!i||sameTime(p.periods[i-1].endTime,r.startTime))&&typeof r.name==='string'&&r.name.trim()&&Number.isFinite(r.temperature)&&['F','C'].includes(r.temperatureUnit)&&typeof r.shortForecast==='string'&&r.shortForecast.trim());
+ if(!heights.every(h=>Number.isFinite(h)&&h>0)||!ps.every(complete))return {state:'incomplete-source-sequence'};
+ const windows=ps.map(p=>p.periods.filter(r=>stamp(r.endTime)>stamp(checkedAt)));
+ if(!windows.every(x=>x.length>0))return {state:'no-active-periods'};
+ const differ=heights[0]!==heights[1]||windows[0].length!==windows[1].length||windows[0].some((r,i)=>!samePeriod(r,windows[1][i]));
+ return {state:differ?'reobserved-same-clock-disagreement':'no-disagreement-in-recheck',issuedAt:c.issue,generatedAt:c.generatedAt};
+}
 export async function checkLiveNarrativeAgreement(fetcher=fetch,clock=Date.now){
  let stopped=null,independentRequests=0;
  const read=async(url,official=false)=>{
@@ -86,11 +121,13 @@ export async function checkLiveNarrativeAgreement(fetcher=fetch,clock=Date.now){
   const report=app.reports.find(r=>r.id===id),canonical=urlFor(id),selected=selectedSource(id,report),initial=canonicals[i];
   const compare=(result,source)=>({...compareNarrative(id,report,result.body,app.retrievedAt,source),...(result.failure?{failure:result.failure,httpStatus:result.httpStatus}: {})});
   const canonicalComparison=compare(initial,canonical);
-  const alternateNeeded=selected===canonical+'?units=us'||report?.partialForecast?.reads?.some(x=>x.source===canonical+'?units=us');
-  const alternateComparison=alternateNeeded?compare(await read(canonical+'?units=us',true),canonical+'?units=us'):null;
+  const alternateNeeded=selected===canonical+'?units=us'||report?.partialForecast?.reads?.some(x=>x.source===canonical+'?units=us')||declaredConflict(id,report,app.retrievedAt);
+  const alternateRead=alternateNeeded?await read(canonical+'?units=us',true):null;
+  const alternateComparison=alternateRead?compare(alternateRead,canonical+'?units=us'):null;
+  const conflictEvidence=checkReportedPairConflict(id,report,initial,alternateRead,app.retrievedAt);
   const selectedComparison=selected===canonical?canonicalComparison:selected===canonical+'?units=us'?alternateComparison:null;
   const required=[canonicalComparison,...(alternateComparison?[alternateComparison]:[])];
-  return {...canonicalComparison,selectedSource:selected,selectedComparison,alternateComparison,
+  return {...canonicalComparison,selectedSource:selected,selectedComparison,alternateComparison,conflictEvidence,
    fullAgreement:receiptFresh&&!!selectedComparison&&required.every(x=>x.state==='live-source-matched'),
    futureSubsetAgreement:receiptFresh&&!!selectedComparison&&required.every(x=>x.state==='matched-future-subset'),
    // Exact complete future period agreement is a separate diagnostic.
