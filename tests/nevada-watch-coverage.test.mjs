@@ -87,3 +87,48 @@ test('W04: new integrated archive row must match the separately compared SR-88 r
   const r=stormApproach88Roads(rows,a);assert.equal(stormRoadsVerified(route,'east',r,now),expected);
  }
 });
+
+test('W11/O04/O08: Nevada device segment gaps, hidden intervals, transport failure and identity changes establish quiet baselines',()=>{
+ const p=page({now:iso(now)});p.run('nvWatches.add("SR-88")');
+ const sample=(m,rows,missing=false)=>{p.clock.now=now+m*minute;const d=nv(p.clock.now);if(missing)delete d.approach88;else d.approach88.segments=rows;p.run('sampleNevada('+JSON.stringify(d)+')')};
+ const x=(m,status,id='88-1',extra={})=>({...row(now+m*minute,status),id,...extra});
+ const count=()=>p.run('coverageChanges.length');
+ sample(0,[x(0,'Dry'),x(0,'Dry','88-2')]);assert.equal(count(),0);
+ sample(1,[x(1,'Chains Required'),x(1,'Dry','88-2')]);assert.equal(count(),1);
+ assert.match(p.run('coverageChanges[0].updates[0]'),/511 #88-1.*Dry → Chains Required/);
+ // A missing row affects only its identity; an adjacent independent row can change.
+ sample(2,[x(2,'Road Closed','88-2')]);assert.equal(count(),2);
+ sample(3,[x(3,'Dry'),x(3,'Road Closed','88-2')]);assert.equal(count(),2);
+ sample(4,[x(4,'Chains Required'),x(4,'Road Closed','88-2')]);assert.equal(count(),3);
+ // A fully missing group, stale source row and ID reused for a different location
+ // must never manufacture a transition or disturb an unrelated road.
+ sample(5,[],true);sample(6,[x(6,'Dry')]);assert.equal(count(),3);
+ sample(7,[x(7,'Road Closed','88-1',{stale:true})]);sample(8,[x(8,'Road Closed')]);assert.equal(count(),3);
+ sample(9,[x(9,'Chains Required','88-1',{segment:'Different approach'})]);assert.equal(count(),3);
+ sample(10,[x(10,'Dry','88-1',{segment:'Different approach'})]);assert.equal(count(),4);
+ // More than ten minutes without an adjacent check is a gap, not an event.
+ sample(21,[x(21,'Road Closed','88-1',{segment:'Different approach'})]);assert.equal(count(),4);
+ p.clock.now=now+22*minute;p.run('markNevadaWatchGap()');
+ sample(23,[x(23,'Dry','88-1',{segment:'Different approach'})]);assert.equal(count(),4);
+ sample(24,[x(24,'Chains Required','88-1',{segment:'Different approach'})]);assert.equal(count(),5);
+ // A rollback creates its own gap; later recovery cannot be a manufactured change.
+ sample(25,[x(23,'Dry','88-1',{segment:'Different approach'})]);sample(26,[x(26,'Dry','88-1',{segment:'Different approach'})]);assert.equal(count(),5);
+ assert.equal(p.run('watchInbox.length'),5);
+});
+test('W11/A01/A06: road push choices show exact server registration, legacy unknown, pending change/removal and stale receipt',()=>{
+ const p=page({now:iso(now)});
+ p.run('save("pushDeviceKey","test-local-device-key");setNvPushWatch("SR-88","chains+closure")');
+ assert.equal(p.run('load("pushWatchSyncPending",false)'),true);
+ p.run('save("pushWatchSyncPending",false);devicePushReceipt({enabled:true,watchCount:2})');
+ assert.match(p.run('nvRoadPushStatus("SR-88")'),/Registration unconfirmed/);
+ const roadWatches=[{kind:'road',road:id,mode:'chains'},{kind:'road',road:id,mode:'closure'},{kind:'road',road:'nv:SR-431',mode:'any'}];
+ p.run('devicePushReceipt('+JSON.stringify({enabled:true,watchCount:3,roadWatches})+')');
+ assert.match(p.run('nvRoadPushStatus("SR-88")'),/Registered · delivery unverified/);
+ assert.match(p.run('nvRoadPushStatus("SR-431")'),/Earlier registration · removal unconfirmed/);
+ assert.match(p.elements.get('channelRows').innerHTML,/NV-88.*Registered · delivery unverified/);
+ p.run('nvPushRules.set("SR-88","closure");save("pushWatchSyncPending",true);renderChannelMatrix()');
+ assert.match(p.run('nvRoadPushStatus("SR-88")'),/Earlier registration · change unconfirmed/);
+ p.run('nvPushRules.delete("SR-88");renderChannelMatrix()');assert.match(p.run('nvRoadPushStatus("SR-88")'),/removal unconfirmed/);
+ p.run('save("pushWatchSyncPending",false);nvPushRules.set("SR-88","chains+closure")');p.clock.now+=11*minute;assert.match(p.run('nvRoadPushStatus("SR-88")'),/Last receipt · unverified/);
+ p.run('save("pushRevocationPending",true)');assert.match(p.run('nvRoadPushStatus("SR-88")'),/Server removal unconfirmed/);
+});

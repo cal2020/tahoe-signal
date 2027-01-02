@@ -314,3 +314,21 @@ test('scheduled forecast receipt is compared at the actual completed read, not t
  assert.equal(result.accepted,0);
  const row=e.DB.sql.prepare('SELECT baseline FROM push_devices').get(),b=Object.values(JSON.parse(row.baseline))[0];assert.equal(b.__issue,issue);assert.equal(b[start],'Snow · 28°F');
 });
+
+test('A01/A02/W11: exact road subscriptions are device-private; combined Nevada chains and closure modes send one logical change',async()=>{
+ const e=env(),road='nv:SR-88',selected=[{kind:'road',road,mode:'chains'},{kind:'road',road,mode:'closure'}];
+ const registered=await (await register(e,selected)).json();assert.deepEqual(registered.roadWatches,selected);
+ const status=await (await pushAPI(req('status'),e)).json();assert.deepEqual(status.roadWatches,selected);
+ assert.equal(Object.hasOwn(await (await pushAPI(req('status',undefined,other),e)).json(),'roadWatches'),false);
+ assert.equal(Object.hasOwn(await (await pushAPI(new Request(origin+'/api/push/config'),e)).json(),'roadWatches'),false);
+ let now=Date.UTC(2027,0,2,15),condition='chains',report='Chains Required',kind='baseline',comparison='unverified';
+ const read=async()=>{const observed=new Date(now).toISOString();return [{road,source:'https://www.nvroads.com/roadconditions',status:condition,report,observed,changed:observed,lastChangeKind:kind,approach88:{checkedAt:observed,status:condition,report,restrictionsVerified:true,incidentsVerified:true,comparison,incidentsAt:observed,segments:[['88-1',observed,'From California border to US-395']]}}]};
+ const sends=[],send=async(_,sub,payload)=>{sends.push(payload);return {state:'accepted'}};
+ assert.equal((await runPushCycle(e,read,now,send,true)).accepted,0);
+ now+=300001;condition='closure';report='Road Closed';kind='change';comparison='changed';
+ assert.equal((await runPushCycle(e,read,now,send,true)).accepted,1);assert.equal(sends.length,1);assert.match(sends[0].body,/NV-88/);assert.doesNotMatch(sends[0].body,/more watch changes/);
+ assert.equal((await (await pushAPI(req('status'),e)).json()).dailyCount,1);
+ const baseline=JSON.parse(e.DB.sql.prepare('SELECT baseline FROM push_devices').get().baseline);assert.equal(Object.keys(baseline).length,2);assert.ok(Object.values(baseline).every(x=>x.status==='closure'));
+ assert.deepEqual((await (await register(e,[])).json()).roadWatches,[]);
+ e.DB.sql.close();
+});
