@@ -55,8 +55,8 @@ test('routine cycle seeds without sending, detects genuine road changes, skips u
  const d=await (await pushAPI(req('status'),e)).json();assert.equal(d.deliveryState,'accepted');assert.equal(d.dailyCount,1);assert.equal(e.DB.sql.prepare('SELECT COUNT(*) n FROM email_outbox').get().n,0)
 });
 test('fresh measured snow only, separate station labels, accumulated material change and stale feed rejection',()=>{
- const now=Date.UTC(2026,11,21,20),r={id:'heavenly',issuedAt:new Date(now-3600000).toISOString(),stations:[{name:'Base',last24:'12',storm:null},{name:'Summit',last24:'14'}]};const feeds={snow:{reports:[r]}};
- assert.deepEqual(pushSnapshot(watch2,feeds,now),{'Base 24h snow':'12″','Summit 24h snow':'14″'});assert.equal(pushChange(watch2,{'Base 24h snow':'12″'},{'Base 24h snow':'13″'}),null);assert.match(pushChange(watch2,{'Base 24h snow':'12″'},{'Base 24h snow':'15″'}).body,/15″/);
+ const now=Date.UTC(2026,11,21,20),r={id:'heavenly',issuedAt:new Date(now-3600000).toISOString(),observedAt:new Date(now).toISOString(),stations:[{name:'Base',last24:'12',storm:null},{name:'Summit',last24:'14'}]};const feeds={snow:{reports:[r]}};
+ assert.deepEqual(pushSnapshot(watch2,feeds,now),{__issue:r.issuedAt,'Base 24h snow':'12″','Summit 24h snow':'14″'});const prior={__issue:new Date(now-7200000).toISOString(),'Base 24h snow':'12″'};assert.equal(pushChange(watch2,prior,{__issue:r.issuedAt,'Base 24h snow':'13″'}),null);assert.match(pushChange(watch2,prior,{__issue:r.issuedAt,'Base 24h snow':'15″'}).body,/15″/);
  r.stale=true;assert.equal(pushSnapshot(watch2,feeds,now),null);
 });
 test('service worker shows an actual push notification and same-origin click navigates',async()=>{
@@ -104,9 +104,9 @@ test('subscription rotation isolates queued tests and receipts while preserving 
  }
 });
 test('snow alerts ignore conflicting values under the same report timestamp',()=>{
- const issuedAt='2026-12-30T14:43:00Z',r={id:'heavenly',issuedAt,stations:[{name:'Resort station',last24:'0',overnight:'0',storm:'10'}],sameStampRevisions:[{issuedAt,stations:[{name:'Resort station',last24:'4',overnight:'4',storm:'10'}]}]};
+ const issuedAt='2026-12-30T14:43:00Z',r={id:'heavenly',issuedAt,observedAt:'2026-12-30T18:00:00Z',stations:[{name:'Resort station',last24:'0',overnight:'0',storm:'10'}],sameStampRevisions:[{issuedAt,stations:[{name:'Resort station',last24:'4',overnight:'4',storm:'10'}]}]};
  const w={kind:'snow',area:'heavenly'},v=pushSnapshot(w,{snow:{reports:[r]}},Date.parse('2026-12-30T18:00:00Z'));
- assert.deepEqual(v,{'Resort station Storm snow':'10″'});assert.equal(pushChange(w,{'Resort station 24h snow':'4″','Resort station Overnight':'4″','Resort station Storm snow':'10″'},v),null);
+ assert.deepEqual(v,{__issue:new Date(issuedAt).toISOString(),'Resort station Storm snow':'10″'});assert.equal(pushChange(w,{__issue:'2026-12-30T14:30:00Z','Resort station 24h snow':'4″','Resort station Overnight':'4″','Resort station Storm snow':'10″'},v),null);
 });
 test('A05 two devices stay independent when one changes topic, pauses or unsubscribes after reservation',async()=>{
  for(const action of ['disable','pause','change']){
@@ -208,7 +208,7 @@ test('S03 qualified snow observations persist in a scheduled test-device baselin
  const e=env();await register(e,[watch2]);let now=Date.now(),sent=[];
  const send=async(_env,_sub,payload)=>{sent.push(payload);return {state:'accepted',status:201}};
  const tick=async(value,extra={})=>{
-  const r={id:'heavenly',issuedAt:new Date(now).toISOString(),stations:[{name:'Base',last24:value,...extra}]};
+  const r={id:'heavenly',issuedAt:new Date(now).toISOString(),observedAt:new Date(now).toISOString(),stations:[{name:'Base',last24:value,...extra}]};
   const result=await runPushCycle(e,async key=>key==='snow'?{reports:[r]}:null,now,send,true);
   now+=300001;
   const row=e.DB.sql.prepare('SELECT baseline FROM push_devices').get(),b=Object.values(JSON.parse(row.baseline))[0];

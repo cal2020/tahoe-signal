@@ -64,7 +64,7 @@ test('Rose XML leaves the rolling 24h field empty, including true zero, and keep
 test('new and cached Rose reports keep unspecified snowfall off the past-24h map and watches identify the window',async()=>{
  const w={kind:'snow',area:'rose'};
  for(const station of [{last24:'5'},{newSnow:'5',last24:null}]){
-  const r={id:'rose',issuedAt:now,stations:[{name:'Resort',...station,storm:'30–32',base:'48–60'}]};
+  const r={id:'rose',issuedAt:now,observedAt:now,stations:[{name:'Resort',...station,storm:'30–32',base:'48–60'}]};
   const a=await setup([r]);
   const row=area(a.run("sixAreaTable('measured')"),'rose');
   assert.match(row,/New snow 5″ · period unspecified Not published Not published Not published 30–32″ 48–60″/);
@@ -72,8 +72,8 @@ test('new and cached Rose reports keep unspecified snowfall off the past-24h map
   a.run('geoMap.pastDays=1;geoMap.snowDays=0');
   assert.equal(a.run("buildGeoRecords().find(r=>r.area==='rose').known"),false);
   const snapshot=pushSnapshot(w,{snow:{reports:[r]}},Date.parse(now));
-  assert.deepEqual(snapshot,{'Resort New snow (period unspecified)':'5″','Resort Storm snow':'30–32″'});
-  const previous={...snapshot,'Resort New snow (period unspecified)':'1″'};
+  assert.deepEqual(snapshot,{__issue:new Date(now).toISOString(),'Resort New snow (period unspecified)':'5″','Resort Storm snow':'30–32″'});
+  const previous={...snapshot,__issue:new Date(Date.parse(now)-60000).toISOString(),'Resort New snow (period unspecified)':'1″'};
   assert.match(pushChange(w,previous,snapshot).body,/New snow \(period unspecified\)/);
   a.run("extraWatches=[{kind:'snow',area:'rose'}];watchCompare=(w,x)=>window.changed=x;processSnowWatches(snowSnapshot)");
   assert.deepEqual(plain(a.run('window.changed')),snapshot);
