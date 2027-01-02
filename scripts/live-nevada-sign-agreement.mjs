@@ -95,7 +95,7 @@ export async function checkLiveNevadaSignAgreement({fetcher=fetch,origin=ORIGIN,
  if(first.status==='nevada-sign-listing-agreement-verified')return first;
  // Moving publisher clocks or transport errors may only be resolved by
  // another complete source/app observation; retain the first failure.
- if(!first.accessBlocked&&(first.failures.length||first.results?.some(r=>r.mismatch?.includes('observedAt')))){
+ if(!first.accessBlocked&&!first.failures.some(f=>f.reason==='provider-pause-state-unverified')&&(first.failures.length||first.results?.some(r=>r.mismatch?.includes('observedAt')))){
   const second=await run();return {...second,firstAttempt:first};
  }
  return first;
