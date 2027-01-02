@@ -165,7 +165,7 @@ jobs:
           if [[ -z "$conda_bin" ]]; then
             echo 'NOAA-recommended decoder install unavailable on runner'
           else
-            "$conda_bin" create --yes --override-channels --channel conda-forge --prefix "$RUNNER_TEMP/ridgepop-wgrib2" 'wgrib2=3.8.0'
+            "$conda_bin" create --yes --override-channels --channel conda-forge --prefix "$RUNNER_TEMP/ridgepop-wgrib2" 'wgrib2=3.8.0' 'jasper=4.2.9'
             # Activate the isolated environment and its own shared libraries.
             "$conda_bin" run --no-capture-output --prefix "$RUNNER_TEMP/ridgepop-wgrib2" env LD_LIBRARY_PATH="$RUNNER_TEMP/ridgepop-wgrib2/lib" PYTHONDONTWRITEBYTECODE=1 python3 scripts/check-ndfd-snow-sample.py
           fi
