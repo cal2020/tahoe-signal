@@ -33,3 +33,45 @@ export function nvClosureArchive(feed){
  }
  return {source,retrievedAt:feed.retrievedAt||null,groups};
 }
+
+const closureSource='https://www.nvroads.com/list/events/traffic';
+const closureRoutes=['I-80','US-50','SR-431','SR-207','SR-28','I-580','SR-88'];
+const clock=(t,now,age)=>typeof t==='string'&&Number.isFinite(Date.parse(t))&&Date.parse(t)<=now&&now-Date.parse(t)<=age;
+const direction=v=>{
+ const d=String(v||'').trim().toLowerCase();
+ if(/^(?:north\s*[/&]\s*south|south\s*[/&]\s*north|east\s*[/&]\s*west|west\s*[/&]\s*east|both directions)$/.test(d))return 'both';
+ return ({e:'east',eb:'east',east:'east',eastbound:'east',w:'west',wb:'west',west:'west',westbound:'west',n:'north',nb:'north',north:'north',northbound:'north',s:'south',sb:'south',south:'south',southbound:'south',both:'both'})[d]||null;
+};
+// An independently verified incident-list comparison is positive evidence
+// only. It never proves that restrictions are complete or a road reopened.
+export function nvClosureGroup(receipt,route,now){
+ if(!closureRoutes.includes(route)||receipt?.source!==closureSource||!clock(receipt.retrievedAt,now,900000)||!Array.isArray(receipt.groups))return null;
+ const matches=receipt.groups.filter(g=>g?.route===route),g=matches.length===1?matches[0]:null;
+ if(g?.complete!==true||!clock(g.incidentsAt,now,900000)||Date.parse(g.incidentsAt)>Date.parse(receipt.retrievedAt)||!Array.isArray(g.events)||g.events.length>100)return null;
+ const valid=i=>i?.route===route&&typeof i.id==='string'&&/^\d+$/.test(i.id)&&typeof i.location==='string'&&!!i.location.trim()&&/^https:\/\/www\.nvroads\.com\/map#(?:Incidents|Closures|Construction|Roadwork|SpecialEvents|RoadConditions)-\d+$/.test(i.source||'')&&i.source.endsWith('-'+i.id);
+ if(!g.events.every(valid)||new Set(g.events.map(i=>i.source)).size!==g.events.length||new Set(g.events.map(i=>i.id)).size!==g.events.length)return null;
+ const other=receipt.groups.filter(x=>x?.route!==route).flatMap(x=>Array.isArray(x?.events)?x.events:[]);
+ if(g.events.some(i=>other.some(o=>o?.source===i.source)))return null;
+ return {route,incidentsAt:g.incidentsAt,events:g.events};
+}
+export function newNvClosureNotices(prior,next,now){
+ if(!prior||!next||prior.route!==next.route||!Array.isArray(prior.events)||!Array.isArray(next.events))return [];
+ const before=Date.parse(prior.incidentsAt),after=Date.parse(next.incidentsAt);
+ if(!clock(prior.incidentsAt,now,900000)||!clock(next.incidentsAt,now,900000)||!(after>before&&after-before<=600000))return [];
+ return next.events.filter(i=>{
+  const start=Date.parse(i.starts),end=Date.parse(i.ends),issue=Date.parse(i.observedAt);
+  return i.scheduled===false&&i.previous===false&&i.stale===false&&i.disputed===false&&direction(i.direction)&&clock(i.observedAt,after,1800000)&&issue>before&&
+   (!i.starts||Number.isFinite(start)&&start<=now)&&(!i.ends||Number.isFinite(end)&&end>now)&&(!Number.isFinite(start)||!Number.isFinite(end)||end>start)&&
+   !prior.events.some(old=>old.id===i.id||old.source===i.source);
+ }).map(i=>({...i,direction:direction(i.direction),checkedAt:next.incidentsAt,previousCheckedAt:prior.incidentsAt}));
+}
+export function nvClosureNoticeReport(i){
+ return 'Official Nevada 511 closure notice · '+i.location.replace(/\s+/g,' ').trim()+' · '+i.direction+'\nThis is a listed local closure; complete road restrictions and passage are not established.\nVerify the official source before travel.';
+}
+export function nvClosureNoticeSubject(i){return 'Official 511 local closure notice · '+String(i.report||'').split('\n')[0].replace(/^Official Nevada 511 closure notice · /,'').slice(0,180)}
+export function nvClosurePushRoads(s){
+ const rows=Array.isArray(s?.roads)?s.roads:[];
+ const result=rows.map(r=>({...r,bulletin:s.bulletinSources?.[r.road],...(r.road==='nv:SR-88'?{approach88:s.approach88}:{}),...(r.road.startsWith('nv:')?{nevadaClosures:s.nevadaClosures}: {})}));
+ for(const route of closureRoutes)if(!rows.some(r=>r.road==='nv:'+route))result.push({road:'nv:'+route,status:'unavailable',nevadaClosures:s?.nevadaClosures});
+ return result;
+}

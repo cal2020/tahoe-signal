@@ -157,7 +157,7 @@ export async function queueSubscriberEvents(env,cfg,now=Date.now()){
  for(let i=0;i<targets.length;i++){
   const t=targets[i],events=pages[i].results||[],p=JSON.parse(t.preferences);let wake=false;
   // An address without email alerts moves past these changes, so none pile up for later.
-  if(mayUseEmailAlerts(env,t.email,{...t,version:1}))for(const e of events){if(!['change','lift-change','operations-post'].includes(e.kind))continue;const decision=eventDecision(p,e,now);if(!decision.selected&&decision.reason!=='quiet')continue;if(decision.selected)wake=true;
+  if(mayUseEmailAlerts(env,t.email,{...t,version:1}))for(const e of events){if(!['change','lift-change','operations-post','nv-closure-notice'].includes(e.kind))continue;const decision=eventDecision(p,e,now);if(!decision.selected&&decision.reason!=='quiet')continue;if(decision.selected)wake=true;
    const id=t.id==='owner'?e.id:'notice-'+await ssHash(t.id+'\n'+e.id);
    statements.push(db.prepare('INSERT OR IGNORE INTO email_outbox(id,event_id,payload,state,created,subscriber_id) SELECT ?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM subscribers WHERE id=? AND version=? AND enabled=1)').bind(id,e.id,'',decision.selected?'queued':'quiet',e.time,t.id,t.id,t.version));
   }
