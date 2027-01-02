@@ -25,6 +25,21 @@ jobs:
       - name: Replay public WxDE map scope and privacy tests (offline)
         run: PYTHONDONTWRITEBYTECODE=1 python3 scripts/test-wxde-public-map.py
       - run: npm run validate
+      - name: Verify mobile and desktop layouts in isolated Chromium
+        if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
+        timeout-minutes: 8
+        run: |
+          npm install --prefix "$RUNNER_TEMP/ridgepop-browser" --no-save --ignore-scripts playwright@1.58.2
+          export PLAYWRIGHT_MODULE="$RUNNER_TEMP/ridgepop-browser/node_modules/playwright/index.mjs"
+          export CHROMIUM_EXECUTABLE_PATH="$(command -v google-chrome || command -v chromium)"
+          node scripts/cross-page-layout-qa.mjs "$RUNNER_TEMP/ridgepop-layout"
+      - name: Retain layout evidence
+        if: ${{ always() && (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch') }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: ridgepop-layout-evidence
+          path: ${{ runner.temp }}/ridgepop-layout
+          if-no-files-found: ignore
       - name: Verify Ridgepop public and platform release parity and legacy redirect
         if: github.event_name != 'pull_request'
         run: node scripts/live-release-agreement.mjs ${{ (github.event_name == 'push' || inputs.require_deployed_build) && '--require-build' || '' }}
