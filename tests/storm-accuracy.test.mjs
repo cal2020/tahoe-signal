@@ -2,10 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {database} from './database.mjs';
 import {captureStormForecastSkill,stormSkillForecastRows,matchStormGauge,readStormForecastSkill} from '../worker/storm-accuracy.js';
-import {stormRoadsVerified,stormWindowEligible,normalizeStormTripWatch,stormTripSnapshot,stormTripChange,stormRoutes,stormRouteScreen,stormTripTiming,stormPairRoute,stormWatchRoute} from '../worker/storm-trip-monitor.js';
+import {stormRoadsVerified,stormWindowEligible,normalizeStormTripWatch,stormTripSnapshot,stormTripChange,stormRoutes,stormRouteScreen,stormTripTiming,stormPairRoute,stormWatchRoute,stormClosureContext,stormClosureScreen} from '../worker/storm-trip-monitor.js';
 import {page,plain} from './page-harness.mjs';
 import {parseTravelTimes} from '../worker/travel-times.js';
 const now=Date.parse('2026-12-31T20:00:00Z'),hour=3600000,stamp=t=>new Date(t).toISOString();
+const verifiedLaneFeed=(t=now,rows=[])=>({retrievedAt:stamp(t),districts:[3,4,10].map(district=>({district,current:true,issuedAt:stamp(t),unknown:0})),rows});
 const point=(t=now)=>({name:'Vacaville',lat:38.3566,lon:-121.9877,elevationFt:100,issuedAt:stamp(t-10000),gridIssuedAt:stamp(t-10000),hours:Array.from({length:72},(_,n)=>({start:t+n*hour,end:t+(n+1)*hour,precipChance:50,precipAmountIn:.1}))});
 const gauge=(t,amount,options={})=>({geometry:{coordinates:[-121.9877,38.3566]},properties:{station:'https://api.weather.gov/stations/KVCB',timestamp:stamp(t),elevation:{unitCode:'wmoUnit:ft',value:100},precipitationLastHour:{unitCode:'wmoUnit:mm',value:amount,qualityControl:'V'},...options}});
 test('prospective forecast skill freezes pre-valid predictions and scores only usable gauge evidence',async()=>{
@@ -39,7 +40,7 @@ const roadRow=road=>({road,status:road.startsWith('return:')?'report':'clear',re
 const roads=['return:80','80','89'].map(roadRow);
 test('server trip matches browser model; improved windows require verified road and forecast coverage',()=>{
  const w=normalizeStormTripWatch({route:'north',direction:'east',duration:220,horizon:6,expires:now+6*hour},now);
- const points=forecast(now,true),old=stormTripSnapshot(w,{'storm-trip':{points},roads},now),next=stormTripSnapshot(w,{'storm-trip':{points:forecast(now)},roads},now);
+ const points=forecast(now,true),old=stormTripSnapshot(w,{'storm-trip':{points,laneClosures:verifiedLaneFeed(now)},roads},now),next=stormTripSnapshot(w,{'storm-trip':{points:forecast(now),laneClosures:verifiedLaneFeed(now)},roads},now);
  assert.equal(old.eligible,true);assert.equal(next.eligible,true);assert.ok(old.wet-next.wet>=15);assert.match(stormTripChange(w,old,next,now).body,/Forecast window improved/);
  assert.equal(stormTripChange(w,old,{...next,roadsVerified:false},now),null);
  assert.equal(stormTripSnapshot(w,{'storm-trip':{points:points.slice(1)},roads},now),null);
@@ -115,7 +116,7 @@ test('pair watch does not notify with a missing Nevada road record',()=>{
  const route=stormPairRoute('Reno','Carson City').route;
  const w=normalizeStormTripWatch({route:'pair:Reno|Carson City',direction:'east',duration:45,horizon:6,expires:now+6*hour},now);
  const points=route.names.map(name=>({...forecast(now)[0],name}));
- const next=stormTripSnapshot(w,{'storm-trip':{points},roads:[]},now);
+ const next=stormTripSnapshot(w,{'storm-trip':{points,laneClosures:verifiedLaneFeed(now)},roads:[]},now);
  assert.notEqual(next,null);assert.equal(next.roadsVerified,false);
  assert.equal(stormTripChange(w,{eligible:false},next,now),null);
 });
@@ -172,7 +173,7 @@ test('both watch modes require every leg including valley on all presets and fil
  assert.ok(stormRoadsVerified(valley,'east',[roadRow('return:80'),{...roadRow('80'),status:'closure'}],now));
  const badRoads=roads.map(r=>r.road==='return:80'?{...r,status:'closure',report:'Westbound traffic is closed at Fairfield'}:r);
  const w={route:'north',direction:'west',duration:180,horizon:6,expires:now+6*hour};
- const snap=stormTripSnapshot(w,{'storm-trip':{points:forecast(now)},roads:badRoads},now);
+ const snap=stormTripSnapshot(w,{'storm-trip':{points:forecast(now),laneClosures:verifiedLaneFeed(now)},roads:badRoads},now);
  assert.equal(snap.eligible,true);assert.equal(snap.roadsVerified,false);
  assert.equal(stormTripChange(w,{eligible:false},snap,now),null);
 });
@@ -392,7 +393,7 @@ test('W04 Mt. Rose watch needs both exact directions and every forecast point; a
  const points=route.names.map(name=>({...forecast(now)[0],name}));
  assert.equal(stormTripSnapshot(w,{'storm-trip':{points:points.slice(0,-1)},roads:[]},now),null);
  const direct=road=>({road,observed:stamp(now),status:'report',nvTripCheck:{incidentsAt:stamp(now),oldestPoint:stamp(now),directions:['south','north','east','west']}});
- const snapshot=stormTripSnapshot(w,{'storm-trip':{points},roads:[direct('nv:I-580')]},now);
+ const snapshot=stormTripSnapshot(w,{'storm-trip':{points,laneClosures:verifiedLaneFeed(now)},roads:[direct('nv:I-580')]},now);
  assert.ok(snapshot);assert.equal(snapshot.roadsVerified,false);
  assert.equal(stormRoadsVerified(route,w.direction,[direct('nv:I-580'),{...direct('nv:SR-431'),nvTripCheck:{incidentsAt:stamp(now),oldestPoint:stamp(now),directions:['east']}}],now),false);
  assert.equal(stormRoadsVerified(route,w.direction,[direct('nv:I-580'),direct('nv:SR-431')],now),true); // controlled complete-report fixture only
@@ -460,4 +461,59 @@ test('equally close distinct NWS observation clocks cannot be selected by source
   assert.equal(compareAlternateStormGaugePrimary(rows,p,{archive:{raw:'fixture'}}).state,'disputed');
  }
  assert.equal(matchStormGauge([observations[0],observations[0]],p).at,p.actual_at);
+});
+
+const plannedClosure=(overrides={})=>({id:'donner-fixture',road:'I-80',direction:'East',district:3,mainline:true,status:'planned',from:'Donner Summit',to:'Donner Summit',coordinates:[39.339,-120.3477,39.339,-120.3477],recordedAt:stamp(now),scheduledStart:stamp(now+2*hour),scheduledEnd:stamp(now+8*hour),indefinite:false,...overrides});
+test('W04/W09/D03: departure comparison screens directional full-closure timing with matching modeled reference point and conservative margin; browser and worker agree',()=>{
+ const route=stormRoutes.north,depart=now+30*60000,closure=plannedClosure(),feed=verifiedLaneFeed(now,[closure]),p=page({now:stamp(now)});
+ const ctx=stormClosureContext(route,'east',feed,now);
+ assert.equal(ctx.complete,true);assert.equal(ctx.matches.length,1);assert.equal(ctx.matches[0].mapped,true);assert.deepEqual(ctx.matches[0].range,[.79,.79]);
+ const before=stormClosureScreen(ctx,depart,90),late=stormClosureScreen(ctx,depart,130);
+ assert.equal(before.items[0].state,'before');assert.equal(before.withhold,false);
+ assert.equal(late.items[0].state,'intersects');assert.equal(late.withhold,true);
+ const points=forecast(now),result=stormRouteScreen(route,points,depart,130,'east',now,ctx);
+ assert.equal(result.closureScreen.state,'conflict');assert.equal(stormWindowEligible(result,6),false);
+ const context=plain(p.run('stormClosureContext(stormRoutes.north,"east",'+JSON.stringify(feed)+',Date.now())'));
+ assert.deepEqual(context,plain(ctx));
+ const front=plain(p.run('stormRouteScreen(stormRoutes.north,'+JSON.stringify(points)+','+depart+',130,"east",Date.now(),'+JSON.stringify(ctx)+')'));
+ assert.deepEqual(front,plain(result));
+ p.run('stormTripState.selected=0;stormTripOutput("",['+JSON.stringify(result)+'])');
+ const html=p.elements.get('stormRouteResult').innerHTML;
+ assert.match(html,/Published full-closure conflict.*Donner Summit.*Possible overlap with scheduled closure/s);
+ assert.match(html,/before the relevant junction/);
+ assert.doesNotMatch(html,/Lowest modeled precipitation exposure/);
+ assert.equal(stormClosureContext(route,'west',feed,now).matches.length,0);
+ assert.equal(stormClosureContext(route,'west',verifiedLaneFeed(now,[plannedClosure({direction:'East / West'})]),now).matches.length,1);
+});
+test('D01: a documented SR-89 Emerald Bay closure is not applied to Truckee–Olympic Valley; uncertain position is not clearance',()=>{
+ const row=plannedClosure({id:'emerald',road:'SR-89',direction:'South',from:'Emerald Bay',to:'Emerald Bay',coordinates:[38.9541,-120.1104,38.9541,-120.1104]}),feed=verifiedLaneFeed(now,[row]);
+ const north=stormPairRoute('Truckee','Olympic Valley'),south=stormPairRoute('Tahoe City','South Lake Tahoe');
+ assert.equal(stormClosureContext(north.route,north.direction,feed,now).matches.length,0);
+ const affected=stormClosureContext(south.route,south.direction,feed,now);
+ assert.equal(affected.matches.length,1);assert.equal(affected.matches[0].mapped,true);
+ const unknown=stormClosureContext(north.route,north.direction,verifiedLaneFeed(now,[{...row,coordinates:null}]),now);
+ assert.equal(unknown.matches.length,1);assert.equal(unknown.matches[0].mapped,false);
+ const active=stormClosureContext(north.route,north.direction,verifiedLaneFeed(now,[{...row,coordinates:null,status:'active'}]),now);
+ assert.equal(stormClosureScreen(active,now+hour,30).withhold,true);
+});
+test('published estimated end, stale or incomplete district, and unverified direction cannot qualify as a screened departure',()=>{
+ const route=stormRoutes.north,check=(f,at=now+3*hour)=>stormClosureScreen(stormClosureContext(route,'east',f,now),at,100);
+ assert.equal(check(verifiedLaneFeed(now,[plannedClosure({scheduledEnd:stamp(now+2.5*hour)})])).items[0].state,'after-estimated-end');
+ assert.equal(check(verifiedLaneFeed(now,[plannedClosure({scheduledEnd:stamp(now+2.5*hour)})])).withhold,true);
+ assert.equal(check(verifiedLaneFeed(now,[plannedClosure({status:'active'})])).items[0].state,'active');
+ assert.equal(check(verifiedLaneFeed(now,[plannedClosure({recordedAt:stamp(now-30*60000)})])).items[0].state,'unverified');
+ const partial=verifiedLaneFeed();partial.districts[1].unknown=1;assert.equal(check(partial).withhold,true);
+ assert.equal(check(null).withhold,true);
+ const direction=check(verifiedLaneFeed(now,[plannedClosure({direction:'N/A',status:'active'})]));
+ assert.equal(direction.items[0].mapped,false);assert.equal(direction.withhold,true);
+});
+test('background improvement is withheld when planned full-closure timing conflicts or California listings are missing',()=>{
+ const w=normalizeStormTripWatch({route:'north',direction:'east',duration:220,horizon:6,expires:now+6*hour},now),points=forecast(now);
+ const good=stormTripSnapshot(w,{'storm-trip':{points,laneClosures:verifiedLaneFeed()},roads},now);
+ assert.equal(good.eligible,true);assert.equal(good.roadsVerified,true);
+ const closure=plannedClosure({scheduledStart:stamp(now+60000),scheduledEnd:stamp(now+16*hour)});
+ for(const laneClosures of [undefined,verifiedLaneFeed(now,[closure])]){
+  const next=stormTripSnapshot(w,{'storm-trip':{points,laneClosures},roads},now);
+  assert.equal(next.eligible,false);assert.equal(stormTripChange(w,{eligible:false},next,now),null);
+ }
 });

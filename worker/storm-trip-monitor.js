@@ -153,7 +153,103 @@ function stormPassTiming(point,pass,now){
  if(priorWintryEnd!==null)return after(cursor);
  return {kind:'no-onset',through:cursor,levelComplete,reason:'No modeled wintry onset in available hours'};
 }
-function stormRouteScreen(route,points,departure,duration,direction,now=Date.now()){
+// Full-mainline work is a separate decision gate from weather exposure.
+// Use the exact highway, reported direction and WGS84 endpoints. Reference
+// nodes are approximate; an unmatched location is not evidence of clearance.
+function stormClosureContext(route,travel,feed,now){
+ const names=route?.names||[],fractions=route?.fractions||[];
+ const roadIds={'I-80':'80','US-50':'50','SR-88':'88','SR-89':'89','SR-267':'267','SR-28':'28'};
+ const caLegs=(route?.legs||[]).filter(l=>l[0]!=='nv');
+ if(!caLegs.length)return {applicable:false,complete:true,matches:[],districts:[]};
+ const fresh=t=>Number.isFinite(Date.parse(t))&&Date.parse(t)<=now+120000&&now-Date.parse(t)<=12*stormMinute;
+ const required=new Set([3]);
+ if(caLegs.some(l=>l[0]==='80')&&names.some(n=>['Vallejo','Fairfield','Vacaville'].includes(n)))required.add(4);
+ if(caLegs.some(l=>l[0]==='88'))required.add(10);
+ const received=fresh(feed?.retrievedAt)&&Array.isArray(feed?.rows)&&Array.isArray(feed?.districts);
+ const districts=[...required].sort((a,b)=>a-b).map(id=>{
+  const rows=received?feed.districts.filter(d=>d.district===id):[];
+  const d=rows.length===1?rows[0]:null;
+  return {id,current:!!d&&d.current===true&&fresh(d.issuedAt)&&d.unknown===0};
+ });
+ const complete=received&&districts.every(d=>d.current);
+ const chain=road=>[...new Set(stormRouteCorridors.filter(c=>c[0]===road).flatMap(c=>c[4]))];
+ const edges=new Map();
+ for(const road of new Set(caLegs.map(l=>l[0]))){
+  const nodes=chain(road),c=stormRouteCorridors.find(c=>c[0]===road),legs=caLegs.filter(l=>l[0]===road),parts=[];
+  if(c)for(let i=0;i<names.length-1;i++){
+   const a=nodes.indexOf(names[i]),b=nodes.indexOf(names[i+1]);
+   if(a<0||b<0||a===b)continue;
+   const dir=(travel==='east'?a<b:b<a)?c[2]:c[3];
+   if(!legs.some(l=>l[travel==='east'?2:3]===dir))continue;
+   const f=travel==='east'?fractions[i]:1-fractions[i],g=travel==='east'?fractions[i+1]:1-fractions[i+1];
+   if(!Number.isFinite(f)||!Number.isFinite(g))continue;
+   parts.push({a,b,f,g,dir});
+  }
+  edges.set(road,{nodes,parts,dirs:[...new Set(legs.map(l=>l[travel==='east'?2:3]))]});
+ }
+ const nearest=(nodes,lat,lon)=>{
+  if(!Number.isFinite(lat)||!Number.isFinite(lon))return null;
+  const ds=nodes.flatMap((name,i)=>{const p=stormRouteLocations[name]?.coords;return p?[{i,km:Math.hypot((p[0]-lat)*111,(p[1]-lon)*87)}]:[]}).sort((a,b)=>a.km-b.km);
+  return ds[0]?.km<=3&&(ds.length===1||ds[1].km-ds[0].km>=.5)?ds[0]:null;
+ };
+ const matches=[];
+ // Stale/failed district receipts are not reused as current closure facts.
+ // If an available row has a stale clock, preserve it as an unverified
+ // candidate, rather than treating a missing transition as a release.
+ for(const r of Array.isArray(feed?.rows)?feed.rows:[]){
+  const road=Object.hasOwn(roadIds,r?.road)?roadIds[r.road]:null,e=edges.get(road);
+  if(!e||r.mainline!==true)continue;
+  const raw=String(r.direction||'').toLowerCase().trim(),dirs=['east','west','north','south'].includes(raw)?[raw]:/^(?:east\s*\/\s*west|west\s*\/\s*east)$/.test(raw)?['east','west']:/^(?:north\s*\/\s*south|south\s*\/\s*north)$/.test(raw)?['north','south']:raw==='both'?['east','west','north','south']:null;
+  if(dirs&&!e.dirs.some(d=>dirs.includes(d)))continue;
+  const parts=e.parts.filter(p=>!dirs||dirs.includes(p.dir));
+  const coords=r.coordinates;
+  let mapped=false,range=null;
+  if(dirs&&parts.length&&Array.isArray(coords)&&coords.length===4){
+   const a=nearest(e.nodes,coords[0],coords[1]),b=nearest(e.nodes,coords[2],coords[3]);
+   if(a&&b){
+    const low=Math.min(a.i,b.i),high=Math.max(a.i,b.i);
+    const overlapping=parts.filter(p=>Math.max(Math.min(p.a,p.b),low)<=Math.min(Math.max(p.a,p.b),high));
+    if(!overlapping.length&&a.km<=1&&b.km<=1)continue; // exact road/direction; distinct known section
+    if(overlapping.length){
+     const values=[];
+     for(const p of overlapping){
+      const lo=Math.max(Math.min(p.a,p.b),low),hi=Math.min(Math.max(p.a,p.b),high);
+      // Only endpoint times are interpolated exactly. If the route skips
+      // internal reference nodes, use its entire overlapping edge instead.
+      if(lo===hi&&(lo===p.a||lo===p.b))values.push(lo===p.a?p.f:p.g);
+      else if(Math.abs(p.a-p.b)===1||lo===Math.min(p.a,p.b)&&hi===Math.max(p.a,p.b))values.push(p.f,p.g);
+      else values.push(p.f,p.g);
+     }
+     range=[Math.min(...values),Math.max(...values)];mapped=true;
+    }
+   }
+  }
+  if(!range)range=parts.length?[Math.min(...parts.flatMap(p=>[p.f,p.g])),Math.max(...parts.flatMap(p=>[p.f,p.g]))]:[0,1];
+  const district=Array.isArray(feed?.districts)?feed.districts.filter(d=>d.district===r.district):[];
+  const current=received&&district.length===1&&district[0].current===true&&fresh(district[0].issuedAt)&&fresh(r.recordedAt);
+  matches.push({id:String(r.id||''),road:r.road,direction:r.direction,from:r.from,to:r.to,recordedAt:r.recordedAt,scheduledStart:r.scheduledStart,scheduledEnd:r.scheduledEnd,indefinite:r.indefinite===true,status:current?r.status:'unverified',mapped,range});
+ }
+ return {applicable:true,complete,districts,matches};
+}
+function stormClosureScreen(context,departure,duration){
+ if(!context)return undefined; // pure weather-only fixtures
+ if(!context.applicable)return {state:'not-applicable',withhold:false,items:[],districts:[]};
+ const items=context.matches.map(r=>{
+  const start=Date.parse(r.scheduledStart),end=Date.parse(r.scheduledEnd);
+  const etaStart=departure+Math.round(r.range[0]*duration)*stormMinute,etaEnd=departure+Math.round(r.range[1]*duration)*stormMinute;
+  const earliest=etaStart-15*stormMinute,latest=etaEnd+15*stormMinute;
+  let state='unverified';
+  if(['active','end-unconfirmed'].includes(r.status))state='active';
+  else if(r.status==='planned'&&Number.isFinite(start)&&(r.indefinite||Number.isFinite(end)&&end>start)){
+   state=latest<start?'before':!r.indefinite&&earliest>=end?'after-estimated-end':'intersects';
+  }
+  return {...r,etaStart,etaEnd,earliest,latest,state};
+ });
+ const blocked=items.some(r=>r.state==='active'||r.state==='intersects'),uncertain=!context.complete||items.some(r=>r.state==='unverified'||r.state==='after-estimated-end');
+ return {state:blocked?'conflict':uncertain?'unverified':'screened',withhold:blocked||uncertain,items,districts:context.districts};
+}
+
+function stormRouteScreen(route,points,departure,duration,direction,now=Date.now(),closureContext=null){
  if(!route||!Number.isFinite(departure)||!Number.isFinite(duration)||duration<5||duration>720||!['east','west'].includes(direction))return null;
  const rows=route.names.map((name,i)=>{
   const at=departure+Math.round((direction==='east'?route.fractions[i]:1-route.fractions[i])*duration)*stormMinute;
@@ -180,7 +276,7 @@ function stormRouteScreen(route,points,departure,duration,direction,now=Date.now
  return {departure,arrival:departure+duration*stormMinute,rows,state,daylight:rows.every(r=>r.daylight===true)?true:rows.some(r=>r.daylight===false)?false:null,totals,counts,weatherUnknown,alertsUnknown,
   warningCount:rows.filter(r=>r.warnings.length).length,hazardCount:rows.filter(r=>r.hazards.length).length,
   peakPop:rows.every(r=>r.peakPop!==null)?Math.max(...rows.map(r=>r.peakPop)):null,
-  crossing:stormPhaseCrossing(rows,passes[0]?.name),passTiming:timing,passTimings};
+  crossing:stormPhaseCrossing(rows,passes[0]?.name),passTiming:timing,passTimings,...(closureContext?{closureScreen:stormClosureScreen(closureContext,departure,duration)}:{})};
 }
 // Lexicographic ranking of weather exposure only: wintry forecast first,
 // then unclear/rain zones. No ranking if any checkpoint phase is missing.
@@ -281,10 +377,10 @@ function stormRoadsVerified(route,travel,roads,now){
  })&&(!route.nv||verified('nv:'+route.nv,travel));
 }
 function stormWindowEligible(s,horizon){
- return !!s&&!s.weatherUnknown&&!s.alertsUnknown&&!s.warningCount&&!s.hazardCount&&['lower','wet'].includes(s.state)&&
+ return !!s&&!s.closureScreen?.withhold&&!s.weatherUnknown&&!s.alertsUnknown&&!s.warningCount&&!s.hazardCount&&['lower','wet'].includes(s.state)&&
   !s.totals.snow&&!s.totals.mixed&&['before','after-wintry','no-onset','not-applicable'].includes(s.passTiming.kind)&&(!s.passTimings||s.passTimings.every(p=>['before','after-wintry','no-onset'].includes(p.kind)))&&(horizon<24||s.daylight===true);
 }
-export {stormRoadsVerified,stormWindowEligible};
+export {stormRoadsVerified,stormWindowEligible,stormClosureContext,stormClosureScreen};
 // Only complete, low-hazard forecast scenarios may generate an improvement
 // alert. Current restrictions are independently checked; no future road
 // clearance or safe travel claim is inferred from them.
@@ -295,10 +391,11 @@ export function stormTripSnapshot(w,feeds,now){
  if(route.names.some(name=>!points.some(p=>p.name===name)))return null;
  const roadsVerified=stormRoadsVerified(route,w.direction,feeds.roads,now);
  const timedRoute=stormTripTiming(route,feeds['storm-trip'].travelTimes,w.direction,w.duration,now).route;
+ const closureContext=stormClosureContext(timedRoute,w.direction,feeds['storm-trip'].laneClosures,now);
  const scenarios=[],step=(w.horizon>=24?60:30)*stormMinute;
  for(let at=Math.ceil((now+15*stormMinute)/step)*step;at<=Math.min(now+w.horizon*3600000,w.expires);at+=step){
   if(w.horizon>=24&&at+w.duration*stormMinute>now+w.horizon*3600000)break;
-  scenarios.push(stormRouteScreen(timedRoute,points,at,w.duration,w.direction,now));
+  scenarios.push(stormRouteScreen(timedRoute,points,at,w.duration,w.direction,now,closureContext));
  }
  const complete=scenarios.filter(s=>s&&!s.weatherUnknown);
  if(!complete.length)return null;
