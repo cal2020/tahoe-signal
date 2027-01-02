@@ -6,7 +6,7 @@ export const pageSource=html.match(/<script type="module">([\s\S]*?)<\/script>/)
 export const accessBlock=pageSource.slice(pageSource.indexOf('const accessMaps='),pageSource.indexOf('const accessBases='));
 export const plain=value=>JSON.parse(JSON.stringify(value));
 export function clockAt(iso){const at={now:Date.parse(iso)};return {at,Date:class extends Date{constructor(...args){if(args.length)super(...args);else super(at.now)}static now(){return at.now}}}}
-export function page({now='2026-12-24T18:00:00Z',lifts=null,forecast=null,roads=null,nevada=null,chains=null,stored={},session=new Map(),device={},navigation='navigate',posts=null}={}){
+export function page({now='2026-12-24T18:00:00Z',lifts=null,forecast=null,roads=null,nevada=null,chains=null,stored={},session=new Map(),device={},navigation='navigate',posts=null,initialHidden=false}={}){
  const scrolls=[],source=posts?pageSource.replace('"__BLOG_POSTS__"',()=>JSON.stringify(posts)):pageSource;
  const markup=html.slice(0,html.indexOf('<script type="module">')),storage=new Map(Object.entries(stored)),elements=new Map(),handlers={},clock=clockAt(now),feeds={lifts,forecast,roads,nevada,chains},shared=[],reloads=[];
  const make=id=>({id,textContent:'',innerHTML:'',value:({archiveRange:'night',eventKindFilter:'all',alertRoad:'80',alertKind:'any'})[id]||'',hidden:false,checked:false,disabled:false,style:{},dataset:{},handlers:{},classList:{add(){},remove(){},contains:()=>false,toggle(){}},setAttribute(){},addEventListener(type,fn){(this.handlers[type]||=[]).push(fn)},scrollIntoView(){},focus(){},closest:()=>null});
@@ -15,7 +15,7 @@ export function page({now='2026-12-24T18:00:00Z',lifts=null,forecast=null,roads=
  dialog.open=false;
  dialog.showModal=()=>{dialog.open=true};
  dialog.close=()=>{dialog.open=false};
- const document={hidden:false,addEventListener(type,fn){(handlers[type]||=[]).push(fn)},querySelector:s=>s.startsWith('#')?elements.get(s.slice(1))||null:null,querySelectorAll:()=>[],createElement:()=>make('new')};
+ const document={hidden:initialHidden,addEventListener(type,fn){(handlers[type]||=[]).push(fn)},querySelector:s=>s.startsWith('#')?elements.get(s.slice(1))||null:null,querySelectorAll:()=>[],createElement:()=>make('new')};
  const context=vm.createContext({document,window:{performance:{getEntriesByType:()=>[{type:navigation}]},history:{replaceState(){}},scrollY:0,scrollTo(to){scrolls.push(to)},addEventListener(){}},location:{hash:'#overview',reload(){reloads.push(clock.at.now)}},sessionStorage:{getItem:k=>session.get(k)??null,setItem:(k,v)=>session.set(k,v),removeItem:k=>session.delete(k)},localStorage:{getItem:k=>storage.get(k)||null,setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)},navigator:{clipboard:{writeText:async text=>{shared.push(text)}},...device},
   fetch:async url=>url==='/api/lift-terrain'&&feeds.lifts?Response.json({reports:feeds.lifts,retrievedAt:new Date(clock.at.now).toISOString()}):url==='/api/mountain-forecast'&&feeds.forecast?Response.json(feeds.forecast):url==='/api/chain-points'&&feeds.chains?Response.json(feeds.chains):url==='/api/nevada-roads'&&feeds.nevada?Response.json(feeds.nevada):url==='/api/roads'&&feeds.roads?Response.json({roads:feeds.roads,retrievedAt:new Date(clock.at.now).toISOString()}):Response.json({},{status:503}),
   setTimeout:()=>0,clearTimeout(){},setInterval:()=>0,Response,AbortSignal,URL,URLSearchParams,Blob,Intl,Date:clock.Date,JSON,Object,Array,Set,Map,Number,String,Math,encodeURIComponent});
