@@ -238,3 +238,11 @@ test('scheduled CHP diagnostics distinguish missing or duplicate scoped centers 
  assert.equal(c.centers[1].mobileStatus,'not-recorded');
  assert.equal(c.dispatch.receiptClock,'unverified');assert.equal(c.quickMap.receiptClock,'time-unverified');
 });
+
+test('scheduled CHP audit retains a bounded first-attempt failure and refuses mismatched retry clocks',()=>{
+ const r=receipt(),at='2026-12-31T13:28:00Z',second='2026-12-31T13:28:07Z';
+ r.lastRun.chpCheck={retrievedAt:at,coverage:[],dispatchCheck:{state:'complete',timeState:'checked',checkedAt:second,responseDate:second,attempts:2,firstAttempt:{checkedAt:at,state:'unavailable',transportFailure:'timeout',raw:'private'}}};
+ let c=stormWatchReceiptCoverage(r,now).roads.chpCheck.dispatch;
+ assert.equal(c.firstAttempt.transportFailure,'timeout');assert.equal(c.firstAttempt.checkedAt,new Date(at).toISOString());assert.equal(c.receiptClock,'checked');assert.doesNotMatch(JSON.stringify(c),/private/);
+ r.lastRun.chpCheck.dispatchCheck.firstAttempt.checkedAt='2026-12-31T13:28:08Z';c=stormWatchReceiptCoverage(r,now).roads.chpCheck.dispatch;assert.equal(c.firstAttempt,undefined);
+});

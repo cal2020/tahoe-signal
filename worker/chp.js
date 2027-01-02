@@ -439,15 +439,17 @@ export function reconcileChpHistory(current,prior,now=Date.now()){
  const mapOnly=(publicCurrent.quickMapCandidates||[]).filter(i=>!known.has(i.id));
  return {snapshot:{...publicCurrent,quickMapCandidates:mapOnly.slice(0,50),quickMapCandidateCount:mapOnly.length,priorIncidents},history:[...known.values()].slice(-150)};
 }
-export async function fetchChpIncidents(fetcher=fetch,now=Date.now(),withDetails=false,allowFallback=false,{dispatchFirst=false,reconcileSources=false}={}){
+export async function fetchChpIncidents(fetcher=fetch,now=Date.now(),withDetails=false,allowFallback=false,{dispatchFirst=false,reconcileSources=false,clock=()=>performance.now()}={}){
  const retrievedAt=new Date(now).toISOString();
+ const started=clock(),checkTime=()=>+now+Math.max(0,Math.floor(clock()-started));
  let dispatch=[],dispatchRead=null;
  const quickMapPromise=reconcileSources?readQuickMapIncidents(fetcher,+now):null;
  let dispatchPromise=null;
  const loadDispatch=async timeout=>{
-  dispatchRead=await readDispatchXML(fetcher,+now,timeout);
+  const checked=checkTime();
+  dispatchRead=await readDispatchXML(fetcher,checked,timeout);
   if(dispatchRead.xml){
-   dispatch=parseChpDispatch(dispatchRead.xml,+now);
+   dispatch=parseChpDispatch(dispatchRead.xml,checked);
    dispatchRead.check={...dispatchRead.check,state:dispatch.length===4&&dispatch.every(d=>d.status==='ok')?'complete':dispatch.length?'partial':'unverified',
     centers:dispatch.map(d=>({center:d.center,status:d.status,count:d.rows.length})),...(!dispatch.length?{reason:'No verified scoped XML dispatch centers'}:{})};
   }
@@ -456,24 +458,34 @@ export async function fetchChpIncidents(fetcher=fetch,now=Date.now(),withDetails
  // four simultaneous mobile requests and a late 3s XML fallback).
  // Missing/stale/partial centers can use the regular mobile source when
  // permitted. A denied XML response does not trigger alternate requests.
- if(allowFallback&&dispatchFirst)await loadDispatch(7000);
+ if(allowFallback&&dispatchFirst){
+  await loadDispatch(7000);
+  const first=dispatchRead.check;
+  // An actual scheduled transport timeout was followed by four mobile
+  // transport timeouts. Try the same official all-center URL once more
+  // before fanning out; never retry a denial, stale or malformed listing.
+  if(!first.accessRefused&&first.state==='unavailable'&&['timeout','aborted','network-error'].includes(first.transportFailure)){
+   await loadDispatch(3000);
+   dispatchRead.check={...dispatchRead.check,attempts:2,firstAttempt:first};
+  }
+ }
  else if(reconcileSources)dispatchPromise=loadDispatch(5500);
  const groups=await Promise.all(Object.entries(CHP_CENTERS).map(async([center,name])=>{
   const sourceUrl=CHP_URL+'?DispatchId='+center;
-  const base={center,name,sourceUrl,checkedAt:retrievedAt};let check={},attempts=0;
-  const unknown=(reason,receipt={})=>({...base,status:'unknown',reason,rows:[],mobileCheck:{...check,...receipt,checkedAt:retrievedAt,attempts}});
+  const base={center,name,sourceUrl,checkedAt:retrievedAt};let check={},attempts=0,attemptAt=+now;
+  const unknown=(reason,receipt={})=>({...base,checkedAt:new Date(attemptAt).toISOString(),status:'unknown',reason,rows:[],mobileCheck:{...check,...receipt,checkedAt:new Date(attemptAt).toISOString(),attempts}});
   if(dispatchFirst&&dispatchRead){
    const d=dispatch.find(x=>x.center===center);
-   if(d?.status==='ok')return {...d,checkedAt:retrievedAt};
-   if([401,403,429,451].includes(dispatchRead.check.httpStatus)||dispatchRead.check.accessRefused)return {...base,sourceUrl:CHP_DISPATCH,status:'unknown',reason:'Official dispatch access refused; mobile not requested',rows:[]};
+   if(d?.status==='ok')return {...d,checkedAt:dispatchRead.check.checkedAt};
+   if([401,403,429,451].includes(dispatchRead.check.httpStatus)||dispatchRead.check.accessRefused)return {...base,checkedAt:dispatchRead.check.checkedAt,sourceUrl:CHP_DISPATCH,status:'unknown',reason:'Official dispatch access refused; mobile not requested',rows:[]};
   }
   // Four centers run concurrently. Reserve 3s for optional dispatch details
   // within the 13s web deadline. Never retry an HTTP or policy refusal.
   for(const timeout of [6000,withDetails?3000:5000]){
-   let html;attempts++;
+   let html;attempts++;attemptAt=checkTime();
    try{
     const response=await fetcher(sourceUrl,{headers:{Accept:'text/html','Cache-Control':'no-cache'},signal:AbortSignal.timeout(timeout)});
-    check=chpResponseClock(response,now,!!response.url);
+    check=chpResponseClock(response,attemptAt,!!response.url);
     if(!response.ok)return unknown('CHP HTTP '+response.status,{transportFailure:'http-status',httpStatus:response.status});
     if(check.timeState!=='checked')return unknown('Stale or invalid CHP response time');
     html=await response.text();
@@ -483,7 +495,7 @@ export async function fetchChpIncidents(fetcher=fetch,now=Date.now(),withDetails
     if(!/TimeoutError|AbortError|NetworkError|TypeError/.test(error?.name)&&!/timed? ?out|network|socket|fetch failed|ECONN|EAI_AGAIN|ETIMEDOUT/i.test(String(error)))break;
     continue;
    }
-   try{return {...base,...chpParse(html,center,+now),mobileCheck:{...check,checkedAt:retrievedAt,attempts}}}
+   try{return {...base,checkedAt:new Date(attemptAt).toISOString(),...chpParse(html,center,attemptAt),mobileCheck:{...check,checkedAt:new Date(attemptAt).toISOString(),attempts}}}
    catch{return unknown('Unrecognized CHP list')}
   }
   return unknown('CHP request failed');
@@ -502,7 +514,7 @@ export async function fetchChpIncidents(fetcher=fetch,now=Date.now(),withDetails
   const differs=missingInXML.length>0||missingInMobile.length>0;
   if(g.status==='ok'&&!differs)return g;
   const rows=[...new Map([...d.rows,...g.rows].map(i=>[i.id,i])).values()];
-  return {...d,rows,status:differs?'partial':d.status,mobileStatus:g.status,mobileReason:g.reason,mobileCheck:g.mobileCheck,checkedAt:retrievedAt,...(differs?{reason:'Fresh mobile and dispatch listings differ; unmatched incidents retained',listingConflict:true,missingInXML,missingInMobile}:{})};
+  return {...d,rows,status:differs?'partial':d.status,mobileStatus:g.status,mobileReason:g.reason,mobileCheck:g.mobileCheck,checkedAt:dispatchRead.check.checkedAt,...(differs?{reason:'Fresh mobile and dispatch listings differ; unmatched incidents retained',listingConflict:true,missingInXML,missingInMobile}:{})};
  });
  // Keep raw ID presence internal. Only exact previously scoped tickets can
  // consume this evidence in history reconciliation; unrelated IDs never enter

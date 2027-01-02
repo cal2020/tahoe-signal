@@ -3718,7 +3718,8 @@ function chpSourceChecks(data){
   const receipt=c.mobileCheck,failure=sourceFailureLabel(receipt),why=failure?'':receipt?.timeReason||c.mobileReason||c.reason||'Source unverified';
   return '<div>'+wxLink(link,c.name||'CHP center')+' · '+esc(status(c)==='partial'?'incomplete':'unavailable')+esc(why?' · '+why:failure)+esc(timeInfo(receipt))+'</div>';
  }).join('');
- const xml=dispatch?'<div>'+wxLink('https://media.chp.ca.gov/sa_xml/sa.xml','Official dispatch XML')+' · '+esc(({complete:'all scoped centers checked',partial:'partial scoped listing',read:'response read; incident detail only',stale:'stale · not used',unverified:'unverified · not used',unavailable:'unavailable'})[dispatch.state]||'unverified')+esc(dispatch.reason?' · '+dispatch.reason:'')+esc(sourceFailureLabel(dispatch))+esc(timeInfo(dispatch))+'</div>':'';
+ const first=dispatch?.attempts===2&&dispatch.firstAttempt, retry=first?'<small>First attempt'+esc(sourceFailureLabel(first)||' · unavailable')+esc(timeInfo(first))+'; retried the same dispatch feed.</small>':'';
+ const xml=dispatch?'<div>'+wxLink('https://media.chp.ca.gov/sa_xml/sa.xml','Official dispatch XML')+' · '+esc(({complete:'all scoped centers checked',partial:'partial scoped listing',read:'response read; incident detail only',stale:'stale · not used',unverified:'unverified · not used',unavailable:'unavailable'})[dispatch.state]||'unverified')+esc(dispatch.reason?' · '+dispatch.reason:'')+esc(sourceFailureLabel(dispatch))+esc(timeInfo(dispatch))+retry+'</div>':'';
  const qm=data?.quickMapCheck;
  const quickMap=qm?'<div>'+wxLink('https://quickmap.dot.ca.gov/','Caltrans QuickMap incident listing')+' · '+esc(({complete:'checked',partial:'incomplete listing',stale:'stale · not used',unverified:'unverified · not used',unavailable:'unavailable'})[qm.state]||'unverified')+esc(timeInfo(qm))+' · republishes CHP</div>':'';
  if(!detail&&!xml&&!quickMap)return '';

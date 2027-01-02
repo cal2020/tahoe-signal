@@ -70,7 +70,9 @@ function scheduledChpReceipt(c,run,receiptFresh,now){
   return {center,status:stateName(row.status,['ok','partial','unknown']),sourceMode:row.sourceMode==='dispatch XML'?'dispatch XML':row.mobileCheck?'mobile':'unknown',reason:reason(row.reason),
    mobileStatus:row.mobileCheck?stateName(row.mobileStatus??(row.sourceMode==='dispatch XML'?null:row.status),['ok','partial','unknown']):'not-recorded',mobileReason:reason(row.mobileReason),mobile:read(row.mobileCheck)};
  });
- return {state:!c?'not-recorded':current?'current-receipt':'time-unverified',retrievedAt:at,finishedAt:finished,centers,dispatch:read(c?.dispatchCheck),quickMap:read(c?.quickMapCheck)};
+ const dispatch=read(c?.dispatchCheck),first=read(c?.dispatchCheck?.firstAttempt);
+ if(dispatch?.attempts===2&&first&&['timeout','aborted','network-error'].includes(first.transportFailure)&&first.checkedAt&&dispatch.checkedAt&&Date.parse(first.checkedAt)<=Date.parse(dispatch.checkedAt)&&Date.parse(dispatch.checkedAt)-Date.parse(first.checkedAt)<=30000)dispatch.firstAttempt=first;
+ return {state:!c?'not-recorded':current?'current-receipt':'time-unverified',retrievedAt:at,finishedAt:finished,centers,dispatch,quickMap:read(c?.quickMapCheck)};
 }
 export function stormWatchReceiptCoverage(body,now=Date.now()){
  const h=body?.hourly,f=body?.forecastSweep,r=body?.lastRun;
