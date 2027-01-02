@@ -41,6 +41,7 @@ export function independentSixHourPublication(html,now=Date.now()){
  const lines=products[0].split('\n');
  if(!only(lines,/^QUALITY CONTROLLED PRECIPITATION SUMMARY$/)||
  !only(lines,/^TIMES ARE IN UTC$/)||!only(lines,/^PRECIP IN INCHES$/)||
+ !only(lines,/^0\.00\s*=\s*NO MEASURABLE AMOUNT$/)||
  !only(lines,/^E\s*=\s*AMOUNT ESTIMATED$/)||!only(lines,/^\+\s*=\s*MISSING \(NO DATA AVAILABLE\)$/))return fail('publication-metadata');
  const valid=only(lines,/^QC PRECIPITATION ACCUMULATION ENDING (\d{2})\/(\d{2})\/(\d{4}) AT 1200 UTC$/);
  const wmo=only(lines,/^SXUS56 KRSA (\d{2})(\d{2})(\d{2})$/);
@@ -85,17 +86,17 @@ export function compareSixHourReceipts(app,source){
  const matched=[],unmatched=[];
  if(!app||!source||source.status!=='quality-source-representation-read')return {status:'quality-source-agreement-incomplete',matched,unmatched,sourceCoverageComplete:false,reason:'source-or-app-unavailable'};
  for(const s of source.rows){
-  const candidates=Array.isArray(app.rows)?app.rows.filter(x=>x.station===s.station):[];
+  const candidates=Array.isArray(app.rows)?app.rows.filter(x=>x?.station===s.station):[];
   const a=candidates.length===1?candidates[0]:null;
   for(const e of s.intervals){
-   const cells=a?.intervals?.filter(x=>x.start===e.start&&x.end===e.end)||[];
+   const cells=Array.isArray(a?.intervals)?a.intervals.filter(x=>x?.start===e.start&&x?.end===e.end):[];
    const c=cells[0];
-   const ok=cells.length===1&&a.publisherElevationFt===s.publisherElevationFt&&c.state===e.state&&c.amountIn===e.amountIn&&c.scoreEligible===false;
+   const ok=cells.length===1&&a.publisherElevationFt===s.publisherElevationFt&&c.state===e.state&&c.amountIn===e.amountIn&&c.nonEstimated===e.nonEstimated&&c.scoreEligible===false;
    (ok?matched:unmatched).push({station:s.station,start:e.start,end:e.end,state:e.state});
   }
  }
- const sameIssue=app.issued===source.issued&&app.validEnd===source.validEnd;
- const exactRows=Array.isArray(app.rows)&&app.rows.length===source.rows.length&&app.rows.every(a=>source.rows.some(s=>s.station===a.station)&&Array.isArray(a.intervals)&&a.intervals.length===4);
+ const sameIssue=app.source===QUALITY_SOURCE&&app.issued===source.issued&&app.validEnd===source.validEnd;
+ const exactRows=Array.isArray(app.rows)&&app.rows.length===source.rows.length&&app.rows.every(a=>a&&source.rows.some(s=>s.station===a.station)&&Array.isArray(a.intervals)&&a.intervals.length===4);
  const sourceCoverageComplete=source.stationQualified===source.stationTotal&&source.intervalQualified===source.intervalTotal;
  const represented=source.rows.length*4;
  return {status:sameIssue&&exactRows&&matched.length===represented&&!unmatched.length?'quality-source-representation-agreement':'quality-source-agreement-incomplete',
