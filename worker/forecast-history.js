@@ -347,10 +347,13 @@ async function forecastReadPoints(db,fetchJSON,now,points,discussions,fetchText=
   }
   gridReceipts.set(url,{state:chosen.problem?'unverified':'direct',attempts,problem:chosen.problem,
    ...(representationAttempts.length?{representationAttempts,selectedRepresentation:chosen.representation||'default'}:{})});
-  // An unverified grid has no authority to populate any current forecast.
-  // The receipt retains the reason and the last verified grid is recovered
-  // separately as dated context, never as a current observation.
-  return chosen.problem?null:chosen.raw;
+  // A rejected grid has no authority to populate a current forecast. A
+  // structurally valid exact-cell but expired issue may retain its dated
+  // identity only: stormWindows marks it stale, and the archive uses the
+  // elevation to locate the original historical record, never current totals.
+  if(!chosen.problem)return chosen.raw;
+  if(chosen.problem==='grid-issue-unusable'&&Number.isFinite(issue(chosen))&&issue(chosen)<now-12*3600000)return chosen.raw;
+  return null;
  }
  const read=(url,refresh=false)=>{
   // Only the exact active warning query may use a second shared fresh read.
