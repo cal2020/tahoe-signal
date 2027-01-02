@@ -259,6 +259,33 @@ function nvEventRoute(row,place){
  if(/^W\.? 4th St$/i.test(route)&&/I-80 Westbound/i.test(place)&&/ramp/i.test(row.laneDescription))return 'I-80';
  return null;
 }
+// A well-formed page can still contain a regional row we cannot place or
+// identify. Keep the valid events, but do not certify an empty/complete list
+// for any corridor that could contain that omitted row.
+function nvTrafficInventory(rows,now){
+ const routes=[...evidenceRoutes,'SR-88'],byRoute=Object.fromEntries(routes.map(r=>[r,0]));
+ let rejected=0,unscoped=0;
+ for(const row of rows||[]){
+  const region=evidenceText(row.region),state=evidenceText(row.state);
+  if(row.showOnMap===false||region&&region.toLowerCase()!=='reno'||state&&state.toLowerCase()!=='nevada')continue;
+  const end=evidenceDate(row.endDate);if(end&&Date.parse(end)<=now)continue;
+  const rawRoadway=evidenceText(row.roadwayName).replace(/^NV-/,'SR-'),roadway=/^(?:unknown|not reported|n\/a)$/i.test(rawRoadway)?'':rawRoadway,place=evidenceText(row.locationDescription);
+  const route=nvEventRoute({...row,region:'Reno',state:'Nevada'},place);
+  const candidate=route||(['I-80','US-50','I-580','SR-431','SR-207','SR-28','SR-88'].includes(roadway)?roadway:roadway==='US-395'?'I-580':null);
+  if(roadway&&!candidate)continue;
+  // On the longer state routes, known out-of-corridor geography is a real
+  // exclusion; an unfamiliar or absent landmark is not.
+  if(!route&&(roadway==='I-80'&&/Fernley|Wadsworth|Sparks|Mustang|Lovelock|USA Pkwy/i.test(place)||
+   roadway==='US-50'&&/Dayton|Fallon|Stagecoach|Silver Springs|Arrowhead|SR-341|US-95|US-50-ALT/i.test(place)||
+   roadway==='US-395'&&/Gardnerville|Minden|Stead|Red Rock|Sun Valley|Sutro|Oddie/i.test(place)))continue;
+  const id=String(row.DT_RowId??row.id);
+  if(route&&row.region==='Reno'&&row.state==='Nevada'&&/^\d+$/.test(id)&&['Incidents','Closures','Construction','Roadwork','SpecialEvents','RoadConditions'].includes(row.layerName))continue;
+  rejected++;
+  if(candidate)byRoute[candidate]++;
+  else{unscoped++;for(const r of routes)byRoute[r]++}
+ }
+ return {rejected,unscoped,byRoute};
+}
 export function parseNVEvents(rows,now=Date.now()){
  const result=[];
  for(const row of rows){
@@ -959,6 +986,7 @@ export async function fetchNVEvidence(fetchJSON,db=null,now=Date.now(),developer
   firstWeather===null?get('WeatherStations',true):Promise.resolve(firstWeather),
   mirrorNeeded?get('RoadConditions',true):Promise.resolve(null)
  ]);
+ const trafficInventory=nvTrafficInventory(traffic,now);
  let incidents=parseNVEvents(traffic||[],now);
  const stations=parseNVWeather(weather||[],now);
  // Compare the exact publisher issue before attaching current point evidence.
@@ -1005,7 +1033,7 @@ export async function fetchNVEvidence(fetchJSON,db=null,now=Date.now(),developer
   const routeStations=stations.filter(s=>s.route===route);
   const weatherCoverage={unavailable:weather===null,current:routeStations.filter(s=>!s.stale).length,total:routeStations.length,unverifiedSurfaceFields:routeStations.filter(s=>s.surfaceFieldUnverified).length,source:nvWeatherSite};
   const counts=nvCounts(segments,now);
-  return {route,retrievalMode,regionalAlerts:roadWarnings(warnings,route,now),source:nvRoadSite,segments,counts,unavailable,incidents:incidents.filter(i=>i.route===route),incidentsAt:traffic?retrievedAt:null,stations:routeStations,weatherCoverage};
+  return {route,retrievalMode,regionalAlerts:roadWarnings(warnings,route,now),source:nvRoadSite,segments,counts,unavailable,incidents:incidents.filter(i=>i.route===route),incidentsAt:traffic?retrievedAt:null,incidentInventoryRejected:trafficInventory.byRoute[route],stations:routeStations,weatherCoverage};
  };
  const [groups,approach88,publicMarkers]=await Promise.all([Promise.all(evidenceRoutes.map(groupFor)),groupFor('SR-88'),publicMarkersPending]);
  if(signs)for(const {route,...report} of await signs){const g=route==='SR-88'?approach88:groups.find(g=>g.route===route);if(g)g.signs=report;}
@@ -1097,7 +1125,7 @@ export async function fetchNVEvidence(fetchJSON,db=null,now=Date.now(),developer
   publicLists:{accessBlocked:guard.blocked(),pauseStorage:control?.storage?.()||'memory-only',requests:guard.checks.reduce((n,c)=>n+c.requests,0),checks:guard.checks},
   signs:Object.fromEntries(allGroups.map(g=>[g.route,{unavailable:g.signs?.unavailable!==false,checkedAt:g.signs?.checkedAt||null,qualifying:g.signs?.unavailable===false?g.signs.rows.length:null,queries:g.signs?.queries||[]}])),
   roads:Object.fromEntries(groups.map(g=>[g.route,{...g.counts,inventory:g.inventoryCoverage,missingStretches:g.missingStretches,unavailable:g.unavailable,latest:g.segments.filter(s=>s.observedAt&&Date.parse(s.observedAt)<=now&&!s.missingFromLatest&&!s.sourceConflict&&!s.scopeConflict&&!s.supersededBy&&!nvMissing(s)).map(s=>s.observedAt).sort().at(-1)||null}])),
-  incidents:{source:nvEventSite,matchedPoints,publicMarkers,attempts:attempted('traffic',''),recovered:firstTraffic===null&&traffic!==null,unavailable:!traffic,current:incidents.filter(i=>!i.stale&&!i.scheduled).length,planned:incidents.filter(i=>i.scheduled).length,unverified:incidents.filter(i=>i.stale).length},
+  incidents:{source:nvEventSite,matchedPoints,publicMarkers,attempts:attempted('traffic',''),recovered:firstTraffic===null&&traffic!==null,unavailable:!traffic,inventoryRejected:trafficInventory.rejected,unscopedRejected:trafficInventory.unscoped,inventoryComplete:!!traffic&&!trafficInventory.rejected,current:incidents.filter(i=>!i.stale&&!i.scheduled).length,planned:incidents.filter(i=>i.scheduled).length,unverified:incidents.filter(i=>i.stale).length},
   weather:{source:nvWeatherSite,attempts:attempted('WeatherStations',''),recovered:firstWeather===null&&weather!==null,unavailable:!weather,current:stations.filter(s=>!s.stale).length,total:stations.length,unverifiedSurfaceFields:stations.filter(s=>s.surfaceFieldUnverified).length}
  }};
 }
