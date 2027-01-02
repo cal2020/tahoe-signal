@@ -92,9 +92,26 @@ export function parseChainText(text,district){
   return {cc:{index,inService,location:{route,locationName,direction,latitude,longitude},recordTimestamp:{recordDate,recordTime},statusData:{status,statusDescription,statusTimestamp:statusDate&&statusTime?{statusDate,statusTime}:null}}};
  })};
 }
-function chainPointsFrom(body,source){
+// Keep independent valid records usable during a malformed JSON inventory.
+// A row whose identity, service state or geography cannot be inspected may
+// hide an in-scope restriction. Record the coverage gap; do not silently
+// convert its absence into a complete district. Duplicate IDs are disputed,
+// not aliases, even when their condition happens to agree.
+function chainPointsFrom(body,source,district){
  if(!Array.isArray(body?.data)||!body.data.length)throw Error('No Caltrans checkpoint data');
- return body.data.map(x=>x.cc).filter(c=>c&&String(c.inService)==='true'&&corridorLocation(c.location)).map(c=>({id:c.index,route:c.location.route,name:c.location.locationName,direction:c.location.direction,lat:Number(c.location.latitude),lon:Number(c.location.longitude),status:c.statusData?.status||null,description:c.statusData?.statusDescription||null,issueTime:c.statusData?.statusTimestamp||null,recordTime:c.recordTimestamp||null,source}));
+ const counts=new Map(),points=[];let rejected=0;
+ const identity=c=>((typeof c?.index==='string'&&c.index.trim())||(typeof c?.index==='number'&&Number.isSafeInteger(c.index)))?String(c.index):null;
+ for(const x of body.data){const key=identity(x?.cc);if(key!==null)counts.set(key,(counts.get(key)||0)+1)}
+ const coord=(n,min,max)=>n!==null&&n!==undefined&&String(n).trim()!==''&&Number.isFinite(Number(n))&&Number(n)>=min&&Number(n)<=max;
+ for(const x of body.data){
+  const c=x?.cc,l=c?.location,key=identity(c),service=String(c?.inService);
+  if(key===null||counts.get(key)!==1||!['true','false'].includes(service)){rejected++;continue}
+  if(service==='false')continue;
+  if(!l||typeof l.route!=='string'||!l.route.trim()||typeof l.locationName!=='string'||!l.locationName.trim()||l.district!=null&&String(l.district)!==String(district)||!coord(l.latitude,-90,90)||!coord(l.longitude,-180,180)){rejected++;continue}
+  if(!corridorLocation(l))continue;
+  points.push({id:c.index,route:l.route,name:l.locationName,direction:l.direction,lat:Number(l.latitude),lon:Number(l.longitude),status:c.statusData?.status||null,description:c.statusData?.statusDescription||null,issueTime:c.statusData?.statusTimestamp||null,recordTime:c.recordTimestamp||null,source});
+ }
+ return {points,rejected,inventoryCount:body.data.length,partial:rejected>0};
 }
 export async function fetchChainPoints(fetchJSON,fetchText=null){
  const groups=await Promise.all(CC_DISTRICTS.map(async d=>{
@@ -104,26 +121,21 @@ export async function fetchChainPoints(fetchJSON,fetchText=null){
    attempts++;let value;
    try{value=await fetchJSON(source)}catch(e){transportFailed=!(e instanceof SyntaxError)&&!/\b4\d\d\b/.test(String(e?.message));return}
    transportFailed=false;
-   try{primary=chainPointsFrom(value,source)}catch{}
+   try{primary=chainPointsFrom(value,source,d)}catch{}
   };
   await primaryRead();
-  // Only retry an absent or wholly stale district. Never overwrite a fresh
-  // checkpoint with a second representation of the same publisher.
-  if(fetchText&&(!primary?.length||primary.every(p=>!mapFresh(checkpointTime(p),30)))){
+  // Never replace good current independent records with a second transport.
+  // A partial JSON roster with usable records remains explicitly partial.
+  if(fetchText&&(!primary?.points.length||!primary.partial&&primary.points.every(p=>!mapFresh(checkpointTime(p),30)))){
    try{
-    const points=chainPointsFrom(parseChainText(await fetchText(alternate),d),alternate);
-    // A stale but populated primary can only be replaced by an entirely
-    // fresh alternate with the same scoped stations and directions.
+    const parsed=chainPointsFrom(parseChainText(await fetchText(alternate),d),alternate,d),points=parsed.points;
     const key=p=>JSON.stringify([String(p.id),p.route,p.direction,p.name,p.lat,p.lon]);
     const identities=new Set(points.map(key));
-    if(points.length&&(!primary?.length||(points.length===primary.length&&identities.size===points.length&&primary.every(p=>identities.has(key(p)))&&points.every(p=>mapFresh(checkpointTime(p),30)))))return {district:d,source:alternate,primarySource:source,sourceFormat:'text',points};
+    if(!parsed.partial&&points.length&&(!primary?.points.length||(points.length===primary.points.length&&identities.size===points.length&&primary.points.every(p=>identities.has(key(p)))&&points.every(p=>mapFresh(checkpointTime(p),30)))))return {district:d,source:alternate,primarySource:source,sourceFormat:'text',...parsed};
    }catch{}
   }
-  // If both representations failed to provide a district, repeat the
-  // transient JSON transport once. Do not retry an invalid payload, an
-  // explicit 4xx, or a populated (including stale) district.
-  if(!primary?.length&&transportFailed)await primaryRead();
-  return primary?.length?{district:d,source,points:primary,sourceAttempts:attempts}:{district:d,source,unavailable:true,points:[],sourceAttempts:attempts,alternateAttempted:!!fetchText};
+  if(!primary?.points.length&&transportFailed)await primaryRead();
+  return primary?.points.length?{district:d,source,...primary,sourceAttempts:attempts}:{district:d,source,unavailable:true,...(primary||{points:[]}),sourceAttempts:attempts,alternateAttempted:!!fetchText};
  }));
  return {districts:groups.map(({points,...g})=>({...g,count:points.length})),points:groups.flatMap(g=>g.points),retrievedAt:new Date().toISOString()};
 }

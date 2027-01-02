@@ -80,15 +80,16 @@ export function compareCheckpoints(districtReads,app,now=Date.now()){
  // unavailable. That is a coverage failure, distinct from a parser silently
  // omitting a row in a successfully acquired district. Never mark either as
  // cleared. Preserve the original publisher/transport evidence in the receipt.
- const appDistricts=arr(app?.districts).map(d=>({district:d.district,unavailable:d.unavailable===true,count:Number.isInteger(d.count)?d.count:null}));
+ const appDistricts=arr(app?.districts).map(d=>({district:d.district,unavailable:d.unavailable===true,partial:d.partial===true,rejected:Number.isInteger(d.rejected)?d.rejected:null,count:Number.isInteger(d.count)?d.count:null}));
  const unavailableDistricts=new Set(appDistricts.filter(d=>d.unavailable).map(d=>d.district));
+ const partialDistricts=new Set(appDistricts.filter(d=>d.partial).map(d=>d.district));
  const results=[...expected].map(([id,r])=>{
   const a=byId.get(id),c=r.cc;
   return {id,route:c.location.route,name:c.location.locationName,direction:c.location.direction,status:c.statusData?.status??null,recordTime:rawClock(c.recordTimestamp),state:unavailableDistricts.has(r.district)?'app-district-unavailable':rowState(r,a,now)};
  });
  const routeCounts=Object.fromEntries(routeKeys.map(route=>{const rows=results.filter(r=>r.route===route);return [route,{expected:rows.length,matched:rows.filter(r=>r.state==='matched-source').length}]}));
  const retrieved=Date.parse(app?.retrievedAt),appFresh=Number.isFinite(retrieved)&&retrieved<=now+60000&&now-retrieved<=30*60000;
- const verified=appFresh&&routeKeys.every(r=>routeCounts[r].expected>0&&routeCounts[r].matched===routeCounts[r].expected)&&!extras.length&&!duplicates.length&&!unclassified.length&&!invalid.length&&!failedDistricts.length;
+ const verified=appFresh&&routeKeys.every(r=>routeCounts[r].expected>0&&routeCounts[r].matched===routeCounts[r].expected)&&!extras.length&&!duplicates.length&&!unclassified.length&&!invalid.length&&!failedDistricts.length&&!partialDistricts.size;
  return {status:verified?'checkpoint-source-agreement-verified':'checkpoint-source-agreement-incomplete',
   scope:'Independent in-service checkpoint inventory, direction, coordinates, exact record clock, status and issue clock only; no end-to-end route clearance or highway bulletin claim.',
   checkedAt:new Date(now).toISOString(),appRetrievedAt:app?.retrievedAt??null,appFresh,matched:results.filter(r=>r.state==='matched-source').length,total:results.length,routeCounts,failedDistricts,appDistricts,duplicates,invalid,unclassified,extras,
@@ -101,7 +102,7 @@ export async function checkLiveCheckpointAgreement({fetcher=fetch,origin=ORIGIN,
   return compareCheckpoints(SOURCES.map((s,i)=>({district:s.district,data:data[i]})),app,clock());
  };
  const first=await run();
- const clockOnly=first.appFresh&&first.discrepancies.length>0&&first.discrepancies.every(r=>r.state==='different-record-time')&&['failedDistricts','duplicates','invalid','unclassified','extras'].every(k=>!first[k].length);
+ const clockOnly=first.appFresh&&!first.appDistricts.some(d=>d.partial)&&first.discrepancies.length>0&&first.discrepancies.every(r=>r.state==='different-record-time')&&['failedDistricts','duplicates','invalid','unclassified','extras'].every(k=>!first[k].length);
  // Caltrans republishes many identical records together. If the two reads
  // straddle a refresh, allow exactly one new complete independent comparison,
  // with the original discrepancy retained. Exact record times still required.

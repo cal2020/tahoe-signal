@@ -170,3 +170,17 @@ test('cached Hobart Mills rows cannot create an active Truckee alert or a scope-
  assert.match(app.run("tripRoadMarkup('89')"),/Prosser Dam Road/);
  assert.equal(app.run("window.sent.length"),0);
 });
+
+test('partial Caltrans inventory preserves valid closure evidence but cannot establish unrestricted passage',async()=>{
+ const data=checkpoints(now,[{id:'good',route:'SR-89',status:'RC',direction:'North',name:'Emerald Bay'}]);
+ data.districts[0].partial=true;data.districts[0].rejected=2;
+ const app=await state(data);
+ assert.match(words(app.elements.get('roadScopeGrid').innerHTML),/Closed at North · Emerald Bay/);
+ assert.equal(app.run('checkpointsVerified("89",supplementalState.chains,"SR-89")'),false);
+ assert.match(app.elements.get('chainPoints').innerHTML,/partial inventory \(2 unverified records\)/);
+ app.run('renderSourceFreshness()');assert.match(app.elements.get('sourceFreshness').innerHTML,/Unknown for District 3/);
+ const clean=checkpoints(now,[{id:'good',route:'US-50',status:'R-0',direction:'East',name:'Meyers'}]);clean.districts[0].partial=true;clean.districts[0].rejected=1;
+ const b=await state(clean);
+ assert.match(words(b.elements.get('roadScopeGrid').innerHTML),/Checkpoints not verified/);
+ assert.equal(b.run('checkpointsVerified("50",supplementalState.chains,"US-50")'),false);
+});

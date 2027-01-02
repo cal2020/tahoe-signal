@@ -109,7 +109,7 @@ function retainCheckpointReceipts(prior,current){
 }
 function checkpointsVerified(id,feed,route){
  const data=feed?.data;if(!Array.isArray(data?.points)||!mapFresh(data.retrievedAt,30))return false;
- if((data.districts||[]).some(d=>d.unavailable&&checkpointDistricts[id].includes(d.district)))return false;
+ if((data.districts||[]).some(d=>(d.unavailable||d.partial)&&checkpointDistricts[id].includes(d.district)))return false;
  const points=data.points.filter(p=>p?.route===route&&checkpointInRoadScope(route,p.name));
  return points.length>0&&points.every(p=>knownCheckpoint.test(checkpointCode(p.status))&&mapFresh(checkpointTime(p),30));
 }

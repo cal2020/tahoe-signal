@@ -121,3 +121,19 @@ test('Nevada summary does not turn an unverified sign, cached closure or missing
  const empty=plain(p.run('nvScopeSummary(undefined,false)'));
  assert.equal(empty.headline,'Current segment status unknown');
 });
+
+test('identical co-located Caltrans notices show once without dropping either source ID or collapsing changed direction, clock or control',async()=>{
+ const p=page({now});await p.settle();
+ const row={route:'US-50',name:"Fred's Place",direction:'East',status:'HT',description:'All traffic is being held at the chain control check point due to incidents or weather related conditions.',lat:38.78058,lon:-120.24378,source:'https://cwwp2.dot.ca.gov/data/d3/cc/ccStatusD03.json',issueTime:{statusDate:'2027-01-01',statusTime:'13:49:28'}};
+ const data=checkpoints(now,[{...row,id:'3-ED-50-52-E-170'},{...row,id:'3-ED-50-52-E-170a'},{...row,id:'west',direction:'West'},{...row,id:'other-issue',issueTime:{statusDate:'2027-01-01',statusTime:'13:50:28'}},{...row,id:'truck',status:'MAX'},{...row,id:'another-location',lat:38.78059}]);
+ p.run('renderSupplemental("chains",'+JSON.stringify(data)+',tsq("#chainPoints"))');
+ const html=p.elements.get('chainPoints').innerHTML;
+ assert.match(html,/5 fresh non-clear point reports · 6 source records/);
+ assert.match(html,/2 matching official records<\/summary><ul><li>3-ED-50-52-E-170<\/li><li>3-ED-50-52-E-170a<\/li>/);
+ assert.equal((html.match(/<h4>Fred&#39;s Place<\/h4>/g)||[]).length,5);
+ assert.match(html,/1 maximum truck chains/);
+ const groups=plain(p.run('checkpointDisplayGroups('+JSON.stringify(data.points)+')'));
+ assert.equal(groups.length,5);assert.equal(groups[0].records.length,2);
+ const receipts=plain(p.run('checkpointReceipts('+JSON.stringify(data.points)+',"US-50")'));
+ assert.equal(receipts.length,6);assert.ok(receipts.some(r=>r.id==='3-ED-50-52-E-170a'));
+});
