@@ -79,7 +79,9 @@ export function coverageOnly(old,road){
  // road status and every other notice still match. Derived chain counts
  // can change with the scoped checkpoint set.
  const id=road.id||road.road;
- const oldRows=old.report.split('\n'),newRows=road.report.split('\n');
+ const oldRows=old.report.split('\n').map(chpNoticeWithoutCaveat),newRows=road.report.split('\n').map(chpNoticeWithoutCaveat);
+ // An uncertainty label alone is not a physical incident change.
+ if(old.status===road.status&&old.report!==road.report&&JSON.stringify(oldRows)===JSON.stringify(newRows))return true;
  // A correction to the source-clock label alone is not another road event.
  const rawClockReport=report=>splitCaltransNoticeLines(report.split('\n').map(line=>line.replaceAll(bulletinClockPrefix,'').replace(/^(Caltrans QuickMap · .+?) · Bulletin time conflict · transition unverified$/,'$1')).join('\n')).join('\n');
  if(old.status===road.status&&(old.report.includes(bulletinClockPrefix)||road.report.includes(bulletinClockPrefix))&&rawClockReport(old.report)===rawClockReport(road.report))return true;
@@ -102,13 +104,13 @@ export function coverageOnly(old,road){
   const canon=rows=>rows.filter(line=>!scopeExcludedControl(id,line)).map((line,i)=>i===0||line.startsWith('Caltrans QuickMap · ')?line.replace(/(R-[123] at )\d+ checkpoints?/g,'$1[scoped checkpoints]'):line).sort();
   if(JSON.stringify(canon(oldRows))===JSON.stringify(canon(newRows)))return true;
  }
- const reports=[old.report,road.report];
+ const reports=[oldRows.join('\n'),newRows.join('\n')];
  const restrictionGap=reports.some(s=>s.includes(priorRestriction));
  const incidentGap=reports.some(s=>s.includes(priorIncident)||s.includes(chpGap)||s.includes(chpOnlyGap));
  if(!restrictionGap&&!incidentGap)return false;
  const nv=(road.id||road.road||'').startsWith('nv:');
  const canonical=r=>{
-  const lines=r.report.split('\n');
+  const lines=r.report.split('\n').map(chpNoticeWithoutCaveat);
   if(incidentGap&&r.status==='clear')return ['report','No chain or closure restriction reported.'];
   const facts=lines.filter((line,i)=>{
    if(restrictionGap&&(nv?i===0||line.endsWith(' · Unknown'):line.startsWith('Caltrans QuickMap · ')))return false;
@@ -121,7 +123,16 @@ export function coverageOnly(old,road){
  };
  return JSON.stringify(canonical(old))===JSON.stringify(canonical(road));
 }
-const chpNotices=rows=>rows.map(i=>'CHP '+i.id+' · '+pacificStamp(i.reportedAt)+' · '+(i.direction==='unknown'?'direction unknown':i.direction)+' · '+i.location+' · '+i.type+' · '+i.sourceUrl).sort();
+const chpCaveat={'scope-unverified':' (reported location; road scope and impact unverified)','disputed':' (source details differ; impact unverified)'};
+const chpNoticeWithoutCaveat=line=>{
+ if(!/^(?:Prior incident unverified · )?CHP [A-Za-z0-9]+ · /.test(line))return line;
+ for(const suffix of Object.values(chpCaveat)){
+  const end=line.lastIndexOf(' · https://m.chp.ca.gov/incident.aspx?id=');
+  if(end>=0&&line.slice(0,end).endsWith(suffix))return line.slice(0,end-suffix.length)+line.slice(end);
+ }
+ return line;
+};
+const chpNotices=rows=>rows.map(i=>'CHP '+i.id+' · '+pacificStamp(i.reportedAt)+' · '+(i.direction==='unknown'?'direction unknown':i.direction)+' · '+i.location+' · '+i.type+(chpCaveat[i.sourceAgreement]||'')+' · '+i.sourceUrl).sort();
 function priorChpRows(chp,road,scope){
  return (chp?.priorIncidents||[]).filter(i=>i.unverified&&i.road===road&&i.scope===scope&&(scope!=='return'||i.direction!=='EB')&&mapFresh(i.lastSeenAt,1440));
 }
