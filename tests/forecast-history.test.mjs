@@ -1026,7 +1026,7 @@ test('archived hourly snow details show exact published windows, missing cutoffs
  station.measurementWindows={storm:receipt('3–5',12,19),last24:receipt(2,-5,19),last48:receipt(5,-28,19)};
  const report={id:'kirkwood',source,issuedAt:at(25),observedAt:at(26),state:'reported',measurementArchive:'matched',stations:[station]};
  const show=(r=report,age=true)=>app.run('wxHourlyMeasurements('+JSON.stringify(r)+','+age+')');
- const block=(html,label)=>html.split('<div class="wx-hour-measurement"><strong>'+label+'</strong>')[1].split('</div>')[0];
+ const block=(html,label)=>html.split('<div class="wx-hour-measurement">'+label+' · ')[1].split('</div>')[0];
  let html=show();
  const daily=block(html,'24h'),storm=block(html,'Storm');
  assert.match(daily,/2.*Measured window.*Manual stake reading/);

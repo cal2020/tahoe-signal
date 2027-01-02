@@ -9443,7 +9443,7 @@ function wxHourlyMeasurements(r,age){
      const value=field==='error'?'Invalid measurement · unverified':field==='disputed'?'Disputed · amount unverified':conflicts.length?'Disputed · '+[...new Set(conflicts.map(c=>snowValueText(c.earlier)))].join(' / ')+' vs '+snowValueText(t[k]):written?'Disputed · written '+snowValueText(written.written)+' vs '+snowValueText(t[k]):snowValueText(t[k])+(disputed&&!revisions.length?' · unverified':'');
      const w=depthFields.has(k)||uncertain||timeUnverified?null:snowPublishedWindow({snow:r,station:t},k);
      const note=depthFields.has(k)?'':w?wxSmall('Measured window · '+wxPeriod(w)+' · '+w.method):wxSmall('Measurement start/end not verified','wx-faded');
-     return '<div class="wx-hour-measurement"><strong>'+esc(label)+'</strong> · '+esc(value)+note+'</div>';
+     return '<div class="wx-hour-measurement">'+esc(label+' · '+value)+note+'</div>';
     }).join(''):'<div>No measured snowfall/depth values published for this station.</div>')+'</div>';
   }).join('')+wxSmall('Exact measurement windows are shown where verified; a report publication time is not a measurement cutoff. Snow depth is not snowfall. Missing fields are not zero. Shared Palisades totals are listed separately.')+'</details>';
 }
