@@ -18,11 +18,11 @@ test('L03: Highlands hotel gondola open after ski chairs stop, current listing r
  assert.match(p.elements.get('liftSummary').innerHTML,/northstarcalifornia\.com\/explore-the-resort\/about-the-resort\/hours-of-operation/);
 });
 test('Northstar named transport opening sends only transport update; deep link retains exact lift name, identical snapshots do not alert',()=>{
- const w={kind:'lifts',area:'northstar',point:'3570'},old={'Highlands Gondola':'Closed'},next={'Highlands Gondola':'Open'};
+ const w={kind:'lifts',area:'northstar',point:'3570'},old={__issue:'2026-12-31T17:00:00Z',__ids:{'Highlands Gondola':'3570'},'Highlands Gondola':'Closed'},next={...old,__issue:'2026-12-31T17:05:00Z','Highlands Gondola':'Open'};
  const e=pushChange(w,old,next,ms);assert.match(e.body,/Highlands Gondola \(Village–Ritz transport only, not skiing\): Closed → Open/);
  assert.match(e.url,/Highlands%20Gondola$/);assert.equal(pushChange(w,next,next,ms),null);
  assert.doesNotMatch(e.body,/skiing reopened|skiing open/);
- const ordinary=pushChange({kind:'lifts',area:'northstar'},{'Village Express':'Closed'},{'Village Express':'Open'},ms);assert.doesNotMatch(ordinary.body,/transport only/);
+ const ordinary=pushChange({kind:'lifts',area:'northstar'},{__issue:old.__issue,__ids:{'Village Express':'1'},'Village Express':'Closed'},{__issue:next.__issue,__ids:{'Village Express':'1'},'Village Express':'Open'},ms);assert.doesNotMatch(ordinary.body,/transport only/);
 });
 test('missing status or stale transport report never establishes current lift service; unknown ski states remain unknown',async()=>{
  const p=page({now});await p.settle();

@@ -241,7 +241,7 @@ export async function withSkiDay(db,feed,now=Date.now(),closures=[],refreshOlder
    const floor=Date.parse(r.newerIssuedAt||r.issuedAt);
    return next?.id===r.id&&next.source===r.source&&!next.unavailable&&
     Number.isFinite(Date.parse(next.observedAt))&&Number.isFinite(floor)&&
-    Date.parse(next.issuedAt)>=floor&&Date.parse(next.observedAt)>Date.parse(r.observedAt);
+    Date.parse(next.issuedAt)>=floor&&Date.parse(next.issuedAt)<=Date.parse(next.observedAt)&&Date.parse(next.observedAt)>Date.parse(r.observedAt);
   };
   const palPair=reconciled.reports.filter(r=>palIds.includes(r.id));
   const retryPal=palPair.length===2&&palPair.some(needs);
@@ -254,7 +254,8 @@ export async function withSkiDay(db,feed,now=Date.now(),closures=[],refreshOlder
    try{const next=await refreshOlder(r.id);return acceptable(r,next)?next:null}catch{return null}
   }));
   if(repaired.some(Boolean)){
-   const refreshedFeed={...feed,reports:feed.reports.map((r,i)=>repaired[i]||r)};
+   const retrievedAt=new Date(Math.max(Number.isFinite(Date.parse(feed.retrievedAt))?Date.parse(feed.retrievedAt):0,...repaired.filter(Boolean).map(r=>Date.parse(r.observedAt)))).toISOString();
+   const refreshedFeed={...feed,retrievedAt,reports:feed.reports.map((r,i)=>repaired[i]||r)};
    // Keep prior evidence in the comparison; saving an actual reread
    // must not erase a previously detected same-issue disagreement.
    const refreshAt=Math.max(now,...repaired.filter(Boolean).map(r=>Date.parse(r.observedAt)));
