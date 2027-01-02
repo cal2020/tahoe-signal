@@ -269,3 +269,14 @@ test('a segment with a future source clock even within HTTP clock tolerance is n
  assert.equal(r.inventoryCoverage['I-80'].appAccountingMatched,true);
  assert.equal(r.inventoryCoverage['I-80'].matched,true);
 });
+
+test('independent Nevada comparison cannot pass a partial traffic inventory even when all classified closures match',()=>{
+ const app=make();
+ app.groups[2].incidentInventoryRejected=1;
+ const malformed={...row,id:'unidentified',locationDescription:''};
+ const result=compareNevada(segments,[row,malformed],app,now);
+ assert.equal(result.closuresMatched,1);
+ assert.equal(result.status,'nevada-listing-agreement-incomplete');
+ assert.ok(result.issues.some(i=>i.includes('app traffic inventory incomplete SR-431')));
+ assert.ok(result.issues.some(i=>i.includes('unclassified official traffic row SR-431')));
+});

@@ -1640,3 +1640,61 @@ test('storage outage keeps in-memory refusals without claiming persistence',asyn
  assert.equal(second.coverage.publicLists.pauseStorage,'unverified');
  assert.equal(second.coverage.publicLists.accessBlocked.httpStatus,403);
 });
+
+test('malformed Nevada incident inventory cannot certify a checked-empty route while valid neighboring incidents remain visible',async t=>{
+ t.mock.method(Date,'now',()=>now);
+ const unknown={...crash,DT_RowId:'346101',roadwayName:'SR-431',locationDescription:'',laneDescription:'All Lanes Closed',isFullClosure:true};
+ const badId={...crash,DT_RowId:'bad-identity',roadwayName:'SR-28',locationDescription:'Incline Village'};
+ const outside={...crash,DT_RowId:'346102',roadwayName:'I-80',locationDescription:'Wadsworth'};
+ const newPlace={...crash,DT_RowId:'346103',roadwayName:'US-50',locationDescription:'Unrecognized milepost'};
+ const data=await fetchNVEvidence(mock([road],[crash,unknown,badId,outside,newPlace],[]),null,now);
+ const group=id=>data.groups.find(g=>g.route===id);
+ assert.equal(data.coverage.incidents.unavailable,false);
+ assert.equal(data.coverage.incidents.inventoryComplete,false);
+ assert.equal(data.coverage.incidents.inventoryRejected,3);
+ assert.equal(data.coverage.incidents.unscopedRejected,0);
+ assert.equal(data.coverage.incidents.current,1);
+ for(const r of ['SR-431','SR-28','US-50']){assert.equal(group(r).incidentInventoryRejected,1);assert.equal(group(r).incidents.length,0)}
+ assert.equal(group('I-80').incidentInventoryRejected,0);
+ assert.equal(group('I-580').incidentInventoryRejected,0);
+ assert.equal(group('I-580').incidents[0].id,crash.DT_RowId);
+ const snap=roadSnapshot([],{}, {},data).roads;
+ for(const r of ['SR-431','SR-28','US-50']){
+  const evidence=snap.find(x=>x.id==='nv:'+r).evidence;
+  assert.equal(evidence.incidentCovered,false);assert.equal(evidence.incidentListingChecked,true);
+  assert.equal(evidence.incidentInventoryRejected,1);assert.deepEqual(evidence.incidentIds,[]);
+  assert.deepEqual(evidence.nvTripCheck.directions,[]);
+ }
+ assert.equal(snap.find(x=>x.id==='nv:I-580').evidence.incidentCovered,true);
+ const p=page({now:new Date(now).toISOString()});await p.settle();
+ const markup=p.run('nvEvidenceMarkup('+JSON.stringify(group('SR-431'))+',false)');
+ assert.match(markup,/Traffic coverage incomplete: 1 published row/);
+ assert.doesNotMatch(markup,/No recently updated traffic events returned/);
+ assert.match(p.run('nvScopeLabel('+JSON.stringify(group('SR-431'))+',false)'),/could not be identified or scoped/);
+ assert.match(p.run('nvEvidenceMarkup('+JSON.stringify(group('I-580'))+',false)'),/2 Right Lanes Closed/);
+ p.run('supplementalState.nevada={data:'+JSON.stringify(data)+'}');
+ assert.match(p.run("nvTripIncidentsMarkup(['SR-431'],true)"),/Traffic coverage incomplete/);
+ assert.match(p.run('nvTrafficMapSummary(supplementalState.nevada)'),/3 unclassified traffic rows/);
+});
+test('missing Nevada event roadway is an unscoped gap across seven groups, not seven new events or a confirmed blockage',async t=>{
+ t.mock.method(Date,'now',()=>now);
+ const absent={...crash,DT_RowId:'346104',roadwayName:null,isFullClosure:true,laneDescription:'All Lanes Closed'};
+ const hidden={...absent,DT_RowId:'346105',showOnMap:false};
+ const expired={...absent,DT_RowId:'346106',endDate:'12/28/26, 6:01 PM'};
+ const otherState={...absent,DT_RowId:'346107',state:'California'};
+ const data=await fetchNVEvidence(mock([road],[absent,hidden,expired,otherState],[]),null,now);
+ assert.equal(data.coverage.incidents.inventoryRejected,1);
+ assert.equal(data.coverage.incidents.unscopedRejected,1);
+ assert.equal(data.coverage.incidents.current,0);
+ assert.ok([...data.groups,data.approach88].every(g=>g.incidentInventoryRejected===1&&!g.incidents.length));
+ const p=page({now:new Date(now).toISOString()});await p.settle();
+ p.run('supplementalState.nevada={data:'+JSON.stringify(data)+'}');
+ const map=p.run('nvTrafficMapSummary(supplementalState.nevada)');
+ assert.match(map,/1 unclassified traffic row · incomplete/);assert.doesNotMatch(map,/7 unclassified/);
+ const snap=roadSnapshot([],{}, {},data);
+ assert.ok(snap.roads.filter(r=>r.id.startsWith('nv:')).every(r=>r.evidence.incidentCovered===false&&!r.evidence.incidentIds.length));
+ assert.equal(snap.coverage.approach88.incidentsVerified,false);
+ const valid=await fetchNVEvidence(mock([road],[],[]),null,now);
+ assert.equal(valid.coverage.incidents.inventoryComplete,true);assert.equal(valid.coverage.incidents.inventoryRejected,0);
+ assert.ok([...valid.groups,valid.approach88].every(g=>g.incidentInventoryRejected===0));
+});
