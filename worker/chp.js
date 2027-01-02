@@ -56,7 +56,7 @@ function chpRoute(location){
 function chpParse(html,center,now){
  const name=CHP_CENTERS[center];
  if(html.length>1500000||!chpText(html).includes('Traffic for '+name))return {status:'unknown',reason:'Unrecognized CHP list',rows:[]};
- const entries=new Map(),ticketIds=new Set();
+ const entries=new Map(),ticketIds=new Set(),headers=new Map(),disputedTicketIds=new Set();
  let malformed=0,valid=0;
  for(const [,attrs,body] of html.matchAll(/<a\b([^>]*)>([\s\S]*?)<\/a\s*>/gi)){
   const href=attrs.match(/\bhref\s*=\s*["']?([^"'\s>]+)/i)?.[1];
@@ -72,7 +72,12 @@ function chpParse(html,center,now){
   const transferred=center==='SACC'&&id?.slice(6,8)==='TK';
   if(!id||(!transferred&&id.slice(6,8)!==center.slice(0,2))){malformed++;continue}
   ticketIds.add(id);
-  const text=chpText(body),date=text.match(/\b([A-Z]{3})\s+(\d{1,2}),?\s+(\d{4})\s+(\d{1,2}):(\d{2})\s*(AM|PM)$/i);
+  const text=chpText(body);
+  // Identical repeated mobile links are harmless. A different listing for
+  // the same ID is not proof of either current route or incident state.
+  if(headers.has(id)&&headers.get(id)!==text){disputedTicketIds.add(id);entries.delete(id);malformed++;continue}
+  if(disputedTicketIds.has(id))continue;headers.set(id,text);
+  const date=text.match(/\b([A-Z]{3})\s+(\d{1,2}),?\s+(\d{4})\s+(\d{1,2}):(\d{2})\s*(AM|PM)$/i);
   const reportedAt=date&&chpTime(date);
   if(!reportedAt||Date.parse(reportedAt)>now+300000){malformed++;continue}
   // Preserve field boundaries from the original tags, stripping the timestamp.
@@ -87,8 +92,8 @@ function chpParse(html,center,now){
   if(!scope)continue;
   entries.set(id,{id,center:transferred?'TKCC':center,...(transferred?{listedBy:center}:{}),area,...route,location,type,reportedAt,scope,sourceUrl:CHP_URL+'?id='+id});
  }
- if(!valid&&(malformed||!/<li\b[^>]*>\s*<\/li>/i.test(html)||!/Back to Top/i.test(html)))return {status:'unknown',reason:'No verifiable CHP rows',rows:[]};
- return {status:malformed?'partial':'ok',...(malformed?{reason:'Some CHP rows could not be verified'}:{}),rows:[...entries.values()],ticketIds:[...ticketIds]};
+ if(!valid&&(malformed||!/<li\b[^>]*>\s*<\/li>/i.test(html)||!/Back to Top/i.test(html)))return {status:'unknown',reason:'No verifiable CHP rows',rows:[],ticketIds:[...ticketIds],disputedTicketIds:[...disputedTicketIds]};
+ return {status:malformed?'partial':'ok',...(malformed?{reason:'Some CHP rows could not be verified'}:{}),rows:[...entries.values()],ticketIds:[...ticketIds],disputedTicketIds:[...disputedTicketIds]};
 }
 // Return bounded operational facts only. Dispatch prose may contain names,
 // phone numbers, plates and unrelated incidents. Never copy it into a response.
@@ -188,22 +193,30 @@ export function parseChpDispatch(xml,now=Date.now()){
  const groups=[];
  for(const [,center,body] of xml.matchAll(/<Dispatch\s+ID\s*=\s*"([A-Z]{2}CC)"\s*>([\s\S]*?)<\/Dispatch>/g)){
   if(!Object.hasOwn(CHP_CENTERS,center))continue;
-  let malformed=0;const rows=new Map(),ticketIds=new Set();
+  let malformed=0;const rows=new Map(),ticketIds=new Set(),headers=new Map(),disputedTicketIds=new Set();
   const matches=[...body.matchAll(/<Log\s+ID\s*=\s*"(\d{6}[A-Z]{2}\d{4,6})"\s*>([\s\S]*?)<\/Log>/g)];
   if(matches.length!==(body.match(/<Log\s+ID\s*=/g)||[]).length)malformed++;
   for(const [,id,log] of matches){
    ticketIds.add(id);
    const field=key=>log.match(new RegExp('<'+key+'>"([^<]*)"<\\/'+key+'>','i'))?.[1]||'';
    const location=chpText(field('Location')),type=chpText(field('LogType')),area=chpText(field('Area')),reportedAt=dispatchTime(field('LogTime'));
+   const fingerprint=JSON.stringify([location,type,area,field('LogTime')]);
+   if(headers.has(id)&&headers.get(id)!==fingerprint){disputedTicketIds.add(id);rows.delete(id);malformed++;continue}
+   if(disputedTicketIds.has(id))continue;headers.set(id,fingerprint);
+   if(!location||location.length>200){malformed++;continue}
    const route=chpRoute(location);if(!route)continue;
    const owner=id.slice(6,8)+'CC',scope=chpScope(Object.hasOwn(CHP_CENTERS,owner)?owner:center,area,route.road,location);
    if(!scope)continue;
    if(!type||!reportedAt||Date.parse(reportedAt)>now+300000||location.length>200||type.length>100){malformed++;continue}
    const row={id,listedBy:center,center:Object.hasOwn(CHP_CENTERS,owner)?owner:center,area,...route,location,type,reportedAt,scope,sourceUrl:CHP_URL+'?id='+id,fallbackSource:CHP_DISPATCH};
    const detail=dispatchDetail(log,row,now);if(detail)row.detail=detail;
-   if(rows.has(id)){malformed++;continue}rows.set(id,row);
+   if(rows.has(id)){
+    // An exact repeated header may carry divergent dispatch detail. Retain
+    // the header but never infer a lane fact or coordinate from duplicates.
+    delete rows.get(id).detail;delete rows.get(id).point;malformed++;continue
+   }rows.set(id,row);
   }
-  groups.push({center,name:CHP_CENTERS[center],sourceUrl:CHP_DISPATCH,status:malformed?'partial':'ok',sourceMode:'dispatch XML',...(malformed?{reason:'Some dispatch rows could not be verified'}:{}),rows:[...rows.values()],ticketIds:[...ticketIds]});
+  groups.push({center,name:CHP_CENTERS[center],sourceUrl:CHP_DISPATCH,status:malformed?'partial':'ok',sourceMode:'dispatch XML',...(malformed?{reason:'Some dispatch rows could not be verified'}:{}),rows:[...rows.values()],ticketIds:[...ticketIds],disputedTicketIds:[...disputedTicketIds]});
  }
  return groups.filter(g=>groups.filter(x=>x.center===g.center).length===1);
 }
@@ -382,7 +395,7 @@ export async function fetchChpIncidents(fetcher=fetch,now=Date.now(),withDetails
   if(dispatchFirst&&dispatchRead){
    const d=dispatch.find(x=>x.center===center);
    if(d?.status==='ok')return {...d,checkedAt:retrievedAt};
-   if([401,403,429].includes(dispatchRead.check.httpStatus)||dispatchRead.check.accessRefused)return {...base,sourceUrl:CHP_DISPATCH,status:'unknown',reason:'Official dispatch access refused; mobile not requested',rows:[]};
+   if([401,403,429,451].includes(dispatchRead.check.httpStatus)||dispatchRead.check.accessRefused)return {...base,sourceUrl:CHP_DISPATCH,status:'unknown',reason:'Official dispatch access refused; mobile not requested',rows:[]};
   }
   // Four centers run concurrently. Reserve 3s for optional dispatch details
   // within the 13s web deadline. Never retry an HTTP or policy refusal.
@@ -396,7 +409,7 @@ export async function fetchChpIncidents(fetcher=fetch,now=Date.now(),withDetails
     html=await response.text();
    }catch(error){
     check=sourceTransportFailure(error);
-    if(/NotAllowedError|SecurityError|denied|blocked|not allowed|forbidden|unauthorized|restricted|EACCES|EPERM/i.test(String(error)))break;
+    if(/NotAllowedError|SecurityError|denied|blocked|not allowed|forbidden|unauthorized|restricted|EACCES|EPERM/i.test(String(error))){check.accessRefused=true;break}
     if(!/TimeoutError|AbortError|NetworkError|TypeError/.test(error?.name)&&!/timed? ?out|network|socket|fetch failed|ECONN|EAI_AGAIN|ETIMEDOUT/i.test(String(error)))break;
     continue;
    }
@@ -408,7 +421,7 @@ export async function fetchChpIncidents(fetcher=fetch,now=Date.now(),withDetails
  // A failed alternate read must leave a receipt, not disappear into an
  // empty array. Reuse that one response for any detail supplement.
  if(dispatchPromise)await dispatchPromise;
- if(allowFallback&&!dispatchRead&&groups.some(g=>g.status!=='ok'))await loadDispatch(3000);
+ if(allowFallback&&!dispatchRead&&groups.some(g=>g.status!=='ok')&&!groups.some(g=>g.mobileCheck?.accessRefused||[401,403,429,451].includes(g.mobileCheck?.httpStatus)))await loadDispatch(3000);
  const reconciled=groups.map(g=>{const d=dispatch.find(x=>x.center===g.center);if(!d)return g;
   // A fresh alternate listing cannot erase a valid incident in the other
   // listing. The two sources are checked at different moments; unmatched
@@ -434,11 +447,13 @@ export async function fetchChpIncidents(fetcher=fetch,now=Date.now(),withDetails
    dispatchTicketInventory.set(id,receipts);
   }
  }
- const coverage=reconciled.map(({rows,ticketIds,...source})=>({...source,count:rows.length}));
- const incidents=[...new Map(reconciled.flatMap(g=>g.rows).sort((a,b)=>Number(!!b.fallbackSource)-Number(!!a.fallbackSource)).map(i=>[i.id,i])).values()].sort((a,b)=>b.reportedAt.localeCompare(a.reportedAt));
+ const disputedIds=new Set([...groups,...dispatch].flatMap(g=>g.disputedTicketIds||[]));
+ const disputedCenters=new Set([...groups,...dispatch].filter(g=>(g.disputedTicketIds||[]).length||g.rows.some(i=>disputedIds.has(i.id))).map(g=>g.center));
+ const coverage=reconciled.map(({rows,ticketIds,disputedTicketIds,...source})=>({...source,count:rows.filter(i=>!disputedIds.has(i.id)).length,...(disputedCenters.has(source.center)?{status:'partial',reason:'Conflicting duplicate CHP ticket records; affected status withheld'}:{})}));
+ const incidents=[...new Map(reconciled.flatMap(g=>g.rows).filter(i=>!disputedIds.has(i.id)).sort((a,b)=>Number(!!b.fallbackSource)-Number(!!a.fallbackSource)).map(i=>[i.id,i])).values()].sort((a,b)=>b.reportedAt.localeCompare(a.reportedAt));
  if(withDetails&&incidents.length){
-  if(!dispatchRead)dispatchRead=await readDispatchXML(fetcher,+now);
-  addChpDetails(incidents,dispatchRead.xml,+now);
+  if(!dispatchRead&&!groups.some(g=>g.mobileCheck?.accessRefused||[401,403,429,451].includes(g.mobileCheck?.httpStatus)))dispatchRead=await readDispatchXML(fetcher,+now);
+  addChpDetails(incidents,dispatchRead?.xml,+now);
  }
  const quickMap=quickMapPromise?await quickMapPromise:null;
  if(reconcileSources){
