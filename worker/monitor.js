@@ -120,7 +120,7 @@ export async function runMonitor(env,fetchRoads,fetchResorts=null,refreshOlder=n
   const approach88=compareApproach88(result.coverage?.approach88,previous);
   if(approach88)result.coverage.approach88=approach88;
   // Replace a failed/missing expected receipt, never reuse prior current directions.
-  if(result.approach88Expected===true||approach88)bulletinSources.__approach88=approach88?{checkedAt:approach88.checkedAt,status:approach88.status,restrictionsVerified:approach88.restrictionsVerified,incidentsVerified:approach88.incidentsVerified,comparison:approach88.comparison,previousCheckedAt:approach88.previousCheckedAt,nvTripCheck:approach88.nvTripCheck}:null;
+  if(result.approach88Expected===true||approach88)bulletinSources.__approach88=approach88?{checkedAt:approach88.checkedAt,status:approach88.status,restrictionsVerified:approach88.restrictionsVerified,incidentsVerified:approach88.incidentsVerified,comparison:approach88.comparison,previousCheckedAt:approach88.previousCheckedAt,report:approach88.report,segments:approach88.segments,incidentsAt:approach88.incidentsAt,nvTripCheck:approach88.nvTripCheck}:null;
   for(let road of result.roads){
    if(!Object.hasOwn(CORRIDOR_NAMES,road.id))continue;
    const old=oldRoads.get(road.id);
