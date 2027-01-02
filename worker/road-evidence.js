@@ -1198,7 +1198,7 @@ export function pavementEvidence(body,district,source,now=Date.now(),includeInac
   const sensors=(raw.pavementSensorData?.essPavementSensorTable||[]).map(x=>x.essPavementSensorEntry).filter(x=>x&&String(x.essPavementSensorError)==='2');
   const surfaceF=p.unavailable?[]:[...new Set(sensors.filter(s=>/^([3-9]|1[0-4])$/.test(s.essSurfaceStatus)).map(s=>pavementF(s.essSurfaceTemperature)).filter(Number.isFinite))];
   const airF=p.stale?null:pavementF(raw.temperatureData?.essTemperatureSensorTable?.[0]?.essTemperatureSensorEntry?.essAirTemperature);
-  const reason=!p.observedAt?'invalid time':Date.parse(p.observedAt)>now+60000?'future source time':p.stale?'expired':!sensors.length?'sensor error':p.unavailable?'no surface status':null;
+  const reason=!p.observedAt?'invalid time':Date.parse(p.observedAt)>now?'future source time':p.stale?'expired':!sensors.length?'sensor error':p.unavailable?'no surface status':null;
   return {...p,district,source,direction:r.location.direction||null,airF,surfaceF,reason,hardwareFault:!sensors.length,key:[district,p.route,p.name,p.lat,p.lon].join(':')};
  }));
 }

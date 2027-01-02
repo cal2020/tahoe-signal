@@ -2065,6 +2065,32 @@ function currentNevadaCount(data){
  const groups=Array.isArray(data?.groups)?data.groups:[];
  return Object.keys(nvCorridors).reduce((n,route)=>{const matches=groups.filter(g=>g?.route===route);return n+(matches.length===1&&!matches[0].unavailable?(matches[0].segments||[]).filter(nvSegmentCurrent).length:0)},0);
 }
+// Road observations require a non-future publisher timestamp as well as a
+// recent successful receipt. Recency of a download alone proves nothing.
+function roadClockCurrent(at,max,now=Date.now()){
+ const t=Date.parse(at);return Number.isFinite(t)&&t<=now&&now-t<=max*60000;
+}
+function roadReceiptCurrent(data,max,failed=false){return !failed&&roadClockCurrent(data?.retrievedAt,max)&&stormTripConnectionReady()}
+function pavementObservationCurrent(data,row,failed=false){
+ return roadReceiptCurrent(data,30,failed)&&!!row&&!row.stale&&!row.serviceState&&roadClockCurrent(row.observedAt,30)&&Date.parse(row.observedAt)<=Date.parse(data.retrievedAt);
+}
+const pavementSurfaceLabels=new Set(['Dry','Trace moisture','Wet','Chemically wet','Ice warning','Ice watch','Snow warning','Snow watch','Absorption','Dew','Frost','Absorption at dewpoint']);
+function pavementSurfaceCurrent(data,row,failed=false){
+ return pavementObservationCurrent(data,row,failed)&&data.pauseStorage?.direct!=='unverified'&&!row.unavailable&&!row.hardwareFault&&row.hardwareState?.status!=='fault'&&!row.hardwareContinuityUnknown&&!row.reason&&Array.isArray(row.conditions)&&row.conditions.length>0&&row.conditions.every(x=>pavementSurfaceLabels.has(x));
+}
+function pavementAlternateReceiptCurrent(data,feed,failed=false){
+ const check=feed?.browserCheck||feed?.checks?.at(-1);
+ return roadReceiptCurrent(data,30,failed)&&feed?.unavailable===false&&check?.state==='report-read'&&roadClockCurrent(check.checkedAt,30);
+}
+function pavementAlternateCurrent(data,feed,row,failed=false){
+ const check=feed?.browserCheck||feed?.checks?.at(-1);
+ return pavementAlternateReceiptCurrent(data,feed,failed)&&roadClockCurrent(row?.observedAt,30)&&Date.parse(row.observedAt)<=Date.parse(check.checkedAt)&&!row.hardwareFaultAt&&!row.serviceState;
+}
+function pavementPresentationBlocked(){return geoMap.pavementFailed||geoMap.pavementPending||geoMap.pavementNeedsRefresh===true}
+function nvWeatherCurrent(group,station,failed=false){
+ return !failed&&stormTripConnectionReady()&&group?.weatherCoverage?.unavailable!==true&&!!station&&!station.stale&&!station.unavailable&&roadClockCurrent(station.observedAt,30);
+}
+
 function renderSourceFreshness(){
  if(typeof facebookDirectory==='function')facebookDirectory();
  const panel=tsq('#sourceFreshness');if(!panel)return;
@@ -2074,29 +2100,31 @@ function renderSourceFreshness(){
  const coverage=(total,verified,unit)=>total?verified+'/'+total+' '+unit+' current'+(verified<total?' · '+(total-verified)+' unknown':''):'Coverage unknown';
  const gaps=names=>names.length?' · Unknown for '+names.join(', '):'';
  const districtGaps=data=>gaps([3,10].filter(id=>!list(data?.districts).some(d=>d?.district===id&&!d.unavailable&&!d.partial&&d.count>0)).map(id=>'District '+id));
- const pavement=typeof geoMap==='undefined'?null:geoMap.pavement,pavementFailed=typeof geoMap!=='undefined'&&geoMap.pavementFailed,stations=list(pavement?.points);
- const surfaces=stations.filter(p=>!pavementFailed&&mapFresh(pavement.retrievedAt,30)&&p&&!p.stale&&!p.unavailable&&mapFresh(p.observedAt,30)&&list(p.conditions).some(Boolean));
+ const pavement=typeof geoMap==='undefined'?null:geoMap.pavement,pavementFailed=typeof geoMap!=='undefined'&&geoMap.pavementFailed,stations=list(pavement?.points).filter(Boolean);
+ const surfaces=stations.filter(p=>pavementSurfaceCurrent(pavement,p,pavementPresentationBlocked()));
  const sensorText=coverage(stations.length,surfaces.length,'pavement stations')+districtGaps(pavement)+stamp(pavement,pavementFailed)+(stations.some(p=>p.inventorySource||p.lastListedAt)?' · Includes known station inventory':'');
  const chains=feeds.chains,points=list(chains?.data?.points).filter(p=>p&&checkpointInRoadScope(p.route,p.name));
- const currentPoints=points.filter(p=>p&&!chains.failed&&mapFresh(chains.data.retrievedAt,30)&&knownCheckpoint.test(checkpointCode(p.status))&&mapFresh(checkpointTime(p),30));
+ const currentPoints=points.filter(p=>p&&roadReceiptCurrent(chains.data,30,chains.failed)&&knownCheckpoint.test(checkpointCode(p.status))&&roadClockCurrent(checkpointTime(p),30));
  const routeGaps=typeof ids==='undefined'?[]:ids.map(id=>info[id].label).filter(label=>!currentPoints.some(p=>p.route===label));
  const chainText=coverage(points.length,currentPoints.length,'checkpoints')+districtGaps(chains?.data)+gaps(routeGaps)+stamp(chains?.data,chains?.failed);
  const chp=state.chp,centers={TKCC:'Truckee',SACC:'Sacramento',GGCC:'Bay Area',STCC:'Stockton'};
- const missingCenters=Object.keys(centers).filter(id=>!chp||chp.unavailable||!mapFresh(chp.retrievedAt,15)||!Array.isArray(chp?.incidents)||!list(chp?.coverage).some(c=>c?.center===id&&c.status==='ok'));
+ const missingCenters=Object.keys(centers).filter(id=>!chp||chp.unavailable||!roadReceiptCurrent(chp,15)||!Array.isArray(chp?.incidents)||!list(chp?.coverage).some(c=>c?.center===id&&c.status==='ok'));
  const incidentText=coverage(4,4-missingCenters.length,'dispatch centers')+gaps(missingCenters.map(id=>centers[id]))+stamp(chp);
  // A fallback listing receipt and a dispatch-center observation are different
  // evidence. Show each separately; the listing cannot establish road clearance.
  const incidentReceipt=(receipt,labels)=>{
-  const at=receipt?.checkedAt,valid=Number.isFinite(Date.parse(at))&&Date.parse(at)<=Date.now(),fresh=valid&&mapFresh(at,15)&&mapFresh(chp?.retrievedAt,15)&&Date.parse(chp.retrievedAt)<=Date.now();
+  const at=receipt?.checkedAt,valid=Number.isFinite(Date.parse(at))&&Date.parse(at)<=Date.now(),fresh=valid&&roadClockCurrent(at,15)&&roadReceiptCurrent(chp,15);
   const label=!receipt?'Not checked':!fresh?'Current listing unverified':labels[receipt.state]||'Listing unverified';
   return label+(receipt?.checkedAt&&valid?' · Checked '+dateTime(at):' · Check time unknown')+(receipt?.lastModified&&Number.isFinite(Date.parse(receipt.lastModified))&&Date.parse(receipt.lastModified)<=Date.now()?' · Source updated '+dateTime(receipt.lastModified):'')+' · Listing only; road clearance not established';
  };
  const nv=feeds.nevada,groups=list(nv?.data?.groups),routes=typeof nvCorridors==='undefined'?[]:Object.keys(nvCorridors);
- const weatherGroups=[...groups,nv?.data?.approach88].filter(Boolean);
+ const allNVGroups=[...groups,nv?.data?.approach88].filter(Boolean),expectedNV=[...routes,'SR-88'];
+ const weatherGroups=expectedNV.flatMap(route=>{const matches=allNVGroups.filter(g=>g.route===route);return matches.length===1?matches:[]});
+ const nvRoadCurrent=roadReceiptCurrent(nv?.data,30,nv?.failed),nvTrafficCurrent=roadReceiptCurrent(nv?.data,15,nv?.failed)&&nv?.data?.coverage?.incidents?.unavailable===false&&weatherGroups.length===expectedNV.length&&weatherGroups.every(g=>roadClockCurrent(g.incidentsAt,15)&&Array.isArray(g.incidents));
  let segments=0,verified=0;
  const missingRoutes=routes.filter(route=>{
   const matches=groups.filter(g=>g?.route===route),group=matches.length===1?matches[0]:null,rows=matches.flatMap(g=>list(g.segments));
-  const count=group&&!group.unavailable&&!nv.failed&&mapFresh(nv.data.retrievedAt,30)?rows.filter(nvSegmentCurrent).length:0;
+  const count=group&&!group.unavailable&&nvRoadCurrent?rows.filter(nvSegmentCurrent).length:0;
   segments+=rows.length;verified+=count;
   return !rows.length||rows.length!==count||!!group?.missingStretches?.length;
  });
@@ -2112,9 +2140,9 @@ function renderSourceFreshness(){
  const sourceGroup=(title,body)=>body?'<section class="source-report-group"><h3>'+esc(title)+'</h3><div class="source-report-grid">'+body+'</div></section>':'';
  panel.innerHTML=sourceGroup('California highway bulletins',(state.roads||[]).map(r=>row(bulletinSourceURL(r)||r.source||'https://roads.dot.ca.gov/?roadnumber='+r.id,info[r.id]?.label||r.id,r.fetchedAt?(bulletinMissing(r)?'Highway bulletin unavailable · other sources checked ':'Checked ')+dateTime(r.fetchedAt)+' · '+bulletinIssueLabel(r):'Current report unavailable')).join(''))+sourceGroup('Resort lift & terrain reports',(liftRowsCurrent()||resorts.map(r=>{const feed=state.resortFeeds?.find(f=>f.id===r.id);return row(r.url,r.name+' official lift report',feed?.lifts?'Source issued '+dateTime(feed.lifts.issuedAt)+' · Checked '+dateTime(feed.liftObservedAt)+(feed.liftStale||state.resortLoadState==='error'?' · stale':''):'Current lift data unavailable')})).join(''))+sourceGroup('Regional weather & camera feeds',row('https://forecast.weather.gov/MapClick.php?lat=38.9399&lon=-119.9772','NWS · South Lake Tahoe forecast',state.weather?.updated?'Forecast issued '+dateTime(state.weather.updated)+(currentWeatherPeriods(state.weather).length?' · forecast, not a live resort measurement':' · prior reference; current forecast unverified'):'Forecast issue time unavailable')+row('https://quickmap.dot.ca.gov/','Caltrans QuickMap cameras',state.cameraRetrievedAt?'Directory retrieved '+dateTime(state.cameraRetrievedAt)+' · check the image overlay for its own capture time':'Directory not yet retrieved; image age varies'))
   +sourceGroup('Nevada road & weather feeds',row('https://www.nvroads.com/roadconditions','Nevada 511 road reports',nvText+nvDeveloperSourceNote(nv?.data))
-  +row('https://www.nvroads.com/roadconditions','NV-88 · Kirkwood approach',(nv?.data?.approach88?nvCoverageText(nv.data.approach88,nv.failed||!mapFresh(nv.data.retrievedAt,30)):'No current segment listing')+stamp(nv?.data,nv?.failed))
-  +row('https://www.nvroads.com/list/events/traffic','Nevada traffic events',!nv?.data||nv.failed||!mapFresh(nv.data.retrievedAt,15)||nv?.data?.coverage?.incidents?.unavailable!==false?'Traffic list unverified':groups.flatMap(g=>nvActiveEvents(g,false)).length+' current listings · '+groups.reduce((n,g)=>n+nvIncidentCoverage(g,false).unverified,0)+' unverified listings'+(nv.data.coverage?.incidents?.inventoryRejected?' · '+nv.data.coverage.incidents.inventoryRejected+' unclassified rows · coverage incomplete':'')+' · check lane status before travel')
-  +row('https://www.nvroads.com/list/weatherstations','Nevada roadside weather',!nv?.data||nv.failed||!mapFresh(nv.data.retrievedAt,30)||nv?.data?.coverage?.weather?.unavailable!==false?'Weather feed unverified':coverage(weatherGroups.flatMap(g=>list(g.stations)).length,weatherGroups.flatMap(g=>list(g.stations)).filter(s=>!s.stale&&mapFresh(s.observedAt,30)&&Date.parse(s.observedAt)<=Date.now()).length,'roadside stations')+gaps([...routes,'SR-88'].filter(route=>!weatherGroups.some(g=>g.route===route&&g.weatherCoverage?.unavailable===false&&list(g.stations).length)).map(route=>nvLabel(route)))))
+  +row('https://www.nvroads.com/roadconditions','NV-88 · Kirkwood approach',(nv?.data?.approach88?nvCoverageText(nv.data.approach88,!nvRoadCurrent||allNVGroups.filter(g=>g.route==='SR-88').length!==1):'No current segment listing')+stamp(nv?.data,nv?.failed))
+  +row('https://www.nvroads.com/list/events/traffic','Nevada traffic events',!nvTrafficCurrent?'Traffic list unverified':weatherGroups.flatMap(g=>nvActiveEvents(g,false)).length+' current listings · '+weatherGroups.reduce((n,g)=>n+nvIncidentCoverage(g,false).unverified,0)+' unverified listings'+(nv.data.coverage?.incidents?.inventoryRejected?' · '+nv.data.coverage.incidents.inventoryRejected+' unclassified rows · coverage incomplete':'')+' · check lane status before travel')
+  +row('https://www.nvroads.com/list/weatherstations','Nevada roadside weather',!nvRoadCurrent||nv?.data?.coverage?.weather?.unavailable!==false?'Weather feed unverified':coverage(allNVGroups.filter(g=>expectedNV.includes(g.route)).flatMap(g=>list(g.stations)).length,weatherGroups.reduce((n,g)=>n+(g.weatherCoverage?.unavailable===false?list(g.stations).filter(s=>nvWeatherCurrent(g,s)).length:0),0),'roadside stations')+gaps(expectedNV.filter(route=>!weatherGroups.some(g=>g.route===route&&g.weatherCoverage?.unavailable===false&&list(g.stations).length&&list(g.stations).every(s=>nvWeatherCurrent(g,s)))).map(route=>nvLabel(route)))))
   +sourceGroup('California checkpoints, pavement & traffic',row('https://cwwp2.dot.ca.gov/chain-controls.html','Caltrans chain-control data',chainText)
   +row('https://cwwp2.dot.ca.gov/roadway-weather-information-systems.html','Caltrans pavement sensors',sensorText)
   +row('https://m.chp.ca.gov/','CHP traffic incidents',incidentText)
@@ -2790,8 +2818,8 @@ function nvPatrolMarkup(p,failed){
 function nvEvidenceMarkup(g,failed,summaryShown=false,segmentCardsShown=false){
  if(!g)return '';if(!Array.isArray(g.incidents))return regionalTravel(g,failed);
  const active=[...nvActiveEvents(g,failed),...nvPlannedEvents(g,failed)],past=nvPastEvents(g,failed),event=i=>nvEventMarkup(i);
- const weatherRows=g.stations||[],current=weatherRows.filter(s=>!failed&&!s.stale&&mapFresh(s.observedAt,30)&&Date.parse(s.observedAt)<=Date.now());
- const weatherUnavailable=failed||g.weatherCoverage?.unavailable;
+ const weatherRows=Array.isArray(g.stations)?g.stations.filter(Boolean):[],weatherUnavailable=failed||!stormTripConnectionReady()||g.weatherCoverage?.unavailable;
+ const current=weatherRows.filter(s=>nvWeatherCurrent(g,s,weatherUnavailable));
  const stationText=s=>esc([s.name,s.airF==null?'':nv511FieldDisputed(g,s,'airF')?'Air unverified (same-minute distributor discrepancy)':'Air '+s.airF+'°F',s.gustMph==null?'':nv511FieldDisputed(g,s,'gustMph')?'Gusts unverified (same-minute distributor discrepancy)':'Gusts '+s.gustMph+' mph',s.precipitation,dateTime(s.observedAt)].filter(Boolean).join(' · '));
  const weatherMarkup=Array.isArray(g.stations)?'<details data-refresh-anchor="nv-roadside-weather"><summary>Roadside weather · '+(weatherUnavailable?'source unavailable':current.length+'/'+weatherRows.length+' current station reports')+'</summary>'+current.map(s=>'<p>'+stationText(s)+'</p>').join('')+(!weatherUnavailable&&!weatherRows.length?'<p>No in-scope station reports returned.</p>':'')+weatherRows.filter(s=>!current.includes(s)).map(s=>'<p>'+esc([s.name,'Current weather unknown',weatherUnavailable?'refresh unavailable':s.reason||'expired',s.observedAt?dateTime(s.observedAt):'No observation time'].join(' · '))+'</p>').join('')+'<small>Weather stations do not confirm pavement conditions or restrictions. '+(weatherRows.some(s=>s.surfaceFieldUnverified)?'Unlabelled surface temperature fields withheld. ':'')+'<a class="textlink" href="https://www.nvroads.com/list/weatherstations" target="_blank" rel="noopener">Nevada 511 weather stations</a></small></details>':'';
  const traffic=failed||!mapFresh(g.incidentsAt,15)?'<p>Traffic list unavailable. Check Nevada 511.</p>':active.map(event).join('')+(g.incidentInventoryRejected?'<p>Traffic coverage incomplete: '+esc(g.incidentInventoryRejected)+' published row(s) could not be identified or scoped. Check Nevada 511 for current impacts.</p>':!active.length?'<p>No recently updated traffic events returned; '+past.length+' older listing(s). Not an all-clear.</p>':'');
@@ -2838,8 +2866,18 @@ function parseArchive(text,points,now){
  }
  return [...latest.values()].sort((a,b)=>a.id.localeCompare(b.id));
 }
+// Keep a browser-observed IEM refusal across replacement API snapshots.
+// The worker has its own durable publisher pause; never use this browser
+// fallback to retry a publisher that has explicitly denied access.
+let browserIemPause=null;
+function browserIemFailure(response){
+ const now=Date.now(),status=response.status,check={state:'source-unavailable',httpStatus:status,checkedAt:new Date(now).toISOString()};
+ const minimum={401:1800000,403:1800000,429:3600000,451:21600000}[status];
+ if(minimum){const raw=response.headers?.get?.('Retry-After')?.trim()||'',parsed=/^\d+$/.test(raw)?now+Number(raw)*1000:Date.parse(raw);const retry=Math.max(now+minimum,Number.isFinite(parsed)&&parsed<=8640000000000000?parsed:0);check.retryAt=new Date(retry).toISOString();if(!browserIemPause||retry>Date.parse(browserIemPause.retryAt))browserIemPause=check}
+ return check;
+}
 function alternatePavementBlocked(data){
- return data?.pauseStorage?.iem==='unverified'||[data?.backup,data?.currentMirror].some(feed=>(feed?.checks||[]).some(c=>[401,403,429,451].includes(c.httpStatus)||c.state==='provider-pause-unverified')||[401,403,429,451].includes(feed?.browserCheck?.httpStatus));
+ return (browserIemPause&&Date.parse(browserIemPause.retryAt)>Date.now())||data?.pauseStorage?.iem==='unverified'||[data?.backup,data?.currentMirror].some(feed=>(feed?.checks||[]).some(c=>[401,403,429,451].includes(c.httpStatus)||c.state==='provider-pause-unverified')||[401,403,429,451].includes(feed?.browserCheck?.httpStatus));
 }
 function alternatePavementStatus(feed){
  const c=feed?.browserCheck||feed?.checks?.at(-1);
@@ -2853,12 +2891,15 @@ function alternatePavementStatus(feed){
  return '';
 }
 async function recoverStationArchive(data,request=fetch,now=Date.now()){
- if(!data||window.tahoePublicCopy||data.backup?.rows?.length||data.backup?.checks?.at(-1)?.state==='report-invalid'||data.backup?.browserCheck||alternatePavementBlocked(data))return;
- const source=archiveURL(now);
+ if(!data||!stormTripConnectionReady()||window.tahoePublicCopy||data.backup?.rows?.length||data.backup?.checks?.at(-1)?.state==='report-invalid'||data.backup?.browserCheck||alternatePavementBlocked(data))return;
+ const source=archiveURL(now),generation=networkGeneration;
  try{
   const response=await request(source,{credentials:'omit',redirect:'error',referrerPolicy:'no-referrer',signal:AbortSignal.timeout(9000)});
-  if(!response.ok){data.backup={rows:[],source,unavailable:true,...data.backup,browserCheck:{state:'source-unavailable',httpStatus:response.status,checkedAt:new Date(now).toISOString()}};return}
+  const failure=!response.ok?browserIemFailure(response):null;
+  if(generation!==networkGeneration||!stormTripConnectionReady())return;
+  if(failure){data.backup={...data.backup,rows:[],source,unavailable:true,browserCheck:failure};return}
   const rows=parseArchive(await response.text(),data.points||[],now);
+  if(generation!==networkGeneration||!stormTripConnectionReady())return;
   if(rows.length)data.backup={...data.backup,rows,source,unavailable:false,browser:true,browserCheck:{state:'report-read',checkedAt:new Date(now).toISOString()}};
  }catch{}
 }
@@ -2898,52 +2939,56 @@ function browserCurrentProbes(body,points,now,roster=browserPavementRoster){
 }
 const browserCurrentIEM='https://mesonet.agron.iastate.edu/api/1/currents.json?network=CA_RWIS';
 async function recoverCurrentMirror(data,request=fetch,now=Date.now()){
- if(!data||window.tahoePublicCopy||data.currentMirror?.unavailable===false||!mapFresh(data.retrievedAt,30)||data.currentMirror?.checks?.at(-1)?.state==='report-invalid'||data.currentMirror?.browserCheck||alternatePavementBlocked(data))return;
+ if(!data||!stormTripConnectionReady()||window.tahoePublicCopy||data.currentMirror?.unavailable===false||!roadClockCurrent(data.retrievedAt,30)||data.currentMirror?.checks?.at(-1)?.state==='report-invalid'||data.currentMirror?.browserCheck||alternatePavementBlocked(data))return;
+ const generation=networkGeneration;
  try{
   const response=await request(browserCurrentIEM,{credentials:'omit',redirect:'error',referrerPolicy:'no-referrer',signal:AbortSignal.timeout(9000)});
-  if(!response.ok){data.currentMirror={rows:[],source:browserCurrentIEM,unavailable:true,...data.currentMirror,browserCheck:{state:'source-unavailable',httpStatus:response.status,checkedAt:new Date(now).toISOString()}};return}
+  const failure=!response.ok?browserIemFailure(response):null;
+  if(generation!==networkGeneration||!stormTripConnectionReady())return;
+  if(failure){data.currentMirror={...data.currentMirror,rows:[],source:browserCurrentIEM,unavailable:true,browserCheck:failure};return}
   const rows=browserCurrentProbes(await response.json(),data.points||[],now);
+  if(generation!==networkGeneration||!stormTripConnectionReady())return;
   data.currentMirror={...data.currentMirror,rows,source:browserCurrentIEM,unavailable:false,browser:true,checkedAt:new Date(now).toISOString(),browserCheck:{state:'report-read',checkedAt:new Date(now).toISOString()}};
  }catch{}
 }
 function mirrorMarkup(data,failed){
  const feed=data?.currentMirror;if(!feed)return '';
- const rows=(feed.rows||[]).filter(r=>!failed&&!feed.unavailable&&r.samples?.length&&r.reason==='quality flag unavailable'&&mapFresh(r.observedAt,30)&&Date.parse(r.observedAt)<=Date.now());
+ const rows=(Array.isArray(feed.rows)?feed.rows:[]).filter(r=>pavementAlternateCurrent(data,feed,r,failed)&&Array.isArray(r.samples)&&r.samples.length&&r.samples.every(s=>Number.isFinite(s?.surfaceF)&&typeof s.condition==='string'&&s.condition.length)&&r.reason==='quality flag unavailable');
  const link='<a href="https://mesonet.agron.iastate.edu/api/1/currents.json?network=CA_RWIS" target="_blank" rel="noopener">Iowa State station feed</a>'+(feed.browser?' · browser fallback':'');
- return '<p class="more">'+link+' · '+(failed||feed.unavailable?'Current check unavailable.'+(!failed&&alternatePavementStatus(feed)?' '+esc(alternatePavementStatus(feed))+'.':''):!rows.length?'No additional recent pavement measurements.':'Supplemental pavement measurements lack quality flags. Excluded from verified coverage.')+'</p>'+rows.map(r=>'<p>'+esc([r.route,r.name,dateTime(r.observedAt),...r.samples.map(s=>s.surfaceF+'°F · '+s.condition)].join(' · '))+'</p>').join('');
+ return '<p class="more">'+link+' · '+(!pavementAlternateReceiptCurrent(data,feed,failed)?'Current check unavailable or unverified.'+(!failed&&alternatePavementStatus(feed)?' '+esc(alternatePavementStatus(feed))+'.':''):!rows.length?'No additional recent pavement measurements.':'Supplemental pavement measurements lack quality flags. Excluded from verified coverage.')+'</p>'+rows.map(r=>'<p>'+esc([r.route,r.name,dateTime(r.observedAt),...r.samples.map(s=>s.surfaceF+'°F · '+s.condition)].join(' · '))+'</p>').join('');
 }
 function pavementArchive(data){
  if(!data)return '';
  const secondary=data.backup||{unavailable:true,rows:[]};
  const exportLink='<p><a class="textlink" href="'+esc(archiveURL(Date.now()))+'" target="_blank" rel="noopener noreferrer">Download Sierra station CSV · last 3 hours</a><br><small>Raw archive · may include failed probes. Do not use it to infer traction.</small></p>';
- const lines=(secondary.rows||[]).map(r=>'<p data-refresh-anchor="station-'+esc(r.key||r.id||r.name)+'"><strong>'+esc(r.name)+'</strong> · '+esc(dateTime(r.observedAt))+' · '+esc(r.samples.map(v=>v.condition+' '+v.surfaceF+'°F').join(' / ')||'Withheld')+' · '+esc(r.reason)+(r.hardwareFaultAt?' · Last Caltrans fault '+esc(dateTime(r.hardwareFaultAt)):'')+'</p>');
+ const lines=(Array.isArray(secondary.rows)?secondary.rows:[]).filter(Boolean).map(r=>'<p data-refresh-anchor="station-'+esc(r.key||r.id||r.name)+'"><strong>'+esc(r.name)+'</strong> · '+esc(dateTime(r.observedAt))+' · '+esc((Array.isArray(r.samples)?r.samples:[]).filter(v=>Number.isFinite(v?.surfaceF)&&typeof v.condition==='string').map(v=>v.condition+' '+v.surfaceF+'°F').join(' / ')||'Withheld')+' · '+esc(r.reason)+(r.hardwareFaultAt?' · Last Caltrans fault '+esc(dateTime(r.hardwareFaultAt)):'')+'</p>');
  return ((!lines.length||secondary.unavailable)?exportLink:'')+'<details id="pavementArchiveReadings"><summary>California station archive · '+(secondary.unavailable?'unavailable':lines.length+' stations'+(secondary.browser?' · direct read':''))+(alternatePavementStatus(secondary)?' · '+esc(alternatePavementStatus(secondary)):'')+'</summary><p>Iowa Environmental Mesonet republishes Caltrans observations without all instrument quality flags. These are historical comparisons only. Ambiguous freezing-point readings and known faults are withheld.</p>'+lines.join('')+'<a class="textlink" href="https://mesonet.agron.iastate.edu/request/rwis/fe.phtml" target="_blank" rel="noopener">IEM station data</a></details>';
 }
 function madisPavementMarkup(data,failed=false){
  const d=data?.madis;if(!d)return '';
- const rows=Array.isArray(d.rows)?d.rows:[],usable=r=>!failed&&mapFresh(data.retrievedAt,30)&&mapFresh(r.observedAt,30)&&r.reason==='temperature only; hardware status not confirmed'&&r.probes?.length;
+ const rows=Array.isArray(d.rows)?d.rows.filter(Boolean):[],usable=r=>pavementAlternateCurrent(data,d,r,failed)&&r.reason==='temperature only; hardware status not confirmed'&&Array.isArray(r.probes)&&r.probes.length&&r.probes.every(p=>Number.isFinite(p?.surfaceF));
  const count=rows.filter(usable).length;
- return '<details id="pavementMadisReadings"><summary>NOAA pavement temperatures · '+(failed?'refresh failed; previous observations only':d.unavailable?'source unavailable'+(alternatePavementStatus(d)?' · '+esc(alternatePavementStatus(d)):''):count+' quality-checked, '+rows.length+' stations returned')+'</summary><p>NOAA redistributes the same Caltrans instruments with meteorological quality checks. These temperatures are separate from verified pavement conditions. Known instrument faults stay withheld until a newer valid Caltrans report; expired and failed observations are withheld. Temperature alone does not confirm ice or traction.</p>'+
- rows.map(r=>'<p data-refresh-anchor="station-'+esc(r.key||r.id||r.name)+'"><strong>'+esc(r.name)+'</strong> · '+esc(dateTime(r.observedAt))+' · '+esc(usable(r)?r.probes.map(p=>'Probe '+p.sensor+': '+p.surfaceF+'°F').join(' / ')+' · Hardware status unconfirmed':'Withheld · '+(failed?'refresh failed':mapFresh(r.observedAt,30)&&mapFresh(data.retrievedAt,30)?r.reason:'expired'))+(r.hardwareFaultAt?' · Last Caltrans fault '+esc(dateTime(r.hardwareFaultAt)):'')+'</p>').join('')+'<a class="textlink" href="https://madis-data.ncep.noaa.gov/public/sfcdump.shtml" target="_blank" rel="noopener">NOAA MADIS source</a> · <a class="textlink" href="https://madis.ncep.noaa.gov/sfc_mesonet_variable_list.shtml" target="_blank" rel="noopener">Temperature definitions</a></details>';
+ return '<details id="pavementMadisReadings"><summary>NOAA pavement temperatures · '+(failed?'refresh failed or check pending; previous observations only':!roadReceiptCurrent(data,30)?'current check unverified; previous observations only':d.unavailable?'source unavailable'+(alternatePavementStatus(d)?' · '+esc(alternatePavementStatus(d)):''):!pavementAlternateReceiptCurrent(data,d,failed)?'source receipt unverified':count+' quality-checked, '+rows.length+' stations returned')+'</summary><p>NOAA redistributes the same Caltrans instruments with meteorological quality checks. These temperatures are separate from verified pavement conditions. Known instrument faults stay withheld until a newer valid Caltrans report; expired and failed observations are withheld. Temperature alone does not confirm ice or traction.</p>'+
+ rows.map(r=>'<p data-refresh-anchor="station-'+esc(r.key||r.id||r.name)+'"><strong>'+esc(r.name)+'</strong> · '+esc(dateTime(r.observedAt))+' · '+esc(usable(r)?r.probes.map(p=>'Probe '+p.sensor+': '+p.surfaceF+'°F').join(' / ')+' · Hardware status unconfirmed':'Withheld · '+(failed||!roadReceiptCurrent(data,30)?'current check unverified':pavementAlternateCurrent(data,d,r,failed)?r.reason:'receipt or observation unverified'))+(r.hardwareFaultAt?' · Last Caltrans fault '+esc(dateTime(r.hardwareFaultAt)):'')+'</p>').join('')+'<a class="textlink" href="https://madis-data.ncep.noaa.gov/public/sfcdump.shtml" target="_blank" rel="noopener">NOAA MADIS source</a> · <a class="textlink" href="https://madis.ncep.noaa.gov/sfc_mesonet_variable_list.shtml" target="_blank" rel="noopener">Temperature definitions</a></details>';
 }
 function renderPavementEvidence(){
  const el=tsq('#pavementEvidence');if(!el)return;
- const data=geoMap.pavement,rows=data?.points||[],failed=geoMap.pavementFailed,recent=r=>!failed&&mapFresh(data?.retrievedAt,30)&&mapFresh(r.observedAt,30)&&!r.stale;
- const valid=rows.filter(r=>recent(r)&&!r.unavailable&&r.conditions?.length);
+ const data=geoMap.pavement,rows=Array.isArray(data?.points)?data.points.filter(Boolean):[],failed=geoMap.pavementFailed,blocked=pavementPresentationBlocked(),connected=stormTripConnectionReady(),recent=r=>pavementObservationCurrent(data,r,blocked);
+ const valid=rows.filter(r=>pavementSurfaceCurrent(data,r,blocked));
  const inventory=data?.directInventory;
  const access=data?.directSourceAccess,accessNotice=!failed&&[401,403,429,451].includes(access?.httpStatus)&&Number.isFinite(Date.parse(access?.retryAt))?'<p class="notice">Caltrans source access paused (HTTP '+esc(access.httpStatus)+'). No direct follow-up requests before '+esc(dateTime(access.retryAt))+'. Unobserved pavement remains unknown.</p>':!failed&&data?.pauseStorage?.direct==='unverified'?'<p class="notice">Caltrans provider pause state could not be verified; direct reads were deferred. Unobserved pavement remains unknown.</p>':'';
  const listing=inventory&&!failed?'<p class="more">Direct Caltrans listings (in-service corridor records): '+esc(inventory.listed)+' distinct stations returned; '+esc(inventory.expectedListed)+' of '+esc(inventory.expected)+' baseline stations listed'+(inventory.expected>inventory.expectedListed?' · '+esc(inventory.expected-inventory.expectedListed)+' baseline station'+(inventory.expected-inventory.expectedListed===1?'':'s')+' not returned':'')+(inventory.unavailableDistricts?.length?' · Source unavailable in district '+esc(inventory.unavailableDistricts.join(', ')):'')+(inventory.unavailableDistricts?.length?'. Inventory incomplete; an unread district cannot establish which stations are absent. Other stations may be absent from a readable listing or reported out of service.':'. Stations not counted here may be absent from the listings or reported out of service.')+' This does not establish that a station has been removed.</p>':'';
- const text=r=>[r.conditions?.join(' / '),r.surfaceF?.length?r.surfaceF.join(' / ')+'°F surface':''].filter(Boolean).join(' · ');
- const saved=rows.filter(r=>r.previous?.conditions?.length&&!r.previous.stale&&!r.previous.unavailable&&mapFresh(r.previous.observedAt,1440)).sort((a,b)=>Date.parse(b.previous.observedAt)-Date.parse(a.previous.observedAt))[0];
+ const text=r=>[(Array.isArray(r.conditions)?r.conditions.filter(x=>typeof x==='string'&&x.trim()):[]).join(' / '),Array.isArray(r.surfaceF)&&r.surfaceF.some(Number.isFinite)?r.surfaceF.filter(Number.isFinite).join(' / ')+'°F surface':''].filter(Boolean).join(' · ');
+ const saved=rows.filter(r=>r.previous?.conditions?.length&&!r.previous.stale&&!r.previous.unavailable&&roadClockCurrent(r.previous.observedAt,1440)).sort((a,b)=>Date.parse(b.previous.observedAt)-Date.parse(a.previous.observedAt))[0];
  const earlier=saved&&!valid.length&&!failed?'<p class="pavement-historical"><strong>Last saved surface reading · historical only</strong><br>'+esc([saved.name,text(saved.previous),dateTime(saved.previous.observedAt)].join(' · '))+'<br>Current surface unknown.</p>':'';
- const receipt=geoMap.pavementPending?'<p class="more" role="status">Checking pavement sources…</p>':failed?'<p class="notice" role="status">Latest pavement check failed. Previous observations are dated context only; current surface conditions are unknown.</p>':data?.retrievedAt?'<p class="more">Checked '+esc(dateTime(data.retrievedAt))+'.</p>':'';
+ const receipt=!connected?'<p class="notice" role="status">Offline or reconnecting. Current pavement conditions are unverified; previous observations are dated context only.</p>':geoMap.pavementPending?'<p class="more" role="status">Checking pavement sources…</p>':failed?'<p class="notice" role="status">Latest pavement check failed. Previous observations are dated context only; current surface conditions are unknown.</p>':data?.retrievedAt?'<p class="more">Checked '+esc(dateTime(data.retrievedAt))+'.</p>':'';
 
  const unknown=rows.filter(r=>!valid.includes(r));
  const row=r=>{
   const usable=valid.includes(r);
   const h=r.hardwareState,conflict=h?.reason==='source disagreement'&&h.priorSurface&&h.conflictingSurface?'<details><summary>Conflicting reports at the same observation time</summary><p>Both readings are disputed; neither establishes current surface conditions.</p><p>'+esc(text(h.priorSurface)||'Unavailable')+'</p><p>'+esc(text(h.conflictingSurface)||'Unavailable')+'</p></details>':'';
-  const condition=usable?text(r):'Surface unknown · '+(failed?'refresh failed':r.reason==='superseded observation'?'source returned an older reading':r.reason==='future source time'?'source timestamp is in the future':r.serviceState?(r.serviceState==='conflict'?'conflicting station service status':r.reason||'station service unverified')+(!recent(r)&&r.observedAt?' · older report':''):!recent(r)&&r.observedAt?'expired':r.reason||'unavailable');
-  const roadside=[recent(r)&&r.airF!=null?'Air '+r.airF+'°F':'',recent(r)?r.precipitation:''].filter(Boolean).join(' · ');
+  const condition=usable?text(r):'Surface unknown · '+(!connected?'offline or reconnecting':geoMap.pavementPending?'source check in progress':failed?'refresh failed':geoMap.pavementNeedsRefresh?'refresh required':r.reason==='superseded observation'?'source returned an older reading':r.reason==='future source time'||Date.parse(r.observedAt)>Date.now()?'source timestamp is in the future':Date.parse(r.observedAt)>Date.parse(data.retrievedAt)?'source timestamp is after collection':r.serviceState?(r.serviceState==='conflict'?'conflicting station service status':r.reason||'station service unverified')+(!recent(r)&&r.observedAt?' · older report':''):r.observedAt&&Date.parse(r.observedAt)<Date.now()-1800000?'expired':!recent(r)&&r.observedAt?'receipt or observation unverified':r.reason||'unavailable');
+  const roadside=[recent(r)&&Number.isFinite(r.airF)?'Air '+r.airF+'°F':'',recent(r)?r.precipitation:''].filter(Boolean).join(' · ');
   return '<article class="pavement-station '+(usable?'pavement-current':'pavement-unverified')+'" data-refresh-anchor="station-'+esc(r.key||r.id||r.name)+'"><h4>'+esc(r.name)+'</h4><p>'+esc([r.direction?'Reported direction: '+r.direction:'Direction not separately reported',condition].join(' · '))+'</p>'+(roadside?'<small>Roadside weather · '+esc(roadside)+'</small>':'')+'<small>Observation '+esc(r.observedAt?dateTime(r.observedAt):'time not reported')+'</small>'+(r.hardwareState?.status==='fault'?'<small>'+esc('Last known Caltrans hardware fault or disagreement · '+dateTime(r.hardwareState.observedAt)+' · no newer verified recovery')+'</small>':'')+conflict+(r.previous?'<small>'+esc('Last saved measurement · historical only · '+text(r.previous)+' · '+dateTime(r.previous.observedAt))+'</small>':'')+'</article>';
  };
  const coverage=rows.length?'<div class="pavement-coverage"><div><strong>'+valid.length+' / '+rows.length+'</strong><span>Stations with current usable pavement readings</span></div><div class="pavement-unknown"><strong>'+unknown.length+' / '+rows.length+'</strong><span>Stations with unknown surface conditions</span></div></div><p>'+valid.length+' of '+rows.length+' known or listed stations report usable pavement conditions. Coverage includes a baseline Sierra station inventory; missing stations have unknown surface conditions. Air temperature alone cannot confirm ice. Each surface observation applies only to the reported sensor location and direction; it does not establish conditions in the opposite direction or across an entire pass.</p>':'<p>'+(!data&&geoMap.pavementPending?'Waiting for station observations.':'No verified pavement observations available.')+'</p>';
@@ -2951,11 +2996,11 @@ function renderPavementEvidence(){
  const unverified=rows.length?'<details id="pavementSurfaceReadings"><summary>Surface and roadside readings · '+unknown.length+' stations with unverified surface conditions</summary>'+(unknown.length?'<div class="pavement-station-grid">'+unknown.map(row).join('')+'</div>':'<p>All listed stations supplied usable readings for this check. Coverage remains location-specific.</p>')+'</details>':'';
  const metadata=listing?'<details id="pavementInventoryDetails"><summary>Station inventory and source coverage</summary>'+listing+'</details>':'';
  wxSet('pavementEvidence','<h2>Caltrans pavement sensors</h2>'+receipt+accessNotice+coverage+current+earlier+unverified+metadata+
- (data?.hardwareHistoryAvailable===false?'<p class="more">Hardware history unavailable; alternate measurements without current direct hardware evidence are withheld.</p>':'')+madisPavementMarkup(data,failed)+mirrorMarkup(data,failed)+pavementArchive(data));
+ (data?.hardwareHistoryAvailable===false?'<p class="more">Hardware history unavailable; alternate measurements without current direct hardware evidence are withheld.</p>':'')+madisPavementMarkup(data,blocked)+mirrorMarkup(data,blocked)+pavementArchive(data));
 }
 
 function renderNevadaGroups(data,root,failed=false){
- const disconnected=!stormTripConnectionReady(),stale=disconnected||failed||!mapFresh(data?.retrievedAt,30);
+ const disconnected=!stormTripConnectionReady(),stale=disconnected||failed||!roadClockCurrent(data?.retrievedAt,30);
  const notice=disconnected?'<p class="notice">Last known Nevada 511 reports · Current conditions are unverified while offline or reconnecting.</p>':failed?'<p class="notice">Refresh failed. The following reports are older. Current conditions are unknown.</p>':stale?'<p class="notice">The Nevada 511 list was not recently verified. Current conditions are unknown.</p>':'';
  const shown=[...(data?.groups||[]).filter(g=>validNV(g.route)),data?.approach88||{route:'SR-88',segments:[],unavailable:true}].filter(g=>state.roadFilter==='all'||(state.roadFilter==='saved'?nvWatches.has(g.route):nvForegroundHeadline(g,stale).attention||stale&&/Earlier (?:closure|chain requirement|advisory)/.test(nvBrief(g,stale))));
  const listed=shown.flatMap(g=>nvListedHeadline(g,stale)?.rows||[]);
@@ -3639,10 +3684,10 @@ function networkNotice(message){
 // Current trip claims require a live connection and completion of the reconnect read.
 function stormTripConnectionReady(){return window.navigator?.onLine!==false&&!wasOffline}
 function noteOffline(){
- networkGeneration++;wasOffline=true;
+ networkGeneration++;wasOffline=true;geoMap.pavementNeedsRefresh=true;
  networkNotice('Offline. Treat displayed conditions as last known.'+(state.lastRefresh?' Last road check '+dateTime(state.lastRefresh)+'.':'')+' Check again before traveling.');
  if(state.view==='plan')renderPlanWorkspace();
- stormTripInvalidateOffline();renderRoads();renderChpPanels(state.chp);renderGeoMap();drawLaneClosures();
+ stormTripInvalidateOffline();renderRoads();renderChpPanels(state.chp);renderPavementEvidence();renderGeoMap();if(state.view==='sources')renderSourceFreshness();drawLaneClosures();
  if(tsq('#returnPasses')?.open)drawPassComparison();
  renderWeather();if(geoMap.focus)renderLocalFocus();if(state.view==='weather')drawDecisionViews();
 }
@@ -3652,7 +3697,7 @@ async function recoverConnection(){
  const version=++networkGeneration;
  networkNotice('Reconnected. Checking for newer road and mountain reports…');
  try{
-  if(publicRefreshPromise||roadLoadPromise||wxState.pending)await Promise.allSettled([publicRefreshPromise,roadLoadPromise,wxState.pending].filter(Boolean));
+  if(publicRefreshPromise||roadLoadPromise||wxState.pending||geoMap.pending)await Promise.allSettled([publicRefreshPromise,roadLoadPromise,wxState.pending,geoMap.pending].filter(Boolean));
   if(version!==networkGeneration)return;
   await refreshPublicFeeds();
   if(version!==networkGeneration)return;
@@ -3664,7 +3709,7 @@ async function recoverConnection(){
   if(version!==networkGeneration||window.navigator?.onLine===false)return;
   wasOffline=false;
   stormTripOutput('Connection restored. Compare departures again using the latest available forecasts.');
-  renderRoads();renderChpPanels(state.chp);renderGeoMap();drawLaneClosures();renderWeather();if(state.view==='weather')drawDecisionViews();
+  renderRoads();renderChpPanels(state.chp);renderPavementEvidence();renderGeoMap();if(state.view==='sources')renderSourceFreshness();drawLaneClosures();renderWeather();if(state.view==='weather')drawDecisionViews();
   if(tsq('#returnPasses')?.open)drawPassComparison();
   const stale=!state.roads?.length||state.roads.some(r=>r.failedRefresh||r.stale||!mapFresh(r.fetchedAt,10)||r.status==='unavailable');
   networkNotice(stale?'Reconnected. Some road reports remain unverified. Check source times.':'');
@@ -7525,7 +7570,7 @@ atmosphere.motion.addEventListener?.('change',syncAtmosphere);
 
 // Each map marker corresponds to a source observation at supplied coordinates.
 const geoSupported=typeof tsq('#snowGeoMap')?.getScreenCTM==='function';
-const geoMap={pavement:null,pavementFailed:false,pavementPending:false,pending:null,records:[],showRoads:true,showMountains:true,showTraffic:false,snowDays:0,pastDays:0,forecast:null,forecastPending:null,focus:null,locRequest:0,focusTab:"mountains"};
+const geoMap={pavement:null,pavementFailed:false,pavementPending:false,pavementNeedsRefresh:false,pavementRequestToken:0,pending:null,records:[],showRoads:true,showMountains:true,showTraffic:false,snowDays:0,pastDays:0,forecast:null,forecastPending:null,focus:null,locRequest:0,focusTab:"mountains"};
 const GEO_BOUNDS={west:-121.1,east:-119.63,south:38.339852941176474,north:39.68014705882353};
 function geoXY(lat,lon){if(!Number.isFinite(lat)||!Number.isFinite(lon)||lon<GEO_BOUNDS.west||lon>GEO_BOUNDS.east||lat<GEO_BOUNDS.south||lat>GEO_BOUNDS.north)return null;return {x:(lon-GEO_BOUNDS.west)*680/(GEO_BOUNDS.east-GEO_BOUNDS.west),y:(GEO_BOUNDS.north-lat)*620/(GEO_BOUNDS.north-GEO_BOUNDS.south)}}
 function mapFreshTimestamp(o){
@@ -8030,8 +8075,8 @@ function buildGeoRecords(){
   const closure=code==='RC',held=code==='HT',vehicleOnly=Object.hasOwn(truckControlLabels,code);
   records.push({kind:'chains',name:p.route+' · '+p.name,label:(fresh?'':'Current status unknown · last listed: ')+(closure?'Road closed at this point':held?'Traffic held at this point':truckControlLabels[code]||code||'Unknown code')+' · '+(p.direction||'Direction not specified'),extra:p.description,known:fresh,code,closure,held,vehicleOnly,at,source:'https://quickmap.dot.ca.gov/',lat:p.lat,lon:p.lon,color:fresh?(closure?'#b84135':held?'#bf4e32':'#ad6a16'):'#586b70'});
  }
- for(const p of geoMap.pavement?.points||[]){
-  const fresh=stormTripConnectionReady()&&!geoMap.pavementFailed&&mapFresh(geoMap.pavement?.retrievedAt,30)&&!p.stale&&mapFresh(p.observedAt,30),conditions=fresh&&!p.unavailable?p.conditions||[]:[],precip=fresh?p.precipitation:null;
+ for(const p of (Array.isArray(geoMap.pavement?.points)?geoMap.pavement.points:[]).filter(Boolean)){
+  const fresh=pavementObservationCurrent(geoMap.pavement,p,pavementPresentationBlocked()),conditions=pavementSurfaceCurrent(geoMap.pavement,p,pavementPresentationBlocked())?p.conditions:[],precip=fresh?p.precipitation:null;
   const winter=conditions.some(x=>/ice|snow|frost/i.test(x)),weatherSnow=precip&&/snow|frozen/i.test(precip);
   records.push({kind:'pavement',name:p.name,label:conditions.length?conditions.join(' / '):'Pavement sensor unavailable',extra:precip?'Roadside weather: '+precip+' (not pavement coverage)':null,known:!!conditions.length,weatherSnow,surfaceSnow:conditions.some(x=>/snow warning|frost/i.test(x)),surfaceIce:conditions.some(x=>/ice warning/i.test(x)),at:p.observedAt,source:'https://cwwp2.dot.ca.gov/roadway-weather-information-systems.html',lat:p.lat,lon:p.lon,color:winter?'#375aa3':weatherSnow?'#116b91':conditions.length?'#496c75':'#586b70'});
  }
@@ -8041,7 +8086,7 @@ function buildGeoRecords(){
   records.push({kind:'traffic',name:(info[i.road]?.label||i.road)+' · '+chpPlaceLabel(i.location),label:chpTypeLabel(i.type)+' · '+chpDirectionLabel(i.direction),extra:i.detail?.summary,known:true,at:i.reportedAt,source:/^[A-Za-z0-9]{1,24}$/.test(i.id)?'https://m.chp.ca.gov/incident.aspx?id='+i.id:'https://m.chp.ca.gov/',lat:i.point.lat,lon:i.point.lon,color:'#8a3b75'});
  }
  const nv=supplementalState.nevada;
- if(stormTripConnectionReady()&&!nv?.failed&&mapFresh(nv?.data?.retrievedAt,30))for(const g of [...(nv.data.groups||[]),nv.data.approach88].filter(Boolean))for(const i of nvActiveEvents(g,false)){
+ if(roadReceiptCurrent(nv?.data,15,nv?.failed))for(const g of [...(nv.data.groups||[]),nv.data.approach88].filter(Boolean))for(const i of nvActiveEvents(g,false)){
   if(!geoXY(i.lat,i.lon))continue;
   records.push({kind:'traffic',name:nvDisplay(g.route)+' · '+i.location,label:(i.vehicleScopeConflict?'Conflicting closure notice':i.type)+' · '+i.direction,extra:nvEventText(i)+(i.pointSource==='Nevada 511 public map marker'?' · Public map marker checked '+dateTime(i.pointRetrievedAt)+'; not closure extent':''),known:!i.laneConflict,at:i.observedAt,source:i.source,nvRoute:g.route,nvIncidentId:i.id,lat:i.lat,lon:i.lon,color:i.fullClosure?'#b84135':'#8a3b75'});
  }
@@ -8108,7 +8153,7 @@ function layoutGeoSnow(points,roads,box,scale=1){
 }
 function nvTrafficMapSummary(nv){
  const groups=[...(nv?.data?.groups||[]),nv?.data?.approach88].filter(Boolean);
- if(!groups.length||nv.failed||!mapFresh(nv.data.retrievedAt,15)||nv.data.coverage?.incidents?.unavailable||groups.some(g=>!mapFresh(g.incidentsAt,15)||!Array.isArray(g.incidents)))return 'Traffic list unavailable or stale';
+ if(!groups.length||!roadReceiptCurrent(nv.data,15,nv.failed)||nv.data.coverage?.incidents?.unavailable||groups.some(g=>!roadClockCurrent(g.incidentsAt,15)||!Array.isArray(g.incidents)))return 'Traffic list unavailable or stale';
  const events=groups.flatMap(g=>nvActiveEvents(g,false));
  const unverified=groups.reduce((n,g)=>n+nvIncidentCoverage(g,false).unverified,0);
  const plans=groups.flatMap(g=>nvPlannedEvents(g,false)).length;
@@ -8191,23 +8236,26 @@ async function loadMapSnowfall(force=false){if(geoMap.forecastPending)return geo
  renderGeoMap();try{await geoMap.forecastPending}finally{geoMap.forecastPending=null;renderGeoMap();if(typeof drawDecisionViews==='function')drawDecisionViews();if(typeof renderOutlook==='function')renderOutlook(supplementalState.forecast?.data,supplementalState.forecast?.failed)}
 }
 async function refreshPavement(request=fetch,force=false){
- geoMap.pavementPending=true;renderPavementEvidence();
+ const generation=networkGeneration,token=++geoMap.pavementRequestToken;
+ geoMap.pavementPending=true;renderPavementEvidence();renderGeoMap();if(state.view==='sources')renderSourceFreshness();
  try{
   // Each direct publisher phase and archive retry is bounded. Explicit
   // refresh bypasses the app cache, not a publisher's denial cooldown.
   const res=await request('/api/pavement',{signal:AbortSignal.timeout(25000),...(force?{cache:'no-store',headers:{'Cache-Control':'no-cache'}}:{})});
   if(!res.ok)throw Error();
   const data=await res.json();
-  if(!Array.isArray(data.points)||!Array.isArray(data.districts)||!Number.isFinite(Date.parse(data.retrievedAt)))throw Error();
-  geoMap.pavement=data;geoMap.pavementFailed=false;
- }catch{geoMap.pavementFailed=true}
+  if(!Array.isArray(data.points)||!Array.isArray(data.districts)||!roadClockCurrent(data.retrievedAt,30))throw Error();
+  if(token!==geoMap.pavementRequestToken||generation!==networkGeneration||window.navigator?.onLine===false)return;
+  geoMap.pavement=data;geoMap.pavementFailed=false;geoMap.pavementNeedsRefresh=false;
+ }catch{if(token===geoMap.pavementRequestToken&&generation===networkGeneration)geoMap.pavementFailed=true}
  finally{
-  geoMap.pavementPending=false;renderPavementEvidence();renderGeoMap();if(state.view==='sources')renderSourceFreshness();
+  if(token===geoMap.pavementRequestToken){geoMap.pavementPending=false;renderPavementEvidence();renderGeoMap();if(state.view==='sources')renderSourceFreshness();}
  }
  const snapshot=geoMap.pavement;
- if(!geoMap.pavementFailed&&snapshot&&!window.tahoePublicCopy){
-  if(!snapshot.backup?.rows?.length)recoverStationArchive(snapshot).then(()=>{if(geoMap.pavement===snapshot&&snapshot.backup?.browser)renderPavementEvidence()});
-  if(snapshot.currentMirror?.unavailable!==false)recoverCurrentMirror(snapshot).then(()=>{if(geoMap.pavement===snapshot&&snapshot.currentMirror?.browser)renderPavementEvidence()});
+ if(token===geoMap.pavementRequestToken&&generation===networkGeneration&&stormTripConnectionReady()&&!pavementPresentationBlocked()&&snapshot&&!window.tahoePublicCopy){
+  // Serialize browser fallback reads: a denial from one IEM endpoint must
+  // prevent starting the other endpoint in this snapshot.
+  (async()=>{if(!snapshot.backup?.rows?.length)await recoverStationArchive(snapshot);if(generation!==networkGeneration||token!==geoMap.pavementRequestToken||geoMap.pavement!==snapshot)return;if(snapshot.currentMirror?.unavailable!==false)await recoverCurrentMirror(snapshot);if(generation===networkGeneration&&geoMap.pavement===snapshot)renderPavementEvidence()})().catch(()=>{});
  }
 }
 async function refreshGeoMap(force=false){if(!geoSupported)return;
@@ -12182,5 +12230,5 @@ document.addEventListener('click',e=>{
 
 }
 bindGeoMap();syncAtmosphere();refreshAtmosphere();
-render();clock();window.addEventListener('pageshow',refreshWeatherOnResume);window.addEventListener('online',refreshWeatherOnResume);document.addEventListener('visibilitychange',refreshWeatherOnResume);bindStormViews();bindAppBuildUpdate();if(window.navigator?.onLine===false)noteOffline();setupMountainWatchUI();radarControls();bindAppLocation();navigate(location.hash.slice(1)||'overview');refresh();loadWeather();loadCameras();loadPersonalSubscription();setInterval(()=>{if(document.hidden)return;refresh();loadWeather();if(typeof refreshAtmosphere==='function')refreshAtmosphere();if(state.view==='mountains'){loadSnowReports(true);loadSupplemental('stations');loadSupplemental('forecast');loadStormBrief()}if(state.view==='overview'){loadLatestSignal();loadSupplemental('forecast');loadStormBrief()}if(state.view==='weather'||state.view==='plan')refreshDecisionData(true);if(state.view==='roads'){renderLocalPlows();loadLocalPlows(true)}if(state.view==='roads'&&tsq('#laneClosureMountain')?.open||state.view==='plan'&&tsq('#laneClosureReturn')?.open)loadLaneClosures();if(state.view==='overview'||state.view==='sources'||geoMap.focus){if(typeof refreshGeoMap==='function')refreshGeoMap(true)}expireDeviceFocus();if(['roads','overview','plan','mountains','lifts'].includes(state.view)){loadSupplemental('chains',true);loadSupplemental('nevada',true)}if(state.view==='lifts')loadSupplemental('forecast');renderHistory();clock()},300000);setInterval(()=>{if(document.hidden)return;loadMonitor();loadResorts();if(['lifts','mountains','overview','weather','plan','sources'].includes(state.view)){loadLiftTerrain();loadOperationsNews()}pollExtraWatches();if(state.view==='cameras'){if(tsq('#nevadaCameraPanel')?.hidden===false)nvCameraTick();else loadCameras()}if(state.view==='plan'&&tsq('#returnPasses')?.open)loadPassComparison();maybeReloadPersonalSubscription();clock()},60000);window.addEventListener('hashchange',()=>navigate(location.hash.slice(1)));document.addEventListener('visibilitychange',()=>{if(!document.hidden){if(['overview','roads','lifts','mountains','plan'].includes(state.view)){loadSupplemental('chains');loadSupplemental('nevada')}if(['overview','lifts','mountains','weather','plan'].includes(state.view))loadLiftTerrainIfNeeded();if(state.view==='weather'||state.view==='plan')refreshDecisionData();if(state.view==='roads'){renderLocalPlows();loadLocalPlows()}if(state.view==='overview'||state.view==='mountains'){loadStormBrief();loadSnowReports();loadSupplemental('forecast');if(state.view==='overview')loadLatestSignal()}if(state.view==='lifts')loadSupplemental('forecast');pollExtraWatches();if(state.view==='cameras'){if(tsq('#nevadaCameraPanel')?.hidden===false)nvCameraTick();else loadCameras()}if(state.view==='plan')loadPassComparison();if(state.view==='history'||state.view==='alerts')loadMonitor()}});
+render();clock();window.addEventListener('pageshow',refreshWeatherOnResume);window.addEventListener('online',refreshWeatherOnResume);document.addEventListener('visibilitychange',refreshWeatherOnResume);bindStormViews();bindAppBuildUpdate();if(window.navigator?.onLine===false)noteOffline();setupMountainWatchUI();radarControls();bindAppLocation();navigate(location.hash.slice(1)||'overview');refresh();loadWeather();loadCameras();loadPersonalSubscription();setInterval(()=>{if(document.hidden)return;refresh();loadWeather();if(typeof refreshAtmosphere==='function')refreshAtmosphere();if(state.view==='mountains'){loadSnowReports(true);loadSupplemental('stations');loadSupplemental('forecast');loadStormBrief()}if(state.view==='overview'){loadLatestSignal();loadSupplemental('forecast');loadStormBrief()}if(state.view==='weather'||state.view==='plan')refreshDecisionData(true);if(state.view==='roads'){renderLocalPlows();loadLocalPlows(true)}if(state.view==='roads'&&tsq('#laneClosureMountain')?.open||state.view==='plan'&&tsq('#laneClosureReturn')?.open)loadLaneClosures();if(state.view==='overview'||state.view==='sources'||geoMap.focus){if(typeof refreshGeoMap==='function')refreshGeoMap(true)}expireDeviceFocus();if(['roads','overview','plan','mountains','lifts'].includes(state.view)){loadSupplemental('chains',true);loadSupplemental('nevada',true)}if(state.view==='lifts')loadSupplemental('forecast');renderHistory();clock()},300000);setInterval(()=>{if(document.hidden)return;loadMonitor();loadResorts();if(['lifts','mountains','overview','weather','plan','sources'].includes(state.view)){loadLiftTerrain();loadOperationsNews()}pollExtraWatches();if(state.view==='cameras'){if(tsq('#nevadaCameraPanel')?.hidden===false)nvCameraTick();else loadCameras()}if(state.view==='plan'&&tsq('#returnPasses')?.open)loadPassComparison();maybeReloadPersonalSubscription();renderPavementEvidence();if(state.view==='sources')renderSourceFreshness();if(geoMap.pavement)renderGeoMap();clock()},60000);window.addEventListener('hashchange',()=>navigate(location.hash.slice(1)));document.addEventListener('visibilitychange',()=>{if(!document.hidden){renderPavementEvidence();if(state.view==='sources')renderSourceFreshness();if(geoMap.pavement)renderGeoMap();if(['overview','roads','lifts','mountains','plan'].includes(state.view)){loadSupplemental('chains');loadSupplemental('nevada')}if(['overview','lifts','mountains','weather','plan'].includes(state.view))loadLiftTerrainIfNeeded();if(state.view==='weather'||state.view==='plan')refreshDecisionData();if(state.view==='roads'){renderLocalPlows();loadLocalPlows()}if(state.view==='overview'||state.view==='mountains'){loadStormBrief();loadSnowReports();loadSupplemental('forecast');if(state.view==='overview')loadLatestSignal()}if(state.view==='lifts')loadSupplemental('forecast');pollExtraWatches();if(state.view==='cameras'){if(tsq('#nevadaCameraPanel')?.hidden===false)nvCameraTick();else loadCameras()}if(state.view==='plan')loadPassComparison();if(state.view==='history'||state.view==='alerts')loadMonitor()}});
 </script></body></html>

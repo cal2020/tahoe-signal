@@ -491,7 +491,7 @@ export function parsePavement(body,now=Date.now(),includeInactive=false){
    if(candidates.length===1)at=candidates[0];
    else if(candidates.includes(epoch))at=epoch;
   }
-  const fresh=Number.isFinite(at)&&now-at<=30*60000&&at<=now+60000;
+  const fresh=Number.isFinite(at)&&now-at<=30*60000&&at<=now;
   // Preserve explicit service inventory without interpreting a probe value
   // or air reading from an inactive or unverified instrument.
   if(String(r.inService)!=='true')return {id:r.index,route:loc.route,name:loc.locationName,lat:Number(loc.latitude),lon:Number(loc.longitude),observedAt:Number.isFinite(at)?new Date(at).toISOString():null,conditions:[],precipitation:null,stale:!fresh,unavailable:true,serviceState:String(r.inService)==='false'?'out-of-service':'unverified'};

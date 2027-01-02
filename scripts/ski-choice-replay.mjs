@@ -80,9 +80,27 @@ export function referenceSkiChoice(capture){
 }
 const keys=['key','id','distinctCells','elevationComplete','complete','eligible','dayGust','nightGust','gust','thaw','snow'];
 const label=r=>r?new Intl.DateTimeFormat('en-US',{weekday:'short',month:'short',day:'numeric',timeZone:'UTC'}).format(new Date(r.key+'T12:00Z'))+' · '+areas[r.id]:'Not enough qualifying evidence';
-const scope='Isolated fresh-session replay of exact served HTML and captured independently matched forecast fields, using app-reported warning/history evidence. Public HTML must match trusted compiled bytes apart from the response nonce; downloaded code is never executed. No prior monitor/device conflict storage, independent warning completeness, browser layout/device verification, measured snow, terrain exposure, safe access, or physical ski outcome claimed.';
+const scope='Isolated fresh-session replay of exact served HTML and captured independently matched forecast fields, using app-reported warning/history evidence. The application document must match trusted compiled bytes apart from the response nonce; a separately identified, terminal Cloudflare challenge script may be present but is not verified or executed. Downloaded code is never executed. No prior monitor/device conflict storage, independent warning completeness, browser layout/device verification, measured snow, terrain exposure, safe access, or physical ski outcome claimed.';
 export async function readChoiceBuild(fetcher,origin){
  try{const r=await fetcher(origin+'/api/version',{cache:'no-store',headers:{'Cache-Control':'no-cache'},signal:AbortSignal.timeout(15000)});const v=r.ok?(await r.json()).build:null;return /^[a-f0-9]{12}$/.test(v||'')?v:null}catch{return null}
+}
+// Cloudflare can append its own challenge loader immediately before the
+// closing body. Compare all application bytes exactly; report the presence
+// of that unverified wrapper separately. Never execute its contents or
+// replace unexpected bytes inside the application document.
+export function compareChoiceDocument(trusted,served){
+ if(typeof trusted!=='string'||typeof served!=='string')return null;
+ const normalize=x=>x.replace(/(<script nonce=")[A-Za-z0-9_-]+(")/g,'$1__NONCE__$2');
+ const a=normalize(trusted),b=normalize(served);
+ if(a===b)return 'byte-match-except-script-nonce';
+ const tail='</body></html>\n';
+ if(!a.endsWith(tail)||!b.endsWith(tail))return null;
+ const prefix=a.slice(0,-tail.length);
+ if(!b.startsWith(prefix))return null;
+ const addition=b.slice(prefix.length,-tail.length);
+ const wrapper=addition.match(/^<script nonce="__NONCE__">([\s\S]+)<\/script>$/);
+ if(!wrapper||addition.length>4096||/<\/?script\b/i.test(wrapper[1])||!wrapper[1].startsWith('(function(){function c(){var b=a.contentDocument')||!wrapper[1].includes('/cdn-cgi/challenge-platform/')||!wrapper[1].includes('__CF$cv$params'))return null;
+ return 'application-byte-match-hosting-wrapper-unverified';
 }
 export async function checkCapturedSkiChoice({capture,fetcher,origin,buildBefore,localCandidate=false,trustedPage=null}){
  const result={status:'ski-choice-replay-incomplete',scope,buildBefore:buildBefore||null,buildAfter:null,pageBuild:null,checkedAt:capture&&Number.isFinite(capture.checkedAt)?stamp(capture.checkedAt):null,matchedRows:0,totalRows:42,matchedDateViews:0,totalDateViews:7,expectedEligible:null,actualEligible:null,primary:null,backup:null,issues:[]};
@@ -97,13 +115,13 @@ export async function checkCapturedSkiChoice({capture,fetcher,origin,buildBefore
   if(pageBuild!==buildBefore)throw Error('Page build differs from before-replay API build');
   // Never evaluate remote HTML in the Node test harness. The public response
   // must match a trusted locally built page byte-for-byte, except the nonce.
-  const normalize=x=>x.replace(/(<script nonce=")[A-Za-z0-9_-]+(")/g,'$1__NONCE__$2');
   let replayHtml;
   if(localCandidate&&new URL(origin).hostname.endsWith('.invalid')){replayHtml=html;result.documentAgreement='local-worker'}
   else{
    const trusted=typeof trustedPage==='function'?await trustedPage():null;
-   if(typeof trusted!=='string'||normalize(trusted)!==normalize(html))throw Error('Public document does not match the trusted compiled build');
-   replayHtml=trusted;result.documentAgreement='byte-match-except-script-nonce';
+   const agreement=compareChoiceDocument(trusted,html);
+   if(!agreement)throw Error('Public document does not match the trusted compiled build');
+   replayHtml=trusted;result.documentAgreement=agreement;
   }
   const p=page({htmlDocument:replayHtml,now:stamp(capture.checkedAt),initialHidden:true});
   await p.settle();
