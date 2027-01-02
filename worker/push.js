@@ -1,3 +1,4 @@
+import {operationWatchStatus} from './operation-watch-status.js';
 import {publishedSnowValue} from './snow.js';
 import {verifiedMountainForecastReceipt} from './local-weather.js';
 import {kirkwoodRelayLiftConflicts} from './relay-lifts.js';
@@ -137,8 +138,8 @@ function operationWatchRows(w,r,disputed=new Set()){
  for(const x of rows){const n=x.name.toLowerCase().replace(/\s+/g,' ');names.set(n,(names.get(n)||0)+1);ids.set(x.id,(ids.get(x.id)||0)+1)}
  const out={__issue:new Date(Date.parse(r.issuedAt)).toISOString(),__ids:Object.create(null)};
  for(const {row:l,name,id} of rows){
-  if(!id||name.startsWith('__')||name==='constructor'||name==='prototype'||names.get(name.toLowerCase().replace(/\s+/g,' '))!==1||ids.get(id)!==1||(w.point&&String(l.id??l.name)!==w.point)||!l.status||l.status==='Unknown'||l.sourceConflict||l.relayLiftConflict||l.facebookClosure||w.kind==='lifts'&&disputed.has(id))continue;
-  out.__ids[name]=id;out[name]=l.status+(w.kind==='lifts'&&(l.openTime||l.closeTime)?' ('+(l.openTime||'?')+'–'+(l.closeTime||'?')+')':'');
+  if(!id||name.startsWith('__')||name==='constructor'||name==='prototype'||names.get(name.toLowerCase().replace(/\s+/g,' '))!==1||ids.get(id)!==1||(w.point&&String(l.id??l.name)!==w.point)||!operationWatchStatus(l)||w.kind==='lifts'&&disputed.has(id))continue;
+  out.__ids[name]=id;out[name]=operationWatchStatus(l)+(w.kind==='lifts'&&(l.openTime||l.closeTime)?' ('+(l.openTime||'?')+'–'+(l.closeTime||'?')+')':'');
  }
  return Object.keys(out.__ids).length?out:null;
 }
@@ -221,7 +222,7 @@ export function pushChange(w,old,next,at=Date.now()){
  if(w.kind==='snow')changes=changes.filter(([k,v])=>{const a=snowPushNumeric(old[k]),b=snowPushNumeric(v);return a&&b&&(Math.abs(a[0]-b[0])>=2||Math.abs(a.at(-1)-b.at(-1))>=2)});
  if(w.kind==='forecast')changes=changes.filter(([k,v])=>{const re=/(-?\d+(?:\.\d+)?)°([FC])/,a=String(old[k]).match(re),b=String(v).match(re),f=m=>m[2]==='C'?+m[1]*9/5+32:+m[1];return String(old[k]).replace(re,'TEMP')!==String(v).replace(re,'TEMP')||a&&b&&Math.abs(f(a)-f(b))>=5});
  if(!changes.length)return null;
- if(w.kind==='lifts')changes.sort((a,b)=>Number(/^(?:Closed|Hold)/i.test(b[1]))-Number(/^(?:Closed|Hold)/i.test(a[1])));
+ if(w.kind==='lifts')changes.sort((a,b)=>Number(/^(?:Closed|Hold|Delayed|Reported avalanche|Reported limited|Open · limited)/i.test(b[1]))-Number(/^(?:Closed|Hold|Delayed|Reported avalanche|Reported limited|Open · limited)/i.test(a[1])));
  const text=changes.slice(0,2).map(([k,v])=>w.kind==='forecast'?'Forecast '+old[k]+' → '+v:k+(w.kind==='lifts'&&w.area==='northstar'&&/^Highlands Gondola$/i.test(k)?' (Village–Ritz transport only, not skiing)':'')+': '+old[k]+' → '+v).join('; ');
  return {body:label+' · '+(w.kind==='terrain'?'Published terrain status (lift access not confirmed) · ':'')+text.slice(0,275)+(changes.length>2?' (+'+(changes.length-2)+' more)':''),url:'/#'+(['lifts','terrain'].includes(w.kind)?'lifts/':'resort/')+w.area+(w.kind==='lifts'?'/event/'+at+'/'+encodeURIComponent(changes[0][0]):'')}
 }

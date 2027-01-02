@@ -1,3 +1,4 @@
+import {operationWatchStatus} from './operation-watch-status.js';
 import {stakeImageReceipt,compareStakeImages} from './camera-receipt.js';
 import {kirkwoodRelayLiftConflicts} from './relay-lifts.js';
 import {hourlyRoadSigns,compareHourlyRoadSigns} from './road-evidence.js';
@@ -524,14 +525,14 @@ function operationHistoryEvidence(current,receipts){
  const rollback=newer?{returnedAt:current.issuedAt,previousIssuedAt:newer.issuedAt,checkedAt:current.observedAt,source:current.source,newerRecordedOperations:newerOperationSummary(newer,prior,current)}:null;
  const same=prior.filter(({r})=>Date.parse(r.issuedAt)===Date.parse(current.issuedAt));
  const conflicts=[];let unidentifiedCountConflict=false;
- const known=value=>!!value&&value!=='Unknown';
  for(const {r} of same){
   const fact=(scope,name,field,from,to,id)=>conflicts.push({scope,name,field,from,to,...(id?{id}:{}),issuedAt:current.issuedAt,previousObservedAt:r.observedAt,observedAt:current.observedAt,source:current.source});
   const compareNamed=(scope,latest,earlier,key)=>{
    const a=keyed(latest,key),b=keyed(earlier,key);if(!a||!b)return;
    for(const [id,entry] of a){
     const old=b.get(id);if(!old||entry.name!==old.name)continue;
-    if(known(entry.status)&&known(old.status)&&entry.status!==old.status)fact(scope,entry.name,'status',old.status,entry.status);
+    const from=operationWatchStatus(old),to=operationWatchStatus(entry);
+    if(from&&to&&from!==to)fact(scope,entry.name,'status',from,to);
     if(scope==='lift'&&entry.status===old.status&&['Scheduled','Hold','Delayed','Weather risk'].includes(entry.status))for(const field of ['openTime','closeTime'])if(old[field]&&entry[field]&&old[field]!==entry[field])fact(scope,entry.name,field,old[field],entry[field]);
    }
   };
@@ -818,9 +819,9 @@ export function compareResortHours(receipt,snow,previous,priorSnow,operationHist
    if(atSameStations(current,prior)&&[...current].every(([key,entry])=>entry.name===prior.get(key).name)){
     const fact=(entry,from,to,field)=>({name:entry.name,from,to,field,kind:sameIssue?'disputed':'reported-change',issuedAt:l.issuedAt,previousIssuedAt:p.issuedAt,source:l.source});
     for(const [key,entry] of current){
-     const old=prior.get(key),from=old.status,to=entry.status;
-     if(!from||!to||from==='Unknown'||to==='Unknown')continue;
-     const important=[from,to].some(status=>/open|hold|delay|risk|scheduled|closed for day/i.test(status));
+     const old=prior.get(key),from=operationWatchStatus(old),to=operationWatchStatus(entry);
+     if(!from||!to)continue;
+     const important=[from,to].some(status=>/open|hold|delay|risk|scheduled|closed for day|avalanche mitigation/i.test(status));
      if(from!==to&&important&&(sameIssue||!priorCompare?.liftDisputed))liftChanges.push(fact(entry,from,to,'status'));
      if(from===to&&['Scheduled','Hold','Delayed','Weather risk'].includes(to))for(const field of ['openTime','closeTime']){
       if(old[field]&&entry[field]&&old[field]!==entry[field]&&(sameIssue||!priorCompare?.liftDisputed))liftChanges.push(fact(entry,old[field],entry[field],field));
@@ -833,8 +834,8 @@ export function compareResortHours(receipt,snow,previous,priorSnow,operationHist
    // a ski trail denominator. Never turn a zone opening into a trail count.
    const currentZones=keyed(l.zones,z=>z.name),priorZones=keyed(p.zones,z=>z.name);
    if(atSameStations(currentZones,priorZones))for(const [name,z] of currentZones){
-    const old=priorZones.get(name);
-    if(z.status&&old.status&&z.status!==old.status&&z.status!=='Unknown'&&old.status!=='Unknown')zoneChanges.push({name,from:old.status,to:z.status,kind:sameIssue?'disputed':'reported-change',issuedAt:l.issuedAt,previousIssuedAt:p.issuedAt,source:l.source});
+    const old=priorZones.get(name),from=operationWatchStatus(old),to=operationWatchStatus(z);
+    if(from&&to&&from!==to)zoneChanges.push({name,from,to,kind:sameIssue?'disputed':'reported-change',issuedAt:l.issuedAt,previousIssuedAt:p.issuedAt,source:l.source});
    }
    terrainDisputed=terrainDisputed||zoneChanges.some(z=>z.kind==='disputed');
    const sameInventory=!!l.trails&&!!p.trails&&l.trails.total===p.trails.total;

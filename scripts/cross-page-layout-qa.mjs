@@ -35,7 +35,7 @@ const report=band=>({retrievedAt:now,band,reports:ids.map((id,i)=>{
  return {id,band,office:'REV',x,y,gridElevationFt,source,issuedAt:issue,event,events:[{event}],...stormWindows(props,event,Date.parse(now)),skiOutlook:skiOutlookGrid(props,Date.parse(now),false),...expansion};
 })});
 const snow={retrievedAt:now,reports:ids.map((id,i)=>id==='alpine'?{id,unavailable:true,stations:[]}:{id,issuedAt:id==='heavenly'?'2026-12-31T14:44:00Z':now,observedAt:now,source:'https://example.invalid/synthetic-snow-report',stations:[{name:'Synthetic upper-mountain reporting stake · test only',elevationFt:8000+i*100,overnight:i*2,last24:i*3,last48:i*4,storm:i*5,base:44+i,summit:60+i}]})};
-const lifts={retrievedAt:now,reports:ids.map((id,i)=>({id,source:'https://example.invalid/synthetic-operations',issuedAt:now,observedAt:now,hours:'9 AM - 4 PM',lifts:[{name:'Synthetic summit chairlift',status:'Hold',rawStatus:'Wind hold'},{name:'Synthetic base chairlift',status:'Scheduled'}],terrain:{open:0,total:14+i}}))};
+const lifts={retrievedAt:now,reports:ids.map((id,i)=>({id,source:'https://example.invalid/synthetic-operations',issuedAt:now,observedAt:now,hours:'9 AM - 4 PM',lifts:[{id:'synthetic-summit',name:'Synthetic summit chairlift',status:'Hold',rawStatus:'Wind hold',note:'Next update 1:30 PM PT · synthetic fixture only'},{id:'synthetic-base',name:'Synthetic base chairlift',status:'Scheduled'}],terrain:{open:0,total:14+i}}))};
 // W10 historical operator fixtures: the browser clock is the next Pacific
 // day. Reuse the production day summarizer, with exact observed receipts.
 const w10At=(h,m=0)=>new Date(Date.UTC(2026,11,31,h+8,m)).toISOString();
@@ -144,6 +144,15 @@ try{
      const detailText=await detail.innerText();
      assert.match(detailText,/Highest sampled lift count.*3\/4 lifts.*52\/100 trails.*Latest daytime report.*2\/4 lifts.*43\/100 trails/s);
      await measure('w10-sampled-day-coverage');tracked.add('W10-sampled-day-coverage');
+     const hold=page.locator('#liftList .op-row').filter({hasText:'Synthetic summit chairlift'}).first();
+     const namedOperation=hold.locator('.op-named-update');
+     await namedOperation.locator('summary').waitFor({state:'visible',timeout:7000});
+     await namedOperation.locator('summary').click();
+     assert.match(await namedOperation.innerText(),/Operator wording: Wind hold.*report issue/s);
+     assert.match(await namedOperation.innerText(),/Next update 1:30 PM PT.*not a confirmed opening.*Patrol clearance/s);
+     assert.match(await namedOperation.innerText(),/Alternate laps unverified/);
+     assert.equal(await hold.locator('button.watch-extra').count(),1);
+     await measure('w07-named-operation-update');tracked.add('W07-named-operation-update');
      await go('lifts');
     }
     if(mode==='rich'&&p==='weather'&&width===402){
@@ -396,5 +405,5 @@ try{
 assert.equal(errors.length,0,JSON.stringify(errors));
 assert.equal(failures.length,0,JSON.stringify(failures));
 assert.ok(results.length>=60,'Expected multi-page and multi-viewport coverage');
-for(const check of ['W14-surface-outlook','W10-sampled-day-coverage','historical-filter-and-layout','nevada-background-source-diagnostics','road-candidate-and-nevada-disclosure','directional-road-evidence','history-clock-and-partial-receipt','alert-status-read-only','offline-reconnect-road-and-window-gate','offline-overview-road-map-and-modal'])assert.ok(tracked.has(check),check);
+for(const check of ['W07-named-operation-update','W14-surface-outlook','W10-sampled-day-coverage','historical-filter-and-layout','nevada-background-source-diagnostics','road-candidate-and-nevada-disclosure','directional-road-evidence','history-clock-and-partial-receipt','alert-status-read-only','offline-reconnect-road-and-window-gate','offline-overview-road-map-and-modal'])assert.ok(tracked.has(check),check);
 console.log('PASS',results.length,'real Chromium viewport checks; isolated synthetic/unknown inputs only');
