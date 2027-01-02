@@ -80,11 +80,11 @@ export function referenceSkiChoice(capture){
 }
 const keys=['key','id','distinctCells','elevationComplete','complete','eligible','dayGust','nightGust','gust','thaw','snow'];
 const label=r=>r?new Intl.DateTimeFormat('en-US',{weekday:'short',month:'short',day:'numeric',timeZone:'UTC'}).format(new Date(r.key+'T12:00Z'))+' · '+areas[r.id]:'Not enough qualifying evidence';
-const scope='Isolated fresh-session replay of exact served HTML and captured independently matched forecast fields, using app-reported warning/history evidence. No prior monitor/device conflict storage, independent warning completeness, browser layout/device verification, measured snow, terrain exposure, safe access, or physical ski outcome claimed.';
+const scope='Isolated fresh-session replay of exact served HTML and captured independently matched forecast fields, using app-reported warning/history evidence. Public HTML must match trusted compiled bytes apart from the response nonce; downloaded code is never executed. No prior monitor/device conflict storage, independent warning completeness, browser layout/device verification, measured snow, terrain exposure, safe access, or physical ski outcome claimed.';
 export async function readChoiceBuild(fetcher,origin){
  try{const r=await fetcher(origin+'/api/version',{cache:'no-store',headers:{'Cache-Control':'no-cache'},signal:AbortSignal.timeout(15000)});const v=r.ok?(await r.json()).build:null;return /^[a-f0-9]{12}$/.test(v||'')?v:null}catch{return null}
 }
-export async function checkCapturedSkiChoice({capture,fetcher,origin,buildBefore}){
+export async function checkCapturedSkiChoice({capture,fetcher,origin,buildBefore,localCandidate=false,trustedPage=null}){
  const result={status:'ski-choice-replay-incomplete',scope,buildBefore:buildBefore||null,buildAfter:null,pageBuild:null,checkedAt:capture&&Number.isFinite(capture.checkedAt)?stamp(capture.checkedAt):null,matchedRows:0,totalRows:42,matchedDateViews:0,totalDateViews:7,expectedEligible:null,actualEligible:null,primary:null,backup:null,issues:[]};
  if(!buildBefore){result.issues.push('Before-replay release identity unavailable');return result}
  const expected=referenceSkiChoice(capture);
@@ -95,7 +95,17 @@ export async function checkCapturedSkiChoice({capture,fetcher,origin,buildBefore
   const html=await res.text(),pageBuild=html.match(/\bconst ridgepopPageBuild="([a-f0-9]{12})";/)?.[1]||null;
   result.pageBuild=pageBuild;result.pageSha256=createHash('sha256').update(html).digest('hex');
   if(pageBuild!==buildBefore)throw Error('Page build differs from before-replay API build');
-  const p=page({htmlDocument:html,now:stamp(capture.checkedAt),initialHidden:true});
+  // Never evaluate remote HTML in the Node test harness. The public response
+  // must match a trusted locally built page byte-for-byte, except the nonce.
+  const normalize=x=>x.replace(/(<script nonce=")[A-Za-z0-9_-]+(")/g,'$1__NONCE__$2');
+  let replayHtml;
+  if(localCandidate&&new URL(origin).hostname.endsWith('.invalid')){replayHtml=html;result.documentAgreement='local-worker'}
+  else{
+   const trusted=typeof trustedPage==='function'?await trustedPage():null;
+   if(typeof trusted!=='string'||normalize(trusted)!==normalize(html))throw Error('Public document does not match the trusted compiled build');
+   replayHtml=trusted;result.documentAgreement='byte-match-except-script-nonce';
+  }
+  const p=page({htmlDocument:replayHtml,now:stamp(capture.checkedAt),initialHidden:true});
   await p.settle();
   p.run('document.hidden=false;window.navigator={onLine:true};state.view="history";state.latestForecastSweep=null;state.latestError=true;wxState.ledger=[];wxState.failed=false;wxState.data='+JSON.stringify(capture.feeds.upper)+';wxBands.base='+JSON.stringify(capture.feeds.base)+';wxBands.mid='+JSON.stringify(capture.feeds.mid));
   const actual=plain(p.run('wxSkiModel()'));
