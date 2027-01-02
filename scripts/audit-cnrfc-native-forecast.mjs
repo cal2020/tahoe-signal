@@ -54,9 +54,13 @@ export async function checkNativeForecast({origin='https://ridgepop.com',fetcher
  const read=async url=>{const isOfficial=official(url);if(isOfficial)sourceReads++;const r=await fetcher(url,{headers:{Accept:'application/geo+json, application/json','User-Agent':'Ridgepop independent audit (ridgepop.com)'},cache:'no-store',redirect:'manual',signal:AbortSignal.timeout(12000)});if(!r.ok){if(isOfficial)accessBlocked=refusal(r.status,r.headers.get('Retry-After'),clock());await r.body?.cancel();throw Error('HTTP '+r.status)}return r.json()};
  const b=await read(origin+'/api/version'),d=await read(origin+'/api/storm-accuracy'),app=d.qualityControlledSixHour;
  const all=Array.isArray(app?.forecastEvidence)?app.forecastEvidence:[],checks=app?.forecastChecks||[];
- const candidates=all.filter(r=>r.state==='frozen'&&r.rawEvidenceAvailable===true&&r.start>clock()&&Object.hasOwn(airports,r.station)).sort((a,b)=>b.captured-a.captured);
+ const now=clock(),latest=checks.filter(c=>Object.hasOwn(airports,c?.station)&&finite(c.checked)&&c.checked<=now).sort((a,b)=>b.checked-a.checked)[0];
+ // A failure or missed latest station capture cannot turn a previous
+ // station's successful raw receipt into today's scheduled audit pass.
+ const latestCurrent=!!latest&&now-latest.checked<=90*60000;
+ const candidates=latestCurrent&&['frozen','grid-disputed'].includes(latest.state)?all.filter(r=>r.state==='frozen'&&r.rawEvidenceAvailable===true&&r.start>now&&r.station===latest.station&&r.issued===latest.issued).sort((a,b)=>b.captured-a.captured):[];
  const chosen=candidates[0],pause=Math.max(0,validNativePause(independentPause)?independentPause.retryAt:0,...checks.map(x=>x.retryAt||0));
- let result={status:'native-forecast-agreement-incomplete',reason:'awaiting-raw-frozen-forecast',matched:0,total:0};
+ let result={status:'native-forecast-agreement-incomplete',reason:!latest?'awaiting-scheduled-station-check':!latestCurrent?'latest-station-check-expired':!['frozen','grid-disputed'].includes(latest.state)?'latest-station-capture-unqualified':'awaiting-raw-frozen-forecast',matched:0,total:0};
  if(pauseUnverified||independentPause&&!validNativePause(independentPause))result.reason='publisher-pause-unverified';
  else if(pause>clock())result.reason='publisher-pause-active';
  else if(chosen){const selected=all.filter(r=>r.station===chosen.station&&r.issued===chosen.issued&&r.start>clock());try{
@@ -70,7 +74,7 @@ export async function checkNativeForecast({origin='https://ridgepop.com',fetcher
   if(Array.isArray(g?.quantitativePrecipitation?.values)&&g.quantitativePrecipitation.values.length<=1500)receipt={station:chosen.station,comparedAt,appReceipts:selected,point:{geometry:point.geometry,properties:{gridId:p.gridId,gridX:p.gridX,gridY:p.gridY,forecastGridData:p.forecastGridData}},grid:{properties:{gridId:g.gridId,gridX:g.gridX,gridY:g.gridY,updateTime:g.updateTime,elevation:g.elevation,quantitativePrecipitation:g.quantitativePrecipitation}}};
  }catch(e){result={...result,station:chosen.station,total:selected.length,reason:String(e.message).slice(0,120)}}}
  const after=await read(origin+'/api/version'),buildStable=typeof b.build==='string'&&b.build===after.build;
- const output={...result,sourceReads,...(accessBlocked?{accessBlocked}:{}),...(pause>clock()?{retryAt:pause}:{}),status:buildStable?result.status:'native-forecast-agreement-incomplete',buildBefore:b.build,buildAfter:after.build,buildStable,checkedAt:new Date(clock()).toISOString(),scope:'One most-recent station, exact same-issue still-future native QPF representation only; not observations, complete coverage or forecast skill.'};
+ const output={...result,latestStationCheck:latest?{station:latest.station,state:latest.state,checked:latest.checked,issued:latest.issued??null}:null,sourceReads,...(accessBlocked?{accessBlocked}:{}),...(pause>clock()?{retryAt:pause}:{}),status:buildStable?result.status:'native-forecast-agreement-incomplete',buildBefore:b.build,buildAfter:after.build,buildStable,checkedAt:new Date(clock()).toISOString(),scope:'Latest observed scheduled station check, exact same-issue still-future native QPF representation only; not observations, complete coverage or forecast skill.'};
  if(evidenceSink)await evidenceSink({evidenceKind:receipt?'live-public-source-read':sourceReads?'live-source-attempt':'app-only-no-source-request',result:output,receipt});
  return output;
 }

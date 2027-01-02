@@ -105,6 +105,9 @@ export function comparePavement(app,feeds,now=Date.now()){
   const exact=direct.filter(r=>r.at===at),newest=direct.filter(r=>Number.isFinite(r.at)).sort((a,b)=>b.at-a.at)[0];
   const evidence={...base,appAt:p.observedAt??null,appCurrent:current,appReason:p.reason??null,appPriorAt:p.previous?.observedAt??null,appHardwareAt:p.hardwareState?.observedAt??null,appSourceRollback:p.sourceRollback??null};
   if(!appFresh||!matching(p,station))return {...evidence,state:'invalid-app-observation'};
+  const retained=Math.max(0,...[p.previous?.observedAt,p.hardwareState?.observedAt].map(Date.parse).filter(Number.isFinite));
+  if(p.reason==='superseded observation'&&(!Number.isFinite(at)||retained<=at||Date.parse(p.sourceRollback?.returnedAt)!==at||Date.parse(p.sourceRollback?.retainedAt)!==retained))return {...evidence,state:'rollback-evidence-inconsistent'};
+  if(current&&retained>at)return {...evidence,state:'superseded-current-claim'};
   if(current){
    if(!recent(at,now)||!list(p.conditions).length||p.hardwareState?.status==='fault')return {...evidence,state:'unsafe-current-claim'};
    if(newest&&newest.at>at&&recent(newest.at,now))return {...evidence,state:'newer-source-observation'};

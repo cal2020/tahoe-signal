@@ -1758,3 +1758,20 @@ test('months-old provider rollback retains both station clocks and withholds old
  const summary=ui.run('pavementGapSummary('+JSON.stringify(rolled)+')');assert.equal(summary['older observation returned'],1);
  const fresh=await fetchRoadPavement(fail,rwisRead(riverton('18:07:00','2')),db,now+180000);assert.equal(fresh.coverage.current,1);
 });
+
+test('pavement rollback canonicalizes duplicate legacy station history and retains latest hardware clock independently',async()=>{
+ const db=database(),r=CA_PAVEMENT_ROSTER.find(x=>x.stationId==='CD043');
+ const first=await fetchRoadPavement(fail,rwisRead(riverton('18:04:00','2')),db,now+60000),point=first.points.find(x=>x.stationId==='CD043');
+ const saved={...point,key:'legacy-riverton',observedAt:'2026-12-28T12:00:00.000Z'};
+ const key='pavement:stations',persist=async rows=>db.prepare('UPDATE evidence_cache SET payload=? WHERE cache_key=?').bind(JSON.stringify(rows),key).run();
+ await persist([saved,point]);
+ const rolled=await fetchRoadPavement(fail,rwisRead(riverton('11:56:03','2','2026-05-19')),db,now+120000),p=rolled.points.find(x=>x.stationId==='CD043');
+ assert.equal(p.reason,'superseded observation');assert.equal(p.sourceRollback.retainedAt,point.observedAt);assert.equal(p.previous.observedAt,point.observedAt);assert.equal(rolled.coverage.current,0);
+ await persist([saved]);
+ const next=await fetchRoadPavement(fail,rwisRead(riverton('18:03:00','2')),db,now+180000),q=next.points.find(x=>x.stationId==='CD043');
+ assert.equal(q.reason,'superseded observation');assert.equal(q.sourceRollback.retainedAt,point.observedAt);assert.equal(q.previous.observedAt,saved.observedAt);assert.equal(next.coverage.current,0);
+ assert.deepEqual(q.surfaceF,[]);assert.deepEqual(q.conditions,[]);
+ const ui=page({now:new Date(now+180000).toISOString()});await ui.settle();
+ ui.run('geoMap.pavement='+JSON.stringify(next)+';renderPavementEvidence()');
+ assert.match(ui.elements.get('pavementEvidence').innerHTML,/Newer retained direct evidence/);
+});
