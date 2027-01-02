@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import {mkdir,writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {stormWindows} from '../worker/storms.js';
+import {skiSample,summarizeSkiDay} from '../worker/ski-day.js';
 const out=process.argv[2]||'layout-qa';
 await mkdir(out,{recursive:true});
 const {chromium}=await import(process.env.PLAYWRIGHT_MODULE||'playwright');
@@ -33,6 +34,15 @@ const report=band=>({retrievedAt:now,band,reports:ids.map((id,i)=>{
 })});
 const snow={retrievedAt:now,reports:ids.map((id,i)=>id==='alpine'?{id,unavailable:true,stations:[]}:{id,issuedAt:id==='heavenly'?'2026-12-31T14:44:00Z':now,observedAt:now,source:'https://example.invalid/synthetic-snow-report',stations:[{name:'Synthetic upper-mountain reporting stake · test only',elevationFt:8000+i*100,overnight:i*2,last24:i*3,last48:i*4,storm:i*5,base:44+i,summit:60+i}]})};
 const lifts={retrievedAt:now,reports:ids.map((id,i)=>({id,source:'https://example.invalid/synthetic-operations',issuedAt:now,observedAt:now,hours:'9 AM - 4 PM',lifts:[{name:'Synthetic summit chairlift',status:'Hold',rawStatus:'Wind hold'},{name:'Synthetic base chairlift',status:'Scheduled'}],terrain:{open:0,total:14+i}}))};
+// W10 historical operator fixtures: the browser clock is the next Pacific
+// day. Reuse the production day summarizer, with exact observed receipts.
+const w10At=(h,m=0)=>new Date(Date.UTC(2026,11,31,h+8,m)).toISOString();
+const w10Report=(h,open,trails)=>({id:'heavenly',source:'https://example.invalid/synthetic-operations',issuedAt:w10At(h),observedAt:w10At(h),lifts:['A','B','C','D'].map(id=>({id,name:'Synthetic chair '+id,status:open.includes(id)?'Open':'Closed'})),terrain:{open:trails,total:100,unknown:0,trails:[]}});
+const w10First=w10Report(9,['A','B'],31),w10Peak=w10Report(12,['A','C','D'],52),w10Latest=w10Report(15,['B','D'],43);
+const w10History=[w10First,{...w10First,observedAt:w10At(9,5)},w10First,w10Peak,w10Latest].map(r=>skiSample(r,Date.parse(r.observedAt)));
+const w10Summary=summarizeSkiDay(lifts.reports,w10History,Date.parse(now));
+lifts.archive=true;lifts.overall=w10Summary.overall;
+lifts.reports=lifts.reports.map(r=>({...r,skiDay:w10Summary.days[r.id]}));
 // Isolated, intentionally conflicting/missing road evidence. No live travel
 // advice: these receipts only exercise the rendering and navigation contract.
 const stamp=new Date(Date.parse(now)-180000).toISOString(),older=new Date(Date.parse(now)-3600000).toISOString();
@@ -118,6 +128,21 @@ try{
      // isolated in the Worker response). Real read-only routes must succeed.
      try{await page.locator('#wxTable').getByText('Synthetic upper-mountain reporting stake · test only',{exact:true}).first().waitFor({state:'visible',timeout:7000})}
      catch{const table=await page.locator('#wxTable').innerText();console.error('FIXTURE SNOW',label,JSON.stringify({table:table.slice(0,1200),requests}));failures.push({case:label,error:'Synthetic snow report not rendered'})}
+    }
+    if(mode==='rich'&&p==='lifts'&&width===402){
+     const regional=page.locator('#allSkiDay');
+     await regional.getByText(/4\/540 resort check buckets with a count/).waitFor({state:'visible',timeout:7000});
+     const text=await regional.innerText();
+     assert.match(text,/4\/540 resort check buckets with a count · 536 gaps · 3 distinct publications · 1 repeated publication read/);
+     assert.match(text,/52\/100.*same lift-peak sample/s);
+     assert.match(text,/observed lower bounds on published inventory/);
+     await go('lifts/heavenly');
+     const detail=page.locator('#liftSummary');
+     await detail.getByText(/4\/90 daytime check buckets with a count/).waitFor({state:'visible',timeout:7000});
+     const detailText=await detail.innerText();
+     assert.match(detailText,/Highest sampled lift count.*3\/4 lifts.*52\/100 trails.*Latest daytime report.*2\/4 lifts.*43\/100 trails/s);
+     await measure('w10-sampled-day-coverage');tracked.add('W10-sampled-day-coverage');
+     await go('lifts');
     }
     if(mode==='rich'&&['overview','weather'].includes(p)){
      const panel=page.locator(p==='overview'?'#todayChanges':'#wxChanges');
@@ -353,5 +378,5 @@ try{
 assert.equal(errors.length,0,JSON.stringify(errors));
 assert.equal(failures.length,0,JSON.stringify(failures));
 assert.ok(results.length>=60,'Expected multi-page and multi-viewport coverage');
-for(const check of ['historical-filter-and-layout','nevada-background-source-diagnostics','road-candidate-and-nevada-disclosure','directional-road-evidence','history-clock-and-partial-receipt','alert-status-read-only','offline-reconnect-road-and-window-gate','offline-overview-road-map-and-modal'])assert.ok(tracked.has(check),check);
+for(const check of ['W10-sampled-day-coverage','historical-filter-and-layout','nevada-background-source-diagnostics','road-candidate-and-nevada-disclosure','directional-road-evidence','history-clock-and-partial-receipt','alert-status-read-only','offline-reconnect-road-and-window-gate','offline-overview-road-map-and-modal'])assert.ok(tracked.has(check),check);
 console.log('PASS',results.length,'real Chromium viewport checks; isolated synthetic/unknown inputs only');
