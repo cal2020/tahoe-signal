@@ -108,7 +108,13 @@ def main():
         print(json.dumps({"state": "decoder-unavailable", "backfill": "none"}))
         return
     try:
-        print(json.dumps({"decoder": run_decoder([tool, "-version"]), "source": archive.BUCKET,
+        # Some wgrib2 builds exit 8 after printing version without a file.
+        # Do not permit that code for any actual grid decoding command.
+        version = subprocess.run([tool, "-version"], capture_output=True, text=True, timeout=15)
+        version_text = (version.stdout + version.stderr).strip()
+        if version.returncode not in (0, 8) or len(version_text) > 2000 or not re.search(r"\b3\.8\.0\b", version_text):
+            raise ValueError("decoder version not established: " + version_text[:200])
+        print(json.dumps({"decoder": version_text, "versionExit": version.returncode, "source": archive.BUCKET,
                           "product": "YSUZ98_KWBN (NDFD snowfall accumulation)", "purpose": "research only"}), flush=True)
         for day, cutoff in CUTS:
             listing = archive.read_list("wmo/snow/" + day.replace("-", "/") + "/")
