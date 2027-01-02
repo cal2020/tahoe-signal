@@ -36,6 +36,7 @@ test('HYDRSA wrong clock, rollover header, intervals, future, stale, identity or
  fixture.replace('SAT JAN','SUN JAN'),fixture.replace('1200 UTC','0600 UTC'),
  fixture.replace('QUALITY CONTROLLED PRECIPITATION SUMMARY','PROVISIONAL PRECIPITATION SUMMARY'),
  fixture.replace('HYDRSA','FSTPRO'),fixture+fixture,
+ fixture.replace('NO MEASURABLE AMOUNT','UNKNOWN AMOUNT'),
  fixture.replace('01/02/2027','02/30/2027')
  ])assert.equal(read(s).status,'quality-source-unqualified',s.slice(0,130));
  assert.equal(read(fixture,Date.parse('2027-01-02T15:55:00Z')).status,'quality-source-unqualified');
@@ -58,6 +59,8 @@ test('HYDRSA representation agreement is separate from source completeness and n
  assert.equal(result.status,'quality-source-representation-agreement');assert.equal(result.matched.length,16);assert.equal(result.sourceCoverageComplete,false);assert.equal(result.sourceNonEstimated,14);
  for(const change of [
  a=>a.issued+=h,a=>a.rows[0].intervals[0].amountIn+=.01,
+ a=>a.source='https://example.com',a=>a.rows[2].intervals[2].nonEstimated=true,
+ a=>a.rows[0].intervals={},a=>a.rows[0]=null,
  a=>a.rows[2].intervals[2].state='no-measurable-precipitation',
  a=>a.rows[0].intervals[0].scoreEligible=true,a=>a.rows[0].intervals[0].start+=h,
  a=>a.rows.push(structuredClone(a.rows[0])),a=>a.rows[0].intervals.push(structuredClone(a.rows[0].intervals[0])),
