@@ -69,3 +69,21 @@ and same-issued raw receipts even when a later original was matched directly.
 An earlier complete, unambiguous pre-onset receipt can update the original
 index while retaining the later issue as separate forecast history. A
 competing earlier issue is disputed, not silently replaced by a later one.
+
+## Durable original dispute (January 1, 2027, Pacific)
+A regression reproduced a later directly matched original being restored
+as a verified baseline after raw receipts were removed, even though the
+earliest eligible issue had conflicting official interval captures. This
+also affected the earlier-warning card and Forecast History when a warning
+was replaced. The exact original index now retains the earliest observed
+conflict issue and detection clock; when the disputed issue is the indexed
+issue itself, its independent issue record retains the same evidence.
+The scorecard withholds the original and expected-to-date figures, the
+prior-warning card labels the dispute, and Forecast History preserves
+rather than erases the raw forecast values. A device that has seen the
+server dispute retains it even if the shared archive becomes unavailable.
+A demonstrably earlier unambiguous pre-onset issue may still replace the
+original index. A second fixture confirms that raw interval conflicts
+remain visible even when all published amounts round identically. These
+are controlled regressions, not evidence of a new live storm discrepancy
+or recovered December forecast amounts.

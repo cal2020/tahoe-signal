@@ -154,7 +154,11 @@ function appendForecastHistory(r,e,observed){
  if(e.originalIntervals){e.windows=distinctWindows([...e.windows,...restoreOriginalWindows(e)]);delete e.originalIntervals}
  const found=r.history.find(v=>v.issue===e.issue&&v.eventId===e.eventId&&v.start===e.start&&v.end===e.end);
  if(!found)r.history.push(e);
- else {found.windows=distinctWindows([...found.windows,...e.windows]);if(e.original&&!found.original){found.original=e.original;if(e.originalGridRecovery)found.originalGridRecovery=e.originalGridRecovery;}}
+ else {
+  found.windows=distinctWindows([...found.windows,...e.windows]);
+  if(e.original&&!found.original){found.original=e.original;if(e.originalGridRecovery)found.originalGridRecovery=e.originalGridRecovery;}
+  if(e.originalGridDispute&&(!found.originalGridDispute||nwsRangeTime(e.originalGridDispute.issue)<nwsRangeTime(found.originalGridDispute.issue)))found.originalGridDispute=e.originalGridDispute;
+ }
 }
 
 // Only server-fetched public forecasts enter the ledger. Each distinct amount
@@ -240,6 +244,26 @@ async function forecastArchive(db,brief,read,scheduled=false){
    result=conflict?{state:'same-issue-conflict',issue:existing.issue}:{state:'already-matched',issue:existing.issue};
   }
   r.originalGridRecovery=[...(r.originalGridRecovery||[]),{eventId:event.id,state:result.state,...(result.issue?{issue:result.issue}:{})}];
+  // A contradictory original receipt is enduring evidence, not just a
+  // transient diagnostic for the active warning. Retain the earliest
+  // disputed issue on its exact original index. The archived amounts stay
+  // intact; a truly earlier, independently verified original can replace
+  // this index but a later retrieval cannot erase the dispute.
+  if(result.state==='same-issue-conflict'&&existing&&nwsRangeTime(result.issue)<=nwsRangeTime(existing.issue)){
+   const dispute={issue:result.issue,checkedAt:brief.retrievedAt};
+   if(!existing.originalGridDispute||nwsRangeTime(dispute.issue)<nwsRangeTime(existing.originalGridDispute.issue)){
+    existing.originalGridDispute=dispute;
+    const scope=forecastScope(r),suffix=[existing.start,existing.end,existing.eventId].join('|');
+    const keys=[scope+'original:'+suffix];
+    // For a contradiction in the selected issue itself, preserve its issue
+    // record even if a genuinely earlier original later replaces the index.
+    if(nwsRangeTime(dispute.issue)===nwsRangeTime(existing.issue))keys.push(scope+'issue:'+existing.issue+'|'+suffix);
+    for(const key of keys)recoveredWrites.push(db.prepare(`UPDATE evidence_cache SET payload=json_set(payload,'$.originalGridDispute',json(?))
+     WHERE cache_key=? AND json_extract(payload,'$.issue')>=?
+      AND (json_extract(payload,'$.originalGridDispute.issue') IS NULL OR json_extract(payload,'$.originalGridDispute.issue')>?)`)
+     .bind(JSON.stringify(dispute),key,dispute.issue,dispute.issue));
+   }
+  }
   if(result.state!=='recovered'||(existing&&nwsRangeTime(result.entry.issue)>=nwsRangeTime(existing.issue)))continue;
   const {entry,capturedAt}=result;
   recoveredWrites.push(...eventForecastWrites(db,forecastScope(r),entry,capturedAt));
