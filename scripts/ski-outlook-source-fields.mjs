@@ -44,19 +44,19 @@ function cover(rows,start,end,whole=false){
 function range(rows){return rows?{min:round(Math.min(...rows.map(x=>x.v))),max:round(Math.max(...rows.map(x=>x.v)))}:null}
 function weatherTypes(rows){return rows?[...new Set(rows.flatMap(x=>x.v))].sort():null}
 function compareDate(d,key){
- const a=parse(d.dayStart),b=parse(d.dayEnd),n=parse(d.nightStart),m=parse(d.morningEnd),s=parse(d.snow24?.start),e=parse(d.snow24?.end);
- if(![a,b,n,m,s,e].every(Number.isFinite))return false;
- return d.date===key&&dateKey(a)===key&&dateKey(b)===key&&hourFmt.format(new Date(a))==='08:00'&&hourFmt.format(new Date(b))==='16:00'&&hourFmt.format(new Date(n))==='18:00'&&dateKey(n)===new Date(parse(key+'T00:00Z')-24*H).toISOString().slice(0,10)&&b-a===8*H&&m-a===3*H&&e-s===24*H&&e===Math.floor(a/(6*H))*6*H;
+ const a=parse(d.dayStart),b=parse(d.dayEnd),n=parse(d.nightStart),m=parse(d.morningEnd),p=parse(d.middayEnd),s=parse(d.snow24?.start),e=parse(d.snow24?.end);
+ if(![a,b,n,m,p,s,e].every(Number.isFinite))return false;
+ return d.date===key&&dateKey(a)===key&&dateKey(b)===key&&hourFmt.format(new Date(a))==='08:00'&&hourFmt.format(new Date(b))==='16:00'&&hourFmt.format(new Date(n))==='18:00'&&dateKey(n)===new Date(parse(key+'T00:00Z')-24*H).toISOString().slice(0,10)&&b-a===8*H&&m-a===3*H&&p-m===3*H&&b-p===2*H&&dateKey(m)===key&&dateKey(p)===key&&hourFmt.format(new Date(m))==='11:00'&&hourFmt.format(new Date(p))==='14:00'&&e-s===24*H&&e===Math.floor(a/(6*H))*6*H;
 }
 function directFields(p,d){
- const a=parse(d.dayStart),b=parse(d.dayEnd),n=parse(d.nightStart),m=parse(d.morningEnd),s=parse(d.snow24.start),e=parse(d.snow24.end);
+ const a=parse(d.dayStart),b=parse(d.dayEnd),n=parse(d.nightStart),m=parse(d.morningEnd),q=parse(d.middayEnd),s=parse(d.snow24.start),e=parse(d.snow24.end);
  const temp=sourceRows(p,'temperature'),gust=sourceRows(p,'windGust'),cloud=sourceRows(p,'skyCover'),level=sourceRows(p,'snowLevel'),weather=sourceRows(p,'weather'),snow=sourceRows(p,'snowfallAmount');
  const overnight=cover(temp,n,a),acc=cover(snow,s,e,true),timing=cover(snow,n,b);
  let refreezePossible=null;
  if(overnight)refreezePossible=overnight.some((x,i)=>x.v<=32&&overnight.slice(0,i).some(y=>y.v>32));
  let snowBuckets=null;
  if(timing){snowBuckets=[];for(const x of timing.filter(r=>r.v>0)){const last=snowBuckets.at(-1);if(last&&last.end===stamp(x.a))last.end=stamp(x.b);else snowBuckets.push({start:stamp(x.a),end:stamp(x.b)})}}
- return {nightTemperature:range(overnight),refreezePossible,dayTemperature:range(cover(temp,a,b)),dayGust:range(cover(gust,a,b)),nightGust:range(cover(gust,n,a)),morningCloud:range(cover(cloud,a,m)),snowLevel:range(cover(level,a,b)),nightSnowLevel:range(cover(level,n,a)),nightWeather:weatherTypes(cover(weather,n,a)),dayWeather:weatherTypes(cover(weather,a,b)),snow24:{start:d.snow24.start,end:d.snow24.end,inches:acc?round(acc.reduce((total,r)=>total+r.v,0)):null},snowBuckets};
+ return {nightTemperature:range(overnight),refreezePossible,dayTemperature:range(cover(temp,a,b)),dayGust:range(cover(gust,a,b)),nightGust:range(cover(gust,n,a)),morningCloud:range(cover(cloud,a,m)),morningTemperature:range(cover(temp,a,m)),middayTemperature:range(cover(temp,m,q)),afternoonTemperature:range(cover(temp,q,b)),middayCloud:range(cover(cloud,m,q)),afternoonCloud:range(cover(cloud,q,b)),morningWeather:weatherTypes(cover(weather,a,m)),middayWeather:weatherTypes(cover(weather,m,q)),afternoonWeather:weatherTypes(cover(weather,q,b)),snowLevel:range(cover(level,a,b)),nightSnowLevel:range(cover(level,n,a)),nightWeather:weatherTypes(cover(weather,n,a)),dayWeather:weatherTypes(cover(weather,a,b)),snow24:{start:d.snow24.start,end:d.snow24.end,inches:acc?round(acc.reduce((total,r)=>total+r.v,0)):null},snowBuckets};
 }
 function same(a,b){if(typeof a==='number'&&typeof b==='number')return Math.abs(a-b)<1e-8;if(Array.isArray(a)&&Array.isArray(b))return a.length===b.length&&a.every((v,i)=>same(v,b[i]));if(a&&b&&typeof a==='object'&&typeof b==='object')return Object.keys(a).length===Object.keys(b).length&&Object.keys(a).every(k=>same(a[k],b[k]));return a===b}
 export function compareSkiFields(point,app,raw,feedAt,grid){

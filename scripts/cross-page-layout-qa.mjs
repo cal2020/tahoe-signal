@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import {mkdir,writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {stormWindows} from '../worker/storms.js';
+import {skiOutlookGrid} from '../worker/ski-outlook.js';
 const out=process.argv[2]||'layout-qa';
 await mkdir(out,{recursive:true});
 const {chromium}=await import(process.env.PLAYWRIGHT_MODULE||'playwright');
@@ -26,10 +27,11 @@ const event={id:'KREV.WS.W.0008',event:'Winter Storm Warning',start,end,expires:
 const report=band=>({retrievedAt:now,band,reports:ids.map((id,i)=>{
  const x=36+i,y=79+i,gridElevationFt=band==='base'?6900+i*80:band==='mid'?8000+i*80:9193+i*80;
  const source='https://api.weather.gov/gridpoints/REV/'+x+','+y;
- const props={elevation:{unitCode:'wmoUnit:m',value:gridElevationFt*0.3048},updateTime:issue,snowfallAmount:{uom:'wmoUnit:in',values:Array.from({length:32},(_,n)=>({validTime:new Date(Date.parse(start)+21600000*n).toISOString()+'/PT6H',value:2+i/2}))}};
+ const hourly=v=>Array.from({length:240},(_,n)=>{const t=Date.parse(start)+3600000*n,h=new Date(t).getUTCHours();return {validTime:new Date(t).toISOString()+'/PT1H',value:v(h)}});
+ const props={temperature:{uom:'wmoUnit:degF',values:hourly(h=>h>=16&&h<19?28:h>=19&&h<22?35:h>=22?40:h<8?36:26)},skyCover:{uom:'wmoUnit:percent',values:hourly(h=>h>=16&&h<19?15:h>=19&&h<22?30:90)},weather:{values:hourly(h=>h>=22?[{weather:'rain',coverage:'likely',intensity:'light'}]:[{weather:null,coverage:null,intensity:null}])},elevation:{unitCode:'wmoUnit:m',value:gridElevationFt*0.3048},updateTime:issue,snowfallAmount:{uom:'wmoUnit:in',values:Array.from({length:32},(_,n)=>({validTime:new Date(Date.parse(start)+21600000*n).toISOString()+'/PT6H',value:2+i/2}))}};
  const lat=38.665,lon=-120.068,zone='https://api.weather.gov/zones/forecast/CAZ136';
  const expansion=id==='kirkwood'?{lat,lon,zoneExpansionCheck:{state:'matched-zone-expansion',zone,pointSource:'https://api.weather.gov/points/'+lat+','+lon,checkedAt:now},zoneExpansionOutlook:{id:event.id,event:event.event,source:'https://api.weather.gov/alerts/urn:oid:5.6.7.0',currentSource:event.source,currentSent:event.sent,zone,action:'EXA',sent:'2026-12-30T10:00:00Z',start,end,preOnset:true,capturedAt:now,scope:'named-event-clause',area:'Synthetic Sierra weather zone · test only',what:'Synthetic earlier regional snow outlook with an explicitly stated regional elevation range · test only.'}}:{};
- return {id,band,office:'REV',x,y,gridElevationFt,source,issuedAt:issue,event,events:[{event}],...stormWindows(props,event,Date.parse(now)),...expansion};
+ return {id,band,office:'REV',x,y,gridElevationFt,source,issuedAt:issue,event,events:[{event}],...stormWindows(props,event,Date.parse(now)),skiOutlook:skiOutlookGrid(props,Date.parse(now),false),...expansion};
 })});
 const snow={retrievedAt:now,reports:ids.map((id,i)=>id==='alpine'?{id,unavailable:true,stations:[]}:{id,issuedAt:id==='heavenly'?'2026-12-31T14:44:00Z':now,observedAt:now,source:'https://example.invalid/synthetic-snow-report',stations:[{name:'Synthetic upper-mountain reporting stake · test only',elevationFt:8000+i*100,overnight:i*2,last24:i*3,last48:i*4,storm:i*5,base:44+i,summit:60+i}]})};
 const lifts={retrievedAt:now,reports:ids.map((id,i)=>({id,source:'https://example.invalid/synthetic-operations',issuedAt:now,observedAt:now,hours:'9 AM - 4 PM',lifts:[{name:'Synthetic summit chairlift',status:'Hold',rawStatus:'Wind hold'},{name:'Synthetic base chairlift',status:'Scheduled'}],terrain:{open:0,total:14+i}}))};
@@ -118,6 +120,21 @@ try{
      // isolated in the Worker response). Real read-only routes must succeed.
      try{await page.locator('#wxTable').getByText('Synthetic upper-mountain reporting stake · test only',{exact:true}).first().waitFor({state:'visible',timeout:7000})}
      catch{const table=await page.locator('#wxTable').innerText();console.error('FIXTURE SNOW',label,JSON.stringify({table:table.slice(0,1200),requests}));failures.push({case:label,error:'Synthetic snow report not rendered'})}
+    }
+    if(mode==='rich'&&p==='weather'&&width===402){
+     const ski=page.locator('#wxSkiDayBody');
+     const disclosure=ski.getByText('Surface outlook · forecast inference',{exact:true}).first();
+     await disclosure.waitFor({state:'visible',timeout:7000});
+     await ski.getByText(/Last known forecast · not used to choose a date/).first().waitFor({state:'detached',timeout:7000});
+     await disclosure.click();
+     const detail=disclosure.locator('..');
+     await detail.getByText('Morning · 8–11 AM PT',{exact:true}).waitFor({state:'visible',timeout:7000});
+     const body=await detail.innerText();
+     assert.match(body,/Morning · 8–11 AM PT.*28°F.*Midday · 11 AM–2 PM PT.*35°F.*Afternoon · 2–4 PM PT.*40°F/s);
+     assert.match(body,/No measured snow-surface temperature, moisture, crust, grooming time or aspect-specific softening/);
+     assert.match(body,/Liquid precipitation forecast.*wet snow possible/);
+     await measure('w14-surface-outlook');tracked.add('W14-surface-outlook');
+     await disclosure.click();
     }
     if(mode==='rich'&&['overview','weather'].includes(p)){
      const panel=page.locator(p==='overview'?'#todayChanges':'#wxChanges');
@@ -353,5 +370,5 @@ try{
 assert.equal(errors.length,0,JSON.stringify(errors));
 assert.equal(failures.length,0,JSON.stringify(failures));
 assert.ok(results.length>=60,'Expected multi-page and multi-viewport coverage');
-for(const check of ['historical-filter-and-layout','nevada-background-source-diagnostics','road-candidate-and-nevada-disclosure','directional-road-evidence','history-clock-and-partial-receipt','alert-status-read-only','offline-reconnect-road-and-window-gate','offline-overview-road-map-and-modal'])assert.ok(tracked.has(check),check);
+for(const check of ['W14-surface-outlook','historical-filter-and-layout','nevada-background-source-diagnostics','road-candidate-and-nevada-disclosure','directional-road-evidence','history-clock-and-partial-receipt','alert-status-read-only','offline-reconnect-road-and-window-gate','offline-overview-road-map-and-modal'])assert.ok(tracked.has(check),check);
 console.log('PASS',results.length,'real Chromium viewport checks; isolated synthetic/unknown inputs only');

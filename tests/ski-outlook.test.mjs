@@ -448,3 +448,59 @@ test('W01 explains zero qualifying days without inventing a third elevation or c
  f.base.reports[0].olderResponseAt=iso(now-h);const q=browser(f),summary=plain(q.run('wxSkiExclusionSummary(wxSkiModel().rows)')),reasons=Object.fromEntries(summary.reasons.map(r=>[r.id,r.count]));assert.equal(reasons['grid-unavailable'],7);assert.equal(reasons['shared-grid'],7);assert.ok(plain(q.run('wxSkiModel().rows')).filter(r=>r.id==='kirkwood').every(r=>r.geometryState==='missing-evidence'));
  q.run('window.navigator={onLine:false}');assert.match(q.run('wxSkiOutlookMarkup()'),/Current date preferences withheld/);assert.doesNotMatch(q.run('wxSkiOutlookMarkup()'),/Why 42 of 42 area-days/);
 });
+
+test('W14 exact three daytime forecast windows separate firm, softening and wetting cues, with cloudy/aspect uncertainty',()=>{
+ const w=skiOutlookWindows(now)[0],weatherNone=[{weather:null,coverage:null,intensity:null}],rain=[{weather:'rain',coverage:'likely',intensity:'light'}];
+ assert.equal(iso(w.middayEnd),'2027-01-01T22:00:00.000Z');
+ const raw={...data,temperature:{uom:'wmoUnit:degF',values:rows(t=>t<w.nightStart?36:t<w.dayStart?(t<w.nightStart+6*h?36:26):t<w.morningEnd?28:t<w.middayEnd?35:40)},skyCover:{uom:'wmoUnit:percent',values:rows(t=>t<w.morningEnd?15:t<w.middayEnd?30:90)},weather:{values:rows(t=>t>=w.middayEnd&&t<w.dayEnd?rain:weatherNone)}};
+ const f=feeds(),r=f.base.reports[0],id=r.id;
+ r.skiOutlook=skiOutlookGrid(raw,now,false);
+ const day=r.skiOutlook.days[0];assert.equal(day.refreezePossible,true);assert.deepEqual(day.morningTemperature,{min:28,max:28});assert.deepEqual(day.middayTemperature,{min:35,max:35});assert.deepEqual(day.afternoonTemperature,{min:40,max:40});assert.deepEqual(day.afternoonCloud,{min:90,max:90});assert.deepEqual(day.afternoonWeather,['rain']);
+ const sunny=browser(f),expr='wxSkiBand('+JSON.stringify(id)+',"base","2027-01-01")';
+ const s=plain(sunny.run('wxSurfaceOutlook('+expr+')'));assert.equal(s.state,'forecast-inference');
+ assert.match(s.antecedent,/thaw then freeze forecast.*Previously wet snow may have firmed/);
+ assert.match(s.periods[0].air,/firm\/crusted surface may persist if wet snow froze/);assert.match(s.periods[0].sun,/sun-facing slopes may soften sooner/);
+ assert.match(s.periods[1].air,/Above-freezing air.*softening/);assert.match(s.periods[2].moisture,/Liquid precipitation forecast.*wet snow possible/);assert.match(s.periods[2].sun,/Cloudy forecast/);
+ const markup=sunny.run('wxSurfaceMarkup('+expr+')');
+ assert.match(markup,/Morning · 8–11 AM PT.*28°F.*Midday · 11 AM–2 PM PT.*35°F.*Afternoon · 2–4 PM PT.*40°F/s);
+ assert.match(markup,/East-facing slopes can get earlier sun.*west later and north more shade/);assert.match(markup,/No measured snow-surface temperature, moisture, crust, grooming time or aspect-specific softening/);
+ const upper=plain(sunny.run('wxSurfaceOutlook(wxSkiBand('+JSON.stringify(id)+',"upper","2027-01-01"))'));assert.equal(upper.periods[1].temperature.max,23);assert.match(upper.periods[1].air,/Air at or below freezing/);
+ const cloudy=structuredClone(f);cloudy.base.reports[0].skiOutlook=skiOutlookGrid({...raw,skyCover:{uom:'wmoUnit:percent',values:rows(92)}},now,false);
+ assert.match(plain(browser(cloudy).run('wxSurfaceOutlook('+expr+')')).periods[0].sun,/Cloudy forecast; direct-sun contrast may be reduced/);
+ // Missing one exact interval does not become dry/calm or a timed prediction.
+ const gap=structuredClone(f);gap.base.reports[0].skiOutlook=skiOutlookGrid({...raw,temperature:{...raw.temperature,values:raw.temperature.values.filter(x=>Date.parse(x.validTime.split('/')[0])!==w.morningEnd)}},now,false);
+ const partial=plain(browser(gap).run('wxSurfaceOutlook('+expr+')'));assert.equal(partial.state,'partial');assert.equal(partial.periods[1].temperature,null);assert.match(partial.periods[1].air,/no firm\/soft period inferred/);
+ const inconsistent=structuredClone(f);inconsistent.base.reports[0].skiOutlook.days[0].middayTemperature.max=100;
+ assert.equal(plain(browser(inconsistent).run('wxSurfaceOutlook('+expr+')')).state,'unverified');
+ sunny.run('window.navigator.onLine=false');assert.equal(plain(sunny.run('wxSurfaceOutlook('+expr+')')).state,'unverified');
+});
+
+test('W14 independent source comparison verifies all daytime values and rejects shifted midday boundary',async()=>{
+ const {compareSkiOutlook}=await import('../scripts/live-ski-outlook-agreement.mjs'),point=forecastPoints('upper')[0];
+ const raw={properties:{...data,gridId:point.office,gridX:point.x,gridY:point.y}};
+ const f=await fetchStormBrief(async url=>url.includes('/alerts')?{features:[]}:url.endsWith('/forecast')?null:raw,now,[point],false),r=f.reports[0];
+ const check=compareSkiOutlook(point,r,raw,now,f.retrievedAt);
+ assert.equal(check.state,'matched-source');assert.ok(['morningTemperature','middayTemperature','afternoonTemperature','middayCloud','afternoonCloud','morningWeather','middayWeather','afternoonWeather'].every(k=>check.dates[0].populated.includes(k)));
+ const mutated=structuredClone(r);mutated.skiOutlook.days[0].afternoonCloud.max=44;
+ assert.deepEqual(compareSkiOutlook(point,mutated,raw,now,f.retrievedAt).dates[0].differences,['afternoonCloud']);
+ const shifted=structuredClone(r);shifted.skiOutlook.days[0].middayEnd=iso(Date.parse(shifted.skiOutlook.days[0].middayEnd)+h);
+ assert.equal(compareSkiOutlook(point,shifted,raw,now,f.retrievedAt).dates[0].state,'clock-mismatch');
+});
+
+test('W14 same-issued daytime window conflict survives incomplete later receipt; previous schema yields missing evidence',async()=>{
+ const {mountainWeatherSnapshot,compareMountainWeather}=await import('../worker/mountain-weather-revisions.js');
+ const f=feeds({actualCells:true}),r=f.upper.reports[0],id=r.id,source='https://api.weather.gov/gridpoints/'+r.office+'/'+r.x+','+r.y;
+ Object.assign(r,{source,gridRead:{state:'direct'}});
+ const checked=now+18*60000,prior=mountainWeatherSnapshot(r,iso(now));
+ const changed=structuredClone(r);changed.skiOutlook.days[1].middayCloud={min:80,max:90};
+ const cur=mountainWeatherSnapshot(changed,iso(checked)),compare=compareMountainWeather(cur,prior,null,iso(checked));
+ assert.equal(compare.state,'disputed');const conflict=compare.conflicts.find(x=>x.field==='middayCloud');assert.ok(conflict);
+ assert.equal(conflict.start,changed.skiOutlook.days[1].morningEnd);assert.equal(conflict.end,changed.skiOutlook.days[1].middayEnd);
+ const old={...prior,rows:prior.rows.filter(x=>!['morningTemperature','middayTemperature','afternoonTemperature','middayCloud','afternoonCloud','morningWeather','middayWeather','afternoonWeather'].includes(x.field))};
+ assert.ok(compareMountainWeather(cur,old,null,iso(checked)).missing>0);
+ Object.values(f).forEach(x=>x.retrievedAt=iso(checked));const p=browser(f,{now:iso(checked)});
+ p.run('state.latestForecastSweep='+JSON.stringify({targets:[{id,band:'upper',checkedAt:iso(checked),mountainWeatherComparison:compare}]}));
+ const expr='wxSkiBand('+JSON.stringify(id)+',"upper","2027-01-02")';
+ assert.equal(plain(p.run('wxSurfaceOutlook('+expr+')')).state,'unverified');assert.match(plain(p.run(expr)).reasons.join(' '),/Same-issued weather fields disputed/);
+ p.run('state.latestForecastSweep=null');assert.equal(plain(p.run('wxSurfaceOutlook('+expr+')')).state,'unverified');
+});
