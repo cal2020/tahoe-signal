@@ -6045,7 +6045,7 @@ const liftPartialNote=r=>liftUnknownCount(r)?'<small class="wx-older">'+liftUnkn
 const trailRatio=t=>!t?'Not reported':t.sourceConflict?t.reportedOpen+'/'+t.total+' reported · disputed':t.unknown?t.open+' known open · '+t.unknown+' unverified':t.open+'/'+t.total;
 const liftBadge=s=>'<span class="op-badge '+liftClass(s)+'">'+esc(s==='Hold'?'On hold':s)+'</span>';
 function liftOlder(r){const ts=Date.parse(r?.issuedAt),check=Date.parse(r?.observedAt);return !Number.isFinite(ts)||!Number.isFinite(check)||ts>Date.now()+300000||check>Date.now()+300000||Date.now()-ts>7200000||Date.now()-check>600000||r.failedRefresh||r.stale||r.olderResponseAt}
-function liftHours(l){if(l.facebookClosure)return 'Closed per resort update · Lift feed listed '+l.facebookClosure.listed;if(l.relayLiftConflict){const c=l.relayLiftConflict;return 'Official '+c.officialStatus+' · '+time(c.officialIssuedAt)+' PT; relay '+c.relayStatus+' · '+time(c.publishedAt)+' PT. Current state unverified.'}if(l.sourceConflict&&l.reportedStatus)return 'Reported '+l.reportedStatus+' · disputed at the same source report time';if(!l.openTime&&!l.closeTime)return 'Hours not published';return (l.openTime?'Opens '+l.openTime:'Opening time not published')+' · '+(l.closeTime?'Closes '+l.closeTime:'Closing time not published')+' PT'}
+function liftHours(l){if(l.facebookClosure)return (l.facebookClosure.reopeningUnverified?'Reopening unverified · Lift feed listed ':'Closed per resort update · Lift feed listed ')+l.facebookClosure.listed;if(l.relayLiftConflict){const c=l.relayLiftConflict;return 'Official '+c.officialStatus+' · '+time(c.officialIssuedAt)+' PT; relay '+c.relayStatus+' · '+time(c.publishedAt)+' PT. Current state unverified.'}if(l.sourceConflict&&l.reportedStatus)return 'Reported '+l.reportedStatus+' · disputed at the same source report time';if(!l.openTime&&!l.closeTime)return 'Hours not published';return (l.openTime?'Opens '+l.openTime:'Opening time not published')+' · '+(l.closeTime?'Closes '+l.closeTime:'Closing time not published')+' PT'}
 function newerOperationNote(r){
  const n=r?.newerRecordedOperations;
  if(!n||n.source!==r.source||n.issuedAt!==r.newerIssuedAt||!Number.isFinite(Date.parse(n.observedAt))||Date.parse(n.observedAt)>Date.parse(r.olderResponseCheckedAt||r.observedAt)||Date.parse(n.issuedAt)>Date.parse(n.observedAt)+60000)return '';
@@ -6999,7 +6999,7 @@ const operatorFacebook={
 };
 const facebookOwner=id=>id==='alpine'?'palisades':id;
 const operatorPage=id=>'https://www.facebook.com/'+operatorFacebook[facebookOwner(id)][0]+'/';
-let facebookNews={pages:[],updates:[],asOf:null};
+let facebookNews={pages:[],updates:[],liftDecisions:[],asOf:null};
 function validFacebookPost(p){
  if(!p||!Object.hasOwn(operatorFacebook,p.publisher)||!Array.isArray(p.areas)||!p.areas.length||
     !p.areas.every(id=>facebookOwner(id)===p.publisher)||typeof p.text!=='string'||!p.text||!(Date.parse(p.issuedAt)<=Date.now()))return false;
@@ -7009,7 +7009,11 @@ function validFacebookPost(p){
 function receiveFacebook(f){
  if(!Array.isArray(f?.pages)||!Array.isArray(f?.updates)||!(Date.parse(f.asOf)<=Date.now()+60000)||Date.parse(f.asOf)<Date.parse(facebookNews.asOf))return false;
  facebookNews={asOf:f.asOf,pages:f.pages.filter(p=>p&&Object.hasOwn(operatorFacebook,p.id)&&operatorFacebook[p.id][1]===p.pageId),
-  updates:f.updates.filter(validFacebookPost).sort((a,b)=>b.issuedAt.localeCompare(a.issuedAt))};
+  updates:f.updates.filter(validFacebookPost).sort((a,b)=>b.issuedAt.localeCompare(a.issuedAt)),
+  liftDecisions:(Array.isArray(f.liftDecisions)?f.liftDecisions:[]).filter(p=>validFacebookPost(p)&&p.reviewedDecision&&p.publisher==='kirkwood'&&p.liftId==='3190').map(p=>{
+   const old=facebookNews.liftDecisions.find(x=>x.source===p.source&&x.issuedAt===p.issuedAt);
+   return old?.resolution&&!p.resolution?{...p,resolution:old.resolution}:p;
+  })};
  return true;
 }
 function facebookHealth(id){
@@ -7026,9 +7030,10 @@ function facebookDirectory(){
 }
 function facebookUpdates(id){
  const now=Date.now(),seen=new Set();
- return facebookNews.updates.filter(p=>{
+ const decisions=facebookNews.liftDecisions||[];
+ return [...decisions,...facebookNews.updates.filter(p=>!decisions.some(d=>d.source===p.source))].filter(p=>{
   const age=now-Date.parse(p.issuedAt);
-  if(!p.areas.includes(id)||age<0||age>(p.reviewed?168:48)*3600000)return false;
+  if(!p.areas.includes(id)||age<0||!p.reviewedDecision&&age>(p.reviewed?168:48)*3600000)return false;
   if(p.kind!=='lift')return true;
   if(p.date&&p.date!==dayPlanToday()&&p.date!==dayPlanShift(dayPlanToday(),1))return false;
   const key=p.lift+'|'+(p.date||dayPlanToday());
@@ -7041,6 +7046,12 @@ function facebookLiftMatch(l,p){
  return p.liftId?String(l.id)===p.liftId:/^\d{1,2}$/.test(p.lift)&&new RegExp('^#'+p.lift+'(?:\\s|$)').test(l.name);
 }
 function facebookOpenedSince(r,p){
+ if(p.reviewedDecision){
+  if(p.resolution)return true;
+  if(!r||r.source!=='https://www.kirkwood.com/the-mountain/mountain-conditions/terrain-and-lift-status.aspx'||liftOlder(r)||r.unavailable||r.operationDispute?.lifts||r.sameStampConflict||r.operationCheck?.state!=='report-read'||r.relayLiftConflicts?.some(x=>String(x.id)===p.liftId))return false;
+  const own=r.lifts?.filter(l=>facebookLiftMatch(l,p))||[];
+  return own.length===1&&own[0].status==='Open'&&!own[0].sourceConflict&&!/partial|limited|mid[- ]?station|foot passenger|pedestrian/i.test(own[0].rawStatus||'')&&Date.parse(r.issuedAt)>Date.parse(p.issuedAt)&&Date.parse(r.issuedAt)<=Date.parse(r.observedAt)&&Date.parse(r.observedAt)<=Date.now();
+ }
  if(!r||p.kind!=='lift')return false;
  const after=at=>Date.parse(at)>Date.parse(p.issuedAt)&&Date.parse(at)<=Date.now();
  return !!(after(r.issuedAt)&&r.lifts?.some(l=>facebookLiftMatch(l,p)&&l.status==='Open'&&!l.sourceConflict)||
@@ -7056,6 +7067,11 @@ function facebookLiftContext(id,r){
   const p=notes.find(x=>facebookLiftMatch(l,x));if(!p)return l;
   const newer=Date.parse(r.issuedAt)>Date.parse(p.issuedAt);
   if(facebookOpenedSince(r,p))return l;
+  if(p.reviewedDecision){
+   const saved=r.operatingAccess?.liftNotices?.find(x=>x.id===String(l.id)&&x.source===p.source&&x.issuedAt===p.issuedAt);
+   const unknown=!!saved?.reopeningUnverified||p.reopeningUnverified||Date.now()-Date.parse(p.issuedAt)>=7*86400000||l.status==='Open'||liftOlder(r)||r.unavailable||r.operationDispute?.lifts;
+   return {...l,status:unknown?'Unknown':'Closed',rawStatus:unknown?'Reopening unverified':'Closed',openTime:null,closeTime:null,facebookNotice:p,facebookClosure:{listed:l.status,source:p.source,reopeningUnverified:unknown}};
+  }
   // A planned schedule and generic hours do not reopen a damaged chair.
   if(p.status==='closed'&&l.status==='Scheduled'&&(p.reviewed||p.damage||!newer))
    return {...l,status:'Closed',rawStatus:'Closed',openTime:null,closeTime:null,facebookNotice:p,facebookClosure:{listed:l.status,source:p.source}};
@@ -7067,8 +7083,8 @@ function facebookLiftContext(id,r){
 function facebookNoticeMarkup(p,id,compact=false){
  const r=liftView.reports[id],newer=facebookOpenedSince(r,p);
  if(newer&&compact)return '';
- const heading=p.reviewed?p.title:p.kind==='lift'?'Chair '+p.lift+' · '+p.status+(p.date?' · '+dayPlanLabel(p.date):''):p.status==='reopened'?'Reopening reported':'Operations update';
- const context=newer?'Later lift report listed this chair open. ':p.previous?'Previous post · Latest check failed. ':'';
+ const heading=p.reviewedDecision&&!newer&&(p.reopeningUnverified||Date.now()-Date.parse(p.issuedAt)>=7*86400000)?'Chair 4 (Sunrise) · Last confirmed closure; reopening unverified':p.reviewed?p.title:p.kind==='lift'?'Chair '+p.lift+' · '+p.status+(p.date?' · '+dayPlanLabel(p.date):''):p.status==='reopened'?'Reopening reported':'Operations update';
+ const context=newer?(p.resolution?.kind==='operator-post'?'Later official operator post confirmed reopening. ':'Later lift report listed this chair open. '):p.previous?'Previous post · Latest check failed. ':'';
  return '<div class="rp-fb-note'+(compact?' rp-fb-short':'')+'"><strong>'+esc((compact?liftAreas[id]+' · ':'')+(newer?'Earlier notice · ':'')+heading)+'</strong>'+
   (compact?'':'<p>'+esc(context+p.text)+'</p>')+'<div><a class="textlink" target="_blank" rel="noopener noreferrer" href="'+esc(p.source)+'">Official Facebook post</a> · '+esc(dateTime(p.issuedAt))+'</div></div>';
 }
