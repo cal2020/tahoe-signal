@@ -1,6 +1,7 @@
 // Separate source availability from exact incident agreement, clearance and historical coverage.
 // Read-only bounded diagnostic: one official XML, at most one mobile request per
-// missing center, no retry or alternate request after explicit refusal. No raw ticket bodies.
+// missing center or explicit app-reported presentation conflict, no retry or
+// alternate request after explicit refusal. Raw ticket IDs stay in memory.
 import {pathToFileURL} from 'node:url';
 import {PUBLIC_ORIGIN} from './live-site-origin.mjs';
 const centers={TKCC:'Truckee',SACC:'Sacramento',GGCC:'Bay Area',STCC:'Stockton'};
@@ -30,12 +31,35 @@ export function xmlCenterRoster(body){
  }
  return out;
 }
+function mobileInventory(body){
+ const ids=[];let malformed=0;
+ for(const match of body.matchAll(/<a\b([^>]*)>/gi)){
+  const href=match[1].match(/\bhref\s*=\s*["']?([^"'\s>]+)/i)?.[1]||'';
+  if(!/[?&](?:id|log)=/i.test(href)&&!/incident\.aspx\?/i.test(href))continue;
+  const id=href.match(/^(?:(?:(?:https:\/\/m\.chp\.ca\.gov)?\/|\.\/)?incident\.aspx)?\?id=(\d{6}[A-Z]{2}\d{4,6})$/i)?.[1]?.toUpperCase();
+  if(id)ids.push(id);else malformed++;
+ }
+ return {ids,malformed};
+}
 export function mobileCenterRoster(body,center){
  if(typeof body!=='string'||!textOnly(body).includes('Traffic for '+centers[center]))return {state:'unverified',listed:null};
- const ids=[...body.matchAll(/\bhref\s*=\s*["']?(?:(?:(?:https:\/\/m\.chp\.ca\.gov)?\/|\.\/)?incident\.aspx)?\?id=(\d{6}[A-Z]{2}\d{4,6})(?=["'\s>])/gi)].map(m=>m[1].toUpperCase());
+ const {ids,malformed}=mobileInventory(body);
  const mixed=ids.some(id=>id.slice(6,8)!==center.slice(0,2)&&!(center==='SACC'&&id.slice(6,8)==='TK'));
  const explicitEmpty=/<li\b[^>]*>\s*<\/li>/i.test(body)&&/Back to Top/i.test(body)&&!/[?&](?:id|log)=/i.test(body);
- return {state:!mixed&&(ids.length||explicitEmpty)?'listed':'unverified',listed:new Set(ids).size,duplicateLinks:ids.length-new Set(ids).size};
+ return {state:!mixed&&!malformed&&(ids.length||explicitEmpty)?'listed':'unverified',listed:new Set(ids).size,duplicateLinks:ids.length-new Set(ids).size,malformedLinks:malformed};
+}
+// Compare the private identity sets, not merely list sizes. No raw IDs,
+// names, notes, route or individual incident details leave this function.
+function presentationComparison(xml,center,xmlRoster,mobileBody,mobileRoster){
+ const scope='All ticket IDs in two official center inventories, retrieved separately; no scoped incident/detail or physical impact verification.';
+ if(xmlRoster?.state!=='listed'||mobileRoster?.state!=='listed'||typeof xml!=='string'||typeof mobileBody!=='string')return {state:'unverified',scope};
+ const block=[...xml.matchAll(/<Dispatch\s+ID\s*=\s*"([A-Z]{2}CC)"\s*>([\s\S]*?)<\/Dispatch>/g)].find(m=>m[1]===center)?.[2];
+ if(block==null)return {state:'unverified',scope};
+ const ids=new Set([...block.matchAll(/<Log\s+ID\s*=\s*"(\d{6}[A-Z]{2}\d{4,6})"\s*>/g)].map(m=>m[1])),other=new Set(mobileInventory(mobileBody).ids);
+ if(ids.size!==xmlRoster.listed||other.size!==mobileRoster.listed)return {state:'unverified',scope};
+ const common=[...ids].filter(id=>other.has(id)).length;
+ const xmlOnly=ids.size-common,mobileOnly=other.size-common;
+ return {state:xmlOnly||mobileOnly?'rosters-differ':'same-roster',xmlListed:ids.size,mobileListed:other.size,common,xmlOnly,mobileOnly,scope};
 }
 const safeReceipt=(v)=>v&&typeof v==='object'?Object.fromEntries(['state','status','reason','httpStatus','transportFailure','timeState','timeReason','checkedAt','responseDate','lastModified','ageSeconds','attempts','accessRefused'].filter(k=>['string','number','boolean'].includes(typeof v[k])).map(k=>[k,typeof v[k]==='string'?v[k].slice(0,160):v[k]])):null;
 export async function checkChpAvailability({fetcher=fetch,clock=Date.now,origin=PUBLIC_ORIGIN}={}){
@@ -53,19 +77,25 @@ export async function checkChpAvailability({fetcher=fetch,clock=Date.now,origin=
  const appPromise=(async()=>{try{
   const r=await fetcher(origin+'/api/incidents',{signal:AbortSignal.timeout(25000),headers:{Accept:'application/json','Cache-Control':'no-cache'},redirect:'error'});
   if(!r.ok)return {httpStatus:r.status};
-  const app=await r.json();return {httpStatus:r.status,retrievedAt:app.retrievedAt,coverage:Array.isArray(app.coverage)?app.coverage.filter(c=>Object.hasOwn(centers,c.center)).map(c=>({center:c.center,status:c.status,count:Number.isSafeInteger(c.count)?c.count:null,reason:typeof c.reason==='string'?c.reason.slice(0,160):null,sourceMode:c.sourceMode||null,mobileStatus:c.mobileStatus||null,mobileCheck:safeReceipt(c.mobileCheck)})):[],
+  const app=await r.json();return {httpStatus:r.status,retrievedAt:app.retrievedAt,coverage:Array.isArray(app.coverage)?app.coverage.filter(c=>Object.hasOwn(centers,c.center)).map(c=>({center:c.center,status:c.status,count:Number.isSafeInteger(c.count)?c.count:null,reason:typeof c.reason==='string'?c.reason.slice(0,160):null,sourceMode:c.sourceMode||null,mobileStatus:c.mobileStatus||null,mobileCheck:safeReceipt(c.mobileCheck),listingConflict:c.listingConflict===true,ticketDisputeCount:Array.isArray(c.ticketDisputes)?c.ticketDisputes.length:null,ticketScopeUnverifiedCount:Array.isArray(c.ticketScopeUnverified)?c.ticketScopeUnverified.length:null})):[],
    dispatchCheck:safeReceipt(app.dispatchCheck),quickMapCheck:safeReceipt(app.quickMapCheck),priorCount:Array.isArray(app.priorIncidents)?app.priorIncidents.length:null};
  }catch{return {httpStatus:null}}})();
- const x=await read(dispatch,'application/xml, text/xml'),roster=xmlCenterRoster(x.body),fallback={};
+ const x=await read(dispatch,'application/xml, text/xml'),roster=xmlCenterRoster(x.body),fallback={},app=await appPromise;
  let denied=x.receipt.state==='access-refused';
+ const retrieved=Date.parse(app.retrievedAt),initialClock=clock(),appInitiallyFresh=Number.isFinite(retrieved)&&retrieved<=initialClock&&initialClock-retrieved<=600000;
  for(const c of Object.keys(centers)){
-  if(roster[c].state==='listed'&&x.receipt.state==='current')continue;
-  if(denied){fallback[c]={state:'paused-after-refusal'};continue}
-  const m=await read(mobile+'?DispatchId='+c,'text/html');
-  fallback[c]={...m.receipt,roster:mobileCenterRoster(m.body,c)};
+  const xmlCurrent=roster[c].state==='listed'&&x.receipt.state==='current';
+  const rows=app.coverage?.filter(a=>a.center===c)||[],row=rows.length===1?rows[0]:null;
+  const diagnostic=appInitiallyFresh&&row?.status==='partial'&&(row.listingConflict||row.ticketDisputeCount>0||row.ticketScopeUnverifiedCount>0||
+   row.reason==='Fresh mobile and dispatch listings differ; unmatched incidents retained'||row.reason==='Same CHP ticket has differing source details; impacts unverified'||row.reason==='Same CHP ticket listed without verified road scope in another presentation');
+  if(xmlCurrent&&!diagnostic)continue;
+  const purpose=diagnostic&&xmlCurrent?'app-presentation-conflict':'missing-or-unverified-xml';
+  if(denied){fallback[c]={state:'paused-after-refusal',purpose};continue}
+  const m=await read(mobile+'?DispatchId='+c,'text/html'),mobileRoster=mobileCenterRoster(m.body,c);
+  fallback[c]={...m.receipt,roster:mobileRoster,purpose,...(xmlCurrent&&diagnostic?{presentationComparison:presentationComparison(x.body,c,roster[c],m.receipt.state==='current'?m.body:null,mobileRoster)}:{})};
   if(m.receipt.state==='access-refused')denied=true;
  }
- const app=await appPromise,finished=clock(),retrieved=Date.parse(app.retrievedAt),appFresh=Number.isFinite(retrieved)&&retrieved<=finished&&finished-retrieved<=600000;
+ const finished=clock(),appFresh=Number.isFinite(retrieved)&&retrieved<=finished&&finished-retrieved<=600000;
  const results=Object.keys(centers).map(c=>{
   const available=(x.receipt.state==='current'&&roster[c].state==='listed')||(fallback[c]?.state==='current'&&fallback[c]?.roster?.state==='listed');
   const rows=app.coverage?.filter(a=>a.center===c)||[],application=rows.length===1?rows[0]:null;
