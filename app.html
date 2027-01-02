@@ -5676,6 +5676,7 @@ function skiContext(r){
 }
 function trailAccessConflict(lifts,trails){return lifts?.open===0&&trails?.open>0}
 function trailFeedNote(r){
+ if(r?.terrainInventoryInvalid)return '<p class="notice"><strong>Current trail counts unverified.</strong> The official inventory contains incomplete records; current counts are withheld.</p>';
  if(!r?.lifts?.length||!r.terrain)return '';
  return liftCount(r,'Open')===0?'<p class="notice"><strong>'+(liftUnknownCount(r)?'Running lift count unverified.':liftOlder(r)?'Prior report: no lifts running.':'No lifts running.')+'</strong> Full-day resort closure is not confirmed.'+(r.terrain.open>0?' The trail feed lists '+r.terrain.open+'/'+r.terrain.total+' trails open; lift-served access is not confirmed.':'')+'</p>':'';
 }
@@ -5746,12 +5747,13 @@ function renderLiftTerrain(){
  tsq('#liftModeTabs').hidden=!valid||!!closed;tsq('#liftFilterBar').hidden=!valid||!!closed;tsq('#liftSearch').hidden=!valid||!!closed;
  tsqa('[data-lift-mode]').forEach(b=>{const active=b.dataset.liftMode===liftView.mode;b.classList.toggle('active',active);b.setAttribute('aria-pressed',String(active))});
  renderAccess();renderDayPlan();renderLiftList();
- tsq('#liftCompareWrap').hidden=!liftView.attempted;tsq('#liftComparison').innerHTML=(!liftView.attempted?[]:focusMountainPairs(Object.entries(liftAreas))).map(([id,n])=>{const p=displayLiftReport(id),ok=!!p?.lifts?.length,sk=p?.relayLiftConflicts?.length?null:p?.skiDay?.shown;return '<button type="button" class="op-compare'+(isNearbyMountain(id)?' focus-relevant':'')+'" data-lift-area="'+id+'"><strong>'+esc(n)+'</strong>'+(todaySkiClosure(id)?'<span class="wx-flag">Closed today</span>'+historicalSki(p,'lifts')+historicalSki(p,'trails')+wxSmall(dayPlanLabel(dayPlanToday()))+'</button>':'<span>'+(sk?dayPair(sk.lifts,'lifts'):p?.skiDay&&!p.skiDay.inDay?'No daytime sample':ok?esc(liftRunningSummary(p))+' · '+liftCount(p,'Hold')+' holds':'Report unavailable')+'</span><span>'+(sk?dayPair(sk.trails,'trails'):p?.skiDay&&!p.skiDay.inDay?'':ok&&p.terrain?esc(trailRatio(p.terrain))+(p.terrain.unknown?'':' trails open'):'Trail count not published')+'</span><small>'+esc(sk?(p.skiDay.inDay?'Reported ':'Daytime high · ')+dateTime(sk.issuedAt)+' · '+sk.held+' held':ok?liftStamp(p):'Check source')+'</small></button>')}).join('');
+ tsq('#liftCompareWrap').hidden=!liftView.attempted;tsq('#liftComparison').innerHTML=(!liftView.attempted?[]:focusMountainPairs(Object.entries(liftAreas))).map(([id,n])=>{const p=displayLiftReport(id),ok=!!p?.lifts?.length,sk=p?.relayLiftConflicts?.length?null:p?.skiDay?.shown;return '<button type="button" class="op-compare'+(isNearbyMountain(id)?' focus-relevant':'')+'" data-lift-area="'+id+'"><strong>'+esc(n)+'</strong>'+(todaySkiClosure(id)?'<span class="wx-flag">Closed today</span>'+historicalSki(p,'lifts')+historicalSki(p,'trails')+wxSmall(dayPlanLabel(dayPlanToday()))+'</button>':'<span>'+(sk?dayPair(sk.lifts,'lifts'):p?.skiDay&&!p.skiDay.inDay?'No daytime sample':ok?esc(liftRunningSummary(p))+' · '+liftCount(p,'Hold')+' holds':'Report unavailable')+'</span><span>'+(sk?dayPair(sk.trails,'trails'):p?.skiDay&&!p.skiDay.inDay?'':ok&&p.terrain?esc(trailRatio(p.terrain))+(p.terrain.unknown?'':' trails open'):p?.terrainInventoryInvalid?'Trail count unverified':'Trail count not published')+'</span><small>'+esc(sk?(p.skiDay.inDay?'Reported ':'Daytime high · ')+dateTime(sk.issuedAt)+' · '+sk.held+' held':ok?liftStamp(p):'Check source')+'</small></button>')}).join('');
 }
 function renderLiftList(){
  const r=displayLiftReport(liftView.selected),o=tsq('#liftList');if(todaySkiClosure(liftView.selected)||!r?.lifts?.length){o.innerHTML=roseOperationSources(r)+roseListingMarkup({...r,failedRefresh:true},true);tsq('#liftFilterBar').innerHTML='';return}
  const reach=liftView.mode==='terrain'?null:accessNow(liftView.selected);
  const terrain=liftView.mode==='terrain',all=terrain?(r.terrain?.trails||r.zones||[]):r.lifts;
+ if(terrain&&r.terrainInventoryInvalid){tsq('#liftFilterBar').innerHTML='';o.innerHTML=trailFeedNote(r);return}
  const filters=terrain?['All','Open','Closed','Unknown']:liftFilters;
  if(!filters.includes(liftView.filter))liftView.filter='All';
  tsq('#liftFilterBar').innerHTML=filters.map(s=>'<button type="button" data-lift-filter="'+s+'" class="'+(s===liftView.filter?'active':'')+'" aria-pressed="'+(s===liftView.filter)+'">'+esc(s==='Hold'?'On hold':s)+' ('+(s==='All'?all.length:all.filter(l=>l.status===s||(terrain&&s==='Closed'&&l.status==='Closed for day')).length)+')</button>').join('');

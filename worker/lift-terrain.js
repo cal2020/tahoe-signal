@@ -1,6 +1,6 @@
 import {readRoseSourceReceipt,readResortReport} from './source-check.js';
 // Public operational reports, independent of storage, subscriptions and email delivery.
-import {RESORTS,extractVailLiftFeed,parseLiftFeed,withVailSummary,palisadesOperating,parseRelay,operationClock} from './resorts.js';
+import {RESORTS,extractVailLiftFeed,parseLiftFeed,withVailSummary,palisadesOperating,parseRelay,operationClock,validOperationAsset,vailSkiingTrailRows} from './resorts.js';
 import {parseRoseSnow,snowTime} from './snow.js';
 const OPS_ROSE='https://skirose.com/feed/snow-report-xml';
 const OPS_ROSE_PAGE='https://skirose.com/snow-report/';
@@ -29,20 +29,23 @@ function opsReport(id,source,issuedAt,lifts,trails,extra={}){
 }
 export function parseVailOperations(html,id){
  const feed=extractVailLiftFeed(html,id),issuedAt=opsDate(feed.Date);
- const lifts=opsUnique(feed.Lifts.filter(l=>l.Id!=null&&l.Name).map(l=>({id:String(l.Id),name:String(l.Name),area:opsText(l.Mountain),status:opsStatus(l.Status),rawStatus:opsText(l.Status),openTime:opsTime(l.OpenTime),closeTime:opsTime(l.CloseTime)})));
- const trails=opsUnique((feed.GroomingAreas||[]).flatMap(a=>(a.Trails||[]).filter(t=>t.Id!=null&&t.TrailType==='Skiing').map(t=>({id:String(t.Id),name:String(t.Name),area:opsText(a.Name),status:t.IsOpen===true?'Open':t.IsOpen===false?'Closed':'Unknown',difficulty:opsText(t.Difficulty),groomed:typeof t.IsGroomed==='boolean'?t.IsGroomed:null}))));
+ const lifts=opsUnique(feed.Lifts.map(l=>({id:String(l.Id),name:String(l.Name),area:opsText(l.Mountain),status:opsStatus(l.Status),rawStatus:opsText(l.Status),openTime:opsTime(l.OpenTime),closeTime:opsTime(l.CloseTime)})));
+ const skiingRows=vailSkiingTrailRows(feed),trails=opsUnique((skiingRows||[]).map(({trail:t,area})=>({id:String(t.Id),name:String(t.Name),area:opsText(area),status:t.IsOpen===true?'Open':t.IsOpen===false?'Closed':'Unknown',difficulty:opsText(t.Difficulty),groomed:typeof t.IsGroomed==='boolean'?t.IsGroomed:null})));
  const hours=opsText(html.match(/class="[^"]*terrain_summary__hours_body[^"]*"[^>]*>([\s\S]*?)<\/div>/i)?.[1]).replace(/^OPEN\s*/i,'')||null;
  let notice=null;try{const a=JSON.parse(html.match(/FR\.sitewideAlertData\s*=\s*([^\n]+);/)?.[1]||'{}').SitewideAlert;const msg=opsText(a?.TitleAndBody);if(msg)notice={text:msg.slice(0,1200),source:RESORTS[id].liftSource,issuedAt:null}}catch{}
- return withVailSummary(opsReport(id,RESORTS[id].liftSource,issuedAt,lifts,trails.length?trails:null,{notice,hours,hoursSource:RESORTS[id].liftSource,terrainNote:'Counts from the resort’s listed skiing trails (not lift availability).'}),html);
+ return withVailSummary(opsReport(id,RESORTS[id].liftSource,issuedAt,lifts,trails.length?trails:null,{notice,hours,hoursSource:RESORTS[id].liftSource,...(skiingRows===null?{terrainInventoryInvalid:true}:{}),terrainNote:skiingRows===null?'Official trail inventory could not be verified; current counts withheld.':'Counts from the resort’s listed skiing trails (not lift availability).'}),html);
 }
 export function parsePalOperations(data,now=new Date()){
- const r=data.Resorts?.find(x=>x.Name==='Palisades Tahoe');if(!r||!Array.isArray(r.MountainAreas))throw Error('Invalid Palisades feed');
+ const r=data.Resorts?.find(x=>x.Name==='Palisades Tahoe');if(!r||!Array.isArray(r.MountainAreas)||r.MountainAreas.some(a=>typeof a?.Name!=='string'||!a.Name.trim()))throw Error('Invalid Palisades feed');
  const day=new Intl.DateTimeFormat('en-US',{timeZone:'America/Los_Angeles',weekday:'long'}).format(now);
  return Object.entries(OPS_AREAS).map(([id,names])=>{
-  const areas=r.MountainAreas.filter(a=>names.includes(a.Name)),lifts=opsUnique(areas.flatMap(a=>(a.Lifts||[]).filter(l=>l.Id!=null&&l.Name).map(l=>({id:String(l.Id),name:l.Name,area:a.Name,status:palisadesOperating(l)?'Open':opsStatus(l.StatusEnglish||l.Status),rawStatus:opsText(l.Status),openTime:opsTime(l.Hours?.[day]?.Open),closeTime:opsTime(l.Hours?.[day]?.Close),updatedAt:opsDate(l.UpdateDate)}))));
-  const trails=opsUnique(areas.flatMap(a=>(a.Trails||[]).filter(t=>t.Id!=null&&t.Name).map(t=>({id:String(t.Id),name:t.Name,area:a.Name,status:opsStatus(t.StatusEnglish||t.Status),difficulty:opsText(t.Difficulty),groomed:t.Grooming==='Yes',updatedAt:opsDate(t.UpdateDate)}))));
+  const areas=r.MountainAreas.filter(a=>names.includes(a?.Name));
+  if(areas.some(a=>!Array.isArray(a.Lifts)||!a.Lifts.every(validOperationAsset)))return {id,source:OPS_PAL,unavailable:true,invalidInventory:true};
+  const lifts=opsUnique(areas.flatMap(a=>a.Lifts.map(l=>({id:String(l.Id),name:l.Name,area:a.Name,status:palisadesOperating(l)?'Open':opsStatus(l.StatusEnglish||l.Status),rawStatus:opsText(l.Status),openTime:opsTime(l.Hours?.[day]?.Open),closeTime:opsTime(l.Hours?.[day]?.Close),updatedAt:opsDate(l.UpdateDate)}))));
+  const invalidTrails=areas.some(a=>a.Trails!=null&&(!Array.isArray(a.Trails)||!a.Trails.every(validOperationAsset))||a.Trails==null&&a.TotalTrailsCount>0);
+  const trails=invalidTrails?[]:opsUnique(areas.flatMap(a=>(a.Trails||[]).map(t=>({id:String(t.Id),name:t.Name,area:a.Name,status:opsStatus(t.StatusEnglish||t.Status),difficulty:opsText(t.Difficulty),groomed:t.Grooming==='Yes',updatedAt:opsDate(t.UpdateDate)}))));
   if(!lifts.length)return {id,source:OPS_PAL,unavailable:true};
-  const report=opsReport(id,OPS_PAL,opsDate(r.LastUpdate||data.LastUpdate),lifts,trails.length?trails:null,{hours:null,terrainNote:'Individual ski-area trails; shared resort-wide totals are not used.'});
+  const report=opsReport(id,OPS_PAL,opsDate(r.LastUpdate||data.LastUpdate),lifts,trails.length?trails:null,{hours:null,...(invalidTrails?{terrainInventoryInvalid:true}:{}),terrainNote:invalidTrails?'Official trail inventory could not be verified; current counts withheld.':'Individual ski-area trails; shared resort-wide totals are not used.'});
   // The source has explicit aggregate counts; if the named trails differ show both rather than hiding the discrepancy.
   if(report.terrain&&areas.every(a=>Number.isInteger(a.OpenTrailsCount)&&Number.isInteger(a.TotalTrailsCount))){report.terrain.publishedOpen=areas.reduce((n,a)=>n+a.OpenTrailsCount,0);report.terrain.publishedTotal=areas.reduce((n,a)=>n+a.TotalTrailsCount,0)}
   return report;
@@ -194,7 +197,7 @@ export async function fetchPalOperations(read){
   });
   if(!config.ok){const check={...config.check,state:config.check.state==='report-invalid'?'configuration-invalid':'configuration-unavailable'};return [fail('palisades',OPS_PAL,check),fail('alpine',OPS_PAL,check)]}
   const result=await readResortReport(()=>read(config.report),text=>parsePalOperations(JSON.parse(text)));
-  return result.ok?result.report.map(r=>({...r,observedAt:result.observedAt,operationCheck:result.check})):[fail('palisades',OPS_PAL,result.check),fail('alpine',OPS_PAL,result.check)];
+  return result.ok?result.report.map(({invalidInventory,...r})=>({...r,observedAt:result.observedAt,operationCheck:invalidInventory?{...result.check,state:'report-invalid'}:result.check})):[fail('palisades',OPS_PAL,result.check),fail('alpine',OPS_PAL,result.check)];
 }
 export async function fetchLiftTerrain(fetchText,readSource=null,saveReceipts=null){
  const receipts=[];

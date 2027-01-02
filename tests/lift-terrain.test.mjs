@@ -164,3 +164,45 @@ test('a shared transient timeout has one two-attempt budget and immutable failur
  assert.equal(snow.transportFailure,'timeout');assert.equal(ops.transportFailure,'timeout');assert.equal(snow.attempts,2);assert.equal(ops.attempts,2);assert.equal(snow.checkedAt,ops.checkedAt);
  assert.deepEqual(calls.filter(x=>x[0].endsWith('/snow-report/')).map(x=>x[1]),[18000,4000]);
 });
+
+test('malformed official lift identities never shrink the denominator or create fictitious asset IDs',async()=>{
+ const {parseLiftFeed}=await import('../worker/resorts.js');
+ const valid={IsSuccessful:true,ResortId:7,Date:date,Lifts:[{Id:1,Name:'Lift A',Status:'Open'}]};
+ const html=x=>'FR.TerrainStatusFeed = '+JSON.stringify(x)+';';
+ for(const invalid of [{Name:'Lift B',Status:'Closed'},{Id:null,Name:'Lift B'},{Id:'',Name:'Lift B'},{Id:'undefined',Name:'Lift B'},{Id:{},Name:'Lift B'},{Id:2,Name:' '},null]){
+  const raw=html({...valid,Lifts:[...valid.Lifts,invalid]});
+  assert.throws(()=>parseVailOperations(raw,'heavenly'),/Unverified lift feed/);
+  assert.throws(()=>parseLiftFeed(raw,'heavenly'),/Unverified lift feed/);
+ }
+ const invalid=html({...valid,Lifts:[...valid.Lifts,{Name:'Lift B',Status:'Closed'}]});
+ const read=await fetchLiftTerrain(async url=>{if(url.includes('skiheavenly'))return invalid;if(url.includes('northstar'))return vail(12);throw Error('offline')});
+ const h=read.reports.find(x=>x.id==='heavenly'),n=read.reports.find(x=>x.id==='northstar');
+ assert.equal(h.unavailable,true);assert.equal(h.operationCheck.state,'report-invalid');assert.equal(h.lifts,undefined);assert.equal(n.lifts.length,4);
+});
+
+test('malformed named terrain withholds current trail totals independently of valid lifts',async()=>{
+ const {parseLiftFeed}=await import('../worker/resorts.js');
+ const base={IsSuccessful:true,ResortId:7,Date:date,Lifts:[{Id:1,Name:'Chair',Status:'Open'}]},run={Id:1,Name:'Run A',TrailType:'Skiing',IsOpen:true};
+ for(const bad of [{Name:'Run B',TrailType:'Skiing',IsOpen:false},{Id:2,Name:'Run B',IsOpen:false},null]){
+  const raw='FR.TerrainStatusFeed = '+JSON.stringify({...base,GroomingAreas:[{Name:'Area',Trails:[run,bad]}]})+';';
+  const modern=parseVailOperations(raw,'heavenly'),legacy=parseLiftFeed(raw,'heavenly');
+  assert.equal(modern.lifts.length,1);assert.equal(legacy.total,1);assert.equal(modern.terrain,null);assert.equal(legacy.terrain,undefined);assert.match(modern.terrainNote,/counts withheld/);assert.match(legacy.terrainNote,/counts withheld/);
+ }
+ const raw='FR.TerrainStatusFeed = '+JSON.stringify({...base,GroomingAreas:[{Name:'Area',Trails:[run,{TrailType:'Non-ski'}]}]})+';';
+ assert.equal(parseVailOperations(raw,'heavenly').terrain.total,1);
+ const local=structuredClone(pal);local.Resorts[0].MountainAreas[0].Trails.push({Name:'Run B',Status:'Closed'});
+ const [p,a]=parsePalOperations(local);assert.equal(p.lifts.length,1);assert.equal(p.terrain,null);assert.match(p.terrainNote,/counts withheld/);assert.equal(a.terrain.total,1);
+});
+
+test('Palisades invalid Olympic lift inventory leaves valid Alpine report and independent parking evidence available',async()=>{
+ const {parsePalisadesFeed,fetchResortData}=await import('../worker/resorts.js');
+ const local=structuredClone(pal),resort=local.Resorts[0];resort.MountainAreas[0].Lifts.push({Name:'Missing ID',Status:'Closed'});
+ resort.ParkingLots=[{Name:'Alpine Lots',Status:'Open'}];
+ const [p,a]=parsePalOperations(local);assert.equal(p.unavailable,true);assert.equal(p.lifts,undefined);assert.equal(a.lifts.length,1);
+ const combined=parsePalisadesFeed(local);assert.equal(combined.lift,null);assert.match(combined.posts[0].text,/Alpine Lots: Open/);
+ const read=async url=>{if(url.includes('v4.mtnfeed'))return JSON.stringify({resortIds:[61],bearerToken:'fixture-only'});if(url.includes('mtnpowder'))return JSON.stringify(local);throw Error('offline')};
+ const [modern,legacy]=await Promise.all([fetchLiftTerrain(read),fetchResortData(read)]);
+ const olympic=modern.reports.find(x=>x.id==='palisades'),alpine=modern.reports.find(x=>x.id==='alpine'),both=legacy.resorts.find(x=>x.id==='palisades');
+ assert.equal(olympic.operationCheck.state,'report-invalid');assert.equal(alpine.operationCheck.state,'report-read');assert.equal(both.lift.ok,false);assert.equal(both.lift.check.state,'report-invalid');assert.equal(both.relay.ok,true);assert.match(both.relay.posts[0].text,/Alpine Lots: Open/);
+ assert.doesNotMatch(JSON.stringify([modern,legacy]),/fixture-only/);
+});
