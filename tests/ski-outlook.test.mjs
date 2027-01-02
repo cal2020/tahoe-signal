@@ -407,3 +407,13 @@ test('W01 separately calculate the exact served page choice and date views, dete
  capture.targets[0].dates[0].state='field-mismatch';assert.equal(referenceSkiChoice(capture),null);
  assert.equal((await replay()).realChoiceEvidence,undefined);
 });
+
+test('W01 exact compiled Worker page, CSP nonce and reported release are replayed with no network or account bindings',async()=>{
+ const {default:worker}=await import('../dist/server/index.js'),origin='https://candidate.invalid';
+ const calls=[],fetcher=async url=>{const path=new URL(url).pathname;assert.ok(['/','/api/version'].includes(path));calls.push(path);return worker.fetch(new Request(url),{})};
+ const build=(await (await fetcher(origin+'/api/version')).json()).build;
+ const f=feeds(),capture=controlledChoiceCapture(f);
+ const result=await checkCapturedSkiChoice({capture,fetcher,origin,buildBefore:build});
+ assert.equal(result.status,'ski-choice-replay-verified',JSON.stringify(result));assert.equal(result.pageBuild,build);assert.equal(result.buildAfter,build);assert.equal(result.matchedRows,42);assert.equal(result.matchedDateViews,7);
+ assert.deepEqual(calls,['/api/version','/','/api/version']);
+});
