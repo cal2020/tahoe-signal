@@ -280,13 +280,16 @@ export async function fetchMountainForecasts(fetchJSON,db=null,now=Date.now()){
    return {...report,unavailable:true,forecastRead:'rolling-generation-unverified',forecastReadSource:readSource,returnedIssue:f.updateTime,returnedGeneratedAt:f.generatedAt,
     ...(prior?{priorForecast:prior}:{}),...(partial?{partialForecast:partial}:{})};
   }
+  // Preserve independently matched future subsets above, but never publish or
+  // cache a projected current report from a malformed raw period sequence.
+  if(!verifiedNarrativePeriods(f.periods,now).length)return {...report,unavailable:true,narrativeSequenceVerified:false,forecastRead:'period-sequence-unverified',forecastReadSource:readSource,returnedIssue:f.updateTime,...(prior?{priorForecast:prior}:{})};
   if(db&&exactGrid&&gridElevationFt>0&&issue<=now&&now-issue<=12*3600000&&(!prior||issue>priorIssue||issue===priorIssue&&Number.isFinite(generated)&&generated<=now&&(!Number.isFinite(priorGenerated)||generated>priorGenerated))){
    const record={source:forecastSource,readSource,target:[s.lat,s.lon],grid:[s.office,s.x,s.y],gridElevationFt,issuedAt:f.updateTime,...(Number.isFinite(generated)&&generated<=now?{generatedAt:f.generatedAt}:{}),savedAt:checkedAt,periods};
    writes.push(db.prepare(`INSERT INTO evidence_cache(cache_key,payload,observed) VALUES(?,?,?)
     ON CONFLICT(cache_key) DO UPDATE SET payload=excluded.payload,observed=excluded.observed
     WHERE excluded.observed>evidence_cache.observed OR (excluded.observed=evidence_cache.observed AND julianday(json_extract(excluded.payload,'$.generatedAt'))>COALESCE(julianday(json_extract(evidence_cache.payload,'$.generatedAt')),0))`).bind(narrativeCacheKey(s),JSON.stringify(record),new Date(issue).toISOString()));
   }
-  return {...report,elevation:gridElevationFt,gridElevationFt,issuedAt:f.updateTime,forecastReadSource:readSource,...(Number.isFinite(generated)?{generatedAt:f.generatedAt}:{}),stale:now-issue>12*3600000,narrativeSequenceVerified:verifiedNarrativePeriods(f.periods,now).length>0,forecastRead:'direct',...(prior&&issue===priorIssue&&Number.isFinite(priorGenerated)&&Number.isFinite(generated)&&generated<priorGenerated&&equivalentPrior(f)?{generationAgreement:'same-active-periods',lastVerifiedGenerationAt:prior.generatedAt}:{}),periods};
+  return {...report,elevation:gridElevationFt,gridElevationFt,issuedAt:f.updateTime,forecastReadSource:readSource,...(Number.isFinite(generated)?{generatedAt:f.generatedAt}:{}),stale:now-issue>12*3600000,narrativeSequenceVerified:true,forecastRead:'direct',...(prior&&issue===priorIssue&&Number.isFinite(priorGenerated)&&Number.isFinite(generated)&&generated<priorGenerated&&equivalentPrior(f)?{generationAgreement:'same-active-periods',lastVerifiedGenerationAt:prior.generatedAt}:{}),periods};
  }));
  await savedRows;
  await lookupZone.flush();

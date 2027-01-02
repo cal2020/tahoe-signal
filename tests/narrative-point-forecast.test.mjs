@@ -262,13 +262,14 @@ test('prior-hour current window after bounded revalidation exposes only matching
 });
 
 
-test('raw narrative completeness is stamped before projection drops an invalid edge interval',async()=>{
+test('raw narrative completeness is checked before projection can drop an invalid edge interval',async()=>{
  const brief=await fetchMountainForecasts(async url=>{
   const raw=await reader(url);if(url===gridURL(points[0]))raw.properties.periods.push({name:'Missing trailing period',startTime:at(6),endTime:'invalid',shortForecast:'Snow'});
   return raw;
  },null,now);
- assert.equal(brief.reports[0].periods.length,1);
+ assert.equal(brief.reports[0].periods,undefined);assert.equal(brief.reports[0].unavailable,true);assert.equal(brief.reports[0].forecastRead,'period-sequence-unverified');
  assert.equal(brief.reports[0].narrativeSequenceVerified,false);
+ const app=page({now:at(0)});await app.settle();app.run('renderOutlook('+JSON.stringify(brief)+')');const html=app.elements.get('resortOutlook').innerHTML;assert.match(html,/Kirkwood<\/strong> · Forecast unavailable/);assert.match(html,/Current forecast withheld/);
  assert.ok(brief.reports.slice(1).every(r=>r.narrativeSequenceVerified===true));
  const {pushSnapshot}=await import('../worker/push.js');
  assert.equal(pushSnapshot({kind:'forecast',area:'kirkwood'},{'mountain-forecast':brief},now),null);
