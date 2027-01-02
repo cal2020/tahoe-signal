@@ -77,3 +77,17 @@ test('forecast gap details expose only current scoped warning diagnostics and no
  p.run('state.latestForecastSweep.targets[0].checkedAt='+JSON.stringify(pt)+';state.latestForecastSweep.targets.push(state.latestForecastSweep.targets[0])');assert.doesNotMatch(p.run('wxHourlyReceipt()'),/NWS refused the active-warning request/);
  p.run('state.latestForecastSweep.targets.pop();state.latestForecastSweep.targets[0].receiptIdentityUnverified=true');assert.doesNotMatch(p.run('wxHourlyReceipt()'),/NWS refused the active-warning request/);
 });
+
+test('one NV-88 summary identifies the separate missing receipts without listing one corridor twice',async()=>{
+ const p=page({now:pt});await p.settle();
+ const a={checkedAt:at(-1),previousCheckedAt:at(-2),restrictionsVerified:false,incidentsVerified:true,comparison:'unverified'};
+ p.run('Object.assign(state,{latestError:false,latestLoading:false,latestCheckedAt:Date.now(),latestObserved:'+JSON.stringify(pt)+',latestStatus:"partial",latestGaps:["nv:I-580","nv:SR-88"],latestChangeCount:0,latestComparisonComplete:false,latestApproach88:'+JSON.stringify(a)+'})');
+ let h=p.run('recentCheckStatus()');
+ assert.match(h,/I-580 NV, NV-88 Kirkwood approach \(road listings and approach check\).*Changes may be missing/);
+ assert.equal((h.match(/NV-88/g)||[]).length,1);assert.doesNotMatch(h,/SR-88 NV/);
+ p.run('state.latestGaps=["nv:I-580"]');
+ assert.match(p.run('recentCheckStatus()'),/NV-88 Kirkwood approach \(approach check\)/);
+ p.run('state.latestGaps=["nv:SR-88"];state.latestApproach88.restrictionsVerified=true');
+ assert.match(p.run('recentCheckStatus()'),/NV-88 Kirkwood approach \(road listings\)/);
+ assert.doesNotMatch(p.run('recentCheckStatus()'),/No changes in the verified archive/);
+});
