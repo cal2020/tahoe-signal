@@ -20,7 +20,7 @@ test('W10 after closing: peaks, paired trails, latest report, repeat reads, gaps
  assert.equal(o.coverage.missingBuckets,86);
  const ui=page({now:at(17)});await ui.settle();
  ui.run('Object.assign(liftView,{attempted:true,selected:"heavenly",archive:true,overall:'+JSON.stringify(o)+',reports:'+JSON.stringify({heavenly:{...closed,skiDay:d}})+'});renderSkiSummary()');
- assert.match(ui.elements.get('todaySkiDay').innerHTML,/4\/90 resort check buckets with a count · 86 gaps · 3 distinct publications · 1 repeated publication reads/);
+ assert.match(ui.elements.get('todaySkiDay').innerHTML,/4\/90 resort check buckets with a count · 86 gaps · 3 distinct publications · 1 repeated publication read/);
  assert.match(ui.elements.get('todaySkiDay').innerHTML,/observed lower bounds on published inventory/);
  assert.match(ui.elements.get('todaySkiDay').innerHTML,/same five-minute check bucket, not synchronized publications/);
  assert.match(ui.run("skiContext(liftView.reports.heavenly)"),/Highest sampled lift count.*3\/4 lifts.*12:00 PM.*52\/100 trails.*Latest daytime report.*2\/4 lifts.*3:00 PM.*43\/100 trails/s);
