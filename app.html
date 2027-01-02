@@ -5312,24 +5312,31 @@ const municipalWorkMap='https://experience.arcgis.com/experience/a38b2c5a341d46d
 const placerNoticeMap='https://www.placer.ca.gov/11019/Current-Incidents';
 function municipalWorkReceipt(data,failed,now=Date.now(),city='carson'){
  const checked=Date.parse(data?.checkedAt),until=Date.parse(data?.windowEnd),kinds=city==='reno'?['projects','maintenance','detours']:['closures','blocks','detours'];
- if(failed||!['listed','partial'].includes(data?.status)||!Number.isFinite(checked)||checked>now||now-checked>5*60000||until!==checked+2*86400000||!Array.isArray(data.layers)||data.layers.length!==3||!kinds.every(k=>data.layers.filter(l=>l?.kind===k).length===1))return '<p>Current city schedule not verified. Open the official map.</p>';
- let rejected=false,observedLayers=0,notices=[];
+ if(!['listed','partial','unavailable'].includes(data?.status)||failed||!Number.isFinite(checked)||checked>now||now-checked>5*60000||until!==checked+2*86400000||!Array.isArray(data.layers)||data.layers.length!==3||!kinds.every(k=>data.layers.filter(l=>l?.kind===k).length===1))return '<p>Current city schedule not verified. Open the official map.</p>';
+ const expectedStatus=data.layers.every(l=>l.status==='listed')?'listed':data.layers.every(l=>l.status==='unavailable')?'unavailable':'partial';
+ if(expectedStatus!==data.status)return '<p>Current city schedule not verified. Open the official map.</p>';
+ let rejected=false,observedLayers=0,notices=[],gaps=[];
+ const names={projects:'Construction projects',maintenance:'Maintenance',detours:'Detour notices',closures:'Closures',blocks:'Intersection notices'};
+ const reasons={'publisher-error':'Publisher reported an error','inventory-truncated':'Only part of the inventory was returned','schema-unverified':'Response format could not be verified','record-identity-unverified':'Record identities could not be verified','request-timeout':'Source did not respond in time','request-failed':'Source could not be reached','http-error':'Official source returned an error'};
+ const details={'missing-notice-text':'missing notice text','invalid-record-clock':'invalid record dates','outside-query-window':'outside the requested dates','unrecognized-incident-flag':'unrecognized incident label'};
  for(const layer of data.layers){
-  if(!['listed','partial'].includes(layer.status)||!Array.isArray(layer.notices)||!Number.isSafeInteger(layer.listed)||layer.listed<0||layer.listed>100||!Number.isSafeInteger(layer.invalid)||layer.invalid<0||layer.listed!==layer.notices.length+layer.invalid){rejected=true;continue}
-  observedLayers++;if(layer.status==='partial'||layer.invalid)rejected=true;
-  const ids=new Set();
+  if(!['listed','partial'].includes(layer.status)||!Array.isArray(layer.notices)||!Number.isSafeInteger(layer.listed)||layer.listed<0||layer.listed>100||!Number.isSafeInteger(layer.invalid)||layer.invalid<0||layer.listed!==layer.notices.length+layer.invalid){rejected=true;gaps.push(names[layer.kind]+': '+(Object.hasOwn(reasons,layer.reason)?reasons[layer.reason]:'Schedule not verified')+(layer.reason==='http-error'&&Number.isInteger(layer.httpStatus)&&layer.httpStatus>=400&&layer.httpStatus<=599?' (HTTP '+layer.httpStatus+')':''));continue}
+  observedLayers++;if(layer.status==='partial'||layer.invalid){rejected=true;const counts=Object.entries(layer.rejectedReasons||{}).filter(([key,n])=>Object.hasOwn(details,key)&&Number.isSafeInteger(n)&&n>0&&n<=layer.invalid);gaps.push(names[layer.kind]+': '+layer.invalid+' record'+(layer.invalid===1?'':'s')+' withheld'+(counts.length&&counts.reduce((sum,[,n])=>sum+n,0)===layer.invalid?' ('+counts.map(([key,n])=>n+' '+details[key]).join(', ')+')':''))}
+  const ids=new Set();let malformed=0;
   for(const n of layer.notices){
    const start=Date.parse(n?.startAt),end=Date.parse(n?.endAt),edited=Date.parse(n?.editedAt);
-   if(!Number.isSafeInteger(n?.id)||n.id<1||ids.has(n.id)||typeof n.street!=='string'||!n.street.trim()||typeof n.description!=='string'||!n.description.trim()||!Number.isFinite(start)||!Number.isFinite(end)||!Number.isFinite(edited)||start>end||start>until||end<checked||edited>checked){rejected=true;continue}
+   if(!Number.isSafeInteger(n?.id)||n.id<1||ids.has(n.id)||typeof n.street!=='string'||!n.street.trim()||typeof n.description!=='string'||!n.description.trim()||!Number.isFinite(start)||!Number.isFinite(end)||!Number.isFinite(edited)||start>end||start>until||end<checked||edited>checked){rejected=true;malformed++;continue}
    ids.add(n.id);if(end<now)continue;
    notices.push({...n,kind:layer.kind});
   }
+  if(malformed)gaps.push(names[layer.kind]+': '+malformed+' additional record'+(malformed===1?'':'s')+' could not be verified');
  }
- if(!observedLayers)return '<p>Current city schedule not verified. Open the official map.</p>';
+ const gapMarkup=gaps.length?'<ul class="source-gap-list">'+gaps.map(g=>'<li>'+esc(g)+'</li>').join('')+'</ul>':'';
+ if(!observedLayers)return '<p>Current city schedule not verified. Checked '+esc(dateTime(data.checkedAt))+'. Open the official map.</p>'+gapMarkup;
  // Put the explicitly named Highway 50 work first; the rest remain local schedules.
  notices.sort((a,b)=>Number(/(?:hwy|highway|us)[ -]*50/i.test(b.street))-Number(/(?:hwy|highway|us)[ -]*50/i.test(a.street))||Date.parse(a.startAt)-Date.parse(b.startAt));
  const cards=notices.map(n=>'<div class="category-report"><h4>'+esc(n.street)+'</h4><p>'+esc(n.description)+'</p><small>'+esc(n.kind==='blocks'?'Intersection notice':n.kind==='detours'?'Detour schedule':n.kind==='maintenance'?'Maintenance schedule':'Road-work schedule')+' · '+(Date.parse(n.startAt)>now?'Starts ':'Published period starts ')+esc(dateTime(n.startAt))+' · ends '+esc(dateTime(n.endAt))+' · city record edited '+esc(dateTime(n.editedAt))+'</small></div>').join('');
- return '<p><strong>'+notices.length+' published schedule record'+(notices.length===1?'':'s')+'</strong> covering now through the next 48 hours'+(rejected||data.status==='partial'?' · incomplete source response':'')+'. Checked '+esc(dateTime(data.checkedAt))+'. '+(!notices.length?'No matching records received; this does not establish clear roads. ':'')+'Daily hours and exceptions in each notice still apply. Actual lane status is not verified.</p>'+(cards?'<details data-refresh-anchor="'+city+'-notices"><summary>View city notices ('+notices.length+')</summary>'+cards+'</details>':'');
+ return '<p><strong>'+notices.length+' published schedule record'+(notices.length===1?'':'s')+'</strong> covering now through the next 48 hours'+(rejected||data.status==='partial'?' · incomplete source response':'')+'. Checked '+esc(dateTime(data.checkedAt))+'. '+(!notices.length?'No matching records received; this does not establish clear roads. ':'')+'Daily hours and exceptions in each notice still apply. Actual lane status is not verified.</p>'+gapMarkup+(cards?'<details data-refresh-anchor="'+city+'-notices"><summary>View city notices ('+notices.length+')</summary>'+cards+'</details>':'');
 }
 function municipalWorkMarkup(area=null,base=null,roads=[],origin=''){
  const carson=!area||origin==='carson',reno=!area||origin==='reno';
@@ -5348,7 +5355,7 @@ async function loadMunicipalWork(force=false){
 async function loadCityWork(view,path,force){
  if(view.pending)return view.pending;
  if(!force&&view.at&&Date.now()-view.at<120000)return;
- view.pending=(async()=>{try{const r=await fetch(path,{signal:AbortSignal.timeout(12000)});if(!r.ok)throw Error('Local source unavailable');view.data=await r.json();view.failed=view.data?.status==='unavailable'}catch{view.failed=true}finally{view.at=Date.now();renderLocalPlows()}})();
+ view.pending=(async()=>{try{const r=await fetch(path,{signal:AbortSignal.timeout(12000)});if(!r.ok)throw Error('Local source unavailable');view.data=await r.json();view.failed=false}catch{view.failed=true;view.data=null}finally{view.at=Date.now();renderLocalPlows()}})();
  try{await view.pending}finally{view.pending=null}
 }
 function renderLocalPlows(){
