@@ -39,7 +39,7 @@ export function readOnlyCandidateFetcher(worker,sourceFetch=fetch){
   return sourceFetch(url,options);
  };
 }
-export async function checkCandidate({worker,sourceFetch=fetch,clock=Date.now,profile='all',expectedBuild=null}={}){
+export async function checkCandidate({worker,sourceFetch=fetch,clock=Date.now,profile='all',expectedBuild=null,wait}={}){
  if(!['all','forecast','resorts','corridor','pavement'].includes(profile))throw Error('Unknown candidate comparison profile');
  const selected=profile==='forecast'?comparisons.filter(([name])=>name==='grid'):profile==='resorts'?comparisons.filter(([name])=>['snow','operations'].includes(name)):profile==='corridor'?comparisons.filter(([name])=>name==='roseCorridor'):profile==='pavement'?comparisons.filter(([name])=>['pavement','pavementAlternates'].includes(name)):comparisons;
  const gates=[...selected.map(([name,,status])=>[name,status]),...(selected.some(([name])=>name==='grid')?[['skiOutlook','ski-outlook-source-agreement-verified']]:[])];
@@ -55,7 +55,7 @@ export async function checkCandidate({worker,sourceFetch=fetch,clock=Date.now,pr
   // comparison and captured NDOT replay instead.
   if(deferredNevada.has(name)){results[name]={status:'comparison-deferred-provider-pause-unverified',error:'Unbound candidate cannot verify the shared Nevada 511 pause. Use the guarded live audit and captured NDOT replay.'};continue}
   try{
-   const result=await check({fetcher,origin,clock,session});
+   const result=await check({fetcher,origin,clock,session,...(wait?{wait}:{})});
    if(name==='grid'){
     const {skiOutlook,...grid}=result;results.grid=grid;results.skiOutlook=skiOutlook??{status:'comparison-unavailable',error:'No independent outlook result'};
    }else results[name]=result;
