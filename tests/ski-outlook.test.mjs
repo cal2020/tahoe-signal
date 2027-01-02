@@ -397,7 +397,7 @@ test('W01 separately calculate the exact served page choice and date views, dete
  assert.equal(expected.rows.length,42);assert.equal(expected.ranked.length,41);
  assert.equal(expected.primary.id,r.id);assert.equal(expected.primary.key,w.date);assert.notEqual(expected.backup.key,w.date);
  const html=readFileSync('app.html','utf8').replace('__RIDGEPOP_APP_BUILD__',build);
- const replay=async(document=html,after=build)=>checkCapturedSkiChoice({capture,origin:'https://fixture.invalid',buildBefore:build,fetcher:async u=>u.endsWith('/api/version')?Response.json({build:after}):new Response(document)});
+ const replay=async(document=html,after=build)=>checkCapturedSkiChoice({capture,origin:'https://fixture.invalid',buildBefore:build,localCandidate:true,fetcher:async u=>u.endsWith('/api/version')?Response.json({build:after}):new Response(document)});
  const ok=await replay();assert.equal(ok.status,'ski-choice-replay-verified',JSON.stringify(ok));
  assert.equal(ok.matchedRows,42);assert.equal(ok.matchedDateViews,7);assert.equal(ok.realChoiceEvidence,'primary-and-backup-in-captured-inputs');assert.equal(ok.primary,w.date+'|'+r.id);
  const wrong=await replay(html.replace('b.snow-a.snow','a.snow-b.snow'));
@@ -413,7 +413,7 @@ test('W01 exact compiled Worker page, CSP nonce and reported release are replaye
  const calls=[],fetcher=async url=>{const path=new URL(url).pathname;assert.ok(['/','/api/version'].includes(path));calls.push(path);return worker.fetch(new Request(url),{})};
  const build=(await (await fetcher(origin+'/api/version')).json()).build;
  const f=feeds(),capture=controlledChoiceCapture(f);
- const result=await checkCapturedSkiChoice({capture,fetcher,origin,buildBefore:build});
+ const result=await checkCapturedSkiChoice({capture,fetcher,origin,buildBefore:build,localCandidate:true});
  assert.equal(result.status,'ski-choice-replay-verified',JSON.stringify(result));assert.equal(result.pageBuild,build);assert.equal(result.buildAfter,build);assert.equal(result.matchedRows,42);assert.equal(result.matchedDateViews,7);
  assert.deepEqual(calls,['/api/version','/','/api/version']);
 });
