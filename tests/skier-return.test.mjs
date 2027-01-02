@@ -49,7 +49,7 @@ test('lift alert selects the affected area and shows the latest status beside th
  const r=mountain(p.run,'heavenly',{2775:'Closed'},{now:Date.parse(now)});
  const lift=r.lifts.find(l=>l.id==='2775');
  p.feeds.lifts=[r];
- const link=pushChange({kind:'lifts',area:'heavenly'},{[lift.name]:'Open'},{[lift.name]:'Hold'},Date.parse(now)-90000).url;
+ const link=pushChange({kind:'lifts',area:'heavenly'},{__issue:new Date(Date.parse(now)-120000).toISOString(),__ids:{[lift.name]:lift.id},[lift.name]:'Open'},{__issue:new Date(Date.parse(now)-90000).toISOString(),__ids:{[lift.name]:lift.id},[lift.name]:'Hold'},Date.parse(now)-90000).url;
  assert.match(link,/lifts\/heavenly\/event\//);
  p.run('navigate('+JSON.stringify(link.slice(2))+')');await p.settle();
  assert.match(p.elements.get('liftSummary').innerHTML,/Sky Express.*Alert link from.*Latest report: Closed/);

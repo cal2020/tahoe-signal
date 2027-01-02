@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {page,plain,mountain} from './page-harness.mjs';
-import {pushSnapshot,runPushCycle} from '../worker/push.js';
+import {pushSnapshot,pushChange,runPushCycle} from '../worker/push.js';
 import {withOperatingAccess} from '../worker/ski-day.js';
 import {database} from './database.mjs';
 
@@ -67,9 +67,9 @@ test('both notification paths suppress a conflicting chair and preserve verified
  assert.match(inbox,/Cornice Express: Hold → Open/);
  assert.match(inbox,/Test trail: Closed → Open/);
  const snapshot=()=>pushSnapshot(watches[0],{'lift-terrain':{reports:[r]},resorts:[relay]},Date.parse(now));
- assert.deepEqual(snapshot(),{'#6 Cornice Express':'Open'});
+ assert.deepEqual(plain(snapshot()),{__issue:new Date(issuedAt).toISOString(),__ids:{'#6 Cornice Express':'3184'},'#6 Cornice Express':'Open'});
  r.issuedAt='2026-12-31T20:55:00Z';
- assert.deepEqual(snapshot(),{'#5 Solitude':'Open','#6 Cornice Express':'Open'});
+ assert.deepEqual(plain(snapshot()),{__issue:new Date(r.issuedAt).toISOString(),__ids:{'#5 Solitude':'3191','#6 Cornice Express':'3184'},'#5 Solitude':'Open','#6 Cornice Express':'Open'});
 });
 
 test('push rejects stale, rolled back, disputed and closed lift and trail reports',()=>{
@@ -94,7 +94,7 @@ test('an unattended Kirkwood lift watch checks the relay without requiring a sep
  const read=async key=>{checked.push(key);return key==='resorts'?[relay]:{reports:[r]}};
  await runPushCycle(env,read,t-300001,send,true);
  env.DB.sql.prepare('INSERT INTO push_devices(id,endpoint,subscription,watches,baseline,created,updated) VALUES(?,?,?,?,?,?,?)')
-  .run('fixture','https://example.invalid/fixture','{}',JSON.stringify([watch]),JSON.stringify({[JSON.stringify(watch)]:{'#5 Solitude':'Hold'}}),t,t);
+  .run('fixture','https://example.invalid/fixture','{}',JSON.stringify([watch]),JSON.stringify({[JSON.stringify(watch)]:{__issue:'2026-12-31T20:40:00Z',__ids:{'#5 Solitude':'3191'},'#5 Solitude':'Hold'}}),t,t);
  await runPushCycle(env,read,t,send,true);
  assert.deepEqual(checked.sort(),['lift-terrain','resorts']);
  assert.equal(sent.length,0);
@@ -102,4 +102,64 @@ test('an unattended Kirkwood lift watch checks the relay without requiring a sep
  await runPushCycle(env,read,t+300001,send,true);
  assert.equal(sent.length,1);
  assert.match(sent[0].body,/Solitude.*Open/);
+});
+
+test('both paths reject ambiguous area or asset identities, future clocks, and invalid terrain without creating false transitions',async()=>{
+ const p=await fixture(),t=Date.parse(now),w=watches[0],trail=watches[1],read=(w,rows,receipt)=>pushSnapshot(w,{'lift-terrain':{reports:rows,...(receipt?{retrievedAt:receipt}:{})}},t);
+ const base=report('Open'),stamp=ms=>new Date(ms).toISOString(),prior=plain(p.run('watchBaselines'));
+ const cases=[
+  [base,base],
+  [{...base,issuedAt:stamp(t+1)}],
+  [{...base,observedAt:stamp(t+1)}],
+  [{...base,issuedAt:now,observedAt:stamp(t-1)}],
+  [{...base,observedAt:stamp(t-600001)}]
+ ];
+ for(const rows of cases){
+  for(const watch of watches)assert.equal(read(watch,rows),null);
+  p.run('processLiftWatches('+JSON.stringify(rows)+')');
+  assert.deepEqual(plain(p.run('watchBaselines')),prior);
+ }
+ assert.equal(read(w,[base],stamp(t-1)),null);
+ for(const duplicate of [{...base.lifts[0],id:'other'},{...base.lifts[0],name:'different'}]){
+  const next={...base,lifts:[...base.lifts,duplicate]};
+  const snapshot=read(w,[next]);assert.ok(snapshot);assert.deepEqual(Object.keys(snapshot.__ids),['#6 Cornice Express']);
+  assert.equal(read({...w,point:'3191'},[next]),null);
+ }
+ assert.equal(read(trail,[{...base,terrainInventoryInvalid:true}]),null);
+ assert.ok(read(trail,[{...base,lifts:[]}]),'named trail status independent of lifts');
+ p.run('processLiftWatches('+JSON.stringify([{...base,lifts:[]}])+')');
+ assert.match(p.run('watchInbox[0].text'),/Published terrain status \(lift access not confirmed\).*Test trail: Closed → Open/);
+});
+
+test('newer operation issues alone may change identity-bound baselines; legacy baselines silently migrate',async()=>{
+ const p=await fixture(),w=watches[0],t=Date.parse(now),r=report('Open');
+ const snapshot=(x)=>pushSnapshot(w,{'lift-terrain':{reports:[x]}},t);
+ const before={...r,issuedAt:'2026-12-31T20:40:00Z',lifts:r.lifts.map(l=>({...l,status:'Closed'}))};
+ const first=snapshot(before),next=snapshot(r);
+ assert.equal(pushChange(w,{'#5 Solitude':'Closed'},next),null);
+ assert.match(pushChange(w,first,next).body,/Solitude: Closed → Open/);
+ assert.equal(pushChange(w,next,first),null);
+ assert.equal(pushChange(w,next,snapshot({...r,lifts:before.lifts})),null);
+ const renamed={...r,issuedAt:now,lifts:[{...r.lifts[0],id:'changed',status:'Closed'},r.lifts[1]]};
+ assert.equal(pushChange(w,next,snapshot(renamed)),null);
+ p.run('processLiftWatches('+JSON.stringify([r])+')');
+ const count=p.run('watchInbox.length'),saved=plain(p.run('watchBaselines'));
+ p.run('processLiftWatches('+JSON.stringify([before])+');processLiftWatches('+JSON.stringify([{...r,lifts:before.lifts}])+')');
+ assert.equal(p.run('watchInbox.length'),count);assert.deepEqual(plain(p.run('watchBaselines')),saved);
+ p.run('processLiftWatches('+JSON.stringify([renamed])+')');assert.equal(p.run('watchInbox.length'),count);
+});
+
+test('scheduler preserves the newest verified baseline and never sends a migration, rollback, or same-issue alert',async()=>{
+ const t=Date.parse(now),env={DB:database(),PUSH_VAPID_PUBLIC:'fixture',PUSH_VAPID_PRIVATE:'fixture'},w={...watches[0],area:'northstar'},sent=[];
+ let r={...report('Open'),id:'northstar'},clock=t;
+ const send=async(_env,_device,payload)=>{sent.push(payload);return {state:'accepted'}};
+ const read=async()=>({retrievedAt:r.observedAt,reports:[r]});
+ await runPushCycle(env,read,t-300001,send,true);
+ const key=JSON.stringify(w);
+ env.DB.sql.prepare('INSERT INTO push_devices(id,endpoint,subscription,watches,baseline,created,updated) VALUES(?,?,?,?,?,?,?)').run('fixture','https://example.invalid/fixture','{}',JSON.stringify([w]),JSON.stringify({[key]:{'#5 Solitude':'Closed'}}),t,t);
+ const tick=async(issue,status)=>{r={...r,issuedAt:issue,observedAt:new Date(clock).toISOString(),lifts:r.lifts.map(l=>({...l,status}))};await runPushCycle(env,read,clock,send,true);clock+=300001;return JSON.parse(env.DB.sql.prepare('SELECT baseline FROM push_devices').get().baseline)[key]};
+ const a=await tick(issuedAt,'Open');assert.equal(sent.length,0);assert.ok(a.__ids);
+ assert.deepEqual(await tick(issuedAt,'Closed'),a);
+ assert.deepEqual(await tick('2026-12-31T20:40:00Z','Closed'),a);
+ const b=await tick('2026-12-31T21:00:00Z','Closed');assert.equal(sent.length,1);assert.match(sent[0].body,/Open → Closed/);assert.notEqual(b.__issue,a.__issue);
 });

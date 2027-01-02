@@ -123,6 +123,28 @@ const pushSnowStationKey=s=>JSON.stringify([s?.name,s?.elevationFt??null,s?.loca
 const pushSnowStationName=s=>[s?.name,Number.isFinite(s?.elevationFt)?s.elevationFt+' ft':'',s?.locationsNote||''].filter(Boolean).join(' · ');
 function pushFresh(t,now,age){const d=Date.parse(t);return Number.isFinite(d)&&d<=now+300000&&now-d<=age}
 function pushClean(value){return String(value||'').replace(/\s+/g,' ').trim().slice(0,500)}
+function operationWatchReceipt(r,now){
+ const issue=Date.parse(r?.issuedAt),read=Date.parse(r?.observedAt);
+ return !!r&&!r.unavailable&&!r.stale&&!r.failedRefresh&&!r.olderResponseAt&&r.operatingAccess?.state!=='closed'&&Number.isFinite(issue)&&Number.isFinite(read)&&issue<=read&&read<=now&&now-issue<=7200000&&now-read<=600000;
+}
+function operationWatchRows(w,r,disputed=new Set()){
+ const zones=w.kind==='terrain'&&!r.terrain?.trails;
+ const list=w.kind==='lifts'?r.lifts:r.terrain?.trails||r.zones;
+ if(!Array.isArray(list)||w.kind==='terrain'&&r.terrainInventoryInvalid)return null;
+ const rows=list.filter(l=>l&&typeof l.name==='string'&&l.name.trim()).map(l=>({row:l,name:l.name.trim(),id:l.id!=null?String(l.id).trim():zones?'zone:'+l.name.trim():''}));
+ const names=new Map(),ids=new Map();
+ for(const x of rows){const n=x.name.toLowerCase().replace(/\s+/g,' ');names.set(n,(names.get(n)||0)+1);ids.set(x.id,(ids.get(x.id)||0)+1)}
+ const out={__issue:new Date(Date.parse(r.issuedAt)).toISOString(),__ids:Object.create(null)};
+ for(const {row:l,name,id} of rows){
+  if(!id||name.startsWith('__')||name==='constructor'||name==='prototype'||names.get(name.toLowerCase().replace(/\s+/g,' '))!==1||ids.get(id)!==1||(w.point&&String(l.id??l.name)!==w.point)||!l.status||l.status==='Unknown'||l.sourceConflict||l.relayLiftConflict||l.facebookClosure||w.kind==='lifts'&&disputed.has(id))continue;
+  out.__ids[name]=id;out[name]=l.status+(w.kind==='lifts'&&(l.openTime||l.closeTime)?' ('+(l.openTime||'?')+'–'+(l.closeTime||'?')+')':'');
+ }
+ return Object.keys(out.__ids).length?out:null;
+}
+const operationWatchKind=w=>w.kind==='lifts'||w.kind==='terrain';
+function operationWatchSameIdentity(old,next,name){
+ return Object.hasOwn(old.__ids||{},name)&&Object.hasOwn(next.__ids||{},name)&&old.__ids[name]===next.__ids[name];
+}
 export function pushSnapshot(w,feeds,now){
  if(w.kind==='storm-trip')return stormTripSnapshot(w,feeds,now);
  if(w.kind==='rain-break')return rainWatchSnapshot(w,feeds,now);
@@ -132,14 +154,14 @@ export function pushSnapshot(w,feeds,now){
  }
  const find=k=>feeds[k]?.reports?.find(r=>r.id===w.area);
  if(['lifts','terrain'].includes(w.kind)){
-  const r=find('lift-terrain');
-  if(!r||r.unavailable||r.stale||r.failedRefresh||r.olderResponseAt||r.operatingAccess?.state==='closed'||!pushFresh(r.issuedAt,now,7200000)||!pushFresh(r.observedAt,now,600000))return null;
+  const feed=feeds['lift-terrain'],rows=feed?.reports?.filter(r=>r?.id===w.area)||[],r=rows[0];
+  if(rows.length!==1||!operationWatchReceipt(r,now))return null;
+  if(feed.retrievedAt!=null&&(!Number.isFinite(Date.parse(feed.retrievedAt))||Date.parse(feed.retrievedAt)<Date.parse(r.observedAt)||Date.parse(feed.retrievedAt)>now))return null;
   // A contradictory relay cannot confirm an opening or a hold. Only the
   // disputed chair is suppressed, so other verified changes still reach users.
   const relay=w.kind==='lifts'&&w.area==='kirkwood'?kirkwoodRelayLiftConflicts(r,feeds.resorts?.find(f=>f.id===w.area),now):[];
   const disputed=new Set([...(r.relayLiftConflicts||[]),...relay,...(r.operatingAccess?.liftNotices||[])].map(c=>String(c.id)));
-  const list=w.kind==='lifts'?r.lifts:r.terrain?.trails||r.zones||[],out={};for(const l of list){if((w.point&&String(l.id||l.name)!==w.point)||!l.name||!l.status||l.status==='Unknown'||l.sourceConflict||l.relayLiftConflict||w.kind==='lifts'&&disputed.has(String(l.id)))continue;out[l.name]=l.status+(w.kind==='lifts'&&(l.openTime||l.closeTime)?' ('+(l.openTime||'?')+'–'+(l.closeTime||'?')+')':'')}
-  return Object.keys(out).length?out:null
+  return operationWatchRows(w,r,disputed);
  }
  if(w.kind==='snow'||(w.kind==='parking'&&['rose','alpine'].includes(w.area))){
   const r=find('snow');if(!r||r.unavailable||r.stale||r.previousDay||!pushFresh(r.issuedAt,now,w.kind==='snow'?12*3600000:24*3600000)||w.kind==='snow'&&pushSnowDate.format(Date.parse(r.issuedAt))!==pushSnowDate.format(now))return null;
@@ -179,14 +201,14 @@ export function pushChange(w,old,next,at=Date.now()){
  if(w.kind==='road'){if(coverageOnly(old,{...next,id:w.road})||old.status===next.status&&sameRoadReport(old.report,next.report,old.observed))return null;if(w.mode==='closure'&&old.status!=='closure'&&next.status!=='closure'||w.mode==='chains'&&old.status!=='chains'&&next.status!=='chains')return null;
   const summary=roadAlertSummary(next.report,next.status);if(summary)return {body:label+' · '+summary,url:'/#roads'};
   const local=localRoadPhrase(next.report,label);return {body:label+' · '+(old.status===next.status?'report updated'+(local?': '+local:' ('+roadChangeWords(null,next.status).replace(/ \(was.*/,'')+')'):roadChangeWords(old.status,next.status,label,old.report,next.report)),url:'/#roads'}}
- if(w.kind==='forecast'&&(!Number.isFinite(Date.parse(old.__issue))||!Number.isFinite(Date.parse(next.__issue))||Date.parse(next.__issue)<=Date.parse(old.__issue)))return null;
- let changes=Object.entries(next).filter(([k,v])=>!(w.kind==='forecast'&&k==='__issue')&&Object.hasOwn(old,k)&&old[k]!==v);
+ if((w.kind==='forecast'||operationWatchKind(w))&&(!Number.isFinite(Date.parse(old.__issue))||!Number.isFinite(Date.parse(next.__issue))||Date.parse(next.__issue)<=Date.parse(old.__issue)))return null;
+ let changes=Object.entries(next).filter(([k,v])=>!((w.kind==='forecast'||operationWatchKind(w))&&k.startsWith('__'))&&Object.hasOwn(old,k)&&old[k]!==v&&(!operationWatchKind(w)||operationWatchSameIdentity(old,next,k)));
  if(w.kind==='snow')changes=changes.filter(([k,v])=>{const a=snowPushNumeric(old[k]),b=snowPushNumeric(v);return a&&b&&(Math.abs(a[0]-b[0])>=2||Math.abs(a.at(-1)-b.at(-1))>=2)});
  if(w.kind==='forecast')changes=changes.filter(([k,v])=>{const re=/(-?\d+(?:\.\d+)?)°([FC])/,a=String(old[k]).match(re),b=String(v).match(re),f=m=>m[2]==='C'?+m[1]*9/5+32:+m[1];return String(old[k]).replace(re,'TEMP')!==String(v).replace(re,'TEMP')||a&&b&&Math.abs(f(a)-f(b))>=5});
  if(!changes.length)return null;
  if(w.kind==='lifts')changes.sort((a,b)=>Number(/^(?:Closed|Hold)/i.test(b[1]))-Number(/^(?:Closed|Hold)/i.test(a[1])));
  const text=changes.slice(0,2).map(([k,v])=>w.kind==='forecast'?'Forecast '+old[k]+' → '+v:k+(w.kind==='lifts'&&w.area==='northstar'&&/^Highlands Gondola$/i.test(k)?' (Village–Ritz transport only, not skiing)':'')+': '+old[k]+' → '+v).join('; ');
- return {body:label+' · '+text.slice(0,275)+(changes.length>2?' (+'+(changes.length-2)+' more)':''),url:'/#'+(['lifts','terrain'].includes(w.kind)?'lifts/':'resort/')+w.area+(w.kind==='lifts'?'/event/'+at+'/'+encodeURIComponent(changes[0][0]):'')}
+ return {body:label+' · '+(w.kind==='terrain'?'Published terrain status (lift access not confirmed) · ':'')+text.slice(0,275)+(changes.length>2?' (+'+(changes.length-2)+' more)':''),url:'/#'+(['lifts','terrain'].includes(w.kind)?'lifts/':'resort/')+w.area+(w.kind==='lifts'?'/event/'+at+'/'+encodeURIComponent(changes[0][0]):'')}
 }
 export async function runPushTests(env,now=Date.now(),send=sendDevicePush){
  if(!pushConfigured(env))return {state:'not_configured'};const db=env.DB;await ensurePushSchema(db);
@@ -222,14 +244,14 @@ export async function runPushCycle(env,readFeed,now=Date.now(),send=sendDevicePu
   await Promise.all(Object.entries(needs).filter(([,v])=>v).map(async([key])=>{try{feeds[key]=await readFeed(key);captured[key]=Date.now()}catch{}}));
   const feedStates=Object.fromEntries(Object.entries(needs).filter(([,v])=>v).map(([key])=>[key,feeds[key]==null?'unavailable':key==='rain-break'?(feeds[key].state||'reported'):'read']));
   const receipts=[],claims=[],jobs=[];let accepted=0,attempted=0,checked=0;
-  for(const d of devices){let baseline=JSON.parse(d.baseline),changes=[],seen=false;for(const w of JSON.parse(d.watches)){const key=JSON.stringify(w),readAt=captured['mountain-forecast'],snapshotAt=w.kind==='forecast'&&Number.isFinite(readAt)&&Math.abs(readAt-now)<=300000?Math.max(now,readAt):now,next=pushSnapshot(w,feeds,snapshotAt);if(!next)continue;const previous=baseline[key],priorIssue=Date.parse(previous?.__issue);if(w.kind==='forecast'&&Number.isFinite(priorIssue)&&Date.parse(next.__issue)<=priorIssue)continue;seen=true;const change=pushChange(w,previous,next,now);if(change){
+  for(const d of devices){let baseline=JSON.parse(d.baseline),changes=[],seen=false;for(const w of JSON.parse(d.watches)){const key=JSON.stringify(w),readAt=captured[operationWatchKind(w)?'lift-terrain':'mountain-forecast'],snapshotAt=(w.kind==='forecast'||operationWatchKind(w))&&Number.isFinite(readAt)&&Math.abs(readAt-now)<=300000?Math.max(now,readAt):now,next=pushSnapshot(w,feeds,snapshotAt);if(!next)continue;const previous=baseline[key],priorIssue=Date.parse(previous?.__issue);if((w.kind==='forecast'||operationWatchKind(w))&&Number.isFinite(priorIssue)&&Date.parse(next.__issue)<=priorIssue)continue;seen=true;const change=pushChange(w,previous,next,now);if(change){
     if(w.kind==='parking'){
      const mountain=['rose','alpine'].includes(w.area);
      const published=mountain?null:feeds.resorts?.find(r=>r.id===w.area)?.latestParking?.publishedAt;
      change.parking={area:w.area,publishedAt:published||null,capturedAt:captured[mountain?'snow':'resorts'],processedAt:Date.now()};
     }
     changes.push(change);
-   }if(previous&&!change&&(w.kind==='snow'||w.kind==='forecast'&&Number.isFinite(priorIssue))){baseline[key]=Object.fromEntries(Object.entries(next).map(([k,v])=>[k,w.kind==='forecast'&&k==='__issue'||w.kind==='snow'&&(!snowPushNumeric(previous[k])||!snowPushNumeric(v))?v:previous[k]??v]))}else if(previous&&!change&&w.kind==='road')baseline[key]={...next,report:lastToldReport(previous.report,next.report)};else baseline[key]=previous&&!['road','forecast','snow','storm-trip','rain-break'].includes(w.kind)?{...previous,...next}:next}if(!seen)continue;
+   }if(previous&&!change&&(w.kind==='snow'||w.kind==='forecast'&&Number.isFinite(priorIssue))){baseline[key]=Object.fromEntries(Object.entries(next).map(([k,v])=>[k,w.kind==='forecast'&&k==='__issue'||w.kind==='snow'&&(!snowPushNumeric(previous[k])||!snowPushNumeric(v))?v:previous[k]??v]))}else if(previous&&!change&&w.kind==='road')baseline[key]={...next,report:lastToldReport(previous.report,next.report)};else baseline[key]=previous&&!['road','forecast','snow','storm-trip','rain-break','lifts','terrain'].includes(w.kind)?{...previous,...next}:next}if(!seen)continue;
    checked++;const activeWindow=now-d.daily_window<86400000,day=activeWindow?d.daily_window:now,count=activeWindow?d.daily_count:0;if(changes.length&&count<PUSH_DAILY&&attempted>=PUSH_SENDS)continue;const eligible=changes.length>0&&count<PUSH_DAILY;
    if(eligible)attempted++;
    claims.push(pushStmt(db,"UPDATE push_devices SET baseline=?,last_checked=?,daily_window=?,daily_count=?,delivery_state=CASE WHEN ? THEN 'attempted' WHEN ? THEN 'rate_limited' ELSE delivery_state END WHERE id=? AND revision=?",JSON.stringify(baseline),now,day,count+(eligible?1:0),+eligible,+(changes.length>0&&!eligible),d.id,d.revision));jobs.push({d,changes,eligible});
