@@ -42,3 +42,18 @@ test('a changed replacement warning end retains the originally archived overlapp
  const short={...g,event:{...revised,end:'2027-01-01T18:00:00.000Z',expires:'2027-01-01T18:00:00.000Z'}};
  assert.equal(p.run('wxPriorWarningOriginals('+JSON.stringify(short)+').length'),1);
 });
+
+
+test('forecast comparison keeps method details collapsed and links historical archive only for a verified warning with missing original',async()=>{
+ const p=await setup();
+ const html=p.run('wxForecastTable(false)');
+ assert.match(html,/<details class="wx-shared-disclosure"><summary>How the storm totals are compared<\/summary>/);
+ assert.match(html,/Measured snow and forecast amounts are separate\. Forecast periods can overlap; do not add them/);
+ const url='https://registry.opendata.aws/noaa-ndfd/';
+ assert.equal(html.split(url).length-1,1);
+ assert.match(html,/Missing original forecast\?.*not verified matches.*Missing totals remain unavailable/);
+ assert.doesNotMatch(p.run('wxForecastTable(true)'),/noaa-ndfd|How the storm totals are compared/);
+ p.run('wxState.data.reports[0].event.currentVerified=false');
+ assert.doesNotMatch(p.run('wxForecastTable(false)'),/noaa-ndfd/);
+ assert.doesNotMatch(p.run('wxForecastMethod(false)'),/noaa-ndfd/);
+});

@@ -143,9 +143,21 @@ jobs:
         run: python3 scripts/check-ndfd-snow-archive.py --self-test
       - name: Test NDFD archive sample selection (offline)
         run: PYTHONDONTWRITEBYTECODE=1 python3 scripts/check-ndfd-snow-sample.py --self-test
-      - name: Decode a bounded NOAA historical snowfall sample (research only)
-        if: ${{ always() && github.event_name == 'pull_request' && github.head_ref == 'audit/ndfd-archive-decoder' }}
-        timeout-minutes: 9
+      - name: Recheck exact production build after independent live audits
+        if: ${{ always() && github.event_name != 'pull_request' }}
+        run: node scripts/live-release-agreement.mjs ${{ (github.event_name == 'push' || inputs.require_deployed_build) && '--require-build' || '' }}
+
+  ndfd_research:
+    if: github.event_name == 'pull_request' && github.head_ref == 'audit/ndfd-archive-decoder'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 9
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Read two bounded samples using NOAA-recommended decoder
         shell: bash
         run: |
           conda_bin="${CONDA:-/usr/share/miniconda}/bin/conda"
@@ -156,6 +168,3 @@ jobs:
             "$conda_bin" create --yes --override-channels --channel conda-forge --prefix "$RUNNER_TEMP/ridgepop-wgrib2" 'wgrib2=3.8.0'
             PATH="$RUNNER_TEMP/ridgepop-wgrib2/bin:$PATH" PYTHONDONTWRITEBYTECODE=1 python3 scripts/check-ndfd-snow-sample.py
           fi
-      - name: Recheck exact production build after independent live audits
-        if: ${{ always() && github.event_name != 'pull_request' }}
-        run: node scripts/live-release-agreement.mjs ${{ (github.event_name == 'push' || inputs.require_deployed_build) && '--require-build' || '' }}
