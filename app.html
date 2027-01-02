@@ -12224,7 +12224,7 @@ function stormApproach88Roads(roads,approach){
  // receipt. Older deployments have only the separate scoped receipt.
  if(matches.length){
   const r=matches[0],a=approach.nvTripCheck,n=r.nvTripCheck;
-  if(matches.length!==1||r.observed!==approach.checkedAt||r.status!==approach.status||typeof r.report!=='string'||!r.report.trim()||!/^https:\/\/(?:www\.)?nvroads\.com\//.test(r.source||'')||
+  if(matches.length!==1||r.observed!==approach.checkedAt||r.status!==approach.status||typeof r.report!=='string'||!r.report.trim()||r.report!==approach.report||!/^https:\/\/(?:www\.)?nvroads\.com\//.test(r.source||'')||
      !a||!n||!Array.isArray(a.directions)||!Array.isArray(n.directions)||JSON.stringify([...a.directions].sort())!==JSON.stringify([...n.directions].sort())||a.oldestPoint!==n.oldestPoint||a.incidentsAt!==n.incidentsAt)return base;
  }
  return [...base,{road:'nv:SR-88',status:approach.status,observed:approach.checkedAt,nvTripCheck:approach.nvTripCheck}];

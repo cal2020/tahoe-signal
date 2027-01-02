@@ -157,7 +157,7 @@ export function pushSnapshot(w,feeds,now){
   if(!r||!pushFresh(r.observed,now,600000)||r.status==='unavailable')return null;
   if(w.road==='nv:SR-88'){
    const a=r.approach88;
-   if(!a||a.checkedAt!==r.observed||a.status!==r.status||a.restrictionsVerified!==true||a.incidentsVerified!==true||!['unchanged','changed','unverified'].includes(a.comparison))return null;
+   if(!a||a.checkedAt!==r.observed||a.status!==r.status||typeof a.report!=='string'||!a.report.trim()||a.report!==r.report||!/^https:\/\/(?:www\.)?nvroads\.com\//.test(r.source||'')||a.restrictionsVerified!==true||a.incidentsVerified!==true||!['unchanged','changed','unverified'].includes(a.comparison)||!pushFresh(a.incidentsAt,now,900000)||Date.parse(a.incidentsAt)>now||!Array.isArray(a.segments)||!a.segments.length||a.segments.some(s=>!Array.isArray(s)||typeof s[0]!=='string'||!s[0]||!pushFresh(s[1],now,1800000)||Date.parse(s[1])>now||typeof s[2]!=='string'||!s[2].trim())||new Set(a.segments.map(s=>s[0])).size!==a.segments.length)return null;
   }
   return {report:String(r.report||'').replace(/[^\S\n]+/g,' ').trim().slice(0,15000),status:r.status,observed:r.observed,...(w.road==='nv:SR-88'?{changedAt:r.changed||null,lastChangeKind:r.lastChangeKind||null}: {})} // one notice per line
  }

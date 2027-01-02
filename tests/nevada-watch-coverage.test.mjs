@@ -64,6 +64,7 @@ test('A02/A04/W11: SR-88 monitor qualifying transition creates exactly one chang
  await step(0,0,'report');let a=await snapshot();assert.equal(a.road.lastChangeKind,'baseline');assert.equal(a.approach.comparison,'unverified');
  await step(1,0,'report');a=await snapshot();assert.equal(a.approach.comparison,'unchanged');const w={kind:'road',road:id,mode:'any'},snap=(x,at)=>pushSnapshot(w,{roads:[{...x.road,approach88:x.approach}]},at);
  const before=snap(a,now+minute);assert.ok(before);assert.equal(events().length,1);
+ for(const mutated of [{...a.approach,report:'different same-clock report'},{...a.approach,segments:[['88-1',iso(now-30*minute),'North · From California border to US-395']]},{...a.approach,incidentsAt:iso(now-15*minute)},{...a.approach,segments:[...a.approach.segments,...a.approach.segments]}])assert.equal(snap({...a,approach:mutated},now+minute),null);
  await step(2,2,'chains');a=await snapshot();assert.equal(a.approach.comparison,'changed');assert.equal(a.road.lastChangeKind,'change');
  const change=snap(a,now+2*minute);assert.match(pushChange(w,before,change,now+2*minute).body,/NV-88/);assert.equal(pushChange(w,change,change,now+2*minute),null);
  assert.deepEqual(events().map(e=>e.kind),['baseline','change']);
@@ -79,10 +80,10 @@ test('A02/A04/W11: SR-88 monitor qualifying transition creates exactly one chang
  DB.sql.close();
 });
 test('W04: new integrated archive row must match the separately compared SR-88 receipt before weather advice qualifies',()=>{
- const check={directions:['north'],oldestPoint:iso(now),incidentsAt:iso(now)},a={checkedAt:iso(now),status:'report',restrictionsVerified:true,incidentsVerified:true,comparison:'unchanged',nvTripCheck:check};
+ const check={directions:['north'],oldestPoint:iso(now),incidentsAt:iso(now)},a={checkedAt:iso(now),status:'report',report:'No Restrictions',restrictionsVerified:true,incidentsVerified:true,comparison:'unchanged',nvTripCheck:check};
  const raw={road:id,source,report:'No Restrictions',observed:iso(now),status:'report',nvTripCheck:check};
  const route=stormPairRoute('SR-88 state line','Minden (US-395)').route;
- for(const [rows,expected] of [[[],true],[[raw],true],[[{...raw,source:'https://unverified.example/'}],false],[[{...raw,nvTripCheck:{...check,directions:['south']}}],false],[[raw,raw],false]]){
+ for(const [rows,expected] of [[[],true],[[raw],true],[[{...raw,report:'Other report'}],false],[[{...raw,source:'https://unverified.example/'}],false],[[{...raw,nvTripCheck:{...check,directions:['south']}}],false],[[raw,raw],false]]){
   const r=stormApproach88Roads(rows,a);assert.equal(stormRoadsVerified(route,'east',r,now),expected);
  }
 });
