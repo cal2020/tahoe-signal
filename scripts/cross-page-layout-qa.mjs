@@ -50,8 +50,9 @@ try{
    requests[url.pathname]=(requests[url.pathname]||0)+1;
    if(req.method()!=='GET')return route.fulfill({status:403,body:'Read-only local QA'});
    if(url.pathname==='/')return route.fulfill({status:200,headers,body:html});
-   if(url.pathname.startsWith('/api/')){
-    const body=mode==='rich'?fixture[url.pathname]:null;
+   const pathname=url.pathname.replace(/^\/tahoe(?=\/|$)/,'');
+   if(pathname.startsWith('/api/')){
+    const body=mode==='rich'?fixture[pathname]:null;
     return route.fulfill({status:body?200:503,contentType:'application/json',body:JSON.stringify(body||{error:'QA fixture unavailable'})});
    }
    return route.fulfill({status:404,body:'Not included in offline QA'});
@@ -62,7 +63,7 @@ try{
    const data=await page.evaluate(()=>{
     const width=document.documentElement.clientWidth,scrollWidth=document.documentElement.scrollWidth;
     const active=document.querySelector('.view.active');
-    const offenders=scrollWidth<=width+1?[]:[...document.querySelectorAll('body *')].map(e=>({e,r:e.getBoundingClientRect()})).filter(({e,r})=>r.width&&r.height&&r.right>width+2&&!e.closest('.wx-scroll,.table-scroll')&&getComputedStyle(e).visibility!=='hidden').sort((a,b)=>b.r.right-a.r.right).slice(0,12).map(({e,r})=>({tag:e.tagName,id:e.id,cls:String(e.className).slice(0,100),right:Math.round(r.right),width:Math.round(r.width)}));
+    const offenders=scrollWidth<=width+1?[]:[...active.querySelectorAll('*')].map(e=>({e,r:e.getBoundingClientRect(),sw:e.scrollWidth,cw:e.clientWidth})).filter(({e,r,sw,cw})=>r.width&&r.height&&(r.right>width+1||sw>cw+2)&&getComputedStyle(e).visibility!=='hidden').sort((a,b)=>Math.max(b.r.right,b.r.left+b.sw)-Math.max(a.r.right,a.r.left+a.sw)).slice(0,20).map(({e,r,sw,cw})=>({tag:e.tagName,id:e.id,cls:String(e.className).slice(0,100),left:Math.round(r.left),right:Math.round(r.right),width:Math.round(r.width),sw,cw}));
     return {width,scrollWidth,innerWidth,view:active?.id,offenders};
    });
    record(label,data);
@@ -83,7 +84,18 @@ try{
    const list=[320,402,1280].includes(width)?pages:['weather','weather/forecast','weather/sequence'];
    for(const p of list){
     await go(p);
-    if(mode==='rich'&&p==='weather')await page.waitForFunction(()=>typeof snowSnapshot!=='undefined'&&snowSnapshot?.reports?.length===6&&typeof wxState!=='undefined'&&wxState.data?.reports?.length===6,{},{timeout:10000});
+    if(mode==='rich'&&p==='weather'){
+     const status=await page.evaluate(()=>({now:Date.now(),expected:Date.parse('2027-01-01T08:46:00Z'),snow:snowSnapshot?.reports?.length||0,snowFailed:snowFocusFailed,grid:wxState.data?.reports?.length||0,gridFailed:wxState.failed,pending:!!wxState.pending,snowPending:!!snowRead,hidden:document.hidden}));
+     if(status.snow!==6||status.grid!==6){
+      // The exact candidate must accept the synthetic read responses before
+      // the rich-state layout counts as verified. Preserve diagnostics rather
+      // than stopping checks for all other pages.
+      try{await page.waitForFunction(()=>snowSnapshot?.reports?.length===6&&wxState.data?.reports?.length===6,{},{timeout:3500})}catch{
+       const final=await page.evaluate(()=>({now:Date.now(),snow:snowSnapshot?.reports?.length||0,snowFailed:snowFocusFailed,grid:wxState.data?.reports?.length||0,gridFailed:wxState.failed,pending:!!wxState.pending,snowPending:!!snowRead,hidden:document.hidden,resources:performance.getEntriesByType('resource').map(r=>new URL(r.name).pathname).slice(-35)}));
+       console.error('FIXTURE',label,JSON.stringify({status,final,requests}));failures.push({case:label,error:'Synthetic read fixture not accepted',status,final});
+      }
+     }
+    }
     if(p==='weather/forecast'){
      const area=page.locator('#wxReportArea'),layout=page.locator('#wxReportLayout');
      await area.selectOption('all');await layout.selectOption('cards');
