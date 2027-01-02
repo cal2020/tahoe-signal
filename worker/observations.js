@@ -1,4 +1,5 @@
 import {readRwisDelimited} from './rwis-delimited.js';
+import {verifiedNarrativePeriods} from './local-weather.js';
 import {avalancheScopeConflict} from './nws-alert-scope.js';
 import {pointZoneReader} from './nws-point-receipts.js';
 import {sourceTransportFailure} from './source-check.js';
@@ -285,7 +286,7 @@ export async function fetchMountainForecasts(fetchJSON,db=null,now=Date.now()){
     ON CONFLICT(cache_key) DO UPDATE SET payload=excluded.payload,observed=excluded.observed
     WHERE excluded.observed>evidence_cache.observed OR (excluded.observed=evidence_cache.observed AND julianday(json_extract(excluded.payload,'$.generatedAt'))>COALESCE(julianday(json_extract(evidence_cache.payload,'$.generatedAt')),0))`).bind(narrativeCacheKey(s),JSON.stringify(record),new Date(issue).toISOString()));
   }
-  return {...report,elevation:gridElevationFt,gridElevationFt,issuedAt:f.updateTime,forecastReadSource:readSource,...(Number.isFinite(generated)?{generatedAt:f.generatedAt}:{}),stale:now-issue>12*3600000,forecastRead:'direct',...(prior&&issue===priorIssue&&Number.isFinite(priorGenerated)&&Number.isFinite(generated)&&generated<priorGenerated&&equivalentPrior(f)?{generationAgreement:'same-active-periods',lastVerifiedGenerationAt:prior.generatedAt}:{}),periods};
+  return {...report,elevation:gridElevationFt,gridElevationFt,issuedAt:f.updateTime,forecastReadSource:readSource,...(Number.isFinite(generated)?{generatedAt:f.generatedAt}:{}),stale:now-issue>12*3600000,narrativeSequenceVerified:verifiedNarrativePeriods(f.periods,now).length>0,forecastRead:'direct',...(prior&&issue===priorIssue&&Number.isFinite(priorGenerated)&&Number.isFinite(generated)&&generated<priorGenerated&&equivalentPrior(f)?{generationAgreement:'same-active-periods',lastVerifiedGenerationAt:prior.generatedAt}:{}),periods};
  }));
  await savedRows;
  await lookupZone.flush();

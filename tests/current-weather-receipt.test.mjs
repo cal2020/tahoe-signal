@@ -48,7 +48,7 @@ test('weather view rejects stale, missing, future-dated and offline receipts wit
  p.run('window.navigator={onLine:false};state.weather='+JSON.stringify(weather)+';renderWeather()');
  assert.equal(p.elements.get('weatherTemp').textContent,'—°');
  assert.match(p.elements.get('weatherSource').innerHTML,/current forecast unverified/);
- p.run('window.navigator={onLine:true};geoMap.focus={lat:FOCUS_AREAS.kirkwood.lat,lon:FOCUS_AREAS.kirkwood.lon};supplementalState.forecast={failed:false,data:{retrievedAt:'+JSON.stringify(weather.retrievedAt)+',reports:[{id:"kirkwood",name:"Kirkwood",gridElevationFt:8802,issuedAt:'+JSON.stringify(weather.updated)+',checkedAt:'+JSON.stringify(weather.retrievedAt)+',periods:'+JSON.stringify([first,later])+'}]}};renderWeather()');
+ p.run('window.navigator={onLine:true};geoMap.focus={lat:FOCUS_AREAS.kirkwood.lat,lon:FOCUS_AREAS.kirkwood.lon};supplementalState.forecast={failed:false,data:{retrievedAt:'+JSON.stringify(weather.retrievedAt)+',reports:[{id:"kirkwood",name:"Kirkwood",gridElevationFt:8802,narrativeSequenceVerified:true,issuedAt:'+JSON.stringify(weather.updated)+',checkedAt:'+JSON.stringify(weather.retrievedAt)+',periods:'+JSON.stringify([first,later])+'}]}};renderWeather()');
  assert.equal(p.elements.get('weatherTemp').textContent,'28°');
  assert.match(p.elements.get('weatherFocusTitle').textContent,/Kirkwood/);
  p.run('supplementalState.forecast.data.retrievedAt='+JSON.stringify(iso(start-21*minute))+';renderWeather()');
@@ -60,7 +60,7 @@ test('weather view rejects stale, missing, future-dated and offline receipts wit
 
 test('focused map, shared page banner and Weather use the same exact current receipt and period',async()=>{
  const p=page({now:iso(start)});await p.settle();
- const report={id:'kirkwood',name:'Kirkwood',gridElevationFt:8802,issuedAt:weather.updated,checkedAt:weather.retrievedAt,periods:[first,later],source:weather.source};
+ const report={id:'kirkwood',name:'Kirkwood',gridElevationFt:8802,narrativeSequenceVerified:true,issuedAt:weather.updated,checkedAt:weather.retrievedAt,periods:[first,later],source:weather.source};
  const feed={retrievedAt:weather.retrievedAt,reports:[report]};
  p.run("geoMap.focus=focusArea('kirkwood');geoMap.focusTab='mountains';window.navigator={onLine:true};window.auditFocusBanner={hidden:false,innerHTML:'',dataset:{pageFocus:'roads'}};document.querySelectorAll=s=>s==='[data-page-focus]'?[window.auditFocusBanner]:[]");
  const redraw=()=>p.run('renderWeather();renderLocalFocus()');

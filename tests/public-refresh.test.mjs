@@ -11,7 +11,7 @@ const resortIds=['heavenly','kirkwood','palisades','northstar'];
 const liftReports=()=>[...resortIds,'alpine','rose'].map(id=>({id,lifts:[{id:'1',name:'Lift',status:'Open'}],issuedAt:new Date().toISOString(),observedAt:new Date().toISOString()}));
 const roads=()=>roadIds.map(id=>({id,status:'clear',report:'Verified '+id,source:'https://roads.dot.ca.gov/?roadnumber='+id,fetchedAt:new Date().toISOString()}));
 const resort=id=>({id,name:id,lifts:{open:1,total:1,holds:0,lifts:[{id:'1',name:'Lift',status:'Open'}]},liftStale:false,liftObservedAt:new Date().toISOString(),posts:[]});
-const weatherFixture=()=>{const now=Date.now(),iso=t=>new Date(t).toISOString();return {updated:iso(now-600000),retrievedAt:iso(now),periods:[{name:'Tonight',startTime:iso(now-60000),endTime:iso(now+3600000),temperature:27,shortForecast:'Clear'}]}};
+const weatherFixture=()=>{const now=Date.now(),iso=t=>new Date(t).toISOString();return {updated:iso(now-600000),retrievedAt:iso(now),periods:[{name:'Tonight',startTime:iso(now-60000),endTime:iso(now+3600000),temperature:27,temperatureUnit:'F',shortForecast:'Clear'}]}};
 const camera={location:{route:'I-80',locationName:'Donner'},imageData:{static:{currentImageURL:'https://cwwp2.dot.ca.gov/donner.jpg'}}};
 function deferred(){let resolve;const promise=new Promise(done=>resolve=done);return {promise,resolve}}
 function controller(overrides={}){

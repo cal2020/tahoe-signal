@@ -260,3 +260,17 @@ test('prior-hour current window after bounded revalidation exposes only matching
  const fresh=feature(at(1),at(.5),'Current forecast');const recovered=await fetchMountainForecasts(read(canonical,fresh),db,t+3000);
  assert.equal(recovered.reports[0].forecastRead,'direct');assert.equal(recovered.reports[0].periods[0].startTime,at(.5));assert.equal(recovered.reports[0].partialForecast,undefined);
 });
+
+
+test('raw narrative completeness is stamped before projection drops an invalid edge interval',async()=>{
+ const brief=await fetchMountainForecasts(async url=>{
+  const raw=await reader(url);if(url===gridURL(points[0]))raw.properties.periods.push({name:'Missing trailing period',startTime:at(6),endTime:'invalid',shortForecast:'Snow'});
+  return raw;
+ },null,now);
+ assert.equal(brief.reports[0].periods.length,1);
+ assert.equal(brief.reports[0].narrativeSequenceVerified,false);
+ assert.ok(brief.reports.slice(1).every(r=>r.narrativeSequenceVerified===true));
+ const {pushSnapshot}=await import('../worker/push.js');
+ assert.equal(pushSnapshot({kind:'forecast',area:'kirkwood'},{'mountain-forecast':brief},now),null);
+ assert.ok(pushSnapshot({kind:'forecast',area:'heavenly'},{'mountain-forecast':brief},now));
+});
