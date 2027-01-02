@@ -859,10 +859,10 @@ test('recovery rejects denial, wrong grid, malformed or contradictory intervals,
    return raw;
   },'base',clock),r=result.reports[0],pass=['geo-match','newer'].includes(mode);
   assert.equal(r.issuedAt,mode==='newer'?at(2):at(1),mode);
-  assert.equal(r.gridRead.state,pass?'direct':'older-response-retained',mode);
+  assert.equal(r.gridRead.state,pass?'direct':mode==='same-issue-conflict'?'disputed':'older-response-retained',mode);
   assert.deepEqual(calls,[[false,null],[true,'geojson'],...(['geo-match','geo-denied','geo-invalid'].includes(mode)?[]:[[true,'jsonld']])],mode);
   if(pass){assert.equal(r.rawGridArchive.issue,r.issuedAt);assert.equal(r.rawGridArchive.checkedAt,at(2));assert.equal(r.gridRead.selectedRepresentation,mode==='geo-match'?'geojson':'jsonld');}
-  else{assert.equal(r.rawGridArchive,undefined,mode);assert.equal(r.olderResponseAt,at(0));assert.equal(r.retainedGridArchive.issue,at(1));}
+  else{assert.equal(r.rawGridArchive,undefined,mode);assert.equal(r.olderResponseAt,at(0));if(mode==='same-issue-conflict'){assert.equal(r.retainedGridArchive,undefined);assert.equal(r.stale,true);assert.equal(r.gridIssueConflict.issue,at(1));}else assert.equal(r.retainedGridArchive.issue,at(1));}
   if(mode==='same-issue-conflict')assert.equal(r.gridRead.representationAttempts.at(-1).state,'same-issue-grid-conflict');
   db.sql.close();
  }
@@ -1122,4 +1122,107 @@ test('all forecast elevation endpoints honor a fresh read end to end without add
   globalThis.fetch=originalFetch;Date.now=originalClock;
   if(originalCaches)Object.defineProperty(globalThis,'caches',originalCaches);else delete globalThis.caches;
  }
+});
+
+test('direct same-issued unrounded snowfall contradiction cannot remain an accepted forecast, including a sibling band',async()=>{
+ const db=database(),point=forecastPoints('base')[0],source='https://api.weather.gov/gridpoints/'+point.office+'/'+point.x+','+point.y;
+ const read=(value,issue=0)=>url=>{
+  const r=exactGridFixture(issue,1)(url);
+  if(url===source)r.properties.snowfallAmount.values[1].value=value;
+  return r;
+ };
+ const first=(await fetchForecastBand(db,read(1),'base',now)).reports[0];
+ assert.equal(first.stale,false);assert.equal(first.gridRead.state,'direct');
+ // This small difference rounds to the same displayed 24h total.
+ const disputed=(await fetchForecastBand(db,read(1.01),'base',now+60000)).reports[0];
+ assert.equal(disputed.stale,true);
+ assert.equal(disputed.gridRead.state,'disputed');
+ assert.equal(disputed.rawGridArchive,undefined);
+ assert.equal(disputed.gridIssueConflict.issue,at(0));
+ const p=page({now:new Date(now+60000).toISOString()});await p.settle();
+ const note=p.run('wxGridEvidence('+JSON.stringify(disputed)+')');
+ assert.match(note,/Official snowfall forecasts disagree for the same NWS grid issue/);
+ assert.match(note,/1″ vs 1\.01″/);
+ assert.doesNotMatch(note,/Exact snowfall intervals archived/);
+ const next=(await fetchForecastBand(db,read(1),'mid',now+120000)).reports[0];
+ assert.equal(next.stale,true,'a sibling target in the exact same grid cell must not silently clear a dispute');
+ assert.equal(next.gridIssueConflict.issue,at(0));
+ const recovered=(await fetchForecastBand(db,read(2,1),'base',now+hour)).reports[0];
+ assert.equal(recovered.stale,false);assert.equal(recovered.gridRead.state,'direct');assert.equal(recovered.gridIssueConflict,undefined);
+ db.sql.close();
+});
+
+test('same-issue contradictory original stays withheld after raw archive rotation and a verified newer forecast',async()=>{
+ const db=database(),point=forecastPoints('upper')[0],source='https://api.weather.gov/gridpoints/'+point.office+'/'+point.x+','+point.y;
+ const actual={...warning,id:'urn:oid:1.2.3.4',sent:at(-2),expires:at(36)};
+ const input=(amount,issue=0)=>url=>{
+  if(url.includes('/alerts/active?'))return {features:[{properties:actual}]};
+  if(url.includes('/alerts?'))return {features:[{properties:actual}]};
+  const raw=exactGridFixture(issue,1)(url);
+  if(url===source)raw.properties.snowfallAmount.values[2].value=amount;
+  return raw;
+ };
+ const init=await fetchForecastBand(db,input(1),'upper',now);
+ assert.ok(init.reports.every(r=>r.gridRead.issueConflictStorage==='available'));
+ assert.equal(init.reports[0].history.find(h=>h.original).original.inches,4);
+ const detected=(await fetchForecastBand(db,input(1.01),'upper',now+hour)).reports[0];
+ assert.equal(detected.gridIssueConflict.issue,at(0));assert.equal(detected.gridIssueConflict.checkedAt,at(1));
+ const same=(await fetchForecastBand(db,input(1.01),'upper',now+2*hour)).reports[0];
+ assert.equal(same.gridIssueConflict.checkedAt,at(1),'first durable detection clock is not replaced by repeated receipt');
+ db.sql.prepare("DELETE FROM evidence_cache WHERE cache_key LIKE 'forecast:kirkwood:upper:%:raw:%'").run();
+ // A distinct issue can be used as live forecast, but cannot correct the
+ // conflicted same-issued earliest original or recover its expected-so-far.
+ const newer=(await fetchForecastBand(db,input(2,3),'upper',now+3*hour)).reports[0];
+ assert.equal(newer.stale,false);assert.equal(newer.gridIssueConflict,undefined);
+ assert.deepEqual(newer.history.find(h=>h.original&&h.issue===at(0)).originalGridDispute,{issue:at(0),checkedAt:at(1)});
+ const app=page({now:at(3)});await app.settle();
+ assert.equal(app.run('wxOriginal('+JSON.stringify(newer)+')'),null);
+ assert.match(app.run("wxMissingOriginal("+JSON.stringify(newer)+",'Original unavailable')"),/disputed/);
+ db.sql.close();
+});
+
+test('a same-issued unknown or different interval is not a numeric contradiction; separate cells and heights stay independent',async()=>{
+ const db=database(),point=forecastPoints('base')[0],source='https://api.weather.gov/gridpoints/'+point.office+'/'+point.x+','+point.y;
+ const input=mode=>url=>{
+  const raw=exactGridFixture(0,1)(url);
+  if(url!==source)return raw;
+  if(mode==='unknown')raw.properties.snowfallAmount.values[1].value=null;
+  if(mode==='missing')raw.properties.snowfallAmount.values.splice(1,1);
+  if(mode==='height'){raw.properties.elevation.value+=100;raw.properties.snowfallAmount.values[1].value=2;}
+  if(mode==='units'){raw.properties.snowfallAmount.uom='wmoUnit:mm';for(const v of raw.properties.snowfallAmount.values)v.value*=25.4;}
+  if(mode==='conflicting')raw.properties.snowfallAmount.values[1].value=2;
+  return raw;
+ };
+ await fetchForecastBand(db,input('original'),'base',now);
+ for(const mode of ['unknown','missing','height','units']){
+  const r=(await fetchForecastBand(db,input(mode),'base',now+60000)).reports[0];
+  assert.equal(r.gridIssueConflict,undefined,mode);
+ }
+ const conflict=await fetchForecastBand(db,input('conflicting'),'base',now+120000);
+ assert.equal(conflict.reports[0].gridRead.state,'disputed');
+ assert.ok(conflict.reports.slice(1).every(r=>!r.gridIssueConflict));
+ db.sql.close();
+});
+
+test('unattended receipt records disputed raw interval and excludes it from weather snapshots without extra source reads',async()=>{
+ const db=database(),slot=Array.from({length:18},(_,i)=>now+i*60000).find(t=>Math.floor(t/60000)%18===2),point=forecastPoints('upper')[0],source='https://api.weather.gov/gridpoints/'+point.office+'/'+point.x+','+point.y;
+ await captureForecastSweep(db,exactGridFixture(0,1),now,slot);
+ let direct=0;
+ const checked=await captureForecastSweep(db,url=>{const raw=exactGridFixture(0,1)(url);if(url===source){direct++;raw.properties.snowfallAmount.values[1].value=1.01}return raw},now+60000,slot);
+ assert.equal(direct,1);assert.equal(checked.gridState,'disputed');assert.equal(checked.state,'disputed');assert.equal(checked.mountainWeatherSnapshot,null);assert.equal(checked.rawGridArchive,undefined);
+ assert.equal(checked.gridIssueConflict.issue,at(0));assert.equal(checked.gridIssueConflict.windows[0].variants[1].inches,1.01);
+ const latest=await latestForecastSweep(db,now+60000);assert.equal(latest.targets.find(t=>t.id===point.id&&t.band==='upper').gridIssueConflict.issue,at(0));
+ db.sql.close();
+});
+
+test('first-known interval evidence survives an initially missing same-issue bucket and records the actual first numeric clock',async()=>{
+ const db=database(),point=forecastPoints('base')[0],source='https://api.weather.gov/gridpoints/'+point.office+'/'+point.x+','+point.y;
+ const input=value=>url=>{const r=exactGridFixture(0,1)(url);if(url===source)r.properties.snowfallAmount.values[1].value=value;return r};
+ const first=(await fetchForecastBand(db,input(null),'base',now)).reports[0];assert.equal(first.gridIssueConflict,undefined);
+ const second=(await fetchForecastBand(db,input(1),'base',now+60000)).reports[0];assert.equal(second.gridIssueConflict,undefined);
+ // The first saved grid is still the one with a missing interval, so the
+ // contradiction can only be proven by the exact issue's numeric anchor.
+ const third=(await fetchForecastBand(db,input(1.01),'base',now+120000)).reports[0];
+ assert.equal(third.gridIssueConflict.issue,at(0));assert.equal(third.gridIssueConflict.windows[0].variants[0].capturedAt,new Date(now+60000).toISOString());
+ assert.equal(third.stale,true);db.sql.close();
 });

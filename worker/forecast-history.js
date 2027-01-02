@@ -6,6 +6,7 @@ import {winterOriginReader} from './nws-winter-bulletin.js';
 import {pointZoneReader} from './nws-point-receipts.js';
 import {nwsRangeTime,comparableSnowRanges} from './forecast-ranges.js';
 import {gridArchiveWrite,gridArchiveRead,gridArchiveReadback,recoverGridOriginal,gridArchiveReceiptMatches} from './forecast-grid-archive.js';
+import {exactGridConflictCapture,checkGridIssueConflicts,applyGridIssueConflict,markHistoricalGridIssueConflicts} from './forecast-grid-conflicts.js';
 
 // NWS /points response grid IDs at the representative coordinates. A grid's
 // elevation comes from the current response. It is not a physical summit height.
@@ -107,7 +108,7 @@ function markGridDisputes(brief){
  for(const r of brief.reports){
   const disputes=issueDisputes(r.history||[],r.issuedAt);
   if(!disputes.length)continue;
-  r.gridDisputes=disputes;
+  r.gridDisputes=[...(r.gridDisputes||[]),...disputes.filter(d=>!(r.gridDisputes||[]).some(w=>w.start===d.start&&w.end===d.end))];
   // All calculated totals from this issue are unverified until a newer issue
   // resolves the contradiction. Preserve the original numbers as evidence,
   // but do not treat them as a current usable forecast.
@@ -331,7 +332,7 @@ function exactRepresentationProblem(raw,point,prior,now){
  return null;
 }
 async function forecastReadPoints(db,fetchJSON,now,points,discussions,fetchText=null,scheduled=false){
- const responses=new Map(),gridReceipts=new Map(),gridPoints=new Map(points.map(p=>['https://api.weather.gov/gridpoints/'+p.office+'/'+p.x+','+p.y,p]));
+ const responses=new Map(),gridReceipts=new Map(),gridConflictCaptures=[],gridPoints=new Map(points.map(p=>['https://api.weather.gov/gridpoints/'+p.office+'/'+p.x+','+p.y,p]));
  // A named resort's base and mid targets can be the exact same NWS
  // grid. A newer direct issue already observed for that cell must also
  // trigger revalidation of its sibling; it is not a different forecast.
@@ -340,10 +341,12 @@ async function forecastReadPoints(db,fetchJSON,now,points,discussions,fetchText=
  const highwater=gridHighwater(db,highwaterPoints);
 
  async function readGrid(url,point){
-  const attempts=[],representationAttempts=[];
+  const attempts=[],representationAttempts=[],exactCaptures=[];
   const run=async (refresh,representation=null,prior=null)=>{
    try{
     const raw=await fetchJSON(url,refresh,representation),problem=prior?exactRepresentationProblem(raw,point,prior,now):gridReadProblem(raw,point,now);
+    const capture=exactGridConflictCapture(raw?.properties,point,new Date(now).toISOString(),now);
+    if(capture)exactCaptures.push(capture);
     attempts.push(problem||'verified-grid');return {raw,problem,representation};
    }catch(e){const problem=gridTransportProblem(e);attempts.push(problem);return {raw:null,problem,representation};}
   };
@@ -390,6 +393,21 @@ async function forecastReadPoints(db,fetchJSON,now,points,discussions,fetchText=
    // Do not copy its historical archive as this target's live receipt.
    sharedCellUnverified=!!sharedCellHighwater&&issue(chosen)<priorIssue;
   }
+  // Compare independently returned exact intervals even when a particular
+  // representation was rejected as a live recovery. A same-clock difference
+  // smaller than the UI's rounding must not become an accepted forecast.
+  if(exactCaptures.length){
+   const saved=[];
+   const rows=await highwater;
+   for(const sibling of highwaterPoints){
+    if(!exactCell(sibling,point))continue;
+    const previous=savedGrid(rows.get('grid-latest:'+sibling.id+':'+sibling.band),{...sibling,source:url},now);
+    if(!previous?.prior.capturedAt)continue;
+    const v=exactGridConflictCapture(previous.saved.properties,point,previous.prior.capturedAt,now);
+    if(v)saved.push(v);
+   }
+   gridConflictCaptures.push({direct:exactCaptures,saved});
+  }
   const problem=sharedCellUnverified?'shared-cell-newer-issue-unverified':chosen.problem;
   gridReceipts.set(url,{state:problem?'unverified':'direct',attempts,problem,
    ...(sharedCellHighwater?{sharedCellHighwater}:{}),
@@ -416,10 +434,22 @@ async function forecastReadPoints(db,fetchJSON,now,points,discussions,fetchText=
  const lookupZone=pointZoneReader(db,read,now,points);
  const brief=await fetchStormBrief(read,now,points,discussions,readText,lookupOriginal,lookupZone);
  await lookupZone.flush();
- for(const r of brief.reports)r.gridRead=gridReceipts.get(r.source);
+ const gridConflicts=await checkGridIssueConflicts(db,gridConflictCaptures,now,{scheduled});
+ for(const r of brief.reports){
+  r.gridRead=gridReceipts.get(r.source);
+  const evidence=gridConflicts.get(r.source);
+  if(evidence)r.gridRead={...r.gridRead,issueConflictStorage:evidence.storage};
+  applyGridIssueConflict(r,evidence,{exactOnly:true});
+ }
+ const finish=current=>{
+  for(const r of current.reports)applyGridIssueConflict(r,gridConflicts.get(r.source));
+  if(current.sharedWarning?.rows)for(const row of current.sharedWarning.rows)if(current.reports.some(r=>r.id===row.id&&r.gridIssueConflict))row.inches=null;
+  return markGridDisputes(current);
+ };
  try{
   brief.historyAvailable=await forecastArchive(db,brief,read,scheduled);
-  if(!db)return brief;
+  if(!await markHistoricalGridIssueConflicts(db,brief.reports,now,gridConflicts))brief.historyAvailable=false;
+  if(!db)return finish(brief);
   const writes=[],reads=[],targets=brief.reports;
   for(const r of targets){
    const key='grid-latest:'+r.id+':'+r.band;
@@ -453,6 +483,7 @@ async function forecastReadPoints(db,fetchJSON,now,points,discussions,fetchText=
     const old=brief.reports[i];
     r.history=old.history;
     if(old.originalGridRecovery)r.originalGridRecovery=old.originalGridRecovery;
+    if(old.originalGridConflictCheck)r.originalGridConflictCheck=old.originalGridConflictCheck;
     r.gridRead=old.gridRead;
     if(old.priorGrid)r.priorGrid=old.priorGrid;
     const rollback=replaced.get(r.id);
@@ -466,10 +497,10 @@ async function forecastReadPoints(db,fetchJSON,now,points,discussions,fetchText=
      if(archived&&gridArchiveReceiptMatches(archived,r.issuedAt,archived.checkedAt,r.source)&&Date.parse(archived.checkedAt)<=Date.parse(r.retainedGrid.capturedAt))r.retainedGridArchive=archived;
     }else if(old.rawGridArchive)r.rawGridArchive=old.rawGridArchive;
    }
-   return markGridDisputes({...current,historyAvailable:brief.historyAvailable});
+   return finish({...current,historyAvailable:brief.historyAvailable});
   }
  }catch{brief.historyAvailable=false;for(const r of brief.reports){r.history=[];delete r.rawGridArchive;delete r.originalGridRecovery}}
- return markGridDisputes(brief);
+ return finish(brief);
 }
 
 export async function fetchForecastBand(db,fetchJSON,band='upper',now=Date.now(),fetchText=null){
@@ -609,11 +640,12 @@ export async function captureForecastSweep(db,fetchJSON,now=Date.now(),slot=now,
   weatherSnapshot=mountainWeatherSnapshot(r,checkedAt);
   // A warning's geographic conflict is not a missing quantitative grid;
   // a current text forecast is not proof of an exact numeric snowfall range.
-  const gridState=r.gridDisputes?.length?'disputed':!brief.historyAvailable||!forecastCaptures(r).length?'unavailable':r.olderResponseAt?'partial':'ok';
+  const gridState=r.gridIssueConflict||r.gridDisputes?.length?'disputed':!brief.historyAvailable||!forecastCaptures(r).length?'unavailable':r.olderResponseAt?'partial':'ok';
   const warningState=r.alerts?.some(a=>a.scopeConflict)?'disputed':r.alertsUnavailable?'unavailable':'ok';
   const pointState=r.snowRanges.unavailable?'unavailable':'ok';
   result={...result,issuedAt:r.issuedAt||null,events:r.events.length,gridState,warningState,pointState,pointIssuedAt:r.snowRanges.issuedAt||null,snowAlerts:captureSweepSnowAlerts(r,checkedAt),
    ...(r.rawGridArchive?{rawGridArchive:r.rawGridArchive}:{}),
+   ...(r.gridIssueConflict?{gridIssueConflict:r.gridIssueConflict}:{}),
    ...(r.gridRead?.representationAttempts?{gridRepresentationCheck:{attempts:r.gridRead.representationAttempts,selected:r.gridRead.selectedRepresentation,state:r.gridRead.state}}:{}),
    ...(r.textBulletinCheck?{textBulletinCheck:r.textBulletinCheck}:{}),
    ...(r.warningCheck?{warningCheck:r.warningCheck}:{}),

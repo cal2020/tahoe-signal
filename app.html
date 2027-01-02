@@ -2058,7 +2058,7 @@ function sourceForecastReceiptCards(){
   const fresh=!!r&&!state.latestError&&!r.receiptIdentityUnverified&&mapFresh(r.checkedAt,30)&&Date.parse(r.checkedAt)<=Date.now();
   const raw=r?.rawGridArchive,link=raw?.source&&r&&/^https:\/\/api\.weather\.gov\/gridpoints\/[A-Z]{3}\/\d+,\d+$/.test(raw.source)&&wxArchiveReceipt(r,raw.source,r.checkedAt)?'<a class="textlink" target="_blank" rel="noopener" href="'+esc(raw.source)+'">NWS grid</a>':'';
   const summary=matches.length>1?'duplicate receipts · unknown':!r?'not recorded':!fresh?'current check unverified':'Grid '+label(r.gridState)+' · warnings '+label(r.warningState)+' · point forecast '+label(r.pointState);
-  return '<div class="source-forecast-band"><strong>'+esc({base:'Base',mid:'Mid-mountain',upper:'Upper mountain'}[band])+'</strong><small>'+esc(summary)+'</small>'+(r?.checkedAt?'<small>'+esc('Checked '+dateTime(r.checkedAt))+'</small>':'')+(r?.issuedAt?'<small>'+esc('Grid issued '+dateTime(r.issuedAt))+(link?' · '+link:'')+'</small>':'')+(r?.pointIssuedAt?'<small>'+esc('Point forecast issued '+dateTime(r.pointIssuedAt))+'</small>':'')+'</div>';
+  return '<div class="source-forecast-band"><strong>'+esc({base:'Base',mid:'Mid-mountain',upper:'Upper mountain'}[band])+'</strong><small>'+esc(summary)+'</small>'+(r?.checkedAt?'<small>'+esc('Checked '+dateTime(r.checkedAt))+'</small>':'')+(r?.issuedAt?'<small>'+esc('Grid issued '+dateTime(r.issuedAt))+(link?' · '+link:'')+'</small>':'')+(r?.pointIssuedAt?'<small>'+esc('Point forecast issued '+dateTime(r.pointIssuedAt))+'</small>':'')+(fresh&&r?.gridState==='disputed'?wxGridIssueConflictNote(r):'')+'</div>';
  }).join('')+'</article>').join('');
 }
 function currentNevadaCount(data){
@@ -8732,6 +8732,15 @@ function wxArchiveReceipt(r,source,checkedAt){
   wxArchiveClock(raw.issue)===issued&&(checkedAt===undefined||wxArchiveClock(checkedAt)===checked)&&
   Number.isInteger(raw.intervals)&&raw.intervals>0&&raw.intervals<=128&&Number.isInteger(raw.numericIntervals)&&raw.numericIntervals>0&&raw.numericIntervals<=raw.intervals;
 }
+function wxGridIssueConflictNote(r,details=false){
+ const c=r?.gridIssueConflict,issue=wxArchiveClock(c?.issue),checked=wxArchiveClock(c?.checkedAt);
+ if(!c||!Number.isFinite(issue)||!Number.isFinite(checked)||issue>checked||checked>Date.now()+60000||
+    !/^https:\/\/api\.weather\.gov\/gridpoints\/[A-Z]{3}\/\d+,\d+$/.test(c.source||'')||
+    !Array.isArray(c.windows)||!c.windows.length)return '';
+ const note='Official snowfall forecasts disagree for the same NWS grid issue · issued '+dateTime(c.issue)+' · detected '+dateTime(c.checkedAt)+'. Excluded from current totals and recommendations.';
+ const rows=details?c.windows.slice(0,4).filter(w=>Array.isArray(w.variants)&&w.variants.length===2&&w.variants.every(v=>Number.isFinite(v.inches))&&Number.isFinite(wxArchiveClock(w.start))&&Number.isFinite(wxArchiveClock(w.end))).map(w=>wxSmall(wxPeriod(w)+' · competing forecast amounts '+w.variants.map(v=>Number(v.inches.toFixed(6))+'″').join(' vs '),'wx-faded')).join(''):'';
+ return wxSmall(note,'wx-flag')+rows;
+}
 function wxGridEvidence(r){
  const key=wxGridIdentity(r);
  if(!key)return wxSmall('Grid identity unavailable','wx-faded');
@@ -8739,7 +8748,7 @@ function wxGridEvidence(r){
  const url='https://api.weather.gov/gridpoints/'+r.office+'/'+r.x+','+r.y;
  const receipt=r.gridRead,prior=r.priorGrid;
  const raw=r.rawGridArchive,opening=wxArchiveReceipt(r,url)?wxSmall('Exact snowfall intervals archived · '+raw.intervals+' · checked '+dateTime(raw.checkedAt)):'';
- const problem=receipt&&receipt.state==='unverified'?wxSmall('Live grid read unverified · '+(receipt.attempts||[]).length+' attempt(s)','wx-older'):receipt?.state==='older-response-retained'?wxSmall('Older source issue returned; newer saved issue retained','wx-older'):receipt?.attempts?.length>1?wxSmall('Direct grid recovered on recheck'):'';
+ const problem=receipt?.state==='disputed'?'':receipt&&receipt.state==='unverified'?wxSmall('Live grid read unverified · '+(receipt.attempts||[]).length+' attempt(s)','wx-older'):receipt?.state==='older-response-retained'?wxSmall('Older source issue returned; newer saved issue retained','wx-older'):receipt?.attempts?.length>1?wxSmall('Direct grid recovered on recheck'):'';
  const representations=Array.isArray(receipt?.representationAttempts)?receipt.representationAttempts:[],formatLabels={default:'Default',geojson:'GeoJSON',jsonld:'JSON-LD'};
  const selected=representations.find(x=>x.format===receipt?.selectedRepresentation&&x.state==='verified-grid'&&wxArchiveClock(x.issue)===wxArchiveClock(r.issuedAt));
  const representationNote=representations.length?wxSmall(receipt?.state==='direct'&&selected&&selected.format!=='default'?'Current official grid recovered via '+formatLabels[selected.format]:'Official format rechecks did not verify a newer live issue',receipt?.state==='direct'&&selected?'':'wx-older')+representations.filter(x=>Object.hasOwn(formatLabels,x.format)).map(x=>wxSmall(formatLabels[x.format]+' · '+(x.issue?'issue '+dateTime(x.issue):'issue unavailable')+' · '+(x.state==='verified-grid'?'valid response':x.state==='same-issue-grid-conflict'?'conflicting same-issue data':'unverified'),'wx-faded')).join(''):'';
@@ -8747,7 +8756,7 @@ function wxGridEvidence(r){
  const previous=prior&&prior.source===url?wxSmall('Prior saved grid · issued '+dateTime(prior.issuedAt)+(prior.capturedAt?' · saved '+dateTime(prior.capturedAt):' · saved time unavailable')+' · not a verified current forecast','wx-older')+(!prior.stale&&wxNumber(prior.complete24)?wxSmall('Prior aligned forecast '+wxInches(prior.complete24.inches)+' · '+wxPeriod(prior.complete24),'wx-older'):''):'';
  const retained=r.retainedGrid,retainedNote=retained?.source===url&&wxArchiveClock(retained.issuedAt)===wxArchiveClock(r.issuedAt)?wxSmall('Displayed newer issue · originally checked '+dateTime(retained.capturedAt)+' · not a new live check','wx-older')+(wxArchiveReceipt({...r,rawGridArchive:r.retainedGridArchive},url)?wxSmall('Retained issue archive checked '+dateTime(r.retainedGridArchive.checkedAt)+' · historical receipt'):''):'';
  const older=r.olderGridArchive,olderNote=r.olderResponseAt&&wxArchiveReceipt({...r,issuedAt:r.olderResponseAt,rawGridArchive:older},url)?wxSmall('Older direct issue '+dateTime(older.issue)+' · archived '+dateTime(older.checkedAt)+' · not the displayed forecast','wx-older'):'';
- return wxSmall('NWS grid '+key)+wxSmall(target)+wxSmall(r.source===url?'':'Exact grid source unavailable','wx-faded')+wxPointZoneNote(r)+problem+representationNote+sharedNote+previous+retainedNote+olderNote+opening;
+ return wxSmall('NWS grid '+key)+wxSmall(target)+wxSmall(r.source===url?'':'Exact grid source unavailable','wx-faded')+wxPointZoneNote(r)+problem+wxGridIssueConflictNote(r,true)+(receipt?.issueConflictStorage&&receipt.issueConflictStorage!=='available'?wxSmall('Saved same-issue conflict history not verified','wx-older'):'')+representationNote+sharedNote+previous+retainedNote+olderNote+opening;
 }
 function wxGridMappingSummary(pairs){
  const rows=pairs.flatMap(([id])=>Object.keys(wxBandLabels).map(band=>{
@@ -8833,7 +8842,7 @@ function wxOriginalCandidate(r,entries){
  return entries.filter(x=>x.id===r.id&&x.key===wxGridKey(r)&&x.eventId===r.event.id&&wxNumber(x.original)&&Date.parse(x.issue)<=Date.parse(x.original.start)&&Date.parse(x.original.start)===Date.parse(r.event.originalStart||r.event.start)&&Date.parse(x.original.end)===Date.parse(r.event.originalEnd||r.event.end)).at(-1)||null;
 }
 function wxOriginal(r){
- if(!r?.event?.id||r.event.currentConflict||r.event.originalConflict||r.event.startVerified!==true)return null;
+ if(!r?.event?.id||r.originalGridConflictCheck==='unavailable'||r.event.currentConflict||r.event.originalConflict||r.event.startVerified!==true)return null;
  const entries=wxEntries(r);
  const original=wxOriginalCandidate(r,entries);
  if(!original||wxOriginalGridDispute(original)||r.originalGridRecovery?.some(x=>x.eventId===r.event.id&&x.state==='same-issue-conflict'&&Date.parse(x.issue)<=Date.parse(original.issue)))return null;
@@ -8846,7 +8855,7 @@ function wxOriginal(r){
 function wxPriorWarningOriginals(r){
  const e=r?.event,now=Date.now(),start=Date.parse(e?.start),end=Date.parse(e?.end);
  const canonicalAlert=/^https:\/\/api\.weather\.gov\/alerts\/urn:oid:[\w.-]+$/;
- if(e?.currentVerified!==true||!canonicalAlert.test(e.source||'')||!wxVerifiedSnowEvent(r)||!/^K[A-Z]{3}\.[A-Z]{2}\.W\.\d{4}$/.test(e.id||'')||!Number.isFinite(start)||!Number.isFinite(end)||end<=now||!(r.gridElevationFt>0))return [];
+ if(r?.originalGridConflictCheck==='unavailable'||e?.currentVerified!==true||!canonicalAlert.test(e.source||'')||!wxVerifiedSnowEvent(r)||!/^K[A-Z]{3}\.[A-Z]{2}\.W\.\d{4}$/.test(e.id||'')||!Number.isFinite(start)||!Number.isFinite(end)||end<=now||!(r.gridElevationFt>0))return [];
  const entries=wxEntries(r).filter(h=>h.id===r.id&&h.key===wxGridKey(r)&&(h.band||'upper')===(r.band||'upper')),byWindow=new Map();
  const canonicalGrid='https://api.weather.gov/gridpoints/'+r.office+'/'+r.x+','+r.y;
  for(const h of entries){
@@ -8870,7 +8879,7 @@ function wxRecoveredOriginal(h){
 }
 function wxMissingOriginal(r,fallback){
  const state=r?.originalGridRecovery?.find(x=>x.eventId===r.event?.id)?.state;
- return state==='same-issue-conflict'||wxOriginalGridDispute(wxOriginalCandidate(r))?'Original grid archive disputed':state==='archive-limit'?'Original grid archive incomplete':fallback;
+ return r?.originalGridConflictCheck==='unavailable'?'Original conflict check unavailable':state==='same-issue-conflict'||wxOriginalGridDispute(wxOriginalCandidate(r))?'Original grid archive disputed':state==='archive-limit'?'Original grid archive incomplete':fallback;
 }
 function wxPriorWarningLabel(h,r){return '<small class="wx-older">Earlier overlapping '+esc(h.eventName)+' · separate warning'+(Date.parse(h.original?.end)!==Date.parse(r?.event?.end)?' · different end time':'')+'</small>'}
 function wxPriorWarningAmounts(r,prior){return prior.map(h=>'<div class="wx-snow-window">'+wxPriorWarningLabel(h,r)+(wxOriginalGridDispute(h)?wxSmall('Original grid archive disputed · '+dateTime(h.originalGridDispute.checkedAt),'wx-flag')+wxSmall(wxPeriod(h.original)):wxWindowCell(r,h.original,'Archived original · '+wxTime(h.issue),false))+wxRecoveredOriginal(h)+'<small><a target="_blank" rel="noopener" href="'+esc(h.alertSource)+'">Earlier official warning</a></small></div>').join('')}
@@ -10033,7 +10042,7 @@ function wxHourlyReceipt(){
  const forecastGaps=Array.isArray(f?.targets)?allTargets.filter(r=>!forecastTargets.includes(r)||['gridState','warningState','pointState'].some(k=>forecastState(r,k)!=='ok')):[];
  const forecastDetail=Array.isArray(f?.targets)?'<small>'+esc(forecastClock)+'Grid archive, all-hazard coverage and point-forecast text are counted separately. A point forecast does not guarantee a numeric range.'+(forecastTargets.some(r=>['gridState','warningState','pointState'].some(k=>forecastState(r,k)==='not-recorded'))?' Previous combined receipts do not identify which source failed.':'')+(forecastTargets.some(r=>forecastState(r,'warningState')==='disputed')?' Warning geographic scope disputed; affected checks remain unverified.':'')+'</small>'+(forecastGaps.length?'<details><summary>Incomplete forecast checks · '+forecastGaps.length+'/18 targets</summary>'+forecastGaps.map(r=>{
   const current=forecastTargets.includes(r),label=k=>r.receiptIdentityUnverified?'identity unverified':r.receiptDuplicateCount>1?'duplicate receipts · unverified':r.receiptDuplicateCount===0?'missing':current?forecastLabel(forecastState(r,k)):'current check unverified';
-  return '<div>'+esc((r.id==='palisades'?'Palisades Olympic Valley':resortLabel('resort:'+r.id))+' · '+({base:'Base',mid:'Mid',upper:'Upper'}[r.band]||'Unknown elevation')+' · grid '+label('gridState')+' · all hazards '+label('warningState')+' · point forecast '+label('pointState'))+(r.checkedAt?'<small> · checked '+esc(dateTime(r.checkedAt))+'</small>':'')+(r.issuedAt?'<small> · grid issued '+esc(dateTime(r.issuedAt))+'</small>':'')+(r.pointIssuedAt?'<small> · point issued '+esc(dateTime(r.pointIssuedAt))+'</small>':'')+(forecastState(r,'warningState')!=='ok'?wxWarningReceiptNote(r,current):'')+'</div>';
+  return '<div>'+esc((r.id==='palisades'?'Palisades Olympic Valley':resortLabel('resort:'+r.id))+' · '+({base:'Base',mid:'Mid',upper:'Upper'}[r.band]||'Unknown elevation')+' · grid '+label('gridState')+' · all hazards '+label('warningState')+' · point forecast '+label('pointState'))+(r.checkedAt?'<small> · checked '+esc(dateTime(r.checkedAt))+'</small>':'')+(r.issuedAt?'<small> · grid issued '+esc(dateTime(r.issuedAt))+'</small>':'')+(r.pointIssuedAt?'<small> · point issued '+esc(dateTime(r.pointIssuedAt))+'</small>':'')+(forecastState(r,'warningState')!=='ok'?wxWarningReceiptNote(r,current):'')+(current&&forecastState(r,'gridState')==='disputed'?wxGridIssueConflictNote(r):'')+'</div>';
  }).join('')+'</details>':'')+wxSweepWarningNotices(forecastTargets)+wxSweepWarningChanges(forecastTargets)+wxMountainWeatherChanges(forecastTargets)+snowAlertSummary:'';
  if(!h||!h.checkedAt)return '<small class="wx-note">Hourly six-area source receipt not yet available'+esc(forecast)+'.</small>'+forecastDetail;
  const snow=h.snow.filter(r=>r.state==='reported'&&!r.previousDay&&!r.alternateSnowIncomplete&&!r.writtenDifference&&!r.writtenConflict&&!r.sameStampConflict&&!r.snowCoverageTruncated&&!h.comparison?.rows?.some(c=>c.id===r.id&&(c.snowDisputed||c.snowRollback||c.snowChanges?.some(x=>x.kind==='disputed')))).length,lifts=h.lifts.filter(r=>r.state==='reported'&&!r.sameStampConflict&&!r.relayLiftConflicts?.length&&!h.comparison?.rows?.some(c=>c.id===r.id&&(c.liftDisputed||c.liftRollback))).length,trails=h.lifts.filter(r=>r.state==='reported'&&r.trails&&!r.terrainDisputed&&!h.comparison?.rows?.some(c=>c.id===r.id&&(c.terrainDisputed||c.liftRollback))).length;
