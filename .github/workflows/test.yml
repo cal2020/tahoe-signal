@@ -25,6 +25,10 @@ jobs:
       - name: Replay public WxDE map scope and privacy tests (offline)
         run: PYTHONDONTWRITEBYTECODE=1 python3 scripts/test-wxde-public-map.py
       - run: npm run validate
+      - name: Sample current public QuickMap map-only headers independently of app
+        if: github.event_name == 'pull_request' && github.head_ref == 'audit/quickmap-scoped-supplement'
+        timeout-minutes: 1
+        run: node scripts/audit-quickmap-map-only.mjs
       - name: Verify mobile and desktop layouts in isolated Chromium
         if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
         timeout-minutes: 8
