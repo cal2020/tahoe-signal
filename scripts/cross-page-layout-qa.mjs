@@ -85,21 +85,19 @@ try{
    for(const p of list){
     await go(p);
     if(mode==='rich'&&p==='weather'){
-     const status=await page.evaluate(()=>({now:Date.now(),expected:Date.parse('2027-01-01T08:46:00Z'),snow:snowSnapshot?.reports?.length||0,snowFailed:snowFocusFailed,grid:wxState.data?.reports?.length||0,gridFailed:wxState.failed,pending:!!wxState.pending,snowPending:!!snowRead,hidden:document.hidden}));
-     if(status.snow!==6||status.grid!==6){
-      // The exact candidate must accept the synthetic read responses before
-      // the rich-state layout counts as verified. Preserve diagnostics rather
-      // than stopping checks for all other pages.
-      try{await page.waitForFunction(()=>snowSnapshot?.reports?.length===6&&wxState.data?.reports?.length===6,{},{timeout:3500})}catch{
-       const final=await page.evaluate(()=>({now:Date.now(),snow:snowSnapshot?.reports?.length||0,snowFailed:snowFocusFailed,grid:wxState.data?.reports?.length||0,gridFailed:wxState.failed,pending:!!wxState.pending,snowPending:!!snowRead,hidden:document.hidden,resources:performance.getEntriesByType('resource').map(r=>new URL(r.name).pathname).slice(-35)}));
-       console.error('FIXTURE',label,JSON.stringify({status,final,requests}));failures.push({case:label,error:'Synthetic read fixture not accepted',status,final});
-      }
-     }
+     // Test the rendered DOM, not private script scope (bundled script may be
+     // isolated in the Worker response). Real read-only routes must succeed.
+     try{await page.locator('#wxTable').getByText('Synthetic upper-mountain reporting stake · test only',{exact:true}).first().waitFor({state:'visible',timeout:7000})}
+     catch{const table=await page.locator('#wxTable').innerText();console.error('FIXTURE SNOW',label,JSON.stringify({table:table.slice(0,1200),requests}));failures.push({case:label,error:'Synthetic snow report not rendered'})}
     }
     if(p==='weather/forecast'){
      const area=page.locator('#wxReportArea'),layout=page.locator('#wxReportLayout');
      await area.selectOption('all');await layout.selectOption('cards');
      assert.equal(await page.locator('.wx-scorecard tbody tr').count(),6);
+     if(mode==='rich'){
+      try{await page.locator('.wx-scorecard').getByText('9,193 ft forecast elevation',{exact:true}).waitFor({state:'visible',timeout:7000})}
+      catch{console.error('FIXTURE GRID',label,(await page.locator('.wx-scorecard').innerText()).slice(0,1200),JSON.stringify(requests));failures.push({case:label,error:'Synthetic NWS grid not rendered'})}
+     }
      await measure('forecast-cards');
      const archived=page.locator('details.wx-shared-disclosure').filter({hasText:'Historical NOAA forecasts'});
      await archived.locator(':scope > summary').click();
@@ -119,6 +117,15 @@ try{
      tracked.add('historical-filter-and-layout');
     }else{
      await measure(p);
+     if(p==='cameras'){
+      await page.locator('[data-camera-page="nevada"]').click();
+      await page.locator('#nevadaCameraPanel').waitFor({state:'visible'});
+      await measure('cameras-nevada');
+      await page.locator('[data-camera-page="resort"]').click();
+      await page.locator('#resortCameraPanel').waitFor({state:'visible'});
+      await measure('cameras-resort');
+      await page.locator('[data-camera-page="road"]').click();
+     }
      if(width===402&&mode==='rich'&&['overview','weather','plan','roads','mountains','lifts','sources'].includes(p))await page.screenshot({path:join(out,p+'.png')});
     }
    }

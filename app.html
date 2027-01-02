@@ -758,8 +758,8 @@ html{scroll-padding-top:145px}
 #view-cameras .camera-grid{grid-template-columns:repeat(auto-fit,minmax(min(100%,18rem),1fr))}
 #view-cameras .camera-grid>*{min-width:0;max-width:100%;overflow-wrap:anywhere}
 #view-cameras .filter-row>*{min-width:0;max-width:100%;white-space:normal;overflow-wrap:anywhere}
-#view-cameras .wx-switch{min-width:0;max-width:100%}
-#view-cameras .wx-switch button{min-width:0;overflow-wrap:anywhere}
+#view-cameras .wx-switch{min-width:0;max-width:100%;grid-template-columns:repeat(3,minmax(0,1fr))}
+#view-cameras .wx-switch button{min-width:0;overflow-wrap:anywhere;white-space:normal}
 #view-cameras :is(#roadCameraPanel,#nevadaCameraPanel,#resortCameraPanel){min-width:0;max-width:100%;overflow-wrap:anywhere}
 #view-cameras .forecast-resort-select select{min-width:0;max-width:100%}
 #view-cameras .camera .large-pad{padding:15px}
@@ -10319,6 +10319,11 @@ function returnWeatherReceipt(row){
  const warnings=fresh&&c?.warningComparison&&c.warningComparison!=='unverified'?' · '+c.warningComparison:'';
  return '<small style="display:block">'+esc('Scheduled check '+dateTime(row.checkedAt)+' · '+state+counts+delta+warnings)+'</small>';
 }
+function corridorGridReadNote(p){
+ const r=p?.gridRepresentationCheck;if(!r)return '';
+ const message=r.state==='recovered'?'Newer exact grid recovered via JSON-LD. Hourly and grid issue times remain separate.':r.state==='same-issue-grid-conflict'?'Official grid values disagree at the same issue time. Gust, snow level and exact precipitation unverified.':'Raw grid remains materially older than hourly forecast. Gust, snow level and exact precipitation withheld.';
+ return '<small style="display:block">'+esc(message)+'</small>';
+}
 function corridorWeatherMarkup(now){
  const floor=Math.floor(now/3600000)*3600000,selected=corridorPlan.hour??floor,group=corridorPlan.group;
  const data=corridorPlan.data[group],fresh=mapFresh(data?.retrievedAt,15),expired=selected<floor;
@@ -10338,7 +10343,7 @@ function corridorWeatherMarkup(now){
    (p.archiveConstraint?'<small>Newer or disputed forecast issue. Affected values unverified.</small>':'')+
    (alertGap?'<small>Alert coverage incomplete. Verify with NWS.</small>':'')+
    '<small style="display:block">'+(h?esc(p.elevationFt.toLocaleString('en-US')+' ft grid · Issued '+dateTime(p.issuedAt))+' · ':'')+wxLink(p.source,'NWS forecast')+'</small>'+
-   (gridFresh?'<small style="display:block">'+esc('Gust / snow level grid issued '+dateTime(p.gridIssuedAt))+gridLink+'</small>':'')+returnWeatherReceipt(data.background?.find(r=>r.id===p.name))+'</article>';
+   (gridFresh?'<small style="display:block">'+esc('Gust / snow level grid issued '+dateTime(p.gridIssuedAt))+gridLink+'</small>':'')+corridorGridReadNote(p)+returnWeatherReceipt(data.background?.find(r=>r.id===p.name))+'</article>';
  }).join(''):'<p>'+esc(corridorPlan.busy[group]?'Checking NWS…':'Current corridor forecast unavailable. Refresh to check.')+'</p>';
  return '<label>Corridor<select id="corridorGroup" style="display:block;width:100%;min-height:44px;font-size:16px">'+Object.entries(corridorLabels).map(([key,label])=>'<option value="'+key+'"'+(key===group?' selected':'')+'>'+esc(label)+'</option>').join('')+'</select></label><label>Forecast hour<select id="corridorHour" style="display:block;width:100%;min-height:44px;font-size:16px">'+(expired?'<option value="" selected disabled>Previous hour ended · select again</option>':'')+Array.from({length:72},(_,i)=>floor+i*3600000).map(t=>'<option value="'+t+'"'+(t===selected?' selected':'')+'>'+esc(stamp(t))+'</option>').join('')+'</select></label>'+
   (fresh?'<small>Checked '+esc(dateTime(data.retrievedAt))+' · Forecasts at city or corridor reference locations</small>':'')+'<div class="trip-grid">'+rows+'</div>';
@@ -10727,7 +10732,7 @@ function stormRoutePoint(point,at,now){
  }
  const hours=point.hours?.filter(h=>h.start<=at&&at<h.end)||[],hour=hours.length===1?hours[0]:null;
  if(!hour||!Number.isFinite(hour.precipChance)||hour.precipChance<0||hour.precipChance>100||!Number.isFinite(hour.temperatureF)||!hour.forecast)return base;
- const gridKnown=stormFreshIssue(point.gridIssuedAt,now)&&!point.archiveConstraint?.grid&&!point.comparison?.gridConflict&&!point.comparison?.gridRollback;
+ const gridKnown=stormFreshIssue(point.gridIssuedAt,now)&&(!point.gridRepresentationCheck||point.gridRepresentationCheck.state==='recovered')&&!point.archiveConstraint?.grid&&!point.comparison?.gridConflict&&!point.comparison?.gridRollback;
  const h={...hour,gustMph:gridKnown?hour.gustMph:null,snowLevelFt:gridKnown?hour.snowLevelFt:null,precipAmountIn:gridKnown?hour.precipAmountIn:null};
  const words=h.forecast,hasSnow=/snow|sleet|ice pellets|freez|ice|blizzard|wintry/i.test(words),hasRain=/rain|drizzle/i.test(words)||(!hasSnow&&/shower/i.test(words)),wet=hasRain||hasSnow||h.precipChance>30||/precipitation|thunder/i.test(words);
  const elevation=point.roadElevationFt??point.elevationFt;
@@ -11674,7 +11679,7 @@ function departureForecastWindows(pass,origin,minutes,now){
  if(!departureLeads.includes(Number(minutes)))return [];
  const evidence=passWindowEvidence(pass,now);
  if(evidence.message||!origin||origin.unavailable||origin.incomplete||origin.archiveConstraint?.hourly||origin.archiveConstraint?.grid||
-    !mapFresh(origin.issuedAt,720)||!mapFresh(origin.gridIssuedAt,720)||!Array.isArray(origin.warnings)||origin.warnings.some(a=>!(a.expires>now))||!Array.isArray(origin.hours))return [];
+    !mapFresh(origin.issuedAt,720)||!mapFresh(origin.gridIssuedAt,720)||origin.gridRepresentationCheck&&origin.gridRepresentationCheck.state!=='recovered'||!Array.isArray(origin.warnings)||origin.warnings.some(a=>!(a.expires>now))||!Array.isArray(origin.hours))return [];
  const good=h=>h.daylight===true&&Number.isFinite(h.temperatureF)&&h.temperatureF>32&&Number.isFinite(h.gustMph)&&h.gustMph<=30&&Number.isFinite(h.precipChance)&&h.precipChance<=20&&/^(?:Sunny|Mostly Sunny|Partly Sunny|Clear|Mostly Clear|Partly Cloudy|Mostly Cloudy|Cloudy)$/i.test(String(h.forecast).trim())&&!origin.warnings.some(a=>a.start<h.end&&(a.end==null||a.end>h.start));
  const slots=[];
  for(let start=earliest;start+step+lead<=latest;start+=step){
@@ -11733,7 +11738,7 @@ function passCard(road,now){
   (p?.roadElevationFt?'<small style="display:block">Road summit reference: '+esc(p.roadElevationFt.toLocaleString('en-US'))+' ft · '+wxLink(p.elevationSource,'Elevation source')+'</small>':'')+
   (Math.abs(p?.gridElevationDifferenceFt)>=300?'<p class="notice">Forecast location is '+esc(Math.abs(p?.gridElevationDifferenceFt).toLocaleString('en-US'))+' ft '+(p?.gridElevationDifferenceFt<0?'lower':'higher')+' than road summit. Snow level and freezing risk at the road may differ; verify official restrictions and cameras.</p>':'')+
   (extra.length?'<p>'+esc(extra.join(' · '))+'</p><small>Forecast issued '+esc(dateTime(p.gridIssuedAt))+'</small>':'')+
-  (p?.archiveConstraint?'<small>Newer or disputed forecast issue. Affected values unverified.</small>':'')+
+  (p?.archiveConstraint?'<small>Newer or disputed forecast issue. Affected values unverified.</small>':'')+corridorGridReadNote(p)+
   (comparisonHour?'<p><strong>Nearby terrain comparison · not the road</strong><br>'+esc([comparisonHour.forecast,comparisonHour.temperature,comparisonHour.wind?'Wind '+comparisonHour.wind:''].filter(Boolean).join(' · '))+'</p><small>'+esc(compare.location)+' · '+esc(compare.elevationFt.toLocaleString('en-US'))+' ft forecast elevation ('+esc(Math.abs(compare.gridElevationDifferenceFt).toLocaleString('en-US'))+' ft '+(compare.gridElevationDifferenceFt<0?'below':'above')+' the road reference) · NWS issued '+esc(dateTime(compare.issuedAt))+' · '+wxLink(compare.source,'Comparison forecast')+'</small>':''))+
   (p?'<p><a class="textlink" href="'+esc(p.source)+'" target="_blank" rel="noopener">NWS forecast and alerts</a> · Checked '+esc(dateTime(passPlan.data.retrievedAt))+'</p>':'')+
   returnWeatherReceipt(p?passPlan.data.background?.find(r=>r.id===road):null)+passWindowMarkup(p,now)+departureMarkup(road,p,now)+'<h4>Mountain routes now · verify direction</h4>'+routes.map(tripRoadMarkup).join('')+'<button class="btn light" data-route-cameras="'+road+'">Pass corridor cameras</button></article>';
