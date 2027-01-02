@@ -360,3 +360,35 @@ test('scheduled exact raw-grid recheck preserves same-issue uncertainty until a 
  receipt=await lookup(at+120000);assert.equal(receipt.state,'reported');assert.equal(receipt.issueEvidence.gridConflict,false);assert.equal(receipt.gridRepresentationCheck.state,'recovered');assert.equal(receipt.gustHours,5);
  db.sql.close();
 });
+
+test('foreground recovery revalidates only exact products older than a retained corridor issue, preserves separate clocks and second archive check',async()=>{
+ const t=Date.parse('2027-01-02T18:48:00Z'),older=t-7*hour,newer=t-18*60000;
+ const id='Mt. Rose Highway summit',gridId='REV/40,97',height=8911;
+ const stampAt=x=>new Date(x).toISOString(),periods=[0,1,2].map(i=>({startTime:stampAt(t+i*hour),endTime:stampAt(t+(i+1)*hour),temperature:33+i,temperatureUnit:'F',shortForecast:'Cloudy',windSpeed:'12 mph',windDirection:'W',isDaytime:true,probabilityOfPrecipitation:{unitCode:'wmoUnit:percent',value:10}}));
+ const base={gridId:'REV',gridX:40,gridY:97,elevation:{unitCode:'wmoUnit:ft',value:height}},field=(unit,value)=>({uom:unit,values:[{validTime:stampAt(t)+'/PT3H',value}]});
+ const evidence={id,issueEvidence:{gridId,elevationFt:height,issuedAt:stampAt(newer),gridIssuedAt:stampAt(newer),hourlyConflict:false,gridConflict:false},checkedAt:stampAt(t-60000)};
+ const run=async(mode)=>{
+  const calls=[],counts={},backgrounds=[];
+  const read=async(url,format)=>{
+   calls.push({url,format});if(url.includes('/points/'))return {properties:{gridId:'REV',gridX:40,gridY:97}};if(url.includes('/alerts/')){if(mode==='alert-denied')throw Error('Source returned 429');return {features:[]}}
+   const hourly=url.endsWith('/forecast/hourly'),key=hourly?'hourly':'grid',n=counts[key]=(counts[key]||0)+1;
+   if(mode==='denied'&&hourly&&n===2)throw Error('Source returned 403');
+   const issue=n===1?(mode==='grid-only'&&hourly?newer:older):mode==='unchanged'?older:newer;
+   const cell=mode==='wrong-cell'&&n===2?{...base,gridX:41}:base;
+   return {properties:{...cell,updateTime:stampAt(issue),...(hourly?{periods}:{windGust:field('wmoUnit:mi_h-1',24),snowLevel:field('wmoUnit:ft',8500)})}};
+  };
+  const get=async current=>{backgrounds.push(current.points[0].issuedAt);return mode==='lost-history'&&backgrounds.length===2?null:mode==='same-issue-dispute'&&backgrounds.length===2?[{...evidence,foregroundComparison:{hourlyConflict:true}}]:[evidence]};
+  const result=await fetchReturnWeather(read,'rose',t,id,get);return {row:result.points[0],counts,calls,backgrounds};
+ };
+ const recovered=await run('recovered');assert.deepEqual(recovered.counts,{hourly:2,grid:2});assert.equal(recovered.backgrounds.length,2);assert.equal(recovered.row.archiveConstraint,undefined);assert.equal(recovered.row.unavailable,false);assert.equal(recovered.row.archiveRevalidation.state,'recovered');assert.equal(recovered.row.issuedAt,stampAt(newer));assert.equal(recovered.row.gridIssuedAt,stampAt(newer));assert.equal(recovered.row.hours[0].gustMph,24);assert.equal(recovered.calls.at(-1).format,'jsonld');
+ const ui=page({now:stampAt(t)});await ui.settle();assert.match(ui.run('corridorGridReadNote('+JSON.stringify(recovered.row)+')'),/Newer exact forecast recovered/);
+ for(const mode of ['unchanged','wrong-cell','lost-history','same-issue-dispute','denied']){
+  const x=await run(mode);assert.equal(x.row.archiveRevalidation.state,'unresolved',mode);assert.ok(x.row.archiveConstraint,mode);assert.equal(x.row.unavailable,true,mode);
+  if(mode==='denied')assert.deepEqual(x.counts,{hourly:2,grid:1});
+  if(mode==='lost-history')assert.equal(x.row.issuedAt,stampAt(older));
+ }
+ // Initial hourly/grid gap has its own bounded recheck; do not stack an
+ // archive-driven second recheck for that cell in the same request.
+ const one=await run('grid-only');assert.deepEqual(one.counts,{hourly:1,grid:2});assert.equal(one.row.archiveRevalidation,undefined);
+ const denied=await run('alert-denied');assert.deepEqual(denied.counts,{});assert.equal(denied.row.unavailable,true);assert.equal(denied.row.archiveRevalidation,undefined);
+});

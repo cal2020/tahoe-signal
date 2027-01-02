@@ -11117,6 +11117,11 @@ function returnWeatherReceipt(row){
  return '<small style="display:block">'+esc('Scheduled check '+dateTime(row.checkedAt)+' · '+state+counts+delta+warnings)+'</small>';
 }
 function corridorGridReadNote(p){
+ const archived=p?.archiveRevalidation;
+ if(archived){
+  const msg=archived.state==='recovered'?'Newer exact forecast recovered and checked against retained issue clock.':'Exact forecast issue recheck did not resolve the retained source constraint. Affected values unverified.';
+  return '<small style="display:block">'+esc(msg+' Initial hourly/grid '+dateTime(archived.initialHourlyIssue)+' / '+dateTime(archived.initialGridIssue)+' · retained '+dateTime(archived.retainedHourlyIssue)+' / '+dateTime(archived.retainedGridIssue)+'. No neighboring forecast substituted.')+'</small>';
+ }
  const peer=p?.officePeerLag;
  if(peer){
   const msg=peer.state==='recovered'?'Exact hourly and grid products recovered on recheck.':'Older exact corridor products; freshness unresolved. Current hourly and quantitative forecasts withheld.';
