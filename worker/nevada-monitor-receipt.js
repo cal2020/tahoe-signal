@@ -2,7 +2,7 @@
 // monitor receipt. No additional network requests, condition/closure inference,
 // source text, or publisher query strings. A public list read is not a current
 // segment observation; retained IDs do not contribute to current coverage.
-export const NV_MONITOR_ROUTES=['I-80','US-50','SR-431','SR-207','SR-28','I-580'];
+export const NV_MONITOR_ROUTES=['I-80','US-50','SR-431','SR-207','SR-28','I-580','SR-88'];
 const NV_MONITOR_PRODUCTS={RoadConditions:'restrictions',traffic:'incidents',WeatherStations:'weather',MessageSigns:'signs'};
 const NV_MONITOR_STATES={listed:'listed','source-unavailable':'failed','report-invalid':'invalid','provider-suppressed':'suppressed','provider-pause-unverified':'pauseUnverified'};
 const NV_MONITOR_COUNT_KEYS=Object.values(NV_MONITOR_STATES);

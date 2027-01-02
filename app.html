@@ -10031,7 +10031,7 @@ function wxNevada511Receipt(){
   const value=[v.listed+' list'+(v.listed===1?'':'s')+' read',v.failed?v.failed+' failed':null,v.invalid?v.invalid+' invalid':null,v.suppressed?v.suppressed+' deferred after refusal':null,v.pauseUnverified?v.pauseUnverified+' deferred · pause state unknown':null].filter(Boolean).join(' · ');
   return '<div><strong>'+esc(label)+'</strong> · '+esc(value)+wxSmall('Last check '+dateTime(v.checkedAt))+'</div>';
  }).join('');
- const routes=wxNevadaReceiptRoutes.filter(route=>route!=='SR-88'&&(state.latestGaps||[]).includes('nv:'+route)).map(route=>{
+ const routes=wxNevadaReceiptRoutes.filter(route=>(state.latestGaps||[]).includes('nv:'+route)).map(route=>{
   const g=r.groups?.[route];if(!g||typeof g.unavailable!=='boolean')return '<div><strong>'+esc(route)+'</strong> · Listing coverage unknown</div>';
   const items=[g.unavailable?'Current list unavailable':count(g.listed)&&count(g.current)&&g.current<=g.listed?g.current+' of '+g.listed+' listed segments had current observations at the poll':'Current listing count unknown',count(g.missingStretches)&&g.missingStretches?g.missingStretches+' known stretch'+(g.missingStretches===1?'':'es')+' missing':null,count(g.retained)&&g.retained?g.retained+' retained prior record'+(g.retained===1?'':'s')+' · current status unknown':null].filter(Boolean).join(' · ');
   return '<div><strong>'+esc(route)+'</strong> · '+esc(items)+(g.latest&&Date.parse(g.latest)<=Date.parse(r.checkedAt)?wxSmall('Latest listed observation '+dateTime(g.latest)):'')+'</div>';
