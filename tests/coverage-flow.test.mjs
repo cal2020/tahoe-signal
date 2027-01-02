@@ -11,10 +11,10 @@ test('road board includes all twelve core CA and NV entries plus the separately 
  const app=page({now,nevada:nv()});await app.settle();app.run("navigate('roads')");await app.settle();
  const grid=html(app,'roadScopeGrid');
  assert.equal((grid.match(/scope-chip/g)||[]).length,13);assert.equal((grid.match(/data-road=/g)||[]).length,6);assert.equal((grid.match(/data-nv-detail=/g)||[]).length,7);assert.match(grid,/I-580/);assert.match(grid,/NV-88.*Kirkwood approach.*additional/);
- assert.match(grid,/NV-431<\/b><span>Chain notice · 1 unknown/);
+ assert.match(grid,/NV-431<\/b><span class="nv-summary-primary">Chain notice · 1 unknown/);
  assert.match(html(app,'nevadaRoads'),/Not reported — current condition unknown/);
  app.run("supplementalState.nevada.failed=true;renderRoads()");
- assert.match(html(app,'roadScopeGrid'),/NV-431<\/b><span>Unknown/);
+ assert.match(html(app,'roadScopeGrid'),/NV-431<\/b><span class="nv-summary-primary">Current segment status unknown/);
  assert.match(html(app,'nevadaRoads'),/Refresh failed/);
  app.run("state.roadFilter='saved';setNvWatch('SR-431',true)");
  assert.match(html(app,'roadScopeGrid'),/NV-431/);assert.doesNotMatch(html(app,'roadScopeGrid'),/I-80/);

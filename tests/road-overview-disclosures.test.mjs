@@ -72,3 +72,52 @@ test('shared California chain rule is readable once and exact directional closur
  assert.match(guide,/<details id="roadScopeChainGuide"><summary>R-2 · Chains except qualifying AWD\/4WD with four snow tires; carry chains<\/summary>/);
  assert.match(guide,/https:\/\/dot\.ca\.gov\//);
 });
+
+test('Nevada overview separates the current constraint from provenance, lists older segment counts and retains exact detailed restrictions',async()=>{
+ const p=page({now});await p.settle();
+ const plan={id:'plan',scheduled:true,fullClosure:true,starts:'2027-01-02T02:00:00Z',ends:'2027-01-02T05:00:00Z',observedAt:now,direction:'Both',location:'Summit Parking Lot | Summit Parking Lot'};
+ // Realistic mixed records: different clocks and exact segment wording stay
+ // in the detailed route report instead of competing with the current plan.
+ const mixed={...nv,segments:Array.from({length:11},(_,i)=>({id:'c'+i,segment:'Segment '+i,status:i%2?'Chains Required, All Vehicles except 4-wheel drive with Snow tires':'Chains Required',sourceStale:false,observedAt:new Date(Date.parse(older)+i*60000).toISOString()})).concat({id:'unknown',status:'No Report',segment:'No data'}),
+  incidents:[plan,...nv.incidents],signs:nv.signs};
+ const summary=plain(p.run('nvScopeSummary('+JSON.stringify(mixed)+',false)'));
+ assert.match(summary.headline,/Planned closure · Both · Summit Parking Lot · starts/);assert.doesNotMatch(summary.headline,/Summit Parking Lot \| Summit Parking Lot/);assert.match(summary.headline,/not confirmed active/);
+ assert.match(summary.headline,/starts Jan 1, 6:00 PM PT · scheduled end Jan 1, 9:00 PM PT/);
+ assert.ok(summary.facts.some(x=>/511 sign: CHAINS OR 4WD W\/ SNOW TIRES REQ \/ LARGE TRUCKS PROHIBITED/.test(x)));
+ assert.ok(summary.facts.some(x=>/511 lists 11 chain notices · Not recently confirmed · Jan 1, 10:39 AM PT – Jan 1, 10:49 AM PT/.test(x)));
+ assert.ok(summary.facts.some(x=>/1 segment with no report/.test(x)));
+ assert.ok(summary.facts.some(x=>/Earlier possible blockage · Both · Mt Rose Summit Parking Lot/.test(x)));
+ assert.ok(!summary.facts.some(x=>x.includes('Shoulder blocked')));
+ const detailed=p.run('nvDisplayLabel('+JSON.stringify(mixed)+',false)');
+ assert.match(detailed,/Chains required except 4WD with snow tires/);
+ assert.match(detailed,/Wedge Parkway · Shoulder blocked/);
+ assert.ok(summary.headline.length+summary.facts.join('').length<detailed.length);
+ const groupData={retrievedAt:now,groups:[mixed,{route:'I-80',segments:[{status:'No Report'}]}]};
+ p.run('supplementalState.nevada={data:'+JSON.stringify(groupData)+'};renderRoadScope()');
+ const html=p.elements.get('roadScopeGrid').innerHTML;
+ assert.ok(html.indexOf('data-nv-detail="SR-431"')<html.indexOf('data-nv-detail="I-80"'));
+ assert.match(html,/class="nv-summary-primary">Planned closure/);
+ assert.match(html,/class="nv-summary-fact">511 sign:/);
+ assert.match(html,/class="nv-summary-source">[^<]+checked Jan 1, 2:03 PM PT/);
+ assert.match(html,/Full directional report/);
+ assert.match(source,/#roadScopeGrid \.scope-chip \.nv-summary-primary\{font-weight:700/);
+});
+
+test('Nevada summary does not turn an unverified sign, cached closure or missing report into an active all-road closure or clearance',async()=>{
+ const p=page({now});await p.settle();
+ const group={route:'SR-207',segments:[{id:'closed',status:'Road Closed',segment:'Old closure',sourceStale:false,observedAt:older}],incidentsAt:older,previousIncidents:[{id:'old',observedAt:older,direction:'Westbound',location:'Grade',lanes:'All lanes blocked',fullClosure:true}],
+ signs:{rows:[{place:'SR-207 NB at summit',direction:'Southbound',postedDirection:'Northbound',directionConflict:true,scopeUnverified:true,observedAt:now,phases:['SR-207 CLOSED AT SUMMIT']}]}};
+ const live=plain(p.run('nvScopeSummary('+JSON.stringify(group)+',false)'));
+ assert.match(live.headline,/Possible closure sign · geographic scope unverified · Current segment status unknown/);
+ assert.ok(live.facts.some(x=>/Direction disputed: sign name Northbound; 511 direction Southbound/.test(x)));
+ assert.ok(live.facts.some(x=>/511 lists 1 closure notice · Not recently confirmed/.test(x)));
+ assert.ok(live.facts.some(x=>/Earlier possible blockage · Westbound · Grade/.test(x)));
+ const cached=plain(p.run('nvScopeSummary('+JSON.stringify(group)+',true)'));
+ assert.equal(cached.headline,'Current segment status unknown');
+ assert.ok(cached.facts.some(x=>/Earlier or disputed reports: 1 closure notice · current status unverified/.test(x)));
+ assert.ok(cached.facts.includes('Current segment feed unavailable'));
+ assert.ok(!cached.facts.some(x=>x.includes('511 sign:')));
+ assert.ok(!cached.facts.some(x=>x.includes('511 lists')));
+ const empty=plain(p.run('nvScopeSummary(undefined,false)'));
+ assert.equal(empty.headline,'Current segment status unknown');
+});
