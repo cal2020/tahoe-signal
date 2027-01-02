@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {parseTravelTimes,fetchTravelTimes,compareTravelTimes,reconcileTravelTimes} from '../worker/travel-times.js';
+import {parseTravelTimes,fetchTravelTimes,compareTravelTimes,reconcileTravelTimes,fetchReconciledTravelTimes} from '../worker/travel-times.js';
 import {captureResortHour,latestResortHour} from '../worker/ski-day.js';
 import {database} from './database.mjs';
 import {page} from './page-harness.mjs';
@@ -62,4 +62,15 @@ test('built worker keeps separate official duration coverage when all lane closu
   assert.equal(response.status,200);const d=await response.json();
   assert.equal(reads,1);assert.equal(d.travelTimes.rows[0].minutes,12);assert.ok(d.districts.every(v=>!v.current));
  }finally{globalThis.fetch=before}
+});
+
+test('shared foreground and unattended travel-time loader quarantines adjacent same-issue disputes and rollbacks',async()=>{
+ const prior=parse(record()),read=async()=>({data:[record({minutes:'20'})]});let reads=0,archives=0;
+ const fetch=()=>fetchReconciledTravelTimes(async()=>{reads++;return read()},async()=>{archives++;return prior},now,()=>now);
+ const foreground=await fetch(),background=await fetch();
+ assert.equal(reads,2);assert.equal(archives,2);assert.deepEqual(background,foreground);assert.equal(background.currentRows,0);assert.equal(background.rows[0].state,'disputed');assert.equal(background.rows[0].minutes,null);
+ const rollback=await fetchReconciledTravelTimes(async()=>({data:[record({at:now-60000})]}),async()=>prior,now,()=>now);
+ assert.equal(rollback.rows[0].state,'older-issue');assert.equal(rollback.rows[0].minutes,null);
+ const recovery=await fetchReconciledTravelTimes(async()=>({data:[record({at:now+60000,minutes:'20'})]}),async()=>background,now+60000,()=>now+60000);
+ assert.equal(recovery.rows[0].state,'reported');assert.equal(recovery.rows[0].minutes,20);
 });

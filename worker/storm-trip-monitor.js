@@ -193,7 +193,18 @@ function stormRank(results){
 // determine a complete or future travel time. Preserve the entered total.
 function stormTripTiming(route,feed,direction,duration,now){
  const fallback={route,used:[],coveredMinutes:0,sourceAt:null};
- if(!route||!Array.isArray(feed?.rows)||!Number.isFinite(duration)||duration<5||duration>720)return fallback;
+ const fresh=t=>Number.isFinite(Date.parse(t))&&Date.parse(t)<=now+120000&&now-Date.parse(t)<=15*stormMinute;
+ if(!route||!Array.isArray(feed?.rows)||!fresh(feed.checkedAt)||!['east','west'].includes(direction)||!Number.isFinite(duration)||duration<5||duration>720)return fallback;
+ // The CWWP feed publishes official route labels; the planner's graph uses
+ // internal numeric IDs. A duration can cover only adjacent reference edges
+ // on that exact road and travel direction, not a cross-highway interval.
+ const officialRoad={'I-80':'80','US-50':'50','SR-88':'88','SR-89':'89','SR-267':'267','SR-28':'28'};
+ function coversEdge(road,dir,from,to){
+  return stormRouteCorridors.some(([id,scope,out,back,names])=>{
+   const x=names.indexOf(from),y=names.indexOf(to);
+   return id===road&&x>=0&&y>=0&&x!==y&&(x<y?out:back)===dir;
+  });
+ }
  const near=(lat,lon)=>{
   if(!Number.isFinite(lat)||!Number.isFinite(lon))return -1;
   const d=route.coords.map(([a,b],i)=>({i,km:Math.hypot((a-lat)*111,(b-lon)*87)})).sort((a,b)=>a.km-b.km);
@@ -201,12 +212,17 @@ function stormTripTiming(route,feed,direction,duration,now){
  };
  const valid=feed.rows.flatMap(r=>{
   const at=Date.parse(r.issuedAt),record=Date.parse(r.recordedAt);
-  if(r.state!=='reported'||!Number.isFinite(r.minutes)||r.minutes<=0||!Number.isFinite(at)||!Number.isFinite(record)||at>now+120000||record>now+120000||now-at>15*stormMinute||now-record>15*stormMinute||!Array.isArray(r.coordinates)||r.coordinates.length!==4)return [];
-  const expected=route.legs.some(l=>l[0]===String(r.road)&&l[direction==='east'?2:3]===String(r.direction).toLowerCase());
-  if(!expected)return [];
+  if(r.state!=='reported'||!Number.isInteger(r.minutes)||r.minutes<=0||r.minutes>99||!Number.isFinite(at)||!Number.isFinite(record)||at>record+120000||!fresh(r.issuedAt)||!fresh(r.recordedAt)||!Array.isArray(r.coordinates)||r.coordinates.length!==4)return [];
+  const road=Object.hasOwn(officialRoad,r.road)?officialRoad[r.road]:null,dir=String(r.direction).toLowerCase();
+  if(!road||!route.legs.some(l=>l[0]===road&&l[direction==='east'?2:3]===dir))return [];
   const a=near(...r.coordinates.slice(0,2)),b=near(...r.coordinates.slice(2));
   if(a<0||b<0||a===b||(direction==='east'?b<a:b>a))return [];
-  return [{...r,a:Math.min(a,b),b:Math.max(a,b)}];
+  const lo=Math.min(a,b),hi=Math.max(a,b);
+  for(let i=lo;i<hi;i++){
+   const from=route.names[direction==='east'?i:i+1],to=route.names[direction==='east'?i+1:i];
+   if(!coversEdge(road,dir,from,to))return [];
+  }
+  return [{...r,a:lo,b:hi}];
  }).sort((a,b)=>(b.b-b.a)-(a.b-a.a)||Date.parse(b.issuedAt)-Date.parse(a.issuedAt));
  const weights=route.fractions.slice(1).map((f,i)=>f-route.fractions[i]),slots=weights.map(()=>null),used=[];
  for(const r of valid){
