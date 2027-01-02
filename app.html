@@ -365,7 +365,7 @@ html{scroll-padding-top:145px}
 .wx-ski-reading .wx-ski-when{font-size:.875rem;color:#3f5562}.wx-ski-reading .wx-ski-metrics{display:grid;gap:6px;margin:11px 0}.wx-ski-metrics>div{padding:7px 9px;background:#edf3f8;border-radius:7px;font-size:.875rem;line-height:1.4}.wx-ski-metrics>div>strong{display:block;font-size:.875rem;color:#28485b}
 .wx-ski-reading .wx-ski-reasons{list-style:none;margin:9px 0;padding:0;display:grid;gap:5px}.wx-ski-reasons li{padding:6px 8px;border-left:3px solid #b66b29;background:#fdf3e7;border-radius:3px;font-size:.875rem;line-height:1.4;color:#713d13}
 .wx-ski-reading details{margin-top:10px;border-top:1px solid #d3e0e8;padding-top:6px}.wx-ski-reading details summary{cursor:pointer;font-size:.875rem;line-height:1.4;font-weight:650;min-height:34px;padding:5px 0;color:#28573e}
-.wx-ski-reading details small{display:block;white-space:normal;font-size:.875rem;line-height:1.45}.wx-ski-rules{margin:8px 0 12px;color:#40594e}.wx-ski-rules summary{font-size:.875rem;font-weight:650;cursor:pointer;min-height:34px;padding:6px 0}.wx-ski-rules p{font-size:.875rem;line-height:1.5;margin:4px 0 8px}
+.wx-ski-reading details small{display:block;white-space:normal;font-size:.875rem;line-height:1.45}.wx-surface-period{min-width:0;overflow-wrap:anywhere;padding:7px 0;border-bottom:1px solid #d3e0e8}.wx-surface-period>strong{display:block;color:#28485b;font-size:.875rem}.wx-ski-rules{margin:8px 0 12px;color:#40594e}.wx-ski-rules summary{font-size:.875rem;font-weight:650;cursor:pointer;min-height:34px;padding:6px 0}.wx-ski-rules p{font-size:.875rem;line-height:1.5;margin:4px 0 8px}
 #view-weather .forecast-table-scroll{margin:10px 0}#wxDailyBody .forecast-snow-table td,#wxDailyBody .forecast-snow-table th{font-size:.89rem}#wxDailyBody .forecast-snow-table th small{font-size:.8rem}
 #view-weather,#view-plan,#wxTable,#wxDailyBody,#wxStations,.wx-head>*{min-width:0;max-width:100%}
 .wx-section,#stormTimeline,#roadCameraPanel,#nevadaCameraPanel,#resortCameraPanel,#wxStations details{scroll-margin-top:145px}
@@ -3782,7 +3782,7 @@ function redrawRoadModal(){const root=tsq('#modalBody [data-road-modal]');if(roo
 function resortDetail(i){const r=resorts[i];if(!r)return;if(tsq('#modalBackdrop')?.classList.contains('open'))closeModal();navigate('resort/'+r.id);tsq('#mountainHeading')?.focus?.();document.querySelector('#resort-'+r.id)?.scrollIntoView({behavior:'smooth',block:'start'})}
 
 // Plan uses the same date, party, lodge, ability and parking rules as Lifts.
-const tripChoices={terrain:'any',shore:'',area:'',approach:'west',origin:'',originMode:'auto',base:'',checked:false,departure:'',parkingTarget:'',returnPickup:'',timingDay:'',approachSource:'default'};
+const tripChoices={terrain:'any',routePreference:'',shore:'',area:'',approach:'west',origin:'',originMode:'auto',base:'',checked:false,departure:'',parkingTarget:'',returnPickup:'',timingDay:'',approachSource:'default'};
 const tripOriginAliases={berkeley:'Berkeley',richmond:'Richmond',napa:'Napa','walnut-creek':'Walnut Creek',auburn:'Auburn',roseville:'Roseville',folsom:'Folsom',dixon:'Dixon','west-sacramento':'West Sacramento','el-dorado-hills':'El Dorado Hills',sparks:'Sparks',stateline:'Stateline',zephyr:'Zephyr Cove',minden:'Minden',gardnerville:'Gardnerville'};
 // The Census directory is bundled in the page. No address or keystroke is
 // transmitted for origin recognition. A matching place is not a geocoded address.
@@ -5234,13 +5234,14 @@ function syncReplan(root,rebuild=false,changedKey=""){
 
 // Save intentionally, on this browser only. Never restore access confirmations or live conditions.
 const tripTerrain={any:'Any suitable terrain',groomed:'Groomed runs',powder:'Fresh snow',trees:'Tree skiing',open:'Open bowls'};
+const tripRoutePreferences={'':'No extra preference',flat:'Avoid flat exits (snowboard)'};
 const tripDraftKey='ts-trip-draft-v1';
 function tripDraftValid(d){
- return d?.version===1&&parkingIsDay(d.day)&&Object.hasOwn(liftAreas,d.area)&&Object.hasOwn(accessMap(d.area).bases,d.base)&&typeof d.origin==='string'&&d.origin.length<=150&&['','west','east','lake'].includes(d.approach)&&['','emerald','incline'].includes(d.shore)&&(!d.shore||shoreTrip(d.area,d.approach,d.origin))&&typeof d.arrival==='string'&&(d.arrival===''||/^([01]\d|2[0-3]):[0-5]\d$/.test(d.arrival))&&Object.hasOwn(dayPlanLevels,d.skill)&&Object.hasOwn(tripTerrain,d.terrain)&&[2,4].includes(d.people)&&Array.isArray(d.products)&&d.products.length<=8&&d.products.every(x=>typeof x==='string'&&Object.hasOwn(passProducts,x));
+ return d?.version===1&&parkingIsDay(d.day)&&Object.hasOwn(liftAreas,d.area)&&Object.hasOwn(accessMap(d.area).bases,d.base)&&typeof d.origin==='string'&&d.origin.length<=150&&['','west','east','lake'].includes(d.approach)&&['','emerald','incline'].includes(d.shore)&&(!d.shore||shoreTrip(d.area,d.approach,d.origin))&&typeof d.arrival==='string'&&(d.arrival===''||/^([01]\d|2[0-3]):[0-5]\d$/.test(d.arrival))&&Object.hasOwn(dayPlanLevels,d.skill)&&Object.hasOwn(tripTerrain,d.terrain)&&(d.routePreference===undefined||typeof d.routePreference==='string'&&Object.hasOwn(tripRoutePreferences,d.routePreference))&&[2,4].includes(d.people)&&Array.isArray(d.products)&&d.products.length<=8&&d.products.every(x=>typeof x==='string'&&Object.hasOwn(passProducts,x));
 }
 function readTripDraft(){try{const d=JSON.parse(localStorage.getItem(tripDraftKey));return tripDraftValid(d)?d:null}catch{return null}}
 function saveTripDraft(){
- const d={version:1,day:dayPlanDay(),area:tripChoices.area,base:tripChoices.base,origin:tripChoices.origin,approach:tripChoices.approach,shore:tripChoices.shore,arrival:dayPlan.arrival,skill:dayPlan.level,terrain:tripChoices.terrain,people:dayPlan.people,products:partyPass.rows.map(r=>r.product)};
+ const d={version:1,day:dayPlanDay(),area:tripChoices.area,base:tripChoices.base,origin:tripChoices.origin,approach:tripChoices.approach,shore:tripChoices.shore,arrival:dayPlan.arrival,skill:dayPlan.level,terrain:tripChoices.terrain,...(tripChoices.routePreference?{routePreference:tripChoices.routePreference}:{}),people:dayPlan.people,products:partyPass.rows.map(r=>r.product)};
  if(!tripDraftValid(d)||d.day<dayPlanToday())return false;
  try{localStorage.setItem(tripDraftKey,JSON.stringify(d));return true}catch{return false}
 }
@@ -5248,7 +5249,7 @@ function clearTripDraft(){try{localStorage.removeItem(tripDraftKey);return true}
 function restoreTripDraft(){
  const d=readTripDraft();if(!d||d.day<dayPlanToday())return false;
  // Explicit load replaces inputs; estimates, parking targets and confirmations must be rechecked.
- Object.assign(tripChoices,{checked:true,area:d.area,base:d.base,origin:d.origin,originMode:'manual',approach:d.approach,approachSource:'manual',shore:d.shore,terrain:d.terrain,departure:'',parkingTarget:'',returnPickup:'',timingDay:d.day});
+ Object.assign(tripChoices,{checked:true,area:d.area,base:d.base,origin:d.origin,originMode:'manual',approach:d.approach,approachSource:'manual',shore:d.shore,terrain:d.terrain,routePreference:d.routePreference||'',departure:'',parkingTarget:'',returnPickup:'',timingDay:d.day});
  Object.assign(dayPlan,{pick:d.day,arrival:d.arrival,level:d.skill,people:d.people});
  for(const k of Object.keys(tripBudget))tripBudget[k]='';
  partyPass.rows=d.products.map(product=>({product,confirm:''}));partyPass.context=partyPassContext(d.area,d.day);
@@ -5276,7 +5277,7 @@ function tripPlannerFields(area,base,day){
   '<p id="tripParkingWarning" class="trip-origin-status trip-urgent" role="status" hidden></p>'+
   '<label>Ski date · PT<input type="date" data-trip-input="date" min="'+dayPlanToday()+'" value="'+day+'"></label>'+
   '<label>Arrival · PT<input type="time" data-trip-input="arrival" value="'+esc(dayPlan.arrival)+'"></label>'+
-  select('party','People in car',{'2':'1 to 3 people','4':'4 or more'},dayPlan.people)+select('skill','Easiest level',dayPlanLevels,dayPlan.level)+select('terrain','Preferred terrain',tripTerrain,tripChoices.terrain)+
+  select('party','People in car',{'2':'1 to 3 people','4':'4 or more'},dayPlan.people)+select('skill','Easiest level',dayPlanLevels,dayPlan.level)+select('terrain','Preferred terrain',tripTerrain,tripChoices.terrain)+select('routePreference','Route preference',tripRoutePreferences,tripChoices.routePreference)+
   '<label>Drive time · minutes<input type="number" min="0" max="1440" data-trip-input="drive" placeholder="From your map" value="'+esc(tripBudget.drive)+'"></label><label>Extra road delay · minutes<input type="number" min="0" max="1440" data-trip-input="delay" placeholder="e.g. 30" value="'+esc(tripBudget.delay)+'"></label><small class="trip-origin-status">Add drive time and delay for a departure estimate. Changing dates resets timing and confirmations. <a class="textlink" data-trip-map-shortcut target="_blank" rel="noopener" href="'+esc(tripDirections(area,base,tripChoices.origin))+'">Get drive time in Google Maps</a></small>'+
   '<details class="trip-leave"><summary>Departure time · optional</summary><label>Leave · PT<input type="datetime-local" data-trip-input="departure" value="'+esc(tripChoices.departure)+'"></label></details>'+budgetForm(select,area,base,day)+returnDriveForm(day,area,base)+skiCompareMarkup(day)+replanPanel()+'<details class="trip-leave" data-refresh-anchor="trip-draft"><summary>Save or reopen a trip</summary><div id="tripDraftControls">'+tripDraftMarkup()+'</div></details></section>';
 }
@@ -5639,6 +5640,31 @@ function opportunityMarkup(area,day){
     '<small>Patrol/avalanche clearance and past rain exposure: not verified. Follow official terrain gates and patrol directions.</small>'+(q.source?'<small><a class="textlink" href="'+esc(q.source)+'" target="_blank" rel="noopener">Operator lift source</a></small>':'')+'</div>';
   }).join('')+'</details>';
 }
+// A resort's trail listing knows names, difficulty and sometimes grooming.
+// The lodge graph knows mapped zone connectors, not every trail start/end,
+// slope, grade or flat exit. These are candidates to verify, never a complete
+// ski route. Prefer explicit named cues only, and require a current mapped
+// two-way zone with a usable published return cutoff before showing a name.
+function preferredTerrainCandidates(area,base,day,basis){
+ const pref=tripChoices.terrain,flat=tripChoices.routePreference==='flat',wanted=Object.hasOwn(tripTerrain,pref)?pref:'any';
+ const flatNote=flat?'<p class="trip-urgent">Flat exits: unverified. Trail names and mapped connections do not establish grade, slope profile or snowboard glide. No route is confirmed flat-free; ask patrol about the named outbound and return connectors.</p>':'';
+ const shell=body=>'<details class="regroup-option" data-check-road="terrain-candidates"><summary>Named terrain and return candidates</summary>'+body+flatNote+'</details>';
+ const reports=dayPlanReports(),r=reports[area],peer=accessPeer(area);
+ if(day!==dayPlanToday()||basis.mode!=='live'||basis.conditional||skiClosure(area,day)||[area,peer].filter(Boolean).some(k=>!reports[k]?.lifts?.length||liftOlder(reports[k])||reports[k].failedRefresh||reports[k].relayLiftConflicts?.length)||!r?.terrain?.trails?.length)return shell('<p>Current named trail and return candidates unverified for this date. Do not rely on a scheduled or older listing.</p>');
+ const map=accessMap(area),zones=planAccess(area,base,reports,dayPlan.level)?.zones||[],late=new Set(dayPlanLate(area,base)),byZone=new Map(zones.filter(z=>z.kind==='yes'&&!late.has(z.node)&&!z.missingCutoff&&!z.transferRisk&&!z.idle&&z.backCloses&&z.route&&z.back).map(z=>[z.node,z])),strictPoints=planReach(area,reports,0).points(base),starts=new Map();
+ for(const [at,,by] of map.links)if(Array.isArray(by))for(const id of by)starts.set(String(id),[...(starts.get(String(id))||[]),at]);
+ const candidates=[];
+ for(const t of r.terrain.trails){const z=byZone.get(planTrailZones[area]?.[t.area]),name=typeof t.name==='string'?t.name.trim():'';
+  if(!z||!name||t.status!=='Open'||t.sourceConflict||!planFits(t,dayPlan.level)||starts.has(String(t.id))&&!starts.get(String(t.id)).some(n=>strictPoints.has(n)))continue;
+  const match=wanted==='any'||wanted==='groomed'&&t.groomed===true||wanted==='trees'&&/\b(?:trees?|glades?)\b/i.test(name)||wanted==='open'&&/\bbowls?\b/i.test(name);
+  if(!match&&t.groomed!==true)continue;
+  candidates.push({name,z,match,groomed:t.groomed===true,difficulty:t.difficulty});
+ }
+ const compare=(a,b)=>a.name.localeCompare(b.name),primary=candidates.filter(t=>t.match).sort(compare).slice(0,6),fallback=wanted==='any'||wanted==='groomed'?[]:candidates.filter(t=>!t.match&&t.groomed).sort(compare).slice(0,3);
+ const list=(name,rows)=>rows.length?'<h4>'+name+'</h4><ul>'+rows.map(t=>'<li><strong>'+esc(t.name)+'</strong> · '+esc(t.difficulty||'Difficulty unverified')+(t.groomed?' · listed groomed':'')+'<br>'+esc(t.z.label)+' · mapped zone connectors: '+esc(t.z.route)+'; return '+esc(t.z.back)+' · last listed return '+esc(t.z.backCloses)+' PT.</li>').join('')+'</ul>':'';
+ const limit=wanted==='powder'?'Fresh-snow surface quality is not per-trail data.':wanted==='trees'||wanted==='open'?'Name-based cue only; the name does not verify actual tree cover or bowl geometry.':'';
+ return shell('<p>Current operator-listed open trails, filtered by your group’s easiest skill and reported two-way zone connectors. '+esc(limit)+' Exact trail-level start, end, return grade, wait and transfer time remain unverified.</p>'+list('Preferred candidates',primary)+(!primary.length?'<p>No qualified preferred named candidate; check the official trail map and patrol.</p>':'')+list('Groomed fallback candidates',fallback)+(r.source?'<a class="textlink" href="'+esc(r.source)+'" target="_blank" rel="noopener">Operator lift and trail listing</a>':''));
+}
 function tripBriefMarkup(area,base,day){
  dayPlanSeen={};
  const parking=tripSelectedParking(area,base,day),weather=dayPlanWeather(area,day),basis=dayPlanBasis(area,day),
@@ -5663,7 +5689,7 @@ function tripBriefMarkup(area,base,day){
   relayLiftNote(report)+(basis.mode==='live'&&report?.lifts?.length?'<p><strong>'+esc(liftRunningSummary(report))+'</strong> · '+liftCount(report,'Hold')+' on hold</p>':'')+
   (report?.notice?.text?'<p><strong>Resort notice</strong> · '+esc(report.notice.text.slice(0,500))+'</p><small>'+esc(dateTime(report.notice.issuedAt))+' · Check for changes before leaving.</small>':'')+
   '<p>'+esc(skiClosure(area,day)?'No lift-served skiing on this date.':basis.conditional?'Lift access and return connections are unconfirmed. Do not plan to cross into another ski area.':dayPlanReach(area,base,basis.mode,day))+'</p>'+
-  (basis.mode==='live'||basis.mode==='planned'?'<p>'+esc(dayPlanRuns(area,base,basis.mode))+'</p>':'')+
+  (basis.mode==='live'||basis.mode==='planned'?'<p>'+esc(dayPlanRuns(area,base,basis.mode))+'</p>':'')+preferredTerrainCandidates(area,base,day,basis)+
   (backups.length&&!basis.conditional&&!skiClosure(area,day)?'<details data-check-road="fallback"><summary>Alternatives from '+esc(lodge)+'</summary>'+backups.map(b=>'<p>'+esc(b.text)+'</p>').join('')+'</details>':'')+
   '<div class="op-actions"><button type="button" data-trip-lifts class="btn light">Lifts &amp; terrain</button><button type="button" class="textlink" data-go="resort/'+area+'">Mountain report</button></div></article></div>'+
   '<div><article class="card trip-box" data-refresh-anchor="trip-roads"><div class="eyebrow">Roads now</div><h2>Approach to '+esc(lodge)+'</h2>'+tripTravelTime(day)+'<p class="op-note">Check direction and location. Some connecting roads lack reports.</p>'+
@@ -5731,6 +5757,7 @@ function tripWorkspaceChange(key,value){
  else if(key==='party'&&['2','4'].includes(value)){dayPlan.people=Number(value);save('planPeople',dayPlan.people)}
  else if(key==='skill'&&Object.hasOwn(dayPlanLevels,value)){dayPlan.level=value;save('planLevel',value)}
  else if(key==='terrain'&&Object.hasOwn(tripTerrain,value))tripChoices.terrain=value;
+ else if(key==='routePreference'&&Object.hasOwn(tripRoutePreferences,value))tripChoices.routePreference=value;
  else if(key==='shore')tripChoices.shore=value;
  else if(key==='approach'&&['','west','east','lake'].includes(value)){tripChoices.approach=value;tripChoices.approachSource='manual'}
  else if(key==='origin'){if(value.trim()!==tripChoices.origin)resetSkiCompare(dayPlanDay());tripChoices.originMode='manual';useTripOrigin(value)}
@@ -5820,7 +5847,7 @@ function renderPlanWorkspace(requested){
    if(!e.target.closest('[data-trip-lifts]'))return;const {area,base}=tripChoices;tripWorkspaceChange('base',base);navigate('lifts/'+area)};
   syncPartyPass(root,area,base,day);renderChpPanels(state.chp,true);return;
  }
- const form=root.querySelector('.trip-inputs'),fields={...tripBudget,area,base,shore:tripChoices.shore,date:day,arrival:dayPlan.arrival,party:String(dayPlan.people),skill:dayPlan.level,terrain:tripChoices.terrain,approach:tripChoices.approach,origin:tripChoices.origin,parkingTarget:tripChoices.parkingTarget,departure:tripChoices.departure};
+ const form=root.querySelector('.trip-inputs'),fields={...tripBudget,area,base,shore:tripChoices.shore,date:day,arrival:dayPlan.arrival,party:String(dayPlan.people),skill:dayPlan.level,terrain:tripChoices.terrain,routePreference:tripChoices.routePreference,approach:tripChoices.approach,origin:tripChoices.origin,parkingTarget:tripChoices.parkingTarget,departure:tripChoices.departure};
  const shore=root.querySelector?.('#shoreChoice');if(shore)shore.hidden=!shoreTrip(area);
  const reverse=root.querySelector?.('#returnTrafficLink'),note=root.querySelector?.('#returnDriveNote');
  if(reverse){reverse.hidden=!tripChoices.origin;if(tripChoices.origin)reverse.href=tripDirections(area,base,tripChoices.origin,true);else reverse.removeAttribute('href')}
@@ -6057,9 +6084,11 @@ function skiContext(r){
  const f=mountainExtent[r.id];
  const facts=f?'<a class="textlink" target="_blank" rel="noopener" href="'+esc(f[2])+'">Whole mountain</a> · '+f[0].toLocaleString('en-US')+(r.id==='rose'?'+':'')+' acres (≈'+(f[0]/640).toFixed(2)+' mi²) · '+f[1].toLocaleString('en-US')+' ft '+(r.id==='northstar'?'base to peak':'vertical'):'';
  const detail=s?'<b>'+when+' · '+esc(dateTime(s.issuedAt))+'</b><div class="ski-numbers"><strong>'+dayPair(s.lifts,'lifts')+'</strong><strong>'+dayPair(s.trails,'trails')+'</strong></div>':'<b>No verified daytime sample for '+esc(d.date)+'</b>';
- const other=d.inDay?d.high:d.latest;
- const extra=other&&s&&other.issuedAt!==s.issuedAt&&other.lifts?.open!==s.lifts?.open?'<small>'+(d.inDay?'High observed':'Later report')+' · '+dayPair(other.lifts,'lifts')+' at '+esc(dateTime(other.issuedAt))+'</small>':'';
- return '<div class="ski-context">'+detail+(trailAccessConflict(s?.lifts,s?.trails)?'<small class="wx-older">No running lifts reported at this observation; trail access unverified.</small>':'')+extra+'<small>'+facts+'</small><small>Trail counts are published labels; lift-served terrain, open acres and vertical are unverified.</small></div>';
+ const namedSample=(label,x)=>x?'<small>'+label+' · '+dayPair(x.lifts,'lifts')+' at '+esc(dateTime(x.issuedAt))+' · '+dayPair(x.trails,'trails')+'</small>':'<small>'+label+' · Unavailable</small>';
+ const sameSample=d.high?.lifts&&d.latest?.lifts&&d.high.issuedAt===d.latest.issuedAt&&d.high.observedAt===d.latest.observedAt;
+ const extra=sameSample?namedSample('Latest daytime sample (also sampled high)',d.latest):namedSample('Highest sampled lift count',d.high)+namedSample('Latest daytime report',d.latest);
+ const coverage=d.coverage?'<small>'+esc(d.date)+' · '+d.coverage.observedBuckets+'/'+d.coverage.expectedBuckets+' daytime check buckets with a count · '+d.coverage.missingBuckets+' gaps · '+d.coverage.distinctIssues+' distinct publications · '+d.coverage.repeatedReads+(d.coverage.repeatedReads===1?' repeated publication read.':' repeated publication reads.')+' Not continuous coverage.</small>':'';
+ return '<div class="ski-context">'+detail+(trailAccessConflict(s?.lifts,s?.trails)?'<small class="wx-older">No running lifts reported at this observation; trail access unverified.</small>':'')+extra+coverage+'<small>'+facts+'</small><small>Trail counts are published labels; lift-served terrain, open acres and vertical are unverified.</small></div>';
 }
 function trailAccessConflict(lifts,trails){return lifts?.open===0&&trails?.open>0}
 function trailFeedNote(r){
@@ -6085,9 +6114,10 @@ function renderSkiSummary(){
   const conflict=!!o.trails&&(trailAccessConflict(o.lifts,o.trails)||conflictingResorts.length>0);
   const trailDisplay=conflict?'<div><strong>Not verified</strong> lift-served terrain<small>'+o.trails.open+'/'+o.trails.total+' trails listed open ('+o.trails.percent+'%) · '+o.trails.resorts+'/'+expected+' resorts</small></div>':count(o.trails,'trails listed open');
   const peak=o.simultaneous?.lifts,terrainPeak=o.simultaneous?.trails,union=o.distinctLifts;
-  const simultaneous=(v,key)=>v?.[key]?'<small>'+ (key==='lifts'?'Highest simultaneous lift count':'Highest simultaneous trail count')+' · '+dayPair(v[key],key==='trails'?'trails listed open':key)+' · '+v[key].resorts+'/'+expected+' resorts · '+esc(dateTime(v.at))+' · best reporting coverage first; latest sample on a tie</small>':'';
-  const trailsAtPeak=peak?.trailsAtLiftSample?'<small>'+dayPair(peak.trailsAtLiftSample,'trails listed open')+' at the same lift-peak sample · '+peak.trailsAtLiftSample.resorts+'/'+peak.lifts.resorts+' lift-reporting resorts supplied trail counts</small>':peak?.lifts?'<small>Trail count at the lift-peak sample unavailable.</small>':'';
-  const raw='<div class="ski-context"><b>'+prefix+'All Tahoe · '+basis+' · '+esc(o.date)+'</b><div class="ski-numbers">'+count(o.lifts,closed.length||relayDisputed.length?'lifts recorded open':'lifts open')+trailDisplay+'</div>'+(relayDisputed.length?'<small>'+esc(relayDisputed.join(', '))+' · newer public lift updates conflict with the named list. Current total unknown.</small>':'')+(conflict?'<p class="notice"><strong>'+(o.lifts?.open===0?'No running lifts reported; trail access unverified.':'Some resorts report no running lifts; trail access unverified.')+'</strong> '+(conflictingResorts.length?esc(conflictingResorts.join(', '))+' still lists trails open. ':'')+'The trail percentage is a published inventory count, not skiable terrain.</p>':'')+'<small>'+(o.inDay?'Lift counts describe running lifts. Trail labels do not prove lift access. ':'Each resort’s busiest sampled lift count and its trail count at that time. Times vary. ')+(liftView.archive?'':'History unavailable. ')+'Missing counts excluded.</small>' +simultaneous(peak,'lifts')+trailsAtPeak+simultaneous(terrainPeak,'trails')+(union?'<small>'+union.open+' distinct lifts observed open at least once · '+union.resorts+'/'+expected+' resorts with lift identity history (not simultaneous)</small>':'')+(id==='todaySkiDay'?'<button class="textlink" data-go="lifts">Compare mountains →</button>':'')+'</div>';
+  const simultaneous=(v,key)=>v?.[key]?'<small>'+ (key==='lifts'?'Highest simultaneous lift count':'Highest simultaneous trail count')+' · '+dayPair(v[key],key==='trails'?'trails listed open':key)+' · '+v[key].resorts+'/'+expected+' resorts · '+esc(dateTime(v.at))+' · same five-minute check bucket, not synchronized publications; best reporting coverage first; latest sample on a tie</small>':'';
+  const sampleCoverage=o.coverage?'<small>'+o.coverage.observedBuckets+'/'+o.coverage.expectedBuckets+' resort check buckets with a count · '+o.coverage.missingBuckets+' gaps · '+o.coverage.distinctIssues+' distinct publications · '+o.coverage.repeatedReads+(o.coverage.repeatedReads===1?' repeated publication read.':' repeated publication reads.')+' Peaks and distinct lift counts are observed lower bounds on published inventory, not verified continuous access.</small>':'';
+ const trailsAtPeak=peak?.trailsAtLiftSample?'<small>'+dayPair(peak.trailsAtLiftSample,'trails listed open')+' at the same lift-peak sample · '+peak.trailsAtLiftSample.resorts+'/'+peak.lifts.resorts+' lift-reporting resorts supplied trail counts</small>':peak?.lifts?'<small>Trail count at the lift-peak sample unavailable.</small>':'';
+  const raw='<div class="ski-context"><b>'+prefix+'All Tahoe · '+basis+' · '+esc(o.date)+'</b><div class="ski-numbers">'+count(o.lifts,closed.length||relayDisputed.length?'lifts recorded open':'lifts open')+trailDisplay+'</div>'+(relayDisputed.length?'<small>'+esc(relayDisputed.join(', '))+' · newer public lift updates conflict with the named list. Current total unknown.</small>':'')+(conflict?'<p class="notice"><strong>'+(o.lifts?.open===0?'No running lifts reported; trail access unverified.':'Some resorts report no running lifts; trail access unverified.')+'</strong> '+(conflictingResorts.length?esc(conflictingResorts.join(', '))+' still lists trails open. ':'')+'The trail percentage is a published inventory count, not skiable terrain.</p>':'')+'<small>'+(o.inDay?'Lift counts describe running lifts. Trail labels do not prove lift access. ':'Each resort’s busiest sampled lift count and its trail count at that time. Times vary. ')+(liftView.archive?'':'History unavailable. ')+'Missing counts excluded.</small>' +simultaneous(peak,'lifts')+trailsAtPeak+simultaneous(terrainPeak,'trails')+sampleCoverage+(union?'<small>'+union.open+' distinct lifts observed open at least once · '+union.resorts+'/'+expected+' resorts with lift identity history (not simultaneous)</small>':'')+(id==='todaySkiDay'?'<button class="textlink" data-go="lifts">Compare mountains →</button>':'')+'</div>';
   el.innerHTML=alerts+(allClosed?'<details><summary>Recorded lift and trail inventory · '+esc(o.date)+'</summary>'+raw+'</details>':raw);
  }
 }
@@ -9949,12 +9979,12 @@ function wxSweepWarningChanges(targets){
   return '<div><strong>'+esc(labels[c.kind])+'</strong>'+wxSmall([...targets].join(' · '))+wxSmall('Adjacent source checks '+dateTime(new Date(first).toISOString())+' – '+dateTime(new Date(last).toISOString()))+(from?wxSmall('Earlier issue · '+from.event+' · '+dateTime(from.sent))+wxSweepAlertSource(from,'Earlier official bulletin'):'')+(to?wxSmall('Later issue · '+to.event+' · '+dateTime(to.sent))+wxSweepAlertSource(to,'Later official bulletin'):'')+(c.fields||[]).filter(k=>Object.hasOwn(fieldNames,k)).map(k=>wxSmall(fieldNames[k]+': '+read(from,k)+' → '+read(to,k))).join('')+'</div>';
  }).join('')+'</details>';
 }
-const wxMountainWeatherLabels={dayTemperature:'Day temperature',nightTemperature:'Overnight temperature',dayGust:'Day gusts',nightGust:'Overnight gusts',snowLevel:'Day snow level',nightSnowLevel:'Overnight snow level',morningCloud:'Morning cloud',dayWeather:'Day weather',nightWeather:'Overnight weather',refreezePossible:'Air thaw then freeze'};
+const wxMountainWeatherLabels={dayTemperature:'Day temperature',nightTemperature:'Overnight temperature',dayGust:'Day gusts',nightGust:'Overnight gusts',snowLevel:'Day snow level',nightSnowLevel:'Overnight snow level',morningCloud:'Morning cloud',morningTemperature:'Morning temperature',middayTemperature:'Midday temperature',afternoonTemperature:'Afternoon temperature',middayCloud:'Midday cloud',afternoonCloud:'Afternoon cloud',morningWeather:'Morning weather',middayWeather:'Midday weather',afternoonWeather:'Afternoon weather',dayWeather:'Day weather',nightWeather:'Overnight weather',refreezePossible:'Air thaw then freeze'};
 function wxMountainWeatherValue(field,v){
  if(v==null)return 'Unknown';
  if(field==='refreezePossible')return v?'Possible':'Not indicated';
  if(Array.isArray(v))return v.length?v.join(', ').replaceAll('_',' '):'No weather type listed';
- const unit={dayTemperature:'°F',nightTemperature:'°F',dayGust:' mph',nightGust:' mph',snowLevel:' ft',nightSnowLevel:' ft',morningCloud:'%'}[field]||'';
+ const unit={dayTemperature:'°F',nightTemperature:'°F',morningTemperature:'°F',middayTemperature:'°F',afternoonTemperature:'°F',dayGust:' mph',nightGust:' mph',snowLevel:' ft',nightSnowLevel:' ft',morningCloud:'%',middayCloud:'%',afternoonCloud:'%'}[field]||'';
  return Number.isFinite(v.min)&&Number.isFinite(v.max)?(v.min===v.max?v.min:v.min+'–'+v.max)+unit:'Unknown';
 }
 function wxMountainWeatherChanges(targets,day=null){
@@ -10400,7 +10430,7 @@ function wxSkiWarnings(r,w){
 // A witnessed same-issued weather conflict remains relevant until a newer
 // qualified issue or an elapsed window. A failed/partial monitor refresh is
 // not evidence that the conflicting publisher values have been resolved.
-const wxSkiConflictFields={dayTemperature:['dayStart','dayEnd',-100,150],nightTemperature:['nightStart','dayStart',-100,150],dayGust:['dayStart','dayEnd',0,300],nightGust:['nightStart','dayStart',0,300],snowLevel:['dayStart','dayEnd',0,30000],nightSnowLevel:['nightStart','dayStart',0,30000],morningCloud:['dayStart','morningEnd',0,100],dayWeather:['dayStart','dayEnd'],nightWeather:['nightStart','dayStart'],refreezePossible:['nightStart','dayStart']};
+const wxSkiConflictFields={dayTemperature:['dayStart','dayEnd',-100,150],nightTemperature:['nightStart','dayStart',-100,150],dayGust:['dayStart','dayEnd',0,300],nightGust:['nightStart','dayStart',0,300],snowLevel:['dayStart','dayEnd',0,30000],nightSnowLevel:['nightStart','dayStart',0,30000],morningCloud:['dayStart','morningEnd',0,100],morningTemperature:['dayStart','morningEnd',-100,150],middayTemperature:['morningEnd','middayEnd',-100,150],afternoonTemperature:['middayEnd','dayEnd',-100,150],middayCloud:['morningEnd','middayEnd',0,100],afternoonCloud:['middayEnd','dayEnd',0,100],morningWeather:['dayStart','morningEnd'],middayWeather:['morningEnd','middayEnd'],afternoonWeather:['middayEnd','dayEnd'],dayWeather:['dayStart','dayEnd'],nightWeather:['nightStart','dayStart'],refreezePossible:['nightStart','dayStart']};
 let wxSkiConflictLedger=null,wxSkiConflictSerialized='',wxSkiConflictOverflowUntil=0,wxSkiConflictSaved=true;
 const wxSkiCanonicalClock=value=>{const ms=Date.parse(value);return Number.isFinite(ms)&&new Date(ms).toISOString()===value?ms:NaN};
 function wxSkiConflictRecord(t,c,now){
@@ -10530,6 +10560,49 @@ function wxSkiRevision(r,w){
  const diff=Math.round((w.inches-values[0])*10)/10;
  return 'Prior '+values[0]+'″ · '+(diff>0?'+':'')+diff+'″ · '+dateTime(prior[0].issue);
 }
+// W14: use independently checkable NWS forecast windows only. Solar
+// orientation is a conditional explanation, never a slope-specific model,
+// observed surface measurement, corn-snow time or avalanche clearance.
+function wxSurfaceOutlook(b){
+ const w=b?.w;
+ if(!w||b.referenceOnly)return {state:'unverified',reason:'Current forecast not qualified',periods:[]};
+ const a=Date.parse(w.dayStart),m=Date.parse(w.morningEnd),q=Date.parse(w.middayEnd),e=Date.parse(w.dayEnd);
+ if(!wxSkiValidWindow(w,w.date)||![a,m,q,e].every(Number.isFinite)||m-a!==3*3600000||q-m!==3*3600000||e-q!==2*3600000||wxSkiDateKey(m)!==w.date||wxSkiDateKey(q)!==w.date||wxSkiHourFormatter.format(new Date(m))!=='11:00'||wxSkiHourFormatter.format(new Date(q))!=='14:00')return {state:'unverified',reason:'Exact daytime forecast windows unavailable',periods:[]};
+ const definitions=[['Morning','8–11 AM',a,m,'morning'],['Midday','11 AM–2 PM',m,q,'midday'],['Afternoon','2–4 PM',q,e,'afternoon']];
+ const range=(v,lo,hi)=>wxSkiRange(v,lo,hi)?v:null,types=v=>wxSkiWeather(v)?v:null;
+ const periods=definitions.map(([label,time,start,end,key])=>({label,time,start:new Date(start).toISOString(),end:new Date(end).toISOString(),temperature:range(w[key+'Temperature'],-100,150),cloud:range(w[key+'Cloud'],0,100),weather:types(w[key+'Weather'])}));
+ const day=range(w.dayTemperature,-100,150),allTypes=types(w.dayWeather);
+ const tempWithin=p=>!day||p.temperature.min>=day.min&&p.temperature.max<=day.max;
+ const temps=periods.map(p=>p.temperature).filter(Boolean);
+ const temperatureConflict=temps.length&&day&&(!periods.filter(p=>p.temperature).every(tempWithin)||temps.length===3&&(Math.min(...temps.map(t=>t.min))!==day.min||Math.max(...temps.map(t=>t.max))!==day.max));
+ const seenTypes=[...new Set(periods.flatMap(p=>p.weather||[]))].sort();
+ const weatherConflict=allTypes&&(!seenTypes.every(t=>allTypes.includes(t))||periods.every(p=>p.weather!==null)&&JSON.stringify(seenTypes)!==JSON.stringify([...new Set(allTypes)].sort()));
+ if(temperatureConflict||weatherConflict)return {state:'unverified',reason:'Daytime forecast fields disagree with the whole-day report',periods:[]};
+ const night=range(w.nightTemperature,-100,150);
+ const freeze=night&&night.min<=32;
+ const antecedent=night&&typeof w.refreezePossible==='boolean'?w.refreezePossible&&night.min<=32&&night.max>32?'Overnight air thaw then freeze forecast. Previously wet snow may have firmed or crusted.':night.max<=32?'Overnight freezing air forecast. Previously wet snow may have firmed; surface not observed.':freeze?'Overnight air reaches freezing; sequence or actual snow firmness is not established.':'No overnight freezing air indicated by this forecast. Snow-surface temperature may differ.':'Overnight freeze/thaw sequence unverified.';
+ for(const p of periods){
+  if(!p.temperature)p.air='Air-temperature evidence missing; no firm/soft period inferred.';
+  else if(p.temperature.max<=32)p.air=freeze?'Air at or below freezing; a firm/crusted surface may persist if wet snow froze.':'Air at or below freezing; firmness is conditional on earlier snow conditions.';
+  else if(p.temperature.min>32)p.air='Above-freezing air throughout this window; softening or meltwater is possible.';
+  else p.air='Air range straddles freezing; firm to softer conditions are possible, but timing is unverified.';
+  const freezing=p.weather?.some(t=>/freezing_(rain|drizzle)|ice_pellets/.test(t));
+  const rain=p.weather?.some(t=>/rain|drizzle/.test(t));
+  p.moisture=p.weather===null?'Weather type unverified; wetting/icing cannot be assessed.':freezing?'Freezing precipitation forecast; icing possible.':rain?'Liquid precipitation forecast; wet snow possible, or icing where surfaces freeze.':p.temperature?.min>32?'Wet snow possible if existing snow melts; no surface measurement.':'No liquid precipitation type listed; that does not establish dry snow.';
+  p.sun=!p.cloud?'Cloud forecast unavailable; sun/shade contrast unverified.':p.cloud.max<=35?'Lower cloud forecast; sun-facing slopes may soften sooner than shade.':p.cloud.min>=75?'Cloudy forecast; direct-sun contrast may be reduced.':'Variable/intermediate cloud forecast; sun-driven timing uncertain.';
+ }
+ return {state:periods.every(p=>p.temperature&&p.cloud&&p.weather!==null)&&night&&typeof w.refreezePossible==='boolean'?'forecast-inference':'partial',antecedent,periods};
+}
+function wxSurfaceMarkup(b){
+ const s=wxSurfaceOutlook(b);
+ const pair=(v,u)=>v?(v.min===v.max?v.min:v.min+'–'+v.max)+u:'Unknown';
+ const body=s.state==='unverified'?wxSmall(s.reason+'; no current surface inference.'):wxSmall(s.antecedent)+s.periods.map(p=>'<div class="wx-surface-period"><strong>'+esc(p.label+' · '+p.time+' PT')+'</strong>'+wxSmall('Forecast air '+pair(p.temperature,'°F')+' · cloud '+pair(p.cloud,'%'))+wxSmall('Weather: '+(p.weather===null?'Unknown':p.weather.length?p.weather.join(', ').replaceAll('_',' '):'No type listed'))+wxSmall(p.air)+wxSmall(p.moisture)+wxSmall(p.sun)+'</div>').join('');
+ return '<details data-refresh-anchor="ski-surface-'+esc(b.r?.id||'')+'-'+esc(b.band||'')+'-'+esc(b.w?.date||'')+'"><summary>Surface outlook · forecast inference</summary>'+body+
+  wxSmall('Aspect is slope direction. East-facing slopes can get earlier sun, south more exposure, west later and north more shade. Cloud, trees, slope angle, wind and local horizon change that pattern. Not modeled for an individual trail.')+
+  wxSmall('Cloud cues use lower ≤35% and cloudy ≥75% forecast ranges; these are product display cues, not observed solar radiation, thaw or icing thresholds.')+
+  wxSmall('No measured snow-surface temperature, moisture, crust, grooming time or aspect-specific softening is established. No ski or avalanche clearance.')+
+  wxLink('https://avalanche.org/avalanche-encyclopedia/terrain/slope-characteristics/aspect/','Aspect and sun exposure · Avalanche.org')+'</details>';
+}
 function wxSkiBandMarkup(b,previous){
  const {r,w}=b;
  const reasons=b.reasons.length?'<ul class="wx-ski-reasons" aria-label="Weather constraints">'+b.reasons.map(reason=>'<li>'+esc(reason)+'</li>').join('')+'</ul>':'';
@@ -10551,7 +10624,7 @@ function wxSkiBandMarkup(b,previous){
   wxSmall('Day snow level '+pair(w.snowLevel,' ft',0,30000))+wxSmall('Night snow level '+pair(w.nightSnowLevel,' ft',0,30000))+
   wxSmall('Day weather: '+text(w.dayWeather))+wxSmall('Night weather: '+text(w.nightWeather))+wxSmall('Morning cloud '+pair(w.morningCloud,'%',0,100))+
   wxSmall(wxSkiRevision(r,w))+'<strong>Forecast snow timing</strong>'+wxSmall(timing)+wxSmall('Whole provider buckets, not exact storm onset or observed snowfall.')+
-  '<strong>Official forecast evidence</strong>'+source+'</details></div>';
+  '<strong>Official forecast evidence</strong>'+source+'</details>'+wxSurfaceMarkup(b)+'</div>';
 }
 function wxSkiOutlookMarkup(){
  const model=wxSkiModel();
@@ -10566,7 +10639,7 @@ function wxSkiOutlookMarkup(){
   '<label class="wx-ski-date" for="wxSkiDate">Compare date <select id="wxSkiDate">'+dates.map(key=>'<option value="'+esc(key)+'"'+(key===wxSkiSelectedDate?' selected':'')+'>'+esc(wxSkiDateLabel(key)+' · '+rows.filter(x=>x.key===key&&x.eligible).length+'/6 qualify')+'</option>').join('')+'</select></label>'+
   '<p class="wx-note">Pacific time: skiing 8 AM–4 PM · preceding night 6 PM–8 AM · morning cloud 8–11 AM. Snow is a separate exact 24-hour forecast ending at the preceding full UTC 6-hour boundary; an elapsed forecast is not a measurement. All six areas are shown.</p>'+
   wxTable(['Ski area','Base','Mid-mountain','Upper mountain'],selected.map(row=>[esc(row.name)+wxSmall(row.distinctCells+'/3 distinct forecast cells')+wxSmall(row.eligible?'Qualifies for weather comparison':row.complete?'Excluded by weather or alert':'Incomplete comparison')+(!row.elevationComplete?wxSmall(row.reasons.filter(r=>r.includes('separate elevations unverified')).join('; '),'wx-faded'):''),...row.bands.map((band,i)=>wxSkiBandMarkup(band,row.bands.slice(0,i)))]),'wx-grid wx-ski-table')+
-  '<p class="wx-note">Forecasts can change, especially farther out. Recheck the snow amount and line, cloud, gusts, alerts, lift operations and road conditions before travel. Air temperatures and cloud cover suggest thaw or refreeze potential, not actual snow quality, aspect-specific sun, crust, avalanche risk or turn-by-turn access. Snowfall-window revisions are compared separately. Recent weather-field revisions use adjacent verified sweeps of identical future windows.</p>'+wxMountainWeatherChanges((state.latestError?[]:state.latestForecastSweep?.targets||[]).filter(r=>mapFresh(r.checkedAt,30)),wxSkiSelectedDate);
+  '<p class="wx-note">Forecasts can change, especially farther out. Recheck the snow amount and line, cloud, gusts, alerts, lift operations and road conditions before travel. Air temperatures and cloud cover suggest thaw or refreeze potential, not actual snow quality, aspect-specific sun, crust, avalanche risk or turn-by-turn access. Expand Surface outlook for exact daytime air and weather windows; slope response is only conditional. Snowfall-window revisions are compared separately. Recent weather-field revisions use adjacent verified sweeps of identical future windows.</p>'+wxMountainWeatherChanges((state.latestError?[]:state.latestForecastSweep?.targets||[]).filter(r=>mapFresh(r.checkedAt,30)),wxSkiSelectedDate);
 }
 function wxPaint(){
  const mode=wxState.mode;

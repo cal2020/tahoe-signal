@@ -1,0 +1,9 @@
+# W10 — Operating-day sample coverage
+
+The 96-scenario audit asks for current running lifts, highest observed simultaneous lift count, distinct lifts, paired trail counts, latest daytime sample and next planned opening as separate facts, with gaps and repeated publications explicit.
+
+This change preserves existing raw-inventory and date-sensitive calculations. A new per-area and regional coverage receipt counts only dated observations of a valid lift or trail count in elapsed five-minute daytime check buckets (08:30 through 15:55 Pacific; 90 buckets across a completed day). Exact duplicate stored rows do not manufacture additional reads. Reading the same issue at a different actual observation clock is explicitly a repeated publication read. A missing bucket means no qualifying receipt in that check bucket, not a closure or an assertion that the operator was unavailable throughout. Regional coverage is area-buckets, not independent operators or continuous tracking.
+
+The displayed peak and latest source sample are explicitly separated, with same-sample cases named. The simultaneous label identifies the common five-minute check bucket, not synchronized original publication times. Distinct and peak counts are sampled lower bounds on published inventory (not physical skiing or lift access); no date roll-forward or fabricated observation. Existing future operating plans remain independent.
+
+Controlled fixtures exercise an after-hours zero, peak/paired trail and latest reading, distinct identities, exact duplicate vs repeated read, missed slots, elapsed current-day denominator, Pacific midnight, a new session using archive data and missing durable archive. Run `npm test` and `npm run validate`; live after-close evidence remains to be compared on the exact deployed build. This does not promote the full original W10 acceptance scenario by itself.
