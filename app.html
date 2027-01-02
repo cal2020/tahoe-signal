@@ -8602,6 +8602,22 @@ function snowStationWindowNote(c){
  return (published.length?'<details><summary>Published measurement windows</summary>'+published.join('')+'</details>':'')+(snowFieldStatus(c.station,'sinceLiftsClosed')!=='missing'?(since?wxSmall('Since-close measurement: '+bounds(since)):wxSmall('Since-close cutoff and method not verified','wx-older')):'')+
  (snowFieldStatus(c.station,'last48')!=='missing'?(disjoint?wxSmall((prior?'Prior · ':'')+'Calculated earlier 24h: '+wxInches(disjoint.amount)+' · '+bounds(disjoint)):wxSmall('Earlier 24h not calculated · common cutoff and method not verified. Rolling totals are not additive.','wx-faded')):'');
 }
+// Morning comparison of two actually observed publisher listings, not an
+// arithmetic snowfall delta. No evening capture means no invented baseline.
+function wxEveningSnowNote(c){
+ if(dayPlanHour()>=11)return '';
+ const r=c.snow,p=r?.previousReport,priorDay=dayPlanShift(dayPlanToday(),-1),unavailable=wxSmall('Last evening · matching observed report unavailable','wx-older');
+ const issue=Date.parse(p?.issuedAt),seen=Date.parse(p?.observedAt);
+ if(c.missing||c.old||c.before)return wxSmall('Current morning report unverified; evening comparison unavailable','wx-older');
+ if(r.snowHistoryTruncated||r.snowCoverageTruncated||!p||p.id!==c.id||p.source!==r.source||!p.source||p.unavailable||p.stale||p.snowCoverageTruncated||!Number.isFinite(issue)||!Number.isFinite(seen)||issue>seen||seen-issue>43200000||dayPlanDate(issue)!==priorDay||dayPlanDate(seen)!==priorDay||dayPlanClock(seen)<960)return unavailable;
+ const matching=(r.historicalRevisions||[]).filter(h=>Date.parse(h.issuedAt)===issue),variants=matching.flatMap(h=>[h.latest,...(h.earlier||[])]).filter(Boolean);
+ const prior={...p,sameStampRevisions:[...(p.sameStampRevisions||[]),...variants]};
+ const key=c.id==='rose'?'newSnow':'last24',stationKey=snowStationKey(c.station),matches=snowStations(prior).filter(s=>snowStationKey(s)===stationKey),current=snowFieldStatus(c.station,key),old=matches.length===1?snowFieldStatus(matches[0],key):'missing';
+ const valid=['exact','range','trace','upper-bound'];
+ if(r.stations?.filter(s=>snowStationKey(s)===stationKey).length!==1||!valid.includes(current)||!valid.includes(old))return unavailable;
+ const value=comparedSnowValue(matches[0][key]);if(value===null)return unavailable;
+ return wxSmall('Last evening · '+value+(value==='Trace'?'':'″')+(c.id==='rose'?' new snow (period unspecified)':' 24h new snow')+' · issued '+dateTime(p.issuedAt)+' · observed '+dateTime(p.observedAt)+'. Different reporting windows; not snowfall since last night.');
+}
 function snowTimingComparison(pairs){
  const rows=pairs.map(([id,name])=>{const c=wxInfo(id);return {id,name,c,after:snowCloseWindow(c),disjoint:snowDisjoint24(c)}});
  const comparable=rows.filter(x=>x.after),cohorts=new Map();
@@ -8625,6 +8641,23 @@ function snowTimingComparison(pairs){
   (ranking.length?'<p class="notice">'+ranking.map(esc).join('<br>')+'</p>':'<p class="more">No comparable after-close ranking · exact shared measurement windows and method are not verified.</p>')+table+'</details>';
 }
 document.addEventListener('click',e=>{const button=e.target.closest?.('[data-resort-nv-route]');if(button)openNevadaRoad(button.dataset.resortNvRoute)});
+// A wind mention is not automatically a confirmed wind hold. Treat disputed or
+// duplicate lift identity, full closures and stale clocks as separate evidence.
+function wxWindStatus(c){
+ const r=c.lift,list=Array.isArray(r?.lifts)?r.lifts:[],mentions=list.filter(l=>/\bwind(?:s|y)?\b/i.test([l.rawStatus,l.reportedStatus,l.status,l.relayLiftConflict?.relayStatus].filter(Boolean).join(' ')));
+ const ids=list.map(l=>String(l.id??'')),identity=ids.every(Boolean)&&new Set(ids).size===ids.length;
+ const affected=mentions.filter(l=>['Hold','Delayed','Closed'].includes(l.status)&&!l.sourceConflict&&!l.relayLiftConflict&&!l.facebookClosure);
+ const clocks=Number.isFinite(Date.parse(r?.issuedAt))&&Number.isFinite(Date.parse(r?.observedAt))&&Date.parse(r.issuedAt)<=Date.parse(r.observedAt)+60000&&Date.parse(r.observedAt)<=Date.now()&&Date.parse(r.issuedAt)<=Date.now();
+ const dispute=!identity||!clocks||r?.operationDispute?.lifts||r?.unavailable||mentions.some(l=>l.sourceConflict||l.relayLiftConflict||l.status==='Unknown'||l.facebookClosure);
+ const old=!!r&&(liftOlder(r)||dayPlanDate(r.issuedAt)!==dayPlanToday()),closed=!!todaySkiClosure(c.id);
+ if(mentions.length){
+  if(dispute||closed)return '<span class="wx-flag">Wind impact unverified</span>'+wxSmall(closed?'Dated area closure; cause not established by these lift listings':'Lift listings disputed or incomplete','wx-older');
+  if(affected.length)return '<span class="wx-flag">'+affected.length+(old?' previously listed':' listed')+' wind-affected</span>'+wxSmall((old?'Prior report · ':'Operator listing · ')+wxTime(r.issuedAt))+(mentions.length!==affected.length?wxSmall('Other wind mentions do not establish a hold'):'')+(liftUnknownCount(r)?wxSmall('Other lift states unverified; total wind impact unknown','wx-older'):'');
+  return '<span class="wx-flag">Wind mention · impact unverified</span>'+wxSmall((old?'Prior report · ':'Operator listing · ')+wxTime(r.issuedAt));
+ }
+ const point=c.point?.periods?.find(p=>Date.parse(p.startTime)<=Date.now()&&Date.parse(p.endTime)>Date.now());
+ return point?.windSpeed&&!supplementalState.forecast?.failed&&!c.point.stale&&mapFresh(c.point.issuedAt,720)?esc(point.windSpeed)+wxSmall('Forecast · lift impact not established'):'—';
+}
 function sixAreaTable(mode='today'){
  const full=mode==='measured',compare=mode==='compare';
  const head=full?['Resort · PT','Night','24h','48h','Storm','Depth','7d','Lifts','Trails']:['Resort · PT','24h snow','Lifts','Trails','Wind','Access'];
@@ -8637,7 +8670,7 @@ function sixAreaTable(mode='today'){
    trails='<strong class="wx-flag">Access unverified</strong>'+wxSmall((priorDay?dayPair(priorDay.trails,'trails'):t.open+'/'+t.total+' trails')+' listed open · '+wxTime(priorDay?.issuedAt||r.issuedAt),'wx-older')+wxSmall(!priorDay&&liftUnknownCount(r)?'No lift confirmed running · partial inventory':'No running lifts reported');
   }
   const newSnow=id==='rose'&&c.station?.newSnow!=null?'<div class="wx-note">New snow '+wxMeasured(c,'newSnow',true)+' · period unspecified</div>':'';
-  const area=wxAreaCell(c,name)+newSnow+writtenSnowMarkup(c.snow,snowFocusFailed,true);
+  const area=wxAreaCell(c,name)+newSnow+(compare&&id==='rose'?wxEveningSnowNote(c):'')+writtenSnowMarkup(c.snow,snowFocusFailed,true);
   const reported=key=>wxMeasured(c,key,true);
   if(full){
    // Overnight and since-close are not synonyms when the resort publishes both.
@@ -8646,9 +8679,7 @@ function sixAreaTable(mode='today'){
    const night=has('overnight')&&has('sinceLiftsClosed')?wxMeasured(c,'overnight',true,true)+wxSmall('Overnight')+wxMeasured(c,'sinceLiftsClosed',true,true)+wxSmall('Since lifts closed'):reported('overnight');
    return [area+wxNamedStormEvidence(id,true),night,reported('last24'),reported('last48'),reported('storm'),reported('base'),reported('last7'),wxLiftCell(id,r),trails];
   }
-  const wind=r?.lifts?.filter(l=>/wind/i.test(l.rawStatus||l.status||''))||[];
-  const point=c.point?.periods?.find(p=>Date.parse(p.startTime)<=Date.now()&&Date.parse(p.endTime)>Date.now());
-  const windText=wind.length?'<span class="wx-flag">'+wind.length+' affected</span>'+wxSmall(liftOlder(r)?'Previous report':'Wind status'):point?.windSpeed&&!supplementalState.forecast?.failed&&!c.point.stale&&mapFresh(c.point.issuedAt,720)?esc(point.windSpeed)+wxSmall('Forecast'):'—';
+  const windText=wxWindStatus(c);
   // Each approach is its own labeled row. The California and Nevada portions
   // of US-50, SR-88 and SR-28 are different reports, not a single status.
   const routes={heavenly:['50','US-50','SR-207'],kirkwood:['88','SR-88'],northstar:['80','267'],alpine:['80','89'],palisades:['80','89'],rose:['28','SR-28','SR-431']}[id];
@@ -8666,7 +8697,7 @@ function sixAreaTable(mode='today'){
    return accessLine('data-resort-nv-route="'+k+'"',nvDisplay(k),summary+(coverage?' · Current restriction coverage incomplete':''));
   }).join('')+'</ul>';
   if(compare)approach+='<small><button data-plan-resort="'+id+'">Check arrival &amp; parking</button></small>';
-  return [area,reported('last24'),wxLiftCell(id,r,true),trails,windText,approach];
+  return [area,reported('last24')+(compare&&id!=='rose'?wxEveningSnowNote(c):''),wxLiftCell(id,r,true),trails,windText,approach];
  });
  return mountainRefreshToolbar()+(full||compare?snowSortToolbar():'')+wxTable(head,rows,full?'wx-observed wx-snowcards':'wx-quick',full)+'<p class="wx-foot">'+(full?'Night means overnight unless marked since close. When both are published, both are shown separately. Depth is snowpack at the listed station. Resort storm totals may cover a different event than the NWS forecast. Local NWS bulletins are separate evidence. ':'')+'Pacific time · inches. Prior values belong to the dated report. “Not published” means the report omits a value. '+(full?'See station details for shared totals.':'Trail listings are not proof of lift-served access. Approach reports include specific highway segments; check the location and direction for your trip.')+'</p>'+((full||compare)?snowTimingComparison(full?wxReportPairs():wxPairs()):'');
 }
