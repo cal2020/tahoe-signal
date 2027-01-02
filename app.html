@@ -8339,16 +8339,29 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-snow-report-e
 // no current widget adapter manufactures them from LastUpdate or lift hours.
 // An exact amount, named stake, issue, bounds, method and source must all
 // agree before arithmetic. A changed amount or disputed field invalidates it.
-function snowExactWindow(c,key){
- const r=c.snow,s=c.station,m=s?.measurementWindows?.[key],value=comparedSnowValue(s?.[key]);
- if(c.missing||!r||!s?.name||r.stations?.filter(x=>snowStationKey(x)===snowStationKey(s)).length!==1||!m||snowFieldStatus(s,key)!=='exact'||value===null||!/^\d+(?:\.\d+)?$/.test(value))return null;
+function snowPublishedWindow(c,key){
+ const r=c.snow,s=c.station,m=s?.measurementWindows?.[key],value=comparedSnowValue(s?.[key]),status=snowFieldStatus(s,key);
+ if(c.missing||!r||!s?.name||r.stations?.filter(x=>snowStationKey(x)===snowStationKey(s)).length!==1||!m||!['exact','range','trace','upper-bound'].includes(status)||value===null)return null;
  const iso=v=>typeof v==='string'&&Number.isFinite(Date.parse(v))&&new Date(v).toISOString()===v;
  if(!iso(m.start)||!iso(m.end)||!iso(m.issuedAt)||!iso(r.issuedAt)||m.issuedAt!==r.issuedAt||m.source!==r.source||!/^https:\/\//.test(m.source||'')||
     m.stationKey!==snowStationKey(s)||m.quantity!=='new-snowfall'||m.unit!=='in'||m.evidence!=='explicit-publisher-window'||typeof m.method!=='string'||!m.method.trim()||
-    comparedSnowValue(m.amount)!==value||Date.parse(m.start)>=Date.parse(m.end)||Date.parse(m.end)>Date.parse(r.issuedAt)||Date.parse(r.issuedAt)>Date.now()+300000)return null;
+    comparedSnowValue(m.amount)!==value||Date.parse(m.start)>=Date.parse(m.end)||Date.parse(m.end)>Date.parse(r.issuedAt)||Date.parse(r.issuedAt)>Date.now())return null;
  const duration=(Date.parse(m.end)-Date.parse(m.start))/3600000;
- if(key==='last24'&&duration!==24||key==='last48'&&duration!==48||key==='sinceLiftsClosed'&&(!iso(m.closureAt)||m.closureAt!==m.start))return null;
- return {start:m.start,end:m.end,issuedAt:m.issuedAt,method:m.method,amount:Number(value),duration,source:m.source};
+ const hours={last12:12,last24:24,last48:48,last72:72,last4:96,last5:120,last6:144,last7:168};
+ if(Object.hasOwn(hours,key)&&duration!==hours[key]||key==='sinceLiftsClosed'&&(!iso(m.closureAt)||m.closureAt!==m.start))return null;
+ return {start:m.start,end:m.end,issuedAt:m.issuedAt,method:m.method,amount:value,duration,source:m.source,status};
+}
+// Qualified ranges/trace can carry a published window, but never become
+// exact numeric inputs for subtraction or after-close ranking.
+function snowExactWindow(c,key){
+ const w=snowPublishedWindow(c,key);
+ if(!w||w.status!=='exact'||!/^\d+(?:\.\d+)?$/.test(w.amount))return null;
+ const {status,...details}=w;
+ return {...details,amount:Number(w.amount)};
+}
+function snowPublishedWindowNote(c,key){
+ const w=snowPublishedWindow(c,key);
+ return w?wxSmall('Measured window · '+wxPeriod(w)+' · '+w.method):'';
 }
 function snowDisjoint24(c){
  const older=snowExactWindow(c,'last48'),recent=snowExactWindow(c,'last24');
@@ -8364,9 +8377,11 @@ function snowCloseWindow(c){
  return after;
 }
 function snowStationWindowNote(c){
- const close=snowExactWindow(c,'sinceLiftsClosed'),disjoint=snowDisjoint24(c),prior=c.old||c.before;
+ const disjoint=snowDisjoint24(c),prior=c.old||c.before;
  const bounds=w=>dateTime(w.start)+' – '+dateTime(w.end)+' · '+w.method;
- return (snowFieldStatus(c.station,'sinceLiftsClosed')!=='missing'?(close?wxSmall('Since-close measurement: '+bounds(close)):wxSmall('Since-close cutoff and method not verified','wx-older')):'')+
+ const published=Object.entries({overnight:'Overnight',newSnow:'New snow',last12:'12h',last24:'24h',last48:'48h',last72:'72h',last4:'4d',last5:'5d',last6:'6d',last7:'7d',storm:'Resort storm'}).flatMap(([key,label])=>{const w=snowPublishedWindow(c,key);return w?[wxSmall(label+' · '+bounds(w))]:[]});
+ const since=snowPublishedWindow(c,'sinceLiftsClosed');
+ return (published.length?'<details><summary>Published measurement windows</summary>'+published.join('')+'</details>':'')+(snowFieldStatus(c.station,'sinceLiftsClosed')!=='missing'?(since?wxSmall('Since-close measurement: '+bounds(since)):wxSmall('Since-close cutoff and method not verified','wx-older')):'')+
  (snowFieldStatus(c.station,'last48')!=='missing'?(disjoint?wxSmall((prior?'Prior · ':'')+'Calculated earlier 24h: '+wxInches(disjoint.amount)+' · '+bounds(disjoint)):wxSmall('Earlier 24h not calculated · common cutoff and method not verified. Rolling totals are not additive.','wx-faded')):'');
 }
 function snowTimingComparison(pairs){
@@ -8735,12 +8750,17 @@ function wxExpectedSoFar(c,original){
  const current=wxWindowCell(r,w,'Original issue · '+wxTime(original.issue),false)+asOf+(Date.parse(w.end)<cutoff?wxSmall('Through last complete archived interval; later hours excluded'):'');
  // A 24h-only widget must never freeze the elapsed forecast at its issue time.
  // Keep an earlier storm-report cutoff separately, without interpolating.
- if(c.missing||!(pastSnowRange(c.station?.storm)||snowQualifier(c.station?.storm))||!(report>=start&&report<cutoff))return current;
- const earlier=wxOriginalElapsed(r,original,report);
- const label='At resort report publication · '+dateTime(c.snow.issuedAt)+' · measurement window may differ';
+ if(c.missing||!['exact','range','trace','upper-bound'].includes(snowFieldStatus(c.station,'storm')))return current;
+ const measurement=snowPublishedWindow(c,'storm'),asOfReport=measurement?Date.parse(measurement.end):report;
+ // The report issue is only a fallback clock, not an observation cutoff.
+ // An explicit publisher window takes priority even when its report was
+ // published later. Never infer a cutoff from invalid/disputed values.
+ if(!(asOfReport>=start&&asOfReport<cutoff))return current+(measurement&&asOfReport<start?wxSmall('Published resort storm window ends before this warning · separate measurement','wx-older'):'');
+ const earlier=wxOriginalElapsed(r,original,asOfReport);
+ const label=(measurement?'At published storm measurement cutoff · '+dateTime(measurement.end)+' · measured from '+dateTime(measurement.start)+(Date.parse(measurement.start)!==start?' · different warning start':'')+' · resort and grid locations may differ':'At resort report publication · '+dateTime(c.snow.issuedAt)+' · measurement window may differ; cutoff not verified')+(c.station?.name?' · '+c.station.name:'');
  if(!earlier)return current+wxSmall(label+' · no complete archived interval');
  if(earlier.end===w.end)return current+wxSmall(label+' · same complete interval');
- return current+wxWindowCell(r,earlier,label,false)+(Date.parse(earlier.end)<report?wxSmall('Through last complete interval before report'):'');
+ return current+wxWindowCell(r,earlier,label,false)+(Date.parse(earlier.end)<asOfReport?wxSmall(measurement?'Through last complete interval before measurement cutoff':'Through last complete interval before report'):'');
 
 }
 function wxWindowCell(r,w,caption='',compare=true){
@@ -8768,11 +8788,11 @@ function wxStormStation(c,when){
  const published=key=>snowFieldStatus(c.station,key)!=='missing'||revisions.some(d=>d.field===key)||
   !!c.snow?.writtenSnow?.differences?.some(d=>d.reason==='conflict'&&d.field===key&&d.widgetStation===c.station?.name&&d.widgetIssuedAt===c.snow.issuedAt);
  const measured=key=>wxMeasured(c,key,true,true);
- const row=(key,label)=>'<div class="wx-snow-window">'+wxSmall(label)+measured(key)+'</div>';
+ const row=(key,label)=>'<div class="wx-snow-window">'+wxSmall(label)+measured(key)+snowPublishedWindowNote(c,key)+'</div>';
  const windows=[['last24','Separate 24h report'],['last48','Separate 48h report'],['overnight','Overnight'],['sinceLiftsClosed','Since lifts closed'],['newSnow','New snow · period unspecified']];
  const blocks=when?windows.filter(([key])=>key==='last24'||published(key)).map(([key,label])=>row(key,label)).join(''):'';
  const depth=[['base','Snowpack depth'],['summit','Summit depth']].filter(([key])=>published(key)).map(([key,label])=>row(key,label)).join('');
- return (published('storm')?measured('storm')+stamp+station+wxSmall('Resort period may differ'):wxSmall('Storm total unavailable')+station+stamp)+
+ return (published('storm')?measured('storm')+stamp+station+(snowPublishedWindowNote(c,'storm')||wxSmall('Resort period may differ; cutoff not verified')):wxSmall('Storm total unavailable')+station+stamp)+
   (blocks?'<div class="wx-storm-aux">'+blocks+'</div>':'')+
   (depth?'<div class="wx-storm-aux wx-station-depth">'+depth+wxSmall('Snow on the ground, not new snowfall')+'</div>':'');
 }
