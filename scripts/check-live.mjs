@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {existsSync,readFileSync} from 'node:fs';
 import {pathToFileURL} from 'node:url';
 import {checkRelayArchives} from './live-relay-archive.mjs';
+import {NV_MONITOR_ROUTES} from '../worker/nevada-monitor-receipt.js';
 const ORIGIN='https://ridgepop.com';
 const ROADS=['80','50','88','89','267','28'];
 // Reports whether production runs this checkout. Publishing is a separate step, so a mismatch warns instead of failing.
@@ -11,7 +12,7 @@ export function liveCheckOptions(args){assert.ok(args.every(arg=>arg==='--allow-
 // Strict checks still require a complete run. In CI expose the exact coverage
 // of a completed scheduled run separately from the scheduler's availability.
 export function nvRunCoverage(run){
- const d=JSON.parse(run.detail),routes=['I-80','US-50','SR-431','SR-207','SR-28','I-580'];
+ const d=JSON.parse(run.detail),routes=NV_MONITOR_ROUTES;
  assert.equal(d.trigger,'scheduled','Scheduled run trigger mismatch');
  assert.ok(Date.parse(run.finished)>=Date.parse(run.started),'Scheduled run clock invalid');
  assert.ok(Array.isArray(d.resorts?.failed)&&d.resorts.failed.length===0,'Scheduled legacy resort sources incomplete ('+(Array.isArray(d.resorts?.failed)?d.resorts.failed.length:'unknown')+' failed)');

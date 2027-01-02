@@ -1408,6 +1408,7 @@ test('supplemental NV-88 known extent is verified only by the exact currently li
  assert.equal(reported.approach88.knownStretches,1);
  assert.deepEqual(reported.approach88.missingStretches,[]);
  assert.equal(reported.approach88.inventoryCoverage.listedCurrent,1);
+ assert.deepEqual(reported.coverage.roads['SR-88'].inventory,reported.approach88.inventoryCoverage);assert.equal(reported.coverage.roads['SR-88'].current,1);
  assert.equal(roadSnapshot([],{points:[]},{incidents:[]},reported).coverage.approach88.restrictionsVerified,true);
  const renamed=await fetchNVEvidence(mock([{...sr,id:79547,description:'From California border to US-395 (changed extent)'}],[],[]),null,now);
  assert.deepEqual(renamed.approach88.missingStretches,[sr.description]);
@@ -1416,6 +1417,7 @@ test('supplemental NV-88 known extent is verified only by the exact currently li
  assert.deepEqual(absent.approach88.missingStretches,[sr.description]);
  assert.equal(absent.approach88.inventoryCoverage.listed,0);
  assert.equal(absent.approach88.inventoryCoverage.retained,1);
+ assert.deepEqual(absent.coverage.roads['SR-88'].inventory,absent.approach88.inventoryCoverage);assert.equal(absent.coverage.roads['SR-88'].inventory.listedCurrent,0);
  assert.equal(roadSnapshot([],{points:[]},{incidents:[]},absent).coverage.approach88.restrictionsVerified,false);
 });
 
