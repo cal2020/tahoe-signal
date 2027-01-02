@@ -104,7 +104,7 @@ async function replay(steps){
   const saved=await pushAPI(new Request('https://site.test/api/push/subscribe',{method:'POST',headers:{'X-Tahoe-Push-Key':key},body:JSON.stringify({subscription:{endpoint:'https://web.push.apple.com/replay',keys:{p256dh,auth:b64(Buffer.alloc(16,1))}},watches:[{kind:'road',road:'80',mode:'any'}]})}),env);assert.equal(saved.status,200);
   let now=Date.now();
   for(const body of steps){
-   const scoped=scopedRoadReport('80',heading+body),road={id:'80',status:scoped.status,report:scoped.report,source:'https://roads.dot.ca.gov/?roadnumber=80',fetchedAt:new Date().toISOString()},pushed=[],before=DB.sql.prepare('SELECT COUNT(*) n FROM email_outbox').get().n;
+   const scoped=typeof body==='string'?scopedRoadReport('80',heading+body):body,road={id:'80',status:scoped.status,report:scoped.report,source:'https://roads.dot.ca.gov/?roadnumber=80',fetchedAt:new Date().toISOString()},pushed=[],before=DB.sql.prepare('SELECT COUNT(*) n FROM email_outbox').get().n;
    DB.sql.exec("UPDATE monitor_runs SET started='2026-01-01T00:00:00Z'");assert.equal((await runMonitor(env,async()=>({roads:[road]}))).state,'ok');
    now+=300001;await runPushCycle(env,async()=>[{road:'80',status:road.status,report:road.report,observed:new Date(now).toISOString()}],now,async(_,sub,payload)=>{pushed.push(payload.body);return {state:'accepted'}},true);
    const event=DB.sql.prepare('SELECT * FROM road_events ORDER BY rowid DESC LIMIT 1').get(),queued=DB.sql.prepare('SELECT COUNT(*) n FROM email_outbox').get().n-before,mail=verbosity=>subscriberPayload({ALERT_FROM_EMAIL:'from@example.test'},event,target(verbosity));
@@ -144,6 +144,18 @@ test('offline replay: a dropped or reworded start time is kept in history but no
  const rows=DB.sql.prepare('SELECT kind,report,old_report FROM road_events ORDER BY rowid').all();assert.deepEqual(rows.map(r=>r.kind),['baseline','change','rewording','rewording']);
  assert.match(rows[3].old_report,/as of 1019 hrs/);assert.doesNotMatch(rows[3].report,/1019/);assert.equal(DB.sql.prepare("SELECT report FROM road_state WHERE road='80'").get().report,connector+'\n'+lane,'The road card shows the current text');
  const history=await archiveHistory(env,new URL('https://site.test/api/monitor/history?road=80'));assert.equal(history.events.length,4);
+});
+test('offline replay: removal of an archived duplicate named range does not send email or push',async()=>{
+ const notice='Chains are required from Truckee to Gold Run';
+ const changed='Chains are required from Truckee to Nyack';
+ // Archive the shape written by the previous parser before the correction.
+ const {shown,DB}=await replay([{status:'chains',report:notice+'\n'+notice},{status:'chains',report:notice},{status:'chains',report:changed}]);
+ assert.deepEqual(shown.map(s=>s.queued),[0,0,2]);
+ assert.deepEqual(shown.map(s=>s.pushed.length),[0,0,1]);
+ const rows=DB.sql.prepare('SELECT kind,report FROM road_events ORDER BY rowid').all();
+ assert.deepEqual(rows.map(r=>r.kind),['baseline','rewording','change']);
+ assert.equal(rows[1].report,notice);
+ assert.equal(DB.sql.prepare("SELECT report FROM road_state WHERE road='80'").get().report,changed);
 });
 test('a real change in time, lanes, place, direction or severity still alerts',async()=>{
  const later='2359 hrs on 12/31/99',from=timed(connector)+'\n'+timed(lane),until=connector+' - Expected to be reopened at 1800 hrs on 12/24/26';
