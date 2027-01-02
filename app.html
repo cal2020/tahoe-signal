@@ -846,6 +846,7 @@ html{scroll-padding-top:145px}
 .chain-point-fresh{border-left:4px solid #8c6f36}.chain-point-severe{border-left-color:#b84135}.chain-point-unknown{border-left:4px solid #c68b32;color:var(--ink)}
 .chain-point-scope{display:block;font-size:.875rem;font-weight:600;color:var(--muted);margin-bottom:3px}
 .chain-point h4{margin:0 0 6px;font-size:1rem;line-height:1.4}.chain-point-status{font-size:1rem;font-weight:650;line-height:1.45;margin:5px 0}.chain-point-description{font-size:.95rem;line-height:1.5;margin:6px 0}
+.chain-source-records ul{margin:0 0 6px;padding-left:21px;font-size:.875rem;overflow-wrap:anywhere}
 .chain-point-times{display:grid;gap:3px;margin-top:8px;font-size:.875rem;line-height:1.4;color:var(--muted)}
 .chain-group summary{cursor:pointer;min-height:44px;padding:10px 0;font-size:.95rem;line-height:1.45}
 @media(max-width:760px){.chain-point-grid{grid-template-columns:minmax(0,1fr)}}
@@ -1284,7 +1285,7 @@ function retainCheckpointReceipts(prior,current){
 }
 function checkpointsVerified(id,feed,route){
  const data=feed?.data;if(!Array.isArray(data?.points)||!mapFresh(data.retrievedAt,30))return false;
- if((data.districts||[]).some(d=>d.unavailable&&checkpointDistricts[id].includes(d.district)))return false;
+ if((data.districts||[]).some(d=>(d.unavailable||d.partial)&&checkpointDistricts[id].includes(d.district)))return false;
  const points=data.points.filter(p=>p?.route===route&&checkpointInRoadScope(route,p.name));
  return points.length>0&&points.every(p=>knownCheckpoint.test(checkpointCode(p.status))&&mapFresh(checkpointTime(p),30));
 }
@@ -1870,6 +1871,21 @@ function regionalWarningMarkup(data,failed=false){
   }).join('');
 }
 const nevadaSilent=g=>!g.unavailable&&g.segments.length>0&&g.segments.every(r=>r.status==='No Report'&&!(r.secondary||[]).length);
+// Source IDs remain separate in the API, archive, reconciliation and watches.
+// Combine only fully matching notices, not different passenger/truck
+// restrictions, directions, locations, descriptions or reported clocks.
+function checkpointDisplayGroups(points){
+ const groups=[],byKey=new Map();
+ for(const p of points){
+  const id=p.id,at=checkpointTime(p),issue=mapFreshTimestamp({recordDate:p.issueTime?.statusDate,recordTime:p.issueTime?.statusTime});
+  const eligible=id!==null&&id!==undefined&&String(id).trim()&&p.route&&p.name&&p.direction&&Number.isFinite(p.lat)&&Number.isFinite(p.lon)&&p.source&&at&&issue&&issue<=at;
+  const key=eligible?JSON.stringify([p.route,p.name,p.direction,p.lat,p.lon,p.source,p.status,p.description,p.recordTime.recordDate,p.recordTime.recordTime,p.issueTime.statusDate,p.issueTime.statusTime]):null;
+  const same=key&&byKey.get(key);
+  if(same&&!same.records.some(r=>String(r.id)===String(id)))same.records.push(p);
+  else{const group={point:p,records:[p]};groups.push(group);if(key&&!same)byKey.set(key,group)}
+ }
+ return groups;
+}
 function renderSupplemental(kind,data,root,failed=false){
  const notice=failed?'<div class="notice">Refresh failed · previous observations only.</div>':'';
  if(kind==='stations'){root.innerHTML=notice+(typeof mountainReportIds==='function'?mountainReportIds():Object.keys(areaNames)).map(id=>{const r=data.stations?.find(x=>x.id===id);return '<article class="card large-pad"><h3>'+esc(areaNames[id])+'</h3><p>'+esc(r?.name||'Station unavailable')+(r?.elevation?' · '+r.elevation+' ft':'')+'</p>'+stationPack(r,failed)+(r?.source?'<p><a class="textlink" href="'+esc(r.source)+'" target="_blank" rel="noopener">USDA station</a></p>':'')+'</article>'}).join('');return}
@@ -1888,25 +1904,25 @@ function renderSupplemental(kind,data,root,failed=false){
  };
  const rank=p=>({RC:0,HT:1,'R-3':2,'R-2':3,'R-1M':4,'R-1':5})[checkpointCode(p.status)]??6;
  const sorted=list=>[...list].sort((a,b)=>rank(a)-rank(b));
- const row=(p,current)=>{
+ const row=({point:p,records},current)=>{
   const code=checkpointCode(p.status),at=checkpointTime(p),changed=mapFreshTimestamp({recordDate:p.issueTime?.statusDate,recordTime:p.issueTime?.statusTime});
   const rawRecord=[p.recordTime?.recordDate,p.recordTime?.recordTime].filter(Boolean).join(' '),rawChanged=[p.issueTime?.statusDate,p.issueTime?.statusTime].filter(Boolean).join(' ');
-  return '<article class="chain-point '+(current?'chain-point-fresh'+(['RC','HT','R-3'].includes(code)?' chain-point-severe':''):'chain-point-unknown')+'" data-refresh-anchor="chain-point-'+esc(p.id||[p.route,p.direction,p.name,code].join('|'))+'"><span class="chain-point-scope">'+esc(p.direction||'Direction not supplied')+'</span><h4>'+esc(p.name||'Location not supplied')+'</h4><p class="chain-point-status">'+esc((current?'':'Current status unverified · last listed ')+controlLabel(p))+'</p>'+(p.description?'<p class="chain-point-description">'+esc(p.description)+'</p>':'')+'<div class="chain-point-times"><span>Data record: '+esc(at?dateTime(at):rawRecord?rawRecord+' PT · time unverified':'Not reported')+'</span><span>Status changed: '+esc(changed?dateTime(changed)+(at&&Date.parse(changed)>Date.parse(at)?' · conflicts with data record; transition unverified':''):rawChanged?rawChanged+' PT · time unverified':'Not reported')+'</span></div></article>';
+  return '<article class="chain-point '+(current?'chain-point-fresh'+(['RC','HT','R-3'].includes(code)?' chain-point-severe':''):'chain-point-unknown')+'" data-refresh-anchor="chain-point-'+esc(p.id||[p.route,p.direction,p.name,code].join('|'))+'"><span class="chain-point-scope">'+esc(p.direction||'Direction not supplied')+'</span><h4>'+esc(p.name||'Location not supplied')+'</h4><p class="chain-point-status">'+esc((current?'':'Current status unverified · last listed ')+controlLabel(p))+'</p>'+(p.description?'<p class="chain-point-description">'+esc(p.description)+'</p>':'')+'<div class="chain-point-times"><span>Data record: '+esc(at?dateTime(at):rawRecord?rawRecord+' PT · time unverified':'Not reported')+'</span><span>Status changed: '+esc(changed?dateTime(changed)+(at&&Date.parse(changed)>Date.parse(at)?' · conflicts with data record; transition unverified':''):rawChanged?rawChanged+' PT · time unverified':'Not reported')+'</span></div>'+(records.length>1?'<details class="chain-source-records"><summary>'+records.length+' matching official records</summary><ul>'+records.map(r=>'<li>'+esc(String(r.id))+'</li>').join('')+'</ul></details>':'')+'</article>';
  };
- const districtMarkup=districts.length?'<div class="chain-districts">'+districts.map(d=>'<span>District '+esc(d.district)+': '+esc(d.unavailable?'unavailable':Number.isFinite(d.count)?d.count+' points':'count unreported')+'</span>').join('')+'</div>':'<p>District coverage not reported.</p>';
+ const districtMarkup=districts.length?'<div class="chain-districts">'+districts.map(d=>'<span>District '+esc(d.district)+': '+esc(d.unavailable?'unavailable':Number.isFinite(d.count)?d.count+' point records'+(d.partial?' · partial inventory ('+d.rejected+' unverified records)':''):'count unreported')+'</span>').join('')+'</div>':'<p>District coverage not reported.</p>';
  const receipt='<p class="more">QuickMap retrieved '+esc(dateTime(data.retrievedAt))+' · '+(feedFresh?'recent response':'Current response unverified')+'</p>'+districtMarkup+'<p>Fresh point listings are official checkpoint evidence, not a continuous road report. A later highway bulletin may differ; use the reconciled road summaries and confirm with Caltrans before travel.</p>';
  const groups=['I-80','US-50','SR-88','SR-89','SR-267','SR-28'].map(route=>{
-  const list=points.filter(p=>p.route===route),current=sorted(list.filter(fresh)),prior=sorted(list.filter(p=>!fresh(p)));
+  const list=points.filter(p=>p.route===route),currentRecords=sorted(list.filter(fresh)),priorRecords=sorted(list.filter(p=>!fresh(p))),current=checkpointDisplayGroups(currentRecords),prior=checkpointDisplayGroups(priorRecords);
   const differs=!list.length&&corridorChains(route);
   // Keep the most restrictive current controls visible; the complete set
   // of ordinary chain/maximum/minimum checks is one route-specific disclosure.
   const detailCodes=new Set(['R-1','R-1M','R-2','MIN','MAX']);
-  const primary=current.filter(p=>!detailCodes.has(checkpointCode(p.status)));
-  const other=current.filter(p=>detailCodes.has(checkpointCode(p.status)));
+  const primary=current.filter(g=>!detailCodes.has(checkpointCode(g.point.status)));
+  const other=current.filter(g=>detailCodes.has(checkpointCode(g.point.status)));
   const counts=new Map();
-  for(const p of other){const code=checkpointCode(p.status);counts.set(code,(counts.get(code)||0)+1)}
+  for(const g of other){const code=checkpointCode(g.point.status);counts.set(code,(counts.get(code)||0)+1)}
   const summary=[...counts].map(([code,count])=>count+' '+(code==='MIN'?'minimum truck chains':code==='MAX'?'maximum truck chains':code)).join(' · ');
-  return '<section class="chain-group" data-refresh-anchor="ca-points-'+route+'"><div class="chain-group-heading"><h3>'+route+'</h3><div class="chain-counts"><span>'+current.length+' fresh non-clear point report'+(current.length===1?'':'s')+'</span>'+(prior.length?'<span class="chain-count-unknown">'+prior.length+' unverified listing'+(prior.length===1?'':'s')+'</span>':'')+'</div></div>'+
+  return '<section class="chain-group" data-refresh-anchor="ca-points-'+route+'"><div class="chain-group-heading"><h3>'+route+'</h3><div class="chain-counts"><span>'+current.length+' fresh non-clear point report'+(current.length===1?'':'s')+(currentRecords.length!==current.length?' · '+currentRecords.length+' source records':'')+'</span>'+(prior.length?'<span class="chain-count-unknown">'+prior.length+' unverified listing'+(prior.length===1?'':'s')+(priorRecords.length!==prior.length?' · '+priorRecords.length+' source records':'')+'</span>':'')+'</div></div>'+
   (differs?'<div class="notice">The Caltrans corridor report lists chain controls here, but no control point does. Follow the corridor report until Caltrans clears it.</div>':'')+
   (current.length?(primary.length?'<div class="chain-point-grid">'+primary.map(p=>row(p,true)).join('')+'</div>':'')+(other.length?'<details id="chainCurrent-'+route+'"><summary>Current chain checkpoints · '+esc(summary)+'</summary><div class="chain-point-grid">'+other.map(p=>row(p,true)).join('')+'</div></details>':''):list.length?'<p>No fresh non-clear checkpoint listing verified. Current point restrictions are unknown.</p>':'<p>No non-clear point supplied. This does not verify an unrestricted highway.</p>')+
   (prior.length?'<details id="chainPrior-'+route+'"><summary>Older or unverified point listings · '+prior.length+'</summary><div class="chain-point-grid">'+prior.map(p=>row(p,false)).join('')+'</div></details>':'')+'</section>';
@@ -2013,7 +2029,7 @@ function renderSourceFreshness(){
  const stamp=(data,failed=false)=> (failed?' · refresh failed':'')+(Number.isFinite(Date.parse(data?.retrievedAt))?' · retrieved '+dateTime(data.retrievedAt):' · retrieval time unknown');
  const coverage=(total,verified,unit)=>total?verified+'/'+total+' '+unit+' current'+(verified<total?' · '+(total-verified)+' unknown':''):'Coverage unknown';
  const gaps=names=>names.length?' · Unknown for '+names.join(', '):'';
- const districtGaps=data=>gaps([3,10].filter(id=>!list(data?.districts).some(d=>d?.district===id&&!d.unavailable&&d.count>0)).map(id=>'District '+id));
+ const districtGaps=data=>gaps([3,10].filter(id=>!list(data?.districts).some(d=>d?.district===id&&!d.unavailable&&!d.partial&&d.count>0)).map(id=>'District '+id));
  const pavement=typeof geoMap==='undefined'?null:geoMap.pavement,pavementFailed=typeof geoMap!=='undefined'&&geoMap.pavementFailed,stations=list(pavement?.points);
  const surfaces=stations.filter(p=>!pavementFailed&&mapFresh(pavement.retrievedAt,30)&&p&&!p.stale&&!p.unavailable&&mapFresh(p.observedAt,30)&&list(p.conditions).some(Boolean));
  const sensorText=coverage(stations.length,surfaces.length,'pavement stations')+districtGaps(pavement)+stamp(pavement,pavementFailed)+(stations.some(p=>p.inventorySource||p.lastListedAt)?' · Includes known station inventory':'');

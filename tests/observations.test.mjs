@@ -191,3 +191,19 @@ test('transient checkpoint transport failure can recover after text fallback fai
  assert.equal(result.districts[0].sourceAttempts,2);assert.equal(result.districts[0].unavailable,undefined);
  assert.equal(result.districts[1].unavailable,true);
 });
+
+test('Caltrans partial JSON inventory quarantines duplicate IDs and malformed rows but preserves independent current restrictions',async t=>{
+ t.mock.method(Date,'now',()=>Date.parse('2026-12-31T10:46:00Z'));
+ const good=parseChainText(chainText(chainRow({id:'good',status:'HT'}),chainRow({id:'duplicate',status:'R-0'})),3).data;
+ const duplicate=structuredClone(good[1]);duplicate.cc.statusData.status='RC';
+ const broken={cc:{...good[0].cc,index:'bad-coordinate',location:{...good[0].cc.location,latitude:''}}};
+ let textCalls=0;
+ const data=await fetchChainPoints(async url=>url.includes('/d3/')?{data:[...good,duplicate,broken,{}]}:{data:[]},async()=>{textCalls++;throw Error('fallback unavailable')});
+ assert.deepEqual(data.points.map(p=>[p.id,p.status]),[['good','HT']]);
+ assert.equal(data.districts[0].partial,true);
+ assert.equal(data.districts[0].rejected,4);
+ assert.equal(data.districts[0].inventoryCount,5);
+ assert.equal(data.districts[0].count,1);
+ assert.equal(data.districts[0].unavailable,undefined);
+ assert.equal(textCalls,1,'do not replace current usable JSON district with alternate');
+});
