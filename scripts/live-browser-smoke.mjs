@@ -46,6 +46,8 @@ export async function liveBrowserSmoke({origin=PUBLIC_ORIGIN,output,expectedBuil
   evidence.stage='weather-ski-comparison';await go('weather/forecast','weather');
   const ski=page.locator('#wxSkiDate');
   await ski.waitFor({state:'visible',timeout:18000});
+  // The grid table is present during startup; its temporary 0/42 must not be mistaken for the settled outlook.
+  await page.waitForFunction(()=>{const body=document.querySelector('#wxSkiDayBody');return body&&(body.querySelector('[data-refresh-anchor="ski-exclusion-summary"] summary')||body.innerText.includes('42 of 42 area-days qualify'))},{},{timeout:40000});
   const options=await ski.locator('option').count(),rows=await page.locator('.wx-ski-table tbody tr').count();
   const qualification=await page.locator('#wxSkiDayBody').innerText();
   const summary=await page.locator('#wxSkiDayBody [data-refresh-anchor="ski-exclusion-summary"] summary').count();
@@ -65,10 +67,17 @@ export async function liveBrowserSmoke({origin=PUBLIC_ORIGIN,output,expectedBuil
   await page.locator('#pavementEvidence').scrollIntoViewIfNeeded();
   await measure('roads-narrow','roads',390,{pavementTextLength:(await page.locator('#pavementEvidence').innerText()).length,nevadaTextLength:(await page.locator('#nevadaRoads').innerText()).length});
   await page.setViewportSize({width:1280,height:900});await measure('roads-desktop','roads',1280);
+  evidence.stage='plan-controls';await go('plan','plan');
+  const draft=page.locator('[data-refresh-anchor="trip-draft"]');await draft.waitFor({state:'visible',timeout:10000});
+  const preference=page.locator('[data-trip-input="terrain"]');await preference.waitFor({state:'visible',timeout:10000});
+  const save=await draft.locator('[data-save-plan]').count(),choices=await preference.locator('option').count();
+  if(save!==1||choices!==5)evidence.issues.push('trip-plan-controls-missing');
+  await draft.scrollIntoViewIfNeeded();await measure('plan-desktop','plan',1280,{save,choices});
+  await page.setViewportSize({width:390,height:844});await measure('plan-narrow','plan',390);
   evidence.stage='recheck-release';evidence.after=await version();
   if(evidence.after!==expectedBuild)evidence.issues.push('build-changed');
   if(evidence.pageErrors.length)evidence.issues.push('page-script-error');
-  if(evidence.checks.length!==4)evidence.issues.push('incomplete-viewport-checks');
+  if(evidence.checks.length!==6)evidence.issues.push('incomplete-viewport-checks');
   if(!evidence.issues.length){evidence.status='live-browser-smoke-verified';evidence.stage='complete'}
  }catch(error){
   evidence.issues.push(error?.message==='exact-public-build-not-verified'?error.message:error?.name==='TimeoutError'?'browser-check-timeout':'browser-launch-or-navigation-failed');

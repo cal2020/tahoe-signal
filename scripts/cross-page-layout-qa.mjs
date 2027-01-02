@@ -194,6 +194,14 @@ try{
       await measure('plan-local-pair-reversed');
       tracked.add('directional-road-evidence');
       if(width===402){
+       // W02 explicit local draft controls: no server writes or permission prompts.
+       const originInput=page.locator('[data-trip-input="origin"]'),arrival=page.locator('[data-trip-input="arrival"]'),terrain=page.locator('[data-trip-input="terrain"]');
+       await originInput.fill('Vallejo, CA');await terrain.selectOption('groomed');await arrival.fill('08:30');
+       const draft=page.locator('[data-refresh-anchor="trip-draft"]');await draft.locator('summary').click();await draft.locator('[data-save-plan]').click();
+       await terrain.selectOption('powder');await originInput.fill('Reno, NV');await draft.locator('[data-load-plan]').click();
+       assert.equal(await originInput.inputValue(),'Vallejo, CA');assert.equal(await terrain.inputValue(),'groomed');assert.equal(await arrival.inputValue(),'08:30');
+       await draft.locator('[data-clear-plan]').click();assert.equal(await draft.locator('[data-load-plan]').count(),0);
+       await measure('plan-draft-local-save-load-clear');tracked.add('W02-local-draft-controls');
        // Real Chromium network-state transition. No POST or external requests.
        await page.locator('#stormJourneys [data-storm-journey="north"][data-journey-direction="east"]').click();
        await expand();

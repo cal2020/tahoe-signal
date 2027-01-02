@@ -3782,7 +3782,7 @@ function redrawRoadModal(){const root=tsq('#modalBody [data-road-modal]');if(roo
 function resortDetail(i){const r=resorts[i];if(!r)return;if(tsq('#modalBackdrop')?.classList.contains('open'))closeModal();navigate('resort/'+r.id);tsq('#mountainHeading')?.focus?.();document.querySelector('#resort-'+r.id)?.scrollIntoView({behavior:'smooth',block:'start'})}
 
 // Plan uses the same date, party, lodge, ability and parking rules as Lifts.
-const tripChoices={shore:'',area:'',approach:'west',origin:'',originMode:'auto',base:'',checked:false,departure:'',parkingTarget:'',returnPickup:'',timingDay:'',approachSource:'default'};
+const tripChoices={terrain:'any',shore:'',area:'',approach:'west',origin:'',originMode:'auto',base:'',checked:false,departure:'',parkingTarget:'',returnPickup:'',timingDay:'',approachSource:'default'};
 const tripOriginAliases={berkeley:'Berkeley',richmond:'Richmond',napa:'Napa','walnut-creek':'Walnut Creek',auburn:'Auburn',roseville:'Roseville',folsom:'Folsom',dixon:'Dixon','west-sacramento':'West Sacramento','el-dorado-hills':'El Dorado Hills',sparks:'Sparks',stateline:'Stateline',zephyr:'Zephyr Cove',minden:'Minden',gardnerville:'Gardnerville'};
 // The Census directory is bundled in the page. No address or keystroke is
 // transmitted for origin recognition. A matching place is not a geocoded address.
@@ -5229,6 +5229,39 @@ function syncReplan(root,rebuild=false,changedKey=""){
  const result=form.querySelector?.('#replanResults'),html=replanResults();if(result)replaceLiveMarkup(result,html);
 }
 
+// Save intentionally, on this browser only. Never restore access confirmations or live conditions.
+const tripTerrain={any:'Any suitable terrain',groomed:'Groomed runs',powder:'Fresh snow',trees:'Tree skiing',open:'Open bowls'};
+const tripDraftKey='ts-trip-draft-v1';
+function tripDraftValid(d){
+ return d?.version===1&&parkingIsDay(d.day)&&Object.hasOwn(liftAreas,d.area)&&Object.hasOwn(accessMap(d.area).bases,d.base)&&typeof d.origin==='string'&&d.origin.length<=150&&['','west','east','lake'].includes(d.approach)&&['','emerald','incline'].includes(d.shore)&&(!d.shore||shoreTrip(d.area,d.approach,d.origin))&&typeof d.arrival==='string'&&(d.arrival===''||/^([01]\d|2[0-3]):[0-5]\d$/.test(d.arrival))&&Object.hasOwn(dayPlanLevels,d.skill)&&Object.hasOwn(tripTerrain,d.terrain)&&[2,4].includes(d.people)&&Array.isArray(d.products)&&d.products.length<=8&&d.products.every(x=>typeof x==='string'&&Object.hasOwn(passProducts,x));
+}
+function readTripDraft(){try{const d=JSON.parse(localStorage.getItem(tripDraftKey));return tripDraftValid(d)?d:null}catch{return null}}
+function saveTripDraft(){
+ const d={version:1,day:dayPlanDay(),area:tripChoices.area,base:tripChoices.base,origin:tripChoices.origin,approach:tripChoices.approach,shore:tripChoices.shore,arrival:dayPlan.arrival,skill:dayPlan.level,terrain:tripChoices.terrain,people:dayPlan.people,products:partyPass.rows.map(r=>r.product)};
+ if(!tripDraftValid(d)||d.day<dayPlanToday())return false;
+ try{localStorage.setItem(tripDraftKey,JSON.stringify(d));return true}catch{return false}
+}
+function clearTripDraft(){try{localStorage.removeItem(tripDraftKey);return true}catch{return false}}
+function restoreTripDraft(){
+ const d=readTripDraft();if(!d||d.day<dayPlanToday())return false;
+ // Explicit load replaces inputs; estimates, parking targets and confirmations must be rechecked.
+ Object.assign(tripChoices,{checked:true,area:d.area,base:d.base,origin:d.origin,originMode:'manual',approach:d.approach,approachSource:'manual',shore:d.shore,terrain:d.terrain,departure:'',parkingTarget:'',returnPickup:'',timingDay:d.day});
+ Object.assign(dayPlan,{pick:d.day,arrival:d.arrival,level:d.skill,people:d.people});
+ for(const k of Object.keys(tripBudget))tripBudget[k]='';
+ partyPass.rows=d.products.map(product=>({product,confirm:''}));partyPass.context=partyPassContext(d.area,d.day);
+ resetSkiCompare(d.day);resetReplan();return true;
+}
+function tripDraftMarkup(){
+ const d=readTripDraft(),expired=d&&d.day<dayPlanToday();
+ return '<small>Explicitly saves one dated plan in this browser, including the entered origin and pass types. No access confirmations, live reports or timing estimates are saved. Clear it on a shared device.</small>'+(d?'<p>Saved: '+esc(liftAreas[d.area])+' · '+esc(accessMap(d.area).bases[d.base])+' · '+esc(d.day)+(expired?' · expired':'')+'</p>':'')+'<div class="op-actions"><button type="button" class="btn light" data-save-plan>Save plan on this device</button>'+(d?'<button type="button" class="btn light" data-load-plan'+(expired?' disabled':'')+'>Load saved plan</button><button type="button" class="textlink" data-clear-plan>Clear saved plan</button>':'')+'</div>';
+}
+function nightBeforeOperations(area,day,basis,report){
+ const today=dayPlanToday();if(day!==dayPlanShift(today,1))return '';
+ const h=report?.skiDay?.date===today?report.skiDay.high:null,issued=Date.parse(h?.issuedAt),observed=Date.parse(h?.observedAt),pair=x=>Number.isSafeInteger(x?.open)&&Number.isSafeInteger(x?.total)&&x.open>=0&&x.total>0&&x.open<=x.total&&x.percent===Math.round(100*x.open/x.total),
+ valid=h?.id===area&&h.date===today&&Number.isFinite(issued)&&Number.isFinite(observed)&&issued<=observed+60000&&observed-issued<=7200000&&issued<=Date.now()&&observed<=Date.now()&&dayPlanDate(issued)===today&&typeof h.source==='string'&&h.source.startsWith('https://')&&h.source===report.source&&h.rawOperations?.state==='reported'&&!h.rawOperations.sameStampConflict&&!h.historyLiftDisputed&&pair(h.lifts)&&!h.lifts.unknown;
+ const closure=skiClosure(area,today),sample=valid?'Highest verified daytime sample: '+dayPair(h.lifts,'lifts')+(!h.rawOperations.trailDisputed&&pair(h.trails)&&h.lifts.open>0?' · '+dayPair(h.trails,'trails listed open'):'')+' · '+dateTime(h.issuedAt)+'. A sample is not full-day operating history.':'No verified daytime high for this date.';
+ return '<div class="notice"><strong>Today · '+esc(today)+'</strong><p>'+esc(closure?'Dated closure: '+closure.text:sample)+'</p><strong>Tomorrow · '+esc(day)+'</strong><p>'+esc(basis.mode==='planned'?'Scheduled only, not running: '+basis.text:basis.text)+'</p><small>Tomorrow’s opening, preferred terrain and first ride must be rechecked.</small></div>';
+}
 function tripPlannerFields(area,base,day){
  const select=(key,name,options,value)=>'<label>'+name+'<select data-trip-input="'+key+'"'+(key==='base'?' data-for-area="'+esc(area)+'"':'')+'>'+tripSelectOptions(options,value)+'</select></label>';
  return '<section class="card trip-inputs" aria-label="Trip details">'+
@@ -5240,9 +5273,9 @@ function tripPlannerFields(area,base,day){
   '<p id="tripParkingWarning" class="trip-origin-status trip-urgent" role="status" hidden></p>'+
   '<label>Ski date · PT<input type="date" data-trip-input="date" min="'+dayPlanToday()+'" value="'+day+'"></label>'+
   '<label>Arrival · PT<input type="time" data-trip-input="arrival" value="'+esc(dayPlan.arrival)+'"></label>'+
-  select('party','People in car',{'2':'1 to 3 people','4':'4 or more'},dayPlan.people)+select('skill','Easiest level',dayPlanLevels,dayPlan.level)+
+  select('party','People in car',{'2':'1 to 3 people','4':'4 or more'},dayPlan.people)+select('skill','Easiest level',dayPlanLevels,dayPlan.level)+select('terrain','Preferred terrain',tripTerrain,tripChoices.terrain)+
   '<label>Drive time · minutes<input type="number" min="0" max="1440" data-trip-input="drive" placeholder="From your map" value="'+esc(tripBudget.drive)+'"></label><label>Extra road delay · minutes<input type="number" min="0" max="1440" data-trip-input="delay" placeholder="e.g. 30" value="'+esc(tripBudget.delay)+'"></label><small class="trip-origin-status">Add drive time and delay for a departure estimate. Changing dates resets timing and confirmations. <a class="textlink" data-trip-map-shortcut target="_blank" rel="noopener" href="'+esc(tripDirections(area,base,tripChoices.origin))+'">Get drive time in Google Maps</a></small>'+
-  '<details class="trip-leave"><summary>Departure time · optional</summary><label>Leave · PT<input type="datetime-local" data-trip-input="departure" value="'+esc(tripChoices.departure)+'"></label></details>'+budgetForm(select,area,base,day)+returnDriveForm(day,area,base)+skiCompareMarkup(day)+replanPanel()+'</section>';
+  '<details class="trip-leave"><summary>Departure time · optional</summary><label>Leave · PT<input type="datetime-local" data-trip-input="departure" value="'+esc(tripChoices.departure)+'"></label></details>'+budgetForm(select,area,base,day)+returnDriveForm(day,area,base)+skiCompareMarkup(day)+replanPanel()+'<details class="trip-leave" data-refresh-anchor="trip-draft"><summary>Save or reopen a trip</summary><div id="tripDraftControls">'+tripDraftMarkup()+'</div></details></section>';
 }
 function tripTravelTime(day){
  const departure=tripChoices.departure;
@@ -5620,6 +5653,7 @@ function tripBriefMarkup(area,base,day){
 (!['Skiing closed','Selected mountain closed','Lodge-side closed','Conditional opening'].includes(parking.badge)?dayPlanParking(parking,'selected'):'')+tripParkingDestinationMarkup(area,base)+'<button class="btn light" type="button" data-section-jump="tripResortSourceReports">View access and parking source reports</button>'+dayPlanSource(area)+'</article>'+
   '<article class="card trip-box" data-refresh-anchor="trip-ski"><div class="eyebrow">Ski day · '+esc(dayPlanLabel(day))+'</div><h2>'+esc(liftAreas[area])+'</h2>'+
   (weather.alerts.length?'<p class="trip-urgent">'+esc(weather.alerts.join(' · '))+'</p>':'')+
+  nightBeforeOperations(area,day,basis,report)+'<p>Preferred terrain: '+esc(tripTerrain[tripChoices.terrain])+' · Preference only; availability unverified.</p>'+
   '<p>'+esc(older?'Forecast refresh failed. Verify any previous forecast and warnings with NWS.':weather.text)+'</p>'+
   (forecast?.issuedAt?'<small>'+esc(forecast.name)+(Number.isFinite(forecast.elevation)?' · '+forecast.elevation+' ft':'')+' · Issued '+esc(dateTime(forecast.issuedAt))+'</small>':'')+
   '<a class="textlink" target="_blank" rel="noopener" href="'+esc(weather.source)+'">NWS forecast</a><p>'+esc(basis.text)+'</p>'+
@@ -5693,6 +5727,7 @@ function tripWorkspaceChange(key,value){
  else if(key==='arrival'&&(value===''||/^([01]\d|2[0-3]):[0-5]\d$/.test(value)))dayPlan.arrival=value;
  else if(key==='party'&&['2','4'].includes(value)){dayPlan.people=Number(value);save('planPeople',dayPlan.people)}
  else if(key==='skill'&&Object.hasOwn(dayPlanLevels,value)){dayPlan.level=value;save('planLevel',value)}
+ else if(key==='terrain'&&Object.hasOwn(tripTerrain,value))tripChoices.terrain=value;
  else if(key==='shore')tripChoices.shore=value;
  else if(key==='approach'&&['','west','east','lake'].includes(value)){tripChoices.approach=value;tripChoices.approachSource='manual'}
  else if(key==='origin'){if(value.trim()!==tripChoices.origin)resetSkiCompare(dayPlanDay());tripChoices.originMode='manual';useTripOrigin(value)}
@@ -5767,6 +5802,9 @@ function renderPlanWorkspace(requested){
     if(!id){openLocationDialog();tsq('#locationDialog').dataset.planOrigin='yes';return}
     syncPlanOrigin(geoMap.focus,true);renderPlanWorkspace();return;
    }
+   if(e.target.closest('[data-save-plan]')){toast(saveTripDraft()?'Plan saved in this browser.':'Could not save the plan in this browser.');renderPlanWorkspace();return}
+   if(e.target.closest('[data-load-plan]')){toast(restoreTripDraft()?'Saved plan loaded. Recheck pass, parking, travel and lift timing.':'Saved plan unavailable or expired.');renderPlanWorkspace();return}
+   if(e.target.closest('[data-clear-plan]')){toast(clearTripDraft()?'Saved plan cleared.':'Could not clear saved plan.');renderPlanWorkspace();return}
    const review=e.target.closest('[data-review-trip]');
    if(review){const saved=load('skiDecisions',[]),item=Array.isArray(saved)?saved.find(x=>decisionRecordValid(x.receipt)&&decisionReviewKey(x.receipt)===review.dataset.reviewTrip):null;if(item)checkDecisionReceipt(item.receipt);return}
    const pin=e.target.closest('[data-pin-trip]');
@@ -5779,7 +5817,7 @@ function renderPlanWorkspace(requested){
    if(!e.target.closest('[data-trip-lifts]'))return;const {area,base}=tripChoices;tripWorkspaceChange('base',base);navigate('lifts/'+area)};
   syncPartyPass(root,area,base,day);renderChpPanels(state.chp,true);return;
  }
- const form=root.querySelector('.trip-inputs'),fields={...tripBudget,area,base,shore:tripChoices.shore,date:day,arrival:dayPlan.arrival,party:String(dayPlan.people),skill:dayPlan.level,approach:tripChoices.approach,origin:tripChoices.origin,parkingTarget:tripChoices.parkingTarget,departure:tripChoices.departure};
+ const form=root.querySelector('.trip-inputs'),fields={...tripBudget,area,base,shore:tripChoices.shore,date:day,arrival:dayPlan.arrival,party:String(dayPlan.people),skill:dayPlan.level,terrain:tripChoices.terrain,approach:tripChoices.approach,origin:tripChoices.origin,parkingTarget:tripChoices.parkingTarget,departure:tripChoices.departure};
  const shore=root.querySelector?.('#shoreChoice');if(shore)shore.hidden=!shoreTrip(area);
  const reverse=root.querySelector?.('#returnTrafficLink'),note=root.querySelector?.('#returnDriveNote');
  if(reverse){reverse.hidden=!tripChoices.origin;if(tripChoices.origin)reverse.href=tripDirections(area,base,tripChoices.origin,true);else reverse.removeAttribute('href')}
@@ -5790,6 +5828,7 @@ function renderPlanWorkspace(requested){
  const suggestions=root.querySelector?.('#tripCitySuggestions'),options=tripOriginOptions(tripChoices.origin);if(suggestions&&suggestions._originOptions!==options){suggestions.innerHTML=options;suggestions._originOptions=options}
  const shortcut=root.querySelector?.('[data-trip-map-shortcut]'),href=tripDirections(area,base,tripChoices.origin);if(shortcut&&shortcut.getAttribute?.('href')!==href)shortcut.href=href;
  for(const el of form.querySelectorAll('[data-trip-input]'))syncTripField(el,fields,area,base);
+ const draft=root.querySelector?.('#tripDraftControls');if(draft)replaceLiveMarkup(draft,tripDraftMarkup());
  syncSkiCompare(root,day);syncReplan(root);syncPartyPass(root,area,base,day);
  replaceLiveMarkup(root.querySelector('#tripBriefResults'),tripBriefMarkup(area,base,day));
  renderChpPanels(state.chp,true);
