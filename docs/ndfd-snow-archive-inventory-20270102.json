@@ -1,0 +1,231 @@
+{
+  "checkedStart": "2027-01-02T04:18:06.5850426Z",
+  "checkedEnd": "2027-01-02T04:18:08.9544389Z",
+  "source": "https://noaa-ndfd-pds.s3.amazonaws.com/",
+  "catalog": "https://registry.opendata.aws/noaa-ndfd/",
+  "ncei": "https://www.ncei.noaa.gov/products/weather-climate-models/national-digital-forecast-database",
+  "sourceFormat": "NDFD WMO mosaic",
+  "prefix": "wmo/snow/",
+  "completeRootListing": true,
+  "archiveDays": [
+    {
+      "dateUTC": "2026-12-18",
+      "state": "listed",
+      "listedObjects": 144,
+      "completeListing": true,
+      "headingCounts": {
+        "YSRZ88": 24,
+        "YSRZ98": 24,
+        "YSSZ98": 24,
+        "YSUZ88": 24,
+        "YSUZ98": 48
+      },
+      "examples": [
+        {
+          "key": "wmo/snow/2026/12/18/YSRZ88_KWBN_202612180046",
+          "lastModified": "2026-12-18T00:55:06.000Z",
+          "bytes": 271634
+        },
+        {
+          "key": "wmo/snow/2026/12/18/YSRZ88_KWBN_202612180146",
+          "lastModified": "2026-12-18T01:52:02.000Z",
+          "bytes": 271634
+        }
+      ],
+      "originalPointGridMatch": "not established"
+    },
+    {
+      "dateUTC": "2026-12-19",
+      "state": "listed",
+      "listedObjects": 143,
+      "completeListing": true,
+      "headingCounts": {
+        "YSRZ88": 24,
+        "YSRZ98": 24,
+        "YSSZ98": 23,
+        "YSUZ88": 24,
+        "YSUZ98": 48
+      },
+      "examples": [
+        {
+          "key": "wmo/snow/2026/12/19/YSRZ88_KWBN_202612190047",
+          "lastModified": "2026-12-19T00:52:25.000Z",
+          "bytes": 280021
+        },
+        {
+          "key": "wmo/snow/2026/12/19/YSRZ88_KWBN_202612190147",
+          "lastModified": "2026-12-19T01:54:28.000Z",
+          "bytes": 280021
+        }
+      ],
+      "originalPointGridMatch": "not established"
+    },
+    {
+      "dateUTC": "2026-12-20",
+      "state": "listed",
+      "listedObjects": 143,
+      "completeListing": true,
+      "headingCounts": {
+        "YSRZ88": 24,
+        "YSRZ98": 24,
+        "YSSZ98": 23,
+        "YSUZ88": 24,
+        "YSUZ98": 48
+      },
+      "examples": [
+        {
+          "key": "wmo/snow/2026/12/20/YSRZ88_KWBN_202612200046",
+          "lastModified": "2026-12-20T00:55:23.000Z",
+          "bytes": 298146
+        },
+        {
+          "key": "wmo/snow/2026/12/20/YSRZ88_KWBN_202612200146",
+          "lastModified": "2026-12-20T01:52:14.000Z",
+          "bytes": 298339
+        }
+      ],
+      "originalPointGridMatch": "not established"
+    },
+    {
+      "dateUTC": "2026-12-21",
+      "state": "listed",
+      "listedObjects": 144,
+      "completeListing": true,
+      "headingCounts": {
+        "YSRZ88": 24,
+        "YSRZ98": 24,
+        "YSSZ98": 24,
+        "YSUZ88": 24,
+        "YSUZ98": 48
+      },
+      "examples": [
+        {
+          "key": "wmo/snow/2026/12/21/YSRZ88_KWBN_202612210046",
+          "lastModified": "2026-12-21T00:53:22.000Z",
+          "bytes": 308056
+        },
+        {
+          "key": "wmo/snow/2026/12/21/YSRZ88_KWBN_202612210146",
+          "lastModified": "2026-12-21T01:55:26.000Z",
+          "bytes": 308056
+        }
+      ],
+      "originalPointGridMatch": "not established"
+    },
+    {
+      "dateUTC": "2026-12-29",
+      "state": "listed",
+      "listedObjects": 144,
+      "completeListing": true,
+      "headingCounts": {
+        "YSRZ88": 24,
+        "YSRZ98": 24,
+        "YSSZ98": 24,
+        "YSUZ88": 24,
+        "YSUZ98": 48
+      },
+      "examples": [
+        {
+          "key": "wmo/snow/2026/12/29/YSRZ88_KWBN_202612290046",
+          "lastModified": "2026-12-29T00:52:35.000Z",
+          "bytes": 258232
+        },
+        {
+          "key": "wmo/snow/2026/12/29/YSRZ88_KWBN_202612290146",
+          "lastModified": "2026-12-29T01:54:38.000Z",
+          "bytes": 258232
+        }
+      ],
+      "originalPointGridMatch": "not established"
+    },
+    {
+      "dateUTC": "2026-12-30",
+      "state": "listed",
+      "listedObjects": 143,
+      "completeListing": true,
+      "headingCounts": {
+        "YSRZ88": 24,
+        "YSRZ98": 24,
+        "YSSZ98": 23,
+        "YSUZ88": 24,
+        "YSUZ98": 48
+      },
+      "examples": [
+        {
+          "key": "wmo/snow/2026/12/30/YSRZ88_KWBN_202612300046",
+          "lastModified": "2026-12-30T00:55:29.000Z",
+          "bytes": 270875
+        },
+        {
+          "key": "wmo/snow/2026/12/30/YSRZ88_KWBN_202612300146",
+          "lastModified": "2026-12-30T01:52:24.000Z",
+          "bytes": 270875
+        }
+      ],
+      "originalPointGridMatch": "not established"
+    },
+    {
+      "dateUTC": "2026-12-31",
+      "state": "listed",
+      "listedObjects": 144,
+      "completeListing": true,
+      "headingCounts": {
+        "YSRZ88": 24,
+        "YSRZ98": 24,
+        "YSSZ98": 24,
+        "YSUZ88": 24,
+        "YSUZ98": 48
+      },
+      "examples": [
+        {
+          "key": "wmo/snow/2026/12/31/YSRZ88_KWBN_202612310046",
+          "lastModified": "2026-12-31T00:52:55.000Z",
+          "bytes": 310377
+        },
+        {
+          "key": "wmo/snow/2026/12/31/YSRZ88_KWBN_202612310146",
+          "lastModified": "2026-12-31T01:54:56.000Z",
+          "bytes": 310377
+        }
+      ],
+      "originalPointGridMatch": "not established"
+    },
+    {
+      "dateUTC": "2027-01-01",
+      "state": "listed",
+      "listedObjects": 144,
+      "completeListing": true,
+      "headingCounts": {
+        "YSRZ88": 24,
+        "YSRZ98": 24,
+        "YSSZ98": 24,
+        "YSUZ88": 24,
+        "YSUZ98": 48
+      },
+      "examples": [
+        {
+          "key": "wmo/snow/2027/01/01/YSRZ88_KWBN_202701010046",
+          "lastModified": "2027-01-01T00:55:15.000Z",
+          "bytes": 331899
+        },
+        {
+          "key": "wmo/snow/2027/01/01/YSRZ88_KWBN_202701010146",
+          "lastModified": "2027-01-01T01:52:04.000Z",
+          "bytes": 331899
+        }
+      ],
+      "originalPointGridMatch": "not established"
+    }
+  ],
+  "listedObjects": 1149,
+  "originalPointGridMatch": "not established",
+  "amountsDecoded": false,
+  "backfill": "none",
+  "evidence": {
+    "pr": 513,
+    "head": "b0895014538c97a3acc5d74b5a12de6fe48bba0a",
+    "testedMerge": "c0874127491624fc6948553665bfc65467859d4e",
+    "workflowRun": "https://github.com/cal2020/tahoe-signal/actions/runs/53247043247",
+    "job": 164895414999
+  }
+}
