@@ -53,7 +53,7 @@ export function writtenSnowPageDifference(w){
 export function northstarWrittenSnow(html,widget=null,now=Date.now()){
  if(typeof html!=='string'||!Number.isFinite(+now))return null;
  const text=html.replace(/<!--[\s\S]*?-->|<(script|style)\b[^>]*>[\s\S]*?<\/\1>/gi,' ')
-  .replace(/<[^>]+>/g,' ').replace(/&nbsp;|&#160;/gi,' ').replace(/&quot;|&#34;/gi,'"').replace(/\s+/g,' ').trim();
+  .replace(/<[^>]+>/g,' ').replace(/&nbsp;|&#160;/gi,' ').replace(/&quot;|&#34;/gi,'"').replace(/\s+/g,' ').replace(/(\d)\s+(st|nd|rd|th)\b/gi,'$1$2').trim();
  const matches=[...text.matchAll(writtenSnowHeader)];
  if(matches.length!==1)return null;
  const match=matches[0],header=northstarHeader(match),today=writtenSnowDate.format(+now);

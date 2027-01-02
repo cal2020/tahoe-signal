@@ -1688,7 +1688,7 @@ function retainPriorSnow(report,prior){
  if(!report.writtenSnow)return retained;
  // New commentary may arrive even if the numeric widget failed to load.
  const writtenSnow={...report.writtenSnow,differences:[],...(report.writtenSnow.narrative?{narrativeDifferences:(old.stations||[]).filter(s=>s.last24!=null&&s.last24!==''&&Number(s.last24)!==Number(report.writtenSnow.narrative.last24)).map(s=>({field:'last24',written:report.writtenSnow.narrative.last24,widget:String(s.last24),widgetStation:s.name||null,widgetIssuedAt:old.issuedAt,reason:'undated-narrative'}))}:{})};
- for(const s of old.stations||[])for(const field of ['last12','last24','last7']){
+ for(const s of old.stations||[])for(const field of ['last12','last24','last48','last7']){
   const written=writtenSnow[field],widget=s[field];
   if(written==null||widget==null||Number(written)===Number(widget))continue;
   const dated=Number.isFinite(Date.parse(old.issuedAt));
@@ -1780,13 +1780,13 @@ function writtenSnowMarkup(r,failed=snowFocusFailed,compact=false){
  if(!Number.isFinite(+date))return '';
  const prior=failed||r.writtenStale||w.previousDay||dayPlanDate(date)!==dayPlanToday();
  const stamp=w.issuedAt?dateTime(w.issuedAt):date.toLocaleDateString('en-US',{month:'short',day:'numeric',timeZone:'America/Los_Angeles'})+' · time unknown';
- const amounts=[['last12','12h'],['last24','24h'],['last7','7d']].filter(([k])=>w[k]!=null).map(([k,n])=>n+' '+snowValueText(w[k])).join(' · ');
+ const amounts=[['last12','12h'],['last24','24h'],['last48','48h'],['last7','7d']].filter(([k])=>w[k]!=null).map(([k,n])=>n+' '+snowValueText(w[k])).join(' · ');
  const notes=(w.differences||[]).map(d=>{
   const reason=({'different-date':'Different report dates','different-station':'Different stations',conflict:'Reports conflict'})[d.reason]||'Reporting windows or stations unverified';
-  const period=({last12:'12h',last24:'24h',last7:'7d'})[d.field]||'Amount';
+  const period=({last12:'12h',last24:'24h',last48:'48h',last7:'7d'})[d.field]||'Amount';
   return wxSmall(reason+' · '+period+' written '+snowValueText(d.written)+' vs widget '+snowValueText(d.widget),'wx-older')+wxSmall(d.widgetIssuedAt?'Widget issued '+dateTime(d.widgetIssuedAt)+(d.widgetStation?' · '+d.widgetStation:''):'','wx-older');
  }).join('');
- return archiveNote+rollback+wrap(revisions+(compact?historicalRows:historical)+(compact?'':wxWrittenPageNote(wxWrittenPageDifference(w)))+narrative+wxSmall((prior?'Prior written report':'Written report')+' · '+stamp+(w.station?' · '+w.station:''),prior?'wx-older':'')+wxSmall(amounts)+(amounts&&!w.station?wxSmall('Reporting station not specified','wx-older'):'')+writtenStationAmounts(w)+notes);
+ return archiveNote+rollback+wrap(revisions+(compact?historicalRows:historical)+(compact?'':wxWrittenPageNote(wxWrittenPageDifference(w)))+narrative+wxSmall((prior?'Prior written report':'Written report')+' · '+stamp+(w.station?' · '+w.station:''),prior?'wx-older':'')+wxSmall(amounts)+(amounts&&!w.station?wxSmall('Reporting station not specified','wx-older'):'')+(w.last48!=null?wxSmall('Rolling 48h report · exact measurement end time not supplied; not a storm total','wx-older'):'')+writtenStationAmounts(w)+notes);
 }
 function writtenForecastStatus(c){
   const day=c.targetDate?new Date(c.targetDate+'T12:00:00-08:00').toLocaleDateString('en-US',{month:'short',day:'numeric',timeZone:'America/Los_Angeles'}):null;
@@ -10085,7 +10085,7 @@ function wxHourlyReceipt(){
  const items=changed.map(r=>{
   const entries=[...(r.snowChanges||[]).map(x=>esc(x.station+' · '+(fieldNames[x.field]||x.field)+' · '+snowValueText(x.from)+' → '+snowValueText(x.to)+' · '+(x.kind==='disputed'?'Same report timestamp discrepancy':'New report')+' · '+dateTime(x.issuedAt))),...(r.liftChanges||[]).map(x=>esc(x.name+' · '+(x.field==='openTime'?'Planned opening · ':x.field==='closeTime'?'Planned closing · ':'')+x.from+' → '+x.to+' · '+(x.kind==='disputed'?'Same report timestamp discrepancy · ':'')+dateTime(x.issuedAt)))];
   if(r.writtenComparison&&['written-values-differ','older-report','unverified'].includes(r.writtenComparison.state)){
-   const w=r.writtenComparison,labels={morningFresh:'Morning fresh snow',last12:'12h',last24:'24h',last7:'7d'};
+   const w=r.writtenComparison,labels={morningFresh:'Morning fresh snow',last12:'12h',last24:'24h',last48:'48h',last7:'7d'};
    const describe=v=>v?v.reportDate+(v.issuedAt?' published '+dateTime(v.issuedAt):' · publication time unknown')+': '+v.values.map(([field,station,value])=>(station?station+' ':'')+(labels[field]||field)+' '+snowValueText(value)).join(', '):'Not verified';
    entries.push(esc((w.state==='written-values-differ'?'Written snowfall values differ':w.state==='older-report'?'Older written snow report returned':'Written snow comparison incomplete')+' · previous '+describe(w.from)+' · latest '+describe(w.to)+' · not a matched stake or accumulation comparison'));
   }

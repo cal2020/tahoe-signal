@@ -55,3 +55,16 @@ test('adjacent-hour Northstar archive and browser separately show prior-day cond
  const rendered=p.run('resortForecastMarkup('+JSON.stringify(a)+')');
  assert.match(rendered,/Conditional lift list · 11 named/);assert.match(rendered,/Learning carpets planned closed/);assert.match(rendered,/priorities/i);
 });
+
+test('Jan 1 ordinal heading without a year comma retains the prior-day provisional seven-lift operations note',async t=>{
+ const at={checkedAt:'2027-01-02T13:18:00Z'};
+ const html=note('Friday, January 1<sup>st</sup> 2027','Arrow Express, Big Springs Gondola, Comstock Express, Tahoe Zephyr Express, Village Express, Vista Express, The Big Easy Quad').replace('10 inches (17 inches at the summit and 12 inches at mid-mountain)','2 inches').replace('23 inches','20 inches');
+ const forecast=parse(html,at);
+ assert.equal(forecast.advisory.reportDate,'2027-01-01');assert.equal(forecast.advisory.issuedAt,null);assert.equal(forecast.advisory.previousDay,true);assert.equal(forecast.advisory.scheduledLifts.length,7);
+ assert.equal(forecast.narrative,null);assert.equal(parse(html.replace('Friday','Monday'),at).advisory,undefined);
+ assert.equal(parse(html.replace('Friday, January 1<sup>st</sup>','Sunday, January 3<sup>rd</sup>'),at).advisory,undefined);
+ t.mock.timers.enable({apis:['Date'],now:Date.parse(at.checkedAt)});
+ const d=await fetchSnowReports(async u=>{if(u===source)return html;throw Error('unavailable')});
+ const r=d.reports.find(x=>x.id==='northstar');
+ assert.equal(r.unavailable,true);assert.deepEqual(r.stations,[]);assert.equal(r.writtenSnow.last12,'2');assert.equal(r.writtenSnow.last24,'20');assert.equal(r.forecast.advisory.scheduledLifts.length,7);
+});

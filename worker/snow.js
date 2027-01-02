@@ -80,7 +80,7 @@ export function snowTime(s){
 }
 function snowEntry(id,source,issuedAt,stations,extra={}){if(!issuedAt||Date.parse(issuedAt)>Date.now()+300000||!stations.length)throw Error('Source lacks timestamp or measuring station');return {id,source,issuedAt,observedAt:new Date().toISOString(),stale:Date.now()-Date.parse(issuedAt)>12*3600000,previousDay:new Intl.DateTimeFormat('en-CA',{timeZone:'America/Los_Angeles',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(issuedAt))!==new Intl.DateTimeFormat('en-CA',{timeZone:'America/Los_Angeles',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date()),stations,...extra}}
 // Resort forecast widget and dated editorial snow forecast are distinct from measured snow.
-function snowPlain(html){return String(html||'').replace(/<[^>]+>/g,' ').replace(/&nbsp;|&#160;/g,' ').replace(/&amp;/g,'&').replace(/&#39;|&apos;/g,"'").replace(/&quot;/g,'"').replace(/&ndash;|&#8211;/gi,'–').replace(/&mdash;|&#8212;/gi,'—').replace(/\s+/g,' ').trim()}
+function snowPlain(html){return String(html||'').replace(/<[^>]+>/g,' ').replace(/&nbsp;|&#160;/g,' ').replace(/&amp;/g,'&').replace(/&#39;|&apos;/g,"'").replace(/&quot;|&#34;/gi,'"').replace(/&ndash;|&#8211;/gi,'–').replace(/&mdash;|&#8212;/gi,'—').replace(/\s+/g,' ').trim()}
 function vailJSON(html,key){try{const m=html.match(new RegExp('FR\\.'+key+'\\s*=\\s*(\\[[^\\n]+\\]);'));return m?JSON.parse(m[1]):[]}catch{return []}}
 const forecastPT=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Los_Angeles',year:'numeric',month:'2-digit',day:'2-digit'});
 const forecastMonths=['january','february','march','april','may','june','july','august','september','october','november','december'];
@@ -194,22 +194,37 @@ function vailEditorialHeadings(body){
   if(+m<1||+m>12)return null;
   return [h,weekday,forecastMonths[+m-1],d,y,clock];
  }).filter(Boolean).map(m=>[JSON.stringify(m.slice(1).map(v=>v?.toLowerCase()??null)),m])).values()];
- return {headings,date:dates.length===1?dates[0]:null};
+ return {headings,date:dates.length===1?dates[0]:null,ambiguousClock:dates.length>1};
 }
 
 
-// Today's morning-fresh commentary is not a timed stake or an explicit
-// overnight/24-hour window. The heading is its publication clock only.
-export function heavenlyWrittenSnow(html,now=new Date()){
- const body=vailCommentary(html),{date}=vailEditorialHeadings(body);
- const issuedAt=editorialIssue(date,now);
- if(!issuedAt||body===null)return null;
+// A dated Heavenly powder report may give a measured rolling amount with
+// only a calendar-date heading. Retain the written report independently:
+// a publication day is not an issue clock, stake, or accumulation cutoff.
+export function heavenlyWrittenSnow(html,now=new Date(),widget=null){
+ const body=vailCommentary(html),{headings,date,ambiguousClock}=vailEditorialHeadings(body);
+ if(body===null||ambiguousClock||!Number.isFinite(+now))return null;
+ const today=forecastPT.format(now),issuedAt=editorialIssue(date,now);
+ if(date&&!issuedAt)return null;
+ const calendar=headings.map(h=>h.match(/^(\d{1,2})\/(\d{1,2})\/(20\d{2})\s+Heavenly Powder Report(?:\s*:|$)/i)).filter(Boolean);
+ const stamps=calendar.map(m=>dateStamp(+m[3],+m[1]-1,+m[2]));
+ if(stamps.some(d=>!d||d>today)||new Set(stamps).size>1)return null;
+ const reportDate=issuedAt?forecastPT.format(new Date(issuedAt)):stamps[0];
+ if(!reportDate||stamps.some(d=>d!==reportDate))return null;
  // Inline tag boundaries may split a word (e.g. <strong>i</strong>nches).
  const text=snowPlain(body.replace(/<\/?(?:span|strong|b|em|i)\b[^>]*>/gi,''));
- const rows=[...text.matchAll(/\b(?:we(?:'|’)ve|we have) woken up to (?:an incredible )?(\d{1,3}(?:\.\d+)?) inches? of fresh snow\b/gi)];
- if(rows.length!==1)return null;
- const reportDate=forecastPT.format(new Date(issuedAt));
- return {reportDate,issuedAt,station:null,previousDay:reportDate<forecastPT.format(now),morningFresh:rows[0][1],differences:[]};
+ const morning=[...text.matchAll(/\b(?:we(?:'|’)ve|we have) woken up to (?:an incredible )?(\d{1,3}(?:\.\d+)?) inches? of fresh snow\b/gi)];
+ const rolling=[...text.matchAll(/\b(?:we(?:'|’)ve|we have) (?:scored|received|recorded) (\d{1,3}(?:\.\d+)?)\s*(?:inches?\b|["″])\s+of fresh (?:powder|snow)\s+(?:in|over)\s+the (?:last|past) 48 hours\b/gi)];
+ if(morning.length>1||rolling.length>1||(!issuedAt||!morning.length)&&!rolling.length)return null;
+ const differences=[];
+ if(rolling.length){
+  const v=rolling[0][1],at=Date.parse(widget?.issuedAt),widgetDate=Number.isFinite(at)?forecastPT.format(at):null;
+  for(const station of widget?.stations||[]){
+   if(!/^\d+(?:\.\d+)?$/.test(String(station.last48??''))||Number(station.last48)===Number(v))continue;
+   differences.push({field:'last48',written:v,widget:String(station.last48),widgetStation:station.name||null,widgetIssuedAt:widget.issuedAt||null,reason:widgetDate&&widgetDate!==reportDate?'different-date':'unmatched'});
+  }
+ }
+ return {reportDate,issuedAt,station:null,previousDay:reportDate<today,...(issuedAt&&morning.length?{morningFresh:morning[0][1]}:{}),...(rolling.length?{last48:rolling[0][1]}:{}),differences};
 }
 // A dated resort editorial note may contain valuable qualitative weather and
 // access guidance even when no snowfall range is printed. Extract only the
@@ -234,8 +249,8 @@ function northstarAdvisory(body,now){
  if(!body)return null;
  const date=northstarWrittenSnow(body,null,+now);
  if(!date?.reportDate)return null;
- const text=snowPlain(body);
- const header=[...text.matchAll(/\bWeather & Snowfall\s+(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday),\s+[A-Za-z]+\s+\d{1,2},\s+20\d{2}\s+(?=Snowfall in the past )/gi)];
+ const text=snowPlain(body).replace(/(\d)\s+(st|nd|rd|th)\b/gi,'$1$2');
+ const header=[...text.matchAll(/\bWeather & Snowfall\s+(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday),\s+[A-Za-z]+\s+\d{1,2}(?:st|nd|rd|th)?,?\s+20\d{2}\s+(?=Snowfall in the past )/gi)];
  if(header.length!==1||new Date(date.reportDate+'T12:00:00Z').toLocaleDateString('en-US',{weekday:'long',timeZone:'UTC'}).toLowerCase()!==header[0][1].toLowerCase())return null;
  const prefix=text.slice(0,header[0].index);
  const split=text.slice(header[0].index+header[0][0].length).split(/\bMountain Operations & Terrain\b/i);
@@ -287,7 +302,7 @@ export function parseVailForecast(html,now=new Date(),id=null){
 }
 export function parseVailSnow(html,id){const m=html.match(/FR\.snowReportData\s*=\s*(\{[^\n]+\});/);if(!m)throw Error('Snow report data not supplied');const d=JSON.parse(m[1]),s=html.match(/FR\.snowReportSettings\s*=\s*(\{[^\n]+\});/);const settings=s?JSON.parse(s[1]):{};if(settings.HideSnowReport===true)throw Error('Official snow report hidden');const report=snowEntry(id,SNOW_VAIL[id],snowTime(d.LastUpdatedText),[snowStationInput({name:settings.UseSummitSnowReadings?'Summit reporting':'Resort reporting station',locationsNote:settings.UseSummitSnowReadings?'Summit snow readings; separate base station not supplied':'Measuring elevation not supplied'},{overnight:d.OvernightSnowfall?.Inches,last24:d.TwentyFourHourSnowfall?.Inches,last48:d.FortyEightHourSnowfall?.Inches,last7:d.SevenDaySnowfall?.Inches,base:d.BaseDepth?.Inches,season:d.CurrentSeason?.Inches,storm:d.StormTotal?.Inches})],{forecast:parseVailForecast(html,new Date(),id)});
  if(id==='northstar')report.writtenSnow=northstarWrittenSnow(html,report);
- if(id==='heavenly')report.writtenSnow=heavenlyWrittenSnow(html);
+ if(id==='heavenly')report.writtenSnow=heavenlyWrittenSnow(html,new Date(),report);
  return report;
 }
 export function parsePalisadesSnow(data){const r=data.Resorts?.find(x=>x.Name==='Palisades Tahoe'),d=r?.SnowReport;if(!d)throw Error('Official snow report unavailable');const stations=Object.values(d).filter(v=>v&&typeof v==='object'&&typeof v.Name==='string'&&/^(Palisades|Alpine)\b/.test(v.Name)).map(v=>snowStationInput({name:v.Name},{sinceLiftsClosed:v.SinceLiftsClosedIn,last72:v.Last72HoursIn,last24:v.Last24HoursIn,last48:v.Last48HoursIn,last7:v.Last7DaysIn,base:v.BaseIn}));return ['palisades','alpine'].map(id=>{if(!stations.some(v=>v.name.toLowerCase().startsWith(id)))return {id,source:SNOW_PAL,unavailable:true,stations:[]};return snowEntry(id,SNOW_PAL,snowTime(d.LastUpdate),stations.filter(v=>v.name.toLowerCase().startsWith(id)),{combinedTotals:{storm:snowVal(d.StormTotalIn),season:snowVal(d.SeasonTotalIn),baseRange:snowVal(d.SnowBaseRangeIn),note:'Palisades Tahoe combined resort report, not individual mountain or station totals'},terrain:palAreaTerrain(r,id),parking:(r.ParkingLots||[]).filter(p=>p.Name&&p.Status).filter(p=>id==='alpine'?/Alpine Lots|Deer Park/i.test(p.Name):/Village at Palisades/i.test(p.Name)).map(p=>({name:p.Name,status:p.Status,note:p.Price&&p.Price!=='0'?p.Price:null})),parkingIssuedAt:snowTime(r.LastUpdate||data.LastUpdate),parkingTimestampNote:'Official lot status; source does not supply a lot-specific update time or a count of available spaces.'})})}
