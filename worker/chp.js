@@ -283,7 +283,7 @@ export function scopedQuickMapCandidates(rows,check,current=[],ticketInventory=n
   if(!scope||!Number.isFinite(reported)||reported>at+60000||at-reported>86400000)continue;
   out.push({id:row.id,...scope,road:row.road,direction:row.direction,location:row.location,type:row.type,reportedAt:row.reportedAt,checkedAt:check.checkedAt,sourceUrl:CHP_QUICKMAP,kind:'republished-map-only'});
  }
- return out.sort((a,b)=>b.reportedAt.localeCompare(a.reportedAt)||a.id.localeCompare(b.id)).slice(0,50);
+ return out.sort((a,b)=>b.reportedAt.localeCompare(a.reportedAt)||a.id.localeCompare(b.id));
 }
 export function parseQuickMapIncidents(kml,now=Date.now()){
  const rows=new Map();let malformed=0;
@@ -436,7 +436,8 @@ export function reconcileChpHistory(current,prior,now=Date.now()){
   known.delete(id);
  }
  const priorIncidents=[...known.values()].filter(i=>!currentIds.has(i.id)).map(i=>({...i,unverified:true})).sort((a,b)=>b.lastSeenAt.localeCompare(a.lastSeenAt));
- return {snapshot:{...publicCurrent,quickMapCandidates:(publicCurrent.quickMapCandidates||[]).filter(i=>!known.has(i.id)),priorIncidents},history:[...known.values()].slice(-150)};
+ const mapOnly=(publicCurrent.quickMapCandidates||[]).filter(i=>!known.has(i.id));
+ return {snapshot:{...publicCurrent,quickMapCandidates:mapOnly.slice(0,50),quickMapCandidateCount:mapOnly.length,priorIncidents},history:[...known.values()].slice(-150)};
 }
 export async function fetchChpIncidents(fetcher=fetch,now=Date.now(),withDetails=false,allowFallback=false,{dispatchFirst=false,reconcileSources=false}={}){
  const retrievedAt=new Date(now).toISOString();

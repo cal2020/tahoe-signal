@@ -76,3 +76,15 @@ test('a map-only candidate is not a road alert, source agreement or verified reo
  assert.equal(prior.snapshot.priorIncidents.length,1);
  assert.equal(prior.snapshot.priorIncidents[0].quickMapPresence,'still-listed');
 });
+
+test('limiting the public map supplement does not hide a center coverage gap',async()=>{
+ const rows=Array.from({length:51},(_,i)=>({...b,id:'270101GG'+String(i+1).padStart(4,'0')}));
+ const {snapshot}=await read([...rows,a],{outage:false});
+ assert.equal(snapshot.quickMapCandidateCount,52);
+ assert.equal(snapshot.quickMapCandidates.length,50);
+ assert.ok(snapshot.quickMapCandidates.every(i=>i.center==='GGCC'));
+ assert.equal(snapshot.coverage.find(c=>c.center==='TKCC').quickMapOnlyCount,1);
+ assert.equal(snapshot.coverage.find(c=>c.center==='TKCC').status,'partial');
+ const p=page({now:at});await p.settle();p.run('renderChp('+JSON.stringify(snapshot)+')');
+ assert.match(p.elements.get('mountainIncidents').innerHTML,/Additional listings are not shown here/);
+});
