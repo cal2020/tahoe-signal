@@ -64,7 +64,9 @@ test('distinct NDOT table indexes: one field with a no-data sibling is measurabl
  for(const alternate of [{...missing,TableIndex:1},{...missing,TableIndex:undefined},{...missing,DataThere:'SENSOR AVAILABLE',DateTime:stamp,Value:23},{...missing,DataThere:'fault'}]){
   assert.equal(parseDirectRWIS([[first,alternate]],now).stations[0].fields.airF.status,'ambiguous');
  }
- const d=attachDirectRWIS(before,result),{compareDirectRWIS}=await import('../scripts/live-nevada-rwis-agreement.mjs');
+ // This fixture tests a unique usable sensor sibling, not a disagreement between distributors.
+ const matching=structuredClone(before);matching.groups[1].stations[0].airF=22.5;
+ const d=attachDirectRWIS(matching,result),{compareDirectRWIS}=await import('../scripts/live-nevada-rwis-agreement.mjs');
  assert.equal(compareDirectRWIS(sourceRows,sourceRows,d,now).matched,1);
  const p=page({now:at});await p.settle();assert.match(p.run('nvDirectRWISMarkup('+JSON.stringify(d.groups[1].directRWIS)+',false)'),/Air 22.5°F.*other sensor\(s\) report no data/);
 });
