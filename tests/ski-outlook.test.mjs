@@ -19,7 +19,8 @@ const report=(band,id,changes={})=>{
 // Controlled full-elevation fixtures use synthetic distinct cells and
 // increasing heights. Production catalog reuse is exercised separately.
 const feeds=({actualCells=false}={})=>Object.fromEntries(['base','mid','upper'].map((b,i)=>[b,{band:b,retrievedAt:iso(now),historyAvailable:true,reports:forecastPoints(b).map((s,j)=>({...report(b,s.id),...(actualCells?{}:{x:200+j*10+i,y:100,gridElevationFt:[6500,8202,9000][i]})}))}]));
-function browser(f,opts={}){const p=page({now:iso(now),...opts});p.run('wxState.data='+JSON.stringify(f.upper)+';wxState.failed=false;wxBands.base='+JSON.stringify(f.base)+';wxBands.mid='+JSON.stringify(f.mid));return p}
+// Replay already completed forecast reads, not the unrelated initial 503 startup fetch.
+function browser(f,opts={}){const p=page({now:iso(now),initialHidden:true,...opts});p.run('document.hidden=false;wxState.data='+JSON.stringify(f.upper)+';wxState.failed=false;wxBands.base='+JSON.stringify(f.base)+';wxBands.mid='+JSON.stringify(f.mid));return p}
 test('ski windows use the next seven Pacific dates, exact ski hours and DST-safe preceding night',()=>{
  const a=skiOutlookWindows(now);assert.equal(a.length,7);assert.equal(a[0].date,'2027-01-01');assert.equal(iso(a[0].dayStart),'2027-01-01T16:00:00.000Z');assert.equal(iso(a[0].dayEnd),'2027-01-02T00:00:00.000Z');
  assert.equal(iso(a[0].snowEnd),'2027-01-01T12:00:00.000Z');assert.equal(a[0].snowEnd-a[0].snowStart,24*h);
@@ -347,7 +348,7 @@ test('W01 malformed or different-window conflict cannot disqualify a current dat
  }
 });
 test('W01 current weather choices remain suppressed offline, while reconnecting, and until all three band reads settle',async()=>{
- const f=feeds(),p=browser(f);p.run("window.navigator={onLine:true};wxState.pending=null;wxState.busy=false;state.view='history';wxSkiSelectedDate='2027-01-04';wxSkiDatePinned=true");
+ const f=feeds(),p=browser(f);p.run("window.navigator={onLine:true};state.view='history';wxSkiSelectedDate='2027-01-04';wxSkiDatePinned=true");
  assert.equal(plain(p.run('wxSkiModel()')).ranked.length,42);
  p.run('window.navigator.onLine=false;wasOffline=true');
  let m=plain(p.run('wxSkiModel()'));assert.equal(m.ranked.length,0);assert.equal(m.primary,null);assert.ok(m.rows[0].bands[0].w);
@@ -358,7 +359,7 @@ test('W01 current weather choices remain suppressed offline, while reconnecting,
  p.run('window.releaseSkiBase()');await p.run('window.skiRefresh');assert.equal(p.run('wxState.busy'),false);assert.equal(plain(p.run('wxSkiModel()')).ranked.length,42);assert.equal(p.run('wxSkiSelectedDate'),'2027-01-04');
 });
 test('W01 pre-disconnect forecast read cannot become the new current evidence after a connection generation changes',async()=>{
- const f=feeds(),p=browser(f);p.run("window.navigator={onLine:true};wxState.pending=null;wxState.busy=false;state.view='history';window.oldSkiFeeds="+JSON.stringify(f)+";fetch=async url=>{if(url==='/api/storm-brief')return new Promise(resolve=>{window.releaseOldUpper=()=>resolve(Response.json(window.oldSkiFeeds.upper))});if(url==='/api/storm-base')return Response.json(window.oldSkiFeeds.base);if(url==='/api/storm-mid')return Response.json(window.oldSkiFeeds.mid);return new Response('',{status:503})};window.oldRead=loadStormBrief(true)");
+ const f=feeds(),p=browser(f);p.run("window.navigator={onLine:true};state.view='history';window.oldSkiFeeds="+JSON.stringify(f)+";fetch=async url=>{if(url==='/api/storm-brief')return new Promise(resolve=>{window.releaseOldUpper=()=>resolve(Response.json(window.oldSkiFeeds.upper))});if(url==='/api/storm-base')return Response.json(window.oldSkiFeeds.base);if(url==='/api/storm-mid')return Response.json(window.oldSkiFeeds.mid);return new Response('',{status:503})};window.oldRead=loadStormBrief(true)");
  await p.settle();p.run("networkGeneration++;wasOffline=true;window.navigator.onLine=false;window.releaseOldUpper()");await p.run('window.oldRead');
  p.run('window.navigator.onLine=true;wasOffline=false');assert.equal(p.run('wxState.failed'),true);assert.equal(plain(p.run('wxSkiModel()')).ranked.length,0);
 });
