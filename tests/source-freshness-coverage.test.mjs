@@ -112,3 +112,46 @@ test('Sources separates all 18 archived forecast checks and never promotes dupli
  assert.match(words,/Mid-mountain duplicate receipts · unknown/);
  assert.match(words,/Upper mountain current check unverified/);
 });
+
+test('Sources separates mobile CHP, dispatch XML and QuickMap listing receipts without asserting road clearance',async()=>{
+ const chp={retrievedAt:now,unavailable:true,partial:true,incidents:[],coverage:['TKCC','SACC','GGCC','STCC'].map(center=>({center,status:'unknown',count:0})),dispatchCheck:{state:'unavailable',checkedAt:now},quickMapCheck:{state:'complete',checkedAt:now,lastModified:now}};
+ const {app,show}=await sources({chp});
+ const words=show();
+ assert.match(words,/CHP traffic incidents 0\/4 dispatch centers current · 4 unknown/);
+ assert.match(words,/CHP dispatch XML Source unavailable · Checked Dec 28/);
+ assert.match(words,/Caltrans QuickMap incident listing Listing checked · Checked Dec 28.*Source updated Dec 28.*Listing only; road clearance not established.*Republishes CHP/);
+ assert.doesNotMatch(words,/4\/4 dispatch centers current|No incidents|All clear/);
+ assert.match(app.elements.get('sourceFreshness').innerHTML,/href="https:\/\/quickmap\.dot\.ca\.gov\/"[^>]*><strong>Caltrans QuickMap incident listing/);
+ app.run("state.chp.quickMapCheck.state='partial'");
+ assert.match(show(),/Caltrans QuickMap incident listing Incomplete listing/);
+ app.run("state.chp.quickMapCheck.state='complete';state.chp.quickMapCheck.checkedAt='2026-12-28T22:20:00Z'");
+ assert.match(show(),/Caltrans QuickMap incident listing Current listing unverified · Check time unknown/);
+ app.run("state.chp.quickMapCheck.checkedAt="+JSON.stringify(now));
+ app.clock.now+=16*60000;
+ assert.match(show(),/Caltrans QuickMap incident listing Current listing unverified/);
+});
+
+test('Sources excludes invalid numeric snow fields and impossible receipt chronology from current coverage',async()=>{
+ const {app,show}=await sources();
+ const earlier='2026-12-28T22:18:00Z';
+ const reports=[
+  {id:'kirkwood',issuedAt:now,observedAt:now,stations:[{name:'Upper',last24:3,measurementErrors:['last24']}]},
+  {id:'heavenly',issuedAt:now,observedAt:earlier,stations:[{name:'Upper',last24:0}]},
+  {id:'northstar',issuedAt:earlier,observedAt:now,stations:[{name:'Upper',last24:3,overnight:2,measurementErrors:['overnight']}]},
+  {id:'alpine',issuedAt:earlier,observedAt:now,stations:[{name:'Mid',last24:'Trace'}]},
+  {id:'palisades',issuedAt:earlier,observedAt:now,olderResponseAt:'2026-12-28T21:18:00Z',stations:[{name:'Upper',last24:4}]},
+  {id:'rose',issuedAt:earlier,observedAt:now,stations:[{name:'Base',last24:2,measurementErrors:['last24']}]}
+ ];
+ app.run('snowFocusFailed=false;snowSnapshot='+JSON.stringify({reports}));
+ const words=show();
+ assert.match(words,/Kirkwood · official snow report Invalid new-snow measurement · unverified/);
+ assert.match(words,/Heavenly · official snow report Source or check time unverified/);
+ assert.match(words,/Northstar · official snow report Recent official new-snow report received · Other new-snow values invalid/);
+ assert.match(words,/Alpine Meadows · official snow report Recent official new-snow report received/);
+ assert.match(words,/Palisades · Olympic Valley · official snow report Older report · current snow unverified/);
+ assert.match(words,/Mt. Rose · official snow report Invalid new-snow measurement · unverified/);
+ assert.equal(app.run('sourceSnowReceipts().filter(r=>r.current).length'),2);
+ app.run('snowFocusFailed=true');
+ assert.match(show(),/Northstar · official snow report Refresh failed · current values unverified/);
+ assert.equal(app.run('sourceSnowReceipts().filter(r=>r.current).length'),0);
+});

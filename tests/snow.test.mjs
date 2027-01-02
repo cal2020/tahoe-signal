@@ -5,7 +5,7 @@ test('Mt Rose XML distinguishes unknown snowfall from true zero and captures pub
 test('parking address alone does not count as current access-road information',async()=>{
  const {readFileSync}=await import('node:fs'),vm=await import('node:vm');
  const html=readFileSync('app.html','utf8'),f=html.split('\n').find(l=>l.startsWith('function categoryReport'));
- const c=vm.createContext({esc:String,dateTime:String,Date});vm.runInContext(f,c);
+ const c=vm.createContext({esc:String,dateTime:String,Date});vm.runInContext(html.slice(html.indexOf('function resortAccessRelevant('),html.indexOf('function categoryReport('))+'\n'+f,c);
  c.feed={latestAccess:{text:'Parking reservations at 175 Hwy 50. Lot is open.'}};
  assert.match(vm.runInContext("categoryReport(feed,'access')",c),/resort-road access is unknown/);
  c.feed={latestAccess:{text:'Parking is open. Chain controls required on Highway 50.'}};

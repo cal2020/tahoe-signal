@@ -187,6 +187,20 @@ test('background revalidation rejects an older, conflicting, reused or wrongly s
  }
 });
 
+test('a parking street address is not resort-road access; mixed road restrictions remain independently classified',async()=>{
+ const notice="Heavenly Conditions - 11:30 AM | PARKING UPDATE: California Base and Boulder parking lots are full. Parking is available at approved street locations, at 1 College Drive (CA), and at 175 Hwy 50 (Douglas County parking garage) with free shuttle service 'til 5 PM.";
+ assert.deepEqual(postCategories(notice),['parking']);
+ assert.deepEqual(postCategories('Parking lot closed at 175 Hwy 50'),['parking']);
+ assert.deepEqual(postCategories('Parking lot full. Northstar Drive remains closed.'),['parking','access']);
+ assert.deepEqual(postCategories('Parking lot full. Kirkwood Meadows Drive is closed.'),['parking','access']);
+ const DB=database(),env={DB},old=post('old-address',notice);
+ old.categories=['parking','access']; // preserve a legacy archived classification.
+ await recordResortData(env,result(lift(),[old]),cfg);
+ const h=(await resortStatus(env)).resorts.find(r=>r.id==='heavenly');
+ assert.equal(h.latestAccess,null);assert.equal(h.latestParking.text,notice);
+ assert.ok(h.posts.some(p=>p.text===notice),'retain the original report');
+});
+
 test('same issue contradictory legacy lift report retains baseline, exposes dispute, and queues no transition until a newer baseline',async()=>{
  const DB=database(),env={DB},base=Date.now()-180000,at=m=>new Date(base+m*1000).toISOString(),source='https://www.skiheavenly.com/the-mountain/mountain-conditions/terrain-and-lift-status.aspx';
  const sample=(issue,seen,status)=>({resorts:[{id:'heavenly',observedAt:at(seen),lift:{ok:true,issuedAt:at(issue),observedAt:at(seen),open:status==='Open'?1:0,total:1,holds:0,lifts:[{id:'1',name:'Chair',status,rawStatus:status}],check:{state:'report-read',checkedAt:at(seen)}},relay:{ok:false}}]});
