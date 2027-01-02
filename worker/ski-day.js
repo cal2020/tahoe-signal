@@ -1,4 +1,4 @@
-import {operationWatchStatus} from './operation-watch-status.js';
+import {operationWatchStatus,operationLimitedService} from './operation-watch-status.js';
 import {stakeImageReceipt,compareStakeImages} from './camera-receipt.js';
 import {kirkwoodRelayLiftConflicts} from './relay-lifts.js';
 import {hourlyRoadSigns,compareHourlyRoadSigns} from './road-evidence.js';
@@ -142,7 +142,7 @@ export function withOperatingAccess(feed,ops,now=Date.now()){
 // Preserve exactly what the sampled operator inventory establishes. An Open
 // record is not a skier's passage, a closed lift is not a closed terrain zone,
 // and repeated reads of one publication aren't separate operating samples.
-const fullNamedLift=l=>l&&l.id!=null&&l.status==='Open'&&!l.sourceConflict&&!/partial|limited|mid[- ]?station|foot passenger|pedestrian/i.test(l.rawStatus||'');
+const fullNamedLift=l=>l&&l.id!=null&&l.status==='Open'&&!l.sourceConflict&&!l.relayLiftConflict&&!l.facebookClosure&&!operationLimitedService(l);
 // Read a bounded archive range, projecting lift publications only. The
 // receipt is a sample, not an assertion about what happened between reads.
 const opportunityHoursCache=new WeakMap();

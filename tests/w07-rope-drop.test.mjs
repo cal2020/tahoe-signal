@@ -68,6 +68,10 @@ test('W07 unknown labels, source disputes, old receipts and partial service cann
   assert.equal(p.run('operationWatchStatus('+JSON.stringify(l)+')'),null);
  }
  const partial={id:'summit',name:'Synthetic Summit chair',status:'Open',rawStatus:'Open to Mid-Station Only'};
+ for(const rawStatus of ['Open to Mid-Station Only','Open to mid','Open · Foot passengers only','Open for pedestrians','Download-only','Scenic only','Sightseeing only','Partial service','Limited service','No skiing']){
+  const limited={...partial,rawStatus};assert.equal(operationLimitedService(limited),true,rawStatus);
+  assert.equal(p.run('operationWatchStatus('+JSON.stringify(limited)+')'),operationWatchStatus(limited));
+ }
  assert.equal(operationLimitedService(partial),true);
  assert.equal(operationWatchStatus(partial),'Open · limited service (full access unverified)');
  assert.equal(p.run('operationWatchStatus('+JSON.stringify(partial)+')'),operationWatchStatus(partial));
@@ -86,5 +90,9 @@ test('W07 unknown labels, source disputes, old receipts and partial service cann
  const area='heavenly',base='ca',map=p.run('accessMap("heavenly")'),rows=Object.keys(map.names).filter(id=>map.links.some(x=>x[2]===id)).map(id=>({id,name:map.names[id],status:'Closed'}));
  rows.find(l=>l.id==='2771').status='Open';rows.find(l=>l.id==='2771').rawStatus='Open to Mid-Station Only';
  const reports={heavenly:{id:area,lifts:rows,terrain:{trails:[]}}};
- assert.equal(p.run('planReachFrom("heavenly",'+JSON.stringify(reports)+',0).points("ca").has("lakeview")'),false);
+ for(const variant of [{rawStatus:'Open to Mid-Station Only'},{rawStatus:'Open · Foot passengers only'},{rawStatus:'Download-only'},{rawStatus:'Open',sourceConflict:true},{rawStatus:'Open',relayLiftConflict:{}}]){
+  Object.assign(rows.find(l=>l.id==='2771'),{sourceConflict:false,relayLiftConflict:null,...variant});
+  assert.equal(p.run('planReachFrom("heavenly",'+JSON.stringify(reports)+',0).points("ca").has("lakeview")'),false,JSON.stringify(variant));
+  assert.equal(p.run('accessFrom("heavenly","ca",'+JSON.stringify(reports)+').anyOpen'),false,JSON.stringify(variant));
+ }
 });

@@ -1,7 +1,7 @@
 // Keep named operational qualifications separate from open/closed counts.
 // Only exact publisher labels are watchable; arbitrary notes do not prove an opening.
 export function operationLimitedService(l){
- return l?.status==='Open'&&/mid.station only|partially open|open to mid|partial access|limited opening|limited access|partial opening/i.test(String(l.rawStatus||''));
+ return l?.status==='Open'&&/\b(?:partial(?:ly)?|limited|mid[\s_-]?station|open to mid|foot[\s_-]?passengers?|pedestrians?|download[\s_-]?only|scenic[\s_-]?only|sightseeing[\s_-]?only|no skiing)\b/i.test(String(l.rawStatus||''));
 }
 export function operationWatchStatus(l){
  if(!l||l.sourceConflict||l.relayLiftConflict||l.facebookClosure)return null;

@@ -5588,7 +5588,7 @@ function opportunityZone(area,zone,day,reports){
   const h=source&&history.lifts?.find(l=>l.id===String(id));
   const validOpen=h?.lastOpen&&Number.isFinite(Date.parse(h.lastOpen.issuedAt))&&Date.parse(h.lastOpen.issuedAt)<=Date.now()&&!skiClosure(owner,dayPlanDate(h.lastOpen.issuedAt));
   const raw=r?.lifts?.filter(l=>String(l.id)===String(id))||[],lift=raw.length===1?raw[0]:null;
-  const valid=day===dayPlanToday()&&!todaySkiClosure(owner)&&navigator.onLine!==false&&r&&!r.unavailable&&!liftOlder(r)&&!r.operationDispute?.lifts&&lift&&!lift.sourceConflict&&!(lift.status==='Open'&&/partial|limited|mid[- ]?station|foot passenger|pedestrian/i.test(lift.rawStatus||''));
+  const valid=day===dayPlanToday()&&!todaySkiClosure(owner)&&navigator.onLine!==false&&r&&!r.unavailable&&!liftOlder(r)&&!r.operationDispute?.lifts&&lift&&!lift.sourceConflict&&!operationLimitedService(lift);
   return {id,name:accessMap(area)?.names[id]||lift?.name||String(id),h,open:validOpen?h.lastOpen:null,current:valid?lift.status:null,raw:valid?lift.rawStatus:null,scheduled:valid&&lift.status==='Scheduled'?lift.openTime:null};
  });
  const opens=entries.map(e=>e.open).filter(Boolean).sort((a,b)=>Date.parse(b.issuedAt)-Date.parse(a.issuedAt));
@@ -6306,8 +6306,8 @@ function accessFrom(area,base,reports,level=typeof dayPlan==='undefined'?'any':d
  const sources=(area==='alpine'||area==='palisades')?[reports.palisades,reports.alpine]:[reports[area]],lifts=new Map(),trails=new Map();
  // Mid-station service counts as operating but cannot establish access to the top.
  for(const r of sources)for(const l of r?.lifts||[]){
-  const partial=operationLimitedService(l);
-  lifts.set(String(l.id),partial?{...l,status:'Unknown'}:l);
+  const uncertain=operationLimitedService(l)||l.sourceConflict||l.relayLiftConflict||l.facebookClosure;
+  lifts.set(String(l.id),uncertain?{...l,status:'Unknown'}:l);
  }
  for(const r of sources)for(const t of r?.terrain?.trails||[])trails.set(String(t.id),t);
  if(!lifts.size)return null;
@@ -6340,7 +6340,8 @@ function accessFrom(area,base,reports,level=typeof dayPlan==='undefined'?'any':d
   const cutoff=closes&&typeof dayPlanMinutes==='function'?dayPlanMinutes(closes):NaN;
   const expired=anyOpen&&kind==='yes'&&nowMinute>=cutoff;
   const risk=!expired&&anyOpen&&kind==='yes'&&depart+margin>=cutoff;
-  return {node,label,detail,kind:expired||risk?'oneway':dormant?'no':kind,route:steps(go),cause,why:describe(cause),idle:describe(idle),back:risk?'Possible missed return by '+closes+' including '+margin+' min. Verify transport with the resort.':expired?'Last scheduled return was '+closes:stuck.length?describe(stuck):tier?'':steps(back),missingCutoff,transferRisk:!!risk,backTier:expired?5:risk?3:back.tier,backCloses:tier||back.tier?'':closes||''};
+  const miss=risk&&selected&&tripBudget.transfer!==''&&depart+Number(tripBudget.transfer)>=cutoff;
+  return {node,label,detail,kind:expired||risk?'oneway':dormant?'no':kind,route:steps(go),cause,why:describe(cause),idle:describe(idle),back:miss?'Earliest entered transfer misses the listed '+closes+' return. Start back earlier or confirm alternate transport.':risk?'Possible missed return by '+closes+' including '+margin+' min. Verify transport with the resort.':expired?'Last scheduled return was '+closes:stuck.length?describe(stuck):tier?'':steps(back),missingCutoff,transferRisk:!!risk,transferMiss:!!miss,backTier:expired?5:risk?3:back.tier,backCloses:tier||back.tier?'':closes||''};
  });
  // Key lifts: with everything else running, losing this one lift alone cuts an area off or strands you there.
  for(const id of new Set(map.links.map(l=>l[2]).filter(l=>!Array.isArray(l)))){const without=l=>l[2]===id?5:0,out=accessSolve(map,base,without),cut=zones.filter(z=>out[z.node].tier).map(z=>z.label),strand=zones.filter(z=>!cut.includes(z.label)&&accessSolve(map,z.node,without)[base].tier).map(z=>z.label);if(cut.length||strand.length)key.set(id,{id,name:name(id),status:lifts.get(id)?.status||'Unknown',lift:lifts.get(id)||null,cut,strand})}
@@ -6363,7 +6364,7 @@ function accessHeadline(a){
 }
 const accessWords={yes:['Yes','op-open'],oneway:['One way','op-hold'],planned:['Planned','op-neutral'],risk:['Weather risk','op-hold'],unsure:['Not confirmed','op-neutral'],hold:['On hold','op-hold'],no:['No','op-closed']};
 function operationLimitedService(l){
- return l?.status==='Open'&&/mid.station only|partially open|open to mid|partial access|limited opening|limited access|partial opening/i.test(String(l.rawStatus||''));
+ return l?.status==='Open'&&/\b(?:partial(?:ly)?|limited|mid[\s_-]?station|open to mid|foot[\s_-]?passengers?|pedestrians?|download[\s_-]?only|scenic[\s_-]?only|sightseeing[\s_-]?only|no skiing)\b/i.test(String(l.rawStatus||''));
 }
 const accessBases=(v=>v&&typeof v==='object'&&!Array.isArray(v)?v:{})(load('liftBase',{}));
 let accessSeen=(v=>v&&typeof v==='object'&&!Array.isArray(v)?v:{})(load('liftAccessSeen',{}));
@@ -6800,7 +6801,7 @@ const planKept=new WeakMap(),planNone={},planKeep=(reports,key,make)=>{const kep
 const planSkill=()=>typeof dayPlan==='undefined'?'any':dayPlan.level;
 const planReach=(area,reports=null,upTo=2)=>planKeep(reports,'reach '+area+' '+planSkill()+' '+upTo,()=>planReachFrom(area,reports,upTo));
 function planReachFrom(area,reports,upTo){
- const map=accessMap(area),sources=!reports?[]:area==='alpine'||area==='palisades'?[reports.palisades,reports.alpine]:[reports[area]],status=new Map(sources.flatMap(r=>r?.lifts||[]).map(l=>[String(l.id),operationLimitedService(l)?'Unknown':l.status])),mappedTrails=new Map(sources.flatMap(r=>r?.terrain?.trails||[]).map(t=>[String(t.id),t]));
+ const map=accessMap(area),sources=!reports?[]:area==='alpine'||area==='palisades'?[reports.palisades,reports.alpine]:[reports[area]],status=new Map(sources.flatMap(r=>r?.lifts||[]).map(l=>[String(l.id),(operationLimitedService(l)||l.sourceConflict||l.relayLiftConflict||l.facebookClosure)?'Unknown':l.status])),mappedTrails=new Map(sources.flatMap(r=>r?.terrain?.trails||[]).map(t=>[String(t.id),t]));
  const link=id=>(map.connectors||[]).includes(id),before=!!reports&&![...status].some(([id,s])=>s==='Open'&&!link(id)),lift=(id,gone)=>id===gone?5:!reports?0:(t=>t<=upTo?0:t)(accessTiers[status.get(id)]??3),trail=ids=>reports?trailTier(ids,mappedTrails,planSkill()):0;
  const seen=new Map(),solve=(at,gone,listed)=>{const key=at+' '+gone+' '+listed;if(!seen.has(key))seen.set(key,accessSolve(map,at,l=>Array.isArray(l[2])?before&&!listed?0:trail(l[2]):lift(l[2],gone)));return seen.get(key)};
  const answer=(base,gone=null)=>{
