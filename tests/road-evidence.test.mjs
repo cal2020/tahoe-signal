@@ -1631,14 +1631,60 @@ test('fresh pavement worker guards honor durable Caltrans, IEM and MADIS pauses 
 });
 test('storage outage keeps in-memory refusals without claiming persistence',async()=>{
  const {createNVPublicCooldown}=await import('../worker/road-evidence.js');
- const db={prepare(){throw Error('DB unavailable')}},guard=createNVPublicCooldown(()=>now,1);let requests=0;
+ const db=database(),unreadable={prepare(){throw Error('DB unavailable')}},guard=createNVPublicCooldown(()=>now,1);let requests=0;
  const read=async url=>{if(new URL(url).pathname.startsWith('/List/GetData/')){requests++;throw Error('HTTP 403')}return {features:[]}};
  const first=await fetchNVEvidence(read,db,now,null,null,guard);
- const second=await fetchNVEvidence(read,db,now,null,null,guard);
+ const second=await fetchNVEvidence(read,unreadable,now,null,null,guard);
  assert.equal(requests,1);
- assert.equal(first.coverage.publicLists.pauseStorage,'unverified');
+ assert.equal(first.coverage.publicLists.pauseStorage,'available');
  assert.equal(second.coverage.publicLists.pauseStorage,'unverified');
  assert.equal(second.coverage.publicLists.accessBlocked.httpStatus,403);
+});
+
+test('unreadable or malformed durable Nevada pause defers every public list and sign without claiming a refusal',async()=>{
+ const {createNVPublicCooldown,fetchHourlyRoadSigns,hourlyRoadSigns}=await import('../worker/road-evidence.js');
+ const badDB=database(),stamp=new Date(now).toISOString();
+ // A correctly shaped timestamp but the wrong host does not prove permission to read.
+ badDB.sql.prepare("INSERT INTO evidence_cache(cache_key,payload,observed) VALUES(?,?,?)").run('source-pause:nevada-511-v1',JSON.stringify({httpStatus:403,checkedAt:stamp,retryAt:new Date(now+3600000).toISOString(),host:'other.invalid',name:'traffic',query:''}),stamp);
+ for(const db of [{prepare(){throw Error('DB unavailable')}},badDB]){
+  let publicCalls=0,independent=0;
+  const read=async url=>{if(['www.nvroads.com','prod-nv.ibi511.com'].includes(new URL(url).hostname)){publicCalls++;throw Error('must not read public lists')} independent++;return {features:[]}};
+  const guard=()=>createNVPublicCooldown(()=>now,1);
+  const result=await fetchNVEvidence(read,db,now,null,read,guard());
+  const signs=await fetchHourlyRoadSigns(read,()=>now,guard(),db);
+  assert.equal(publicCalls,0);assert.ok(independent>0);
+  assert.equal(result.coverage.publicLists.pauseStorage,'unverified');
+  assert.equal(result.coverage.publicLists.accessBlocked,null);
+  assert.equal(result.coverage.publicLists.requests,0);
+  assert.ok(result.coverage.publicLists.checks.every(c=>c.requests===0&&c.state==='provider-pause-unverified'));
+  assert.ok(result.groups.every(g=>g.publicListPauseUnverified===true&&!g.publicListAccess));
+  assert.ok(signs.every(g=>g.attempts===0&&g.pauseStateUnverified===true&&!g.accessBlocked));
+  assert.ok(hourlyRoadSigns(signs,stamp).every(g=>g.pauseStateUnverified===true&&!g.accessBlocked));
+ }
+});
+test('invalid IEM pause inhibits archive and mirror but not separate Caltrans and MADIS; next sweep recovers',async()=>{
+ const db=database(),stamp=new Date(now).toISOString();
+ db.sql.prepare("INSERT INTO evidence_cache(cache_key,payload,observed) VALUES(?,?,?)").run('source-pause:iem-rwis-v1',JSON.stringify({httpStatus:429,checkedAt:stamp,retryAt:new Date(now+1000).toISOString(),url:'https://mesonet.agron.iastate.edu/api/1/currents.json'}),stamp);
+ const counts={direct:0,iem:0,madis:0};
+ const json=async u=>{if(u.includes('mesonet')){counts.iem++;return {data:[]}}counts.direct++;throw Error('unavailable')};
+ const txt=async u=>{if(u.includes('madis-data')){counts.madis++;return madisHTML(madisRow())}if(u.includes('mesonet')){counts.iem++;return 'station,obtime,tmpf,tfs0,tfs0_text,tfs1,tfs1_text,tfs2,tfs2_text,tfs3,tfs3_text'}return json(u)};
+ const run=()=>fetchRoadPavement(json,txt,db,now,CA_PAVEMENT_ROSTER,createPavementSourceCooldown(()=>now));
+ const first=await run();
+ assert.ok(counts.direct>0);assert.ok(counts.madis>0);assert.equal(counts.iem,0);
+ assert.deepEqual(first.pauseStorage,{direct:'available',iem:'unverified',madis:'available'});
+ for(const group of [first.backup,first.currentMirror])assert.ok(group.checks.every(c=>c.state==='provider-pause-unverified'&&c.requested===false&&!c.httpStatus));
+ db.sql.prepare("DELETE FROM evidence_cache WHERE cache_key=?").run('source-pause:iem-rwis-v1');
+ const second=await run();assert.ok(counts.iem>0);assert.equal(second.pauseStorage.iem,'available');
+});
+test('browser defers independent IEM recovery when shared pause is unknown; explains the state without HTTP denial',async()=>{
+ const p=page();
+ p.run('window.sample={pauseStorage:{iem:"unverified"},retrievedAt:new Date().toISOString(),backup:{unavailable:true,rows:[],checks:[{state:"provider-pause-unverified",requested:false}]},currentMirror:{unavailable:true,rows:[]}};window.reads=0;window.tahoePublicCopy=false');
+ await p.run('recoverStationArchive(window.sample,()=>{window.reads++})');
+ await p.run('recoverCurrentMirror(window.sample,()=>{window.reads++})');
+ assert.equal(p.run('window.reads'),0);
+ assert.match(p.run('alternatePavementStatus(window.sample.backup)'),/pause state could not be verified/);
+ assert.match(p.run('nvPublicAccessText(null,true)'),/reads were deferred/);
+ assert.doesNotMatch(p.run('nvPublicAccessText(null,true)'),/HTTP/);
 });
 
 test('malformed Nevada incident inventory cannot certify a checked-empty route while valid neighboring incidents remain visible',async t=>{
