@@ -9979,8 +9979,11 @@ function recentCheckStatus(){
  const noticeCount=Number.isSafeInteger(state.latestClosureNoticeCount)&&state.latestClosureNoticeCount>0?state.latestClosureNoticeCount:0;
  const recorded=(count===null?'':count===0?(noticeCount?' · 0 road/resort status changes recorded':' · 0 changes recorded'):` · ${count} ${count===1?'change':'changes'} recorded`)+(noticeCount?' · '+noticeCount+' official local closure '+(noticeCount===1?'notice':'notices'):'');
  if(state.latestStatus!=='ok'||gaps.length||resortGaps.length||approachGap){
-  const names=gaps.map(id=>id.startsWith('nv:')?id.slice(3)+' NV':id.startsWith('return:')?'Valley '+info[id.slice(7)]?.label:resortLabel(id)+' CA');
-  if(approachGap)names.push('NV-88 Kirkwood approach');
+  // Two independent receipts cover the same Nevada SR-88 corridor. Keep the
+  // evidence separate below, but summarize its geography once here.
+  const approachListingGap=gaps.includes('nv:SR-88');
+  const names=gaps.filter(id=>id!=='nv:SR-88').map(id=>id.startsWith('nv:')?id.slice(3)+' NV':id.startsWith('return:')?'Valley '+info[id.slice(7)]?.label:resortLabel(id)+' CA');
+  if(approachListingGap||approachGap)names.push('NV-88 Kirkwood approach ('+[approachListingGap?'road listings':'',approachGap?'approach check':''].filter(Boolean).join(' and ')+')');
   for(const gap of resortGaps){const [id,kind]=gap.split(':');names.push(gap==='resort-sources'?'resort feeds':resortLabel('resort:'+id)+' '+kind+(kind==='operations'&&state.latestResortOperationsChecks?.[id]?.relay?' ('+resortRelayCheckLabel(state.latestResortOperationsChecks[id].relay)+')':''))}
   return 'Archive coverage incomplete · '+at+(names.length?' · Gaps on '+names.join(', '):'')+recorded+'. Changes may be missing';
  }
