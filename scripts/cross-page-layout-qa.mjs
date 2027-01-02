@@ -52,7 +52,8 @@ const nv={retrievedAt:now,groups:[{route:'SR-431',segments:[{id:'qa-431',segment
 const archiveEvent={id:'qa-history-only',road:'80',time:stamp,previous_time:older,old_status:'chains',new_status:'hold',old_report:'**For Eastbound Traffic:\nChains are required at Colfax',report:'**For Eastbound Traffic:\nTraffic is being held at Colfax',published:stamp,kind:'change',source:'https://roads.dot.ca.gov/?roadnumber=80'};
 const completed={started:new Date(Date.parse(now)-240000).toISOString(),finished:stamp,status:'partial'};
 const monitor={canManage:false,settings:{enabled:true,emailEnabled:true,roads:[],resorts:[],resortKinds:[]},email:{configured:true,countsAvailable:false,counts:{}},lastRun:{started:new Date(Date.parse(now)-60000).toISOString(),finished:null,status:'running'},lastCompletedRun:completed};
-const fixture={'/api/snow':snow,'/api/lift-terrain':lifts,'/api/storm-brief':report('upper'),'/api/storm-base':report('base'),'/api/storm-mid':report('mid'),'/api/roads':roads,'/api/chain-points':chains,'/api/lane-closures':laneReceipt,'/api/nevada-roads':nv,'/api/incidents':chp,'/api/monitor/status':monitor,'/api/monitor/latest':{latest:[archiveEvent],lastRun:{...completed,gaps:['nv:SR-431'],changes:1,comparisonComplete:false}}};
+const nvMonitorCheck={checkedAt:completed.started,accessBlocked:{httpStatus:403,checkedAt:older,retryAt:new Date(Date.parse(now)+180000).toISOString(),source:'restrictions'},pauseStorage:'available',requests:0,products:Object.fromEntries(['restrictions','incidents','weather','signs'].map(k=>[k,{checkedAt:stamp,checks:1,listed:0,failed:0,invalid:0,suppressed:1,pauseUnverified:0}])),groups:{'SR-431':{unavailable:false,listed:5,current:0,retained:2,retainedReported:2,missingStretches:1,latest:older}}};
+const fixture={'/api/snow':snow,'/api/lift-terrain':lifts,'/api/storm-brief':report('upper'),'/api/storm-base':report('base'),'/api/storm-mid':report('mid'),'/api/roads':roads,'/api/chain-points':chains,'/api/lane-closures':laneReceipt,'/api/nevada-roads':nv,'/api/incidents':chp,'/api/monitor/status':monitor,'/api/monitor/latest':{latest:[archiveEvent],lastRun:{...completed,gaps:['nv:SR-431'],gapSources:{'nv:SR-431':['Nevada 511 restrictions','Nevada 511 incidents']},nevada511Check:nvMonitorCheck,changes:1,comparisonComplete:false}}};
 const pages=['overview','weather','weather/forecast','weather/sequence','plan','roads','mountains','lifts','cameras','history','alerts','sources','blog','more','resort/heavenly','lifts/rose'];
 const browser=await chromium.launch({headless:true,...(process.env.CHROMIUM_EXECUTABLE_PATH?{executablePath:process.env.CHROMIUM_EXECUTABLE_PATH}:{}),args:['--disable-dev-shm-usage']});
 const results=[],failures=[],errors=[],requests={};
@@ -115,6 +116,21 @@ try{
      // isolated in the Worker response). Real read-only routes must succeed.
      try{await page.locator('#wxTable').getByText('Synthetic upper-mountain reporting stake · test only',{exact:true}).first().waitFor({state:'visible',timeout:7000})}
      catch{const table=await page.locator('#wxTable').innerText();console.error('FIXTURE SNOW',label,JSON.stringify({table:table.slice(0,1200),requests}));failures.push({case:label,error:'Synthetic snow report not rendered'})}
+    }
+    if(mode==='rich'&&['overview','weather'].includes(p)){
+     const panel=page.locator(p==='overview'?'#todayChanges':'#wxChanges');
+     const summary=panel.getByText('Which road reports are incomplete?',{exact:true});
+     await summary.waitFor({state:'visible',timeout:10000});
+     if(!await summary.locator('..').evaluate(e=>e.open))await summary.click();
+     const nvSource=panel.locator('summary').filter({hasText:'Nevada 511 background source checks'});
+     await nvSource.waitFor({state:'visible'});
+     if(!await nvSource.locator('..').evaluate(e=>e.open))await nvSource.click();
+     const source=await nvSource.locator('..').innerText();
+     assert.match(source,/HTTP 403.*Retry not before/s);
+     assert.match(source,/0 of 5 listed segments had current observations.*2 retained prior records/);
+     assert.match(source,/0 public list requests during this source check/);
+     await measure(p+'-nevada-background-expanded');
+     tracked.add('nevada-background-source-diagnostics');
     }
     if(p==='weather/forecast'){
      const area=page.locator('#wxReportArea'),layout=page.locator('#wxReportLayout');
@@ -318,5 +334,5 @@ try{
 assert.equal(errors.length,0,JSON.stringify(errors));
 assert.equal(failures.length,0,JSON.stringify(failures));
 assert.ok(results.length>=60,'Expected multi-page and multi-viewport coverage');
-for(const check of ['historical-filter-and-layout','road-candidate-and-nevada-disclosure','directional-road-evidence','history-clock-and-partial-receipt','alert-status-read-only','offline-reconnect-road-and-window-gate','offline-overview-road-map-and-modal'])assert.ok(tracked.has(check),check);
+for(const check of ['historical-filter-and-layout','nevada-background-source-diagnostics','road-candidate-and-nevada-disclosure','directional-road-evidence','history-clock-and-partial-receipt','alert-status-read-only','offline-reconnect-road-and-window-gate','offline-overview-road-map-and-modal'])assert.ok(tracked.has(check),check);
 console.log('PASS',results.length,'real Chromium viewport checks; isolated synthetic/unknown inputs only');

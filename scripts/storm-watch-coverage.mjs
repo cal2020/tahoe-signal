@@ -1,6 +1,7 @@
 import {PUBLIC_ORIGIN} from './live-site-origin.mjs';
 import {pathToFileURL} from 'node:url';
 import {hourlyRoadSigns} from '../worker/road-evidence.js';
+import {qualifyNevadaMonitorReceipt} from '../worker/nevada-monitor-receipt.js';
 import {currentSweepSnowAlerts,forecastPoints} from '../worker/forecast-history.js';
 
 const ORIGIN=PUBLIC_ORIGIN;
@@ -195,7 +196,7 @@ export function stormWatchReceiptCoverage(body,now=Date.now()){
  return {status:full?'receipt-coverage-verified':'receipt-coverage-incomplete',
   scope:'Stored source coverage only; independent observations, forecast accuracy, road passage and site UI still require separate verification.',
   retrievedAt:date(body?.retrievedAt),hourlyAt:date(h?.checkedAt),previousHour:previousHour?date(h.comparison.previousSlot):null,
-  roads:{comparison:roadComparison?'compared':'unverified',finishedAt:date(r?.finished),gaps:ROADS.filter(id=>gaps.includes(id)),gapSources,gapDiagnostics,legacyResortFailures:resortGaps.length,unknownRoadGapCount:new Set(gaps.filter(id=>!ROADS.includes(id))).size},
+  roads:{comparison:roadComparison?'compared':'unverified',finishedAt:date(r?.finished),gaps:ROADS.filter(id=>gaps.includes(id)),gapSources,gapDiagnostics,nevada511Check:qualifyNevadaMonitorReceipt(r?.nevada511Check,r?.finished),legacyResortFailures:resortGaps.length,unknownRoadGapCount:new Set(gaps.filter(id=>!ROADS.includes(id))).size},
   hourlyRoads:{comparison:hourlyRoadComparison?'compared':'unverified',from:date(rh?.from),through:date(rh?.through),changes:roadWindow?rh.changes:null,pollContinuity:rh?.pollContinuity==='verified'?'verified':'unverified',compared:hourlyRoads.filter(v=>v.state==='compared').length,rows:hourlyRoads,outboundChp,checkpointComparison},
   counts:{snow:areas.filter(a=>a.snow.state==='reported').length,lifts:areas.filter(a=>a.lift.state==='reported').length,terrain:areas.filter(a=>a.terrain==='reported').length,compared:areas.filter(a=>a.comparison==='compared').length,forecasts:forecasts.filter(a=>a.state==='ok').length,discussions:discussions.filter(d=>d.state==='reported').length},
   snowAlertTargets:forecasts.filter(a=>a.snowAlertState==='published-alert').length,
