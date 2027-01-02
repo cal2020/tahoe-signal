@@ -1,0 +1,157 @@
+{
+  "current": {
+    "geometry": null,
+    "properties": {
+      "id": "urn:oid:2.49.0.1.840.0.ac2e8d8217ddf5f80a741bb6c77201f97227fb62.002.2",
+      "sender": "w-nws.webmaster@noaa.gov",
+      "sent": "2027-01-02T00:00:00-08:00",
+      "onset": "2027-01-02T22:00:00-08:00",
+      "ends": "2027-01-03T22:00:00-08:00",
+      "expires": "2027-01-02T16:45:00-08:00",
+      "event": "Winter Storm Watch",
+      "areaDesc": "Lassen Volcanic National Park; Sierra Nevada of Tehama-Butte-Plumas Counties Above 3000 ft; Sierra Nevada of Sierra-Nevada-Placer Counties Above 5000 ft Including Interstate 80; Sierra Nevada of El Dorado-Amador-Northern Alpine Counties Above 5000 ft Including Highway 50; Sierra Nevada of Calaveras-Tuolumne-Southern Alpine Counties Above 5000 ft",
+      "affectedZones": [
+        "https://api.weather.gov/zones/forecast/CAZ128",
+        "https://api.weather.gov/zones/forecast/CAZ130",
+        "https://api.weather.gov/zones/forecast/CAZ133",
+        "https://api.weather.gov/zones/forecast/CAZ136",
+        "https://api.weather.gov/zones/forecast/CAZ139"
+      ],
+      "messageType": "Update",
+      "status": "Actual",
+      "parameters": {
+        "AWIPSidentifier": [
+          "WSWSTO"
+        ],
+        "WMOidentifier": [
+          "WWUS46 KSTO 020800"
+        ],
+        "NWSheadline": [
+          "WINTER STORM WARNING IS CANCELLED... ...WINTER STORM WATCH REMAINS IN EFFECT FROM SATURDAY EVENING THROUGH SUNDAY EVENING"
+        ],
+        "BLOCKCHANNEL": [
+          "EAS",
+          "NWEM",
+          "CMAS"
+        ],
+        "EAS-ORG": [
+          "WXR"
+        ],
+        "VTEC": [
+          "/O.CON.KSTO.WS.A.0010.270103T0600Z-270104T0600Z/"
+        ],
+        "eventEndingTime": [
+          "2027-01-03T22:00:00-08:00"
+        ]
+      },
+      "description": "* WHAT...Heavy snow possible. Total snow accumulations between 1 and\n2 feet above 4000 feet, 6 to 12 inches above 3500 feet, and nearly\n3 feet at the highest peaks. Winds could gust as high as 60 mph.\n\n* WHERE...Lassen Volcanic National Park and Sierra above 3000 ft.\n\n* WHEN...From Saturday evening through Sunday evening.\n\n* IMPACTS...Travel could be very difficult. Strong winds could cause\nextensive damage to trees and power lines and may cause significant\nreductions to visibility.\n\n* ADDITIONAL DETAILS...Snow levels 3000 to 3500 feet Saturday night\ninto Sunday morning, rising to 4000-5000 feet Sunday afternoon.\nMinor accumulations down to 3000 feet are possible. Snowfall rates\nup to 1-2+ inches per hour at times.",
+      "references": [
+        {
+          "@id": "https://api.weather.gov/alerts/urn:oid:2.49.0.1.840.0.6f51c5d4eded37c5f1bd09d7474015176a7130ad.003.1",
+          "identifier": "urn:oid:2.49.0.1.840.0.6f51c5d4eded37c5f1bd09d7474015176a7130ad.003.1",
+          "sender": "w-nws.webmaster@noaa.gov",
+          "sent": "2027-01-01T12:08:00-08:00"
+        },
+        {
+          "@id": "https://api.weather.gov/alerts/urn:oid:2.49.0.1.840.0.6f51c5d4eded37c5f1bd09d7474015176a7130ad.004.1",
+          "identifier": "urn:oid:2.49.0.1.840.0.6f51c5d4eded37c5f1bd09d7474015176a7130ad.004.1",
+          "sender": "w-nws.webmaster@noaa.gov",
+          "sent": "2027-01-01T12:08:00-08:00"
+        }
+      ]
+    }
+  },
+  "other": {
+    "geometry": null,
+    "properties": {
+      "id": "urn:oid:2.49.0.1.840.0.6f51c5d4eded37c5f1bd09d7474015176a7130ad.003.1",
+      "sender": "w-nws.webmaster@noaa.gov",
+      "sent": "2027-01-01T12:08:00-08:00",
+      "onset": "2027-01-02T22:00:00-08:00",
+      "ends": "2027-01-03T22:00:00-08:00",
+      "expires": "2027-01-02T16:30:00-08:00",
+      "event": "Winter Storm Watch",
+      "areaDesc": "Lassen Volcanic National Park; Sierra Nevada of Tehama-Butte-Plumas Counties Above 3000 ft",
+      "affectedZones": [
+        "https://api.weather.gov/zones/forecast/CAZ128",
+        "https://api.weather.gov/zones/forecast/CAZ130"
+      ],
+      "messageType": "Alert",
+      "status": "Actual",
+      "parameters": {
+        "AWIPSidentifier": [
+          "WSWSTO"
+        ],
+        "WMOidentifier": [
+          "WWUS46 KSTO 012008"
+        ],
+        "NWSheadline": [
+          "WINTER STORM WATCH IN EFFECT FROM SATURDAY EVENING THROUGH SUNDAY EVENING... ...WINTER STORM WARNING REMAINS IN EFFECT UNTIL 4 AM PST SATURDAY"
+        ],
+        "BLOCKCHANNEL": [
+          "EAS",
+          "NWEM",
+          "CMAS"
+        ],
+        "EAS-ORG": [
+          "WXR"
+        ],
+        "VTEC": [
+          "/O.EXA.KSTO.WS.A.0010.270103T0600Z-270104T0600Z/"
+        ],
+        "eventEndingTime": [
+          "2027-01-03T22:00:00-08:00"
+        ]
+      },
+      "description": "* WHAT...For the Winter Storm Warning, heavy snow. Additional snow\naccumulations up to 8 inches. For the Winter Storm Watch, heavy\nsnow possible. Total snow accumulations between 1 to 2 feet, with\nlocally up to 3 feet at higher peaks. Winds could gust as high as\n60 mph.\n\n* WHERE...Lassen Volcanic NP and Sierra (Tehama-Plumas) Above 3000\nft.\n\n* WHEN...For the Winter Storm Warning, until 4 AM PST Saturday. For\nthe Winter Storm Watch, from Saturday evening through Sunday\nevening.\n\n* IMPACTS...Travel could be very difficult to impossible late\nSaturday into Sunday. Gusty winds combined with falling snow may\ncause significant reductions to visibility.\n\n* ADDITIONAL DETAILS...Additional mountain snow is expected through\nSaturday morning. Travel is highly discouraged during this time.\nAnother system will approach the area late Saturday night, bringing\nadditional periods of heavy mountain snow. Snow levels 3000 to 3500\nfeet Saturday night into Sunday morning, rising to 4000-5000 feet\nlate Sunday. Minor accumulations down to 3000 feet are possible.",
+      "references": []
+    }
+  },
+  "matched": {
+    "geometry": null,
+    "properties": {
+      "id": "urn:oid:2.49.0.1.840.0.6f51c5d4eded37c5f1bd09d7474015176a7130ad.004.1",
+      "sender": "w-nws.webmaster@noaa.gov",
+      "sent": "2027-01-01T12:08:00-08:00",
+      "onset": "2027-01-02T22:00:00-08:00",
+      "ends": "2027-01-03T22:00:00-08:00",
+      "expires": "2027-01-02T16:30:00-08:00",
+      "event": "Winter Storm Watch",
+      "areaDesc": "Sierra Nevada of Sierra-Nevada-Placer Counties Above 5000 ft Including Interstate 80; Sierra Nevada of El Dorado-Amador-Northern Alpine Counties Above 5000 ft Including Highway 50; Sierra Nevada of Calaveras-Tuolumne-Southern Alpine Counties Above 5000 ft",
+      "affectedZones": [
+        "https://api.weather.gov/zones/forecast/CAZ133",
+        "https://api.weather.gov/zones/forecast/CAZ136",
+        "https://api.weather.gov/zones/forecast/CAZ139"
+      ],
+      "messageType": "Alert",
+      "status": "Actual",
+      "parameters": {
+        "AWIPSidentifier": [
+          "WSWSTO"
+        ],
+        "WMOidentifier": [
+          "WWUS46 KSTO 012008"
+        ],
+        "NWSheadline": [
+          "WINTER STORM WATCH IN EFFECT FROM SATURDAY EVENING THROUGH SUNDAY EVENING... ...WINTER STORM WARNING REMAINS IN EFFECT UNTIL 4 AM PST SATURDAY"
+        ],
+        "BLOCKCHANNEL": [
+          "EAS",
+          "NWEM",
+          "CMAS"
+        ],
+        "EAS-ORG": [
+          "WXR"
+        ],
+        "VTEC": [
+          "/O.EXA.KSTO.WS.A.0010.270103T0600Z-270104T0600Z/"
+        ],
+        "eventEndingTime": [
+          "2027-01-03T22:00:00-08:00"
+        ]
+      },
+      "description": "* WHAT...For the Winter Storm Warning, heavy snow. Additional snow\naccumulations up to 6 inches. For the Winter Storm Watch, heavy\nsnow possible. Total snow accumulations between 1 to 2 feet, with\nlocally higher amounts up to 3 feet at higher peaks. Winds could\ngust as high as 60 mph.\n\n* WHERE...Northern Sierra above 5000 feet.\n\n* WHEN...For the Winter Storm Warning, until 4 AM PST Saturday. For\nthe Winter Storm Watch, from Saturday evening through Sunday\nevening.\n\n* IMPACTS...Travel could be very difficult to impossible late\nSaturday into Sunday. Gusty winds combined with falling snow may\ncause significant reductions to visibility.\n\n* ADDITIONAL DETAILS...Additional mountain snow is expected through\nSaturday morning. Travel is highly discouraged during this time.\nAnother system will approach the area late Saturday night, bringing\nadditional periods of heavy mountain snow. Snow levels 3000 to 3500\nfeet Saturday night into Sunday morning, rising to 4000-5000 feet\nlate Sunday. Minor accumulations down to 3000 feet are possible.",
+      "references": []
+    }
+  }
+}

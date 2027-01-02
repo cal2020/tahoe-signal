@@ -27,7 +27,9 @@ const report=band=>({retrievedAt:now,band,reports:ids.map((id,i)=>{
  const x=36+i,y=79+i,gridElevationFt=band==='base'?6900+i*80:band==='mid'?8000+i*80:9193+i*80;
  const source='https://api.weather.gov/gridpoints/REV/'+x+','+y;
  const props={elevation:{unitCode:'wmoUnit:m',value:gridElevationFt*0.3048},updateTime:issue,snowfallAmount:{uom:'wmoUnit:in',values:Array.from({length:32},(_,n)=>({validTime:new Date(Date.parse(start)+21600000*n).toISOString()+'/PT6H',value:2+i/2}))}};
- return {id,band,office:'REV',x,y,gridElevationFt,source,issuedAt:issue,event,events:[{event}],...stormWindows(props,event,Date.parse(now))};
+ const lat=38.665,lon=-120.068,zone='https://api.weather.gov/zones/forecast/CAZ136';
+ const expansion=id==='kirkwood'?{lat,lon,zoneExpansionCheck:{state:'matched-zone-expansion',zone,pointSource:'https://api.weather.gov/points/'+lat+','+lon,checkedAt:now},zoneExpansionOutlook:{id:event.id,event:event.event,source:'https://api.weather.gov/alerts/urn:oid:5.6.7.0',currentSource:event.source,currentSent:event.sent,zone,action:'EXA',sent:'2026-12-30T10:00:00Z',start,end,preOnset:true,capturedAt:now,scope:'named-event-clause',area:'Synthetic Sierra weather zone · test only',what:'Synthetic earlier regional snow outlook with an explicitly stated regional elevation range · test only.'}}:{};
+ return {id,band,office:'REV',x,y,gridElevationFt,source,issuedAt:issue,event,events:[{event}],...stormWindows(props,event,Date.parse(now)),...expansion};
 })});
 const snow={retrievedAt:now,reports:ids.map((id,i)=>id==='alpine'?{id,unavailable:true,stations:[]}:{id,issuedAt:id==='heavenly'?'2026-12-31T14:44:00Z':now,observedAt:now,source:'https://example.invalid/synthetic-snow-report',stations:[{name:'Synthetic upper-mountain reporting stake · test only',elevationFt:8000+i*100,overnight:i*2,last24:i*3,last48:i*4,storm:i*5,base:44+i,summit:60+i}]})};
 const lifts={retrievedAt:now,reports:ids.map((id,i)=>({id,source:'https://example.invalid/synthetic-operations',issuedAt:now,observedAt:now,hours:'9 AM - 4 PM',lifts:[{name:'Synthetic summit chairlift',status:'Hold',rawStatus:'Wind hold'},{name:'Synthetic base chairlift',status:'Scheduled'}],terrain:{open:0,total:14+i}}))};
@@ -140,6 +142,14 @@ try{
      if(mode==='rich'){
       try{await page.locator('.wx-scorecard').getByText('9,193 ft forecast elevation',{exact:true}).waitFor({state:'visible',timeout:7000})}
       catch{console.error('FIXTURE GRID',label,(await page.locator('.wx-scorecard').innerText()).slice(0,1200),JSON.stringify(requests));failures.push({case:label,error:'Synthetic NWS grid not rendered'})}
+     }
+     if(mode==='rich'){
+      const expansion=page.locator('.wx-original-warning').filter({hasText:'Kirkwood'});
+      await expansion.locator('summary').waitFor({state:'visible'});await expansion.locator('summary').click();
+      assert.match(await expansion.innerText(),/Earlier area-expansion outlook/);
+      assert.match(await expansion.innerText(),/not the event’s original NEW bulletin/);
+      assert.equal(await expansion.getByRole('link',{name:'Official NWS area-expansion bulletin'}).count(),1);
+      await measure('forecast-area-expansion-expanded');tracked.add('forecast-area-expansion');
      }
      await measure('forecast-cards');
      const archived=page.locator('details.wx-shared-disclosure').filter({hasText:'Historical NOAA forecasts'});

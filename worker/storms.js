@@ -138,6 +138,59 @@ export function currentSnowNotice(p,event){
  if(what){const labels=[...what.matchAll(/\bFor the ((?:Winter Storm|Winter Weather|Blizzard|Snow Squall|Heavy Snow|Lake Effect Snow|Ice Storm|Freezing Rain|High Wind) (?:Warning|Advisory|Watch)),\s*/gi)];if(labels.length){const exact=labels.map((x,i)=>({x,i})).filter(({x})=>x[1].toLowerCase()===event.toLowerCase());if(exact.length!==1)what=null;else{const {x,i}=exact[0];what=what.slice(x.index+x[0].length,labels[i+1]?.index??what.length).trim()||null}}}
  return what||changes||impacts?{what,changes,impacts}:null;
 }
+// Follow only explicit CAP references for earlier coverage of the very same
+// forecast zone. EXA/EXB expands an event into an area; it is not its NEW
+// bulletin or a quantitative point-grid forecast.
+const expansionZone=/^https:\/\/api\.weather\.gov\/zones\/forecast\/[A-Z]{2}Z\d{3}$/;
+const expansionId=/^urn:oid:[\w.-]+$/;
+function expansionVtec(p,event){
+ const stamp=s=>{const d=new Date(s).toISOString();return d.slice(2,10).replaceAll('-','')+'T'+d.slice(11,16).replace(':','')+'Z';};
+ if(!event.startVerified||!Number.isFinite(Date.parse(event.start))||!Number.isFinite(Date.parse(event.end)))return null;
+ const prefix='/O.',suffix='.'+event.id+'.'+stamp(event.start)+'-'+stamp(event.end)+'/';
+ const values=p?.parameters?.VTEC;
+ const matches=Array.isArray(values)?values.filter(v=>typeof v==='string'&&v.startsWith(prefix)&&v.endsWith(suffix)&&/^[A-Z]{3}$/.test(v.slice(3,6))):[];
+ return matches.length===1?matches[0].slice(3,6):null;
+}
+function expansionReferences(feature,event){
+ const p=feature?.properties,refs=p?.references;
+ if(feature?.geometry!==null||p?.status!=='Actual'||p.messageType!=='Update'||p.event!==event.event||p.sender!=='w-nws.webmaster@noaa.gov'||!expansionVtec(p,event)||stormAlertSource(p,null)!==event.source||stormDate(p.sent)!==event.sent||stormDate(p.onset)!==event.start||stormDate(p.ends)!==event.end||!Array.isArray(refs)||!refs.length||refs.length>8)return null;
+ if(refs.some(r=>!expansionId.test(r?.identifier||'')||r['@id']!=='https://api.weather.gov/alerts/'+r.identifier||r.sender!==p.sender||!stormDate(r.sent)||Date.parse(r.sent)>=Date.parse(event.sent)))return null;
+ const unique=new Map(refs.map(r=>[r['@id'],r]));
+ if(unique.size!==refs.length)return null;
+ return [...unique.values()].filter(r=>Date.parse(r.sent)<=Date.parse(event.start));
+}
+export async function zoneExpansionEvidence(feature,event,zone,read,now){
+ const refs=expansionReferences(feature,event);
+ if(!refs?.length||!expansionZone.test(zone)||!Array.isArray(feature.properties.affectedZones)||!feature.properties.affectedZones.includes(zone))return {state:'no-qualified-reference'};
+ const candidates=[];
+ for(const ref of refs){
+  const source=ref['@id'];let raw;
+  try{raw=await read(source)}catch(error){return {state:'reference-unavailable',source,...sourceTransportFailure(error)}}
+  const p=raw?.properties;
+  if(!p||stormAlertSource(p,null)!==source||p.sender!==ref.sender||stormDate(p.sent)!==stormDate(ref.sent)||p.status!=='Actual'||raw.geometry!==null||!Array.isArray(p.affectedZones)||!p.affectedZones.every(z=>expansionZone.test(z)))return {state:'reference-unverified',source};
+  if(!p.affectedZones.includes(zone))continue;
+  if(p.event!==event.event)continue;
+  const action=expansionVtec(p,event),o=originalWarningOutlook(p,event.event);
+  if(!['EXA','EXB'].includes(action)||!o?.preOnset||o.sent!==stormDate(ref.sent)||o.start!==event.start||o.end!==event.end)continue;
+  candidates.push({...o,id:event.id,action,zone,currentSource:event.source,currentSent:event.sent,capturedAt:stormISO(now)});
+ }
+ if(candidates.length!==1)return {state:candidates.length?'conflicting-expansion-references':'no-matching-expansion'};
+ return {state:'matched-zone-expansion',outlook:candidates[0],references:refs.length};
+}
+function expansionReader(fetchJSON){
+ const reads=new Map();let pending=Promise.resolve(),blocked=false;
+ return url=>{
+  if(!reads.has(url)){
+   if(reads.size>=12)return Promise.reject(Error('Historical CAP request budget exhausted'));
+   const task=pending.then(async()=>{
+    if(blocked)throw Error('Historical CAP access paused');
+    try{return await fetchJSON(url)}catch(error){if([401,403,429,451].includes(sourceTransportFailure(error).httpStatus))blocked=true;throw error}
+   });
+   reads.set(url,task);pending=task.catch(()=>{});
+  }
+  return reads.get(url);
+ };
+}
 function originalWarningIdentity(p,historySource){
  return JSON.stringify([stormAlertSource(p,historySource),stormDate(p.sent),stormDate(p.onset),stormDate(p.ends),p.status||null,p.messageType||null,p.areaDesc||null,p.description||null]);
 }
@@ -166,7 +219,7 @@ function unresolvedZoneSnow(history,zone,now){
  }
  return unresolved;
 }
-async function stormAlerts(s,fetchJSON,now,fetchText=null,lookupOriginal=null,lookupZone=null){
+async function stormAlerts(s,fetchJSON,now,fetchText=null,lookupOriginal=null,lookupZone=null,readExpansion=null){
  const point=s.lat+','+s.lon;
  const alertsSource='https://api.weather.gov/alerts/active?point='+point;
  const warningCheck={reasons:[]};let activeAccessRefused=false;
@@ -370,6 +423,25 @@ async function stormAlerts(s,fetchJSON,now,fetchText=null,lookupOriginal=null,lo
    }
   }catch{} // unavailable history is not zero snowfall or warning clearance
  }
+ // An area expansion is a distinct earlier regional outlook, never a
+ // replacement for the original NEW forecast or a missing grid archive.
+ const e=result.event;
+ if(readExpansion&&e?.currentVerified&&!e.currentConflict&&!e.originalConflict&&!e.originalEnd&&!e.originalOutlook&&!result.originalRegionalOutlook&&!activeAccessRefused){
+  const current=features.filter(f=>stormAlertSource(f?.properties,null)===e.source&&stormDate(f.properties.sent)===e.sent);
+  if(current.length===1&&expansionReferences(current[0],e)?.length){
+   try{
+    let mapping=result.pointZoneMapping;
+    if(!mapping&&lookupZone)mapping=await lookupZone(s);
+    if(!mapping){const source='https://api.weather.gov/points/'+point,v=verifiedPointZone(await fetchJSON(source),s);mapping={zone:v.zone,source,checkedAt:stormISO(now),cached:false};}
+    if(mapping.cached||mapping.source!=='https://api.weather.gov/points/'+point||mapping.checkedAt!==stormISO(now)||!expansionZone.test(mapping.zone))result.zoneExpansionCheck={state:'point-zone-unverified'};
+    else{
+     const {outlook,...receipt}=await zoneExpansionEvidence(current[0],e,mapping.zone,readExpansion,now);
+     result.zoneExpansionCheck={...receipt,pointSource:mapping.source,zone:mapping.zone,checkedAt:mapping.checkedAt};
+     if(outlook)result.zoneExpansionOutlook=outlook;
+    }
+   }catch{result.zoneExpansionCheck={state:'point-zone-unverified'};}
+  }
+ }
  return result;
 }
 
@@ -472,7 +544,7 @@ function stormCondition(metric,scale,now){
 }
 
 export async function fetchStormBrief(fetchJSON,now=Date.now(),locations=SNOW_FORECAST_GRIDS,includeDiscussions=true,fetchText=null,lookupOriginal=null,lookupZone=null){
- const grids=new Map(),bulletins=new Map();
+ const grids=new Map(),bulletins=new Map(),readExpansion=expansionReader(fetchJSON);
  const readBulletin=fetchText?url=>{if(!bulletins.has(url))bulletins.set(url,Promise.resolve().then(()=>fetchText(url)));return bulletins.get(url)}:null;
  const [reports,discussions]=await Promise.all([
   Promise.all(locations.map(async s=>{
@@ -480,7 +552,7 @@ export async function fetchStormBrief(fetchJSON,now=Date.now(),locations=SNOW_FO
    const pointSource='https://forecast.weather.gov/MapClick.php?lat='+s.lat+'&lon='+s.lon;
    const [rawFeature,alerts,pointFeature]=await Promise.all([
     Promise.resolve().then(()=>fetchJSON(source)).catch(()=>null),
-    stormAlerts(s,fetchJSON,now,readBulletin,lookupOriginal,lookupZone),
+    stormAlerts(s,fetchJSON,now,readBulletin,lookupOriginal,lookupZone,readExpansion),
     Promise.resolve().then(()=>fetchJSON(source+'/forecast')).catch(()=>null)
    ]);
    const raw=rawFeature?.properties,point=pointFeature?.properties;
