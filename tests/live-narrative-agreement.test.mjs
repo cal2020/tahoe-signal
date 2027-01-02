@@ -183,3 +183,11 @@ test('bounded exact-URL revalidation retains stale initial evidence and only use
  const wrong=structuredClone(fresh);wrong.properties.gridX=11;
  const wrongResult=await run(mk(oldIssue,oldGen),wrong);assert.equal(wrongResult.r.revalidation.state,'no-qualified-advance');assert.equal(wrongResult.result.liveMatched,0);
 });
+
+test('independent live comparison distinguishes individual source read, check completion and sweep completion',()=>{
+ const gen='2027-01-01T10:34:51Z',sourceReadAt='2027-01-01T10:34:52Z',checkedAt='2027-01-01T10:34:55Z';
+ const live={...report,unavailable:false,partialForecast:undefined,forecastRead:'direct',issuedAt:issue,generatedAt:gen,sourceReadAt,checkedAt,gridElevationFt:8802,periods:[first,period]};
+ const exact={properties:{...raw.properties,generatedAt:gen}};
+ assert.equal(compareNarrative('kirkwood',live,exact,clock).state,'live-source-matched');
+ for(const patch of [{sourceReadAt:'2027-01-01T10:34:50Z'},{checkedAt:'2027-01-01T10:34:49Z'},{checkedAt:'2027-01-01T10:35:01Z'},{sourceReadAt:'2027-01-01T10:31:00Z'}])assert.equal(compareNarrative('kirkwood',{...live,...patch},exact,clock).state,'matching-source-not-current');
+});

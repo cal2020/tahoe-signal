@@ -3564,13 +3564,13 @@ function pointForecastSources(r){
  const expected='https://api.weather.gov/gridpoints/'+r.office+'/'+r.x+','+r.y+'/forecast';
  const exactRead=r.forecastReadSource===expected+'?units=us'?r.forecastReadSource:expected;
  return (r.source?'<a class="textlink" href="'+esc(r.source)+'" target="_blank" rel="noopener">Official point forecast</a>':'')+
- (r.forecastSource===expected&&/^[A-Z]{3}$/.test(r.office)&&Number.isInteger(r.x)&&Number.isInteger(r.y)?'<small><a class="textlink" href="'+esc(exactRead)+'" target="_blank" rel="noopener">'+(r.forecastRead==='source-details-unverified'?'Official NWS grid forecast URL':'Exact issued NWS forecast data')+'</a>'+(r.generatedAt?' · generated '+esc(dateTime(r.generatedAt)):r.generationClock==='not-published'?' · generation time not supplied':'')+(r.generationAgreement==='same-active-periods'?' · same issue and active periods independently re-read':'')+(exactRead!==expected?' · US-units source response selected':'')+'</small>':'')+wxPointZoneNote(r);
+ (r.forecastSource===expected&&/^[A-Z]{3}$/.test(r.office)&&Number.isInteger(r.x)&&Number.isInteger(r.y)?'<small><a class="textlink" href="'+esc(exactRead)+'" target="_blank" rel="noopener">'+(r.forecastRead==='source-details-unverified'?'Official NWS grid forecast URL':'Exact issued NWS forecast data')+'</a>'+(r.generatedAt?' · generated '+esc(dateTime(r.generatedAt)):r.generationClock==='not-published'?' · generation time not supplied':'')+(r.sourceReadAt?' · read '+esc(dateTime(r.sourceReadAt)):'')+(r.generationAgreement==='same-active-periods'?' · same issue and active periods independently re-read':'')+(exactRead!==expected?' · US-units source response selected':'')+'</small>':'')+wxPointZoneNote(r);
 }
 function pointForecastPartial(r,failed=false){
  const p=r?.partialForecast,prior=r?.priorForecast,expected='https://api.weather.gov/gridpoints/'+r?.office+'/'+r?.x+','+r?.y+'/forecast';
  if(failed||!r?.unavailable||!p||p.state!=='matched-future-periods-only'||!mapFresh(p.issuedAt,720)||!mapFresh(p.checkedAt,20)||
   Date.parse(p.checkedAt)!==Date.parse(r.checkedAt)||!(p.gridElevationFt>0)||JSON.stringify(p.grid)!==JSON.stringify([r.office,r.x,r.y])||!Array.isArray(p.reads)||!p.reads.length||
-  p.reads.some(v=>![expected,expected+'?units=us'].includes(v.source)||!Number.isFinite(Date.parse(v.generatedAt)))||!Array.isArray(p.periods))return null;
+  p.reads.some(v=>![expected,expected+'?units=us'].includes(v.source)||!Number.isFinite(Date.parse(v.generatedAt))||r.sourceReadAt&&(!Number.isFinite(Date.parse(v.readAt))||Date.parse(v.generatedAt)<Date.parse(p.issuedAt)||Date.parse(v.generatedAt)>Date.parse(v.readAt)||Date.parse(v.readAt)>Date.parse(r.checkedAt)||Date.parse(r.checkedAt)-Date.parse(v.readAt)>90000))||!Array.isArray(p.periods))return null;
  if(r.forecastRead==='older-generation-returned'){
   if(!prior||prior.source!==expected||Date.parse(p.issuedAt)!==Date.parse(prior.issuedAt)||p.gridElevationFt!==prior.gridElevationFt)return null;
  }else if(r.forecastRead==='rolling-generation-unverified'){
@@ -8162,10 +8162,12 @@ function takeLocationAgain(){
 }
 function mountainWeatherReceipt(data,id,failed=false){
  const matches=Array.isArray(data?.reports)?data.reports.filter(x=>x?.id===id):[],r=matches.length===1?matches[0]:null;
- // The worker stamps each report and its enclosing receipt with the same read clock.
- // An issue date alone is not evidence of a recent successful read.
- const checked=Date.parse(data?.retrievedAt),reportChecked=Date.parse(r?.checkedAt),validReportClock=typeof r?.checkedAt==='string'&&/T.*(?:Z|[+-]\d\d:\d\d)$/.test(r.checkedAt);
- return {r,updated:r?.issuedAt,retrievedAt:data?.retrievedAt,periods:r?.periods,unavailable:!r||failed||r.unavailable||r.narrativeSequenceVerified!==true||!validReportClock||!Number.isFinite(checked)||checked!==reportChecked,stale:r?.stale};
+ // The source clock belongs to this response, not a different resort or
+ // the end of a slower sweep. Legacy receipts still require exact equality.
+ const checked=Date.parse(data?.retrievedAt),reportChecked=Date.parse(r?.checkedAt),readAt=Date.parse(r?.sourceReadAt??r?.checkedAt),issued=Date.parse(r?.issuedAt),validClock=v=>typeof v==='string'&&/T.*(?:Z|[+-]\d\d:\d\d)$/.test(v)&&Number.isFinite(Date.parse(v));
+ const bounded=r?.sourceReadAt==null?checked===reportChecked:validClock(r.sourceReadAt)&&readAt<=reportChecked&&reportChecked<=checked&&checked-readAt<=90000;
+ const generationOK=r?.generatedAt==null||validClock(r.generatedAt)&&Date.parse(r.generatedAt)>=issued&&Date.parse(r.generatedAt)<=readAt;
+ return {r,updated:r?.issuedAt,retrievedAt:r?.sourceReadAt??data?.retrievedAt,periods:r?.periods,unavailable:!r||failed||r.unavailable||r.narrativeSequenceVerified!==true||!validClock(r.checkedAt)||!validClock(data?.retrievedAt)||!bounded||!generationOK||readAt<issued||checked>Date.now(),stale:r?.stale};
 }
 function focusedWeather(closest=rankedFocusMountains()[0]){
  if(!closest)return null;
