@@ -4,16 +4,35 @@ export const SOUTH_LAKE_POINT='https://forecast.weather.gov/MapClick.php?lat=38.
 export const SOUTH_LAKE_GRID='https://api.weather.gov/gridpoints/REV/34,81/forecast';
 export const SOUTH_LAKE_POINT_JSON=SOUTH_LAKE_POINT+'&FcstType=json';
 const HOUR=3600000;
-const validIssue=(value,now)=>typeof value==='string'&&Number.isFinite(Date.parse(value))&&Date.parse(value)<=now+5*60000&&now-Date.parse(value)<=12*HOUR;
+const validIssue=(value,now)=>checkTime(value)&&Date.parse(value)<=now&&now-Date.parse(value)<=12*HOUR;
 const shortString=(value,max)=>typeof value==='string'&&value.trim()&&value.length<=max;
 const validTemp=n=>Number.isFinite(n)&&n>=-100&&n<=140;
 const checkTime=(value)=>typeof value==='string'&&/T.*(?:Z|[+-]\d\d:\d\d)$/.test(value)&&Number.isFinite(Date.parse(value));
+// Daily narrative is an ordered sequence of adjacent published intervals. A bad,
+// omitted, duplicated or overlapping period must not silently become no snow.
+export function verifiedNarrativePeriods(rows,now){
+ if(!Array.isArray(rows)||!rows.length)return [];
+ let previousEnd=null;
+ for(const p of rows){
+  const start=Date.parse(p?.startTime),end=Date.parse(p?.endTime);
+  if(!checkTime(p?.startTime)||!checkTime(p?.endTime)||!(start<end)||previousEnd!==null&&previousEnd!==start||!shortString(p?.name,100)||!validTemp(p?.temperature)||!['F','C'].includes(p?.temperatureUnit)||!shortString(p?.shortForecast,200))return [];
+  previousEnd=end;
+ }
+ return rows.filter(p=>Date.parse(p.endTime)>now);
+}
+export function verifiedMountainForecastReceipt(data,area,now){
+ const rows=Array.isArray(data?.reports)?data.reports.filter(r=>r?.id===area):[],r=rows.length===1?rows[0]:null;
+ const checked=Date.parse(data?.retrievedAt),issued=Date.parse(r?.issuedAt);
+ if(!r||r.unavailable||r.stale||r.narrativeSequenceVerified!==true||!checkTime(data?.retrievedAt)||!checkTime(r.checkedAt)||checked!==Date.parse(r.checkedAt)||!validIssue(r.issuedAt,now)||checked>now||checked<issued||now-checked>20*60000)return null;
+ const periods=verifiedNarrativePeriods(r.periods,now);
+ return periods.length?{issuedAt:new Date(issued).toISOString(),periods}:null;
+}
 function primaryPeriods(raw,now){
  const p=raw?.properties;
  if(!validIssue(p?.updateTime,now)||!Array.isArray(p.periods)||
   (p.gridId!=null&&p.gridId!=='REV')||(p.gridX!=null&&p.gridX!==34)||(p.gridY!=null&&p.gridY!==81))return null;
- const periods=p.periods.filter(x=>checkTime(x?.startTime)&&checkTime(x?.endTime)&&Date.parse(x.startTime)<Date.parse(x.endTime)&&Date.parse(x.endTime)>now&&
-  shortString(x.name,100)&&validTemp(x.temperature)&&['F','C'].includes(x.temperatureUnit)&&shortString(x.shortForecast,200)&&typeof x.isDaytime==='boolean');
+ if(p.periods.some(x=>typeof x?.isDaytime!=='boolean'))return null;
+ const periods=verifiedNarrativePeriods(p.periods,now);
  if(!periods.length)return null;
  return {updated:p.updateTime,periods,source:SOUTH_LAKE_GRID,pointSource:SOUTH_LAKE_POINT,product:'NWS grid daily forecast',sourceMode:'grid',gridId:'REV/34,81'};
 }
@@ -28,12 +47,11 @@ function alternatePeriods(raw,now){
  // The next published start supplies a boundary; never invent the last period's end.
  for(let i=0;i<starts.length-1;i++){
   const startTime=starts[i],endTime=starts[i+1];
-  if(Date.parse(endTime)<=now)continue;
-  if(!/^-?\d{1,3}$/.test(String(temps[i]))||!validTemp(+temps[i])||!['High','Low'].includes(labels[i])||!shortString(names[i],100)||!shortString(weather[i],200)||!shortString(text[i],2000))continue;
+  if(!/^-?\d{1,3}$/.test(String(temps[i]))||!validTemp(+temps[i])||!['High','Low'].includes(labels[i])||!shortString(names[i],100)||!shortString(weather[i],200)||!shortString(text[i],2000))return null;
   periods.push({name:names[i],startTime,endTime,isDaytime:labels[i]==='High',temperature:+temps[i],temperatureUnit:'F',shortForecast:weather[i],detailedForecast:text[i]});
  }
- if(!periods.length)return null;
- return {updated:raw.creationDate,periods,source:SOUTH_LAKE_POINT_JSON,pointSource:SOUTH_LAKE_POINT,product:'NWS MapClick point forecast',sourceMode:'mapclick',gridId:null};
+ const active=verifiedNarrativePeriods(periods,now);if(!active.length)return null;
+ return {updated:raw.creationDate,periods:active,source:SOUTH_LAKE_POINT_JSON,pointSource:SOUTH_LAKE_POINT,product:'NWS MapClick point forecast',sourceMode:'mapclick',gridId:null};
 }
 export async function readSouthLakeForecast(fetchJSON,now=Date.now()){
  // Different official public products, checked separately. Do not splice

@@ -285,3 +285,32 @@ test('A05 queued test is rechecked after claim, disabling one synthetic enrollme
  assert.equal((await (await pushAPI(req('status'),e)).json()).enabled,false);assert.equal((await (await pushAPI(req('status',undefined,other),e)).json()).testState,'accepted');
  assert.equal(e.DB.sql.prepare('SELECT COUNT(*) n FROM email_outbox').get().n,0);
 });
+
+
+test('scheduled forecast watch retains baseline through stale and regressed receipts and sends only a newer confirmed change',async()=>{
+ const e=env(),w={kind:'forecast',area:'heavenly',point:''};await register(e,[w]);
+ let now=Date.parse('2026-12-28T18:00:00Z'),issue=now-600000,checked=now,temp=30,verified=true,sent=[];
+ const start=new Date(now-600000).toISOString(),end=new Date(now+7200000).toISOString();
+ const read=async key=>{assert.equal(key,'mountain-forecast');return {retrievedAt:new Date(checked).toISOString(),reports:[{id:w.area,issuedAt:new Date(issue).toISOString(),checkedAt:new Date(checked).toISOString(),narrativeSequenceVerified:verified,periods:[{name:'Today',startTime:start,endTime:end,temperature:temp,temperatureUnit:'F',shortForecast:'Cloudy'}]}]}};
+ const send=async(_env,_sub,payload)=>{sent.push(payload);return {state:'accepted'}};
+ const tick=()=>runPushCycle(e,read,now,send,true);
+ assert.equal((await tick()).accepted,0);
+ now+=300001;temp=20;checked=now-21*60000;assert.equal((await tick()).accepted,0);
+ now+=300001;checked=now;assert.equal((await tick()).accepted,0); // same issue, different content
+ now+=300001;checked=now;issue-=60000;assert.equal((await tick()).accepted,0); // regressed issue
+ now+=300001;checked=now;issue=now-60000;verified=false;assert.equal((await tick()).accepted,0);
+ now+=300001;checked=now;issue=now-60000;verified=true;assert.equal((await tick()).accepted,1);
+ assert.equal(sent.length,1);assert.match(sent[0].body,/30°F → Cloudy · 20°F/);
+ now+=300001;checked=now;assert.equal((await tick()).accepted,0);assert.equal(sent.length,1);
+});
+
+
+test('scheduled forecast receipt is compared at the actual completed read, not the earlier scheduler start',async()=>{
+ const e=env(),w={kind:'forecast',area:'heavenly',point:''};await register(e,[w]);const now=Date.now();
+ const issue=new Date(now-600000).toISOString(),start=new Date(now-60000).toISOString(),end=new Date(now+3600000).toISOString();
+ let observed;
+ const read=async()=>{await new Promise(resolve=>setTimeout(resolve,10));observed=Date.now();assert.ok(observed>now);const clock=new Date(observed).toISOString();return {retrievedAt:clock,reports:[{id:w.area,issuedAt:issue,checkedAt:clock,narrativeSequenceVerified:true,periods:[{name:'Today',startTime:start,endTime:end,temperature:28,temperatureUnit:'F',shortForecast:'Snow'}]}]}};
+ const result=await runPushCycle(e,read,now,()=>{throw Error('a baseline must not send')},true);
+ assert.equal(result.accepted,0);
+ const row=e.DB.sql.prepare('SELECT baseline FROM push_devices').get(),b=Object.values(JSON.parse(row.baseline))[0];assert.equal(b.__issue,issue);assert.equal(b[start],'Snow · 28°F');
+});

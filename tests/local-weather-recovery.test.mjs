@@ -24,3 +24,11 @@ test('wrong city, stale issue, malformed windows, missing data and failed fallba
  }
  await assert.rejects(readSouthLakeForecast(()=>{throw Error('offline')},now),/forecast unavailable/);
 });
+
+
+test('a valid independent point product can recover an invalid grid, but missing known point intervals cannot be skipped',async()=>{
+ const badGrid={properties:{...primary.properties,periods:[primary.properties.periods[0],{...primary.properties.periods[0],startTime:primary.properties.periods[0].endTime,endTime:alternate.time.startValidTime[2],temperature:null}]}};
+ const r=await readSouthLakeForecast(url=>url===SOUTH_LAKE_GRID?badGrid:alternate,now);assert.equal(r.sourceMode,'mapclick');
+ const missing={...alternate,data:{...alternate.data,temperature:[alternate.data.temperature[0],'M',alternate.data.temperature[2]]}};
+ await assert.rejects(readSouthLakeForecast(url=>url===SOUTH_LAKE_GRID?badGrid:missing,now),/forecast unavailable/);
+});

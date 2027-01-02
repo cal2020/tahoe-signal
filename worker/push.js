@@ -1,4 +1,5 @@
 import {publishedSnowValue} from './snow.js';
+import {verifiedMountainForecastReceipt} from './local-weather.js';
 import {kirkwoodRelayLiftConflicts} from './relay-lifts.js';
 import {normalizeRainWatch,rainWatchSnapshot,rainWatchChange} from './storm-radar-monitor.js';
 import {normalizeStormTripWatch,stormTripSnapshot,stormTripChange} from './storm-trip-monitor.js';
@@ -161,9 +162,9 @@ export function pushSnapshot(w,feeds,now){
  }
  if(w.kind==='access'||w.kind==='parking'){const resort=feeds.resorts?.find(r=>r.id===w.area),p=w.kind==='access'?resort?.latestAccess:resort?.latestParking;return p?.text&&pushFresh(p.publishedAt,now,86400000)&&pushFresh(resort.relay?.observedAt,now,600000)?{[w.kind]:pushClean(p.text)}:null}
  if(w.kind==='forecast'){
-  const r=find('mountain-forecast');if(!r||r.unavailable||r.stale||!pushFresh(r.issuedAt,now,12*3600000))return null;
-  const out={};for(const p of (r.periods||[]).slice(0,6)){if(!p.startTime||!p.shortForecast||!Number.isFinite(p.temperature))continue;const amount=String(p.detailedForecast||'').match(/(?:new |total )?snow accumulation of ([^.]+?)(?: possible| expected|\.|$)/i)?.[1]||'';out[p.startTime]=pushClean(p.shortForecast)+' · '+p.temperature+'°F'+(amount?' · '+amount:'')}
-  return Object.keys(out).length?out:null
+  const receipt=verifiedMountainForecastReceipt(feeds['mountain-forecast'],w.area,now);if(!receipt)return null;
+  const out={__issue:receipt.issuedAt};for(const p of receipt.periods.slice(0,6)){const amount=String(p.detailedForecast||'').match(/(?:new |total )?snow accumulation of ([^.]+?)(?: possible| expected|\.|$)/i)?.[1]||'';out[new Date(p.startTime).toISOString()]=pushClean(p.shortForecast)+' · '+p.temperature+'°'+p.temperatureUnit+(amount?' · '+amount:'')}
+  return out
  }
  return null;
 }
@@ -178,9 +179,10 @@ export function pushChange(w,old,next,at=Date.now()){
  if(w.kind==='road'){if(coverageOnly(old,{...next,id:w.road})||old.status===next.status&&sameRoadReport(old.report,next.report,old.observed))return null;if(w.mode==='closure'&&old.status!=='closure'&&next.status!=='closure'||w.mode==='chains'&&old.status!=='chains'&&next.status!=='chains')return null;
   const summary=roadAlertSummary(next.report,next.status);if(summary)return {body:label+' · '+summary,url:'/#roads'};
   const local=localRoadPhrase(next.report,label);return {body:label+' · '+(old.status===next.status?'report updated'+(local?': '+local:' ('+roadChangeWords(null,next.status).replace(/ \(was.*/,'')+')'):roadChangeWords(old.status,next.status,label,old.report,next.report)),url:'/#roads'}}
- let changes=Object.entries(next).filter(([k,v])=>Object.hasOwn(old,k)&&old[k]!==v);
+ if(w.kind==='forecast'&&(!Number.isFinite(Date.parse(old.__issue))||!Number.isFinite(Date.parse(next.__issue))||Date.parse(next.__issue)<=Date.parse(old.__issue)))return null;
+ let changes=Object.entries(next).filter(([k,v])=>!(w.kind==='forecast'&&k==='__issue')&&Object.hasOwn(old,k)&&old[k]!==v);
  if(w.kind==='snow')changes=changes.filter(([k,v])=>{const a=snowPushNumeric(old[k]),b=snowPushNumeric(v);return a&&b&&(Math.abs(a[0]-b[0])>=2||Math.abs(a.at(-1)-b.at(-1))>=2)});
- if(w.kind==='forecast')changes=changes.filter(([k,v])=>{const a=old[k].match(/(-?\d+)°F/),b=v.match(/(-?\d+)°F/);return old[k].replace(/-?\d+°F/,'TEMP')!==v.replace(/-?\d+°F/,'TEMP')||a&&b&&Math.abs(+a[1]-+b[1])>=5});
+ if(w.kind==='forecast')changes=changes.filter(([k,v])=>{const re=/(-?\d+(?:\.\d+)?)°([FC])/,a=String(old[k]).match(re),b=String(v).match(re),f=m=>m[2]==='C'?+m[1]*9/5+32:+m[1];return String(old[k]).replace(re,'TEMP')!==String(v).replace(re,'TEMP')||a&&b&&Math.abs(f(a)-f(b))>=5});
  if(!changes.length)return null;
  if(w.kind==='lifts')changes.sort((a,b)=>Number(/^(?:Closed|Hold)/i.test(b[1]))-Number(/^(?:Closed|Hold)/i.test(a[1])));
  const text=changes.slice(0,2).map(([k,v])=>w.kind==='forecast'?'Forecast '+old[k]+' → '+v:k+(w.kind==='lifts'&&w.area==='northstar'&&/^Highlands Gondola$/i.test(k)?' (Village–Ritz transport only, not skiing)':'')+': '+old[k]+' → '+v).join('; ');
@@ -220,14 +222,14 @@ export async function runPushCycle(env,readFeed,now=Date.now(),send=sendDevicePu
   await Promise.all(Object.entries(needs).filter(([,v])=>v).map(async([key])=>{try{feeds[key]=await readFeed(key);captured[key]=Date.now()}catch{}}));
   const feedStates=Object.fromEntries(Object.entries(needs).filter(([,v])=>v).map(([key])=>[key,feeds[key]==null?'unavailable':key==='rain-break'?(feeds[key].state||'reported'):'read']));
   const receipts=[],claims=[],jobs=[];let accepted=0,attempted=0,checked=0;
-  for(const d of devices){let baseline=JSON.parse(d.baseline),changes=[],seen=false;for(const w of JSON.parse(d.watches)){const key=JSON.stringify(w),next=pushSnapshot(w,feeds,now);if(!next)continue;seen=true;const previous=baseline[key],change=pushChange(w,previous,next,now);if(change){
+  for(const d of devices){let baseline=JSON.parse(d.baseline),changes=[],seen=false;for(const w of JSON.parse(d.watches)){const key=JSON.stringify(w),readAt=captured['mountain-forecast'],snapshotAt=w.kind==='forecast'&&Number.isFinite(readAt)&&Math.abs(readAt-now)<=300000?Math.max(now,readAt):now,next=pushSnapshot(w,feeds,snapshotAt);if(!next)continue;const previous=baseline[key],priorIssue=Date.parse(previous?.__issue);if(w.kind==='forecast'&&Number.isFinite(priorIssue)&&Date.parse(next.__issue)<=priorIssue)continue;seen=true;const change=pushChange(w,previous,next,now);if(change){
     if(w.kind==='parking'){
      const mountain=['rose','alpine'].includes(w.area);
      const published=mountain?null:feeds.resorts?.find(r=>r.id===w.area)?.latestParking?.publishedAt;
      change.parking={area:w.area,publishedAt:published||null,capturedAt:captured[mountain?'snow':'resorts'],processedAt:Date.now()};
     }
     changes.push(change);
-   }if(previous&&!change&&['snow','forecast'].includes(w.kind)){baseline[key]=Object.fromEntries(Object.entries(next).map(([k,v])=>[k,w.kind==='snow'&&(!snowPushNumeric(previous[k])||!snowPushNumeric(v))?v:previous[k]??v]))}else if(previous&&!change&&w.kind==='road')baseline[key]={...next,report:lastToldReport(previous.report,next.report)};else baseline[key]=previous&&!['road','forecast','snow','storm-trip','rain-break'].includes(w.kind)?{...previous,...next}:next}if(!seen)continue;
+   }if(previous&&!change&&(w.kind==='snow'||w.kind==='forecast'&&Number.isFinite(priorIssue))){baseline[key]=Object.fromEntries(Object.entries(next).map(([k,v])=>[k,w.kind==='forecast'&&k==='__issue'||w.kind==='snow'&&(!snowPushNumeric(previous[k])||!snowPushNumeric(v))?v:previous[k]??v]))}else if(previous&&!change&&w.kind==='road')baseline[key]={...next,report:lastToldReport(previous.report,next.report)};else baseline[key]=previous&&!['road','forecast','snow','storm-trip','rain-break'].includes(w.kind)?{...previous,...next}:next}if(!seen)continue;
    checked++;const activeWindow=now-d.daily_window<86400000,day=activeWindow?d.daily_window:now,count=activeWindow?d.daily_count:0;if(changes.length&&count<PUSH_DAILY&&attempted>=PUSH_SENDS)continue;const eligible=changes.length>0&&count<PUSH_DAILY;
    if(eligible)attempted++;
    claims.push(pushStmt(db,"UPDATE push_devices SET baseline=?,last_checked=?,daily_window=?,daily_count=?,delivery_state=CASE WHEN ? THEN 'attempted' WHEN ? THEN 'rate_limited' ELSE delivery_state END WHERE id=? AND revision=?",JSON.stringify(baseline),now,day,count+(eligible?1:0),+eligible,+(changes.length>0&&!eligible),d.id,d.revision));jobs.push({d,changes,eligible});
