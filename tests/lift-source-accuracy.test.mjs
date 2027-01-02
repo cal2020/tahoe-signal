@@ -83,7 +83,12 @@ test('Alpine qualified service counts only with an open icon and keeps its limit
 test('recognizing previously unclassified Alpine service is silent and a subsequent shutdown still registers',async()=>{
  const {database}=await import('./database.mjs'),{recordResortData}=await import('../worker/resorts.js');
  const DB=database(),cfg={email_enabled:1,resorts:'["palisades"]',resort_kinds:'["lifts"]'};
- const check=lift=>recordResortData({DB},{resorts:[{id:'palisades',observedAt:clock,lift:{ok:true,lifts:[lift],issuedAt:clock,open:lift.status==='Open'?1:0,total:1},relay:{ok:true,posts:[],source:RESORTS.palisades.liftSource}}]},cfg);
+ // Each actual operational change must have a distinct publisher issue clock.
+ let issueSequence=0;
+ const check=lift=>{
+  const issue=new Date(Date.parse(clock)+60000*issueSequence++).toISOString();
+  return recordResortData({DB},{resorts:[{id:'palisades',observedAt:issue,lift:{ok:true,lifts:[lift],issuedAt:issue,open:lift.status==='Open'?1:0,total:1},relay:{ok:true,posts:[],source:RESORTS.palisades.liftSource}}]},cfg);
+ };
  const base={id:'990',name:'Treeline Cirque',status:'Unknown',rawStatus:'Open to Mid-Station Only',mountain:'Scott/Lakeview Peak',openTime:null,closeTime:null};
  await check(base);
  assert.equal((await check({...base,status:'Open',qualifiedOpen:true})).changes,0);
