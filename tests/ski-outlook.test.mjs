@@ -384,8 +384,8 @@ test('W01 an unrelated area or grid in history cannot falsely dispute the curren
  const grid=[r.office,r.x,r.y,r.gridElevationFt].join('/');
  r.history=[make(r.id,grid,4),make('unrelated',grid,9),make(r.id,'REV/1/2/100',10)];
  let p=browser(f);assert.equal(plain(p.run('wxSkiModel()')).ranked.length,42);
- r.history.push(make(r.id,grid,5));
- p=browser(f);assert.equal(plain(p.run('wxSkiModel()')).ranked.length,35);
+ const conflict=make(r.id,grid,5);conflict.windows[0].start=conflict.windows[0].start.replace('Z','+00:00');conflict.windows[0].end=conflict.windows[0].end.replace('Z','+00:00');r.history.push(conflict);
+ p=browser(f);assert.equal(plain(p.run('wxSkiModel()')).ranked.length,35);assert.equal(referenceSkiChoice(controlledChoiceCapture(f)).ranked.length,35);
 });
 function controlledChoiceCapture(f){
  return {checkedAt:now,accessBlocked:null,feeds:f,targets:Object.values(f).flatMap(feed=>feed.reports.map(r=>({id:r.id,band:r.band,grid:[r.office,r.x,r.y].join('/'),elevationFt:r.gridElevationFt,state:'matched-source',dates:r.skiOutlook.days.map(d=>({date:d.date,state:'matched-source',expected:structuredClone(d)}))})))};
