@@ -9438,7 +9438,7 @@ function wxDirectRWISReceipt(){
  const current=['listed','partial'].includes(d.status)&&wxNevadaReceiptCurrent(d.checkedAt,15);
  const totals=current&&valid(c)&&rows.every(r=>valid(r.c))&&fields.every(k=>rows.reduce((n,r)=>n+r.c[k],0)===c[k]);
  const title=totals?(c.listed?c.recentTimestamped+'/'+c.listed+' station reports with recent field timestamps':'No reviewed station reports available')+(d.status==='partial'?' · incomplete source inventory':''):'Current weather receipt unverified';
- const describe=c=>c.active+' activation confirmed · '+c.activationUnconfirmed+' activation unconfirmed · '+c.agreesWith511+' match 511 values/time';
+ const describe=c=>c.active+' activation confirmed · '+c.activationUnconfirmed+' activation unconfirmed · '+c.agreesWith511+' station(s) match at least one 511 air/gust value and minute';
  return '<details class="wx-note"><summary>NDOT direct weather · '+esc(title)+'</summary>'+
   (Number.isFinite(Date.parse(d.checkedAt))?wxSmall((current?'Checked ':'Previous check ')+dateTime(d.checkedAt)):'')+
   (totals?wxSmall(c.listed+'/'+c.expected+' reviewed stations listed · '+describe(c)):wxSmall(current?'Route/total counts missing or inconsistent · coverage unknown':'Background source unavailable or previous check · current data unknown'))+
