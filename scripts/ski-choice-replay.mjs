@@ -28,7 +28,7 @@ function sameIssueHistoryConflict(r){
   if(e.id!==r.id||e.key!==grid||(e.band||'upper')!==r.band||parse(e.issue)!==parse(r.issuedAt))continue;
   for(const w of e.windows||[]){
    if(w.disputed||!numeric(w.inches)||w.inches<0||!(parse(w.start)<parse(w.end)))continue;
-   const k=JSON.stringify([w.start,w.end]);if(!values.has(k))values.set(k,new Set());values.get(k).add(w.inches);
+   const k=JSON.stringify([parse(w.start),parse(w.end)]);if(!values.has(k))values.set(k,new Set());values.get(k).add(w.inches);
   }
  }
  return [...values.values()].some(v=>v.size>1);
