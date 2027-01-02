@@ -280,6 +280,37 @@ test('scheduled dispatch access refusal remains unverified without additional so
  }
 });
 
+test('scheduled dispatch timeout gets one same-URL retry before mobile fanout, with distinct actual request clocks',async()=>{
+ let clock=0;const calls=[];
+ const xml='<State><Center ID = "SAHB">'+Object.keys(centers).map(c=>'<Dispatch ID = "'+c+'"></Dispatch>').join('')+'</Center></State>';
+ const result=await fetchChpIncidents(async url=>{
+  calls.push(url);assert.equal(url,dispatchUrl);
+  if(calls.length===1){clock=7000;throw new DOMException('timeout','TimeoutError')}
+  return new Response(xml,{headers:{Date:new Date(snapshot+7000).toUTCString()}});
+ },snapshot,true,true,{dispatchFirst:true,clock:()=>clock});
+ assert.deepEqual(calls,[dispatchUrl,dispatchUrl]);assert.equal(result.partial,false);
+ assert.equal(result.dispatchCheck.attempts,2);assert.equal(result.dispatchCheck.state,'complete');
+ assert.equal(result.dispatchCheck.firstAttempt.transportFailure,'timeout');assert.equal(result.dispatchCheck.firstAttempt.checkedAt,new Date(snapshot).toISOString());
+ assert.equal(result.dispatchCheck.checkedAt,new Date(snapshot+7000).toISOString());
+ assert.ok(result.coverage.every(c=>c.checkedAt===result.dispatchCheck.checkedAt&&c.status==='ok'));
+});
+
+test('two scheduled dispatch timeouts preserve both receipts and actual later mobile clocks; refusal on retry stops fallback',async()=>{
+ for(const refuse of [false,true]){
+  let clock=0;const calls=[];
+  const result=await fetchChpIncidents(async url=>{
+   calls.push(url);
+   if(url===dispatchUrl){if(calls.length===1){clock=7000;throw new DOMException('timeout','TimeoutError')}clock=10000;if(refuse)return new Response('',{status:403});throw new DOMException('timeout','TimeoutError')}
+   const id=new URL(url).searchParams.get('DispatchId');return new Response(page(id),{headers:{Date:new Date(snapshot+10000).toUTCString()}});
+  },snapshot,true,true,{dispatchFirst:true,clock:()=>clock});
+  assert.equal(calls.filter(u=>u===dispatchUrl).length,2);assert.equal(result.dispatchCheck.attempts,2);
+  assert.equal(result.dispatchCheck.firstAttempt.transportFailure,'timeout');assert.equal(result.dispatchCheck.checkedAt,new Date(snapshot+7000).toISOString());
+  assert.equal(result.unavailable,refuse);assert.equal(calls.length,refuse?2:6);
+  if(!refuse)assert.ok(result.coverage.every(c=>c.mobileCheck.checkedAt===new Date(snapshot+10000).toISOString()));
+  else assert.equal(result.dispatchCheck.httpStatus,403);
+ }
+});
+
 test('a mobile access refusal never starts a late XML fallback or optional details read',async()=>{
  for(const refusal of [403,429,451,'policy']){
   const calls=[];

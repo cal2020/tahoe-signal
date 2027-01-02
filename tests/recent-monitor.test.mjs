@@ -72,14 +72,15 @@ test('latest background road receipt and trip displays retain bounded CHP failur
   {center:'TKCC',status:'unknown',reason:'CHP HTTP 500',mobileCheck:{httpStatus:500,transportFailure:'http-status',checkedAt:t,attempts:1,raw:'private'}},
   {center:'SACC',status:'unknown',reason:'CHP HTTP 500',mobileCheck:{httpStatus:500,transportFailure:'http-status',checkedAt:t,attempts:1}},
   {center:'foreign',name:'private'}],
-  chpDispatchCheck:{state:'stale',reason:'Stale Last-Modified header',lastModified:older,responseDate:t,checkedAt:t,raw:'private'}};
+  chpDispatchCheck:{state:'stale',reason:'Stale Last-Modified header',lastModified:older,responseDate:t,checkedAt:t,raw:'private',attempts:2,firstAttempt:{state:'unavailable',transportFailure:'timeout',checkedAt:new Date(Date.parse(t)-7000).toISOString(),raw:'private'}}};
  DB.sql.prepare('INSERT INTO monitor_runs(id,started,finished,status,detail) VALUES(?,?,?,?,?)').run('chp-gap',t,t,'partial',JSON.stringify({changes:0,incomplete:['80','return:80'],coverage}));
  const {lastRun}=await (await monitorAPI(new Request('https://example.org/api/monitor/latest'),{DB})).json();
  assert.equal(lastRun.chpCheck.dispatchCheck.lastModified,older);assert.equal(lastRun.chpCheck.coverage.length,2);
+ assert.equal(lastRun.chpCheck.dispatchCheck.firstAttempt.transportFailure,'timeout');
  assert.doesNotMatch(JSON.stringify(lastRun.chpCheck),/private/);assert.equal(lastRun.comparisonComplete,false);
  const p=page({now:t});await p.settle();
  p.run('Object.assign(state,{latestError:false,latestObserved:new Date().toISOString(),latestGaps:'+JSON.stringify(lastRun.gaps)+',latestGapSources:'+JSON.stringify(lastRun.gapSources)+',latestChpCheck:'+JSON.stringify(lastRun.chpCheck)+',chp:'+JSON.stringify({...lastRun.chpCheck,incidents:[],partial:true,unavailable:true})+'})');
  for(const html of [p.run('wxRoadGaps()'),p.run('returnValleyIncidents()')]){
-  assert.match(html,/Truckee.*HTTP 500/);assert.match(html,/Official dispatch XML.*stale · not used.*Last-Modified.*PT/s);assert.doesNotMatch(html,/No listed westbound|No matching incidents/);
+  assert.match(html,/Truckee.*HTTP 500/);assert.match(html,/Official dispatch XML.*stale · not used.*Last-Modified.*PT/s);assert.match(html,/First attempt.*timed? ?out|First attempt.*timeout/i);assert.doesNotMatch(html,/No listed westbound|No matching incidents/);
  }
 });
