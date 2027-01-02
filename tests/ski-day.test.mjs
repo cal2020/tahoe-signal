@@ -905,7 +905,7 @@ function legacyDirect(id,{issue=legacyAnchor-120000,read=legacyAnchor-60000,lift
  return {id,source,issuedAt:legacyClock(issue),observedAt:legacyClock(read),lifts,total:lifts.length,open:lifts.filter(l=>l.status==='Open').length,holds:lifts.filter(l=>l.status==='On-Hold').length,check:{state:checkState,checkedAt:legacyClock(read)},...override};
 }
 async function saveLegacyDirect(db,report,source=report.source,observed=report.observedAt){
- await db.prepare('INSERT INTO road_state(road,hash,status,report,observed,changed,source) VALUES(?,?,?,?,?,?,?)').bind('resort:'+report.id,'fixture','lifts',JSON.stringify(report),observed,observed,source).run();
+ await db.prepare('INSERT INTO road_state(road,hash,status,report,observed,changed,source) VALUES(?,?,?,?,?,?,?)').bind('resort:'+report.id,'fixture',report.open+'/'+report.total,JSON.stringify(report),observed,observed,source).run();
 }
 function detailLegacy(id,issue=legacyAnchor-180000,read=legacyAnchor,status='Closed'){
  const source=LEGACY_OPERATION_SOURCES[id==='alpine'?'palisades':id].liftSource;
