@@ -272,9 +272,22 @@ test('scheduled CHP incomplete XML only uses mobile for absent/unverified center
  assert.equal(result.coverage[0].sourceMode,'dispatch XML');assert.equal(result.incidents.length,1);
 });
 test('scheduled dispatch access refusal remains unverified without additional source requests',async()=>{
- for(const reply of [()=>new Response('',{status:429}),()=>{throw new DOMException('access denied','NotAllowedError')}]){
+ for(const reply of [()=>new Response('',{status:429}),()=>new Response('',{status:451}),()=>{throw new DOMException('access denied','NotAllowedError')}]){
   const requests=[];
   const result=await fetchChpIncidents(async url=>{requests.push(url);return reply()},snapshot,true,true,{dispatchFirst:true});
   assert.deepEqual(requests,[dispatchUrl]);assert.equal(result.unavailable,true);assert.ok(result.coverage.every(c=>c.status==='unknown'));
+ }
+});
+
+test('a mobile access refusal never starts a late XML fallback or optional details read',async()=>{
+ for(const refusal of [403,429,451,'policy']){
+  const calls=[];
+  const r=await fetchChpIncidents(async url=>{
+   calls.push(url);assert.notEqual(url,dispatchUrl);
+   const c=new URL(url).searchParams.get('DispatchId');
+   if(c==='SACC'){if(refusal==='policy')throw new DOMException('access denied','NotAllowedError');return new Response('',{status:refusal})}
+   return new Response(page(c,c==='TKCC'?kingvale:''));
+  },snapshot,true,true);
+  assert.equal(calls.length,4);assert.equal(r.dispatchCheck,null);assert.equal(r.coverage.find(c=>c.center==='SACC').status,'unknown');assert.equal(r.incidents.length,1);
  }
 });

@@ -52,6 +52,12 @@ jobs:
       - name: Independently compare official Caltrans checkpoint scope and records
         if: ${{ always() && github.event_name != 'pull_request' }}
         run: node scripts/live-checkpoint-agreement.mjs
+      - name: Independently diagnose live California CHP source roster availability and app coverage
+        if: ${{ always() && github.event_name != 'pull_request' }}
+        run: node scripts/live-chp-availability.mjs
+      - name: Diagnose public CHP source clocks and app coverage (candidate research)
+        if: ${{ always() && github.event_name == 'pull_request' && github.head_ref == 'audit/chp-receipt-integrity' }}
+        run: node scripts/live-chp-availability.mjs --diagnostic
       - name: Independently compare Nevada 511 segments, closures, roadside weather and message signs in one source session
         if: ${{ always() && github.event_name != 'pull_request' }}
         run: node scripts/live-nevada-public-audit.mjs

@@ -200,3 +200,27 @@ test('a cached HTTP Date without Last-Modified cannot establish disappearance, a
  const next=await read([],[],[],{at:now+240000,history:xml.history,mobileAge:30});
  assert.equal(next.snapshot.priorIncidents.length,0);
 });
+
+test('contradictory duplicate CHP ticket headers cannot be resolved by row order or a clean second presentation',async()=>{
+ const prior=await read([A,B],[A,B],[A,B]), changed={...A,location:'US50 W / Echo Summit'};
+ for(const [mobileRows,xmlRows] of [[[A,changed,B],[A,B]],[[changed,A,B],[A,B]],[[A,B],[A,changed,B]],[[A,B],[changed,A,B]]]){
+  const next=await read(mobileRows,xmlRows,[A,B],{at:now+60000,history:prior.history});
+  assert.deepEqual(next.snapshot.incidents.map(i=>i.id),[B.id]);
+  const center=next.snapshot.coverage.find(c=>c.center==='TKCC');
+  assert.equal(center.status,'partial');assert.equal(center.count,1);
+  assert.match(center.reason,/Conflicting duplicate/);
+  assert.equal(next.snapshot.priorIncidents[0].id,A.id);
+  assert.equal(next.snapshot.priorIncidents[0].reconciliationState,'dispatch-ticket-scope-unverified');
+  assert.equal(next.snapshot.priorIncidents[0].dispatchAbsentSince,undefined);
+  assert.doesNotMatch(JSON.stringify(next.snapshot),/disputedTicketIds|dispatchTicketInventory|PRIVATE DISPATCH NOTES/);
+ }
+});
+
+test('identical repeated mobile links still describe one ticket; missing XML location is not complete coverage',async()=>{
+ const same=await read([A,A],[A],[A]);assert.equal(same.snapshot.coverage[0].status,'ok');
+ assert.equal(same.snapshot.incidents.length,1);
+ // The scoped XML parser must independently identify uncertainty even with no known route.
+ const {parseChpDispatch}=await import('../worker/chp.js');
+ const result=parseChpDispatch(xmlPage([A]).replace('<Location>"I80 E / Donner Summit"</Location>',''),now);
+ assert.equal(result[0].status,'partial'); assert.deepEqual(result[0].rows,[]);
+});
