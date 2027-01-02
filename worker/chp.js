@@ -294,10 +294,12 @@ export function parseQuickMapIncidents(kml,now=Date.now()){
  for(const [,body] of places){
   const cdata=body.match(/<description>\s*<!\[CDATA\[([\s\S]*?)\]\]>\s*<\/description>/i)?.[1];
   // QuickMap includes statewide dispatch inventories, not just the four
-  // scoped CHP centers. Official INCC and LACC XML use the explicit INFSP and LAFSP
-  // prefixes on Freeway Service Patrol entries; retain those exact formats without widening the
-  // scoped mobile/dispatch ticket grammar or accepting arbitrary IDs.
-  const id=cdata?.match(/\bCHP Incident (\d{6}(?:[A-Z]{2}|INFSP|LAFSP)\d{4,6})\b/)?.[1];
+  // scoped CHP centers. Official INCC, LACC and BCCC XML use the explicit
+  // INFSP, LAFSP and BCFSP prefixes on Freeway Service Patrol entries.
+  // BCFSP was also corroborated by an exact marker ID in the public XML
+  // roster. Retain those exact formats without widening scoped dispatch or
+  // accepting arbitrary IDs.
+  const id=cdata?.match(/\bCHP Incident (\d{6}(?:[A-Z]{2}|INFSP|LAFSP|BCFSP)\d{4,6})\b/)?.[1];
   const type=chpText(cdata?.match(/<h2 class="iw-title">([^<]+)<\/h2>/i)?.[1]||'');
   const header=cdata?.match(/<p class="iw-text">([^<]+)<br\s*\/?>([^<]+)<\/p>/i);
   const reportedAt=dispatchTime(header?.[1]),location=chpText(header?.[2]||'');

@@ -211,7 +211,7 @@ test('scheduled CHP diagnostics preserve source clocks, actual center status and
  const r=receipt(),at='2026-12-31T13:28:00Z',old='2026-12-31T13:00:00Z';
  r.lastRun={...r.lastRun,status:'partial',comparisonComplete:false,gaps:['80'],chpCheck:{retrievedAt:at,
   dispatchCheck:{state:'stale',timeState:'stale',reason:'Stale Last-Modified header',lastModified:old,checkedAt:at},
-  quickMapCheck:{state:'complete',timeState:'checked',responseDate:at,checkedAt:at,ageSeconds:0},
+  quickMapCheck:{state:'partial',timeState:'checked',responseDate:at,checkedAt:at,ageSeconds:0,listed:242,count:241,rejected:1},
   coverage:[
    {center:'TKCC',status:'unknown',reason:'CHP HTTP 500',mobileCheck:{checkedAt:at,transportFailure:'http-status',httpStatus:500,attempts:1,private:'private-ticket'}},
    {center:'SACC',status:'partial',sourceMode:'dispatch XML',reason:'Some dispatch rows could not be verified',mobileStatus:'unknown',mobileReason:'CHP request failed',mobileCheck:{checkedAt:at,transportFailure:'timeout',attempts:2}},
@@ -221,11 +221,12 @@ test('scheduled CHP diagnostics preserve source clocks, actual center status and
  const d=stormWatchReceiptCoverage(r,now),c=d.roads.chpCheck;
  assert.equal(d.roads.comparison,'unverified');assert.equal(c.state,'current-receipt');
  assert.equal(c.dispatch.receiptClock,'stale');assert.equal(c.dispatch.lastModified,new Date(old).toISOString());assert.equal(c.dispatch.reason,'response-clock');
- assert.equal(c.quickMap.receiptClock,'checked');
+ assert.equal(c.quickMap.receiptClock,'checked');assert.deepEqual(c.quickMap.inventory,{listed:242,parsed:241,rejected:1});
  assert.deepEqual(c.centers.map(x=>[x.center,x.status,x.sourceMode]),[['TKCC','unknown','mobile'],['SACC','partial','dispatch XML'],['GGCC','ok','mobile'],['STCC','unknown','unknown']]);
  assert.equal(c.centers[0].mobile.httpStatus,500);assert.equal(c.centers[1].mobile.transportFailure,'timeout');assert.equal(c.centers[1].mobileStatus,'unknown');
  assert.equal(c.centers[2].mobile.receiptClock,'checked');assert.equal(c.centers[3].mobile,null);
  assert.doesNotMatch(JSON.stringify(c),/private-ticket|unrelated/);
+ r.lastRun.chpCheck.quickMapCheck.rejected=0;assert.equal(stormWatchReceiptCoverage(r,now).roads.chpCheck.quickMap.inventory,undefined);
  r.lastRun.chpCheck.retrievedAt=old;assert.equal(stormWatchReceiptCoverage(r,now).roads.chpCheck.state,'time-unverified');
 });
 

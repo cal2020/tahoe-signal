@@ -61,7 +61,8 @@ export function compareRoseReference(point,app,metadata,hourly,grid,alerts,now){
  if(!app||!p||!h||!g)return {...result,state:'source-unavailable'};
  if(app.name!==name||app.lat!==lat||app.lon!==lon||app.gridId!==id||p.gridId!=='REV'||g.gridId!==p.gridId||g.gridX!==p.gridX||g.gridY!==p.gridY||['gridId','gridX','gridY'].some(k=>h[k]!=null&&h[k]!==p[k]))return {...result,state:'grid-mismatch'};
  if(!same(app.issuedAt,h.updateTime)||!same(app.gridIssuedAt,g.updateTime))return {...result,state:'different-issue'};
- if(!recent(h.updateTime,now)||!recent(g.updateTime,now)||app.unavailable||app.archiveConstraint)return {...result,state:'stale-or-disputed'};
+ if(!recent(h.updateTime,now)||!recent(g.updateTime,now)||app.unavailable||app.archiveConstraint)return {...result,state:'stale-or-disputed',appUnavailable:app.unavailable===true,appArchiveConstraint:app.archiveConstraint??null,appArchiveIssue:app.archiveIssue??null,appArchiveRevalidation:app.archiveRevalidation??null};
+ if(app.archiveRevalidation)result.appArchiveRevalidation=app.archiveRevalidation;
  const e=h.elevation,ft=e?.unitCode==='wmoUnit:m'?e.value/.3048:e?.unitCode==='wmoUnit:ft'?e.value:null;
  if(!finite(ft)||Math.round(ft)!==app.elevationFt||!Array.isArray(h.periods)||!Array.isArray(app.hours))return {...result,state:'elevation-or-hourly-schema'};
  if(name==='Mt. Rose Highway summit'){

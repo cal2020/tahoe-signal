@@ -2131,6 +2131,11 @@ function nvWeatherCurrent(group,station,failed=false){
  return !failed&&stormTripConnectionReady()&&group?.weatherCoverage?.unavailable!==true&&!!station&&!station.stale&&!station.unavailable&&roadClockCurrent(station.observedAt,30);
 }
 
+function quickMapInventoryNote(receipt){
+ const n=v=>Number.isSafeInteger(v)&&v>=0&&v<=5000;
+ if(!receipt||!['complete','partial'].includes(receipt.state)||![receipt.listed,receipt.count,receipt.rejected].every(n)||receipt.count+receipt.rejected!==receipt.listed)return '';
+ return ' · Receipt: '+receipt.count+'/'+receipt.listed+' statewide markers parsed · '+receipt.rejected+' rejected';
+}
 function renderSourceFreshness(){
  if(typeof facebookDirectory==='function')facebookDirectory();
  const panel=tsq('#sourceFreshness');if(!panel)return;
@@ -2181,7 +2186,7 @@ function renderSourceFreshness(){
   +row('https://cwwp2.dot.ca.gov/roadway-weather-information-systems.html','Caltrans pavement sensors',sensorText)
   +row('https://m.chp.ca.gov/','CHP traffic incidents',incidentText)
   +row('https://media.chp.ca.gov/sa_xml/sa.xml','CHP dispatch XML',incidentReceipt(chp?.dispatchCheck,{complete:'Scoped dispatch listing checked',partial:'Incomplete scoped listing',read:'Response read; incident detail only',stale:'Older listing; not used',unverified:'Listing unverified',unavailable:'Source unavailable'}))
-  +row('https://quickmap.dot.ca.gov/','Caltrans QuickMap incident listing',incidentReceipt(chp?.quickMapCheck,{complete:'Listing checked',partial:'Incomplete listing',stale:'Older listing; not used',unverified:'Listing unverified',unavailable:'Source unavailable'})+' · Republishes CHP; not independent confirmation'))
+  +row('https://quickmap.dot.ca.gov/','Caltrans QuickMap incident listing',incidentReceipt(chp?.quickMapCheck,{complete:'Listing checked',partial:'Incomplete listing',stale:'Older listing; not used',unverified:'Listing unverified',unavailable:'Source unavailable'})+quickMapInventoryNote(chp?.quickMapCheck)+' · Republishes CHP; not independent confirmation'))
   +sourceGroup('Snowpack & weather agencies',row('https://www.nrcs.usda.gov/programs-initiatives/sswsf-snow-survey-and-water-supply-forecasting-program/snow-and-water-products','USDA SNOTEL snow stations','Independent hourly depth and water equivalent, not resort snowfall')+row('https://www.weather.gov/sto/','NWS Sacramento','Western Sierra and Sacramento Valley forecasts and warnings')+row('https://www.weather.gov/rev/','NWS Reno','Tahoe and western Nevada forecasts and warnings')+row('https://www.weather.gov/mtr/','NWS San Francisco Bay Area / Monterey','Bay Area and western return-corridor forecasts and warnings'))+sourceGroup('Resort snow reports',sourceSnowReceipts().map(r=>row(r.source,sourceAreaName(r.id)+' · official snow report',r.detail)).join(''))+sourceGroup('Independent snow stations',(typeof supplementalState!=='undefined'&&supplementalState.stations?.data?supplementalState.stations.data.stations.map(r=>row(r.source,(areaNames[r.id]||r.id)+' · USDA '+r.name,r.unavailable?'Sensor unavailable':(r.stale?'Older reading · ':'')+'Measured '+dateTime(r.measuredAt))).join(''):''))+sourceGroup('NWS forecast sweep · base, mid-mountain and upper mountain',sourceForecastReceiptCards())+sourceGroup('Resort point forecasts (separate foreground read)',(typeof supplementalState!=='undefined'&&supplementalState.forecast?.data?supplementalState.forecast.data.reports.map(r=>row(r.source,(areaNames[r.id]||r.id)+' · NWS forecast',r.unavailable?'Forecast unavailable':(r.stale?'Older forecast · ':'')+'Issued '+dateTime(r.issuedAt))).join(''):''));
 }
 
@@ -3737,7 +3742,7 @@ function chpSourceChecks(data){
  const first=dispatch?.attempts===2&&dispatch.firstAttempt, retry=first?'<small>First attempt'+esc(sourceFailureLabel(first)||' · unavailable')+esc(timeInfo(first))+'; retried the same dispatch feed.</small>':'';
  const xml=dispatch?'<div>'+wxLink('https://media.chp.ca.gov/sa_xml/sa.xml','Official dispatch XML')+' · '+esc(({complete:'all scoped centers checked',partial:'partial scoped listing',read:'response read; incident detail only',stale:'stale · not used',unverified:'unverified · not used',unavailable:'unavailable'})[dispatch.state]||'unverified')+esc(dispatch.reason?' · '+dispatch.reason:'')+esc(sourceFailureLabel(dispatch))+esc(timeInfo(dispatch))+retry+'</div>':'';
  const qm=data?.quickMapCheck;
- const quickMap=qm?'<div>'+wxLink('https://quickmap.dot.ca.gov/','Caltrans QuickMap incident listing')+' · '+esc(({complete:'checked',partial:'incomplete listing',stale:'stale · not used',unverified:'unverified · not used',unavailable:'unavailable'})[qm.state]||'unverified')+esc(timeInfo(qm))+' · republishes CHP</div>':'';
+ const quickMap=qm?'<div>'+wxLink('https://quickmap.dot.ca.gov/','Caltrans QuickMap incident listing')+' · '+esc(({complete:'checked',partial:'incomplete listing',stale:'stale · not used',unverified:'unverified · not used',unavailable:'unavailable'})[qm.state]||'unverified')+esc(timeInfo(qm))+esc(quickMapInventoryNote(qm))+' · republishes CHP</div>':'';
  if(!detail&&!xml&&!quickMap)return '';
  return '<details data-refresh-anchor="chp-source-checks"><summary>CHP source checks'+(failed.length?' · '+failed.length+' mobile centers incomplete':'')+'</summary>'+detail+xml+quickMap+'<small>Source response clocks are not incident or reopening times. Stale or failed reports cannot verify clearance.</small></details>';
 }
@@ -11117,6 +11122,11 @@ function returnWeatherReceipt(row){
  return '<small style="display:block">'+esc('Scheduled check '+dateTime(row.checkedAt)+' · '+state+counts+delta+warnings)+'</small>';
 }
 function corridorGridReadNote(p){
+ const archived=p?.archiveRevalidation;
+ if(archived){
+  const msg=archived.state==='recovered'?'Newer exact forecast recovered and checked against retained issue clock.':'Exact forecast issue recheck did not resolve the retained source constraint. Affected values unverified.';
+  return '<small style="display:block">'+esc(msg+' Initial hourly/grid '+dateTime(archived.initialHourlyIssue)+' / '+dateTime(archived.initialGridIssue)+' · retained '+dateTime(archived.retainedHourlyIssue)+' / '+dateTime(archived.retainedGridIssue)+'. No neighboring forecast substituted.')+'</small>';
+ }
  const peer=p?.officePeerLag;
  if(peer){
   const msg=peer.state==='recovered'?'Exact hourly and grid products recovered on recheck.':'Older exact corridor products; freshness unresolved. Current hourly and quantitative forecasts withheld.';

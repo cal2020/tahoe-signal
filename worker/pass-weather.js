@@ -77,10 +77,14 @@ function corridorGridHeight(p){
  return Number.isFinite(e?.value)?e.unitCode==='wmoUnit:m'?Math.round(e.value/.3048):e.unitCode==='wmoUnit:ft'?Math.round(e.value):null:null;
 }
 function corridorGridReader(fetchJSON,now){
- const shared=new Map(),initialCells=new Map(),peerChecks=new Map();let alternateDenied=false;
- const safe=async (url,format)=>{try{return {data:await (format?fetchJSON(url,format):fetchJSON(url)),failure:null}}catch(e){
+ const shared=new Map(),initialCells=new Map(),peerChecks=new Map(),archiveReads=new Map();let alternateDenied=false;
+ const markFailure=e=>{
   const status=/Source returned (\d{3})/.exec(e?.message||'')?.[1];
   if(['401','403','429','451'].includes(status))alternateDenied=true;
+  return status;
+ };
+ const safe=async (url,format)=>{if(alternateDenied)return {data:null,failure:'suppressed-after-denial'};try{return {data:await (format?fetchJSON(url,format):fetchJSON(url)),failure:null}}catch(e){
+  const status=markFailure(e);
   return {data:null,failure:status?'http-'+status:e?.message==='Unverified grid representation'?'representation-unverified':'transport-unavailable'};
  }};
  const known=rows=>rows.some(h=>corridorRawFields.some(f=>Number.isFinite(h[f])));
@@ -143,7 +147,77 @@ function corridorGridReader(fetchJSON,now){
   })());
   return peerChecks.get(gridId);
  };
+ // Use a previously observed, newer exact-product issue as a recovery
+ // signal even when every neighboring cell returns the same older generation.
+ // Re-read only the affected products, once per exact cell in this request.
+ read.archiveRecheck=async(row,receipt,blocked)=>{
+  const evidence=receipt?.issueEvidence,gridId=row.gridId,initial=initialCells.get(gridId);
+  const products=[['hourly','issuedAt','hourlyConflict'],['grid','gridIssuedAt','gridConflict']].filter(([kind])=>blocked?.[kind]==='older-issue');
+  if(!products.length)return row;
+  const report={state:'unresolved',initialHourlyIssue:row.issuedAt,initialGridIssue:row.gridIssuedAt,retainedHourlyIssue:evidence?.issuedAt??null,retainedGridIssue:evidence?.gridIssuedAt??null,attempts:[]};
+  const fail=reason=>({...row,archiveRevalidation:{...report,reason}});
+  if(alternateDenied)return fail('suppressed-after-denial');
+  if(row.officePeerLag||row.gridRepresentationCheck)return fail('cell-recheck-budget-already-used');
+  if(!initial||!evidence||evidence.gridId!==gridId||evidence.elevationFt!==row.elevationFt||!exactCorridorIdentity(initial.raw,gridId)||!Number.isFinite(corridorGridHeight(initial.raw)))return fail('exact-initial-cell-unverified');
+  const accepted={...initial};
+  for(const [kind,field,conflict] of products){
+   if(alternateDenied){report.attempts.push({product:kind,state:'suppressed-after-denial',issue:null,requested:false});return fail('suppressed-after-denial')}
+   const key=gridId+':'+kind,base='https://api.weather.gov/gridpoints/'+gridId,url=kind==='hourly'?base+'/forecast/hourly':base;
+   const requested=!archiveReads.has(key);
+   if(requested)archiveReads.set(key,safe(url,kind==='grid'?'jsonld':undefined));
+   const response=await archiveReads.get(key),candidate=matchingPassCell(response.data,gridId);
+   const clock=passCurrent(candidate?.updateTime,now)?candidate.updateTime:null;
+   const attempt={product:kind,state:response.failure||'unqualified',issue:clock,requested};report.attempts.push(attempt);
+   const prev=nwsRangeTime(row[field]),retained=nwsRangeTime(evidence[field]),next=nwsRangeTime(clock);
+   const exact=kind==='grid'?exactCorridorIdentity(candidate,gridId)&&corridorGridHeight(candidate)===corridorGridHeight(initial.raw):candidate&&Number.isFinite(corridorGridHeight(candidate))&&corridorGridHeight(candidate)===row.elevationFt&&Array.isArray(candidate.periods);
+   if(response.failure||!exact||!Number.isFinite(next)||!(next>prev&&next>=retained)||evidence[conflict]&&next===retained)return fail(response.failure||'newer-exact-issue-not-verified');
+   attempt.state='qualifying-newer-issue';accepted[kind==='grid'?'raw':'hourly']=candidate;
+  }
+  const next=passHours(accepted.hourly,accepted.raw,now);
+  if(next.unavailable||next.elevationFt!==row.elevationFt||!passCurrent(next.gridIssuedAt,now)||!known(next.hours)||Math.abs(nwsRangeTime(next.issuedAt)-nwsRangeTime(next.gridIssuedAt))>=corridorGridLag)return fail('coherent-product-pair-not-verified');
+  return {...row,...next,archiveRevalidation:{...report,state:'candidate-recovered'}};
+ };
+ read.markFailure=markFailure;read.blocked=()=>alternateDenied;
  return read;
+}
+// A second archive comparison is needed only after a candidate actually
+// advanced an issue. It must not silently pass on unavailable archive storage.
+async function finalizeCorridorEvidence(current,readGrid,readBackground,now){
+ if(!readBackground)return current;
+ const background=await readBackground(current),attached=attachReturnWeatherEvidence(current,background,now);
+ const isPass=Array.isArray(current.passes),key=isPass?'passes':'points',rows=current[key],next=[];
+ let recovered=false;
+ for(let i=0;i<rows.length;i++){
+  const row=rows[i],prior=attached[key][i],receipt=background?.find(r=>r.id===(row.road||row.name));
+  let checked=await readGrid.archiveRecheck(row,receipt,prior.archiveConstraint);
+  if(checked.archiveRevalidation?.state==='candidate-recovered'){
+   recovered=true;
+   if(isPass)checked={...checked,gridElevationDifferenceFt:checked.elevationFt-checked.roadElevationFt,weatherScreen:screenPassForecast(checked,now)};
+  }
+  next.push(checked);
+ }
+ const candidate={...current,[key]:next};
+ if(!recovered)return attachReturnWeatherEvidence(candidate,background,now);
+ const second=await readBackground(candidate);
+ // Preserve the first constraints for every other row, and require a
+ // non-regressing second receipt for each recovered candidate.
+ const selected=new Map((background||[]).map(r=>[r.id,r]));
+ const qualifying=new Set();
+ for(let i=0;i<next.length;i++){
+  const row=next[i],id=row.road||row.name;
+  if(row.archiveRevalidation?.state!=='candidate-recovered')continue;
+  const old=selected.get(id)?.issueEvidence,latest=second?.find(r=>r.id===id),e=latest?.issueEvidence;
+  const stable=old&&e&&old.gridId===row.gridId&&e.gridId===row.gridId&&old.elevationFt===row.elevationFt&&e.elevationFt===row.elevationFt&&
+   [['issuedAt','hourlyConflict'],['gridIssuedAt','gridConflict']].every(([f,flag])=>!Number.isFinite(Date.parse(old[f]))||Date.parse(e[f])>=Date.parse(old[f])&&(!equalReturnIssue(e[f],old[f])||!old[flag]||e[flag]));
+  if(stable){selected.set(id,latest);qualifying.add(id)}
+  else next[i]={...rows[i],archiveRevalidation:{...row.archiveRevalidation,state:'unresolved',reason:'archive-recomparison-unavailable'}};
+ }
+ const final=attachReturnWeatherEvidence({...candidate,[key]:next},[...selected.values()],now);
+ final[key]=final[key].map(row=>{
+  if(!qualifying.has(row.road||row.name))return row;
+  return {...row,archiveRevalidation:{...row.archiveRevalidation,...(row.archiveConstraint?{state:'unresolved',reason:'archived-issue-remains-constrained'}:{state:'recovered'})}};
+ });
+ return final;
 }
 function passWarnings(response,now){
  const warnings=[];
@@ -184,9 +258,9 @@ export function screenPassForecast(pass,now=Date.now()){
  finish();
  return base;
 }
-export async function fetchPassWeather(fetchJSON,now=Date.now(),onlyRoad=null){
- const safe=async url=>{try{return await fetchJSON(url)}catch{return null}};
+export async function fetchPassWeather(fetchJSON,now=Date.now(),onlyRoad=null,readBackground=null){
  const readGrid=corridorGridReader(fetchJSON,+now);
+ const safe=async url=>{if(readGrid.blocked())return null;try{return await fetchJSON(url)}catch(e){readGrid.markFailure(e);return null}};
  const gridAt=async(lat,lon)=>{
   const key=lat.toFixed(4)+','+lon.toFixed(4),point=await safe('https://api.weather.gov/points/'+key),p=point?.properties;
   if(!['REV','STO'].includes(p?.gridId)||![p.gridX,p.gridY].every(v=>Number.isInteger(v)&&v>=0&&v<1000))return {unavailable:true,hours:[]};
@@ -205,7 +279,7 @@ export async function fetchPassWeather(fetchJSON,now=Date.now(),onlyRoad=null){
   const row={...pass,source,...passWarnings(alerts,now),...forecast,gridElevationDifferenceFt:delta,...(nearby?{comparison}: {})};
   return {...row,weatherScreen:screenPassForecast(row,now)};
  }));
- return {retrievedAt:new Date(now).toISOString(),passes};
+ return finalizeCorridorEvidence({retrievedAt:new Date(now).toISOString(),passes},readGrid,readBackground,now);
 }
 
 // Separate corridor reference points let a Sierra pass comparison reflect
@@ -223,11 +297,11 @@ const returnWeatherPoints={
  'kingsbury':[['Kingsbury Grade (US-50)',38.967689,-119.936352],['Daggett Pass',38.976522,-119.888738],['SR-207 Kingsbury',38.9608,-119.846901],['Kingsbury Grade (SR-206)',38.928562,-119.839054]],
  'approach88':[['Luther Pass',38.7871,-119.9428],['Picketts Junction',38.7794,-119.9191],['Woodfords',38.773676,-119.827173],['SR-88 state line',38.847162,-119.779019],['Minden (US-395)',38.961072,-119.778603]]
 };
-export async function fetchReturnWeather(fetchJSON,group,now=Date.now(),onlyName=null){
- const safe=async url=>{try{return await fetchJSON(url)}catch{return null}};
+export async function fetchReturnWeather(fetchJSON,group,now=Date.now(),onlyName=null,readBackground=null){
  // Reuse requests if two reference locations map to the same official grid.
  // Warnings remain point-specific. Raw grid values retain their own issue time.
  const readGrid=corridorGridReader(fetchJSON,+now);
+ const safe=async url=>{if(readGrid.blocked())return null;try{return await fetchJSON(url)}catch(e){readGrid.markFailure(e);return null}};
  const points=await Promise.all((returnWeatherPoints[group]||[]).filter(([name])=>onlyName===null||name===onlyName).map(async([name,lat,lon])=>{
   const key=lat.toFixed(4)+','+lon.toFixed(4),source='https://forecast.weather.gov/MapClick.php?lat='+lat+'&lon='+lon;
   const [point,alerts]=await Promise.all([safe('https://api.weather.gov/points/'+key),safe('https://api.weather.gov/alerts/active?point='+key)]);
@@ -263,7 +337,7 @@ export async function fetchReturnWeather(fetchJSON,group,now=Date.now(),onlyName
   const peer=candidates.sort((a,b)=>Math.min(nwsRangeTime(b.issuedAt),nwsRangeTime(b.gridIssuedAt))-Math.min(nwsRangeTime(a.issuedAt),nwsRangeTime(a.gridIssuedAt)))[0];
   return {...row,...await readGrid.peerRecheck(row,peer)};
  }));
- return {group,points:current,retrievedAt:new Date(now).toISOString()};
+ return finalizeCorridorEvidence({group,points:current,retrievedAt:new Date(now).toISOString()},readGrid,readBackground,now);
 }
 
 // One independent corridor/pass check every third scheduled minute; both passes and all 18
