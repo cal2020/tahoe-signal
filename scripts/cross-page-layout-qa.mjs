@@ -152,12 +152,14 @@ try{
       await measure('forecast-area-expansion-expanded');tracked.add('forecast-area-expansion');
      }
      await measure('forecast-cards');
-     const archived=page.locator('details.wx-shared-disclosure').filter({hasText:'Historical NOAA forecasts'});
+     const archived=page.locator('details.wx-shared-disclosure').filter({hasText:'Historical NOAA archive'});
      await archived.locator(':scope > summary').click();
      const cycles=archived.locator('details');assert.equal(await cycles.count(),2);
      for(let i=0;i<2;i++)await cycles.nth(i).locator('summary').click();
      assert.equal(await archived.locator('[data-ndfd-resort]').count(),12);
      assert.equal(await archived.locator('[data-ndfd-resort="heavenly"]').count(),2);
+     assert.equal(await archived.getByText('Operational-test product',{exact:false}).count()>=2,true);
+     assert.equal(await archived.locator('.wx-value').count(),0);
      await measure('forecast-historical-expanded');
      if(width===402&&mode==='rich')await page.screenshot({path:join(out,'forecast-historical-402.png'),fullPage:false});
      await area.selectOption('heavenly');

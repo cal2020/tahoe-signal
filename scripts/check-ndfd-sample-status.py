@@ -106,6 +106,15 @@ def self_test():
             raise AssertionError("unqualified archive accepted")
     records = [validate_record(s) for s in json.loads(RECEIPT.read_text())["samples"]]
     assert {i["key"] for i, _ in records} == EXPECTED
+    retained = json.loads(RECEIPT.with_name("ndfd-snow-sample-status-20270102.json").read_text())["samples"]
+    assert len(retained) == len(records) == 2
+    for item, digest in records:
+        matches = [r for r in retained if r["object"] == item and r["sha256"] == digest]
+        assert len(matches) == 1
+        r = matches[0]
+        assert r["source"] == sample_reader.archive.BUCKET + item["key"]
+        assert len(r["messages"]) == 12 and all(m["statusCode"] == 1 for m in r["messages"])
+        assert r["statusCodes"] == [1] and not r["operationalStatusOnly"] and not r["admittedAsOriginalForecast"]
     print("NDFD fixed-sample status fixtures passed")
 
 

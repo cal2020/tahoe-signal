@@ -1,0 +1,359 @@
+{
+  "workflowRun": 53287543757,
+  "job": 165024324241,
+  "head": "1a7d7ef479edf522b03b2256b38ca16731e8cc30",
+  "purpose": "Exact publisher object size, hash, GRIB2 product status. Research only. No original point forecast admission.",
+  "statusTable": "https://www.nco.ncep.noaa.gov/pmb/docs/grib2/grib2_doc/grib2_table1-3.shtml",
+  "samples": [
+    {
+      "state": "publisher-object-status-verified",
+      "checkedAt": "2027-01-02T10:58:49.833898+00:00",
+      "source": "https://noaa-ndfd-pds.s3.amazonaws.com/wmo/snow/2026/12/19/YSUZ98_KWBN_202612192347",
+      "object": {
+        "key": "wmo/snow/2026/12/19/YSUZ98_KWBN_202612192347",
+        "lastModified": "2026-12-19T23:51:31.000Z",
+        "bytes": 3396291
+      },
+      "sha256": "1ba27b3d969acd1fa63c10ed9882d779a05e1437c28b13c615fcbf2b86483956",
+      "messages": [
+        {
+          "offset": 80,
+          "length": 270703,
+          "statusCode": 1,
+          "referenceTimeFields": [
+            2026,
+            12,
+            20,
+            0,
+            0,
+            0
+          ]
+        },
+        {
+          "offset": 270823,
+          "length": 260731,
+          "statusCode": 1,
+          "referenceTimeFields": [
+            2026,
+            12,
+            20,
+            0,
+            0,
+            0
+          ]
+        },
+        {
+          "offset": 531594,
+          "length": 265146,
+          "statusCode": 1,
+          "referenceTimeFields": [
+            2026,
+            12,
+            20,
+            0,
+            0,
+            0
+          ]
+        },
+        {
+          "offset": 796780,
+          "length": 259182,
+          "statusCode": 1,
+          "referenceTimeFields": [
+            2026,
+            12,
+            20,
+            0,
+            0,
+            0
+          ]
+        },
+        {
+          "offset": 1056002,
+          "length": 283246,
+          "statusCode": 1,
+          "referenceTimeFields": [
+            2026,
+            12,
+            20,
+            0,
+            0,
+            0
+          ]
+        },
+        {
+          "offset": 1339288,
+          "length": 320796,
+          "statusCode": 1,
+          "referenceTimeFields": [
+            2026,
+            12,
+            20,
+            0,
+            0,
+            0
+          ]
+        },
+        {
+          "offset": 1660124,
+          "length": 311380,
+          "statusCode": 1,
+          "referenceTimeFields": [
+            2026,
+            12,
+            20,
+            0,
+            0,
+            0
+          ]
+        },
+        {
+          "offset": 1971544,
+          "length": 309586,
+          "statusCode": 1,
+          "referenceTimeFields": [
+            2026,
+            12,
+            20,
+            0,
+            0,
+            0
+          ]
+        },
+        {
+          "offset": 2281170,
+          "length": 287406,
+          "statusCode": 1,
+          "referenceTimeFields": [
+            2026,
+            12,
+            20,
+            0,
+            0,
+            0
+          ]
+        },
+        {
+          "offset": 2568616,
+          "length": 274509,
+          "statusCode": 1,
+          "referenceTimeFields": [
+            2026,
+            12,
+            20,
+            0,
+            0,
+            0
+          ]
+        },
+        {
+          "offset": 2843165,
+          "length": 269659,
+          "statusCode": 1,
+          "referenceTimeFields": [
+            2026,
+            12,
+            20,
+            0,
+            0,
+            0
+          ]
+        },
+        {
+          "offset": 3112864,
+          "length": 283427,
+          "statusCode": 1,
+          "referenceTimeFields": [
+            2026,
+            12,
+            20,
+            0,
+            0,
+            0
+          ]
+        }
+      ],
+      "statusCodes": [
+        1
+      ],
+      "operationalStatusOnly": false,
+      "admittedAsOriginalForecast": false,
+      "statusTable": "https://www.nco.ncep.noaa.gov/pmb/docs/grib2/grib2_doc/grib2_table1-3.shtml"
+    },
+    {
+      "state": "publisher-object-status-verified",
+      "checkedAt": "2027-01-02T10:58:49.978163+00:00",
+      "source": "https://noaa-ndfd-pds.s3.amazonaws.com/wmo/snow/2026/12/30/YSUZ98_KWBN_202612302347",
+      "object": {
+        "key": "wmo/snow/2026/12/30/YSUZ98_KWBN_202612302347",
+        "lastModified": "2026-12-30T23:50:23.000Z",
+        "bytes": 3442256
+      },
+      "sha256": "c9a51c20856170bde893606f231e35e5e70ae5082725a6ae4c9326e86b201ec3",
+      "messages": [
+        {
+          "offset": 80,
+          "length": 299003,
+          "statusCode": 1,
+          "referenceTimeFields": [
+            2026,
+            12,
+            31,
+            0,
+            0,
+            0
+          ]
+        },
+        {
+          "offset": 299123,
+          "length": 283485,
+          "statusCode": 1,
+          "referenceTimeFields": [
+            2026,
+            12,
+            31,
+            0,
+            0,
+            0
+          ]
+        },
+        {
+          "offset": 582648,
+          "length": 284360,
+          "statusCode": 1,
+          "referenceTimeFields": [
+            2026,
+            12,
+            31,
+            0,
+            0,
+            0
+          ]
+        },
+        {
+          "offset": 867048,
+          "length": 267413,
+          "statusCode": 1,
+          "referenceTimeFields": [
+            2026,
+            12,
+            31,
+            0,
+            0,
+            0
+          ]
+        },
+        {
+          "offset": 1134501,
+          "length": 289830,
+          "statusCode": 1,
+          "referenceTimeFields": [
+            2026,
+            12,
+            31,
+            0,
+            0,
+            0
+          ]
+        },
+        {
+          "offset": 1424371,
+          "length": 278108,
+          "statusCode": 1,
+          "referenceTimeFields": [
+            2026,
+            12,
+            31,
+            0,
+            0,
+            0
+          ]
+        },
+        {
+          "offset": 1702519,
+          "length": 263069,
+          "statusCode": 1,
+          "referenceTimeFields": [
+            2026,
+            12,
+            31,
+            0,
+            0,
+            0
+          ]
+        },
+        {
+          "offset": 1965628,
+          "length": 258971,
+          "statusCode": 1,
+          "referenceTimeFields": [
+            2026,
+            12,
+            31,
+            0,
+            0,
+            0
+          ]
+        },
+        {
+          "offset": 2224639,
+          "length": 280506,
+          "statusCode": 1,
+          "referenceTimeFields": [
+            2026,
+            12,
+            31,
+            0,
+            0,
+            0
+          ]
+        },
+        {
+          "offset": 2505185,
+          "length": 308261,
+          "statusCode": 1,
+          "referenceTimeFields": [
+            2026,
+            12,
+            31,
+            0,
+            0,
+            0
+          ]
+        },
+        {
+          "offset": 2813486,
+          "length": 318237,
+          "statusCode": 1,
+          "referenceTimeFields": [
+            2026,
+            12,
+            31,
+            0,
+            0,
+            0
+          ]
+        },
+        {
+          "offset": 3131763,
+          "length": 310493,
+          "statusCode": 1,
+          "referenceTimeFields": [
+            2026,
+            12,
+            31,
+            0,
+            0,
+            0
+          ]
+        }
+      ],
+      "statusCodes": [
+        1
+      ],
+      "operationalStatusOnly": false,
+      "admittedAsOriginalForecast": false,
+      "statusTable": "https://www.nco.ncep.noaa.gov/pmb/docs/grib2/grib2_doc/grib2_table1-3.shtml"
+    }
+  ]
+}
