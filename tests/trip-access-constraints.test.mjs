@@ -39,3 +39,21 @@ test('known resort lot listing names and unknown custom lots remain independent'
  assert.equal(p.run("tripResortEvidence('rose','main',dayPlanToday()).selectedFull"),false);
  assert.equal(p.run("tripResortEvidence('rose','main',dayPlanToday()).lotsCurrent"),false);
 });
+
+test('a single parking-address post appears only under parking, while mixed actual road restrictions remain visible',async()=>{
+ const p=page({now});await p.settle();
+ const notice="Heavenly Conditions - 11:30 AM | PARKING UPDATE: California Base and Boulder parking lots are full. Parking is available at approved street locations, at 1 College Drive (CA), and at 175 Hwy 50 (Douglas County parking garage) with free shuttle service 'til 5 PM.",post={text:notice,publishedAt:now,sourceLabel:'Marc Merlin conditions relay',source:'https://lists.merlins.org/archives/hvconditions/2027-January.txt'};
+ p.run('state.resortFeeds='+JSON.stringify([{id:'heavenly',latestAccess:post,latestParking:post,relay:{observedAt:now}}]));
+ assert.equal(p.run("tripResortEvidence('heavenly','california',dayPlanToday()).access"),null);
+ assert.equal(p.run("tripAccessUpdate('heavenly','california')"),'');
+ const markup=()=>p.run("tripResortConstraintMarkup('heavenly','california',dayPlanToday())");
+ let html=markup();assert.equal((html.match(/175 Hwy 50/g)||[]).length,1);
+ assert.match(html,/Current resort-road passage unverified/);
+ assert.match(html,/Parking report/);assert.match(html,/Published Jan 2/);
+ assert.match(html,/id="tripResortSourceReports"/);
+ const mixed={...post,text:'Parking lot full. Access road remains closed.'};
+ p.run('state.resortFeeds[0].latestAccess='+JSON.stringify(mixed)+';state.resortFeeds[0].latestParking='+JSON.stringify(mixed));
+ assert.equal(p.run("tripResortEvidence('heavenly','california',dayPlanToday()).closedAccess"),true);
+ html=markup();assert.match(html,/Resort access restriction reported/);assert.equal((html.match(/Access road remains closed/g)||[]).length,1);
+ assert.match(html,/Road access and parking report/);
+});
