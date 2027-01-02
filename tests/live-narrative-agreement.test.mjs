@@ -1,6 +1,6 @@
 import test from 'node:test';import assert from 'node:assert/strict';import {compareNarrative} from '../scripts/live-narrative-agreement.mjs';
 const clock='2027-01-01T10:35:00Z',issue='2027-01-01T09:00:41Z',source='https://api.weather.gov/gridpoints/STO/94,63/forecast';
-const period={startTime:'2027-01-01T14:00:00Z',endTime:'2027-01-02T02:00:00Z',name:'Friday',temperature:23,temperatureUnit:'F',detailedForecast:'Snow'};
+const period={startTime:'2027-01-01T14:00:00Z',endTime:'2027-01-02T02:00:00Z',name:'Friday',temperature:23,temperatureUnit:'F',shortForecast:'Snow',detailedForecast:'Snow'};
 const first={...period,name:'Overnight',startTime:'2027-01-01T10:00:00Z',endTime:'2027-01-01T14:00:00Z'};
 const raw={properties:{gridId:'STO',gridX:94,gridY:63,elevation:{unitCode:'wmoUnit:ft',value:8802},updateTime:issue,periods:[first,period]}};
 const report={id:'kirkwood',office:'STO',x:94,y:63,forecastSource:source,checkedAt:clock,forecastRead:'older-generation-returned',unavailable:true,partialForecast:{state:'matched-future-periods-only',issuedAt:issue,checkedAt:clock,gridElevationFt:8802,periods:[period]}};
@@ -125,4 +125,31 @@ test('independent audit rechecks a declared first-capture same-generation disput
  assert.equal((await run(conflict,malformed)).result.rows[0].conflictEvidence.state,'incomplete-source-sequence');
  const invalid={...conflict,generationConflict:{...conflict.generationConflict,sources:[source,'https://example.com/unsafe']}};
  const bad=await run(invalid,different);assert.equal(bad.result.rows[0].conflictEvidence.state,'invalid-conflict-receipt');assert.ok(!bad.seen.includes(alternate));assert.ok(!bad.seen.includes('https://example.com/unsafe'));
+});
+
+test('canonical URL alone is not cell identity and invalid matching content or generation clocks never count current',()=>{
+ const gen='2027-01-01T10:20:00Z',live={...report,unavailable:false,partialForecast:undefined,forecastRead:'direct',issuedAt:issue,generatedAt:gen,gridElevationFt:8802,periods:[first,period]};
+ const exact={properties:{...raw.properties,generatedAt:gen}};
+ const compare=(r,f)=>compareNarrative('kirkwood',r,f,clock);
+ assert.equal(compare(live,exact).state,'live-source-matched');
+ assert.equal(compare(live,exact).generationAgreement,'same-generation');
+ const newer={properties:{...exact.properties,generatedAt:'2027-01-01T10:40:00Z'}};
+ // The independent response can be generated after the app's earlier receipt.
+ const rolling=compareNarrative('kirkwood',live,newer,clock,source,'2027-01-01T10:41:00Z');
+ assert.equal(rolling.state,'live-source-matched');assert.equal(rolling.generationAgreement,'different-generation');
+ assert.equal(compare(live,newer).state,'matching-source-not-current');
+ const appBad={...live,generatedAt:'2027-01-01T11:00:00Z'};
+ assert.equal(compare(appBad,exact).appGenerationState,'invalid');assert.equal(compare(appBad,exact).state,'matching-source-not-current');
+ const unclocked={...live};delete unclocked.generatedAt;
+ assert.equal(compare(unclocked,exact).generationAgreement,'generation-unverified');
+ const missing={properties:{...exact.properties}};delete missing.properties.gridX;
+ assert.equal(compare(live,missing).state,'target-unverified');
+ const wrong={...exact,geometry:{type:'Polygon',coordinates:[[[0,0],[0,1],[1,1],[1,0],[0,0]]]}};
+ assert.equal(compare(live,wrong).state,'target-unverified');
+ const height={properties:{...exact.properties,elevation:{unitCode:'wmoUnit:ft',value:'8802'}}};
+ assert.equal(compare(live,height).state,'target-unverified');
+ const invalid=[first,{...period,temperature:1000}],bad=compare({...live,periods:invalid},{properties:{...exact.properties,periods:invalid}});
+ assert.equal(bad.state,'window-or-content-differs');assert.equal(bad.scheduleValid,false);
+ const gap=[first,{...period,startTime:'2027-01-01T15:00:00Z'}],gapResult=compare({...live,periods:gap},{properties:{...exact.properties,periods:gap}});
+ assert.equal(gapResult.state,'window-or-content-differs');assert.equal(gapResult.scheduleValid,false);
 });

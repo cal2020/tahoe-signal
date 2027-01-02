@@ -175,13 +175,14 @@ function narrativeFutureAgreement(prior,reads,s,now,{twoPresentations=false,read
  });
  if(!valid)return null;
  const active=p=>Number.isFinite(Date.parse(p?.startTime))&&Date.parse(p.startTime)<Date.parse(p.endTime)&&Date.parse(p.endTime)>now;
+ const qualified=p=>verifiedNarrativePeriods([p],now).length===1;
  const published=p=>typeof p.detailedForecast==='string'&&p.detailedForecast.trim()||typeof p.shortForecast==='string'&&p.shortForecast.trim();
  const same=(p,q)=>Date.parse(p.startTime)===Date.parse(q.startTime)&&Date.parse(p.endTime)===Date.parse(q.endTime)&&narrativePeriodFields.every(k=>p[k]===q[k]);
  const overlaps=(p,q)=>Date.parse(p.startTime)<Date.parse(q.endTime)&&Date.parse(p.endTime)>Date.parse(q.startTime);
  const all=[prior.periods,...reads.map(r=>r.feature.properties.periods)].map(rows=>rows.filter(active));
- const future=all[0].filter(p=>Date.parse(p.startTime)>=now&&published(p));
+ const future=all[0].filter(p=>Date.parse(p.startTime)>=now&&published(p)&&qualified(p));
  const matched=future.filter(p=>all.every(rows=>{
-  const overlap=rows.filter(q=>overlaps(p,q));return overlap.length===1&&same(p,overlap[0]);
+  const overlap=rows.filter(q=>overlaps(p,q));return overlap.length===1&&qualified(overlap[0])&&same(p,overlap[0]);
  }));
  if(!matched.length)return null;
  return {state:'matched-future-periods-only',issuedAt:prior.issuedAt,grid:[s.office,s.x,s.y],gridElevationFt:prior.gridElevationFt,
@@ -190,7 +191,16 @@ function narrativeFutureAgreement(prior,reads,s,now,{twoPresentations=false,read
 }
 const narrativeHeight=e=>e?.unitCode==='wmoUnit:m'&&Number.isFinite(e.value)&&e.value>0?Math.round(e.value/0.3048):e?.unitCode==='wmoUnit:ft'&&Number.isFinite(e.value)&&e.value>0?Math.round(e.value):null;
 
-const narrativeGeneration=(f,now)=>{const n=Date.parse(f?.generatedAt);return Number.isFinite(n)&&n>=Date.parse(f?.updateTime||f?.issuedAt)&&n<=now+300000?n:NaN};
+// An issue or explicit generation must be an unambiguous publisher clock.
+// A timestamp ahead of this receipt cannot establish current forecast data.
+// Missing generation in legacy responses is issue-only evidence, never
+// exact generation agreement.
+function narrativeClock(v){
+ if(typeof v!=='string'||!/^20\d{2}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/.test(v))return NaN;
+ const t=Date.parse(v),d=new Date(v.slice(0,10)+'T00:00:00Z');
+ return Number.isFinite(t)&&Number.isFinite(+d)&&d.toISOString().slice(0,10)===v.slice(0,10)?t:NaN;
+}
+const narrativeGeneration=(f,now)=>{const n=narrativeClock(f?.generatedAt);return Number.isFinite(n)&&n>=narrativeClock(f?.updateTime||f?.issuedAt)&&n<=now?n:NaN};
 // Preserve the original issue, capture and period windows. The archived
 // narrative is never assigned to the live periods field, a current watch,
 // the quantitative scorecard, or the trip planner.
@@ -233,8 +243,8 @@ export async function fetchMountainForecasts(fetchJSON,db=null,now=Date.now()){
   // of the same resource is not a way around an HTTP 4xx response.
   if(transportMissing&&initialFailure?.httpStatus>=400&&initialFailure.httpStatus<500)return {...report,unavailable:true,forecastRead:'transport-unavailable',transportFailure:initialFailure,...(prior?{priorForecast:prior}:{})};
   const exactFeature=value=>{
-   const f=value?.properties,clock=Date.parse(f?.updateTime);
-   return !!f&&Array.isArray(f.periods)&&Number.isFinite(clock)&&clock<=now+300000&&
+   const f=value?.properties,clock=narrativeClock(f?.updateTime);
+   return !!f&&Array.isArray(f.periods)&&Number.isFinite(clock)&&clock<=now&&
     !['gridId','gridX','gridY'].some((k,i)=>f[k]!=null&&f[k]!==[s.office,s.x,s.y][i])&&
     (!value.geometry||gridForecastPage(value,s));
   };
@@ -255,14 +265,14 @@ export async function fetchMountainForecasts(fetchJSON,db=null,now=Date.now()){
     revalidation.returnedIssue=p?.updateTime??null;revalidation.returnedGeneratedAt=p?.generatedAt??null;
     const nonregress=!prior||issue>priorIssue||issue===priorIssue&&(!Number.isFinite(priorGenerated)||Number.isFinite(generated)&&generated>=priorGenerated||equivalentPrior(p));
     const improves=transportMissing||issue>firstIssue||issue===firstIssue&&Number.isFinite(generated)&&(!Number.isFinite(firstGenerated)||generated>firstGenerated);
-    if(exactFeature(candidate)&&hasExactCell(candidate)&&p.periods.some(usablePeriod)&&nonregress&&improves){
+    if(exactFeature(candidate)&&hasExactCell(candidate)&&narrativeHeight(p.elevation)>0&&verifiedNarrativePeriods(p.periods,now).length>0&&(p.generatedAt==null||Number.isFinite(generated))&&nonregress&&improves){
      feature=candidate;readSource=alternateSource;transportMissing=false;revalidation.recovered=true;
     }else revalidation.recovered=false;
    }catch(error){revalidation.recovered=false;revalidation.unavailable=true;revalidation.failure=sourceTransportFailure(error);if([401,403,429,451].includes(revalidation.failure.httpStatus))deniedStatus=revalidation.failure.httpStatus}
    report.revalidation=revalidation;
   }
   if(transportMissing)return {...report,unavailable:true,forecastRead:'transport-unavailable',transportFailure:initialFailure,...(prior?{priorForecast:prior}:{})};
-  const f=feature?.properties,issue=Date.parse(f?.updateTime),e=f?.elevation;
+  const f=feature?.properties,issue=narrativeClock(f?.updateTime),e=f?.elevation;
   if(!f||!Array.isArray(f.periods)||!Number.isFinite(issue)||issue>now+300000||['gridId','gridX','gridY'].some((k,i)=>f[k]!=null&&f[k]!==[s.office,s.x,s.y][i]))return {...report,unavailable:true,forecastRead:'grid-unverified'};
   // NWS periodic forecast polygon, when present, must be for this cell.
   if(feature.geometry&&!gridForecastPage(feature,s))return {...report,unavailable:true,forecastRead:'grid-unverified'};
@@ -271,7 +281,7 @@ export async function fetchMountainForecasts(fetchJSON,db=null,now=Date.now()){
   if(!periods.length)return {...report,unavailable:true,forecastRead:'grid-unverified'};
   const generated=narrativeGeneration(f,now);
   const exactGrid=hasExactCell(feature),sequenceVerified=verifiedNarrativePeriods(f.periods,now).length>0;
-  const verifiedIdentity=exactGrid&&gridElevationFt>0&&sequenceVerified&&issue<=now&&now-issue<=12*3600000;
+  const verifiedIdentity=exactGrid&&gridElevationFt>0&&sequenceVerified&&issue<=now&&now-issue<=12*3600000&&(f.generatedAt==null||Number.isFinite(generated));
   const sameGeneration=prior&&issue===priorIssue&&Number.isFinite(priorGenerated)&&generated===priorGenerated;
   const newClock=verifiedIdentity&&(issue>priorIssue||issue===priorIssue&&Number.isFinite(generated)&&generated>priorGenerated&&generated<=now);
   const competing=alternateFeature?.properties;
@@ -325,6 +335,12 @@ export async function fetchMountainForecasts(fetchJSON,db=null,now=Date.now()){
    const partial=priorIssue===issue&&Number.isFinite(generated)&&exactReads[0]?.source===readSource?narrativeFutureAgreement(prior,exactReads,s,now):null;
    return {...report,unavailable:true,forecastRead:priorIssue>issue?'older-issue-returned':'older-generation-returned',returnedIssue:f.updateTime,...(Number.isFinite(generated)?{returnedGeneratedAt:f.generatedAt}:{}),priorForecast:prior,...(partial?{partialForecast:partial}:{})};
   }
+  // A canonical URL alone does not verify that the returned representation
+  // actually identifies its grid or forecast elevation. Do not publish
+  // those periods as current, or make them planner/watch/cache inputs.
+  // Explicitly invalid generation and future issue clocks are not omissions.
+  const sourceDetail=!exactGrid?'grid-identity':!(gridElevationFt>0)?'grid-elevation':issue>now?'issue-clock':f.generatedAt!=null&&!Number.isFinite(generated)?'generation-clock':null;
+  if(sourceDetail)return {...report,unavailable:true,forecastRead:'source-details-unverified',sourceDetail,forecastReadSource:readSource,returnedIssue:f.updateTime,...(f.generatedAt!=null?{returnedGeneratedAt:typeof f.generatedAt==='string'?f.generatedAt.slice(0,100):null}:{}),...(prior?{priorForecast:prior}:{})};
   // If the bounded revalidation still returns a prior-hour rolling first
   // window, it has not verified the current representation. Preserve matching
   // complete future periods from both exact official representations, but
@@ -347,7 +363,7 @@ export async function fetchMountainForecasts(fetchJSON,db=null,now=Date.now()){
     ON CONFLICT(cache_key) DO UPDATE SET payload=excluded.payload,observed=excluded.observed
     WHERE excluded.observed>evidence_cache.observed OR (excluded.observed=evidence_cache.observed AND julianday(json_extract(excluded.payload,'$.generatedAt'))>COALESCE(julianday(json_extract(evidence_cache.payload,'$.generatedAt')),0))`).bind(narrativeCacheKey(s),JSON.stringify(record),new Date(issue).toISOString()));
   }
-  return {...report,elevation:gridElevationFt,gridElevationFt,issuedAt:f.updateTime,forecastReadSource:readSource,...(Number.isFinite(generated)?{generatedAt:f.generatedAt}:{}),stale:now-issue>12*3600000,narrativeSequenceVerified:true,forecastRead:'direct',...(prior&&issue===priorIssue&&Number.isFinite(priorGenerated)&&Number.isFinite(generated)&&generated<priorGenerated&&equivalentPrior(f)?{generationAgreement:'same-active-periods',lastVerifiedGenerationAt:prior.generatedAt}:{}),periods};
+  return {...report,elevation:gridElevationFt,gridElevationFt,issuedAt:f.updateTime,forecastReadSource:readSource,...(Number.isFinite(generated)?{generatedAt:f.generatedAt,generationClock:'verified'}:{generationClock:'not-published'}),stale:now-issue>12*3600000,narrativeSequenceVerified:true,forecastRead:'direct',...(prior&&issue===priorIssue&&Number.isFinite(priorGenerated)&&Number.isFinite(generated)&&generated<priorGenerated&&equivalentPrior(f)?{generationAgreement:'same-active-periods',lastVerifiedGenerationAt:prior.generatedAt}:{}),periods};
  }));
  await savedRows;
  await lookupZone.flush();

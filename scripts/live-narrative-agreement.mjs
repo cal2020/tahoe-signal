@@ -10,11 +10,14 @@ const samePeriod=(a,b)=>sameTime(a.startTime,b.startTime)&&sameTime(a.endTime,b.
 const overlap=(a,b)=>stamp(a.startTime)<stamp(b.endTime)&&stamp(b.startTime)<stamp(a.endTime);
 // A duplicate or overlapping response cannot satisfy a one-to-one period
 // comparison, even if repeating one row happens to preserve the row count.
-const validPeriod=r=>r&&Number.isFinite(stamp(r.startTime))&&stamp(r.startTime)<stamp(r.endTime);
-function validSchedule(rows){
- if(!rows.every(validPeriod))return false;
- const sorted=[...rows].sort((a,b)=>stamp(a.startTime)-stamp(b.startTime));
- return sorted.every((r,i)=>i===0||stamp(sorted[i-1].endTime)<=stamp(r.startTime));
+const exactClock=v=>{
+ if(typeof v!=='string'||!/^20\d\d-\d\d-\d\dT(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/.test(v))return NaN;
+ const t=stamp(v),d=new Date(v.slice(0,10)+'T00:00:00Z');
+ return Number.isFinite(t)&&Number.isFinite(+d)&&d.toISOString().slice(0,10)===v.slice(0,10)?t:NaN;
+};
+const validPeriod=r=>r&&exactClock(r.startTime)<exactClock(r.endTime)&&typeof r.name==='string'&&r.name.trim()&&r.name.length<=100&&Number.isFinite(r.temperature)&&r.temperature>=-100&&r.temperature<=140&&['F','C'].includes(r.temperatureUnit)&&typeof r.shortForecast==='string'&&r.shortForecast.trim()&&r.shortForecast.length<=200;
+function validSchedule(rows,allowGaps=false){
+ return rows.length>0&&rows.every((r,i)=>validPeriod(r)&&(!i||(allowGaps?stamp(rows[i-1].endTime)<=stamp(r.startTime):sameTime(rows[i-1].endTime,r.startTime))));
 }
 function futureWindow(a,b,clock,eligible){
  const x=a.filter(r=>stamp(r.startTime)>=clock),y=b.filter(r=>stamp(r.startTime)>=clock);
@@ -26,19 +29,20 @@ function selectedSource(id,report){
  const canonical=urlFor(id),selected=report?.unavailable?(report?.partialForecast?.readSource||report?.priorForecast?.readSource):report?.forecastReadSource;
  return selected==null?canonical:[canonical,canonical+'?units=us'].includes(selected)?selected:null;
 }
-export function compareNarrative(id,report,raw,checkedAt,readSource=urlFor(id)){
+export function compareNarrative(id,report,raw,checkedAt,readSource=urlFor(id),sourceReadAt=checkedAt){
  const cell=roster[id],canonical=urlFor(id),p=raw?.properties,basis=report?.unavailable?(report?.partialForecast||report?.priorForecast):report;
  const row={id,source:readSource,appStatus:report?.forecastRead,appIssue:basis?.issuedAt,appGeneration:basis?.generatedAt||basis?.savedGenerationAt||basis?.referenceGenerationAt,appCheckedAt:report?.checkedAt,officialIssue:p?.updateTime,officialGeneration:p?.generatedAt};
  if(![canonical,canonical+'?units=us'].includes(readSource))return {...row,state:'target-unverified'};
  if(report?.forecastRead==='same-generation-disputed'||report?.priorForecast?.generationDisputed===true)return {...row,state:'same-generation-disputed'};
  if(!p||!basis||!Array.isArray(p.periods)||!Array.isArray(basis.periods))return {...row,state:'source-unavailable'};
- const elevation=p.elevation?.unitCode==='wmoUnit:m'?Math.round(p.elevation.value/.3048):p.elevation?.unitCode==='wmoUnit:ft'?Math.round(p.elevation.value):null;
+ const elevation=Number.isFinite(p.elevation?.value)&&p.elevation.value>0?(p.elevation.unitCode==='wmoUnit:m'?Math.round(p.elevation.value/.3048):p.elevation.unitCode==='wmoUnit:ft'?Math.round(p.elevation.value):null):null;
  const exact=report.forecastSource===canonical&&[report.office,report.x,report.y].every((v,i)=>v===cell[i])&&elevation>0&&elevation===basis.gridElevationFt&&
-  !['gridId','gridX','gridY'].some((k,i)=>p[k]!=null&&p[k]!==cell[i]);
+  exactPairCell(id,raw);
  if(!exact)return {...row,state:'target-unverified'};
  if(!sameTime(p.updateTime,basis.issuedAt))return {...row,state:'different-issue'};
+ if(!Number.isFinite(exactClock(p.updateTime))||!Number.isFinite(exactClock(basis.issuedAt)))return {...row,state:'issue-clock-unverified'};
  const clock=stamp(checkedAt),a=basis.periods.filter(r=>validPeriod(r)&&stamp(r.endTime)>clock),b=p.periods.filter(r=>validPeriod(r)&&stamp(r.endTime)>clock);
- const scheduleValid=validSchedule(basis.periods)&&validSchedule(p.periods);
+ const scheduleValid=validSchedule(basis.periods,!!report.partialForecast)&&validSchedule(p.periods);
  const differences=[];let matched=0;
  for(const r of a){
   const candidates=b.filter(q=>overlap(r,q));
@@ -53,11 +57,16 @@ export function compareNarrative(id,report,raw,checkedAt,readSource=urlFor(id)){
  const validPartial=partial&&report.unavailable&&basis.state==='matched-future-periods-only'&&validDual&&sameTime(basis.checkedAt,report.checkedAt)&&clock-stamp(basis.issuedAt)<=12*3600000&&stamp(basis.issuedAt)<=clock&&a.every(r=>stamp(r.startTime)>=clock);
  // Equality of an old or future-dated issue is listing agreement, not a
  // current forecast. Require the actual direct-read clock and source state.
- const issue=stamp(basis.issuedAt),freshIssue=Number.isFinite(clock)&&issue<=clock&&clock-issue<=12*3600000;
- const currentDirect=!report.unavailable&&!partial&&report.forecastRead==='direct'&&report.stale!==true&&sameTime(report.checkedAt,checkedAt)&&freshIssue;
+ const issue=exactClock(basis.issuedAt),freshIssue=Number.isFinite(clock)&&issue<=clock&&clock-issue<=12*3600000;
+ // Field/window equality across independently generated presentations is
+ // still listing evidence, but do not imply a verified generation clock.
+ const generationState=(value,limit)=>value==null?'missing':Number.isFinite(exactClock(value))&&exactClock(value)>=issue&&exactClock(value)<=limit?'qualified':'invalid';
+ const appGenerationState=generationState(row.appGeneration,clock),sourceGenerationState=generationState(p.generatedAt,stamp(sourceReadAt));
+ const generationAgreement=appGenerationState==='qualified'&&sourceGenerationState==='qualified'?(sameTime(row.appGeneration,p.generatedAt)?'same-generation':'different-generation'):'generation-unverified';
+ const currentDirect=!report.unavailable&&!partial&&report.forecastRead==='direct'&&report.stale!==true&&sameTime(report.checkedAt,checkedAt)&&freshIssue&&appGenerationState!=='invalid'&&sourceGenerationState!=='invalid';
  const future=futureWindow(a,b,clock,scheduleValid&&(currentDirect||validPartial));
  const state=validPartial&&allMatch?'matched-future-subset':!partial&&allMatch&&a.length===b.length?(report.unavailable?'saved-reference-matched':currentDirect?'live-source-matched':'matching-source-not-current'):'window-or-content-differs';
- return {...row,elevationFt:elevation,matched,appPeriods:a.length,officialPeriods:b.length,state,freshIssue,currentDirect,scheduleValid,futureWindow:future,differences:differences.slice(0,14)};
+ return {...row,elevationFt:elevation,matched,appPeriods:a.length,officialPeriods:b.length,state,freshIssue,currentDirect,scheduleValid,generationAgreement,appGenerationState,sourceGenerationState,futureWindow:future,differences:differences.slice(0,14)};
 }
 // Verify a reported two-presentation conflict separately from historical
 // or current forecast agreement, using only the two permitted URLs.
@@ -103,7 +112,7 @@ export async function checkLiveNarrativeAgreement(fetcher=fetch,clock=Date.now){
   try{
    const r=await fetcher(url,{cache:'no-store',credentials:'omit',signal:AbortSignal.timeout(25000),headers:{'User-Agent':'Ridgepop evidence review','Accept':'application/geo+json, application/json','Cache-Control':'no-cache'}});
    if(!r.ok){if(official&&[401,403,429,451].includes(r.status))stopped=r.status;return {failure:'http-status',httpStatus:r.status}}
-   return {body:await r.json()};
+   const body=await r.json();return {body,readAt:new Date(clock()).toISOString()};
   }catch{return {failure:'source-unavailable'}}
  };
  const before=await read(PUBLIC_ORIGIN+'/api/version'),appRead=await read(PUBLIC_ORIGIN+'/api/mountain-forecast'),app=appRead.body;
@@ -120,7 +129,7 @@ export async function checkLiveNarrativeAgreement(fetcher=fetch,clock=Date.now){
  const ids=Object.keys(roster),canonicals=await Promise.all(ids.map(id=>read(urlFor(id),true)));
  const rows=await Promise.all(ids.map(async(id,i)=>{
   const report=app.reports.find(r=>r.id===id),canonical=urlFor(id),selected=selectedSource(id,report),initial=canonicals[i];
-  const compare=(result,source)=>({...compareNarrative(id,report,result.body,app.retrievedAt,source),...(result.failure?{failure:result.failure,httpStatus:result.httpStatus}: {})});
+  const compare=(result,source)=>({...compareNarrative(id,report,result.body,app.retrievedAt,source,result.readAt||app.retrievedAt),...(result.failure?{failure:result.failure,httpStatus:result.httpStatus}: {})});
   const canonicalComparison=compare(initial,canonical);
   const alternateNeeded=selected===canonical+'?units=us'||report?.partialForecast?.reads?.some(x=>x.source===canonical+'?units=us')||declaredConflict(id,report,app.retrievedAt);
   const alternateRead=alternateNeeded?await read(canonical+'?units=us',true):null;
@@ -145,6 +154,8 @@ export async function checkLiveNarrativeAgreement(fetcher=fetch,clock=Date.now){
   ...receipt,productionEvidenceEligible,
   scope:'Exact same-cell canonical and selected NWS representations; one publisher. Separate issue, generation, period boundaries and fields. Future-window agreement and stale matching are not complete current forecasts or actual snowfall.',
   liveMatched,selectedRepresentationMatched,canonicalMatched:productionEvidenceEligible?rows.filter(r=>r.state==='live-source-matched').length:0,partialMatched:productionEvidenceEligible?rows.filter(r=>r.futureSubsetAgreement).length:0,futureWindowsMatched:productionEvidenceEligible?rows.filter(r=>r.futureWindowAgreement).length:0,
+  canonicalExactGenerationMatched:productionEvidenceEligible?rows.filter(r=>r.state==='live-source-matched'&&r.generationAgreement==='same-generation').length:0,
+  selectedExactGenerationMatched:productionEvidenceEligible?rows.filter(r=>r.selectedComparison?.state==='live-source-matched'&&r.selectedComparison.generationAgreement==='same-generation').length:0,
   savedReferenceMatched:rows.filter(r=>r.selectedComparison?.state==='saved-reference-matched').length,total:ids.length,independentRequests,accessDenied:stopped,rows};
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){const result=await checkLiveNarrativeAgreement();console.log(JSON.stringify(result));if(process.argv.includes('--require-complete')&&result.status!=='narrative-agreement-verified')process.exitCode=1}
