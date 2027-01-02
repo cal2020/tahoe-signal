@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {withOperatingAccess} from '../worker/ski-day.js';
+import {withOperatingAccess,withReviewedOperatingAccess} from '../worker/ski-day.js';
 import {pushSnapshot} from '../worker/push.js';
 import {database} from './database.mjs';
 import {page,plain} from './page-harness.mjs';
@@ -45,7 +45,7 @@ test('Kirkwood review preserves source, timestamp and lift scope with or without
  assert.doesNotMatch(a.run('operationHeadline("heavenly")'),/Thimble Peak/);
  assert.equal((await facebookOperations(null,false,Date.parse(stamp)-1)).updates.length,0);
  assert.equal((await facebookOperations(null,false,now+8*86400000)).updates.length,0);
- const early={id:'kirkwood',issuedAt:'2027-01-01T00:00:00Z',lifts:[{id:'3190',name:'#4 Sunrise',status:'Open'},{id:'3131',name:'Iron Horse',status:'Open'}]};
+ const early={id:'kirkwood',source:'https://www.kirkwood.com/the-mountain/mountain-conditions/terrain-and-lift-status.aspx',observedAt:'2027-01-01T09:11:00Z',operationCheck:{state:'report-read'},issuedAt:'2027-01-01T00:00:00Z',lifts:[{id:'3190',name:'#4 Sunrise',status:'Open'},{id:'3131',name:'Iron Horse',status:'Open'}]};
  a.run('liftView.reports.kirkwood='+JSON.stringify(early));
  assert.deepEqual(plain(a.run('displayLiftReport("kirkwood").lifts.map(l=>l.status)')),['Unknown','Open']);
  assert.deepEqual(plain(a.run('liftView.reports.kirkwood')),early);
@@ -56,7 +56,7 @@ test('Kirkwood review preserves source, timestamp and lift scope with or without
 });
 test('the Jan 1 Sunrise schedule cannot override the confirmed damage notice or trigger a scheduled watch',async()=>{
  const facebook=await facebookOperations(null,false,now),a=await session(),at=new Date(now-60000).toISOString();
- const r={id:'kirkwood',issuedAt:at,observedAt:at,lifts:[{id:'3190',name:'#4 Sunrise',status:'Scheduled',closeTime:'3:30 PM'},{id:'3131',name:'#3 Iron Horse',status:'Scheduled'}]};
+ const r={id:'kirkwood',source:'https://www.kirkwood.com/the-mountain/mountain-conditions/terrain-and-lift-status.aspx',operationCheck:{state:'report-read'},issuedAt:at,observedAt:at,lifts:[{id:'3190',name:'#4 Sunrise',status:'Scheduled',closeTime:'3:30 PM'},{id:'3131',name:'#3 Iron Horse',status:'Scheduled'}]};
  const feed=withOperatingAccess({reports:[r]},{facebook},now);
  assert.equal(feed.reports[0].lifts[0].status,'Scheduled');
  assert.equal(feed.reports[0].operatingAccess.liftNotices[0].status,'Closed');
@@ -67,10 +67,14 @@ test('the Jan 1 Sunrise schedule cannot override the confirmed damage notice or 
  const hours=a.run('liftHours(displayLiftReport("kirkwood").lifts[0])');
  assert.match(hours,/Closed per resort update · Lift feed listed Scheduled/);
  assert.doesNotMatch(hours,/3:30 PM/);
- r.opportunityHistory={lifts:[{id:'3190',lastOpen:{issuedAt:at}}]};
- a.run('liftView.reports.kirkwood='+JSON.stringify(r));
+ const db=database(),opened={...r,lifts:r.lifts.map(l=>l.id==='3190'?{...l,status:'Open'}:l)};
+ const resolved=await withReviewedOperatingAccess(db,{reports:[opened]},{facebook},now);
+ assert.equal(resolved.reports[0].operatingAccess.liftNotices,undefined);
+ const later=now+86400000*9,current=await facebookOperations(db,false,later);
+ assert.equal(current.updates.length,0);assert.equal(current.liftDecisions[0].resolution.kind,'lift-inventory');
+ assert.equal(withOperatingAccess({reports:[r]},{facebook:current},later).reports[0].operatingAccess.liftNotices,undefined);
+ apply(a,resolved.facebook);a.run('liftView.reports.kirkwood='+JSON.stringify(r));
  assert.equal(a.run('displayLiftReport("kirkwood").lifts[0].status'),'Scheduled');
- assert.equal(withOperatingAccess({reports:[r]},{facebook},now).reports[0].operatingAccess.liftNotices,undefined);
  assert.doesNotMatch(a.run('facebookHighlights()'),/Sunrise/);
 });
 
@@ -157,4 +161,41 @@ test('both public routes return the same scheduled decision without calling Meta
   if(key==='lift-terrain')assert.equal(d.overall.access.areas.find(a=>a.id==='alpine').state,'closed');
   assert.doesNotMatch(JSON.stringify(d),/private-test-value/);
  }
+});
+
+test('reviewed named damage survives exact news expiry without promising today is closed or scheduled',async()=>{
+ const boundary=Date.parse('2027-01-08T02:03:00.000Z'),source='https://www.kirkwood.com/the-mountain/mountain-conditions/terrain-and-lift-status.aspx';
+ const make=at=>({id:'kirkwood',source,operationCheck:{state:'report-read'},issuedAt:new Date(at-60000).toISOString(),observedAt:new Date(at-60000).toISOString(),lifts:[{id:'3190',name:'#4 Sunrise',status:'Scheduled',openTime:'9:00 AM'},{id:'3131',name:'#3 Iron Horse',status:'Scheduled'}]});
+ for(const [at,status] of [[boundary-1,'Closed'],[boundary,'Unknown'],[boundary+86400000,'Unknown']]){
+  const facebook=await facebookOperations(null,false,at),r=make(at),feed=await withReviewedOperatingAccess(null,{reports:[r]},{facebook},at);
+  assert.equal(facebook.updates.length,at<boundary?1:0);
+  assert.equal(feed.reports[0].operatingAccess.liftNotices[0].status,status);
+  assert.equal(feed.reports[0].lifts[0].status,'Scheduled');
+  assert.equal(feed.overall.access.closed,0);
+  assert.equal(pushSnapshot({area:'kirkwood',kind:'lifts',point:'3190'},{'lift-terrain':feed},at),null);
+  const a=page({now:new Date(at).toISOString()});await a.open('kirkwood');
+  a.run('liftView.reports.kirkwood='+JSON.stringify(feed.reports[0]));apply(a,feed.facebook);
+  assert.deepEqual(plain(a.run('displayLiftReport("kirkwood").lifts.map(l=>l.status)')),[status,'Scheduled']);
+  if(at>=boundary){assert.match(a.run('facebookHighlights()'),/reopening unverified/i);assert.match(a.run('liftHours(displayLiftReport("kirkwood").lifts[0])'),/Reopening unverified/)}
+ }
+ const noFeed=await withReviewedOperatingAccess(null,{reports:[]},{facebook:await facebookOperations(null,false,boundary)},boundary);
+ assert.equal(noFeed.overall.access.areas.find(a=>a.id==='kirkwood').liftNotices[0].status,'Unknown');
+ const db=database(),base=make(boundary),opened={...base,lifts:base.lifts.map(l=>l.id==='3190'?{...l,status:'Open'}:l)};
+ for(const invalid of [{...opened,stale:true},{...opened,operationDispute:{lifts:true}},{...opened,operationCheck:{state:'report-invalid'}},{...opened,lifts:[{...opened.lifts[0],rawStatus:'Partial Open'},opened.lifts[1]]},{...base,lifts:[base.lifts[0],{...base.lifts[1],status:'Open'}]}]){
+  const feed=await withReviewedOperatingAccess(db,{reports:[invalid]},{facebook:await facebookOperations(db,false,boundary)},boundary);
+  assert.equal(feed.facebook.liftDecisions[0].resolution,null);
+ }
+ const ok=await withReviewedOperatingAccess(db,{reports:[opened]},{facebook:await facebookOperations(db,false,boundary)},boundary);
+ assert.equal(ok.facebook.liftDecisions[0].resolution.kind,'lift-inventory');
+ assert.equal((await facebookOperations(db,false,boundary+8*86400000)).liftDecisions[0].resolution.kind,'lift-inventory');
+});
+
+test('an explicit later same-chair operator reopening is retained even after Meta data expires',async()=>{
+ const e=env(),at=now+60000,rows=[post('kirkwood','Chair 4 has reopened today.',{created_time:new Date(now).toISOString()})];
+ await captureFacebookOperations(e,at,responses(rows));
+ const fresh=await facebookOperations(e.DB,true,at);
+ assert.equal(fresh.liftDecisions[0].resolution?.kind,'operator-post');
+ const expired=await facebookOperations(e.DB,false,at+9*86400000);
+ assert.equal(expired.updates.length,0);
+ assert.equal(expired.liftDecisions[0].resolution?.kind,'operator-post');
 });

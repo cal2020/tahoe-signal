@@ -25,6 +25,37 @@ const fbChair4={
  title:'Chair 4 (Sunrise) closed for assessment',
  text:'An avalanche during mitigation work on Thimble Peak damaged Chair 4 on Dec 30. Kirkwood reported no injuries and gave no reopening date. Backside and Thunder Saddle access depends on conditions and patrol decisions.'
 };
+
+const reviewedLiftKey='reviewed-lift-resolution:kirkwood:3190:2027-01-01T02:03:00Z';
+const reviewedLiftSource='https://www.kirkwood.com/the-mountain/mountain-conditions/terrain-and-lift-status.aspx';
+const reviewedLiftClock=Date.parse(fbChair4.issuedAt);
+function validLiftResolution(r,now){
+ return r?.liftId===fbChair4.liftId&&r.noticeIssuedAt===fbChair4.issuedAt&&
+  (r.kind==='lift-inventory'&&r.source===reviewedLiftSource||r.kind==='operator-post'&&fbPermalink(resortPages.find(p=>p.id==='kirkwood'),r.source))&&
+  Date.parse(r.issuedAt)>reviewedLiftClock&&Date.parse(r.issuedAt)<=Date.parse(r.observedAt)&&Date.parse(r.observedAt)<=now;
+}
+export async function reviewedLiftResolution(db,now=Date.now(),candidate=null){
+ let saved=null;
+ if(db)try{saved=JSON.parse((await db.prepare('SELECT payload FROM evidence_cache WHERE cache_key=?').bind(reviewedLiftKey).first())?.payload||'null')}catch{}
+ if(validLiftResolution(saved,now))return saved;
+ if(!validLiftResolution(candidate,now))return null;
+ if(db)try{await db.prepare('INSERT OR IGNORE INTO evidence_cache(cache_key,payload,observed) VALUES(?,?,?)').bind(reviewedLiftKey,JSON.stringify(candidate),candidate.observedAt).run()}catch{}
+ return candidate;
+}
+export function verifiedReviewedLiftOpening(feed,now=Date.now()){
+ const reports=(feed?.reports||[]).filter(r=>r?.id==='kirkwood');
+ if(reports.length!==1)return null;
+ const r=reports[0],issued=Date.parse(r.issuedAt),observed=Date.parse(r.observedAt),lifts=(r.lifts||[]).filter(l=>String(l.id)===fbChair4.liftId);
+ if(r.source!==reviewedLiftSource||r.unavailable||r.stale||r.olderResponseAt||r.failedRefresh||r.operationDispute?.lifts||r.sameStampConflict||r.relayLiftConflicts?.some(x=>String(x.id)===fbChair4.liftId)||r.operationCheck?.state!=='report-read'||
+    lifts.length!==1||lifts[0].status!=='Open'||lifts[0].sourceConflict||/partial|limited|mid[- ]?station|foot passenger|pedestrian/i.test(lifts[0].rawStatus||'')||
+    !(reviewedLiftClock<issued&&issued<=observed&&observed<=now&&observed-issued<=7200000&&now-observed<=600000))return null;
+ return {liftId:fbChair4.liftId,noticeIssuedAt:fbChair4.issuedAt,kind:'lift-inventory',source:r.source,issuedAt:r.issuedAt,observedAt:r.observedAt};
+}
+export function reviewedLiftDecision(now=Date.now(),resolution=null){
+ if(now<reviewedLiftClock)return null;
+ return {...fbChair4,reviewedDecision:true,reopeningUnverified:now-reviewedLiftClock>=7*86400000,resolution:validLiftResolution(resolution,now)?resolution:null};
+}
+
 function fbPermalink(p,raw){
  try{
   const url=new URL(raw);
@@ -136,6 +167,7 @@ export async function captureFacebookOperations(env,now=Date.now(),request=fetch
    .bind(fbCacheKey(p),JSON.stringify(row),stamp).run();
   return result.state;
  }));
+ if(states[resortPages.findIndex(p=>p.id==='kirkwood')]==='checked')await facebookOperations(env.DB,true,now);
  return {state:states.every(x=>x==='checked')?'checked':'partial',checkedAt:stamp,states};
 }
 export async function facebookOperations(db,configured,now=Date.now()){
@@ -174,5 +206,11 @@ export async function facebookOperations(db,configured,now=Date.now()){
    else updates.push(scoped);
   }
  }
- return {pages,updates,closures,asOf:new Date(now).toISOString()};
+ // A dated news card expires; the independent lift decision does not.
+ const later=posts.filter(p=>p.publisher==='kirkwood'&&p.kind==='lift'&&p.lift==='4'&&!p.previous&&Date.parse(p.issuedAt)>reviewedLiftClock);
+ const post=later[0],page=pages.find(p=>p.id==='kirkwood');
+ const candidate=post?.status==='reopened'&&page?.state==='checked'&&!later.some(p=>p.issuedAt===post.issuedAt&&p.status!=='reopened')?
+  {liftId:fbChair4.liftId,noticeIssuedAt:fbChair4.issuedAt,kind:'operator-post',source:post.source,issuedAt:post.issuedAt,observedAt:page.successAt}:null;
+ const resolution=await reviewedLiftResolution(db,now,candidate),decision=reviewedLiftDecision(now,resolution);
+ return {pages,updates,closures,liftDecisions:decision?[decision]:[],asOf:new Date(now).toISOString()};
 }
