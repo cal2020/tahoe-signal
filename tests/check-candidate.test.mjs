@@ -24,7 +24,7 @@ test('candidate forecast profile separately requires exact grid amounts and seve
 });
 test('candidate transport refuses writes, non-public routes and unencrypted source access',async()=>{
  let calls=0;const read=readOnlyCandidateFetcher({fetch(){calls++;return Response.json({})}},()=>{calls++;return Response.json({})});
- for(const [url,options] of [['https://candidate.invalid/api/subscription',{}],['https://candidate.invalid/api/version?other=1',{}],['https://candidate.invalid/api/version',{method:'POST'}],['https://candidate.invalid/api/version',{body:'test'}],['http://example.test/',{}]])await assert.rejects(()=>read(url,options));
+ for(const [url,options] of [['https://candidate.invalid/api/subscription',{}],['https://candidate.invalid/api/version?other=1',{}],['https://candidate.invalid/api/version',{method:'POST'}],['https://candidate.invalid/api/version',{body:'test'}],['http://example.test/',{}],['https://candidate.invalid/api/nevada-roads',{}],['https://www.nvroads.com/List/GetData/traffic',{}],['https://prod-nv.ibi511.com/List/GetData/RoadConditions',{}]])await assert.rejects(()=>read(url,options));
  assert.equal(calls,0);
  await assert.rejects(()=>checkCandidate({profile:'other'}),/Unknown candidate/);
 });
@@ -82,4 +82,15 @@ test('candidate pavement profile checks direct and alternate evidence separately
  appCalls.length=0;sourceCalls.length=0;
  const wrong=await checkCandidate({worker,sourceFetch,clock:()=>now,profile:'pavement',expectedBuild:'ffffffffffff'});
  assert.equal(wrong.status,'candidate-build-unverified');assert.deepEqual(appCalls,['/api/version']);assert.deepEqual(sourceCalls,[]);
+});
+
+test('all candidate profile retains five deferred Nevada gates and never reads unguarded public lists',async()=>{
+ const requests=[],sources=[];
+ const worker={fetch:async req=>{const p=new URL(req.url).pathname;requests.push(p);if(p==='/api/version')return Response.json({build});return new Response('',{status:503})}};
+ const sourceFetch=async u=>{sources.push(new URL(u).hostname);return new Response('',{status:403})};
+ const r=await checkCandidate({worker,sourceFetch,clock:()=>now,profile:'all',expectedBuild:build,wait:async()=>{}});
+ assert.equal(r.total,13);assert.equal(r.status,'candidate-listing-agreement-incomplete');
+ assert.equal(r.buildVerified,true);assert.ok(r.matched<r.total);
+ for(const key of ['nevada','nevadaSigns','nevadaWeather','nevadaDirectRWIS','nevadaPatrol'])assert.equal(r.results[key].status,'comparison-deferred-provider-pause-unverified');
+ assert.ok(!requests.includes('/api/nevada-roads'));assert.ok(sources.every(h=>!['www.nvroads.com','prod-nv.ibi511.com'].includes(h)));
 });
