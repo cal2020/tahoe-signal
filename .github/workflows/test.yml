@@ -154,6 +154,9 @@ jobs:
       - name: Independently compare quality-controlled six-hour precipitation listing (partial source scope, not scored)
         if: ${{ always() && github.event_name != 'pull_request' }}
         run: node scripts/audit-cnrfc-six-hour-source.mjs --live
+      - name: Independently compare one recent native six-hour QPF issue (not scored)
+        if: ${{ always() && github.event_name != 'pull_request' }}
+        run: node scripts/audit-cnrfc-native-forecast.mjs
       - name: Independently compare scheduled radar bytes and masks (not measured rain or forecast skill)
         if: ${{ always() && github.event_name != 'pull_request' }}
         run: node scripts/live-scheduled-radar-agreement.mjs

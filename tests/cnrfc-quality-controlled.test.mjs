@@ -66,3 +66,33 @@ test('independent live QC comparison is version guarded, refuses paused sources 
  let version=0;const changed=await checkCnrfcSixHour({fetcher:url=>url.endsWith('/api/version')?response({build:String(++version)}):read(url),clock:()=>now});assert.equal(changed.status,'quality-source-agreement-incomplete');
  const paused=await checkCnrfcSixHour({fetcher:async url=>url.endsWith('/api/storm-accuracy')?response({qualityControlledSixHour:app,provisionalHourlyGauge:{latest:{retryAt:now+h}}}):read(url),clock:()=>now});assert.equal(paused.reason,'publisher-pause-active');assert.equal(external,2);
 });
+
+test('same issue raw changes below display precision and withdrawn future windows quarantine frozen receipts',async()=>{
+ const t=Date.parse('2027-01-01T08:11Z'),s=Date.parse('2027-01-01T18:00Z');
+ for(const changed of [[v(s,2.541)],[v(s,null)],[v(s,2.54,'PT12H')],[v(s+6*h,2.54)]]){
+  const db=database(),a=qpf('KRNO',t,[v(s,2.54)]),reader=async u=>u.includes('/points/')?a[0]:a[1];
+  await captureQCForecast(db,reader,t,t);
+  let before=await readCnrfcQC(db,t);assert.equal(before.forecastEvidenceTotal,1);assert.equal(before.forecastEvidence[0].rawAmount,2.54);assert.equal(before.forecastEvidence[0].rawUnit,'wmoUnit:mm');assert.equal(before.forecastEvidence[0].rawEvidenceAvailable,true);assert.equal(before.forecastEvidence[0].scoreEligible,false);
+  a[1].properties.quantitativePrecipitation.values=changed;
+  await captureQCForecast(db,reader,t+4*h,t+4*h);
+  const after=await readCnrfcQC(db,t+4*h);assert.equal(after.disputedForecasts,1);assert.equal(after.forecastEvidence.find(x=>x.start===s).state,'disputed');assert.equal(after.forecastEvidence.find(x=>x.start===s).rawAmount,2.54);
+ }
+});
+test('ordinary roll-off of an elapsed window does not create a false same-issue dispute',async()=>{
+ const t=Date.parse('2027-01-01T08:11Z'),s=Date.parse('2027-01-01T12:00Z'),db=database(),a=qpf('KRNO',t,[v(s,2.54)]),reader=async u=>u.includes('/points/')?a[0]:a[1];
+ await captureQCForecast(db,reader,t,t);a[1].properties.quantitativePrecipitation.values=[v(s+6*h,0)];
+ await captureQCForecast(db,reader,t+4*h,t+4*h);
+ const after=await readCnrfcQC(db,t+4*h);assert.equal(after.disputedForecasts,0);assert.equal(after.forecastEvidence.find(x=>x.start===s).state,'frozen');
+});
+test('independent native-QPF audit verifies exact retained raw amount and rejects same-rounded source revision, new issue or wrong geometry',async()=>{
+ const {compareNativeForecasts,checkNativeForecast}=await import('../scripts/audit-cnrfc-native-forecast.mjs');
+ const t=Date.parse('2027-01-01T08:11Z'),s=Date.parse('2027-01-01T18:00Z'),db=database(),a=qpf('KRNO',t,[v(s,2.54)]),reader=async u=>u.includes('/points/')?a[0]:a[1];
+ await captureQCForecast(db,reader,t,t);const app=await readCnrfcQC(db,t),records=app.forecastEvidence;
+ assert.equal(compareNativeForecasts('KRNO',records,...a,t).status,'native-forecast-representation-agreement');
+ const altered=structuredClone(a);altered[1].properties.quantitativePrecipitation.values=[v(s,2.541)];assert.equal(compareNativeForecasts('KRNO',records,...altered,t).checks[0].state,'raw-amount-mismatch');
+ altered[1].properties.updateTime=new Date(t).toISOString();assert.equal(compareNativeForecasts('KRNO',records,...altered,t).checks[0].state,'different-source-issue');
+ altered[0].geometry.coordinates[0]=0;assert.equal(compareNativeForecasts('KRNO',records,...altered,t).reason,'point-grid-metadata');
+ let requests=0;const fetcher=async u=>{if(u.endsWith('/api/version'))return Response.json({build:'exact'});if(u.endsWith('/api/storm-accuracy'))return Response.json({qualityControlledSixHour:app});requests++;return Response.json(await reader(u))};
+ const result=await checkNativeForecast({fetcher,clock:()=>t});assert.equal(result.status,'native-forecast-representation-agreement');assert.equal(result.matched,1);assert.equal(requests,2);
+ const paused=await checkNativeForecast({fetcher:async u=>u.endsWith('/api/storm-accuracy')?Response.json({qualityControlledSixHour:{...app,forecastChecks:[{retryAt:t+h}]}}):fetcher(u),clock:()=>t});assert.equal(paused.reason,'publisher-pause-active');assert.equal(requests,2);
+});
