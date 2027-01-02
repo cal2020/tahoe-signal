@@ -3644,7 +3644,7 @@ function noteOffline(){
  if(state.view==='plan')renderPlanWorkspace();
  stormTripInvalidateOffline();renderRoads();renderChpPanels(state.chp);renderGeoMap();drawLaneClosures();
  if(tsq('#returnPasses')?.open)drawPassComparison();
- renderWeather();if(geoMap.focus)renderLocalFocus();
+ renderWeather();if(geoMap.focus)renderLocalFocus();if(state.view==='weather')drawDecisionViews();
 }
 async function recoverConnection(){
  if(window.navigator?.onLine===false){noteOffline();return}
@@ -3652,7 +3652,7 @@ async function recoverConnection(){
  const version=++networkGeneration;
  networkNotice('Reconnected. Checking for newer road and mountain reports…');
  try{
-  if(publicRefreshPromise||roadLoadPromise)await Promise.allSettled([publicRefreshPromise,roadLoadPromise]);
+  if(publicRefreshPromise||roadLoadPromise||wxState.pending)await Promise.allSettled([publicRefreshPromise,roadLoadPromise,wxState.pending].filter(Boolean));
   if(version!==networkGeneration)return;
   await refreshPublicFeeds();
   if(version!==networkGeneration)return;
@@ -3664,7 +3664,7 @@ async function recoverConnection(){
   if(version!==networkGeneration||window.navigator?.onLine===false)return;
   wasOffline=false;
   stormTripOutput('Connection restored. Compare departures again using the latest available forecasts.');
-  renderRoads();renderChpPanels(state.chp);renderGeoMap();drawLaneClosures();renderWeather();
+  renderRoads();renderChpPanels(state.chp);renderGeoMap();drawLaneClosures();renderWeather();if(state.view==='weather')drawDecisionViews();
   if(tsq('#returnPasses')?.open)drawPassComparison();
   const stale=!state.roads?.length||state.roads.some(r=>r.failedRefresh||r.stale||!mapFresh(r.fetchedAt,10)||r.status==='unavailable');
   networkNotice(stale?'Reconnected. Some road reports remain unverified. Check source times.':'');
@@ -9220,17 +9220,17 @@ function wxAlertList(useFallback=true){
  const groups=new Map(),missing=new Set(),zoneSupplement=new Set(),priorWarnings=new Map(),now=Date.now();
  for(const r of wxState.data?.reports||[]){
   const name=areaNames[r.id];if(!name)continue;
-  if(r.alertsUnavailable)missing.add(name);
+  if(r.alertsUnavailable||!Array.isArray(r.alerts))missing.add(name);
   if(r.zoneAlertCheck?.state==='zone-snow-alert-found')zoneSupplement.add(name);
-  for(const prior of r.priorSnowWarnings||[]){
-   if(!(Date.parse(prior.ends)>now)||!prior.source)continue;
+  for(const prior of Array.isArray(r.priorSnowWarnings)?r.priorSnowWarnings:[]){
+   if(!(Date.parse(prior?.ends)>now)||!prior?.source)continue;
    if(r.event?.bulletinOffice&&wxVerifiedSnowEvent(r)&&prior.event===r.event.event&&prior.ends===r.event.end)continue;
    const key=JSON.stringify([prior.source,prior.sent,prior.expires,prior.ends]);
    if(!priorWarnings.has(key))priorWarnings.set(key,{...prior,areas:new Set()});
    priorWarnings.get(key).areas.add(name);
   }
-  for(const a of r.alerts||[]){
-   if(!Number.isFinite(Date.parse(a.expires))){missing.add(name);continue}
+  for(const a of Array.isArray(r.alerts)?r.alerts:[]){
+   if(!Number.isFinite(Date.parse(a?.expires))){missing.add(name);continue}
    if(Date.parse(a.expires)<=now||Date.parse(a.ends)<=now)continue;
    const match=r.event?.source===a.source&&r.event?.event===a.event&&r.event?.sent===a.sent;
    const window=match&&r.event.startVerified?r.event:null;
@@ -9992,16 +9992,20 @@ const wxBandLabels={base:'Base',mid:'Mid-mountain',upper:'Upper mountain'};
 const wxBands={base:null,mid:null};
 const wxBandData=band=>band==='base'||band==='mid'?wxBands[band]:wxState.data;
 const wxBandFresh=band=>((band==='base'||band==='mid')||!wxState.failed)&&mapFresh(wxBandData(band)?.retrievedAt,15);
-async function loadForecastBands(){
+function wxForecastCollectionValid(d,band){
+ const at=Date.parse(d?.retrievedAt),now=Date.now();
+ return (d?.band===band||band==='upper'&&d?.band==null)&&Array.isArray(d?.reports)&&d.reports.length===6&&Object.keys(liftAreas).every(id=>d.reports.filter(r=>r?.id===id&&(r.band===band||band==='upper'&&r.band==null)).length===1)&&Number.isFinite(at)&&at<=now&&now-at<=15*60000;
+}
+async function loadForecastBands(generation=networkGeneration){
  const token=wxState.bandRequest=(wxState.bandRequest||0)+1;
  await Promise.all(['base','mid'].map(async band=>{
   let data=null;
   try{
    const res=await fetch('/api/storm-'+band,{signal:AbortSignal.timeout(30000)});
    const d=res.ok?await res.json():null;
-   if(d?.band===band&&d.reports?.length===6&&Object.keys(liftAreas).every(id=>d.reports.some(r=>r?.id===id&&r.band===band))&&mapFresh(d.retrievedAt,15))data=d;
+   if(wxForecastCollectionValid(d,band))data=d;
   }catch{}
-  if(token===wxState.bandRequest){wxBands[band]=data;drawDecisionViews()}
+  if(token===wxState.bandRequest&&generation===networkGeneration){wxBands[band]=data;drawDecisionViews()}
  }));
 }
 function wxMergedHistory(entries){
@@ -10200,7 +10204,7 @@ function wxSkiValidWindow(w,key){
  return wxSkiDateKey(a)===key&&wxSkiDateKey(b)===key&&h(a)==='08:00'&&h(b)==='16:00'&&h(n)==='18:00'&&
   wxSkiDateKey(n)===new Date(Date.parse(key+'T00:00Z')-86400000).toISOString().slice(0,10);
 }
-function wxSkiRange(r,lo=-Infinity,hi=Infinity){return !!r&&Number.isFinite(r.min)&&Number.isFinite(r.max)&&r.min>=lo&&r.max<=hi&&r.min<=r.max}
+function wxSkiRange(r,lo=-Infinity,hi=Infinity){return !!r&&!r.disputed&&Number.isFinite(r.min)&&Number.isFinite(r.max)&&r.min>=lo&&r.max<=hi&&r.min<=r.max}
 function wxSkiWeather(w){return Array.isArray(w)&&w.every(t=>typeof t==='string'&&/^[a-z_]{1,45}$/.test(t))}
 const wxSkiSnowOnly=types=>types.every(t=>t==='snow'||t==='snow_showers');
 const wxSkiPrecipitation=types=>wxSkiWeather(types)&&types.some(t=>/snow|rain|drizzle|ice|sleet/i.test(t));
@@ -10214,26 +10218,69 @@ function wxSkiTiming(w){
  }
  return true;
 }
+function wxSkiAlertValid(a){const start=Date.parse(a?.onset),end=Date.parse(a?.ends);return !!a&&typeof a==='object'&&typeof a.event==='string'&&!!a.event.trim()&&Number.isFinite(start)&&Number.isFinite(end)&&start<end&&!a.scopeConflict}
 function wxSkiWarnings(r,w){
  if(!Array.isArray(r.alerts))return [];
  return [...new Set(r.alerts.filter(a=>{
+  if(!wxSkiAlertValid(a))return true;
   const start=Date.parse(a.onset),end=Date.parse(a.ends);
-  return (!Number.isFinite(start)||start<Date.parse(w.dayEnd))&&(!Number.isFinite(end)||end>Date.parse(w.nightStart));
- }).map(a=>(a.event||'Unidentified alert')+(a.scopeConflict?' · scope disputed':'')))];
+  return start<Date.parse(w.dayEnd)&&end>Date.parse(w.nightStart);
+ }).map(a=>(typeof a?.event==='string'&&a.event.trim()?a.event:'Unidentified alert')+(a?.scopeConflict?' · scope disputed':!wxSkiAlertValid(a)?' · timing unverified':'')))];
 }
-function wxSkiBand(id,band,key){
- const d=wxBandData(band),r=d?.reports?.find(x=>x.id===id&&x.band===band),matches=r?.skiOutlook?.days?.filter(x=>x.date===key),w=matches?.length===1?matches[0]:null;
- const reasons=[];
- if(!r||!wxBandFresh(band)||r.stale||r.unavailable||r.gridDisputes?.length||wxIssueDisputes(r).length||r.olderResponseAt||!mapFresh(r.issuedAt,720)||!Number.isFinite(r.gridElevationFt)||r.gridElevationFt<=0)
-  return {r,w:null,band,reasons:['Current grid unavailable or disputed'],complete:false};
+// A witnessed same-issued weather conflict remains relevant until a newer
+// qualified issue or an elapsed window. A failed/partial monitor refresh is
+// not evidence that the conflicting publisher values have been resolved.
+const wxSkiConflictFields={dayTemperature:['dayStart','dayEnd',-100,150],nightTemperature:['nightStart','dayStart',-100,150],dayGust:['dayStart','dayEnd',0,300],nightGust:['nightStart','dayStart',0,300],snowLevel:['dayStart','dayEnd',0,30000],nightSnowLevel:['nightStart','dayStart',0,30000],morningCloud:['dayStart','morningEnd',0,100],dayWeather:['dayStart','dayEnd'],nightWeather:['nightStart','dayStart'],refreezePossible:['nightStart','dayStart']};
+let wxSkiConflictLedger=null,wxSkiConflictSerialized='',wxSkiConflictOverflowUntil=0,wxSkiConflictSaved=true;
+const wxSkiCanonicalClock=value=>{const ms=Date.parse(value);return Number.isFinite(ms)&&new Date(ms).toISOString()===value?ms:NaN};
+function wxSkiConflictRecord(t,c,now){
+ const field=Object.hasOwn(wxSkiConflictFields,c?.field)?wxSkiConflictFields[c.field]:null,start=wxSkiCanonicalClock(c?.start),end=wxSkiCanonicalClock(c?.end),issue=wxSkiCanonicalClock(c?.issuedAt),previous=Date.parse(c?.previousCheckedAt),checked=Date.parse(c?.checkedAt),receipt=Date.parse(t?.checkedAt);
+ if(!Object.hasOwn(areaNames,t?.id)||!Object.hasOwn(wxBandLabels,t?.band)||!field||c.kind!=='same-issue-dispute'||!/^\d{4}-\d{2}-\d{2}$/.test(c.date||'')||!/^https:\/\/api\.weather\.gov\/gridpoints\/[A-Z]{3}\/\d+,\d+$/.test(c.source||'')||!Number.isFinite(c.elevationFt)||c.elevationFt<=0||!Number.isFinite(issue)||Date.parse(c.previousIssuedAt)!==issue||!(issue<=previous&&previous<checked&&checked-previous<=30*60000&&checked<=receipt&&receipt<=now&&checked<=start&&start<end&&end>now&&end-start<=16*3600000&&start<=now+8*86400000))return null;
+ const valid=v=>c.field==='refreezePossible'?typeof v==='boolean':c.field.endsWith('Weather')?wxSkiWeather(v):wxSkiRange(v,field[2],field[3]);
+ if(!valid(c.from)||!valid(c.to)||JSON.stringify(c.from)===JSON.stringify(c.to))return null;
+ return {id:t.id,band:t.band,checkedAt:t.checkedAt,conflict:{kind:c.kind,date:c.date,field:c.field,start:c.start,end:c.end,source:c.source,elevationFt:c.elevationFt,issuedAt:c.issuedAt,previousIssuedAt:c.previousIssuedAt,checkedAt:c.checkedAt,previousCheckedAt:c.previousCheckedAt,from:c.from,to:c.to}};
+}
+function wxSkiRetainConflicts(){
+ const now=Date.now(),merged=new Map();
+ const add=v=>{const record=wxSkiConflictRecord(v,v?.conflict,now);if(!record)return;const c=record.conflict,key=JSON.stringify([record.id,record.band,c.date,c.field,c.start,c.end,c.source,c.elevationFt]);const previous=merged.get(key);if(!previous||Date.parse(c.issuedAt)>Date.parse(previous.conflict.issuedAt))merged.set(key,record)};
+ if(wxSkiConflictLedger===null){const prior=load('ski-weather-disputes-v1',[]);wxSkiConflictLedger=Array.isArray(prior)?prior:Array.isArray(prior?.records)?prior.records:[];wxSkiConflictOverflowUntil=Number.isFinite(prior?.overflowUntil)&&prior.overflowUntil<=now+9*86400000?Math.max(0,prior.overflowUntil):0;wxSkiConflictSerialized=JSON.stringify({records:wxSkiConflictLedger,overflowUntil:wxSkiConflictOverflowUntil})}
+ for(const v of wxSkiConflictLedger)add(v);
+ const targets=state.latestForecastSweep?.targets;
+ if(Array.isArray(targets))for(const t of targets){const records=t?.mountainWeatherComparison?.conflicts;if(Array.isArray(records))for(const c of records){const v=wxSkiConflictRecord(t,c,now);if(v)add(v)}}
+ // With seven future days, eighteen locations and ten fields this is a
+ // generous bound. Never silently choose a winner if evidence exceeds it.
+ if(wxSkiConflictOverflowUntil<=now)wxSkiConflictOverflowUntil=0;
+ if(merged.size>4096)for(const v of merged.values())wxSkiConflictOverflowUntil=Math.max(wxSkiConflictOverflowUntil,Date.parse(v.conflict.end));
+ wxSkiConflictLedger=[...merged.values()].sort((a,b)=>Date.parse(b.conflict.issuedAt)-Date.parse(a.conflict.issuedAt)).slice(0,4096);
+ const serialized=JSON.stringify({records:wxSkiConflictLedger,overflowUntil:wxSkiConflictOverflowUntil});
+ if(serialized!==wxSkiConflictSerialized||!wxSkiConflictSaved){try{localStorage.setItem('ts-ski-weather-disputes-v1',serialized);wxSkiConflictSaved=true}catch{wxSkiConflictSaved=false}wxSkiConflictSerialized=serialized}
+ return wxSkiConflictLedger;
+}
+function wxSkiConflictMatches(record,r,w){
+ const c=record.conflict,field=wxSkiConflictFields[c.field],grid=wxGridIdentity(r),source=grid?'https://api.weather.gov/gridpoints/'+r.office+'/'+r.x+','+r.y:null;
+ return record.id===r.id&&record.band===r.band&&c.date===w.date&&c.source===source&&c.elevationFt===r.gridElevationFt&&Date.parse(c.issuedAt)>=Date.parse(r.issuedAt)&&Date.parse(c.start)===Date.parse(w[field[0]])&&Date.parse(c.end)===Date.parse(w[field[1]]);
+}
+function wxSkiHistoryShape(r){
+ return (r.history==null||Array.isArray(r.history)&&r.history.every(h=>h&&typeof h==='object'&&(h.windows==null||Array.isArray(h.windows)&&h.windows.every(w=>w&&typeof w==='object'))))&&(r.gridDisputes==null||Array.isArray(r.gridDisputes));
+}
+function wxSkiBand(id,band,key,conflicts=wxSkiRetainConflicts()){
+ const d=wxBandData(band),reports=Array.isArray(d?.reports)?d.reports.filter(x=>x?.id===id&&x?.band===band):[],r=reports.length===1?reports[0]:null;
+ const days=Array.isArray(r?.skiOutlook?.days)?r.skiOutlook.days.filter(x=>x?.date===key):[],w=days.length===1?days[0]:null;
+ const reasons=[],checked=Date.parse(d?.retrievedAt),issue=Date.parse(r?.issuedAt),now=Date.now(),grid=wxGridIdentity(r);
+ const source=grid?'https://api.weather.gov/gridpoints/'+r.office+'/'+r.x+','+r.y:null;
+ if(!r||d?.band!==band||!grid||r.source!=null&&r.source!==source||!wxBandFresh(band)||!(issue<=checked&&checked<=now&&now-checked<=15*60000&&now-issue<=720*60000)||r.stale||r.unavailable||r.gridRead!=null&&r.gridRead.state!=='direct'||!wxSkiHistoryShape(r)||r.gridDisputes?.length||wxIssueDisputes(r).length||r.olderResponseAt||!Number.isFinite(r.gridElevationFt)||r.gridElevationFt<=0)
+  return {r,w:null,band,reasons:[reports.length>1?'Duplicate area/grid reports; current choice unverified':'Current grid unavailable or disputed'],complete:false};
  if(!wxSkiValidWindow(w,key))return {r,w:null,band,reasons:['Exact date window unavailable'],complete:false};
- const weatherDisputes=state.latestError?[]:(state.latestForecastSweep?.targets||[]).filter(t=>t.id===id&&t.band===band&&mapFresh(t.checkedAt,30)).flatMap(t=>t.mountainWeatherComparison?.conflicts||[]).filter(c=>c.date===key&&Date.parse(c.issuedAt)===Date.parse(r.issuedAt)&&c.source===r.source&&c.elevationFt===r.gridElevationFt&&Date.parse(c.end)>Date.now());
+ const weatherDisputes=conflicts.filter(c=>wxSkiConflictMatches(c,r,w));
  if(weatherDisputes.length)return {r,w:null,band,reasons:['Same-issued weather fields disputed; see mountain weather revisions'],complete:false};
+ if(wxSkiConflictOverflowUntil>now)return {r,w:null,band,reasons:['Stored weather conflict inventory incomplete'],complete:false};
+ const connectionReady=stormTripConnectionReady()&&!wxState.busy;
+ if(!connectionReady)reasons.push(wxState.busy&&stormTripConnectionReady()?'Forecast checks in progress · last known, not a current choice':'Offline or reconnecting · last known, not a current choice');
 
  const temp=wxSkiRange(w.dayTemperature,-100,150)&&wxSkiRange(w.nightTemperature,-100,150),dayGust=wxSkiRange(w.dayGust,0,300),nightGust=wxSkiRange(w.nightGust,0,300),cloud=wxSkiRange(w.morningCloud,0,100),
-  weather=wxSkiWeather(w.dayWeather)&&wxSkiWeather(w.nightWeather),snow=Number.isFinite(w.snow24.inches)&&w.snow24.inches>=0,
+  weather=wxSkiWeather(w.dayWeather)&&wxSkiWeather(w.nightWeather),snow=wxNumber(w.snow24),
   dayLevel=wxSkiRange(w.snowLevel,0,30000),nightLevel=wxSkiRange(w.nightSnowLevel,0,30000),timing=wxSkiTiming(w),
-  warningKnown=!r.alertsUnavailable&&Array.isArray(r.alerts),warnings=wxSkiWarnings(r,w);
+  warningKnown=r.alertsUnavailable===false&&Array.isArray(r.alerts)&&r.alerts.every(wxSkiAlertValid),warnings=wxSkiWarnings(r,w);
  const gaps=[];
  if(!temp)gaps.push('temperature');if(typeof w.refreezePossible!=='boolean')gaps.push('overnight refreeze sequence');
  if(!dayGust)gaps.push('day gust');if(!nightGust)gaps.push('overnight gust');
@@ -10248,12 +10295,12 @@ function wxSkiBand(id,band,key){
  if(weather&&(!wxSkiSnowOnly(w.dayWeather)||!wxSkiSnowOnly(w.nightWeather)))reasons.push('Non-snow weather type listed');
  if(dayLevel&&wxSkiPrecipitation(w.dayWeather)&&w.snowLevel.max>=r.gridElevationFt)reasons.push('Day snow level can reach this grid elevation');
  if(nightLevel&&wxSkiPrecipitation(w.nightWeather)&&w.nightSnowLevel.max>=r.gridElevationFt)reasons.push('Overnight snow level can reach this grid elevation');
- return {r,w,band,reasons,complete:gaps.length===0};
+ return {r,w,band,reasons,complete:gaps.length===0&&connectionReady,checkedAt:d.retrievedAt,referenceOnly:!connectionReady};
 }
 function wxSkiModel(){
- const dates=wxSkiDates(),areas=Object.entries(areaNames),rows=[];
+ const dates=wxSkiDates(),areas=Object.entries(areaNames),rows=[],conflicts=wxSkiRetainConflicts();
  for(const key of dates)for(const [id,name] of areas){
-  const bands=Object.keys(wxBandLabels).map(b=>wxSkiBand(id,b,key)),reasons=[...new Set(bands.flatMap(b=>b.reasons))];
+  const bands=Object.keys(wxBandLabels).map(b=>wxSkiBand(id,b,key,conflicts)),reasons=[...new Set(bands.flatMap(b=>b.reasons))];
   // A shared grid is one forecast, not an independent elevation sample.
   // Three different cell IDs alone also do not establish three modeled
   // elevations: the provider heights must increase from base through upper.
@@ -10297,12 +10344,12 @@ function wxSkiBandMarkup(b,previous){
  const source=wxLink(wxPoint(r,true),r.gridElevationFt.toLocaleString('en-US')+' ft NWS grid')+wxGridEvidence(r);
  const temp=w.dayTemperature,night=w.nightTemperature;
  const interpretation=!wxSkiRange(temp,-100,150)||!wxSkiRange(night,-100,150)||typeof w.refreezePossible!=='boolean'?'Air-temperature inference unavailable':w.refreezePossible===true?'Air thaw then freeze forecast; crust possible':night.max<=32&&temp.max<=32?'Freezing air forecast; retention favored':night.min<=32&&temp.max>32?'Night freeze / daytime thaw possible':temp.max>32?'Above-freezing air; thaw possible':'Freezing air possible';
- const snow=wxNumber(w.snow24)?wxValue(w.snow24.inches)+'<span class="wx-ski-unit">24h snowfall forecast</span>':'<strong>Snow total unknown</strong>';
+ const snow=wxNumber(w.snow24)?wxValue(w.snow24.inches)+'<span class="wx-ski-unit">24h snowfall forecast</span>':w.snow24?.disputed?'<strong>Disputed snowfall forecast</strong>':'<strong>Snow total unknown</strong>';
  const timing=wxSkiTiming(w)?w.snowBuckets.length?w.snowBuckets.map(x=>wxPeriod(x)).join(' · '):'No positive snow bucket listed':'Timing incomplete';
  const period=wxPeriod(w.snow24),sharedNote=shared?'Same grid as '+wxBandLabels[shared.band]+(shared.r.gridElevationFt!==r.gridElevationFt?' · reported heights differ; verify source':''):'';
  const metric=(label,t,g)=>'<div><strong>'+esc(label)+'</strong>'+esc(pair(t,'°F',-100,150))+'<br>Gust '+esc(pair(g,' mph',0,300))+'</div>';
  return '<div class="wx-ski-reading"><div class="wx-ski-when">'+esc(r.gridElevationFt.toLocaleString('en-US')+' ft forecast elevation')+'</div>'+snow+
-  wxSmall(period)+wxSmall(sharedNote)+wxSmall('Issued '+dateTime(r.issuedAt))+
+  wxSmall(period)+wxSmall(sharedNote)+wxSmall('Issued '+dateTime(r.issuedAt))+wxSmall('Checked '+dateTime(b.checkedAt))+wxSmall(b.referenceOnly?'Last known forecast · not used to choose a date':'')+
   '<div class="wx-ski-metrics">'+metric('Ski hours',temp,w.dayGust)+metric('Previous night',night,w.nightGust)+'</div>'+wxSmall(interpretation)+reasons+
   '<details data-refresh-anchor="ski-evidence-'+esc(r.id)+'-'+esc(b.band)+'-'+esc(w.date)+'"><summary>Snow timing, weather &amp; source</summary>'+
   wxSmall('Day snow level '+pair(w.snowLevel,' ft',0,30000))+wxSmall('Night snow level '+pair(w.nightSnowLevel,' ft',0,30000))+
@@ -10314,11 +10361,11 @@ function wxSkiOutlookMarkup(){
  const model=wxSkiModel();
  const {dates,rows,primary,backup,ranked}=model;
  if(!dates.includes(wxSkiSelectedDate))wxSkiDatePinned=false;
- if(!wxSkiDatePinned)wxSkiSelectedDate=primary?.key||dates[0];
+ if(!wxSkiDatePinned)wxSkiSelectedDate=primary?.key||(dates.includes(wxSkiSelectedDate)?wxSkiSelectedDate:dates[0]);
  const choice=(label,c)=>'<article class="wx-ski-pick"><small>'+esc(label)+'</small><strong>'+esc(c?wxSkiDateLabel(c.key)+' · '+c.name:'Not enough qualifying evidence')+'</strong>'+ (c?wxSmall(c.snow+'″ upper-grid pre-ski forecast · day gust up to '+c.dayGust+' mph · overnight up to '+c.nightGust+' mph · '+c.thaw+'/3 bands above freezing by day'):'')+'</article>';
  const selected=rows.filter(r=>r.key===wxSkiSelectedDate);
  return '<div class="wx-ski-picks">'+choice('Weather preference',primary)+choice('Backup date',backup)+'</div>'+
-  '<p class="wx-note">'+esc(ranked.length+' of 42 area-days qualify for this weather comparison. This is not a road, lift, avalanche or safety clearance.')+'</p>'+
+  '<p class="wx-note">'+esc(ranked.length+' of 42 area-days qualify for this weather comparison. This is not a road, lift, avalanche or safety clearance.')+'</p>'+(wxSkiConflictSaved?'':'<p class="wx-note">Known weather conflicts are retained for this visit; browser storage is unavailable.</p>')+
   '<details class="wx-ski-rules"><summary>How ski dates qualify</summary><p>Preference: fewer daytime thawing bands, lower maximum day/overnight gust band, then more forecast upper-grid pre-ski snow. Three distinct grid cells with increasing reported elevations are required for the full comparison. Shared cells and non-increasing grid elevations remain visible but cannot establish separate elevation conditions. Missing fields, current applicable alerts, non-snow weather, forecast day or overnight snow level reaching a grid during precipitation, or gusts ≥40 mph exclude a candidate. Overnight wind can redistribute snow; the gust cutoff is a comparison preference, not a lift operating limit.</p></details>'+
   '<label class="wx-ski-date" for="wxSkiDate">Compare date <select id="wxSkiDate">'+dates.map(key=>'<option value="'+esc(key)+'"'+(key===wxSkiSelectedDate?' selected':'')+'>'+esc(wxSkiDateLabel(key)+' · '+rows.filter(x=>x.key===key&&x.eligible).length+'/6 qualify')+'</option>').join('')+'</select></label>'+
   '<p class="wx-note">Pacific time: skiing 8 AM–4 PM · preceding night 6 PM–8 AM · morning cloud 8–11 AM. Snow is a separate exact 24-hour forecast ending at the preceding full UTC 6-hour boundary; an elapsed forecast is not a measurement. All six areas are shown.</p>'+
@@ -10345,7 +10392,7 @@ function wxPaint(){
 function drawDecisionViews(){
  if(state.view==='overview'){
   const fresh=wxState.data&&!wxState.failed&&mapFresh(wxState.data.retrievedAt,15);
-  const haveWarnings=fresh&&wxState.data.reports.some(r=>r.alerts?.some(a=>Date.parse(a.expires)>Date.now()&&(!a.ends||Date.parse(a.ends)>Date.now())));
+  const haveWarnings=fresh&&wxState.data.reports.some(r=>Array.isArray(r.alerts)&&r.alerts.some(a=>Date.parse(a?.expires)>Date.now()&&(!a.ends||Date.parse(a.ends)>Date.now())));
   const zone=tsq('#overviewStormAlerts');
   if(zone)zone.classList?.toggle('wx-superseded',!!haveWarnings&&!wxState.data.reports.some(r=>r.alertsUnavailable));
   wxSet('todayAreaWarnings',fresh||wxState.failed?wxAlertList(false):'');
@@ -10371,17 +10418,17 @@ async function loadStormBrief(force=false){
  if(wxState.pending)return wxState.pending;
  if(document.hidden||(!force&&wxState.fetched&&Date.now()-wxState.fetched<300000))return;
  wxState.busy=true;drawDecisionViews();
- loadForecastBands();
+ const generation=networkGeneration,bands=loadForecastBands(generation);
  const read=(async()=>{try{
   const res=await fetch('/api/storm-brief',{signal:AbortSignal.timeout(30000)});if(!res.ok)throw Error('NWS feed');
   const data=await res.json();
-  if(!Array.isArray(data.reports)||data.reports.length!==6||!Object.keys(liftAreas).every(id=>data.reports.some(r=>r?.id===id))||!mapFresh(data.retrievedAt,15))throw Error('Invalid storm data');
+  if(generation!==networkGeneration||!wxForecastCollectionValid(data,'upper'))throw Error('Invalid or superseded storm data');
   wxState.data=data;wxState.fetched=Date.now();wxState.failed=false;wxRecord(data);
   if(data.reports.some(r=>r.dailyWindows?.length&&!r.stale&&!r.unavailable)&&(!geoMap.forecast||Date.parse(data.retrievedAt)>=Date.parse(geoMap.forecast.retrievedAt))){
    geoMap.forecast=data;geoMap.forecastAt=Date.now();geoMap.forecastFailed=false;renderOutlook(supplementalState.forecast?.data,supplementalState.forecast?.failed);renderGeoMap();
   }
  }catch{wxState.failed=true}
- finally{wxState.busy=false;drawDecisionViews()}})();
+ finally{await Promise.allSettled([bands]);if(generation!==networkGeneration)wxState.failed=true;wxState.busy=false;drawDecisionViews()}})();
  wxState.pending=read;try{return await read}finally{if(wxState.pending===read)wxState.pending=null}
 }
 const passPlan={hours:{},departure:{'80':{origin:'Reno',minutes:''},'50':{origin:'Carson City',minutes:''}},checked:0,data:null,busy:false};

@@ -19,7 +19,8 @@ const report=(band,id,changes={})=>{
 // Controlled full-elevation fixtures use synthetic distinct cells and
 // increasing heights. Production catalog reuse is exercised separately.
 const feeds=({actualCells=false}={})=>Object.fromEntries(['base','mid','upper'].map((b,i)=>[b,{band:b,retrievedAt:iso(now),historyAvailable:true,reports:forecastPoints(b).map((s,j)=>({...report(b,s.id),...(actualCells?{}:{x:200+j*10+i,y:100,gridElevationFt:[6500,8202,9000][i]})}))}]));
-function browser(f){const p=page({now:iso(now)});p.run('wxState.data='+JSON.stringify(f.upper)+';wxState.failed=false;wxBands.base='+JSON.stringify(f.base)+';wxBands.mid='+JSON.stringify(f.mid));return p}
+// Replay already completed forecast reads, not the unrelated initial 503 startup fetch.
+function browser(f,opts={}){const p=page({now:iso(now),initialHidden:true,...opts});p.run('document.hidden=false;wxState.data='+JSON.stringify(f.upper)+';wxState.failed=false;wxBands.base='+JSON.stringify(f.base)+';wxBands.mid='+JSON.stringify(f.mid));return p}
 test('ski windows use the next seven Pacific dates, exact ski hours and DST-safe preceding night',()=>{
  const a=skiOutlookWindows(now);assert.equal(a.length,7);assert.equal(a[0].date,'2027-01-01');assert.equal(iso(a[0].dayStart),'2027-01-01T16:00:00.000Z');assert.equal(iso(a[0].dayEnd),'2027-01-02T00:00:00.000Z');
  assert.equal(iso(a[0].snowEnd),'2027-01-01T12:00:00.000Z');assert.equal(a[0].snowEnd-a[0].snowStart,24*h);
@@ -141,9 +142,9 @@ test('natural sweep stores weather snapshots without new fetches; receipt shows 
  p.run('state.latestError=false;state.latestForecastSweep='+JSON.stringify(receipt));
  const markup=p.run('wxMountainWeatherChanges(state.latestForecastSweep.targets)');
  assert.match(markup,/Mountain weather revisions/);assert.match(markup,/Day gusts: 20 mph → 49.7 mph/);assert.match(markup,/Revised forecast/);assert.match(markup,/1\/18 locations with matched weather fields/);
- const f=feeds(),r=f[b.band].reports.find(x=>x.id===b.id);r.source=b.mountainWeatherSnapshot.source;r.gridElevationFt=b.mountainWeatherSnapshot.elevationFt;r.issuedAt=iso(now);
- const key=r.skiOutlook.days[1].date;
- const dispute={...target.mountainWeatherComparison.changes[0],date:key,kind:'same-issue-dispute',issuedAt:r.issuedAt};
+ const f=feeds(),r=f[b.band].reports.find(x=>x.id===b.id),source=forecastPoints(b.band).find(p=>p.id===b.id);Object.assign(r,{office:source.office,x:source.x,y:source.y,source:b.mountainWeatherSnapshot.source,gridElevationFt:b.mountainWeatherSnapshot.elevationFt,issuedAt:iso(now-h)});
+ const w=r.skiOutlook.days[1],key=w.date;
+ const dispute={...target.mountainWeatherComparison.changes[0],date:key,start:w.dayStart,end:w.dayEnd,field:'dayGust',kind:'same-issue-dispute',issuedAt:r.issuedAt,previousIssuedAt:r.issuedAt,checkedAt:iso(now),previousCheckedAt:iso(now-15*60000)};
  const view=browser(f);view.run('state.latestError=false;state.latestForecastSweep='+JSON.stringify({targets:[{...target,checkedAt:iso(now),mountainWeatherComparison:{conflicts:[dispute]}}]}));
  assert.match(view.run('JSON.stringify(wxSkiBand('+JSON.stringify(b.id)+','+JSON.stringify(b.band)+','+JSON.stringify(key)+'))'),/Same-issued weather fields disputed/);
 });
@@ -289,4 +290,76 @@ test('W01 shared grid cells and equal or inverted modeled heights cannot qualify
  const other=feeds();other.upper.reports[0].gridElevationFt=6000;other.base.reports[1].office='invalid';
  const z=plain(browser(other).run('wxSkiModel()'));
  assert.ok(z.rows.filter(r=>['kirkwood','heavenly'].includes(r.id)).every(r=>!r.eligible));
+});
+
+test('W01 disputed snowfall or weather range cannot become a numeric date preference, yet other date rows remain usable',()=>{
+ const f=feeds(),high=f.upper.reports[0],wind=f.mid.reports[1];
+ high.skiOutlook.days[0].snow24={...high.skiOutlook.days[0].snow24,inches:99,disputed:true};
+ wind.skiOutlook.days[0].dayGust={min:0,max:1,disputed:true};
+ const p=browser(f),m=plain(p.run('wxSkiModel()')),row=id=>m.rows.find(x=>x.id===id&&x.key==='2027-01-01');
+ assert.equal(m.rows.length,42);assert.equal(m.ranked.length,40);
+ assert.equal(row(high.id).eligible,false);assert.equal(row(high.id).snow,null);assert.ok(row(high.id).reasons.some(x=>x.includes('24h snow')));
+ assert.equal(row(wind.id).eligible,false);assert.ok(row(wind.id).reasons.some(x=>x.includes('day gust')));
+ p.run("wxSkiSelectedDate='2027-01-01';wxSkiDatePinned=true");
+ const markup=p.run('wxSkiOutlookMarkup()');assert.match(markup,/Disputed snowfall forecast/);assert.doesNotMatch(markup,/99[″]/);
+});
+test('W01 duplicate area, malformed date collection, future issue or wrong grid and unknown warning inventory cannot rank or crash the comparison',()=>{
+ const f=feeds(),ids=f.upper.reports.map(r=>r.id);
+ f.base.reports.push({...f.base.reports[0]});
+ f.mid.reports[1].skiOutlook.days={};
+ f.upper.reports[2].issuedAt=iso(now+60000);
+ f.mid.reports[3].source='https://api.weather.gov/gridpoints/REV/1,2';
+ f.base.reports[4].alerts=[null];
+ const p=browser(f),model=plain(p.run('wxSkiModel()'));
+ assert.equal(model.rows.length,42);assert.equal(model.ranked.length,7);
+ const first=model.rows.filter(r=>r.key==='2027-01-01');
+ assert.ok(first.find(r=>r.id===ids[0]).reasons.some(r=>r.includes('Duplicate area')));
+ assert.ok(first.find(r=>r.id===ids[1]).reasons.includes('Exact date window unavailable'));
+ assert.ok(first.find(r=>r.id===ids[2]).reasons.includes('Current grid unavailable or disputed'));
+ assert.ok(first.find(r=>r.id===ids[3]).reasons.includes('Current grid unavailable or disputed'));
+ assert.ok(first.find(r=>r.id===ids[4]).reasons.some(r=>r.includes('warning check')));
+ assert.ok(first.find(r=>r.id===ids[5]).eligible);
+ assert.match(p.run('wxSkiOutlookMarkup()'),/Unidentified alert.*timing unverified/);
+ const g=feeds();g.upper.retrievedAt=iso(now+60000);
+ assert.equal(plain(browser(g).run('wxSkiModel()')).ranked.length,0);
+});
+function observedDispute(f){
+ const r=f.upper.reports[0],w=r.skiOutlook.days[0];
+ r.source='https://api.weather.gov/gridpoints/'+r.office+'/'+r.x+','+r.y;
+ const conflict={kind:'same-issue-dispute',date:w.date,field:'dayGust',start:w.dayStart,end:w.dayEnd,source:r.source,elevationFt:r.gridElevationFt,issuedAt:r.issuedAt,previousIssuedAt:r.issuedAt,checkedAt:iso(now-45*60000),previousCheckedAt:iso(now-55*60000),from:{min:5,max:10},to:{min:25,max:35}};
+ return {r,w,target:{id:r.id,band:r.band,checkedAt:iso(now-40*60000),mountainWeatherComparison:{conflicts:[conflict]}}};
+}
+test('W01 known exact future weather conflict survives a failed/partial monitor receipt and a fresh browser; newer issue recovers and rollback is still disputed',()=>{
+ const f=feeds(),{r,w,target}=observedDispute(f),p=browser(f),call='wxSkiBand('+JSON.stringify(r.id)+',"upper",'+JSON.stringify(w.date)+')';
+ const assertDisputed=view=>{let b=plain(view.run(call));assert.equal(b.complete,false);assert.ok(b.reasons.some(x=>x.includes('Same-issued weather fields disputed')))};
+ p.run('state.latestForecastSweep='+JSON.stringify({targets:[target]})+';state.latestError=false');assertDisputed(p);
+ p.run('state.latestError=true');assertDisputed(p);p.run('state.latestForecastSweep={targets:[]};state.latestError=false');assertDisputed(p);
+ const stored=Object.fromEntries(p.storage);assert.ok(stored['ts-ski-weather-disputes-v1']);
+ const q=browser(f,{stored});q.run('state.latestForecastSweep=null;state.latestError=true');assertDisputed(q);
+ q.run('wxState.data.reports[0].issuedAt='+JSON.stringify(iso(now-5*60000)));assert.equal(plain(q.run(call)).complete,true);
+ q.run('wxState.data.reports[0].issuedAt='+JSON.stringify(r.issuedAt));assertDisputed(q);
+});
+test('W01 malformed or different-window conflict cannot disqualify a current date without exact receipt scope',()=>{
+ const f=feeds(),{r,w,target}=observedDispute(f);
+ const c=target.mountainWeatherComparison.conflicts[0];
+ for(const invalid of [{...c,checkedAt:iso(now+h)},{...c,start:iso(Date.parse(c.start)+h)},{...c,source:'https://api.weather.gov/gridpoints/REV/1,2'},{...c,previousIssuedAt:iso(now-3*h)}]){
+  const p=browser(f);p.run('state.latestForecastSweep='+JSON.stringify({targets:[{...target,mountainWeatherComparison:{conflicts:[invalid]}}]}));
+  assert.equal(plain(p.run('wxSkiBand('+JSON.stringify(r.id)+',"upper",'+JSON.stringify(w.date)+')')).complete,true);
+ }
+});
+test('W01 current weather choices remain suppressed offline, while reconnecting, and until all three band reads settle',async()=>{
+ const f=feeds(),p=browser(f);p.run("window.navigator={onLine:true};state.view='history';wxSkiSelectedDate='2027-01-04';wxSkiDatePinned=true");
+ assert.equal(plain(p.run('wxSkiModel()')).ranked.length,42);
+ p.run('window.navigator.onLine=false;wasOffline=true');
+ let m=plain(p.run('wxSkiModel()'));assert.equal(m.ranked.length,0);assert.equal(m.primary,null);assert.ok(m.rows[0].bands[0].w);
+ assert.match(p.run('wxSkiOutlookMarkup()'),/Last known forecast · not used to choose a date/);assert.equal(p.run('wxSkiSelectedDate'),'2027-01-04');
+ p.run('window.navigator.onLine=true');assert.equal(plain(p.run('wxSkiModel()')).ranked.length,0);
+ p.run('wasOffline=false;window.newSkiFeeds='+JSON.stringify(f)+';fetch=async url=>{if(url==="/api/storm-base")return new Promise(resolve=>{window.releaseSkiBase=()=>resolve(Response.json(window.newSkiFeeds.base))});if(url==="/api/storm-mid")return Response.json(window.newSkiFeeds.mid);if(url==="/api/storm-brief")return Response.json(window.newSkiFeeds.upper);return new Response("",{status:503})};window.skiRefresh=loadStormBrief(true)');
+ await p.settle();assert.equal(p.run('wxState.busy'),true);assert.equal(plain(p.run('wxSkiModel()')).ranked.length,0);
+ p.run('window.releaseSkiBase()');await p.run('window.skiRefresh');assert.equal(p.run('wxState.busy'),false);assert.equal(plain(p.run('wxSkiModel()')).ranked.length,42);assert.equal(p.run('wxSkiSelectedDate'),'2027-01-04');
+});
+test('W01 pre-disconnect forecast read cannot become the new current evidence after a connection generation changes',async()=>{
+ const f=feeds(),p=browser(f);p.run("window.navigator={onLine:true};state.view='history';window.oldSkiFeeds="+JSON.stringify(f)+";fetch=async url=>{if(url==='/api/storm-brief')return new Promise(resolve=>{window.releaseOldUpper=()=>resolve(Response.json(window.oldSkiFeeds.upper))});if(url==='/api/storm-base')return Response.json(window.oldSkiFeeds.base);if(url==='/api/storm-mid')return Response.json(window.oldSkiFeeds.mid);return new Response('',{status:503})};window.oldRead=loadStormBrief(true)");
+ await p.settle();p.run("networkGeneration++;wasOffline=true;window.navigator.onLine=false;window.releaseOldUpper()");await p.run('window.oldRead');
+ p.run('window.navigator.onLine=true;wasOffline=false');assert.equal(p.run('wxState.failed'),true);assert.equal(plain(p.run('wxSkiModel()')).ranked.length,0);
 });
