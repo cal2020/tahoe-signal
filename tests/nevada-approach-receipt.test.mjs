@@ -6,15 +6,17 @@ import {database} from './database.mjs';
 import {page} from './page-harness.mjs';
 
 const now=Date.now(),at=offset=>new Date(now+offset*60000).toISOString();
-const group=(status='Dry',offset=-2,extra={})=>({route:'SR-88',source:'https://www.nvroads.com/roadconditions',segments:[{id:'79244',segment:'From California border to US-395',direction:'Westbound',status,lastUpdated:at(offset)}],incidents:[],incidentsAt:at(0),...extra});
+const group=(status='Dry',offset=-2,extra={})=>({route:'SR-88',knownStretches:1,missingStretches:[],source:'https://www.nvroads.com/roadconditions',segments:[{id:'79244',segment:'From California border to US-395',direction:'Westbound',status,lastUpdated:at(offset)}],incidents:[],incidentsAt:at(0),...extra});
 const snapshot=(g,readAt=at(0))=>roadSnapshot([],{retrievedAt:readAt,points:[]},{retrievedAt:readAt,incidents:[],coverage:[]},{retrievedAt:readAt,groups:[],approach88:{...g,incidentsAt:readAt}});
 const event={id:'88-closure',roadway:'SR-88',direction:'Westbound',location:'Mottsville Lane',lanes:'All lanes closed',description:'Road closed',fullClosure:true,observedAt:at(-1)};
 const read=async DB=>(await (await monitorAPI(new Request('https://example.test/api/monitor/latest'),{DB})).json()).lastRun;
 
-test('NV-88 road receipt independently retains fresh closure during missing restriction coverage, no new watch group',async()=>{
+test('NV-88 road receipt independently retains fresh closure during missing restriction coverage without promoting the subscriber state',async()=>{
  const DB=database(),data=snapshot(group('No Report',-90,{incidents:[event]}));
- assert.equal(Object.hasOwn(CORRIDOR_NAMES,'nv:SR-88'),false);
- assert.equal(data.roads.some(r=>r.id==='nv:SR-88'),false);
+ assert.equal(Object.hasOwn(CORRIDOR_NAMES,'nv:SR-88'),true);
+ assert.equal(data.roads.filter(r=>r.id==='nv:SR-88').length,1);
+ assert.equal(data.roads.find(r=>r.id==='nv:SR-88').status,'unavailable');
+ assert.equal(data.roads.some(r=>r.id==='88'),false);
  assert.match(data.coverage.approach88.report,/Closure notice.*Mottsville Lane/);
  assert.equal(data.coverage.approach88.restrictionsVerified,false);
  assert.equal(data.coverage.approach88.incidentsVerified,true);
@@ -59,6 +61,7 @@ test('NV-88 adjacent comparisons preserve matching evidence and do not infer reo
  const east={...group('Dry',-1),segments:[{...group('Dry',-1).segments[0],direction:'Eastbound'}]};
  assert.equal((await check(east)).comparison,'unverified'); // same ID, different direction
  assert.equal((await check(east)).comparison,'unchanged');
- assert.equal(DB.sql.prepare("SELECT COUNT(*) n FROM road_events WHERE road='nv:SR-88'").get().n,0);
+ assert.equal(DB.sql.prepare("SELECT COUNT(*) n FROM road_events WHERE road='nv:SR-88' AND kind='change'").get().n,1);
+ assert.ok(DB.sql.prepare("SELECT COUNT(*) n FROM road_events WHERE road='nv:SR-88' AND kind='baseline'").get().n>=1);
  assert.equal(DB.sql.prepare('SELECT COUNT(*) n FROM email_outbox').get().n,0);
 });

@@ -29,8 +29,8 @@ test('hourly receipt retains intermediate December 31 closure and WB incident ev
  const receipt=await readHourlyRoadHistory(db,prior,check);
  assert.equal(receipt.state,'partial');assert.equal(receipt.checkCount,13);assert.equal(receipt.changes,3);assert.equal(receipt.rows.find(v=>v.road==='nv:SR-431').state,'unverified');assert.equal(receipt.rows.find(v=>v.road==='267').state,'compared');assert.equal(receipt.events[0].added[0],closure);assert.equal(receipt.events[1].added[0],collision);assert.equal(receipt.events[2].removed[0],collision);
  const p=page({now:check});await p.settle();const html=p.run('wxHourlyRoadHistory({roadHistory:'+JSON.stringify(receipt)+'},true)');
- assert.match(html,/3 recorded changes · 13\/14 corridors compared/);assert.match(html,/Kings Beach.*spinouts/);assert.match(html,/I80 W \/ I680/);assert.match(html,/clearance not confirmed/);assert.doesNotMatch(html,/No changes in this road-control \/ westbound valley CHP comparison/);
- assert.match(p.run('wxHourlyRoadHistory({roadHistory:'+JSON.stringify(receipt)+'},false)'),/Previous hourly road comparison.*0\/14 corridors compared/);
+ assert.match(html,/3 recorded changes · 14\/15 corridors compared/);assert.match(html,/Kings Beach.*spinouts/);assert.match(html,/I80 W \/ I680/);assert.match(html,/clearance not confirmed/);assert.doesNotMatch(html,/No changes in this road-control \/ westbound valley CHP comparison/);
+ assert.match(p.run('wxHourlyRoadHistory({roadHistory:'+JSON.stringify(receipt)+'},false)'),/Previous hourly road comparison.*0\/15 corridors compared/);
 });
 test('valid adjacent complete checks may report zero only within the covered source scope',async()=>{
  const db=fixture();const r=await readHourlyRoadHistory(db,prior,check);assert.equal(r.state,'compared');assert.equal(r.changes,0);
@@ -121,7 +121,7 @@ test('independent Caltrans checkpoint trajectories preserve exact direction and 
   }
   db.sql.prepare('UPDATE monitor_runs SET status=?,detail=? WHERE id=?').run('partial',JSON.stringify(d),run.id);
  }
- const h=await readHourlyRoadHistory(db,prior,check);assert.equal(h.rows.filter(v=>v.state==='compared').length,8);
+ const h=await readHourlyRoadHistory(db,prior,check);assert.equal(h.rows.filter(v=>v.state==='compared').length,9);
  assert.equal(h.checkpointComparison.filter(v=>v.state==='compared').length,6);
  assert.equal(h.checkpointComparison[0].changes,1);assert.equal(h.checkpointComparison[0].events[0].place,'East · Donner Summit');assert.equal(h.checkpointComparison[0].events[0].to,'R-2');
  const p=page({now:check});await p.settle();const html=p.run('wxHourlyRoadHistory({roadHistory:'+JSON.stringify(h)+'},true)');assert.match(html,/Caltrans checkpoint comparison · 6\/6 corridors compared · 1 recorded control change/);assert.match(html,/East · Donner Summit · R-0 → R-2/);assert.match(html,/not the whole road/);

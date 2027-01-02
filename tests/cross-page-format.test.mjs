@@ -95,7 +95,7 @@ test('source directory uses readable linked Facebook cards, all three weather of
 
 test('activity filters are grouped and cover all monitored road corridors and resort areas',()=>{
  const filters=source.slice(source.indexOf('id="historyFilters"'),source.indexOf('id="coverageHint"'));
- assert.deepEqual([...filters.matchAll(/data-history="([^"]+)"/g)].map(m=>m[1]).sort(),['all','near','80','50','88','89','267','28','return:80','return:50','nv:I-80','nv:US-50','nv:SR-431','nv:SR-207','nv:SR-28','nv:I-580','resort:kirkwood','resort:heavenly','resort:northstar','resort:alpine','resort:olympic','resort:palisades','resort:rose'].sort());
+ assert.deepEqual([...filters.matchAll(/data-history="([^"]+)"/g)].map(m=>m[1]).sort(),['all','near','80','50','88','89','267','28','return:80','return:50','nv:I-80','nv:US-50','nv:SR-431','nv:SR-207','nv:SR-28','nv:I-580','nv:SR-88','resort:kirkwood','resort:heavenly','resort:northstar','resort:alpine','resort:olympic','resort:palisades','resort:rose'].sort());
  for(const group of ['California mountain roads','Valley travel corridors','Nevada roads','Ski areas'])assert.ok(filters.includes('aria-label="'+group+'"'));
  assert.match(source,/For the latest separate hourly snow, lift and terrain checks across all six ski areas, open <button[^>]*data-go="weather"/);
  assert.match(source,/Mt\. Rose detailed lift changes are recorded on this device, separately from its background hourly checks/);

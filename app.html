@@ -4763,7 +4763,7 @@ function decisionTiming(issued,observed,captured){
  if(Number.isFinite(a)&&a<=c&&b>c)return 'Later receipt of earlier-issued information; delivery lag or cause not established';
  return 'Publication time unverified; cannot attribute delay';
 }
-// The monitor stores six Nevada corridors with an explicit nv: prefix.
+// The monitor stores seven distinct Nevada corridors with an explicit nv: prefix.
 // NV-88 has a separate approach receipt, not a dedicated archived event stream.
 function decisionArchiveRoad(id){
  return Object.hasOwn(info,id)?id:['I-80','US-50','SR-431','SR-207','SR-28','I-580','SR-88'].includes(id)?'nv:'+id:null;

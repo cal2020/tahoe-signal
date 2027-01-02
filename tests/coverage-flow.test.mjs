@@ -33,7 +33,7 @@ test('Nevada screen watches retain their own scope, ignore unknown and stale rec
  assert.deepEqual(plain(app.run('pushWatchConfig()')),[]);
  assert.deepEqual(plain(app.run('emailPreferences.roads')),[]);
  assert.deepEqual(JSON.parse(app.storage.get('ts-nvWatches')),['SR-431']);
- assert.match(routeRow(app,'NV-431'),/Changes.*Unavailable.*Unknown/);
+ assert.match(routeRow(app,'NV-431'),/Changes.*Off.*Unknown/);
  app.run("setNvWatch('SR-431',false)");sample(5,'Chains Required');
  assert.equal(app.run('watchInbox.length'),1);
 });

@@ -155,11 +155,11 @@ export async function runMonitor(env,fetchRoads,fetchResorts=null,refreshOlder=n
    if(road.evidence&&Object.hasOwn(road.evidence,'bulletinPublishedAt'))bulletinSources[road.id]={observed:road.fetchedAt,...(road.evidence.tripCheck?{tripCheck:road.evidence.tripCheck}:{}),publishedAt:road.evidence.bulletinPublishedAt,source:road.evidence.bulletinSource||null,primarySource:road.evidence.bulletinPrimarySource||null,sourceFormat:road.evidence.bulletinSourceFormat||null,...(Array.isArray(road.evidence.checkpointReceipts)?{checkpointReceipts:retainCheckpointReceipts(old?.checkpointReceipts,road.evidence.checkpointReceipts)}:{})};
    if(road.evidence?.nvTripCheck)bulletinSources[road.id]={observed:road.fetchedAt,nvTripCheck:road.evidence.nvTripCheck};
    const previous=previousRoads.find(r=>r.road===road.id);
-   if(previous&&previous.status!=='unavailable'&&!missing.length&&Number.isFinite(Date.parse(previous.observed))&&Date.parse(road.fetchedAt)>=Date.parse(previous.observed)&&Date.parse(road.fetchedAt)-Date.parse(previous.observed)<=600000)comparedRoads.add(road.id);
+   if(!approachBaseline&&previous&&previous.status!=='unavailable'&&!missing.length&&Number.isFinite(Date.parse(previous.observed))&&Date.parse(road.fetchedAt)>=Date.parse(previous.observed)&&Date.parse(road.fetchedAt)-Date.parse(previous.observed)<=600000)comparedRoads.add(road.id);
    const hash=await hashReport(road.report);
    const previousScoped=old?.report?.startsWith('[')?scopedRoadReport(road.id,old.report):null;
-   if(coverageOnly(old,road)||previousScoped&&await hashReport(previousScoped.report)===hash){writes.push(db.prepare('UPDATE road_state SET hash=?,status=?,report=?,observed=?,source=? WHERE road=?').bind(hash,road.status,road.report,road.fetchedAt,road.source,road.id));continue}
-   if(old?.hash===hash){writes.push(db.prepare('UPDATE road_state SET observed=?,source=?,status=? WHERE road=?').bind(road.fetchedAt,road.source,road.status,road.id));continue}
+   if(!approachBaseline&&(coverageOnly(old,road)||previousScoped&&await hashReport(previousScoped.report)===hash)){writes.push(db.prepare('UPDATE road_state SET hash=?,status=?,report=?,observed=?,source=? WHERE road=?').bind(hash,road.status,road.report,road.fetchedAt,road.source,road.id));continue}
+   if(!approachBaseline&&old?.hash===hash){writes.push(db.prepare('UPDATE road_state SET observed=?,source=?,status=? WHERE road=?').bind(road.fetchedAt,road.source,road.status,road.id));continue}
    // A start time that is only added, dropped or rephrased is archived, but nobody is alerted again.
    let reworded=!!old&&old.status===road.status&&sameRoadReport(previousScoped?.report||old.report,road.report,old.observed);
    // Two silent steps can add up to a new start time, so the report people were last told about has to match too.

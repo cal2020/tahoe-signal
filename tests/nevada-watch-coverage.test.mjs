@@ -10,7 +10,7 @@ import {pushSnapshot,pushChange} from '../worker/push.js';
 import {validatePreferences,eventDecision} from '../worker/subscriptions.js';
 const now=Date.parse('2027-01-02T15:00:00Z'),minute=60000,iso=t=>new Date(t).toISOString();
 const id='nv:SR-88',source='https://www.nvroads.com/roadconditions';
-const row=(at,status='No Restrictions')=>({id:'88-1',segment:'From California border to US-395',direction:'North',status,observedAt:iso(at),sourceStale:false,stale:false});
+const row=(at,status='No Restrictions')=>({id:'88-1',segment:'From California border to US-395',direction:'North',status,lastUpdated:iso(at),observedAt:iso(at),sourceStale:false,stale:false});
 const group=(at,status='No Restrictions')=>({route:'SR-88',source,segments:[row(at,status)],knownStretches:1,missingStretches:[],incidentsAt:iso(at),incidents:[],incidentInventoryRejected:0});
 const nv=(at,status='No Restrictions')=>({retrievedAt:iso(at),groups:[],approach88:group(at,status),coverage:{incidents:{unavailable:false}}});
 const evidence=(read,obs=read,status='report',condition='No Restrictions')=>{
@@ -73,6 +73,9 @@ test('A02/A04/W11: SR-88 monitor qualifying transition creates exactly one chang
  await step(5,5,'report',true);a=await snapshot();assert.equal(a.approach,null);assert.equal(a.road.status,'unavailable');
  await step(6,6,'chains');a=await snapshot();assert.equal(a.road.lastChangeKind,'baseline');assert.equal(a.approach.comparison,'unverified');
  assert.deepEqual(events().map(e=>e.kind),['baseline','change','baseline','baseline']);
+ // Same reported condition after a gap must clear the old delivery marker too.
+ await step(7,7,'chains',true);await step(8,8,'chains');a=await snapshot();assert.equal(a.road.lastChangeKind,'baseline');assert.equal(a.road.changed,iso(now+8*minute));assert.equal(pushChange(w,before,snap(a,now+8*minute),now+8*minute),null);
+ assert.deepEqual(events().map(e=>e.kind),['baseline','change','baseline','baseline','baseline']);
  DB.sql.close();
 });
 test('W04: new integrated archive row must match the separately compared SR-88 receipt before weather advice qualifies',()=>{
