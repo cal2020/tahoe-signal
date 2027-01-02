@@ -249,7 +249,7 @@ test('same-clock healthy Caltrans surface contradictions remain disputed across 
   const original=await read(first,0);
   assert.equal(original.coverage.current,1);
   assert.deepEqual(station(original).surfaceF,[34.9]);
-  if(legacy)await db.prepare("UPDATE evidence_cache SET payload=json_remove(payload,'$.surface') WHERE cache_key='pavement:health:rwis:CD043'").run();
+  if(legacy)await db.prepare("UPDATE evidence_cache SET payload=json_remove(payload,'$.surface') WHERE cache_key=?").bind('pavement:health:rwis:CD043').run();
   const disputed=await read(second,1),p=station(disputed);
   assert.equal(disputed.coverage.current,0);assert.equal(p.reason,'source disagreement');assert.deepEqual(p.conditions,[]);
   assert.equal(p.hardwareState.status,'fault');assert.equal(p.hardwareState.reason,'source disagreement');
@@ -257,7 +257,7 @@ test('same-clock healthy Caltrans surface contradictions remain disputed across 
   assert.deepEqual(p.hardwareState.conflictingSurface.surfaceF,[39.2]);
   assert.equal(p.previous,undefined);assert.equal(disputed.madis.currentTemperatureCount,0);
   assert.equal(disputed.backup.rows[0].samples.length,0);
-  const persisted=await db.prepare("SELECT payload FROM evidence_cache WHERE cache_key='pavement:health:rwis:CD043'").first();
+  const persisted=await db.prepare("SELECT payload FROM evidence_cache WHERE cache_key=?").bind('pavement:health:rwis:CD043').first();
   assert.equal(JSON.parse(persisted.payload).reason,'source disagreement');
   for(const [input,m] of [[null,2],[first,3],[second,4]]){
    const again=await read(input,m),row=station(again);
