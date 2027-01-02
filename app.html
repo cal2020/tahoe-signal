@@ -1606,7 +1606,7 @@ function stationPack(s,failed=false){
 function snowStations(r){
  const disputes=snowRevisionFacts(r);
  const stations=(r?.stations||[]).map(s=>{const copy={...s};for(const d of disputes)if(d.stationKey===snowStationKey(s))copy[d.field]='Disputed';for(const d of r?.writtenSnow?.differences||[])if(d.reason==='conflict'&&d.widgetStation===s.name&&d.widgetIssuedAt===r.issuedAt)copy[d.field]='Disputed';return copy});
- return r?.id==='rose'?stations.map(s=>({...s,newSnow:Object.hasOwn(s,'newSnow')?s.newSnow:s.last24,last24:null})):stations;
+ return r?.id==='rose'?stations.map(s=>({...s,newSnow:Object.hasOwn(s,'newSnow')?s.newSnow:s.last24,last24:null,...(!Object.hasOwn(s,'newSnow')&&s.measurementErrors?.includes('last24')?{measurementErrors:[...s.measurementErrors,'newSnow']}: {})})):stations;
 }
 function snowIsPrior(r,failed=snowFocusFailed){
  return failed||r?.stale||r?.previousDay||!mapFresh(r?.issuedAt,720)||dayPlanDate(r.issuedAt)!==dayPlanToday();
@@ -1809,7 +1809,7 @@ function drawSnowReports(data,failed=false){
 }
 async function loadSnowReports(force=false){
  const root=tsq('#snowReports');if(!root)return;if(snowRead)return snowRead;if(!force&&Date.now()-snowLast<300000)return;
- snowRead=(async()=>{try{const res=await fetch('/api/snow',{signal:AbortSignal.timeout(25000)});if(!res.ok)throw Error();const data=await res.json();if(!Array.isArray(data.reports)||!data.reports.length)throw Error();const prior=snowSnapshot?.reports||[];data.reports=data.reports.map(r=>retainPriorSnow(r,prior));snowSnapshot=data;snowFocusFailed=false;snowLast=Date.now();drawSnowReports(data);if(typeof processSnowWatches==='function'){processSnowWatches(data);renderMountainAccess()}if(typeof renderSourceFreshness==='function')renderSourceFreshness()}catch{snowFocusFailed=true;drawSnowReports(snowSnapshot,true)}})();try{await snowRead}finally{snowRead=null;if(typeof drawDecisionViews==='function')drawDecisionViews();if(geoMap.pastDays)renderGeoMap();else if(typeof renderLocalFocus==='function'&&geoMap.focus)renderLocalFocus()}
+ snowRead=(async()=>{try{const res=await fetch('/api/snow',{signal:AbortSignal.timeout(25000)});if(!res.ok)throw Error();const data=await res.json();if(!Array.isArray(data.reports)||!data.reports.length)throw Error();const prior=snowSnapshot?.reports||[];data.reports=data.reports.map(r=>retainPriorSnow(r,prior));snowSnapshot=data;snowFocusFailed=false;snowLast=Date.now();drawSnowReports(data);if(typeof processSnowWatches==='function'){processSnowWatches(data);renderMountainAccess()}if(typeof renderSourceFreshness==='function')renderSourceFreshness()}catch{snowFocusFailed=true;drawSnowReports(snowSnapshot,true);if(typeof renderSourceFreshness==='function')renderSourceFreshness()}})();try{await snowRead}finally{snowRead=null;if(typeof drawDecisionViews==='function')drawDecisionViews();if(geoMap.pastDays)renderGeoMap();else if(typeof renderLocalFocus==='function'&&geoMap.focus)renderLocalFocus()}
 }
 const supplementalState={};
 async function loadSupplemental(kind,force=false){
@@ -2010,10 +2010,14 @@ function sourceSnowReceipts(){
   const matches=rows.filter(r=>r?.id===id),r=matches.length===1?matches[0]:null;
   const clock=at=>Number.isFinite(Date.parse(at))&&Date.parse(at)<=Date.now();
   const stations=r?snowStations(r):[],fields=['newSnow','overnight','sinceLiftsClosed','last12','last24','last48','last72','storm','last7'];
-  const measured=stations.some(s=>fields.some(k=>comparedSnowValue(s[k])!==null));
-  const disputed=stations.some(s=>fields.some(k=>s[k]==='Disputed'))||!!r&&snowRevisionFacts(r).length>0;
-  const current=!!r&&!snowFocusFailed&&!r.unavailable&&!snowIsPrior(r)&&clock(r.issuedAt)&&clock(r.observedAt)&&mapFresh(r.observedAt,10)&&measured&&!disputed;
-  const status=matches.length>1?'Duplicate reports · current values unverified':!r?'No separate report received':r.unavailable?'Source unavailable':snowFocusFailed?'Refresh failed · current values unverified':!clock(r.issuedAt)||!clock(r.observedAt)?'Source or check time unverified':snowIsPrior(r)||!mapFresh(r.observedAt,10)?'Older report · current snow unverified':disputed?'Snow reports differ · affected values unverified':!measured?'No separate new-snow measurement reported':'Recent official new-snow report received';
+  // Use the same measurement validity rules as the Snow report, including
+  // provider-invalid numeric fields. A retrieval cannot precede its issue.
+  const states=stations.flatMap(s=>fields.map(k=>snowFieldStatus(s,k)));
+  const measured=states.some(s=>['exact','range','trace','upper-bound'].includes(s)),invalid=states.includes('error');
+  const disputed=states.includes('disputed')||!!r&&snowRevisionFacts(r).length>0;
+  const ordered=!!r&&clock(r.issuedAt)&&clock(r.observedAt)&&Date.parse(r.issuedAt)<=Date.parse(r.observedAt);
+  const current=!!r&&!snowFocusFailed&&!r.unavailable&&!r.olderResponseAt&&!snowIsPrior(r)&&ordered&&mapFresh(r.observedAt,10)&&measured&&!disputed;
+  const status=matches.length>1?'Duplicate reports · current values unverified':!r?'No separate report received':r.unavailable?'Source unavailable':snowFocusFailed?'Refresh failed · current values unverified':!ordered?'Source or check time unverified':r.olderResponseAt||snowIsPrior(r)||!mapFresh(r.observedAt,10)?'Older report · current snow unverified':disputed?'Snow reports differ · affected values unverified':!measured?invalid?'Invalid new-snow measurement · unverified':'No separate new-snow measurement reported':'Recent official new-snow report received'+(invalid?' · Other new-snow values invalid':'');
   return {id,current,source:r?.source&&/^https:\/\//.test(r.source)?r.source:sourceSnowLinks[id],detail:status+(r?.issuedAt?' · Source issued '+dateTime(r.issuedAt):' · Source issue time unknown')+(r?.observedAt?' · Checked '+dateTime(r.observedAt):' · Check time unknown')+(r?.combinedTotals?' · Shared Palisades totals not counted as individual snowfall':'')};
  });
 }
