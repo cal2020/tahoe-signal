@@ -185,3 +185,15 @@ test('All snow views exclude duplicate area reports and keep stale or unverified
  app.clock.now+=11*60000;
  assert.equal(app.run("wxInfo('palisades').old"),true);
 });
+
+test('Sources includes SR-88 roadside weather and exposes empty approach inventory',async()=>{
+ const station={name:'NV-88 Test Station',observedAt:now,stale:false};
+ const groups=['I-80','US-50','SR-431','SR-207','SR-28','I-580'].map(route=>({route,segments:[],stations:[station],weatherCoverage:{unavailable:false}}));
+ const data={retrievedAt:now,groups,approach88:{route:'SR-88',segments:[],stations:[station],weatherCoverage:{unavailable:false}},coverage:{weather:{unavailable:false}}};
+ const {app,show}=await sources({nevada:{data}});
+ assert.match(show(),/Nevada roadside weather 7\/7 roadside stations current/);
+ app.run('supplementalState.nevada.data.approach88.stations=[]');
+ assert.match(show(),/Nevada roadside weather 6\/6 roadside stations current · Unknown for NV-88/);
+ app.run('supplementalState.nevada.data.coverage.weather.unavailable=true');
+ assert.match(show(),/Nevada roadside weather Weather feed unverified/);
+});

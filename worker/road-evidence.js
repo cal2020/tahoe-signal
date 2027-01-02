@@ -346,8 +346,10 @@ export function parseNVWeather(rows,now=Date.now()){
  for(const row of rows){
   if(row.region!=='Reno'||row.state!=='Nevada'||row.source!=='NV-ATMS-RWIS')continue;
   const name=evidenceText(row.name),road=name.split(' ')[0].replace(/^SR28$/,'SR-28');
-  const route=/^US-395\/US-50$|^US-395 Airport Rd$/i.test(name)?'I-580':road;
-  if(!evidenceRoutes.includes(route)||route==='I-80'&&!/Verdi|Gold Ranch|Boomtown|Cabela(?:['’]?s)?\b|Garson|Mogul|Robb|Keystone|West Reno/i.test(name)||
+  // SR-88 is a separate approach group, but explicitly named Nevada stations
+  // belong to its weather inventory just like the six core road groups.
+  const route=/^US-395\/US-50$|^US-395 Airport Rd$/i.test(name)?'I-580':/^(?:SR|NV)[ -]?88\s+\S/i.test(name)?'SR-88':road;
+  if(!signRoutes.includes(route)||route==='SR-88'&&!/^(?:SR|NV)[ -]?88\s+\S/i.test(name)||route==='I-80'&&!/Verdi|Gold Ranch|Boomtown|Cabela(?:['’]?s)?\b|Garson|Mogul|Robb|Keystone|West Reno/i.test(name)||
     route==='US-50'&&!/Spooner|Glenbrook|Cave Rock|Zephyr Cove|Kahle|Tahoe/i.test(name))continue;
   const observedAt=evidenceDate(row.lastUpdated);
   const air=/^(-?\d+(?:\.\d+)?)\s*°F$/.exec(row.airTemperature||''),gust=/^(\d+(?:\.\d+)?)\s*mph$/.exec(row.windGust||'');
