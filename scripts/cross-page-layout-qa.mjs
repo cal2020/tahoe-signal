@@ -224,6 +224,13 @@ try{
        const banner=page.locator('#statusBanner');
        assert.match(await banner.innerText(),/Last known road reports · Current status unverified/);
        assert.doesNotMatch(await banner.innerText(),/\d+ of 12 core routes with recent restriction or incident reports/);
+       const mapToggle=page.locator('#mapTrafficToggle');
+       if(await mapToggle.getAttribute('aria-pressed')!=='true')await mapToggle.click();
+       const mapTraffic=page.locator('#mapTrafficList');
+       await mapTraffic.getByText(/Last known traffic listings/).waitFor({state:'visible'});
+       assert.match(await mapTraffic.innerText(),/California incidents · status unknown/);
+       assert.match(await mapTraffic.innerText(),/Last known · current status unknown/);
+       assert.match(await page.locator('#mapNevadaConditions').textContent(),/Last known Nevada 511 segments/);
        await measure('overview-offline-last-known');
        await go('roads');
        const scope=page.locator('#roadScopeGrid');
