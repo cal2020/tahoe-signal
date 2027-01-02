@@ -578,6 +578,18 @@ export function compareSweepSnowAlerts(current,prior){
  const seen=new Set();const recent=[...retained,...changes].filter(c=>{const k=key(c);if(seen.has(k))return false;seen.add(k);return true}).slice(-6);
  return {state,previousCheckedAt:prior.checkedAt,changes,recent,conflicts:activeConflicts};
 }
+// The hourly/rotating receipt records only the bounded provenance of an
+// earlier area expansion. It is not an original quantitative forecast.
+export function sweepZoneExpansion(receipt,point,now){
+ const r=receipt?.zoneExpansionCheck,o=receipt?.zoneExpansionOutlook,t=Date.parse(receipt?.checkedAt);
+ if(!r||!point||!Number.isFinite(t)||t>now+60000||now-t>30*60000)return null;
+ const allowed=['matched-zone-expansion','no-qualified-reference','reference-unavailable','reference-unverified','conflicting-expansion-references','no-matching-expansion','point-zone-unverified'];
+ if(!allowed.includes(r.state))return null;
+ if(r.state!=='matched-zone-expansion')return {state:r.state,...(Number.isInteger(r.httpStatus)&&r.httpStatus>=400&&r.httpStatus<=599?{httpStatus:r.httpStatus}:{})};
+ const cap=/^https:\/\/api\.weather\.gov\/alerts\/urn:oid:[\w.-]+$/;
+ if(r.pointSource!=='https://api.weather.gov/points/'+point.lat+','+point.lon||r.checkedAt!==receipt.checkedAt||!o||o.capturedAt!==receipt.checkedAt||r.zone!==o.zone||!/^https:\/\/api\.weather\.gov\/zones\/forecast\/[A-Z]{2}Z\d{3}$/.test(o.zone)||!cap.test(o.source)||!cap.test(o.currentSource)||!['EXA','EXB'].includes(o.action)||!(/^[A-Z]{4}\.[A-Z]{2}\.[A-Z]\.\d{4}$/).test(o.id)||!(Date.parse(o.sent)<Date.parse(o.currentSent)&&Date.parse(o.sent)<=Date.parse(o.start)&&Date.parse(o.start)<Date.parse(o.end)&&Date.parse(o.currentSent)<=t+60000))return null;
+ return {state:r.state,zone:o.zone,source:o.source,currentSource:o.currentSource,id:o.id,action:o.action,sent:o.sent,start:o.start,end:o.end,currentSent:o.currentSent,capturedAt:o.capturedAt};
+}
 export async function captureForecastSweep(db,fetchJSON,now=Date.now(),slot=now,fetchText=null){
  const tick=Math.floor(slot/60000),band=forecastBands[tick%3];
  const point=forecastPoints(band)[Math.floor(tick/3)%SNOW_FORECAST_GRIDS.length];
@@ -605,6 +617,7 @@ export async function captureForecastSweep(db,fetchJSON,now=Date.now(),slot=now,
    ...(r.gridRead?.representationAttempts?{gridRepresentationCheck:{attempts:r.gridRead.representationAttempts,selected:r.gridRead.selectedRepresentation,state:r.gridRead.state}}:{}),
    ...(r.textBulletinCheck?{textBulletinCheck:r.textBulletinCheck}:{}),
    ...(r.warningCheck?{warningCheck:r.warningCheck}:{}),
+   ...(r.zoneExpansionCheck?{zoneExpansionCheck:r.zoneExpansionCheck,...(r.zoneExpansionOutlook?{zoneExpansionOutlook:{id:r.zoneExpansionOutlook.id,action:r.zoneExpansionOutlook.action,zone:r.zoneExpansionOutlook.zone,source:r.zoneExpansionOutlook.source,currentSource:r.zoneExpansionOutlook.currentSource,sent:r.zoneExpansionOutlook.sent,start:r.zoneExpansionOutlook.start,end:r.zoneExpansionOutlook.end,currentSent:r.zoneExpansionOutlook.currentSent,capturedAt:r.zoneExpansionOutlook.capturedAt}}:{})}:{}),
    ...(r.pointZoneMapping?{pointZoneMapping:r.pointZoneMapping}:{}),
    ...(r.olderResponseAt?{olderResponseAt:r.olderResponseAt,olderResponseCheckedAt:r.olderResponseCheckedAt,retainedGrid:r.retainedGrid,...(r.olderGridArchive?{olderGridArchive:r.olderGridArchive}:{}),...(r.retainedGridArchive?{retainedGridArchive:r.retainedGridArchive}:{})}:{}),
    state:gridState==='disputed'?'disputed':gridState==='unavailable'?'unavailable':[gridState,warningState,pointState].every(s=>s==='ok')?'ok':'partial'};
@@ -659,6 +672,7 @@ export async function latestForecastSweep(db,now=Date.now()){
    rawGridArchiveCount:targets.filter(r=>r.rawGridArchive?.state==='retained').length,
    gridCount:targets.filter(r=>r.gridState==='ok').length,warningCount:targets.filter(r=>r.warningState==='ok').length,pointCount:targets.filter(r=>r.pointState==='ok').length,
    snowAlertTargetCount:targets.filter(r=>currentSweepSnowAlerts(r,now).length).length,
+   zoneExpansionTargetCount:targets.filter(r=>sweepZoneExpansion(r,forecastPoints(r.band).find(p=>p.id===r.id),now)?.state==='matched-zone-expansion').length,
    discussions,discussionCount:discussions.filter(d=>d.state==='reported').length,
    regionalAvalanche:regionalAvalancheReceipt(own('kirkwood','upper')?.regionalAvalanche,now)};
  }catch{return null}
