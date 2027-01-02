@@ -114,12 +114,20 @@ async function limited(items,limit,fn){
 export async function checkLiveGridAgreement({fetcher=fetch,origin=ORIGIN,clock=Date.now}={}){
  const bands=Object.keys(endpoints),points=bands.flatMap(band=>forecastPoints(band));
  const urls=[...new Set(points.map(gridURL))];
- async function read(url,accept='application/geo+json, application/json'){
+ let accessBlocked=null;
+ const actualRequests={initial:0,revalidation:0,alternate:0};
+ async function read(url,accept='application/geo+json, application/json',phase='initial'){
+  const nws=url.startsWith('https://api.weather.gov/');
+  if(nws&&accessBlocked)return {data:null,receipt:{url,accept,state:'suppressed-after-denial',requested:false,deniedAt:accessBlocked.checkedAt}};
+  const startedAt=stamp(clock());if(nws)actualRequests[phase]++;
   let r;
   try{r=await fetcher(url,{signal:AbortSignal.timeout(25000),cache:'no-store',headers:{accept,'user-agent':`TahoeSignalAudit/1.0 (${PUBLIC_ORIGIN})`,'cache-control':'no-cache'}})}
-  catch(e){return {data:null,receipt:{url,accept,checkedAt:stamp(clock()),state:'transport-error',transportFailure:e?.name==='TimeoutError'?'timeout':e?.name==='AbortError'?'aborted':'network-error'}}}
-  const receipt={url,accept,checkedAt:stamp(clock()),status:r.status,date:r.headers.get('date'),lastModified:r.headers.get('last-modified'),age:r.headers.get('age'),contentType:r.headers.get('content-type'),retryAfter:r.headers.get('retry-after')};
-  if(!r.ok)return {data:null,receipt:{...receipt,state:'http-error'}};
+  catch(e){return {data:null,receipt:{url,accept,requested:true,startedAt,checkedAt:stamp(clock()),state:'transport-error',transportFailure:e?.name==='TimeoutError'?'timeout':e?.name==='AbortError'?'aborted':'network-error'}}}
+  const receipt={url,accept,requested:true,startedAt,checkedAt:stamp(clock()),status:r.status,date:r.headers.get('date'),lastModified:r.headers.get('last-modified'),age:r.headers.get('age'),contentType:r.headers.get('content-type'),retryAfter:r.headers.get('retry-after')};
+  if(!r.ok){
+   if(nws&&[401,403,429,451].includes(r.status)&&!accessBlocked)accessBlocked={url,httpStatus:r.status,checkedAt:receipt.checkedAt};
+   return {data:null,receipt:{...receipt,state:'http-error'}};
+  }
   let data;try{data=await r.json()}catch{return {data:null,receipt:{...receipt,state:'response-invalid'}}}
   // JSON-LD requires both the documented MIME type and its context, even
   // when the JSON document happens to contain a properties object.
@@ -131,16 +139,19 @@ export async function checkLiveGridAgreement({fetcher=fetch,origin=ORIGIN,clock=
  }
  const started=clock();
  const [appReads,rawReads]=await Promise.all([
-  Promise.all(bands.map(band=>read(origin+endpoints[band]))),
+  limited(bands,1,band=>read(origin+endpoints[band])),
   limited(urls,4,url=>read(url))
  ]);
  const firstCheck=clock();
  const app=new Map(bands.map((b,i)=>[b,appReads[i].data]));
+ const appReceipts=new Map(bands.map((b,i)=>[b,appReads[i].receipt]));
  const sources=new Map(urls.map((url,i)=>[url,rawReads[i]]));
- const appReport=(point,checkedAt)=>{
-  const feed=app.get(point.band),reports=list(feed?.reports).filter(r=>r?.id===point.id),age=parse(feed?.retrievedAt);
-  return feed?.band===point.band&&reports.length===1&&Number.isFinite(age)&&age<=checkedAt+60000&&checkedAt-age<=15*60000?reports[0]:null;
+ const appDiagnostic=(point,checkedAt)=>{
+  const feed=app.get(point.band),receipt=appReceipts.get(point.band),reports=list(feed?.reports).filter(r=>r?.id===point.id),age=parse(feed?.retrievedAt);
+  const reason=receipt?.state!=='response-read'?receipt?.state??'read-unverified':!feed||feed.band!==point.band?'band-mismatch':!Array.isArray(feed.reports)?'report-list-invalid':!Number.isFinite(age)?'retrieval-clock-missing':age>checkedAt+60000?'retrieval-clock-future':checkedAt-age>15*60000?'retrieval-clock-expired':!reports.length?'target-missing':reports.length!==1?'target-duplicate':'verified-receipt';
+  return {reason,receipt:receipt??null,retrievedAt:stamp(age),matchingRows:reports.length,report:reason==='verified-receipt'?reports[0]:null};
  };
+ const appReport=(point,checkedAt)=>appDiagnostic(point,checkedAt).report;
  const initial=points.map(point=>{
   const report=appReport(point,firstCheck);
   return report?compareGrid(point,report,sources.get(gridURL(point)).data,firstCheck):{id:point.id,band:point.band,grid:gridId(point),state:'app-source-unverified'};
@@ -157,13 +168,13 @@ export async function checkLiveGridAgreement({fetcher=fetch,origin=ORIGIN,clock=
   const url=gridURL(point),report=appReport(point,firstCheck),a=initial[i];
   return older(a)||a.state==='source-unavailable'&&report&&!report.stale&&!report.unavailable&&fresh(report.issuedAt,firstCheck)&&retryable(sources.get(url)?.receipt)?[url]:[];
  }))];
- const retryReads=await limited(retryUrls,4,url=>read(url,'application/geo+json')),retry=new Map(retryUrls.map((url,i)=>[url,retryReads[i]])),retryAt=clock();
+ const retryReads=await limited(retryUrls,4,url=>read(url,'application/geo+json','revalidation')),retry=new Map(retryUrls.map((url,i)=>[url,retryReads[i]])),retryAt=clock();
  const second=points.map(point=>{const r=retry.get(gridURL(point)),report=appReport(point,retryAt);return !r?null:report?compareGrid(point,report,r.data,retryAt):{state:'app-source-unverified'}});
  // One final alternate official representation only when BOTH earlier
  // responses were valid older issues. Never retry a denial or malformed
  // response, invent a cache-busting URL, or compare different issue values.
  const alternateUrls=[...new Set(points.flatMap((point,i)=>older(initial[i])&&older(second[i])?[gridURL(point)]:[]))];
- const alternateReads=await limited(alternateUrls,4,url=>read(url,'application/ld+json')),alternate=new Map(alternateUrls.map((url,i)=>[url,alternateReads[i]])),checkedAt=clock();
+ const alternateReads=await limited(alternateUrls,4,url=>read(url,'application/ld+json','alternate')),alternate=new Map(alternateUrls.map((url,i)=>[url,alternateReads[i]])),checkedAt=clock();
  const select=(a,b)=>{
   if(a.state==='matched-source'){
    if((b.sourceIssue===a.appIssue&&b.state!=='matched-source')||b.state==='app-source-unverified'||b.state==='stale-or-unavailable'||b.state==='different-issue'&&parse(b.sourceIssue)>parse(a.appIssue))return b;
@@ -196,14 +207,15 @@ export async function checkLiveGridAgreement({fetcher=fetch,origin=ORIGIN,clock=
    }
   }
   const {dates,...basis}=ski;skiTargets.push({...basis,sourceReceipt:candidate?.receipt??null,dates:dates.map(({expected,app,...date})=>date)});
-  return {...chosen,sourceReceipt:first.receipt,...(r?{initialState:a.state,initialSourceIssue:a.sourceIssue,revalidation:{state:b.state,sourceIssue:b.sourceIssue,receipt:r.receipt}}:{}),
+  const {report:received,...appCheck}=appDiagnostic(point,checkedAt);
+  return {...chosen,appCheck,sourceReceipt:first.receipt,...(r?{initialState:a.state,initialSourceIssue:a.sourceIssue,revalidation:{state:b.state,sourceIssue:b.sourceIssue,receipt:r.receipt}}:{}),
    ...(third?{alternateRepresentation:{state:c.state,sourceIssue:c.sourceIssue,receipt:third.receipt}}:{})};
  });
  const matched=targets.filter(t=>t.state==='matched-source').length,matchedSki= skiTargets.filter(t=>t.state==='matched-source').length,dates=skiTargets.flatMap(t=>t.dates);
- const skiOutlook={status:matchedSki===points.length?'ski-outlook-source-agreement-verified':'ski-outlook-source-agreement-incomplete',checkedAt:stamp(checkedAt),scope:'Same independent NWS grid responses, exact seven Pacific date windows and weather fields. Matching unavailable fields is not complete usable weather coverage or slope/road safety.',matched:matchedSki,total:points.length,matchedDates:dates.filter(d=>d.state==='matched-source').length,totalDates:points.length*7,knownFields:dates.reduce((n,d)=>n+(d.populated?.length||0),0),matchedKnownFields:dates.filter(d=>d.state==='matched-source').reduce((n,d)=>n+(d.populated?.length||0),0),unknownFields:dates.reduce((n,d)=>n+(d.unknown?.length||0),0),targets:skiTargets};
- return {status:matched===points.length?'grid-source-agreement-verified':'grid-source-agreement-incomplete',
-  scope:'Exact NWS quantitative forecast intervals and numeric sums only; not measured snowfall, forecast skill, road access or UI. At most one explicit GeoJSON revalidation for an older issue or a transient failure and, if both replies remain older, one JSON-LD representation check; all source receipts preserved.',
-  startedAt:stamp(started),checkedAt:stamp(checkedAt),matched,total:points.length,archiveReceipts:targets.filter(t=>t.state==='matched-source'&&t.archiveReceipt==='matched-receipt').length,independentGridRequests:urls.length+retryUrls.length+alternateUrls.length,initialGridRequests:urls.length,revalidationRequests:retryUrls.length,alternateRepresentationRequests:alternateUrls.length,targets,skiOutlook};
+ const skiOutlook={status:matchedSki===points.length&&!accessBlocked?'ski-outlook-source-agreement-verified':'ski-outlook-source-agreement-incomplete',checkedAt:stamp(checkedAt),scope:'Same independent NWS grid responses, exact seven Pacific date windows and weather fields. Matching unavailable fields is not complete usable weather coverage or slope/road safety.',matched:matchedSki,total:points.length,matchedDates:dates.filter(d=>d.state==='matched-source').length,totalDates:points.length*7,knownFields:dates.reduce((n,d)=>n+(d.populated?.length||0),0),matchedKnownFields:dates.filter(d=>d.state==='matched-source').reduce((n,d)=>n+(d.populated?.length||0),0),unknownFields:dates.reduce((n,d)=>n+(d.unknown?.length||0),0),targets:skiTargets};
+ return {status:matched===points.length&&!accessBlocked?'grid-source-agreement-verified':'grid-source-agreement-incomplete',
+  scope:'Sequential app band reads with per-band HTTP/body/clock/target receipts; independent NWS reads are bounded and stop after first publisher denial. Exact NWS quantitative forecast intervals and numeric sums only; not measured snowfall, forecast skill, road access or UI. At most one explicit GeoJSON revalidation for an older issue or a transient failure and, if both replies remain older, one JSON-LD representation check; all source receipts preserved.',
+  startedAt:stamp(started),checkedAt:stamp(checkedAt),matched,total:points.length,archiveReceipts:targets.filter(t=>t.state==='matched-source'&&t.archiveReceipt==='matched-receipt').length,independentGridRequests:actualRequests.initial+actualRequests.revalidation+actualRequests.alternate,initialGridRequests:actualRequests.initial,revalidationRequests:actualRequests.revalidation,alternateRepresentationRequests:actualRequests.alternate,accessBlocked,appBands:bands.map(b=>({band:b,receipt:appReceipts.get(b),retrievedAt:stamp(parse(app.get(b)?.retrievedAt)),reportCount:Array.isArray(app.get(b)?.reports)?app.get(b).reports.length:null})),targets,skiOutlook};
 }
 
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){

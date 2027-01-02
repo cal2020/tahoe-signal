@@ -174,7 +174,7 @@ test('a transient exact-grid source failure gets one verified GeoJSON retry, nev
   };
   const result=await checkLiveGridAgreement({fetcher,origin:'https://fixture.test',clock:()=>now});
   const actual=result.targets.find(t=>t.id===point.id&&t.band===point.band);
-  assert.equal(result.matched,expected,mode);
+  if(['403','429'].includes(mode)){assert.ok(result.matched<=expected&&result.matched<18,mode);assert.equal(result.accessBlocked.httpStatus,+mode)}else assert.equal(result.matched,expected,mode);
   const retry=['recover','wrong-grid','unavailable'].includes(mode);
   assert.equal(calls.length,retry?2:1,mode);assert.equal(result.revalidationRequests,retry?1:0,mode);
   assert.equal(result.alternateRepresentationRequests,0);
@@ -202,4 +202,40 @@ test('JSON-LD requires the correct MIME and context even when a properties wrapp
   const x=result.targets.find(t=>t.id===point.id&&t.band===point.band);
   if(mode!=='valid')assert.equal(x.alternateRepresentation.receipt.state,'representation-invalid');
  }
+});
+
+
+test('app forecast audit retains per-band HTTP, clock and target inventory failure diagnostics',async()=>{
+ const bands=['base','mid','upper'],points=bands.flatMap(forecastPoints);
+ let concurrent=0,peak=0;
+ const r=await checkLiveGridAgreement({origin:'https://fixture.test',clock:()=>now,fetcher:async url=>{
+  if(url.startsWith('https://fixture.test/')){
+   concurrent++;peak=Math.max(peak,concurrent);await new Promise(done=>setImmediate(done));concurrent--;
+   const band=url.endsWith('storm-brief')?'upper':url.split('-').at(-1),reports=forecastPoints(band).map(p=>pair(p).app);
+   if(band==='mid')return new Response(null,{status:503});
+   if(band==='upper')return Response.json({band,retrievedAt:new Date(now-16*60000).toISOString(),reports});
+   return Response.json({band,retrievedAt:new Date(now).toISOString(),reports:[...reports,...reports.slice(0,1)]});
+  }
+  return Response.json(pair(points.find(p=>source(p)===url)).raw);
+ }});
+ assert.equal(peak,1);assert.equal(r.matched,5);assert.equal(r.appBands.find(b=>b.band==='mid').receipt.status,503);
+ assert.ok(r.targets.filter(t=>t.band==='mid').every(t=>t.appCheck.reason==='http-error'&&t.appCheck.receipt.status===503&&t.sourceReceipt.status===200));
+ assert.ok(r.targets.filter(t=>t.band==='upper').every(t=>t.appCheck.reason==='retrieval-clock-expired'));
+ assert.equal(r.targets.find(t=>t.band==='base'&&t.id==='kirkwood').appCheck.reason,'target-duplicate');
+ assert.equal(r.status,'grid-source-agreement-incomplete');
+});
+test('independent NWS refusal suppresses not-yet-started source reads, not app endpoint evidence',async()=>{
+ const points=['base','mid','upper'].flatMap(forecastPoints),calls=[];
+ const r=await checkLiveGridAgreement({origin:'https://fixture.test',clock:()=>now,fetcher:async url=>{
+  if(url.startsWith('https://fixture.test/')){
+   const band=url.endsWith('storm-brief')?'upper':url.split('-').at(-1);
+   return Response.json({band,retrievedAt:new Date(now).toISOString(),reports:forecastPoints(band).map(p=>pair(p).app)});
+  }
+  calls.push(url);
+  if(url===source(points[0]))return new Response(null,{status:403});
+  return Response.json(pair(points.find(p=>source(p)===url)).raw);
+ }});
+ assert.equal(r.accessBlocked.httpStatus,403);assert.equal(r.independentGridRequests,calls.length);assert.ok(calls.length<16);
+ assert.equal(r.revalidationRequests,0);assert.ok(r.targets.some(t=>t.sourceReceipt.state==='suppressed-after-denial'&&t.sourceReceipt.requested===false));
+ assert.ok(r.appBands.every(b=>b.receipt.status===200));assert.notEqual(r.status,'grid-source-agreement-verified');
 });

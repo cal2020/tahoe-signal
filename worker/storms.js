@@ -463,7 +463,9 @@ function sharedWarning(reports,grids){
 function stormCondition(metric,scale,now){
  const multiplier=scale[metric?.uom];
  if(!Number.isFinite(multiplier)||!Array.isArray(metric?.values))return null;
- const rows=metric.values.map(snowfallInterval).filter(r=>r&&r.start<=now&&now<r.end);
+ const intervals=metric.values.map(snowfallInterval);
+ if(intervals.some(r=>!r||!Number.isFinite(new Date(r.end).getTime())))return null;
+ const rows=intervals.filter(r=>r.start<=now&&now<r.end);
  if(rows.length!==1||!Number.isFinite(rows[0].value))return null;
  const {start,end,value}=rows[0];
  return {start:stormISO(start),end:stormISO(end),value:Math.round(value*multiplier)};
