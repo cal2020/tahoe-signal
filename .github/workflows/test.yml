@@ -11,6 +11,11 @@ on:
         default: true
 permissions:
   contents: read
+# A later live audit must restore the preceding publisher pause cache, not
+# race an in-progress source sweep. PR runs retain their own ref groups.
+concurrency:
+  group: ridgepop-audit-${{ github.event_name == 'pull_request' && github.ref || 'live' }}
+  cancel-in-progress: false
 jobs:
   verify:
     runs-on: ubuntu-latest
