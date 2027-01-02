@@ -57,7 +57,9 @@ test('W13 actual lift API enrichment includes older hourly closures and daily mi
  const r=result.reports[0],back=r.opportunityHistory.lifts.find(l=>l.id==='3190');
  assert.equal(back.lastOpen.issuedAt,clocked('24','18'));assert.equal(back.closedAfter,3);
  assert.equal(r.opportunityHistory.archive.rowsRead,9);
- const baseline=await withSkiDay(null,feed,clock);assert.deepEqual(r.skiDay,baseline.reports[0].skiDay);
+ // Both databases include the same migration-provided historical samples;
+ // only the candidate database has the new synthetic hourly receipts.
+ const baseline=await withSkiDay(database(),feed,clock);assert.deepEqual(r.skiDay,baseline.reports[0].skiDay);
  const p=page({now});await p.settle();
  p.run('liftView.reports='+JSON.stringify({kirkwood:r}));
  const markup=p.run("opportunityMarkup('kirkwood',dayPlanToday())");
