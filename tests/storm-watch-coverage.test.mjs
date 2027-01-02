@@ -205,3 +205,36 @@ test('hourly source gap diagnostics remain bounded archived evidence and cannot 
  row.state='compared';d=stormWatchReceiptCoverage(r,now);assert.equal(d.hourlyRoads.rows.find(v=>v.road==='80').state,'unverified');
  row.gaps[0].reason='private-field';d=stormWatchReceiptCoverage(r,now);assert.equal(d.hourlyRoads.rows.find(v=>v.road==='80').state,'unverified');assert.equal(d.hourlyRoads.rows.find(v=>v.road==='80').gaps,undefined);
 });
+
+
+test('scheduled CHP diagnostics preserve source clocks, actual center status and bounded failures without inferring road clearance',()=>{
+ const r=receipt(),at='2026-12-31T13:28:00Z',old='2026-12-31T13:00:00Z';
+ r.lastRun={...r.lastRun,status:'partial',comparisonComplete:false,gaps:['80'],chpCheck:{retrievedAt:at,
+  dispatchCheck:{state:'stale',timeState:'stale',reason:'Stale Last-Modified header',lastModified:old,checkedAt:at},
+  quickMapCheck:{state:'complete',timeState:'checked',responseDate:at,checkedAt:at,ageSeconds:0},
+  coverage:[
+   {center:'TKCC',status:'unknown',reason:'CHP HTTP 500',mobileCheck:{checkedAt:at,transportFailure:'http-status',httpStatus:500,attempts:1,private:'private-ticket'}},
+   {center:'SACC',status:'partial',sourceMode:'dispatch XML',reason:'Some dispatch rows could not be verified',mobileStatus:'unknown',mobileReason:'CHP request failed',mobileCheck:{checkedAt:at,transportFailure:'timeout',attempts:2}},
+   {center:'GGCC',status:'ok',mobileCheck:{checkedAt:at,timeState:'checked',responseDate:at,ageSeconds:0,attempts:1}},
+   {center:'STCC',status:'unknown',reason:'private-ticket'},{center:'unrelated',status:'ok',reason:'private-ticket'}
+  ]}};
+ const d=stormWatchReceiptCoverage(r,now),c=d.roads.chpCheck;
+ assert.equal(d.roads.comparison,'unverified');assert.equal(c.state,'current-receipt');
+ assert.equal(c.dispatch.receiptClock,'stale');assert.equal(c.dispatch.lastModified,new Date(old).toISOString());assert.equal(c.dispatch.reason,'response-clock');
+ assert.equal(c.quickMap.receiptClock,'checked');
+ assert.deepEqual(c.centers.map(x=>[x.center,x.status,x.sourceMode]),[['TKCC','unknown','mobile'],['SACC','partial','dispatch XML'],['GGCC','ok','mobile'],['STCC','unknown','unknown']]);
+ assert.equal(c.centers[0].mobile.httpStatus,500);assert.equal(c.centers[1].mobile.transportFailure,'timeout');assert.equal(c.centers[1].mobileStatus,'unknown');
+ assert.equal(c.centers[2].mobile.receiptClock,'checked');assert.equal(c.centers[3].mobile,null);
+ assert.doesNotMatch(JSON.stringify(c),/private-ticket|unrelated/);
+ r.lastRun.chpCheck.retrievedAt=old;assert.equal(stormWatchReceiptCoverage(r,now).roads.chpCheck.state,'time-unverified');
+});
+
+test('scheduled CHP diagnostics distinguish missing or duplicate scoped centers and reject false or mismatched provider clocks',()=>{
+ const r=receipt(),at='2026-12-31T13:28:00Z';
+ assert.equal(stormWatchReceiptCoverage(r,now).roads.chpCheck.state,'not-recorded');
+ r.lastRun.chpCheck={retrievedAt:at,dispatchCheck:{state:'complete',timeState:'checked',checkedAt:at,lastModified:'2026-12-31T13:01:00Z'},quickMapCheck:{state:'complete',timeState:'checked',checkedAt:'2026-12-31T13:10:00Z',responseDate:at},coverage:[{center:'TKCC',status:'ok',sourceMode:'dispatch XML'},{center:'TKCC',status:'ok'},{center:'SACC',status:'ok',sourceMode:'dispatch XML'}]};
+ const c=stormWatchReceiptCoverage(r,now).roads.chpCheck;
+ assert.deepEqual(c.centers.map(x=>x.status),['duplicate','ok','missing','missing']);
+ assert.equal(c.centers[1].mobileStatus,'not-recorded');
+ assert.equal(c.dispatch.receiptClock,'unverified');assert.equal(c.quickMap.receiptClock,'time-unverified');
+});
