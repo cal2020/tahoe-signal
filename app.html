@@ -8271,13 +8271,26 @@ function wxRecord(data){
  const horizon=Date.now()-45*86400000;
  const store=wxState.ledger.filter(x=>Date.parse(x.issue)>horizon);
  for(const r of data?.reports||[]){
-  if(!Object.hasOwn(liftAreas,r.id)||!r.office||![r.x,r.y,r.gridElevationFt].every(Number.isFinite)||r.stale||r.unavailable||!mapFresh(r.issuedAt,720))continue;
-  const event=r.event,full=r.full,key=wxGridKey(r);
+  if(!Object.hasOwn(liftAreas,r.id)||!r.office||![r.x,r.y,r.gridElevationFt].every(Number.isFinite))continue;
+  const key=wxGridKey(r);
+  // Keep a witnessed server dispute as device evidence too. A temporary
+  // shared archive outage must not restore the disputed original from the
+  // device's older, otherwise valid forecast history.
+  for(const h of r.history||[]){
+   if(h.id!==r.id||h.key!==key||(h.band||'upper')!=='upper'||!wxOriginalGridDispute(h)||!wxNumber(h.original)||!wxSame(h,h.original)||!Array.isArray(h.windows)||Date.parse(h.issue)<=horizon)continue;
+   const existing=store.find(x=>x.key===key&&x.id===r.id&&Date.parse(x.issue)===Date.parse(h.issue)&&x.eventId===h.eventId&&wxSame(x,h));
+   if(existing){
+    if(!wxOriginalGridDispute(existing)||Date.parse(h.originalGridDispute.issue)<Date.parse(existing.originalGridDispute.issue))existing.originalGridDispute=h.originalGridDispute;
+    if(!existing.original)existing.original=h.original;
+   }else store.push({...h,shared:false});
+  }
+  if(r.stale||r.unavailable||!mapFresh(r.issuedAt,720))continue;
+  const event=r.event,full=r.full;
   const windows=[full,r.fullComplete,r.remaining,r.remainingComplete,r.next24,r.complete24,r.days2to7,r.nextStorm,r.afterAlert,...(r.dailyWindows||[]),...(r.events?.find(t=>t.event?.id===event?.id)?.originalPrefixes||[])].filter(wxNumber).filter((w,i,a)=>a.findIndex(u=>wxSame(u,w)&&u.inches===w.inches)===i).map(({start,end,inches})=>({start,end,inches,capturedAt:data.retrievedAt||new Date(Date.now()).toISOString()}));
   if(!windows.length)continue;
   const first=event?.id&&!event.originalConflict&&event.startVerified&&(!r.band||event.originalStart&&event.originalEnd)&&wxNumber(full)&&wxSame(full,event)&&Date.parse(r.issuedAt)<=Date.parse(event.start)&&(!event.originalEnd||Date.parse(event.originalEnd)===Date.parse(event.end))&&(!event.originalStart||Date.parse(event.originalStart)===Date.parse(event.start));
   const entry={id:r.id,key,issue:r.issuedAt,eventId:event?.id||null,start:event?.startVerified?event.start:null,end:event?.end||null,windows,original:first?{start:full.start,end:full.end,inches:full.inches}:null};
-  const existing=store.find(x=>x.key===key&&x.id===r.id&&x.issue===r.issuedAt&&x.eventId===entry.eventId);
+  const existing=store.find(x=>x.key===key&&x.id===r.id&&Date.parse(x.issue)===Date.parse(r.issuedAt)&&x.eventId===entry.eventId&&x.start===entry.start&&x.end===entry.end);
   if(existing){for(const w of windows)if(!existing.windows.some(y=>wxSame(y,w)&&y.inches===w.inches))existing.windows.push(w);if(!existing.original&&entry.original)existing.original=entry.original}
   else store.push(entry);
  }
@@ -8315,11 +8328,20 @@ function wxPrevious(r,w){
  const priorValue=variants[0].inches,d=Math.round((w.inches-priorValue)*10)/10;
  return {issue:prior.issue,value:priorValue,diff:d};
 }
+function wxOriginalGridDispute(h){
+ const d=h?.originalGridDispute,issue=Date.parse(d?.issue),checked=Date.parse(d?.checkedAt);
+ return Number.isFinite(issue)&&Number.isFinite(checked)&&issue<=Date.parse(h?.issue)&&issue<=checked?d:null;
+}
+function wxOriginalCandidate(r,entries){
+ if(!r?.event?.id)return null;
+ entries=entries||wxEntries(r);
+ return entries.filter(x=>x.id===r.id&&x.key===wxGridKey(r)&&x.eventId===r.event.id&&wxNumber(x.original)&&Date.parse(x.issue)<=Date.parse(x.original.start)&&Date.parse(x.original.start)===Date.parse(r.event.originalStart||r.event.start)&&Date.parse(x.original.end)===Date.parse(r.event.originalEnd||r.event.end)).at(-1)||null;
+}
 function wxOriginal(r){
  if(!r?.event?.id||r.event.currentConflict||r.event.originalConflict||r.event.startVerified!==true)return null;
  const entries=wxEntries(r);
- const original=entries.filter(x=>x.id===r.id&&x.key===wxGridKey(r)&&x.eventId===r.event.id&&wxNumber(x.original)&&Date.parse(x.issue)<=Date.parse(x.original.start)&&Date.parse(x.original.start)===Date.parse(r.event.originalStart||r.event.start)&&Date.parse(x.original.end)===Date.parse(r.event.originalEnd||r.event.end)).at(-1)||null;
- if(!original||r.originalGridRecovery?.some(x=>x.eventId===r.event.id&&x.state==='same-issue-conflict'&&Date.parse(x.issue)<=Date.parse(original.issue)))return null;
+ const original=wxOriginalCandidate(r,entries);
+ if(!original||wxOriginalGridDispute(original)||r.originalGridRecovery?.some(x=>x.eventId===r.event.id&&x.state==='same-issue-conflict'&&Date.parse(x.issue)<=Date.parse(original.issue)))return null;
  const variants=wxIssueWindowValues(entries,original.issue,original.original);
  return variants.length>1?{...original,original:{...original.original,disputed:true,variants}}:original;
 }
@@ -8343,20 +8365,20 @@ function wxPriorWarningOriginals(r){
  }
  return [...byWindow.values()].sort((a,b)=>Date.parse(a.original.start)-Date.parse(b.original.start)||a.eventId.localeCompare(b.eventId)).map(h=>{
   const variants=wxIssueWindowValues(entries,h.issue,h.original);
-  return variants.length>1?{...h,original:{...h.original,disputed:true,variants}}:h;
+  return variants.length>1||wxOriginalGridDispute(h)?{...h,original:{...h.original,disputed:true,variants:variants.length>1?variants:[]}}:h;
  });
 }
 function wxRecoveredOriginal(h){
  const at=h?.originalGridRecovery?.checkedAt;
- if(!h?.shared||!Number.isFinite(Date.parse(at))||!/^https:\/\/api\.weather\.gov\/alerts\/urn:oid:[\w.-]+$/.test(h.alertSource||''))return '';
+ if(!h?.shared||wxOriginalGridDispute(h)||!Number.isFinite(Date.parse(at))||!/^https:\/\/api\.weather\.gov\/alerts\/urn:oid:[\w.-]+$/.test(h.alertSource||''))return '';
  return wxSmall('Recovered from grid checked '+dateTime(at))+'<small><a target="_blank" rel="noopener" href="'+esc(h.alertSource)+'">Matched original warning</a></small>';
 }
 function wxMissingOriginal(r,fallback){
  const state=r?.originalGridRecovery?.find(x=>x.eventId===r.event?.id)?.state;
- return state==='same-issue-conflict'?'Original grid archive disputed':state==='archive-limit'?'Original grid archive incomplete':fallback;
+ return state==='same-issue-conflict'||wxOriginalGridDispute(wxOriginalCandidate(r))?'Original grid archive disputed':state==='archive-limit'?'Original grid archive incomplete':fallback;
 }
 function wxPriorWarningLabel(h,r){return '<small class="wx-older">Earlier overlapping '+esc(h.eventName)+' · separate warning'+(Date.parse(h.original?.end)!==Date.parse(r?.event?.end)?' · different end time':'')+'</small>'}
-function wxPriorWarningAmounts(r,prior){return prior.map(h=>'<div class="wx-snow-window">'+wxPriorWarningLabel(h,r)+wxWindowCell(r,h.original,'Archived original · '+wxTime(h.issue),false)+wxRecoveredOriginal(h)+'<small><a target="_blank" rel="noopener" href="'+esc(h.alertSource)+'">Earlier official warning</a></small></div>').join('')}
+function wxPriorWarningAmounts(r,prior){return prior.map(h=>'<div class="wx-snow-window">'+wxPriorWarningLabel(h,r)+(wxOriginalGridDispute(h)?wxSmall('Original grid archive disputed · '+dateTime(h.originalGridDispute.checkedAt),'wx-flag')+wxSmall(wxPeriod(h.original)):wxWindowCell(r,h.original,'Archived original · '+wxTime(h.issue),false))+wxRecoveredOriginal(h)+'<small><a target="_blank" rel="noopener" href="'+esc(h.alertSource)+'">Earlier official warning</a></small></div>').join('')}
 function wxPriorWarningElapsed(c,prior){return prior.map(h=>'<div class="wx-snow-window">'+wxPriorWarningLabel(h,c.grid)+wxExpectedSoFar(c,h)+'</div>').join('')}
 // Match the earliest pre-storm issue and its exact event and grid. No
 // subtraction of a newer remaining forecast from an old full storm total.
@@ -8432,7 +8454,7 @@ function wxOriginalIssueEntries(r,original){
  return wxEntries(r).filter(e=>e.key===wxGridKey(r)&&e.id===r.id&&(e.band||'upper')===(r.band||'upper')&&Date.parse(e.issue)===Date.parse(original.issue));
 }
 function wxElapsedAssessment(r,original,cutoff){
- if(!original||!Number.isFinite(cutoff)||original.original.disputed||cutoff<Date.parse(original.original.start))return {};
+ if(!original||!Number.isFinite(cutoff)||original.original.disputed||wxOriginalGridDispute(original)||cutoff<Date.parse(original.original.start))return {};
  const entries=wxOriginalIssueEntries(r,original);
  // Same grid/issue amounts cannot disagree merely because the warning ID
  // changed. But only the original event/window can establish its score.
@@ -8444,7 +8466,7 @@ function wxOriginalElapsed(r,original,cutoff){
  return wxElapsedAssessment(r,original,cutoff).window||null;
 }
 function wxOtherWarningElapsed(r,original,cutoff){
- if(!original?.eventId||original.original.disputed||!Number.isFinite(cutoff))return null;
+ if(!original?.eventId||original.original.disputed||wxOriginalGridDispute(original)||!Number.isFinite(cutoff))return null;
  const entries=wxOriginalIssueEntries(r,original).filter(e=>e.eventId&&Number.isFinite(Date.parse(e.start))&&Date.parse(e.end)>Date.parse(e.start));
  if(!entries.some(e=>!wxSameOriginalEvent(e,original)))return null;
  const {window,conflict}=wxJoinForecastWindows(entries,original,cutoff);
@@ -8474,6 +8496,7 @@ function wxEarlierForecastPeriod(r,original,cutoff){
 function wxExpectedSoFar(c,original){
  const r=c.grid,e=r?.event;
  if(!original||!e)return wxSmall('Original forecast unavailable','wx-faded');
+ if(wxOriginalGridDispute(original))return wxSmall('Original grid archive disputed · total to date unavailable','wx-flag');
  const now=Date.now(),report=Date.parse(c.snow?.issuedAt),start=Date.parse(original.original.start),end=Date.parse(original.original.end);
  const cutoff=Math.min(now,end);
  if(cutoff<start)return wxSmall('Warning has not begun');
@@ -9524,7 +9547,7 @@ function wxMergedHistory(entries){
  for(const e of entries){
   const key=[e.id,e.band||'upper',e.key,Date.parse(e.issue),e.eventId,e.start,e.end].join('|');
   if(!unique.has(key))unique.set(key,e);
-  else {const old=unique.get(key),windows=[...(old.windows||[]),...(e.windows||[])].filter((w,i,rows)=>rows.findIndex(v=>wxSame(v,w)&&v.inches===w.inches)===i);unique.set(key,{...old,windows,original:old.original||e.original,originalGridRecovery:old.originalGridRecovery||e.originalGridRecovery,shared:old.shared||e.shared});}
+  else {const old=unique.get(key),windows=[...(old.windows||[]),...(e.windows||[])].filter((w,i,rows)=>rows.findIndex(v=>wxSame(v,w)&&v.inches===w.inches)===i);unique.set(key,{...old,windows,original:old.original||e.original,originalGridRecovery:old.originalGridRecovery||e.originalGridRecovery,originalGridDispute:[wxOriginalGridDispute(old),wxOriginalGridDispute(e)].filter(Boolean).sort((a,b)=>Date.parse(a.issue)-Date.parse(b.issue))[0],shared:old.shared||e.shared});}
  }
  return [...unique.values()].sort((a,b)=>Date.parse(b.issue)-Date.parse(a.issue));
 }
@@ -9617,20 +9640,20 @@ function wxHistory(){
   const leadSummary=Object.keys(wxBandLabels).map(band=>{
    const samples=new Set();
    for(const e of issues.filter(i=>(i.band||'upper')===band))for(const w of e.windows||[]){
-    if(Number.isFinite(w.inches)&&wxIssueWindowValues(issues.filter(x=>x.key===e.key&&(x.band||'upper')===(e.band||'upper')),e.issue,w).length===1&&Date.parse(w.start)>=Date.parse(e.issue)&&Date.parse(w.end)<=Date.now())samples.add([e.key,w.start,w.end].join('/'));
+    if(Number.isFinite(w.inches)&&!wxOriginalGridDispute(e)&&wxIssueWindowValues(issues.filter(x=>x.key===e.key&&(x.band||'upper')===(e.band||'upper')),e.issue,w).length===1&&Date.parse(w.start)>=Date.parse(e.issue)&&Date.parse(w.end)<=Date.now())samples.add([e.key,w.start,w.end].join('/'));
    }
    return '<div class="wx-history-count"><small>'+esc(wxBandLabels[band])+'</small><strong>'+samples.size+'</strong><small>completed forecast windows</small></div>';
   }).join('');
   return '<details class="wx-row" id="wxArchive-'+id+'"><summary>'+esc(name)+' · '+issues.length+' saved issue'+(issues.length===1?'':'s')+'</summary><div class="wx-history-counts">'+leadSummary+'</div><p class="wx-note">Accuracy unscored until the same station, elevation, start and end time have measured snowfall. Snow depth changes do not qualify.</p>'+issues.map(e=>{
    const match=rawArea.filter(v=>v.key===e.key&&(v.band||'upper')===(e.band||'upper')),issueRecords=match.filter(v=>wxHistoryIssueKey(v)===wxHistoryIssueKey(e));
    const storeKinds=new Set(issueRecords.map(v=>v.archiveOrigin)),where=storeKinds.size>1?'shared archive + this device':storeKinds.has('shared')?'shared archive':'this device';
-   const recovered=issueRecords.find(v=>v.archiveOrigin==='shared'&&v.originalGridRecovery&&wxSame(v.original,e.original)&&v.original?.inches===e.original?.inches);
+   const gridDispute=wxOriginalGridDispute(e),recovered=issueRecords.find(v=>v.archiveOrigin==='shared'&&v.originalGridRecovery&&wxSame(v.original,e.original)&&v.original?.inches===e.original?.inches);
    const windows=(e.windows||[]).filter(wxNumber).filter((w,i,rows)=>rows.findIndex(x=>wxSame(x,w))===i).sort((a,b)=>Date.parse(a.start)-Date.parse(b.start)||Date.parse(a.end)-Date.parse(b.end));
-   return '<details class="wx-history-issue"><summary><strong>'+esc(wxBandLabels[e.band||'upper'])+'</strong><span>'+esc('Issued '+archiveClock(e.issue))+'</span></summary><div class="wx-history-meta">'+wxSmall(wxHistoryGridLabel(e.key))+wxSmall(where)+wxSmall(e.eventName)+(e.start?wxSmall('Event window · '+archiveClock(e.start)+' – '+archiveClock(e.end)):'')+wxHistoryLink(e)+(recovered?wxRecoveredOriginal(recovered):'')+'</div>'+
+   return '<details class="wx-history-issue"><summary><strong>'+esc(wxBandLabels[e.band||'upper'])+'</strong><span>'+esc('Issued '+archiveClock(e.issue))+'</span></summary><div class="wx-history-meta">'+wxSmall(wxHistoryGridLabel(e.key))+wxSmall(where)+wxSmall(e.eventName)+(e.start?wxSmall('Event window · '+archiveClock(e.start)+' – '+archiveClock(e.end)):'')+wxHistoryLink(e)+(gridDispute?wxSmall('Original grid archive disputed · issue '+dateTime(gridDispute.issue)+' · detected '+dateTime(gridDispute.checkedAt),'wx-flag'):recovered?wxRecoveredOriginal(recovered):'')+'</div>'+
     (windows.length?windows.map(w=>{
      const variants=wxHistoryVariants(match,e.issue,w),disputed=variants.length>1;
      return '<article class="wx-history-window"><small>Forecast valid window</small><strong>'+esc(archiveClock(w.start)+' – '+archiveClock(w.end))+'</strong>'+
-     (disputed?'<p class="wx-history-disputed">Disputed · same issue</p>':'')+variants.map(v=>'<div class="wx-history-amount"><b>'+esc(wxInches(v.inches)+' · '+(!disputed&&wxSame(e.original,w)&&e.original.inches===v.inches?'pre-storm forecast':'forecast'))+'</b><small>'+esc(wxHistoryOriginText(v))+'</small></div>').join('')+'</article>';
+     (disputed?'<p class="wx-history-disputed">Disputed · same issue</p>':'')+variants.map(v=>'<div class="wx-history-amount"><b>'+esc(wxInches(v.inches)+' · '+(!disputed&&wxSame(e.original,w)&&e.original.inches===v.inches?(gridDispute?'retained forecast · not a verified original':'pre-storm forecast'):'forecast'))+'</b><small>'+esc(wxHistoryOriginText(v))+'</small></div>').join('')+'</article>';
     }).join(''):'<p>No qualified quantitative windows saved for this issue.</p>')+'</details>';
   }).join('')+'</details>';
  }).join('');

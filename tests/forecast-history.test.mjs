@@ -921,3 +921,77 @@ test('first malformed quantitative snowfall read stays unverified and cannot rep
  assert.equal(current.unavailable,true);assert.equal(current.stale,true);assert.equal(current.complete24.inches,null);
  assert.equal(current.priorGrid.issuedAt,at(0));assert.equal(current.rawGridArchive?.state==='retained',false);
 });
+test('an original baseline dispute survives raw receipt rotation and a successor warning',async()=>{
+ const active={...warning,id:'urn:oid:1.2.3.4',sent:at(2),expires:at(36)};
+ const db=database();
+ await fetchForecastBand(db,feed(0,1,[]),'upper',now+3*hour);
+ await fetchForecastBand(db,feed(0,2,[]),'upper',now+4*hour);
+ const first=(await fetchForecastBand(db,feed(5,3,[active]),'upper',now+5*hour)).reports[0];
+ assert.equal(first.originalGridRecovery[0].state,'same-issue-conflict');
+ const ui=page({now:at(20)});await ui.settle();
+ // Raw storage can rotate independently of the original index. A later
+ // clean check is not evidence that the old disagreement was resolved.
+ db.sql.exec("DELETE FROM evidence_cache WHERE cache_key LIKE 'forecast:%:raw:%'");
+ const later=(await fetchForecastBand(db,feed(20,4,[active]),'upper',now+20*hour)).reports[0];
+ assert.equal(ui.run(`wxOriginal(${JSON.stringify(later)})`),null);
+ assert.equal(ui.run(`wxMissingOriginal(${JSON.stringify(later)},'unavailable')`),'Original grid archive disputed');
+ ui.run('wxRecord('+JSON.stringify({retrievedAt:at(20),reports:[later]})+')');
+ const unavailable={...later,history:[],originalGridRecovery:undefined};
+ assert.equal(ui.run(`wxOriginal(${JSON.stringify(unavailable)})`),null);
+ assert.equal(ui.run(`wxMissingOriginal(${JSON.stringify(unavailable)},'unavailable')`),'Original grid archive disputed');
+
+ const next={...active,id:'urn:oid:1.2.3.5',event:'Winter Storm Warning',sent:at(20),onset:at(24),ends:at(48),expires:at(48),parameters:{VTEC:['/O.NEW.KREV.WS.W.0002.261230T0000Z-261230T1800Z/']}};
+ const replaced=(await fetchForecastBand(db,feed(22,5,[next]),'upper',now+22*hour)).reports[0];
+ const prior=ui.run(`wxPriorWarningOriginals(${JSON.stringify(replaced)})`);
+ assert.equal(prior.length,1);
+ assert.equal(prior[0].original.disputed,true);
+ assert.match(ui.run(`wxPriorWarningElapsed({grid:${JSON.stringify(replaced)}},${JSON.stringify(prior)})`),/Original grid archive disputed · total to date unavailable/);
+ ui.run('wxState.data='+JSON.stringify({retrievedAt:at(22),reports:[replaced],historyAvailable:true})+';wxState.failed=false');
+ assert.match(ui.run('wxHistory()'),/Original grid archive disputed/);
+ db.sql.close();
+});
+
+test('same-issued unrounded conflict survives as a disputed original even when all displayed totals round identically',async()=>{
+ const db=database(),active={...warning,id:'urn:oid:1.2.3.4',sent:at(2),expires:at(36)};
+ const spec=(delta,alerts=[active])=>url=>{
+  const response=feed(0,1,alerts)(url);
+  if(response.properties?.snowfallAmount)response.properties.snowfallAmount.values[2].value+=delta;
+  return response;
+ };
+ const first=(await fetchForecastBand(db,spec(0.001),'upper',now+3*hour)).reports[0];
+ assert.equal(first.history.find(h=>h.original).original.inches,4);
+ const conflict=(await fetchForecastBand(db,spec(0.002),'upper',now+4*hour)).reports[0];
+ assert.equal(conflict.originalGridRecovery[0].state,'same-issue-conflict');
+ assert.equal(conflict.gridDisputes,undefined,'rounding conceals the raw change');
+ assert.deepEqual(conflict.history.find(h=>h.original).originalGridDispute,{issue:at(0),checkedAt:at(4)});
+ db.sql.exec("DELETE FROM evidence_cache WHERE cache_key LIKE 'forecast:%:raw:%'");
+ const ended=(await fetchForecastBand(db,feed(40,0,[]),'upper',now+40*hour)).reports[0];
+ const saved=ended.history.find(h=>h.original);
+ assert.deepEqual(saved.originalGridDispute,{issue:at(0),checkedAt:at(4)});
+ assert.equal(saved.original.inches,4);
+ assert.equal(ended.stale,false,'later independent forecast is not disputed by an older issue');
+ const ui=page({now:at(40)});await ui.settle();
+ assert.equal(ui.run(`wxOriginalElapsed(${JSON.stringify(ended)},${JSON.stringify(saved)},Date.now())`),null);
+ ui.run('wxState.data='+JSON.stringify({retrievedAt:at(40),reports:[ended],historyAvailable:true})+';wxState.failed=false');
+ const archive=ui.run('wxHistory()');
+ assert.match(archive,/Original grid archive disputed/);
+ assert.match(archive,/4″ · retained forecast · not a verified original/);
+ assert.doesNotMatch(archive,/4″ · pre-storm forecast/);
+ db.sql.close();
+});
+
+test('a verified earlier original may replace a disputed later original index without altering either issue archive',async()=>{
+ const db=database(),active={...warning,id:'urn:oid:1.2.3.4',sent:at(2),expires:at(36)};
+ await fetchForecastBand(db,feed(1,2,[active]),'upper',now+3*hour);
+ const disputed=(await fetchForecastBand(db,feed(1,3,[active]),'upper',now+4*hour)).reports[0];
+ assert.equal(disputed.originalGridRecovery[0].state,'same-issue-conflict');
+ // Recover a separately retained earlier, clean issue checked before onset.
+ const repaired=(await fetchForecastBand(db,feed(0,1,[active]),'upper',now+5*hour)).reports[0];
+ const ui=page({now:at(5)});await ui.settle();
+ const original=ui.run(`wxOriginal(${JSON.stringify(repaired)})`);
+ assert.equal(original.issue,at(0));
+ assert.equal(original.original.inches,4);
+ assert.equal(original.originalGridDispute,undefined);
+ assert.ok(repaired.history.some(h=>h.issue===at(1)&&h.original.inches===8&&h.originalGridDispute?.issue===at(1)));
+ db.sql.close();
+});
