@@ -16,6 +16,25 @@ export function liveBrowserPageBuild(html){
 export function liveBrowserLayoutOK(data,width){
  return data?.viewport===width&&data?.scrollWidth<=width+1&&data?.active===true;
 }
+// Broaden actual public layout checks beyond the three previously tested journeys.
+// Every route is normal read-only navigation; no refresh, watch, submit or notify controls are activated.
+export const PUBLIC_ADDITIONAL_LAYOUT_VIEWS=Object.freeze([
+ {label:'today',route:'overview',view:'overview',anchor:'#todayShortcuts'},
+ {label:'mountains-compare',route:'mountains',view:'mountains',anchor:'#mountainComparison .wx-head'},
+ {label:'alpine-mountain',route:'resort/alpine',view:'mountains',anchor:'#mountainHeading',text:'Alpine Meadows'},
+ {label:'olympic-valley-mountain',route:'resort/palisades',view:'mountains',anchor:'#mountainHeading',text:'Palisades Olympic Valley'},
+ {label:'lifts',route:'lifts',view:'lifts',anchor:'#liftAreaTabs'},
+ {label:'alpine-lifts',route:'lifts/alpine',view:'lifts',anchor:'#liftAreaHeading',text:'Alpine Meadows'},
+ {label:'olympic-valley-lifts',route:'lifts/palisades',view:'lifts',anchor:'#liftAreaHeading',text:'Palisades Olympic Valley'},
+ {label:'weather-measured',route:'weather',view:'weather',anchor:'#view-weather [data-wx-mode="measured"][aria-pressed="true"]'},
+ {label:'weather-sequence',route:'weather/sequence',view:'weather',anchor:'#view-weather [data-wx-mode="sequence"][aria-pressed="true"]'},
+ {label:'cameras',route:'cameras',view:'cameras',anchor:'#roadCameraPanel'},
+ {label:'history',route:'history',view:'history',anchor:'#historyFilterTitle'},
+ {label:'alerts',route:'alerts',view:'alerts',anchor:'#channelOverview'},
+ {label:'sources',route:'sources',view:'sources',anchor:'#view-sources .view-title'},
+ {label:'blog',route:'blog',view:'blog',anchor:'#blogHeading'},
+ {label:'more',route:'more',view:'more',anchor:'#view-more .view-title'}
+].map(Object.freeze));
 export async function liveBrowserSmoke({origin=PUBLIC_ORIGIN,output,expectedBuild,chromium}={}){
  const evidence={scope:'Actual public app HTML and same-origin read-only API requests; real headless Chromium viewport checks, no direct publisher, physical device, notifications, signed-in account or source completeness proof.',expectedBuild,startedAt:new Date().toISOString(),status:'live-browser-smoke-incomplete',checks:[],issues:[],blocked:{crossOrigin:0,write:0},pageErrors:[],apiResponses:{}};
  let browser;
@@ -43,7 +62,9 @@ export async function liveBrowserSmoke({origin=PUBLIC_ORIGIN,output,expectedBuil
    if(!valid)evidence.issues.push(label+'-layout-or-navigation');
    if(output)await page.screenshot({path:join(output,label+'.png'),animations:'disabled',timeout:10000});
   };
-  evidence.stage='weather-ski-comparison';await go('weather/forecast','weather');
+  const runStage=async(label,action)=>{evidence.stage=label;try{await action()}catch(error){evidence.issues.push(label+(error?.name==='TimeoutError'?'-timeout':'-navigation-or-layout-failed'))}};
+  await runStage('weather-ski-comparison',async()=>{
+  await page.setViewportSize({width:1280,height:900});await go('weather/forecast','weather');
   const ski=page.locator('#wxSkiDate');
   await ski.waitFor({state:'visible',timeout:18000});
   // The grid table is present during startup; its temporary 0/42 must not be mistaken for the settled outlook.
@@ -58,7 +79,9 @@ export async function liveBrowserSmoke({origin=PUBLIC_ORIGIN,output,expectedBuil
   await page.locator('#wxSkiDays').scrollIntoViewIfNeeded();
   await measure('weather-desktop','weather',1280,{options,rows,retained,summary});
   await page.setViewportSize({width:390,height:844});await measure('weather-narrow','weather',390,{dateRetained:await ski.inputValue()===chosen});
-  evidence.stage='roads-source-coverage';await go('roads','roads');
+  });
+  await runStage('roads-source-coverage',async()=>{
+  await page.setViewportSize({width:390,height:844});await go('roads','roads');
   await page.locator('#pavementEvidence').waitFor({state:'visible',timeout:10000});
   await page.locator('#nevadaRoads').waitFor({state:'visible',timeout:10000});
   await page.waitForFunction(()=>{const p=document.querySelector('#pavementEvidence')?.innerText||'',n=document.querySelector('#nevadaRoads')?.innerText||'';return p&&!p.includes('Open or refresh Road conditions to check surface readings')&&n&&!n.includes('Checking Nevada 511 road reports…')},{},{timeout:30000});
@@ -67,7 +90,9 @@ export async function liveBrowserSmoke({origin=PUBLIC_ORIGIN,output,expectedBuil
   await page.locator('#pavementEvidence').scrollIntoViewIfNeeded();
   await measure('roads-narrow','roads',390,{pavementTextLength:(await page.locator('#pavementEvidence').innerText()).length,nevadaTextLength:(await page.locator('#nevadaRoads').innerText()).length});
   await page.setViewportSize({width:1280,height:900});await measure('roads-desktop','roads',1280);
-  evidence.stage='plan-controls';await go('plan','plan');
+  });
+  await runStage('plan-controls',async()=>{
+  await page.setViewportSize({width:1280,height:900});await go('plan','plan');
   const draft=page.locator('[data-refresh-anchor="trip-draft"]');await draft.waitFor({state:'visible',timeout:10000});
   const preference=page.locator('[data-trip-input="terrain"]');await preference.waitFor({state:'visible',timeout:10000});
   const routePreference=page.locator('[data-trip-input="routePreference"]');await routePreference.waitFor({state:'visible',timeout:10000});
@@ -75,10 +100,28 @@ export async function liveBrowserSmoke({origin=PUBLIC_ORIGIN,output,expectedBuil
   if(save!==1||choices!==5||routeChoices!==2||namedTerrain!==1)evidence.issues.push('trip-plan-controls-missing');
   await draft.scrollIntoViewIfNeeded();await measure('plan-desktop','plan',1280,{save,choices,routeChoices,namedTerrain});
   await page.setViewportSize({width:390,height:844});await measure('plan-narrow','plan',390);
+  });
+  // Separate failures so the remaining public pages still receive an actual check.
+  for(const spec of PUBLIC_ADDITIONAL_LAYOUT_VIEWS){
+   await runStage(spec.label,async()=>{
+    await go(spec.route,spec.view);
+    const anchor=page.locator(spec.anchor);await anchor.waitFor({state:'visible',timeout:6000});
+    if(spec.text)await page.waitForFunction(({selector,text})=>document.querySelector(selector)?.innerText.includes(text),{selector:spec.anchor,text:spec.text},{timeout:6000});
+    for(const [mode,width,height] of [['narrow',390,844],['desktop',1280,900]]){
+     await page.setViewportSize({width,height});
+     await anchor.waitFor({state:'visible',timeout:6000});
+     const content=(await anchor.innerText()).trim();
+     const named=!!content&&(!spec.text||content.includes(spec.text));
+     if(!named)evidence.issues.push(spec.label+'-'+mode+'-content-not-verified');
+     await anchor.scrollIntoViewIfNeeded();
+     await measure(spec.label+'-'+mode,spec.view,width,{anchor:spec.anchor,contentPresent:!!content,named});
+    }
+   });
+  }
   evidence.stage='recheck-release';evidence.after=await version();
   if(evidence.after!==expectedBuild)evidence.issues.push('build-changed');
   if(evidence.pageErrors.length)evidence.issues.push('page-script-error');
-  if(evidence.checks.length!==6)evidence.issues.push('incomplete-viewport-checks');
+  if(evidence.checks.length!==6+2*PUBLIC_ADDITIONAL_LAYOUT_VIEWS.length)evidence.issues.push('incomplete-viewport-checks');
   if(!evidence.issues.length){evidence.status='live-browser-smoke-verified';evidence.stage='complete'}
  }catch(error){
   evidence.issues.push(error?.message==='exact-public-build-not-verified'?error.message:error?.name==='TimeoutError'?'browser-check-timeout':'browser-launch-or-navigation-failed');
