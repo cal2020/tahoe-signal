@@ -285,7 +285,28 @@ export function scopedQuickMapCandidates(rows,check,current=[],ticketInventory=n
  }
  return out.sort((a,b)=>b.reportedAt.localeCompare(a.reportedAt)||a.id.localeCompare(b.id));
 }
-export function parseQuickMapIncidents(kml,now=Date.now()){
+// Future FSP formats are accepted only with a unique exact ticket in a
+// fresh, structurally complete statewide dispatch roster, under its own
+// two-letter dispatch center. No new centers enter the Tahoe road scope.
+const knownFsp=/^(?:IN|LA|BC|OC)FSP$/;
+export function corroboratedQuickMapFspIds(xml){
+ if(typeof xml!=='string'||xml.length>3000000||/<!DOCTYPE|<!ENTITY/i.test(xml))return new Set();
+ const body=xml.replace(/<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>/g,'');
+ if(!/^\s*(?:<\?xml[^>]*\?>\s*)?<State>[\s\S]*<\/State>\s*$/.test(body))return new Set();
+ const blocks=[...body.matchAll(/<Dispatch\s+ID\s*=\s*"([A-Z]{2}CC)"\s*>([\s\S]*?)<\/Dispatch>/g)];
+ if(!blocks.length||blocks.length!==(body.match(/<Dispatch\b/g)||[]).length||blocks.length!==(body.match(/<\/Dispatch>/g)||[]).length||new Set(blocks.map(b=>b[1])).size!==blocks.length)return new Set();
+ const counts=new Map(),valid=new Set();
+ for(const [,center,content] of blocks){
+  const logs=[...content.matchAll(/<Log\s+ID\s*=\s*"(\d{6}(?:[A-Z]{2}|[A-Z]{2}FSP)\d{4,6})"\s*>([\s\S]*?)<\/Log>/g)];
+  if(logs.length!==(content.match(/<Log\b/g)||[]).length||logs.length!==(content.match(/<\/Log>/g)||[]).length)return new Set();
+  for(const [,id] of logs){
+   counts.set(id,(counts.get(id)||0)+1);
+   if(/^\d{6}[A-Z]{2}FSP\d{4,6}$/.test(id)&&id.slice(6,8)+'CC'===center)valid.add(id);
+  }
+ }
+ return new Set([...valid].filter(id=>counts.get(id)===1));
+}
+export function parseQuickMapIncidents(kml,now=Date.now(),corroboratedFsp=new Set()){
  const rows=new Map();let malformed=0;
  if(typeof kml!=='string'||kml.length>3000000||!/<kml\b[^>]*>[\s\S]*<\/kml>\s*$/i.test(kml)||!/<name>CHP Incidents<\/name>/i.test(kml)||/<!DOCTYPE|<!ENTITY/i.test(kml))return {status:'unverified',rows};
  const places=[...kml.matchAll(/<Placemark\b[^>]*>([\s\S]*?)<\/Placemark>/gi)];
@@ -293,13 +314,11 @@ export function parseQuickMapIncidents(kml,now=Date.now()){
  // An empty inventory without an explicit source count is not proof of absence.
  for(const [,body] of places){
   const cdata=body.match(/<description>\s*<!\[CDATA\[([\s\S]*?)\]\]>\s*<\/description>/i)?.[1];
-  // QuickMap includes statewide dispatch inventories, not just the four
-  // scoped CHP centers. Official INCC, LACC and BCCC XML use the explicit
-  // INFSP, LAFSP and BCFSP prefixes on Freeway Service Patrol entries.
-  // BCFSP was also corroborated by an exact marker ID in the public XML
-  // roster. Retain those exact formats without widening scoped dispatch or
-  // accepting arbitrary IDs.
-  const id=cdata?.match(/\bCHP Incident (\d{6}(?:[A-Z]{2}|INFSP|LAFSP|BCFSP)\d{4,6})\b/)?.[1];
+  // Known prefixes were observed in official dispatch data. An unfamiliar
+  // FSP prefix requires fresh exact-ID corroboration, never a loose wildcard.
+  const candidates=new Map([...(cdata||'').matchAll(/\bCHP Incident (\d{6}([A-Z]{2}|[A-Z]{2}FSP)\d{4,6})\b/g)].map(m=>[m[1],m]));
+  const candidate=candidates.size===1?[...candidates.values()][0]:null;
+  const id=candidate&&(candidate[2].length===2||knownFsp.test(candidate[2])||corroboratedFsp.has(candidate[1]))?candidate[1]:null;
   const type=chpText(cdata?.match(/<h2 class="iw-title">([^<]+)<\/h2>/i)?.[1]||'');
   const header=cdata?.match(/<p class="iw-text">([^<]+)<br\s*\/?>([^<]+)<\/p>/i);
   const reportedAt=dispatchTime(header?.[1]),location=chpText(header?.[2]||'');
@@ -309,7 +328,7 @@ export function parseQuickMapIncidents(kml,now=Date.now()){
  }
  return {status:!places.length?'unverified':malformed?'partial':'complete',rows,listed:places.length,rejected:places.length-[...rows.values()].filter(Boolean).length};
 }
-export async function readQuickMapIncidents(fetcher,now){
+export async function readQuickMapIncidents(fetcher,now,corroboration=null){
  const base={sourceUrl:CHP_QUICKMAP,checkedAt:new Date(now).toISOString(),state:'unavailable'};
  try{
   const r=await fetcher(CHP_QUICKMAP,{headers:{Accept:'application/vnd.google-earth.kml+xml, application/xml','Cache-Control':'no-cache'},signal:AbortSignal.timeout(5500)});
@@ -317,7 +336,8 @@ export async function readQuickMapIncidents(fetcher,now){
   if(!r.ok)return {check:{...meta,httpStatus:r.status,transportFailure:'http-status'}};
   if(clock.timeState!=='checked')return {check:{...meta,state:clock.timeState,reason:clock.timeReason}};
   if(Number(r.headers.get('content-length'))>3000000)return {check:{...meta,reason:'Oversize QuickMap response'}};
-  const result=parseQuickMapIncidents(await r.text(),now);
+  const kml=await r.text();
+  const result=parseQuickMapIncidents(kml,now,corroboration?await corroboration:new Set());
   return {rows:result.rows,check:{...meta,state:result.status,count:[...result.rows.values()].filter(Boolean).length,...(Number.isSafeInteger(result.listed)?{listed:result.listed,rejected:result.rejected}:{})}};
  }catch(e){return {check:{...base,...sourceTransportFailure(e)}}}
 }
@@ -445,7 +465,9 @@ export async function fetchChpIncidents(fetcher=fetch,now=Date.now(),withDetails
  const retrievedAt=new Date(now).toISOString();
  const started=clock(),checkTime=()=>+now+Math.max(0,Math.floor(clock()-started));
  let dispatch=[],dispatchRead=null;
- const quickMapPromise=reconcileSources?readQuickMapIncidents(fetcher,+now):null;
+ let resolveQuickMapFsp;
+ const quickMapFsp=reconcileSources?new Promise(resolve=>{resolveQuickMapFsp=resolve}):null;
+ const quickMapPromise=reconcileSources?readQuickMapIncidents(fetcher,+now,quickMapFsp):null;
  let dispatchPromise=null;
  const loadDispatch=async timeout=>{
   const checked=checkTime();
@@ -539,6 +561,7 @@ export async function fetchChpIncidents(fetcher=fetch,now=Date.now(),withDetails
   if(!dispatchRead&&!groups.some(g=>g.mobileCheck?.accessRefused||[401,403,429,451].includes(g.mobileCheck?.httpStatus)))dispatchRead=await readDispatchXML(fetcher,+now);
   addChpDetails(incidents,dispatchRead?.xml,+now);
  }
+ if(resolveQuickMapFsp)resolveQuickMapFsp(corroboratedQuickMapFspIds(dispatchRead?.xml));
  const quickMap=quickMapPromise?await quickMapPromise:null;
  const quickMapCandidates=scopedQuickMapCandidates(quickMap?.rows,quickMap?.check,incidents,dispatchTicketInventory,disputedIds,+now);
  // A map-only positive listing makes the corresponding center incomplete,

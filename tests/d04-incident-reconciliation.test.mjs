@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {fetchChpIncidents,reconcileChpHistory,parseQuickMapIncidents} from '../worker/chp.js';
+import {fetchChpIncidents,reconcileChpHistory,parseQuickMapIncidents,corroboratedQuickMapFspIds} from '../worker/chp.js';
 import {relateNevadaIncidents} from '../worker/incident-links.js';
 import {page} from './page-harness.mjs';
 import {roadSnapshot,coverageOnly} from '../worker/road-snapshot.js';
@@ -106,17 +106,17 @@ test('map-only sighting and elapsed time cannot replace a verified second dispat
  assert.equal(second.snapshot.priorIncidents.length,0);
 });
 
-test('statewide QuickMap verified INFSP, LAFSP and BCFSP tickets do not prevent scoped dispatch reconciliation or create active incidents',async()=>{
+test('statewide QuickMap verified INFSP, LAFSP, BCFSP and OCFSP tickets do not prevent scoped dispatch reconciliation or create active incidents',async()=>{
  const other={...unrelated,id:'270101INFSP0007'};
- const others=[other,{...other,id:'270101INFSP0006'},{...other,id:'270101LAFSP0001',location:'I110 N / Pacific Coast Hwy Ofr'},{...other,id:'270102BCFSP0001',location:'I80 E / Truckee'}];
+ const others=[other,{...other,id:'270101INFSP0006'},{...other,id:'270101LAFSP0001',location:'I110 N / Pacific Coast Hwy Ofr'},{...other,id:'270102BCFSP0001',location:'I80 E / Truckee'},{...other,id:'270102OCFSP0001',location:'I80 E / Truckee'}];
  const listing=parseQuickMapIncidents(kmlPage(others),now);
- assert.equal(listing.status,'complete');assert.equal(listing.listed,5);assert.equal(listing.rejected,0);assert.ok(others.every(x=>listing.rows.get(x.id)?.id===x.id));
+ assert.equal(listing.status,'complete');assert.equal(listing.listed,6);assert.equal(listing.rejected,0);assert.ok(others.every(x=>listing.rows.get(x.id)?.id===x.id));
  // Do not silently accept unreviewed longer prefixes or duplicate tickets.
  const unknown=parseQuickMapIncidents(kmlPage([{...other,id:'270101ABCDEF0007'}]),now);assert.equal(unknown.status,'partial');assert.equal(unknown.listed,2);assert.equal(unknown.rejected,1);
  const duplicate=parseQuickMapIncidents(kmlPage([other,other]),now);assert.equal(duplicate.status,'partial');assert.equal(duplicate.listed,3);assert.equal(duplicate.rejected,2);
  const initial=await read([A],[A],[A,...others]);
  const first=await read([],[],others,{at:now+60000,history:initial.history});
- assert.equal(first.snapshot.quickMapCheck.state,'complete');assert.equal(first.snapshot.quickMapCheck.listed,5);assert.equal(first.snapshot.quickMapCheck.rejected,0);
+ assert.equal(first.snapshot.quickMapCheck.state,'complete');assert.equal(first.snapshot.quickMapCheck.listed,6);assert.equal(first.snapshot.quickMapCheck.rejected,0);
  assert.equal(first.snapshot.incidents.length,0);assert.equal(first.snapshot.quickMapCandidates.length,0);
  assert.equal(first.snapshot.priorIncidents[0].reconciliationState,'awaiting-second-dispatch-check');
  const second=await read([],[],others,{at:now+120000,history:first.history});
@@ -255,4 +255,40 @@ test('the same CHP ticket positively listed with an unverified alternate road sc
  // A later complete matching scoped read is not permanently quarantined.
  const recovered=await read([A],[{...A,detail:'#2 LN BLOCKED'}],[A]);
  assert.equal(recovered.snapshot.incidents[0].sourceAgreement,'three-presentations');assert.equal(recovered.snapshot.incidents[0].detail.summary,'Lane 2 reported blocked');
+});
+
+
+test('unfamiliar FSP requires a unique exact matching dispatch Log and never changes Tahoe scope',async()=>{
+ const future={...A,id:'270101ZZFSP0001'},other={...future,id:'270101ZZFSP0002'},log=xmlRow(future);
+ const roster=(body=log,center='ZZCC')=>xmlPage([]).replace('</State>','<Center ID="CHP"><Dispatch ID="'+center+'">'+body+'</Dispatch></Center></State>');
+ const check=source=>parseQuickMapIncidents(kmlPage([future]),now,corroboratedQuickMapFspIds(source));
+ assert.equal(check(roster()).status,'complete');
+ assert.equal(check(roster()).rejected,0);
+ assert.equal(check(roster(xmlRow(other))).rejected,1);
+ assert.equal(check(roster(log,'OCCC')).rejected,1);
+ assert.equal(check(roster(log+log)).rejected,1);
+ assert.equal(check(roster().replace('</Log>','')).rejected,1);
+ assert.equal(check(roster().replace(log,'<!--'+log+'-->')).rejected,1);
+ assert.equal(check(roster().replace(log,'<![CDATA['+log+']]>')).rejected,1);
+ assert.equal(check(roster().replace('</Center>','<Dispatch ID="ZZCC">'+log+'</Dispatch></Center>')).rejected,1);
+ assert.equal(check(null).rejected,1);
+ const ambiguous=kmlPage([future]).replace('CHP Incident '+future.id,'CHP Incident '+future.id+' CHP Incident '+other.id);
+ assert.equal(parseQuickMapIncidents(ambiguous,now,corroboratedQuickMapFspIds(roster())).rejected,1);
+ for(const stale of [false,true]){
+  const calls=[];
+  const result=await fetchChpIncidents(async url=>{
+   calls.push(url);
+   const headers={Date:new Date(stale&&url===xml?now-901000:now).toUTCString()};
+   if(url===xml)return new Response(roster(),{headers});
+   if(url===qm)return new Response(kmlPage([future]),{headers});
+   const center=new URL(url).searchParams.get('DispatchId');return new Response(mobilePage(center,[]),{headers});
+  },now,true,true,{reconcileSources:true});
+  assert.equal(result.quickMapCheck.rejected,stale?1:0);
+  assert.equal(result.quickMapCheck.state,stale?'partial':'complete');
+  assert.equal(calls.filter(url=>url===xml).length,1);
+  assert.equal(calls.filter(url=>url===qm).length,1);
+  const {snapshot}=reconcileChpHistory(result,[],now);
+  assert.equal(snapshot.incidents.length,0);assert.equal(snapshot.quickMapCandidates.length,0);
+  assert.doesNotMatch(JSON.stringify(snapshot),/270101ZZFSP0001|PRIVATE DISPATCH NOTES/);
+ }
 });
