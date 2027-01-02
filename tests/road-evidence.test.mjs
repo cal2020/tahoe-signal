@@ -1193,6 +1193,40 @@ test('Nevada public listing access denial pauses both same-provider hosts and ke
   assert.match(html,/Unverified conditions remain unknown/);
  }
 });
+test('Nevada 511 map markers honor the same public access pause without withholding independent traffic listings',async()=>{
+ const {createNVPublicCooldown}=await import('../worker/road-evidence.js');
+ for(const denialAt of ['RoadConditions','map']){
+  const calls=[],cooldown=createNVPublicCooldown(()=>now,1),feed=mock([road],[crash],[wx]);
+  let denied=false;
+  const data=await fetchNVEvidence(async url=>{
+   const u=new URL(url);
+   if(u.hostname==='api.weather.gov')return {features:[]};
+   const path=u.pathname;
+   assert.equal(denied,false,'no public request may start after the provider refuses access');
+   calls.push(path);
+   if(denialAt==='RoadConditions'&&path.endsWith('/RoadConditions')&&calls.some(x=>x.endsWith('/traffic'))||denialAt==='map'&&path.includes('/map/mapIcons/')){
+    denied=true;throw Error('Source returned 429');
+   }
+   return feed(url);
+  },null,now,null,null,cooldown);
+  // Road listings start in parallel first; arrange the denial at a later
+  // list read so that the independent already returned traffic is retained.
+  assert.equal(denied,true);
+  assert.equal(data.coverage.incidents.current,1);
+  assert.equal(data.coverage.publicLists.accessBlocked.httpStatus,429);
+  const markers=data.coverage.incidents.publicMarkers;
+  if(denialAt==='RoadConditions'){
+   assert.equal(markers.requested,0);
+   assert.equal(markers.layers[0].state,'provider-suppressed');
+  }else{
+   assert.equal(markers.requested,1);
+   assert.equal(markers.layers[0].state,'source-unavailable');
+   assert.equal(data.coverage.publicLists.accessBlocked.name,'MapMarkers');
+  }
+  assert.equal(data.groups.find(g=>g.route==='I-580').incidents[0].publicMarkerStatus,'unavailable');
+  assert.ok(data.coverage.publicLists.checks.some(c=>c.state==='provider-suppressed'));
+ }
+});
 test('denial during Nevada pagination does not publish a partial list or retry through the mirror',async()=>{
  let pages=0;const calls=[];
  const d=await fetchNVEvidence(async url=>{

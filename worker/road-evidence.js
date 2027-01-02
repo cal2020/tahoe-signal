@@ -158,7 +158,25 @@ function nvPublicListGuard(clock=Date.now,cooldown=null){
    return {rows:null,check};
   }
  }
- return {list,checks,blocked:receipt};
+ // The map marker route is the same public provider, not an independent
+ // alternate lane-status source. Respect an existing refusal and share its
+ // concurrency budget; any new refusal also stops later list/map requests.
+ async function map(fetchJSON,url,layer){
+  return run(async()=>{
+   const denied=receipt();if(denied)return {state:'provider-suppressed',requested:false,checkedAt:stamp(),blockedHttpStatus:denied.httpStatus};
+   const requestedAt=stamp();
+   try{const raw=await fetchJSON(url);return {state:'read',requested:true,requestedAt,checkedAt:stamp(),raw}}
+   catch(error){
+    const failure=sourceTransportFailure(error);
+    if([401,403,429,451].includes(failure.httpStatus)){
+     const denied={httpStatus:failure.httpStatus,host:'www.nvroads.com',name:'MapMarkers',query:layer,checkedAt:stamp()};
+     if(cooldown)accessBlocked=cooldown.deny(denied,error?.retryAfter);else if(!accessBlocked)accessBlocked=denied;
+    }
+    return {state:'source-unavailable',requested:true,requestedAt,checkedAt:stamp(),...failure};
+   }
+  });
+ }
+ return {list,map,checks,blocked:receipt,clock};
 }
 function evidenceSegments(route,rows,now){
  const byId=new Map();
@@ -615,17 +633,24 @@ function locateNVEvents(incidents,traffic,events){
 // ID and layer must agree; the map does not publish an observation clock.
 // A marker never creates or refreshes an incident or asserts its extent.
 const nvPublicLayers=['Incidents','Closures','Construction','SpecialEvents'];
-export async function locateNVPublicMarkers(incidents,traffic,fetchJSON,clock=()=>Date.now()){
+export async function locateNVPublicMarkers(incidents,traffic,fetchJSON,clock=()=>Date.now(),guard=null){
  const candidates=incidents.filter(i=>nvPublicLayers.some(layer=>i.source==='https://www.nvroads.com/map#'+layer+'-'+i.id));
  const report={source:'https://www.nvroads.com/map',scope:'Same-provider public map marker; not incident observation time or closure extent',requested:0,matched:0,unmatched:0,conflicts:0,layers:[]};
  const unique=new Map();for(const r of traffic||[]){const id=String(r.DT_RowId??r.id),key=r.layerName+':'+id;unique.set(key,unique.has(key)?null:r)}
  await Promise.all(nvPublicLayers.map(async layer=>{
   const layerCandidates=candidates.filter(i=>i.source==='https://www.nvroads.com/map#'+layer+'-'+i.id);
   if(!layerCandidates.length)return;
-  const source='https://www.nvroads.com/map/mapIcons/'+layer;report.requested++;const receipt={layer,source,checkedAt:null,status:'unavailable',listed:null,matched:0};
+  const source='https://www.nvroads.com/map/mapIcons/'+layer;const receipt={layer,source,checkedAt:null,status:'unavailable',listed:null,matched:0};
   const mark=(i,status)=>{i.publicMarkerStatus=status;if(status==='conflict'){report.conflicts++;delete i.lat;delete i.lon;delete i.pointSource;delete i.pointRetrievedAt}else if(status!=='matched')report.unmatched++};
   try{
-   const raw=await fetchJSON(source);receipt.checkedAt=new Date(clock()).toISOString();
+   let raw;
+   if(guard){
+    const result=await guard.map(fetchJSON,source,layer);
+    if(result.requested)report.requested++;
+    const {raw:body,...check}=result;Object.assign(receipt,check);
+    if(result.state!=='read'){for(const i of layerCandidates)mark(i,'unavailable');report.layers.push(receipt);return}
+    raw=body;
+   }else{report.requested++;raw=await fetchJSON(source);receipt.checkedAt=new Date(clock()).toISOString();}
    if(!Array.isArray(raw?.item2)||raw.item2.length>5000)throw Error('Invalid public map inventory');
    const byId=new Map();for(const r of raw.item2){if(typeof r?.itemId!=='string'||!/^\d+$/.test(r.itemId))throw Error('Invalid marker ID');byId.set(r.itemId,byId.has(r.itemId)?null:r)}
    receipt.status='listed';receipt.listed=raw.item2.length;
@@ -892,7 +917,7 @@ export async function fetchNVEvidence(fetchJSON,db=null,now=Date.now(),developer
  incidents=incidents.map(i=>reconcileNVTrafficIssue(lastIncident.get(i.route+':'+i.id),i,now));
  const usableForMarkers=incidents.filter(i=>!i.issueConflict&&!i.issueRollback);
  const matchedPoints=locateNVEvents(usableForMarkers,traffic,events);
- const publicMarkersPending=locateNVPublicMarkers(usableForMarkers,traffic,fetchJSON);
+ const publicMarkersPending=locateNVPublicMarkers(usableForMarkers,traffic,fetchJSON,guard.clock||Date.now,guard);
  const retrievedAt=new Date(now).toISOString();
  const groupFor=async route=>{
   let segments=[],retrievalMode='regional list';
