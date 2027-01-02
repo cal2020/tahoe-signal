@@ -19,3 +19,17 @@ The existing 96-row crosswalk is preserved in `storm-watch-replay-crosswalk-2027
 ## Additional independent receipt and regression checkpoint
 
 [Exact NWS point metadata research](https://github.com/cal2020/tahoe-signal/actions/runs/53307876790), 14:05:04–14:05:14 UTC: all 9/9 point metadata requests HTTP 200, Reno forecast office grid cells Kingsbury Grade (US-50) 36,82; Daggett Pass 38,82; SR-207 Kingsbury 39,81; Kingsbury Grade (SR-206) 39,80; Luther Pass 34,74; Picketts Junction 35,74; Woodfords 38,73; SR-88 state line 41,76; Minden (US-395) 41,81. This is point-to-grid mapping only, not current hourly values, warning inventory, snow level or physical passage. Initial candidate CI 53307812060: 2169 passed, 4 failed; all six new approach tests and expanded 39-point scheduler passed, but the existing fixed pass-comparison paths needed the new junction, its load group, and the endpoint matrix count needed adjustment. Corrected in follow-up; rerun pending.
+
+
+## Follow-up: posted pass elevations and complete inventory presentation
+
+[USGS exact-reference terrain check](https://github.com/cal2020/tahoe-signal/actions/runs/53309449066), 2027-01-02 14:18:28–29 UTC. The official staged 1/3 arc-second n39w120 product (EPSG:4269, 2026-05-20, ETag 6bdaa8729bcb6e4a8c6c541b62c52a0a-80) returned the exact-center and immediate 3x3 pixel ranges:
+
+| Point | Posted highway elevation | USGS center | 3x3 range |
+|---|---:|---:|---:|
+| Daggett Pass | 7,334 ft ([posted sign](https://www.waymarking.com/waymarks/wmF9CA_Daggett_Summitt_Kingsbury_Grade_Nevada)) | 7,335.61 ft | 7,332.77–7,339.66 ft |
+| Luther Pass checkpoint | 7,740 ft ([posted sign photo, page 56](https://www.altaalpina.org/attachments/June14Report.pdf#page=56)) | 7,685.21 ft | 7,675.24–7,687.80 ft |
+
+These static terrain estimates corroborate the published reference values within 100 ft; they are not surveyed pavement elevations, not current road conditions, and Luther's checkpoint is not the summit sign location. A deliberately conservative additional 100-ft decision margin is applied both to the absolute 300-ft grid mismatch cutoff (effective max 200 ft) and to the near-snow-level screen. It is not a stated accuracy or confidence interval. Unsupported or malformed reference metadata withholds the pass recommendation. Archive preserves elevation provenance. All remaining reference locations have no inferred highway summit elevation.
+
+Nevada's Roads/Map/Sources use the same seven-group identity check, including the separately supplied SR-88 approach. Latest-listed records exclude missing-from-latest history; duplicates or misplaced groups do not qualify as inventory. Missing, stale or failed data cannot establish a recent restriction or clearance; a group listing is not whole-road coverage. California pavement reasons now appear upfront: current fault/dispute, expired observation, missing inventory, inaccessible source or other unverified reading. The reason counts are withheld if the receipt is stale, failed, offline or provider pause storage is unverified. These are controlled product fixes, not new provider measurements or promotions of any original scenario.

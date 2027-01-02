@@ -239,7 +239,17 @@ export async function fetchReturnWeather(fetchJSON,group,now=Date.now(),onlyName
   }
   // FHWA's surveyed highway high point, not the elevation of the peak, lodge
   // or exact RWIS instrument. Use the same 300-ft grid mismatch guard as CA.
-  const roadElevation=name==='Mt. Rose Highway summit'?{roadElevationFt:8911,elevationSource:'https://fhwaapps.fhwa.dot.gov/bywaysp/byway/2034',gridElevationDifferenceFt:Number.isFinite(forecast.elevationFt)?forecast.elevationFt-8911:null}:{};
+  // Posted highway elevations, not surveyed pavement at the weather points.
+ // USGS staged n39w120 terrain pixels checked 2027-01-02 show the two
+ // references within 100 ft of the posted values. The extra 100 ft is a
+ // deliberately conservative decision margin, not an accuracy estimate.
+ const terrainSource='https://prd-tnm.s3.amazonaws.com/StagedProducts/Elevation/13/TIFF/current/n39w120/USGS_13_n39w120.tif';
+ const posted={
+  'Daggett Pass':{roadElevationFt:7334,elevationSource:'https://www.waymarking.com/waymarks/wmF9CA_Daggett_Summitt_Kingsbury_Grade_Nevada',terrainCenterFt:7335.61,terrainMinFt:7332.77,terrainMaxFt:7339.66},
+  'Luther Pass':{roadElevationFt:7740,elevationSource:'https://www.altaalpina.org/attachments/June14Report.pdf#page=56',terrainCenterFt:7685.21,terrainMinFt:7675.24,terrainMaxFt:7687.8}
+ }[name];
+ const reference=name==='Mt. Rose Highway summit'?{roadElevationFt:8911,elevationSource:'https://fhwaapps.fhwa.dot.gov/bywaysp/byway/2034'}:posted?{...posted,roadElevationSourceKind:'posted-pass-reference',roadElevationMarginFt:100,terrainSource,terrainProductETag:'6bdaa8729bcb6e4a8c6c541b62c52a0a-80',terrainCheckedAt:'2027-01-02T14:18:29.693Z'}:null;
+ const roadElevation=reference?{...reference,gridElevationDifferenceFt:Number.isFinite(forecast.elevationFt)?forecast.elevationFt-reference.roadElevationFt:null}:{};
   return {name,lat,lon,source,...passWarnings(alerts,now),...forecast,...roadElevation};
  }));
  // Compare both exact product clocks only between distinct cells in the
@@ -337,7 +347,8 @@ export async function captureReturnWeatherSweep(db,fetchJSON,now=Date.now(),slot
  try{
   row=target.group==='passes'?(await fetchPassWeather(fetchJSON,now,target.id)).passes[0]:(await fetchReturnWeather(fetchJSON,target.group,now,target.name)).points[0];
  }catch{}
- const current={...target,checkedAt,lat:row?.lat??null,lon:row?.lon??null,roadElevationFt:row?.roadElevationFt??null,gridElevationDifferenceFt:row?.gridElevationDifferenceFt??null,gridId:row?.gridId||null,elevationFt:row?.elevationFt??null,issuedAt:row?.issuedAt||null,gridIssuedAt:row?.gridIssuedAt||null,
+ const current={...target,checkedAt,lat:row?.lat??null,lon:row?.lon??null,roadElevationFt:row?.roadElevationFt??null,gridElevationDifferenceFt:row?.gridElevationDifferenceFt??null,
+  ...(row?.roadElevationSourceKind?{roadElevationSourceKind:row.roadElevationSourceKind,roadElevationMarginFt:row.roadElevationMarginFt,elevationSource:row.elevationSource,terrainSource:row.terrainSource,terrainProductETag:row.terrainProductETag,terrainCheckedAt:row.terrainCheckedAt,terrainCenterFt:row.terrainCenterFt,terrainMinFt:row.terrainMinFt,terrainMaxFt:row.terrainMaxFt}:{}),gridId:row?.gridId||null,elevationFt:row?.elevationFt??null,issuedAt:row?.issuedAt||null,gridIssuedAt:row?.gridIssuedAt||null,
   unavailable:!row||!!row.unavailable,incomplete:!row||!!row.incomplete,warnings:row?.warnings||[],hours:row?.hours||[],...(row?.gridRepresentationCheck?{gridRepresentationCheck:row.gridRepresentationCheck}:{})};
  let prior=null;try{const p=await db.prepare('SELECT payload FROM evidence_cache WHERE cache_key=?').bind(key).first();prior=p?JSON.parse(p.payload):null}catch{}
  current.issueEvidence=returnIssueEvidence(current,prior);

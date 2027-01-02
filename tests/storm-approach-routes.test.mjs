@@ -32,13 +32,13 @@ test('W04: the two Nevada approach corridors use exact named reference endpoints
  assert.ok(r.names.includes(kings[0]));assert.ok(r.names.includes('Meyers'));assert.ok(r.names.includes('SR-88 state line'));
  assert.equal(r.legs.some(l=>l[1]==='SR-206'||l[1]==='US-395'),false);
 });
-test('W04: measured geometry fixes nine identical route and weather reference coordinates; no pass road elevation inferred',async()=>{
+test('W04: measured geometry fixes nine identical route and weather reference coordinates; only corroborated posted references are supplied',async()=>{
  const points=[["Kingsbury Grade (US-50)",38.967689,-119.936352,"kingsbury"],["Daggett Pass",38.976522,-119.888738,"kingsbury"],["SR-207 Kingsbury",38.9608,-119.846901,"kingsbury"],["Kingsbury Grade (SR-206)",38.928562,-119.839054,"kingsbury"],["Luther Pass",38.7871,-119.9428,"approach88"],["Picketts Junction",38.7794,-119.9191,"approach88"],["Woodfords",38.773676,-119.827173,"approach88"],["SR-88 state line",38.847162,-119.779019,"approach88"],["Minden (US-395)",38.961072,-119.778603,"approach88"]];
  const p=page({now:iso(now)});
  for(const group of ['kingsbury','approach88']){
   const raw=await fetchReturnWeather(async()=>null,group,now);
   assert.deepEqual(raw.points.map(x=>[x.name,x.lat,x.lon,group]),points.filter(x=>x[3]===group));
-  for(const x of raw.points){assert.equal(x.roadElevationFt,undefined);assert.equal(x.unavailable,true);assert.deepEqual(plain(p.run('stormRouteLocations['+JSON.stringify(x.name)+'].coords')),[x.lat,x.lon]);}
+  for(const x of raw.points){const posted={'Daggett Pass':7334,'Luther Pass':7740}[x.name];assert.equal(x.roadElevationFt,posted);assert.equal(x.unavailable,true);if(posted){assert.equal(x.roadElevationSourceKind,'posted-pass-reference');assert.equal(x.roadElevationMarginFt,100);assert.ok(Math.abs(x.terrainCenterFt-posted)<100);assert.ok(x.terrainProductETag);}assert.deepEqual(plain(p.run('stormRouteLocations['+JSON.stringify(x.name)+'].coords')),[x.lat,x.lon]);}
  }
  for(const names of [kings,approach]){
   const r=stormPairRoute(names[0],names.at(-1)).route,ctx=stormCombinedClosureContext(r,'east',ca,nv(),now);
@@ -90,4 +90,33 @@ test('scheduled SR-88 archive preserves only a compared restriction receipt and 
  const second=(await read()).approach88;assert.equal(second.comparison,'unchanged');assert.deepEqual(second.nvTripCheck.directions,['north']);
  t.mock.timers.setTime(now+2*minute);await runMonitor({DB},async()=>({roads:[{id:'80',status:'clear',report:'No traffic restrictions',source:'https://roads.dot.ca.gov/',fetchedAt:iso(now+2*minute)}],approach88Expected:true,coverage:{}}));
  assert.equal((await read()).approach88,null);DB.sql.close();
+});
+
+test('W04: posted elevation references apply extra conservative margin in foreground and background; invalid metadata cannot qualify',async()=>{
+ const p=page({now:iso(now)});
+ for(const [group,names,passName,elevation] of [['kingsbury',kings,'Daggett Pass',7334],['approach88',approach,'Luther Pass',7740]]){
+  const reference=(await fetchReturnWeather(async()=>null,group,now)).points.find(x=>x.name===passName);
+  const route=stormPairRoute(names[0],names.at(-1)).route,ctx=stormCombinedClosureContext(route,'east',ca,nv(),now);
+  const {roadElevationFt,elevationSource,roadElevationSourceKind,roadElevationMarginFt,terrainSource,terrainProductETag,terrainCenterFt,terrainMinFt,terrainMaxFt}=reference;
+  const metadata={roadElevationFt,elevationSource,roadElevationSourceKind,roadElevationMarginFt,terrainSource,terrainProductETag,terrainCenterFt,terrainMinFt,terrainMaxFt};
+  const screen=(delta,override={},rain=false)=>{
+   const rows=route.names.map(name=>name===passName?{...point(name),...metadata,elevationFt:elevation+delta,gridElevationDifferenceFt:delta,...override,
+    hours:point(name).hours.map(h=>rain?{...h,forecast:'Rain',precipChance:50,snowLevelFt:elevation+399}:h)}:point(name));
+   const server=stormRouteScreen(route,rows,now+hour,60,'east',now,ctx);
+   const client=plain(p.run('stormRouteScreen('+JSON.stringify(route)+','+JSON.stringify(rows)+','+(now+hour)+',60,"east",'+now+','+JSON.stringify(ctx)+')'));
+   assert.deepEqual(client,JSON.parse(JSON.stringify(server)));
+   return server;
+  };
+  assert.equal(screen(200).passTiming.kind,'no-onset');
+  assert.equal(screen(-200).passTiming.kind,'no-onset');
+  assert.match(screen(201).passTiming.reason,/100 ft posted-reference margin/);
+  assert.match(screen(-201).passTiming.reason,/exceeds 300 ft limit/);
+  assert.equal(stormWindowEligible(screen(201),6),false);
+  for(const invalid of [{roadElevationMarginFt:undefined},{roadElevationMarginFt:0},{terrainProductETag:null},{terrainMinFt:elevation-101}]){
+   const result=screen(0,invalid);
+   assert.equal(result.passTiming.kind,'unknown');
+   assert.equal(stormWindowEligible(result,6),false);
+  }
+  assert.equal(screen(0,{},true).rows.find(r=>r.name===passName).phase,'mixed');
+ }
 });

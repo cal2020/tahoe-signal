@@ -2117,18 +2117,11 @@ function renderSourceFreshness(){
   const label=!receipt?'Not checked':!fresh?'Current listing unverified':labels[receipt.state]||'Listing unverified';
   return label+(receipt?.checkedAt&&valid?' · Checked '+dateTime(at):' · Check time unknown')+(receipt?.lastModified&&Number.isFinite(Date.parse(receipt.lastModified))&&Date.parse(receipt.lastModified)<=Date.now()?' · Source updated '+dateTime(receipt.lastModified):'')+' · Listing only; road clearance not established';
  };
- const nv=feeds.nevada,groups=list(nv?.data?.groups),routes=typeof nvCorridors==='undefined'?[]:Object.keys(nvCorridors);
- const allNVGroups=[...groups,nv?.data?.approach88].filter(Boolean),expectedNV=[...routes,'SR-88'];
- const weatherGroups=expectedNV.flatMap(route=>{const matches=allNVGroups.filter(g=>g.route===route);return matches.length===1?matches:[]});
- const nvRoadCurrent=roadReceiptCurrent(nv?.data,30,nv?.failed),nvTrafficCurrent=roadReceiptCurrent(nv?.data,15,nv?.failed)&&nv?.data?.coverage?.incidents?.unavailable===false&&weatherGroups.length===expectedNV.length&&weatherGroups.every(g=>roadClockCurrent(g.incidentsAt,15)&&Array.isArray(g.incidents));
- let segments=0,verified=0;
- const missingRoutes=routes.filter(route=>{
-  const matches=groups.filter(g=>g?.route===route),group=matches.length===1?matches[0]:null,rows=matches.flatMap(g=>list(g.segments));
-  const count=group&&!group.unavailable&&nvRoadCurrent?rows.filter(nvSegmentCurrent).length:0;
-  segments+=rows.length;verified+=count;
-  return !rows.length||rows.length!==count||!!group?.missingStretches?.length;
- });
- const nvText=coverage(segments,verified,'reported segments')+gaps(missingRoutes.map(route=>nvLabel(route)))+stamp(nv?.data,nv?.failed);
+ const nv=feeds.nevada,expectedNV=[...Object.keys(nvCorridors),'SR-88'];
+ const weatherGroups=nvInventoryGroups(nv?.data),nvRoadCurrent=roadReceiptCurrent(nv?.data,30,nv?.failed);
+ const nvTrafficCurrent=roadReceiptCurrent(nv?.data,15,nv?.failed)&&nv?.data?.coverage?.incidents?.unavailable===false&&weatherGroups.length===expectedNV.length&&weatherGroups.every(g=>roadClockCurrent(g.incidentsAt,15)&&Array.isArray(g.incidents));
+ const nvText=nvInventoryText(nv?.data,nv?.failed)+stamp(nv?.data,nv?.failed);
+ const nvApproach=weatherGroups.find(g=>g.route==='SR-88');
  const liftRowsCurrent=()=>typeof liftView==='undefined'?null:Object.entries(liftAreas).map(([id,name])=>{
   const r=displayLiftReport(id),check=r?.failedRefreshCheck||r?.operationCheck,stamp=(r?.lifts?.length?liftStamp(r):liftView.busy?'Checking lift reports…':'Current lift data unavailable')+(check&&check.state!=='report-read'?' · '+(check.state==='report-invalid'?'Source report could not be verified':check.state==='configuration-unavailable'?'Official feed configuration unavailable':check.transportFailure==='timeout'?'Source timed out':check.httpStatus?'Source returned HTTP '+check.httpStatus:'Source unavailable')+(check.checkedAt?' · checked '+dateTime(check.checkedAt):''):'');
   const legacy=state.resortFeeds?.find(f=>f.id===id),background=legacy?.liftRefreshCheck||legacy?.liftCheck;
@@ -2140,9 +2133,9 @@ function renderSourceFreshness(){
  const sourceGroup=(title,body)=>body?'<section class="source-report-group"><h3>'+esc(title)+'</h3><div class="source-report-grid">'+body+'</div></section>':'';
  panel.innerHTML=sourceGroup('California highway bulletins',(state.roads||[]).map(r=>row(bulletinSourceURL(r)||r.source||'https://roads.dot.ca.gov/?roadnumber='+r.id,info[r.id]?.label||r.id,r.fetchedAt?(bulletinMissing(r)?'Highway bulletin unavailable · other sources checked ':'Checked ')+dateTime(r.fetchedAt)+' · '+bulletinIssueLabel(r):'Current report unavailable')).join(''))+sourceGroup('Resort lift & terrain reports',(liftRowsCurrent()||resorts.map(r=>{const feed=state.resortFeeds?.find(f=>f.id===r.id);return row(r.url,r.name+' official lift report',feed?.lifts?'Source issued '+dateTime(feed.lifts.issuedAt)+' · Checked '+dateTime(feed.liftObservedAt)+(feed.liftStale||state.resortLoadState==='error'?' · stale':''):'Current lift data unavailable')})).join(''))+sourceGroup('Regional weather & camera feeds',row('https://forecast.weather.gov/MapClick.php?lat=38.9399&lon=-119.9772','NWS · South Lake Tahoe forecast',state.weather?.updated?'Forecast issued '+dateTime(state.weather.updated)+(currentWeatherPeriods(state.weather).length?' · forecast, not a live resort measurement':' · prior reference; current forecast unverified'):'Forecast issue time unavailable')+row('https://quickmap.dot.ca.gov/','Caltrans QuickMap cameras',state.cameraRetrievedAt?'Directory retrieved '+dateTime(state.cameraRetrievedAt)+' · check the image overlay for its own capture time':'Directory not yet retrieved; image age varies'))
   +sourceGroup('Nevada road & weather feeds',row('https://www.nvroads.com/roadconditions','Nevada 511 road reports',nvText+nvDeveloperSourceNote(nv?.data))
-  +row('https://www.nvroads.com/roadconditions','NV-88 · Kirkwood approach',(nv?.data?.approach88?nvCoverageText(nv.data.approach88,!nvRoadCurrent||allNVGroups.filter(g=>g.route==='SR-88').length!==1):'No current segment listing')+stamp(nv?.data,nv?.failed))
+  +row('https://www.nvroads.com/roadconditions','NV-88 · Kirkwood approach',(nvApproach?nvCoverageText(nvApproach,!nvRoadCurrent):'No current segment listing')+stamp(nv?.data,nv?.failed))
   +row('https://www.nvroads.com/list/events/traffic','Nevada traffic events',!nvTrafficCurrent?'Traffic list unverified':weatherGroups.flatMap(g=>nvActiveEvents(g,false)).length+' current listings · '+weatherGroups.reduce((n,g)=>n+nvIncidentCoverage(g,false).unverified,0)+' unverified listings'+(nv.data.coverage?.incidents?.inventoryRejected?' · '+nv.data.coverage.incidents.inventoryRejected+' unclassified rows · coverage incomplete':'')+' · check lane status before travel')
-  +row('https://www.nvroads.com/list/weatherstations','Nevada roadside weather',!nvRoadCurrent||nv?.data?.coverage?.weather?.unavailable!==false?'Weather feed unverified':coverage(allNVGroups.filter(g=>expectedNV.includes(g.route)).flatMap(g=>list(g.stations)).length,weatherGroups.reduce((n,g)=>n+(g.weatherCoverage?.unavailable===false?list(g.stations).filter(s=>nvWeatherCurrent(g,s)).length:0),0),'roadside stations')+gaps(expectedNV.filter(route=>!weatherGroups.some(g=>g.route===route&&g.weatherCoverage?.unavailable===false&&list(g.stations).length&&list(g.stations).every(s=>nvWeatherCurrent(g,s)))).map(route=>nvLabel(route)))))
+  +row('https://www.nvroads.com/list/weatherstations','Nevada roadside weather',!nvRoadCurrent||nv?.data?.coverage?.weather?.unavailable!==false?'Weather feed unverified':coverage(weatherGroups.flatMap(g=>list(g.stations)).length,weatherGroups.reduce((n,g)=>n+(g.weatherCoverage?.unavailable===false?list(g.stations).filter(s=>nvWeatherCurrent(g,s)).length:0),0),'roadside stations')+gaps(expectedNV.filter(route=>!weatherGroups.some(g=>g.route===route&&g.weatherCoverage?.unavailable===false&&list(g.stations).length&&list(g.stations).every(s=>nvWeatherCurrent(g,s)))).map(route=>nvLabel(route)))))
   +sourceGroup('California checkpoints, pavement & traffic',row('https://cwwp2.dot.ca.gov/chain-controls.html','Caltrans chain-control data',chainText)
   +row('https://cwwp2.dot.ca.gov/roadway-weather-information-systems.html','Caltrans pavement sensors',sensorText)
   +row('https://m.chp.ca.gov/','CHP traffic incidents',incidentText)
@@ -2270,6 +2263,46 @@ async function loadLatestSignal(force=false,explicit=false){if(document.hidden||
 // The background service retains its own verified road and hourly source evidence.
 const nvCorridors={'I-80':'California line to Reno','US-50':'Tahoe to Carson City','SR-431':'Mt. Rose Highway','SR-207':'Kingsbury Grade','SR-28':'US-50 to Crystal Bay','I-580':'Reno to Carson City · US-395'};
 const nvLabel=route=>route.replace(/^SR-/,'NV-');
+// Seven exact provider groups. SR-88 is a separate approach receipt,
+// not a seventh entry in the six-corridor watch list. Reject ambiguous
+// group identities; never count an earlier retained row in the latest list.
+function nvInventoryGroups(data,includeMissing=false){
+ const raw=Array.isArray(data?.groups)?data.groups.filter(Boolean):[],approach=data?.approach88;
+ const all=[...raw,...(approach?[approach]:[])];
+ return [...Object.keys(nvCorridors),'SR-88'].flatMap(route=>{
+  const matches=all.filter(g=>g.route===route),g=matches.length===1&&((route==='SR-88'&&matches[0]===approach&&!raw.includes(approach))||(route!=='SR-88'&&raw.includes(matches[0])&&matches[0]!==approach))?matches[0]:null;
+  if(!g)return includeMissing?[{route,segments:[],unavailable:true,inventoryMissing:true}]:[];
+  // Unique provider IDs, or exact named direction and segment when an
+  // older receipt has no ID. Duplicate rows are ambiguous, not coverage.
+  const rows=Array.isArray(g.segments)?g.segments.filter(Boolean):[],keys=rows.map(r=>r.id!=null&&String(r.id).trim()?'id:'+r.id:r.segment&&r.direction?'named:'+JSON.stringify([r.segment,r.direction]):null);
+  const ambiguous=keys.some(k=>k&&keys.indexOf(k)!==keys.lastIndexOf(k));
+  return [{...g,segments:ambiguous?[]:rows,...(ambiguous?{unavailable:true,inventoryAmbiguous:true}:{})}];
+ });
+}
+function nvInventorySummary(data,failed=false){
+ const groups=nvInventoryGroups(data,true),receiptCurrent=roadReceiptCurrent(data,30,failed);
+ let listedGroups=0,listed=0,verified=0,retained=0;
+ const missingRoutes=[];
+ for(const g of groups){
+  const latest=g.segments.filter(r=>!r.missingFromLatest),old=g.segments.length-latest.length;
+  const current=receiptCurrent&&!g.unavailable?latest.filter(nvSegmentCurrent).length:0;
+  // If a source group is unavailable, any cached rows remain historical,
+  // even if an old payload was not marked missingFromLatest.
+  if(g.unavailable){retained+=g.segments.length;}else{
+   if(latest.length)listedGroups++;
+   listed+=latest.length;verified+=current;retained+=old;
+  }
+  if(!receiptCurrent||g.unavailable||!latest.length||current!==latest.length||g.missingStretches?.length)missingRoutes.push(g.route);
+ }
+ return {groups,receiptCurrent,listedGroups,listed,verified,retained,missingRoutes};
+}
+function nvInventoryText(data,failed=false){
+ const s=nvInventorySummary(data,failed),listLabel=s.receiptCurrent?'with segment listings':'with last-known segment listings';
+ return s.listedGroups+'/7 groups '+listLabel+' · '+(s.listed?s.verified+'/'+s.listed+' latest-listed segment records recently updated':'No latest-listed segment records')+
+  (s.retained?' · '+s.retained+' earlier records retained separately':'')+
+  (s.missingRoutes.length?' · Current conditions incomplete or unverified: '+s.missingRoutes.map(nvLabel).join(', '):' · Listed locations only; full-road clearance not established');
+}
+
 const nvDisplay=route=>route.startsWith('SR-')?nvLabel(route):route+' · NV';
 const extraRoadNames={'return:80':'I-80 · Valley to Vallejo (CHP)','return:50':'US-50 · Valley to Sacramento (CHP)',...Object.fromEntries(Object.keys(nvCorridors).map(route=>['nv:'+route,nvDisplay(route)]))};
 const validNV=route=>Object.hasOwn(nvCorridors,route);
@@ -2668,7 +2701,7 @@ function openNevadaRoad(route){
 }
 function renderRoadScope(){
  const panel=tsq('#roadScopeGrid');if(!panel)return;
- const nv=supplementalState.nevada||{},groups=nv.data?.groups||[];
+ const nv=supplementalState.nevada||{},groups=nvInventoryGroups(nv.data,true);
  const chip=(key,title,subtitle,tone,attrs,partial=false)=>'<button type="button" class="scope-chip '+tone+(partial?' partial-coverage':'')+'" '+attrs+'><b>'+esc(key)+'</b><span>'+esc(title)+'</span><small>'+esc(subtitle)+'</small><small class="scope-open">Full directional report</small></button>';
  // A verified present restriction can coexist with an unresolved earlier hold.
  // Its visual priority must survive, without making the route itself verified.
@@ -2678,7 +2711,7 @@ function renderRoadScope(){
  const california=ca.map(r=>chip(info[r.id].label+' · CA',roadStatusLabel(r),freshness(r.fetchedAt),restrictionTone(r),'data-road="'+r.id+'"',!!(r.controlGap||r.unverified||r.bulletinMissing))).join('');
  const failed=!stormTripConnectionReady()||nv.failed||!mapFresh(nv.data?.retrievedAt,30);
  const nevada=[...Object.keys(nvCorridors),'SR-88'].map(route=>{
-  const g=route==='SR-88'?nv.data?.approach88:groups.find(g=>g.route===route),h=nvForegroundHeadline(g,failed);
+  const g=groups.find(g=>g.route===route),h=nvForegroundHeadline(g,failed);
   if(state.roadFilter==='saved'&&!nvWatches.has(route)||state.roadFilter==='restrictions'&&!h.attention&&!(failed&&/Earlier (?:closure|chain requirement|advisory)/.test(nvBrief(g,failed))))return null;
   const summary=!nv.data&&!nv.failed?{headline:'Checking…',facts:[],priority:6}:nvScopeSummary(g,failed);
   const subtitle=(route==='SR-88'?'Kirkwood approach · CA border to US-395 (additional)':nvCorridors[route])+(nv.data?.retrievedAt?' · checked '+dateTime(nv.data.retrievedAt):'');
@@ -3015,6 +3048,30 @@ function madisPavementMarkup(data,failed=false){
  return '<details id="pavementMadisReadings"><summary>NOAA pavement temperatures · '+(failed?'refresh failed or check pending; previous observations only':!roadReceiptCurrent(data,30)?'current check unverified; previous observations only':d.unavailable?'source unavailable'+(alternatePavementStatus(d)?' · '+esc(alternatePavementStatus(d)):''):!pavementAlternateReceiptCurrent(data,d,failed)?'source receipt unverified':count+' quality-checked, '+rows.length+' stations returned')+'</summary><p>NOAA redistributes the same Caltrans instruments with meteorological quality checks. These temperatures are separate from verified pavement conditions. Known instrument faults stay withheld until a newer valid Caltrans report; expired and failed observations are withheld. Temperature alone does not confirm ice or traction.</p>'+
  rows.map(r=>'<p data-refresh-anchor="station-'+esc(r.key||r.id||r.name)+'"><strong>'+esc(r.name)+'</strong> · '+esc(dateTime(r.observedAt))+' · '+esc(usable(r)?r.probes.map(p=>'Probe '+p.sensor+': '+p.surfaceF+'°F').join(' / ')+' · Hardware status unconfirmed':'Withheld · '+(failed||!roadReceiptCurrent(data,30)?'current check unverified':pavementAlternateCurrent(data,d,r,failed)?r.reason:'receipt or observation unverified'))+(r.hardwareFaultAt?' · Last Caltrans fault '+esc(dateTime(r.hardwareFaultAt)):'')+'</p>').join('')+'<a class="textlink" href="https://madis-data.ncep.noaa.gov/public/sfcdump.shtml" target="_blank" rel="noopener">NOAA MADIS source</a> · <a class="textlink" href="https://madis.ncep.noaa.gov/sfc_mesonet_variable_list.shtml" target="_blank" rel="noopener">Temperature definitions</a></details>';
 }
+function pavementGapSummary(data,blocked=false){
+ if(!roadReceiptCurrent(data,30,blocked)||data?.pauseStorage?.direct==='unverified')return null;
+ const counts={};
+ for(const r of Array.isArray(data?.points)?data.points.filter(Boolean):[]){
+  if(pavementSurfaceCurrent(data,r,blocked))continue;
+  const time=Date.parse(r.observedAt),now=Date.now();
+  const reason=r.reason||'';
+  const label=r.serviceState?'station service unverified':
+   ['station missing from latest lists','expected station not listed','station missing'].includes(reason)?'station not listed':
+   reason==='direct source unavailable'?'direct source unavailable':
+   time>now||time>Date.parse(data.retrievedAt)?'timestamp unverified':
+   Number.isFinite(time)&&now-time>1800000?'expired observation':
+   reason==='superseded observation'?'older observation returned':
+   reason==='source disagreement'||r.hardwareState?.reason==='source disagreement'?'disputed reading':
+   reason==='sensor error'||r.hardwareFault||r.hardwareState?.status==='fault'?'sensor fault or unresolved earlier fault':
+   r.hardwareContinuityUnknown?'hardware history unverified':'other unavailable reading';
+  counts[label]=(counts[label]||0)+1;
+ }
+ return counts;
+}
+function pavementGapText(data,blocked=false){
+ const counts=pavementGapSummary(data,blocked);
+ return counts?Object.entries(counts).map(([label,n])=>n+' '+label).join(' · '):'';
+}
 function renderPavementEvidence(){
  const el=tsq('#pavementEvidence');if(!el)return;
  const data=geoMap.pavement,rows=Array.isArray(data?.points)?data.points.filter(Boolean):[],failed=geoMap.pavementFailed,blocked=pavementPresentationBlocked(),connected=stormTripConnectionReady(),recent=r=>pavementObservationCurrent(data,r,blocked);
@@ -3036,20 +3093,21 @@ function renderPavementEvidence(){
   return '<article class="pavement-station '+(usable?'pavement-current':'pavement-unverified')+'" data-refresh-anchor="station-'+esc(r.key||r.id||r.name)+'"><h4>'+esc(r.name)+'</h4><p>'+esc([r.direction?'Reported direction: '+r.direction:'Direction not separately reported',condition].join(' · '))+'</p>'+(roadside?'<small>Roadside weather · '+esc(roadside)+'</small>':'')+'<small>Observation '+esc(r.observedAt?dateTime(r.observedAt):'time not reported')+'</small>'+(r.hardwareState?.status==='fault'?'<small>'+esc('Last known Caltrans hardware fault or disagreement · '+dateTime(r.hardwareState.observedAt)+' · no newer verified recovery')+'</small>':'')+conflict+(r.previous?'<small>'+esc('Last saved measurement · historical only · '+text(r.previous)+' · '+dateTime(r.previous.observedAt))+'</small>':'')+'</article>';
  };
  const coverage=rows.length?'<div class="pavement-coverage"><div><strong>'+valid.length+' / '+rows.length+'</strong><span>Stations with current usable pavement readings</span></div><div class="pavement-unknown"><strong>'+unknown.length+' / '+rows.length+'</strong><span>Stations with unknown surface conditions</span></div></div><p>'+valid.length+' of '+rows.length+' known or listed stations report usable pavement conditions. Coverage includes a baseline Sierra station inventory; missing stations have unknown surface conditions. Air temperature alone cannot confirm ice. Each surface observation applies only to the reported sensor location and direction; it does not establish conditions in the opposite direction or across an entire pass.</p>':'<p>'+(!data&&geoMap.pavementPending?'Waiting for station observations.':'No verified pavement observations available.')+'</p>';
+ const gapText=pavementGapText(data,blocked),gapSummary=gapText?'<p class="more">Why surface readings are unavailable: '+esc(gapText)+'.</p>':'';
  const current=valid.length?'<h3>Current readings at reported locations</h3><div class="pavement-station-grid">'+valid.map(row).join('')+'</div>':'';
  const unverified=rows.length?'<details id="pavementSurfaceReadings"><summary>Surface and roadside readings · '+unknown.length+' stations with unverified surface conditions</summary>'+(unknown.length?'<div class="pavement-station-grid">'+unknown.map(row).join('')+'</div>':'<p>All listed stations supplied usable readings for this check. Coverage remains location-specific.</p>')+'</details>':'';
  const metadata=listing?'<details id="pavementInventoryDetails"><summary>Station inventory and source coverage</summary>'+listing+'</details>':'';
- wxSet('pavementEvidence','<h2>Caltrans pavement sensors</h2>'+receipt+accessNotice+coverage+current+earlier+unverified+metadata+
+ wxSet('pavementEvidence','<h2>Caltrans pavement sensors</h2>'+receipt+accessNotice+coverage+gapSummary+current+earlier+unverified+metadata+
  (data?.hardwareHistoryAvailable===false?'<p class="more">Hardware history unavailable; alternate measurements without current direct hardware evidence are withheld.</p>':'')+madisPavementMarkup(data,blocked)+mirrorMarkup(data,blocked)+pavementArchive(data));
 }
 
 function renderNevadaGroups(data,root,failed=false){
  const disconnected=!stormTripConnectionReady(),stale=disconnected||failed||!roadClockCurrent(data?.retrievedAt,30);
  const notice=disconnected?'<p class="notice">Last known Nevada 511 reports · Current conditions are unverified while offline or reconnecting.</p>':failed?'<p class="notice">Refresh failed. The following reports are older. Current conditions are unknown.</p>':stale?'<p class="notice">The Nevada 511 list was not recently verified. Current conditions are unknown.</p>':'';
- const shown=[...(data?.groups||[]).filter(g=>validNV(g.route)),data?.approach88||{route:'SR-88',segments:[],unavailable:true}].filter(g=>state.roadFilter==='all'||(state.roadFilter==='saved'?nvWatches.has(g.route):nvForegroundHeadline(g,stale).attention||stale&&/Earlier (?:closure|chain requirement|advisory)/.test(nvBrief(g,stale))));
+ const shown=nvInventoryGroups(data,true).filter(g=>state.roadFilter==='all'||(state.roadFilter==='saved'?nvWatches.has(g.route):nvForegroundHeadline(g,stale).attention||stale&&/Earlier (?:closure|chain requirement|advisory)/.test(nvBrief(g,stale))));
  const listed=shown.flatMap(g=>nvListedHeadline(g,stale)?.rows||[]);
  const note=listed.length?'<p class="notice"><strong>Nevada 511 still lists notices on '+listed.length+' segments.</strong> These notices were last updated more than 30 minutes ago. Check the posted signs and <a class="textlink" href="https://www.nvroads.com/roadconditions" target="_blank" rel="noopener">Nevada 511</a> before driving.</p>':'';
- replaceLiveMarkup(root,notice+note+nvEmergencyMapMarkup(shown.map(g=>g.route))+(shown.map(g=>{
+ replaceLiveMarkup(root,notice+'<p class="more">'+esc(nvInventoryText(data,failed))+'</p>'+note+nvEmergencyMapMarkup(shown.map(g=>g.route))+(shown.map(g=>{
   const watched=nvWatches.has(g.route),unavailable=stale||g.unavailable;
   const rows=g.segments||[],latest=rows.filter(r=>!r.missingFromLatest),retained=rows.filter(r=>r.missingFromLatest);
   // LastUpdated is the source's most recent change, not proof of continuous observation.
@@ -8065,8 +8123,8 @@ function renderLocalFocus(){
  const parsedCameras=(state.cameraLoadState==='ready'?state.cameras:[]).filter(c=>c.location?.latitude!=null&&c.location?.longitude!=null&&cameraSourceURL(c)).map(c=>({c,lat:Number(c.location.latitude),lon:Number(c.location.longitude)}));
  const cameras=inside?focusNearest(parsedCameras,focus,35,3):[];
  const cameraHTML=cameras.length?'<small>Camera directory checked '+esc(dateTime(state.cameraRetrievedAt))+' · Image capture time unverified; check the source overlay.</small><div class="local-focus-cameras">'+cameras.map(({c,distance})=>'<a href="'+esc(cameraSourceURL(c))+'" target="_blank" rel="noopener"><img loading="lazy" src="'+esc(cameraFrameURL(c))+'" alt="'+esc(c.location.locationName||'Road camera')+'"><span>'+esc(c.location.locationName||'Road camera')+' · '+esc(focusMiles(distance))+(String(c.inService)==='false'?' · marked offline':'')+'</span></a>').join('')+'</div>':'<p>Nearby camera images not available'+(!inside?' outside the map area':'')+'.</p>';
- const nv=supplementalState.nevada,nvUnavailable=!connected||!nv?.data||nv.failed||!mapFresh(nv.data.retrievedAt,30),nearNV=inside&&focus.lon>-120.02,possibleNV=focus.lat>=39.23?['I-80','SR-431','SR-28']:['US-50','SR-207','SR-28'];
- const nvHtml=nearNV?'<div class="local-focus-list"><h4>Nevada access · named segments, not distance-ranked</h4>'+(nvUnavailable&&nv?.data?'<p>Last known Nevada 511 listings · Current conditions unverified.</p>':'')+(!nv?.data?'<p>Current Nevada 511 report unavailable.</p>':(nv.data.groups||[]).filter(g=>possibleNV.includes(g.route)).map(g=>'<details><summary>'+esc(g.route)+' · '+(g.unavailable?'Report unavailable':(nvUnavailable?'Last listed · ':'')+g.segments.filter(r=>!r.missingFromLatest).length+' listed segments'+(g.segments.some(r=>r.missingFromLatest)?' · '+g.segments.filter(r=>r.missingFromLatest).length+' earlier reports unverified':''))+'</summary>'+g.segments.map(r=>'<p>'+esc([r.direction,r.segment].filter(Boolean).join(' · '))+' · '+esc(nvRowText(r,nvUnavailable))+'<small>'+esc(nvRowTime(r))+'</small></p>').join('')+'</details>').join(''))+'<a class="textlink" href="https://www.nvroads.com/roadconditions" target="_blank" rel="noopener">Official Nevada 511</a></div>':'';
+ const nv=supplementalState.nevada,nvUnavailable=!connected||!nv?.data||nv.failed||!mapFresh(nv.data.retrievedAt,30),nearNV=inside&&focus.lon>-120.02,possibleNV=focus.lat>=39.23?['I-80','SR-431','SR-28','I-580']:['US-50','SR-207','SR-28','SR-88','I-580'];
+ const nvHtml=nearNV?'<div class="local-focus-list"><h4>Nevada access · named segments, not distance-ranked</h4>'+(nvUnavailable&&nv?.data?'<p>Last known Nevada 511 listings · Current conditions unverified.</p>':'')+(!nv?.data?'<p>Current Nevada 511 report unavailable.</p>':nvInventoryGroups(nv.data,true).filter(g=>possibleNV.includes(g.route)).map(g=>'<details><summary>'+esc(g.route)+' · '+(g.unavailable?'Report unavailable':(nvUnavailable?'Last listed · ':'')+g.segments.filter(r=>!r.missingFromLatest).length+' listed segments'+(g.segments.some(r=>r.missingFromLatest)?' · '+g.segments.filter(r=>r.missingFromLatest).length+' earlier reports unverified':''))+'</summary>'+g.segments.map(r=>'<p>'+esc([r.direction,r.segment].filter(Boolean).join(' · '))+' · '+esc(nvRowText(r,nvUnavailable))+'<small>'+esc(nvRowTime(r))+'</small></p>').join('')+'</details>').join(''))+'<a class="textlink" href="https://www.nvroads.com/roadconditions" target="_blank" rel="noopener">Official Nevada 511</a></div>':'';
  const mountainPanel='<section><h3 class="local-focus-body-title">Three closest tracked resorts</h3>'+weatherHTML+(window?'<small>'+esc(days+'d forecast: '+mapWindow(window))+' · new snow, not depth</small>':'')+'<div class="local-focus-grid">'+resortHTML+'</div></section>';
  const roadsPanel='<section class="local-focus-list"><h4>Nearby road observations · within 35 mi</h4>'+roadsHTML+'<a class="textlink" href="/#roads" data-go="roads">All Tahoe highway reports</a> · <a class="textlink" href="https://quickmap.dot.ca.gov/" target="_blank" rel="noopener">Caltrans QuickMap</a></section>'+nvHtml;
  const localRoadDetails=tsq('#localRoadDetails');localRoadDetails.hidden=!inside;localRoadDetails.innerHTML=inside?'<h2>Near your selected location</h2>'+roadsPanel:'';
@@ -8326,8 +8384,8 @@ function layoutGeoSnow(points,roads,box,scale=1){
  return placed;
 }
 function nvTrafficMapSummary(nv){
- const groups=[...(nv?.data?.groups||[]),nv?.data?.approach88].filter(Boolean);
- if(!groups.length||!roadReceiptCurrent(nv.data,15,nv.failed)||nv.data.coverage?.incidents?.unavailable||groups.some(g=>!roadClockCurrent(g.incidentsAt,15)||!Array.isArray(g.incidents)))return 'Traffic list unavailable or stale';
+ const groups=nvInventoryGroups(nv?.data);
+ if(groups.length!==7||!roadReceiptCurrent(nv.data,15,nv.failed)||nv.data.coverage?.incidents?.unavailable||groups.some(g=>!roadClockCurrent(g.incidentsAt,15)||!Array.isArray(g.incidents)))return 'Traffic list unavailable or stale';
  const events=groups.flatMap(g=>nvActiveEvents(g,false));
  const unverified=groups.reduce((n,g)=>n+nvIncidentCoverage(g,false).unverified,0);
  const plans=groups.flatMap(g=>nvPlannedEvents(g,false)).length;
@@ -8395,7 +8453,7 @@ function renderGeoMap(){if(!geoSupported)return;
  tsqa('[data-snow-days]').forEach(b=>b.setAttribute('aria-pressed',String(!geoMap.pastDays&&Number(b.dataset.snowDays)===geoMap.snowDays)));
  tsqa('[data-past-days]').forEach(b=>b.setAttribute('aria-pressed',String(Number(b.dataset.pastDays)===geoMap.pastDays)));
  const district=geoMap.pavement?.districts?.filter(d=>d.unavailable).map(d=>d.district)||[];tsq('#geoMapUnavailable').textContent=geoMap.pavementFailed?'Latest pavement check failed. Current surface conditions are unknown.':district.length?'Road sensor feed unavailable for district '+district.join(', ')+'. No conditions inferred.':'';
- const nv=supplementalState.nevada,nvUnavailable=!stormTripConnectionReady()||!nv?.data||nv.failed||!mapFresh(nv.data.retrievedAt,30);wxSet('mapNevadaConditions',(!stormTripConnectionReady()?'<p class="notice">Last known Nevada 511 segments · Current status unverified.</p>':nv?.failed?'<p>Refresh failed · older reports only</p>':'')+((nv?.data?.groups||[]).map(g=>'<details class="category-report" id="mapNevada-'+g.route+'"><summary><strong>'+esc(g.route)+'</strong> · '+esc(nvDisplayLabel(g,nvUnavailable))+'</summary>'+nvEvidenceMarkup(g,nvUnavailable)+(g.unavailable?'<p>Report unavailable</p>':nevadaSilent(g)?'<p>No current report · conditions unknown</p>':g.segments.map(r=>'<p>'+esc([r.direction,r.segment].filter(Boolean).join(' · '))+' · <strong>'+esc(nvRowText(r,nvUnavailable))+'</strong> · '+esc(nvRowTime(r))+'</p>').join(''))+'</details>').join('')||'<p>Waiting for Nevada 511 reports.</p>'));
+ const nv=supplementalState.nevada,nvUnavailable=!stormTripConnectionReady()||!nv?.data||nv.failed||!mapFresh(nv.data.retrievedAt,30);wxSet('mapNevadaConditions',(!stormTripConnectionReady()?'<p class="notice">Last known Nevada 511 segments · Current status unverified.</p>':nv?.failed?'<p>Refresh failed · older reports only</p>':'')+(nv?.data?'<p class="more">'+esc(nvInventoryText(nv.data,nv.failed))+'</p>':'')+((nv?.data?nvInventoryGroups(nv.data,true):[]).map(g=>'<details class="category-report" id="mapNevada-'+g.route+'"><summary><strong>'+esc(g.route)+'</strong> · '+esc(nvDisplayLabel(g,nvUnavailable))+'</summary>'+nvEvidenceMarkup(g,nvUnavailable)+(g.unavailable?'<p>Report unavailable</p>':nevadaSilent(g)?'<p>No current report · conditions unknown</p>':g.segments.map(r=>'<p>'+esc([r.direction,r.segment].filter(Boolean).join(' · '))+' · <strong>'+esc(nvRowText(r,nvUnavailable))+'</strong> · '+esc(nvRowTime(r))+'</p>').join(''))+'</details>').join('')||'<p>Waiting for Nevada 511 reports.</p>'));
  renderLocalFocus();
 }
 async function loadMapSnowfall(force=false){if(geoMap.forecastPending)return geoMap.forecastPending;
@@ -10834,6 +10892,8 @@ function corridorWeatherMarkup(now){
    (p.archiveConstraint?'<small>Newer or disputed forecast issue. Affected values unverified.</small>':'')+
    (alertGap?'<small>Alert coverage incomplete. Verify with NWS.</small>':'')+
    '<small style="display:block">'+(h?esc(p.elevationFt.toLocaleString('en-US')+' ft grid · Issued '+dateTime(p.issuedAt))+' · ':'')+wxLink(p.source,'NWS forecast')+'</small>'+
+   (p.roadElevationSourceKind==='posted-pass-reference'?'<small style="display:block">Posted highway elevation: '+esc(p.roadElevationFt.toLocaleString('en-US'))+' ft · '+wxLink(p.elevationSource,'Posted sign')+' · '+wxLink(p.terrainSource,'USGS terrain')+' · '+esc('Terrain at forecast reference ~'+Math.round(p.terrainCenterFt).toLocaleString('en-US')+' ft (not pavement); 100 ft extra conservative screening margin.')+'</small>':'')+
+   (p.roadElevationSourceKind==='posted-pass-reference'&&stormReferenceMargin(p)!==null&&Number.isFinite(p.gridElevationDifferenceFt)&&Math.abs(p.gridElevationDifferenceFt)+stormReferenceMargin(p)>300?'<p class="notice">Forecast grid and posted reference differ too much for pass timing; current road conditions unverified.</p>':'')+
    (gridFresh?'<small style="display:block">'+esc('Gust / snow level grid issued '+dateTime(p.gridIssuedAt))+gridLink+'</small>':'')+corridorGridReadNote(p)+returnWeatherReceipt(data.background?.find(r=>r.id===p.name))+'</article>';
  }).join(''):'<p>'+esc(corridorPlan.busy[group]?'Checking NWS…':'Current corridor forecast unavailable. Refresh to check.')+'</p>';
  return '<label>Corridor<select id="corridorGroup" style="display:block;width:100%;min-height:44px;font-size:16px">'+Object.entries(corridorLabels).map(([key,label])=>'<option value="'+key+'"'+(key===group?' selected':'')+'>'+esc(label)+'</option>').join('')+'</select></label><label>Forecast hour<select id="corridorHour" style="display:block;width:100%;min-height:44px;font-size:16px">'+(expired?'<option value="" selected disabled>Previous hour ended · select again</option>':'')+Array.from({length:72},(_,i)=>floor+i*3600000).map(t=>'<option value="'+t+'"'+(t===selected?' selected':'')+'>'+esc(stamp(t))+'</option>').join('')+'</select></label>'+
@@ -11224,6 +11284,18 @@ function stormInitEndpoints(){
 const stormPhaseLabel={lower:'Lower precip',rain:'Rain',mixed:'Rain / possible snow',snow:'Snow / ice',wet:'Precip type unclear',unknown:'Unknown'};
 const stormPhaseRank={lower:0,rain:1,wet:2,mixed:3,snow:4,unknown:5};
 function stormFreshIssue(value,now){const t=Date.parse(value);return Number.isFinite(t)&&t<=now+5*stormMinute&&now-t<=12*60*stormMinute}
+// Additional margin is a conservative screen for a posted highway
+// reference corroborated by terrain, not a claimed measurement accuracy.
+// Never allow an unsupported reference type or malformed margin to relax it.
+function stormReferenceMargin(point){
+ if(point?.roadElevationSourceKind==null)return point?.roadElevationMarginFt==null?0:null;
+ if(point.roadElevationSourceKind!=='posted-pass-reference'||point.roadElevationMarginFt!==100||
+    !Number.isFinite(point.roadElevationFt)||!point.elevationSource||!point.terrainSource||!point.terrainProductETag||
+    ![point.terrainCenterFt,point.terrainMinFt,point.terrainMaxFt].every(Number.isFinite)||
+    point.terrainMinFt>point.terrainCenterFt||point.terrainCenterFt>point.terrainMaxFt||
+    Math.max(Math.abs(point.terrainMinFt-point.roadElevationFt),Math.abs(point.terrainMaxFt-point.roadElevationFt))>100)return null;
+ return 100;
+}
 function stormRoutePoint(point,at,now){
  const unknown={state:'unknown',phase:'unknown',reason:'Hourly forecast unavailable, disputed or stale',warnings:[],alertsKnown:false,hazards:[]};
  if(!point)return unknown;
@@ -11243,8 +11315,9 @@ function stormRoutePoint(point,at,now){
  const h={...hour,gustMph:gridKnown?hour.gustMph:null,snowLevelFt:gridKnown?hour.snowLevelFt:null,precipAmountIn:gridKnown?hour.precipAmountIn:null};
  const words=h.forecast,hasSnow=/snow|sleet|ice pellets|freez|ice|blizzard|wintry/i.test(words),hasRain=/rain|drizzle/i.test(words)||(!hasSnow&&/shower/i.test(words)),wet=hasRain||hasSnow||h.precipChance>30||/precipitation|thunder/i.test(words);
  const elevation=point.roadElevationFt??point.elevationFt;
- const nearSnowLevel=Number.isFinite(h.snowLevelFt)&&Number.isFinite(elevation)&&h.snowLevelFt<=elevation+300;
- const passMismatch=point.roadElevationFt!=null&&(!Number.isFinite(point.gridElevationDifferenceFt)||Math.abs(point.gridElevationDifferenceFt)>300);
+ const margin=stormReferenceMargin(point);
+ const nearSnowLevel=Number.isFinite(h.snowLevelFt)&&Number.isFinite(elevation)&&h.snowLevelFt<=elevation+300+(margin??100);
+ const passMismatch=(point.roadElevationFt!=null||point.roadElevationSourceKind!=null)&&(margin===null||!Number.isFinite(point.gridElevationDifferenceFt)||Math.abs(point.gridElevationDifferenceFt)+margin>300);
  const phase=hasSnow?(hasRain?'mixed':'snow'):wet&&(h.temperatureF<=34||nearSnowLevel)?'mixed':hasRain?'rain':wet?'wet':'lower';
  const hazards=[...(h.temperatureF<=34?['Cold / freezing potential']:[]),...(Number.isFinite(h.gustMph)&&h.gustMph>=35?['Strong gusts']:[]),...(/thunder|fog|blizzard|flood/i.test(words)?['Weather hazard']:[]),...(['snow','mixed'].includes(phase)?['Wintry precipitation potential']:[]),...(passMismatch?['Pass elevation mismatch']:[])];
  const state=warnings.length||hazards.length?'hazard':!base.alertsKnown||!gridKnown||!Number.isFinite(h.gustMph)?'unknown':phase==='lower'?'lower':'wet';
@@ -11262,7 +11335,9 @@ function stormPhaseCrossing(rows,passName){
 }
 function stormPassTiming(point,pass,now){
  if(!point||!pass||pass.phase==='unknown'||!Number.isFinite(point.roadElevationFt)||!Number.isFinite(point.gridElevationDifferenceFt))return {kind:'unknown',reason:'Pass grid or elevation not verified'};
- if(Math.abs(point.gridElevationDifferenceFt)>300)return {kind:'unknown',reason:'Forecast grid is '+Math.abs(point.gridElevationDifferenceFt)+' ft '+(point.gridElevationDifferenceFt>0?'above':'below')+' the highway reference; exceeds 300 ft limit'};
+ const margin=stormReferenceMargin(point);
+ if(margin===null)return {kind:'unknown',reason:'Pass elevation reference or screening margin unverified'};
+ if(Math.abs(point.gridElevationDifferenceFt)+margin>300)return {kind:'unknown',reason:'Forecast grid is '+Math.abs(point.gridElevationDifferenceFt)+' ft '+(point.gridElevationDifferenceFt>0?'above':'below')+' the highway reference; '+(margin?'with '+margin+' ft posted-reference margin, ':'')+'exceeds 300 ft limit'};
  // Compare the whole ETA buffer with modeled wintry intervals. A storm
  // already active at the check has no verified onset in the available future
  // hours. A completed modeled wintry spell is not a current overlapping one.

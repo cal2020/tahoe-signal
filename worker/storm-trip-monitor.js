@@ -100,6 +100,18 @@ function stormWatchRoute(key,direction){
 const stormPhaseLabel={lower:'Lower precip',rain:'Rain',mixed:'Rain / possible snow',snow:'Snow / ice',wet:'Precip type unclear',unknown:'Unknown'};
 const stormPhaseRank={lower:0,rain:1,wet:2,mixed:3,snow:4,unknown:5};
 function stormFreshIssue(value,now){const t=Date.parse(value);return Number.isFinite(t)&&t<=now+5*stormMinute&&now-t<=12*60*stormMinute}
+// Additional margin is a conservative screen for a posted highway
+// reference corroborated by terrain, not a claimed measurement accuracy.
+// Never allow an unsupported reference type or malformed margin to relax it.
+function stormReferenceMargin(point){
+ if(point?.roadElevationSourceKind==null)return point?.roadElevationMarginFt==null?0:null;
+ if(point.roadElevationSourceKind!=='posted-pass-reference'||point.roadElevationMarginFt!==100||
+    !Number.isFinite(point.roadElevationFt)||!point.elevationSource||!point.terrainSource||!point.terrainProductETag||
+    ![point.terrainCenterFt,point.terrainMinFt,point.terrainMaxFt].every(Number.isFinite)||
+    point.terrainMinFt>point.terrainCenterFt||point.terrainCenterFt>point.terrainMaxFt||
+    Math.max(Math.abs(point.terrainMinFt-point.roadElevationFt),Math.abs(point.terrainMaxFt-point.roadElevationFt))>100)return null;
+ return 100;
+}
 function stormRoutePoint(point,at,now){
  const unknown={state:'unknown',phase:'unknown',reason:'Hourly forecast unavailable, disputed or stale',warnings:[],alertsKnown:false,hazards:[]};
  if(!point)return unknown;
@@ -119,8 +131,9 @@ function stormRoutePoint(point,at,now){
  const h={...hour,gustMph:gridKnown?hour.gustMph:null,snowLevelFt:gridKnown?hour.snowLevelFt:null,precipAmountIn:gridKnown?hour.precipAmountIn:null};
  const words=h.forecast,hasSnow=/snow|sleet|ice pellets|freez|ice|blizzard|wintry/i.test(words),hasRain=/rain|drizzle/i.test(words)||(!hasSnow&&/shower/i.test(words)),wet=hasRain||hasSnow||h.precipChance>30||/precipitation|thunder/i.test(words);
  const elevation=point.roadElevationFt??point.elevationFt;
- const nearSnowLevel=Number.isFinite(h.snowLevelFt)&&Number.isFinite(elevation)&&h.snowLevelFt<=elevation+300;
- const passMismatch=point.roadElevationFt!=null&&(!Number.isFinite(point.gridElevationDifferenceFt)||Math.abs(point.gridElevationDifferenceFt)>300);
+ const margin=stormReferenceMargin(point);
+ const nearSnowLevel=Number.isFinite(h.snowLevelFt)&&Number.isFinite(elevation)&&h.snowLevelFt<=elevation+300+(margin??100);
+ const passMismatch=(point.roadElevationFt!=null||point.roadElevationSourceKind!=null)&&(margin===null||!Number.isFinite(point.gridElevationDifferenceFt)||Math.abs(point.gridElevationDifferenceFt)+margin>300);
  const phase=hasSnow?(hasRain?'mixed':'snow'):wet&&(h.temperatureF<=34||nearSnowLevel)?'mixed':hasRain?'rain':wet?'wet':'lower';
  const hazards=[...(h.temperatureF<=34?['Cold / freezing potential']:[]),...(Number.isFinite(h.gustMph)&&h.gustMph>=35?['Strong gusts']:[]),...(/thunder|fog|blizzard|flood/i.test(words)?['Weather hazard']:[]),...(['snow','mixed'].includes(phase)?['Wintry precipitation potential']:[]),...(passMismatch?['Pass elevation mismatch']:[])];
  const state=warnings.length||hazards.length?'hazard':!base.alertsKnown||!gridKnown||!Number.isFinite(h.gustMph)?'unknown':phase==='lower'?'lower':'wet';
@@ -138,7 +151,9 @@ function stormPhaseCrossing(rows,passName){
 }
 function stormPassTiming(point,pass,now){
  if(!point||!pass||pass.phase==='unknown'||!Number.isFinite(point.roadElevationFt)||!Number.isFinite(point.gridElevationDifferenceFt))return {kind:'unknown',reason:'Pass grid or elevation not verified'};
- if(Math.abs(point.gridElevationDifferenceFt)>300)return {kind:'unknown',reason:'Forecast grid is '+Math.abs(point.gridElevationDifferenceFt)+' ft '+(point.gridElevationDifferenceFt>0?'above':'below')+' the highway reference; exceeds 300 ft limit'};
+ const margin=stormReferenceMargin(point);
+ if(margin===null)return {kind:'unknown',reason:'Pass elevation reference or screening margin unverified'};
+ if(Math.abs(point.gridElevationDifferenceFt)+margin>300)return {kind:'unknown',reason:'Forecast grid is '+Math.abs(point.gridElevationDifferenceFt)+' ft '+(point.gridElevationDifferenceFt>0?'above':'below')+' the highway reference; '+(margin?'with '+margin+' ft posted-reference margin, ':'')+'exceeds 300 ft limit'};
  // Compare the whole ETA buffer with modeled wintry intervals. A storm
  // already active at the check has no verified onset in the available future
  // hours. A completed modeled wintry spell is not a current overlapping one.
