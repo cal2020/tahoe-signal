@@ -1048,3 +1048,45 @@ test('archived hourly snow details show exact published windows, missing cutoffs
  assert.match(block(show(invalid),'12h'),/Disputed.*amount unverified/);
  assert.doesNotMatch(show({...report,measurementArchive:'unverified'}),/2″|Measured window/);
 });
+
+test('all forecast elevation endpoints honor a fresh read end to end without adding source requests',async()=>{
+ const worker=(await import('../dist/server/index.js')).default,originalFetch=globalThis.fetch,originalClock=Date.now,originalCaches=Object.getOwnPropertyDescriptor(globalThis,'caches');
+ const endpoint={base:'storm-base',mid:'storm-mid',upper:'storm-brief'},headers={base:{'Cache-Control':'no-cache'},mid:{'Cache-Control':'max-age=0'},upper:{Pragma:'no-cache'}};
+ try{
+  for(const band of ['base','mid','upper']){
+   const db=database(),reads=[],writes=[],matches=[];
+   const url='https://ridgepop.com/api/'+endpoint[band],clock=now+2*hour;
+   Date.now=()=>clock;
+   Object.defineProperty(globalThis,'caches',{configurable:true,value:{default:{
+    match:async key=>{matches.push(key.url);return Response.json({band,oldEdgeReceipt:true})},
+    put:async key=>{writes.push(key.url)}
+   }}});
+   globalThis.fetch=async (url,opt)=>{
+    const address=String(url),fresh=opt?.headers?.['Cache-Control']==='no-cache';
+    reads.push({address,fresh,cache:opt?.cache,accept:opt?.headers?.Accept});
+    return address.includes('/gridpoints/')?Response.json(exactGridFixture(fresh?2:0,fresh?3:1)(address)):opt?.headers?.Accept?.includes('text/html')?new Response(''):Response.json(exactGridFixture(0,1)(address));
+   };
+   const environment={DB:db},ctx={waitUntil(p){return p}};
+   const cached=await worker.fetch(new Request(url),environment,ctx);
+   assert.equal((await cached.json()).oldEdgeReceipt,true);
+   assert.equal(reads.length,0);assert.deepEqual(matches,[url]);
+   const response=await worker.fetch(new Request(url,{headers:headers[band]}),environment,ctx);
+   assert.equal(response.status,200,band);assert.equal(response.headers.get('cache-control'),'no-store',band);
+   const body=await response.json();assert.equal(body.band,band);
+   assert.deepEqual(matches,[url]);assert.deepEqual(writes,[]);
+   for(const point of forecastPoints(band)){
+    const source='https://api.weather.gov/gridpoints/'+point.office+'/'+point.x+','+point.y;
+    const targetReads=reads.filter(r=>r.address===source||r.address===source+'/forecast');
+    assert.equal(targetReads.length,2,point.id);
+    assert.ok(targetReads.every(r=>r.fresh&&r.cache==='no-store'&&r.accept==='application/geo+json, application/json'),point.id);
+    const report=body.reports.find(r=>r.id===point.id);
+    assert.equal(report.issuedAt,at(2));assert.equal(report.rawGridArchive.issue,at(2));
+   }
+   assert.ok(reads.filter(r=>r.address.includes('/points/')).every(r=>!r.fresh),'point mapping must not be force-refreshed');
+   db.sql.close();
+  }
+ }finally{
+  globalThis.fetch=originalFetch;Date.now=originalClock;
+  if(originalCaches)Object.defineProperty(globalThis,'caches',originalCaches);else delete globalThis.caches;
+ }
+});
