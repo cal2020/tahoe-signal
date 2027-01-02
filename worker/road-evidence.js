@@ -334,34 +334,65 @@ function stationIdentity(p,roster){
  // A blank, expired or older publication cannot undo a known fault. Store only
  // the bounded roster, with the source observation time, not retrieval time.
 const hardwarePrefix='pavement:health:';
+const surfaceReceipt=p=>({conditions:[...new Set(p.conditions||[])].sort(),surfaceF:[...new Set(p.surfaceF||[])].sort((a,b)=>a-b)});
 const healthCandidate=(p,now)=>{
  if(!p||p.stale||!evidenceValid(p.observedAt,now)||Date.parse(p.observedAt)>now)return null;
  const status=['sensor error','source disagreement'].includes(p.reason)?'fault':!p.unavailable&&p.conditions?.length?'healthy':null;
- return status?{status,observedAt:p.observedAt,source:p.source,reason:p.reason||'valid surface sensor report'}:null;
+ return status?{status,observedAt:p.observedAt,source:p.source,reason:p.reason||'valid surface sensor report',...(status==='healthy'?{surface:surfaceReceipt(p)}:{})}:null;
 };
-const preferHealth=(old,next)=>!old||Date.parse(next.observedAt)>Date.parse(old.observedAt)||next.observedAt===old.observedAt&&next.status==='fault'&&old.status!=='fault';
+// Two apparently healthy readings at the same instrument clock can still
+// contradict each other. A later poll is not a new observation; keep both
+// surface receipts and make the issue sticky until a newer healthy issue.
+function reconcileHealth(old,next){
+ if(!old||Date.parse(next.observedAt)>Date.parse(old.observedAt))return next;
+ if(next.observedAt!==old.observedAt||old.status==='fault')return old;
+ if(next.status==='fault')return next;
+ if(!old.surface&&next.surface)return next;
+ if(old.surface&&next.surface&&JSON.stringify(old.surface)!==JSON.stringify(next.surface)){
+  return {status:'fault',observedAt:old.observedAt,source:next.source,reason:'source disagreement',priorSurface:{source:old.source,...old.surface},conflictingSurface:{source:next.source,...next.surface}};
+ }
+ return old;
+}
 async function pavementHardwareHistory(db,points,now,roster){
  const values=new Map(),allowed=new Set(roster.map(r=>r.key)),candidates=new Map();
  for(const p of points)if(allowed.has(p.key)){
-  const next=healthCandidate(p,now);if(next&&preferHealth(candidates.get(p.key),next))candidates.set(p.key,next);
+  const next=healthCandidate(p,now);if(next)candidates.set(p.key,reconcileHealth(candidates.get(p.key),next));
  }
- const merge=(key,next)=>{if(allowed.has(key)&&next&&['fault','healthy'].includes(next.status)&&Number.isFinite(Date.parse(next.observedAt))&&Date.parse(next.observedAt)<=now&&preferHealth(values.get(key),next))values.set(key,next)};
+ const merge=(key,next)=>{if(allowed.has(key)&&next&&['fault','healthy'].includes(next.status)&&Number.isFinite(Date.parse(next.observedAt))&&Date.parse(next.observedAt)<=now)values.set(key,reconcileHealth(values.get(key),next))};
  const read=async()=>{
-  const rows=await db.prepare('SELECT cache_key,payload,observed FROM evidence_cache WHERE cache_key>=? AND cache_key<?').bind(hardwarePrefix,'pavement:health;').all();
+  const rows=await db.prepare("SELECT cache_key,payload,observed FROM evidence_cache WHERE (cache_key>=? AND cache_key<?) OR cache_key='pavement:stations'").bind(hardwarePrefix,'pavement:health;').all();
   if(!Array.isArray(rows?.results))throw Error('No hardware history');
   for(const r of rows.results){
-   const next=JSON.parse(r.payload);if(next?.observedAt===r.observed)merge(r.cache_key.slice(hardwarePrefix.length),next);
+   const next=JSON.parse(r.payload);
+   // Older releases archived the surface facts separately from health.
+   // Recover them only from the exact stored station observation.
+   if(r.cache_key==='pavement:stations'){
+    if(!Array.isArray(next))throw Error('Invalid pavement station history');
+    for(const p of next){const h=healthCandidate(p,now);if(h?.status==='healthy')merge(p.key,h)}
+   }else if(next?.observedAt===r.observed)merge(r.cache_key.slice(hardwarePrefix.length),next);
   }
  };
  let available=false;
  if(db&&allowed.size)try{
   await read();
-  const changes=[...candidates].filter(([key,next])=>preferHealth(values.get(key),next));
+  const changes=[...candidates].map(([key,next])=>[key,reconcileHealth(values.get(key),next)]).filter(([key,next])=>next!==values.get(key));
   if(changes.length){
    const writes=changes.map(([key,next])=>db.prepare(`INSERT INTO evidence_cache(cache_key,payload,observed) VALUES(?,?,?)
-    ON CONFLICT(cache_key) DO UPDATE SET payload=excluded.payload,observed=excluded.observed
+    ON CONFLICT(cache_key) DO UPDATE SET payload=CASE
+     WHEN evidence_cache.observed=excluded.observed
+      AND json_extract(evidence_cache.payload,'$.status')='healthy' AND json_extract(excluded.payload,'$.status')='healthy'
+      AND json_extract(evidence_cache.payload,'$.surface') IS NOT NULL
+      AND json_extract(evidence_cache.payload,'$.surface')!=json_extract(excluded.payload,'$.surface')
+     THEN json_object('status','fault','observedAt',excluded.observed,'source',json_extract(excluded.payload,'$.source'),'reason','source disagreement',
+      'priorSurface',json_set(json_extract(evidence_cache.payload,'$.surface'),'$.source',json_extract(evidence_cache.payload,'$.source')),
+      'conflictingSurface',json_set(json_extract(excluded.payload,'$.surface'),'$.source',json_extract(excluded.payload,'$.source')))
+     ELSE excluded.payload END,observed=excluded.observed
     WHERE evidence_cache.observed<excluded.observed OR
-    (evidence_cache.observed=excluded.observed AND json_extract(excluded.payload,'$.status')='fault' AND json_extract(evidence_cache.payload,'$.status')!='fault')`)
+    (evidence_cache.observed=excluded.observed AND json_extract(evidence_cache.payload,'$.status')='healthy' AND (
+     json_extract(excluded.payload,'$.status')='fault' OR
+     (json_extract(excluded.payload,'$.status')='healthy' AND json_extract(excluded.payload,'$.surface') IS NOT NULL AND
+      (json_extract(evidence_cache.payload,'$.surface') IS NULL OR json_extract(evidence_cache.payload,'$.surface')!=json_extract(excluded.payload,'$.surface')))
+    ))`)
     .bind(hardwarePrefix+key,JSON.stringify(next),next.observedAt));
    if(db.batch)await db.batch(writes);else for(const w of writes)await w.run();
    await read();
@@ -381,7 +412,7 @@ function applyPavementHardwareHistory(points,history,now,roster){
   // direct hardware evidence. Never label a remembered fault as a new sample.
   p.hardwareContinuityUnknown=!history.available&&!direct;
   if(!p.serviceState&&known?.status==='fault'&&(!direct||direct.status!=='fault'||known.observedAt!==direct.observedAt)){
-   p.conditions=[];p.surfaceF=[];p.unavailable=true;p.reason='last known Caltrans hardware fault or disagreement';
+   p.conditions=[];p.surfaceF=[];p.unavailable=true;p.reason=known.reason==='source disagreement'&&known.observedAt===p.observedAt?'source disagreement':'last known Caltrans hardware fault or disagreement';
   }
  }
 }
@@ -1215,7 +1246,7 @@ export async function fetchRoadPavement(fetchJSON,fetchText,db=null,now=Date.now
   if(p&&!p.unavailable&&Date.parse(old.observedAt)>Date.parse(p.observedAt)){
    p.stale=true;p.unavailable=true;p.conditions=[];p.surfaceF=[];p.airF=null;p.precipitation=null;p.reason='superseded observation';
   }
-  if(p?.unavailable&&!(p.reason==='source disagreement'&&old.observedAt===p.observedAt))p.previous=old;
+  if(p?.unavailable&&!(p.reason==='source disagreement'&&old.observedAt===p.observedAt)&&!(p.hardwareState?.reason==='source disagreement'&&p.hardwareState.observedAt===old.observedAt))p.previous=old;
   else if(!p)points.push({...old,conditions:[],airF:null,precipitation:null,surfaceF:[],observedAt:null,reason:'station missing',unavailable:true,stale:true,previous:old});
  }
  const usable=points.filter(p=>!p.unavailable&&!p.stale);

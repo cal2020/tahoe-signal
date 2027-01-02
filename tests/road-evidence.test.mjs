@@ -239,6 +239,52 @@ test('a known Caltrans fault persists through total outage, older healthy feeds,
  assert.equal(noHistory.madis.rows[0].reason,'Caltrans hardware history unavailable');
  assert.equal(noHistory.backup.rows[0].samples.length,0);
 });
+test('same-clock healthy Caltrans surface contradictions remain disputed across polls, outages, alternate distributors and legacy archives',async()=>{
+ // Two valid-format receipts from the same named station and exact issue.
+ const first=riverton('18:03:04','2'),second=first.replace(/,16,47$/,',40,47');
+ assert.notEqual(first,second);
+ for(const legacy of [false,true]){
+  const db=database(),read=(input,min)=>fetchRoadPavement(fail,rwisRead(input),db,now+min*60000);
+  const station=d=>d.points.find(p=>p.stationId==='CD043');
+  const original=await read(first,0);
+  assert.equal(original.coverage.current,1);
+  assert.deepEqual(station(original).surfaceF,[34.9]);
+  if(legacy)await db.prepare("UPDATE evidence_cache SET payload=json_remove(payload,'$.surface') WHERE cache_key='pavement:health:rwis:CD043'").run();
+  const disputed=await read(second,1),p=station(disputed);
+  assert.equal(disputed.coverage.current,0);assert.equal(p.reason,'source disagreement');assert.deepEqual(p.conditions,[]);
+  assert.equal(p.hardwareState.status,'fault');assert.equal(p.hardwareState.reason,'source disagreement');
+  assert.deepEqual(p.hardwareState.priorSurface.surfaceF,[34.9]);
+  assert.deepEqual(p.hardwareState.conflictingSurface.surfaceF,[39.2]);
+  assert.equal(p.previous,undefined);assert.equal(disputed.madis.currentTemperatureCount,0);
+  assert.equal(disputed.backup.rows[0].samples.length,0);
+  const persisted=await db.prepare("SELECT payload FROM evidence_cache WHERE cache_key='pavement:health:rwis:CD043'").first();
+  assert.equal(JSON.parse(persisted.payload).reason,'source disagreement');
+  for(const [input,m] of [[null,2],[first,3],[second,4]]){
+   const again=await read(input,m),row=station(again);
+   assert.equal(again.coverage.current,0);assert.equal(again.madis.currentTemperatureCount,0);
+   assert.deepEqual(row.hardwareState,p.hardwareState);assert.equal(row.previous,undefined);
+  }
+  const app=page({now:new Date(now+60000).toISOString()});await app.settle();
+  app.run('window.tahoePublicCopy=true;window.sample='+JSON.stringify(disputed));
+  await app.run("refreshPavement(async()=>Response.json(window.sample))");
+  const markup=app.elements.get('pavementEvidence').innerHTML;
+  assert.match(markup,/Surface unknown · source disagreement/);
+  assert.match(markup,/Conflicting reports at the same observation time/);
+  assert.match(markup,/34\.9°F surface/);assert.match(markup,/39\.2°F surface/);
+  assert.doesNotMatch(markup,/Last saved surface reading · historical only/);
+  const next=await read(riverton('18:10:00','2'),5);
+  assert.equal(next.coverage.current,1);assert.equal(station(next).hardwareState.status,'healthy');
+ }
+});
+test('concurrent different healthy receipts at the same Caltrans timestamp cannot erase the disputed issue',async()=>{
+ const db=database(),a=riverton('18:03:04','2'),b=a.replace(/,16,47$/,',40,47');
+ await Promise.all([fetchRoadPavement(fail,rwisRead(a),db,now),fetchRoadPavement(fail,rwisRead(b),db,now)]);
+ const after=await fetchRoadPavement(fail,rwisRead(a),db,now+60000);
+ assert.equal(after.coverage.current,0);
+ const h=after.points.find(p=>p.stationId==='CD043').hardwareState;
+ assert.equal(h.reason,'source disagreement');
+ assert.deepEqual([h.priorSurface.surfaceF[0],h.conflictingSurface.surfaceF[0]].sort((a,b)=>a-b),[34.9,39.2]);
+});
 test('a fault is retained even beyond observation expiry until a newer direct healthy report, without promoting old conditions',async()=>{
  const db=database();await fetchRoadPavement(fail,rwisRead(riverton()),db,now);
  const late=now+86400000;
