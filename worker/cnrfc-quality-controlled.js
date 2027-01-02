@@ -105,9 +105,9 @@ function qualifiedNativeQPF(station,point,raw,now){
  if(parsed.some(x=>!x))return null;
  const unique=[...new Map(parsed.map(v=>[v.start+'|'+v.end+'|'+v.value,v])).values()];
  const exact=unique.filter(v=>v.end-v.start===window&&v.end%window===0),overlap=v=>unique.some(x=>x!==v&&x.start<v.end&&x.end>v.start);
- const windows=exact.filter(v=>number(v.value)&&!overlap(v)).map(v=>({start:v.start,end:v.end,amountIn:Math.round(v.value*scale*1000)/1000}));
+ const windows=exact.filter(v=>number(v.value)&&!overlap(v)).map(v=>({start:v.start,end:v.end,amountIn:Math.round(v.value*scale*1000)/1000,rawAmount:v.value,rawUnit:q.uom}));
  const disputed=exact.filter(v=>overlap(v)).map(v=>v.start+'|'+v.end);
- return {station,point:id[1],lat:id[2],lon:id[3],elevationFt:Math.round(elevation),gridId,issued,checked:now,source:uri,windows,disputed};
+ return {station,point:id[1],lat:id[2],lon:id[3],elevationFt:Math.round(elevation),gridId,issued,checked:now,source:uri,windows,disputed,representedIntervals:unique.map(v=>({start:v.start,end:v.end}))};
 }
 function leadBucket(delta){return delta>=24*hour&&delta<48*hour?24:delta>=12*hour&&delta<24*hour?12:delta>=6*hour&&delta<12*hour?6:delta>0&&delta<6*hour?0:null}
 const predKey=(p,s,l)=>predPrefix+p.station+':'+iso(s)+':'+String(l).padStart(2,'0');
@@ -120,7 +120,12 @@ async function freezeQCForecasts(db,p,observedAt){
  const conflicts=new Set(p.disputed||[]);
  for(const {value:x} of prior){
   const w=known.get(x.start+'|'+x.end);
-  if(x.issued===p.issued&&(x.gridId!==p.gridId||x.elevationFt!==p.elevationFt||w&&x.amountIn!==w.amountIn))conflicts.add(x.start+'|'+x.end);
+  // A rounded display value must not conceal a changed raw publisher value.
+  // A replaced, null or otherwise withdrawn interval in the same issue is a
+  // dispute; an absent elapsed interval alone can be ordinary grid roll-off.
+  const rawChanged=w&&number(x.rawAmount)&&(x.rawAmount!==w.rawAmount||x.rawUnit!==w.rawUnit);
+  const withdrawn=!w&&(x.start>observedAt||p.representedIntervals.some(v=>v.start<x.end&&v.end>x.start));
+  if(x.issued===p.issued&&(x.gridId!==p.gridId||x.elevationFt!==p.elevationFt||w&&x.amountIn!==w.amountIn||rawChanged||withdrawn))conflicts.add(x.start+'|'+x.end);
   if(x.state==='disputed'&&x.issued===p.issued)conflicts.add(x.start+'|'+x.end);
  }
  const writes=[];
@@ -128,7 +133,7 @@ async function freezeQCForecasts(db,p,observedAt){
  let newRows=0;
  for(const w of p.windows){
   const l=leadBucket(w.start-observedAt);if(l===null||conflicts.has(w.start+'|'+w.end))continue;
-  const row={station:p.station,point:p.point,lat:p.lat,lon:p.lon,elevationFt:p.elevationFt,gridId:p.gridId,issued:p.issued,captured:observedAt,source:p.source,start:w.start,end:w.end,amountIn:w.amountIn,lead:l,state:'frozen'};
+  const row={station:p.station,point:p.point,lat:p.lat,lon:p.lon,elevationFt:p.elevationFt,gridId:p.gridId,issued:p.issued,captured:observedAt,source:p.source,start:w.start,end:w.end,amountIn:w.amountIn,rawAmount:w.rawAmount,rawUnit:w.rawUnit,lead:l,state:'frozen'};
   writes.push(db.prepare('INSERT OR IGNORE INTO evidence_cache(cache_key,payload,observed) VALUES(?,?,?)').bind(predKey(p,w.start,l),JSON.stringify(row),iso(observedAt)));newRows++;
  }
  if(writes.length)await db.batch(writes);
@@ -187,12 +192,18 @@ function pairQCForecasts(reports,forecasts){
  return {stationWindows:obs.size,nonEstimatedWindows:[...obs.values()].filter(x=>x.nonEstimated).length,estimatedWindows:[...obs.values()].filter(x=>x.state==='estimated').length,missingWindows:[...obs.values()].filter(x=>x.state==='missing').length,disputedWindows:[...obs.values()].filter(x=>x.state==='disputed').length,matchedForecasts:pairs.length,distinctMatchedWindows:new Set(pairs.map(p=>p.station+'|'+p.end)).size,records:pairs.sort((a,b)=>b.end-a.end||a.station.localeCompare(b.station)||a.lead-b.lead).slice(0,28)};
 }
 async function readCnrfcQC(db,now=Date.now()){
- const empty={state:'awaiting-source',source:URL_QC,expectedStations:expected.length,qualifiedStationIdentities:targets.length,quality:'publisher-quality-controlled-six-hour',scope:'Same-airport, exact six-hour pre-valid forecast pairs; independent deployed-source verification still required. No hourly or aggregate score.',windowDays:7,matchedForecasts:0,records:[]};
+ const empty={state:'awaiting-source',source:URL_QC,expectedStations:expected.length,qualifiedStationIdentities:targets.length,quality:'publisher-quality-controlled-six-hour',scope:'Same-airport, exact six-hour pre-valid forecast pairs; independent deployed-source verification still required. No hourly or aggregate score.',windowDays:7,matchedForecasts:0,records:[],forecastEvidence:[]};
  if(!db)return {...empty,state:'storage-unavailable'};
  try{
   const [latest,reportRows,forecastRows,forecastChecks]=await Promise.all([get(db,check),readRows(db,reportPrefix,now-7*day,40),Promise.all(targets.map(s=>readRows(db,predPrefix+s+':',now-8*day,240))),Promise.all(targets.map(s=>get(db,nwsCheck+':'+s)))]);
   const reports=reportRows.map(r=>r.value),predictions=forecastRows.flat().map(r=>r.value);
-  return {...empty,state:reports.length?'quality-controlled-receipts':latest?.state||empty.state,latest,latestReport:reports[0]||null,forecastChecks:forecastChecks.filter(Boolean),frozenForecasts:predictions.filter(p=>p.state==='frozen').length,disputedForecasts:predictions.filter(p=>p.state==='disputed').length,...pairQCForecasts(reports,predictions)};
+  // Bounded retained evidence for the latest observed issue per station. No
+  // user-specific forecasts; no new publisher request. Existing pre-upgrade
+  // rows remain visible but are explicitly unqualified for exact raw audit.
+  const issueByStation=new Map(forecastChecks.filter(Boolean).map(x=>[x.station,x.issued]));
+  const current=predictions.filter(p=>p.issued===issueByStation.get(p.station));
+  const forecastEvidence=current.sort((a,b)=>b.captured-a.captured||a.station.localeCompare(b.station)||a.start-b.start||a.lead-b.lead).slice(0,128).map(p=>({...p,rawEvidenceAvailable:number(p.rawAmount)&&['wmoUnit:mm','wmoUnit:m','wmoUnit:in'].includes(p.rawUnit),scoreEligible:false}));
+  return {...empty,forecastEvidence,forecastEvidenceTotal:current.length,state:reports.length?'quality-controlled-receipts':latest?.state||empty.state,latest,latestReport:reports[0]||null,forecastChecks:forecastChecks.filter(Boolean),frozenForecasts:predictions.filter(p=>p.state==='frozen').length,disputedForecasts:predictions.filter(p=>p.state==='disputed').length,...pairQCForecasts(reports,predictions)};
  }catch{return {...empty,state:'storage-unavailable'}}
 }
 return {CNRFC_QC_URL:URL_QC,parseCnrfcQC,captureCnrfcQC,qualifiedNativeQPF,captureQCForecast,reconcileQCReports,pairQCForecasts,readCnrfcQC};
