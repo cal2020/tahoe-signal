@@ -202,7 +202,7 @@ function narrativePrior(row,s,now){
      !Number.isFinite(saved)||saved<issue||saved>now||now-issue>narrativeMaxPriorAge||Date.parse(row.observed)!==issue||
      !Number.isFinite(p.gridElevationFt)||p.gridElevationFt<=0||!Array.isArray(p.periods)||p.periods.length>14)return null;
   const periods=p.periods.filter(v=>v&&Number.isFinite(Date.parse(v.startTime))&&Date.parse(v.startTime)<Date.parse(v.endTime)&&Date.parse(v.endTime)>now&&(typeof v.detailedForecast==='string'||typeof v.shortForecast==='string'));
-  return periods.length?{...p,periods}:null;
+  return periods.length||p.generationDisputed===true?{...p,periods}:null;
  }catch{return null}
 }
 export async function fetchMountainForecasts(fetchJSON,db=null,now=Date.now()){
@@ -243,7 +243,7 @@ export async function fetchMountainForecasts(fetchJSON,db=null,now=Date.now()){
   const initialFeature=feature,first=feature?.properties,firstIssue=Date.parse(first?.updateTime),firstGenerated=narrativeGeneration(first,now),priorIssue=Date.parse(prior?.issuedAt),priorGenerated=narrativeGeneration(prior,now);
   const hourStart=Math.floor(now/3600000)*3600000;
   const rolling=Number.isFinite(firstGenerated)&&firstGenerated<hourStart&&first?.periods?.some(p=>usablePeriod(p)&&Date.parse(p.startTime)<hourStart&&Date.parse(p.endTime)>now);
-  const equivalentPrior=f=>!!prior&&Number.isFinite(narrativeGeneration(f,now))&&narrativeHeight(f?.elevation)===prior.gridElevationFt&&equivalentNarrativePeriods(f?.periods,prior.periods,now);
+  const equivalentPrior=f=>!!prior&&verifiedNarrativePeriods(f?.periods,now).length>0&&Number.isFinite(narrativeGeneration(f,now))&&narrativeHeight(f?.elevation)===prior.gridElevationFt&&equivalentNarrativePeriods(f?.periods,prior.periods,now);
   const rollback=prior&&(firstIssue<priorIssue||firstIssue===priorIssue&&Number.isFinite(priorGenerated)&&(!Number.isFinite(firstGenerated)||firstGenerated<priorGenerated)&&!equivalentPrior(first));
   if(deniedStatus===null&&(transportMissing||exactFeature(feature)&&(rollback||rolling))){
    const reason=transportMissing?'transport':rollback?'rollback':'rolling-generation';
@@ -270,6 +270,25 @@ export async function fetchMountainForecasts(fetchJSON,db=null,now=Date.now()){
   const periods=f.periods.filter(p=>p&&Number.isFinite(Date.parse(p.startTime))&&Date.parse(p.startTime)<Date.parse(p.endTime)&&Date.parse(p.endTime)>now&&(typeof p.detailedForecast==='string'||typeof p.shortForecast==='string')).slice(0,14).map(({name,startTime,endTime,temperature,temperatureUnit,windSpeed,windDirection,shortForecast,detailedForecast})=>({name,startTime,endTime,temperature,temperatureUnit,windSpeed,windDirection,shortForecast,detailedForecast}));
   if(!periods.length)return {...report,unavailable:true,forecastRead:'grid-unverified'};
   const generated=narrativeGeneration(f,now);
+  const exactGrid=hasExactCell(feature),sequenceVerified=verifiedNarrativePeriods(f.periods,now).length>0;
+  const verifiedIdentity=exactGrid&&gridElevationFt>0&&sequenceVerified&&issue<=now&&now-issue<=12*3600000;
+  const sameGeneration=prior&&issue===priorIssue&&Number.isFinite(priorGenerated)&&generated===priorGenerated;
+  const newClock=verifiedIdentity&&(issue>priorIssue||issue===priorIssue&&Number.isFinite(generated)&&generated>priorGenerated&&generated<=now);
+  const competing=alternateFeature?.properties;
+  const alternateConflict=prior&&competing&&Date.parse(competing.updateTime)===priorIssue&&narrativeGeneration(competing,now)===priorGenerated&&
+   Number.isFinite(priorGenerated)&&narrativeHeight(competing.elevation)>0&&verifiedNarrativePeriods(competing.periods,now).length>0&&!equivalentPrior(competing);
+  const sameClockConflict=sameGeneration&&verifiedIdentity&&!equivalentPrior(f)||alternateConflict&&!newClock;
+  if(sameClockConflict||prior?.generationDisputed===true&&!newClock){
+   const disputed={...prior,generationDisputed:true,disputeCheckedAt:prior.disputeCheckedAt||checkedAt};
+   // Only mark the exact archived issue/generation: a concurrently stored
+   // newer report must not inherit this older dispute.
+   if(db&&sameClockConflict&&!prior.generationDisputed)writes.push(db.prepare(
+    "UPDATE evidence_cache SET payload=json_set(payload,'$.generationDisputed',json('true'),'$.disputeCheckedAt',?) WHERE cache_key=? AND observed=? AND json_extract(payload,'$.generatedAt')=?"
+   ).bind(checkedAt,narrativeCacheKey(s),new Date(priorIssue).toISOString(),prior.generatedAt));
+   return {...report,unavailable:true,forecastRead:'same-generation-disputed',forecastReadSource:readSource,returnedIssue:f.updateTime,
+    ...(Number.isFinite(generated)?{returnedGeneratedAt:f.generatedAt}:{}),priorForecast:disputed};
+  }
+  if(sameGeneration&&!verifiedIdentity)return {...report,unavailable:true,forecastRead:'generation-unverified',forecastReadSource:readSource,returnedIssue:f.updateTime,returnedGeneratedAt:f.generatedAt,priorForecast:prior};
   if(prior&&(priorIssue>issue||priorIssue===issue&&Number.isFinite(priorGenerated)&&(!Number.isFinite(generated)||generated<priorGenerated)&&!equivalentPrior(f))){
    const exactReads=exactFeature(feature)&&hasExactCell(feature)?[{source:readSource,feature}]:[];
    // A second exact representation of the same issue is competing evidence:
@@ -278,7 +297,6 @@ export async function fetchMountainForecasts(fetchJSON,db=null,now=Date.now()){
    const partial=priorIssue===issue&&Number.isFinite(generated)&&exactReads[0]?.source===readSource?narrativeFutureAgreement(prior,exactReads,s,now):null;
    return {...report,unavailable:true,forecastRead:priorIssue>issue?'older-issue-returned':'older-generation-returned',returnedIssue:f.updateTime,...(Number.isFinite(generated)?{returnedGeneratedAt:f.generatedAt}:{}),priorForecast:prior,...(partial?{partialForecast:partial}:{})};
   }
-  const exactGrid=!!feature.geometry||[f.gridId,f.gridX,f.gridY].every((v,i)=>v===[s.office,s.x,s.y][i]);
   // If the bounded revalidation still returns a prior-hour rolling first
   // window, it has not verified the current representation. Preserve matching
   // complete future periods from both exact official representations, but
@@ -294,7 +312,7 @@ export async function fetchMountainForecasts(fetchJSON,db=null,now=Date.now()){
   }
   // Preserve independently matched future subsets above, but never publish or
   // cache a projected current report from a malformed raw period sequence.
-  if(!verifiedNarrativePeriods(f.periods,now).length)return {...report,unavailable:true,narrativeSequenceVerified:false,forecastRead:'period-sequence-unverified',forecastReadSource:readSource,returnedIssue:f.updateTime,...(prior?{priorForecast:prior}:{})};
+  if(!sequenceVerified)return {...report,unavailable:true,narrativeSequenceVerified:false,forecastRead:'period-sequence-unverified',forecastReadSource:readSource,returnedIssue:f.updateTime,...(prior?{priorForecast:prior}:{})};
   if(db&&exactGrid&&gridElevationFt>0&&issue<=now&&now-issue<=12*3600000&&(!prior||issue>priorIssue||issue===priorIssue&&Number.isFinite(generated)&&generated<=now&&(!Number.isFinite(priorGenerated)||generated>priorGenerated))){
    const record={source:forecastSource,readSource,target:[s.lat,s.lon],grid:[s.office,s.x,s.y],gridElevationFt,issuedAt:f.updateTime,...(Number.isFinite(generated)&&generated<=now?{generatedAt:f.generatedAt}:{}),savedAt:checkedAt,periods};
    writes.push(db.prepare(`INSERT INTO evidence_cache(cache_key,payload,observed) VALUES(?,?,?)

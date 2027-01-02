@@ -275,3 +275,57 @@ test('raw narrative completeness is checked before projection can drop an invali
  assert.equal(pushSnapshot({kind:'forecast',area:'kirkwood'},{'mountain-forecast':brief},now),null);
  assert.ok(pushSnapshot({kind:'forecast',area:'heavenly'},{'mountain-forecast':brief},now));
 });
+
+test('same issue and generation with conflicting exact active forecasts stays quarantined across independent refreshes until a verified newer clock',async()=>{
+ const p=points[0],db=database(),t=now+hour,gen=at(.9);
+ const make=(generation=gen)=>{const f=grid(p);f.properties.generatedAt=generation;f.properties.periods[0].startTime=at(.5);return f};
+ const read=f=>async url=>[gridURL(p),gridURL(p)+'?units=us'].includes(url)?structuredClone(f):reader(url);
+ const saved=make(),conflict=make();conflict.properties.periods[0].temperature=20;
+ const first=await fetchMountainForecasts(read(saved),db,t);
+ assert.equal(first.reports[0].forecastRead,'direct');
+ const before=await fetchMountainForecasts(read(saved),db,t+500);
+ assert.equal(before.reports[0].forecastRead,'direct','exact replay without conflict remains current');
+ const atConflict=t+1000,disputed=await fetchMountainForecasts(read(conflict),db,atConflict);
+ const r=disputed.reports[0];assert.equal(r.forecastRead,'same-generation-disputed');assert.equal(r.unavailable,true);assert.equal(r.periods,undefined);assert.equal(r.partialForecast,undefined);
+ assert.equal(r.priorForecast.generationDisputed,true);assert.equal(r.priorForecast.disputeCheckedAt,new Date(atConflict).toISOString());
+ const archived=()=>JSON.parse(db.sql.prepare("SELECT payload FROM evidence_cache WHERE cache_key LIKE 'nws-narrative:kirkwood:%'").get().payload);
+ assert.equal(archived().generationDisputed,true);assert.equal(archived().generatedAt,gen);assert.equal(archived().periods[0].temperature,24);
+ const {compareNarrative}=await import('../scripts/live-narrative-agreement.mjs');
+ assert.equal(compareNarrative('kirkwood',r,saved,new Date(atConflict).toISOString()).state,'same-generation-disputed');
+ const {pushSnapshot}=await import('../worker/push.js');
+ assert.equal(pushSnapshot({kind:'forecast',area:'kirkwood'},{'mountain-forecast':disputed},atConflict),null);
+ const h=page({now:new Date(atConflict).toISOString()});await h.settle();h.run('renderOutlook('+JSON.stringify(disputed)+')');
+ const html=h.elements.get('resortOutlook').innerHTML;assert.match(html,/Kirkwood<\/strong> · Forecast unavailable · source conflict/);assert.match(html,/Current and saved forecast values are withheld/);
+ assert.equal(h.run('planWeather("kirkwood","2027-01-01",'+JSON.stringify(disputed)+')'),null);
+ const unidentified=make(new Date(t+1500).toISOString());delete unidentified.properties.gridId;delete unidentified.properties.gridX;delete unidentified.properties.gridY;
+ for(const v of [saved,conflict,make(at(.8)),unidentified]){
+  const next=await fetchMountainForecasts(read(v),db,t+2000);
+  assert.equal(next.reports[0].forecastRead,'same-generation-disputed');assert.equal(next.reports[0].periods,undefined);assert.equal(next.reports[0].partialForecast,undefined);assert.equal(archived().disputeCheckedAt,new Date(atConflict).toISOString());
+ }
+ const outage=await fetchMountainForecasts(async url=>{if([gridURL(p),gridURL(p)+'?units=us'].includes(url))throw Error('transport');return reader(url)},db,t+2500);
+ assert.equal(outage.reports[0].priorForecast.generationDisputed,true);
+ h.run('renderOutlook('+JSON.stringify(outage)+')');assert.match(h.elements.get('resortOutlook').innerHTML,/Current and saved forecast values are withheld/);
+ const recovered=await fetchMountainForecasts(read(make(new Date(t+3000).toISOString())),db,t+4000);
+ assert.equal(recovered.reports[0].forecastRead,'direct');assert.equal(recovered.reports[0].priorForecast,undefined);assert.equal(archived().generationDisputed,undefined);assert.equal(archived().generatedAt,new Date(t+3000).toISOString());
+});
+test('an incomplete repeated generation cannot establish a publisher conflict or a current complete forecast',async()=>{
+ const p=points[0],db=database(),t=now+hour;
+ const saved=grid(p);saved.properties.generatedAt=at(.9);saved.properties.periods[0].startTime=at(.5);
+ const read=f=>async url=>[gridURL(p),gridURL(p)+'?units=us'].includes(url)?structuredClone(f):reader(url);
+ await fetchMountainForecasts(read(saved),db,t);
+ const bad=structuredClone(saved);bad.properties.periods[0].temperature=null;
+ const r=(await fetchMountainForecasts(read(bad),db,t+1000)).reports[0];
+ assert.equal(r.forecastRead,'generation-unverified');assert.equal(r.periods,undefined);assert.equal(r.priorForecast.generationDisputed,undefined);
+ assert.equal((await fetchMountainForecasts(read(saved),db,t+2000)).reports[0].forecastRead,'direct');
+});
+
+test('a conflicting exact alternate response at the archived generation is not hidden behind a matching rolling canonical replay',async()=>{
+ const p=points[0],db=database(),t=now+hour;
+ const saved=grid(p);saved.properties.generatedAt=at(.9);saved.properties.periods[0].startTime=at(.5);
+ const conflicting=structuredClone(saved);conflicting.properties.periods[0].shortForecast='Rain';
+ const read=(c,a)=>async url=>url===gridURL(p)?structuredClone(c):url===gridURL(p)+'?units=us'?structuredClone(a):reader(url);
+ assert.equal((await fetchMountainForecasts(read(saved,saved),db,t)).reports[0].forecastRead,'direct');
+ const result=await fetchMountainForecasts(read(saved,conflicting),db,t+hour);
+ assert.equal(result.reports[0].revalidation.reason,'rolling-generation');assert.equal(result.reports[0].forecastRead,'same-generation-disputed');assert.equal(result.reports[0].partialForecast,undefined);
+ assert.equal(result.reports[0].priorForecast.generationDisputed,true);
+});

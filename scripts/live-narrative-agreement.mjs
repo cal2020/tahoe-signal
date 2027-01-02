@@ -30,6 +30,7 @@ export function compareNarrative(id,report,raw,checkedAt,readSource=urlFor(id)){
  const cell=roster[id],canonical=urlFor(id),p=raw?.properties,basis=report?.unavailable?(report?.partialForecast||report?.priorForecast):report;
  const row={id,source:readSource,appStatus:report?.forecastRead,appIssue:basis?.issuedAt,appGeneration:basis?.generatedAt||basis?.savedGenerationAt||basis?.referenceGenerationAt,appCheckedAt:report?.checkedAt,officialIssue:p?.updateTime,officialGeneration:p?.generatedAt};
  if(![canonical,canonical+'?units=us'].includes(readSource))return {...row,state:'target-unverified'};
+ if(report?.forecastRead==='same-generation-disputed'||report?.priorForecast?.generationDisputed===true)return {...row,state:'same-generation-disputed'};
  if(!p||!basis||!Array.isArray(p.periods)||!Array.isArray(basis.periods))return {...row,state:'source-unavailable'};
  const elevation=p.elevation?.unitCode==='wmoUnit:m'?Math.round(p.elevation.value/.3048):p.elevation?.unitCode==='wmoUnit:ft'?Math.round(p.elevation.value):null;
  const exact=report.forecastSource===canonical&&[report.office,report.x,report.y].every((v,i)=>v===cell[i])&&elevation>0&&elevation===basis.gridElevationFt&&
