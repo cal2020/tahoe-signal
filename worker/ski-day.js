@@ -542,7 +542,7 @@ function operationHistoryEvidence(current,receipts){
 async function recentOperationReceipts(db,now){
  if(!db)return null;
  try{
-  const result=await db.prepare("SELECT json_extract(payload,'$.lifts') AS lifts,json_extract(payload,'$.comparison') AS comparison FROM evidence_cache WHERE cache_key >= ? AND cache_key < ? ORDER BY cache_key DESC LIMIT 13").bind('resort-hour:'+hourSlot(now-12*3600000),'resort-hour;').all();
+  const result=await db.prepare("SELECT lifts,comparison FROM (SELECT json_extract(payload,'$.lifts') AS lifts,json_extract(payload,'$.comparison') AS comparison FROM evidence_cache WHERE cache_key >= ? AND cache_key < ? ORDER BY cache_key DESC LIMIT 13) UNION ALL SELECT json_group_array(json_object('id',substr(road,8),'source',source,'issuedAt',json_extract(report,'$.issueDispute.issuedAt'),'observedAt',json_extract(report,'$.issueDispute.conflictingObservedAt'),'state','disputed','sameStampConflict',json(CASE WHEN json_extract(report,'$.issueDispute.lifts')=1 THEN 'true' ELSE 'false' END),'terrainDisputed',json(CASE WHEN json_extract(report,'$.issueDispute.terrain')=1 THEN 'true' ELSE 'false' END),'trailDisputed',json(CASE WHEN json_extract(report,'$.issueDispute.terrain')=1 THEN 'true' ELSE 'false' END))) AS lifts,NULL AS comparison FROM road_state WHERE road IN ('resort:heavenly','resort:kirkwood','resort:northstar') AND json_valid(report) AND json_extract(report,'$.issueDispute.state')='same-issue-dispute' AND json_extract(report,'$.issueDispute.issuedAt')=json_extract(report,'$.issuedAt') HAVING COUNT(*)>0").bind('resort-hour:'+hourSlot(now-12*3600000),'resort-hour;').all();
   return result.results.map(r=>({lifts:JSON.parse(r.lifts||'[]'),comparison:JSON.parse(r.comparison||'null')}));
  }catch{return null}
 }
