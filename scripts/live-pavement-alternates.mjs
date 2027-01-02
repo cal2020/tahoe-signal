@@ -109,7 +109,7 @@ export function compareAlternatePavement(app,sources,now=Date.now()){
   sourceResults[key]={status:rows.length&&matched===rows.length?'listing-agreement-verified':'listing-agreement-incomplete',...(source?.check?{sourceCheck:source.check}:{}),matched,total:rows.length,sourceRows:sourceRows.size,sourceCandidateStations:[...sourceRows.values()].filter(r=>r.values.length&&recent(r.ms,now,30)).length,withheld:rows.filter(r=>r.state==='withheld-confirmed').length,rows};
  }
  const verified=Object.values(sourceResults).filter(r=>r.status==='listing-agreement-verified').length;
- const primaryCoverageConsistent=Number.isFinite(appAt)&&Math.abs(now-appAt)<=300000&&app?.coverage?.current===primaryCurrent;
+ const primaryCoverageConsistent=Number.isFinite(appAt)&&appAt<=now&&now-appAt<=300000&&app?.coverage?.current===primaryCurrent;
  return {status:verified===3&&primaryCoverageConsistent?'alternate-listing-agreement-verified':'alternate-listing-agreement-incomplete',scope:'Distributor row, observation-clock, values, quarantine and coverage accounting only. All are the same Caltrans instruments; never increase verified surface coverage from these rows.',checkedAt:new Date(now).toISOString(),appAt:app?.retrievedAt??null,primaryCoverageConsistent,primaryCurrent,verified,total:3,sources:sourceResults};
 }
 function archiveURL(now,minutes=180){
@@ -134,7 +134,7 @@ export async function checkLivePavementAlternates({fetcher=fetch,origin=ORIGIN,c
  pavementSession.observeApp(app);
  const now=clock(),appAt=Date.parse(app.retrievedAt);
  // Reconstruct only trusted URLs; never execute an arbitrary app-supplied URL.
- const end=Number.isFinite(appAt)&&Math.abs(appAt-now)<=300000?appAt:now;
+ const end=Number.isFinite(appAt)&&appAt<=now&&now-appAt<=300000?appAt:now;
  // The worker may retry a narrower hour after a slow archive request.
  // Reconstruct only an exact allowed URL, preserving its source window.
  const archiveOne=archiveURL(end,60),archiveThree=archiveURL(end,180);
