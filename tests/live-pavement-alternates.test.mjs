@@ -55,7 +55,7 @@ test('Live audit reconstructs an exact narrower official archive window and pres
 });
 
 test('live alternate audit preserves safe exact transport receipts and does not repeat a denied or throttled source',async()=>{
- for(const status of [403,429]){
+ for(const status of [401,403,429,451]){
   let appCalls=0,sourceCalls=0;
   const fetcher=async(url,opts)=>{
    const s=String(url);if(s.endsWith('/api/pavement')){appCalls++;return Response.json(app())}
@@ -65,10 +65,10 @@ test('live alternate audit preserves safe exact transport receipts and does not 
    return new Response(madis(mrow()));
   };
   const r=await checkLivePavementAlternates({fetcher,origin:'https://example.invalid',clock:()=>now});
-  assert.equal(r.status,'alternate-listing-agreement-incomplete');assert.equal(appCalls,1);assert.equal(sourceCalls,3);
+  assert.equal(r.status,'alternate-listing-agreement-incomplete');assert.equal(appCalls,1);assert.equal(sourceCalls,2);
   assert.equal(r.sources.backup.sourceCheck.transportFailure,'http-status');assert.equal(r.sources.backup.sourceCheck.httpStatus,status);
   assert.match(r.sources.backup.sourceCheck.source,/mesonet\.agron\.iastate\.edu\/cgi-bin\/request\/rwis\.py/);
-  assert.equal(r.sources.currentMirror.sourceCheck.state,'listing-read');
+  assert.equal(r.sources.currentMirror.sourceCheck.state,'provider-suppressed');assert.equal(r.sources.currentMirror.sourceCheck.blockedHttpStatus,status);assert.equal(r.sources.currentMirror.sourceCheck.requested,false);assert.equal(r.sources.currentMirror.sourceCheck.httpStatus,undefined);assert.equal(r.sources.madis.sourceCheck.state,'listing-read');
  }
 });
 test('live alternate audit keeps transient source failure before fresh exact comparison',async()=>{
@@ -82,4 +82,23 @@ test('live alternate audit keeps transient source failure before fresh exact com
  const r=await checkLivePavementAlternates({fetcher:f,origin:'https://example.invalid',clock:()=>now});
  assert.equal(r.status,'alternate-listing-agreement-verified');assert.equal(attempts,2);
  assert.equal(r.attempts[0].sources.backup.sourceCheck.httpStatus,503);assert.equal(r.attempts[1].sources.backup.sourceCheck.state,'listing-read');
+});
+
+test('alternate audit defers both IEM reads when app pause is unreadable, while independent NOAA remains readable',async()=>{
+ const calls=[];
+ const r=await checkLivePavementAlternates({origin:'https://example.invalid',clock:()=>now,fetcher:async u=>{
+  calls.push(u);if(u.endsWith('/api/pavement'))return Response.json({...app(),pauseStorage:{iem:'unverified'}});
+  assert.ok(u.includes('madis-data'));return new Response(madis(mrow()));
+ }});
+ assert.equal(calls.length,2);assert.equal(r.verified,1);
+ for(const key of ['backup','currentMirror'])assert.deepEqual([r.sources[key].sourceCheck.state,r.sources[key].sourceCheck.requested,r.sources[key].sourceCheck.httpStatus],['provider-pause-unverified',false,undefined]);
+});
+test('future app receipt cannot certify alternate coverage even if source rows match',async()=>{
+ const r=await checkLivePavementAlternates({origin:'https://example.invalid',clock:()=>now,fetcher:async u=>{
+  if(u.endsWith('/api/pavement'))return Response.json({...app(),retrievedAt:new Date(now+60000).toISOString()});
+  if(u.includes('/rwis.py'))return new Response(h+'\n'+csv());
+  if(u.includes('/currents.json'))return Response.json({data:[current]});
+  return new Response(madis(mrow()));
+ }});
+ assert.equal(r.verified,3);assert.equal(r.primaryCoverageConsistent,false);assert.equal(r.status,'alternate-listing-agreement-incomplete');
 });

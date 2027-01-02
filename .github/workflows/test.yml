@@ -11,6 +11,11 @@ on:
         default: true
 permissions:
   contents: read
+# A later live audit must restore the preceding publisher pause cache, not
+# race an in-progress source sweep. PR runs retain their own ref groups.
+concurrency:
+  group: ridgepop-audit-${{ github.event_name == 'pull_request' && github.ref || 'live' }}
+  cancel-in-progress: false
 jobs:
   verify:
     runs-on: ubuntu-latest
@@ -107,15 +112,24 @@ jobs:
       - name: Independently compare official lift and trail inventories
         if: ${{ always() && github.event_name != 'pull_request' }}
         run: node scripts/live-operations-agreement.mjs
-      - name: Independently verify California pavement sensor freshness and exact direct observations
+      - name: Restore independent California pavement publisher pause receipts
+        id: pavement_pause_restore
         if: ${{ always() && github.event_name != 'pull_request' }}
-        run: node scripts/live-pavement-agreement.mjs
-      - name: Independently verify alternate pavement rows and quarantine (not direct surface coverage)
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/ridgepop-pavement-audit-pause.json
+          key: ridgepop-pavement-audit-pause-v1-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: ridgepop-pavement-audit-pause-v1-
+      - name: Independently verify direct and alternate pavement evidence and compare exact built candidate
+        id: pavement_audit
         if: ${{ always() && github.event_name != 'pull_request' }}
-        run: node scripts/live-pavement-alternates.mjs
-      - name: Compare exact built candidate pavement and alternate distributor evidence
-        if: ${{ always() && github.event_name != 'pull_request' }}
-        run: node scripts/check-candidate.mjs --pavement-only
+        run: node scripts/live-pavement-suite.mjs --pause-file "$RUNNER_TEMP/ridgepop-pavement-audit-pause.json" ${{ steps.pavement_pause_restore.outcome != 'success' && '--pause-state-unavailable' || '' }} ${{ steps.pavement_pause_restore.outputs.cache-matched-key != '' && '--pause-cache-expected' || '' }}
+      - name: Save newly observed California pavement publisher pause receipts
+        if: ${{ always() && github.event_name != 'pull_request' && steps.pavement_audit.outputs.new_denial == 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/ridgepop-pavement-audit-pause.json
+          key: ridgepop-pavement-audit-pause-v1-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Independently compare Nevada direct NDOT weather and surface field availability (not pavement verification)
         if: ${{ always() && github.event_name != 'pull_request' }}
         run: node scripts/live-nevada-rwis-agreement.mjs

@@ -1,3 +1,4 @@
+import {createPavementAuditSession} from './pavement-audit-session.mjs';
 // Independent known-station surface-observation audit. Never promotes
 // mirrored air or road-weather temperatures to a direct pavement reading.
 import {pathToFileURL} from 'node:url';
@@ -132,26 +133,31 @@ export function comparePavement(app,feeds,now=Date.now()){
   checkedAt:new Date(now).toISOString(),appRetrievedAt:app?.retrievedAt??null,appFresh,currentVerified:verified,unavailableDisclosed:disclosed,sourceMissingDisclosed,sourceOutOfServiceDisclosed,sourceUnavailableDisclosed,sourceServiceUnverifiedDisclosed,total:roster.length,extras,
   alternateSources:Object.fromEntries(['backup','currentMirror','madis'].map(k=>[k,{available:app?.[k]?.unavailable===false,rows:list(app?.[k]?.rows).length}])),rows};
 }
-export async function checkLivePavementAgreement({fetcher=fetch,origin=HOST,now}={}){
- const read=async(url,format)=>{const r=await fetcher(url,{signal:AbortSignal.timeout(20000),cache:'no-store',headers:{'Cache-Control':'no-cache',Accept:format==='json'?'application/json':format==='xml'?'application/xml, text/xml, */*':'text/plain, text/csv, */*'}});if(!r.ok)throw Error('HTTP '+r.status);return format==='json'?r.json():r.text()};
+export async function checkLivePavementAgreement({fetcher=fetch,origin=HOST,now,clock=now===undefined?Date.now:()=>now,pavementSession=createPavementAuditSession(clock)}={}){
+ const guarded=pavementSession.wrap(fetcher);
+ const read=async(url,format)=>{const r=await guarded(url,{signal:AbortSignal.timeout(20000),cache:'no-store',headers:{'Cache-Control':'no-cache',Accept:format==='json'?'application/json':format==='xml'?'application/xml, text/xml, */*':'text/plain, text/csv, */*'}});if(!r.ok)throw Error('HTTP '+r.status);return format==='json'?r.json():r.text()};
  const source=async(url,format)=>{
   let body;
   try{body=await read(url,format)}catch(e){
+   if(e?.auditPause)return {url,format,rows:[],failed:true,checkedAt:new Date(clock()).toISOString(),...e.auditPause};
    const status=String(e?.message||'').match(/^HTTP ([45]\d{2})$/);
-   return {url,format,rows:[],failed:true,checkedAt:new Date().toISOString(),state:e?.name==='SyntaxError'?'report-invalid':'source-unavailable',...(e?.name==='SyntaxError'?{}:{transportFailure:status?'http-status':e?.name==='TimeoutError'?'timeout':e?.name==='AbortError'?'aborted':'network-error',...(status?{httpStatus:Number(status[1])}:{})})};
+   return {url,format,rows:[],failed:true,checkedAt:new Date(clock()).toISOString(),state:e?.name==='SyntaxError'?'report-invalid':'source-unavailable',...(e?.name==='SyntaxError'?{}:{transportFailure:status?'http-status':e?.name==='TimeoutError'?'timeout':e?.name==='AbortError'?'aborted':'network-error',...(status?{httpStatus:Number(status[1])}:{})})};
   }
-  try{return {url,format,rows:directRows(body,format),checkedAt:new Date().toISOString(),state:'listing-read'}}catch{return {url,format,rows:[],failed:true,checkedAt:new Date().toISOString(),state:'report-invalid'}}
+  try{return {url,format,rows:directRows(body,format),checkedAt:new Date(clock()).toISOString(),state:'listing-read'}}catch{return {url,format,rows:[],failed:true,checkedAt:new Date(clock()).toISOString(),state:'report-invalid'}}
  };
- const [app,...feeds]=await Promise.all([read(origin+'/api/pavement','json'),...['json','csv','xml','txt'].map(format=>source(ROOT+format,format))]);
+ const app=await read(origin+'/api/pavement','json');
+ pavementSession.observeApp(app);
+ const feeds=[];
+ for(const format of ['json','csv','xml','txt'])feeds.push(await source(ROOT+format,format));
  // Independently retrieve the exact official minute-bucket URL if the
  // application selected that source; never fetch arbitrary app-provided URLs.
- const clock=now??Date.now(),buckets=new Set(Array.from({length:7},(_,i)=>new Date(clock+(1-i)*60000).toISOString().slice(0,16).replace(/[-T:]/g,'')));
+ const auditAt=now??clock(),buckets=new Set(Array.from({length:7},(_,i)=>new Date(auditAt+(1-i)*60000).toISOString().slice(0,16).replace(/[-T:]/g,'')));
  const urls=[...new Set(list(app?.points).map(p=>p.source).filter(u=>typeof u==='string'&&u.startsWith(ROOT+'json?t=')&&buckets.has(u.slice((ROOT+'json?t=').length))))];
  const denied=feeds.find(f=>[401,403,429,451].includes(f.httpStatus));
  // A known denial covers the official publisher, not merely the first URL.
  // Never chase an app-selected minute representation after access is denied.
- if(!denied)feeds.push(...await Promise.all(urls.slice(0,2).map(url=>source(url,'json'))));
- return {...(denied?{directAccessBlocked:{host:'cwwp2.dot.ca.gov',httpStatus:denied.httpStatus,checkedAt:denied.checkedAt}}:{}),...comparePavement(app,feeds,now??Date.now()),sources:feeds.map(f=>({format:f.format,url:f.url,available:!f.failed,sourceRows:f.rows.length,checkedAt:f.checkedAt,state:f.state,...(f.transportFailure?{transportFailure:f.transportFailure}:{}),...(f.httpStatus?{httpStatus:f.httpStatus}:{})}))};
+ if(!pavementSession.restriction('direct'))for(const url of urls.slice(0,2)){if(pavementSession.restriction('direct'))break;feeds.push(await source(url,'json'))}
+ return {...(denied?{directAccessBlocked:{host:'cwwp2.dot.ca.gov',httpStatus:denied.httpStatus,checkedAt:denied.checkedAt}}:{}),directAuditPause:pavementSession.restriction('direct'),...comparePavement(app,feeds,now??clock()),sources:feeds.map(f=>({format:f.format,url:f.url,available:!f.failed,sourceRows:f.rows.length,checkedAt:f.checkedAt,state:f.state,...(f.transportFailure?{transportFailure:f.transportFailure}:{}),...(f.httpStatus?{httpStatus:f.httpStatus}:{}),...(f.requested===false?{requested:false}:{}),...(f.blockedHttpStatus?{blockedHttpStatus:f.blockedHttpStatus,denialCheckedAt:f.denialCheckedAt,retryAt:f.retryAt}:{})}))};
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
  try{const result=await checkLivePavementAgreement();console.log(JSON.stringify(result));if(result.status!=='pavement-coverage-verified')process.exitCode=1}

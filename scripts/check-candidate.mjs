@@ -5,7 +5,8 @@
 // fields with the same independent NWS responses, without re-reading 511.
 // --resorts-only checks official numeric snow and detailed lift/trail listings.
 // --corridor-only checks each of four Mt. Rose reference forecasts and alerts.
-// --pavement-only checks direct known stations and separate alternate evidence.
+// --pavement-only retains both gates but requires the coordinated pavement audit
+// to supply a publisher-guarded Worker transport.
 // Each direct comparison keeps its own source and application publication clocks.
 import {pathToFileURL} from 'node:url';
 import {readFile} from 'node:fs/promises';
@@ -23,9 +24,10 @@ import {checkRoseRoute} from './live-rose-route-agreement.mjs';
 import {checkLivePavementAgreement} from './live-pavement-agreement.mjs';
 import {checkLivePavementAlternates} from './live-pavement-alternates.mjs';
 const origin='https://candidate.invalid';
+const deferredPavement=new Set(['pavement','pavementAlternates']);
 const deferredNevada=new Set(['nevada','nevadaSigns','nevadaWeather','nevadaDirectRWIS','nevadaPatrol']);
 const publicPaths=new Set(['/api/version','/api/pavement','/api/chain-points','/api/snow','/api/lift-terrain','/api/storm-base','/api/storm-mid','/api/storm-brief','/api/return-weather-rose']);
-const comparisons=[['checkpoints',checkLiveCheckpointAgreement,'checkpoint-source-agreement-verified'],['nevada',checkLiveNevadaAgreement,'nevada-listing-agreement-verified'],['nevadaSigns',checkLiveNevadaSignAgreement,'nevada-sign-listing-agreement-verified'],['nevadaWeather',checkLiveNevadaWeatherAgreement,'nevada-weather-listing-verified'],['nevadaDirectRWIS',checkLiveDirectRWIS,'direct-rwis-agreement-verified'],['nevadaPatrol',({fetcher,origin,clock})=>checkLivePatrolAgreement({fetcher,base:origin,now:clock}),'patrol-listing-agreement-verified'],['snow',checkLiveSnowAgreement,'snow-listing-agreement-verified'],['operations',checkLiveOperationsAgreement,'operations-listing-agreement-verified'],['grid',checkLiveGridAgreement,'grid-source-agreement-verified'],['roseCorridor',checkRoseRoute,'rose-route-agreement-verified'],['pavement',({fetcher,origin,clock})=>checkLivePavementAgreement({fetcher,origin,now:clock()}),'pavement-coverage-verified'],['pavementAlternates',checkLivePavementAlternates,'alternate-listing-agreement-verified']];
+const comparisons=[['checkpoints',checkLiveCheckpointAgreement,'checkpoint-source-agreement-verified'],['nevada',checkLiveNevadaAgreement,'nevada-listing-agreement-verified'],['nevadaSigns',checkLiveNevadaSignAgreement,'nevada-sign-listing-agreement-verified'],['nevadaWeather',checkLiveNevadaWeatherAgreement,'nevada-weather-listing-verified'],['nevadaDirectRWIS',checkLiveDirectRWIS,'direct-rwis-agreement-verified'],['nevadaPatrol',({fetcher,origin,clock})=>checkLivePatrolAgreement({fetcher,base:origin,now:clock}),'patrol-listing-agreement-verified'],['snow',checkLiveSnowAgreement,'snow-listing-agreement-verified'],['operations',checkLiveOperationsAgreement,'operations-listing-agreement-verified'],['grid',checkLiveGridAgreement,'grid-source-agreement-verified'],['roseCorridor',checkRoseRoute,'rose-route-agreement-verified'],['pavement',({fetcher,origin,clock,pavementSession})=>checkLivePavementAgreement({fetcher,origin,clock,pavementSession}),'pavement-coverage-verified'],['pavementAlternates',checkLivePavementAlternates,'alternate-listing-agreement-verified']];
 export function readOnlyCandidateFetcher(worker,sourceFetch=fetch){
  return async (url,options={})=>{
   const p=new URL(url);
@@ -39,7 +41,7 @@ export function readOnlyCandidateFetcher(worker,sourceFetch=fetch){
   return sourceFetch(url,options);
  };
 }
-export async function checkCandidate({worker,sourceFetch=fetch,clock=Date.now,profile='all',expectedBuild=null,wait}={}){
+export async function checkCandidate({worker,sourceFetch=fetch,clock=Date.now,profile='all',expectedBuild=null,wait,pavementSession=null}={}){
  if(!['all','forecast','resorts','corridor','pavement'].includes(profile))throw Error('Unknown candidate comparison profile');
  const selected=profile==='forecast'?comparisons.filter(([name])=>name==='grid'):profile==='resorts'?comparisons.filter(([name])=>['snow','operations'].includes(name)):profile==='corridor'?comparisons.filter(([name])=>name==='roseCorridor'):profile==='pavement'?comparisons.filter(([name])=>['pavement','pavementAlternates'].includes(name)):comparisons;
  const gates=[...selected.map(([name,,status])=>[name,status]),...(selected.some(([name])=>name==='grid')?[['skiOutlook','ski-outlook-source-agreement-verified']]:[])];
@@ -54,8 +56,9 @@ export async function checkCandidate({worker,sourceFetch=fetch,clock=Date.now,pr
   // pause. Keep the gates visible and incomplete; use the guarded live
   // comparison and captured NDOT replay instead.
   if(deferredNevada.has(name)){results[name]={status:'comparison-deferred-provider-pause-unverified',error:'Unbound candidate cannot verify the shared Nevada 511 pause. Use the guarded live audit and captured NDOT replay.'};continue}
+  if(deferredPavement.has(name)&&!pavementSession){results[name]={status:'comparison-deferred-provider-pause-unverified',error:'Use the coordinated pavement audit, which guards the compiled worker transport and independent comparators with the same publisher pauses.'};continue}
   try{
-   const result=await check({fetcher,origin,clock,session,...(wait?{wait}:{})});
+   const result=await check({fetcher,origin,clock,session,pavementSession,...(wait?{wait}:{})});
    if(name==='grid'){
     const {skiOutlook,...grid}=result;results.grid=grid;results.skiOutlook=skiOutlook??{status:'comparison-unavailable',error:'No independent outlook result'};
    }else results[name]=result;

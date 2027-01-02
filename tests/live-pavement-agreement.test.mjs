@@ -52,11 +52,11 @@ test('direct pavement source read distinguishes an HTTP refusal from a malformed
   assert.equal(opt.cache,'no-store');
   if(url.endsWith('/api/pavement'))return Response.json({retrievedAt:new Date(now).toISOString(),points:[point]});
   if(url.endsWith('.json'))return Response.json(raw);
-  if(url.endsWith('.csv'))return new Response(null,{status:403});
+  if(url.endsWith('.xml'))return new Response(null,{status:403});
   return new Response('invalid listing');
  };
  const r=await checkLivePavementAgreement({fetcher:f,now});assert.equal(r.currentVerified,1);
- assert.equal(r.sources.find(s=>s.format==='csv').httpStatus,403);assert.equal(r.sources.find(s=>s.format==='xml').state,'report-invalid');
+ assert.equal(r.sources.find(s=>s.format==='xml').httpStatus,403);assert.equal(r.sources.find(s=>s.format==='csv').state,'report-invalid');assert.equal(r.sources.find(s=>s.format==='txt').state,'provider-suppressed');
 });
 
 test('same-clock station service disagreement cannot validate an otherwise matching direct surface measurement',()=>{
@@ -108,5 +108,16 @@ test('independent audit never requests a minute representation after an official
   if(url.endsWith('.csv'))return new Response('',{status:403});
   return new Response('',{status:503});
  };
- const r=await checkLivePavementAgreement({fetcher,now});assert.equal(r.directAccessBlocked.httpStatus,403);assert.equal(r.currentVerified,1);assert.equal(calls.length,5);assert.ok(!calls.includes(exact));
+ const r=await checkLivePavementAgreement({fetcher,now});assert.equal(r.directAccessBlocked.httpStatus,403);assert.equal(r.currentVerified,1);assert.equal(calls.length,3);assert.ok(!calls.includes(exact));assert.ok(r.sources.filter(s=>['xml','txt'].includes(s.format)).every(s=>s.state==='provider-suppressed'&&s.requested===false&&s.blockedHttpStatus===403&&!s.httpStatus));
+});
+
+test('direct source audit respects an actual app pause or unverified durable state without re-reading the publisher',async()=>{
+ const {checkLivePavementAgreement}=await import('../scripts/live-pavement-agreement.mjs');
+ const checkedAt=new Date(now-60000).toISOString(),retryAt=new Date(now+1800000).toISOString();
+ for(const evidence of [{directSourceAccess:{host:'cwwp2.dot.ca.gov',district:3,httpStatus:403,checkedAt,retryAt}},{pauseStorage:{direct:'unverified'}}]){
+  let calls=0;
+  const r=await checkLivePavementAgreement({now,fetcher:async url=>{calls++;assert.ok(url.endsWith('/api/pavement'));return Response.json({retrievedAt:new Date(now).toISOString(),points:[],...evidence})}});
+  assert.equal(calls,1);assert.equal(r.currentVerified,0);assert.equal(r.directAccessBlocked,undefined);
+  assert.ok(r.sources.every(s=>s.requested===false&&!s.httpStatus&&s.state===(evidence.directSourceAccess?'provider-suppressed':'provider-pause-unverified')));
+ }
 });
