@@ -35,6 +35,10 @@ test('issue mismatch preserves both publication clocks and direction of the mism
  assert.deepEqual(r.issues.grid,{appAt:start,sourceAt:issue,relation:'independent-source-older'});
  assert.equal(compare({...app,hours:[...app.hours,...app.hours]}).state,'duplicate-app-hours');
 });
+test('different-issue audit preserves bounded app withholding and revalidation evidence without implying recovery',()=>{
+ const older=new Date(now-8*hour).toISOString(),r=compare({...app,issuedAt:older,gridIssuedAt:older,unavailable:true,hours:[],officePeerLag:{state:'unresolved',reason:'exact-current-generation-not-verified',peerGrid:'REV/42,98',peerHourlyIssue:issue,recheckHourlyIssue:older,recheckGridIssue:older,arbitrary:'PRIVATE NOTES'},archiveConstraint:{hourly:'older-issue',grid:'disputed',other:'PRIVATE NOTES'},archiveIssue:{issuedAt:issue,gridIssuedAt:issue,checkedAt:start,other:'PRIVATE NOTES'},archiveRevalidation:{state:'unresolved',reason:'cell-recheck-budget-already-used',attempts:[{product:'grid',issue:older,state:'transport-unavailable',requested:true}]}});
+ assert.equal(r.state,'different-issue');assert.equal(r.appUnavailable,true);assert.equal(r.appOfficePeerLag.reason,'exact-current-generation-not-verified');assert.equal(r.appOfficePeerLag.recheckHourlyIssue,older);assert.deepEqual(r.appArchiveConstraint,{hourly:'older-issue',grid:'disputed'});assert.deepEqual(r.appArchiveIssue,{issuedAt:issue,gridIssuedAt:issue,checkedAt:start});assert.equal(r.appArchiveRevalidation.attempts[0].state,'transport-unavailable');assert.doesNotMatch(JSON.stringify(r),/PRIVATE NOTES/);
+});
 test('corridor audit refuses missing or stale app receipt before official reads',async()=>{
  const calls=[],points=[app,...['South Reno','SR-431 Bulls Eye','Mt. Rose Highway summit'].map(name=>({...app,name}))];
  for(const retrievedAt of [null,new Date(now-6*60000).toISOString(),new Date(now+2*60000).toISOString()]){

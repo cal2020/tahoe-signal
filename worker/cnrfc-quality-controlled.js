@@ -133,7 +133,7 @@ async function freezeQCForecasts(db,p,observedAt){
  let newRows=0;
  for(const w of p.windows){
   const l=leadBucket(w.start-observedAt);if(l===null||conflicts.has(w.start+'|'+w.end))continue;
-  const row={station:p.station,point:p.point,lat:p.lat,lon:p.lon,elevationFt:p.elevationFt,gridId:p.gridId,issued:p.issued,captured:observedAt,source:p.source,start:w.start,end:w.end,amountIn:w.amountIn,rawAmount:w.rawAmount,rawUnit:w.rawUnit,lead:l,state:'frozen'};
+  const row={station:p.station,point:p.point,lat:p.lat,lon:p.lon,elevationFt:p.elevationFt,gridId:p.gridId,issued:p.issued,captured:observedAt,source:p.source,start:w.start,end:w.end,amountIn:w.amountIn,rawAmount:w.rawAmount,rawUnit:w.rawUnit,...(p.sourceRepresentation?{sourceRepresentation:p.sourceRepresentation}:{}),lead:l,state:'frozen'};
   writes.push(db.prepare('INSERT OR IGNORE INTO evidence_cache(cache_key,payload,observed) VALUES(?,?,?)').bind(predKey(p,w.start,l),JSON.stringify(row),iso(observedAt)));newRows++;
  }
  if(writes.length)await db.batch(writes);
@@ -149,21 +149,54 @@ async function captureQCForecast(db,read,now=Date.now(),slot=now){
  if(shared?.retryAt>now)return {state:'publisher-pause-active',retryAt:shared.retryAt};
  if(prior&&(!number(prior.checked)||now-prior.checked<3*hour))return {state:'not-due'};
  if(!(await claim(db,key,{state:'checking',checked:now,station,issued:prior?.issued??null},now,3*hour)).meta?.changes)return {state:'not-due'};
- let result;
+ let result,representationCheck=null;
  try{
   const lat=id[2].toFixed(4),lon=id[3].toFixed(4),url='https://api.weather.gov/points/'+lat+','+lon;
   const point=await read(url),p=point?.properties;
   if(!['REV','STO','MTR'].includes(p?.gridId)||![p.gridX,p.gridY].every(x=>Number.isInteger(x)&&x>=0&&x<1000)||p.forecastGridData!=='https://api.weather.gov/gridpoints/'+p.gridId+'/'+p.gridX+','+p.gridY)result=bad('point-grid-mapping');
   else{
-   const raw=await read(p.forecastGridData,'geojson'),qualified=qualifiedNativeQPF(station,point,raw,now);
+   const raw=await read(p.forecastGridData,'geojson');let qualified=qualifiedNativeQPF(station,point,raw,now);
+   // A materially aged but identity-qualified issue, or a regressed issue
+   // relative to the retained exact station, warrants one same-cell JSON-LD
+   // revalidation. Preserve the original forecast bucket and never copy
+   // neighboring values or substitute the read time for the issue clock.
+   if(qualified){
+    qualified.sourceRepresentation='geojson';
+    if(now-qualified.issued>=3*hour||number(prior?.issued)&&qualified.issued<prior.issued){
+     representationCheck={state:'unresolved',selected:'geojson',initialIssue:qualified.issued,secondIssue:null};
+     try{
+      const next=qualifiedNativeQPF(station,point,await read(p.forecastGridData,'jsonld'),now);
+      if(!next||next.gridId!==qualified.gridId||next.elevationFt!==qualified.elevationFt)representationCheck.reason='exact-cell-or-elevation-unverified';
+      else{
+       representationCheck.secondIssue=next.issued;
+       if(next.issued>qualified.issued&&(!number(prior?.issued)||next.issued>=prior.issued)){
+        representationCheck.state='newer-exact-issue';representationCheck.selected='jsonld';qualified={...next,sourceRepresentation:'jsonld'};
+       }else if(next.issued===qualified.issued){
+        const key=w=>w.start+'|'+w.end,a=new Map(qualified.windows.map(w=>[key(w),w])),b=new Map(next.windows.map(w=>[key(w),w]));
+        const conflicts=new Set([...qualified.disputed,...next.disputed]);
+        for(const k of new Set([...a.keys(),...b.keys()])){
+         const x=a.get(k),y=b.get(k);
+         if(x&&y?(x.rawUnit!==y.rawUnit||x.rawAmount!==y.rawAmount):((x||y).start>now))conflicts.add(k);
+        }
+        if(conflicts.size){representationCheck.state='same-issue-disputed';qualified={...qualified,disputed:[...conflicts]}}
+        else representationCheck.reason='same-issue-no-advance';
+       }else representationCheck.reason='older-or-regressed-alternate';
+      }
+     }catch(e){
+      const status=Number(/Source returned (\d{3})/.exec(e?.message||'')?.[1])||null;
+      if([401,403,429,451].includes(status)){representationCheck.state='access-refused';representationCheck.reason='http-'+status;throw e}
+      representationCheck.reason=e?.message==='Unverified grid representation'?'representation-unverified':'transport-unavailable';
+     }
+    }
+   }
    result=qualified?await freezeQCForecasts(db,qualified,now):bad('native-qpf-unqualified');
   }
  }catch(e){
-  const status=Number(/Source returned (\d{3})/.exec(e?.message||'')?.[1])||null,retryAt=deadline(status,null,now);
+  const status=Number(/Source returned (\d{3})/.exec(e?.message||'')?.[1])||null,retryAt=deadline(status,e?.retryAfter,now);
   result={state:'source-unavailable',httpStatus:status,retryAt};
   if(retryAt)await write(db,nwsCheck,{state:'publisher-pause-active',retryAt,checked:now},now).run();
  }
- const receipt={...result,station,checked:now,issued:result.storedIssue??prior?.issued??null};await finish(db,key,receipt,now);return receipt;
+ const receipt={...result,...(representationCheck?{representationCheck}:{}),station,checked:now,issued:result.storedIssue??prior?.issued??null};await finish(db,key,receipt,now);return receipt;
 }
 function reconcileQCReports(reports){
  const out=new Map();

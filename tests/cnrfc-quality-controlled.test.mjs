@@ -119,3 +119,71 @@ test('scheduled independent audit cannot substitute a previous station when the 
  const r=await checkNativeForecast({fetcher:read(failed),clock:()=>t+h});assert.equal(r.reason,'latest-station-capture-unqualified');assert.equal(r.latestStationCheck.station,'KSAC');assert.equal(r.sourceReads,0);
  const stale=await checkNativeForecast({fetcher:read(app),clock:()=>t+2*h});assert.equal(stale.reason,'latest-station-check-expired');assert.equal(stale.latestStationCheck.station,'KRNO');assert.equal(source,0);
 });
+
+test('old native QPF receives one exact alternate representation; newer issue selected without changing original bucket',async()=>{
+ const t=Date.parse('2027-01-01T08:11Z'),db=database(),s=Date.parse('2027-01-02T12:00Z'),sameBucket=s+6*h;
+ const first=qpf('KRNO',t,[v(s,2.54),v(sameBucket,2.54)]),initialCalls=[];
+ await captureQCForecast(db,async(u,f)=>{initialCalls.push(f||'point');return u.includes('/points/')?first[0]:first[1]},t,t);
+ assert.deepEqual(initialCalls,['point','geojson']);
+ const later=t+4*h,old=structuredClone(first[1]),newer=qpf('KRNO',later,[v(s,5.08),v(sameBucket,5.08)])[1],calls=[];
+ const r=await captureQCForecast(db,async(u,f)=>{calls.push([u,f||null]);return u.includes('/points/')?first[0]:f==='jsonld'?newer:old},later,later);
+ assert.equal(calls.length,3);assert.equal(calls[1][0],calls[2][0]);assert.equal(calls[2][1],'jsonld');assert.equal(r.representationCheck.state,'newer-exact-issue');assert.equal(r.representationCheck.selected,'jsonld');assert.equal(r.issued,later-h);
+ const out=await readCnrfcQC(db,later);assert.equal(out.frozenForecasts,3);assert.equal(out.forecastEvidence.length,1);assert.equal(out.forecastEvidence[0].start,s);assert.equal(out.forecastEvidence[0].amountIn,.2);assert.equal(out.forecastEvidence[0].lead,12);assert.equal(out.forecastEvidence[0].sourceRepresentation,'jsonld');assert.equal(out.forecastEvidence[0].scoreEligible,false);
+ assert.equal((await captureQCForecast(db,()=>{throw Error('duplicate read')},later+1000,later)).state,'not-due');
+});
+test('native exact alternate cannot substitute wrong cell, elevation, old issue, null, or unavailable transport',async()=>{
+ const t=Date.parse('2027-01-01T08:11Z'),s=Date.parse('2027-01-01T18:00Z');
+ for(const mode of ['wrong-cell','wrong-elevation','older','same','unqualified','transport']){
+  const db=database(),a=qpf('KRNO',t,[v(s,2.54)],{updateTime:new Date(t-5*h).toISOString()}),b=qpf('KRNO',t,[v(s,5.08)])[1];
+  if(mode==='wrong-cell')b.properties.gridX++;
+  if(mode==='wrong-elevation')b.properties.elevation.value++;
+  if(mode==='older')b.properties.updateTime=new Date(t-6*h).toISOString();
+  if(mode==='same')Object.assign(b.properties,a[1].properties);
+  if(mode==='unqualified')b.properties.quantitativePrecipitation=null;
+  let calls=0;
+  const r=await captureQCForecast(db,async(u,f)=>{calls++;if(u.includes('/points/'))return a[0];if(f==='jsonld'){if(mode==='transport')throw Error('Timeout');return b}return a[1]},t,t);
+  assert.equal(calls,3,mode);assert.equal(r.representationCheck.state,'unresolved',mode);assert.equal(r.issued,t-5*h,mode);assert.equal(r.representationCheck.selected,'geojson',mode);
+  const e=(await readCnrfcQC(db,t)).forecastEvidence[0];assert.equal(e.amountIn,.1,mode);assert.equal(e.sourceRepresentation,'geojson',mode);
+ }
+});
+test('native alternate same-issue disagreement withholds exact future windows, including raw precision',async()=>{
+ const t=Date.parse('2027-01-01T08:11Z'),s=Date.parse('2027-01-01T18:00Z'),db=database(),a=qpf('KRNO',t,[v(s,2.54),v(s+6*h,5.08)],{updateTime:new Date(t-5*h).toISOString()}),b=structuredClone(a[1]);
+ b.properties.quantitativePrecipitation.values=[v(s,2.541),v(s+6*h,5.08)];
+ const r=await captureQCForecast(db,async(u,f)=>u.includes('/points/')?a[0]:f==='jsonld'?b:a[1],t,t);
+ assert.equal(r.state,'grid-disputed');assert.equal(r.representationCheck.state,'same-issue-disputed');assert.equal(r.disputedWindows,1);const e=(await readCnrfcQC(db,t)).forecastEvidence;assert.equal(e.length,1);assert.equal(e[0].start,s+6*h);
+});
+test('native alternate access refusal pauses future reads; no new prediction is frozen',async()=>{
+ const t=Date.parse('2027-01-01T08:11Z'),s=Date.parse('2027-01-01T18:00Z');
+ for(const status of [401,403,429,451]){
+  const db=database(),a=qpf('KRNO',t,[v(s,2.54)],{updateTime:new Date(t-5*h).toISOString()});let calls=0;
+  const r=await captureQCForecast(db,async(u,f)=>{calls++;if(u.includes('/points/'))return a[0];if(f==='jsonld')throw Error('Source returned '+status);return a[1]},t,t);
+  assert.equal(calls,3,status);assert.equal(r.state,'source-unavailable',status);assert.equal(r.representationCheck.state,'access-refused',status);assert.equal((await readCnrfcQC(db,t)).frozenForecasts,0,status);
+  assert.ok(r.retryAt>t,status);assert.equal((await captureQCForecast(db,()=>{throw Error('read after refusal')},t+60000,t)).state,'publisher-pause-active',status);
+ }
+});
+test('native check UI discloses checked time, selected issue and unresolved alternate without implying score',()=>{
+ const pg=page(),html=pg.run('stormQualityControlledGaugeHTML('+JSON.stringify({forecastChecks:[{station:'KVCB',state:'frozen',checked:now,issued:issue,representationCheck:{state:'newer-exact-issue',initialIssue:issue-h,secondIssue:issue}},{station:'KSUU',state:'frozen',checked:now-h,issued:issue-h,representationCheck:{state:'unresolved',initialIssue:issue-h,secondIssue:null}}]})+')');
+ assert.match(html,/Native forecast source checks/);assert.match(html,/KVCB/);assert.match(html,/newer exact-cell issue selected/);assert.match(html,/KSUU/);assert.match(html,/newer issue not established/);assert.match(html,/Independent live verification is still required/);
+});
+
+test('independent native audit can revalidate only an older exact direct issue via one verified alternate',async()=>{
+ const {checkNativeForecast}=await import('../scripts/audit-cnrfc-native-forecast.mjs');
+ const t=Date.parse('2027-01-01T08:11Z'),s=Date.parse('2027-01-01T18:00Z'),db=database(),a=qpf('KRNO',t,[v(s,2.54)]);
+ await captureQCForecast(db,async u=>u.includes('/points/')?a[0]:a[1],t,t);const app=await readCnrfcQC(db,t),old=structuredClone(a[1]);old.properties.updateTime=new Date(t-5*h).toISOString();
+ for(const mode of ['recover','newer','wrong-cell','denied']){
+  const calls=[];const newer=structuredClone(a[1]);if(mode==='newer')newer.properties.updateTime=new Date(t).toISOString();if(mode==='wrong-cell')newer.properties.gridX++;
+  const r=await checkNativeForecast({clock:()=>t,fetcher:async(u,o)=>{
+   if(u.endsWith('/api/version'))return Response.json({build:'exact'});if(u.endsWith('/api/storm-accuracy'))return Response.json({qualityControlledSixHour:app});calls.push([u,o.headers.Accept]);
+   if(u.includes('/points/'))return Response.json(a[0]);if(o.headers.Accept==='application/ld+json')return mode==='denied'?new Response(null,{status:429,headers:{'Retry-After':'7200'}}):Response.json({'@context':{},...newer.properties},{headers:{'Content-Type':'application/ld+json'}});return Response.json(mode==='newer'?newer:old);
+  }});
+  assert.equal(calls.length,mode==='newer'?2:3,mode);
+  assert.equal(r.status,mode==='recover'?'native-forecast-representation-agreement':'native-forecast-agreement-incomplete',mode);
+  if(mode==='recover')assert.equal(r.representationReads[1].state,'newer-exact-issue-selected');
+  if(mode==='denied')assert.equal(r.accessBlocked.retryAt,t+2*h);
+ }
+});
+test('native alternate refusal honors the provider Retry-After beyond its default cooldown',async()=>{
+ const t=Date.parse('2027-01-01T08:11Z'),s=Date.parse('2027-01-01T18:00Z'),db=database(),a=qpf('KRNO',t,[v(s,2.54)],{updateTime:new Date(t-5*h).toISOString()});
+ const r=await captureQCForecast(db,async(u,f)=>{if(u.includes('/points/'))return a[0];if(f==='jsonld')throw Object.assign(Error('Source returned 429'),{retryAfter:'7200'});return a[1]},t,t);
+ assert.equal(r.retryAt,t+2*h);assert.equal((await captureQCForecast(db,()=>{throw Error('read after refusal')},t+h,t+h)).state,'publisher-pause-active');
+});

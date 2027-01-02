@@ -47,11 +47,13 @@ export function compareNativeForecasts(station,receipts,point,grid,now=Date.now(
  const matched=checks.filter(c=>c.state==='matched-raw-forecast').length;
  return {status:matched&&matched===checks.length?'native-forecast-representation-agreement':'native-forecast-agreement-incomplete',station,matched,total:checks.length,sourceIssue:issue,gridId:id,checks};
 }
-// One most-recent station only, at most a point and grid read. No blind retry,
+// One most-recent station only, a point and grid read plus one explicit
+// alternate representation when the valid direct issue is older than the
+// captured issue. No blind retry,
 // no browsing alternate hosts after refusal, no claim of all-station coverage.
 export async function checkNativeForecast({origin='https://ridgepop.com',fetcher=fetch,clock=Date.now,independentPause=null,pauseUnverified=false,evidenceSink}={}){
- let accessBlocked=null,sourceReads=0,receipt=null;
- const read=async url=>{const isOfficial=official(url);if(isOfficial)sourceReads++;const r=await fetcher(url,{headers:{Accept:'application/geo+json, application/json','User-Agent':'Ridgepop independent audit (ridgepop.com)'},cache:'no-store',redirect:'manual',signal:AbortSignal.timeout(12000)});if(!r.ok){if(isOfficial)accessBlocked=refusal(r.status,r.headers.get('Retry-After'),clock());await r.body?.cancel();throw Error('HTTP '+r.status)}return r.json()};
+ let accessBlocked=null,sourceReads=0,receipt=null,representationReads=[];
+ const read=async (url,format='geojson')=>{const isOfficial=official(url);if(isOfficial)sourceReads++;const r=await fetcher(url,{headers:{Accept:format==='jsonld'?'application/ld+json':'application/geo+json, application/json','User-Agent':'Ridgepop independent audit (ridgepop.com)'},cache:'no-store',redirect:'manual',signal:AbortSignal.timeout(12000)});if(!r.ok){if(isOfficial)accessBlocked=refusal(r.status,r.headers.get('Retry-After'),clock());await r.body?.cancel();throw Error('HTTP '+r.status)}const data=await r.json();if(format==='jsonld'){if(!/^application\/ld\+json(?:\s*;|$)/i.test(r.headers.get('content-type')||'')||!data||typeof data!=='object'||Array.isArray(data)||!Object.hasOwn(data,'@context'))throw Error('alternate representation unverified');return data.properties?data:{properties:data}}return data};
  const b=await read(origin+'/api/version'),d=await read(origin+'/api/storm-accuracy'),app=d.qualityControlledSixHour;
  const all=Array.isArray(app?.forecastEvidence)?app.forecastEvidence:[],checks=app?.forecastChecks||[];
  const now=clock(),latest=checks.filter(c=>Object.hasOwn(airports,c?.station)&&finite(c.checked)&&c.checked<=now).sort((a,b)=>b.checked-a.checked)[0];
@@ -67,14 +69,24 @@ export async function checkNativeForecast({origin='https://ridgepop.com',fetcher
   const [lat,lon]=airports[chosen.station],point=await read('https://api.weather.gov/points/'+lat.toFixed(4)+','+lon.toFixed(4));
   const uri=point?.properties?.forecastGridData;
   if(typeof uri!=='string'||!/^https:\/\/api\.weather\.gov\/gridpoints\/(REV|STO|MTR)\/\d{1,3},\d{1,3}$/.test(uri))throw Error('point mapping unqualified');
-  const grid=await read(uri),comparedAt=clock();result=compareNativeForecasts(chosen.station,selected,point,grid,comparedAt);
+  let grid=await read(uri),comparedAt=clock();result=compareNativeForecasts(chosen.station,selected,point,grid,comparedAt);
+  representationReads.push({format:'geojson',issue:result.sourceIssue??null,state:result.status});
+  if(result.gridId===chosen.gridId&&finite(result.sourceIssue)&&result.sourceIssue<chosen.issued){
+   try{
+    const alternate=await read(uri,'jsonld'),at=clock(),alternateResult=compareNativeForecasts(chosen.station,selected,point,alternate,at);
+    const h=g=>g?.properties?.elevation?.unitCode==='wmoUnit:m'?Math.round(g.properties.elevation.value/.3048):g?.properties?.elevation?.unitCode==='wmoUnit:ft'?Math.round(g.properties.elevation.value):null;
+    const accept=alternateResult.gridId===result.gridId&&h(alternate)===h(grid)&&h(grid)===chosen.elevationFt&&finite(alternateResult.sourceIssue)&&alternateResult.sourceIssue>result.sourceIssue;
+    representationReads.push({format:'jsonld',issue:alternateResult.sourceIssue??null,state:accept?'newer-exact-issue-selected':'unresolved'});
+    if(accept){grid=alternate;comparedAt=at;result=alternateResult}
+   }catch(e){representationReads.push({format:'jsonld',issue:null,state:accessBlocked?'access-refused':'unverified'});if(accessBlocked)throw e}
+  }
   // Preserve only exact public forecast evidence required for replay. No
   // user/device records, secrets, or unrelated grid fields.
   const p=point.properties,g=grid.properties;
   if(Array.isArray(g?.quantitativePrecipitation?.values)&&g.quantitativePrecipitation.values.length<=1500)receipt={station:chosen.station,comparedAt,appReceipts:selected,point:{geometry:point.geometry,properties:{gridId:p.gridId,gridX:p.gridX,gridY:p.gridY,forecastGridData:p.forecastGridData}},grid:{properties:{gridId:g.gridId,gridX:g.gridX,gridY:g.gridY,updateTime:g.updateTime,elevation:g.elevation,quantitativePrecipitation:g.quantitativePrecipitation}}};
  }catch(e){result={...result,station:chosen.station,total:selected.length,reason:String(e.message).slice(0,120)}}}
  const after=await read(origin+'/api/version'),buildStable=typeof b.build==='string'&&b.build===after.build;
- const output={...result,latestStationCheck:latest?{station:latest.station,state:latest.state,checked:latest.checked,issued:latest.issued??null}:null,sourceReads,...(accessBlocked?{accessBlocked}:{}),...(pause>clock()?{retryAt:pause}:{}),status:buildStable?result.status:'native-forecast-agreement-incomplete',buildBefore:b.build,buildAfter:after.build,buildStable,checkedAt:new Date(clock()).toISOString(),scope:'Latest observed scheduled station check, exact same-issue still-future native QPF representation only; not observations, complete coverage or forecast skill.'};
+ const output={...result,latestStationCheck:latest?{station:latest.station,state:latest.state,checked:latest.checked,issued:latest.issued??null}:null,sourceReads,representationReads,...(accessBlocked?{accessBlocked}:{}),...(pause>clock()?{retryAt:pause}:{}),status:buildStable?result.status:'native-forecast-agreement-incomplete',buildBefore:b.build,buildAfter:after.build,buildStable,checkedAt:new Date(clock()).toISOString(),scope:'Latest observed scheduled station check, exact same-issue still-future native QPF representation only; not observations, complete coverage or forecast skill.'};
  if(evidenceSink)await evidenceSink({evidenceKind:receipt?'live-public-source-read':sourceReads?'live-source-attempt':'app-only-no-source-request',result:output,receipt});
  return output;
 }

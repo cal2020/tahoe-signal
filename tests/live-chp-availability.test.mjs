@@ -1,17 +1,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {checkChpAvailability,chpAvailabilityClock,mobileCenterRoster,xmlCenterRoster} from '../scripts/live-chp-availability.mjs';
+import {checkChpAvailability,chpAvailabilityClock,mobileCenterRoster,xmlCenterRoster,independentQuickMapInventory} from '../scripts/live-chp-availability.mjs';
 const at=Date.parse('2027-01-02T01:25:00Z'),iso=new Date(at).toISOString(),headers={Date:new Date(at).toUTCString()};
 const names={TKCC:'Truckee',SACC:'Sacramento',GGCC:'Bay Area',STCC:'Stockton'};
 const xml='<State><Center ID="CHP">'+Object.keys(names).map(c=>'<Dispatch ID="'+c+'">'+(c==='TKCC'?'<Log ID="270101TK0001"><IncidentDetail>PRIVATE NOTES</IncidentDetail></Log>':'')+'</Dispatch>').join('')+'</Center></State>';
 const app={retrievedAt:iso,coverage:Object.keys(names).map(center=>({center,status:'ok',count:0})),priorIncidents:[{private:'PRIVATE NOTES'}]};
 const page=c=>'<ul><li><h2>Traffic for '+names[c]+'</h2></li><li></li></ul><a href="#">Back to Top</a>';
-const run=async({source=xml,sourceHeaders=headers,code=200,mobileCode=200,mobileBody={},application=app}={})=>{
+const run=async({source=xml,sourceHeaders=headers,code=200,mobileCode=200,mobileBody={},application=app,quickMapBody="",quickMapHeaders=headers,quickMapCode=200}={})=>{
  const calls=[];
  const result=await checkChpAvailability({clock:()=>at,fetcher:async url=>{
   calls.push(url);
   if(url.endsWith('/api/incidents'))return Response.json(application);
   if(url.endsWith('/sa.xml'))return new Response(source,{status:code,headers:sourceHeaders});
+  if(url.endsWith('/chp-only.kml'))return new Response(quickMapBody,{status:quickMapCode,headers:quickMapHeaders});
   const c=new URL(url).searchParams.get('DispatchId');return new Response(mobileBody[c]||page(c),{status:mobileCode,headers});
  }});
  return {result,calls};
@@ -68,4 +69,48 @@ test('an explicit app presentation conflict receives one bounded independent mob
  assert.equal(denied.result.directMobile.TKCC.presentationComparison.state,'unverified');
  const stale=await run({application:{...application,retrievedAt:new Date(at-601000).toISOString()}});
  assert.equal(stale.calls.length,2);assert.equal(stale.result.appCurrent,0);
+});
+
+const qmTime=new Date(at-30000).toISOString(),qmHeaders={...headers,'Last-Modified':new Date(qmTime).toUTCString()};
+const qmMarker=id=>`<Placemark><description><![CDATA[<p>CHP Incident ${id}</p><p>PRIVATE NOTES</p>]]></description></Placemark>`;
+const qmDoc=(...ids)=>`<kml xmlns="http://www.opengis.net/kml/2.2"><Document><name>CHP Incidents</name>${ids.map(qmMarker).join('')}</Document></kml>`;
+const qmApplication=(overrides={})=>({...app,quickMapCheck:{state:'complete',timeState:'checked',checkedAt:iso,lastModified:qmTime,listed:2,count:2,rejected:0,...overrides}});
+const qIds=['270101TK0001','270101BCFSP0001'];
+test('independent XML/HTML inventory counts corroborated BCFSP but never leaks descriptions or identifiers',()=>{
+ assert.deepEqual(independentQuickMapInventory(qmDoc(...qIds)),{listed:2,recognizedUniqueIdentifiers:2,invalid:0,duplicates:0,completeIdentityInventory:true,bcfsp:1});
+ assert.deepEqual(independentQuickMapInventory(qmDoc(qIds[0],qIds[0],'270101BADPREFIX0001')),{listed:3,recognizedUniqueIdentifiers:1,invalid:1,duplicates:1,completeIdentityInventory:false,bcfsp:0});
+ assert.equal(independentQuickMapInventory(qmDoc(...qIds).replace('</kml>','')),null);
+ assert.equal(independentQuickMapInventory('<!DOCTYPE kml [<!ENTITY secret "PRIVATE NOTES">]>'+qmDoc(...qIds)),null);
+ assert.equal(independentQuickMapInventory(qmDoc().replace('CHP Incidents','Other listing')),null);
+ assert.equal(independentQuickMapInventory(qmDoc()).completeIdentityInventory,false);
+});
+test('independent QuickMap checks same source publication only, with one bounded read and no private IDs',async()=>{
+ const result=await run({application:qmApplication(),quickMapBody:qmDoc(...qIds),quickMapHeaders:qmHeaders});
+ assert.equal(result.calls.length,3);
+ assert.equal(result.result.quickMapInventory.state,'same-issue-identifier-counts-match');
+ assert.equal(result.result.quickMapInventory.independent.bcfsp,1);
+ assert.match(result.result.quickMapInventory.scope,/not exact individual ticket details/);
+ assert.doesNotMatch(JSON.stringify(result.result),/270101TK0001|270101BCFSP0001|PRIVATE NOTES/);
+ const different=await run({application:qmApplication(),quickMapBody:qmDoc(...qIds),quickMapHeaders:{...headers,'Last-Modified':headers.Date}});
+ assert.equal(different.result.quickMapInventory.state,'different-source-publications');
+ const incomplete=await run({application:qmApplication({state:'partial',count:1,rejected:1}),quickMapBody:qmDoc(...qIds),quickMapHeaders:qmHeaders});
+ assert.equal(incomplete.result.quickMapInventory.state,'same-issue-app-inventory-incomplete-or-different');
+ const invalid=await run({application:qmApplication({count:1,rejected:0}),quickMapBody:qmDoc(...qIds),quickMapHeaders:qmHeaders});
+ assert.equal(invalid.result.quickMapInventory.state,'unverified');
+ const dup=await run({application:qmApplication(),quickMapBody:qmDoc(qIds[0],qIds[0]),quickMapHeaders:qmHeaders});
+ assert.equal(dup.result.quickMapInventory.state,'independent-identity-inventory-incomplete');
+ const stale=await run({application:{...qmApplication(),retrievedAt:new Date(at-601000).toISOString()},quickMapBody:qmDoc(...qIds),quickMapHeaders:qmHeaders});
+ assert.equal(stale.result.quickMapInventory.state,'unverified');
+});
+test('QuickMap independent audit withholds missing clocks or explicit refusal and never requests after refusal',async()=>{
+ for(const code of [401,403,429,451]){
+  const prior=await run({application:qmApplication({httpStatus:code,state:'unavailable'}),quickMapBody:qmDoc(...qIds),quickMapHeaders:qmHeaders});
+  assert.equal(prior.calls.length,2);assert.equal(prior.result.quickMapInventory.direct.state,'paused-after-refusal');
+  const xml=await run({application:qmApplication(),code,quickMapBody:qmDoc(...qIds),quickMapHeaders:qmHeaders});
+  assert.equal(xml.calls.length,2);assert.equal(xml.result.quickMapInventory.direct.state,'paused-after-refusal');
+  const direct=await run({application:qmApplication(),quickMapCode:code,quickMapHeaders:qmHeaders});
+  assert.equal(direct.calls.length,3);assert.equal(direct.result.quickMapInventory.direct.state,'access-refused');assert.equal(direct.result.quickMapInventory.state,'unverified');
+ }
+ const noClock=await run({application:qmApplication({lastModified:null}),quickMapBody:qmDoc(...qIds),quickMapHeaders:qmHeaders});
+ assert.equal(noClock.result.quickMapInventory.state,'unverified');
 });
