@@ -231,7 +231,9 @@ try{
        const checkpoints=page.locator('#chainPoints');
        assert.match(await checkpoints.innerText(),/Last known checkpoints/);
        assert.match(await checkpoints.innerText(),/0 fresh non-clear point reports/);
-       assert.match(await checkpoints.innerText(),/Current status unverified · last listed R-2/);
+       const priorPoints=checkpoints.locator('#chainPrior-80, #chainPrior-I-80').first();
+       if(!await priorPoints.evaluate(e=>e.open))await priorPoints.locator('summary').click();
+       assert.match(await priorPoints.innerText(),/Current status unverified · last listed R-2/);
        assert.match(await page.locator('#nevadaRoads').innerText(),/Last known Nevada 511 reports/);
        const incidents=page.locator('#mountainIncidents');
        assert.match(await incidents.innerText(),/Last known CHP reports/);
