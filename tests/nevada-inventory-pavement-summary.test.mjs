@@ -22,10 +22,13 @@ test('All seven Nevada groups count latest-listed records separately from retain
 });
 test('Missing, duplicate, misplaced or ambiguous Nevada approach records never qualify; stale and failed receipts retain only context',()=>{
  const p=page({now});
- for(const modified of [{...data,approach88:null},{...data,groups:[...data.groups,data.approach88]},{...data,approach88:{...data.approach88,route:'SR-28'}},{...data,approach88:{...data.approach88,segments:[...data.approach88.segments,data.approach88.segments[0]]}}]){
+ for(const modified of [{...data,approach88:null},{...data,groups:[...data.groups,data.approach88]},{...data,approach88:{...data.approach88,route:'SR-28'}}]){
   const r=evaluate(p,modified);assert.ok(r.listedGroups<7);assert.ok(r.missingRoutes.includes('SR-88'));assert.equal(r.verified,0);
   const mapGroups=plain(p.run('nvInventoryGroups('+JSON.stringify(modified)+',true)'));assert.equal(mapGroups.length,7);assert.equal(mapGroups.at(-1).unavailable,true);
  }
+ const duplicate={...data,approach88:{...data.approach88,segments:[...data.approach88.segments,data.approach88.segments[0],segment('SR-88',3)]}};
+ const dup=evaluate(p,duplicate);assert.equal(dup.listedGroups,7);assert.equal(dup.listed,8);assert.equal(dup.verified,1);assert.ok(dup.missingRoutes.includes('SR-88'));
+ const approach=dup.groups.at(-1);assert.equal(approach.inventoryAmbiguous,true);assert.ok(approach.segments[0].scopeConflict);assert.equal(approach.segments.length,3);
  for(const [input,failed] of [[{...data,retrievedAt:stamp(-31)},false],[data,true]]){
   const r=evaluate(p,input,failed);assert.equal(r.verified,0);assert.equal(r.listed,7);assert.deepEqual(r.missingRoutes,routes);
   assert.match(p.run('nvInventoryText('+JSON.stringify(input)+','+failed+')'),/last-known segment listings/);

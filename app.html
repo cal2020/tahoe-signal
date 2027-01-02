@@ -2273,11 +2273,24 @@ function nvInventoryGroups(data,includeMissing=false){
  return [...Object.keys(nvCorridors),'SR-88'].flatMap(route=>{
   const matches=all.filter(g=>g.route===route),g=matches.length===1&&((route==='SR-88'&&matches[0]===approach&&!raw.includes(approach))||(route!=='SR-88'&&raw.includes(matches[0])&&matches[0]!==approach))?matches[0]:null;
   if(!g)return includeMissing?[{route,segments:[],unavailable:true,inventoryMissing:true}]:[];
-  // Unique provider IDs, or exact named direction and segment when an
-  // older receipt has no ID. Duplicate rows are ambiguous, not coverage.
-  const rows=Array.isArray(g.segments)?g.segments.filter(Boolean):[],keys=rows.map(r=>r.id!=null&&String(r.id).trim()?'id:'+r.id:r.segment&&r.direction?'named:'+JSON.stringify([r.segment,r.direction]):null);
-  const ambiguous=keys.some(k=>k&&keys.indexOf(k)!==keys.lastIndexOf(k));
-  return [{...g,segments:ambiguous?[]:rows,...(ambiguous?{unavailable:true,inventoryAmbiguous:true}:{})}];
+  // Quarantine only duplicate provider identities, not unrelated rows.
+  // A repeated human-readable segment/direction without a provider ID
+  // does not prove that two independently supplied records are duplicates.
+  const rows=Array.isArray(g.segments)?g.segments.filter(Boolean):[],byId=new Map(),segments=[];
+  for(const r of rows){
+   const id=r.id!=null&&String(r.id).trim()?String(r.id):null;
+   if(id===null){segments.push(r);continue}
+   if(!byId.has(id)){byId.set(id,[]);segments.push(r)}
+   byId.get(id).push(r);
+  }
+  let ambiguous=false;
+  const qualified=segments.map(r=>{
+   const matches=r.id!=null?byId.get(String(r.id)):null;
+   if(!matches||matches.length<=1)return r;
+   ambiguous=true;
+   return {...r,missingFromLatest:matches.every(v=>v.missingFromLatest===true),scopeConflict:matches.map(v=>({roadway:g.route,segment:v.segment,direction:v.direction,observedAt:v.observedAt,conditions:['Duplicate provider identity',v.status,...(v.secondary||[])].filter(Boolean)}))};
+  });
+  return [{...g,segments:qualified,...(ambiguous?{inventoryAmbiguous:true}:{})}];
  });
 }
 function nvInventoryGroup(data,route){return nvInventoryGroups(data).find(g=>g.route===route)}
@@ -2294,7 +2307,7 @@ function nvInventorySummary(data,failed=false){
    if(latest.length)listedGroups++;
    listed+=latest.length;verified+=current;retained+=old;
   }
-  if(!receiptCurrent||g.unavailable||!latest.length||current!==latest.length||g.missingStretches?.length)missingRoutes.push(g.route);
+  if(!receiptCurrent||g.unavailable||!latest.length||current!==latest.length||g.inventoryAmbiguous||g.missingStretches?.length)missingRoutes.push(g.route);
  }
  return {groups,receiptCurrent,listedGroups,listed,verified,retained,missingRoutes};
 }
