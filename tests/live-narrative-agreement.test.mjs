@@ -96,3 +96,29 @@ test('future-window evidence must be one-to-one, complete, fresh and independent
  assert.equal(malformed.scheduleValid,false);assert.equal(malformed.futureWindow.complete,false);
  assert.equal(malformed.state,'window-or-content-differs');
 });
+
+test('independent audit rechecks a declared first-capture same-generation dispute using only the two exact URLs',async()=>{
+ const {checkLiveNarrativeAgreement}=await import('../scripts/live-narrative-agreement.mjs');
+ const gen='2027-01-01T10:05:00Z',alternate=source+'?units=us';
+ const original={properties:{...raw.properties,generatedAt:gen,periods:[{...first,shortForecast:'Snow'},{...period,shortForecast:'Snow'}]}};
+ const different=structuredClone(original);different.properties.periods[0].temperature=20;
+ const conflict={...report,partialForecast:undefined,forecastRead:'same-generation-disputed',forecastReadSource:source,returnedIssue:issue,returnedGeneratedAt:gen,generationConflict:{issue,generatedAt:gen,checkedAt:clock,sources:[source,alternate]}};
+ const run=async(app,second)=>{const seen=[];const result=await checkLiveNarrativeAgreement(async url=>{
+  seen.push(url);
+  if(url.endsWith('/api/version'))return Response.json({build:'0123456789ab'});
+  if(url.endsWith('/api/mountain-forecast'))return Response.json({retrievedAt:clock,reports:[app]});
+  if(url===source)return Response.json(original);
+  if(url===alternate)return Response.json(second);
+  return new Response(null,{status:503});
+ },()=>Date.parse(clock));return {result,seen}};
+ const x=await run(conflict,different);
+ assert.equal(x.result.liveMatched,0);assert.equal(x.result.rows[0].state,'same-generation-disputed');assert.equal(x.result.rows[0].conflictEvidence.state,'reobserved-same-clock-disagreement');assert.equal(x.result.rows[0].fullAgreement,false);
+ assert.deepEqual(x.seen.filter(u=>u===source||u===alternate),[source,alternate]);
+ const newClock=structuredClone(different);newClock.properties.generatedAt='2027-01-01T10:20:00Z';
+ assert.equal((await run(conflict,newClock)).result.rows[0].conflictEvidence.state,'different-source-clock');
+ assert.equal((await run(conflict,original)).result.rows[0].conflictEvidence.state,'no-disagreement-in-recheck');
+ const wrong=structuredClone(different);wrong.properties.gridX=8;
+ assert.equal((await run(conflict,wrong)).result.rows[0].conflictEvidence.state,'target-unverified');
+ const invalid={...conflict,generationConflict:{...conflict.generationConflict,sources:[source,'https://example.com/unsafe']}};
+ const bad=await run(invalid,different);assert.equal(bad.result.rows[0].conflictEvidence.state,'invalid-conflict-receipt');assert.ok(!bad.seen.includes(alternate));assert.ok(!bad.seen.includes('https://example.com/unsafe'));
+});
