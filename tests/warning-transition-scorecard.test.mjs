@@ -57,3 +57,26 @@ test('forecast comparison keeps method details collapsed and links historical ar
  assert.doesNotMatch(p.run('wxForecastTable(false)'),/noaa-ndfd/);
  assert.doesNotMatch(p.run('wxForecastMethod(false)'),/noaa-ndfd/);
 });
+
+
+test('historical NOAA mosaic sample shows six separate locations, fixed forecast windows and no matched storm claim',async()=>{
+ const {readFileSync}=await import('node:fs');
+ const evidence=JSON.parse(readFileSync('docs/ndfd-snow-sample-receipts-20270102.json','utf8'));
+ const a=await setup();
+ const samples=a.run('wxNdfdSamples');
+ const expected=evidence.samples.map(({normalized:{cycle,start,end,source,object,points,intervals}})=>({cycle,start,end,source,storedAt:object.lastModified,points:points.map(({id,grid,metres})=>({id,grid,metres})),intervals}));
+ assert.deepEqual(JSON.parse(JSON.stringify(samples)),expected);
+ for(const s of expected){assert.equal(s.points.length,6);assert.equal(s.intervals.length,12);assert.equal(Date.parse(s.end)-Date.parse(s.start),72*60*60*1000);for(const p of s.points)assert.equal(p.metres.length,12)}
+ assert.deepEqual(JSON.parse(JSON.stringify(a.run('wxNdfdSamples.map(s=>s.points.map(p=>wxNdfdInches(p.metres)))'))),[[22.6,9.2,11.5,22.6,25.2,8.7],[33.9,18.5,19.8,27.4,27.2,14.1]]);
+ assert.equal(a.run('wxNdfdInches([0,null])'),null);
+ const html=a.run('wxForecastTable(false)');
+ assert.match(html,/Historical NOAA forecasts · Dec 19 &amp; Dec 30/);
+ assert.match(html,/not the original resort point forecast, measured snowfall, full-storm totals or today’s remaining forecast/);
+ assert.match(html,/cell elevation not supplied/);
+ assert.match(html,/Dec 19, 4:00 PM.*Dec 22, 4:00 PM PT/);
+ assert.match(html,/Dec 30, 4:00 PM.*Jan 2, 4:00 PM PT/);
+ for(const id of ['kirkwood','heavenly','northstar','alpine','palisades','rose'])assert.equal(html.split('data-ndfd-resort="'+id+'"').length-1,2);
+ assert.doesNotMatch(a.run('wxForecastTable(true)'),/Historical NOAA forecasts/);
+ a.run("wxState.reportArea='alpine'");
+ const filtered=a.run('wxHistoricalNdfd()');assert.equal(filtered.split('data-ndfd-resort="alpine"').length-1,2);assert.doesNotMatch(filtered,/data-ndfd-resort="palisades"/);
+});

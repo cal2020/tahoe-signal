@@ -3342,6 +3342,7 @@ function chpSourceChecks(data){
 function chpImpactLabel(i){
  const loc=String(i.location||''),summary=String(i.detail?.summary||'');
  if(i.sourceAgreement==='disputed')return 'Same ticket, differing source details · impacts unverified';
+ if(i.sourceAgreement==='scope-unverified')return 'Same ticket listed elsewhere · current road scope and impact unverified';
  if(/\b(?:CON|CONNECTOR)\b/i.test(loc))return 'Connector location · mainline impact unverified';
  if(/\b(?:OFR|ONR|OFF[- ]?RAMP|ON[- ]?RAMP|RAMP)\b/i.test(loc))return 'Ramp location · mainline impact unverified';
  if(/^Shoulder reported blocked$/.test(summary))return 'Shoulder impact reported · travel lane impact unverified';
@@ -3350,11 +3351,11 @@ function chpImpactLabel(i){
  return '';
 }
 function chpTicketSourcesMarkup(i,checkedAt){
- const sources=Array.isArray(i.sourceReports)?i.sourceReports.filter(s=>s.id===i.id&&s.checkedAt===checkedAt&&mapFresh(s.checkedAt,15)&&['matched','disputed'].includes(s.state)):[],
+ const sources=Array.isArray(i.sourceReports)?i.sourceReports.filter(s=>s.id===i.id&&s.checkedAt===checkedAt&&mapFresh(s.checkedAt,15)&&['matched','disputed','scope-unverified'].includes(s.state)):[],
   permitted={'CHP mobile':/^https:\/\/m\.chp\.ca\.gov\/incident\.aspx\?id=\d{6}[A-Z]{2}\d{4,6}$/,'CHP dispatch XML':/^https:\/\/media\.chp\.ca\.gov\/sa_xml\/sa\.xml$/,'Caltrans QuickMap':/^https:\/\/quickmap\.dot\.ca\.gov\/data\/chp-only\.kml$/};
  const valid=sources.filter(s=>permitted[s.presentation]?.test(s.sourceUrl));
  if(!valid.length)return '';
- return '<details data-refresh-anchor="chp-provenance-'+esc(i.id)+'"><summary>'+valid.length+' source presentation'+(valid.length===1?'':'s')+' · Ticket '+esc(i.id)+'</summary><p>One CHP ticket, not '+valid.length+' separate incidents. QuickMap republishes CHP; matching listings do not independently verify lane impacts or clearance.</p>'+valid.map(s=>'<div>'+wxLink(s.presentation==='Caltrans QuickMap'?'https://quickmap.dot.ca.gov/':s.sourceUrl,s.presentation)+' · '+esc(s.state==='matched'?'same ticket/details':'same ticket ID; details differ')+' · '+esc(dateTime(s.reportedAt)||'issue time unknown')+(s.state==='disputed'?'<br><small>'+esc([s.type,s.location].filter(Boolean).join(' · '))+'</small>':'')+'</div>').join('')+'</details>';
+ return '<details data-refresh-anchor="chp-provenance-'+esc(i.id)+'"><summary>'+valid.length+' source presentation'+(valid.length===1?'':'s')+' · Ticket '+esc(i.id)+'</summary><p>One CHP ticket, not '+valid.length+' separate incidents. QuickMap republishes CHP; matching listings do not independently verify lane impacts or clearance.</p>'+valid.map(s=>'<div>'+wxLink(s.presentation==='Caltrans QuickMap'?'https://quickmap.dot.ca.gov/':s.sourceUrl,s.presentation)+' · '+esc(s.state==='matched'?'same ticket/details':s.state==='scope-unverified'?'same ticket ID; road scope unverified':'same ticket ID; details differ')+' · '+esc(dateTime(s.reportedAt)||'issue time unknown')+(s.state==='disputed'?'<br><small>'+esc([s.type,s.location].filter(Boolean).join(' · '))+'</small>':'')+'</div>').join('')+'</details>';
 }
 function renderChpPanels(data,onlyPlan=false){
  const fresh=!data?.unavailable&&(!data?.coverage||data.coverage.some(c=>c.status==='ok')||data.incidents?.length>0)&&mapFresh(data?.retrievedAt,15)&&Array.isArray(data?.incidents);
@@ -3431,7 +3432,9 @@ function coverageOnly(old,road){
  // road status and every other notice still match. Derived chain counts
  // can change with the scoped checkpoint set.
  const id=road.id||road.road;
- const oldRows=old.report.split('\n'),newRows=road.report.split('\n');
+ const oldRows=old.report.split('\n').map(chpNoticeWithoutCaveat),newRows=road.report.split('\n').map(chpNoticeWithoutCaveat);
+ // An uncertainty label alone is not a physical incident change.
+ if(old.status===road.status&&old.report!==road.report&&JSON.stringify(oldRows)===JSON.stringify(newRows))return true;
  // A correction to the source-clock label alone is not another road event.
  const rawClockReport=report=>splitCaltransNoticeLines(report.split('\n').map(line=>line.replaceAll(bulletinClockPrefix,'').replace(/^(Caltrans QuickMap · .+?) · Bulletin time conflict · transition unverified$/,'$1')).join('\n')).join('\n');
  if(old.status===road.status&&(old.report.includes(bulletinClockPrefix)||road.report.includes(bulletinClockPrefix))&&rawClockReport(old.report)===rawClockReport(road.report))return true;
@@ -3454,13 +3457,13 @@ function coverageOnly(old,road){
   const canon=rows=>rows.filter(line=>!scopeExcludedControl(id,line)).map((line,i)=>i===0||line.startsWith('Caltrans QuickMap · ')?line.replace(/(R-[123] at )\d+ checkpoints?/g,'$1[scoped checkpoints]'):line).sort();
   if(JSON.stringify(canon(oldRows))===JSON.stringify(canon(newRows)))return true;
  }
- const reports=[old.report,road.report];
+ const reports=[oldRows.join('\n'),newRows.join('\n')];
  const restrictionGap=reports.some(s=>s.includes(priorRestriction));
  const incidentGap=reports.some(s=>s.includes(priorIncident)||s.includes(chpGap)||s.includes(chpOnlyGap));
  if(!restrictionGap&&!incidentGap)return false;
  const nv=(road.id||road.road||'').startsWith('nv:');
  const canonical=r=>{
-  const lines=r.report.split('\n');
+  const lines=r.report.split('\n').map(chpNoticeWithoutCaveat);
   if(incidentGap&&r.status==='clear')return ['report','No chain or closure restriction reported.'];
   const facts=lines.filter((line,i)=>{
    if(restrictionGap&&(nv?i===0||line.endsWith(' · Unknown'):line.startsWith('Caltrans QuickMap · ')))return false;
@@ -3473,6 +3476,15 @@ function coverageOnly(old,road){
  };
  return JSON.stringify(canonical(old))===JSON.stringify(canonical(road));
 }
+const chpCaveat={'scope-unverified':' (reported location; road scope and impact unverified)','disputed':' (source details differ; impact unverified)'};
+const chpNoticeWithoutCaveat=line=>{
+ if(!/^(?:Prior incident unverified · )?CHP [A-Za-z0-9]+ · /.test(line))return line;
+ for(const suffix of Object.values(chpCaveat)){
+  const end=line.lastIndexOf(' · https://m.chp.ca.gov/incident.aspx?id=');
+  if(end>=0&&line.slice(0,end).endsWith(suffix))return line.slice(0,end-suffix.length)+line.slice(end);
+ }
+ return line;
+};
 function rememberRoads(){
  if(!state.roads?.length||supplementalState.chains?.pending||!supplementalState.chains?.data||supplementalState.chains.failed){renderHistory();return;}
   try{const old=savedList('snapshot',r=>r&&ids.includes(r.id)&&typeof r.report==='string');state.history=Array.isArray(state.history)?state.history.filter(e=>e&&typeof e==='object'):[];
@@ -9019,6 +9031,29 @@ function wxOriginalWarningForecasts(){
  return '<div class="wx-original-outlooks">'+(original?'<h3>Original regional snow outlooks</h3>'+original:'')+(earlier?'<h3>Earlier regional snow outlooks</h3><p class="wx-note">These official pre-storm bulletins preceded the current warning. The originally stated times and elevation ranges are retained; do not add them to current forecasts or use them to score measured resort snowfall.</p>'+earlier:'')+'<p class="wx-note">NWS warning text for broader areas and elevation bands, not individual resort forecasts, snowfall measurements, or expected-to-date amounts. The original resort-grid totals below remain separate.</p>'+(conflicts.size?wxSmall('Conflicting original warning text withheld.','wx-flag'):'')+'</div>';
 }
 function wxForecastRangeDisclosure(id,r,fresh){return '<details id="wx-range-'+esc(id)+'" class="wx-range-disclosure"><summary>NWS forecast ranges &amp; source</summary>'+wxRanges(r,fresh)+'</details>'}
+// Verified, fixed historical regional forecast products; never enters wxOriginal,
+// wxExpectedSoFar, wxRemaining, measured snow, or the live forecast ledger.
+// Exact decoded source and normalized intervals: docs/ndfd-snow-sample-receipts-20270102.json.
+const wxNdfdSamples=[{"cycle":"2026-12-20T00:00:00Z","start":"2026-12-20T00:00:00Z","end":"2026-12-23T00:00:00Z","source":"https://noaa-ndfd-pds.s3.amazonaws.com/wmo/snow/2026/12/19/YSUZ98_KWBN_202612192347","storedAt":"2026-12-19T23:51:31.000Z","points":[{"id":"kirkwood","grid":{"lat":38.67565,"lon":-120.0708,"elevationFt":null},"metres":[0,0,0,0,0.358,0.14,0.036,0.041,0,0,0,0]},{"id":"heavenly","grid":{"lat":38.925902,"lon":-119.899337,"elevationFt":null},"metres":[0,0,0,0,0.142,0.066,0.01,0.015,0,0,0,0]},{"id":"northstar","grid":{"lat":39.227772,"lon":-120.145888,"elevationFt":null},"metres":[0,0,0,0,0.18,0.069,0.02,0.023,0,0,0,0]},{"id":"alpine","grid":{"lat":39.146232,"lon":-120.242229,"elevationFt":null},"metres":[0,0,0,0.003,0.348,0.132,0.043,0.048,0,0,0,0]},{"id":"palisades","grid":{"lat":39.1856,"lon":-120.280828,"elevationFt":null},"metres":[0,0,0,0.003,0.394,0.145,0.046,0.051,0,0,0,0]},{"id":"rose","grid":{"lat":39.311779,"lon":-119.875685,"elevationFt":null},"metres":[0,0,0,0,0.15,0.048,0.008,0.015,0,0,0,0]}],"intervals":[{"start":"2026-12-20T00:00:00Z","end":"2026-12-20T06:00:00Z"},{"start":"2026-12-20T06:00:00Z","end":"2026-12-20T12:00:00Z"},{"start":"2026-12-20T12:00:00Z","end":"2026-12-20T18:00:00Z"},{"start":"2026-12-20T18:00:00Z","end":"2026-12-21T00:00:00Z"},{"start":"2026-12-21T00:00:00Z","end":"2026-12-21T06:00:00Z"},{"start":"2026-12-21T06:00:00Z","end":"2026-12-21T12:00:00Z"},{"start":"2026-12-21T12:00:00Z","end":"2026-12-21T18:00:00Z"},{"start":"2026-12-21T18:00:00Z","end":"2026-12-22T00:00:00Z"},{"start":"2026-12-22T00:00:00Z","end":"2026-12-22T06:00:00Z"},{"start":"2026-12-22T06:00:00Z","end":"2026-12-22T12:00:00Z"},{"start":"2026-12-22T12:00:00Z","end":"2026-12-22T18:00:00Z"},{"start":"2026-12-22T18:00:00Z","end":"2026-12-23T00:00:00Z"}]},{"cycle":"2026-12-31T00:00:00Z","start":"2026-12-31T00:00:00Z","end":"2027-01-03T00:00:00Z","source":"https://noaa-ndfd-pds.s3.amazonaws.com/wmo/snow/2026/12/30/YSUZ98_KWBN_202612302347","storedAt":"2026-12-30T23:50:23.000Z","points":[{"id":"kirkwood","grid":{"lat":38.67565,"lon":-120.0708,"elevationFt":null},"metres":[0.137,0.165,0.175,0.086,0.015,0.005,0.076,0.081,0.048,0.046,0.018,0.008]},{"id":"heavenly","grid":{"lat":38.925902,"lon":-119.899337,"elevationFt":null},"metres":[0.091,0.107,0.137,0.038,0.008,0,0.03,0.03,0.015,0.015,0,0]},{"id":"northstar","grid":{"lat":39.227772,"lon":-120.145888,"elevationFt":null},"metres":[0.091,0.107,0.137,0.053,0.008,0,0.03,0.046,0.015,0.015,0,0]},{"id":"alpine","grid":{"lat":39.146232,"lon":-120.242229,"elevationFt":null},"metres":[0.132,0.132,0.16,0.069,0.013,0.003,0.041,0.058,0.028,0.033,0.018,0.008]},{"id":"palisades","grid":{"lat":39.1856,"lon":-120.280828,"elevationFt":null},"metres":[0.122,0.13,0.152,0.071,0.013,0.003,0.038,0.064,0.033,0.038,0.02,0.008]},{"id":"rose","grid":{"lat":39.311779,"lon":-119.875685,"elevationFt":null},"metres":[0.061,0.076,0.107,0.023,0,0,0.03,0.03,0.015,0.015,0,0]}],"intervals":[{"start":"2026-12-31T00:00:00Z","end":"2026-12-31T06:00:00Z"},{"start":"2026-12-31T06:00:00Z","end":"2026-12-31T12:00:00Z"},{"start":"2026-12-31T12:00:00Z","end":"2026-12-31T18:00:00Z"},{"start":"2026-12-31T18:00:00Z","end":"2027-01-01T00:00:00Z"},{"start":"2027-01-01T00:00:00Z","end":"2027-01-01T06:00:00Z"},{"start":"2027-01-01T06:00:00Z","end":"2027-01-01T12:00:00Z"},{"start":"2027-01-01T12:00:00Z","end":"2027-01-01T18:00:00Z"},{"start":"2027-01-01T18:00:00Z","end":"2027-01-02T00:00:00Z"},{"start":"2027-01-02T00:00:00Z","end":"2027-01-02T06:00:00Z"},{"start":"2027-01-02T06:00:00Z","end":"2027-01-02T12:00:00Z"},{"start":"2027-01-02T12:00:00Z","end":"2027-01-02T18:00:00Z"},{"start":"2027-01-02T18:00:00Z","end":"2027-01-03T00:00:00Z"}]}];
+function wxNdfdInches(values){
+ if(!Array.isArray(values)||!values.length||values.some(v=>typeof v!=='number'||!Number.isFinite(v)||v<0))return null;
+ return Math.round(values.reduce((a,b)=>a+b,0)/0.0254*10)/10;
+}
+function wxHistoricalNdfd(){
+ const names=wxReportPairs();
+ const render=s=>{
+  const days=[0,1,2].map(i=>({start:s.intervals[i*4].start,end:s.intervals[i*4+3].end}));
+  const cards=names.map(([id,name])=>{
+   const p=s.points.find(v=>v.id===id);
+   if(!p)return '';
+   const parts=days.map((d,i)=>'<div class="wx-range"><span>Day '+(i+1)+'</span>'+wxValue(wxNdfdInches(p.metres.slice(i*4,i*4+4)))+'</div>').join('');
+   const total=wxNdfdInches(p.metres);
+   return '<div class="wx-fact" data-ndfd-resort="'+esc(id)+'"><strong>'+esc(name)+'</strong>'+wxValue(total)+'<small>72h forecast sample</small>'+parts+wxSmall('Nearest archive cell · '+p.grid.lat.toFixed(4)+', '+p.grid.lon.toFixed(4))+'</div>';
+  }).join('');
+  return '<details class="wx-range-disclosure"><summary>NOAA cycle '+esc(wxTime(s.cycle))+' PT · 72h sample</summary><p class="wx-note"><strong>'+esc(wxPeriod(s))+'</strong> · fixed forecast window. Archived file timestamp '+esc(dateTime(s.storedAt))+' · <a target="_blank" rel="noopener" href="'+esc(s.source)+'">Official NOAA forecast file</a></p>'+days.map((d,i)=>'<p class="wx-note">Day '+(i+1)+' · '+esc(wxPeriod(d))+'</p>').join('')+'<div class="wx-facts">'+cards+'</div></details>';
+ };
+ return '<details class="wx-shared-disclosure"><summary>Historical NOAA forecasts · Dec 19 &amp; Dec 30</summary><p class="wx-note">Two verified regional snowfall forecast samples, not the original resort point forecast, measured snowfall, full-storm totals or today’s remaining forecast. Each covers exactly 72 hours of six-hour forecast intervals. Nearest 2.54 km archive cells; cell elevation not supplied. Totals are summed before rounding to inches.</p>'+wxNdfdSamples.map(render).join('')+'</details>';
+}
 function wxForecastMethod(originalGap){
  const archive=originalGap?'<p class="wx-note"><strong>Missing original forecast?</strong> The <a target="_blank" rel="noopener" href="https://registry.opendata.aws/noaa-ndfd/">official NOAA historical archive</a> contains separate regional forecast files. They are not verified matches to the original NWS resort grid, issue, elevation or time window. Missing totals remain unavailable.</p>':'';
  return '<p class="wx-note">Amounts are in inches. Measured snow and forecast amounts are separate. Forecast periods can overlap; do not add them.</p><details class="wx-shared-disclosure"><summary>How the storm totals are compared</summary><ul class="wx-note"><li><strong>Original:</strong> the first complete pre-storm issue saved for the NWS alert window. A previously saved grid can be matched to the original warning later. Server archive records survive clearing this browser.</li><li><strong>Expected so far:</strong> only complete archived intervals from that original issue through the check time, or warning end if earlier. A separate resort-report cutoff is shown for a published storm total when applicable.</li><li><strong>Actual:</strong> resort totals may use different stations and windows; no forecast error is calculated unless those match.</li><li><strong>Remaining:</strong> earlier overlapping warnings are displayed separately when archived at the same grid, even if a replacement warning changes the end time; they are not the original of the current warning and must not be added to remaining snowfall. Remaining and next 24h can overlap. Partial windows include only complete forecast intervals. Days 3–7 and the period after this alert can overlap. Alert end is not a forecast of when snow stops.</li></ul>'+archive+'</details>';
@@ -9042,7 +9077,7 @@ function wxForecastTable(sequence){
   return [base,full+wxPriorWarningAmounts(r,prior),wxExpectedSoFar(c,original)+wxPriorWarningElapsed(c,prior),wxStormReport(c),current,first,value(r?.nextStorm)+following,wxForecastRangeDisclosure(c.id,r,c.freshGrid)];
  });
  const shared=sequence?'':wxSharedWarning();
- return (sequence?'':wxOriginalWarningForecasts()+'<div class="wx-forecast-key" aria-label="Snow amount types"><span><i></i>Measured snow</span><span><i class="forecast-key-original"></i>Original forecast</span><span><i class="forecast-key-future"></i>Current forecast</span></div>')+wxTable([...head,'NWS ranges by period'],rows,sequence?'wx-grid wx-periods wx-sequence wx-daycards':'wx-grid wx-periods wx-scorecard',true)+(shared?'<details class="wx-shared-disclosure"><summary>Compare the warning hours shared by resorts</summary>'+shared+'</details>':'')+(sequence?'<p class="wx-note">The first full day starts at the next full forecast period. Amounts are in inches.</p>':wxForecastMethod(originalGap));
+ return (sequence?'':wxOriginalWarningForecasts()+'<div class="wx-forecast-key" aria-label="Snow amount types"><span><i></i>Measured snow</span><span><i class="forecast-key-original"></i>Original forecast</span><span><i class="forecast-key-future"></i>Current forecast</span></div>')+wxTable([...head,'NWS ranges by period'],rows,sequence?'wx-grid wx-periods wx-sequence wx-daycards':'wx-grid wx-periods wx-scorecard',true)+(shared?'<details class="wx-shared-disclosure"><summary>Compare the warning hours shared by resorts</summary>'+shared+'</details>':'')+(sequence?'<p class="wx-note">The first full day starts at the next full forecast period. Amounts are in inches.</p>':wxForecastMethod(originalGap)+wxHistoricalNdfd());
 }
 function wxEvidence(c,name){
  const {id,snow,lift,point,sensor,grid:r}=c;
@@ -11158,7 +11193,7 @@ function stormJourneyRoadMarkup(route,direction){
   const checkpointLabel=p=>locationNote({legScope:stormLegLocation(leg,p.name)})+stormJourneyDirection[stormJourneyDirectionCode(p.direction)]+' · '+(truckControlLabels[checkpointCode(p.status)]||checkpointCode(p.status)||'Unknown')+' · '+p.name+' · '+dateTime(checkpointTime(p));
   const points=[...e.checked,...e.unscoped,...e.unlocated].map(p=>'<p>'+esc(checkpointLabel(p))+'</p>').join('');
   const prior=e.otherPoints.map(p=>'<p>'+esc('Prior checkpoint · '+checkpointLabel(p)+' · current status unknown')+'</p>').join('');
-  const tickets=e.tickets.map(i=>'<p>'+wxLink(i.sourceUrl,'CHP '+chpTypeLabel(i.type))+' · '+esc(locationNote(i)+chpDirectionLabel(i.direction)+' · '+chpPlaceLabel(i.location)+' · '+dateTime(i.reportedAt)+(e.dispatchFresh?'':' · current status unknown'))+'</p>').join('');
+  const tickets=e.tickets.map(i=>'<p>'+wxLink(i.sourceUrl,'CHP '+chpTypeLabel(i.type))+' · '+esc(locationNote(i)+chpDirectionLabel(i.direction)+' · '+chpPlaceLabel(i.location)+' · '+dateTime(i.reportedAt)+(e.dispatchFresh?'':' · current status unknown')+(['disputed','scope-unverified'].includes(i.sourceAgreement)?' · '+chpImpactLabel(i):''))+'</p>').join('');
   const laneRows=e.closures.map(x=>'<p>'+esc(locationNote(x)+(x.current?x.status==='active'?(x.mainline?'Active full highway closure':'Active local/lane closure'):x.status==='planned'?'Planned · start not confirmed':'Closure end unconfirmed':'Stale · status unknown')+' · '+x.direction+' · '+x.from+(x.to!==x.from?' – '+x.to:'')+(x.seasonal?' · Seasonal':'')+(x.current&&Number.isFinite(x.delay)?' · Agency estimated delay '+x.delay+' min':'')+' · recorded '+dateTime(x.recordedAt))+'</p>').join('');
   const travel=e.travel.map(x=>'<p>'+esc(locationNote(x)+x.direction+' · '+x.from+' – '+x.to+' · '+x.minutes+' min (reported '+dateTime(x.issuedAt)+')')+'</p>').join('');
   const checkpointBlock=e.checked.some(p=>['RC','HT'].includes(checkpointCode(p.status))),laneBlock=e.closures.some(x=>x.legScope!=='unknown'&&x.current&&x.status==='active'&&x.mainline),bulletinBlock=e.current&&e.notices.some(n=>n.legScope!=='unknown'&&stormLegClosureNotice(n));
@@ -11724,7 +11759,7 @@ function returnValleyIncidents(now=Date.now()){
  const coverage=fresh?'Checked '+dateTime(d.retrievedAt)+(d.partial||failed.length||d.coverage?.length!==4?' · Incomplete dispatch coverage'+(failed.length?' ('+failed.join(', ')+')':''):''):'CHP feed unavailable or stale';
  const render=i=>{
   const url=i.fallbackSource==='https://media.chp.ca.gov/sa_xml/sa.xml'?i.fallbackSource:/^\w{1,24}$/.test(i.id)?'https://m.chp.ca.gov/incident.aspx?id='+i.id:'https://m.chp.ca.gov/';
-  return '<p>'+esc((info[i.road]?.label||i.road)+' · '+(chpDirectionLabel(i.direction)||'Direction unknown')+' · '+chpTypeLabel(i.type)+' · '+chpPlaceLabel(i.location))+' · '+wxLink(url,'CHP '+dateTime(i.reportedAt))+'</p>';
+  return '<p>'+esc((info[i.road]?.label||i.road)+' · '+(chpDirectionLabel(i.direction)||'Direction unknown')+' · '+chpTypeLabel(i.type)+' · '+chpPlaceLabel(i.location)+(['disputed','scope-unverified'].includes(i.sourceAgreement)?' · '+chpImpactLabel(i):''))+' · '+wxLink(url,'CHP '+dateTime(i.reportedAt))+'</p>';
  };
  const west=rows.filter(i=>i.direction!=='EB'),east=rows.filter(i=>i.direction==='EB');
  return '<section><h4>Downstream CHP reports</h4><small>'+esc(coverage)+'</small>'+chpSourceChecks(d)+

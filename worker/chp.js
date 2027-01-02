@@ -121,7 +121,9 @@ function dispatchTime(text){
 }
 function dispatchDetail(log,incident,now){
  const location=log.match(/<Location>"([^<]+)"<\/Location>/i)?.[1],route=location&&chpRoute(location);
- if(route?.road!==incident.road||route.direction!==incident.direction)return;
+ if(route?.road!==incident.road||route.direction!==incident.direction||!sameTicketLocation(chpText(location),incident.location))return;
+ const headerType=chpText(log.match(/<LogType>"([^<]+)"<\/LogType>/i)?.[1]||'');
+ if(headerType&&normalizedType(headerType)!==normalizedType(incident.type))return;
  if(dispatchTime(log.match(/<LogTime>"([^<]+)"<\/LogTime>/i)?.[1])!==incident.reportedAt)return;
  const point=cameraDispatchPoint(log);
  if(point)incident.point=point;
@@ -289,6 +291,13 @@ function attachTicketSources(incidents,mobile,dispatch,quickMap,checkedAt){
    const matches=collect(groups,i.id);
    if(matches.length)reports.push({presentation,sourceUrl:link,id:i.id,checkedAt,reportedAt:matches[0].r.reportedAt,
     state:matches.every(({r})=>ticketAgreement(i,r))?'matched':'disputed',location:matches[0].r.location,type:matches[0].r.type,centers:[...new Set(matches.map(x=>x.g.center))]});
+   else {
+    // The exact ticket is still listed, but this presentation did not
+    // establish an in-scope usable header. It is neither an absence nor
+    // an independently proven contradiction. Never publish its unscoped text.
+    const listed=groups.filter(g=>['ok','partial'].includes(g.status)&&g.ticketIds?.includes(i.id));
+    if(listed.length)reports.push({presentation,sourceUrl:link,id:i.id,checkedAt,reportedAt:null,state:'scope-unverified',location:null,type:null,centers:[...new Set(listed.map(g=>g.center))]});
+   }
   }
   if(quickMap?.rows?.has(i.id)){
    const r=quickMap.rows.get(i.id);
@@ -296,9 +305,9 @@ function attachTicketSources(incidents,mobile,dispatch,quickMap,checkedAt){
     reportedAt:r?.reportedAt||null,location:r?.location||null,type:r?.type||null,state:ticketAgreement(i,r)?'matched':'disputed',republished:true});
   }
   i.sourceReports=reports;
-  i.sourceAgreement=reports.some(r=>r.state==='disputed')?'disputed':reports.length===3?'three-presentations':reports.length>1?'two-presentations':'single-presentation';
+  i.sourceAgreement=reports.some(r=>r.state==='disputed')?'disputed':reports.some(r=>r.state==='scope-unverified')?'scope-unverified':reports.length===3?'three-presentations':reports.length>1?'two-presentations':'single-presentation';
   // Do not let contradictory same-ID content create a new inferred lane fact.
-  if(i.sourceAgreement==='disputed'){delete i.detail;delete i.point;}
+  if(['disputed','scope-unverified'].includes(i.sourceAgreement)){delete i.detail;delete i.point;}
  }
 }
 export function reconcileChpHistory(current,prior,now=Date.now()){
@@ -459,8 +468,14 @@ export async function fetchChpIncidents(fetcher=fetch,now=Date.now(),withDetails
  if(reconcileSources){
   attachTicketSources(incidents,groups.filter(g=>g.sourceMode!=='dispatch XML'),dispatch,quickMap,retrievedAt);
   for(const c of coverage){
-   const disputed=incidents.filter(i=>i.sourceAgreement==='disputed'&&(i.center===c.center||i.sourceReports.some(r=>r.centers?.includes(c.center)))).map(i=>i.id);
+   const relevant=incidents.filter(i=>i.center===c.center||i.sourceReports.some(r=>r.centers?.includes(c.center)));
+   const disputed=relevant.filter(i=>i.sourceAgreement==='disputed').map(i=>i.id),unscoped=relevant.filter(i=>i.sourceReports.some(r=>r.state==='scope-unverified')).map(i=>i.id);
    if(disputed.length){c.status=c.status==='unknown'?'unknown':'partial';c.reason='Same CHP ticket has differing source details; impacts unverified';c.ticketDisputes=disputed;}
+   if(unscoped.length){
+    c.status=c.status==='unknown'?'unknown':'partial';
+    if(!disputed.length)c.reason='Same CHP ticket listed without verified road scope in another presentation';
+    c.ticketScopeUnverified=unscoped;
+   }
   }
  }
  return {retrievedAt,incidents,coverage,...(reconcileSources?{dispatchTicketInventory}:{}),dispatchCheck:dispatchRead?.check||null,...(quickMap?{quickMapCheck:quickMap.check,quickMapInventory:quickMap.rows}:{}),partial:coverage.some(c=>c.status!=='ok'),unavailable:coverage.every(c=>c.status==='unknown')};

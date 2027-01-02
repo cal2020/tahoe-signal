@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {fetchChpIncidents,reconcileChpHistory,parseQuickMapIncidents} from '../worker/chp.js';
 import {relateNevadaIncidents} from '../worker/incident-links.js';
 import {page} from './page-harness.mjs';
+import {roadSnapshot,coverageOnly} from '../worker/road-snapshot.js';
 const now=Date.parse('2027-01-01T09:20:00Z'), stamp='Jan 1 2027 1:12AM', later='Jan 1 2027 1:13AM';
 const type='1182-Trfc Collision-No Inj',mobile='https://m.chp.ca.gov/incident.aspx',xml='https://media.chp.ca.gov/sa_xml/sa.xml',qm='https://quickmap.dot.ca.gov/data/chp-only.kml';
 const A={id:'270101TK0081',type,location:'I80 E / Donner Summit',time:stamp};
@@ -223,4 +224,35 @@ test('identical repeated mobile links still describe one ticket; missing XML loc
  const {parseChpDispatch}=await import('../worker/chp.js');
  const result=parseChpDispatch(xmlPage([A]).replace('<Location>"I80 E / Donner Summit"</Location>',''),now);
  assert.equal(result[0].status,'partial'); assert.deepEqual(result[0].rows,[]);
+});
+
+test('the same CHP ticket positively listed with an unverified alternate road scope cannot certify lane impact or two/three matching presentations',async t=>{
+ t.mock.timers.enable({apis:['Date'],now});
+ const alternate={...A,location:'I80 E / Sattley',detail:'#2 LN BLOCKED'};
+ const baseline=await read([A],[A],[A]);
+ const changed=await read([A],[alternate],[A]);
+ const i=changed.snapshot.incidents[0];
+ assert.equal(changed.snapshot.incidents.length,1);assert.equal(i.id,A.id);assert.equal(i.location,A.location);
+ assert.equal(i.sourceAgreement,'scope-unverified');assert.equal(i.detail,undefined);assert.equal(i.point,undefined);
+ assert.deepEqual(i.sourceReports.map(r=>[r.presentation,r.state]),[['CHP mobile','matched'],['CHP dispatch XML','scope-unverified'],['Caltrans QuickMap','matched']]);
+ const scoped=i.sourceReports.find(r=>r.state==='scope-unverified');assert.equal(scoped.location,null);assert.equal(scoped.type,null);assert.equal(scoped.reportedAt,null);
+ assert.doesNotMatch(JSON.stringify(changed.snapshot),/Sattley|#2 LN BLOCKED/);
+ const center=changed.snapshot.coverage.find(c=>c.center==='TKCC');
+ assert.equal(center.status,'partial');assert.deepEqual(center.ticketScopeUnverified,[A.id]);assert.equal(changed.snapshot.partial,true);
+ const h=page({now:new Date(now).toISOString()});await h.settle();h.run('renderChp('+JSON.stringify(changed.snapshot)+')');
+ const html=h.elements.get('mountainIncidents').innerHTML;
+ assert.match(html,/current road scope and impact unverified/);assert.match(html,/same ticket ID; road scope unverified/);assert.doesNotMatch(html,/Sattley|Find nearby cameras|Lane 2 reported blocked/);
+ const fetchedAt=new Date(now).toISOString(),bulletins=[{id:'80',source:'https://roads.dot.ca.gov/',status:'clear',report:'No traffic restrictions are reported.',fetchedAt}],checkpoints={retrievedAt:fetchedAt,points:[]};
+ const before=roadSnapshot(bulletins,checkpoints,baseline.snapshot).roads[0],after=roadSnapshot(bulletins,checkpoints,changed.snapshot).roads[0];
+ assert.match(after.report,/reported location; road scope and impact unverified/);assert.equal(after.status,'advisory');assert.equal(after.evidence.chpCovered,false);
+ assert.equal(coverageOnly(before,after),true,'source uncertainty-only change is not a new physical incident');
+ assert.equal(h.run('coverageOnly('+JSON.stringify(before)+','+JSON.stringify(after)+')'),true);
+ assert.equal(coverageOnly(before,{...after,report:after.report.replace('Donner Summit','Kingvale')}),false,'a real reported landmark change is not stripped');
+ // Either source can be the one that does not establish a scoped header.
+ const inverse=await read([alternate],[{...A,detail:'#2 LN BLOCKED'}],[A]);
+ assert.equal(inverse.snapshot.incidents[0].sourceAgreement,'scope-unverified');assert.equal(inverse.snapshot.incidents[0].detail,undefined);
+ assert.equal(inverse.snapshot.incidents[0].sourceReports[0].state,'scope-unverified');
+ // A later complete matching scoped read is not permanently quarantined.
+ const recovered=await read([A],[{...A,detail:'#2 LN BLOCKED'}],[A]);
+ assert.equal(recovered.snapshot.incidents[0].sourceAgreement,'three-presentations');assert.equal(recovered.snapshot.incidents[0].detail.summary,'Lane 2 reported blocked');
 });

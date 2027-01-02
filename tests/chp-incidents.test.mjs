@@ -160,6 +160,7 @@ test('mismatched, stale, ambiguous and unavailable XML leave the mobile listing 
  const without=(await read({TKCC:kingvale},snapshot)).incidents;
  for(const xml of [
   xmlResponse(original.replace('I80 W','US50 W')),xmlResponse(original.replace('I80 W','I80 E')),
+  xmlResponse(original.replace('Kingvale Ofr','Donner Summit')),xmlResponse(original.replace('<LogTime>','<LogType>"Traffic collision"</LogType><LogTime>')),
   xmlResponse(original.replace('TK0072','TK0073')),xmlResponse(original.replace('1:39PM','1:38PM')),
   xmlResponse(original+original),xmlResponse(original.replace('1:40PM','2:20PM')),
   xmlResponse(original.replace('1:40PM','1:05PM')),xmlResponse(kingvaleLog([semiNote,['1:40PM','[2] #1 LN BLKD']])),

@@ -146,26 +146,3 @@ jobs:
       - name: Recheck exact production build after independent live audits
         if: ${{ always() && github.event_name != 'pull_request' }}
         run: node scripts/live-release-agreement.mjs ${{ (github.event_name == 'push' || inputs.require_deployed_build) && '--require-build' || '' }}
-
-  ndfd_research:
-    if: github.event_name == 'pull_request' && github.head_ref == 'audit/ndfd-archive-decoder'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 9
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - name: Read two bounded samples using NOAA-recommended decoder
-        shell: bash
-        run: |
-          conda_bin="${CONDA:-/usr/share/miniconda}/bin/conda"
-          if [[ ! -x "$conda_bin" ]]; then conda_bin="$(command -v conda || true)"; fi
-          if [[ -z "$conda_bin" ]]; then
-            echo 'NOAA-recommended decoder install unavailable on runner'
-          else
-            "$conda_bin" create --yes --override-channels --channel conda-forge --prefix "$RUNNER_TEMP/ridgepop-wgrib2" 'wgrib2=3.8.0' 'jasper=4.2.9'
-            # Activate the isolated environment and its own shared libraries.
-            "$conda_bin" run --no-capture-output --prefix "$RUNNER_TEMP/ridgepop-wgrib2" env LD_LIBRARY_PATH="$RUNNER_TEMP/ridgepop-wgrib2/lib" PYTHONDONTWRITEBYTECODE=1 python3 scripts/check-ndfd-snow-sample.py
-          fi
