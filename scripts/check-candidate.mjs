@@ -63,7 +63,7 @@ export async function checkCandidate({worker,sourceFetch=fetch,clock=Date.now,pr
    const result=await check({fetcher,origin,clock,session,pavementSession,...(name==='grid'?{onSkiCapture:c=>{capture=c}}:{}),...(wait?{wait}:{})});
    if(name==='grid'){
     const {skiOutlook,...grid}=result;results.grid=grid;results.skiOutlook=skiOutlook??{status:'comparison-unavailable',error:'No independent outlook result'};
-    results.skiChoice=await checkCapturedSkiChoice({capture,fetcher,origin,buildBefore:candidateBuild});
+    results.skiChoice=await checkCapturedSkiChoice({capture,fetcher,origin,buildBefore:candidateBuild,localCandidate:true});
    }else results[name]=result;
   }catch(e){results[name]={status:'comparison-unavailable',error:String(e.message)};if(name==='grid'){results.skiOutlook={status:'comparison-unavailable',error:'Grid/outlook comparison failed'};results.skiChoice={status:'comparison-unavailable',error:'No captured independent decision input'}}}
  }
