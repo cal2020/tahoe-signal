@@ -52,17 +52,37 @@ function alertsMatch(app,source,now){
  }
  return JSON.stringify(expected.sort())===JSON.stringify(app.warnings.map(a=>warningKey(a.event,a.start,a.end,a.expires)).sort());
 }
+// Preserve bounded diagnostics even when source issues differ. Otherwise a
+// real withholding/revalidation failure is indistinguishable from a stale
+// value that was presented as current, precisely when troubleshooting matters.
+function corridorDiagnostic(v,kind){
+ if(!v||typeof v!=='object')return null;
+ const state=x=>typeof x==='string'&&/^[a-z0-9-]{1,70}$/.test(x)?x:null;
+ const stamp=x=>typeof x==='string'&&x.length<=40&&Number.isFinite(Date.parse(x))?x:null;
+ const result={state:state(v.state),reason:state(v.reason)};
+ for(const k of ['initialHourlyIssue','initialGridIssue','peerHourlyIssue','peerGridIssue','recheckHourlyIssue','recheckGridIssue','retainedHourlyIssue','retainedGridIssue','hourlyIssue'])if(Object.hasOwn(v,k))result[k]=stamp(v[k]);
+ if(kind==='peer')result.peerGrid=typeof v.peerGrid==='string'&&/^[A-Z]{3}\/\d{1,3},\d{1,3}$/.test(v.peerGrid)?v.peerGrid:null;
+ if(kind==='grid')result.selected=['geojson','jsonld'].includes(v.selected)?v.selected:null;
+ if(Array.isArray(v.attempts))result.attempts=v.attempts.slice(0,2).map(a=>({...(kind==='grid'?{format:['geojson','jsonld'].includes(a?.format)?a.format:null}:{product:['hourly','grid'].includes(a?.product)?a.product:null,requested:a?.requested===true}),state:state(a?.state),issue:stamp(a?.issue)}));
+ return result;
+}
 export function compareRoseReference(point,app,metadata,hourly,grid,alerts,now){
  const [name,lat,lon]=point,p=metadata?.properties,h=hourly?.properties,g=grid?.properties;
  const id=p&&[p.gridId,p.gridX+','+p.gridY].join('/');
  const issueRelation=(appAt,sourceAt)=>!finite(Date.parse(appAt))||!finite(Date.parse(sourceAt))?'clock-unverified':same(appAt,sourceAt)?'same':Date.parse(appAt)<Date.parse(sourceAt)?'app-older':'independent-source-older';
  const result={name,grid:id??null,state:'unverified',hourlyMatched:0,knownFields:0,unknownFields:0,alertsMatched:false,
   issues:{hourly:{appAt:app?.issuedAt??null,sourceAt:h?.updateTime??null,relation:issueRelation(app?.issuedAt,h?.updateTime)},grid:{appAt:app?.gridIssuedAt??null,sourceAt:g?.updateTime??null,relation:issueRelation(app?.gridIssuedAt,g?.updateTime)}}};
+ if(app){result.appUnavailable=app.unavailable===true;
+  if(app.officePeerLag)result.appOfficePeerLag=corridorDiagnostic(app.officePeerLag,'peer');
+  if(app.gridRepresentationCheck)result.appGridRepresentationCheck=corridorDiagnostic(app.gridRepresentationCheck,'grid');
+  if(app.archiveRevalidation)result.appArchiveRevalidation=corridorDiagnostic(app.archiveRevalidation,'archive');
+  if(app.archiveConstraint)result.appArchiveConstraint=Object.fromEntries(['hourly','grid'].filter(k=>['older-issue','disputed'].includes(app.archiveConstraint[k])).map(k=>[k,app.archiveConstraint[k]]));
+  if(app.archiveIssue)result.appArchiveIssue=Object.fromEntries(['issuedAt','gridIssuedAt','checkedAt'].filter(k=>typeof app.archiveIssue[k]==='string'&&app.archiveIssue[k].length<=40&&Number.isFinite(Date.parse(app.archiveIssue[k]))).map(k=>[k,app.archiveIssue[k]]));
+ }
  if(!app||!p||!h||!g)return {...result,state:'source-unavailable'};
  if(app.name!==name||app.lat!==lat||app.lon!==lon||app.gridId!==id||p.gridId!=='REV'||g.gridId!==p.gridId||g.gridX!==p.gridX||g.gridY!==p.gridY||['gridId','gridX','gridY'].some(k=>h[k]!=null&&h[k]!==p[k]))return {...result,state:'grid-mismatch'};
  if(!same(app.issuedAt,h.updateTime)||!same(app.gridIssuedAt,g.updateTime))return {...result,state:'different-issue'};
- if(!recent(h.updateTime,now)||!recent(g.updateTime,now)||app.unavailable||app.archiveConstraint)return {...result,state:'stale-or-disputed',appUnavailable:app.unavailable===true,appArchiveConstraint:app.archiveConstraint??null,appArchiveIssue:app.archiveIssue??null,appArchiveRevalidation:app.archiveRevalidation??null};
- if(app.archiveRevalidation)result.appArchiveRevalidation=app.archiveRevalidation;
+ if(!recent(h.updateTime,now)||!recent(g.updateTime,now)||app.unavailable||app.archiveConstraint)return {...result,state:'stale-or-disputed'};
  const e=h.elevation,ft=e?.unitCode==='wmoUnit:m'?e.value/.3048:e?.unitCode==='wmoUnit:ft'?e.value:null;
  if(!finite(ft)||Math.round(ft)!==app.elevationFt||!Array.isArray(h.periods)||!Array.isArray(app.hours))return {...result,state:'elevation-or-hourly-schema'};
  if(name==='Mt. Rose Highway summit'){

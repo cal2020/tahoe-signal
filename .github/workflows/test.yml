@@ -79,7 +79,7 @@ jobs:
       - name: Independently compare published Caltrans travel-time segments and clock coverage
         if: ${{ always() && github.event_name != 'pull_request' }}
         run: node scripts/live-travel-time-agreement.mjs
-      - name: Independently diagnose live California CHP source roster availability and app coverage
+      - name: Independently diagnose California CHP rosters and same-publication QuickMap inventory counts
         if: ${{ always() && github.event_name != 'pull_request' }}
         run: node scripts/live-chp-availability.mjs
       - name: Diagnose public CHP source clocks and app coverage (candidate research)

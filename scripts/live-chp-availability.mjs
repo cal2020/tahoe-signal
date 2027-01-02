@@ -1,11 +1,13 @@
 // Separate source availability from exact incident agreement, clearance and historical coverage.
 // Read-only bounded diagnostic: one official XML, at most one mobile request per
-// missing center or explicit app-reported presentation conflict, no retry or
-// alternate request after explicit refusal. Raw ticket IDs stay in memory.
-import {pathToFileURL} from 'node:url';
+// missing center or explicit app-reported presentation conflict, and one KML
+// receipt when the app supplied a QuickMap check. No retry or alternate source
+// after explicit refusal. Raw ticket IDs stay in memory.
+import {pathToFileURL,fileURLToPath} from 'node:url';
+import {spawnSync} from 'node:child_process';
 import {PUBLIC_ORIGIN} from './live-site-origin.mjs';
 const centers={TKCC:'Truckee',SACC:'Sacramento',GGCC:'Bay Area',STCC:'Stockton'};
-const dispatch='https://media.chp.ca.gov/sa_xml/sa.xml',mobile='https://m.chp.ca.gov/incident.aspx';
+const dispatch='https://media.chp.ca.gov/sa_xml/sa.xml',mobile='https://m.chp.ca.gov/incident.aspx',quickMap='https://quickmap.dot.ca.gov/data/chp-only.kml';
 const refused=s=>[401,403,429,451].includes(s);
 const iso=t=>Number.isFinite(t)?new Date(t).toISOString():null;
 const textOnly=s=>s.replace(/<[^>]+>/g,' ').replace(/\s+/g,' ').trim();
@@ -62,6 +64,32 @@ function presentationComparison(xml,center,xmlRoster,mobileBody,mobileRoster){
  return {state:xmlOnly||mobileOnly?'rosters-differ':'same-roster',xmlListed:ids.size,mobileListed:other.size,common,xmlOnly,mobileOnly,scope};
 }
 const safeReceipt=(v)=>v&&typeof v==='object'?Object.fromEntries(['state','status','reason','httpStatus','transportFailure','timeState','timeReason','checkedAt','responseDate','lastModified','ageSeconds','attempts','accessRefused'].filter(k=>['string','number','boolean'].includes(typeof v[k])).map(k=>[k,typeof v[k]==='string'?v[k].slice(0,160):v[k]])):null;
+// This audit uses Python's separate XML/HTML parsers, not the production
+// QuickMap parser. Only bounded identifier counts leave the process.
+export function independentQuickMapInventory(body){
+ if(typeof body!=='string'||Buffer.byteLength(body)>3000000)return null;
+ const result=spawnSync('python3',[fileURLToPath(new URL('./quickmap-inventory.py',import.meta.url))],{input:body,encoding:'utf8',timeout:5000,maxBuffer:4096});
+ if(result.status!==0||result.error)return null;
+ try{
+  const x=JSON.parse(result.stdout),n=v=>Number.isSafeInteger(v)&&v>=0&&v<=5000;
+  if(![x.listed,x.recognizedUniqueIdentifiers,x.invalid,x.duplicates,x.bcfsp].every(n)||x.recognizedUniqueIdentifiers+x.invalid+x.duplicates!==x.listed||x.bcfsp>x.recognizedUniqueIdentifiers||x.completeIdentityInventory!==(x.listed>0&&x.invalid===0&&x.duplicates===0))return null;
+  return x;
+ }catch{return null}
+}
+const quickMapCounts=v=>{
+ const n=x=>Number.isSafeInteger(x)&&x>=0&&x<=5000;
+ return v&&['complete','partial'].includes(v.state)&&[v.listed,v.count,v.rejected].every(n)&&v.count+v.rejected===v.listed?{listed:v.listed,count:v.count,rejected:v.rejected}:null;
+};
+export function compareQuickMapInventory(application,direct,inventory,appFresh,now){
+ const scope='Same-publisher identifier inventory counts only; not exact individual ticket details, physical impact, clearance or route passage.';
+ const a=quickMapCounts(application),at=Date.parse(application?.lastModified),bt=Date.parse(direct?.lastModified),checked=Date.parse(application?.checkedAt);
+ const base={scope,application:a,independent:inventory,applicationIssue:iso(at),independentIssue:iso(bt)};
+ if(!appFresh||!a||application?.timeState!=='checked'||!Number.isFinite(checked)||checked>now+60000||now-checked>900000||!Number.isFinite(at)||at>checked+60000||checked-at>900000||direct?.state!=='current'||!Number.isFinite(bt)||!inventory)return {...base,state:'unverified'};
+ if(at!==bt)return {...base,state:'different-source-publications'};
+ if(!inventory.completeIdentityInventory)return {...base,state:'independent-identity-inventory-incomplete'};
+ if(application.state!=='complete'||a.rejected||a.count!==inventory.recognizedUniqueIdentifiers||a.listed!==inventory.listed)return {...base,state:'same-issue-app-inventory-incomplete-or-different'};
+ return {...base,state:'same-issue-identifier-counts-match'};
+}
 export async function checkChpAvailability({fetcher=fetch,clock=Date.now,origin=PUBLIC_ORIGIN}={}){
  const started=clock();
  const read=async(url,accept)=>{
@@ -78,7 +106,7 @@ export async function checkChpAvailability({fetcher=fetch,clock=Date.now,origin=
   const r=await fetcher(origin+'/api/incidents',{signal:AbortSignal.timeout(25000),headers:{Accept:'application/json','Cache-Control':'no-cache'},redirect:'error'});
   if(!r.ok)return {httpStatus:r.status};
   const app=await r.json();return {httpStatus:r.status,retrievedAt:app.retrievedAt,coverage:Array.isArray(app.coverage)?app.coverage.filter(c=>Object.hasOwn(centers,c.center)).map(c=>({center:c.center,status:c.status,count:Number.isSafeInteger(c.count)?c.count:null,reason:typeof c.reason==='string'?c.reason.slice(0,160):null,sourceMode:c.sourceMode||null,mobileStatus:c.mobileStatus||null,mobileCheck:safeReceipt(c.mobileCheck),listingConflict:c.listingConflict===true,ticketDisputeCount:Array.isArray(c.ticketDisputes)?c.ticketDisputes.length:null,ticketScopeUnverifiedCount:Array.isArray(c.ticketScopeUnverified)?c.ticketScopeUnverified.length:null})):[],
-   dispatchCheck:safeReceipt(app.dispatchCheck),quickMapCheck:safeReceipt(app.quickMapCheck),priorCount:Array.isArray(app.priorIncidents)?app.priorIncidents.length:null};
+   dispatchCheck:safeReceipt(app.dispatchCheck),quickMapCheck:app.quickMapCheck?{...safeReceipt(app.quickMapCheck),...quickMapCounts(app.quickMapCheck)}:null,priorCount:Array.isArray(app.priorIncidents)?app.priorIncidents.length:null};
  }catch{return {httpStatus:null}}})();
  const x=await read(dispatch,'application/xml, text/xml'),roster=xmlCenterRoster(x.body),fallback={},app=await appPromise;
  let denied=x.receipt.state==='access-refused';
@@ -95,6 +123,16 @@ export async function checkChpAvailability({fetcher=fetch,clock=Date.now,origin=
   fallback[c]={...m.receipt,roster:mobileRoster,purpose,...(xmlCurrent&&diagnostic?{presentationComparison:presentationComparison(x.body,c,roster[c],m.receipt.state==='current'?m.body:null,mobileRoster)}:{})};
   if(m.receipt.state==='access-refused')denied=true;
  }
+ // A direct read is bounded to one KML request; never try after a
+ // publisher refusal in this diagnostic or an explicit app-side refusal.
+ let map={state:'not-recorded'},inventory=null;
+ if(app.quickMapCheck){
+  if(denied||refused(app.quickMapCheck.httpStatus)||app.quickMapCheck.accessRefused===true)map={state:'paused-after-refusal'};
+  else {
+   const q=await read(quickMap,'application/vnd.google-earth.kml+xml, application/xml');map=q.receipt;
+   if(map.state==='current')inventory=independentQuickMapInventory(q.body);
+  }
+ }
  const finished=clock(),appFresh=Number.isFinite(retrieved)&&retrieved<=finished&&finished-retrieved<=600000;
  const results=Object.keys(centers).map(c=>{
   const available=(x.receipt.state==='current'&&roster[c].state==='listed')||(fallback[c]?.state==='current'&&fallback[c]?.roster?.state==='listed');
@@ -102,9 +140,9 @@ export async function checkChpAvailability({fetcher=fetch,clock=Date.now,origin=
   return {center:c,independentAvailability:available?'listed':'unverified',application,applicationCurrent:appFresh&&application?.status==='ok'};
  });
  const sourceAvailable=results.filter(x=>x.independentAvailability==='listed').length,appCurrent=results.filter(x=>x.applicationCurrent).length;
- return {status:sourceAvailable===4&&appCurrent===4?'availability-agreement-verified':'availability-incomplete',scope:'Source roster availability and app freshness/coverage only; no exact incident inventory, independent field measurement, closure or passage claim.',startedAt:iso(started),checkedAt:iso(finished),sourceAvailable,appCurrent,total:4,app:{...app,coverage:undefined,appFresh},directXML:{...x.receipt,roster},directMobile:fallback,results};
+ return {status:sourceAvailable===4&&appCurrent===4?'availability-agreement-verified':'availability-incomplete',scope:'Source roster availability and app freshness/coverage only; no exact incident inventory, independent field measurement, closure or passage claim.',startedAt:iso(started),checkedAt:iso(finished),sourceAvailable,appCurrent,total:4,app:{...app,coverage:undefined,appFresh},directXML:{...x.receipt,roster},directMobile:fallback,quickMapInventory:{direct:map,...compareQuickMapInventory(app.quickMapCheck,map,inventory,appFresh,finished)},results};
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
  const args=process.argv.slice(2);if(args.some(x=>x!=='--diagnostic'))throw Error('Unknown argument');
- const result=await checkChpAvailability();console.log(JSON.stringify(result));if(result.status!=='availability-agreement-verified'&&!args.includes('--diagnostic'))process.exitCode=1;
+ const result=await checkChpAvailability();console.log(JSON.stringify(result));if((result.status!=='availability-agreement-verified'||result.quickMapInventory.state!=='same-issue-identifier-counts-match')&&!args.includes('--diagnostic'))process.exitCode=1;
 }
