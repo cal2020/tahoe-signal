@@ -48,7 +48,9 @@ test('fresh official truck-closure signs surface in summaries and trip planning 
  assert.match(p.run('nvBriefRoad('+JSON.stringify(group)+',false)'),/CLOSED TO ALL TRUCKS/);
  p.run('supplementalState.nevada={data:'+JSON.stringify({retrievedAt:new Date(now).toISOString(),groups:[group]})+'}');
  p.run('renderTodayRoads([])');
- assert.match(p.run("tsq('#roadStatNote').textContent"),/I-80 CLOSED TO ALL TRUCKS AT GOLD RANCH EXIT 1/);
+ assert.match(p.run("tsq('#roadStatNote').textContent"),/Posted Nevada truck notice: I-80 · NV · verify limits/);
+ assert.doesNotMatch(p.run("tsq('#roadStatNote').textContent"),/GOLD RANCH EXIT 1/);
+ assert.match(p.run("tsq('#statusBanner').innerHTML"),/I-80 CLOSED TO ALL TRUCKS AT GOLD RANCH EXIT 1/);
  assert.match(p.run("tsq('#statusBanner').innerHTML"),/unverified/);
  const gate=p.run("tripRoadGate(['I-80'],'northstar')");
  assert.match(gate,/Restrictions or advisories: I-80 NV .*CLOSED TO ALL TRUCKS.*Unverified coverage/s);assert.doesNotMatch(gate,/Closure or hold reported|No closure flagged/);

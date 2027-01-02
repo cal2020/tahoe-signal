@@ -2912,7 +2912,28 @@ function renderTodayRoads(roads){
  const approachMarkup='<details id="todayNevada88"><summary>Additional Nevada coverage · NV-88 Kirkwood approach · '+esc(nvBrief(approach,approachFailed))+'</summary><p>'+esc(approachLabel)+'</p><p>'+esc(nvCoverageText(approach,approachFailed))+'</p>'+signMarkup(approach,approachFailed)+'<p>California border to US-395 · separate from the 12 core routes. <a href="https://www.nvroads.com/roadconditions" target="_blank" rel="noopener">Nevada 511 restrictions</a> · <a href="https://www.nvroads.com/list/events/traffic" target="_blank" rel="noopener">Traffic listings</a></p></details>';
  tsq('#roadStat').textContent=known.length?String(restricted.length):['error','ready'].includes(state.roadReadState)?'Unavailable':'Loading';
  tsq('#roadStatSuffix').textContent=known.length?'with recent restriction or incident reports':'';
- tsq('#roadStatNote').textContent=[coverage,context,compact.map(g=>g.concise).join('\n'),nevada.some(r=>r.last)?'Older Nevada listings remain visible in road details.':'','NV-88 Kirkwood approach: '+nvBrief(approach,approachFailed),known.length?'View road details →':''].filter(Boolean).join('\n');
+ // This lower Today tile is a navigation summary, not a second full road
+ // banner. The primary banner and route cards retain every exact message,
+ // posting location, direction, source clock and prior restriction. Keep
+ // reported and unverified Nevada notices separate even in the short tile.
+ const namesOf=rs=>rs.map(r=>r.name).join(', ');
+ const nvReportLine=(tone,label)=>{const rows=restricted.filter(r=>r.evidence&&restrictionTone(r)===tone);return rows.length?label+': '+namesOf(rows):'';};
+ const nvBlockage=nevada.filter(r=>r.passageUnverified),nvScheduled=nevada.filter(r=>r.plannedBlockage),nvTruck=nevada.filter(r=>r.signNotice?.vehicleOnly&&!r.signNotice.possibleBlockage);
+ const nvIncomplete=nevada.filter(r=>r.evidence.incomplete);
+ const priorNv=(label)=>{const rows=nevada.filter(r=>r.brief.startsWith(label)||r.brief.includes(' · '+label));return rows.length?label+': '+namesOf(rows):'';};
+ const approachEvidence=nvTodayEvidence(approach,approachFailed);
+ const approachSummary=approachHeadline.passageUnverified||approachHeadline.plannedBlockage?'possible or scheduled blockage · verify passage':approachEvidence.restrictionTone?({closure:'closure report',chains:'chain report',advisory:'advisory report'}[approachEvidence.restrictionTone]||'restriction report'):approachEvidence.context?'separate caution notice':'separate report';
+ tsq('#roadStatNote').textContent=[
+  ...caGroups.filter(g=>g.severity==='urgent').map(g=>g.concise),nvReportLine('closure','Nevada closure report'),
+  nvBlockage.length?'Possible Nevada blockage · passage unverified: '+namesOf(nvBlockage):'',
+  nvScheduled.length?'Scheduled Nevada closure notice · verify status: '+namesOf(nvScheduled):'',
+  priorNv('Earlier closure · current unknown'),
+  nvTruck.length?'Posted Nevada truck notice: '+namesOf(nvTruck)+' · verify limits':'',
+  ...caGroups.filter(g=>g.severity!=='urgent').map(g=>g.concise),nvReportLine('chains','Nevada chain reports'),nvReportLine('advisory','Nevada incident/restriction reports'),priorNv('Earlier chain requirement · current unknown'),
+  coverage,nvIncomplete.length?'Incomplete Nevada reports: '+namesOf(nvIncomplete):'',
+  context?contextual+' Nevada '+(contextual===1?'route with a caution notice':'routes with caution notices')+(signs?' · '+signs+' with posted signs':'')+' · not confirmation of current restrictions':'',
+  'NV-88 Kirkwood approach: '+approachSummary+(approachEvidence.incomplete?' · incomplete coverage':''),
+  'Full directional road reports →'].filter(Boolean).join('\n');
  const tile=tsq('#roadStat').closest?.('.stat');
  if(tile)tile.dataset.severity=urgent||approachHeadline.passageUnverified||approachHeadline.tone==='closure'?'closure':restricted.length||uncertain||contextual?'attention':'normal';
  tsq('#mapFreshness').textContent='Caltrans · '+(state.lastRefresh?'retrieved '+time(state.lastRefresh)+' PT':'waiting for reports');
