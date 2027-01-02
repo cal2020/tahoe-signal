@@ -897,3 +897,77 @@ test('isolate-local foreground continuity detects rollback and same-clock disput
  const isolated=await read(make(at+8000,at,'Closed'),null,createOperationForegroundMemory());
  assert.equal(isolated.reports[0].olderResponseAt,undefined);assert.equal(isolated.operationForegroundArchive,'unavailable');
 });
+
+import {RESORTS as LEGACY_OPERATION_SOURCES} from '../worker/resorts.js';
+const legacyClock=t=>new Date(t).toISOString();
+const legacyAnchor=Date.parse('2026-12-31T17:05:00Z');
+function legacyDirect(id,{issue=legacyAnchor-120000,read=legacyAnchor-60000,lifts=[{id:'a',name:'Chair A',status:'Open'}],source=LEGACY_OPERATION_SOURCES[id].liftSource,checkState='report-read',...override}={}){
+ return {id,source,issuedAt:legacyClock(issue),observedAt:legacyClock(read),lifts,total:lifts.length,open:lifts.filter(l=>l.status==='Open').length,holds:lifts.filter(l=>l.status==='On-Hold').length,check:{state:checkState,checkedAt:legacyClock(read)},...override};
+}
+async function saveLegacyDirect(db,report,source=report.source,observed=report.observedAt){
+ await db.prepare('INSERT INTO road_state(road,hash,status,report,observed,changed,source) VALUES(?,?,?,?,?,?,?)').bind('resort:'+report.id,'fixture',report.open+'/'+report.total,JSON.stringify(report),observed,observed,source).run();
+}
+function detailLegacy(id,issue=legacyAnchor-180000,read=legacyAnchor,status='Closed'){
+ const source=LEGACY_OPERATION_SOURCES[id==='alpine'?'palisades':id].liftSource;
+ return {id,source,issuedAt:legacyClock(issue),observedAt:legacyClock(read),lifts:[{id:'a',name:'Chair A',status}]};
+}
+test('direct legacy issue floor blocks detailed rollback after a cold start, without inventing detailed counts',async()=>{
+ for(const id of ['heavenly','kirkwood','northstar']){
+  const db=database(),prior=legacyDirect(id),older=detailLegacy(id);
+  await saveLegacyDirect(db,prior);
+  let reads=0;
+  const result=await withSkiDay(db,{reports:[older]},legacyAnchor,[],async k=>{assert.equal(k,id);reads++;return detailLegacy(id,legacyAnchor-180000,legacyAnchor+1000)});
+  const row=result.reports[0];
+  assert.equal(reads,1);assert.equal(row.stale,true);assert.equal(row.olderResponseAt,older.issuedAt);assert.equal(row.newerIssuedAt,prior.issuedAt);
+  assert.equal(row.newerRecordedOperations,null);assert.equal(result.operationHistoryHours,0);assert.equal(skiSample(row,legacyAnchor),null);
+  const recovered=await withSkiDay(db,{reports:[older]},legacyAnchor,[],async k=>{assert.equal(k,id);return detailLegacy(id,legacyAnchor-120000,legacyAnchor+2000,'Open')});
+  assert.equal(recovered.reports[0].olderResponseAt,undefined);assert.equal(recovered.reports[0].issuedAt,prior.issuedAt);assert.equal(recovered.reports[0].observedAt,legacyClock(legacyAnchor+2000));
+ }
+});
+test('legacy issue floor does not trust unrelated, shared, malformed, expired, later or disputed evidence',async()=>{
+ const id='northstar',source=LEGACY_OPERATION_SOURCES[id].liftSource;
+ for(const [label,overrides,rowSource,rowRead] of [
+  ['wrong report source',{source:'https://example.test/other'},source],
+  ['wrong database source',{},'https://example.test/other'],
+  ['shared receipt',{checkState:'shared-receipt'}],
+  ['invalid count',{total:2}],
+  ['duplicate ID',{lifts:[{id:'a',name:'A',status:'Open'},{id:'a',name:'B',status:'Open'}]}],
+  ['mismatched observation',{},source,legacyClock(legacyAnchor-50000)],
+  ['different check clock',{check:{state:'report-read',checkedAt:legacyClock(legacyAnchor-30000)}}],
+  ['later observation',{read:legacyAnchor+1000}],
+  ['expired observation',{read:legacyAnchor-13*3600000,issue:legacyAnchor-13*3600000-60000}],
+  ['disputed evidence',{issueDispute:{state:'same-issue-dispute',issuedAt:legacyClock(legacyAnchor-120000),lifts:true,conflictingObservedAt:legacyClock(legacyAnchor-50000)}}]
+ ]){
+  const db=database(),prior=legacyDirect(id,overrides),older=detailLegacy(id);
+  await saveLegacyDirect(db,prior,rowSource??prior.source,rowRead??prior.observedAt);
+  let reads=0;
+  const r=(await withSkiDay(db,{reports:[older]},legacyAnchor,[],async()=>{reads++;return null})).reports[0];
+  // The existing dispute marker is independently preserved and can itself
+  // establish a newer issue. It must never reconstruct a count.
+  if(label==='disputed evidence'){assert.equal(r.newerRecordedOperations,null);assert.equal(r.stale,true);continue}
+  assert.equal(reads,0,label);assert.equal(r.olderResponseAt,undefined,label);
+ }
+});
+test('combined legacy Palisades issue floor requires both named areas and a coherent repair',async()=>{
+ const id='palisades',lifts=[{id:'p',name:'P',status:'Open',mountain:'KT Peak'},{id:'a',name:'A',status:'Closed',mountain:'Summit Peak'}];
+ const prior=legacyDirect(id,{lifts}),db=database();
+ await saveLegacyDirect(db,prior);
+ const older=['palisades','alpine'].map(k=>detailLegacy(k));
+ const calls=[];
+ const result=await withSkiDay(db,{reports:older},legacyAnchor,[],async k=>{calls.push(k);return k==='alpine'?null:detailLegacy(k,legacyAnchor-120000,legacyAnchor+1000,'Open')});
+ assert.deepEqual(calls.sort(),['alpine','palisades']);
+ assert.ok(result.reports.every(r=>r.stale&&r.newerIssuedAt===prior.issuedAt&&r.newerRecordedOperations===null));
+ const good=await withSkiDay(db,{reports:older},legacyAnchor,[],async k=>detailLegacy(k,legacyAnchor-120000,legacyAnchor+2000,'Open'));
+ assert.ok(good.reports.every(r=>!r.olderResponseAt&&r.issuedAt===prior.issuedAt));
+ const partial=database();await saveLegacyDirect(partial,legacyDirect(id,{lifts:[lifts[0]]}));
+ const noFloor=await withSkiDay(partial,{reports:older},legacyAnchor);
+ assert.ok(noFloor.reports.every(r=>!r.olderResponseAt));
+});
+test('five-minute scheduler withholds a detailed operating-day sample behind a direct legacy issue',async()=>{
+ const db=database(),id='heavenly';
+ await saveLegacyDirect(db,legacyDirect(id));
+ const before=db.sql.prepare("SELECT COUNT(*) AS n FROM evidence_cache WHERE cache_key LIKE 'ski:%'").get().n;
+ const result=await captureSkiDay(db,async()=>({retrievedAt:legacyClock(legacyAnchor),reports:[detailLegacy(id)]}),legacyAnchor);
+ assert.equal(result.state,'unavailable');
+ assert.equal(db.sql.prepare("SELECT COUNT(*) AS n FROM evidence_cache WHERE cache_key LIKE 'ski:%'").get().n,before);
+});

@@ -40,15 +40,15 @@ test('supplemental publisher measurements require own successful, non-future che
  for(const invalid of [{unavailable:true},{checks:[]},{checks:[{...receipt,checkedAt:at(1)}]},{checks:[{...receipt,checkedAt:at(-2000)}]},{checks:[{...receipt,state:'source-unavailable'}]}])assert.doesNotMatch(markup({...data,currentMirror:{...mirror,...invalid},madis:{...madis,...invalid}}),/35.1°F|38.7°F/);
  assert.doesNotMatch(markup({...sample,retrievedAt:at(1)}),/35.1°F|38.7°F/);p.run('window.navigator.onLine=false');assert.doesNotMatch(markup(sample),/35.1°F|38.7°F/);
 });
-test('same six Nevada road groups plus SR-88 roadside weather are not counted through outages, ambiguous groups or future data',async()=>{
+test('all seven Nevada road groups including SR-88 road and roadside weather are not counted through outages, ambiguous groups or future data',async()=>{
  const p=await harness();const routes=plain(p.run('Object.keys(nvCorridors)'));const group=route=>({route,segments:[{id:route,status:'Dry',observedAt:now,stale:false}],incidents:[],incidentsAt:now,weatherCoverage:{unavailable:false},stations:[{name:route,observedAt:now,airF:30,stale:false}]});
  const nv={retrievedAt:now,groups:routes.map(group),approach88:group('SR-88'),coverage:{weather:{unavailable:false},incidents:{unavailable:false}}};
  const show=d=>{p.run('supplementalState.nevada={data:'+JSON.stringify(d)+'};renderSourceFreshness()');return p.elements.get('sourceFreshness').innerHTML.replace(/<[^>]+>/g,' ').replace(/\s+/g,' ')};
- assert.match(show(nv),/7\/7 roadside stations current/);assert.match(show(nv),/6\/6 reported segments current/);
+ assert.match(show(nv),/7\/7 roadside stations current/);assert.match(show(nv),/7\/7 latest-listed segment records recently updated/);
  const unavailable=structuredClone(nv);unavailable.groups[0].weatherCoverage.unavailable=true;assert.match(show(unavailable),/6\/7 roadside stations current/);
  assert.doesNotMatch(p.run('nvEvidenceMarkup(supplementalState.nevada.data.groups[0],false)'),/Air 30°F/);
- const duplicate=structuredClone(nv);duplicate.groups.push(duplicate.groups[0]);assert.match(show(duplicate),/6\/8 roadside stations current/);assert.match(show(duplicate),/Traffic list unverified/);
- assert.match(show({...nv,retrievedAt:at(1)}),/Weather feed unverified/);p.run('window.navigator.onLine=false');assert.match(show(nv),/0\/6 reported segments current/);assert.match(show(nv),/Weather feed unverified/);
+ const duplicate=structuredClone(nv);duplicate.groups.push(duplicate.groups[0]);assert.match(show(duplicate),/6\/6 roadside stations current · Unknown for I-80/);assert.match(show(duplicate),/Traffic list unverified/);
+ assert.match(show({...nv,retrievedAt:at(1)}),/Weather feed unverified/);p.run('window.navigator.onLine=false');assert.match(show(nv),/0\/7 latest-listed segment records recently updated/);assert.match(show(nv),/Weather feed unverified/);
 });
 
 test('worker withholds even a less-than-one-minute future direct pavement report',()=>{

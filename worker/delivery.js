@@ -1,3 +1,4 @@
+import {nvClosureNoticeSubject} from './nevada-closure-receipt.js';
 import {CORRIDOR_NAMES} from './road-snapshot.js';
 import {roadChangeWords,roadSubject,pacificStamp} from './road-scope.js';
 import {resortEmail,relayReportText} from './resorts.js';
@@ -24,6 +25,7 @@ export async function emailBudget(db,now=Date.now()){
 function dpOriginalPayload(env,event,target){
  const e=filterEventForSubscriber(event,target.preferences),names=CORRIDOR_NAMES;
  if(e.road.startsWith('resort:'))return resortEmail({...env,ALERT_TO_EMAIL:target.email},e);
+ if(e.kind==='nv-closure-notice')return {from:env.ALERT_FROM_EMAIL,to:[target.email],subject:'[Ridgepop] '+names[e.road]+' · '+nvClosureNoticeSubject(e),text:e.report+'\n\nObserved: '+pacificStamp(e.time)+'\nSource issue: '+pacificStamp(e.published)+'\nPrevious closure-list check: '+pacificStamp(e.previous_time)+'\nOfficial source: '+e.source+'\nHistory: https://ridgepop.com/#history\n\nThis is a dated observation, not a live passage check.'};
  return {from:env.ALERT_FROM_EMAIL,to:[target.email],subject:'[Ridgepop] '+names[e.road]+' · '+roadSubject(e,names[e.road]),text:names[e.road]+' road report changed.\n\nObserved: '+pacificStamp(e.time)+'\nPrevious observation: '+pacificStamp(e.previous_time)+'\nStatus: '+roadChangeWords(e.old_status,e.new_status,names[e.road],e.old_report,e.report)+'\n\nNEW REPORT\n'+e.report+'\n\nPREVIOUS REPORT\n'+e.old_report+'\n\nOfficial source: '+e.source+'\nDashboard: https://ridgepop.com/#history\n\nObservation times are not exact closure/reopening times. Reports can describe local or scheduled restrictions. Check the official report before travel.'};
 }
 export function readableResortReport(raw){
@@ -61,10 +63,10 @@ export function formatDigest(chosen,kind,now,mode){
  const orderTime=x=>digestAge(x,now)==='unknown'?-Infinity:digestTime(x);
  const ordered=[...chosen].sort((a,b)=>orderTime(b)-orderTime(a));
  const older=ordered.filter(x=>digestAge(x,now)==='older').length,unknown=ordered.filter(x=>digestAge(x,now)==='unknown').length;
- const valid=ordered.filter(x=>digestAge(x,now)!=='unknown'),scope=kind==='urgent'?'road status changes':'observed updates';
+ const valid=ordered.filter(x=>digestAge(x,now)!=='unknown'),scope=kind==='urgent'?(ordered.some(x=>x.event.kind==='nv-closure-notice')?'road changes and closure notices':'road status changes'):'observed updates';
  const ageLabel=(older?' · '+older+' at least 1h old':'')+(unknown?' · '+unknown+' time unverified':'');
  const subject=ordered.length===1?'[Ridgepop] '+(older||unknown?'Dated report · ':'')+digestTitle(ordered[0]):'[Ridgepop] '+ordered.length+' '+scope+ageLabel;
- const header=['Ridgepop · '+ordered.length+' '+scope, 'Prepared: '+pacificStamp(now), 'Newest observation in this batch: '+pacificStamp(valid[0]?.event.time), 'Oldest observation in this batch: '+pacificStamp(valid.at(-1)?.event.time), older+' at least one hour old at preparation'+(unknown?'; '+unknown+' observation time(s) unverified':'')+'. These are dated observations, not a live conditions check. Read each earlier entry as a historical change. Silence does not establish that conditions are unchanged. Check official sources before travel.'];
+ const header=['Ridgepop · '+ordered.length+' '+scope, 'Prepared: '+pacificStamp(now), 'Newest observation in this batch: '+pacificStamp(valid[0]?.event.time), 'Oldest observation in this batch: '+pacificStamp(valid.at(-1)?.event.time), older+' at least one hour old at preparation'+(unknown?'; '+unknown+' observation time(s) unverified':'')+'. These are dated observations, not a live conditions check. Read each earlier entry as a historical '+(ordered.some(x=>x.event.kind==='nv-closure-notice')?'observation':'change')+'. Silence does not establish that conditions are unchanged. Check official sources before travel.'];
  const lines=ordered.map(x=>'• '+(digestAge(x,now)==='unknown'?'Time unverified: ':'')+pacificStamp(x.event.time)+' · '+digestTitle(x)+'\n  '+digestSource(x));
  const parts=[header.join('\n'),'ALL DATED CHANGES (newest first)\n'+lines.join('\n')];
  if(mode!=='brief'){

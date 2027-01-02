@@ -1,3 +1,4 @@
+import {nvClosurePushRoads} from '../worker/nevada-closure-receipt.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createECDH,createPublicKey,verify,hkdfSync,createDecipheriv} from 'node:crypto';
@@ -139,7 +140,7 @@ test('A07 parking timing follows a synthetic notification from feed capture thro
  let now=start-300001,full=false,payload;
  t.mock.method(Date,'now',()=>now);
  await register(e,[{kind:'parking',area:'heavenly',point:''}]);
- const read=()=>[{id:'heavenly',relay:{observedAt:new Date(now).toISOString()},latestParking:{text:full?'Lot full':'Lot open',publishedAt:new Date(now).toISOString()}}];
+ const read=()=>[{id:'heavenly',relay:{observedAt:new Date(now).toISOString()},latestParking:{text:full?'Lot full':'Lot open',publishedAt:new Date(now).toISOString(),categoryObservedAt:new Date(now).toISOString()}}];
  const send=async(_,sub,p)=>{payload=p;return {state:'accepted'}};
  await runPushCycle(e,read,now,send,true);
  full=true;now=start;
@@ -168,7 +169,7 @@ test('storm-window device watch persists and sends one improved forecast alert f
  assert.equal((await register(e,[w])).status,200);const status=await (await pushAPI(req('status'),e)).json();assert.equal(status.stormTrips[0].route,'north');
  const names=['Vallejo','Fairfield','Vacaville','Davis','West Sacramento','Sacramento','Roseville','Auburn','Colfax','Donner Summit','Truckee','Tahoe City'];
  let rain=true,restricted=false,calls=0;
- const read=async key=>{const iso=new Date(now-10000).toISOString();if(key==='roads')return ['return:80','80','89'].map(road=>({road,status:restricted?'closure':road==='return:80'?'report':'clear',report:restricted?'Road closed':'No restrictions',observed:iso,bulletin:{publishedAt:iso,checkedAt:iso,tripCheck:{directions:['east','south'],chpAt:iso,oldestPoint:iso}}}));assert.equal(key,'storm-trip');return {points:names.map(name=>({name,issuedAt:iso,gridIssuedAt:iso,gridElevationDifferenceFt:0,roadElevationFt:name==='Donner Summit'?7239:null,elevationFt:1000,warnings:[],hours:Array.from({length:36},(_,i)=>({start:now-3600000+i*3600000,end:now+i*3600000,forecast:rain?'Rain':'Cloudy',temperatureF:50,precipChance:rain?80:10,gustMph:10,snowLevelFt:10000,daylight:true}))}))}};
+ const read=async key=>{const iso=new Date(now-10000).toISOString();if(key==='roads')return ['return:80','80','89'].map(road=>({road,status:restricted?'closure':road==='return:80'?'report':'clear',report:restricted?'Road closed':'No restrictions',observed:iso,bulletin:{publishedAt:iso,checkedAt:iso,tripCheck:{directions:['east','south'],chpAt:iso,oldestPoint:iso}}}));assert.equal(key,'storm-trip');return {laneClosures:{retrievedAt:iso,districts:[3,4,10].map(district=>({district,current:true,issuedAt:iso,unknown:0})),rows:[]},points:names.map(name=>({name,issuedAt:iso,gridIssuedAt:iso,gridElevationDifferenceFt:0,roadElevationFt:name==='Donner Summit'?7239:null,elevationFt:1000,warnings:[],hours:Array.from({length:36},(_,i)=>({start:now-3600000+i*3600000,end:now+i*3600000,forecast:rain?'Rain':'Cloudy',temperatureF:50,precipChance:rain?80:10,gustMph:10,snowLevelFt:10000,daylight:true}))}))}};
  const send=async(_,sub,payload)=>{calls++;assert.match(payload.body,/Forecast window improved/);assert.match(payload.body,/not road clearance/);assert.equal(payload.url,'/#plan');return {state:'accepted'}};
  assert.equal((await runPushCycle(e,read,now,send,true)).accepted,0);
  now+=300001;rain=false;restricted=true;assert.equal((await runPushCycle(e,read,now,send,true)).accepted,0);
@@ -313,4 +314,39 @@ test('scheduled forecast receipt is compared at the actual completed read, not t
  const result=await runPushCycle(e,read,now,()=>{throw Error('a baseline must not send')},true);
  assert.equal(result.accepted,0);
  const row=e.DB.sql.prepare('SELECT baseline FROM push_devices').get(),b=Object.values(JSON.parse(row.baseline))[0];assert.equal(b.__issue,issue);assert.equal(b[start],'Snow · 28°F');
+});
+
+test('A01/A02/W11: exact road subscriptions are device-private; combined Nevada chains and closure modes send one logical change',async()=>{
+ const e=env(),road='nv:SR-88',selected=[{kind:'road',road,mode:'chains'},{kind:'road',road,mode:'closure'}];
+ const registered=await (await register(e,selected)).json();assert.deepEqual(registered.roadWatches,selected);
+ const status=await (await pushAPI(req('status'),e)).json();assert.deepEqual(status.roadWatches,selected);
+ assert.equal(Object.hasOwn(await (await pushAPI(req('status',undefined,other),e)).json(),'roadWatches'),false);
+ assert.equal(Object.hasOwn(await (await pushAPI(new Request(origin+'/api/push/config'),e)).json(),'roadWatches'),false);
+ let now=Date.UTC(2027,0,2,15),condition='chains',report='Chains Required',kind='baseline',comparison='unverified';
+ const read=async()=>{const observed=new Date(now).toISOString();return [{road,source:'https://www.nvroads.com/roadconditions',status:condition,report,observed,changed:observed,lastChangeKind:kind,approach88:{checkedAt:observed,status:condition,report,restrictionsVerified:true,incidentsVerified:true,comparison,incidentsAt:observed,segments:[['88-1',observed,'From California border to US-395']]}}]};
+ const sends=[],send=async(_,sub,payload)=>{sends.push(payload);return {state:'accepted'}};
+ assert.equal((await runPushCycle(e,read,now,send,true)).accepted,0);
+ now+=300001;condition='closure';report='Road Closed';kind='change';comparison='changed';
+ assert.equal((await runPushCycle(e,read,now,send,true)).accepted,1);assert.equal(sends.length,1);assert.match(sends[0].body,/NV-88/);assert.doesNotMatch(sends[0].body,/more watch changes/);
+ assert.equal((await (await pushAPI(req('status'),e)).json()).dailyCount,1);
+ const baseline=JSON.parse(e.DB.sql.prepare('SELECT baseline FROM push_devices').get().baseline);assert.equal(Object.keys(baseline).length,2);assert.ok(Object.values(baseline).every(x=>x.status==='closure'));
+ assert.deepEqual((await (await register(e,[])).json()).roadWatches,[]);
+ e.DB.sql.close();
+});
+
+test('W11: independent Nevada official closure dispatches once for overlapping device modes with incomplete restrictions',async()=>{
+ const e=env(),route='SR-88',road='nv:'+route,watches=[{kind:'road',road,mode:'any'},{kind:'road',road,mode:'chains'},{kind:'road',road,mode:'closure'}];
+ await register(e,watches);
+ let now=Date.UTC(2027,0,2,15),prior=now,active=false,confirmed=false;
+ const iso=t=>new Date(t).toISOString();
+ const read=async()=>{const item={id:'321',route,location:'Fixture junction',direction:'Westbound',source:'https://www.nvroads.com/map#Closures-321',observedAt:iso(prior+60000),starts:null,ends:null,scheduled:false,stale:false,previous:false,disputed:false};
+  return nvClosurePushRoads({roads:[],nevadaClosures:{source:'https://www.nvroads.com/list/events/traffic',retrievedAt:iso(now),groups:[{route,incidentsAt:iso(now),complete:true,events:active?[item]:[]}]},nevadaClosureComparisons:active&&confirmed?[{route,id:item.id,source:item.source,checkedAt:iso(now),previousCheckedAt:iso(prior),observedAt:item.observedAt}]:[]});
+ };
+ const sends=[],send=async(_,sub,payload)=>{sends.push(payload);return {state:'accepted'}};
+ assert.equal((await runPushCycle(e,read,now,send,true)).accepted,0);
+ now+=300001;active=true;confirmed=true;
+ assert.equal((await runPushCycle(e,read,now,send,true)).accepted,1);assert.equal(sends.length,1);assert.match(sends[0].body,/Road closed \(official 511 local notice\).*Fixture junction/);assert.doesNotMatch(sends[0].body,/more watch changes/);
+ assert.equal((await (await pushAPI(req('status'),e)).json()).dailyCount,1);
+ now+=300001;active=false;confirmed=false;assert.equal((await runPushCycle(e,read,now,send,true)).accepted,0);assert.equal(sends.length,1);
+ e.DB.sql.close();
 });

@@ -77,17 +77,19 @@ function corridorGridHeight(p){
  return Number.isFinite(e?.value)?e.unitCode==='wmoUnit:m'?Math.round(e.value/.3048):e.unitCode==='wmoUnit:ft'?Math.round(e.value):null:null;
 }
 function corridorGridReader(fetchJSON,now){
- const shared=new Map();let alternateDenied=false;
+ const shared=new Map(),initialCells=new Map(),peerChecks=new Map();let alternateDenied=false;
  const safe=async (url,format)=>{try{return {data:await (format?fetchJSON(url,format):fetchJSON(url)),failure:null}}catch(e){
   const status=/Source returned (\d{3})/.exec(e?.message||'')?.[1];
+  if(['401','403','429','451'].includes(status))alternateDenied=true;
   return {data:null,failure:status?'http-'+status:e?.message==='Unverified grid representation'?'representation-unverified':'transport-unavailable'};
  }};
  const known=rows=>rows.some(h=>corridorRawFields.some(f=>Number.isFinite(h[f])));
- return gridId=>{
+ const read=gridId=>{
   if(!shared.has(gridId))shared.set(gridId,(async()=>{
    const base='https://api.weather.gov/gridpoints/'+gridId;
    const [h,g]=await Promise.all([safe(base+'/forecast/hourly'),safe(base)]);
    const hourly=matchingPassCell(h.data,gridId),raw=matchingPassCell(g.data,gridId),first=passHours(hourly,raw,now);
+   initialCells.set(gridId,{hourly,raw});
    if(first.unavailable||!passCurrent(raw?.updateTime,now)||nwsRangeTime(hourly.updateTime)-nwsRangeTime(raw.updateTime)<corridorGridLag)return {...first,gridId};
    const receipt={state:'older-grid-unresolved',hourlyIssue:hourly.updateTime,attempts:[{format:'geojson',issue:raw.updateTime,state:'older-grid'}],selected:'geojson'};
    const height=corridorGridHeight(raw);
@@ -113,6 +115,35 @@ function corridorGridReader(fetchJSON,now){
   })());
   return shared.get(gridId);
  };
+ // All group points have returned their first exact readings before this
+ // optional check. A peer clock suggests a delayed cache only; its forecast
+ // values are never used for another roadway location.
+ read.peerRecheck=(row,peer)=>{
+  const gridId=row.gridId;
+  if(!peerChecks.has(gridId))peerChecks.set(gridId,(async()=>{
+   const original=initialCells.get(gridId),raw=original?.raw,hourly=original?.hourly;
+   const receipt={state:'unresolved',peerGrid:peer.gridId,peerHourlyIssue:peer.issuedAt,peerGridIssue:peer.gridIssuedAt,initialHourlyIssue:row.issuedAt,initialGridIssue:row.gridIssuedAt};
+   if(alternateDenied)receipt.reason='suppressed-after-denial';
+   else if(row.gridRepresentationCheck||!exactCorridorIdentity(raw,gridId)||!Number.isFinite(corridorGridHeight(raw))||!known(row.hours))receipt.reason='initial-exact-grid-or-budget-unverified';
+   else{
+    const base='https://api.weather.gov/gridpoints/'+gridId;
+    const [h,g]=await Promise.all([safe(base+'/forecast/hourly'),safe(base)]);
+    const nextH=matchingPassCell(h.data,gridId),nextG=matchingPassCell(g.data,gridId),next=passHours(nextH,nextG,now);
+    receipt.recheckHourlyIssue=passCurrent(nextH?.updateTime,now)?nextH.updateTime:null;
+    receipt.recheckGridIssue=passCurrent(nextG?.updateTime,now)?nextG.updateTime:null;
+    if(h.failure||g.failure)receipt.reason=h.failure||g.failure;
+    else if(!next.unavailable&&exactCorridorIdentity(nextG,gridId)&&corridorGridHeight(nextG)===corridorGridHeight(raw)&&next.elevationFt===row.elevationFt&&known(next.hours)&&
+     nwsRangeTime(next.issuedAt)>nwsRangeTime(hourly.updateTime)&&nwsRangeTime(next.gridIssuedAt)>nwsRangeTime(raw.updateTime)&&
+     nwsRangeTime(peer.issuedAt)-nwsRangeTime(next.issuedAt)<corridorGridLag&&nwsRangeTime(peer.gridIssuedAt)-nwsRangeTime(next.gridIssuedAt)<corridorGridLag&&
+     Math.abs(nwsRangeTime(next.issuedAt)-nwsRangeTime(next.gridIssuedAt))<corridorGridLag){
+     return {...next,gridId,officePeerLag:{...receipt,state:'recovered'}};
+    }else receipt.reason='exact-current-generation-not-verified';
+   }
+   return {gridId,issuedAt:row.issuedAt,gridIssuedAt:row.gridIssuedAt,elevationFt:row.elevationFt,hours:[],unavailable:true,officePeerLag:receipt};
+  })());
+  return peerChecks.get(gridId);
+ };
+ return read;
 }
 function passWarnings(response,now){
  const warnings=[];
@@ -187,7 +218,10 @@ const returnWeatherPoints={
  'lake':[['Emerald Bay',38.9541,-120.1104],['Crystal Bay',39.2269,-120.0022],['Incline Village',39.2510,-119.9729],['Spooner Junction',39.1050,-119.9030],['Washoe Valley',39.2500,-119.7980],['Olympic Valley',39.20212,-120.20086]],
  // Public NDOT roadside references and existing Mt. Rose base forecast point.
  // They establish NWS grid locations, not actual pavement or lodge access.
- 'rose':[['South Reno',39.44975,-119.77658],['SR-431 Bulls Eye',39.33788,-119.86161],['Mt. Rose ski area',39.328,-119.885],['Mt. Rose Highway summit',39.31163,-119.89983]]
+ 'rose':[['South Reno',39.44975,-119.77658],['SR-431 Bulls Eye',39.33788,-119.86161],['Mt. Rose ski area',39.328,-119.885],['Mt. Rose Highway summit',39.31163,-119.89983]],
+ // Source geometry identifies the reference location, not a surveyed highway elevation.
+ 'kingsbury':[['Kingsbury Grade (US-50)',38.967689,-119.936352],['Daggett Pass',38.976522,-119.888738],['SR-207 Kingsbury',38.9608,-119.846901],['Kingsbury Grade (SR-206)',38.928562,-119.839054]],
+ 'approach88':[['Luther Pass',38.7871,-119.9428],['Picketts Junction',38.7794,-119.9191],['Woodfords',38.773676,-119.827173],['SR-88 state line',38.847162,-119.779019],['Minden (US-395)',38.961072,-119.778603]]
 };
 export async function fetchReturnWeather(fetchJSON,group,now=Date.now(),onlyName=null){
  const safe=async url=>{try{return await fetchJSON(url)}catch{return null}};
@@ -205,10 +239,31 @@ export async function fetchReturnWeather(fetchJSON,group,now=Date.now(),onlyName
   }
   // FHWA's surveyed highway high point, not the elevation of the peak, lodge
   // or exact RWIS instrument. Use the same 300-ft grid mismatch guard as CA.
-  const roadElevation=name==='Mt. Rose Highway summit'?{roadElevationFt:8911,elevationSource:'https://fhwaapps.fhwa.dot.gov/bywaysp/byway/2034',gridElevationDifferenceFt:Number.isFinite(forecast.elevationFt)?forecast.elevationFt-8911:null}:{};
+  // Posted highway elevations, not surveyed pavement at the weather points.
+ // USGS staged n39w120 terrain pixels checked 2027-01-02 show the two
+ // references within 100 ft of the posted values. The extra 100 ft is a
+ // deliberately conservative decision margin, not an accuracy estimate.
+ const terrainSource='https://prd-tnm.s3.amazonaws.com/StagedProducts/Elevation/13/TIFF/current/n39w120/USGS_13_n39w120.tif';
+ const posted={
+  'Daggett Pass':{roadElevationFt:7334,elevationSource:'https://www.waymarking.com/waymarks/wmF9CA_Daggett_Summitt_Kingsbury_Grade_Nevada',terrainCenterFt:7335.61,terrainMinFt:7332.77,terrainMaxFt:7339.66},
+  'Luther Pass':{roadElevationFt:7740,elevationSource:'https://www.altaalpina.org/attachments/June14Report.pdf#page=56',terrainCenterFt:7685.21,terrainMinFt:7675.24,terrainMaxFt:7687.8}
+ }[name];
+ const reference=name==='Mt. Rose Highway summit'?{roadElevationFt:8911,elevationSource:'https://fhwaapps.fhwa.dot.gov/bywaysp/byway/2034'}:posted?{...posted,roadElevationSourceKind:'posted-pass-reference',roadElevationMarginFt:100,terrainSource,terrainProductETag:'6bdaa8729bcb6e4a8c6c541b62c52a0a-80',terrainCheckedAt:'2027-01-02T14:18:29.693Z'}:null;
+ const roadElevation=reference?{...reference,gridElevationDifferenceFt:Number.isFinite(forecast.elevationFt)?forecast.elevationFt-reference.roadElevationFt:null}:{};
   return {name,lat,lon,source,...passWarnings(alerts,now),...forecast,...roadElevation};
  }));
- return {group,points,retrievedAt:new Date(now).toISOString()};
+ // Compare both exact product clocks only between distinct cells in the
+ // same office. A single sampled scheduler point performs no peer requests.
+ const current=await Promise.all(points.map(async row=>{
+  if(row.unavailable||!row.gridId||!passCurrent(row.issuedAt,now)||!passCurrent(row.gridIssuedAt,now))return row;
+  const office=row.gridId.split('/')[0];
+  const candidates=points.filter(p=>!p.unavailable&&p.gridId&&p.gridId!==row.gridId&&p.gridId.split('/')[0]===office&&passCurrent(p.issuedAt,now)&&passCurrent(p.gridIssuedAt,now)&&
+   nwsRangeTime(p.issuedAt)-nwsRangeTime(row.issuedAt)>=corridorGridLag&&nwsRangeTime(p.gridIssuedAt)-nwsRangeTime(row.gridIssuedAt)>=corridorGridLag);
+  if(!candidates.length)return row;
+  const peer=candidates.sort((a,b)=>Math.min(nwsRangeTime(b.issuedAt),nwsRangeTime(b.gridIssuedAt))-Math.min(nwsRangeTime(a.issuedAt),nwsRangeTime(a.gridIssuedAt)))[0];
+  return {...row,...await readGrid.peerRecheck(row,peer)};
+ }));
+ return {group,points:current,retrievedAt:new Date(now).toISOString()};
 }
 
 // One independent corridor/pass check every third scheduled minute; both passes and all 18
@@ -219,9 +274,12 @@ const returnSweepTargets=[
  ...highwayPasses.map(p=>({group:'passes',id:p.road,name:p.name})),
  ...Object.entries(returnWeatherPoints).flatMap(([group,rows])=>rows.map(([name])=>({group,id:name,name})))
 ];
-const primaryReturnSweepTargets=returnSweepTargets.filter(t=>!['lake','rose'].includes(t.group));
+const primaryReturnSweepTargets=returnSweepTargets.filter(t=>!['lake','rose','kingsbury','approach88'].includes(t.group));
 const localReturnSweepTargets=returnSweepTargets.filter(t=>t.group==='lake'&&t.id!=='Olympic Valley');
 const roseSweepTargets=returnSweepTargets.filter(t=>t.group==='rose');
+const approachSweepTargets=returnSweepTargets.filter(t=>['kingsbury','approach88'].includes(t.group));
+// Nine previously idle minutes, one source point each; no existing slot is displaced.
+const approachSweepMinutes=[3,6,9,18,21,24,33,36,39];
 const olympicSweepTarget=returnSweepTargets.find(t=>t.group==='lake'&&t.id==='Olympic Valley');
 const returnSweepKey=t=>returnSweepPrefix+t.group+':'+t.id;
 const returnCompareFields=['temperatureF','forecast','wind','precipChance','gustMph','snowLevelFt','daylight','precipAmountIn'];
@@ -282,14 +340,15 @@ function compareReturnWeather(current,prior,now,evidence){
 export async function captureReturnWeatherSweep(db,fetchJSON,now=Date.now(),slot=now){
  const minute=Math.floor(slot/60000);
  if(!Number.isFinite(minute)||!db)return {state:'not-due'};
- const target=minute%3===1?primaryReturnSweepTargets[Math.floor(minute/3)%primaryReturnSweepTargets.length]:minute%12===2?localReturnSweepTargets[Math.floor(minute/12)%localReturnSweepTargets.length]:minute%60===5?olympicSweepTarget:minute%15===0?roseSweepTargets[Math.floor(minute/15)%roseSweepTargets.length]:null;
+ const target=minute%3===1?primaryReturnSweepTargets[Math.floor(minute/3)%primaryReturnSweepTargets.length]:minute%12===2?localReturnSweepTargets[Math.floor(minute/12)%localReturnSweepTargets.length]:minute%60===5?olympicSweepTarget:minute%15===0?roseSweepTargets[Math.floor(minute/15)%roseSweepTargets.length]:approachSweepTargets[approachSweepMinutes.indexOf(((minute%60)+60)%60)]||null;
  if(!target)return {state:'not-due'};
  const checkedAt=new Date(now).toISOString(),key=returnSweepKey(target);
  let row;
  try{
   row=target.group==='passes'?(await fetchPassWeather(fetchJSON,now,target.id)).passes[0]:(await fetchReturnWeather(fetchJSON,target.group,now,target.name)).points[0];
  }catch{}
- const current={...target,checkedAt,lat:row?.lat??null,lon:row?.lon??null,roadElevationFt:row?.roadElevationFt??null,gridElevationDifferenceFt:row?.gridElevationDifferenceFt??null,gridId:row?.gridId||null,elevationFt:row?.elevationFt??null,issuedAt:row?.issuedAt||null,gridIssuedAt:row?.gridIssuedAt||null,
+ const current={...target,checkedAt,lat:row?.lat??null,lon:row?.lon??null,roadElevationFt:row?.roadElevationFt??null,gridElevationDifferenceFt:row?.gridElevationDifferenceFt??null,
+  ...(row?.roadElevationSourceKind?{roadElevationSourceKind:row.roadElevationSourceKind,roadElevationMarginFt:row.roadElevationMarginFt,elevationSource:row.elevationSource,terrainSource:row.terrainSource,terrainProductETag:row.terrainProductETag,terrainCheckedAt:row.terrainCheckedAt,terrainCenterFt:row.terrainCenterFt,terrainMinFt:row.terrainMinFt,terrainMaxFt:row.terrainMaxFt}:{}),gridId:row?.gridId||null,elevationFt:row?.elevationFt??null,issuedAt:row?.issuedAt||null,gridIssuedAt:row?.gridIssuedAt||null,
   unavailable:!row||!!row.unavailable,incomplete:!row||!!row.incomplete,warnings:row?.warnings||[],hours:row?.hours||[],...(row?.gridRepresentationCheck?{gridRepresentationCheck:row.gridRepresentationCheck}:{})};
  let prior=null;try{const p=await db.prepare('SELECT payload FROM evidence_cache WHERE cache_key=?').bind(key).first();prior=p?JSON.parse(p.payload):null}catch{}
  current.issueEvidence=returnIssueEvidence(current,prior);

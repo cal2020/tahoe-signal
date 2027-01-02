@@ -340,19 +340,33 @@ async function forecastReadPoints(db,fetchJSON,now,points,discussions,fetchText=
  const highwaterPoints=forecastBands.flatMap(forecastPoints).filter(candidate=>points.some(point=>exactCell(candidate,point)));
  const highwater=gridHighwater(db,highwaterPoints);
 
+ // Collect the first direct response for each requested cell once. A newer
+ // issue at a different cell in the same office is only a recheck trigger,
+ // never evidence of the target cell's issue or snowfall amounts.
+ let initialBatch,officeRetryDenied=false;
+ const accessDenied=p=>['http-401','http-403','http-429','http-451'].includes(p);
+ const directRead=async(url,point,refresh,representation=null,prior=null)=>{
+  try{
+   const raw=await fetchJSON(url,refresh,representation);
+   const problem=prior?exactRepresentationProblem(raw,point,prior,now):gridReadProblem(raw,point,now);
+   return {raw,problem,representation};
+  }catch(e){const problem=gridTransportProblem(e);if(accessDenied(problem))officeRetryDenied=true;return {raw:null,problem,representation};}
+ };
+ const initialCells=()=>initialBatch??=Promise.all([...gridPoints].map(async ([url,point])=>[url,await directRead(url,point,false)])).then(rows=>new Map(rows));
+ const exactIdentity=(read,p)=>!read.problem&&read.raw?.properties?.gridId===p.office&&read.raw.properties.gridX===p.x&&read.raw.properties.gridY===p.y&&read.raw.properties.elevation?.unitCode==='wmoUnit:m'&&Number.isFinite(read.raw.properties.elevation.value);
  async function readGrid(url,point){
   const attempts=[],representationAttempts=[],exactCaptures=[];
-  const run=async (refresh,representation=null,prior=null)=>{
-   try{
-    const raw=await fetchJSON(url,refresh,representation),problem=prior?exactRepresentationProblem(raw,point,prior,now):gridReadProblem(raw,point,now);
-    const capture=exactGridConflictCapture(raw?.properties,point,new Date(now).toISOString(),now);
-    if(capture)exactCaptures.push(capture);
-    attempts.push(problem||'verified-grid');return {raw,problem,representation};
-   }catch(e){const problem=gridTransportProblem(e);attempts.push(problem);return {raw:null,problem,representation};}
+  const remember=read=>{
+   const capture=exactGridConflictCapture(read.raw?.properties,point,new Date(now).toISOString(),now);
+   if(capture)exactCaptures.push(capture);
+   attempts.push(read.problem||'verified-grid');return read;
   };
+  const run=async (refresh,representation=null,prior=null)=>remember(await directRead(url,point,refresh,representation,prior));
   const issue=read=>Date.parse(read?.raw?.properties?.updateTime);
   const record=(read,format)=>representationAttempts.push({format,state:read.problem||'verified-grid',issue:Number.isFinite(issue(read))?new Date(issue(read)).toISOString():null});
-  let first=await run(false),chosen=first,sharedCellHighwater=null,sharedCellUnverified=false;
+  const sameIssueConflict=(a,b)=>issue(a)===issue(b)&&JSON.stringify(stormProviderIntervals(a.raw.properties))!==JSON.stringify(stormProviderIntervals(b.raw.properties));
+  const initial=await initialCells();
+  let first=remember(initial.get(url)),chosen=first,sharedCellHighwater=null,sharedCellUnverified=false,officePeerLag=null;
   if(first.problem&&gridRetryable(first.problem)){
    const retry=await run(true,'geojson');
    if(!retry.problem||!first.raw&&retry.raw)chosen=retry;
@@ -375,7 +389,6 @@ async function forecastReadPoints(db,fetchJSON,now,points,discussions,fetchText=
    if(prior&&!prior.prior.stale&&issue(first)<priorIssue&&first.raw.properties.elevation?.unitCode==='wmoUnit:m'&&Math.round(first.raw.properties.elevation.value/0.3048)===prior.prior.gridElevationFt){
     record(first,'default');
     const second=await run(true,'geojson',prior);record(second,'geojson');
-    const sameIssueConflict=(a,b)=>issue(a)===issue(b)&&JSON.stringify(stormProviderIntervals(a.raw.properties))!==JSON.stringify(stormProviderIntervals(b.raw.properties));
     if(!second.problem&&sameIssueConflict(first,second)){representationAttempts.at(-1).state='same-issue-grid-conflict';}
     else if(!second.problem){
      if(issue(second)>=issue(first))chosen=second;
@@ -392,6 +405,39 @@ async function forecastReadPoints(db,fetchJSON,now,points,discussions,fetchText=
    // target just because the newer observation was saved for its sibling.
    // Do not copy its historical archive as this target's live receipt.
    sharedCellUnverified=!!sharedCellHighwater&&issue(chosen)<priorIssue;
+   // A remote cache may serve a previous office-wide generation for only
+   // one cell. Revalidate an exact, structurally valid cell once per official
+   // representation when its first issue trails a verified peer by >=3h.
+   // Independent update schedules are possible: a peer never supplies values.
+   const peerLagMs=3*3600000;
+   if(exactIdentity(first,point)){
+    let peer=null;
+    for(const [u,p] of gridPoints){
+     const other=initial.get(u);
+     if(u!==url&&p.office===point.office&&exactIdentity(other,p)&&issue(other)-issue(first)>=peerLagMs&&(!peer||issue(other)>peer.issue))peer={source:u,issue:issue(other)};
+    }
+    if(peer){
+     officePeerLag={source:peer.source,peerIssue:new Date(peer.issue).toISOString(),initialIssue:new Date(issue(first)).toISOString(),state:'unresolved'};
+     // Do not exceed the existing same-cell recovery budget or start a new
+     // optional request after an access denial anywhere in this batch.
+     if(!representationAttempts.length&&!officeRetryDenied){
+      const basis={saved:{properties:first.raw.properties},prior:{issuedAt:first.raw.properties.updateTime,gridElevationFt:firstHeight}};
+      record(first,'default');
+      const second=await run(true,'geojson',basis);record(second,'geojson');
+      if(!second.problem&&sameIssueConflict(first,second))representationAttempts.at(-1).state='same-issue-grid-conflict';
+      else if(!second.problem){
+       if(issue(second)>=issue(first))chosen=second;
+       if(peer.issue-issue(second)>=peerLagMs&&!officeRetryDenied){
+        const third=await run(true,'jsonld',basis);record(third,'jsonld');
+        if(!third.problem&&(sameIssueConflict(first,third)||sameIssueConflict(second,third)))representationAttempts.at(-1).state='same-issue-grid-conflict';
+        else if(!third.problem&&issue(third)>=issue(chosen))chosen=third;
+       }
+      }
+     }
+     officePeerLag.selectedIssue=new Date(issue(chosen)).toISOString();
+     if(peer.issue-issue(chosen)<peerLagMs)officePeerLag.state='recovered';
+    }
+   }
   }
   // Compare independently returned exact intervals even when a particular
   // representation was rejected as a live recovery. A same-clock difference
@@ -408,11 +454,12 @@ async function forecastReadPoints(db,fetchJSON,now,points,discussions,fetchText=
    }
    gridConflictCaptures.push({direct:exactCaptures,saved});
   }
-  const problem=sharedCellUnverified?'shared-cell-newer-issue-unverified':chosen.problem;
+  const problem=sharedCellUnverified?'shared-cell-newer-issue-unverified':officePeerLag?.state==='unresolved'?'office-peer-lag-unresolved':chosen.problem;
   gridReceipts.set(url,{state:problem?'unverified':'direct',attempts,problem,
    ...(sharedCellHighwater?{sharedCellHighwater}:{}),
+   ...(officePeerLag?{officePeerLag}:{}),
    ...(representationAttempts.length?{representationAttempts,selectedRepresentation:chosen.representation||'default'}:{})});
-  if(sharedCellUnverified)return null;
+  if(sharedCellUnverified||officePeerLag?.state==='unresolved')return null;
   // A rejected grid has no authority to populate a current forecast. A
   // structurally valid exact-cell but expired issue may retain its dated
   // identity only: stormWindows marks it stale, and the archive uses the

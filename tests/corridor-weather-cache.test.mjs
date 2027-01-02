@@ -81,3 +81,37 @@ test('exact corridor product lag recovery validates JSON-LD at the same cell, ex
   }
  }finally{globalThis.fetch=fetchBefore;if(cachesBefore)Object.defineProperty(globalThis,'caches',cachesBefore);else delete globalThis.caches}
 });
+
+test('both hourly and raw corridor products lag same-office peer: exact target reread only, otherwise withhold',async()=>{
+ const now=Date.now(),hour=3600000,iso=n=>new Date(n).toISOString(),old=iso(now-6*hour),fresh=iso(now-hour),start=Math.floor(now/hour)*hour;
+ const originalFetch=globalThis.fetch,cachesBefore=Object.getOwnPropertyDescriptor(globalThis,'caches');
+ const points=[['39.4498,-119.7766',46,102],['39.3379,-119.8616',42,98],['39.3280,-119.8850',41,98],['39.3116,-119.8998',40,97]];
+ const target='/gridpoints/REV/41,98';
+ try{
+  delete globalThis.caches;
+  for(const mode of ['recover','unchanged','wrong-height','denied','initial-other-denial']){
+   const calls=[];
+   globalThis.fetch=async(url,opt)=>{
+    const u=new URL(url);
+    if(u.pathname.startsWith('/points/')){const row=points.find(x=>u.pathname.endsWith(x[0]));return Response.json({properties:{gridId:'REV',gridX:row[1],gridY:row[2]}});}
+    if(u.pathname.startsWith('/alerts/'))return Response.json({features:[]});
+    const row=points.find(x=>u.pathname.includes('/REV/'+x[1]+','+x[2]));assert.ok(row);
+    calls.push(u.pathname);const recheck=calls.filter(x=>x===u.pathname).length===2;
+    if(recheck&&mode==='denied'||mode==='initial-other-denial'&&u.pathname==='/gridpoints/REV/40,97')return new Response('',{status:403});
+    const lag=u.pathname.includes(target),issue=lag&&(!recheck||mode==='unchanged')?old:fresh;
+    const identity={gridId:'REV',gridX:row[1],gridY:row[2]},elevation={unitCode:'wmoUnit:ft',value:lag&&recheck&&mode==='wrong-height'?8600:8500};
+    if(u.pathname.endsWith('/forecast/hourly'))return Response.json({properties:{...identity,updateTime:issue,elevation,periods:[{startTime:iso(start),endTime:iso(start+hour),temperature:lag?31:60,temperatureUnit:'F',isDaytime:true,shortForecast:'Snow'}]}});
+    return Response.json({properties:{...identity,updateTime:issue,elevation,windGust:{uom:'wmoUnit:mi_h-1',values:[{validTime:iso(start)+'/PT1H',value:lag?14:39}]}}});
+   };
+   const r=await site.fetch(new Request(origin+path,{headers:{'Cache-Control':'no-cache'}}),{},{}),d=await r.json();
+   assert.equal(r.status,200,mode);const lag=d.points.find(p=>p.gridId==='REV/41,98');assert.ok(lag,mode);
+   assert.equal(lag.officePeerLag.initialHourlyIssue,old);assert.equal(lag.officePeerLag.initialGridIssue,old);
+   assert.equal(calls.filter(x=>x===target).length,mode==='initial-other-denial'?1:2);
+   assert.equal(calls.filter(x=>x===target+'/forecast/hourly').length,mode==='initial-other-denial'?1:2);
+   assert.equal(calls.length,mode==='initial-other-denial'?8:10);
+   if(mode==='recover'){assert.equal(lag.officePeerLag.state,'recovered');assert.equal(lag.issuedAt,fresh);assert.equal(lag.gridIssuedAt,fresh);assert.equal(lag.hours[0].temperatureF,31);assert.equal(lag.hours[0].gustMph,14);}
+   else{assert.equal(lag.officePeerLag.state,'unresolved',mode);assert.equal(lag.unavailable,true);assert.deepEqual(lag.hours,[]);assert.equal(lag.issuedAt,old);}
+   if(mode==='initial-other-denial')assert.equal(lag.officePeerLag.reason,'suppressed-after-denial');
+  }
+ }finally{globalThis.fetch=originalFetch;if(cachesBefore)Object.defineProperty(globalThis,'caches',cachesBefore);else delete globalThis.caches}
+});

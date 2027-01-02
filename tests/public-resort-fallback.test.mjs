@@ -83,3 +83,22 @@ test('a direct same-issue refresh cannot requalify a known disputed archive; onl
   }finally{globalThis.fetch=original}
  }
 });
+
+test('public resort endpoint repairs a due operations category even with current lift observations; keeps archived access and parking evidence separate',async()=>{
+ const worker=(await import('../dist/server/index.js?category-only-refresh')).default,now=Date.now(),stamp=age=>new Date(now-age).toISOString(),checked=stamp(15*60000),issue=stamp(20*60000);
+ const month=new Intl.DateTimeFormat('en-US',{year:'numeric',month:'long',timeZone:'America/Los_Angeles'}).formatToParts(new Date(now)),part=kind=>month.find(p=>p.type===kind).value;
+ const source='https://lists.merlins.org/archives/kwconditions/'+part('year')+'-'+part('month')+'.txt';
+ const prior=(text,kind)=>({messageId:kind,eventId:kind,text,publishedAt:issue,observedAt:checked,categoryObservedAt:checked,source,categories:[kind],sourceLabel:'Marc Merlin conditions relay'});
+ const access=prior('Kirkwood Meadows Drive is closed.','access'),parking=prior('All parking lots are full.','parking'),archive={resorts:['heavenly','kirkwood','northstar','palisades'].map(id=>({id,lifts:{issuedAt:stamp(60000),total:1,lifts:[{id:'fixture',status:'Open'}]},liftObservedAt:stamp(30000),liftStale:false,relay:{source:id==='kirkwood'?source:'https://example.test/other',observedAt:id==='kirkwood'?checked:stamp(30000)},posts:id==='kirkwood'?[access,parking]:[],latestAccess:id==='kirkwood'?access:null,latestParking:id==='kirkwood'?parking:null}))};
+ let relayCalls=0;
+ globalThis.fetch=async input=>{
+  const u=new URL(input);if(u.hostname==='backend.test')return Response.json(archive);
+  if(u.href===source){relayCalls++;return new Response('From test Fri Jan 1 09:00:00 2027\nDate: '+new Date(now-30000).toUTCString()+'\nMessage-ID: <fresh@fixture.invalid>\n\nKirkwood Meadows Drive is open.\n')}
+  if(u.hostname.endsWith('kirkwood.com'))return new Response(vail('kirkwood',stamp(10000)));
+  throw Error('fixture only');
+ };
+ try{
+  const r=await worker.fetch(new Request('https://site.test/api/monitor/resorts'),env),data=await r.json(),k=data.resorts.find(x=>x.id==='kirkwood');
+  assert.equal(relayCalls,1);assert.equal(k.latestAccess.text,'Kirkwood Meadows Drive is open.');assert.ok(Date.parse(k.latestAccess.categoryObservedAt)>=now);assert.equal(k.latestAccess.categoryObservedAt,k.relay.observedAt);assert.equal(k.latestParking.categoryObservedAt,null);assert.equal(k.latestParking.previousRelayCheckedAt,checked);assert.equal(k.posts.find(p=>p.eventId==='parking').observedAt,checked);
+ }finally{globalThis.fetch=original}
+});

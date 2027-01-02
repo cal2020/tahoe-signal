@@ -9,7 +9,7 @@ const line=start=>html.split('\n').find(line=>line.startsWith(start));
 test('unavailable export opens an explanation without a file or a sending request',()=>{
  const dialogs=[];
  const context=vm.createContext({state:{historyAvailable:false},modal:(title,body)=>dialogs.push({title,body}),fetch(){throw Error('Must not send or request history')},Blob(){throw Error('Must not create a file')},document:{createElement(){throw Error('Must not download')}}});
- vm.runInContext(line('function exportCSV()'),context);vm.runInContext('exportCSV()',context);
+ vm.runInContext([line('function historyCSVRows('),line('function historyCSVText('),line('function exportCSV()')].join('\n'),context);vm.runInContext('exportCSV()',context);
  assert.equal(dialogs.length,1);assert.equal(dialogs[0].title,'History export unavailable');assert.match(dialogs[0].body,/No file was downloaded/);assert.match(dialogs[0].body,/href="\/roads"/);
 });
 
@@ -26,8 +26,8 @@ test('export remains an interactive explanation while history is unavailable or 
 test('available export downloads the actual filtered recorded data as escaped CSV',async()=>{
  let file,clicks=0;const notices=[];
  const context=vm.createContext({state:{historyAvailable:true,historyFilter:'80'},tsq:()=>({value:'all'}),getEvents:()=>[{id:'80',time:'2026-12-06T06:00:00Z',from:'clear',to:'chains',text:'Chains, "required"'},{id:'50',time:'2026-12-06T06:00:00Z',to:'clear',text:'Other highway'}],resortLabel:id=>'Highway '+id,Blob,URL:{createObjectURL:b=>{file=b;return 'blob:test'},revokeObjectURL(){}},document:{createElement:()=>({click(){clicks++}})},setTimeout(){},toast:value=>notices.push(value)});
- vm.runInContext(line('function exportCSV()'),context);vm.runInContext('exportCSV()',context);
- assert.equal(clicks,1);const csv=await file.text();assert.match(csv,/"Highway 80"/);assert.match(csv,/"Chains, ""required"""/);assert.doesNotMatch(csv,/Other highway/);assert.deepEqual(notices,['Activity log exported as CSV']);
+ vm.runInContext([line('function historyCSVRows('),line('function historyCSVText('),line('function exportCSV()')].join('\n'),context);vm.runInContext('exportCSV()',context);
+ assert.equal(clicks,1);const csv=await file.text();assert.match(csv,/"Highway 80"/);assert.match(csv,/"Chains, ""required"""/);assert.doesNotMatch(csv,/Other highway/);assert.match(csv,/"event_id","event_kind","source_url","previous_observed_at","scope_id"/);assert.deepEqual(notices,['Activity log exported as CSV']);
 });
 
 test('the public history action refreshes live reads while background recording stays owner-only',()=>{

@@ -11,7 +11,7 @@ const stormRoutes={
 // The route catalog is a fixed reference network, independent of incident status.
 // Each edge owns its official road, travel direction and evidence corridor.
 // Distances/time weights are schematic only; the user supplies total drive time.
-const stormSummitNames=['Donner Summit','Echo Summit','Mt. Rose Highway summit'];
+const stormSummitNames=['Donner Summit','Echo Summit','Mt. Rose Highway summit','Daggett Pass','Luther Pass'];
 const stormRouteLocations=Object.fromEntries(Object.values(stormRoutes).flatMap(r=>r.names.map((name,i)=>[name,{coords:r.coords[i],group:name==='Donner Summit'||name==='Echo Summit'?'passes':r.groups[0]==='valley'&&stormRoutes.north.names.slice(0,6).includes(name)?'valley':r.pass}])));
 Object.assign(stormRouteLocations,{
  // SR-89 at Olympic Valley: Caltrans checkpoint 3-PLA-89-13.52-S-226, not the resort lodge.
@@ -26,7 +26,18 @@ Object.assign(stormRouteLocations,{
  'South Reno':{coords:[39.44975,-119.77658],group:'rose'},
  'SR-431 Bulls Eye':{coords:[39.33788,-119.86161],group:'rose'},
  'Mt. Rose ski area':{coords:[39.328,-119.885],group:'rose'},
- 'Mt. Rose Highway summit':{coords:[39.31163,-119.89983],group:'rose'}
+ 'Mt. Rose Highway summit':{coords:[39.31163,-119.89983],group:'rose'},
+ // Official NDOT route geometry / RWIS reference and Caltrans checkpoint or roadside references.
+ // These are forecast sample locations, not surveyed road heights or point-condition receipts.
+ 'Kingsbury Grade (US-50)':{coords:[38.967689,-119.936352],group:'kingsbury'},
+ 'Daggett Pass':{coords:[38.976522,-119.888738],group:'kingsbury'},
+ 'SR-207 Kingsbury':{coords:[38.9608,-119.846901],group:'kingsbury'},
+ 'Kingsbury Grade (SR-206)':{coords:[38.928562,-119.839054],group:'kingsbury'},
+ 'Luther Pass':{coords:[38.7871,-119.9428],group:'approach88'},
+ 'Picketts Junction':{coords:[38.7794,-119.9191],group:'approach88'},
+ 'Woodfords':{coords:[38.773676,-119.827173],group:'approach88'},
+ 'SR-88 state line':{coords:[38.847162,-119.779019],group:'approach88'},
+ 'Minden (US-395)':{coords:[38.961072,-119.778603],group:'approach88'}
 });
 // [route, scope, forward direction, reverse direction, names, approximate weights]
 const stormRouteCorridors=[
@@ -40,12 +51,17 @@ const stormRouteCorridors=[
  ['89','west89','south','north',['Tahoe City','Emerald Bay','South Lake Tahoe'],[35,24]],
  ['50','valley','east','west',['Sacramento','Placerville'],[44]],
  ['50','south','east','west',['Placerville','Kyburz','Echo Summit','Meyers','South Lake Tahoe'],[39,25,12,15]],
- ['50','carson','east','west',['South Lake Tahoe','Spooner Junction','Carson City'],[23,20],'US-50'],
- ['28','lake28','east','west',['Kings Beach','Crystal Bay'],[5]],
+ ['50','carson','east','west',['South Lake Tahoe','Kingsbury Grade (US-50)','Spooner Junction','Carson City'],[4,19,20],'US-50'],
+ ['28','lake28','east','west',['Kings Beach','Crystal Bay'],[5],'SR-28'],
  ['nv','NV-28','east','west',['Crystal Bay','Incline Village'],[9],'SR-28'],
  ['nv','NV-28','south','north',['Incline Village','Spooner Junction'],[22],'SR-28'],
  ['nv','I-580','south','north',['Reno','South Reno','Washoe Valley','Carson City'],[13,13,18],'I-580'],
- ['nv','SR-431','west','east',['South Reno','SR-431 Bulls Eye','Mt. Rose ski area','Mt. Rose Highway summit','Incline Village'],[20,10,7,15],'SR-431']
+ ['nv','SR-431','west','east',['South Reno','SR-431 Bulls Eye','Mt. Rose ski area','Mt. Rose Highway summit','Incline Village'],[20,10,7,15],'SR-431'],
+ // SR-207 terminates at SR-206. No Mottsville Lane, SR-206 or US-395 shortcut is modeled.
+ ['nv','SR-207','east','west',['Kingsbury Grade (US-50)','Daggett Pass','SR-207 Kingsbury','Kingsbury Grade (SR-206)'],[10,14,6],'SR-207'],
+ ['89','luther89','south','north',['Meyers','Luther Pass','Picketts Junction'],[13,8]],
+ ['88','approach88','east','west',['Picketts Junction','Woodfords','SR-88 state line'],[11,13]],
+ ['nv','SR-88','north','south',['SR-88 state line','Minden (US-395)'],[12],'SR-88']
 ];
 function stormPairRoute(origin,destination){
  if(origin===destination||!Object.hasOwn(stormRouteLocations,origin)||!Object.hasOwn(stormRouteLocations,destination))return null;
@@ -73,7 +89,7 @@ function stormPairRoute(origin,destination){
  const pass=names.includes('Donner Summit')?'80':names.includes('Echo Summit')?'50':null;
  return {route:{pair:true,label:destination,names,coords,fractions,legs,pass,groups:[...new Set(names.map(n=>stormRouteLocations[n].group).filter(g=>g!=='passes'))],passes:names.filter(n=>stormSummitNames.includes(n))},direction:'east'};
 }
-const stormEndpointNames=['Vallejo','Fairfield','Vacaville','Davis','West Sacramento','Sacramento','Roseville','Auburn','Colfax','Truckee','Olympic Valley','Tahoe City','Kings Beach','Crystal Bay','Incline Village','Spooner Junction','Emerald Bay','South Lake Tahoe','Meyers','Kyburz','Placerville','Reno','South Reno','SR-431 Bulls Eye','Mt. Rose ski area','Mt. Rose Highway summit','Washoe Valley','Carson City'];
+const stormEndpointNames=['Vallejo','Fairfield','Vacaville','Davis','West Sacramento','Sacramento','Roseville','Auburn','Colfax','Truckee','Olympic Valley','Tahoe City','Kings Beach','Crystal Bay','Incline Village','Spooner Junction','Emerald Bay','South Lake Tahoe','Meyers','Kyburz','Placerville','Reno','South Reno','SR-431 Bulls Eye','Mt. Rose ski area','Mt. Rose Highway summit','Washoe Valley','Carson City','Kingsbury Grade (US-50)','Daggett Pass','SR-207 Kingsbury','Kingsbury Grade (SR-206)','Luther Pass','Picketts Junction','Woodfords','SR-88 state line','Minden (US-395)'];
 function stormWatchRoute(key,direction){
  if(Object.hasOwn(stormRoutes,key))return stormRoutes[key];
  const match=typeof key==='string'&&key.match(/^pair:([^|]+)\|([^|]+)$/);
@@ -84,6 +100,18 @@ function stormWatchRoute(key,direction){
 const stormPhaseLabel={lower:'Lower precip',rain:'Rain',mixed:'Rain / possible snow',snow:'Snow / ice',wet:'Precip type unclear',unknown:'Unknown'};
 const stormPhaseRank={lower:0,rain:1,wet:2,mixed:3,snow:4,unknown:5};
 function stormFreshIssue(value,now){const t=Date.parse(value);return Number.isFinite(t)&&t<=now+5*stormMinute&&now-t<=12*60*stormMinute}
+// Additional margin is a conservative screen for a posted highway
+// reference corroborated by terrain, not a claimed measurement accuracy.
+// Never allow an unsupported reference type or malformed margin to relax it.
+function stormReferenceMargin(point){
+ if(point?.roadElevationSourceKind==null)return point?.roadElevationMarginFt==null?0:null;
+ if(point.roadElevationSourceKind!=='posted-pass-reference'||point.roadElevationMarginFt!==100||
+    !Number.isFinite(point.roadElevationFt)||!point.elevationSource||!point.terrainSource||!point.terrainProductETag||
+    ![point.terrainCenterFt,point.terrainMinFt,point.terrainMaxFt].every(Number.isFinite)||
+    point.terrainMinFt>point.terrainCenterFt||point.terrainCenterFt>point.terrainMaxFt||
+    Math.max(Math.abs(point.terrainMinFt-point.roadElevationFt),Math.abs(point.terrainMaxFt-point.roadElevationFt))>100)return null;
+ return 100;
+}
 function stormRoutePoint(point,at,now){
  const unknown={state:'unknown',phase:'unknown',reason:'Hourly forecast unavailable, disputed or stale',warnings:[],alertsKnown:false,hazards:[]};
  if(!point)return unknown;
@@ -103,8 +131,9 @@ function stormRoutePoint(point,at,now){
  const h={...hour,gustMph:gridKnown?hour.gustMph:null,snowLevelFt:gridKnown?hour.snowLevelFt:null,precipAmountIn:gridKnown?hour.precipAmountIn:null};
  const words=h.forecast,hasSnow=/snow|sleet|ice pellets|freez|ice|blizzard|wintry/i.test(words),hasRain=/rain|drizzle/i.test(words)||(!hasSnow&&/shower/i.test(words)),wet=hasRain||hasSnow||h.precipChance>30||/precipitation|thunder/i.test(words);
  const elevation=point.roadElevationFt??point.elevationFt;
- const nearSnowLevel=Number.isFinite(h.snowLevelFt)&&Number.isFinite(elevation)&&h.snowLevelFt<=elevation+300;
- const passMismatch=point.roadElevationFt!=null&&(!Number.isFinite(point.gridElevationDifferenceFt)||Math.abs(point.gridElevationDifferenceFt)>300);
+ const margin=stormReferenceMargin(point);
+ const nearSnowLevel=Number.isFinite(h.snowLevelFt)&&Number.isFinite(elevation)&&h.snowLevelFt<=elevation+300+(margin??100);
+ const passMismatch=(point.roadElevationFt!=null||point.roadElevationSourceKind!=null)&&(margin===null||!Number.isFinite(point.gridElevationDifferenceFt)||Math.abs(point.gridElevationDifferenceFt)+margin>300);
  const phase=hasSnow?(hasRain?'mixed':'snow'):wet&&(h.temperatureF<=34||nearSnowLevel)?'mixed':hasRain?'rain':wet?'wet':'lower';
  const hazards=[...(h.temperatureF<=34?['Cold / freezing potential']:[]),...(Number.isFinite(h.gustMph)&&h.gustMph>=35?['Strong gusts']:[]),...(/thunder|fog|blizzard|flood/i.test(words)?['Weather hazard']:[]),...(['snow','mixed'].includes(phase)?['Wintry precipitation potential']:[]),...(passMismatch?['Pass elevation mismatch']:[])];
  const state=warnings.length||hazards.length?'hazard':!base.alertsKnown||!gridKnown||!Number.isFinite(h.gustMph)?'unknown':phase==='lower'?'lower':'wet';
@@ -122,7 +151,9 @@ function stormPhaseCrossing(rows,passName){
 }
 function stormPassTiming(point,pass,now){
  if(!point||!pass||pass.phase==='unknown'||!Number.isFinite(point.roadElevationFt)||!Number.isFinite(point.gridElevationDifferenceFt))return {kind:'unknown',reason:'Pass grid or elevation not verified'};
- if(Math.abs(point.gridElevationDifferenceFt)>300)return {kind:'unknown',reason:'Forecast grid is '+Math.abs(point.gridElevationDifferenceFt)+' ft '+(point.gridElevationDifferenceFt>0?'above':'below')+' the highway reference; exceeds 300 ft limit'};
+ const margin=stormReferenceMargin(point);
+ if(margin===null)return {kind:'unknown',reason:'Pass elevation reference or screening margin unverified'};
+ if(Math.abs(point.gridElevationDifferenceFt)+margin>300)return {kind:'unknown',reason:'Forecast grid is '+Math.abs(point.gridElevationDifferenceFt)+' ft '+(point.gridElevationDifferenceFt>0?'above':'below')+' the highway reference; '+(margin?'with '+margin+' ft posted-reference margin, ':'')+'exceeds 300 ft limit'};
  // Compare the whole ETA buffer with modeled wintry intervals. A storm
  // already active at the check has no verified onset in the available future
  // hours. A completed modeled wintry spell is not a current overlapping one.
@@ -153,7 +184,164 @@ function stormPassTiming(point,pass,now){
  if(priorWintryEnd!==null)return after(cursor);
  return {kind:'no-onset',through:cursor,levelComplete,reason:'No modeled wintry onset in available hours'};
 }
-function stormRouteScreen(route,points,departure,duration,direction,now=Date.now()){
+// Full-mainline work is a separate decision gate from weather exposure.
+// Use the exact highway, reported direction and WGS84 endpoints. Reference
+// nodes are approximate; an unmatched location is not evidence of clearance.
+function stormClosureContext(route,travel,feed,now){
+ const names=route?.names||[],fractions=route?.fractions||[];
+ const roadIds={'I-80':'80','US-50':'50','SR-88':'88','SR-89':'89','SR-267':'267','SR-28':'28'};
+ const caLegs=(route?.legs||[]).filter(l=>l[0]!=='nv');
+ if(!caLegs.length)return {applicable:false,complete:true,matches:[],districts:[]};
+ const fresh=t=>Number.isFinite(Date.parse(t))&&Date.parse(t)<=now+120000&&now-Date.parse(t)<=12*stormMinute;
+ const required=new Set([3]);
+ if(caLegs.some(l=>l[0]==='80')&&names.some(n=>['Vallejo','Fairfield','Vacaville'].includes(n)))required.add(4);
+ if(caLegs.some(l=>l[0]==='88'||l[1]==='luther89'))required.add(10);
+ const received=fresh(feed?.retrievedAt)&&Array.isArray(feed?.rows)&&Array.isArray(feed?.districts);
+ const districts=[...required].sort((a,b)=>a-b).map(id=>{
+  const rows=received?feed.districts.filter(d=>d.district===id):[];
+  const d=rows.length===1?rows[0]:null;
+  return {id,current:!!d&&d.current===true&&fresh(d.issuedAt)&&d.unknown===0};
+ });
+ const complete=received&&districts.every(d=>d.current);
+ const chain=road=>[...new Set(stormRouteCorridors.filter(c=>c[0]===road).flatMap(c=>c[4]))];
+ const edges=new Map();
+ for(const road of new Set(caLegs.map(l=>l[0]))){
+  const nodes=chain(road),c=stormRouteCorridors.find(c=>c[0]===road),legs=caLegs.filter(l=>l[0]===road),parts=[];
+  if(c)for(let i=0;i<names.length-1;i++){
+   const a=nodes.indexOf(names[i]),b=nodes.indexOf(names[i+1]);
+   if(a<0||b<0||a===b)continue;
+   const dir=(travel==='east'?a<b:b<a)?c[2]:c[3];
+   if(!legs.some(l=>l[travel==='east'?2:3]===dir))continue;
+   const f=travel==='east'?fractions[i]:1-fractions[i],g=travel==='east'?fractions[i+1]:1-fractions[i+1];
+   if(!Number.isFinite(f)||!Number.isFinite(g))continue;
+   parts.push({a,b,f,g,dir});
+  }
+  edges.set(road,{nodes,parts,dirs:[...new Set(legs.map(l=>l[travel==='east'?2:3]))]});
+ }
+ const nearest=(nodes,lat,lon)=>{
+  if(!Number.isFinite(lat)||!Number.isFinite(lon))return null;
+  const ds=nodes.flatMap((name,i)=>{const p=stormRouteLocations[name]?.coords;return p?[{i,km:Math.hypot((p[0]-lat)*111,(p[1]-lon)*87)}]:[]}).sort((a,b)=>a.km-b.km);
+  return ds[0]?.km<=3&&(ds.length===1||ds[1].km-ds[0].km>=.5)?ds[0]:null;
+ };
+ const matches=[];
+ // Stale/failed district receipts are not reused as current closure facts.
+ // If an available row has a stale clock, preserve it as an unverified
+ // candidate, rather than treating a missing transition as a release.
+ for(const r of Array.isArray(feed?.rows)?feed.rows:[]){
+  const road=Object.hasOwn(roadIds,r?.road)?roadIds[r.road]:null,e=edges.get(road);
+  if(!e||r.mainline!==true)continue;
+  const raw=String(r.direction||'').toLowerCase().trim(),dirs=['east','west','north','south'].includes(raw)?[raw]:/^(?:east\s*\/\s*west|west\s*\/\s*east)$/.test(raw)?['east','west']:/^(?:north\s*\/\s*south|south\s*\/\s*north)$/.test(raw)?['north','south']:raw==='both'?['east','west','north','south']:null;
+  if(dirs&&!e.dirs.some(d=>dirs.includes(d)))continue;
+  const parts=e.parts.filter(p=>!dirs||dirs.includes(p.dir));
+  const coords=r.coordinates;
+  let mapped=false,range=null;
+  if(dirs&&parts.length&&Array.isArray(coords)&&coords.length===4){
+   const a=nearest(e.nodes,coords[0],coords[1]),b=nearest(e.nodes,coords[2],coords[3]);
+   if(a&&b){
+    const low=Math.min(a.i,b.i),high=Math.max(a.i,b.i);
+    const overlapping=parts.filter(p=>Math.max(Math.min(p.a,p.b),low)<=Math.min(Math.max(p.a,p.b),high));
+    if(!overlapping.length&&a.km<=1&&b.km<=1)continue; // exact road/direction; distinct known section
+    if(overlapping.length){
+     const values=[];
+     for(const p of overlapping){
+      const lo=Math.max(Math.min(p.a,p.b),low),hi=Math.min(Math.max(p.a,p.b),high);
+      // Only endpoint times are interpolated exactly. If the route skips
+      // internal reference nodes, use its entire overlapping edge instead.
+      if(lo===hi&&(lo===p.a||lo===p.b))values.push(lo===p.a?p.f:p.g);
+      else if(Math.abs(p.a-p.b)===1||lo===Math.min(p.a,p.b)&&hi===Math.max(p.a,p.b))values.push(p.f,p.g);
+      else values.push(p.f,p.g);
+     }
+     range=[Math.min(...values),Math.max(...values)];mapped=true;
+    }
+   }
+  }
+  if(!range)range=parts.length?[Math.min(...parts.flatMap(p=>[p.f,p.g])),Math.max(...parts.flatMap(p=>[p.f,p.g]))]:[0,1];
+  const district=Array.isArray(feed?.districts)?feed.districts.filter(d=>d.district===r.district):[];
+  const current=received&&district.length===1&&district[0].current===true&&fresh(district[0].issuedAt)&&fresh(r.recordedAt);
+  matches.push({id:String(r.id||''),road:r.road,direction:r.direction,from:r.from,to:r.to,recordedAt:r.recordedAt,scheduledStart:r.scheduledStart,scheduledEnd:r.scheduledEnd,indefinite:r.indefinite===true,status:current?r.status:'unverified',mapped,range});
+ }
+ return {applicable:true,complete,districts,matches};
+}
+// Nevada road-event coverage is independent of California lane work and
+// of the current restrictions feed. The shared monitor receipt carries its
+// own event-list clock; an unavailable 511 source cannot certify a window.
+function stormNevadaRouteLegs(route,travel){
+ const roads=new Map(),names=route?.names||[],fractions=route?.fractions||[];
+ if(!['east','west'].includes(travel))return roads;
+ for(const l of route?.legs||[]){
+  const nv=l[4]?.nv||(l[0]==='nv'?{'NV-28':'SR-28'}[l[1]]||l[1]:null)||(
+   route.nv&&stormRouteCorridors.some(c=>c[0]===l[0]&&c[1]===l[1]&&c[6]===route.nv)?route.nv:null);
+  if(!nv)continue;
+  if(!roads.has(nv))roads.set(nv,{dirs:new Set(),ranges:[]});
+  const r=roads.get(nv),dir=l[travel==='east'?2:3];r.dirs.add(dir);
+  for(const c of stormRouteCorridors.filter(c=>c[6]===nv&&c[0]===l[0]&&c[1]===l[1])){
+   for(let i=0;i<names.length-1;i++){
+    const a=c[4].indexOf(names[i]),b=c[4].indexOf(names[i+1]);
+    if(a<0||b<0||a===b||(travel==='east'?a<b:b<a)!==(dir===c[2]))continue;
+    const f=travel==='east'?fractions[i]:1-fractions[i],g=travel==='east'?fractions[i+1]:1-fractions[i+1];
+    if(Number.isFinite(f)&&Number.isFinite(g))r.ranges.push(f,g);
+   }
+  }
+ }
+ if(route?.nv&&!roads.has(route.nv))roads.set(route.nv,{dirs:new Set([travel]),ranges:[]});
+ return roads;
+}
+function stormCombinedClosureContext(route,travel,caFeed,nvFeed,now){
+ const ca=stormClosureContext(route,travel,caFeed,now),legs=stormNevadaRouteLegs(route,travel);
+ if(!legs.size)return ca;
+ const fresh=(t,min)=>Number.isFinite(Date.parse(t))&&Date.parse(t)<=now&&now-Date.parse(t)<=min*stormMinute;
+ const direction=v=>{
+  const d=String(v||'').trim().toLowerCase();
+  if(/^(?:north\s*[/&]\s*south|south\s*[/&]\s*north|east\s*[/&]\s*west|west\s*[/&]\s*east|both directions)$/.test(d))return 'both';
+  return ({e:'east',eb:'east',east:'east',eastbound:'east',w:'west',wb:'west',west:'west',westbound:'west',n:'north',nb:'north',north:'north',northbound:'north',s:'south',sb:'south',south:'south',southbound:'south',both:'both'})[d]||'unknown';
+ };
+ const receipt=nvFeed?.source==='https://www.nvroads.com/list/events/traffic'&&fresh(nvFeed.retrievedAt,15);
+ const nevada=[],matches=[...ca.matches];
+ const validEvent=(i,road)=>!!i&&i.route===road&&/^\d+$/.test(String(i.id))&&typeof i.location==='string'&&!!i.location.trim()&&/^https:\/\/www\.nvroads\.com\/map#(?:Incidents|Closures|Construction|Roadwork|SpecialEvents|RoadConditions)-\d+$/.test(i.source||'')&&i.source.endsWith('-'+i.id);
+ const opposite={east:'west',west:'east',north:'south',south:'north'};
+ for(const [road,leg] of legs){
+  const groups=Array.isArray(nvFeed?.groups)?nvFeed.groups.filter(g=>g?.route===road):[],g=groups.length===1?groups[0]:null;
+  const current=!!(receipt&&g?.complete===true&&fresh(g.incidentsAt,15)&&Array.isArray(g.events)&&g.events.every(i=>validEvent(i,road)));
+  nevada.push({road,current,checkedAt:g?.incidentsAt||null});
+  const seen=new Map();
+  for(const i of Array.isArray(g?.events)?g.events:[])if(i?.source)seen.set(i.source,(seen.get(i.source)||0)+1);
+  for(const i of Array.isArray(g?.events)?g.events:[]){
+   if(!validEvent(i,road))continue;
+   // A definite opposite direction may be excluded, but a different axis
+   // on a curved highway is uncertain. Do not invent a precise crossing.
+   const d=direction(i.direction);
+   if(d!=='both'&&leg.dirs.size===1&&leg.dirs.has(opposite[d]))continue;
+   const start=Date.parse(i.starts),end=Date.parse(i.ends);
+   const validDates=(!i.starts||Number.isFinite(start))&&(!i.ends||Number.isFinite(end))&&(!Number.isFinite(start)||!Number.isFinite(end)||end>start);
+   const knownDirection=d==='both'||leg.dirs.has(d);
+   const qualified=current&&seen.get(i.source)===1&&!i.previous&&!i.stale&&!i.disputed&&knownDirection&&validDates&&fresh(i.observedAt,30)&&(!i.scheduled||start>now)&&(!Number.isFinite(end)||end>now);
+   const status=!qualified?'unverified':start>now?'planned':'active';
+   const range=leg.ranges.length?[Math.min(...leg.ranges),Math.max(...leg.ranges)]:[0,1];
+   matches.push({provider:'Nevada 511',source:i.source,id:i.id,road,direction:i.direction,from:i.location,to:i.location,recordedAt:i.observedAt,scheduledStart:i.starts,scheduledEnd:i.ends,indefinite:!Number.isFinite(end),status,mapped:false,range});
+  }
+ }
+ return {applicable:true,complete:ca.complete&&nevada.every(g=>g.current),districts:ca.districts,nevada,matches};
+}
+
+function stormClosureScreen(context,departure,duration){
+ if(!context)return undefined; // pure weather-only fixtures
+ if(!context.applicable)return {state:'not-applicable',withhold:false,items:[],districts:[]};
+ const items=context.matches.map(r=>{
+  const start=Date.parse(r.scheduledStart),end=Date.parse(r.scheduledEnd);
+  const etaStart=departure+Math.round(r.range[0]*duration)*stormMinute,etaEnd=departure+Math.round(r.range[1]*duration)*stormMinute;
+  const earliest=etaStart-15*stormMinute,latest=etaEnd+15*stormMinute;
+  let state='unverified';
+  if(['active','end-unconfirmed'].includes(r.status))state='active';
+  else if(r.status==='planned'&&Number.isFinite(start)&&(r.indefinite||Number.isFinite(end)&&end>start)){
+   state=latest<start?'before':!r.indefinite&&earliest>=end?'after-estimated-end':'intersects';
+  }
+  return {...r,etaStart,etaEnd,earliest,latest,state};
+ });
+ const blocked=items.some(r=>r.state==='active'||r.state==='intersects'),uncertain=!context.complete||items.some(r=>r.state==='unverified'||r.state==='after-estimated-end');
+ return {state:blocked?'conflict':uncertain?'unverified':'screened',withhold:blocked||uncertain,items,districts:context.districts,...(context.nevada?{nevada:context.nevada}:{})};
+}
+
+function stormRouteScreen(route,points,departure,duration,direction,now=Date.now(),closureContext=null){
  if(!route||!Number.isFinite(departure)||!Number.isFinite(duration)||duration<5||duration>720||!['east','west'].includes(direction))return null;
  const rows=route.names.map((name,i)=>{
   const at=departure+Math.round((direction==='east'?route.fractions[i]:1-route.fractions[i])*duration)*stormMinute;
@@ -180,7 +368,7 @@ function stormRouteScreen(route,points,departure,duration,direction,now=Date.now
  return {departure,arrival:departure+duration*stormMinute,rows,state,daylight:rows.every(r=>r.daylight===true)?true:rows.some(r=>r.daylight===false)?false:null,totals,counts,weatherUnknown,alertsUnknown,
   warningCount:rows.filter(r=>r.warnings.length).length,hazardCount:rows.filter(r=>r.hazards.length).length,
   peakPop:rows.every(r=>r.peakPop!==null)?Math.max(...rows.map(r=>r.peakPop)):null,
-  crossing:stormPhaseCrossing(rows,passes[0]?.name),passTiming:timing,passTimings};
+  crossing:stormPhaseCrossing(rows,passes[0]?.name),passTiming:timing,passTimings,...(closureContext?{closureScreen:stormClosureScreen(closureContext,departure,duration)}:{})};
 }
 // Lexicographic ranking of weather exposure only: wintry forecast first,
 // then unclear/rain zones. No ranking if any checkpoint phase is missing.
@@ -250,6 +438,21 @@ export async function readStormTripArchive(db,now=Date.now()){
  const points=(result.results||[]).flatMap(r=>{try{const p=JSON.parse(r.payload),age=now-Date.parse(p.checkedAt);return age>=-60000&&age<=65*60000?[p]:[]}catch{return []}});
  return {points,checkedAt:now};
 }
+// Nevada SR-88 is a supplemental approach receipt, not a subscription road.
+// Require a fresh, compared archive observation with independent restriction and incident coverage.
+function stormApproach88Roads(roads,approach){
+ if(!Array.isArray(roads))return [];
+ const base=roads.filter(r=>r?.road!=='nv:SR-88'),matches=roads.filter(r=>r?.road==='nv:SR-88');
+ if(!approach||approach.restrictionsVerified!==true||approach.incidentsVerified!==true||!['unchanged','changed'].includes(approach.comparison))return base;
+ // A new integrated road-state row must agree with the distinct approach
+ // receipt. Older deployments have only the separate scoped receipt.
+ if(matches.length){
+  const r=matches[0],a=approach.nvTripCheck,n=r.nvTripCheck;
+  if(matches.length!==1||r.observed!==approach.checkedAt||r.status!==approach.status||typeof r.report!=='string'||!r.report.trim()||r.report!==approach.report||!/^https:\/\/(?:www\.)?nvroads\.com\//.test(r.source||'')||
+     !a||!n||!Array.isArray(a.directions)||!Array.isArray(n.directions)||JSON.stringify([...a.directions].sort())!==JSON.stringify([...n.directions].sort())||a.oldestPoint!==n.oldestPoint||a.incidentsAt!==n.incidentsAt)return base;
+ }
+ return [...base,{road:'nv:SR-88',status:approach.status,observed:approach.checkedAt,nvTripCheck:approach.nvTripCheck}];
+}
 function stormRoadsVerified(route,travel,roads,now){
  if(!route?.legs?.length||!Array.isArray(roads)||!['east','west'].includes(travel))return false;
  // Forecast improvements require current evidence for every actual leg.
@@ -281,10 +484,10 @@ function stormRoadsVerified(route,travel,roads,now){
  })&&(!route.nv||verified('nv:'+route.nv,travel));
 }
 function stormWindowEligible(s,horizon){
- return !!s&&!s.weatherUnknown&&!s.alertsUnknown&&!s.warningCount&&!s.hazardCount&&['lower','wet'].includes(s.state)&&
+ return !!s&&!s.closureScreen?.withhold&&!s.weatherUnknown&&!s.alertsUnknown&&!s.warningCount&&!s.hazardCount&&['lower','wet'].includes(s.state)&&
   !s.totals.snow&&!s.totals.mixed&&['before','after-wintry','no-onset','not-applicable'].includes(s.passTiming.kind)&&(!s.passTimings||s.passTimings.every(p=>['before','after-wintry','no-onset'].includes(p.kind)))&&(horizon<24||s.daylight===true);
 }
-export {stormRoadsVerified,stormWindowEligible};
+export {stormApproach88Roads,stormRoadsVerified,stormWindowEligible,stormClosureContext,stormCombinedClosureContext,stormClosureScreen,stormNevadaRouteLegs};
 // Only complete, low-hazard forecast scenarios may generate an improvement
 // alert. Current restrictions are independently checked; no future road
 // clearance or safe travel claim is inferred from them.
@@ -293,12 +496,13 @@ export function stormTripSnapshot(w,feeds,now){
  const route=stormWatchRoute(w.route,w.direction);if(!route)return null;
  const points=feeds['storm-trip'].points;
  if(route.names.some(name=>!points.some(p=>p.name===name)))return null;
- const roadsVerified=stormRoadsVerified(route,w.direction,feeds.roads,now);
+ const roadsVerified=stormRoadsVerified(route,w.direction,stormApproach88Roads(feeds.roads,feeds['storm-trip'].approach88),now);
  const timedRoute=stormTripTiming(route,feeds['storm-trip'].travelTimes,w.direction,w.duration,now).route;
+ const closureContext=stormCombinedClosureContext(timedRoute,w.direction,feeds['storm-trip'].laneClosures,feeds['storm-trip'].nevadaClosures,now);
  const scenarios=[],step=(w.horizon>=24?60:30)*stormMinute;
  for(let at=Math.ceil((now+15*stormMinute)/step)*step;at<=Math.min(now+w.horizon*3600000,w.expires);at+=step){
   if(w.horizon>=24&&at+w.duration*stormMinute>now+w.horizon*3600000)break;
-  scenarios.push(stormRouteScreen(timedRoute,points,at,w.duration,w.direction,now));
+  scenarios.push(stormRouteScreen(timedRoute,points,at,w.duration,w.direction,now,closureContext));
  }
  const complete=scenarios.filter(s=>s&&!s.weatherUnknown);
  if(!complete.length)return null;

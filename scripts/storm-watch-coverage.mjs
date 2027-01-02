@@ -8,7 +8,7 @@ const ORIGIN=PUBLIC_ORIGIN;
 const AREAS=['kirkwood','heavenly','northstar','alpine','palisades','rose'];
 const BANDS=['base','mid','upper'];
 const OFFICES=['REV','STO','MTR'];
-const ROADS=['80','50','88','89','267','28','nv:I-80','nv:US-50','nv:SR-431','nv:SR-207','nv:SR-28','nv:I-580','return:80','return:50'];
+const ROADS=['80','50','88','89','267','28','nv:I-80','nv:US-50','nv:SR-431','nv:SR-207','nv:SR-28','nv:I-580','nv:SR-88','return:80','return:50'];
 const asArray=v=>Array.isArray(v)?v:[];
 const date=v=>typeof v==='string'&&Number.isFinite(Date.parse(v))?new Date(v).toISOString():null;
 const fresh=(at,now,max)=>!!date(at)&&Date.parse(at)<=now+60000&&now-Date.parse(at)<=max;

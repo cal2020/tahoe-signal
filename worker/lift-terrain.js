@@ -1,3 +1,4 @@
+import {operationWatchStatus} from './operation-watch-status.js';
 import {readRoseSourceReceipt,readResortReport} from './source-check.js';
 // Public operational reports, independent of storage, subscriptions and email delivery.
 import {RESORTS,extractVailLiftFeed,parseLiftFeed,withVailSummary,palisadesOperating,parseRelay,operationClock,validOperationAsset,vailSkiingTrailRows} from './resorts.js';
@@ -17,7 +18,7 @@ const opsUnique=items=>{
  for(const row of items){
   const old=result.get(row.id);
   if(!old){result.set(row.id,row);continue}
-  if(old.name!==row.name||old.status!==row.status||old.openTime!==row.openTime||old.closeTime!==row.closeTime||old.sourceConflict){
+  if(old.name!==row.name||old.status!==row.status||old.openTime!==row.openTime||old.closeTime!==row.closeTime||operationWatchStatus(old)!==operationWatchStatus(row)||old.sourceConflict){
    result.set(row.id,{...old,status:'Unknown',rawStatus:'Conflicting official records: '+[old.rawStatus||old.status,row.rawStatus||row.status].join(' / '),sourceConflict:true,openTime:null,closeTime:null,...('groomed' in old?{groomed:null}:{})});
   }else if('groomed' in old&&old.groomed!==row.groomed)result.set(row.id,{...old,groomed:null});
  }
@@ -166,10 +167,10 @@ async function fetchRoseOperations(fetchText){
   const byName=new Map(other.lifts.map(l=>[l.id,l]));
   lifts=primary.lifts.map(l=>{
    const alt=byName.get(l.id);
-   if(!alt||alt.status!==l.status||alt.openTime!==l.openTime)return {...l,reportedStatus:l.status,status:'Unknown',openTime:null,closeTime:null,sourceConflict:true,rawStatus:'Conflicting official records: '+l.rawStatus+' / '+(alt?.rawStatus||'not listed')};
+   if(!alt||alt.status!==l.status||operationWatchStatus(alt)!==operationWatchStatus(l)||alt.openTime!==l.openTime)return {...l,reportedStatus:l.status,status:'Unknown',openTime:null,closeTime:null,sourceConflict:true,rawStatus:'Conflicting official records: '+l.rawStatus+' / '+(alt?.rawStatus||'not listed')};
    return l;
   });
-  zones=zones?.map(z=>{const alt=other.zones?.find(a=>a.name===z.name);return alt&&alt.status!==z.status?{...z,status:'Unknown',rawStatus:'Conflicting official records: '+z.rawStatus+' / '+alt.rawStatus,sourceConflict:true}:z});
+  zones=zones?.map(z=>{const alt=other.zones?.find(a=>a.name===z.name);return alt&&(alt.status!==z.status||operationWatchStatus(alt)!==operationWatchStatus(z))?{...z,status:'Unknown',rawStatus:'Conflicting official records: '+z.rawStatus+' / '+alt.rawStatus,sourceConflict:true}:z});
   for(const alt of other.lifts)if(!primary.lifts.some(l=>l.id===alt.id))lifts.push({...alt,reportedStatus:alt.status,status:'Unknown',openTime:null,closeTime:null,sourceConflict:true,rawStatus:'Conflicting official records: not listed / '+alt.rawStatus});
  }
  return {...primary,lifts,zones,officialOperationSources:checks,terrainListing:page.terrainListing||null,terrainNote:page.terrainListing?'Daily named trail listing is separate; current trail issue time not published.':primary.terrainNote};

@@ -70,9 +70,10 @@ export async function liveBrowserSmoke({origin=PUBLIC_ORIGIN,output,expectedBuil
   evidence.stage='plan-controls';await go('plan','plan');
   const draft=page.locator('[data-refresh-anchor="trip-draft"]');await draft.waitFor({state:'visible',timeout:10000});
   const preference=page.locator('[data-trip-input="terrain"]');await preference.waitFor({state:'visible',timeout:10000});
-  const save=await draft.locator('[data-save-plan]').count(),choices=await preference.locator('option').count();
-  if(save!==1||choices!==5)evidence.issues.push('trip-plan-controls-missing');
-  await draft.scrollIntoViewIfNeeded();await measure('plan-desktop','plan',1280,{save,choices});
+  const routePreference=page.locator('[data-trip-input="routePreference"]');await routePreference.waitFor({state:'visible',timeout:10000});
+  const save=await draft.locator('[data-save-plan]').count(),choices=await preference.locator('option').count(),routeChoices=await routePreference.locator('option').count(),namedTerrain=await page.locator('[data-check-road="terrain-candidates"] summary').count();
+  if(save!==1||choices!==5||routeChoices!==2||namedTerrain!==1)evidence.issues.push('trip-plan-controls-missing');
+  await draft.scrollIntoViewIfNeeded();await measure('plan-desktop','plan',1280,{save,choices,routeChoices,namedTerrain});
   await page.setViewportSize({width:390,height:844});await measure('plan-narrow','plan',390);
   evidence.stage='recheck-release';evidence.after=await version();
   if(evidence.after!==expectedBuild)evidence.issues.push('build-changed');

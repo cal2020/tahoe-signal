@@ -102,7 +102,7 @@ test('the lifts page asks for a lodge, remembers it, and flags what changed sinc
 });
 test('an old report is shown as last known, not as current access',async()=>{
  const app=page({current:live({},180)},{'ts-liftBase':'{"heavenly":"stage"}'});await app.settle();app.run("navigate('lifts/heavenly')");await app.settle();
- assert.match(app.card(),/Last known, from/);assert.match(app.card(),/op-neutral">Yes</);assert.doesNotMatch(app.card().split('<details')[0],/op-open|access-ok/);app.run("navigate('resort/heavenly')");assert.doesNotMatch(app.elements.get('mountainLiveOps').innerHTML,/access-headline/);
+ assert.match(app.card(),/Last known, from/);assert.match(app.card(),/op-neutral">Prior: Yes</);assert.match(app.card(),/Current access unverified · previous published routes only/);assert.doesNotMatch(app.card().split('<details')[0],/Connected now|>Take /);assert.doesNotMatch(app.card().split('<details')[0],/op-open|access-ok/);app.run("navigate('resort/heavenly')");assert.doesNotMatch(app.elements.get('mountainLiveOps').innerHTML,/access-headline/);
 });
 test('damaged saved choices are ignored',async()=>{for(const bad of ['[]','"ca"','{"heavenly":"nowhere"}','not json']){const app=page({current:live(morning)},{'ts-liftBase':bad,'ts-liftAccessSeen':bad});await app.settle();app.run("navigate('lifts/heavenly')");await app.settle();assert.match(app.card(),/Which lodge are you starting from/);app.run("chooseAccessBase('ca')");assert.match(app.card(),/From California Lodge/)}});
 
