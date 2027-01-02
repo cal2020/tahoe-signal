@@ -1,3 +1,4 @@
+import {nvClosurePushRoads} from '../worker/nevada-closure-receipt.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createECDH,createPublicKey,verify,hkdfSync,createDecipheriv} from 'node:crypto';
@@ -330,5 +331,22 @@ test('A01/A02/W11: exact road subscriptions are device-private; combined Nevada 
  assert.equal((await (await pushAPI(req('status'),e)).json()).dailyCount,1);
  const baseline=JSON.parse(e.DB.sql.prepare('SELECT baseline FROM push_devices').get().baseline);assert.equal(Object.keys(baseline).length,2);assert.ok(Object.values(baseline).every(x=>x.status==='closure'));
  assert.deepEqual((await (await register(e,[])).json()).roadWatches,[]);
+ e.DB.sql.close();
+});
+
+test('W11: independent Nevada official closure dispatches once for overlapping device modes with incomplete restrictions',async()=>{
+ const e=env(),route='SR-88',road='nv:'+route,watches=[{kind:'road',road,mode:'any'},{kind:'road',road,mode:'chains'},{kind:'road',road,mode:'closure'}];
+ await register(e,watches);
+ let now=Date.UTC(2027,0,2,15),prior=now,active=false,confirmed=false;
+ const iso=t=>new Date(t).toISOString();
+ const read=async()=>{const item={id:'321',route,location:'Fixture junction',direction:'Westbound',source:'https://www.nvroads.com/map#Closures-321',observedAt:iso(prior+60000),starts:null,ends:null,scheduled:false,stale:false,previous:false,disputed:false};
+  return nvClosurePushRoads({roads:[],nevadaClosures:{source:'https://www.nvroads.com/list/events/traffic',retrievedAt:iso(now),groups:[{route,incidentsAt:iso(now),complete:true,events:active?[item]:[]}]},nevadaClosureComparisons:active&&confirmed?[{route,id:item.id,source:item.source,checkedAt:iso(now),previousCheckedAt:iso(prior),observedAt:item.observedAt}]:[]});
+ };
+ const sends=[],send=async(_,sub,payload)=>{sends.push(payload);return {state:'accepted'}};
+ assert.equal((await runPushCycle(e,read,now,send,true)).accepted,0);
+ now+=300001;active=true;confirmed=true;
+ assert.equal((await runPushCycle(e,read,now,send,true)).accepted,1);assert.equal(sends.length,1);assert.match(sends[0].body,/Road closed \(official 511 local notice\).*Fixture junction/);assert.doesNotMatch(sends[0].body,/more watch changes/);
+ assert.equal((await (await pushAPI(req('status'),e)).json()).dailyCount,1);
+ now+=300001;active=false;confirmed=false;assert.equal((await runPushCycle(e,read,now,send,true)).accepted,0);assert.equal(sends.length,1);
  e.DB.sql.close();
 });

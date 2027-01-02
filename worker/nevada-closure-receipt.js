@@ -71,7 +71,7 @@ export function nvClosureNoticeReport(i){
 export function nvClosureNoticeSubject(i){return 'Official 511 local closure notice · '+String(i.report||'').split('\n')[0].replace(/^Official Nevada 511 closure notice · /,'').slice(0,180)}
 export function nvClosurePushRoads(s){
  const rows=Array.isArray(s?.roads)?s.roads:[];
- const result=rows.map(r=>({...r,bulletin:s.bulletinSources?.[r.road],...(r.road==='nv:SR-88'?{approach88:s.approach88}:{}),...(r.road.startsWith('nv:')?{nevadaClosures:s.nevadaClosures}: {})}));
- for(const route of closureRoutes)if(!rows.some(r=>r.road==='nv:'+route))result.push({road:'nv:'+route,status:'unavailable',nevadaClosures:s?.nevadaClosures});
+ const result=rows.map(r=>({...r,bulletin:s.bulletinSources?.[r.road],...(r.road==='nv:SR-88'?{approach88:s.approach88}:{}),...(r.road.startsWith('nv:')?{nevadaClosures:s.nevadaClosures,nevadaClosureComparisons:s.nevadaClosureComparisons||[]}: {})}));
+ for(const route of closureRoutes)if(!rows.some(r=>r.road==='nv:'+route))result.push({road:'nv:'+route,status:'unavailable',nevadaClosures:s?.nevadaClosures,nevadaClosureComparisons:s?.nevadaClosureComparisons||[]});
  return result;
 }

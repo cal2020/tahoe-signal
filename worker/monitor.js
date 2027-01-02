@@ -104,7 +104,7 @@ export async function runMonitor(env,fetchRoads,fetchResorts=null,refreshOlder=n
   // A failed list replaces its current receipt, not the last restriction.
   const cachedClosures=bulletinSources.__nevadaClosures,priorClosures=previous?.finished&&['ok','partial'].includes(previous.status)&&Date.parse(cachedClosures?.retrievedAt)>=Date.parse(previous.started)&&Date.parse(cachedClosures?.retrievedAt)<=Date.parse(previous.finished)?cachedClosures:null;
   if(Object.hasOwn(result,'nevadaClosures'))bulletinSources.__nevadaClosures=result.nevadaClosures;
-  const fullChangeReports=new Map(),noticeWrites=[];
+  const fullChangeReports=new Map(),noticeWrites=[],closureComparisons=[];
   let changes=0,closureNotices=0;const failed=[],comparedRoads=new Set();
   const expected=Array.isArray(result.expectedRoads)?MONITORED_ROADS.filter(id=>result.expectedRoads.includes(id)):[];
   const returned=new Set(result.roads.map(r=>r.id));
@@ -176,6 +176,7 @@ export async function runMonitor(env,fetchRoads,fetchResorts=null,refreshOlder=n
   for(const key of MONITORED_ROADS.filter(k=>k.startsWith('nv:'))){
    const route=key.slice(3),before=nvClosureGroup(priorClosures,route,Date.now()),after=nvClosureGroup(result.nevadaClosures,route,Date.now());
    for(const notice of newNvClosureNotices(before,after,Date.now())){
+    const {id,source,checkedAt,previousCheckedAt,observedAt}=notice;closureComparisons.push({route,id,source,checkedAt,previousCheckedAt,observedAt});
     const normal=fullChangeReports.get(key)||'';
     if(normal.split('\n').some(line=>line.includes('NV 511 #'+notice.id+' ·')&&line.includes(notice.source)))continue;
     const e={id:'nvclosure-'+route+'-'+notice.id,road:key,time:notice.checkedAt,previous_time:notice.previousCheckedAt,old_status:'unavailable',new_status:'closure',old_report:'The previous complete closure list did not contain this event ID. This does not establish that the road was open.',report:nvClosureNoticeReport(notice),source:notice.source,kind:'nv-closure-notice',published:notice.observedAt};
@@ -183,6 +184,7 @@ export async function runMonitor(env,fetchRoads,fetchResorts=null,refreshOlder=n
     if(cfg.email_enabled&&JSON.parse(cfg.roads).includes(key)){const payload=emailConfigured(env)?JSON.stringify(deliveryPayload(env,e)):'';writes.push(db.prepare('INSERT OR IGNORE INTO email_outbox(id,event_id,payload,state,created) SELECT ?,?,?,?,? WHERE EXISTS(SELECT 1 FROM road_events WHERE id=? AND time=?)').bind(e.id,e.id,payload,'queued',e.time,e.id,e.time))}
    }
   }
+  if(Object.hasOwn(result,'nevadaClosures'))bulletinSources.__nvClosureComparisons=closureComparisons;
   // All road observations commit together in one D1 subrequest. Events and
   // their snapshots/outbox rows remain atomic; batching never skips a change.
   // Store one bounded public source-time receipt atomically with the road
@@ -208,9 +210,9 @@ export async function roadSnapshots(env){
  if(!env.DB)return {available:false,error:'Archive database not connected'};
  // One indexed singleton alongside the bounded road-state keys, not a
  // monitor_runs scan. Match metadata to the exact archived observation.
- const rows=await rowsSQL(env.DB,"SELECT road_state.*, (SELECT payload FROM evidence_cache WHERE cache_key='road:bulletin-source-times') AS bulletin_sources, (SELECT kind FROM road_events WHERE road=road_state.road AND time=road_state.changed AND kind<>'nv-closure-notice' ORDER BY rowid DESC LIMIT 1) AS lastChangeKind FROM road_state WHERE road IN ("+roadSlots+") ORDER BY road",...MONITORED_ROADS);
- let metadata={};try{metadata=JSON.parse(rows[0]?.bulletin_sources||(rows.length?'':(await firstSQL(env.DB,"SELECT payload FROM evidence_cache WHERE cache_key='road:bulletin-source-times'"))?.payload)||'{}')}catch{}
- const bulletinSources={},roads=rows.map(({bulletin_sources,lastChangeKind,...r})=>{
+ const rows=await rowsSQL(env.DB,"SELECT road_state.*, (SELECT payload FROM evidence_cache WHERE cache_key='road:bulletin-source-times') AS bulletin_sources, (SELECT kind FROM road_events WHERE road=road_state.road AND time=road_state.changed AND kind<>'nv-closure-notice' ORDER BY rowid DESC LIMIT 1) AS lastChangeKind FROM (SELECT 1) seed LEFT JOIN road_state ON road_state.road IN ("+roadSlots+") ORDER BY road_state.road",...MONITORED_ROADS);
+ let metadata={};try{metadata=JSON.parse(rows[0]?.bulletin_sources||'{}')}catch{}
+ const bulletinSources={},roads=rows.filter(r=>r.road).map(({bulletin_sources,lastChangeKind,...r})=>{
   const source=metadata?.[r.road],at=Date.parse(source?.publishedAt);
   if(source?.observed===r.observed&&r.status!=='unavailable'&&Object.hasOwn(source,'publishedAt')){
    bulletinSources[r.road]={...(source.tripCheck?{tripCheck:source.tripCheck}:{}),publishedAt:Number.isFinite(at)&&at<=Date.parse(r.observed)+120000?new Date(at).toISOString():null,checkedAt:source.observed,source:source.source||null,primarySource:source.primarySource||null,sourceFormat:source.sourceFormat||null};
@@ -218,7 +220,7 @@ export async function roadSnapshots(env){
   const nvTripCheck=source?.observed===r.observed&&r.status==='report'?source.nvTripCheck:null;
   return {...r,...(r.road==='nv:SR-88'?{lastChangeKind}:{}),...(nvTripCheck?{nvTripCheck}:{}),...(Array.isArray(source?.checkpointReceipts)?{checkpointReceipts:source.checkpointReceipts}:{})};
  });
- return {available:true,roads,bulletinSources,...(Object.hasOwn(metadata,'__nevadaClosures')?{nevadaClosures:metadata.__nevadaClosures}:{}),...(Object.hasOwn(metadata,'__approach88')?{approach88:metadata.__approach88}:{}),retrievedAt:new Date().toISOString()};
+ return {available:true,roads,bulletinSources,...(Object.hasOwn(metadata,'__nevadaClosures')?{nevadaClosures:metadata.__nevadaClosures,nevadaClosureComparisons:metadata.__nvClosureComparisons||[]}:{}),...(Object.hasOwn(metadata,'__approach88')?{approach88:metadata.__approach88}:{}),retrievedAt:new Date().toISOString()};
 }
 export async function archiveStatus(env,privateAudit=false){
  if(env.BACKGROUND_MONITOR_URL)return (await proxyMonitor(new Request('https://site.internal/api/monitor/status'),env)).json();
@@ -326,7 +328,17 @@ export async function archiveHistory(env,url){
  const since=url.searchParams.get('since')||new Date(Date.now()-7*86400000).toISOString(),until=url.searchParams.get('until')||new Date().toISOString();
  if(!Number.isFinite(Date.parse(since))||!Number.isFinite(Date.parse(until))||Date.parse(until)<=Date.parse(since))throw Error('Invalid time range');
  const road=url.searchParams.get('road');
- const approach=road==='nv:SR-88'?await approach88History(env.DB,since,until):null;
+ if(road==='nv:SR-88'){
+  const approach=await approach88History(env.DB,since,until),db=env.DB;
+  // Preserve the original compact receipt stream and no-duration contract;
+  // fetch only this exact route's event pages, not general monitor runs.
+  const [events,baseline,latest]=await db.batch([
+   db.prepare('SELECT * FROM road_events WHERE road=? AND time BETWEEN ? AND ? ORDER BY time DESC LIMIT 1001').bind(road,since,until),
+   db.prepare("SELECT * FROM road_events WHERE road=? AND kind<>'nv-closure-notice' AND time=(SELECT time FROM road_events WHERE road=? AND kind<>'nv-closure-notice' AND time<? ORDER BY time DESC LIMIT 1) ORDER BY rowid LIMIT 101").bind(road,road,since),
+   db.prepare('SELECT * FROM road_events WHERE road=? ORDER BY time DESC LIMIT 3').bind(road)]);
+  const e=events.results||[],b=baseline.results||[];
+  return {...approach,events:e.slice(0,1000),baseline:b.slice(0,100),latest:latest.results||[],eventsTruncated:e.length>1000,baselineTruncated:b.length>100,truncated:approach.truncated||e.length>1000||b.length>100};
+ }
  const args=[since,until];let clause='time >= ? AND time <= ?';
  if(road&&(MONITORED_ROADS.includes(road)||Object.keys(RESORTS).map(id=>'resort:'+id).includes(road))){clause+=' AND road=?';args.push(road)}
  const events=await rowsSQL(env.DB,'SELECT * FROM road_events WHERE '+clause+' ORDER BY time DESC LIMIT 1001',...args);
@@ -339,7 +351,7 @@ export async function archiveHistory(env,url){
  const latest=await rowsSQL(env.DB,"SELECT * FROM road_events WHERE kind <> 'operations-baseline' ORDER BY time DESC LIMIT 3");
  const history={events:events.slice(0,1000),latest,baseline:pages.flatMap(page=>page.slice(0,100)),runDetailProjection:'coverage-v1',runs:runs.slice(0,2000),runBefore:edges[0].results?.[0]||null,runAfter:edges[1].results?.[0]||null,eventsTruncated,runsTruncated,baselineTruncated,truncated:eventsTruncated||runsTruncated||baselineTruncated,since,until,road:road||null};
  history.coverage={maxGapMinutes:10,method:'Adjacent successful road checks only; failed checks, long gaps and unbracketed edges are unknown',roads:MONITORED_ROADS.map(id=>overnightReport(history,id))};
- return approach?{...history,approach88:approach.approach88,truncated:history.truncated||approach.truncated}:history;
+ return history;
 }
 export async function monitorAPI(request,env,fetchRoads,fetchResorts=null,refreshOlder=null){if(env.BACKGROUND_MONITOR_URL)return proxyMonitor(request,env);let url=new URL(request.url),path=url.pathname;if(!env.DB)return json({error:'Archive database not connected'},503);if(path==='/api/monitor/subscription')return subscriptionAPI(request,env,await settingsFor(env.DB));if(path==='/api/monitor/unsubscribe')return unsubscribeAPI(request,env,await settingsFor(env.DB));if(request.method==='GET'&&path==='/api/monitor/roads')return json(await roadSnapshots(env));if(request.method==='GET'&&path==='/api/monitor/resorts')return json(await resortStatus(env));if(request.method==='GET'&&path==='/api/monitor/status')return json(await archiveStatus(env));if(request.method==='GET'&&path==='/api/monitor/latest')return json(await recentMonitorChanges(env.DB));if(request.method==='GET'&&path==='/api/monitor/history')return json(await archiveHistory(env,url));if(request.method!=='POST')return json({error:'Method not allowed'},405);let origin=request.headers.get('Origin');if(origin&&origin!==url.origin)return json({error:'Cross-origin write denied'},403);if(path==='/api/monitor/run')return json(await runMonitor(env,fetchRoads,fetchResorts,refreshOlder));if(path==='/api/monitor/test-email'){if(!request.headers.get('oai-authenticated-user-id'))return json({error:'Sign in to send a test'},401);if(!emailConfigured(env))return json({error:'Email sender setup required'},503);let body=await request.json();if(!/^[a-f0-9-]{36}$/.test(body.requestId||''))return json({error:'Valid request ID required'},400);let id='test-'+body.requestId;
  const saved=await (await subscriptionAPI(new Request(url.origin+'/api/monitor/subscription',{headers:request.headers}),env,await settingsFor(env.DB))).json();
@@ -368,7 +380,7 @@ async function recentMonitorChanges(db){
   firstSQL(db,'SELECT started,finished,status,detail FROM monitor_runs WHERE finished IS NOT NULL ORDER BY started DESC LIMIT 1')]);
  const latest=[...roads,...resorts].sort((a,b)=>b.time.localeCompare(a.time));
  if(!run)return {latest,lastRun:null,hourly,forecastSweep,retrievedAt};
- let gaps=[],gapSources={},gapDiagnostics={},resortGaps=[],resortSourceChecks={},resortOperationsChecks={},changes=null,comparisonComplete=false,approach88=null,approach88Missing=false,chpCheck=null,nevadaPatrol=null,nevadaDirectRWIS=null,nevada511Check=null,outboundChp=[];
+ let gaps=[],gapSources={},gapDiagnostics={},resortGaps=[],resortSourceChecks={},resortOperationsChecks={},changes=null,closureNotices=null,comparisonComplete=false,approach88=null,approach88Missing=false,chpCheck=null,nevadaPatrol=null,nevadaDirectRWIS=null,nevada511Check=null,outboundChp=[];
  try{
   const d=JSON.parse(run.detail);
   outboundChp=latestOutboundChpReceipt(run,d?.coverage,now);
@@ -426,8 +438,9 @@ async function recentMonitorChanges(db){
    if(!['report-read'].includes(c.state)&&!resortGaps.includes(id+':lifts'))resortGaps.push(id+':lifts');
   }
   if(Number.isSafeInteger(d?.changes)&&d.changes>=0)changes=d.changes;
+  if(Number.isSafeInteger(d?.closureNotices)&&d.closureNotices>=0)closureNotices=d.closureNotices;
   comparisonComplete=run.status==='ok'&&!gaps.length&&!resortGaps.length&&!approach88Missing&&(!approach88||approach88.restrictionsVerified&&approach88.incidentsVerified&&['changed','unchanged'].includes(approach88.comparison))&&changes!==null&&d?.comparisonComplete===true;
  }catch{}
  const {started,finished,status}=run;
- return {latest,lastRun:{started,finished,status,gaps,gapSources,gapDiagnostics,resortGaps,resortSourceChecks,resortOperationsChecks,changes,comparisonComplete,approach88,approach88Missing,chpCheck,nevadaPatrol,nevadaDirectRWIS,nevada511Check,outboundChp},hourly,forecastSweep,retrievedAt};
+ return {latest,lastRun:{started,finished,status,gaps,gapSources,gapDiagnostics,resortGaps,resortSourceChecks,resortOperationsChecks,changes,closureNotices,comparisonComplete,approach88,approach88Missing,chpCheck,nevadaPatrol,nevadaDirectRWIS,nevada511Check,outboundChp},hourly,forecastSweep,retrievedAt};
 }

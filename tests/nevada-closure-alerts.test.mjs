@@ -60,22 +60,24 @@ test('Monitor archives independent positive closure, leaves road state unverifie
  assert.equal(eventDecision(preferences,event).selected,true);assert.equal(eventDecision({...preferences,roads:['80']},event).selected,false);
  assert.equal(DB.sql.prepare('SELECT COUNT(*) n FROM email_outbox WHERE event_id=?').get(event.id).n,1);
  for(const verbosity of ['brief','standard','full']){const email=subscriberPayload({},event,{email:'test@example.com',preferences:{...preferences,verbosity}});assert.match(email.subject,/Official 511 local closure notice.*Fixture junction/);assert.doesNotMatch(email.text,/road report changed|reopened/i);assert.match(email.text,/https:\/\/www.nvroads.com\/map#Closures-/);}
- assert.equal((await roadSnapshots({DB})).nevadaClosures.groups.find(g=>g.route===road).events.length,1);
+ const archived=await roadSnapshots({DB});assert.equal(archived.nevadaClosures.groups.find(g=>g.route===road).events.length,1);assert.equal(archived.nevadaClosureComparisons[0].id,'106');
  const url=new URL('https://test/api/monitor/history?road=nv:SR-88&since='+iso(a-10000)+'&until='+iso(now+minute));
  const history=await archiveHistory({DB},url);
  assert.equal(history.events.length,1);assert.equal(history.events[0].id,event.id);assert.ok(history.approach88);assert.equal(history.baseline.length,0);
- const coverage=overnightReport(history,id);assert.equal(coverage.closureMs,0);assert.equal(coverage.coveredMs,0);
+ assert.equal(history.coverage,undefined,'Separate approach receipt never claims a duration');const coverage=overnightReport(history,id);assert.equal(coverage.closureMs,0);assert.equal(coverage.coveredMs,0);
  const p=page({now:iso(now)});p.run('state.latestRaw='+JSON.stringify([event]));
  const html=p.run('eventMarkup(normaliseEvent(state.latestRaw[0]))');assert.match(html,/Official local closure notice.*Fixture junction/s);assert.match(html,/complete road restrictions and passage are not established/);
 });
 
 test('Independent push watch: initial baseline silent; only any/closure modes notify; disappearance or recovery never reports reopening',()=>{
  const now=Date.now(),road='SR-88',id='nv:'+road;
- const feed=(r,rows=[])=>({roads:nvClosurePushRoads({roads:rows,nevadaClosures:r})});
- const first=feed(receipt(now-5*minute)),next=feed(receipt(now,[incident(road,now-minute)])),cleared=feed(receipt(now+minute));
+ const feed=(r,comparisons=[])=>({roads:nvClosurePushRoads({roads:[],nevadaClosures:r,nevadaClosureComparisons:comparisons})});
+ const a=receipt(now-5*minute),b=receipt(now,[incident(road,now-minute)]),comparisons=sample(a,b,road,now);
+ const first=feed(a),next=feed(b,comparisons),cleared=feed(receipt(now+minute));
  for(const mode of ['any','closure','chains']){
   const w={kind:'road',road:id,mode},old=pushSnapshot(w,first,now-5*minute),current=pushSnapshot(w,next,now);
   assert.equal(old.noticeOnly,true);assert.equal(current.noticeOnly,true);assert.equal(pushChange(w,null,current,now),null);
+  assert.equal(pushChange(w,old,pushSnapshot(w,feed(b),now),now),null,'A missing server comparison cannot dispatch a notice across a monitor gap');
   const event=pushChange(w,old,current,now);
   if(mode==='chains')assert.equal(event,null);else {assert.match(event.body,/Road closed \(official 511 local notice\).*Fixture junction.*west/);assert.equal(event.kind,'nv-closure-notice');}
   assert.equal(pushChange(w,current,pushSnapshot(w,cleared,now+minute),now+minute),null);
