@@ -4,6 +4,7 @@ import {PATROL_ROUTES} from './nevada-patrol.js';
 import {retainCheckpointReceipts} from './road-policy.js';
 import {latestForecastSweep} from './forecast-history.js';
 import {latestResortHour} from './ski-day.js';
+import {latestOutboundChpReceipt} from './hourly-road-history.js';
 import {CORRIDOR_NAMES,coverageOnly,withChpCoverage,missingRestrictions,priorRestriction,restrictionRank} from './road-snapshot.js';
 import {scopedRoadReport,routeStatus,isLocalClosure,roadChangeWords,roadSubject,sameRoadReport,pacificStamp} from './road-scope.js';
 import {emailTransportConfigured} from './scheduler.js';
@@ -334,9 +335,10 @@ async function recentMonitorChanges(db){
   firstSQL(db,'SELECT started,finished,status,detail FROM monitor_runs WHERE finished IS NOT NULL ORDER BY started DESC LIMIT 1')]);
  const latest=[...roads,...resorts].sort((a,b)=>b.time.localeCompare(a.time));
  if(!run)return {latest,lastRun:null,hourly,forecastSweep,retrievedAt};
- let gaps=[],gapSources={},gapDiagnostics={},resortGaps=[],resortSourceChecks={},resortOperationsChecks={},changes=null,comparisonComplete=false,approach88=null,approach88Missing=false,chpCheck=null,nevadaPatrol=null,nevadaDirectRWIS=null;
+ let gaps=[],gapSources={},gapDiagnostics={},resortGaps=[],resortSourceChecks={},resortOperationsChecks={},changes=null,comparisonComplete=false,approach88=null,approach88Missing=false,chpCheck=null,nevadaPatrol=null,nevadaDirectRWIS=null,outboundChp=[];
  try{
   const d=JSON.parse(run.detail);
+  outboundChp=latestOutboundChpReceipt(run,d?.coverage,now);
   gaps=MONITORED_ROADS.filter(id=>[d?.unavailableRoads,d?.incomplete].some(list=>Array.isArray(list)&&list.includes(id)));
   for(const id of gaps){
    const e=d?.coverage?.byRoad?.[id];
@@ -393,5 +395,5 @@ async function recentMonitorChanges(db){
   comparisonComplete=run.status==='ok'&&!gaps.length&&!resortGaps.length&&!approach88Missing&&(!approach88||approach88.restrictionsVerified&&approach88.incidentsVerified&&['changed','unchanged'].includes(approach88.comparison))&&changes!==null&&d?.comparisonComplete===true;
  }catch{}
  const {started,finished,status}=run;
- return {latest,lastRun:{started,finished,status,gaps,gapSources,gapDiagnostics,resortGaps,resortSourceChecks,resortOperationsChecks,changes,comparisonComplete,approach88,approach88Missing,chpCheck,nevadaPatrol,nevadaDirectRWIS},hourly,forecastSweep,retrievedAt};
+ return {latest,lastRun:{started,finished,status,gaps,gapSources,gapDiagnostics,resortGaps,resortSourceChecks,resortOperationsChecks,changes,comparisonComplete,approach88,approach88Missing,chpCheck,nevadaPatrol,nevadaDirectRWIS,outboundChp},hourly,forecastSweep,retrievedAt};
 }
