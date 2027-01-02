@@ -74,3 +74,29 @@ test('shared foreground and unattended travel-time loader quarantines adjacent s
  const recovery=await fetchReconciledTravelTimes(async()=>({data:[record({at:now+60000,minutes:'20'})]}),async()=>background,now+60000,()=>now+60000);
  assert.equal(recovery.rows[0].state,'reported');assert.equal(recovery.rows[0].minutes,20);
 });
+
+test('travel-time details preserve stale segment identities and both clocks, without showing their duration as current',async()=>{
+ const p=page({now:time(now)});await p.settle();
+ const old=Date.parse('2019-12-16T18:32:42Z');
+ const d=parse(record(),record({id:'old-east',direction:'East',at:old,minutes:'72'}),record({id:'dispute-east',direction:'East',minutes:'18'}),record({id:'dispute-east',direction:'East',minutes:'25'}));
+ const render=(feed=d,comparison=null,current=true)=>p.run('travelTimeMarkup('+JSON.stringify(feed)+',"return",'+now+','+JSON.stringify(comparison)+','+current+')');
+ const html=render();
+ assert.match(html,/1\/3 current selected segments/);
+ assert.match(html,/US-50 West · 12 min/);
+ assert.match(html,/Issued Dec 31, 2026.*record Dec 31, 2026/);
+ assert.match(html,/2 scoped segments stale or unverified/);
+ assert.match(html,/US-50 East<\/strong>.*SB Prairie City.*NB Watt Ave\..*Stale or unverified publication\/record clock.*Dec 16, 2019/);
+ assert.match(html,/Conflicting same-issue durations/);
+ assert.doesNotMatch(html,/72 min|18 min|25 min/);
+ const prior=render(d,null,false);
+ assert.match(prior,/No current travel duration verified.*Previous check/);
+ assert.match(prior,/US-50 West<\/strong>.*Previous source check · current duration unknown/);
+ assert.doesNotMatch(prior,/12 min|72 min|18 min|25 min/);
+ const fresh=parse(record()),conflicted=compareTravelTimes(fresh,parse(record({minutes:'20'})));
+ assert.match(render(fresh,conflicted),/Conflicting same-issue durations/);
+ assert.doesNotMatch(render(fresh,conflicted),/12 min/);
+ const bad={...fresh,rows:[{...fresh.rows[0],issuedAt:time(now+60000),recordedAt:time(now-120000)}]};
+ assert.match(render(bad),/Publication\/record clocks inconsistent/);
+ assert.doesNotMatch(render(bad),/12 min/);
+ assert.match(render({state:'unavailable',rows:[]}),/No scoped segment records returned · coverage unknown/);
+});
