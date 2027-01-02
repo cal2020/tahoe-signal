@@ -144,12 +144,13 @@ test('shared Rose receipts coalesce overlap, retain actual source time across sh
  const one=shared(xml),two=shared(xml);assert.equal(one,two);
  await Promise.resolve();now+=2000;finish(rose);
  const first=await one;assert.equal(first.observedAt,new Date(now).toISOString());assert.equal(first.attempts,1);
- now+=4000;assert.equal(await shared(xml),first);
+ now+=4000;assert.equal(await shared(xml),first);assert.equal(await shared(xml,{refresh:true}),first);
  assert.equal((await readRoseSourceReceipt(shared,xml,()=>now)).observedAt,first.observedAt);
+ now+=1001;const refreshed=await shared(xml,{refresh:true});assert.notEqual(refreshed.observedAt,first.observedAt);assert.equal(await shared(xml),refreshed);
  const denied=await shared(html);assert.equal(denied.ok,false);assert.equal(denied.httpStatus,403);assert.equal(denied.attempts,1);
  now+=16000;const next=await shared(xml);assert.notEqual(next.observedAt,first.observedAt);
- assert.equal(await shared(html),denied);
- assert.deepEqual(calls,[[xml,18000],[html,18000],[xml,18000]]);
+ assert.equal(await shared(html,{refresh:true}),denied);
+ assert.deepEqual(calls,[[xml,18000],[xml,18000],[html,18000],[xml,18000]]);
  assert.throws(()=>shared('https://example.com/report'),/Unknown Mt. Rose/);
 });
 

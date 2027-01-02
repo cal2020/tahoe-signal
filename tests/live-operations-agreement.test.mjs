@@ -172,3 +172,31 @@ test('bounded complete repeat reconciles a real differently timed Vail trail ope
   else{assert.equal(result.status,'operations-listing-agreement-incomplete');assert.equal(result.areas.find(x=>x.id==='northstar').state,'regressed-within-audit')}
  }
 });
+
+test('an unrelated same-issue dispute does not suppress a clean scoped Vail clock diagnostic or promote full agreement',async()=>{
+ for(const mode of ['resolved','rollback','provider-denial','stale-envelope']){
+  let calls=[],appReads=0;const waits=[],firstIssue='2026-12-31T14:45:00.000Z';
+  const fetcher=async url=>{
+   const p=new URL(url);calls.push(p.hostname+p.pathname);
+   if(p.pathname==='/api/lift-terrain'){
+    appReads++;const app=make();app.reports.find(a=>a.id==='rose').operationDispute={lifts:true};
+    if(appReads===1)app.reports[0].issuedAt=mode==='rollback'?firstIssue:'2026-12-31T14:43:00.000Z';
+    if(appReads===2&&mode==='stale-envelope')app.retrievedAt='2026-12-31T10:00:00.000Z';
+    return {ok:true,text:async()=>JSON.stringify(app)};
+   }
+   if(mode==='provider-denial'&&p.hostname==='www.skiheavenly.com')return {ok:false,status:403};
+   const v=p.hostname==='www.kirkwood.com'?raw.kirkwood:p.hostname==='www.skiheavenly.com'?raw.heavenly:p.hostname==='www.northstarcalifornia.com'?raw.northstar:p.hostname==='v4.mtnfeed.com'?JSON.stringify({resortIds:[61],bearerToken:'fixture-only'}):p.hostname==='mtnpowder.com'?JSON.stringify(raw.pal):p.pathname==='/snow-report/'?raw.roseHTML:raw.roseXML;
+   return {ok:true,text:async()=>v};
+  };
+  const r=await checkLiveOperationsAgreement({fetcher,clock:()=>now,wait:async ms=>waits.push(ms)});
+  assert.equal(r.status,'operations-listing-agreement-incomplete');assert.equal(r.attempts.length,1);
+  assert.equal(r.areas.find(a=>a.id==='rose').state,'source-disputed');
+  assert.equal(r.areas[0].state,'different-source-issue');
+  if(mode==='provider-denial'){assert.equal(appReads,1);assert.equal(r.scopedRecheck,undefined);assert.deepEqual(waits,[]);continue}
+  assert.equal(appReads,2);assert.deepEqual(waits,[31000]);assert.equal(r.scopedRecheck.total,1);
+  assert.deepEqual(r.scopedRecheck.sourceReceipts.map(x=>x.label),['app-lift-terrain','kirkwood']);
+  assert.equal(calls.filter(x=>x.includes('skirose.com')).length,2);assert.equal(calls.filter(x=>x.includes('www.kirkwood.com')).length,2);
+  assert.equal(r.scopedRecheck.matched,mode==='resolved'?1:0);
+  assert.equal(r.scopedRecheck.areas[0].state,mode==='resolved'?'matched-source':mode==='rollback'?'regressed-within-audit':'app-envelope-unverified');
+ }
+});

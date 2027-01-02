@@ -46,16 +46,17 @@ export async function readRoseSourceReceipt(fetchText,source,clock=Date.now){
 // Hold a completed failure briefly too, preventing overlapping endpoints
 // from multiplying retry budgets. The original receipt clock and attempt
 // count are immutable. This is an isolate-local lease, not global coverage.
-export function createSharedRoseReader(load,{clock=Date.now,ttl=15000,failureTtl=5000,rejectionTtl=60000}={}){
+export function createSharedRoseReader(load,{clock=Date.now,ttl=15000,refreshFloor=5000,failureTtl=5000,rejectionTtl=60000}={}){
  const entries=new Map();
- return function read(url){
+ return function read(url,{refresh=false}={}){
   if(!roseReportURLs.has(url))throw Error('Unknown Mt. Rose report URL');
   const now=clock(),prior=entries.get(url);
-  if(prior&&(prior.pending||prior.expires>now&&now>=prior.completedAt))return prior.promise;
+  const replaceSuccess=refresh&&prior?.success&&now-prior.completedAt>=refreshFloor;
+  if(prior&&(prior.pending||prior.expires>now&&now>=prior.completedAt&&!replaceSuccess))return prior.promise;
   const entry={pending:true,expires:Infinity,promise:null};
   const transport=roseReportTransport(load,7000);
   entry.promise=readRoseSourceReceipt(transport,url,clock).then(receipt=>{
-   entry.completedAt=Date.parse(receipt.checkedAt);
+   entry.completedAt=Date.parse(receipt.checkedAt);entry.success=receipt.ok;
    const pause=({401:1800000,403:1800000,429:3600000,451:21600000})[receipt.httpStatus]||0;
    entry.expires=entry.completedAt+(receipt.ok?ttl:receipt.httpStatus>=400&&receipt.httpStatus<500?Math.max(rejectionTtl,pause):failureTtl);
    return Object.freeze(receipt);
