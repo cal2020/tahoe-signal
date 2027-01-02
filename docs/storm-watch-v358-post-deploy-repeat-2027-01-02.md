@@ -52,3 +52,45 @@ layer and exact record qualifies. Fixtures test partial responses, 503,
 truncation, malformed dates/text, stale receipts, complete availability and
 field mismatch. The municipal schedule is never reinterpreted as current lane
 status. No fallback detour was added.
+
+## v360 validation and empty-layout schema correction
+
+PR #537 was merged to `b2f75ce81c4574c6be4eb101de2835fa685ec8b4`, tracked
+tree `628ca6d97b17f617ccb6fef1839bb274db60a270`. Native v360 published at
+08:26:22 UTC; both hosts and the legacy redirect verified expected build
+`acb41ae3fb0c` at 08:26:34 and 08:29:04 UTC. [PR CI 53271709753](https://github.com/cal2020/tahoe-signal/actions/runs/53271709753):
+2,085 tests, zero failures, build/validation and isolated mobile/desktop
+layout completed. Live Roads page reloaded the new version at 00:27 PST;
+Carson City showed 11 published schedules, Reno 8, both separate and with
+48-hour window and check clocks. Reno disclosure expanded to eight dated
+notices. This verifies the current complete display, not a real lane status
+or a live failed source; unavailable and partial displays are controlled tests.
+
+[Main CI 53272000201](https://github.com/cal2020/tahoe-signal/actions/runs/53272000201)
+completed with nine incomplete live steps. Quantitative grid **18/18**,
+seven-day **126/126** dates and exact isolated production-page replay
+**42/42** area-date rows passed. Narrative three of six current and three
+future windows; Nevada six groups remain incomplete, while return I-80
+was no longer among the monitor gaps. Independent Nevada 511 again denied
+the RoadConditions public list (403, 08:27:46 UTC), with retry not before
+08:57:46 UTC; respect this pause. CA checkpoints 161/161, travel-time
+5/5 listed and zero current; snow 6/6 official lists but midnight zero
+current numeric new-snow reports; named operations 3/6. NDOT direct 28/28, 22 recent, zero confirmed active. Original warning archives 12/18,
+forecast verification 242 matched, 27 disputed, 1,165 pending.
+Pavement coverage and independent gauges remain incomplete.
+
+The new municipal checker exposed a separate actionable mismatch: Reno
+projects all eight matched, but two empty layers failed the independent
+schema test because MapServer omitted the optional `objectIdFieldName`.
+The worker already correctly allowed the complete typed schema on zero
+rows. Corrected the separate independent verifier to accept only the
+same independently validated alternative (full typed fields or exact
+object identifier on an empty inventory); naked empty replies still
+fail. At **08:30:01–08:30:05 UTC** (00:30 PST), a fresh read of the exact
+production v360 endpoint and the three official layers matched **3/3
+layers, 8/8 projects, 0/0 maintenance and 0/0 detour schedule rows**.
+All three sources returned HTTP 200, all three had the complete typed
+schema, none returned the optional objectIdFieldName. This is exact
+schedule-list agreement only, not road clearance. The new ninth
+municipal regression covers full typed and malformed empty responses.
+No source coverage criterion for other products was weakened.
