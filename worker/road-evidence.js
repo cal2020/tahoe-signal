@@ -103,12 +103,13 @@ export async function nvList(fetchJSON,name,searchValue,mirror=false){
 // Subsequent sweeps preserve the original denial clock and perform no
 // public-list requests until the pause ends. Official independent sources
 // and the separately authorized developer API never enter this controller.
+const sourcePauseMinimum=status=>status===451?6*3600000:status===429?3600000:30*60000;
 export function createNVPublicCooldown(clock=Date.now,parallel=3){
  let receipt=null,active=0;const waiting=[];
  const blocked=()=>receipt&&clock()<Date.parse(receipt.retryAt)?receipt:null;
  const deny=(failure,retryAfter)=>{
   const previous=blocked();
-  const at=clock(),minimum=failure.httpStatus===451?6*3600000:failure.httpStatus===429?3600000:30*60000;
+  const at=clock(),minimum=sourcePauseMinimum(failure.httpStatus);
   // Retry-After may be delta-seconds or a standard HTTP date. Respect any
   // valid later time; malformed or earlier values never shorten the pause.
   const value=typeof retryAfter==='string'?retryAfter.trim():'',requested=/^\d+$/.test(value)?at+Number(value)*1000:Date.parse(value);
@@ -127,6 +128,20 @@ export function createNVPublicCooldown(clock=Date.now,parallel=3){
 // Keep a provider's refusal across Worker restarts and overlapping isolates.
 // A read from storage is not a new source observation. Independent providers
 // have independent fixed keys. Never shorten an existing active pause.
+function validStoredSourcePause(value,row,key,now){
+ if(!value||typeof value!=='object'||![401,403,429,451].includes(value.httpStatus))return false;
+ const checked=Date.parse(value.checkedAt),retry=Date.parse(value.retryAt);
+ if(!Number.isFinite(checked)||!Number.isFinite(retry)||checked>now||retry<checked+sourcePauseMinimum(value.httpStatus)||new Date(checked).toISOString()!==value.checkedAt||new Date(retry).toISOString()!==value.retryAt||row.observed!==value.checkedAt)return false;
+ if(key===nvPauseKey)return ['www.nvroads.com','prod-nv.ibi511.com'].includes(value.host)&&['traffic','RoadConditions','WeatherStations','MessageSigns','MapMarkers'].includes(value.name)&&typeof value.query==='string'&&value.query.length<=100;
+ if(key===pavementPauseKeys.direct)return value.host==='cwwp2.dot.ca.gov'&&[3,10].includes(value.district);
+ try{
+  const u=new URL(value.url);
+  if(u.protocol!=='https:'||u.username||u.password||u.hash)return false;
+  if(key===pavementPauseKeys.iem)return u.hostname==='mesonet.agron.iastate.edu'&&['/api/1/currents.json','/cgi-bin/request/rwis.py'].includes(u.pathname);
+  if(key===pavementPauseKeys.madis)return u.hostname==='madis-data.ncep.noaa.gov'&&u.pathname==='/madisPublic/cgi-bin/madisXmlPublicDir';
+ }catch{}
+ return false;
+}
 async function persistentSourceCooldown(guard,db,key){
  if(!db)return guard;
  let stored=null,storage='unverified';
@@ -140,7 +155,7 @@ async function persistentSourceCooldown(guard,db,key){
   try{
    const row=await db.prepare('SELECT payload, observed FROM evidence_cache WHERE cache_key=?').bind(key).first();
    const value=row?JSON.parse(row.payload):null;
-   if(value&&(![401,403,429,451].includes(value.httpStatus)||!Number.isFinite(Date.parse(value.checkedAt))||!Number.isFinite(Date.parse(value.retryAt))||Date.parse(value.checkedAt)>guard.clock()||Date.parse(value.retryAt)<=Date.parse(value.checkedAt)))throw Error('Invalid stored source pause');
+   if(row&&!validStoredSourcePause(value,row,key,guard.clock()))throw Error('Invalid stored source pause');
    // On a failed read, retain any earlier known pause rather than opening
    // the gate. Expired stored receipts do not prohibit a new request.
    if(!stored||guard.clock()>=Date.parse(stored.retryAt)||value&&Date.parse(value.retryAt)>Date.parse(stored.retryAt))stored=value;
@@ -150,7 +165,10 @@ async function persistentSourceCooldown(guard,db,key){
  await refresh();
  return {
   clock:guard.clock,blocked,storage:()=>storage,
-  run:task=>guard.run(async()=>{if(!blocked())await refresh();return task()}),
+  // Recheck readable durable state before each queued request. An unreadable
+  // pause is not a blank ledger and does not grant permission to retry. A
+  // later sweep may recover storage, but do not spin on a failed read here.
+  run:task=>guard.run(async()=>{if(!blocked()&&storage==='available')await refresh();return task()}),
   deny:async (failure,retryAfter)=>{
    const receipt={...guard.deny(failure,retryAfter)};
    // Retain the first active refusal and atomically extend only its deadline.
@@ -176,17 +194,21 @@ const pavementPauseKeys={direct:'source-pause:caltrans-rwis-v1',iem:'source-paus
 function nvPublicListGuard(clock=Date.now,cooldown=null){
  const checks=[];let accessBlocked=null;
  const receipt=()=>cooldown?.blocked()||accessBlocked||null;
+ const pauseUnverified=()=>cooldown?.storage?.()==='unverified';
  const run=task=>cooldown?cooldown.run(task):task();
  const stamp=()=>new Date(clock()).toISOString();
  async function list(fetchJSON,name,searchValue,mirror=false){
   const host=mirror?'prod-nv.ibi511.com':'www.nvroads.com',query=searchValue??(name==='RoadConditions'?'Reno':'');
   const check={name,query,host,requestedAt:null,checkedAt:null,requests:0,state:'pending',count:null};
-  checks.push(check);let failure=null,suppressed=false;
-  const blocked=()=>{suppressed=true;throw Error('Public 511 list access paused')};
+  checks.push(check);let failure=null,suppressed=null;
+  const ensureAccess=()=>{
+   if(receipt()){suppressed={state:'provider-suppressed',blockedHttpStatus:receipt().httpStatus};throw Error('Public 511 list access paused')}
+   if(pauseUnverified()){suppressed={state:'provider-pause-unverified'};throw Error('Public 511 pause state unverified')}
+  };
   try{
-   if(receipt())blocked();
+   ensureAccess();
    const rows=await nvList(url=>run(async()=>{
-    if(receipt())blocked();
+    ensureAccess();
     if(!check.requestedAt)check.requestedAt=stamp();
     check.requests++;
     try{return await fetchJSON(url)}catch(error){
@@ -203,7 +225,7 @@ function nvPublicListGuard(clock=Date.now,cooldown=null){
    Object.assign(check,{state:'listed',count:rows.length,checkedAt:stamp()});
    return {rows,check};
   }catch{
-   Object.assign(check,suppressed?{state:'provider-suppressed',blockedHttpStatus:receipt()?.httpStatus}:failure||{state:'report-invalid'},{checkedAt:stamp()});
+   Object.assign(check,suppressed||failure||{state:'report-invalid'},{checkedAt:stamp()});
    return {rows:null,check};
   }
  }
@@ -213,6 +235,7 @@ function nvPublicListGuard(clock=Date.now,cooldown=null){
  async function map(fetchJSON,url,layer){
   return run(async()=>{
    const denied=receipt();if(denied)return {state:'provider-suppressed',requested:false,checkedAt:stamp(),blockedHttpStatus:denied.httpStatus};
+   if(pauseUnverified())return {state:'provider-pause-unverified',requested:false,checkedAt:stamp()};
    const requestedAt=stamp();
    try{const raw=await fetchJSON(url);return {state:'read',requested:true,requestedAt,checkedAt:stamp(),raw}}
    catch(error){
@@ -225,7 +248,7 @@ function nvPublicListGuard(clock=Date.now,cooldown=null){
    }
   });
  }
- return {list,map,checks,blocked:receipt,clock};
+ return {list,map,checks,blocked:receipt,pauseUnverified,clock};
 }
 function evidenceSegments(route,rows,now){
  const byId=new Map();
@@ -905,8 +928,8 @@ export async function signEvidence(route,fetchJSON,now,clock=null,guard=nvPublic
   }
   const data=[...merged.values()],rows=nvSigns(route,{data,recordsFiltered:data.length},checked);
   return {source,rows,unavailable:false,sourceHost:mirror?'prod-nv.ibi511.com':'www.nvroads.com',attempts,recovered:mirror,...(mirror?{mirrorHost:'prod-nv.ibi511.com'}:{}),checkedAt:new Date(checked).toISOString(),queries:queries.map((query,k)=>({query,listed:lists[k].length})),checks};
- }catch{if(guard.blocked())break}
- return {source,rows:[],unavailable:true,attempts,...stamp(),queries:queries.map(query=>({query,listed:null})),checks,...(guard.blocked()?{accessBlocked:guard.blocked()}:{})};
+ }catch{if(guard.blocked()||guard.pauseUnverified?.())break}
+ return {source,rows:[],unavailable:true,attempts,...stamp(),queries:queries.map(query=>({query,listed:null})),checks,...(guard.blocked()?{accessBlocked:guard.blocked()}:guard.pauseUnverified?.()?{pauseStateUnverified:true}:{})};
 }
 
 // Hourly signs are independent dated message evidence, not segment status.
@@ -936,7 +959,7 @@ export function hourlyRoadSigns(groups,checkedAt){
   const g=matches.length===1?matches[0]:null;
   const blocked=g?.accessBlocked,denied=Date.parse(blocked?.checkedAt),retry=Date.parse(blocked?.retryAt);
   const access=[401,403,429,451].includes(blocked?.httpStatus)&&Number.isFinite(denied)&&denied<=Date.parse(checkedAt)?{httpStatus:blocked.httpStatus,checkedAt:new Date(denied).toISOString(),...(Number.isFinite(retry)&&retry>denied?{retryAt:new Date(retry).toISOString()}:{})}:null;
-  return checkedSignGroup(g,checkedAt)?{...g,sameClockConflictIds:[]}:{route,source:signSource,checkedAt:g?.checkedAt&&Number.isFinite(Date.parse(g.checkedAt))?g.checkedAt:checkedAt,unavailable:true,rows:[],...(access?{accessBlocked:access}:{})};
+  return checkedSignGroup(g,checkedAt)?{...g,sameClockConflictIds:[]}:{route,source:signSource,checkedAt:g?.checkedAt&&Number.isFinite(Date.parse(g.checkedAt))?g.checkedAt:checkedAt,unavailable:true,rows:[],...(access?{accessBlocked:access}:g?.pauseStateUnverified===true?{pauseStateUnverified:true}:{})};
  });
  const seen=new Map(),conflicts=new Set();
  for(const g of lists)for(const v of g.rows){
@@ -1043,6 +1066,7 @@ export async function fetchNVEvidence(fetchJSON,db=null,now=Date.now(),developer
  // source timestamp separately from the time it appeared in our inventory.
  const allGroups=[...groups,approach88];
  if(guard.blocked())for(const g of allGroups)g.publicListAccess=guard.blocked();
+ else if(guard.pauseUnverified())for(const g of allGroups)g.publicListPauseUnverified=true;
  const attempted=(name,query,mirror)=>guard.checks.filter(c=>c.name===name&&c.query===query&&c.requests>0&&(mirror===undefined||c.host===(mirror?'prod-nv.ibi511.com':'www.nvroads.com'))).length;
  const inventory=await previousEvidence(db,'nv:inventory',allGroups.flatMap(g=>g.segments.map(s=>({key:g.route+':'+s.id,route:g.route,listed:s,observedAt:retrievedAt}))),now);
  const lastById=new Map(inventory.prior.map(p=>[p.key,p.listed]));
@@ -1214,6 +1238,7 @@ async function alternatePavementRead(url,read,parse,guard){
   const prior=guard.blocked();
   if(prior)return {check:{url,checkedAt:prior.checkedAt,state:'source-unavailable',transportFailure:'http-status',httpStatus:prior.httpStatus,requested:false,deniedSource:prior.url,retryAt:prior.retryAt}};
   const stamp=()=>new Date(guard.clock()).toISOString();
+  if(guard.storage?.()==='unverified')return {check:{url,checkedAt:stamp(),state:'provider-pause-unverified',requested:false}};
   let raw;
   try{raw=await read(url)}catch(error){
    const failure=error?.name==='SyntaxError'?{state:'report-invalid'}:{state:'source-unavailable',...sourceTransportFailure(error)};
@@ -1278,6 +1303,7 @@ export async function fetchRoadPavement(fetchJSON,fetchText,db=null,now=Date.now
    const at=()=>new Date(directGuard.clock()).toISOString();
    const failed={url,unavailable:true,points:[],services:[]};
    if(directGuard.blocked())return {...failed,state:'provider-suppressed',requestedAt:null,checkedAt:at(),httpStatus:directGuard.blocked().httpStatus};
+   if(directGuard.storage?.()==='unverified')return {...failed,state:'provider-pause-unverified',requestedAt:null,checkedAt:at()};
    const requestedAt=at();let body;
    try{body=await (new URL(url).pathname.endsWith('.json')?fetchJSON:fetchText)(url)}
    catch(error){
@@ -1302,7 +1328,7 @@ export async function fetchRoadPavement(fetchJSON,fetchText,db=null,now=Date.now
   if(!early.some(a=>a.points.some(p=>!p.stale))||roster.some(r=>r.district===district&&!early.some(a=>a.points.some(p=>!p.stale&&!p.unavailable&&stationIdentity(p,roster).key===r.key)))){
    fallback.push(source+'?t='+new Date(now).toISOString().slice(0,16).replace(/[-T:]/g,''));
   }
-  const attempts=[...early,...(directGuard.blocked()?[]:await Promise.all(fallback.map(read)))];
+  const attempts=[...early,...(directGuard.blocked()||directGuard.storage?.()==='unverified'?[]:await Promise.all(fallback.map(read)))];
   const merged=new Map(),healthReports=[];
   // Compare all reports for one timestamp before a newer row can replace it.
   const reports=attempts.flatMap(a=>a.points).map(p=>stationIdentity(p,roster))
