@@ -58,3 +58,28 @@ test('W08/W12 a reconnecting watch cannot emit or move its baseline until the co
  p.run("wasOffline=false;processLiftWatches([liftView.reports.heavenly]);processLiftWatches([liftView.reports.heavenly])");
  assert.equal(p.run("watchInbox.length"),1);assert.match(p.run("watchInbox[0].text"),/Open .*→ Hold/);
 });
+
+test('W08/W12 pre-disconnect mountain and supplemental reads cannot substitute for the post-reconnect source check',async()=>{
+ const {p}=await setup();
+ p.run("document.hidden=false;state.view='overview';wasOffline=true;navigator.onLine=true;let releaseOldLift,releaseOldSnow,releaseOldArchive,releaseNew;let freshReads=0;liftView.pending=new Promise(r=>releaseOldLift=r);snowRead=new Promise(r=>releaseOldSnow=r);latestRead=new Promise(r=>releaseOldArchive=r);refreshPublicFeeds=()=>{freshReads++;return new Promise(r=>releaseNew=r)}");
+ const recovery=p.run('recoverConnection()');
+ await p.settle();assert.equal(p.run('freshReads'),0);assert.equal(p.run('stormTripConnectionReady()'),false);
+ p.run('releaseOldLift();liftView.pending=null;releaseOldSnow();snowRead=null');await p.settle();
+ assert.equal(p.run('freshReads'),0);
+ p.run('releaseOldArchive();latestRead=null');await p.settle();
+ assert.equal(p.run('freshReads'),1);assert.equal(p.run('stormTripConnectionReady()'),false);
+ p.run('releaseNew()');await recovery;assert.equal(p.run('stormTripConnectionReady()'),true);
+});
+test('W08/W12 recent background and Nevada road receipts remain prior until the reconnect read completes',async()=>{
+ const {p}=await setup();
+ const approach={checkedAt:now,previousCheckedAt:issue,restrictionsVerified:true,incidentsVerified:true,comparison:'unchanged'};
+ p.run(`state.latestObserved='${now}';state.latestCheckedAt=Date.now();state.latestError=false;state.latestLoading=false;state.latestApproach88=${JSON.stringify(approach)};state.latestStatus='ok';state.latestGaps=[];state.latestResortGaps=[];state.latestComparisonComplete=true;state.latestChangeCount=0`);
+ assert.equal(p.run("wxApproach88Quality(state.latestApproach88).comparable"),true);
+ assert.equal(p.run("wxNevadaReceiptCurrent(state.latestObserved)"),true);
+ p.run('wasOffline=true;navigator.onLine=true');
+ assert.equal(p.run("wxApproach88Quality(state.latestApproach88).comparable"),false);
+ assert.equal(p.run("wxNevadaReceiptCurrent(state.latestObserved)"),false);
+ assert.match(p.run('recentCheckStatus()'),/Current changes unverified/);
+ assert.doesNotMatch(p.run('recentCheckStatus()'),/No changes in the verified archive/);
+ p.run('wasOffline=false');assert.equal(p.run("wxNevadaReceiptCurrent(state.latestObserved)"),true);
+});

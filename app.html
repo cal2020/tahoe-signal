@@ -1974,7 +1974,7 @@ function renderSupplemental(kind,data,root,failed=false){
 }
 function renderResorts(){
  const feeds=state.resortFeeds||[],loading=state.resortLoadState==='loading',failed=state.resortLoadState==='error';
- tsq('#resortNotice').textContent=failed?(feeds.length?'The latest resort refresh failed. Showing older observations; verify the official resort reports below.':'Resort reports are unavailable right now. Use the official resort links below and try Refresh mountain reports.'):loading?(feeds.length?'Refreshing official resort reports… Previous observations are shown with their dates.':'Loading official resort reports…'):(state.resortArchiveAvailable===false?'Live reports are available; change history and email alerts are temporarily unavailable.':'Separate snowfall and independent sensor reports for six areas; Palisades and Alpine have individual published lift/terrain details. Missing reports remain unknown.');
+ tsq('#resortNotice').textContent=(typeof stormTripConnectionReady==='function'&&!stormTripConnectionReady())?'Last known mountain reports. Current conditions unverified while offline or reconnecting.':failed?(feeds.length?'The latest resort refresh failed. Showing older observations; verify the official resort reports below.':'Resort reports are unavailable right now. Use the official resort links below and try Refresh mountain reports.'):loading?(feeds.length?'Refreshing official resort reports… Previous observations are shown with their dates.':'Loading official resort reports…'):(state.resortArchiveAvailable===false?'Live reports are available; change history and email alerts are temporarily unavailable.':'Separate snowfall and independent sensor reports for six areas; Palisades and Alpine have individual published lift/terrain details. Missing reports remain unknown.');
  if(typeof sixAreaTable==='function')wxSet('resortCards',sixAreaTable());else tsq('#resortCards').innerHTML=(typeof focusMountainPairs==='function'?focusMountainPairs(resorts.map(r=>[r.id,r])):resorts.map(r=>[r.id,r])).map(([id,r])=>{const i=resorts.indexOf(r);const feed=feeds.find(f=>f.id===r.id),l=feed?.lifts,stale=failed||feed?.liftStale;return '<div class="resort'+(typeof isNearbyMountain==='function'&&isNearbyMountain(r.id)?' focus-relevant':'')+'"><button data-resort="'+i+'"><div class="resort-art">'+mountainArt(r,i)+'<span>'+(l?(stale?'OLDER OBSERVATION':'OFFICIAL LIFT REPORT'):loading?'LOADING LIVE REPORT':'REPORT UNAVAILABLE')+'</span></div><div class="resort-content"><div class="resort-name">'+r.name+'</div><div class="meta">'+r.place+'</div><div class="resort-numbers"><span>'+(l?'<b>'+l.open+'</b> / '+l.total+' reported lifts'+(r.id==='palisades'?' · both ski areas':''):'Lift status unavailable')+'</span><span>'+(l?l.holds+' holds':'Check official source')+'</span></div><div class="bar"><i style="width:'+(l&&l.total?l.open/l.total*100:0)+'%"></i></div><div class="resort-foot"><span>'+(l?(stale?'Observation stale · ':'')+(typeof freshness==='function'?freshness(feed.liftObservedAt,'Observed',15):'Observed '+time(feed.liftObservedAt)+' PT'):loading?'Loading official report':'Official source linked below')+'</span><span>View report</span></div></div></button></div>'}).join('');
  const selected=state.selectedResort;tsq('#mountainHeading').textContent=state.view==='mountains'&&typeof focusedMountain==='function'?liftAreas[focusedMountain()]+' mountain report':selected?(resorts.find(r=>r.id===selected)?.name||'Resort')+' conditions':'Mountain reports';tsq('#allResortsButton').hidden=!selected;const liftLink=tsq('#mountainLiftLink');if(liftLink?.dataset){liftLink.dataset.go=selected?'lifts/'+selected:'lifts';liftLink.href='/'+liftLink.dataset.go;}tsq('#mountainDetails').classList?.toggle('single-resort',!!selected);
  tsq('#mountainDetails').innerHTML=resorts.filter(r=>!selected||r.id===selected).map(r=>resortReport(r,resorts.indexOf(r))).join('');
@@ -2221,7 +2221,7 @@ function eventMarkup(e){
  (near?'<span class="focus-marker">Focus area</span>':'')+'<small class="event-source">'+esc(source)+'</small><div class="event-actions">'+(e.source?archiveSourceLink(e.source):'')+(e.serverId?'<button class="textlink" data-compare="'+esc(e.serverId)+'">Full comparison</button>':'')+'</div></div>'+(Number.isFinite(at)&&!future?'<span class="event-time">'+esc(ago(e.time))+'</span>':'')+'</article>';
 }
 let latestRead=null;
-async function loadLatestSignal(force=false){if(document.hidden||!['overview','weather','plan'].includes(state.view)||latestRead||(!force&&state.latestCheckedAt&&Date.now()-state.latestCheckedAt<300000))return;state.latestLoading=true;renderHistory();latestRead=(async()=>{try{const response=await fetch('/api/monitor/latest',{signal:AbortSignal.timeout(15000)});if(!response.ok)throw Error();const d=await response.json();if(!Array.isArray(d.latest))throw Error();state.latestRaw=d.latest;state.latestHourly=d.hourly||null;state.latestForecastSweep=d.forecastSweep||null;wxSkiRetainConflicts();state.latestServerEvents=d.latest.filter(e=>!['baseline','lift-baseline','operations-baseline'].includes(e.kind)).map(normaliseEvent);state.latestObserved=d.lastRun?.finished||null;state.latestStatus=d.lastRun?.status||null;state.latestGapSources=d.lastRun?.gapSources||{};state.latestGapDiagnostics=d.lastRun?.gapDiagnostics||{};state.latestChpCheck=d.lastRun?.chpCheck||null;state.latestOutboundChp=Array.isArray(d.lastRun?.outboundChp)?d.lastRun.outboundChp:null;state.latestApproach88=d.lastRun?.approach88||null;state.latestNevadaPatrol=d.lastRun?.nevadaPatrol||null;state.latestNevadaDirectRWIS=d.lastRun?.nevadaDirectRWIS||null;state.latestNevada511Check=d.lastRun?.nevada511Check||null;state.latestApproach88Missing=d.lastRun?.approach88Missing===true;state.latestGaps=Array.isArray(d.lastRun?.gaps)?d.lastRun.gaps:[];state.latestResortGaps=Array.isArray(d.lastRun?.resortGaps)?d.lastRun.resortGaps:[];state.latestResortOperationsChecks=d.lastRun?.resortOperationsChecks||{};state.latestChangeCount=Number.isSafeInteger(d.lastRun?.changes)&&d.lastRun.changes>=0?d.lastRun.changes:null;state.latestComparisonComplete=d.lastRun?.comparisonComplete===true;state.latestCheckedAt=Date.now();state.latestError=false}catch{state.latestError=true}finally{state.latestLoading=false;renderHistory();latestRead=null;if(typeof drawDecisionViews==="function")drawDecisionViews()}})();return latestRead}
+async function loadLatestSignal(force=false,explicit=false){if(document.hidden||!explicit&&!['overview','weather','plan'].includes(state.view))return;if(latestRead)return latestRead;if(!force&&state.latestCheckedAt&&Date.now()-state.latestCheckedAt<300000)return;state.latestLoading=true;renderHistory();latestRead=(async()=>{try{const response=await fetch('/api/monitor/latest',{signal:AbortSignal.timeout(15000)});if(!response.ok)throw Error();const d=await response.json();if(!Array.isArray(d.latest))throw Error();state.latestRaw=d.latest;state.latestHourly=d.hourly||null;state.latestForecastSweep=d.forecastSweep||null;wxSkiRetainConflicts();state.latestServerEvents=d.latest.filter(e=>!['baseline','lift-baseline','operations-baseline'].includes(e.kind)).map(normaliseEvent);state.latestObserved=d.lastRun?.finished||null;state.latestStatus=d.lastRun?.status||null;state.latestGapSources=d.lastRun?.gapSources||{};state.latestGapDiagnostics=d.lastRun?.gapDiagnostics||{};state.latestChpCheck=d.lastRun?.chpCheck||null;state.latestOutboundChp=Array.isArray(d.lastRun?.outboundChp)?d.lastRun.outboundChp:null;state.latestApproach88=d.lastRun?.approach88||null;state.latestNevadaPatrol=d.lastRun?.nevadaPatrol||null;state.latestNevadaDirectRWIS=d.lastRun?.nevadaDirectRWIS||null;state.latestNevada511Check=d.lastRun?.nevada511Check||null;state.latestApproach88Missing=d.lastRun?.approach88Missing===true;state.latestGaps=Array.isArray(d.lastRun?.gaps)?d.lastRun.gaps:[];state.latestResortGaps=Array.isArray(d.lastRun?.resortGaps)?d.lastRun.resortGaps:[];state.latestResortOperationsChecks=d.lastRun?.resortOperationsChecks||{};state.latestChangeCount=Number.isSafeInteger(d.lastRun?.changes)&&d.lastRun.changes>=0?d.lastRun.changes:null;state.latestComparisonComplete=d.lastRun?.comparisonComplete===true;state.latestCheckedAt=Date.now();state.latestError=false}catch{state.latestError=true}finally{state.latestLoading=false;renderHistory();latestRead=null;if(typeof drawDecisionViews==="function")drawDecisionViews()}})();return latestRead}
 // Device watches sample Nevada reports and Mt. Rose lift changes separately.
 // The background service retains its own verified road and hourly source evidence.
 const nvCorridors={'I-80':'California line to Reno','US-50':'Tahoe to Carson City','SR-431':'Mt. Rose Highway','SR-207':'Kingsbury Grade','SR-28':'US-50 to Crystal Bay','I-580':'Reno to Carson City · US-395'};
@@ -2273,7 +2273,7 @@ function nvRowText(r,failed=false){
 }
 function nvRowTime(r){return r.observedAt?dateTime(r.observedAt):'Time unverified'}
 function sampleNevada(data){
- if(!mapFresh(data?.retrievedAt,30))return;
+ if((typeof stormTripConnectionReady==='function'&&!stormTripConnectionReady())||!mapFresh(data?.retrievedAt,30))return;
  for(const g of data?.groups||[]){
   if(g.unavailable||!validNV(g.route))continue;
   const rows=(g.segments||[]).filter(r=>r.segment&&nvSegmentCurrent(r));
@@ -3658,7 +3658,7 @@ function currentLiftCount(){
 function refreshMountainSources(){
  return Promise.all([typeof loadStormBrief==='function'?loadStormBrief(true):null,typeof loadOperationsNews==='function'?loadOperationsNews(true):null,typeof loadSnowReports==='function'?loadSnowReports(true):null,typeof loadSupplemental==='function'?Promise.all(['stations','forecast'].map(k=>loadSupplemental(k,true))):null]);
 }
-async function refreshPublicFeeds(){if(publicRefreshPromise)return publicRefreshPromise;const request=(async()=>{setFeedBusy('refresh',true,'Checking official feeds…');toast('Checking highway, mountain, weather and camera sources…');try{await Promise.all([refresh(),loadWeather(),typeof refreshAtmosphere==='function'?refreshAtmosphere():null,typeof refreshGeoMap==='function'?refreshGeoMap(true):null,loadCameras(),loadResorts(),loadLiftTerrain(),refreshMountainSources(),typeof loadLocalPlows==='function'?loadLocalPlows(true):null,state.view==='plan'&&tripChoices.area==='heavenly'&&['stage','boulder'].includes(tripChoices.base)?loadShuttleTimetable(true):null,state.view==='plan'&&['palisades','alpine'].includes(tripChoices.area)?loadMountaineerSchedule(true):null,loadMonitor({refreshHistory:state.view==='history'})]);await Promise.all([roadLoadPromise,weatherLoadPromise,cameraLoadPromise,resortLoadPromise].filter(Boolean));if(wasOffline)return;const roads=state.roads.filter(r=>r.fetchedAt&&!['unavailable','loading'].includes(r.status)).length,mountains=currentLiftCount();toast('Source check: '+roads+'/'+ids.length+' highways; '+mountains+'/'+Object.keys(liftAreas).length+' complete current lift reports; weather '+(state.weatherReadState==='ready'?'available':'unavailable')+'; '+(state.cameraLoadState==='ready'?state.cameras.length+' camera entries':'camera directory unavailable')+'. '+(typeof supplementalState!=='undefined'&&supplementalState.nevada?.data&&!supplementalState.nevada.failed&&mapFresh(supplementalState.nevada.data.retrievedAt,30)&&Date.parse(supplementalState.nevada.data.retrievedAt)<=Date.now()?currentNevadaCount(supplementalState.nevada.data)+' Nevada segments with current reports (core corridors). ':'Nevada coverage not confirmed. ')+'History and email availability are shown separately.')}finally{setFeedBusy('refresh',false)}})();publicRefreshPromise=request;try{return await request}finally{if(publicRefreshPromise===request)publicRefreshPromise=null}}
+async function refreshPublicFeeds(){if(publicRefreshPromise)return publicRefreshPromise;const request=(async()=>{setFeedBusy('refresh',true,'Checking official feeds…');toast('Checking highway, mountain, weather and camera sources…');try{await Promise.all([refresh(),loadWeather(),typeof refreshAtmosphere==='function'?refreshAtmosphere():null,typeof refreshGeoMap==='function'?refreshGeoMap(true):null,loadCameras(),loadResorts(),loadLiftTerrain(),refreshMountainSources(),typeof loadLocalPlows==='function'?loadLocalPlows(true):null,state.view==='plan'&&tripChoices.area==='heavenly'&&['stage','boulder'].includes(tripChoices.base)?loadShuttleTimetable(true):null,state.view==='plan'&&['palisades','alpine'].includes(tripChoices.area)?loadMountaineerSchedule(true):null,loadMonitor({refreshHistory:state.view==='history'}),loadLatestSignal(true,true)]);await Promise.all([roadLoadPromise,weatherLoadPromise,cameraLoadPromise,resortLoadPromise].filter(Boolean));if(wasOffline)return;const roads=state.roads.filter(r=>r.fetchedAt&&!['unavailable','loading'].includes(r.status)).length,mountains=currentLiftCount();toast('Source check: '+roads+'/'+ids.length+' highways; '+mountains+'/'+Object.keys(liftAreas).length+' complete current lift reports; weather '+(state.weatherReadState==='ready'?'available':'unavailable')+'; '+(state.cameraLoadState==='ready'?state.cameras.length+' camera entries':'camera directory unavailable')+'. '+(typeof supplementalState!=='undefined'&&supplementalState.nevada?.data&&!supplementalState.nevada.failed&&mapFresh(supplementalState.nevada.data.retrievedAt,30)&&Date.parse(supplementalState.nevada.data.retrievedAt)<=Date.now()?currentNevadaCount(supplementalState.nevada.data)+' Nevada segments with current reports (core corridors). ':'Nevada coverage not confirmed. ')+'History and email availability are shown separately.')}finally{setFeedBusy('refresh',false)}})();publicRefreshPromise=request;try{return await request}finally{if(publicRefreshPromise===request)publicRefreshPromise=null}}
 async function refreshCameraReports(){state.cameraTripChecked=0;toast('Checking the Caltrans camera directory…');await loadCameras();toast(state.cameraLoadState==='ready'?state.cameras.length+' camera entries retrieved. Images may be offline; check each source image.':'Camera directory could not be refreshed. Use Caltrans QuickMap or try again.')}
 let mountainRefreshBusy=false,mountainRefreshReceipt='';
 async function refreshMountainReports(){
@@ -3684,7 +3684,7 @@ function networkNotice(message){
 // Current trip claims require a live connection and completion of the reconnect read.
 function stormTripConnectionReady(){return window.navigator?.onLine!==false&&(typeof navigator==='undefined'||navigator.onLine!==false)&&!wasOffline}
 function redrawConnectionMountainEvidence(){
- renderLiftTerrain();renderMountainOperations();renderMountainAccess();drawSnowReports(snowSnapshot,snowFocusFailed);renderHistory();drawDecisionViews();
+ renderLiftTerrain();renderMountainOperations();renderMountainAccess();drawSnowReports(snowSnapshot,snowFocusFailed);renderResorts();renderHistory();drawDecisionViews();
  if(geoMap.focus)renderLocalFocus();if(state.view==='sources')renderSourceFreshness();
 }
 function noteOffline(){
@@ -3700,7 +3700,8 @@ async function recoverConnection(){
  const version=++networkGeneration;
  networkNotice('Reconnected. Checking for newer road and mountain reports…');
  try{
-  if(publicRefreshPromise||roadLoadPromise||wxState.pending||geoMap.pending)await Promise.allSettled([publicRefreshPromise,roadLoadPromise,wxState.pending,geoMap.pending].filter(Boolean));
+  const outstanding=[publicRefreshPromise,roadLoadPromise,weatherLoadPromise,cameraLoadPromise,resortLoadPromise,liftView.pending,snowRead,operationsNewsPending,latestRead,monitorLoadPromise,wxState.pending,geoMap.pending,laneView.pending,...Object.values(supplementalState).map(v=>v?.pending),localPlowView.pending,municipalWorkView.pending,renoWorkView.pending].filter(Boolean);
+  if(outstanding.length)await Promise.allSettled(outstanding);
   if(version!==networkGeneration)return;
   await refreshPublicFeeds();
   if(version!==networkGeneration)return;
@@ -3713,7 +3714,7 @@ async function recoverConnection(){
   wasOffline=false;
   stormTripOutput('Connection restored. Compare departures again using the latest available forecasts.');
   renderRoads();renderChpPanels(state.chp);renderPavementEvidence();renderGeoMap();if(state.view==='sources')renderSourceFreshness();drawLaneClosures();renderWeather();redrawConnectionMountainEvidence();
-  Object.keys(liftAreas).forEach(trackAccess);processLiftWatches(Object.values(liftView.reports));if(snowSnapshot)processSnowWatches(snowSnapshot);processAccessWatches();if(supplementalState.forecast?.data&&!supplementalState.forecast.failed)processForecastWatches(supplementalState.forecast.data);
+  Object.keys(liftAreas).forEach(trackAccess);processLiftWatches(Object.values(liftView.reports));if(snowSnapshot)processSnowWatches(snowSnapshot);processAccessWatches();if(supplementalState.nevada?.data&&!supplementalState.nevada.failed)sampleNevada(supplementalState.nevada.data);if(supplementalState.forecast?.data&&!supplementalState.forecast.failed)processForecastWatches(supplementalState.forecast.data);
   if(tsq('#returnPasses')?.open)drawPassComparison();
   const stale=!state.roads?.length||state.roads.some(r=>r.failedRefresh||r.stale||!mapFresh(r.fetchedAt,10)||r.status==='unavailable');
   networkNotice(stale||currentLiftCount()<Object.keys(liftAreas).length?'Reconnected. Some road or mountain reports remain unverified. Check source times.':'');
@@ -9586,7 +9587,7 @@ function wxDiscussionReceipt(){
  const raw=state.latestForecastSweep?.discussions;
  if(!Array.isArray(raw))return '<small class="wx-note">Regional discussion background checks not yet available.</small>';
  const rows=wxDiscussionOffices.map(office=>wxDiscussionUnique(raw,office));
- const label=d=>d.state==='duplicate'?'duplicate receipts · unverified':d.state==='missing'?'missing':d.state==='time-unverified'||(['reported','disputed'].includes(d.state)&&!wxDiscussionClock(d)&&d.checkedAt)?'time unverified':state.latestError||!mapFresh(d.checkedAt,30)?'current check unverified':Date.now()-Date.parse(d.issuedAt)>18*3600000?'stale':({'reported':'reported','disputed':'same-issue discrepancy','missing':'missing','unavailable':'unavailable','stale':'stale'})[d.state]||'unknown';
+ const label=d=>d.state==='duplicate'?'duplicate receipts · unverified':d.state==='missing'?'missing':d.state==='time-unverified'||(['reported','disputed'].includes(d.state)&&!wxDiscussionClock(d)&&d.checkedAt)?'time unverified':state.latestError||(typeof stormTripConnectionReady==='function'&&!stormTripConnectionReady())||!mapFresh(d.checkedAt,30)?'current check unverified':Date.now()-Date.parse(d.issuedAt)>18*3600000?'stale':({'reported':'reported','disputed':'same-issue discrepancy','missing':'missing','unavailable':'unavailable','stale':'stale'})[d.state]||'unknown';
  const compare=d=>({'same-issue':'Same issued excerpts','new-issue-same-excerpts':'New issuance · excerpts unchanged','new-issue-revised-excerpts':'New issuance · excerpts revised','same-clock-conflict':'Same issue · reports differ'})[d.comparison]||'Prior comparison unverified';
  const count=rows.filter(d=>label(d)==='reported').length;
  return '<details class="wx-note"><summary>Regional discussion checks · '+count+'/3 current</summary>'+rows.map(d=>'<div><strong>'+esc(wxOfficeName(d.office))+'</strong> · '+esc(label(d))+(d.issuedAt?' · issued '+esc(dateTime(d.issuedAt)):'')+(d.checkedAt?' · checked '+esc(dateTime(d.checkedAt)):'')+(label(d)==='reported'||label(d)==='same-issue discrepancy'?' · '+esc(compare(d)):'')+(d.previousIssuedAt?' · vs '+esc(dateTime(d.previousIssuedAt)):'')+'</div>').join('')+'<small>Compares the published discussion excerpts, not a declaration of unchanged roads or snowfall.</small></details>';
@@ -9634,7 +9635,7 @@ function wxDiscussion(){
 // A fresh overall check can contain an incomplete or old NV-88 receipt.
 // Keep restrictions and incidents separate; neither implies passage.
 function wxApproach88Quality(a){
- const checked=Date.parse(a?.checkedAt),prior=Date.parse(a?.previousCheckedAt),current=Number.isFinite(checked)&&checked<=Date.now()+60000&&Date.now()-checked<=600000;
+ const checked=Date.parse(a?.checkedAt),prior=Date.parse(a?.previousCheckedAt),current=!(typeof stormTripConnectionReady==='function'&&!stormTripConnectionReady())&&Number.isFinite(checked)&&checked<=Date.now()+60000&&Date.now()-checked<=600000;
  const restrictions=current&&a.restrictionsVerified===true,incidents=current&&a.incidentsVerified===true;
  const comparable=restrictions&&incidents&&Number.isFinite(prior)&&prior<checked&&checked-prior<=600000&&['changed','unchanged'].includes(a.comparison);
  return {current,restrictions,incidents,comparable};
@@ -9659,7 +9660,7 @@ function recentCheckStatus(){
  return 'Last background check '+at+recorded+(approach.comparable&&state.latestApproach88.comparison==='changed'?' · NV-88 changed separately':'')+(!state.latestComparisonComplete||state.latestApproach88&&!approach.comparable?' · Complete comparison not verified':'')+' · Showing recorded changes from the past three hours';
 }
 function wxRoadGaps(){
- if(state.latestError||!mapFresh(state.latestObserved,10))return '';
+ if((typeof stormTripConnectionReady==='function'&&!stormTripConnectionReady())||state.latestError||!mapFresh(state.latestObserved,10))return '';
  const grouped=new Map();
  for(const id of state.latestGaps||[]){
   const sources=state.latestGapSources?.[id];
@@ -9686,7 +9687,7 @@ function wxRoadGaps(){
 const wxNevadaReceiptRoutes=['I-80','US-50','SR-431','SR-207','SR-28','I-580','SR-88'];
 function wxNevadaReceiptCurrent(checkedAt,minutes=10){
  const now=Date.now(),finished=Date.parse(state.latestObserved),checked=Date.parse(checkedAt);
- return !state.latestError&&Number.isFinite(finished)&&Number.isFinite(checked)&&checked<=finished&&finished<=now&&now-finished<=600000&&now-checked<=minutes*60000;
+ return !(typeof stormTripConnectionReady==='function'&&!stormTripConnectionReady())&&!state.latestError&&Number.isFinite(finished)&&Number.isFinite(checked)&&checked<=finished&&finished<=now&&now-finished<=600000&&now-checked<=minutes*60000;
 }
 // The hourly road receipt explains why a poll is incomplete, without treating
 // an access refusal or an apparently successful list as an open road.
@@ -9747,7 +9748,7 @@ function wxDirectRWISReceipt(){
   wxLink('https://rwis.its.nv.gov/RWIS/','Official NDOT roadside weather')+'</details>';
 }
 function wxApproach88Receipt(){
- if(state.latestError||!mapFresh(state.latestObserved,10))return '';
+ if((typeof stormTripConnectionReady==='function'&&!stormTripConnectionReady())||state.latestError||!mapFresh(state.latestObserved,10))return '';
  const a=state.latestApproach88;
  if(!a)return '<small class="wx-note">NV-88 Kirkwood approach · background receipt not yet available.</small>';
  const q=wxApproach88Quality(a),current=q.current,lines=String(a.report||'').split('\n'),headline=current?lines[0]||'Current report unknown':'Current report unknown';
@@ -9875,7 +9876,7 @@ function wxLatestOutboundChp(){
  const rows=Object.keys(names).map(road=>{
   const matches=state.latestOutboundChp.filter(r=>r?.road===road),v=matches.length===1?matches[0]:null,at=clock(v?.checkedAt);
   if(!v||!Number.isFinite(at)||!Number.isFinite(finished)||at>finished||finished>now||!valid(v.current)||!valid(v.prior))return {road,checkedAt:null,current:[],prior:[],complete:false,recent:false};
-  const recent=!state.latestError&&now-at<=600000&&now-finished<=600000;
+  const recent=!(typeof stormTripConnectionReady==='function'&&!stormTripConnectionReady())&&!state.latestError&&now-at<=600000&&now-finished<=600000;
   return {...v,recent,complete:recent&&v.listingComplete===true&&v.truncated===false&&!v.prior.length};
  });
  const count=rows.filter(r=>r.complete).length,allRecent=rows.some(r=>r.recent),listed=rows.reduce((n,r)=>n+(r.recent?r.current.length:0),0);
@@ -10105,7 +10106,7 @@ function wxHourlyReceipt(){
  const h=raw&&{...raw,snow:wxHourUnique(raw.snow,wxHourAreaIds).map(qualify),lifts:wxHourUnique(raw.lifts,wxHourAreaIds).map(qualify),comparison:raw.comparison?{...raw.comparison,rows:comparisonRows.filter(r=>r.receiptDuplicateCount===undefined)}:null};
  const expectedTargets=wxHourAreaIds.flatMap(id=>['base','mid','upper'].map(band=>id+'|'+band));
  const allTargets=wxHourUnique(f?.targets,expectedTargets,r=>r.id+'|'+r.band).map(r=>r.receiptDuplicateCount===undefined?r:{...r,id:r.id.split('|')[0],band:r.id.split('|')[1]});
- const forecastTargets=state.latestError?[]:allTargets.filter(r=>r.receiptDuplicateCount===undefined&&mapFresh(r.checkedAt,30)&&clock(r.checkedAt)<=Date.now());
+ const forecastTargets=state.latestError||(typeof stormTripConnectionReady==='function'&&!stormTripConnectionReady())?[]:allTargets.filter(r=>r.receiptDuplicateCount===undefined&&mapFresh(r.checkedAt,30)&&clock(r.checkedAt)<=Date.now());
  const forecastState=(r,key)=>r[key]??(r.state==='ok'?'ok':'not-recorded');
  const forecastCount=key=>new Set(forecastTargets.filter(r=>forecastState(r,key)==='ok').map(r=>r.id+'|'+r.band)).size;
  const snowAlerts=r=>Array.isArray(r.snowAlerts)&&forecastTargets.includes(r)?r.snowAlerts.filter(a=>a.verified===true&&Date.parse(a.expires)>Date.now()&&Date.parse(a.end)>Date.now()):[];
@@ -10123,7 +10124,7 @@ function wxHourlyReceipt(){
  }).join('')+'</details>':'')+wxSweepWarningNotices(forecastTargets)+wxSweepWarningChanges(forecastTargets)+wxMountainWeatherChanges(forecastTargets)+snowAlertSummary:'';
  if(!h||!h.checkedAt)return '<small class="wx-note">Hourly six-area source receipt not yet available'+esc(forecast)+'.</small>'+forecastDetail;
  const snow=h.snow.filter(r=>r.state==='reported'&&!r.previousDay&&!r.alternateSnowIncomplete&&!r.writtenDifference&&!r.writtenConflict&&!r.sameStampConflict&&!r.snowCoverageTruncated&&!h.comparison?.rows?.some(c=>c.id===r.id&&(c.snowDisputed||c.snowRollback||c.snowChanges?.some(x=>x.kind==='disputed')))).length,lifts=h.lifts.filter(r=>r.state==='reported'&&!r.sameStampConflict&&!r.relayLiftConflicts?.length&&!h.comparison?.rows?.some(c=>c.id===r.id&&(c.liftDisputed||c.liftRollback))).length,trails=h.lifts.filter(r=>r.state==='reported'&&r.trails&&!r.terrainDisputed&&!h.comparison?.rows?.some(c=>c.id===r.id&&(c.terrainDisputed||c.liftRollback))).length;
- const age=mapFresh(h.checkedAt,75)&&check<=Date.now()&&!state.latestError;
+ const age=!(typeof stormTripConnectionReady==='function'&&!stormTripConnectionReady())&&mapFresh(h.checkedAt,75)&&check<=Date.now()&&!state.latestError;
  const label=age?'Hourly source check':'Previous hourly source check (current coverage unverified)';
  const status=r=>!r?'not reported':r.previousDay?'previous day':r.sameStampConflict&&r.state==='reported'?'disputed':({'reported':'reported','disputed':'disputed','stale':'stale','not-reported':'not reported','partial':'partial','time-unverified':'time unverified','missing':'missing','unavailable':'unavailable'}[r.state]||'unknown');
  const areaLabel=id=>id==='palisades'?'Palisades Olympic Valley':resortLabel('resort:'+id);
@@ -10212,12 +10213,12 @@ function wxRecent(showLog=true){
  });
  const status=recentCheckStatus();
  const note='<p class="wx-note">'+esc(status)+(showLog?' · <button class="wx-link" data-go="history">Activity log</button>':'')+'</p><small class="wx-note">The change archive tracks roads and four resort feeds (Palisades combined). Separate hourly snow and lift source checks cover all six ski areas.</small>';
- const roadReceipts=wxLatestOutboundChp()+wxApproach88Receipt()+wxNevadaPatrolReceipt()+wxDirectRWISReceipt()+wxRoadGaps()+wxHourlyRoadHistory(state.latestHourly,!!state.latestHourly&&!state.latestError&&mapFresh(state.latestHourly.checkedAt,75));
+ const roadReceipts=wxLatestOutboundChp()+wxApproach88Receipt()+wxNevadaPatrolReceipt()+wxDirectRWISReceipt()+wxRoadGaps()+wxHourlyRoadHistory(state.latestHourly,!(typeof stormTripConnectionReady==='function'&&!stormTripConnectionReady())&&!!state.latestHourly&&!state.latestError&&mapFresh(state.latestHourly.checkedAt,75));
  const otherReceipts=wxHourlyReceipt()+wxDiscussionReceipt();
  if(!events.length)return note+roadReceipts+otherReceipts;
  const mountain=e=>String(e.id||'').startsWith('resort:')||!!e.categories?.some(c=>c!=='roads');
  const card=e=>{
-  const stamp=(!e.serverId?'On this device · ':state.latestError?'Previous · ':'')+dateTime(e.time);
+  const stamp=(!e.serverId?'On this device · ':state.latestError||(typeof stormTripConnectionReady==='function'&&!stormTripConnectionReady())?'Previous · ':'')+dateTime(e.time);
   const lines=(e.updates||[]).filter(Boolean);
   const details=(lines.length?lines:['No report details supplied by the source.']).map(v=>{
    const heading=v.match(/^(.+?) Conditions\s*[–-]\s*(\d{1,2}:\d{2})\s*\|\s*Lift Update\n(?=\S)/i);
