@@ -1,3 +1,4 @@
+import {reviewedLiftDecision,reviewedLiftResolution,verifiedReviewedLiftOpening} from './facebook-operations.js';
 import {stakeImageReceipt,compareStakeImages} from './camera-receipt.js';
 import {kirkwoodRelayLiftConflicts} from './relay-lifts.js';
 import {hourlyRoadSigns,compareHourlyRoadSigns} from './road-evidence.js';
@@ -98,15 +99,23 @@ export function summarizeSkiDay(reports,history,now){
 export function withOperatingAccess(feed,ops,now=Date.now()){
  const date=localSkiTime(now).date,closures=(ops?.closures||[]).filter(c=>c.date===date),closed=new Set(closures.flatMap(c=>c.areas));
  const ids=['heavenly','kirkwood','northstar','palisades','alpine','rose'],areas=ids.map(id=>({id,state:closed.has(id)?'closed':'not-confirmed',notice:closures.find(c=>c.areas.includes(id))||null}));
- // Keep the operator's machine inventory intact and expose a separate,
- // date-scoped decision for any named lift that must not be treated as scheduled.
+ // Keep raw inventory. A reviewed named damage decision survives news retention.
  for(const area of areas){
   const r=feed.reports.find(x=>x.id===area.id),seen=new Set(),notices=[];
-  for(const p of ops?.facebook?.updates||[]){
+  const decisions=ops?.facebook?.liftDecisions||[],news=ops?.facebook?.updates||[];
+  for(const p of [...decisions,...news.filter(n=>!decisions.some(d=>n.source===d.source))]){
    if(p.kind!=='lift'||p.previous||!p.areas.includes(area.id)||p.date&&p.date!==date||seen.has(p.lift))continue;
    seen.add(p.lift);
-   if(p.status!=='closed'||!/^\d{1,2}$/.test(p.lift))continue;
+   if(p.status!=='closed'||!/^[0-9]{1,2}$/.test(p.lift))continue;
    const lift=r?.lifts?.find(l=>p.liftId?String(l.id)===p.liftId:new RegExp('^#'+p.lift+'(?:\\s|$)').test(l.name));
+   if(p.reviewedDecision){
+    if(p.resolution||verifiedReviewedLiftOpening(feed,now))continue;
+    // Do not expose scheduled hours, or an unverified Open, as usable
+    // access. An earlier closure is not today's confirmed closure.
+    notices.push({id:p.liftId,name:lift?.name||'Chair 4 (Sunrise)',status:p.reopeningUnverified||!lift||lift.status==='Open'||r.unavailable||r.stale||r.olderResponseAt||r.operationDispute?.lifts?'Unknown':'Closed',
+     listed:lift?.status||null,issuedAt:p.issuedAt,source:p.source,reopeningUnverified:!!p.reopeningUnverified||!lift||lift.status==='Open'});
+    continue;
+   }
    if(!lift||lift.status!=='Scheduled'||!p.reviewed&&!p.damage&&Date.parse(r.issuedAt)>Date.parse(p.issuedAt))continue;
    const opened=r.opportunityHistory?.lifts?.find(h=>String(h.id)===String(lift.id))?.lastOpen?.issuedAt;
    if(Date.parse(opened)>Date.parse(p.issuedAt)&&Date.parse(opened)<=now)continue;
@@ -117,6 +126,14 @@ export function withOperatingAccess(feed,ops,now=Date.now()){
  const access={date,closed:areas.filter(a=>a.state==='closed').length,total:ids.length,allClosed:areas.every(a=>a.state==='closed'),areas,rawInventory:true};
  return {...feed,...(ops?.facebook?{facebook:ops.facebook}:{}),closures:ops?.closures||[],plans:ops?.plans||[],overall:{...feed.overall,access},reports:feed.reports.map(r=>({...r,operatingAccess:areas.find(a=>a.id===r.id)||null}))};
 }
+
+export async function withReviewedOperatingAccess(db,feed,ops,now=Date.now()){
+ const resolution=await reviewedLiftResolution(db,now,verifiedReviewedLiftOpening(feed,now)||ops?.facebook?.liftDecisions?.[0]?.resolution);
+ const decision=reviewedLiftDecision(now,resolution);
+ const facebook=ops?.facebook?{...ops.facebook,liftDecisions:decision?[decision]:[]}:{liftDecisions:decision?[decision]:[],pages:[],updates:[],closures:[],asOf:new Date(now).toISOString()};
+ return withOperatingAccess(feed,{...ops,facebook},now);
+}
+
 // Preserve exactly what the sampled operator inventory establishes. An Open
 // record is not a skier's passage, a closed lift is not a closed terrain zone,
 // and repeated reads of one publication aren't separate operating samples.
@@ -973,6 +990,14 @@ export async function captureResortHour(db,loadSnow,loadLifts,now=Date.now(),clo
   if(operation&&row.liftDisputed){operation.sameStampConflict=true;if(operation.state==='reported')operation.state='disputed'}
   if(operation&&row.terrainDisputed){operation.terrainDisputed=true;operation.trailDisputed=!!row.trailDisputed;operation.zoneDisputed=!!row.zoneDisputed;}
  }
+ // The hourly archive preserves raw inventories, alongside a separate
+ // reviewed named-lift access decision. Never resolve damage from a
+ // failed/partial comparison or a known conflicting relay.
+ const kirkwood=liftRows.find(r=>r.id==='kirkwood'),rawKirkwood=uniqueHourlyReport(lifts,'kirkwood');
+ const eligible=kirkwood?.state==='reported'&&!kirkwood.sameStampConflict&&!kirkwood.relayLiftConflicts?.length&&receipt.comparison?.state!=='unavailable';
+ const durable=await reviewedLiftResolution(db,check,eligible?verifiedReviewedLiftOpening({reports:[rawKirkwood]},check):null);
+ const decision=reviewedLiftDecision(check,durable);
+ if(decision)receipt.reviewedLiftDecision=decision;
  receipt.state=receipt.snowForegroundArchive==='available'&&(!receipt.comparison?.sharedSnow||receipt.comparison.sharedSnow.state==='compared')&&!receipt.comparison?.rows?.some(r=>r.snowRollback||r.liftRollback||r.liftDisputed||r.terrainDisputed||r.operationCoverageTruncated)&&snowRows.every(verifiedSnowRow)&&liftRows.every(r=>r.state==='reported'&&r.trails&&!r.relayLiftConflicts?.length&&(!r.relayCheck||r.relayCheck.state==='reported'))?'ok':'partial';
  await archiveSnowHour(db,enrichedSnow,now,receipt);
  return receipt;
