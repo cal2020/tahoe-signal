@@ -1542,3 +1542,99 @@ test('Washoe and Douglas emergency maps are scoped supplemental sources in all N
  assert.match(html,/Current restrictions are unknown/);
  assert.doesNotMatch(html,/Emergency map verified|all roads clear/i);
 });
+
+test('a Nevada refusal survives a fresh worker, including hourly signs and map requests, until the persisted deadline',async()=>{
+ const {createNVPublicCooldown,fetchHourlyRoadSigns}=await import('../worker/road-evidence.js');
+ const db=database(),lists=[],independent=[];let clock=now,accept=false;
+ const read=async url=>{
+  const u=new URL(url);
+  if(u.hostname==='www.nvroads.com'||u.hostname==='prod-nv.ibi511.com'){
+   lists.push(u.pathname);
+   if(!accept){const error=Error('Source returned 429');error.retryAfter='7200';throw error}
+   return {recordsFiltered:0,data:[]};
+  }
+  independent.push(u.pathname);return {features:[]};
+ };
+ const first=await fetchNVEvidence(read,db,clock,null,read,createNVPublicCooldown(()=>clock,1));
+ assert.equal(first.coverage.publicLists.pauseStorage,'available');
+ assert.equal(lists.length,1);
+ const denied=first.coverage.publicLists.accessBlocked;
+ assert.equal(denied.retryAt,new Date(now+7200000).toISOString());
+ clock+=60000;
+ const restarted=await fetchNVEvidence(read,db,clock,null,read,createNVPublicCooldown(()=>clock,1));
+ const signs=await fetchHourlyRoadSigns(read,()=>clock,createNVPublicCooldown(()=>clock,1),db);
+ assert.equal(lists.length,1);assert.equal(restarted.coverage.publicLists.requests,0);
+ assert.deepEqual(restarted.coverage.publicLists.accessBlocked,denied);
+ assert.ok(signs.every(g=>g.unavailable&&g.attempts===0&&g.accessBlocked.retryAt===denied.retryAt));
+ assert.ok(independent.length>=2);
+ accept=true;clock=Date.parse(denied.retryAt);
+ const after=await fetchHourlyRoadSigns(read,()=>clock,createNVPublicCooldown(()=>clock,1),db);
+ assert.equal(lists.length,10);assert.ok(after.every(g=>!g.unavailable&&!g.accessBlocked));
+});
+test('independently queued Nevada refusals only extend the persisted deadline and retain the first actual refusal clock',async()=>{
+ const {createNVPublicCooldown,fetchHourlyRoadSigns}=await import('../worker/road-evidence.js');
+ const db=database();let clock=now,entered=0;
+ let bothStarted;const started=new Promise(r=>{bothStarted=r});
+ let releaseA,releaseB;const gateA=new Promise(r=>{releaseA=r}),gateB=new Promise(r=>{releaseB=r});
+ const read=(gate,status,delay)=>async()=>{
+  if(++entered===2)bothStarted();
+  await gate;
+  const e=Error('Source returned '+status);e.retryAfter=delay;throw e;
+ };
+ const a=fetchHourlyRoadSigns(read(gateA,403,'1800'),()=>clock,createNVPublicCooldown(()=>clock,1),db);
+ const b=fetchHourlyRoadSigns(read(gateB,429,'7200'),()=>clock,createNVPublicCooldown(()=>clock,1),db);
+ await started;releaseA();await a;clock+=1000;releaseB();await b;
+ assert.equal(entered,2);
+ const stored=JSON.parse(db.sql.prepare("SELECT payload FROM evidence_cache WHERE cache_key='source-pause:nevada-511-v1'").get().payload);
+ assert.equal(stored.httpStatus,403);assert.equal(stored.checkedAt,new Date(now).toISOString());
+ assert.equal(stored.retryAt,new Date(clock+7200000).toISOString());
+ const after=await fetchHourlyRoadSigns(()=>{throw Error('must not make a provider request')},()=>clock,createNVPublicCooldown(()=>clock,1),db);
+ assert.ok(after.every(g=>g.attempts===0&&g.accessBlocked.retryAt===stored.retryAt));
+});
+test('fresh pavement worker guards honor durable Caltrans, IEM and MADIS pauses independently',async()=>{
+ const db=database();let clock=now,accept=false,denyMADIS=false;
+ const calls={direct:0,iem:0,madis:0};
+ const header='station,obtime,tmpf,tfs0,tfs0_text,tfs1,tfs1_text,tfs2,tfs2_text,tfs3,tfs3_text';
+ const refuse=(status,delay)=>{const e=Error('Source returned '+status);e.retryAfter=delay;throw e};
+ const json=async url=>{
+  if(url.includes('cwwp2.dot.ca.gov')){calls.direct++;if(!accept)refuse(403,'1800');throw Error('direct unavailable')}
+  if(url.includes('/api/1/currents.json')){calls.iem++;if(!accept)refuse(429,'7200');return {data:[]}}
+  throw Error('unexpected source');
+ };
+ const txt=async url=>{
+  if(url.includes('cwwp2.dot.ca.gov'))return json(url);
+  if(url.includes('/cgi-bin/request/rwis.py')){calls.iem++;if(!accept)refuse(429,'7200');return header}
+  if(url.includes('madis-data')){calls.madis++;if(denyMADIS)refuse(451,'0');return madisHTML(madisRow('CD043','12/29/2026','02:01'))}
+  throw Error('unexpected source');
+ };
+ const sweep=()=>fetchRoadPavement(json,txt,db,clock,CA_PAVEMENT_ROSTER,createPavementSourceCooldown(()=>clock));
+ const first=await sweep();const before={...calls};
+ assert.deepEqual(first.pauseStorage,{direct:'available',iem:'available',madis:'available'});
+ assert.equal(first.directSourceAccess.httpStatus,403);assert.equal(first.madis.unavailable,false);
+ clock+=60000;denyMADIS=true;
+ const second=await sweep();
+ assert.equal(calls.direct,before.direct);assert.equal(calls.iem,before.iem);assert.equal(calls.madis,before.madis+1);
+ assert.deepEqual(second.directSourceAccess,first.directSourceAccess);
+ assert.ok(second.currentMirror.checks.every(c=>c.requested===false&&c.httpStatus===429));
+ assert.ok(second.backup.checks.every(c=>c.requested===false&&c.httpStatus===429));
+ assert.equal(second.madis.checks[0].httpStatus,451);
+ clock=now+1800000;accept=true;
+ const third=await sweep();
+ assert.ok(calls.direct>before.direct);assert.equal(calls.iem,before.iem);assert.equal(calls.madis,before.madis+1);
+ assert.equal(third.directSourceAccess,null);assert.equal(third.madis.checks[0].requested,false);
+ clock=now+7200000;const fourth=await sweep();
+ assert.ok(calls.iem>before.iem);assert.equal(calls.madis,before.madis+1);
+ assert.equal(fourth.currentMirror.unavailable,false);assert.equal(fourth.backup.unavailable,false);
+ assert.equal(fourth.coverage.current,0);
+});
+test('storage outage keeps in-memory refusals without claiming persistence',async()=>{
+ const {createNVPublicCooldown}=await import('../worker/road-evidence.js');
+ const db={prepare(){throw Error('DB unavailable')}},guard=createNVPublicCooldown(()=>now,1);let requests=0;
+ const read=async url=>{if(new URL(url).pathname.startsWith('/List/GetData/')){requests++;throw Error('HTTP 403')}return {features:[]}};
+ const first=await fetchNVEvidence(read,db,now,null,null,guard);
+ const second=await fetchNVEvidence(read,db,now,null,null,guard);
+ assert.equal(requests,1);
+ assert.equal(first.coverage.publicLists.pauseStorage,'unverified');
+ assert.equal(second.coverage.publicLists.pauseStorage,'unverified');
+ assert.equal(second.coverage.publicLists.accessBlocked.httpStatus,403);
+});

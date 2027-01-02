@@ -124,9 +124,58 @@ export function createNVPublicCooldown(clock=Date.now,parallel=3){
  };
  return {clock,blocked,deny,run};
 }
+// Keep a provider's refusal across Worker restarts and overlapping isolates.
+// A read from storage is not a new source observation. Independent providers
+// have independent fixed keys. Never shorten an existing active pause.
+async function persistentSourceCooldown(guard,db,key){
+ if(!db)return guard;
+ let stored=null,storage='unverified';
+ const blocked=()=>{
+  const local=guard.blocked(),remote=stored&&guard.clock()<Date.parse(stored.retryAt)?stored:null;
+  if(!local)return remote;
+  if(!remote)return local;
+  return Date.parse(remote.retryAt)>=Date.parse(local.retryAt)?remote:local;
+ };
+ const refresh=async()=>{
+  try{
+   const row=await db.prepare('SELECT payload, observed FROM evidence_cache WHERE cache_key=?').bind(key).first();
+   const value=row?JSON.parse(row.payload):null;
+   if(value&&(![401,403,429,451].includes(value.httpStatus)||!Number.isFinite(Date.parse(value.checkedAt))||!Number.isFinite(Date.parse(value.retryAt))||Date.parse(value.checkedAt)>guard.clock()||Date.parse(value.retryAt)<=Date.parse(value.checkedAt)))throw Error('Invalid stored source pause');
+   // On a failed read, retain any earlier known pause rather than opening
+   // the gate. Expired stored receipts do not prohibit a new request.
+   if(!stored||guard.clock()>=Date.parse(stored.retryAt)||value&&Date.parse(value.retryAt)>Date.parse(stored.retryAt))stored=value;
+   storage='available';
+  }catch{storage='unverified'}
+ };
+ await refresh();
+ return {
+  clock:guard.clock,blocked,storage:()=>storage,
+  run:task=>guard.run(async()=>{if(!blocked())await refresh();return task()}),
+  deny:async (failure,retryAfter)=>{
+   const receipt={...guard.deny(failure,retryAfter)};
+   // Retain the first active refusal and atomically extend only its deadline.
+   // The WHERE guard also prevents out-of-order writes shortening a pause.
+   try{
+    await db.prepare(`INSERT INTO evidence_cache(cache_key,payload,observed) VALUES(?,?,?)
+     ON CONFLICT(cache_key) DO UPDATE SET
+       payload=CASE WHEN json_valid(evidence_cache.payload) AND json_extract(evidence_cache.payload,'$.retryAt')>excluded.observed
+         THEN json_set(evidence_cache.payload,'$.retryAt',json_extract(excluded.payload,'$.retryAt'))
+         ELSE excluded.payload END,
+       observed=CASE WHEN json_valid(evidence_cache.payload) AND json_extract(evidence_cache.payload,'$.retryAt')>excluded.observed
+         THEN evidence_cache.observed ELSE excluded.observed END
+     WHERE CASE WHEN json_valid(evidence_cache.payload) THEN COALESCE(json_extract(evidence_cache.payload,'$.retryAt'),'')<json_extract(excluded.payload,'$.retryAt') ELSE 1 END`)
+     .bind(key,JSON.stringify(receipt),receipt.checkedAt).run();
+    await refresh();
+   }catch{storage='unverified'}
+   return blocked()||receipt;
+  }
+ };
+}
+const nvPauseKey='source-pause:nevada-511-v1';
+const pavementPauseKeys={direct:'source-pause:caltrans-rwis-v1',iem:'source-pause:iem-rwis-v1',madis:'source-pause:noaa-madis-rwis-v1'};
 function nvPublicListGuard(clock=Date.now,cooldown=null){
  const checks=[];let accessBlocked=null;
- const receipt=()=>accessBlocked||cooldown?.blocked()||null;
+ const receipt=()=>cooldown?.blocked()||accessBlocked||null;
  const run=task=>cooldown?cooldown.run(task):task();
  const stamp=()=>new Date(clock()).toISOString();
  async function list(fetchJSON,name,searchValue,mirror=false){
@@ -145,7 +194,7 @@ function nvPublicListGuard(clock=Date.now,cooldown=null){
      else{
       failure={state:'source-unavailable',...sourceTransportFailure(error)};
       if([401,403,429,451].includes(failure.httpStatus)){
-       const denied={httpStatus:failure.httpStatus,host,name,query,checkedAt:stamp()};if(cooldown)accessBlocked=cooldown.deny(denied,error?.retryAfter);else if(!accessBlocked)accessBlocked=denied;
+       const denied={httpStatus:failure.httpStatus,host,name,query,checkedAt:stamp()};if(cooldown)accessBlocked=await cooldown.deny(denied,error?.retryAfter);else if(!accessBlocked)accessBlocked=denied;
       }
      }
      throw error;
@@ -170,7 +219,7 @@ function nvPublicListGuard(clock=Date.now,cooldown=null){
     const failure=sourceTransportFailure(error);
     if([401,403,429,451].includes(failure.httpStatus)){
      const denied={httpStatus:failure.httpStatus,host:'www.nvroads.com',name:'MapMarkers',query:layer,checkedAt:stamp()};
-     if(cooldown)accessBlocked=cooldown.deny(denied,error?.retryAfter);else if(!accessBlocked)accessBlocked=denied;
+     if(cooldown)accessBlocked=await cooldown.deny(denied,error?.retryAfter);else if(!accessBlocked)accessBlocked=denied;
     }
     return {state:'source-unavailable',requested:true,requestedAt,checkedAt:stamp(),...failure};
    }
@@ -833,8 +882,9 @@ export async function signEvidence(route,fetchJSON,now,clock=null,guard=nvPublic
 
 // Hourly signs are independent dated message evidence, not segment status.
 // The scheduled resort receipt calls this once for its immutable hour.
-export async function fetchHourlyRoadSigns(fetchJSON,clock=Date.now,cooldown=null){
- const guard=nvPublicListGuard(clock,cooldown);
+export async function fetchHourlyRoadSigns(fetchJSON,clock=Date.now,cooldown=null,db=null){
+ const control=db?await persistentSourceCooldown(cooldown||createNVPublicCooldown(clock),db,nvPauseKey):cooldown;
+ const guard=nvPublicListGuard(clock,control);
  return Promise.all(signRoutes.map(async route=>({route,...await signEvidence(route,fetchJSON,clock(),clock,guard)})));
 }
 const signSource='https://www.nvroads.com/messagesigns';
@@ -888,7 +938,8 @@ export function compareHourlyRoadSigns(current,prior,checkedAt,previousCheckedAt
  });
 }
 export async function fetchNVEvidence(fetchJSON,db=null,now=Date.now(),developerKey=null,signReader=null,cooldown=null){
- const guard=nvPublicListGuard(cooldown?.clock||Date.now,cooldown);
+ const control=db?await persistentSourceCooldown(cooldown||createNVPublicCooldown(()=>now),db,nvPauseKey):cooldown;
+ const guard=nvPublicListGuard(control?.clock||Date.now,control);
  const signs=signReader?Promise.all(signRoutes.map(async route=>({route,...await signEvidence(route,signReader,now,null,guard)}))):null;
  const get=async (name,mirror=false)=>(await guard.list(fetchJSON,name,undefined,mirror)).rows;
  const [rows,firstTraffic,firstWeather,warnings,developer]=await Promise.all([...['RoadConditions','traffic','WeatherStations'].map(name=>get(name)),Promise.resolve().then(()=>fetchJSON(warningSource)).catch(()=>null),readNVDeveloper(fetchJSON,db,now,developerKey)]);
@@ -1043,7 +1094,7 @@ export async function fetchNVEvidence(fetchJSON,db=null,now=Date.now(),developer
  return {groups,approach88,retrievedAt,source:nvRoadSite,historyAvailable:history.available&&inventory.available,trafficHistoryAvailable:trafficHistory.available,developerApi:!developerKey?'not configured':developerRows?'available':'unavailable',coverage:{
   developer:{state:developer.state,requestedAt:developer.requestedAt,cached:developer.cached,roadRows:developerRows?.length??null,eventPoints:events?.length??null,roadFailure:developer.roadFailure,eventFailure:developer.eventFailure,rateGuard:!developerKey?'not configured':developer.state==='shared rate guard unavailable'?'unavailable':'shared lease'},
   roadMirror:{attempted:attempted('RoadConditions','Reno',true)>0,available:mirrorRows!==null,sameProvider:true},
-  publicLists:{accessBlocked:guard.blocked(),requests:guard.checks.reduce((n,c)=>n+c.requests,0),checks:guard.checks},
+  publicLists:{accessBlocked:guard.blocked(),pauseStorage:control?.storage?.()||'memory-only',requests:guard.checks.reduce((n,c)=>n+c.requests,0),checks:guard.checks},
   signs:Object.fromEntries(allGroups.map(g=>[g.route,{unavailable:g.signs?.unavailable!==false,checkedAt:g.signs?.checkedAt||null,qualifying:g.signs?.unavailable===false?g.signs.rows.length:null,queries:g.signs?.queries||[]}])),
   roads:Object.fromEntries(groups.map(g=>[g.route,{...g.counts,inventory:g.inventoryCoverage,missingStretches:g.missingStretches,unavailable:g.unavailable,latest:g.segments.filter(s=>s.observedAt&&Date.parse(s.observedAt)<=now&&!s.missingFromLatest&&!s.sourceConflict&&!s.scopeConflict&&!s.supersededBy&&!nvMissing(s)).map(s=>s.observedAt).sort().at(-1)||null}])),
   incidents:{source:nvEventSite,matchedPoints,publicMarkers,attempts:attempted('traffic',''),recovered:firstTraffic===null&&traffic!==null,unavailable:!traffic,current:incidents.filter(i=>!i.stale&&!i.scheduled).length,planned:incidents.filter(i=>i.scheduled).length,unverified:incidents.filter(i=>i.stale).length},
@@ -1138,7 +1189,7 @@ async function alternatePavementRead(url,read,parse,guard){
    const failure=error?.name==='SyntaxError'?{state:'report-invalid'}:{state:'source-unavailable',...sourceTransportFailure(error)};
    const check={url,checkedAt:stamp(),...failure};
    if([401,403,429,451].includes(failure.httpStatus)){
-    const receipt=guard.deny({httpStatus:failure.httpStatus,url},error?.retryAfter);
+    const receipt=await guard.deny({httpStatus:failure.httpStatus,url},error?.retryAfter);
     check.retryAt=receipt.retryAt;
    }
    return {check};
@@ -1159,12 +1210,14 @@ export function createPavementSourceCooldown(clock=Date.now){
  });
 }
 export async function fetchRoadPavement(fetchJSON,fetchText,db=null,now=Date.now(),roster=CA_PAVEMENT_ROSTER,cooldown=null){
- const directGuard=cooldown||createPavementSourceCooldown(()=>now);
- // IEM archive and current JSON are the same host. Keep a bounded,
- // shared refusal pause across overlapping pavement reads in this isolate.
- // NOAA MADIS is a different publisher, with an independent budget.
- const iemGuard=directGuard.iem||createNVPublicCooldown(directGuard.clock,2);
- const madisGuard=directGuard.madis||createNVPublicCooldown(directGuard.clock,1);
+ const memory=cooldown||createPavementSourceCooldown(()=>now);
+ // IEM archive/current JSON share a pause; Caltrans and NOAA MADIS use
+ // independent fixed provider keys. Hydrate before launching any reads.
+ const [directGuard,iemGuard,madisGuard]=await Promise.all([
+  persistentSourceCooldown(memory,db,pavementPauseKeys.direct),
+  persistentSourceCooldown(memory.iem||createNVPublicCooldown(memory.clock,2),db,pavementPauseKeys.iem),
+  persistentSourceCooldown(memory.madis||createNVPublicCooldown(memory.clock,1),db,pavementPauseKeys.madis)
+ ]);
  const sourceURL=archiveURL(now);
  const currentRead=roster.length?(async()=>{
   const read=()=>alternatePavementRead(currentIEM,fetchJSON,raw=>{if(!Array.isArray(raw?.data))throw Error('Invalid current observations');return raw.data},iemGuard);
@@ -1199,7 +1252,7 @@ export async function fetchRoadPavement(fetchJSON,fetchText,db=null,now=Date.now
    try{body=await (new URL(url).pathname.endsWith('.json')?fetchJSON:fetchText)(url)}
    catch(error){
     const failure=sourceTransportFailure(error);
-    if([401,403,429,451].includes(failure.httpStatus))directGuard.deny({host:'cwwp2.dot.ca.gov',district,httpStatus:failure.httpStatus},error?.retryAfter);
+    if([401,403,429,451].includes(failure.httpStatus))await directGuard.deny({host:'cwwp2.dot.ca.gov',district,httpStatus:failure.httpStatus},error?.retryAfter);
     return {...failed,requestedAt,checkedAt:at(),...(error?.name==='SyntaxError'?{state:'report-invalid'}:{state:'source-unavailable',...failure})};
    }
    try{
@@ -1303,7 +1356,7 @@ export async function fetchRoadPavement(fetchJSON,fetchText,db=null,now=Date.now
  const current=await currentRead;
  let currentMirror={source:currentIEM,unavailable:true,rows:[],checks:current.checks};
  try{if(current.result?.check.state==='report-read')currentMirror={...currentMirror,unavailable:false,rows:currentProbes(current.result.raw,points,now,roster)}}catch{}
- return {backup,madis,currentMirror,directSourceAccess:directGuard.blocked()?{...directGuard.blocked()}:null,districts:districts.map(({points,healthReports,serviceReports,...d})=>({...d,count:points.length,serviceRecords:serviceReports.length})),points,directInventory,historyAvailable:history.available,hardwareHistoryAvailable:hardware.available,
+ return {backup,madis,currentMirror,pauseStorage:{direct:directGuard.storage?.()||'memory-only',iem:iemGuard.storage?.()||'memory-only',madis:madisGuard.storage?.()||'memory-only'},directSourceAccess:directGuard.blocked()?{...directGuard.blocked()}:null,districts:districts.map(({points,healthReports,serviceReports,...d})=>({...d,count:points.length,serviceRecords:serviceReports.length})),points,directInventory,historyAvailable:history.available,hardwareHistoryAvailable:hardware.available,
   coverage:{current:usable.length,total:points.length,expired:points.filter(p=>p.stale).length,failed:points.filter(p=>p.unavailable&&!p.stale).length,roadsideWeather:points.filter(p=>!p.stale&&(p.airF!=null||p.precipitation)).length},
   retrievedAt:new Date(now).toISOString()};
 }
