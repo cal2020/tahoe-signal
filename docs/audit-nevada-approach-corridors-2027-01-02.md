@@ -15,3 +15,7 @@
 - New tests are controlled replays; no promotion of any original scenario. Exact release, independent current source checks, physical travel/notification delivery and full original crosswalk remain outstanding.
 
 The existing 96-row crosswalk is preserved in `storm-watch-replay-crosswalk-2027-01-02-1355.csv`. Historical dispositions are not reclassified.
+
+## Additional independent receipt and regression checkpoint
+
+[Exact NWS point metadata research](https://github.com/cal2020/tahoe-signal/actions/runs/53307876790), 14:05:04–14:05:14 UTC: all 9/9 point metadata requests HTTP 200, Reno forecast office grid cells Kingsbury Grade (US-50) 36,82; Daggett Pass 38,82; SR-207 Kingsbury 39,81; Kingsbury Grade (SR-206) 39,80; Luther Pass 34,74; Picketts Junction 35,74; Woodfords 38,73; SR-88 state line 41,76; Minden (US-395) 41,81. This is point-to-grid mapping only, not current hourly values, warning inventory, snow level or physical passage. Initial candidate CI 53307812060: 2169 passed, 4 failed; all six new approach tests and expanded 39-point scheduler passed, but the existing fixed pass-comparison paths needed the new junction, its load group, and the endpoint matrix count needed adjustment. Corrected in follow-up; rerun pending.

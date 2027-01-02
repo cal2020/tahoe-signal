@@ -103,7 +103,7 @@ test('public rain watch rejects old imagery, expired watches and overlapping rep
 test('server and browser share every supported directed endpoint pair; arbitrary addresses cannot become watches',()=>{
  const p=page({now:stamp(now)});
  const front=plain(p.run('stormEndpointNames.flatMap(a=>stormEndpointNames.filter(b=>a!==b).map(b=>[a,b,stormPairRoute(a,b)]))'));
- assert.equal(front.length,28*27);
+ assert.equal(front.length,37*36);
  for(const [a,b,selection] of front){
   assert.deepEqual(selection,plain(stormPairRoute(a,b)));
   if(!selection.route.pair)continue;

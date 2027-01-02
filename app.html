@@ -10795,7 +10795,7 @@ async function loadStormBrief(force=false){
 }
 const passPlan={hours:{},departure:{'80':{origin:'Reno',minutes:''},'50':{origin:'Carson City',minutes:''}},checked:0,data:null,busy:false};
 const corridorPlan={group:'valley',hour:null,checked:{},data:{},busy:{}};
-const corridorLabels={'80':'I-80 · Reno, North Lake & Roseville','50':'US-50 · Carson City, South Lake & Placerville',valley:'Sacramento to Vallejo',lake:'Tahoe shore & Washoe Valley',rose:'SR-431 · South Reno & Mt. Rose'};
+const corridorLabels={'80':'I-80 · Reno, North Lake & Roseville','50':'US-50 · Carson City, South Lake & Placerville',valley:'Sacramento to Vallejo',lake:'Tahoe shore & Washoe Valley',rose:'SR-431 · South Reno & Mt. Rose',kingsbury:'NV-207 · Kingsbury Grade',approach88:'SR-89 / SR-88 · Luther Pass to Minden'};
 function returnWeatherReceipt(row){
  if(!row||row.state==='missing')return '<small style="display:block">Scheduled weather check not yet verified.</small>';
  const fresh=mapFresh(row.checkedAt,65)&&row.state!=='stale';
@@ -12503,12 +12503,12 @@ function returnValleyMarkup(){
 // a route is closed: the user must choose a different confirmed itinerary.
 const passTripComparison={origin:'Reno',departure:null,minutes:{'80':'','50':''}};
 const westPassRoutes={
- 'Reno':{'80':['Reno','Truckee'],'50':['Reno','South Reno','Washoe Valley','Carson City','Spooner Junction','South Lake Tahoe','Meyers']},
- 'Carson City':{'80':['Carson City','Washoe Valley','South Reno','Reno','Truckee'],'50':['Carson City','Spooner Junction','South Lake Tahoe','Meyers']},
+ 'Reno':{'80':['Reno','Truckee'],'50':['Reno','South Reno','Washoe Valley','Carson City','Spooner Junction','Kingsbury Grade (US-50)','South Lake Tahoe','Meyers']},
+ 'Carson City':{'80':['Carson City','Washoe Valley','South Reno','Reno','Truckee'],'50':['Carson City','Spooner Junction','Kingsbury Grade (US-50)','South Lake Tahoe','Meyers']},
  'Truckee':{'80':['Truckee'],'50':['Truckee','Olympic Valley','Tahoe City','Emerald Bay','South Lake Tahoe','Meyers']},
  'Tahoe City':{'80':['Tahoe City','Olympic Valley','Truckee'],'50':['Tahoe City','Emerald Bay','South Lake Tahoe','Meyers']},
  'South Lake Tahoe':{'80':['South Lake Tahoe','Emerald Bay','Tahoe City','Olympic Valley','Truckee'],'50':['South Lake Tahoe','Meyers']},
- 'Incline Village':{'80':['Incline Village','Crystal Bay','Kings Beach','Truckee'],'50':['Incline Village','Spooner Junction','South Lake Tahoe','Meyers']}
+ 'Incline Village':{'80':['Incline Village','Crystal Bay','Kings Beach','Truckee'],'50':['Incline Village','Spooner Junction','Kingsbury Grade (US-50)','South Lake Tahoe','Meyers']}
 };
 const westPassTails={'80':['Donner Summit','Colfax','Auburn','Roseville','Sacramento'],'50':['Echo Summit','Kyburz','Placerville','Sacramento']};
 const westSharedTail=['West Sacramento','Davis','Vacaville','Fairfield','Vallejo'];
