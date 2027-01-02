@@ -121,3 +121,11 @@ test('direct source audit respects an actual app pause or unverified durable sta
   assert.ok(r.sources.every(s=>s.requested===false&&!s.httpStatus&&s.state===(evidence.directSourceAccess?'provider-suppressed':'provider-pause-unverified')));
  }
 });
+
+test('independent audit rejects a rollback clock older than either retained direct or hardware evidence',()=>{
+ const old='2026-12-31T20:00:00.000Z',recent='2026-12-31T21:33:00.000Z';
+ const p={...point,unavailable:true,stale:true,conditions:[],surfaceF:[],reason:'superseded observation',observedAt:old,previous:{observedAt:stamp},hardwareState:{status:'healthy',observedAt:recent},sourceRollback:{returnedAt:old,retainedAt:stamp}};
+ assert.equal(check(p).rows[0].state,'rollback-evidence-inconsistent');
+ p.sourceRollback.retainedAt=recent;assert.equal(check(p).rows[0].state,'unavailable-disclosed');
+ assert.equal(check({...point,hardwareState:{status:'healthy',observedAt:recent}}).rows[0].state,'superseded-current-claim');
+});

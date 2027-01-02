@@ -110,3 +110,12 @@ test('scheduled independent native audit retains replayable exact public receipt
  }
  assert.equal(calls,2);
 });
+test('scheduled independent audit cannot substitute a previous station when the latest capture fails or is expired',async()=>{
+ const {checkNativeForecast}=await import('../scripts/audit-cnrfc-native-forecast.mjs');
+ const t=Date.parse('2027-01-01T08:11Z'),s=Date.parse('2027-01-01T18:00Z'),db=database(),a=qpf('KRNO',t,[v(s,2.54)]),reader=async u=>u.includes('/points/')?a[0]:a[1];
+ await captureQCForecast(db,reader,t,t);const app=await readCnrfcQC(db,t);let source=0;
+ const read=(d)=>async u=>{if(u.endsWith('/api/version'))return Response.json({build:'exact'});if(u.endsWith('/api/storm-accuracy'))return Response.json({qualityControlledSixHour:d});source++;throw Error('must not substitute previous station')};
+ const failed={...app,forecastChecks:[...app.forecastChecks,{station:'KSAC',state:'source-unavailable',checked:t+h,issued:null}]};
+ const r=await checkNativeForecast({fetcher:read(failed),clock:()=>t+h});assert.equal(r.reason,'latest-station-capture-unqualified');assert.equal(r.latestStationCheck.station,'KSAC');assert.equal(r.sourceReads,0);
+ const stale=await checkNativeForecast({fetcher:read(app),clock:()=>t+2*h});assert.equal(stale.reason,'latest-station-check-expired');assert.equal(stale.latestStationCheck.station,'KRNO');assert.equal(source,0);
+});

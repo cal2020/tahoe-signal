@@ -391,12 +391,22 @@ export function parseNVWeather(rows,now=Date.now()){
 
 // Bounded shared cache for dated context only. A saved value never becomes a
 // fresh observation during a source outage. No database is required to fetch.
-async function previousEvidence(db,key,values,now){
+async function previousEvidence(db,key,values,now,roster){
  let prior=[];
  if(!db)return {available:false,prior:[]};
  try{
   const stored=await db.prepare('SELECT payload, observed FROM evidence_cache WHERE cache_key=?').bind(key).first();
   prior=(stored?JSON.parse(stored.payload):[]).filter(p=>p&&typeof p.key==='string'&&evidenceValid(p.observedAt,now,7*1440));
+  // Legacy location keys and current station IDs refer to the same exact
+  // Caltrans instrument. Write and read its latest record only once.
+  if(key==='pavement:stations'&&roster){
+   const canonical=new Map();
+   for(const p of prior.map(p=>stationIdentity(p,roster))){
+    const old=canonical.get(p.key);
+    if(!old||Date.parse(p.observedAt)>Date.parse(old.observedAt))canonical.set(p.key,p);
+   }
+   prior=[...canonical.values()];
+  }
   const best=new Map(prior.map(p=>[p.key,p]));let newer=false,changedListing=false;
   for(let p of values)if(evidenceValid(p.observedAt,now)&&(!best.has(p.key)||Date.parse(best.get(p.key).observedAt)<Date.parse(p.observedAt)||key==='nv:traffic'&&best.get(p.key).observedAt===p.observedAt)){
    if(key==='nv:traffic'){
@@ -496,7 +506,7 @@ async function pavementHardwareHistory(db,points,now,roster){
    // Recover them only from the exact stored station observation.
    if(r.cache_key==='pavement:stations'){
     if(!Array.isArray(next))throw Error('Invalid pavement station history');
-    for(const p of next){const h=healthCandidate(p,now);if(h?.status==='healthy')merge(p.key,h)}
+    for(const row of next){const p=stationIdentity(row,roster),h=healthCandidate(p,now);if(h?.status==='healthy')merge(p.key,h)}
    }else if(next?.observedAt===r.observed)merge(r.cache_key.slice(hardwarePrefix.length),next);
   }
  };
@@ -530,6 +540,12 @@ async function pavementHardwareHistory(db,points,now,roster){
  for(const [key,next] of candidates)merge(key,next);
  return {available,values};
 }
+function markPavementRollback(p,retainedAt){
+ const returned=Date.parse(p.observedAt),retained=Date.parse(retainedAt);
+ if(p.serviceState||!Number.isFinite(returned)||!Number.isFinite(retained)||retained<=returned||p.unavailable&&!['expired','superseded observation'].includes(p.reason))return;
+ p.stale=true;p.unavailable=true;p.conditions=[];p.surfaceF=[];p.airF=null;p.precipitation=null;p.reason='superseded observation';
+ if(!(Date.parse(p.sourceRollback?.retainedAt)>=retained))p.sourceRollback={returnedAt:p.observedAt,retainedAt};
+}
 function applyPavementHardwareHistory(points,history,now,roster){
  const allowed=new Set(roster.map(r=>r.key));
  for(const p of points)if(allowed.has(p.key)){
@@ -541,7 +557,7 @@ function applyPavementHardwareHistory(points,history,now,roster){
   p.hardwareContinuityUnknown=!history.available&&!direct;
   if(!p.serviceState&&known?.status==='fault'&&(!direct||direct.status!=='fault'||known.observedAt!==direct.observedAt)){
    p.conditions=[];p.surfaceF=[];p.unavailable=true;p.reason=known.reason==='source disagreement'&&known.observedAt===p.observedAt?'source disagreement':'last known Caltrans hardware fault or disagreement';
-  }
+  }else if(known?.status==='healthy')markPavementRollback(p,known.observedAt);
  }
 }
 // NOAA MADIS republishes observations from the same Caltrans instruments.
@@ -1387,17 +1403,18 @@ export async function fetchRoadPavement(fetchJSON,fetchText,db=null,now=Date.now
   points.push(missing);byKey.set(r.key,missing);
  }
  applyPavementHardwareHistory(points,hardware,now,roster);
- const history=await previousEvidence(db,'pavement:stations',points.filter(p=>!p.unavailable&&!p.stale),now);
+ const history=await previousEvidence(db,'pavement:stations',points.filter(p=>!p.unavailable&&!p.stale),now,roster);
+ // A pre-roster archive can contain an old location key and the newer
+ // canonical station ID for the same instrument. Pick the newest exact
+ // identity first: never let archive iteration order set the rollback clock.
+ const latestPrior=new Map();
  for(const old of history.prior.map(p=>stationIdentity(p,roster))){
+  const existing=latestPrior.get(old.key);
+  if(!existing||Date.parse(old.observedAt)>Date.parse(existing.observedAt))latestPrior.set(old.key,old);
+ }
+ for(const old of latestPrior.values()){
   const p=byKey.get(old.key);
-  // A lagging mirror can still be within the freshness window. Do not
-  // present its superseded surface state as the latest station observation.
-  if(p&&!p.serviceState&&(!p.unavailable||p.reason==='expired')&&Date.parse(old.observedAt)>Date.parse(p.observedAt)){
-   // The provider can roll back even to a months-old expired listing.
-   // Keep both clocks, not a misleading generic expiration or new surface.
-   p.stale=true;p.unavailable=true;p.conditions=[];p.surfaceF=[];p.airF=null;p.precipitation=null;p.reason='superseded observation';
-   p.sourceRollback={returnedAt:p.observedAt,retainedAt:old.observedAt};
-  }
+  if(p)markPavementRollback(p,old.observedAt);
   if(p?.unavailable&&!(p.reason==='source disagreement'&&old.observedAt===p.observedAt)&&!(p.hardwareState?.reason==='source disagreement'&&p.hardwareState.observedAt===old.observedAt))p.previous=old;
   else if(!p)points.push({...old,conditions:[],airF:null,precipitation:null,surfaceF:[],observedAt:null,reason:'station missing',unavailable:true,stale:true,previous:old});
  }
